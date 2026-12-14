@@ -1,9 +1,10 @@
 defmodule Barkpark.SheetsSessionTestHelpers do
   @moduledoc """
-  The Sheets session runtime starts from `Barkpark.Plugins.Sheets.register_workers/1`,
-  so only while Sheets is on. Tests that stop every live session in a setup or
-  `on_exit` read the children through `session_children/0`: with Sheets off
-  (the plugins-off lane) there is no supervisor, so there is no session to stop.
+  The Sheets session runtime starts from
+  `Barkpark.Plugins.Sheets.register_late_workers/1`, so only while Sheets is on.
+  Tests that stop every live session in a setup or `on_exit` read the children
+  through `session_children/0`: with Sheets off (the plugins-off lane) there is
+  no supervisor, so there is no session to stop.
   """
 
   @supervisor Barkpark.Plugins.Sheets.SessionSupervisor

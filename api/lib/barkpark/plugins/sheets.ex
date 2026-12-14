@@ -52,7 +52,7 @@ defmodule Barkpark.Plugins.Sheets do
   refreshing with this plugin off (fresh-install invariant).
 
   The collaborative session runtime (`Barkpark.Plugins.Sheets.Session`, M1) is
-  the plugin's: `register_workers/1` hands core its supervisor, so it runs only
+  the plugin's: `register_late_workers/1` hands core its supervisor, so it runs only
   while Sheets is on (decision 0020, plugin test 4). With Sheets off no session
   process runs: Studio's sheet grid cannot apply edits (`Session.apply_ops/5`
   answers `{:error, :session_unavailable}`), while direct mutate, embeds and
@@ -150,12 +150,16 @@ defmodule Barkpark.Plugins.Sheets do
   @doc """
   The collaborative-session runtime: `Barkpark.Plugins.Sheets.Supervisor`
   (the session registry, the session DynamicSupervisor and the ops replay
-  ring). It starts under `Barkpark.Plugins.Supervisor` with the other plugin
-  workers, so it runs only while Sheets is on. Sessions start lazily on the
-  first edit, after the Endpoint and PubSub are up.
+  ring). It runs only while Sheets is on.
+
+  A LATE worker, not a `register_workers/1` one: it starts under
+  `Barkpark.Plugins.LateSupervisor`, right before the Endpoint, so OTP stops
+  it before write admission, Oban and PubSub. On a graceful stop each live
+  session's `terminate/2` persists its unsaved edits through the write door
+  and broadcasts the save; under the early tier both would already be gone.
   """
   @impl Barkpark.Plugin
-  def register_workers(_ctx), do: [Barkpark.Plugins.Sheets.Supervisor]
+  def register_late_workers(_ctx), do: [Barkpark.Plugins.Sheets.Supervisor]
 
   @impl Barkpark.Plugin
   def lifecycle_hooks do

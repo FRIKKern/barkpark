@@ -19,12 +19,12 @@ defmodule Barkpark.Plugins.Sheets.Supervisor do
   one "unexpected message" error report and carries on, and that report is a
   true record of a ring crash, not a fault of its own.
 
-  The plugin's, not core's: `Barkpark.Plugins.Sheets.register_workers/1` hands
-  it to core, and it starts under `Barkpark.Plugins.Supervisor` only while
-  Sheets is on (decision 0020, plugin test 4). Its own `init/1` needs neither
-  `Repo` nor `Phoenix.PubSub`: the registry, the DynamicSupervisor and the
-  ring's ETS table start on their own. Sessions need both, and they start
-  lazily on the first edit, after the Endpoint (so PubSub) is up.
+  The plugin's, not core's: `Barkpark.Plugins.Sheets.register_late_workers/1`
+  hands it to core, and it starts under `Barkpark.Plugins.LateSupervisor` only
+  while Sheets is on (decision 0020, plugin test 4). That tier sits after write
+  admission, Oban, PubSub and Presence, right before the Endpoint, so it stops
+  before all of them: a session's `terminate/2` persists unsaved edits through
+  the write door and broadcasts the save while both are still up.
   """
   use Supervisor
 

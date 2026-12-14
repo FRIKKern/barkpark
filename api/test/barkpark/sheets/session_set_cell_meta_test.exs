@@ -16,7 +16,7 @@ defmodule Barkpark.Plugins.Sheets.SessionSetCellMetaTest do
   """
   use Barkpark.DataCase, async: false
 
-  # Plugins-off: the Sheets session runtime (Sheets.register_workers/1).
+  # Plugins-off: the Sheets session runtime (Sheets.register_late_workers/1).
   @moduletag :requires_plugins
 
   alias Barkpark.Content

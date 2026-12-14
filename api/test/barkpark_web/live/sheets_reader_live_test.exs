@@ -23,7 +23,7 @@ defmodule BarkparkWeb.SheetsReaderLiveTest do
   """
   use BarkparkWeb.ConnCase, async: false
 
-  # Plugins-off: the Sheets session runtime (Sheets.register_workers/1).
+  # Plugins-off: the Sheets session runtime (Sheets.register_late_workers/1).
   @moduletag :requires_plugins
 
   import Phoenix.LiveViewTest

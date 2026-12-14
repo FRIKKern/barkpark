@@ -431,7 +431,7 @@ defmodule BarkparkWeb.Studio.PdsW41LiveScopeComponentBypassTest do
     # WAS `@tag :reproduction`, and WAS asserting `%{"v" => 1337}` — the leak.
     # INVERTED by task-6c2352ce57f8ef20: the same run, the same socket, the same
     # two routes, and now they AGREE. A red here means the fence came back off.
-    # Plugins-off: the Sheets session runtime (Sheets.register_workers/1).
+    # Plugins-off: the Sheets session runtime (Sheets.register_late_workers/1).
     @tag :requires_plugins
     test "BOTH routes now REFUSE the non-granted sheet — socket by the hook, component by the prop",
          %{conn: conn, ws: ws, proj: proj} do
@@ -495,7 +495,7 @@ defmodule BarkparkWeb.Studio.PdsW41LiveScopeComponentBypassTest do
       assert component_assigns(granted_view)[:write_capable] == true
     end
 
-    # Plugins-off: the Sheets session runtime (Sheets.register_workers/1).
+    # Plugins-off: the Sheets session runtime (Sheets.register_late_workers/1).
     @tag :requires_plugins
     test "the sheet the grant DOES name is written too — the prop is not blanket-open", %{
       conn: conn,
@@ -542,7 +542,7 @@ defmodule BarkparkWeb.Studio.PdsW41LiveScopeComponentBypassTest do
   # it — OPEN, then LAND, and only then assert a refusal.
 
   describe "the Sheets session in a NON-Default, unshared, private workspace" do
-    # Plugins-off: the Sheets session runtime (Sheets.register_workers/1).
+    # Plugins-off: the Sheets session runtime (Sheets.register_late_workers/1).
     @tag :requires_plugins
     test "OPENS the sheet — peek returns the stored cell, not {:error, :no_session}", %{
       ws: ws
@@ -574,7 +574,7 @@ defmodule BarkparkWeb.Studio.PdsW41LiveScopeComponentBypassTest do
       assert Map.get(cells, "B2") == %{"v" => "harness"}
     end
 
-    # Plugins-off: the Sheets session runtime (Sheets.register_workers/1).
+    # Plugins-off: the Sheets session runtime (Sheets.register_late_workers/1).
     @tag :requires_plugins
     test "LANDS a write — the harness write reaches STORAGE, in THIS workspace only", %{
       ws: ws
@@ -602,7 +602,7 @@ defmodule BarkparkWeb.Studio.PdsW41LiveScopeComponentBypassTest do
       assert row_workspaces(@granted_slug) == MapSet.new([ws.id])
     end
 
-    # Plugins-off: the Sheets session runtime (Sheets.register_workers/1).
+    # Plugins-off: the Sheets session runtime (Sheets.register_late_workers/1).
     @tag :requires_plugins
     test "is TENANT-KEYED — another workspace's identically-slugged sheet is a DIFFERENT session",
          %{ws: ws} do
@@ -756,7 +756,7 @@ defmodule BarkparkWeb.Studio.PdsW41LiveScopeComponentBypassTest do
       :ok
     end
 
-    # Plugins-off: the Sheets session runtime (Sheets.register_workers/1).
+    # Plugins-off: the Sheets session runtime (Sheets.register_late_workers/1).
     @tag :requires_plugins
     test "is GATED — share_access :read makes write_capable false", %{
       conn: conn,
@@ -836,7 +836,7 @@ defmodule BarkparkWeb.Studio.PdsW41LiveScopeComponentBypassTest do
     # `readonly_gate?: true`, NO `caller_context`, NO `write_gate?`) — while
     # `Caps.derive/1` still reads their grants off `current_user` and reports
     # `write: true`. Delete the arm and the SECOND arm fires: the write lands.
-    # Plugins-off: the Sheets session runtime (Sheets.register_workers/1).
+    # Plugins-off: the Sheets session runtime (Sheets.register_late_workers/1).
     @tag :requires_plugins
     test "a signed-in WRITE GRANTEE on the shared desk is gated by the read-only POSTURE alone",
          %{

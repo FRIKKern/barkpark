@@ -4,8 +4,11 @@ defmodule Barkpark.ApplicationChildSpecsTest do
   task-d328fb91ff55b743): the volatile/subsystem tiers are wrapped in their OWN
   supervisors (not flat under Barkpark.Supervisor), and the boot ORDER
   invariants the old flat list encoded are preserved.
+
+  `async: false`: the shutdown-order test turns write admission on and the
+  late-phase test sets the plugin load order, both through the application env.
   """
-  use ExUnit.Case, async: true
+  use ExUnit.Case, async: false
 
   defp specs(plugin_children) do
     Barkpark.Application.child_specs(plugin_children, [repo: Barkpark.Repo], [], [])
@@ -55,6 +58,7 @@ defmodule Barkpark.ApplicationChildSpecsTest do
     ks = keys(specs([]))
 
     assert Barkpark.Plugins.Supervisor in ks
+    assert Barkpark.Plugins.LateSupervisor in ks
     assert Barkpark.Capability.Supervisor in ks
 
     # The Studio Chat tier is started by the capability supervisor, not named by
@@ -70,11 +74,78 @@ defmodule Barkpark.ApplicationChildSpecsTest do
     refute Barkpark.Plugins.Indx.Auth in ks
     refute Barkpark.Plugins.Indx.Monitor in ks
     refute Barkpark.Plugins.Indx.Recovery in ks
-    # The Sheets session runtime is a plugin child too: core names no Sheets
-    # module, and the runtime runs only while Sheets is on.
+    # The Sheets session runtime is a plugin child too, in the LATE tier: core
+    # names no Sheets module, and the runtime runs only while Sheets is on.
     refute Barkpark.Plugins.Sheets.Supervisor in ks
-    assert Barkpark.Plugins.Sheets.register_workers(%{}) == [Barkpark.Plugins.Sheets.Supervisor]
+    assert Barkpark.Plugins.Sheets.register_workers(%{phase: :boot}) == []
+
+    assert Barkpark.Plugins.Sheets.register_late_workers(%{phase: :late}) == [
+             Barkpark.Plugins.Sheets.Supervisor
+           ]
+
     refute Barkpark.Plugins.Sheets.Session.ReplayRing in ks
+  end
+
+  test "Sheets registers its session runtime in the :late phase, not :boot" do
+    Barkpark.PluginEnv.run_with([Barkpark.Plugins.Sheets], fn ->
+      late = Barkpark.Plugins.Registry.collect_workers(%{phase: :late})
+      boot = Barkpark.Plugins.Registry.collect_workers(%{phase: :boot})
+
+      assert Barkpark.Plugins.Sheets.Supervisor in late
+      refute Barkpark.Plugins.Sheets.Supervisor in boot
+    end)
+
+    # Sheets off: neither phase starts it.
+    Barkpark.PluginEnv.run_with([], fn ->
+      assert Barkpark.Plugins.Registry.collect_workers(%{phase: :late}) == []
+    end)
+  end
+
+  test "the late plugin tier stops before write admission and PubSub (shutdown order)" do
+    # OTP stops children in REVERSE start order. A Sheets session persists its
+    # unsaved edits in `terminate/2` through the write door and broadcasts the
+    # save on PubSub, so its tier must START after both (and so STOP first).
+    previous = Application.get_env(:barkpark, :write_admission)
+
+    Application.put_env(:barkpark, :write_admission,
+      enabled: true,
+      instance_id: "late-tier-order",
+      journal: "/tmp/late-tier-order.dets"
+    )
+
+    on_exit(fn ->
+      if previous,
+        do: Application.put_env(:barkpark, :write_admission, previous),
+        else: Application.delete_env(:barkpark, :write_admission)
+    end)
+
+    late = [{FakeLatePluginWorker, []}]
+    specs = specs(%{boot: [{FakePluginWorker, []}], late: late})
+    late_at = index(specs, Barkpark.Plugins.LateSupervisor)
+
+    assert {Barkpark.Plugins.LateSupervisor, ^late} = Enum.at(specs, late_at)
+    refute FakeLatePluginWorker in keys(specs)
+
+    for before <- [
+          Barkpark.ManagedRuntime.WriteAdmission,
+          Oban,
+          Phoenix.PubSub,
+          Barkpark.Capability.Supervisor,
+          BarkparkWeb.Presence,
+          Barkpark.TaskSupervisor
+        ] do
+      at =
+        Enum.find_index(specs, fn
+          {Task.Supervisor, opts} -> Keyword.get(opts, :name) == before
+          spec -> key(spec) == before
+        end)
+
+      assert at != nil, "#{inspect(before)} is not in the boot list"
+      assert at < late_at, "#{inspect(before)} must start before (stop after) the late tier"
+    end
+
+    assert late_at < index(specs, BarkparkWeb.Endpoint)
+    assert late_at == length(specs) - 2
   end
 
   test "boot-order invariants preserved" do
@@ -110,6 +181,7 @@ defmodule Barkpark.ApplicationChildSpecsTest do
     specs = specs([])
 
     assert {Barkpark.Plugins.Supervisor, []} in specs
+    assert {Barkpark.Plugins.LateSupervisor, []} in specs
     assert List.last(keys(specs)) == BarkparkWeb.Endpoint
   end
 end

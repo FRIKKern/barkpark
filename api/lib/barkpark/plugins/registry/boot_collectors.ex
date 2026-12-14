@@ -52,14 +52,20 @@ defmodule Barkpark.Plugins.Registry.BootCollectors do
   continues. This mirrors how the post-boot `discover_and_register/0`
   isolates per-plugin failures.
 
+  The `:phase` in `ctx` picks the tier. Unset or `:boot` asks each plugin's
+  `register_workers/1` (the early tier, `Barkpark.Plugins.Supervisor`);
+  `:late` asks `register_late_workers/1` (the late tier,
+  `Barkpark.Plugins.LateSupervisor`, right before the Endpoint).
+
   Returns a flat list of `Supervisor.child_spec()`-compatible terms.
   """
   @spec collect_workers(map()) :: [Supervisor.child_spec() | {module(), term()} | module()]
   def collect_workers(ctx \\ %{}) do
     ctx = Map.put_new(ctx, :phase, :boot)
+    callback = if ctx.phase == :late, do: :register_late_workers, else: :register_workers
 
     plugin_modules_sync()
-    |> Enum.flat_map(fn module -> safe_register_workers(module, ctx) end)
+    |> Enum.flat_map(fn module -> safe_register_workers(module, callback, ctx) end)
   end
 
   @doc """
@@ -172,7 +178,7 @@ defmodule Barkpark.Plugins.Registry.BootCollectors do
   Per-plugin error isolation: a plugin that fails to load, fails to
   export `register_routes/1`, returns a non-list, or whose callback
   raises contributes nothing — the failure is logged at warning level
-  and the host router still compiles. Mirrors `safe_register_workers/2`.
+  and the host router still compiles. Mirrors `safe_register_workers/3`.
 
   Returns a flat list of `Barkpark.Plugin.route_spec()` tagged tuples.
   """
@@ -311,17 +317,17 @@ defmodule Barkpark.Plugins.Registry.BootCollectors do
 
   # ─── Per-callback safe invocations ──────────────────────────────────────
 
-  defp safe_register_workers(module, ctx) do
+  defp safe_register_workers(module, callback, ctx) do
     try do
-      if Code.ensure_loaded?(module) and function_exported?(module, :register_workers, 1) do
-        case module.register_workers(ctx) do
+      if Code.ensure_loaded?(module) and function_exported?(module, callback, 1) do
+        case apply(module, callback, [ctx]) do
           list when is_list(list) ->
             list
 
           other ->
             Logger.warning(
               "Barkpark.Plugins.Registry.collect_workers/1: #{inspect(module)}." <>
-                "register_workers/1 returned non-list #{inspect(other)} — skipping"
+                "#{callback}/1 returned non-list #{inspect(other)} — skipping"
             )
 
             []
@@ -333,7 +339,7 @@ defmodule Barkpark.Plugins.Registry.BootCollectors do
       e ->
         Logger.warning(
           "Barkpark.Plugins.Registry.collect_workers/1: #{inspect(module)}." <>
-            "register_workers/1 raised — #{Exception.message(e)}"
+            "#{callback}/1 raised — #{Exception.message(e)}"
         )
 
         []
@@ -341,7 +347,7 @@ defmodule Barkpark.Plugins.Registry.BootCollectors do
       kind, reason ->
         Logger.warning(
           "Barkpark.Plugins.Registry.collect_workers/1: #{inspect(module)}." <>
-            "register_workers/1 threw #{kind} #{inspect(reason)}"
+            "#{callback}/1 threw #{kind} #{inspect(reason)}"
         )
 
         []

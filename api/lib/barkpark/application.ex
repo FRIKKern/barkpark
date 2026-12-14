@@ -110,7 +110,12 @@ defmodule Barkpark.Application do
     # source-of-truth precedence (Application env wins; otherwise sync disk
     # walk of priv/plugins). Per the locked Q1 grill decision, topology is
     # compile-time static — hot-reload is out of scope for v1.
-    plugin_children = Barkpark.Plugins.Registry.collect_workers(%{phase: :boot})
+    # Two tiers: `:boot` workers start before Oban, `:late` workers right
+    # before the Endpoint (see `child_specs/4`).
+    plugin_children = %{
+      boot: Barkpark.Plugins.Registry.collect_workers(%{phase: :boot}),
+      late: Barkpark.Plugins.Registry.collect_workers(%{phase: :late})
+    }
 
     # THE inverted edge-extractor seam — the one and only installer.
     # `Barkpark.Content.Graph`'s drafts fold needs every plugin's projected
@@ -284,6 +289,14 @@ defmodule Barkpark.Application do
   """
   @type boot_mode :: :full | :seed | :one_shot
 
+  @typedoc "Plugin worker child specs: both tiers, or a plain list for `:boot` alone."
+  @type plugin_children ::
+          [Supervisor.child_spec() | {module(), term()} | module()]
+          | %{
+              optional(:boot) => [Supervisor.child_spec() | {module(), term()} | module()],
+              optional(:late) => [Supervisor.child_spec() | {module(), term()} | module()]
+            }
+
   @boot_modes [:full, :seed, :one_shot]
 
   @doc """
@@ -330,17 +343,26 @@ defmodule Barkpark.Application do
   anymore — they are wrapped in intermediate supervisors, each in the SAME slot
   the flat children used to occupy, so global boot ORDER is preserved verbatim:
 
-    * `Barkpark.Plugins.Supervisor` wraps `plugin_children` (was folded in flat),
-      Indx's Auth/Monitor/Recovery and the Sheets session runtime among them.
+    * `Barkpark.Plugins.Supervisor` wraps the `:boot` plugin children (was
+      folded in flat), Indx's Auth/Monitor/Recovery among them.
+    * `Barkpark.Plugins.LateSupervisor` wraps the `:late` plugin children
+      (`register_late_workers/1`), right before the Endpoint. OTP stops it
+      first after the Endpoint, so a late worker that writes or broadcasts in
+      `terminate/2` still finds write admission, Oban, PubSub and Presence up.
     * `Barkpark.Capability.Supervisor` starts the capability-gated subsystems
       (today the studio-chat tier) only when their capability is enabled.
 
   Ordering invariants held: Repo before everything that queries it; Registry
   before plugin workers; SchemaBootstrap after Repo+Registry and BEFORE Oban;
   plugin workers (Indx Auth→Recovery among them) before Oban; PubSub before
-  the Capability tier and the Endpoint; Endpoint last.
+  the Capability tier and the Endpoint; the late plugin tier after write
+  admission, Oban, PubSub and the Capability tier, right before the Endpoint;
+  Endpoint last.
+
+  `plugin_children` is `%{boot: [...], late: [...]}`, or a plain list for the
+  `:boot` tier alone (the late tier then starts empty).
   """
-  @spec child_specs(list(), keyword(), list(), list()) :: [
+  @spec child_specs(plugin_children(), keyword(), list(), list()) :: [
           Supervisor.child_spec() | {module(), term()} | module()
         ]
   def child_specs(plugin_children, oban_config, sync_children, self_update_children),
@@ -353,8 +375,9 @@ defmodule Barkpark.Application do
     * `:seed` — the canonical list MINUS `BarkparkWeb.Endpoint`, with the `Oban`
       child started INERT (`queues: false, plugins: false`).
     * `:one_shot` — the canonical list MINUS `BarkparkWeb.Endpoint` and `Oban`,
-      with NO plugin boot workers, NO sync children and NO self-update children
-      (the three list ARGUMENTS are ignored, not filtered). What
+      with NO plugin workers (both plugin tiers start empty), NO sync children
+      and NO self-update children (the three list ARGUMENTS are ignored, not
+      filtered). What
       `Barkpark.OneShot.boot!/0` puts up for an operator one-shot — see below.
 
   `:seed` exists for `Barkpark.Release.seed/0`. The seed bodies are ordinary
@@ -409,7 +432,7 @@ defmodule Barkpark.Application do
   `CodelistHealth.log_boot_audit/0` in `:one_shot` mode, which is the
   `ERROR 57014 query_canceled` the incident actually hit.
   """
-  @spec child_specs(list(), keyword(), list(), list(), boot_mode()) :: [
+  @spec child_specs(plugin_children(), keyword(), list(), list(), boot_mode()) :: [
           Supervisor.child_spec() | {module(), term()} | module()
         ]
   def child_specs(_plugin_children, oban_config, _sync_children, _self_update_children, :one_shot) do
@@ -431,7 +454,8 @@ defmodule Barkpark.Application do
   end
 
   def child_specs(plugin_children, oban_config, sync_children, self_update_children, :full)
-      when is_list(plugin_children) and is_list(sync_children) and is_list(self_update_children) do
+      when (is_list(plugin_children) or is_map(plugin_children)) and is_list(sync_children) and
+             is_list(self_update_children) do
     plugin_children
     |> static_full_children(oban_config, sync_children, self_update_children)
     |> with_job_pool_before_oban()
@@ -487,7 +511,13 @@ defmodule Barkpark.Application do
   defp write_admission_child?(Barkpark.ManagedRuntime.WriteAdmission.Holder), do: true
   defp write_admission_child?(_), do: false
 
+  # The two plugin worker tiers. A plain list is the `:boot` tier alone.
+  defp plugin_tiers(%{} = tiers), do: {Map.get(tiers, :boot, []), Map.get(tiers, :late, [])}
+  defp plugin_tiers(boot) when is_list(boot), do: {boot, []}
+
   defp static_full_children(plugin_children, oban_config, sync_children, self_update_children) do
+    {boot_plugin_children, late_plugin_children} = plugin_tiers(plugin_children)
+
     # C083: the write admission coordinator starts AFTER SchemaBootstrap's
     # synchronous init, so the boot-time schema and codelist writes are
     # pre-open by construction, and BEFORE Oban, so the first job is admitted.
@@ -546,7 +576,7 @@ defmodule Barkpark.Application do
       # third-party/plugin worker can no longer breach Barkpark.Supervisor's
       # budget and take Repo/Oban/Endpoint down. Same slot → boot order held
       # (plugin workers still come up after Repo/Vault/Registry, before Oban).
-      {Barkpark.Plugins.Supervisor, plugin_children},
+      {Barkpark.Plugins.Supervisor, boot_plugin_children},
       # Boot-order fix: SchemaBootstrap runs SYNCHRONOUSLY here, after the
       # Repo + Plugins.Registry GenServer (above) and BEFORE Oban. The
       # supervisor blocks on its init/1 (which registers every plugin's
@@ -636,6 +666,13 @@ defmodule Barkpark.Application do
         # single-flight slot is per-site-slug, so a box auto-deploying itself on
         # merge can never 409 a site deploy that has nothing to do with it.
         Barkpark.Sites.DeployRunner,
+        # LATE plugin tier (`register_late_workers/1`): after write admission,
+        # Oban, PubSub, Presence and the task supervisors, right before the
+        # Endpoint. OTP stops children in reverse, so this tier stops first
+        # after the Endpoint: a late worker that persists or broadcasts in
+        # `terminate/2` (an unsaved edit on a graceful stop) still finds every
+        # door it writes through open.
+        {Barkpark.Plugins.LateSupervisor, late_plugin_children},
         # Start to serve requests, typically the last entry
         BarkparkWeb.Endpoint
       ]

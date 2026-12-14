@@ -4,8 +4,8 @@ defmodule Barkpark.Plugins.Sheets.Session do
   document's content in memory and serializes cell-granular ops against it.
 
   The Sheets plugin's: the registry and supervisor sessions run under start
-  from `Barkpark.Plugins.Sheets.register_workers/1`, so only while Sheets is
-  on. With Sheets off no session runs: `apply_ops`, `set_title` and the
+  from `Barkpark.Plugins.Sheets.register_late_workers/1`, so only while Sheets
+  is on. With Sheets off no session runs: `apply_ops`, `set_title` and the
   restore's reload answer `{:error, :session_unavailable}`, and the calls that
   only ask a live session (`whereis`, `peek`, `flush`, `discard`, `stop`) find
   none. Direct `/v1/data/mutate` writes keep working without a session.
@@ -553,9 +553,9 @@ defmodule Barkpark.Plugins.Sheets.Session do
   end
 
   @doc """
-  Whether the session runtime is up: `Barkpark.Plugins.Sheets.register_workers/1`
-  starts it only while Sheets is on. Off, no session can be live, and none
-  can start.
+  Whether the session runtime is up:
+  `Barkpark.Plugins.Sheets.register_late_workers/1` starts it only while
+  Sheets is on. Off, no session can be live, and none can start.
   """
   @spec running?() :: boolean()
   def running?, do: is_pid(Process.whereis(@registry)) and is_pid(Process.whereis(@supervisor))

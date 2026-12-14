@@ -219,7 +219,7 @@ defmodule BarkparkWeb.Studio.PdsW41CapsComponentGateTest do
   # ── 2. the guard is a CAPABILITY, not a blanket read-only ───────────────────
 
   describe "write-capable principals are unaffected" do
-    # Plugins-off: the Sheets session runtime (Sheets.register_workers/1).
+    # Plugins-off: the Sheets session runtime (Sheets.register_late_workers/1).
     @tag :requires_plugins
     test "an admin token still writes through the component", %{conn: conn} do
       create_sheet!("pds-w41-admin", %{"A1" => %{"v" => "orig"}})

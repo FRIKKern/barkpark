@@ -304,7 +304,7 @@ defmodule BarkparkWeb.Studio.PdsW42CapsLiveDeriveTest do
       assert lie_shape(view, ws, sheet) == {false, true, @orig}
     end
 
-    # Plugins-off: the Sheets session runtime (Sheets.register_workers/1).
+    # Plugins-off: the Sheets session runtime (Sheets.register_late_workers/1).
     @tag :requires_plugins
     test "NO OVER-DENY: the same principal, not revoked, still writes", %{
       conn: conn,
@@ -399,7 +399,7 @@ defmodule BarkparkWeb.Studio.PdsW42CapsLiveDeriveTest do
       assert Shared.sheet_write_capable?(ctx) == true
     end
 
-    # Plugins-off: the Sheets session runtime (Sheets.register_workers/1).
+    # Plugins-off: the Sheets session runtime (Sheets.register_late_workers/1).
     @tag :requires_plugins
     test "a grantee whose WRITE grant admits this sheet still writes through the component", %{
       conn: conn
@@ -508,7 +508,7 @@ defmodule BarkparkWeb.Studio.PdsW42CapsLiveDeriveTest do
       assert lie_shape(view, ws, sheet) == {false, true, @orig}
     end
 
-    # Plugins-off: the Sheets session runtime (Sheets.register_workers/1).
+    # Plugins-off: the Sheets session runtime (Sheets.register_late_workers/1).
     @tag :requires_plugins
     test "NO OVER-DENY: the same token, NOT downgraded, still writes both routes", %{
       conn: conn,

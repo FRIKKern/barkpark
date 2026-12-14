@@ -640,6 +640,19 @@ defmodule Barkpark.Plugin do
   @callback register_workers(any()) :: [Supervisor.child_spec()]
 
   @doc """
+  Child specs that start LATE: under `Barkpark.Plugins.LateSupervisor`, which
+  sits after write admission, Oban, PubSub, Presence and the task supervisors,
+  right before the Endpoint. Default `[]`.
+
+  `register_workers/1` children start EARLY, under `Barkpark.Plugins.Supervisor`
+  before Oban, so OTP stops them LAST. That suits a worker that Oban jobs call.
+  It does not suit a worker that writes on its way down: by the time it stops,
+  the write door and PubSub are already gone. A late worker stops first after
+  the Endpoint, while everything it writes through is still up.
+  """
+  @callback register_late_workers(any()) :: [Supervisor.child_spec()]
+
+  @doc """
   Contribute Oban Cron entries to be merged into the host's Oban config
   at boot.
 
@@ -1287,6 +1300,7 @@ defmodule Barkpark.Plugin do
 
   @optional_callbacks register_routes: 1,
                       register_workers: 1,
+                      register_late_workers: 1,
                       oban_crontab: 0,
                       oban_queues: 0,
                       search_retrievers: 0,
@@ -1359,6 +1373,9 @@ defmodule Barkpark.Plugin do
 
       @impl Barkpark.Plugin
       def register_workers(_supervisor), do: []
+
+      @impl Barkpark.Plugin
+      def register_late_workers(_ctx), do: []
 
       @impl Barkpark.Plugin
       def oban_crontab, do: []
@@ -1588,6 +1605,7 @@ defmodule Barkpark.Plugin do
       defoverridable manifest: 0,
                      register_routes: 1,
                      register_workers: 1,
+                     register_late_workers: 1,
                      oban_crontab: 0,
                      default_enabled?: 0,
                      structure_placement: 0,

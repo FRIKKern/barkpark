@@ -13,9 +13,6 @@ defmodule BarkparkWeb.Studio.SheetGrid.FileIOTest do
   """
   use BarkparkWeb.ConnCase, async: false
 
-  # Plugins-off: the Sheets session runtime (Sheets.register_workers/1).
-  @moduletag :requires_plugins
-
   import Phoenix.LiveViewTest
 
   alias Barkpark.{Auth, Content}
@@ -105,6 +102,9 @@ defmodule BarkparkWeb.Studio.SheetGrid.FileIOTest do
   end
 
   describe "download" do
+    # Plugins-off: the Sheets session runtime (Sheets.register_late_workers/1).
+    @describetag :requires_plugins
+
     test "xlsx carries every tab and the values the grid shows", %{conn: conn} do
       create_sheet!("fio-xlsx", "Budsjett 2027", [
         %{"name" => "Inntekter", "cells" => %{"A1" => %{"v" => 150}, "A2" => %{"f" => "A1*2"}}},
@@ -220,6 +220,9 @@ defmodule BarkparkWeb.Studio.SheetGrid.FileIOTest do
   end
 
   describe "csv import" do
+    # Plugins-off: the Sheets session runtime (Sheets.register_late_workers/1).
+    @describetag :requires_plugins
+
     test "adds the file as a new tab named after it and switches to it", %{conn: conn} do
       create_sheet!("fio-imp", "Imp", [
         %{"name" => "Data", "cells" => %{"A1" => %{"v" => "keep"}}}
