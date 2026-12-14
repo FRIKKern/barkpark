@@ -1,5 +1,4 @@
 // design/emit/pages.mjs — the page-scoped Studio surfaces: login, error, status, /sheets.
-// Part of design/emit.mjs, the W1.2 emitter, moved here with no change in behaviour.
 // design/emit.mjs imports this module and re-exports its public names.
 
 import { loadThemes, THEME_BANNER, themeBlocks, tokens } from "./source.mjs";

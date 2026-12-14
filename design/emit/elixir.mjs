@@ -1,5 +1,4 @@
 // design/emit/elixir.mjs — the Elixir render and Studio categorical token surfaces.
-// Part of design/emit.mjs, the W1.2 emitter, moved here with no change in behaviour.
 // design/emit.mjs imports this module and re-exports its public names.
 
 import { loadThemes, themePalette, tokens } from "./source.mjs";

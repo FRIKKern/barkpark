@@ -1,5 +1,4 @@
 // design/emit/paper.mjs — the paper-surface fragment.
-// Part of design/emit.mjs, the W1.2 emitter, moved here with no change in behaviour.
 // design/emit.mjs imports this module and re-exports its public names.
 
 import { loadThemes, THEME_BANNER, themeBlocks, tokens } from "./source.mjs";

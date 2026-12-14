@@ -1,5 +1,4 @@
 // design/emit/status-vocab.mjs — the react, web-ladder and mobile status vocabulary surfaces.
-// Part of design/emit.mjs, the W1.2 emitter, moved here with no change in behaviour.
 // design/emit.mjs imports this module and re-exports its public names.
 
 import { statusManifest } from "./source.mjs";

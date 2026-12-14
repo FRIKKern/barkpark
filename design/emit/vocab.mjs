@@ -1,5 +1,4 @@
 // design/emit/vocab.mjs — shared vocabulary, the chrome type ladder, the terminal collapse rule, color helpers, CSS var fragments.
-// Part of design/emit.mjs, the W1.2 emitter, moved here with no change in behaviour.
 // design/emit.mjs imports this module and re-exports its public names.
 
 import { tokens } from "./source.mjs";

@@ -1,5 +1,4 @@
 // design/emit/source.mjs — token and theme loading: tokens.json, the status manifest, the theme axis.
-// Part of design/emit.mjs, the W1.2 emitter, moved here with no change in behaviour.
 // design/emit.mjs imports this module and re-exports its public names.
 
 import { readdirSync, readFileSync } from "node:fs";
