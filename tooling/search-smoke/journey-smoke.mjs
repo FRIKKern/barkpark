@@ -34,9 +34,10 @@
 //            keystroke, and a reply frame came back carrying count > 0.
 //            THE DOM CANNOT EXPRESS THIS. When the channel join is refused the
 //            finder silently serves HTTP results that look pixel-identical
-//            (use-live-search.ts:104-112) — so a DOM-only "the results changed"
-//            assertion passes green over a completely dead socket. Only the CDP
-//            Network domain can tell the two apart.
+//            (the live search join's .receive("error") arm in
+//            templates/search-starter/lib/use-live-search.ts) — so a DOM-only
+//            "the results changed" assertion passes green over a completely
+//            dead socket. Only the CDP Network domain can tell the two apart.
 //    CLICK   clicking the first result reaches a detail page whose
 //            `.bp-paper-surface` exists and carries non-empty text, with no new
 //            exception. That is the canonical @barkpark/react PortableDoc
