@@ -6,16 +6,16 @@
 // detail. Pure programmatic — assembles from the cached pass outputs.
 
 import { execFileSync } from "node:child_process";
-import { readFileSync, writeFileSync, existsSync, readdirSync } from "node:fs";
+import { writeFileSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { UNTESTED_SCORE } from "../lib/thresholds.mjs";
 import { readCoverageReport, coverageLabel, lastFullResearchLabel,
          readQualityReport, qualityLabel, findingsLabel, qualityOrEmpty } from "./measured.mjs";
+import { rd } from "../lib/io.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = execFileSync("git", ["rev-parse", "--show-toplevel"], { cwd: HERE }).toString().trim();
-const rd = (p, d) => existsSync(join(ROOT, p)) ? JSON.parse(readFileSync(join(ROOT, p), "utf8")) : d;
 
 const qRep = readQualityReport(ROOT);
 const q = qualityOrEmpty(qRep);

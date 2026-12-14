@@ -16,12 +16,12 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { readCoverageReport, coverageMeasured, coverageLabel, coveragePending,
          readQualityReport, qualityMeasured, qualityLabel, findingsLabel, qualityOrEmpty } from "./measured.mjs";
+import { rd } from "../lib/io.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = execFileSync("git", ["rev-parse", "--show-toplevel"], { cwd: HERE }).toString().trim();
 const argv = process.argv.slice(2);
 const PUBLISH = argv.includes("--publish"), FORCE = argv.includes("--force");
-const rd = (p, d) => existsSync(join(ROOT, p)) ? JSON.parse(readFileSync(join(ROOT, p), "utf8")) : d;
 const txt = (p, d) => existsSync(join(ROOT, p)) ? readFileSync(join(ROOT, p), "utf8").trim() : d;
 const C = process.stderr.isTTY ? { y: "\x1b[33m", r: "\x1b[31m", g: "\x1b[32m", b: "\x1b[1m", x: "\x1b[0m" } : { y: "", r: "", g: "", b: "", x: "" };
 const e = (s = "") => process.stderr.write(s + "\n");

@@ -25,6 +25,7 @@ import { FRAGILE_DENSITY, UNTESTED_SCORE } from "../lib/thresholds.mjs";
 import { evalFormula } from "../lib/formula.mjs";
 import { elixirFnCov, jsFnCov } from "./fn-coverage.mjs";
 import { scoreTestProxy } from "./test-proxy.mjs";
+import { git } from "../lib/io.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = execFileSync("git", ["rev-parse", "--show-toplevel"], { cwd: HERE }).toString().trim();
@@ -39,7 +40,6 @@ function covSig() {
 }
 const NO_COVERAGE = process.argv.slice(2).includes("--no-coverage");
 const JS_COVERAGE = process.argv.slice(2).includes("--js-coverage");  // opt-in: run vitest (slow); default ingests existing
-const git = (a) => execFileSync("git", a, { cwd: ROOT, encoding: "utf8", maxBuffer: 512 * 1024 * 1024 });
 const sig = JSON.parse(readFileSync(join(ROOT, "tooling/file-importance/file-signals.json"), "utf8")).signals;
 const churn = Object.fromEntries(sig.map(s => [s.path, s.churn]));
 

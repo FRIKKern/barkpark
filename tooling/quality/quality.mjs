@@ -22,13 +22,13 @@ import { fileURLToPath } from "node:url";
 import { loadConfig, gatherRoots, composites, percentile } from "../lib/scoring.mjs";
 import { FRAGILE_DENSITY } from "../lib/thresholds.mjs";
 import { evalFormula } from "../lib/formula.mjs";
+import { rd } from "../lib/io.mjs";
 // effort estimate (1–5) for splitting a bloated file, as a bound piecewise
 // FUNCTION kept as a string and evaluated by lib/formula (no eval).
 const EFFORT_FN = "tokens > 30000 ? 5 : tokens > 15000 ? 4 : 3";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = execFileSync("git", ["rev-parse", "--show-toplevel"], { cwd: HERE }).toString().trim();
-const rd = (p, d) => existsSync(join(ROOT, p)) ? JSON.parse(readFileSync(join(ROOT, p), "utf8")) : d;
 
 // Evaluated reads the REAL research-coverage report (graded pct). The old research-ledger read was a
 // binary `non-empty ? 100 : 0` trophy on a gitignored local artifact — a false 100 locally, a false 0
