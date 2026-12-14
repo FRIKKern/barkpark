@@ -154,7 +154,9 @@ LIST_RENAMES = {
     # Doc path filter; that filter is now doc.txt.
     "go": ({".github/workflows/go-tests.yml", ".github/workflows/doc-gates.yml"},
            {".github/workflows/lane-gates.yml", ".github/ci-paths/go.txt", ".github/ci-paths/doc.txt"}),
-    "doc": ({".github/workflows/doc-gates.yml"},
+    # design/check-selftest.mjs moved into design/check/, which design/check/**
+    # already covers, so its own glob went.
+    "doc": ({".github/workflows/doc-gates.yml", "design/check-selftest.mjs"},
             {".github/workflows/lane-gates.yml", ".github/ci-paths/doc.txt"}),
     "deploy": (set(), {".github/workflows/lane-gates.yml", ".github/ci-paths/deploy.txt"}),
     "pipefail": (set(), set()),

@@ -1,4 +1,4 @@
-// design/check-selftest.mjs — the negative half of design/check.mjs.
+// design/check/selftest.mjs — the negative half of design/check.mjs.
 //
 // Run it as `node design/check.mjs --selftest`; this module is the body behind
 // that switch. It exists because design/check.mjs spent its whole life with
@@ -77,7 +77,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-const DESIGN_DIR = dirname(fileURLToPath(import.meta.url));
+const DESIGN_DIR = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const REPO_ROOT = resolve(DESIGN_DIR, "..");
 const CHECK = join(DESIGN_DIR, "check.mjs");
 
@@ -800,7 +800,7 @@ end}>Example</div>
       );
     }
     if (proven.size > OK_LINE_FLOOR) {
-      console.log(`  NOTE: raise OK_LINE_FLOOR in design/check-selftest.mjs from ${OK_LINE_FLOOR} to ${proven.size}.`);
+      console.log(`  NOTE: raise OK_LINE_FLOOR in design/check/selftest.mjs from ${OK_LINE_FLOOR} to ${proven.size}.`);
       return `${proven.size} withholdable, above the ${OK_LINE_FLOOR} floor`;
     }
     return `${proven.size} withholdable, at the floor`;

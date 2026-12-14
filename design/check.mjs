@@ -28,10 +28,10 @@ import { failed, fail } from "./check/state.mjs";
 // subprocess with one part's failure path forced, and asserts the ok-summary
 // gating in BOTH directions — a part that failed must WITHHOLD its ok, and a part
 // that passed must PRINT its ok even when an earlier part failed. The body lives
-// in design/check-selftest.mjs so the switch costs this file a dispatch rather
+// in design/check/selftest.mjs so the switch costs this file a dispatch rather
 // than an indentation level wrapped around every Part.
 if (process.argv.slice(2).includes("--selftest")) {
-  const { selftest } = await import("./check-selftest.mjs");
+  const { selftest } = await import("./check/selftest.mjs");
   const ok = await selftest();
   // Drain before exiting. Node does not flush a pending stdout write on
   // process.exit(), so a piped reader can lose the verdict line while the exit
@@ -76,7 +76,7 @@ const { unattributedSeen } = partA;
 // The import list above is kept by hand, and a module it leaves out never runs:
 // a new design/check/part-*.mjs with its hook but no import line left this gate
 // PASSING and --selftest green, and nothing named it. So the list is read back
-// from this file's own source, the lines design/check-selftest.mjs reads to find
+// from this file's own source, the lines design/check/selftest.mjs reads to find
 // the hooks, and compared with the directory. A module on disk that is
 // not imported reds the gate by name. The other direction, an import with no
 // module, needs nothing here: the import itself throws ERR_MODULE_NOT_FOUND,
