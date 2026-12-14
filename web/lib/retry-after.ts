@@ -3,26 +3,12 @@
  * dependency-free half, so the arithmetic that decides how long a render waits
  * is pinned by a test rather than by a live box.
  *
- * WHAT IT FIXES. `bp-fetch.ts` retried transient failures on a FIXED ladder
- * (1s, then 2s) sized against an API RESTART, and threw the upstream's own
- * `Retry-After` away. But `GET /v1/graph` — which `lib/graph.ts` calls for the
- * "/" finder landing — does not only fail during restarts: it SHEDS. Beyond
- * `@graph_corpus_max_concurrency` (4) concurrent derivations it answers 503
- * `graph_corpus_busy` with `retry-after: 12`
- * (`@graph_corpus_retry_after_seconds`), and it holds each slot for a WHOLE
- * derivation — measured live on guerrilla at 10.18/10.38/10.57/10.76s for four
- * concurrent reads, against 2.45-3.36s serial-warm.
- *
- * That shed reaches the RETRYABLE path (503 is in `TRANSIENT_STATUS`, and
- * `errorEnvelope` does not recognise its `{ok,reason,retry_after,message}`
- * body as a definitive `{error:…}` answer), so the ladder does fire — it just
- * fires at roughly t+0, t+1 and t+3, all three inside the first ~10.2s hold,
- * all three shed. `fetchCorpusGraph` then degrades to an empty graph and the
- * landing paints a blank canvas, having been told exactly how long to wait and
- * ignored it.
- *
- * The extracted `templates/search-starter` fork got this fix in #12956; this
- * is the origin it was extracted from, which never did.
+ * WHY. The fixed 1s/2s ladder is sized for an API RESTART. `GET /v1/graph`
+ * (the "/" finder landing, via `lib/graph.ts`) also SHEDS: past
+ * `@graph_corpus_max_concurrency` concurrent derivations it answers 503
+ * `graph_corpus_busy` with `retry-after: 12` and holds each slot for a whole
+ * derivation (~10s). A ladder that ignores that header retries inside the hold
+ * and is shed every time, so `fetchCorpusGraph` degrades to an empty graph.
  *
  * WHY THIS IS NOT A VERBATIM PORT — THE DEADLINE. The fork's SSR runs at
  * DEPLOY time on a box with no request deadline, so waiting 12s twice (24s
@@ -41,8 +27,8 @@
  * afford — would pin a render for an hour. The header is ADVICE; this is the
  * bound that keeps it advice.
  *
- * 20s clears the ~10.8s worst-case hold measured above with room for one slot
- * generation of jitter.
+ * 20s clears the ~10.8s worst-case `/v1/graph` slot hold with room for one
+ * slot generation of jitter.
  */
 export const MAX_RETRY_AFTER_MS = 20_000;
 
@@ -89,8 +75,8 @@ export function parseRetryAfterMs(
  * THE `max` IS THE WHOLE POINT. Obeying the header alone would let an upstream
  * SHORTEN the restart-window coverage the fixed ladder exists to provide (a
  * `Retry-After: 0` during a BEAM bounce would turn the ladder into a hot loop).
- * Ignoring it — the behaviour before this fix — makes the ladder retry into a
- * wall the server already told us about. Take both seriously: never sooner than
+ * Ignoring it makes the ladder retry into a wall the server already told us
+ * about. Take both seriously: never sooner than
  * we planned, never sooner than we were asked.
  */
 export function retryDelayMs(

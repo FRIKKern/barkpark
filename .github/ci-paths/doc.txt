@@ -92,7 +92,8 @@ design/emit.mjs
 # its modules, imported and re-exported by design/emit.mjs.
 design/emit/**
 design/check.mjs
-# its Parts, one module each, run in order by check.mjs.
+# its Parts, one module each, run in order by check.mjs, and the
+# --selftest body (check/selftest.mjs) that forces each Part to fail.
 design/check/**
 # the ONE Part A artifact no other glob here reaches. check.mjs Part A
 # adjudicates 28 generated artifacts; 27 are matched by a pattern in this
@@ -103,9 +104,6 @@ design/check/**
 cloud/priv/static/styleguide.html
 # the BarkUI sheet, a whole generated file no other glob here reaches.
 api/priv/barkui/tokens.css
-# check.mjs's own negative half. Without this glob a change that breaks the
-# selftest — or the selftest itself — never runs the step that executes it.
-design/check-selftest.mjs
 # ledger backfill enumerator + its offline selftest. Without this glob
 # a change to the pager never runs the arms that prove it cannot skip.
 scripts/merge-gate-backfill.mjs

@@ -32,8 +32,7 @@ tree differs from the derived evergreen theme, so both must move together.
 | `sync-evergreen.mjs` | By-hand pipeline step 2 (above) |
 | `emit.mjs`, `emit/` | The emitter; one `emit/*.mjs` module per surface |
 | `emit-manifest.json` | Generated: one hash per emitted region, so `check.mjs` can tell emitted bytes from hand edits |
-| `check.mjs`, `check/` | The drift gate. Each `check/part-*.mjs` is one check, run in import order; `check/state.mjs` holds the shared failure count |
-| `check-selftest.mjs` | Body of `check.mjs --selftest`: forces each part to fail and checks the gate reports it |
+| `check.mjs`, `check/` | The drift gate. Each `check/part-<topic>.mjs` is one check, named for what it checks (its output keeps the letter label, e.g. `Part A`), run in import order; `check/state.mjs` holds the shared failure count; `check/selftest.mjs` is the body of `check.mjs --selftest` (forces each part to fail and checks the gate reports it) |
 | `exemptions.json` | Frozen count of hand-written colour literals per file (a ratchet read by `check.mjs`) |
 | `paper-editor-mirror.mjs` | Owns the token mirror inside the paper editor's CSS bundle |
 | `reading-measure.mjs` | Measured reading widths per font, checked against the paper surface |

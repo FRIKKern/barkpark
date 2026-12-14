@@ -2,124 +2,27 @@
 // type-ladder derivation's REFUSAL CONTRACT.
 // Zero-dep (node:test + node:assert). Run: node design/ladder-refusal-conformance.test.mjs
 //
-// ============================================================================
-// HOW MANY IMPLEMENTATIONS THERE ARE, AND WHY EACH ONE IS THERE
-// ============================================================================
-// THREE, on origin/main ea2fac0b0d3fc18a207d38e19530f9af0a19773e (2026-09-15).
-// The count MOVES — it was TWO on 5ede2b636 — so it is measured, not memorised,
-// by the census arm at the bottom of this file, and the roster it checks against
-// is design/ladder-refusal-fixture.json's `implementations`. The shape-keyed
-// grep the census mechanises, with the control that proves it discriminates:
+// THE IMPLEMENTATIONS. design/ladder-refusal-fixture.json's `implementations` is
+// the roster: emit.mjs typeLadderFrom (design/emit/vocab.mjs), validate.mjs
+// chromeLadderAscending and web/__tests__/type-ladder-emitted.test.ts ladderFrom.
+// The census arm at the bottom finds every copy by its SHAPE (the tie-refusal
+// line), not by name: a name-keyed grep for `*Ladder*` functions also hits
+// derive.mjs neutralLadder/chromeLadder, which are OKLCH colour ladders.
 //
-//   $ git grep -n -E 'new Set\(steps\.map\(\(\[, ?size\]\) => size\)\)' origin/main
-//   design/emit.mjs                            typeLadderFrom        PR #18275
-//   design/validate.mjs                        chromeLadderAscending PR #18322
-//   web/__tests__/type-ladder-emitted.test.ts  ladderFrom            PR #18142
-//   (No line numbers, deliberately: scripts/new-lineref-check.sh reds a comment
-//   that introduces one, and a cited line goes stale the next time the file
-//   above it grows. Re-find each site with the grep, or by symbol name.)
-//   CONTROL — the same regex over design/tokens.json and design/derive.mjs
-//   (the two nearest look-alikes; derive.mjs has neutralLadder/chromeLadder,
-//   which are OKLCH COLOUR ladders, not type ladders): 0 hits, rc 1.
-//   CONTROL — the regex NARROWS: `new Set(` in those same three files is 2/3/1,
-//   i.e. six hits, of which this shape selects three.
-//
-// A NAME-KEYED GREP DOES NOT WORK HERE and the trap is worth recording:
-// `function .*[Ll]adder.*\(` over design/ + web/ returns SIX, three of them
-// unrelated (design/derive.mjs neutralLadder + chromeLadder, design/emit.mjs
-// webStatusLadderTs). The derivation is a SHAPE, not a name.
-//
-// ============================================================================
-// THE REMEDY IS A CONFORMANCE TABLE OVER DUPLICATED CODE, NOT A SHARED MODULE
-// ============================================================================
-// Stated explicitly because the obvious remedy is the wrong one, and because the
-// next reader will otherwise re-derive the argument the builder of PR #18322
-// already measured. There are TWO independent grounds:
-//
-// (1) THE DEPENDENCY CONTRACT (measured by #18322, restated here, NOT overturned).
-//     design/validate.mjs' header contract is "Dependency-free (Node built-ins
-//     only) … the W1.1 completeness gate; W1.2 emitters trust it", and
-//     design/emit.mjs CALLS typeLadderFrom AT MODULE SCOPE while also reading
-//     tokens.json, status-manifest.json, the themes directory and
-//     audit-actions.json at load. So `import { typeLadderFrom } from "./emit.mjs"`
-//     inside validate.mjs means that on a malformed type.chrome the throw happens
-//     INSIDE THE IMPORT and the validator dies with a stack trace instead of
-//     printing the numbered problem report that is its entire job — the one input
-//     it exists to grade is the one input that would break it. A shared
-//     design/type-ladder.mjs that emit.mjs re-exports fixes the module-scope half
-//     but not the second ground:
-//
-// (2) THE THREE ARE NOT ONE FUNCTION. They agree on WHICH inputs must be refused
-//     and on nothing else. emit.mjs sorts DESCENDING and THROWS. validate.mjs
-//     sorts ASCENDING and RETURNS { err } — it must, because it collects a
-//     numbered problem report and a throw on the first problem would hide the
-//     rest. The web copy sorts descending, throws, is TypeScript, and sits across
-//     a tree boundary with its own path-escape declaration. Folding them into one
-//     module forces validate.mjs to either adopt throw semantics (destroying the
-//     report) or wrap every call in try/catch (re-creating the divergence one
-//     layer up). The direction difference is already adjudicated in validate.mjs'
-//     LADDER_VERDICTS as ONE FACT KEPT TWICE, DERIVED.
-//
-// So the duplication stays and THIS FILE pins what actually has to agree: the
-// REFUSAL DECISION — for each malformed family, does this implementation refuse,
-// yes or no. That is transport-independent, so it survives (2), and it needs no
-// import, so it survives (1).
-//
-// ============================================================================
-// WHAT WAS ACTUALLY EXPOSED, WHICH IS NARROWER THAN "NOTHING FEEDS THEM"
-// ============================================================================
-// Measured at ea2fac0b0 before this file existed:
-//   emit.mjs typeLadderFrom      — 4 refusal arms, driven by check.mjs Part C2. COVERED.
-//   web ladderFrom               — 3 refusal arms in its own test: missing family,
-//                                  zero-rung, tied. NO NON-OBJECT ARM.
-//   validate.mjs chromeLadderAscending — ZERO refusal arms. Nothing anywhere fed it
-//                                  a malformed family; the cross-file census added
-//                                  by #18322 compares only the LISTS, which are
-//                                  identical on a well-formed tokens.json whatever
-//                                  the refusal semantics are.
-// So two of the three had partial cover from arms that could drift apart, and the
-// newest one had none. The fixture closes both: one list of families, no per-site
-// list to fall behind.
-//
-// ============================================================================
-// PROVEN ABLE TO FAIL BY MUTATION (2026-09-15, recorded with the mutation)
-// ============================================================================
-// Five mutations, each asserted LANDED (sha256 before != after) before anything
-// was measured and each restored byte-identical (sha256 back to the original).
-// Baseline in every case: this file 7/7, the web suite 7/7, check.mjs PASS,
-// validate.mjs exit 0.
-//
-//   M1  delete the tie guard in design/emit.mjs typeLadderFrom
-//       -> this file rc 1, 5 pass / 2 fail, message:
-//          'IMPLEMENTATION "emit" (design/emit.mjs typeLadderFrom) DIVERGED on
-//           ladder-refusal-fixture.json case "tied-size-family": it returned
-//           ["a","b"] instead of refusing.'
-//       -> design/check.mjs rc 1, Part C2 names the same implementation and case.
-//
-//   M2  make design/validate.mjs' tie branch `return { order: [] }`
-//       -> this file rc 1, 6 pass / 1 fail, naming "validate".
-//       AND, IN THE SAME RUN, `node design/validate.mjs` ON THE REAL TREE STILL
-//       EXITED 0. That is the whole exposure in one line: the mutation is
-//       invisible to every gate that compares only the lists, because on a
-//       well-formed tokens.json there is no tie to refuse.
-//
-//   M3  delete the tie guard in the web copy
-//       -> the WEB suite rc 1, 6 pass / 1 fail, naming "web".
-//
-//   M4  repoint the web driver's read at a different path (enrolment removed
-//       rather than the guard relaxed)
-//       -> this file rc 1, naming "web" as NO LONGER ENROLLED.
-//       THIS ARM CAUGHT A DEFECT IN ITSELF FIRST. The original predicate matched
-//       the raw file text, and the comment paragraph above the repointed read
-//       still named the fixture, so M4 passed 7/7 — a guard matching its own
-//       subject, in the one place a false green is worst. The predicate now
-//       strips comments and carries three controls of its own.
-//
-//   M5  delete one case from the fixture (the gate's own INPUT going blind)
-//       -> all three drivers red: this file rc 1, check.mjs rc 1, the web suite
-//          rc 1, each naming the shortfall. A conformance table whose fixture can
-//          be emptied is theatre.
-//
+// WHY A CONFORMANCE TABLE AND NOT A SHARED MODULE. Two grounds:
+// (1) validate.mjs is dependency-free by contract, and emit.mjs calls
+//     typeLadderFrom at module scope, so importing it would make a malformed
+//     type.chrome throw inside the import and the validator would die with a
+//     stack trace instead of printing its numbered problem report.
+// (2) The three agree only on WHICH inputs must be refused. emit.mjs sorts
+//     descending and throws; validate.mjs sorts ascending and returns { err }
+//     (a throw would hide the rest of its report); the web copy is TypeScript
+//     across a tree boundary with its own path-escape declaration.
+// So the duplication stays, and this file pins the REFUSAL DECISION: for each
+// malformed family in the fixture, does each implementation refuse? That needs
+// no import and is transport-independent. Without it, validate.mjs's refusal
+// arms are fed nothing: on a well-formed tokens.json there is no tie to refuse,
+// and the cross-file census compares only the lists.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -248,12 +151,9 @@ test("validate: the CONTROL — an unmutated copy exits 0 and prints no ladder r
 // This is a source census, and it is only as good as its control — so the same
 // predicate is run against a file that must NOT satisfy it.
 // ---------------------------------------------------------------------------
-// THE PREDICATE READS CODE, NOT PROSE, AND THAT WAS MEASURED THE HARD WAY. The
-// first version of this arm was `src.includes(FIXTURE_NAME)` over the raw file.
-// Repointing the web driver's readFileSync at a different path left it GREEN,
-// because the paragraph of comment ABOVE that line still names the fixture — a
-// grep matching its own subject, in the one place where a false green is worst.
-// So comments are stripped first, and the stripper has its own control below.
+// THE PREDICATE READS CODE, NOT PROSE: comments are stripped first, because a
+// comment naming the fixture above a repointed read would keep a de-enrolled
+// driver green. The stripper has its own control below.
 function stripComments(src) {
   let out = "";
   let i = 0;

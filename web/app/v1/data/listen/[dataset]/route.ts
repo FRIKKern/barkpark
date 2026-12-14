@@ -7,62 +7,24 @@ import { DOC_TYPES } from "@/lib/find";
  * Same-origin SSE proxy for the live-listen stream.
  *
  * `@barkpark/nextjs`'s client `<BarkparkLive/>` opens a streaming fetch against
- * `<origin>/v1/data/listen/<dataset>`. The upstream Phoenix endpoint
- * (`/v1/data/listen/:dataset`) is token-gated (private API), but the read token
- * is server-only and must never reach the browser. This handler bridges that:
- * it forwards the browser's query params + `Last-Event-ID`, injects the server
- * token, and pipes the upstream `text/event-stream` back — so the browser
- * subscribes same-origin with no token and no CORS.
+ * `<origin>/v1/data/listen/<dataset>`. The upstream endpoint is token-gated and
+ * the read token is server-only, so this handler forwards the browser's query
+ * params + `Last-Event-ID`, injects the server token, and pipes the upstream
+ * `text/event-stream` back: same-origin, no token in the browser, no CORS.
  *
- * INVARIANT: this demo reads exactly ONE configured dataset (`lib/config.ts`'s
- * `DATASET`), same as every other route in `web/`. The `[dataset]` path segment
- * is therefore checked against `DATASET` and any mismatch is refused with 404
- * BEFORE the privileged server token is attached to anything and BEFORE any
- * upstream fetch — this proxy is not a general-purpose forwarder for arbitrary
- * datasets, even though the upstream listen endpoint does its own per-token
- * redaction.
+ * INVARIANT: one dataset. The `[dataset]` segment must equal `lib/config.ts`'s
+ * `DATASET`; a mismatch is a 404 BEFORE the server token is attached or any
+ * upstream fetch runs. This is not a general-purpose forwarder.
  *
- * INVARIANT: this demo reads exactly ONE perspective — `published`, same as
- * every other read surface in `web/` (`lib/barkpark-client.ts`,
- * `lib/find-search.ts` and `components/live-bridge.tsx` all pin it;
- * `lib/papers.ts` states the intent outright: draft values never leak into the
- * reader). On THIS route that invariant is enforced by `clampToPublished`
- * below — a filter over the response bytes — NOT by the `perspective` query
- * param.
- *
- * WHY THE PARAM IS NOT THE CONTROL. The threat model is real and unchanged: the
- * browser connects with NO token, this handler attaches the privileged server
- * one, and the API clamps a caller to public/published content only because
- * that caller is ANONYMOUS. Adding the credential removes that clamp. But the
- * remedy of pinning `?perspective=published` never implemented it — measured on
- * the API, not assumed:
- *
- *   - `grep -c perspective \
- *      api/lib/barkpark_web/controllers/listen_controller.ex` -> 0.
- *   - `ListenController.listen/2` reads exactly ONE thing off `params`:
- *     `params["lastEventId"]`.
- *   - Neither `Barkpark.Content.EventLog` nor `Barkpark.Content.Broadcast` has
- *     a perspective concept either.
- *
- * So the pinned param is discarded upstream and the stream is whatever the
- * SERVER TOKEN can see. Drafts demonstrably flow: the API's own
- * `listen_controller_test.exs` seeds `drafts.l1`, replays it, and asserts it IS
- * emitted. The only filtering the API runs on this path is `Envelope.render`
- * field-visibility, computed against the CALLER CONTEXT — which here is the
- * server token, not the anonymous browser that actually receives the bytes.
- *
- * The REPLAY leg is the bigger half. `lastEventId` is caller-controlled and
- * forwarded untouched, and the controller falls back to it when no
- * `Last-Event-ID` header is present. `EventLog.replay_since/4` has NO publish
- * filter at all, so `?lastEventId=0` replays the dataset's entire
- * `mutation_events` table — whose `document` column is written as
- * `Envelope.render(doc, nil, :internal)`, the full INTERNAL snapshot.
- *
- * The `perspective` pin is KEPT below only as forward-compatibility for an API
- * that may one day grow the concept. IT DOES NOTHING TODAY. `clampToPublished`
- * is the actual control, and it is what the tests assert
- * (`web/__tests__/listen-proxy-draft-clamp.test.ts` reads the CLIENT's bytes;
- * `listen-proxy-perspective.test.ts` only pins the URL the handler wrote).
+ * INVARIANT: published only, like every other read surface in `web/`. Here it
+ * is enforced by `clampToPublished` (a filter over the response bytes), NOT by
+ * the `perspective` param: the upstream `ListenController` ignores that param,
+ * so the stream is whatever the SERVER TOKEN can see, drafts included. The
+ * replay leg is the larger risk: `lastEventId` is caller-controlled and
+ * `EventLog.replay_since/4` has no publish filter, so `?lastEventId=0` replays
+ * the dataset's whole `mutation_events` table (full `:internal` snapshots).
+ * `listen-proxy-draft-clamp.test.ts` asserts the bytes the client receives;
+ * `listen-proxy-perspective.test.ts` only pins the URL the handler wrote.
  *
  * DOCTRINE: a proxy that ADDS credentials must re-derive every constraint that
  * was implied by not having them. Caller-controlled inputs on this route, and
@@ -80,21 +42,14 @@ import { DOC_TYPES } from "@/lib/find";
  *   `x-barkpark-api-version`   | no — nothing in `api/lib`     | n/a (inert)
  *                              |   reads it; CORS-listed only  |
  *
- * `types`/`filter[...]` are forwarded and merely UNDOCUMENTED upstream, which is
- * not the same as clamped: if the API ever starts honouring them they become
- * caller-controlled selection under the server's credentials, and the body
- * filter — which judges every frame on its own payload — is what keeps that
- * safe rather than the forwarding rule.
+ * `types`/`filter[...]` are forwarded but undocumented upstream. If the API
+ * ever honours them, the body filter (which judges every frame on its own
+ * payload) is what keeps that safe, not the forwarding rule.
  *
- * Requires the Node.js runtime (streaming fetch) — and `BARKPARK_TOKEN`
- * with listen permission in the environment. Without the token, upstream 401s
- * and this returns 401 to the client (surfaced by <BarkparkLive/>).
- *
- * LIVENESS, honestly: `BarkparkWeb.Plugs.PublicRead` 403s a `public-read` token
- * on `listen` (it allows only `GET /v1/data/query|doc` and `/v1/graph`). So
- * depending on the deployed token's tier this route is either leaking drafts (a
- * read/write/admin token) or entirely dead (a public-read token). This change
- * fixes the first case and does not affect the second.
+ * Requires the Node.js runtime (streaming fetch) and `BARKPARK_TOKEN` with
+ * listen permission. Without the token, upstream 401s and this returns 401
+ * (surfaced by <BarkparkLive/>). `BarkparkWeb.Plugs.PublicRead` 403s a
+ * `public-read` token on `listen`, so with that token tier this route is dead.
  */
 
 export const runtime = "nodejs";

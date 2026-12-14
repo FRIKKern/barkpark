@@ -13,11 +13,13 @@
 // reference AND an `links` arrayOf-of-reference, both edge-extracted by
 // api/lib/barkpark/content/edges.ex. All reference values are BARE sibling
 // doc ids present in this same file — a dangling ref would surface as a
-// phantom node, so seed-lint.mjs fails the build on one.
+// phantom node. seed-lint.mjs checks for one, but no CI job runs it yet, so
+// run it by hand after regenerating.
 //
 // This generator is the authoring convenience; seed.json is the committed
 // source of truth and seed-lint.mjs validates it independently. Run:
 //   node templates/search-starter/scripts/gen-seed.mjs
+//   node templates/search-starter/scripts/seed-lint.mjs
 import { writeFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'

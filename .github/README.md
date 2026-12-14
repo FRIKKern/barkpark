@@ -22,6 +22,7 @@ means a script writes it and a check fails if it is edited by hand.
 | `comment-status-literal.allow` | Per-file count of test comments that repeat an HTTP status list | `scripts/comment-status-literal-check.sh` | ratchet |
 | `unreachable-assert-message.allow` | Per-file count of ExUnit `assert` messages that can never print | `scripts/unreachable-assert-message-check.sh` | ratchet |
 | `run-level-readers.allow` | Files allowed to read workflow-run feeds, with the reason | `scripts/run-level-reader-census.sh` | allow-list |
+| `main-push-workflows.txt` | Every workflow whose push arm reaches `main`, marked ALWAYS or CONDITIONAL | `scripts/main-verdict-presence.sh` (`--write-manifest` writes it), `main-gate-watch.yml` | generated |
 | `ci-pr-inventory.md` | Snapshot of which workflows run on PRs (dated; may be stale) | `scripts/ci-pr-inventory.py` writes it | generated snapshot |
 | `dependabot.yml` | Dependabot configuration | GitHub | config |
 

@@ -505,8 +505,10 @@ left edge is a margin accent (the artifact's own verdict device) and not a line
 in the page's vertical rhythm.
 
 ```sh
+# the artifact left the tree in #36780; read it from git first
+git show 8d4b23550:tooling/paper-excellence/evidence/erasure.html > /tmp/erasure.html
 node tooling/paper-excellence/rig/census.mjs \
-  tooling/paper-excellence/evidence/erasure.html --structural ".sec-head, .declaration"
+  /tmp/erasure.html --structural ".sec-head, .declaration"
 # → 59 rules, 8 HEAVY — 6 sec-head, 2 declaration frame
 ```
 

@@ -84,7 +84,7 @@ floor(Array.isArray(fixture.input.snapshot), "input.snapshot missing");
 
 /* ══ S2: the task-tracking / composition component family ══════════════════════
  *
- * Each type's web PROJECTOR (`web/lib/component-projections.ts`, which
+ * Each type's web PROJECTOR (`./support/component-projections.ts`, which
  * the deleted portable-doc.tsx fork once rendered FROM) must produce the SAME structural projection the
  * Elixir generator committed. deepEqual against the golden `expected` — EXACT,
  * never substring — so a web divergence from the shared truth reds here (matching
@@ -116,7 +116,7 @@ import {
   type ColumnsProjection,
   type TerminalProjection,
   type SectionProjection,
-} from "../lib/component-projections.ts";
+} from "./support/component-projections.ts";
 
 /** Load a `<type>.golden.json` fixture (input + expected projection). */
 function loadFixture(type: string): { input: Record<string, unknown>; expected: unknown } {

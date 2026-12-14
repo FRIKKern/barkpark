@@ -179,9 +179,10 @@ test("an error carrying a DIFFERENT barkpark code is not an unknown type", async
 
 test("SHIPPED (lib/get-document.ts): the fetch is routed through the ruling", () => {
   // `get-document.ts` imports `next/cache`, which does not resolve under bare
-  // `node --test`, so this reads the shipped bytes — the idiom
-  // `template-webhook-lazy.test.ts` uses. Without it, unwiring the call would
-  // leave every test above green while the silent 404 came back.
+  // `node --test`, so this reads the shipped bytes — the idiom of
+  // create-barkpark-app's tests/template-webhook-lazy.test.ts. Without it,
+  // unwiring the call would leave every test above green while the silent 404
+  // came back.
   const src = readFileSync(
     fileURLToPath(new URL("../lib/get-document.ts", import.meta.url)),
     "utf8",

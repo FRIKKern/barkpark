@@ -59,8 +59,8 @@ it is, and the body prints `prior N` unless the 45/55 blend actually happened.
 
 **`whatBreaks` was computed and never rendered.** It is now rendered, under the
 judgment marker, rather than dropped from `nodes.json` — the defect was that a
-judgment sat undisclosed, not that it existed, and `tooling/scope` and
-`tooling/map/what-breaks.mjs` read the same field.
+judgment sat undisclosed, not that it existed, and `tooling/scope` reads the
+same field.
 
 The document stamp carries the basis too: `goal_id` is
 `imp:<blended|prior>:<score>`, so a census can tell the two apart without
