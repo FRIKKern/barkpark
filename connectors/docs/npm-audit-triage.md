@@ -1,11 +1,27 @@
 # npm-audit triage — `@barkpark/connectors`
 
-> Documented-residual disposition. No `package.json` / `package-lock.json` edit is made.
-> Charter ruling: **D255** (`.claude/workflows/bp-connectors-charter.md`).
+> Began as a documented-residual triage with no `package.json` / `package-lock.json` edit
+> (2026-07-23, charter ruling **D255**, `.claude/workflows/bp-connectors-charter.md`). Both
+> chains have since been fixed by later edits; the TL;DR is the current state.
 
-## TL;DR
+## TL;DR — current state (lockfile as of `c3a283f7b`, 2026-11-13)
 
-`cd connectors && npm audit` reports **17 vulnerabilities — 15 moderate, 1 high, 1 critical**.
+- **Chain A (dev-only vitest tree): cleared.** `0ba52098b` (#5927, 2026-07-23) took vitest
+  2.1.9 → 4.1.10. The lockfile now has `vitest` 4.1.12, `vite` 8.3.7 and `@vitest/mocker` 4.1.12,
+  all devDependencies.
+- **Chain B (iMessage → OpenTelemetry): cleared without a downgrade.** `2c709e3d9` (#21239,
+  2026-10-03) added an `overrides` block for `@photon-ai/otel` in `package.json` that moves its
+  seven OpenTelemetry dependencies to 0.219.0 / 2.8.0. The lockfile now has `@opentelemetry/core`
+  2.8.0 (the advisory covers `<2.8.0`), and `chat-adapter-imessage` stays exact at 1.1.0. The
+  reachability tripwire below still runs.
+- Two lockfile-only passes cleared HIGH advisories outside both chains: `6ea916104` (undici,
+  nanoid; 2026-08-17) and `752da6fd6` (undici, devalue, nanoid, axios, grpc-js; 2026-10-02).
+- The last recorded `npm audit` result is **0** ("14 moderate -> 0", in `2c709e3d9`). This summary
+  was updated read-only from the lockfile; `npm audit` was not re-run, so run it for today's count.
+
+## The 2026-07-23 triage (history)
+
+At the time, `cd connectors && npm audit` reported **17 vulnerabilities — 15 moderate, 1 high, 1 critical**.
 **Every one of them has `fixAvailable.isSemVerMajor: true`.** That means `npm audit fix`
 *without* `--force` applies nothing — it is a **zero-diff no-op**; the only thing npm offers is
 `npm audit fix --force`, which would either jump two majors or *downgrade* a wired adapter.
@@ -66,6 +82,8 @@ this repo. The esbuild/vite advisories are likewise dev-server-in-the-loop condi
 `vitest run` never establishes.
 
 ### Fix verdict — do NOT apply here
+
+_Since applied as its own slice: `0ba52098b` (see the TL;DR)._
 
 The only automated fix is `vitest 2.1.9 → 4.1.10` — **two majors**, a test-runner migration with
 its own blast radius (config, mocking API, coverage). That is a deliberate slice, not an audit
@@ -157,6 +175,8 @@ to fail on an injected propagator caller.
 
 ### Fix verdict — NO available fix
 
+_Since fixed without the downgrade, by the `@photon-ai/otel` overrides in `2c709e3d9` (see the TL;DR)._
+
 npm's only "fix" is `chat-adapter-imessage 1.1.0 → 0.1.1`. That is a **downgrade** to a pre-rewrite
 release with an **incompatible dependency shape** (no `spectrum-ts`, different transport). **`1.1.0`
 is the newest published version** (`npm view chat-adapter-imessage dist-tags.latest` → `1.1.0`;
@@ -169,7 +189,7 @@ Tracked as arrival-gated residual **`connectors-imessage-otel-chain-residual`**.
 
 ---
 
-## What is NOT changed
+## What the 2026-07-23 change did not touch
 
 - **No `package.json` edit.** No dependency version is touched.
 - **No `package-lock.json` edit.** `git diff --stat package.json package-lock.json` is empty.
@@ -181,9 +201,8 @@ Tracked as arrival-gated residual **`connectors-imessage-otel-chain-residual`**.
 
 ```bash
 cd connectors
-npm audit                      # expect 17 (15 moderate/1 high/1 critical) until the backlog lands
-npm audit --json | jq '[.vulnerabilities[].fixAvailable.isSemVerMajor] | all'   # expect: true
-npm view chat-adapter-imessage dist-tags.latest                                 # still 1.1.0 → Chain B still no-fix
+npm audit                      # last recorded: 0 (2c709e3d9, 2026-10-03)
+npm view chat-adapter-imessage dist-tags.latest                                 # if still 1.1.0, keep the @photon-ai/otel overrides
 npx vitest run test/imessage-otel-baggage-reachability.test.ts                  # Chain B reachability tripwire — must stay green
 ```
 
@@ -192,8 +211,8 @@ it pins that the otel tree loads at import time in all profiles, and that the `p
 sink's only loaded caller is the operator-env reader (never the untrusted baggage propagator). A RED
 there is a real change in the residual's reachability — investigate before re-baselining the prose above.
 
-If either backlog task lands (`connectors-vitest-v4-major-bump` clears Chain A;
-`connectors-imessage-otel-chain-residual` clears Chain B once upstream ships a patched otel),
-re-run and update the counts above.
+If the `@photon-ai/otel` overrides are dropped or `chat-adapter-imessage` moves, re-run
+`npm audit` and update the TL;DR.
 
-_Audited 2026-07-23 against the committed `package-lock.json`._
+_Audited 2026-07-23 against the committed `package-lock.json`; TL;DR updated 2026-12-14 from the
+lockfile at `c3a283f7b`._
