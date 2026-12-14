@@ -81,7 +81,7 @@ module (anchor asserted to occur exactly once, diff asserted non-empty) and the
 case is proven to stop firing.
 
 ```bash
-node --test tooling/concept-map/ci-boundary.test.mjs   # 36 tests, the arms included
+node --test tooling/concept-map/ci-boundary.test.mjs   # 54 tests, the arms included
 ```
 
 ## A LOCAL RUN GATES NOTHING IN A COLD TREE — read this before wording a criterion
