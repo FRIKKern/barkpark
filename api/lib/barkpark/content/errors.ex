@@ -866,16 +866,16 @@ defmodule Barkpark.Content.Errors do
 
   defp build({:error, {:rev_mismatch, %{expected: _, actual: _} = details}}),
     do: %{
-      status: 412,
       code: "precondition_failed",
+      status: 412,
       message: "document revision mismatch",
       details: Map.take(details, [:expected, :actual, :id, :index])
     }
 
   defp build({:error, {:field_conflict, %{fields: [_ | _] = fields} = details}}),
     do: %{
-      status: 422,
       code: "field_conflict",
+      status: 422,
       message:
         "another editor changed #{Enum.join(fields, ", ")} since revision #{details[:expected]}",
       details: Map.take(details, [:fields, :expected, :actual, :id, :index])

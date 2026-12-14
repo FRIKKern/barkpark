@@ -86,6 +86,7 @@ the API actually returns for that code.
 | `malformed` | 400 | `2` | Request body/args were invalid. | `bad request: <message>` — name the arg. |
 | `invalid_filter` | 400 | `2` | Unknown filter operator, or a `filter[<key>]` the route cannot honour (`GET /v1/tasks`). | `invalid filter operator: <op>` — print the valid set from the message. |
 | `validation_failed` | 422 | `5` | Document failed schema validation. | `validation failed` — print `details`/`errors` paths. |
+| `field_conflict` | 422 | `5` | Another editor changed the fields in `details.fields`. | Fetch the document, merge those fields, and retry with the current `_rev`. |
 | `invalid_paper` | 422 | `5` | Bulldocs paper payload invalid. | `invalid paper: <message>`. |
 | `malformed_op` | 422 | `5` | Bulldocs block-op malformed. | `malformed op: <message>`. |
 | `invalid_op` | 422 | `5` | Bulldocs/PortableDoc op rejected. | `invalid op: <message>`. |

@@ -17,7 +17,7 @@ Builtins (scoped `/w/<ws>/p/<proj>/v1/…` URLs, not BuildURL): `bp make schema 
 - internal/cli/cli.go — func Execute
 - internal/cli/builtins.go — func runWhoami, func runCapabilities
 - internal/cli/paper_cmd.go — func runPaper
-- internal/cli/errors.go — codeExit (paper_exists: 6), classifyError, hint
+- internal/cli/errors.go — codeExit (field_conflict: 5, paper_exists: 6), classifyError, hint
 - internal/cli/make_cmd.go — func runMakeSchema
 - internal/cli/make_workflow.go — func renderDeployWorkflow, func runMakeWorkflow
 - internal/cli/seed_cmd.go — func runSeed, func generateDoc
