@@ -6,7 +6,7 @@
  * Each function maps an authored component block to the SAME structural
  * projection the Elixir generator emits into `<type>.golden.json` (a manifest-
  * derived element-tree of container_role / column·row roles / labels / glyph-
- * roles / nesting). CONSUMERS (measured): `__tests__/component-golden-parity.test.ts`
+ * roles / nesting). Its one consumer, `../component-golden-parity.test.ts`,
  * asserts each projection equals the committed golden fixture — so a web
  * divergence from the shared truth trips the freshness lock, never a hand-tuned
  * web-only assertion. The old web render fork (`portable-doc.tsx`) that once
@@ -14,7 +14,8 @@
  * board model (`task-board-columns.ts`) with it — the render path is the
  * single canonical `renderPortableDocument` from `@barkpark/react`
  * (see `components/paper-editor-doc.tsx`), so these projections have no
- * render-side consumer in web/ anymore; the parity spine is what they serve.
+ * render-side consumer in web/ anymore; the parity spine is what they serve,
+ * which is why this model lives under __tests__/support/.
  *
  * DECISION-1: structure is the shared truth; each surface asserts its native
  * realization of THIS projection. Pure TS (no React / DOM) so it runs under
@@ -89,7 +90,7 @@ import {
   MANIFEST_DEFAULT_ROLE,
   STATUS_LADDER,
   type LadderRow,
-} from "./status-ladder.gen.ts";
+} from "../../lib/status-ladder.gen.ts";
 
 export type { LadderRow };
 export { STATUS_LADDER };
