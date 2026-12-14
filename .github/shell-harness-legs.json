@@ -821,6 +821,26 @@
         "name": "every workflow run: body parses as shell, and no piped script exits mid-write",
         "run": "bash scripts/workflow-run-shell-check.sh",
         "env": {}
+      },
+      {
+        "name": "epic-cycle concurrency benchmark contract (40 tests, hermetic)",
+        "run": "python3 .codex/skills/epic-cycle/tests/test_run_concurrency_benchmark.py -v",
+        "env": {}
+      },
+      {
+        "name": "epic-cycle phase validator contract (53 tests, hermetic)",
+        "run": "python3 .codex/skills/epic-cycle/tests/test_validate_epic_cycle.py -v",
+        "env": {}
+      },
+      {
+        "name": "legendary-cycle validator contract (45 tests, hermetic)",
+        "run": "python3 .codex/skills/legendary-cycle/tests/test_validate_legendary_cycle.py -v",
+        "env": {}
+      },
+      {
+        "name": "CycleFleet B1 exporter keeps its live scope fence (6 tests, stub bp)",
+        "run": "python3 scripts/cycle/test_b1_scope_fence.py -v",
+        "env": {}
       }
     ]
   },
