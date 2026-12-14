@@ -75,8 +75,8 @@ defmodule Barkpark.PortableDoc.PlaceGoldensTest do
     html = Render.render_blocks(blocks, @grid)
     assert html =~ "bp-place--wide bp-place--compact"
     assert html =~ "--bp-wide-cols:12;--bp-compact-cols:4"
-    assert html =~ "--bp-wide-area:1 / 7 / 4 / 13;--bp-wide-z:0;--bp-wide-focal:25% 50%"
-    assert html =~ "--bp-compact-area:2 / 1 / 5 / 5;--bp-compact-z:0;--bp-compact-focal:75% 50%"
+    assert html =~ "--bp-wide-area:1 / 7 / 4 / 13;--bp-wide-z:1;--bp-wide-focal:25% 50%"
+    assert html =~ "--bp-compact-area:2 / 1 / 5 / 5;--bp-compact-z:1;--bp-compact-focal:75% 50%"
 
     css = Stylesheet.css()
     assert Render.render_document(blocks, @grid) =~ css
@@ -146,10 +146,25 @@ defmodule Barkpark.PortableDoc.PlaceGoldensTest do
     assert Regex.scan(~r/--bp-wide-order:(\d+)/, html, capture: :all_but_first) |> List.flatten() ==
              ~w(4 5 3 2 0 1 6)
 
-    assert html =~ "--bp-wide-order:0;--bp-wide-area:1 / 1 / 2 / 3;--bp-wide-z:0"
-    assert html =~ "--bp-wide-z:-2"
+    assert Regex.scan(~r/--bp-wide-z:(-?\d+)/, html, capture: :all_but_first) |> List.flatten() ==
+             ~w(4 5 3 2 0 1 6)
+
     assert html =~ "--bp-wide-area:6 / 1 / auto / -1"
     assert html =~ "--bp-wide-area:7 / 1 / auto / -1"
+  end
+
+  test "overlapping cells paint by starting row and column before z or source order" do
+    [section] = read_golden("09-focal")["blocks"]
+
+    places = %{
+      "dune-title" => %{"area" => [2, 2, 4, 5], "z" => -7},
+      "dune-image" => %{"area" => [1, 1, 3, 4], "z" => 9}
+    }
+
+    section = put_in(section, ["layout", "frames", "wide", "places"], places)
+    html = Render.render_block(section, @grid)
+    assert html =~ "--bp-wide-order:1;--bp-wide-area:2 / 2 / 4 / 5;--bp-wide-z:1"
+    assert html =~ "--bp-wide-order:0;--bp-wide-area:1 / 1 / 3 / 4;--bp-wide-z:0"
   end
 
   test "nested place sections compute independent visual orders" do
@@ -196,7 +211,8 @@ defmodule Barkpark.PortableDoc.PlaceGoldensTest do
           put_in(section, image ++ ["area"], [1, 1, 3, 14]),
           put_in(section, image ++ ["z"], "1;color:red"),
           put_in(section, image ++ ["focal"], [1.1, 0]),
-          put_in(section, ["layout", "frames", "tablet"], %{"cols" => 4})
+          put_in(section, ["layout", "frames", "tablet"], %{"cols" => 4}),
+          put_in(section, ["layout", "relations"], [%{"rel" => "follow", "block" => "dune-title"}])
         ] do
       assert {:error, _} = Validate.validate([legacy])
       assert Render.prepare_block(legacy, @grid)["layout"] == legacy["layout"]

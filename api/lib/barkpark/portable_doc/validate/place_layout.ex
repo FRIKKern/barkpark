@@ -33,20 +33,6 @@ defmodule Barkpark.PortableDoc.Validate.PlaceLayout do
 
   def errors(_block, _path), do: []
 
-  @doc "Check stored placement data before using its numbers in CSS, even on unvalidated reads."
-  def renderable?(%{"layout" => %{"frames" => frames}} = section) when is_map(frames) do
-    Enum.all?(frames, fn
-      {name, %{"cols" => cols} = frame} when name in ["wide", "compact"] ->
-        integer?(cols) and cols >= 1 and cols <= 48 and is_boolean(Map.get(frame, "ref", false)) and
-          is_map(Map.get(frame, "places", %{}))
-
-      _ ->
-        false
-    end) and errors(section, "") == []
-  end
-
-  def renderable?(_section), do: false
-
   defp frames(frames, path, ids) when is_map(frames) do
     refs = Enum.count(frames, fn {_name, frame} -> match?(%{"ref" => true}, frame) end)
 

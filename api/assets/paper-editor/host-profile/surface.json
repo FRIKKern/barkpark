@@ -514,6 +514,8 @@
       "bp-pipe",
       "bp-pipe-scroll",
       "bp-pipe__arr",
+      "bp-place",
+      "bp-place__cell",
       "bp-plink",
       "bp-plink__desc",
       "bp-plink__eyebrow",

@@ -3,7 +3,7 @@ defmodule Barkpark.PortableDoc.Render.SectionLayout do
 
   require Logger
 
-  alias Barkpark.PortableDoc.Validate.PlaceLayout
+  alias Barkpark.PortableDoc.Validate
 
   def grid(block, place_layout \\ :grid)
 
@@ -14,7 +14,7 @@ defmodule Barkpark.PortableDoc.Render.SectionLayout do
   end
 
   def grid(%{"type" => "section", "layout" => %{"mode" => "place"} = layout} = block, :grid) do
-    if PlaceLayout.renderable?(block) do
+    if Validate.valid_place_layout?(block) do
       locked =
         for name <- ["wide", "compact"],
             %{"places" => places} = frame <- [layout["frames"][name]],
@@ -72,8 +72,7 @@ defmodule Barkpark.PortableDoc.Render.SectionLayout do
           do: Enum.map_join(place["area"], " / ", &trunc/1),
           else: "#{last_line + rank - map_size(places)} / 1 / auto / -1"
 
-      layer = trunc(place["z"] || 0)
-      style = "#{prefix}-order:#{rank};#{prefix}-area:#{area};#{prefix}-z:#{layer}"
+      style = "#{prefix}-order:#{rank};#{prefix}-area:#{area};#{prefix}-z:#{rank}"
       {index, style <> focal(prefix, place["focal"])}
     end)
   end
