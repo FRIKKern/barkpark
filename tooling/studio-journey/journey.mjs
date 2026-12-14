@@ -1,19 +1,11 @@
 // journey.mjs — can a person ADD A THING PHYSICALLY in the Studio, in a real browser?
 //
 // ─────────────────────────────────────────────────────────────────────────────
-//  WHY THIS EXISTS (studio space-priority desk, wave 18)
+//  WHY THIS EXISTS
 // ─────────────────────────────────────────────────────────────────────────────
-//  The owner's report was "the buttons look inert and I cannot add things".
-//  Wave 17 found three real defects on that seam and fixed all three. The
-//  confirmation that the fix WORKS was then driven by hand, once, and written
-//  down as English. This epic has SIX logged overturns of exactly that shape:
-//  a prose walk that read as proof and was not one.
-//
-//  So the confirmation ships as an instrument. Every beat below is a binary the
-//  DOM or the API answers. Nothing here is a matter of taste, and nothing here
-//  is a sentence somebody typed about a screen they remember seeing.
-//
-//  A check that cannot open the artifact it certifies is not a check.
+//  The owner reported "the buttons look inert and I cannot add things". A fix
+//  confirmed once by hand, in prose, is not proof, so the confirmation is this
+//  instrument: every beat below is a binary the DOM or the API answers.
 //
 // ─────────────────────────────────────────────────────────────────────────────
 //  THE THREE LEGS
@@ -22,11 +14,12 @@
 //    AUTH      a login ticket is minted and redeemed, and an IDENTITY
 //              DISCRIMINATOR proves the session is the ADMIN one: the
 //              `[phx-click="shares-open"]` bar button renders only under
-//              `shares_admin?` (studio.html.heex:80). Without this assertion a
-//              session that silently degraded to anonymous walks a login page
-//              and reports green.
+//              `shares_admin?` (the Shares button in layouts/studio.html.heex).
+//              Without this assertion a session that silently degraded to
+//              anonymous walks a login page and reports green.
 //    DESK      the Structure column has rows, and `#item-paper` is a real
-//              `<button>` (panes.ex:380) — not a div wearing a click handler.
+//              `<button>` (`Panes.pane_item/1`), not a div wearing a click
+//              handler.
 //    CREATE    click `#item-paper`, POLL for `.pane-doc-item` rows, then click
 //              `button.pane-add-btn[phx-value-type="paper"]` and require the URL
 //              to carry a NEW document id. D227: never `--doc`, never "the first
@@ -38,7 +31,7 @@
 //              `_editor` existing (see THE THREE TRAPS below).
 //    TYPE      a heading and a paragraph are typed with real key events into
 //              the seeded `tpl-title` / `tpl-body` blocks
-//              (content/papers/template.ex:124).
+//              (`Papers.Template.maybe_seed/3`).
 //    PERSIST   the typed text is read back FROM THE API, not from the DOM.
 //    RELOAD    the page is reloaded and the heading is still there.
 //    PROVENANCE the served commit is stamped PRE and POST and must match.
@@ -124,7 +117,7 @@
 //
 //  3. THERE IS NO SAVE BUTTON. `[data-test-id="bp-paper-footer-save"]` is a
 //     `<span role="status" aria-live="polite">` with `tabIndex -1` and no
-//     accessible name (paper_editor.ex:395); clicking it does nothing.
+//     accessible name (paper_editor.ex footer); clicking it does nothing.
 //     Persistence is AUTOSAVE on a 300 ms debounce. And today a SUCCESSFUL save
 //     leaves that span EMPTY — a separate open defect — so nothing here reads
 //     its text. The persistence oracle is the API.
@@ -1078,14 +1071,14 @@ const ms = (n) => `${(n / 1000).toFixed(1)}s`;
 //  in-page probes (kept as named constants so a typo is one grep away)
 // ─────────────────────────────────────────────────────────────────────────────
 
-// TRAP 1's oracle. `blocks` is a real getter on <bp-paper-canvas>
-// (paper-editor/src/canvas/index.js:2113); `.ProseMirror` child count is the
-// second witness for a canvas that renders without repopulating the property.
+// TRAP 1's oracle. `blocks` is a real getter on <bp-paper-canvas> (in
+// paper-editor/src/canvas/index.js); `.ProseMirror` child count is the second
+// witness for a canvas that renders without repopulating the property.
 // `_editor` is reported ONLY so a failure can say "the element upgraded and
 // stayed empty" instead of "no editor" — it is never the gate.
 // `wrapper` is the run wrapper's id, `paper-canvas-<slug>-run-<n>`
-// (paper_editor.ex:665, PaperCanvas.run_id/2). It is how the harness proves the
-// canvas belongs to the document it just created — see CANVAS_FOR below.
+// (`PaperEditor.canvas_run/1`, PaperCanvas.run_id/2). It is how the harness
+// proves the canvas belongs to the document it just created (CANVAS_FOR).
 const CANVAS_STATE = `(function(){
   var el = document.querySelector("bp-paper-canvas");
   if (!el) return { host: false, ed: false, blocks: 0, pm: 0, wrapper: null };
@@ -1127,15 +1120,17 @@ const CANVAS_FOR = (docId) =>
 //   main.bp-paper-shell[data-test-id=studio-paper-shell]
 //     > article#paper-body-<slug>
 //       > .bp-paper-unrenderable[role=alert][data-test-id=paper-unrenderable-notice]
-// (components.ex:296 call site, components.ex:378 the component). There is NO
-// `.bp-paper-editor` ANYWHERE on that branch: `.bp-paper-editor` is the CANVAS
-// surface (paper_editor.ex:186) and a document that cannot render never reaches
-// it. So the old region lookup (`.bp-paper-editor || [data-test-id=studio-editor]`)
-// resolved to NULL, `visible_text_chars` was measured against nothing, and the
-// beat printed "WORDLESSLY BLANK" for a page whose server HTML carries the
-// shipped named state exactly once — measured on served 051112568, for BOTH id
-// forms. A count taken against a null region is not a low number, it is NO
-// MEASUREMENT, so the region that was actually measured is now REPORTED.
+// (studio_live/components.ex: called from `studio_paper_view/1`, the component
+// is `unrenderable_document_notice/1`). There is NO `.bp-paper-editor` ANYWHERE
+// on that branch: `.bp-paper-editor` is the CANVAS surface (the
+// `paper_block_editor_*` components in paper_editor.ex) and a document that
+// cannot render never reaches it. So the old region lookup
+// (`.bp-paper-editor || [data-test-id=studio-editor]`) resolved to NULL,
+// `visible_text_chars` was measured against nothing, and the beat printed
+// "WORDLESSLY BLANK" for a page whose server HTML carries the shipped named
+// state exactly once — measured on served 051112568, for BOTH id forms. A count
+// taken against a null region is not a low number, it is NO MEASUREMENT, so the
+// region that was actually measured is now REPORTED.
 const NAMED_STATE_SEL = "[data-test-id='paper-unrenderable-notice'], .bp-paper-unrenderable";
 const EDITOR_REGION_SEL = [
   ".bp-paper-editor", // the canvas surface (a renderable document)
@@ -1238,8 +1233,8 @@ async function legA(page, ctx, ledger, run) {
 
   // ── DESK ───────────────────────────────────────────────────────────────────
   // Structure rows must exist AND `#item-paper` must be a real <button>
-  // (panes.ex:380). A div wearing phx-click is not in the tab order, which is
-  // the whole reason the owner's controls read as inert.
+  // (`Panes.pane_item/1`). A div wearing phx-click is not in the tab order,
+  // which is the whole reason the owner's controls read as inert.
   let deskChecks;
   if (!authed) {
     deskChecks = [check("Structure rows present and #item-paper is a <button>", PENDING, "AUTH failed — nothing downstream is measurable")];
@@ -1291,7 +1286,7 @@ async function legA(page, ctx, ledger, run) {
   // Three separate checks, because "the create journey is broken" is useless and
   // "the click patched the URL and the pane column never arrived" is a bug
   // report. The click's own effect (Scope.select push_patches to
-  // studio_path(nav_path ++ [id]) — handlers/scope.ex:12) is asserted on the
+  // studio_path(nav_path ++ [id]) — handlers/scope.ex) is asserted on the
   // URL, which is observable even when the pane never renders.
   //
   // Document rows are polled for by CLASS, never by phx-click: Structure rows
@@ -1319,10 +1314,10 @@ async function legA(page, ctx, ledger, run) {
     }, SETTLE_CAP, ".pane-doc-item rows");
     // THE ADD-BUTTON SELECTOR TRAP. `.pane-add-btn[phx-value-type="paper"]` is
     // NOT unique: the airdrop share-access button carries the same class AND the
-    // same phx-value-type (components.ex:973), and it renders FIRST — so that
-    // selector clicks "Share access to paper" and opens a sheet while the driver
-    // believes it pressed "+". Pin the EVENT, which is the only unique thing:
-    // phx-click="new-document".
+    // same phx-value-type (the pane `:header_actions` in `studio_live_shell/1`),
+    // and it renders FIRST — so that selector clicks "Share access to paper"
+    // and opens a sheet while the driver believes it pressed "+". Pin the
+    // EVENT, which is the only unique thing: phx-click="new-document".
     const addSel = 'button.pane-add-btn[phx-click="new-document"][phx-value-type="paper"]';
     // Polled, not sampled: the header actions arrive with the pane's own patch,
     // and reading the name one tick too early reports "no accessible name" for a
@@ -1479,7 +1474,7 @@ async function legA(page, ctx, ledger, run) {
 
   // ── TYPE ───────────────────────────────────────────────────────────────────
   // The seeded template is [heading tpl-title (locked, role=title), empty
-  // paragraph tpl-body] — content/papers/template.ex:124. So the caret goes to
+  // paragraph tpl-body] — `Papers.Template.maybe_seed/3`. So the caret goes to
   // the end of the first ProseMirror child for the heading and the second for
   // the paragraph, and real key events do the rest.
   let typeChecks;
@@ -1692,13 +1687,13 @@ async function legB(page, ctx, ledger, run) {
 //
 //  2. IDENTITY THEN FABRICATES A DEAD ROW FOR EVERY plugin_link. A plugin entry
 //     is `<a id="plugin-link-…" class="pane-item nav-plugin-entry" href=…>`
-//     (components.ex:1192): it matches `.pane-item` so the census enumerates it,
-//     and it has NEITHER phx-value-id NOR aria-current, so both witnesses are
-//     structurally unavailable. Proven with a fixture anchor that really
-//     navigated and was reported DEAD. An anchor is attributed to its OWN href.
-//     And an anchor is a real page load, so the census RETURNS TO THE DESK
-//     afterwards and re-arms it: the row after one needed 2 presses, not 1,
-//     because it landed in a fresh dead mount.
+//     (the `:plugin_link` arm in studio_live/components.ex): it matches
+//     `.pane-item` so the census enumerates it, and it has NEITHER phx-value-id
+//     NOR aria-current, so both witnesses are structurally unavailable. Proven
+//     with a fixture anchor that really navigated and was reported DEAD. An
+//     anchor is attributed to its OWN href. And an anchor is a real page load,
+//     so the census RETURNS TO THE DESK afterwards and re-arms it: the row after
+//     one needed 2 presses, not 1, because it landed in a fresh dead mount.
 //
 //  3. AN UNNAMED BEAT IS SILENTLY UNASSERTED — see SELF_TEST_EXPECT's coverage
 //     guard. This leg's first version failed on /rot/ with five FAIL rows and the
@@ -1709,11 +1704,12 @@ async function legB(page, ctx, ledger, run) {
 //  pressed: "+" CREATES A DOCUMENT and the other two open a modal OVER the desk,
 //  so pressing any of them would litter the dataset or destroy the state the
 //  remaining rows are measured against. None of the three carries an `id` (two
-//  carry a data-test-id, the "+" carries neither — components.ex:1106/1116/1124),
-//  which is recorded, because a builder reaching for `#…` cannot address them at
-//  all. Each of those inventory rows carries a REAL assertion about its reason,
-//  so the day one of them stops being true the row goes red and says "re-decide"
-//  instead of quietly staying green.
+//  carry a data-test-id, the "+" carries neither — the pane `:header_actions` in
+//  `studio_live_shell/1`, studio_live/components.ex), which is recorded,
+//  because a builder reaching for `#…` cannot address them at all. Each of
+//  those inventory rows carries a REAL assertion about its reason, so the day
+//  one of them stops being true the row goes red and says "re-decide" instead of
+//  quietly staying green.
 //
 //  `.pane-section-header` IS NOT AN INVENTORY ROW — IT IS A TRIPWIRE. Measured
 //  on served c81b8e66d (guerrilla, 2026-09-06) it renders ZERO times on the
@@ -1722,7 +1718,8 @@ async function legB(page, ctx, ledger, run) {
 //  `.pane-section-header` today. Its only desk call site is the `:header ->` arm
 //  at api/lib/barkpark_web/live/studio/studio_live/components.ex:1434 and   (lineref-ok:
 //  the ruling is quoted VERBATIM, so its own citation cannot be paraphrased into
-//  symbol form; re-find the spot by the `:header ->` arm if the line moves)
+//  symbol form; the line has moved: the `:header ->` arm is now in
+//  `studio_live_shell/1`)
 //  `git grep 'type: :header' origin/main -- api/lib` returns ZERO producers — no
 //  pane builder emits a `:header` item, so the arm is unreachable and the zero
 //  count on guerrilla is correct. The harness used to assert a PASS-by-
@@ -1943,7 +1940,8 @@ function inventoryVerdict(rec) {
   // RULING (lead-studio-9, 2026-09-06): the deployed desk should NOT render
   // `.pane-section-header` today. Its only desk call site is the `:header ->`
   // arm at api/lib/barkpark_web/live/studio/studio_live/components.ex:1434 and   (lineref-ok:
-  // quoted VERBATIM from the ruling; re-find it by the `:header ->` arm)
+  // quoted VERBATIM from the ruling; the `:header ->` arm is now in
+  // `studio_live_shell/1`)
   // `git grep 'type: :header' origin/main -- api/lib` returns ZERO producers —
   // no pane builder emits a `:header` item, so the arm is unreachable and the
   // zero count on guerrilla is correct.
@@ -2409,9 +2407,9 @@ async function pressCensusRow(page, rec, deadline) {
 //  `phx-connected` is REFUTED as the discriminator IN BOTH DIRECTIONS (31/31
 //  presses landed while `connected === false` and 29 of them were honoured; the
 //  one probe that carried `phx-loading` is the one that was dropped) because the
-//  class is applied post-mount-diff at view.js:618. So this leg does not gate on
-//  the class and does not re-litigate the frame question — it presses early,
-//  reads the typed oracle, and reports.
+//  class is applied post-mount-diff (`hideLoader()` in LiveView's view.js). So
+//  this leg does not gate on the class and does not re-litigate the frame
+//  question — it presses early, reads the typed oracle, and reports.
 //
 //  THE REFUSAL IS PER-FIELD, AND THE DIRECTION IS WHY. It would be tidier to
 //  withhold everything a loaded host touched, and that tidiness would be wrong.
@@ -3315,9 +3313,10 @@ ${decoy}
  *  do — so the fixture agreed with a broken oracle and LEG B's false negative
  *  survived a green self-test. The real branch is
  *  `main.bp-paper-shell > article#paper-body-<slug> > .bp-paper-unrenderable`
- *  with NO `.bp-paper-editor` anywhere (components.ex:223/296/378), which is
- *  what is reproduced here: revert EDITOR_REGION_SEL to the two old selectors
- *  and /good/'s FOSSIL beats go red offline, by construction. */
+ *  with NO `.bp-paper-editor` anywhere (`studio_paper_view/1` in
+ *  studio_live/components.ex), which is what is reproduced here: revert
+ *  EDITOR_REGION_SEL to the two old selectors and /good/'s FOSSIL beats go red
+ *  offline, by construction. */
 function fixtureBlankHtml(site, id) {
   if (site === "rot") {
     return `<!doctype html><meta charset="utf-8"><title>fixture blank</title><body>
