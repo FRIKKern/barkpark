@@ -5,6 +5,7 @@ import type { Listing } from "@/lib/listings-data";
 import type { GraphMatch } from "@/lib/hovered-doc-context";
 import { canvas } from "@/lib/tokens.gen";
 import { pinLabelText, pinRadius } from "@/lib/pin-bounds";
+import { safeHref } from "@/lib/safe-href";
 
 /** Compose an alpha variant of an emitted `hsl(H S% L%)` token for Canvas2D
  *  (`hsl(H S% L% / a)`), so no fixed rgba/hex literal lives in this file. */
@@ -707,10 +708,11 @@ export function ListingsMap({
 
   /* ── render ────────────────────────────────────────────────────────────── */
 
-  const detailHref = (l: Listing): string | null => {
-    if (l.url) return l.url;
-    return null;
-  };
+  // `l.url` is CMS-authored and reaches an `<a href>`; React does not vet href
+  // schemes, so a `javascript:` or `data:` URL would run on click. Route it
+  // through the same scheme allow-list web uses (`lib/safe-href.ts`, a copy of
+  // web's); anything it refuses renders no anchor at all.
+  const detailHref = (l: Listing): string | null => safeHref(l.url) ?? null;
 
   return (
     <div

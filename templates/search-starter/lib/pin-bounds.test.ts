@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
 import { PIN_LABEL_MAX_GRAPHEMES, pinLabelText, pinRadius } from "./pin-bounds.ts";
+import { safeHref } from "./safe-href.ts";
 
 /**
  * Bounds on the caller-controlled geometry `components/listings-map.tsx` feeds
@@ -180,4 +181,57 @@ test("the radii the shipped app actually draws are unchanged", () => {
   assert.equal(pinRadius(false, 0), 5.5, "w=0 is falsy, as before");
   assert.equal(pinRadius(false, 0.2), 6, "finder's floor weight");
   assert.equal(pinRadius(false, 1), 8, "finder's ceiling weight");
+});
+
+/* ── the popover's "Website ↗" link is scheme-vetted ──────────────────────── */
+
+test("a hostile CMS url is refused before it reaches the popover's <a href>", () => {
+  for (const bad of [
+    "javascript:alert(1)",
+    "JaVaScRiPt:alert(1)",
+    "  javascript:alert(1)",
+    "java\tscript:alert(1)",
+    "data:text/html,<script>alert(1)</script>",
+    "vbscript:msgbox(1)",
+    "//evil.example",
+    "/\\evil.example",
+    "/\t/evil.example",
+  ]) {
+    assert.equal(safeHref(bad), undefined, `kept ${JSON.stringify(bad)}`);
+  }
+});
+
+test("an ordinary listing url is kept byte-identical", () => {
+  for (const ok of [
+    "https://example.com",
+    "http://example.com/path?q=1#x",
+    "mailto:post@example.com",
+  ]) {
+    assert.equal(safeHref(ok), ok);
+  }
+});
+
+test("a non-string or empty url yields no link", () => {
+  for (const junk of [undefined, null, 42, {}, "", "   "]) {
+    assert.equal(safeHref(junk), undefined);
+  }
+});
+
+test("FAIL-BEFORE: the shipped detailHref passed any url straight through", () => {
+  // What the popover's detailHref returned before the fix, verbatim.
+  const preFixDetailHref = (l: { url?: string }) => (l.url ? l.url : null);
+  assert.equal(preFixDetailHref({ url: "javascript:alert(1)" }), "javascript:alert(1)");
+});
+
+test("the popover link is wired to safeHref, not to the raw url", () => {
+  hasSource(
+    /import \{ safeHref \} from "@\/lib\/safe-href";/,
+    "must import safeHref from lib/safe-href",
+  );
+  hasSource(
+    /const detailHref = \(l: Listing\): string \| null => safeHref\(l\.url\) \?\? null;/,
+    "detailHref must route l.url through safeHref",
+  );
+  lacksSource(/return l\.url;/, "no path may return the raw CMS url");
+  lacksSource(/href=\{[^}]*\.url\b/, "no <a href> may take a raw .url");
 });
