@@ -14,14 +14,15 @@ defmodule Barkpark.PortableDoc.Spec do
 
   @path Path.expand("../../../priv/portable_doc/spec/blocks.schema.json", __DIR__)
 
-  @common %{"id" => :string, "locked" => :boolean, "role" => :string}
-
   def path, do: @path
 
   def json, do: Jason.encode!(ordered(schema()), pretty: true) <> "\n"
 
   def schema(fields \\ Fields.all(), aliases \\ Fields.aliases()) do
-    blocks = Map.new(fields, fn {type, own} -> {type, block(type, own, fields)} end)
+    # References are replaced before composition and have no render tier.
+    {refs, rendered} = Map.split(fields, ["field-ref"])
+    references = Map.new(refs, fn {type, own} -> {type, reference(type, own, fields)} end)
+    blocks = Map.new(rendered, fn {type, own} -> {type, block(type, own, fields)} end)
 
     alias_defs =
       Map.new(aliases, fn {spelling, {target, set}} ->
@@ -38,19 +39,28 @@ defmodule Barkpark.PortableDoc.Spec do
           "definitions.aliases holds the other spellings the reader accepts: each names " <>
           "its type (x-alias-of) and the fields the spelling forces (x-set), which " <>
           "override any stored value. definitions.constraints.declaration is the " <>
-          "vocabulary a document type uses to declare its structure.",
+          "vocabulary a document type uses to declare its structure. " <>
+          "definitions.references holds block and inline references resolved before rendering.",
       "type" => "object",
       "required" => ["type"],
-      "properties" => %{"type" => %{"enum" => Enum.sort(Map.keys(blocks) ++ Map.keys(aliases))}},
+      "properties" => %{"type" => %{"enum" => Enum.sort(Map.keys(fields) ++ Map.keys(aliases))}},
       "allOf" =>
         dispatch(blocks, "#/definitions/blocks/") ++
-          dispatch(alias_defs, "#/definitions/aliases/"),
+          dispatch(alias_defs, "#/definitions/aliases/") ++
+          dispatch(references, "#/definitions/references/"),
       "definitions" => %{
         "aliases" => alias_defs,
         "blocks" => blocks,
+        "references" => references,
         "inline" => %{
-          "description" =>
-            "An inline node (text, link, mark carrier). Its fields are not specified here.",
+          "description" => "An inline node. Only references specify fields beyond type.",
+          # Route inline references through the block walk so id uniqueness
+          # is checked across both positions by every schema consumer.
+          "allOf" =>
+            for(
+              type <- Map.keys(references),
+              do: expand({:if_const, "type", type, :block}, fields)
+            ),
           "type" => "object",
           "required" => ["type"],
           "properties" => %{"type" => %{"type" => "string"}}
@@ -67,6 +77,19 @@ defmodule Barkpark.PortableDoc.Spec do
         "then" => %{"$ref" => pointer <> name}
       }
     end
+  end
+
+  defp reference(type, own, fields) do
+    props = Map.new(own, fn {key, shape} -> {key, expand(shape, fields)} end)
+
+    %{
+      "type" => "object",
+      "description" =>
+        "Only the required keys are stored. The target value is resolved at read time.",
+      "properties" => Map.put(props, "type", %{"const" => type}),
+      "required" => ["type" | Enum.sort(Map.keys(own))],
+      "not" => %{"required" => ["value"]}
+    }
   end
 
   defp block(type, own, fields) do
@@ -94,13 +117,21 @@ defmodule Barkpark.PortableDoc.Spec do
   end
 
   defp properties(own, fields) do
-    @common
+    Fields.common()
     |> Map.merge(own)
     |> Map.new(fn {name, shape} -> {name, expand(shape, fields)} end)
   end
 
   defp tier!(type),
     do: Tiers.tier_of(type) || raise(ArgumentError, "#{type} has no tier in Tiers")
+
+  defp expand(:identifier, _fields), do: %{"type" => "string", "not" => %{"const" => ""}}
+
+  defp expand(:json_pointer, _fields),
+    do: %{
+      "type" => "string",
+      "description" => "RFC 6901 JSON Pointer. The empty string selects the root."
+    }
 
   defp expand(:any, _fields), do: %{}
   defp expand(:scalar, _fields), do: %{"type" => ["string", "number"]}

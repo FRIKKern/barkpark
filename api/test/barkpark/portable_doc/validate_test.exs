@@ -115,12 +115,12 @@ defmodule Barkpark.PortableDoc.ValidateTest do
     assert Validate.validate(doc) == :ok
   end
 
-  test "every type the schema names passes as a bare block" do
+  test "only field-ref requires fields beyond type" do
     types = read(Barkpark.PortableDoc.Spec.path())["properties"]["type"]["enum"]
     assert length(types) >= 80
 
-    for type <- types,
-        do: assert({type, Validate.validate(%{"blocks" => [%{"type" => type}]})} == {type, :ok})
+    assert Enum.reject(types, fn type -> Validate.validate([%{"type" => type}]) == :ok end) ==
+             ["field-ref"]
   end
 
   describe "order" do
