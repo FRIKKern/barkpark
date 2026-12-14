@@ -163,6 +163,31 @@ also run arbitrary repo code and are admitted. Almost no stored rerun is a bare
 rule the screen has. The cost: grip's own proof commands
 (`node --test tooling/grip/test/*.test.mjs`) can never be ledger rows.
 
+## Modules
+
+| Module | Job |
+|---|---|
+| `record.mjs` | the fact record and its write-time admission check (`admitFact`) |
+| `level.mjs` | pure grammar: derives a fact's authority level from its `rerun` command |
+| `binding.mjs` | pure read-time grammar: which tree a stored recipe's answer is about |
+| `rerun.mjs` | executor: refuses write-shaped commands, runs the rest, returns a verdict |
+| `adjudicate.mjs` | verdict engine: composes `record.mjs` admission and `rerun.mjs` execution |
+| `cli.mjs` | command-line face of the gate: adjudicate a file of facts, `--selftest` |
+| `screen.mjs` | fail-closed screen between the census and `/bin/sh` (`screenCommand`) |
+| `screen-shell.mjs` | shell-syntax and option-parser checks used by `screen.mjs` |
+| `screen-allow.mjs` | execution gate (`screenForExecution`): the screen plus the allow-list |
+| `exec.mjs` | the only shell in grip and pds; runs a command after `screen-allow.mjs` admits it |
+| `exec-fixed.mjs` | fixed programs with an argv, never a shell; re-exported by `exec.mjs` |
+| `mint.mjs` | turns a survey/verify fact into a storable ledger recipe |
+| `ledger.mjs` | the recipe store: write rows, `fold` the ledger, `--selftest` |
+| `leads.mjs` | read half: subsystem lookup that returns recipes, never values (`ledger.mjs leads`) |
+| `census.mjs` | re-runs stored recipes and reports which still answer |
+| `backfill.mjs` | one-shot minting run that filled the ledger by re-execution (D58); tests still import it |
+| `harvest.mjs` | (re)makes and gates the two committed fixtures under `fixtures/` |
+| `acceptance.mjs` | fires the six ratified level-skip specimens at the real adjudicator |
+| `provenance.mjs` | reports which tree grip itself ran from (root, HEAD, stale, dirty) |
+| `seal.mjs` | seal predicate for `truth-grip-epic`: exit 0 holds, 1 not yet, 2 infra |
+
 ## Run it
 
 ```bash

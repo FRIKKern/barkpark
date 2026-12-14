@@ -551,7 +551,7 @@ test("a command that outruns the sync ceiling is ASYNC-DEFERRED, never a failure
 });
 
 // ── 5. IT ACTUALLY EXECUTES ──────────────────────────────────────────────────
-// doc-truth's verifyCommand (verify-docs.mjs:883-897) returns "confirmed" when
+// doc-truth's verifyCommand (in verify-docs.mjs) returned "confirmed" when
 // the binary resolves on PATH, so it confirmed all four of these. Each must now
 // come back as something other than a pass.
 
@@ -618,8 +618,8 @@ test("write-shaped verbs are refused across the surface", () => {
 });
 
 test("a 'read-only' COMMENT is not evidence — coverage.mjs scan is refused anyway", () => {
-  // coverage.mjs documents `scan` as "(read-only)" at line 8 and writes
-  // coverage-report.json at line 75. The classifier trusts the read, not the doc.
+  // coverage.mjs once documented `scan` as "(read-only)" while it rewrote
+  // coverage-report.json. The classifier trusts the read, not the doc.
   const s = classifySafety("node tooling/research-coverage/coverage.mjs scan");
   assert.equal(s.safe, false);
   assert.match(s.reason, /known writer/);

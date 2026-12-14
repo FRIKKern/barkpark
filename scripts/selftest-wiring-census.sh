@@ -347,16 +347,12 @@ scripts/merge-gates-elixir-anchor-check.sh
 scripts/pds-blind-spot-check.sh
 scripts/pds-charter-ledger-sweep.sh
 scripts/pds-climb-preflight.sh
-scripts/pds-control-char-census.sh
 scripts/pds-door-census.sh
 scripts/pds-draft-only-task-census.sh
 scripts/pds-draft-twin-sweep.sh
-scripts/pds-export-drift-watch.sh
 scripts/pds-live-bp-write-receipt.sh
 scripts/pds-pre-gate-papers-check.sh
 scripts/pds-published-artifact-door.sh
-scripts/pds-stranded-draft-cause.sh
-scripts/pds-task-anchor-report.sh
 scripts/reap-test-databases.sh
 scripts/registration-sample.sh
 scripts/registry-impact-check.sh

@@ -1120,7 +1120,7 @@ glob_to_ere() {
 # declared. That is correct as far as it goes and it stops one layer short of
 # the truth, because the declared script then enumerates a GLOB of its own:
 #
-#     scripts/pds-door-census.sh:554
+#     scripts/pds-door-census.sh, instrument_paths():
 #       for g in 'scripts/pds-*.sh' 'scripts/pds-*.exs' 'tooling/pds/*.mjs'
 #
 # So the api test's real input is the FAMILY, and nine of its members happened
