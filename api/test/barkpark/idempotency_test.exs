@@ -12,6 +12,16 @@ defmodule Barkpark.IdempotencyTest do
       assert byte_size(a) == 64
     end
 
+    test "account keys bind tenant IDs and dataset even when the routed path is unchanged" do
+      hash = fn actor -> Idempotency.hash_key("key", actor, "POST", "/same/path") end
+      account = hash.({:user, "id", "workspace", "project", "dataset"})
+      refute account == hash.("id")
+      refute account == hash.({:user, "other", "workspace", "project", "dataset"})
+      refute account == hash.({:user, "id", "other", "project", "dataset"})
+      refute account == hash.({:user, "id", "workspace", "other", "dataset"})
+      refute account == hash.({:user, "id", "workspace", "project", "other"})
+    end
+
     test "differs when any input changes" do
       base = Idempotency.hash_key("k1", "tok", "POST", "/path")
       refute base == Idempotency.hash_key("k2", "tok", "POST", "/path")

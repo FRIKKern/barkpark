@@ -52,7 +52,7 @@ defmodule BarkparkWeb.Plugs.RequireBearerOrSessionToken do
 
           {:error, conn} ->
             case account_session?(conn) do
-              true -> require_account_csrf(conn)
+              true -> conn |> require_account_csrf() |> admit_account()
               false -> unauthorized(conn)
             end
         end
@@ -121,6 +121,22 @@ defmodule BarkparkWeb.Plugs.RequireBearerOrSessionToken do
     case conn.assigns[:current_user_via] do
       :bearer -> conn
       _ -> require_csrf_header(conn)
+    end
+  end
+
+  defp admit_account(%Plug.Conn{halted: true} = conn), do: conn
+
+  defp admit_account(conn) do
+    case conn.assigns do
+      %{
+        current_user: %{id: id},
+        current_user_session: %Barkpark.Accounts.UserSession{user_id: id}
+      }
+      when is_binary(id) ->
+        put_private(conn, :verified_account_id, id)
+
+      _ ->
+        conn
     end
   end
 

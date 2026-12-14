@@ -3,7 +3,7 @@ defmodule BarkparkWeb.Plugs.Idempotency do
   Server-side Idempotency-Key dedup — CLAIM-FIRST.
 
   When a mutating request (`POST`/`PUT`/`PATCH`/`DELETE`) carries an
-  `Idempotency-Key` header, the key row for `(raw_key, token_id, method, path)`
+  `Idempotency-Key` header, the key row for the actor, scope, method, path and key
   is atomically CLAIMED before the handler runs (`Idempotency.claim/2`). This
   closes the concurrency gap: two in-flight duplicates can never both execute a
   non-idempotent mutation.
@@ -17,8 +17,9 @@ defmodule BarkparkWeb.Plugs.Idempotency do
   claim so a retry can re-claim, unless the write already
   committed (`Barkpark.Idempotency`, "A write that committed and then answered
   a fault"): then the 5xx is cached and replayed, and it and every replay carry
-  `Idempotency-Committed: true`. Requires `RequireToken` to have
-  assigned `:api_token` upstream.
+  `Idempotency-Committed: true`. Tokens keep their original key format. An
+  account needs `RequireBearerOrSessionToken` admission and a scoped write
+  grant before it can claim or replay a response.
 
   Every mount binds the key to the request the action will read (the chat
   send in ChatController and the router's `:idempotent` and `:scoped_mutate`
@@ -44,8 +45,10 @@ defmodule BarkparkWeb.Plugs.Idempotency do
   alias Barkpark.Content.Errors
   alias Barkpark.Idempotency
   alias BarkparkWeb.MutateController
+  alias BarkparkWeb.Plugs.RequireWritePermission
 
   @methods ~w(POST PUT PATCH DELETE)
+  @committed_header "idempotency-committed"
 
   def init(opts) do
     if Keyword.get(opts, :bind_request, true) != true,
@@ -62,26 +65,7 @@ defmodule BarkparkWeb.Plugs.Idempotency do
   pairs never hash alike.
   """
   @spec bound_scope(String.t(), term()) :: String.t()
-  def bound_scope(scope, params) when is_binary(scope) do
-    digest =
-      params
-      |> canonical()
-      |> Jason.encode!()
-      |> then(&:crypto.hash(:sha256, &1))
-      |> Base.encode16(case: :lower)
-
-    scope <> ":" <> digest
-  end
-
-  # Every map becomes `%{"m" => sorted pairs}` and nothing else becomes a map,
-  # so an encoded object always marks a map: the form is one-to-one.
-  defp canonical(%{__struct__: _} = struct), do: struct |> Map.from_struct() |> canonical()
-
-  defp canonical(%{} = map),
-    do: %{"m" => map |> Enum.map(fn {k, v} -> [to_string(k), canonical(v)] end) |> Enum.sort()}
-
-  defp canonical(list) when is_list(list), do: Enum.map(list, &canonical/1)
-  defp canonical(other), do: other
+  defdelegate bound_scope(scope, params), to: Idempotency
 
   @doc """
   The path a request-bound mount hashes: `path_info` joined, with each segment
@@ -112,13 +96,13 @@ defmodule BarkparkWeb.Plugs.Idempotency do
   def release_on_send(conn), do: put_private(conn, :idempotency_release_on_send, true)
 
   defp handle(conn, raw_key, opts) do
-    case conn.assigns[:api_token] do
+    case actor(conn) do
       nil ->
         unauthorized(conn)
 
-      token ->
+      actor ->
         {scope, path} = claim_identity(conn, opts)
-        hash = Idempotency.hash_key(raw_key, token.id, conn.method, path)
+        hash = Idempotency.hash_key(raw_key, actor, conn.method, path)
 
         case Idempotency.claim(hash, scope) do
           :claimed -> hold_and_register_complete(conn, hash, scope)
@@ -126,6 +110,26 @@ defmodule BarkparkWeb.Plugs.Idempotency do
           :in_progress -> refuse(conn, :idempotency_key_in_use)
           :mismatch -> refuse(conn, :idempotency_key_reused)
         end
+    end
+  end
+
+  defp actor(%{assigns: %{api_token: %{id: id}}}) when is_binary(id), do: id
+
+  defp actor(conn) do
+    with user_id when is_binary(user_id) <- conn.private[:verified_account_id],
+         true <- RequireWritePermission.granted?(conn),
+         %{id: workspace_id} when is_binary(workspace_id) <- conn.assigns[:current_workspace],
+         %{id: project_id, workspace_id: ^workspace_id} when is_binary(project_id) <-
+           conn.assigns[:current_project] do
+      dataset =
+        case conn.params["dataset"] do
+          name when is_binary(name) -> name
+          _ -> Barkpark.Content.paper_default_dataset()
+        end
+
+      {:user, user_id, workspace_id, project_id, dataset}
+    else
+      _ -> nil
     end
   end
 
@@ -195,9 +199,22 @@ defmodule BarkparkWeb.Plugs.Idempotency do
   # The claimed hash is held for this request so the write's transaction can
   # mark it committed; before_send forgets it on every send.
   defp hold_and_register_complete(conn, hash, scope) do
-    Idempotency.hold(hash)
+    Idempotency.hold(hash, crash_receipt(conn))
     register_complete(conn, hash, scope)
   end
+
+  defp crash_receipt(%{private: %{verified_account_id: _}} = conn) do
+    error =
+      Errors.to_envelope({:error, "The write committed but its response is unavailable."}, conn)
+
+    %{
+      status: 500,
+      body: Jason.encode!(%{error: Map.delete(error, :status)}),
+      headers: %{@committed_header => "true", "content-type" => "application/json"}
+    }
+  end
+
+  defp crash_receipt(_conn), do: nil
 
   defp register_complete(conn, hash, scope) do
     register_before_send(conn, fn sent ->
@@ -217,7 +234,7 @@ defmodule BarkparkWeb.Plugs.Idempotency do
 
         sent.status < 500 ->
           body = IO.iodata_to_binary(sent.resp_body || "")
-          headers = sent.resp_headers || []
+          headers = receipt_headers(sent)
           cache_response(hash, scope, sent.status, body, headers)
           sent
 
@@ -227,7 +244,10 @@ defmodule BarkparkWeb.Plugs.Idempotency do
     end)
   end
 
-  @committed_header "idempotency-committed"
+  defp receipt_headers(%{private: %{verified_account_id: _}} = sent),
+    do: Enum.reject(sent.resp_headers, fn {name, _} -> name == "set-cookie" end)
+
+  defp receipt_headers(sent), do: sent.resp_headers || []
 
   # A 5xx (or no answer): released so the retry runs, unless the write
   # committed, in which case the answer is recorded and replayed. A recorded
@@ -236,7 +256,7 @@ defmodule BarkparkWeb.Plugs.Idempotency do
   # even though the answer is an error (task-dbee0d3a56ab4459).
   defp settle_fault(hash, scope, sent) do
     body = IO.iodata_to_binary(sent.resp_body || "")
-    headers = [{@committed_header, "true"} | sent.resp_headers || []]
+    headers = [{@committed_header, "true"} | receipt_headers(sent)]
 
     case Idempotency.settle_fault(hash, scope, sent.status, body, headers) do
       :recorded -> put_resp_header(sent, @committed_header, "true")

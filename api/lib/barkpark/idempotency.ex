@@ -42,8 +42,10 @@ defmodule Barkpark.Idempotency do
   if and only if the write committed. `release/1` deletes only `"pending"`
   rows, so a committed row survives the 5xx, which is then recorded and
   replayed (`settle_fault/5`). A committed row with no recorded answer (the
-  process died before before_send) is never reclaimed: it answers
-  `:in_progress` until it is swept.
+  process died before before_send) is never reclaimed. Account writes store
+  a fallback fault in the write transaction. Once the pending lease expires,
+  a retry can replay that receipt even if the request never sent an answer.
+  Token writes without a fallback answer `:in_progress` until swept.
 
   Limits, by design:
 
@@ -76,10 +78,10 @@ defmodule Barkpark.Idempotency do
 
   @held_key :barkpark_idempotency_held_key
 
-  @doc "Hold `hash` for this request process: the claim a write here may mark committed."
-  @spec hold(String.t()) :: :ok
-  def hold(hash) when is_binary(hash) do
-    Process.put(@held_key, hash)
+  @doc "Hold the claim and optional crash receipt for this request's transaction."
+  @spec hold(String.t(), nil | %{status: integer(), body: binary(), headers: map()}) :: :ok
+  def hold(hash, fallback \\ nil) when is_binary(hash) do
+    Process.put(@held_key, {hash, fallback})
     :ok
   end
 
@@ -94,7 +96,12 @@ defmodule Barkpark.Idempotency do
   The hash this request process claimed, or nil. The chat send leases its turn
   under it, so a resend meets the first lease (task-3c949e2977c56597).
   """
-  def held_key, do: Process.get(@held_key)
+  def held_key do
+    case Process.get(@held_key) do
+      {hash, _} -> hash
+      nil -> nil
+    end
+  end
 
   @doc """
   Mark the held key's pending row `"committed"`. Call it as the LAST statement
@@ -108,10 +115,10 @@ defmodule Barkpark.Idempotency do
       nil ->
         :none
 
-      hash ->
+      {hash, fallback} ->
         query = from(k in Key, where: k.key_hash == ^hash and k.state == "pending")
 
-        case Repo.update_all(query, set: [state: "committed"]) do
+        case Repo.update_all(query, set: committed_fields(fallback)) do
           {1, _} ->
             :telemetry.execute([:barkpark, :idempotency, :marked_committed], %{count: 1}, %{
               key_hash: hash
@@ -123,6 +130,12 @@ defmodule Barkpark.Idempotency do
             :none
         end
     end
+  end
+
+  defp committed_fields(nil), do: [state: "committed"]
+
+  defp committed_fields(%{status: status, body: body, headers: headers}) do
+    [state: "committed", status_code: status, response_body: body, response_headers: headers]
   end
 
   @doc """
@@ -161,10 +174,47 @@ defmodule Barkpark.Idempotency do
     end
   end
 
+  @doc """
+  A verified account owns its keys across login sessions, within the resolved
+  tenant and dataset. Encode the tuple without delimiters, in a namespace
+  distinct from the original token hashes, which remain valid across deploys.
+  """
+  def hash_key(raw_key, {:user, user_id, workspace_id, project_id, dataset}, method, path)
+      when is_binary(user_id) and is_binary(workspace_id) and is_binary(project_id) and
+             is_binary(dataset) do
+    {:user, user_id, workspace_id, project_id, dataset, method, path, raw_key}
+    |> :erlang.term_to_binary(minor_version: 2)
+    |> then(&:crypto.hash(:sha256, &1))
+    |> Base.encode16(case: :lower)
+  end
+
   def hash_key(raw_key, token_id, method, path) do
     material = "#{raw_key}|#{token_id}|#{method}|#{path}"
     :crypto.hash(:sha256, material) |> Base.encode16(case: :lower)
   end
+
+  @doc "Bind a claim to canonical parameters, distinguishing objects from lists of pairs."
+  @spec bound_scope(String.t(), term()) :: String.t()
+  def bound_scope(scope, params) when is_binary(scope) do
+    digest =
+      params
+      |> canonical()
+      |> Jason.encode!()
+      |> then(&:crypto.hash(:sha256, &1))
+      |> Base.encode16(case: :lower)
+
+    scope <> ":" <> digest
+  end
+
+  defp canonical(%{__struct__: _} = struct), do: struct |> Map.from_struct() |> canonical()
+
+  defp canonical(%{} = map) do
+    pairs = Enum.map(map, fn {key, value} -> [to_string(key), canonical(value)] end)
+    %{"m" => Enum.sort(pairs)}
+  end
+
+  defp canonical(list) when is_list(list), do: Enum.map(list, &canonical/1)
+  defp canonical(other), do: other
 
   @doc """
   Claim an idempotency row whose payload identity is carried by `scope`.
@@ -278,21 +328,30 @@ defmodule Barkpark.Idempotency do
     end
   end
 
-  defp resolve_row(%Key{state: "completed"} = row, _hash, _scope, _now, _attempt) do
-    {:replay,
-     %{status: row.status_code, body: row.response_body, headers: row.response_headers || %{}}}
-  end
+  defp resolve_row(%Key{state: "completed"} = row, _hash, _scope, _now, _attempt),
+    do: replay(row)
 
-  # The write committed but no answer was recorded (the request process died
-  # before before_send). Never reclaimed: running it again is the duplicate
-  # this state exists to stop. It answers 409 until the sweep removes it.
-  defp resolve_row(%Key{state: "committed"}, _hash, _scope, _now, _attempt), do: :in_progress
+  defp resolve_row(
+         %Key{state: "committed", status_code: status} = row,
+         _hash,
+         _scope,
+         now,
+         _attempt
+       )
+       when is_integer(status) do
+    if stale?(row.inserted_at, now), do: replay(row), else: :in_progress
+  end
 
   defp resolve_row(%Key{state: "pending", inserted_at: ts}, hash, scope, now, attempt) do
     if stale?(ts, now), do: reclaim(hash, scope, now, attempt), else: :in_progress
   end
 
   defp resolve_row(_row, _hash, _scope, _now, _attempt), do: :in_progress
+
+  defp replay(row) do
+    {:replay,
+     %{status: row.status_code, body: row.response_body, headers: row.response_headers || %{}}}
+  end
 
   # Atomically take over a stale (crashed) pending reservation. The WHERE clause
   # re-checks state+age so only ONE concurrent reclaimer wins; a loser re-resolves.
