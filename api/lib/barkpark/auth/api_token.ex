@@ -15,6 +15,8 @@ defmodule Barkpark.Auth.ApiToken do
 
   schema "api_tokens" do
     field :token_hash, :string
+    field :token_class, :string
+    belongs_to :project, Barkpark.Tenancy.Project, type: :binary_id
     field :label, :string
     field :dataset, :string, default: "production"
     # true only when the mint request NAMED `dataset` (task-4418b517649a58ce).
@@ -106,6 +108,8 @@ defmodule Barkpark.Auth.ApiToken do
     ])
     |> validate_required([:token_hash])
     |> unique_constraint(:token_hash)
+    |> check_constraint(:token_class, name: :proposal_session_scope)
+    |> foreign_key_constraint(:project_id)
     |> check_constraint(:seat_scope, name: :api_tokens_seat_scope_check)
     # FK-abort containment (Felix W18, the W13 changeset-FK-abort scar-class —
     # sibling of MediaFile/Event/SchemaDefinition/Document). Both columns are

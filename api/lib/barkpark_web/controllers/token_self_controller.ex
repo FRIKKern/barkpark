@@ -28,10 +28,8 @@ defmodule BarkparkWeb.TokenSelfController do
   same moment. It is computed on each read, so a changed policy shows here
   on the next call.
 
-  `publish` follows the seat's write, except on a draft-only seat: a
-  `contributor` writes drafts but cannot publish, unpublish or delete a
-  published document, and `seat_capabilities/3` reports that as
-  `publish: false`. It is spelled out so a client need not know the rule.
+  `seat_capabilities/3` reports `propose`, `write` and `publish` independently.
+  Clients should not infer publishing authority from write access.
   """
   use BarkparkWeb, :controller
 
@@ -90,7 +88,7 @@ defmodule BarkparkWeb.TokenSelfController do
           %{
             workspace: %{id: ws.id, slug: ws.slug},
             role: membership.role,
-            can: with_publish(TenancyAuth.seat_capabilities(user, membership, ws.id))
+            can: TenancyAuth.seat_capabilities(user, membership, ws.id)
           }
         ]
     end
@@ -134,13 +132,8 @@ defmodule BarkparkWeb.TokenSelfController do
       membership ->
         %{
           role: membership.role,
-          can: with_publish(TenancyAuth.seat_capabilities(token, membership, ws_id))
+          can: TenancyAuth.seat_capabilities(token, membership, ws_id)
         }
     end
   end
-
-  # A seat that writes also publishes, unless seat_capabilities/3 already
-  # answered `publish` (a contributor seat writes drafts but never publishes).
-  defp with_publish(%{write: write} = can), do: Map.put_new(can, :publish, write)
-  defp with_publish(can), do: can
 end

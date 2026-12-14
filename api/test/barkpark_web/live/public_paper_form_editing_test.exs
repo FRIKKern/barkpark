@@ -35,7 +35,7 @@ defmodule BarkparkWeb.PublicPaperFormEditingTest do
         raw,
         "Public form editing",
         @dataset,
-        ["read", "write"],
+        ~w(read write publish),
         Barkpark.TenancyFixtures.default_workspace_id!()
       )
 

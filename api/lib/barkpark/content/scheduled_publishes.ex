@@ -224,7 +224,8 @@ defmodule Barkpark.Content.ScheduledPublishes do
   `{:error, :schedule_exists}`.
   """
   def resume(id, dataset, publish_at, opts) when is_binary(id) and is_binary(dataset) do
-    with {:ok, row} <- fetch(id, dataset, opts),
+    with :ok <- Barkpark.Content.LiveWriteGate.check_seat(opts),
+         {:ok, row} <- fetch(id, dataset, opts),
          :ok <- paused(row),
          {:ok, at} <- future_time(publish_at || row.publish_at) do
       Repo.transaction(fn ->

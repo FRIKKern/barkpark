@@ -24,7 +24,7 @@ defmodule BarkparkWeb.PaperOpsControllerTest do
     project = create_project!(ws)
 
     member_raw = "po-member-#{System.unique_integer([:positive])}"
-    {:ok, member} = Auth.create_token(member_raw, "po-member", @dataset, ["read", "write"])
+    {:ok, member} = Auth.create_token(member_raw, "po-member", @dataset, ~w(read write publish))
     {:ok, _} = TenancyAuth.create_membership(ws.id, member.id, "member", "api_token")
 
     reader_raw = "po-reader-#{System.unique_integer([:positive])}"
@@ -313,7 +313,10 @@ defmodule BarkparkWeb.PaperOpsControllerTest do
       {:ok, user} = Accounts.register_user(%{email: email, password: "a-long-enough-password-1"})
 
       owned_raw = "po-owned-#{System.unique_integer([:positive])}"
-      {:ok, owned} = Auth.create_token(owned_raw, "owned app token", @dataset, ["read", "write"])
+
+      {:ok, owned} =
+        Auth.create_token(owned_raw, "owned app token", @dataset, ~w(read write publish))
+
       {:ok, owned} = owned |> Ecto.Changeset.change(owner_user_id: user.id) |> Repo.update()
       # A user-owned token's seat decision requires TWO rows (Tenancy.Auth's
       # own `holder_seat_decision/3`): the token's OWN membership (its seat)

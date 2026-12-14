@@ -41,7 +41,7 @@ defmodule BarkparkWeb.PaperNestedDefaultReplayTest do
         raw,
         "Nested default replay",
         @dataset,
-        ["read", "write"],
+        ~w(read write publish),
         Barkpark.TenancyFixtures.default_workspace_id!()
       )
 

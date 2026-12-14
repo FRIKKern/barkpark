@@ -28,16 +28,47 @@ defmodule BarkparkWeb.Plugs.BoundDataset do
   """
 
   alias Barkpark.Auth.ApiToken
+  alias Barkpark.Tenancy
 
   @filled :bound_dataset_filled
 
   @spec resolve(Plug.Conn.t(), term()) :: {:ok, Plug.Conn.t()} | {:error, :forbidden_dataset}
   def resolve(conn, token) do
-    case ApiToken.bound_dataset(token) do
-      nil -> {:ok, conn}
-      bound -> decide(conn, bound, requested(conn))
+    with {:ok, conn} <- bind_project(conn, token) do
+      case ApiToken.bound_dataset(token) do
+        nil -> {:ok, conn}
+        bound -> decide(conn, bound, requested(conn))
+      end
     end
   end
+
+  def bind_project(conn, %ApiToken{token_class: "b3_propose"} = token) do
+    case conn.path_params do
+      %{"workspace_slug" => workspace, "project_slug" => project} ->
+        match_project(conn, token, Tenancy.get_project(workspace, project))
+
+      %{"workspace_slug" => _} ->
+        {:error, :forbidden_dataset}
+
+      _ ->
+        if match?(["v1", "chat" | _], conn.path_info) do
+          {:ok, conn}
+        else
+          match_project(conn, token, Tenancy.get_project_by_id(token.project_id))
+        end
+    end
+  end
+
+  def bind_project(conn, _token), do: {:ok, conn}
+
+  defp match_project(
+         conn,
+         %{workspace_id: ws, project_id: id},
+         %{workspace_id: ws, id: id} = project
+       ),
+       do: {:ok, Plug.Conn.assign(conn, :current_project, project)}
+
+  defp match_project(_conn, _token, _project), do: {:error, :forbidden_dataset}
 
   @doc "Remove the `dataset` param `resolve/2` filled in. A no-op otherwise."
   @spec unfill(Plug.Conn.t()) :: Plug.Conn.t()

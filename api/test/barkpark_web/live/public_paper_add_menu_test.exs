@@ -16,7 +16,7 @@ defmodule BarkparkWeb.PublicPaperAddMenuTest do
         token,
         "public add menu",
         "production",
-        ["read", "write"],
+        ~w(read write publish),
         Barkpark.TenancyFixtures.default_workspace_id!()
       )
 

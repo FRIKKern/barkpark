@@ -21,9 +21,7 @@ defmodule Barkpark.Content.LiveWriteGate do
   callers without a draft-only seat pass unchanged; see
   `Barkpark.Tenancy.Auth.publish_refused?/2`.
 
-  A token holding `write` without `publish` is draft-only too (gh-36046). One
-  minted before the cutover still passes here, and the response carries a
-  `publish_permission_deprecated` warning (`Barkpark.Auth.PublishPermission`).
+  A token holding `write` without `publish` is draft-only regardless of age.
   Both decisions go through `Barkpark.Tenancy.Auth.check_publish_seat/2`:
   the content kernel may reach `Tenancy.Auth`, not `Barkpark.Auth`
   (tooling/concept-map/boundary-baseline.json).

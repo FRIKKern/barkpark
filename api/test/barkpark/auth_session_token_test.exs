@@ -5,9 +5,9 @@ defmodule Barkpark.AuthSessionTokenTest do
 
   The contract: the loopback credential is a REAL `kind: "api"` ApiToken (so
   `verify_token/1` accepts it — an Access grant token is PROVEN rejected
-  there), with curated `read`/`write` permissions (never admin, never
+  there), with curated `read`/`propose`/`chat` permissions (never admin, never
   share-edit-*, never caller-supplied), a session-grade TTL (hours — NOT
-  `clamp_ttl/1`'s 7-day share floor), workspace scoping, NO membership row,
+  `clamp_ttl/1`'s 7-day share floor), workspace scoping, no seat without a project,
   and an up-front `Tenancy.Auth.authorize/3` gate on the MINTER. The Session
   revokes it (idempotently) and removes the temp mcp-config in BOTH
   terminate/2 clauses; the TTL is only the crash backstop.
@@ -65,10 +65,7 @@ defmodule Barkpark.AuthSessionTokenTest do
       assert String.starts_with?(raw, "bpcs_")
       assert token.label == "claude-session #{sid}"
       assert token.workspace_id == ws.id
-      # curated REAL permissions — the loopback's task/doc/search verbs ride
-      # the ordinary tiers, and `chat` reaches /v1/chat (herd-s4); NEVER admin,
-      # NEVER opaque share perms.
-      assert Enum.sort(token.permissions) == ["chat", "read", "write"]
+      assert Enum.sort(token.permissions) == ~w(chat propose read)
       refute Auth.has_permission?(token, "admin")
       refute Enum.any?(token.permissions, &String.starts_with?(&1, "share-edit-"))
       # kind stays "api", so the single verify_token chokepoint accepts it
@@ -128,11 +125,11 @@ defmodule Barkpark.AuthSessionTokenTest do
                  permissions: ["admin"]
                )
 
-      assert Enum.sort(token.permissions) == ["chat", "read", "write"]
+      assert Enum.sort(token.permissions) == ~w(chat propose read)
       refute Auth.has_permission?(token, "admin")
     end
 
-    test "the minted token gets NO membership row (share-token posture)",
+    test "a session without a project gets no workspace seat",
          %{minter: minter} do
       assert {:ok, {_raw, token}} =
                Auth.create_claude_session_token(minter, Ecto.UUID.generate())

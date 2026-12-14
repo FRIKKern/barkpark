@@ -30,10 +30,11 @@ delete/archive/restore/reinstate; not self-revoke): audited; 403 on
 | Permission | Grants | Surfaces |
 |---|---|---|
 | `read` | Reads on private datasets/schemas | `…/v1/data/query/*` `/media` |
-| `write` | Mutations | `POST …/v1/data/mutate/:dataset` |
-| `publish` | Live-row changes; old `write` tokens until `:publish_permission_cutover` | `publish_refused?/2` |
+| `propose` | Proposals only, no edits | `b3_propose` sessions |
+| `write` | Draft edits and deletes | `POST …/v1/data/mutate/:dataset` |
+| `publish` | With `write`: live changes and scheduling, regardless of token age | `publish_refused?/2` |
 | `public-read` | Anonymous-level GET reads | `"public-read" in permissions` (`PublicRead`); also satisfies `:read`. Mint: `mix barkpark.rotate_public_read` / `POST …/v1/tokens` |
-| `chat` | Drive `/v1/chat` sessions of THIS workspace | `/v1/chat/*`; 403 if unbound; minted only by `create_chat_token/3` |
+| `chat` | Workspace chat | `/v1/chat/*`; `bpcs_` sessions carry only `read propose chat` in one workspace, project and dataset |
 | `ops` | Bokbasen publishing | `/admin/onixedit/bokbasen` |
 | `admin` | The above + plugin-settings reveal/audit, secrets + webhooks (both tiers), flat schema CRUD (scoped: `write` + admin seat) | `/studio/settings`, `/v1/schemas/*`, `/v1/plugins/settings/*`, `/v1/secrets/*`, `/v1/webhooks/*` |
 
@@ -46,7 +47,6 @@ delete/archive/restore/reinstate; not self-revoke): audited; 403 on
 `ops`, `read`, `write`, `publish`; `ops` is separate so Bokbasen
 operators never see `client_secret`) and confers **no membership**.
 
-Three tiers:
 `RequireAdmin`: `admin` permission plus admin authority in the bound token's
 workspace or a workspace-less PAT owner's; a workspace-less
 machine token needs no seat. `Tenancy.Auth.authorize/3`: seat AND
@@ -54,9 +54,8 @@ machine token needs no seat. `Tenancy.Auth.authorize/3`: seat AND
 `workspace_admin?/2` checks the seat role and, for owned tokens without the
 global `admin` permission, the owner's workspace admin authority.
 
-Flat admin routes can act instance-wide (e.g. `SecretController`
-pins `:global`). Workspace admin routes must resolve the target slug and
-check the caller's authority there with `workspace_admin?/2`.
+Flat admin routes can act instance-wide. Workspace admin routes check
+`workspace_admin?/2` on the resolved target.
 
 `admin` must never enter the `chat` literal: `RequireChatAccess`
 resolves it to `:global`, stamping `owner_workspace_id = NULL`
@@ -92,8 +91,7 @@ session. Public papers open anonymously. Token editing requires `:write`.
 → RequireAdmin; `:require_platform_operator` → RequirePlatformOperator, THIRD
 on `[:api, :require_admin]` (instance-global only).
 
-Mount every **flat** (`/v1/…`) admin route on `:flat_admin_api`, which
-*replaces* `:api`: `[:api, :require_admin]` hits the bug class above.
+Mount flat admin routes on `:flat_admin_api` instead of `:api`.
 `DeriveWorkspaceFromToken` is no-op-if-set: *after*
 `AssignDefaultScope` it does nothing; `FlatAdminTenancyTest` reds on a swap.
 

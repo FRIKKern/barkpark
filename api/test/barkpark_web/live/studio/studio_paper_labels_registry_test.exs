@@ -30,7 +30,9 @@ defmodule BarkparkWeb.Studio.StudioPaperLabelsRegistryTest do
     {:ok, _} =
       Auth.create_token(@admin, "labels admin", @dataset, ["read", "write", "admin"], ws_id)
 
-    {:ok, _} = Auth.create_token(@member, "labels member", @dataset, ["read", "write"], ws_id)
+    {:ok, _} =
+      Auth.create_token(@member, "labels member", @dataset, ~w(read write publish), ws_id)
+
     TagRegistry.register!(@dataset)
 
     {:ok, _} =

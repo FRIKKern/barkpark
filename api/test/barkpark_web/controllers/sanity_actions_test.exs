@@ -34,7 +34,7 @@ defmodule BarkparkWeb.SanityActionsTest do
       )
 
     raw = "sa-#{suffix}"
-    {:ok, token} = Auth.create_token(raw, "sa", @dataset, ["read", "write"])
+    {:ok, token} = Auth.create_token(raw, "sa", @dataset, ~w(read write publish))
     {:ok, _} = TenancyAuth.create_membership(ws.id, token.id)
 
     {:ok, slug: ws.slug, scope: scope, writer: raw}

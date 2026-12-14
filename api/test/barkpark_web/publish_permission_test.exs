@@ -4,10 +4,8 @@ defmodule BarkparkWeb.PublishPermissionTest do
 
   A token holding `write` without `publish` writes drafts and is refused every
   change to the published row with the normal 403 `publish_not_permitted`. A
-  token with `publish`, or with `admin`, publishes. Tokens minted before the
-  cutover (`config :barkpark, :publish_permission_cutover`) keep publishing
-  until it passes, and each such publish carries a
-  `publish_permission_deprecated` warning.
+  token with `write` and `publish`, or with `admin`, publishes. The legacy
+  cutover setting cannot grant publishing authority.
 
   Each door is tried with a draft-only token (refused, nothing published) and
   with the same token shape plus `publish` (the control: the write lands). The
@@ -30,10 +28,6 @@ defmodule BarkparkWeb.PublishPermissionTest do
   setup do
     previous = Application.get_env(:barkpark, :publish_permission_cutover)
     on_exit(fn -> Application.put_env(:barkpark, :publish_permission_cutover, previous) end)
-
-    # Past the cutover unless a test says otherwise: a `write` token is
-    # draft-only.
-    cutover!(DateTime.add(DateTime.utc_now(), -3600, :second))
 
     ws_id = default_workspace_id!()
 
@@ -196,18 +190,17 @@ defmodule BarkparkWeb.PublishPermissionTest do
       assert_refused(conn)
     end
 
-    test "a schedule made before the cutover is refused when it runs after", %{ws_id: ws_id} do
-      {_raw, token} = token!(ws_id, ["read", "write"], minted_at: ~U[2026-11-01 00:00:00.000000Z])
+    test "a schedule is refused if the scheduler loses publish before it runs", %{ws_id: ws_id} do
+      {_raw, token} = token!(ws_id, ~w(read write publish))
       id = new_id()
       draft!(id)
       scope = [caller_context: CallerContext.from_token(token), workspace_id: ws_id]
 
-      cutover!(DateTime.add(DateTime.utc_now(), 30 * 86_400, :second))
       at = DateTime.add(DateTime.utc_now(), 3600, :second)
 
       assert {:ok, row} = ScheduledPublishes.schedule(@type_name, id, @dataset, at, scope)
 
-      cutover!(DateTime.add(DateTime.utc_now(), -60, :second))
+      token |> ApiToken.changeset(%{permissions: ~w(read write)}) |> Repo.update!()
       assert {:ok, %{status: "refused"}} = ScheduledPublishes.run(row.id)
       refute published?(id)
     end
@@ -347,56 +340,16 @@ defmodule BarkparkWeb.PublishPermissionTest do
     end
   end
 
-  describe "the cutover (criterion 2)" do
-    test "a write token minted before the cutover publishes, with a deprecation warning",
-         %{ws_id: ws_id} do
-      cutover = DateTime.add(DateTime.utc_now(), 30 * 86_400, :second)
-      cutover!(cutover)
-      {raw, _} = token!(ws_id, ["read", "write"], minted_at: ~U[2026-11-01 00:00:00.000000Z])
+  describe "legacy cutover configuration" do
+    test "a future cutover does not grant an older writer permission to publish", %{ws_id: ws_id} do
+      cutover!(DateTime.add(DateTime.utc_now(), 30 * 86_400, :second))
+      {raw, token} = token!(ws_id, ~w(read write), minted_at: ~U[2026-11-01 00:00:00.000000Z])
       id = new_id()
       draft!(id)
 
-      body =
-        json_response(mutate(raw, [%{"publish" => %{"id" => id, "type" => @type_name}}]), 200)
-
-      assert published?(id), "the pre-cutover token could not publish during the grace"
-
-      deprecations = Enum.filter(body["warnings"] || [], &(&1["code"] == @warning))
-
-      assert length(deprecations) == 1,
-             "expected one #{@warning} warning, got: #{inspect(body["warnings"])}"
-
-      [warning] = deprecations
-      assert warning["severity"] == "warning"
-
-      assert warning["message"] =~ DateTime.to_iso8601(cutover),
-             "the warning does not name the cutover: #{warning["message"]}"
-    end
-
-    test "after the date the same token gets 403", %{ws_id: ws_id} do
-      cutover!(DateTime.add(DateTime.utc_now(), 30 * 86_400, :second))
-      {raw, _} = token!(ws_id, ["read", "write"], minted_at: ~U[2026-11-01 00:00:00.000000Z])
-      [before, later] = [new_id(), new_id()]
-      draft!(before)
-      draft!(later)
-
-      assert json_response(
-               mutate(raw, [%{"publish" => %{"id" => before, "type" => @type_name}}]),
-               200
-             )
-
-      cutover!(DateTime.add(DateTime.utc_now(), -60, :second))
-      assert_refused(mutate(raw, [%{"publish" => %{"id" => later, "type" => @type_name}}]))
-      refute published?(later), "the token still published after the cutover"
-    end
-
-    test "a token minted after the cutover date gets no grace" do
-      cutover = DateTime.add(DateTime.utc_now(), 30 * 86_400, :second)
-      cutover!(cutover)
-      minted_after = DateTime.add(cutover, 60, :second)
-
-      assert PublishPermission.verdict(["read", "write"], minted_after) == :refused
-      assert PublishPermission.verdict(["read", "write"], DateTime.utc_now()) == :grace
+      assert TenancyAuth.authorize(token, ws_id, :publish) == {:error, :forbidden}
+      assert_refused(mutate(raw, [%{"publish" => %{"id" => id, "type" => @type_name}}]))
+      refute published?(id)
     end
 
     test "the verdict table" do
@@ -408,6 +361,8 @@ defmodule BarkparkWeb.PublishPermissionTest do
             {["read", "write", "admin"], :granted},
             {["admin"], :granted},
             {["read", "write"], :refused},
+            {["read", "publish"], :refused},
+            {["read", "propose", "chat"], :refused},
             {["read"], :unchanged},
             {["tasks"], :unchanged},
             {["read", "write", "chat"], :refused},

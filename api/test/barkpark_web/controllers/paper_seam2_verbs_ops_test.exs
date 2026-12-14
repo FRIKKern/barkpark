@@ -177,7 +177,7 @@ defmodule BarkparkWeb.PaperSeam2VerbsOpsTest do
       ws = create_workspace!("s2v-#{System.unique_integer([:positive])}")
       project = create_project!(ws)
       raw = "s2v-member-#{System.unique_integer([:positive])}"
-      {:ok, member} = Auth.create_token(raw, "s2v-member", @dataset, ["read", "write"])
+      {:ok, member} = Auth.create_token(raw, "s2v-member", @dataset, ~w(read write publish))
       {:ok, _} = TenancyAuth.create_membership(ws.id, member.id, "member", "api_token")
       %{ws: ws, project: project, raw: raw}
     end

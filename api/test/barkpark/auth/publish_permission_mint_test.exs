@@ -1,11 +1,7 @@
 defmodule Barkpark.Auth.PublishPermissionMintTest do
   @moduledoc """
-  The mints that act for a seat that publishes carry `publish` (gh-36046), so
-  they keep publishing after `:publish_permission_cutover`:
-
-    * the Studio chat loopback token, when its minter may publish there;
-    * a workspace-admin seat token, which the widened
-      `api_tokens_seat_scope_check` admits.
+  A Studio chat session never inherits publishing rights. A workspace-admin
+  seat token still carries `publish`.
 
   And a cutover that does not parse says so at boot.
   """
@@ -60,33 +56,31 @@ defmodule Barkpark.Auth.PublishPermissionMintTest do
   end
 
   describe "the Studio chat loopback token" do
-    test "carries `publish` when its token minter holds `publish` or `admin`" do
+    test "never inherits `publish` when its token minter holds `publish` or `admin`" do
       ws = workspace!()
 
       for perms <- [["read", "write", "publish"], ["read", "write", "admin"]] do
-        assert chat_perms(token!(ws, perms, "member"), ws) == ~w(chat publish read write),
-               "a #{inspect(perms)} minter's chat token should publish"
+        assert chat_perms(token!(ws, perms, "member"), ws) == ~w(chat propose read)
       end
     end
 
-    test "carries `publish` for a user minter in a seat that publishes" do
+    test "never inherits `publish` for a user minter in a seat that publishes" do
       ws = workspace!()
 
       for role <- ~w(owner admin member) do
-        assert chat_perms(user!(ws, role), ws) == ~w(chat publish read write),
-               "a #{role} user's chat token should publish"
+        assert chat_perms(user!(ws, role), ws) == ~w(chat propose read)
       end
     end
 
-    test "stays draft-only for a `write`-only token or a contributor seat" do
+    test "stays proposal-only for a `write`-only token or a contributor seat" do
       ws = workspace!()
 
-      assert chat_perms(token!(ws, ["read", "write"], "member"), ws) == ~w(chat read write)
+      assert chat_perms(token!(ws, ["read", "write"], "member"), ws) == ~w(chat propose read)
 
       assert chat_perms(token!(ws, ["read", "write", "publish"], "contributor"), ws) ==
-               ~w(chat read write)
+               ~w(chat propose read)
 
-      assert chat_perms(user!(ws, "contributor"), ws) == ~w(chat read write)
+      assert chat_perms(user!(ws, "contributor"), ws) == ~w(chat propose read)
     end
   end
 

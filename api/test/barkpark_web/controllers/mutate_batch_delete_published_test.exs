@@ -43,7 +43,7 @@ defmodule BarkparkWeb.MutateBatchDeletePublishedTest do
       )
 
     raw = "mbdp-token-#{suffix}"
-    {:ok, token} = Auth.create_token(raw, "mbdp writer", @dataset, ["read", "write"])
+    {:ok, token} = Auth.create_token(raw, "mbdp writer", @dataset, ~w(read write publish))
     {:ok, _} = TenancyAuth.create_membership(ws.id, token.id)
 
     {:ok, slug: ws.slug, raw: raw, scope: scope}

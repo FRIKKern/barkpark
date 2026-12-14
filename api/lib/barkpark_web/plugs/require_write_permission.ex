@@ -75,6 +75,9 @@ defmodule BarkparkWeb.Plugs.RequireWritePermission do
 
   def call(conn, _opts) do
     cond do
+      match?(%Barkpark.Auth.ApiToken{token_class: "b3_propose"}, conn.assigns[:api_token]) ->
+        forbidden(conn)
+
       # P5: a scoped-share edit token already proved its right to write THIS
       # scope in RequireShareEditToken (opaque perm + live :edit-share +
       # byte-exact scope). It deliberately holds no global :write perm, so let

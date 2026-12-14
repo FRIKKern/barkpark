@@ -453,7 +453,14 @@ defmodule BarkparkWeb.Studio.CapsPrincipalFreshnessTest do
       {_raw, token} = writer_token!()
       a = assigns(ws, proj, %{api_token: token})
 
-      assert Caps.derive_from_assigns(a) == %{read: true, write: true, admin: false}
+      assert Caps.derive_from_assigns(a) == %{
+               read: true,
+               write: true,
+               admin: false,
+               propose: false,
+               publish: false
+             }
+
       assert Caps.write_capable?(a, Caps.derive_from_assigns(a)) == true
     end
 
@@ -497,7 +504,7 @@ defmodule BarkparkWeb.Studio.CapsPrincipalFreshnessTest do
 
       {caps, n} = Barkpark.QueryCounter.count(fn -> Caps.derive_from_assigns(a) end)
 
-      assert caps == %{read: false, write: false, admin: false}
+      assert caps == %{read: false, write: false, admin: false, propose: false, publish: false}
       assert n == 0, "an unresolved workspace issued #{n} statement(s) — the gate is gone"
     end
   end

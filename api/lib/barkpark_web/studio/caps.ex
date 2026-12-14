@@ -5,7 +5,7 @@ defmodule BarkparkWeb.Studio.Caps do
 
   ## The `@caps` map
 
-  `derive/1` computes `%{read: bool, write: bool, admin: bool}` for the mounted
+  `derive/1` computes read, propose, write, publish and admin for the mounted
   desk scope, from TWO arms unioned:
 
     * **membership** — `Tenancy.Auth`'s own decision for each principal the
@@ -381,7 +381,14 @@ defmodule BarkparkWeb.Studio.Caps do
   `test/barkpark_web/live/studio/caps_authorization_parity_test.exs` — not
   asserted in prose.
   """
-  @spec derive(Phoenix.LiveView.Socket.t()) :: %{read: boolean, write: boolean, admin: boolean}
+  @type capabilities :: %{
+          read: boolean,
+          propose: boolean,
+          write: boolean,
+          publish: boolean,
+          admin: boolean
+        }
+  @spec derive(Phoenix.LiveView.Socket.t()) :: capabilities()
   def derive(socket), do: derive_from_assigns(socket.assigns)
 
   @doc """
@@ -419,7 +426,7 @@ defmodule BarkparkWeb.Studio.Caps do
   fall through to the principal-LESS public-demo posture — is written up at
   `fresh_api_token/1` and asserted in `caps_principal_freshness_test.exs`.
   """
-  @spec derive_from_assigns(map()) :: %{read: boolean, write: boolean, admin: boolean}
+  @spec derive_from_assigns(map()) :: capabilities()
   def derive_from_assigns(assigns) when is_map(assigns) do
     assigns |> authorization_snapshot() |> elem(0)
   end
@@ -509,7 +516,9 @@ defmodule BarkparkWeb.Studio.Caps do
 
     caps = %{
       read: member.(:read) or granted.(:read),
+      propose: member.(:propose),
       write: member.(:write) or granted.(:write),
+      publish: member.(:publish),
       # NEVER unioned with `granted` — a grant confers working access, not
       # tenant control (see the module doc's seat-authority section).
       admin: member.(:admin)

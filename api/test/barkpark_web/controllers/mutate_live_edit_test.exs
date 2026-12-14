@@ -192,7 +192,9 @@ defmodule BarkparkWeb.MutateLiveEditTest do
   defp seated(ctx, role) do
     raw = "live-seat-#{role}-#{System.unique_integer([:positive])}"
     ws = Barkpark.Tenancy.get_default_workspace()
-    {:ok, token} = Auth.create_token(raw, "seat #{role}", ctx.dataset, ["read", "write"], ws.id)
+
+    {:ok, token} =
+      Auth.create_token(raw, "seat #{role}", ctx.dataset, ~w(read write publish), ws.id)
 
     Barkpark.Tenancy.Membership
     |> Barkpark.Repo.get_by!(principal_id: token.id, principal_type: "api_token")

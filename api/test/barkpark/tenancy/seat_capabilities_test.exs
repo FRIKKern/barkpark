@@ -48,7 +48,7 @@ defmodule Barkpark.Tenancy.SeatCapabilitiesTest do
   alias Barkpark.Tenancy.{Membership, Role, RolePermission}
 
   @dataset "production"
-  @none %{read: false, write: false, publish: false, admin: false}
+  @none %{read: false, propose: false, write: false, publish: false, admin: false}
 
   # ── fixtures ────────────────────────────────────────────────────────────────
 
@@ -293,7 +293,8 @@ defmodule Barkpark.Tenancy.SeatCapabilitiesTest do
       assert TAuth.seat_capabilities(token, row, ws.id) == %{
                read: true,
                write: true,
-               publish: true,
+               propose: false,
+               publish: false,
                admin: false
              }
 
@@ -314,7 +315,8 @@ defmodule Barkpark.Tenancy.SeatCapabilitiesTest do
     assert TAuth.seat_capabilities(user, row, ws.id) == %{
              read: true,
              write: true,
-             publish: true,
+             propose: false,
+             publish: false,
              admin: true
            }
 
