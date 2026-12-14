@@ -74,8 +74,8 @@ defmodule BarkparkWeb.BulldocsBpmlReaderViewTest do
     paper |> Ecto.Changeset.change(content: fun.(paper.content)) |> Repo.update!()
   end
 
-  defp pull(slug), do: get(build_conn(), "/papers/#{slug}/source", %{"format" => "bpml"})
-  defp json_read(slug), do: get(build_conn(), "/papers/#{slug}/source")
+  defp pull(slug), do: get(scoped_conn(), "/papers/#{slug}/source", %{"format" => "bpml"})
+  defp json_read(slug), do: get(scoped_conn(), "/papers/#{slug}/source")
 
   defp pull!(slug) do
     resp = pull(slug)
@@ -85,7 +85,7 @@ defmodule BarkparkWeb.BulldocsBpmlReaderViewTest do
   end
 
   defp sync(slug, bpml, rev) do
-    build_conn()
+    scoped_conn()
     |> put_req_header("authorization", "Bearer #{@token}")
     |> put_req_header("content-type", "application/json")
     |> post("/v1/plugins/bulldocs/papers/#{slug}/sync", %{"bpml" => bpml, "baseRev" => rev})

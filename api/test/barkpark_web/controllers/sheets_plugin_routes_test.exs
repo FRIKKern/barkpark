@@ -76,7 +76,7 @@ defmodule BarkparkWeb.SheetsPluginRoutesTest do
 
     test "every export format rejects without a token", _context do
       for ext <- ~w(xlsx csv tsv md html) do
-        conn = get(build_conn(), export_path("nope", ext))
+        conn = get(scoped_conn(), export_path("nope", ext))
 
         assert json_response(conn, 401)["error"]["code"] == "unauthorized",
                "expected 401 for export.#{ext}"
@@ -227,7 +227,7 @@ defmodule BarkparkWeb.SheetsPluginRoutesTest do
       import_fixture!(conn, tmp_dir, "rt-sheet")
       {:ok, doc} = Content.get_document("drafts.rt-sheet", "sheet", @dataset)
 
-      conn = build_conn() |> authed() |> get(export_path("rt-sheet", "xlsx"))
+      conn = scoped_conn() |> authed() |> get(export_path("rt-sheet", "xlsx"))
 
       assert response_content_type(conn, :xlsx) =~ "spreadsheetml"
 
@@ -245,7 +245,7 @@ defmodule BarkparkWeb.SheetsPluginRoutesTest do
          %{conn: conn, tmp_dir: tmp_dir} do
       import_fixture!(conn, tmp_dir, "csv-sheet")
 
-      conn = build_conn() |> authed() |> get(export_path("csv-sheet", "csv"))
+      conn = scoped_conn() |> authed() |> get(export_path("csv-sheet", "csv"))
 
       assert response_content_type(conn, :csv) =~ "text/csv"
       # B2 carries fmt "currency": CSV exports the DISPLAY string (what Excel/
@@ -258,13 +258,13 @@ defmodule BarkparkWeb.SheetsPluginRoutesTest do
          %{conn: conn, tmp_dir: tmp_dir} do
       import_fixture!(conn, tmp_dir, "tsv-sheet")
 
-      conn = build_conn() |> authed() |> get(export_path("tsv-sheet", "tsv", "&tab=0"))
+      conn = scoped_conn() |> authed() |> get(export_path("tsv-sheet", "tsv", "&tab=0"))
       assert response(conn, 200) =~ "Item\tCost\r\n"
 
-      conn = build_conn() |> authed() |> get(export_path("tsv-sheet", "tsv", "&tab=9"))
+      conn = scoped_conn() |> authed() |> get(export_path("tsv-sheet", "tsv", "&tab=9"))
       assert json_response(conn, 404)["error"]["code"] == "tab_not_found"
 
-      conn = build_conn() |> authed() |> get(export_path("tsv-sheet", "tsv", "&tab=x"))
+      conn = scoped_conn() |> authed() |> get(export_path("tsv-sheet", "tsv", "&tab=x"))
       assert json_response(conn, 422)["error"]["code"] == "invalid_tab"
     end
 
@@ -272,7 +272,7 @@ defmodule BarkparkWeb.SheetsPluginRoutesTest do
     test "export.md sends a GitHub table", %{conn: conn, tmp_dir: tmp_dir} do
       import_fixture!(conn, tmp_dir, "md-sheet")
 
-      conn = build_conn() |> authed() |> get(export_path("md-sheet", "md"))
+      conn = scoped_conn() |> authed() |> get(export_path("md-sheet", "md"))
 
       assert response_content_type(conn, :md) =~ "text/markdown"
       body = response(conn, 200)
@@ -284,7 +284,7 @@ defmodule BarkparkWeb.SheetsPluginRoutesTest do
     test "export.html renders the standalone page inline", %{conn: conn, tmp_dir: tmp_dir} do
       import_fixture!(conn, tmp_dir, "html-sheet")
 
-      conn = build_conn() |> authed() |> get(export_path("html-sheet", "html"))
+      conn = scoped_conn() |> authed() |> get(export_path("html-sheet", "html"))
 
       assert response_content_type(conn, :html) =~ "text/html"
       assert get_resp_header(conn, "content-disposition") == []
@@ -295,7 +295,7 @@ defmodule BarkparkWeb.SheetsPluginRoutesTest do
 
     test "an unknown slug is a 404 for every format", _context do
       for ext <- ~w(xlsx csv tsv md html) do
-        conn = build_conn() |> authed() |> get(export_path("never-imported", ext))
+        conn = scoped_conn() |> authed() |> get(export_path("never-imported", ext))
 
         assert json_response(conn, 404)["error"]["code"] == "not_found",
                "expected 404 for export.#{ext}"

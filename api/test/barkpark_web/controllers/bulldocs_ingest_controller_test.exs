@@ -117,7 +117,7 @@ defmodule BarkparkWeb.BulldocsIngestControllerTest do
         })
 
       _ =
-        auth.(Phoenix.ConnTest.build_conn(), %{
+        auth.(scoped_conn(), %{
           "slug" => slug,
           "body_html" => "<p>v2 updated</p>",
           "tags" => tags,
@@ -746,7 +746,7 @@ defmodule BarkparkWeb.BulldocsIngestControllerTest do
       batch_slug = seed.()
 
       single = json_response(auth_post_b(conn, single_slug, op), 200)
-      batch = json_response(auth_post_b(build_conn(), batch_slug, %{"ops" => [op]}), 200)
+      batch = json_response(auth_post_b(scoped_conn(), batch_slug, %{"ops" => [op]}), 200)
 
       # The batch used to answer [] here while single answered the minted id.
       assert batch["block_ids"] == [single["block_id"]]
@@ -801,7 +801,7 @@ defmodule BarkparkWeb.BulldocsIngestControllerTest do
 
       resp =
         json_response(
-          auth_post_b(build_conn(), slug, %{"op" => "move-block", "id" => "b1", "after" => nil}),
+          auth_post_b(scoped_conn(), slug, %{"op" => "move-block", "id" => "b1", "after" => nil}),
           200
         )
 
@@ -1405,7 +1405,7 @@ defmodule BarkparkWeb.BulldocsIngestControllerTest do
 
       # The working-copy loop closes: a pull returns exactly the canonical the
       # create receipt carried, anchored on the same rev.
-      pull = build_conn() |> get("/papers/#{slug}/source", %{"format" => "bpml"})
+      pull = scoped_conn() |> get("/papers/#{slug}/source", %{"format" => "bpml"})
       assert response(pull, 200) == resp["bpml"]
       assert [resp["rev"]] == get_resp_header(pull, "x-paper-rev")
     end
@@ -1465,7 +1465,7 @@ defmodule BarkparkWeb.BulldocsIngestControllerTest do
       """
 
       dry =
-        build_conn()
+        scoped_conn()
         |> put_req_header("authorization", "Bearer " <> @token)
         |> put_req_header("content-type", "application/json")
         |> post("#{@path}/validate", %{"bpml" => bpml})

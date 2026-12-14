@@ -99,7 +99,7 @@ defmodule BarkparkWeb.BulldocsEmailControllerTest do
   test "serves the evergreen email document for a published paper", %{conn: conn} do
     ingest!(conn, "email-view-fixture")
 
-    conn = get(build_conn(), "/papers/email-view-fixture/email")
+    conn = get(scoped_conn(), "/papers/email-view-fixture/email")
     assert response_content_type(conn, :html)
     html = response(conn, 200)
 
@@ -213,7 +213,7 @@ defmodule BarkparkWeb.BulldocsEmailControllerTest do
     assert html =~ box <> "<h1>Boxed</h1><p>legacy body</p></div>"
 
     ingest!(conn, "email-box-blocks")
-    refute build_conn() |> get("/papers/email-box-blocks/email") |> response(200) =~ "contain:"
+    refute scoped_conn() |> get("/papers/email-box-blocks/email") |> response(200) =~ "contain:"
   end
 
   test "email-only link policy absolutizes internal links and strips unsafe schemes", %{
@@ -238,7 +238,7 @@ defmodule BarkparkWeb.BulldocsEmailControllerTest do
     ]
 
     ingest!(conn, "email-link-policy", %{"blocks" => blocks})
-    html = build_conn() |> get("/papers/email-link-policy/email") |> response(200)
+    html = scoped_conn() |> get("/papers/email-link-policy/email") |> response(200)
     origin = BarkparkWeb.Endpoint.url()
 
     assert html =~ ~s(href="#{origin}/papers/related")
@@ -259,7 +259,7 @@ defmodule BarkparkWeb.BulldocsEmailControllerTest do
         })
       )
 
-    html = build_conn() |> get("/papers/email-accessible-name/email") |> response(200)
+    html = scoped_conn() |> get("/papers/email-accessible-name/email") |> response(200)
 
     assert html =~ "<title>email-accessible-name</title>"
     assert length(Regex.scan(~r/<h1(?:\s|>)/i, html)) == 1
@@ -280,7 +280,7 @@ defmodule BarkparkWeb.BulldocsEmailControllerTest do
       ]
     })
 
-    html = build_conn() |> get("/papers/email-authored-heading/email") |> response(200)
+    html = scoped_conn() |> get("/papers/email-authored-heading/email") |> response(200)
 
     assert html =~ "<title>Quarterly &lt;&amp;&gt; &quot;Report&quot;</title>"
     assert html =~ "<h2"
@@ -340,11 +340,11 @@ defmodule BarkparkWeb.BulldocsEmailControllerTest do
              "Only in staging."
 
     # ...the malformed one falls back to the default dataset and 404s.
-    assert build_conn()
+    assert scoped_conn()
            |> get("/papers/#{slug}/email?dataset[]=#{@other_dataset}")
            |> response(404)
 
-    assert build_conn()
+    assert scoped_conn()
            |> put_req_header("accept", "*/*")
            |> get("/papers/#{slug}/source?dataset[]=#{@other_dataset}")
            |> response(404)
@@ -355,7 +355,7 @@ defmodule BarkparkWeb.BulldocsEmailControllerTest do
 
     assert conn |> get("/papers/#{slug}/email?dataset[a]=b") |> response(404)
 
-    assert build_conn()
+    assert scoped_conn()
            |> put_req_header("accept", "*/*")
            |> get("/papers/#{slug}/source?dataset[a]=b")
            |> response(404)

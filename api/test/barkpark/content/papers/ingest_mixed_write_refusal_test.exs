@@ -46,7 +46,7 @@ defmodule Barkpark.Content.Papers.IngestMixedWriteRefusalTest do
   @verbatim ~s(<article><h1>hand authored</h1><p>PRODUCER-BYTES-SENTINEL</p></article>)
 
   defp post_paper(payload) do
-    Phoenix.ConnTest.build_conn()
+    scoped_conn()
     |> put_req_header("authorization", "Bearer " <> @token)
     |> put_req_header("content-type", "application/json")
     |> post(@path, payload)

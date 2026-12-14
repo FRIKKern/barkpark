@@ -136,7 +136,7 @@ defmodule BarkparkWeb.BulldocsOpsDoorEditContractTest do
   end
 
   defp publish(blocks, slug, labels) do
-    Phoenix.ConnTest.build_conn()
+    scoped_conn()
     |> authed()
     |> post(
       @publish_path,
@@ -145,7 +145,7 @@ defmodule BarkparkWeb.BulldocsOpsDoorEditContractTest do
   end
 
   defp apply_op(slug, op) do
-    Phoenix.ConnTest.build_conn()
+    scoped_conn()
     |> authed()
     |> post("#{@publish_path}/#{slug}/ops", Map.put(op, "slug", slug))
   end
