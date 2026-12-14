@@ -89,7 +89,8 @@ build: ## Build Go TUI binary
 	go build -o bin/barkpark-tui ./cmd/barkpark
 
 clean: ## Remove build artifacts
-	rm -rf bin/ tmp/
+	rm -f bin/barkpark-tui
+	rm -rf tmp/
 	cd api && rm -rf _build/
 
 # ── bp CLI release (M4 GA) ───────────────────────────────────────────────────

@@ -74,7 +74,7 @@ marked no-browser.
 | Folder | What it does | Run by |
 |---|---|---|
 | `typedoc/` | TypeDoc config for the JS packages | `typedoc.yml`, root `package.json` |
-| `twoslash-mocks/` | Type stubs for twoslash code fences (dormant) | `twoslash.yml` |
+| `twoslash-mocks/` | Type stubs for twoslash code fences | `twoslash.yml` (push to main, nightly) |
 
 ## Benches and fixtures
 
@@ -90,6 +90,10 @@ marked no-browser.
 
 - Derived outputs (reports, indexes, batches, results) are gitignored.
   Regenerate them; do not commit them. Each folder's `.gitignore` lists its own.
-- A new instrument gets a row here and a README in its folder.
+  Three are committed on purpose, as evidence: `groq-bench/results/` (raw runs
+  that `summarize` pools), `scaffy-duels/results/` (the duel record) and
+  `research-coverage/research-ledger.jsonl` (the canonical ledger).
+- A new instrument gets a row here, and a README in its folder when the row
+  cannot carry its usage.
 - An instrument that nothing runs for a long time is a candidate for deletion;
   git history keeps it.

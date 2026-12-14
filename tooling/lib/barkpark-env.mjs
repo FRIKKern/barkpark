@@ -61,7 +61,7 @@ export async function probe(url, ms = 3000) {
 
 // Resolve the full connection. opts.dataset is the LITERAL default dataset the
 // caller hard-codes today (e.g. "codebase"); opts.datasetKey is an optional
-// logical key looked up in barkpark.json `datasets` (e.g. "cody" → "cody-poc").
+// logical key looked up in barkpark.json `datasets` (e.g. "codebase").
 export async function resolveEnv(argv = process.argv.slice(2), opts = {}) {
   const root = repoRoot();
   const cfg = loadConfig(root);

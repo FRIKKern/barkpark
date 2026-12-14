@@ -29,15 +29,8 @@ WF="$REPO_ROOT/.github/workflows/absent-context-census.yml"
 SPEC="$REPO_ROOT/.github/required-checks.json"
 WORKFLOWS="$REPO_ROOT/.github/workflows"
 
-PASS=0
-FAIL=0
-TMP="$(mktemp -d)"
-cleanup() { chmod -R u+w "$TMP" 2>/dev/null; rm -rf "$TMP"; }
-trap cleanup EXIT
-
-ok()      { PASS=$((PASS + 1)); echo "  ok   $*"; }
-bad()     { FAIL=$((FAIL + 1)); echo "  FAIL $*" >&2; }
-section() { echo; echo "── $* ──"; }
+. "$(dirname "${BASH_SOURCE[0]}")/lib/harness.sh"
+harness_tmpdir
 
 command -v jq >/dev/null 2>&1 || { echo "jq is required" >&2; exit 2; }
 [ -f "$CENSUS" ] || { echo "missing $CENSUS" >&2; exit 2; }

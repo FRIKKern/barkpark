@@ -10,20 +10,6 @@
   "defaultHost": "local",
 
   "datasets": {
-    "codebase": "codebase",
-    "cody": "cody-poc"
-  },
-
-  "intelligence": {
-    "publishedTo": "local",
-    "minCoveragePct": 100,
-    "scan": "node tooling/status/status.mjs --publish",
-    "note": "Full codebase intelligence (ASSESS · ENRICH · PUBLISH). Cody preflight gates on this: reachable + scanned + coverage >= minCoveragePct + no pending agent work + no bound-variable drift."
-  },
-
-  "setup": {
-    "local": "make dev",
-    "smoke": "curl -s http://localhost:4000/v1/capabilities",
-    "docs": "docs/setup/SETUP.md"
+    "codebase": "codebase"
   }
 }

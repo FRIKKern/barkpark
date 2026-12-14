@@ -264,7 +264,7 @@ func (m model) buildPaperContent(width int) string {
 		leftPad = 0
 	}
 	if leftPad > 0 {
-		rendered = centerPaperLines(rendered, leftPad)
+		rendered = indentLines(rendered, leftPad)
 	}
 	// The notice sits at the PANE's left edge, above the reading column — it is
 	// pane chrome, not part of the document, so it is added after centering.
@@ -284,20 +284,6 @@ func paperReadFailedNotice() []string {
 		dimStyle.Render("   the request failed"),
 		"",
 	}
-}
-
-// centerPaperLines prefixes leftPad spaces to EVERY rendered line — a local mirror
-// of tui.go's indentLines, kept here so the paper render path is self-contained and
-// reads against the reading-column centering intent (indentLines exists for the
-// field-form box idiom). The padding is plain leading spaces, which never disturb
-// the ANSI styling of the rendered content that follows.
-func centerPaperLines(s string, leftPad int) string {
-	pad := strings.Repeat(" ", leftPad)
-	parts := strings.Split(s, "\n")
-	for i, p := range parts {
-		parts[i] = pad + p
-	}
-	return strings.Join(parts, "\n")
 }
 
 // taskChipResolver returns a TaskResolver reading through the shared
@@ -338,8 +324,8 @@ func (m model) taskChipResolver(cache *paperDocCache, readFailed *bool) func(id 
 // `met` is EXACTLY true; absent/empty lists leave CriteriaTotal 0 so the
 // renderer omits the m/n segment (never "0/0").
 //
-// TODO(lvw-t6): align the inline {met,total} count with fable-w3's shared
-// criteria helper once lvw-t6 merges.
+// Twin: internal/cli/paper_cmd.go taskChipFromFields decodes the same fields
+// for the CLI; keep the two in step.
 func taskChipFromDoc(d Doc) *pdrender.TaskChip {
 	chip := &pdrender.TaskChip{Title: d.Title}
 	if raw, ok := d.Extra["lifecycle_status"]; ok {

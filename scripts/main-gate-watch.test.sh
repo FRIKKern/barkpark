@@ -34,15 +34,8 @@ WATCH="$REPO_ROOT/scripts/main-gate-watch.sh"
 WF="$REPO_ROOT/.github/workflows/main-gate-watch.yml"
 SPEC="$REPO_ROOT/.github/required-checks.json"
 
-PASS=0
-FAIL=0
-TMP="$(mktemp -d)"
-cleanup() { rm -rf "$TMP"; }
-trap cleanup EXIT
-
-ok()  { PASS=$((PASS + 1)); echo "  ok   $*"; }
-bad() { FAIL=$((FAIL + 1)); echo "  FAIL $*" >&2; }
-section() { echo; echo "── $* ──"; }
+. "$(dirname "${BASH_SOURCE[0]}")/lib/harness.sh"
+harness_tmpdir
 
 # ═══ no network, ever ════════════════════════════════════════════════════════
 BIN="$TMP/bin"; mkdir -p "$BIN"
