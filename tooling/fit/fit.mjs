@@ -343,9 +343,10 @@ writeFileSync(join(HERE, "scoring-config.json"), JSON.stringify(config, null, 2)
 // ════════════════ OUTPUT 1b — auc-history.jsonl (the standing-loop ledger) ═══
 // One append-only line per calibration run, so AUC is TRACKED OVER TIME as the
 // incident history grows (cqv3-p1). Unlike the other outputs this is NOT
-// gitignored — the whole point is that it survives across runs; the release-
-// cadence CI job (or a human) commits the new line. Keyed by HEAD so re-runs on
-// the same commit overwrite rather than duplicate.
+// gitignored. CI (codebase-intel.yml calibrate) appends in-job and uploads the
+// file as the `calibration` artifact; no job commits it, so the committed copy
+// is the 2026-06-20 snapshot. Keyed by HEAD so re-runs on the same commit
+// overwrite rather than duplicate.
 const head = (() => { try { return git(["rev-parse", "HEAD"]).trim(); } catch { return "unknown"; } })();
 const histPath = join(HERE, "auc-history.jsonl");
 const histLine = { at: config.generatedAt, head, files: N, positives, posRate: +posRate.toFixed(4), fullAuc: config.validity.fullAuc, cvAuc: cv.auc, confidence };
