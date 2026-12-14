@@ -76,11 +76,13 @@ nothing rebuilds).
 | `graph-view.tsx` + `public/bp-graph.js` | Zero-dependency Canvas2D force graph (born theme-correct, live re-skin) |
 | `listings-map.tsx` | Leaflet-free map on raw OpenStreetMap tiles |
 | `lib/` | The content link — search, graph fetch (`/v1/graph`), live-search socket, config |
-| `app/d/[type]/[slug]/` | Document detail page rendered by `@barkpark/react` `PortableDoc` |
+| `app/(finder)/d/[type]/[slug]/` | Document detail page rendered by `@barkpark/react` `PortableDoc` |
 
-The renderer is the **published** `@barkpark/react` (server subpath +
-`@barkpark/react/paper-surface.css`), pinned exact — never a vendored copy of
-the demo's `portable-doc.tsx` fork.
+The renderer is `@barkpark/react` (server subpath +
+`@barkpark/react/paper-surface.css`), installed from the vendored tarball
+`vendor/barkpark-react.tgz` (a cut of Barkpark's `js/packages/react`, stamped
+in its `templates/VENDOR-STAMP.json`) — not a copy of the demo's
+`portable-doc.tsx` fork.
 
 ## Env contract
 
