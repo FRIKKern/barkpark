@@ -1063,8 +1063,8 @@ tripwire() {
 # vercel-dns-connect, uptime-kuma, studio user-guide, deploy/README.md,
 # api/lib/barkpark/sync/HANDOFF.md, templates/DEPLOYING.md). What stays names it
 # only as retired, with the date: CLAUDE.md and PROD_OPS.md (the "deleted
-# 2026-10-03" line), the 0007 decision's dated measurement, the cold pull plan,
-# and path-frozen studio-nav-bug.
+# 2026-10-03" line), the 0007 decision's dated measurement, and path-frozen
+# studio-nav-bug. (The cold microblock pull plan was deleted in 2026-12.)
 #
 # Entries below the original set, each verified against the code before adding —
 # a WARN is only noise once you have checked that the claim behind it is true:
@@ -1073,7 +1073,7 @@ tripwire() {
 #                               `mix setup` path it documents (BARKPARK_SEED_
 #                               PROFILE defaults to demo, which mints it).
 tripwire '89.167.28.206' \
-  "docs/ops/PROD_OPS.md CLAUDE.md docs/ops/studio-nav-bug-2026-04-19.md docs/decisions/0007-capability-oracle.md docs/ops/prod-microblock-pull-plan.md"
+  "docs/ops/PROD_OPS.md CLAUDE.md docs/ops/studio-nav-bug-2026-04-19.md docs/decisions/0007-capability-oracle.md"
 tripwire 'v1=<hex>' \
   "docs/contracts/webhook-realtime.md js/packages/create-barkpark-app/templates/blog-starter/README.md js/packages/create-barkpark-app/templates/website-starter/README.md"
 tripwire 'barkpark-dev-token' \
