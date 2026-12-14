@@ -14,6 +14,8 @@ residual gaps after screenshot comparison (`shots/` vs
 removed in 2026-12; read them at sha 8d4b23550, for example
 `git show 8d4b23550:tooling/paper-excellence/twin/shots/twin-light-1440.jpeg`.
 
+`guide-payload.json` here is the source of `/papers/paper-authoring-excellence` as first published (#11618).
+
 The port passed the publish wall on the FIRST attempt (`rev: 1`) — not
 because the wall is soft, but because this wave's sixteen survey lanes and
 ten verifiers had already mapped every trap before the port began. A cold
