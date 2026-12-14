@@ -1,6 +1,6 @@
 {
   "name": "@barkpark/studio-tui",
-  "version": "0.0.0",
+  "version": "0.0.1-preview.0",
   "private": true,
   "type": "module",
   "description": "Barkpark Studio in a terminal, 1:1 with the web Studio, on tui and @barkpark/tui-kit. Not published.",
