@@ -289,6 +289,13 @@ jobs:
           fi
           echo "tooling/lib: ${tally} tests, floor 9 — pin re-earned"
 
+      # tooling/barkpark-sync tests (push gate and provenance) ran in no job.
+      - name: tooling/barkpark-sync tests (node-test-floor)
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          node scripts/node-test-floor.mjs --floor 1 'tooling/barkpark-sync/test/*.test.mjs'
+
       # ── gate-map derivation floor (task-ad66cdcf1fcc452a, task-294d79c9345d59dd)
       # WHAT THIS USED TO BE, AND WHY IT ISN'T. Until task-294d79c9345d59dd this
       # step verified a COMMITTED snapshot (tooling/gate-map/gate-map.json)
