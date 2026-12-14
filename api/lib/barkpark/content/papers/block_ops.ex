@@ -3293,6 +3293,7 @@ defmodule Barkpark.Content.Papers.BlockOps do
   defp admitted_apply_field_block_ops(doc_id, type, field, ops, dataset, opts)
        when is_binary(doc_id) and is_binary(type) and is_binary(field) and is_list(ops) do
     with {:ok, %Document{} = doc} <- Content.get_document(doc_id, type, dataset, opts),
+         {:ok, doc} <- hold_fields_fenced_row(doc, opts),
          {:ok, opts} <- field_ops_fence(doc, field, ops, dataset, opts),
          {:ok, field_def} <- field_definition(type, dataset, field, opts),
          blocks = field_blocks(Map.get(doc.content || %{}, field)),
@@ -3351,6 +3352,11 @@ defmodule Barkpark.Content.Papers.BlockOps do
   # different paragraphs, with three more writing other fields, failed most batches on
   # a stale document rev and fell back to asking. Without the opt-in, or when a block
   # the batch depends on did change, or no snapshot of `ifRev` exists: the 412 as before.
+  #
+  # `fence: :fields` (`"fence": "fields"` on the route, decision record 0022) narrows a
+  # stale `ifRev` to the one field, as a mutate patch's field fence does: the field
+  # unchanged since `ifRev` applies on the current rev, a changed field is
+  # `{:field_conflict, …}` naming it (422), and no snapshot of `ifRev` is the 412.
   defp field_ops_fence(doc, field, ops, dataset, opts) do
     if_rev = Keyword.get(opts, :if_rev)
 
@@ -3358,11 +3364,56 @@ defmodule Barkpark.Content.Papers.BlockOps do
       :ok ->
         {:ok, opts}
 
-      {:error, {:rev_mismatch, _}} = mismatch ->
-        if Keyword.get(opts, :fence) == :blocks and
-             blocks_unchanged_since?(doc, field, ops, if_rev, dataset, opts),
-           do: {:ok, Keyword.put(opts, :if_rev, doc.rev)},
-           else: mismatch
+      {:error, {:rev_mismatch, details}} = mismatch ->
+        case Keyword.get(opts, :fence) do
+          :blocks ->
+            if blocks_unchanged_since?(doc, field, ops, if_rev, dataset, opts),
+              do: {:ok, Keyword.put(opts, :if_rev, doc.rev)},
+              else: mismatch
+
+          :fields ->
+            case field_unchanged_since(doc, field, if_rev, dataset, opts) do
+              true ->
+                {:ok, Keyword.put(opts, :if_rev, doc.rev)}
+
+              false ->
+                {:error,
+                 {:field_conflict, Map.merge(details, %{fields: [field], id: doc.doc_id})}}
+
+              :no_snapshot ->
+                mismatch
+            end
+
+          _ ->
+            mismatch
+        end
+    end
+  end
+
+  # The field fence holds the row it compares from here to COMMIT
+  # (task-826d977bfd0a6ad8): the document-ops lock orders field batches, but not a writer
+  # that skips it, which could otherwise commit between this read and the rev-fenced
+  # write and turn a field check into a bare 412. Re-read by primary key, inside the
+  # batch transaction, so the scope checks of the first read stand.
+  defp hold_fields_fenced_row(%Document{id: pk} = doc, opts) do
+    if Keyword.get(opts, :fence) == :fields do
+      case Repo.one(from(d in Document, where: d.id == ^pk, lock: "FOR UPDATE")) do
+        %Document{} = held -> {:ok, held}
+        nil -> {:error, :not_found}
+      end
+    else
+      {:ok, doc}
+    end
+  end
+
+  defp field_unchanged_since(doc, field, if_rev, dataset, opts) do
+    # The snapshot is read with the caller's own opts: the owner rule on history applies.
+    with {:ok, %{doc_id: snap_id, content: %{} = snap}} <-
+           Content.get_revision_by_rev(if_rev, dataset, opts),
+         true <- DraftId.published_id(snap_id) == DraftId.published_id(doc.doc_id) do
+      Map.get(snap, field) == Map.get(doc.content || %{}, field)
+    else
+      _ -> :no_snapshot
     end
   end
 

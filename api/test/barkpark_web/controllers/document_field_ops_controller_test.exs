@@ -190,6 +190,55 @@ defmodule BarkparkWeb.DocumentFieldOpsControllerTest do
     assert resp.status == 412, resp.resp_body
   end
 
+  # `"fence": "fields"` (task-826d977bfd0a6ad8, decision record 0022): a stale ifRev holds
+  # only when the field itself changed since, and then the refusal is a 422
+  # `field_conflict` naming it, as for a fields-fenced mutate patch.
+  test "with fence: fields, another field's write is no refusal and a change to this one is a 422 field_conflict",
+       %{scope: scope} do
+    doc = create!(scope)
+
+    ops = fn ops, rev, extra ->
+      post_ops(
+        "field-ops-write-token",
+        pub_id(doc),
+        "description",
+        Map.merge(%{"ops" => ops, "ifRev" => rev}, extra)
+      )
+    end
+
+    # Another editor changes the title after this one read r0.
+    {:ok, _} =
+      Content.apply_mutations(
+        [
+          %{"patch" => %{"id" => doc.doc_id, "type" => "fieldopspub", "set" => %{"title" => "B"}}}
+        ],
+        @dataset,
+        scope
+      )
+
+    {:ok, %{rev: r1}} = draft(doc, scope)
+    resp = ops.([append("p1", "one")], doc.rev, %{"fence" => "fields"})
+    assert resp.status == 200, resp.resp_body
+    {:ok, saved} = draft(doc, scope)
+    assert saved.title == "B"
+
+    # Now the field itself changed since r1: a 422 that names it, nothing written.
+    resp = ops.([append("p2", "two")], r1, %{"fence" => "fields"})
+    assert resp.status == 422, resp.resp_body
+    error = Jason.decode!(resp.resp_body)["error"]
+    assert error["code"] == "field_conflict"
+    assert error["details"]["fields"] == ["description"]
+    assert error["details"]["expected"] == r1
+    assert error["details"]["actual"] == saved.rev
+    assert error["details"]["id"] == doc.doc_id
+    assert {:ok, %{rev: rev}} = draft(doc, scope)
+    assert rev == saved.rev
+
+    # Without the opt-in the same stale rev keeps its 412.
+    resp = ops.([append("p2", "two")], r1, %{})
+    assert resp.status == 412, resp.resp_body
+  end
+
   test "one invalid op fails the whole batch and nothing is written", %{scope: scope} do
     doc = create!(scope)
 

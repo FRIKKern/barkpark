@@ -87,6 +87,9 @@ defmodule Barkpark.Content.Mutations do
 
   alias Barkpark.Content.Writer.CreateDestination
   alias Barkpark.Content.Mutations.DeadlockRetry
+  alias Barkpark.Content.Document
+
+  import Ecto.Query, only: [from: 2]
 
   @direct_publish_refused_types ["paper" | Writer.system_types()]
 
@@ -494,6 +497,9 @@ defmodule Barkpark.Content.Mutations do
   # (task-38c5c28f0fcef9eb).
   defp name_failing_mutation({:rev_mismatch, %{} = details}, index),
     do: {:rev_mismatch, Map.put(details, :index, index)}
+
+  defp name_failing_mutation({:field_conflict, %{} = details}, index),
+    do: {:field_conflict, Map.put(details, :index, index)}
 
   defp name_failing_mutation(reason, _index), do: reason
 
@@ -1243,6 +1249,7 @@ defmodule Barkpark.Content.Mutations do
     with :ok <- Writer.refuse_bare_id(Map.get(patch, "set"), :patch),
          :ok <- Writer.refuse_bare_id(Map.get(patch, "setIfMissing"), :patch),
          {:ok, existing} <- get_patch_base(id, type, dataset, opts),
+         {:ok, existing} <- hold_fields_fenced_base(existing, patch, id, type, dataset, opts),
          {:ok, fence_rev} <- patch_fence(existing, patch, dataset, opts),
          prior = existing.content || %{},
          protected = patch_protected_keys(patch, prior, type, dataset, opts),
@@ -1299,6 +1306,7 @@ defmodule Barkpark.Content.Mutations do
     # [bare-id-refusal] task-eeaf3a622b6c74c7 — see the ops arm above.
     with :ok <- Writer.refuse_bare_id(fields, :patch),
          {:ok, existing} <- get_patch_base(id, type, dataset, opts),
+         {:ok, existing} <- hold_fields_fenced_base(existing, patch, id, type, dataset, opts),
          {:ok, fence_rev} <- patch_fence(existing, patch, dataset, opts),
          prior = existing.content || %{},
          {:ok, applied} <-
@@ -2380,8 +2388,13 @@ defmodule Barkpark.Content.Mutations do
   # write is fenced on the current rev. Five editors on one post (studio task-86f75846c256e3b4)
   # sent 133 field patches back in five minutes, stale only because others wrote other fields
   # or the body; each cost a read, a rebase and a resend. The block-ops door has the same
-  # opt-in for blocks (`fence: "blocks"`). Without it, when a touched field did change, or
-  # when no snapshot of `ifRevisionID` exists: the 412 as before. Returns the rev to fence on.
+  # opt-in for blocks (`fence: "blocks"`). Without it: the 412 as before. Returns the rev to
+  # fence on.
+  #
+  # Under the fence, a touched field that did change is another editor's value: 422
+  # `field_conflict` naming the changed fields (task-826d977bfd0a6ad8, decision record 0022),
+  # not a 412 the caller can only re-read and resend. When no snapshot of `ifRevisionID`
+  # exists (pruned history) nothing can be compared, so it stays the 412.
   defp patch_fence(existing, patch, dataset, opts) do
     expected = if_rev(patch)
 
@@ -2389,15 +2402,54 @@ defmodule Barkpark.Content.Mutations do
       :ok ->
         {:ok, expected}
 
-      {:error, {:rev_mismatch, _}} = mismatch ->
-        if patch["fence"] == "fields" and
-             fields_unchanged_since?(existing, patch, expected, dataset, opts),
-           do: {:ok, existing.rev},
-           else: mismatch
+      {:error, {:rev_mismatch, details}} = mismatch ->
+        if fields_fence?(patch) do
+          case changed_fields_since(existing, patch, expected, dataset, opts) do
+            {:ok, []} -> {:ok, existing.rev}
+            {:ok, changed} -> {:error, {:field_conflict, Map.put(details, :fields, changed)}}
+            :no_snapshot -> mismatch
+          end
+        else
+          mismatch
+        end
     end
   end
 
-  defp fields_unchanged_since?(%{rev: rev} = existing, patch, expected, dataset, opts)
+  defp fields_fence?(%{"fence" => "fields"} = patch), do: if_rev(patch) not in [nil, ""]
+  defp fields_fence?(_patch), do: false
+
+  # A field-fenced patch compares its fields against the row it is about to write, so it
+  # holds that row from here to COMMIT (task-826d977bfd0a6ad8). The batch's per-document
+  # advisory lock (`CreateDestination.lock_batch_destinations!/3`) orders mutate batches,
+  # but not a writer that skips it (a core `Content.upsert_document/4`). Unheld, this patch
+  # read the rev both had seen, passed the field check on it, and then lost at the writer's
+  # `WHERE rev = expected`: a bare 412 naming no field, for a write to another field too.
+  # Held, it waits for that writer to commit and compares against what it wrote. The row is
+  # re-read by primary key, inside the batch transaction, so the caller's scope checks on the
+  # first read stand. A row gone in between (a publish moved the draft) resolves the base
+  # once more.
+  defp hold_fields_fenced_base(existing, patch, id, type, dataset, opts, retries \\ 1) do
+    if fields_fence?(patch) do
+      case Repo.one(from(d in Document, where: d.id == ^existing.id, lock: "FOR UPDATE")) do
+        %Document{} = held ->
+          {:ok, held}
+
+        nil when retries > 0 ->
+          with {:ok, base} <- get_patch_base(id, type, dataset, opts),
+               do: hold_fields_fenced_base(base, patch, id, type, dataset, opts, retries - 1)
+
+        nil ->
+          {:error, :not_found}
+      end
+    else
+      {:ok, existing}
+    end
+  end
+
+  # `{:ok, changed}` lists the fields the patch touches that read differently now than at
+  # `expected` (its revision snapshot), sorted; `[]` means none did. `:no_snapshot` when no
+  # snapshot of `expected` exists for this document.
+  defp changed_fields_since(%{rev: rev} = existing, patch, expected, dataset, opts)
        when is_binary(rev) do
     # The snapshot is read with the caller's own opts: the owner rule on history applies.
     with {:ok, %{doc_id: snap_id, content: %{} = snap} = revision} <-
@@ -2405,20 +2457,25 @@ defmodule Barkpark.Content.Mutations do
          true <- DraftId.published_id(snap_id) == DraftId.published_id(existing.doc_id) do
       now = existing.content || %{}
 
-      patch_fields(patch, now)
-      |> Enum.all?(fn
-        "title" ->
-          Map.get(snap, "title") == Map.get(now, "title") and revision.title == existing.title
+      changed =
+        patch_fields(patch, now)
+        |> Enum.reject(fn
+          # The title is a row column as well as a content key.
+          "title" ->
+            Map.get(snap, "title") == Map.get(now, "title") and revision.title == existing.title
 
-        field ->
-          Map.get(snap, field) == Map.get(now, field)
-      end)
+          field ->
+            Map.get(snap, field) == Map.get(now, field)
+        end)
+        |> Enum.sort()
+
+      {:ok, changed}
     else
-      _ -> false
+      _ -> :no_snapshot
     end
   end
 
-  defp fields_unchanged_since?(_existing, _patch, _expected, _dataset, _opts), do: false
+  defp changed_fields_since(_existing, _patch, _expected, _dataset, _opts), do: :no_snapshot
 
   # The top-level fields a patch reads or writes: the keys of set/setIfMissing/inc/dec/
   # append/prepend, the paths it unsets or inserts at (their first segment), and on a

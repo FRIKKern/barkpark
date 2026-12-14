@@ -140,6 +140,10 @@ defmodule Barkpark.Content.ErrorsEnvelopeTableTest do
       {"rev_mismatch", {:error, :rev_mismatch}, "rev_mismatch", 409, []},
       {"rev_mismatch/expected-actual", {:error, {:rev_mismatch, %{expected: "a", actual: "b"}}},
        "precondition_failed", 412, [:details]},
+      {"field_conflict",
+       {:error,
+        {:field_conflict, %{fields: ["title"], expected: "a", actual: "b", id: "d", index: 0}}},
+       "field_conflict", 422, [:details]},
       {"malformed", {:error, :malformed}, "malformed", 400, []},
       # [mutation-shape-422] The catch-all's NARROWER sibling: a known {id,type}
       # mutate verb sent without one of the two keys. It leaves the 400 above

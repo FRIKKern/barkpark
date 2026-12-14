@@ -33,6 +33,8 @@ defmodule Barkpark.Content.Errors do
     "rev_mismatch" => "Re-fetch the document, then retry with its current _rev in ifRevisionID.",
     "precondition_failed" =>
       "Re-fetch the document and retry with the current revision — it changed under you.",
+    "field_conflict" =>
+      "Another editor changed the fields in details.fields after your ifRevisionID. Re-read the document, merge your edit with their value, and resend with its current _rev. Fields you did not touch never refuse a fields-fenced patch.",
     "malformed" =>
       "Send a well-formed JSON body matching the endpoint's expected shape; check Content-Type: application/json.",
     "unsupported_if_match_for_batch" =>
@@ -868,6 +870,18 @@ defmodule Barkpark.Content.Errors do
       code: "precondition_failed",
       message: "document revision mismatch",
       details: Map.take(details, [:expected, :actual, :id, :index])
+    }
+
+  # task-826d977bfd0a6ad8, decision record 0022: a `fence: "fields"` patch whose own field
+  # changed since its `ifRevisionID`. 422, not 412: the revision is not the problem the
+  # caller must fix, the other editor's value in a named field is.
+  defp build({:error, {:field_conflict, %{fields: [_ | _] = fields} = details}}),
+    do: %{
+      status: 422,
+      code: "field_conflict",
+      message:
+        "another editor changed #{Enum.join(fields, ", ")} since revision #{details[:expected]}",
+      details: Map.take(details, [:fields, :expected, :actual, :id, :index])
     }
 
   defp build({:error, :malformed}),
