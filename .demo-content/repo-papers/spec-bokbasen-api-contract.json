@@ -16,18 +16,7 @@
         },
         {
           "type": "text",
-          "value": " This pins the HTTP-level contract Phase 7 WI2–WI7 will implement against. All claims trace to a public Bokbasen source (URL + retrieval date) or are explicitly tagged as a Boss-escalation question in §9. No Elixir code is shipped in WI1. Companion recon: see "
-        },
-        {
-          "type": "text",
-          "value": "bokbasen-onix-pre-flight.md",
-          "marks": [
-            "code"
-          ]
-        },
-        {
-          "type": "text",
-          "value": " for ONIX-content gaps and Phase 7 candidate task list."
+          "value": " This pins the HTTP-level contract Phase 7 WI2–WI7 will implement against. All claims trace to a public Bokbasen source (URL + retrieval date) or are explicitly tagged as a Boss-escalation question in §9. No Elixir code is shipped in WI1."
         }
       ]
     },
@@ -1002,7 +991,84 @@
         },
         {
           "type": "text",
-          "value": ". Proposed:"
+          "value": ". Implemented in the "
+        },
+        {
+          "type": "text",
+          "value": "config :barkpark, :bokbasen",
+          "marks": [
+            "code"
+          ]
+        },
+        {
+          "type": "text",
+          "value": " block of "
+        },
+        {
+          "type": "text",
+          "value": "api/config/runtime.exs",
+          "marks": [
+            "code"
+          ]
+        },
+        {
+          "type": "text",
+          "value": " and in "
+        },
+        {
+          "type": "text",
+          "value": "Barkpark.Plugins.OnixEdit.Bokbasen.Settings",
+          "marks": [
+            "code"
+          ]
+        },
+        {
+          "type": "text",
+          "value": ". "
+        },
+        {
+          "type": "text",
+          "value": "THERE IS NO DOTTED KEY.",
+          "marks": [
+            "strong"
+          ]
+        },
+        {
+          "type": "text",
+          "value": " "
+        },
+        {
+          "type": "text",
+          "value": "plugin_settings",
+          "marks": [
+            "code"
+          ]
+        },
+        {
+          "type": "text",
+          "value": " is ONE row per plugin whose "
+        },
+        {
+          "type": "text",
+          "value": "settings",
+          "marks": [
+            "code"
+          ]
+        },
+        {
+          "type": "text",
+          "value": " field is a map, Cloak-encrypted as a whole through "
+        },
+        {
+          "type": "text",
+          "value": "Barkpark.EncryptedMap",
+          "marks": [
+            "code"
+          ]
+        },
+        {
+          "type": "text",
+          "value": "; the map keys are the bare names below."
         }
       ]
     },
@@ -1020,14 +1086,18 @@
           [
             {
               "type": "text",
-              "value": "plugin_settings",
+              "value": "key in the "
+            },
+            {
+              "type": "text",
+              "value": "\"bokbasen\"",
               "marks": [
                 "code"
               ]
             },
             {
               "type": "text",
-              "value": " key"
+              "value": " settings map"
             }
           ],
           [
@@ -1055,7 +1125,7 @@
           [
             {
               "type": "text",
-              "value": "bokbasen.oauth.client_id",
+              "value": "client_id",
               "marks": [
                 "code"
               ]
@@ -1073,7 +1143,7 @@
           [
             {
               "type": "text",
-              "value": "Plain text"
+              "value": "Encrypted at rest with the rest of the map"
             }
           ]
         ],
@@ -1087,7 +1157,7 @@
           [
             {
               "type": "text",
-              "value": "bokbasen.oauth.client_secret",
+              "value": "client_secret",
               "marks": [
                 "code"
               ]
@@ -1105,29 +1175,7 @@
           [
             {
               "type": "text",
-              "value": "Encrypted at rest via Cloak ("
-            },
-            {
-              "type": "text",
-              "value": "cloak_ecto",
-              "marks": [
-                "code"
-              ]
-            },
-            {
-              "type": "text",
-              "value": " already in "
-            },
-            {
-              "type": "text",
-              "value": "api/mix.exs",
-              "marks": [
-                "code"
-              ]
-            },
-            {
-              "type": "text",
-              "value": ")"
+              "value": "Encrypted at rest with the rest of the map"
             }
           ]
         ],
@@ -1135,13 +1183,13 @@
           [
             {
               "type": "text",
-              "value": "Audience"
+              "value": "API base URL"
             }
           ],
           [
             {
               "type": "text",
-              "value": "bokbasen.oauth.audience",
+              "value": "api_base",
               "marks": [
                 "code"
               ]
@@ -1150,7 +1198,7 @@
           [
             {
               "type": "text",
-              "value": "BOKBASEN_AUDIENCE",
+              "value": "BOKBASEN_API_BASE",
               "marks": [
                 "code"
               ]
@@ -1159,18 +1207,14 @@
           [
             {
               "type": "text",
-              "value": "Default "
+              "value": "Full base URL, e.g. "
             },
             {
               "type": "text",
-              "value": "https://api.bokbasen.io/metadata/",
+              "value": "https://api.bokbasen.io",
               "marks": [
                 "code"
               ]
-            },
-            {
-              "type": "text",
-              "value": "; allows future audience switching"
             }
           ]
         ],
@@ -1178,22 +1222,13 @@
           [
             {
               "type": "text",
-              "value": "Environment"
+              "value": "OAuth token URL"
             }
           ],
           [
             {
               "type": "text",
-              "value": "bokbasen.environment",
-              "marks": [
-                "code"
-              ]
-            }
-          ],
-          [
-            {
-              "type": "text",
-              "value": "BOKBASEN_ENV",
+              "value": "oauth_token_url",
               "marks": [
                 "code"
               ]
@@ -1202,29 +1237,66 @@
           [
             {
               "type": "text",
-              "value": "One of "
-            },
+              "value": "BOKBASEN_OAUTH_TOKEN_URL",
+              "marks": [
+                "code"
+              ]
+            }
+          ],
+          [
             {
               "type": "text",
-              "value": "prod",
+              "value": "Full token endpoint URL"
+            }
+          ]
+        ],
+        [
+          [
+            {
+              "type": "text",
+              "value": "Client role"
+            }
+          ],
+          [
+            {
+              "type": "text",
+              "value": "client_role",
+              "marks": [
+                "code"
+              ]
+            }
+          ],
+          [
+            {
+              "type": "text",
+              "value": "BOKBASEN_CLIENT_ROLE",
+              "marks": [
+                "code"
+              ]
+            }
+          ],
+          [
+            {
+              "type": "text",
+              "value": "publisher",
               "marks": [
                 "code"
               ]
             },
             {
               "type": "text",
-              "value": " / "
+              "value": " (default) or "
             },
             {
               "type": "text",
-              "value": "stage",
+              "value": "distributor",
               "marks": [
                 "code"
               ]
             },
             {
               "type": "text",
-              "value": "; selects token endpoint and base URL"
+              "value": "; affects which Onix Blocks Bokbasen accepts"
             }
           ]
         ]
@@ -2776,18 +2848,29 @@
           [
             {
               "type": "text",
-              "value": "Worker pulled job; renders ONIX XML via existing "
+              "value": "Worker pulled job; renders ONIX XML via "
             },
             {
               "type": "text",
-              "value": "Barkpark.Plugins.OnixEdit.Export.export/2",
+              "value": "Barkpark.Plugins.OnixEdit.Export.to_iodata/1",
               "marks": [
                 "code"
               ]
             },
             {
               "type": "text",
-              "value": "."
+              "value": " (which gates on XSD validation before returning "
+            },
+            {
+              "type": "text",
+              "value": "{:ok, iodata}",
+              "marks": [
+                "code"
+              ]
+            },
+            {
+              "type": "text",
+              "value": ")."
             }
           ],
           [
@@ -3189,18 +3272,7 @@
       "content": [
         {
           "type": "text",
-          "value": "*\"05 = 'delete this record' (record MUST be deleted on receipt)\"* — ["
-        },
-        {
-          "type": "text",
-          "value": "bokbasen-onix-pre-flight.md",
-          "marks": [
-            "code"
-          ]
-        },
-        {
-          "type": "text",
-          "value": "][pre-flight] §3.2 F2."
+          "value": "*\"05 = 'delete this record' (record MUST be deleted on receipt)\"*"
         }
       ]
     },
@@ -3222,16 +3294,6 @@
         {
           "type": "text",
           "value": ". The 202 response *is* the commit; the async work is purely catalogue ingestion."
-        }
-      ]
-    },
-    {
-      "id": "b52",
-      "type": "paragraph",
-      "content": [
-        {
-          "type": "text",
-          "value": "[pre-flight]: ./bokbasen-onix-pre-flight.md"
         }
       ]
     },
@@ -3984,18 +4046,7 @@
       "content": [
         {
           "type": "text",
-          "value": "The barkpark Phase 6 export currently emits Onix Blocks 1+2+3+4 (per ["
-        },
-        {
-          "type": "text",
-          "value": "bokbasen-onix-pre-flight.md",
-          "marks": [
-            "code"
-          ]
-        },
-        {
-          "type": "text",
-          "value": "][pre-flight] §3.1 T6); a successful "
+          "value": "The barkpark Phase 6 export currently emits Blocks 1, 2, 4, and 6 (DescriptiveDetail, CollateralDetail, PublishingDetail, ProductSupply); a successful "
         },
         {
           "type": "text",
@@ -4032,7 +4083,7 @@
         },
         {
           "type": "text",
-          "value": "\"3\"",
+          "value": "\"4\"",
           "marks": [
             "code"
           ]
@@ -4043,7 +4094,7 @@
         },
         {
           "type": "text",
-          "value": "\"4\"",
+          "value": "\"6\"",
           "marks": [
             "code"
           ]
@@ -4623,14 +4674,10 @@
       "content": [
         {
           "type": "text",
-          "value": "Pinned: `Req` ~> 0.5 (latest stable: 0.5.17).",
+          "value": "Pinned: `Req`.",
           "marks": [
             "strong"
           ]
-        },
-        {
-          "type": "text",
-          "value": "[^req-hex]"
         }
       ]
     },
@@ -4640,25 +4687,36 @@
       "content": [
         {
           "type": "text",
-          "value": "Already a direct dep in "
+          "value": "The dep has since been bumped past the "
         },
         {
           "type": "text",
-          "value": "api/mix.exs:55",
+          "value": "~> 0.5",
           "marks": [
             "code"
           ]
         },
         {
           "type": "text",
-          "value": ":"
+          "value": " this contract was drafted against — "
+        },
+        {
+          "type": "text",
+          "value": "api/mix.exs",
+          "marks": [
+            "code"
+          ]
+        },
+        {
+          "type": "text",
+          "value": " now carries:"
         }
       ]
     },
     {
       "id": "b97",
       "type": "code",
-      "value": "{:req, \"~> 0.5\"},"
+      "value": "{:req, \"~> 0.6.1\"},"
     },
     {
       "id": "b98",
@@ -4666,7 +4724,29 @@
       "content": [
         {
           "type": "text",
-          "value": "WI1 does "
+          "value": "resolving to 0.6.3 in "
+        },
+        {
+          "type": "text",
+          "value": "api/mix.lock",
+          "marks": [
+            "code"
+          ]
+        },
+        {
+          "type": "text",
+          "value": ". Note "
+        },
+        {
+          "type": "text",
+          "value": "~> 0.5",
+          "marks": [
+            "code"
+          ]
+        },
+        {
+          "type": "text",
+          "value": " would NOT have resolved a 0.6.x release. WI1 does "
         },
         {
           "type": "text",
@@ -4677,29 +4757,7 @@
         },
         {
           "type": "text",
-          "value": " add a Mix dep — the dep is already present and was introduced in Phase 6. WI2 / WI3 will use it as-is; if a newer 0.5.x patch lands during Phase 7, the "
-        },
-        {
-          "type": "text",
-          "value": "~>",
-          "marks": [
-            "code"
-          ]
-        },
-        {
-          "type": "text",
-          "value": " constraint picks it up at "
-        },
-        {
-          "type": "text",
-          "value": "mix deps.update",
-          "marks": [
-            "code"
-          ]
-        },
-        {
-          "type": "text",
-          "value": "."
+          "value": " add a Mix dep — the dep is already present and was introduced in Phase 6. Read the 0.5.x figures in the rest of §7 and in the footnotes as historical."
         }
       ]
     },
@@ -5043,7 +5101,7 @@
     {
       "id": "b105",
       "type": "code",
-      "value": "# api/mix.exs (UNCHANGED — already present; WI1 makes no mix.exs edit):\n# {:req, \"~> 0.5\"},\n#\n# Latest stable on hex: 0.5.17 (verified 2026-04-30 via hex.pm/api/packages/req)\n# Phase 7 may bump to \"~> 0.5.17\" if a specific feature lands; see WI3."
+      "value": "# api/mix.exs (WI1 makes no mix.exs edit — but the dep HAS moved since):\n# {:req, \"~> 0.6.1\"},        # was \"~> 0.5\" when this contract was drafted\n#\n# The \"latest stable 0.5.17, verified 2026-04-30\" figure below it is historical.\n# Re-read api/mix.exs and api/mix.lock rather than trusting a pin quoted here."
     },
     {
       "id": "b106",
@@ -5091,18 +5149,7 @@
         },
         {
           "type": "text",
-          "value": " is "
-        },
-        {
-          "type": "text",
-          "value": "not yet",
-          "marks": [
-            "strong"
-          ]
-        },
-        {
-          "type": "text",
-          "value": " in "
+          "value": " is now a test dep in "
         },
         {
           "type": "text",
@@ -5113,14 +5160,14 @@
         },
         {
           "type": "text",
-          "value": ". WI3 (or WI3a, at WI3's discretion) will add the dep:"
+          "value": " (added since this contract was drafted — it landed with WI3):"
         }
       ]
     },
     {
       "id": "b111",
       "type": "code",
-      "value": "# api/mix.exs — proposed addition for WI3 (not WI1):\n# {:bypass, \"~> 2.1\", only: :test},"
+      "value": "# api/mix.exs:\n{:bypass, \"~> 2.1\", only: :test},"
     },
     {
       "id": "b112",
@@ -5128,7 +5175,7 @@
       "content": [
         {
           "type": "text",
-          "value": "WI1 does not add this dep — that is WI3's job."
+          "value": "WI1 did not add this dep — that was WI3's job."
         }
       ]
     },
@@ -5277,7 +5324,7 @@
           },
           {
             "type": "text",
-            "value": "api/test/support/fixtures/bokbasen/",
+            "value": "api/test/fixtures/bokbasen/",
             "marks": [
               "code"
             ]
@@ -5354,12 +5401,12 @@
       "id": "b115",
       "type": "heading",
       "level": 3,
-      "text": "8.3 Fixture layout (proposed for WI3)"
+      "text": "8.3 Fixture layout"
     },
     {
       "id": "b116",
       "type": "code",
-      "value": "api/test/support/fixtures/bokbasen/\n├── auth/\n│   ├── token-response.json                    # 200 OK token JSON\n│   └── token-401.json                         # 401 Unauthorized\n├── stage/\n│   ├── 202-accepted.headers                   # response headers including Location\n│   ├── 400-validation-errors.xml              # error envelope §5.2\n│   └── 401-unauthorized.json\n├── status/\n│   ├── unprocessed.xml                        # state=UNPROCESSED\n│   ├── completed-blocks-1234.xml              # state=COMPLETED, full §5.3 sample\n│   ├── failed-with-errors.xml                 # state=FAILED\n│   └── list.xml                               # multi-item list per §5.4\n└── object/\n    ├── 201-created.headers\n    └── 400-payload-too-large.xml"
+      "value": "api/test/fixtures/bokbasen/\n├── oauth_token_response.json     # 200 OK token JSON (synthetic credentials)\n├── stage_202_location.txt        # 202 Location header value\n├── poll_pending.xml              # state=UNPROCESSED\n├── poll_accepted.xml             # state=COMPLETED\n├── poll_rejected.xml             # state=FAILED\n├── error_401.json                # 401 Unauthorized\n├── error_429.json                # 429 Too Many Requests\n└── error_500.json                # 500 Internal Server Error"
     },
     {
       "id": "b117",
@@ -5690,133 +5737,126 @@
         [
           {
             "type": "text",
-            "value": "[blocking] Q-G — Rate limits.",
+            "value": "Q-G — Rate limits. ANSWERED IN CODE; no longer blocking.",
             "marks": [
               "strong"
             ]
           },
           {
             "type": "text",
-            "value": " Bokbasen publishes no documented"
+            "value": " Bokbasen publishes no documented rate limit for metadata imports (§6.1), and the shipped "
           },
           {
             "type": "text",
-            "value": " "
+            "value": "Bokbasen.Client",
+            "marks": [
+              "code"
+            ]
           },
           {
             "type": "text",
-            "value": "rate limit for metadata imports (§6.1). Either get a number from"
+            "value": " says so in its own "
           },
           {
             "type": "text",
-            "value": " "
+            "value": "## Rate limit (Q-G)",
+            "marks": [
+              "code"
+            ]
           },
           {
             "type": "text",
-            "value": "Bokbasen partner contact or sign off on the conservative defaults"
+            "value": " moduledoc: it relies on Bokbasen's "
           },
           {
             "type": "text",
-            "value": " "
+            "value": "429 + Retry-After",
+            "marks": [
+              "code"
+            ]
           },
           {
             "type": "text",
-            "value": "in §6.2 (queue concurrency 1, max 5 retries, 60 s ceiling). WI4"
+            "value": " plus an optional per-request floor ("
           },
           {
             "type": "text",
-            "value": " "
+            "value": "BOKBASEN_RATE_LIMIT_MS",
+            "marks": [
+              "code"
+            ]
           },
           {
             "type": "text",
-            "value": "needs *some* number to compile against."
+            "value": " env var / "
+          },
+          {
+            "type": "text",
+            "value": ":bokbasen_rate_limit_ms",
+            "marks": [
+              "code"
+            ]
+          },
+          {
+            "type": "text",
+            "value": " app env, default 0). The queue concurrency is "
+          },
+          {
+            "type": "text",
+            "value": "4",
+            "marks": [
+              "strong"
+            ]
+          },
+          {
+            "type": "text",
+            "value": " (§6.3), never 1."
           }
         ],
         [
           {
             "type": "text",
-            "value": "[blocking] Q-J — Onix Block matrix for barkpark's sender role.",
+            "value": "Q-J — Onix Block matrix for barkpark's sender role. ANSWERED IN CODE; no longer blocking.",
             "marks": [
               "strong"
             ]
           },
           {
             "type": "text",
-            "value": " "
+            "value": " Bokbasen scopes import permissions per sender role.[^import] "
           },
           {
             "type": "text",
-            "value": "Bokbasen scopes import permissions per sender role. A *Distributor*"
-          },
-          {
-            "type": "text",
-            "value": " "
-          },
-          {
-            "type": "text",
-            "value": "may write Blocks 1, 2, 4, 6; a *Publisher* gets a different (still"
-          },
-          {
-            "type": "text",
-            "value": " "
-          },
-          {
-            "type": "text",
-            "value": "partner-only) matrix.[^import] Phase 6 emits Blocks 1+2+3+4. We"
-          },
-          {
-            "type": "text",
-            "value": " "
-          },
-          {
-            "type": "text",
-            "value": "need to confirm what role barkpark's OAuth2 client lands under, so"
-          },
-          {
-            "type": "text",
-            "value": " "
-          },
-          {
-            "type": "text",
-            "value": "WI4 can correctly interpret "
-          },
-          {
-            "type": "text",
-            "value": "actionsCompleted",
+            "value": "Settings.default_client_role/0",
             "marks": [
               "code"
             ]
           },
           {
             "type": "text",
-            "value": " (silently-dropped"
+            "value": " records the decision verbatim — *\"Default "
           },
           {
             "type": "text",
-            "value": " "
-          },
-          {
-            "type": "text",
-            "value": "blocks vs. genuine failures). Cross-references"
-          },
-          {
-            "type": "text",
-            "value": " "
-          },
-          {
-            "type": "text",
-            "value": "["
-          },
-          {
-            "type": "text",
-            "value": "bokbasen-onix-pre-flight.md",
+            "value": "client_role",
             "marks": [
               "code"
             ]
           },
           {
             "type": "text",
-            "value": "][pre-flight] §3.1 T6 + §5 Q5."
+            "value": " per Phase 7 plan (Q-J): Barkpark = Publisher\"* — and the client sends the publisher block set by default, overridable per request via "
+          },
+          {
+            "type": "text",
+            "value": ":onix_block_access",
+            "marks": [
+              "code"
+            ]
+          },
+          {
+            "type": "text",
+            "value": "."
           }
         ]
       ]
@@ -6277,26 +6317,7 @@
           },
           {
             "type": "text",
-            "value": "preference. (Cross-references"
-          },
-          {
-            "type": "text",
-            "value": " "
-          },
-          {
-            "type": "text",
-            "value": "["
-          },
-          {
-            "type": "text",
-            "value": "bokbasen-onix-pre-flight.md",
-            "marks": [
-              "code"
-            ]
-          },
-          {
-            "type": "text",
-            "value": "][pre-flight] §5 Q8.)"
+            "value": "preference."
           }
         ]
       ]
