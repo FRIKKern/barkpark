@@ -139,7 +139,7 @@ html[data-theme="dark"] .bp-paper-body {
      22px), so the LAW ships rather than six literals: code 1.1x, table
      1.36x, asciicast 1.45x, callout 1.55x, stats 1.64x, figure 1.82x — which
      resolve within 0.2px of the measured scale in
-     8d4b23550:tooling/paper-excellence/evidence/erasure.html (24/30/32/34/36/40px).
+     tooling/paper-excellence/evidence/erasure.html (24/30/32/34/36/40px).
 
      WHY IT WAS NEEDED: `.bp-table` and `.bp-callout` carried NO margin at all, so
      a table opened 0px under the ingress that introduced it — measured on
@@ -190,7 +190,7 @@ html[data-theme="dark"] .bp-paper-body {
 
      WHAT IT IS: the air scale spaces the blocks INSIDE an argument. This is the
      boundary BETWEEN arguments — the two-part device the benchmark artifact
-     (8d4b23550:tooling/paper-excellence/evidence/erasure.html) draws with
+     (tooling/paper-excellence/evidence/erasure.html) draws with
      `section { margin-bottom: 92px }` and
      `.sec-head { border-top: 2px solid var(--ink); padding-top: 16px }`. Air alone
      reads as a long pause; a rule alone reads as decoration. Together they say
@@ -236,7 +236,7 @@ html[data-theme="dark"] .bp-paper-body {
 
      WHY IT IS A TOKEN AND NOT A `1px` LITERAL. Because a census cannot assert
      "chrome is quieter than structure" unless both weights have names. The
-     benchmark artifact (8d4b23550:tooling/paper-excellence/evidence/erasure.html) draws 59
+     benchmark artifact (tooling/paper-excellence/evidence/erasure.html) draws 59
      horizontal rules and spends the heavy weight on 8 — its six `.sec-head`
      openings and the two edges of its closing `.declaration` frame — with every
      other line at `1px solid var(--rule)`. Measured with the same census, this
@@ -260,7 +260,7 @@ html[data-theme="dark"] .bp-paper-body {
      and the column starves it. So a block that IMPROVES WITH WIDTH steps out of
      the column into a wider band, centered on the same axis, while every prose
      block stays exactly where it was. The benchmark artifact
-     8d4b23550:tooling/paper-excellence/evidence/erasure.html ships the same split:
+     tooling/paper-excellence/evidence/erasure.html ships the same split:
      `--measure: 66ch` for `.col`, `--wide: 1040px` for `.wide`, a 1.58x ratio.
 
      THE LAW, not the literal. `--bp-evidence-width` is ONE expression composed
