@@ -100,7 +100,7 @@ bolted on afterward, which is worth nothing.
 
 - **D11 — `tooling/doc-truth` is reused for METHODOLOGY and its path/lineref verifier only, with
   NO authority.** *Why: it self-declares "a LEAD GENERATOR, not an authority" at
-  `verify-docs.mjs:14`, its `verifyCommand` "confirmed" four guaranteed-to-fail commands because
+  `verify-docs.mjs:12`, its `verifyCommand` "confirmed" four guaranteed-to-fail commands because
   curl/git/mix resolve on PATH, and its only root is `git rev-parse --show-toplevel` — it tops out
   at L3 and has no level concept.*
 
