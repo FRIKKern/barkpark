@@ -311,7 +311,7 @@ ceiling.
 name as a below-band outlier. On this rig's instrument it measures 70.7/71.1 —
 mid-band. The below-band claim is wave-1's different CPL instrument, which
 disagrees with this one by up to 7.9 on the same paper
-(`tooling/grip/ledger/ingress-ratio-arm-mutation-and-instrument-divergence-2026-08-17.md`).
+(`c318eed604:tooling/grip/ledger/ingress-ratio-arm-mutation-and-instrument-divergence-2026-08-17.md`).
 An allowlist entry that can never match gates nothing while reading as coverage.
 
 ### Judging the band offline — `--band-check`

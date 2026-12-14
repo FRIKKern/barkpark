@@ -97,6 +97,8 @@ func executeDeploy(plan SetupPlan, opts Options) error {
 			}
 			if envSet {
 				fmt.Fprintf(w, "      BARKPARK_PLUGINS=%s\n", envValue)
+			} else if profile == ProfileClean {
+				fmt.Fprintf(w, "      (BARKPARK_PLUGINS unset: a new clean box gets %s from deploy.sh, an existing .env keeps its plugins)\n", CleanPlugins)
 			} else {
 				fmt.Fprintf(w, "      (BARKPARK_PLUGINS unset — server discovers all plugins)\n")
 			}

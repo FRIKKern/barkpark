@@ -1767,6 +1767,123 @@ else
     || bad "9b.9 the fixed-key disarm still separated the sets ('$MA' vs '$MB') — 9b.2 cannot tell"
 fi
 
+# ═══ 10. THE MODE: main warns on a stale PR, pr fails, a blind main still fails ═
+section "10. --mode main warns on an absent context; --mode pr fails; an unread feed fails in both"
+
+# WHY (2026-12-13). This census turned MAIN red whenever any open PR lacked a
+# run of a newly required context. Red on main then meant "someone's old PR is
+# stale", not "main is broken". The workflow now runs --mode main: an absence is
+# a ::warning and exit 0. The PR's own merge is refused by branch protection
+# (.github/required-checks.json). An unread feed stays red in every mode.
+MODE_FX="$(absent_set_fixture mode-stale 16709)"
+
+OUT="$(run_census "$MODE_FX" --mode main)"; RC=$?
+WLINE="$(grep -F '::warning title=Absent required context::PR #16709 lacks "'"$VICTIM"'"' <<<"$OUT" | head -1)"
+if [ "$RC" = "0" ] && [ -n "$WLINE" ] && grep -q 'SUMMARY  absent=1 ' <<<"$OUT" \
+   && grep -q 'VERDICT  absence limb : WARN — 1 ' <<<"$OUT" && ! grep -q 'absence limb : SCREAM' <<<"$OUT"; then
+  ok "10.1 main mode, stale PR: exit 0, still counted (absent=1), and warns: $(cut -c1-110 <<<"$WLINE")…"
+else
+  bad "10.1 main mode with a stale PR should exit 0 with a ::warning naming PR #16709 and \"$VICTIM\"; got $RC"; printf '%s\n' "$OUT" | sed 's/^/       /' >&2
+fi
+
+OUT="$(run_census "$MODE_FX" --mode pr)"; RC=$?
+OUT_DEF="$(run_census "$MODE_FX")"; RC_DEF=$?
+if [ "$RC" = "1" ] && [ "$RC_DEF" = "1" ] && ! grep -q '^::warning' <<<"$OUT" \
+   && grep -qF 'SCREAM: 1 required context(s) render nowhere on an open head' <<<"$OUT"; then
+  ok "10.2 pr mode, and the default with no --mode, on the same head: exit 1 (SCREAM), no ::warning"
+else
+  bad "10.2 pr mode should exit 1 on the missing context; got --mode pr $RC, default $RC_DEF"; printf '%s\n' "$OUT" | sed 's/^/       /' >&2
+fi
+
+# A blind main. Three shapes: the check-run feed of the absent head unread, the
+# open-PR list unread, and an absence BESIDE an unread head. The absence must
+# not launder the blind read into a green.
+D10A="$(derive mode-main-blind-checkruns)"; rm -f "$D10A/checkruns-$SHA.json"
+OUT="$(run_census "$D10A" --mode main)"; RC_A=$?
+D10B="$(derive mode-main-blind-prlist)"; rm -f "$D10B/prs.json"
+OUT_B="$(run_census "$D10B" --mode main)"; RC_B=$?
+D10C="$(absent_set_fixture mode-main-mixed 16709)"
+BLIND_SHA="cccccccccccccccccccccccccccccccccccccccc"
+jq --arg s "$BLIND_SHA" '. + [{number: 20050, headRefOid: $s, updatedAt: "2026-08-06T12:00:00Z"}]' \
+  "$D10C/prs.json" > "$D10C/.tmp" && mv "$D10C/.tmp" "$D10C/prs.json"
+OUT_C="$(run_census "$D10C" --mode main)"; RC_C=$?
+if [ "$RC_A" = "2" ] && [ "$RC_B" = "2" ] && [ "$RC_C" = "2" ] \
+   && grep -q 'UNKNOWN' <<<"$OUT" && grep -q '::warning' <<<"$OUT_C"; then
+  ok "10.3 main mode, API read fails: exit 2 for an unread check-run feed, an unread PR list, and an absence beside an unread head"
+else
+  bad "10.3 a blind main-mode census must exit 2; got check-runs $RC_A, pr-list $RC_B, mixed $RC_C"
+  printf '%s\n' "$OUT" "$OUT_B" "$OUT_C" | sed 's/^/       /' >&2
+fi
+
+OUT="$(run_census "$BASE" --mode main --stale-queue-hours 1)"; RC=$?
+[ "$RC" = "1" ] && grep -qE 'stale-queued=[1-9]' <<<"$OUT" \
+  && ok "10.4 main mode keeps the queue limb red: a stale queued run still exits 1" \
+  || { bad "10.4 main mode with a stale queued run should exit 1; got $RC"; printf '%s\n' "$OUT" | sed 's/^/       /' >&2; }
+
+OUT="$(run_census "$BASE" --mode main)"; RC=$?
+[ "$RC" = "0" ] && ! grep -q '::warning' <<<"$OUT" \
+  && ok "10.5 main mode on the clean base: exit 0 and no ::warning" \
+  || bad "10.5 the clean base under --mode main gave exit $RC or a stray warning"
+
+OUT="$(run_census "$BASE" --mode lenient)"; RC=$?
+[ "$RC" = "2" ] && grep -qF -- "--mode must be pr or main" <<<"$OUT" \
+  && ok "10.6 an unknown --mode is refused (exit 2), never read as a mode" \
+  || bad "10.6 --mode lenient should exit 2; got $RC"
+
+# What the workflow reads: the absence key (so the issue is still filed) and the
+# same list in the step summary.
+GO10="$TMP/gh-output-mode"; : > "$GO10"; SUM10="$TMP/step-summary-mode"; : > "$SUM10"
+env GITHUB_OUTPUT="$GO10" GITHUB_STEP_SUMMARY="$SUM10" ABSENT_CENSUS_EMIT_OUTPUT=1 PATH="$NOGH:/usr/bin:/bin:/usr/sbin:/sbin" \
+  bash "$CENSUS" --fixtures "$MODE_FX" --now "$NOW" --spec "$SPEC" --workflows "$WORKFLOWS" --repo FRIKKern/barkpark --mode main >/dev/null 2>&1
+RC=$?
+if [ "$RC" = "0" ] && grep -qx 'absent_key=absent-context-census-absent-pr16709' "$GO10" \
+   && grep -qF -- "- PR #16709 lacks \`$VICTIM\`" "$SUM10"; then
+  ok "10.7 main mode still emits the absence key for the issue filer, and lists PR #16709 / \"$VICTIM\" in the step summary"
+else
+  bad "10.7 main mode outputs: rc $RC, output $(tr '\n' ' ' < "$GO10"), summary $(tr '\n' ' ' < "$SUM10")"
+fi
+
+# The workflow passes --mode main on BOTH calls (first read and the retry), and
+# the filer fires on a green run that carries an absence key.
+MAIN_CALLS="$(sed 's/#.*//' "$WF" | grep -c 'bash scripts/absent-context-census.sh --mode main' || true)"
+BARE_CALLS="$(sed 's/#.*//' "$WF" | grep -E 'bash scripts/absent-context-census\.sh' | grep -vc -- '--mode main' || true)"
+FILER_IF="$(awk '/- name: File the census red to a human/ {f=1} f && /^        if:/ {print; exit}' "$WF")"
+if [ "$MAIN_CALLS" = "2" ] && [ "$BARE_CALLS" = "0" ] \
+   && grep -qF "steps.census.outputs.absent_key != ''" <<<"$FILER_IF" && grep -qF 'failure() || cancelled()' <<<"$FILER_IF"; then
+  ok "10.8 [static] the workflow runs --mode main on both census calls, and its filer fires on failure, cancel, or a warned absence"
+else
+  bad "10.8 workflow wiring: --mode main calls $MAIN_CALLS (want 2), other calls $BARE_CALLS (want 0), filer if: $FILER_IF"
+fi
+
+# MUTATION ARMS: the mode switch is load-bearing in each direction.
+MUT10="$TMP/mut10"; mkdir -p "$MUT10/scripts"
+run_mut10() { # <fixture> [args…]
+  local d="$1"; shift
+  env BARKPARK_CHECK_RUNS_LIB="$REPO_ROOT/scripts/lib/check-runs.sh" PATH="$NOGH:/usr/bin:/bin:/usr/sbin:/sbin" \
+    bash "$MUT10/scripts/absent-context-census.sh" --fixtures "$d" --now "$NOW" --spec "$SPEC" --workflows "$WORKFLOWS" \
+    --repo FRIKKern/barkpark "$@" 2>&1
+}
+# (a) main mode treated like pr: the stale PR reddens main again.
+sed 's/then FAIL_ON_ABSENT=0; else/then FAIL_ON_ABSENT=1; else/' "$CENSUS" > "$MUT10/scripts/absent-context-census.sh"
+if cmp -s "$CENSUS" "$MUT10/scripts/absent-context-census.sh"; then
+  bad "10.9 the main-as-pr disarm did not change the census (the switch line moved?)"
+else
+  run_mut10 "$MODE_FX" --mode main >/dev/null; RC=$?
+  [ "$RC" = "1" ] \
+    && ok "10.9 disarm: with main mode wired like pr, 10.1's stale PR exits 1 again — the red-main shape this section exists to end" \
+    || bad "10.9 the main-as-pr disarm still exited $RC — 10.1 cannot tell the modes apart"
+fi
+# (b) pr mode treated like main: a missing context on the PR's own head goes green.
+sed 's/else FAIL_ON_ABSENT=1; fi/else FAIL_ON_ABSENT=0; fi/' "$CENSUS" > "$MUT10/scripts/absent-context-census.sh"
+if cmp -s "$CENSUS" "$MUT10/scripts/absent-context-census.sh"; then
+  bad "10.10 the pr-as-main disarm did not change the census (the switch line moved?)"
+else
+  run_mut10 "$MODE_FX" --mode pr >/dev/null; RC=$?
+  [ "$RC" = "0" ] \
+    && ok "10.10 disarm: with pr mode wired like main, 10.2's head exits 0 — 10.2 is what catches it" \
+    || bad "10.10 the pr-as-main disarm still exited $RC — 10.2 cannot tell the modes apart"
+fi
+
 echo
 echo "─────────────────────────────────────────────"
 echo "  $PASS passed, $FAIL failed"

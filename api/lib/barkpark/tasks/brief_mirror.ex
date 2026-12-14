@@ -27,7 +27,7 @@ defmodule Barkpark.Tasks.BriefMirror do
   # The blast radius points at the worst possible reader. `brief` is what a
   # dispatched worker opens first, and it precedes `description` in `bp task
   # get` output — so the stale copy is the one that gets read. The 2026-08-20
-  # sweep (tooling/grip/ledger/brief-purpose-drift-2026-08-20.md) measured 714
+  # sweep (c318eed604:tooling/grip/ledger/brief-purpose-drift-2026-08-20.md) measured 714
   # divergent published rows, 20 of them carrying gating or dependency language
   # on ONE SIDE ONLY, and found the drift runs one way: the brief keeps the
   # ORIGINAL framing while the description carries the later state. A builder

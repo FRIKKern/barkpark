@@ -28,6 +28,10 @@
           "app_id": 15368
         },
         {
+          "context": "Boundary gate",
+          "app_id": 15368
+        },
+        {
           "context": "Cloud gate",
           "app_id": 15368
         },
@@ -95,7 +99,7 @@
     },
     {
       "context": "Doc budgets + anchors",
-      "reason": "S4 PATHS-FILTERED: doc-gates.yml only runs on matching paths, so on other PRs this name is ABSENT — a required absent context never reports HAND-CARRIED NOTE 2026-09-21 (task-ae9facf66c59dd8f), and it does NOT change this row's class: this CONTEXT stays S4 and stays advisory, but the HEADER-DISCOVERY arm's verdict is no longer advisory-only. `bash scripts/check-doc-budgets.sh --discovery-only` now also runs as a STEP of .github/workflows/elixir.yml job `path-escape` (`name: Elixir path-escape ratchet`), which carries no `if:`, no continue-on-error and no `needs`, and sits in `elixir-gate`'s `needs:` with the gate value NEVER — so a doc over its own `budget: Ntok` header reds the REQUIRED `Elixir gate`. A STEP publishes no check-run name of its own, so the roster this file accounts for is UNCHANGED: no row was added, `generated_from_shas` is untouched, and `Required-check spec drift (advisory)` has no new leaf to name. WHY IT WAS NEEDED: measured on origin/main f11ac14d1, 109 docs were enforced ONLY by header discovery, 38 of them were OVER their own declared header (green solely because a FREEZE row pinned them at their measured size), and 0 of the 38 sat in any dispatched path set — so nothing could refuse the next one. The 39-row CAPS arm got its blocking reader in #18216; this is its sibling. The SIZE verdicts of the fixed-cap table, the onramp span pin, the 7-card count and the two headroom floors are NOT in that step and remain governed only by this advisory context."
+      "reason": "S7 EXCLUDED BY DECISION: an advisory check, not a merge gate. lane-gates.yml job `doc-gates`, the Doc part of the workflow fold (PR F): the doc byte budgets, doc anchors and headers, and a set of drift gates (connectors DDL and catalog, design tokens, literal colors, citations and more), each step marked 'fails this job'. Until the fold it lived in doc-gates.yml behind a workflow-level `paths:` filter, so stage 2 classed it S4 PATHS-FILTERED and its row said so. Since the fold there is no workflow-level filter: the job runs behind the Dispatch job, and its job-level `if:` reads the doc flag (.github/ci-paths/doc.txt), so on a PR that touches no doc path it renders `skipped` instead of being absent. Stage 2 therefore re-derives it as requireable, and only this list holds it. It stays out of the required set because it has always been advisory: its own main-red breaker step forgives reds the PR inherited from main, and on main a newer doc commit may skip it (`Doc: newer doc commit on main?`). The one blocking piece, the header-discovery arm (scripts/check-doc-budgets.sh --discovery-only), already runs as a step of elixir.yml job `path-escape` and is enforced there (task-ae9facf66c59dd8f); a step publishes no name of its own, so that does not change this row. RETIRE THIS ROW if the owner decides to require the context, after a fresh scripts/registration-deadlock-sweep.sh run reports zero casualties. MOVED INTO THE GENERATOR'S S7 LIST 2026-12-12 (PR F): over the frozen fixture pair (e34031104, f69cfb1f6) the folded job is green, unfiltered and unsubsumed, so the committed S4 row read STALE."
     },
     {
       "context": "gofmt drift ceiling (blocking)",
@@ -338,8 +342,12 @@
       "reason": "S2 ADVISORY BY INTENT: since 2026-12-06 (task-71872f03e2739f61) the re-land advisory runs as steps of pr-meta.yml job 'pr-meta' (check-run name `PR meta gates`) and reland-check.yml is deleted, so no workflow publishes THIS name any more; the row stays until no sampled head can render it. While it was its own job, reland-check.yml job 'reland-check' carried continue-on-error:true — it reports that a PR's diff overlaps work already landed on main, which is information for a reviewer and not a verdict on the diff. This is one of the four names the `gofmt drift ceiling (blocking)` row records as having SILENTLY LEFT this array on a regeneration; it is restored here with a written ground rather than as a re-derivation."
     },
     {
-      "context": "Boundary gate",
-      "reason": "S4 PATHS-FILTERED: architecture.yml carries a workflow-level `on: pull_request: paths:` filter (api/**, internal/**, js/**, apps/**, tooling/concept-map/**, tooling/symbol-graph/**, the workflow itself) and has NO `push:` arm at all, so on a PR touching none of those paths this name is ABSENT — and a required absent context reports 'expected' forever (D18). THE REASON THIS ROW EXISTS AT ALL is not the topology, it is a CONVENTION that until now lived in exactly one script and nowhere else: main's merge sweep REFUSES to merge on it, on the reasoning \"advisory on the PR arm, blocking on main's; main's merge sweep refuses on it\" — its refusal set is `Sobelow|Boundary gate`. So one tool treats this name as blocking, branch protection has never heard of it, and it carried no status here: a convention masquerading as a rule. THIS ROW is where that convention is now written down, and it is the REVERSIBLE half of the choice — the alternative, promoting `Boundary gate` into the required set, is blocked today by the paths filter above (a required context on a paths-filtered workflow deadlocks every PR that misses the paths) and would need the shim treatment elixir.yml/cloud.yml/console-harness.yml already carry. That promotion is main's call and is asked separately; nothing here forecloses it. This is also one of the four names the `gofmt drift ceiling (blocking)` row records as having SILENTLY LEFT this array on a regeneration."
+      "context": "Dispatch (Boundary paths)",
+      "reason": "S3 SUBSUMED: architecture.yml job `changes` is a `needs:` of `Boundary gate`. The gate fails when the dispatcher fails or its output is invalid. It runs on every event; the path rules that were the workflow-level `on: paths:` filter (the old S4 ground for holding `Boundary gate` out) live in this job now."
+    },
+    {
+      "context": "Boundary analysis",
+      "reason": "S3 SUBSUMED: architecture.yml job `boundary-analysis` is a `needs:` of `Boundary gate`. The gate requires the analysis to succeed when the dispatcher selects it, and accepts a skip only when the dispatcher did not select it."
     },
     {
       "context": "Dispatch (shell-harness paths)",
@@ -539,7 +547,7 @@
     },
     {
       "context": "Studio journey — deployed (report mode, gates nothing)",
-      "reason": "S4 PATHS-FILTERED: studio-journey-smoke.yml carries a workflow-level `on: pull_request: paths:` filter, so on a PR that touches none of them this name is ABSENT — and a required absent context reports 'expected' forever (D18). studio-journey-smoke.yml job `live-journey` — and its own `name:` already says the rest: REPORT MODE, GATES NOTHING. It drives a deployed environment and publishes what it saw. Requiring it would put a live deployment on the merge path of a code review."
+      "reason": "S4 PATHS-FILTERED: studio-journey-smoke.yml carries a workflow-level `on: pull_request: paths:` filter, so on a PR that touches none of them this name is ABSENT — and a required absent context reports 'expected' forever (D18). studio-journey-smoke.yml job `live-journey` — and its own `name:` already says the rest: REPORT MODE, GATES NOTHING. It drives a deployed environment and publishes what it saw. Requiring it would put a live deployment on the merge path of a code review. RETIRED NAME as of 2026-12-12 (#36526): the `live-journey` job left studio-journey-smoke.yml because GUERRILLA_ADMIN_TOKEN does not exist and the job could only GUARD-fail. This row is KEPT: heads merged before that still render the name. Delete it once no sampled head can render it."
     },
     {
       "context": "Dependency CVE audit (mix_audit over mix.lock, blocking)",
@@ -1092,6 +1100,26 @@
     {
       "context": "Studio browser regressions",
       "reason": "S4 PATHS-FILTERED: studio-browser.yml runs on matching pull requests and on matching pushes to main: since 2026-12-11 (task gh-36530) the push arm carries the same `paths:` list as the pull_request arm, so a main push that touches none of those paths owes no run either. GitHub publishes the check only for those events. The job runs the Studio Playwright regressions and fails if none execute."
+    },
+    {
+      "context": "Dispatch (lane-gate paths)",
+      "reason": "S7 EXCLUDED BY DECISION: ADDED with PR F (the advisory fold) — lane-gates.yml job `dispatch`, the path dispatcher that sets the Doc/deploy/pipefail/fold part flags from .github/ci-paths/*.txt. It is NOT upstream of either required job in that file (`Compose smoke` and `Go gate` keep `if: always()` and no `needs`), and every part reads its flag as `!= 'false'`, so a red or absent Dispatch runs every part instead of skipping one. Requiring it would pin an internal of an advisory fan-out. Cannot have rendered before PR F's first run: acknowledged with --expect-unrendered and an ACK_EX row."
+    },
+    {
+      "context": "Doc: newer doc commit on main?",
+      "reason": "S4 STRUCTURALLY ABSENT ON EVERY PR HEAD: ADDED with PR F — lane-gates.yml job `doc-latest` runs only on push to main (`github.event_name == 'push' && github.ref == 'refs/heads/main'`) and renders skipped on every PR, so a required context here would report 'expected' or skipped forever (D18). It only decides whether an older main push may skip Doc because a newer first-parent commit will run it. Cannot have rendered before PR F's first main run: acknowledged with --expect-unrendered and an ACK_EX row."
+    },
+    {
+      "context": "Fold coverage proof (lane-gates)",
+      "reason": "S2 ADVISORY BY INTENT: ADDED with PR F — lane-gates.yml job `fold-proof` runs scripts/fold-coverage-proof.sh (every pre-fold step survived the fold) only when the Dispatch job's fold flag is set (.github/**, scripts/**), and renders skipped otherwise. A proof about one refactor is not a merge gate. Cannot have rendered before PR F's first run: acknowledged with --expect-unrendered and an ACK_EX row."
+    },
+    {
+      "context": "Elixir path-escape ratchet (beside the shards)",
+      "reason": "S3 SUBSUMED: ADDED with PR S (the Test shards wait for the ratchet) — elixir.yml job `path-escape-beside`, an upstream `needs` of the required `Elixir gate`, which judges it by name and fails closed. It runs only when the repository variable ELIXIR_WAITS_FOR_RATCHET is the literal `false` (`if: !cancelled() && needs.path-escape.outputs.deferred == 'true'`), and renders skipped otherwise, so it is absent-as-skipped on every head while the wait is on. Cannot have rendered before PR S's first run with the variable set: acknowledged with --expect-unrendered and an ACK_EX row."
+    },
+    {
+      "context": "served-catalog drift gate",
+      "reason": "S4 PATHS-FILTERED: scaffy-catalog-drift.yml carries a workflow-level `on: pull_request: paths:` filter (scaffy/commands/**, scaffy/seed/**, internal/scaffy/**, the workflow itself), so on a PR that touches none of them this name is ABSENT — and a required absent context reports 'expected' forever (D18). scaffy-catalog-drift.yml job `drift`. On a pull request it is a PRE-MERGE NOTICE that names commands to re-seed after the merge; on push, the daily cron and dispatch it is the post-merge watcher of the served catalog, which reds main's own suite. Its header says no context this file publishes may be required. FIRST SEEN by the verify census on #36849's head 4cf9487ff, which touched internal/scaffy/anchor_glob_invariant_test.go."
     }
   ]
 }

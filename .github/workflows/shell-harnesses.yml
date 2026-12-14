@@ -343,7 +343,8 @@ on:
       # The go-tests dispatcher's ratchet-absence guard (task-1ea38e8e7fe44e09).
       # go-path-escape-check.test.sh EXTRACTS the ratchet step out of go-tests.yml
       # and executes it, so all three files are its inputs.
-      - ".github/workflows/go-tests.yml"
+      - ".github/workflows/lane-gates.yml"
+      - ".github/ci-paths/go.txt"
       - "scripts/go-path-escape-check.sh"
       - "scripts/go-path-escape-check.test.sh"
       # which-gates.sh DISCOVERS the `--match` dispatch call sites by scanning
@@ -531,7 +532,7 @@ on:
       # subject set never runs on the PR that breaks it, which is the entire
       # finding this wave is built on.
       - "scripts/doc-gates-paths-parity-check.sh"
-      - ".github/workflows/doc-gates.yml"
+      - ".github/ci-paths/doc.txt"
       # weekly-changelog-backfill.test.sh. Its subject set is itself plus the
       # workflow it pins against — the harness reads weekly-changelog.yml as a
       # fixture and REDS if the week-collection snippet drifts from the fixed
@@ -556,7 +557,6 @@ on:
       - ".github/workflows/astro-search-finder-test.yml"
       - ".github/workflows/search-starter-smoke.yml"
       - "scripts/compose-smoke-dispatch.test.sh"
-      - ".github/workflows/compose-smoke.yml"
       - "scripts/env-census.py"
       - "scripts/compose-smoke.sh"
       - "scripts/compose-smoke.test.sh"
@@ -1148,7 +1148,8 @@ on:
       # The go-tests dispatcher's ratchet-absence guard (task-1ea38e8e7fe44e09).
       # go-path-escape-check.test.sh EXTRACTS the ratchet step out of go-tests.yml
       # and executes it, so all three files are its inputs.
-      - ".github/workflows/go-tests.yml"
+      - ".github/workflows/lane-gates.yml"
+      - ".github/ci-paths/go.txt"
       - "scripts/go-path-escape-check.sh"
       - "scripts/go-path-escape-check.test.sh"
       # which-gates.sh DISCOVERS the `--match` dispatch call sites by scanning
@@ -1318,7 +1319,7 @@ on:
       - "scripts/lib/pds-live-lib.sh"
       - "internal/cli/testdata/pds_live_hetzner_*.json"
       - "scripts/doc-gates-paths-parity-check.sh"
-      - ".github/workflows/doc-gates.yml"
+      - ".github/ci-paths/doc.txt"
 
       # node-test-floor.test.sh. Its SUBJECT SET is the runner plus every gate
       # that calls it, because the failure this harness exists to catch is a
@@ -1337,7 +1338,7 @@ on:
       - ".github/workflows/astro-search-finder-test.yml"
       - ".github/workflows/search-starter-smoke.yml"
       - "scripts/compose-smoke-dispatch.test.sh"
-      - ".github/workflows/compose-smoke.yml"
+      - ".github/workflows/lane-gates.yml"
       - "scripts/env-census.py"
       - "scripts/compose-smoke.sh"
       - "scripts/compose-smoke.test.sh"

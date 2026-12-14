@@ -176,6 +176,9 @@ is exactly that string), runs `if: always()`, and fails when any upstream job
 lands outside its allow-set. That is the one name branch protection is meant to
 require — `Test (…)` is a job underneath it.
 
+**Test shards wait for `Elixir path-escape ratchet` (PR S)** unless repo variable
+`ELIXIR_WAITS_FOR_RATCHET` is exactly `false`; costs and the twin: elixir.yml's switch step.
+
 **What `mix-test` runs on a PR (since 2026-12-04).** Main runs the full suite in
 three cells at every sha. A PR runs ONE cell only when every changed path is an
 `api/test/**/*_test.exs` file, a non-door `api/lib/**.ex` with a mirror test, or
@@ -226,10 +229,11 @@ anyone who checks only `/rulesets` gets an accurate empty list and the wrong
 conclusion. `.github/required-checks.json` on `origin/main` now carries
 `"enforced": true` (it is applied state, no longer a proposal).
 
-The spec lists eight required contexts with `app_id: 15368`. `Go gate`,
-`Web gate` and `Compose smoke` joined in gh-36530. The lead applies the spec to
-live branch protection with `scripts/required-checks-apply.sh --confirm
---acknowledge-growth` after the workflow changes are on `main`.
+The spec lists nine required contexts with `app_id: 15368`. `Go gate`,
+`Web gate` and `Compose smoke` joined in gh-36530, `Boundary gate` after it
+(architecture.yml's header says when it goes live). The lead applies the spec
+with `scripts/required-checks-apply.sh --confirm --acknowledge-growth` once the
+workflow changes are on `main`.
 The protection read-back above predates both changes.
 With `strict: false`, a PR can merge without rebasing
 onto the current tip of `main`. To make another check binding, add its context
@@ -534,32 +538,29 @@ not path-gated at all.
 | Gate | Emits `gate: green — nothing ran` from | Required context |
 | --- | --- | --- |
 | `Barkdown parity gate` | `.github/workflows/barkdown-parity.yml` | yes |
+| `Boundary gate` | `.github/workflows/architecture.yml` | yes |
 | `Cloud gate` | `.github/workflows/cloud.yml` | yes |
-| `Compose smoke` | `.github/workflows/compose-smoke.yml` | yes |
+| `Compose smoke` | `.github/workflows/lane-gates.yml` | yes |
 | `Console gate` | `.github/workflows/console-harness.yml` | yes |
 | `Elixir gate` | `.github/workflows/elixir.yml` | yes |
-| `Go gate` | `.github/workflows/go-tests.yml` | yes |
+| `Go gate` | `.github/workflows/lane-gates.yml` | yes |
 | `PR references an active task` | — | yes |
 | `Web gate` | `.github/workflows/ci.yml` | yes |
 | `Security gate` | `.github/workflows/security.yml` | no |
 
 The required rows follow the order of `.github/required-checks.json`.
-So seven of the eight required contexts can go green having dispatched nothing.
-The seventh, `PR references an active task`, is **exempt by construction** in the
+So eight of the nine required contexts can go green having dispatched nothing.
+The eighth, `PR references an active task`, is **exempt by construction** in the
 path-gating sense: its workflow carries no `paths:` filter and no `changes`
 dispatcher, so it executes on every PR. `Security gate` emits the same notice
 but is not required: a red one cannot block a merge and never could, so its
-green is the weakest on this roster. `Web gate` is ci.yml's aggregator, added
-2026-09-11 (pds-bl-w48-web-gate-cannot-block-and-greens-vacuously) when that
-workflow's `pull_request` paths filter was deleted: until then its one real job,
-`web/ typecheck + unit tests + lint`, was ABSENT on a non-web head and could not
-be required at all. `Go gate`, `Web gate` and `Compose smoke` were registered
-together in gh-36530 (the aggregators, never leaves such as `go vet + test`). Registering
-another context, `Security gate` included, takes the required set 8 -> 9 and is
-a separate, deliberate act. When a context is promoted or demoted, its row
-above must flip in the same PR: clause 3 of §21 parses the required set from
-`.github/required-checks.json` and reds on any disagreement in either
-direction.
+green is the weakest on this roster. Each required gate is its workflow's
+aggregator, never a leaf such as `go vet + test`; why a filtered workflow could
+not be required is in ci.yml's and architecture.yml's headers. Registering
+another context, `Security gate` included, takes the required set 9 -> 10 and is
+a separate, deliberate act. A promoted or demoted context flips its row above in
+the same PR: clause 3 of §21 reads the required set from the spec and reds on
+any disagreement.
 
 **The task gate has its own vacuous green.** It started disclosing it on
 2026-08-08. `pr-task-gate.yml` grandfathers a PR whose
@@ -764,7 +765,8 @@ History: [merge-gates-history.md](merge-gates-history.md#lessons-learned-pr-42-m
 ## Documentation review rules (doc-gates)
 
 PRs touching `*.md` **or any source file** (`.ex`, `.exs`, `.go`, `.ts`,
-`.tsx`) also run `.github/workflows/doc-gates.yml` — code changes trigger it
+`.tsx`) also run the `doc-gates` job of `.github/workflows/lane-gates.yml` —
+code changes trigger it
 because `@canonical capability:` markers in source files must be re-checked
 when a code rename rots a marker. The workflow also fires on changes to the
 gate scripts themselves and to the workflow file.
@@ -778,12 +780,12 @@ PR touching one `.ex` file runs all of them.
 
 History: [merge-gates-history.md](merge-gates-history.md#the-doc-gates-step-label-blocking-became-fails-this-job).
 
-The deciding structure, not the naming: `.github/workflows/doc-gates.yml`
-publishes exactly ONE check-run context — the job name `Doc budgets + anchors`
-— and `.github/required-checks.json` files that context as an **S4
-PATHS-FILTERED** exclusion row. The workflow also carries a workflow-level
-`on: … paths:` filter, so on a PR touching none of those paths the check is
-simply ABSENT. Said negatively,
+The deciding structure, not the naming: the `doc-gates` job of
+`.github/workflows/lane-gates.yml` publishes exactly ONE check-run context — the
+job name `Doc budgets + anchors` — and `.github/required-checks.json` files that
+context as an **S7 EXCLUDED BY DECISION** row. Its job-level `if:` reads the
+Dispatch job's doc flag, so on a PR touching no doc path it renders `skipped`.
+Said negatively,
 which is the phrasing that cannot be read as a promise: a red step reds THIS
 JOB on the PRs where it runs, and that red is visible on the PR; **none of it
 stops a merge**, and `doc-gates` **cannot block a merge** by itself. That is the
@@ -792,11 +794,12 @@ whole of its authority.
 (The count read 17 until 2026-08-07, two steps short; it read 26 until #18707
 added the doc-drift pair, and 28 until #19266 added the charter adoption
 census. The current count is derived by
-running, not transcribed:
+running, not transcribed, over the `doc-gates:` job alone (the host's pipefail
+scan uses the same label):
 
 ```bash
-grep -cE '^[[:space:]]*- name: .*\(fails this job\)' .github/workflows/doc-gates.yml
-grep -cE '^[[:space:]]*- name: .*\(tripwire\)'        .github/workflows/doc-gates.yml
+awk '/^  doc-gates:/{j=1;next} /^  [a-z-]+:/{j=0} j' .github/workflows/lane-gates.yml >dg
+grep -cE '^ *- name: .*\(fails this job\)' dg; grep -cE '^ *- name: .*\(tripwire\)' dg
 ```
 
 §20 CLAUSE
@@ -804,8 +807,8 @@ grep -cE '^[[:space:]]*- name: .*\(tripwire\)'        .github/workflows/doc-gate
 below, and the workflow drift apart, and it counts the UNION of both labels so a
 revert to the old name is still counted rather than read as zero. RESIDUE, named
 rather than left to be tripped over: the unanchored `grep -c '(fails this job)'`
-returns MORE, because `.github/workflows/doc-gates.yml` quotes both labels
-inside its own corrective header — anchor on `- name:`, as above. §20 CLAUSE
+returns MORE, because the workflow quotes both labels in its own comments —
+anchor on `- name:`, as above. §20 CLAUSE
 11's pass message also still spells the label `(blocking)`; it compares NUMBERS,
 so its verdict is unaffected.) In workflow order:
 
@@ -880,8 +883,8 @@ bump.
 
 These are the rules a reviewer applies to the DOC half of an ordinary PR. They
 are enforced, where they are enforced at all, by `scripts/doc-drift-check.sh`
-(step 27 of the roster above, wired into `.github/workflows/doc-gates.yml` on
-both the `push` and `pull_request` arms) — reviewed and landed in **PR #18707**.
+(step 27 of the roster above, run on both the `push` and `pull_request` arms)
+— reviewed and landed in **PR #18707**.
 
 1. **A new durable fact goes into its CANONICAL OWNER.** `canonical-for` in the
    G1 header is unique repo-wide, so every topic has exactly one document that

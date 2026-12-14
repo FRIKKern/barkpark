@@ -563,8 +563,8 @@ selftest() {
     && ok "R2 glob: studio-desk-sha-pin.test.mjs" || bad "R2 glob: studio-desk-sha-pin.test.mjs not resolved"
   has 'RUN .*scripts/elixir-impacted-tests.test.sh  (R3-parent' \
     && ok "R3 parent --selftest: elixir-impacted-tests.test.sh" || bad "R3 parent: elixir-impacted-tests.test.sh not resolved"
-  has 'RUN .*scripts/pds-pull-proof_test.sh  (R4-door' \
-    && ok "R4 ExUnit door: pds-pull-proof_test.sh" || bad "R4 door: pds-pull-proof_test.sh not resolved"
+  has 'RUN .*scripts/pds-pull-proof.test.sh  (R4-door' \
+    && ok "R4 ExUnit door: pds-pull-proof.test.sh" || bad "R4 door: pds-pull-proof.test.sh not resolved"
 
   echo "== NEGATIVE CONTROL: comment-only mention is NOT execution =="
   # __studio-wide-deletion-diff.test.mjs is named ONLY in a comment in

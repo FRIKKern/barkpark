@@ -18,15 +18,13 @@
 // A needle matches a subject iff it EQUALS the subject or is a LEADING
 // PATH-SEGMENT prefix of it. `js` matches `js/packages/x`; it does NOT match
 // `package.json` through the substring "json", nor `.workflow.js` through the
-// file extension. This closes the live 25-of-30 `leads js` defect measured in
-// tgw6-leads-subject-first: subject-default fixed the command-text dump but did
-// nothing for extension/interior-word noise, because that noise is a property of
-// SUBSTRING matching over paths, not of the haystack width. The fix stays
-// restatable in ONE sentence (D44) — see `MATCH_RULE`, printed on every render —
-// and it stays honestly dumb: the needle is compared to path SEGMENTS, no
-// tokenising of the needle itself, no fuzz, no scoring.
+// file extension. Extension and interior-word noise is a property of SUBSTRING
+// matching over paths, not of the haystack width. The rule stays restatable in
+// ONE sentence (D44) — see `MATCH_RULE`, printed on every render — and it stays
+// honestly dumb: the needle is compared to path SEGMENTS, no tokenising of the
+// needle itself, no fuzz, no scoring.
 //
-// The cost is paid knowingly: `leads grip` no longer finds
+// The cost is paid knowingly: `leads grip` does not find
 // `tooling/grip/leads.mjs`, because `grip` is a MIDDLE segment there. Type the
 // leading prefix (`leads tooling/grip`) or the whole subject. A middle-segment
 // convenience match is exactly the imprecision D91 abolishes.
@@ -34,10 +32,10 @@
 // ── DENSE BY DEFAULT; `--full` RESTORES THE BLOCK ───────────────────────────
 //
 // The default render is ONE line per recipe (subject, quantity, binding class,
-// and the re-runnable command), because a five-line block per row turned
-// `leads internal/cli` into ~76 lines for 11 recipes — a wall a reader skims
-// past. `--full` restores the per-row block (level provenance, deps,
-// observed_at, census, binding scope) for when the metadata is the point.
+// and the re-runnable command), because a five-line block per row turns a busy
+// subsystem into a wall a reader skims past. `--full` restores the per-row
+// block (level provenance, deps, observed_at, census, binding scope) for when
+// the metadata is the point.
 //
 // ── SUBSYSTEM ROLLUP IS ALL-ANCESTOR-PREFIX MATCH-COUNT (charter D87) ─────────
 //
@@ -52,10 +50,9 @@
 //
 // ── THE SUBJECT IS THE DEFAULT HAYSTACK; THE COMMAND TEXT IS `--cmd` ─────────
 //
-// Measured (D80) at 331d418418 (2026-07-21): with the command text in the
-// haystack unconditionally, `leads origin/main` returned 51 of the store's 62
-// recipes (82%) with ZERO subject matches — a reading against that snapshot,
-// never a live share. A question is asked ABOUT a subject; the command text is
+// With the command text in the haystack unconditionally, `leads origin/main`
+// returns most of the store with ZERO subject matches (D80). A question is
+// asked ABOUT a subject; the command text is
 // the answer's machinery, not its topic. `--cmd` restores the wider haystack
 // (a raw case-insensitive substring over subject+command), and the count of
 // what it would add (`cmd_only_recipes`) is stated on the empty AND on the hit
@@ -64,17 +61,16 @@
 //
 // ── THE FILTER IS CASE-INSENSITIVE (charter D44) ─────────────────────────────
 //
-// Measured defect: the substring "completion" returned 0 rows over a bucket that
-// CONTAINS `go test -run TestCompletionNounsCoverAllDispatchedBuiltins
+// `completion` must find `go test -run TestCompletionNounsCoverAllDispatchedBuiltins
 // ./internal/cli/`. A case-sensitive filter produces a FALSE honest-empty.
 //
 // ── cmd:<head> SUBJECTS ARE NOT INDEXED (charter D45) ────────────────────────
 //
 // The `cmd:` fallback exists so the WRITE verb never reports 100% REJECTED
-// (D32) — a write-path concern that does not obligate the read path. Repo-wide
-// `cmd:bp` is 55 rows, `cmd:git` 42: dumping grounds, not subjects. They are
-// excluded from the index AND from the rollup band, and the null state states
-// HOW MANY were hidden.
+// (D32) — a write-path concern that does not obligate the read path. `cmd:bp`
+// and `cmd:git` are dumping grounds, not subjects. They are excluded from the
+// index AND from the rollup band, and the null state states HOW MANY were
+// hidden.
 //
 // ── PER-ROW BINDING IS IMPORTED, NEVER RE-DERIVED (charter D73/D74) ───────────
 //
@@ -82,9 +78,8 @@
 // per-worktree / cwd-bound / foreign-tree-pinned), its portable scope, the
 // ANCHOR the verdict was decided on, and whether the command's exit status is
 // MASKED — all four computed by `classifyBinding` from binding.mjs, the ONE
-// grammar for ref identity. leads does not carry a second regex; a divergent
-// answer here would be exactly the copy-paste-the-grammar defect this epic
-// exists to abolish.
+// grammar for ref identity. leads does not carry a second regex, so it cannot
+// give a divergent answer.
 //
 // The anchor is what makes two rows of DIFFERENT class visibly different rather
 // than merely differently-labelled: a shared-ref row names the ref it reads
@@ -92,8 +87,8 @@
 // (`/…/worktrees/spill-janitor-wt`) — and the second answer silently becomes a
 // lie the moment that tree is pruned, which a class name alone does not convey.
 //
-// `exit_masked` is the other half. 49 of the live store's 62 recipes pipe a git
-// read into a counter, so in a clone where the read FAILS the pipeline prints
+// `exit_masked` is the other half. Many stored recipes pipe a git read into a
+// counter, so in a clone where the read FAILS the pipeline prints
 // `0` and exits `0` (D76): a fabricated quantity with no error anywhere. A
 // reader who is handed such a recipe must be told before they run it, so the
 // dense line carries a marker and the `--full` block carries the mask rule's
@@ -353,9 +348,9 @@ export function selectLeads(folded, query, { census = null, cmd = false, provena
       if (!(cmd ? onCommand : onSubject)) continue;
       matchedKeys.add(entry.key ?? `${entry.subject}\u0000${entry.quantity}`);
       const rerun = String(recipe?.rerun ?? "");
-      // THE ON-DISK LEVEL. `foldLedger` re-derives `derived_level` itself
-      // (tgw6-fold-rederives-key) and carries the stored value as `stored_level`;
-      // the `??` keeps a fold that predates that change working unchanged.
+      // THE ON-DISK LEVEL. `foldLedger` re-derives `derived_level` itself and
+      // carries the stored value as `stored_level`; the `??` covers a fold
+      // result that has no `stored_level`.
       const stored = recipe?.stored_level ?? recipe?.derived_level ?? null;
       // RE-DERIVED HERE, EVERY TIME. Never trusted from storage.
       const derived = deriveLevel(rerun, { observedAt: recipe?.observed_at });
@@ -384,9 +379,8 @@ export function selectLeads(folded, query, { census = null, cmd = false, provena
         exit_mask_rule: binding.exit_mask_rule ?? null,
         // The directory a `cd`/`git -C` prefix supplies. It does NOT decide the
         // class (ref identity does — D73), but it decides whether the command
-        // RUNS AT ALL: the store's `cd …/.claude/worktrees/spill-janitor-wt`
-        // rows read origin/main, so they are honestly shared-ref, and they will
-        // still die the day that ephemeral worktree is pruned.
+        // RUNS AT ALL: a `cd <ephemeral worktree> && git show origin/main:…`
+        // row is honestly shared-ref and still dies when that worktree is pruned.
         cd_prefix: binding.cd_prefix ?? null,
         deps: Array.isArray(recipe?.deps) ? recipe.deps : [],
         observed_at: recipe?.observed_at ?? null,
@@ -513,8 +507,8 @@ function renderRollup(result, out) {
 
 export function renderLeads(result, opts = {}) {
   // `--full` reaches this module through the CLI's argv rather than through
-  // ledger.mjs's leadsCommand (that file is owned by a concurrent slice); a
-  // programmatic caller passes { full } explicitly and never touches argv.
+  // ledger.mjs's leadsCommand; a programmatic caller passes { full } explicitly
+  // and never touches argv.
   const full = opts.full ?? (typeof process !== "undefined" && Array.isArray(process.argv) && process.argv.includes("--full"));
   const out = [];
   const o = (line = "") => out.push(line);

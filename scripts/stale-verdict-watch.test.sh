@@ -45,15 +45,8 @@ CONTENDED="$REPO_ROOT/.github/workflows/main-gate-watch.yml"
 SPEC="$REPO_ROOT/.github/required-checks.json"
 DOC="$REPO_ROOT/docs/ops/merge-gates.md"
 
-PASS=0
-FAIL=0
-TMP="$(mktemp -d)"
-cleanup() { chmod -R u+w "$TMP" 2>/dev/null; rm -rf "$TMP"; }
-trap cleanup EXIT
-
-ok()      { PASS=$((PASS + 1)); echo "  ok   $*"; }
-bad()     { FAIL=$((FAIL + 1)); echo "  FAIL $*" >&2; }
-section() { echo; echo "── $* ──"; }
+. "$(dirname "${BASH_SOURCE[0]}")/lib/harness.sh"
+harness_tmpdir
 # The rc->outcome arms live in scripts/stale-verdict-watch-route.sh since the
 # read faults were split onto their own check-run name (task-bc902e08cdfd2ee7).
 # These two helpers let the probes below assert the SAME facts they asserted

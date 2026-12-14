@@ -37,7 +37,8 @@
 set -uo pipefail
 
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-WF="$REPO_ROOT/.github/workflows/go-tests.yml"
+WF="$REPO_ROOT/.github/workflows/lane-gates.yml"  # Go gate's host since the fold (PR F)
+GO_LIST="$REPO_ROOT/.github/ci-paths/go.txt"
 STEP_NAME="Go cross-tree read ratchet (selftest, then check)"
 RATCHET_REL="scripts/go-path-escape-check.sh"
 
@@ -98,7 +99,7 @@ run_step() {
 # A head that predates #16520: a tree with the workflow but NO scripts/ ratchet.
 STALE="$TMPROOT/stale-head"
 mkdir -p "$STALE/scripts" "$STALE/.github/workflows" "$STALE/internal"
-cp "$WF" "$STALE/.github/workflows/go-tests.yml"
+cp "$WF" "$STALE/.github/workflows/lane-gates.yml"
 printf 'unrelated\n' >"$STALE/scripts/other.sh"
 
 STEP="$TMPROOT/step.sh"
@@ -108,7 +109,7 @@ if ! extract_step "$WF" "$STEP"; then
   no "could not extract the step named '$STEP_NAME' — every case below is vacuous"
   echo; echo "passed: $PASS   failed: $FAIL"; exit 1
 fi
-ok "extracted '$STEP_NAME' ($(wc -l <"$STEP" | tr -d ' ') lines) from go-tests.yml"
+ok "extracted '$STEP_NAME' ($(wc -l <"$STEP" | tr -d ' ') lines) from lane-gates.yml"
 
 echo
 echo "case 1/6: the step declares the env the guard's message is built from"
@@ -270,14 +271,19 @@ import sys, re, yaml
 wf = yaml.safe_load(open(sys.argv[1]))
 # Any job: the dispatcher was the `changes` job until the CI fold
 # (task-71872f03e2739f61) and is now a step of the one `go-gate` job.
-step = [s for j in wf["jobs"].values() for s in (j.get("steps") or [])
+# Since the fold (PR F) the host also carries Compose's dispatcher, whose step
+# id is `sets` too: read the go-gate job when the file has one.
+jobs = [wf["jobs"]["go-gate"]] if "go-gate" in wf["jobs"] else list(wf["jobs"].values())
+step = [s for j in jobs for s in (j.get("steps") or [])
         if s.get("id") == "sets"]
 if len(step) != 1:
     sys.exit("expected exactly 1 step with id 'sets', found %d" % len(step))
 body = (step[0]["run"]
         .replace("${{ github.event_name }}", "${T_EVENT}")
         .replace("${{ github.event.pull_request.base.sha }}", "${T_BASE}")
-        .replace("${{ github.event.pull_request.number }}", "${T_PRNUM}"))
+        .replace("${{ github.event.pull_request.number }}", "${T_PRNUM}")
+        .replace("${{ github.event.before }}", "${T_BEFORE}")
+        .replace("${{ github.sha }}", "${T_SHA}"))
 left = sorted(set(re.findall(r"\$\{\{.*?\}\}", body)))
 if left:
     sys.stderr.write(
@@ -302,8 +308,8 @@ fi
 # commit carries the TRUNCATED 15-glob declaration: a branch cut before the list
 # grew.
 DR="$TMPROOT/dispatchrepo"
-mkdir -p "$DR/.github/workflows" "$DR/internal/cli"
-cp "$WF" "$DR/.github/workflows/go-tests.yml"
+mkdir -p "$DR/.github/ci-paths" "$DR/internal/cli"
+cp "$GO_LIST" "$DR/.github/ci-paths/go.txt"
 : >"$DR/internal/cli/a.go"
 git -C "$DR" init -q
 git -C "$DR" add -A >/dev/null 2>&1
@@ -311,28 +317,11 @@ git -C "$DR" -c user.email=t@t -c user.name=t commit -qm base >/dev/null 2>&1
 DR_BASE="$(git -C "$DR" rev-parse HEAD)"
 git -C "$DR" branch pinned-merge "$DR_BASE"
 
-# Truncate on.push.paths to its first 15 entries, textually — the parser under
-# test reads TEXT, so a yaml round-trip would change what it sees.
-python3 - "$WF" "$DR/.github/workflows/go-tests.yml" <<'PY2'
-import sys
-lines = open(sys.argv[1]).read().split("\n")
-out, inon, inpush, inp, kept = [], False, False, False, 0
-for ln in lines:
-    if ln.startswith("on:"): inon = True; out.append(ln); continue
-    if inon and ln and not ln[0] in " \t#": inon = inpush = inp = False
-    if inon and ln.startswith("  push:"): inpush = True; out.append(ln); continue
-    if inon and ln.startswith("    paths:"): inp = True; out.append(ln); continue
-    if inp and ln.startswith("    ") and not ln.startswith("      "): inp = False
-    if inp and ln.lstrip().startswith("- "):
-        kept += 1
-        if kept > 15: continue
-    out.append(ln)
-open(sys.argv[2], "w").write("\n".join(out))
-PY2
-TRUNC_N="$(python3 -c "
-import yaml,sys; print(len(yaml.safe_load(open(sys.argv[1]))[True]['push']['paths']))" "$DR/.github/workflows/go-tests.yml")"
-FULL_N="$(python3 -c "
-import yaml,sys; print(len(yaml.safe_load(open(sys.argv[1]))[True]['push']['paths']))" "$WF")"
+# Truncate go.txt to its first 15 globs, textually (comments kept).
+count_globs() { sed -e 's/^[[:space:]]*//' "$1" | grep -v -e '^#' -e '^$' | wc -l | tr -d ' '; }
+awk '/^[[:space:]]*(#|$)/ { print; next } { n++; if (n <= 15) print }' "$GO_LIST" >"$DR/.github/ci-paths/go.txt"
+TRUNC_N="$(count_globs "$DR/.github/ci-paths/go.txt")"
+FULL_N="$(count_globs "$GO_LIST")"
 if [ "$TRUNC_N" = "15" ] && [ "$FULL_N" -ge 30 ]; then
   ok "fixture built: stale head declares $TRUNC_N globs, the pinned ref declares $FULL_N (floor is 30)"
 else
@@ -367,7 +356,7 @@ if grep -q '^path-set declaration: refs/heads/pinned-merge ' "$SOUT"; then
 else
   no "  …but never named the declaration's source (the pinned read did not happen)"
 fi
-if grep -q "path set parsed from .*on.push.paths:" "$SOUT" && \
+if grep -q "path set read from .*go.txt:" "$SOUT" && \
    [ "$(grep -c '^go=' "$SGH")" -eq 1 ]; then
   ok "  …and emits exactly one go= verdict"
 else
@@ -382,7 +371,7 @@ s = open(sys.argv[1]).read()
 i = s.index("          # ── THE DECLARATION MUST MATCH THE PARSER")
 anchor = '          echo "path-set declaration: ${pin_src}"\n\n'
 j = s.index(anchor, i) + len(anchor)
-out = s[:i] + '          wf=".github/workflows/go-tests.yml"\n' + s[j:]
+out = s[:i] + '          wf=".github/ci-paths/go.txt"\n' + s[j:]
 if out == s:
     sys.exit("MUTATION produced an IDENTICAL file — it did not apply")
 open(sys.argv[2], "w").write(out)
@@ -413,7 +402,7 @@ fi
 
 echo "  arm C — NEGATIVE CONTROL: an unreadable pin ref must warn by name, never die silently"
 run_sets "$SETS" refs/heads/no-such-merge-ref
-if grep -q '^::warning::dispatcher: could NOT read .github/workflows/go-tests.yml out of refs/heads/no-such-merge-ref' "$SOUT"; then
+if grep -q '^::warning::dispatcher: could NOT read .github/ci-paths/go.txt out of refs/heads/no-such-merge-ref' "$SOUT"; then
   ok "an unreadable pin is NAMED as a degraded read"
 else
   no "an unreadable pin produced no named warning — a silent fallback"
@@ -449,6 +438,47 @@ else
   no "internal/a<LF>b/x.go: exit $SRC, $(grep '^go=' "$SGH" || echo 'no go= line') — wanted go=true"
   sed 's/^/        /' "$SOUT" >&2
 fi
+
+# ── arms P1-P5 — THE PUSH ARM (PR F) ─────────────────────────────────────────
+# go-tests.yml ran on a main push only when GitHub's push filter matched
+# before..after; the host runs Go gate on every main push, so the `sets` step
+# applies that filter itself. Pinned here, both directions, fail-closed.
+run_push() { # run_push <before> <sha> -> rc in $SRC
+  : >"$SGH"; : >"$SOUT"
+  ( cd "$DR" && env T_EVENT=push T_BEFORE="$1" T_SHA="$2" T_BASE= T_PRNUM= \
+      RUNNER_TEMP="$TMPROOT/runner-temp" GITHUB_OUTPUT="$SGH" \
+      bash --noprofile --norc "$SETS" ) >"$SOUT" 2>&1 && SRC=0 || SRC=$?
+}
+want_go() { # want_go <label> <true|false>
+  if [ "$SRC" -eq 0 ] && [ "$(grep -c '^go=' "$SGH")" -eq 1 ] && grep -qx "go=$2" "$SGH"; then
+    ok "$1 -> go=$2"
+  else
+    no "$1: exit $SRC, $(grep '^go=' "$SGH" | tr '\n' ' ' || true) — wanted exactly go=$2"
+    sed 's/^/        /' "$SOUT" >&2
+  fi
+}
+echo "  arms P1-P5 — the push arm"
+git -C "$DR" checkout -q -b push-main "$DR_BASE"
+P_BEFORE="$(git -C "$DR" rev-parse HEAD)"
+printf 'not go\n' >"$DR/README-push.txt"
+git -C "$DR" add -A >/dev/null 2>&1
+git -C "$DR" -c user.email=t@t -c user.name=t commit -qm nogo >/dev/null 2>&1
+P_NOGO="$(git -C "$DR" rev-parse HEAD)"
+printf 'package cli\n// push\n' >"$DR/internal/cli/a.go"
+git -C "$DR" add -A >/dev/null 2>&1
+git -C "$DR" -c user.email=t@t -c user.name=t commit -qm go >/dev/null 2>&1
+P_GO="$(git -C "$DR" rev-parse HEAD)"
+git -C "$DR" -c user.email=t@t -c user.name=t commit -q --allow-empty -m empty >/dev/null 2>&1
+P_EMPTY="$(git -C "$DR" rev-parse HEAD)"
+git -C "$DR" checkout -q "$P_NOGO"
+run_push "$P_BEFORE" "$P_NOGO";            want_go "P1 a push touching no Go glob" false
+git -C "$DR" checkout -q "$P_GO"
+run_push "$P_NOGO" "$P_GO";                want_go "P2 a push touching internal/cli/a.go" true
+run_push 0000000000000000000000000000000000000000 "$P_GO"; want_go "P3 a zero before sha (fail-closed)" true
+git -C "$DR" checkout -q "$P_EMPTY"
+run_push "$P_GO" "$P_EMPTY";               want_go "P4 an EMPTY push diff (fail-closed)" true
+git -C "$DR" checkout -q "$P_NOGO"
+run_push "$P_GO" "$P_NOGO";                want_go "P5 a before that is not an ancestor (force push, fail-closed)" true
 
 # ── case NUL: `--match … --null` reads one path per NUL record ─────────────
 # (cch-bl-nul-native-path-matcher) The dispatchers now feed `git diff -z`

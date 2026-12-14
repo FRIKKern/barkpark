@@ -325,7 +325,12 @@ defmodule Barkpark.Tenancy.WorkspaceBundleJanitorTest do
     # The BEAM waitpid()s the child on SIGCHLD, so the zombie is reaped without
     # our help; closing the port just releases the port resource. It may have
     # auto-closed already the instant the child died, so this is best-effort.
-    if Port.info(port), do: Port.close(port)
+    try do
+      Port.close(port)
+    rescue
+      # It closed on its own between the child's death and here.
+      ArgumentError -> :ok
+    end
 
     wait_until_reaped(pid, 100)
     assert is_integer(pid) and pid > 0
