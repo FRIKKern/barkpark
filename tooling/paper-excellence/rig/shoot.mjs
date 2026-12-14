@@ -115,7 +115,7 @@ const BREAKOUT_SELECTOR = ".bp-table, .bp-stats, .bp-chart, .bp-diff, .bp-filetr
 // A level-2 heading opens a section, and the boundary is drawn with AIR above a
 // RULE — after the benchmark artifact's `section { margin-bottom }` plus
 // `.sec-head { border-top: 2px; padding-top: 16px }`
-// (tooling/paper-excellence/evidence/erasure.html). Both halves are asserted on
+// (8d4b23550:tooling/paper-excellence/evidence/erasure.html). Both halves are asserted on
 // the RENDERED page, per boundary, for the reason the band is: the tokens can be
 // declared, bridged, consumed and still land nowhere.
 //

@@ -3,7 +3,7 @@
 //   node tooling/paper-excellence/rig/census.mjs <file-or-url> [--root <sel>] [--structural <sel>] [--json]
 //
 // A paper's horizontal lines are its loudest typography. The benchmark artifact
-// (tooling/paper-excellence/evidence/erasure.html) spends a HEAVY line — 2px —
+// (8d4b23550:tooling/paper-excellence/evidence/erasure.html) spends a HEAVY line — 2px —
 // on exactly two things: the head of a section, and the frame around its closing
 // declaration. Everything else it draws is a hairline. That is a hierarchy: the
 // reader learns that a thick line means "a new argument starts here", and every

@@ -44,7 +44,7 @@ run("consistency", "tooling/consistency/consistency.mjs", ["scan"]);
 // aesthetics — the FILEBASE critic (Bloat + Aesthetics dims). Pure-Node,
 // dependency-free, graceful bp-fallback → safe in the standard chain. Regenerates
 // tooling/aesthetics/aesthetics-report.json so the filebase grade is part of every
-// assessment, not a manual local run. (CI guards regressions via aesthetics-guard.yml.)
+// assessment, not a manual local run. (CI guards regressions in pr-meta.yml's aesthetics job.)
 run("aesthetics", "tooling/aesthetics/aesthetics.mjs");
 run("coverage", "tooling/research-coverage/coverage.mjs", ["scan"]);
 run("consistency-batches", "tooling/consistency/consistency.mjs", ["batches"]);

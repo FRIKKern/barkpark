@@ -79,7 +79,7 @@ export const AIR_STEPS = ["code", "table", "asciicast", "callout", "stats", "fig
 // disagreeing with the source. 1.6 sits in the ladder's widest interior gap —
 // callout 1.55 to stats 1.64 — so the split falls where the source itself is
 // least committed, and every rung is on the same side of it as the measured
-// benchmark (tooling/paper-excellence/evidence/erasure.html: code/table/
+// benchmark (8d4b23550:tooling/paper-excellence/evidence/erasure.html: code/table/
 // asciicast/callout open one row, stats/figure two).
 //
 // Emitted into internal/pdrender/tokens_gen.go as GenAirRowSplit and applied by
