@@ -324,8 +324,8 @@ func (m model) taskChipResolver(cache *paperDocCache, readFailed *bool) func(id 
 // `met` is EXACTLY true; absent/empty lists leave CriteriaTotal 0 so the
 // renderer omits the m/n segment (never "0/0").
 //
-// TODO(lvw-t6): align the inline {met,total} count with fable-w3's shared
-// criteria helper once lvw-t6 merges.
+// Twin: internal/cli/paper_cmd.go taskChipFromFields decodes the same fields
+// for the CLI; keep the two in step.
 func taskChipFromDoc(d Doc) *pdrender.TaskChip {
 	chip := &pdrender.TaskChip{Title: d.Title}
 	if raw, ok := d.Extra["lifecycle_status"]; ok {
