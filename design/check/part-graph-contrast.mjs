@@ -15,43 +15,22 @@ import { fail, FAULT } from "./state.mjs";
 // <canvas>: `ctx.fillStyle` cannot consume var(), so its palette is concrete
 // bytes and NO CSS-level gate can ever see it — every node fill, edge stroke,
 // focus ring and error colour could move with every gate green.
+// THE KEY IS THE RESOLVED PAIR OF PAINTED COLOUR VALUES, `<ink>|<ground>`,
+// lowercased. Names are carried for the MESSAGE only. A name is not a colour:
+// keyed on names, the same colour arriving under its renderer var AND its token
+// path counts twice, and moving a colour between design/tokens.json and the
+// renderer would orphan its KNOWN_SUB_AA entry. Keyed on values, neither happens.
 //
-// THIS PART IS A RE-LAND, and the thing it re-lands differently is its KEY.
-// The first version (#18162) keyed a pairing on the two NAMES it derived from,
-// and the palette then moved house into design/tokens.json (#18109). Neither
-// tree ever held both — they share no file, so git never conflicted and both
-// were green — but on main together every colour derived TWICE, once under its
-// renderer var and once under its token path. 46 failures covering NINETEEN
-// distinct colour pairs; one hex appeared five times under five names. A name
-// is not a colour. So:
+// IT MEASURES THE COLOUR AS PAINTED. A pairing that never reaches the screen is
+// noise that buys a waiver: `nodeFill()` paints `shiftL(hex, -0.22)` on light,
+// never the raw hue, and the legend swatch mirrors that transform.
 //
-//   THE KEY IS THE RESOLVED PAIR OF PAINTED COLOUR VALUES, `<ink>|<ground>`,
-//   lowercased. Names are carried for the MESSAGE only. Moving a colour between
-//   design/tokens.json and the renderer changes its names and changes nothing
-//   here — which is also what makes an entry in KNOWN_SUB_AA below survive the
-//   palette moving house, the property the first version lacked.
-//
-// The second thing it re-lands differently is WHAT VALUE IT MEASURES. A pairing
-// that never reaches the screen is not a finding, it is noise that buys a
-// waiver. 32 of those 46 were `typeHues` node fills scored at their RAW token
-// value on the light ground — but `nodeFill()` paints `shiftL(hex, -0.22)` on
-// light, never the raw hue, and the legend swatch mirrors that exact transform
-// so the key cannot lie about the dot. Measured AS PAINTED all sixteen clear the
-// non-text floor on both grounds (worst: project, 3.15 light / 11.97 dark). See
-// the TYPE-HUE rule below for the in-scope argument.
-//
-// SCOPE DECISION — typeHues node fills ARE in scope, at WCAG 1.4.11's non-text
-// floor of 3.0. Written down because it is most of this gate's surface and
-// because letting the derivation decide it by accident is what produced 46
-// blessings for 19 facts. 1.4.11 covers "Graphical Objects: parts of graphics
-// required to understand the content"; a node dot IS the graphic, and the
-// content is unreadable if the dot is invisible against the canvas. What is NOT
-// in scope is hue-versus-hue separation: 1.4.11 asks for contrast against the
-// adjacent colour, not for one node type to be distinguishable from another, and
-// the type distinction is independently carried by the node label and by the
-// legend the "Full color" toggle raises. So each hue is measured against its
-// ground and never against a sibling hue.
-//
+// SCOPE: typeHues node fills ARE in scope, at WCAG 1.4.11's non-text floor of
+// 3.0. A node dot IS the graphic ("parts of graphics required to understand the
+// content"). Hue-versus-hue separation is NOT in scope: 1.4.11 asks for contrast
+// against the adjacent colour, and the node type is also carried by the label and
+// by the legend the "Full color" toggle raises. So each hue is measured against
+// its ground and never against a sibling hue.
 // ADMITTED GAPS, stated rather than smoothed over:
 //   - `isText` is NAME-keyed (label/tooltip/title/text/row) and therefore scores
 //     SLATE and AMBER at the 3.0 non-text floor, though drawCenterMessage()

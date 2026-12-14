@@ -3,23 +3,13 @@
 // Zero-dep (node:test + node:assert). Run: node design/emit-fence.test.mjs
 //
 // WHY THIS FILE EXISTS. emit.mjs' `--write` refuses to replace a generated region
-// whose SHA-256 does not match design/emit-manifest.json — the fence that stops a
-// regeneration silently deleting hand-written CSS placed inside a marker (commit
-// 1d928b3bf deleted 33 `.bp-lc-*` rules that way). The fence's HELPER functions
-// (attribute/lostLines) are unit-tested in design/check.mjs, but the run() PRE-
-// FLIGHT that actually REFUSES the write — the `process.exit(1)` at the point of
-// loss — had NO test: deleting that block from run() reds nothing (the reflexive
-// D40 gap this slice closes). This suite drives the REAL emit.mjs CLI against a
-// throwaway copy of the tree it reads, so run()'s refusal itself is now able to
-// fail.
-//
-// PROVEN ABLE TO FAIL BY MUTATION (charter D41 — a boundary must be machine-
-// checked, a comment is not a tripwire): delete the `if (mode === "write") { const
-// blocked = … process.exit(1) … }` pre-flight block from emit.mjs run() and
-// tests (a)/(b) below go RED (the write proceeds, the sentinel is deleted, exit 0);
-// restore it and they go GREEN. The "does not over-fire" test (d) stays GREEN in
-// both directions, so it pins the opposite failure: a fence tight enough to refuse
-// a legitimate token edit.
+// whose SHA-256 does not match design/emit-manifest.json: the fence that stops a
+// regeneration silently deleting hand-written CSS placed inside a marker. The
+// fence's helpers (attribute/lostLines) are tested through design/check.mjs; this
+// suite drives the REAL emit.mjs CLI against a throwaway copy of the tree it
+// reads, so run()'s refusal itself can fail. Deleting the `--write` pre-flight
+// block from run() turns tests (a)/(b) red; the "does not over-fire" test (d)
+// pins the opposite failure, a fence that refuses a legitimate token edit.
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -81,11 +71,9 @@ function makeTree() {
   return root;
 }
 
-// Every makeTree() root is removed when the process exits. Without this the
-// suite leaked ~10 MB per test case into $TMPDIR, which macOS never cleans:
-// one evening of CI/wave runs minted 3,746 emit-fence-* dirs (37 GB) and
-// filled the machine's boot disk. The exit hook (not per-test teardown)
-// keeps the trees inspectable while the run is alive and costs one rm each.
+// Every makeTree() root is removed when the process exits: each case copies
+// ~10 MB into $TMPDIR, which macOS never cleans. The exit hook (not per-test
+// teardown) keeps the trees inspectable while the run is alive.
 const tempRoots = [];
 function removeTempRoots() {
   for (const root of tempRoots.splice(0)) {
@@ -99,13 +87,10 @@ function removeTempRoots() {
 }
 process.on("exit", removeTempRoots);
 
-// A KILLED RUN NEVER REACHES `exit` (task-c5d4ac654b076ba6). A builder that
-// is cancelled, times out or dies on a spend limit gets SIGTERM/SIGINT/SIGHUP,
-// and node's default action for those terminates without running `exit`
-// listeners: 135 emit-fence-* dirs appeared within hours of the exit hook
-// landing. Handling the signal turns it into process.exit(), which DOES run
-// the exit hook above, with the conventional 128+n status so the caller still
-// sees a killed run.
+// A KILLED RUN NEVER REACHES `exit`: node's default action for SIGTERM/SIGINT/
+// SIGHUP terminates without running `exit` listeners. Handling the signal turns
+// it into process.exit(), which does run the hook above, with the conventional
+// 128+n status so the caller still sees a killed run.
 for (const [signal, n] of [["SIGINT", 2], ["SIGTERM", 15], ["SIGHUP", 1]]) {
   process.on(signal, () => process.exit(128 + n));
 }
@@ -269,15 +254,9 @@ test("fence does NOT over-fire: a legitimate design/tokens.json edit regenerates
 // all-or-nothing). The registry comment invites a second markerBegin/markerEnd per
 // file, so this is a shape the emitter must actually hold.
 //
-// PROVEN ABLE TO FAIL BY MUTATION (run 2026-08-17): revert regionKey() to
-// `u.path`, re-bless with --adopt so the path-keyed world is self-consistent, and
-// `node --test design/emit-fence.test.mjs` reports `# fail 2` — the two-slot test
-// below and the "hand-edit the SECOND region" case go RED (--adopt writes ONE
-// app.js slot; the loser is UNATTRIBUTED whatever anyone does to it). The
-// "hand-edit the FIRST region" case stays green in both directions: under the
-// path key the surviving slot belongs to the LAST artifact registered, so the
-// first region reds for the wrong reason — it pins the mirror-image behaviour,
-// not the collision. All three are green with the composite key.
+// Reverting regionKey() to `u.path` (re-blessed with --adopt) turns the two-slot
+// test and the "hand-edit the SECOND region" case red. The "hand-edit the FIRST
+// region" case stays green either way and pins the mirror-image behaviour.
 //
 // The second region is registered INSIDE THE TEMP COPY (never in the real
 // ARTIFACTS): a probe marker appended to app.js plus an ARTIFACTS.push() spliced
@@ -381,17 +360,13 @@ for (const [which, edited, marker] of REGION_CASES) {
   });
 }
 
-// ── the ORPHAN SLOT prune (cch-w68-s4a follow-up) ────────────────────────────
-// BEFORE: run() built the next ledger as `{ ...regions }` and merged the run's
-// digests on top, at BOTH --adopt and --write. A key no ARTIFACTS entry produced
-// any more was therefore never removed: rename an artifact and its old slot sits
-// in design/emit-manifest.json forever, asserting a SHA-256 for a surface that
-// does not exist, indistinguishable to a reader from a live slot.
-//
-// PROVEN ABLE TO FAIL BY MUTATION, in BOTH directions (charter D41). Deleting a
-// LIVE slot is the far worse failure — it makes the next --check report a
-// legitimately generated region as UNATTRIBUTED and sends a developer to --adopt
-// over bytes nobody verified — so the over-firing direction gets its own arms:
+// ── the ORPHAN SLOT prune ─────────────────────────────────────────────────────
+// run() must drop ledger keys no ARTIFACTS entry produces any more; otherwise a
+// renamed artifact leaves a slot in design/emit-manifest.json asserting a
+// SHA-256 for a surface that does not exist, indistinguishable from a live slot.
+// Both directions are guarded. Deleting a LIVE slot is the worse failure (the
+// next --check reports a legitimately generated region as UNATTRIBUTED and sends
+// a developer to --adopt over unverified bytes), so over-pruning gets its own arms:
 //
 //   UNDER-prune  restore `const nextRegions = { ...regions };` in run()
 //                → (o1) and (o2) RED; (o3)/(o4)/(o5) stay GREEN.
@@ -401,12 +376,9 @@ for (const [which, edited, marker] of REGION_CASES) {
 //   OVER-prune   exclude errored units (`.filter((u) => !u.error)`)
 //                → (o4) RED: a surface that merely failed to READ loses its slot.
 //
-// MEASURED LIMIT, stated so nobody over-reads (o3): spreading the prune across
-// every key sharing a path with an orphan does NOT red it, because the write loop
-// below re-adds every LIVE artifact's digest immediately afterwards. (o3) is a
-// true end-to-end assertion about the final ledger, but its subject is defended
-// twice over; the arms that actually catch an over-fire are (o4) and (o5), whose
-// subjects nothing re-adds.
+// Limit: (o3) does not red when the prune spreads across every key sharing a
+// path with an orphan, because the write loop re-adds every live digest right
+// after. The arms that catch an over-fire are (o4) and (o5).
 
 // A key shaped exactly like a real slot for a surface that no longer exists. This
 // is what a rename leaves behind.
@@ -547,7 +519,7 @@ test("(o4) a unit whose region is UNREADABLE keeps its slot and is NOT called an
   assert.ok(manifestKeys(root).includes(brokenKey), `${brokenKey} was pruned by a REFUSED --write`);
 });
 
-// ── cleanup on a KILLED run (task-c5d4ac654b076ba6) ──────────────────────────
+// ── cleanup on a KILLED run ──────────────────────────────────────────────────
 // Each child runs THIS file in a child mode against a private TMPDIR, so the
 // assertions see only the child's own trees.
 const selfPath = fileURLToPath(import.meta.url);
