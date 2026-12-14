@@ -88,10 +88,10 @@ build: ## Build Go TUI binary
 	@# TUI must NOT share its name (go build refuses to overwrite a non-binary).
 	go build -o bin/barkpark-tui ./cmd/barkpark
 
-clean: ## Remove build artifacts
+clean: ## Remove build artifacts (dev/test builds only; never api/_build/prod or api/_build_next)
 	rm -f bin/barkpark-tui
 	rm -rf tmp/
-	cd api && rm -rf _build/
+	rm -rf api/_build/dev api/_build/test
 
 # ── bp CLI release (M4 GA) ───────────────────────────────────────────────────
 # Cross-compile the single `bp` binary (./cmd/barkpark: CLI + TUI) for the
