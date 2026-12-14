@@ -34,13 +34,12 @@ No app moves before the step written in [0004](docs/decisions/0004-ready-before-
 The daily news run fills this block from merged work that touches BarkUI. Nothing here is written by hand.
 
 <!-- news:start -->
+**Sunday 13 December.** Neutral, ink on paper with no accent, is now an optional sixth theme; Evergreen stays the default, and nobody’s theme changes unless they pick Neutral. BarkUI’s plan job now checks only what a pull request itself changes, an estimated 18 runner-hours a day less. The other two merges were the News for 11 and 12 December. [The full day](../../../docs/news/2026-12-13.md)
+- **Themes:** Pick Neutral in Studio Settings, the Cloud identity picker or bp chat, while Evergreen stays the default. ([#36795](https://github.com/FRIKKern/barkpark/pull/36795))
+- **Checks and News:** Run BarkUI’s checks only when a pull request changes their inputs, and read the News for 11 and 12 December. ([#36832](https://github.com/FRIKKern/barkpark/pull/36832), [#36836](https://github.com/FRIKKern/barkpark/pull/36836), [#36748](https://github.com/FRIKKern/barkpark/pull/36748))
+
 **Saturday 12 December.** A BarkUI toggle that is on now shows it by its fill, and the focus ring on a solid button stands off the fill as far as each skin allows. Both bugs were found while moving an app onto BarkUI. [The full day](../../../docs/news/2026-12-12.md)
 - **Toggles and focus rings:** See a pressed toggle by its primary fill, and see the focus ring on a solid button in every skin. ([#36758](https://github.com/FRIKKern/barkpark/pull/36758))
-
-**Friday 11 December.** BarkUI’s last open Ready item is closed: a held toolbar control now shows the pressed fill. Apps with no build step can take BarkUI as one built folder, and the showroom pictures are retaken with every light on. [The full day](../../../docs/news/2026-12-11.md)
-- **Parts and pictures:** A held toolbar control takes the pressed fill, and the showroom pictures are retaken by the hosted capture. ([#36615](https://github.com/FRIKKern/barkpark/pull/36615), [#36644](https://github.com/FRIKKern/barkpark/pull/36644))
-- **Using BarkUI:** Serve BarkUI from one built folder in an app with no build step, with a check that fails on local copies. ([#36629](https://github.com/FRIKKern/barkpark/pull/36629))
-- **Checks:** Run BarkUI’s CI on main only when its inputs change, time test files without the slow trace mode, and refuse browsers on a no-browser machine. ([#36580](https://github.com/FRIKKern/barkpark/pull/36580), [#36534](https://github.com/FRIKKern/barkpark/pull/36534), [#36559](https://github.com/FRIKKern/barkpark/pull/36559), [#36601](https://github.com/FRIKKern/barkpark/pull/36601))
 <!-- news:end -->
 
 ## Where things stand
