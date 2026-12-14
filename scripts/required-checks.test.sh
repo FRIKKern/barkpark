@@ -2909,6 +2909,9 @@ ACK_EX=(--expect-unrendered "Dispatch (changed-path sets)"
         # arm is paths-filtered to scaffy/ and internal/scaffy/, which neither
         # frozen head touches, so the pair never renders it.
         --expect-unrendered "served-catalog drift gate"
+        # Neither frozen head rendered the release, scheduled or manual jobs in codebase-intel.yml.
+        --expect-unrendered "Calibrate scoring (release cadence)"
+        --expect-unrendered "Drift guard (weekly)"
         # ── 2026-12-12 (PENDING-spec-shell-harness): #36774 batched shell-harnesses.yml.
         # Its batch names, the one-job batch and the two skipped-shape names of
         # `harness`/`harness-batch` landed after the frozen pair, so the pair

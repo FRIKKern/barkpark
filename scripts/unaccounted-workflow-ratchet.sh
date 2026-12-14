@@ -80,7 +80,9 @@
 # origin/main's spec (2a6a2f5af), count=17 with this commit's. `scaffy-catalog-drift.yml`
 # left the list because this branch gives its job name an S4 PATHS-FILTERED
 # .exclusions row ("served-catalog drift gate").
-BASELINE=17
+# 17 -> 16, 2026-12-14 (task-3cb0fea620fb6d48). Measured 17 on 91cf8151d and
+# 16 after adding S4 exclusions for both jobs in codebase-intel.yml.
+BASELINE=16
 
 set -uo pipefail
 

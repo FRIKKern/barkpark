@@ -1120,6 +1120,14 @@
     {
       "context": "served-catalog drift gate",
       "reason": "S4 PATHS-FILTERED: scaffy-catalog-drift.yml carries a workflow-level `on: pull_request: paths:` filter (scaffy/commands/**, scaffy/seed/**, internal/scaffy/**, the workflow itself), so on a PR that touches none of them this name is ABSENT — and a required absent context reports 'expected' forever (D18). scaffy-catalog-drift.yml job `drift`. On a pull request it is a PRE-MERGE NOTICE that names commands to re-seed after the merge; on push, the daily cron and dispatch it is the post-merge watcher of the served catalog, which reds main's own suite. Its header says no context this file publishes may be required. FIRST SEEN by the verify census on #36849's head 4cf9487ff, which touched internal/scaffy/anchor_glob_invariant_test.go."
+    },
+    {
+      "context": "Calibrate scoring (release cadence)",
+      "reason": "S4 STRUCTURALLY ABSENT ON EVERY PR HEAD: codebase-intel.yml job `calibrate` recalibrates scoring weights when a release is published or a maintainer requests calibration via workflow_dispatch. The workflow has no pull_request trigger, so requiring this check would leave PRs waiting for a result that never arrives (D18)."
+    },
+    {
+      "context": "Drift guard (weekly)",
+      "reason": "S4 STRUCTURALLY ABSENT ON EVERY PR HEAD: codebase-intel.yml job `drift-guard` checks the research ledgers and README grade on the weekly schedule or via workflow_dispatch. The workflow has no pull_request trigger, so requiring this check would leave PRs waiting for a result that never arrives (D18)."
     }
   ]
 }
