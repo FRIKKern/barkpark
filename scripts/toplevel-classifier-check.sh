@@ -123,7 +123,7 @@ registry() {
 .claude none agent harness config, workflows and worktree scaffolding
 .codex none codex agent skills and epic-cycle scripts
 .cursor none cursor editor rules
-.demo-content none seed content for demos
+.demo-content none paper-editor test corpus and freshness-gated doc snapshots; nothing seeds it
 .dockerignore none docker build context exclusions
 .env.example none documented environment template
 .gitattributes none git attribute rules

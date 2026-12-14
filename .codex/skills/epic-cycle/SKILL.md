@@ -51,11 +51,13 @@ Do not run every phase at maximum effort.
 | Build | `epic-builder` subagents | high | Implement bounded published tasks in isolated worktrees |
 | Review | 3 `code-reviewer` subagents plus leader | high | Adversarial review, integration judgment, grade, debrief |
 
+`code-reviewer` is not shipped in this repo's `.codex/agents/` (only the `epic-*` and `legendary-*` roles are); it must come from the operator's user-level Codex config (`~/.codex/agents/` or `~/.codex/config.toml`).
+
 Use the installed role by exact `agent_type`; never spawn an untyped child. Keep the leader responsible for decisions, integration, task mutations, and completion claims. Surveyors and verifiers are read-only. Use no more than four active agents including the leader on this installation, so one wave contains exactly three children.
 
 The default fleet is **24 completed typed child assignments**: 12 Survey (4 waves × 3), 6 Verify (2 waves × 3), 3 high-effort Build (1 wave × 3 independent slices), and 3 Review (1 wave × 3). Record planned, started, completed, failed, and missing counts by phase in the Paper's **Agent fleet** section. Do not count the leader, retries, standalone CLI sessions, or untyped fallbacks toward the 24.
 
-If the current surface cannot explicitly select `agent_type`, do not spawn an untyped substitute. Announce the capability block and preserve any safe sequential evidence, but the wave cannot pass its fleet gate or claim a successful Epic Cycle proof. Resume from the durable Task/Paper state on a typed native-subagent or OMX team surface.
+If the current surface cannot explicitly select `agent_type`, do not spawn an untyped substitute. Announce the capability block and preserve any safe sequential evidence, but the wave cannot pass its fleet gate or claim a successful Epic Cycle proof. Resume from the durable Task/Paper state on a typed native-subagent surface, through `bp task` (`ready`, `show <id>`, `next <worker>`, `close <id> <worker> <epoch>`) and `bp session log <slug>`; see `docs/setup/TASK-SYSTEM.md`.
 
 ## Workflow
 
