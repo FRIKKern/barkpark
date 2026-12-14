@@ -157,7 +157,7 @@ export async function selftest() {
   // `[A-Za-z0-9]+`, not a narrower guess at what a Part will be called, or a hook
   // that IS present reads here as a Part that carries none.
   const runnerSource = readFileSync(CHECK, "utf8");
-  const partModules = [...runnerSource.matchAll(/await import\("\.\/(check\/part-[a-z0-9]+\.mjs)"\)/g)].map((m) => join(DESIGN_DIR, m[1]));
+  const partModules = [...runnerSource.matchAll(/await import\("\.\/(check\/part-[a-z0-9-]+\.mjs)"\)/g)].map((m) => join(DESIGN_DIR, m[1]));
   const source = [runnerSource, ...partModules.map((p) => readFileSync(p, "utf8"))].join("\n");
   const INJECTABLE = [...new Set(
     [...source.matchAll(/FAULT\.has\("([A-Z0-9][A-Z0-9]*)"\)/g)].map((m) => m[1]),

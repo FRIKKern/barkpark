@@ -1,4 +1,4 @@
-// design/check/part-b.mjs — Part B of design/check.mjs: GUI/TUI lifecycle glyph and colour parity.
+// design/check/part-lifecycle-parity.mjs — Part B of design/check.mjs: GUI/TUI lifecycle glyph and colour parity.
 // design/check.mjs runs every design/check/part-*.mjs in order; this module runs
 // its Part when imported.
 

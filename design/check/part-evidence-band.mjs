@@ -1,10 +1,10 @@
-// design/check/part-k.mjs — Part K of design/check.mjs: the evidence band reaches a real consumer.
+// design/check/part-evidence-band.mjs — Part K of design/check.mjs: the evidence band reaches a real consumer.
 // design/check.mjs runs every design/check/part-*.mjs in order; this module runs
 // its Part when imported.
 
 import { EVIDENCE_KEYS, EVIDENCE_UNITS, tokens } from "../emit.mjs";
 import { fail, FAULT } from "./state.mjs";
-import { RAW_SURFACE_PATH, readDesignSource } from "./part-e.mjs";
+import { RAW_SURFACE_PATH, readDesignSource } from "./part-colour-ledger.mjs";
 
 // ── Part K: the EVIDENCE BAND reaches a real consumer ────────────────────────
 // space.evidence emits five `--tok-evidence-*` inputs; paper-surface.css bridges

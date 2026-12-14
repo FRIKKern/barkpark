@@ -1,4 +1,4 @@
-// design/check/part-0.mjs — Part 0 of design/check.mjs: the audit verb table's own shape.
+// design/check/part-verb-table.mjs — Part 0 of design/check.mjs: the audit verb table's own shape.
 // design/check.mjs runs every design/check/part-*.mjs in order; this module runs
 // its Part when imported.
 

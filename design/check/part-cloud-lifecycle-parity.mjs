@@ -1,4 +1,4 @@
-// design/check/part-d.mjs — Part D of design/check.mjs: cloud-console instance-lifecycle and provider parity.
+// design/check/part-cloud-lifecycle-parity.mjs — Part D of design/check.mjs: cloud-console instance-lifecycle and provider parity.
 // design/check.mjs runs every design/check/part-*.mjs in order; this module runs
 // its Part when imported.
 

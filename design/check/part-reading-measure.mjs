@@ -1,4 +1,4 @@
-// design/check/part-r.mjs — Part R of design/check.mjs: the reading-measure pin.
+// design/check/part-reading-measure.mjs — Part R of design/check.mjs: the reading-measure pin.
 // design/check.mjs runs every design/check/part-*.mjs in order; this module runs
 // its Part when imported.
 

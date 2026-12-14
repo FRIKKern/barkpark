@@ -1,10 +1,10 @@
-// design/check/part-l.mjs — Part L of design/check.mjs: section-boundary consumers on both surfaces.
+// design/check/part-section-boundary.mjs — Part L of design/check.mjs: section-boundary consumers on both surfaces.
 // design/check.mjs runs every design/check/part-*.mjs in order; this module runs
 // its Part when imported.
 
 import { SECTION_KEYS, SECTION_UNITS, tokens } from "../emit.mjs";
 import { bumpFailed, FAULT } from "./state.mjs";
-import { RAW_SURFACE_PATH, readDesignSource } from "./part-e.mjs";
+import { RAW_SURFACE_PATH, readDesignSource } from "./part-colour-ledger.mjs";
 
 // ── Part L: the SECTION BOUNDARY reaches a real consumer, on BOTH surfaces ───
 // space.section emits `--tok-section-{beat,rule,gap}`, each surface bridges them

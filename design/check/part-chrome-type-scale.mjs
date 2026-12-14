@@ -1,10 +1,10 @@
-// design/check/part-c.mjs — Part C of design/check.mjs: Studio chrome type-scale parity.
+// design/check/part-chrome-type-scale.mjs — Part C of design/check.mjs: Studio chrome type-scale parity.
 // design/check.mjs runs every design/check/part-*.mjs in order; this module runs
 // its Part when imported.
 
 import { tokens, TYPE_STEPS } from "../emit.mjs";
 import { fail, FAULT } from "./state.mjs";
-import { studioText } from "./part-b.mjs";
+import { studioText } from "./part-lifecycle-parity.mjs";
 
 // ── Part C: Studio chrome type-scale parity (Decision D2) ────────────────────
 // The emitted --text-<step> / --text-<step>-lh vars in the root layout must mirror

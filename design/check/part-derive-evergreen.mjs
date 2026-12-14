@@ -1,4 +1,4 @@
-// design/check/part-f.mjs — Part F of design/check.mjs: derive(evergreen) reproduces tokens.json.
+// design/check/part-derive-evergreen.mjs — Part F of design/check.mjs: derive(evergreen) reproduces tokens.json.
 // design/check.mjs runs every design/check/part-*.mjs in order; this module runs
 // its Part when imported.
 
@@ -6,7 +6,7 @@ import { derive, PASSTHROUGH_FAMILIES, SLOTS } from "../derive.mjs";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fail, failed, FAULT } from "./state.mjs";
-import { here } from "./part-e.mjs";
+import { here } from "./part-colour-ledger.mjs";
 
 // ── Part F: theme compiler characterization (charter D12/D13/D14/D21) ─────────
 // The non-negotiable gate that guards the whole theme system: the compiler

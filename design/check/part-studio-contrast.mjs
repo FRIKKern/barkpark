@@ -1,4 +1,4 @@
-// design/check/part-h.mjs — Part H of design/check.mjs: WCAG-AA contrast of curated Studio foreground/surface pairs.
+// design/check/part-studio-contrast.mjs — Part H of design/check.mjs: WCAG-AA contrast of curated Studio foreground/surface pairs.
 // design/check.mjs runs every design/check/part-*.mjs in order; this module runs
 // its Part when imported.
 
@@ -8,8 +8,8 @@ import { repoRoot } from "../emit.mjs";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fail, failed, FAULT } from "./state.mjs";
-import { RAW_SURFACE_PATH, readDesignSource } from "./part-e.mjs";
-import { themeCache, themeFiles } from "./part-f.mjs";
+import { RAW_SURFACE_PATH, readDesignSource } from "./part-colour-ledger.mjs";
+import { themeCache, themeFiles } from "./part-derive-evergreen.mjs";
 import { themePalette } from "../emit/source.mjs";
 import { INK_SLOTS, inkPalette } from "../emit/vocab.mjs";
 import { skinSurfaces } from "../emit/barkui.mjs";

@@ -1,4 +1,4 @@
-// design/check/part-q.mjs — Part Q of design/check.mjs: pdrender's downstream golden consumers agree.
+// design/check/part-pdrender-goldens.mjs — Part Q of design/check.mjs: pdrender's downstream golden consumers agree.
 // design/check.mjs runs every design/check/part-*.mjs in order; this module runs
 // its Part when imported.
 

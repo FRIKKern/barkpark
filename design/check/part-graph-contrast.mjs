@@ -1,4 +1,4 @@
-// design/check/part-h2.mjs — Part H2 of design/check.mjs: WCAG contrast of the bp-graph Canvas palette.
+// design/check/part-graph-contrast.mjs — Part H2 of design/check.mjs: WCAG contrast of the bp-graph Canvas palette.
 // design/check.mjs runs every design/check/part-*.mjs in order; this module runs
 // its Part when imported.
 

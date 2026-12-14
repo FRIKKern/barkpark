@@ -49,27 +49,27 @@ if (process.argv.slice(2).includes("--selftest")) {
 // fault set and the failure count they share live in design/check/state.mjs.
 // The bare imports at the top keep the modules the gate reads loading in the
 // same order as before the split.
-await import("./check/part-0.mjs");
-const partA = await import("./check/part-a.mjs");
-await import("./check/part-b.mjs");
-await import("./check/part-c.mjs");
-await import("./check/part-c2.mjs");
-await import("./check/part-d.mjs");
-await import("./check/part-e.mjs");
-await import("./check/part-f.mjs");
-await import("./check/part-g.mjs");
-await import("./check/part-h.mjs");
-await import("./check/part-h2.mjs");
-await import("./check/part-i.mjs");
-await import("./check/part-j.mjs");
-await import("./check/part-k.mjs");
-await import("./check/part-l.mjs");
-await import("./check/part-m.mjs");
-await import("./check/part-n.mjs");
-await import("./check/part-o.mjs");
-await import("./check/part-p.mjs");
-await import("./check/part-q.mjs");
-await import("./check/part-r.mjs");
+await import("./check/part-verb-table.mjs");
+const partA = await import("./check/part-surface-parity.mjs");
+await import("./check/part-lifecycle-parity.mjs");
+await import("./check/part-chrome-type-scale.mjs");
+await import("./check/part-web-type-ladder.mjs");
+await import("./check/part-cloud-lifecycle-parity.mjs");
+await import("./check/part-colour-ledger.mjs");
+await import("./check/part-derive-evergreen.mjs");
+await import("./check/part-theme-blocks.mjs");
+await import("./check/part-studio-contrast.mjs");
+await import("./check/part-graph-contrast.mjs");
+await import("./check/part-fence-predicates.mjs");
+await import("./check/part-air-scale.mjs");
+await import("./check/part-evidence-band.mjs");
+await import("./check/part-section-boundary.mjs");
+await import("./check/part-rule-ladder.mjs");
+await import("./check/part-motion-ladder.mjs");
+await import("./check/part-type-literals.mjs");
+await import("./check/part-terminal-space.mjs");
+await import("./check/part-pdrender-goldens.mjs");
+await import("./check/part-reading-measure.mjs");
 const { unattributedSeen } = partA;
 
 // ── every Part module on disk is one this file ran ───────────────────────────
@@ -84,7 +84,7 @@ const { unattributedSeen } = partA;
 {
   const self = fileURLToPath(import.meta.url);
   // Anchored to a whole statement line, so a commented-out import does not count.
-  const imported = [...readFileSync(self, "utf8").matchAll(/^(?:const \w+ = )?await import\("\.\/check\/(part-[a-z0-9]+\.mjs)"\);$/gm)].map((m) => m[1]);
+  const imported = [...readFileSync(self, "utf8").matchAll(/^(?:const \w+ = )?await import\("\.\/check\/(part-[a-z0-9-]+\.mjs)"\);$/gm)].map((m) => m[1]);
   for (const f of readdirSync(join(dirname(self), "check")).filter((f) => /^part-.*\.mjs$/.test(f) && !imported.includes(f)).sort()) {
     fail(`  design/check.mjs FAIL: design/check/${f} is a Part module this file never imports, so it never ran — add its import line above, in run order.`);
   }

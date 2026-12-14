@@ -1,10 +1,10 @@
-// design/check/part-m.mjs — Part M of design/check.mjs: rule-ladder consumers and heavy-rule declarations.
+// design/check/part-rule-ladder.mjs — Part M of design/check.mjs: rule-ladder consumers and heavy-rule declarations.
 // design/check.mjs runs every design/check/part-*.mjs in order; this module runs
 // its Part when imported.
 
 import { RULE_KEYS, RULE_UNITS, tokens } from "../emit.mjs";
 import { bumpFailed, FAULT } from "./state.mjs";
-import { LEDGER_MARKER, readDesignSource } from "./part-e.mjs";
+import { LEDGER_MARKER, readDesignSource } from "./part-colour-ledger.mjs";
 
 // ── Part M: the RULE LADDER — one weight for structure, one for everything ───
 // space.rule emits `--tok-rule-hairline`, each surface bridges it onto

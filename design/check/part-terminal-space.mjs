@@ -1,4 +1,4 @@
-// design/check/part-p.mjs — Part P of design/check.mjs: the terminal space ladder reaches a real Go consumer.
+// design/check/part-terminal-space.mjs — Part P of design/check.mjs: the terminal space ladder reaches a real Go consumer.
 // design/check.mjs runs every design/check/part-*.mjs in order; this module runs
 // its Part when imported.
 

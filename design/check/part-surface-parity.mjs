@@ -1,4 +1,4 @@
-// design/check/part-a.mjs — Part A of design/check.mjs: per-surface byte parity and generated-region attribution.
+// design/check/part-surface-parity.mjs — Part A of design/check.mjs: per-surface byte parity and generated-region attribution.
 // design/check.mjs runs every design/check/part-*.mjs in order; this module runs
 // its Part when imported.
 

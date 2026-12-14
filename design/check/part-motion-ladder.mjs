@@ -1,11 +1,11 @@
-// design/check/part-n.mjs — Part N of design/check.mjs: motion-ladder parity and hand-typed duration ratchet.
+// design/check/part-motion-ladder.mjs — Part N of design/check.mjs: motion-ladder parity and hand-typed duration ratchet.
 // design/check.mjs runs every design/check/part-*.mjs in order; this module runs
 // its Part when imported.
 
 import { MOTION_STEPS, MOTION_SURFACES, tokens } from "../emit.mjs";
 import { bumpFailed, FAULT } from "./state.mjs";
-import { atSource, ledger, readDesignSource } from "./part-e.mjs";
-import { motionBlankAll, motionBlankComments } from "./part-m.mjs";
+import { atSource, ledger, readDesignSource } from "./part-colour-ledger.mjs";
+import { motionBlankAll, motionBlankComments } from "./part-rule-ladder.mjs";
 
 // ── Part N: motion-ladder parity + hand-typed duration ratchet ───────────────
 // The motion twin of Part C (type-scale parity) and Part E (the colour-literal

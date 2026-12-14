@@ -1,4 +1,4 @@
-// design/check/part-c2.mjs — Part C2 of design/check.mjs: the web type ladder has exactly one source.
+// design/check/part-web-type-ladder.mjs — Part C2 of design/check.mjs: the web type ladder has exactly one source.
 // design/check.mjs runs every design/check/part-*.mjs in order; this module runs
 // its Part when imported.
 

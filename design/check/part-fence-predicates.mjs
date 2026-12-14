@@ -1,4 +1,4 @@
-// design/check/part-i.mjs — Part I of design/check.mjs: the write fence's own predicates can fail.
+// design/check/part-fence-predicates.mjs — Part I of design/check.mjs: the write fence's own predicates can fail.
 // design/check.mjs runs every design/check/part-*.mjs in order; this module runs
 // its Part when imported.
 

@@ -1,10 +1,10 @@
-// design/check/part-j.mjs — Part J of design/check.mjs: the air (spacing) scale reaches a real consumer.
+// design/check/part-air-scale.mjs — Part J of design/check.mjs: the air (spacing) scale reaches a real consumer.
 // design/check.mjs runs every design/check/part-*.mjs in order; this module runs
 // its Part when imported.
 
 import { AIR_STEPS, tokens } from "../emit.mjs";
 import { fail, failed, FAULT } from "./state.mjs";
-import { RAW_SURFACE_PATH, readDesignSource } from "./part-e.mjs";
+import { RAW_SURFACE_PATH, readDesignSource } from "./part-colour-ledger.mjs";
 
 // ── Part J: the AIR scale reaches a real consumer ────────────────────────────
 // space.air emits `--tok-air-<step>` onto the paper surface, paper-surface.css

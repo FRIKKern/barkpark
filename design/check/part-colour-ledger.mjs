@@ -1,4 +1,4 @@
-// design/check/part-e.mjs — Part E of design/check.mjs: hand-stamped colour-literal exemption ledger.
+// design/check/part-colour-ledger.mjs — Part E of design/check.mjs: hand-stamped colour-literal exemption ledger.
 // design/check.mjs runs every design/check/part-*.mjs in order; this module runs
 // its Part when imported.
 

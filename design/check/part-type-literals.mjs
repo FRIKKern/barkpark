@@ -1,9 +1,9 @@
-// design/check/part-o.mjs — Part O of design/check.mjs: hand-stamped type/measure literal ratchet.
+// design/check/part-type-literals.mjs — Part O of design/check.mjs: hand-stamped type/measure literal ratchet.
 // design/check.mjs runs every design/check/part-*.mjs in order; this module runs
 // its Part when imported.
 
 import { bumpFailed, FAULT } from "./state.mjs";
-import { atSource, ledger, LEDGER_MARKER, readDesignSource } from "./part-e.mjs";
+import { atSource, ledger, LEDGER_MARKER, readDesignSource } from "./part-colour-ledger.mjs";
 
 // ── Part O: hand-stamped TYPE/MEASURE literal ratchet ────────────────────────
 // The third literal census, after Part E (colour) and Part N (duration). Both of

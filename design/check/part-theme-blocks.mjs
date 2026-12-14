@@ -1,4 +1,4 @@
-// design/check/part-g.mjs — Part G of design/check.mjs: [data-bp-theme] identity blocks and tone-pair nesting.
+// design/check/part-theme-blocks.mjs — Part G of design/check.mjs: [data-bp-theme] identity blocks and tone-pair nesting.
 // design/check.mjs runs every design/check/part-*.mjs in order; this module runs
 // its Part when imported.
 
@@ -7,7 +7,7 @@ import { barkuiSkins } from "../emit/barkui.mjs";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fail, failed, FAULT } from "./state.mjs";
-import { here } from "./part-e.mjs";
+import { here } from "./part-colour-ledger.mjs";
 
 // ── Part G: theme-identity attribute blocks + tone-pair nesting (D23–D26) ─────
 // The Wave-4 CSS attribute axis: every attribute surface carries an explicit
