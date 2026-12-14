@@ -10,9 +10,9 @@ import (
 	"github.com/FRIKKern/barkpark/internal/apiclient"
 )
 
-// The HTTP client and its data models now live in the framework-free apiclient
-// package. These aliases keep the existing TUI code compiling while the client
-// itself carries no Bubble Tea dependency.
+// The HTTP client and its data models live in the framework-free apiclient
+// package, which carries no Bubble Tea dependency. These aliases give the
+// TUI short local names for them.
 type (
 	// DataStore is the TUI's local name for the framework-free API client.
 	DataStore     = apiclient.Client
