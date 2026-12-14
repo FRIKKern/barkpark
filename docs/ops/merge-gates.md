@@ -754,11 +754,9 @@ Precheck starts from an empty build root every run; never clean
 
 `MIX_ENV=dev` enables compile-time leniency that `:prod` does not — notably some
 macro-vs-function ambiguities in `runtime.exs` `when` guards — and `:test` is
-similarly lenient. Only `MIX_ENV=prod mix compile` rejects the PR #42 bug class.
-
-## Lessons-learned: PR #42 macro-in-guard (2026-04-25)
-
-History: [merge-gates-history.md](merge-gates-history.md#lessons-learned-pr-42-macro-in-guard-2026-04-25).
+similarly lenient. Only `MIX_ENV=prod mix compile` rejects the PR #42 bug class
+(the 2026-04-25 lessons-learned is in
+[merge-gates-history.md](merge-gates-history.md#lessons-learned-pr-42-macro-in-guard-2026-04-25)).
 
 **When to override** — the recorded `mix-prod-compile` bypass, and the task that is its durable record, moved to [branch-protection-and-overrides.md](branch-protection-and-overrides.md#when-to-override).
 

@@ -88,13 +88,13 @@ build: ## Build Go TUI binary
 	@# TUI must NOT share its name (go build refuses to overwrite a non-binary).
 	go build -o bin/barkpark-tui ./cmd/barkpark
 
-clean: ## Remove build artifacts
+clean: ## Remove build artifacts (dev/test builds only; never api/_build/prod or api/_build_next)
 	rm -f bin/barkpark-tui
 	rm -rf tmp/
-	cd api && rm -rf _build/
+	rm -rf api/_build/dev api/_build/test
 
 # ── bp CLI release (M4 GA) ───────────────────────────────────────────────────
-# Cross-compile the single `bp` binary (root package main: CLI + TUI) for the
+# Cross-compile the single `bp` binary (./cmd/barkpark: CLI + TUI) for the
 # four supported targets into dist/. dist/ is gitignored — these are build
 # artifacts consumed by scripts/install-cli.sh (curl|sh installer) and the
 # cli-release.yml workflow (cli-v* tags).
@@ -305,41 +305,16 @@ docker-logs: ## Tail Docker logs
 	docker compose logs -f
 
 deploy: ## Deploy: pull main — the .githooks/post-merge hook does the clean rebuild + restart
-	@# The deploy is the `.githooks/post-merge` hook (core.hooksPath=.githooks): it
-	@# delegates to scripts/deploy-rebuild.sh, which builds ASIDE in api/_build_next,
-	@# swaps into api/_build/prod only on success, restarts the service, then rebuilds
-	@# the Go TUI. A failed build leaves the old build serving AND the hook still
-	@# exits 0 — so read its output for `WARN: deploy-rebuild failed` rather than
-	@# trusting the exit code. So `git pull` IS the deploy. This recipe used to
-	@# DUPLICATE that (a second rm+compile+restart) — and broke when run via
-	@# non-interactive ssh because `mix` is off the PATH, deleting _build/prod then
-	@# failing → a from-scratch restart-recompile = prod downtime. Now we delegate.
-	@#
-	@# First discard build-artifact modifications that would block the pull: the hook's
-	@# `go mod tidy` retidies go.sum, and older hooks built the TUI over the TRACKED
-	@# bin/barkpark launcher script (fixed — the TUI now builds to bin/barkpark-tui —
-	@# but a server that clobbered it before the fix still needs the restore). The
-	@# hook regenerates go.sum, so discarding the server-local versions is safe.
-	@#
-	@# THE RECEIPT DESCENDS FROM THE HOOK'S OWN OUTCOME RECORD, not from hope.
-	@# `git pull` exits 0 whatever the hook does, so this recipe used to assert
-	@# "cleaned _build/prod, recompiled, and restarted" over three states it had
-	@# never observed — and printed BYTE-IDENTICALLY when the hook no-opped on a
-	@# laptop, when the rebuild failed, and when everything worked. The hook now
-	@# writes one word to $$(git rev-parse --git-dir)/barkpark-deploy-outcome; we
-	@# delete it FIRST so "missing" can only mean "the hook did not run", and every
-	@# outcome gets its own receipt and its own exit code. `@sleep 8` + a
-	@# `|| echo ">> Warming up"` curl is gone: that curl was TAKEN, FAILED, and
-	@# laundered into a reassurance.
-	@#
-	@# THE POLL BELOW PROBES /status.json, NOT /api/schemas. That legacy route is
-	@# mounted through BarkparkWeb.Plugs.LegacyDeprecation and carries a published
-	@# `sunset: Wed, 31 Dec 2026 23:59:59 GMT`. This poll gates on the STATUS CODE
-	@# and `exit 1`s when it is not 200, so on removal day a perfectly healthy box
-	@# would fail EVERY deploy closed. /status.json (router.ex
-	@# `get "/status.json", StatusController, :show_json`, :api pipeline only, no
-	@# deprecation scope, no token) has no removal date and is a strictly stronger
-	@# signal: Status.health/0 runs a bare Repo.all/1, so a dead DB is a 500.
+	@# `git pull` IS the deploy: the .githooks/post-merge hook (core.hooksPath=.githooks)
+	@# runs scripts/deploy-rebuild.sh, which builds aside in api/_build_next, swaps into
+	@# api/_build/prod only on success, restarts the service and rebuilds the Go TUI.
+	@# The checkout below drops server-local build artifacts that would block the pull
+	@# (the hook re-tidies go.sum; older boxes may have built the TUI over bin/barkpark).
+	@# `git pull` exits 0 whatever the hook does, so the receipt comes from the one-word
+	@# outcome file the hook writes, deleted first so "missing" means the hook never ran;
+	@# each outcome gets its own message and exit code. The poll gates on /status.json,
+	@# which has no sunset date and answers 500 when the DB is down. Do not rebuild here
+	@# as well: over non-interactive ssh `mix` is off PATH and a second build meant downtime.
 	-@git checkout -- bin/barkpark bin/barkpark-pg go.sum 2>/dev/null
 	@rm -f "$$(git rev-parse --git-dir 2>/dev/null || echo .git)/barkpark-deploy-outcome"
 	git pull

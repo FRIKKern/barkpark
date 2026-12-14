@@ -239,11 +239,6 @@
       "baseline": 0,
       "exempt": []
     },
-    "snippets-readme": {
-      "source": "docs/snippets/README.md",
-      "baseline": 2,
-      "exempt": []
-    },
     "spec-bokbasen-api-contract": {
       "source": "docs/spec/bokbasen-api-contract.md",
       "baseline": 35,

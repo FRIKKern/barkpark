@@ -163,7 +163,7 @@ live-Cytoscape assertion and a planted stale lineref are both caught; **(d)** th
 markdown `acceptance.mjs` (js-tests.yml gate) still passes. The `liveLeads` in the
 corpus are drift the guard newly surfaces but no slice fixed — advisory, tracked
 as follow-up, and reflected in the Cody Citation-truth grade. Wired into
-`doc-gates.yml`, fail-closed, triggering on `.ex/.go/.ts/.md` changes.
+`lane-gates.yml` (doc-gates job), fail-closed, triggering on `.ex/.go/.ts/.md` changes.
 
 ## P2 — the waterfall (each fact once)
 
