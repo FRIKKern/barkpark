@@ -187,13 +187,10 @@ current key with no previous set and the rows can never be opened again.
 
 Real, filed, and deliberately not papered over:
 
-- **No self-serve install flow.** `upsertInstall()` is an operator/OAuth write path;
-  a workspace cannot connect a bot for itself from Studio yet. That is the P3
-  connect UX (`connectors-p3-install-write-credentials`).
-- **No HTTP endpoint mints the per-install chat token.** `Auth.create_token/5`
-  already mints workspace-bound `chat` tokens, but only from a console — the
-  operator seals one into the install out of band. A self-serve mint endpoint is an
-  isolated Elixir slice behind the `Elixir gate` check.
+Self-serve connect is no longer a gap: Studio mints the workspace-bound `chat`
+token and the bridge's connect loop (`src/http/connect.ts`, D50/D51) validates,
+seals and mounts the install.
+
 - **`CONNECTORS_CREDENTIAL_KEY` is instance-global.** One key seals every tenant's
   rows (the AAD, not the key, is what separates tenants). A per-workspace KEK would
   need D9's workspace-scoped secrets.
