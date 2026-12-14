@@ -872,9 +872,6 @@ defmodule Barkpark.Content.Errors do
       details: Map.take(details, [:expected, :actual, :id, :index])
     }
 
-  # task-826d977bfd0a6ad8, decision record 0022: a `fence: "fields"` patch whose own field
-  # changed since its `ifRevisionID`. 422, not 412: the revision is not the problem the
-  # caller must fix, the other editor's value in a named field is.
   defp build({:error, {:field_conflict, %{fields: [_ | _] = fields} = details}}),
     do: %{
       status: 422,
