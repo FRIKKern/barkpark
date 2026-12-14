@@ -622,11 +622,13 @@ export function installHelpers(lists) {
       no end never comes to rest; waiting for it changes nothing. When the page changed since the gate's last look,
       or changed across the last frame the gate watched (`across`), it waits for a frame across which nothing
       changes; a page that was steady at the last look, with nothing changed since, is as it was then, and waits for
-      no frame. */
+      no frame. `also` reads the page through the gate (afterAct's look at where focus stands), so it is asked only
+      once the page is steady: asked while the last frame changed, the gate's own look would be red at a page that is
+      still coming to rest, before the wait has waited for it. */
   const toRest = async (also = () => null) => {
     const until = performance.now() + lists.restWaitMs
     let unsteady = look().length > 0 || across.length > 0
-    while ((moving(true).length || scrolling().length || also() || unsteady) && performance.now() < until) {
+    while ((moving(true).length || scrolling().length || unsteady || also()) && performance.now() < until) {
       const was = scroll.count
       // A frame's scroll events come before its animation frame callbacks, so one frame tells a scroll that goes on.
       if (moving(true).length) await frame()
