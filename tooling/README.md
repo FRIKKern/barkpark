@@ -44,9 +44,9 @@ canonical signal definitions in [`SIGNALS.md`](SIGNALS.md).
 
 | Folder | What it does | Run by |
 |---|---|---|
-| `grip/` | Records each fact at the authority level it was read at, so a claim cannot outrank its source. Holds the run ledger. | `grip-suite.yml`, `doc-gates.yml`, `console-harness.yml` |
-| `pds/` | Checks whether a stored reason can be re-derived or is only distinct text | `grip-suite.yml`, `shell-harnesses.yml`, `compose-smoke.yml` |
-| `doc-truth/` | Checks that docs still match the code they cite | `doc-gates.yml`, `codebase-intel.yml`, `search-template-gates.yml` |
+| `grip/` | Records each fact at the authority level it was read at, so a claim cannot outrank its source. Holds the run ledger. | `grip-suite.yml`, `lane-gates.yml` (doc-gates job), `console-harness.yml` |
+| `pds/` | Checks whether a stored reason can be re-derived or is only distinct text | `grip-suite.yml`, `shell-harnesses.yml`, `lane-gates.yml` (Compose smoke job) |
+| `doc-truth/` | Checks that docs still match the code they cite | `lane-gates.yml` (doc-gates job), `codebase-intel.yml`, `search-template-gates.yml` |
 
 ## Browser rigs
 
@@ -58,7 +58,7 @@ marked no-browser.
 | `chrome/` | Shared Chrome launcher and the no-browser guard | imported by every rig; `ci.yml`, `console-harness.yml` |
 | `studio-journey/` | Drives create → type → save in a live Studio | `studio-journey-smoke.yml`, `scripts/studio-journey-smoke.sh` |
 | `search-smoke/` | Drives the search-starter journey | `search-starter-smoke.yml` |
-| `paper-excellence/` | `rig/` renders a paper from JSON and photographs it; `twin/` and `RUBRIC.md` are the epic's reference pages | `paper-rig.yml`, `doc-gates.yml` |
+| `paper-excellence/` | `rig/` renders a paper from JSON and photographs it; `twin/` and `RUBRIC.md` are the epic's reference pages | `paper-rig.yml`, `lane-gates.yml` (doc-gates job) |
 | `entra-signin/` | Signs an Entra test user in to an organization's OIDC connection | by hand |
 
 ## CI and fleet
