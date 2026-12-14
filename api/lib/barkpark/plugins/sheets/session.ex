@@ -3,10 +3,12 @@ defmodule Barkpark.Plugins.Sheets.Session do
   Per-sheet collaborative session (M1) — a GenServer that owns one sheet
   document's content in memory and serializes cell-granular ops against it.
 
-  CORE, plugin-independent (fresh-install invariant): sessions work with the
-  Sheets plugin off — only the HTTP ops route
-  (`POST /v1/plugins/sheets/:slug/ops`) is plugin wiring. Direct
-  `/v1/data/mutate` writes keep working without a session.
+  The Sheets plugin's: the registry and supervisor sessions run under start
+  from `Barkpark.Plugins.Sheets.register_late_workers/1`, so only while Sheets
+  is on. With Sheets off no session runs: `apply_ops`, `set_title` and the
+  restore's reload answer `{:error, :session_unavailable}`, and the calls that
+  only ask a live session (`whereis`, `peek`, `flush`, `discard`, `stop`) find
+  none. Direct `/v1/data/mutate` writes keep working without a session.
 
   ## Lifecycle
 
@@ -444,8 +446,7 @@ defmodule Barkpark.Plugins.Sheets.Session do
   def flush(slug, dataset) do
     pubid = Content.published_id(slug)
 
-    @registry
-    |> Registry.select([{{:"$1", :"$2", :_}, [], [{{:"$1", :"$2"}}]}])
+    live_sessions()
     |> Enum.filter(fn {{ds, _ws, _proj, id}, _pid} -> ds == dataset and id == pubid end)
     |> Enum.reduce(:ok, fn {_key, pid}, acc ->
       case safe_call(pid, :flush) do
@@ -543,10 +544,26 @@ defmodule Barkpark.Plugins.Sheets.Session do
   @doc "The live session pid for `{dataset, workspace_id, project_id, slug}`, or `nil`."
   @spec whereis(String.t(), String.t(), scope()) :: pid() | nil
   def whereis(slug, dataset, workspace_id \\ nil) do
-    case Registry.lookup(@registry, key(slug, dataset, workspace_id)) do
-      [{pid, _}] -> pid
-      [] -> nil
+    if running?() do
+      case Registry.lookup(@registry, key(slug, dataset, workspace_id)) do
+        [{pid, _}] -> pid
+        [] -> nil
+      end
     end
+  end
+
+  @doc """
+  Whether the session runtime is up:
+  `Barkpark.Plugins.Sheets.register_late_workers/1` starts it only while
+  Sheets is on. Off, no session can be live, and none can start.
+  """
+  @spec running?() :: boolean()
+  def running?, do: is_pid(Process.whereis(@registry)) and is_pid(Process.whereis(@supervisor))
+
+  defp live_sessions do
+    if running?(),
+      do: Registry.select(@registry, [{{:"$1", :"$2", :_}, [], [{{:"$1", :"$2"}}]}]),
+      else: []
   end
 
   @doc """
@@ -705,8 +722,12 @@ defmodule Barkpark.Plugins.Sheets.Session do
   end
 
   defp ensure_session(slug, dataset, workspace_id) do
-    session_key = key(slug, dataset, workspace_id)
+    if running?(),
+      do: start_or_find(key(slug, dataset, workspace_id)),
+      else: {:error, :session_unavailable}
+  end
 
+  defp start_or_find(session_key) do
     case Registry.lookup(@registry, session_key) do
       [{pid, _}] ->
         {:ok, pid}

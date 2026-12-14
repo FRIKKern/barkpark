@@ -78,6 +78,9 @@ defmodule Barkpark.Plugins.Sheets.Session.ReplayRingSingleWriterTest do
   """
   use Barkpark.DataCase, async: false
 
+  # Plugins-off: the Sheets session runtime (Sheets.register_late_workers/1).
+  @moduletag :requires_plugins
+
   alias Barkpark.Content
   alias Barkpark.Plugins.Sheets.Session
   alias Barkpark.Plugins.Sheets.Session.ReplayRing
@@ -366,7 +369,7 @@ defmodule Barkpark.Plugins.Sheets.Session.ReplayRingSingleWriterTest do
 
   defp stop_all_sessions do
     for {_, pid, _, _} <-
-          DynamicSupervisor.which_children(Barkpark.Plugins.Sheets.SessionSupervisor),
+          Barkpark.SheetsSessionTestHelpers.session_children(),
         is_pid(pid) do
       try do
         GenServer.stop(pid, :normal, 5_000)

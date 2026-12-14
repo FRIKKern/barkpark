@@ -56,18 +56,12 @@ defmodule Barkpark.PluginRemovalBootTest do
   @moduletag timeout: 900_000
 
   # The step's matrix (plan-v2 step 2.2): removed alone, each leaves nothing.
-  @clean ~w(barkifact bulldocs ecosystem_panel forms frt github grip indx media onixedit pulse quiz scaffy tickets)
+  # Sheets joined when its session runtime moved to register_late_workers/1.
+  @clean ~w(barkifact bulldocs ecosystem_panel forms frt github grip indx media onixedit pulse quiz scaffy sheets tickets)
 
   # What the rest leave today, measured after the cuts of steps 2.2a-2.2c
-  # (2026-12-12). It may only shrink.
+  # (2026-12-12) and the Sheets session cut (2026-12-14). It may only shrink.
   @known_leftovers %{
-    # The Sheets session runtime is a static child of application.ex.
-    "sheets" => [
-      {"process", "Barkpark.Plugins.Sheets.Session.ReplayRing"},
-      {"process", "Barkpark.Plugins.Sheets.SessionRegistry"},
-      {"process", "Barkpark.Plugins.Sheets.SessionSupervisor"},
-      {"process", "Barkpark.Plugins.Sheets.Supervisor"}
-    ],
     # The /v1/graph routes core serves through the Tasks controller.
     "tasks" => [
       {"route", "GET /v1/graph"},
@@ -245,7 +239,11 @@ defmodule Barkpark.PluginRemovalBootTest do
   defp route_target(%{plug: plug}), do: plug
 
   defp declared_modules(mod) do
-    workers = call(mod, :register_workers, [%{phase: :boot}]) |> Enum.flat_map(&child_names/1)
+    workers =
+      (call(mod, :register_workers, [%{phase: :boot}]) ++
+         call(mod, :register_late_workers, [%{phase: :late}]))
+      |> Enum.flat_map(&child_names/1)
+
     cron = call(mod, :oban_crontab, []) |> Enum.map(&elem(&1, 1))
 
     routes =

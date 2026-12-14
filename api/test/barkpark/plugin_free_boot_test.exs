@@ -125,13 +125,6 @@ defmodule Barkpark.PluginFreeBootTest do
     {"Barkpark.Plugins.Bulldocs", "lib/barkpark_web/live/bulldocs_live.ex"}
   ]
 
-  # core-static, always present: application.ex declares the Sheets session
-  # supervisor as a static child. Per api/CLAUDE.md the Sheets session runtime
-  # is CORE, plugin-independent — it does NOT vanish under :plugins [].
-  @coupling_core_static [
-    {"Barkpark.Plugins.Sheets", "lib/barkpark/application.ex"}
-  ]
-
   # plugin HTTP wiring: host controllers/plugs that back a plugin's
   # `register_routes/1` surface. They execute ONLY when that plugin mounted its
   # routes (e.g. the `:ticket_key` / `:github_webhook` pipelines carry only
@@ -215,7 +208,6 @@ defmodule Barkpark.PluginFreeBootTest do
 
   @sanctioned_host_plugin_coupling @coupling_studio_ui ++
                                      @coupling_public_reader_ui ++
-                                     @coupling_core_static ++
                                      @coupling_plugin_http ++
                                      @coupling_guarded_runtime ++
                                      @coupling_paper_masters_http
