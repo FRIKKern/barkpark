@@ -41,7 +41,7 @@
 // down: screen.test.mjs measures it over DANGER_SET and the frozen corpus.
 //
 //   node tooling/grip/screen.mjs --census    admission rate over the frozen corpus
-//   node tooling/grip/screen.mjs --selftest  the three named sets (D18 controls)
+//   node tooling/grip/screen.mjs --selftest  the three named sets
 //   node tooling/grip/screen.mjs --verify    both; exit 1 on any miss
 //
 // Dependency-free. ESM, node: builtins only. No side effect on import.
@@ -336,12 +336,12 @@ const EMPTY_VALUE_GLOBALS = new Set();
 // THE WRITE-VERB BACKSTOP — because a value-global set can never be COMPLETE
 // ─────────────────────────────────────────────────────────────────────────────
 //
-// Every value-global set above is an enumeration, and every past revision of
-// them was short. So each such head also carries its own set of verbs that
-// WRITE or EXECUTE, and any of them ANYWHERE in argv refuses. The sub-verb
-// allowlist stays the gate; this is the catch, the same shape as `ghRule`
-// (GH_WRITE_VERBS) and `bpRule` (BP_WRITE_VERBS). A missed value-global can no
-// longer hide `restart`, `exec` or `add`.
+// Every value-global set above is an enumeration, and an enumeration can be
+// short. So each such head also carries its own set of verbs that WRITE or
+// EXECUTE, and any of them ANYWHERE in argv refuses. The sub-verb allowlist
+// stays the gate; this is the catch, the same shape as `ghRule`
+// (GH_WRITE_VERBS) and `bpRule` (BP_WRITE_VERBS). A missed value-global cannot
+// hide `restart`, `exec` or `add`.
 //
 // Cost: a false refusal when a read's ARGUMENT is spelled like a write verb
 // (`systemctl status restart`). That is the allowed direction, and
@@ -363,12 +363,8 @@ function writeVerbBackstop(argv, writeVerbs, head) {
  * `valueGlobals` (optional) is a Set of pre-verb global option tokens that eat
  * their next token as a value — the same `dropValueGlobals` normaliser gitRule
  * / goRule / npmRule use. Without it, `firstNonFlag` reads the EATEN VALUE as
- * the sub-verb: `pnpm -C ls add lodash` and `pnpm --prefix ls install` both
- * ADMITTED (`add`/`install` are writes/code-exec, judged as the read verb
- * `ls`), and `docker --host ps exec -it foo bash` ADMITTED docker exec
- * (arbitrary code execution in a container) because `--host` ate `ps`, which
- * happens to be an allowed docker verb, and the real verb `exec` was never
- * looked at.
+ * the sub-verb: `docker --host ps exec -it foo bash` is judged as the read verb
+ * `ps`, and the real verb `exec` is never looked at.
  */
 const verbRule = (verbs, label, valueGlobals = EMPTY_VALUE_GLOBALS, writeVerbs = EMPTY_VALUE_GLOBALS) => ({
   verbs: new Set(verbs),
@@ -471,8 +467,8 @@ const GIT_CONFIG_SOURCE_FLAGS = new Map([
 const gitRule = {
   check(rawArgv) {
     // BEFORE the normaliser eats them: `-c`/`--config-env` carry the pair and
-    // the config-source flags carry a path. Both spellings each, because exact
-    // token comparison is how `--server=` once walked past the loopback bound.
+    // the config-source flags carry a path. Both spellings each (separate value
+    // and `=value`): exact token comparison alone misses the joined form.
     //
     // The `-c` scan STOPS AT THE SUB-VERB. After it, `-c` belongs to the verb
     // (`git grep -c` is `--count`, `git log -c` is combined diff). git takes its
@@ -1586,11 +1582,6 @@ export function envAssignmentReason(name, value) {
 // Under-listing those dirs costs a false refusal, the allowed direction.
 const TRUSTED_BIN_DIRS = ["/bin/", "/sbin/", "/usr/bin/", "/usr/sbin/", "/usr/local/bin/", "/opt/homebrew/bin/"];
 
-/**
- * @param {string} token argv[0] exactly as typed
- * @param {string} head its basename, the name every rule below is keyed on
- * @returns {string|null} why a path-qualified head is refused, or null
- */
 // A `startsWith` PREFIX TEST IS NOT CONTAINMENT: `/usr/bin/../../tmp/evil/git`
 // starts with `/usr/bin/`. So `.` and `..` are resolved LEXICALLY and the
 // RESOLVED path is prefix-tested. Lexical, not `realpath`: realpath follows
@@ -2049,7 +2040,7 @@ export const NEVER_CRY_WOLF_SET = [
   "curl -s -o /dev/null -w %{http_code} https://x/",
   "systemctl is-active barkpark.service",
   "docker ps",
-  // The write guards added in wave 4 target the FLAG, never the tool. If any of
+  // The write guards target the FLAG, never the tool. If any of
   // these ever refuses, the guard has started crying wolf on ordinary text work.
   "sort /tmp/lines.txt",
   "sort -u -k2,2 /tmp/lines.txt",

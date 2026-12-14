@@ -3,22 +3,19 @@
 // ─────────────────────────────────────────────────────────────────────────────
 //  WHY THIS EXISTS (search-template charter D59)
 // ─────────────────────────────────────────────────────────────────────────────
-//  The Next edition of search-starter had ZERO browser-level coverage of any
-//  kind. Every acceptance it ever passed was HTTP-status level (`curl -o
-//  /dev/null -w '%{http_code}'`) or source-diff level (`grep` for a selector in
-//  a .tsx file). That is exactly how three defects shipped and then sat live and
-//  unnoticed for nine days:
+//  HTTP-status checks (`curl -o /dev/null -w '%{http_code}'`) and source-diff
+//  checks (`grep` for a selector in a .tsx file) cannot see:
 //
 //    · a red "Search failed." banner at FIRST PAINT (a 200 response, so every
-//      status check was green while the page was a red box),
+//      status check is green while the page is a red box),
 //    · a DEAD live-search websocket (the join-refused path is SILENT by design —
-//      use-live-search.ts falls back to HTTP and the DOM looks identical), and
-//    · 100% soft-404 detail routes (`/d/zzztype/foo` streamed HTTP 200 with
-//      Next's not-found body, so a status assertion could not see it).
+//      use-live-search.ts falls back to HTTP and the DOM looks identical), or
+//    · a soft-404 detail route (`/d/zzztype/foo` streaming HTTP 200 with
+//      Next's not-found body, so a status assertion cannot see it).
 //
-//  Every one of those is invisible to `curl` and visible in one second to an
-//  eye. This file is the eye: it drives a real headless Chrome through the five
-//  beats of the journey and asserts what a human would actually check.
+//  Every one of those is visible in one second to an eye. This file is the
+//  eye: it drives a real headless Chrome through the beats of the journey and
+//  asserts what a human would actually check.
 //
 //  A check that cannot open the artifact it certifies is not a check.
 //
@@ -49,13 +46,11 @@
 //            regression that only breaks the non-default engine is still seen.
 //    PHONE   HIDDEN IS NOT UNDELIVERED. At a 390x844 viewport, ZERO requests
 //            match /bp-graph.js|graph.json/ — the corpus-graph renderer and its
-//            baked data are not merely invisible, they are not fetched. The
-//            flagship was measured shipping 576,990 B to a pane whose computed
-//            display was literally `none` (charter D79): CSS hid it, the portal
-//            mounted it anyway, and the mount effect appended the script. This
-//            beat is a PAIR — at 1440x900 the SAME page MUST request the
-//            renderer and MUST mount the pane, because "the phone fetches no
-//            graph" is also true of a graph that is dead at every width, and
+//            baked data are not merely invisible, they are not fetched (CSS
+//            hiding stops paint, not a mounted subtree's downloads; charter
+//            D79). This beat is a PAIR — at 1440x900 the SAME page MUST request
+//            the renderer and MUST mount the pane, because "the phone fetches
+//            no graph" is also true of a graph that is dead at every width, and
 //            sealing that would be worse than the defect.
 //
 //            HONEST LIMIT: 390x844 here is CDP
@@ -150,14 +145,12 @@ const WS_CAP = 8000; // a websocket reply frame arriving
 const FETCH_CAP = 15000; // the plain-HTTP 404 probe
 const BROWSER_CLOSE_CAP = 2000;
 
-// A per-VM, stochastic Chrome bring-up refusal ("Chrome never wrote
-// DevToolsActivePort — it did not start") is a KNOWN class in this repo, not
-// a hypothesis: console-harness's bringup-retry.mjs (#10018) measured 85 real
-// browser-job attempts at 74 success / 11 failure, 10 of the 11 being exactly
-// this. THE LINE THIS MUST NOT CROSS (same ruling that file cites): this
-// retries ONLY the bring-up — the browser never existed, so no beat was ever
-// measured and there is nothing to hide. Once devPort is readable, nothing
-// downstream is retried; a beat that reds after Chrome is up stays red.
+// Chrome bring-up can fail stochastically per VM ("Chrome never wrote
+// DevToolsActivePort — it did not start"); that is a known class in this repo,
+// not a hypothesis. THE LINE THIS MUST NOT CROSS: this retries ONLY the
+// bring-up — the browser never existed, so no beat was ever measured and there
+// is nothing to hide. Once devPort is readable, nothing downstream is retried;
+// a beat that reds after Chrome is up stays red.
 const BRINGUP_ATTEMPTS = 2; // bounded: unbounded turns a dead runner into a slower lie
 const STDERR_TAIL_CAP = 4000; // Chrome is chatty in headless; the fatal line is in the tail
 
@@ -285,14 +278,9 @@ function findChrome() {
   // reaches `spawn`, whose ENOENT arrives as an unhandled 'error' EVENT (not a
   // throw), which kills the process with EXIT 1 and a Node stack trace: an
   // ENVIRONMENT failure wearing a SITE failure's exit code, which is the one
-  // thing the 1/2 split in the header exists to prevent. In CI the step is
-  // named "journey smoke" and the log is a stack trace, so the reader's first
-  // hypothesis is the site. Returning null routes it to the GUARD path instead,
-  // where withChrome names the bad path and exits 2.
-  //
-  // Fixed first in tooling/studio-journey/journey.mjs (its findChrome carries
-  // the same comment); this is the twin that the wave-18 file list did not
-  // reach. Proven by invocation: CHROME=/nonexistent/chrome … --self-test.
+  // thing the 1/2 split in the header exists to prevent. Returning null routes
+  // it to the GUARD path instead, where withChrome names the bad path and exits
+  // 2. (tooling/studio-journey/journey.mjs's findChrome does the same.)
   if (process.env.CHROME) {
     try { fs.accessSync(process.env.CHROME, fs.constants.X_OK); return process.env.CHROME; }
     catch { return null; }
@@ -341,12 +329,11 @@ class Page {
     // EVERY listener is SESSION-FILTERED. CDP multiplexes all flattened
     // sessions down one socket and Cdp.on fans an event out to every
     // subscriber, so an unfiltered listener records the events of tabs it does
-    // not own. That was harmless while exactly one tab existed at a time; BEAT
-    // 6 opens a phone tab and a desktop tab against the SAME browser, and
-    // unfiltered recording would credit the desktop tab's bp-graph.js request
-    // to the phone tab and red a correct site. `mine` is the fix, applied to
-    // all of them rather than only the new ones — a rule with an exception is
-    // the exception waiting to be forgotten.
+    // not own. BEAT 6 opens a phone tab and a desktop tab against the SAME
+    // browser, and unfiltered recording would credit the desktop tab's
+    // bp-graph.js request to the phone tab and red a correct site. `mine`
+    // applies to every listener — a rule with an exception is the exception
+    // waiting to be forgotten.
     const mine = (fn) => (p, msg) => { if (msg?.sessionId === sessionId) fn(p); };
     cdp.on("Runtime.exceptionThrown", mine((p) => {
       const d = p.exceptionDetails || {};
@@ -358,12 +345,12 @@ class Page {
     cdp.on("Network.requestWillBeSent", mine((p) => page.requests.set(p.requestId, { url: p.request?.url || "", bytes: 0, declared: 0 })));
     // TWO byte sources, because the primary one goes quietly to zero.
     // encodedDataLength on loadingFinished is the true WIRE size and is what we
-    // prefer — but it is reported as 0 for a cache hit and, live-caught while
-    // building this beat, for some static servers' responses. A gauge whose
-    // number can silently become 0 is precisely the "instrument goes dark"
-    // failure this file exists to refuse, so Content-Length is kept as a
-    // declared-size fallback. The COUNT of requests never depends on either:
-    // an issued request is a fact even when its size is unknown.
+    // prefer — but it is reported as 0 for a cache hit and for some static
+    // servers' responses. A gauge whose number can silently become 0 is the
+    // "instrument goes dark" failure this file exists to refuse, so
+    // Content-Length is kept as a declared-size fallback. The COUNT of requests
+    // never depends on either: an issued request is a fact even when its size
+    // is unknown.
     cdp.on("Network.responseReceived", mine((p) => {
       const r = page.requests.get(p.requestId);
       if (!r) return;
@@ -568,10 +555,9 @@ const joinUrl = (base, tail) => base.replace(/\/+$/, "") + "/" + tail.replace(/^
 
 const COUNT_RESULTS = `document.querySelectorAll("[data-nav-result]").length`;
 // STRUCTURAL oracle first: finder.tsx stamps `data-search-error` on the failure
-// banner precisely so this check survives copy edits (stw9 wave-9 review — the
-// copy DID change mid-wave, from "Search failed." to "Search is unavailable
-// right now.", which would have silently disarmed a text-only match). The text
-// fallback covers both generations of copy for older deployed bundles.
+// banner precisely so this check survives copy edits, which silently disarm a
+// text-only match. The text fallback covers both generations of copy for older
+// deployed bundles.
 const BANNER_PRESENT =
   `!!(document.querySelector("[data-search-error]")||` +
   `Array.from(document.querySelectorAll("section")).find(function(s){` +
@@ -584,30 +570,26 @@ const RESULT_SIGNATURE =
 // ─────────────────────────────────────────────────────────────────────────────
 //  BEAT 6 · PHONE — hidden is not undelivered
 // ─────────────────────────────────────────────────────────────────────────────
-// THE DEFECT (search-template charter D79, observed in a real browser). The
-// Astro flagship hides the corpus-graph pane below `md` in CSS alone
-// (`#bp-graph-slot class="hidden … md:block"`). At a 390x844 emulation
-// `getComputedStyle('#bp-graph-slot').display` was literally `none` and
-// `matchMedia('(min-width: 768px)')` was false — and the page had STILL fetched
-// bp-graph.js (140,221 B) and graph.json (436,769 B): 576,990 B delivered to a
-// viewport that never displays a pixel of it. The React portal mounted GraphPane
-// into the hidden element and GraphPane's mount effect appended the renderer
-// <script> to document.head. `display: none` stops PAINT. It does not stop a
-// subtree that ran from downloading things.
+// THE DEFECT (search-template charter D79). The Astro flagship hides the
+// corpus-graph pane below `md` in CSS alone (`#bp-graph-slot class="hidden …
+// md:block"`), but the React portal still mounts GraphPane into the hidden
+// element and GraphPane's mount effect appends the renderer <script> to
+// document.head — so bp-graph.js and graph.json are delivered to a viewport
+// that never displays a pixel of them. `display: none` stops PAINT. It does
+// not stop a subtree that ran from downloading things.
 //
 // WHY IT NEEDS A BEAT AND NOT A GREP. There is no source pattern that
 // distinguishes "hidden and also not fetched" from "hidden but fetched anyway" —
 // the CSS class is identical in both worlds and the fetch is three modules away
-// in an effect. Only the wire can tell them apart, which is exactly this
-// harness's founding argument.
+// in an effect. Only the wire can tell them apart.
 //
 // MANDATORY PAIRING — WITHOUT IT THIS BEAT IS A FALSE SEAL. "The phone requests
-// no graph" is trivially true of a graph that is DEAD AT EVERY WIDTH. A phone-only
-// assertion would therefore ship GREEN over a totally broken landing, which is
-// the precise failure class this epic keeps correcting. So the beat is a PAIR:
-// the phone arm asserts ZERO graph requests at 390, and the desktop arm asserts
-// the SAME page DOES request the renderer and DOES mount the pane at 1440. The
-// beat can fail in both directions, and the self-test demonstrates both reds.
+// no graph" is trivially true of a graph that is DEAD AT EVERY WIDTH, so a
+// phone-only assertion would ship GREEN over a totally broken landing. So the
+// beat is a PAIR: the phone arm asserts ZERO graph requests at 390, and the
+// desktop arm asserts the SAME page DOES request the renderer and DOES mount
+// the pane at 1440. The beat can fail in both directions, and the self-test
+// demonstrates both reds.
 //
 // ON THE PHONE ARM'S SETTLE. "Zero requests" is a claim that passes trivially if
 // you look too early — the renderer is appended by a mount effect, not by the
@@ -619,11 +601,9 @@ const GRAPH_ASSET = /bp-graph\.js|graph\.json/;
 // SELECTOR-AGNOSTIC, the same marker templates/astro-search-starter's
 // render-smoke.mjs and templates/search-starter's graph-smoke.mjs key on. Both
 // flagship editions put `data-bp-graph-mount` on the graph's canvas host, and
-// it is in the DOM iff the graph subtree rendered. This beat used to count the
-// children of `#bp-graph-slot`, which only the ASTRO edition has: the Next
-// edition mounts GraphView directly. The deployed demo is the Next edition, so
-// the desktop arm read "no slot" (-1) on a page whose graph had mounted, and
-// PHONE went red every night (issue #36524, runs 47901851435 … 48666339728).
+// it is in the DOM iff the graph subtree rendered. Only the ASTRO edition has
+// `#bp-graph-slot`; the Next edition (the deployed demo) mounts GraphView
+// directly, so counting slot children would red a healthy Next page.
 const GRAPH_MOUNT = "[data-bp-graph-mount]";
 const PHONE_VIEWPORT = { width: 390, height: 844, mobile: true, scale: 3 };
 const DESKTOP_VIEWPORT = { width: 1440, height: 900, mobile: false, scale: 1 };
@@ -957,8 +937,8 @@ function fixtureFinderPage({ mode, base }) {
   // the pane is CSS-hidden below `md` AND its mount is gated on matchMedia, so
   // a phone never asks for the renderer. The two rotten modes are rotten in
   // OPPOSITE directions, which is what makes BEAT 6's pairing provable:
-  //   · `mute`  ships the REAL defect — CSS-hidden, mounted anyway, 140 KB +
-  //             437 KB fetched for a pane whose computed display is `none`.
+  //   · `mute`  ships the REAL defect — CSS-hidden, mounted anyway, renderer
+  //             and data fetched for a pane whose computed display is `none`.
   //             It belongs on `mute` because it is the same species as mute's
   //             dead socket: the DOM looks perfect and only the wire disagrees.
   //   · `rot`   has NO graph at any width. A phone-only assertion passes this
@@ -966,8 +946,7 @@ function fixtureFinderPage({ mode, base }) {
   //             exists to catch.
   // `next` is healthy and shaped like the NEXT edition, the one deployed as the
   // live demo: no `#bp-graph-slot` at all, the mount goes straight into the
-  // page. A beat keyed on the Astro slot reds this healthy site, which is the
-  // nightly false red of issue #36524.
+  // page. A beat keyed on the Astro slot would red this healthy site.
   const slot =
     mode === "next"
       ? ""
@@ -1001,9 +980,8 @@ function fixtureFinderPage({ mode, base }) {
   // Emulation.setDeviceMetricsOverride with `mobile: true`, a page with NO
   // viewport meta gets the legacy 980px fallback layout viewport — so
   // `(min-width: 768px)` MATCHES at a 390px device width and the "phone" arm
-  // quietly becomes a second desktop arm. Live-caught building this beat: the
-  // fixture's own gate evaluated false during parse and true a second later.
-  // Every real page here ships this meta; the fixture must too.
+  // quietly becomes a second desktop arm. Every real page here ships this
+  // meta; the fixture must too.
   return `<!doctype html><meta charset="utf-8"><title>fixture finder</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <body>
@@ -1015,9 +993,9 @@ function fixtureFinderPage({ mode, base }) {
 </body>`;
 }
 
-// Stand-ins for public/bp-graph.js (140,241 B) and the baked graph.json
-// (436,769 B on the production flagship). Padded to a few KB — enough that the
-// beat reports a real number, small enough that the self-test stays instant.
+// Stand-ins for public/bp-graph.js and the baked graph.json. Padded to a few
+// KB — enough that the beat reports a real number, small enough that the
+// self-test stays instant.
 const FIXTURE_RENDERER =
   `window.BarkparkGraphRenderer=function(){return{destroy:function(){}}};\n` +
   `/*${"renderer-padding".repeat(256)}*/\n`;
@@ -1159,8 +1137,8 @@ async function withChrome(fn, wrapChrome) {
   try {
     // BOUNDED BRING-UP RETRY. A fresh profile dir EVERY attempt — reusing the
     // dir would re-race the same DevToolsActivePort path against a possibly
-    // still-dying Chrome. Each failed attempt's stderr is captured and printed
-    // (the old `stdio: "ignore"` threw away exactly the line that says why).
+    // still-dying Chrome. Each failed attempt's stderr is captured and printed,
+    // because it holds the line that says why Chrome did not start.
     const reasons = [];
     let devPort = null;
     // A spawn failure arrives as an 'error' EVENT on the child, not a throw.
