@@ -95,6 +95,10 @@ on:
       - "js/pnpm-workspace.yaml"
       - "js/tsconfig.base.json"
       - "js/turbo.json"
+      # web resolves against the root lockfile since #36892
+      - "pnpm-lock.yaml"
+      - "package.json"
+      - "pnpm-workspace.yaml"
       - "lighthouserc.json"
       - "scripts/node-test-floor.mjs"
       - "scripts/web-path-escape-check.sh"
