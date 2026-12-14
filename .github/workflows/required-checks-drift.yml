@@ -154,11 +154,9 @@ on:
     # NO_RUN, and a CANCELLED or STARTUP_FAILURE run still screams.
     paths:
       - ".github/workflows/**"
-      - ".github/required-checks.json"
-      - "scripts/required-checks-apply.sh"
-      - "scripts/required-checks-generate.sh"
-      - "scripts/required-checks-verify.sh"
-      - "scripts/required-checks.test.sh"
+      - ".github/required-checks*"
+      - "scripts/required-checks*"
+      - "scripts/lib/check-runs.sh"
       - "scripts/workflow-job-shape-check.sh"
       - "scripts/workflow-run-block-length-check.sh"
       - "scripts/workflow-errexit-capture-check.sh"
@@ -231,6 +229,31 @@ jobs:
         with:
           fetch-depth: 1
 
+      # LEVER 3 (2026-12-14). The mutation suite proves the TOOLCHAIN can still
+      # catch drift, so a push owes it a run only when the suite's own inputs
+      # move: a proof input, a workflow added or removed, or a job's id, name or
+      # shape. scripts/required-checks-proof-dispatch.sh decides and says why;
+      # its --selftest runs in the shape job below and in pr-meta.yml. MEASURED
+      # 2026-12-07..14 with this dispatcher: 56 of 81 push runs owed neither
+      # long proof (3,230 runner-min on these two steps, 7.7 runner-h/day), and
+      # 2026-12-06..12 in all 31 red advisory runs the 0.2-min three-way step
+      # was red too: no drift was caught by the long proof alone. The floor
+      # below, the three-way check, the shape lints and the nightly run still
+      # run on every push; schedule and workflow_dispatch skip this step, leave
+      # RCD_PROOF unset and run everything. Written to the job env, never as a
+      # step id: an id would join the breaker's gate set. POLARITY: the gated
+      # step reads `!= 'false'`, and a dispatcher that dies writes `true`.
+      - name: "Dispatch (proof inputs): does this push touch what the mutation suite tests?"
+        if: github.event_name == 'push'
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: bash scripts/required-checks-proof-dispatch.sh push "$BEFORE" >> "$GITHUB_ENV" || echo "RCD_PROOF=true" >> "$GITHUB_ENV"
+      # A skipped proof is never silent: this names what was not run and why.
+      - name: "NOT RUN: the mutation suite (no proof input, job name or job shape changed)"
+        if: env.RCD_PROOF == 'false'
+        run: |
+          echo "::notice title=Mutation suite skipped::SKIPPED: this push changed no proof input, added or removed no workflow, and moved no job's id, name or shape (the dispatch step above names the reason). The floor below, the three-way drift check, the shape lints and the nightly run still run; schedule and workflow_dispatch always run the full proof."
+
       # The whole hermetic suite: the poison filter's five rejections each
       # disarmed and watched failing to fire, the catch-all job-name refusal
       # (the #8093 specimen) asserted against a COPY of the real workflow tree
@@ -255,6 +278,7 @@ jobs:
       # copies rather than a second convention.
       - name: Prove the toolchain by mutation (hermetic)
         id: s1
+        if: env.RCD_PROOF != 'false'
         continue-on-error: true # main-red breaker: the Decide step below owns the verdict
         run: |
           if [ -z "${BREAKER_CAPTURE_ARMED:-}" ] && [ -f "$GITHUB_WORKSPACE/scripts/breaker-capture.sh" ]; then exec bash "$GITHUB_WORKSPACE/scripts/breaker-capture.sh" "$0"; fi  # main-red breaker: capture this step's error block
@@ -510,6 +534,14 @@ jobs:
         if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
         run: bash scripts/workflow-run-block-length-check.sh --dir .github/workflows
 
+      # The lever-3 dispatcher (spec-gate and the advisory job read it): every
+      # TRUE arm, the FALSE arm and the unreadable arms on fixture repos, each
+      # TRUE arm cut in a copy and watched flipping to false, and a job planted
+      # into a copy of the REAL pr-meta.yml, which must read TRUE.
+      - name: Prove the proof dispatcher on planted fixtures (--selftest)
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: bash scripts/required-checks-proof-dispatch.sh --selftest
+
   # ── required contexts must be unable to conclude `cancelled` ────────────────
   #
   # WHY IT LIVES HERE. Its two inputs are this workflow's own subjects: the
@@ -584,6 +616,19 @@ jobs:
         id: setup
         uses: actions/checkout@v7
 
+      # Lever 3, the same dispatcher as spec-gate's: the live proof is the
+      # mutation suite PLUS the API stages, so it owes a push the same answer.
+      # The three-way drift check below is not gated and runs on every push.
+      - name: "Dispatch (proof inputs): does this push touch what the live proof tests?"
+        if: github.event_name == 'push'
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: bash scripts/required-checks-proof-dispatch.sh push "$BEFORE" >> "$GITHUB_ENV" || echo "RCD_PROOF=true" >> "$GITHUB_ENV"
+      - name: "NOT RUN: the live proof (no proof input, job name or job shape changed)"
+        if: env.RCD_PROOF == 'false'
+        run: |
+          echo "::notice title=Live proof skipped::SKIPPED: this push changed no proof input, added or removed no workflow, and moved no job's id, name or shape (the dispatch step above names the reason). The three-way drift check below still runs; the nightly run and workflow_dispatch always run the live proof."
+
       # The API stage, §10 and §11: the committed spec's `enforced` flag against
       # whether the branch is REALLY protected, and full-mode verify against live
       # protection — including the phantom-context mutation, which now has to
@@ -598,6 +643,7 @@ jobs:
       # the ::error:: annotation is the entire deliverable, and a reader who
       # sees it must not go looking for spec drift that was never measured.
       - name: Prove the toolchain against the live API (§10, §11)
+        if: env.RCD_PROOF != 'false'
         env:
           GH_TOKEN: ${{ secrets.BREAKGLASS_TOKEN || github.token }}
         run: |
