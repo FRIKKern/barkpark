@@ -57,7 +57,7 @@ Use the installed role by exact `agent_type`; never spawn an untyped child. Keep
 
 The default fleet is **24 completed typed child assignments**: 12 Survey (4 waves × 3), 6 Verify (2 waves × 3), 3 high-effort Build (1 wave × 3 independent slices), and 3 Review (1 wave × 3). Record planned, started, completed, failed, and missing counts by phase in the Paper's **Agent fleet** section. Do not count the leader, retries, standalone CLI sessions, or untyped fallbacks toward the 24.
 
-If the current surface cannot explicitly select `agent_type`, do not spawn an untyped substitute. Announce the capability block and preserve any safe sequential evidence, but the wave cannot pass its fleet gate or claim a successful Epic Cycle proof. Resume from the durable Task/Paper state on a typed native-subagent or OMX team surface.
+If the current surface cannot explicitly select `agent_type`, do not spawn an untyped substitute. Announce the capability block and preserve any safe sequential evidence, but the wave cannot pass its fleet gate or claim a successful Epic Cycle proof. Resume from the durable Task/Paper state on a typed native-subagent surface, through `bp task` (`ready`, `show <id>`, `next <worker>`, `close <id> <worker> <epoch>`) and `bp session log <slug>`; see `docs/setup/TASK-SYSTEM.md`.
 
 ## Workflow
 

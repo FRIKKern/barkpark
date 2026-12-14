@@ -51,7 +51,7 @@ The 60 Survey, 30 Verify, 15 Build, and 15 Review assignments are exactly five t
 
 Derive Build planned count as `max(15, ceil(unit_count / proven_batch_capacity))`. Increase it when the pilot proves a smaller safe batch; never lower it below 15. Do not pad counts with duplicate prompts, retries, or zero-value slices.
 
-If the current surface cannot explicitly select `agent_type`, do not spawn untyped substitutes. Preserve safe sequential evidence and durable Task/Paper state, report the capability block, and resume on a typed native-subagent or attached-tmux OMX surface. A blocked surface cannot pass the fleet gate.
+If the current surface cannot explicitly select `agent_type`, do not spawn untyped substitutes. Preserve safe sequential evidence and durable Task/Paper state, report the capability block, and resume on a typed native-subagent surface, through `bp task` (`ready`, `show <id>`, `next <worker>`, `close <id> <worker> <epoch>`) and `bp session log <slug>`; see `docs/setup/TASK-SYSTEM.md`. A blocked surface cannot pass the fleet gate.
 
 ## Workflow
 
