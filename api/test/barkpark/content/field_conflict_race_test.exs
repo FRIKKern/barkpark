@@ -104,10 +104,14 @@ defmodule Barkpark.Content.FieldConflictRaceTest do
 
       {won, lost} = Enum.split_with(Enum.with_index(results), &match?({{:ok, _}, _}, &1))
 
-      assert [{{:ok, _}, winner}] = won, "round #{round}: #{inspect(results)}"
+      {winner, details} =
+        case {won, lost} do
+          {[{{:ok, _}, winner}], [{{:error, {:field_conflict, details}}, _loser}]} ->
+            {winner, details}
 
-      assert [{{:error, {:field_conflict, details}}, _loser}] = lost,
-             "round #{round}: #{inspect(results)}"
+          _ ->
+            flunk("round #{round}: #{inspect(results)}")
+        end
 
       stored = current(id, dataset, scope)
       assert details.fields == ["title"]
@@ -132,7 +136,7 @@ defmodule Barkpark.Content.FieldConflictRaceTest do
       results =
         race(id, [%{"title" => title}, %{"excerpt" => excerpt}], base.rev, dataset, scope)
 
-      assert [{:ok, _}, {:ok, _}] = results, "round #{round}: #{inspect(results)}"
+      assert match?([{:ok, _}, {:ok, _}], results), "round #{round}: #{inspect(results)}"
 
       stored = current(id, dataset, scope)
       assert stored.title == title
