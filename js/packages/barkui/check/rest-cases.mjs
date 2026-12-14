@@ -7,7 +7,7 @@ import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { partsDir } from '../build/parts.mjs'
 import { buildShowroom } from '../build/showroom.mjs'
-import { capture } from './capture.mjs'
+import { capture, captureSentence } from './capture.mjs'
 import { named, withPopover } from './layer-cases.mjs'
 import { each } from './plants.mjs'
 import { open } from './proofs.mjs'
@@ -351,6 +351,103 @@ const keyAct = () =>
         return ok
       }),
   })()
+
+/** A page that moves itself on every frame by a script of its own, with no transition or animation in it: a frame
+    loop writing a style on a control, a frame loop writing a rule through a sheet of the page's own, and a frame loop
+    writing a scroller's position. Each is started in the page's own world; the next reading waits inside the bound
+    for a frame across which the page reads the same, finds none, and is red by name, naming the read and what
+    changed. No capture is taken from the page, and a hit test after it is red by name the same way. Each loop with
+    what the gate says changed. */
+const LOOPS = {
+  'a frame loop writing a style': [
+    'const el = document.getElementById("button-primary"); let n = 0; const go = () => { el.style.translate = `${++n % 9}px 0`; requestAnimationFrame(go) }; requestAnimationFrame(go)',
+    'the page changed across one frame: the style attribute of button#button-primary ',
+  ],
+  'a rule written through the sheet': [
+    'const s = document.head.appendChild(Object.assign(document.createElement("style"), { id: "bark-loop" })).sheet; s.insertRule("#button-primary {}"); let n = 0; const go = () => { s.cssRules[0].style.translate = `${++n % 9}px 0`; requestAnimationFrame(go) }; requestAnimationFrame(go)',
+    'the page changed across one frame: a rule of the sheet <style#bark-loop>: #button-primary',
+  ],
+  'a frame loop writing a scroll position': [
+    'const box = document.getElementById("bark-s"); const go = () => { box.scrollTop = (box.scrollTop + 7) % 1900; requestAnimationFrame(go) }; requestAnimationFrame(go)',
+    'a scroll under way at ',
+  ],
+}
+/** The check's own red for `read` on a page not at rest, saying `said`. */
+const notSteady = (read, said) => (got) => got.includes(`the check could not read (not a fault of the part): read on a page not at rest: ${read}: ${said}`)
+/** How many captures this process has taken (capture.mjs's line). */
+const captures = () => Number(/^capture: (\d+) captures/.exec(captureSentence())[1])
+const loops = () =>
+  each(Object.fromEntries(['reduce', 'no-preference'].map((motion) => [`each loop, ${motion}`, () =>
+    // One page for each loop, open at once in one browser, each read at the same time.
+    onPages(Object.keys(LOOPS).length, motion === 'reduce' ? SCROLLER : `${QUIET} ${SCROLLER}`, motion, async (pages, part) => {
+      const loops = Object.entries(LOOPS)
+      for (const [i, [, [script]]] of loops.entries()) {
+        await scroller(pages[i])
+        await pages[i].evaluate((s) => new Function(s)(), script)
+      }
+      // The loops run some frames before the readings start.
+      await pages[0].waitForTimeout(100)
+      const before = captures()
+      const reads = await Promise.all(pages.map((page) => readView(page, part).then(() => 'read', (e) => String(e.message))))
+      const taken = captures() - before
+      // A hit test, after the reading, in the check's world.
+      const hits = await Promise.all(pages.map((page) => page.barkCheck(() => {
+        try {
+          return `hit ${window.__barkCheck.describe(document.elementFromPoint(1, 1))}`
+        } catch (e) {
+          return String(e.message)
+        }
+      })))
+      let held = !taken
+      if (taken) console.log(`    ${motion}: ${taken} capture(s) taken from a page that moves`)
+      for (const [i, [what, [, said]]] of loops.entries()) {
+        const red = notSteady('a reading', said)(reads[i]) && notSteady('Document.elementFromPoint', said)(hits[i])
+        if (!red) console.log(`    ${what}, ${motion}: reading: ${reads[i].slice(0, 200)}; hit test: ${hits[i].slice(0, 200)}`)
+        held &&= red
+      }
+      return held
+    })])))()
+
+/** After a key, the page writes an attribute of its own by script, with no transition or animation in it, as a
+    menu's exit writes data-ending-style, waits on a timer and takes it off frames later: the wait after the act waits
+    for a frame across which nothing changes, and its own look at where focus stands is no read of a page in change.
+    Changes in bursts of three frames, a frame with no change after each, ten times, are read at a frame with no
+    change, never red mid-way; one set and taken off inside each frame is no change and reads at once; one on every
+    frame is red past the bound, naming the key and what changed. Each with its script, run in the page's own world on
+    the Tab, and what the act must give. (Every call into the check's world first waits for rest, guard.mjs, so a
+    change that ends after its first quiet frame is over before the act's own wait begins: the bursts outlast that.) */
+const WRITES = {
+  'changes in bursts, a frame with no change after each': [
+    "const box = document.getElementById('bark-s'); box.setAttribute('data-bark-x', '0'); let n = 0; const go = () => { n++; if (n > 40) return box.removeAttribute('data-bark-x'); if (n % 4) box.setAttribute('data-bark-x', String(n)); requestAnimationFrame(go) }; requestAnimationFrame(go)",
+    (got) => got === 'read on',
+  ],
+  'a change set and taken off inside every frame': [
+    "const box = document.getElementById('bark-s'); const go = () => { box.setAttribute('data-bark-x', '1'); box.removeAttribute('data-bark-x'); requestAnimationFrame(go) }; requestAnimationFrame(go)",
+    (got) => got === 'read on',
+  ],
+  'a change on every frame': [
+    "const box = document.getElementById('bark-s'); let n = 0; const go = () => { box.setAttribute('data-bark-x', String(++n)); requestAnimationFrame(go) }; requestAnimationFrame(go)",
+    (got) => /read on a page not at rest: the key Tab at check\/rest-cases\.mjs:\d+: the page changed across one frame: the data-bark-x attribute of div#bark-s /.test(got),
+  ],
+}
+const writesAfterKey = () =>
+  onPages(Object.keys(WRITES).length, SCROLLER, 'reduce', async (pages) => {
+    const rows = Object.entries(WRITES)
+    const got = await Promise.all(rows.map(async ([, [script, holds]], i) => {
+      const page = pages[i]
+      // The Tab keeps focus where it is, in view, so the act's own look at focus runs on every frame it waits.
+      await scroller(page, `addEventListener('keydown', (e) => { if (e.key !== 'Tab') return; e.preventDefault(); ${script} }, { once: true })`)
+      const said = await acts.press(page, 'Tab').then(() => 'read on', (e) => String(e.message))
+      return [said, holds(said)]
+    }))
+    let held = true
+    for (const [i, [what]] of rows.entries()) {
+      const [said, ok] = got[i]
+      if (!ok) console.log(`    ${what}: ${said.slice(0, 300)}`)
+      held &&= ok
+    }
+    return held
+  })
 
 /** What the check reads about motion holds in every state the checker puts a page in: a rule that matches only in
     one state is read as any other, and after an act the page is at rest by what it does then. */
@@ -881,6 +978,14 @@ export const REST_CASES = [
   { name: 'at rest: every motion property of the vocabulary is read under its own rule, and is red by name where the check cannot see it', direct: everyKind },
   { name: 'at rest: a key the checker presses leaves the page at rest before the next read, under reduced motion and outside it', direct: keyAct },
   { name: 'at rest: what the check reads about motion holds in every state the checker puts a page in, under reduced motion and outside it', direct: everyState },
+  {
+    name: "at rest: after a key, a page that writes an attribute by script is read once a frame passes with no change: changes in bursts are read at a quiet frame, never red mid-way, one set and taken off inside each frame reads at once, and one on every frame is red past the bound naming the key and what changed, never by the wait's own look at focus",
+    direct: writesAfterKey,
+  },
+  {
+    name: 'at rest: a page moved on every frame by a script of its own, a frame loop writing a style, a rule written through the sheet or a scroll position, makes the next reading and hit test red by name, naming the read and what changed, and no capture is taken, under reduced motion and outside it',
+    direct: loops,
+  },
   {
     name: "at rest: a capture during which the page moves puts the page back; with a box fixed to the view in the clip it is taken again, and red by name as the check's own red when the page moves during every shot; with none it is read as taken; the read straight after finds the page at rest",
     captures: true,
