@@ -28,8 +28,8 @@ pattern, and cqv8 the concept map.
 |---|---|---|---|
 | `status/` | Full report, incremental; the pipeline's front door | `status.mjs` | `codebase-intel.yml`; tests in `pr-meta.yml` |
 | `research-coverage/` | Has every file been evaluated? What changed? | `coverage.mjs scan` | `research-coverage-suite.yml` |
-| `blast-radius/` | What does a change affect? Did it touch the wire contract? | `check.mjs` | `architecture.yml`; pre-push hook via `install-hook.sh` |
-| `file-importance/` | How important is each file? | `build-signals.mjs` → `merge.mjs` | `status.mjs`; tests in `research-coverage-suite.yml` |
+| `blast-radius/` | What does a change affect? Did it touch the wire contract? | `check.mjs` | `build-index.mjs`: `architecture.yml`, `status.mjs`; `check.mjs`: pre-push hook via `install-hook.sh` |
+| `file-importance/` | How important is each file? | `build-signals.mjs` → `merge.mjs` | `build-signals.mjs`: `status.mjs`, `research-coverage-suite.yml`; `merge.mjs`: by hand |
 | `usefulness/` | How depended-on is each file (reach)? | `usefulness.mjs` | `status.mjs` |
 | `ergonomics/` | Which files are too bloated to work in? | `ergonomics.mjs` | `status.mjs`; tests in `research-coverage-suite.yml` |
 | `risk/` | Is important code tested? Where do bugs land? | `risk.mjs` | `status.mjs`; tests in `research-coverage-suite.yml` |
@@ -44,7 +44,7 @@ pattern, and cqv8 the concept map.
 | `scope/` | Which files belong to this task or intention? | `scope.mjs <intention\|task>` | by hand |
 | `symbol-graph/` | Function-level dependency graph | `build-symbols.mjs` | `architecture.yml` |
 | `map/` | Is the map current? What breaks if I touch this file? | `query.mjs` (front door over `manifest.mjs`, `what-breaks.mjs`, `scope.mjs`) | by hand |
-| `concept-map/` | How well does the code map onto feature folders? | `anatomy.mjs`, `ci-boundary.mjs` | `architecture.yml` |
+| `concept-map/` | How well does the code map onto feature folders? | `anatomy.mjs`, `ci-boundary.mjs` | `ci-boundary.mjs` and its tests: `architecture.yml`; `anatomy.mjs`: by hand |
 | `barkpark-sync/` | Publish every file as a Barkpark paper | `generate.mjs` → `push.mjs` | `status.mjs` (`--publish` only; `codebase` dataset) |
 | `lib/` | Shared helpers: scoring, consensus, formulas, host lookup | (library) | imported by the passes; tests in `pr-meta.yml` |
 
@@ -52,8 +52,8 @@ pattern, and cqv8 the concept map.
 
 | Folder | What it does | Run by |
 |---|---|---|
-| `grip/` | Records each fact at the authority level it was read at, so a claim cannot outrank its source. Holds the run ledger. | `grip-suite.yml`, `lane-gates.yml` (doc-gates job), `console-harness.yml` |
-| `pds/` | Checks whether a stored reason can be re-derived or is only distinct text | `grip-suite.yml`, `shell-harnesses.yml`, `lane-gates.yml` (Compose smoke job) |
+| `grip/` | Records each fact at the authority level it was read at, so a claim cannot outrank its source. Holds the run ledger. | `grip-suite.yml` |
+| `pds/` | Checks whether a stored reason can be re-derived or is only distinct text | `research-coverage-suite.yml` (`rerun-adjudicate.test.mjs`), `shell-harnesses.yml` (D-number leg); `lane-gates.yml` Compose smoke reruns when it changes, because the image copies it |
 | `doc-truth/` | Checks that docs still match the code they cite | `lane-gates.yml` (doc-gates job), `codebase-intel.yml`, `search-template-gates.yml` |
 
 ## Browser rigs
@@ -63,10 +63,10 @@ marked no-browser.
 
 | Folder | What it does | Run by |
 |---|---|---|
-| `chrome/` | Shared Chrome launcher and the no-browser guard | imported by every rig; `ci.yml`, `console-harness.yml` |
+| `chrome/` | Shared Chrome launcher and the no-browser guard | imported by every rig, the paper-editor host tests and `web/scripts/speed-insights-csp-probe.mjs` (`ci.yml`); `console-harness.yml` diffs `process.mjs` against its console copy |
 | `studio-journey/` | Drives create → type → save in a live Studio | `studio-journey-smoke.yml`, `scripts/studio-journey-smoke.sh` |
 | `search-smoke/` | Drives the search-starter journey | `search-starter-smoke.yml` |
-| `paper-excellence/` | `rig/` renders a paper from JSON and photographs it; `twin/` and `RUBRIC.md` are the epic's reference pages | `paper-rig.yml`, `lane-gates.yml` (doc-gates job) |
+| `paper-excellence/` | `rig/` renders a paper from JSON and photographs it; `twin/` and `RUBRIC.md` are the epic's reference pages | `rig/`: `paper-rig.yml`; `twin/*.json`: `scripts/paper-dialect-ratchet.sh` in `lane-gates.yml` (doc-gates job) |
 | `entra-signin/` | Signs an Entra test user in to an organization's OIDC connection | by hand |
 
 ## CI and fleet
