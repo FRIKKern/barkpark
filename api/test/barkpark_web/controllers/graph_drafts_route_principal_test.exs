@@ -68,7 +68,7 @@ defmodule BarkparkWeb.GraphDraftsRoutePrincipalTest do
 
   @router_src "lib/barkpark_web/router.ex"
   @web_glob "lib/barkpark_web/**/*.ex"
-  @graph_show_route ~s|get("/graph/:id", TasksController, :graph_show)|
+  @graph_show_route ~s|get("/graph/:id", GraphController, :graph_show)|
 
   setup do
     Barkpark.LabelFixtures.register_tags!(@dataset)

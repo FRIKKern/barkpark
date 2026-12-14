@@ -5,7 +5,7 @@ defmodule BarkparkWeb.GraphTwinOneRuleTest do
   `Barkpark.Tasks.TwinResolver`'s moduledoc; this file is its proof for the two
   GRAPH-side resolvers that were still picking a dataset for a task id:
 
-    1. `BarkparkWeb.TasksController.resolve_graph_root/2` — the drafts/raw arm
+    1. `BarkparkWeb.GraphController.resolve_graph_root/2` — the drafts/raw arm
        ordered `[CASE drafts last, asc: d.dataset, asc: d.id]` and the DEFAULT
        published arm had no order at all, both then `Repo.all() |> List.first()`.
     2. `Barkpark.Content.Graph.resolve_doc/3` (`@canonical capability:slug-resolve`)

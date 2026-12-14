@@ -1073,7 +1073,7 @@ defmodule Barkpark.Search.DocumentsRetriever do
   # (IndexerWorker.schema_public?/1) — one invariant, two enforcement points.
   #
   # The derivation itself now lives in `Content.Schema.public_type_names/2` so
-  # the corpus graph (`TasksController.graph_corpus/2`) restricts its type list
+  # the corpus graph (`GraphController.graph_corpus/2`) restricts its type list
   # through the SAME predicate rather than a second hand-rolled copy — the gap
   # this comment used to name as filed-separately.
   defp public_type_names(scope, opts) do

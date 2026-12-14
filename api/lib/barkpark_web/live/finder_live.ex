@@ -12,7 +12,7 @@ defmodule BarkparkWeb.FinderLive do
 
   The corpus graph rides the SAME zero-dependency Canvas2D renderer every other
   surface uses (`/assets/bp-graph.js`): the topology is derived server-side at
-  mount (published perspective, same shape as `TasksController.graph_corpus/2`
+  mount (published perspective, same shape as `GraphController.graph_corpus/2`
   — the flat `/v1/graph` twin; a shared extraction is filed as backlog) and
   inlined as `data-*` attrs the `FinderGraph` hook (bulldocs layout) ingests.
 
@@ -42,7 +42,7 @@ defmodule BarkparkWeb.FinderLive do
 
   @default_dataset "production"
   @hit_limit 12
-  # Same ceilings as TasksController.graph_corpus/2 — keeps the inline payload
+  # Same ceilings as GraphController.graph_corpus/2 — keeps the inline payload
   # bounded on huge datasets. Both config-overridable (tests), same keys as the
   # controller twin.
   @graph_node_budget 2000
@@ -61,7 +61,7 @@ defmodule BarkparkWeb.FinderLive do
     # :paper_reader_csp]`, `live_session :finder` with no `on_mount`, no token,
     # no LiveScope — so NOTHING upstream resolves a tenant and there is no
     # `AssignDefaultScope`-populated conn to lift one off, which is why the flat
-    # HTTP twin of the same derivation (`TasksController.derive_graph_corpus/2`,
+    # HTTP twin of the same derivation (`GraphController.derive_graph_corpus/2`,
     # built from `scope_opts(conn)`) carried a workspace and the hand-copied
     # LiveView version did not.
     #
@@ -436,7 +436,7 @@ defmodule BarkparkWeb.FinderLive do
   defp public_href("paper", id), do: ~p"/papers/#{id}"
   defp public_href(_type, _id), do: nil
 
-  # The flat /v1/graph twin (TasksController.graph_corpus/2), derived at mount
+  # The flat /v1/graph twin (GraphController.graph_corpus/2), derived at mount
   # and inlined for the hook — published perspective, real + phantom nodes,
   # budget-capped. Backlog: extract the shared derivation (filed at Decide).
   #
@@ -496,7 +496,7 @@ defmodule BarkparkWeb.FinderLive do
 
     # Schema visibility, keyed on the PRINCIPAL — `Content.Schema.
     # visible_schemas/2` is the ONE owner of this clamp, shared with the flat
-    # `/v1/graph` twin (`TasksController.derive_graph_corpus/2`). This site
+    # `/v1/graph` twin (`GraphController.derive_graph_corpus/2`). This site
     # used to run the unclamped `list_schemas |> Enum.map(& &1.name)` line the
     # controller's clamp had replaced — a second hand-copied derivation, which
     # is exactly how an anonymous /finder visitor got every private type's
@@ -552,7 +552,7 @@ defmodule BarkparkWeb.FinderLive do
     #      to compute a `dangling` boolean THIS PATH NEVER READS.
     #
     # `dangling: :skip` is sound here for the same reason it is sound in the
-    # flat `/v1/graph` twin (`TasksController.derive_graph_corpus/2`): the edge
+    # flat `/v1/graph` twin (`GraphController.derive_graph_corpus/2`): the edge
     # projection three lines below keeps only from_id/to_id/kind, and the
     # phantom-node pass answers "does the target exist?" IN MEMORY off
     # `node_ids`. Nothing downstream of here touches `e.dangling`.

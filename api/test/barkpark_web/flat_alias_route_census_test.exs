@@ -794,7 +794,7 @@ defmodule BarkparkWeb.FlatAliasRouteCensusTest do
          "Fleet.roster/2's `global: true` opt-in (the :ops-gated Studio tile alone holds it, " <>
          "pending the operator tier of task-c7e2b87f1bbca815) nor its fail-closed nil arm by " <>
          "accident. Pinned by fleet_roster_tenancy_test.exs."},
-    # TasksController.graph_corpus
+    # GraphController.graph_corpus
     {"GET", "/v1/graph"} =>
       {:workspace_derived,
        "threads ScopeHelpers.scope_opts/1 into every store call, so the rows are the " <>
@@ -806,25 +806,25 @@ defmodule BarkparkWeb.FlatAliasRouteCensusTest do
        "the row's own binding: reads ONLY the bearer's own api_tokens row (conn.assigns.api_token) " <>
          "and that token's own workspace_memberships rows; no id, slug or workspace comes from " <>
          "the request, so no other tenant's row is reachable."},
-    # TasksController.graph_show
+    # GraphController.graph_show
     {"GET", "/v1/graph/:id"} =>
       {:workspace_derived,
        "threads ScopeHelpers.scope_opts/1 into every store call, so the rows are the " <>
          "pipeline-derived :current_workspace's — which DeriveWorkspaceFromToken now fills " <>
          "from the token before AssignDefaultScope can stamp Default."},
-    # TasksController.graph_tasks
+    # GraphController.graph_tasks
     {"GET", "/v1/graph/:id/tasks"} =>
       {:workspace_derived,
        "threads ScopeHelpers.scope_opts/1 into every store call, so the rows are the " <>
          "pipeline-derived :current_workspace's — which DeriveWorkspaceFromToken now fills " <>
          "from the token before AssignDefaultScope can stamp Default."},
-    # TasksController.graph_dangling
+    # GraphController.graph_dangling
     {"GET", "/v1/graph/dangling"} =>
       {:workspace_derived,
        "threads ScopeHelpers.scope_opts/1 into every store call, so the rows are the " <>
          "pipeline-derived :current_workspace's — which DeriveWorkspaceFromToken now fills " <>
          "from the token before AssignDefaultScope can stamp Default."},
-    # TasksController.graph_orphans
+    # GraphController.graph_orphans
     {"GET", "/v1/graph/orphans"} =>
       {:workspace_derived,
        "threads ScopeHelpers.scope_opts/1 into every store call, so the rows are the " <>

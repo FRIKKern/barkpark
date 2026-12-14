@@ -47,11 +47,6 @@ xref	sheets	lib/barkpark_web/live/studio/studio_live/handlers/history.ex
 xref	sheets	lib/barkpark_web/live/studio/studio_live/shared.ex
 xref	sheets	lib/mix/tasks/barkpark.sheets.bench.ex
 xref	sheets	lib/mix/tasks/barkpark.sheets.gen_golden_parity.ex
-route	tasks	GET /v1/graph
-route	tasks	GET /v1/graph/:id
-route	tasks	GET /v1/graph/:id/tasks
-route	tasks	GET /v1/graph/dangling
-route	tasks	GET /v1/graph/orphans
 xref	tasks	lib/barkpark/edge_projector/backfill.ex
 xref	tasks	lib/barkpark/edge_projector/projector_worker.ex
 xref	tasks	lib/barkpark_web/live/studio/desk/tasks_read.ex

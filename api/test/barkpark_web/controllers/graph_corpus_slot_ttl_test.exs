@@ -39,7 +39,7 @@ defmodule BarkparkWeb.GraphCorpusSlotTtlTest do
   """
   use ExUnit.Case, async: false
 
-  alias BarkparkWeb.TasksController
+  alias BarkparkWeb.GraphController
 
   @table :barkpark_graph_corpus_slots
   @twin_table :barkpark_graph_corpus_slot_legacy_twin
@@ -74,7 +74,7 @@ defmodule BarkparkWeb.GraphCorpusSlotTtlTest do
     } do
       seed_slots(@cap, owners, deadline_offset_ms: -1)
 
-      assert TasksController.__acquire_graph_corpus_slot_for_test__() == :busy,
+      assert GraphController.__acquire_graph_corpus_slot_for_test__() == :busy,
              "the sweep freed a slot from a live, still-deriving owner: the cap fails OPEN"
 
       assert :ets.info(@table, :size) == @cap,
@@ -109,7 +109,7 @@ defmodule BarkparkWeb.GraphCorpusSlotTtlTest do
       dead = Enum.map(1..@cap, fn _ -> dead_pid() end)
       seed_slots(@cap, dead, deadline_offset_ms: 60_000)
 
-      acquired = TasksController.__acquire_graph_corpus_slot_for_test__()
+      acquired = GraphController.__acquire_graph_corpus_slot_for_test__()
 
       assert match?({:ok, _}, acquired),
              "a dead owner's slot leaked: the cap now fails CLOSED forever (#{inspect(acquired)})"
@@ -117,14 +117,14 @@ defmodule BarkparkWeb.GraphCorpusSlotTtlTest do
       {:ok, ref} = acquired
 
       assert :ets.info(@table, :size) == 1
-      TasksController.__release_graph_corpus_slot_for_test__(ref)
+      GraphController.__release_graph_corpus_slot_for_test__(ref)
     end
 
     test "a live holder whose deadline has NOT passed is refused (the ordinary cap, unchanged)",
          %{owners: owners} do
       seed_slots(@cap, owners, deadline_offset_ms: 60_000)
 
-      assert TasksController.__acquire_graph_corpus_slot_for_test__() == :busy
+      assert GraphController.__acquire_graph_corpus_slot_for_test__() == :busy
       assert :ets.info(@table, :size) == @cap
     end
   end

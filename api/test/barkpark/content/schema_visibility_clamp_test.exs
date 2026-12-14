@@ -1,7 +1,7 @@
 defmodule Barkpark.Content.SchemaVisibilityClampTest do
   @moduledoc """
   The corpus schema-visibility clamp (`Content.Schema.visible_schemas/2`) —
-  the ONE owner shared by `TasksController.derive_graph_corpus/2` and
+  the ONE owner shared by `GraphController.derive_graph_corpus/2` and
   `FinderLive.graph_payload/2` (task-336d22b7722ea71e).
 
   The defect this key-shape prevents: the predecessor asked "is this the one
