@@ -37,7 +37,7 @@ Other keys = stored content + `title`; user fields shadowing reserved keys drop 
 
 ## 4. `GET /w/:ws/p/:proj/v1/data/query/:dataset/:type` [public]
 
-List documents. Private schemas return 404. See §2 for tenancy.
+List documents. Private schemas return 404 (tenancy: §2).
 
 | Param | Default | Notes |
 |---|---|---|
@@ -52,9 +52,9 @@ List documents. Private schemas return 404. See §2 for tenancy.
 | `filter[]` (repeated) | — | `filter[]=status=published&filter[]=price>10`. Clauses AND. For OR use `filter[$or][i][f][op]` (≤16 branches). Duplicate field+op or invalid clause → 400 (use `in` for multiple values). |
 | `expand` | — | `true` (all refs) \| `field1,field2` (named refs, §5a) |
 
-`count` is the page size. Use `hasMore` to tell whether more rows exist.
+`count` is the page size; `hasMore` tells if more rows exist.
 
-Use REST `filter[status]=published` for lifecycle. All accepted REST `status` operators, including `neqOrMissing`, read that column. For authored status use GROQ (§4a), for example `*[_type == "order" && status == "in_stock"]`.
+Use REST `filter[status]=published` for lifecycle. All REST `status` operators, including `neqOrMissing`, read that column. For authored status use GROQ (§4a), for example `*[_type == "order" && status == "in_stock"]`.
 
 ## 4a. `GET|POST /w/:ws/p/:proj/v{apiVersion}/data/query/:dataset` [token]
 
@@ -164,7 +164,7 @@ Immutable Epic/Legendary ledger; scoped routes canonical, flat = projectless leg
 
 All errors: `{"error":{"code","message","request_id"}}`; `request_id` = `x-request-id`; `details` on `validation_failed`; optional `hint`. Enforcing draft writes may return `findings:[{path,message,code,params}]`.
 
-Core: `not_found` 404 · `unauthorized` 401 · `forbidden` 403 · `precondition_failed` 412 (`details.expected`/`.actual`; mutate: `.index`, row `.id`) · `invalid_filter` 400 · `conflict` 409 · `not_acceptable` 406 · `malformed` 400 · `validation_failed` 422 · `bad_request` 400/422 · `internal_error` 500 · `rate_limited` 429 (`Retry-After`).
+Core: `not_found` 404 · `unauthorized` 401 · `forbidden` 403 · `precondition_failed` 412 (`details.expected`/`.actual`; mutate: `.index`, row `.id`) · `invalid_filter` 400 · `conflict` 409 · `not_acceptable` 406 · `malformed` 400 · `validation_failed` 422 · `field_conflict` 422 (`details.fields`) · `bad_request` 400/422 · `internal_error` 500 · `rate_limited` 429 (`Retry-After`).
 
 `halted` 409 · `forbidden_field` 422 · `cors_forbidden`/`csrf_required` 403 · `webhook_not_found`/`event_not_found` 404 · `rev_mismatch`/`paper_exists`/`paper_not_in_scope`/`slug_taken`/`duplicate_task`/`duplicate_of`/`schema_has_documents` 409 · `idempotency_key_in_use` 409 (in flight) · `idempotency_key_reused` 422 (request changed) · `unsupported_if_match_for_batch` 400 · `workspace_scope_required`/`private_field_bound`/`searchable_text_too_large` 422/`document_too_large` 413 (§6) · `storage_unavailable` 503/`unsupported_media_type` 422/`payload_too_large` 413. Publish: `workspace_suspended`/`playground_expired` 403 · `quota_exceeded` 402 · `unknown_tag`/`label_spine`/`invalid_paper_structure`/`invalid_epic_paper_quality` 422. BPML create-on-push: `create_wall` 422 (`details` violations) · `slug_mismatch` 422 (body slug ≠ URL) · `paper_rev_unreadable` 422 (non-integer `content["rev"]`; default 0) · `auth_method_not_allowed` 403 (org `allowed_auth_methods`; NULL = any; `social` ≠ `sso`).
 

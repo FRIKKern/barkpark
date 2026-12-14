@@ -16,7 +16,7 @@ defmodule Barkpark.Content.Mutations.CommittedRev do
 
   @doc """
   Rewrites `details.actual` of a batch's `{:error, {:rev_mismatch, details}}`
-  to the committed rev; any other result passes through unchanged. Skipped
+  (or `{:error, {:field_conflict, details}}`) to the committed rev; any other result passes through unchanged. Skipped
   inside an enclosing transaction, which the rollback has already doomed.
   """
   def on_412(
@@ -28,6 +28,21 @@ defmodule Barkpark.Content.Mutations.CommittedRev do
       when is_binary(id) and is_integer(index) and is_list(mutations) do
     if not Repo.in_transaction?() and touched_earlier?(mutations, index, id) do
       {:error, {:rev_mismatch, Map.put(details, :actual, committed_rev(id, dataset, opts))}}
+    else
+      result
+    end
+  end
+
+  # A 422 `field_conflict` names the same `actual` (task-826d977bfd0a6ad8).
+  def on_412(
+        {:error, {:field_conflict, %{id: id, index: index} = details}} = result,
+        mutations,
+        dataset,
+        opts
+      )
+      when is_binary(id) and is_integer(index) and is_list(mutations) do
+    if not Repo.in_transaction?() and touched_earlier?(mutations, index, id) do
+      {:error, {:field_conflict, Map.put(details, :actual, committed_rev(id, dataset, opts))}}
     else
       result
     end

@@ -41,6 +41,11 @@ defmodule BarkparkWeb.DocumentOpsController do
   (its revision snapshot) as now, the ops apply to the current field. Another
   writer's paragraph, or another field, no longer refuses the batch; a change
   to a block it names still answers 412. Without the key, any stale rev is 412.
+
+  `"fence": "fields"` narrows a stale `ifRev` to the one field instead: unchanged
+  since `ifRev`, the ops apply to the current field; changed, the batch is a 422
+  `field_conflict` with `details.fields` naming it (decision record 0022). With no
+  snapshot of `ifRev` left, the 412.
   """
   use BarkparkWeb, :controller
 
@@ -140,7 +145,13 @@ defmodule BarkparkWeb.DocumentOpsController do
         target = edit_target(doc_id, type, dataset, opts)
         opts = opts ++ [if_rev: if_rev]
 
-        fence = if params["fence"] == "blocks", do: [fence: :blocks], else: []
+        fence =
+          case params["fence"] do
+            "blocks" -> [fence: :blocks]
+            "fields" -> [fence: :fields]
+            _ -> []
+          end
+
         Warnings.reset()
 
         Content.apply_field_block_ops(target, type, field, ops, dataset, opts ++ fence)
@@ -224,6 +235,10 @@ defmodule BarkparkWeb.DocumentOpsController do
         ErrorResponse.emit(conn, {:error, :not_found})
 
       {:error, {:rev_mismatch, %{}} = reason} ->
+        ErrorResponse.emit(conn, {:error, reason})
+
+      # `fence: "fields"` and another editor changed the field (decision record 0022).
+      {:error, {:field_conflict, %{}} = reason} ->
         ErrorResponse.emit(conn, {:error, reason})
 
       {:error, :precondition_failed} ->

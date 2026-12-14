@@ -118,6 +118,7 @@ var codeExit = map[string]int{
 	// unknown ops instead of silently returning every row (#570).
 	"invalid_filter":    exitUsage,
 	"validation_failed": exitValidation,
+	"field_conflict":    exitValidation,
 	// A versions.<release>.<id> write refused at the create-family door
 	// (task-078175e759f71b73) — malformed input, same bucket as
 	// validation_failed: there is no release/version-set entity here to
