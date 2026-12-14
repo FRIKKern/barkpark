@@ -72,9 +72,6 @@ const LINEAR_OAUTH_TOKEN_URL = "https://api.linear.app/oauth/token";
 /** Linear's GraphQL API — the `organization { id urlKey }` round trip runs here. */
 const LINEAR_GRAPHQL_URL = "https://api.linear.app/graphql";
 
-/** The route Linear redirects back to. Registered in the Linear OAuth app. */
-export const LINEAR_OAUTH_CALLBACK_PATH = "/connectors/oauth/linear/callback";
-
 /**
  * The scopes the app requests. `read` ONLY (D81) — enough for the agent to query
  * Linear over MCP, and Linear's always-present default. Kept in code (not just the
