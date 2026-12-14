@@ -174,7 +174,7 @@
           [
             {
               "type": "text",
-              "value": "unblocked queue, priority ASC"
+              "value": "claimable, priority ASC"
             }
           ]
         ],
@@ -200,7 +200,7 @@
           [
             {
               "type": "text",
-              "value": "one-call rehydration: in-progress ("
+              "value": "rehydrate: in-progress ("
             },
             {
               "type": "text",
@@ -369,36 +369,6 @@
           [
             {
               "type": "text",
-              "value": "POST /v1/tasks/claim",
-              "marks": [
-                "code"
-              ]
-            }
-          ],
-          [
-            {
-              "type": "text",
-              "value": "queue claim body: "
-            },
-            {
-              "type": "text",
-              "value": "{\"worker_id\":\"agent-1\"}",
-              "marks": [
-                "code"
-              ]
-            }
-          ]
-        ],
-        [
-          [
-            {
-              "type": "text",
-              "value": "—"
-            }
-          ],
-          [
-            {
-              "type": "text",
               "value": "GET /v1/tasks/:id/edges",
               "marks": [
                 "code"
@@ -427,7 +397,10 @@
           [
             {
               "type": "text",
-              "value": "—"
+              "value": "bp task unblock t2 t1",
+              "marks": [
+                "code"
+              ]
             }
           ],
           [
@@ -437,6 +410,10 @@
               "marks": [
                 "code"
               ]
+            },
+            {
+              "type": "text",
+              "value": ", DELETE"
             }
           ],
           [
@@ -449,7 +426,7 @@
             },
             {
               "type": "text",
-              "value": " — t2 waits on t1"
+              "value": ": t2 waits on t1; DELETE frees"
             }
           ]
         ],
