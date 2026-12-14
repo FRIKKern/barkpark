@@ -159,8 +159,8 @@ test("every notice opens by naming the graph as partial", () => {
  * The law above is only worth anything if the three files that carry it are
  * actually wired to it. `lib/graph.ts` imports `server-only` + `next/cache` +
  * `@/` aliases and the two React files are JSX, so none of them loads under
- * bare `node --test` — the same constraint `template-webhook-lazy.test.ts`
- * solves by reading the shipped bytes from disk. Without these, deleting the
+ * bare `node --test` — the same constraint create-barkpark-app's
+ * tests/template-webhook-lazy.test.ts solves by reading the shipped bytes from disk. Without these, deleting the
  * `readTruncation(json)` call would leave every test above GREEN while the
  * landing went silent again, which is exactly the defect this row is about.
  */

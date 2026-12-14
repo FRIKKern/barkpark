@@ -11,15 +11,15 @@
  * error boundary (500); every OTHER error rethrows. Without the swallow, the
  * raw throw carries no NEXT_NOT_FOUND digest and every by-id miss 500s.
  *
- * This test is self-contained by design (no `@/` or `@barkpark/*` imports — the
- * templates are not part of web/'s module graph). It inlines the EXACT swallow
+ * This test is self-contained by design (no `@barkpark/*` imports — the
+ * templates cannot be imported outside a scaffolded app). It inlines the EXACT swallow
  * shape from the templates and a minimal BarkparkNotFoundError-shaped error and
  * asserts both branches: NotFound → null, generic → rethrow.
  *
- * Run: `cd web && node --test __tests__/template-notfound-swallow.test.ts`.
+ * Run: `pnpm --filter create-barkpark-app exec vitest run tests/template-notfound-swallow.test.ts`.
  */
 
-import { test } from "node:test";
+import { test } from "vitest";
 import assert from "node:assert/strict";
 
 // Minimal stand-in mirroring @barkpark/core's `BarkparkNotFoundError` (a
@@ -118,7 +118,7 @@ test("rethrow: a non-404 Barkpark-shaped error is NOT swallowed", async () => {
 import { readFileSync } from "node:fs";
 
 const TEMPLATE_ROOT = new URL(
-  "../../js/packages/create-barkpark-app/templates/",
+  "../templates/",
   import.meta.url,
 );
 

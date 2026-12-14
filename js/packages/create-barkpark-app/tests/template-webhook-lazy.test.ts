@@ -8,7 +8,7 @@
 // request-time 503 instead of falling open.
 //
 // Self-contained by design: the shipped route.ts imports `@barkpark/nextjs`,
-// whose bare specifiers do not resolve from web/ under `node --test`. So the
+// which this package does not depend on. So the
 // test (a) reproduces the exact guard pattern the route uses, driven by a
 // FAITHFUL mock of createWebhookHandler that mirrors the SDK's
 // validateConfig throw-on-unset contract (js/packages/nextjs/src/webhook/
@@ -19,7 +19,7 @@
 import assert from 'node:assert/strict'
 import { existsSync, readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
-import test from 'node:test'
+import { test } from 'vitest'
 
 // ── Faithful mock of @barkpark/nextjs's createWebhookHandler ────────────────
 // Mirrors validateConfig: throws TypeError synchronously on an unset/empty
@@ -152,7 +152,7 @@ test('AFTER: with the secret SET, the handler is memoized (built at most once)',
 // generated app at generation time. So this list is one entry, and the
 // drift test below changed shape accordingly — see its comment.
 const TEMPLATE_ROUTES = [
-  '../../js/packages/create-barkpark-app/templates/_shared/app/api/barkpark/webhook/route.ts',
+  '../templates/_shared/app/api/barkpark/webhook/route.ts',
 ].map((p) => fileURLToPath(new URL(p, import.meta.url)))
 
 for (const path of TEMPLATE_ROUTES) {
@@ -197,7 +197,7 @@ test('SHIPPED: the webhook route has exactly one source — no per-starter copy'
     existsSync(
       fileURLToPath(
         new URL(
-          `../../js/packages/create-barkpark-app/templates/${starter}/app/api/barkpark/webhook/route.ts`,
+          `../templates/${starter}/app/api/barkpark/webhook/route.ts`,
           import.meta.url,
         ),
       ),

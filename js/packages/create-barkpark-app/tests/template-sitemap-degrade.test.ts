@@ -16,16 +16,19 @@
  *      route. The `when()` helper must return `undefined` for an unparseable
  *      timestamp instead.
  *
- * This test is SELF-CONTAINED: the template files live outside web/ and import
- * `getDocs` (which pulls in `server-only`), so rather than cross-import that
+ * This test is SELF-CONTAINED: the template files import `getDocs` (which
+ * pulls in `server-only`), so rather than cross-import that
  * chain the test re-derives the exact shipped logic — the same `when()` guard
  * and the same try/catch degrade shape — and pins the behavior. Keep this in
  * lockstep with the two template sitemap.ts files.
  */
 
-import { test } from "node:test";
+import { test } from "vitest";
 import assert from "node:assert/strict";
-import type { MetadataRoute } from "next";
+
+// The subset of Next's MetadataRoute.Sitemap these tests read (this package
+// has no `next` dependency to import the real type from).
+type Sitemap = Array<{ url: string; lastModified?: Date | undefined }>;
 
 const SITE_URL = "http://localhost:3000";
 
@@ -44,7 +47,7 @@ interface Post {
 // website-starter/app/sitemap.ts shape (staticRoutes computed before the try).
 async function websiteSitemap(
   getDocs: (type: string) => Promise<Post[]>,
-): Promise<MetadataRoute.Sitemap> {
+): Promise<Sitemap> {
   const staticRoutes = ["", "/about", "/pricing", "/contact"].map((path) => ({
     url: `${SITE_URL}${path}`,
     lastModified: new Date(),
@@ -67,7 +70,7 @@ async function websiteSitemap(
 // no staticRoutes array).
 async function blogSitemap(
   getDocs: (type: string) => Promise<Post[]>,
-): Promise<MetadataRoute.Sitemap> {
+): Promise<Sitemap> {
   try {
     const posts = await getDocs("post");
     return [
@@ -107,8 +110,8 @@ test("website sitemap degrades to the static routes when getDocs throws", async 
 test("blog sitemap degrades to the home route when getDocs throws", async () => {
   const routes = await blogSitemap(throwingGetDocs);
   assert.equal(routes.length, 1);
-  assert.equal(routes[0].url, SITE_URL);
-  assert.ok(routes[0].lastModified instanceof Date);
+  assert.equal(routes[0]?.url, SITE_URL);
+  assert.ok(routes[0]?.lastModified instanceof Date);
 });
 
 test("website sitemap still includes post routes on a healthy fetch", async () => {
@@ -116,7 +119,7 @@ test("website sitemap still includes post routes on a healthy fetch", async () =
     { _updatedAt: "2026-01-02T00:00:00.000Z", slug: { current: "hello" } },
   ]);
   assert.equal(routes.length, 5);
-  assert.equal(routes[4].url, `${SITE_URL}/posts/hello`);
+  assert.equal(routes[4]?.url, `${SITE_URL}/posts/hello`);
 });
 
 // ── (b) safeDate returns undefined on a NaN date ─────────────────────────────

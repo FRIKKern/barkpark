@@ -12,14 +12,12 @@
  *    prove a fractional/garbage `?page` can no longer produce a fractional offset
  *    into getDocs/API.
  *
- * Run: `cd web && node --test --test-reporter=tap \
- *   --import ./__tests__/support/stub-server-only.mjs \
- *   __tests__/template-format-date.test.ts`.
+ * Run: `pnpm --filter create-barkpark-app exec vitest run tests/template-format-date.test.ts`.
  */
 
-import { test } from "node:test";
+import { test } from "vitest";
 import assert from "node:assert/strict";
-import { formatDate } from "../../js/packages/create-barkpark-app/templates/_shared/lib/format-date.ts";
+import { formatDate } from "../templates/_shared/lib/format-date";
 
 test("formatDate returns null for undefined / empty string", () => {
   assert.equal(formatDate(undefined), null);
