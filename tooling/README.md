@@ -16,6 +16,14 @@ entry point is `node tooling/status/status.mjs`; the full pipeline, its signals
 and its arcs are described in [`status/README.md`](status/README.md), and the
 canonical signal definitions in [`SIGNALS.md`](SIGNALS.md).
 
+Two old names still show up in comments and report text. **Cody** is the
+pipeline's first name: "the Cody grade" is the `quality/` scorecard, and the
+`CODY_PLATFORM` variable picks the platform profile for reach. Cody was also a
+tool that bound code constants to Barkpark papers; it was removed in #36780.
+**cqvN** (cqv2 to cqv8) were the build rounds: cqv3 added multi-vote and the
+calibration loop, cqv5 the symbol graph, cqv7 doc priority and the never-worse
+pattern, and cqv8 the concept map.
+
 | Folder | What it answers | Entry | Run by |
 |---|---|---|---|
 | `status/` | Full report, incremental; the pipeline's front door | `status.mjs` | `codebase-intel.yml`; tests in `pr-meta.yml` |

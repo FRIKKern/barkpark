@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Unit proof for the SAFETY CLASSIFIER that makes Cody's god-module split ranking
+// Unit proof for the SAFETY CLASSIFIER that makes the god-module split ranking
 // RISK-AWARE (tooling/ergonomics/ergonomics.mjs → classifySafety).
 //
 //   node tooling/ergonomics/safety-classifier.test.mjs

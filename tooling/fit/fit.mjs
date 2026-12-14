@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// tooling/fit — the CALIBRATION ENGINE (v2 Phase 4, task cqv2-fit).
+// tooling/fit — the CALIBRATION ENGINE.
 //
 // Pure programmatic, ZERO tokens at runtime. It does NOT assert the scoring —
 // it LEARNS it from the codebase's own history. The recipe:
@@ -342,7 +342,7 @@ writeFileSync(join(HERE, "scoring-config.json"), JSON.stringify(config, null, 2)
 
 // ════════════════ OUTPUT 1b — auc-history.jsonl (the standing-loop ledger) ═══
 // One append-only line per calibration run, so AUC is TRACKED OVER TIME as the
-// incident history grows (cqv3-p1). Unlike the other outputs this is NOT
+// incident history grows. Unlike the other outputs this is NOT
 // gitignored. CI (codebase-intel.yml calibrate) appends in-job and uploads the
 // file as the `calibration` artifact; no job commits it, so the committed copy
 // is the 2026-06-20 snapshot. Keyed by HEAD so re-runs on the same commit

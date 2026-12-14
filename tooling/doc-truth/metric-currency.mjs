@@ -2,7 +2,7 @@
 // metric-currency.mjs — guard against hand-coded live metrics drifting in prose.
 //
 // The truth-audit's #1 honest limit: docs that pin LIVE-COMPUTED numbers (the
-// README Cody grade, per-critic scores) silently re-drift every commit. The
+// README quality grade, per-critic scores) silently re-drift every commit. The
 // audit fixed 83→81 once; without a guard it rots again. This compares the
 // README grade table — overall, per-critic scores, AND the "N-critic" count
 // claim — against the live `quality-report.json` and reports any drift.

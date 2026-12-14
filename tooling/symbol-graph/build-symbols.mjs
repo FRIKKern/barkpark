@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // build-symbols.mjs — SYMBOL-LEVEL dependency graph for the polyglot monorepo.
 //
-// Phase 2 of cqv5. Where tooling/blast-radius/index.json is FILE/MODULE-grained,
+// Where tooling/blast-radius/index.json is FILE/MODULE-grained,
 // this descends one level: individual functions, methods, modules, exports — and
 // the edges between them (calls / references / imports / defines).
 //
