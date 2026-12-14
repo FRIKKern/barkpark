@@ -7,10 +7,10 @@
 
 ## Context
 
-- With Tasks removed, the per-plugin boot test (0020, plugin test 4) still found five Tasks routes: `GET /v1/graph`, `/v1/graph/:id`, `/v1/graph/:id/tasks`, `/v1/graph/dangling` and `/v1/graph/orphans`.
-- Core mounts them by hand in `router.ex` (`scope "/v1"`, `[:api, :require_token]`). Their actions lived in `BarkparkWeb.TasksController`, which the Tasks plugin's `register_routes/1` names, so the test counted them as Tasks routes.
-- The code already treats them as core. The router comment says the graph roots on any content document, not only tasks. `Barkpark.Plugins.Capabilities.core_commands/0` lists all five paths. `plugin_free_boot_test.exs` requires `GET /v1/graph` and `GET /v1/graph/:id` to answer with every plugin off. The finder, the JS SDK (`graph.ts`) and the SSR health check read them.
-- `/v1/graph/:id/tasks` lists the tasks that cite a document. It reads `Barkpark.Tasks.driven_tasks/2`, the task machinery 0019 keeps in core until its seams are cut through hooks.
+- With Tasks removed, the boot test (0020, plugin test 4) still found five Tasks routes: `GET /v1/graph`, `/v1/graph/:id`, `/v1/graph/:id/tasks`, `/v1/graph/dangling` and `/v1/graph/orphans`.
+- Core mounts them in `router.ex` (`scope "/v1"`, `[:api, :require_token]`), but their actions lived in `BarkparkWeb.TasksController`, which Tasks' `register_routes/1` names, so the test counted them as Tasks routes.
+- Code already treats them as core: the graph roots on any content document, `Capabilities.core_commands/0` lists all five, `plugin_free_boot_test.exs` needs `GET /v1/graph` and `/v1/graph/:id` with every plugin off, and the finder, JS SDK (`graph.ts`) and SSR health check read them.
+- `/v1/graph/:id/tasks` reads `Barkpark.Tasks.driven_tasks/2`, task machinery 0019 keeps in core until its hook seams are cut.
 
 ## Decision
 
@@ -20,9 +20,9 @@
 
 ## Why not the alternative
 
-Registering the routes through Tasks' `register_routes/1`, behind the kill-switch guard, would make them 404 with Tasks off. That breaks the plugin-free boot invariant, the finder's landing graph and the SSR health check, all for a feature that roots on any content document.
+Registering them through Tasks' `register_routes/1` would 404 them with Tasks off, breaking the plugin-free boot invariant, the finder's landing graph and the SSR health check.
 
 ## Consequences
 
-- `/v1/graph/:id/tasks` still answers with Tasks off, reading whatever task documents cite the root, as it did before this move. When 0019's hook seams land, it should read tasks through the criteria hook instead of `Barkpark.Tasks` by name.
-- `GraphController` still reads `BarkparkWeb.TasksController.Params` for the depth, direction and list parsers. That is a core module by file, so it is no boundary edge.
+- `/v1/graph/:id/tasks` still answers with Tasks off, reading the task documents that cite the root. When 0019's seams land, it should read tasks through the criteria hook, not `Barkpark.Tasks` by name.
+- `GraphController` reads `BarkparkWeb.TasksController.Params` for its depth, direction and list parsers: a core module by file, so no boundary edge. Its corpus derivation and admission cap live in `graph_controller/`.
