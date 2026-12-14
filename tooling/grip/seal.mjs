@@ -51,8 +51,9 @@
 // per-row `_type === "task"` assertion.
 //
 // ── WHY THE WALK IS EXPLICIT ────────────────────────────────────────────────
-// `--limit` is SILENTLY clamped at 1000 (query_controller.ex:29 `|> min(1000)`,
-// tasks_controller.ex:248) with no truncation flag, no total and no has_more —
+// `--limit` is SILENTLY clamped at 1000 (query_controller.ex `query_index!`'s
+// `|> min(1000)`; tasks_controller.ex `Params.index_limit_cap/0`) with no
+// truncation flag, no total and no has_more —
 // and `count` is the PAGE size, not the corpus size. A single-call lens sees a
 // fraction of the namespace while often reporting the right claimable number,
 // because open rows sort onto the first page: green for the wrong reason. So the
@@ -67,13 +68,17 @@
 // return the identical set.
 //
 // ── THE LAUNDER THIS REFUSES TO INHERIT ─────────────────────────────────────
-// seal-predicate.mjs reads `r.status !== 0` at :171 AND :176 (byte-identical;
-// :171 is the `--guard-cmd` branch every prior mutation proof of that file
-// actually drove) and prints "the defect is still measurable at origin/main".
+// When this file was written (3065237f5), seal-predicate.mjs read
+// `r.status !== 0` on BOTH guard branches (byte-identical; the `--guard-cmd`
+// branch is the one every prior mutation proof of that file actually drove) and
+// printed "the defect is still measurable at origin/main". 799ed3241 (#6695)
+// has since taught it to test `r.status === null` first (now in
+// `evaluateLadder`); this file keeps its own classifier rather than lean on it.
 // `spawnSync` returns `status === null` on timeout, on signal and on ENOENT for
 // a direct spawn — all three satisfy `!== 0`, so a probe that NEVER RAN is
 // reported as a probe that RAN AND FAILED. That is NULL-READ laundered into
-// FAILED, the exact distinction rerun.mjs:590 exists to make.
+// FAILED, the exact distinction rerun.mjs's NULL-READ verdict (D6) exists to
+// make.
 // The fix is a CLASSIFIER, not a sed: `classifyRun` maps every subprocess to one
 // of four distinct words and is used by BOTH of this file's spawn sites (the
 // query walk and the pool walk) plus the repo assertion.
@@ -336,7 +341,7 @@ export function refusesAsCharterGrep(command) {
  * the D50 veto silently absent.
  * Polarity is read via the TOTAL helpers admitsPassClaim / admitsAbsenceClaim,
  * which are correct for null, undefined and the undecorated 6-key refusal
- * literal `screenedRerun` hand-builds at adjudicate.mjs:122-134 — the seam owned
+ * literal `screenedRerun` hand-builds in adjudicate.mjs — the seam owned
  * by `tgw4-absence-veto-stops-at-the-rerun-seam` (since closed), cited here, not
  * re-solved in this file. Reading `ruling.rerun.admits.absence` directly TypeErrors on every
  * REFUSED command, including this file's own ceiling probe.

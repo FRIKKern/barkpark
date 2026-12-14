@@ -47,8 +47,8 @@ export const SYNC_TIMEOUT_MS = 2000;
 // ── (a) SAFETY — refuse write-shaped commands BEFORE executing ───────────────
 // Ordered denylist. Each entry is evidence-driven, not vibes: we refuse on the
 // command's SHAPE, because a "read-only" comment is provably not evidence —
-// tooling/research-coverage/coverage.mjs documents `scan` as "(read-only)" at
-// line 8 and writes coverage-report.json at line 75. Comments do not bind.
+// tooling/research-coverage/coverage.mjs once documented `scan` as
+// "(read-only)" while it rewrote coverage-report.json. Comments do not bind.
 const WRITE_SHAPES = [
   [/\brm\s/, "rm"],
   [/\bmv\s/, "mv"],
@@ -105,8 +105,9 @@ const WRITE_REDIRECT = /(^|[^0-9&])>>?\s*(?!\/dev\/(null|stderr|stdout)\b)(?!&)\
 // list is the ONLY defensible way to catch a liar: it is grounded in a read of
 // the implementation, not in what the tool says about itself.
 const KNOWN_WRITERS = [
-  // coverage.mjs:8 says "(read-only)"; coverage.mjs:75 writeFileSync(coverage-report.json)
-  [/research-coverage\/coverage\.mjs\s+scan\b/, "coverage.mjs scan writes coverage-report.json (coverage.mjs:75) despite the '(read-only)' comment at :8"],
+  // coverage.mjs's `scan` rewrites coverage-report.json (writeJsonAtomic). Its
+  // header once called scan "(read-only)"; it now says NOT read-only.
+  [/research-coverage\/coverage\.mjs\s+scan\b/, "coverage.mjs scan rewrites coverage-report.json (writeJsonAtomic in its scan arm)"],
 ];
 
 // ── QUOTE AWARENESS — the shapes above describe SHELL SYNTAX, not TEXT ───────
