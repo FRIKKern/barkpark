@@ -144,6 +144,8 @@
 #   cron-derived allowed silence) · --slack-hours N (default 48) · --strict-never-ran
 #   --repo owner/name (default: read from .github/required-checks.json)
 #   --now ISO8601 (default: now — pinned by the self-test so it cannot rot)
+#   --default-branch NAME (default: the repo's, read live; `main` offline) — the
+#   only branch whose push runs count as the arm a cron is compared against
 #
 # OFFLINE FIXTURES. --runs-dir DIR reads DIR/<basename>.schedule.json and
 # DIR/<basename>.all.json, each the raw `actions/workflows/<file>/runs` payload
@@ -252,6 +254,24 @@
 # workflow_dispatch-only job renamed is still VACUOUS until a cron runs the
 # new file.
 #
+# ─────────────────────────────────────────────────────────────────────────────
+#  A MANUAL RUN IS NOT AN ARM (measured 2026-12-14)
+# ─────────────────────────────────────────────────────────────────────────────
+# Run 49352586779 (2026-12-14) red codebase-intel.yml VACUOUS CRON. The cron
+# executed "Drift guard (weekly)" and skipped "Calibrate scoring (release
+# cadence)", which is gated to release + manual and NEVER runs on schedule. The
+# comparison run, 49299466736, was a workflow_dispatch with job=both on the
+# branch rydding/ryddetog-18, started by hand to prove a PR. drift-guard runs
+# only on schedule or by hand, so the cron is its ONLY regular arm; a one-off a
+# person starts buys no recurring coverage, and "the push arm already runs it"
+# was false.
+# So the comparison run is the newest success on a REGULAR arm only: push on
+# the default branch (--default-branch, else read from the repo; offline
+# `main`), pull_request, or release. workflow_dispatch, a push on any other
+# branch, and every other event are not arms. Where no such run exists the row
+# takes the stated "no non-schedule success exists ... only arm" exemption,
+# never a red.
+#
 # EXIT: 0 no red · 1 at least one red · 2 cannot measure.
 #
 # bash 3.2 compatible (macOS system bash): no associative arrays, no mapfile.
@@ -269,6 +289,9 @@ RUNS_DIR=""
 ONLY=""
 REPO_OVERRIDE=""
 NOW_ISO=""
+DEFAULT_BRANCH=""
+# The events that are a RECURRING arm. See "A MANUAL RUN IS NOT AN ARM".
+REGULAR_EVENTS="push pull_request release"
 SELF="${SAH_SELF:-scheduled-arm-health.yml}"
 
 while [ $# -gt 0 ]; do
@@ -281,6 +304,7 @@ while [ $# -gt 0 ]; do
     --workflow) ONLY="${2:-}"; shift 2 ;;
     --repo) REPO_OVERRIDE="${2:-}"; shift 2 ;;
     --now) NOW_ISO="${2:-}"; shift 2 ;;
+    --default-branch) DEFAULT_BRANCH="${2:-}"; shift 2 ;;
     -h|--help) sed -n '2,80p' "${BASH_SOURCE[0]}"; exit 0 ;;
     *) echo "scheduled-arm-health: REFUSING — unknown argument '$1'" >&2; exit 2 ;;
   esac
@@ -311,6 +335,17 @@ REPO="$REPO_OVERRIDE"
 if [ -z "$REPO" ] && [ -z "$RUNS_DIR" ]; then
   REPO="$(jq -r '.repo // empty' "$ROOT/.github/required-checks.json" 2>/dev/null)"
   [ -n "$REPO" ] || { echo "scheduled-arm-health: REFUSING — no repo in .github/required-checks.json and no --repo" >&2; exit 2; }
+fi
+
+# The branch a `push` must be on to count as an arm. Unreadable is exit 2: a
+# guess could pick the wrong branch and either red or excuse every row.
+if [ -z "$DEFAULT_BRANCH" ]; then
+  if [ -n "$RUNS_DIR" ]; then
+    DEFAULT_BRANCH=main
+  else
+    DEFAULT_BRANCH="$(gh api "repos/$REPO" --jq '.default_branch' 2>/dev/null)" || DEFAULT_BRANCH=""
+    [ -n "$DEFAULT_BRANCH" ] || { echo "scheduled-arm-health: REFUSING — cannot read the default branch of $REPO (pass --default-branch)" >&2; exit 2; }
+  fi
 fi
 
 # Fetch one workflow's runs for one event scope (and, for `all`, one page).
@@ -367,6 +402,21 @@ newest_success_id() {
     [ (.workflow_runs // [])[]
       | select(.conclusion == "success")
       | select($ex == "" or ((.event // "") != $ex)) ]
+    | sort_by(.run_started_at // .created_at) | last | (.id // "") | tostring' \
+    | sed 's/^null$//'
+}
+
+# Newest success on a REGULAR arm: an event in $REGULAR_EVENTS, and a `push`
+# only on $DEFAULT_BRANCH. A workflow_dispatch is a one-off a person starts and
+# buys no recurring coverage; see "A MANUAL RUN IS NOT AN ARM". Prints nothing
+# when there is none.
+newest_regular_success_id() {
+  jq -r --arg evs "$REGULAR_EVENTS" --arg db "$DEFAULT_BRANCH" '
+    ($evs | split(" ")) as $regular
+    | [ (.workflow_runs // [])[]
+        | select(.conclusion == "success")
+        | select((.event // "") as $e | $regular | index($e) != null)
+        | select((.event // "") != "push" or (.head_branch // "") == $db) ]
     | sort_by(.run_started_at // .created_at) | last | (.id // "") | tostring' \
     | sed 's/^null$//'
 }
@@ -759,12 +809,13 @@ EOF
       continue
     fi
 
-    o_win_id="$(printf '%s' "$allev" | newest_success_id schedule)"
+    o_win_id="$(printf '%s' "$allev" | newest_regular_success_id)"
     if [ -z "$o_win_id" ]; then
       OK_N=$((OK_N + 1))
       say "ok              $base — $window; newest scheduled success $s_last (${age_days}d; allowed $(dur "$allowed_s"): $allowed_how)."
       say "                job read: run $s_win_id executed $s_exec_n job(s); no non-schedule success exists to"
       say "                compare against, so the cron is this workflow's only arm and cannot be redundant."
+      say "                (arms counted: ${REGULAR_EVENTS// /, }; push only on $DEFAULT_BRANCH; a manual dispatch is not an arm)"
       continue
     fi
     o_jobs="$(fetch_jobs "$o_win_id")"
