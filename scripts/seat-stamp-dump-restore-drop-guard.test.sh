@@ -11,7 +11,8 @@
 #   2. createdb makes the first name and refuses the second: the run stops
 #      (exit 2) and dropdb is called for the first name only.
 #
-# MANUAL PROOF — not wired: it guards the manual seat-stamp-dump-restore.test.sh and runs beside it, by hand:
+# Wired: an arm of the orphan-harnesses leg in .github/shell-harness-legs.json
+# (stand-ins only, so it runs in CI). By hand:
 #   scripts/seat-stamp-dump-restore-drop-guard.test.sh
 #
 # EXIT: 0 both cases hold · 1 a case failed.

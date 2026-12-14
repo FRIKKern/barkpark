@@ -1397,6 +1397,11 @@
         "name": "the GATE itself, over the real api/test tree",
         "run": "bash scripts/refute-on-absence-capture-log-check.sh",
         "env": {}
+      },
+      {
+        "name": "seat-stamp-dump-restore-drop-guard.test.sh (stand-in pg tools, no database)",
+        "run": "bash scripts/seat-stamp-dump-restore-drop-guard.test.sh",
+        "env": {}
       }
     ]
   },
