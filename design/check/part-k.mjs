@@ -1,6 +1,6 @@
-// design/check/part-k.mjs — Part K of design/check.mjs, the W1.2 drift gate.
+// design/check/part-k.mjs — Part K of design/check.mjs: the evidence band reaches a real consumer.
 // design/check.mjs runs every design/check/part-*.mjs in order; this module runs
-// its Part when imported. Moved out of check.mjs with no change in behaviour.
+// its Part when imported.
 
 import { EVIDENCE_KEYS, EVIDENCE_UNITS, tokens } from "../emit.mjs";
 import { fail, FAULT } from "./state.mjs";

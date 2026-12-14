@@ -1,6 +1,6 @@
-// design/check/part-q.mjs — Part Q of design/check.mjs, the W1.2 drift gate.
+// design/check/part-q.mjs — Part Q of design/check.mjs: pdrender's downstream golden consumers agree.
 // design/check.mjs runs every design/check/part-*.mjs in order; this module runs
-// its Part when imported. Moved out of check.mjs with no change in behaviour.
+// its Part when imported.
 
 import { repoRoot, ruleGlyph, tokens } from "../emit.mjs";
 import { readdirSync, readFileSync } from "node:fs";

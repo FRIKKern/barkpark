@@ -1,6 +1,6 @@
-// design/check/part-f.mjs — Part F of design/check.mjs, the W1.2 drift gate.
+// design/check/part-f.mjs — Part F of design/check.mjs: derive(evergreen) reproduces tokens.json.
 // design/check.mjs runs every design/check/part-*.mjs in order; this module runs
-// its Part when imported. Moved out of check.mjs with no change in behaviour.
+// its Part when imported.
 
 import { derive, PASSTHROUGH_FAMILIES, SLOTS } from "../derive.mjs";
 import { readdirSync, readFileSync } from "node:fs";

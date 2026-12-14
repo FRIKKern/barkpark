@@ -1,6 +1,6 @@
-// design/check/part-j.mjs — Part J of design/check.mjs, the W1.2 drift gate.
+// design/check/part-j.mjs — Part J of design/check.mjs: the air (spacing) scale reaches a real consumer.
 // design/check.mjs runs every design/check/part-*.mjs in order; this module runs
-// its Part when imported. Moved out of check.mjs with no change in behaviour.
+// its Part when imported.
 
 import { AIR_STEPS, tokens } from "../emit.mjs";
 import { fail, failed, FAULT } from "./state.mjs";

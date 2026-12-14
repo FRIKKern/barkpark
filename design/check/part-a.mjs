@@ -1,6 +1,6 @@
-// design/check/part-a.mjs — Part A of design/check.mjs, the W1.2 drift gate.
+// design/check/part-a.mjs — Part A of design/check.mjs: per-surface byte parity and generated-region attribution.
 // design/check.mjs runs every design/check/part-*.mjs in order; this module runs
-// its Part when imported. Moved out of check.mjs with no change in behaviour.
+// its Part when imported.
 
 import { attribute, evaluateAll, lostLines, MANIFEST_PATH, readManifest, repoRoot } from "../emit.mjs";
 import { evaluateMirror } from "../paper-editor-mirror.mjs";

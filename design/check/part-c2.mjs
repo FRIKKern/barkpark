@@ -1,6 +1,6 @@
-// design/check/part-c2.mjs — Part C2 of design/check.mjs, the W1.2 drift gate.
+// design/check/part-c2.mjs — Part C2 of design/check.mjs: the web type ladder has exactly one source.
 // design/check.mjs runs every design/check/part-*.mjs in order; this module runs
-// its Part when imported. Moved out of check.mjs with no change in behaviour.
+// its Part when imported.
 
 import { LADDER_REFUSE, READING_STEPS, repoRoot, tokens, TYPE_STEPS, typeLadderFrom } from "../emit.mjs";
 import { readFileSync } from "node:fs";

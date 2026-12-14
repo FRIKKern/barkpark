@@ -1,6 +1,6 @@
-// design/check/part-g.mjs — Part G of design/check.mjs, the W1.2 drift gate.
+// design/check/part-g.mjs — Part G of design/check.mjs: [data-bp-theme] identity blocks and tone-pair nesting.
 // design/check.mjs runs every design/check/part-*.mjs in order; this module runs
-// its Part when imported. Moved out of check.mjs with no change in behaviour.
+// its Part when imported.
 
 import { ARTIFACTS } from "../emit.mjs";
 import { barkuiSkins } from "../emit/barkui.mjs";

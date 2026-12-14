@@ -1,6 +1,6 @@
-// design/check/part-0.mjs — Part 0 of design/check.mjs, the W1.2 drift gate.
+// design/check/part-0.mjs — Part 0 of design/check.mjs: the audit verb table's own shape.
 // design/check.mjs runs every design/check/part-*.mjs in order; this module runs
-// its Part when imported. Moved out of check.mjs with no change in behaviour.
+// its Part when imported.
 
 import { AUDIT_ACTIONS_PATH, auditActions } from "../emit.mjs";
 import { fail, failed, FAULT } from "./state.mjs";

@@ -1,6 +1,6 @@
-// design/check/part-i.mjs — Part I of design/check.mjs, the W1.2 drift gate.
+// design/check/part-i.mjs — Part I of design/check.mjs: the write fence's own predicates can fail.
 // design/check.mjs runs every design/check/part-*.mjs in order; this module runs
-// its Part when imported. Moved out of check.mjs with no change in behaviour.
+// its Part when imported.
 
 import { attribute, lostLines, regionDigest } from "../emit.mjs";
 import { fail, failed, FAULT } from "./state.mjs";

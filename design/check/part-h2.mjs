@@ -1,6 +1,6 @@
-// design/check/part-h2.mjs — Part H2 of design/check.mjs, the W1.2 drift gate.
+// design/check/part-h2.mjs — Part H2 of design/check.mjs: WCAG contrast of the bp-graph Canvas palette.
 // design/check.mjs runs every design/check/part-*.mjs in order; this module runs
-// its Part when imported. Moved out of check.mjs with no change in behaviour.
+// its Part when imported.
 
 import { contrast } from "../derive.mjs";
 import { repoRoot, tokens } from "../emit.mjs";
