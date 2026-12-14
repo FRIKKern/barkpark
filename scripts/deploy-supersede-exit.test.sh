@@ -48,12 +48,8 @@ command -v git >/dev/null || { echo "HARNESS-UNAVAILABLE: no git" >&2; exit 2; }
 [ -f "$SUBJECT" ]  || { echo "HARNESS-UNAVAILABLE: $SUBJECT missing" >&2; exit 2; }
 [ -f "$WORKFLOW" ] || { echo "HARNESS-UNAVAILABLE: $WORKFLOW missing" >&2; exit 2; }
 
-PASS=0; FAIL=0
-ok()  { PASS=$((PASS+1)); printf '  ok   %s\n' "$1"; }
-bad() { FAIL=$((FAIL+1)); printf '  FAIL %s\n' "$1" >&2; }
-
-TMP="$(mktemp -d)"
-trap 'rm -rf "$TMP"' EXIT
+. "$(dirname "${BASH_SOURCE[0]}")/lib/harness.sh"
+harness_tmpdir
 
 # A real 3-commit repo A<-B<-C for the direct decide arms below.
 REPO="$TMP/repo"; mkdir -p "$REPO"
