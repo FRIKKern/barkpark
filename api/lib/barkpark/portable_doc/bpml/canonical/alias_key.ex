@@ -10,50 +10,16 @@ defmodule Barkpark.PortableDoc.Bpml.Canonical.AliasKey do
   the print shows only the first, so the round trip sees the other one missing
   and refuses.
 
-  `@reads` is a copy of the printer's alias reads. `bpml_canonical_test.exs`
-  diffs it against every `alias_get(`, `plain_alias(` and `plain_body(` call in
-  `printer.ex`, both ways: it fails when the printer reads an alias this list
-  lacks, or this list holds one the printer does not read. Lifting the list into the printer itself is
-  task-7b80797938b17417.
+  The reads are the printer's own table, `Printer.aliases/0`, the one its
+  call sites read too; there is no copy to keep in step.
   """
 
-  # {block type, scope, canonical key the parser writes, keys in the printer's read order, shape}
-  # scope `:block` is the block map; `{:each, key}` is each map in that list.
-  @reads [
-    {"byline", :block, "items", ["items", "content"], :raw},
-    {"code", :block, "value", ["value", "code", "content", "text"], :plain},
-    {"steps", :block, "steps", ["steps", "items"], :raw},
-    {"steps", {:each, "steps"}, "blocks", ["children", "blocks", "content"], :raw},
-    {"table", :block, "head", ["head", "header", "headers", "columns"], :head_cells},
-    {"section", :block, "blocks", ["blocks", "children"], :raw},
-    {"expandable", :block, "blocks", ["children", "blocks"], :raw},
-    {"expandable", :block, "summary", ["summary", "title"], :plain},
-    {"paper-links", :block, "refs", ["refs", "items"], :raw},
-    {"cards", {:each, "items"}, "text", ["text", "body"], :plain},
-    {"terminal", :block, "children", ["children", "blocks"], :raw},
-    {"pipeline", :block, "nodes", ["nodes", "items"], :raw},
-    {"stat-grid", :block, "items", ["items", "stats"], :raw},
-    {"blockquote", :block, "cite", ["cite", "attribution"], :plain},
-    {"blockquote", :block, "content", ["content", "text"], :inline},
-    {"toc", {:each, "items"}, "text", ["text", "title"], :plain},
-    {"bar-chart", :block, "bars", ["bars", "items"], :raw},
-    {"lineage", :block, "nodes", ["nodes", "items"], :raw},
-    {"quote", :block, "cite", ["cite", "attribution"], :plain},
-    {"quote", :block, "content", ["content", "text"], :inline},
-    {"heading", :block, "text", ["text", "content"], :plain},
-    {"eyebrow", :block, "text", ["text", "content"], :plain},
-    {"paragraph", :block, "content", ["content", "text"], :inline},
-    {"pullquote", :block, "content", ["content", "text"], :inline},
-    {"ingress", :block, "content", ["content", "text"], :inline}
-  ]
-
-  @doc false
-  def reads, do: @reads
+  alias Barkpark.PortableDoc.Bpml.Printer
 
   @doc "The block with each aliased body moved to the key the parser writes."
   @spec rekey(map()) :: map()
   def rekey(%{"type" => type} = b) do
-    Enum.reduce(@reads, b, fn
+    Enum.reduce(Printer.aliases(), b, fn
       {^type, :block, key, order, shape}, acc ->
         move(acc, key, order, shape)
 
