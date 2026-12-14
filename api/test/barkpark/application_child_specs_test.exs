@@ -55,7 +55,6 @@ defmodule Barkpark.ApplicationChildSpecsTest do
     ks = keys(specs([]))
 
     assert Barkpark.Plugins.Supervisor in ks
-    assert Barkpark.Plugins.Sheets.Supervisor in ks
     assert Barkpark.Capability.Supervisor in ks
 
     # The Studio Chat tier is started by the capability supervisor, not named by
@@ -71,6 +70,10 @@ defmodule Barkpark.ApplicationChildSpecsTest do
     refute Barkpark.Plugins.Indx.Auth in ks
     refute Barkpark.Plugins.Indx.Monitor in ks
     refute Barkpark.Plugins.Indx.Recovery in ks
+    # The Sheets session runtime is a plugin child too: core names no Sheets
+    # module, and the runtime runs only while Sheets is on.
+    refute Barkpark.Plugins.Sheets.Supervisor in ks
+    assert Barkpark.Plugins.Sheets.register_workers(%{}) == [Barkpark.Plugins.Sheets.Supervisor]
     refute Barkpark.Plugins.Sheets.Session.ReplayRing in ks
   end
 
@@ -94,8 +97,7 @@ defmodule Barkpark.ApplicationChildSpecsTest do
     # :indx queue's jobs call Auth.token/0.
     assert index(specs, Barkpark.Plugins.Supervisor) < index(specs, Oban)
 
-    # PubSub before the Sheets/Capability tiers and the Endpoint.
-    assert index(specs, Phoenix.PubSub) < index(specs, Barkpark.Plugins.Sheets.Supervisor)
+    # PubSub before the Capability tier and the Endpoint.
     assert index(specs, Phoenix.PubSub) < index(specs, Barkpark.Capability.Supervisor)
     assert index(specs, Barkpark.Capability.Supervisor) < index(specs, BarkparkWeb.Endpoint)
     assert index(specs, Phoenix.PubSub) < index(specs, BarkparkWeb.Endpoint)

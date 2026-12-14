@@ -31,7 +31,6 @@ xref	media	lib/barkpark/media/storage/relations.ex
 xref	media	lib/mix/tasks/barkpark.media.backfill.ex
 xref	pulse	lib/barkpark_web/channels/pulse_channel.ex
 xref	pulse	lib/barkpark_web/controllers/pulse_controller.ex
-xref	sheets	lib/barkpark/application.ex
 xref	sheets	lib/barkpark/content/sheets.ex
 xref	sheets	lib/barkpark_web/live/studio/sheet_grid.ex
 xref	sheets	lib/barkpark_web/live/studio/sheet_grid/cells.ex

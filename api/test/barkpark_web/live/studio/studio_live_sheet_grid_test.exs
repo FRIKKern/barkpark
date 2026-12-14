@@ -18,6 +18,9 @@ defmodule BarkparkWeb.Studio.StudioLiveSheetGridTest do
   """
   use BarkparkWeb.ConnCase, async: false
 
+  # Plugins-off: the Sheets session runtime (Sheets.register_workers/1).
+  @moduletag :requires_plugins
+
   import Phoenix.LiveViewTest
 
   alias Barkpark.Content
@@ -53,7 +56,7 @@ defmodule BarkparkWeb.Studio.StudioLiveSheetGridTest do
 
   defp stop_all_sessions do
     for {_, pid, _, _} <-
-          DynamicSupervisor.which_children(Barkpark.Plugins.Sheets.SessionSupervisor),
+          Barkpark.SheetsSessionTestHelpers.session_children(),
         is_pid(pid) do
       try do
         GenServer.stop(pid, :normal, 5_000)
@@ -2581,7 +2584,7 @@ defmodule BarkparkWeb.Studio.StudioLiveSheetGridTest do
     render_submit(target, "find-next", %{"q" => "world"})
 
     # No Sheets.Session was started — find touches only navigation assigns.
-    assert DynamicSupervisor.which_children(Barkpark.Plugins.Sheets.SessionSupervisor) == []
+    assert Barkpark.SheetsSessionTestHelpers.session_children() == []
   end
 
   # ── Touch / mobile CSS presence gate ──────────────────────────────────────

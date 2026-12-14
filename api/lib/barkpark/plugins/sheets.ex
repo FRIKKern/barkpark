@@ -36,7 +36,7 @@ defmodule Barkpark.Plugins.Sheets do
       Bulldocs): `POST /v1/plugins/sheets/import` (multipart xlsx/csv/tsv →
       sheet doc), `GET /v1/plugins/sheets/:slug/export.{xlsx,csv,tsv,md,html}`,
       and `POST /v1/plugins/sheets/:slug/ops` (cell-granular wire ops, applied
-      through the core `Barkpark.Plugins.Sheets.Session`); plus the live public
+      through the plugin's `Barkpark.Plugins.Sheets.Session`); plus the live public
       reader `GET /sheets/:slug` on the `:public_root` bucket (the Bulldocs
       `/papers/:slug` precedent — published-only, read-only grid, live
       deltas; the reader LiveView `BarkparkWeb.SheetsReaderLive` stays
@@ -51,9 +51,13 @@ defmodule Barkpark.Plugins.Sheets do
   the save path in `Barkpark.Content` — so existing embeds keep rendering and
   refreshing with this plugin off (fresh-install invariant).
 
-  The collaborative session itself (`Barkpark.Plugins.Sheets.Session`, M1) is CORE —
-  with this plugin off, sessions and direct mutate both keep working; only
-  the wire-op HTTP route goes away.
+  The collaborative session runtime (`Barkpark.Plugins.Sheets.Session`, M1) is
+  the plugin's: `register_workers/1` hands core its supervisor, so it runs only
+  while Sheets is on (decision 0020, plugin test 4). With Sheets off no session
+  process runs: Studio's sheet grid cannot apply edits (`Session.apply_ops/5`
+  answers `{:error, :session_unavailable}`), while direct mutate, embeds and
+  the reads that only ask a live session (`peek`, `flush`, `discard`) keep
+  working.
   """
 
   use Barkpark.Plugin, manifest_path: "../../../priv/plugins/sheets/plugin.json"
@@ -143,6 +147,16 @@ defmodule Barkpark.Plugins.Sheets do
     ]
   end
 
+  @doc """
+  The collaborative-session runtime: `Barkpark.Plugins.Sheets.Supervisor`
+  (the session registry, the session DynamicSupervisor and the ops replay
+  ring). It starts under `Barkpark.Plugins.Supervisor` with the other plugin
+  workers, so it runs only while Sheets is on. Sessions start lazily on the
+  first edit, after the Endpoint and PubSub are up.
+  """
+  @impl Barkpark.Plugin
+  def register_workers(_ctx), do: [Barkpark.Plugins.Sheets.Supervisor]
+
   @impl Barkpark.Plugin
   def lifecycle_hooks do
     %{before_save: [&validate_sheet_doc/1]}
@@ -160,7 +174,7 @@ defmodule Barkpark.Plugins.Sheets do
     * `GET /v1/plugins/sheets/:slug/export.xlsx|csv|tsv|md|html` — sends
       the converted artifact (csv/tsv take `?tab=`, 0-based, default 0).
     * `POST /v1/plugins/sheets/:slug/ops` (M1) — `{"ops": [ … ]}` applied
-      through the core `Barkpark.Plugins.Sheets.Session` (the session validates,
+      through the plugin's `Barkpark.Plugins.Sheets.Session` (the session validates,
       serializes, recomputes, broadcasts deltas and debounces persistence).
 
   Route changes need a forced router recompile — the router macro reads the

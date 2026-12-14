@@ -46,7 +46,7 @@ defmodule BarkparkWeb.Studio.DeskRevisionViewEditorsTest do
     setup do
       stop = fn ->
         for {_, pid, _, _} <-
-              DynamicSupervisor.which_children(Barkpark.Plugins.Sheets.SessionSupervisor),
+              Barkpark.SheetsSessionTestHelpers.session_children(),
             is_pid(pid) do
           try do
             GenServer.stop(pid, :normal, 5_000)

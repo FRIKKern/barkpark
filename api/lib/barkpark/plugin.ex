@@ -65,10 +65,8 @@ defmodule Barkpark.Plugin do
   literal reading is false by construction: the host owns ALL Studio UI (a
   plugin ships none), so `Studio.SheetGrid` necessarily names
   `Barkpark.Plugins.Sheets.*` and the Bulldocs reader names
-  `Barkpark.Plugins.Bulldocs.Events`; `application.ex` declares
-  `Sheets.Supervisor` as an always-present core-static child; and host
-  controllers/plugs back plugin `register_routes/1` surfaces. The ENFORCED
-  rule is:
+  `Barkpark.Plugins.Bulldocs.Events`; and host controllers/plugs back plugin
+  `register_routes/1` surfaces. The ENFORCED rule is:
 
   > Host code under `lib/barkpark` + `lib/barkpark_web` (excluding
   > `lib/barkpark/plugins/`) must not name a **removable** plugin module on a

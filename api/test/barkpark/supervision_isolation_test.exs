@@ -278,9 +278,11 @@ defmodule Barkpark.SupervisionIsolationTest do
 
   # Wrapping tiers a plugin contributes through `register_workers/1`: they
   # start under `Barkpark.Plugins.Supervisor`, not in the static list. Indx's
-  # moved there with its manifest (step 2.2c).
+  # moved there with its manifest (step 2.2c), and the Sheets session tier
+  # followed so that removing Sheets leaves no process.
   defp plugin_tier_supervisors do
-    Barkpark.Plugins.Indx.register_workers(%{})
+    (Barkpark.Plugins.Indx.register_workers(%{}) ++
+       Barkpark.Plugins.Sheets.register_workers(%{}))
     |> Enum.filter(&(is_atom(&1) and supervisor_behaviour?(&1)))
   end
 

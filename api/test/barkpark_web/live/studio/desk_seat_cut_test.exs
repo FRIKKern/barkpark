@@ -333,6 +333,8 @@ defmodule BarkparkWeb.Studio.DeskSeatCutTest do
     end
   end
 
+  # Plugins-off: the Sheets session runtime (Sheets.register_workers/1).
+  @tag :requires_plugins
   test "a mounted sheet cannot write through an unrelated grant after its seat is cut", c do
     change_role(c, "member")
 
@@ -368,6 +370,8 @@ defmodule BarkparkWeb.Studio.DeskSeatCutTest do
   end
 
   for event <- ["edit-commit", "bar-commit"] do
+    # Plugins-off: the Sheets session runtime (Sheets.register_workers/1).
+    @tag :requires_plugins
     test "a refused #{event} never announces a fresh private value", c do
       with_sheet(c, %{"private" => true}, fn sheet ->
         {:ok, view, _} = live(c.conn, sheet_path(c, sheet))
@@ -387,6 +391,8 @@ defmodule BarkparkWeb.Studio.DeskSeatCutTest do
     end
   end
 
+  # Plugins-off: the Sheets session runtime (Sheets.register_workers/1).
+  @tag :requires_plugins
   test "a non-admin sheet edit cannot change locked tabs", c do
     change_role(c, "member")
 
@@ -412,6 +418,8 @@ defmodule BarkparkWeb.Studio.DeskSeatCutTest do
     end)
   end
 
+  # Plugins-off: the Sheets session runtime (Sheets.register_workers/1).
+  @tag :requires_plugins
   test "a docs share receives Classic sheet deltas and still requires a seat on Desk", c do
     studio = c.at |> String.split("/_desk/") |> hd()
     Barkpark.SharingFixtures.plant_shares!("#{c.ws.slug}/default/#{@dataset}:docs:read")
@@ -436,6 +444,8 @@ defmodule BarkparkWeb.Studio.DeskSeatCutTest do
     end)
   end
 
+  # Plugins-off: the Sheets session runtime (Sheets.register_workers/1).
+  @tag :requires_plugins
   test "a viewer's sheet hides private tabs on mount, in live deltas and after a seat cut", c do
     with_sheet(c, %{"private" => true}, fn sheet ->
       assert {:ok, %{applied: 1}} = sheet_op(c, sheet, "Before viewer mounted")
@@ -475,6 +485,8 @@ defmodule BarkparkWeb.Studio.DeskSeatCutTest do
   end
 
   for seat_change <- [:demoted, :revoked] do
+    # Plugins-off: the Sheets session runtime (Sheets.register_workers/1).
+    @tag :requires_plugins
     test "a #{seat_change} seat cannot read a queued sheet delta before notification", c do
       with_sheet(c, %{"private" => true}, fn sheet ->
         {:ok, view, _} = live(c.conn, sheet_path(c, sheet))

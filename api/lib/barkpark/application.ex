@@ -331,16 +331,14 @@ defmodule Barkpark.Application do
   the flat children used to occupy, so global boot ORDER is preserved verbatim:
 
     * `Barkpark.Plugins.Supervisor` wraps `plugin_children` (was folded in flat),
-      Indx's Auth/Monitor/Recovery among them.
-    * `Barkpark.Plugins.Sheets.Supervisor` wraps the sheets session registry/
-      supervisor/replay-ring.
+      Indx's Auth/Monitor/Recovery and the Sheets session runtime among them.
     * `Barkpark.Capability.Supervisor` starts the capability-gated subsystems
       (today the studio-chat tier) only when their capability is enabled.
 
   Ordering invariants held: Repo before everything that queries it; Registry
   before plugin workers; SchemaBootstrap after Repo+Registry and BEFORE Oban;
   plugin workers (Indx Auth→Recovery among them) before Oban; PubSub before
-  the Sheets/Capability tiers and the Endpoint; Endpoint last.
+  the Capability tier and the Endpoint; Endpoint last.
   """
   @spec child_specs(list(), keyword(), list(), list()) :: [
           Supervisor.child_spec() | {module(), term()} | module()
@@ -564,11 +562,6 @@ defmodule Barkpark.Application do
         # Open live-events streams per principal, for their cap
         # (BarkparkWeb.LiveEventsController, task-d6566cbed9b7c33c).
         {Registry, keys: :duplicate, name: Barkpark.Realtime.LiveStreams},
-        # Sheets M1 collaborative-session subsystem (was SessionRegistry +
-        # SessionSupervisor + ReplayRing flat). CORE, plugin-independent
-        # (fresh-install invariant). Wrapped for domain isolation; positioned
-        # after PubSub (delta broadcasts) + Repo (load/persist), as before.
-        Barkpark.Plugins.Sheets.Supervisor,
         # Capability-gated subsystems (task-2f59ba23bcad333e). Starts the Studio
         # chat runtime tier only when `Barkpark.Capability.enabled?(:studio_chat)`
         # (default on). Same slot the chat tier held: after PubSub (Recorders
