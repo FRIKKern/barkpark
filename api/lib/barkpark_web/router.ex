@@ -2383,6 +2383,7 @@ defmodule BarkparkWeb.Router do
     # cache as immutable (EmbedController, task-c57dd84f98c1296c). Public like
     # the files it names.
     get("/embed/canvas", EmbedController, :canvas)
+    get("/embed/agility", EmbedController, :agility)
   end
 
   # Desk.HelpMenu's update check (TanStack's GET /api/version): the build only.
