@@ -1,5 +1,4 @@
 // design/emit/source.mjs — token and theme loading: tokens.json, the status manifest, the theme axis.
-// Part of design/emit.mjs, the W1.2 emitter, moved here with no change in behaviour.
 // design/emit.mjs imports this module and re-exports its public names.
 
 import { readdirSync, readFileSync } from "node:fs";
@@ -9,7 +8,7 @@ import { derive } from "../derive.mjs";
 const here = dirname(dirname(fileURLToPath(import.meta.url))); // design/
 
 export const repoRoot = join(here, "..");
-// ── the w4 seam (charter D22) ────────────────────────────────────────────────
+// ── raw tokens vs derived tokens ─────────────────────────────────────────────
 // `rawTokens` is design/tokens.json parsed VERBATIM — the frozen structure and,
 // for evergreen, the byte-for-byte characterization mirror. `tokens` (the export
 // every builder reads) is that raw tree with its color palette swapped for a
@@ -76,7 +75,7 @@ const adaptedColor = structuredClone(rawTokens.color);
 }
 export const tokens = { ...rawTokens, color: adaptedColor };
 
-// ── theme identity axis (theme-system Wave 4 — charter D23/D24) ───────────────
+// ── theme identity axis ──────────────────────────────────────────────────────
 // A THEME is an authored design/themes/<name>.json skin (per-mode {bg,ink,accent}
 // + overrides + passthrough); design/derive.mjs expands it into a full palette.
 // Every CSS surface renders each theme into its OWN [data-bp-theme=<name>] block
@@ -130,7 +129,8 @@ export function themePalette(spec) {
 // returns the block text for a single theme given its derived palette; the
 // passthrough families that check.mjs Parts B/D count POSITIONALLY (--life-*,
 // --provider-*, .bp-lg--, .bp-inst--) are NEVER re-declared inside these blocks
-// (charter D25). Returns "" when no theme is present (older callers stay safe).
+// (check.mjs D25 bans them). Returns "" when no theme is present (older callers
+// stay safe).
 export function themeBlocks(themes, render) {
   return themes.map(({ name, spec }) => render(name, themePalette(spec))).join("\n");
 }
@@ -143,7 +143,7 @@ const THEME_BANNER =
 // DEFAULT_THEME is the built-in evergreen skin every Go Resolve(theme) defaults
 // to for an unknown/empty id. Emitted as a `DefaultTheme` const in each generated
 // package. Adding theme N+1 grows the genTheme* maps — one keyed entry — and the
-// Resolve seam already threads it to every consumer (charter D28/D30).
+// Resolve seam already threads it to every consumer.
 const DEFAULT_THEME = "evergreen";
 
 export { DEFAULT_THEME, THEME_BANNER };

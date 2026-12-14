@@ -1,8 +1,7 @@
 /**
  * The bounded pagination law for this template's corpus reads — the Astro
  * edition of `web/lib/paginate.ts` and `apps/hundesteder/lib/paginate.ts`
- * (task-669e7706cb86cb3a, the FIFTH instance of this fix; same law, not a new
- * one).
+ * (same law, not a new one).
  *
  * WHY THIS FILE EXISTS AT ALL: `src/lib/bp.ts` imports `@barkpark/core` and
  * evaluates `required('BARKPARK_API_URL')` at module load, so it cannot be
@@ -12,33 +11,27 @@
  * ships and is tested as ONE artifact under bare `node --test`, exactly like
  * the two siblings above.
  *
- * THE DEFECT IT RETIRES: `allDocs()` was
- * `bp().docs(type).order('_updatedAt:desc').limit(500).find()` — ONE query, no
- * offset loop, no truncation signal. The Barkpark query API clamps `limit` to
- * at most 1000 per page (`DocsBuilder.limit`, js/packages/core/src/types.ts),
- * so a corpus past the fixed cap was silently truncated. Both of `allDocs()`'s
- * callers inherit that:
+ * WHY A WALK: a single `.limit(500).find()` query has no offset loop and no
+ * truncation signal, and the Barkpark query API clamps `limit` to at most 1000
+ * per page (`DocsBuilder.limit`, js/packages/core/src/types.ts), so a corpus
+ * past the cap would be silently truncated. Both of `allDocs()`'s callers would
+ * inherit that:
  *
  *   - `browseSeed()` bakes `search-seed.json`, so the finder's prefix index
- *     silently misses every doc past the cap;
+ *     would miss every doc past the cap;
  *   - `getStaticPaths()` in `src/pages/d/[type]/[slug].astro` — WORSE: a doc
- *     past the cap gets NO PAGE GENERATED AT ALL. The deployed site 404s on it
- *     while the build log stays green.
+ *     past the cap would get NO PAGE GENERATED AT ALL. The deployed site 404s
+ *     on it while the build log stays green.
  *
- * THE SECOND DEFECT, and why the law below changed (task-a5b10e7a686e37bb):
- * the original law inferred exhaustion from page LENGTH — a page with fewer
- * rows than requested was "the honest end". That inference is only sound while
- * the server honours the requested `limit`. It does not: the query controller
- * clamps it (`min(1000) |> max(1)`). So a caller asking for pages of 2500 got
- * 1000 rows back, read `1000 < 2500` as exhaustion, stopped after ONE request,
- * and reported `truncated: undefined` — a CLEAN termination over a silent
- * prefix, strictly worse than the bug this module was written to retire
- * because it also defeats the loud `collectCorpus` notice. `web/lib/paginate.ts`
- * fixed this (PR #13657); this edition and the hundesteder one did not follow,
- * and were safe only by the coincidence that `CORPUS_PAGE_LIMIT` is exactly
- * 1000. One edit to that constant reintroduced the defect with nothing to stop
- * it. This port ends that — the protection is caller-INDEPENDENT: it clamps
- * whatever it is handed.
+ * WHY NOT INFER THE END FROM PAGE LENGTH: a page with fewer rows than requested
+ * is "the honest end" only while the server honours the requested `limit`. It
+ * does not: the query controller clamps it (`min(1000) |> max(1)`). A caller
+ * asking for pages of 2500 would get 1000 rows back, read `1000 < 2500` as
+ * exhaustion, stop after ONE request and report `truncated: undefined` — a
+ * CLEAN termination over a silent prefix, which also defeats the loud
+ * `collectCorpus` notice. `CORPUS_PAGE_LIMIT` is exactly 1000 today, but that
+ * is a coincidence one edit can break, so the protection is caller-INDEPENDENT:
+ * it clamps whatever it is handed.
  *
  * THE LAW (identical to both siblings):
  *   - the requested `limit` is CLAMPED to `SERVER_MAX_PAGE_LIMIT` before the

@@ -35,7 +35,6 @@ const ROOT = execFileSync("git", ["rev-parse", "--show-toplevel"], { cwd: HERE }
   .trim();
 
 const SYMBOLS_JSON = join(ROOT, "tooling/symbol-graph/symbols.json");
-const MANIFEST_JSON = join(ROOT, "tooling/map/manifest.json");
 const CORPUS_FIXTURE = join(HERE, "fixtures/audit-2026-06-21-corpus.json");
 const ROUTER = join(ROOT, "api/lib/barkpark_web/router.ex");
 
@@ -60,19 +59,6 @@ const KNOWN_CMD_HEADS = new Set([
 ]);
 
 // ── ground-truth loaders (lazy, cached) ─────────────────────────────────────
-
-let _manifestFiles = null;
-function manifestFiles() {
-  if (_manifestFiles) return _manifestFiles;
-  _manifestFiles = new Set();
-  if (existsSync(MANIFEST_JSON)) {
-    try {
-      const m = JSON.parse(readFileSync(MANIFEST_JSON, "utf8"));
-      for (const k of Object.keys(m.files || {})) _manifestFiles.add(k);
-    } catch { /* fall through to fs-only */ }
-  }
-  return _manifestFiles;
-}
 
 let _symIndex = null;
 // Index symbols by bare symbol name and by file, for fuzzy prose lookup.
@@ -158,23 +144,14 @@ function fileLines(absPath) {
   return lines;
 }
 
-// Find a real file in the tree whose basename matches `base`. Prefer manifest
-// entries (authoritative set), then a bounded fs walk fallback. Returns the
+// Find a git-tracked file whose basename matches `base`. Returns the
 // repo-relative path or null. Cached.
 const _baseResolveCache = new Map();
 function resolveBasename(base) {
   if (_baseResolveCache.has(base)) return _baseResolveCache.get(base);
   let hit = null;
-  for (const p of manifestFiles()) {
+  for (const p of trackedFiles()) {
     if (basename(p) === base) { hit = p; break; }
-  }
-  // Manifest is optional (absent in fresh checkouts / CI shallow trees). Fall
-  // back to the full git-tracked set so lineref resolution — and the bare-range
-  // cue that gates on resolvability — still works with no manifest present.
-  if (!hit) {
-    for (const p of trackedFiles()) {
-      if (basename(p) === base) { hit = p; break; }
-    }
   }
   _baseResolveCache.set(base, hit);
   return hit;
@@ -782,7 +759,6 @@ const PACKAGE_ROOTS = ["api", "cloud", "js", "web"];
 function pathExists(literal) {
   // strip a trailing slash for the fs check; a dir is still "exists"
   const clean = literal.replace(/\/+$/, "");
-  if (manifestFiles().has(clean)) return true;
   if (existsSync(join(ROOT, clean))) return true;
   // package-root-relative resolution
   for (const pkg of PACKAGE_ROOTS) {
@@ -827,11 +803,10 @@ function verifyPath(claim) {
       `anchored path absent at the top-level anchor but matches a real file by suffix (ambiguous): ${lit}`);
   }
   // anchored candidate false — the RE-VERIFY GATE in verifyDoc decides
-  return tag(claim, "false", "high", `path not found at repo root or in manifest: ${lit}`);
+  return tag(claim, "false", "high", `path not found at repo root: ${lit}`);
 }
 
-// All git-tracked files (cached). The manifest only covers indexed roots, so it
-// misses e.g. cloud/ — but a doc may reference a real cloud/ file by suffix.
+// All git-tracked files (cached).
 let _trackedFiles = null;
 function trackedFiles() {
   if (_trackedFiles) return _trackedFiles;
@@ -839,19 +814,16 @@ function trackedFiles() {
   try {
     const out = execFileSync("git", ["ls-files"], { cwd: ROOT, maxBuffer: 1 << 27 }).toString();
     for (const line of out.split("\n")) if (line) _trackedFiles.add(line);
-  } catch { /* leave empty — fall back to manifest only */ }
+  } catch { /* leave empty */ }
   return _trackedFiles;
 }
 
 // Does some real file end with this (multi-segment) relative path? e.g.
 // `src/revalidate/index.ts` matches js/packages/nextjs/src/revalidate/index.ts.
-// Checks the manifest AND the full git-tracked set (the latter covers cloud/ etc.).
 function suffixResolves(rel) {
   const clean = rel.replace(/\/+$/, "");
-  for (const set of [manifestFiles(), trackedFiles()]) {
-    for (const p of set) {
-      if (p === clean || p.endsWith("/" + clean)) return true;
-    }
+  for (const p of trackedFiles()) {
+    if (p === clean || p.endsWith("/" + clean)) return true;
   }
   return false;
 }
@@ -1474,10 +1446,10 @@ function linerefNeedles(raw, t) {
 }
 
 // Resolve a bare basename PREFERRING the citing file's own directory / package
-// before the first global manifest hit. A code file that writes `types.ts` means
+// before the first global hit. A code file that writes `types.ts` means
 // the `types.ts` sitting NEXT TO IT — and several `types.ts` exist across the js/
-// packages, so a blind manifest lookup would resolve to the wrong one. Falls back
-// to the global (manifest-first) resolver for markdown docs, whose citations are
+// packages, so a blind global lookup would resolve to the wrong one. Falls back
+// to the global resolver for markdown docs, whose citations are
 // repo-relative rather than package-relative.
 function resolveBasenameNear(base, docPath) {
   if (docPath) {
@@ -1572,7 +1544,7 @@ function reverify(claim) {
 
   if (claim.type === "path") {
     // The js-tests.yml case: re-check the literal path, both at repo root and
-    // as-written against the manifest, INDEPENDENTLY of the first pass.
+    // as-written via pathExists, INDEPENDENTLY of the first pass.
     const lit = claim.target.literal;
     const cleanAbs = join(ROOT, lit.replace(/\/+$/, ""));
     const survives = !(pathExists(lit) || existsSync(cleanAbs));
@@ -1799,9 +1771,8 @@ export function runVerify(docs) {
   return { docs: results, confidenceDist, humanQueue };
 }
 
-// Optional byproduct: doc → [referenced repo files] map, for drift-gating from
-// the manifest WITHOUT mutating manifest.json's schema. Written only on
-// --emit-refs. Lets CI re-verify just the docs whose referenced files changed.
+// Optional byproduct: doc → [referenced repo files] map, for drift-gating.
+// Written only on --emit-refs. Lets CI re-verify just the docs whose referenced files changed.
 function buildDocRefs(docs) {
   const refs = {};
   for (const relDoc of docs) {

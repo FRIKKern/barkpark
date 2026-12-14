@@ -1,17 +1,14 @@
 /**
  * Tests for `corpusGraphUrl` — the ONE flat `/v1/graph` URL `lib/graph.ts`
- * calls for the landing's corpus graph (task-96fc3fb4fb41d242 /
- * task-c75c726062c0fc0c, the same defect filed twice).
+ * calls for the landing's corpus graph.
  *
  * THE CASE THAT MATTERS is the SCOPED base. `web/` is deployed today against a
- * bare origin, so the old concatenation and the origin derivation agree and no
- * current environment exercises the difference — the defect is LATENT, not
- * live. The moment web is pointed at the managed deploy path's scoped
- * `BARKPARK_API_URL` (`<origin>/w/:ws/p/:proj`), concatenation produces
- * `…/w/ws/p/proj/v1/graph`, which 404s, and the landing renders an EMPTY graph
- * with no error. `templates/search-starter/lib/graph.ts` was fixed for exactly
- * that (PR #3842, live-caught: the health gate refused the deploy); web/ never
- * got the fix.
+ * bare origin, where plain concatenation and the origin derivation agree. Pointed
+ * at the managed deploy path's scoped `BARKPARK_API_URL`
+ * (`<origin>/w/:ws/p/:proj`), concatenation would produce
+ * `…/w/ws/p/proj/v1/graph`, which 404s, and the landing would render an EMPTY
+ * graph with no error. `templates/search-starter/lib/graph.ts` derives the
+ * origin the same way.
  *
  * The flat case is asserted alongside so the derivation cannot regress the
  * shape that IS in production.

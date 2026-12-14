@@ -18,10 +18,10 @@ const src = (p) => fileURLToPath(new URL(p, import.meta.url))
 // ── THE FINDER, vendored VERBATIM from templates/search-starter ──────────────
 // It is Next.js code. On this STATIC target we re-point its four Next module
 // specifiers with Vite aliases + inline its 11 module-scope `process.env` reads
-// with `define`, so ZERO vendored source is edited (charter D43). Live search's
-// WebSocket URL/token are DERIVED here (D38) — WS_URL is always the API origin +
-// /socket; the token gates the live path (empty → the finder rides the flat
-// HTTP interceptor, both engines still work).
+// with `define`, so ZERO vendored source is edited and the copy stays
+// byte-identical. Live search's WebSocket URL/token are DERIVED here — WS_URL is
+// always the API origin + /socket; the token gates the live path (empty → the
+// finder rides the flat HTTP interceptor, both engines still work).
 const apiUrl = (process.env.BARKPARK_API_URL || '').trim()
 const apiOrigin = (() => {
   try {
@@ -37,15 +37,15 @@ const docType = (process.env.BARKPARK_DOC_TYPE || '').trim()
 /**
  * BARKPARK_TOKEN is inlined into the CLIENT bundle below (as
  * NEXT_PUBLIC_BARKPARK_WS_TOKEN) so the live-search WebSocket can join from the
- * browser. That is safe for a `public-read` token by design (D38) — and a
- * loaded gun for any other kind.
+ * browser. That is safe for a `public-read` token by design — and a loaded
+ * gun for any other kind.
  *
  * The trap is sharp: BARKPARK_TOKEN is the SAME variable name the Next edition
  * uses for STRICTLY SERVER-SIDE reads, where its own `lib/bp-env.ts` documents
  * it as "NEVER NEXT_PUBLIC". Anyone carrying a working .env across templates —
  * or reaching for the admin token they already have — publishes it to every
- * visitor. Live-caught exactly that way during the parity work: an admin token
- * landed in five files under dist/ and in a visible wss:// URL.
+ * visitor: an admin token would land in the files under dist/ and in a
+ * visible wss:// URL.
  *
  * So the token is VERIFIED before it is baked, against the server's own
  * answer (GET /v1/capabilities?token=1 → `auth_tier` "admin" | "write" |

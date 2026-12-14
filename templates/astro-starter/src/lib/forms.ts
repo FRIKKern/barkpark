@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Barkpark contributors
 //
-// The contact form's opt-in (task-71082f5541c13b53, N-08). Two halves, one
+// The contact form's opt-in. Two halves, one
 // module, no dependencies:
 //
 //   BUILD time  `resolveFormsUrl(env)` reads BARKPARK_FORMS_URL. The deploy

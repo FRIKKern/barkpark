@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { fail, failed, FAULT } from "./state.mjs";
 import { here } from "./part-colour-ledger.mjs";
 
-// ── Part F: theme compiler characterization (charter D12/D13/D14/D21) ─────────
+// ── Part F: theme compiler characterization ──────────────────────────────────
 // The non-negotiable gate that guards the whole theme system: the compiler
 // (design/derive.mjs) fed the authored evergreen skin (design/themes/evergreen.json)
 // must reproduce design/tokens.json's theme-varying color slots BYTE-FOR-BYTE. A
@@ -48,15 +48,15 @@ const failedBeforeF = failed;
 const OVERRIDE_COUNT_FROZEN = { evergreen: 79, ember: 3, fjord: 3, charple: 2, iris: 0, neutral: 9 };
 
 // Part F characterization GROUND TRUTH is design/tokens.json read STRAIGHT FROM
-// DISK — never the `tokens` singleton re-exported by emit.mjs. Since the w4 seam
-// (charter D22) emit.mjs now overlays derive(evergreen) onto its exported color
-// tree, comparing derive against `emit.tokens` would compare derive against derive
-// (vacuous green). The raw file is the frozen mirror; comparing derive against it
-// keeps the byte gate honest.
+// DISK — never the `tokens` singleton re-exported by emit.mjs. emit.mjs
+// overlays derive(evergreen) onto its exported color tree, so comparing derive
+// against `emit.tokens` would compare derive against derive (vacuous green).
+// The raw file is the frozen mirror; comparing derive against it keeps the byte
+// gate honest.
 const rawTokensDisk = JSON.parse(readFileSync(join(here, "tokens.json"), "utf8"));
 
 // tokens-side leaf reader: every theme-varying family lives under color.* in the
-// RAW on-disk tokens (ts-w3c moved paperEmail/paperCallout there — #1707).
+// RAW on-disk tokens (paperEmail/paperCallout included).
 const tokenSlot = (path) =>
   path.split(".").reduce((o, k) => (o == null ? undefined : o[k]), rawTokensDisk.color);
 

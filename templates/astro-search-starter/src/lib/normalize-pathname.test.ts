@@ -1,8 +1,8 @@
 // The path vocabulary contract between the byte-locked finder and the Astro
 // shims — dep-free `node --test`, no browser, no React.
 //
-// WHY THIS EXISTS. finder.tsx is copied byte-identically from the Next edition
-// (D44), and it decides whether a result row is the OPEN one with:
+// WHY THIS EXISTS. finder.tsx is copied byte-identically from the Next edition,
+// and it decides whether a result row is the OPEN one with:
 //
 //     pathname === hit.href || pathname === `/d/${hit.type}/${hit.slug}`
 //

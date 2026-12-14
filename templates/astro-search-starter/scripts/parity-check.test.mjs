@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // parity-check.test.mjs — the proof that the parity comparator CAN LOSE.
 //
-// WHY THIS FILE EXISTS (task-4282890c59de377e). The CI step
+// WHY THIS FILE EXISTS. The CI step
 // "Query-parity control (same tree, stub corpus)" used to run parity-check
 // --write and then --compare against the SAME stub in the SAME run. Nothing
 // changed between the two calls, so no input CI ever constructed could reach

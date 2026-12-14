@@ -1,11 +1,10 @@
-// The map's sample-vs-live provenance, pinned (task-fe4648fa743ab0a6).
+// The map's sample-vs-live provenance, pinned.
 //
-// THE DEFECT: `fetchListings()` ended in three silent substitutions of the
-// bundled sample rows for the operator's data — unconfigured, empty, and a bare
-// `catch {}` that swallowed the CAUSE. With `LISTINGS_TYPE` configured, a
-// broken upstream drew exactly the same map as a working one: no flag, no
-// badge, not one log line. A legitimately EMPTY corpus was substituted
-// identically, so a correct empty state could not be told from a populated one.
+// THE DEFECT CLASS: `fetchListings()` substitutes the bundled sample rows for
+// the operator's data in three cases — unconfigured, empty, and failed. If
+// those substitutions are silent, a broken upstream with `LISTINGS_TYPE`
+// configured draws exactly the same map as a working one (no flag, no badge,
+// not one log line), and an EMPTY corpus cannot be told from a populated one.
 //
 // This is the DISTRIBUTABLE artifact — every scaffolded project inherits it —
 // so the decision is tested where it ships. `resolveListings` lives in

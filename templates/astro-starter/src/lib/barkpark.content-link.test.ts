@@ -19,7 +19,7 @@ const { resolveEnv, fetchFlagshipDoc, flagshipMarkers, createBarkparkClient } =
  * kills `astro build` with exit 1 and produces no artifact at all. Until this
  * file, the astro-starter and the next-starter — the same adapter for two
  * frameworks — carried OPPOSITE 404 policies: next caught
- * `BarkparkNotFoundError` and rendered honest-empty (wave-7 D72), astro let it
+ * `BarkparkNotFoundError` and rendered honest-empty, astro let it
  * propagate and crashed the build.
  *
  *   200-empty        (reachable type, zero docs)  -> { doc: null }, marker ''

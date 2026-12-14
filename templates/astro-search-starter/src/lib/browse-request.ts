@@ -2,7 +2,7 @@
 // decision worth its own module.
 //
 // ─────────────────────────────────────────────────────────────────────────────
-//  THE LIVE FINDING (task-eb8cd26d8d8d171c)
+//  THE LIVE FINDING
 // ─────────────────────────────────────────────────────────────────────────────
 //  `bp.ts → browseSeed` baked the first-paint browse landing by calling the
 //  FLAT search route at the bare origin:
