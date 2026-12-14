@@ -49,7 +49,7 @@ tree differs from the derived evergreen theme, so both must move together.
 |---|---|
 | `themes/` | Theme inputs (`evergreen` is the default); `derive.mjs` expands each |
 | `marks/` | The dog marks: `charts.mjs` describes them, `emit.mjs` draws `out/`, `check.mjs` compares |
-| `fixtures/` | Test fixtures; `theme-nesting-harness.html` is a by-hand browser page |
+| `fixtures/` | Test fixtures (`theme-fixture.json`) |
 | `handover/` | A frozen design-agency handover; one `tokens.json` in it is read by `agency-provenance.test.mjs` |
 
 ## What runs in CI
