@@ -7,8 +7,8 @@ defmodule Barkpark.PortableDoc.Patch.Seam1 do
 
   This is the verbs' gate, not the format's validator. What a stored document
   may hold is `Barkpark.PortableDoc.Validate.PlaceLayout`'s call, checked on the
-  write (`Validate.NewErrors`), as for every other op. The two differ: this one
-  wants grid token names and lets a place leave out `z`; `PlaceLayout` wants `z`.
+  write (`Validate.NewErrors`), as for every other op. This gate additionally
+  requires grid token names. Both checks allow a place to omit `z`.
 
   A finding is `%{code: String.t(), path: String.t(), message: String.t()}`,
   with the JS code, dotted path and message. Pure; never raises.

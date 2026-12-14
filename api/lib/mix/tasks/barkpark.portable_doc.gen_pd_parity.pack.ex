@@ -13,6 +13,7 @@ defmodule Mix.Tasks.Barkpark.PortableDoc.GenPdParity.Pack do
       email.html                       the :email golden (GenGoldenEmail.render/0)
       css/paper-surface.css            the served (comment-stripped) surface stylesheet
       css/code-tokens.css              the served code-token rules
+      css/place.css                    responsive placement rules for article sections
       ops/<verb>.json                  before + op + after for each of the 14 edit verbs
       place/<scene>.json               the 10 place-section goldens, verbatim
       nested-list-carriers.json        the nested-list carrier fixture, verbatim
@@ -183,6 +184,7 @@ defmodule Mix.Tasks.Barkpark.PortableDoc.GenPdParity.Pack do
           {"email.html", GenGoldenEmail.render()},
           {"css/paper-surface.css", served_css("paper-surface.css")},
           {"css/code-tokens.css", served_css("code-tokens.css")},
+          {"css/place.css", served_css("place.css")},
           {"nested-list-carriers.json", File.read!(@carriers)},
           {"limit-docs.json", File.read!(Limits.fixture())},
           {"canvas-forbidden-classes.json", json(canvas_forbidden())}

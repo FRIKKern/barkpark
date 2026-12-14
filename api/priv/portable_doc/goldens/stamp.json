@@ -83,6 +83,7 @@
     "canvas-forbidden-classes.json": "89f29c11c518f4bdf664b12856c0131ec05abb25fb7f666b08ac12e6a0e75076",
     "css/code-tokens.css": "c2228bc03e6b4a8184341ea54249fb715507a6b9886c209b470bf3c5d910689c",
     "css/paper-surface.css": "b16a97c03e69b17b90ef624ec87d983d6a77e5634803c7d0a652607b31557421",
+    "css/place.css": "18c60b6525845a1b5605456c6caf4b1ee15545035526eb611423385e732dbb59",
     "email.html": "d1bbb210a0004a821e7351f207c6e93ddf71fc12d72c090de5d8fe2fa8a291d7",
     "fragments.json": "039b56eef3d20802952b44f28e8ab5bcbae63ad383ff1f32096249faf2bee574",
     "from-markdown/diagram-caption.json": "46b100c61c1247460535c89d08caa0ba6a55a77e649d7b95362dc143867ab0ca",
@@ -175,10 +176,10 @@
     "ops/replace-block.json": "6d080b29f857c6f4803206bf5528ff6c26636b951537d57517f8cc64eeefc8b2",
     "ops/turn-into.json": "8a6d397a3c44f75134ec486000b8406abbe7118d979a672bda3ab89e28b7efcd",
     "ops/unrelate.json": "841c0c1841eade666a8b8e4669d5ddcb142f805c0f2eed981152042783b8dd4d",
-    "pages/dark-en.html": "d980f65c7b3fd421c5b66c64e0985a683bba24408020525d4e5910784ac656fc",
-    "pages/dark-nb-NO.html": "01776d7248f9b0b36c2978a7ba27cbb3a74df023561b4b5a9d78d2649d5589d8",
-    "pages/light-en.html": "fc11a8a3a10da8b703e0deb59f79cd312a4589535ce6663f4ac947925fab862f",
-    "pages/light-nb-NO.html": "c6a48c855949ad0450a1b71e8462760ddd61cbb46ceb5a8f0d413297ddbe202c",
+    "pages/dark-en.html": "7e79692480d64262c312b188209c773b927d4d6607c929815b4a97246589fc80",
+    "pages/dark-nb-NO.html": "73966f3cd6e7a5488910b3d22d6740bd45fb21c0419d16aeabb5de4953a17406",
+    "pages/light-en.html": "9a3e9abd40685e9eadb1f05a11c3f61b8bbfc8d84714a336c1f83d24626a9699",
+    "pages/light-nb-NO.html": "7dc543bceac84405af895da888ec42aeaea21c67bd65cffbd1a7e1dd7d9facd5",
     "place/01-hero.json": "7753bac887fd5ecc2e81bb86239028538cea35f8f35a7b1ee04462e8b3dc6355",
     "place/02-text-image.json": "501e70325cd0dd81b1a814f1c24eb3a085837f51363241decff5428150cf6ca8",
     "place/03-cards.json": "4dcebd111fca0dddde031c8dca84720eb2fd0ccec4b2f0dffe5a533ccff97206",
@@ -210,7 +211,7 @@
     "test/support/fixtures/nested-list-carriers.json",
     "test/support/fixtures/portable-doc-limits.json"
   ],
-  "inputs_sha256": "1a6d8738b1d2db34e5486a408293541a34e3d9107f2e9dbde4e64eecf743d637",
-  "render_version": "af767417fa775575579c483332361a3c01c0cf87637d820cbae4405f3e983ef0",
-  "stylesheet_sha256": "ca48e6480a2812f6b6709a24f131c8ef6808c1a22f383555990902fb5fd85660"
+  "inputs_sha256": "97891dcd48a662dafc1148705cc10c7579cbffdac342f87d26d6141a3f0600c8",
+  "render_version": "88ac4676cd326bb623468ead36396015daf5934c1c6e758393bcb09c1244b7e9",
+  "stylesheet_sha256": "c69495379132067d89088d86e9a94c56c6a3635b51cd931b50a98a813f2e48ff"
 }

@@ -49,7 +49,8 @@ defmodule Barkpark.PortableDoc.Render.DocumentTest do
       # bg keeps its `var(--paper-bg-deep, …)` inline value as the no-CSS
       # fallback; frozen here too.
       expected =
-        "<!doctype html><html data-theme=\"light\"><head><meta charset=\"utf-8\"><style>" <>
+        "<!doctype html><html data-theme=\"light\"><head><meta charset=\"utf-8\">" <>
+          ~s(<meta name="viewport" content="width=device-width, initial-scale=1"><style>) <>
           Stylesheet.css() <>
           "</style></head>" <>
           "<body class=\"bp-paper-surface\" style=\"background:var(--paper-bg-deep, #eaf1ee);margin:0;padding:0;\">" <>
