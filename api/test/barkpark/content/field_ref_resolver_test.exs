@@ -1,0 +1,346 @@
+defmodule Barkpark.Content.FieldRefResolverTest do
+  use Barkpark.DataCase, async: true
+
+  import Barkpark.TenancyFixtures
+
+  alias Barkpark.Content.{Document, FieldRefResolver, ScheduledPublish, SchemaDefinition}
+  alias Barkpark.{QueryCounter, Tenancy}
+
+  setup do
+    workspace = create_workspace!()
+    project = create_project!(workspace)
+    scope = scope!(workspace, project)
+    schema!(scope)
+    %{workspace: workspace, project: project, scope: scope}
+  end
+
+  defp scope!(workspace, project, slug \\ "production") do
+    {:ok, dataset} = Tenancy.get_or_create_dataset(project, slug)
+    %{workspace_id: workspace.id, project_id: project.id, dataset: slug, dataset_id: dataset.id}
+  end
+
+  defp schema!(scope, attrs \\ %{}) do
+    fields = [%{"name" => "secret", "type" => "string", "visibility" => "private"}]
+    defaults = %{name: "post", title: "Post", fields: fields, visibility: "public"}
+    Repo.insert!(struct!(SchemaDefinition, scope |> Map.merge(defaults) |> Map.merge(attrs)))
+  end
+
+  defp source!(scope, id, content, attrs \\ %{}) do
+    defaults = %{
+      doc_id: id,
+      type: "post",
+      content: content,
+      status: "published",
+      rev: "rev-#{id}"
+    }
+
+    Repo.insert!(struct!(Document, scope |> Map.merge(defaults) |> Map.merge(attrs)))
+  end
+
+  defp ref(id, path \\ "/field", node_id \\ nil, type \\ "post") do
+    %{
+      "type" => "field-ref",
+      "doc_id" => id,
+      "doc_type" => type,
+      "path" => path,
+      "id" => node_id || "ref-#{id}"
+    }
+  end
+
+  defp resolve(scope, page) do
+    FieldRefResolver.resolve(page, scope.dataset,
+      workspace_id: scope.workspace_id,
+      project_id: scope.project_id
+    )
+  end
+
+  defp schedule!(scope, id, seconds, status \\ "scheduled") do
+    Repo.insert!(%ScheduledPublish{
+      workspace_id: scope.workspace_id,
+      project_id: scope.project_id,
+      dataset: scope.dataset,
+      type: "post",
+      doc_id: id,
+      status: status,
+      principal_type: "api_token",
+      principal_id: Ecto.UUID.generate(),
+      publish_at: DateTime.add(DateTime.utc_now(), seconds, :second)
+    })
+  end
+
+  for count <- [1, 100] do
+    test "one SQL statement for #{count} targets, with values and frozen revisions", %{
+      scope: scope
+    } do
+      ids = Enum.map(1..unquote(count), &"doc-#{&1}")
+      for id <- ids, do: source!(scope, id, %{"field" => id})
+      page = %{"body" => %{"blocks" => Enum.map(ids, &ref/1)}}
+
+      {result, queries} = QueryCounter.count(fn -> resolve(scope, page) end)
+      assert queries <= 4
+      assert queries == 1
+      assert {:ok, %{values: values, source_revisions: revisions}} = result
+      assert values == Map.new(ids, &{"ref-#{&1}", &1})
+      assert revisions == Map.new(ids, &{&1, "rev-#{&1}"})
+    end
+  end
+
+  test "four batches cover 100 targets across four depths", %{scope: scope} do
+    for branch <- 1..25, depth <- 1..4 do
+      field = if depth == 4, do: branch, else: ref("#{branch}-#{depth + 1}")
+      source!(scope, "#{branch}-#{depth}", %{"field" => field})
+    end
+
+    page = for branch <- 1..25, do: ref("#{branch}-1")
+    assert {{:ok, result}, 4} = QueryCounter.count(fn -> resolve(scope, page) end)
+    assert result.values == Map.new(1..25, &{"ref-#{&1}-1", &1})
+    assert map_size(result.source_revisions) == 100
+    assert result.source_revisions["25-4"] == "rev-25-4"
+  end
+
+  test "a fifth hop fails without a fifth query, even with a shorter route to the leaf", %{
+    scope: scope
+  } do
+    for depth <- 1..4, do: source!(scope, "#{depth}", %{"field" => ref("#{depth + 1}")})
+    source!(scope, "5", %{"field" => "end"})
+
+    for page <- [[ref("1")], [ref("5"), ref("1")]] do
+      assert {{:error, {:max_depth, 4}}, 4} = QueryCounter.count(fn -> resolve(scope, page) end)
+    end
+  end
+
+  test "the page limit counts distinct paths and includes transitive targets", %{scope: scope} do
+    page = for index <- 1..101, do: ref("many", "/#{index}", "id-#{index}")
+
+    assert {{:error, {:too_many_targets, 100}}, 0} =
+             QueryCounter.count(fn -> resolve(scope, page) end)
+
+    source!(scope, "parent", %{"field" => Enum.take(page, 100)})
+
+    assert {{:error, {:too_many_targets, 100}}, 1} =
+             QueryCounter.count(fn -> resolve(scope, ref("parent")) end)
+  end
+
+  test "same source at different paths and shared targets are not cycles", %{scope: scope} do
+    legacy = %{"type" => "field-reference", "value" => ref("missing")}
+    source!(scope, "item", %{"field" => [ref("item", "/price"), legacy], "price" => 19})
+    source!(scope, "other", %{"field" => %{"price" => ref("item", "/price")}})
+    page = [ref("item"), ref("other"), ref("item", "/field", "again")]
+
+    assert {{:ok, result}, 1} = QueryCounter.count(fn -> resolve(scope, page) end)
+
+    assert result.values == %{
+             "ref-item" => [19, legacy],
+             "again" => [19, legacy],
+             "ref-other" => %{"price" => 19}
+           }
+
+    assert result.source_revisions == %{"item" => "rev-item", "other" => "rev-other"}
+  end
+
+  test "legacy field-reference is opaque and costs no queries", %{scope: scope} do
+    legacy = %{"type" => "field-reference", "value" => ref("missing")}
+
+    assert QueryCounter.count(fn -> resolve(scope, [legacy]) end) ==
+             {{:ok, %{values: %{}, source_revisions: %{}}}, 0}
+  end
+
+  test "cycles report the closed target chain, including direct loops", %{scope: scope} do
+    source!(scope, "first", %{"field" => ref("second")})
+    source!(scope, "second", %{"field" => ref("first")})
+    source!(scope, "self", %{"field" => ref("self")})
+    first = {"post", "first", "/field"}
+    second = {"post", "second", "/field"}
+    assert {:error, {:cycle, [^first, ^second, ^first]}} = resolve(scope, ref("first"))
+    assert {:error, {:cycle, [target, target]}} = resolve(scope, ref("self"))
+  end
+
+  test "JSON Pointer preserves object keys, escapes, empty tokens, arrays and JSON null", %{
+    scope: scope
+  } do
+    content = %{
+      "a/b" => %{"~key" => [%{"01" => false}, nil]},
+      "" => 0,
+      "~1" => "literal",
+      "*" => [1]
+    }
+
+    source!(scope, "item", content)
+    paths = ["", "/a~1b/~0key/0/01", "/a~1b/~0key/1", "/", "/~01", "/*"]
+    page = for path <- paths, do: ref("item", path, "node#{path}")
+    assert {:ok, result} = resolve(scope, page)
+
+    assert result.values ==
+             Map.new(Enum.zip(paths, [content, false, nil, 0, "literal", [1]]), fn {path, value} ->
+               {"node#{path}", value}
+             end)
+  end
+
+  test "invalid escapes, missing keys, wildcards and noncanonical array indices are errors", %{
+    scope: scope
+  } do
+    source!(scope, "item", %{"a" => [42]})
+
+    for path <- ["a", "#/a", "/a~", "/~3"] do
+      assert {:error, {:invalid_pointer, ^path}} = resolve(scope, ref("item", path))
+    end
+
+    for path <- ["/missing", "/a/0/key", "/a/*", "/a/-1", "/a/00", "/a/+0", "/a/1", "/a/-"] do
+      assert {:error, {:unavailable_field, "item", ^path}} = resolve(scope, ref("item", path))
+    end
+  end
+
+  test "rejects malformed nodes, duplicate node IDs, embedded values and scope overrides", %{
+    scope: scope
+  } do
+    node = ref("source")
+
+    for key <- ~w(id doc_type doc_id path) do
+      assert {:error, :invalid_reference} = resolve(scope, Map.delete(node, key))
+    end
+
+    for key <- ~w(value workspace_id project_id dataset) do
+      assert {:error, :invalid_reference} = resolve(scope, Map.put(node, key, "other"))
+    end
+
+    assert {:error, {:duplicate_id, "ref-source"}} = resolve(scope, [node, node])
+  end
+
+  test "missing and invalid caller scope never fall back to default or global rows", %{
+    scope: scope
+  } do
+    for opts <- [
+          [],
+          [workspace_id: scope.workspace_id],
+          [project_id: scope.project_id],
+          [project_id: "bad", workspace_id: scope.workspace_id]
+        ] do
+      assert {:error, :invalid_scope} = FieldRefResolver.resolve(ref("item"), scope.dataset, opts)
+    end
+  end
+
+  test "workspace, project, dataset and type must all match, including nested sources", ctx do
+    foreign = create_workspace!()
+
+    scopes = [
+      scope!(foreign, create_project!(foreign)),
+      scope!(ctx.workspace, create_project!(ctx.workspace)),
+      scope!(ctx.workspace, ctx.project, "other")
+    ]
+
+    for other <- scopes do
+      schema!(other)
+      source!(other, "foreign", %{"field" => "hidden"})
+      source!(other, "local", %{"field" => "wrong"})
+    end
+
+    source!(ctx.scope, "local", %{"field" => "right", "link" => ref("foreign")})
+    assert {:ok, %{values: %{"ref-local" => "right"}}} = resolve(ctx.scope, ref("local"))
+    assert {:error, {:unavailable, "foreign"}} = resolve(ctx.scope, ref("local", "/link"))
+
+    assert {:error, {:unavailable, "local"}} =
+             resolve(ctx.scope, ref("local", "/field", "node", "book"))
+  end
+
+  test "unknown, deleted, draft, unpublished and plugin-managed rows abort the entire page", %{
+    scope: scope
+  } do
+    source!(scope, "ok", %{"field" => "safe"})
+    source!(scope, "deleted", %{"field" => "gone"}) |> Repo.delete!()
+    source!(scope, "drafts.only", %{"field" => "draft"}, %{status: "draft"})
+    source!(scope, "drafts.prefixed", %{"field" => "bad"})
+    source!(scope, "draft", %{"field" => "bad"}, %{status: "draft"})
+    source!(scope, "archived", %{"field" => "bad"}, %{status: "archived"})
+    source!(scope, "plugin", %{"field" => "hidden"}, %{plugin_managed: true})
+
+    for id <- ~w(missing deleted only drafts.only drafts.prefixed draft archived plugin) do
+      assert {:error, {:unavailable, ^id}} = resolve(scope, [ref("ok"), ref(id)])
+    end
+  end
+
+  test "requires a public schema, an unowned row and a fully public field", %{scope: scope} do
+    schema!(scope, %{name: "hidden", visibility: "private"})
+
+    for type <- ["hidden", "unknown"] do
+      source!(scope, type, %{"field" => "private"}, %{type: type})
+      assert {:error, {:unavailable, ^type}} = resolve(scope, ref(type, "/field", "node", type))
+    end
+
+    owner = Barkpark.AccountsFixtures.register_user("#{Ecto.UUID.generate()}@example.org")
+    source!(scope, "owned", %{"field" => "private"}, %{owner_id: owner.id})
+    assert {:error, {:unavailable, "owned"}} = resolve(scope, ref("owned"))
+    source!(scope, "mixed", %{"secret" => "hidden"}, %{title: "public"})
+    assert {:ok, %{values: %{"ref-mixed" => "public"}}} = resolve(scope, ref("mixed", "/title"))
+
+    for path <- ["/secret", ""] do
+      assert {:error, {:unavailable_field, "mixed", ^path}} = resolve(scope, ref("mixed", path))
+    end
+  end
+
+  test "a manifest cannot pin two source types under one document ID", %{scope: scope} do
+    schema!(scope, %{name: "book"})
+    book = ref("same", "/field", "book-ref", "book")
+    source!(scope, "same", %{"field" => "book"}, %{type: "book", rev: "book-rev"})
+    source!(scope, "same", %{"field" => book})
+    assert {:ok, %{source_revisions: %{"same" => "book-rev"}}} = resolve(scope, book)
+    assert {:error, {:ambiguous_source, "same"}} = resolve(scope, [book, ref("same")])
+    assert {:error, {:ambiguous_source, "same"}} = resolve(scope, ref("same"))
+  end
+
+  test "redaction never silently drops a private descendant from a requested object", %{
+    scope: scope
+  } do
+    hidden = %{"name" => "notes", "type" => "string", "visibility" => "owner_only"}
+    fields = [%{"name" => "details", "type" => "object", "fields" => [hidden]}]
+    schema!(scope, %{name: "book", fields: fields})
+
+    source!(scope, "book", %{"details" => %{"notes" => "hidden", "year" => 2026}}, %{type: "book"})
+
+    for path <- ["/details", "/details/notes"] do
+      assert {:error, {:unavailable_field, "book", ^path}} =
+               resolve(scope, ref("book", path, "node", "book"))
+    end
+
+    assert {:ok, %{values: %{"node" => 2026}}} =
+             resolve(scope, ref("book", "/details/year", "node", "book"))
+  end
+
+  test "workspace-wide schedules also block future publication", %{scope: scope} do
+    source!(scope, "future", %{"field" => "hidden"})
+    schedule!(%{scope | project_id: nil}, "future", 3600)
+    assert {:error, {:unavailable, "future"}} = resolve(scope, ref("future"))
+  end
+
+  test "scheduled future publishes fail closed at any depth, not cancelled or past schedules", %{
+    scope: scope
+  } do
+    source!(scope, "parent", %{"field" => ref("future")})
+    for id <- ~w(future past cancelled), do: source!(scope, id, %{"field" => id})
+    schedule!(scope, "future", 3600)
+    schedule!(scope, "past", -3600)
+    schedule!(scope, "cancelled", 3600, "cancelled")
+    assert {:error, {:unavailable, "future"}} = resolve(scope, ref("parent"))
+
+    assert {:ok, %{values: %{"ref-past" => "past", "ref-cancelled" => "cancelled"}}} =
+             resolve(scope, [ref("past"), ref("cancelled")])
+  end
+
+  test "content embargoes and invalid dates cannot disclose a published value", %{scope: scope} do
+    future = DateTime.add(DateTime.utc_now(), 3600) |> DateTime.to_iso8601()
+
+    for {id, value} <- [
+          {"embargo_until", future},
+          {"publishAt", future},
+          {"publish_at", "bad"},
+          {"private", true},
+          {"deleted", true},
+          {"visibility", "private"}
+        ] do
+      source!(scope, id, %{"field" => "hidden", id => value})
+      assert {:error, {:unavailable, ^id}} = resolve(scope, ref(id))
+    end
+
+    source!(scope, "released", %{"field" => 5, "embargo_until" => "2020-01-01T01:00:00+01:00"})
+    assert {:ok, %{values: %{"ref-released" => 5}}} = resolve(scope, ref("released"))
+  end
+end
