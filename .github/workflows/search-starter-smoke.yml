@@ -120,9 +120,11 @@ jobs:
       # Adding a spec reds with `raise the floor to 13`; bump it here.
       # Raised 4 -> 12 (measured 2026-09-18: 12 files, 93 tests). The stale 4
       # let 8 files and 51 tests be deleted with this job still green.
+      # Raised 12 -> 14 (2026-12-14): 13 files were already discovered, plus
+      # lib/pin-bounds.test.ts (the map's label/radius bounds).
       - name: Run the finder unit specs
         working-directory: templates/search-starter
-        run: node ../../scripts/node-test-floor.mjs --floor 12 'lib/**/*.test.ts'
+        run: node ../../scripts/node-test-floor.mjs --floor 14 'lib/**/*.test.ts'
 
   graph-smoke:
     name: Corpus graph renders, and a phone gets none of it (headless chromium)

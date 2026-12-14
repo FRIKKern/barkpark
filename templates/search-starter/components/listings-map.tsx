@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { Listing } from "@/lib/listings-data";
 import type { GraphMatch } from "@/lib/hovered-doc-context";
 import { canvas } from "@/lib/tokens.gen";
+import { pinLabelText, pinRadius } from "@/lib/pin-bounds";
 
 /** Compose an alpha variant of an emitted `hsl(H S% L%)` token for Canvas2D
  *  (`hsl(H S% L% / a)`), so no fixed rgba/hex literal lives in this file. */
@@ -295,7 +296,10 @@ export function ListingsMap({
       ctx.font =
         "600 12px ui-sans-serif, system-ui, -apple-system, Segoe UI, sans-serif";
       const padX = 7;
-      const tw = ctx.measureText(text).width;
+      // Bound the text BEFORE measuring it — `measureText` and `fillText` both
+      // cost time proportional to the string, every frame the pin is lit.
+      const label = pinLabelText(text);
+      const tw = ctx.measureText(label).width;
       const bw = tw + padX * 2;
       const bh = 22;
       let bx = x - bw / 2;
@@ -314,7 +318,7 @@ export function ListingsMap({
       ctx.fill();
       ctx.fillStyle = canvas.primaryFg;
       ctx.textBaseline = "middle";
-      ctx.fillText(text, bx + padX, by + bh / 2 + 0.5);
+      ctx.fillText(label, bx + padX, by + bh / 2 + 0.5);
       ctx.restore();
     },
     [],
@@ -367,8 +371,15 @@ export function ListingsMap({
 
         const weight = matchMap?.get(l.id);
         const dim = matchMap != null && weight === undefined;
-        const r = dim ? 4.5 : 5.5 + (weight ? weight * 2.5 : 0);
-        drawPin(ctx, x, y, r, dim ? MARKER_DIM : MARKER, dim, false);
+        drawPin(
+          ctx,
+          x,
+          y,
+          pinRadius(dim, weight),
+          dim ? MARKER_DIM : MARKER,
+          dim,
+          false,
+        );
       }
 
       // Second pass: lit pins on top, with label.
