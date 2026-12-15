@@ -37,6 +37,19 @@ defmodule BarkparkWeb.Integration.SessionIdempotencyTest do
     assert count(ctx.key) == 1
   end
 
+  test "only the original response sends cookies, even when it sets several", ctx do
+    cookies = [{"set-cookie", "first=1"}, {"set-cookie", "second=2"}]
+    first = post(prepend_resp_headers(ctx.browser, cookies), ctx.path, ctx.body)
+    assert first.status == 200
+    assert "first=1" in get_resp_header(first, "set-cookie")
+    assert "second=2" in get_resp_header(first, "set-cookie")
+
+    retry = post(browser(ctx.user, ctx.key), ctx.path, ctx.body)
+    assert_replay(first, retry)
+    refute "first=1" in get_resp_header(retry, "set-cookie")
+    refute "second=2" in get_resp_header(retry, "set-cookie")
+  end
+
   test "CSRF, quota and membership gates still run before replay", ctx do
     assert post(ctx.browser, ctx.path, ctx.body).status == 200
 

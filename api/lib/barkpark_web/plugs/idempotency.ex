@@ -244,8 +244,14 @@ defmodule BarkparkWeb.Plugs.Idempotency do
     end)
   end
 
-  defp receipt_headers(%{private: %{verified_account_id: _}} = sent),
-    do: Enum.reject(sent.resp_headers, fn {name, _} -> name == "set-cookie" end)
+  # Plug deletes one occurrence at a time. Strip every cookie from the receipt
+  # while leaving the original response intact.
+  defp receipt_headers(%{private: %{verified_account_id: _}} = sent) do
+    case get_resp_header(sent, "set-cookie") do
+      [] -> sent.resp_headers
+      _ -> sent |> delete_resp_header("set-cookie") |> receipt_headers()
+    end
+  end
 
   defp receipt_headers(sent), do: sent.resp_headers || []
 
