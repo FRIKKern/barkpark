@@ -197,8 +197,21 @@ defmodule Barkpark.PortableDoc.Validate.Schema do
   defp not_shaped!(key, shape, at),
     do: raise(ArgumentError, "schema #{key} at #{show(at)} is not #{shape}")
 
+  # FieldRef enforces these two rules in the value walk. Keep rejecting
+  # other uses of keywords the general schema walk cannot enforce.
+  defp field_ref_rule?(~w(definitions references field-ref), "additionalProperties", false),
+    do: true
+
+  defp field_ref_rule?(~w(definitions references field-ref properties path), "pattern", value),
+    do: value == Regex.source(Barkpark.PortableDoc.Spec.Fields.json_pointer())
+
+  defp field_ref_rule?(_, _, _), do: false
+
   defp audit!(raw, at) do
-    for {key, _} <- entries(raw), not String.starts_with?(key, "x-"), key not in @keywords do
+    for {key, value} <- entries(raw),
+        not String.starts_with?(key, "x-"),
+        key not in @keywords,
+        not field_ref_rule?(at, key, value) do
       raise ArgumentError, "unsupported schema keyword #{key} at #{show(at)}"
     end
 

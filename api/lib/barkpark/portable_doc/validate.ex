@@ -42,6 +42,7 @@ defmodule Barkpark.PortableDoc.Validate do
   @codes ~w(not_a_doc block_not_object portable_text_block missing_required_field
             unknown_block_type wrong_field_type value_not_allowed duplicate_block_id too_deep)a
   @max_depth 100
+  @max_value_depth ValueDepth.max()
 
   @external_resource Spec.path()
   @schema Spec.path()
@@ -97,7 +98,7 @@ defmodule Barkpark.PortableDoc.Validate do
   def valid_place_layout?(%{"type" => "section", "layout" => %{"mode" => "place"}} = section) do
     fields = Map.take(section, ["type", "layout"])
 
-    passes?(check_node(fields, @schema.root, "", 1, @schema, {[], []})) and
+    passes?(check_node(fields, @schema.root, "", {1, 1}, @schema, {[], []})) and
       PlaceLayout.errors(section, "") == []
   end
 
@@ -115,7 +116,7 @@ defmodule Barkpark.PortableDoc.Validate do
           {[error()], [{String.t(), String.t()}]}
   def check_top_block(block, index, schema \\ @schema) do
     path = pointer("/blocks", index)
-    {errors, ids} = check(block, schema.root, path, 0, schema, {[], []})
+    {errors, ids} = check(block, schema.root, path, {0, 3}, schema, {[], []})
     errors = Enum.reverse(errors)
     {errors ++ ValueDepth.errors(block, path, 3, stopped(errors)), Enum.reverse(ids)}
   end
@@ -125,11 +126,13 @@ defmodule Barkpark.PortableDoc.Validate do
   def duplicate_errors(ids), do: duplicates(ids)
 
   defp walk(doc, blocks, base, schema) do
+    level = if base == "", do: 2, else: 3
+
     {errors, ids} =
       blocks
       |> Enum.with_index()
       |> Enum.reduce({[], []}, fn {block, i}, acc ->
-        check(block, schema.root, pointer(base, i), 0, schema, acc)
+        check(block, schema.root, pointer(base, i), {0, level}, schema, acc)
       end)
 
     errors = Enum.reverse(errors)
@@ -157,6 +160,12 @@ defmodule Barkpark.PortableDoc.Validate do
     Enum.reverse(dups)
   end
 
+  # Inline children recurse without entering a block. Stop at the JSON
+  # depth limit too, leaving ValueDepth to report the error in walk order.
+  defp check(value, _node, _path, {_, level}, _schema, acc)
+       when level > @max_value_depth and (is_map(value) or is_list(value)),
+       do: acc
+
   defp check(value, node, path, depth, schema, acc) do
     target = deref(node, schema)
 
@@ -167,19 +176,21 @@ defmodule Barkpark.PortableDoc.Validate do
     end
   end
 
-  defp check_block(_value, path, @max_depth, _schema, acc), do: error(acc, :too_deep, path)
+  defp check_block(_value, path, {@max_depth, _}, _schema, acc), do: error(acc, :too_deep, path)
 
   defp check_block(value, path, _depth, _schema, acc) when not is_map(value),
     do: error(acc, :block_not_object, path)
 
-  defp check_block(value, path, depth, schema, {errors, ids}) do
+  defp check_block(value, path, {depth, level}, schema, {errors, ids}) do
     ids =
       case value do
         %{"id" => id} when is_binary(id) and id != "" -> [{id, pointer(path, "id")} | ids]
         _ -> ids
       end
 
-    {errors, ids} = check_node(value, schema.root, path, depth + 1, schema, {errors, ids})
+    {errors, ids} =
+      check_node(value, schema.root, path, {depth + 1, level}, schema, {errors, ids})
+
     {Enum.reverse(PlaceLayout.errors(value, path), errors), ids}
   end
 
@@ -218,7 +229,7 @@ defmodule Barkpark.PortableDoc.Validate do
     )
   end
 
-  defp check_fields(acc, value, node, path, depth, schema) when is_map(value) do
+  defp check_fields(acc, value, node, path, {depth, level}, schema) when is_map(value) do
     acc =
       Enum.reduce(node.required, acc, fn key, acc ->
         error_if(acc, not Map.has_key?(value, key), :missing_required_field, pointer(path, key))
@@ -226,20 +237,23 @@ defmodule Barkpark.PortableDoc.Validate do
 
     Enum.reduce(node.properties, acc, fn {key, child}, acc ->
       case value do
-        %{^key => field} -> check(field, child, pointer(path, key), depth, schema, acc)
-        _ -> acc
+        %{^key => field} ->
+          check(field, child, pointer(path, key), {depth, level + 1}, schema, acc)
+
+        _ ->
+          acc
       end
     end)
   end
 
   defp check_fields(acc, _value, _node, _path, _depth, _schema), do: acc
 
-  defp check_items(acc, value, %{items: items}, path, depth, schema)
+  defp check_items(acc, value, %{items: items}, path, {depth, level}, schema)
        when is_list(value) and items != nil do
     value
     |> Enum.with_index()
     |> Enum.reduce(acc, fn {item, i}, acc ->
-      check(item, items, pointer(path, i), depth, schema, acc)
+      check(item, items, pointer(path, i), {depth, level + 1}, schema, acc)
     end)
   end
 

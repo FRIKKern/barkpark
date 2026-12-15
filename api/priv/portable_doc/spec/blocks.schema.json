@@ -5223,8 +5223,14 @@
           "type": "object"
         }
       ],
-      "description": "An inline node. Only references specify fields beyond type.",
+      "description": "An inline node can contain further inline nodes in children.",
       "properties": {
+        "children": {
+          "items": {
+            "$ref": "#/definitions/inline"
+          },
+          "type": "array"
+        },
         "type": {
           "type": "string"
         }
@@ -5236,12 +5242,8 @@
     },
     "references": {
       "field-ref": {
+        "additionalProperties": false,
         "description": "Only the required keys are stored. The target value is resolved at read time.",
-        "not": {
-          "required": [
-            "value"
-          ]
-        },
         "properties": {
           "doc_id": {
             "not": {
@@ -5262,7 +5264,8 @@
             "type": "string"
           },
           "path": {
-            "description": "RFC 6901 JSON Pointer. The empty string selects the root.",
+            "description": "A non-empty RFC 6901 JSON Pointer.",
+            "pattern": "^/[^~]*(?:~[01][^~]*)*$",
             "type": "string"
           },
           "type": {

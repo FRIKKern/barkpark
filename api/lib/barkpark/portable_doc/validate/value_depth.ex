@@ -10,7 +10,7 @@ defmodule Barkpark.PortableDoc.Validate.ValueDepth do
   and its blocks at level 3. A value at exactly `max/0` passes; the first array
   or object past it, in document order, is `too_deep` at its path, and nothing
   under it is walked. The walk covers what the schema walk does not reach too
-  (open fields, inline `children`, extra keys). A block the schema walk already
+  (open fields and extra keys). A block the schema walk already
   stopped as `too_deep` (block depth) is not counted again. Object keys are
   walked in sorted order, since a decoded map keeps no insertion order.
 
@@ -50,7 +50,6 @@ defmodule Barkpark.PortableDoc.Validate.ValueDepth do
         walk(rest, skip, [%{code: :too_deep, path: path} | acc])
 
       true ->
-        refs? = refs? and not match?(%{"type" => "field-reference"}, value)
         acc = if refs?, do: check_reference(value, path, acc), else: acc
         walk(children(value, path, level + 1, refs?) ++ rest, skip, acc)
     end
@@ -58,7 +57,9 @@ defmodule Barkpark.PortableDoc.Validate.ValueDepth do
 
   defp check_reference(%{"type" => "field-ref"} = ref, path, acc) do
     Enum.reduce(FieldRef.invalid_keys(ref), acc, fn key, acc ->
-      [%{code: :value_not_allowed, path: pointer(path, key)} | acc]
+      # Embedded values have always been reported at the reference itself.
+      at = if key == "value", do: path, else: pointer(path, key)
+      [%{code: :value_not_allowed, path: at} | acc]
     end)
   end
 
@@ -72,9 +73,13 @@ defmodule Barkpark.PortableDoc.Validate.ValueDepth do
   end
 
   defp children(map, path, level, refs?) when is_map(map) do
+    picker? = match?(%{"type" => "field-reference"}, map)
+
     for {key, child} <- Enum.sort(map),
         container?(child),
-        do: {child, pointer(path, to_string(key)), level, refs?}
+        do:
+          {child, pointer(path, to_string(key)), level,
+           refs? and not (picker? and key == "value")}
   end
 
   # A struct (a DateTime off a decoded row, say) is not JSON structure: a leaf.

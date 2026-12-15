@@ -37,6 +37,9 @@ defmodule Barkpark.PortableDoc.Spec.Fields do
                   "ref" => :boolean
                 }, ["cols"]}
 
+  # A field target starts with a slash. Each tilde must escape a tilde or slash.
+  def json_pointer, do: ~r{^/[^~]*(?:~[01][^~]*)*$}
+
   def common, do: %{"bleed" => :boolean, "id" => :string, "locked" => :boolean, "role" => :string}
 
   @fields %{

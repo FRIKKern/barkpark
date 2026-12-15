@@ -17,17 +17,25 @@ defmodule Barkpark.PortableDoc.FieldRefAndBleedSpecTest do
 
   defp inline(node), do: %{"type" => "paragraph", "content" => [node]}
 
-  defp positions(ref), do: [{ref, "/0"}, {inline(ref), "/0/content/0"}]
+  defp mark(type, node), do: %{"type" => type, "children" => [node]}
 
-  test "block and inline references accept RFC 6901 pointers", %{schema: schema} do
-    for path <- [@ref["path"], "", "/", "//", "/~01", "/blå bær"],
+  defp positions(ref) do
+    [
+      {ref, "/0"},
+      {inline(ref), "/0/content/0"},
+      {inline(mark("strong", mark("em", ref))), "/0/content/0/children/0/children/0"}
+    ]
+  end
+
+  test "block and inline references accept non-empty RFC 6901 pointers", %{schema: schema} do
+    for path <- [@ref["path"], "/", "//", "/~01", "/blå bær"],
         {block, _} <- positions(%{@ref | "path" => path}) do
       assert :ok = ExJsonSchema.Validator.validate(schema, block)
       assert :ok = Validate.validate([block])
     end
   end
 
-  test "both positions require each target field and the node id", %{schema: schema} do
+  test "all positions require each target field and the node id", %{schema: schema} do
     for key <- ~w(id doc_id doc_type path),
         {ref, code} <- [
           {Map.delete(@ref, key), :missing_required_field},
@@ -47,12 +55,38 @@ defmodule Barkpark.PortableDoc.FieldRefAndBleedSpecTest do
     end
   end
 
-  test "identity, pointer escapes and the exact key set are checked at the offending key" do
-    invalid_ids = for key <- ~w(id doc_type doc_id), id <- ["", " \t", "a\0b"], do: {key, id}
-    invalid_paths = for path <- ["price", "#/price", "/~", "/~2", "/~~0"], do: {"path", path}
+  test "strong children cannot hide a stale value or missing reference fields", %{schema: schema} do
+    block = inline(mark("strong", %{"type" => "field-ref", "value" => "stale"}))
+    prefix = "/0/content/0/children/0"
 
-    for {key, value} <- invalid_ids ++ invalid_paths ++ [{"fallback", 42}],
+    assert {:error, _} = ExJsonSchema.Validator.validate(schema, block)
+
+    missing =
+      for key <- ~w(doc_id doc_type id path),
+          do: %{code: :missing_required_field, path: prefix <> "/" <> key}
+
+    assert Validate.validate([block]) ==
+             {:error, missing ++ [%{code: :value_not_allowed, path: prefix}]}
+  end
+
+  test "identifiers cannot be blank or contain NUL" do
+    invalid_ids = for key <- ~w(id doc_type doc_id), id <- ["", " \t", "a\0b"], do: {key, id}
+
+    for {key, value} <- invalid_ids,
         {block, prefix} <- positions(Map.put(@ref, key, value)) do
+      assert Validate.validate([block]) ==
+               {:error, [%{code: :value_not_allowed, path: prefix <> "/" <> key}]}
+    end
+  end
+
+  test "schema and validator reject malformed pointers and extra keys", %{schema: schema} do
+    invalid_paths =
+      for path <- ["", "price", "#/price", "/~", "/~2", "/~~0", "/a/~1b~"], do: {"path", path}
+
+    for {key, value} <- invalid_paths ++ [{"fallback", 42}],
+        {block, prefix} <- positions(Map.put(@ref, key, value)) do
+      assert {:error, _} = ExJsonSchema.Validator.validate(schema, block)
+
       assert Validate.validate([block]) ==
                {:error, [%{code: :value_not_allowed, path: prefix <> "/" <> key}]}
     end
@@ -61,8 +95,17 @@ defmodule Barkpark.PortableDoc.FieldRefAndBleedSpecTest do
   test "node ids are unique across positions while targets may repeat" do
     assert :ok = Validate.validate([@ref, inline(%{@ref | "id" => "price-2"})])
 
-    assert Validate.validate([@ref, inline(@ref)]) ==
-             {:error, [%{code: :duplicate_block_id, path: "/1/content/0/id"}]}
+    nested = inline(mark("strong", mark("link", @ref)))
+
+    assert Validate.validate([@ref, inline(@ref), nested]) ==
+             {:error,
+              [
+                %{code: :duplicate_block_id, path: "/1/content/0/id"},
+                %{code: :duplicate_block_id, path: "/2/content/0/children/0/children/0/id"}
+              ]}
+
+    assert Validate.check_top_block(nested, 2) ==
+             {[], [{"price-1", "/blocks/2/content/0/children/0/children/0/id"}]}
   end
 
   test "legacy references still accept string and object values and optional picker metadata", %{
@@ -85,6 +128,41 @@ defmodule Barkpark.PortableDoc.FieldRefAndBleedSpecTest do
 
     assert Validate.validate([legacy, bad]) ==
              {:error, [%{code: :value_not_allowed, path: "/1/path"}]}
+
+    picker = Map.put(legacy, "children", [bad])
+
+    assert Validate.validate([inline(picker)]) ==
+             {:error, [%{code: :value_not_allowed, path: "/0/content/0/children/0/path"}]}
+  end
+
+  test "a reference beyond the JSON depth limit contributes no errors or ids of its own" do
+    # In a bare array the first inline node is level 4. Each mark adds two levels.
+    nested = Enum.reduce(1..498, @ref, fn _, node -> mark("strong", node) end)
+    block = inline(nested)
+    assert {:error, [%{code: :duplicate_block_id}]} = Validate.validate([@ref, block])
+
+    # Wrapping the array moves the reference to level 1001.
+    assert {:error, [%{code: :too_deep}]} = Validate.validate(%{"blocks" => [@ref, block]})
+    assert {[%{code: :too_deep}], []} = Validate.check_top_block(block, 1)
+  end
+
+  test "a placed field reference and its frame both undergo schema validation" do
+    places = %{@ref["id"] => %{"area" => [1, 1, 2, 2]}}
+    wide = %{"cols" => 12, "ref" => true, "places" => places}
+    layout = %{"mode" => "place", "frames" => %{"wide" => wide}}
+    section = %{"type" => "section", "layout" => layout, "blocks" => [@ref]}
+
+    assert Validate.valid_place_layout?(section)
+    assert :ok = Validate.validate([section])
+
+    bad_frame = put_in(section, ["layout", "frames", "wide", "cols"], 49)
+    refute Validate.valid_place_layout?(bad_frame)
+
+    bad_ref = %{section | "blocks" => [%{@ref | "path" => "price"}]}
+    assert Validate.valid_place_layout?(bad_ref)
+
+    assert Validate.validate([bad_ref]) ==
+             {:error, [%{code: :value_not_allowed, path: "/0/blocks/0/path"}]}
   end
 
   test "the document and touched-block checks agree on nested references" do

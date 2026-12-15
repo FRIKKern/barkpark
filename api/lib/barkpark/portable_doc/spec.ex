@@ -53,9 +53,9 @@ defmodule Barkpark.PortableDoc.Spec do
         "blocks" => blocks,
         "references" => references,
         "inline" => %{
-          "description" => "An inline node. Only references specify fields beyond type.",
-          # Route inline references through the block walk so id uniqueness
-          # is checked across both positions by every schema consumer.
+          "description" => "An inline node can contain further inline nodes in children.",
+          # Route references through the block walk so Barkpark counts
+          # their ids alongside block ids, including inside marks.
           "allOf" =>
             for(
               type <- Map.keys(references),
@@ -63,7 +63,10 @@ defmodule Barkpark.PortableDoc.Spec do
             ),
           "type" => "object",
           "required" => ["type"],
-          "properties" => %{"type" => %{"type" => "string"}}
+          "properties" => %{
+            "type" => %{"type" => "string"},
+            "children" => expand(:inline, fields)
+          }
         },
         "constraints" => constraints()
       }
@@ -88,7 +91,7 @@ defmodule Barkpark.PortableDoc.Spec do
         "Only the required keys are stored. The target value is resolved at read time.",
       "properties" => Map.put(props, "type", %{"const" => type}),
       "required" => ["type" | Enum.sort(Map.keys(own))],
-      "not" => %{"required" => ["value"]}
+      "additionalProperties" => false
     }
   end
 
@@ -130,7 +133,8 @@ defmodule Barkpark.PortableDoc.Spec do
   defp expand(:json_pointer, _fields),
     do: %{
       "type" => "string",
-      "description" => "RFC 6901 JSON Pointer. The empty string selects the root."
+      "pattern" => Regex.source(Fields.json_pointer()),
+      "description" => "A non-empty RFC 6901 JSON Pointer."
     }
 
   defp expand(:any, _fields), do: %{}
