@@ -573,6 +573,31 @@ defmodule BarkparkWeb.BulldocsBpmlWriteWallTest do
            }
   end
 
+  test "a text and placement edit round-trips only after the author chooses one area" do
+    blocks = place_golden("07-derived")
+    slug = slug("layout-two-areas")
+    paper!(slug, blocks)
+
+    {bpml, rev} = pull(slug)
+
+    edited =
+      bpml
+      |> String.replace("Two clay tiles", "Three clay tiles")
+      |> String.replace(~s(area="2,1,4,13"), ~s(area="2,1,4,13" area="2,1,4,14"))
+
+    assert edited =~ "Three clay tiles"
+    assert edited =~ ~s(area="2,1,4,14")
+    error = json_response(sync(slug, edited, rev), 422)["error"]
+    assert error["code"] == "bpml"
+    assert [%{"code" => "layout", "hint" => hint}] = error["errors"]
+    assert hint =~ "area"
+    assert stored_blocks(slug) == blocks
+
+    corrected = String.replace(edited, ~s(area="2,1,4,13" area="2,1,4,14"), ~s(area="2,1,5,13"))
+    json_response(sync(slug, corrected, rev), 200)
+    assert {^corrected, _new_rev} = pull(slug)
+  end
+
   test "a layout edit that breaks seam 1 is refused with the place verb's words" do
     blocks = place_golden("07-derived")
     slug = slug("layout-seam1")
