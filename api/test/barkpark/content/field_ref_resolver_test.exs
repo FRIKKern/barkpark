@@ -98,6 +98,47 @@ defmodule Barkpark.Content.FieldRefResolverTest do
     assert result.source_revisions["25-4"] == "rev-25-4"
   end
 
+  test "each batch fetches only the requested ID and type pairs across four depths", %{
+    scope: scope
+  } do
+    schema!(scope, %{name: "book"})
+
+    for depth <- 1..4, type <- ["post", "book"] do
+      id = "#{type}-#{depth}"
+      next = if depth == 4, do: type, else: ref("#{type}-#{depth + 1}", "/field", nil, type)
+      source!(scope, id, %{"field" => next}, %{type: type})
+      other = if type == "book", do: "post", else: "book"
+      source!(scope, id, %{"field" => "unrequested"}, %{type: other})
+    end
+
+    # Count PostgreSQL rows before any Elixir-side filtering.
+    tag = make_ref()
+    owner = self()
+
+    :ok =
+      :telemetry.attach(
+        tag,
+        [:barkpark, :repo, :query],
+        fn
+          _, _, %{result: {:ok, %{num_rows: count}}}, _ when self() == owner ->
+            send(owner, {tag, count})
+
+          _, _, _, _ ->
+            :ok
+        end,
+        nil
+      )
+
+    try do
+      page = [ref("post-1"), ref("book-1", "/field", nil, "book")]
+      assert {{:ok, result}, 4} = QueryCounter.count(fn -> resolve(scope, page) end)
+      assert result.values == %{"ref-post-1" => "post", "ref-book-1" => "book"}
+      for _ <- 1..4, do: assert_received({^tag, 2})
+    after
+      :telemetry.detach(tag)
+    end
+  end
+
   test "a fifth hop fails without a fifth query, even with a shorter route to the leaf", %{
     scope: scope
   } do
@@ -303,6 +344,123 @@ defmodule Barkpark.Content.FieldRefResolverTest do
 
     assert {:ok, %{values: %{"node" => 2026}}} =
              resolve(scope, ref("book", "/details/year", "node", "book"))
+  end
+
+  test "inlines named objects transitively inside array members at every hop", %{scope: scope} do
+    fields = [
+      %{"name" => "notes", "type" => "string", "private" => true},
+      %{"name" => "pin", "type" => "string", "hidden" => true},
+      %{"name" => "year", "type" => "integer"}
+    ]
+
+    schema!(scope, %{name: "details", kind: "object", fields: fields})
+
+    schema!(scope, %{
+      name: "edition",
+      kind: "object",
+      fields: [%{"name" => "info", "type" => "details"}]
+    })
+
+    editions = %{"name" => "editions", "type" => "arrayOf", "of" => %{"type" => "edition"}}
+
+    schema!(scope, %{
+      name: "book",
+      fields: [editions],
+      list_preview: %{"title" => "editions.0.info.pin"}
+    })
+
+    info = %{"notes" => "private", "pin" => "hidden", "year" => 2026}
+    source!(scope, "book", %{"editions" => [%{"info" => info}]}, %{type: "book", title: "hidden"})
+
+    for path <- [
+          "",
+          "/title",
+          "/editions",
+          "/editions/0/info",
+          "/editions/0/info/notes",
+          "/editions/0/info/pin"
+        ] do
+      assert {:error, {:unavailable_field, "book", ^path}} =
+               resolve(scope, ref("book", path, "node", "book"))
+    end
+
+    source!(scope, "a", %{"field" => ref("b")})
+    source!(scope, "b", %{"field" => ref("c")})
+    source!(scope, "c", %{"field" => ref("book", "/editions/0/info/year", "node", "book")})
+
+    assert {{:ok, %{values: %{"ref-a" => 2026}}}, 4} =
+             QueryCounter.count(fn -> resolve(scope, ref("a")) end)
+  end
+
+  test "a different project's object definition cannot make an unresolved field public", ctx do
+    other = scope!(ctx.workspace, create_project!(ctx.workspace))
+    schema!(other, %{name: "profile", kind: "object", fields: []})
+    field = %{"name" => "bio", "type" => "profile"}
+
+    schema!(ctx.scope, %{
+      name: "author",
+      fields: [%{"name" => "details", "type" => "object", "fields" => [field]}]
+    })
+
+    content = %{"details" => %{"bio" => %{"name" => "Ada", "pin" => "hidden"}}}
+    source!(ctx.scope, "author", content, %{type: "author"})
+    name = ref("author", "/details/bio/name", "node", "author")
+    assert {:error, {:unavailable, "author"}} = resolve(ctx.scope, name)
+
+    pin = %{"name" => "pin", "type" => "string", "hidden" => true}
+    schema!(ctx.scope, %{name: "profile", kind: "object", fields: [pin]})
+    assert {:ok, %{values: %{"node" => "Ada"}}} = resolve(ctx.scope, name)
+
+    assert {:error, {:unavailable_field, "author", "/details/bio/pin"}} =
+             resolve(ctx.scope, ref("author", "/details/bio/pin", "node", "author"))
+  end
+
+  test "field trees deeper than anonymous redaction supports fail closed", %{scope: scope} do
+    leaf = %{"name" => "pin", "type" => "string", "hidden" => true}
+
+    {field, value} =
+      Enum.reduce(1..34, {leaf, %{"pin" => "hidden"}}, fn _, {child, data} ->
+        {%{"name" => "next", "type" => "composite", "fields" => [child]}, %{"next" => data}}
+      end)
+
+    schema!(scope, %{name: "deep", fields: [field]})
+    source!(scope, "deep", value, %{type: "deep"})
+    assert {:error, {:unavailable, "deep"}} = resolve(scope, ref("deep", "/next", "node", "deep"))
+  end
+
+  test "hidden fields block direct reads and reads of their enclosing composite", %{scope: scope} do
+    hidden = %{"name" => "code", "type" => "string", "hidden" => true}
+    details = %{"name" => "details", "type" => "composite", "fields" => [hidden]}
+    schema!(scope, %{name: "book", fields: [hidden, details]})
+    content = %{"code" => "top", "details" => %{"code" => "nested", "year" => 2026}}
+    source!(scope, "book", content, %{type: "book"})
+
+    for path <- ["/code", "/details/code", "/details", ""] do
+      assert {:error, {:unavailable_field, "book", ^path}} =
+               resolve(scope, ref("book", path, "node", "book"))
+    end
+
+    assert {:ok, %{values: %{"node" => 2026}}} =
+             resolve(scope, ref("book", "/details/year", "node", "book"))
+  end
+
+  test "a projected title cannot disclose a private or hidden preview source", %{scope: scope} do
+    for {type, restriction, title} <- [
+          {"author", %{"visibility" => "private"}, "name"},
+          {"editor", %{"hidden" => true}, %{"field" => "name"}},
+          {"reader", %{}, "name"}
+        ] do
+      field = Map.merge(%{"name" => "name", "type" => "string"}, restriction)
+      schema!(scope, %{name: type, fields: [field], list_preview: %{"title" => title}})
+      source!(scope, type, %{"name" => "Ada"}, %{type: type, title: "Ada"})
+      result = resolve(scope, ref(type, "/title", "node", type))
+
+      if type == "reader" do
+        assert {:ok, %{values: %{"node" => "Ada"}}} = result
+      else
+        assert {:error, {:unavailable_field, ^type, "/title"}} = result
+      end
+    end
   end
 
   test "workspace-wide schedules also block future publication", %{scope: scope} do

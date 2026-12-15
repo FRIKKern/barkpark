@@ -895,6 +895,9 @@ defmodule Barkpark.Content.Envelope do
   # than 32 levels deep.
   @max_nested_depth 32
 
+  @doc "Maximum declared field depth traversed by nested redaction."
+  def max_nested_depth, do: @max_nested_depth
+
   defp redact_nested(value, _field, _ctx, _owner_id, depth) when depth > @max_nested_depth,
     do: value
 

@@ -13,7 +13,8 @@ defmodule Barkpark.Content.FieldRefResolver do
   import Ecto.Query
 
   alias Barkpark.Content.{CallerContext, Document, DocumentAccess, DraftId, Envelope}
-  alias Barkpark.Content.{ScheduledPublish, Schema, SchemaDefinition, Scope}
+  alias Barkpark.Content.{FieldVisibility, ScheduledPublish, Schema, SchemaDefinition}
+  alias Barkpark.Content.{Scope, TitleDerivation}
   alias Barkpark.Repo
   alias Barkpark.Tenancy.Dataset
 
@@ -138,21 +139,35 @@ defmodule Barkpark.Content.FieldRefResolver do
     if map_size(wanted) == 0 do
       sources
     else
-      rows =
-        public_rows(wanted, scope)
-        |> Enum.group_by(fn {doc, _schema} -> {doc.doc_id, doc.type} end)
+      rows = public_rows(wanted, scope)
+      objects = Enum.find_value(rows, %{}, &elem(&1, 2))
+
+      resolved =
+        Map.new(objects, fn {name, fields} ->
+          {name, {:ok, %SchemaDefinition{name: name, kind: "object", fields: fields}}}
+        end)
+
+      rows = Enum.group_by(rows, fn {doc, _, _} -> {doc.doc_id, doc.type} end)
 
       Enum.reduce(wanted, sources, fn {id, type}, sources ->
         case rows[{id, type}] do
-          [{doc, schema}] -> Map.put(sources, id, public_source(doc, schema, scope.now))
-          _ -> fail({:unavailable, id})
+          [{doc, schema, _}] ->
+            Map.put(sources, id, public_source(doc, schema, resolved, scope.now))
+
+          _ ->
+            fail({:unavailable, id})
         end
       end)
     end
   end
 
   defp public_rows(wanted, scope) do
+    pairs = for {id, type} <- wanted, do: %{doc_id: id, type: type}
+    objects = object_fields(scope)
+
     from(doc in Document,
+      join: pair in values(pairs, %{doc_id: :string, type: :string}),
+      on: pair.doc_id == doc.doc_id and pair.type == doc.type,
       left_join: dataset in Dataset,
       on: dataset.project_id == doc.project_id and dataset.slug == doc.dataset,
       join: schema in SchemaDefinition,
@@ -169,11 +184,11 @@ defmodule Barkpark.Content.FieldRefResolver do
           schedule.status == "scheduled" and schedule.publish_at > ^scope.now,
       where:
         doc.dataset == ^scope.dataset and (is_nil(doc.dataset_id) or doc.dataset_id == dataset.id),
-      where: doc.doc_id in ^Map.keys(wanted) and doc.type in ^Map.values(wanted),
       where: doc.status == "published" and is_nil(schedule.id),
       select:
         {map(doc, [:doc_id, :type, :rev, :title, :content]),
-         struct(schema, [:visibility, :fields])}
+         struct(schema, [:name, :visibility, :fields, :list_preview]),
+         fragment("CASE WHEN row_number() OVER () = 1 THEN ? END", subquery(objects))}
     )
     |> Scope.scope_to_workspace(scope.workspace, scope.project)
     |> Scope.scope_to_owner(nil)
@@ -181,22 +196,85 @@ defmodule Barkpark.Content.FieldRefResolver do
     |> Repo.all()
   end
 
-  defp public_source(doc, schema, now) do
+  # Return the scoped object fields once per batch, on just one document row.
+  # jsonb_object_agg keeps the last entry for a name, so the project's own
+  # definition wins over workspace and shared defaults.
+  defp object_fields(scope) do
+    from(obj in SchemaDefinition,
+      left_join: dataset in Dataset,
+      on: dataset.project_id == ^scope.project and dataset.slug == ^scope.dataset,
+      where: obj.kind == "object" and obj.dataset == ^scope.dataset and not is_nil(obj.fields),
+      where: is_nil(obj.dataset_id) or obj.dataset_id == dataset.id,
+      where:
+        (obj.workspace_id == ^scope.workspace and
+           (obj.project_id == ^scope.project or is_nil(obj.project_id))) or
+          (is_nil(obj.workspace_id) and is_nil(obj.project_id)),
+      select:
+        fragment(
+          "jsonb_object_agg(?, ? ORDER BY ? NULLS FIRST, ? NULLS FIRST, ? NULLS FIRST)",
+          obj.name,
+          obj.fields,
+          obj.workspace_id,
+          obj.project_id,
+          obj.dataset_id
+        )
+    )
+  end
+
+  defp public_source(doc, schema, resolved, now) do
     unless Schema.public_schema?(schema) and is_list(schema.fields) and
              is_binary(doc.rev) and String.trim(doc.rev) != "" and is_map(doc.content) and
              public_content?(doc.content, now),
            do: fail({:unavailable, doc.doc_id})
 
+    schema = Schema.inline_named_types(schema, resolved)
+
+    schema = %{
+      schema
+      | fields: public_fields(schema.fields, doc.doc_id, Envelope.max_nested_depth())
+    }
+
+    caller = CallerContext.anonymous()
     content = Map.drop(doc.content, Envelope.reserved_keys())
     content = if doc.title in [nil, ""], do: content, else: Map.put(content, "title", doc.title)
 
     visible =
-      Envelope.redact_content(%{content: content}, schema, CallerContext.anonymous(),
-        visible: MapSet.new()
-      )
+      Envelope.redact_content(%{content: content}, schema, caller, visible: MapSet.new())
+
+    # The title column may be a copy made before anonymous redaction.
+    preview = TitleDerivation.preview_title_field(schema)
+
+    visible =
+      if preview && not Envelope.content_field_readable?(schema, preview, caller),
+        do: Map.delete(visible, "title"),
+        else: visible
 
     %{type: doc.type, rev: doc.rev, content: content, visible: visible, id: doc.doc_id}
   end
+
+  # Apply the stricter hidden-field policy only to this anonymous projection.
+  # A missing or cyclic type stays a leaf in the editor. Public reads must
+  # fail closed there and wherever the schema exceeds Envelope's walk.
+  defp public_fields(list, id, depth) when is_list(list),
+    do: Enum.map(list, &public_fields(&1, id, depth))
+
+  defp public_fields(%{} = field, id, depth) do
+    if depth < 1 or
+         (is_binary(field["type"]) and field["type"] not in Schema.builtin_field_types()),
+       do: fail({:unavailable, id})
+
+    field = if FieldVisibility.hidden?(field), do: Map.put(field, "private", true), else: field
+
+    Map.new(field, fn
+      {key, children} when key in ~w(fields of blocks inline) ->
+        {key, public_fields(children, id, depth - 1)}
+
+      entry ->
+        entry
+    end)
+  end
+
+  defp public_fields(value, _id, _depth), do: value
 
   defp public_content?(content, now) do
     content["visibility"] in [nil, "public"] and content["private"] in [nil, false] and
