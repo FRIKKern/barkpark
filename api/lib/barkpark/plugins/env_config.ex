@@ -8,8 +8,8 @@ defmodule Barkpark.Plugins.EnvConfig do
   helper maps that string onto the `:barkpark, :plugins` kill-switch the
   `Barkpark.Plugins.Registry` already understands.
 
-  The kill-switch semantics are PRESERVED EXACTLY (see
-  `Barkpark.Plugins.Registry.discover_and_register/0`):
+  When `BARKPARK_PLUGINS_MODE` is unset, `default` or `normal`, the registry
+  kill switch works as follows:
 
     * env UNSET (`nil`)        -> `:unset`. Caller must NOT set `:plugins`,
       so the registry discovers every plugin from disk. This is the
@@ -25,27 +25,65 @@ defmodule Barkpark.Plugins.EnvConfig do
 
   It unions `"indx"` for the same reason: Indx ran on every box before it had a
   manifest (`priv/plugins/indx`), so a list written before then never names it.
+
+  With `BARKPARK_PLUGINS_MODE=exact`, only explicitly named plugins are enabled.
+  An unset or empty list or `none` enables no plugins. Unknown names stop boot.
   """
+
+  alias Barkpark.Plugins.Registry.Discovery
 
   @doc """
-  Parse a raw `BARKPARK_PLUGINS` value.
+  Parses `BARKPARK_PLUGINS` using `BARKPARK_PLUGINS_MODE`.
 
-  Returns `:unset` when the env var is absent (`nil`) — the signal for the
-  caller to leave `:barkpark, :plugins` unconfigured. Otherwise returns the
-  list `config :barkpark, :plugins` should receive (`[]` for the kill switch,
-  or the trimmed, blank-stripped name list — with `"media"` and `"indx"` unioned in — for
-  whitelist mode).
+  Returns `:unset` for discovery or a list of plugin names for the registry.
+  Raises `ArgumentError` for an invalid mode or unknown names in exact mode.
   """
   @spec parse(String.t() | nil) :: :unset | [String.t()]
-  def parse(nil), do: :unset
+  def parse(raw) do
+    case System.get_env("BARKPARK_PLUGINS_MODE") do
+      mode when mode in [nil, "default", "normal"] ->
+        parse_normal(raw)
 
-  def parse(raw) when is_binary(raw) do
+      "exact" ->
+        raw |> names() |> exact_plugins()
+
+      mode ->
+        raise ArgumentError,
+              "Invalid BARKPARK_PLUGINS_MODE=#{inspect(mode)}. Expected default, normal or exact."
+    end
+  end
+
+  defp parse_normal(nil), do: :unset
+
+  defp parse_normal(raw) do
+    raw
+    |> names()
+    |> union_always_on("media")
+    |> union_always_on("indx")
+  end
+
+  defp names(nil), do: []
+
+  defp names(raw) do
     raw
     |> String.split(",")
     |> Enum.map(&String.trim/1)
     |> Enum.reject(&(&1 == ""))
-    |> union_always_on("media")
-    |> union_always_on("indx")
+  end
+
+  defp exact_plugins([]), do: []
+  defp exact_plugins(["none"]), do: []
+
+  defp exact_plugins(names) do
+    known = MapSet.new(Discovery.manifest_index(), & &1.name)
+
+    case Enum.reject(names, &MapSet.member?(known, &1)) do
+      [] ->
+        names
+
+      unknown ->
+        raise ArgumentError, "Unknown plugin names in BARKPARK_PLUGINS: #{inspect(unknown)}"
+    end
   end
 
   # Media and Indx are unioned into every non-empty whitelist so an operator

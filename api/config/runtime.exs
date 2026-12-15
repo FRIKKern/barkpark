@@ -611,17 +611,9 @@ if sync_env != [] do
            [enabled: System.get_env("BARKPARK_SYNC_ENABLED") in ~w(1 true yes on)] ++ push_env
 end
 
-# Plugin selection from `bp setup` (BARKPARK_PLUGINS in .env). This is the
-# runtime side of the registry kill switch — see
-# `Barkpark.Plugins.Registry.discover_and_register/0`:
-#
-#   * env UNSET  -> leave :plugins unconfigured = discover-all-from-disk
-#                   (fresh-install / production default — do NOT force []).
-#   * env ""     -> config :plugins, [] = the kill switch (register nothing).
-#   * env "a,b"  -> config :plugins, ["a", "b"] = explicit whitelist.
-#
-# `EnvConfig.parse/1` returns `:unset` only for nil, so the common unset case
-# never touches the env and behaviour is identical to before.
+# By default, an unset BARKPARK_PLUGINS discovers all plugins and nonempty
+# lists include media and indx. BARKPARK_PLUGINS_MODE=exact enables only
+# named plugins. An unset list, an empty list or "none" then disables all.
 require Logger
 
 case Barkpark.Plugins.EnvConfig.parse(System.get_env("BARKPARK_PLUGINS")) do
@@ -629,22 +621,22 @@ case Barkpark.Plugins.EnvConfig.parse(System.get_env("BARKPARK_PLUGINS")) do
     :ok
 
   [] ->
-    # Charter D24: an empty BARKPARK_PLUGINS is a LEGITIMATE operator choice and
-    # must NEVER refuse boot. But a box that then serves /api/schemas with zero
-    # plugin schemas has to SAY so, by name, once — otherwise the empty surface
-    # reads as data loss and the kill switch is indistinguishable from a bug.
-    #
-    # WARNING, not info, deliberately: config/runtime.exs is evaluated BEFORE
-    # the Logger application starts, so the :logger primary level is still the
-    # Erlang default (:notice). Verified locally — at :notice a Logger.info/1
-    # call is dropped with no output while Logger.warning/1 is emitted. An
-    # info-level line here would be invisible at real release boot, i.e. the
-    # exact silence this branch exists to end. Do not lower the level.
-    Logger.warning(
-      "BARKPARK_PLUGINS is set but empty — the plugin KILL SWITCH is ACTIVE. " <>
-        "No plugins will be registered and /api/schemas will serve core schemas " <>
-        "only. UNSET BARKPARK_PLUGINS to restore discover-all-from-disk."
-    )
+    # Charter D24 requires one warning for a valid empty selection so operators
+    # can distinguish missing plugin schemas from data loss. At release boot
+    # Logger has not started yet and the Erlang :notice level drops info logs.
+    if System.get_env("BARKPARK_PLUGINS_MODE") == "exact" do
+      Logger.warning(
+        "BARKPARK_PLUGINS_MODE=exact selected no plugins — the plugin KILL SWITCH is ACTIVE. " <>
+          "/api/schemas will serve core schemas only. Unset both BARKPARK_PLUGINS_MODE " <>
+          "and BARKPARK_PLUGINS to restore discovery of all plugins."
+      )
+    else
+      Logger.warning(
+        "BARKPARK_PLUGINS is set but empty — the plugin KILL SWITCH is ACTIVE. " <>
+          "No plugins will be registered and /api/schemas will serve core schemas " <>
+          "only. UNSET BARKPARK_PLUGINS to restore discover-all-from-disk."
+      )
+    end
 
     config :barkpark, :plugins, []
 
