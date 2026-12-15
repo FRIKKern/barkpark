@@ -95,6 +95,9 @@ defmodule BarkparkWeb.WriteRoutesCensusTest do
   # Keep the actual compiled helper in memory, outside the application module list.
   {:module, _, helper_beam, _} =
     defmodule ExternalEnqueue do
+      # Mix may disable debug info for .exs modules. This fixture needs the
+      # same expanded definitions as the application modules under inspection.
+      @compile {:debug_info, true}
       def enqueue(id), do: Oban.insert(ScheduledPublishWorker.new(%{id: id}))
     end
 

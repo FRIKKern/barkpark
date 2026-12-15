@@ -7,71 +7,72 @@ defmodule BarkparkWeb.WriteRoutesInventory do
 
   alias Barkpark.Content.ScheduledPublishes
   alias Barkpark.Content.Workers.ScheduledPublishWorker
-  alias Barkpark.Plugins
 
+  # Keep removable modules as names only. The compiled app and manifests
+  # supply the actual modules without introducing core-to-plugin xref edges.
   # Even plugins inheriting both empty callbacks need explicit review.
   @empty [
-    Plugins.Barkifact,
-    Plugins.Bulldocs,
-    Plugins.EcosystemPanel,
-    Plugins.Forms,
-    Plugins.Frt,
-    Plugins.Grip,
-    Plugins.Indx,
-    Plugins.Media,
-    Plugins.Pulse,
-    Plugins.Quiz,
-    Plugins.Scaffy,
-    Plugins.Sheets,
-    Plugins.Tasks,
-    Plugins.Tickets
+    "Barkpark.Plugins.Barkifact",
+    "Barkpark.Plugins.Bulldocs",
+    "Barkpark.Plugins.EcosystemPanel",
+    "Barkpark.Plugins.Forms",
+    "Barkpark.Plugins.Frt",
+    "Barkpark.Plugins.Grip",
+    "Barkpark.Plugins.Indx",
+    "Barkpark.Plugins.Media",
+    "Barkpark.Plugins.Pulse",
+    "Barkpark.Plugins.Quiz",
+    "Barkpark.Plugins.Scaffy",
+    "Barkpark.Plugins.Sheets",
+    "Barkpark.Plugins.Tasks",
+    "Barkpark.Plugins.Tickets"
   ]
   @actions %{
-    Plugins.Github => {"github", "github_adopt", :adopt_issue},
-    Plugins.OnixEdit => {"onixedit", "publish_to_bokbasen", :publish_to_bokbasen}
+    "Barkpark.Plugins.Github" => {"github", "github_adopt", :adopt_issue},
+    "Barkpark.Plugins.OnixEdit" => {"onixedit", "publish_to_bokbasen", :publish_to_bokbasen}
   }
 
   # Other queues (including Bokbasen delivery, covered by its plugin action)
   # are not scheduled draft publishing. Additions AND removals require review.
   @other_workers [
-    Barkpark.Audit.ExportWorker,
-    Barkpark.Auth.LoginTicketSweeper,
-    Barkpark.Auth.PublicReadRotationWorker,
-    Barkpark.Auth.RotationRetireWorker,
-    Barkpark.Auth.TokenExpiryWarningWorker,
-    Barkpark.Auth.TokenSessionSweeper,
-    Barkpark.Content.Papers.ChangeEvents.SettleWorker,
-    Barkpark.Content.Workers.CancelledScheduleSweeper,
-    Barkpark.Content.Workers.DeletedPayloadSweeper,
-    Barkpark.Content.Workers.PaperAccessSweeper,
-    Barkpark.EdgeProjector.ProjectorWorker,
-    Barkpark.EdgeProjector.ReprojectLinkersWorker,
-    Barkpark.Idempotency.Sweeper,
-    Barkpark.Plugins.Barkifact.PurgeJob,
-    Barkpark.Plugins.Github.MirrorJob,
-    Barkpark.Plugins.Github.RestripJob,
-    Barkpark.Plugins.Github.RetireJob,
-    Barkpark.Plugins.Indx.IndexerWorker,
-    Barkpark.Plugins.Media.StuckProcessingSweeper,
-    Barkpark.Plugins.OnixEdit.Bokbasen.PublishWorker,
-    Barkpark.PreviewToken.Sweeper,
-    Barkpark.Pulse.SweepWorker,
-    Barkpark.Search.Workers.Crystallize,
-    Barkpark.Search.Workers.Prune,
-    Barkpark.Search.Workers.SearchRefresh,
-    Barkpark.Search.Workers.ViewsRollup,
-    Barkpark.Sso.FlowSweeper,
-    Barkpark.Sso.OidcSecretExpiryWarningWorker,
-    Barkpark.Tasks.Compactor,
-    Barkpark.Tasks.TtlSweeper,
-    Barkpark.Tenancy.Workers.PlaygroundReaper,
-    Barkpark.Webhooks.RetryWorker,
-    Barkpark.Webhooks.StuckDeliverySweeper,
-    Barkpark.Workers.FindabilityPosttest,
-    Barkpark.Workers.SearchAnalyticsCrystallize,
-    Barkpark.Workers.SearchAnalyticsPrune,
-    Barkpark.Workers.Smoke,
-    Barkpark.Workers.TagDistribution
+    "Barkpark.Audit.ExportWorker",
+    "Barkpark.Auth.LoginTicketSweeper",
+    "Barkpark.Auth.PublicReadRotationWorker",
+    "Barkpark.Auth.RotationRetireWorker",
+    "Barkpark.Auth.TokenExpiryWarningWorker",
+    "Barkpark.Auth.TokenSessionSweeper",
+    "Barkpark.Content.Papers.ChangeEvents.SettleWorker",
+    "Barkpark.Content.Workers.CancelledScheduleSweeper",
+    "Barkpark.Content.Workers.DeletedPayloadSweeper",
+    "Barkpark.Content.Workers.PaperAccessSweeper",
+    "Barkpark.EdgeProjector.ProjectorWorker",
+    "Barkpark.EdgeProjector.ReprojectLinkersWorker",
+    "Barkpark.Idempotency.Sweeper",
+    "Barkpark.Plugins.Barkifact.PurgeJob",
+    "Barkpark.Plugins.Github.MirrorJob",
+    "Barkpark.Plugins.Github.RestripJob",
+    "Barkpark.Plugins.Github.RetireJob",
+    "Barkpark.Plugins.Indx.IndexerWorker",
+    "Barkpark.Plugins.Media.StuckProcessingSweeper",
+    "Barkpark.Plugins.OnixEdit.Bokbasen.PublishWorker",
+    "Barkpark.PreviewToken.Sweeper",
+    "Barkpark.Pulse.SweepWorker",
+    "Barkpark.Search.Workers.Crystallize",
+    "Barkpark.Search.Workers.Prune",
+    "Barkpark.Search.Workers.SearchRefresh",
+    "Barkpark.Search.Workers.ViewsRollup",
+    "Barkpark.Sso.FlowSweeper",
+    "Barkpark.Sso.OidcSecretExpiryWarningWorker",
+    "Barkpark.Tasks.Compactor",
+    "Barkpark.Tasks.TtlSweeper",
+    "Barkpark.Tenancy.Workers.PlaygroundReaper",
+    "Barkpark.Webhooks.RetryWorker",
+    "Barkpark.Webhooks.StuckDeliverySweeper",
+    "Barkpark.Workers.FindabilityPosttest",
+    "Barkpark.Workers.SearchAnalyticsCrystallize",
+    "Barkpark.Workers.SearchAnalyticsPrune",
+    "Barkpark.Workers.Smoke",
+    "Barkpark.Workers.TagDistribution"
   ]
 
   def discover!(plugins) do
@@ -100,7 +101,7 @@ defmodule BarkparkWeb.WriteRoutesInventory do
         ] do
       Enum.reduce(plugins, %{}, fn %{module: mod}, prev ->
         names =
-          case @actions[mod] do
+          case @actions[inspect(mod)] do
             nil -> []
             {_, name, _} -> [name]
           end
@@ -140,11 +141,11 @@ defmodule BarkparkWeb.WriteRoutesInventory do
   @doc false
   def verify_registrations!(plugins, resolvers, workers) do
     registered = Enum.map(plugins, & &1.module)
-    same!("plugin manifest", registered, @empty ++ Map.keys(@actions))
+    same!("plugin manifest", Enum.map(registered, &inspect/1), @empty ++ Map.keys(@actions))
     # Test builds also compile the sample plugin outside the installed tree.
     fixtures =
       for mod <- resolvers,
-          mod == Plugins.Hello,
+          inspect(mod) == "Barkpark.Plugins.Hello",
           String.ends_with?(
             to_string(mod.module_info(:compile)[:source]),
             "/test/support/fixtures/plugins/hello/lib/hello.ex"
@@ -152,10 +153,14 @@ defmodule BarkparkWeb.WriteRoutesInventory do
           do: mod
 
     same!("action resolvers", resolvers, registered ++ fixtures)
-    same!("Oban workers", workers, [ScheduledPublishWorker | @other_workers])
+
+    same!("Oban workers", Enum.map(workers, &inspect/1), [
+      inspect(ScheduledPublishWorker) | @other_workers
+    ])
 
     for {mod, {name, _, _}} <- @actions do
-      unless %{module: mod, name: name} in plugins, do: raise("renamed plugin #{name}")
+      unless Enum.any?(plugins, &(inspect(&1.module) == mod and &1.name == name)),
+        do: raise("renamed plugin #{name}")
     end
   end
 
@@ -173,11 +178,13 @@ defmodule BarkparkWeb.WriteRoutesInventory do
 
   @doc false
   def definitions(mod, beam) do
-    {:ok, {^mod, [debug_info: {:debug_info_v1, backend, data}]}} =
-      :beam_lib.chunks(beam, [:debug_info])
-
-    {:ok, %{definitions: definitions}} = backend.debug_info(:elixir_v1, mod, data, [])
-    definitions
+    with {:ok, {^mod, [debug_info: {:debug_info_v1, backend, data}]}} <-
+           :beam_lib.chunks(beam, [:debug_info]),
+         {:ok, %{definitions: definitions}} <- backend.debug_info(:elixir_v1, mod, data, []) do
+      definitions
+    else
+      _ -> raise "cannot inspect #{inspect(mod)}: expected matching BEAM with Elixir debug info"
+    end
   end
 
   @doc false
@@ -186,7 +193,7 @@ defmodule BarkparkWeb.WriteRoutesInventory do
     resolver = List.keyfind(definitions, {:resolve_action_handlers, 2}, 0)
 
     valid =
-      case @actions[mod] do
+      case @actions[inspect(mod)] do
         nil ->
           match?({_, :def, _, [{_, [], [], {:%{}, _, []}}]}, additive) and
             default_resolver?(mod, resolver)
