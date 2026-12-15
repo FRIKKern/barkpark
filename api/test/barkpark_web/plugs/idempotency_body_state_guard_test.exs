@@ -2,7 +2,7 @@ defmodule BarkparkWeb.Plugs.IdempotencyBodyStateGuardTest do
   @moduledoc """
   TRIPWIRE for acpc-bl-idempotency-chunked-trap.
 
-  `Idempotency.register_complete/3` caches `sent.resp_body` from a
+  `Idempotency.register_complete/2` caches `sent.resp_body` from a
   `register_before_send/2` callback. Plug runs that callback for FOUR distinct
   send shapes, stamping a different `conn.state` on each
   (`deps/plug/lib/plug/conn.ex`):

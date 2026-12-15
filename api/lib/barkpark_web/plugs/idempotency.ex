@@ -5,10 +5,10 @@ defmodule BarkparkWeb.Plugs.Idempotency do
   When a mutating request (`POST`/`PUT`/`PATCH`/`DELETE`) carries an
   `Idempotency-Key` header, the key row for the actor, scope, method, path and key
   is atomically CLAIMED before the handler runs (`Idempotency.claim/2`). This
-  closes the concurrency gap: two in-flight duplicates can never both execute a
-  non-idempotent mutation.
+  closes the concurrency gap: the mutation transaction rolls back if a
+  retry has reclaimed its lease.
 
-    * winner (`:claimed`)   → handler runs; response cached in `register_before_send`
+    * winner (`{:claimed, claim}`)   → handler runs; response cached in `register_before_send`
     * completed row exists  → replayed (a route may filter its cached success body)
     * concurrent pending    → 409 `idempotency_key_in_use`, handler never runs
 
@@ -105,7 +105,7 @@ defmodule BarkparkWeb.Plugs.Idempotency do
         hash = Idempotency.hash_key(raw_key, actor, conn.method, path)
 
         case Idempotency.claim(hash, scope) do
-          :claimed -> hold_and_register_complete(conn, hash, scope)
+          {:claimed, claim} -> hold_and_register_complete(conn, claim)
           {:replay, cached} -> replay(conn, cached)
           :in_progress -> refuse(conn, :idempotency_key_in_use)
           :mismatch -> refuse(conn, :idempotency_key_reused)
@@ -196,11 +196,11 @@ defmodule BarkparkWeb.Plugs.Idempotency do
   # claim row is the dedup anchor — it already blocks concurrent duplicates — so
   # a failed cache write is surfaced to telemetry, never swallowed into a silent
   # dedup gap.
-  # The claimed hash is held for this request so the write's transaction can
+  # The claim is held for this request so the write's transaction can
   # mark it committed; before_send forgets it on every send.
-  defp hold_and_register_complete(conn, hash, scope) do
-    Idempotency.hold(hash, crash_receipt(conn))
-    register_complete(conn, hash, scope)
+  defp hold_and_register_complete(conn, claim) do
+    Idempotency.hold(claim, crash_receipt(conn))
+    register_complete(conn, claim)
   end
 
   defp crash_receipt(%{private: %{verified_account_id: _}} = conn) do
@@ -216,30 +216,30 @@ defmodule BarkparkWeb.Plugs.Idempotency do
 
   defp crash_receipt(_conn), do: nil
 
-  defp register_complete(conn, hash, scope) do
+  defp register_complete(conn, claim) do
     register_before_send(conn, fn sent ->
       Idempotency.forget_held_key()
 
       cond do
         sent.private[:idempotency_release_on_send] ->
-          safe_release(hash)
+          safe_release(claim)
           sent
 
         is_nil(sent.status) ->
-          settle_fault(hash, scope, sent)
+          settle_fault(claim, sent)
 
         sent.state != :set ->
-          refuse_bodyless_send(hash, sent)
+          refuse_bodyless_send(claim, sent)
           sent
 
         sent.status < 500 ->
           body = IO.iodata_to_binary(sent.resp_body || "")
           headers = receipt_headers(sent)
-          cache_response(hash, scope, sent.status, body, headers)
+          cache_response(claim, sent.status, body, headers)
           sent
 
         true ->
-          settle_fault(hash, scope, sent)
+          settle_fault(claim, sent)
       end
     end)
   end
@@ -254,17 +254,17 @@ defmodule BarkparkWeb.Plugs.Idempotency do
   # fault says so: `Idempotency-Committed: true` on this answer AND on every
   # replay (the header is stored with it), so a client knows the write landed
   # even though the answer is an error (task-dbee0d3a56ab4459).
-  defp settle_fault(hash, scope, sent) do
+  defp settle_fault(claim, sent) do
     body = IO.iodata_to_binary(sent.resp_body || "")
     headers = [{@committed_header, "true"} | receipt_headers(sent)]
 
-    case Idempotency.settle_fault(hash, scope, sent.status, body, headers) do
+    case Idempotency.settle_fault(claim, sent.status, body, headers) do
       :recorded -> put_resp_header(sent, @committed_header, "true")
       :released -> sent
     end
   rescue
     error ->
-      emit_store_error(hash, error)
+      emit_store_error(claim.key_hash, error)
       sent
   end
 
@@ -297,11 +297,11 @@ defmodule BarkparkWeb.Plugs.Idempotency do
   # a loud 500 in test beats a silently poisoned key in prod. Idempotency is a
   # safety guarantee; degrading it quietly on a mutating route is the worse
   # outcome.
-  defp refuse_bodyless_send(hash, sent) do
-    safe_release(hash)
+  defp refuse_bodyless_send(claim, sent) do
+    safe_release(claim)
 
     message =
-      "Idempotency refused to cache a #{inspect(sent.state)} response for #{hash}: " <>
+      "Idempotency refused to cache a #{inspect(sent.state)} response for #{claim.key_hash}: " <>
         "an Idempotency-Key request answered with send_chunked/send_file/upgrade has no " <>
         "single response body, so caching it would replay an EMPTY #{sent.status} for the " <>
         "lifetime of the key. The claim was released. Either do not mount " <>
@@ -310,7 +310,7 @@ defmodule BarkparkWeb.Plugs.Idempotency do
     :telemetry.execute(
       [:barkpark, :idempotency, :store_error],
       %{count: 1},
-      %{key_hash: hash, reason: {:uncacheable_response_state, sent.state}}
+      %{key_hash: claim.key_hash, reason: {:uncacheable_response_state, sent.state}}
     )
 
     Logger.error(message)
@@ -318,25 +318,24 @@ defmodule BarkparkWeb.Plugs.Idempotency do
     raise message
   end
 
-  defp cache_response(hash, scope, status, body, headers) do
-    case Idempotency.complete(hash, scope, status, body, headers) do
+  defp cache_response(claim, status, body, headers) do
+    case Idempotency.complete(claim, status, body, headers) do
       {n, _} when n >= 1 ->
         :ok
 
       {0, _} ->
-        # Reservation vanished (swept or reclaimed after a stale window). The
-        # claim guarantee held; the cache just missed. Surface, don't swallow.
-        emit_store_error(hash, :reservation_missing)
+        # The claim was swept, reclaimed or already finalized by a retry.
+        emit_store_error(claim.key_hash, :reservation_missing)
     end
   rescue
     error ->
-      emit_store_error(hash, error)
+      emit_store_error(claim.key_hash, error)
   end
 
-  defp safe_release(hash) do
-    Idempotency.release(hash)
+  defp safe_release(claim) do
+    Idempotency.release(claim)
   rescue
-    error -> emit_store_error(hash, error)
+    error -> emit_store_error(claim.key_hash, error)
   end
 
   defp emit_store_error(hash, reason) do

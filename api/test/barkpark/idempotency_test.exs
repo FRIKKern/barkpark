@@ -50,6 +50,22 @@ defmodule Barkpark.IdempotencyTest do
     end
   end
 
+  test "a late fault cannot release a replacement claim or settle its committed write" do
+    hash = Idempotency.hash_key("late-fault", "tok", "POST", "/p")
+    {:claimed, stale} = Idempotency.claim(hash, "mutation")
+    old = DateTime.add(stale.inserted_at, -3600, :second)
+    Repo.update_all(from(k in Key, where: k.key_hash == ^hash), set: [inserted_at: old])
+    {:claimed, owner} = Idempotency.claim(hash, "mutation")
+
+    Idempotency.settle_fault(stale, 500, "late", [])
+    assert Repo.get!(Key, hash).state == "pending"
+    Idempotency.hold(owner)
+    assert {:ok, :marked} = Repo.transaction(&Idempotency.mark_committed/0)
+    Idempotency.settle_fault(stale, 500, "late", [])
+    assert {1, _} = Idempotency.complete(owner, 200, "owner", [])
+    assert {:replay, %{status: 200, body: "owner"}} = Idempotency.claim(hash, "mutation")
+  end
+
   describe "exact transaction facade" do
     test "delegates claim, completion, and receipt replay to the repository store" do
       hash = Idempotency.hash_key("exact", "principal", "POST", "/paper-ops")

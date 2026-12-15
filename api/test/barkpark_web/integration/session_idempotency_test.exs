@@ -92,17 +92,70 @@ defmodule BarkparkWeb.Integration.SessionIdempotencyTest do
   end
 
   test "a duplicate in flight gets 409 and only the winner creates a document", ctx do
+    winner = pause_request(ctx, :insert)
+    duplicate = post(ctx.browser, ctx.path, ctx.body)
+    first = resume_request(winner)
+    assert json_response(duplicate, 409)["error"]["code"] == "idempotency_key_in_use"
+    assert first.status == 200, first.resp_body
+    assert_replay(first, post(ctx.browser, ctx.path, ctx.body))
+    assert count(ctx.key) == 1
+  end
+
+  test "a writer whose lease was reclaimed rolls back while the new owner is pending", ctx do
+    original = pause_request(ctx, :insert)
+    expire_leases()
+    owner = pause_request(ctx, :reclaim)
+
+    stale = resume_request(original)
+    assert json_response(stale, 409)["error"]["code"] == "idempotency_key_in_use"
+    assert count(ctx.key) == 0
+    first = resume_request(owner)
+    assert first.status == 200, first.resp_body
+    assert_replay(first, post(ctx.browser, ctx.path, ctx.body))
+    assert count(ctx.key) == 1
+  end
+
+  test "a late success cannot replace a committed fault that a retry already replayed", ctx do
+    original = pause_request(ctx, :commit)
+    expire_leases()
+    fault = post(ctx.browser, ctx.path, ctx.body)
+    assert fault.status == 500
+    assert get_resp_header(fault, "idempotency-committed") == ["true"]
+    assert get_resp_header(fault, "idempotency-replay") == ["true"]
+
+    assert resume_request(original).status == 200
+    retry = post(ctx.browser, ctx.path, ctx.body)
+    assert_replay(fault, retry)
+    assert get_resp_header(retry, "idempotency-committed") == ["true"]
+    assert count(ctx.key) == 1
+  end
+
+  # Expire the lease without modifying the ownership timestamp.
+  defp expire_leases do
+    prev = Application.get_env(:barkpark, :idempotency, [])
+    on_exit(fn -> Application.put_env(:barkpark, :idempotency, prev) end)
+    Application.put_env(:barkpark, :idempotency, Keyword.put(prev, :pending_ttl_seconds, 0))
+  end
+
+  defp pause_request(ctx, stage) do
     parent = self()
     barrier = make_ref()
 
-    winner =
+    event =
+      if stage == :commit,
+        do: [:barkpark, :idempotency, :marked_committed],
+        else: [:barkpark, :repo, :query]
+
+    on_exit(fn -> :telemetry.detach(barrier) end)
+
+    task =
       Task.async(fn ->
         :ok =
           :telemetry.attach(
             barrier,
-            [:barkpark, :repo, :query],
-            &__MODULE__.pause_claim/4,
-            {self(), parent, barrier}
+            event,
+            &__MODULE__.pause_at/4,
+            {self(), parent, barrier, stage}
           )
 
         try do
@@ -112,24 +165,29 @@ defmodule BarkparkWeb.Integration.SessionIdempotencyTest do
         end
       end)
 
-    assert_receive {:claimed, ^barrier}, 5_000
-    duplicate = post(ctx.browser, ctx.path, ctx.body)
-    send(winner.pid, barrier)
-    assert json_response(duplicate, 409)["error"]["code"] == "idempotency_key_in_use"
-    first = Task.await(winner)
-    assert first.status == 200, first.resp_body
-    assert_replay(first, post(ctx.browser, ctx.path, ctx.body))
-    assert count(ctx.key) == 1
+    assert_receive {:paused, ^barrier}, 5_000
+    {task, barrier}
   end
 
-  def pause_claim(
-        _,
-        _,
-        %{query: "INSERT INTO \"idempotency_keys\"" <> _},
-        {winner, parent, barrier}
-      )
-      when winner == self() do
-    send(parent, {:claimed, barrier})
+  defp resume_request({task, barrier}) do
+    send(task.pid, barrier)
+    Task.await(task)
+  end
+
+  def pause_at(_, _, meta, {pid, parent, barrier, stage}) when pid == self() do
+    case {stage, meta} do
+      {:insert, %{query: ~s(INSERT INTO "idempotency_keys") <> _}} -> pause(parent, barrier)
+      {:reclaim, %{query: ~s(UPDATE "idempotency_keys") <> _}} -> pause(parent, barrier)
+      {:commit, _} -> Repo.after_commit(fn -> pause(parent, barrier) end)
+      _ -> :ok
+    end
+  end
+
+  def pause_at(_, _, _, _), do: :ok
+
+  defp pause(parent, barrier) do
+    :telemetry.detach(barrier)
+    send(parent, {:paused, barrier})
 
     receive do
       ^barrier -> :ok
@@ -137,8 +195,6 @@ defmodule BarkparkWeb.Integration.SessionIdempotencyTest do
       10_000 -> :timeout
     end
   end
-
-  def pause_claim(_, _, _, _), do: :ok
 
   test "changed body or query gets 422 without replacing the original receipt", ctx do
     first = post(ctx.browser, ctx.path, ctx.body)
