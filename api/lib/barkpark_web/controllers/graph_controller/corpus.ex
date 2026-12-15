@@ -32,7 +32,7 @@ defmodule BarkparkWeb.GraphController.Corpus do
   #     re-filtered to the SURVIVING node set so no edge endpoint dangles
   #     (previously the take dropped the phantom tail while every edge kept
   #     pointing at it).
-  # `truncated` goes true whenever EITHER ceiling fired — clients (graph.ts:193)
+  # `truncated` goes true whenever EITHER ceiling fired — clients (graph.ts)
   # discard `truncation_reason` unless `truncated` is true, so the flag is
   # load-bearing. Both values are config-overridable for tests only.
   @graph_corpus_node_budget 2000

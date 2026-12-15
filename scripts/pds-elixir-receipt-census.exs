@@ -3029,43 +3029,37 @@ defmodule PDS.Census do
     %{key: {"api/lib/barkpark_web/controllers/tasks_controller.ex",
             "BarkparkWeb.TasksController.edges_for_kind/3", "41908878", "113319186"},
       verdict: "UNJUDGED", basis: :payload_is_the_postcondition},
-    # barkpark_web/controllers/tasks_controller.ex — the graph payload, moved from
-    # graph_show/2 into the private graph_traverse/3 this branch extracted so the
-    # ?perspective refusal can run BEFORE the traversal. The SITE fingerprint is
-    # unchanged (14314567) — the receipt is byte-identical and simply sits inside a
-    # new enclosing def, which moved the def fingerprint 68876245 -> 72555353.
-    # Verdict and basis are carried over untouched: nothing about what this payload
-    # reports, or about it being the postcondition, changed.
-    %{key: {"api/lib/barkpark_web/controllers/tasks_controller.ex",
-            "BarkparkWeb.TasksController.graph_traverse/3", "72555353", "14314567"},
+    # The four graph reads moved from TasksController to GraphController.
+    # --keys still reports each stale_ack's current pair, so the earlier
+    # receipt changes remain unjudged under their new module and path.
+    %{key: {"api/lib/barkpark_web/controllers/graph_controller.ex",
+            "BarkparkWeb.GraphController.graph_traverse/3", "72555353", "14314567"},
       stale_ack: %{recorded: {"72555353", "14314567"}, current: {"72555353", "121457495"},
         why:
           "KNOWN-STALE BASIS, NOT A WRONG HASH: expr_fp moved 14314567 -> 121457495; head_hash 72555353 is unmoved, so the receipt EXPRESSION was re-shaped under an unchanged def head. Transcribed from a run of this census at 9b5dc6c35 (BASIS-STALE DEMOTIONS), never re-typed from a comment. The row is NOT re-derived: rewriting the recorded key to match a body nobody re-read would re-adopt a bought verdict for changed code. It stands demoted to UNJUDGED / basis_stale until someone re-JUDGES it, and this ack expires the moment the current pair moves again."},
       verdict: "UNJUDGED", basis: :payload_is_the_postcondition},
-    # barkpark_web/controllers/tasks_controller.ex:984
-    %{key: {"api/lib/barkpark_web/controllers/tasks_controller.ex",
-            "BarkparkWeb.TasksController.graph_tasks/2", "6484558", "37641606"},
+    %{key: {"api/lib/barkpark_web/controllers/graph_controller.ex",
+            "BarkparkWeb.GraphController.graph_tasks/2", "6484558", "37641606"},
       stale_ack: %{recorded: {"6484558", "37641606"}, current: {"6484558", "82037153"},
         why:
           "KNOWN-STALE BASIS, NOT A WRONG HASH: expr_fp moved 37641606 -> 82037153; head_hash 6484558 is unmoved, so the receipt EXPRESSION was re-shaped under an unchanged def head. Transcribed from a run of this census at 9b5dc6c35 (BASIS-STALE DEMOTIONS), never re-typed from a comment. The row is NOT re-derived: rewriting the recorded key to match a body nobody re-read would re-adopt a bought verdict for changed code. It stands demoted to UNJUDGED / basis_stale until someone re-JUDGES it, and this ack expires the moment the current pair moves again."},
       verdict: "UNJUDGED", basis: :payload_is_the_postcondition},
-    # barkpark_web/controllers/tasks_controller.ex:1008
-    %{key: {"api/lib/barkpark_web/controllers/tasks_controller.ex",
-            "BarkparkWeb.TasksController.graph_orphans/2", "87006539", "21591304"},
+    %{key: {"api/lib/barkpark_web/controllers/graph_controller.ex",
+            "BarkparkWeb.GraphController.graph_orphans/2", "87006539", "21591304"},
       stale_ack: %{recorded: {"87006539", "21591304"}, current: {"87006539", "111559021"},
         why:
           "KNOWN-STALE BASIS, NOT A WRONG HASH: expr_fp moved 21591304 -> 111559021; head_hash 87006539 is unmoved, so the receipt EXPRESSION was re-shaped under an unchanged def head. Transcribed from a run of this census at 9b5dc6c35 (BASIS-STALE DEMOTIONS), never re-typed from a comment. The row is NOT re-derived: rewriting the recorded key to match a body nobody re-read would re-adopt a bought verdict for changed code. It stands demoted to UNJUDGED / basis_stale until someone re-JUDGES it, and this ack expires the moment the current pair moves again."},
       verdict: "UNJUDGED", basis: :payload_is_the_postcondition},
-    # barkpark_web/controllers/tasks_controller.ex:1015
-    %{key: {"api/lib/barkpark_web/controllers/tasks_controller.ex",
-            "BarkparkWeb.TasksController.graph_dangling/2", "113055363", "33214619"},
+    %{key: {"api/lib/barkpark_web/controllers/graph_controller.ex",
+            "BarkparkWeb.GraphController.graph_dangling/2", "113055363", "33214619"},
       stale_ack: %{recorded: {"113055363", "33214619"}, current: {"113055363", "75605829"},
         why:
           "KNOWN-STALE BASIS, NOT A WRONG HASH: expr_fp moved 33214619 -> 75605829; head_hash 113055363 is unmoved, so the receipt EXPRESSION was re-shaped under an unchanged def head. Transcribed from a run of this census at 9b5dc6c35 (BASIS-STALE DEMOTIONS), never re-typed from a comment. The row is NOT re-derived: rewriting the recorded key to match a body nobody re-read would re-adopt a bought verdict for changed code. It stands demoted to UNJUDGED / basis_stale until someone re-JUDGES it, and this ack expires the moment the current pair moves again."},
       verdict: "UNJUDGED", basis: :payload_is_the_postcondition},
-    # barkpark_web/controllers/tasks_controller.ex:1142
-    %{key: {"api/lib/barkpark_web/controllers/tasks_controller.ex",
-            "BarkparkWeb.TasksController.derive_graph_corpus/2", "95387037", "94052887"},
+    # Corpus.derive/3 now builds the response map. Its expression fingerprint
+    # stayed the same when the controller took over the json/2 call.
+    %{key: {"api/lib/barkpark_web/controllers/graph_controller/corpus.ex",
+            "BarkparkWeb.GraphController.Corpus.derive/3", "114747631", "94052887"},
       verdict: "UNJUDGED", basis: :payload_is_the_postcondition},
     # barkpark_web/controllers/tasks_controller.ex:1289
     %{key: {"api/lib/barkpark_web/controllers/tasks_controller.ex",
