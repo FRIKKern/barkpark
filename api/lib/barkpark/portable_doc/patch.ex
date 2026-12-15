@@ -51,14 +51,14 @@ defmodule Barkpark.PortableDoc.Patch do
   child of a place section, it also drops that child's entry from each frame's
   `places`.
 
-  `move-block` is **top-level only** (the paper editor reorders the top-level
-  block list; nested-within-section reorder is not in scope). It is a pure
-  permutation — the moved block keeps its identity (same id, same content), so
-  it never duplicates content. `"after"` names the block the moved block should
-  land directly after; `null` (or absent) moves it to the head. Moving a block
-  after itself, or after the block it already follows, is an idempotent no-op.
-  Note: `move-block` is a Barkpark-local extension layered on top of the core
-  five ops.
+  Canvas may spell `patch` as `set` when the merge and its inverse preserve
+  every value exactly. A new key cannot be undone by a shallow patch. Null
+  is a value and cannot delete a key. Sending both spellings is invalid.
+
+  `move-block` reorders top-level blocks by default. A direct child of a
+  section requires `section_id` naming that section. The anchor must be a
+  sibling. A null or absent `after` moves to the head, and moving a block
+  after itself is an idempotent no-op.
 
   The five verbs of Agility's seam 2 port its JS reference, so both engines
   write the same result and refuse the same ops:
@@ -95,7 +95,8 @@ defmodule Barkpark.PortableDoc.Patch do
 
   where `target` is the offending id (or `afterId`), and `op` is the failing
   op's discriminator string. `:invalid_op` is raised for an unknown or
-  malformed op map. `:locked_block` is the doctrine backstop (pdd-t2/t3): an op
+  malformed op map. Editor-only binding and restore ops return
+  `{:invalid_op, {:local_only, name}}`. `:locked_block` is the doctrine backstop (pdd-t2/t3): an op
   that would remove, move, displace, or unmake a template-locked block is
   rejected — both when the op TARGETS the locked block and when its side
   effect would shift a locked block's top-level position (e.g. an insert-after
@@ -162,6 +163,12 @@ defmodule Barkpark.PortableDoc.Patch do
   @spec apply_patch(doc(), op(), keyword()) :: {:ok, doc()} | error()
   @spec apply_patch(blocks(), op(), keyword()) :: {:ok, blocks()} | error()
   def apply_patch(doc_or_blocks, op), do: apply_patch(doc_or_blocks, op, [])
+
+  # A section passed directly still owns its children. Unwrapping it as a
+  # document would allow an unscoped move to bypass the section check.
+  def apply_patch(%{"type" => "section"} = section, %{"op" => "move-block"} = op, opts) do
+    with {:ok, [updated]} <- apply_patch([section], op, opts), do: {:ok, updated}
+  end
 
   def apply_patch(%{"blocks" => blocks} = doc, op, opts) when is_list(blocks) do
     case apply_patch(blocks, op, opts) do
@@ -360,6 +367,17 @@ defmodule Barkpark.PortableDoc.Patch do
     end
   end
 
+  defp apply_to_blocks(_blocks, %{"op" => name})
+       when name in ~w(set-block-binding clear-block-binding restore-removed-block),
+       do: {:error, {:invalid_op, {:local_only, name}}}
+
+  defp apply_to_blocks(_blocks, %{"op" => "patch-block", "set" => _, "patch" => _} = op),
+    do: {:error, {:invalid_op, op}}
+
+  defp apply_to_blocks(blocks, %{"op" => "patch-block", "id" => id, "set" => set} = op)
+       when is_binary(id) and id != "" and is_map(set),
+       do: apply_set(blocks, id, set, op)
+
   defp apply_to_blocks(blocks, %{"op" => "patch-block", "id" => id, "patch" => patch})
        when is_map(patch) do
     # Track a refusal out-of-band: transform_at_id can only signal found /
@@ -444,20 +462,38 @@ defmodule Barkpark.PortableDoc.Patch do
     end
   end
 
-  # move-block — top-level reorder, pure permutation. Lift the block out by id,
-  # then splice it back in directly after `after_id` (or at the head when
-  # `after_id` is nil). The lifted block keeps its identity + content, so this
-  # never duplicates a block. Both the moved id and the (non-nil) anchor must
-  # exist at top level; "after itself" is an idempotent no-op.
+  defp apply_to_blocks(_blocks, %{"op" => "move-block", "to" => _} = op),
+    do: {:error, {:invalid_op, op}}
+
+  defp apply_to_blocks(blocks, %{"op" => "move-block", "id" => id, "section_id" => sid} = op) do
+    cond do
+      not is_binary(sid) or String.trim(sid) == "" or not is_binary(id) or id == "" ->
+        {:error, {:invalid_op, op}}
+
+      id_count(blocks, sid) > 1 ->
+        {:error, {:duplicate_id, sid, "move-block"}}
+
+      true ->
+        case update_block(blocks, sid, &move_child(&1, op)) do
+          :not_found -> {:error, {:block_not_found, sid, "move-block"}}
+          result -> result
+        end
+    end
+  end
+
   defp apply_to_blocks(blocks, %{"op" => "move-block", "id" => id} = op) do
     after_id = Map.get(op, "after")
+    top_level? = Enum.any?(blocks, &(block_id(&1) == id))
 
     cond do
+      not top_level? and section_child?(blocks, id) ->
+        {:error, {:invalid_op, op}}
+
       # Doctrine backstop (pdd-t3): a template-locked block holds its position.
       locked_at_id?(blocks, id) ->
         {:error, {:locked_block, id, "move-block"}}
 
-      not Enum.any?(blocks, &(block_id(&1) == id)) ->
+      not top_level? ->
         # Idempotent re-send safety for the canvas incremental-diff model (same
         # rationale as remove-block above): moving a block that is ALREADY absent at
         # top level is a NO-OP, not an error — there is nothing to move and the
@@ -502,6 +538,65 @@ defmodule Barkpark.PortableDoc.Patch do
   defp apply_to_blocks(_blocks, op) do
     {:error, {:invalid_op, op}}
   end
+
+  # Both directions use the canonical patch path, including field coercion
+  # and descendant locks. Map.take omits absent keys, so replay catches an
+  # addition that undo could only delete, even when its new value is null.
+  defp apply_set(blocks, id, set, op) do
+    canonical = op |> Map.delete("set") |> Map.put("patch", set)
+
+    result =
+      update_block(blocks, id, fn target ->
+        inverse = %{canonical | "patch" => Map.take(target, Map.keys(set))}
+
+        with {:ok, [next]} <- apply_to_blocks([target], canonical) do
+          if next === Map.merge(target, set) and
+               apply_to_blocks([next], inverse) === {:ok, [target]},
+             do: {:ok, next},
+             else: {:error, {:invalid_op, op}}
+        end
+      end)
+
+    case result do
+      :not_found -> {:error, {:block_not_found, id, "patch-block"}}
+      {:error, {:invalid_op, _}} -> {:error, {:invalid_op, op}}
+      other -> other
+    end
+  end
+
+  defp section_child?(blocks, id) do
+    Enum.any?(blocks, fn
+      %{"type" => "section", "blocks" => children} when is_list(children) ->
+        Enum.any?(children, &(block_id(&1) == id)) or section_child?(children, id)
+
+      block ->
+        Enum.any?(visible_child_lists(block), &section_child?(&1, id))
+    end)
+  end
+
+  defp move_child(%{"type" => "section", "blocks" => children} = section, op)
+       when is_list(children) do
+    id = op["id"]
+    anchor = op["after"]
+    counts = Enum.frequencies_by(children, &block_id/1)
+
+    cond do
+      not Map.has_key?(counts, id) ->
+        {:error, {:block_not_found, id, "move-block"}}
+
+      counts[id] > 1 ->
+        {:error, {:duplicate_id, id, "move-block"}}
+
+      not is_nil(anchor) and Map.get(counts, anchor, 0) > 1 ->
+        {:error, {:duplicate_id, anchor, "move-block"}}
+
+      true ->
+        with {:ok, moved} <- apply_patch(children, Map.delete(op, "section_id")),
+             do: {:ok, %{section | "blocks" => moved}}
+    end
+  end
+
+  defp move_child(_block, op), do: {:error, {:invalid_op, op}}
 
   @doc false
   # For the seam 2 verbs: rebuild the first block `id` names, at any depth, with
