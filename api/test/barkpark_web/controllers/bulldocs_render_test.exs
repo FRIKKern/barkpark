@@ -267,11 +267,21 @@ defmodule BarkparkWeb.BulldocsRenderTest do
       assert Jason.decode!(under.resp_body)["html"] =~ "deep"
     end
 
+    test "an inline link with boolean children gets 422 wrong_field_type", %{token: token} do
+      block = put_at(golden("paragraph"), ["content", 5, "children"], true)
+      resp = post_render(Jason.encode!(%{"blocks" => [block]}), token)
+
+      assert resp.status == 422
+
+      assert error(resp)["violations"] == [
+               %{"code" => "wrong_field_type", "path" => "/blocks/0/content/5/children"}
+             ]
+    end
+
     test "each shape that validates but crashes the renderer gets 422 unrenderable, logged by type and path without content",
          %{token: token} do
       shapes = [
         {"field-select", ["options", 1], true, "BadMapError"},
-        {"paragraph", ["content", 5, "children"], true, "Protocol.UndefinedError"},
         {"chat-question", ["questions", 0, "question"], [nil, "SENTINEL-q"], "ArgumentError"},
         {"composite", ["fields", 1, "name"], %{"type" => "SENTINEL-c"}, "Protocol.UndefinedError"}
       ]
