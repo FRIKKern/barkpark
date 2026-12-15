@@ -14,10 +14,8 @@ defmodule BarkparkWeb.Studio.StudioAdminAffordanceGateTest do
   A one-sided hide test proves nothing: a component that renders the buttons
   for NOBODY passes the hide half and is a regression. So every assertion below
   is paired — the same selector, the same mounted route, the same fixture, the
-  only difference being the seat. The write-tier arm additionally asserts
-  `caps == %{read: true, write: true, admin: false}` off the live socket, so a
-  hidden button is provably the ADMIN tier talking rather than a missing write
-  cap or a fixture that failed to load a document.
+  only difference being the seat. The write-tier checks verify that the live
+  socket grants draft edits without granting publish or admin access.
 
   ## Hidden is NOT denied
 
@@ -35,6 +33,7 @@ defmodule BarkparkWeb.Studio.StudioAdminAffordanceGateTest do
   @dataset "production"
   @admin "affordance-admin"
   @member "affordance-member"
+  @write_caps %{read: true, propose: false, write: true, publish: false, admin: false}
   @type_name "affordanceart"
   @slug "affordance-doc"
 
@@ -109,7 +108,7 @@ defmodule BarkparkWeb.Studio.StudioAdminAffordanceGateTest do
 
       # NON-VACUITY, seat: this principal HAS write. Any hide below is the
       # admin tier talking.
-      assert caps(view) == %{read: true, write: true, admin: false}
+      assert caps(view) == @write_caps
 
       # NON-VACUITY, fixture: the editor really is open and really rendered a
       # doc-action bar — so the refute measures ONE missing button, not a
@@ -124,7 +123,7 @@ defmodule BarkparkWeb.Studio.StudioAdminAffordanceGateTest do
     test "an ADMIN DOES see it", %{conn: conn, doc_id: doc_id} do
       {:ok, view, html} = open_editor(conn, @admin, doc_id)
 
-      assert caps(view).admin == true
+      assert %{publish: true, admin: true} = caps(view)
       assert html =~ ~s(phx-click="schema_action")
       assert has_element?(view, ~s([phx-click="schema_action"]))
     end
@@ -136,7 +135,7 @@ defmodule BarkparkWeb.Studio.StudioAdminAffordanceGateTest do
       doc_id: doc_id
     } do
       {:ok, view, _html} = open_editor(conn, @member, doc_id)
-      assert caps(view) == %{read: true, write: true, admin: false}
+      assert caps(view) == @write_caps
 
       # `toggle-doc-checkbox` is :write-tier, so this member passes the gate and
       # the bar renders — the bar's own presence is the non-vacuity control for
@@ -155,7 +154,7 @@ defmodule BarkparkWeb.Studio.StudioAdminAffordanceGateTest do
 
     test "an ADMIN sees BOTH admin-tier bulk buttons", %{conn: conn, doc_id: doc_id} do
       {:ok, view, _html} = open_editor(conn, @admin, doc_id)
-      assert caps(view).admin == true
+      assert %{publish: true, admin: true} = caps(view)
 
       render_hook(view, "toggle-doc-checkbox", %{"id" => doc_id})
 
@@ -177,14 +176,14 @@ defmodule BarkparkWeb.Studio.StudioAdminAffordanceGateTest do
 
     test "a WRITE-tier member's row has no select checkbox", %{conn: conn} do
       {:ok, view, _html} = open_list(conn, @member)
-      assert caps(view) == %{read: true, write: true, admin: false}
+      assert caps(view) == @write_caps
       assert has_element?(view, "#doc-#{@slug}"), "the document row must render"
       refute has_element?(view, "#doc-#{@slug} .bp-doc-checkbox")
     end
 
     test "an ADMIN's row keeps it", %{conn: conn} do
       {:ok, view, _html} = open_list(conn, @admin)
-      assert caps(view).admin == true
+      assert %{publish: true, admin: true} = caps(view)
       assert has_element?(view, "#doc-#{@slug} .bp-doc-checkbox")
     end
   end
@@ -192,7 +191,8 @@ defmodule BarkparkWeb.Studio.StudioAdminAffordanceGateTest do
   describe "the answer has ONE owner" do
     test "Caps.admin_affordance?/1 reads the derived caps map and fails closed" do
       assert BarkparkWeb.Studio.Caps.admin_affordance?(%{read: true, write: true, admin: true})
-      refute BarkparkWeb.Studio.Caps.admin_affordance?(%{read: true, write: true, admin: false})
+      refute BarkparkWeb.Studio.Caps.admin_affordance?(@write_caps)
+      refute BarkparkWeb.Studio.Caps.admin_affordance?(%{@write_caps | publish: true})
       refute BarkparkWeb.Studio.Caps.admin_affordance?(%{})
       refute BarkparkWeb.Studio.Caps.admin_affordance?(nil)
     end

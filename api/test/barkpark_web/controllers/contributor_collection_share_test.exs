@@ -20,7 +20,9 @@ defmodule BarkparkWeb.ContributorCollectionShareTest do
 
   defp seated(ws_id, role) do
     raw = "ccs-#{role}-#{System.unique_integer([:positive])}"
-    {:ok, token} = Auth.create_token(raw, "ccs #{role}", @dataset, ["read", "write"], ws_id)
+
+    {:ok, token} =
+      Auth.create_token(raw, "ccs #{role}", @dataset, ["read", "write", "publish"], ws_id)
 
     Membership
     |> Repo.get_by!(principal_id: token.id, principal_type: "api_token", workspace_id: ws_id)

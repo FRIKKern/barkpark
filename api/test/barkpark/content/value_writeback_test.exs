@@ -153,7 +153,10 @@ defmodule Barkpark.Content.ValueWritebackTest do
   end
 
   defp writer_ctx do
-    CallerContext.from_token(%{id: Ecto.UUID.generate(), permissions: ["read", "write"]})
+    CallerContext.from_token(%{
+      id: Ecto.UUID.generate(),
+      permissions: ["read", "write", "publish"]
+    })
   end
 
   defp reader_ctx do

@@ -33,7 +33,8 @@ defmodule BarkparkWeb.Studio.ChatLiveHostAttachmentRefusalTest do
 
     n = System.unique_integer([:positive])
     {:ok, ws} = Tenancy.create_workspace(%{slug: "hatt-ws-#{n}", name: "HostAtt #{n}"})
-    {:ok, proj} = Tenancy.create_project(ws, %{slug: "hatt-proj-#{n}", name: "HostAtt Proj"})
+    # Registered hosts mint a proposal token for the workspace’s default project.
+    {:ok, proj} = Tenancy.create_project(ws, %{slug: "default", name: "HostAtt Proj"})
 
     raw = "hatt-admin-#{n}"
     {:ok, _} = Auth.create_token(raw, "hatt admin", "production", ~w(read write admin), ws.id)

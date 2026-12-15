@@ -89,9 +89,9 @@ defmodule BarkparkWeb.Integration.MediaCollectionCreateTest do
     assert folders(ws, proj) == []
   end
 
-  test "a token client still creates a folder", %{conn: conn, ws: ws, proj: proj} do
+  test "a token with publish creates a folder", %{conn: conn, ws: ws, proj: proj} do
     raw = "mcol-token-#{System.unique_integer([:positive])}"
-    {:ok, _} = Auth.create_token(raw, "mcol writer", @ds, ["read", "write"], ws.id)
+    {:ok, _} = Auth.create_token(raw, "mcol writer", @ds, ["read", "write", "publish"], ws.id)
 
     resp =
       conn

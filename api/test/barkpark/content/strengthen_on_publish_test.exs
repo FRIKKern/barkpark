@@ -99,7 +99,7 @@ defmodule Barkpark.Content.StrengthenOnPublishTest do
       draft!("sop-sched", %{"editor" => waiting("ann")}, opts)
 
       raw = "sop-#{System.unique_integer([:positive])}"
-      {:ok, token} = Auth.create_token(raw, "sop", @ds, ["read", "write"], ws.id)
+      {:ok, token} = Auth.create_token(raw, "sop", @ds, ["read", "write", "publish"], ws.id)
       ctx = CallerContext.from_token(token, workspace_id: ws.id)
       at = DateTime.add(DateTime.utc_now(), 3600)
 

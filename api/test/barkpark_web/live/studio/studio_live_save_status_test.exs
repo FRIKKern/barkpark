@@ -420,7 +420,7 @@ defmodule BarkparkWeb.Studio.StudioLiveSaveStatusTest do
           raw,
           "studio replay writer",
           @dataset,
-          ["read", "write"],
+          ["read", "write", "publish"],
           Barkpark.TenancyFixtures.default_workspace_id!()
         )
 
@@ -460,7 +460,8 @@ defmodule BarkparkWeb.Studio.StudioLiveSaveStatusTest do
                 request_id: ^request_id,
                 replayed: true,
                 rev: ^committed_rev
-              }, replayed_socket} =
+              },
+              replayed_socket} =
                StudioLive.handle_event("paper-ops", params, committed_socket)
 
       assert stored_blocks() == committed_blocks
@@ -502,7 +503,7 @@ defmodule BarkparkWeb.Studio.StudioLiveSaveStatusTest do
           raw,
           "studio structural replay",
           @dataset,
-          ["read", "write"],
+          ["read", "write", "publish"],
           Barkpark.TenancyFixtures.default_workspace_id!()
         )
 

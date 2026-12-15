@@ -813,7 +813,7 @@ defmodule Barkpark.PluginFreeBootTest do
           raw_token,
           "plugin-free-wall",
           "test",
-          ["read", "write"],
+          ["read", "write", "publish"],
           ws.id
         )
 
