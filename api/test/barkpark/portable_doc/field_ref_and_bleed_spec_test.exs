@@ -27,6 +27,36 @@ defmodule Barkpark.PortableDoc.FieldRefAndBleedSpecTest do
     ]
   end
 
+  test "inline code and wikilinks accept legacy string and object children", %{schema: schema} do
+    for type <- ~w(code wikilink),
+        children <- ["label", %{"type" => "text", "value" => "label"}],
+        node = %{"type" => type, "children" => children},
+        block <- [inline(node), inline(mark("strong", node))] do
+      assert :ok = ExJsonSchema.Validator.validate(schema, block)
+      assert :ok = Validate.validate([block])
+    end
+  end
+
+  test "the published inline children accept legacy shapes without recursing into inline" do
+    spec = Spec.path() |> File.read!() |> Jason.decode!()
+    inline = spec["definitions"]["inline"]
+    refute Map.has_key?(inline["properties"], "children")
+    refute Jason.encode!(inline) =~ "#/definitions/inline"
+  end
+
+  test "references beyond two inline wrappers still validate and contribute ids once" do
+    wrap = fn ref -> inline(mark("strong", mark("link", mark("em", ref)))) end
+    path = "/0/content/0/children/0/children/0/children/0"
+
+    assert :ok = Validate.validate([wrap.(@ref)])
+
+    assert Validate.validate([wrap.(Map.delete(@ref, "doc_id"))]) ==
+             {:error, [%{code: :missing_required_field, path: path <> "/doc_id"}]}
+
+    assert Validate.validate([wrap.(@ref), @ref]) ==
+             {:error, [%{code: :duplicate_block_id, path: "/1/id"}]}
+  end
+
   test "block and inline references accept non-empty RFC 6901 pointers", %{schema: schema} do
     for path <- [@ref["path"], "/", "//", "/~01", "/blå bær"],
         {block, _} <- positions(%{@ref | "path" => path}) do

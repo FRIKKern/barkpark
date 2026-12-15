@@ -25,7 +25,9 @@ defmodule Barkpark.PortableDoc.Validate do
   The value-depth errors follow the schema walk's, before `duplicate_block_id`,
   as in the JS.
 
-  The walk reaches only what the schema describes; open fields are not checked.
+  The schema describes a finite number of inline levels. For each children
+  array the walk reuses the inline rule, so nested references also count toward
+  duplicate ids. Legacy string and object children are not inline arrays.
   Every error is reported. Top-level blocks are depth 0; a block reached at
   depth `max_depth/0` gets only `too_deep` and nothing in or under it is
   checked, not even whether it is an object, and its `id` does not count toward
@@ -248,8 +250,19 @@ defmodule Barkpark.PortableDoc.Validate do
 
   defp check_fields(acc, _value, _node, _path, _depth, _schema), do: acc
 
-  defp check_items(acc, value, %{items: items}, path, {depth, level}, schema)
+  defp check_items(acc, value, %{items: items} = node, path, {depth, level}, schema)
        when is_list(value) and items != nil do
+    # Reuse the top-level inline rule so each nested field-ref goes through
+    # check_block exactly once, even beyond the published schema's last level.
+    items =
+      case node.at do
+        ["definitions", "inline", "allOf", _, "properties", "children"] ->
+          Map.fetch!(schema.refs, ~w(definitions inline))
+
+        _ ->
+          items
+      end
+
     value
     |> Enum.with_index()
     |> Enum.reduce(acc, fn {item, i}, acc ->
