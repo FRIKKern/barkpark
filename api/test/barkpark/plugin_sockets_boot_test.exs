@@ -1,16 +1,20 @@
 defmodule Barkpark.PluginSocketsBootTest do
   @moduledoc """
-  Plan v2 step 2.2b, journey CA08: boot Barkpark with Pulse removed from
-  `BARKPARK_PLUGINS` and every other plugin on, then look for any socket of
-  Pulse. Before 2.2b, `endpoint.ex` mounted Pulse's socket by hand, so it was
-  there whatever the plugin list said.
+  Journey CA08. Boot Barkpark twice, removing Pulse and Quiz in turn from `BARKPARK_PLUGINS`.
+  Only the enabled plugin should have a mounted socket, a running channel
+  supervisor and a working websocket handshake.
 
   Tagged `:boot_test` like `plugin_free_boot_test.exs`: it stops and restarts
   the whole application, which no async suite survives. Run it on its own:
 
       mix test --only boot_test test/barkpark/plugin_sockets_boot_test.exs
   """
-  use ExUnit.Case, async: false
+  @pulse %{name: "pulse", socket: BarkparkWeb.PulseSocket, path: "/v1/plugins/pulse/socket"}
+  @quiz %{name: "quiz", socket: BarkparkWeb.QuizSocket, path: "/quiz"}
+
+  use ExUnit.Case,
+    async: false,
+    parameterize: [%{removed: @pulse, kept: @quiz}, %{removed: @quiz, kept: @pulse}]
 
   @moduletag :boot_test
 
@@ -22,14 +26,21 @@ defmodule Barkpark.PluginSocketsBootTest do
 
   @endpoint BarkparkWeb.Endpoint
 
-  setup_all do
+  setup_all %{removed: removed, kept: kept} do
+    names = Enum.map(Discovery.manifest_index(), & &1.name)
+    assert removed.name in names
+    plugins = Barkpark.Plugins.EnvConfig.parse(Enum.join(names -- [removed.name], ","))
+    assert kept.name in plugins and removed.name not in plugins
+
     prev_plugins = Barkpark.PluginEnv.capture()
 
-    # What `BARKPARK_PLUGINS` set to every plugin but pulse turns into
-    # (`Barkpark.Plugins.EnvConfig.parse/1`, which `config/runtime.exs` calls).
-    names = Discovery.manifest_index() |> Enum.map(& &1.name) |> Enum.reject(&(&1 == "pulse"))
-    plugins = Barkpark.Plugins.EnvConfig.parse(Enum.join(names, ","))
-    assert "quiz" in plugins and "pulse" not in plugins
+    on_exit(fn ->
+      Application.stop(:barkpark)
+      Barkpark.PluginEnv.restore(prev_plugins)
+      :persistent_term.erase({Barkpark.Plugins.Registry, :snapshot})
+      {:ok, _} = Application.ensure_all_started(:barkpark)
+      Ecto.Adapters.SQL.Sandbox.mode(Barkpark.Repo, :manual)
+    end)
 
     Application.stop(:barkpark)
     Barkpark.PluginEnv.put!(plugins)
@@ -39,13 +50,6 @@ defmodule Barkpark.PluginSocketsBootTest do
     Ecto.Adapters.SQL.Sandbox.mode(Barkpark.Repo, :manual)
     :ok = Ecto.Adapters.SQL.Sandbox.checkout(Barkpark.Repo)
     Ecto.Adapters.SQL.Sandbox.mode(Barkpark.Repo, {:shared, self()})
-
-    on_exit(fn ->
-      Application.stop(:barkpark)
-      Barkpark.PluginEnv.restore(prev_plugins)
-      {:ok, _} = Application.ensure_all_started(:barkpark)
-      Ecto.Adapters.SQL.Sandbox.mode(Barkpark.Repo, :manual)
-    end)
 
     :ok
   end
@@ -61,21 +65,34 @@ defmodule Barkpark.PluginSocketsBootTest do
     |> get(path)
   end
 
-  defp mounted?(socket), do: Enum.any?(Endpoint.__sockets__(), &match?({_, ^socket, _}, &1))
+  test "the endpoint drops every socket declared by the removed plugin", %{
+    removed: removed,
+    kept: kept
+  } do
+    owners = Barkpark.CoreBoundary.declared_sockets()
+    assert owners[removed.socket] == removed.name
+    assert owners[kept.socket] == kept.name
 
-  test "the endpoint lists no Pulse socket, and Quiz's socket is there" do
-    refute mounted?(BarkparkWeb.PulseSocket)
-    assert mounted?(BarkparkWeb.QuizSocket)
+    sockets = Endpoint.__sockets__()
+
+    refute Enum.any?(sockets, fn {path, socket, _} ->
+             path == removed.path or owners[socket] == removed.name
+           end)
+
+    assert {kept.path, kept.socket, [websocket: true, longpoll: false]} in sockets
   end
 
-  test "the endpoint started no Pulse channel supervisor, and Quiz's is running" do
-    assert Process.whereis(Module.concat(Endpoint, BarkparkWeb.PulseSocket)) == nil
-    assert Endpoint.config({:socket, BarkparkWeb.PulseSocket}) == nil
-    assert is_pid(Process.whereis(Module.concat(Endpoint, BarkparkWeb.QuizSocket)))
+  test "only the enabled plugin's channel supervisor runs", %{removed: removed, kept: kept} do
+    assert Process.whereis(Module.concat(Endpoint, removed.socket)) == nil
+    assert Endpoint.config({:socket, removed.socket}) == nil
+    assert is_pid(Process.whereis(Module.concat(Endpoint, kept.socket)))
   end
 
-  test "a websocket handshake on Pulse's path gets a 404, and Quiz's is accepted" do
-    assert upgrade("/v1/plugins/pulse/socket/websocket").status == 404
-    assert upgrade("/quiz/websocket").state == :upgraded
+  test "the removed plugin returns 404 and the other accepts the websocket handshake", %{
+    removed: removed,
+    kept: kept
+  } do
+    assert upgrade(removed.path <> "/websocket").status == 404
+    assert upgrade(kept.path <> "/websocket").state == :upgraded
   end
 end
