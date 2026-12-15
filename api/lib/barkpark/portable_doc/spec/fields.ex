@@ -1,13 +1,13 @@
 defmodule Barkpark.PortableDoc.Spec.Fields do
   @moduledoc """
-  The fields the reader reads on each block type, for the published JSON Schema
-  (`Barkpark.PortableDoc.Spec`). One entry per type `render/compose.ex` renders;
+  The fields on each block type, for the published JSON Schema
+  (`Barkpark.PortableDoc.Spec`). References resolve before rendering. For rendered blocks,
   `spec_test.exs` fails when this map and the reader disagree on the type set or
   on a type's fields (`ComposeCensus.Reads` reads them off the reader's source).
 
   A field's shape is a shorthand `Spec` expands: `:string`, `:integer`,
-  `:number`, `:boolean`, `:object`, `:array`, `:any`, `:scalar` (string or
-  number), `:inline` (inline nodes), `:block`, `:blocks`, `{:array, shape}`,
+  `:identifier`, `:json_pointer`, `:number`, `:boolean`, `:object`, `:array`, `:any`,
+  `:scalar` (string or number), `:inline` (inline nodes), `:block`, `:blocks`, `{:array, shape}`,
   `{:object, %{field => shape}}`, `{:object, %{field => shape}, [required]}`,
   `{:any_of, [shape]}`, `{:integer, min, max}`, `{:enum, [value]}`,
   `{:if_const, field, value, shape}` (an object that must also match `shape`
@@ -19,7 +19,8 @@ defmodule Barkpark.PortableDoc.Spec.Fields do
   `_code_label`, `_ref_title`) and the read-time `unavailable` marker are not
   authored, so they are not listed.
 
-  `id`, `role` and `locked` ride every block and are added by `Spec`.
+  Rendered blocks share `common/0`. Set `bleed: true` for full width.
+  A `field-ref` stores only its stable identity and target, in block or inline position.
 
   `aliases/0` maps each spelling the reader rewrites to `{type, set}`: the
   canonical type and the fields the rewrite forces, overriding what is stored.
@@ -35,6 +36,11 @@ defmodule Barkpark.PortableDoc.Spec.Fields do
                   "places" => :object,
                   "ref" => :boolean
                 }, ["cols"]}
+
+  # A field target starts with a slash. Each tilde must escape a tilde or slash.
+  def json_pointer, do: ~r{^/[^~]*(?:~[01][^~]*)*$}
+
+  def common, do: %{"bleed" => :boolean, "id" => :string, "locked" => :boolean, "role" => :string}
 
   @fields %{
     "action" => %{"href" => :string, "label" => :string, "priority" => :string},
@@ -135,6 +141,12 @@ defmodule Barkpark.PortableDoc.Spec.Fields do
     "field-datetime" => %{"label" => :string, "value" => :string},
     "field-image" => %{"label" => :string, "value" => {:any_of, [:string, :object]}},
     "field-number" => %{"label" => :string, "unit" => :string, "value" => :scalar},
+    "field-ref" => %{
+      "id" => :identifier,
+      "doc_id" => :identifier,
+      "doc_type" => :identifier,
+      "path" => :json_pointer
+    },
     "field-reference" => %{
       "label" => :string,
       "refType" => :string,

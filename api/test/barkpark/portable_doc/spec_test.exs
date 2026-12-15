@@ -593,7 +593,7 @@ defmodule Barkpark.PortableDoc.SpecTest do
       read = Map.get(reads, type, []) -- @unauthored
 
       unread =
-        for field <- Enum.sort(declared -- ["id", "locked", "role", "type"]),
+        for field <- Enum.sort(declared -- ["bleed", "id", "locked", "role", "type"]),
             field not in read,
             not Map.has_key?(@unread, {type, field}),
             do: "block #{type}: field #{field} in the schema but the reader does not read it"
