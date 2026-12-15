@@ -271,7 +271,7 @@ defmodule Barkpark.Content.ProofVerifierTest do
     assert {:ok, receipt} = approve(c)
 
     on_exit(fn ->
-      Sandbox.unboxed_run(Repo, fn ->
+      Barkpark.Unboxed.run(Repo, fn ->
         if row = Repo.get(ReleaseProofUse, c.id), do: Repo.delete!(row)
       end)
     end)
@@ -281,7 +281,7 @@ defmodule Barkpark.Content.ProofVerifierTest do
     tasks =
       for _ <- 1..2 do
         Task.async(fn ->
-          Sandbox.unboxed_run(Repo, fn ->
+          Barkpark.Unboxed.run(Repo, fn ->
             ProofVerifier.activate(
               receipt,
               fn ->
