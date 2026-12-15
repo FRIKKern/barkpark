@@ -2,7 +2,7 @@ defmodule Barkpark.Content.ProposalServiceTest do
   use Barkpark.ConcurrencyCase, async: false
 
   alias Barkpark.{Content, TenancyFixtures}
-  alias Barkpark.Content.{CallerContext, MutationEvent, ProposalService}
+  alias Barkpark.Content.{Broadcast, CallerContext, MutationEvent, ProposalRows, ProposalService}
   alias ProposalService.{Proposal, Receipt}
 
   @type_name "proposal_article"
@@ -11,6 +11,13 @@ defmodule Barkpark.Content.ProposalServiceTest do
   setup %{dataset: dataset} do
     {ws, project} = TenancyFixtures.ensure_default_scope!()
     opts = [workspace_id: ws.id, project_id: project.id]
+
+    on_exit(fn ->
+      Repo.delete_all(
+        from p in Proposal, where: p.workspace_id == ^ws.id and p.dataset == ^dataset
+      )
+    end)
+
     caller = CallerContext.from_user(Ecto.UUID.generate(), roles: ["editor"], load_grants: false)
 
     scope = %{
@@ -127,7 +134,7 @@ defmodule Barkpark.Content.ProposalServiceTest do
 
     struct!(
       Proposal,
-      Map.take(source, [:workspace_id, :document_id, :base_rev, :actor, :expires, :rows])
+      Map.drop(Map.from_struct(source), [:__meta__, :id, :inserted_at])
     )
     |> struct!(attrs)
     |> Repo.insert!()
@@ -193,6 +200,13 @@ defmodule Barkpark.Content.ProposalServiceTest do
     assert read(c).rev == c.rev
   end
 
+  test "rejects single-character Setext underlines" do
+    for text <- ["Title\n=", "Title\n-", "Title\n  =  \nBody", "Title\n -\nBody"] do
+      assert {:error, %{code: :invalid_instruction}} =
+               ProposalRows.build(%{"title" => "Old"}, %{rev: "rev"}, ["title"], text)
+    end
+  end
+
   test "the instruction cannot supply patches, remote targets, before values or stamps", c do
     for selection <- [
           ["_id"],
@@ -254,6 +268,62 @@ defmodule Barkpark.Content.ProposalServiceTest do
              ProposalService.apply(c.scope, p.id, "k")
 
     assert read(c).rev == changed.rev
+  end
+
+  test "outer rollback drops proposal broadcasts and after-save hooks", c do
+    p = proposal(c)
+    id = c.id
+    topic = Broadcast.workspace_list_topic(c.dataset, c.scope.workspace_id)
+    :ok = Phoenix.PubSub.subscribe(Barkpark.PubSub, topic)
+    parent = self()
+    previous = Application.fetch_env!(:barkpark, :after_write_listeners)
+    on_exit(fn -> Application.put_env(:barkpark, :after_write_listeners, previous) end)
+    Application.put_env(:barkpark, :after_write_listeners, [fn event -> send(parent, event) end])
+
+    assert {:error, :cancel} =
+             Repo.transaction(fn ->
+               assert {:ok, receipt} = ProposalService.apply(c.scope, p.id, "k")
+               assert read(c).rev == receipt.rev_after
+               Repo.rollback(:cancel)
+             end)
+
+    assert read(c).rev == c.rev
+    refute_received {:document_changed, %{doc_id: ^id}}
+    refute_received %{event: :after_save, doc: %{doc_id: ^id}}
+
+    assert {:ok, %{rev_after: rev}} = ProposalService.apply(c.scope, p.id, "k")
+    assert_received {:document_changed, %{doc_id: ^id, rev: ^rev}}
+    assert_received %{event: :after_save, doc: %{doc_id: ^id, rev: ^rev}}
+    refute_received {:document_changed, %{doc_id: ^id}}
+    refute_received %{event: :after_save, doc: %{doc_id: ^id}}
+  end
+
+  test "discarding an approved draft preserves its scoped receipt", c do
+    p = proposal(c)
+    assert {:ok, receipt} = ProposalService.apply(c.scope, p.id, "k")
+    id = String.replace_prefix(c.id, "drafts.", "")
+    assert {:ok, _} = Content.discard_draft(id, @type_name, c.dataset, c.opts)
+    assert {:error, :not_found} = Content.get_document(c.id, @type_name, c.dataset, c.opts)
+    assert {:ok, ^receipt} = ProposalService.apply(c.scope, p.id, "k")
+
+    assert {:error, %{code: :proposal_already_applied}} =
+             ProposalService.apply(c.scope, p.id, "different")
+
+    assert {:error, %{status: 404}} =
+             ProposalService.apply(%{c.scope | project_id: Ecto.UUID.generate()}, p.id, "k")
+
+    assert {:error, %{status: 404}} = ProposalService.undo(c.scope, receipt.id, "inverse")
+  end
+
+  test "publishing a draft preserves both approval and undo replays", c do
+    p = proposal(c)
+    assert {:ok, receipt} = ProposalService.apply(c.scope, p.id, "k")
+    assert {:ok, rev} = ProposalService.undo(c.scope, receipt.id, "u")
+    id = String.replace_prefix(c.id, "drafts.", "")
+    assert {:ok, _} = Content.publish_document(id, @type_name, c.dataset, c.opts)
+    assert {:ok, ^receipt} = ProposalService.apply(c.scope, p.id, "k")
+    assert {:ok, ^rev} = ProposalService.undo(c.scope, receipt.id, "u")
+    assert {:error, :not_found} = Content.get_document(c.id, @type_name, c.dataset, c.opts)
   end
 
   test "one patch, single use, and durable replay for both operations", c do

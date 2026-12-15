@@ -924,10 +924,11 @@ defmodule Barkpark.Content.WriteScope do
         transaction.()
       else
         {:ok, _} = committed ->
-          @after_hook_queue
-          |> Process.delete()
-          |> Enum.reverse()
-          |> Enum.each(&replay_after_hook/1)
+          hooks = Process.delete(@after_hook_queue)
+
+          Barkpark.Repo.after_commit(fn ->
+            hooks |> Enum.reverse() |> Enum.each(&replay_after_hook/1)
+          end)
 
           committed
 

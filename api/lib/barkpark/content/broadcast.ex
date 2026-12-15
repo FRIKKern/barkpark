@@ -534,13 +534,20 @@ defmodule Barkpark.Content.Broadcast do
   def flush_deferred_broadcasts(opts \\ []) do
     Process.delete(@deferred_owner_key)
 
-    :barkpark_deferred_broadcasts
-    |> ProcessQueue.take()
-    |> Enum.each(fn {topic, msg} ->
+    # A batch can finish inside a larger transaction. Detach its queues now
+    # so the next batch cannot reset them, then deliver only on outer commit.
+    broadcasts = ProcessQueue.take(:barkpark_deferred_broadcasts)
+    webhooks = ProcessQueue.take(:barkpark_deferred_webhooks)
+    upserts = EdgeProjectorLifecycle.take_deferred_upserts()
+    visibility = Keyword.get(opts, :visibility)
+
+    Repo.after_commit(fn -> deliver(broadcasts, webhooks, upserts, visibility) end)
+  end
+
+  defp deliver(broadcasts, webhook_queue, upserts, visibility) do
+    Enum.each(broadcasts, fn {topic, msg} ->
       Phoenix.PubSub.broadcast(Barkpark.PubSub, topic, msg)
     end)
-
-    webhook_queue = ProcessQueue.take(:barkpark_deferred_webhooks)
 
     # POST-COMMIT, OUTSIDE THE REQUEST (task-6e2552cdeb223fa2). Each queued
     # webhook used to encode its payload and run the `active_webhooks_for`
@@ -550,16 +557,14 @@ defmodule Barkpark.Content.Broadcast do
     # order. The edge upserts follow in the same task when the caller asked
     # for `visibility: :async`; by default they stay inline, so a sync caller
     # reads its own edges when the call returns.
-    if Keyword.get(opts, :visibility) == :async do
-      upserts = EdgeProjectorLifecycle.take_deferred_upserts()
-
+    if visibility == :async do
       after_commit(fn ->
         flush_webhooks(webhook_queue)
         EdgeProjectorLifecycle.run_upserts(upserts)
       end)
     else
       after_commit(fn -> flush_webhooks(webhook_queue) end)
-      EdgeProjectorLifecycle.flush_deferred_upserts()
+      EdgeProjectorLifecycle.flush_deferred_upserts(upserts)
     end
   end
 

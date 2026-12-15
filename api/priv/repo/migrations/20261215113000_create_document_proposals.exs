@@ -8,8 +8,12 @@ defmodule Barkpark.Repo.Migrations.CreateDocumentProposals do
       add :workspace_id, references(:workspaces, type: :binary_id, on_delete: :delete_all),
         null: false
 
-      add :document_id, references(:documents, type: :binary_id, on_delete: :delete_all),
-        null: false
+      # Keep the original scope for replay after publish or discard removes the draft.
+      add :project_id, :binary_id, null: false
+      add :dataset, :string, null: false
+      add :type, :string, null: false
+      add :doc_id, :string, null: false
+      add :document_id, references(:documents, type: :binary_id, on_delete: :nilify_all)
 
       add :actor, :map, null: false
       add :base_rev, :string, null: false
@@ -25,6 +29,11 @@ defmodule Barkpark.Repo.Migrations.CreateDocumentProposals do
     execute """
             CREATE FUNCTION immutable_document_proposal() RETURNS trigger LANGUAGE plpgsql AS $$
             BEGIN
+              IF pg_trigger_depth() > 1 AND OLD.document_id IS NOT NULL AND NEW.document_id IS NULL
+                 AND to_jsonb(NEW) - 'document_id' = to_jsonb(OLD) - 'document_id'
+                 AND NOT EXISTS (SELECT 1 FROM documents WHERE id = OLD.document_id) THEN
+                RETURN NEW;
+              END IF;
               RAISE EXCEPTION 'document proposals are immutable';
             END;
             $$

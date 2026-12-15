@@ -16,7 +16,6 @@ defmodule Barkpark.Content.ProposalService do
 
   alias Barkpark.Content.{
     CallerContext,
-    Document,
     DraftId,
     Envelope,
     InsertOnly,
@@ -31,6 +30,10 @@ defmodule Barkpark.Content.ProposalService do
     @primary_key {:id, :binary_id, autogenerate: true}
     schema "document_proposals" do
       field :workspace_id, :binary_id
+      field :project_id, :binary_id
+      field :dataset, :string
+      field :type, :string
+      field :doc_id, :string
       field :document_id, :binary_id
       field :actor, :map
       field :base_rev, :string
@@ -85,6 +88,10 @@ defmodule Barkpark.Content.ProposalService do
       proposal =
         %Proposal{
           workspace_id: scope.workspace_id,
+          project_id: doc.project_id,
+          dataset: doc.dataset,
+          type: doc.type,
+          doc_id: doc.doc_id,
           document_id: doc.id,
           actor: %{
             "class" => to_string(scope.actor_class),
@@ -113,32 +120,48 @@ defmodule Barkpark.Content.ProposalService do
          :ok <- check_key(key),
          {:ok, uuid} <- Ecto.UUID.cast(id) do
       Repo.transaction(fn ->
-        query =
-          from r in table,
-            join: d in Document,
-            on: d.id == r.document_id,
-            where: r.id == ^uuid and r.workspace_id == ^scope.workspace_id,
-            where: d.workspace_id == ^scope.workspace_id and d.project_id == ^scope.project_id,
-            where: d.dataset == ^scope.dataset and d.type == ^scope.type
+        query = from r in scoped_records(scope, table), where: r.id == ^uuid
 
         # Follow the mutation door's destination-before-document lock order.
-        doc_id = Repo.one(select(query, [_, d], d.doc_id)) || abort(404, :not_found)
+        doc_id = Repo.one(select(query, [r], r.doc_id)) || abort(404, :not_found)
         InsertOnly.lock!(DraftId.published_id(doc_id), scope.dataset, scope.workspace_id)
-        locked = from [_, d] in query, where: d.doc_id == ^doc_id, lock: "FOR UPDATE"
+        # Deletion locks the document before clearing its foreign keys.
+        current = get(scope, doc_id, true)
+        locked = from r in query, where: r.doc_id == ^doc_id, lock: "FOR UPDATE"
         record = Repo.one(locked) || abort(404, :not_found)
-
-        with {:ok, doc} <- get(scope, doc_id, true),
-             {:ok, view} <- view(scope, doc) do
-          action.(scope, record, doc, view, :crypto.hash(:sha256, key))
-        else
-          _ -> abort(404, :not_found)
-        end
+        {doc, view} = target(scope, record, current)
+        action.(scope, record, doc, view, :crypto.hash(:sha256, key))
       end)
     else
       :error -> error(404, :not_found)
       failure -> failure
     end
   end
+
+  defp scoped_records(scope, Proposal) do
+    from p in Proposal,
+      where: p.workspace_id == ^scope.workspace_id and p.project_id == ^scope.project_id,
+      where: p.dataset == ^scope.dataset and p.type == ^scope.type
+  end
+
+  defp scoped_records(scope, Receipt) do
+    proposals = select(scoped_records(scope, Proposal), [p], p.id)
+
+    from r in Receipt,
+      where: r.workspace_id == ^scope.workspace_id and r.proposal_id in subquery(proposals)
+  end
+
+  # A detached record can only replay. Never bind it to a new draft with the same name.
+  defp target(_, %{document_id: nil}, _), do: {nil, nil}
+
+  defp target(scope, %{document_id: pk}, {:ok, %{id: pk} = doc}) do
+    case view(scope, doc) do
+      {:ok, view} -> {doc, view}
+      _ -> abort(404, :not_found)
+    end
+  end
+
+  defp target(_, _, _), do: abort(404, :not_found)
 
   defp approve(scope, proposal, doc, view, key) do
     user = scope.caller_context.user_id
@@ -151,6 +174,9 @@ defmodule Barkpark.Content.ProposalService do
 
       previous != nil ->
         abort(409, :proposal_already_applied)
+
+      is_nil(doc) ->
+        abort(404, :not_found)
 
       DateTime.compare(proposal.expires, DateTime.utc_now()) != :gt ->
         abort(409, :proposal_expired)
@@ -191,6 +217,9 @@ defmodule Barkpark.Content.ProposalService do
 
       receipt.undo_rev != nil ->
         conflict(receipt.rows)
+
+      is_nil(doc) ->
+        abort(404, :not_found)
 
       true ->
         case conflicts(receipt, doc, view) do

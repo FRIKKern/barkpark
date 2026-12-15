@@ -42,7 +42,7 @@ defmodule Barkpark.Content.ProposalRows do
   # Conservative plain text. Reject URL schemes, hosts and addresses, markup
   # delimiters, entities and Markdown blocks, including compatibility forms.
   @markup ~r"[<>\[\]`*_~{}|\x00-\x09\x0B-\x1F\x7F\p{Cf}]|&(?:\#|\w+;)"u
-  @block ~r/^\h*(?:\#|[-+]\s|\d+[.)]\s|[-=]{2,})|^\h{4}/mu
+  @block ~r/^\h*(?:\#|[-+]\s|\d+[.)]\s|[-=]{2,})|^\h{4}|\n\h*[-=]\h*$/mu
   @address ~r"[\\/@]|[\p{L}\d][.。][\p{L}\d]|\b[a-z][a-z\d+.\-]*:\S"iu
 
   defp plain?(value) when is_binary(value) and byte_size(value) <= 65_536 do
