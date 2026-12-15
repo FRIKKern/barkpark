@@ -6,13 +6,13 @@ defmodule Barkpark.PortableDoc.Validate.PlaceLayout do
   it); `Barkpark.PortableDoc.Validate` adds its errors after the section's
   schema errors.
 
-  - Exactly one frame has `ref: true`, else `value_not_allowed` at
-    `layout/frames`. A frame with `places` is pinned; one without is derived.
+  - Frames are `wide` and/or `compact`. Exactly one has `ref: true`.
+    Readers stack a frame until it has at least one placement.
   - Each entry of a frame's `places` is keyed by the id of one of the section's
     own blocks (else `value_not_allowed` at that place), and is an object with
     `area` (four integers >= 1: rowStart, colStart, rowEnd, colEnd, with
     rowStart < rowEnd, colStart < colEnd and colEnd <= the frame's cols + 1,
-    else `value_not_allowed` at `area`), an integer `z`, and optionally `focal`
+    else `value_not_allowed` at `area`), optional integer `z` (default 0) and optional `focal`
     (`[x, y]`, numbers 0..1).
   - A `lead` relation names its `block`; an `align` relation names its `edge`
     and two or more `blocks`.
@@ -44,7 +44,11 @@ defmodule Barkpark.PortableDoc.Validate.PlaceLayout do
           error <- child(id, ids, place_path) ++ place(place, Map.get(frame, "cols"), place_path),
           do: error
 
-    if(refs == 1, do: [], else: [error(:value_not_allowed, path)]) ++ places
+    unknown =
+      for name <- Enum.sort(Map.keys(frames) -- ["wide", "compact"]),
+          do: error(:value_not_allowed, pointer(path, name))
+
+    if(refs == 1, do: [], else: [error(:value_not_allowed, path)]) ++ unknown ++ places
   end
 
   defp frames(_frames, _path, _ids), do: []
@@ -73,7 +77,7 @@ defmodule Barkpark.PortableDoc.Validate.PlaceLayout do
 
   defp bounds(_errors, _area, _cols, _path), do: []
 
-  defp z(:error, path), do: [error(:missing_required_field, path)]
+  defp z(:error, _path), do: []
   defp z({:ok, z}, path), do: if(integer?(z), do: [], else: [error(:wrong_field_type, path)])
 
   defp focal(:error, _path), do: []

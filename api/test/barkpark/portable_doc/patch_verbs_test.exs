@@ -141,14 +141,12 @@ defmodule Barkpark.PortableDoc.PatchVerbsTest do
                %{"area" => [1, 7, 2, 13], "z" => 3, "focal" => [0, 1]}
     end
 
-    test "a new place without z is written without one, as in Agility; Barkpark's Validate reports it" do
+    test "a new place may omit z without writing the reader's default into storage" do
       op = place(%{"frame" => "wide", "id" => "c", "area" => [2, 1, 3, 13]})
       {:ok, patched} = result = apply_op(doc(layout(), ~w(a b c)), op)
 
       assert layout_of(result)["frames"]["wide"]["places"]["c"] == %{"area" => [2, 1, 3, 13]}
-      assert {:error, errors} = Validate.validate(patched)
-
-      assert %{code: :missing_required_field, path: "/blocks/1/layout/frames/wide/places/c/z"} in errors
+      assert :ok = Validate.validate(patched)
     end
 
     test "area: null takes the place out, and is refused when there is none" do

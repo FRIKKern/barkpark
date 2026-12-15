@@ -92,6 +92,17 @@ defmodule Barkpark.PortableDoc.Validate do
 
   def validate(_doc, _schema), do: {:error, [%{code: :not_a_doc, path: ""}]}
 
+  @doc "Check the stored layout against the section schema and placement rules without revalidating nested sections."
+  @spec valid_place_layout?(map()) :: boolean()
+  def valid_place_layout?(%{"type" => "section", "layout" => %{"mode" => "place"}} = section) do
+    fields = Map.take(section, ["type", "layout"])
+
+    passes?(check_node(fields, @schema.root, "", 1, @schema, {[], []})) and
+      PlaceLayout.errors(section, "") == []
+  end
+
+  def valid_place_layout?(_section), do: false
+
   @doc """
   The errors and block ids (`{id, path}`) of the one top-level block at
   `/blocks/<index>` of a `%{"blocks" => ...}` doc, in walk order, without

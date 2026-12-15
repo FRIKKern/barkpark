@@ -159,7 +159,8 @@ defmodule Barkpark.PortableDoc.GoldenPackTest do
     assert count.("place/") == 10
     assert count.("from-markdown/") == 14
 
-    for path <- ~w(stamp.json fragments.json email.html css/paper-surface.css css/code-tokens.css
+    for path <-
+          ~w(stamp.json fragments.json email.html css/paper-surface.css css/code-tokens.css css/place.css
                    nested-list-carriers.json canvas-forbidden-classes.json),
         do: assert(byte_size(Map.get(c, path, "")) > 0, "#{path} is missing or empty")
 

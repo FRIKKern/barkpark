@@ -6,14 +6,15 @@ defmodule Barkpark.PortableDoc.Render do
   walks the same `%{version, blocks[]}` document; the two are held in lock-step
   by the golden fixtures under `internal/pdrender/testdata/golden/`.
 
-  Output sticks to inline styles only (no `<style>` blocks, no class selectors)
-  so it stays byte-comparable with the email backend.
+  Email uses only inline styles. Article fragments use the shared paper
+  stylesheet, which standalone article documents embed in their head.
 
   A Pd-tree node is a plain map keyed by string keys, e.g.
 
       %{"kind" => "PdText", "weight" => "bold", "children" => ["hi"]}
 
-  This module is **pure**: no Repo, no GenServer, no I/O.
+  No Repo or GenServer is required. Invalid stored place layouts log a warning
+  and render in source order without changing the document.
 
   ## Structure (post-decomposition)
 
@@ -30,8 +31,9 @@ defmodule Barkpark.PortableDoc.Render do
     * `Render.Compose`  — compose_block (block → Pd-tree) + field helpers
     * `Render.Walk`     — walk/3 (Pd-tree → HTML) + per-kind renderers
 
-  Behaviour-preserving: render output is byte-identical to the single-module
-  engine that preceded the split.
+  In `:article` style, `:place_layout` defaults to `:grid` for frames with
+  placements. Set `place_layout: :stack` for a linear reader. Other styles
+  always stack place sections in block order.
   """
 
   alias Barkpark.PortableDoc.Render.{Compose, Palettes, Stylesheet, Util, Walk}
@@ -223,7 +225,8 @@ defmodule Barkpark.PortableDoc.Render do
   # #f6faf9, 1.76:1). The explicit-light rules outrank the media query
   # (task-0282e7bb116faf7c).
   defp document(body, %{style: :article} = palette) do
-    ~s(<!doctype html><html data-theme="light"><head><meta charset="utf-8"><style>) <>
+    ~s(<!doctype html><html data-theme="light"><head><meta charset="utf-8">) <>
+      ~s(<meta name="viewport" content="width=device-width, initial-scale=1"><style>) <>
       Stylesheet.css() <>
       ~s(</style></head>) <>
       ~s(<body class="bp-paper-surface" style="background:#{palette.bg};margin:0;padding:0;">) <>

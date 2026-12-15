@@ -476,36 +476,11 @@ defmodule Barkpark.PortableDoc.Render.Compose do
     end
   end
 
-  # STEP-2 LAYOUT ENGINE: a `section` MAY carry an optional `layout` object
-  # ({mode, tracks?, gap?, breakpoints?}) + its children MAY carry span/order.
-  # `grid_layout/1` is the ONE predicate that gates the grid path across every
-  # surface: it returns the layout iff mode=="grid", else nil. The nil branch is
-  # `compose_section_stack/2` — the pre-layout body VERBATIM — so the legacy
-  # corpus AND every explicit-stack (or malformed-layout) section render
-  # byte-identically (the callout maybe_put_true precedent: absence and
-  # explicit-stack are indistinguishable at the bytes).
-  #
-  # SURFACE LEGS of the grid path (style-branched INSIDE this one clause — never a
-  # parallel render function):
-  #   * :article — the full CSS grid (`section_grid_html/3`): the shared
-  #     `.bp-section__grid` class + structural `--bp-tracks`/`--bp-grid-gap` custom
-  #     props, painted by paper-surface.css (the :article document DOES embed the
-  #     stylesheet — render.ex:143-150).
-  #   * :email (every non-:article style) — a DESIGNED inline-safe degrade: the
-  #     plain-stack Pd-tree seam (`compose_section_stack/2`) over order-sorted
-  #     children. render.ex's :email document embeds NO stylesheet ("Outlook is
-  #     the contract", inline-only — render.ex:152-162), so the grid class + inert
-  #     `--bp-tracks` custom props would arrive as an unstyled SILENT stack. This
-  #     leg stacks the children through the same inline-styled seam the plain stack
-  #     uses — NO bp-section__grid/__cell classes, NO custom props — honoring
-  #     per-cell `order` (a stable sort, mirroring blocks.go gridBody's CSS-order
-  #     reorder; absent/malformed order ≡ 0, source position preserved).
-  # The Go TUI (pdrender) renders a REAL adaptive grid (PR #1410, 2026-07-08:
-  # tracks/span/order honored, degrading to the stack ONLY below the per-cell width
-  # floor) — it does NOT unconditionally collapse grid→stack. Breakpoints beyond
-  # the built-in ≤720px 1-col collapse are DATA-carried, honored by that TUI solve.
   def compose_block(%{"type" => "section"} = b, style) do
-    case SectionLayout.grid(b) do
+    mode =
+      if style == :article, do: Map.get(render_opts(b) || %{}, :place_layout, :grid), else: :stack
+
+    case SectionLayout.grid(b, mode) do
       nil ->
         compose_section_stack(b, style)
 
@@ -3078,8 +3053,10 @@ defmodule Barkpark.PortableDoc.Render.Compose do
     cells =
       Map.get(b, "blocks", [])
       |> List.wrap()
-      |> Enum.map(fn child ->
-        ~s(<div class="bp-section__cell"#{cell_layout_attr(child)}>) <>
+      |> Enum.with_index(fn child, index ->
+        {class, placement} = SectionLayout.cell(layout, child, index)
+
+        ~s(<div class="#{Util.escape_attr(class)}"#{cell_layout_attr(placement)}>) <>
           render_blocks([child], style, render_opts(b)) <> "</div>"
       end)
       |> Enum.join("")
@@ -3089,7 +3066,7 @@ defmodule Barkpark.PortableDoc.Render.Compose do
     ~s(<div#{section_frame_class_attr(b, style)} style="display:flex;flex-direction:column">) <>
       hr <>
       title_html <>
-      ~s(<div class="bp-section__grid" style="#{layout.style}">) <>
+      ~s(<div class="#{Util.escape_attr(layout.class)}" style="#{Util.escape_attr(layout.style)}">) <>
       cells <>
       "</div>" <>
       hr <>
@@ -3112,19 +3089,8 @@ defmodule Barkpark.PortableDoc.Render.Compose do
 
   defp section_frame_class_attr(_b, _style), do: ""
 
-  # STEP-6 per-child placement. Emits a PRESENT-ONLY ` style="…"` attr for a grid
-  # cell: `grid-column:span N` (span, positive int) and/or `order:K` (order, any
-  # int). A child carrying NEITHER → "" (the wrapper stays byte-identical to the
-  # pre-step-6 grid HTML). Parts are built order-then-span so the joined style is
-  # deterministically `grid-column:span N;order:K`. INT-VALIDATED (span_int/order_int)
-  # so a malformed value (a stringy `"2;background:url(x)"`, 0/neg span, non-int) is
-  # DROPPED — no style injection, D2: only structural ints, never a px literal.
-  defp cell_layout_attr(child) do
-    case SectionLayout.cell_style(child) do
-      nil -> ""
-      style -> ~s( style="#{style}")
-    end
-  end
+  defp cell_layout_attr(nil), do: ""
+  defp cell_layout_attr(style), do: ~s( style="#{Util.escape_attr(style)}")
 
   defp block_to_html(child, style, nil) when is_map(child) do
     composed = compose_block(child, style)

@@ -1410,6 +1410,55 @@ html[data-theme="dark"] .bp-paper-surface, html[data-theme="dark"] .bp-paper-bod
 [data-theme="dark"], html[data-theme="dark"] { --bp-code-string: #8fcf9a; --bp-code-number: #e0b866; --bp-code-title: #7fb0ff; }
 [data-theme="light"], html[data-theme="light"] { --bp-code-string: #2f6f3e; --bp-code-number: #8a5a00; --bp-code-title: #2e6fd6; }
 
+.bp-paper-surface .bp-place {
+  isolation: isolate;
+  grid-auto-rows: minmax(var(--bp-place-row), auto);
+  gap: var(--bp-place-gap);
+  --bp-wide-focal: initial;
+  --bp-compact-focal: initial;
+  --bp-focal: initial;
+}
+.bp-paper-surface .bp-place__cell {
+  min-width: 0;
+  --bp-evidence-width: 100%;
+  --bp-evidence-pull: 0px;
+}
+@media (min-width: 768px) {
+  .bp-paper-surface .bp-place--wide {
+    display: grid;
+    grid-template-columns: repeat(var(--bp-wide-cols), minmax(0, 1fr));
+  }
+  .bp-paper-surface .bp-place--wide > .bp-place__cell {
+    grid-area: var(--bp-wide-area);
+    order: var(--bp-wide-order);
+    z-index: var(--bp-wide-z);
+    --bp-focal: var(--bp-wide-focal, center);
+  }
+  .bp-paper-surface .bp-place--wide > .bp-place__cell > img {
+    width: 100%; height: 100% !important; margin: 0;
+  }
+}
+@media (width < 768px) {
+  .bp-paper-surface .bp-place--compact {
+    display: grid;
+    grid-template-columns: repeat(var(--bp-compact-cols), minmax(0, 1fr));
+  }
+  .bp-paper-surface .bp-place--compact > .bp-place__cell {
+    grid-area: var(--bp-compact-area);
+    order: var(--bp-compact-order);
+    z-index: var(--bp-compact-z);
+    --bp-focal: var(--bp-compact-focal, center);
+  }
+  .bp-paper-surface .bp-place--compact > .bp-place__cell > img {
+    width: 100%; height: 100% !important; margin: 0;
+  }
+}
+.bp-paper-surface .bp-place__cell > img,
+.bp-paper-surface .bp-place__cell > figure > img {
+  object-fit: cover;
+  object-position: var(--bp-focal, center);
+}
+
     /* BEGIN GENERATED: tokens (design/tokens.json — regenerate: node design/emit.mjs --write; do not hand-edit) */
     /* MOTION ladder (tokens.motion) — theme-invariant, so it sits on the
        page root rather than inside any of the reader's palette scopes. The
