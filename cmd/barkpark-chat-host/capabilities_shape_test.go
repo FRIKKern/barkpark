@@ -119,7 +119,7 @@ func TestOnlyClaudeAdvertisesBotFolders(t *testing.T) {
 
 // The handler fetches a turn's images with the client that leased the command.
 func TestNewRunnerGivesTheHandlerTheRunnersClient(t *testing.T) {
-	runner := newRunner(chathost.State{ServerURL: "https://example.invalid", Credential: "host-secret"})
+	runner := newRunner(t.Context(), chathost.State{ServerURL: "https://example.invalid", Credential: "host-secret"})
 	handler, ok := runner.Handler.(*chathost.LocalHandler)
 	if !ok {
 		t.Fatalf("handler is %T", runner.Handler)
@@ -163,5 +163,34 @@ func assertShapeWithin(t *testing.T, path string, emitted, fixture any) {
 		if reflect.TypeOf(emitted) != reflect.TypeOf(fixture) {
 			t.Errorf("%s: emitted %T, server fixture has %T", path, emitted, fixture)
 		}
+	}
+}
+
+func TestRunnerSharesPulseOnlyWithExplicitOptIn(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
+	t.Setenv("MINMACS_SHARE_PULSE", "1")
+	t.Setenv("MINMACS_HOST_BINDING", "")
+	t.Setenv("MINMACS_HOST_ID", "daemon01")
+	t.Setenv("MINMACS_PULSE_PATH", t.TempDir()+"/missing")
+	state := chathost.State{Host: chathost.HostInfo{ID: "host_air_01"}}
+	if newRunner(t.Context(), state).Handler.(*chathost.LocalHandler).Pulse != nil {
+		t.Fatal("sharing with an unbound daemon ID")
+	}
+	t.Setenv("MINMACS_HOST_BINDING", "host_air_01=daemon01")
+	for _, flag := range []string{"", "true", "1"} {
+		t.Setenv("MINMACS_SHARE_PULSE", flag)
+		runner := newRunner(t.Context(), state)
+		if got := runner.Handler.(*chathost.LocalHandler).Pulse != nil; got != (flag == "1") {
+			t.Errorf("sharing=%t with flag %q", got, flag)
+		}
+	}
+	state.Host.ID = "host_air_02"
+	if newRunner(t.Context(), state).Handler.(*chathost.LocalHandler).Pulse != nil {
+		t.Fatal("sharing with the previous enrollment's binding")
+	}
+	t.Setenv("MINMACS_HOST_BINDING", "")
+	t.Setenv("MINMACS_HOST_ID", "")
+	if newRunner(t.Context(), state).Handler.(*chathost.LocalHandler).Pulse == nil {
+		t.Fatal("missing same-ID reader")
 	}
 }
