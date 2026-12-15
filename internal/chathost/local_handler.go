@@ -247,6 +247,10 @@ func (h *LocalHandler) runClaude(ctx context.Context, cwd, content, pulse string
 		args = append(args, "--mcp-config", mcpPath, "--strict-mcp-config")
 	}
 
+	// Invocation-only context must stay out of resumed user frames and labels.
+	if pulse != "" {
+		args = append(args, "--append-system-prompt", pulse)
+	}
 	cmd := exec.CommandContext(ctx, "claude", args...)
 	cmd.Dir = cwd
 	cmd.Env = providerEnv(payload)
@@ -278,10 +282,6 @@ func (h *LocalHandler) runClaude(ctx context.Context, cwd, content, pulse string
 	emit, endStatus := h.startStatusLabel(ctx, remote, content, emit)
 	defer endStatus()
 
-	// Keep the pulse out of the separate status-label request.
-	if pulse != "" {
-		content = pulse + "\n" + content
-	}
 	if err := session.write(claudeUserFrame(content, files, images)); err != nil {
 		return err
 	}

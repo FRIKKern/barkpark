@@ -7,8 +7,10 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"math"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -20,12 +22,26 @@ var (
 	invalid = errors.New("invalid system pulse")
 )
 
-// HostID preserves every bit of a registered host UUID in the wire limit.
-func HostID(host string) string {
+// BoundHost returns the trusted daemon ID configured for this installation.
+// Matching the execution UUID is an explicit deployment choice. Never learn
+// the binding from the pulse or a leased message.
+func BoundHost(host, binding string) string {
+	if host == "" {
+		return ""
+	}
+	if binding != "@execution_host_id" {
+		if id.MatchString(binding) {
+			return binding
+		}
+		return ""
+	}
 	if uuid.MatchString(host) {
 		return strings.ReplaceAll(host, "-", "")
 	}
-	return host
+	if id.MatchString(host) {
+		return host
+	}
+	return ""
 }
 
 type object = map[string]any
@@ -73,7 +89,13 @@ func value(d *json.Decoder, depth int) (any, error) {
 		return a, err
 	}
 	if n, ok := t.(json.Number); ok {
-		return n.Int64()
+		if strings.HasPrefix(n.String(), "-") && n != "-0" {
+			return n.Int64()
+		}
+		if n == "-0" {
+			return uint64(0), nil
+		}
+		return strconv.ParseUint(n.String(), 10, 64)
 	}
 	return t, nil
 }
@@ -115,10 +137,10 @@ func tuple(checks ...rule) rule {
 	}
 }
 
-func list(test rule) rule {
+func list(maxItems int, test rule) rule {
 	return func(v any) bool {
 		a, ok := v.([]any)
-		if !ok {
+		if !ok || (maxItems > 0 && len(a) > maxItems) {
 			return false
 		}
 		for _, item := range a {
@@ -146,54 +168,82 @@ func counts(names ...string) rule {
 }
 
 func identifier(v any) bool    { s, ok := v.(string); return ok && id.MatchString(s) }
-func natural(v any) bool       { n, ok := v.(int64); return ok && n >= 0 }
-func optionalCount(v any) bool { return v == nil || natural(v) }
-func boolean(v any) bool       { _, ok := v.(bool); return ok }
+func natural(v any) bool       { _, ok := v.(uint64); return ok }
+func positive(v any) bool      { return natural(v) && v.(uint64) > 0 }
+func nullable(check rule) rule { return func(v any) bool { return v == nil || check(v) } }
+func signed(v any) bool {
+	if n, ok := v.(uint64); ok {
+		return n <= math.MaxInt64
+	}
+	_, ok := v.(int64)
+	return ok
+}
+func boolean(v any) bool { _, ok := v.(bool); return ok }
 
+// FRIKKern/minmacs@18c16a59 docs/2.0/contracts/system.pulse.v1.json.
+// All fields are required, including measurements whose value may be null.
 var (
-	service    = tuple(oneOf("ok", "stale", "down", "unknown", "offline", "stopped"), optionalCount)
-	category   = oneOf("worktree", "cache", "t3db", "snapshot", "claude", "codex", "build", "other", "logs", "trash", "derivedData", "node_modules")
-	changePart = tuple(category, natural)
-	snapshot   = tuple(oneOf("snapshot"), func(v any) bool { return v == nil }, oneOf("apfs.MSUPrepareUpdate"))
-	schema     = fields(map[string]rule{
-		"v":    oneOf("system.pulse.v1"),
-		"host": identifier, "run": identifier,
-		"epoch": natural, "seq": natural, "ts": natural,
-		"staleAfterSec": func(v any) bool { return v == int64(15) },
-		"phase":         oneOf("idle", "quiet", "normal", "active", "sprint", "cooldown", "sleep", "busy"),
-		"cpuPct":        func(v any) bool { return natural(v) && v.(int64) <= 100 },
+	optionalCount  = nullable(natural)
+	optionalSigned = nullable(signed)
+	service        = tuple(oneOf("ok", "down", "unknown"), optionalCount)
+	category       = oneOf("worktree", "cache", "t3db", "snapshot", "claude", "codex", "other")
+	changePart     = tuple(category, optionalSigned)
+	snapshot       = tuple(category, optionalSigned, oneOf("apfs.MSUPrepareUpdate", "apfs.TimeMachine", "apfs.other"))
+	schema         = fields(map[string]rule{
+		"v": oneOf("system.pulse.v1"), "host": identifier, "run": identifier,
+		"epoch": positive, "seq": positive, "ts": natural,
+		"staleAfterSec": func(v any) bool { return v == uint64(15) },
+		"phase":         nullable(oneOf("pressure", "sprint", "idle", "normal")),
+		"cpuPct":        nullable(func(v any) bool { return natural(v) && v.(uint64) <= 100 }),
 		"indexDrops":    natural,
 		"mem": fields(map[string]rule{
-			"pressure": oneOf("normal", "elevated", "warn", "warning", "critical", "unknown"),
-			"usedMiB":  natural, "totalMiB": natural,
+			"pressure": nullable(oneOf("normal", "warning", "critical")),
+			"usedMiB":  optionalCount, "totalMiB": optionalCount,
 		}),
 		"disk": fields(map[string]rule{
-			"vol": oneOf("home"), "freeMiB": natural, "totalMiB": natural,
+			"vol": nullable(oneOf("home")), "freeMiB": optionalCount, "totalMiB": optionalCount,
 			"reclaimMiB": optionalCount, "reclaimAgeSec": optionalCount, "reclaimDirty": boolean,
 			"change": fields(map[string]rule{
-				"age": natural, "span": natural, "lossMiB": natural, "restMiB": natural,
-				"by": list(func(v any) bool { return changePart(v) || snapshot(v) }),
+				"age": optionalCount, "span": optionalCount, "lossMiB": optionalSigned, "restMiB": optionalSigned,
+				"by": list(6, func(v any) bool { return changePart(v) || snapshot(v) }),
 			}),
-			"retention": list(tuple(category, optionalCount, oneOf("ok", "warn", "critical", "unknown", "over"))),
+			"retention": list(0, tuple(oneOf("t3db", "claude", "codex"), optionalSigned, oneOf("ok", "warn", "unknown"))),
 		}),
 		"work": fields(map[string]rule{
-			"age": natural, "unknown": natural,
-			"builds": counts("swift", "xcode", "go", "node", "rust", "cargo", "gradle", "other"),
-			"agents": counts("claude", "codex", "other"),
+			"age": optionalCount, "unknown": natural,
+			"builds": counts("clang", "swift", "xcodebuild", "rustc", "ninja", "make"),
+			"agents": counts("claude", "codex", "gemini"),
 		}),
 		"tcp": fields(map[string]rule{
-			"age": natural, "more": natural,
-			"listen": list(tuple(func(v any) bool { return natural(v) && v.(int64) > 0 && v.(int64) <= 65535 }, identifier)),
+			"age": optionalCount, "more": natural,
+			"listen": list(4, tuple(func(v any) bool { return positive(v) && v.(uint64) <= 65535 }, oneOf("vite", "next", "node", "python", "ruby", "postgres", "redis", "http", "https", "other", "unknown"))),
 		}),
 		"t3": service, "relay": service,
 	})
 )
 
-type signal struct{ phase, pressure, quota string }
+type signal struct {
+	phase, pressure, quota string
+	retentionWarn          bool
+}
 type sample struct {
 	signal
-	epoch, seq, ts, cpu, free, reclaim, reclaimAge int64
-	run                                            string
+	epoch, seq, reclaim, reclaimAge uint64
+	ts                              int64
+	run, cpu, free                  string
+}
+
+func label(v any) string {
+	if v == nil {
+		return "unknown"
+	}
+	return v.(string)
+}
+func measurement(v any, unit string) string {
+	if v == nil {
+		return "unknown"
+	}
+	return strconv.FormatUint(v.(uint64), 10) + unit
 }
 
 func decode(raw []byte, host string, now int64) (sample, error) {
@@ -211,33 +261,22 @@ func decode(raw []byte, host string, now int64) (sample, error) {
 	}
 	m := v.(object)
 	mem, disk := m["mem"].(object), m["disk"].(object)
-	if m["host"] != host || m["ts"].(int64) > now ||
-		mem["usedMiB"].(int64) > mem["totalMiB"].(int64) ||
-		disk["freeMiB"].(int64) > disk["totalMiB"].(int64) {
+	if m["host"] != host || now < 0 || m["ts"].(uint64) > uint64(now) {
 		return sample{}, invalid
 	}
 	s := sample{
-		signal: signal{m["phase"].(string), mem["pressure"].(string), "ok"},
-		epoch:  m["epoch"].(int64), seq: m["seq"].(int64), ts: m["ts"].(int64),
-		run: m["run"].(string), cpu: m["cpuPct"].(int64), free: disk["freeMiB"].(int64),
+		signal: signal{phase: label(m["phase"]), pressure: label(mem["pressure"]), quota: "unknown"},
+		epoch:  m["epoch"].(uint64), seq: m["seq"].(uint64), ts: int64(m["ts"].(uint64)),
+		run: m["run"].(string), cpu: measurement(m["cpuPct"], "%"), free: measurement(disk["freeMiB"], "MiB"),
 	}
 	for _, r := range disk["retention"].([]any) {
-		switch r.([]any)[2] {
-		case "critical", "over":
-			s.quota = "critical"
-		case "warn":
-			if s.quota != "critical" {
-				s.quota = "warn"
-			}
-		case "unknown":
-			if s.quota == "ok" {
-				s.quota = "unknown"
-			}
+		if r.([]any)[2] == "warn" {
+			s.retentionWarn = true
 		}
 	}
 	if disk["reclaimDirty"] == false && disk["reclaimAgeSec"] != nil {
-		s.reclaim, _ = disk["reclaimMiB"].(int64)
-		s.reclaimAge = disk["reclaimAgeSec"].(int64)
+		s.reclaim, _ = disk["reclaimMiB"].(uint64)
+		s.reclaimAge = disk["reclaimAgeSec"].(uint64)
 	}
 	return s, nil
 }

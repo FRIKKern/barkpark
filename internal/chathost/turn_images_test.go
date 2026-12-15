@@ -70,6 +70,9 @@ func TestClaudeRecordingHelperProcess(t *testing.T) {
 	if framePath == "" {
 		return
 	}
+	if err := os.WriteFile(framePath+".args", []byte(strings.Join(os.Args, "\n")), 0600); err != nil {
+		os.Exit(4)
+	}
 	line, _ := bufio.NewReaderSize(os.Stdin, 1<<20).ReadBytes('\n')
 	if err := os.WriteFile(framePath, line, 0o600); err != nil {
 		os.Exit(4)

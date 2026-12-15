@@ -168,10 +168,17 @@ func assertShapeWithin(t *testing.T, path string, emitted, fixture any) {
 
 func TestRunnerSharesPulseOnlyWithExplicitOptIn(t *testing.T) {
 	t.Setenv("PATH", t.TempDir())
+	t.Setenv("MINMACS_SHARE_PULSE", "1")
+	t.Setenv("MINMACS_HOST_ID", "")
+	state := chathost.State{Host: chathost.HostInfo{ID: "host_air_01"}}
+	if newRunner(t.Context(), state).Handler.(*chathost.LocalHandler).Pulse != nil {
+		t.Fatal("sharing with no trusted binding")
+	}
+	t.Setenv("MINMACS_HOST_ID", "daemon01")
 	t.Setenv("MINMACS_PULSE_PATH", t.TempDir()+"/missing")
 	for _, flag := range []string{"", "true", "1"} {
 		t.Setenv("MINMACS_SHARE_PULSE", flag)
-		runner := newRunner(t.Context(), chathost.State{Host: chathost.HostInfo{ID: "host_air_01"}})
+		runner := newRunner(t.Context(), state)
 		if got := runner.Handler.(*chathost.LocalHandler).Pulse != nil; got != (flag == "1") {
 			t.Errorf("sharing=%t with flag %q", got, flag)
 		}

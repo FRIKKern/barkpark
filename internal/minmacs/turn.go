@@ -2,6 +2,7 @@ package minmacs
 
 import (
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -84,12 +85,36 @@ func (r *Reader) status(now time.Time) (string, int64) {
 }
 
 func (s sample) line() string {
-	return fmt.Sprintf("MinMacs phase=%s pressure=%s quota=%s cpu=%d%% free=%dMiB", s.phase, s.pressure, s.quota, s.cpu, s.free)
+	line := fmt.Sprintf("MinMacs phase=%s pressure=%s quota=%s cpu=%s free=%s", s.phase, s.pressure, s.quota, s.cpu, s.free)
+	if s.retentionWarn {
+		line += " retention=warn"
+	}
+	return line
 }
 
 // Prompt emits only the first fresh reading for a session or a confirmed
 // transition. A repeated turn cannot confirm a transition.
 func (r *Reader) Prompt(session string, b *Budget) string {
+	return r.prompt(session, b, true)
+}
+
+const sessionLimit = 1024
+
+// The ring bounds both the lookup table and eviction work per turn.
+func (r *Reader) remember(session string, current signal) {
+	if _, seen := r.sessions[session]; !seen {
+		if len(r.order) < sessionLimit {
+			r.order = append(r.order, session)
+		} else {
+			delete(r.sessions, r.order[r.next])
+			r.order[r.next] = session
+			r.next = (r.next + 1) % sessionLimit
+		}
+	}
+	r.sessions[session] = current
+}
+
+func (r *Reader) prompt(session string, b *Budget, relevant bool) string {
 	if r.now == nil || session == "" {
 		return ""
 	}
@@ -101,17 +126,20 @@ func (r *Reader) Prompt(session string, b *Budget) string {
 		return ""
 	}
 	s := r.last
+	if !relevant && s.phase != "pressure" && s.quota != "warn" && s.quota != "critical" {
+		return ""
+	}
 	prev, seen := r.sessions[session]
 	if seen && (prev == s.signal || !r.confirmed) {
 		return ""
 	}
 	line := s.line()
 	// Only a recent, clean estimate may support advice. Never offer an action.
-	if r.confirmed && s.reclaim >= 5*1024 && s.reclaimAge <= 300-age {
+	if r.confirmed && s.reclaim >= 5*1024 && s.reclaimAge <= uint64(300-age) {
 		var a *alert
 		kind := ""
 		switch {
-		case s.pressure != "normal" && s.pressure != "unknown":
+		case s.phase == "pressure":
 			a = &r.pressure
 			kind = "pressure"
 		case s.quota == "warn" || s.quota == "critical":
@@ -127,7 +155,7 @@ func (r *Reader) Prompt(session string, b *Budget) string {
 	}
 	line = b.take(line)
 	if line != "" {
-		r.sessions[session] = s.signal
+		r.remember(session, s.signal)
 	}
 	return line
 }
@@ -151,9 +179,13 @@ func (r *Reader) response(b *Budget, inspect bool) string {
 		return b.take(fmt.Sprintf("stale age=%ds", age))
 	}
 	if inspect {
-		return b.take(fmt.Sprintf("cpu=%d%% free=%dMiB age=%ds", r.last.cpu, r.last.free, age))
+		return b.take(fmt.Sprintf("cpu=%s free=%s age=%ds", r.last.cpu, r.last.free, age))
 	}
-	return b.take(fmt.Sprintf("%s age=%ds", r.last.line(), age))
+	line := fmt.Sprintf("%s age=%ds", r.last.line(), age)
+	if len(line) > 120 {
+		line = fmt.Sprintf("MinMacs phase=%s pressure=%s quota=%s age=%ds", r.last.phase, r.last.pressure, r.last.quota, age)
+	}
+	return b.take(line)
 }
 
 // ForTurn handles only exact, read-only requests and opt-outs. A chat
@@ -172,5 +204,11 @@ func (r *Reader) ForTurn(session, request string) string {
 		r.Decline("quota")
 		return ""
 	}
-	return r.Prompt(session, &budget)
+	text := strings.ToLower(request)
+	for _, term := range []string{"minmacs", "cpu", "memory", "disk", "storage", "build", "compile", "performance", "quota", "pressure", "agent", "slow", "minne", "lagring", "bygg", "treg", "kvote"} {
+		if strings.Contains(text, term) {
+			return r.prompt(session, &budget, true)
+		}
+	}
+	return r.prompt(session, &budget, false)
 }

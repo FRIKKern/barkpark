@@ -3,7 +3,6 @@ package minmacs
 import (
 	"bytes"
 	"context"
-	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -14,30 +13,34 @@ import (
 // Reader belongs to one enrolled execution host. Only the background poller
 // touches the file, and it never holds the turn lock across I/O or decoding.
 type Reader struct {
-	host string
-	read func() ([]byte, error)
-	now  func() time.Time
+	host       string
+	read       func() ([]byte, error)
+	now        func() time.Time
+	tick       func() time.Duration
+	fleetQuota func() string
 
 	mu              sync.Mutex
 	last            sample
 	raw             []byte
 	live            bool
 	age             time.Duration
-	measured        time.Time
+	measured        time.Duration
 	candidate       signal
-	since           time.Time
+	since           int64
 	confirmed       bool
 	sessions        map[string]signal
+	order           []string
+	next            int
 	pressure, quota alert
 }
 
 // Start is called only for an explicit opt-in. Unsupported hosts never poll.
-func Start(ctx context.Context, host, path string) *Reader {
-	return start(ctx, host, path, runtime.GOOS)
+func Start(ctx context.Context, host, path string, quota func() string) *Reader {
+	return start(ctx, host, path, runtime.GOOS, quota)
 }
 
-func start(ctx context.Context, host, path, platform string) *Reader {
-	if platform != "darwin" || !id.MatchString(HostID(host)) {
+func start(ctx context.Context, host, path, platform string, quota func() string) *Reader {
+	if platform != "darwin" || !id.MatchString(host) {
 		return &Reader{}
 	}
 	if path == "" {
@@ -47,21 +50,8 @@ func start(ctx context.Context, host, path, platform string) *Reader {
 		}
 		path = filepath.Join(home, "Library", "Application Support", "MinMacs", "v2", "system.pulse.v1.json")
 	}
-	r := newReader(HostID(host), func() ([]byte, error) {
-		info, err := os.Lstat(path)
-		if err != nil {
-			return nil, err
-		}
-		if !info.Mode().IsRegular() || info.Size() > limit {
-			return nil, invalid
-		}
-		f, err := os.Open(path)
-		if err != nil {
-			return nil, err
-		}
-		defer f.Close()
-		return io.ReadAll(io.LimitReader(f, limit+1))
-	}, time.Now)
+	r := newReader(host, func() ([]byte, error) { return readLocal(path) }, time.Now)
+	r.fleetQuota = quota
 	go func() {
 		for ctx.Err() == nil {
 			delay := r.poll()
@@ -76,7 +66,7 @@ func start(ctx context.Context, host, path, platform string) *Reader {
 }
 
 func newReader(host string, read func() ([]byte, error), now func() time.Time) *Reader {
-	return &Reader{host: host, read: read, now: now, sessions: make(map[string]signal)}
+	return &Reader{host: host, read: read, now: now, tick: continuous, sessions: make(map[string]signal)}
 }
 
 const (
@@ -91,13 +81,19 @@ func (r *Reader) poll() time.Duration {
 	var s sample
 	if err == nil {
 		s, err = decode(raw, r.host, now.Unix())
+		if r.fleetQuota != nil {
+			switch q := r.fleetQuota(); q {
+			case "ok", "warn", "critical":
+				s.quota = q
+			}
+		}
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if err != nil || !r.accept(s, raw, now) {
 		r.live = false
 		r.confirmed = false
-		r.since = time.Time{}
+		r.candidate = signal{}
 		if os.IsNotExist(err) {
 			return missingRetry
 		}
@@ -113,9 +109,14 @@ func (r *Reader) poll() time.Duration {
 // jump (including sleep) also counts, and its high-water mark never resets
 // on a reread of the same sequence.
 func (r *Reader) advance(now time.Time) {
-	elapsed := max(time.Duration(0), now.Sub(r.measured))
+	tick := r.tick()
+	if tick < 0 || tick < r.measured {
+		r.age = 61 * time.Second
+		return
+	}
+	elapsed := tick - r.measured
 	r.age = max(r.age+elapsed, now.Sub(time.Unix(r.last.ts, 0)))
-	r.measured = now
+	r.measured = tick
 }
 
 func (r *Reader) accept(s sample, raw []byte, now time.Time) bool {
@@ -129,6 +130,12 @@ func (r *Reader) accept(s sample, raw []byte, now time.Time) bool {
 			if !bytes.Equal(raw, r.raw) {
 				return false
 			}
+			// A quota update can arrive independently of a daemon write.
+			// This generation can start a candidate, never confirm it.
+			if !r.live || s.quota != prev.quota {
+				r.last.quota = s.quota
+				r.candidate, r.since, r.confirmed = s.signal, s.ts, false
+			}
 			r.live = true
 			return true
 		}
@@ -137,16 +144,19 @@ func (r *Reader) accept(s sample, raw []byte, now time.Time) bool {
 	r.last = s
 	r.raw = bytes.Clone(raw)
 	r.live = true
-	r.measured = now
+	r.measured = r.tick()
+	if r.measured < 0 {
+		return false
+	}
 	r.age = now.Sub(time.Unix(s.ts, 0))
-	if gap || s.signal != r.candidate {
+	if gap || s.signal != r.candidate || s.ts < r.since {
 		r.candidate = s.signal
-		r.since = now
+		r.since = s.ts
 		r.confirmed = false
 	}
 	if r.age < 16*time.Second {
-		r.confirmed = now.Sub(r.since) >= 10*time.Second
-		r.pressure.observe(s.pressure == "normal", gap)
+		r.confirmed = s.ts-r.since >= 10
+		r.pressure.observe(s.phase != "pressure" && s.phase != "unknown", gap)
 		r.quota.observe(s.quota == "ok", gap)
 	}
 	return true
