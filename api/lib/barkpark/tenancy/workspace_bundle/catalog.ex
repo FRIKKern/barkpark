@@ -45,8 +45,8 @@ defmodule Barkpark.Tenancy.WorkspaceBundle.Catalog do
       `cycle_release_public_smokes`). Reached via a real FK,
       extracted through a parent-join to the nearest `workspace_id`-bearing
       ancestor.
-    * **E3** — the `dataset`-column tables minus E1 (4), keyed by a `dataset`
-      slug (and, for two of them, a `doc_id`). The `scope`-column allowlist is
+    * **E3** — tables keyed by a `dataset` slug outside E1, excluding the global
+      proof ledger. `authoring_exemptions` also keys on `doc_id`. The scope allowlist is
       now EMPTY: both former members (`search_surface_config`, `data_keys`)
       gained a `workspace_id` column and moved to E1, and the five `sync_*`
       bare-slug tables moved to E1 too (charter D55), so a shared-slug row —
@@ -186,6 +186,10 @@ defmodule Barkpark.Tenancy.WorkspaceBundle.Catalog do
   #     so a shared-slug DEK is attributed to one workspace, not silently dropped.
   @allowlist %{}
 
+  # A spent proof ID stays spent across workspace restores and deletions.
+  # Its dataset records what was approved and conveys no workspace ownership.
+  @global_dataset_tables ~w(release_proof_uses)
+
   # Every base table that rolls ABOVE or OUTSIDE the workspace grain (charter
   # D5): global codelists, admin/host state, the org tier, job queue, metrics,
   # user/auth tier, and the residual *_backup tables. A base table that is
@@ -214,7 +218,7 @@ defmodule Barkpark.Tenancy.WorkspaceBundle.Catalog do
     scim_groups search_refresh_pending scim_tokens social_identities
     social_providers sso_flows status_incidents user_email_tokens user_sessions users
     webauthn_challenge_replays webauthn_credentials
-  )
+  ) ++ @global_dataset_tables
 
   # E2 extraction specs: a parent-join from the child (`t`) to the nearest
   # ancestor that carries `workspace_id`. FK is many-to-one so a plain JOIN
@@ -371,7 +375,7 @@ defmodule Barkpark.Tenancy.WorkspaceBundle.Catalog do
     """)
   end
 
-  @doc "E3: `dataset`-column tables minus E1 (live)."
+  @doc "E3: live `dataset`-column tables outside E1 and the global proof ledger."
   def live_e3(repo) do
     query_col(repo, """
     SELECT table_name FROM information_schema.columns
@@ -381,7 +385,7 @@ defmodule Barkpark.Tenancy.WorkspaceBundle.Catalog do
         WHERE table_schema = 'public' AND column_name = 'workspace_id'
       )
     ORDER BY table_name
-    """)
+    """) -- @global_dataset_tables
   end
 
   @doc """

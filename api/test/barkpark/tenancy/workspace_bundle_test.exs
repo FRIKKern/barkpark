@@ -142,6 +142,24 @@ defmodule Barkpark.Tenancy.WorkspaceBundleTest do
   # ── criterion 4a: partition sentinel RAISES on an injected tenant table ───────
 
   describe "partition sentinel (charter D10a)" do
+    test "the global proof ledger stays outside E3 while new dataset tables still raise" do
+      assert "release_proof_uses" in Catalog.live_base_tables(Repo)
+      refute "release_proof_uses" in Catalog.live_e3(Repo)
+      assert :ok = Catalog.assert_partition!(Repo)
+
+      Repo.query!("CREATE TABLE zzz_unreviewed (proof_id text PRIMARY KEY, dataset text)", [])
+
+      try do
+        assert "zzz_unreviewed" in Catalog.live_e3(Repo)
+
+        assert_raise RuntimeError, ~r/E3 drift.*zzz_unreviewed/, fn ->
+          Catalog.assert_partition!(Repo)
+        end
+      after
+        Repo.query!("DROP TABLE zzz_unreviewed", [])
+      end
+    end
+
     test "clean schema partitions exactly; an injected tenant table flips N->N+1 and RAISES" do
       assert :ok = Catalog.assert_partition!(Repo)
 
@@ -1960,6 +1978,35 @@ defmodule Barkpark.Tenancy.WorkspaceBundleTest do
              ]) == 0
 
       assert scalar("SELECT count(*) FROM users", []) == users_before
+    end
+
+    test "a workspace cannot export or restore the instance's spent proof IDs" do
+      %{ws_a: ws_a} = seed_two_workspaces!()
+      {:ok, bundle} = WorkspaceBundle.export(ws_a.id)
+      {manifest, dumps} = Archive.unpack(bundle)
+      table = "release_proof_uses"
+      refute Map.has_key?(table_index(manifest), table)
+      refute Map.has_key?(dumps, table)
+
+      member = %{
+        "name" => table,
+        "partition" => "E3",
+        "import_strategy" => "copy",
+        "columns" => ~w(proof_id project_id dataset release_id receipt inserted_at),
+        "order_columns" => ["proof_id"],
+        "row_count" => 0,
+        "md5" => "d41d8cd98f00b204e9800998ecf8427e"
+      }
+
+      crafted = repack(Map.update!(manifest, "tables", &[member | &1]), Map.put(dumps, table, ""))
+
+      err =
+        assert_raise WorkspaceBundle.InvalidBundleError, fn ->
+          WorkspaceBundle.import_bundle(crafted, mode: :merge)
+        end
+
+      assert err.code == "invalid_bundle"
+      assert err.message =~ table
     end
 
     test "a member table ABSENT on the target keeps the cross-version 0-row skip — the guard gates membership, table_exists?/1 gates existence" do
