@@ -11,22 +11,7 @@ defmodule BarkparkWeb.Plugs.TestDatasetWriteTest do
 
   setup do
     ws = create_workspace!()
-    project = create_project!(ws, "default")
-    scope = [workspace_id: ws.id, project_id: project.id]
-    {:ok, dataset} = Tenancy.get_or_create_dataset(project, "trial")
-    dataset |> Ecto.Changeset.change(test_dataset: true) |> Repo.update!()
-
-    {:ok, _} =
-      Content.upsert_schema(
-        %{
-          "name" => "post",
-          "title" => "Post",
-          "fields" => [%{"name" => "title", "type" => "string"}]
-        },
-        "trial",
-        scope
-      )
-
+    scope = trial_scope(ws)
     raw = "bp_cli_" <> Ecto.UUID.generate()
 
     {:ok, token} =
@@ -64,9 +49,9 @@ defmodule BarkparkWeb.Plugs.TestDatasetWriteTest do
 
   test "chathost credentials cannot write or publish", ctx do
     {:ok, {"bpcs_" <> _ = raw, token}} =
-      Auth.create_claude_session_token(ctx.token, Ecto.UUID.generate())
+      Auth.create_claude_session_token(ctx.token, Ecto.UUID.generate(), dataset: "trial")
 
-    {:ok, _} = TenancyAuth.create_membership(ctx.ws.id, token.id)
+    assert TenancyAuth.member?(token, ctx.ws.id)
 
     for op <- [@create, @publish] do
       bearer(raw) |> send_json(ctx.path, %{mutations: [op]}) |> assert_forbidden()
@@ -101,41 +86,49 @@ defmodule BarkparkWeb.Plugs.TestDatasetWriteTest do
     assert {:ok, _} = Content.get_document("gate-post", "post", "trial", ctx.scope)
   end
 
+  test "an empty approver allow-list denies publishing on a test dataset", ctx do
+    {raw, _token} = approver_token(ctx.ws, member(ctx.ws))
+    configure_approver(%{})
+    create_draft(ctx.scope)
+
+    bearer(raw) |> send_json(ctx.path, %{mutations: [@publish]}) |> assert_forbidden()
+  end
+
+  test "approval in one workspace does not follow the owner to another test dataset", ctx do
+    user = member(ctx.ws)
+    {raw, token} = approver_token(ctx.ws, user)
+    configure_approver(%{token_id: token.id, user_id: user.id})
+
+    create_draft(ctx.scope)
+    bearer(raw) |> send_json(ctx.path, %{mutations: [@publish]}) |> json_response(200)
+
+    other = create_workspace!()
+    other_scope = trial_scope(other)
+    create_draft(other_scope)
+    path = "/w/#{other.slug}/p/default/v1/data/mutate/trial"
+
+    assert %{"error" => %{"reason" => "not_a_member"}} =
+             bearer(raw) |> send_json(path, %{mutations: [@publish]}) |> json_response(403)
+
+    {:ok, _} = TenancyAuth.create_membership(other.id, user.id, "admin", "user")
+    {other_raw, _token} = approver_token(other, user)
+    bearer(other_raw) |> send_json(path, %{mutations: [@publish]}) |> assert_forbidden()
+
+    assert {:ok, _} = Content.get_document("drafts.gate-post", "post", "trial", other_scope)
+    assert {:error, :not_found} = Content.get_document("gate-post", "post", "trial", other_scope)
+  end
+
   test "the server-bound approver can publish a draft but cannot mix a write into the batch",
        ctx do
     user = member(ctx.ws)
-    raw = "approver_" <> Ecto.UUID.generate()
-
-    {:ok, token} =
-      Auth.create_token(raw, "approver", "trial", ~w(read write publish), ctx.ws.id,
-        owner_user_id: user.id
-      )
-
-    prior = Application.fetch_env(:barkpark, :test_dataset_g_approver)
-
-    Application.put_env(:barkpark, :test_dataset_g_approver, %{
-      token_id: token.id,
-      user_id: user.id
-    })
-
-    on_exit(fn ->
-      case prior do
-        :error -> Application.delete_env(:barkpark, :test_dataset_g_approver)
-        {:ok, value} -> Application.put_env(:barkpark, :test_dataset_g_approver, value)
-      end
-    end)
+    {raw, token} = approver_token(ctx.ws, user)
+    configure_approver(%{token_id: token.id, user_id: user.id})
 
     for ops <- [[@create], [@publish, @create], [Map.merge(@publish, @create)]] do
       bearer(raw) |> send_json(ctx.path, %{mutations: ops}) |> assert_forbidden()
     end
 
-    {:ok, _} =
-      Content.create_document(
-        "post",
-        %{"_id" => "drafts.gate-post", "title" => "Trial"},
-        "trial",
-        ctx.scope
-      )
+    create_draft(ctx.scope)
 
     actions_path = "/w/#{ctx.ws.slug}/p/default/v2025-02-19/data/actions/trial"
     publish = %{actionType: "sanity.action.document.publish", publishedId: "gate-post"}
@@ -157,6 +150,60 @@ defmodule BarkparkWeb.Plugs.TestDatasetWriteTest do
     {:ok, _} = Tenancy.get_or_create_dataset(project, "trial")
     path = "/w/#{ctx.ws.slug}/p/#{project.slug}/v1/data/mutate/trial"
     bearer(ctx.raw) |> send_json(path, %{mutations: [@create]}) |> json_response(200)
+  end
+
+  defp trial_scope(ws) do
+    project = create_project!(ws, "default")
+    scope = [workspace_id: ws.id, project_id: project.id]
+    {:ok, dataset} = Tenancy.get_or_create_dataset(project, "trial")
+    dataset |> Ecto.Changeset.change(test_dataset: true) |> Repo.update!()
+
+    {:ok, _} =
+      Content.upsert_schema(
+        %{
+          "name" => "post",
+          "title" => "Post",
+          "fields" => [%{"name" => "title", "type" => "string"}]
+        },
+        "trial",
+        scope
+      )
+
+    scope
+  end
+
+  defp create_draft(scope) do
+    {:ok, _} =
+      Content.create_document(
+        "post",
+        %{"_id" => "drafts.gate-post", "title" => "Trial"},
+        "trial",
+        scope
+      )
+  end
+
+  defp approver_token(ws, user) do
+    raw = "approver_" <> Ecto.UUID.generate()
+
+    {:ok, token} =
+      Auth.create_token(raw, "approver", "trial", ~w(read write publish), ws.id,
+        owner_user_id: user.id
+      )
+
+    {raw, token}
+  end
+
+  defp configure_approver(binding) do
+    prior = Application.fetch_env(:barkpark, :test_dataset_g_approver)
+
+    Application.put_env(:barkpark, :test_dataset_g_approver, binding)
+
+    on_exit(fn ->
+      case prior do
+        :error -> Application.delete_env(:barkpark, :test_dataset_g_approver)
+        {:ok, value} -> Application.put_env(:barkpark, :test_dataset_g_approver, value)
+      end
+    end)
   end
 
   defp member(ws) do
