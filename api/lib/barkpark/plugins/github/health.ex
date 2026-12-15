@@ -46,6 +46,7 @@ defmodule Barkpark.Plugins.Github.Health do
   import Ecto.Query
 
   alias Barkpark.Content.MutationEvent
+  alias Barkpark.OwnedTables
   alias Barkpark.Plugins.Github.{Acknowledgement, Conflict, Cursor, Outbox, Settings}
   alias Barkpark.Repo
 
@@ -236,16 +237,22 @@ defmodule Barkpark.Plugins.Github.Health do
   defp conflicts_snapshot(repo, dataset, workspace_ids) do
     safe(
       fn ->
-        counts = open_conflict_counts(repo, dataset, workspace_ids)
-        rows = open_conflict_rows(repo, dataset, workspace_ids)
+        # A disabled plugin can still have quarantined rows. Check the
+        # catalog before reading so a dropped table never aborts a transaction.
+        if OwnedTables.present?(Conflict.__schema__(:source)) do
+          counts = open_conflict_counts(repo, dataset, workspace_ids)
+          rows = open_conflict_rows(repo, dataset, workspace_ids)
 
-        %{
-          out_of_band_edit: Map.get(counts, "out_of_band_edit", 0),
-          detached: Map.get(counts, "detached", 0),
-          dedup_refused: Map.get(counts, "dedup_refused", 0),
-          total: counts |> Map.values() |> Enum.sum(),
-          open: Enum.map(rows, &conflict_to_map/1)
-        }
+          %{
+            out_of_band_edit: Map.get(counts, "out_of_band_edit", 0),
+            detached: Map.get(counts, "detached", 0),
+            dedup_refused: Map.get(counts, "dedup_refused", 0),
+            total: counts |> Map.values() |> Enum.sum(),
+            open: Enum.map(rows, &conflict_to_map/1)
+          }
+        else
+          zero_conflicts()
+        end
       end,
       zero_conflicts()
     )
