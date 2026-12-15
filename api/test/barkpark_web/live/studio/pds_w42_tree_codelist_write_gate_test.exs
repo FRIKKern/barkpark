@@ -88,7 +88,7 @@ defmodule BarkparkWeb.Studio.PdsW42TreeCodelistWriteGateTest do
         @writer,
         "pds w42 tree writer",
         @dataset,
-        ["read", "write"],
+        ["read", "write", "publish"],
         Barkpark.TenancyFixtures.default_workspace_id!()
       )
 

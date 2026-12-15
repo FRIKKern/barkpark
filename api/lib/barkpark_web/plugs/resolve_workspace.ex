@@ -152,9 +152,14 @@ defmodule BarkparkWeb.Plugs.ResolveWorkspace do
   defp refuse_off_binding(%Plug.Conn{halted: true} = conn), do: conn
 
   defp refuse_off_binding(conn) do
-    if BarkparkWeb.Plugs.RequireToken.dataset_off_binding?(conn, conn.assigns[:api_token]),
-      do: halt_envelope(conn, {:error, :forbidden_dataset}),
-      else: conn
+    token = conn.assigns[:api_token]
+
+    with false <- BarkparkWeb.Plugs.RequireToken.dataset_off_binding?(conn, token),
+         {:ok, bound} <- BarkparkWeb.Plugs.BoundDataset.bind_project(conn, token) do
+      bound
+    else
+      _ -> halt_envelope(conn, {:error, :forbidden_dataset})
+    end
   end
 
   defp authorize(conn, workspace, opts) do

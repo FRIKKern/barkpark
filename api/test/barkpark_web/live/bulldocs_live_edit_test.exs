@@ -172,7 +172,7 @@ defmodule BarkparkWeb.BulldocsLiveEditTest do
         raw,
         "eol writer",
         @dataset,
-        ["read", "write"],
+        ["read", "write", "publish"],
         Barkpark.TenancyFixtures.default_workspace_id!()
       )
 
@@ -682,7 +682,7 @@ defmodule BarkparkWeb.BulldocsLiveEditTest do
     end
   end
 
-  describe "criterion 1 — a member holding write edits on the link" do
+  describe "criterion 1 — a member holding write and publish edits on the link" do
     test "the toggle renders, and it mounts the Studio Beta block editor", %{
       conn: conn,
       slug: slug
@@ -1185,7 +1185,7 @@ defmodule BarkparkWeb.BulldocsLiveEditTest do
           raw,
           "eol replay writer",
           @dataset,
-          ["read", "write"],
+          ["read", "write", "publish"],
           Barkpark.TenancyFixtures.default_workspace_id!()
         )
 
@@ -1258,7 +1258,7 @@ defmodule BarkparkWeb.BulldocsLiveEditTest do
           raw,
           "eol structural replay",
           @dataset,
-          ["read", "write"],
+          ["read", "write", "publish"],
           Barkpark.TenancyFixtures.default_workspace_id!()
         )
 
@@ -1394,7 +1394,7 @@ defmodule BarkparkWeb.BulldocsLiveEditTest do
           raw,
           "eol requestless",
           @dataset,
-          ["read", "write"],
+          ["read", "write", "publish"],
           Barkpark.TenancyFixtures.default_workspace_id!()
         )
 

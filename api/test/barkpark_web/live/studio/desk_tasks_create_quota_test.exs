@@ -67,7 +67,9 @@ defmodule BarkparkWeb.Studio.DeskTasksCreateQuotaTest do
     {:ok, workspace} = Quota.set_quota(workspace, usage + Map.get(context, :quota_slots, 1))
 
     raw = Ecto.UUID.generate()
-    {:ok, token} = Auth.create_token(raw, "quota test", dataset, ~w(read write), workspace.id)
+
+    {:ok, token} =
+      Auth.create_token(raw, "quota test", dataset, ~w(read write publish), workspace.id)
 
     on_exit(fn ->
       Unboxed.run(fn -> Repo.delete!(token) end)

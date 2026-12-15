@@ -420,7 +420,7 @@ defmodule BarkparkWeb.Studio.StudioLiveSaveStatusTest do
           raw,
           "studio replay writer",
           @dataset,
-          ["read", "write"],
+          ["read", "write", "publish"],
           Barkpark.TenancyFixtures.default_workspace_id!()
         )
 
@@ -502,7 +502,7 @@ defmodule BarkparkWeb.Studio.StudioLiveSaveStatusTest do
           raw,
           "studio structural replay",
           @dataset,
-          ["read", "write"],
+          ["read", "write", "publish"],
           Barkpark.TenancyFixtures.default_workspace_id!()
         )
 

@@ -58,7 +58,7 @@ defmodule BarkparkWeb.ReaderWritesCommentsTest do
       ws_id: ws_id,
       viewer1: token!(ws_id, ["read"]),
       viewer2: token!(ws_id, ["read"]),
-      writer: token!(ws_id, ["read", "write"])
+      writer: token!(ws_id, ~w(read write publish))
     }
   end
 

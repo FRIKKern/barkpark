@@ -30,6 +30,7 @@ defmodule BarkparkWeb.Studio.ClaudeChatTokenRenewalTest do
   setup do
     ensure_default_scope!()
     ws = create_workspace!("chat-renew-ws-#{System.unique_integer([:positive])}")
+    create_project!(ws, "default")
 
     {:ok, minter} =
       Auth.create_token(
@@ -209,7 +210,7 @@ defmodule BarkparkWeb.Studio.ClaudeChatTokenRenewalTest do
       assert {:ok, verified} = Auth.verify_token(new_raw)
       assert verified.label == "claude-session #{sid}"
       # Never more rights than the mint it replaces.
-      assert Enum.sort(verified.permissions) == ["chat", "read", "write"]
+      assert Enum.sort(verified.permissions) == ~w(chat propose read)
       refute Auth.has_permission?(verified, "admin")
 
       # The replacement landed behind the same 0600 clamp as the original.
@@ -408,6 +409,7 @@ defmodule BarkparkWeb.Studio.ClaudeChatTokenRenewalTest do
       n = System.unique_integer([:positive])
       home = create_workspace!("chat-renew-home-#{n}")
       session_ws = create_workspace!("chat-renew-session-#{n}")
+      create_project!(session_ws, "default")
 
       {:ok, cross_minter} =
         Auth.create_token(

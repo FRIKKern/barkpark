@@ -241,7 +241,13 @@ defmodule BarkparkWeb.Studio.StudioLiveCapsGateTest do
       # The hole's exact shape: a member (auto-membership) whose token is
       # read-only, mounted on the non-restricted Default. Before the fix the
       # :write tier short-circuited on `not restricted?` and this write PASSED.
-      assert caps(view) == %{read: true, write: false, admin: false}
+      assert caps(view) == %{
+               read: true,
+               write: false,
+               admin: false,
+               propose: false,
+               publish: false
+             }
 
       before = doc_count()
       render_click(view, "new-document", %{"type" => "post"})
@@ -301,7 +307,7 @@ defmodule BarkparkWeb.Studio.StudioLiveCapsGateTest do
   describe "@caps map" do
     test "a membership admin ⇒ read+write+admin", %{conn: conn} do
       {:ok, view, _html} = token_view(conn, @admin)
-      assert caps(view) == %{read: true, write: true, admin: true}
+      assert caps(view) == %{read: true, write: true, admin: true, propose: true, publish: true}
     end
 
     test "a read-only grantee ⇒ read only", %{conn: conn, priv_ws: ws, priv_proj: proj} do
@@ -396,7 +402,13 @@ defmodule BarkparkWeb.Studio.StudioLiveCapsGateTest do
 
       # NON-VACUITY: this principal HAS write. Any deny below is therefore the
       # admin tier talking, not a missing write cap.
-      assert caps(view) == %{read: true, write: true, admin: false}
+      assert caps(view) == %{
+               read: true,
+               write: true,
+               admin: false,
+               propose: false,
+               publish: false
+             }
 
       for event <- @structural_events do
         render_hook(view, event, %{"name" => "not-a-real-action"})

@@ -761,7 +761,10 @@ defmodule BarkparkWeb.Studio.DeskCommentsPanelTest do
     {:ok, original_reply} = Content.get_document(reply, "studioComment", "production")
 
     raw = "comment-member-" <> Ecto.UUID.generate()
-    {:ok, _} = Auth.create_token(raw, "Comment editor", "production", ~w(read write), c.ws.id)
+
+    {:ok, _} =
+      Auth.create_token(raw, "Comment editor", "production", ~w(read write publish), c.ws.id)
+
     editor_conn = Plug.Test.init_test_session(build_conn(), %{"api_token" => raw})
 
     {:ok, editor, _} =

@@ -57,7 +57,7 @@ defmodule BarkparkWeb.ScheduledPublishTest do
     refute published?(id)
   end
 
-  defp token!(ws_id, perms \\ ["read", "write"]) do
+  defp token!(ws_id, perms \\ ~w(read write publish)) do
     raw = "sched-#{System.unique_integer([:positive])}"
     {:ok, token} = Auth.create_token(raw, "sched", @dataset, perms, ws_id)
     {raw, token}

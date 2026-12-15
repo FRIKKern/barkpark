@@ -106,7 +106,7 @@ defmodule BarkparkWeb.Studio.StudioLiveValuerefWritebackTest do
         token_hash: ApiToken.hash_token(raw),
         label: label,
         dataset: @dataset,
-        permissions: ["read", "write"]
+        permissions: ~w(read write publish)
       })
       |> Repo.insert()
 

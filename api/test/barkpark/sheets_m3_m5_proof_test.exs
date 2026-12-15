@@ -80,7 +80,7 @@ defmodule Barkpark.SheetsM3M5ProofTest do
       @write_token,
       "m3-m5-proof",
       @dataset,
-      ["read", "write"],
+      ["read", "write", "publish"],
       Barkpark.TenancyFixtures.default_workspace_id!()
     )
 

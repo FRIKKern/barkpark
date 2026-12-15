@@ -36,7 +36,7 @@ defmodule Barkpark.Tenancy.PublishRefusedTest do
         "pub-refused-#{System.unique_integer([:positive])}",
         "pub refused",
         "production",
-        ["read", "write"]
+        ~w(read write publish)
       )
 
     token
@@ -91,6 +91,7 @@ defmodule Barkpark.Tenancy.PublishRefusedTest do
 
     assert TAuth.seat_capabilities(user, row, ws.id) == %{
              read: true,
+             propose: true,
              write: true,
              publish: false,
              admin: false

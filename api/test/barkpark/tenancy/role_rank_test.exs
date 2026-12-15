@@ -37,7 +37,7 @@ defmodule Barkpark.Tenancy.RoleRankTest do
 
   test "custom roles rank by their actions in this workspace", %{ws: ws} do
     assert Auth.role_rank("viewer", ws) == 1
-    assert Auth.role_rank("editor", ws) == 3
+    assert Auth.role_rank("editor", ws) == 2
     assert Auth.role_rank("steward", ws) == 4
   end
 

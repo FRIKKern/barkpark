@@ -30,7 +30,7 @@ defmodule BarkparkWeb.PaperMastersControllerTest do
     project = create_project!(ws)
 
     member_raw = "pm-member-#{System.unique_integer([:positive])}"
-    {:ok, member} = Auth.create_token(member_raw, "pm-member", @dataset, ["read", "write"])
+    {:ok, member} = Auth.create_token(member_raw, "pm-member", @dataset, ~w(read write publish))
     {:ok, _} = TenancyAuth.create_membership(ws.id, member.id, "member", "api_token")
 
     slug = "paper-masters-http-#{System.unique_integer([:positive])}"

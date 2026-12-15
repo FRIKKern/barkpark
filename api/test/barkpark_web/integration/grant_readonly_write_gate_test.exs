@@ -42,14 +42,14 @@ defmodule BarkparkWeb.Integration.GrantReadonlyWriteGateTest do
     {:ok, alice_session} = Accounts.create_user_session_token(alice)
 
     # ── Alice's OWN workspace, and a write-capable token bound to it ─────────
-    # The ordinary state for any developer or mobile user of Barkpark: a
-    # [read, write] token minted for the workspace they own (`create_token/5`
-    # seats the token as a member of THAT workspace, and only that one). It
-    # confers nothing in workspace B and is never presented as if it did.
+    # Alice can publish a share link in A. Giving her token publish ensures
+    # the read-only grant in B is what prevents her from sharing there.
     ws_a = create_workspace!("alice-#{System.unique_integer([:positive])}")
     {:ok, _} = Tenancy.Auth.create_membership(ws_a.id, alice.id, "admin", "user")
     alice_raw = "alice-write-" <> Ecto.UUID.generate()
-    {:ok, _} = Auth.create_token(alice_raw, "alice-app", @ds, ["read", "write"], ws_a.id)
+
+    {:ok, _} =
+      Auth.create_token(alice_raw, "alice-app", @ds, ["read", "write", "publish"], ws_a.id)
 
     {:ok,
      conn: conn,
@@ -268,7 +268,7 @@ defmodule BarkparkWeb.Integration.GrantReadonlyWriteGateTest do
   end
 
   describe "positive controls — the fix must not break legitimate writes" do
-    test "a genuine MEMBER of B with a write token still mints the share", ctx do
+    test "a genuine MEMBER of B with a publish token still mints the share", ctx do
       %{ws_b: ws_b, proj_b: proj_b, col_id: col_id} = ctx
 
       email = "bob-#{System.unique_integer([:positive])}@example.com"
@@ -277,7 +277,7 @@ defmodule BarkparkWeb.Integration.GrantReadonlyWriteGateTest do
       {:ok, bob_session} = Accounts.create_user_session_token(bob)
 
       bob_raw = "bob-write-" <> Ecto.UUID.generate()
-      {:ok, _} = Auth.create_token(bob_raw, "bob-app", @ds, ["read", "write"], ws_b.id)
+      {:ok, _} = Auth.create_token(bob_raw, "bob-app", @ds, ["read", "write", "publish"], ws_b.id)
 
       conn =
         ctx.conn
@@ -293,7 +293,7 @@ defmodule BarkparkWeb.Integration.GrantReadonlyWriteGateTest do
       assert is_binary(t)
     end
 
-    test "a write-token holder in their OWN workspace still writes", ctx do
+    test "a publisher shares a collection in their own workspace", ctx do
       %{ws_a: ws_a, alice_raw: alice_raw} = ctx
 
       proj_a = create_project!(ws_a, "ap-#{System.unique_integer([:positive])}")
@@ -311,7 +311,7 @@ defmodule BarkparkWeb.Integration.GrantReadonlyWriteGateTest do
              "the token's own workspace was refused: #{conn.status} #{conn.resp_body}"
     end
 
-    test "a bearer-only write token in its own workspace still writes (no session)", ctx do
+    test "a bearer-only publish token can share in its own workspace (no session)", ctx do
       %{ws_a: ws_a, alice_raw: alice_raw} = ctx
 
       proj_a = create_project!(ws_a, "ap2-#{System.unique_integer([:positive])}")

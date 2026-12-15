@@ -53,12 +53,12 @@ defmodule Barkpark.Auth do
     # further edits. Revocation-style (WHERE, not post-filter) so a ticket key is
     # indistinguishable from a missing token. `Tickets.Keys.verify/1`
     # (kind == "ticket") is the ONLY resolver that accepts one.
-    SeatTokens.live_api_tokens(now)
-    |> where([t], t.token_hash == ^hash)
-    |> Repo.one()
-    |> case do
-      nil -> {:error, :unauthorized}
-      token -> {:ok, token}
+    token = SeatTokens.live_api_tokens(now) |> Repo.get_by(token_hash: hash)
+
+    case {raw_token, token} do
+      {_, nil} -> {:error, :unauthorized}
+      {"bpcs_" <> _, %ApiToken{token_class: nil}} -> {:error, :unauthorized}
+      _ -> {:ok, token}
     end
   end
 
@@ -1040,6 +1040,7 @@ defmodule Barkpark.Auth do
     |> TokenExpiry.resolve(DateTime.add(now, days * 86_400, :second), now: now)
   end
 
+  defp rotatable(%ApiToken{token_class: "b3_propose"}, _now), do: {:error, :forbidden}
   defp rotatable(%ApiToken{kind: "api", revoked_at: nil, expires_at: nil}, _now), do: :ok
 
   defp rotatable(%ApiToken{kind: "api", revoked_at: nil, expires_at: %DateTime{} = exp}, now) do
@@ -2433,29 +2434,16 @@ defmodule Barkpark.Auth do
   # backstop.
   @claude_session_default_ttl 4 * 3600
   @claude_session_max_ttl 24 * 3600
-  # Curated REAL permissions — the task/doc/search verbs the loopback needs
-  # ride the ordinary `read`/`write` tiers; `chat` lets the loopback reach
-  # `/v1/chat` (herd-s4). The mint is workspace-bound (below), so
-  # `RequireChatAccess` resolves it to `{:workspace, ws}` — fail-closed tenant
-  # inheritance by construction, never instance-global. NEVER `share-edit-*`
-  # (opaque share perms), NEVER `admin`, NEVER caller-supplied. `publish` rides
-  # along only when the minter holds it there (gh-36046).
-  @claude_session_permissions ~w(read write chat)
+  @claude_session_permissions ~w(read propose chat)
   @claude_session_token_prefix "bpcs_"
 
   @doc """
   Mint the SHORT-LIVED ApiToken a Studio Claude-chat session injects into its
   loopback `bp mcp serve` subprocess (charter D63, scc-w12-mcp-loopback).
 
-  Modeled on `create_share_token/5`'s insert block: `kind` stays `"api"` (so
-  `verify_token/1` accepts it — an `Access.mint/2` grant token is PROVEN
-  rejected there), permissions are the curated
-  `#{inspect(@claude_session_permissions)}` (never `admin`, never
-  `share-edit-*`, never caller-supplied — `opts` deliberately has no
-  `:permissions` key), the label names the session (`claude-session <sid>`),
-  and the row is workspace-scoped with a plain `Repo.insert` — NO membership
-  row, mirroring the share token's deliberately inert posture on
-  membership-gated routes.
+  The server fixes the class to `b3_propose` and permissions to read, propose
+  and chat. Omitting `:project_id` selects the workspace's default project.
+  A missing default or an explicit nil returns `{:error, :project_required}`.
 
   AUTHORIZED UP FRONT: `minter` — the chat admin's `%ApiToken{}` / `%User{}`
   principal — must pass `Tenancy.Auth.authorize/3` for `:write` on the target
@@ -2471,7 +2459,7 @@ defmodule Barkpark.Auth do
   ATTRIBUTION FAILS CLOSED: `:workspace_id`, else the minter token's own
   workspace binding, else `{:error, :no_workspace}` — there is NO fall-through
   to the seeded Default workspace. `:dataset` defaults to `"production"`.
-  `opts`: `:ttl`, `:workspace_id`, `:dataset`. Returns
+  `opts`: `:ttl`, `:workspace_id`, `:project_id`, `:dataset`. Returns
   `{:ok, {raw_token, %ApiToken{}}}` — the raw token is written ONLY into the
   session's temp mcp-config env block, never logged, never recoverable.
   """
@@ -2486,12 +2474,14 @@ defmodule Barkpark.Auth do
 
     with ws_id when is_binary(ws_id) <- ws_id || {:error, :no_workspace},
          :ok <- TenancyAuth.authorize(minter, ws_id, :write),
-         {:ok, {dataset, dataset_bound}} <-
+         {:ok, project_id} <- Barkpark.Auth.ProposalSession.project(ws_id, opts),
+         {:ok, {dataset, _}} <-
            inherit_dataset_binding(
              minter,
              Keyword.get(opts, :dataset, "production"),
-             if(Keyword.has_key?(opts, :dataset), do: true)
-           ) do
+             Keyword.has_key?(opts, :dataset)
+           ),
+         true <- (is_binary(dataset) and dataset != "") || {:error, :dataset_binding} do
       raw =
         @claude_session_token_prefix <>
           Base.url_encode64(:crypto.strong_rand_bytes(32), padding: false)
@@ -2502,23 +2492,24 @@ defmodule Barkpark.Auth do
         token_hash: ApiToken.hash_token(raw),
         label: "claude-session #{session_id}",
         dataset: dataset,
-        dataset_bound: dataset_bound,
-        # NON-OVERRIDABLE curated permissions: a caller never injects "admin".
-        permissions: claude_session_permissions(minter, ws_id),
+        dataset_bound: true,
+        permissions: @claude_session_permissions,
         workspace_id: ws_id,
         expires_at: DateTime.add(now, clamp_claude_session_ttl(opts[:ttl]))
       }
 
-      with {:ok, token} <- insert_api_token(%ApiToken{}, attrs), do: {:ok, {raw, token}}
+      base = %ApiToken{token_class: "b3_propose", project_id: project_id}
+
+      with {:ok, token} <-
+             insert_token_with_membership(base, attrs, ws_id, @claude_session_permissions) do
+        {:ok, {raw, token}}
+      end
     else
       {:error, reason} -> {:error, reason}
     end
   end
 
   def create_claude_session_token(_minter, _session_id, _opts), do: {:error, :invalid_args}
-
-  defp claude_session_permissions(m, ws),
-    do: Barkpark.Auth.PublishPermission.with_minter_publish(@claude_session_permissions, m, ws)
 
   defp minter_workspace_id(%ApiToken{workspace_id: ws_id}), do: ws_id
   defp minter_workspace_id(_), do: nil

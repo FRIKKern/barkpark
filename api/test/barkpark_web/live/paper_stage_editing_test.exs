@@ -30,7 +30,7 @@ defmodule BarkparkWeb.PaperStageEditingTest do
         token,
         "Stage editing",
         "production",
-        ["read", "write"],
+        ~w(read write publish),
         Barkpark.TenancyFixtures.default_workspace_id!()
       )
 
