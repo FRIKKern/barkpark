@@ -43,6 +43,7 @@ defmodule BarkparkWeb.StaticAssetsTest do
       assert StaticAssets.hash("../mix.exs") == nil
       assert StaticAssets.hash(".hidden.js") == nil
       assert StaticAssets.fresh_hash("a/b.js") == nil
+      assert StaticAssets.fresh_hash("../phoenix.js", :sha384) == nil
     end
   end
 

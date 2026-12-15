@@ -6,13 +6,16 @@ defmodule BarkparkWeb.AgilityManifest do
   source commit. Only the public fields leave the server.
 
   Releases ship `priv`, not the source tree, so include the pin at build
-  time. An explicitly configured manifest path replaces that pin entirely.
+  time. A configured JSON source replaces that pin entirely.
   """
   alias BarkparkWeb.StaticAssets
 
   @source Path.expand("../../assets/agility/SOURCE.json", __DIR__)
   @external_resource @source
-  @bundled_source File.read(@source)
+  @bundled_source (case File.read(@source) do
+                     {:ok, bytes} -> bytes
+                     {:error, _} -> nil
+                   end)
   @algorithms %{"sha256" => :sha256, "sha384" => :sha384, "sha512" => :sha512}
 
   def load, do: load(:all)
@@ -20,7 +23,8 @@ defmodule BarkparkWeb.AgilityManifest do
   def public_asset?(name) when is_binary(name), do: match?({:ok, _}, load(name))
 
   defp load(requested) do
-    with {:ok, bytes} <- source(),
+    with bytes when is_binary(bytes) <-
+           Application.get_env(:barkpark, :agility_source, @bundled_source),
          {:ok,
           %{
             "script" => script,
@@ -50,13 +54,6 @@ defmodule BarkparkWeb.AgilityManifest do
     end
   end
 
-  defp source do
-    case Application.fetch_env(:barkpark, :agility_source_path) do
-      {:ok, path} -> File.read(path)
-      :error -> @bundled_source
-    end
-  end
-
   defp version?(version), do: is_binary(version) and Regex.match?(~r/\A\d+\.\d+\z/, version)
 
   defp asset?(name, extensions) do
@@ -66,9 +63,8 @@ defmodule BarkparkWeb.AgilityManifest do
   defp verified?(script, integrity) do
     with true <- is_binary(integrity),
          [name, digest] <- String.split(integrity, "-", parts: 2),
-         {:ok, algorithm} <- Map.fetch(@algorithms, name),
-         {:ok, bytes} when bytes != "" <- File.read(StaticAssets.file(script)) do
-      digest == Base.encode64(:crypto.hash(algorithm, bytes))
+         {:ok, algorithm} <- Map.fetch(@algorithms, name) do
+      digest == StaticAssets.fresh_hash(script, algorithm)
     else
       _ -> false
     end

@@ -3,21 +3,19 @@ defmodule BarkparkWeb.AgilityEmbedControllerTest do
 
   alias BarkparkWeb.StaticAssets
 
-  @moduletag :tmp_dir
   @script "customElements.define('bp-agility', class extends HTMLElement {});"
   @style "bp-agility { display: block; }"
   @sha "aabbccdd11223344aabbccdd11223344aabbccdd"
   @path "/v1/embed/agility"
 
-  setup %{tmp_dir: tmp_dir} do
-    path = Path.join(tmp_dir, "SOURCE.json")
-    previous = Application.fetch_env(:barkpark, :agility_source_path)
-    Application.put_env(:barkpark, :agility_source_path, path)
+  setup do
+    previous = Application.fetch_env(:barkpark, :agility_source)
+    Application.put_env(:barkpark, :agility_source, nil)
 
     on_exit(fn ->
       case previous do
-        {:ok, value} -> Application.put_env(:barkpark, :agility_source_path, value)
-        :error -> Application.delete_env(:barkpark, :agility_source_path)
+        {:ok, value} -> Application.put_env(:barkpark, :agility_source, value)
+        :error -> Application.delete_env(:barkpark, :agility_source)
       end
     end)
 
@@ -43,15 +41,14 @@ defmodule BarkparkWeb.AgilityEmbedControllerTest do
       "source" => "private build metadata"
     }
 
-    %{path: path, manifest: manifest}
+    %{manifest: manifest}
   end
 
   test "an anonymous host gets only verified, immutable assets and supported contracts", %{
     conn: conn,
-    path: path,
     manifest: manifest
   } do
-    File.write!(path, Jason.encode!(manifest))
+    put_manifest(manifest)
     conn = get(conn, @path)
     assert_headers(conn)
     body = json_response(conn, 200)
@@ -73,10 +70,9 @@ defmodule BarkparkWeb.AgilityEmbedControllerTest do
 
   test "an external host can verify the advertised script and load its styles", %{
     conn: conn,
-    path: path,
     manifest: manifest
   } do
-    File.write!(path, Jason.encode!(manifest))
+    put_manifest(manifest)
     body = conn |> get(@path) |> json_response(200)
     external = put_req_header(build_conn(), "origin", "https://external.example")
 
@@ -98,8 +94,8 @@ defmodule BarkparkWeb.AgilityEmbedControllerTest do
     end
   end
 
-  test "only current versioned Agility assets opt into CORS", %{path: path, manifest: manifest} do
-    File.write!(path, Jason.encode!(manifest))
+  test "only current versioned Agility assets opt into CORS", %{manifest: manifest} do
+    put_manifest(manifest)
     external = put_req_header(build_conn(), "origin", "https://external.example")
     script = manifest["script"]
 
@@ -115,9 +111,9 @@ defmodule BarkparkWeb.AgilityEmbedControllerTest do
     assert get_resp_header(changed, "access-control-allow-origin") == []
   end
 
-  test "a missing or unreadable pin does not affect Canvas", %{path: path} do
+  test "a missing or malformed pin does not affect Canvas" do
     assert_unavailable()
-    File.write!(path, "{broken")
+    Application.put_env(:barkpark, :agility_source, "{broken")
     assert_unavailable()
 
     canvas = get(build_conn(), "/v1/embed/canvas")
@@ -134,7 +130,6 @@ defmodule BarkparkWeb.AgilityEmbedControllerTest do
   end
 
   test "missing, malformed, unsupported or mismatched SRI never yields a script", %{
-    path: path,
     manifest: manifest
   } do
     for integrity <- [
@@ -145,19 +140,28 @@ defmodule BarkparkWeb.AgilityEmbedControllerTest do
           "md5-abc",
           "sha384-" <> Base.encode64(<<0::384>>)
         ] do
-      File.write!(path, Jason.encode!(Map.put(manifest, "integrity", integrity)))
+      put_manifest(Map.put(manifest, "integrity", integrity))
       assert_unavailable()
     end
 
-    File.write!(path, Jason.encode!(Map.delete(manifest, "integrity")))
+    put_manifest(Map.delete(manifest, "integrity"))
     assert_unavailable()
-    File.write!(path, Jason.encode!(manifest))
+    put_manifest(manifest)
     File.write!(StaticAssets.file(manifest["script"]), "changed after pinning")
     assert_unavailable()
   end
 
+  test "an empty script fails even when its SHA-384 matches", %{manifest: manifest} do
+    File.write!(StaticAssets.file(manifest["script"]), "")
+
+    put_manifest(
+      Map.put(manifest, "integrity", "sha384-" <> Base.encode64(:crypto.hash(:sha384, "")))
+    )
+
+    assert_unavailable()
+  end
+
   test "rejects malformed metadata, missing files and drops of contract 0.1", %{
-    path: path,
     manifest: manifest
   } do
     for patch <- [
@@ -171,9 +175,13 @@ defmodule BarkparkWeb.AgilityEmbedControllerTest do
           %{"contracts" => ["0.1", nil]},
           %{"sha" => "not a commit"}
         ] do
-      File.write!(path, Jason.encode!(Map.merge(manifest, patch)))
+      put_manifest(Map.merge(manifest, patch))
       assert_unavailable()
     end
+  end
+
+  defp put_manifest(manifest) do
+    Application.put_env(:barkpark, :agility_source, Jason.encode!(manifest))
   end
 
   defp assert_unavailable do

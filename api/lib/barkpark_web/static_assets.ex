@@ -95,18 +95,24 @@ defmodule BarkparkWeb.StaticAssets do
 
   @doc """
   The content hash of the bytes of `name` as they are on disk now, read and
-  hashed on every call. `nil` when the file cannot be read.
+  hashed on every call. The default is the short URL hash. For SRI, return
+  the full Base64 digest and reject empty files. Unreadable files yield `nil`.
   """
-  @spec fresh_hash(String.t()) :: String.t() | nil
+  @spec fresh_hash(String.t(), :url | :sha256 | :sha384 | :sha512) :: String.t() | nil
   # SAFE: the path is `dir()` joined with a name that `valid_name?/1` has
   # limited to letters, digits, dot, dash and underscore, not starting with a
   # dot. No slash and no `..` segment can reach `File.read`, so the read
   # stays inside priv/static/assets, the directory Plug.Static serves anyway.
   # sobelow_skip ["Traversal.FileModule"]
-  def fresh_hash(name) when is_binary(name) do
+  def fresh_hash(name, algorithm \\ :url)
+      when is_binary(name) and algorithm in [:url, :sha256, :sha384, :sha512] do
     with true <- valid_name?(name),
          {:ok, body} <- File.read(file(name)) do
-      digest(body)
+      case algorithm do
+        :url -> digest(body)
+        _ when body == "" -> nil
+        _ -> Base.encode64(:crypto.hash(algorithm, body))
+      end
     else
       _ -> nil
     end
