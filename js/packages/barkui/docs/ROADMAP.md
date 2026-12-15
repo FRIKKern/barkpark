@@ -63,7 +63,7 @@ Done, in progress and open under each milestone, copied from the task board by `
 |---|---|---|---|---|
 | M0.5 | Proof round | 0 | 0 | 1 |
 | M1 | The map | 1 | 0 | 0 |
-| M2 | One skin everywhere | 73 | 0 | 27 |
+| M2 | One skin everywhere | 74 | 0 | 26 |
 | Ready | The showroom and the first six parts | 14 | 0 | 1 |
 | M3 | Editor menus and Barkdown's tree | 0 | 0 | 2 |
 | M4 | Blocks are parts | 0 | 0 | 1 |
@@ -71,6 +71,6 @@ Done, in progress and open under each milestone, copied from the task board by `
 | M6 | Re-imagining | 0 | 0 | 1 |
 | Beside | Groundwork: every shared piece has one source | 3 | 0 | 1 |
 
-Read from the board; numbers last changed on 2026-12-14.
-<!-- stamp: cc3a4bedc92e8512 -->
+Read from the board; numbers last changed on 2026-12-15.
+<!-- stamp: d60bc34e031e91ff -->
 <!-- board:end -->

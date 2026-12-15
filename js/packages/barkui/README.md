@@ -32,12 +32,14 @@ No app moves before the step written in [0004](docs/decisions/0004-ready-before-
 The daily news run fills this block from merged work that touches BarkUI. Nothing here is written by hand.
 
 <!-- news:start -->
+**Monday 14 December.** Three changes merged in BarkUI, including fresh pictures of four gallery views. Measurements now wait for a steady page, including changes made by scripts between frames. [The full day](../../../docs/news/2026-12-14.md)
+- **Gallery:** See the light, dark, Ember and Fjord pictures after the colour update. ([#36837](https://github.com/FRIKKern/barkpark/pull/36837))
+- **Measurements:** When a page keeps changing, the check names what moved and refuses the reading. ([#36924](https://github.com/FRIKKern/barkpark/pull/36924))
+- **News:** Sunday’s recap and the board figures were updated together. ([#36886](https://github.com/FRIKKern/barkpark/pull/36886))
+
 **Sunday 13 December.** Neutral, ink on paper with no accent, is now an optional sixth theme; Evergreen stays the default, and nobody’s theme changes unless they pick Neutral. BarkUI’s plan job now checks only what a pull request itself changes, an estimated 18 runner-hours a day less. The other two merges were the News for 11 and 12 December. [The full day](../../../docs/news/2026-12-13.md)
 - **Themes:** Pick Neutral in Studio Settings, the Cloud identity picker or bp chat, while Evergreen stays the default. ([#36795](https://github.com/FRIKKern/barkpark/pull/36795))
 - **Checks and News:** Run BarkUI’s checks only when a pull request changes their inputs, and read the News for 11 and 12 December. ([#36832](https://github.com/FRIKKern/barkpark/pull/36832), [#36836](https://github.com/FRIKKern/barkpark/pull/36836), [#36748](https://github.com/FRIKKern/barkpark/pull/36748))
-
-**Saturday 12 December.** A BarkUI toggle that is on now shows it by its fill, and the focus ring on a solid button stands off the fill as far as each skin allows. Both bugs were found while moving an app onto BarkUI. [The full day](../../../docs/news/2026-12-12.md)
-- **Toggles and focus rings:** See a pressed toggle by its primary fill, and see the focus ring on a solid button in every skin. ([#36758](https://github.com/FRIKKern/barkpark/pull/36758))
 <!-- news:end -->
 
 ## Where things stand
