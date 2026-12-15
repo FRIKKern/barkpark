@@ -99,11 +99,11 @@ defmodule Barkpark.Tenancy.WorkspaceBundle.Catalog do
     cycle_correction_promotion_events cycle_correction_quarantines
     cycle_correction_roots cycle_correction_targets
     cycle_release_gate_admissions cycle_release_gate_challenges cycle_waves
-    data_keys documents ecosystem_panel_snapshots epic_assignments
+    data_keys document_proposals documents ecosystem_panel_snapshots epic_assignments
     epic_benchmark_experiments github_sync_conflicts media_files mutation_events
     paper_access_log
     paper_events
-    projects registered_chat_hosts revisions roles scheduled_publishes
+    projects proposal_changesets registered_chat_hosts revisions roles scheduled_publishes
     schema_definitions search_intel_crystals search_intel_events
     search_intel_merge_patterns search_surface_config search_synonyms
     secrets secrets_audit preview_links share_links sync_cursors sync_dead_letters
@@ -845,11 +845,11 @@ defmodule Barkpark.Tenancy.WorkspaceBundle.Catalog do
     cycle_release_gate_admissions cycle_release_gate_captures
     cycle_release_gate_challenges cycle_release_gate_consumptions
     cycle_release_paper_candidates cycle_release_public_smokes cycle_waves
-    data_keys document_popularity document_view_days ecosystem_panel_snapshots
+    data_keys document_popularity document_proposals document_view_days ecosystem_panel_snapshots
     epic_assignment_results epic_assignment_runtime_attempts
     epic_assignment_tasks epic_assignments epic_benchmark_attempts
     epic_benchmark_experiments github_sync_conflicts mutation_events
-    paper_access_log plugin_doc_state preview_token_jti registered_chat_hosts
+    paper_access_log plugin_doc_state preview_token_jti proposal_changesets registered_chat_hosts
     revisions scheduled_publishes search_intel_events
     secrets secrets_audit
     preview_links share_links shares sync_cursors sync_dead_letters sync_push_conflicts

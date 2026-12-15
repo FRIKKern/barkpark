@@ -78,6 +78,7 @@ defmodule Barkpark.Content.LifecycleDoorCensusTest do
       :caller,
     "barkpark/content/papers/value_writeback.ex writeback/6 → apply_mutations" => :caller,
     "barkpark/content/papers/value_writeback.ex writeback/6 → publish_with_patch" => :caller,
+    "barkpark/content/proposal_service.ex patch/6 → apply_mutations" => :caller,
     "barkpark/content/scheduled_publishes.ex execute/1 → publish_document" => :caller,
     "barkpark/media/storage/collections.ex create_folder/3 → apply_mutations" => :caller,
     "barkpark/plugins/media/assets.ex delete_for_blob/3 → delete_document" => :caller,

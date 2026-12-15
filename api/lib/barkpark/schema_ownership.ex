@@ -46,12 +46,12 @@ defmodule Barkpark.SchemaOwnership do
     access_grants api_tokens app_pairings audit_events audit_export_sinks authoring_exemptions
     codelist_value_translations codelist_values codelists
     collapsed_schema_definitions_backup content_edges data_keys datasets document_popularity
-    document_view_days documents ecosystem_panel_snapshots event_log_identity
+    document_proposals document_view_days documents ecosystem_panel_snapshots event_log_identity
     idempotency_keys login_tickets media_delete_operations_v1 media_files
     media_object_reservations_v1 mutation_events oban_jobs oban_peers
     oidc_connections operator_token_ids org_domains organizations paper_access_log paper_events
     plugin_doc_state plugin_settings plugin_settings_audit preview_links preview_token_jti projects
-    pulse_counters pulse_events pulse_meters revisions role_permissions roles
+    proposal_changesets pulse_counters pulse_events pulse_meters revisions role_permissions roles
     saml_assertion_replays saml_connections scheduled_publishes schema_definitions schema_migrations
     scim_groups scim_tokens search_intel_crystals search_intel_events
     search_intel_merge_patterns search_refresh_pending search_surface_config search_synonyms secrets
@@ -134,6 +134,7 @@ defmodule Barkpark.SchemaOwnership do
     "bp_document_has_portable_doc_bindings(jsonb)",
     "bp_strip_portable_doc_bindings(jsonb)",
     "bp_public_search_vector_before_binding_redaction(text,text,uuid,text,jsonb)",
+    "immutable_document_proposal()",
     "media_object_address_v1(text)",
     "prepare_media_delete_v1(jsonb)",
     "reserve_media_object_v1()",
