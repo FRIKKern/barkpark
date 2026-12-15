@@ -32,6 +32,30 @@ func parseFixture(t *testing.T, name string) *Manifest {
 	return m
 }
 
+func TestCommandNonWritingRequiresExplicitFalse(t *testing.T) {
+	for _, tc := range []struct {
+		input    string
+		wantRead bool
+		wantErr  bool
+	}{
+		{`{"writes":false}`, true, false},
+		{`{"writes":true}`, false, false},
+		{`{}`, false, false},
+		{`{"writes":null}`, false, false},
+		{`{"writes":"false"}`, false, true},
+		{`{"writes":0}`, false, true},
+	} {
+		var cmd Command
+		err := json.Unmarshal([]byte(tc.input), &cmd)
+		if (err != nil) != tc.wantErr {
+			t.Errorf("%s: decode error = %v, want error = %v", tc.input, err, tc.wantErr)
+		}
+		if got := cmd.NonWriting(); got != tc.wantRead {
+			t.Errorf("%s: NonWriting() = %v, want %v", tc.input, got, tc.wantRead)
+		}
+	}
+}
+
 // (a) Parse both fixtures and sanity-check the typed surface.
 func TestParseFixtures(t *testing.T) {
 	admin := parseFixture(t, "core-manifest.json")

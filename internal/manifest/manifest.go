@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"io"
 	"regexp"
+	"strconv"
 )
 
 // safeName constrains a manifest-supplied noun name and command verb to a
@@ -152,22 +153,9 @@ type Noun struct {
 	Plugin  *string `json:"plugin,omitempty"`
 }
 
-// writesKey is the manifest key whose ABSENCE the Writes tri-state exists to
-// notice. Named once so the decoder and its doc comment cannot drift.
-const writesKey = "writes"
-
-// UnmarshalJSON decodes a Command and additionally records whether the document
-// carried a `writes` key at all (Command.WritesDeclared).
-//
-// WHY THIS EXISTS. `Writes` is a plain bool, so Go's zero value makes an
-// OMITTED `writes` key indistinguishable from an explicit `"writes": false` —
-// and a MISSING key is not an UNKNOWN field, so Parse's DisallowUnknownFields
-// never catches it either. Every consumer that defaults to "safe" on false then
-// reads UNKNOWN as SAFE. For the verbless-inference gate (internal/cli
-// soleReadVerb, which auto-re-dispatches a bare `bp <noun> <free text>` to a
-// single-verb noun) that is a safety gate failing OPEN: one single-verb noun
-// shipped without the flag — by a new plugin, or by a server on an older
-// manifest schema — becomes eligible for AUTOMATIC EXECUTION from free text.
+// UnmarshalJSON records whether the manifest explicitly declared a boolean
+// `writes` value. Go leaves a bool at its zero value for both missing keys and
+// JSON null. Neither permits automatic execution of a command as a read.
 //
 // The strict inner decode is not incidental: Parse's DisallowUnknownFields
 // recurses into Command today, and a custom UnmarshalJSON would otherwise
@@ -186,8 +174,7 @@ func (c *Command) UnmarshalJSON(data []byte) error {
 		return err
 	}
 	*c = Command(fields)
-	_, declared := keys[writesKey]
-	c.WritesDeclared = declared
+	c.WritesDeclared = string(keys["writes"]) == strconv.FormatBool(c.Writes)
 	return nil
 }
 
@@ -219,7 +206,7 @@ type Command struct {
 	Flags    []Flag `json:"flags"`
 	Writes   bool   `json:"writes"`
 	// WritesDeclared reports whether the decoded manifest document AFFIRMATIVELY
-	// carried a `writes` key for this command. It is the second half of a
+	// declared a boolean `writes` value. It is the second half of a
 	// TRI-STATE — {declared-writing, declared-non-writing, UNDECLARED} — that a
 	// plain bool cannot express, and it is set only by Command.UnmarshalJSON,
 	// never by the wire (json:"-": the JSON shape is unchanged).

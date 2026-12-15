@@ -673,8 +673,7 @@ flags:
                       is the curated CHAT set the Studio loopback spawns: the
                       same task + chat session tools PLUS a frozen, hand-
                       reviewed document/search allowlist (bp_search_query,
-                      bp_doc_ls, bp_doc_get, bp_doc_create, bp_doc_mutate,
-                      bp_doc_publish) — and nothing else; a newly added
+                      bp_doc_ls, bp_doc_get) — and nothing else; a newly added
                       manifest command never joins it automatically, and a
                       verb the manifest cannot back refuses startup on stdio
                       (over --http it is omitted with one stderr line). "all"
