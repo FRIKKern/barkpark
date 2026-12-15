@@ -23,7 +23,7 @@ defmodule BarkparkWeb.Plugs.StaticAssets do
   """
   @behaviour Plug
 
-  alias BarkparkWeb.StaticAssets
+  alias BarkparkWeb.{AgilityManifest, StaticAssets}
 
   @immutable "public, max-age=31536000, immutable"
 
@@ -60,15 +60,23 @@ defmodule BarkparkWeb.Plugs.StaticAssets do
 
         result =
           %{conn | path_info: ["assets", name], request_path: "/assets/" <> name}
+          |> put_embed_cors(cache, name)
           |> Plug.Static.call(Map.fetch!(statics, {cache, zip}))
 
-        if result.halted,
-          do: result,
-          else: %{result | path_info: conn.path_info, request_path: conn.request_path}
+        if result.halted, do: result, else: conn
     end
   end
 
   def call(conn, _statics), do: conn
+
+  # Cross-origin SRI requires CORS. Set it before Plug.Static so 304s carry it too.
+  defp put_embed_cors(conn, cache, name) do
+    if cache == :immutable and AgilityManifest.public_asset?(name) do
+      Plug.Conn.put_resp_header(conn, "access-control-allow-origin", "*")
+    else
+      conn
+    end
+  end
 
   # True when every `.gz` and `.br` sibling that exists has the file's mtime.
   defp siblings_match?(file) do
