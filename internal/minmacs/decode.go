@@ -22,24 +22,24 @@ var (
 	invalid = errors.New("invalid system pulse")
 )
 
-// BoundHost returns the trusted daemon ID configured for this installation.
-// Matching the execution UUID is an explicit deployment choice. Never learn
-// the binding from the pulse or a leased message.
+// BoundHost accepts a different daemon ID only for an exact, locally
+// configured execution_host_id=daemon_host_id pair. A bare legacy ID can
+// only confirm the enrollment's own normalized ID.
 func BoundHost(host, binding string) string {
-	if host == "" {
+	normalized := host
+	if uuid.MatchString(host) {
+		normalized = strings.ReplaceAll(host, "-", "")
+	} else if !id.MatchString(host) {
 		return ""
 	}
-	if binding != "@execution_host_id" {
-		if id.MatchString(binding) {
-			return binding
+	if enrolled, daemon, paired := strings.Cut(binding, "="); paired {
+		if enrolled == host && id.MatchString(daemon) {
+			return daemon
 		}
 		return ""
 	}
-	if uuid.MatchString(host) {
-		return strings.ReplaceAll(host, "-", "")
-	}
-	if id.MatchString(host) {
-		return host
+	if binding == "" || binding == "@execution_host_id" || binding == normalized {
+		return normalized
 	}
 	return ""
 }
@@ -89,11 +89,8 @@ func value(d *json.Decoder, depth int) (any, error) {
 		return a, err
 	}
 	if n, ok := t.(json.Number); ok {
-		if strings.HasPrefix(n.String(), "-") && n != "-0" {
+		if strings.HasPrefix(n.String(), "-") {
 			return n.Int64()
-		}
-		if n == "-0" {
-			return uint64(0), nil
 		}
 		return strconv.ParseUint(n.String(), 10, 64)
 	}
@@ -247,7 +244,8 @@ func measurement(v any, unit string) string {
 }
 
 func decode(raw []byte, host string, now int64) (sample, error) {
-	if len(raw) > limit {
+	// M1 accepts only literal keys and values, before JSON unescaping.
+	if len(raw) > limit || bytes.IndexByte(raw, '\\') >= 0 {
 		return sample{}, invalid
 	}
 	d := json.NewDecoder(bytes.NewReader(raw))

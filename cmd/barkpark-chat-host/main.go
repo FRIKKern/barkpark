@@ -78,8 +78,11 @@ func newRunner(ctx context.Context, state chathost.State) *chathost.Runner {
 	client := &chathost.Client{BaseURL: state.ServerURL, Credential: state.Credential, AllowInsecureLoopback: state.AllowInsecureLoopback}
 	handler := chathost.NewLocalHandler(state.Host.ApprovedRoots)
 	if os.Getenv("MINMACS_SHARE_PULSE") == "1" {
-		// This installation binds its enrollment to the daemon's persisted ID.
-		if host := minmacs.BoundHost(state.Host.ID, os.Getenv("MINMACS_HOST_ID")); host != "" {
+		binding := os.Getenv("MINMACS_HOST_BINDING")
+		if binding == "" {
+			binding = os.Getenv("MINMACS_HOST_ID")
+		}
+		if host := minmacs.BoundHost(state.Host.ID, binding); host != "" {
 			reader := minmacs.Start(ctx, host, os.Getenv("MINMACS_PULSE_PATH"), func() string { return os.Getenv("MINMACS_FLEET_QUOTA") })
 			handler.Pulse = reader.ForTurn
 		}

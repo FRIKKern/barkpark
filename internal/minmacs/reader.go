@@ -26,7 +26,8 @@ type Reader struct {
 	age             time.Duration
 	measured        time.Duration
 	candidate       signal
-	since           int64
+	pulseSince      int64
+	quotaSince      time.Time
 	confirmed       bool
 	sessions        map[string]signal
 	order           []string
@@ -119,6 +120,14 @@ func (r *Reader) advance(now time.Time) {
 	r.measured = tick
 }
 
+func (r *Reader) startCandidate(s sample, now time.Time) {
+	// Fleet quota is sampled at poll time, even on an older daemon write.
+	if s.quota != r.candidate.quota {
+		r.quotaSince = now
+	}
+	r.candidate, r.pulseSince, r.confirmed = s.signal, s.ts, false
+}
+
 func (r *Reader) accept(s sample, raw []byte, now time.Time) bool {
 	prev := r.last
 	if r.raw != nil {
@@ -134,7 +143,7 @@ func (r *Reader) accept(s sample, raw []byte, now time.Time) bool {
 			// This generation can start a candidate, never confirm it.
 			if !r.live || s.quota != prev.quota {
 				r.last.quota = s.quota
-				r.candidate, r.since, r.confirmed = s.signal, s.ts, false
+				r.startCandidate(s, now)
 			}
 			r.live = true
 			return true
@@ -149,13 +158,14 @@ func (r *Reader) accept(s sample, raw []byte, now time.Time) bool {
 		return false
 	}
 	r.age = now.Sub(time.Unix(s.ts, 0))
-	if gap || s.signal != r.candidate || s.ts < r.since {
-		r.candidate = s.signal
-		r.since = s.ts
-		r.confirmed = false
+	if gap || s.signal != r.candidate || s.ts < r.pulseSince {
+		r.startCandidate(s, now)
 	}
 	if r.age < 16*time.Second {
-		r.confirmed = s.ts-r.since >= 10
+		// Require both a distinct measurement ten seconds later and ten
+		// seconds of elapsed time since observing the current fleet quota.
+		r.confirmed = s.ts-r.pulseSince >= 10 && now.Sub(r.quotaSince) >= 10*time.Second &&
+			time.Unix(s.ts, 0).Sub(r.quotaSince) >= 10*time.Second
 		r.pressure.observe(s.phase != "pressure" && s.phase != "unknown", gap)
 		r.quota.observe(s.quota == "ok", gap)
 	}

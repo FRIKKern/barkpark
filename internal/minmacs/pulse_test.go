@@ -282,6 +282,34 @@ func m1(t *testing.T, name string) string {
 	return string(raw)
 }
 
+func TestChangingOnlyExecutionHostRequiresRebinding(t *testing.T) {
+	const a = "11111111-2222-3333-4444-555555555555"
+	const b = "11111111-2222-3333-4444-666666666666"
+	const daemon = "ac12bc34de56fa781111222233334444"
+	raw := []byte(m1(t, "daemon"))
+	binding := a + "=" + daemon
+	if _, err := decode(raw, BoundHost(a, binding), 1000); err != nil {
+		t.Fatal(err)
+	}
+	if got := BoundHost(b, binding); got != "" {
+		t.Fatalf("new enrollment retained the old daemon %q", got)
+	}
+	if _, err := decode(raw, BoundHost(b, b+"="+daemon), 1000); err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []string{daemon, b + "=", b + "=INVALID", b + "=" + daemon + "=other"} {
+		if got := BoundHost(b, bad); got != "" {
+			t.Errorf("accepted %q as %q", bad, got)
+		}
+	}
+	const normalized = "11111111222233334444666666666666"
+	for _, fallback := range []string{"", normalized, "@execution_host_id"} {
+		if got := BoundHost(b, fallback); got != normalized {
+			t.Errorf("fallback %q returned %q", fallback, got)
+		}
+	}
+}
+
 func TestM1Enrollment(t *testing.T) {
 	const enrolled = "11111111-2222-3333-4444-555555555555"
 	const daemon = "ac12bc34de56fa781111222233334444"
@@ -291,7 +319,7 @@ func TestM1Enrollment(t *testing.T) {
 			t.Fatal(binding)
 		}
 	}
-	r := newReader(BoundHost(enrolled, daemon), func() ([]byte, error) { return []byte(raw), nil }, func() time.Time { return time.Unix(1000, 0) })
+	r := newReader(BoundHost(enrolled, enrolled+"="+daemon), func() ([]byte, error) { return []byte(raw), nil }, func() time.Time { return time.Unix(1000, 0) })
 	if r.poll() != pollInterval || !strings.Contains(r.SystemPulse(&Budget{}), "cpu=unknown free=unknown") {
 		t.Fatal("enrollment")
 	}
@@ -303,7 +331,7 @@ func TestM1Enrollment(t *testing.T) {
 	if r.poll() != stoppedRetry {
 		t.Fatal("accepted another host")
 	}
-	r = newReader(BoundHost("new-enrollment", "air"), r.read, r.now)
+	r = newReader(BoundHost("new-enrollment", "new-enrollment=air"), r.read, r.now)
 	if r.poll() != pollInterval || r.last.phase != "pressure" || r.last.pressure != "normal" || r.last.quota != "unknown" {
 		t.Fatal("re-enrollment")
 	}
@@ -323,6 +351,9 @@ func TestM1Boundaries(t *testing.T) {
 		{`"epoch":7`, `"epoch":18446744073709551615`, true}, {`"seq":418`, `"seq":18446744073709551615`, true},
 		{`"epoch":7`, `"epoch":0`, false}, {`"seq":418`, `"seq":0`, false}, {`"seq":418`, `"seq":-1`, false},
 		{`"epoch":7`, `"epoch":18446744073709551616`, false},
+		{host, `\u0068ost_air_01`, false}, {`"age"`, `"\u0061ge"`, false},
+		{`"indexDrops":0`, `"indexDrops":-0`, false}, {`"seq":418`, `"seq":-0`, false},
+		{`"swift":1`, `"swift":-0`, false}, {`"lossMiB":18432`, `"lossMiB":-0`, true},
 		{`"swift":1`, `"clang":1,"xcodebuild":2,"ninja":1,"make":2,"rustc":3`, true},
 		{`"codex":0`, `"gemini":1`, true}, {`"codex":0`, `"other":1`, false},
 		{"18432", "-9223372036854775808", true}, {"18432", "-9223372036854775809", false}, {"1985", "9223372036854775808", false},
@@ -374,6 +405,32 @@ func TestMemoryWarningAloneIsNotPressure(t *testing.T) {
 	f.next(t, 10, "normal", "critical")
 	if got := f.ForTurn("a", "disk"); strings.Contains(got, "review") || !strings.Contains(got, "quota=unknown") {
 		t.Fatal(got)
+	}
+}
+
+func TestQuotaChangeStartsAtObservation(t *testing.T) {
+	for _, reread := range []bool{true, false} {
+		f := setup(t)
+		f.ForTurn("a", "build")
+		f.nowTime = f.nowTime.Add(9 * time.Second)
+		f.fleetQuota = func() string { return "critical" }
+		if reread {
+			f.poll()
+		} else {
+			f.next(t, 0, "1797282000", "1797282001")
+		}
+		f.next(t, 2)
+		if f.confirmed || f.ForTurn("a", "build") != "" {
+			t.Fatalf("backdated quota to an older pulse (reread=%t)", reread)
+		}
+		f.next(t, 8, "1797282000", "1797282018")
+		if f.confirmed {
+			t.Fatal("delayed measurement predates the confirmation window")
+		}
+		f.next(t, 0)
+		if !strings.Contains(f.ForTurn("a", "build"), "quota=critical") {
+			t.Fatal("missing quota transition after ten seconds")
+		}
 	}
 }
 
