@@ -1171,7 +1171,7 @@ defmodule Barkpark.Content.Envelope do
     end
   end
 
-  # Block and inline objects can occur at any depth in the stored tree. Each
+  # Blocks, inline objects and annotations can occur at any depth. Each
   # suffix may start at such an object, whose type the path does not identify.
   defp rich_text_path_readable?([], _field_sets, _ctx, _depth), do: true
 
@@ -1341,10 +1341,10 @@ defmodule Barkpark.Content.Envelope do
   defp block_fields(_field), do: []
 
   defp rich_text_objects(field) do
-    %{objects: blocks, inline_objects: inlines} = FieldVocabulary.from_field(field)
+    vocabulary = FieldVocabulary.from_field(field)
 
-    blocks
-    |> Enum.concat(inlines)
+    [vocabulary.objects, vocabulary.inline_objects, vocabulary.annotation_fields]
+    |> Enum.concat()
     |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
   end
 

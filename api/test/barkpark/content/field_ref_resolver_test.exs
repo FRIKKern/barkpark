@@ -4,6 +4,7 @@ defmodule Barkpark.Content.FieldRefResolverTest do
   import Barkpark.TenancyFixtures
 
   alias Barkpark.Content.{Document, FieldRefResolver, ScheduledPublish, SchemaDefinition}
+  alias Barkpark.Content.TitleDerivation
   alias Barkpark.{QueryCounter, Tenancy}
 
   setup do
@@ -390,6 +391,101 @@ defmodule Barkpark.Content.FieldRefResolverTest do
 
     assert {{:ok, %{values: %{"ref-a" => 2026}}}, 4} =
              QueryCounter.count(fn -> resolve(scope, ref("a")) end)
+  end
+
+  defp rich_text(name, blocks) do
+    %{"name" => name, "type" => "richText", "format" => "portableText", "blocks" => blocks}
+  end
+
+  defp restricted_fields do
+    [
+      %{"name" => "secret", "type" => "string", "private" => true},
+      %{"name" => "pin", "type" => "string", "hidden" => true},
+      %{"name" => "label", "type" => "string"}
+    ]
+  end
+
+  defp assert_rich_text_visibility(scope, body, nodes, prefix, restricted) do
+    preview = prefix |> String.trim_leading("/") |> String.replace("/", ".")
+
+    schema =
+      schema!(scope, %{
+        name: "story",
+        fields: [body],
+        list_preview: %{"title" => preview <> "." <> restricted}
+      })
+
+    content = %{"body" => nodes}
+    assert %{"title" => ^restricted} = TitleDerivation.derive(%{"content" => content}, schema)
+    source!(scope, "story", content, %{type: "story", title: restricted})
+
+    for path <- [prefix <> "/" <> restricted, "/title", prefix, "/body"] do
+      assert {:error, {:unavailable_field, "story", ^path}} =
+               resolve(scope, ref("story", path, "node", "story"))
+    end
+
+    assert {{:ok, %{values: %{"node" => "public"}}}, 1} =
+             QueryCounter.count(fn ->
+               resolve(scope, ref("story", prefix <> "/label", "node", "story"))
+             end)
+  end
+
+  for {restricted, flag} <- [{"secret", "private"}, {"pin", "hidden"}] do
+    test "nested named blocks protect a #{flag} field and its derived title", %{
+      scope: scope
+    } do
+      schema!(scope, %{name: "card", kind: "object", fields: restricted_fields()})
+      inner = rich_text("details", %{"of" => [%{"name" => "card"}]})
+      schema!(scope, %{name: "section", kind: "object", fields: [inner]})
+      body = rich_text("body", %{"of" => [%{"name" => "section"}]})
+
+      card = %{
+        "_type" => "card",
+        "secret" => "secret",
+        "pin" => "pin",
+        "label" => "public"
+      }
+
+      nodes = [%{"_type" => "section", "details" => [card]}]
+
+      assert_rich_text_visibility(scope, body, nodes, "/body/0/details/0", unquote(restricted))
+    end
+
+    test "markDefs protect a #{flag} field and its derived title", %{scope: scope} do
+      secret = %{"name" => "secret", "type" => "string", unquote(flag) => true}
+
+      annotations = [
+        %{"name" => "note", "fields" => [secret, %{"name" => "label", "type" => "string"}]},
+        %{"name" => "link", "fields" => [%{"name" => "secret", "type" => "string"}]}
+      ]
+
+      body = rich_text("body", %{"annotations" => annotations})
+
+      note = %{
+        "_type" => "note",
+        "_key" => "a",
+        "secret" => "secret",
+        "label" => "public"
+      }
+
+      link = %{"_type" => "link", "_key" => "b", "secret" => "public"}
+      nodes = [%{"_type" => "block", "markDefs" => [note, link]}]
+
+      assert_rich_text_visibility(scope, body, nodes, "/body/0/markDefs/0", "secret")
+
+      assert {:ok, %{values: %{"node" => "public"}}} =
+               resolve(scope, ref("story", "/body/0/markDefs/1/secret", "node", "story"))
+    end
+  end
+
+  test "cyclic named rich-text vocabularies fail closed", %{scope: scope} do
+    body = rich_text("body", %{"of" => ["section"]})
+    schema!(scope, %{name: "section", kind: "object", fields: [body]})
+    schema!(scope, %{name: "story", fields: [body]})
+    source!(scope, "story", %{"body" => [%{"_type" => "section"}]}, %{type: "story"})
+
+    assert {:error, {:unavailable, "story"}} =
+             resolve(scope, ref("story", "/body", "node", "story"))
   end
 
   test "a different project's object definition cannot make an unresolved field public", ctx do

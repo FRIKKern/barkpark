@@ -231,7 +231,7 @@ defmodule Barkpark.Content.FieldRefResolver do
 
     schema = %{
       schema
-      | fields: public_fields(schema.fields, doc.doc_id, Envelope.max_nested_depth())
+      | fields: public_fields(schema.fields, doc.doc_id, resolved, Envelope.max_nested_depth())
     }
 
     caller = CallerContext.anonymous()
@@ -255,26 +255,59 @@ defmodule Barkpark.Content.FieldRefResolver do
   # Apply the stricter hidden-field policy only to this anonymous projection.
   # A missing or cyclic type stays a leaf in the editor. Public reads must
   # fail closed there and wherever the schema exceeds Envelope's walk.
-  defp public_fields(list, id, depth) when is_list(list),
-    do: Enum.map(list, &public_fields(&1, id, depth))
+  defp public_fields(list, id, resolved, depth) when is_list(list),
+    do: Enum.map(list, &public_fields(&1, id, resolved, depth))
 
-  defp public_fields(%{} = field, id, depth) do
+  defp public_fields(%{} = field, id, resolved, depth) do
     if depth < 1 or
          (is_binary(field["type"]) and field["type"] not in Schema.builtin_field_types()),
        do: fail({:unavailable, id})
 
     field = if FieldVisibility.hidden?(field), do: Map.put(field, "private", true), else: field
 
+    field = expand_vocabulary(field, resolved)
+
     Map.new(field, fn
-      {key, children} when key in ~w(fields of blocks inline) ->
-        {key, public_fields(children, id, depth - 1)}
+      {key, children} when key in ~w(fields of blocks inline annotations) ->
+        {key, public_fields(children, id, resolved, depth - 1)}
 
       entry ->
         entry
     end)
   end
 
-  defp public_fields(value, _id, _depth), do: value
+  defp public_fields(value, _id, _resolved, _depth), do: value
+
+  # Schema inlines just the first rich-text vocabulary. Resolve subsequent
+  # entries by name as we descend, so cycles hit the same depth guard as fields.
+  defp expand_vocabulary(%{"type" => "richText", "blocks" => %{} = blocks} = field, resolved) do
+    blocks =
+      Map.new(blocks, fn
+        {key, entries} when key in ~w(of inline annotations) and is_list(entries) ->
+          {key, Enum.map(entries, &expand_entry(&1, resolved))}
+
+        entry ->
+          entry
+      end)
+
+    %{field | "blocks" => blocks}
+  end
+
+  defp expand_vocabulary(field, _resolved), do: field
+
+  defp expand_entry(name, resolved) when is_binary(name) and is_map_key(resolved, name),
+    do: expand_entry(%{"name" => name}, resolved)
+
+  defp expand_entry(%{"name" => name} = entry, resolved) do
+    with true <- entry["fields"] in [nil, []],
+         {:ok, object} <- Map.get(resolved, name) do
+      Map.put(entry, "fields", Schema.inline_named_types(object, resolved).fields)
+    else
+      _ -> entry
+    end
+  end
+
+  defp expand_entry(entry, _resolved), do: entry
 
   defp public_content?(content, now) do
     content["visibility"] in [nil, "public"] and content["private"] in [nil, false] and
