@@ -188,6 +188,10 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Check README links, artwork and generated heroes
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: node scripts/check-readme.mjs
+
       # ── committed-symlink-gate ────────────────────────────────────────────────
       # NO SYMLINK IS EVER COMMITTED TO THIS REPO. A guard against a SILENT defect
       # must not itself be silent-capable: main carries zero committed symlinks, so
