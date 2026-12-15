@@ -280,8 +280,7 @@ defmodule BarkparkWeb.BulldocsContextualHistoryHostTest do
               saved: true,
               history_step: %{version: 1, ref: ^forward_id, action: "undo"},
               rev: forward_rev
-            },
-            forward_socket} =
+            }, forward_socket} =
              BulldocsLive.handle_event(
                "paper-block-autosave",
                %{
@@ -303,8 +302,7 @@ defmodule BarkparkWeb.BulldocsContextualHistoryHostTest do
               saved: true,
               history_step: %{version: 1, ref: ^undo_id, action: "redo"},
               rev: undo_rev
-            },
-            undone_socket} =
+            }, undone_socket} =
              BulldocsLive.handle_event(
                "paper-history-step",
                %{
@@ -357,8 +355,7 @@ defmodule BarkparkWeb.BulldocsContextualHistoryHostTest do
               request_id: ^forward_id,
               history_step: %{version: 1, ref: ^forward_id, action: "undo"},
               rev: forward_rev
-            } = forward_reply,
-            forward_socket} =
+            } = forward_reply, forward_socket} =
              BulldocsLive.handle_event(
                "paper-edit-block",
                reference_copy_params(
@@ -383,8 +380,7 @@ defmodule BarkparkWeb.BulldocsContextualHistoryHostTest do
               replayed: false,
               history_step: %{version: 1, ref: ^undo_id, action: "redo"},
               rev: undo_rev
-            },
-            undone_socket} =
+            }, undone_socket} =
              BulldocsLive.handle_event(
                "paper-history-step",
                %{
@@ -406,8 +402,7 @@ defmodule BarkparkWeb.BulldocsContextualHistoryHostTest do
               saved: true,
               replayed: false,
               history_step: %{version: 1, ref: ^redo_id, action: "undo"}
-            },
-            _redone_socket} =
+            }, _redone_socket} =
              BulldocsLive.handle_event(
                "paper-history-step",
                %{
@@ -439,8 +434,7 @@ defmodule BarkparkWeb.BulldocsContextualHistoryHostTest do
               request_id: ^forward_id,
               history_step: %{version: 1, ref: ^forward_id, action: "undo"},
               rev: forward_rev
-            } = forward_reply,
-            forward_socket} =
+            } = forward_reply, forward_socket} =
              BulldocsLive.handle_event(
                "paper-block-autosave",
                %{
@@ -483,8 +477,7 @@ defmodule BarkparkWeb.BulldocsContextualHistoryHostTest do
               saved: true,
               history_step: %{version: 1, ref: ^undo_id, action: "redo"},
               rev: undo_rev
-            },
-            undone_socket} =
+            }, undone_socket} =
              BulldocsLive.handle_event(
                "paper-history-step",
                %{
@@ -598,8 +591,7 @@ defmodule BarkparkWeb.BulldocsContextualHistoryHostTest do
               rejected: "history_conflict",
               conflict: true,
               current_rev: ^if_rev
-            },
-            _socket} =
+            }, _socket} =
              BulldocsLive.handle_event(
                "paper-history-step",
                %{

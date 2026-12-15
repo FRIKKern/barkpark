@@ -844,8 +844,7 @@ defmodule BarkparkWeb.BulldocsLiveEditTest do
                 request_id: ^stale_request_id,
                 conflict: true,
                 current_rev: ^committed_rev
-              },
-              conflicted_socket} =
+              }, conflicted_socket} =
                BulldocsLive.handle_event("paper-op", stale_different_block, stale_socket)
 
       assert block_text(slug, "b-body") == "First tab"
@@ -1216,8 +1215,7 @@ defmodule BarkparkWeb.BulldocsLiveEditTest do
                 request_id: ^request_id,
                 replayed: false,
                 rev: committed_rev
-              },
-              committed_socket} =
+              }, committed_socket} =
                BulldocsLive.handle_event("paper-ops", params, socket_of(view))
 
       committed_blocks = stored_blocks(slug)
@@ -1229,8 +1227,7 @@ defmodule BarkparkWeb.BulldocsLiveEditTest do
                 request_id: ^request_id,
                 replayed: true,
                 rev: ^committed_rev
-              },
-              replayed_socket} =
+              }, replayed_socket} =
                BulldocsLive.handle_event("paper-ops", params, committed_socket)
 
       assert stored_blocks(slug) == committed_blocks
