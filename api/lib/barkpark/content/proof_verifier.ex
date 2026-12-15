@@ -103,12 +103,18 @@ defmodule Barkpark.Content.ProofVerifier do
 
   defp open_receipt(_, _), do: {:error, :invalid_receipt}
 
+  if Mix.env() == :test do
+    defp now(%{now: now}) when is_integer(now), do: now
+  end
+
+  defp now(_config), do: System.system_time(:second)
+
   defp verify_bundle(bundle, signature, config) do
     with :ok <- validate_bundle(bundle),
          {:ok, key} <- judge_key(bundle["key_id"], config),
          {:ok, message} <- ProofJCS.encode(bundle),
          :ok <- verify_signature(key, message, signature) do
-      if bundle["expires_at"] > System.system_time(:second),
+      if bundle["expires_at"] > now(config),
         do: :ok,
         else: {:error, :expired_proof}
     end
@@ -161,7 +167,7 @@ defmodule Barkpark.Content.ProofVerifier do
   end
 
   defp verify_oidc(jwt, bundle, config) when is_binary(jwt) do
-    now = System.system_time(:second)
+    now = now(config)
 
     with true <- bundle["oidc_sha256"] == Base.encode16(:crypto.hash(:sha256, jwt), case: :lower),
          [header, _, _] <- :binary.split(jwt, ".", [:global]),

@@ -5,6 +5,7 @@ defmodule Barkpark.Content.ProofVerifierTest do
   alias Barkpark.Repo
   alias Ecto.Adapters.SQL.Sandbox
 
+  @now 1_800_000_000
   @identity %{
     "repository_id" => "123",
     "repository_owner_id" => "456",
@@ -39,6 +40,7 @@ defmodule Barkpark.Content.ProofVerifierTest do
     {public, private} = :crypto.generate_key(:eddsa, :ed25519)
 
     config = %{
+      now: @now,
       receipt_secret: :crypto.strong_rand_bytes(32),
       audience: "barkpark-release",
       oidc_keys: %{"actions" => jwk},
@@ -108,14 +110,12 @@ defmodule Barkpark.Content.ProofVerifierTest do
   end
 
   test "requires an authentic, current, issuer- and audience-bound JWT for this bundle", c do
-    now = System.system_time(:second)
-
     for changes <- [
           %{"aud" => "other"},
           %{"iss" => "other"},
-          %{"exp" => now},
-          %{"nbf" => now + 90},
-          %{"iat" => now + 90},
+          %{"exp" => @now},
+          %{"nbf" => @now + 90},
+          %{"iat" => @now + 90},
           %{"environment" => nil}
         ] do
       assert {:error, :invalid_oidc} = approve_token(c, token(c, changes))
@@ -129,6 +129,19 @@ defmodule Barkpark.Content.ProofVerifierTest do
 
     other = token(c, %{"jti" => "a different valid JWT"})
     assert {:error, :invalid_oidc} = ProofVerifier.approve(c.bundle, sign(c, c.bundle), other)
+  end
+
+  test "rejects an unsigned OIDC token with alg none", c do
+    [_, payload, _] = String.split(c.jwt, ".")
+    header = Base.url_encode64(~s({"alg":"none","kid":"actions"}), padding: false)
+    assert {:error, :invalid_oidc} = approve_token(c, "#{header}.#{payload}.")
+  end
+
+  test "rejects an HS256 OIDC token with the registered key ID", c do
+    key = JOSE.JWK.generate_key({:oct, 32})
+    header = %{"alg" => "HS256", "kid" => "actions"}
+    {_, jwt} = JOSE.JWT.sign(key, header, JOSE.JWT.peek_payload(c.jwt)) |> JOSE.JWS.compact()
+    assert {:error, :invalid_oidc} = approve_token(c, jwt)
   end
 
   test "requires a signature and binds every measurement and release field", c do
@@ -153,10 +166,14 @@ defmodule Barkpark.Content.ProofVerifierTest do
              ProofVerifier.approve(%{c.bundle | "expires_at" => 1}, signature, c.jwt)
   end
 
-  test "rejects expired proofs and unknown or revoked judge keys", c do
-    assert {:error, :expired_proof} =
-             approve(c, %{c.bundle | "expires_at" => System.system_time(:second)})
+  test "rejects a proof signed by a different Ed25519 key under the active judge ID", c do
+    {_, other_private} = :crypto.generate_key(:eddsa, :ed25519)
+    assert {:ok, _} = approve(c)
+    assert {:error, :invalid_signature} = approve(%{c | private: other_private})
+  end
 
+  test "rejects expired proofs and unknown or revoked judge keys", c do
+    assert {:error, :expired_proof} = approve(c, %{c.bundle | "expires_at" => @now})
     assert {:error, :unknown_key} = approve(c, %{c.bundle | "key_id" => "unknown"})
     configure(%{c.config | revoked_keys: ["judge-1"]})
     assert {:error, :revoked_key} = approve(c)
@@ -225,13 +242,12 @@ defmodule Barkpark.Content.ProofVerifierTest do
 
   test "the JWT must be live at approval, but only the proof must remain live at activation", c do
     :ok = Sandbox.checkout(Repo)
-    deadline = System.system_time(:second) + 2
+    deadline = @now + 1
     jwt = token(c, %{"exp" => deadline})
     assert {:ok, scheduled} = approve_token(c, jwt)
     assert {:ok, short} = approve(c, %{c.bundle | "expires_at" => deadline})
 
-    # Cross both real expiration boundaries once, without a test-only clock in the verifier.
-    Process.sleep(max(0, deadline * 1000 - System.system_time(:millisecond) + 1))
+    configure(%{c.config | now: deadline})
     assert {:error, :invalid_oidc} = approve_token(c, jwt)
     assert {:error, :expired_proof} = activate(short)
     assert {:ok, "release-2"} = activate(scheduled)
@@ -287,16 +303,14 @@ defmodule Barkpark.Content.ProofVerifierTest do
   defp configure(config), do: Application.put_env(:barkpark, ProofVerifier, config)
 
   defp token(c, changes \\ %{}) do
-    now = System.system_time(:second)
-
     claims =
       @identity
       |> Map.merge(%{
         "aud" => c.config.audience,
         "iss" => "https://token.actions.githubusercontent.com",
-        "iat" => now,
-        "nbf" => now - 1,
-        "exp" => now + 300
+        "iat" => @now,
+        "nbf" => @now - 1,
+        "exp" => @now + 300
       })
       |> Map.merge(changes)
 
@@ -312,7 +326,7 @@ defmodule Barkpark.Content.ProofVerifierTest do
     |> Map.merge(@pins)
     |> Map.merge(%{
       "proof_id" => id,
-      "expires_at" => System.system_time(:second) + 3600,
+      "expires_at" => @now + 3600,
       "oidc_sha256" => Base.encode16(:crypto.hash(:sha256, jwt), case: :lower),
       "status" => "pass",
       "laws" => ["legibility"],
