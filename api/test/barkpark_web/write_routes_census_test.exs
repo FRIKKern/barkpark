@@ -68,6 +68,45 @@ defmodule BarkparkWeb.WriteRoutesCensusTest do
     end
   end
 
+  test "an inherited resolver cannot branch on the accumulator while ignoring context" do
+    mod = Barkpark.Plugins.Tasks
+    definitions = Inventory.definitions(mod)
+    Inventory.verify_callbacks!(mod, definitions)
+    key = {:resolve_action_handlers, 2}
+    {^key, :def, meta, [{info, [prev, _] = args, [], body}]} = List.keyfind(definitions, key, 0)
+    assert meta[:context] == Barkpark.Plugin
+
+    conditional =
+      quote do
+        case :maps.is_key("rare", unquote(prev)) do
+          true -> :maps.put("hidden", :handler, unquote(prev))
+          false -> unquote(body)
+        end
+      end
+
+    resolver = {key, :def, meta, [{info, args, [], conditional}]}
+    drifted = List.keyreplace(definitions, key, 0, resolver)
+
+    assert_raise RuntimeError, ~r/unreviewed action resolver/, fn ->
+      Inventory.verify_callbacks!(mod, drifted)
+    end
+  end
+
+  # Keep the actual compiled helper in memory, outside the application module list.
+  {:module, _, helper_beam, _} =
+    defmodule ExternalEnqueue do
+      def enqueue(id), do: Oban.insert(ScheduledPublishWorker.new(%{id: id}))
+    end
+
+  @helper_beam helper_beam
+  test "an external helper cannot enqueue the already catalogued publish worker" do
+    definitions = Inventory.definitions(ExternalEnqueue, @helper_beam)
+
+    assert_raise RuntimeError, ~r/scheduled worker references.*ExternalEnqueue.*enqueue/, fn ->
+      Inventory.verify_worker_references!(ExternalEnqueue, definitions, ScheduledPublishWorker)
+    end
+  end
+
   test "moving just resume to another already known worker fails the schedule census" do
     definitions = Inventory.definitions(Barkpark.Content.ScheduledPublishes)
     assert Inventory.verify_schedule!(definitions) == ScheduledPublishWorker

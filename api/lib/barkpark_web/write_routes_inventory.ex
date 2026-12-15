@@ -79,6 +79,7 @@ defmodule BarkparkWeb.WriteRoutesInventory do
     {resolvers, workers} = registrations(modules)
     verify_registrations!(plugins, resolvers, workers)
     worker = verify_schedule!(definitions(ScheduledPublishes))
+    Enum.each(modules, &verify_worker_references!(&1, definitions(&1), worker))
 
     for mod <- resolvers do
       verify_callbacks!(mod, definitions(mod))
@@ -168,9 +169,12 @@ defmodule BarkparkWeb.WriteRoutesInventory do
   # callbacks are resolved. A finite set of probes cannot rule out a branch
   # which adds keys only for one particular document or tenant.
   @doc false
-  def definitions(mod) do
+  def definitions(mod), do: definitions(mod, :code.which(mod))
+
+  @doc false
+  def definitions(mod, beam) do
     {:ok, {^mod, [debug_info: {:debug_info_v1, backend, data}]}} =
-      :beam_lib.chunks(:code.which(mod), [:debug_info])
+      :beam_lib.chunks(beam, [:debug_info])
 
     {:ok, %{definitions: definitions}} = backend.debug_info(:elixir_v1, mod, data, [])
     definitions
@@ -185,7 +189,7 @@ defmodule BarkparkWeb.WriteRoutesInventory do
       case @actions[mod] do
         nil ->
           match?({_, :def, _, [{_, [], [], {:%{}, _, []}}]}, additive) and
-            default_resolver?(resolver)
+            default_resolver?(mod, resolver)
 
         {_, name, _} ->
           match?({_, :def, _, [{_, [], [], {:%{}, _, [{^name, _}]}}]}, additive) and
@@ -195,14 +199,39 @@ defmodule BarkparkWeb.WriteRoutesInventory do
     unless valid, do: raise("unreviewed action resolver #{inspect(mod)}")
   end
 
-  # The inherited resolver lifts an empty additive map and ignores context.
-  # Reject even a change in the shared macro that starts reading context.
-  defp default_resolver?({_, :def, meta, [{_, [_, {var, _, context}], [], body}]}) do
+  # Compare the complete expanded callback with an independent copy of the
+  # reviewed merge. Deriving the expectation from another plugin would let a
+  # change in the shared macro alter both sides of the comparison.
+  defp default_resolver?(mod, {_, :def, meta, [{_, args, [], body}]}) do
+    expected =
+      quote context: Barkpark.Plugin do
+        case :erlang.function_exported(unquote(mod), :action_handlers, 0) do
+          false ->
+            prev
+
+          true ->
+            result = unquote(mod).action_handlers()
+
+            case :erlang.is_map(result) do
+              false -> prev
+              true -> :maps.merge(prev, result)
+            end
+        end
+      end
+
     meta[:context] == Barkpark.Plugin and
-      not Enum.any?(Macro.prewalker(body), &match?({^var, _, ^context}, &1))
+      without_metadata(args) == [{:prev, [], Barkpark.Plugin}, {:_ctx, [], Barkpark.Plugin}] and
+      without_metadata(body) == without_metadata(expected)
   end
 
-  defp default_resolver?(_), do: false
+  defp default_resolver?(_, _), do: false
+
+  defp without_metadata(ast) do
+    Macro.prewalk(ast, fn
+      {form, meta, args} when is_list(meta) -> {form, [], args}
+      node -> node
+    end)
+  end
 
   # Context may select a handler, but every path must return exactly one
   # literal key added to the ORIGINAL accumulator (check its variable version).
@@ -223,6 +252,32 @@ defmodule BarkparkWeb.WriteRoutesInventory do
   end
 
   defp single_action?(_, _), do: false
+
+  # Count references, not just Oban.insert calls. Construction and insertion
+  # can live in different helpers, and Oban.Job.new accepts a worker name.
+  # Keep multiplicity so a second construction in an approved function fails.
+  @doc false
+  def verify_worker_references!(mod, definitions, worker) do
+    worker_names = [worker, inspect(worker), to_string(worker)]
+
+    references =
+      for {key, _, _, clauses} <- definitions,
+          {_, _, _, body} <- clauses,
+          node <- Macro.prewalker(body),
+          node in worker_names or
+            match?({{:., _, [Barkpark.Content.ScheduledPublish, :new]}, _, _}, node),
+          do: key
+
+    expected =
+      case mod do
+        ScheduledPublishes -> [schedule: 5, resume: 4, rearm: 1, cancel_job: 1]
+        ^worker -> [__opts__: 0]
+        __MODULE__ -> [verify_registrations!: 3, verify_schedule!: 1]
+        _ -> []
+      end
+
+    same!("scheduled worker references in #{inspect(mod)}", references, expected)
+  end
 
   @doc false
   def verify_schedule!(definitions) do
