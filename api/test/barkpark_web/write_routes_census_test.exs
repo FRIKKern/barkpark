@@ -7,6 +7,122 @@ defmodule BarkparkWeb.WriteRoutesCensusTest do
   @project "/w/:workspace_slug/p/:project_slug"
   @shared "writer_or_docs_share_edit"
 
+  alias BarkparkWeb.WriteRoutesInventory, as: Inventory
+  alias Barkpark.Plugins.Registry.Discovery
+
+  defmodule HiddenResolver do
+    def resolve_action_handlers(prev, %{doc_type: "rare"}), do: Map.put(prev, "hidden", &handle/3)
+    def resolve_action_handlers(prev, _), do: prev
+    defp handle(_, _, _), do: :ok
+  end
+
+  defmodule NewPublishWorker do
+    use Oban.Worker
+    @impl Oban.Worker
+    def perform(_), do: :ok
+  end
+
+  test "rejects a write handler without an explicit rule" do
+    assert_raise RuntimeError, ~r/unclassified POST .*surprise/, fn ->
+      WriteRoutesCensus.lookup!({BarkparkWeb.MutateController, :surprise}, "POST", "/surprise")
+    end
+  end
+
+  test "unregistered resolvers and new Oban workers cannot hide outside the manifest" do
+    plugins = Discovery.manifest_index()
+    modules = Application.spec(:barkpark, :modules)
+    assert HiddenResolver.resolve_action_handlers(%{}, %{}) == %{}
+
+    assert Map.has_key?(
+             HiddenResolver.resolve_action_handlers(%{}, %{doc_type: "rare"}),
+             "hidden"
+           )
+
+    for {extra, error} <- [
+          {HiddenResolver, ~r/action resolvers drift.*HiddenResolver/},
+          {NewPublishWorker, ~r/Oban workers drift.*NewPublishWorker/}
+        ] do
+      {resolvers, workers} = Inventory.registrations([extra | modules])
+
+      assert_raise RuntimeError, error, fn ->
+        Inventory.verify_registrations!(plugins, resolvers, workers)
+      end
+    end
+  end
+
+  test "a catalogued resolver cannot add an action only for an unprobed document type" do
+    mod = Barkpark.Plugins.Github
+    definitions = Inventory.definitions(mod)
+    Inventory.verify_callbacks!(mod, definitions)
+    key = {:resolve_action_handlers, 2}
+    {^key, :def, meta, clauses} = List.keyfind(definitions, key, 0)
+
+    hidden =
+      {[], [quote(do: prev), quote(do: %{doc_type: "rare"})], [],
+       quote(do: Map.put(prev, "hidden", handler))}
+
+    drifted = List.keyreplace(definitions, key, 0, {key, :def, meta, [hidden | clauses]})
+
+    assert_raise RuntimeError, ~r/unreviewed action resolver/, fn ->
+      Inventory.verify_callbacks!(mod, drifted)
+    end
+  end
+
+  test "moving just resume to another already known worker fails the schedule census" do
+    definitions = Inventory.definitions(Barkpark.Content.ScheduledPublishes)
+    assert Inventory.verify_schedule!(definitions) == ScheduledPublishWorker
+
+    drifted =
+      for {{fun, _} = key, kind, meta, clauses} <- definitions do
+        clauses =
+          for {info, args, guards, body} <- clauses do
+            body =
+              Macro.prewalk(body, fn
+                ScheduledPublishWorker when fun == :resume -> Barkpark.Workers.Smoke
+                node -> node
+              end)
+
+            {info, args, guards, body}
+          end
+
+        {key, kind, meta, clauses}
+      end
+
+    assert_raise RuntimeError, ~r/scheduled enqueue targets drift.*Smoke/, fn ->
+      Inventory.verify_schedule!(drifted)
+    end
+  end
+
+  test "the Mix gate rejects stale JSON even when it still parses", %{
+    json: json,
+    manifest: manifest
+  } do
+    stale = Jason.encode!(%{manifest | "routes" => tl(manifest["routes"])})
+
+    assert_raise Mix.Error, ~r/Stale write_routes.json/, fn ->
+      Mix.Tasks.Barkpark.Gen.WriteRoutes.check!({:ok, stale}, json)
+    end
+  end
+
+  test "share writes require admin and authority over the targeted workspace", %{index: index} do
+    for {method, suffix} <- [
+          {"POST", ""},
+          {"DELETE", ""},
+          {"POST", "/media"},
+          {"POST", "/tokens"},
+          {"DELETE", "/tokens/:token_id"}
+        ] do
+      write(
+        index,
+        "/v1/shares" <> suffix,
+        "share",
+        "admin_and_target_workspace_admin",
+        false,
+        method
+      )
+    end
+  end
+
   setup_all do
     json = File.read!(WriteRoutesCensus.path())
     manifest = Jason.decode!(json)

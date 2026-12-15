@@ -18,11 +18,7 @@ defmodule Mix.Tasks.Barkpark.Gen.WriteRoutes do
     json = WriteRoutesCensus.encode(manifest)
 
     if args == ["--check"] do
-      if File.read(path) != {:ok, json} do
-        Mix.raise(
-          "Stale write_routes.json. Review the changes and run mix barkpark.gen.write_routes"
-        )
-      end
+      check!(File.read(path), json)
     else
       File.mkdir_p!(Path.dirname(path))
       File.write!(path, json)
@@ -35,4 +31,11 @@ defmodule Mix.Tasks.Barkpark.Gen.WriteRoutes do
   end
 
   def run(_), do: Mix.raise("Usage: mix barkpark.gen.write_routes [--check]")
+
+  @doc false
+  def check!({:ok, json}, json), do: :ok
+
+  def check!(_, _) do
+    Mix.raise("Stale write_routes.json. Review the changes and run mix barkpark.gen.write_routes")
+  end
 end

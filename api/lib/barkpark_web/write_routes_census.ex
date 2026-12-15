@@ -11,7 +11,7 @@ defmodule BarkparkWeb.WriteRoutesCensus do
   Review new handlers here, then run `mix barkpark.gen.write_routes`.
   """
 
-  alias Barkpark.Content.Workers.ScheduledPublishWorker
+  alias BarkparkWeb.WriteRoutesInventory
   alias Barkpark.Plugins.Registry.Discovery
   alias BarkparkWeb, as: Web
   alias BarkparkWeb.Plugs.PluginRouteGuard
@@ -133,7 +133,7 @@ defmodule BarkparkWeb.WriteRoutesCensus do
     {Web.AccessController, [:mint], :issue_grant, :grantor, :write},
     {Web.AccessController, [:revoke], :revoke_grant, :grantor_or_admin, :write},
     {Web.ShareController, ~w(create delete publish_media mint_token revoke_token)a, :share,
-     :admin, :write},
+     :admin_and_target_workspace_admin, :write},
     {Web.ShareLinkController, [:mint, :revoke], :share_link, :admin, :write},
     {Web.PreviewLinkController, [:mint, :revoke], :preview_link, :writer, :write},
     {Web.PreviewTokenController, [:mint, :revoke], :preview_token, :admin, :write},
@@ -249,7 +249,8 @@ defmodule BarkparkWeb.WriteRoutesCensus do
     end
 
     routes = Enum.sort_by(routes, &{&1.path, &1.method})
-    %{routes: routes, actions: plugin_actions(plugins), workers: [worker()]}
+    {actions, worker} = WriteRoutesInventory.discover!(plugins)
+    %{routes: routes, actions: plugin_actions(actions), workers: [worker(worker)]}
   end
 
   defp classify(%{verb: verb, path: path, plug: controller, plug_opts: action}, mounts) do
@@ -263,10 +264,7 @@ defmodule BarkparkWeb.WriteRoutesCensus do
     plugin = Map.get(mounts, {method, path, inspect(controller), action}, %{})
     key = if plugin == %{}, do: {controller, action}, else: {plugin.plugin_route, verb}
 
-    {effect, role, mode} =
-      Map.get_lazy(@policies, key, fn ->
-        raise "unclassified #{method} #{path} (#{inspect(controller)}.#{action})"
-      end)
+    {effect, role, mode} = lookup!(key, method, path)
 
     role =
       cond do
@@ -290,6 +288,13 @@ defmodule BarkparkWeb.WriteRoutesCensus do
       |> Map.merge(policy(effect, role, mode))
 
     {key, row}
+  end
+
+  @doc false
+  def lookup!(key, method, path) do
+    Map.get_lazy(@policies, key, fn ->
+      raise "unclassified #{method} #{path} (#{inspect(key)})"
+    end)
   end
 
   defp inspect_pipeline(pipe), do: String.trim_leading(to_string(pipe), "Elixir.")
@@ -328,23 +333,16 @@ defmodule BarkparkWeb.WriteRoutesCensus do
   defp prefixes(scope) when scope in [:public_root, :browser_root], do: [""]
 
   # POST .../actions/:name dispatches these extra effects through one route.
-  defp plugin_actions(plugins) do
-    effects = %{
-      {"github", "github_adopt"} => :adopt_issue,
-      {"onixedit", "publish_to_bokbasen"} => :publish_to_bokbasen
-    }
-
-    for %{name: name, module: mod} <- plugins,
-        {action, _handler} <- mod.resolve_action_handlers(%{}, %{}) do
-      effect = Map.fetch!(effects, {name, action})
+  defp plugin_actions(actions) do
+    for {name, action, effect} <- actions do
       Map.merge(%{plugin: name, action: action}, policy(effect, :workspace_admin, :write))
     end
     |> Enum.sort_by(&{&1.plugin, &1.action})
   end
 
-  defp worker do
+  defp worker(mod) do
     Map.merge(
-      %{worker: inspect(ScheduledPublishWorker), action: :perform},
+      %{worker: inspect(mod), action: :perform},
       policy(:publish_scheduled_draft, :scheduling_principal, :write)
     )
   end
