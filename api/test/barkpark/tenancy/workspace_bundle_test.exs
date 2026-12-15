@@ -23,9 +23,9 @@ defmodule Barkpark.Tenancy.WorkspaceBundleTest do
     # pins the full-schema E1 count, so it needs the plugin/fleet tables present
     # (`mix test.core_without_owned_tables` excludes it; task-d3ecc509d4ea227d).
     @tag :owned_tables
-    test "E1 = the 49 workspace_id tables including correction and release authority" do
+    test "E1 = the 51 workspace_id tables including correction and release authority" do
       e1 = Catalog.live_e1(Repo)
-      assert length(e1) == 49
+      assert length(e1) == 51
       # workspace_access_requests (task-1b99ba8512bb758e): a request names its
       # workspace (NULL for a slug no workspace has) — E1, denied from dev.
       assert "workspace_access_requests" in e1
@@ -67,7 +67,7 @@ defmodule Barkpark.Tenancy.WorkspaceBundleTest do
       assert "epic_benchmark_experiments" in e1
 
       for table <-
-            ~w(cycle_correction_admissions cycle_correction_promotion_events
+            ~w(document_proposals proposal_changesets cycle_correction_admissions cycle_correction_promotion_events
                cycle_correction_quarantines cycle_correction_roots cycle_correction_targets
                cycle_release_gate_admissions cycle_release_gate_challenges) do
         assert table in e1, "#{table} must be exported by direct workspace ownership"
