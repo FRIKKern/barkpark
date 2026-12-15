@@ -1279,6 +1279,11 @@ defmodule Barkpark.Content.Schema do
 
   def inline_named_types(other, _dataset, _opts), do: other
 
+  @doc "Inline named fields using an already scoped map of object type lookup results."
+  def inline_named_types(%SchemaDefinition{} = schema, resolved) when is_map(resolved) do
+    %{schema | fields: inline_fields(schema.fields, resolved, MapSet.new([schema.name]))}
+  end
+
   @doc """
   The named object type `name` as an inlined composite field map
   (`%{"type" => "composite", "fields" => [...], "namedType" => name}`), through
@@ -1320,16 +1325,16 @@ defmodule Barkpark.Content.Schema do
 
       Enum.map(schemas, fn schema ->
         if schema_references_named_type?(schema),
-          do: %{
-            schema
-            | fields: inline_fields(schema.fields, resolved, MapSet.new([schema.name]))
-          },
+          do: inline_named_types(schema, resolved),
           else: schema
       end)
     else
       schemas
     end
   end
+
+  @object_containers ~w(composite object image file)
+  @array_containers ~w(arrayOf array)
 
   defp schema_references_named_type?(%SchemaDefinition{fields: fields}) when is_list(fields),
     do: Enum.any?(fields, &references_named_type?/1)
@@ -1344,8 +1349,8 @@ defmodule Barkpark.Content.Schema do
     type = f["type"] || f[:type]
 
     cond do
-      type == "composite" -> named_types_in(f["fields"] || [])
-      type == "arrayOf" -> named_types_in(f["of"] || %{})
+      type in @object_containers -> named_types_in(f["fields"] || [])
+      type in @array_containers -> named_types_in(f["of"] || %{})
       type == "richText" -> vocabulary_named_types(f["blocks"] || f[:blocks])
       builtin_type?(type) -> []
       true -> [type]
@@ -1378,8 +1383,8 @@ defmodule Barkpark.Content.Schema do
     type = f["type"] || f[:type]
 
     not builtin_type?(type) or
-      (type == "composite" and Enum.any?(f["fields"] || [], &references_named_type?/1)) or
-      (type == "arrayOf" and references_named_type?(f["of"] || %{})) or
+      (type in @object_containers and references_named_type?(f["fields"])) or
+      (type in @array_containers and references_named_type?(f["of"])) or
       (type == "richText" and vocabulary_named_types(f["blocks"] || f[:blocks]) != [])
   end
 
@@ -1470,16 +1475,16 @@ defmodule Barkpark.Content.Schema do
     type = f["type"] || f[:type]
 
     cond do
-      type == "composite" ->
+      type == "composite" or (type in @object_containers and is_list(f["fields"])) ->
         Map.put(f, "fields", inline_fields(f["fields"] || [], resolved, visited))
 
       # Several named member types (Sanity's page-builder array): each
       # member is inlined like a single `of`, so the Studio can show and save
       # an item by the fields its `_type` names (task-e24e33a2a1a4fe10).
-      type == "arrayOf" and is_list(f["of"]) ->
+      type in @array_containers and is_list(f["of"]) ->
         Map.put(f, "of", Enum.map(f["of"], &inline_field(&1, resolved, visited)))
 
-      type == "arrayOf" ->
+      type == "arrayOf" or (type in @array_containers and is_map(f["of"])) ->
         Map.put(f, "of", inline_field(f["of"] || %{}, resolved, visited))
 
       type == "richText" and is_map(f["blocks"]) ->
