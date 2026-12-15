@@ -301,9 +301,11 @@ defmodule Barkpark.Content.ProposalService do
       end
     end
 
-    opts = Keyword.put(opts(scope), :after_mutations, hook)
-
-    case Content.apply_mutations([%{"patch" => patch}], scope.dataset, opts) do
+    case Content.apply_mutations(
+           [%{"patch" => patch}],
+           scope.dataset,
+           opts(scope, after_mutations: hook)
+         ) do
       {:ok, {_, [%{document: %{"_rev" => rev}}]}} -> rev
       {:error, {:rev_mismatch, _}} -> abort(409, :proposal_stale)
       {:error, reason} -> Repo.rollback(reason)
@@ -327,7 +329,7 @@ defmodule Barkpark.Content.ProposalService do
   defp base(_, _), do: error(400, :invalid_selection)
 
   defp get(scope, id, lock) do
-    Content.get_document(id, scope.type, scope.dataset, [for_update: lock] ++ opts(scope))
+    Content.get_document(id, scope.type, scope.dataset, opts(scope, for_update: lock))
   end
 
   defp view(scope, doc) do
@@ -346,13 +348,13 @@ defmodule Barkpark.Content.ProposalService do
     end
   end
 
-  defp opts(scope) do
+  defp opts(scope, extra \\ []) do
     [
       workspace_id: scope.workspace_id,
       project_id: scope.project_id,
       caller_context: scope.caller_context,
       user_id: scope.caller_context.user_id
-    ]
+    ] ++ extra
   end
 
   defp authorize(
