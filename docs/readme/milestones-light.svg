@@ -1,6 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="760" height="246" viewBox="0 0 760 246" role="img" aria-labelledby="bp-title bp-desc">
+<svg xmlns="http://www.w3.org/2000/svg" width="830" height="142" viewBox="0 0 830 142" role="img" aria-labelledby="bp-title bp-desc">
   <title id="bp-title">Barkpark · Milestones</title>
-  <desc id="bp-desc">3 of 5 milestones working. M0 Server + GROQ (working), M1 CLI + Agents (working), M2 Studio Desk (working), M3 Live surfaces (in motion), M4 Hosted Cloud (next).</desc>
+  <desc id="bp-desc">The server, CLI and Studio desk work today. Maske marks live surfaces in progress. One-click Vercel deployment is pending.</desc>
   <style>
 text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; }
 .bp-mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
@@ -55,10 +55,8 @@ text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Ar
   [data-emblem] [data-rest] { opacity: 1; }
 }
 </style>
+<g transform="translate(35 -80)">
   <g shape-rendering="crispEdges" aria-hidden="true">
-    <path d="M6 0h748v2h4v4h2v234h-2v4h-4v2H6v-2H2v-4H0V6h2V2h4z" fill="#faf8f4" />
-    <path d="M6 0h748v2h4v4h2v234h-2v4h-4v2H6v-2H2v-4H0V6h2V2h4zM6 1h748v2h4v3h1v234h-1v3h-4v2H6v-2H2v-3H1V6h1V3h4z" fill="#e5dfd5" fill-rule="evenodd" />
-    <rect x="28" y="27" width="6" height="6" fill="#e5577a" />
     <rect x="78" y="148" width="133" height="2" fill="#1c1917" />
     <rect x="235" y="148" width="133" height="2" fill="#1c1917" />
     <rect x="392" y="148" width="4" height="2" fill="#a3998e" />
@@ -177,35 +175,27 @@ text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Ar
       <path fill="#d64568" d="M28 20h1v1h-1z" />
     </g>
   </g>
-  <text x="42" y="34" fill="#1c1917" font-size="14" font-weight="700" text-anchor="start">Barkpark · Milestones</text>
-  <text x="732" y="35" fill="#1c1917" font-size="18" font-weight="700" text-anchor="end" class="bp-mono">3<tspan fill="#61584f" font-weight="400"> / 5</tspan>
-  </text>
-  <text x="732" y="52" fill="#61584f" font-size="11.5" font-weight="400" text-anchor="end">milestones working</text>
   <g data-milestone-labels="">
     <g data-milestone="M0">
-      <text x="66" y="180" fill="#61584f" font-size="11" font-weight="700" text-anchor="middle" class="bp-mono">M0</text>
-      <text x="66" y="198" fill="#1c1917" font-size="12.5" font-weight="600" text-anchor="middle">Server + GROQ</text>
-      <text x="66" y="215" fill="#61584f" font-size="10.5" font-weight="400" text-anchor="middle">working</text>
+      <text x="66" y="186" fill="#1c1917" font-size="15" font-weight="600" text-anchor="middle">Server + GROQ</text>
+      <text x="66" y="206" fill="#61584f" font-size="13" font-weight="400" text-anchor="middle">working</text>
     </g>
     <g data-milestone="M1">
-      <text x="223" y="180" fill="#61584f" font-size="11" font-weight="700" text-anchor="middle" class="bp-mono">M1</text>
-      <text x="223" y="198" fill="#1c1917" font-size="12.5" font-weight="600" text-anchor="middle">CLI + Agents</text>
-      <text x="223" y="215" fill="#61584f" font-size="10.5" font-weight="400" text-anchor="middle">working</text>
+      <text x="223" y="186" fill="#1c1917" font-size="15" font-weight="600" text-anchor="middle">CLI + Agents</text>
+      <text x="223" y="206" fill="#61584f" font-size="13" font-weight="400" text-anchor="middle">working</text>
     </g>
     <g data-milestone="M2">
-      <text x="380" y="180" fill="#61584f" font-size="11" font-weight="700" text-anchor="middle" class="bp-mono">M2</text>
-      <text x="380" y="198" fill="#1c1917" font-size="12.5" font-weight="600" text-anchor="middle">Studio Desk</text>
-      <text x="380" y="215" fill="#61584f" font-size="10.5" font-weight="400" text-anchor="middle">working</text>
+      <text x="380" y="186" fill="#1c1917" font-size="15" font-weight="600" text-anchor="middle">Studio Desk</text>
+      <text x="380" y="206" fill="#61584f" font-size="13" font-weight="400" text-anchor="middle">working</text>
     </g>
     <g data-milestone="M3">
-      <text x="537" y="180" fill="#a6274c" font-size="11" font-weight="700" text-anchor="middle" class="bp-mono">M3</text>
-      <text x="537" y="198" fill="#1c1917" font-size="12.5" font-weight="700" text-anchor="middle">Live surfaces</text>
-      <text x="537" y="215" fill="#a6274c" font-size="10.5" font-weight="600" text-anchor="middle">in motion</text>
+      <text x="537" y="186" fill="#1c1917" font-size="15" font-weight="700" text-anchor="middle">Live surfaces</text>
+      <text x="537" y="206" fill="#a6274c" font-size="13" font-weight="600" text-anchor="middle">in motion</text>
     </g>
     <g data-milestone="M4">
-      <text x="694" y="180" fill="#61584f" font-size="11" font-weight="700" text-anchor="middle" class="bp-mono">M4</text>
-      <text x="694" y="198" fill="#61584f" font-size="12.5" font-weight="600" text-anchor="middle">Hosted Cloud</text>
-      <text x="694" y="215" fill="#61584f" font-size="10.5" font-weight="400" text-anchor="middle">next</text>
+      <text x="694" y="186" fill="#61584f" font-size="15" font-weight="600" text-anchor="middle">Vercel deploy</text>
+      <text x="694" y="206" fill="#61584f" font-size="13" font-weight="400" text-anchor="middle">pending</text>
     </g>
   </g>
+</g>
 </svg>

@@ -1,0 +1,14 @@
+{
+  "mutations": [
+    {
+      "patch": {
+        "type": "post",
+        "id": "drafts.walk",
+        "ifRevisionID": "d2a46e1957e76a9d8458df87b76812e1",
+        "fence": "fields",
+        "set": { "body[0].text": "Meet at the pines" }
+      }
+    },
+    { "publish": { "type": "post", "id": "walk" } }
+  ]
+}
