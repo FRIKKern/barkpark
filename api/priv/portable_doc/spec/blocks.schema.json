@@ -5221,16 +5221,87 @@
             "$ref": "#"
           },
           "type": "object"
+        },
+        {
+          "properties": {
+            "children": {
+              "items": {
+                "allOf": [
+                  {
+                    "if": {
+                      "properties": {
+                        "type": {
+                          "const": "field-ref"
+                        }
+                      },
+                      "required": [
+                        "type"
+                      ]
+                    },
+                    "then": {
+                      "$ref": "#/definitions/references/field-ref"
+                    }
+                  },
+                  {
+                    "properties": {
+                      "children": {
+                        "items": {
+                          "allOf": [
+                            {
+                              "if": {
+                                "properties": {
+                                  "type": {
+                                    "const": "field-ref"
+                                  }
+                                },
+                                "required": [
+                                  "type"
+                                ]
+                              },
+                              "then": {
+                                "$ref": "#/definitions/references/field-ref"
+                              }
+                            }
+                          ],
+                          "properties": {
+                            "type": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "type"
+                          ],
+                          "type": "object"
+                        },
+                        "type": [
+                          "array",
+                          "string",
+                          "object"
+                        ]
+                      }
+                    }
+                  }
+                ],
+                "properties": {
+                  "type": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type"
+                ],
+                "type": "object"
+              },
+              "type": [
+                "array",
+                "string",
+                "object"
+              ]
+            }
+          }
         }
       ],
-      "description": "An inline node can contain further inline nodes in children.",
       "properties": {
-        "children": {
-          "items": {
-            "$ref": "#/definitions/inline"
-          },
-          "type": "array"
-        },
         "type": {
           "type": "string"
         }

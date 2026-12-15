@@ -52,25 +52,39 @@ defmodule Barkpark.PortableDoc.Spec do
         "aliases" => alias_defs,
         "blocks" => blocks,
         "references" => references,
-        "inline" => %{
-          "description" => "An inline node can contain further inline nodes in children.",
-          # Route references through the block walk so Barkpark counts
-          # their ids alongside block ids, including inside marks.
-          "allOf" =>
-            for(
-              type <- Map.keys(references),
-              do: expand({:if_const, "type", type, :block}, fields)
-            ),
-          "type" => "object",
-          "required" => ["type"],
-          "properties" => %{
-            "type" => %{"type" => "string"},
-            "children" => expand(:inline, fields)
-          }
-        },
+        "inline" => inline(references, fields),
         "constraints" => constraints()
       }
     }
+  end
+
+  defp inline(references, fields) do
+    # A mark around a link can put a reference two child arrays down. Check
+    # those targets directly so neither inline nor block depth grows through
+    # a recursive reference. Validate follows longer chains and counts ids.
+    nested = dispatch(references, "#/definitions/references/")
+    child = inline_node(nested ++ [inline_children(inline_node(nested))])
+
+    # Route inline references through the block walk to collect their ids.
+    rules =
+      for type <- Map.keys(references), do: expand({:if_const, "type", type, :block}, fields)
+
+    inline_node(rules ++ [inline_children(child)])
+  end
+
+  defp inline_node(rules) do
+    %{
+      "type" => "object",
+      "required" => ["type"],
+      "properties" => %{"type" => %{"type" => "string"}},
+      "allOf" => rules
+    }
+  end
+
+  # Only type is shared by all inlines. The alias table reads that vocabulary
+  # from inline.properties. Legacy children can be a string or a single object.
+  defp inline_children(node) do
+    %{"properties" => %{"children" => %{"type" => ~w(array string object), "items" => node}}}
   end
 
   defp dispatch(defs, pointer) do
