@@ -15,7 +15,11 @@ defmodule BarkparkWeb.AgilityManifest do
   @bundled_source File.read(@source)
   @algorithms %{"sha256" => :sha256, "sha384" => :sha384, "sha512" => :sha512}
 
-  def load do
+  def load, do: load(:all)
+
+  def public_asset?(name) when is_binary(name), do: match?({:ok, _}, load(name))
+
+  defp load(requested) do
     with {:ok, bytes} <- source(),
          {:ok,
           %{
@@ -28,6 +32,8 @@ defmodule BarkparkWeb.AgilityManifest do
          true <- is_binary(sha) and Regex.match?(~r/\A[0-9a-f]{40}\z/, sha),
          true <- is_list(contracts) and "0.1" in contracts and Enum.all?(contracts, &version?/1),
          true <- is_list(styles) and Enum.all?(styles, &asset?(&1, [".css"])),
+         # Avoid reading and hashing the bundle for unrelated Studio assets.
+         true <- requested == :all or requested == script or requested in styles,
          true <- asset?(script, [".js", ".mjs"]) and verified?(script, integrity),
          [script_path | style_paths] = paths <- Enum.map([script | styles], &StaticAssets.path/1),
          true <- Enum.all?(paths, &String.starts_with?(&1, StaticAssets.prefix())) do

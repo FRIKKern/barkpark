@@ -71,6 +71,50 @@ defmodule BarkparkWeb.AgilityEmbedControllerTest do
     end
   end
 
+  test "an external host can verify the advertised script and load its styles", %{
+    conn: conn,
+    path: path,
+    manifest: manifest
+  } do
+    File.write!(path, Jason.encode!(manifest))
+    body = conn |> get(@path) |> json_response(200)
+    external = put_req_header(build_conn(), "origin", "https://external.example")
+
+    script = get(external, body["script"])
+    bytes = response(script, 200)
+    assert get_resp_header(script, "access-control-allow-origin") == ["*"]
+    assert get_resp_header(script, "access-control-allow-credentials") == []
+    assert body["integrity"] == "sha384-" <> Base.encode64(:crypto.hash(:sha384, bytes))
+
+    [etag] = get_resp_header(script, "etag")
+    cached = external |> put_req_header("if-none-match", etag) |> get(body["script"])
+    assert cached.status == 304
+    assert get_resp_header(cached, "access-control-allow-origin") == ["*"]
+
+    for url <- body["styles"] do
+      style = get(external, url)
+      assert response(style, 200) == @style
+      assert get_resp_header(style, "access-control-allow-origin") == ["*"]
+    end
+  end
+
+  test "only current versioned Agility assets opt into CORS", %{path: path, manifest: manifest} do
+    File.write!(path, Jason.encode!(manifest))
+    external = put_req_header(build_conn(), "origin", "https://external.example")
+    script = manifest["script"]
+
+    for url <- [StaticAssets.path("phoenix.js"), "/assets/#{script}", "/assets/v/old/#{script}"] do
+      served = get(external, url)
+      assert served.status == 200
+      assert get_resp_header(served, "access-control-allow-origin") == [], url
+    end
+
+    File.write!(StaticAssets.file(script), "changed after pinning")
+    changed = get(external, StaticAssets.path(script))
+    assert changed.status == 200
+    assert get_resp_header(changed, "access-control-allow-origin") == []
+  end
+
   test "a missing or unreadable pin does not affect Canvas", %{path: path} do
     assert_unavailable()
     File.write!(path, "{broken")
