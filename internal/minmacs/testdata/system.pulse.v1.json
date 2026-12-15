@@ -1,0 +1,12 @@
+{
+  "v":"system.pulse.v1","host":"host_air_01","epoch":7,"run":"f9a3d177","seq":418,"ts":1797282000,
+  "staleAfterSec":15,"phase":"sprint","cpuPct":34,"indexDrops":0,
+  "mem":{"pressure":"normal","usedMiB":25400,"totalMiB":65536},
+  "disk":{"vol":"home","freeMiB":41984,"totalMiB":953869,
+    "reclaimMiB":6144,"reclaimAgeSec":180,"reclaimDirty":false,
+    "change":{"age":20,"span":86400,"lossMiB":18432,
+      "by":[["worktree",10035],["cache",4505],["t3db",1907],["snapshot",null,"apfs.MSUPrepareUpdate"]],"restMiB":1985},
+    "retention":[["t3db",1907,"warn"],["claude",null,"unknown"],["codex",0,"ok"]]},
+  "work":{"age":2,"builds":{"swift":1},"agents":{"claude":1,"codex":0},"unknown":0},
+  "tcp":{"age":5,"listen":[[3170,"vite"]],"more":0},"t3":["ok",2],"relay":["ok",4]
+}
