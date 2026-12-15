@@ -539,26 +539,22 @@ defmodule Barkpark.PortableDoc.Patch do
     {:error, {:invalid_op, op}}
   end
 
-  # Both directions use the canonical patch path, including field coercion
-  # and descendant locks. Map.take omits absent keys, so replay catches an
-  # addition that undo could only delete, even when its new value is null.
+  # Compare the canonical patch with the requested shallow merge. Replay undo
+  # on the whole result so restoring a child also checks ids outside its section.
   defp apply_set(blocks, id, set, op) do
     canonical = op |> Map.delete("set") |> Map.put("patch", set)
 
-    result =
-      update_block(blocks, id, fn target ->
+    {expected, inverse} =
+      transform_with_flag(blocks, id, fn target ->
         inverse = %{canonical | "patch" => Map.take(target, Map.keys(set))}
-
-        with {:ok, [next]} <- apply_to_blocks([target], canonical) do
-          if next === Map.merge(target, set) and
-               apply_to_blocks([next], inverse) === {:ok, [target]},
-             do: {:ok, next},
-             else: {:error, {:invalid_op, op}}
-        end
+        {[Map.merge(target, set)], inverse}
       end)
 
-    case result do
-      :not_found -> {:error, {:block_not_found, id, "patch-block"}}
+    with {:ok, next} <- apply_to_blocks(blocks, canonical) do
+      if next === expected and apply_patch(next, inverse) === {:ok, blocks},
+        do: {:ok, next},
+        else: {:error, {:invalid_op, op}}
+    else
       {:error, {:invalid_op, _}} -> {:error, {:invalid_op, op}}
       other -> other
     end

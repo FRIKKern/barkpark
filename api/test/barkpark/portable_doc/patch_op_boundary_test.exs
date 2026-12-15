@@ -63,6 +63,15 @@ defmodule Barkpark.PortableDoc.PatchOpBoundaryTest do
     assert {:error, {:invalid_op, ^op}} = Patch.apply_patch(@document, op)
   end
 
+  test "set rejects removing a child when undo would duplicate its id in another section" do
+    sibling = %{@section | "id" => "other", "blocks" => [@a]}
+    doc = %{@document | "blocks" => [@section, sibling]}
+    op = %{"op" => "patch-block", "id" => "s", "set" => %{"blocks" => [@b]}}
+
+    assert {:error, {:invalid_op, ^op}} = Patch.apply_patch(doc, op)
+    assert {:error, {:invalid_op, ^op}} = Patch.apply_patches(doc, [op])
+  end
+
   test "a direct child move requires an explicit section_id even at depth" do
     nested = [%{@section | "id" => "outer", "blocks" => [@section]}]
     move = %{"op" => "move-block", "id" => "b", "after" => nil}
