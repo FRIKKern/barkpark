@@ -97,7 +97,7 @@ defmodule Barkpark.Tenancy.DatasetDelete do
 
   @swept @project_keyed ++
            @workspace_keyed ++ Map.keys(@scope_keyed) ++ ~w(shares authoring_exemptions)
-  @retained ~w(paper_access_log preview_token_jti api_tokens audit_events)
+  @retained ~w(paper_access_log preview_token_jti api_tokens audit_events release_proof_uses)
   @not_tenant ~w(paper_events_dataset_rescope_backup search_refresh_pending)
 
   @walked ~w(documents media_files)
