@@ -916,7 +916,13 @@ func chatSession(t *testing.T, out *writer, m *manifest.Manifest, toolset string
 		t.Errorf("unexpected API request: %s %s", req.Method, req.URL.Path)
 	}))
 	t.Cleanup(backend.Close)
-	srv, err := buildMCPServer(out, globals{}, manifest.Context{Server: backend.URL}, m, toolset, nil, false)
+	return chatSessionWithBackend(t, out, m, toolset, backend.URL)
+}
+
+func chatSessionWithBackend(t *testing.T, out *writer, m *manifest.Manifest, toolset, server string) *mcp.ClientSession {
+	t.Helper()
+	ctx := manifest.Context{Server: server, Dataset: "production"}
+	srv, err := buildMCPServer(out, globals{}, ctx, m, toolset, nil, false)
 	if err != nil {
 		t.Fatalf("buildMCPServer(%q): %v", toolset, err)
 	}
@@ -1122,22 +1128,64 @@ func TestChatToolsetRequiresReadCommands(t *testing.T) {
 	}
 }
 
-func TestChatToolsetRejectsDocumentWrites(t *testing.T) {
+func TestChatToolsetCallsAllowedReads(t *testing.T) {
 	commands := chatTestManifest(t, "", "")
 	for _, toolset := range []string{mcpToolsetChat, mcpToolsetChatBestEffort} {
-		client := chatSession(t, newWriter(io.Discard, io.Discard), commands, toolset)
-		for _, verb := range []string{"create", "mutate", "publish"} {
-			if _, ok := commands.Tree().Lookup("doc", verb); !ok {
-				t.Fatalf("manifest must offer doc.%s", verb)
-			}
-			for _, name := range []string{"bp_doc_" + verb, "doc." + verb} {
-				result, err := client.CallTool(t.Context(), &mcp.CallToolParams{
-					Name: name, Arguments: map[string]any{"type": "post", "doc_id": "example"},
-				})
-				var rpcErr *jsonrpc.Error
-				if result != nil || !errors.As(err, &rpcErr) || rpcErr.Code != jsonrpc.CodeInvalidParams || !strings.Contains(rpcErr.Message, "unknown tool") {
-					t.Errorf("%s tools/call %s = %v, %v; want unknown tool", toolset, name, result, err)
+		for _, tc := range []struct {
+			name string
+			args map[string]any
+			uri  string
+		}{
+			{"bp_search_query", map[string]any{"q": "example"}, "/v1/data/search/production?q=example"},
+			{"bp_doc_ls", map[string]any{"type": "post"}, "/v1/data/query/production/post"},
+			{"bp_doc_get", map[string]any{"type": "post", "doc_id": "example"}, "/v1/data/doc/production/post/example"},
+		} {
+			t.Run(toolset+"/"+tc.name, func(t *testing.T) {
+				const body = `{"result":{"id":"example"}}`
+				backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					if r.Method != http.MethodGet || r.RequestURI != tc.uri {
+						t.Errorf("got %s %s, want GET %s", r.Method, r.RequestURI, tc.uri)
+					}
+					w.Header().Set("Content-Type", "application/json")
+					io.WriteString(w, body)
+				}))
+				t.Cleanup(backend.Close)
+				client := chatSessionWithBackend(t, newWriter(io.Discard, io.Discard), commands, toolset, backend.URL)
+				result, err := client.CallTool(t.Context(), &mcp.CallToolParams{Name: tc.name, Arguments: tc.args})
+				if err != nil {
+					t.Fatal(err)
 				}
+				if result.IsError || !strings.Contains(mcpContentText(result), body) {
+					t.Fatalf("expected API response %s, got %s", body, mcpContentText(result))
+				}
+			})
+		}
+	}
+}
+
+const chatDeleteCommandJSON = `,
+    {"id":"doc.delete","noun":"doc","verb":"delete","summary":"Delete a document.","http":{"method":"POST","path_template":"/v1/data/mutate/:dataset"},"auth_tier":"write","mutation_op":"delete","args":[{"name":"type","required":true,"type":"string","summary":"t"},{"name":"doc_id","required":true,"type":"string","summary":"i"}],"flags":[],"writes":true,"batch":false,"paginated":false,"dry_run":false,"default_output":"minimal"}`
+
+func TestChatToolsetRejectsDisallowedCalls(t *testing.T) {
+	const admin = `,{"id":"doc.admin","noun":"doc","verb":"admin","http":{"method":"GET","path_template":"/v1/admin"},"auth_tier":"admin","writes":false}`
+	commands := chatTestManifest(t, chatDeleteCommandJSON+admin, "")
+	names := []string{"delete", "admin", "DOC.GET", " doc.get ", "BP_DOC_GET", " bp_doc_get "}
+	for _, verb := range []string{"create", "mutate", "publish", "delete", "admin"} {
+		if _, ok := commands.Tree().Lookup("doc", verb); !ok {
+			t.Fatalf("manifest must offer doc.%s", verb)
+		}
+		names = append(names, "bp_doc_"+verb, "doc."+verb)
+	}
+	for _, toolset := range []string{mcpToolsetChat, mcpToolsetChatBestEffort} {
+		// chatSession fails the test on any outbound API request.
+		client := chatSession(t, newWriter(io.Discard, io.Discard), commands, toolset)
+		for _, name := range names {
+			result, err := client.CallTool(t.Context(), &mcp.CallToolParams{
+				Name: name, Arguments: map[string]any{"type": "post", "doc_id": "example"},
+			})
+			var rpcErr *jsonrpc.Error
+			if result != nil || !errors.As(err, &rpcErr) || rpcErr.Code != jsonrpc.CodeInvalidParams || !strings.Contains(rpcErr.Message, "unknown tool") {
+				t.Errorf("%s tools/call %q = %v, %v; want unknown tool", toolset, name, result, err)
 			}
 		}
 	}
@@ -1149,9 +1197,7 @@ func TestChatToolsetRejectsDocumentWrites(t *testing.T) {
 // The same command IS served under --tools all, which proves the manifest really
 // carries it and the test is not passing vacuously.
 func TestChatToolsetIsAnIDAllowlist(t *testing.T) {
-	const newCmd = `,
-    {"id":"doc.delete","noun":"doc","verb":"delete","summary":"Delete a document.","http":{"method":"POST","path_template":"/v1/data/mutate/:dataset"},"auth_tier":"write","mutation_op":"delete","args":[{"name":"type","required":true,"type":"string","summary":"t"},{"name":"doc_id","required":true,"type":"string","summary":"i"}],"flags":[],"writes":true,"batch":false,"paginated":false,"dry_run":false,"default_output":"minimal"}`
-	m := chatTestManifest(t, newCmd, "")
+	m := chatTestManifest(t, chatDeleteCommandJSON, "")
 
 	chat := listAllTools(t, chatSession(t, newWriter(io.Discard, io.Discard), m, mcpToolsetChat))
 	if _, ok := chat["bp_doc_delete"]; ok {
