@@ -168,15 +168,15 @@ defmodule Barkpark.Studio.Desk.CommitQueueTest do
       first = CommitQueue.enqueue(queue, @title, commit)
       second = CommitQueue.enqueue(queue, @subtitle, commit)
       assert_receive {:dispatch, worker, @title, @base}
-      assert {:error, :not_frozen} = CommitQueue.discard(queue, @base)
+      assert {:error, :not_frozen} = CommitQueue.discard(queue, @base, 0)
 
       failure = {unquote(status), %{code: unquote(code)}}
       send(worker, {:reply, failure})
-      assert_receive {CommitQueue, ^queue, {:frozen, ^first, ^failure}}
+      assert_receive {CommitQueue, ^queue, {:frozen, ^first, ^failure, token}}
       third = CommitQueue.enqueue(queue, @title, commit)
 
       assert %{
-               status: {:frozen, {^first, ^failure}},
+               status: {:frozen, {^first, ^failure, ^token}},
                base: @base,
                pending: [{^first, @title}, {^second, @subtitle}, {^third, @title}]
              } =
@@ -185,7 +185,7 @@ defmodule Barkpark.Studio.Desk.CommitQueueTest do
       refute_received {:dispatch, _, _, _}
 
       fresh = %{rev: "r3", field_revs: %{"title" => 3}}
-      assert :ok = CommitQueue.resume(queue, fresh)
+      assert :ok = CommitQueue.resume(queue, fresh, token)
       assert_receive {:dispatch, retry, @title, ^fresh}
       send(retry, {:reply, {200, receipt(4)}})
       assert_receive {:dispatch, next, @subtitle, %{rev: "r4", field_revs: %{"title" => 4}}}
@@ -204,10 +204,10 @@ defmodule Barkpark.Studio.Desk.CommitQueueTest do
     CommitQueue.enqueue(queue, @subtitle, commit)
     assert_receive {:dispatch, worker, @title, @base}
     send(worker, {:reply, {412, %{code: "precondition_failed"}}})
-    assert_receive {CommitQueue, ^queue, {:frozen, ^first, _}}
+    assert_receive {CommitQueue, ^queue, {:frozen, ^first, _, token}}
 
     fresh = %{rev: "r8", field_revs: %{"title" => 8}}
-    assert :ok = CommitQueue.discard(queue, fresh)
+    assert :ok = CommitQueue.discard(queue, fresh, token)
     assert %{status: :idle, pending: [], base: ^fresh} = CommitQueue.snapshot(queue)
     refute_received {:dispatch, _, _, _}
     CommitQueue.enqueue(queue, @title, commit)
@@ -225,13 +225,16 @@ defmodule Barkpark.Studio.Desk.CommitQueueTest do
     for response <- [{200, %{rev: "r1"}}, {503, receipt(1)}] do
       assert_receive {:dispatch, worker, @title, @base}
       send(worker, {:reply, response})
-      assert_receive {CommitQueue, ^queue, {:frozen, ^first, ^response}}
-      assert :ok = CommitQueue.resume(queue, @base)
+      assert_receive {CommitQueue, ^queue, {:frozen, ^first, ^response, token}}
+      assert :ok = CommitQueue.resume(queue, @base, token)
     end
 
     assert_receive {:dispatch, last, @title, @base}
     Process.exit(last, :kill)
-    assert_receive {CommitQueue, ^queue, {:frozen, ^first, {:error, {:dispatch_exit, :killed}}}}
+
+    assert_receive {CommitQueue, ^queue,
+                    {:frozen, ^first, {:error, {:dispatch_exit, :killed}}, _}}
+
     assert %{pending: [{^first, @title}, {^second, @subtitle}]} = CommitQueue.snapshot(queue)
     refute_received {:dispatch, _, _, _}
   end
@@ -249,7 +252,9 @@ defmodule Barkpark.Studio.Desk.CommitQueueTest do
         send(parent, {:opened, queue, id})
 
         receive do
-          {CommitQueue, ^queue, {:frozen, ^id, reason}} -> reason
+          {CommitQueue, ^queue, {:frozen, ^id, reason, token}} ->
+            CommitQueue.listen(queue, %{event_id: 42})
+            {reason, token}
         end
       end)
 
@@ -257,11 +262,23 @@ defmodule Barkpark.Studio.Desk.CommitQueueTest do
     assert_receive {:dispatch, worker, @title, @base}
     conflict = {422, %{code: "field_revision_conflict"}}
     send(worker, {:reply, conflict})
-    assert Task.await(panel) == conflict
+    assert {^conflict, token} = Task.await(panel)
+
+    # Wait for the queue's monitor, which can fire after Task.await/1 returns.
+    assert Enum.any?(1..100, fn _ ->
+             if map_size(:sys.get_state(queue).panels) == 0 do
+               true
+             else
+               Process.sleep(1)
+               false
+             end
+           end)
+
+    assert :sys.get_state(queue).listening == []
 
     assert {:ok, ^queue} = CommitQueue.open(@key, %{@base | rev: "stale"}, opts)
 
-    assert %{base: @base, status: {:frozen, {^id, ^conflict}}, pending: [{^id, @title}]} =
+    assert %{base: @base, status: {:frozen, {^id, ^conflict, ^token}}, pending: [{^id, @title}]} =
              CommitQueue.snapshot(queue)
 
     refute_received {:dispatch, _, _, _}
@@ -282,6 +299,167 @@ defmodule Barkpark.Studio.Desk.CommitQueueTest do
     assert_receive {:dispatch, worker, @title, @base}
     send(worker, {:reply, {200, receipt(1)}})
     assert_receive {:DOWN, ^ref, :process, ^queue, :normal}
+  end
+
+  test "timeout kills the worker, freezes both edits and ignores late messages", %{opts: opts} do
+    {:ok, queue} = CommitQueue.open(@key, @base, Keyword.put(opts, :commit_timeout_ms, 200))
+    commit = controlled_commit()
+    first = CommitQueue.enqueue(queue, @title, commit)
+    second = CommitQueue.enqueue(queue, @subtitle, commit)
+    assert_receive {:dispatch, worker, @title, @base}
+    monitor = Process.monitor(worker)
+    %{flight: {%Task{ref: ref}, _}} = :sys.get_state(queue)
+
+    assert_receive {CommitQueue, ^queue, {:frozen, ^first, :commit_timeout, token}}, 1_000
+    assert_receive {:DOWN, ^monitor, :process, ^worker, :killed}
+    send(queue, {ref, {200, receipt(99)}})
+
+    assert %{
+             status: {:frozen, {^first, :commit_timeout, ^token}},
+             base: @base,
+             pending: [{^first, @title}, {^second, @subtitle}]
+           } = CommitQueue.snapshot(queue)
+
+    refute_received {:dispatch, _, _, _}
+
+    assert :ok = CommitQueue.resume(queue, @base, token)
+    assert_receive {:dispatch, retry, @title, @base}
+    %{flight: {_, timer}} = :sys.get_state(queue)
+    send(queue, {:commit_timeout, ref})
+    send(queue, {ref, {200, receipt(99)}})
+    send(queue, {:DOWN, ref, :process, worker, :killed})
+    assert %{status: :committing, base: @base} = CommitQueue.snapshot(queue)
+    refute_received {CommitQueue, ^queue, {:committed, _, _, _}}
+    refute_received {:dispatch, _, _, _}
+    send(retry, {:reply, {200, receipt(1)}})
+    assert_receive {:dispatch, next, @subtitle, %{rev: "r1"}}
+    assert Process.read_timer(timer) == false
+    send(next, {:reply, {200, receipt(2)}})
+    assert_receive {CommitQueue, ^queue, {:committed, ^second, @subtitle, _}}
+  end
+
+  test "a stale decision cannot resume or discard a later conflict", %{opts: opts} do
+    {:ok, queue} = CommitQueue.open(@key, @base, opts)
+    commit = controlled_commit()
+    first = CommitQueue.enqueue(queue, @title, commit)
+    assert_receive {:dispatch, worker, @title, @base}
+    conflict = {412, %{code: "precondition_failed"}}
+    send(worker, {:reply, conflict})
+    assert_receive {CommitQueue, ^queue, {:frozen, ^first, ^conflict, old}}
+    assert :ok = CommitQueue.discard(queue, @base, old)
+    assert_receive {CommitQueue, ^queue, {:resolved, :discard, @base}}
+
+    second = CommitQueue.enqueue(queue, @subtitle, commit)
+    assert_receive {:dispatch, next, @subtitle, @base}
+    send(next, {:reply, conflict})
+    assert_receive {CommitQueue, ^queue, {:frozen, ^second, ^conflict, current}}
+    assert current > old
+    third = CommitQueue.enqueue(queue, @title, commit)
+    stale = %{@base | rev: "stale"}
+    assert {:error, :stale_freeze_token} = CommitQueue.discard(queue, stale, old)
+    assert {:error, :stale_freeze_token} = CommitQueue.resume(queue, stale, old)
+
+    assert %{
+             status: {:frozen, {^second, ^conflict, ^current}},
+             base: @base,
+             pending: [{^second, @subtitle}, {^third, @title}]
+           } = CommitQueue.snapshot(queue)
+
+    refute_received {CommitQueue, ^queue, {:resolved, _, _}}
+    refute_received {:dispatch, _, _, _}
+  end
+
+  test "the pending limit includes the active edit and applies while frozen", %{opts: opts} do
+    {:ok, queue} = CommitQueue.open(@key, @base, Keyword.put(opts, :max_pending, 2))
+    commit = controlled_commit()
+    first = CommitQueue.enqueue(queue, @title, commit)
+    second = CommitQueue.enqueue(queue, @subtitle, commit)
+    assert_receive {:dispatch, worker, @title, @base}
+    assert {:error, :queue_full} = CommitQueue.enqueue(queue, @title, commit)
+    send(worker, {:reply, {412, %{}}})
+    assert_receive {CommitQueue, ^queue, {:frozen, ^first, _, token}}
+    assert {:error, :queue_full} = CommitQueue.enqueue(queue, @title, commit)
+    assert %{pending: [{^first, @title}, {^second, @subtitle}]} = CommitQueue.snapshot(queue)
+    assert :ok = CommitQueue.discard(queue, @base, token)
+    assert is_reference(CommitQueue.enqueue(queue, @subtitle, commit))
+    assert_receive {:dispatch, next, @subtitle, @base}
+    send(next, {:reply, {200, receipt(1)}})
+    assert_receive {CommitQueue, ^queue, {:committed, _, @subtitle, _}}
+  end
+
+  test "only the most recent distinct confirmed IDs suppress echoes", %{opts: opts} do
+    {:ok, queue} = CommitQueue.open(@key, @base, Keyword.put(opts, :max_confirmed_ids, 2))
+
+    for n <- [10, 7, 7, 5] do
+      id = CommitQueue.enqueue(queue, @title, fn _, _ -> {200, receipt(n)} end)
+      assert_receive {CommitQueue, ^queue, {:committed, ^id, @title, _}}
+    end
+
+    for n <- [7, 10, 5], do: CommitQueue.listen(queue, %{event_id: n})
+    assert %{status: :idle} = CommitQueue.snapshot(queue)
+    assert_received {CommitQueue, ^queue, {:listen, %{event_id: 10}}}
+    refute_received {CommitQueue, ^queue, {:listen, _}}
+  end
+
+  test "listen overflow across a commit and freeze requests one refresh on resolution", %{
+    opts: opts
+  } do
+    {:ok, queue} = CommitQueue.open(@key, @base, Keyword.put(opts, :max_buffered_events, 2))
+    id = CommitQueue.enqueue(queue, @title, controlled_commit())
+    assert_receive {:dispatch, worker, @title, @base}
+    CommitQueue.listen(queue, %{event_id: 1})
+    assert %{status: :committing} = CommitQueue.snapshot(queue)
+    send(worker, {:reply, {422, %{}}})
+    assert_receive {CommitQueue, ^queue, {:frozen, ^id, _, token}}
+    CommitQueue.listen(queue, %{event_id: 2})
+    assert length(:sys.get_state(queue).listening) == 2
+    for n <- 3..100, do: CommitQueue.listen(queue, %{event_id: n})
+    assert :sys.get_state(queue).listening == :overflow
+    refute_received {CommitQueue, ^queue, _}
+
+    assert :ok = CommitQueue.discard(queue, @base, token)
+    assert_received {CommitQueue, ^queue, :listen_refresh_required}
+    CommitQueue.listen(queue, %{event_id: 101})
+    assert_receive {CommitQueue, ^queue, {:listen, %{event_id: 101}}}
+    refute_received {CommitQueue, ^queue, {:listen, _}}
+    refute_received {CommitQueue, ^queue, :listen_refresh_required}
+  end
+
+  test "a dead task supervisor freezes each attempt without losing edits", %{opts: opts} do
+    :ok = stop_supervised(Task.Supervisor)
+    {:ok, queue} = CommitQueue.open(@key, @base, opts)
+    commit = controlled_commit()
+    first = CommitQueue.enqueue(queue, @title, commit)
+    assert_receive {CommitQueue, ^queue, {:frozen, ^first, {:dispatch_failed, _}, old}}
+    second = CommitQueue.enqueue(queue, @subtitle, commit)
+    assert :ok = CommitQueue.resume(queue, @base, old)
+    assert_receive {CommitQueue, ^queue, {:frozen, ^first, {:dispatch_failed, _}, current}}
+    assert current > old
+
+    assert %{
+             status: {:frozen, {^first, {:dispatch_failed, _}, ^current}},
+             pending: [{^first, @title}, {^second, @subtitle}]
+           } = CommitQueue.snapshot(queue)
+
+    refute_received {:dispatch, _, _, _}
+  end
+
+  test "a full task supervisor freezes the edit and can recover on resume", %{opts: opts} do
+    tasks = start_supervised!({Task.Supervisor, max_children: 1}, id: :limited)
+    {:ok, busy} = Task.Supervisor.start_child(tasks, fn -> Process.sleep(:infinity) end)
+    {:ok, queue} = CommitQueue.open(@key, @base, Keyword.put(opts, :task_supervisor, tasks))
+    id = CommitQueue.enqueue(queue, @title, controlled_commit())
+
+    assert_receive {CommitQueue, ^queue,
+                    {:frozen, ^id, {:dispatch_failed, %RuntimeError{}}, token}}
+
+    assert %{pending: [{^id, @title}]} = CommitQueue.snapshot(queue)
+
+    :ok = Task.Supervisor.terminate_child(tasks, busy)
+    assert :ok = CommitQueue.resume(queue, @base, token)
+    assert_receive {:dispatch, worker, @title, @base}
+    send(worker, {:reply, {200, receipt(1)}})
+    assert_receive {CommitQueue, ^queue, {:committed, ^id, @title, _}}
   end
 
   defp controlled_commit do
