@@ -29,6 +29,8 @@ defmodule Barkpark.Tenancy.Dataset do
   schema "datasets" do
     field :slug, :string
     field :name, :string
+    # Set by server provisioning only. Keep it out of changeset/2.
+    field :test_dataset, :boolean, default: false
 
     belongs_to :project, Barkpark.Tenancy.Project
 

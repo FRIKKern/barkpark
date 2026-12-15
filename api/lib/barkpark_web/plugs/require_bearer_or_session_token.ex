@@ -147,7 +147,7 @@ defmodule BarkparkWeb.Plugs.RequireBearerOrSessionToken do
 
   defp require_csrf_header(conn) do
     case get_req_header(conn, "x-requested-with") do
-      [val | _] when is_binary(val) and val != "" -> conn
+      [val | _] when is_binary(val) and val != "" -> assign(conn, :session_csrf_verified, true)
       _ -> csrf_required(conn)
     end
   end
