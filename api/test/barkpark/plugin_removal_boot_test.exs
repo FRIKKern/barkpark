@@ -56,21 +56,14 @@ defmodule Barkpark.PluginRemovalBootTest do
   @moduletag timeout: 900_000
 
   # The step's matrix (plan-v2 step 2.2): removed alone, each leaves nothing.
-  # Sheets joined when its session runtime moved to register_late_workers/1.
-  @clean ~w(barkifact bulldocs ecosystem_panel forms frt github grip indx media onixedit pulse quiz scaffy sheets tickets)
+  # Sheets joined when its session runtime moved to register_late_workers/1,
+  # and Tasks when core's /v1/graph routes moved to GraphController (decision 0021).
+  @clean ~w(barkifact bulldocs ecosystem_panel forms frt github grip indx media onixedit pulse quiz scaffy sheets tasks tickets)
 
-  # What the rest leave today, measured after the cuts of steps 2.2a-2.2c
-  # (2026-12-12) and the Sheets session cut (2026-12-14). It may only shrink.
-  @known_leftovers %{
-    # The /v1/graph routes core serves through the Tasks controller.
-    "tasks" => [
-      {"route", "GET /v1/graph"},
-      {"route", "GET /v1/graph/:id"},
-      {"route", "GET /v1/graph/:id/tasks"},
-      {"route", "GET /v1/graph/dangling"},
-      {"route", "GET /v1/graph/orphans"}
-    ]
-  }
+  # What a plugin outside `@clean` may still leave. Empty since the Sheets
+  # session cut and the /v1/graph move (2026-12-14): every plugin is in
+  # `@clean`. It may only shrink, so it stays empty.
+  @known_leftovers %{}
 
   @snapshot_keys [{Barkpark.Plugins.Registry, :snapshot}]
 

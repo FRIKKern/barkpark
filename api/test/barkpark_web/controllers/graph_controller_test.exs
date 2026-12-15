@@ -1267,7 +1267,7 @@ defmodule BarkparkWeb.GraphControllerTest do
 
       # Hold the single slot from the test process, exactly as an in-flight
       # derivation would.
-      {:ok, slot} = BarkparkWeb.TasksController.__acquire_graph_corpus_slot_for_test__()
+      {:ok, slot} = BarkparkWeb.GraphController.__acquire_graph_corpus_slot_for_test__()
 
       shed = conn |> authed() |> get("/v1/graph?dataset=#{@dataset}")
       assert shed.status == 503
@@ -1297,7 +1297,7 @@ defmodule BarkparkWeb.GraphControllerTest do
 
       # Releasing the slot restores service on the very next request — the cap
       # sheds load, it does not latch the route off.
-      BarkparkWeb.TasksController.__release_graph_corpus_slot_for_test__(slot)
+      BarkparkWeb.GraphController.__release_graph_corpus_slot_for_test__(slot)
 
       ok = conn |> authed() |> get("/v1/graph?dataset=#{@dataset}")
       assert ok.status == 200
@@ -1321,8 +1321,8 @@ defmodule BarkparkWeb.GraphControllerTest do
 
       task =
         Task.async(fn ->
-          {:ok, slot} = BarkparkWeb.TasksController.__acquire_graph_corpus_slot_for_test__()
-          BarkparkWeb.TasksController.__release_graph_corpus_slot_for_test__(slot)
+          {:ok, slot} = BarkparkWeb.GraphController.__acquire_graph_corpus_slot_for_test__()
+          BarkparkWeb.GraphController.__release_graph_corpus_slot_for_test__(slot)
           self()
         end)
 

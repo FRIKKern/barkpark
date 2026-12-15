@@ -167,7 +167,7 @@ defmodule Barkpark.Tasks.TwinResolver do
 
   @doc """
   Rule 3 for the TYPE-AGNOSTIC doors — the graph root resolver
-  (`BarkparkWeb.TasksController.resolve_graph_root/2`) and
+  (`BarkparkWeb.GraphController.resolve_graph_root/2`) and
   `Barkpark.Content.Graph.resolve_doc/3`, the canonical slug resolver for EVERY
   type.
 

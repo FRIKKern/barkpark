@@ -699,7 +699,7 @@ defmodule Barkpark.Content.Schema do
 
   ONE predicate, four enforcement points: the query route's `schema_public?/3`,
   the anonymous search allowlist (`DocumentsRetriever.public_type_names/2`), the
-  corpus graph's per-caller type list (`TasksController.graph_corpus/2`) and the
+  corpus graph's per-caller type list (`GraphController.graph_corpus/2`) and the
   ungated legacy schema index (`LegacyController.schemas/2`, which serves
   `fields` to anonymous readers and must show public types only).
   EXPLICITLY `"public"` only — `nil`, `"private"` and any future value are NOT
@@ -774,7 +774,7 @@ defmodule Barkpark.Content.Schema do
   @doc """
   The corpus-graph schema-visibility clamp, keyed on the PRINCIPAL — the ONE
   owner of the "which schemas may this caller see in a whole-corpus read"
-  decision. Both corpus derivations (`TasksController.derive_graph_corpus/2`,
+  decision. Both corpus derivations (`GraphController.derive_graph_corpus/2`,
   the flat `/v1/graph` twin, and `FinderLive.graph_payload/2`, the public
   finder's inline payload) MUST read through this function; a hand-copied
   derivation at a call site is exactly how the anonymous /finder leak

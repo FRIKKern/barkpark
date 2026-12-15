@@ -358,7 +358,7 @@ defmodule BarkparkWeb.ReadConnectionFaultAuthGateTest do
       arm!(:graph_orphans)
 
       # This change adds two seams inside QueryController and NOTHING else.
-      # `graph_orphans` in TasksController is deliberately still unwrapped —
+      # `graph_orphans` in GraphController is deliberately still unwrapped —
       # a rig that reds everything would red this too.
       assert_raise DBConnection.ConnectionError, fn ->
         conn |> authed() |> get("/v1/graph/orphans")

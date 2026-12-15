@@ -3061,21 +3061,22 @@ defmodule BarkparkWeb.Router do
   #
   # Static routes (orphans/dangling) MUST mount BEFORE the dynamic `/graph/:id`
   # or Phoenix matches the literals as `:id` (the documented static/dynamic
-  # disambiguation idiom, same as `/tasks/prime`). The `TasksController` keeps
-  # the `graph_orphans` / `graph_dangling` / `graph_show` actions — only the
-  # route DECLARATION moved from the plugin into core.
+  # disambiguation idiom, same as `/tasks/prime`). The actions live in the
+  # core `GraphController`, not in the `TasksController` the Tasks plugin's
+  # `register_routes/1` names, so removing Tasks leaves no route behind
+  # (decision 0021).
   scope "/v1", BarkparkWeb do
     pipe_through([:api, :require_token])
 
     # Whole-dataset graph (all nodes + all edges) — backs the Web finder's
     # interactive landing graph. MUST precede the dynamic `/graph/:id`.
-    get("/graph", TasksController, :graph_corpus)
-    get("/graph/orphans", TasksController, :graph_orphans)
-    get("/graph/dangling", TasksController, :graph_dangling)
-    get("/graph/:id", TasksController, :graph_show)
+    get("/graph", GraphController, :graph_corpus)
+    get("/graph/orphans", GraphController, :graph_orphans)
+    get("/graph/dangling", GraphController, :graph_dangling)
+    get("/graph/:id", GraphController, :graph_show)
     # Expectation reverse view (lvw-t8): tasks that cite the doc, with their
     # acceptance-criteria state. Three segments — never shadowed by `/graph/:id`.
-    get("/graph/:id/tasks", TasksController, :graph_tasks)
+    get("/graph/:id/tasks", GraphController, :graph_tasks)
 
     # The bearer describes itself: permissions, expiry and workspace seats
     # (task-7d4d405e0ee4bcbf) — what `bp whoami -o json` prints as memberships.
