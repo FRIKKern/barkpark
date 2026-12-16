@@ -52,24 +52,10 @@ describe('toPlainText — type-keyed grammar coverage', () => {
   // count in the name can never go stale.
   //
   // The pin itself STAYS a bare literal, deliberately, against this row's own
-  // suggestion to derive it from the readdir. Two reasons: `cases` is ALREADY
-  // that readdir, so `cases.length === readdirSync(...).length` is a tautology
-  // and no tripwire at all; and this exact line is a live scaffy REPLACE anchor
-  // (scaffy/commands/add-block-type.scaffy, "typekeyed corpus anchor") that
-  // bumps the pin when a new block type lands. Rewriting it would break block
-  // scaffolding to remove a guard.
+  // suggestion to derive it from the readdir: `cases` is ALREADY that readdir,
+  // so `cases.length === readdirSync(...).length` is a tautology and no
+  // tripwire at all. Bump the pin when a new block type lands.
   it(`the pd-golden fixture corpus is the pinned size (${cases.length} loaded)`, () => {
-    // scaffy:add-block-type Toc MARK:typekeyed-corpus-toc
-    // scaffy:add-block-type Steps MARK:typekeyed-corpus-steps
-    // scaffy:add-block-type Footnote MARK:typekeyed-corpus-footnote
-    // scaffy:add-block-type Expandable MARK:typekeyed-corpus-expandable
-    // scaffy:add-block-type BarChart MARK:typekeyed-corpus-bar-chart
-    // scaffy:add-block-type Equation MARK:typekeyed-corpus-equation
-    // scaffy:add-block-type CriteriaProgress MARK:typekeyed-corpus-criteria-progress
-    // scaffy:add-block-type Video MARK:typekeyed-corpus-video
-    // scaffy:add-block-type ApiEndpoint MARK:typekeyed-corpus-api-endpoint
-    // scaffy:add-block-type CodeTabs MARK:typekeyed-corpus-code-tabs
-    // scaffy:add-block-type Tabs MARK:typekeyed-corpus-tabs
     // docgates-s27: 64 -> 65 (pre-gate-badge golden seeded).
     // task-7375ba22758155fa: 65 -> 79 (the 14 schema field blocks).
     // rpu-backlog-field-embed-coverage: 79 -> 80 (embed).
@@ -103,15 +89,6 @@ describe('toPlainText — type-keyed grammar coverage', () => {
     // grown (pbw-stier-tabs): each tab's label + nested blocks' prose, the `steps` precedent
     // grown (jarl-dogfood): expandable's summary + nested blocks are reading prose
     expect(Object.keys(PROSE_GOLDEN).length).toBe(27)
-    // scaffy:add-block-type Toc MARK:typekeyed-textless-toc
-    // scaffy:add-block-type Steps MARK:typekeyed-textless-steps
-    // scaffy:add-block-type Footnote MARK:typekeyed-textless-footnote
-    // scaffy:add-block-type Expandable MARK:typekeyed-textless-expandable
-    // scaffy:add-block-type BarChart MARK:typekeyed-textless-bar-chart
-    // scaffy:add-block-type CriteriaProgress MARK:typekeyed-textless-criteria-progress
-    // scaffy:add-block-type Video MARK:typekeyed-textless-video
-    // scaffy:add-block-type ApiEndpoint MARK:typekeyed-textless-api-endpoint
-    // scaffy:add-block-type CodeTabs MARK:typekeyed-textless-code-tabs
     // docgates-s27: +pre-gate-badge (reader chrome, never authored prose).
     // task-7375ba22758155fa: +14 schema field blocks (datum rows, not prose).
     // rpu-backlog-field-embed-coverage: +embed (a target reference, not prose).

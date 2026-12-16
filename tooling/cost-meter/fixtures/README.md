@@ -1,4 +1,4 @@
-<!-- doc-tier: human | canonical-for: scaffy-duels-caps-fixtures | budget: 1500tok -->
+<!-- doc-tier: human | canonical-for: cost-meter-caps-fixtures | budget: 1500tok -->
 
 # Capabilities-manifest fixtures (ctx-compression epic)
 
@@ -22,8 +22,8 @@ current `bp` build:
 
 ```bash
 go build -o bp ./cmd/barkpark
-./bp capabilities -o json --full > tooling/scaffy-duels/fixtures/caps-full-<date>.json
-./bp capabilities -o json        > tooling/scaffy-duels/fixtures/caps-brief-<date>.json
+./bp capabilities -o json --full > tooling/cost-meter/fixtures/caps-full-<date>.json
+./bp capabilities -o json        > tooling/cost-meter/fixtures/caps-brief-<date>.json
 ```
 
 Date-stamp new captures instead of overwriting these — the pair above is the

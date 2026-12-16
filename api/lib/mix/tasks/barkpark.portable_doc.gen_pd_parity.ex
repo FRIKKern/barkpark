@@ -84,7 +84,6 @@ defmodule Mix.Tasks.Barkpark.PortableDoc.GenPdParity do
   # emitter's trims are no-ops and the frozen bytes are stable. Alias members share
   # a field shape but carry their own `"type"` so the alias-dispatch path is real.
   @inputs %{
-    # scaffy:add-block-type Tabs MARK:parity-input-tabs
     "tabs" => %{
       "type" => "tabs",
       "tabs" => [
@@ -108,7 +107,6 @@ defmodule Mix.Tasks.Barkpark.PortableDoc.GenPdParity do
         }
       ]
     },
-    # scaffy:add-block-type CodeTabs MARK:parity-input-code-tabs
     "code-tabs" => %{
       "type" => "code-tabs",
       "syncKey" => "lang",
@@ -117,7 +115,6 @@ defmodule Mix.Tasks.Barkpark.PortableDoc.GenPdParity do
         %{"label" => "Go", "language" => "go", "value" => "fmt.Println(1)"}
       ]
     },
-    # scaffy:add-block-type ApiEndpoint MARK:parity-input-api-endpoint
     "api-endpoint" => %{
       "type" => "api-endpoint",
       "method" => "POST",
@@ -126,14 +123,12 @@ defmodule Mix.Tasks.Barkpark.PortableDoc.GenPdParity do
         %{"name" => "dataset", "in" => "path", "type" => "string", "required" => true}
       ]
     },
-    # scaffy:add-block-type Video MARK:parity-input-video
     "video" => %{
       "type" => "video",
       "src" => "https://ex.com/demo.mp4",
       "poster" => "https://ex.com/demo-poster.jpg",
       "captions" => [%{"lang" => "en", "src" => "https://ex.com/en.vtt"}]
     },
-    # scaffy:add-block-type CriteriaProgress MARK:parity-input-criteria-progress
     "criteria-progress" => %{
       "type" => "criteria-progress",
       "rows" => [
@@ -141,9 +136,7 @@ defmodule Mix.Tasks.Barkpark.PortableDoc.GenPdParity do
         %{"label" => "File child tasks", "met" => 5, "total" => 5}
       ]
     },
-    # scaffy:add-block-type Equation MARK:parity-input-equation
     "equation" => %{"type" => "equation", "tex" => "E = mc^2", "display" => true},
-    # scaffy:add-block-type BarChart MARK:parity-input-bar-chart
     "bar-chart" => %{
       "type" => "bar-chart",
       "bars" => [
@@ -153,7 +146,6 @@ defmodule Mix.Tasks.Barkpark.PortableDoc.GenPdParity do
       ],
       "values" => true
     },
-    # scaffy:add-block-type Expandable MARK:parity-input-expandable
     "expandable" => %{
       "type" => "expandable",
       "summary" => "Show the full trace",
@@ -165,7 +157,6 @@ defmodule Mix.Tasks.Barkpark.PortableDoc.GenPdParity do
         }
       ]
     },
-    # scaffy:add-block-type Footnote MARK:parity-input-footnote
     "footnote" => %{
       "type" => "footnote",
       "notes" => [
@@ -173,7 +164,6 @@ defmodule Mix.Tasks.Barkpark.PortableDoc.GenPdParity do
         %{"id" => "fn2", "text" => "You always feel progress."}
       ]
     },
-    # scaffy:add-block-type Steps MARK:parity-input-steps
     "steps" => %{
       "type" => "steps",
       "steps" => [
@@ -189,7 +179,6 @@ defmodule Mix.Tasks.Barkpark.PortableDoc.GenPdParity do
         %{"title" => "Stamp evidence"}
       ]
     },
-    # scaffy:add-block-type Toc MARK:parity-input-toc
     "toc" => %{
       "type" => "toc",
       "items" => [
@@ -200,7 +189,6 @@ defmodule Mix.Tasks.Barkpark.PortableDoc.GenPdParity do
       "depth" => 2,
       "numbered" => true
     },
-    # scaffy:add-block-type Blockquote MARK:parity-input-blockquote
     # Grown (pbw-w1): a semantic attributed quotation — `content` inline array +
     # `cite`. Exercises the PdBlockquote article path (`<blockquote><p>…</p><cite>`)
     # that the JS `blockquote` emitter is proven shape-equal to.
@@ -211,7 +199,6 @@ defmodule Mix.Tasks.Barkpark.PortableDoc.GenPdParity do
       ],
       "cite" => "Alan Kay"
     },
-    # scaffy:add-block-type Filetree MARK:parity-input-filetree
     # W7 grow (D78): verbatim box-glyph tree lines exercising ALL THREE
     # annotation markers (● / ○ / ✕) plus the optional legend row.
     "filetree" => %{
@@ -223,7 +210,6 @@ defmodule Mix.Tasks.Barkpark.PortableDoc.GenPdParity do
           "└── starter_stub.ex ✕ removed",
       "legend" => "● created · ○ injected · ✕ removed"
     },
-    # scaffy:add-block-type Diff MARK:parity-input-diff
     # W7 grow (D75/D77): a small REAL unified diff — git file headers (dropped
     # from counting; the `+++` transition emits the bold path sub-header), one
     # verbatim `@@` hunk header, context + removed + added rows, and the

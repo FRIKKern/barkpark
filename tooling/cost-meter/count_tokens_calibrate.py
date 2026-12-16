@@ -7,7 +7,7 @@ step (charter decision 5). METER.md bans tiktoken/chars-4 — the ONLY legal cou
 POST /v1/messages/count_tokens against a pinned model id.
 
 WHAT IT DOES
-    Reads the committed wave-1 fixtures (tooling/scaffy-duels/fixtures/):
+    Reads the committed wave-1 fixtures (tooling/cost-meter/fixtures/):
         caps-full  — full 142-command manifest (the un-projected baseline)
         caps-brief — BRIEF-KEEP-LIST v1 as array-of-tuples JSON (the SHIPPED encoding)
     and derives, in memory, four more encodings of the SAME brief keep-list fields

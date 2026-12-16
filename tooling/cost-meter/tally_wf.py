@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """tally_wf.py — meter a whole workflow's agent transcripts into one $/token tally.
 
-Cost standard: tooling/scaffy-duels/METER.md (the §2 verified formula, TTL-aware
+Cost standard: tooling/cost-meter/METER.md (the §2 verified formula, TTL-aware
 cache-write pricing). Filed under bp task grb-append-e4-e6-scoreboard-rows
 (append measured E4/E6 rows to /papers/epic-cycle-research-program-abcde).
 

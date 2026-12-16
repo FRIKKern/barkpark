@@ -3063,8 +3063,8 @@ func doRequestStreamCT(method, rawURL string, headers map[string]string, body io
 }
 
 // doRequest performs the HTTP call and returns status + body. It is the
-// three-value form 30 call sites across seed/migrate/paper/vercel/tinker/
-// scaffy/builtins compile against; it discards the Content-Type that
+// three-value form the seed/migrate/paper/vercel/tinker/builtins call sites
+// compile against; it discards the Content-Type that
 // doRequestCT reads, so none of them had to change when the screen started
 // needing the header.
 func doRequest(method, rawURL string, headers map[string]string, body []byte) (int, []byte, error) {

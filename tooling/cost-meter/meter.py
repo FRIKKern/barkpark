@@ -401,7 +401,7 @@ def cmd_verify(paths):
     #
     # IT IS KEYED TO THE CORPUS, NOT TO THE ARGUMENT. Matching `walked_dirs`
     # against CORPUS_DIR exactly was a fail-open the assertion itself
-    # introduced: `verify tooling/scaffy-duels/` walks the same 34 envelopes
+    # introduced: `verify tooling/cost-meter/` walks the same 34 envelopes
     # recursively, and the drift check silently did not apply — a CI job wired
     # to the parent path would have carried the gate's name and none of its
     # force. So the trigger is "did this run cover the corpus", and the COUNT
@@ -585,7 +585,7 @@ def cmd_self_test():
         assert n is not None, f"METER.md publishes no assertable population: {why}"
 
     # THE POPULATION ASSERTION MUST FIRE FROM AN ANCESTOR PATH TOO. Keying it to
-    # an exact CORPUS_DIR argument was a fail-open: `verify tooling/scaffy-duels/`
+    # an exact CORPUS_DIR argument was a fail-open: `verify tooling/cost-meter/`
     # walks the same envelopes and the drift check quietly did not apply, so a CI
     # job wired to the parent would have carried the gate's name and none of its
     # force. Proven by RUNNING both paths, not by reading the condition.

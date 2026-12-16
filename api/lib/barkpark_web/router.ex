@@ -1353,15 +1353,13 @@ defmodule BarkparkWeb.Router do
     plug(BarkparkWeb.Plugs.RequireWritePermission)
   end
 
-  # scaffy:zone router-pipelines (ensure-router-zones) -- stable head anchor
-  # for NEW pipeline definitions: add your `pipeline :name do ... end` block
+  # NEW pipeline definitions: add your `pipeline :name do ... end` block
   # DIRECTLY BELOW this comment. Pipeline definitions are POSITION-FREE --
   # each compiles to a named private plug referenced by name from
   # `pipe_through`, so a block landing here can never change route matching
   # (proof in-tree: :media_processing_callback is defined mid-scopes far
   # below and works). Ordering INSIDE a pipeline (plug order) is that
-  # pipeline's own documented contract -- read its comments. Sweeps: move
-  # this comment only whole, on its own lines. MARK:zone-router-pipelines
+  # pipeline's own documented contract -- read its comments.
 
   pipeline :scoped_roster_admin do
     plug(BarkparkWeb.Plugs.RefuseScopedAdminToken)
@@ -1923,10 +1921,9 @@ defmodule BarkparkWeb.Router do
     plugin_routes(scope: :github_webhook)
   end
 
-  # scaffy:zone plugin-buckets (ensure-router-zones) -- stable head anchor
-  # for NEW plugin auth-bucket wrappers (`scope ... plugin_routes(scope:
-  # :x)`; the matching `pipeline` goes in the router-pipelines zone above):
-  # add the wrapper DIRECTLY BELOW this comment. Ordering contract this
+  # NEW plugin auth-bucket wrappers (`scope ... plugin_routes(scope: :x)`;
+  # the matching `pipeline` goes with the pipeline definitions above): add
+  # the wrapper DIRECTLY BELOW this comment. Ordering contract this
   # position guards: /v1/plugins-mounted wrappers are order-free among
   # themselves (plugin paths are slug-disjoint), and a ROOT-mounted
   # (`scope "/v1"`) wrapper landing here sits BEFORE the :token_root /
@@ -1934,8 +1931,7 @@ defmodule BarkparkWeb.Router do
   # dynamic `/tickets/:id` stays the LAST root-mounted match and operator
   # statics keep winning (the static-before-dynamic pin in those blocks'
   # comments). NEVER declare a bucket after :ticket_key. Per-route plugin
-  # adds do NOT belong here -- they auto-fold via register_routes/1. Sweeps:
-  # move this comment only whole, on its own lines. MARK:zone-plugin-buckets
+  # adds do NOT belong here -- they auto-fold via register_routes/1.
 
   # ── Plugin-contributed routes — token-gated, ROOT-mounted (`auth: :token_root`) ─
   # Root-mounted sibling of the `:token` bucket above: same `[:api, :require_token]`
@@ -4295,8 +4291,7 @@ defmodule BarkparkWeb.Router do
 
   # The Media library's "New folder" (task-c09196a99fad3d3a), on the
   # cookie-aware :scoped_media_mutate rather than :scoped_mutate, which stays
-  # token-only. Its own block so the upload block below keeps the exact bytes
-  # scaffy's ensure-router-zones template anchors on.
+  # token-only. Its own block, separate from the upload block below.
   scope "/w/:workspace_slug/p/:project_slug", BarkparkWeb do
     pipe_through(:scoped_media_mutate)
 
@@ -4314,8 +4309,7 @@ defmodule BarkparkWeb.Router do
     delete("/v1/media/:dataset/:id", V1.MediaController, :delete)
   end
 
-  # scaffy:zone scoped-mirrors (ensure-router-zones) -- stable tail anchor
-  # for NEW workspace-scoped mirror scopes: add your
+  # NEW workspace-scoped mirror scopes: add your
   # `scope "/w/:workspace_slug/p/:project_slug" ...` block DIRECTLY BELOW
   # this comment. Ordering contract this position guards: every mirror above
   # owns a disjoint `/v1/<noun>` suffix, so a new mirror is order-neutral
@@ -4326,8 +4320,7 @@ defmodule BarkparkWeb.Router do
   # swallows a later literal -- and (b) it is NEVER a `/studio`-suffixed
   # scope: the `/w/:ws/p/:proj/studio/:dataset` back-compat wildcard far
   # above swallows those, so studio scopes are declared BEFORE that wildcard,
-  # beside the scoped plugin scopes. Sweeps: move this comment only whole,
-  # on its own lines. MARK:zone-scoped-mirrors
+  # beside the scoped plugin scopes.
 
   # Dataset delete (task-a944250b938671bd): an owner/admin seat removes one
   # throwaway dataset and everything under it. `production` is refused in the

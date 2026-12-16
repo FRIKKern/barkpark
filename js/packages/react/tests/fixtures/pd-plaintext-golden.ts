@@ -122,25 +122,18 @@ export const TEXTLESS_SKIP: Record<string, string> = {
   localizedText: 'schema field datum — per-language value rows of a localized field, not prose',
   'pre-gate-badge':
     'reader-synthesised provenance chrome (#17199) — minted by PreGateRegister.annotate/3, never authored and never stored, so its one-line label is surface furniture rather than reading-flow prose (same textless family as byline/eyebrow chrome)',
-  // scaffy:add-block-type CodeTabs MARK:plaintext-skip-code-tabs
   'code-tabs':
     'per-language code snippets behind a tab switcher — chrome/UI, no reading-flow prose (same textless family as code/terminal)',
-  // scaffy:add-block-type ApiEndpoint MARK:plaintext-skip-api-endpoint
   'api-endpoint':
     'structured endpoint card — method/path/params table, no reading-flow prose (same textless family as table/sheet)',
-  // scaffy:add-block-type Video MARK:plaintext-skip-video
   video:
     'media embed — a native <video> file, no reading-flow prose (same textless family as image/asciicast)',
-  // scaffy:add-block-type CriteriaProgress MARK:plaintext-skip-criteria-progress
   'criteria-progress':
     'attrs-derived met/total rollup (labels + numeric fractions) — no reading-flow prose, same textless family as bar-chart/chart/heatmap',
-  // scaffy:add-block-type BarChart MARK:plaintext-skip-bar-chart
   'bar-chart':
     'attrs-derived categorical counts (labels + numeric values) — no reading-flow prose, same textless family as chart/heatmap',
-  // scaffy:add-block-type Expandable MARK:plaintext-skip-expandable
   // (expandable moved to PROSE_GOLDEN — jarl-dogfood silent-drop sweep: its
-  // summary + nested blocks ARE reading-flow prose; the marker stays for scaffy.)
-  // scaffy:add-block-type Toc MARK:plaintext-skip-toc
+  // summary + nested blocks ARE reading-flow prose.)
   toc: 'navigation apparatus — its items are anchors DUPLICATING heading text already extracted from the headings themselves; including it would double every heading in excerpts/search',
   // ── structural / interactive ──────────────────────────────────────────────
   divider: 'structural rule — a decorative separator, carries no text',

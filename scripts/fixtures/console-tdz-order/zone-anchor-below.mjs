@@ -18,7 +18,7 @@ await import("node:path");
 
 const LATE_FIXTURE = 2;
 
-// scaffy:zone console-tests (ensure-console-hook-zones) -- stable TAIL anchor
-// Sweeps: move this comment only whole, on its own lines. MARK:zone-console-tests
+// console-tests zone -- stable TAIL anchor
+// Move this comment only whole, on its own lines. ANCHOR:console-tests
 
 export { LATE_FIXTURE };

@@ -15,7 +15,6 @@ import { REGISTERED_TYPES } from '../src/blocks/registry'
 // expected wrapper. Count via Object.keys(DISPATCH) — never trust a literal.
 const CASES: Array<{ type: string; block: Block; marker: string }> = [
   { type: 'heading', block: { type: 'heading', level: 2, text: 'Title' }, marker: '<h2' },
-  // scaffy:add-block-type Tabs MARK:js-case-tabs
   {
     type: 'tabs',
     block: {
@@ -37,7 +36,6 @@ const CASES: Array<{ type: string; block: Block; marker: string }> = [
     },
     marker: 'bp-tabs',
   },
-  // scaffy:add-block-type CodeTabs MARK:js-case-code-tabs
   {
     type: 'code-tabs',
     block: {
@@ -50,7 +48,6 @@ const CASES: Array<{ type: string; block: Block; marker: string }> = [
     },
     marker: 'bp-code-tabs',
   },
-  // scaffy:add-block-type ApiEndpoint MARK:js-case-api-endpoint
   {
     type: 'api-endpoint',
     block: {
@@ -61,7 +58,6 @@ const CASES: Array<{ type: string; block: Block; marker: string }> = [
     },
     marker: 'bp-api-endpoint',
   },
-  // scaffy:add-block-type Video MARK:js-case-video
   {
     type: 'video',
     block: {
@@ -72,7 +68,6 @@ const CASES: Array<{ type: string; block: Block; marker: string }> = [
     },
     marker: '<video',
   },
-  // scaffy:add-block-type CriteriaProgress MARK:js-case-criteria-progress
   {
     type: 'criteria-progress',
     block: {
@@ -84,9 +79,7 @@ const CASES: Array<{ type: string; block: Block; marker: string }> = [
     },
     marker: 'bp-criteria-progress',
   },
-  // scaffy:add-block-type Equation MARK:js-case-equation
   { type: 'equation', block: { type: 'equation', tex: 'E = mc^2' }, marker: 'bp-equation' },
-  // scaffy:add-block-type BarChart MARK:js-case-bar-chart
   {
     type: 'bar-chart',
     block: {
@@ -98,7 +91,6 @@ const CASES: Array<{ type: string; block: Block; marker: string }> = [
     },
     marker: 'bp-bar-chart',
   },
-  // scaffy:add-block-type Expandable MARK:js-case-expandable
   {
     type: 'expandable',
     block: {
@@ -109,13 +101,11 @@ const CASES: Array<{ type: string; block: Block; marker: string }> = [
     },
     marker: 'bp-expandable',
   },
-  // scaffy:add-block-type Footnote MARK:js-case-footnote
   {
     type: 'footnote',
     block: { type: 'footnote', notes: [{ id: 'fn1', text: 'A reference note.' }] },
     marker: 'bp-footnote',
   },
-  // scaffy:add-block-type Steps MARK:js-case-steps
   {
     type: 'steps',
     block: {
@@ -130,7 +120,6 @@ const CASES: Array<{ type: string; block: Block; marker: string }> = [
     },
     marker: 'bp-steps',
   },
-  // scaffy:add-block-type Toc MARK:js-case-toc
   {
     type: 'toc',
     block: {
@@ -139,7 +128,6 @@ const CASES: Array<{ type: string; block: Block; marker: string }> = [
     },
     marker: 'bp-toc',
   },
-  // scaffy:add-block-type Blockquote MARK:js-case-blockquote
   {
     type: 'blockquote',
     block: {
@@ -194,7 +182,6 @@ const CASES: Array<{ type: string; block: Block; marker: string }> = [
     },
     marker: '<ol>',
   },
-  // scaffy:add-block-type Filetree MARK:js-case-filetree
   {
     type: 'filetree',
     block: {
@@ -204,7 +191,6 @@ const CASES: Array<{ type: string; block: Block; marker: string }> = [
     },
     marker: 'bp-filetree',
   },
-  // scaffy:add-block-type Diff MARK:js-case-diff
   {
     type: 'diff',
     block: {
@@ -669,24 +655,10 @@ describe('PortableDoc — the type-keyed renderer', () => {
     const authored = CASES.map((c) => c.type).sort()
     const registered = [...REGISTERED_TYPES].sort()
     expect(authored).toEqual(registered)
-    // scaffy:add-block-type Diff MARK:js-count-diff
-    // scaffy:add-block-type Filetree MARK:js-count-filetree
-    // scaffy:add-block-type Blockquote MARK:js-count-blockquote
-    // 49 canonical/aliased emitters from the scaffy census + 6 authoring-drift
+    // 49 canonical/aliased emitters from the original census + 6 authoring-drift
     // aliases (bulletList / bullet_list / bulleted-list / bulleted_list /
     // numbered_list / quote) added by pbw-w1 = 55, + the 4 h-tag/ordered-list
     // drift aliases (h1 / h2 / h3 / ordered-list) added by charter D57.
-    // scaffy:add-block-type Toc MARK:js-count-toc
-    // scaffy:add-block-type Steps MARK:js-count-steps
-    // scaffy:add-block-type Footnote MARK:js-count-footnote
-    // scaffy:add-block-type Expandable MARK:js-count-expandable
-    // scaffy:add-block-type BarChart MARK:js-count-bar-chart
-    // scaffy:add-block-type Equation MARK:js-count-equation
-    // scaffy:add-block-type CriteriaProgress MARK:js-count-criteria-progress
-    // scaffy:add-block-type Video MARK:js-count-video
-    // scaffy:add-block-type ApiEndpoint MARK:js-count-api-endpoint
-    // scaffy:add-block-type CodeTabs MARK:js-count-code-tabs
-    // scaffy:add-block-type Tabs MARK:js-count-tabs
     // + 1: field-number (B085) React emitter (pbw-fix-field-number-react).
     // + 1: pre-gate-badge (#17199's reader-synthesised badge; docgates-s27).
     expect(registered).toHaveLength(76)
