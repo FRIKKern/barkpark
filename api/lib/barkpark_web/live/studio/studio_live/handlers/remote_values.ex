@@ -646,6 +646,43 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RemoteValues do
   end
 
   @doc """
+  After any landed write of this socket (`Shared.do_autosave/4`, `written`
+  is what it posted): each free-text field the history knows whose stored
+  value is now the one written, and not the field's latest value, gets it
+  as its `:own` (task-74fe5f8efdeb850f).
+
+  A refused title stays in the form (`Fields.keep_unsaved_values`). An
+  array op, a tree pick or a form save then writes it, while the field's
+  `:own` stayed at the older title, and the next title post was merged
+  from that: a word the person deleted came back, or a typed one twice.
+  A field held over a store that moved (its written value is not the
+  stored one) is left as it was. `settle/5` runs after this for a field's
+  own post and has the last word on it.
+  """
+  def wrote(socket, before, written) when is_map(written) do
+    doc = socket.assigns[:editor_doc]
+
+    if socket.assigns[:save_status] == "Saved" and is_map(doc) and
+         doc != before.assigns[:editor_doc] do
+      socket
+      |> history()
+      |> Enum.reduce(socket, fn {key, entries}, s ->
+        value = stored_value(doc, key)
+
+        if free_text_at?(socket.assigns[:editor_schema], key) and is_binary(value) and
+             value == value_at(written, key) and
+             not match?({_, ^value, _}, latest(entries)),
+           do: remember_own(s, key, value),
+           else: s
+      end)
+    else
+      socket
+    end
+  end
+
+  def wrote(socket, _before, _written), do: socket
+
+  @doc """
   The `_bp_seen` a form starts from when it is drawn (task-f18af43e26e46ff4):
   per free-text field, the number of the latest value the server holds for
   it, which is what a form drawn now shows. A form that was not on the page

@@ -529,7 +529,11 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
         |> assign(save_status: "Read-only")
 
       true ->
-        RefusedSave.write(socket, params, trigger, &autosave_write(&1, &2, &3, origin))
+        # Every save path of this socket tells the page's text history what
+        # it wrote, not only a field's own post (task-74fe5f8efdeb850f).
+        socket
+        |> RefusedSave.write(params, trigger, &autosave_write(&1, &2, &3, origin))
+        |> RemoteValues.wrote(socket, params)
     end
   end
 
