@@ -79,4 +79,42 @@ defmodule Barkpark.Search.QueryParserTest do
     map = QueryParser.parse("a -b") |> QueryParser.to_map()
     assert map == %{terms: ["a"], phrases: [], excludes: ["b"], prefixes: []}
   end
+
+  describe "an unclosed quote" do
+    test "a lone opening quote is dropped from the words it touches" do
+      parsed = QueryParser.parse(~s("press release))
+      assert parsed.terms == ["press", "release"]
+      assert parsed.phrases == []
+      assert parsed.excludes == []
+    end
+
+    test "a lone quote at either end of one word is dropped" do
+      assert QueryParser.parse(~s("press)).terms == ["press"]
+      assert QueryParser.parse(~s(press")).terms == ["press"]
+    end
+
+    test "a hyphen before a lone quote still excludes the word" do
+      parsed = QueryParser.parse(~s(news -"press))
+      assert parsed.terms == ["news"]
+      assert parsed.excludes == ["press"]
+    end
+
+    test "a closed phrase is kept and only the stray quote after it is dropped" do
+      parsed = QueryParser.parse(~s("a b" "c))
+      assert parsed.phrases == ["a b"]
+      assert parsed.terms == ["c"]
+    end
+
+    test "a lone quote on its own is no word at all" do
+      parsed = QueryParser.parse(~s(press " release))
+      assert parsed.terms == ["press", "release"]
+      assert QueryParser.parse(~s(")).terms == []
+    end
+
+    test "a lone quote before a prefix keeps the prefix" do
+      parsed = QueryParser.parse(~s("pres*))
+      assert parsed.prefixes == ["pres"]
+      assert parsed.terms == []
+    end
+  end
 end
