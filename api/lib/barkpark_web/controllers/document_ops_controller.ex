@@ -163,15 +163,25 @@ defmodule BarkparkWeb.DocumentOpsController do
     end
   end
 
+  # The raw lookup is only the presence check (a miss is a 404). The schema that
+  # rides along as `:field_revs_schema` reaches Envelope field redaction, so it
+  # comes from the redaction resolver instead.
   defp document_opts(conn, type, dataset, opts) do
     case Content.get_schema(type, dataset, opts) do
-      {:ok, schema} ->
+      {:ok, _schema} ->
         if DocumentContract.representation(conn) == :v0_2,
-          do: Keyword.put(opts, :field_revs_schema, schema),
+          do: field_revs_schema(type, dataset, opts),
           else: opts
 
       _ ->
         nil
+    end
+  end
+
+  defp field_revs_schema(type, dataset, opts) do
+    case Content.Schema.get_schema_for_redaction(type, dataset, opts) do
+      {:ok, schema} -> Keyword.put(opts, :field_revs_schema, schema)
+      :error -> nil
     end
   end
 
