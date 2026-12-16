@@ -165,8 +165,15 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.TextConfirmed do
 
   defp seen_oks(_seen), do: %{}
 
-  defp rich_known?(oks, name, stored),
-    do: Map.get(oks, name) == rich_digest(stored)
+  # Known only by a digest the page holds: the store's digest of a value it
+  # does not draw is nil, and an absent (or null) ok must not match it
+  # (task-c517e7ac492f9fe7). A nil store has a digest, that of "".
+  defp rich_known?(oks, name, stored) do
+    case Map.fetch(oks, name) do
+      {:ok, ok} when is_binary(ok) -> ok == rich_digest(stored)
+      _ -> false
+    end
+  end
 
   @doc """
   Another editor's save taken over `before` (`Lifecycle.doc_updated/2`, or
