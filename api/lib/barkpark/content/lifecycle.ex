@@ -232,7 +232,7 @@ defmodule Barkpark.Content.Lifecycle do
   defp do_publish_document(published_doc_id, type, dataset, opts) do
     did = DraftId.draft_id(published_doc_id)
     pid = DraftId.published_id(published_doc_id)
-    {expected_rev, opts} = Keyword.pop(opts, :expected_draft_rev)
+    expected_rev = Keyword.get(opts, :expected_draft_rev)
 
     case Content.get_document(did, type, dataset, opts) do
       {:ok, draft} ->

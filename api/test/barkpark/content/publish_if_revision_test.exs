@@ -12,6 +12,20 @@ defmodule Barkpark.Content.PublishIfRevisionTest do
   alias Barkpark.{Content, Repo}
   alias Barkpark.Content.{Document, Errors}
 
+  defmodule VanishBeforeLock do
+    @moduledoc false
+    def lifecycle_hooks, do: %{before_publish: [&__MODULE__.run/1]}
+
+    def run(payload) do
+      case Process.get(:publish_if_rev_vanish) do
+        fun when is_function(fun, 1) -> fun.(payload)
+        _ -> :ok
+      end
+
+      :ok
+    end
+  end
+
   @ds "production"
   @type_name "publish_if_rev"
   @live_type "publish_if_rev_live"
@@ -199,5 +213,36 @@ defmodule Barkpark.Content.PublishIfRevisionTest do
              Content.apply_mutations([op.(%{"ifRevisionID" => "stale"})], @ds, opts)
 
     assert {:ok, {_tx, [%{operation: "noop"}]}} = Content.apply_mutations([op.(%{})], @ds, opts)
+  end
+
+  test "a draft that vanishes before locking still answers 412 without aborting the batch",
+       %{opts: opts} do
+    rev = draft!("pir-vanish", "v", opts)
+
+    {1, _} =
+      Repo.update_all(
+        from(d in Document, where: d.doc_id == "drafts.pir-vanish"),
+        set: [type: @live_type]
+      )
+
+    previous = Barkpark.PluginEnv.capture()
+
+    Barkpark.PluginEnv.put!(
+      Enum.map(Barkpark.Plugins.Registry.all(), & &1.module) ++ [VanishBeforeLock]
+    )
+
+    Process.put(:publish_if_rev_vanish, fn _payload ->
+      Repo.delete_all(from(d in Document, where: d.doc_id == "drafts.pir-vanish"))
+    end)
+
+    on_exit(fn ->
+      Process.delete(:publish_if_rev_vanish)
+      Barkpark.PluginEnv.restore(previous)
+    end)
+
+    op = %{"publish" => %{"id" => "pir-vanish", "type" => @live_type, "ifRevisionID" => rev}}
+
+    assert {:error, {:rev_mismatch, details}} = Content.apply_mutations([op], @ds, opts)
+    assert %{expected: ^rev, actual: nil, id: "drafts.pir-vanish", index: 0} = details
   end
 end
