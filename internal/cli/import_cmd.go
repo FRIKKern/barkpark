@@ -320,17 +320,17 @@ func runImport(out *writer, g globals, ctx manifest.Context, args []string) int 
 		}
 		if importCollides(r, existing) {
 			r.Action = "overwrite"
-			if r.inflight {
-				continue
-			}
 			// The asset document of a file this import uploads is created by
 			// the upload, so it is overwritten on every run, not refused.
 			// --missing skips every other row the target already holds, as
-			// Sanity's `dataset import --missing` does.
+			// Sanity's `dataset import --missing` does, including a row an
+			// earlier run sent without an answer: someone else may have
+			// written that id since. Without --missing such a row is
+			// overwritten, not refused as a collision with its own write.
 			if media == nil || !media.owns(r) {
 				if missing {
 					r.Action = "skip"
-				} else {
+				} else if !r.inflight {
 					collisions = append(collisions, r.ID)
 				}
 			}
