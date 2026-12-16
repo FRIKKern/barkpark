@@ -11,8 +11,8 @@ defmodule BarkparkWeb.MetaController do
   is answered the same way, with or without an `Authorization` header:
 
     * no `?dataset=` → `currentDatasetSchemaHash` is `%{}`. The route lists no
-      dataset names; a caller that needs its datasets lists them on a token
-      route (`/v1/datasets`).
+      dataset names; a caller that needs its datasets lists them with a
+      bearer at `GET /api/workspaces/:workspace_slug/projects/:project_slug/datasets`.
     * `?dataset=<name>` → that dataset's 16-hex hash (Default-confined). The
       JS SDK's `handshake()` always sends `?dataset=`; the CLI (`whoami`,
       `connect`) reads only the time, version window and `production`.
