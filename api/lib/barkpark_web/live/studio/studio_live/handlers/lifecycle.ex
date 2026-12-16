@@ -10,6 +10,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Lifecycle do
   import Phoenix.LiveView
 
   alias Barkpark.Content
+  alias BarkparkWeb.Studio.Desk.ViewerRestore.RowTags
   alias BarkparkWeb.Studio.PresenceState
   alias BarkparkWeb.Studio.StudioLive.Shared.Paper
   alias BarkparkWeb.Studio.StudioLive.ViewerClamp
@@ -404,8 +405,13 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Lifecycle do
       # A row the other editor removed stays removed, one it added stays,
       # and its move stands; A's words in a removed one A changed go to the
       # banner (`RemovedRows`, task-4e5a5f644b7c38cc, task-12aac8153ae09b62,
-      # task-f9073c4c560099a3).
-      {mine, clashed, lost} = removed_rows(mine, clashed, base, theirs)
+      # task-f9073c4c560099a3), and a row B appended to a keyless list stays
+      # (task-04dde6cc65825a60). A list a demoted viewer's row tags track
+      # is restored by them (`ViewerRestore.RowTags`), so B's tail is not
+      # appended to it here.
+      tags = socket.assigns[:desk_row_tags]
+      tracked? = &RowTags.has_any_path?(tags, [&1])
+      {mine, clashed, lost} = removed_rows(mine, clashed, base, theirs, tracked?)
 
       form = Map.merge(theirs, Map.filter(mine, fn {key, _} -> Map.has_key?(local, key) end))
       changed? = Shared.widget_values_changed?(schema, local, form)
@@ -449,12 +455,15 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Lifecycle do
   # A list that, without the rows theirs removed and with the rows it
   # added, is theirs no longer clashes: A's words in the removed rows are
   # in `lost`.
-  defp removed_rows(mine, clashed, base, theirs) do
+  defp removed_rows(mine, clashed, base, theirs, tracked?) do
     Enum.reduce(mine, {mine, clashed, []}, fn {key, value}, {mine, clashed, lost} ->
       {b, t} = {Map.get(base, key), Map.get(theirs, key)}
       {rows, words} = RemovedRows.drop(key, value, b, t)
 
-      case rows |> RemovedRows.add(b, t) |> RemovedRows.order(b, t) do
+      case rows
+           |> RemovedRows.add(b, t)
+           |> RemovedRows.order(b, t)
+           |> then(&if(tracked?.(key), do: &1, else: RemovedRows.appended(&1, b, t))) do
         ^value ->
           {mine, clashed, lost}
 

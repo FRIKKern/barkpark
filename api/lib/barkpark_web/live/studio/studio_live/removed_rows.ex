@@ -47,6 +47,12 @@ defmodule BarkparkWeb.Studio.StudioLive.RemovedRows do
 
   Rows are read by `_key`, as `MergedRows` reads them: only a list whose
   `_key`s are unique in all three, and never a keyless row.
+
+  A keyless list is read only for B's append (`appended/3`,
+  task-04dde6cc65825a60): B kept every row the base held, in place, and
+  added rows after them, and A's list holds as many rows as the base. A's
+  form takes B's tail rows after A's own, so A's next post does not delete
+  them unseen. Any other keyless change keeps its clash.
   """
 
   @doc """
@@ -167,6 +173,23 @@ defmodule BarkparkWeb.Studio.StudioLive.RemovedRows do
   end
 
   defp add_in(mine, _base, _theirs, _moved), do: mine
+
+  @doc """
+  `mine` with the rows `theirs` appended to a keyless `base`, when `theirs`
+  is `base` with rows after it and `mine` holds as many rows as `base`.
+  A keyed list is `add/3`'s.
+  """
+  def appended(mine, base, theirs)
+      when is_list(mine) and is_list(base) and is_list(theirs) do
+    n = length(base)
+
+    if not Enum.all?([mine, base, theirs], &keyed?/1) and length(mine) == n and
+         length(theirs) > n and Enum.take(theirs, n) == base,
+       do: mine ++ Enum.drop(theirs, n),
+       else: mine
+  end
+
+  def appended(mine, _base, _theirs), do: mine
 
   @doc """
   `mine` with the rows it shares with `theirs` in theirs' order, when `mine`

@@ -278,6 +278,22 @@ defmodule BarkparkWeb.Studio.LiveKeylessRowTest do
       assert told?(a)
     end
 
+    # task-04dde6cc65825a60 (#31256). B only appends: A's form takes B's
+    # tail row, so A's next post does not delete it unseen.
+    test "#{surface} dirty control: B appends a row: the list is not held whole", c do
+      {a, inputs, seen} = live_page(c, @surface, rows(:keyless, "n1", "n2"))
+      dirty(a, &List.update_at(&1, 0, fn r -> Map.put(r, "note", "n1 A") end))
+
+      store(c, rows(:keyless, "n1", "n2") ++ [keyless("n3")])
+      assert eventually(fn -> told?(a) end), "B's frame raised no banner: no test"
+
+      {inputs, seen} = remote_taken(a, inputs, seen, @n0)
+      a_posts(a, Map.put(inputs, @n0, "n1 A"), seen, "n1 AX", @n0)
+
+      # On main: ["n1 AX", "n2"], B's n3 gone and no banner.
+      assert eventually(fn -> doc_notes(c) == ["n1 AX", "n2", "n3"] end), inspect(doc_notes(c))
+    end
+
     # The shift starts at B's row in front, though B also changed a row
     # after it: no index is noted.
     test "#{surface} dirty: A typed in r1, B adds a row in front and edits the last: noted at no index",
