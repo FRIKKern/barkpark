@@ -48,6 +48,7 @@ defmodule Barkpark.Content.ReadOnlyFields do
   alias Barkpark.Content.FieldVisibility
   alias Barkpark.Content.Forms
   alias Barkpark.Content.RichTextFormat
+  alias Barkpark.Content.Today
   alias Barkpark.PortableDoc.{BodyWalk, FieldVocabulary}
 
   @doc """
@@ -75,9 +76,15 @@ defmodule Barkpark.Content.ReadOnlyFields do
   end
 
   @doc "Check a Studio write against the stored record before it reaches the writer."
+  #
+  # An array member the write adds is compared with what a new member starts
+  # with (`Forms.member_start/1`: defaults and the member's `initialValue`), its
+  # `"$today"` resolved in the write's workspace zone, else the schema's
+  # (task-4a676e4c83835f8f). So a locked field the Studio's "Add item" filled
+  # saves, and any other value in it is still a change.
   def check_desk(type, previous, attrs, dataset, opts) do
     with true <- opts[:desk_field_locks],
-         [_ | _] = fields <- schema_fields(type, dataset, opts) do
+         {:ok, %{fields: [_ | _] = fields} = schema} <- resolve_schema(type, dataset, opts) do
       previous = previous || published_base(type, attrs["doc_id"], dataset, opts)
       {base, row} = as_read(previous)
       base = with_title(base, Map.get(previous, :title, base["title"]))
@@ -85,8 +92,10 @@ defmodule Barkpark.Content.ReadOnlyFields do
       merged =
         with_title(Map.get(attrs, "content", base) || %{}, Map.get(attrs, "title", base["title"]))
 
+      clock = Today.later([opts[:workspace_id], Map.get(schema, :workspace_id)], opts)
+
       fields
-      |> desk_changes(base, merged, {base, Map.merge(row, base)}, [])
+      |> desk_changes(base, merged, {base, Map.merge(row, base), clock}, [])
       |> Enum.uniq()
       |> result()
     else
@@ -122,7 +131,7 @@ defmodule Barkpark.Content.ReadOnlyFields do
 
   defp field_changes(_field, same, same, _parent, _root, _path), do: []
 
-  defp field_changes(field, before, after_write, parent, {base, row} = root, path) do
+  defp field_changes(field, before, after_write, parent, {base, row, _clock} = root, path) do
     rule = read_only_rule(field)
 
     if locked?(rule, base, parent) or locked?(rule, row, parent) do
@@ -141,7 +150,9 @@ defmodule Barkpark.Content.ReadOnlyFields do
     compare_members(before, after_write, key, fn a, b ->
       members
       |> member_fields(a || b)
-      |> Enum.flat_map(&field_changes(&1, a, b, map_or_empty(a), root, path))
+      |> Enum.flat_map(fn member ->
+        field_changes(member, a || new_member(member, b, root), b, map_or_empty(a), root, path)
+      end)
     end)
   end
 
@@ -229,6 +240,17 @@ defmodule Barkpark.Content.ReadOnlyFields do
 
   defp rich_text_block_id(:legacy, node), do: node["id"]
 
+  # What an added member starts with, as `Handlers.Fields.add_row/5` makes it
+  # (`_type` and `_key` are the added item's own). A removed member stays nil.
+  defp new_member(%{} = member, %{} = added, {_base, _row, clock}) do
+    member
+    |> Forms.member_start()
+    |> Today.resolve(clock)
+    |> Map.merge(Map.take(added, ["_type", "_key"]))
+  end
+
+  defp new_member(_member, _added, _root), do: nil
+
   defp block_value({node, _fields}), do: node
   defp block_value(nil), do: nil
 
@@ -291,14 +313,17 @@ defmodule Barkpark.Content.ReadOnlyFields do
         do: {name, rule}
   end
 
-  defp schema_fields(type, dataset, opts) when is_binary(type) do
-    case Content.resolve_schema(type, dataset, opts) do
+  defp schema_fields(type, dataset, opts) do
+    case resolve_schema(type, dataset, opts) do
       {:ok, %{fields: fields}} when is_list(fields) -> fields
       _ -> []
     end
   end
 
-  defp schema_fields(_type, _dataset, _opts), do: []
+  defp resolve_schema(type, dataset, opts) when is_binary(type),
+    do: Content.resolve_schema(type, dataset, opts)
+
+  defp resolve_schema(_type, _dataset, _opts), do: :error
 
   defp read_only_rule(f) do
     case Map.get(f, "readOnly", Map.get(f, :readOnly)) do

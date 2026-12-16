@@ -1506,13 +1506,31 @@ defmodule BarkparkWeb.Components.Fields.ArrayField do
   # A just-added item holds only `_type`, `_key` and its start (declared
   # defaults, the member's `initialValue`; a `"$today"` there is now a date):
   # it opens, so the editor can fill it in at once.
-  defp fresh_row?(member, row) do
+  @doc false
+  def fresh_row?(member, row) do
     start = Barkpark.Content.Forms.member_start(subfield_attr(member, :raw) || %{})
 
     Enum.all?(row, fn {k, v} ->
       k in ["_type", "_key"] or Map.get(start, k) == v or v in [nil, "", [], %{}] or
-        (Barkpark.Content.Today.token?(Map.get(start, k)) and is_binary(v))
+        v in today_anywhere(Map.get(start, k))
     end)
+  end
+
+  # What a `"$today"` start reads somewhere on Earth right now (UTC-12 to
+  # UTC+14): a date entered by hand, or one stored days ago, is not fresh.
+  defp today_anywhere(start) do
+    if Barkpark.Content.Today.token?(start) do
+      now = DateTime.utc_now()
+
+      for hours <- [-12, 0, 14],
+          do:
+            Barkpark.Content.Today.resolve(start, %{
+              now: DateTime.add(now, hours * 3600),
+              zone: "Etc/UTC"
+            })
+    else
+      []
+    end
   end
 
   # The members "Add item" offers, in declaration order, named by their title.
