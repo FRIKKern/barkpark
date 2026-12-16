@@ -4118,13 +4118,15 @@ defmodule Barkpark.Plugins.Sheets.Engine do
 
   # SORT moves whole rows (or columns) of the grid: ArraySort. A source error
   # propagates; a lone negative second argument is the order: SORT(x, -1).
+  # A range is read clamped to its written cells, but sort_index counts from
+  # the range's first column (row, by_col), so the key axis's frame comes along.
   defp call("SORT", [ast | opts], ctx) when length(opts) <= 3 do
-    with {:ok, grid} <- array_grid(ast, ctx),
+    with {:ok, grid, frames} <- sort_grid(ast, ctx),
          nil <- Enum.find(List.flatten(grid), &match?({:error, _}, &1)),
          opts = Enum.map(opts, &scalarize(eval(&1, ctx))),
          nil <- Enum.find(opts, &match?({:error, _}, &1)),
          {:ok, index, dir, by_col} <- ArraySort.args(opts),
-         {:ok, rows} <- ArraySort.sort(grid, index, dir, by_col) do
+         {:ok, rows} <- ArraySort.sort(grid, index, dir, by_col, frame(frames, by_col)) do
       {:array, rows}
     else
       {:error, _} = e -> e
@@ -5462,19 +5464,44 @@ defmodule Barkpark.Plugins.Sheets.Engine do
   # bounding box inside the literal rectangle so blank tails don't force a
   # million-cell walk; unwritten interior cells come back as :blank. Row-major
   # list of rows.
-  defp range_grid(p1, p2, ctx) do
-    {p1, p2, ctx} = localize_range(p1, p2, ctx)
+  defp range_grid(p1, p2, ctx), do: elem(framed_range_grid(p1, p2, ctx), 0)
+
+  # `range_grid/3` plus where the clamped grid sits in the literal rectangle:
+  # `%{cols: {leading, width}, rows: {leading, height}}`, where `leading` counts
+  # the unwritten columns (rows) before the grid and `width` (`height`) is the
+  # range's own extent.
+  defp framed_range_grid(p1, p2, ctx) do
+    {{c1, r1} = p1, {c2, r2} = p2, ctx} = localize_range(p1, p2, ctx)
+
+    frames = fn {cmin, rmin} ->
+      %{cols: {cmin - c1, c2 - c1 + 1}, rows: {rmin - r1, r2 - r1 + 1}}
+    end
 
     case occupied_positions(p1, p2, ctx) do
       [] ->
-        []
+        {[], frames.({c1, r1})}
 
       positions ->
         {cmin, cmax} = positions |> Enum.map(&elem(&1, 0)) |> Enum.min_max()
         {rmin, rmax} = positions |> Enum.map(&elem(&1, 1)) |> Enum.min_max()
-        for r <- rmin..rmax, do: for(c <- cmin..cmax, do: cell_at({c, r}, ctx))
+        grid = for r <- rmin..rmax, do: for(c <- cmin..cmax, do: cell_at({c, r}, ctx))
+        {grid, frames.({cmin, rmin})}
     end
   end
+
+  # SORT's source: a range keeps its frame; anything else is its own extent.
+  defp sort_grid({:range, p1, p2, _bounds}, ctx), do: sort_grid({:range, p1, p2}, ctx)
+
+  defp sort_grid({:range, p1, p2}, ctx) do
+    {grid, frames} = framed_range_grid(p1, p2, ctx)
+    {:ok, grid, frames}
+  end
+
+  defp sort_grid(ast, ctx), do: with({:ok, grid} <- array_grid(ast, ctx), do: {:ok, grid, nil})
+
+  defp frame(nil, _by_col), do: nil
+  defp frame(%{rows: rows}, true), do: rows
+  defp frame(%{cols: cols}, false), do: cols
 
   # ── 2-D array helpers (TRANSPOSE / HSTACK / VSTACK / CONCAT) ────────────────
   #
