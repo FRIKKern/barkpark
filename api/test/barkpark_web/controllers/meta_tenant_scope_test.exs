@@ -9,8 +9,9 @@ defmodule BarkparkWeb.MetaTenantScopeTest do
 
   The `?dataset=<name>` arm was already Default-confined: `scope_to_dataset`
   resolves the dataset id inside the Default project. It is pinned here so the
-  scope change cannot regress it. Every other anonymous flat read resolves to
-  the Default workspace (`AssignDefaultScope`); the dataset map now does too.
+  scope change cannot regress it. The all-datasets map was then confined to the
+  Default workspace; it is now empty, so an anonymous caller learns no dataset
+  name it did not already hold (`BarkparkWeb.FreshBoxReadsTest`).
   """
   use BarkparkWeb.ConnCase, async: false
 
@@ -41,11 +42,13 @@ defmodule BarkparkWeb.MetaTenantScopeTest do
 
   defp meta(qs \\ ""), do: scoped_conn() |> get("/v1/meta" <> qs) |> json_response(200)
 
-  test "ANONYMOUS: the dataset map lists only the Default tenant's datasets" do
+  test "ANONYMOUS: the dataset map names no dataset, Default's or another tenant's" do
     hashes = meta()["currentDatasetSchemaHash"]
 
-    assert Map.has_key?(hashes, "meta-default-ds"), "CONTROL: Default's own dataset is listed"
-    refute Map.has_key?(hashes, "acme-merger-2027")
+    assert hashes == %{}
+
+    assert meta("?dataset=meta-default-ds")["currentDatasetSchemaHash"] =~ ~r/^[0-9a-f]{16}$/,
+           "CONTROL: Default's own dataset still answers when named"
   end
 
   test "PIN: a ?dataset hash does not move when another workspace edits that dataset",

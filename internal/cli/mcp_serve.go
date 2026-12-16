@@ -458,13 +458,13 @@ func newMCPHTTPServer(handler http.Handler, limiter *mcpRateLimiter) *http.Serve
 //     public hostname, which the SDK's DNS-rebind guard would 403 on a
 //     loopback bind. The proxy terminates TLS and owns origin policy.
 //
-// No RequireBearerToken pre-verify in v1. Two independent reasons, and D18
-// carries BOTH of them verbatim — neither is a local inference: (a) Barkpark
-// exposes no bearer-gated verify-only route to pre-verify against (/v1/auth/me
-// is session-gated), leaving Auth.verify_token/1 the single choke point; (b)
-// the Go SDK's auth.RequireBearerToken rejects a TokenInfo with no Expiration,
-// while Barkpark tokens legitimately never expire. D18 layers
-// RequireBearerToken + RFC 9728 PRM on later, with OAuth (ve-w3-oauth-as).
+// A PRESENTED bearer is checked before anything is served (mcpBearerGate, on
+// the curated toolsets): GET /v1/auth/token is the bearer-only verify route
+// D18 found missing, so a bad bearer gets a 401 whose WWW-Authenticate names
+// the RFC 9728 document the box publishes. The SDK's auth.RequireBearerToken
+// is still not used — it rejects a TokenInfo with no Expiration, and Barkpark
+// tokens legitimately never expire. A request with no bearer is served as
+// before and fails closed downstream.
 func newMCPHTTPHandler(out *writer, g globals, base manifest.Context, m *manifest.Manifest, toolset string, nouns []string) (http.Handler, error) {
 	// No ambient credential, ever: scrub the process token from the base context
 	// (belt-and-braces — getServer overwrites Token per request regardless) AND
@@ -531,10 +531,14 @@ func newMCPHTTPHandler(out *writer, g globals, base manifest.Context, m *manifes
 		return srv
 	}
 
-	return mcp.NewStreamableHTTPHandler(getServer, &mcp.StreamableHTTPOptions{
+	h := http.Handler(mcp.NewStreamableHTTPHandler(getServer, &mcp.StreamableHTTPOptions{
 		Stateless:                  true,
 		DisableLocalhostProtection: true,
-	}), nil
+	}))
+	if mcpGateArmed(toolset) {
+		h = mcpBearerGate(base.Server, h)
+	}
+	return h, nil
 }
 
 // bearerFromRequest extracts the bearer credential from a request's
