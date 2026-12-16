@@ -145,7 +145,8 @@ func TestRunImportOpensANewConnectionAfterATimeout(t *testing.T) {
 	}
 	dst := newImportFakeServer(t)
 	dst.hang = 1
-	code, _, stderr := runImportForTest(t, dst.ctx(), globals{}, path)
+	// One connection, so the transports counted are the start and the reset.
+	code, _, stderr := runImportForTest(t, dst.ctx(), globals{}, path, "--concurrency", "1")
 	if code != exitOK {
 		t.Fatalf("import exit = %d; stderr=%s", code, stderr)
 	}
