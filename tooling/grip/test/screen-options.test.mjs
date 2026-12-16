@@ -87,3 +87,18 @@ test("classification still leaves execution to the smaller allowlist", () => {
     assert.equal(screenForExecution(cmd).ok, false, cmd);
   }
 });
+
+test("git remote show requires -n as an option and refuses the end marker", () => {
+  const positional = screenCommand("git remote show -- -n https://example.com/repo");
+  assert.equal(positional.ok, false);
+  assert.match(positional.reason, /git remote sub-verb/);
+
+  // Even a real -n cannot make the option table accept -- for git remote.
+  const marker = screenCommand("git remote show -n -- origin");
+  assert.equal(marker.ok, false);
+  assert.match(marker.reason, /git remote option -- /);
+
+  for (const cmd of ["git remote -v", "git remote show -n origin"]) {
+    assert.equal(screenCommand(cmd).ok, true, cmd);
+  }
+});
