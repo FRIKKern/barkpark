@@ -310,33 +310,19 @@ func DefaultRegistry(theme Theme) *Registry {
 	}
 	ir := r.inline
 	r.blocks["heading"] = headingRenderer{ir: ir}
-	// scaffy:add-block-type Tabs MARK:go-registry-tabs
 	r.blocks["tabs"] = tabsRenderer{reg: r}
-	// scaffy:add-block-type CodeTabs MARK:go-registry-code-tabs
 	r.blocks["code-tabs"] = codeTabsRenderer{reg: r}
-	// scaffy:add-block-type ApiEndpoint MARK:go-registry-api-endpoint
 	r.blocks["api-endpoint"] = apiEndpointRenderer{}
-	// scaffy:add-block-type Video MARK:go-registry-video
 	r.blocks["video"] = videoRenderer{}
-	// scaffy:add-block-type CriteriaProgress MARK:go-registry-criteria-progress
 	r.blocks["criteria-progress"] = criteriaProgressRenderer{}
-	// scaffy:add-block-type Equation MARK:go-registry-equation
 	r.blocks["equation"] = equationRenderer{}
-	// scaffy:add-block-type BarChart MARK:go-registry-bar-chart
 	r.blocks["bar-chart"] = barChartRenderer{}
-	// scaffy:add-block-type Expandable MARK:go-registry-expandable
 	r.blocks["expandable"] = expandableRenderer{reg: r}
-	// scaffy:add-block-type Footnote MARK:go-registry-footnote
 	r.blocks["footnote"] = footnoteRenderer{}
-	// scaffy:add-block-type Steps MARK:go-registry-steps
 	r.blocks["steps"] = stepsRenderer{reg: r}
-	// scaffy:add-block-type Toc MARK:go-registry-toc
 	r.blocks["toc"] = tocRenderer{}
-	// scaffy:add-block-type Blockquote MARK:go-registry-blockquote
 	r.blocks["blockquote"] = blockquoteRenderer{ir: ir}
-	// scaffy:add-block-type Filetree MARK:go-registry-filetree
 	r.blocks["filetree"] = filetreeRenderer{}
-	// scaffy:add-block-type Diff MARK:go-registry-diff
 	r.blocks["diff"] = diffRenderer{}
 	r.blocks["paragraph"] = paragraphRenderer{ir: ir}
 	lr := listRenderer{ir: ir}
@@ -361,9 +347,7 @@ func DefaultRegistry(theme Theme) *Registry {
 	// h-tag spellings → heading at the level the TYPE names (charter D57): 18 live
 	// prod blocks unknown-boxed on every surface, SIX of them carrying no `level`
 	// key. See headingAtLevel in blocks.go. Registered HERE with the other
-	// authoring-drift aliases rather than beside `heading`, because
-	// scaffy/commands/add-block-type.scaffy anchors on the heading registration
-	// line verbatim — that line is load-bearing template bytes, not free text.
+	// authoring-drift aliases rather than beside `heading`.
 	r.blocks["h1"] = headingAtLevel{hr: headingRenderer{ir: ir}, level: 1}
 	r.blocks["h2"] = headingAtLevel{hr: headingRenderer{ir: ir}, level: 2}
 	r.blocks["h3"] = headingAtLevel{hr: headingRenderer{ir: ir}, level: 3}

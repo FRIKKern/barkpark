@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """test_meter.py — the detector for meter.py's three remaining fail-opens (PDS wave 49).
 
-Run: `python3 tooling/scaffy-duels/test_meter.py` (no dependencies, ~2s).
+Run: `python3 tooling/cost-meter/test_meter.py` (no dependencies, ~2s).
 
 Each test MUTATES a disposable copy of the tree and asserts the exit code. That is
 the whole point: every one of these three holes was a green banner over an arm that
@@ -33,7 +33,7 @@ FAILS = []
 
 def _tree(d, corpus=True, twin=True, git=True):
     """A disposable copy of the instrument and its data."""
-    root = os.path.join(d, "scaffy-duels")
+    root = os.path.join(d, "cost-meter")
     os.makedirs(root)
     shutil.copy(os.path.join(HERE, "meter.py"), root)
     shutil.copy(os.path.join(HERE, "METER.md"), root)

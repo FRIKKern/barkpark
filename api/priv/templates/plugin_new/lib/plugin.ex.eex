@@ -36,9 +36,6 @@ defmodule <%= @module %> do
 
   @impl Barkpark.Plugin
   def register_schemas(_opts) do
-    # scaffy:zone register-schemas-reads (add-plugin) -- add-schema-type plants each raw_<name> read pipeline below. MARK:zone-register-schemas-reads
-
-    # scaffy:zone register-schemas-list (add-plugin) -- add-schema-type plants each %SchemaDefinition{} wrap below the [ opener. MARK:zone-register-schemas-list
     [
     ]
   end

@@ -54,20 +54,14 @@ defmodule Barkpark.PortableDoc.Tiers do
   #     `pipeline` grid stays monolithic + verbatim-carried, UNTOUCHED.
   #     `notes`/`task-board`/`roadmap` stay monolithic for now.
 
-  # APPEND-FRIENDLY SHAPE (the classify-block-type v3 restructure, 2026-07-17):
-  # @element and @widget are plain string lists, ONE entry per line, house
-  # trailing commas — so `bp scaffy run classify-block-type` lands a new entry
-  # as a line INSERT directly after the `[` opener (order is non-semantic: the
-  # module folds the lists into set maps below). The old one-line `~w(` sigils
-  # could not take a second same-tier classify (a ~w list admits no comment, so
-  # no MARK could be planted — the D33/D80 refusal). @section stays a one-line
-  # `~w` deliberately: a third :section type is rare and remains a hand edit.
+  # APPEND-FRIENDLY SHAPE (2026-07-17): @element and @widget are plain string
+  # lists, ONE entry per line, house trailing commas — so classifying a new
+  # block type is a one-line insert directly after the `[` opener (order is
+  # non-semantic: the module folds the lists into set maps below). @section
+  # stays a one-line `~w` deliberately: a third :section type is rare.
   @element [
-    # scaffy:classify-block-type video MARK:tier-video--element
     "video",
-    # scaffy:classify-block-type equation MARK:tier-equation--element
     "equation",
-    # scaffy:classify-block-type blockquote MARK:tier-blockquote--element
     "blockquote",
     # prose + media + structure leaves
     "paragraph",
@@ -118,27 +112,17 @@ defmodule Barkpark.PortableDoc.Tiers do
     # `master-ref` → :widget: a linked master instance (task-59f078a2fd248698),
     # one display unit resolved at read time, the same family as `embed`.
     "master-ref",
-    # scaffy:classify-block-type route MARK:tier-route--widget
     # `route` → :widget: one purposeful visualization over literal data (an
     # encoded polyline), the same family as chart/heatmap/gauge-list.
     "route",
-    # scaffy:classify-block-type code-tabs MARK:tier-code-tabs--widget
     "code-tabs",
-    # scaffy:classify-block-type api-endpoint MARK:tier-api-endpoint--widget
     "api-endpoint",
-    # scaffy:classify-block-type criteria-progress MARK:tier-criteria-progress--widget
     "criteria-progress",
-    # scaffy:classify-block-type bar-chart MARK:tier-bar-chart--widget
     "bar-chart",
-    # scaffy:classify-block-type expandable MARK:tier-expandable--widget
     "expandable",
-    # scaffy:classify-block-type footnote MARK:tier-footnote--widget
     "footnote",
-    # scaffy:classify-block-type steps MARK:tier-steps--widget
     "steps",
-    # scaffy:classify-block-type toc MARK:tier-toc--widget
     "toc",
-    # scaffy:classify-block-type diff MARK:tier-diff--widget
     "diff",
     "filetree",
     "callout",

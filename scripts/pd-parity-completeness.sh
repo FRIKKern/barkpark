@@ -51,21 +51,6 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 COMPOSE="$ROOT/api/lib/barkpark/portable_doc/render/compose.ex"
 FIXTURES="$ROOT/api/test/support/fixtures/pd-parity"
-# scaffy:add-block-type Diff MARK:parity-count-script-diff
-# scaffy:add-block-type Filetree MARK:parity-count-script-filetree
-# scaffy:add-block-type Blockquote MARK:parity-count-script-blockquote
-# scaffy:add-block-type Toc MARK:parity-count-script-toc
-# scaffy:add-block-type Steps MARK:parity-count-script-steps
-# scaffy:add-block-type Footnote MARK:parity-count-script-footnote
-# scaffy:add-block-type Expandable MARK:parity-count-script-expandable
-# scaffy:add-block-type BarChart MARK:parity-count-script-bar-chart
-# scaffy:add-block-type Equation MARK:parity-count-script-equation
-# scaffy:add-block-type CriteriaProgress MARK:parity-count-script-criteria-progress
-# scaffy:add-block-type Video MARK:parity-count-script-video
-# scaffy:add-block-type ApiEndpoint MARK:parity-count-script-api-endpoint
-# scaffy:add-block-type CodeTabs MARK:parity-count-script-code-tabs
-# scaffy:add-block-type Tabs MARK:parity-count-script-tabs
-# scaffy:add-block-type Route MARK:parity-count-script-route
 # 2026-09-11 (gates/docgates-s27, task-bb00494a36b31342): 64 -> 65. #17199
 # (c438d1215) added the reader-synthesised `pre-gate-badge` clause to compose.ex
 # without its golden, which red this guard on main from 2026-09-09. Derivation:

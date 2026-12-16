@@ -14,7 +14,7 @@ Stored shapes include reference `{_ref}`, slug `{current}`, Portable Text blocks
 For a new CMS method, trace one request from the public import to the server.
 
 1. Under `js/packages/core/src/`, wire the implementation into `client.ts`, update `types.ts` and export from `index.ts`. Check package exports for new subpaths.
-2. Compare the route and verb with `/v1/capabilities`. Update the coverage map and `sdk-capabilities-parity.json` together. Run `manifest-parity.test.ts` and `sdk_manifest_parity_test.exs` so the snapshot agrees with the live manifest.
+2. Compare the route and verb with `/v1/capabilities`. The coverage map is the `coverage` list in `sdk-capabilities-parity.json`. Edit it, run `cd api && mix run test/support/fixtures/refresh-sdk-capabilities-parity.exs`, then `manifest-parity.test.ts` and `sdk_manifest_parity_test.exs`.
 3. Repack starter copies with `scripts/recut-vendor-tarballs.sh`. Run `node scripts/check-vendor-freshness.mjs` and check each entry against `.size-limit.json`. Trim first.
 
 Discover touchpoints or make the check name the missing file and line. See js/CONTRIBUTING.md, docs/contracts/webhook-realtime.md and docs/decisions/{0001-sdk-envelope,0002-npm-dist-tag,deferred}.md.

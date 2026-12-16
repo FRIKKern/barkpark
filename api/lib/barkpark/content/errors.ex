@@ -130,8 +130,6 @@ defmodule Barkpark.Content.Errors do
     # A JSON route refused the request's Accept header (task-701191424b8d15e8).
     "not_acceptable" =>
       "This route answers JSON. Send Accept: application/json or */*, or leave the Accept header out.",
-    # quota_exceeded stays the LAST entry: scaffy/commands/add-error-shape.scaffy
-    # anchors its hint-append on this exact comma-free tail.
     "quota_exceeded" =>
       "This workspace has reached its write quota (details.quota). Remove documents to free capacity, or raise the workspace's quota."
   }

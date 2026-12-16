@@ -1397,7 +1397,6 @@ defmodule Barkpark.PortableDoc.Render.Compose do
     %{"kind" => "_raw", "html" => Barkpark.PortableDoc.Render.DataViz.lineage_email_html(b)}
   end
 
-  # scaffy:add-block-type Tabs MARK:ex-compose-tabs
   # tabs (B052): tabbed panels of child blocks, switched in the browser — I1
   # dual hydration (client.ts + the PaperMermaid-sibling hook in
   # bulldocs.html.heex do the framework-free DOM-scan click wiring; this
@@ -1458,7 +1457,6 @@ defmodule Barkpark.PortableDoc.Render.Compose do
     end
   end
 
-  # scaffy:add-block-type CodeTabs MARK:ex-compose-code-tabs
   # code-tabs (B077): one snippet per language, tab-switched in the browser —
   # I1 dual hydration (client.ts + the PaperMermaid-sibling hook in
   # bulldocs.html.heex do the framework-free DOM-scan click wiring; this
@@ -1532,7 +1530,6 @@ defmodule Barkpark.PortableDoc.Render.Compose do
     end
   end
 
-  # scaffy:add-block-type ApiEndpoint MARK:ex-compose-api-endpoint
   # api-endpoint (B075): endpoint doc card — a method badge + path line, then
   # a params table (name/in/type/required). STATIC across every style (dev &
   # code cost tier, D4): the same `_raw` HTML serves View, article, and email
@@ -1544,7 +1541,6 @@ defmodule Barkpark.PortableDoc.Render.Compose do
     %{"kind" => "_raw", "html" => api_endpoint_html(b)}
   end
 
-  # scaffy:add-block-type Video MARK:ex-compose-video
   # video (B062): plain <video> file block — native browser element, zero
   # client JS. An asset-less video (no `src`) composes to "" (the `image`
   # precedent — editor scaffolding, skipped on the public /papers render).
@@ -1573,7 +1569,6 @@ defmodule Barkpark.PortableDoc.Render.Compose do
     end
   end
 
-  # scaffy:add-block-type CriteriaProgress MARK:ex-compose-criteria-progress
   # criteria-progress (B034): acceptance-criteria met/total rolled up per row
   # (or aggregated). Article gets the real proportional-bar render
   # (DataViz.criteria_progress_html); every other style (email) gets the
@@ -1589,7 +1584,6 @@ defmodule Barkpark.PortableDoc.Render.Compose do
     }
   end
 
-  # scaffy:add-block-type Equation MARK:ex-compose-equation
   # equation (B025): server-side TeX -> MathML, zero client JS. Article gets
   # the real MathML render (Math.equation_html); every other style (email)
   # gets the raw-TeX-source degrade badge (Math.equation_email_html).
@@ -1601,7 +1595,6 @@ defmodule Barkpark.PortableDoc.Render.Compose do
     %{"kind" => "_raw", "html" => Barkpark.PortableDoc.Render.Math.equation_email_html(b)}
   end
 
-  # scaffy:add-block-type BarChart MARK:ex-compose-bar-chart
   # bar-chart (B003): horizontal bars for categorical counts. Article gets the
   # real bar render (DataViz.bar_chart_html); every other style (email) gets
   # the text-summary degrade badge (the `chart` precedent — D4).
@@ -1613,7 +1606,6 @@ defmodule Barkpark.PortableDoc.Render.Compose do
     %{"kind" => "_raw", "html" => Barkpark.PortableDoc.Render.DataViz.bar_chart_email_html(b)}
   end
 
-  # scaffy:add-block-type Expandable MARK:ex-compose-expandable
   # Starter compose for `expandable`: the block's `text` attr escaped into
   # its bp-expandable wrapper through the `_raw` pre-rendered-HTML hatch
   # (walk.ex passes `_raw` through verbatim — the same hatch ~68 sibling
@@ -1654,7 +1646,6 @@ defmodule Barkpark.PortableDoc.Render.Compose do
     %{"kind" => "_raw", "html" => html}
   end
 
-  # scaffy:add-block-type Footnote MARK:ex-compose-footnote
   # Starter compose for `footnote`: the block's `text` attr escaped into
   # its bp-footnote wrapper through the `_raw` pre-rendered-HTML hatch
   # (walk.ex passes `_raw` through verbatim — the same hatch ~68 sibling
@@ -1682,7 +1673,6 @@ defmodule Barkpark.PortableDoc.Render.Compose do
     %{"kind" => "_raw", "html" => html}
   end
 
-  # scaffy:add-block-type Steps MARK:ex-compose-steps
   # Starter compose for `steps`: the block's `text` attr escaped into
   # its bp-steps wrapper through the `_raw` pre-rendered-HTML hatch
   # (walk.ex passes `_raw` through verbatim — the same hatch ~68 sibling
@@ -1712,7 +1702,6 @@ defmodule Barkpark.PortableDoc.Render.Compose do
     %{"kind" => "_raw", "html" => html}
   end
 
-  # scaffy:add-block-type Toc MARK:ex-compose-toc
   # Starter compose for `toc`: the block's `text` attr escaped into
   # its bp-toc wrapper through the `_raw` pre-rendered-HTML hatch
   # (walk.ex passes `_raw` through verbatim — the same hatch ~68 sibling
@@ -1767,7 +1756,6 @@ defmodule Barkpark.PortableDoc.Render.Compose do
     %{"kind" => "_raw", "html" => html}
   end
 
-  # scaffy:add-block-type Blockquote MARK:ex-compose-blockquote
   # Blockquote — a semantic, attributed quotation. Distinct from `pullquote`
   # (a styled editorial LEAD-quote paragraph): a blockquote is a plain quoted
   # passage with optional attribution. Born to absorb the 8 live `quote` blocks
@@ -1787,7 +1775,6 @@ defmodule Barkpark.PortableDoc.Render.Compose do
     }
   end
 
-  # scaffy:add-block-type Filetree MARK:ex-compose-filetree
   # `filetree` (W7 grow, charter D78): verbatim tree lines with annotation
   # spans + the optional legend row — Components.filetree_html/2 through the
   # `_raw` pre-rendered-HTML hatch. One clause for both styles; the only style
@@ -1816,7 +1803,6 @@ defmodule Barkpark.PortableDoc.Render.Compose do
     end
   end
 
-  # scaffy:add-block-type Diff MARK:ex-compose-diff
   # `diff` (W7 grow, charter D75/D77): the verbatim unified-diff text parsed at
   # render time into the SHARED chat diff-row vocabulary (D76) —
   # Components.diff_html/1 through the `_raw` pre-rendered-HTML hatch.
@@ -1834,7 +1820,6 @@ defmodule Barkpark.PortableDoc.Render.Compose do
     %{"kind" => "_raw", "html" => Barkpark.PortableDoc.Render.DataViz.gauge_list_email_html(b)}
   end
 
-  # scaffy:add-block-type Route MARK:ex-compose-route
   # `route` (sport track, 2026-08-17): encoded polyline in `polyline` → a
   # self-contained SVG track shape + meta row (DataViz.route_html/2 — no map
   # tiles, no JS, so reader and email render the identical figure; the article
