@@ -2549,6 +2549,7 @@ defmodule BarkparkWeb.Router do
   scope "/", BarkparkWeb do
     pipe_through(:api)
     get("/status.json", StatusController, :show_json)
+    get("/.well-known/oauth-protected-resource/mcp", ProtectedResourceController, :mcp)
   end
 
   # Container platform probes. No pipeline: no token lookup, no rate limit, so
