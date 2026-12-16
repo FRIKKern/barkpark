@@ -151,7 +151,9 @@ defmodule Barkpark.Content.ReadOnlyFields do
       members
       |> member_fields(a || b)
       |> Enum.flat_map(fn member ->
-        field_changes(member, a || new_member(member, b, root), b, map_or_empty(a), root, path)
+        if is_nil(a) and is_map(b),
+          do: added_changes(member, b, root, path),
+          else: field_changes(member, a, b, map_or_empty(a), root, path)
       end)
     end)
   end
@@ -240,16 +242,52 @@ defmodule Barkpark.Content.ReadOnlyFields do
 
   defp rich_text_block_id(:legacy, node), do: node["id"]
 
-  # What an added member starts with, as `Handlers.Fields.add_row/5` makes it
-  # (`_type` and `_key` are the added item's own). A removed member stays nil.
-  defp new_member(%{} = member, %{} = added, {_base, _row, clock}) do
-    member
-    |> Forms.member_start()
-    |> Today.resolve(clock)
-    |> Map.merge(Map.take(added, ["_type", "_key"]))
+  # An added member: the member's own lock is checked as for any new value
+  # (an added member a member-level `readOnly` covers is refused). Its fields
+  # are compared with what it starts with, as `Handlers.Fields.add_row/5` makes
+  # it (defaults and `initialValue`, "$today" resolved). Every lock inside it
+  # reads an empty parent, as there is no stored item for a condition to read.
+  defp added_changes(member, added, {base, row, clock} = root, path) do
+    rule = read_only_rule(member)
+
+    cond do
+      locked?(rule, base, %{}) or locked?(rule, row, %{}) ->
+        [path |> Enum.reverse() |> Enum.join(".")]
+
+      is_list(member["fields"]) ->
+        start = member |> Forms.member_start() |> Today.resolve(clock)
+        started_changes(member["fields"], start, added, root, path)
+
+      true ->
+        child_changes(member, nil, added, root, path)
+    end
   end
 
-  defp new_member(_member, _added, _root), do: nil
+  defp started_changes(fields, start, value, {base, row, _clock} = root, path) do
+    start = map_or_empty(start)
+    value = map_or_empty(value)
+
+    Enum.flat_map(fields, fn field ->
+      with name when is_binary(name) <- field_name(field),
+           false <- start[name] == value[name] do
+        rule = read_only_rule(field)
+        path = [name | path]
+
+        cond do
+          locked?(rule, base, %{}) or locked?(rule, row, %{}) ->
+            [path |> Enum.reverse() |> Enum.join(".")]
+
+          is_list(field["fields"]) and not Map.has_key?(field, "of") ->
+            started_changes(field["fields"], start[name], value[name], root, path)
+
+          true ->
+            child_changes(field, nil, value[name], root, path)
+        end
+      else
+        _ -> []
+      end
+    end)
+  end
 
   defp block_value({node, _fields}), do: node
   defp block_value(nil), do: nil

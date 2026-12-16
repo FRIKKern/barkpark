@@ -150,6 +150,43 @@ defmodule BarkparkWeb.Studio.ArrayMemberTodayTest do
         ]
       }
 
+      # Locked once the item is stored: its `_key` is set (a parent-scoped condition).
+      notater = %{
+        "name" => "notater",
+        "type" => "arrayOf",
+        "of" => [
+          %{
+            "name" => "notat",
+            "type" => "object",
+            "fields" => [
+              %{
+                "name" => "merknad",
+                "type" => "string",
+                "readOnly" => %{"field" => "_key", "operator" => "non_empty", "scope" => "parent"}
+              }
+            ]
+          }
+        ]
+      }
+
+      # The whole member is readOnly: no editor adds one.
+      faste = %{
+        "name" => "faste",
+        "type" => "arrayOf",
+        "of" => [
+          %{
+            "name" => "fast",
+            "type" => "object",
+            "readOnly" => true,
+            "initialValue" => %{"tittel" => "Fast", "dato" => "$today"},
+            "fields" => [
+              %{"name" => "tittel", "type" => "string"},
+              %{"name" => "dato", "type" => "string"}
+            ]
+          }
+        ]
+      }
+
       type = "today_lock_#{System.unique_integer([:positive])}"
 
       {:ok, _} =
@@ -158,7 +195,7 @@ defmodule BarkparkWeb.Studio.ArrayMemberTodayTest do
             "name" => type,
             "title" => type,
             "visibility" => "public",
-            "fields" => [rader, blokker]
+            "fields" => [rader, blokker, notater, faste]
           },
           @dataset,
           scope
@@ -175,6 +212,8 @@ defmodule BarkparkWeb.Studio.ArrayMemberTodayTest do
         old: old,
         rader: rader,
         blokker: blokker,
+        notater: notater,
+        faste: faste,
         clock: clock,
         locks: locks
       }
@@ -204,6 +243,23 @@ defmodule BarkparkWeb.Studio.ArrayMemberTodayTest do
       # The literal token is not today.
       assert {:error, {:read_only_fields, ["rader.dato"]}} =
                save(c, %{"rader" => [old, %{new | "dato" => "$today"}]})
+    end
+
+    test "a parent-scoped lock reads no stored item on add, and the stored item after", c do
+      [notat] = Fields.add_row([], c.notater, "notat", false, c.clock)
+      notat = Map.put(notat, "merknad", "Skrevet ved opprettelse")
+      assert {:ok, _} = save(c, %{"rader" => [c.old], "notater" => [notat]})
+
+      assert {:error, {:read_only_fields, ["notater.merknad"]}} =
+               save(c, %{"rader" => [c.old], "notater" => [%{notat | "merknad" => "Endret"}]})
+    end
+
+    test "a member-level readOnly refuses an added member, even one left as it started", c do
+      [fast] = Fields.add_row([], c.faste, "fast", false, c.clock)
+      assert %{"tittel" => "Fast", "dato" => "2027-01-01"} = fast
+
+      assert {:error, {:read_only_fields, ["faste"]}} =
+               save(c, %{"rader" => [c.old], "faste" => [fast]})
     end
 
     test "a new member inside a new member (nested arrays) saves with its start", c do
