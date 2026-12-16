@@ -10,7 +10,9 @@ defmodule Barkpark.Content.PortableTextPaths do
 
   A field is Portable Text when its type is `richText` and its format is
   (`Barkpark.Content.RichTextFormat.portable_text?/1`): not PortableDoc, not
-  the legacy `body` / `blocks` region.
+  the legacy `body` / `blocks` region. That legacy name rule is for top-level
+  fields only: a nested `richText` named `body` or `blocks` with no declared
+  format is Portable Text (task-c96429380a5d589e).
 
   Paths are written as `/v1` patch paths are: `meta.inner`, and in an array
   `items[_key=="k1"].inner`, or `items[0].inner` for an item with no `_key`.
@@ -19,19 +21,25 @@ defmodule Barkpark.Content.PortableTextPaths do
 
   alias Barkpark.Content.RichTextFormat
 
-  @doc "True when `field` is a Portable Text `richText` field."
+  @doc "True when `field`, a top-level field, is a Portable Text `richText` field."
   @spec portable_text?(map()) :: boolean()
-  def portable_text?(field) when is_map(field) do
-    get(field, "type") == "richText" and is_binary(get(field, "name")) and
-      RichTextFormat.portable_text?(stringify(field))
+  def portable_text?(field), do: pt?(field, false)
+
+  # A nested field's name is not the legacy `body` / `blocks` region's, so
+  # its format is read without it.
+  defp pt?(field, nested?) when is_map(field) do
+    field = stringify(field)
+
+    field["type"] == "richText" and is_binary(field["name"]) and
+      RichTextFormat.portable_text?(if nested?, do: Map.delete(field, "name"), else: field)
   end
 
-  def portable_text?(_field), do: false
+  defp pt?(_field, _nested?), do: false
 
   @doc "True when `field` is a `composite` or `arrayOf` with a Portable Text field inside."
   @spec holds_portable_text?(map()) :: boolean()
   def holds_portable_text?(field) when is_map(field),
-    do: Enum.any?(members(field), &(portable_text?(&1) or holds_portable_text?(&1)))
+    do: Enum.any?(members(field), &(pt?(&1, true) or holds_portable_text?(&1)))
 
   def holds_portable_text?(_field), do: false
 
@@ -40,24 +48,26 @@ defmodule Barkpark.Content.PortableTextPaths do
   `content`, at any depth, as `{path, string}`.
   """
   @spec strings([map()], map()) :: [{String.t(), String.t()}]
-  def strings(fields, content) when is_list(fields) and is_map(content) do
+  def strings(fields, content), do: walk(fields, content, false)
+
+  defp walk(fields, content, nested?) when is_list(fields) and is_map(content) do
     for f when is_map(f) <- fields,
         name = get(f, "name"),
         is_binary(name),
-        found <- at(f, Map.get(content, name), name),
+        found <- at(f, Map.get(content, name), name, nested?),
         do: found
   end
 
-  def strings(_fields, _content), do: []
+  defp walk(_fields, _content, _nested?), do: []
 
   # What one field's value holds, the field at `path`.
-  defp at(field, value, path) do
+  defp at(field, value, path, nested?) do
     cond do
-      portable_text?(field) ->
+      pt?(field, nested?) ->
         if blank?(value), do: [], else: [{path, value}]
 
       is_map(value) and kind(field) == :composite ->
-        strings(members(field), value) |> under(path <> ".")
+        walk(members(field), value, true) |> under(path <> ".")
 
       is_list(value) and kind(field) == :array ->
         items(field, value, path)
@@ -74,7 +84,7 @@ defmodule Barkpark.Content.PortableTextPaths do
       item_path = path <> segment(item, i)
 
       case item_shape(field, item) do
-        %{} = shape -> at(Map.put(stringify(shape), "name", item_path), item, item_path)
+        %{} = shape -> at(Map.put(stringify(shape), "name", item_path), item, item_path, true)
         nil -> []
       end
     end)
@@ -96,9 +106,11 @@ defmodule Barkpark.Content.PortableTextPaths do
   it (the census's convert).
   """
   @spec map_strings(map(), term(), (String.t() -> term())) :: term()
-  def map_strings(field, value, fun) do
+  def map_strings(field, value, fun), do: map_strings(field, value, fun, false)
+
+  defp map_strings(field, value, fun, nested?) do
     cond do
-      portable_text?(field) and not blank?(value) ->
+      pt?(field, nested?) and not blank?(value) ->
         fun.(value)
 
       is_map(value) and kind(field) == :composite ->
@@ -106,14 +118,14 @@ defmodule Barkpark.Content.PortableTextPaths do
           name = get(f, "name")
 
           if is_binary(name) and Map.has_key?(acc, name),
-            do: Map.update!(acc, name, &map_strings(f, &1, fun)),
+            do: Map.update!(acc, name, &map_strings(f, &1, fun, true)),
             else: acc
         end)
 
       is_list(value) and kind(field) == :array ->
         Enum.map(value, fn item ->
           case item_shape(field, item) do
-            %{} = shape -> map_strings(Map.put(stringify(shape), "name", "item"), item, fun)
+            %{} = shape -> map_strings(Map.put(stringify(shape), "name", "item"), item, fun, true)
             nil -> item
           end
         end)
