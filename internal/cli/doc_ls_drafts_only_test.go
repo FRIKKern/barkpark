@@ -53,10 +53,14 @@ func lsDraftsHarness(t *testing.T, published, drafts string, seen *[]string) (*m
 
 func runLs(t *testing.T, m *manifest.Manifest, ctx manifest.Context, tail ...string) (int, string, string) {
 	t.Helper()
+	return runLsGlobals(t, m, ctx, globals{yes: true}, tail...)
+}
+
+func runLsGlobals(t *testing.T, m *manifest.Manifest, ctx manifest.Context, g globals, tail ...string) (int, string, string) {
+	t.Helper()
 	cmd, _ := m.Tree().Lookup("doc", "ls")
 	var so, se bytes.Buffer
 	w := newWriter(&so, &se)
-	g := globals{yes: true}
 	w.applyGlobals(g)
 	return runCommand(w, g, ctx, m, *cmd, tail), so.String(), se.String()
 }
@@ -82,16 +86,20 @@ func TestNoDraftsNoteWhenItWouldBeWrong(t *testing.T) {
 	cases := []struct {
 		name, published, drafts string
 		tail                    []string
+		offset                  int
 	}{
-		{"drafts empty too", lsEmpty, lsEmpty, []string{"recipe"}},
-		{"published page has rows", `{"count":1,"documents":[{"_id":"r1"}],"hasMore":false,"limit":100,"offset":0}`, lsOneDraft, []string{"recipe"}},
-		{"caller already asked for drafts", lsEmpty, lsEmpty, []string{"recipe", "--perspective", "drafts"}},
-		{"caller asked for raw", lsEmpty, lsOneDraft, []string{"recipe", "--perspective", "raw"}},
+		{"drafts empty too", lsEmpty, lsEmpty, []string{"recipe"}, 0},
+		{"published page has rows", `{"count":1,"documents":[{"_id":"r1"}],"hasMore":false,"limit":100,"offset":0}`, lsOneDraft, []string{"recipe"}, 0},
+		{"caller already asked for drafts", lsEmpty, lsEmpty, []string{"recipe", "--perspective", "drafts"}, 0},
+		{"caller asked for raw", lsEmpty, lsOneDraft, []string{"recipe", "--perspective", "raw"}, 0},
+		// #35865: an empty page past the end of a paged list says nothing
+		// about whether the type has published documents.
+		{"paged past the last row", lsEmpty, lsOneDraft, []string{"recipe"}, 500},
 	}
 	for _, tc := range cases {
 		var seen []string
 		m, ctx := lsDraftsHarness(t, tc.published, tc.drafts, &seen)
-		_, _, stderr := runLs(t, m, ctx, tc.tail...)
+		_, _, stderr := runLsGlobals(t, m, ctx, globals{yes: true, offset: tc.offset, offsetSet: tc.offset != 0}, tc.tail...)
 		if strings.Contains(stderr, "drafts exist") {
 			t.Errorf("%s: must not print the drafts note:\n%s", tc.name, stderr)
 		}
