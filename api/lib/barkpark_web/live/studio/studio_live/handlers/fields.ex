@@ -12,6 +12,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
   alias Barkpark.Content.Forms
   alias Barkpark.Content.Forms.CodelistShape
   alias Barkpark.Content.PortableText.ParseMemo
+  alias Barkpark.Content.Today
   alias BarkparkWeb.Components.Fields.ArrayField
   alias BarkparkWeb.Studio.StudioLive
   alias BarkparkWeb.Studio.StudioLive.Handlers.ArrayItems
@@ -1350,7 +1351,13 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
       new_list =
         case action do
           "add_row" ->
-            add_row(current, field, params["member"], keyed_parent?(form, key_path))
+            add_row(
+              current,
+              field,
+              params["member"],
+              keyed_parent?(form, key_path),
+              today(socket)
+            )
 
           "remove_row" ->
             ArrayField.remove_row(current, idx)
@@ -1362,7 +1369,15 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
             ArrayField.move_down(current, idx)
 
           other ->
-            ArrayItems.apply_op(other, current, idx, field, params, keyed_parent?(form, key_path))
+            ArrayItems.apply_op(
+              other,
+              current,
+              idx,
+              field,
+              params,
+              keyed_parent?(form, key_path),
+              today(socket)
+            )
         end
 
       new_form = StudioLive.put_value_at(form, key_path, new_list)
@@ -1486,17 +1501,22 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
   # `keyed_parent?` says the list sits inside an object that carries a `_key`
   # (a page-builder item, a custom block): Sanity's shape, where every object
   # in an array has a `_key`. A first row of an empty list there gets one too.
-  def add_row(current, field, member, keyed_parent? \\ false)
+  #
+  # `"$today"` in the new row (a member's `initialValue`, a subfield's
+  # `default`) is today on `clock` (`today/2`: the editor's workspace zone;
+  # nil reads UTC), as a new document's `initial_values` (task-4a676e4c83835f8f).
+  # Only the new row is resolved: the rows already there stay as stored.
+  def add_row(current, field, member, keyed_parent? \\ false, clock \\ nil)
 
-  def add_row(current, %{"of" => members} = field, member, _keyed_parent?)
+  def add_row(current, %{"of" => members} = field, member, _keyed_parent?, clock)
       when is_list(members) do
     case BarkparkWeb.Studio.StudioLive.Path.empty_for_of(field, member) do
-      %{} = row -> ArrayField.add_row(current, row)
+      %{} = row -> ArrayField.add_row(current, Today.resolve(row, clock || today(nil)))
       _ -> current
     end
   end
 
-  def add_row(current, field, _member, keyed_parent?) do
+  def add_row(current, field, _member, keyed_parent?, clock) do
     keyed? =
       if current == [],
         do: keyed_parent?,
@@ -1513,7 +1533,20 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
         row
       end
 
-    ArrayField.add_row(current, row)
+    ArrayField.add_row(current, Today.resolve(row, clock || today(nil)))
+  end
+
+  @doc """
+  The clock `"$today"` in a new array row reads: the editor's workspace zone
+  (`current_workspace`), else the edited schema's, else UTC; as the LiveView
+  new document does (`Desk.NewDoc`). Read only when a new row holds the token.
+  """
+  @spec today(Phoenix.LiveView.Socket.t() | nil, keyword()) :: (-> Today.clock())
+  def today(socket, opts \\ []) do
+    assigns = if socket, do: socket.assigns, else: %{}
+    ws = with %{id: id} <- assigns[:current_workspace], do: id
+    schema_ws = with %{workspace_id: id} <- assigns[:editor_schema], do: id
+    Today.later([ws, schema_ws], opts)
   end
 
   # A new row of a keyed list of references is the TanStack Studio's

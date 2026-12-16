@@ -298,7 +298,8 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.ObjectBlocks do
               current,
               field,
               params["member"],
-              true
+              true,
+              BarkparkWeb.Studio.StudioLive.Handlers.Fields.today(socket)
             )
 
           "remove_row" ->

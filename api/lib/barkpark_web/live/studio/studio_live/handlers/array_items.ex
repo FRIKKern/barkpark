@@ -62,18 +62,18 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.ArrayItems do
   The list after one of this module's actions, or `current` unchanged for
   an index that is not one of its items.
   """
-  @spec apply_op(String.t(), list(), integer() | nil, map(), map(), boolean()) :: list()
-  def apply_op(action, current, idx, field, params, keyed_parent?)
+  @spec apply_op(String.t(), list(), integer() | nil, map(), map(), boolean(), term()) :: list()
+  def apply_op(action, current, idx, field, params, keyed_parent?, clock \\ nil)
 
-  def apply_op("duplicate_row", current, idx, field, _params, _keyed?)
+  def apply_op("duplicate_row", current, idx, field, _params, _keyed?, _clock)
       when is_list(current) and idx >= 0 and idx < length(current) do
     item = Enum.at(current, idx)
     List.insert_at(current, idx + 1, item |> rekey() |> ref_copy(ref_member(field, item)))
   end
 
-  def apply_op("insert_row", current, idx, field, params, keyed?)
+  def apply_op("insert_row", current, idx, field, params, keyed?, clock)
       when is_list(current) and idx >= 0 and idx <= length(current) do
-    case Fields.add_row(current, field, params["member"], keyed?) do
+    case Fields.add_row(current, field, params["member"], keyed?, clock) do
       added when length(added) == length(current) + 1 ->
         List.insert_at(current, idx, blank(typed(List.last(added), field, params["kind"]), field))
 
@@ -82,7 +82,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.ArrayItems do
     end
   end
 
-  def apply_op("move_row", current, idx, _field, params, _keyed?)
+  def apply_op("move_row", current, idx, _field, params, _keyed?, _clock)
       when is_list(current) and idx >= 0 and idx < length(current) do
     case Shared.parse_idx(params["to"]) do
       to when to >= 0 and to < length(current) and to != idx ->
@@ -94,7 +94,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.ArrayItems do
     end
   end
 
-  def apply_op(_action, current, _idx, _field, _params, _keyed?), do: current
+  def apply_op(_action, current, _idx, _field, _params, _keyed?, _clock), do: current
 
   # A new item of the type chosen in "Add item...": the member's type select
   # (`options.typeField`) set to one of its own options; anything else is

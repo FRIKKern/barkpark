@@ -1503,15 +1503,34 @@ defmodule BarkparkWeb.Components.Fields.ArrayField do
 
   defp typed_rows(_assigns, _types, _value, _path, _id_path), do: []
 
-  # A just-added item holds only `_type`, `_key` and its declared defaults: it
-  # opens, so the editor can fill it in at once.
-  defp fresh_row?(member, row) do
-    defaults =
-      Barkpark.Content.Forms.declared_defaults((subfield_attr(member, :raw) || %{})["fields"])
+  # A just-added item holds only `_type`, `_key` and its start (declared
+  # defaults, the member's `initialValue`; a `"$today"` there is now a date):
+  # it opens, so the editor can fill it in at once.
+  @doc false
+  def fresh_row?(member, row) do
+    start = Barkpark.Content.Forms.member_start(subfield_attr(member, :raw) || %{})
 
     Enum.all?(row, fn {k, v} ->
-      k in ["_type", "_key"] or Map.get(defaults, k) == v or v in [nil, "", [], %{}]
+      k in ["_type", "_key"] or Map.get(start, k) == v or v in [nil, "", [], %{}] or
+        v in today_anywhere(Map.get(start, k))
     end)
+  end
+
+  # What a `"$today"` start reads somewhere on Earth right now (UTC-12 to
+  # UTC+14): a date entered by hand, or one stored days ago, is not fresh.
+  defp today_anywhere(start) do
+    if Barkpark.Content.Today.token?(start) do
+      now = DateTime.utc_now()
+
+      for hours <- [-12, 0, 14],
+          do:
+            Barkpark.Content.Today.resolve(start, %{
+              now: DateTime.add(now, hours * 3600),
+              zone: "Etc/UTC"
+            })
+    else
+      []
+    end
   end
 
   # The members "Add item" offers, in declaration order, named by their title.
