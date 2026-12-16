@@ -726,6 +726,50 @@ defmodule BarkparkWeb.Studio.DeskTasksSidebarTest do
     refute html =~ "Hidden while off"
   end
 
+  # task-201728402ff92af7: `:desk_tasks?` was read at mount only, so a live
+  # patch into a workspace with the plugin off kept the button and the sidebar.
+  # Plugins-off: the tasks plugin owns the task schema and the desk Tasks sidebar
+  @tag :requires_plugins
+  test "a patch into a workspace with Tasks off drops the button, drawer item and sidebar", c do
+    email = "desk-tasks-patch-#{c.n}@example.com"
+
+    {:ok, user} =
+      Barkpark.Accounts.register_user(%{email: email, password: "correct-horse-battery"})
+
+    [on, off] =
+      for name <- ~w(on off) do
+        ws = Barkpark.TenancyFixtures.create_workspace!("dts-#{name}-#{c.n}")
+        proj = Barkpark.TenancyFixtures.create_project!(ws, "default")
+        {:ok, _} = Tenancy.get_or_create_dataset(proj, @dataset)
+        {:ok, _} = Tenancy.Auth.create_membership(ws.id, user.id, "admin", "user")
+        "/w/#{ws.slug}/p/default/d/#{@dataset}/studio/_desk"
+      end
+
+    off_ws = Tenancy.get_workspace_by_slug("dts-off-#{c.n}")
+
+    {:ok, _} =
+      Tenancy.set_workspace_plugin_settings(off_ws.id, %{"tasks" => %{"enabled" => false}})
+
+    {:ok, raw} = Barkpark.Accounts.create_user_session_token(user)
+    conn = Plug.Test.init_test_session(scoped_conn(), %{"user_session" => raw})
+
+    {:ok, view, _html} = live(conn, on)
+    open_sidebar(view)
+
+    render_patch(view, off)
+    refute has_element?(view, "#dk-tasks-btn")
+    refute has_element?(view, "#dk-drawer [data-desk-drawer-tasks]")
+    refute has_element?(view, "#dk-tasks")
+    render_click(view, "desk-tasks-toggle", %{})
+    refute has_element?(view, "#dk-tasks")
+
+    render_patch(view, on)
+    assert has_element?(view, @bar)
+    assert has_element?(view, @drawer_tasks)
+    refute has_element?(view, "#dk-tasks")
+    open_sidebar(view)
+  end
+
   # Plugins-off: the tasks plugin owns the task schema and the desk Tasks sidebar
   @tag :requires_plugins
   test "an editor can open Tasks from Desk", c do

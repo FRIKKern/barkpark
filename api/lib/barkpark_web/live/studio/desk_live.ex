@@ -155,8 +155,8 @@ defmodule BarkparkWeb.Studio.DeskLive do
       |> Bulk.init()
       # The navbar's Tasks sidebar (`TasksPanel`): offered while the Tasks
       # plugin is on for the workspace, closed until its button is pressed.
-      |> assign(:desk_tasks?, TasksRead.available?(socket.assigns[:current_workspace]))
       |> assign(:desk_tasks_open?, false)
+      |> offer_tasks()
       |> assign(:desk_tasks_refresh, nil)
       # The search's hits: up to 50, as the TanStack Studio's text search,
       # the first 40 drawn, then more as the list's end scrolls near (`Search`).
@@ -274,7 +274,7 @@ defmodule BarkparkWeb.Studio.DeskLive do
       {:noreply, LeaveGuard.ask(socket, {:patch, params, uri})}
     else
       socket = assign(socket, desk_leave: nil, desk_leave_pass: false, desk_route_params: params)
-      {:noreply, socket} = route(params, uri, socket)
+      {:noreply, socket} = route(params, uri, offer_tasks(socket))
       # Vision's Listen ends when Vision is left or the page's dataset changes.
       {:noreply, VisionListen.follow(socket)}
     end
@@ -308,6 +308,22 @@ defmodule BarkparkWeb.Studio.DeskLive do
 
       true ->
         follow(params, uri, socket)
+    end
+  end
+
+  # The Tasks plugin is the workspace's, so a live patch into another
+  # workspace reads it again; where it is off the sidebar closes
+  # (task-201728402ff92af7). The same workspace is not read twice.
+  defp offer_tasks(socket) do
+    ws = socket.assigns[:current_workspace]
+    ws_id = match?(%{id: _}, ws) && ws.id
+
+    if Map.has_key?(socket.assigns, :desk_tasks?) and socket.assigns[:desk_tasks_for] == ws_id do
+      socket
+    else
+      on? = TasksRead.available?(ws)
+      open? = on? and socket.assigns[:desk_tasks_open?] == true
+      assign(socket, desk_tasks?: on?, desk_tasks_for: ws_id, desk_tasks_open?: open?)
     end
   end
 
