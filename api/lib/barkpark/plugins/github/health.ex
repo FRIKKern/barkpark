@@ -43,6 +43,8 @@ defmodule Barkpark.Plugins.Github.Health do
       It surfaces the visible quarantine (D7) rather than hiding drift.
   """
 
+  require Logger
+
   import Ecto.Query
 
   alias Barkpark.Content.MutationEvent
@@ -239,7 +241,7 @@ defmodule Barkpark.Plugins.Github.Health do
       fn ->
         # A disabled plugin can still have quarantined rows. Check the
         # catalog before reading so a dropped table never aborts a transaction.
-        if OwnedTables.present?(Conflict.__schema__(:source)) do
+        if conflict_table_present?() do
           counts = open_conflict_counts(repo, dataset, workspace_ids)
           rows = open_conflict_rows(repo, dataset, workspace_ids)
 
@@ -256,6 +258,18 @@ defmodule Barkpark.Plugins.Github.Health do
       end,
       zero_conflicts()
     )
+  end
+
+  defp conflict_table_present? do
+    OwnedTables.present?(Conflict.__schema__(:source))
+  catch
+    kind, reason ->
+      Logger.warning(
+        "GitHub health could not check github_sync_conflicts in the catalog: " <>
+          Exception.format_banner(kind, reason, __STACKTRACE__)
+      )
+
+      false
   end
 
   # EXACT open-conflict counts grouped by kind — a `COUNT ... GROUP BY kind`,
