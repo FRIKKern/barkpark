@@ -299,6 +299,11 @@ defmodule BarkparkWeb.Studio.Desk.LiveRefresh do
 
   defp stale?(%{kind: :list, type: type}, _stale, types), do: MapSet.member?(types, type)
 
+  # A followed pane with no `type=` is matched by id alone, as `doc_type/2`:
+  # its `type` is the list's, and a save arrives under the document's own.
+  defp stale?(%{kind: :doc, untyped: true, id: id}, stale, _types),
+    do: Enum.any?(stale, &match?({_, ^id}, &1))
+
   defp stale?(%{kind: :doc, type: type, id: id}, stale, _types),
     do: MapSet.member?(stale, {type, id})
 
