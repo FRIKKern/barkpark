@@ -15,6 +15,7 @@ defmodule BarkparkWeb.Studio.DeskCodelistListRemoveTest do
   alias Barkpark.Content.Codelists
   alias Barkpark.Tenancy
   alias BarkparkWeb.EditorPost
+  alias BarkparkWeb.Studio.StudioLive.PostIdentity
 
   @dataset "production"
 
@@ -101,5 +102,20 @@ defmodule BarkparkWeb.Studio.DeskCodelistListRemoveTest do
     EditorPost.press_on(view, element(view, remove(0)))
     render(view)
     assert stored_codes(c) == []
+  end
+
+  # R1 review of #37020: `parse_path/1` reads `-1` as an index, and
+  # `List.delete_at/2` would take it as the last row. A negative index
+  # names no row, so nothing is removed.
+  test "desk: a Remove at a negative index leaves the stored list as it was", c do
+    {:ok, view, _} = live(c.conn, "#{c.root}/_desk/#{c.type};#{c.id}")
+    render_async(view, 5_000)
+    assert has_element?(view, "[data-pane-editing] #editor-form")
+
+    press = %{PostIdentity.key() => PostIdentity.value(@dataset, c.type, c.id)}
+    send(view.pid, {:tree_codelist_pick, %{name: "doc[codes][-1]", value: "", press: press}})
+    render(view)
+
+    assert stored_codes(c) == ["FB2", "FB3"]
   end
 end

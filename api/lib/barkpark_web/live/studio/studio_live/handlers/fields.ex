@@ -1161,7 +1161,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
     {parent, [key]} = Enum.split(path, -1)
 
     case value_at(doc, parent) do
-      list when is_list(list) and is_integer(key) ->
+      list when is_list(list) and is_integer(key) and key >= 0 ->
         put_at(doc, parent, List.delete_at(list, key))
 
       %{} = map when not is_struct(map) ->
