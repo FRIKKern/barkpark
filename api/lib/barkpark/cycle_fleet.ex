@@ -3034,7 +3034,8 @@ defmodule Barkpark.CycleFleet do
                  d.id == ^document.id and d.rev == ^candidate.base_document_rev and
                    d.current_revision_id == ^candidate.base_current_revision_id and
                    d.released_revision_id == ^candidate.base_released_revision_id
-             ),
+             )
+             |> Document.stamp_update(document, candidate.id, candidate.content, candidate.title),
              set: [
                title: candidate.title,
                status: candidate.status,
@@ -3225,24 +3226,10 @@ defmodule Barkpark.CycleFleet do
     end)
   end
 
-  # ── SEAT CLASSIFICATION (task-d507d3d83476b57d, ruling clause (d)) ────────
-  #
-  # A raw `Repo.update_all` on `Document` keyed by UUID PK — the only seat of
-  # the five that never passes through `Document.changeset`, and therefore the
-  # only one whose harm is NOT a nil-workspace stamp: it sets rev / revision
-  # pointers / title / status / content and touches no scope column at all, so
-  # it can neither create a row nor null one's workspace.
-  #
-  # Its harm is the other direction — a CROSS-TENANT write. The document ids come
-  # from `release_materialization["documents"]`, replayed out of stored promotion
-  # EVENTS, and the statement then rewrote whatever row carried that id in ANY
-  # workspace. CLASS (a) by the ruling's wording (a scope context EXISTS and was
-  # not consulted), so the remedy is a REFUSAL, not a Default stamp: the wave's
-  # own `workspace_id` is the authority — `rollback_correction/2` already
-  # requires `root.project_id` — and a document outside it halts the restore with
-  # `:paper_restore_scope_mismatch`, rolling the whole rollback back. A root wave
-  # with a nil workspace (pre-tenancy fleet rows) keeps the old behaviour rather
-  # than refusing a rollback nobody can scope — the ruling's residual arm.
+  # task-d507d3d83476b57d: historical release events carry document IDs.
+  # A raw update by UUID alone could restore a row from another workspace.
+  # Check the locked row against the root wave before restoring anything.
+  # Pre-tenancy waves lack a workspace and retain their original behavior.
   defp restore_release_document({document_id, expected, state}, %Wave{} = root, :ok) do
     document = Repo.one(from d in Document, where: d.id == ^document_id, lock: "FOR UPDATE")
     revision = Repo.get(Revision, state["current_revision_id"])
@@ -3268,7 +3255,9 @@ defmodule Barkpark.CycleFleet do
          document.current_revision_id == expected["current_revision_id"] and
          document.released_revision_id == expected["released_revision_id"] do
       {count, _} =
-        Repo.update_all(from(d in Document, where: d.id == ^document.id),
+        Repo.update_all(
+          from(d in Document, where: d.id == ^document.id)
+          |> Document.stamp_update(document, state["rev"], revision.content, revision.title),
           set: [
             rev: state["rev"],
             current_revision_id: state["current_revision_id"],

@@ -19,6 +19,7 @@ defmodule BarkparkWeb.LegacyController do
   # dataset, so the request-level fence has nothing to compare. A token minted
   # with an explicit OTHER dataset is held to that one: it is refused here.
   plug :refuse_other_dataset_binding
+  plug BarkparkWeb.Plugs.DocumentContract when action != :schemas
 
   defp refuse_other_dataset_binding(conn, _opts) do
     if Barkpark.Auth.ApiToken.bound_dataset(conn.assigns[:api_token]) in [nil, @dataset],
@@ -108,7 +109,7 @@ defmodule BarkparkWeb.LegacyController do
 
           json(conn, %{
             type: type,
-            documents: Enum.map(documents, &render_legacy_doc(&1, schema, caller_context)),
+            documents: Enum.map(documents, &render_legacy_doc(&1, schema, caller_context, conn)),
             count: length(documents),
             truncated: walk == :cap
           })
@@ -144,7 +145,7 @@ defmodule BarkparkWeb.LegacyController do
         with {:ok, doc} <- Content.get_document(doc_id, type, @dataset, scope_opts(conn)) do
           json(
             conn,
-            render_legacy_doc(doc, fetch_schema(conn, type), CallerContext.from_conn(conn))
+            render_legacy_doc(doc, fetch_schema(conn, type), CallerContext.from_conn(conn), conn)
           )
         end
     end
@@ -235,7 +236,9 @@ defmodule BarkparkWeb.LegacyController do
       # hides schema-default private values it never set; admins see all.
       conn
       |> put_status(:created)
-      |> json(render_legacy_doc(doc, fetch_schema(conn, type), CallerContext.from_conn(conn)))
+      |> json(
+        render_legacy_doc(doc, fetch_schema(conn, type), CallerContext.from_conn(conn), conn)
+      )
     end
   end
 
@@ -353,7 +356,7 @@ defmodule BarkparkWeb.LegacyController do
   # non-authorized caller, then re-nest the SURVIVING content fields under
   # `:values` to preserve the legacy wire shape. With no private fields the
   # output is byte-identical to before.
-  defp render_legacy_doc(doc, schema, caller_context) do
+  defp render_legacy_doc(doc, schema, caller_context, conn) do
     base = %{
       id: doc.doc_id,
       title: doc.title,
@@ -361,15 +364,14 @@ defmodule BarkparkWeb.LegacyController do
       updatedAt: doc.updated_at
     }
 
-    values =
+    visible =
       doc
       |> Envelope.render(schema, caller_context)
-      |> Map.reject(fn {k, _v} -> String.starts_with?(k, "_") or k == "title" end)
+      |> Map.reject(fn {k, _v} -> String.starts_with?(k, "_") end)
 
-    if map_size(values) > 0 do
-      Map.put(base, :values, values)
-    else
-      base
-    end
+    version = BarkparkWeb.Plugs.DocumentContract.representation(conn)
+    values = Map.delete(visible, "title")
+    base = Envelope.with_field_revs(base, doc, version, visible)
+    if map_size(values) > 0, do: Map.put(base, :values, values), else: base
   end
 end

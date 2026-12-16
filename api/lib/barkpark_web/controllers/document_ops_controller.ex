@@ -52,6 +52,9 @@ defmodule BarkparkWeb.DocumentOpsController do
   alias Barkpark.Content
   alias Barkpark.Content.{Errors, Warnings}
   alias BarkparkWeb.ErrorResponse
+  alias BarkparkWeb.Plugs.DocumentContract
+
+  plug DocumentContract
 
   import BarkparkWeb.ScopeHelpers, only: [scope_opts: 1]
 
@@ -86,11 +89,11 @@ defmodule BarkparkWeb.DocumentOpsController do
           "#{type} documents take ops at /v1/plugins/bulldocs/#{type}s/:slug/ops"
         )
 
-      not match?({:ok, _}, Content.get_schema(type, dataset, opts)) ->
-        ErrorResponse.emit(conn, {:error, :not_found}, "no schema for type #{type}")
+      opts = document_opts(conn, type, dataset, opts) ->
+        run_op(conn, doc_id, type, body, dataset, opts ++ [if_rev: if_rev])
 
       true ->
-        run_op(conn, doc_id, type, body, dataset, opts ++ [if_rev: if_rev])
+        ErrorResponse.emit(conn, {:error, :not_found}, "no schema for type #{type}")
     end
   end
 
@@ -138,10 +141,7 @@ defmodule BarkparkWeb.DocumentOpsController do
           "#{type} documents take ops at /v1/plugins/bulldocs/#{type}s/:slug/ops"
         )
 
-      not match?({:ok, _}, Content.get_schema(type, dataset, opts)) ->
-        ErrorResponse.emit(conn, {:error, :not_found}, "no schema for type #{type}")
-
-      true ->
+      opts = document_opts(conn, type, dataset, opts) ->
         target = edit_target(doc_id, type, dataset, opts)
         opts = opts ++ [if_rev: if_rev]
 
@@ -157,6 +157,31 @@ defmodule BarkparkWeb.DocumentOpsController do
         Content.apply_field_block_ops(target, type, field, ops, dataset, opts ++ fence)
         |> draft_gone_under(target, type, dataset, opts)
         |> field_ops_response(conn)
+
+      true ->
+        ErrorResponse.emit(conn, {:error, :not_found}, "no schema for type #{type}")
+    end
+  end
+
+  # The raw lookup is only the presence check (a miss is a 404). The schema that
+  # rides along as `:field_revs_schema` reaches Envelope field redaction, so it
+  # comes from the redaction resolver instead.
+  defp document_opts(conn, type, dataset, opts) do
+    case Content.get_schema(type, dataset, opts) do
+      {:ok, _schema} ->
+        if DocumentContract.representation(conn) == :v0_2,
+          do: field_revs_schema(type, dataset, opts),
+          else: opts
+
+      _ ->
+        nil
+    end
+  end
+
+  defp field_revs_schema(type, dataset, opts) do
+    case Content.Schema.get_schema_for_redaction(type, dataset, opts) do
+      {:ok, schema} -> Keyword.put(opts, :field_revs_schema, schema)
+      :error -> nil
     end
   end
 

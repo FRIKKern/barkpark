@@ -129,10 +129,10 @@ defmodule Barkpark.Content.SchemaRedactionCallSiteTripwireTest do
       "reads only the type's title, for the \"Post / author\" line under a referring " <>
         "document in the desk's delete and unpublish dialogs; a miss prints the type " <>
         "name; no document field is read or rendered with it",
-    "barkpark_web/controllers/document_ops_controller.ex:apply_op" =>
-      "presence check before a block-op write; a miss is a 404, the schema is never rendered",
-    "barkpark_web/controllers/document_ops_controller.ex:apply_field_ops" =>
-      "presence check before a field block-op write; a miss is a 404, the schema is never rendered",
+    "barkpark_web/controllers/document_ops_controller.ex:document_opts" =>
+      "presence check before a block-op or field block-op write; a miss is a 404 and the " <>
+        "raw schema is dropped -- the `:field_revs_schema` that reaches Envelope field " <>
+        "redaction comes from field_revs_schema/3, which uses the redaction helper",
     "barkpark_web/controllers/document_actions_controller.ex:load_doc_assigns" =>
       "feeds DocActions.resolved_doc_actions/1's action registry (schema.actions / " <>
         "desk.preview) — never Envelope field redaction; a miss is a 404 before any " <>
@@ -194,6 +194,11 @@ defmodule Barkpark.Content.SchemaRedactionCallSiteTripwireTest do
                               # Sanity's transactions call: each revision's snapshot
                               # is Envelope.render'd for the caller, as show/2 does
                               "barkpark_web/controllers/transactions_controller.ex:put_schema",
+                              # contract 0.2 block ops: the schema rides as
+                              # :field_revs_schema into the response, where
+                              # Envelope.render redacts fieldRevs by it
+                              # (task-f4557fe164b3f42a)
+                              "barkpark_web/controllers/document_ops_controller.ex:field_revs_schema",
                               "barkpark_web/controllers/listen_controller.ex:fetch_schema",
                               "barkpark_web/controllers/tasks_controller.ex:seal_ctx",
                               "barkpark/content/export.ex:fetch_schema",

@@ -2,7 +2,8 @@ defmodule Barkpark.Content.Envelope do
   @moduledoc """
   Canonical v1 document envelope. Flat map with reserved `_`-prefixed keys.
 
-  Reserved keys: _id, _type, _rev, _draft, _publishedId, _createdAt, _updatedAt.
+  Reserved keys: _id, _type, _rev, _draft, _publishedId, _createdAt, _updatedAt,
+  _fieldRevs and field_revs. Only negotiated 0.2 responses add _fieldRevs.
   All other keys come from the document's stored content plus `title`.
   User content cannot override reserved keys.
 
@@ -95,7 +96,7 @@ defmodule Barkpark.Content.Envelope do
   alias Barkpark.Crypto.FieldCipher
   alias Barkpark.PortableDoc.{FieldVocabulary, Projection}
 
-  @reserved ~w(_id _type _rev _draft _publishedId _createdAt _updatedAt)
+  @reserved ~w(_id _type _rev _draft _publishedId _createdAt _updatedAt _fieldRevs field_revs)
   @reserved_content_keys @reserved ++ Enum.map(@reserved, &String.to_atom/1)
 
   @doc false
@@ -111,6 +112,26 @@ defmodule Barkpark.Content.Envelope do
   def drop_reserved_from_content(attrs), do: attrs
 
   defp drop_reserved(content), do: Map.drop(content, @reserved_content_keys)
+
+  @doc "Attach stamps only for the fields that survived redaction and projection."
+  def with_field_revs(rendered, doc, version),
+    do: with_field_revs(rendered, doc, version, rendered)
+
+  def with_field_revs(result, doc, :v0_2, visible) do
+    # A pre-tracking row has only its document revision. Intersect the visible
+    # keys with stored fields so neither system keys nor computed values get stamps.
+    content = doc.content || %{}
+
+    stamps =
+      for {key, _} <- drop_reserved(visible),
+          Map.has_key?(content, key) or (key == "title" and not is_nil(doc.title)),
+          into: %{},
+          do: {key, doc.field_revs[key] || doc.rev}
+
+    Map.put(result, "_fieldRevs", stamps)
+  end
+
+  def with_field_revs(result, _doc, _version, _visible), do: result
 
   # @canonical capability:visibility-redaction aka:redact,render,private-field,field-visibility,owner_only doc:docs/auth-user-sessions.md
   def render(doc, schema \\ nil, caller_context \\ nil, perspective \\ :published) do
@@ -224,7 +245,8 @@ defmodule Barkpark.Content.Envelope do
   # still not readable. Making THAT case loud belongs on the WRITE door beside
   # `Writer.refuse_colliding_status/1` — a different blast radius, to be filed
   # rather than smuggled in here.
-  defp emitted_title(column, content) when is_map(content) do
+  @doc false
+  def emitted_title(column, content) when is_map(content) do
     if blank_title?(column) do
       case Map.get(content, "title") do
         value when is_binary(value) -> if blank_title?(value), do: column, else: value
@@ -235,7 +257,7 @@ defmodule Barkpark.Content.Envelope do
     end
   end
 
-  defp emitted_title(column, _content), do: column
+  def emitted_title(column, _content), do: column
 
   defp blank_title?(value) when is_binary(value), do: String.trim(value) == ""
   defp blank_title?(_value), do: true

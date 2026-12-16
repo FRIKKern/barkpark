@@ -1263,6 +1263,7 @@
                   "import_spill_write_failed",
                   "insufficient_disk_space",
                   "internal_error",
+                  "invalid_contract",
                   "invalid_conversation",
                   "invalid_deploy_mode",
                   "invalid_enrollment",

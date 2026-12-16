@@ -28,6 +28,7 @@ defmodule BarkparkWeb.Plugs.DatasetCors do
   # has a projectId and `useProjectHostname: false` (pointed at Barkpark), so
   # without it every browser read fails preflight. Barkpark ignores its value.
   @allow_headers_list ~w(
+    x-bp-contract
     authorization
     content-type
     x-requested-with
@@ -46,6 +47,7 @@ defmodule BarkparkWeb.Plugs.DatasetCors do
   # expose_headers list. Dropping any of these would break SDKs that read
   # ETag / x-request-id / x-barkpark-* cross-origin.
   @expose_headers_list ~w(
+    x-bp-contract
     x-total-count
     x-page
     x-per-page

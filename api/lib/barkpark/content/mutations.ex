@@ -466,7 +466,10 @@ defmodule Barkpark.Content.Mutations do
           {%{
              id: doc.doc_id,
              operation: op,
-             document: Envelope.render(doc, schema, caller)
+             document:
+               doc
+               |> Envelope.render(schema, caller)
+               |> Envelope.with_field_revs(doc, opts[:contract_version])
            }, cache}
 
         # A Sanity-shaped delete of an id that does not exist: no write, no
@@ -2370,12 +2373,12 @@ defmodule Barkpark.Content.Mutations do
 
   # A patch whose base is the published row writes the first `drafts.<id>`: an
   # INSERT, announced as an `update` from the published rev (task-1bbff112e31873ff).
-  defp patch_write_opts(opts, fence_rev, %{doc_id: base_id, rev: base_rev}) do
+  defp patch_write_opts(opts, fence_rev, %{doc_id: base_id} = base) do
     opts = with_if_rev(opts, fence_rev)
 
     if DraftId.draft?(base_id),
       do: opts,
-      else: Keyword.put(opts, :forked_from_rev, base_rev)
+      else: Keyword.merge(opts, forked_from_rev: base.rev, forked_from: base)
   end
 
   # A patch's revision fence (task-61e9a7d8a8b51192). `ifRevisionID` alone is the whole

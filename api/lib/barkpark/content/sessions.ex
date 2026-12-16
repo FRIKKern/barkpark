@@ -83,12 +83,15 @@ defmodule Barkpark.Content.Sessions do
 
           :ok = NulByte.refuse!(:content, new_content)
 
+          new_rev = Writer.generate_rev()
+
           {rows, _} =
             from(d in Document, where: d.id == ^doc.id and d.rev == ^doc.rev)
+            |> Document.stamp_update(doc, new_rev, new_content)
             |> Repo.update_all(
               set: [
                 content: new_content,
-                rev: Writer.generate_rev(),
+                rev: new_rev,
                 updated_at: DateTime.utc_now()
               ]
             )
@@ -174,12 +177,15 @@ defmodule Barkpark.Content.Sessions do
 
           :ok = NulByte.refuse!(:content, new_content)
 
+          new_rev = Writer.generate_rev()
+
           {rows, _} =
             from(d in Document, where: d.id == ^doc.id and d.rev == ^doc.rev)
+            |> Document.stamp_update(doc, new_rev, new_content)
             |> Repo.update_all(
               set: [
                 content: new_content,
-                rev: Writer.generate_rev(),
+                rev: new_rev,
                 updated_at: DateTime.utc_now()
               ]
             )

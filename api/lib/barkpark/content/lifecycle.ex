@@ -1322,7 +1322,8 @@ defmodule Barkpark.Content.Lifecycle do
                       {{:ok, locked}, locked.rev}
                     else
                       _ ->
-                        {%Document{} |> Document.changeset(draft_attrs) |> Repo.insert(), nil}
+                        {%Document{} |> Document.changeset(draft_attrs, pub) |> Repo.insert(),
+                         nil}
                     end
 
                   InsertOnly.seam!(:unpublish_after_draft_lock)

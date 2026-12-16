@@ -25,19 +25,19 @@ Markers: **[public]** = no token (schema visibility) · **[token]** = any · **[
 
 ## 3. Document Envelope
 
-`result` plus `schemaHash`, `etag` (doc `_rev`, usable as `ifMatch`), `ms` (int), `syncTags` (ISR tags, e.g. `bp:ds:production:type:post`). The HTTP `ETag` folds in `schemaHash` and allows 304 on anonymous reads without `fields`/`expand`/`resolve`/`count`.
+Document reads and writes echo `X-BP-Contract` (default `0.1`, also for empty). `0.2` adds `_fieldRevs` mapping visible top-level fields to their last change revision. Unset removes the key. Public reads and exports omit the map.
 
-**Read-envelope `syncTags` are metadata-only here** (webhook `sync_tags` are not; pin: `js/packages/core/tests/synctags-read-envelope-pin.test.ts`).
+Reads return `result`, `schemaHash`, `etag` (doc `_rev` for `ifMatch`), `ms` (int) and `syncTags` (ISR, e.g. `bp:ds:production:type:post`). HTTP `ETag` includes `schemaHash`. Anonymous reads without `fields`/`expand`/`resolve`/`count` support 304.
 
-`result` for queries (§4): `{count, offset, limit, perspective, hasMore, documents:[...]}` (+`nextOffset` when more); a doc (§5): the envelope.
+Read `syncTags` are metadata-only here, unlike webhook `sync_tags` (`js/packages/core/tests/synctags-read-envelope-pin.test.ts`).
 
-**Document envelope keys** (`result`, or each `result.documents[]`): `_id` full id, `drafts.` prefix when draft · `_type` schema name · `_rev` 32-char hex, new per write · `_draft` bool · `_publishedId` `_id` minus `drafts.` · `_createdAt`/`_updatedAt` ISO 8601 UTC `Z` (all strings but `_draft`).
+Query `result` is `{count,offset,limit,perspective,hasMore,documents:[...]}` plus `nextOffset` when more.
 
-Other keys = stored content + `title`; user fields shadowing reserved keys drop on write.
+Document `result` or each `documents[]` has `_id` (`drafts.` prefix for drafts), `_type` (schema), `_rev` (32 hex, new per write), `_draft` (bool), `_publishedId` (unprefixed id), `_createdAt`/`_updatedAt` (ISO 8601 UTC `Z`), content and `title`. Writes drop reserved content keys.
 
 ## 4. `GET /w/:ws/p/:proj/v1/data/query/:dataset/:type` [public]
 
-List documents. Private schemas return 404 (tenancy: §2).
+Private schemas return 404 (§2).
 
 | Param | Default | Notes |
 |---|---|---|
@@ -62,9 +62,9 @@ GROQ as Sanity's query API (client `apiHost`: `/w/…/p/…`): [contract](contra
 
 ## 5. `GET /w/:ws/p/:proj/v1/data/doc/:dataset/:type/:doc_id` [public]
 
-One document; 404 if missing or schema `"private"`. Takes `?fields=`/`?expand=` (§5a) and `?perspective=` (§4); `drafts` prefers the `drafts.` twin, else published, and `raw` prefers the exact id, else the twin; a bare `_publishedId` reaches an unpublished doc under both.
+404 if missing or private. Supports `fields`, `expand` (§5a), `perspective` (§4). `drafts` prefers the draft, `raw` the exact ID. Both fall back to the twin. `published` and `bp task get` read the exact ID.
 
-**Read-after-write is immediate** (`cache-control: max-age=0, private, must-revalidate`; ETags include `_id:_rev`). Writes to `drafts.<id>` appear under `?perspective=drafts`, or `raw` without a published row; `published` and `bp task get` read the exact ID.
+Reads reflect writes immediately (`cache-control: max-age=0, private, must-revalidate`, ETags include `_id:_rev`).
 
 ### 5a. Reference Expansion
 
@@ -80,7 +80,7 @@ One document; 404 if missing or schema `"private"`. Takes `?fields=`/`?expand=` 
 
 **Write gate.** Tenancy (§2), then `write` (403). Flat workspace-less tokens infer their sole workspace (`resolvedScope`) or get 422 `workspace_scope_required`.
 
-**`Idempotency-Key`** (optional, also on chat send) lasts 24h per token. Exact repeats replay (§9).
+`Idempotency-Key` (also chat) replays identical requests, including contract, for 24h per token (§9).
 
 ### Mutation kinds
 
@@ -164,7 +164,7 @@ Immutable Epic/Legendary ledger; scoped routes canonical, flat = projectless leg
 
 All errors: `{"error":{"code","message","request_id"}}`; `request_id` = `x-request-id`; `details` on `validation_failed`; optional `hint`. Enforcing draft writes may return `findings:[{path,message,code,params}]`.
 
-Core: `not_found` 404 · `unauthorized` 401 · `forbidden` 403 · `precondition_failed` 412 (`details.expected`/`.actual`; mutate: `.index`, row `.id`) · `invalid_filter` 400 · `conflict` 409 · `not_acceptable` 406 · `malformed` 400 · `validation_failed` 422 · `field_conflict` 422 (`details.fields`) · `bad_request` 400/422 · `internal_error` 500 · `rate_limited` 429 (`Retry-After`).
+Core: `not_found` 404 · `unauthorized` 401 · `forbidden` 403 · `precondition_failed` 412 (`details.expected`/`.actual`; mutate: `.index`, row `.id`) · `invalid_contract` 400 (unsupported or repeated `X-BP-Contract`) · `invalid_filter` 400 · `conflict` 409 · `not_acceptable` 406 · `malformed` 400 · `validation_failed` 422 · `field_conflict` 422 (`details.fields`) · `bad_request` 400/422 · `internal_error` 500 · `rate_limited` 429 (`Retry-After`).
 
 `halted` 409 · `forbidden_field` 422 · `cors_forbidden`/`csrf_required` 403 · `webhook_not_found`/`event_not_found` 404 · `rev_mismatch`/`paper_exists`/`paper_not_in_scope`/`slug_taken`/`duplicate_task`/`duplicate_of`/`schema_has_documents` 409 · `idempotency_key_in_use` 409 (in flight) · `idempotency_key_reused` 422 (request changed) · `unsupported_if_match_for_batch` 400 · `workspace_scope_required`/`private_field_bound`/`searchable_text_too_large` 422/`document_too_large` 413 (§6) · `storage_unavailable` 503/`unsupported_media_type` 422/`payload_too_large` 413. Publish: `workspace_suspended`/`playground_expired` 403 · `quota_exceeded` 402 · `unknown_tag`/`label_spine`/`invalid_paper_structure`/`invalid_epic_paper_quality` 422. BPML create-on-push: `create_wall` 422 (`details` violations) · `slug_mismatch` 422 (body slug ≠ URL) · `paper_rev_unreadable` 422 (non-integer `content["rev"]`; default 0) · `auth_method_not_allowed` 403 (org `allowed_auth_methods`; NULL = any; `social` ≠ `sso`).
 

@@ -1599,7 +1599,8 @@ defmodule Barkpark.Content.Forms do
       _ ->
         case Content.get_document(published, type, dataset, read_opts) do
           {:ok, %Document{} = pub} ->
-            {Map.put(pub, :rev, nil), Keyword.put(opts, :forked_from_rev, pub.rev)}
+            {Map.put(pub, :rev, nil),
+             Keyword.merge(opts, forked_from_rev: pub.rev, forked_from: pub)}
 
           _ ->
             {Map.put(base_doc, :rev, nil), opts}
