@@ -10,6 +10,11 @@ defmodule Barkpark.Plugins.Sheets.ArraySort do
   before text (case-folded) before booleans, then anything else; the sort is
   stable, so equal keys keep their source order. An `index` outside the
   grid's width (its height, by column) is `:bad_index`.
+
+  A range read clamped to its written cells passes a `{leading, extent}` frame
+  for the key axis, so `index` counts from the range's first column (row):
+  `leading` unwritten columns sit before the grid and the range is `extent`
+  wide. A key column outside the grid is all blank, so the order is unchanged.
   """
 
   @doc """
@@ -65,22 +70,39 @@ defmodule Barkpark.Plugins.Sheets.ArraySort do
 
       iex> Barkpark.Plugins.Sheets.ArraySort.sort([[1], [2]], 2, :asc, false)
       :bad_index
-  """
-  @spec sort([list()], integer(), :asc | :desc, boolean()) :: {:ok, [list()]} | :bad_index
-  def sort([], _index, _dir, _by_col), do: {:ok, []}
 
-  def sort(grid, index, dir, true) do
-    with {:ok, rows} <- sort(columns(grid), index, dir, false), do: {:ok, columns(rows)}
+      iex> Barkpark.Plugins.Sheets.ArraySort.sort([[3, "x"], [1, "y"]], 2, :asc, false, {1, 3})
+      {:ok, [[1, "y"], [3, "x"]]}
+  """
+  @spec sort(
+          [list()],
+          integer(),
+          :asc | :desc,
+          boolean(),
+          {non_neg_integer(), non_neg_integer()} | nil
+        ) ::
+          {:ok, [list()]} | :bad_index
+  def sort(grid, index, dir, by_col, frame \\ nil)
+  def sort([], _index, _dir, _by_col, _frame), do: {:ok, []}
+  def sort(grid, index, dir, true, nil), do: sort(grid, index, dir, true, {0, length(grid)})
+
+  def sort([first | _] = grid, index, dir, false, nil),
+    do: sort(grid, index, dir, false, {0, length(first)})
+
+  def sort(grid, index, dir, true, frame) do
+    with {:ok, rows} <- sort(columns(grid), index, dir, false, frame), do: {:ok, columns(rows)}
   end
 
-  def sort([first | _] = grid, index, dir, false) when index >= 1 and index <= length(first) do
+  def sort(grid, index, dir, false, {leading, extent}) when index >= 1 and index <= extent do
+    at = index - leading - 1
+
     {:ok,
      grid
      |> Enum.reject(fn row -> Enum.all?(row, &(&1 == :blank)) end)
-     |> Enum.sort_by(&key(Enum.at(&1, index - 1)), dir)}
+     |> Enum.sort_by(&key(if(at >= 0, do: Enum.at(&1, at, :blank), else: :blank)), dir)}
   end
 
-  def sort(_grid, _index, _dir, _by_col), do: :bad_index
+  def sort(_grid, _index, _dir, _by_col, _frame), do: :bad_index
 
   defp columns([]), do: []
   defp columns(rows), do: Enum.zip_with(rows, & &1)
