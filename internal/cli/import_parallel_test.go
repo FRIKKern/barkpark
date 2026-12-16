@@ -449,3 +449,40 @@ func TestRunImportErrorWaitsForBatchesInFlight(t *testing.T) {
 		t.Errorf("only %d request(s) were applied, want the batches that were in flight", atReturn)
 	}
 }
+
+// RESUME with --missing (task-ccaaa755f7806f23). The journal records a batch
+// as sent before it goes out, so a row sent without an answer may have been
+// written by someone else since. A --missing re-run keeps its promise for
+// those rows too: it skips every id the target holds and overwrites none.
+func TestRunImportMissingResumeKeepsInflightRowsProtected(t *testing.T) {
+	path := writeImportRows(t, 3000, 0, 0)
+	dst := newImportFakeServer(t)
+	dst.dropAfterApply = 2
+	code, _, stderr := runImportForTest(t, dst.ctx(), globals{}, path, "--missing", "--concurrency", "1")
+	if code == exitOK {
+		t.Fatalf("an interrupted import exited 0; stderr=%s", stderr)
+	}
+	// A row of the unanswered batch now holds a document written by another
+	// client.
+	dst.seed("p-01500", "post", map[string]any{"title": "written elsewhere"})
+
+	dst.dropAfterApply = 0
+	before := len(dst.requests)
+	code, stdout, stderr := runImportForTest(t, dst.ctx(), globals{}, path, "--missing")
+	if code != exitOK {
+		t.Fatalf("resume exit = %d; stderr=%s", code, stderr)
+	}
+	if got := string(dst.docs["p-01500"]["title"]); got != `"written elsewhere"` {
+		t.Errorf("--missing resume overwrote p-01500: title = %s", got)
+	}
+	if !strings.Contains(stdout, "(1000 created, 0 overwritten, 2000 skipped)") {
+		t.Errorf("resume stdout = %q, want 1000 created, 0 overwritten, 2000 skipped", stdout)
+	}
+	sent := 0
+	for _, r := range dst.requests[before:] {
+		sent += r.mutations
+	}
+	if sent != 1000 || len(dst.docs) != 3000 {
+		t.Errorf("resume sent %d mutations and the target holds %d, want 1000 and 3000", sent, len(dst.docs))
+	}
+}
