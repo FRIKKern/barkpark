@@ -209,6 +209,31 @@ defmodule BarkparkWeb.DatasetBoundAdminReadsTest do
       assert [_ | _] = rows = records()
       assert Enum.all?(rows, &(&1.metadata["surface"] == "audit" and &1.actor_id == ctx.bound.id))
     end
+
+    test "one Activity page visit by a bound admin session writes exactly one row", ctx do
+      bound = Plug.Test.init_test_session(scoped_conn(), %{"api_token" => ctx.bound.raw})
+      assert {:ok, view, _html} = live(bound, ctx.base <> "/d/production/studio/_activity")
+      assert [row] = records()
+      assert row.actor_id == ctx.bound.id
+      assert row.metadata["surface"] == "audit"
+
+      # Repeat reads within the window (a filter change, clearing it) add none.
+      render_click(view, "filter", %{"filter" => %{"category" => "content_mutation"}})
+      view |> element("button", "Clear filters") |> render_click()
+      assert [^row] = records()
+    end
+
+    test "a repeat read past the dedupe window is recorded again", ctx do
+      previous = Application.get_env(:barkpark, :bound_admin_read_dedupe_ms)
+      Application.put_env(:barkpark, :bound_admin_read_dedupe_ms, 0)
+      on_exit(fn -> Application.put_env(:barkpark, :bound_admin_read_dedupe_ms, previous) end)
+
+      bound = Plug.Test.init_test_session(scoped_conn(), %{"api_token" => ctx.bound.raw})
+      assert {:ok, view, _html} = live(bound, ctx.base <> "/d/production/studio/_activity")
+      assert [_] = records()
+      render_click(view, "filter", %{"filter" => %{"category" => "content_mutation"}})
+      assert [_, _] = records()
+    end
   end
 
   describe "enforce" do
