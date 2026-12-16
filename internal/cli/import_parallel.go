@@ -124,7 +124,24 @@ func (w *importWriter) phase(rows []*importRow) int {
 	jobs := make(chan importJob)
 	results := make(chan importResult, w.concurrency)
 	workers, inflight := 0, 0
-	defer close(jobs)
+	// Every return below runs with no batch in flight: an error stops the
+	// hand-out, the loop drains the answers of the batches already sent, and
+	// the workers have exited before phase returns, so nothing reaches the
+	// target after the import reported its result.
+	var wg sync.WaitGroup
+	defer func() {
+		close(jobs)
+		wg.Wait()
+	}()
+	// fatal is the exit code of an error that stops the run outright (a
+	// batch that cannot be packed, a journal that cannot be written); -1
+	// while there is none.
+	fatal := -1
+	stop := func(code string, msg string, exit int) {
+		if fatal < 0 {
+			fatal = useError(w.out, code, msg, exit)
+		}
+	}
 
 	type failure struct {
 		job     importJob
@@ -134,23 +151,29 @@ func (w *importWriter) phase(rows []*importRow) int {
 	confirmed := map[int]bool{}
 
 	for {
-		for len(failed) == 0 && inflight < w.concurrency {
+		for len(failed) == 0 && fatal < 0 && inflight < w.concurrency {
 			b, ok, err := w.next()
 			if err != nil {
-				return useError(w.out, "validation_failed", fmt.Sprintf("import: %v", err), exitValidation)
+				stop("validation_failed", fmt.Sprintf("import: %v", err), exitValidation)
+				break
 			}
 			if !ok {
 				break
-			}
-			if workers == inflight {
-				workers++
-				go importWorker(w, jobs, results)
 			}
 			if msg := w.journal.takeWarning(); msg != "" && !w.out.machineOut() {
 				w.out.errf("import: %s", msg)
 			}
 			if err := w.journal.record("sent", b.rows); err != nil {
-				return useError(w.out, "failed", fmt.Sprintf("import: writing the resume journal: %v", err), exitGeneric)
+				stop("failed", fmt.Sprintf("import: writing the resume journal: %v", err), exitGeneric)
+				break
+			}
+			if workers == inflight {
+				workers++
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					importWorker(w, jobs, results)
+				}()
 			}
 			w.dispatched++
 			single := len(b.rows) == 1
@@ -163,6 +186,17 @@ func (w *importWriter) phase(rows []*importRow) int {
 		res := <-results
 		inflight--
 		b, o := res.job.batch, res.outcome
+		// A 4xx is the server's definitive answer that it applied nothing
+		// from the batch. The journal says so, so a resume does not take these
+		// rows for its own uncertain writes: a row the target holds by then
+		// is a real collision again, refused or skipped under --missing. A
+		// transport error, a 5xx or an unreadable 2xx stays "sent", because
+		// the batch may have committed.
+		if o.status >= 400 && o.status < 500 {
+			if err := w.journal.record("rejected", b.rows); err != nil {
+				stop("failed", fmt.Sprintf("import: writing the resume journal: %v", err), exitGeneric)
+			}
+		}
 		switch {
 		case o.ok:
 			if o.restoreUnknown && !w.restoreWarned {
@@ -170,7 +204,7 @@ func (w *importWriter) phase(rows []*importRow) int {
 				w.out.errf("import: this server does not read `restore`, so it may add schema initial values and derived titles to the documents it creates. Upgrade the server for an exact restore.")
 			}
 			if err := w.journal.record("done", b.rows); err != nil {
-				return useError(w.out, "failed", fmt.Sprintf("import: writing the resume journal: %v", err), exitGeneric)
+				stop("failed", fmt.Sprintf("import: writing the resume journal: %v", err), exitGeneric)
 			}
 			for _, r := range b.rows {
 				confirmed[r.ord] = true
@@ -206,6 +240,9 @@ func (w *importWriter) phase(rows []*importRow) int {
 		default:
 			failed = append(failed, failure{res.job, o})
 		}
+	}
+	if fatal >= 0 {
+		return fatal
 	}
 	if len(failed) == 0 {
 		return exitOK

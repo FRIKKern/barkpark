@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bufio"
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -13,9 +14,11 @@ import (
 
 // importJournalSuffix names the resume journal beside the imported file
 // (task-c3c095c3969e25d2). Each line is one event for one batch: "sent" before
-// the request goes out and "done" once the server confirmed it. Lines are
-// appended and synced, so a run that is killed mid-import leaves at most one
-// torn line, which the reader skips.
+// the request goes out, "rejected" when the server answered 4xx and applied
+// nothing, and "done" once the server confirmed it. Events replay in order, so
+// a row sent again after a rejection is "sent" once more. Lines are appended
+// and synced, so a run that is killed mid-import leaves at most one torn line:
+// the reader skips it, and the next writer cuts it off before appending.
 //
 // The key ties the events to one file content, one server and one scope, so a
 // journal never skips rows for an edited file or another target. A finished
@@ -24,7 +27,7 @@ const importJournalSuffix = ".import-journal.ndjson"
 
 type importJournalEntry struct {
 	Key   string `json:"key"`
-	Event string `json:"event"` // sent | done
+	Event string `json:"event"` // sent | rejected | done
 	Lines []int  `json:"lines"`
 }
 
@@ -34,7 +37,7 @@ type importJournal struct {
 	noResume bool
 
 	done map[int]bool // lines a run confirmed
-	sent map[int]bool // lines a run sent
+	sent map[int]bool // lines a run sent with no definitive answer
 
 	f        *os.File
 	disabled bool
@@ -68,6 +71,8 @@ func openImportJournal(path, src, server, scope string, noResume bool) (*importJ
 			switch e.Event {
 			case "sent":
 				j.sent[l] = true
+			case "rejected":
+				delete(j.sent, l)
 			case "done":
 				j.done[l] = true
 			}
@@ -157,6 +162,9 @@ func (j *importJournal) record(event string, rows []*importRow) error {
 				return err
 			}
 		}
+		if err := cutTornTail(j.path); err != nil {
+			return err
+		}
 		f, err := os.OpenFile(j.path, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o644)
 		if err != nil {
 			j.disabled = true
@@ -217,4 +225,21 @@ func (j *importJournal) purge() error {
 		return err
 	}
 	return os.Rename(tmp, j.path)
+}
+
+// cutTornTail truncates the journal back to its last newline. A run killed in
+// the middle of a write leaves an unterminated fragment, and a record appended
+// after it would be glued onto it and lost to the reader.
+func cutTornTail(p string) error {
+	raw, err := os.ReadFile(p)
+	if os.IsNotExist(err) || len(raw) == 0 {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if raw[len(raw)-1] == '\n' {
+		return nil
+	}
+	return os.Truncate(p, int64(bytes.LastIndexByte(raw, '\n')+1))
 }

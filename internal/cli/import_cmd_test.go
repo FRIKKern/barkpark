@@ -174,11 +174,13 @@ func (f *importFakeServer) mutate(w http.ResponseWriter, r *http.Request) {
 		f.active--
 		f.mu.Unlock()
 	}()
-	if delay > 0 {
-		time.Sleep(delay)
-	}
 	var req struct {
 		Mutations []map[string]json.RawMessage `json:"mutations"`
+	}
+	// A refused direct publish is answered at once, before the delay: the
+	// server refuses it before it writes anything.
+	if delay > 0 && !f.refusesDirect(body) {
+		time.Sleep(delay)
 	}
 	if err := json.Unmarshal(body, &req); err != nil {
 		w.WriteHeader(http.StatusBadRequest)
@@ -908,4 +910,33 @@ func TestRunImportStopsWhenOneDocumentCannotFinish(t *testing.T) {
 	if !strings.Contains(stderr, "Sending 1 documents per batch") || !strings.Contains(stderr, "--from-line 1") {
 		t.Errorf("stderr does not shrink to one and name the resume line:\n%s", stderr)
 	}
+}
+
+// refusesDirect reports whether body carries a direct publish of a type in
+// refuseDirect.
+func (f *importFakeServer) refusesDirect(body []byte) bool {
+	f.mu.Lock()
+	refused := f.refuseDirect
+	f.mu.Unlock()
+	if len(refused) == 0 {
+		return false
+	}
+	var req struct {
+		Mutations []map[string]json.RawMessage `json:"mutations"`
+	}
+	if json.Unmarshal(body, &req) != nil {
+		return false
+	}
+	for _, m := range req.Mutations {
+		if string(m["publish"]) != "true" {
+			continue
+		}
+		var doc struct {
+			Type string `json:"_type"`
+		}
+		if json.Unmarshal(m["createOrReplace"], &doc) == nil && refused[doc.Type] {
+			return true
+		}
+	}
+	return false
 }

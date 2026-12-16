@@ -337,3 +337,115 @@ func TestImportParallelStopsAfterTheFirstError(t *testing.T) {
 		t.Errorf("no items: err = %v", err)
 	}
 }
+
+// R1 P1. A batch the server definitively refused (4xx) applied nothing, so a
+// resume must not take its rows for its own uncertain writes. A row someone
+// created on the target in between is skipped under --missing, not
+// overwritten. (TestRunImportResumesAfterAnInterruption covers the uncertain
+// case: a batch committed without an answer is overwritten on resume.)
+func TestRunImportResumeKeepsCollisionProtectionForARejectedBatch(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "backup.ndjson")
+	lines := `{"_id":"a","_type":"post","title":"backup a"}` + "\n" + `{"_id":"b","_type":"post","title":"backup b"}` + "\n"
+	if err := os.WriteFile(path, []byte(lines), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	dst := newImportFakeServer(t)
+	dst.failIDs = map[string]bool{"b": true}
+	if code, _, stderr := runImportForTest(t, dst.ctx(), globals{}, path, "--missing", "--concurrency", "1"); code == exitOK {
+		t.Fatalf("an import with a refused batch exited 0; stderr=%s", stderr)
+	}
+	if len(dst.docs) != 0 {
+		t.Fatalf("a refused batch left %d documents", len(dst.docs))
+	}
+
+	dst.failIDs = nil
+	dst.seed("b", "post", map[string]any{"title": "theirs"})
+	code, stdout, stderr := runImportForTest(t, dst.ctx(), globals{}, path, "--missing")
+	if code != exitOK {
+		t.Fatalf("resume exit = %d; stdout=%s stderr=%s", code, stdout, stderr)
+	}
+	if got := string(dst.docs["b"]["title"]); got != `"theirs"` {
+		t.Errorf("b title = %s after the --missing resume, want the target's own", got)
+	}
+	if !strings.Contains(stdout, "(1 created, 0 overwritten, 1 skipped)") {
+		t.Errorf("resume stdout = %q, want a created and b skipped", stdout)
+	}
+}
+
+// R1 P2. A torn last line is cut off before the next record is appended, so
+// the record is not glued onto the fragment and lost.
+func TestImportJournalCutsATornTailBeforeAppending(t *testing.T) {
+	dir := t.TempDir()
+	src := filepath.Join(dir, "backup.ndjson")
+	if err := os.WriteFile(src, []byte(`{"_id":"a","_type":"post"}`+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	j, err := openImportJournal(src, src, "http://srv", "ws/proj/production", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	valid, _ := json.Marshal(importJournalEntry{Key: j.key, Event: "done", Lines: []int{1}})
+	if err := os.WriteFile(j.path, append(append(valid, '\n'), `{"key":"torn","event":"se`...), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := j.record("sent", []*importRow{{Line: 2}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := j.f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := os.ReadFile(j.path)
+	if strings.Contains(string(raw), "torn") {
+		t.Errorf("the torn fragment is still in the journal:\n%s", raw)
+	}
+	again, err := openImportJournal(src, src, "http://srv", "ws/proj/production", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !again.done[1] || !again.sent[2] {
+		t.Errorf("reloaded journal done=%v sent=%v, want line 1 done and line 2 sent", again.done, again.sent)
+	}
+}
+
+// R1 P3. An error that stops the run while batches are in flight (here a row
+// that no longer fits the request cap once it falls back to two-step) waits
+// for those batches: no request reaches the target after runImport returned.
+func TestRunImportErrorWaitsForBatchesInFlight(t *testing.T) {
+	paper := fmt.Sprintf(`{"_id":"paper-1","_type":"paper","title":"%s"}`, strings.Repeat("x", 1100))
+	row, err := importParseRow([]byte(paper), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The cap fits the paper's direct publish exactly, and not its
+	// createOrReplace + publish pair.
+	limit := len(importBodyPrefix+`]}`) + len(row.mutations[0]) + 1
+	var b strings.Builder
+	b.WriteString(paper + "\n")
+	for n := 0; n < 200; n++ {
+		fmt.Fprintf(&b, `{"_id":"p-%04d","_type":"post","title":"%s"}`+"\n", n, strings.Repeat("y", 200))
+	}
+	path := filepath.Join(t.TempDir(), "backup.ndjson")
+	if err := os.WriteFile(path, []byte(b.String()), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	dst := newImportFakeServer(t)
+	dst.refuseDirect = map[string]bool{"paper": true}
+	dst.delay = 150 * time.Millisecond
+	code, _, stderr := runImportForTest(t, dst.ctx(), globals{}, path, "--concurrency", "4", "--batch-bytes", fmt.Sprint(limit))
+	if code != exitValidation || !strings.Contains(stderr, "over the") {
+		t.Fatalf("exit = %d, want %d for the row that no longer fits; stderr=%s", code, exitValidation, stderr)
+	}
+	dst.mu.Lock()
+	atReturn := len(dst.requests)
+	dst.mu.Unlock()
+	time.Sleep(400 * time.Millisecond)
+	dst.mu.Lock()
+	later := len(dst.requests)
+	dst.mu.Unlock()
+	if later != atReturn {
+		t.Errorf("%d request(s) reached the target after runImport returned", later-atReturn)
+	}
+	if atReturn < 2 {
+		t.Errorf("only %d request(s) were applied, want the batches that were in flight", atReturn)
+	}
+}
