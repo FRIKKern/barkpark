@@ -80,6 +80,27 @@ doc.body.innerHTML = `<div id="desk-panes">
           <input type="text" id="row-1-rt" name="doc[meta].rows[1].rt" />
         </li>
       </ul>
+      <div class="editor-field field editor-field-self-titled" id="f-blocks">
+        <div class="field-actions" data-desk-field-actions>
+          <button type="button" id="field-actions-blocks-button" class="icon-btn" aria-label="Field actions" data-desk-field="blocks"></button>
+        </div>
+        <fieldset class="bp-field bp-field-array" data-field-type="arrayOf" data-typed-array data-field-name="blocks" data-array-path="doc[blocks]">
+          <legend class="bp-field-title">Blocks</legend>
+          <ol class="bp-array-rows">
+            <li class="bp-array-row bp-array-row-item" data-row-index="0" data-member-type="hero" data-row-key="k1">
+              <input type="hidden" name="doc[blocks][0]._type" value="hero" />
+              <input type="hidden" name="doc[blocks][0]._key" value="k1" />
+              <input type="text" id="block-0-title" name="doc[blocks][0].title" />
+            </li>
+          </ol>
+          <details class="bp-array-add-menu" data-add-member-menu>
+            <summary id="blocks-add" class="bp-array-btn bp-array-btn-add" tabindex="0">+ Add item</summary>
+            <ul class="bp-array-add-members" role="list">
+              <li><button type="button" id="blocks-add-hero" class="bp-array-add-member" data-member="hero">Hero</button></li>
+            </ul>
+          </details>
+        </fieldset>
+      </div>
       <div class="editor-field" id="f-story">
         <div data-field="story"><div id="story-canvas" contenteditable="true" tabindex="0"></div></div>
       </div>
@@ -165,6 +186,18 @@ assert.equal(sentPaths().at(-1), 'links[_key=="l1"].href', "a row's input is sti
 $("field-actions-links-button").focus();
 await wait(320);
 assert.equal(sentPaths().at(-1), "links", "an array's Field actions names the array");
+
+// A typed array (several member types, a populated row): its Add item and
+// a member it offers name the array, not the first row's input.
+$("blocks-add").focus();
+await wait(320);
+assert.equal(sentPaths().at(-1), "blocks", "a typed array's Add item names its array");
+$("block-0-title").focus();
+await wait(320);
+assert.equal(sentPaths().at(-1), 'blocks[_key=="k1"].title', "a typed row's input is still named by its row");
+$("blocks-add-hero").focus();
+await wait(320);
+assert.equal(sentPaths().at(-1), "blocks", "a member in a typed array's Add item names its array");
 
 // Desk chrome outside any field: no path, never the form's first input.
 $("form-chrome").focus();

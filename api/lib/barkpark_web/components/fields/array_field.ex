@@ -135,7 +135,7 @@ defmodule BarkparkWeb.Components.Fields.ArrayField do
 
     ~H"""
     <fieldset class="bp-field bp-field-array" data-field-type="arrayOf" data-typed-array
-              id={@dom_id} data-field-name={@field.name}>
+              id={@dom_id} data-field-name={@field.name} data-array-path={@path != "" && @path}>
       <legend class="bp-field-title"><%= @title %></legend>
       <p :if={@description} class="bp-field-description"><%= @description %></p>
       <ol class="bp-array-rows" id={@id_base}>
