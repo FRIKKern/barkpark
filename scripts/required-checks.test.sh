@@ -2834,6 +2834,8 @@ ACK_EX=(--expect-unrendered "Dispatch (changed-path sets)"
         --expect-unrendered "App shape boot (linux-x64)"
         --expect-unrendered "App shape boot (linux-arm64)"
         --expect-unrendered "npm publish (dry-run unless chosen)"
+        # Windows media probe paths are absent from both frozen heads.
+        --expect-unrendered "Windows managed local writes (x64)"
         # engine-release.yml Windows jobs (task-efbf914de2e8ab25): workflow_dispatch
         # with windows=also, so these names render on no PR head and no push.
         --expect-unrendered "build (win32-x64)"
