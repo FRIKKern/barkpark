@@ -87,13 +87,12 @@ defmodule Barkpark.Search.QueryParser do
     {Enum.map(required, &elem(&1, 1)), Enum.map(excluded, &elem(&1, 1)), rest}
   end
 
-  # Only an unclosed quote is left after extract_phrases/1. It is dropped so the
-  # word it touches matches and highlights as if typed without it; a `-` right
-  # before it still makes the word an exclude.
+  # Only an unclosed quote is left after extract_phrases/1. It is deleted, so the
+  # query parses as if typed without it: `-"press` still excludes, `press"*`
+  # stays a prefix and `-pre"ss` excludes the whole word.
   defp tokenize(rest) do
     rest
-    |> String.replace(~r/(?<!\S)-"/, "-")
-    |> String.replace(~s("), " ")
+    |> String.replace(~s("), "")
     |> String.split(~r/\s+/, trim: true)
   end
 end

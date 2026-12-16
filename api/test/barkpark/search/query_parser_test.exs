@@ -111,6 +111,24 @@ defmodule Barkpark.Search.QueryParserTest do
       assert QueryParser.parse(~s(")).terms == []
     end
 
+    test "a lone quote before a trailing star keeps the prefix" do
+      parsed = QueryParser.parse(~s(press"*))
+      assert parsed.prefixes == ["press"]
+      assert parsed.terms == []
+    end
+
+    test "a lone quote inside an excluded word keeps the word whole" do
+      parsed = QueryParser.parse(~s(news -pre"ss))
+      assert parsed.excludes == ["press"]
+      assert parsed.terms == ["news"]
+    end
+
+    test "a lone quote after a bare hyphen excludes nothing" do
+      parsed = QueryParser.parse(~s(news -"))
+      assert parsed.terms == ["news"]
+      assert parsed.excludes == []
+    end
+
     test "a lone quote before a prefix keeps the prefix" do
       parsed = QueryParser.parse(~s("pres*))
       assert parsed.prefixes == ["pres"]
