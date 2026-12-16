@@ -113,6 +113,19 @@ const remote = (f, value) => {
     assert.ok(f.el.hasAttribute("data-invalid"), `${bad}: marked`);
   }
 
+  // A year below 1000 is a typo: JS Date reads 0-99 as 1900-1999, and
+  // "0026-09-06" must never be stored as 1926.
+  for (const bad of ["0026-09-06 10:00", "0000-01-01 00:30", "0001-09-06 10:00", "0099-09-06 10:00", "0999-09-06 10:00"]) {
+    type(f.text, bad);
+    leave(f.text);
+    assert.equal(f.hidden.value, "2026-12-24T17:30:00.000Z", `${bad}: not stored`);
+    assert.equal(f.posts.length, 1, `${bad}: nothing posts`);
+    assert.ok(f.el.hasAttribute("data-invalid"), `${bad}: marked`);
+    assert.equal(window.BarkparkDatetime.fromText(bad), null, `${bad}: not read as a date`);
+  }
+  assert.equal(window.BarkparkDatetime.fromText("1000-01-01 12:00").getFullYear(), 1000, "year 1000 reads as itself");
+  assert.equal(window.BarkparkDatetime.fromText("2026-09-06 10:00").toISOString(), "2026-09-06T08:00:00.000Z");
+
   type(f.text, "2026-12-25 08:00");
   assert.ok(press(f.text, "Enter").defaultPrevented, "Enter commits");
   assert.equal(f.hidden.value, "2026-12-25T07:00:00.000Z");

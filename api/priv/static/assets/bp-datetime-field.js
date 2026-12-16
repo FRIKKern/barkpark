@@ -90,9 +90,11 @@
     return toLocalInput(stored).replace("T", " ");
   }
 
+  // A year below 1000 is a typo, never read: `new Date` takes 0-99 as
+  // 1900-1999, so "0026" would be stored as 1926.
   function fromText(text) {
     var m = String(text).trim().match(TYPED);
-    if (!m) return null;
+    if (!m || +m[1] < 1000) return null;
     var d = new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]);
     if (isNaN(d.getTime()) || d.getMonth() !== +m[2] - 1 || d.getDate() !== +m[3] || +m[4] > 23 || +m[5] > 59) return null;
     return d;
