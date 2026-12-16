@@ -156,7 +156,7 @@ defmodule BarkparkWeb.Studio.TitleOwnAfterOtherWriteTest do
     end
   end
 
-  test "wrote/3 leaves keyed-row string :born entries untouched while updating free-text title" do
+  test "wrote/3 leaves row-string :born entries untouched while updating free-text title" do
     alias BarkparkWeb.Studio.StudioLive.Handlers.RemoteValues
 
     schema = %{
@@ -169,7 +169,7 @@ defmodule BarkparkWeb.Studio.TitleOwnAfterOtherWriteTest do
       ]
     }
 
-    row_key = ["rows", {:k, "r1"}, "label"]
+    row_key = ["rows", 0, "label"]
 
     before_doc = %{
       doc_id: "d1",
