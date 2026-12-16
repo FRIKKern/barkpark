@@ -1324,6 +1324,9 @@ defmodule Barkpark.Content.Forms do
         # fall through to a second block list and mutate the wrong document.
         classic_save_preserving_ambiguous_body(base_content, params, schema)
 
+      :block_editor_body ->
+        {:error, :rich_text_into_block_body}
+
       :malformed_historical_body ->
         # A body envelope that declares a malformed block authority is not a
         # legacy scalar field. Preserve it byte-for-byte instead of replacing
@@ -1427,15 +1430,39 @@ defmodule Barkpark.Content.Forms do
   # format) keeps its reading unless the post gives it Portable Text
   # (`restore_untouched/3` reads A's words on a `[]` as blocks): the field
   # value then, as on the gyldendal twin (task-1dd8caaf8ce31309).
+  #
+  # A body declared PortableDoc is drawn as the block canvas, which posts no
+  # `doc[body]`: words posted for it as HTML are a stale or forged post. Kept
+  # as `[]`, they were dropped with no banner; the save is refused instead,
+  # and the page says why (task-6fc0bad8ca9562da).
   defp cleared_body({:ok, [], :list} = found, %{fields: fields}, params) when is_list(fields) do
+    body = Enum.find(fields, &(&1["name"] == "body"))
+
     cond do
-      Enum.any?(fields, &(&1["name"] == "body" and plain_rich_text?(&1))) -> :none
+      plain_rich_text?(body) -> :none
       PortableText.value?(Map.get(params, "body")) -> :none
+      block_editor_body?(body) and posted_words?(Map.get(params, "body")) -> :block_editor_body
       true -> found
     end
   end
 
   defp cleared_body(found, _schema, _params), do: found
+
+  defp block_editor_body?(%{"type" => "richText"} = field),
+    do: Barkpark.Content.RichTextFormat.format(field) == :portable_doc
+
+  defp block_editor_body?(_field), do: false
+
+  # HTML with something in it beyond empty paragraphs and line breaks.
+  defp posted_words?(html) when is_binary(html),
+    do: Enum.any?(PortableText.from_html(html), &(&1["_type"] != "block" or words?(&1)))
+
+  defp posted_words?(_value), do: false
+
+  defp words?(%{"children" => spans}) when is_list(spans),
+    do: Enum.any?(spans, &(&1["_type"] != "span" or String.trim(&1["text"] || "") != ""))
+
+  defp words?(_block), do: false
 
   defp historical_body_value({:map, body}, blocks, html) do
     body

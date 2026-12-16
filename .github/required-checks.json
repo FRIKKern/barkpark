@@ -970,6 +970,10 @@
       "reason": "S4 STRUCTURALLY ABSENT ON EVERY PR HEAD: .github/workflows/engine-release.yml runs only on workflow_dispatch (its paths-filtered push arm to main was removed by decision pack 2, gh-36530), never on pull_request or push, so this name never renders on a PR head and a required absent context would report 'expected' forever (D18). It runs on workflow_dispatch only, after all three boots, and runs npm publish --dry-run on the four tarballs unless the owner chooses publish. It is App-shape plan work (task-03d94dbc4ad7b160, task-35ab5044d46b228b, task-9c8d9e3ed15bdcc9); a red files nothing on a PR and is not a merge gate. Owner: cli (.github/workflow-owners.json). ADDED BY HAND after the workflow landed in #21657; the string is the job's rendered `name:` (matrix target expanded), acknowledged with --expect-unrendered in scripts/required-checks.test.sh's ACK_EX."
     },
     {
+      "context": "Windows managed local writes (x64)",
+      "reason": "S4 PATHS-FILTERED: windows-media-local-write-probe.yml runs only for PRs changing the probe or its workflow, and on manual dispatch. Other PRs have no such check. It exercises the merged #37003 source on Windows (task-c76630810db8504a)."
+    },
+    {
       "context": "build (win32-x64)",
       "reason": "S4 STRUCTURALLY ABSENT ON EVERY PR HEAD: .github/workflows/engine-release.yml runs this job on workflow_dispatch only, and only when the windows input is also (task-efbf914de2e8ab25), never on pull_request or push, so this name never renders on a PR head and a required absent context would report 'expected' forever (D18). It builds the Windows x64 engine folder: the release under MSVC (argon2) and Postgres cut from EnterpriseDB's binary zip. It is App-shape plan work proving the engine on Windows; a red files nothing on a PR and is not a merge gate. Owner: cli (.github/workflow-owners.json). ADDED BY HAND with the job; the string is the job's static `name:`, acknowledged with --expect-unrendered in scripts/required-checks.test.sh's ACK_EX."
     },

@@ -36,8 +36,20 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.UnsavedObjects do
   {:ours, v} | {:took, v} | :clash`. Returns `{value, clashed?, kept}`:
   a clashed subfield keeps this tab's value, as a clashed field does, and
   `kept` gets the base of each text subfield that took theirs.
+
+  A row the other editor moved between two lists of the object, where one
+  list clashed and the other took theirs, would be in both: the object then
+  keeps this tab's lists whole, with the clash (task-e0acb28ac4dcad3e).
   """
   def merge(socket, subs, path, base, mine, theirs, kept, clash) do
+    {value, clashed?, kept} = merge_subs(socket, subs, path, base, mine, theirs, kept, clash)
+
+    if new_twice?(value, mine),
+      do: {own_lists(value, mine), true, kept},
+      else: {value, clashed?, kept}
+  end
+
+  defp merge_subs(socket, subs, path, base, mine, theirs, kept, clash) do
     sub_schema = %{fields: subs}
 
     mine
@@ -69,6 +81,32 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.UnsavedObjects do
           {v, inner_clashed?, kept} = merge(socket, inner, at, b, m, t, kept, clash)
           {Map.put(value, sub, v), clashed? or inner_clashed?, kept}
       end
+    end)
+  end
+
+  # Row keys newly appearing in more than one of the object's lists.
+  defp new_twice?(value, mine),
+    do: not MapSet.subset?(dup_keys(value), dup_keys(mine))
+
+  defp dup_keys(object) do
+    object
+    |> Enum.flat_map(fn {_sub, v} -> row_keys(v) end)
+    |> Enum.frequencies()
+    |> Enum.reduce(MapSet.new(), fn
+      {k, n}, acc when n > 1 -> MapSet.put(acc, k)
+      _, acc -> acc
+    end)
+  end
+
+  defp row_keys(rows) when is_list(rows),
+    do: Enum.uniq(for %{"_key" => k} <- rows, is_binary(k), do: k)
+
+  defp row_keys(_value), do: []
+
+  # This tab's value for each list of the object.
+  defp own_lists(value, mine) do
+    Enum.reduce(value, value, fn {sub, v}, acc ->
+      if is_list(v), do: put(acc, sub, Map.get(mine, sub), mine, %{}), else: acc
     end)
   end
 

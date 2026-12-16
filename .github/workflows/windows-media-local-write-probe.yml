@@ -1,0 +1,83 @@
+name: Windows media local write probe
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Exact Barkpark source commit from PR 37003
+        type: choice
+        required: true
+        default: 9f172a38ad0c053674254738f64690913573e5ed
+        options:
+          - 9f172a38ad0c053674254738f64690913573e5ed
+  pull_request:
+    branches: [main]
+    paths:
+      - .github/workflows/windows-media-local-write-probe.yml
+      - scripts/windows-media-local-write-probe.mjs
+      - scripts/windows-media-local-write-probe.exs
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    name: Windows managed local writes (x64)
+    runs-on: windows-2025
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Check out the probe from this event
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          path: probe
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /scripts/windows-media-local-write-probe.mjs
+            /scripts/windows-media-local-write-probe.exs
+
+      - name: Check out the merged API and live tests separately
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          path: source
+          ref: ${{ inputs.ref || '9f172a38ad0c053674254738f64690913573e5ed' }}
+
+      - name: Verify the source and locate the runner's PostgreSQL binaries
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $head = git -C source rev-parse HEAD
+          Write-Host "Barkpark source $head"
+          if ($head -cne '9f172a38ad0c053674254738f64690913573e5ed') { throw 'Wrong source commit' }
+          "C109_COMMIT=$head" >> $env:GITHUB_ENV
+          if (!(Test-Path "$env:PGBIN\pg_ctl.exe")) { throw 'Missing PostgreSQL tools' }
+          $env:PGBIN >> $env:GITHUB_PATH
+
+      - uses: erlef/setup-beam@54075bcc5e249e4758d363f27d099f55d843f124 # v1
+        with:
+          version-file: source/.tool-versions
+          version-type: strict
+      - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1
+
+      - name: Fetch locked production dependencies
+        working-directory: source/api
+        env:
+          MIX_ENV: prod
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          mix local.hex --force
+          mix local.rebar --force
+          mix deps.get --only prod --check-locked
+          git diff --exit-code --quiet HEAD -- .
+
+      - name: Run the synthetic live tests in fresh VMs
+        id: live
+        timeout-minutes: 23
+        run: node probe/scripts/windows-media-local-write-probe.mjs
+
+      - name: Stop only the probe cluster and verify shutdown
+        if: always() && steps.live.outcome != 'skipped'
+        run: node probe/scripts/windows-media-local-write-probe.mjs --stop

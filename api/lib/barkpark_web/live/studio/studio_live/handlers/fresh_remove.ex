@@ -25,6 +25,16 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.FreshRemove do
       reaches it, as the TanStack Studio keeps another editor's newer value.
     * The store cannot be read: the Remove goes ahead, as before.
 
+  That newest row is what this editor's process has seen, not what its
+  page has drawn: another editor's save can reach the process and not yet
+  the browser (task-ddc9b1c2092da1cf). So the Remove button also carries
+  the value its page drew (`was`), and the stored value must be that one,
+  or the page drew this editor's own unsaved value at the path (a refused
+  pick) over the row it has seen. Otherwise nothing is written. A page
+  that drew a stored value that is no code ("kept as stored") carries
+  `was: nil`, and the store must still hold a value that is no code. A
+  Remove that carries no `was` is checked against the row seen alone.
+
   The few milliseconds between this read and the write have no fence.
 
   Rebuilt from #28006 (never merged) on today's main.
@@ -36,11 +46,15 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.FreshRemove do
 
   @doc """
   `:ok` when the value at `path` in the store is the one in the newest
-  stored row this tab has seen, or the store cannot be read; `:moved` when
-  it is not.
+  stored row this tab has seen and the one the page drew (`{:ok, was}`;
+  `:error` when the press carried none), or the store cannot be read;
+  `:moved` when it is not.
   """
-  @spec check(Phoenix.LiveView.Socket.t(), [String.t() | integer()]) :: :ok | :moved
-  def check(socket, [key | rest]) when is_binary(key) do
+  @spec check(Phoenix.LiveView.Socket.t(), [String.t() | integer()], {:ok, term()} | :error) ::
+          :ok | :moved
+  def check(socket, path, drawn \\ :error)
+
+  def check(socket, [key | rest], drawn) when is_binary(key) do
     assigns = socket.assigns
 
     with %{doc_id: id} = seen when is_binary(id) <- Lifecycle.base_doc(socket),
@@ -55,13 +69,24 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.FreshRemove do
       schema = assigns[:editor_schema]
       stored = Forms.doc_to_form(now, schema)
       seen = Forms.doc_to_form(seen, schema)
-      if at(Map.get(stored, key), rest) == at(Map.get(seen, key), rest), do: :ok, else: :moved
+      held = at(Map.get(stored, key), rest)
+      own = at(Map.get(assigns[:editor_form] || %{}, key), rest)
+
+      if held == at(Map.get(seen, key), rest) and drew?(drawn, held, own),
+        do: :ok,
+        else: :moved
     else
       _ -> :ok
     end
   end
 
-  def check(_socket, _path), do: :ok
+  def check(_socket, _path, _drawn), do: :ok
+
+  defp drew?(:error, _held, _own), do: true
+  defp drew?({:ok, nil}, held, own), do: no_code?(held) or no_code?(own)
+  defp drew?({:ok, was}, held, own), do: was in [held, own]
+
+  defp no_code?(value), do: not (is_nil(value) or is_binary(value))
 
   defp at(value, []), do: value
 

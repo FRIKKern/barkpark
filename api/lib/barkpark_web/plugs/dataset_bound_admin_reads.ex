@@ -33,7 +33,9 @@ defmodule BarkparkWeb.Plugs.DatasetBoundAdminReads do
   so a caller the route already refuses gets the answer it got before.
   Unbound tokens, user sessions and anonymous callers pass untouched.
 
-  The Studio Activity page asks `refused?/1` and `observe/4` itself.
+  The Studio Activity page asks `refused?/1` and `observe/4` itself, once
+  per visit: only on its connected render, and not again for the same token
+  and surface within `dedupe_ms/0` (filter changes, "Load more").
   """
 
   @behaviour Plug
@@ -68,6 +70,14 @@ defmodule BarkparkWeb.Plugs.DatasetBoundAdminReads do
   @spec bound_admin?(term()) :: boolean()
   def bound_admin?(principal),
     do: ApiToken.dataset_bound?(principal) and Auth.has_permission?(principal, "admin")
+
+  @doc """
+  How long the Studio Activity page waits before it records the same token's
+  read of the same surface again, in milliseconds. 60 s unless
+  `config :barkpark, :bound_admin_read_dedupe_ms` says otherwise.
+  """
+  @spec dedupe_ms() :: non_neg_integer()
+  def dedupe_ms, do: Application.get_env(:barkpark, :bound_admin_read_dedupe_ms, 60_000)
 
   @doc "True when this principal is refused these reads: a bound admin token, in `:enforce`."
   @spec refused?(term()) :: boolean()
