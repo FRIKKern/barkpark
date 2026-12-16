@@ -32,6 +32,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/FRIKKern/barkpark/internal/manifest"
 )
@@ -312,7 +313,7 @@ func (m *importMedia) planSummary(verb string) string {
 
 // upload sends each file the plan did not skip with its id, and checks the id
 // and SHA-1 the server answers with. Without a plan it sends every file.
-func (m *importMedia) upload(out *writer, ctx manifest.Context, dataset string) error {
+func (m *importMedia) upload(out *writer, ctx manifest.Context, dataset string, concurrency int) error {
 	u := ctxScopedURL(ctx, "/v1/media/"+url.PathEscape(dataset)+"/upload")
 	send := m.assets
 	if m.planned {
@@ -324,7 +325,13 @@ func (m *importMedia) upload(out *writer, ctx manifest.Context, dataset string) 
 			replace[d.ID] = true
 		}
 	}
-	for k, a := range send {
+	// The files go out on up to concurrency connections
+	// (task-c3c095c3969e25d2). Each keeps its id, so a stopped run is resumed
+	// by the plan of the next one, which skips what the target holds.
+	var mu sync.Mutex
+	done := 0
+	return importParallel(len(send), concurrency, func(k int) error {
+		a := send[k]
 		if replace[a.ID] {
 			if err := deleteTargetMedia(ctx, dataset, a.ID); err != nil {
 				return fmt.Errorf("replacing media %s: %v", a.ID, err)
@@ -334,12 +341,15 @@ func (m *importMedia) upload(out *writer, ctx manifest.Context, dataset string) 
 		if err != nil {
 			return fmt.Errorf("uploading media %s: %v", a.ID, err)
 		}
+		mu.Lock()
+		defer mu.Unlock()
 		m.paths[a.ID] = path
-		if !out.machineOut() && (k+1)%25 == 0 {
-			out.errf("import: %d of %d media file(s) uploaded", k+1, len(send))
+		done++
+		if !out.machineOut() && done%25 == 0 {
+			out.errf("import: %d of %d media file(s) uploaded", done, len(send))
 		}
-	}
-	return nil
+		return nil
+	})
 }
 
 // deleteTargetMedia removes the target's file under id so the export's file
@@ -450,7 +460,6 @@ func (m *importMedia) uploadOne(u string, ctx manifest.Context, a mediaCopyAsset
 // resolve points each uploaded asset document's fileInfo at the target's copy
 // of the file. Every other field is sent as exported.
 func (m *importMedia) resolve(rows []*importRow) error {
-	const prefix = `{"createOrReplace":`
 	for _, r := range rows {
 		if !m.owns(r) {
 			continue
@@ -459,9 +468,8 @@ func (m *importMedia) resolve(rows []*importRow) error {
 		if !ok || path == "" {
 			continue
 		}
-		raw := r.mutations[0]
 		var doc map[string]json.RawMessage
-		if err := json.Unmarshal(raw[len(prefix):len(raw)-1], &doc); err != nil {
+		if err := json.Unmarshal(r.doc, &doc); err != nil {
 			return fmt.Errorf("line %d: %v", r.Line, err)
 		}
 		if err := setAssetFilePath(doc, path); err != nil {
@@ -471,7 +479,7 @@ func (m *importMedia) resolve(rows []*importRow) error {
 		if err != nil {
 			return err
 		}
-		r.mutations[0] = importJoin(prefix, body, `}`)
+		r.doc = body
 	}
 	return nil
 }

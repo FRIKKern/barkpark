@@ -69,7 +69,7 @@ func (s *importSender) close() {
 
 // send sends one batch with a deadline scaled to its size and returns the
 // status and body, read under the same cap as every bp response. The caller
-// names the method, so the write census finds the write in importWriteBatch.
+// names the method, so the write census finds the write in importSendBatch.
 func (s *importSender) send(method, rawURL string, headers map[string]string, body []byte) (int, []byte, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), importBatchTimeout(len(body)))
 	defer cancel()

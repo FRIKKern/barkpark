@@ -15,18 +15,21 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/FRIKKern/barkpark/internal/manifest"
 )
 
 // importFakeServer is an in-memory dataset that answers the two routes
 // `bp export` and `bp import` use: the NDJSON export and the mutate batch. It
-// follows the server's semantics for the two ops the import sends:
+// follows the server's semantics for the ops the import sends:
 // createOrReplace writes the DRAFT id (Content.Mutations apply_one/3 resolves
-// DraftId.draft_id(id)), and publish moves drafts.<id> onto <id>. Export
-// renders each document with the envelope keys Content.Envelope adds.
+// DraftId.draft_id(id)), publish moves drafts.<id> onto <id>, and the direct
+// publish ({"createOrReplace": doc, "publish": true}, task-6e2552cdeb223fa2)
+// writes <id> and deletes drafts.<id>. Export renders each document with the
+// envelope keys Content.Envelope adds.
 type importFakeServer struct {
-	t   *testing.T
+	t   testing.TB
 	srv *httptest.Server
 
 	mu   sync.Mutex
@@ -52,6 +55,23 @@ type importFakeServer struct {
 	// up, as a request on a stalled connection does.
 	hang int
 	hung int
+	// refuseDirect are the types the server refuses the direct publish for,
+	// answered as Barkpark.Content.Errors does for direct_publish_unsupported.
+	refuseDirect map[string]bool
+	// delay holds every mutate request this long before it is applied, and
+	// active/maxActive count the requests in the handler at once.
+	delay     time.Duration
+	active    int
+	maxActive int
+	// failIDs makes a request carrying any of these ids answer 422.
+	failIDs map[string]bool
+	// perMutation holds a mutate request this long for each mutation it
+	// carries, a stand-in for the server's per-row write cost in benchmarks.
+	perMutation time.Duration
+	// dropAfterApply makes the mutate request with this 1-based index commit
+	// and then close the connection without an answer, as a client killed or
+	// cut off mid-request sees it.
+	dropAfterApply int
 }
 
 type importFakeRequest struct {
@@ -60,7 +80,7 @@ type importFakeRequest struct {
 	body      []byte
 }
 
-func newImportFakeServer(t *testing.T) *importFakeServer {
+func newImportFakeServer(t testing.TB) *importFakeServer {
 	t.Helper()
 	f := &importFakeServer{t: t, docs: map[string]map[string]json.RawMessage{}}
 	f.srv = httptest.NewServer(http.HandlerFunc(f.handle))
@@ -142,13 +162,34 @@ func (f *importFakeServer) mutate(w http.ResponseWriter, r *http.Request) {
 		<-r.Context().Done()
 		return
 	}
+	f.mu.Lock()
+	f.active++
+	if f.active > f.maxActive {
+		f.maxActive = f.active
+	}
+	delay := f.delay
+	f.mu.Unlock()
+	defer func() {
+		f.mu.Lock()
+		f.active--
+		f.mu.Unlock()
+	}()
 	var req struct {
-		Mutations []map[string]map[string]json.RawMessage `json:"mutations"`
+		Mutations []map[string]json.RawMessage `json:"mutations"`
+	}
+	// A refused direct publish is answered at once, before the delay: the
+	// server refuses it before it writes anything.
+	if delay > 0 && !f.refusesDirect(body) {
+		time.Sleep(delay)
 	}
 	if err := json.Unmarshal(body, &req); err != nil {
 		w.WriteHeader(http.StatusBadRequest)
 		_, _ = w.Write([]byte(`{"error":{"code":"malformed","message":"invalid request body"}}`))
 		return
+	}
+
+	if f.perMutation > 0 {
+		time.Sleep(time.Duration(len(req.Mutations)) * f.perMutation)
 	}
 
 	f.mu.Lock()
@@ -181,12 +222,31 @@ func (f *importFakeServer) mutate(w http.ResponseWriter, r *http.Request) {
 	}
 	var results []map[string]string
 	for _, m := range req.Mutations {
-		for op, attrs := range m {
+		direct := string(m["publish"]) == "true"
+		for op, raw := range m {
+			if direct && op == "publish" {
+				continue
+			}
+			var attrs map[string]json.RawMessage
+			if err := json.Unmarshal(raw, &attrs); err != nil {
+				f.t.Errorf("mutation %s is not an object: %s", op, raw)
+				continue
+			}
 			var id, typ string
 			_ = json.Unmarshal(attrs["_id"], &id)
 			_ = json.Unmarshal(attrs["id"], &id)
 			_ = json.Unmarshal(attrs["_type"], &typ)
 			_ = json.Unmarshal(attrs["type"], &typ)
+			if f.failIDs[id] {
+				w.WriteHeader(http.StatusUnprocessableEntity)
+				_, _ = w.Write([]byte(`{"error":{"code":"validation_failed","message":"title is required"}}`))
+				return
+			}
+			if direct && f.refuseDirect[typ] {
+				w.WriteHeader(http.StatusUnprocessableEntity)
+				fmt.Fprintf(w, `{"error":{"code":"validation_failed","message":"createOrReplace with publish: true is not supported for type \"%s\"; send createOrReplace and then publish","details":{"mutation":"createOrReplace","publish":true,"type":%q}}}`, typ, typ)
+				return
+			}
 			switch op {
 			case "createOrReplace":
 				for _, k := range importServerOwnedKeys {
@@ -200,7 +260,15 @@ func (f *importFakeServer) mutate(w http.ResponseWriter, r *http.Request) {
 						doc[k] = v
 					}
 				}
-				next["drafts."+strings.TrimPrefix(id, "drafts.")] = doc
+				if direct {
+					if strings.HasPrefix(id, "drafts.") {
+						f.t.Errorf("direct publish of the draft id %s", id)
+					}
+					next[id] = doc
+					delete(next, "drafts."+id)
+				} else {
+					next["drafts."+strings.TrimPrefix(id, "drafts.")] = doc
+				}
 			case "publish":
 				draft, ok := next["drafts."+id]
 				if !ok {
@@ -217,6 +285,14 @@ func (f *importFakeServer) mutate(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	f.docs = next
+	if f.dropAfterApply == len(f.requests) {
+		if hj, ok := w.(http.Hijacker); ok {
+			if conn, _, err := hj.Hijack(); err == nil {
+				conn.Close()
+			}
+			return
+		}
+	}
 	resp := map[string]any{"transactionId": "tx", "results": results}
 	if f.oldServer {
 		resp["warnings"] = []map[string]string{{"code": "mutate.unknown_key", "message": "ignored unknown top-level key(s): restore"}}
@@ -307,10 +383,44 @@ func TestRunImportRoundTripsExportIntoEmptyDataset(t *testing.T) {
 	}
 }
 
+// importMutationSeq lists the mutations of one mutate body as op:id, with a
+// direct publish as direct:id.
+func importMutationSeq(t *testing.T, body []byte) []string {
+	t.Helper()
+	var req struct {
+		Mutations []map[string]json.RawMessage `json:"mutations"`
+	}
+	if err := json.Unmarshal(body, &req); err != nil {
+		t.Fatal(err)
+	}
+	var seq []string
+	for _, m := range req.Mutations {
+		direct := string(m["publish"]) == "true"
+		for op, raw := range m {
+			if direct && op == "publish" {
+				continue
+			}
+			var attrs map[string]any
+			_ = json.Unmarshal(raw, &attrs)
+			id, _ := attrs["_id"].(string)
+			if id == "" {
+				id, _ = attrs["id"].(string)
+			}
+			if direct {
+				op = "direct"
+			}
+			seq = append(seq, op+":"+id)
+		}
+	}
+	return seq
+}
+
 // ORDER AND SHAPE (criterion 1). Published rows are applied before drafts, a
-// published row is createOrReplace + publish, a draft row is createOrReplace
-// only, and no server-owned key is sent (the fake server fails the test when
-// one arrives).
+// published row is one direct publish (task-c3c095c3969e25d2), a draft row is
+// createOrReplace only, and no server-owned key is sent (the fake server fails
+// the test when one arrives). Every published row is confirmed before the
+// first draft row goes out, because a direct publish deletes the draft twin.
+// --two-step-publish sends the older createOrReplace + publish pair.
 func TestRunImportAppliesPublishedBeforeDraftsAndDropsServerKeys(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "backup.ndjson")
@@ -322,42 +432,38 @@ func TestRunImportAppliesPublishedBeforeDraftsAndDropsServerKeys(t *testing.T) {
 	if err := os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	dst := newImportFakeServer(t)
-	code, stdout, stderr := runImportForTest(t, dst.ctx(), globals{}, path)
-	if code != exitOK {
-		t.Fatalf("import exit = %d; stdout=%s stderr=%s", code, stdout, stderr)
-	}
-	if len(dst.requests) != 1 {
-		t.Fatalf("mutate requests = %d, want 1", len(dst.requests))
-	}
-	var body struct {
-		Mutations []map[string]map[string]any `json:"mutations"`
-	}
-	if err := json.Unmarshal(dst.requests[0].body, &body); err != nil {
-		t.Fatal(err)
-	}
-	var seq []string
-	for _, m := range body.Mutations {
-		for op, attrs := range m {
-			id, _ := attrs["_id"].(string)
-			if id == "" {
-				id, _ = attrs["id"].(string)
+	for _, tc := range []struct {
+		name string
+		args []string
+		want [][]string
+	}{
+		{"direct", nil, [][]string{{"direct:a", "direct:b"}, {"createOrReplace:drafts.a"}}},
+		// The draft row's createOrReplace comes after the publishes. Sent
+		// before them, `publish a` would promote the draft's content over the
+		// published row, which is what this test first caught.
+		{"two-step", []string{"--two-step-publish"}, [][]string{{"createOrReplace:a", "createOrReplace:b", "publish:a", "publish:b"}, {"createOrReplace:drafts.a"}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dst := newImportFakeServer(t)
+			code, stdout, stderr := runImportForTest(t, dst.ctx(), globals{}, append([]string{path}, tc.args...)...)
+			if code != exitOK {
+				t.Fatalf("import exit = %d; stdout=%s stderr=%s", code, stdout, stderr)
 			}
-			seq = append(seq, op+":"+id)
-		}
-	}
-	// The draft row's createOrReplace comes after the publishes. Sent before
-	// them, `publish a` would promote the draft's content over the published
-	// row, which is what this test first caught.
-	wantSeq := []string{"createOrReplace:a", "createOrReplace:b", "publish:a", "publish:b", "createOrReplace:drafts.a"}
-	if !reflect.DeepEqual(seq, wantSeq) {
-		t.Errorf("mutation order = %v, want %v", seq, wantSeq)
-	}
-	if _, ok := dst.docs["drafts.a"]; !ok {
-		t.Error("drafts.a did not stay a draft")
-	}
-	if _, ok := dst.docs["a"]; !ok {
-		t.Error("a was not published")
+			if len(dst.requests) != len(tc.want) {
+				t.Fatalf("mutate requests = %d, want %d", len(dst.requests), len(tc.want))
+			}
+			for k, want := range tc.want {
+				if got := importMutationSeq(t, dst.requests[k].body); !reflect.DeepEqual(got, want) {
+					t.Errorf("request %d mutations = %v, want %v", k+1, got, want)
+				}
+			}
+			if got := string(dst.docs["drafts.a"]["title"]); got != `"draft a"` {
+				t.Errorf("drafts.a title = %s, want the draft row's", got)
+			}
+			if got := string(dst.docs["a"]["title"]); got != `"pub a"` {
+				t.Errorf("a title = %s, want the published row's", got)
+			}
+		})
 	}
 }
 
@@ -520,11 +626,31 @@ func TestRunImportBatchesStayUnderMutateLimits(t *testing.T) {
 		}
 		total += r.mutations
 	}
-	if total != 1200*2+300 {
-		t.Errorf("sent %d mutations, want %d", total, 1200*2+300)
+	// One direct publish per published row, one createOrReplace per draft.
+	if total != 1200+300 {
+		t.Errorf("sent %d mutations, want %d", total, 1200+300)
 	}
 	if len(dst.docs) != 1500 {
 		t.Errorf("target holds %d documents, want 1500", len(dst.docs))
+	}
+
+	// --two-step-publish sends two mutations per published row, and the two
+	// never land in different requests (the fake answers 404 for a publish
+	// whose draft is not there).
+	dstTwo := newImportFakeServer(t)
+	code, _, stderr = runImportForTest(t, dstTwo.ctx(), globals{}, path, "--two-step-publish")
+	if code != exitOK {
+		t.Fatalf("import --two-step-publish exit = %d; stderr=%s", code, stderr)
+	}
+	total = 0
+	for k, r := range dstTwo.requests {
+		if r.mutations > importMaxMutations {
+			t.Errorf("request %d carried %d mutations, over %d", k+1, r.mutations, importMaxMutations)
+		}
+		total += r.mutations
+	}
+	if total != 1200*2+300 || len(dstTwo.docs) != 1500 {
+		t.Errorf("--two-step-publish sent %d mutations for %d documents, want %d for 1500", total, len(dstTwo.docs), 1200*2+300)
 	}
 
 	// A small byte cap forces many batches; each must fit it.
@@ -562,25 +688,26 @@ func TestRunImportFailedBatchNamesLineAndResumes(t *testing.T) {
 
 	dst := newImportFakeServer(t)
 	dst.failOn = 2
-	code, _, stderr := runImportForTest(t, dst.ctx(), globals{}, path)
+	// One connection, so the second request is batch 2.
+	code, _, stderr := runImportForTest(t, dst.ctx(), globals{}, path, "--concurrency", "1")
 	if code == exitOK {
 		t.Fatalf("import with a failing batch exited 0; stderr=%s", stderr)
 	}
-	// 500 published rows (1000 mutations) per batch, so batch 2 starts on line 501.
-	if !strings.Contains(stderr, "stopped at line 501") || !strings.Contains(stderr, "--from-line 501") {
-		t.Fatalf("stderr does not name line 501 as the resume point:\n%s", stderr)
+	// 1000 direct publishes per batch, so batch 2 starts on line 1001.
+	if !strings.Contains(stderr, "stopped at line 1001") || !strings.Contains(stderr, "--from-line 1001") {
+		t.Fatalf("stderr does not name line 1001 as the resume point:\n%s", stderr)
 	}
-	if len(dst.docs) != 500 {
-		t.Fatalf("target holds %d documents after the failure, want the first batch's 500", len(dst.docs))
+	if len(dst.docs) != 1000 {
+		t.Fatalf("target holds %d documents after the failure, want the first batch's 1000", len(dst.docs))
 	}
 
 	dst.failOn = 0
-	code, stdout, stderr := runImportForTest(t, dst.ctx(), globals{}, path, "--from-line", "501")
+	code, stdout, stderr := runImportForTest(t, dst.ctx(), globals{}, path, "--from-line", "1001")
 	if code != exitOK {
 		t.Fatalf("resume exit = %d; stderr=%s", code, stderr)
 	}
-	if !strings.Contains(stdout, "500 skipped") {
-		t.Errorf("resume stdout = %q, want 500 skipped", stdout)
+	if !strings.Contains(stdout, "1000 skipped") {
+		t.Errorf("resume stdout = %q, want 1000 skipped", stdout)
 	}
 	if len(dst.docs) != 1200 {
 		t.Errorf("target holds %d documents after the resume, want 1200", len(dst.docs))
@@ -637,7 +764,7 @@ func TestRunImportHelpAndUsage(t *testing.T) {
 	if code := runImport(newWriter(&so, &se), globals{help: true}, manifest.Context{}, nil); code != exitOK {
 		t.Fatalf("--help exit = %d", code)
 	}
-	for _, want := range []string{"--dry-run", "--overwrite", "--from-line", "createOrReplace + publish", "1000 mutations"} {
+	for _, want := range []string{"--dry-run", "--overwrite", "--from-line", "--concurrency", "--two-step-publish", "--no-resume", `"publish": true`, "createOrReplace + publish", "1000 mutations", importJournalSuffix} {
 		if !strings.Contains(so.String(), want) {
 			t.Errorf("import --help does not mention %q", want)
 		}
@@ -712,8 +839,8 @@ func TestRunImportHalvesABatchTheServerCannotFinish(t *testing.T) {
 				t.Fatal(err)
 			}
 			dst := newImportFakeServer(t)
-			// 10 published rows are 20 mutations: 40 and 20 rows fail, 10 fit.
-			dst.slowOver, dst.slowStatus = 20, status
+			// One direct publish per row: 40 and 20 rows fail, 10 fit.
+			dst.slowOver, dst.slowStatus = 10, status
 			code, stdout, stderr := runImportForTest(t, dst.ctx(), globals{}, path)
 			if code != exitOK {
 				t.Fatalf("import exit = %d; stdout=%s stderr=%s", code, stdout, stderr)
@@ -749,7 +876,7 @@ func TestRunImportHalvesABatchOnAPoolTimeout(t *testing.T) {
 		t.Fatal(err)
 	}
 	dst := newImportFakeServer(t)
-	dst.slowOver, dst.slowStatus = 20, http.StatusServiceUnavailable
+	dst.slowOver, dst.slowStatus = 10, http.StatusServiceUnavailable
 	dst.slowBody = `{"error":{"code":"storage_unavailable","reason":"connection_unavailable",` +
 		`"message":"the database connection pool timed out before this request finished.",` +
 		`"hint":"Transient: the database connection dropped mid-write.","request_id":"req-1"}}`
@@ -774,12 +901,42 @@ func TestRunImportStopsWhenOneDocumentCannotFinish(t *testing.T) {
 		t.Fatal(err)
 	}
 	dst := newImportFakeServer(t)
+	// Two-step rows are two mutations each, so even one document is over.
 	dst.slowOver, dst.slowStatus = 1, http.StatusServiceUnavailable
-	code, _, stderr := runImportForTest(t, dst.ctx(), globals{}, path)
+	code, _, stderr := runImportForTest(t, dst.ctx(), globals{}, path, "--two-step-publish")
 	if code == exitOK {
 		t.Fatalf("import exited 0; stderr=%s", stderr)
 	}
 	if !strings.Contains(stderr, "Sending 1 documents per batch") || !strings.Contains(stderr, "--from-line 1") {
 		t.Errorf("stderr does not shrink to one and name the resume line:\n%s", stderr)
 	}
+}
+
+// refusesDirect reports whether body carries a direct publish of a type in
+// refuseDirect.
+func (f *importFakeServer) refusesDirect(body []byte) bool {
+	f.mu.Lock()
+	refused := f.refuseDirect
+	f.mu.Unlock()
+	if len(refused) == 0 {
+		return false
+	}
+	var req struct {
+		Mutations []map[string]json.RawMessage `json:"mutations"`
+	}
+	if json.Unmarshal(body, &req) != nil {
+		return false
+	}
+	for _, m := range req.Mutations {
+		if string(m["publish"]) != "true" {
+			continue
+		}
+		var doc struct {
+			Type string `json:"_type"`
+		}
+		if json.Unmarshal(m["createOrReplace"], &doc) == nil && refused[doc.Type] {
+			return true
+		}
+	}
+	return false
 }
