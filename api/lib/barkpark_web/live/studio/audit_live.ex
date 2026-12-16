@@ -122,7 +122,7 @@ defmodule BarkparkWeb.Studio.AuditLive do
 
   defp event("more", _params, %{assigns: %{next: next}} = socket) when is_integer(next) do
     case page(socket, next) do
-      {:ok, page} -> assign(socket, events: socket.assigns.events ++ page.events, next: page.next)
+      {:ok, page, s} -> assign(s, events: s.assigns.events ++ page.events, next: page.next)
       {:error, message} -> assign(socket, error: message)
     end
   end
@@ -140,7 +140,7 @@ defmodule BarkparkWeb.Studio.AuditLive do
 
   defp load_first(socket) do
     case page(socket, nil) do
-      {:ok, page} -> assign(socket, events: page.events, next: page.next, error: nil)
+      {:ok, page, s} -> assign(s, events: page.events, next: page.next, error: nil)
       {:error, message} -> assign(socket, events: [], next: nil, error: message)
     end
   end
@@ -157,7 +157,7 @@ defmodule BarkparkWeb.Studio.AuditLive do
             filters
           )
 
-        {:ok, observed(socket, %{events: events, next: next})}
+        observed(socket, %{events: events, next: next})
 
       {:error, {:invalid, field}} ->
         {:error, View.invalid_message(field)}
@@ -202,16 +202,28 @@ defmodule BarkparkWeb.Studio.AuditLive do
       not BarkparkWeb.Plugs.DatasetBoundAdminReads.refused?(socket.assigns[:api_token])
   end
 
-  # In `:observe` a bound admin token reads the page, and each page it reads is
-  # recorded after the rows are fetched, so the record is never on that page.
+  # In `:observe` a bound admin token reads the page, and the read is recorded
+  # after the rows are fetched, so the record is never on that page. One row
+  # per visit: only the connected render records (the static render before it
+  # is the same visit), and this socket (one token, one surface) records no
+  # filter change or "Load more" within `DatasetBoundAdminReads.dedupe_ms/0`.
+  # A reload is a new visit.
   defp observed(socket, page) do
-    BarkparkWeb.Plugs.DatasetBoundAdminReads.observe(
-      socket.assigns[:api_token],
-      "audit",
-      "LIVE BarkparkWeb.Studio.AuditLive",
-      socket.assigns.current_workspace.id
-    )
+    now = System.monotonic_time(:millisecond)
+    last = socket.assigns[:observed_at]
+    window = BarkparkWeb.Plugs.DatasetBoundAdminReads.dedupe_ms()
 
-    page
+    if connected?(socket) and (is_nil(last) or now - last >= window) do
+      BarkparkWeb.Plugs.DatasetBoundAdminReads.observe(
+        socket.assigns[:api_token],
+        "audit",
+        "LIVE BarkparkWeb.Studio.AuditLive",
+        socket.assigns.current_workspace.id
+      )
+
+      {:ok, page, assign(socket, observed_at: now)}
+    else
+      {:ok, page, socket}
+    end
   end
 end
