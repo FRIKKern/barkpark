@@ -222,6 +222,26 @@ defmodule Barkpark.PortableDoc.BpmlSectionLayoutTest do
       assert {"layout", "a <place> has no id", 7} in messages, inspect(messages)
     end
 
+    test "a repeated layout attribute names the element and line instead of dropping the edit" do
+      bpml = """
+      <section id="s">
+        <layout mode="place" mode="grid">
+          <frame name="wide" cols="12" cols="4">
+            <places>
+              <place id="p" area="1,1,2,5" area="1,1,2,6"/>
+            </places>
+          </frame>
+        </layout>
+      </section>
+      """
+
+      assert Enum.map(errors(bpml), &{&1.code, &1.line, &1.message}) == [
+               {"layout", 2, "<layout> has more than one mode attribute"},
+               {"layout", 3, "<frame> has more than one cols attribute"},
+               {"layout", 5, "<place> has more than one area attribute"}
+             ]
+    end
+
     test "text inside a layout is an error, not a value" do
       [e] = errors(~s(<section id="s">\n  <layout mode="place">wide</layout>\n</section>\n))
       assert e.code == "stray-text"

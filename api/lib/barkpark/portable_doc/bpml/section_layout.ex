@@ -339,12 +339,27 @@ defmodule Barkpark.PortableDoc.Bpml.SectionLayout do
   end
 
   defp element(tag, attrs, sc, ln, cur) do
-    attr_errors = Parser.check_attrs(tag, attrs, ln)
+    attr_errors = Parser.check_attrs(tag, attrs, ln) ++ repeated_attrs(tag, attrs, ln)
     {children, errors, cur} = if sc, do: {[], [], cur}, else: children(tag, cur, [], [])
 
     case errors ++ Enum.reverse(attr_errors) do
       [] -> {:ok, {tag, attrs, children, ln}, cur}
       errors -> {:skip, errors, cur}
+    end
+  end
+
+  # typed/2 reads one value per key. Reject a second one before it can be
+  # discarded and the push can save only part of the author's edit.
+  defp repeated_attrs(tag, attrs, ln) do
+    counts = Enum.frequencies_by(attrs, &elem(&1, 0))
+
+    for {key, _kind} <- @attrs[tag], Map.get(counts, key, 0) > 1 do
+      Parser.err(
+        "layout",
+        "<#{tag}> has more than one #{key} attribute",
+        ln,
+        "keep only the #{key} value you want on this <#{tag}>"
+      )
     end
   end
 
