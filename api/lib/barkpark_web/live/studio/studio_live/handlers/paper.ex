@@ -577,10 +577,10 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Paper do
       {:noreply, socket}
     else
       opts =
-        [
+        Keyword.merge(Shared.hook_opts(socket),
           if_rev: socket.assigns[:paper_rev],
           actor_user_id: Shared.actor_user_id(socket)
-        ] ++ ScopeHelpers.scope_opts(socket)
+        )
 
       case Content.accept_valueref_baseline(
              slug,

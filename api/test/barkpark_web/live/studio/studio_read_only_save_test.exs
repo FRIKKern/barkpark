@@ -120,13 +120,67 @@ defmodule BarkparkWeb.Studio.StudioReadOnlySaveTest do
            }
   end
 
+  test "accepting a value reference baseline respects the host paper's locked blocks", ctx do
+    {:ok, _} = Content.publish_document(@id, @type_name, @dataset)
+    slug = "studio-locked-baseline"
+
+    fields = [
+      %{
+        "name" => "blocks",
+        "type" => "arrayOf",
+        "of" => %{"type" => "object"},
+        "readOnly" => true
+      }
+    ]
+
+    {:ok, _} =
+      Content.upsert_schema(
+        %{"name" => "paper", "title" => "Papers", "fields" => fields},
+        @dataset
+      )
+
+    params = %{"target" => @id, "field" => "source", "fallback" => "old"}
+
+    node =
+      Map.merge(params, %{
+        "type" => "valueref",
+        "children" => [%{"type" => "text", "value" => "old"}]
+      })
+
+    blocks = [%{"id" => "intro", "type" => "paragraph", "content" => [node]}]
+
+    {:ok, paper} =
+      Content.upsert_paper(
+        Barkpark.LabelFixtures.paper_attrs(%{slug: slug, dataset: @dataset, blocks: blocks})
+      )
+
+    # Paper edits write a live row. A draft-only token would fail the publish gate first.
+    writer = open(ctx, ~w(read write publish), "paper/#{slug}")
+    assert assigns_of(writer).caps.publish
+    render_click(writer, "valueref-accept-baseline", params)
+    stored = Content.get_paper(slug, @dataset)
+    assert stored.rev == paper.rev
+    assert stored.content["blocks"] == paper.content["blocks"]
+    assert assigns_of(writer).flash["error"] == "Accept baseline failed"
+
+    admin = open(ctx, ~w(read write admin), "paper/#{slug}")
+    render_click(admin, "valueref-accept-baseline", params)
+    updated = Content.get_paper(slug, @dataset)
+    assert [%{"content" => [%{"fallback" => "import"}]}] = updated.content["blocks"]
+  end
+
   defp open(ctx, permissions) do
+    view = open(ctx, permissions, "open/#{@type_name}/#{@id}")
+    assert has_element?(view, "#editor-form")
+    view
+  end
+
+  defp open(ctx, permissions, path) do
     token = Ecto.UUID.generate()
     {:ok, _} = Auth.create_token(token, "studio-lock", @dataset, permissions, ctx.workspace.id)
     conn = Plug.Test.init_test_session(ctx.conn, %{"api_token" => token})
-    {:ok, view, _} = live(conn, scoped_studio("/d/#{@dataset}/studio/open/#{@type_name}/#{@id}"))
+    {:ok, view, _} = live(conn, scoped_studio("/d/#{@dataset}/studio/#{path}"))
     render_async(view, 5_000)
-    assert has_element?(view, "#editor-form")
     assert assigns_of(view).caps.write
     assert assigns_of(view).caps.admin == "admin" in permissions
     view

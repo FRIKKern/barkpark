@@ -2591,7 +2591,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
       Caps.write_capable?(assigns, caps) and
         not sheet_grant_target_denied?(assigns, fresh_sheet_grants(assigns))
 
-    {write?, desk? and not caps.admin}
+    {write?, not caps.admin}
   end
 
   @doc """

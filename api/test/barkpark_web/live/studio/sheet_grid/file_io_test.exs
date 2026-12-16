@@ -240,6 +240,7 @@ defmodule BarkparkWeb.Studio.SheetGrid.FileIOTest do
 
       render_upload(upload, "Kostnader.csv")
       view |> element(~s([data-test-id="sheet-import-form"])) |> render_submit()
+      BarkparkWeb.LiveSettle.settle!(view)
 
       [data, imported] = session_tabs("fio-imp")
       assert data["cells"] == %{"A1" => %{"v" => "keep"}}
