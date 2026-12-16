@@ -158,8 +158,13 @@ defmodule Barkpark.Content.PublishIfRevisionTest do
   test "a non-string ifRevisionID never matches and publishes nothing", %{opts: opts} do
     _ = draft!("pir-int", "plain", opts)
 
-    assert {:error, {:rev_mismatch, %{expected: 42}}} =
-             Content.apply_mutations([publish("pir-int", %{"ifRevisionID" => 42})], @ds, opts)
+    for bad <- [42, false] do
+      assert {:error, {:rev_mismatch, %{expected: ^bad}}} =
+               Content.apply_mutations([publish("pir-int", %{"ifRevisionID" => bad})], @ds, opts)
+    end
+
+    assert {:error, {:rev_mismatch, %{expected: false}}} =
+             Content.apply_mutations([publish("pir-int", %{"ifMatch" => false})], @ds, opts)
 
     assert [{"drafts.pir-int", _, "plain"}] = rows("pir-int")
   end

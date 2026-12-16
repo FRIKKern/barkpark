@@ -965,10 +965,20 @@ defmodule Barkpark.Content.Lifecycle do
   defp lock_draft_row(%Document{id: nil}, _opts), do: :ok
 
   defp lock_draft_row(%Document{} = draft, opts) do
+    expected = Keyword.get(opts, :expected_draft_rev)
+
     cond do
-      lock_row(draft) -> :ok
-      Keyword.get(opts, :built_draft, false) -> :ok
-      true -> Repo.rollback(:not_found)
+      lock_row(draft) ->
+        :ok
+
+      Keyword.get(opts, :built_draft, false) ->
+        :ok
+
+      is_binary(expected) and expected != "" ->
+        Repo.rollback({:rev_mismatch, %{id: draft.doc_id, expected: expected, actual: nil}})
+
+      true ->
+        Repo.rollback(:not_found)
     end
   end
 

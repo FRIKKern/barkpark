@@ -2365,7 +2365,13 @@ defmodule Barkpark.Content.Mutations do
     end)
   end
 
-  defp if_rev(%{} = attrs), do: attrs["ifRevisionID"] || attrs["ifMatch"]
+  defp if_rev(%{} = attrs) do
+    case Map.get(attrs, "ifRevisionID") do
+      nil -> Map.get(attrs, "ifMatch")
+      value -> value
+    end
+  end
+
   defp if_rev(_), do: nil
 
   # [ifmatch-unfenced-update] Thread the client-asserted rev into the writer's
