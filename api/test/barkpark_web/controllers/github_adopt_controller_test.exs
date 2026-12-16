@@ -32,6 +32,68 @@ defmodule BarkparkWeb.GithubAdoptControllerTest do
     GithubAdoptController.adopt(conn, params)
   end
 
+  test "a published intake requires a publishing seat before adoption or a backlink" do
+    alias Barkpark.{Auth, Repo, TenancyFixtures}
+    alias Barkpark.Content.{Document, MutationEvent}
+    alias Barkpark.Plugins.Github.Adopt
+
+    {ws, project} = TenancyFixtures.ensure_default_scope!()
+    id = "gh-#{System.unique_integer([:positive])}"
+
+    task =
+      Repo.insert!(%Document{
+        doc_id: id,
+        type: "task",
+        dataset: "production",
+        status: "published",
+        title: "Intake",
+        rev: Ecto.UUID.generate(),
+        workspace_id: ws.id,
+        project_id: project.id,
+        content: %{
+          "kind" => "task",
+          "labels" => ["src:github", "needs-human"],
+          "github" => %{"state" => "intake", "repo" => "example/project", "issue" => 42}
+        }
+      })
+
+    pid = self()
+
+    comment = fn _, _, _, _ ->
+      send(pid, :backlink)
+      {:ok, %{}}
+    end
+
+    Application.put_env(:barkpark, :github_adopt_fun, fn id, dataset, opts ->
+      Adopt.adopt(id, dataset, Keyword.put(opts, :comment_fun, comment))
+    end)
+
+    request = fn role ->
+      raw = Ecto.UUID.generate()
+      {:ok, token} = Auth.create_token(raw, role, "production", ~w(read write publish))
+      {:ok, _} = Barkpark.Tenancy.Auth.create_membership(ws.id, token.id, role, "api_token")
+
+      scoped_conn()
+      |> put_req_header("authorization", "Bearer " <> raw)
+      |> post("/v1/plugins/github/adopt/#{id}", %{})
+    end
+
+    before = Repo.reload!(task)
+
+    assert json_response(request.("contributor"), 403)["error"]["reason"] ==
+             "publish_not_permitted"
+
+    assert Repo.reload!(task) == before
+    refute Repo.get_by(MutationEvent, doc_id: id)
+    refute_received :backlink
+
+    assert json_response(request.("member"), 200)["state"] == "adopted"
+    adopted = Repo.reload!(task)
+    assert adopted.content["github"]["state"] == "adopted"
+    assert adopted.content["labels"] == ["src:github"]
+    assert_received :backlink
+  end
+
   describe "status mapping" do
     test "adopted → 200 {ok, task, state}" do
       stub_adopt({:ok, %{doc_id: "gh-42"}})

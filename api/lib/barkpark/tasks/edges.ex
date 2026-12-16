@@ -262,17 +262,17 @@ defmodule Barkpark.Tasks.Edges do
   # last clause and is stored as given — canonicalisation is something the
   # caller opts into by handing over the document, not something this module
   # can recover from an id alone.
-  defp canonical_endpoint(%Document{id: id, doc_id: doc_id} = doc, side) do
-    with true <- String.starts_with?(doc_id, "drafts."),
-         published_id <- String.replace_prefix(doc_id, "drafts.", ""),
-         %Document{} = canonical <- fetch_twin(doc, published_id) do
-      # The revision fence checks the original dependent. A draft endpoint
-      # can also change the published twin's dependencies here.
-      if side == :dependent, do: Barkpark.Tasks.Internal.check_live_write!(canonical)
-      canonical.id
-    else
-      _ -> id
-    end
+  defp canonical_endpoint(%Document{doc_id: doc_id} = doc, side) do
+    target =
+      case doc_id do
+        "drafts." <> published_id -> fetch_twin(doc, published_id) || doc
+        _ -> doc
+      end
+
+    # Check the resolved dependent before touching the edge table. A missing
+    # edge has no revision update, and a draft may resolve to a live twin.
+    if side == :dependent, do: Barkpark.Tasks.Internal.check_live_write!(target)
+    target.id
   end
 
   defp canonical_endpoint(id, _side), do: id

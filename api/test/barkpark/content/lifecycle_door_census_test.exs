@@ -36,7 +36,8 @@ defmodule Barkpark.Content.LifecycleDoorCensusTest do
   same-module) call; a call through `apply/3` or a captured fun is not seen. The
   carrier check is per function, not per argument. The `update_all` census
   finds functions whose query names `Document` or `"documents"`, and every
-  `update_all` in `barkpark/tasks/` even if another function builds the query.
+  `update_all` in `barkpark/tasks.ex` and `barkpark/tasks/` even if another
+  function builds the query.
   """
   use ExUnit.Case, async: true
 
@@ -253,15 +254,15 @@ defmodule Barkpark.Content.LifecycleDoorCensusTest do
   end
 
   test "the task census also catches update_all with an opaque query" do
-    path = Path.join(@lib, "barkpark/tasks/example.ex")
-
     source = """
     defmodule Example do
       def write(id, attrs), do: query(id) |> Repo.update_all(set: attrs)
     end
     """
 
-    assert update_all_writers(%{path => source}) == ["barkpark/tasks/example.ex write/2"]
+    for rel <- ["barkpark/tasks.ex", "barkpark/tasks/example.ex"] do
+      assert update_all_writers(%{Path.join(@lib, rel) => source}) == ["#{rel} write/2"]
+    end
   end
 
   test "the carriers set :caller_context" do
@@ -448,11 +449,13 @@ defmodule Barkpark.Content.LifecycleDoorCensusTest do
         {_mod, ast} = parse(text),
         {name, params, body} <- defs(ast),
         rel = Path.relative_to(path, @lib),
-        update_all_on_documents?(body) or
-          (String.starts_with?(rel, "barkpark/tasks/") and calls_update_all?(body)),
+        update_all_on_documents?(body) or (task_module?(rel) and calls_update_all?(body)),
         uniq: true,
         do: "#{rel} #{name}/#{length(params)}"
   end
+
+  defp task_module?(rel),
+    do: rel == "barkpark/tasks.ex" or String.starts_with?(rel, "barkpark/tasks/")
 
   # Task writers must stay classified even if a helper builds the query.
   defp calls_update_all?(body) do

@@ -212,7 +212,7 @@ defmodule BarkparkWeb.WriteRoutesCensusTest do
   } do
     # Each action has a contributor refusal and a member control in TasksControllerTest.
     actions =
-      for %{"path" => "/v1/tasks/" <> _} = row <- manifest["routes"] do
+      for %{"path" => path} = row <- manifest["routes"], String.contains?(path, "/v1/tasks/") do
         assert row["writes"]
         assert row["controller"] == inspect(BarkparkWeb.TasksController)
         row["action"]

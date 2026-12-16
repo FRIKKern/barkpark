@@ -99,7 +99,8 @@ defmodule Barkpark.Tasks.Internal do
 
   # Unwind the transaction before returning the refusal. In particular, an
   # edge insert or delete can precede the dependent task's revision change.
-  def check_live_write!(%Document{type: "task"} = doc) do
+  # Fleet beats also use this writer. A published listener is a live row.
+  def check_live_write!(%Document{} = doc) do
     opts = [caller_context: Process.get(@caller_key), workspace_id: doc.workspace_id]
 
     case LiveWriteGate.check(doc.doc_id, opts) do
@@ -107,8 +108,6 @@ defmodule Barkpark.Tasks.Internal do
       {:error, :publish_not_permitted} -> throw({__MODULE__, :publish_not_permitted})
     end
   end
-
-  def check_live_write!(%Document{}), do: :ok
 
   # ─── The fenced content write (PDS-D451: the receipt is the STORED row) ───
   #

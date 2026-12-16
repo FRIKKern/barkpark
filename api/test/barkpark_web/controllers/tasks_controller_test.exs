@@ -425,6 +425,46 @@ defmodule BarkparkWeb.TasksControllerTest do
       check_write(ctx, cited, &post(&1, "/v1/tasks/#{primary.doc_id}/discharges", params))
     end
 
+    test "a forbidden citation prevents earlier draft marks, events and broadcasts", ctx do
+      primary = mk_task!(uniq("primary"), ctx.scope)
+      draft = mk_task!(uniq("cited"), ctx.scope)
+      live = live_task(ctx.scope)
+      draft_id = draft.doc_id
+      live_id = live.doc_id
+      before = release_snapshot(draft)
+      topic = Content.Broadcast.workspace_list_topic(@dataset, ctx.scope[:workspace_id])
+      Phoenix.PubSub.subscribe(Barkpark.PubSub, topic)
+
+      params = %{
+        pr: 123,
+        commit: "abc1234",
+        body: "Discharges: #{draft_id} c0\nDischarges: #{live_id} c0"
+      }
+
+      request = &post(&1, "/v1/tasks/#{primary.doc_id}/discharges", params)
+      assert_denied(live, request, ctx.contributor)
+      assert release_snapshot(draft) == before
+      refute_received {:document_changed, %{doc_id: ^draft_id}}
+      refute_received {:document_changed, %{doc_id: ^live_id}}
+
+      assert json_response(request.(seat_conn(ctx.member)), 200)["marked"] == 2
+      assert_received {:document_changed, %{doc_id: ^draft_id}}
+      assert_received {:document_changed, %{doc_id: ^live_id}}
+    end
+
+    test "deleting an absent live edge checks the seat for both dependent spellings", ctx do
+      task = live_task(ctx.scope)
+      draft = mk_task!(task.doc_id, ctx.scope)
+      blocker = live_task(ctx.scope)
+
+      for id <- [task.doc_id, draft.doc_id] do
+        params = %{from_id: id, to_id: blocker.doc_id}
+        request = &delete(&1, "/v1/tasks/edges", params)
+        assert_denied(task, request, ctx.contributor)
+        assert %{"removed" => false} = json_response(request.(seat_conn(ctx.member)), 200)
+      end
+    end
+
     test "refusing the dependent's revision also rolls back edge inserts and deletes", ctx do
       task = live_task(ctx.scope)
       blocker = live_task(ctx.scope)
