@@ -19,7 +19,8 @@ defmodule Barkpark.Content.ShapeMigrations.HtmlRichText do
 
   Checkout form: `mix barkpark.shape.html_rich_text [--apply]`. `richText`
   fields whose format is Portable Text only, at the top or nested in a
-  `composite` or `arrayOf` (`Barkpark.Content.PortableTextPaths`)
+  `composite`, an `image` or `file`'s `fields`, or an `arrayOf`
+  (`Barkpark.Content.PortableTextPaths`)
   (`Barkpark.Content.RichTextFormat`); the legacy PortableDoc body region
   (`body`, `blocks` with no declared format) and PortableDoc fields are not
   part of #44.

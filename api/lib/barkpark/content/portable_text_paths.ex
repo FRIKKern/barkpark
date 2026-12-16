@@ -1,8 +1,9 @@
 defmodule Barkpark.Content.PortableTextPaths do
   @moduledoc """
   Where a document's Portable Text `richText` values sit, at any depth: a
-  top-level field, a member of a `composite`, or an item (or an item's
-  member) of an `arrayOf`. One walk for the `/v1` rule
+  top-level field, a member of a `composite`, a declared field of an `image`
+  or `file` (schema-v2 checks those like a composite's), or an item (or an
+  item's member) of an `arrayOf`. One walk for the `/v1` rule
   (`Barkpark.Content.PortableTextStrings`) and the census that counts the
   documents it touches (`Barkpark.Content.ShapeMigrations.HtmlRichText`), so
   the two name the same fields.
@@ -155,12 +156,14 @@ defmodule Barkpark.Content.PortableTextPaths do
   defp segment(_item, i), do: "[#{i}]"
 
   # A named array member (`of: [{name, fields}]`) may carry no `type`: its
-  # `fields` make it an object.
+  # `fields` make it an object. So do an `image`'s or `file`'s declared
+  # `fields`, kept on the asset object beside `url` / `asset`
+  # (task-96415bc1647c4330); a bare URL string holds none.
   defp kind(field) do
     case get(field, "type") do
       t when t in ["composite", "object"] -> :composite
       "arrayOf" -> :array
-      nil -> if is_list(get(field, "fields")), do: :composite
+      t when t in [nil, "image", "file"] -> if is_list(get(field, "fields")), do: :composite
       _ -> nil
     end
   end
