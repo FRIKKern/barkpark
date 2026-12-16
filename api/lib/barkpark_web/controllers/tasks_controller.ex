@@ -110,6 +110,23 @@ defmodule BarkparkWeb.TasksController do
 
   import BarkparkWeb.ScopeHelpers, only: [scope_opts: 1]
 
+  # Check the row selected by each verb, including a claim with no id in the URL.
+  def action(%{method: method} = conn, opts) when method in ["GET", "HEAD"],
+    do: super(conn, opts)
+
+  def action(conn, opts) do
+    caller = CallerContext.from_conn(conn)
+
+    case Tasks.Internal.with_live_write_caller(caller, fn -> super(conn, opts) end) do
+      {:error, :publish_not_permitted} = error ->
+        envelope = Content.Errors.to_envelope(error, conn)
+        conn |> put_status(envelope.status) |> json(%{error: Map.delete(envelope, :status)})
+
+      result ->
+        result
+    end
+  end
+
   # Session auto-log (task-bc34e83515bbd91f): arm the before_send callback that
   # appends a `task-closed` event when `close/2`'s `:closed` arm `mark/3`ed the
   # conn. Scoped to the WORKSPACE the close itself resolved, not its project: a
