@@ -207,6 +207,21 @@ defmodule BarkparkWeb.WriteRoutesCensusTest do
     assert json == generated, "Review route changes and run mix barkpark.gen.write_routes"
   end
 
+  test "every task write passes through the controller that sets the live write caller", %{
+    manifest: manifest
+  } do
+    # Each action has a contributor refusal and a member control in TasksControllerTest.
+    actions =
+      for %{"path" => path} = row <- manifest["routes"], String.contains?(path, "/v1/tasks/") do
+        assert row["writes"]
+        assert row["controller"] == inspect(BarkparkWeb.TasksController)
+        row["action"]
+      end
+
+    assert Enum.sort(actions) ==
+             ~w(add_edge claim claim_by_id close discharges landed move papers pulse relabel release remove_edge renew sessions stage stamp)
+  end
+
   test "flat and scoped batch, ops, disconnect, restore and scheduling policies", %{index: index} do
     for prefix <- ["", @project] do
       data = prefix <> "/v1/data"

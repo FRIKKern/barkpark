@@ -42,7 +42,7 @@ defmodule Barkpark.Tasks.Edges do
   ## Endpoint shape decides canonicalisation
 
   Pass the `%Document{}` structs and a `drafts.<id>` endpoint is swapped for
-  its same-scope PUBLISHED twin (see `canonical_endpoint/1`). Pass a bare
+  its same-scope PUBLISHED twin (see `canonical_endpoint/2`). Pass a bare
   uuid and it is stored AS GIVEN — no twin lookup, and no read of any kind:
   this function never fetches a document by primary key, because a by-PK
   read carries no tenant clause and the only thing it could learn (the row's
@@ -90,8 +90,8 @@ defmodule Barkpark.Tasks.Edges do
     # ONE CHOKEPOINT, verified rather than assumed: every task-edge writer
     # reaches this function (`Tasks.add_dep/4` -> `Fence.add_dep/4` -> here).
     # `Barkpark.Content.Edges` writes a DIFFERENT table.
-    child_id = canonical_endpoint(child)
-    parent_id = canonical_endpoint(parent)
+    child_id = canonical_endpoint(child, :dependent)
+    parent_id = canonical_endpoint(parent, :blocker)
 
     attrs = %{from_id: child_id, to_id: parent_id, kind: kind_str}
     changeset = Edge.changeset(%Edge{}, attrs)
@@ -127,8 +127,8 @@ defmodule Barkpark.Tasks.Edges do
   @spec remove_dep(endpoint(), endpoint(), atom() | String.t()) :: {:ok, non_neg_integer()}
   def remove_dep(child, parent, kind) do
     kind_str = normalize_kind(kind)
-    child_id = canonical_endpoint(child)
-    parent_id = canonical_endpoint(parent)
+    child_id = canonical_endpoint(child, :dependent)
+    parent_id = canonical_endpoint(parent, :blocker)
 
     {removed, _} =
       from(e in Edge,
@@ -262,17 +262,20 @@ defmodule Barkpark.Tasks.Edges do
   # last clause and is stored as given — canonicalisation is something the
   # caller opts into by handing over the document, not something this module
   # can recover from an id alone.
-  defp canonical_endpoint(%Document{id: id, doc_id: doc_id} = doc) do
-    with true <- String.starts_with?(doc_id, "drafts."),
-         published_id <- String.replace_prefix(doc_id, "drafts.", ""),
-         %Document{id: canonical} <- fetch_twin(doc, published_id) do
-      canonical
-    else
-      _ -> id
-    end
+  defp canonical_endpoint(%Document{doc_id: doc_id} = doc, side) do
+    target =
+      case doc_id do
+        "drafts." <> published_id -> fetch_twin(doc, published_id) || doc
+        _ -> doc
+      end
+
+    # Check the resolved dependent before touching the edge table. A missing
+    # edge has no revision update, and a draft may resolve to a live twin.
+    if side == :dependent, do: Barkpark.Tasks.Internal.check_live_write!(target)
+    target.id
   end
 
-  defp canonical_endpoint(id), do: id
+  defp canonical_endpoint(id, _side), do: id
 
   # The twin lookup is scoped on every axis the uniqueness index carries, so a
   # same-slug row in ANOTHER dataset or another tenant can never be adopted as

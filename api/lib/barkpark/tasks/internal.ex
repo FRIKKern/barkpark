@@ -8,7 +8,7 @@ defmodule Barkpark.Tasks.Internal do
   import Ecto.Query, only: [from: 2]
 
   alias Barkpark.Content
-  alias Barkpark.Content.{Document, MutationEvent}
+  alias Barkpark.Content.{CallerContext, Document, LiveWriteGate, MutationEvent}
   alias Barkpark.Repo
   alias Barkpark.Tasks.AmendmentConfirmation
   alias Barkpark.Tasks.BriefMirror
@@ -80,6 +80,35 @@ defmodule Barkpark.Tasks.Internal do
     end
   end
 
+  # Task verbs run synchronously in the request process. Keep the caller for the
+  # whole action, including queue selection and each cited task in a discharge.
+  # Some verbs pass only an audit token id, which cannot describe a user's seat.
+  @caller_key {__MODULE__, :live_write_caller}
+
+  def with_live_write_caller(%CallerContext{} = caller, fun) when is_function(fun, 0) do
+    previous = Process.put(@caller_key, caller)
+
+    try do
+      fun.()
+    catch
+      {__MODULE__, :publish_not_permitted} -> {:error, :publish_not_permitted}
+    after
+      if previous, do: Process.put(@caller_key, previous), else: Process.delete(@caller_key)
+    end
+  end
+
+  # Unwind the transaction before returning the refusal. In particular, an
+  # edge insert or delete can precede the dependent task's revision change.
+  # Fleet beats also use this writer. A published listener is a live row.
+  def check_live_write!(%Document{} = doc) do
+    opts = [caller_context: Process.get(@caller_key), workspace_id: doc.workspace_id]
+
+    case LiveWriteGate.check(doc.doc_id, opts) do
+      :ok -> :ok
+      {:error, :publish_not_permitted} -> throw({__MODULE__, :publish_not_permitted})
+    end
+  end
+
   # ─── The fenced content write (PDS-D451: the receipt is the STORED row) ───
   #
   # Every task CAS write path used to do the same two things: run a rev-fenced
@@ -109,11 +138,13 @@ defmodule Barkpark.Tasks.Internal do
   # the merge reconcile), so no caller's return shape moves.
   # The one write door for every task verb (Barkdown C083, D-managed-writers): a held managed
   # instance refuses here by raising, since the eighteen callers match {:ok, _} | :stale.
-  def fenced_content_write(%Document{} = doc, observed_rev, new_content, new_rev),
-    do:
-      Door.admit!(fn ->
-        admitted_fenced_content_write(doc, observed_rev, new_content, new_rev)
-      end)
+  def fenced_content_write(%Document{} = doc, observed_rev, new_content, new_rev) do
+    check_live_write!(doc)
+
+    Door.admit!(fn ->
+      admitted_fenced_content_write(doc, observed_rev, new_content, new_rev)
+    end)
+  end
 
   @doc "Run a Desk task action with field locks and announce its writes after commit."
   def with_desk_field_locks(fun) when is_function(fun, 0) do

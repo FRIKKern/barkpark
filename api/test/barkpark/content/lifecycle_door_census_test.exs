@@ -35,7 +35,9 @@ defmodule Barkpark.Content.LifecycleDoorCensusTest do
   Scope, stated: a door caller is found by the door's name with a `Content.` (or
   same-module) call; a call through `apply/3` or a captured fun is not seen. The
   carrier check is per function, not per argument. The `update_all` census
-  finds functions whose query names `Document` or `"documents"`.
+  finds functions whose query names `Document` or `"documents"`, and every
+  `update_all` in `barkpark/tasks.ex` and `barkpark/tasks/` even if another
+  function builds the query.
   """
   use ExUnit.Case, async: true
 
@@ -69,8 +71,6 @@ defmodule Barkpark.Content.LifecycleDoorCensusTest do
   # Called by module name, only these count: `MediaFile.scope_opts/1` is scope
   # without the caller.
   @carrier_modules [:ScopeHelpers, :Shared]
-
-  @task_verbs "task-8078ea8cff5bdef0"
 
   @census %{
     "barkpark/content/lifecycle.ex write_and_publish/5 → publish_built_draft" => :caller,
@@ -196,7 +196,7 @@ defmodule Barkpark.Content.LifecycleDoorCensusTest do
     "barkpark/cycle_fleet.ex restore_release_document_in_scope/4" =>
       {:system, "cycle fleet ledger"},
     "barkpark/tasks/internal.ex admitted_fenced_content_write/4" =>
-      {:pending, @task_verbs, "/v1/tasks verbs write live task rows in place"}
+      {:gated, "fenced_content_write/4 checks the resolved task with the request caller"}
   }
 
   setup_all do
@@ -250,6 +250,18 @@ defmodule Barkpark.Content.LifecycleDoorCensusTest do
     for {key, {:gated, _}} <- @update_all do
       [path | _] = String.split(key, " ")
       assert File.read!(Path.join(@lib, path)) =~ "LiveWriteGate.", key
+    end
+  end
+
+  test "the task census also catches update_all with an opaque query" do
+    source = """
+    defmodule Example do
+      def write(id, attrs), do: query(id) |> Repo.update_all(set: attrs)
+    end
+    """
+
+    for rel <- ["barkpark/tasks.ex", "barkpark/tasks/example.ex"] do
+      assert update_all_writers(%{Path.join(@lib, rel) => source}) == ["#{rel} write/2"]
     end
   end
 
@@ -436,9 +448,22 @@ defmodule Barkpark.Content.LifecycleDoorCensusTest do
         String.contains?(text, "update_all"),
         {_mod, ast} = parse(text),
         {name, params, body} <- defs(ast),
-        update_all_on_documents?(body),
+        rel = Path.relative_to(path, @lib),
+        update_all_on_documents?(body) or (task_module?(rel) and calls_update_all?(body)),
         uniq: true,
-        do: "#{Path.relative_to(path, @lib)} #{name}/#{length(params)}"
+        do: "#{rel} #{name}/#{length(params)}"
+  end
+
+  defp task_module?(rel),
+    do: rel == "barkpark/tasks.ex" or String.starts_with?(rel, "barkpark/tasks/")
+
+  # Task writers must stay classified even if a helper builds the query.
+  defp calls_update_all?(body) do
+    Enum.any?(Macro.prewalker(body), fn
+      {{:., _, [_, :update_all]}, _, _} -> true
+      {:update_all, _, args} when is_list(args) -> true
+      _ -> false
+    end)
   end
 
   defp update_all_on_documents?(body) do

@@ -28,6 +28,7 @@ defmodule BarkparkWeb.GithubAdoptController do
     * `{:error, :not_intake}`  → `409` — the task exists but is not an adoptable
       intake (already adopted-and-re-hit returns `{:ok,_}`, so a `:not_intake`
       here is a plain/mirrored/detached task, an operator error, not transient)
+    * `{:error, :publish_not_permitted}` → `403` for a draft-only caller on a published task
     * `{:error, :not_found}`   → `404`
     * `{:error, _}`            → `422` — the ledger write failed
 
@@ -109,6 +110,9 @@ defmodule BarkparkWeb.GithubAdoptController do
 
       {:ok, _doc} ->
         json(conn, %{ok: true, task: id, state: "adopted"})
+
+      {:error, :publish_not_permitted} = error ->
+        ErrorResponse.emit(conn, error)
 
       {:error, :not_intake} ->
         conn

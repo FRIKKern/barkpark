@@ -110,6 +110,23 @@ defmodule BarkparkWeb.TasksController do
 
   import BarkparkWeb.ScopeHelpers, only: [scope_opts: 1]
 
+  # Check the row selected by each verb, including a claim with no id in the URL.
+  def action(%{method: method} = conn, opts) when method in ["GET", "HEAD"],
+    do: super(conn, opts)
+
+  def action(conn, opts) do
+    caller = CallerContext.from_conn(conn)
+
+    case Tasks.Internal.with_live_write_caller(caller, fn -> super(conn, opts) end) do
+      {:error, :publish_not_permitted} = error ->
+        envelope = Content.Errors.to_envelope(error, conn)
+        conn |> put_status(envelope.status) |> json(%{error: Map.delete(envelope, :status)})
+
+      result ->
+        result
+    end
+  end
+
   # Session auto-log (task-bc34e83515bbd91f): arm the before_send callback that
   # appends a `task-closed` event when `close/2`'s `:closed` arm `mark/3`ed the
   # conn. Scoped to the WORKSPACE the close itself resolved, not its project: a
@@ -2177,14 +2194,18 @@ defmodule BarkparkWeb.TasksController do
   # PER-ROW OUTCOMES, ONE 200. A body may cite a row that was deleted, renamed,
   # or lives outside this token's scope, and none of those should lose the marks
   # that DID land. So each citation reports its own status in `marks[]` and the
-  # envelope is 200 unless the PRIMARY row itself does not resolve.
+  # envelope is 200 unless the primary is missing or a write is forbidden.
   def discharges(conn, %{"doc_id" => doc_id} = params) do
     citations = Citations.discharges(params["body"])
 
     case find_task_by_doc_id(doc_id, conn) do
       {:ok, %Document{} = primary} ->
+        # Each mark commits and broadcasts independently. Authorize the
+        # whole batch first, then write the exact row ids we checked.
         marks =
-          Enum.map(citations, &mark_citation(conn, &1, primary, params))
+          citations
+          |> Enum.map(&resolve_citation(conn, &1, primary))
+          |> Enum.map(&mark_citation(conn, &1, primary, params))
 
         json(conn, %{
           ok: true,
@@ -2199,35 +2220,37 @@ defmodule BarkparkWeb.TasksController do
     end
   end
 
-  defp mark_citation(conn, %{task_id: cited_id, criterion: index}, primary, params) do
+  defp resolve_citation(conn, %{task_id: cited_id, criterion: index}, primary) do
     base = %{task: cited_id, criterion: index}
 
-    cond do
-      # A PR citing its own trailer row is not a back-link — that row is already
-      # credited by the trailer and marked by /landed. Silently marking it again
-      # would put "possibly discharged ... under row <itself>" on it.
-      cited_id == primary.doc_id ->
-        Map.put(base, :status, "self")
+    if cited_id == primary.doc_id do
+      Map.put(base, :status, "self")
+    else
+      case find_task_by_doc_id(cited_id, conn) do
+        {:ok, %Document{} = task} ->
+          Tasks.Internal.check_live_write!(task)
+          {:target, task.id, base}
 
-      true ->
-        case find_task_by_doc_id(cited_id, conn) do
-          {:ok, %Document{} = task} ->
-            opts = [
-              pr: params["pr"],
-              commit: params["commit"],
-              primary: primary.doc_id,
-              criterion: index,
-              caller_token_id: caller_token_id(conn)
-            ]
+        {:error, :not_found} ->
+          Map.put(base, :status, "not_found")
+      end
+    end
+  end
 
-            case Tasks.record_discharge(task.id, opts) do
-              {:ok, outcome, _doc} -> Map.put(base, :status, to_string(outcome))
-              {:error, reason} -> Map.put(base, :status, Params.reason_to_string(reason))
-            end
+  defp mark_citation(_conn, %{status: _} = skipped, _primary, _params), do: skipped
 
-          {:error, :not_found} ->
-            Map.put(base, :status, "not_found")
-        end
+  defp mark_citation(conn, {:target, id, base}, primary, params) do
+    opts = [
+      pr: params["pr"],
+      commit: params["commit"],
+      primary: primary.doc_id,
+      criterion: base.criterion,
+      caller_token_id: caller_token_id(conn)
+    ]
+
+    case Tasks.record_discharge(id, opts) do
+      {:ok, outcome, _doc} -> Map.put(base, :status, to_string(outcome))
+      {:error, reason} -> Map.put(base, :status, Params.reason_to_string(reason))
     end
   end
 
