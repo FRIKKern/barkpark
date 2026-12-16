@@ -1047,14 +1047,22 @@ defmodule Barkpark.Content.Mutations do
     end
   end
 
-  defp apply_one(%{"publish" => %{"id" => id, "type" => type}}, dataset, opts) do
+  # `ifRevisionID` (or `ifMatch`) on a publish (gh-28265) publishes only the
+  # draft at that rev; a stale one is a 412 that rolls the whole batch back.
+  # `Lifecycle` compares it with the draft it reads and fences the draft
+  # delete on that rev. With no draft, it is the rev of the row the no-op below
+  # answers with, and otherwise a 412 naming the draft, as delete answers it.
+  defp apply_one(%{"publish" => %{"id" => id, "type" => type} = op}, dataset, opts) do
     {after_noop_create?, opts} = Keyword.pop(opts, :after_create_if_not_exists_noop, false)
+    expected = if_rev(op)
 
     case Content.publish_document(
            id,
            type,
            dataset,
-           Keyword.put(opts, :defer_duplicate_discard, true)
+           opts
+           |> Keyword.put(:defer_duplicate_discard, true)
+           |> Keyword.put(:expected_draft_rev, expected)
          ) do
       {:ok, doc} ->
         {:ok, doc, "publish"}
@@ -1076,11 +1084,11 @@ defmodule Barkpark.Content.Mutations do
         if published_first_patch?(DraftId.published_id(id), type) or after_noop_create? or
              LiveEdit.live_edit?(type, dataset, opts) do
           case Content.get_document(DraftId.published_id(id), type, dataset, opts) do
-            {:ok, doc} -> {:ok, doc, "noop"}
-            _ -> err
+            {:ok, doc} -> with :ok <- ensure_rev(doc, expected), do: {:ok, doc, "noop"}
+            _ -> with :ok <- ensure_rev(nil, expected, DraftId.draft_id(id)), do: err
           end
         else
-          err
+          with :ok <- ensure_rev(nil, expected, DraftId.draft_id(id)), do: err
         end
 
       other ->

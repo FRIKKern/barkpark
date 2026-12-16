@@ -87,6 +87,8 @@ defmodule Barkpark.Content.Lifecycle do
   `opts` accepts `:source` and `:user_id` for lifecycle-hook context.
   `:implicit_patch` uses the patch writer's schema verdict, including dataset enforcement.
   `:api_shape_checks` also checks URL and legacy flat number fields on explicit API publishes.
+  `:expected_draft_rev` publishes only a draft at that rev; any other rev is a
+  `{:rev_mismatch, _}` (412) and nothing is written. `nil` or `""` checks nothing.
   Fires `:before_publish` (halt-capable) and `:after_publish` (async).
   """
   def publish_document(published_doc_id, type, dataset, opts \\ []) do
@@ -230,15 +232,29 @@ defmodule Barkpark.Content.Lifecycle do
   defp do_publish_document(published_doc_id, type, dataset, opts) do
     did = DraftId.draft_id(published_doc_id)
     pid = DraftId.published_id(published_doc_id)
+    {expected_rev, opts} = Keyword.pop(opts, :expected_draft_rev)
 
     case Content.get_document(did, type, dataset, opts) do
       {:ok, draft} ->
-        publish_draft(draft, pid, type, dataset, opts)
+        # `:expected_draft_rev` (the publish op's `ifRevisionID`, gh-28265)
+        # publishes only the draft the caller read. It is compared with the
+        # draft read here, and the draft delete below is fenced on that same
+        # rev, so a write that lands in between still answers 412 and rolls
+        # the publish back. No lock and no extra revision.
+        with :ok <- ensure_expected_draft_rev(draft, expected_rev),
+             do: publish_draft(draft, pid, type, dataset, opts)
 
       {:error, :not_found} ->
         {:error, :not_found}
     end
   end
+
+  defp ensure_expected_draft_rev(_draft, nil), do: :ok
+  defp ensure_expected_draft_rev(_draft, ""), do: :ok
+  defp ensure_expected_draft_rev(%Document{rev: rev}, rev), do: :ok
+
+  defp ensure_expected_draft_rev(%Document{rev: actual, doc_id: id}, expected),
+    do: {:error, {:rev_mismatch, %{expected: expected, actual: actual, id: id}}}
 
   defp publish_draft(%Document{} = draft, pid, type, dataset, opts) do
     # THE INCUMBENT, READ ONCE (task-c1f155da34d3338f). The published row
