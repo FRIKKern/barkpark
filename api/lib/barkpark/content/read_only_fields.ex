@@ -8,12 +8,13 @@ defmodule Barkpark.Content.ReadOnlyFields do
   hand that key holder the whole thread, or rewrite a form submission's `site`
   or `source`.
 
-  WHO IS REFUSED. A write whose `opts` carry `source: :api` (the default, as for
-  the task guards in `Content.Mutations`) and a NON-ADMIN
-  `Barkpark.Content.CallerContext`. Admin callers keep the write. Replication
-  (`source: :sync`) mirrors upstream rows verbatim. A write with no caller
-  context at all is server code, never a client door: both HTTP doors always
-  set one (`BarkparkWeb.ScopeHelpers.scope_opts/1`).
+  WHO IS REFUSED. The API checks writes with `source: :api` (the default)
+  and a non-admin `Barkpark.Content.CallerContext`. Admin callers keep the
+  write. Replication (`source: :sync`) mirrors upstream rows verbatim.
+  Server writes can omit the caller context. Both HTTP doors set one
+  (`BarkparkWeb.ScopeHelpers.scope_opts/1`). Classic Studio and Desk request
+  the recursive check with `:desk_field_locks` unless the caller is a
+  workspace admin (`BarkparkWeb.Studio.Caps.admin?/1`).
 
   WHAT IS A CHANGE. Each readOnly field is compared, by value, between the row
   the write starts from and the content it will store. A field sent at its
@@ -36,7 +37,7 @@ defmodule Barkpark.Content.ReadOnlyFields do
 
   WHAT IT DOES NOT COVER. Plugin code that writes through `Content` directly
   (the ticket thread, form ingestion) never reaches these doors, so the server
-  keeps setting the fields it owns. API checks cover top-level fields. Desk
+  keeps setting the fields it owns. API checks cover top-level fields. Studio
   checks also walk stored objects, array members, rich text blocks and inline objects.
   """
 
@@ -73,7 +74,7 @@ defmodule Barkpark.Content.ReadOnlyFields do
     end
   end
 
-  @doc "Check a Desk write against the stored record before it reaches the writer."
+  @doc "Check a Studio write against the stored record before it reaches the writer."
   def check_desk(type, previous, attrs, dataset, opts) do
     with true <- opts[:desk_field_locks],
          [_ | _] = fields <- schema_fields(type, dataset, opts) do

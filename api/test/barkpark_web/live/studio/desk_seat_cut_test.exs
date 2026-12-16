@@ -394,11 +394,22 @@ defmodule BarkparkWeb.Studio.DeskSeatCutTest do
   # Plugins-off: the Sheets session runtime (Sheets.register_late_workers/1).
   @tag :requires_plugins
   test "a non-admin sheet edit cannot change locked tabs", c do
+    assert_locked_tabs(c, &sheet_path(c, &1))
+  end
+
+  # Plugins-off: the Sheets session runtime (Sheets.register_late_workers/1).
+  @tag :requires_plugins
+  test "Classic Studio protects locked tabs for writers and allows admin edits", c do
+    studio = c.at |> String.split("/_desk/") |> hd()
+    assert_locked_tabs(c, fn sheet -> "#{studio}/sheet/#{sheet}" end)
+  end
+
+  defp assert_locked_tabs(c, path) do
     change_role(c, "member")
 
     with_sheet(c, %{"readOnly" => true}, fn sheet ->
       assert {:ok, %{applied: 1}} = sheet_op(c, sheet, "Initial")
-      {:ok, view, _} = live(c.conn, sheet_path(c, sheet))
+      {:ok, view, _} = live(c.conn, path.(sheet))
       assert render_async(view, 5_000) =~ "Initial"
       target = with_target(view, "#sheet-grid-#{sheet}")
 
@@ -407,6 +418,8 @@ defmodule BarkparkWeb.Studio.DeskSeatCutTest do
       render_hook(target, "edit-commit", %{"value" => "Locked change", "move" => "none"})
       assert :ok = SheetSession.flush(sheet, @dataset, c.scope)
       assert {:ok, ^before} = SheetSession.peek(sheet, @dataset, c.scope)
+      {:ok, unchanged} = Content.get_document(Content.draft_id(sheet), "sheet", @dataset, c.scope)
+      assert get_in(unchanged.content, ["tabs", Access.at(0), "cells", "A1", "v"]) == "Initial"
       refute_received {:sheets_op, %{changed: %{"A1" => %{"v" => "Locked change"}}}}
 
       change_role(c, "admin")

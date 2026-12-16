@@ -29,6 +29,7 @@ defmodule BarkparkWeb.SheetsGridProofTest do
   @moduletag :requires_plugins
 
   import Phoenix.LiveViewTest
+  import BarkparkWeb.LiveSettle, only: [settle!: 1]
 
   alias Barkpark.Content
   alias Barkpark.Plugins.Sheets.Session
@@ -523,6 +524,7 @@ defmodule BarkparkWeb.SheetsGridProofTest do
     render_hook(grid, "edit-start", %{"seed" => "x"})
     render_hook(grid, "edit-commit", %{"value" => "42", "move" => "up"})
 
+    settle!(editor)
     html = render(editor)
     # The value committed on B3…
     assert html =~ ~s(data-ref="B3" data-r="3" data-c="2" data-v="42")
@@ -538,6 +540,7 @@ defmodule BarkparkWeb.SheetsGridProofTest do
     render_hook(grid, "edit-start", %{"seed" => "z"})
     render_hook(grid, "edit-commit", %{"value" => "9", "move" => "up"})
 
+    settle!(editor)
     html = render(editor)
     assert html =~ ~s(data-ref="C1" data-r="1" data-c="3" data-v="9")
     # Row 1 has no cell above — the move clamps and C1 stays active.
@@ -806,6 +809,7 @@ defmodule BarkparkWeb.SheetsGridProofTest do
     assert Map.get(cells, "A3") == nil
 
     # The rendered grid agrees.
+    settle!(editor)
     html = render(editor)
     assert screen_cells(html) == %{"A1" => "r1", "A2" => "r3"}
   end

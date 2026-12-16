@@ -23,6 +23,10 @@ defmodule BarkparkWeb.Studio.StudioLiveSheetGridTest do
 
   import Phoenix.LiveViewTest
 
+  # Guarded writes persist before the session broadcasts its delta. Wait for the
+  # parent LiveView to forward that delta to the grid before reading the DOM.
+  import BarkparkWeb.LiveSettle, only: [settle!: 1]
+
   alias Barkpark.Content
   alias Barkpark.Plugins.Sheets.Engine
   alias Barkpark.Plugins.Sheets.Session
@@ -196,6 +200,7 @@ defmodule BarkparkWeb.Studio.StudioLiveSheetGridTest do
 
     render_hook(target, "cell-click", %{"ref" => "A1", "shift" => false})
     render_hook(target, "edit-commit", %{"value" => "42", "move" => "down"})
+    settle!(view)
 
     html = render(view)
     assert html =~ ~s(data-v="42")
@@ -213,6 +218,7 @@ defmodule BarkparkWeb.Studio.StudioLiveSheetGridTest do
 
     render_hook(target, "cell-click", %{"ref" => "A3", "shift" => false})
     render_submit(target, "bar-commit", %{"value" => "=SUM(A1:A2)"})
+    settle!(view)
 
     html = render(view)
     # The grid shows the COMPUTED v…
@@ -299,13 +305,16 @@ defmodule BarkparkWeb.Studio.StudioLiveSheetGridTest do
 
     render_hook(target, "cell-click", %{"ref" => "A1", "shift" => false})
     render_hook(target, "edit-commit", %{"value" => "after", "move" => "down"})
+    settle!(view)
     assert render(view) =~ ~s(data-v="after")
 
     render_hook(target, "undo", %{})
+    settle!(view)
     assert render(view) =~ ~s(data-v="before")
     assert %{"A1" => %{"v" => "before"}} = peek_cells("sg-undo")
 
     render_hook(target, "redo", %{})
+    settle!(view)
     assert render(view) =~ ~s(data-v="after")
     assert %{"A1" => %{"v" => "after"}} = peek_cells("sg-undo")
 
@@ -327,6 +336,7 @@ defmodule BarkparkWeb.Studio.StudioLiveSheetGridTest do
     refute cell_a1.() =~ "$1,234.50"
 
     view |> element(~s([data-test-id="sheet-fmt-currency"])) |> render_click()
+    settle!(view)
 
     # The cell's visible text flips to the formatted string; the STORED value stays 1234.5.
     assert cell_a1.() =~ "$1,234.50"
@@ -346,6 +356,8 @@ defmodule BarkparkWeb.Studio.StudioLiveSheetGridTest do
     |> element(~s(form[phx-change="set-currency"]))
     |> render_change(%{"cur" => "NOK"})
 
+    settle!(view)
+
     # One picker change both formats the cell AND names its currency —
     # fmt="currency" + cur="NOK" land in the SAME set_cell_meta op.
     assert cell_a1.() =~ "1,234.50 kr"
@@ -358,6 +370,8 @@ defmodule BarkparkWeb.Studio.StudioLiveSheetGridTest do
     view
     |> element(~s(form[phx-change="set-currency"]))
     |> render_change(%{"cur" => ""})
+
+    settle!(view)
 
     assert cell_a1.() =~ "$1,234.50"
     assert %{"A1" => %{"v" => 1234.5, "fmt" => "currency"}} = cells = peek_cells("sg-cur")
@@ -376,6 +390,8 @@ defmodule BarkparkWeb.Studio.StudioLiveSheetGridTest do
     view
     |> element(~s(form[phx-change="set-fmt"]))
     |> render_change(%{"fmt" => "checkbox"})
+
+    settle!(view)
 
     # The stored value is unchanged; only the display-only fmt is added, so the
     # cell now renders the unchecked glyph with a checkbox role.
@@ -401,12 +417,14 @@ defmodule BarkparkWeb.Studio.StudioLiveSheetGridTest do
     # First toggle: false → true. The fmt is CARRIED (retype keeps meta), so the
     # cell stays a checkbox and now renders checked.
     render_hook(target, "cell-toggle", %{"ref" => "A1"})
+    settle!(view)
     assert %{"A1" => %{"v" => true, "fmt" => "checkbox"}} = peek_cells("sg-cb-toggle")
     assert cell_a1.() =~ "☑"
     assert cell_a1.() =~ ~s(aria-checked="true")
 
     # Second toggle: true → false.
     render_hook(target, "cell-toggle", %{"ref" => "A1"})
+    settle!(view)
     assert %{"A1" => %{"v" => false, "fmt" => "checkbox"}} = peek_cells("sg-cb-toggle")
     assert cell_a1.() =~ "☐"
 
@@ -457,6 +475,8 @@ defmodule BarkparkWeb.Studio.StudioLiveSheetGridTest do
     |> element(~s(form[phx-change="set-fmt"]))
     |> render_change(%{"fmt" => ""})
 
+    settle!(view)
+
     assert %{"A1" => %{"v" => 0.25}} = peek_cells("sg-general")
     refute view |> element(~s(td[data-ref="A1"])) |> render() =~ "25.00%"
   end
@@ -469,6 +489,7 @@ defmodule BarkparkWeb.Studio.StudioLiveSheetGridTest do
     refute render(view) =~ "font-weight: 600"
 
     view |> element(~s([data-test-id="sheet-style-bold"])) |> render_click()
+    settle!(view)
 
     assert render(view) =~ "font-weight: 600"
     assert %{"A1" => %{"v" => "head", "s" => %{"b" => true}}} = peek_cells("sg-bold")
@@ -498,6 +519,7 @@ defmodule BarkparkWeb.Studio.StudioLiveSheetGridTest do
 
     # Clicking the ghost undo button drives the SAME "undo" event as Cmd+Z.
     view |> element(~s([data-test-id="sheet-undo-btn"])) |> render_click()
+    settle!(view)
     assert %{"A1" => %{"v" => "head"}} = peek_cells("sg-undo-btn")
     refute render(view) =~ "font-weight: 600"
   end
@@ -545,6 +567,8 @@ defmodule BarkparkWeb.Studio.StudioLiveSheetGridTest do
       "value" => "100",
       "bg" => "#ff0000"
     })
+
+    settle!(view)
 
     # Stored with a server-generated id; the value coerced to a real number.
     assert [
@@ -634,6 +658,7 @@ defmodule BarkparkWeb.Studio.StudioLiveSheetGridTest do
     # data-v (the computed value) — the two the client clipboard reads.
     render_hook(target, "cell-click", %{"ref" => "A1", "shift" => false})
     render_hook(target, "edit-commit", %{"value" => "=1+2", "move" => "none"})
+    settle!(view)
 
     html = render(view)
     [a1_td] = Regex.run(~r/<td[^>]*data-ref="A1"[^>]*>/, html)
@@ -652,6 +677,7 @@ defmodule BarkparkWeb.Studio.StudioLiveSheetGridTest do
 
     render_hook(target, "cell-click", %{"ref" => "A1", "shift" => false})
     render_hook(target, "edit-commit", %{"value" => "=2*3", "move" => "none"})
+    settle!(view)
     assert render(view) =~ ~s(data-f="2*3")
 
     # Flip to View mode: `@editable && Cells.formula(cell)` collapses to false,
@@ -729,6 +755,7 @@ defmodule BarkparkWeb.Studio.StudioLiveSheetGridTest do
 
     render_hook(target, "cell-click", %{"ref" => "A1", "shift" => false})
     render_hook(target, "edit-commit", %{"value" => "=1/0", "move" => "none"})
+    settle!(view)
 
     html = render(view)
     assert html =~ "#DIV/0!"
@@ -1228,6 +1255,7 @@ defmodule BarkparkWeb.Studio.StudioLiveSheetGridTest do
     render_hook(target, "nav", %{"key" => "ArrowRight", "shift" => true})
     render_hook(target, "nav", %{"key" => "ArrowDown", "shift" => true})
     render_hook(target, "clear-selection", %{})
+    settle!(view)
 
     html = render(view)
     refute html =~ ~s(data-v="x1")
@@ -1245,6 +1273,7 @@ defmodule BarkparkWeb.Studio.StudioLiveSheetGridTest do
 
     render_hook(target, "cell-click", %{"ref" => "B2", "shift" => false})
     render_hook(target, "paste", %{"tsv" => "p\t9\nr\ts\n"})
+    settle!(view)
 
     html = render(view)
     assert html =~ ~s(data-v="p")
@@ -1588,6 +1617,7 @@ defmodule BarkparkWeb.Studio.StudioLiveSheetGridTest do
     render_hook(target, "nav", %{"key" => "ArrowRight", "shift" => true})
     render_hook(target, "nav", %{"key" => "ArrowDown", "shift" => true})
     view |> element(~s([data-test-id="sheet-merge-btn"])) |> render_click()
+    settle!(view)
 
     assert peek_merges("sg-merge") == ["A1:B2"]
 
@@ -1600,6 +1630,7 @@ defmodule BarkparkWeb.Studio.StudioLiveSheetGridTest do
     # Unmerge (a single active cell inside the span is a valid target).
     render_hook(target, "cell-click", %{"ref" => "A1", "shift" => false})
     view |> element(~s([data-test-id="sheet-unmerge-btn"])) |> render_click()
+    settle!(view)
 
     assert peek_merges("sg-merge") == []
     html = render(view)
@@ -1813,6 +1844,7 @@ defmodule BarkparkWeb.Studio.StudioLiveSheetGridTest do
 
     render_hook(target1, "cell-click", %{"ref" => "A1", "shift" => false})
     render_hook(target1, "edit-commit", %{"value" => "live!", "move" => "none"})
+    settle!(view2)
 
     # The session broadcast reached BOTH LiveView processes.
     assert render(view2) =~ ~s(data-v="live!")
@@ -1827,6 +1859,7 @@ defmodule BarkparkWeb.Studio.StudioLiveSheetGridTest do
     {view, target, _html} = open!(conn, "sg-add-follow")
 
     view |> element(~s([data-test-id="sheet-tab-add"])) |> render_click()
+    settle!(view)
     html = render(view)
 
     assert html =~ "Sheet 2"
@@ -1867,12 +1900,14 @@ defmodule BarkparkWeb.Studio.StudioLiveSheetGridTest do
 
     # Add — the new tab appears via the session delta.
     view |> element(~s([data-test-id="sheet-tab-add"])) |> render_click()
+    settle!(view)
     assert render(view) =~ "Sheet 3"
 
     # Rename (double-click opens the inline form; the event is the contract).
     render_click(target, "tab-rename-start", %{"tab" => "0"})
     assert render(view) =~ ~s(data-test-id="sheet-tab-rename-input")
     render_submit(target, "tab-rename", %{"tab" => "0", "name" => "Budget"})
+    settle!(view)
     assert render(view) =~ "Budget"
 
     # Delete the added tab. (Since tab-add follows the new tab, this deletes the
@@ -1880,6 +1915,7 @@ defmodule BarkparkWeb.Studio.StudioLiveSheetGridTest do
     # polite status line may still name the tab the viewer was on.)
     render_click(target, "tab-delete-ask", %{"tab" => "2"})
     render_click(target, "tab-delete", %{"tab" => "2"})
+    settle!(view)
     refute has_element?(view, ~s([data-test-id="sheet-tab-2"]))
     refute has_element?(view, ~s([role="tab"]), "Sheet 3")
 
@@ -2006,6 +2042,7 @@ defmodule BarkparkWeb.Studio.StudioLiveSheetGridTest do
     test "the confirm deletes the active tab", %{view: view} do
       view |> element(~s([data-test-id="sheet-tab-delete"])) |> render_click()
       view |> element(~s([data-test-id="sheet-tab-delete-yes"])) |> render_click()
+      settle!(view)
 
       refute has_element?(view, ~s([data-test-id="sheet-tab-1"]))
       assert tab_names() == ["T1"]
@@ -2233,6 +2270,7 @@ defmodule BarkparkWeb.Studio.StudioLiveSheetGridTest do
     {view, target, _html} = open!(conn, "sg-add-nb")
 
     view |> element(~s([data-test-id="sheet-tab-add"])) |> render_click()
+    settle!(view)
     tab = view |> element(~s([data-test-id="sheet-tab-1"])) |> render()
     assert tab =~ "Ark 2"
     refute tab =~ "Sheet 2"
@@ -2688,10 +2726,12 @@ defmodule BarkparkWeb.Studio.StudioLiveSheetGridTest do
     {view_b, _target_b, _} = open!(Phoenix.ConnTest.build_conn(), "sg-status-nb")
     render_hook(target_a, "cell-click", %{"ref" => "A1", "shift" => false})
     render_hook(target_a, "edit-commit", %{"value" => "7", "move" => "none"})
+    settle!(view_b)
     assert status_of(view_b) =~ "A1 endret til 7"
     refute status_of(view_b) =~ "changed to"
 
     render_hook(target_a, "edit-commit", %{"value" => "", "move" => "none"})
+    settle!(view_b)
     assert status_of(view_b) =~ "A1 tømt"
   end
 

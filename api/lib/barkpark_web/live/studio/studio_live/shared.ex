@@ -820,11 +820,11 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
     desk_field_locks(opts, socket)
   end
 
-  defp desk_field_locks(opts, %{assigns: %{desk_base: base}} = socket) when is_binary(base) do
+  # Both Studio editors are client writes under ruling #35. The writer
+  # checks the merged document against storage, including nested fields.
+  defp desk_field_locks(opts, socket) do
     if Caps.admin?(socket), do: opts, else: Keyword.put(opts, :desk_field_locks, true)
   end
-
-  defp desk_field_locks(opts, _socket), do: opts
 
   @doc """
   Opts for `Content.disconnect_references/3` from a Studio socket (r4a Q8,
@@ -2591,7 +2591,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
       Caps.write_capable?(assigns, caps) and
         not sheet_grant_target_denied?(assigns, fresh_sheet_grants(assigns))
 
-    {write?, desk? and not caps.admin}
+    {write?, not caps.admin}
   end
 
   @doc """

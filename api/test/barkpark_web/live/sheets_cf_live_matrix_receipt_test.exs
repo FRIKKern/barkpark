@@ -63,6 +63,7 @@ defmodule BarkparkWeb.SheetsCfLiveMatrixReceiptTest do
   @moduletag :requires_plugins
 
   import Phoenix.LiveViewTest
+  import BarkparkWeb.LiveSettle, only: [settle!: 1]
 
   alias Barkpark.Content
   alias Barkpark.Plugins.Sheets.Core
@@ -139,7 +140,9 @@ defmodule BarkparkWeb.SheetsCfLiveMatrixReceiptTest do
     render_hook(target, "cell-click", %{"ref" => "A1", "shift" => false})
     render_hook(target, "edit-commit", %{"value" => "150", "move" => "down"})
 
-    # The editing surface itself paints immediately, off the session state.
+    # Studio forwards the session delta to the grid before it paints the cell.
+    settle!(view)
+
     assert view |> element(~s(td[data-ref="A1"])) |> render() =~ @grid_css,
            "the Studio grid did not paint A1 after the edit"
 
@@ -159,6 +162,7 @@ defmodule BarkparkWeb.SheetsCfLiveMatrixReceiptTest do
     render_hook(target, "undo", %{})
     assert peek_cell(slug, "A1")["v"] == 42, "undo did not restore the prior cell value"
 
+    settle!(view)
     refute view |> element(~s(td[data-ref="A1"])) |> render() =~ @grid_css
 
     undone = probe(conn, slug, paper)

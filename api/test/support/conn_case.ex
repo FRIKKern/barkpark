@@ -48,6 +48,22 @@ defmodule BarkparkWeb.ConnCase do
     "/w/#{ws.slug}/p/#{project.slug}" <> path
   end
 
+  @doc "Sign the test connection in as an admin of the default workspace."
+  def with_default_workspace_admin(conn, dataset) do
+    raw = "workspace-admin-" <> Ecto.UUID.generate()
+
+    {:ok, _} =
+      Barkpark.Auth.create_token(
+        raw,
+        "Default workspace admin",
+        dataset,
+        ~w(read write admin),
+        Barkpark.TenancyFixtures.default_workspace_id!()
+      )
+
+    Plug.Test.init_test_session(conn, %{"api_token" => raw})
+  end
+
   @rate_limit_scope_key :barkpark_rate_limit_test_scope
 
   @doc """
