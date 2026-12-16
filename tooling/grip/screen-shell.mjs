@@ -353,15 +353,57 @@ export function envValueShapeReason(name, value) {
   return `environment value "${name}=${value}" carries a quote or backslash the prefix scan cannot bound`;
 }
 
-/**
- * npm/pnpm: every option must be on a short READ list — an option the screen
- * does not know may take the next word as its value and swallow the real verb
- * (`npm --editor ls install pkg` runs an install). Unknown means refused.
- */
-const NPM_OPTIONS = {
-  npm: { long: ["--json", "--all", "--depth", "--long", "--parseable", "--global", "--omit", "--include", "--no-color", "--version"], short: "aglpv" },
-  pnpm: { long: ["--json", "--long", "--recursive", "--dev", "--prod", "--global", "--depth", "--version"], short: "rDPgv" },
-};
+// A read lists clusterable short letters, value-taking letters, and exact
+// option names. Exact names also cover find predicates and Go's -long flags.
+// 'flags' take no value. 'values' require a word (or --name=value for long
+// options). 'inline' requires name=value. 'terminal' ends the command.
+// A verb switches to its own list or a dedicated parser for git refs.
+export function readOptionReason(argv, spec) {
+  let key = argv[0];
+  for (let i = 1; i < argv.length; i++) {
+    const word = argv[i];
+    if (i === argv.length - 1 && spec.terminal?.includes(word)) return null;
+    if (word === "--" && !spec.verbs && spec.end !== false) return null;
+    if (!word.startsWith("-") || word === "-") {
+      if (!spec.verbs) continue;
+      if (!Object.hasOwn(spec.verbs, word)) return `${key} sub-verb "${word}" is not on the read-only allowlist`;
+      key += ` ${word}`;
+      spec = spec.verbs[word];
+      if (typeof spec === "function") return spec(word, argv.slice(i));
+      continue;
+    }
+
+    if (spec.flags?.includes(word) || (spec.numeric && /^-\d+$/.test(word))) continue;
+    const eq = word.indexOf("=");
+    const name = eq < 0 ? word : word.slice(0, eq);
+    if (eq > 0 && (spec.inline?.includes(name) || (name.startsWith("--") && spec.values?.includes(name)))) {
+      if (eq === word.length - 1) return `${key} option ${name} needs a value`;
+      continue;
+    }
+
+    let needsValue = spec.values?.includes(word);
+    if (!needsValue) {
+      const unknown = `${key} option ${word} is not on its read list — unknown options are refused`;
+      if (word.startsWith("--")) return unknown;
+      for (let j = 1; j < word.length; j++) {
+        if (spec.short?.includes(word[j])) continue;
+        if (!spec.value?.includes(word[j])) return unknown;
+        // A required value owns the rest of the cluster, or the next word.
+        needsValue = j === word.length - 1;
+        break;
+      }
+    }
+    if (needsValue) {
+      const value = argv[++i];
+      // Never let a separate value swallow another option, an end marker
+      // or a shell redirection that disappears from the actual argv.
+      if (!value || (value !== "-" && value.startsWith("-")) || /^\d*>/.test(value)) {
+        return `${key} option ${word} needs a value`;
+      }
+    }
+  }
+  return spec.verbs ? `${key} needs a read sub-verb` : null;
+}
 
 // Remote hops: these flags make the tool start ssh (or a daemon socket) to an
 // arbitrary host — past the host bound, which only reads the masked string.
@@ -395,16 +437,6 @@ export function leadingArgReason(head, argv) {
       if (["--ssl-sessions", "--hsts", "--alt-svc", "--etag-save", "--libcurl"].includes(name)) return `curl ${name} writes a file`;
       if (/^--[^-]/.test(name) && !CURL_SENSITIVE.includes(name) && CURL_SENSITIVE.some((f) => f.startsWith(name))) return `curl ${t} abbreviates a write, body, method or route option`;
     }
-  }
-  const spec = Object.hasOwn(NPM_OPTIONS, head) ? NPM_OPTIONS[head] : null;
-  if (!spec) return null;
-  for (const t of argv.slice(1)) {
-    if (t === "--") break;
-    if (t.startsWith("--") && !spec.long.includes(t.split("=")[0])) return `${head} option ${t} is not on its read list — unknown options are refused`;
-    if (/^-[^-]/.test(t) && ![...t.slice(1)].every((c) => spec.short.includes(c))) return `${head} option ${t} is not on its read list — unknown options are refused`;
-  }
-  if (argv.length > 1 && argv[1].startsWith("-") && !["--version", "-v"].includes(argv[1])) {
-    return `${head} ${argv[1]} before the verb may take the next word as its value`;
   }
   return null;
 }
