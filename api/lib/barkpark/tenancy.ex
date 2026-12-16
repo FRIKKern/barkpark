@@ -852,14 +852,23 @@ defmodule Barkpark.Tenancy do
   # The IANA zone a workspace's editors read dates in (`"Europe/Oslo"`), under
   # `settings["time_zone"]`. A list preview's `|date` shows a date-time as the
   # day it is in this zone, as Sanity does for an editor in that zone. Unset,
-  # each browser uses its own zone. The server checks the name's shape only;
-  # `"$today"` reads the zone with the `tz` database (`Content.Today`).
+  # each browser uses its own zone. A name must be shaped like an IANA zone AND
+  # be one the IANA tz database knows (tzdata as shipped in the `tz` package,
+  # the same database `"$today"` reads in `Content.Today`). Shape alone let a
+  # typo such as `"Europe/Olso"` be stored and then read as UTC (#27947).
 
   @time_zone_shape ~r/\A(?:UTC|[A-Z][A-Za-z_-]*(?:\/[A-Za-z0-9_+-]+){1,2})\z/
+  @tzdb Tz.TimeZoneDatabase
 
-  @doc "True for a string shaped like an IANA zone name (`UTC`, `Europe/Oslo`)."
+  @doc """
+  True for a zone name the IANA tz database knows (`UTC`, `Europe/Oslo`), as
+  shipped in the `tz` package. A name only shaped like one is false.
+  """
   @spec time_zone_name?(term()) :: boolean()
-  def time_zone_name?(zone) when is_binary(zone), do: Regex.match?(@time_zone_shape, zone)
+  def time_zone_name?(zone) when is_binary(zone) do
+    Regex.match?(@time_zone_shape, zone) and match?({:ok, _}, DateTime.now(zone, @tzdb))
+  end
+
   def time_zone_name?(_), do: false
 
   @doc "A workspace's time zone from its `settings` bag, or nil when none is set."
@@ -872,7 +881,8 @@ defmodule Barkpark.Tenancy do
 
   @doc """
   Persist a workspace's time zone into its `settings` bag; nil clears it.
-  Rejects a name not shaped like an IANA zone with `{:error, :invalid_time_zone}`.
+  Rejects a name the IANA tz database (the `tz` package) does not know with
+  `{:error, :invalid_time_zone}`.
   """
   @spec set_workspace_time_zone(Workspace.t() | binary(), String.t() | nil) ::
           {:ok, Workspace.t()}
