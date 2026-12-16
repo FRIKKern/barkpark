@@ -48,20 +48,22 @@ defmodule BarkparkWeb.MutateLinkHrefHtmlTest do
               "languages" => ["nb"],
               "format" => "plain"
             },
-            # Nested `body` is the legacy HTML-string richText: a plain
-            # Portable Text field refuses any string first (#36137), so the
-            # link fence is tested here.
+            # A nested richText that takes an HTML string at /v1: a Portable
+            # Text field refuses any string first (#36137), and a nested
+            # `body` with no declared format is Portable Text
+            # (task-c96429380a5d589e), so the nested fields declare the block
+            # editor and the link fence is tested here.
             %{
               "name" => "meta",
               "type" => "composite",
-              "fields" => [%{"name" => "body", "type" => "richText"}]
+              "fields" => [%{"name" => "body", "type" => "richText", "editor" => "blocks"}]
             },
             %{
               "name" => "rows",
               "type" => "arrayOf",
               "of" => %{
                 "type" => "composite",
-                "fields" => [%{"name" => "body", "type" => "richText"}]
+                "fields" => [%{"name" => "body", "type" => "richText", "editor" => "blocks"}]
               }
             }
           ]
