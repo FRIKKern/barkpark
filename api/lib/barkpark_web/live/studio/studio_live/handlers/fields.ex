@@ -587,7 +587,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
     PostIdentity.pressed(Map.get(msg, :press), socket, fn _params, socket ->
       case {socket.assigns[:editor_doc], StudioLive.parse_path(name)} do
         {%{}, [_ | _] = path} ->
-          tree_codelist_write(socket, path, code)
+          tree_codelist_write(socket, path, code, Map.fetch(msg, :was))
 
         _ ->
           {:noreply, socket}
@@ -599,14 +599,14 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
 
   # A Remove whose value another editor changed unseen writes nothing
   # (`FreshRemove`): theirs stays. A pick is this editor's own new value.
-  defp tree_codelist_write(socket, path, "" = code) do
-    case FreshRemove.check(socket, path) do
+  defp tree_codelist_write(socket, path, "" = code, drawn) do
+    case FreshRemove.check(socket, path, drawn) do
       :moved -> {:noreply, socket}
       :ok -> tree_codelist_save(socket, path, code)
     end
   end
 
-  defp tree_codelist_write(socket, path, code), do: tree_codelist_save(socket, path, code)
+  defp tree_codelist_write(socket, path, code, _drawn), do: tree_codelist_save(socket, path, code)
 
   defp tree_codelist_save(socket, path, code) do
     form = picked_form(socket, path, code)
