@@ -155,4 +155,71 @@ defmodule BarkparkWeb.Studio.TitleOwnAfterOtherWriteTest do
       assert stored_title(c) == "Fixture post one three"
     end
   end
+
+  test "wrote/3 leaves keyed-row string :born entries untouched while updating free-text title" do
+    alias BarkparkWeb.Studio.StudioLive.Handlers.RemoteValues
+
+    schema = %{
+      fields: [
+        %{
+          "name" => "rows",
+          "type" => "array",
+          "of" => %{"type" => "object", "fields" => [%{"name" => "label", "type" => "string"}]}
+        }
+      ]
+    }
+
+    row_key = ["rows", {:k, "r1"}, "label"]
+
+    before_doc = %{
+      doc_id: "d1",
+      title: "Old",
+      content: %{"rows" => [%{"_key" => "r1", "label" => "A"}]}
+    }
+
+    after_doc = %{
+      doc_id: "d1",
+      title: "New",
+      content: %{"rows" => [%{"_key" => "r1", "label" => "B"}]}
+    }
+
+    history = {
+      {"post", "d1"},
+      %{
+        "title" => [{1, "Old", :own}],
+        row_key => [{2, "A", :born}]
+      }
+    }
+
+    before_socket = %Phoenix.LiveView.Socket{
+      assigns: %{
+        __changed__: %{},
+        editor_type: "post",
+        editor_schema: schema,
+        editor_doc: before_doc,
+        editor_remote_history: history,
+        editor_remote_seq: 2,
+        save_status: "Saved"
+      }
+    }
+
+    after_socket = %Phoenix.LiveView.Socket{
+      assigns: %{
+        __changed__: %{},
+        editor_type: "post",
+        editor_schema: schema,
+        editor_doc: after_doc,
+        editor_remote_history: history,
+        editor_remote_seq: 2,
+        save_status: "Saved"
+      }
+    }
+
+    written = %{"title" => "New", "rows" => [%{"_key" => "r1", "label" => "B"}]}
+    updated = RemoteValues.wrote(after_socket, before_socket, written)
+    {_id, map} = updated.assigns.editor_remote_history
+
+    assert [{_, "New", :own}] = map["title"]
+    assert [{2, "A", :born}] = map[row_key]
+  end
 end

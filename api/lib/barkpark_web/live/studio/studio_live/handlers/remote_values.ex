@@ -669,7 +669,8 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RemoteValues do
       |> Enum.reduce(socket, fn {key, entries}, s ->
         value = stored_value(doc, key)
 
-        if is_binary(value) and value == value_at(written, key) and
+        if free_text_at?(socket.assigns[:editor_schema], key) and is_binary(value) and
+             value == value_at(written, key) and
              not match?({_, ^value, _}, latest(entries)),
            do: remember_own(s, key, value),
            else: s
