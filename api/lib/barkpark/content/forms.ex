@@ -992,6 +992,18 @@ defmodule Barkpark.Content.Forms do
   def declared_defaults(_), do: %{}
 
   @doc """
+  What a new array member starts with: its subfields' declared defaults, then
+  the member's own `initialValue` map over them (Sanity's member
+  `initialValue`, task-4a676e4c83835f8f). Tokens such as `"$today"` are left
+  for the caller to resolve in its workspace (`Content.Today`).
+  """
+  @spec member_start(map()) :: map()
+  def member_start(%{} = member) do
+    start = if is_map(member["initialValue"]), do: member["initialValue"], else: %{}
+    Map.merge(declared_defaults(member["fields"]), start)
+  end
+
+  @doc """
   The value of an object (a page-builder item, a custom Portable Text block)
   edited in a form, in storage shape. `posted` is what the form holds, already
   folded into a map; `stored` is the object as stored. The same untouched rule

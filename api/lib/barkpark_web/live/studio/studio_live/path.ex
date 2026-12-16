@@ -381,11 +381,15 @@ defmodule BarkparkWeb.Studio.StudioLive.Path do
   # A new composite row is seeded with each subfield's declared `default`
   # (Sanity's `initialValue` on an array member — Gyldendal parity E1.5), so a
   # freshly added feature card already reads linkType=document / variant=auto
-  # instead of every select sitting on "— Select —".
+  # instead of every select sitting on "— Select —". The member's own
+  # `initialValue` map goes over them (task-4a676e4c83835f8f); `"$today"` in
+  # either is resolved by the caller, in its workspace (`Fields.add_row/5`).
   def empty_for_of(%{"of" => %{"type" => "composite"} = of}) do
-    Enum.reduce(of["fields"] || [], %{}, fn sub, acc ->
+    (of["fields"] || [])
+    |> Enum.reduce(%{}, fn sub, acc ->
       Map.put(acc, sub["name"], Map.get(sub, "default", empty_for_type(sub["type"])))
     end)
+    |> Map.merge(if is_map(of["initialValue"]), do: of["initialValue"], else: %{})
   end
 
   def empty_for_of(%{"of" => %{"type" => "arrayOf"}}), do: []
@@ -396,7 +400,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Path do
   def empty_for_of(_), do: nil
 
   # A new item of a several-member array: Sanity's shape, `_type` naming the
-  # member and a fresh `_key`, plus each subfield's declared `default`.
+  # member and a fresh `_key`, plus its start (`Forms.member_start/1`).
   def empty_for_of(%{"of" => members}, member_name)
       when is_list(members) and is_binary(member_name) do
     case Barkpark.Content.Forms.member_for(members, member_name) do
@@ -405,8 +409,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Path do
 
       member ->
         member
-        |> Map.get("fields", [])
-        |> seed_defaults()
+        |> Barkpark.Content.Forms.member_start()
         |> Map.put("_type", member_name)
         |> Map.put("_key", new_key())
     end

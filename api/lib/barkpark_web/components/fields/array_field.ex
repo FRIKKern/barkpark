@@ -1503,14 +1503,15 @@ defmodule BarkparkWeb.Components.Fields.ArrayField do
 
   defp typed_rows(_assigns, _types, _value, _path, _id_path), do: []
 
-  # A just-added item holds only `_type`, `_key` and its declared defaults: it
-  # opens, so the editor can fill it in at once.
+  # A just-added item holds only `_type`, `_key` and its start (declared
+  # defaults, the member's `initialValue`; a `"$today"` there is now a date):
+  # it opens, so the editor can fill it in at once.
   defp fresh_row?(member, row) do
-    defaults =
-      Barkpark.Content.Forms.declared_defaults((subfield_attr(member, :raw) || %{})["fields"])
+    start = Barkpark.Content.Forms.member_start(subfield_attr(member, :raw) || %{})
 
     Enum.all?(row, fn {k, v} ->
-      k in ["_type", "_key"] or Map.get(defaults, k) == v or v in [nil, "", [], %{}]
+      k in ["_type", "_key"] or Map.get(start, k) == v or v in [nil, "", [], %{}] or
+        (Barkpark.Content.Today.token?(Map.get(start, k)) and is_binary(v))
     end)
   end
 

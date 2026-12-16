@@ -15,7 +15,9 @@ defmodule Barkpark.Content.Today do
   answer Barkpark gave before workspaces had a zone.
 
   Where it resolves: a schema's `initial_values` on create (`Content.Writer`,
-  the LiveView new document), and a query filter's operand
+  the LiveView new document), a new array item's start (its member's
+  `initialValue`, a subfield's `default`: the LiveView "Add item",
+  `Handlers.Fields.add_row/5`), and a query filter's operand
   (`{"content.sluttdato": {"gte": "$today"}}`) on every read through
   `Content.Query`, per request. A desk list's filter is therefore stored and
   served as written, and each list read compares with that moment's date.
