@@ -474,6 +474,11 @@ defmodule BarkparkWeb.Studio.StudioLive.RefusedSave do
         "Your role can edit drafts but cannot publish, unpublish or delete published documents. Ask a workspace admin."
       )
 
+  # Words posted as rich text for a body the block canvas edits
+  # (`Forms`, task-6fc0bad8ca9562da): a stale page, or a forged post.
+  defp reason_text(:rich_text_into_block_body),
+    do: gettext("This body is edited in the block editor. Reload to edit it there.")
+
   defp reason_text({:halted, reason}), do: reason_text(reason)
   defp reason_text(reason) when is_binary(reason), do: clip(reason)
   defp reason_text(reason) when is_atom(reason) and not is_nil(reason), do: tag(reason)

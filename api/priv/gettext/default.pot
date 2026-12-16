@@ -10869,6 +10869,11 @@ msgstr ""
 msgid "The document changed since you loaded it — reload and retry."
 msgstr ""
 
+#: lib/barkpark_web/live/studio/studio_live/refused_save.ex:480
+#, elixir-autogen, elixir-format
+msgid "This body is edited in the block editor. Reload to edit it there."
+msgstr ""
+
 #: lib/barkpark_web/live/studio/studio_live/shared/paper.ex:1374
 #, elixir-autogen, elixir-format
 msgid "The paper changed while you were editing — that metadata change was not saved; try again."
