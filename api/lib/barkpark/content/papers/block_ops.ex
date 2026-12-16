@@ -33,6 +33,7 @@ defmodule Barkpark.Content.Papers.BlockOps do
     Document,
     DraftId,
     Encryption,
+    Envelope,
     Labels,
     Mutations,
     Sheets,
@@ -2678,7 +2679,7 @@ defmodule Barkpark.Content.Papers.BlockOps do
          new_blocks = restore_optional_tab_id_omissions(patched, authored_blocks),
          {:ok, affected} <- locate_paper_affected(applied_op, new_blocks) do
       if not is_nil(if_rev) and patched == blocks do
-        {:ok, document_no_op_receipt(doc, op, affected)}
+        document_receipt(document_no_op_receipt(doc, op, affected), doc, opts)
       else
         persist_document_block_op(
           doc,
@@ -2711,16 +2712,19 @@ defmodule Barkpark.Content.Papers.BlockOps do
        ) do
     with {:ok, saved, written_doc_id} <-
            persist_document_blocks(doc, doc_id, type, blocks, new_blocks, dataset, opts) do
-      {:ok,
-       %{
-         block: affected.block,
-         block_id: affected.block_id,
-         op_kind: Map.get(op, "op"),
-         position: affected.position,
-         written_doc_id: written_doc_id,
-         written_row_id: saved.id,
-         rev: saved.rev
-       }}
+      document_receipt(
+        %{
+          block: affected.block,
+          block_id: affected.block_id,
+          op_kind: Map.get(op, "op"),
+          position: affected.position,
+          written_doc_id: written_doc_id,
+          written_row_id: saved.id,
+          rev: saved.rev
+        },
+        saved,
+        opts
+      )
     end
   end
 
@@ -2756,8 +2760,20 @@ defmodule Barkpark.Content.Papers.BlockOps do
     # the paper op paths; only the blocks they touched are validated.
     with :ok <- NewErrors.check_touched(blocks, new_blocks),
          :ok <- Mutations.ensure_content_write_guards(type, doc, content, dataset, opts),
-         {:ok, saved} <- Content.upsert_document(type, attrs, dataset, opts) do
+         {:ok, saved} <-
+           Content.upsert_document(type, attrs, dataset, Keyword.put(opts, :forked_from, doc)) do
       {:ok, saved, attrs["doc_id"]}
+    end
+  end
+
+  # Render the row this operation actually saved. A second read could observe
+  # a later write and pair its field revisions with this receipt's older rev.
+  defp document_receipt(receipt, doc, opts) do
+    if schema = opts[:field_revs_schema] do
+      visible = Envelope.render(doc, schema, opts[:caller_context])
+      {:ok, Envelope.with_field_revs(receipt, doc, :v0_2, visible)}
+    else
+      {:ok, receipt}
     end
   end
 
@@ -2815,24 +2831,30 @@ defmodule Barkpark.Content.Papers.BlockOps do
          no_op? = folded == blocks,
          new_blocks = restore_optional_tab_id_omissions(folded, authored_blocks) do
       if not is_nil(if_rev) and no_op? do
-        {:ok,
-         %{
-           results: results,
-           written_doc_id: doc.doc_id,
-           written_row_id: doc.id,
-           rev: doc.rev,
-           no_op: true
-         }}
+        document_receipt(
+          %{
+            results: results,
+            written_doc_id: doc.doc_id,
+            written_row_id: doc.id,
+            rev: doc.rev,
+            no_op: true
+          },
+          doc,
+          opts
+        )
       else
         with {:ok, saved, written_doc_id} <-
                persist_document_blocks(doc, doc_id, type, blocks, new_blocks, dataset, opts) do
-          {:ok,
-           %{
-             results: results,
-             written_doc_id: written_doc_id,
-             written_row_id: saved.id,
-             rev: saved.rev
-           }}
+          document_receipt(
+            %{
+              results: results,
+              written_doc_id: written_doc_id,
+              written_row_id: saved.id,
+              rev: saved.rev
+            },
+            saved,
+            opts
+          )
         end
       end
     end
@@ -3329,10 +3351,13 @@ defmodule Barkpark.Content.Papers.BlockOps do
         "content" => content
       }
 
-      case Content.upsert_document(type, attrs, dataset, opts) do
+      case Content.upsert_document(type, attrs, dataset, Keyword.put(opts, :forked_from, doc)) do
         {:ok, saved} ->
-          {:ok,
-           %{field: field, blocks: new_blocks, written_doc_id: attrs["doc_id"], rev: saved.rev}}
+          document_receipt(
+            %{field: field, blocks: new_blocks, written_doc_id: attrs["doc_id"], rev: saved.rev},
+            saved,
+            opts
+          )
 
         {:error, _} = err ->
           err

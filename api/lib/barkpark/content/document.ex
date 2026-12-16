@@ -24,7 +24,7 @@ defmodule Barkpark.Content.Document do
     field :content, :map, default: %{}
     field :rev, :string
 
-    # Server-owned revision metadata. Keep it out of changeset/2 and public envelopes.
+    # Server-owned revision metadata. Never cast it from attributes.
     field :field_revs, :map, default: %{}
 
     # DB-GENERATED STORED scalars mirrored out of `content` for the search path
@@ -122,7 +122,7 @@ defmodule Barkpark.Content.Document do
 
   def scope_sources, do: @scope_sources
 
-  def changeset(document, attrs) do
+  def changeset(document, attrs, forked_from \\ nil) do
     # Projection can add fields after input parsing, and publish copies stored content.
     attrs = Envelope.drop_reserved_from_content(attrs)
 
@@ -223,5 +223,39 @@ defmodule Barkpark.Content.Document do
     |> foreign_key_constraint(:workspace_id)
     |> foreign_key_constraint(:project_id)
     |> foreign_key_constraint(:dataset_id)
+    |> stamp_fields(forked_from || document)
+  end
+
+  # All Writer paths (including fenced update_all) and lifecycle copies persist
+  # these changes with the row. Compare the final projection, so a nested patch
+  # stamps its parent, a no-op keeps its stamp and removed keys disappear.
+  defp stamp_fields(%{valid?: true, changes: %{rev: rev}} = changeset, base)
+       when is_binary(rev) do
+    previous = fields(base.content, base.title)
+    current = fields(get_field(changeset, :content), get_field(changeset, :title))
+
+    stamps =
+      Map.new(current, fn {key, value} ->
+        stamp =
+          case Map.fetch(previous, key) do
+            # Rows written before field tracking have only a document revision.
+            {:ok, ^value} -> base.field_revs[key] || base.rev || rev
+            _ -> rev
+          end
+
+        {key, stamp}
+      end)
+
+    put_change(changeset, :field_revs, stamps)
+  end
+
+  defp stamp_fields(changeset, _base), do: changeset
+
+  defp fields(content, title) do
+    fields = content || %{}
+
+    if is_nil(title),
+      do: fields,
+      else: Map.put(fields, "title", Envelope.emitted_title(title, fields))
   end
 end

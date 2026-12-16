@@ -15,6 +15,7 @@ defmodule BarkparkWeb.QueryController do
   alias BarkparkWeb.AnonPerspective
   alias BarkparkWeb.ErrorResponse
   alias BarkparkWeb.Http.IfNoneMatch
+  alias BarkparkWeb.Plugs.DocumentContract
   alias BarkparkWeb.ReadPerspective
   alias BarkparkWeb.StrictReadParams
 
@@ -23,6 +24,7 @@ defmodule BarkparkWeb.QueryController do
   require Logger
 
   action_fallback(BarkparkWeb.FallbackController)
+  plug DocumentContract when action in [:index, :show]
 
   # The value sets THESE routes declare in `Barkpark.Plugins.Capabilities` (and
   # therefore in `docs/openapi.json`). Kept as attributes so the refusal envelope
@@ -435,6 +437,11 @@ defmodule BarkparkWeb.QueryController do
           expanded
           |> project_fields(parse_fields(params["fields"]))
           |> maybe_resolve_tasks(conn, params)
+
+        rendered =
+          if DocumentContract.representation(conn) == :v0_2,
+            do: Enum.zip_with(rendered, docs, &Envelope.with_field_revs(&1, &2, :v0_2)),
+            else: rendered
 
         source_map = maybe_source_map_many(conn, params, docs, base_rendered, expanded)
 
@@ -1131,6 +1138,7 @@ defmodule BarkparkWeb.QueryController do
         |> project_fields(parse_fields(params["fields"]))
         |> maybe_resolve_tasks(conn, params)
         |> hd()
+        |> Envelope.with_field_revs(doc, DocumentContract.representation(conn))
 
       schema_hash = Content.schema_hash_for_dataset(dataset, scope_opts(conn))
       etag = doc_etag(doc)
@@ -1382,7 +1390,7 @@ defmodule BarkparkWeb.QueryController do
   # extra input into the ETag has the same direction.
   defp conditional_safe?(conn) do
     unshaped? = Enum.all?(@shaping_params, fn p -> blank?(Map.get(conn.params, p)) end)
-    unshaped? and anonymous_principal?(conn)
+    unshaped? and anonymous_principal?(conn) and DocumentContract.representation(conn) == :v0_1
   end
 
   defp blank?(nil), do: true
@@ -1430,7 +1438,7 @@ defmodule BarkparkWeb.QueryController do
       |> Enum.reject(&(&1 == ""))
 
     merged =
-      Enum.reduce(["authorization", "accept"], existing, fn token, acc ->
+      Enum.reduce(["authorization", "accept", "x-bp-contract"], existing, fn token, acc ->
         if Enum.any?(acc, &(String.downcase(&1) == token)) do
           acc
         else

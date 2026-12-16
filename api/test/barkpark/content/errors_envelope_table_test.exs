@@ -144,6 +144,7 @@ defmodule Barkpark.Content.ErrorsEnvelopeTableTest do
        {:error,
         {:field_conflict, %{fields: ["title"], expected: "a", actual: "b", id: "d", index: 0}}},
        "field_conflict", 422, [:details]},
+      {"invalid_contract", {:error, :invalid_contract}, "invalid_contract", 400, []},
       {"malformed", {:error, :malformed}, "malformed", 400, []},
       # [mutation-shape-422] The catch-all's NARROWER sibling: a known {id,type}
       # mutate verb sent without one of the two keys. It leaves the 400 above

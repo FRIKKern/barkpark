@@ -2161,7 +2161,11 @@ defmodule Barkpark.Content.Writer do
   def from_envelope(attrs), do: from_envelope(attrs, :flat_lifecycle)
 
   defp from_envelope(attrs, :nested) do
-    attrs = Envelope.drop_reserved_from_content(attrs)
+    # Nested inputs keep their outer attributes through the pre-write hooks.
+    attrs =
+      attrs
+      |> Map.drop(["field_revs", "_fieldRevs", :field_revs, :_fieldRevs])
+      |> Envelope.drop_reserved_from_content()
 
     case {Map.get(attrs, "doc_id"), Map.get(attrs, "_id")} do
       {nil, id} when is_binary(id) and id != "" -> Map.put(attrs, "doc_id", id)

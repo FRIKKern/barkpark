@@ -52,6 +52,7 @@ defmodule Barkpark.Content.Errors do
       "Other documents still reference this one (details.referrers). Remove or repoint those references first, or set \"force\": true on the operation. The override is audited.",
     "schema_has_documents" =>
       "Delete the documents of this type first, or repeat the delete with force to remove the schema and orphan them: `bp schema delete <name> --force`, or ?force=true over HTTP.",
+    "invalid_contract" => "Send X-BP-Contract once with 0.1 or 0.2, or omit the header.",
     "invalid_filter" =>
       "Use one of the documented filter operators (eq, neq, in, nin, has, hasStrong, contains, startsWith, endsWith, gt, gte, lt, lte, is, notContains, nhas, countEq, countNeq, countGt, countGte, countLt, countLte, nbetween, neqOrMissing) — check for a typo or wrong case.",
     "forbidden_field" =>
@@ -881,17 +882,14 @@ defmodule Barkpark.Content.Errors do
       details: Map.take(details, [:fields, :expected, :actual, :id, :index])
     }
 
+  defp build({:error, :invalid_contract}),
+    do: %{code: "invalid_contract", message: "Unsupported X-BP-Contract header", status: 400}
+
   defp build({:error, :malformed}),
     do: %{code: "malformed", message: "request body is malformed", status: 400}
 
-  # [mutation-shape-422] A mutate verb that requires `{id, type}` was sent
-  # without one of them (Content.Mutations `missing_id_type/1`). REUSES the
-  # already-registered `validation_failed` code on purpose: the meaning is the
-  # canonical one ("well-formed, but it does not validate — here is the field"),
-  # and a new token would have grown known_codes/0, the OpenAPI `Error.code`
-  # enum and docs/api-v1.md §9 for zero client-visible gain. The message names
-  # the verb and the field so the caller never has to read content/mutations.ex
-  # to find the shape; `details` carries the same facts machine-readably.
+  # [mutation-shape-422] A known verb missing id or type is a validation
+  # failure. Include both the verb and the missing fields in details.
   defp build({:error, {:missing_mutation_fields, verb, missing}})
        when is_binary(verb) and is_list(missing),
        do: %{

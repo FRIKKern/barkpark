@@ -56,7 +56,7 @@ defmodule Barkpark.Content.InsertOnly do
   and retry once if the destination is empty.
   """
   def insert(attrs, type, dataset, opts) do
-    changeset = Document.changeset(%Document{}, attrs)
+    changeset = Document.changeset(%Document{}, attrs, opts[:forked_from])
     doc_id = Map.get(attrs, "doc_id")
 
     cond do

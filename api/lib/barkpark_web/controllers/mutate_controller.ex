@@ -11,6 +11,7 @@ defmodule BarkparkWeb.MutateController do
   import BarkparkWeb.ScopeHelpers, only: [scope_opts: 1]
 
   action_fallback BarkparkWeb.FallbackController
+  plug BarkparkWeb.Plugs.DocumentContract
 
   def mutate(conn, %{"dataset" => dataset, "mutations" => mutations}) when is_list(mutations) do
     with {:ok, dry_run} <- dry_run_flag(conn.params["dryRun"]),
@@ -26,6 +27,7 @@ defmodule BarkparkWeb.MutateController do
         [
           source: :api,
           api_shape_checks: true,
+          contract_version: BarkparkWeb.Plugs.DocumentContract.representation(conn),
           dry_run: dry_run,
           visibility: visibility,
           restore: restore

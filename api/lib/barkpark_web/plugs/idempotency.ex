@@ -44,7 +44,8 @@ defmodule BarkparkWeb.Plugs.Idempotency do
 
   alias Barkpark.Content.Errors
   alias Barkpark.Idempotency
-  alias BarkparkWeb.MutateController
+  alias BarkparkWeb.{DocumentOpsController, MutateController}
+  alias BarkparkWeb.Plugs.DocumentContract
   alias BarkparkWeb.Plugs.RequireWritePermission
 
   @methods ~w(POST PUT PATCH DELETE)
@@ -86,7 +87,16 @@ defmodule BarkparkWeb.Plugs.Idempotency do
     with true <- conn.method in @methods,
          [raw_key | _] <- get_req_header(conn, "idempotency-key"),
          true <- is_binary(raw_key) and raw_key != "" do
-      handle(conn, raw_key, opts)
+      conn =
+        if route(conn) in [
+             {MutateController, :mutate},
+             {DocumentOpsController, :apply_op},
+             {DocumentOpsController, :apply_field_ops}
+           ],
+           do: DocumentContract.call(conn, []),
+           else: conn
+
+      if conn.halted, do: conn, else: handle(conn, raw_key, opts)
     else
       _ -> conn
     end
@@ -135,6 +145,9 @@ defmodule BarkparkWeb.Plugs.Idempotency do
 
   defp claim_identity(conn, opts) do
     params = Map.drop(conn.params, Map.keys(conn.path_params))
+    # Keep the original 0.1 fingerprint. A different contract on the same key
+    # must neither replay private metadata nor execute the write a second time.
+    params = if conn.assigns[:contract_version] == :v0_2, do: ["0.2", params], else: params
     {bound_scope(Keyword.fetch!(opts, :scope), params), bound_path(conn.path_info)}
   end
 
@@ -171,25 +184,27 @@ defmodule BarkparkWeb.Plugs.Idempotency do
   end
 
   defp replay_body(conn, cached) when cached.status in 200..299 do
-    if mutate_route?(conn), do: MutateController.replay_body(conn, cached.body), else: cached.body
+    if route(conn) == {MutateController, :mutate},
+      do: MutateController.replay_body(conn, cached.body),
+      else: cached.body
   end
 
   defp replay_body(_conn, cached), do: cached.body
 
-  defp mutate_route?(%{private: %{phoenix_controller: controller, phoenix_action: action}}),
-    do: controller == MutateController and action == :mutate
+  defp route(%{private: %{phoenix_controller: controller, phoenix_action: action}}),
+    do: {controller, action}
 
   # Phoenix sets the controller private fields after the router pipeline runs.
-  defp mutate_route?(%{private: %{phoenix_router: router}} = conn) do
+  defp route(%{private: %{phoenix_router: router}} = conn) do
     path = Enum.map(conn.path_info, &URI.decode/1)
 
-    match?(
-      %{plug: MutateController, plug_opts: :mutate},
-      Phoenix.Router.route_info(router, conn.method, path, conn.host)
-    )
+    case Phoenix.Router.route_info(router, conn.method, path, conn.host) do
+      %{plug: controller, plug_opts: action} -> {controller, action}
+      _ -> nil
+    end
   end
 
-  defp mutate_route?(_conn), do: false
+  defp route(_conn), do: nil
 
   # We hold the claim. On the way out: cache the response (status < 500), or
   # release the reservation (5xx / no response) so a retry can re-claim. The
