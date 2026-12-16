@@ -18,9 +18,8 @@
 // THREE LAYERS, IN THIS ORDER:
 //   (a) HOST BOUND. Nothing that names a remote host or a remote-execution verb
 //       runs, whatever else the command says.
-//   (b) ALLOWLIST of heads and sub-verbs, FAILING CLOSED, plus rejection of the
-//       shell metacharacters that turn one command into another. An unknown
-//       head is refused.
+//   (b) ALLOWLIST of heads, sub-verbs and their read options. Unknown
+//       options and shell syntax that can run another command are refused.
 //   (c) WRITE SHAPES, as a second layer only. It catches a mistake in (b)'s
 //       allowlist and is never the gate.
 //
@@ -64,10 +63,11 @@ import { fileURLToPath } from "node:url";
 // screen's stdout carries the classification table, and `--census` output is
 // read by eye and by pipe; a banner there would corrupt the answer it labels.
 import { emitProvenance } from "./provenance.mjs";
+import { READ_OPTIONS } from "./screen-options.mjs";
 // Shell-syntax and option-parser checks live in screen-shell.mjs (re-exported).
 import {
-  doubleQuoteExpansionReason, quotingHazardReason, abbreviatedLongFlag, dateRuleReason, leadingArgReason,
-  skipSedBracket, gitRefWriteReason, unquotedExpansionReason, goExtraReason, failClosedReason,
+  doubleQuoteExpansionReason, quotingHazardReason, abbreviatedLongFlag, dateRuleReason, leadingArgReason, readOptionReason,
+  skipSedBracket, unquotedExpansionReason, goExtraReason, failClosedReason,
   curlProtocolReason, treeRecursiveReason, envValueShapeReason, QUOTED_DATA_HEADS,
 } from "./screen-shell.mjs";
 export { doubleQuoteExpansionReason, quotingHazardReason, abbreviatedLongFlag, failClosedReason };
@@ -379,28 +379,21 @@ const verbRule = (verbs, label, valueGlobals = EMPTY_VALUE_GLOBALS, writeVerbs =
   },
 });
 
-/** A head that reads and takes no dangerous flag. */
-const plainRule = () => ({ check: () => null });
-
-const GIT_READ_VERBS = [
-  "show", "log", "diff", "status", "rev-parse", "rev-list", "cat-file", "ls-files", "ls-tree",
-  "merge-base", "describe", "blame", "shortlog", "grep", "count-objects", "worktree", "remote",
-  "config", "stash", "branch", "tag", "show-ref", "for-each-ref", "check-ignore", "whatchanged",
-];
-
 const GIT_SUBVERB_GUARDS = new Map([
   // `git worktree list` reads; `git worktree add/remove/prune` mutates the shared checkout.
   ["worktree", (argv) => (firstNonFlag(argv, 2) === "list" ? null : "git worktree may only be used as `git worktree list`")],
   ["remote", (argv) => {
     const sub = firstNonFlag(argv, 2);
     // `remote show` without -n CONNECTS to the remote (or a URL given as one).
-    if (sub === null || (sub === "show" && argv.includes("-n"))) return null;
+    // After --, Git treats -n as a remote name.
+    const end = argv.indexOf("--");
+    const options = end === -1 ? argv : argv.slice(0, end);
+    if (sub === null || (sub === "show" && options.includes("-n"))) return null;
     return `git remote sub-verb "${sub}" is not read-only (only \`git remote -v\` / \`git remote show\`)`;
   }],
   ["config", (argv) => (hasFlag(argv, "--get", "--get-all", "--get-regexp", "--list", "-l") ? null : "git config may only be used with --get/--get-all/--get-regexp/--list")],
   // `list` must FOLLOW `stash` directly: `git stash -m list` is `stash push`.
   ["stash", (argv) => (argv[argv.indexOf("stash") + 1] === "list" ? null : "git stash may only be used as `git stash list`")],
-  ["tag", (argv) => (firstNonFlag(argv, 2) === null || hasFlag(argv, "-l", "--list") ? null : "git tag may only LIST (`git tag -l`); creating or deleting a tag is a write")],
 ]);
 
 // Branch/tag deletion flags are a write in any position.
@@ -491,7 +484,7 @@ const gitRule = {
     const argv = dropValueGlobals(rawArgv, GIT_VALUE_GLOBALS);
     const verb = firstNonFlag(argv);
     if (verb === null) return "git without a sub-verb";
-    if (!GIT_READ_VERBS.includes(verb)) {
+    if (!Object.hasOwn(READ_OPTIONS.git.verbs, verb)) {
       const why =
         verb === "fetch"
           ? "git fetch mutates .git refs in a checkout three live cycles share (settled ruling)"
@@ -501,8 +494,6 @@ const gitRule = {
     if ((verb === "branch" || verb === "tag") && hasFlag(argv, ...GIT_WRITE_FLAGS)) {
       return `git ${verb} with a delete/move flag is a write`;
     }
-    const refWrite = gitRefWriteReason(verb, argv);
-    if (refWrite) return refWrite;
     // `--output` writes git's stdout INTO A FILE on read verbs this rule
     // admits. Both the `=` and the separate spelling.
     const out = argv.find((t, i) => i > 0 && abbreviatedLongFlag(t, ["--output"]));
@@ -516,7 +507,7 @@ const gitRule = {
       if (pager) return `git grep ${pager} runs an arbitrary COMMAND as the pager over every matching file (proven: it executed a planted script with the match list as argv)`;
     }
     const guard = GIT_SUBVERB_GUARDS.get(verb);
-    return guard ? guard(argv) : null;
+    return guard?.([rawArgv[0], ...rawArgv.slice(verbAt)]) ?? null;
   },
 };
 
@@ -556,7 +547,7 @@ function normaliseArgv(argv, valueLetters) {
     } else if (/^-[A-Za-z]+[^A-Za-z]/.test(t)) {
       // A cluster with a NON-LETTER value attached: `-o/tmp/evil`, `-w%{code}`,
       // `-k2,2`. The letters-only branch above cannot see these.
-      const [, cluster, attached] = t.match(/^-([A-Za-z]+)([^A-Za-z].*)$/);
+      const [, cluster, attached] = t.match(/^-([A-Za-z]+)([^A-Za-z].*)$/s);
       const letters = [...cluster];
       const at = letters.findIndex((ch) => valueLetters.has(ch));
       if (at < 0) {
@@ -756,26 +747,6 @@ const GH_WRITE_VERBS = new Set([
   "reopen", "lock", "unlock", "transfer", "rename", "sync", "upload", "checkout",
 ]);
 
-// gh's NOUNS are allowlisted, each with its read sub-verbs, because a denylist
-// alone admits `gh repo clone <repo> /tmp/x` and `gh release download`. The
-// GH_WRITE_VERBS denylist stays as a second check, so a write verb on an
-// allowlisted noun (`gh pr comment`) still refuses.
-const GH_READ_NOUNS = new Map([
-  ["api", null], // any path; the -X / -f guards below bound it
-  ["pr", new Set(["view", "list", "checks", "diff", "status"])],
-  ["issue", new Set(["view", "list", "status"])],
-  ["run", new Set(["view", "list", "watch"])],
-  ["repo", new Set(["view", "list"])],
-  ["release", new Set(["view", "list"])],
-  ["workflow", new Set(["view", "list"])],
-  ["cache", new Set(["list"])],
-  ["search", null],
-  ["auth", new Set(["status"])],
-  ["label", new Set(["list"])],
-  ["status", null],
-  ["version", null],
-]);
-
 // gh's only pre-verb global, `-R`/`--repo`, eats its next token. Without this,
 // `gh -R status repo clone owner/repo /tmp/evil` resolves the noun to the eaten
 // `status` and never checks `repo clone`. ghRule is bespoke (noun → sub-verbs,
@@ -789,14 +760,14 @@ const ghRule = {
     const argv = dropValueGlobals(rawArgv, GH_VALUE_GLOBALS);
     const noun = firstNonFlag(argv);
     if (noun === null) return "gh without a sub-verb";
-    if (!GH_READ_NOUNS.has(noun)) {
-      return `gh noun "${noun}" is not on the read-only allowlist (${[...GH_READ_NOUNS.keys()].sort().join(", ")})`;
+    if (!Object.hasOwn(READ_OPTIONS.gh.verbs, noun)) {
+      return `gh noun "${noun}" is not on the read-only allowlist (${Object.keys(READ_OPTIONS.gh.verbs).sort().join(", ")})`;
     }
-    const subs = GH_READ_NOUNS.get(noun);
+    const subs = READ_OPTIONS.gh.verbs[noun].verbs;
     if (subs) {
       const sub = firstNonFlag(argv, argv.indexOf(noun) + 1);
-      if (sub === null) return `gh ${noun} without a sub-verb — requires one of: ${[...subs].sort().join(", ")}`;
-      if (!subs.has(sub)) return `gh ${noun} sub-verb "${sub}" is not read-only (${[...subs].sort().join(", ")})`;
+      if (sub === null) return `gh ${noun} without a sub-verb — requires one of: ${Object.keys(subs).sort().join(", ")}`;
+      if (!Object.hasOwn(subs, sub)) return `gh ${noun} sub-verb "${sub}" is not read-only (${Object.keys(subs).sort().join(", ")})`;
     }
     // gh reads CLUSTERS and long PREFIXES: `-XDELETE`, `-fk=v`, `--meth=POST`.
     const norm = normaliseArgv(argv, GH_VALUE_LETTERS);
@@ -839,9 +810,9 @@ const goRule = {
   check(rawArgv) {
     const argv = dropValueGlobals(rawArgv, GO_VALUE_GLOBALS);
     const verb = firstNonFlag(argv);
-    const allowed = new Set(["test", "vet", "list", "version", "env", "doc", "fmt"]);
+    const allowed = READ_OPTIONS.go.verbs;
     if (verb === null) return "go without a sub-verb";
-    if (!allowed.has(verb)) return `go sub-verb "${verb}" is not on the read-only allowlist (${[...allowed].sort().join(", ")})`;
+    if (!Object.hasOwn(allowed, verb)) return `go sub-verb "${verb}" is not on the read-only allowlist (${Object.keys(allowed).sort().join(", ")})`;
     if (verb === "fmt" && !hasFlag(argv, "-n", "-l")) return "go fmt REWRITES files unless run with -n/-l";
     // env -w/-u, -mod=mod, -modfile, -ldflags -extld, doc -http: screen-shell.mjs.
     const extra = goExtraReason(verb, argv);
@@ -868,23 +839,6 @@ const mixRule = {
   },
 };
 
-// npm gets a second level, like `ghRule`: `config` and `version` read, but carry
-// writing sub-verbs (`npm config set registry …` writes .npmrc; `npm version
-// patch` writes package.json and, by default, commits and tags it).
-const NPM_READ_VERBS = new Map([
-  ["ls", null],
-  ["view", null],
-  ["info", null],
-  ["outdated", null],
-  ["why", null],
-  ["root", null],
-  ["bin", null],
-  ["config", new Set(["get", "list", "ls"])],
-  // `version` is admitted BARE (it prints versions) and refused with any
-  // positional (that positional is a bump, and a bump is three writes).
-  ["version", null],
-]);
-
 // npm's value-taking globals that precede the command. `npm --prefix ls install`
 // runs `npm install` in directory `ls`, and the eaten `ls` would read as the
 // sub-verb. `-C` is npm's alias for `--prefix`. Booleans (`-g`, `--json`) are
@@ -902,7 +856,7 @@ const NPM_VALUE_GLOBALS = new Set([
 
 /**
  * npm verbs that write, publish, or execute. Deliberately EXCLUDES the nine
- * NPM_READ_VERBS keys — `config` and `version` are admitted at the top level and
+ * READ_OPTIONS.npm.verbs keys — `config` and `version` are admitted at the top level and
  * bounded by their own second-level guards (`npm config set`, `npm version
  * patch`), so denying them here would break those rules rather than reinforce
  * them, and `set`/`patch` are denied instead.
@@ -920,13 +874,13 @@ const npmRule = {
   check(rawArgv) {
     const argv = dropValueGlobals(rawArgv, NPM_VALUE_GLOBALS);
     const verb = firstNonFlag(argv);
-    const names = [...NPM_READ_VERBS.keys()].sort().join(", ");
+    const names = Object.keys(READ_OPTIONS.npm.verbs).sort().join(", ");
     if (verb === null) return `npm without a sub-verb — npm requires one of: ${names}`;
-    if (!NPM_READ_VERBS.has(verb)) return `npm sub-verb "${verb}" is not on the read-only allowlist (${names})`;
+    if (!Object.hasOwn(READ_OPTIONS.npm.verbs, verb)) return `npm sub-verb "${verb}" is not on the read-only allowlist (${names})`;
     const after = firstNonFlag(argv, argv.indexOf(verb) + 1);
-    const subs = NPM_READ_VERBS.get(verb);
-    if (subs && after !== null && !subs.has(after)) {
-      return `npm ${verb} sub-verb "${after}" is not read-only (only ${[...subs].sort().join(", ")}) — \`npm config set\` rewrites .npmrc`;
+    const subs = READ_OPTIONS.npm.verbs[verb].verbs;
+    if (subs && after !== null && !Object.hasOwn(subs, after)) {
+      return `npm ${verb} sub-verb "${after}" is not read-only (only ${Object.keys(subs).sort().join(", ")}) — \`npm config set\` rewrites .npmrc`;
     }
     if (verb === "version" && after !== null) {
       return `npm version ${after} WRITES package.json and, by npm's own default, commits and tags it — only bare \`npm version\` reads`;
@@ -1043,7 +997,7 @@ const outputFlagRule = (head, valueLetters, indirection = new Map()) => ({
 // uniq's SECOND POSITIONAL is an output file. POSIX: `uniq [input [output]]`.
 // It is not a second input, and there is no flag to notice — the write is
 // spelled as an ordinary-looking filename.
-const UNIQ_VALUE_FLAGS = new Set(["-f", "-s", "-w", "--skip-fields", "--skip-chars", "--check-chars"]);
+const UNIQ_VALUE_FLAGS = new Set(READ_OPTIONS.uniq.values);
 
 const uniqRule = {
   check(argv) {
@@ -1197,8 +1151,8 @@ export function screenSedScript(script) {
 }
 
 const SED_READ_FLAGS = new Set([
-  "-n", "-E", "-r", "-s", "-u", "-z", "-a",
-  "--quiet", "--silent", "--regexp-extended", "--separate", "--unbuffered", "--null-data", "--posix", "--debug", "--sandbox",
+  ...[...READ_OPTIONS.sed.short].map((letter) => `-${letter}`),
+  ...READ_OPTIONS.sed.flags,
 ]);
 
 // `-i` takes an OPTIONAL attached suffix (`-i.bak`) and clusters (`-ni`), the
@@ -1333,108 +1287,56 @@ const LAUNCHCTL_WRITE_VERBS = new Set([
   "asuser", "debug", "resolveport", "runstats", "uncache", "dumpstate",
 ]);
 
-/**
- * THE ALLOWLIST. Every entry is a head this census may run. Anything absent is
- * REFUSED — that is the fail-closed property, and it is why this is a Map of
- * heads rather than a list of forbidden ones.
- */
-export const ALLOWED_HEADS = new Map([
-  // navigation + pure output
+// Guards check values and operands and give specific refusal messages.
+// Every head must still pass its option list, even when the guard accepts it.
+const HEAD_GUARDS = new Map([
   ["cd", cdRule],
-  ["pwd", plainRule()],
-  ["echo", plainRule()],
-  ["printf", plainRule()],
-  ["true", plainRule()],
-  ["false", plainRule()],
-  // reading files
-  ["cat", plainRule()],
-  ["head", plainRule()],
-  ["tail", plainRule()],
-  ["wc", plainRule()],
-  ["ls", plainRule()],
-  ["stat", plainRule()],
-  // `file -C -m X` COMPILES a magic file to `X.mgc`.
-  ["file", { check: (argv) => (argv.slice(1).some((t) => /^-[A-Za-z]*C/.test(t) || abbreviatedLongFlag(t, ["--compile"])) ? "file -C compiles a magic file to disk" : null) }],
-  ["du", plainRule()],
-  ["df", plainRule()],
-  ["basename", plainRule()],
-  ["dirname", plainRule()],
-  ["realpath", plainRule()],
-  ["readlink", plainRule()],
+  ["file", {
+    check: (argv) => (argv.slice(1).some((t) => /^-[A-Za-z]*C/.test(t) || abbreviatedLongFlag(t, ["--compile"])) ? "file -C compiles a magic file to disk" : null),
+  }],
   ["find", findRule],
-  ["tree", { check: (argv) => treeRecursiveReason(argv) ?? outputFlagRule("tree", TREE_VALUE_LETTERS).check(argv) }],
-  // searching + shaping text (none of these can execute a string)
-  ["grep", plainRule()],
-  ["egrep", plainRule()],
-  ["fgrep", plainRule()],
-  // NOT plainRule(): all three run an arbitrary command through a flag — see
-  // the PROGRAM INDIRECTION block above, where `rg --pre` is proven executing.
+  ["tree", {
+    check: (argv) => treeRecursiveReason(argv) ?? outputFlagRule("tree", TREE_VALUE_LETTERS).check(argv),
+  }],
   ["rg", indirectionRule("rg", RG_INDIRECTION)],
-  ["ag", indirectionRule("ag", new Map([["--pager", "runs an arbitrary COMMAND as the pager"]]))],
-  // `ack --ackrc=FILE` is `curl -K` for ack: a file of options the screen never
-  // reads, which can set `--pager`. Refused on ack(1) and parity, not an
-  // observed execution. `ag --path-to-ignore FILE` holds ignore PATTERNS and is
-  // cleared, like `grep -f`.
+  ["ag", indirectionRule("ag", new Map([
+    ["--pager", "runs an arbitrary COMMAND as the pager"],
+  ]))],
   ["ack", indirectionRule("ack", new Map([
     ["--pager", "runs an arbitrary COMMAND as the pager"],
     ["--ackrc", "reads an OPTIONS FILE the screen never sees — it may carry `--pager=<cmd>`, which is refused one entry above"],
   ]))],
-  // `--compress-program` names a PROGRAM GNU sort forks for every temp-file
-  // spill — the same shape as `rg --pre`, on a head already carrying a rule.
   ["sort", outputFlagRule("sort", SORT_VALUE_LETTERS, SORT_INDIRECTION)],
   ["uniq", uniqRule],
-  ["cut", plainRule()],
-  ["tr", plainRule()],
-  ["nl", plainRule()],
-  ["comm", plainRule()],
-  ["diff", plainRule()],
   ["sed", sedRule],
-  ["jq", plainRule()],
-  ["column", plainRule()],
-  ["rev", plainRule()],
-  // introspection
   ["command", commandRule],
-  ["type", plainRule()],
-  ["which", plainRule()],
-  ["uname", plainRule()],
-  // `date -s`/`--set` SETS the system clock. A census that re-runs history must
-  // never be able to move the clock the ledger's own now-bound compares against.
-  ["date", { check: (argv) => dateRuleReason(argv) }],
-  // A positional to `hostname` is the NEW HOSTNAME, and `-F FILE`/`--file=`
-  // set it too. Only the read flags are admitted.
-  ["hostname", { check: (argv) => (argv.slice(1).every((t) => ["-f", "-s", "-i", "-I", "-d", "-a", "-A", "--fqdn", "--short"].includes(t)) ? null : "hostname takes only a read flag (-f -s -i -I -d -a -A) — any other form may SET the hostname") }],
-  ["id", plainRule()],
-  ["whoami", plainRule()],
+  ["date", { check: dateRuleReason }],
+  ["hostname", { check: (argv) => (argv.slice(1).every((t) => READ_OPTIONS.hostname.flags.includes(t)) ? null : "hostname takes only a read flag (-f -s -i -I -d -a -A) — any other form may SET the hostname") }],
   ["env", { check: (argv) => (argv.length > 1 ? "env with arguments runs a command" : null) }],
-  // processes — read-only verbs only
-  ["ps", plainRule()],
-  ["pgrep", plainRule()],
   ["kill", killRule],
-  ["lsof", plainRule()],
-  ["dig", plainRule()],
-  // tools with a read-only sub-language
   ["git", gitRule],
   ["gh", ghRule],
   ["bp", bpRule],
   ["go", goRule],
   ["mix", mixRule],
   ["curl", curlRule],
-  ["docker", verbRule(["ps", "images", "logs", "inspect", "version", "info", "stats", "top", "port"], "docker", DOCKER_VALUE_GLOBALS, DOCKER_WRITE_VERBS)],
-  ["systemctl", verbRule(["is-active", "is-enabled", "is-failed", "status", "show", "cat", "list-units", "list-unit-files", "get-default"], "systemctl", SYSTEMCTL_VALUE_GLOBALS, SYSTEMCTL_WRITE_VERBS)],
-  // journalctl READS the journal — except for the handful of flags that vacuum,
-  // rotate or flush it, which delete log history irreversibly.
+  ["docker", verbRule(Object.keys(READ_OPTIONS.docker.verbs), "docker", DOCKER_VALUE_GLOBALS, DOCKER_WRITE_VERBS)],
+  ["systemctl", verbRule(Object.keys(READ_OPTIONS.systemctl.verbs), "systemctl", SYSTEMCTL_VALUE_GLOBALS, SYSTEMCTL_WRITE_VERBS)],
   ["journalctl", {
     check: (argv) => {
-      // `--update-catalog` WRITES /var/lib/systemd/catalog/database.
       const bad = argv.find((t) => abbreviatedLongFlag(t, ["--vacuum-size", "--vacuum-time", "--vacuum-files", "--rotate", "--flush", "--sync", "--relinquish-var", "--setup-keys", "--update-catalog", "--cursor-file", "--smart-relinquish-var"]));
       return bad ? `journalctl ${bad} mutates or deletes the journal` : null;
     },
   }],
-  ["launchctl", verbRule(["list", "print"], "launchctl", EMPTY_VALUE_GLOBALS, LAUNCHCTL_WRITE_VERBS)],
-  // Not `pack`: `npm pack` drops a .tgz into the working directory.
+  ["launchctl", verbRule(Object.keys(READ_OPTIONS.launchctl.verbs), "launchctl", EMPTY_VALUE_GLOBALS, LAUNCHCTL_WRITE_VERBS)],
   ["npm", npmRule],
-  ["pnpm", verbRule(["ls", "view", "info", "outdated", "why", "list", "root", "bin"], "pnpm", PNPM_VALUE_GLOBALS, PNPM_WRITE_VERBS)],
+  ["pnpm", verbRule(Object.keys(READ_OPTIONS.pnpm.verbs), "pnpm", PNPM_VALUE_GLOBALS, PNPM_WRITE_VERBS)],
 ]);
+
+export const ALLOWED_HEADS = new Map(Object.entries(READ_OPTIONS).map(([head, options]) => {
+  const guard = HEAD_GUARDS.get(head);
+  return [head, { check: (argv) => guard?.check(argv) ?? readOptionReason(argv, options) }];
+}));
 
 /**
  * Heads that are REFUSED with a specific reason. Purely for the message: an
@@ -1725,7 +1627,7 @@ export const WRITE_SHAPES = [
   [/\btee\b/, "tee"],
   [/\bsed\s+-[a-z]*i\b/, "sed -i"],
   // `merge(?!-base)` is ported from rerun.mjs's WRITE_SHAPES: `git merge-base`
-  // is a pure ancestry read on GIT_READ_VERBS. The lookahead is anchored to the
+  // is a pure ancestry read in READ_OPTIONS.git. The lookahead is anchored to the
   // exact five characters, so every real `git merge` spelling stays refused (a
   // fence test in screen.test.mjs enumerates them). `mergetool` is listed
   // explicitly because `\bmerge\b` never matched it.
