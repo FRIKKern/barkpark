@@ -24,7 +24,9 @@ defmodule Barkpark.Tenancy.WorkspaceBundle.ImportConfinement.Rows do
   workspace owns alone, and for `shares` its own `workspace_slug`. User seats
   are dropped from the staging table unless their user is already seated in
   the existing target. Neither is a refusal: those rows are not written, and
-  `take_user_rows/0` reports the dropped seats. Credential rows never reach
+  `take_user_rows/0` reports the dropped seats. On a merge, a bundle seat for
+  a person who holds a seat in the target under another id (removed and seated
+  again since the export) merges onto that seat. Credential rows never reach
   this module on a confined import (`ImportConfinement` refuses them).
 
   A listed operator's restore writes `api_tokens` through `restore_tokens!/3`.
@@ -239,6 +241,7 @@ defmodule Barkpark.Tenancy.WorkspaceBundle.ImportConfinement.Rows do
     result =
       case mode do
         :merge ->
+          adopt_live_seat_ids!(tmp, entry["columns"], keys)
           merge_member!(table, col_list, entry["columns"], tmp, keys)
 
         :clean ->
@@ -247,6 +250,43 @@ defmodule Barkpark.Tenancy.WorkspaceBundle.ImportConfinement.Rows do
 
     Repo.query!("DROP TABLE #{qi(tmp)}", [])
     result
+  end
+
+  # A person removed and seated again since the export holds a new seat id, so
+  # the bundle's row for them would miss the merge key and add a second seat.
+  # It is the same seat in the same workspace (refuse_out_of_scope!/4 ran):
+  # give the staged row the live id, so the merge updates that seat.
+  # Seat ids must be unique before (an adopted row would otherwise split a
+  # shared id and let the other row take that seat) and after (an adopted id
+  # must not name another staged row).
+  defp adopt_live_seat_ids!(tmp, cols, keys) do
+    if "id" in cols and "id" in keys do
+      refuse_shared_seat_ids!(tmp, "that share a seat id")
+
+      Repo.update_all(
+        from(s in {tmp, Membership},
+          prefix: "pg_temp",
+          join: m in Membership,
+          on:
+            m.workspace_id == s.workspace_id and m.principal_type == s.principal_type and
+              m.principal_id == s.principal_id,
+          where: m.id != s.id,
+          update: [set: [id: m.id]]
+        ),
+        []
+      )
+
+      refuse_shared_seat_ids!(tmp, "whose seat id names another person's seat in the target")
+    end
+  end
+
+  defp refuse_shared_seat_ids!(tmp, why) do
+    refuse_rows!(
+      "workspace_memberships",
+      "SELECT count(*) FROM (SELECT 1 FROM #{qi(tmp)} GROUP BY id HAVING count(*) > 1) d",
+      [],
+      why
+    )
   end
 
   defp seat_keys!(%{"order_columns" => [_ | _] = manifest_keys, "columns" => cols}, state) do
