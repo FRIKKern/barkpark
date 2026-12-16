@@ -8,6 +8,8 @@
 3. **One `event: replay-finished`**, with no `id:` line, so a client's own cursor stays put. `data`: `{"type":"replay-finished","lastEventId":<int|null>}`, the newest event id the replay read, sent to this reader or not. With nothing read it is the cursor sent; without a cursor, the welcome head (`null` on an empty log). Resume from it and the next replay reads only later events. It is not sent when a `?query=` geo budget ends the stream during the replay.
 4. **Live** `event: mutation` frames and `: keepalive` comments (30 s idle).
 
+**`mutations`** on each `event: mutation`: Sanity's write behind the event, built as the history API builds it: `[{"delete":{"id":<documentId>}}]` for a `delete`, `unpublish` or `discardDraft`, else `[{"createOrReplace":<result>}]`. It is built before `includeResult=false` drops `result`, so it still carries the document. `?includeMutations=false` leaves the key out.
+
 **Closes:** slow reader: `event: overloaded`; past 20 streams a credential+address, 100 in all: `event: disconnect`.
 
 **Older clients** keep working: `@barkpark/core` yields `replay-finished` as a `welcome` event (its rule for any unknown event name), `bp listen` prints it as one more NDJSON line, the Elixir sync reader and the site's listen proxy drop it, and every client ignores the new `eventLogId` key.
