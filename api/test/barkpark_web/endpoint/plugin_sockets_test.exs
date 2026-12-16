@@ -95,6 +95,8 @@ defmodule BarkparkWeb.Endpoint.PluginSocketsTest do
   end
 
   test "endpoint.ex names no plugin socket: only /live and /socket are compiled in" do
+    refute File.read!("lib/barkpark_web/endpoint.ex") =~ ~r/Pulse|Quiz/
+    assert Enum.sort(core_sockets()) == Enum.sort(Endpoint.__core_sockets__())
     assert Enum.sort(Enum.map(core_sockets(), &elem(&1, 0))) == ["/live", "/socket"]
 
     # Every plugin, not only Pulse and Quiz: no `socket/3` line in the
@@ -106,6 +108,8 @@ defmodule BarkparkWeb.Endpoint.PluginSocketsTest do
     setup ctx, do: Barkpark.PluginEnv.with_plugins(every_plugin_but(nil), ctx)
 
     test "Pulse and Quiz mount their sockets with the options endpoint.ex had" do
+      assert @pulse in Barkpark.Plugins.Pulse.sockets()
+      assert @quiz in Barkpark.Plugins.Quiz.sockets()
       assert @pulse in plugin_sockets()
       assert @quiz in plugin_sockets()
     end
