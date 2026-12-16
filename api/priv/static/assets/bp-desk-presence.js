@@ -8,8 +8,10 @@
 // `doc[meta].rows[0].rt` is `meta.rows[_key=="r1"].rt`. A field drawn as
 // something other than its input (a rich text, a widget) is named by the
 // nearest form input around it, or a canvas by its `data-field`, never by
-// an input outside its own field (`.editor-field`). When the focus leaves the form, the path is
-// nil. One send at most per 250 ms, the last focus kept, and only when the
+// an input outside its own field (`.editor-field`). A button outside an
+// input is named by its own field (Field actions) or array (Add item), and
+// desk chrome outside any field is nil. When the focus leaves the form, the
+// path is nil. One send at most per 250 ms, the last focus kept, and only when the
 // path changed. The send names the document, and the server drops one
 // for a document no longer open. A move to another document tracks a fresh
 // meta without the field (`Shared.track_presence/1`), so after each live
@@ -54,18 +56,26 @@
     return name.indexOf("doc:") === 0 ? name.slice(4) : null;
   }
 
-  // The path of the field `el` is in: its own input, else the nearest input
-  // around it, else a canvas's `data-field` (the body's canvas has no
-  // input). Never past `el`'s field (`.editor-field`): a field with none of
-  // these is no path, not the form's first input.
+  // The path of the field `el` is in: its own input, else an array's own
+  // path (its Add item), else the nearest input around it, else a canvas's
+  // `data-field` (the body's canvas has no input). At `el`'s field
+  // (`.editor-field`) it is that field's name, from its Field actions
+  // button, or no path; above any field (desk chrome) no path. Never the
+  // first input under a button (task-e7fd258b84c87fee).
   function pathOf(el, pane) {
     for (var node = el; node && node !== pane; node = node.parentElement) {
       if (node.matches && node.matches(FIELD)) return toPath(node.getAttribute("name"), pane);
-      var inside = node.querySelector && node.querySelector(FIELD);
+      if (!node.querySelector) continue;
+      if (node.hasAttribute("data-array-path")) return toPath(node.getAttribute("data-array-path"), pane);
+      if (node.classList.contains("editor-field")) {
+        var own = node.querySelector(".field-actions > button[data-desk-field]");
+        return own ? own.getAttribute("data-desk-field") : null;
+      }
+      if (node.querySelector(".editor-field")) return null;
+      var inside = node.querySelector(FIELD);
       if (inside) return toPath(inside.getAttribute("name"), pane);
-      var host = node.getAttribute && node.getAttribute("data-field");
+      var host = node.getAttribute("data-field");
       if (host) return host;
-      if (node.classList && node.classList.contains("editor-field")) return null;
     }
     return null;
   }
