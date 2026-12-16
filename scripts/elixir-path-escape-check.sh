@@ -289,8 +289,8 @@ scripts/prod-build-cache-guard.sh'
 #   the canonical renderer and runs design/bp-graph-copies.mjs to check the
 #   shipped mirrors. The checker and the three mirror paths dispatch the
 #   required Elixir suite when any of them changes.
-#   THE scaffy-duels METER ENTRIES (2026-09-11, pds-w49-meter-ci-decision) are
-#   the wiring half of METER.md §6's decision. `tooling/scaffy-duels/meter.py` is
+#   Cost meter entries (2026-09-11, pds-w49-meter-ci-decision) are
+#   the wiring half of METER.md §6's decision. `tooling/cost-meter/meter.py` is
 #   the executable half of the cost standard; it was fast, self-proving and
 #   CORRECT, and it still drifted 24 -> 34 envelopes unnoticed because ZERO of 43
 #   workflow files ever called it. The blocking route is this list plus
@@ -299,16 +299,12 @@ scripts/prod-build-cache-guard.sh'
 #   `on: paths:` filter is REFUSED as the venue (required-checks.json S4 — such a
 #   workflow can never be required, so it would be an advisory lane wearing a
 #   gate's name).
-#   THREE EXACT FILES AND ONE TREE, never `tooling/**` or `tooling/scaffy-duels/**`:
+#   THREE EXACT FILES AND ONE TREE, never `tooling/**` or `tooling/cost-meter/**`:
 #   METER.md carries the population marker and the §3 literals `verify` asserts,
 #   meter.py is the instrument, tally_wf.py is the mirrored rate table
 #   `--self-test` proves identical. `results/**` is the ONE tree, and it is a
-#   tree on purpose: it is the corpus the assertions are taken over, its own
-#   .gitignore calls the registered results "the benchmark's data of record", and
-#   an ADDED envelope — the exact change that rotted the doc — has no filename
-#   this list could have named in advance. It is 34 committed envelopes / ~255 KB
-#   that move only when a duel is recorded, so the full-suite cost is rare and
-#   bounded, which is the same judgement the templates/** note above records.
+#   tree because a new envelope changes the measured population even when
+#   the three named files stay unchanged.
 #   THE DOC BYTE-CAP ENTRIES (2026-09-13, task-4c9c1682f5ba5c7a) are the 36 doc
 #   paths NOT ALREADY MATCHED here, plus the cap table itself. 36 is not the
 #   whole table: the CAPS table holds 39 rows (CAPS_ROWS_EXPECTED=39), and the
@@ -455,10 +451,10 @@ scripts/pre-commit-hook.test.sh
 templates/astro-search-starter/public/bp-graph.js
 templates/search-starter/lib/__test-stub-barkpark-core.mjs
 templates/search-starter/public/bp-graph.js
-tooling/scaffy-duels/METER.md
-tooling/scaffy-duels/meter.py
-tooling/scaffy-duels/results/**
-tooling/scaffy-duels/tally_wf.py
+tooling/cost-meter/METER.md
+tooling/cost-meter/meter.py
+tooling/cost-meter/results/**
+tooling/cost-meter/tally_wf.py
 web/__tests__/**
 web/components/**
 web/lib/**

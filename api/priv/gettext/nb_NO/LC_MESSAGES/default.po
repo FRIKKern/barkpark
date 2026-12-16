@@ -154,12 +154,12 @@ msgstr "Dupliser"
 msgid "Edit"
 msgstr "Rediger"
 
-#: lib/barkpark_web/components/field_inputs.ex:524
+#: lib/barkpark_web/components/field_inputs.ex:522
 #, elixir-autogen, elixir-format
 msgid "Generate"
 msgstr "Generer"
 
-#: lib/barkpark_web/components/field_inputs.ex:524
+#: lib/barkpark_web/components/field_inputs.ex:522
 #, elixir-autogen, elixir-format
 msgid "Generate from %{source}"
 msgstr "Generer fra %{source}"
@@ -1126,7 +1126,7 @@ msgstr "Cellestil"
 msgid "Checkbox"
 msgstr "Avkrysningsboks"
 
-#: lib/barkpark_web/components/field_inputs.ex:384
+#: lib/barkpark_web/components/field_inputs.ex:382
 #: lib/barkpark_web/components/fields/tree_codelist_desk.ex:133
 #: lib/barkpark_web/components/fields/tree_codelist_field.ex:492
 #: lib/barkpark_web/components/studio_components/editor_fields.ex:79
@@ -9478,7 +9478,7 @@ msgstr "%{field} %{n}"
 msgid "%{met}/%{total} met"
 msgstr "%{met}/%{total} oppfylt"
 
-#: lib/barkpark_web/components/field_inputs.ex:569
+#: lib/barkpark_web/components/field_inputs.ex:558
 #, elixir-autogen, elixir-format
 msgid "read-only — managed via API"
 msgstr "skrivebeskyttet — styres via API-et"
@@ -9783,7 +9783,7 @@ msgstr "Skriv inn et heltall."
 msgid "Enter a whole number from 1 to 6."
 msgstr "Skriv inn et heltall fra 1 til 6."
 
-#: lib/barkpark_web/components/field_inputs.ex:1037
+#: lib/barkpark_web/components/field_inputs.ex:1026
 #: lib/barkpark_web/studio_locale.ex:456
 #, elixir-autogen, elixir-format
 msgid "Keep mine"
@@ -9835,7 +9835,7 @@ msgstr "Gå gjennom beholdt utkast"
 msgid "Save cancelled"
 msgstr "Lagring avbrutt"
 
-#: lib/barkpark_web/components/field_inputs.ex:1034
+#: lib/barkpark_web/components/field_inputs.ex:1023
 #: lib/barkpark_web/studio_locale.ex:469
 #, elixir-autogen, elixir-format
 msgid "Save paused"
@@ -9920,7 +9920,7 @@ msgstr "Denne endringen er mer enn en time gammel og kan ikke lenger gjenopprett
 msgid "This change no longer matches the current document."
 msgstr "Denne endringen passer ikke lenger med dokumentet slik det er nå."
 
-#: lib/barkpark_web/components/field_inputs.ex:1036
+#: lib/barkpark_web/components/field_inputs.ex:1025
 #: lib/barkpark_web/studio_locale.ex:509
 #, elixir-autogen, elixir-format
 msgid "This document changed elsewhere. Your edits are still here."
@@ -10011,7 +10011,7 @@ msgstr "Ulagret utkast"
 msgid "Updated by another user"
 msgstr "Oppdatert av en annen bruker"
 
-#: lib/barkpark_web/components/field_inputs.ex:1038
+#: lib/barkpark_web/components/field_inputs.ex:1027
 #: lib/barkpark_web/studio_locale.ex:554
 #, elixir-autogen, elixir-format
 msgid "Use latest"
@@ -11024,7 +11024,7 @@ msgstr "Skriv inn et gyldig tall."
 msgid "Foldable"
 msgstr "Sammenleggbar"
 
-#: lib/barkpark_web/components/field_inputs.ex:361
+#: lib/barkpark_web/components/field_inputs.ex:359
 #, elixir-autogen, elixir-format
 msgid "No color"
 msgstr "Ingen farge"
@@ -11047,7 +11047,7 @@ msgstr "Ingen treff for «%{query}»."
 msgid "Reload"
 msgstr "Last inn på nytt"
 
-#: lib/barkpark_web/components/field_inputs.ex:627
+#: lib/barkpark_web/components/field_inputs.ex:616
 #, elixir-autogen, elixir-format
 msgid "Select…"
 msgstr "Velg…"
@@ -11177,21 +11177,21 @@ msgstr "(primær, mangler)"
 msgid "primary translation `%{primary}` missing — using fallback `%{using}`"
 msgstr "primæroversettelsen `%{primary}` mangler — bruker reserven `%{using}`"
 
-#: lib/barkpark_web/components/field_inputs.ex:938
+#: lib/barkpark_web/components/field_inputs.ex:927
 #, elixir-autogen, elixir-format
 msgid "read-only — stored as block content, which the rich-text editor (HTML) cannot edit; saved unchanged"
 msgstr "skrivebeskyttet — lagret som blokkinnhold, som riktekstredigereren (HTML) ikke kan redigere; lagres uendret"
 
-#: lib/barkpark_web/components/field_inputs.ex:146
+#: lib/barkpark_web/components/field_inputs.ex:144
 #: lib/barkpark_web/components/fields/composite_field.ex:344
 #, elixir-autogen, elixir-format
 msgid "read-only — stored as structured data this field's editor cannot show; saved unchanged"
 msgstr "skrivebeskyttet — lagret som strukturerte data feltets redigerer ikke kan vise; lagres uendret"
 
-#: lib/barkpark_web/components/field_inputs.ex:547
+#: lib/barkpark_web/components/field_inputs.ex:536
 #, elixir-autogen, elixir-format
-msgid "read-only — the .scaffy source of truth; edit in the repo"
-msgstr "skrivebeskyttet — .scaffy-kilden er fasiten; rediger i repoet"
+msgid "Source is read-only in Studio."
+msgstr "Kilden er skrivebeskyttet i Studio."
 
 #: lib/barkpark_web/components/fields/codelist_field.ex:221
 #, elixir-autogen, elixir-format
@@ -11323,7 +11323,7 @@ msgstr "%{time} UTC"
 msgid "Item"
 msgstr "Element"
 
-#: lib/barkpark_web/components/field_inputs.ex:284
+#: lib/barkpark_web/components/field_inputs.ex:282
 #: lib/barkpark_web/components/fields/composite_field.ex:629
 #: lib/barkpark_web/components/studio_components/controls.ex:266
 #: lib/barkpark_web/live/studio/desk/review_diff.ex:186
@@ -11331,7 +11331,7 @@ msgstr "Element"
 msgid "Off"
 msgstr "Av"
 
-#: lib/barkpark_web/components/field_inputs.ex:284
+#: lib/barkpark_web/components/field_inputs.ex:282
 #: lib/barkpark_web/components/fields/composite_field.ex:629
 #: lib/barkpark_web/components/studio_components/controls.ex:266
 #: lib/barkpark_web/live/studio/desk/review_diff.ex:186
@@ -11512,7 +11512,7 @@ msgstr "Du er ikke medlem av dette arbeidsområdet"
 msgid "You're signed in, but this account doesn't have access here. Go to one of your own workspaces, or sign in as someone else."
 msgstr "Du er logget inn, men denne kontoen har ikke tilgang her. Gå til et av dine egne arbeidsområder, eller logg inn som en annen."
 
-#: lib/barkpark_web/components/field_inputs.ex:1039
+#: lib/barkpark_web/components/field_inputs.ex:1028
 #: lib/barkpark_web/live/studio/studio_live/refused_save.ex:354
 #: lib/barkpark_web/live/studio/studio_live/refused_save.ex:391
 #: lib/barkpark_web/live/studio/studio_live/refused_save.ex:392
@@ -11542,7 +11542,7 @@ msgstr "Bli her"
 msgid "Leave"
 msgstr "Forlat"
 
-#: lib/barkpark_web/components/field_inputs.ex:1041
+#: lib/barkpark_web/components/field_inputs.ex:1030
 #, elixir-autogen, elixir-format
 msgid "This edit was not saved. Your text is still here."
 msgstr "Denne endringen ble ikke lagret. Teksten din er fortsatt her."

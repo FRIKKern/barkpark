@@ -149,9 +149,18 @@ STEP_KEYS = ["name", "id", "if", "env", "shell", "working-directory", "continue-
              "timeout-minutes", "run", "uses", "with"]
 JOB_KEYS = ["name", "runs-on", "outputs", "strategy", "env", "defaults", "container",
             "services", "continue-on-error", "concurrency", "environment"]
+# ADR 0023. Only the old Doc job lost these steps. Pin the complete
+# parsed steps between s27 and s30, including the otherwise anonymous setup.
+RETIRED_DOC_STEPS = [
+    ("Set up Go", None, "6911da26a832acf7"),
+    ("Scaffy anchor-drift gate (fails this job)", "s28", "b0f00ee3aaeca790"),
+    ("Scaffy anchor-drift gate self-test (tripwire)", "s29", "7a6d4e8ec646b808"),
+]
+RETIRED_PATHS = {
+    "go": {"scaffy/commands/**", "scaffy/seed/**", "internal/scaffy/testdata/**"},
+    "doc": {"scaffy/commands/**"},
+}
 LIST_RENAMES = {
-    # doc-gates.yml was in Go's list because the scaffy anchor test reads the
-    # Doc path filter; that filter is now doc.txt.
     "go": ({".github/workflows/go-tests.yml", ".github/workflows/doc-gates.yml"},
            {".github/workflows/lane-gates.yml", ".github/ci-paths/go.txt", ".github/ci-paths/doc.txt"}),
     # design/check-selftest.mjs moved into design/check/, which design/check/**
@@ -228,6 +237,31 @@ def strip_post_fold(where, new_steps, job):
         note("%s: %d post-fold step(s) after %r: %s" % (where, len(names), after, ", ".join(names)))
         new_steps = new_steps[:i] + new_steps[i + len(names):]
     return new_steps
+
+
+def retire_scaffy(where, steps):
+    # Transform only the pinned baseline. The host still has to match exactly,
+    # including the order of the remaining steps and the entire breaker map.
+    ids = [s.get("id") for s in steps]
+    if ids.count("s27") != 1:
+        fail("%s: expected one s27 before retired Doc steps" % where)
+        return steps
+    start = ids.index("s27") + 1
+    end = start + len(RETIRED_DOC_STEPS)
+    group = [(s.get("name"), s.get("id"), h(s)) for s in steps[start:end]]
+    if group != RETIRED_DOC_STEPS or ids[end:end + 1] != ["s30"]:
+        fail("%s: pre-fold Scaffy steps between s27 and s30 changed" % where)
+        return steps
+    steps = steps[:start] + steps[end:]
+    breaker = steps[-1]
+    names = breaker.get("env", {}).get("STEP_NAMES", "")
+    removed = "".join(', "%s": "%s"' % (sid, name) for name, sid, _ in group if sid)
+    if names.count(removed) != 1:
+        fail("%s: expected exactly one s28/s29 pair in pre-fold STEP_NAMES" % where)
+        return steps
+    steps[-1] = {**breaker, "env": {**breaker["env"], "STEP_NAMES": names.replace(removed, "")}}
+    note("%s: retired Scaffy setup, s28, s29 and their STEP_NAMES entries" % where)
+    return steps
 
 
 def cmp_steps(where, old_steps, new_steps, job, allow=True):
@@ -345,8 +379,11 @@ def main(old_dir, root):
             fail("%s: if %r, want %r" % (where, ni, want))
         elif oi != ni:
             note("%s: if = !cancelled() AND part flag AND old if (%r)" % (where, oi))
-        cmp_steps(where, o.get("steps") or [], n.get("steps") or [], nj)
-        rows += len(o.get("steps") or [])
+        baseline = o.get("steps") or []
+        if nj == "doc-gates":
+            baseline = retire_scaffy(where, baseline)
+        cmp_steps(where, baseline, n.get("steps") or [], nj)
+        rows += len(baseline)
 
     # no bare failure()/success() at job level; a reporter names only its own part
     for jid, j in hj.items():
@@ -428,7 +465,12 @@ def main(old_dir, root):
             fail("ci-paths/%s.txt is absent or empty" % part)
             continue
         drop, add = LIST_RENAMES[part]
-        want = (push - drop) | add
+        retired = RETIRED_PATHS.get(part, set())
+        if retired:
+            if not retired <= push:
+                fail("%s: retired globs absent from original paths: %s" % (f, sorted(retired - push)))
+            note("%s: retired Scaffy paths %s" % (f, sorted(retired)))
+        want = (push - drop - retired) | add
         olist = (oon.get("push") or {}).get("paths") or []
         rep = sorted({g for g in lst if lst.count(g) > 1})
         orep = sorted({g for g in olist if olist.count(g) > 1})

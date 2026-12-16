@@ -22,7 +22,6 @@ defmodule BarkparkWeb.WriteRoutesInventory do
     "Barkpark.Plugins.Media",
     "Barkpark.Plugins.Pulse",
     "Barkpark.Plugins.Quiz",
-    "Barkpark.Plugins.Scaffy",
     "Barkpark.Plugins.Sheets",
     "Barkpark.Plugins.Tasks",
     "Barkpark.Plugins.Tickets"

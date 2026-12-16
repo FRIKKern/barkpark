@@ -284,26 +284,7 @@ templates/**
 scripts/pd-parity-completeness.sh
 scripts/pd-parity-completeness.test.sh
 api/test/support/fixtures/pd-parity/**
-# Scaffy anchor-drift gate (scaffy epic W6 leap 3, charter D71 L3). The
-# command files themselves, plus the only two anchored target surfaces NOT
-# already covered by a glob above: cloud/priv/static/app.js + __app.test.mjs
-# (there is no **/*.js / **/*.mjs trigger, and app.css is triggered but the
-# .js/.mjs pair is not).
-#
-# BOUNDED 2026-09-05 (cgsiw-s5). The sentence that stood here — "Every
-# OTHER anchored surface in the corpus rides a trigger above" — was a
-# STANDING, unqualified claim over an OPEN-ENDED corpus, and nothing
-# enforces it. Re-derived: the scaffy `IN` targets are 40 distinct paths
-# across scaffy/commands/, 2 of them templated (`{{.TargetFile}}` and
-# `api/lib/barkpark/plugins/{{.plugin}}.ex`); all 38 literal ones matched
-# at least one glob in this list on 2026-09-05. That is a MEASUREMENT WITH
-# A DATE, not an invariant: scaffy/commands/** is a hot corpus and a new
-# command anchoring into a .py/.css/.json target reopens the gap the day
-# it lands. The claim was ALSO too broad about the docs-anchors corpus,
-# which it did not measure — 15 of that corpus's 95 targets matched no
-# glob at all. Those are handled by the anchor-TARGET block at the very
-# end of this list; do not restate a whole-corpus claim here.
-scaffy/commands/**
+# Cloud console sources are outside the broader globs above.
 cloud/priv/static/app.js
 cloud/priv/static/__app.test.mjs
 # DEPENDABOT ROOT DRIFT (task-c33fee1e82700787). The last three entries

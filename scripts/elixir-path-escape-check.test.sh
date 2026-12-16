@@ -1479,8 +1479,8 @@ $seam_roots
 EOF
   fi
 fi
-# ── the scaffy-duels METER entries (2026-09-11, pds-w49-meter-ci-decision) ─
-# METER.md §6 decided that `tooling/scaffy-duels/meter.py` is to be WIRED, and
+# ── Cost meter entries (2026-09-11, pds-w49-meter-ci-decision) ─
+# METER.md §6 decided that `tooling/cost-meter/meter.py` is to be WIRED, and
 # named the only blocking route: these declarations plus
 # api/test/barkpark/pds_meter_rider_test.exs, riding the required `Elixir gate`.
 # A workflow-level `on: paths:` filter is refused as the venue (S4: such a
@@ -1501,7 +1501,7 @@ else
   # `|| true` covers ONLY the grep, for the reason the seam-scan block above
   # records at length: under `set -euo pipefail` a non-matching grep in a
   # command substitution kills the harness mid-case with no tally.
-  meter_lits="$(grep -Eoh '"\.\./\.\./\.\./tooling/scaffy-duels/[^"]*"' "$rider" || true)"
+  meter_lits="$(grep -Eoh '"\.\./\.\./\.\./tooling/cost-meter/[^"]*"' "$rider" || true)"
   meter_lits="$(sed -e 's/^"\.\.\/\.\.\/\.\.\///' -e 's/"$//' <<<"$meter_lits" | LC_ALL=C sort -u)"
   # EXISTENCE-FILTERED, MIRRORING THE CENSUS. `list_escapes` discards a literal
   # that resolves to nothing on disk, so a path-shaped string in the rider's
@@ -1520,7 +1520,7 @@ $meter_lits
 EOF
   meter_lits="$meter_real"
   if [ -z "$meter_lits" ]; then
-    no "derived ZERO tooling/scaffy-duels reads from the rider — the arms below would pass vacuously"
+    no "derived ZERO tooling/cost-meter reads from the rider — the arms below would pass vacuously"
   else
     ok "derived meter reads from the rider: $(tr '\n' ' ' <<<"$meter_lits")"
     while IFS= read -r meter_path; do
@@ -1535,20 +1535,20 @@ fi
 # was an ADDED envelope, and an added file has no name this list could have
 # carried in advance. The literal below is deliberately a filename that does
 # not exist.
-check_match "tooling/scaffy-duels/results/a-duel-not-yet-run--A--1.agent.json" test true
+check_match "tooling/cost-meter/results/a-duel-not-yet-run--A--1.agent.json" test true
 # TEST-only, never compile: nothing in api/ links against the instrument.
-check_match "tooling/scaffy-duels/meter.py" compile false
-check_match "tooling/scaffy-duels/results/a-duel-not-yet-run--A--1.agent.json" compile false
-# FOUR DECLARATIONS, not `tooling/**` and not `tooling/scaffy-duels/**`. The
+check_match "tooling/cost-meter/meter.py" compile false
+check_match "tooling/cost-meter/results/a-duel-not-yet-run--A--1.agent.json" compile false
+# FOUR DECLARATIONS, not `tooling/**` and not `tooling/cost-meter/**`. The
 # neighbours below are in the same directory and must stay OUT — a PR touching
 # only them has no business paying for the full Elixir suite.
-check_match "tooling/scaffy-duels/README.md" test false
-check_match "tooling/scaffy-duels/run-cell.sh" test false
-check_match "tooling/scaffy-duels/matrix.json" test false
+check_match "tooling/cost-meter/fixtures/README.md" test false
+check_match "tooling/cost-meter/count_tokens_calibrate.py" test false
+check_match "tooling/cost-meter/test_meter.py" test false
 check_match "tooling/grip/ledger/some-note.md" test false
 # exact-file entries must not match by prefix (the sibling arms above)
-check_match "tooling/scaffy-duels/meter.py.bak" test false
-check_match "tooling/scaffy-duels/METER.md.orig" test false
+check_match "tooling/cost-meter/meter.py.bak" test false
+check_match "tooling/cost-meter/METER.md.orig" test false
 # Every compile path is also a test path. The invariant belongs to the SETS,
 # not to any `needs` edge between the jobs: compile ⊆ test must hold however
 # the graph is wired. elixir.yml's dispatcher asserts it at runtime and hard-
@@ -1620,7 +1620,7 @@ check_match "tooling/pds/zz-new.mjs" test true
 # templates/** and tooling/** notes in the ratchet refuse.
 check_match "scripts/deploy-rebuild.sh" test false
 check_match "scripts/which-gates.sh" test false
-check_match "tooling/scaffy-duels/zz-unrelated.txt" test false
+check_match "tooling/cost-meter/zz-unrelated.txt" test false
 # The `*` is single-segment: it must not eat a `/`.
 check_match "scripts/pds-nested/inner.sh" test false
 echo

@@ -14,19 +14,8 @@ or modify a plugin, see [../cards/plugins.md](../cards/plugins.md).
 | **OnixEdit** | ONIX 3.0 book-metadata editor + export. A ~200-field `book` schema in Schema v2; editing happens in Studio. Deep dive: [../cards/onix-bokbasen.md](../cards/onix-bokbasen.md). | Book/publishing metadata and ONIX export. |
 | **Media** | Native media library — one `mediaAsset` document per uploaded file. Binary bytes live in `media_files`; alt text / collections / rights / tags are queryable plugin documents. | Uploading and managing images and files. |
 
-## Search is a capability, not a registry plugin
+## Search
 
-**Indx** is the blessed search retriever — but it is **deliberately not** a `Barkpark.Plugin`.
-Search rides the retriever seam (`QueryPipeline.search/4`); the Indx engine plugs in via
-`engine=indx` and is intentionally absent from the plugin registry. Treat it as the blessed
-**search capability**, configured through the search layer, not toggled like the plugins
-above. Architecture: [../cards/search-media.md](../cards/search-media.md).
+The Indx plugin registers the `indx` search retriever. With plugins off, searches fall back to Postgres. See [search and media](../cards/search-media.md).
 
----
-
-<sup>Eleven modules carry `use Barkpark.Plugin`; this table curates five. Not listed, and why:
-**frt** (Frickin Real Time) is an author-first production content model mirroring a real Godot
-game's data structures, not a first-party tool. **github**, **pulse**, **quiz**, **scaffy** and
-**tickets** are registered first-party plugins that landed after this table was written and have
-no curated row yet. Re-derive the roster rather than trusting this list:
-`grep -l 'use Barkpark.Plugin' api/lib/barkpark/plugins/*.ex`.</sup>
+This table covers five common jobs. For the full list of 15 plugins, see [the project guide](../../CLAUDE.md#identity). Run `bash scripts/roster-drift-check.sh` to compare the list with modules that use `Barkpark.Plugin`.

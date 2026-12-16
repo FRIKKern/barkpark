@@ -794,9 +794,9 @@ func TestManifestFactDetectorReachesTheRealTree(t *testing.T) {
 // reading and not an unvisited directory.)
 func TestReSweptLanesStillHoldNoManifestConsumer(t *testing.T) {
 	repo := repoRootForGuard(t)
-	// The six areas no merged lane PR touched, by elimination from #14115,
+	// The remaining areas no merged lane PR touched, by elimination from #14115,
 	// #14297, #14300, #14304, #14305, #14306.
-	reswept := []string{"pdrender", "scaffy", "builder", "runtime", "hetzner", "provisioner"}
+	reswept := []string{"pdrender", "builder", "runtime", "hetzner", "provisioner"}
 	fset := token.NewFileSet()
 	for _, pkg := range reswept {
 		root := filepath.Join(repo, "internal", pkg)

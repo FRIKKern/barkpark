@@ -2905,10 +2905,6 @@ ACK_EX=(--expect-unrendered "Dispatch (changed-path sets)"
         # PR S (elixir.yml): the deferred ratchet twin runs only when
         # ELIXIR_WAITS_FOR_RATCHET is 'false', so no frozen head renders it.
         --expect-unrendered "Elixir path-escape ratchet (beside the shards)"
-        # served-catalog drift gate (scaffy-catalog-drift.yml): its pull_request
-        # arm is paths-filtered to scaffy/ and internal/scaffy/, which neither
-        # frozen head touches, so the pair never renders it.
-        --expect-unrendered "served-catalog drift gate"
         # Neither frozen head rendered the release, scheduled or manual jobs in codebase-intel.yml.
         --expect-unrendered "Calibrate scoring (release cadence)"
         --expect-unrendered "Drift guard (weekly)"

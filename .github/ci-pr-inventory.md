@@ -1,7 +1,7 @@
 <!-- doc-tier: agent | canonical-for: ci-pr-path-inventory | budget: 6000tok -->
 # The PR-path CI inventory — which workflows a pull request can start, and their authority
 
-**Regenerated 2026-12-14 from `origin/main` `8817137c9`, offline, from the
+**Regenerated 2026-12-16 after retiring Scaffy on base `75bbe4c9c`, offline, from the
 `.github/workflows/` files and `.github/required-checks.json` only.** The rows
 are the output of `workflow_graphs()` / `topology()` in
 `scripts/ci-pr-inventory.py`; none is typed by hand. Regenerate rather than edit.
@@ -26,14 +26,14 @@ since been folded, renamed or removed, so read it as history.
 
 | | |
 |---|---|
-| workflow files on `8817137c9` | 87 |
-| declare `on: pull_request` | **55** |
-| of those, declare a workflow-level `paths:` filter | 42 |
-| of those, also run on `push` | 47 |
+| workflow files | 86 |
+| declare `on: pull_request` | **54** |
+| of those, declare a workflow-level `paths:` filter | 41 |
+| of those, also run on `push` | 46 |
 | required contexts (`.github/required-checks.json`) | **9** |
 | PR workflows that hold a required context | **8** |
-| PR workflows that are advisory only | **47** |
-| jobs across the 55 PR workflows | 141 |
+| PR workflows that are advisory only | **46** |
+| jobs across the 54 PR workflows | 140 |
 
 **Authority** is read, never typed: a workflow is `required` when one of its
 jobs is named like a context in `.github/required-checks.json`;
@@ -89,7 +89,6 @@ run, and an absent required context blocks a PR forever. They narrow inside a
 | `posix-vacuous-green-census.yml` | advisory | yes | yes | `schedule`, `workflow_dispatch` | 2 | — |
 | `pr-meta.yml` | advisory | no | yes | `schedule`, `workflow_dispatch` | 3 | — |
 | `research-coverage-suite.yml` | advisory | yes | yes | — | 2 | — |
-| `scaffy-catalog-drift.yml` | advisory | yes | yes | `schedule`, `workflow_dispatch` | 1 | — |
 | `search-starter-smoke.yml` | advisory | yes | yes | `schedule`, `workflow_dispatch` | 4 | — |
 | `search-template-gates.yml` | advisory | yes | yes | — | 6 | — |
 | `security.yml` | advisory | no | yes | `schedule` | 2 | — |

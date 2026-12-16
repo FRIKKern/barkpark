@@ -1,6 +1,6 @@
 defmodule Barkpark.PdsMeterRiderTest do
   @moduledoc """
-  `tooling/scaffy-duels/meter.py` is the executable half of METER.md, and until
+  `tooling/cost-meter/meter.py` is the executable half of METER.md, and until
   this case landed NOTHING RAN IT. That is the whole of wave 48's finding: the
   instrument was fast (0,08 s), self-proving (`--self-test` reds on a 1.25x-trap
   fixture), non-vacuous and correct on every envelope it walked -- and it still
@@ -20,7 +20,7 @@ defmodule Barkpark.PdsMeterRiderTest do
   without touching a byte of `.github/`. Same shape, same reason, as
   `api/test/barkpark/pds_elixir_census_test.exs` next door.
 
-  ## The four `../../../tooling/scaffy-duels/…` STRING LITERALS are load-bearing
+  ## The four `../../../tooling/cost-meter/…` STRING LITERALS are load-bearing
 
   `scripts/elixir-path-escape-check.sh` resolves exactly these literals to build
   the census of repo-root reads, and `--check` reds unless every one of them is
@@ -45,7 +45,7 @@ defmodule Barkpark.PdsMeterRiderTest do
       literal, both +1, so the doc's declared corpus and the corpus on disk
       disagree by exactly one.
     * `corpus` -- one envelope's `total_cost_usd` x 1.25, which is why
-      `tooling/scaffy-duels/results/**` is in the dispatched set: a change under
+      `tooling/cost-meter/results/**` is in the dispatched set: a change under
       that tree can red this gate.
 
   A red naming `population drift` or a `§3 ... drift` after an honest corpus
@@ -71,10 +71,10 @@ defmodule Barkpark.PdsMeterRiderTest do
 
   @moduletag timeout: 300_000
 
-  @meter_rel "../../../tooling/scaffy-duels/meter.py"
-  @doc_rel "../../../tooling/scaffy-duels/METER.md"
-  @twin_rel "../../../tooling/scaffy-duels/tally_wf.py"
-  @corpus_rel "../../../tooling/scaffy-duels/results"
+  @meter_rel "../../../tooling/cost-meter/meter.py"
+  @doc_rel "../../../tooling/cost-meter/METER.md"
+  @twin_rel "../../../tooling/cost-meter/tally_wf.py"
+  @corpus_rel "../../../tooling/cost-meter/results"
 
   @pop_marker_re ~r/<!--\s*meter:population\s+(\d+)\s*-->/
   @pop_prose_re ~r/on\s+(\d+)\/(\d+)\*\*\s+recorded duel envelopes/
@@ -91,7 +91,7 @@ defmodule Barkpark.PdsMeterRiderTest do
       System.find_executable("python3") ||
         flunk(
           "REFUSING BY NAME: no `python3` executable on PATH, so " <>
-            "tooling/scaffy-duels/meter.py cannot be run. This test does NOT skip -- a skip " <>
+            "tooling/cost-meter/meter.py cannot be run. This test does NOT skip -- a skip " <>
             "here reproduces the exact defect it was written to end (an instrument nothing " <>
             "executes, reporting green). Install python3 or delete the instrument, never both " <>
             "quietly."
@@ -230,7 +230,7 @@ defmodule Barkpark.PdsMeterRiderTest do
 
     assert rc == 1,
            "scaling #{ctx.corpus.envelope}'s total_cost_usd by #{ctx.corpus.factor} exited #{rc}. " <>
-             "This is the arm that earns `tooling/scaffy-duels/results/**` its place in the " <>
+             "This is the arm that earns `tooling/cost-meter/results/**` its place in the " <>
              "dispatched path set: a change under that tree must be able to red this gate.\n#{out}"
 
     assert out =~ "#{ctx.corpus.envelope}: sum(modelUsage.costUSD)",

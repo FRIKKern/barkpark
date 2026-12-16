@@ -1,4 +1,4 @@
-.PHONY: deploy rebuild restart status logs seed seed-check setup dev update doctor reap-test-dbs test clean tui api domain-cutover precheck web web-build hooks format format-check cli-build cli-install cli-release cli-checksums cli-assets-sync cli-assets-check provisioner-catalog-sync cloud-preview cloud-shots cloud-format-check wasm wasm-siblings-check
+.PHONY: deploy rebuild restart status logs seed setup dev update doctor reap-test-dbs test clean tui api domain-cutover precheck web web-build hooks format format-check cli-build cli-install cli-release cli-checksums cli-assets-sync cli-assets-check provisioner-catalog-sync cloud-preview cloud-shots cloud-format-check wasm wasm-siblings-check
 
 # No default host: the old prod box (barkpark-cms) was deleted on 2026-10-03.
 # `make domain-cutover` needs SSH_HOST=root@<box> on its command line.
@@ -35,15 +35,6 @@ logs: ## Tail Phoenix service logs
 
 seed: ## Re-seed the database
 	cd api && bash start.sh mix run priv/repo/seeds.exs
-
-seed-check: ## Audit the served scaffy catalog vs the main corpus (tokenless drift tripwire)
-	@# Tokenless: reads the PUBLISHED perspective with a plain GET — no creds.
-	@# Exits nonzero on ANY drift OR on a fetch failure (a check that cannot
-	@# check must never report clean). Remediation: re-seed per
-	@# scaffy/seed/README.md, or let the ACTING gate in
-	@# .github/workflows/scaffy-catalog-drift.yml auto-seed it (charter D100;
-	@# secret-gated — reds hard until BARKPARK_SEED_TOKEN is minted).
-	go run ./scaffy/seed --check
 
 migrate: ## Run database migrations
 	cd api && bash start.sh mix ecto.migrate

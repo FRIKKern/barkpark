@@ -164,7 +164,6 @@ package-lock.json none npm lockfile
 package.json none root npm manifest
 pnpm-lock.yaml none pnpm lockfile
 pnpm-workspace.yaml none the pnpm workspace definition
-scaffy none scaffy templates and catalog
 scripts cloud the gate and ops scripts; cloud-path-escape-check.sh declares scripts/** (dr-w26-s4), so cloud.yml dispatches on it
 templates cloud,go project templates both suites read
 tooling none standalone tooling trees

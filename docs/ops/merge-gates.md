@@ -436,8 +436,8 @@ done | wc -l
 - **37 of those 42 also run on `pull_request`.** These are the ones the incident
   is about: you saw the red before merging, it had no merge authority, and it
   moved onto main anyway.
-- **5 are push-only** — `cli-release`, `deploy`, `release-artifact`, `release`,
-  `scaffy-catalog-drift`. They can red main with **no pre-merge signal at all**,
+- **5 were push-only**, including `cli-release`, `deploy`, `release-artifact` and
+  `release`. These can fail on main with **no pre-merge signal at all**,
   because they never appear on a PR to be read.
 - **9 are `pull_request`-only and never run on main**: `pr-task-gate`,
   `reland-check`, `architecture`, `twoslash`, `search-template-gates`,
@@ -772,7 +772,7 @@ gate scripts themselves and to the workflow file.
 ### The doc-gates roster (it is not two scripts)
 
 `doc-gates` is a single job (`Doc budgets + anchors`) whose name badly
-undersells it: it runs **31 steps labelled `(fails this job)`** plus the
+undersells it: it runs **30 steps labelled `(fails this job)`** plus the
 `(tripwire)` self-tests that prove a scanner still reds on a planted defect. A
 PR touching one `.ex` file runs all of them.
 
@@ -833,16 +833,15 @@ so its verdict is unaffected.) In workflow order:
 | 19 | Nil-polarity fail-closed gate | `scripts/nil-polarity-check.sh` (+ `--selftest`) |
 | 20 | Preview-env isolation | `scripts/preview-env-isolation-check.sh` (+ `--selftest`) |
 | 21 | PortableDoc render parity | `scripts/pd-parity-completeness.sh` |
-| 22 | Scaffy anchor drift | `bp scaffy validate` over `scaffy/commands/` (+ `--selftest`) |
-| 23 | Dependabot root drift | `scripts/dependabot-roots-check.sh` |
-| 24 | Silencer growth ratchet | `scripts/silencer-growth-ratchet.sh` |
-| 25 | repo-papers snapshot freshness | `node scripts/repo-papers-freshness.mjs` (+ its `(tripwire)` self-test step; added by #17151, 2026-09-09) |
-| 26 | Paper dialect ratchet | `scripts/paper-dialect-ratchet.sh` (+ its `(tripwire)` self-test step; shrink-only counts of text-keyed inline leaves and malformed widget items per in-repo paper corpus, with a non-vacuity floor that REFUSES rather than greens) |
-| 27 | Doc drift — links, routes, placeholders, runnable examples | `scripts/doc-drift-check.sh` (+ its `(tripwire)` self-test step; diff-scoped, landed by #18707 — see *When your PR touches a doc* below) |
-| 28 | Charter-corpus marker hygiene | `scripts/charter-corpus-hygiene-check.sh` (`--selftest`, then the check) over the `.claude/workflows/*-charter.md` corpus |
-| 29 | Charter adoption census | `deploy/charter-adoption-check.sh` (`--selftest`, then the check; the deploy-reliability charter's declared adoption set vs the set derived from `.github/workflows/`, red in both directions — D620) |
-| 30 | bp-command doc parse over docs/cli | `node tooling/doc-truth/verify-bp-commands.mjs` (`--selftest`, then the gate over `docs/cli/*.md`; the step carries its own glob FLOOR of 3 files, so a glob that expands to nothing FAILS and can never read as a pass) |
-| 31 | Setup doc fact check | `node tooling/doc-truth/setup-facts.mjs` (`node --test tooling/doc-truth/setup-facts.test.mjs`, then the check; env names, bp commands and flags in the setup docs, looked up in the server, deploy and CLI code; the defaults and numbers in its `NUMBER_FACTS` table, read from the Bicep template, deploy.sh, scripts and Elixir code) |
+| 22 | Dependabot root drift | `scripts/dependabot-roots-check.sh` |
+| 23 | Silencer growth ratchet | `scripts/silencer-growth-ratchet.sh` |
+| 24 | repo-papers snapshot freshness | `node scripts/repo-papers-freshness.mjs` (+ its `(tripwire)` self-test step; added by #17151, 2026-09-09) |
+| 25 | Paper dialect ratchet | `scripts/paper-dialect-ratchet.sh` (+ its `(tripwire)` self-test step; shrink-only counts of text-keyed inline leaves and malformed widget items per in-repo paper corpus, with a non-vacuity floor that REFUSES rather than greens) |
+| 26 | Doc drift — links, routes, placeholders, runnable examples | `scripts/doc-drift-check.sh` (+ its `(tripwire)` self-test step; diff-scoped, landed by #18707 — see *When your PR touches a doc* below) |
+| 27 | Charter-corpus marker hygiene | `scripts/charter-corpus-hygiene-check.sh` (`--selftest`, then the check) over the `.claude/workflows/*-charter.md` corpus |
+| 28 | Charter adoption census | `deploy/charter-adoption-check.sh` (`--selftest`, then the check; the deploy-reliability charter's declared adoption set vs the set derived from `.github/workflows/`, red in both directions — D620) |
+| 29 | bp-command doc parse over docs/cli | `node tooling/doc-truth/verify-bp-commands.mjs` (`--selftest`, then the gate over `docs/cli/*.md`; the step carries its own glob FLOOR of 3 files, so a glob that expands to nothing FAILS and can never read as a pass) |
+| 30 | Setup doc fact check | `node tooling/doc-truth/setup-facts.mjs` (`node --test tooling/doc-truth/setup-facts.test.mjs`, then the check; env names, bp commands and flags in the setup docs, looked up in the server, deploy and CLI code; the defaults and numbers in its `NUMBER_FACTS` table, read from the Bicep template, deploy.sh, scripts and Elixir code) |
 
 Run any of them locally with the same command CI uses — they are ordinary
 scripts, not workflow-only steps. `docs-anchors-check.sh` runs clean in ~50s
