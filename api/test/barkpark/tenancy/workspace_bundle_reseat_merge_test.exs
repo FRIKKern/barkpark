@@ -26,6 +26,7 @@ defmodule Barkpark.Tenancy.WorkspaceBundleReseatMergeTest do
   alias Barkpark.Tenancy.{Members, Membership}
   alias Barkpark.Tenancy.Auth, as: TenancyAuth
   alias Barkpark.Tenancy.WorkspaceBundle
+  alias Barkpark.Tenancy.WorkspaceBundle.{Archive, InvalidBundleError}
 
   @modes [:enforce, :observe, :operator]
 
@@ -114,6 +115,64 @@ defmodule Barkpark.Tenancy.WorkspaceBundleReseatMergeTest do
       assert [seat] = seats(f)
       assert seat.id == f.live.id
       assert seat.role == expected_role(@mode, @exported, @live)
+    end
+  end
+
+  # A malformed bundle: two seat rows share id X, which is R's live seat. One
+  # names re-seated P (who would adopt P's live id), the other Q. Without the
+  # check before adoption, Q's row would then take over R's seat.
+  test "operator: a bundle whose seat rows share an id is refused and no seat changes" do
+    f = fixture("member", "member")
+    r = user!()
+    q = user!()
+    {:ok, r_seat} = TenancyAuth.create_membership(f.ws.id, r.id, "member", "user")
+    {:ok, bundle} = WorkspaceBundle.export(f.ws.id)
+    {manifest, dumps} = Archive.unpack(bundle)
+
+    seat_rows =
+      dumps["workspace_memberships"]
+      |> String.replace(f.live.id, r_seat.id)
+      |> String.replace(r.id, q.id)
+
+    assert length(String.split(seat_rows, r_seat.id)) == 3
+    crafted = pack(manifest, Map.put(dumps, "workspace_memberships", seat_rows))
+    before = all_seats(f.ws.id)
+
+    error =
+      assert_raise InvalidBundleError, fn ->
+        WorkspaceBundle.import_bundle(crafted, opts(:operator, f))
+      end
+
+    assert error.code == "invalid_bundle"
+    assert error.message =~ "share a seat id"
+    assert all_seats(f.ws.id) == before
+  end
+
+  defp all_seats(ws_id) do
+    Repo.all(
+      from m in Membership,
+        where: m.workspace_id == ^ws_id,
+        order_by: m.id,
+        select: {m.id, m.principal_type, m.principal_id, m.role}
+    )
+  end
+
+  defp pack(manifest, dumps) do
+    dir = Archive.spill_dir()
+
+    files =
+      Map.new(dumps, fn {table, body} ->
+        path = Archive.spill_path(dir, table)
+        File.write!(path, body)
+        {table, path}
+      end)
+
+    path = Archive.pack(manifest, files, dir: dir)
+
+    try do
+      File.read!(path)
+    after
+      File.rm(path)
     end
   end
 end
