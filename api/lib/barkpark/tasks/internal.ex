@@ -173,6 +173,7 @@ defmodule Barkpark.Tasks.Internal do
         where: d.id == ^doc.id and d.rev == ^observed_rev,
         select: d
       )
+      |> Document.stamp_update(doc, new_rev, new_content)
 
     case Repo.update_all(query,
            set: [content: new_content, rev: new_rev, updated_at: DateTime.utc_now()]

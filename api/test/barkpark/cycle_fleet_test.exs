@@ -2408,6 +2408,9 @@ defmodule Barkpark.CycleFleetTest do
       successor_candidate =
         Enum.find(wave3_release_gate.receipt["papers"], &(&1["role"] == "successor"))
 
+      promoted_doc = Repo.get!(Document, successor_candidate["document_id"])
+      assert promoted_doc.field_revs["blocks"] == successor_candidate["candidate_id"]
+      assert promoted_doc.field_revs["title"] == promoted_doc.rev
       assert reader_authority.paper_revision_id == successor_candidate["candidate_id"]
       assert reader_authority.b1_experiment_id == b1_experiment.id
       assert reader_authority.b1_scope_receipt == b1_scope
@@ -2420,6 +2423,10 @@ defmodule Barkpark.CycleFleetTest do
         })
 
       assert {:ok, rolled_back} = CycleFleet.rollback_correction(scope, rollback_attrs)
+      restored_doc = Repo.reload!(promoted_doc)
+      assert restored_doc.rev == successor_candidate["base_document_rev"]
+      assert restored_doc.field_revs["blocks"] == restored_doc.rev
+      assert restored_doc.field_revs["title"] == restored_doc.rev
 
       assert {:error, :stale_promotion_head} =
                CycleFleet.promote_correction(

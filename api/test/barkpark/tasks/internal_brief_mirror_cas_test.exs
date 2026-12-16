@@ -115,6 +115,10 @@ defmodule Barkpark.Tasks.InternalBriefMirrorCasTest do
 
       stored = reload(doc)
 
+      assert stored.field_revs["description"] == stored.rev
+      assert stored.field_revs["brief"] == stored.rev
+      assert stored.field_revs["acceptance_criteria"] == doc.rev
+
       assert stored.content["description"] == "THE REPLACEMENT RUNBOOK",
              "the write itself did not land — nothing below this line means anything"
 

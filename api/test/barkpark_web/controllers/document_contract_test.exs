@@ -156,6 +156,36 @@ defmodule BarkparkWeb.DocumentContractTest do
     refute Map.has_key?(echo["_fieldRevs"], "secret")
   end
 
+  test "legacy rows fall back to the document revision only for visible 0.2 fields" do
+    body = %{"mutations" => [%{"createOrReplace" => @attrs, "publish" => true}]}
+    assert json_response(mutate(request(nil), body), 200)
+    {:ok, doc} = Content.get_document("sample", "stampPost", "production")
+    Barkpark.Repo.update!(Ecto.Changeset.change(doc, field_revs: %{}))
+
+    shown = get(request("0.2", "reader"), @read <> "sample") |> json_response(200)
+    assert shown["result"]["_fieldRevs"] == %{"title" => doc.rev, "note" => doc.rev}
+    refute Map.has_key?(shown["result"], "secret")
+
+    listed = get(request("0.2", "reader"), @list <> "?fields=note") |> json_response(200)
+    assert [selected] = listed["result"]["documents"]
+    assert selected["_fieldRevs"] == %{"note" => doc.rev}
+
+    assert Barkpark.Repo.reload!(doc).field_revs == %{}
+
+    for conn <- [request("0.1"), request("0.2", nil), request("0.2", "site")] do
+      result = get(conn, @read <> "sample") |> json_response(200)
+      assert result["result"]["note"] == "A"
+      refute Map.has_key?(result["result"], "_fieldRevs")
+    end
+
+    Barkpark.Repo.update!(
+      Ecto.Changeset.change(doc, field_revs: %{"note" => "prior", "secret" => "hidden"})
+    )
+
+    partial = get(request("0.2", "reader"), @read <> "sample") |> json_response(200)
+    assert partial["result"]["_fieldRevs"] == %{"title" => doc.rev, "note" => "prior"}
+  end
+
   test "receipts cannot cross contract versions and invalid headers cannot replay a write" do
     send_write = fn version ->
       request(version) |> put_req_header("idempotency-key", "stamped") |> mutate()

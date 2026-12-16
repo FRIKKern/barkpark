@@ -9,6 +9,7 @@ defmodule Barkpark.Content.Document do
   """
   use Ecto.Schema
   import Ecto.Changeset
+  import Ecto.Query, only: [from: 2]
 
   alias Barkpark.Content.Envelope
 
@@ -231,25 +232,52 @@ defmodule Barkpark.Content.Document do
   # stamps its parent, a no-op keeps its stamp and removed keys disappear.
   defp stamp_fields(%{valid?: true, changes: %{rev: rev}} = changeset, base)
        when is_binary(rev) do
-    previous = fields(base.content, base.title)
-    current = fields(get_field(changeset, :content), get_field(changeset, :title))
-
-    stamps =
-      Map.new(current, fn {key, value} ->
-        stamp =
-          case Map.fetch(previous, key) do
-            # Rows written before field tracking have only a document revision.
-            {:ok, ^value} -> base.field_revs[key] || base.rev || rev
-            _ -> rev
-          end
-
-        {key, stamp}
-      end)
-
+    stamps = field_revs(base, rev, get_field(changeset, :content), get_field(changeset, :title))
     put_change(changeset, :field_revs, stamps)
   end
 
   defp stamp_fields(changeset, _base), do: changeset
+
+  @doc """
+  Add field revisions to a raw document update under its existing lock or rev fence.
+  Merge only changed and previously unstamped keys, dropping any removed fields.
+  """
+  def stamp_update(query, base, rev, content),
+    do: stamp_update(query, base, rev, content, base.title)
+
+  def stamp_update(query, base, rev, content, title) do
+    stamps = field_revs(base, rev, content, title)
+    changed = Map.reject(stamps, fn {key, stamp} -> base.field_revs[key] == stamp end)
+    removed = Map.keys(base.field_revs) |> Enum.reject(&Map.has_key?(stamps, &1))
+
+    from d in query,
+      update: [
+        set: [
+          field_revs:
+            fragment(
+              "(? || ?) - ?::text[]",
+              d.field_revs,
+              type(^changed, :map),
+              type(^removed, {:array, :string})
+            )
+        ]
+      ]
+  end
+
+  defp field_revs(base, rev, content, title) do
+    previous = fields(base.content, base.title)
+
+    Map.new(fields(content, title), fn {key, value} ->
+      stamp =
+        case Map.fetch(previous, key) do
+          # Rows written before field tracking have only a document revision.
+          {:ok, ^value} -> base.field_revs[key] || base.rev || rev
+          _ -> rev
+        end
+
+      {key, stamp}
+    end)
+  end
 
   defp fields(content, title) do
     fields = content || %{}

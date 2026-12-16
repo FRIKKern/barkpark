@@ -117,8 +117,19 @@ defmodule Barkpark.Content.Envelope do
   def with_field_revs(rendered, doc, version),
     do: with_field_revs(rendered, doc, version, rendered)
 
-  def with_field_revs(result, doc, :v0_2, visible),
-    do: Map.put(result, "_fieldRevs", Map.take(doc.field_revs, Map.keys(visible)))
+  def with_field_revs(result, doc, :v0_2, visible) do
+    # A pre-tracking row has only its document revision. Intersect the visible
+    # keys with stored fields so neither system keys nor computed values get stamps.
+    content = doc.content || %{}
+
+    stamps =
+      for {key, _} <- drop_reserved(visible),
+          Map.has_key?(content, key) or (key == "title" and not is_nil(doc.title)),
+          into: %{},
+          do: {key, doc.field_revs[key] || doc.rev}
+
+    Map.put(result, "_fieldRevs", stamps)
+  end
 
   def with_field_revs(result, _doc, _version, _visible), do: result
 
