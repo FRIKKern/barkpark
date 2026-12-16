@@ -39,6 +39,11 @@ defmodule BarkparkWeb.Studio.StudioLive.RemovedRows do
   (task-6adfb6c15f80a37d), and in an object field at the document's top
   level (task-d57d28d8d8ba2363).
 
+  A rich text inside such a row is never walked as rows (`rows?/3`): A's
+  spans are re-keyed as A types. One A did not type in (A's is the base's)
+  takes theirs whole (task-cc82b4c07b5a8c1f): B's move of its paragraphs
+  stands, and A's editor is told of it.
+
   When in doubt the field keeps its clash, as before the walk (#31264
   review): a row B removed that A changed where the banner cannot say it
   (below its own strings, as in a sub-item or its rich text) stays as A has
@@ -217,7 +222,11 @@ defmodule BarkparkWeb.Studio.StudioLive.RemovedRows do
   defp inner(row, %{} = b, %{} = t, fun) do
     Map.new(row, fn
       {k, v} when is_list(v) ->
-        if rows?(v, b[k], t[k]), do: {k, fun.(v, b[k], t[k])}, else: {k, v}
+        cond do
+          rows?(v, b[k], t[k]) -> {k, fun.(v, b[k], t[k])}
+          untyped_text?(v, b[k], t[k]) -> {k, t[k]}
+          true -> {k, v}
+        end
 
       # An object in the row (task-6adfb6c15f80a37d): the lists in it.
       {k, %{} = v} ->
@@ -237,9 +246,17 @@ defmodule BarkparkWeb.Studio.StudioLive.RemovedRows do
   defp rows?(mine, base, theirs) do
     lists = [mine, base, theirs]
 
-    Enum.all?(lists, &is_list/1) and
-      not Enum.any?(lists, fn l -> Enum.any?(l, &match?(%{"_type" => "block"}, &1)) end)
+    Enum.all?(lists, &is_list/1) and not Enum.any?(lists, &text?/1)
   end
+
+  # A rich text A did not type in (task-cc82b4c07b5a8c1f): A's Portable
+  # Text is the base's, so theirs (B's move of its paragraphs, or B's words)
+  # is taken whole, and `RichTextRemote.push/3` puts it in A's editor. One A
+  # typed in stays as A has it (`rows?/3`).
+  defp untyped_text?(mine, base, theirs),
+    do: mine == base and is_list(theirs) and mine != theirs and (text?(mine) or text?(theirs))
+
+  defp text?(blocks), do: Enum.any?(blocks, &match?(%{"_type" => "block"}, &1))
 
   # The rows `mine` and `base` both hold come in the same order in each.
   defp same_order?(mine, base) do
