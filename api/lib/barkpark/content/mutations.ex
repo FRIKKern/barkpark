@@ -1054,7 +1054,7 @@ defmodule Barkpark.Content.Mutations do
   # answers with, and otherwise a 412 naming the draft, as delete answers it.
   defp apply_one(%{"publish" => %{"id" => id, "type" => type} = op}, dataset, opts) do
     {after_noop_create?, opts} = Keyword.pop(opts, :after_create_if_not_exists_noop, false)
-    expected = if_rev(op)
+    expected = publish_if_rev(op)
 
     case Content.publish_document(
            id,
@@ -2365,14 +2365,15 @@ defmodule Barkpark.Content.Mutations do
     end)
   end
 
-  defp if_rev(%{} = attrs) do
+  defp if_rev(%{} = attrs), do: attrs["ifRevisionID"] || attrs["ifMatch"]
+  defp if_rev(_), do: nil
+
+  defp publish_if_rev(%{} = attrs) do
     case Map.get(attrs, "ifRevisionID") do
       nil -> Map.get(attrs, "ifMatch")
       value -> value
     end
   end
-
-  defp if_rev(_), do: nil
 
   # [ifmatch-unfenced-update] Thread the client-asserted rev into the writer's
   # opts so its UPDATE branch can fence `WHERE rev = expected` (see
