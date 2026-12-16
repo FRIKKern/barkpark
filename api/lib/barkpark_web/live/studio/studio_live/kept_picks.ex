@@ -46,8 +46,18 @@ defmodule BarkparkWeb.Studio.StudioLive.KeptPicks do
 
   Where the store holds another value than the page drew, the widget is
   drawn again from it (`editor_pick_gens`, a part of its wrapper id), so the
-  page shows it and posts it as drawn from then on. A nested reference or
-  image (in an object or a row) is not read here.
+  page shows it and posts it as drawn from then on.
+
+  A reference or image nested in an object or an array row
+  (`CompositeField`) posts its name and the value it was drawn with
+  (`_bp_drawn_in[]`). Posted as drawn, where the socket's form holds another
+  value there, in a post that is not a change of it, it is left out of the
+  post: the fold keeps the form's value for it (`nested/2`), and
+  `ObjectRebase` reads it as untouched (task-7d380466631c886a). After a
+  rejoin, A's key in the body wrote A's old nested picks over B's. Its
+  widget's wrapper id is keyed by its value, so the page draws it again
+  whenever the form's value moves: a pick on it is posted as another value
+  than drawn, and written.
 
   A pick made on the widget drawn from the socket's form (posted as another
   value than drawn, drawn as the form holds it, on the drawing the socket
@@ -66,6 +76,7 @@ defmodule BarkparkWeb.Studio.StudioLive.KeptPicks do
   alias BarkparkWeb.Studio.StudioLive.{Path, PostIdentity}
 
   @types ~w(reference image)
+  @nested "_bp_drawn_in"
 
   @doc """
   `fun`'s handling of the page's post `params` on `socket`, with each pick
@@ -75,6 +86,7 @@ defmodule BarkparkWeb.Studio.StudioLive.KeptPicks do
   def through(params, socket, fun) do
     schema = socket.assigns[:editor_schema]
     form = socket.assigns[:editor_form] || %{}
+    params = nested(params, socket)
     drawn = params["_bp_drawn"]
     drawing = params["_bp_drawn_at"]
     at = picked_on(params, socket)
@@ -94,6 +106,66 @@ defmodule BarkparkWeb.Studio.StudioLive.KeptPicks do
         {:reply, reply, socket |> done() |> redraw(dropped) |> wrote(params, {drawn, at})}
     end
   end
+
+  # Each nested reference or image the page posted as its widget was drawn,
+  # where the socket's form holds another value at that place and the post
+  # is not a change of it, left out of the post. A forged `_bp_drawn_in`
+  # can only keep a nested value from being written, never write one.
+  defp nested(params, socket) do
+    {marks, params} = Map.pop(params, @nested)
+    schema = socket.assigns[:editor_schema]
+    form = socket.assigns[:editor_form] || %{}
+    target = params["_target"]
+
+    marks
+    |> List.wrap()
+    |> Enum.reduce(params, fn mark, acc ->
+      with {:ok, [name, drawn]} when is_binary(name) and is_binary(drawn) <- decode(mark),
+           true <- target != [name],
+           ^drawn <- Map.get(acc, name),
+           [_, _ | _] = path <- Path.parse_path(name),
+           %{"type" => type} when type in @types <- Path.field_at(fields(schema), path, form),
+           {:ok, now} <- form_at(form, path, row_keys(name, acc)),
+           true <- drawn(type, now) != drawn do
+        Map.delete(acc, name)
+      else
+        _ -> acc
+      end
+    end)
+  end
+
+  defp decode(mark) when is_binary(mark), do: Jason.decode(mark)
+  defp decode(_mark), do: :error
+
+  # The `_key` the post gives each row on the way to `name`, by the row's
+  # index in it: `doc[items][0].ref` reads `doc[items][0]._key`.
+  defp row_keys(name, params) do
+    ~r/\[\d+\]/
+    |> Regex.scan(name, return: :index)
+    |> Enum.map(fn [{at, len}] -> Map.get(params, binary_part(name, 0, at + len) <> "._key") end)
+  end
+
+  # The form's value at `path`: a row by the `_key` the post gives it, a
+  # keyless one by its index. `:error` where the form has no such object or
+  # row (removed, or another): the post is left as it is.
+  defp form_at(value, [last], _keys) when is_binary(last) and is_map(value),
+    do: {:ok, Map.get(value, last)}
+
+  defp form_at(value, [name | rest], keys) when is_binary(name) and is_map(value),
+    do: form_at(Map.get(value, name), rest, keys)
+
+  defp form_at(rows, [i | rest], [key | keys]) when is_integer(i) and is_list(rows) do
+    row =
+      if is_binary(key) and key != "",
+        do: Enum.find(rows, &(is_map(&1) and Map.get(&1, "_key") == key)),
+        else: Enum.at(rows, i)
+
+    if is_map(row) and (key not in [nil, ""] or Map.get(row, "_key") in [nil, ""]),
+      do: form_at(row, rest, keys),
+      else: :error
+  end
+
+  defp form_at(_value, _path, _keys), do: :error
 
   @doc false
   # `own`: this document's picks kept for the drawing on the page now, and
