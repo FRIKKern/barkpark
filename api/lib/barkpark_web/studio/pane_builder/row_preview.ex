@@ -32,6 +32,19 @@ defmodule BarkparkWeb.Studio.PaneBuilder.RowPreview do
     end
   end
 
+  # The ids a preview reads for a reference target, first found wins. The
+  # desk's drafts perspective asks for the draft first (J23). At
+  # `?perspective=published` only the published version counts, as the
+  # TanStack Studio's `publishedListQuery`: a target never published is
+  # missing, not its draft (task-dc7869e8f689d9cc). Otherwise published first.
+  def target_keys(opts) do
+    cond do
+      opts[:perspective] == :published -> &[&1]
+      opts[:prefer_draft_targets] -> &["drafts." <> &1, &1]
+      true -> &[&1, "drafts." <> &1]
+    end
+  end
+
   def preview_value(_doc, nil), do: nil
 
   def preview_value(doc, field) when is_binary(field),

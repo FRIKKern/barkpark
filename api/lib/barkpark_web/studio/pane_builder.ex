@@ -15,7 +15,7 @@ defmodule BarkparkWeb.Studio.PaneBuilder do
   use Gettext, backend: BarkparkWeb.Gettext
 
   import BarkparkWeb.Studio.PaneBuilder.RowPreview,
-    only: [schema_list_preview: 1, preview_value: 2, row_meta: 2]
+    only: [schema_list_preview: 1, preview_value: 2, row_meta: 2, target_keys: 1]
 
   alias Barkpark.{Content, Structure}
   alias Barkpark.Content.Graph
@@ -1293,13 +1293,10 @@ defmodule BarkparkWeb.Studio.PaneBuilder do
     end
   end
 
-  # Batch preview targets per reference depth. Desk selects the draft first
-  # when its perspective shows drafts.
+  # Batch preview targets per reference depth, in `target_keys/1`'s order.
   defp preview_targets(docs, specs, dataset, opts) do
     rows = Enum.map(docs, &{specs, preview_root(&1)})
-
-    keys =
-      if opts[:prefer_draft_targets], do: &["drafts." <> &1, &1], else: &[&1, "drafts." <> &1]
+    keys = target_keys(opts)
 
     PreviewText.targets(rows, fn ids ->
       read_scope = scope(opts)
