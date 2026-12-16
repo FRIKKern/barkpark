@@ -1155,11 +1155,15 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
 
   # A key in an object is written as `Forms.unset/0`, which the save reads
   # as unset: a key left out would be kept as stored, and a nil is a stored
-  # null the form drew back.
+  # null the form drew back. A row of a list of codes (`arrayOf` a codelist)
+  # is dropped from the list, as TanStack does; the last one leaves `[]`.
   defp unset_at(doc, path) do
     {parent, [key]} = Enum.split(path, -1)
 
     case value_at(doc, parent) do
+      list when is_list(list) and is_integer(key) ->
+        put_at(doc, parent, List.delete_at(list, key))
+
       %{} = map when not is_struct(map) ->
         left = Map.put(map, key, Forms.unset())
 
