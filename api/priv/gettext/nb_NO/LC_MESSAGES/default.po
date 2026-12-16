@@ -22,25 +22,25 @@ msgstr[0] "%{count} advarsel — publisering er fortsatt tillatt"
 msgstr[1] "%{count} advarsler — publisering er fortsatt tillatt"
 
 #: lib/barkpark_web/live/studio/desk/doc_footer.ex:240
-#: lib/barkpark_web/studio/pane_builder.ex:1226
+#: lib/barkpark_web/studio/pane_builder.ex:1225
 #, elixir-autogen, elixir-format
 msgid "%{n}d ago"
 msgstr "for %{n} d siden"
 
 #: lib/barkpark_web/live/studio/desk/doc_footer.ex:239
-#: lib/barkpark_web/studio/pane_builder.ex:1225
+#: lib/barkpark_web/studio/pane_builder.ex:1224
 #, elixir-autogen, elixir-format
 msgid "%{n}h ago"
 msgstr "for %{n} t siden"
 
 #: lib/barkpark_web/live/studio/desk/doc_footer.ex:238
-#: lib/barkpark_web/studio/pane_builder.ex:1224
+#: lib/barkpark_web/studio/pane_builder.ex:1223
 #, elixir-autogen, elixir-format
 msgid "%{n}m ago"
 msgstr "for %{n} min siden"
 
 #: lib/barkpark_web/live/studio/desk/doc_footer.ex:241
-#: lib/barkpark_web/studio/pane_builder.ex:1227
+#: lib/barkpark_web/studio/pane_builder.ex:1226
 #, elixir-autogen, elixir-format
 msgid "%{n}mo ago"
 msgstr "for %{n} mnd siden"
@@ -376,7 +376,7 @@ msgstr "Uten tittel"
 msgid "Untitled %{type} · %{tail}"
 msgstr "%{type} uten tittel · %{tail}"
 
-#: lib/barkpark_web/studio/pane_builder.ex:1215
+#: lib/barkpark_web/studio/pane_builder.ex:1214
 #, elixir-autogen, elixir-format
 msgid "Updated %{ago}"
 msgstr "Oppdatert %{ago}"
@@ -553,7 +553,7 @@ msgid "it covers %{scope}"
 msgstr "den dekker %{scope}"
 
 #: lib/barkpark_web/live/studio/desk/doc_footer.ex:237
-#: lib/barkpark_web/studio/pane_builder.ex:1223
+#: lib/barkpark_web/studio/pane_builder.ex:1222
 #, elixir-autogen, elixir-format
 msgid "just now"
 msgstr "akkurat nå"
@@ -10452,17 +10452,11 @@ msgstr "«+» har allerede laget et utkast uten tittel (%{type}) — åpner det 
 msgid "this item"
 msgstr "dette elementet"
 
-#: lib/barkpark_web/studio/pane_builder.ex:1192
+#: lib/barkpark_web/studio/pane_builder.ex:1191
 #, elixir-autogen, elixir-format
 msgctxt "type word"
 msgid "book"
 msgstr "bok"
-
-#: lib/barkpark_web/studio/pane_builder.ex:1187
-#, elixir-autogen, elixir-format
-msgctxt "type word"
-msgid "command"
-msgstr "kommando"
 
 #: lib/barkpark_web/studio/pane_builder.ex:1183
 #, elixir-autogen, elixir-format
@@ -10488,7 +10482,7 @@ msgctxt "type word"
 msgid "form submission"
 msgstr "skjemainnsending"
 
-#: lib/barkpark_web/studio/pane_builder.ex:1190
+#: lib/barkpark_web/studio/pane_builder.ex:1189
 #, elixir-autogen, elixir-format
 msgctxt "type word"
 msgid "listener"
@@ -10530,19 +10524,19 @@ msgctxt "type word"
 msgid "session"
 msgstr "økt"
 
-#: lib/barkpark_web/studio/pane_builder.ex:1188
+#: lib/barkpark_web/studio/pane_builder.ex:1187
 #, elixir-autogen, elixir-format
 msgctxt "type word"
 msgid "sheet"
 msgstr "regneark"
 
-#: lib/barkpark_web/studio/pane_builder.ex:1189
+#: lib/barkpark_web/studio/pane_builder.ex:1188
 #, elixir-autogen, elixir-format
 msgctxt "type word"
 msgid "task"
 msgstr "oppgave"
 
-#: lib/barkpark_web/studio/pane_builder.ex:1191
+#: lib/barkpark_web/studio/pane_builder.ex:1190
 #, elixir-autogen, elixir-format
 msgctxt "type word"
 msgid "ticket"
@@ -10865,7 +10859,7 @@ msgstr "Den tilgangen er ikke lenger aktiv."
 #: lib/barkpark_web/live/studio/studio_live/handlers/history.ex:205
 #: lib/barkpark_web/live/studio/studio_live/refused_save.ex:473
 #: lib/barkpark_web/live/studio/studio_live/shared.ex:1045
-#: lib/barkpark_web/studio/caps.ex:1078
+#: lib/barkpark_web/studio/caps.ex:1087
 #, elixir-autogen, elixir-format
 msgid "Your role can edit drafts but cannot publish, unpublish or delete published documents. Ask a workspace admin."
 msgstr "Rollen din kan redigere utkast, men ikke publisere, avpublisere eller slette publiserte dokumenter. Spør en administrator i arbeidsområdet."
@@ -12485,8 +12479,8 @@ msgid_plural "%{count} warnings"
 msgstr[0] "1 advarsel"
 msgstr[1] "%{count} advarsler"
 
-#: lib/barkpark_web/components/content_preview.ex:47
 #: lib/barkpark/plugins/onixedit/web/onix_preview.ex:27
+#: lib/barkpark_web/components/content_preview.ex:47
 #, elixir-autogen, elixir-format
 msgid "1 byte"
 msgid_plural "%{count} bytes"
@@ -16690,14 +16684,14 @@ msgstr "Merk som løst"
 msgid "Could not update the comment"
 msgstr "Kunne ikke oppdatere kommentaren"
 
-#: lib/barkpark_web/studio/caps.ex:1059
+#: lib/barkpark_web/studio/caps.ex:1068
 #, elixir-autogen, elixir-format
 msgctxt "desk access"
 msgid "Could not verify access right now. Retry in a moment."
 msgstr "Kunne ikke sjekke tilgangen akkurat nå. Prøv igjen om litt."
 
 #: lib/barkpark_web/live/studio/desk/bulk_run.ex:121
-#: lib/barkpark_web/studio/caps.ex:1050
+#: lib/barkpark_web/studio/caps.ex:1059
 #, elixir-autogen, elixir-format
 msgid "You don't have access to do that."
 msgstr "Du har ikke tilgang til å gjøre det."

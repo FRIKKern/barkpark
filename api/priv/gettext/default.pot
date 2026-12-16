@@ -19,25 +19,25 @@ msgstr[0] ""
 msgstr[1] ""
 
 #: lib/barkpark_web/live/studio/desk/doc_footer.ex:240
-#: lib/barkpark_web/studio/pane_builder.ex:1226
+#: lib/barkpark_web/studio/pane_builder.ex:1225
 #, elixir-autogen, elixir-format
 msgid "%{n}d ago"
 msgstr ""
 
 #: lib/barkpark_web/live/studio/desk/doc_footer.ex:239
-#: lib/barkpark_web/studio/pane_builder.ex:1225
+#: lib/barkpark_web/studio/pane_builder.ex:1224
 #, elixir-autogen, elixir-format
 msgid "%{n}h ago"
 msgstr ""
 
 #: lib/barkpark_web/live/studio/desk/doc_footer.ex:238
-#: lib/barkpark_web/studio/pane_builder.ex:1224
+#: lib/barkpark_web/studio/pane_builder.ex:1223
 #, elixir-autogen, elixir-format
 msgid "%{n}m ago"
 msgstr ""
 
 #: lib/barkpark_web/live/studio/desk/doc_footer.ex:241
-#: lib/barkpark_web/studio/pane_builder.ex:1227
+#: lib/barkpark_web/studio/pane_builder.ex:1226
 #, elixir-autogen, elixir-format
 msgid "%{n}mo ago"
 msgstr ""
@@ -373,7 +373,7 @@ msgstr ""
 msgid "Untitled %{type} · %{tail}"
 msgstr ""
 
-#: lib/barkpark_web/studio/pane_builder.ex:1215
+#: lib/barkpark_web/studio/pane_builder.ex:1214
 #, elixir-autogen, elixir-format
 msgid "Updated %{ago}"
 msgstr ""
@@ -550,7 +550,7 @@ msgid "it covers %{scope}"
 msgstr ""
 
 #: lib/barkpark_web/live/studio/desk/doc_footer.ex:237
-#: lib/barkpark_web/studio/pane_builder.ex:1223
+#: lib/barkpark_web/studio/pane_builder.ex:1222
 #, elixir-autogen, elixir-format
 msgid "just now"
 msgstr ""
@@ -10449,16 +10449,10 @@ msgstr ""
 msgid "this item"
 msgstr ""
 
-#: lib/barkpark_web/studio/pane_builder.ex:1192
+#: lib/barkpark_web/studio/pane_builder.ex:1191
 #, elixir-autogen, elixir-format
 msgctxt "type word"
 msgid "book"
-msgstr ""
-
-#: lib/barkpark_web/studio/pane_builder.ex:1187
-#, elixir-autogen, elixir-format
-msgctxt "type word"
-msgid "command"
 msgstr ""
 
 #: lib/barkpark_web/studio/pane_builder.ex:1183
@@ -10485,7 +10479,7 @@ msgctxt "type word"
 msgid "form submission"
 msgstr ""
 
-#: lib/barkpark_web/studio/pane_builder.ex:1190
+#: lib/barkpark_web/studio/pane_builder.ex:1189
 #, elixir-autogen, elixir-format
 msgctxt "type word"
 msgid "listener"
@@ -10527,19 +10521,19 @@ msgctxt "type word"
 msgid "session"
 msgstr ""
 
-#: lib/barkpark_web/studio/pane_builder.ex:1188
+#: lib/barkpark_web/studio/pane_builder.ex:1187
 #, elixir-autogen, elixir-format
 msgctxt "type word"
 msgid "sheet"
 msgstr ""
 
-#: lib/barkpark_web/studio/pane_builder.ex:1189
+#: lib/barkpark_web/studio/pane_builder.ex:1188
 #, elixir-autogen, elixir-format
 msgctxt "type word"
 msgid "task"
 msgstr ""
 
-#: lib/barkpark_web/studio/pane_builder.ex:1191
+#: lib/barkpark_web/studio/pane_builder.ex:1190
 #, elixir-autogen, elixir-format
 msgctxt "type word"
 msgid "ticket"
@@ -10862,7 +10856,7 @@ msgstr ""
 #: lib/barkpark_web/live/studio/studio_live/handlers/history.ex:205
 #: lib/barkpark_web/live/studio/studio_live/refused_save.ex:473
 #: lib/barkpark_web/live/studio/studio_live/shared.ex:1045
-#: lib/barkpark_web/studio/caps.ex:1078
+#: lib/barkpark_web/studio/caps.ex:1087
 #, elixir-autogen, elixir-format
 msgid "Your role can edit drafts but cannot publish, unpublish or delete published documents. Ask a workspace admin."
 msgstr ""
@@ -16685,14 +16679,14 @@ msgstr ""
 msgid "Could not update the comment"
 msgstr ""
 
-#: lib/barkpark_web/studio/caps.ex:1059
+#: lib/barkpark_web/studio/caps.ex:1068
 #, elixir-autogen, elixir-format
 msgctxt "desk access"
 msgid "Could not verify access right now. Retry in a moment."
 msgstr ""
 
 #: lib/barkpark_web/live/studio/desk/bulk_run.ex:121
-#: lib/barkpark_web/studio/caps.ex:1050
+#: lib/barkpark_web/studio/caps.ex:1059
 #, elixir-autogen, elixir-format
 msgid "You don't have access to do that."
 msgstr ""

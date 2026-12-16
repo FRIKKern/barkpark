@@ -1184,7 +1184,6 @@ defmodule BarkparkWeb.Studio.PaneBuilder do
       "mediaAsset" => pgettext("type word", "media asset"),
       "mediaCollection" => pgettext("type word", "media collection"),
       "quiz" => pgettext("type word", "quiz"),
-      "command" => pgettext("type word", "command"),
       "sheet" => pgettext("type word", "sheet"),
       "task" => pgettext("type word", "task"),
       "listener" => pgettext("type word", "listener"),
