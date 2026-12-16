@@ -73,7 +73,7 @@ defmodule BarkparkWeb.Studio.StudioLive.KeptPicks do
   import Phoenix.Component, only: [assign: 2]
 
   alias BarkparkWeb.Components.FieldInputs
-  alias BarkparkWeb.Studio.StudioLive.{Path, PostIdentity}
+  alias BarkparkWeb.Studio.StudioLive.{Path, PostedRows, PostIdentity}
 
   @types ~w(reference image)
   @nested "_bp_drawn_in"
@@ -109,13 +109,17 @@ defmodule BarkparkWeb.Studio.StudioLive.KeptPicks do
 
   # Each nested reference or image the page posted as its widget was drawn,
   # where the socket's form holds another value at that place and the post
-  # is not a change of it, left out of the post. A forged `_bp_drawn_in`
-  # can only keep a nested value from being written, never write one.
+  # is not a change of it, left out of the post. The place is the row the
+  # fold writes the leaf to (`PostedRows`), and its field is read there: a
+  # typed row B moved is read as its own member, not as the one now at its
+  # old index (#37010 r1 review, P1). A forged `_bp_drawn_in` can only keep
+  # a nested value from being written, never write one.
   defp nested(params, socket) do
     {marks, params} = Map.pop(params, @nested)
     schema = socket.assigns[:editor_schema]
     form = socket.assigns[:editor_form] || %{}
     target = params["_target"]
+    keys = PostedRows.keys(params)
 
     marks
     |> List.wrap()
@@ -123,9 +127,10 @@ defmodule BarkparkWeb.Studio.StudioLive.KeptPicks do
       with {:ok, [name, drawn]} when is_binary(name) and is_binary(drawn) <- decode(mark),
            true <- target != [name],
            ^drawn <- Map.get(acc, name),
-           [_, _ | _] = path <- Path.parse_path(name),
+           [_, _ | _] = posted <- Path.parse_path(name),
+           {:ok, path} <- now_path(posted, [], [], {keys, form}),
            %{"type" => type} when type in @types <- Path.field_at(fields(schema), path, form),
-           {:ok, now} <- form_at(form, path, row_keys(name, acc)),
+           {:ok, now} <- value_at(form, path),
            true <- drawn(type, now) != drawn do
         Map.delete(acc, name)
       else
@@ -137,35 +142,48 @@ defmodule BarkparkWeb.Studio.StudioLive.KeptPicks do
   defp decode(mark) when is_binary(mark), do: Jason.decode(mark)
   defp decode(_mark), do: :error
 
-  # The `_key` the post gives each row on the way to `name`, by the row's
-  # index in it: `doc[items][0].ref` reads `doc[items][0]._key`.
-  defp row_keys(name, params) do
-    ~r/\[\d+\]/
-    |> Regex.scan(name, return: :index)
-    |> Enum.map(fn [{at, len}] -> Map.get(params, binary_part(name, 0, at + len) <> "._key") end)
+  # The posted path with each row index the index that row has in the form
+  # now: a keyed row by its `_key`, as the fold finds it (duplicate keys
+  # included, `PostedRows.index/5`), a keyless one at its index over a
+  # keyless row. `:error` where the form holds no such row: the post is left
+  # as it is.
+  defp now_path([], _posted, now, _ctx), do: {:ok, Enum.reverse(now)}
+
+  defp now_path([i | rest], posted, now, {keys, form} = ctx) when is_integer(i) do
+    posted = [i | posted]
+
+    with {:ok, rows} when is_list(rows) <- value_at(form, Enum.reverse(now)),
+         j when is_integer(j) <- row_now(rows, i, Enum.reverse(posted), keys) do
+      now_path(rest, posted, [j | now], ctx)
+    else
+      _ -> :error
+    end
   end
 
-  # The form's value at `path`: a row by the `_key` the post gives it, a
-  # keyless one by its index. `:error` where the form has no such object or
-  # row (removed, or another): the post is left as it is.
-  defp form_at(value, [last], _keys) when is_binary(last) and is_map(value),
-    do: {:ok, Map.get(value, last)}
+  defp now_path([seg | rest], posted, now, ctx),
+    do: now_path(rest, [seg | posted], [seg | now], ctx)
 
-  defp form_at(value, [name | rest], keys) when is_binary(name) and is_map(value),
-    do: form_at(Map.get(value, name), rest, keys)
+  defp row_now(rows, i, at, keys) do
+    case Map.fetch(keys, at) do
+      {:ok, key} ->
+        PostedRows.index(rows, key, i, keys, Enum.drop(at, -1))
 
-  defp form_at(rows, [i | rest], [key | keys]) when is_integer(i) and is_list(rows) do
-    row =
-      if is_binary(key) and key != "",
-        do: Enum.find(rows, &(is_map(&1) and Map.get(&1, "_key") == key)),
-        else: Enum.at(rows, i)
-
-    if is_map(row) and (key not in [nil, ""] or Map.get(row, "_key") in [nil, ""]),
-      do: form_at(row, rest, keys),
-      else: :error
+      :error ->
+        case Enum.at(rows, i) do
+          %{} = row -> if Map.get(row, "_key") in [nil, ""], do: i
+          _ -> nil
+        end
+    end
   end
 
-  defp form_at(_value, _path, _keys), do: :error
+  # The form's value at `path`; a subfield the object does not hold is nil.
+  defp value_at(form, path) do
+    Enum.reduce_while(path, {:ok, form}, fn
+      seg, {:ok, %{} = acc} when is_binary(seg) -> {:cont, {:ok, Map.get(acc, seg)}}
+      i, {:ok, acc} when is_integer(i) and is_list(acc) -> {:cont, {:ok, Enum.at(acc, i)}}
+      _, _ -> {:halt, :error}
+    end)
+  end
 
   @doc false
   # `own`: this document's picks kept for the drawing on the page now, and

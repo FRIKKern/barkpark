@@ -60,6 +60,26 @@ defmodule BarkparkWeb.Studio.NestedKeptPicksTest do
                 "fields" => pick_fields.("ref")
               }
             ]
+          },
+          # Typed rows (Sanity's page builder): a card with picks, a note.
+          %{
+            "name" => "mixed",
+            "title" => "Mixed",
+            "type" => "arrayOf",
+            "of" => [
+              %{
+                "type" => "composite",
+                "name" => "card",
+                "title" => "Card",
+                "fields" => pick_fields.("ref")
+              },
+              %{
+                "type" => "composite",
+                "name" => "note",
+                "title" => "Note",
+                "fields" => [%{"name" => "label", "title" => "Label", "type" => "string"}]
+              }
+            ]
           }
         ]
 
@@ -95,6 +115,21 @@ defmodule BarkparkWeb.Studio.NestedKeptPicksTest do
       Content.upsert_document(
         c.type,
         %{"doc_id" => "drafts." <> c.id, "title" => doc.title, "content" => content},
+        "production"
+      )
+  end
+
+  defp put_field(c, key, value) do
+    {doc, _, _} = Content.fetch_doc_with_draft(c.type, c.id, "production")
+
+    {:ok, _} =
+      Content.upsert_document(
+        c.type,
+        %{
+          "doc_id" => "drafts." <> c.id,
+          "title" => doc.title,
+          "content" => Map.put(doc.content, key, value)
+        },
         "production"
       )
   end
@@ -145,7 +180,7 @@ defmodule BarkparkWeb.Studio.NestedKeptPicksTest do
       for [tag] <- Regex.scan(~r/<input\b[^>]*>/, html),
           [_, name] <- [Regex.run(~r/\sname="([^"]*)"/, tag)],
           name = unescape(name),
-          String.starts_with?(name, ["doc[card]", "doc[items]", "_bp_drawn"]),
+          String.starts_with?(name, ["doc[card]", "doc[items]", "doc[mixed]", "_bp_drawn"]),
           value = (Regex.run(~r/\svalue="([^"]*)"/, tag, capture: :all_but_first) || [""]) |> hd(),
           do: {name, unescape(value)}
 
@@ -268,6 +303,71 @@ defmodule BarkparkWeb.Studio.NestedKeptPicksTest do
 
       post(a, [@card_ref], Map.put(page_form(a), @card_ref, old), %{})
       assert eventually(fn -> picks(c)[@card_ref] == old end), "A's pick back was dropped"
+    end
+
+    # #37010 r1 review, P1: B moved the card behind a row of another member
+    # type and picked new values in it. A's post names the card at its old
+    # index, where the form now holds the note; the fold writes the card's
+    # leaves to the card by its `_key`, so the pick is read there too.
+    test "#{surface} rejoin: a typed row B moved and picked in keeps B's picks", c do
+      old = c.id <> "-old"
+
+      card = fn ref_id, img ->
+        %{"_type" => "card", "_key" => "c1", "ref" => ref(ref_id), "pic" => img}
+      end
+
+      note = %{"_type" => "note", "_key" => "n1", "label" => "n"}
+      put_field(c, "mixed", [card.(old, @old_img), note])
+
+      a = tab(c, @surface)
+      form = page_form(a)
+      assert form["doc[mixed][0].ref"] == old
+      assert form["doc[mixed][0].pic"] =~ "image-old"
+      GenServer.stop(a.pid, :normal)
+      put_field(c, "mixed", [note, card.(c.id <> "-new", @new_img)])
+      a2 = rejoined(c, @surface)
+
+      body_key(a2, "body0 M1", form)
+      assert eventually(fn -> words(stored(c)["body"]) == ["body0 M1"] end)
+
+      moved = Enum.find(stored(c)["mixed"], &(&1["_key"] == "c1"))
+
+      assert FieldInputs.reference_id(moved["ref"]) == c.id <> "-new",
+             "A's stale pick was written over B's"
+
+      assert moved["pic"]["asset"]["_ref"] == "image-new", "A's stale image was written over B's"
+    end
+
+    # #37010 r1 review, P2: two rows share a `_key` (written past the API's
+    # checks). The fold writes each by its index while the form holds the
+    # key where the post gives it; the pick is read against that row, not
+    # the first row of the key.
+    test "#{surface} rejoin: a row of a shared key keeps B's picks", c do
+      old = c.id <> "-old"
+
+      row = fn ref_id, img ->
+        %{"_type" => "item", "_key" => "d", "ref" => ref(ref_id), "pic" => img}
+      end
+
+      put_field(c, "items", [row.(old, @old_img), row.(old, @old_img)])
+
+      a = tab(c, @surface)
+      form = page_form(a)
+      assert form["doc[items][1].ref"] == old
+      GenServer.stop(a.pid, :normal)
+      put_field(c, "items", [row.(old, @old_img), row.(c.id <> "-new", @new_img)])
+      a2 = rejoined(c, @surface)
+
+      body_key(a2, "body0 D1", form)
+      assert eventually(fn -> words(stored(c)["body"]) == ["body0 D1"] end)
+
+      [first, second] = stored(c)["items"]
+      assert FieldInputs.reference_id(first["ref"]) == old
+
+      assert FieldInputs.reference_id(second["ref"]) == c.id <> "-new",
+             "A's stale pick was written over B's"
+
+      assert second["pic"]["asset"]["_ref"] == "image-new", "A's stale image was written over B's"
     end
   end
 end
