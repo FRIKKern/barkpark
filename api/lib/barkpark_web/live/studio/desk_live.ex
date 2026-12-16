@@ -375,12 +375,13 @@ defmodule BarkparkWeb.Studio.DeskLive do
     views = Enum.map(views, &Map.put(&1, :follows, leader(&1, views)))
     base = Paths.studio_path(socket.assigns.scope_prefix, ["_desk"], dataset)
     # A pane that stays does not read again, so the title it read is kept here.
-    # Drop cached document pane titles on transition to a restricted viewer (or
+    # Document panes and tree lists can both be named by a private title.
+    # Drop cached titles on transition to a restricted viewer (or
     # a failed permission lookup) so neither FocusMode breadcrumbs nor
     # page_title reuse a writer's title.
     keep_ids =
       if drop_writer_state?,
-        do: for(%{id: id, pane: pane} <- views, pane.kind != :doc, do: id),
+        do: for(%{id: id, pane: pane} <- views, pane.kind not in [:doc, :list], do: id),
         else: Enum.map(views, & &1.id)
 
     titles = Map.take(socket.assigns.titles, keep_ids)
@@ -404,7 +405,7 @@ defmodule BarkparkWeb.Studio.DeskLive do
     socket = FocusMode.follow(socket, splat)
 
     kept_last_title =
-      unless last.pane.kind == :doc and viewer_restricted?,
+      unless last.pane.kind in [:doc, :list] and viewer_restricted?,
         do: kept_title(socket.assigns, last)
 
     socket = LiveRefresh.subscribe(socket, dataset)
@@ -1408,7 +1409,7 @@ defmodule BarkparkWeb.Studio.DeskLive do
 
       viewer ->
         Keyword.put(scope, :group_projection, fn type, docs ->
-          case Barkpark.Content.resolve_schema(type, dataset, scope) do
+          case ViewerClamp.list_schema(type, dataset, scope, viewer) do
             {:ok, schema} -> ViewerClamp.rows(docs, schema, viewer)
             _ -> []
           end

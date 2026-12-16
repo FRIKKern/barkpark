@@ -4,6 +4,7 @@ defmodule Barkpark.Search.DocumentsRetriever do
   @behaviour Barkpark.Search.Retriever
 
   import Ecto.Query
+  import Barkpark.Search.DocumentsRetriever.Vectors, only: [vec_match: 2, rank_vector: 1]
 
   import Barkpark.Content.Scope,
     only: [
@@ -122,7 +123,10 @@ defmodule Barkpark.Search.DocumentsRetriever do
     # match words inside private fields; everyone else matches the public
     # index, so a word that occurs only in a field they cannot read neither
     # matches nor moves the count.
-    index = text_index(Keyword.get(opts, :caller_context), type, Keyword.get(opts, :types))
+    index =
+      if opts[:omit_title],
+        do: :public_content,
+        else: text_index(Keyword.get(opts, :caller_context), type, Keyword.get(opts, :types))
 
     # A schema change that made a field restricted on a large type recomputes
     # the public vectors in batches after the write (task-9d83c3e0c3b8fabf).
@@ -235,7 +239,7 @@ defmodule Barkpark.Search.DocumentsRetriever do
       # `offset` walks the whole match without a repeat or a gap.
       {ranking_input, lead} =
         cond do
-          browse? or count <= pool ->
+          browse? or count <= pool or index == :public_content ->
             {base, []}
 
           offset + limit <= pool and filtered? ->
@@ -252,6 +256,8 @@ defmodule Barkpark.Search.DocumentsRetriever do
       # (task-722697f4650b2a21) used to run the ranking statement anyway, a
       # second evaluation of the whole match for an empty page.
       collapse = Keyword.get(opts, :collapse)
+      # Keep title-based ranking out of both the pool and the final page.
+      order = if index == :public_content, do: {:updated_at_desc, nil}, else: opts[:order]
 
       docs =
         cond do
@@ -264,7 +270,7 @@ defmodule Barkpark.Search.DocumentsRetriever do
           # page's groups are found. Without `collapse` nothing below changes.
           is_binary(collapse) ->
             ordered =
-              case Keyword.get(opts, :order) do
+              case order do
                 {spec, collation} ->
                   base
                   |> exclude(:order_by)
@@ -295,7 +301,7 @@ defmodule Barkpark.Search.DocumentsRetriever do
           # `?order=` sorts the whole match by a field instead of ranking it
           # (task-5ddc3e08684f0d48), so no ranking pool: `offset` pages the
           # match in that order, the id breaking ties.
-          order = Keyword.get(opts, :order) ->
+          order ->
             {spec, collation} = order
 
             base
@@ -1192,80 +1198,6 @@ defmodule Barkpark.Search.DocumentsRetriever do
     end
   end
 
-  # The full index is two vectors: the stored `search_vector` (every content
-  # string) and the names vector (the search title and the author slot, in
-  # English and folded; migration 20261014150000). A query matches when either
-  # vector holds it, each through its own GIN index. A query that needs several
-  # words is split per word by the caller (`words_dynamic/3`), so a word in the
-  # names vector and a word in the body still match together.
-  defp vec_match(:full, text),
-    do:
-      dynamic(
-        [d],
-        fragment(
-          "(?.search_vector @@ (?::text)::tsquery OR bp_search_names_vector(?.search_names_tsv, ?.title) @@ (?::text)::tsquery)",
-          d,
-          ^text,
-          d,
-          d,
-          ^text
-        )
-      )
-
-  # The public index is `coalesce(public_search_vector, <full index>)`, spelled
-  # as arms so each one is served by its own GIN index (the full vector's, the
-  # names vector's, and the partial one on the public vector). The coalesce
-  # form is not indexed, and made every non-admin search a filter scan of the
-  # whole type. The public vector already holds the slots of the redacted
-  # content (`bp_public_search_vector`).
-  defp vec_match(:public, text),
-    do:
-      dynamic(
-        [d],
-        fragment(
-          "((?.public_search_vector IS NULL AND (?.search_vector @@ (?::text)::tsquery OR bp_search_names_vector(?.search_names_tsv, ?.title) @@ (?::text)::tsquery)) OR (?.public_search_vector IS NOT NULL AND ?.public_search_vector @@ (?::text)::tsquery))",
-          d,
-          d,
-          ^text,
-          d,
-          d,
-          ^text,
-          d,
-          d,
-          ^text
-        )
-      )
-
-  # The vector the ranking reads: the names vector, then the stored vector.
-  # Together they hold the same words, weights and positions as one vector
-  # built with the slots, names first (byte for byte on the gyldendal-no copy),
-  # so `ts_rank` is unchanged. The names vector reads no content, so no row is
-  # detoasted for it.
-  defp rank_vector(:full),
-    do:
-      dynamic(
-        [d],
-        fragment(
-          "(bp_search_names_vector(?.search_names_tsv, ?.title) || ?.search_vector)",
-          d,
-          d,
-          d
-        )
-      )
-
-  defp rank_vector(:public),
-    do:
-      dynamic(
-        [d],
-        fragment(
-          "coalesce(?.public_search_vector, bp_search_names_vector(?.search_names_tsv, ?.title) || ?.search_vector)",
-          d,
-          d,
-          d,
-          d
-        )
-      )
-
   # ── The search title (task-3c6d02392d430c98) ──────────────────────────────
   #
   # The title the search arms read: `search_title` (the schema's declared
@@ -1312,6 +1244,8 @@ defmodule Barkpark.Search.DocumentsRetriever do
   # that read those columns apply only to a document with no restricted field
   # (public vector NULL), exactly like `slug_match(:public, _)`; a document with
   # one still matches its public words through `vec_match(:public, _)`.
+  defp slot_gate(:public_content, _dyn), do: dynamic([_d], false)
+
   defp slot_gate(:public, dyn),
     do: dynamic([d], fragment("?.public_search_vector IS NULL", d) and ^dyn)
 
@@ -1552,7 +1486,7 @@ defmodule Barkpark.Search.DocumentsRetriever do
   # word-for-word through the public vector's slug component.
   defp slug_match(:full, pattern), do: dynamic([d], ilike(d.slug_text, ^pattern))
 
-  defp slug_match(:public, pattern),
+  defp slug_match(index, pattern) when index in [:public, :public_content],
     do:
       dynamic([d], fragment("?.public_search_vector IS NULL", d) and ilike(d.slug_text, ^pattern))
 

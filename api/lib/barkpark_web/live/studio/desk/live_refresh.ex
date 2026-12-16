@@ -700,8 +700,9 @@ defmodule BarkparkWeb.Studio.Desk.LiveRefresh do
               view
           end)
 
-        doc_ids = for %{id: id, pane: %{kind: :doc}} <- views, do: id
-        titles = Map.drop(socket.assigns[:titles] || %{}, doc_ids)
+        # A tree list heading can also be a private document title.
+        ids = for %{id: id, pane: %{kind: kind}} <- views, kind in [:doc, :list], do: id
+        titles = Map.drop(socket.assigns[:titles] || %{}, ids)
         gone = sanitize_gone(socket.assigns[:desk_gone])
 
         socket

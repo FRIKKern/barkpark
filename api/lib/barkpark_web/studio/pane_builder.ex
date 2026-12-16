@@ -13,6 +13,10 @@ defmodule BarkparkWeb.Studio.PaneBuilder do
   """
 
   use Gettext, backend: BarkparkWeb.Gettext
+
+  import BarkparkWeb.Studio.PaneBuilder.RowPreview,
+    only: [schema_list_preview: 1, preview_value: 2, row_meta: 2]
+
   alias Barkpark.{Content, Structure}
   alias Barkpark.Content.Graph
   alias Barkpark.Content.PreviewText
@@ -453,7 +457,7 @@ defmodule BarkparkWeb.Studio.PaneBuilder do
       # bypasses `Structure.parse_filter/1`.
       %{type: :plugin_document_list, type_name: type_name} = node ->
         schema =
-          case Content.resolve_schema(type_name, dataset, scope(opts)) do
+          case ViewerClamp.list_schema(type_name, dataset, scope(opts), opts[:desk_viewer]) do
             {:ok, s} -> s
             _ -> nil
           end
@@ -505,7 +509,7 @@ defmodule BarkparkWeb.Studio.PaneBuilder do
 
       %{type: :document_type_list, type_name: type_name} = node ->
         schema =
-          case Content.resolve_schema(type_name, dataset, scope(opts)) do
+          case ViewerClamp.list_schema(type_name, dataset, scope(opts), opts[:desk_viewer]) do
             {:ok, s} -> s
             _ -> nil
           end
@@ -698,8 +702,13 @@ defmodule BarkparkWeb.Studio.PaneBuilder do
             )
         }
 
+        # The level heading names the parent, just like its first row. Read
+        # both from the same projected document, including a derived title.
+        items = doc_items([doc | children], schema, dataset, opts)
+        title = if opts[:desk_viewer], do: List.first(items)[:header_title], else: doc.title
+
         pane = %{
-          title: doc.title || (schema && schema.title) || type_name,
+          title: title || (schema && schema.title) || type_name,
           icon: node.icon || (schema && schema.icon),
           type_name: type_name,
           role: :list,
@@ -708,8 +717,7 @@ defmodule BarkparkWeb.Studio.PaneBuilder do
           active_desk: nil,
           filter_error: filter_error,
           tree_level: level,
-          items:
-            doc_items([doc] ++ children, schema, dataset, opts) |> List.insert_at(1, divider),
+          items: List.insert_at(items, 1, divider),
           selected: rest |> Enum.at(0) |> then(&(&1 && Content.published_id(&1)))
         }
 
@@ -1227,10 +1235,6 @@ defmodule BarkparkWeb.Studio.PaneBuilder do
     end
   end
 
-  # A declared list_preview meta spec WINS; only spec-less docs (block docs —
-  # paper/sheet/form — declare none) read the write-time manifest description.
-  # Identical priority to the Go TUI's `rowMeta` (listpreview_render_test.go
-  # pins it there; pane_builder_test.exs pins it here).
   # `list_preview.subtitle` (task-f3203617ae4cf03e): a path, `ref.field` through
   # references, `|date`, and parts with a fallback — `PreviewText`. The
   # referenced documents of a whole page load in one scoped read per depth.
@@ -1307,59 +1311,6 @@ defmodule BarkparkWeb.Studio.PaneBuilder do
       end
     end)
   end
-
-  defp row_meta(doc, nil), do: manifest_description(doc)
-  defp row_meta(doc, spec), do: preview_value(doc, spec)
-
-  # The OG description off a doc's write-time preview manifest, or nil when the
-  # doc carries no manifest (task/ticket/classic docs) or an empty description.
-  # The manifest is `content["preview"]`, a string-keyed map (Barkpark.Preview).
-  defp manifest_description(doc) do
-    with %{} = content <- Map.get(doc, :content),
-         %{"description" => desc} when is_binary(desc) <- Map.get(content, "preview"),
-         trimmed when trimmed != "" <- String.trim(desc) do
-      trimmed
-    else
-      _ -> nil
-    end
-  end
-
-  defp schema_list_preview(nil), do: %{}
-
-  defp schema_list_preview(schema) do
-    case Map.get(schema, :list_preview) || Map.get(schema, "list_preview") do
-      m when is_map(m) -> m
-      _ -> %{}
-    end
-  end
-
-  defp preview_value(_doc, nil), do: nil
-
-  defp preview_value(doc, field) when is_binary(field),
-    do: format_preview(content_value(doc, field), "")
-
-  defp preview_value(doc, %{} = spec) do
-    field = Map.get(spec, "field") || Map.get(spec, :field)
-    prefix = Map.get(spec, "prefix") || Map.get(spec, :prefix) || ""
-
-    if is_binary(field), do: format_preview(content_value(doc, field), prefix)
-  end
-
-  defp preview_value(_doc, _spec), do: nil
-
-  # A dotted `badge` / `meta` field walks into objects, the same way
-  # `subtitle` paths do (task-86b6aa7ee423ecaf).
-  defp content_value(doc, field), do: PreviewText.field_value(Map.get(doc, :content), field)
-
-  # Only scalar values render; nil / "" / structured values are skipped
-  # so a misdeclared field degrades to "no badge", never a crash.
-  defp format_preview(nil, _prefix), do: nil
-  defp format_preview("", _prefix), do: nil
-
-  defp format_preview(value, prefix) when is_binary(value) or is_number(value),
-    do: prefix <> to_string(value)
-
-  defp format_preview(_value, _prefix), do: nil
 
   # ── desk_groups helpers ────────────────────────────────────────────────────
   #

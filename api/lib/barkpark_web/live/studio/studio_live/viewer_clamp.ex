@@ -190,8 +190,15 @@ defmodule BarkparkWeb.Studio.StudioLive.ViewerClamp do
     |> clamp_title(raw, schema, viewer)
   end
 
+  @doc "List reads use the navigation schema for writers and the scoped redaction schema for viewers."
+  def list_schema(type, dataset, scope, nil), do: Content.resolve_schema(type, dataset, scope)
+
+  def list_schema(type, dataset, scope, _viewer),
+    do: Content.Schema.get_schema_for_redaction(type, dataset, scope)
+
   @doc "Project list preview rows through their schema."
   def rows(docs, _schema, nil), do: docs
+  def rows(_docs, nil, _viewer), do: []
   def rows(docs, schema, viewer), do: Enum.map(docs, &for_viewer(&1, schema, viewer))
 
   @doc "Project hydrated graph titles through each node's schema."
@@ -218,7 +225,7 @@ defmodule BarkparkWeb.Studio.StudioLive.ViewerClamp do
   def clamp_preview_targets(found, viewer, dataset, scope) do
     schemas =
       Map.new(MapSet.new(Map.values(found), & &1.type), fn type ->
-        {type, Content.resolve_schema(type, dataset, scope)}
+        {type, list_schema(type, dataset, scope, viewer)}
       end)
 
     for {id, doc} <- found, {:ok, schema} <- [schemas[doc.type]], into: %{} do

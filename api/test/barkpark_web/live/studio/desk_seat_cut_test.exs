@@ -13,6 +13,7 @@ defmodule BarkparkWeb.Studio.DeskSeatCutTest do
   alias Barkpark.Tenancy.Auth, as: TenancyAuth
   alias Barkpark.Tenancy.{Members, Role, RolePermission}
   alias BarkparkWeb.EditorPost
+  alias BarkparkWeb.Studio.Desk.PaneComponent
 
   @dataset "production"
   @secret "draft-private@example.invalid"
@@ -149,6 +150,168 @@ defmodule BarkparkWeb.Studio.DeskSeatCutTest do
     html = render(view)
     assert html =~ "Draft biography"
     refute html =~ @secret
+  end
+
+  test "a reader's list omits the private subtitle on open and refresh", c do
+    path = String.replace_suffix(c.at, ";#{c.id}", "")
+    list = ~s([data-pane-index="1"])
+    {:ok, admin, _} = live(c.conn, path)
+    render_async(admin, 5_000)
+    assert has_element?(admin, list <> " .dk-row-sub", @secret)
+
+    change_role(c, "reader")
+    {:ok, view, first} = live(c.conn, path)
+    refute first =~ @secret
+    render_async(view, 5_000)
+    assert has_element?(view, list <> " .dk-row-title", "Ada draft")
+    refute render(element(view, list)) =~ @secret
+
+    {:ok, _} =
+      Content.upsert_document(
+        c.type,
+        %{
+          "doc_id" => Content.draft_id(c.id),
+          "title" => "Ada updated",
+          "content" => %{"email" => @secret}
+        },
+        @dataset,
+        c.scope
+      )
+
+    assert Enum.any?(1..150, fn _ ->
+             has_element?(view, list <> " .dk-row-title", "Ada updated") or
+               (Process.sleep(20) && false)
+           end)
+
+    refute render(element(view, list)) =~ @secret
+  end
+
+  test "a reader's tree list hides the parent's private title, subtitle and fallback meta", c do
+    for {name, fields, preview} <- [
+          {c.type,
+           [
+             %{"name" => "email", "type" => "string", "private" => true},
+             %{"name" => "bio", "type" => "string", "private" => true},
+             %{"name" => "parent", "type" => "reference", "to" => [c.type]}
+           ], %{"title" => "email", "subtitle" => "email", "meta" => "bio"}},
+          {"deskStructure", [%{"name" => "items", "type" => "array"}], %{}}
+        ] do
+      {:ok, _} =
+        Content.upsert_schema(
+          %{
+            "name" => name,
+            "title" => name,
+            "visibility" => "public",
+            "fields" => fields,
+            "list_preview" => preview
+          },
+          @dataset,
+          c.scope
+        )
+    end
+
+    {:ok, doc} =
+      Content.upsert_document(
+        c.type,
+        %{
+          "doc_id" => Content.draft_id(c.id),
+          "title" => nil,
+          "content" => %{"email" => "Hiddenmailbox", "bio" => "Draft biography"}
+        },
+        @dataset,
+        c.scope
+      )
+
+    assert doc.title == "Hiddenmailbox"
+
+    tree = %{
+      "kind" => "tree",
+      "id" => "people",
+      "title" => "People",
+      "type" => c.type,
+      "parent" => "content.parent"
+    }
+
+    {:ok, _} =
+      Content.create_document(
+        "deskStructure",
+        %{"doc_id" => "deskStructure", "title" => "Desk", "content" => %{"items" => [tree]}},
+        @dataset,
+        c.scope
+      )
+
+    {:ok, _} = Content.publish_document("deskStructure", "deskStructure", @dataset, c.scope)
+    path = Path.dirname(c.at) <> "/people;#{c.id}"
+    level = ~s([data-pane-index="2"])
+    {:ok, admin, _} = live(c.conn, path)
+    render_async(admin, 5_000)
+    assert has_element?(admin, level <> " .dk-row-sub", "Hiddenmailbox")
+    assert has_element?(admin, level <> " .pane-header-title", "Hiddenmailbox")
+
+    change_role(c, "reader")
+    {:ok, view, _} = live(c.conn, path)
+    render_async(view, 5_000)
+    assert has_element?(view, level <> " a[data-desk-row]")
+    assert has_element?(view, level <> " .pane-header-title", "Untitled")
+    html = render(element(view, level))
+    refute html =~ "Draft biography"
+    refute html =~ "Hiddenmailbox"
+
+    # The open admin tab has also received the seat change.
+    render_async(admin, 5_000)
+    refute render(element(admin, level)) =~ "Hiddenmailbox"
+    refute page_title(admin) =~ "Hiddenmailbox"
+  end
+
+  test "a list search matches public text but not a reader's private title or subtitle", c do
+    {:ok, _} =
+      Content.upsert_schema(
+        %{
+          "name" => c.type,
+          "title" => "People",
+          "visibility" => "public",
+          "list_preview" => %{"subtitle" => "email"},
+          "fields" => [
+            %{"name" => "title", "type" => "string", "private" => true},
+            %{"name" => "email", "type" => "string", "private" => true},
+            %{"name" => "bio", "type" => "string"}
+          ]
+        },
+        @dataset,
+        c.scope
+      )
+
+    {:ok, _} =
+      Content.upsert_document(
+        c.type,
+        %{
+          "doc_id" => Content.draft_id(c.id),
+          "title" => "Hiddencodename",
+          "content" => %{"email" => "Hiddenmailbox", "bio" => "Publicbiography"}
+        },
+        @dataset,
+        c.scope
+      )
+
+    change_role(c, "reader")
+    {:ok, view, _} = live(c.conn, String.replace_suffix(c.at, ";#{c.id}", ""))
+    render_async(view, 5_000)
+    viewer = :sys.get_state(view.pid).socket.assigns.desk_viewer
+    assert viewer
+    scope = PaneComponent.with_viewer(c.scope, viewer)
+
+    search = fn q ->
+      pane = %{kind: :list, type: c.type, search: q}
+      PaneComponent.read(pane, nil, @dataset, scope, "People").entries
+    end
+
+    assert [row] = search.("Publicbiography")
+    refute inspect(row) =~ "Hiddencodename"
+    refute inspect(row) =~ "Hiddenmailbox"
+    assert search.("Hiddenmailbox") == []
+    assert search.("Hiddencodename") == []
+    assert search.("Hiddencod") == []
+    assert [^row] = search.("Publicbiography -Hiddencodename")
   end
 
   test "a viewer can read the list, editor, JSON and clipboard without private content", c do

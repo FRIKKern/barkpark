@@ -1042,7 +1042,7 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
     query = pane[:query] && Map.put(pane.query, :viewer, viewer)
     rows = query && Rows.read(type, query, dataset, scope, node)
 
-    case rows || Content.resolve_schema(type, dataset, scope) do
+    case rows || ViewerClamp.list_schema(type, dataset, scope, viewer) do
       %{entries: entries} ->
         note =
           cond do
