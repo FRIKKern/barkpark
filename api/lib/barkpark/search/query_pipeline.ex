@@ -210,6 +210,7 @@ defmodule Barkpark.Search.QueryPipeline do
         # The type-ahead fast path (task-7e7891dbf1f488ee): no facets, a small
         # ranking pool, no stored vector read, and no recovery pass below.
         suggest: Keyword.get(opts, :suggest, false),
+        omit_title: Keyword.get(opts, :omit_title, false),
         # `?boost=popularity` (task-5feac4e826cff9a5): the Postgres retriever
         # adds the document's view score to relevance. Other engines ignore it.
         boost: Keyword.get(opts, :boost),

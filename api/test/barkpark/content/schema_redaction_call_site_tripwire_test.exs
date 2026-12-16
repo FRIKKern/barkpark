@@ -182,6 +182,7 @@ defmodule Barkpark.Content.SchemaRedactionCallSiteTripwireTest do
                               "barkpark_web/controllers/search_controller.ex:schema_resolver",
                               "barkpark_web/controllers/federated_search_controller.ex:schema_resolver",
                               "barkpark_web/channels/search_channel.ex:schema_resolver",
+                              "barkpark_web/live/studio/studio_live/viewer_clamp.ex:list_schema",
                               "barkpark_web/controllers/history_controller.ex:show",
                               "barkpark_web/controllers/history_controller.ex:restore_with",
                               # Sanity's history documents call: each snapshot is

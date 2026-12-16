@@ -122,7 +122,10 @@ defmodule Barkpark.Search.DocumentsRetriever do
     # match words inside private fields; everyone else matches the public
     # index, so a word that occurs only in a field they cannot read neither
     # matches nor moves the count.
-    index = text_index(Keyword.get(opts, :caller_context), type, Keyword.get(opts, :types))
+    index =
+      if opts[:omit_title],
+        do: :public_content,
+        else: text_index(Keyword.get(opts, :caller_context), type, Keyword.get(opts, :types))
 
     # A schema change that made a field restricted on a large type recomputes
     # the public vectors in batches after the write (task-9d83c3e0c3b8fabf).
@@ -235,7 +238,7 @@ defmodule Barkpark.Search.DocumentsRetriever do
       # `offset` walks the whole match without a repeat or a gap.
       {ranking_input, lead} =
         cond do
-          browse? or count <= pool ->
+          browse? or count <= pool or index == :public_content ->
             {base, []}
 
           offset + limit <= pool and filtered? ->
@@ -252,6 +255,8 @@ defmodule Barkpark.Search.DocumentsRetriever do
       # (task-722697f4650b2a21) used to run the ranking statement anyway, a
       # second evaluation of the whole match for an empty page.
       collapse = Keyword.get(opts, :collapse)
+      # Keep title-based ranking out of both the pool and the final page.
+      order = if index == :public_content, do: {:updated_at_desc, nil}, else: opts[:order]
 
       docs =
         cond do
@@ -264,7 +269,7 @@ defmodule Barkpark.Search.DocumentsRetriever do
           # page's groups are found. Without `collapse` nothing below changes.
           is_binary(collapse) ->
             ordered =
-              case Keyword.get(opts, :order) do
+              case order do
                 {spec, collation} ->
                   base
                   |> exclude(:order_by)
@@ -295,7 +300,7 @@ defmodule Barkpark.Search.DocumentsRetriever do
           # `?order=` sorts the whole match by a field instead of ranking it
           # (task-5ddc3e08684f0d48), so no ranking pool: `offset` pages the
           # match in that order, the id breaking ties.
-          order = Keyword.get(opts, :order) ->
+          order ->
             {spec, collation} = order
 
             base
@@ -1192,6 +1197,24 @@ defmodule Barkpark.Search.DocumentsRetriever do
     end
   end
 
+  # Both stored vectors include the title column at weight A, even when
+  # its source field was removed from the public content. Keep the indexed
+  # probe and check the remaining weights before counting or paging hits.
+  defp vec_match(:public_content, text) do
+    indexed = vec_match(:public, text)
+
+    dynamic(
+      [d],
+      ^indexed and
+        fragment(
+          "ts_filter(coalesce(?.public_search_vector, ?.search_vector), '{B,C,D}') @@ (?::text)::tsquery",
+          d,
+          d,
+          ^text
+        )
+    )
+  end
+
   # The full index is two vectors: the stored `search_vector` (every content
   # string) and the names vector (the search title and the author slot, in
   # English and folded; migration 20261014150000). A query matches when either
@@ -1312,6 +1335,8 @@ defmodule Barkpark.Search.DocumentsRetriever do
   # that read those columns apply only to a document with no restricted field
   # (public vector NULL), exactly like `slug_match(:public, _)`; a document with
   # one still matches its public words through `vec_match(:public, _)`.
+  defp slot_gate(:public_content, _dyn), do: dynamic([_d], false)
+
   defp slot_gate(:public, dyn),
     do: dynamic([d], fragment("?.public_search_vector IS NULL", d) and ^dyn)
 
@@ -1552,7 +1577,7 @@ defmodule Barkpark.Search.DocumentsRetriever do
   # word-for-word through the public vector's slug component.
   defp slug_match(:full, pattern), do: dynamic([d], ilike(d.slug_text, ^pattern))
 
-  defp slug_match(:public, pattern),
+  defp slug_match(index, pattern) when index in [:public, :public_content],
     do:
       dynamic([d], fragment("?.public_search_vector IS NULL", d) and ilike(d.slug_text, ^pattern))
 

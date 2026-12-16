@@ -453,7 +453,7 @@ defmodule BarkparkWeb.Studio.PaneBuilder do
       # bypasses `Structure.parse_filter/1`.
       %{type: :plugin_document_list, type_name: type_name} = node ->
         schema =
-          case Content.resolve_schema(type_name, dataset, scope(opts)) do
+          case ViewerClamp.list_schema(type_name, dataset, scope(opts), opts[:desk_viewer]) do
             {:ok, s} -> s
             _ -> nil
           end
@@ -505,7 +505,7 @@ defmodule BarkparkWeb.Studio.PaneBuilder do
 
       %{type: :document_type_list, type_name: type_name} = node ->
         schema =
-          case Content.resolve_schema(type_name, dataset, scope(opts)) do
+          case ViewerClamp.list_schema(type_name, dataset, scope(opts), opts[:desk_viewer]) do
             {:ok, s} -> s
             _ -> nil
           end
@@ -698,8 +698,13 @@ defmodule BarkparkWeb.Studio.PaneBuilder do
             )
         }
 
+        # The level heading names the parent, just like its first row. Read
+        # both from the same projected document, including a derived title.
+        items = doc_items([doc | children], schema, dataset, opts)
+        title = if opts[:desk_viewer], do: List.first(items)[:header_title], else: doc.title
+
         pane = %{
-          title: doc.title || (schema && schema.title) || type_name,
+          title: title || (schema && schema.title) || type_name,
           icon: node.icon || (schema && schema.icon),
           type_name: type_name,
           role: :list,
@@ -708,8 +713,7 @@ defmodule BarkparkWeb.Studio.PaneBuilder do
           active_desk: nil,
           filter_error: filter_error,
           tree_level: level,
-          items:
-            doc_items([doc] ++ children, schema, dataset, opts) |> List.insert_at(1, divider),
+          items: List.insert_at(items, 1, divider),
           selected: rest |> Enum.at(0) |> then(&(&1 && Content.published_id(&1)))
         }
 
