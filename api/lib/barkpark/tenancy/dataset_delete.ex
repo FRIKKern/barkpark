@@ -119,7 +119,7 @@ defmodule Barkpark.Tenancy.DatasetDelete do
   @detachable (@walked ++ Map.keys(@cascade_and_string) ++ @cascade) -- @append_only
 
   @doc "Tables this delete sweeps by their `dataset` / `scope` string alone."
-  def swept_tables, do: Enum.sort(@swept)
+  def swept_tables, do: @swept |> OwnedTables.present() |> Enum.sort()
 
   @doc "Tables that name a dataset but keep their rows when it is deleted."
   def retained_tables, do: Enum.sort(@retained)
