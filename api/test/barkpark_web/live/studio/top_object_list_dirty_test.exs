@@ -210,6 +210,25 @@ defmodule BarkparkWeb.Studio.TopObjectListDirtyTest do
       assert more == []
       assert "meta" in assigns(a).editor_clash_fields
     end
+
+    @tag shape: shape
+    test "T-move #{shape} #{surface}: existing duplicate x in A still blocks newly moved b",
+         c do
+      store(c, meta([item("x"), item("b"), item("c")], [item("x")]))
+      a = tab(c, @surface)
+      _ = seen(a)
+      dirty(a, meta([item("x"), item("b"), item("c", "lc A")], [item("x")]))
+
+      store(c, meta([item("x"), item("c")], [item("x"), item("b")]))
+
+      assert eventually(fn -> render(a) && assigns(a)[:doc_conflict] == true end),
+             "no clash: #{inspect(form(a))}"
+
+      {"tm", items, more} = form(a)
+      assert items == [{"x", "lx"}, {"b", "lb"}, {"c", "lc A"}]
+      assert more == [{"x", "lx"}]
+      assert "meta" in assigns(a).editor_clash_fields
+    end
   end
 
   test "RemovedRows walks a top-level object's lists, and its nested objects" do

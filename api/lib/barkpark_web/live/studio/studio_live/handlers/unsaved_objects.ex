@@ -44,7 +44,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.UnsavedObjects do
   def merge(socket, subs, path, base, mine, theirs, kept, clash) do
     {value, clashed?, kept} = merge_subs(socket, subs, path, base, mine, theirs, kept, clash)
 
-    if twice?(value) and not twice?(mine),
+    if new_twice?(value, mine),
       do: {own_lists(value, mine), true, kept},
       else: {value, clashed?, kept}
   end
@@ -84,10 +84,18 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.UnsavedObjects do
     end)
   end
 
-  # A row key in two of the object's lists.
-  defp twice?(object) do
-    keys = Enum.flat_map(object, fn {_sub, v} -> row_keys(v) end)
-    length(keys) != length(Enum.uniq(keys))
+  # Row keys newly appearing in more than one of the object's lists.
+  defp new_twice?(value, mine),
+    do: not MapSet.subset?(dup_keys(value), dup_keys(mine))
+
+  defp dup_keys(object) do
+    object
+    |> Enum.flat_map(fn {_sub, v} -> row_keys(v) end)
+    |> Enum.frequencies()
+    |> Enum.reduce(MapSet.new(), fn
+      {k, n}, acc when n > 1 -> MapSet.put(acc, k)
+      _, acc -> acc
+    end)
   end
 
   defp row_keys(rows) when is_list(rows),
