@@ -35,6 +35,7 @@ defmodule Barkpark.SheetsParityTest do
   use BarkparkWeb.ConnCase, async: false
 
   import Phoenix.LiveViewTest
+  import BarkparkWeb.LiveSettle, only: [settle!: 1]
 
   alias Barkpark.Auth
   alias Barkpark.Content
@@ -475,6 +476,7 @@ defmodule Barkpark.SheetsParityTest do
     render_hook(target, "cell-click", %{"ref" => "C1", "shift" => false})
     render_hook(target, "edit-commit", %{"value" => "DRAFT-ONLY", "move" => "none"})
 
+    settle!(studio)
     html_a = render(studio)
     a = extract_grid(html_a)
 
