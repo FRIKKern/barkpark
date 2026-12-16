@@ -4,6 +4,21 @@ defmodule BarkparkWeb.MetaController do
 
   Returns API version window, server time, and schema hash(es) so clients
   can detect schema drift without reading every schema.
+
+  ## Credentials are never read
+
+  The route rides `:api_unlimited`, which resolves no token, so every caller
+  is answered the same way, with or without an `Authorization` header:
+
+    * no `?dataset=` → `currentDatasetSchemaHash` is `%{}`. The route lists no
+      dataset names; a caller that needs its datasets lists them on a token
+      route (`/v1/datasets`).
+    * `?dataset=<name>` → that dataset's 16-hex hash (Default-confined). The
+      JS SDK's `handshake()` always sends `?dataset=`; the CLI (`whoami`,
+      `connect`) reads only the time, version window and `production`.
+
+  `BarkparkWeb.FreshBoxReadsTest` pins both arms for an anonymous and an
+  authenticated caller.
   """
 
   use BarkparkWeb, :controller

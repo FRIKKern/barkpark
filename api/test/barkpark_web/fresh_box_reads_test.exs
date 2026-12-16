@@ -15,8 +15,11 @@ defmodule BarkparkWeb.FreshBoxReadsTest do
     4. The bearer check the `/mcp` door runs before serving (`GET
        /v1/auth/token`): an unknown bearer gets 401, a live token gets 200.
        The door turns that 401 into its own 401 with
-       `WWW-Authenticate: Bearer resource_metadata=".../.well-known/oauth-protected-resource/mcp"`
-       (Go side: `internal/cli/mcp_http_test.go`).
+       `WWW-Authenticate: Bearer error="invalid_token", resource_metadata="…"`
+       naming the document in case 3 (Go side:
+       `internal/cli/mcp_bearer_gate_test.go`).
+    5. `/v1/meta` reads no credentials: a caller with a live token gets the
+       same answers as case 1 and case 2 (an empty map, and the named hash).
   """
   use BarkparkWeb.ConnCase, async: false
 
@@ -66,6 +69,18 @@ defmodule BarkparkWeb.FreshBoxReadsTest do
     hash = get_json("/v1/meta?dataset=#{@default_ds}", 200)["currentDatasetSchemaHash"]
 
     assert hash =~ ~r/^[0-9a-f]{16}$/
+  end
+
+  test "5. /v1/meta answers a token holder the same as an anonymous caller" do
+    raw = "fresh-box-meta-#{System.unique_integer([:positive])}"
+    ws_id = default_workspace_id!()
+    {:ok, _} = Auth.create_token(raw, "fresh box meta", "production", ["read", "write"], ws_id)
+    auth = [{"authorization", "Bearer " <> raw}]
+
+    assert get_json("/v1/meta", 200, auth)["currentDatasetSchemaHash"] == %{}
+
+    assert get_json("/v1/meta?dataset=#{@default_ds}", 200, auth)["currentDatasetSchemaHash"] ==
+             get_json("/v1/meta?dataset=#{@default_ds}", 200)["currentDatasetSchemaHash"]
   end
 
   test "3. the MCP door's RFC 9728 metadata parses and needs no token" do
