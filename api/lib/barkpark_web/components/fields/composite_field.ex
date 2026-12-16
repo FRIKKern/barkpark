@@ -555,10 +555,15 @@ defmodule BarkparkWeb.Components.Fields.CompositeField do
     leaf_input(leaf_assigns)
   end
 
+  # Each document picker also posts its input's name and the value it was
+  # drawn with (`_bp_drawn_in[]`), as a top-level one posts `_bp_drawn`: a
+  # stale widget's post of the value it was drawn with is not an edit
+  # (`KeptPicks`, task-7d380466631c886a).
   defp reference_subfield_input(assigns) do
     ~H"""
     <div id={"bp-ref-wrap-#{@input_id}-#{:erlang.phash2(@value)}"} phx-update="ignore" phx-hook="BarkparkFieldBridge" data-filter-params={@ref_filter_params}>
       <input type="hidden" id={"bp-ref-hidden-#{@input_id}"} name={@input_name} value={@value} phx-change={@on_change} phx-debounce="500" />
+      <input :if={String.starts_with?(@input_name, "doc[")} type="hidden" name="_bp_drawn_in[]" value={Jason.encode!([@input_name, @value])} />
       <bp-reference-picker data-strings={BarkparkWeb.StudioLocale.component_strings(:reference)}
         value={@value}
         ref-type={@ref_type}
@@ -580,6 +585,7 @@ defmodule BarkparkWeb.Components.Fields.CompositeField do
     ~H"""
     <div id={"bp-mp-wrap-#{@input_id}-#{:erlang.phash2(@value)}"} phx-update="ignore" phx-hook="BarkparkFieldBridge">
       <input type="hidden" id={"bp-mp-hidden-#{@input_id}"} name={@input_name} value={@value} phx-debounce="500" />
+      <input :if={String.starts_with?(@input_name, "doc[")} type="hidden" name="_bp_drawn_in[]" value={Jason.encode!([@input_name, @value])} />
       <bp-media-picker data-strings={BarkparkWeb.StudioLocale.component_strings(:media)}
         value={@value}
         dataset={@dataset}
