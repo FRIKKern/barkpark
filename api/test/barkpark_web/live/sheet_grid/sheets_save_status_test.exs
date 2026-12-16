@@ -120,8 +120,9 @@ defmodule BarkparkWeb.SheetsSaveStatusTest do
     {editor, with_target(editor, "#sheet-grid-#{slug}")}
   end
 
+  # Guarded edits persist immediately. Admin edits use the session debounce.
   defp open_debounced_editor(conn) do
-    conn |> Barkpark.SheetsSessionTestHelpers.admin_conn(@dataset) |> open_editor()
+    conn |> with_default_workspace_admin(@dataset) |> open_editor()
   end
 
   defp commit(grid, ref, value) do

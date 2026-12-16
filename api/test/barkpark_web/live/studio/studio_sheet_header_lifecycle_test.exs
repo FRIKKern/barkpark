@@ -98,7 +98,7 @@ defmodule BarkparkWeb.Studio.StudioSheetHeaderLifecycleTest do
   end
 
   defp type_pending_cell!(conn, slug, ref, value) do
-    peer = Barkpark.SheetsSessionTestHelpers.admin_conn(conn, @dataset)
+    peer = with_default_workspace_admin(conn, @dataset)
     {_view, target, _html} = open!(peer, slug)
     type_cell!(target, ref, Integer.to_string(value))
 
