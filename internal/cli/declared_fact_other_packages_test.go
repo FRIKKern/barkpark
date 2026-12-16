@@ -136,7 +136,6 @@ var declaredFactQualifiers = []declaredFactQualifier{
 		}},
 	{Pkg: "taskboard", MinBindingFiles: 5, MinBindings: 10}, // live: 11 / 21
 	{Pkg: "pdrender", MinBindingFiles: 5, MinBindings: 10},  // live: 12 / 24
-	{Pkg: "scaffy", MinBindingFiles: 2, MinBindings: 6},     // live: 4 / 17
 }
 
 // hitShape renders a hit the way KnownHits spells it: by what was asked of

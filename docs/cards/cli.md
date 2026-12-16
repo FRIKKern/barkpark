@@ -5,8 +5,6 @@ Plugin-dynamic Go CLI in `internal/cli/`; verbs from the manifest (`/v1/capabili
 
 Builtins (scoped `/w/<ws>/p/<proj>/v1/…`, not BuildURL): `bp make schema <name>`: v2 skeleton; `bp schema pull|diff|push <dir>`: schema files; `bp doc diff|duplicate <type> <id>`: draft vs published | draft copy; `bp make workflow <site>`: Actions template; `bp seed <type>` fakes drafts; `bp tinker`: query/groq/mutate REPL.
 
-**Scaffy catalog-first**: check `scaffy/commands/` before hand-editing a repeated shape → scaffy/README.md.
-
 - Full-screen: `bp paper`, `bp tasks` → docs/cards/tui.md.
 - `bp token create --permissions …,admin` and `bp instance admin-token <id> --install` (docs/auth.md). `bp barkparks adopt` (deploy/README.md) and `bp barkparks remove <id> --registry-only`.
 - Support desk: `bp ticket` (inbox·show·answer·close) + `bp ticket-key` (mint·ls·rotate·pause·unpause·revoke) → docs/contracts/plugin-http-api.md.

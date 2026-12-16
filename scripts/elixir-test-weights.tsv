@@ -800,7 +800,6 @@ test/barkpark/plugins/registry_test.exs	0.26
 test/barkpark/plugins/registry_top_menu_test.exs	0.20
 test/barkpark/plugins/release_priv_path_test.exs	0.26
 test/barkpark/plugins/run_status_test.exs	0.00
-test/barkpark/plugins/scaffy_test.exs	0.00
 test/barkpark/plugins/schema_visibility_allowlist_test.exs	0.06
 test/barkpark/plugins/settings_audit_test.exs	0.00
 test/barkpark/plugins/settings_record_test.exs	0.00

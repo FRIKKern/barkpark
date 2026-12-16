@@ -4,14 +4,15 @@
 # compose-smoke.yml, go-tests.yml, doc-gates.yml, deploy-harnesses.yml and
 # pipefail-sigpipe-scan.yml folded into .github/workflows/lane-gates.yml
 # (two lanes). This proves nothing was lost on the way:
-#   * every (workflow, job, step) of the five pre-fold files is in the host, in
+#   * every surviving (workflow, job, step) of the five pre-fold files is in the host, in
 #     order, with run/uses/with/if/env/shell/working-directory/
 #     continue-on-error/timeout-minutes unchanged; the only differences are the
 #     printed allowances (lane needs, `!cancelled() && <part flag> && (old if)`,
-#     the two reporter rewrites, four new timeouts, self-path literals, and
-#     Go's dispatcher rewrite pinned by sha256 both ends);
+#     the two reporter rewrites, four new timeouts, self-path literals,
+#     Go's dispatcher rewrite pinned by sha256 both ends, and the pinned
+#     Scaffy retirement in Doc, including the breaker map);
 #   * each .github/ci-paths/<part>.txt is set-equal to the old on.push.paths
-#     (self-paths renamed), and the old PR list equalled the push list;
+#     (self-paths renamed, retired Scaffy paths removed), and the old PR list equalled the push list;
 #   * the host has no schedule/dispatch; the two cron-only files keep exactly
 #     their crons and workflow_dispatch, and their step bodies equal the host's;
 #   * pipefail's cron file carries one reporter job with no host copy (its
@@ -163,6 +164,13 @@ mutant "change a step if:" 's = s.replace("\n        if: always()\n", "\n       
 mutant "change a step env" 's = s.replace("          WORKFLOW_FILE: lane-gates.yml\n", "          WORKFLOW_FILE: lane-gates.yml\n          EXTRA: x\n", 1)' "$H"
 mutant "change a timeout" 's = s.replace("    timeout-minutes: 40\n", "    timeout-minutes: 41\n", 1)' "$H"
 mutant "narrow a path" 's = s.replace("\n**/*.md\n", "\n", 1)' .github/ci-paths/doc.txt
+# ADR 0023 only retires the three Doc steps between s27 and s30.
+mutant "restore Doc Go setup" 'i = s.index("      - name: Dependabot root drift gate self-test"); s = s[:i] + "      - name: Set up Go\n        uses: actions/setup-go@v5\n" + s[i:]' "$H"
+mutant "rename the next Doc tripwire" 's = s.replace("id: s30\n", "id: s29\n", 1)' "$H"
+mutant "restore retired breaker names" 's = s.replace("\\\"s30\\\":", "\\\"s28\\\": \\\"Scaffy anchor-drift gate (fails this job)\\\", \\\"s29\\\": \\\"Scaffy anchor-drift gate self-test (tripwire)\\\", \\\"s30\\\":", 1)' "$H"
+mutant "restore Doc catalog path" 's += "scaffy/commands/**\n"' .github/ci-paths/doc.txt
+mutant "restore Go fixture path" 's += "internal/scaffy/testdata/**\n"' .github/ci-paths/go.txt
+mutant "drop Cloud path beside retired catalog" 's = s.replace("\ncloud/priv/static/app.js\n", "\n")' .github/ci-paths/doc.txt
 mutant "delete a cron" 's = s.replace("    - cron: \"20 3 * * *\"\n", "    - cron: \"20 4 * * *\"\n", 1)' .github/workflows/deploy-harnesses.yml
 mutant "drop workflow_dispatch" 's = s.replace("\n  workflow_dispatch:\n", "\n", 1)' .github/workflows/pipefail-sigpipe-scan.yml
 mutant "restore bare failure()" 's = s.replace("${{ !cancelled() && (github.ref == '"'"'refs/heads/main'"'"'", "${{ failure() && (github.ref == '"'"'refs/heads/main'"'"'", 1)' "$H"

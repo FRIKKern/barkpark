@@ -60,7 +60,6 @@ lib/barkpark/plugins/registry/boot_collectors.ex	module_from_plugin_dir
 lib/barkpark/plugins/registry/discovery.ex	manifest_index_entry
 lib/barkpark/plugins/registry/discovery.ex	try_register_plugin_dir
 lib/barkpark/plugins/registry/discovery.ex	try_register_plugin_dir_in_whitelist
-lib/barkpark/plugins/scaffy.ex	register_schemas
 lib/barkpark/plugins/sheets.ex	register_schemas
 lib/barkpark/plugins/sheets/web/export_controller.ex	delimited
 lib/barkpark/plugins/sheets/web/export_controller.ex	export_html

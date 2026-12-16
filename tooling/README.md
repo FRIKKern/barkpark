@@ -88,8 +88,7 @@ marked no-browser.
 | Folder | What it does | Run by |
 |---|---|---|
 | `groq-bench/` | GROQ latency, Barkpark vs Sanity; `conformance/` rebuilds the GROQ test-suite fixture | `groq-bench.yml` (dispatch only) |
-| `scaffy-duels/` | The Scaffy benchmark duel harness and its results | `api/test/barkpark/pds_meter_rider_test.exs` reads it |
-| `scaffy-mine/` | Reproducible Scaffy frequency numbers | by hand |
+| `cost-meter/` | Cost meter and frozen usage records | `api/test/barkpark/pds_meter_rider_test.exs` reads it |
 | `chat-drive/` | Raw capture and check script behind `internal/pdrender/testdata/chat_stable_frames_real.json` | provenance only |
 | `webview-spike/` | One fixture read by `apps/mobile/__tests__/paperRenderer.test.tsx` | the mobile test |
 
@@ -98,7 +97,7 @@ marked no-browser.
 - Derived outputs (reports, indexes, batches, results) are gitignored.
   Regenerate them; do not commit them. Each folder's `.gitignore` lists its own.
   Four are committed on purpose, as evidence: `groq-bench/results/` (raw runs
-  that `summarize` pools), `scaffy-duels/results/` (the duel record),
+  that `summarize` pools), `cost-meter/results/` (meter inputs),
   `research-coverage/research-ledger.jsonl` (the canonical ledger) and
   `fit/auc-history.jsonl` (a 2026-06-20 snapshot; CI uploads fresh runs as the
   `calibration` artifact).

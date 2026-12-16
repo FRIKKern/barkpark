@@ -4287,14 +4287,14 @@
         [
           {
             "type": "text",
-            "value": "5 are push-only",
+            "value": "5 were push-only",
             "marks": [
               "strong"
             ]
           },
           {
             "type": "text",
-            "value": " — "
+            "value": ", including "
           },
           {
             "type": "text",
@@ -4327,7 +4327,7 @@
           },
           {
             "type": "text",
-            "value": ", "
+            "value": " and "
           },
           {
             "type": "text",
@@ -4338,22 +4338,7 @@
           },
           {
             "type": "text",
-            "value": ","
-          },
-          {
-            "type": "text",
-            "value": " "
-          },
-          {
-            "type": "text",
-            "value": "scaffy-catalog-drift",
-            "marks": [
-              "code"
-            ]
-          },
-          {
-            "type": "text",
-            "value": ". They can red main with "
+            "value": ". These can fail on main with "
           },
           {
             "type": "text",
@@ -6954,7 +6939,7 @@
         },
         {
           "type": "text",
-          "value": "28 steps labelled ",
+          "value": "30 steps labelled ",
           "marks": [
             "strong"
           ]
@@ -6969,7 +6954,7 @@
         },
         {
           "type": "text",
-          "value": " plus 10 "
+          "value": " plus "
         },
         {
           "type": "text",
@@ -8001,55 +7986,6 @@
           [
             {
               "type": "text",
-              "value": "Scaffy anchor drift"
-            }
-          ],
-          [
-            {
-              "type": "text",
-              "value": "bp scaffy validate",
-              "marks": [
-                "code"
-              ]
-            },
-            {
-              "type": "text",
-              "value": " over "
-            },
-            {
-              "type": "text",
-              "value": "scaffy/commands/",
-              "marks": [
-                "code"
-              ]
-            },
-            {
-              "type": "text",
-              "value": " (+ "
-            },
-            {
-              "type": "text",
-              "value": "--selftest",
-              "marks": [
-                "code"
-              ]
-            },
-            {
-              "type": "text",
-              "value": ")"
-            }
-          ]
-        ],
-        [
-          [
-            {
-              "type": "text",
-              "value": "23"
-            }
-          ],
-          [
-            {
-              "type": "text",
               "value": "Dependabot root drift"
             }
           ],
@@ -8067,7 +8003,7 @@
           [
             {
               "type": "text",
-              "value": "24"
+              "value": "23"
             }
           ],
           [
@@ -8090,7 +8026,7 @@
           [
             {
               "type": "text",
-              "value": "25"
+              "value": "24"
             }
           ],
           [
@@ -8128,7 +8064,7 @@
           [
             {
               "type": "text",
-              "value": "26"
+              "value": "25"
             }
           ],
           [
@@ -8166,7 +8102,7 @@
           [
             {
               "type": "text",
-              "value": "27"
+              "value": "26"
             }
           ],
           [
@@ -8215,7 +8151,7 @@
           [
             {
               "type": "text",
-              "value": "28"
+              "value": "27"
             }
           ],
           [
@@ -8257,6 +8193,75 @@
             {
               "type": "text",
               "value": " corpus"
+            }
+          ]
+        ],
+        [
+          [
+            {
+              "type": "text",
+              "value": "28"
+            }
+          ],
+          [
+            {
+              "type": "text",
+              "value": "Charter adoption census"
+            }
+          ],
+          [
+            {
+              "type": "text",
+              "value": "deploy/charter-adoption-check.sh",
+              "marks": [
+                "code"
+              ]
+            }
+          ]
+        ],
+        [
+          [
+            {
+              "type": "text",
+              "value": "29"
+            }
+          ],
+          [
+            {
+              "type": "text",
+              "value": "bp-command doc parse over docs/cli"
+            }
+          ],
+          [
+            {
+              "type": "text",
+              "value": "node tooling/doc-truth/verify-bp-commands.mjs",
+              "marks": [
+                "code"
+              ]
+            }
+          ]
+        ],
+        [
+          [
+            {
+              "type": "text",
+              "value": "30"
+            }
+          ],
+          [
+            {
+              "type": "text",
+              "value": "Setup doc fact check"
+            }
+          ],
+          [
+            {
+              "type": "text",
+              "value": "node tooling/doc-truth/setup-facts.mjs",
+              "marks": [
+                "code"
+              ]
             }
           ]
         ]

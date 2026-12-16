@@ -38,7 +38,6 @@
 .github/workflows/release-artifact.yml	CONDITIONAL
 .github/workflows/required-checks-drift.yml	CONDITIONAL
 .github/workflows/research-coverage-suite.yml	CONDITIONAL
-.github/workflows/scaffy-catalog-drift.yml	CONDITIONAL
 .github/workflows/seal-reading.yml	ALWAYS
 .github/workflows/search-starter-smoke.yml	CONDITIONAL
 .github/workflows/search-template-gates.yml	CONDITIONAL

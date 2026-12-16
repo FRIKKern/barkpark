@@ -699,19 +699,8 @@ jobs:
       # EVERY GATE STEP BELOW CARRIES `if: ${{ !cancelled() }}` — a red gate
       # must not disarm its neighbours (task-9c2cd9e440f8ebac). These steps are
       # INDEPENDENT: each runs its own scanner over the committed tree and
-      # consumes nothing from any other gate; only Checkout / Set up Node /
-      # Set up Go are real dependencies. Without conditions the steps are
-      # sequential, so the first failure aborted the job and GitHub stamped
-      # every later step `skipped` — measured on run 33499694026 (main): one
-      # red citation guard silently skipped TEN steps, among them the tenant
-      # fail-open baseline gate, the nil-polarity fail-closed gate, the
-      # preview-env isolation gate and the scaffy anchor-drift gate, plus
-      # three of their tripwires. A skipped gate does not report, and does not
-      # report that it did not report — the job already says `failure` for the
-      # other reason, so the silence reads as noise. The same shape was
-      # recorded in July behind spd-w19-literal-gate-entity and recurred five
-      # weeks later behind a new red step; the condition fixes the structure,
-      # not the incident.
+      # consumes nothing from any other gate. After checkout and Node setup,
+      # each gate must run even if a previous check failed.
       #
       # `!cancelled()`, NEVER `always()`: always() also runs the step on
       # CANCELLATION, and this repo cancels superseded runs constantly (21 of
@@ -719,11 +708,6 @@ jobs:
       # trees and emit verdicts nobody should read. The job still reds when
       # any gate reds: a step condition changes when a step RUNS, never how
       # its failure counts.
-      #
-      # Set up Go carries the condition too, so the scaffy gates behind it can
-      # execute after an unrelated earlier red. If setup itself fails, the
-      # gates below fail loudly on the missing toolchain — loud is the point;
-      # `skipped` is the only outcome this job must never produce for a gate.
 
       # --selftest FIRST (distrust vacuous green). The 13-arm harness plants a
       # real violation and re-invokes the shipping script for each one; it had
@@ -1526,70 +1510,6 @@ jobs:
           echo "selftest exit=$st_rc  tests exit=$t_rc  gate exit=$gate_rc"
           if [ "$st_rc" -ne 0 ] || [ "$t_rc" -ne 0 ] || [ "$gate_rc" -ne 0 ]; then exit 1; fi
 
-      # Scaffy anchor-drift gate (scaffy epic W6 leap 3, charter D71 L3). The
-      # repo-aware validator (internal/scaffy/repocheck.go, opt-in via --repo)
-      # re-resolves EVERY command's structural anchor against its LIVE target
-      # file: it REDs (exit 5) when a hot file has moved out from under a
-      # raw-byte anchor (R-002 drift / R-003 ambiguity / R-001 missing target).
-      # Token-bearing anchors with no --var set are skipped-and-counted
-      # (anchors_skipped_token), never vacuously passed. Sub-100ms, no test suite.
-      - name: Set up Go
-        if: ${{ !cancelled() }}
-        uses: actions/setup-go@v5
-        with:
-          go-version-file: go.mod
-          cache-dependency-path: go.sum
-
-      - name: Scaffy anchor-drift gate (fails this job)
-        id: s28
-        continue-on-error: true  # main-red breaker: the Decide step below owns the verdict
-        if: ${{ !cancelled() }}
-        run: |
-          if [ -z "${BREAKER_CAPTURE_ARMED:-}" ] && [ -f "$GITHUB_WORKSPACE/scripts/breaker-capture.sh" ]; then exec bash "$GITHUB_WORKSPACE/scripts/breaker-capture.sh" "$0"; fi  # main-red breaker: capture this step's error block
-          go run ./cmd/barkpark scaffy validate --repo . scaffy/commands/
-
-      # Durable tripwire (distrust vacuous green): prove the gate actually REDs
-      # on a drifted anchor. A mktemp fixture — a text-clean command whose fenced
-      # anchor is deliberately absent from its target file — must first pass the
-      # text validator (so RepoCheck even runs) and then make `validate --repo`
-      # exit non-zero with R-002. Plants nothing in the tree; guards RepoCheck
-      # against a future edit that silently stops resolving anchors.
-      - name: Scaffy anchor-drift gate self-test (tripwire)
-        id: s29
-        continue-on-error: true  # main-red breaker: the Decide step below owns the verdict
-        if: ${{ !cancelled() }}
-        run: |
-          if [ -z "${BREAKER_CAPTURE_ARMED:-}" ] && [ -f "$GITHUB_WORKSPACE/scripts/breaker-capture.sh" ]; then exec bash "$GITHUB_WORKSPACE/scripts/breaker-capture.sh" "$0"; fi  # main-red breaker: capture this step's error block
-          set -u
-          tmp="$(mktemp -d)"
-          trap 'rm -rf "$tmp"' EXIT
-          mkdir -p "$tmp/repo" "$tmp/cmds"
-          printf 'first real line\nsecond real line\n' > "$tmp/repo/target.txt"
-          printf '%s\n' \
-            'COMMAND "Tripwire drift fixture" DESCRIPTION "A deliberately drifted anchor for the anchor-drift gate self-test: its fenced anchor is absent from target.txt, so RepoCheck must report R-002. Plants nothing in the real tree." LAST_UPDATED "18-07-2026-00-00-00" DOMAIN "barkpark" TAGS "scaffy" CONCEPT "tripwire-drift" VARIANT "text" DIRECTION "add" VARIABLES' \
-            '' \
-            'IN "target.txt"' \
-            '### drift the anchor on purpose' \
-            'INSERT AFTER FIRST' \
-            '::: deliberately absent anchor :::' \
-            'this anchor line is deliberately absent from target.txt' \
-            '::: deliberately absent anchor :::' \
-            'WITH' \
-            '::: tripwire injected block :::' \
-            'never planted MARK:tripwire-drift-block' \
-            '::: tripwire injected block :::' \
-            'MARK "tripwire-drift-block"' \
-            'ASLONG FILE DONT CONTAIN "never planted MARK:tripwire-drift-block"' \
-            > "$tmp/cmds/tripwire-drift.scaffy"
-          # 1. The fixture must be TEXT-clean, else RepoCheck never runs (validate-first).
-          if ! go run ./cmd/barkpark scaffy validate "$tmp/cmds/tripwire-drift.scaffy" >/dev/null 2>&1; then
-            echo "TRIPWIRE BROKEN: fixture is not text-clean — RepoCheck would never run"; exit 1
-          fi
-          # 2. Against the tree it MUST red (R-002 anchor-not-found → exit 5).
-          if go run ./cmd/barkpark scaffy validate --repo "$tmp/repo" "$tmp/cmds" >/dev/null 2>&1; then
-            echo "TRIPWIRE FAILED: validate --repo passed on a drifted anchor"; exit 1
-          fi
-          echo "tripwire OK: anchor-drift gate REDs on drift (R-002)"
       # ── main-red circuit breaker (task-e638b950726fea51) ─────────────────
       # Every gate step above ran with continue-on-error; this step owns the
       # job's verdict. A red that main's newest completed run already carries
@@ -1948,7 +1868,7 @@ jobs:
         if: always()
         env:
           STEP_OUTCOMES: ${{ toJSON(steps) }}
-          STEP_NAMES: "{\"s1\": \"Doc byte budgets (fails this job)\", \"s2\": \"Doc anchors + headers (fails this job)\", \"s3\": \"Connectors DDL drift gate (fails this job)\", \"s4\": \"Connectors catalog drift gate (fails this job)\", \"s5\": \"Never-cancel-main concurrency ratchet (fails this job)\", \"s6\": \"Deploy paths\u2194filters drift gate (fails this job)\", \"s7\": \"Control-plane smoke can-fail gate (fails this job)\", \"s8\": \"Paper-editor style mirror lockstep (fails this job)\", \"s9\": \"Status manifest drift gate (fails this job)\", \"s10\": \"Preview parity + D10 no-oEmbed gate (fails this job)\", \"s11\": \"Design-token drift gate (fails this job)\", \"s12\": \"Studio literal-color gate (fails this job)\", \"s13\": \"Studio literal-color gate self-test (tripwire)\", \"s14\": \"Studio link/path gate (fails this job)\", \"s17\": \"Web literal-color gate (fails this job)\", \"s18\": \"Go literal-color gate (fails this job)\", \"s19\": \"Go literal-color gate self-test (tripwire)\", \"s20\": \"Code-comment citation guard (fails this job)\", \"s21\": \"New file:line citations in comments (fails this job)\", \"s22\": \"Tenant fail-open read baseline gate (fails this job)\", \"s24\": \"Nil-polarity fail-closed gate (fails this job)\", \"s25\": \"Preview-env isolation gate (fails this job)\", \"s26\": \"Preview-env isolation gate self-test (tripwire)\", \"s27\": \"PortableDoc render-parity completeness (fails this job)\", \"s28\": \"Scaffy anchor-drift gate (fails this job)\", \"s29\": \"Scaffy anchor-drift gate self-test (tripwire)\", \"s30\": \"Dependabot root drift gate self-test (tripwire)\", \"s31\": \"Dependabot root drift gate (fails this job)\", \"s32\": \"Silencer growth ratchet self-test (tripwire)\", \"s33\": \"Silencer growth ratchet (fails this job)\", \"s34\": \"repo-papers snapshot freshness self-test (tripwire)\", \"s35\": \"repo-papers snapshot freshness (fails this job)\", \"s36\": \"Paper dialect ratchet self-test (tripwire)\", \"s37\": \"Paper dialect ratchet (fails this job)\", \"s38\": \"Ledger backfill enumerator self-test (tripwire)\", \"s39\": \"Charter-corpus marker hygiene (fails this job)\", \"s40\": \"Doc drift self-test (tripwire)\", \"s41\": \"Doc drift \u2014 links, routes, placeholders, runnable examples (fails this job)\", \"s42\": \"Charter adoption census (fails this job)\", \"s43\": \"bp-command doc parse over docs/cli (fails this job)\", \"s44\": \"Setup doc fact check (fails this job)\"}"
+          STEP_NAMES: "{\"s1\": \"Doc byte budgets (fails this job)\", \"s2\": \"Doc anchors + headers (fails this job)\", \"s3\": \"Connectors DDL drift gate (fails this job)\", \"s4\": \"Connectors catalog drift gate (fails this job)\", \"s5\": \"Never-cancel-main concurrency ratchet (fails this job)\", \"s6\": \"Deploy paths\u2194filters drift gate (fails this job)\", \"s7\": \"Control-plane smoke can-fail gate (fails this job)\", \"s8\": \"Paper-editor style mirror lockstep (fails this job)\", \"s9\": \"Status manifest drift gate (fails this job)\", \"s10\": \"Preview parity + D10 no-oEmbed gate (fails this job)\", \"s11\": \"Design-token drift gate (fails this job)\", \"s12\": \"Studio literal-color gate (fails this job)\", \"s13\": \"Studio literal-color gate self-test (tripwire)\", \"s14\": \"Studio link/path gate (fails this job)\", \"s17\": \"Web literal-color gate (fails this job)\", \"s18\": \"Go literal-color gate (fails this job)\", \"s19\": \"Go literal-color gate self-test (tripwire)\", \"s20\": \"Code-comment citation guard (fails this job)\", \"s21\": \"New file:line citations in comments (fails this job)\", \"s22\": \"Tenant fail-open read baseline gate (fails this job)\", \"s24\": \"Nil-polarity fail-closed gate (fails this job)\", \"s25\": \"Preview-env isolation gate (fails this job)\", \"s26\": \"Preview-env isolation gate self-test (tripwire)\", \"s27\": \"PortableDoc render-parity completeness (fails this job)\", \"s30\": \"Dependabot root drift gate self-test (tripwire)\", \"s31\": \"Dependabot root drift gate (fails this job)\", \"s32\": \"Silencer growth ratchet self-test (tripwire)\", \"s33\": \"Silencer growth ratchet (fails this job)\", \"s34\": \"repo-papers snapshot freshness self-test (tripwire)\", \"s35\": \"repo-papers snapshot freshness (fails this job)\", \"s36\": \"Paper dialect ratchet self-test (tripwire)\", \"s37\": \"Paper dialect ratchet (fails this job)\", \"s38\": \"Ledger backfill enumerator self-test (tripwire)\", \"s39\": \"Charter-corpus marker hygiene (fails this job)\", \"s40\": \"Doc drift self-test (tripwire)\", \"s41\": \"Doc drift \u2014 links, routes, placeholders, runnable examples (fails this job)\", \"s42\": \"Charter adoption census (fails this job)\", \"s43\": \"bp-command doc parse over docs/cli (fails this job)\", \"s44\": \"Setup doc fact check (fails this job)\"}"
           JOB_NAME: "Doc budgets + anchors"
           WORKFLOW_FILE: lane-gates.yml
           GITHUB_TOKEN: ${{ github.token }}

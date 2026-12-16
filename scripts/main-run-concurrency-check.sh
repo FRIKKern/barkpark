@@ -108,7 +108,7 @@
 #         merge is decided on, so its main run must stay per-sha and bisectable.
 #   (ii)  its basename matches no `DENY_PATTERNS` entry — deploy/release/
 #         landed-mark/*-watch/task-lease-renew/cron-overdue-probe/
-#         crown-reconcile/scaffy-catalog-drift. A collapsed run of a workflow
+#         crown-reconcile. A collapsed run of a workflow
 #         that DEPLOYS is a skipped deploy; of a WATCHER, a blind window.
 #   (iii) the group must branch on refs/heads/main to the LITERAL main, so main
 #         pushes share one group and PR refs keep their own and still supersede.
@@ -313,7 +313,6 @@ DENY_PATTERNS = [
     "task-lease-renew.yml", # a skipped renewal lets a claim lapse
     "cron-overdue-probe.yml",
     "crown-reconcile.yml",
-    "scaffy-catalog-drift.yml",  # its own job name calls it a post-merge watcher
 ]
 
 

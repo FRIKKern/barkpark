@@ -145,16 +145,12 @@ func TestRequestedColumnsFromURL(t *testing.T) {
 	}
 }
 
-// `scaffy ls --remote` projects on the caller's behalf, and the rendered header
-// is derived from the SAME constant the request sends — the request and the
-// table cannot drift into disagreeing about which columns were asked for. This
-// is the verb the row was filed against: its `description` column is empty on a
-// fresh catalog page and used to disappear.
-func TestScaffyRemoteProjectionRendersEveryColumn(t *testing.T) {
-	cols := splitFieldsProjection(scaffyRemoteFields)
+// A projected column must survive even when every row lacks a value.
+func TestMultiFieldProjectionRendersEveryColumn(t *testing.T) {
+	cols := splitFieldsProjection("title,concept,variant,domain,description")
 	want := []string{"title", "concept", "variant", "domain", "description"}
 	if !equalStrings(cols, want) {
-		t.Fatalf("scaffyRemoteFields splits to %v, want %v", cols, want)
+		t.Fatalf("projection splits to %v, want %v", cols, want)
 	}
 	var stdout, stderr bytes.Buffer
 	w := newWriter(&stdout, &stderr)
@@ -163,7 +159,7 @@ func TestScaffyRemoteProjectionRendersEveryColumn(t *testing.T) {
 	header := strings.SplitN(stdout.String(), "\n", 2)[0]
 	for _, c := range want {
 		if !strings.Contains(header, c) {
-			t.Errorf("scaffy catalog header lost %q: %q", c, header)
+			t.Errorf("catalog header lost %q: %q", c, header)
 		}
 	}
 }

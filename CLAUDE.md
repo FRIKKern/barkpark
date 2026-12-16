@@ -5,7 +5,7 @@ Read [Writing standard](docs/contracts/writing.md) for every task, alongside its
 
 ## Identity
 
-Headless CMS, one content model, many surfaces: **Go TUI + `bp` CLI** (root + `internal/cli/`; one binary driven by `GET /v1/capabilities`), **Phoenix API + LiveView Studio** (`api/`), **JS SDK monorepo** (`js/`), **Next.js web demo** (`web/`). Plugins ride the `Barkpark.Plugin` behaviour — 16 today (Barkifact, Bulldocs, Ecosystem_panel, Forms, Frt, Github, Grip, Indx, Media, OnixEdit, Pulse, Quiz, Scaffy, Sheets, Tasks, Tickets); with all plugins off, Barkpark still works. `scripts/roster-drift-check.sh` checks this list against modules that use `Barkpark.Plugin`. Prod runs on Hetzner ARM64. Core is Barkpark's lake; Studio and every surface attach to it, in three shapes: Cloud (`cloud/`), Solo, App.
+Headless CMS, one content model, many surfaces: **Go TUI + `bp` CLI** (root + `internal/cli/`; one binary driven by `GET /v1/capabilities`), **Phoenix API + LiveView Studio** (`api/`), **JS SDK monorepo** (`js/`), **Next.js web demo** (`web/`). Plugins ride the `Barkpark.Plugin` behaviour — 15 today (Barkifact, Bulldocs, Ecosystem_panel, Forms, Frt, Github, Grip, Indx, Media, OnixEdit, Pulse, Quiz, Sheets, Tasks, Tickets); with all plugins off, Barkpark still works. `scripts/roster-drift-check.sh` checks this list against modules that use `Barkpark.Plugin`. Prod runs on Hetzner ARM64. Core is Barkpark's lake; Studio and every surface attach to it, in three shapes: Cloud (`cloud/`), Solo, App.
 
 ## Golden Rules
 
@@ -42,7 +42,7 @@ Load exactly ONE card, read it fully, follow its Code anchors. Do not load a sec
 | Plugins/ONIX | Bokbasen / ONIX export | `docs/cards/onix-bokbasen.md` |
 | Plugins/ONIX | Papers / Bulldocs / PortableDoc / pdrender ingest | `api/CLAUDE.md` §Bulldocs |
 | Tasks | task system / task board / claim queue / bp task | `docs/setup/TASK-SYSTEM.md` |
-| CLI/TUI | bp CLI / scaffy catalog chore | `docs/cards/cli.md` |
+| CLI/TUI | bp CLI | `docs/cards/cli.md` |
 | CLI/TUI | Go TUI / pdrender | `docs/cards/tui.md` |
 | Studio | LiveView Studio UI | `docs/cards/studio.md` |
 | Search | search / media / analytics | `docs/cards/search-media.md` |

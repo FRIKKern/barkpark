@@ -58,7 +58,7 @@ defmodule Barkpark.PluginRemovalBootTest do
   # The step's matrix (plan-v2 step 2.2): removed alone, each leaves nothing.
   # Sheets joined when its session runtime moved to register_late_workers/1,
   # and Tasks when core's /v1/graph routes moved to GraphController (decision 0021).
-  @clean ~w(barkifact bulldocs ecosystem_panel forms frt github grip indx media onixedit pulse quiz scaffy sheets tasks tickets)
+  @clean ~w(barkifact bulldocs ecosystem_panel forms frt github grip indx media onixedit pulse quiz sheets tasks tickets)
 
   # What a plugin outside `@clean` may still leave. Empty since the Sheets
   # session cut and the /v1/graph move (2026-12-14): every plugin is in

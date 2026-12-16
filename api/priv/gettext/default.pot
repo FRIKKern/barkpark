@@ -19,25 +19,25 @@ msgstr[0] ""
 msgstr[1] ""
 
 #: lib/barkpark_web/live/studio/desk/doc_footer.ex:240
-#: lib/barkpark_web/studio/pane_builder.ex:1226
+#: lib/barkpark_web/studio/pane_builder.ex:1225
 #, elixir-autogen, elixir-format
 msgid "%{n}d ago"
 msgstr ""
 
 #: lib/barkpark_web/live/studio/desk/doc_footer.ex:239
-#: lib/barkpark_web/studio/pane_builder.ex:1225
+#: lib/barkpark_web/studio/pane_builder.ex:1224
 #, elixir-autogen, elixir-format
 msgid "%{n}h ago"
 msgstr ""
 
 #: lib/barkpark_web/live/studio/desk/doc_footer.ex:238
-#: lib/barkpark_web/studio/pane_builder.ex:1224
+#: lib/barkpark_web/studio/pane_builder.ex:1223
 #, elixir-autogen, elixir-format
 msgid "%{n}m ago"
 msgstr ""
 
 #: lib/barkpark_web/live/studio/desk/doc_footer.ex:241
-#: lib/barkpark_web/studio/pane_builder.ex:1227
+#: lib/barkpark_web/studio/pane_builder.ex:1226
 #, elixir-autogen, elixir-format
 msgid "%{n}mo ago"
 msgstr ""
@@ -151,12 +151,12 @@ msgstr ""
 msgid "Edit"
 msgstr ""
 
-#: lib/barkpark_web/components/field_inputs.ex:524
+#: lib/barkpark_web/components/field_inputs.ex:522
 #, elixir-autogen, elixir-format
 msgid "Generate"
 msgstr ""
 
-#: lib/barkpark_web/components/field_inputs.ex:524
+#: lib/barkpark_web/components/field_inputs.ex:522
 #, elixir-autogen, elixir-format
 msgid "Generate from %{source}"
 msgstr ""
@@ -373,7 +373,7 @@ msgstr ""
 msgid "Untitled %{type} · %{tail}"
 msgstr ""
 
-#: lib/barkpark_web/studio/pane_builder.ex:1215
+#: lib/barkpark_web/studio/pane_builder.ex:1214
 #, elixir-autogen, elixir-format
 msgid "Updated %{ago}"
 msgstr ""
@@ -550,7 +550,7 @@ msgid "it covers %{scope}"
 msgstr ""
 
 #: lib/barkpark_web/live/studio/desk/doc_footer.ex:237
-#: lib/barkpark_web/studio/pane_builder.ex:1223
+#: lib/barkpark_web/studio/pane_builder.ex:1222
 #, elixir-autogen, elixir-format
 msgid "just now"
 msgstr ""
@@ -1123,7 +1123,7 @@ msgstr ""
 msgid "Checkbox"
 msgstr ""
 
-#: lib/barkpark_web/components/field_inputs.ex:384
+#: lib/barkpark_web/components/field_inputs.ex:382
 #: lib/barkpark_web/components/fields/tree_codelist_desk.ex:133
 #: lib/barkpark_web/components/fields/tree_codelist_field.ex:492
 #: lib/barkpark_web/components/studio_components/editor_fields.ex:79
@@ -9475,7 +9475,7 @@ msgstr ""
 msgid "%{met}/%{total} met"
 msgstr ""
 
-#: lib/barkpark_web/components/field_inputs.ex:569
+#: lib/barkpark_web/components/field_inputs.ex:558
 #, elixir-autogen, elixir-format
 msgid "read-only — managed via API"
 msgstr ""
@@ -9780,7 +9780,7 @@ msgstr ""
 msgid "Enter a whole number from 1 to 6."
 msgstr ""
 
-#: lib/barkpark_web/components/field_inputs.ex:1037
+#: lib/barkpark_web/components/field_inputs.ex:1026
 #: lib/barkpark_web/studio_locale.ex:456
 #, elixir-autogen, elixir-format
 msgid "Keep mine"
@@ -9832,7 +9832,7 @@ msgstr ""
 msgid "Save cancelled"
 msgstr ""
 
-#: lib/barkpark_web/components/field_inputs.ex:1034
+#: lib/barkpark_web/components/field_inputs.ex:1023
 #: lib/barkpark_web/studio_locale.ex:469
 #, elixir-autogen, elixir-format
 msgid "Save paused"
@@ -9917,7 +9917,7 @@ msgstr ""
 msgid "This change no longer matches the current document."
 msgstr ""
 
-#: lib/barkpark_web/components/field_inputs.ex:1036
+#: lib/barkpark_web/components/field_inputs.ex:1025
 #: lib/barkpark_web/studio_locale.ex:509
 #, elixir-autogen, elixir-format
 msgid "This document changed elsewhere. Your edits are still here."
@@ -10008,7 +10008,7 @@ msgstr ""
 msgid "Updated by another user"
 msgstr ""
 
-#: lib/barkpark_web/components/field_inputs.ex:1038
+#: lib/barkpark_web/components/field_inputs.ex:1027
 #: lib/barkpark_web/studio_locale.ex:554
 #, elixir-autogen, elixir-format
 msgid "Use latest"
@@ -10449,16 +10449,10 @@ msgstr ""
 msgid "this item"
 msgstr ""
 
-#: lib/barkpark_web/studio/pane_builder.ex:1192
+#: lib/barkpark_web/studio/pane_builder.ex:1191
 #, elixir-autogen, elixir-format
 msgctxt "type word"
 msgid "book"
-msgstr ""
-
-#: lib/barkpark_web/studio/pane_builder.ex:1187
-#, elixir-autogen, elixir-format
-msgctxt "type word"
-msgid "command"
 msgstr ""
 
 #: lib/barkpark_web/studio/pane_builder.ex:1183
@@ -10485,7 +10479,7 @@ msgctxt "type word"
 msgid "form submission"
 msgstr ""
 
-#: lib/barkpark_web/studio/pane_builder.ex:1190
+#: lib/barkpark_web/studio/pane_builder.ex:1189
 #, elixir-autogen, elixir-format
 msgctxt "type word"
 msgid "listener"
@@ -10527,19 +10521,19 @@ msgctxt "type word"
 msgid "session"
 msgstr ""
 
-#: lib/barkpark_web/studio/pane_builder.ex:1188
+#: lib/barkpark_web/studio/pane_builder.ex:1187
 #, elixir-autogen, elixir-format
 msgctxt "type word"
 msgid "sheet"
 msgstr ""
 
-#: lib/barkpark_web/studio/pane_builder.ex:1189
+#: lib/barkpark_web/studio/pane_builder.ex:1188
 #, elixir-autogen, elixir-format
 msgctxt "type word"
 msgid "task"
 msgstr ""
 
-#: lib/barkpark_web/studio/pane_builder.ex:1191
+#: lib/barkpark_web/studio/pane_builder.ex:1190
 #, elixir-autogen, elixir-format
 msgctxt "type word"
 msgid "ticket"
@@ -10862,7 +10856,7 @@ msgstr ""
 #: lib/barkpark_web/live/studio/studio_live/handlers/history.ex:205
 #: lib/barkpark_web/live/studio/studio_live/refused_save.ex:473
 #: lib/barkpark_web/live/studio/studio_live/shared.ex:1045
-#: lib/barkpark_web/studio/caps.ex:1078
+#: lib/barkpark_web/studio/caps.ex:1087
 #, elixir-autogen, elixir-format
 msgid "Your role can edit drafts but cannot publish, unpublish or delete published documents. Ask a workspace admin."
 msgstr ""
@@ -11021,7 +11015,7 @@ msgstr ""
 msgid "Foldable"
 msgstr ""
 
-#: lib/barkpark_web/components/field_inputs.ex:361
+#: lib/barkpark_web/components/field_inputs.ex:359
 #, elixir-autogen, elixir-format
 msgid "No color"
 msgstr ""
@@ -11044,7 +11038,7 @@ msgstr ""
 msgid "Reload"
 msgstr ""
 
-#: lib/barkpark_web/components/field_inputs.ex:627
+#: lib/barkpark_web/components/field_inputs.ex:616
 #, elixir-autogen, elixir-format
 msgid "Select…"
 msgstr ""
@@ -11174,20 +11168,20 @@ msgstr ""
 msgid "primary translation `%{primary}` missing — using fallback `%{using}`"
 msgstr ""
 
-#: lib/barkpark_web/components/field_inputs.ex:938
+#: lib/barkpark_web/components/field_inputs.ex:927
 #, elixir-autogen, elixir-format
 msgid "read-only — stored as block content, which the rich-text editor (HTML) cannot edit; saved unchanged"
 msgstr ""
 
-#: lib/barkpark_web/components/field_inputs.ex:146
+#: lib/barkpark_web/components/field_inputs.ex:144
 #: lib/barkpark_web/components/fields/composite_field.ex:344
 #, elixir-autogen, elixir-format
 msgid "read-only — stored as structured data this field's editor cannot show; saved unchanged"
 msgstr ""
 
-#: lib/barkpark_web/components/field_inputs.ex:547
+#: lib/barkpark_web/components/field_inputs.ex:536
 #, elixir-autogen, elixir-format
-msgid "read-only — the .scaffy source of truth; edit in the repo"
+msgid "Source is read-only in Studio."
 msgstr ""
 
 #: lib/barkpark_web/components/fields/codelist_field.ex:221
@@ -11320,7 +11314,7 @@ msgstr ""
 msgid "Item"
 msgstr ""
 
-#: lib/barkpark_web/components/field_inputs.ex:284
+#: lib/barkpark_web/components/field_inputs.ex:282
 #: lib/barkpark_web/components/fields/composite_field.ex:629
 #: lib/barkpark_web/components/studio_components/controls.ex:266
 #: lib/barkpark_web/live/studio/desk/review_diff.ex:186
@@ -11328,7 +11322,7 @@ msgstr ""
 msgid "Off"
 msgstr ""
 
-#: lib/barkpark_web/components/field_inputs.ex:284
+#: lib/barkpark_web/components/field_inputs.ex:282
 #: lib/barkpark_web/components/fields/composite_field.ex:629
 #: lib/barkpark_web/components/studio_components/controls.ex:266
 #: lib/barkpark_web/live/studio/desk/review_diff.ex:186
@@ -11509,7 +11503,7 @@ msgstr ""
 msgid "You're signed in, but this account doesn't have access here. Go to one of your own workspaces, or sign in as someone else."
 msgstr ""
 
-#: lib/barkpark_web/components/field_inputs.ex:1039
+#: lib/barkpark_web/components/field_inputs.ex:1028
 #: lib/barkpark_web/live/studio/studio_live/refused_save.ex:354
 #: lib/barkpark_web/live/studio/studio_live/refused_save.ex:391
 #: lib/barkpark_web/live/studio/studio_live/refused_save.ex:392
@@ -11539,7 +11533,7 @@ msgstr ""
 msgid "Leave"
 msgstr ""
 
-#: lib/barkpark_web/components/field_inputs.ex:1041
+#: lib/barkpark_web/components/field_inputs.ex:1030
 #, elixir-autogen, elixir-format
 msgid "This edit was not saved. Your text is still here."
 msgstr ""
@@ -16685,14 +16679,14 @@ msgstr ""
 msgid "Could not update the comment"
 msgstr ""
 
-#: lib/barkpark_web/studio/caps.ex:1059
+#: lib/barkpark_web/studio/caps.ex:1068
 #, elixir-autogen, elixir-format
 msgctxt "desk access"
 msgid "Could not verify access right now. Retry in a moment."
 msgstr ""
 
 #: lib/barkpark_web/live/studio/desk/bulk_run.ex:121
-#: lib/barkpark_web/studio/caps.ex:1050
+#: lib/barkpark_web/studio/caps.ex:1059
 #, elixir-autogen, elixir-format
 msgid "You don't have access to do that."
 msgstr ""

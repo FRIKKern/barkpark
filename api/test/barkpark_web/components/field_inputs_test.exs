@@ -716,7 +716,7 @@ defmodule BarkparkWeb.Components.FieldInputsTest do
     end
   end
 
-  describe "source clause (scaffy command source, W4 D45)" do
+  describe "read-only source fields" do
     test "renders the raw multi-line value in a read-only monospace <pre> with NO form input" do
       source = "COMMAND \"add-note\"\n\nVARIABLE 1 \"NoteName\"\n  <tag> & {{.note-name}}"
 
@@ -737,7 +737,7 @@ defmodule BarkparkWeb.Components.FieldInputsTest do
       # NO form input — the field stays absent from the submitted doc[...]
       # params, so Content.classic_save_content/4 preserves the stored bytes.
       refute html =~ ~s(name="doc[)
-      assert html =~ "read-only"
+      assert html =~ "Source is read-only in Studio."
     end
 
     test "missing value renders an empty read-only pre without crashing" do
