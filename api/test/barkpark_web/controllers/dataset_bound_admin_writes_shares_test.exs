@@ -99,4 +99,24 @@ defmodule BarkparkWeb.DatasetBoundAdminWritesSharesTest do
     assert_binding_refusal(conn)
     refute shared?(ctx, "staging", :media)
   end
+
+  test "delimiter-bearing fields cannot smuggle a staging share past confinement", ctx do
+    staging = scope(ctx, "staging")
+    prod = scope(ctx, "production")
+
+    payloads = [
+      %{scope: "bad;#{staging}:docs:read", surfaces: "docs", access: "read"},
+      %{scope: prod, surfaces: "docs;#{staging}:docs", access: "read"},
+      %{scope: prod, surfaces: "docs", access: "bad;#{staging}:docs:read"}
+    ]
+
+    for body <- payloads do
+      conn = send_as(ctx.raw, :post, "/v1/shares", body)
+
+      assert conn.status in [403, 422],
+             "expected 403/422 for #{inspect(body)}, got #{conn.status}"
+
+      refute shared?(ctx, "staging", :docs)
+    end
+  end
 end

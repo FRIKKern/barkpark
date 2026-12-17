@@ -221,30 +221,42 @@ defmodule BarkparkWeb.ShareController do
             unprocessable(conn, "could not add share: the workspace/project does not exist")
 
           :invalid_scope ->
-            # Grammar failure (wildcard, empty segment, …). Hand it to
-            # `add_share/1` so the EXISTING 422 message is preserved verbatim;
-            # a malformed scope names no tenant, so nothing is leaked by
-            # answering before the tenancy check.
-            do_create(conn, scope, surfaces, access)
+            # Grammar failure (wildcard, empty segment, delimiter smuggling, …).
+            # Refuse directly with the existing 422 message rather than passing
+            # an unvalidated scope string into `do_create/4`.
+            unprocessable(
+              conn,
+              "invalid share — check scope, surfaces (papers,docs,media), access (read,edit)"
+            )
         end
     end
   end
 
   defp do_create(conn, scope, surfaces, access) do
-    case Sharing.add_share("#{scope}:#{surfaces}:#{access}") do
-      {:ok, share} ->
-        conn |> put_status(:created) |> json(%{share: share_json(share, "stored")})
+    if Enum.any?([scope, surfaces, access], &delimiter_in_field?/1) do
+      unprocessable(
+        conn,
+        "invalid share — check scope, surfaces (papers,docs,media), access (read,edit)"
+      )
+    else
+      case Sharing.add_share("#{scope}:#{surfaces}:#{access}") do
+        {:ok, share} ->
+          conn |> put_status(:created) |> json(%{share: share_json(share, "stored")})
 
-      {:error, :invalid} ->
-        unprocessable(
-          conn,
-          "invalid share — check scope, surfaces (papers,docs,media), access (read,edit)"
-        )
+        {:error, :invalid} ->
+          unprocessable(
+            conn,
+            "invalid share — check scope, surfaces (papers,docs,media), access (read,edit)"
+          )
 
-      {:error, %Ecto.Changeset{} = changeset} ->
-        unprocessable(conn, changeset_errors(changeset))
+        {:error, %Ecto.Changeset{} = changeset} ->
+          unprocessable(conn, changeset_errors(changeset))
+      end
     end
   end
+
+  defp delimiter_in_field?(v) when is_binary(v), do: String.contains?(v, [";", ":"])
+  defp delimiter_in_field?(_), do: false
 
   @doc """
   `POST /v1/shares/media` — publish this scope's media.
