@@ -20,7 +20,7 @@ defmodule BarkparkWeb.Studio.Desk.BulkRun do
   alias Barkpark.Content
   alias Barkpark.Content.DraftId
   alias BarkparkWeb.Studio.{Caps, QuotaGate}
-  alias BarkparkWeb.Studio.Desk.PaneComponent
+  alias BarkparkWeb.Studio.Desk.{PaneComponent, SlugInUse}
   alias BarkparkWeb.Studio.StudioLive.Shared
   alias BarkparkWeb.Studio.StudioLive.Shared.BulkTally
 
@@ -104,8 +104,18 @@ defmodule BarkparkWeb.Studio.Desk.BulkRun do
     work
   end
 
-  defp write(:publish, id, type, dataset, opts),
-    do: Content.publish_document(id, type, dataset, opts)
+  # Sanity's slug rule first, as the single Publish asks it
+  # (`SlugInUse.guard/2`): a draft slug another document holds refuses it.
+  defp write(:publish, id, type, dataset, opts) do
+    with {:ok, %{fields: fields}} <- Content.get_schema(type, dataset, opts),
+         {:ok, draft} <- Content.get_document(DraftId.draft_id(id), type, dataset, opts),
+         why when is_binary(why) <-
+           SlugInUse.refusal(type, id, fields, draft.content, dataset, opts) do
+      {:error, {:halted, why}}
+    else
+      _ -> Content.publish_document(id, type, dataset, opts)
+    end
+  end
 
   defp write(:unpublish, id, type, dataset, opts),
     do: Content.unpublish_document(id, type, dataset, opts)
