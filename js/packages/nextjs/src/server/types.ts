@@ -88,7 +88,7 @@ export interface BarkparkFetchOptions {
   query?: BuilderState
   /**
    * A GROQ query, run against `/v1/data/groq/{ds}`; `barkparkFetch` resolves to
-   * its `result`. Uses the dataset tag when dependencies are unknown. Cannot be
+   * its `result`. Always tagged with the dataset tag plus `tags`/`syncTags`. Cannot be
    * combined with `id` or `query`.
    */
   groq?: string
@@ -106,8 +106,8 @@ export interface BarkparkFetchOptions {
   /** AbortSignal forwarded to fetch. */
   signal?: AbortSignal
   /**
-   * Supply the complete syncTags from a prior read of the same query. Readable
-   * dependencies replace the dataset fallback for GROQ and expanded reads.
+   * syncTags from a prior read of the same query. Additive: they are merged
+   * with the automatic tags and never replace the dataset fallback.
    */
   syncTags?: readonly string[]
 }

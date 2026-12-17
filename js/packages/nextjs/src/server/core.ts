@@ -684,18 +684,14 @@ export async function barkparkFetchInner<T = unknown>(
   const userTags = asTagList(opts.tags)
   const knownSyncTags = asTagList(opts.syncTags)
 
-  // Next needs dependencies before fetching. GROQ and expanded reads
-  // fall back to the dataset unless the caller supplied readable sync tags.
+  // Next needs tags before fetching. GROQ and expanded reads always keep the
+  // dataset fallback: supplied syncTags come from an earlier response, so a
+  // retargeted reference or a capped tag list would otherwise never refresh.
+  // Supplied syncTags are additive. Only a direct `{type, id}` read drops it.
   const isGroq = opts.groq !== undefined
   const autoTags: string[] = []
   if (isGroq || opts.expand !== undefined) {
-    const prefixes = [prefix, formatTagPrefix(cfg.client.config.dataset)]
-    const hasDependencies = knownSyncTags.some(
-      (tag) =>
-        typeof tag === 'string' &&
-        prefixes.some((p) => tag.startsWith(`${p}:doc:`) || tag.startsWith(`${p}:type:`)),
-    )
-    if (!hasDependencies) autoTags.push(`${prefix}:_all`)
+    autoTags.push(`${prefix}:_all`)
   } else if (opts.id === undefined) {
     autoTags.push(`${prefix}:_all`)
   }

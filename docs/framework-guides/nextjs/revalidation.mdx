@@ -19,7 +19,7 @@ so you almost never need to think about paths. The contract is:
 
 The scoped tag shape is used when both `workspace` and `project` are set on the client or server config; otherwise the flat shape is used. Tags must match between your fetches and your revalidation calls — mixing shapes silently breaks cache invalidation.
 
-A plain `barkparkFetch({ type, id })` read uses only the published document tag plus caller tags. Next.js needs tags before it fetches. For GROQ or expanded reads, pass the complete `syncTags` from a previous response for the same query or the SDK falls back to `_all`. `defineActions()` fans
+A plain `barkparkFetch({ type, id })` read uses only the published document tag plus caller tags. Next.js needs tags before it fetches. GROQ and expanded reads always keep `_all`. Supplied `syncTags` from a previous response are added on top; they never replace `_all`, because references and tag lists can change after that response. `defineActions()` fans
 out the `doc` and `type` tags after every mutation. You only need to reach
 for `revalidateBarkpark()` when you are reacting to an event your own
 action didn't trigger — typically a webhook.

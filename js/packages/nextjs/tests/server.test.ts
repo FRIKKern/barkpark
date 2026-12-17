@@ -351,6 +351,22 @@ describe('barkparkFetch — cache-tag namespace (scoped vs flat)', () => {
     }
   })
 
+  it('scoped expanded list keeps scoped _all when flat doc/type syncTags are supplied', async () => {
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValue(jsonResponse(envelope({ documents: [] })))
+    const syncTags = ['bp:ds:production:_all', 'bp:ds:production:type:post', 'bp:ds:production:doc:a1']
+    await barkparkFetch(makeCfg({ workspace: 'acme', project: 'blog' }), {
+      type: 'post',
+      expand: 'author',
+      syncTags,
+    })
+    const tags = nextTags(fetchSpy.mock.calls[0]![1])
+    expect(tags).toContain('bp:ws:acme:p:blog:ds:production:_all')
+    expect(tags).toContain('bp:ws:acme:p:blog:ds:production:type:post')
+    for (const t of syncTags) expect(tags).toContain(t)
+  })
+
   it('scoped tags inherited from client.config when server config omits scope', async () => {
     const fetchSpy = vi
       .spyOn(globalThis, 'fetch')
