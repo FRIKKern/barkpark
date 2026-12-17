@@ -28,7 +28,7 @@ defmodule Barkpark.Content.DiffMatchPatchMakeTest do
   test "applied to theirs, every hunk is placed where the library placed it" do
     for %{"base" => base, "mine" => mine, "theirs" => theirs, "placed" => placed} <- @vectors do
       {:ok, _text, applied} =
-        DiffMatchPatch.apply(Make.text(units(base), units(mine)), theirs, made_from: base)
+        DiffMatchPatch.apply_patches(Make.patches(units(base), units(mine)), theirs)
 
       assert Enum.all?(applied) == placed, inspect({base, mine, theirs})
     end

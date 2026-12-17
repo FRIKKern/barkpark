@@ -98,7 +98,7 @@ defmodule Barkpark.Content.MutationsDiffMatchPatchTest do
   # reads the objects' UTF-16 starts as byte offsets, and so refuses the hunk
   # (@sanity/diff-match-patch 3.2.1, allowExceedingIndices). The patch text,
   # parsed, carries real byte offsets, and the library places it.
-  test "made_from: applies Make's patch as applyPatches applies makePatches' objects" do
+  test "apply_patches/2 applies Make's objects as applyPatches applies makePatches'" do
     base = "one x \n\n Hello ,  😀 First a words ran"
     mine = "one x \n\n Hello ,  😀 First aworldrds ran"
     theirs = "one x \n\n Hello ,  😀 First æble😀ords ran"
@@ -106,16 +106,41 @@ defmodule Barkpark.Content.MutationsDiffMatchPatchTest do
     patch = DiffMatchPatch.Make.text(units(base), units(mine))
     assert patch == "@@ -27,12 +27,14 @@\n st a\n- \n wor\n+ldr\n ds r\n"
 
-    assert DiffMatchPatch.apply(patch, theirs, made_from: base) == {:ok, theirs, [false]}
+    patches = DiffMatchPatch.Make.patches(units(base), units(mine))
+    assert DiffMatchPatch.apply_patches(patches, theirs) == {:ok, theirs, [false]}
 
     # applyPatches(parsePatch(patch), theirs, {allowExceedingIndices: true}).
     assert DiffMatchPatch.apply(patch, theirs) ==
              {:ok, "one x \n\n Hello ,  😀 First æble😀oldrrds ran", [true]}
 
     # Without a character over one byte before the hunk the two agree.
-    assert DiffMatchPatch.apply("@@ -4,8 +4,9 @@\n lo world\n+!\n", "Hello world",
-             made_from: "Hello world"
-           ) == {:ok, "Hello world!", [true]}
+    hello = DiffMatchPatch.Make.patches(units("Hello world"), units("Hello world!"))
+    assert DiffMatchPatch.apply_patches(hello, "Hello world") == {:ok, "Hello world!", [true]}
+  end
+
+  # A hunk's object start is into base with the hunks before it made, so
+  # after hunk 1 turns "o" (1 byte) into "ø" (2 bytes) hunk 2 starts at 22
+  # units where its header says byte 23. In a run of a's both match, so each
+  # lands where it looks (@sanity/diff-match-patch 3.2.1, node).
+  test "apply_patches/2 starts a hunk after a multi-byte change where the library does" do
+    a = String.duplicate("a", 50)
+    base = "Hello there. " <> a
+    mine = "Hellø there. " <> String.duplicate("a", 25) <> "b" <> String.duplicate("a", 25)
+
+    patches = DiffMatchPatch.Make.patches(units(base), units(mine))
+    assert Enum.map(patches, &{&1.start1, &1.start2}) == [{0, 0}, {22, 22}]
+
+    # applyPatches(makePatches(base, mine), base, {allowExceedingIndices: true})
+    assert DiffMatchPatch.apply_patches(patches, base) ==
+             {:ok,
+              "Hellø there. " <> String.duplicate("a", 25) <> "b" <> String.duplicate("a", 25),
+              [true, true]}
+
+    # applyPatches(parsePatch(stringifyPatches(...)), base, ...)
+    assert DiffMatchPatch.apply(DiffMatchPatch.Make.text(units(base), units(mine)), base) ==
+             {:ok,
+              "Hellø there. " <> String.duplicate("a", 26) <> "b" <> String.duplicate("a", 24),
+              [true, true]}
   end
 
   defp units(s) do

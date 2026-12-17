@@ -25,7 +25,6 @@ defmodule Barkpark.Content.DiffMatchPatch do
   """
 
   import Bitwise
-  import Kernel, except: [apply: 3]
 
   alias Barkpark.Content.DiffMatchPatch.Diff
 
@@ -55,32 +54,57 @@ defmodule Barkpark.Content.DiffMatchPatch do
   """
   @spec apply(String.t(), String.t()) ::
           {:ok, String.t(), [boolean()]} | :error | {:error, :limit, String.t()}
-  def apply(patch_text, text), do: apply(patch_text, text, [])
-
-  @doc """
-  `apply/2`, with one option.
-
-  `made_from: base` applies patch text `Make.text(base, _)` made as
-  `applyPatches(makePatches(base, mine), text, {allowExceedingIndices: true})`
-  applies the patch objects, never stringified (TanStack's `merge3`,
-  barkpark-studio merge.ts). A patch object's start is a UTF-16 offset into
-  `base`, and `applyPatches` reads it as a UTF-8 byte offset into `text`, so
-  with a character over one byte before the hunk the search starts earlier
-  than the patch text's header says, and can refuse a hunk the patch text
-  places (task-8db238f9fb7ddd8d).
-  """
-  @spec apply(String.t(), String.t(), keyword()) ::
-          {:ok, String.t(), [boolean()]} | :error | {:error, :limit, String.t()}
-  def apply(patch_text, text, opts)
-      when is_binary(patch_text) and is_binary(text) and is_list(opts) do
-    made_from = Keyword.get(opts, :made_from)
-
+  def apply(patch_text, text) when is_binary(patch_text) and is_binary(text) do
     if Process.get(:dmp_budget),
-      do: do_apply(patch_text, text, made_from),
-      else: with_budget(fn -> do_apply(patch_text, text, made_from) end)
+      do: do_apply(patch_text, text),
+      else: with_budget(fn -> do_apply(patch_text, text) end)
   end
 
-  def apply(_patch_text, _text, _opts), do: :error
+  def apply(_patch_text, _text), do: :error
+
+  @doc """
+  Apply `DiffMatchPatch.Make.patches/2`'s patch objects to `text` as
+  `applyPatches(makePatches(base, mine), text, {allowExceedingIndices: true})`
+  does (TanStack's `merge3`, barkpark-studio merge.ts), with `apply/2`'s
+  answers and limits.
+
+  The library reads an object's start, a UTF-16 offset, as a UTF-8 byte
+  offset into `text`, walking forward only through every hunk's `start1` and
+  `start2` in turn. So with a character over one byte before a hunk it looks
+  earlier than the patch text's header says, and can place a hunk elsewhere
+  or refuse one the patch text places (task-8db238f9fb7ddd8d).
+  """
+  @spec apply_patches([map()], String.t()) ::
+          {:ok, String.t(), [boolean()]} | :error | {:error, :limit, String.t()}
+  def apply_patches(patches, text) when is_list(patches) and is_binary(text) do
+    if Process.get(:dmp_budget),
+      do: do_apply_patches(patches, text),
+      else: with_budget(fn -> do_apply_patches(patches, text) end)
+  end
+
+  defp do_apply_patches(patches, text) do
+    with :ok <-
+           spend(:hunks, length(patches), @max_hunks, "the patch has over #{@max_hunks} hunks"),
+         {:ok, units} <- to_units(text),
+         :ok <-
+           spend(
+             :units,
+             length(units),
+             @max_text_units,
+             "the text is over #{@max_text_units} UTF-16 units"
+           ) do
+      patches |> forward_offsets(text) |> patch_apply(units) |> answer()
+    end
+  catch
+    {:dmp_limit, message} -> {:error, :limit, message}
+  end
+
+  defp answer({result, applied}) do
+    case from_units(result) do
+      {:ok, string} -> {:ok, string, applied}
+      :error -> :error
+    end
+  end
 
   @doc """
   Warn `patch.hunks_skipped` on the mutate answer when any hunk of the patch at
@@ -104,7 +128,7 @@ defmodule Barkpark.Content.DiffMatchPatch do
     end
   end
 
-  defp do_apply(patch_text, text, made_from) do
+  defp do_apply(patch_text, text) do
     with :ok <-
            spend(
              :bytes,
@@ -123,13 +147,8 @@ defmodule Barkpark.Content.DiffMatchPatch do
              @max_text_units,
              "the text is over #{@max_text_units} UTF-16 units"
            ),
-         {:ok, patches} <- to_unit_offsets(patches, text, made_from) do
-      {result, applied} = patch_apply(patches, units)
-
-      case from_units(result) do
-        {:ok, string} -> {:ok, string, applied}
-        :error -> :error
-      end
+         {:ok, patches} <- to_unit_offsets(patches, text) do
+      patches |> patch_apply(units) |> answer()
     end
   catch
     {:dmp_limit, message} -> {:error, :limit, message}
@@ -288,18 +307,37 @@ defmodule Barkpark.Content.DiffMatchPatch do
   # not a place: one past the end is the end, and one inside a character is
   # the end of that character (as the library walks with
   # `allowExceedingIndices`). The hunk's context then places it.
-  #
-  # With `made_from: base` the start is first the UTF-16 offset into `base`
-  # that `makePatches` gave the patch object, and that number is the byte
-  # offset `applyPatches` walks `text` to (see `apply/3`).
-  defp to_unit_offsets(patches, text, made_from) do
-    start =
-      if made_from,
-        do: &unit_offset(text, unit_offset(made_from, &1)),
-        else: &unit_offset(text, &1)
-
-    {:ok, Enum.map(patches, &%{&1 | start1: start.(&1.start1), start2: start.(&1.start2)})}
+  defp to_unit_offsets(patches, text) do
+    {:ok,
+     Enum.map(patches, fn p ->
+       %{p | start1: unit_offset(text, p.start1), start2: unit_offset(text, p.start2)}
+     end)}
   end
+
+  # `adjustIndiciesToUcs2` on patch objects: each start is a byte offset into
+  # `text`, walked to by one cursor that only moves forward, so a start behind
+  # it is where the cursor is.
+  defp forward_offsets(patches, text) do
+    {patches, _cursor} =
+      Enum.map_reduce(patches, {text, 0, 0}, fn p, cursor ->
+        {start1, cursor} = advance(cursor, p.start1)
+        {start2, cursor} = advance(cursor, p.start2)
+        {%{p | start1: start1, start2: start2}, cursor}
+      end)
+
+    patches
+  end
+
+  defp advance({_rest, bytes, units} = cursor, target) when bytes >= target, do: {units, cursor}
+
+  defp advance({<<cp::utf8, rest::binary>>, bytes, units}, target),
+    do:
+      advance(
+        {rest, bytes + byte_size(<<cp::utf8>>), units + if(cp > 0xFFFF, do: 2, else: 1)},
+        target
+      )
+
+  defp advance({_rest, _bytes, units} = cursor, _target), do: {units, cursor}
 
   defp unit_offset(text, target), do: unit_offset(text, target, 0, 0)
 
