@@ -2280,8 +2280,8 @@ func applyQuery(rawURL string, g globals, cmd manifest.Command, flags map[string
 	return rawURL + sep + q.Encode()
 }
 
-// buildBody builds the request body for a write command. Sources, in increasing
-// precedence:
+// buildBody builds the request body for a non-GET command (SendsBody). Sources,
+// in increasing precedence:
 //
 //  1. --file <path> (or - for stdin) when this is a mutation command; the file
 //     must contain a JSON object and seeds the mutation payload. For other
@@ -2296,7 +2296,7 @@ func applyQuery(rawURL string, g globals, cmd manifest.Command, flags map[string
 // field, not as JSON —
 // and as a streaming io.Reader (returned in stream, with body nil) so a large
 // upload is neither buffered whole in memory nor killed by the 30s wall-clock.
-// Reads return nil; a write with no body source sends an empty JSON object so a
+// GET/HEAD return nil; a call with no body source sends an empty JSON object so a
 // POST/PUT that expects JSON does not choke on an empty body.
 func buildBody(cmd manifest.Command, flags map[string][]string, args map[string]string) (body []byte, stream io.Reader, contentType string, err error) {
 	return buildBodyWithStdinOwnership(cmd, flags, args, true)
@@ -2329,7 +2329,7 @@ func buildBodyWithStdinOwnership(cmd manifest.Command, flags map[string][]string
 // exactly why the ceiling check sits in the wrapper above rather than being
 // repeated at each of them.
 func assembleBody(cmd manifest.Command, flags map[string][]string, args map[string]string, ownsProcessStdin bool) (body []byte, stream io.Reader, contentType string, err error) {
-	if !cmd.Writes {
+	if !cmd.SendsBody() {
 		return nil, nil, "", nil
 	}
 
@@ -2795,7 +2795,7 @@ func setSupportsUnset(cmd manifest.Command) bool {
 // the user is told, in the same breath as the flag that would change that.
 //
 // Silence (not a notice) is correct in four cases:
-//   - a read: no body, so stdin was never a candidate;
+//   - a GET/HEAD: no body, so stdin was never a candidate;
 //   - `--file -`: stdin IS the body, exactly as asked;
 //   - a multipart upload with a file-typed ARG: the payload is that file;
 //   - a write with NEITHER a file flag NOR a mutation_op (task close, task
@@ -2804,7 +2804,7 @@ func setSupportsUnset(cmd manifest.Command) bool {
 //     it, so naming one would be a lie and warning on every `while read`
 //     iteration would be noise about a non-choice.
 func unusedStdinNotice(cmd manifest.Command, flags map[string][]string, args map[string]string) string {
-	if !cmd.Writes {
+	if !cmd.SendsBody() {
 		return ""
 	}
 	if _, ok := mediaUploadFileArg(cmd, args); ok {

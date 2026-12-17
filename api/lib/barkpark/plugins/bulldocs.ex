@@ -464,11 +464,11 @@ defmodule Barkpark.Plugins.Bulldocs do
       body validated, then rendered to the reader's HTML. Stores nothing; a
       broken doc is a 422 with every violation. The body is capped at 2 MiB
       (413 `payload_too_large`) and HTML past 16 MiB is a 413
-      `render_too_large`. Declared `writes: true` all the same: the manifest's
-      rule (PDS-D302) is that every non-GET command says it writes, and `bp`
-      sends a body only for a writing command. The cost: on a prod host a
-      non-TTY `bp bulldocs render` needs `--yes`, and `bp mcp` marks the tool
-      destructive (task-50676048afc6a313 keys the body on the method instead).
+      `render_too_large`. Declared `writes: false`: it is the one NAMED
+      exemption from PDS-D302 (every non-GET command says it writes), because
+      it has no side effect. `bp` keys the request body on the HTTP method, not
+      on `writes` (task-50676048afc6a313), so the doc still goes out, a prod
+      `bp bulldocs render` needs no `--yes`, and `bp mcp` marks it read-only.
 
   No `get`/`ls` paper verb is declared: the paper reader at `/papers/:slug` is a
   LiveView (`:public_root`), not a JSON API route, so there is no honest flat
@@ -691,7 +691,7 @@ defmodule Barkpark.Plugins.Bulldocs do
             summary: "Doc payload {\"blocks\":[…]} from a file or - for stdin."
           }
         ],
-        writes: true,
+        writes: false,
         batch: false,
         paginated: false,
         dry_run: false,

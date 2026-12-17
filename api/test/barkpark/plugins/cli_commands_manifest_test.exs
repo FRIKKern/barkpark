@@ -19,6 +19,11 @@ defmodule Barkpark.Plugins.CliCommandsManifestTest do
   alias Barkpark.Plugins.{Bulldocs, Capabilities, OnixEdit, Tasks}
   alias Barkpark.Tasks.Validation
 
+  # Non-GET commands that declare `writes: false` by decision (PDS-D302's named
+  # exemptions). Mirrored in capabilities_manifest_test.exs, which also proves
+  # each id is served as a non-GET with writes == false.
+  @pds_d302_read_only_posts ~w(bulldocs.render)
+
   # The flat plugin paths these plugins actually register (Bulldocs +
   # OnixEdit `register_routes/1`), prefixed with the host's `/v1/plugins` mount.
   @bulldocs_routes MapSet.new([
@@ -128,6 +133,24 @@ defmodule Barkpark.Plugins.CliCommandsManifestTest do
       assert patch.batch
       assert patch.writes
       assert Enum.any?(patch.flags, &(&1.name == "if-rev"))
+    end
+
+    # task-50676048afc6a313 (#25043): render stores nothing, so it is the named
+    # PDS-D302 exemption — a POST declaring `writes: false`. `bp` keys the body
+    # on the method (internal/manifest/body.go), so the doc still goes out; a
+    # prod render needs no --yes and `bp mcp` calls it read-only. Every OTHER
+    # non-GET verb this plugin declares still says it writes.
+    test "bulldocs.render is a read-only POST: the one named PDS-D302 exemption" do
+      cmds = Bulldocs.cli_commands()
+      render = Enum.find(cmds, &(&1.id == "bulldocs.render"))
+
+      assert render.http.method == "POST"
+      assert render.writes == false
+      assert "bulldocs.render" in @pds_d302_read_only_posts
+
+      for c <- cmds, c.http.method != "GET", c.id not in @pds_d302_read_only_posts do
+        assert c.writes == true, "#{c.id} (#{c.http.method}) must declare writes: true"
+      end
     end
 
     test "declares the six session.* verbs (task 6 + session-conversations), grounded in real routes" do
