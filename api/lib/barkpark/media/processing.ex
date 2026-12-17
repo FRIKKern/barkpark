@@ -80,6 +80,7 @@ defmodule Barkpark.Media.Processing do
       {:ok, src} ->
         {width, height} = dimensions(src, file)
         {status, lqip} = lqip(src, file)
+        status = require_size(status, file, width, height)
         analysis = if status == "ready", do: analyze(src, file, opts)
         %{width: width, height: height, lqip: lqip, status: status, analysis: analysis}
 
@@ -88,7 +89,7 @@ defmodule Barkpark.Media.Processing do
           "Barkpark.Media.Processing: blob unreadable for #{file.id}: #{inspect(reason)}"
         )
 
-        status = if Renditions.renderable?(file), do: "failed", else: "ready"
+        status = if image?(file), do: "failed", else: "ready"
         %{width: nil, height: nil, lqip: nil, status: status, analysis: nil}
     end
   rescue
@@ -232,6 +233,28 @@ defmodule Barkpark.Media.Processing do
       end
     end
   end
+
+  # An image (a raster the backend renders, or an SVG) is `ready` only with a
+  # positive width and height: a client that reads `ready` reads a size
+  # (task-19d58b8926a7e8eb). A PDF or a video has no size and stays `ready`.
+  defp require_size("ready", file, w, h) do
+    if image?(file) and not (is_integer(w) and w > 0 and is_integer(h) and h > 0) do
+      Logger.warning("Barkpark.Media.Processing: no usable size for image #{file.id}")
+      "failed"
+    else
+      "ready"
+    end
+  end
+
+  defp require_size(status, _file, _w, _h), do: status
+
+  defp image?(%MediaFile{mime_type: mime} = file),
+    do: Renditions.renderable?(file) or svg?(mime)
+
+  defp svg?(mime) when is_binary(mime),
+    do: mime |> String.split(";") |> hd() |> String.trim() |> String.downcase() == "image/svg+xml"
+
+  defp svg?(_mime), do: false
 
   # The header parser knows PNG, JPEG, GIF and WebP; a TIFF, AVIF or HEIC the
   # backend decodes is sized from its libvips header, still without decoding.

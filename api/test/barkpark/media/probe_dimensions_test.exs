@@ -111,6 +111,37 @@ defmodule Barkpark.Media.ProbeDimensionsTest do
       bare = ~s(<svg xmlns="http://www.w3.org/2000/svg"><circle r="4"/></svg>)
       assert {:error, _} = Probe.probe(tmp_file!(bare), "image/svg+xml")
     end
+
+    test "attributes in any case, quote style or none, and an XML prologue" do
+      svg = ~s(<?xml version="1.0"?>\n<SVG  WIDTH='10PX'\n height=20 xmlns="x">)
+      assert {:ok, %{width: 10, height: 20}} = Probe.probe(tmp_file!(svg), "image/svg+xml")
+
+      # `<svgfoo` is not the root; a later `<svg` is.
+      svg = ~s(<svgfoo width="1" height="1"/><svg viewBox="0 0 7 9"/>)
+      assert {:ok, %{width: 7, height: 9}} = Probe.probe(tmp_file!(svg), "image/svg+xml")
+    end
+
+    # R1 P2: no backtracking regex. Each of these is refused after one walk
+    # over the 512 KB head.
+    test "malformed SVG is refused quickly" do
+      cases = [
+        String.duplicate("<svg ", 100_000),
+        "<svg width=\"" <> String.duplicate("1", 400_000),
+        "<svg " <> String.duplicate(~s(width="1.1.1.1 ), 20_000) <> ">",
+        "<svg viewBox=\"" <> String.duplicate("1 ", 200_000) <> "\">",
+        "<svg " <> String.duplicate("=", 400_000) <> ">",
+        ~s(<svg width="1e999" height="1e999">),
+        ~s(<svg width="-5" height="0" viewBox="0 0 -1 x">),
+        String.duplicate("<s", 200_000)
+      ]
+
+      for svg <- cases do
+        path = tmp_file!(svg)
+        {micros, result} = :timer.tc(fn -> Probe.probe(path, "image/svg+xml") end)
+        assert {:error, _} = result
+        assert micros < 1_000_000, "#{byte_size(svg)}-byte case took #{micros} µs"
+      end
+    end
   end
 
   # ── JPEG ──────────────────────────────────────────────────────────────────
@@ -146,6 +177,15 @@ defmodule Barkpark.Media.ProbeDimensionsTest do
 
     test "EXIF orientation 6 (rotated 90°) swaps width and height" do
       path = tmp_file!([<<0xFF, 0xD8>>, exif_orientation(6), sof0(400, 300), <<0xFF, 0xD9>>])
+      assert {:ok, %{width: 300, height: 400}} = Probe.probe(path, "image/jpeg")
+    end
+
+    test "a later XMP APP1 segment keeps the EXIF orientation" do
+      xmp = app(0xE1, "http://ns.adobe.com/xap/1.0/\0<x:xmpmeta/>")
+
+      path =
+        tmp_file!([<<0xFF, 0xD8>>, exif_orientation(6), xmp, sof0(400, 300), <<0xFF, 0xD9>>])
+
       assert {:ok, %{width: 300, height: 400}} = Probe.probe(path, "image/jpeg")
     end
 

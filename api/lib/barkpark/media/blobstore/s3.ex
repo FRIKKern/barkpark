@@ -408,32 +408,39 @@ defmodule Barkpark.Media.Blobstore.S3 do
     # refuse_over_cap/1 turns that into an error BEFORE the rename, so the
     # truncated `.part` never reaches the cache and the error falls to the
     # `other ->` clause -> {:error, :storage_unavailable}.
-    fetched =
-      with :ok <- File.mkdir_p(Path.dirname(full_path)),
-           {:ok, fd} <- File.open(tmp_path, [:write, :binary, :raw]) do
-        try do
-          req(:get, url, into: download_collector(fd, Media.upload_ceiling_bytes()))
-        after
-          File.close(fd)
+    # The outer `after` removes the `.part` on every exit: a refusal, an
+    # error, and a raise, throw or exit out of the transfer. After a
+    # successful rename it is already gone and the `rm` is a no-op.
+    try do
+      fetched =
+        with :ok <- File.mkdir_p(Path.dirname(full_path)),
+             {:ok, fd} <- File.open(tmp_path, [:write, :binary, :raw]) do
+          try do
+            req(:get, url, into: download_collector(fd, Media.upload_ceiling_bytes()))
+          after
+            File.close(fd)
+          end
         end
+
+      with {:ok, %Req.Response{status: 200} = response} <- fetched,
+           :ok <- refuse_over_cap(response),
+           # rename is atomic on one filesystem — concurrent readers see either
+           # no file (→ re-download) or the complete blob, never a torn write.
+           :ok <- File.rename(tmp_path, full_path) do
+        {:ok, full_path}
+      else
+        {:ok, %Req.Response{status: 404}} ->
+          {:error, :not_found}
+
+        other ->
+          Logger.warning(
+            "Barkpark.Media.Blobstore.S3.download #{relative_path}: #{inspect(other)}"
+          )
+
+          {:error, :storage_unavailable}
       end
-
-    with {:ok, %Req.Response{status: 200} = response} <- fetched,
-         :ok <- refuse_over_cap(response),
-         # rename is atomic on one filesystem — concurrent readers see either
-         # no file (→ re-download) or the complete blob, never a torn write.
-         :ok <- File.rename(tmp_path, full_path) do
-      {:ok, full_path}
-    else
-      {:ok, %Req.Response{status: 404}} ->
-        _ = File.rm(tmp_path)
-        {:error, :not_found}
-
-      other ->
-        _ = File.rm(tmp_path)
-        Logger.warning("Barkpark.Media.Blobstore.S3.download #{relative_path}: #{inspect(other)}")
-
-        {:error, :storage_unavailable}
+    after
+      _ = File.rm(tmp_path)
     end
   end
 

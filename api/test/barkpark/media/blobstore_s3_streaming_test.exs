@@ -105,4 +105,19 @@ defmodule Barkpark.Media.Blobstore.S3StreamingTest do
     refute File.exists?(full)
     assert Path.wildcard(full <> ".part-*") == []
   end
+
+  # R1 P2: a transfer that raises leaves no `.part` behind.
+  test "a transfer that raises removes its .part file" do
+    put_media_storage()
+    rel = unique_rel("boom.bin")
+    full = Media.file_path(rel)
+    on_exit(fn -> File.rm_rf(Path.dirname(full)) end)
+
+    Req.Test.stub(__MODULE__, fn _conn -> raise "connection torn mid-body" end)
+
+    assert_raise RuntimeError, ~r/torn/, fn -> S3.ensure_local(rel) end
+    refute File.exists?(full)
+    assert File.dir?(Path.dirname(full))
+    assert Path.wildcard(full <> ".part-*") == []
+  end
 end

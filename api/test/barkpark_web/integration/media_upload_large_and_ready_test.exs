@@ -160,6 +160,63 @@ defmodule BarkparkWeb.MediaUploadLargeAndReadyTest do
     end
   end
 
+  # R1 P1: the 500 MB allowance is for streamed FILE parts only. What the
+  # parser holds in memory, before any token is checked, keeps a 1 MB cap.
+  describe "only a file part gets the media ceiling" do
+    defp assert_refused_413(conn) do
+      assert %{"error" => %{"code" => "payload_too_large"}} = json_response(conn, 413)
+    end
+
+    test "a 2 MB JSON body is refused, signed out or in", ctx do
+      json = Jason.encode!(%{"altText" => String.duplicate("a", 2_000_000)})
+
+      for conn <- [scoped_conn(), as(ctx.raw)] do
+        conn
+        |> put_req_header("content-type", "application/json")
+        |> post("/v1/media/production/upload", json)
+        |> assert_refused_413()
+      end
+    end
+
+    test "a 2 MB urlencoded body is refused" do
+      scoped_conn()
+      |> put_req_header("content-type", "application/x-www-form-urlencoded")
+      |> post("/media/upload", "altText=" <> String.duplicate("a", 2_000_000))
+      |> assert_refused_413()
+    end
+
+    test "a 2 MB multipart text field is refused, next to a small file", ctx do
+      body =
+        [
+          "--#{@boundary}\r\n",
+          ~s(content-disposition: form-data; name="caption"\r\n\r\n),
+          String.duplicate("c", 2_000_000),
+          "\r\n",
+          multipart("a.txt", "text/plain", "hi")
+        ]
+        |> IO.iodata_to_binary()
+
+      for conn <- [scoped_conn(), as(ctx.raw)],
+          do: conn |> post_multipart(body) |> assert_refused_413()
+    end
+
+    test "a 2 MB file part with small fields is accepted", ctx do
+      payload = big_tiff(2_000_000, 20, 10) |> IO.iodata_to_binary()
+
+      body =
+        [
+          "--#{@boundary}\r\n",
+          ~s(content-disposition: form-data; name="altText"\r\n\r\nscan\r\n),
+          multipart("scan.tif", "image/tiff", payload)
+        ]
+        |> IO.iodata_to_binary()
+
+      {result, file} = as(ctx.raw) |> post_multipart(body) |> uploaded!(201)
+      assert result["size"] == 2_000_000
+      assert file.sha1 == sha1(payload)
+    end
+  end
+
   # ── 2. Ready images carry width, height and sha1 ──────────────────────────
 
   defp upload_file!(ctx, filename, bytes) do
@@ -221,6 +278,17 @@ defmodule BarkparkWeb.MediaUploadLargeAndReadyTest do
     test "an SVG behind an extensionless name is typed by its bytes", ctx do
       svg = ~s(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 200"/>)
       assert_ready_with_size!(ctx, "remote.axd", svg, {300, 200}, "image/svg+xml")
+    end
+
+    # R1 P2: an image without a usable size is never `ready`.
+    test "an SVG with no width, height or viewBox is failed, not ready", ctx do
+      svg = ~s(<svg xmlns="http://www.w3.org/2000/svg"><circle r="4"/></svg>)
+      {_result, file} = upload_file!(ctx, "bare.svg", svg)
+      content = asset_content(file)
+
+      assert file.mime_type == "image/svg+xml"
+      assert content["bp_processing_status"] == "failed"
+      assert {content["fileInfo"]["width"], content["fileInfo"]["height"]} == {"", ""}
     end
 
     test "a stored SVG still never serves as an executable document", ctx do

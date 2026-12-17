@@ -169,8 +169,12 @@ defmodule Barkpark.Media.Probe do
       <<0xFF, m>> ->
         case read.(pos + 2, 2) do
           <<len::16>> when len >= 2 ->
+            # The first EXIF orientation holds: a later APP1 (XMP, say) is
+            # not EXIF and must not reset it.
             orientation =
-              if m == 0xE1, do: exif_orientation(read.(pos + 4, len - 2)), else: orientation
+              if m == 0xE1,
+                do: orientation || exif_orientation(read.(pos + 4, len - 2)),
+                else: orientation
 
             jpeg_scan(read, pos + 2 + len, orientation, steps + 1)
 
@@ -252,40 +256,155 @@ defmodule Barkpark.Media.Probe do
   # ── SVG ──
   #
   # The root element's `width` and `height` when both are plain numbers or
-  # pixels, else its `viewBox` size. Each regex is linear over the head; an
-  # SVG with neither is an error, never a zero.
+  # pixels, else its `viewBox` size. No regex: the open tag is found with
+  # `:binary.match/3`, cut at its first `>` (at most @svg_tag_bytes in), and
+  # its attributes are read in one pass. Each step consumes input, so a
+  # malformed file costs one walk over the head. An SVG with neither size is
+  # an error, never a zero.
+  @svg_tag_bytes 16_384
+  @svg_max_side 2_147_483_647
+
   defp svg_dimensions(bin) do
-    with [tag] <- Regex.run(~r/<svg\b[^>]*>/i, bin),
-         {w, h} when w > 0 and h > 0 <- svg_size(tag) do
+    with {:ok, tag} <- svg_open_tag(bin, 0),
+         {w, h} when w > 0 and h > 0 <- svg_size(svg_attrs(tag, %{})) do
       {:ok, {w, h}}
     else
       _ -> {:error, :invalid_svg}
     end
   end
 
-  defp svg_size(tag) do
-    width = Regex.run(~r/\swidth\s*=\s*["']\s*([0-9]*\.?[0-9]+)\s*(?:px)?\s*["']/i, tag)
-    height = Regex.run(~r/\sheight\s*=\s*["']\s*([0-9]*\.?[0-9]+)\s*(?:px)?\s*["']/i, tag)
+  # The first `<svg` (any case) followed by whitespace, `>` or `/`.
+  defp svg_open_tag(bin, from) do
+    case :binary.match(bin, ["<s", "<S"], scope: {from, byte_size(bin) - from}) do
+      {pos, 2} ->
+        rest = binary_part(bin, pos + 1, byte_size(bin) - pos - 1)
 
-    viewbox =
-      Regex.run(
-        ~r/\sviewBox\s*=\s*["']\s*-?[0-9.eE+-]+[\s,]+-?[0-9.eE+-]+[\s,]+([0-9]*\.?[0-9]+)[\s,]+([0-9]*\.?[0-9]+)\s*["']/i,
-        tag
-      )
+        case rest do
+          <<s, v, g, c, _::binary>>
+          when s in [?s, ?S] and v in [?v, ?V] and g in [?g, ?G] and
+                 c in [?\s, ?\t, ?\r, ?\n, ?>, ?/] ->
+            svg_tag_body(binary_part(rest, 3, byte_size(rest) - 3))
 
-    case {width, height, viewbox} do
-      {[_, w], [_, h], _} -> {svg_number(w), svg_number(h)}
-      {_, _, [_, w, h]} -> {svg_number(w), svg_number(h)}
+          _ ->
+            svg_open_tag(bin, pos + 2)
+        end
+
+      :nomatch ->
+        :error
+    end
+  end
+
+  defp svg_tag_body(rest) do
+    window = binary_part(rest, 0, min(byte_size(rest), @svg_tag_bytes))
+
+    case :binary.match(window, ">") do
+      {end_pos, 1} -> {:ok, binary_part(window, 0, end_pos)}
+      :nomatch -> :error
+    end
+  end
+
+  # Attributes as a map of lower-cased name => raw value; the first of a
+  # repeated name wins. Anything that is not `name`, `name=value`,
+  # `name="value"` or `name='value'` is skipped one byte at a time.
+  defp svg_attrs(<<c, rest::binary>>, acc) when c in [?\s, ?\t, ?\r, ?\n, ?/],
+    do: svg_attrs(rest, acc)
+
+  defp svg_attrs(<<>>, acc), do: acc
+
+  defp svg_attrs(bin, acc) do
+    case svg_name(bin, 0) do
+      0 ->
+        <<_, rest::binary>> = bin
+        svg_attrs(rest, acc)
+
+      n ->
+        <<name::binary-size(n), rest::binary>> = bin
+        {value, rest} = svg_value(skip_ws(rest))
+        svg_attrs(rest, Map.put_new(acc, String.downcase(name), value))
+    end
+  end
+
+  defp svg_name(bin, n) do
+    case bin do
+      <<_::binary-size(n), c, _::binary>> when c not in [?\s, ?\t, ?\r, ?\n, ?/, ?=, ?", ?'] ->
+        svg_name(bin, n + 1)
+
+      _ ->
+        n
+    end
+  end
+
+  defp svg_value(<<?=, rest::binary>>) do
+    case skip_ws(rest) do
+      <<q, quoted::binary>> when q in [?", ?'] ->
+        case :binary.split(quoted, <<q>>) do
+          [value, rest] -> {value, rest}
+          [_unterminated] -> {nil, ""}
+        end
+
+      unquoted ->
+        n = svg_name(unquoted, 0)
+        <<value::binary-size(n), rest::binary>> = unquoted
+        {value, rest}
+    end
+  end
+
+  defp svg_value(rest), do: {nil, rest}
+
+  defp skip_ws(<<c, rest::binary>>) when c in [?\s, ?\t, ?\r, ?\n], do: skip_ws(rest)
+  defp skip_ws(bin), do: bin
+
+  defp svg_size(attrs) do
+    with w when w > 0 <- svg_length(attrs["width"]),
+         h when h > 0 <- svg_length(attrs["height"]) do
+      {w, h}
+    else
+      _ -> svg_viewbox(attrs["viewbox"])
+    end
+  end
+
+  # A plain number, or one in `px`. `%`, `em` and friends are not a size.
+  defp svg_length(value) when is_binary(value) do
+    value = String.trim(value)
+
+    value =
+      case String.downcase(value) do
+        "px" ->
+          ""
+
+        lower ->
+          if String.ends_with?(lower, "px"),
+            do: binary_part(value, 0, byte_size(value) - 2),
+            else: value
+      end
+
+    svg_number(String.trim_trailing(value))
+  end
+
+  defp svg_length(_), do: 0
+
+  defp svg_viewbox(value) when is_binary(value) do
+    case String.split(value, [" ", ",", "\t", "\r", "\n"], trim: true) do
+      [_x, _y, w, h] -> {svg_number(w), svg_number(h)}
       _ -> nil
     end
   end
 
-  defp svg_number(text) do
+  defp svg_viewbox(_), do: nil
+
+  # A non-negative decimal of at most 32 bytes, rounded; anything else is 0.
+  defp svg_number(text) when byte_size(text) in 1..32 do
+    text = if String.starts_with?(text, "."), do: "0" <> text, else: text
+
     case Float.parse(text) do
-      {n, ""} -> round(n)
+      {n, ""} when n > 0 and n <= @svg_max_side -> round(n)
       _ -> 0
     end
+  rescue
+    ArgumentError -> 0
   end
+
+  defp svg_number(_), do: 0
 
   defp webp_dimensions(
          <<"RIFF", _::32, "WEBP", "VP8X", _::32, _flags::8, _reserved::24, w24::24-little,
