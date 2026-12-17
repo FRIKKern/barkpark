@@ -21,6 +21,7 @@ defmodule BarkparkWeb.Studio.PaneBuilder do
   alias Barkpark.Content.Graph
   alias Barkpark.Content.PreviewText
   alias BarkparkWeb.Studio.{GraphPane, ImageRefUrl, StructureCopy}
+  alias BarkparkWeb.Studio.PaneBuilder.DocChild
   alias BarkparkWeb.Studio.StudioLive.{Paths, ViewerClamp}
 
   @doc """
@@ -586,6 +587,11 @@ defmodule BarkparkWeb.Studio.PaneBuilder do
         # Gyldendal parity E3.3 — a tree root: the next segment names a row
         # to DRILL, not a document to open (see `walk_tree/8`).
         case Map.get(node, :tree) do
+          # task-1d6a6fb3ddcfdebc — a declared `child`: the opened row lists
+          # documents filtered on its own values (`PaneBuilder.DocChild`).
+          nil when is_map(node.doc_child) and rest != [] ->
+            DocChild.walk(rest, panes ++ [doc_pane], type_name, schema, node, dataset, opts)
+
           %{"parent" => parent} when is_binary(parent) and rest != [] ->
             walk_tree(
               rest,
@@ -776,12 +782,14 @@ defmodule BarkparkWeb.Studio.PaneBuilder do
   # A document opened from a declared list that names `views` carries them, and
   # the editor shows those tabs instead of the schema's `desk.views`
   # (task-ea2e544fec8ee6db). A list that names none leaves the editor as is.
-  defp with_node_views(%{} = editor, %{views: views}) when is_list(views),
+  @doc false
+  def with_node_views(%{} = editor, %{views: views}) when is_list(views),
     do: Map.put(editor, :views, views)
 
-  defp with_node_views(editor, _node), do: editor
+  def with_node_views(editor, _node), do: editor
 
-  defp build_editor(type_name, schema, rest, dataset, opts, active_group) do
+  @doc false
+  def build_editor(type_name, schema, rest, dataset, opts, active_group) do
     scope_kw = scope(opts)
 
     cond do
@@ -912,14 +920,16 @@ defmodule BarkparkWeb.Studio.PaneBuilder do
   # pane shows: a `groupBy` node's children (task-cca3c6d48e57097e).
   defp desk_opts(opts), do: [defer_group_by: true] ++ scope(opts)
 
-  defp scope(opts) do
+  @doc false
+  def scope(opts) do
     case Keyword.get(opts, :scope) do
       kw when is_list(kw) -> kw
       _ -> []
     end
   end
 
-  defp list_scope(opts), do: [perspective: opts[:perspective] || :drafts] ++ scope(opts)
+  @doc false
+  def list_scope(opts), do: [perspective: opts[:perspective] || :drafts] ++ scope(opts)
 
   # The `/w/:ws/p/:proj` URL prefix threaded from `rebuild_panes` (or `""` on
   # a flat surface). Feeds `list_items/2`'s plugin-link canonicalisation.
@@ -974,7 +984,8 @@ defmodule BarkparkWeb.Studio.PaneBuilder do
 
   defp row_media(nil, type_icon), do: {nil, type_icon}
 
-  defp doc_items(docs, schema, dataset, opts) do
+  @doc false
+  def doc_items(docs, schema, dataset, opts) do
     docs = ViewerClamp.rows(docs, schema, opts[:desk_viewer])
     preview = schema_list_preview(schema)
     media_spec = Map.get(preview, "media")
@@ -1411,7 +1422,8 @@ defmodule BarkparkWeb.Studio.PaneBuilder do
 
   defp spec_strings(_other, acc), do: acc
 
-  defp list_documents_preflighted(type_name, dataset, list_opts) do
+  @doc false
+  def list_documents_preflighted(type_name, dataset, list_opts) do
     case filter_refusal(list_opts) do
       nil -> {Content.list_documents(type_name, dataset, list_opts), nil}
       refusal -> {[], refusal}
