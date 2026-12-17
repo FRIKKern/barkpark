@@ -1418,20 +1418,8 @@ defmodule BarkparkWeb.Studio.DeskLive do
     end)
   end
 
-  defp group_scope(scope, dataset) do
-    case scope[:viewer] do
-      nil ->
-        scope
-
-      viewer ->
-        Keyword.put(scope, :group_projection, fn type, docs ->
-          case ViewerClamp.list_schema(type, dataset, scope, viewer) do
-            {:ok, schema} -> ViewerClamp.rows(docs, schema, viewer)
-            _ -> []
-          end
-        end)
-    end
-  end
+  defp group_scope(scope, dataset),
+    do: ViewerClamp.projection_scope(scope, dataset, scope[:viewer])
 
   # The earlier pane that reads the same document (a split sibling's first):
   # the later one shows that read instead of making its own.

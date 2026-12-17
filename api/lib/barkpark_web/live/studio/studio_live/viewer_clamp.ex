@@ -196,6 +196,24 @@ defmodule BarkparkWeb.Studio.StudioLive.ViewerClamp do
   def list_schema(type, dataset, scope, _viewer),
     do: Content.Schema.get_schema_for_redaction(type, dataset, scope)
 
+  @doc """
+  `scope` with a `:group_projection` for `viewer`: the function
+  `Barkpark.Structure.expand/3` runs over the documents a deferred node reads,
+  so a group or a `refList` names only what the viewer may read, redacted as
+  `rows/3` does. A type whose schema the viewer cannot read projects to
+  nothing. Unchanged for `nil` (a writer).
+  """
+  def projection_scope(scope, _dataset, nil), do: scope
+
+  def projection_scope(scope, dataset, viewer) do
+    Keyword.put(scope, :group_projection, fn type, docs ->
+      case list_schema(type, dataset, scope, viewer) do
+        {:ok, schema} -> rows(docs, schema, viewer)
+        _ -> []
+      end
+    end)
+  end
+
   @doc "Project list preview rows through their schema."
   def rows(docs, _schema, nil), do: docs
   def rows(_docs, nil, _viewer), do: []
