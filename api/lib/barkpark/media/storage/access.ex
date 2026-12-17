@@ -5,6 +5,7 @@ defmodule Barkpark.Media.Storage.Access do
 
   alias Barkpark.Accounts.User
   alias Barkpark.Auth
+  alias Barkpark.Auth.ApiToken
   alias Barkpark.Content.Document
   alias Barkpark.Media.Storage.Actor
   alias Barkpark.Media.Storage.SignedUrl
@@ -398,15 +399,15 @@ defmodule Barkpark.Media.Storage.Access do
   # is paid in the same change (the identical defect was fixed in the
   # controller's `admin?/1` twin).
   #
-  # The account analogue of a token's global "admin" permission is per-workspace
-  # admin authority, so ask `workspace_admin?/2` — the NARROWER question, which a
-  # non-member and an ordinary member both fail. `admin` here confers the right to
-  # edit metadata through, and force-release, ANOTHER actor's checkout lock; a
-  # privilege grant fails CLOSED.
+  # Admin here is per-workspace admin authority, asked with `workspace_admin?/2`
+  # — the NARROWER question, which a non-member and an ordinary member both
+  # fail. `admin` confers the right to edit metadata through, and force-release,
+  # ANOTHER actor's checkout lock; a privilege grant fails CLOSED. A token
+  # answers the same question (`token_admin?/2`, #24159).
   defp admin?(conn) do
     case conn.assigns[:api_token] do
       %_{} = token ->
-        Auth.has_permission?(token, "admin")
+        token_admin?(token, conn.assigns[:current_workspace])
 
       _ ->
         case {conn.assigns[:current_user], conn.assigns[:current_workspace]} do
@@ -418,6 +419,37 @@ defmodule Barkpark.Media.Storage.Access do
         end
     end
   end
+
+  @doc """
+  Whether an API token may override ANOTHER actor's checkout lock in
+  `workspace`: force-release it, or edit metadata through it.
+
+  The token's ROLE in the workspace decides, not its global permissions
+  (#24159). The membership rule is that the role is the grant, so a
+  global-admin token seated as `member` in workspace B is not an admin of B,
+  and a token seated `admin` in B is. `Tenancy.Auth.workspace_admin?/2` is the
+  same predicate the account-session arm asks.
+
+  A token with no seat in the workspace has no role to read. Only a
+  pre-tenancy global token (no home workspace, no owner user) keeps the global
+  `admin` permission there; every other unseated token is refused.
+  """
+  @spec token_admin?(term(), term()) :: boolean()
+  def token_admin?(%ApiToken{} = token, %{id: ws_id}) when is_binary(ws_id) do
+    case TenancyAuth.membership(token, ws_id) do
+      nil -> unseated_global_admin?(token)
+      _seat -> TenancyAuth.workspace_admin?(token, ws_id)
+    end
+  end
+
+  def token_admin?(%ApiToken{} = token, _workspace), do: unseated_global_admin?(token)
+
+  def token_admin?(_token, _workspace), do: false
+
+  defp unseated_global_admin?(%ApiToken{workspace_id: nil, owner_user_id: nil} = token),
+    do: Auth.has_permission?(token, "admin")
+
+  defp unseated_global_admin?(_token), do: false
 
   defp checked_out_by(nil), do: nil
 
