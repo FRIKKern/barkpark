@@ -318,10 +318,17 @@ defmodule BarkparkWeb.Studio.StudioLive.Path do
   # arrayOf works on first click. Integer segments descend into lists via
   # List.replace_at — out-of-bounds indices return the list unchanged
   # rather than corrupting the structure.
+  #
+  # A named step into a value that is not a map (a string row another save
+  # put where an object row was) leaves it as it is: the write falls through
+  # to the no-op below instead of raising `BadMapError` and taking the post's
+  # other fields down with it (task-594d92cb0de811d8).
   @doc false
   def put_value_at(form, [], _value), do: form
   def put_value_at(nil, [key], value) when is_binary(key), do: %{key => value}
-  def put_value_at(form, [key], value) when is_binary(key), do: Map.put(form || %{}, key, value)
+
+  def put_value_at(%{} = form, [key], value) when is_binary(key),
+    do: Map.put(form, key, value)
 
   def put_value_at(list, [idx], value) when is_list(list) and is_integer(idx) do
     if idx >= 0 and idx < length(list) do
@@ -343,7 +350,8 @@ defmodule BarkparkWeb.Studio.StudioLive.Path do
     end
   end
 
-  def put_value_at(form, [head | rest], value) when is_binary(head) do
+  def put_value_at(form, [head | rest], value)
+      when is_binary(head) and (is_map(form) or is_nil(form)) do
     inner =
       case form do
         %{} -> Map.get(form, head)
@@ -370,7 +378,8 @@ defmodule BarkparkWeb.Studio.StudioLive.Path do
     end
   end
 
-  # Anything else (e.g. integer head into a non-list form) → no-op.
+  # Anything else (an integer head into a non-list form, a named head into a
+  # string) → no-op.
   def put_value_at(form, _, _), do: form
 
   # Empty-element factory — picks a sensible default for a freshly-added row

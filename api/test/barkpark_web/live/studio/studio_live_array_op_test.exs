@@ -166,6 +166,15 @@ defmodule BarkparkWeb.Studio.StudioLiveArrayOpTest do
       assert StudioLive.put_value_at(form, [], :anything) == form
     end
 
+    test "a named leaf in a list row that is now a string: row kept, no BadMapError" do
+      # task-594d92cb0de811d8: another save turned row 1 into a string.
+      form = %{"box" => %{"inner" => ["a", "s"], "label" => "l0"}}
+
+      assert StudioLive.put_value_at(form, ["box", "inner", 1, "_json"], "{}") == form
+      assert StudioLive.put_value_at(form, ["box", "inner", 1, "o", "v"], "x") == form
+      assert StudioLive.put_value_at("s", ["_key"], "k1") == "s"
+    end
+
     test "non-map intermediate is replaced (not appended-to)" do
       # publisher used to be a stringly thing — now we want a map under it.
       form = %{"publisher" => "Acme"}
