@@ -736,11 +736,35 @@ defmodule BarkparkWeb.ShareController do
     [surface: "tokens_write", own_token_param: "token_id"] when action in [:revoke_token]
   )
 
-  # A public share is anonymous access to a scope the body names, any dataset of
-  # the workspace, so it is a workspace-level write too.
-  plug(
-    BarkparkWeb.Plugs.DatasetBoundAdminWrites,
-    [surface: "shares_write", workspace_from: :share_scope]
-    when action in [:create, :delete, :publish_media]
-  )
+  # A public share is anonymous access to a scope the body names, so a
+  # dataset-bound admin token's share write is observed like the other
+  # workspace-level writes. In `:enforce` it is confined, not refused (#26795):
+  # the token's own dataset passes, another is refused 403 `dataset_binding`,
+  # as for a share-edit token mint (`do_mint/6`).
+  plug(:bound_share_write when action in [:create, :delete, :publish_media])
+
+  @shares_write BarkparkWeb.Plugs.DatasetBoundAdminWrites.init(
+                  surface: "shares_write",
+                  workspace_from: :share_scope
+                )
+
+  defp bound_share_write(conn, _opts) do
+    token = conn.assigns[:api_token]
+
+    if BarkparkWeb.Plugs.DatasetBoundAdminReads.mode() == :enforce and
+         BarkparkWeb.Plugs.DatasetBoundAdminReads.bound_admin?(token),
+       do: confine_share_write(conn, token),
+       else: BarkparkWeb.Plugs.DatasetBoundAdminWrites.call(conn, @shares_write)
+  end
+
+  # A malformed or missing scope passes: the action answers its 422 and writes
+  # nothing. A scope without a dataset means production (`Sharing.scope_triple/1`).
+  defp confine_share_write(conn, token) do
+    with {:ok, {_ws, _proj, dataset}} <- Sharing.scope_triple(conn.params["scope"]),
+         {:error, :dataset_binding} <- Barkpark.Auth.inherit_dataset_binding(token, dataset, true) do
+      ErrorResponse.emit(conn, {:error, :dataset_binding})
+    else
+      _ -> conn
+    end
+  end
 end
