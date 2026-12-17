@@ -193,4 +193,28 @@ defmodule Barkpark.Repo.Migrations.ClearBackfilledPaperEventsDatasetIdTest do
     Migration.apply_down(Repo)
     assert stamp(fresh) == gone.dataset_id
   end
+
+  test "a repeated up keeps a legacy binding corrected since the first up",
+       %{n: n, paper: paper, intent: intent} do
+    slug = "cbp-fix-#{n}"
+    staging = paper.("staging", slug)
+    production = paper.("production", "cbp-fix-other-#{n}")
+
+    row = legacy!(intent.(slug, %{}), production.dataset_id)
+
+    Migration.apply_up(Repo)
+    assert is_nil(stamp(row))
+
+    # Corrected to the paper's real dataset; the row stays legacy and backed up.
+    {1, _} =
+      Repo.update_all(from(e in Event, where: e.id == ^row.id),
+        set: [dataset_id: staging.dataset_id]
+      )
+
+    Migration.apply_up(Repo)
+    assert stamp(row) == staging.dataset_id
+
+    Migration.apply_down(Repo)
+    assert stamp(row) == staging.dataset_id
+  end
 end

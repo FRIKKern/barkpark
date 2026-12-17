@@ -39,7 +39,9 @@ defmodule Barkpark.Repo.Migrations.ClearBackfilledPaperEventsDatasetId do
   The cleared `(id, dataset_id)` pairs are kept in
   `paper_events_dataset_clear_backup` first, so `down/0` can restore them. A
   re-run adds to that table and never drops it, so a value cleared by an
-  earlier run is not lost.
+  earlier run is not lost. A re-run clears a backed-up row only when its
+  current stamp is still unconfirmed, so a binding corrected since the first
+  run is kept.
 
   ## down/0 — restore the cleared values
 
@@ -47,6 +49,35 @@ defmodule Barkpark.Repo.Migrations.ClearBackfilledPaperEventsDatasetId do
   then drops the backup. Without the backup table it does nothing. A later
   `up/0` clears the restored values again (they are still legacy and
   unconfirmed) and leaves every newer stamp alone.
+  """
+
+  # Eligibility of a row `pe`: its current stamp is not what the paper lookup
+  # gives. Checked when backing up and again when clearing, so a binding
+  # corrected after an earlier `up` is never cleared.
+  @unconfirmed """
+  NOT EXISTS (
+    SELECT 1
+    FROM datasets s
+    WHERE s.id = pe.dataset_id
+      AND s.project_id = pe.project_id
+      AND pe.paper_slug IS NOT NULL
+      AND EXISTS (
+        SELECT 1 FROM documents d
+        WHERE d.type = 'paper'
+          AND d.doc_id IN (pe.paper_slug, 'drafts.' || pe.paper_slug)
+          AND d.workspace_id IS NOT DISTINCT FROM pe.workspace_id
+          AND d.project_id = pe.project_id
+          AND d.dataset = s.slug
+      )
+      AND NOT EXISTS (
+        SELECT 1 FROM documents d
+        WHERE d.type = 'paper'
+          AND d.doc_id IN (pe.paper_slug, 'drafts.' || pe.paper_slug)
+          AND d.workspace_id IS NOT DISTINCT FROM pe.workspace_id
+          AND d.project_id = pe.project_id
+          AND d.dataset IS DISTINCT FROM s.slug
+      )
+  )
   """
 
   def up, do: do_up(repo())
@@ -75,29 +106,7 @@ defmodule Barkpark.Repo.Migrations.ClearBackfilledPaperEventsDatasetId do
       FROM paper_events pe
       WHERE pe.dataset_id IS NOT NULL
         AND pe.inserted_at < TIMESTAMP '2026-12-17 13:29:10'
-        AND NOT EXISTS (
-          SELECT 1
-          FROM datasets s
-          WHERE s.id = pe.dataset_id
-            AND s.project_id = pe.project_id
-            AND pe.paper_slug IS NOT NULL
-            AND EXISTS (
-              SELECT 1 FROM documents d
-              WHERE d.type = 'paper'
-                AND d.doc_id IN (pe.paper_slug, 'drafts.' || pe.paper_slug)
-                AND d.workspace_id IS NOT DISTINCT FROM pe.workspace_id
-                AND d.project_id = pe.project_id
-                AND d.dataset = s.slug
-            )
-            AND NOT EXISTS (
-              SELECT 1 FROM documents d
-              WHERE d.type = 'paper'
-                AND d.doc_id IN (pe.paper_slug, 'drafts.' || pe.paper_slug)
-                AND d.workspace_id IS NOT DISTINCT FROM pe.workspace_id
-                AND d.project_id = pe.project_id
-                AND d.dataset IS DISTINCT FROM s.slug
-            )
-        )
+        AND #{@unconfirmed}
       ON CONFLICT (id) DO NOTHING
       """,
       []
@@ -111,6 +120,7 @@ defmodule Barkpark.Repo.Migrations.ClearBackfilledPaperEventsDatasetId do
       WHERE b.id = pe.id
         AND pe.dataset_id IS NOT NULL
         AND pe.inserted_at < TIMESTAMP '2026-12-17 13:29:10'
+        AND #{@unconfirmed}
       """,
       []
     )
