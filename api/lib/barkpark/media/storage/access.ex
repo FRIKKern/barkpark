@@ -181,12 +181,16 @@ defmodule Barkpark.Media.Storage.Access do
 
   defp permission_set(conn, doc) do
     auth = authenticated?(conn)
-    admin = auth && admin?(conn)
     checked_out_by = checked_out_by(doc)
     # The SAME actor checkout stamps (`Media.Storage.Actor`, task-36a302b2e981d5e1):
     # an account is "user:<id>" (a legacy email stamp still matches it).
     actor = Actor.of(conn)
     holds? = Actor.holds?(actor, checked_out_by)
+    locked_by_other? = checked_out_by not in [nil, ""] and not holds?
+    # Only ask workspace admin when another actor holds the checkout lock;
+    # otherwise the answer never changes the permission set and would issue
+    # an N+1 membership lookup per hit in media search.
+    admin = auth and locked_by_other? and admin?(conn)
 
     base =
       case visibility(doc) do
@@ -202,13 +206,13 @@ defmodule Barkpark.Media.Storage.Access do
       end
 
     base =
-      if auth and (admin or checked_out_by in [nil, ""] or holds?) do
+      if auth and (not locked_by_other? or admin) do
         base ++ ["edit_metadata"]
       else
         base
       end
 
-    if checked_out_by not in [nil, ""] and not holds? and not admin do
+    if locked_by_other? and not admin do
       base -- ["edit_metadata", "use_original"]
     else
       base
