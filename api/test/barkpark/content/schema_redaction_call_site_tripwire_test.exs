@@ -109,6 +109,8 @@ defmodule Barkpark.Content.SchemaRedactionCallSiteTripwireTest do
       "unscoped arm only (no stamped scope), write scaffold",
 
     # -- scoped, but the result never reaches an Envelope redaction function.
+    "barkpark_web/live/studio/desk/bulk_run.ex:slug_refusal" =>
+      "reads field defs only, to walk slug paths before a bulk publish",
     "barkpark_web/live/studio/studio_live/shared.ex:link_target_types" =>
       "reads only the `to` types of the `link`/`linkAnnotation` object type's " <>
         "internalLink reference, for the rich-text link row's document picker " <>

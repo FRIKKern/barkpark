@@ -113,8 +113,8 @@ defmodule BarkparkWeb.Studio.Desk.BulkRun do
       {:ok, draft} ->
         case slug_refusal(draft, id, type, dataset, opts) do
           nil ->
-            opts = Keyword.put(opts, :expected_draft_rev, draft.rev)
-            Content.publish_document(id, type, dataset, opts)
+            fence = [expected_draft_rev: draft.rev]
+            Content.publish_document(id, type, dataset, fence ++ opts)
 
           why ->
             {:error, {:halted, why}}
