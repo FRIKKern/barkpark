@@ -106,6 +106,20 @@ defmodule Barkpark.Content.TextUndoTest do
         assert TextRebase.merge3_both(base, ours, theirs) == merged
       end
 
+      # A character over one byte before the hunk (task-8db238f9fb7ddd8d):
+      # TanStack's applyPatches reads makePatches' UTF-16 start as a byte
+      # offset, so it looks for the hunk earlier than the patch text says.
+      # @sanity/diff-match-patch 3.2.1 refuses the first and places the second.
+      assert nil ==
+               TextRebase.merge3_clash(
+                 " fføhdjdæcd  øj",
+                 " fføhdjdæcd  øj  ",
+                 " fføhdjdæcd  😀ehfø "
+               )
+
+      assert TextRebase.merge3_clash("ddæbc😀bji ijøhe", "ddæbc😀bjibgøaijøhe", "ddæf ijøhe") ==
+               "ddæfbgøaijøhe"
+
       # merge3_both and the save path's merge3 still merge the cleared case.
       assert TextRebase.merge3_both("First words here", "First words here mine", "") == " mine"
       assert TextRebase.merge3("First words here", "First words here mine", "") == " mine"

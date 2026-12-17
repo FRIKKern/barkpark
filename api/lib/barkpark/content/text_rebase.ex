@@ -177,9 +177,9 @@ defmodule Barkpark.Content.TextRebase do
 
   # Too big to decide quickly is not placed: a clash, the banner. The port
   # has no deadline (TanStack's diff stops at a second), so it is not run on
-  # a text over `apply/2`'s unit limit or a change from `base` to `ours` over
-  # `@max_changed_units`, and `Make.text/2` gives up past
-  # `Make.max_diffs/0` diff parts. A refusal by `apply/2` is not placed
+  # a text over `apply_patches/2`'s unit limit or a change from `base` to
+  # `ours` over `@max_changed_units`, and `Make.patches/2` gives up past
+  # `Make.max_diffs/0` diff parts. A refusal by `apply_patches/2` is not placed
   # either. A held field in a text over the unit limit is therefore a clash
   # under every remote save; the banner keeps its words, and the save path
   # still merges its next post.
@@ -191,8 +191,8 @@ defmodule Barkpark.Content.TextRebase do
          changed_units(base, ours) > @max_changed_units do
       false
     else
-      with patch when is_binary(patch) <- Make.text(base, ours),
-           {:ok, _text, applied} <- DiffMatchPatch.apply(patch, theirs) do
+      with patches when is_list(patches) <- Make.patches(base, ours),
+           {:ok, _text, applied} <- DiffMatchPatch.apply_patches(patches, theirs) do
         Enum.all?(applied)
       else
         _too_big_or_refused -> false
