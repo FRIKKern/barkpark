@@ -149,10 +149,37 @@ defmodule Barkpark.StructureTodayTest do
     }
 
     opts = [perspective: :drafts, filter_map: filter, workspace_id: ws.id]
+    opts = Content.Today.prepare_read(opts)
     Content.list_documents("arrangement", @dataset, opts)
     Content.count_documents("arrangement", @dataset, opts)
 
     assert_received :workspace_read
+    refute_received :workspace_read
+    refute Process.get({Content.Today, ws.id})
+
+    # A separate read in the same process gets a fresh clock, even with nested filters.
+    branches = %{"$or" => [filter, %{"title" => "$today.year"}]}
+
+    Content.list_documents_page("arrangement", @dataset,
+      workspace_id: ws.id,
+      filter_map: branches
+    )
+
+    assert_received :workspace_read
+    refute_received :workspace_read
+
+    Content.Query.apply_search_filters(Content.Document, branches, "arrangement", @dataset,
+      workspace_id: ws.id
+    )
+
+    assert_received :workspace_read
+    refute_received :workspace_read
+
+    Content.Query.matched_query("arrangement", @dataset,
+      workspace_id: ws.id,
+      filter_map: %{"title" => "$todayx"}
+    )
+
     refute_received :workspace_read
   end
 
@@ -176,7 +203,6 @@ defmodule Barkpark.StructureTodayTest do
       end
 
     at = [now: ~U[2026-11-20 23:30:00Z]]
-    # Read back to back, inside the one-second memo, and again in the other order.
     assert Content.Today.date(Content.Today.clock(oslo.id, at)) == "2026-11-21"
     assert Content.Today.date(Content.Today.clock(pago.id, at)) == "2026-11-20"
     assert Content.Today.clock(oslo.id, at).zone == "Europe/Oslo"

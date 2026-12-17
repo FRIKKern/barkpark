@@ -124,7 +124,6 @@ defmodule Barkpark.Content.Query do
     limit = opts |> Keyword.get(:limit, 100) |> min(@max_limit) |> max(1)
 
     rows = run_page(type, dataset, opts, limit + 1)
-
     {Enum.take(rows, limit), length(rows) > limit}
   end
 
@@ -133,7 +132,7 @@ defmodule Barkpark.Content.Query do
   # by exactly one row; every other bound is applied here.
   defp run_page(type, dataset, opts, limit) do
     perspective = Keyword.get(opts, :perspective, :raw)
-    filter_map = Keyword.get(opts, :filter_map, %{})
+    opts = Today.prepare_read(opts)
     offset = opts |> Keyword.get(:offset, 0) |> max(0) |> min(@max_offset)
 
     order =
@@ -145,7 +144,7 @@ defmodule Barkpark.Content.Query do
       {order,
        BoundBodyQuery.masked_content(type, dataset, opts, BoundBodyQuery.order_fields(order))}
 
-    base = base_query(type, dataset, filter_map, opts)
+    base = base_query(type, dataset, Keyword.get(opts, :filter_map, %{}), opts)
 
     cond do
       field = opts[:collapse] ->
@@ -539,8 +538,8 @@ defmodule Barkpark.Content.Query do
   """
   def count_documents(type, dataset, opts \\ []) do
     perspective = Keyword.get(opts, :perspective, :raw)
-    filter_map = Keyword.get(opts, :filter_map, %{})
-    base = base_query(type, dataset, filter_map, opts)
+    opts = Today.prepare_read(opts)
+    base = base_query(type, dataset, Keyword.get(opts, :filter_map, %{}), opts)
 
     case if(is_binary(opts[:collapse]), do: :collapse, else: perspective) do
       :collapse ->
@@ -740,6 +739,7 @@ defmodule Barkpark.Content.Query do
   # The scoped rows the list would read before paging or sorting.
   @doc false
   def matched_query(type, dataset, opts) do
+    opts = Today.prepare_read(opts)
     base = base_query(type, dataset, Keyword.get(opts, :filter_map, %{}), opts)
 
     perspective = Keyword.get(opts, :perspective, :raw)
@@ -1959,7 +1959,7 @@ defmodule Barkpark.Content.Query do
   @spec apply_search_filters(Ecto.Queryable.t(), map(), String.t() | nil, String.t(), keyword()) ::
           Ecto.Query.t()
   def apply_search_filters(query, filter_map, type, dataset, opts) when is_map(filter_map),
-    do: apply_filter_map(query, filter_map, type, dataset, opts)
+    do: apply_filter_map(query, filter_map, type, dataset, Today.prepare_read(opts, filter_map))
 
   defp apply_filter_map(query, map, _type, _dataset, _opts) when map_size(map) == 0, do: query
 
