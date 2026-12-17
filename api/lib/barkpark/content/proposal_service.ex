@@ -4,7 +4,7 @@ defmodule Barkpark.Content.ProposalService do
 
   The caller supplies an authorized server scope with workspace_id, project_id,
   dataset, type, actor_class and CallerContext in caller_context. Only a human
-  user may approve or undo. Keys are scoped to the operation, record and user.
+  user may approve, reject, undo or publish. Keys are scoped to the operation, record and user.
 
   Select existing field names or %{"block_id" => id} for a plain paragraph.
   The instruction is one replacement string, %{"replacements" => strings} in
@@ -16,12 +16,14 @@ defmodule Barkpark.Content.ProposalService do
 
   alias Barkpark.Content.{
     CallerContext,
+    Document,
     DraftId,
     Envelope,
     InsertOnly,
     MutationEvent,
     ProposalRows,
-    Schema
+    Schema,
+    Scope
   }
 
   defmodule Proposal do
@@ -59,7 +61,21 @@ defmodule Barkpark.Content.ProposalService do
       field :undo_key, :binary
       field :undone_by, :string
       field :undo_rev, :string
+      field :published_rev, :string
+      field :published_by, :string
+      field :published_at, :utc_datetime_usec
       timestamps(type: :utc_datetime_usec, updated_at: false)
+    end
+  end
+
+  defmodule Rejection do
+    @moduledoc false
+    use Ecto.Schema
+    @primary_key {:proposal_id, :binary_id, autogenerate: false}
+    schema "proposal_rejections" do
+      field :rejected_by, :string
+      field :rejected_at, :utc_datetime_usec
+      field :reason, :string
     end
   end
 
@@ -112,30 +128,260 @@ defmodule Barkpark.Content.ProposalService do
     end
   end
 
+  def index(scope) do
+    with :ok <- authorize(scope, :propose) do
+      query =
+        from p in states(scope), order_by: [desc: p.inserted_at, desc: p.id], limit: 100
+
+      {:ok, Enum.map(Repo.all(query), &state/1)}
+    end
+  end
+
+  def show(scope, id) do
+    with :ok <- authorize(scope, :propose),
+         {:ok, uuid} <- uuid(id) do
+      query =
+        from p in states(scope),
+          where: p.id == ^uuid,
+          select_merge: %{rows: p.rows, document_id: p.document_id}
+
+      case Repo.one(query) do
+        nil ->
+          error(404, :not_found)
+
+        p ->
+          rows = visible_rows(scope, p)
+          {:ok, p |> state() |> Map.delete(:document_id) |> Map.put(:rows, rows)}
+      end
+    end
+  end
+
+  # Queue metadata and rejection reasons follow the same owner policy as the document.
+  # After detachment there is no longer a row to prove ownership.
+  defp reviewable(scope) do
+    proposals = scoped_records(scope, Proposal)
+    caller = scope.caller_context
+
+    if not Scope.owner_visible?(caller, nil, false) and
+         Content.owner_scoped?(scope.type, scope.dataset, opts(scope)) do
+      docs = select(Scope.scope_to_owner(Document, caller), [d], d.id)
+      where(proposals, [p], p.document_id in subquery(docs))
+    else
+      proposals
+    end
+  end
+
+  defp decisions(scope) do
+    from p in reviewable(scope),
+      left_join: r in Receipt,
+      on: r.proposal_id == p.id and r.workspace_id == p.workspace_id,
+      left_join: d in Rejection,
+      on: d.proposal_id == p.id
+  end
+
+  # A token can follow its own proposals. Reviewers see the scoped queue.
+  # Select receipt metadata explicitly so neither idempotency keys nor old text leak.
+  defp states(scope) do
+    query =
+      from [p, r, d] in decisions(scope),
+        select: %{
+          id: p.id,
+          doc_id: p.doc_id,
+          base_rev: p.base_rev,
+          actor: p.actor,
+          expires: p.expires,
+          receipt:
+            map(r, [
+              :id,
+              :doc_id,
+              :rev_after,
+              :approved_by,
+              :inserted_at,
+              :undo_rev,
+              :undone_by,
+              :published_rev,
+              :published_by,
+              :published_at
+            ]),
+          rejection: map(d, [:rejected_by, :rejected_at, :reason])
+        }
+
+    case scope.caller_context.token_id do
+      nil -> query
+      id -> where(query, [p], p.actor["id"] == ^id)
+    end
+  end
+
+  # Ecto can materialize a projected LEFT JOIN as a map of nil values.
+  defp state(p) do
+    receipt = if p.receipt && p.receipt.id, do: p.receipt
+    rejection = if p.rejection && p.rejection.rejected_at, do: p.rejection
+
+    status =
+      cond do
+        rejection -> :rejected
+        receipt && receipt.published_rev -> :published
+        receipt && receipt.undo_rev -> :undone
+        receipt -> :applied
+        DateTime.compare(p.expires, DateTime.utc_now()) != :gt -> :expired
+        true -> :pending
+      end
+
+    Map.merge(p, %{status: status, receipt: receipt, rejection: rejection})
+  end
+
+  # Recheck field visibility for this reviewer, even if the author saw more.
+  defp visible_rows(scope, proposal) do
+    with {:ok, doc} <- get(scope, proposal.doc_id, false),
+         true <- doc.id == proposal.document_id,
+         {:ok, view} <- view(scope, doc) do
+      Enum.filter(proposal.rows, fn row ->
+        match?({_, value} when is_binary(value), ProposalRows.resolve(view, row))
+      end)
+    else
+      _ -> []
+    end
+  end
+
+  def reject(scope, id, reason \\ nil) do
+    with :ok <- authorize(scope, :write),
+         {:ok, uuid} <- uuid(id),
+         :ok <- check_reason(reason) do
+      Repo.transaction(fn ->
+        # Serialize the decision with approve/5 on the same immutable proposal.
+        query =
+          from p in reviewable(scope), where: p.id == ^uuid, lock: "FOR UPDATE"
+
+        proposal = Repo.one(query) || abort(404, :not_found)
+
+        if Repo.get_by(Receipt, proposal_id: proposal.id),
+          do: abort(409, :proposal_already_applied)
+
+        ensure_not_rejected!(proposal.id)
+
+        Repo.insert!(%Rejection{
+          proposal_id: proposal.id,
+          rejected_by: scope.caller_context.user_id,
+          rejected_at: DateTime.utc_now(),
+          reason: reason
+        })
+        |> Map.take([:proposal_id, :rejected_by, :rejected_at, :reason])
+      end)
+    end
+  end
+
+  defp check_reason(nil), do: :ok
+
+  defp check_reason(reason) when is_binary(reason) and byte_size(reason) <= 4096 do
+    if String.contains?(reason, <<0>>), do: error(400, :invalid_reason), else: :ok
+  end
+
+  defp check_reason(_), do: error(400, :invalid_reason)
+
+  defp ensure_not_rejected!(id) do
+    if Repo.get(Rejection, id), do: abort(409, :proposal_rejected)
+  end
+
   def apply(scope, id, key), do: write(scope, Proposal, id, key, &approve/5)
   def undo(scope, id, key), do: write(scope, Receipt, id, key, &invert/5)
+
+  def undo_proposal(scope, id, key) do
+    with {:ok, receipt_id} <- approval_id(scope, id), do: undo(scope, receipt_id, key)
+  end
+
+  def publish(scope, id) do
+    with {:ok, receipt_id} <- approval_id(scope, id) do
+      locked(scope, Receipt, receipt_id, fn receipt, doc, _view ->
+        cond do
+          receipt.published_rev -> %{_rev: receipt.published_rev}
+          receipt.undo_rev -> abort(409, :proposal_undone)
+          is_nil(doc) or doc.rev != receipt.rev_after -> abort(409, :proposal_stale)
+          true -> publish_approved(scope, receipt)
+        end
+      end)
+    end
+  end
+
+  defp approval_id(scope, id) do
+    with :ok <- authorize(scope, :write),
+         {:ok, uuid} <- uuid(id) do
+      query =
+        from [p, r, d] in decisions(scope),
+          where: p.id == ^uuid,
+          select: {r.id, d.proposal_id}
+
+      case Repo.one(query) do
+        nil -> error(404, :not_found)
+        {_, rejected} when not is_nil(rejected) -> error(409, :proposal_rejected)
+        {nil, _} -> error(409, :proposal_not_applied)
+        {receipt_id, _} -> {:ok, receipt_id}
+      end
+    end
+  end
+
+  defp publish_approved(scope, receipt) do
+    publish = %{
+      "id" => DraftId.published_id(receipt.doc_id),
+      "type" => scope.type,
+      "ifRevisionID" => receipt.rev_after
+    }
+
+    case Content.apply_mutations(
+           [%{"publish" => publish}],
+           scope.dataset,
+           opts(scope, source: :api)
+         ) do
+      {:ok, {_, [%{document: %{"_rev" => rev}}]}} ->
+        receipt
+        |> Ecto.Changeset.change(
+          published_rev: rev,
+          published_by: scope.caller_context.user_id,
+          published_at: DateTime.utc_now()
+        )
+        |> Repo.update!()
+
+        %{_rev: rev}
+
+      {:error, {:rev_mismatch, _}} ->
+        abort(409, :proposal_stale)
+
+      {:error, reason} ->
+        Repo.rollback(reason)
+    end
+  end
+
+  defp uuid(id) do
+    case Ecto.UUID.cast(id) do
+      {:ok, uuid} -> {:ok, uuid}
+      :error -> error(404, :not_found)
+    end
+  end
 
   defp write(scope, table, id, key, action) do
     with :ok <- authorize(scope, :write),
          :ok <- check_key(key),
-         {:ok, uuid} <- Ecto.UUID.cast(id) do
-      Repo.transaction(fn ->
-        query = from r in scoped_records(scope, table), where: r.id == ^uuid
-
-        # Follow the mutation door's destination-before-document lock order.
-        doc_id = Repo.one(select(query, [r], r.doc_id)) || abort(404, :not_found)
-        InsertOnly.lock!(DraftId.published_id(doc_id), scope.dataset, scope.workspace_id)
-        # Deletion locks the document before clearing its foreign keys.
-        current = get(scope, doc_id, true)
-        locked = from r in query, where: r.doc_id == ^doc_id, lock: "FOR UPDATE"
-        record = Repo.one(locked) || abort(404, :not_found)
-        {doc, view} = target(scope, record, current)
+         {:ok, uuid} <- uuid(id) do
+      locked(scope, table, uuid, fn record, doc, view ->
         action.(scope, record, doc, view, :crypto.hash(:sha256, key))
       end)
-    else
-      :error -> error(404, :not_found)
-      failure -> failure
     end
+  end
+
+  defp locked(scope, table, uuid, action) do
+    Repo.transaction(fn ->
+      query = from r in scoped_records(scope, table), where: r.id == ^uuid
+
+      # Follow the mutation door's destination-before-document lock order.
+      doc_id = Repo.one(select(query, [r], r.doc_id)) || abort(404, :not_found)
+      InsertOnly.lock!(DraftId.published_id(doc_id), scope.dataset, scope.workspace_id)
+      # Deletion locks the document before clearing its foreign keys.
+      current = get(scope, doc_id, true)
+      locked = from r in query, where: r.doc_id == ^doc_id, lock: "FOR UPDATE"
+      record = Repo.one(locked) || abort(404, :not_found)
+      if table == Proposal, do: ensure_not_rejected!(record.id)
+      {doc, view} = target(scope, record, current)
+      action.(record, doc, view)
+    end)
   end
 
   defp scoped_records(scope, Proposal) do

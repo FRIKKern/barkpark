@@ -117,9 +117,11 @@ Searchable text over **1 048 575 bytes** → 422 `searchable_text_too_large` (`d
 
 ### 6a. `POST /w/:ws/p/:proj/v1/data/doc/:dataset/:type/:doc_id/ops` [token]
 
-PortableDoc block ops on any document type. Body `{"op":{…},"ifRev":"<_rev>"}` or `"ops":[…]` (atomic, `result.results[]`); `ifRev` required; edits `drafts.<id>` if any. Stale rev → `412`; papers/sessions → `422 invalid_op`; unknown type → `404`. Success: `{result}`.
+PortableDoc prefers `drafts.<id>`. `{"op":{…},"ifRev":"<_rev>"}` → `{result}` or atomic `ops` with `ifRev` (`result.results[]`). Stale → 412, papers/sessions → 422 `invalid_op`, unknown type → 404.
 
 `…/fields/:field/ops`: `{"ops":[…],"ifRev"}` on one `editor: blocks` field, atomic; `result.rev` = new rev.
+
+### 6b. [`/w/:ws/p/:proj/v1/data/proposals/:dataset/:type`](../api/lib/barkpark_web/controllers/proposal_controller.ex)
 
 ## 7. `GET /w/:ws/p/:proj/v{1|apiVersion}/data/listen/:dataset` [token]
 

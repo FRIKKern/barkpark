@@ -368,6 +368,8 @@ defmodule Barkpark.Content.ProposalServiceTest do
 
     for actor <- forbidden do
       assert {:error, %{status: 403}} = ProposalService.apply(actor, p.id, "k")
+      assert {:error, %{status: 403}} = ProposalService.reject(actor, p.id, "no")
+      assert {:error, %{status: 403}} = ProposalService.publish(actor, p.id)
     end
 
     for key <- ["", "  ", nil] do
@@ -379,6 +381,8 @@ defmodule Barkpark.Content.ProposalServiceTest do
 
     for actor <- forbidden do
       assert {:error, %{status: 403}} = ProposalService.apply(actor, p.id, "k")
+      assert {:error, %{status: 403}} = ProposalService.reject(actor, p.id, "no")
+      assert {:error, %{status: 403}} = ProposalService.publish(actor, p.id)
       assert {:error, %{status: 403}} = ProposalService.undo(actor, receipt.id, "u")
     end
 
@@ -396,6 +400,9 @@ defmodule Barkpark.Content.ProposalServiceTest do
           %{c.scope | type: "other"}
         ] do
       assert {:error, %{status: 404}} = ProposalService.apply(scope, p.id, "k")
+      assert {:error, %{status: 404}} = ProposalService.show(scope, p.id)
+      assert {:error, %{status: 404}} = ProposalService.reject(scope, p.id)
+      assert {:error, %{status: 404}} = ProposalService.publish(scope, p.id)
       assert {:error, %{status: 404}} = ProposalService.undo(scope, receipt.id, "u")
     end
 
@@ -517,6 +524,132 @@ defmodule Barkpark.Content.ProposalServiceTest do
              ProposalService.undo(c.scope, receipt.id, "undo")
 
     assert read(c).rev == receipt.rev_after
+  end
+
+  test "show never returns before or after text for a field hidden from the reviewer", c do
+    {:ok, _} =
+      Content.upsert_schema(
+        %{
+          "name" => @type_name,
+          "title" => "Article",
+          "fields" => [%{"name" => "summary", "type" => "text", "private" => true}]
+        },
+        c.dataset,
+        c.opts
+      )
+
+    admin = %{c.scope | caller_context: %{c.scope.caller_context | is_admin: true}}
+    assert {:ok, p} = ProposalService.propose(admin, c.id, c.rev, ["summary"], "Private change")
+    assert {:ok, %{rows: [%{"before" => @text}]}} = ProposalService.show(admin, p.id)
+    assert {:ok, %{rows: []}} = ProposalService.show(c.scope, p.id)
+  end
+
+  test "owner-scoped proposal metadata and rejection are unavailable to other users", c do
+    {:ok, _} =
+      Content.upsert_schema(
+        %{
+          "name" => @type_name,
+          "title" => "Article",
+          "owner_scoped" => true,
+          "fields" => [%{"name" => "title", "type" => "string"}]
+        },
+        c.dataset,
+        c.opts
+      )
+
+    doc = read(c)
+    doc |> Ecto.Changeset.change(owner_id: c.scope.caller_context.user_id) |> Repo.update!()
+    assert {:ok, p} = ProposalService.propose(c.scope, c.id, c.rev, ["title"], "New title")
+    other = %{c.scope | caller_context: %{c.scope.caller_context | user_id: Ecto.UUID.generate()}}
+    assert {:ok, []} = ProposalService.index(other)
+    assert {:error, %{status: 404}} = ProposalService.show(other, p.id)
+    assert {:error, %{status: 404}} = ProposalService.reject(other, p.id)
+    assert {:ok, %{status: :pending}} = ProposalService.show(c.scope, p.id)
+  end
+
+  test "rejection is permanent, attributed and writes no document or approval receipt", c do
+    p = proposal(c)
+    count = events(c)
+    assert {:error, %{status: 400}} = ProposalService.reject(c.scope, p.id, %{"actor" => "fake"})
+    assert {:ok, rejection} = ProposalService.reject(c.scope, p.id, "Keep original")
+    assert rejection.rejected_by == c.scope.caller_context.user_id
+    assert %DateTime{} = rejection.rejected_at
+
+    assert {:error, %{code: :proposal_rejected}} = ProposalService.reject(c.scope, p.id)
+
+    assert {:error, %{status: 409, code: :proposal_rejected}} =
+             ProposalService.apply(c.scope, p.id, "retry")
+
+    assert {:error, %{status: 409, code: :proposal_rejected}} =
+             ProposalService.publish(c.scope, p.id)
+
+    assert {:ok, %{status: :rejected, rejection: saved, receipt: nil}} =
+             ProposalService.show(c.scope, p.id)
+
+    assert saved == Map.delete(rejection, :proposal_id)
+    assert read(c).rev == c.rev
+    assert events(c) == count
+
+    id = String.replace_prefix(c.id, "drafts.", "")
+    assert {:ok, _} = Content.discard_draft(id, @type_name, c.dataset, c.opts)
+    assert {:error, %{code: :proposal_rejected}} = ProposalService.apply(c.scope, p.id, "again")
+  end
+
+  test "reject and approve race to a single decision", c do
+    p = proposal(c)
+    count = events(c)
+
+    runs =
+      run_concurrently(2, fn
+        0 -> ProposalService.apply(c.scope, p.id, "approval")
+        1 -> ProposalService.reject(c.scope, p.id)
+      end)
+
+    assert_genuinely_concurrent!(runs)
+    assert [{:ok, _}] = for(%{result: {:ok, _} = ok} <- runs, do: ok)
+    assert [code] = for(%{result: {:error, %{status: 409, code: code}}} <- runs, do: code)
+
+    case code do
+      :proposal_already_applied ->
+        assert {:ok, %{status: :applied, rejection: nil}} = ProposalService.show(c.scope, p.id)
+        assert events(c) == count + 1
+
+      :proposal_rejected ->
+        assert {:ok, %{status: :rejected, receipt: nil}} = ProposalService.show(c.scope, p.id)
+        assert events(c) == count
+    end
+  end
+
+  test "publication records the live revision once, even on concurrent requests", c do
+    p = proposal(c)
+    assert {:ok, receipt} = ProposalService.apply(c.scope, p.id, "approval")
+    assert {:error, %{code: :proposal_already_applied}} = ProposalService.reject(c.scope, p.id)
+    assert read(c).rev == receipt.rev_after
+    runs = run_concurrently(2, fn _ -> ProposalService.publish(c.scope, p.id) end)
+    assert_genuinely_concurrent!(runs)
+    assert [{:ok, %{_rev: rev}}] = Enum.uniq(Enum.map(runs, & &1.result))
+    id = String.replace_prefix(c.id, "drafts.", "")
+    assert read(%{c | id: id}).rev == rev
+    assert {:ok, %{status: :published, receipt: saved}} = ProposalService.show(c.scope, p.id)
+    assert saved.rev_after == receipt.rev_after
+    assert saved.published_rev == rev
+    assert saved.published_by == c.scope.caller_context.user_id
+    refute Map.has_key?(saved, :apply_key)
+    refute Map.has_key?(saved, :undo_key)
+  end
+
+  test "a newer revision with identical text still invalidates approval", c do
+    p = proposal(c)
+    assert {:ok, receipt} = ProposalService.apply(c.scope, p.id, "approval")
+    edit(c, %{"note" => "Temporary"})
+    newer = edit(c, %{"note" => "Untouched"})
+    refute receipt.rev_after == newer.rev
+
+    assert {:error, %{status: 409, code: :proposal_stale}} =
+             ProposalService.publish(c.scope, p.id)
+
+    assert read(c).rev == newer.rev
+    assert Repo.get!(Receipt, receipt.id).published_rev == nil
   end
 
   test "concurrent approval retries return the same receipt", c do
