@@ -164,7 +164,7 @@ Immutable Epic/Legendary ledger; scoped routes canonical, flat = projectless leg
 
 ## 9. Error Codes
 
-Errors: `{"error":{"code","message","request_id"}}` (`request_id` = `x-request-id`); `details` on `validation_failed`; optional `hint`. Enforcing draft writes may add `findings:[{path,message,code,params}]`.
+All errors: `{"error":{"code","message","request_id"}}` (`request_id` = `x-request-id`); `details` on `validation_failed`; optional `hint`. Enforcing draft writes may add `findings:[{path,message,code,params}]`.
 
 Core: `not_found` 404 · `unauthorized` 401 · `forbidden` 403 · `precondition_failed` 412 (`details.expected`/`.actual`; mutate: `.index`, row `.id`) · `invalid_contract` 400 (unsupported or repeated `X-BP-Contract`) · `invalid_filter` 400 · `conflict` 409 · `not_acceptable` 406 · `malformed` 400 · `validation_failed` 422 · `field_conflict` 422 (`details.fields`) · `bad_request` 400/422 · `internal_error` 500 · `rate_limited` 429 (`Retry-After`).
 
