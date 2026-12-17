@@ -11,7 +11,7 @@ defmodule Barkpark.Content.MutationsDiffMatchPatchTest do
   use Barkpark.DataCase, async: true
 
   alias Barkpark.{Content, TenancyFixtures}
-  alias Barkpark.Content.DiffMatchPatch
+  alias Barkpark.Content.{DiffMatchPatch, Warnings}
 
   @golden [
     {"typing at the end", "@@ -4,8 +4,9 @@\n lo world\n+!\n", "Hello world", "Hello world!",
@@ -210,6 +210,33 @@ defmodule Barkpark.Content.MutationsDiffMatchPatchTest do
                )
 
       assert span_text(scope) == "The quick brown fox"
+    end
+
+    test "a hunk that did not land is named, with the path, in a warning", %{scope: scope} do
+      lands = "@@ -1,3 +1,4 @@\n The\n+!\n"
+      gone = "@@ -10,4 +11,5 @@\n zzzz\n+Y\n"
+      gone_too = "@@ -1,4 +1,5 @@\n abcd\n+X\n"
+
+      assert [] == skipped_warnings(%{@span => lands}, scope)
+      assert span_text(scope) == "The! quick brown fox"
+
+      assert [%{severity: "warning", message: message}] =
+               skipped_warnings(%{@span => lands <> gone}, scope)
+
+      assert message =~ inspect(@span)
+      assert message =~ "[1]"
+      assert span_text(scope) == "The!! quick brown fox"
+
+      assert [%{message: message}] = skipped_warnings(%{@span => gone_too <> gone}, scope)
+      assert message =~ inspect(@span)
+      assert message =~ "[0, 1]"
+      assert span_text(scope) == "The!! quick brown fox"
+    end
+
+    defp skipped_warnings(dmp, scope) do
+      Warnings.reset()
+      assert {:ok, _} = mutate(%{"diffMatchPatch" => dmp}, scope)
+      Enum.filter(Warnings.drain(), &(&1.code == "patch.hunks_skipped"))
     end
 
     test "past a limit the batch answers 422 and the text stays", %{scope: scope} do
