@@ -4,7 +4,6 @@ defmodule BarkparkWeb.Router do
   # Compile-time macro that folds plugin-contributed routes into the host
   # router. See `BarkparkWeb.Router.Plugins` and Goal barkpark-G2.
   import BarkparkWeb.Router.Plugins
-  import BarkparkWeb.Router.Proposals
 
   # Tailored, script-blocking CSP (task-0fc9d55c). The static map on
   # put_secure_browser_headers is what Sobelow's syntactic Config.CSP check
@@ -4010,6 +4009,7 @@ defmodule BarkparkWeb.Router do
     post("/v1/data/schedules/:dataset/:schedule_id/resume", ScheduleController, :resume)
   end
 
+  import BarkparkWeb.Router.Proposals
   proposal_routes()
 
   # Scoped mutations — the :scoped_mutate pipeline carries the member write-gate
