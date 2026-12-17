@@ -32,13 +32,11 @@ No app moves before the step written in [0004](docs/decisions/0004-ready-before-
 The daily news run fills this block from merged work that touches BarkUI. Nothing here is written by hand.
 
 <!-- news:start -->
+**Wednesday 16 December.** One merge touched BarkUI: Tuesday’s news. [The full day](../../../docs/news/2026-12-16.md)
+- **News:** Tuesday’s recap reached the BarkUI README. ([#36999](https://github.com/FRIKKern/barkpark/pull/36999))
+
 **Tuesday 15 December.** One merge touched BarkUI: Monday’s news, with the board numbers in its roadmap refreshed by the daily script. [The full day](../../../docs/news/2026-12-15.md)
 - **News:** Monday’s recap and the board figures were updated together. ([#36973](https://github.com/FRIKKern/barkpark/pull/36973))
-
-**Monday 14 December.** Three changes merged in BarkUI, including fresh pictures of four gallery views. Measurements now wait for a steady page, including changes made by scripts between frames. [The full day](../../../docs/news/2026-12-14.md)
-- **Gallery:** See the light, dark, Ember and Fjord pictures after the colour update. ([#36837](https://github.com/FRIKKern/barkpark/pull/36837))
-- **Measurements:** When a page keeps changing, the check names what moved and refuses the reading. ([#36924](https://github.com/FRIKKern/barkpark/pull/36924))
-- **News:** Sunday’s recap and the board figures were updated together. ([#36886](https://github.com/FRIKKern/barkpark/pull/36886))
 <!-- news:end -->
 
 ## Where things stand
