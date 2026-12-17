@@ -44,16 +44,30 @@ func sendTaskMutationsFull(ctx manifest.Context, mutations []map[string]any, ide
 }
 
 // sendMutationsIdempotentFull is sendMutationsIdempotent that also returns the
-// LAST attempt's response headers.
+// response headers. A commit is a fact about the key, not about the last answer:
+// once any 5xx attempt says `Idempotency-Committed: true`, a later attempt that
+// does not succeed (a proxy 502 without the header, a 409, a transport error)
+// cannot unsay it, so THAT attempt's answer is returned. A 4xx is a refusal and
+// its header is never read (committedFault). Otherwise the last attempt's.
 func sendMutationsIdempotentFull(send keyedMutationSenderFull, ctx manifest.Context, mutations []map[string]any, key string) (status int, body []byte, header http.Header, attempts int, err error) {
+	var marked bool
+	var mStatus int
+	var mBody []byte
+	var mHeader http.Header
 	plain := func(c manifest.Context, m []map[string]any, k string) (int, []byte, error) {
 		var s int
 		var b []byte
 		var e error
 		s, b, header, e = send(c, m, k)
+		if e == nil && !marked && committedFault(s, header) {
+			marked, mStatus, mBody, mHeader = true, s, b, header
+		}
 		return s, b, e
 	}
 	status, body, attempts, err = sendMutationsIdempotent(plain, ctx, mutations, key)
+	if marked && (err != nil || status < 200 || status >= 300) {
+		return mStatus, mBody, mHeader, attempts, nil
+	}
 	return status, body, header, attempts, err
 }
 

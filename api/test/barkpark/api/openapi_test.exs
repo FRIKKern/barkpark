@@ -340,6 +340,32 @@ defmodule Barkpark.Api.OpenApiTest do
     assert mutate["responses"]["422"]["$ref"] == "#/components/responses/ValidationFailed"
   end
 
+  # task-4f5bd0d01b878d81: bp reads Idempotency-Committed off a mutate 5xx, so
+  # the spec declares it as a response header there, and nowhere else.
+  test "the mutate route declares Idempotency-Committed on its 5XX response", %{spec: spec} do
+    for path <- [
+          "/v1/data/mutate/{dataset}",
+          "/w/{workspace_slug}/p/{project_slug}/v1/data/mutate/{dataset}"
+        ] do
+      responses = get_in(spec, ["paths", path, "post", "responses"])
+      header = get_in(responses, ["5XX", "headers", "Idempotency-Committed"])
+      assert header["schema"]["enum"] == ["true"], "POST #{path} lacks the header"
+
+      for {status, resp} <- responses, status != "5XX" do
+        refute get_in(resp, ["headers", "Idempotency-Committed"]),
+               "POST #{path} declares Idempotency-Committed on #{status}"
+      end
+    end
+
+    for {path, item} <- spec["paths"],
+        not String.ends_with?(path, "/v1/data/mutate/{dataset}"),
+        {_method, op} <- item,
+        {_status, resp} <- op["responses"] || %{} do
+      refute get_in(resp, ["headers", "Idempotency-Committed"]),
+             "#{path} declares Idempotency-Committed; only the mutate batch marks it"
+    end
+  end
+
   test "shared RateLimited response documents the Retry-After header", %{spec: spec} do
     rl = get_in(spec, ["components", "responses", "RateLimited"])
     assert rl["headers"]["Retry-After"]["schema"]["type"] == "integer"

@@ -14030,6 +14030,27 @@
           },
           "429": {
             "$ref": "#/components/responses/RateLimited"
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Server fault. With `Idempotency-Committed: true` the write committed and only the answer failed: do not retry under a new key.",
+            "headers": {
+              "Idempotency-Committed": {
+                "description": "`true` when the batch committed before this fault (sent only with an Idempotency-Key, and replayed with it). Absent: the fault may or may not hide a commit.",
+                "schema": {
+                  "enum": [
+                    "true"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -19252,6 +19273,27 @@
           },
           "429": {
             "$ref": "#/components/responses/RateLimited"
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Server fault. With `Idempotency-Committed: true` the write committed and only the answer failed: do not retry under a new key.",
+            "headers": {
+              "Idempotency-Committed": {
+                "description": "`true` when the batch committed before this fault (sent only with an Idempotency-Key, and replayed with it). Absent: the fault may or may not hide a commit.",
+                "schema": {
+                  "enum": [
+                    "true"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
           }
         },
         "security": [
