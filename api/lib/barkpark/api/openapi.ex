@@ -199,7 +199,7 @@ defmodule Barkpark.Api.OpenApi do
       "security" => security_for(tier),
       "x-barkpark-scope" => tier,
       "parameters" => parameters(cmd, template),
-      "responses" => responses_for(cmd, template)
+      "responses" => responses_for(cmd, template) |> maybe_committed_fault(template)
     }
     |> maybe_put_request_body(cmd, template)
     |> merge_plugin_operation(cmd["openapi"])
@@ -342,8 +342,10 @@ defmodule Barkpark.Api.OpenApi do
   end
 
   # Only the mutate batch marks its key committed (Barkpark.Idempotency).
+  defp marks_committed?(template), do: String.ends_with?(template, "/v1/data/mutate/:dataset")
+
   defp fault_note(template) do
-    if String.ends_with?(template, "/v1/data/mutate/:dataset"),
+    if marks_committed?(template),
       do:
         "5xx answer is not remembered, so its retry runs, unless the write had " <>
           "already committed: then that 5xx carries `Idempotency-Committed: true`, " <>
@@ -583,6 +585,33 @@ defmodule Barkpark.Api.OpenApi do
   end
 
   defp responses_for(cmd, template), do: default_responses(cmd, template)
+
+  # The mutate batch's 5xx may answer a write that COMMITTED; it then says so in
+  # a response header (Barkpark.Idempotency), on the first answer and on every
+  # replay. Declared here so a client reads it off the spec, not off the
+  # Idempotency-Key prose. Only a 5xx carries it: a 4xx is a refusal.
+  defp maybe_committed_fault(responses, template) do
+    if marks_committed?(template),
+      do:
+        Map.put(responses, "5XX", %{
+          "description" =>
+            "Server fault. With `Idempotency-Committed: true` the write committed and " <>
+              "only the answer failed: do not retry under a new key.",
+          "headers" => %{
+            "Idempotency-Committed" => %{
+              "description" =>
+                "`true` when the batch committed before this fault (sent only with an " <>
+                  "Idempotency-Key, and replayed with it). Absent: the fault may or may " <>
+                  "not hide a commit.",
+              "schema" => %{"type" => "string", "enum" => ["true"]}
+            }
+          },
+          "content" => %{
+            "application/json" => %{"schema" => %{"$ref" => "#/components/schemas/Error"}}
+          }
+        }),
+      else: responses
+  end
 
   defp default_responses(cmd, template, status \\ "200") do
     method = cmd |> get_in(["http", "method"]) |> to_string() |> String.upcase()

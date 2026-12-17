@@ -286,3 +286,8 @@ scripts/go-path-escape-check.sh
 cloud/lib/barkpark_cloud/accounts/user_token.ex
 cloud/priv/templates/**
 js/packages/create-barkpark-app/templates/**
+# internal/cli/tasks_create_committed_fault_test.go reads the checked-in spec:
+# TestOpenAPIDeclaresIdempotencyCommittedResponseHeader asserts the mutate
+# route declares the Idempotency-Committed response header bp reads. A spec
+# regen with no .go change must dispatch the Go leg.
+docs/openapi.json
