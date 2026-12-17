@@ -57,6 +57,16 @@ defmodule Barkpark.Media do
   def upload_dir, do: Application.fetch_env!(:barkpark, :media_upload_dir)
 
   @doc """
+  The largest body, in bytes, the media upload routes accept, and the largest
+  object the S3 backend reads back: 500 MB (a 268 MB TIFF from Sanity was
+  refused at the old 100 MB). The multipart parser streams the body to a temp
+  file, and nothing after it holds the whole file in memory. Read at call time
+  (`:media_upload_ceiling_bytes`) so a test can lower it.
+  """
+  def upload_ceiling_bytes,
+    do: Application.get_env(:barkpark, :media_upload_ceiling_bytes, 500_000_000)
+
+  @doc """
   Save an uploaded file to disk and create a DB record.
 
   `opts` may carry tenancy scope stamped onto the new row on insert (mirrors
