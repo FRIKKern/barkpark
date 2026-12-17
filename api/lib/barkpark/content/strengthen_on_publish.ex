@@ -39,12 +39,24 @@ defmodule Barkpark.Content.StrengthenOnPublish do
   the shared layer (`workspace_id IS NULL`); a publish whose opts name no
   workspace strengthens nothing. Failing closed leaves the reference weak,
   which is what it was before this module existed.
+
+  ## Only what the publisher may read
+
+  Inside that scope a target counts only when the publisher may read it
+  (task-9580b375ebfbfff9), through the same narrowing a read takes: grant
+  scopes (`Scope.maybe_scope_to_grants/2`), the shared document API's view
+  (`DocumentAccess.scope_generic/1`) and, on an `owner_scoped` type, the
+  owner rule (`Scope.owner_visible?/3` for `opts[:caller_context]`, closed
+  when there is none). A target the publisher may not read leaves the
+  reference exactly as a target with no published version does, so the
+  published result tells the publisher nothing about it.
   """
 
   import Ecto.Query, only: [from: 2]
-  import Barkpark.Content.Scope, only: [scope_to_workspace: 3]
+  import Barkpark.Content.Scope, only: [scope_to_workspace: 3, maybe_scope_to_grants: 2]
 
-  alias Barkpark.Content.Document
+  alias Barkpark.Content
+  alias Barkpark.Content.{Document, DocumentAccess, Scope}
   alias Barkpark.Repo
 
   @marker "_strengthenOnPublish"
@@ -132,12 +144,32 @@ defmodule Barkpark.Content.StrengthenOnPublish do
       {ids, {workspace_id, project_id}} ->
         from(d in Document,
           where: d.dataset == ^dataset and d.doc_id in ^ids,
-          select: {d.doc_id, d.type}
+          select: {d.doc_id, d.type, d.owner_id}
         )
         |> scope_to_workspace(workspace_id, project_id)
+        |> DocumentAccess.scope_generic()
+        |> maybe_scope_to_grants(opts)
         |> Repo.all()
+        |> readable_rows(dataset, opts)
         |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
     end
+  end
+
+  # The owner rule is per type, so it runs on the rows in hand: one schema
+  # lookup per owner-scoped candidate type, none for a row nobody owns.
+  defp readable_rows(rows, dataset, opts) do
+    caller = Keyword.get(opts, :caller_context)
+
+    owner_scoped =
+      rows
+      |> Enum.reject(fn {_id, _type, owner} -> is_nil(owner) end)
+      |> Enum.map(&elem(&1, 1))
+      |> Enum.uniq()
+      |> Enum.filter(&Content.owner_scoped?(&1, dataset, opts))
+
+    for {id, type, owner} <- rows,
+        type not in owner_scoped or Scope.owner_visible?(caller, owner, true),
+        do: {id, type}
   end
 
   # `ReferenceIntegrity.referrers/3`'s scope: fail closed with no workspace.
