@@ -34,17 +34,9 @@ defmodule Barkpark.Tenancy.WorkspaceBundle.Catalog do
       instance-global secret (`workspace_id IS NULL`, e.g. `ingest_token`) is
       never matched by any workspace scan — the two-tier tenant wall.
     * **E2** — the recursive `pg_constraint` FK descendants of `workspaces`
-      that do NOT themselves carry `workspace_id` (16: `content_edges`,
-      `datasets`, `plugin_doc_state`, `role_permissions`, `task_edges`,
-      `webhook_deliveries`, plus the six 20260715 cycle-fleet children
-      `chat_runtime_usage_receipts`, `cycle_build_plans`,
-      `epic_assignment_results`, `epic_assignment_runtime_attempts`,
-      `epic_assignment_tasks`, `epic_benchmark_attempts`, plus the four release
-      evidence tables `cycle_release_gate_captures`,
-      `cycle_release_gate_consumptions`, `cycle_release_paper_candidates`, and
-      `cycle_release_public_smokes`). Reached via a real FK,
-      extracted through a parent-join to the nearest `workspace_id`-bearing
-      ancestor.
+      that do NOT themselves carry `workspace_id`. Each table in `@pinned_e2` reaches
+      its workspace through the parent join in `@e2_joins`. For example,
+      `proposal_rejections` inherits ownership from `document_proposals`.
     * **E3** — tables keyed by a `dataset` slug outside E1, excluding the global
       proof ledger. `authoring_exemptions` also keys on `doc_id`. The scope allowlist is
       now EMPTY: both former members (`search_surface_config`, `data_keys`)
@@ -132,7 +124,7 @@ defmodule Barkpark.Tenancy.WorkspaceBundle.Catalog do
     cycle_release_paper_candidates cycle_release_public_smokes datasets
     document_popularity document_view_days
     epic_assignment_results epic_assignment_runtime_attempts epic_assignment_tasks
-    epic_benchmark_attempts plugin_doc_state role_permissions task_edges
+    epic_benchmark_attempts plugin_doc_state proposal_rejections role_permissions task_edges
     token_sessions webhook_deliveries
   )
 
@@ -225,6 +217,8 @@ defmodule Barkpark.Tenancy.WorkspaceBundle.Catalog do
   # never fans out (unlike E3).
   @e2_joins %{
     "datasets" => {"JOIN projects p ON p.id = t.project_id", "p.workspace_id"},
+    "proposal_rejections" =>
+      {"JOIN document_proposals p ON p.id = t.proposal_id", "p.workspace_id"},
     "role_permissions" => {"JOIN roles r ON r.id = t.role_id", "r.workspace_id"},
     # Document view counts (task-5feac4e826cff9a5): keyed by `dataset_id`,
     # NOT NULL. One join, because teardown turns it into `DELETE … USING`;
@@ -853,7 +847,8 @@ defmodule Barkpark.Tenancy.WorkspaceBundle.Catalog do
     epic_assignment_results epic_assignment_runtime_attempts
     epic_assignment_tasks epic_assignments epic_benchmark_attempts
     epic_benchmark_experiments github_sync_conflicts mutation_events
-    paper_access_log plugin_doc_state preview_token_jti proposal_changesets registered_chat_hosts
+    paper_access_log plugin_doc_state preview_token_jti proposal_changesets proposal_rejections
+    registered_chat_hosts
     revisions scheduled_publishes search_intel_events
     secrets secrets_audit
     preview_links share_links shares sync_cursors sync_dead_letters sync_push_conflicts

@@ -4009,6 +4009,9 @@ defmodule BarkparkWeb.Router do
     post("/v1/data/schedules/:dataset/:schedule_id/resume", ScheduleController, :resume)
   end
 
+  import BarkparkWeb.Router.Proposals
+  proposal_routes()
+
   # Scoped mutations — the :scoped_mutate pipeline carries the member write-gate
   # AND the P5 edit-token grant (a scope-bound edit token writes here too).
   scope "/w/:workspace_slug/p/:project_slug", BarkparkWeb do

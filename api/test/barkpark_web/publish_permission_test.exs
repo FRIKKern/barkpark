@@ -479,6 +479,9 @@ defmodule BarkparkWeb.PublishPermissionTest do
       {:gated, @lifecycle},
     {:post, "/w/:workspace_slug/p/:project_slug/v:api_version/data/actions/:dataset"} =>
       {:gated, @lifecycle},
+    # ProposalService.publish/2 applies a `publish` mutation through Lifecycle.
+    {:post, "/w/:workspace_slug/p/:project_slug/v1/data/proposals/:dataset/:type/:id/publish"} =>
+      {:gated, @lifecycle},
     {:post, "/v1/data/doc/:dataset/:type/:doc_id/ops"} => {:gated, @block_ops},
     {:post, "/v1/data/doc/:dataset/:type/:doc_id/fields/:field/ops"} => {:gated, @block_ops},
     {:post, "/w/:workspace_slug/p/:project_slug/v1/data/doc/:dataset/:type/:doc_id/ops"} =>

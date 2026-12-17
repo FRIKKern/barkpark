@@ -64,6 +64,9 @@ defmodule BarkparkWeb.Plugs.TestDatasetWrite do
 
   defp write_scope(conn), do: WriteScope.resolve_write_scope(ScopeHelpers.scope_opts(conn))
 
+  defp actor(%{assigns: %{api_token: %Barkpark.Auth.ApiToken{token_class: "b3_propose"}}}),
+    do: :b3_propose
+
   defp actor(%{assigns: %{api_token: token}}) when not is_nil(token), do: token
 
   defp actor(%{
@@ -86,6 +89,9 @@ defmodule BarkparkWeb.Plugs.TestDatasetWrite do
            conn.request_path,
            conn.host
          ) do
+      %{plug: BarkparkWeb.ProposalController, plug_opts: :propose} ->
+        :propose
+
       %{plug: MutateController} ->
         batch_action(conn.params["mutations"], fn
           %{"publish" => %{}} = op when map_size(op) == 1 -> true
