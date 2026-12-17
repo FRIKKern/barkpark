@@ -4,7 +4,7 @@ defmodule BarkparkWeb.ListenController do
   use BarkparkWeb, :controller
   import BarkparkWeb.ScopeHelpers, only: [scope_opts: 1]
   alias Barkpark.Content
-  alias Barkpark.Content.{CallerContext, Envelope, EventLog, Revision}
+  alias Barkpark.Content.{CallerContext, Envelope, EventLog, ListenActor, Revision}
   alias Barkpark.Realtime.DrainSignal
   alias BarkparkWeb.{ErrorResponse, ListenFilter, PeerProbe, ReadPerspective, StreamCap}
 
@@ -196,6 +196,7 @@ defmodule BarkparkWeb.ListenController do
                 |> Map.put(:transition, if(lf.query, do: "update"))
                 |> Map.put(:include_result, lf.include_result)
                 |> Map.put(:include_mutations, lf.include_mutations)
+                |> Map.put(:actor, unless(preview_listener?(c), do: ListenActor.for_event(ev)))
                 |> put_previous(lf, dataset, caller_context, scope)
                 |> put_effects(lf, dataset, caller_context, scope)
 
@@ -421,6 +422,10 @@ defmodule BarkparkWeb.ListenController do
       |> then(fn d ->
         if Map.has_key?(ev, :effects), do: Map.put(d, :effects, ev.effects), else: d
       end)
+      # `actor`: who made the write (#36047, `ListenActor`); no key without one.
+      |> then(fn d ->
+        if a = ListenActor.frame(Map.get(ev, :actor)), do: Map.put(d, :actor, a), else: d
+      end)
       |> Jason.encode!()
 
     "id: #{ev.id}\nevent: mutation\ndata: #{data}\n\n"
@@ -545,6 +550,7 @@ defmodule BarkparkWeb.ListenController do
       workspace_id: Map.get(msg, :workspace_id),
       project_id: Map.get(msg, :project_id),
       timestamp: Map.get(msg, :timestamp),
+      actor: Map.get(msg, :actor),
       document: result
     }
   end
@@ -697,6 +703,7 @@ defmodule BarkparkWeb.ListenController do
             ev =
               msg
               |> live_event(result)
+              |> then(&if(preview_listener?(conn), do: Map.delete(&1, :actor), else: &1))
               |> Map.put(:transition, transition)
               |> Map.put(:include_result, lf.include_result)
               |> Map.put(:include_mutations, lf.include_mutations)
@@ -1196,6 +1203,9 @@ defmodule BarkparkWeb.ListenController do
     do: "documents:ws:#{workspace_id}:#{dataset}"
 
   defp list_topic(dataset, _workspace_id), do: "documents:#{dataset}"
+
+  defp preview_listener?(%Plug.Conn{assigns: assigns}),
+    do: Map.has_key?(assigns, :preview_claims)
 
   defp parse_int(nil), do: nil
 

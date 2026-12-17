@@ -64,7 +64,15 @@ defmodule Barkpark.Content.Broadcast do
   alias Barkpark.Repo
   alias Barkpark.ManagedRuntime.WriteAdmission.Door
 
-  alias Barkpark.Content.{CallerContext, Document, DraftId, Envelope, MutationEvent, Revision}
+  alias Barkpark.Content.{
+    CallerContext,
+    Document,
+    DraftId,
+    Envelope,
+    ListenActor,
+    MutationEvent,
+    Revision
+  }
 
   @paper_type "paper"
   @paper_default_dataset "production"
@@ -218,6 +226,9 @@ defmodule Barkpark.Content.Broadcast do
           project_id: doc.project_id,
           owner_id: Map.get(doc, :owner_id),
           owner_recorded: true,
+          # WHO wrote it, from the server-derived caller (#36047): nil for a
+          # caller-less write. The listen frame's `actor` is built from it.
+          actor: ListenActor.stamp(opts),
           document: Envelope.render(doc, nil, :internal),
           doc: %{
             doc_id: doc.doc_id,
