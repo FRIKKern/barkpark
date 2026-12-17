@@ -546,7 +546,7 @@ USAGE
   bp cloud instance label        set <name> <key> <value> | rm <name> <key> [--provider …]
   bp cloud instance archive      <fqdn|server> [--provider …]
   bp cloud instance resurrect    <fqdn> [--provider …]
-  bp cloud instance decommission <fqdn|server> [--provider …] [--yes] [--direct]
+  bp cloud instance decommission <fqdn|server> [--provider …] [--yes] [--dry-run] [--direct]
   bp cloud instance adopt        <fqdn|server> --team <id> [--provider …]
   bp cloud instance audit        [--provider …]
   bp cloud instance pause        <name> [--provider …]

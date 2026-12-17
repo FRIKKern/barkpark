@@ -184,7 +184,7 @@ func TestNeutralHetznerDecommissionThreadsRegistryFlags(t *testing.T) {
 	})
 
 	stdout, stderr, code := runHzCLI(t, "json", "instance", "decommission", "--provider", "hetzner",
-		"okey.barkpark.cloud", "--control-url", cp.srv.URL, "--worker-token", "wtok")
+		"okey.barkpark.cloud", "--control-url", cp.srv.URL, "--worker-token", "wtok", "--yes")
 	if code != exitOK {
 		t.Fatalf("neutral decommission exit=%d stderr=%s stdout=%s", code, stderr, stdout)
 	}
@@ -240,7 +240,7 @@ func TestAzureDecommissionOfflineEndToEnd(t *testing.T) {
 	})
 
 	stdout, stderr, code := runHzCLI(t, "json", "instance", "decommission", "--provider", "azure",
-		"web-1.barkpark.cloud", "--control-url", cp.srv.URL, "--worker-token", "wtok")
+		"web-1.barkpark.cloud", "--control-url", cp.srv.URL, "--worker-token", "wtok", "--yes")
 	if code != exitOK {
 		t.Fatalf("azure decommission exit=%d stderr=%s stdout=%s", code, stderr, stdout)
 	}
@@ -733,7 +733,7 @@ func TestAzureDecommissionSweepsSiblingAtSameIPBystanderSurvives(t *testing.T) {
 	})
 
 	stdout, stderr, code := runHzCLI(t, "json", "instance", "decommission", "--provider", "azure",
-		"web-1.barkpark.cloud", "--control-url", cp.srv.URL, "--worker-token", "wtok")
+		"web-1.barkpark.cloud", "--control-url", cp.srv.URL, "--worker-token", "wtok", "--yes")
 
 	mu.Lock()
 	_, platformLeft := zone["web-1"]
