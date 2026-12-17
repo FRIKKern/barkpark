@@ -249,6 +249,33 @@ defmodule BarkparkWeb.AccessRequestTest do
              ]
   end
 
+  # #26890: the ghost row used to answer the re-ask unchanged, so the new
+  # workspace's admins saw nothing until the asker withdrew.
+  test "a ghost ask for a slug made later reaches the new workspace's admin on a re-ask", ctx do
+    slug = "later-ws-#{System.unique_integer([:positive])}"
+    ghost = json_response(ask(ctx.asker, slug), 202)
+
+    ws = create_workspace!(slug)
+    project = create_project!(ws)
+    admin = seated_token!(ws, "admin")
+
+    again = json_response(ask(ctx.asker, slug), 202)
+    assert Map.keys(again) == Map.keys(ghost)
+    assert Map.keys(again["access_request"]) == Map.keys(ghost["access_request"])
+    assert again["access_request"]["id"] == ghost["access_request"]["id"]
+
+    assert [%{"workspace" => ^slug, "status" => "pending"}] = mine(ctx.asker)
+
+    assert [listed] =
+             json_response(
+               as(admin) |> get("/w/#{slug}/p/#{project.slug}/v1/access-requests"),
+               200
+             )["access_requests"]
+
+    assert listed["id"] == ghost["access_request"]["id"]
+    assert listed["user_id"] == ctx.asker.user.id
+  end
+
   test "a member asking again gets 409 already_member", ctx do
     {:ok, _} = TenancyAuth.create_membership(ctx.ws.id, ctx.asker.user.id, "member", "user")
     assert json_response(ask(ctx.asker, ctx.ws.slug), 409)["error"]["code"] == "already_member"
