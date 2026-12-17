@@ -408,15 +408,15 @@ defmodule BarkparkWeb.Router do
   # PRESENTED-but-invalid bearer (revoked, expired, never existed) halts 401
   # here instead of silently degrading to anonymous and letting
   # `ResolveWorkspace` answer the misleading 403 `not_a_member` every
-  # anonymous caller gets. Each plug's own `strict_on_presented` fallback
-  # (a valid session, or a valid `:current_user`, recovering the request) is
-  # unchanged — this only tightens the ONE row that used to fall all the
-  # way through to pure anonymous.
+  # anonymous caller gets. Each plug's own fallback (a valid session or
+  # `:current_user`) is unchanged; only the pure-anonymous row tightens.
+  # #26186: the cookie arm also gets the bearer arm's dataset binding.
   defp scoped_api_optional_credential(%Plug.Conn{} = conn, _opts) do
     if cookie_credential_admissible?(conn) do
       conn
       |> Plug.Conn.fetch_session()
       |> BarkparkWeb.Plugs.OptionalSessionToken.call(strict_on_presented: true)
+      |> BarkparkWeb.Plugs.BoundDataset.resolve_assigned()
     else
       BarkparkWeb.Plugs.OptionalToken.call(
         conn,

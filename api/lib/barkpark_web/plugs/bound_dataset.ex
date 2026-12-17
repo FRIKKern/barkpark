@@ -42,6 +42,24 @@ defmodule BarkparkWeb.Plugs.BoundDataset do
     end
   end
 
+  @doc """
+  `resolve/2` for the token a cookie-aware plug (`OptionalSessionToken`)
+  already assigned, refusing like `OptionalToken` does (#26186). For the
+  scoped API pipelines only, never a browser one: a filled param there would
+  make a LiveView's dead render and its connected mount disagree.
+  """
+  @spec resolve_assigned(Plug.Conn.t()) :: Plug.Conn.t()
+  def resolve_assigned(%Plug.Conn{halted: true} = conn), do: conn
+
+  def resolve_assigned(%Plug.Conn{assigns: %{api_token: %ApiToken{} = token}} = conn) do
+    case resolve(conn, token) do
+      {:ok, conn} -> conn
+      {:error, reason} -> BarkparkWeb.Plugs.RequireToken.deny(conn, {:error, reason})
+    end
+  end
+
+  def resolve_assigned(conn), do: conn
+
   def bind_project(conn, %ApiToken{token_class: "b3_propose"} = token) do
     case conn.path_params do
       %{"workspace_slug" => workspace, "project_slug" => project} ->
