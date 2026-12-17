@@ -1507,6 +1507,20 @@ defmodule Barkpark.Content.Forms do
     end)
   end
 
+  # task-324b4d00706a6cfb: N callers racing the SAME never-yet-drafted
+  # published doc converge one at a time once the draft-fork retry (below)
+  # kicks in — each round, every loser re-reads the latest row and re-merges,
+  # so at most one of the remaining contenders can land per round. A bound of
+  # 5 (the old rev_mismatch-only budget, sized for ordinary contention between
+  # a couple of editors) starves a wider race before every field lands.
+  @max_attempts 30
+
+  @doc """
+  The most write attempts one `upsert_draft/6` makes while its fenced write
+  keeps losing the rev race (#26161): the bound a Studio autosave is held to.
+  """
+  def max_attempts, do: @max_attempts
+
   @doc """
   Upsert a draft for the document being edited. Builds attrs from the
   form params + schema, runs informational validation, calls
@@ -1523,20 +1537,6 @@ defmodule Barkpark.Content.Forms do
   in StudioLive (`handle_event "autosave"`, `save_doc/3`, and the
   `handle_info :autosave_form` removed with the legacy pickers).
   """
-  # task-324b4d00706a6cfb: N callers racing the SAME never-yet-drafted
-  # published doc converge one at a time once the draft-fork retry (below)
-  # kicks in — each round, every loser re-reads the latest row and re-merges,
-  # so at most one of the remaining contenders can land per round. A bound of
-  # 5 (the old rev_mismatch-only budget, sized for ordinary contention between
-  # a couple of editors) starves a wider race before every field lands.
-  @max_attempts 30
-
-  @doc """
-  The most write attempts one `upsert_draft/6` makes while its fenced write
-  keeps losing the rev race (#26161): the bound a Studio autosave is held to.
-  """
-  def max_attempts, do: @max_attempts
-
   @spec upsert_draft(Document.t(), String.t(), map() | nil, map(), String.t(), keyword()) ::
           {:ok, Document.t(), map()} | {:error, term()}
   def upsert_draft(base_doc, type, schema, params, dataset, opts \\ []) do

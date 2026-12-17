@@ -127,10 +127,8 @@ defmodule BarkparkWeb.Studio.RefusedSaveRaceTest do
     change(view, "excerpt", "RACE")
     attempts = :counters.get(c.counter, 1)
 
-    assert attempts > 1, "a lost race is retried, got #{attempts} attempt(s)"
-
-    assert attempts <= Forms.max_attempts(),
-           "one autosave made #{attempts} write attempts; the cap is #{Forms.max_attempts()}"
+    assert attempts == Forms.max_attempts(),
+           "one autosave made #{attempts} write attempts; expected #{Forms.max_attempts()}"
 
     # Exhausted: the field is held with the reason, its value kept.
     assert status(view) == "Not saved: Excerpt"
@@ -151,7 +149,8 @@ defmodule BarkparkWeb.Studio.RefusedSaveRaceTest do
     attempts = :counters.get(c.counter, 1)
     cap = 1 + Forms.max_attempts()
 
-    assert attempts <= cap, "one autosave made #{attempts} write attempts; the cap is #{cap}"
+    assert attempts == cap,
+           "one autosave made #{attempts} write attempts; expected #{cap}"
 
     assert status(view) == "Not saved: Excerpt, Title"
     assert shown(view, "excerpt") == "RACE"
