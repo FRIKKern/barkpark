@@ -79,18 +79,21 @@ defmodule BarkparkWeb.DeskRigSeedTest do
 
     assert %ApiToken{dataset: "e2e-x-desk", dataset_bound: true} = token(raw)
 
-    # Bound: the rig's token reaches its own dataset and not production.
-    {ws, project} = scope
-
-    assert as(raw)
-           |> get("/w/#{ws}/p/#{project}/v1/data/query/production/rigpost")
-           |> response(403)
+    # Bound: the rig's token reaches its own dataset and gets 403 on all five
+    # reset routes against production.
+    assert reset_calls(raw, scope, "production") == [403, 403, 403, 403, 403]
   end
 
   test "a token the seed finds bound to another dataset is replaced, never reused",
        %{raw: raw} do
     {ws, _} = Barkpark.TenancyFixtures.ensure_default_scope!()
-    {:ok, old} = Auth.create_token(raw, "desk-rig-local", "production", ["admin"], ws.id)
+
+    {:ok, old} =
+      Auth.create_token(raw, "desk-rig-local", "production", ["admin"], ws.id,
+        dataset_bound: true
+      )
+
+    assert %ApiToken{dataset: "production", dataset_bound: true} = token(raw)
 
     scope = seed!(raw, "e2e-x-desk")
 
