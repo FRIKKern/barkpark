@@ -129,6 +129,17 @@ defmodule BarkparkWeb.EcosystemPanelSnapshotControllerTest do
     assert rows() == []
   end
 
+  # Issue #26606: Postgres refuses a NUL in a text column, which was a 500.
+  test "html holding a NUL is 422 invalid_snapshot and writes nothing", ctx do
+    conn = post_json(ctx.admin_a.raw, ctx.path_a, body(html: "<h1>ok\0bad</h1>"))
+    assert %{"error" => %{"code" => "invalid_snapshot"}} = json_response(conn, 422)
+    assert rows() == []
+  end
+
+  test "debug-level request logs filter the html param" do
+    assert Phoenix.Logger.filter_values(%{"html" => @html}) == %{"html" => "[FILTERED]"}
+  end
+
   # ── helpers ────────────────────────────────────────────────────────────────
 
   defp upload_path(ws, proj),

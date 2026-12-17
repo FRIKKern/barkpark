@@ -32,8 +32,8 @@ defmodule BarkparkWeb.EcosystemPanelSnapshotController do
     * 200 `{"sha256", "bytes", "built_at", "received_at"}` — never the HTML.
     * 413 `payload_too_large` — HTML over 2 MB.
     * 422 `built_at_in_future` — `built_at` more than 10 minutes ahead.
-    * 422 `invalid_snapshot` — `html` missing or empty, or `built_at` not an
-      ISO 8601 time.
+    * 422 `invalid_snapshot` — `html` missing, empty or holding a NUL byte
+      (Postgres text refuses it), or `built_at` not an ISO 8601 time.
   """
   use BarkparkWeb, :controller
 
@@ -72,9 +72,11 @@ defmodule BarkparkWeb.EcosystemPanelSnapshotController do
 
   defp parse_snapshot(%{"html" => html, "built_at" => built_at})
        when is_binary(html) and html != "" and is_binary(built_at) do
-    case DateTime.from_iso8601(built_at) do
-      {:ok, dt, _offset} -> {:ok, html, dt}
-      {:error, _} -> {:error, :invalid}
+    with false <- String.contains?(html, <<0>>),
+         {:ok, dt, _offset} <- DateTime.from_iso8601(built_at) do
+      {:ok, html, dt}
+    else
+      _ -> {:error, :invalid}
     end
   end
 
@@ -106,7 +108,8 @@ defmodule BarkparkWeb.EcosystemPanelSnapshotController do
       conn,
       422,
       "invalid_snapshot",
-      "Send a JSON body with a non-empty html string and an ISO 8601 built_at. " <>
+      "Send a JSON body with a non-empty html string (no NUL bytes) and an ISO 8601 " <>
+        "built_at. " <>
         "Nothing was saved."
     )
   end
