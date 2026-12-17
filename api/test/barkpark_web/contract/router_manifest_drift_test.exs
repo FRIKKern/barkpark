@@ -99,7 +99,19 @@ defmodule BarkparkWeb.Contract.RouterManifestDriftTest do
   # Mounted `/v1` routes that are structurally not `bp` verbs. Each entry must
   # state WHY — "no verb yet" is not a reason, it is the defect this guard
   # exists to find, and such a route belongs in @filed_gaps instead.
+  # Auth.permits?/2 checks :propose independently of :read and :write.
+  # Neither scoped tier can represent a propose-only token or exclude a
+  # writer without propose permission.
+  @proposal_permission "requires the separate propose permission, outside the CLI auth tiers"
+  @proposal_decision "requires a human browser session and rejects CLI bearer tokens"
   @not_a_cli_surface %{
+    {"GET", "/v1/data/proposals/:*/:*"} => @proposal_permission,
+    {"GET", "/v1/data/proposals/:*/:*/:*"} => @proposal_permission,
+    {"POST", "/v1/data/proposals/:*/:*"} => @proposal_permission,
+    {"POST", "/v1/data/proposals/:*/:*/:*/apply"} => @proposal_decision,
+    {"POST", "/v1/data/proposals/:*/:*/:*/reject"} => @proposal_decision,
+    {"POST", "/v1/data/proposals/:*/:*/:*/undo"} => @proposal_decision,
+    {"POST", "/v1/data/proposals/:*/:*/:*/publish"} => @proposal_decision,
     # ── Editor presence (task-32b73e85f89d4be7) ────────────────────────────
     # A browser editing client holds the stream open while a document is on
     # screen and posts the FIELD its cursor is in. A terminal has no open
