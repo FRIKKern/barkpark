@@ -175,7 +175,9 @@ LIST_RENAMES = {
 POST_FOLD_PATHS = {
     # TestOpenAPIDeclaresIdempotencyCommittedResponseHeader reads it
     # (task-4f5bd0d01b878d81); go-path-escape-check.sh requires the glob.
-    "go": {"docs/openapi.json"},
+    # internal/pdrender/conformance_test.go runs every renderer against both
+    # golden packs there (task-aa00231e546c888a).
+    "go": {"docs/openapi.json", "api/priv/portable_doc_app_packs/**"},
 }
 LIST_SRC = {"go": "go-tests.yml", "doc": "doc-gates.yml", "deploy": "deploy-harnesses.yml",
             "pipefail": "pipefail-sigpipe-scan.yml"}
