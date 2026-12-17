@@ -849,24 +849,15 @@ defmodule Barkpark.Tenancy do
 
   # ── Workspace time zone (task-ecaaa898e346dc73) ────────────────────────────
   #
-  # The IANA zone a workspace's editors read dates in (`"Europe/Oslo"`), under
-  # `settings["time_zone"]`. A list preview's `|date` shows a date-time as the
-  # day it is in this zone, as Sanity does for an editor in that zone. Unset,
-  # each browser uses its own zone. A name must be shaped like an IANA zone AND
-  # be one the IANA tz database knows (tzdata as shipped in the `tz` package,
-  # the same database `"$today"` reads in `Content.Today`). Shape alone let a
-  # typo such as `"Europe/Olso"` be stored and then read as UTC (#27947).
-
+  # Workspace IANA time zone under `settings["time_zone"]` (must match IANA shape
+  # and exist in `Tz.TimeZoneDatabase`, #27947).
   @time_zone_shape ~r/\A(?:UTC|[A-Z][A-Za-z_-]*(?:\/[A-Za-z0-9_+-]+){1,2})\z/
-  @tzdb Tz.TimeZoneDatabase
 
-  @doc """
-  True for a zone name the IANA tz database knows (`UTC`, `Europe/Oslo`), as
-  shipped in the `tz` package. A name only shaped like one is false.
-  """
+  @doc "True for an IANA zone name known to `Tz.TimeZoneDatabase` (`UTC`, `Europe/Oslo`)."
   @spec time_zone_name?(term()) :: boolean()
   def time_zone_name?(zone) when is_binary(zone) do
-    Regex.match?(@time_zone_shape, zone) and match?({:ok, _}, DateTime.now(zone, @tzdb))
+    Regex.match?(@time_zone_shape, zone) and
+      match?({:ok, _}, DateTime.now(zone, Tz.TimeZoneDatabase))
   end
 
   def time_zone_name?(_), do: false
@@ -879,11 +870,7 @@ defmodule Barkpark.Tenancy do
 
   def workspace_time_zone(_), do: nil
 
-  @doc """
-  Persist a workspace's time zone into its `settings` bag; nil clears it.
-  Rejects a name the IANA tz database (the `tz` package) does not know with
-  `{:error, :invalid_time_zone}`.
-  """
+  @doc "Persist a workspace's time zone (`nil` clears; unknown IANA zone returns `:invalid_time_zone`)."
   @spec set_workspace_time_zone(Workspace.t() | binary(), String.t() | nil) ::
           {:ok, Workspace.t()}
           | {:error, :invalid_time_zone | :not_found | Ecto.Changeset.t()}
