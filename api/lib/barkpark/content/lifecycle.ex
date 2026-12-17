@@ -289,11 +289,12 @@ defmodule Barkpark.Content.Lifecycle do
     # now has a published version, so the gates and the published row see the
     # strong form (task-3fa8b7a435a9ed83).
     with {:ok, draft} <- prepare_paper_render_shapes(draft, type),
+         original = draft,
          draft = StrengthenOnPublish.strengthen(draft, dataset, opts),
          :ok <- ensure_bound_title_agrees(draft),
          {:ok, schema} <- check_publish_list_members(draft, type, dataset, opts),
          :ok <- PrePublishFences.run(fences, :door, [type, draft, published, opts]) do
-      publish_after_gate(draft, pid, type, dataset, opts, published, fences, schema)
+      publish_after_gate(draft, pid, type, dataset, opts, published, fences, schema, original)
     end
   end
 
@@ -494,7 +495,8 @@ defmodule Barkpark.Content.Lifecycle do
          opts,
          published,
          fences,
-         schema
+         schema,
+         original
        ) do
     ctx = WriteScope.build_ctx(opts)
 
@@ -548,6 +550,15 @@ defmodule Barkpark.Content.Lifecycle do
            end),
          {:ok, scope_attrs} <-
            WriteScope.inherit_or_resolve_scope_attrs(%{"dataset" => dataset}, draft, opts) do
+      references =
+        ReferenceIntegrity.publish_targets(
+          original.content,
+          pub_content,
+          schema,
+          dataset,
+          scope_attrs
+        )
+
       # Hook stays BEFORE the transaction. The rev-fenced delete below
       # closes the publish-during-edit TOCTOU: a concurrent write that
       # bumps the draft between the read above and the delete now surfaces
@@ -601,6 +612,8 @@ defmodule Barkpark.Content.Lifecycle do
                   if standalone? do
                     InsertOnly.lock!(pid, dataset, pub_attrs["workspace_id"])
                   end
+
+                  :ok = ReferenceIntegrity.lock_publish!(references, dataset, scope_attrs)
 
                   # ── THE CROSS-doc_id TOCTOU CLOSE (acrc-dedup-toctou-serialize) ──
                   #
@@ -1273,7 +1286,7 @@ defmodule Barkpark.Content.Lifecycle do
     with {:ok, pub} <- Content.get_document(pid, type, dataset, opts),
          {:ok, scope_attrs} <-
            WriteScope.inherit_or_resolve_scope_attrs(%{"dataset" => dataset}, pub, opts),
-         {:ok, referrers} <- unpublish_referrers(pid, dataset, scope_attrs, opts) do
+         {:ok, _} <- unpublish_referrers(pid, dataset, scope_attrs, opts) do
       ctx = WriteScope.build_ctx(opts)
 
       payload = %{
@@ -1324,6 +1337,12 @@ defmodule Barkpark.Content.Lifecycle do
                   if standalone? do
                     InsertOnly.lock!(pid, dataset, scope_attrs["workspace_id"])
                   end
+
+                  referrers =
+                    case unpublish_referrers(pid, dataset, scope_attrs, opts, :locked) do
+                      {:ok, refs} -> refs
+                      {:error, reason} -> Repo.rollback(reason)
+                    end
 
                   # Draft wins: an existing draft is the author's newer work and
                   # is kept byte-for-byte. Overwriting it with the published
@@ -1403,7 +1422,7 @@ defmodule Barkpark.Content.Lifecycle do
     end
   end
 
-  defp unpublish_referrers(id, dataset, scope, opts) do
+  defp unpublish_referrers(id, dataset, scope, opts, phase \\ :door) do
     # Direct callers can omit the request scope. The published row's resolved
     # scope keeps that reference scan in the target's tenant.
     reference_opts =
@@ -1416,7 +1435,7 @@ defmodule Barkpark.Content.Lifecycle do
         |> Keyword.put(:project_id, scope["project_id"])
       end
 
-    case ReferenceIntegrity.check_removal(id, dataset, reference_opts) do
+    case ReferenceIntegrity.check_removal(id, dataset, reference_opts, phase) do
       :ok ->
         {:ok, []}
 

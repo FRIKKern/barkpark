@@ -48,14 +48,98 @@ defmodule Barkpark.Content.ReferenceIntegrity do
 
   @default_limit 50
 
+  # Publishers can share a target. Removals exclude all publishers until
+  # commit. Keep these locks separate from destination locks: two documents
+  # may publish references to each other while holding their own destinations.
+  defp lock_targets!([], _, _, _), do: :ok
+
+  defp lock_targets!(ids, dataset, workspace, mode) do
+    workspace = Repo.uuid_or_nil(workspace) || workspace
+    keys = Enum.map(ids, &Jason.encode!(["reference", workspace, dataset, &1]))
+    lock = if mode == :publish, do: "pg_advisory_xact_lock_shared", else: "pg_advisory_xact_lock"
+
+    # Sort the actual lock keys in one round trip, independent of content order.
+    Repo.query!(
+      """
+      SELECT #{lock}(key)
+      FROM (SELECT DISTINCT hashtextextended(value, 0) AS key
+            FROM unnest($1::text[]) AS ids(value) ORDER BY key) ordered
+      """,
+      [keys]
+    )
+
+    :ok
+  end
+
+  @doc "Lock the whole removal run before computing its shared referrer snapshot."
+  def locked_referrers_for_ids(ids, dataset, opts) do
+    lock_targets!(Enum.map(ids, &DraftId.published_id/1), dataset, opts[:workspace_id], :remove)
+    referrers_for_ids(ids, dataset, opts)
+  end
+
+  @doc "Remember live targets without rejecting legacy references already missing at the door."
+  def publish_targets(original, content, schema, dataset, scope) do
+    ids = targets(content, schema)
+    # Strengthening already saw a live target even if removal has committed
+    # since that lookup. Recheck it alongside the other live targets.
+    added = if original == content, do: [], else: ids -- targets(original, schema)
+    {ids, Enum.uniq(added ++ live_targets(ids, dataset, scope))}
+  end
+
+  # Match the nested objects and declared bare ids of the inbound scan.
+  defp targets(content, schema) do
+    bare =
+      for %{"type" => "reference", "name" => name} <- (schema && schema.fields) || [],
+          id = content[name],
+          is_binary(id),
+          do: id
+
+    content |> collect_targets(bare) |> Enum.uniq()
+  end
+
+  defp collect_targets(%{} = node, acc) do
+    id = node["_ref"]
+    acc = if is_binary(id) and node["_weak"] != true, do: [id | acc], else: acc
+    Enum.reduce(node, acc, fn {_, child}, ids -> collect_targets(child, ids) end)
+  end
+
+  defp collect_targets(list, acc) when is_list(list),
+    do: Enum.reduce(list, acc, &collect_targets/2)
+
+  defp collect_targets(_, acc), do: acc
+
+  defp live_targets([], _, _), do: []
+
+  defp live_targets(ids, dataset, scope) do
+    opts = [workspace_id: scope["workspace_id"], project_id: scope["project_id"]]
+
+    from(d in Document, where: d.doc_id in ^ids, select: d.doc_id, distinct: true)
+    |> filter_dataset(dataset, opts)
+    |> scope_to_workspace(opts[:workspace_id], opts[:project_id])
+    |> Repo.all()
+  end
+
+  @doc "If removal won, refuse to publish a reference whose target disappeared."
+  def lock_publish!({ids, live}, dataset, scope) do
+    lock_targets!(ids, dataset, scope["workspace_id"], :publish)
+    if live -- live_targets(live, dataset, scope) != [], do: Repo.rollback(:not_found)
+    :ok
+  end
+
   @doc "Checks for a removal conflict using the same referrers for delete and unpublish."
-  def check_removal(doc_id, dataset, opts) do
+  def check_removal(doc_id, dataset, opts, phase \\ :locked) do
     id = DraftId.published_id(doc_id)
 
     referrers =
       case Keyword.get(opts, :precomputed_referrers) do
-        %{^id => found} -> found
-        _ -> referrers(id, dataset, opts)
+        %{^id => found} ->
+          found
+
+        _ ->
+          # The batch took every lock before its scan. Single removals take
+          # theirs here, then read a fresh READ COMMITTED snapshot.
+          if phase == :locked, do: lock_targets!([id], dataset, opts[:workspace_id], :remove)
+          referrers(id, dataset, opts)
       end
 
     case referrers do
@@ -241,7 +325,7 @@ defmodule Barkpark.Content.ReferenceIntegrity do
     |> scope_to_workspace(Keyword.get(opts, :workspace_id), Keyword.get(opts, :project_id))
     |> Repo.all()
     |> Enum.reduce(%{}, fn row, acc ->
-      matches = Enum.filter(pub_ids, &strong_ref?(row.content, &1))
+      matches = targets(row.content, nil) |> Enum.filter(&(&1 in pub_ids))
 
       Enum.reduce(matches, acc, fn target, acc2 ->
         Map.update(
@@ -253,15 +337,4 @@ defmodule Barkpark.Content.ReferenceIntegrity do
       end)
     end)
   end
-
-  # Elixir-side mirror of `@strong_ref_path`'s jsonpath: visit every node
-  # (`$.**`), matching `{"_ref" => id}` unless that SAME node also carries
-  # `"_weak" => true`.
-  defp strong_ref?(value, id) when is_map(value) do
-    (Map.get(value, "_ref") == id and Map.get(value, "_weak") != true) or
-      Enum.any?(Map.values(value), &strong_ref?(&1, id))
-  end
-
-  defp strong_ref?(value, id) when is_list(value), do: Enum.any?(value, &strong_ref?(&1, id))
-  defp strong_ref?(_value, _id), do: false
 end

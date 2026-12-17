@@ -439,7 +439,7 @@ defmodule Barkpark.Content.Mutations do
     case reference_removal_group(first) do
       {verb, _draft?} ->
         ids = Enum.map(chunk, fn {%{^verb => %{"id" => id}}, _index} -> id end)
-        precomputed = ReferenceIntegrity.referrers_for_ids(ids, dataset, opts)
+        precomputed = ReferenceIntegrity.locked_referrers_for_ids(ids, dataset, opts)
         chunk_opts = Keyword.put(opts, :precomputed_referrers, precomputed)
         apply_each(chunk, dataset, chunk_opts, caller, cache)
 
