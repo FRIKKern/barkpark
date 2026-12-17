@@ -2985,13 +2985,20 @@ defmodule Barkpark.Plugins.Capabilities do
         "workspace.member-ls",
         "workspace",
         "member-ls",
-        "The workspace roster — every seat (humans AND api tokens) with its role.",
+        "The workspace roster — every seat (humans AND api tokens) with its role. " <>
+          "Revoked tokens are left out unless include=revoked.",
         "GET",
         "/v1/members",
         "scoped_admin",
         flags: [
           flag("limit", "int", "Max seats to return.", default: 100),
-          flag("offset", "int", "Seats to skip.", default: 0)
+          flag("offset", "int", "Seats to skip.", default: 0),
+          flag("kind", "string", "person | token. Unset lists both."),
+          flag(
+            "include",
+            "string",
+            "revoked: also list revoked tokens (audit views). Unset leaves them out."
+          )
         ],
         paginated: true,
         writes: false,

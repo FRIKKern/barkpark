@@ -205,7 +205,7 @@ defmodule Barkpark.Tenancy.WorkspaceBundle.Catalog do
     cycle_release_gate_migration_state_20260719020100 idempotency_keys login_tickets
     media_delete_operations_v1 media_object_reservations_v1
     oban_jobs oban_peers oidc_connections operator_token_ids org_domains organizations
-    paper_events_dataset_rescope_backup plugin_settings plugin_settings_audit
+    paper_events_dataset_clear_backup paper_events_dataset_rescope_backup plugin_settings plugin_settings_audit
     pulse_counters pulse_events pulse_meters saml_assertion_replays saml_connections schema_migrations
     scim_groups search_refresh_pending scim_tokens social_identities
     social_providers sso_flows status_incidents user_email_tokens user_sessions users

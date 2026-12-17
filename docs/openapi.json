@@ -8808,6 +8808,24 @@
             "schema": {
               "type": "integer"
             }
+          },
+          {
+            "description": "person | token. Unset lists both.",
+            "in": "query",
+            "name": "kind",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "revoked: also list revoked tokens (audit views). Unset leaves them out.",
+            "in": "query",
+            "name": "include",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -8839,7 +8857,7 @@
             "bearerAuth": []
           }
         ],
-        "summary": "The workspace roster — every seat (humans AND api tokens) with its role.",
+        "summary": "The workspace roster — every seat (humans AND api tokens) with its role. Revoked tokens are left out unless include=revoked.",
         "tags": [
           "workspace"
         ],

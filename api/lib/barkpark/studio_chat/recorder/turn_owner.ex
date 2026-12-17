@@ -70,8 +70,6 @@ defmodule Barkpark.StudioChat.Recorder.TurnOwner do
 
   @spec take(map(), Event.t(), String.t() | nil, persist(), settle()) :: map() | {:ignore, map()}
   def take(state, %Event{} = event, lease_id, persist, settle) do
-    state = unhold_asks(state)
-
     case boundary(state, event, lease_id) do
       :ignore ->
         {:ignore, state}
@@ -80,7 +78,6 @@ defmodule Barkpark.StudioChat.Recorder.TurnOwner do
         state
         |> drop_stale_stop(event, lease_id)
         |> displace_kept_asks(event, lease_id)
-        |> hold_own_asks(event, lease_id)
         |> adopt(event, lease_id)
         |> mark_asks_closer(event, lease_id)
 
@@ -94,7 +91,7 @@ defmodule Barkpark.StudioChat.Recorder.TurnOwner do
 
         state
         |> settle.(state.runtime_text)
-        |> DisplacedAsks.cancel()
+        |> DisplacedAsks.cancel(lease_id)
         |> Map.merge(%{runtime_text: "", runtime_break?: false, runtime_turn_open?: open?})
         |> spend_stop(stopped?)
         |> adopt(event, lease_id)
@@ -157,48 +154,19 @@ defmodule Barkpark.StudioChat.Recorder.TurnOwner do
 
   defp mark_asks_closer(state, _event, _lease_id), do: state
 
-  # A refused newer close ends the Recorder's turn but keeps the owner's asks
-  # tracked (`DisplacedAsks.cancel_ended/1`), its run still waiting on them. So
-  # the turn is closed while asks are tracked, and another lease's own turn is
-  # no split: it would only untrack them (the `turn_started` arm), and the
-  # owner's later close is ignored once that lease took the turn. That lease's
-  # turn displaces them, as a split does (task-e09b1a6507c8f232).
+  # A refused close leaves the owner's asks tracked on a closed turn.
+  # Another lease taking over still displaces them even without a split.
   defp displace_kept_asks(state, %Event{kind: kind}, lease_id)
        when kind in [:turn_started, :text_delta] and is_binary(lease_id) do
     owner = Map.get(state, :runtime_lease)
 
     if is_binary(owner) and owner != lease_id and not Map.get(state, :runtime_turn_open?, false) and
          MapSet.size(Map.get(state, :pending_asks, MapSet.new())) > 0,
-       do: DisplacedAsks.cancel(state),
+       do: DisplacedAsks.cancel(state, lease_id),
        else: state
   end
 
   defp displace_kept_asks(state, _event, _lease_id), do: state
-
-  # The owner's OWN turn_started on that closed turn (an older claude host
-  # sends one per message_start) meets the Recorder's fresh-turn arm, which
-  # untracks every ask. Its run still waits on them, and its close must cancel
-  # them (task-c7adbda933510941). So they are held aside here and put back at
-  # the next event `take/5` sees, before anything reads them.
-  defp hold_own_asks(state, %Event{kind: :turn_started}, lease_id) when is_binary(lease_id) do
-    asks = Map.get(state, :pending_asks, MapSet.new())
-
-    if Map.get(state, :runtime_lease) == lease_id and
-         not Map.get(state, :runtime_turn_open?, false) and
-         MapSet.size(asks) > 0,
-       do: Map.put(state, :asks_held, asks),
-       else: state
-  end
-
-  defp hold_own_asks(state, _event, _lease_id), do: state
-
-  defp unhold_asks(%{asks_held: held} = state) do
-    state
-    |> Map.delete(:asks_held)
-    |> Map.update(:pending_asks, held, &MapSet.union(&1, held))
-  end
-
-  defp unhold_asks(state), do: state
 
   # Was a Stop asked before `lease_id` was leased? The host routes a Stop by
   # session to its latest run, so a Stop asked after a lease exists is that

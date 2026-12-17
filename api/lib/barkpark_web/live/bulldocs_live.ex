@@ -620,15 +620,17 @@ defmodule BarkparkWeb.BulldocsLive do
     end
   end
 
-  # W1.5-C: the paper's OWN tenancy scope as Events query opts. NULL
-  # workspace_id (a pre-tenancy paper) yields [] → an unscoped read (the
-  # back-compat path). A scoped paper yields [workspace_id: …] (+ project_id
-  # when set) so reads and writes both stay inside the paper's workspace.
-  defp paper_scope_opts(%{workspace_id: ws_id, project_id: project_id})
+  # W1.5-C: the paper's OWN scope as Events opts; a NULL workspace_id (pre-tenancy)
+  # yields [] → an unscoped read. `:dataset_id` (task-36581225afea4b2a) is for the
+  # event writers only: `Events` reads take workspace/project alone.
+  defp paper_scope_opts(%{workspace_id: ws_id, project_id: project_id} = paper)
        when is_binary(ws_id) do
     case project_id do
-      proj when is_binary(proj) -> [workspace_id: ws_id, project_id: proj]
-      _ -> [workspace_id: ws_id]
+      proj when is_binary(proj) ->
+        [workspace_id: ws_id, project_id: proj, dataset_id: Map.get(paper, :dataset_id)]
+
+      _ ->
+        [workspace_id: ws_id]
     end
   end
 
@@ -1142,14 +1144,12 @@ defmodule BarkparkWeb.BulldocsLive do
     end
   end
 
-  # Fold the paper's scope opts into a create_event attrs map as string keys.
-  # An unscoped paper (scope == []) leaves attrs untouched → upsert_paper's
-  # Events.create_event Default-stamping is NOT involved here (BulldocsLive writes
-  # events directly), so a nil scope means the row is unscoped (back-compat).
+  # Fold the paper's scope opts into create_event attrs; a nil value is left out.
   defp stamp_scope(attrs, scope) do
     attrs
     |> maybe_put_scope("workspace_id", Keyword.get(scope, :workspace_id))
     |> maybe_put_scope("project_id", Keyword.get(scope, :project_id))
+    |> maybe_put_scope("dataset_id", Keyword.get(scope, :dataset_id))
   end
 
   defp maybe_put_scope(attrs, _key, nil), do: attrs

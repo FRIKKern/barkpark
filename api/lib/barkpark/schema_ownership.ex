@@ -91,6 +91,7 @@ defmodule Barkpark.SchemaOwnership do
     "epic_benchmark_attempts" => @epic_fleet,
     "epic_benchmark_experiments" => @epic_fleet,
     # A Bulldocs migration's side-table that nothing in api/lib reads.
+    "paper_events_dataset_clear_backup" => {:plugin, "bulldocs"},
     "paper_events_dataset_rescope_backup" => {:plugin, "bulldocs"},
     "github_sync_conflicts" => {:plugin, "github"}
   }

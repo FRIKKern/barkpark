@@ -40,6 +40,7 @@ defmodule BarkparkWeb.Studio.TreeCodelistRemoveFenceTest do
   alias BarkparkWeb.Studio.TreeCodelistRemoveFenceTest.Pick
 
   @dataset "production"
+  @notice "Remove made no changes. Check the current code and try again."
 
   setup %{conn: conn} do
     n = System.unique_integer([:positive])
@@ -151,6 +152,7 @@ defmodule BarkparkWeb.Studio.TreeCodelistRemoveFenceTest do
 
       assert :persistent_term.get(Pick, nil) == nil, "B's pick never landed"
       assert stored(c, id)["subject"] == "FB1"
+      assert has_element?(a, ".flash-info, #dk-flash [data-kind=info]", @notice)
     end
   end
 end
