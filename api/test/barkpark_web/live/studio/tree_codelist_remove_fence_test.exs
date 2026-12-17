@@ -9,7 +9,7 @@ defmodule BarkparkWeb.Studio.TreeCodelistRemoveFenceTest.Pick do
   def pick(_payload) do
     case :persistent_term.get(__MODULE__, nil) do
       {type, id} ->
-        :persistent_term.put(__MODULE__, nil)
+        :persistent_term.erase(__MODULE__)
         {doc, _, _} = Content.fetch_doc_with_draft(type, id, "production")
         {:ok, schema} = Content.get_schema(type, "production")
         {:ok, _, _} = Content.upsert_draft(doc, type, schema, %{"subject" => "FB1"}, "production")
@@ -98,7 +98,7 @@ defmodule BarkparkWeb.Studio.TreeCodelistRemoveFenceTest do
 
     on_exit(fn ->
       Barkpark.PluginEnv.restore(prior)
-      :persistent_term.put(Pick, nil)
+      :persistent_term.erase(Pick)
     end)
 
     {:ok, a: a, root: "/w/#{ws.slug}/p/#{proj.slug}/d/#{@dataset}/studio", type: type}
