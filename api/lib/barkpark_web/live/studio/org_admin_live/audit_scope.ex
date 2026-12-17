@@ -14,8 +14,9 @@ defmodule BarkparkWeb.Studio.OrgAdminLive.AuditScope do
       them anyway.
     * Everyone else sees rows of the workspaces where they hold an admin seat,
       by `Barkpark.Tenancy.Auth.workspace_admin?/2`, the predicate of every
-      scoped admin page. Never another workspace, never a row with no
-      workspace. A flat admin token with no seat sees none.
+      scoped admin page, and where `authorize/3` grants `:admin` (a user-owned
+      token's owner needs the seat too). Never another workspace, never a row
+      with no workspace. A flat admin token with no seat sees none.
     * A dataset-bound admin token sees none while
       `BarkparkWeb.Plugs.DatasetBoundAdminReads` refuses it, the Activity
       page's rule.
@@ -62,6 +63,10 @@ defmodule BarkparkWeb.Studio.OrgAdminLive.AuditScope do
         where: m.principal_id == ^id and m.principal_type == ^type,
         select: m.workspace_id
     )
-    |> Enum.filter(&Auth.workspace_admin?(principal, &1))
+    # `workspace_admin?/2` alone admits a user-owned token whose owner holds no
+    # seat in the workspace (#26650); `authorize/3` holds the owner to it too.
+    |> Enum.filter(
+      &(Auth.workspace_admin?(principal, &1) and Auth.authorize(principal, &1, :admin) == :ok)
+    )
   end
 end
