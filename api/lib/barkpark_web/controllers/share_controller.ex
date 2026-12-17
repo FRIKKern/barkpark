@@ -740,6 +740,7 @@ defmodule BarkparkWeb.ShareController do
   # the workspace, so it is a workspace-level write too.
   plug(
     BarkparkWeb.Plugs.DatasetBoundAdminWrites,
-    [surface: "shares_write"] when action in [:create, :delete, :publish_media]
+    [surface: "shares_write", workspace_from: :share_scope]
+    when action in [:create, :delete, :publish_media]
   )
 end
