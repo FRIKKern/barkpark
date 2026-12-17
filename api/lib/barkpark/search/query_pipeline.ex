@@ -221,6 +221,7 @@ defmodule Barkpark.Search.QueryPipeline do
         # for the very same scope.
         memoize: Keyword.get(opts, :memoize, false)
       ]
+      |> Barkpark.Content.Today.prepare_read()
 
     # Engine dispatch lives here (not the controller) so highlights + recovery
     # wrap EVERY engine. The D3-b gate: a non-postgres engine without a binary

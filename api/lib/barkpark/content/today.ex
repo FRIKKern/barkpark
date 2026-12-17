@@ -46,39 +46,46 @@ defmodule Barkpark.Content.Today do
   @spec later([String.t() | nil], keyword()) :: (-> clock())
   def later(workspace_ids, opts), do: fn -> clock(Enum.find(workspace_ids, & &1), opts) end
 
-  @doc "A query filter map with its tokens resolved in the caller's (`opts[:workspace_id]`) zone."
+  @doc """
+  Share one workspace clock across a read's page, count, facets and filter
+  branches. Prepare fresh options for each request. Plain filters need no clock.
+  """
+  @spec prepare_read(keyword()) :: keyword()
+  def prepare_read(opts), do: prepare_read(opts, opts[:filter_map])
+
+  @spec prepare_read(keyword(), term()) :: keyword()
+  def prepare_read(opts, filter) do
+    if is_nil(read_clock(opts)) and token?(filter) do
+      workspace_id = opts[:workspace_id]
+      Keyword.put(opts, :today_clock, {workspace_id, clock(workspace_id, opts)})
+    else
+      opts
+    end
+  end
+
+  @doc "Resolve filter operands with the clock prepared for this read."
   @spec in_filter(map(), keyword()) :: map()
   def in_filter(filter_map, opts),
-    do: resolve(filter_map, later([Keyword.get(opts, :workspace_id)], opts))
+    do: resolve(filter_map, read_clock(opts) || later([opts[:workspace_id]], opts))
+
+  defp read_clock(opts) do
+    workspace_id = opts[:workspace_id]
+
+    case opts[:today_clock] do
+      {^workspace_id, clock} -> clock
+      _ -> nil
+    end
+  end
 
   @doc false
   # The UTC-only resolver Content.Writer had before workspaces had a zone; kept
   # for its callers (`Content.resolve_dynamics/1`).
   def resolve_dynamics(term), do: resolve(term, %{now: DateTime.utc_now(), zone: "Etc/UTC"})
 
-  # One workspace read per request: a list read runs its page, count and facet
-  # queries one after another, each resolving the same filter. So the zone is
-  # kept in the calling process for a second, keyed by workspace id (a process
-  # serving several workspaces keeps one entry each); a changed zone shows after
-  # that. Only a binary id is read: a request whose workspace did not resolve
-  # carries `:shared_only` (ScopeHelpers), and nil or any other value reads UTC.
-  @memo_ms 1_000
-  defp zone(workspace_id) when not is_binary(workspace_id), do: "Etc/UTC"
+  defp zone(workspace_id) when is_binary(workspace_id),
+    do: Tenancy.workspace_time_zone(Tenancy.get_workspace_by_id(workspace_id)) || "Etc/UTC"
 
-  defp zone(workspace_id) do
-    key = {__MODULE__, workspace_id}
-    now = System.monotonic_time(:millisecond)
-
-    case Process.get(key) do
-      {zone, at} when now - at < @memo_ms ->
-        zone
-
-      _ ->
-        zone = Tenancy.workspace_time_zone(Tenancy.get_workspace_by_id(workspace_id)) || "Etc/UTC"
-        Process.put(key, {zone, now})
-        zone
-    end
-  end
+  defp zone(_workspace_id), do: "Etc/UTC"
 
   @doc "True when `term` holds the exact `\"$today\"` or `\"$today.year\"` anywhere."
   @spec token?(term()) :: boolean()

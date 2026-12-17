@@ -399,26 +399,25 @@ defmodule BarkparkWeb.QueryController do
         # truncated for every consumer that did not know the trick.
         # `/v1/media/:dataset/search` has carried hasMore all along; this brings
         # the document query path to the same contract.
+        # The page, total, facets and group counts share one clock and order.
+        read_opts =
+          Content.Today.prepare_read(
+            [perspective: perspective, filter_map: filter_map, order: order, collation: collation] ++
+              collapse_opts(collapse) ++ scope_opts(conn)
+          )
+
         {docs, has_more} =
           Content.list_documents_page(
             type,
             dataset,
             [
-              perspective: perspective,
-              filter_map: filter_map,
               limit: limit,
               offset: offset,
-              order: order,
-              collation: collation,
               content_keys: content_keys(params, expand_spec, type, conn)
-            ] ++ collapse_opts(collapse) ++ scope_opts(conn)
+            ] ++ read_opts
           )
 
         base_rendered = Envelope.render_many(docs, schema, caller_context, perspective)
-        # A collapsed set's representatives depend on the order, so the total,
-        # facets and group counts read it too.
-        read_opts =
-          [filter_map: filter_map, order: order, collation: collation] ++ collapse_opts(collapse)
 
         # Same split as `show_doc!/5` (task-0e0cb2167c6fcdea): captured
         # between Expand.expand/4 and project_fields/maybe_resolve_tasks, so
@@ -455,9 +454,9 @@ defmodule BarkparkWeb.QueryController do
             hasMore: has_more
           }
           |> maybe_put_next_offset(has_more, limit, offset)
-          |> maybe_put_total(conn, params, type, dataset, perspective, read_opts)
-          |> maybe_put_facets(conn, type, dataset, perspective, read_opts, facets)
-          |> maybe_put_collapse(conn, type, dataset, perspective, read_opts, docs)
+          |> maybe_put_total(params, type, dataset, read_opts)
+          |> maybe_put_facets(type, dataset, read_opts, facets)
+          |> maybe_put_collapse(type, dataset, read_opts, docs)
 
         schema_hash = Content.schema_hash_for_dataset(dataset, scope_opts(conn))
         etag = list_etag(dataset, type, rendered)
@@ -2009,18 +2008,11 @@ defmodule BarkparkWeb.QueryController do
 
   # `read_opts` is the list's filter and order, plus `collapse: field` when the
   # list collapses, so the total counts groups.
-  defp maybe_put_total(inner, conn, %{"count" => "true"}, type, dataset, perspective, read_opts) do
-    total =
-      Content.count_documents(
-        type,
-        dataset,
-        [perspective: perspective] ++ read_opts ++ scope_opts(conn)
-      )
-
-    Map.put(inner, :total, total)
+  defp maybe_put_total(inner, %{"count" => "true"}, type, dataset, read_opts) do
+    Map.put(inner, :total, Content.count_documents(type, dataset, read_opts))
   end
 
-  defp maybe_put_total(inner, _conn, _params, _type, _dataset, _perspective, _read_opts),
+  defp maybe_put_total(inner, _params, _type, _dataset, _read_opts),
     do: inner
 
   # ── Collapse (task-3fbfafa3d1035ec2) ──────────────────────────────────────
@@ -2051,7 +2043,7 @@ defmodule BarkparkWeb.QueryController do
     )
   end
 
-  defp maybe_put_collapse(inner, conn, type, dataset, perspective, read_opts, docs) do
+  defp maybe_put_collapse(inner, type, dataset, read_opts, docs) do
     case read_opts[:collapse] do
       nil ->
         inner
@@ -2061,7 +2053,7 @@ defmodule BarkparkWeb.QueryController do
           Content.collapse_counts(
             type,
             dataset,
-            [perspective: perspective] ++ read_opts ++ scope_opts(conn),
+            read_opts,
             Enum.map(docs, & &1.id)
           )
 
@@ -2206,26 +2198,23 @@ defmodule BarkparkWeb.QueryController do
 
   defp maybe_put_facets(
          inner,
-         _conn,
          _type,
          _dataset,
-         _perspective,
          _read_opts,
          {:ok, %{fields: [], ranges: []}}
        ),
        do: inner
 
-  defp maybe_put_facets(inner, conn, type, dataset, perspective, read_opts, {:ok, facets}) do
+  defp maybe_put_facets(inner, type, dataset, read_opts, {:ok, facets}) do
     counts =
       Content.facet_counts(
         type,
         dataset,
         [
-          perspective: perspective,
           facet_fields: facets.fields,
           facet_ranges:
             Enum.map(facets.ranges, fn {f, edges} -> {f, Enum.map(edges, &elem(&1, 0))} end)
-        ] ++ read_opts ++ scope_opts(conn)
+        ] ++ read_opts
       )
 
     fields =
