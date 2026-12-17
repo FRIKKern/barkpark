@@ -1571,10 +1571,11 @@ defmodule Barkpark.Content.Forms do
     {expect, write_opts} = Keyword.pop(write_opts, :field_expect, %{})
     {over, write_opts} = Keyword.pop(write_opts, :saved_over, [])
     {seen, write_opts} = Keyword.pop(write_opts, :text_seen, %{})
+    {row, write_opts} = Keyword.pop(write_opts, :if_row)
     params_now = TextRebase.rebase(params, bases, text_values(current), seen)
     write_opts = Keyword.put(write_opts, :whole_fields, for({key, :whole} <- bases, do: key))
 
-    case expected(expect, current) ||
+    case same_row(row, current, write_opts) || expected(expect, current) ||
            upsert_draft_once(base_doc, current, type, schema, params_now, dataset, write_opts) do
       {:error, {:rev_mismatch, _}} when attempts > 1 ->
         upsert_draft_attempt(base_doc, type, schema, params, dataset, opts, attempts - 1)
@@ -1664,6 +1665,18 @@ defmodule Barkpark.Content.Forms do
   end
 
   defp expected(_expect, _current), do: nil
+
+  # `:if_row` (task-5e1d9392f218d146): the `{doc_id, rev}` of the row the
+  # caller read (the draft, else the published row) before it built this
+  # write. Checked against the row read above, under the lock, on every
+  # attempt: a writer that landed in between moved it, and nothing is
+  # written (`{:error, {:row_moved, doc_id}}`, not retried).
+  defp same_row({id, rev}, current, write_opts) do
+    now = {current.doc_id, current.rev || Keyword.get(write_opts, :forked_from_rev)}
+    if now == {id, rev}, do: nil, else: {:error, {:row_moved, id}}
+  end
+
+  defp same_row(_row, _current, _write_opts), do: nil
 
   # The top-level text values the store holds: the title column and content.
   defp text_values(%{title: title} = current) do

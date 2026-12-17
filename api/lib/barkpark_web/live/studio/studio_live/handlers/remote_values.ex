@@ -382,7 +382,9 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RemoteValues do
   @doc """
   The save's options from the socket: each free-text field's base
   (`:field_bases`), the value a field must still hold for the write to
-  land (`:field_expect`, set by `Desk.DocUndo` from the value it read), and
+  land (`:field_expect`, set by `Desk.DocUndo` from the value it read), the
+  row the store must still hold (`:if_row`, set by a tree codelist's Remove
+  from the row `FreshRemove` read), and
   the fields whose value the write lands over the saved document reports
   (`:saved_over`, set by `Desk.DocUndo` for the step it keeps), and each
   rich text's value the socket believed stored (`:rich_text_seen`,
@@ -402,6 +404,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RemoteValues do
     [
       field_bases: socket.assigns[:editor_field_bases] || %{},
       field_expect: socket.assigns[:editor_field_expect] || %{},
+      if_row: socket.assigns[:editor_if_row],
       saved_over:
         Enum.uniq(
           (socket.assigns[:editor_saved_over] || []) ++
