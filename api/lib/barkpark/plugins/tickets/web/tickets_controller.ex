@@ -311,8 +311,9 @@ defmodule BarkparkWeb.TicketsController do
   # The caller controls the param's TYPE, not just its value: `?dataset[]=x`
   # parses to a list, `?dataset[a]=x` to a map, and a JSON body may send any
   # JSON value. Each reached the Ecto query as-is and raised
-  # `Ecto.Query.CastError` (a 500). Only a string is a dataset; the same rule
-  # as `TicketsAttachmentsController.operator_dataset/1`.
+  # `Ecto.Query.CastError` instead of returning the `malformed_dataset` 400
+  # envelope. Only a string is a dataset; the same rule as
+  # `TicketsAttachmentsController.operator_dataset/1`.
   defp dataset(conn) do
     case conn.params do
       params when is_map(params) and not is_struct(params) ->
