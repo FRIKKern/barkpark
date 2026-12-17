@@ -36,9 +36,13 @@ type limitDoc struct {
 	Doc  []byte
 }
 
+var appGoldenPack = filepath.Join("..", "..", "api", "priv", "portable_doc_app_packs", "goldens")
+
 func loadLimitEdges(t *testing.T) []limitEdge {
 	t.Helper()
 	files, _ := filepath.Glob(filepath.Join(conformancePack, "limits", "*.golden.json"))
+	appFiles, _ := filepath.Glob(filepath.Join(appGoldenPack, "limits", "*.golden.json"))
+	files = append(files, appFiles...)
 	sort.Strings(files)
 	if len(files) == 0 {
 		t.Fatal("no limit edges in the pack")
@@ -60,7 +64,12 @@ func loadLimitEdges(t *testing.T) []limitEdge {
 
 func loadLimitDocs(t *testing.T) []limitDoc {
 	t.Helper()
-	raw, err := os.ReadFile(filepath.Join(conformancePack, "limit-docs.json"))
+	return append(limitDocsIn(t, conformancePack), limitDocsIn(t, appGoldenPack)...)
+}
+
+func limitDocsIn(t *testing.T, dir string) []limitDoc {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join(dir, "limit-docs.json"))
 	if err != nil {
 		t.Fatal(err)
 	}

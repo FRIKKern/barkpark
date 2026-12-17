@@ -3,8 +3,8 @@ defmodule Mix.Tasks.Barkpark.PortableDoc.GenPdParity.Limits do
   The render limits every PortableDoc reader shares, from
   `test/support/fixtures/portable-doc-limits.json`:
 
-      limit-docs.json              the fixture verbatim: worst-case `docs` and `edges`
-      limits/<name>.golden.json    each edge rendered by the Elixir reader (`goldens/0`)
+      limit-docs.json              the pack’s share of the fixture: worst-case `docs` and `edges`
+      limits/<name>.golden.json    each edge rendered by the Elixir reader (`goldens/1`)
       limits/value-too-deep.json   the value-depth limit of validate (`value_depth/0`)
 
   The fixture writes long docs with four macros (see its `_comment`); `expand/1`
@@ -22,8 +22,21 @@ defmodule Mix.Tasks.Barkpark.PortableDoc.GenPdParity.Limits do
 
   def edges, do: entries("edges")
 
-  def goldens do
-    Enum.map(edges(), fn {name, input} ->
+  def fixture_for(types) do
+    fixture = @fixture |> File.read!() |> Jason.decode!()
+
+    Enum.reduce(~w(docs edges), fixture, fn key, acc ->
+      Map.update!(acc, key, fn entries ->
+        Enum.filter(entries, fn %{"doc" => doc} ->
+          (doc["type"] || get_in(doc, ["wrap", "type"])) in types
+        end)
+      end)
+    end)
+  end
+
+  def goldens(fixture) do
+    Enum.map(fixture["edges"], fn %{"name" => name, "doc" => doc} ->
+      input = expand(doc)
       html = Render.render_block(input, %{style: :article})
 
       {"limits/#{slug(name)}.golden.json",
@@ -74,6 +87,7 @@ defmodule Mix.Tasks.Barkpark.PortableDoc.GenPdParity.Limits do
     x = Enum.reduce(6..(total - 1)//1, [], fn _, inner -> [inner] end)
 
     %{
+      "packs" => ["data-viz"],
       "blocks" => [
         %{
           "type" => "chart",

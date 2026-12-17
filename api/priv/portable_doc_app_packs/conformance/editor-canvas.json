@@ -1,0 +1,164 @@
+{
+  "renderer": "editor-canvas",
+  "compare": "dom",
+  "pack_stamp": "51b5d78c29bad14e943109fd6fdcb7cd30fd6a6dd1188db63edf1bd71145e87a",
+  "ran_at_sha": "1e0b8612c08fa4dd92efeb7cf19aca8fd6249650",
+  "rows": [
+    {
+      "type": "arrayOf",
+      "via": "host-paint",
+      "status": "pass"
+    },
+    {
+      "type": "chat-approval",
+      "via": "host-paint",
+      "status": "pass"
+    },
+    {
+      "type": "chat-plan",
+      "via": "host-paint",
+      "status": "pass"
+    },
+    {
+      "type": "chat-question",
+      "via": "host-paint",
+      "status": "pass"
+    },
+    {
+      "type": "chat-thinking",
+      "via": "host-paint",
+      "status": "pass"
+    },
+    {
+      "type": "chat-todo",
+      "via": "host-paint",
+      "status": "pass"
+    },
+    {
+      "type": "chat-tool-diff",
+      "via": "host-paint",
+      "status": "pass"
+    },
+    {
+      "type": "codelist",
+      "via": "host-paint",
+      "status": "pass"
+    },
+    {
+      "type": "composite",
+      "via": "host-paint",
+      "status": "pass"
+    },
+    {
+      "type": "criteria-progress",
+      "via": "host-paint",
+      "status": "pass"
+    },
+    {
+      "type": "embed",
+      "status": "pass"
+    },
+    {
+      "type": "field-boolean",
+      "status": "pass"
+    },
+    {
+      "type": "field-color",
+      "status": "pass"
+    },
+    {
+      "type": "field-datetime",
+      "status": "pass"
+    },
+    {
+      "type": "field-image",
+      "status": "pass"
+    },
+    {
+      "type": "field-number",
+      "status": "pass"
+    },
+    {
+      "type": "field-reference",
+      "status": "pass"
+    },
+    {
+      "type": "field-select",
+      "status": "pass"
+    },
+    {
+      "type": "field-slug",
+      "status": "pass"
+    },
+    {
+      "type": "field-string",
+      "status": "pass"
+    },
+    {
+      "type": "field-text",
+      "status": "pass"
+    },
+    {
+      "type": "form",
+      "status": "pass"
+    },
+    {
+      "type": "localizedText",
+      "via": "host-paint",
+      "status": "pass"
+    },
+    {
+      "type": "paper-links",
+      "via": "host-paint",
+      "status": "pass"
+    },
+    {
+      "type": "pre-gate-badge",
+      "via": "host-paint",
+      "status": "pass"
+    },
+    {
+      "type": "questionnaire",
+      "status": "pass"
+    },
+    {
+      "type": "roadmap",
+      "via": "host-paint",
+      "status": "pass"
+    },
+    {
+      "type": "route",
+      "via": "host-paint",
+      "status": "pass"
+    },
+    {
+      "type": "sheet",
+      "status": "pass"
+    },
+    {
+      "type": "status-legend",
+      "via": "host-paint",
+      "status": "pass"
+    },
+    {
+      "type": "task-board",
+      "via": "host-paint",
+      "status": "pass"
+    },
+    {
+      "type": "task-detail",
+      "via": "host-paint",
+      "status": "pass"
+    },
+    {
+      "type": "task-list",
+      "via": "host-paint",
+      "status": "pass"
+    },
+    {
+      "type": "tasks",
+      "via": "host-paint",
+      "status": "pass"
+    }
+  ]
+}

@@ -50,8 +50,7 @@ defmodule Barkpark.PortableDoc.ValidateValueDepthTest do
             {:error, Enum.map(errors, &%{code: String.to_atom(&1["code"]), path: &1["path"]})}
         end
 
-      # The shared render fixture predates pack declarations.
-      assert Validate.validate(Map.put(doc, "packs", ["data-viz"])) == want, name
+      assert Validate.validate(doc) == want, name
     end
   end
 

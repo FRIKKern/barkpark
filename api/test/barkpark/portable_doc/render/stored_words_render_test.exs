@@ -1,7 +1,7 @@
 defmodule Barkpark.PortableDoc.Render.StoredWordsRenderTest do
   @moduledoc """
   Every word stored in a document shows on the page (task-e70b11497064225b, criterion
-  [1]). For each document in the conformance pack (`priv/portable_doc/goldens/blocks`,
+  [1]). For each document in the conformance pack (`priv/{portable_doc,portable_doc_app_packs}/goldens/blocks`,
   one input per block kind) and each shared fixture under `test/support/fixtures/`
   that holds one, every word of every stored string appears in the rendered text, in
   the article and in the email.
@@ -26,7 +26,10 @@ defmodule Barkpark.PortableDoc.Render.StoredWordsRenderTest do
 
   alias Barkpark.PortableDoc.Render
 
-  @pack Path.expand("../../../../priv/portable_doc/goldens/blocks", __DIR__)
+  @pack Path.expand(
+          "../../../../priv/{portable_doc,portable_doc_app_packs}/goldens/blocks",
+          __DIR__
+        )
   @fixtures Path.expand("../../../support/fixtures", __DIR__)
 
   # Keys skipped in every block, with why. A skip names only a field that carries

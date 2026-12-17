@@ -63,9 +63,9 @@ defmodule Mix.Tasks.Barkpark.PortableDoc.GenPdParity do
 
   ## The golden pack
 
-  The same run writes `api/priv/portable_doc/goldens/` — these goldens plus reader
-  pages, fragments, the email golden, the surface CSS, op fixtures and a stamp —
-  for renderers and editors outside Barkpark. See `GenPdParity.Pack`.
+  The same run splits the corpus between `priv/portable_doc/goldens/` for
+  public renderers and `priv/portable_doc_app_packs/goldens/` for Barkpark.
+  The two test mirrors above keep the full corpus. See `GenPdParity.Pack`.
   """
 
   # LazyHTML is a :test-only dep (mix.exs) — the runtime guard at run/1 already
@@ -984,8 +984,11 @@ defmodule Mix.Tasks.Barkpark.PortableDoc.GenPdParity do
   to back, plus the `strings` map (`Render.Chrome.strings/0` in that locale) the
   JS renderer is handed so it emits the same words. Pure like `build/1`.
   """
-  def build_locale(locale) do
-    inputs = Enum.map(@locale_inputs, &input/1) ++ @locale_extra_inputs
+  def build_locale(locale, types \\ types()) do
+    inputs =
+      (Enum.map(@locale_inputs, &input/1) ++ @locale_extra_inputs)
+      |> Enum.filter(&(&1["type"] in types))
+
     html = Enum.map_join(inputs, &Render.render_block(&1, %{style: :article, locale: locale}))
 
     strings =

@@ -314,7 +314,10 @@ defmodule Barkpark.PortableDoc.RenderFieldLimitsTest do
       extremes = [Integer.pow(10, 400), -1.7e308, 1.7e308, 5.0e-324]
 
       raised =
-        for file <- Path.wildcard("priv/portable_doc/goldens/blocks/*.golden.json"),
+        for file <-
+              Path.wildcard(
+                "priv/{portable_doc,portable_doc_app_packs}/goldens/blocks/*.golden.json"
+              ),
             block = file |> File.read!() |> Jason.decode!() |> Map.fetch!("input"),
             path <- number_paths(block, []),
             value <- extremes,
@@ -329,7 +332,10 @@ defmodule Barkpark.PortableDoc.RenderFieldLimitsTest do
 
     test "every number in a golden block set to one large value never raises, in either style" do
       raised =
-        for file <- Path.wildcard("priv/portable_doc/goldens/blocks/*.golden.json"),
+        for file <-
+              Path.wildcard(
+                "priv/{portable_doc,portable_doc_app_packs}/goldens/blocks/*.golden.json"
+              ),
             block = file |> File.read!() |> Jason.decode!() |> Map.fetch!("input"),
             value <- [1.0e16, -1.0e16, Integer.pow(2, 64), 1.0e100, -1.0e100, 1.0e300, -1.0e300],
             style <- [:article, :email],

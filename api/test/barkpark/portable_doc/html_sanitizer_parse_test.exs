@@ -161,7 +161,7 @@ defmodule Barkpark.PortableDoc.HtmlSanitizerParseTest do
     # element the scrub removes (a chart's svg, an equation's math, a form's
     # textarea, a page's style and script), which the scrub changed before as
     # well.
-    @root Path.expand("../../../priv/portable_doc/goldens", __DIR__)
+    @root Path.expand("../../../priv/{portable_doc,portable_doc_app_packs}/goldens", __DIR__)
     @removed ~r/<(#{Enum.join(~w(script style iframe object embed applet noscript template svg math form frame frameset link meta base title textarea select), "|")})\b/i
 
     defp tree(html), do: html |> LazyHTML.from_fragment() |> LazyHTML.to_tree()

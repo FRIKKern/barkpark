@@ -59,11 +59,15 @@ defmodule Barkpark.PortableDoc.HtmlSanitizer.StyleGrammar do
   end
 
   dir = Path.expand("..", __DIR__)
-  goldens = Path.expand("../../../../priv/portable_doc/goldens", __DIR__)
+  goldens = Path.expand("../../../../priv/{portable_doc,portable_doc_app_packs}/goldens", __DIR__)
 
   sources = [Path.join(dir, "render.ex") | Path.wildcard(Path.join(dir, "render/*.ex"))]
   jsons = Path.wildcard(Path.join(goldens, "*/*.golden.json"))
-  pages = [Path.join(goldens, "email.html") | Path.wildcard(Path.join(goldens, "pages/*.html"))]
+
+  pages =
+    Path.wildcard(Path.join(goldens, "email.html")) ++
+      Path.wildcard(Path.join(goldens, "pages/*.html"))
+
   for path <- sources ++ jsons ++ pages, do: @external_resource(path)
 
   rendered =

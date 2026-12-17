@@ -7,7 +7,7 @@ defmodule Barkpark.BpmlCorpus do
     * `shapes/0`: stored shapes printer.ex's comments count in the corpus, and
       the shapes a review probed. Today's writers do not all produce them, so
       `papers!/0` stores them raw, as the rows they were found in.
-    * block goldens (`priv/portable_doc/goldens/blocks`), appended through the
+    * block goldens (`priv/{portable_doc,portable_doc_app_packs}/goldens/blocks`), appended through the
       block-ops door (`Content.apply_paper_block_ops/4`), the editor's write
       path;
     * a Markdown document through `FromMarkdown` (GFM table alignment, a task
@@ -156,7 +156,10 @@ defmodule Barkpark.BpmlCorpus do
     goldens =
       for path <-
             Path.wildcard(
-              Path.expand("../../priv/portable_doc/goldens/blocks/*.golden.json", __DIR__)
+              Path.expand(
+                "../../priv/{portable_doc,portable_doc_app_packs}/goldens/blocks/*.golden.json",
+                __DIR__
+              )
             )
             |> Enum.sort(),
           %{"input" => block} = Jason.decode!(File.read!(path)) do

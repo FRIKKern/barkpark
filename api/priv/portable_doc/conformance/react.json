@@ -1,7 +1,7 @@
 {
   "renderer": "react",
   "compare": "dom",
-  "pack_stamp": "5d4abec8f1f4702ca29fe9bec6651ced489b4eee52d25cfb80a25d6e3699545d",
+  "pack_stamp": "282d082a4a72cdf4528da9f3f848d6ba04204e3d46e0cdf373af225099382fb6",
   "ran_at_sha": "1e0b8612c08fa4dd92efeb7cf19aca8fd6249650",
   "rows": [
     {
@@ -10,10 +10,6 @@
     },
     {
       "type": "api-endpoint",
-      "status": "pass"
-    },
-    {
-      "type": "arrayOf",
       "status": "pass"
     },
     {
@@ -49,30 +45,6 @@
       "status": "pass"
     },
     {
-      "type": "chat-approval",
-      "status": "pass"
-    },
-    {
-      "type": "chat-plan",
-      "status": "pass"
-    },
-    {
-      "type": "chat-question",
-      "status": "pass"
-    },
-    {
-      "type": "chat-thinking",
-      "status": "pass"
-    },
-    {
-      "type": "chat-todo",
-      "status": "pass"
-    },
-    {
-      "type": "chat-tool-diff",
-      "status": "pass"
-    },
-    {
       "type": "code-tabs",
       "status": "pass"
     },
@@ -81,19 +53,7 @@
       "status": "pass"
     },
     {
-      "type": "codelist",
-      "status": "pass"
-    },
-    {
       "type": "columns",
-      "status": "pass"
-    },
-    {
-      "type": "composite",
-      "status": "pass"
-    },
-    {
-      "type": "criteria-progress",
       "status": "pass"
     },
     {
@@ -113,10 +73,6 @@
       "status": "pass"
     },
     {
-      "type": "embed",
-      "status": "pass"
-    },
-    {
       "type": "equation",
       "status": "pass"
     },
@@ -129,46 +85,6 @@
       "status": "pass"
     },
     {
-      "type": "field-boolean",
-      "status": "pass"
-    },
-    {
-      "type": "field-color",
-      "status": "pass"
-    },
-    {
-      "type": "field-datetime",
-      "status": "pass"
-    },
-    {
-      "type": "field-image",
-      "status": "pass"
-    },
-    {
-      "type": "field-number",
-      "status": "pass"
-    },
-    {
-      "type": "field-reference",
-      "status": "pass"
-    },
-    {
-      "type": "field-select",
-      "status": "pass"
-    },
-    {
-      "type": "field-slug",
-      "status": "pass"
-    },
-    {
-      "type": "field-string",
-      "status": "pass"
-    },
-    {
-      "type": "field-text",
-      "status": "pass"
-    },
-    {
       "type": "figure",
       "status": "pass"
     },
@@ -178,10 +94,6 @@
     },
     {
       "type": "footnote",
-      "status": "pass"
-    },
-    {
-      "type": "form",
       "status": "pass"
     },
     {
@@ -213,19 +125,11 @@
       "status": "pass"
     },
     {
-      "type": "localizedText",
-      "status": "pass"
-    },
-    {
       "type": "note",
       "status": "pass"
     },
     {
       "type": "notes",
-      "status": "pass"
-    },
-    {
-      "type": "paper-links",
       "status": "pass"
     },
     {
@@ -237,31 +141,11 @@
       "status": "pass"
     },
     {
-      "type": "pre-gate-badge",
-      "status": "pass"
-    },
-    {
       "type": "pullquote",
       "status": "pass"
     },
     {
-      "type": "questionnaire",
-      "status": "pass"
-    },
-    {
-      "type": "roadmap",
-      "status": "pass"
-    },
-    {
-      "type": "route",
-      "status": "pass"
-    },
-    {
       "type": "section",
-      "status": "pass"
-    },
-    {
-      "type": "sheet",
       "status": "pass"
     },
     {
@@ -281,10 +165,6 @@
       "status": "pass"
     },
     {
-      "type": "status-legend",
-      "status": "pass"
-    },
-    {
       "type": "steps",
       "status": "pass"
     },
@@ -294,22 +174,6 @@
     },
     {
       "type": "tabs",
-      "status": "pass"
-    },
-    {
-      "type": "task-board",
-      "status": "pass"
-    },
-    {
-      "type": "task-detail",
-      "status": "pass"
-    },
-    {
-      "type": "task-list",
-      "status": "pass"
-    },
-    {
-      "type": "tasks",
       "status": "pass"
     },
     {

@@ -88,12 +88,14 @@ defmodule Barkpark.PortableDoc.ValidateTest do
   end
 
   test "each stored golden passes with its packs and the synthetic badge is refused" do
-    files = json_in(Path.join(@goldens, "blocks"))
-    assert length(files) >= 80
+    public = json_in(Path.join(@goldens, "blocks"))
+    app = json_in(Path.expand("../../../priv/portable_doc_app_packs/goldens/blocks", __DIR__))
+    assert length(public) == 46
+    assert length(app) == 34
 
-    for file <- files do
+    for {files, packs} <- [{public, Packs.public_names()}, {app, Packs.names()}], file <- files do
       block = read(file)["input"]
-      result = Validate.validate(%{"packs" => Packs.names(), "blocks" => [block]})
+      result = Validate.validate(%{"packs" => packs, "blocks" => [block]})
 
       if block["type"] == "pre-gate-badge" do
         assert {:error, [%{code: :unknown_block_type}]} = result
