@@ -375,3 +375,36 @@ func TestInstanceAdminTokenInstallWithNoActiveServerMakesItActive(t *testing.T) 
 		t.Errorf("active = %q, want %s with the new token", cfg.ActiveServer(), f.URL)
 	}
 }
+
+// Re-tokening the server that is already active updates the active flat Token
+// in place rather than restoring the stale token via KeepActive.
+func TestInstanceAdminTokenInstallSameActiveServerUpdatesToken(t *testing.T) {
+	f := newAdminTokenFake(t)
+	loggedInto(t, f.URL)
+
+	cfg, err := LoadConfig()
+	if err != nil {
+		t.Fatalf("load config: %v", err)
+	}
+	cfg.RememberServer(ServerEntry{
+		Server:    f.URL,
+		Token:     "bp_stale_old_token",
+		Workspace: "acme",
+		Project:   "default",
+		Dataset:   "production",
+	})
+	if err := SaveConfig(cfg); err != nil {
+		t.Fatalf("save seed config: %v", err)
+	}
+
+	if _, stderr, code := runAdminToken(t, "", "inst-1", "--install", "--no-expiry"); code != exitOK {
+		t.Fatalf("exit = %d\nstderr=%s", code, stderr)
+	}
+	cfg, err = LoadConfig()
+	if err != nil {
+		t.Fatalf("load config: %v", err)
+	}
+	if !cfg.IsActiveServer(f.URL) || cfg.Token != newAdminSecret {
+		t.Errorf("active = %q (token %q), want %s with new token %q", cfg.ActiveServer(), cfg.Token, f.URL, newAdminSecret)
+	}
+}

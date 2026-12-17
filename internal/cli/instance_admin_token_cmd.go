@@ -271,7 +271,7 @@ func installServerToken(out *writer, server, token, instanceID, workspace, proje
 		Dataset:    dataset,
 	}
 	keepActive := false
-	if cfg, err := LoadConfig(); err == nil && cfg.ActiveServer() != "" {
+	if cfg, err := LoadConfig(); err == nil && strings.TrimSpace(cfg.ActiveServer()) != "" && !cfg.IsActiveServer(server) {
 		keepActive = true
 	}
 	return setup.Execute(plan, setup.Options{
