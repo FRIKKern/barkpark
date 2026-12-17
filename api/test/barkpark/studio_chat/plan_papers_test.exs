@@ -122,6 +122,32 @@ defmodule Barkpark.StudioChat.PlanPapersTest do
       assert doc.content["body_html"] =~ "version two body"
       refute doc.content["body_html"] =~ "version one body"
     end
+
+    # Fable R1 P2 on #37072: the importer validates a fence under the data-viz
+    # pack, so the write must declare it too or its own ratchet counts the
+    # chart/stat/heatmap as `unknown_block_type`.
+    test "a data-viz fence writes cleanly with its packs, even when new errors are refused" do
+      previous = Application.get_env(:barkpark, :portable_doc_refuse_new_errors)
+      on_exit(fn -> Application.put_env(:barkpark, :portable_doc_refuse_new_errors, previous) end)
+      Application.put_env(:barkpark, :portable_doc_refuse_new_errors, true)
+
+      fence =
+        ~s([{"type":"chart","kind":"bars","series":[{"label":"s","points":[1,2]}]},) <>
+          ~s({"type":"stats","items":[{"type":"stat","label":"Tests","value":"28"}]}])
+
+      markdown = "# Charted plan\n\n```portabledoc\n#{fence}\n```\n"
+
+      assert {:ok, %{paper_id: slug}} = PlanPapers.publish("sess-viz", "req-1", markdown)
+
+      doc = Content.get_paper(slug, @dataset)
+      assert doc.content["packs"] == ["data-viz"]
+      assert Enum.map(doc.content["blocks"], & &1["type"]) -- ["heading"] == ["chart", "stats"]
+
+      errors =
+        Barkpark.PortableDoc.Validate.all_errors(Map.take(doc.content, ["blocks", "packs"]))
+
+      assert errors == []
+    end
   end
 
   # ── publish_approved_plan/3 — the ONE owner of the D49 side effect ──────────
