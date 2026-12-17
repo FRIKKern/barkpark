@@ -11,14 +11,17 @@ defmodule BarkparkWeb.EcosystemPanelFrameController do
   request: `Tenancy.Auth.workspace_admin?/2` must be true for the RESOLVED URL
   workspace (`conn.assigns.current_workspace`), for either
 
-    * the signed-in user (`conn.assigns.current_user`), or
+    * the signed-in user (`conn.assigns.current_user`), which
+      `OptionalSessionToken` sets from a login session sent either as the
+      `user_session` cookie or as `Authorization: Bearer` (the same token
+      `/v1/auth/login` answers; same user either way, no extra reach), or
     * the token held in the browser session (`api_token_session`, or the
       legacy raw `api_token`), re-read from the session here.
 
   That is the bar `LiveAuth :scoped_admin` sets for the shell, minus its
-  dev-root arm (a global-permission grant). A Bearer api token and the dev
-  `:dev_browser_token` fallback that `OptionalSessionToken` may assign are not
-  consulted. Global `admin` permission without an owner or admin role in the
+  dev-root arm (a global-permission grant). A Bearer API token (one
+  `OptionalSessionToken` assigns as `:api_token`) and the dev
+  `:dev_browser_token` fallback are not consulted. Global `admin` permission without an owner or admin role in the
   URL workspace is not enough. A signed-in user whose organization requires
   MFA and who has no factor is refused, as `LiveAuth :require_org_mfa` refuses
   the shell.
