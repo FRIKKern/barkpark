@@ -35,7 +35,10 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.FreshRemove do
   `was: nil`, and the store must still hold a value that is no code. A
   Remove that carries no `was` is checked against the row seen alone.
 
-  The few milliseconds between this read and the write have no fence.
+  The row read here fences the write (task-5e1d9392f218d146): `check/3`
+  hands back its `{doc_id, rev}`, and the save writes only while the store
+  still holds that row. A pick that lands in the milliseconds between this
+  read and the write moved it, and nothing is written.
 
   Rebuilt from #28006 (never merged) on today's main.
   """
@@ -45,13 +48,13 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.FreshRemove do
   alias BarkparkWeb.Studio.StudioLive.Handlers.Lifecycle
 
   @doc """
-  `:ok` when the value at `path` in the store is the one in the newest
-  stored row this tab has seen and the one the page drew (`{:ok, was}`;
-  `:error` when the press carried none), or the store cannot be read;
-  `:moved` when it is not.
+  `{:ok, {doc_id, rev}}`, the row read, when the value at `path` in the
+  store is the one in the newest stored row this tab has seen and the one
+  the page drew (`{:ok, was}`; `:error` when the press carried none); `:ok`
+  when the store cannot be read; `:moved` when it is not.
   """
   @spec check(Phoenix.LiveView.Socket.t(), [String.t() | integer()], {:ok, term()} | :error) ::
-          :ok | :moved
+          {:ok, {String.t(), term()}} | :ok | :moved
   def check(socket, path, drawn \\ :error)
 
   def check(socket, [key | rest], drawn) when is_binary(key) do
@@ -73,7 +76,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.FreshRemove do
       own = at(Map.get(assigns[:editor_form] || %{}, key), rest)
 
       if held == at(Map.get(seen, key), rest) and drew?(drawn, held, own),
-        do: :ok,
+        do: {:ok, {now.doc_id, now.rev}},
         else: :moved
     else
       _ -> :ok
@@ -81,6 +84,25 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.FreshRemove do
   end
 
   def check(_socket, _path, _drawn), do: :ok
+
+  @doc """
+  Whether the store no longer holds `row` (`{doc_id, rev}`, from `check/3`)
+  as the document's newest row. A store that cannot be read has not moved.
+  """
+  @spec moved?(Phoenix.LiveView.Socket.t(), {String.t(), term()}) :: boolean()
+  def moved?(socket, {id, rev}) do
+    assigns = socket.assigns
+
+    case Content.fetch_doc_with_draft(
+           assigns[:editor_type],
+           Content.published_id(id),
+           assigns.dataset,
+           ScopeHelpers.scope_opts(socket)
+         ) do
+      {%{} = now, _, _} -> {now.doc_id, now.rev} != {id, rev}
+      _ -> false
+    end
+  end
 
   defp drew?(:error, _held, _own), do: true
   defp drew?({:ok, nil}, held, own), do: no_code?(held) or no_code?(own)

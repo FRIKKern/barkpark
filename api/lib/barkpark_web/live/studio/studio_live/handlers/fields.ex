@@ -600,10 +600,26 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
 
   # A Remove whose value another editor changed unseen writes nothing
   # (`FreshRemove`): theirs stays. A pick is this editor's own new value.
+  # The write is fenced on the row the check read (task-5e1d9392f218d146):
+  # a pick that lands between the check and the write moved that row, the
+  # store writes nothing, and theirs stays too.
   defp tree_codelist_write(socket, path, "" = code, drawn) do
     case FreshRemove.check(socket, path, drawn) do
-      :moved -> {:noreply, socket}
-      :ok -> tree_codelist_save(socket, path, code)
+      :moved ->
+        {:noreply, socket}
+
+      :ok ->
+        tree_codelist_save(socket, path, code)
+
+      {:ok, row} ->
+        {:noreply, saved} =
+          tree_codelist_save(Phoenix.Component.assign(socket, :editor_if_row, row), path, code)
+
+        saved = Phoenix.Component.assign(saved, :editor_if_row, nil)
+
+        if saved.assigns[:editor_write_landed] != true and FreshRemove.moved?(socket, row),
+          do: {:noreply, socket},
+          else: {:noreply, saved}
     end
   end
 
