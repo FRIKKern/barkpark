@@ -274,6 +274,103 @@ defmodule BarkparkWeb.QueryReferenceHopTest do
     end
   end
 
+  describe "R1 review regressions" do
+    # P1: `_references` (and any other `_` pseudo-field) reads the target's
+    # whole stored content, hidden reference fields included.
+    test "a whole-document pseudo-field is refused on a hop", %{conn: conn, raw: raw} do
+      for field <- ["author->_references", "author->_all", "author->content._references"] do
+        body = query(conn, raw, "filter[#{field}][eq]=secret-id") |> json_response(400)
+        assert body["error"]["code"] == "invalid_filter", field
+        query(conn, raw, "order=#{field}:asc") |> json_response(422)
+      end
+
+      # The promoted columns stay readable.
+      assert sorted_ids(conn, raw, "perspective=published&filter[author->_type][eq]=author") ==
+               ["p1", "p2", "p6", "p7"]
+    end
+
+    # P1: `content.body` is the bound body `body`; the gate must see it so.
+    test "a bound body behind content. reads as null to an unprivileged caller",
+         %{conn: conn, raw: {_, ds} = raw} do
+      {:ok, _} =
+        Content.upsert_document("author", %{"_id" => "au1", "name" => "Ada", "body" => "zzz"}, ds)
+
+      {:ok, _} =
+        Content.upsert_document("author", %{"_id" => "au2", "name" => "Bo", "body" => "aaa"}, ds)
+
+      {:ok, _} = Content.publish_document("au1", "author", ds)
+      {:ok, _} = Content.publish_document("au2", "author", ds)
+
+      for path <- ["content.body", "body"] do
+        assert sorted_ids(conn, raw, "perspective=published&filter[author->#{path}][eq]=aaa") ==
+                 [],
+               path
+
+        assert ids(conn, raw, "perspective=published&order=author->#{path}:asc,_id:desc") ==
+                 ids(conn, raw, "perspective=published&order=_id:desc"),
+               path
+      end
+    end
+
+    # P1: a stored `drafts.drafts.au2` must not reach the draft `drafts.au2`
+    # under the published perspective.
+    test "published never resolves a draft row, however the ref is prefixed",
+         %{conn: conn, raw: {_, ds} = raw} do
+      published!(
+        "post",
+        %{"_id" => "p8", "title" => "post p8", "author" => "drafts.drafts.au2"},
+        ds
+      )
+
+      assert sorted_ids(conn, raw, "perspective=published&filter[author->name][eq]=Bob") == []
+      assert "p8" in ids(conn, raw, "perspective=published&filter[author->name][is]=null")
+    end
+
+    # P2: one id in two target types must not repeat the listing row.
+    test "a polymorphic reference keeps one row per document", %{conn: conn, raw: {tok, ds}} do
+      fields = [
+        %{"name" => "title", "type" => "string"},
+        %{
+          "name" => "who",
+          "type" => "reference",
+          "to" => [%{"type" => "author"}, %{"type" => "series"}]
+        }
+      ]
+
+      {:ok, _} =
+        Content.upsert_schema(
+          %{"name" => "note", "title" => "note", "visibility" => "public", "fields" => fields},
+          ds,
+          []
+        )
+
+      published!("author", %{"_id" => "dup", "name" => "Same"}, ds)
+      published!("series", %{"_id" => "dup", "title" => "x", "name" => "Same"}, ds)
+      published!("note", %{"_id" => "n1", "title" => "n1", "who" => "dup"}, ds)
+      published!("note", %{"_id" => "n2", "title" => "n2", "who" => "au1"}, ds)
+
+      note_ids = fn qs ->
+        conn
+        |> Plug.Conn.put_req_header("authorization", "Bearer " <> tok)
+        |> get("/v1/data/query/#{ds}/note?perspective=published&" <> qs)
+        |> json_response(200)
+        |> get_in(["result", "documents"])
+        |> Enum.map(& &1["_id"])
+      end
+
+      assert note_ids.("order=who->name:asc,_id:asc") == ["n2", "n1"]
+      assert note_ids.("order=who->name:asc,_id:asc&limit=1") |> length() == 1
+      assert Enum.sort(note_ids.("filter[who->name][eq]=Same")) == ["n1"]
+    end
+
+    # P2: a hop order the grammar cannot parse is a 422, never a crash.
+    test "an unparseable hop order is a 422", %{conn: conn, raw: raw} do
+      query(conn, raw, "order=author->na%0Ame") |> json_response(422)
+      query(conn, raw, "order=author->name%0A") |> json_response(422)
+      query(conn, raw, "filter[author->name%0A][eq]=x") |> json_response(400)
+    end
+  end
+
   defp seed_authors!(ds, n) do
     like = Repo.get_by!(Content.Document, doc_id: "au1", type: "author", dataset: ds)
     now = DateTime.utc_now()

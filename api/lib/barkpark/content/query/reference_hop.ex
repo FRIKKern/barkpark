@@ -21,7 +21,14 @@ defmodule Barkpark.Content.Query.ReferenceHop do
   | `:raw` | the published row, else the draft (as `?expand=`) |
 
   A stored `drafts.<id>` is read through its published id first, as
-  `?expand=` does. The candidates are the rows `Query.scope_as_id_read/3`
+  `?expand=` does. The published side only ever holds rows outside `drafts.`
+  (Core's published predicate), so no prefix spelling reaches a draft under
+  `:published`. A polymorphic reference that matches one id in two target
+  types reads the first type by name: one target per listing row, always.
+
+  The right of `->` is a concrete field: a promoted column (`_id`, `_type`,
+  `_createdAt`, `_updatedAt`) or a content path. Pseudo-fields over the whole
+  document (`_references`, ...) are refused. The candidates are the rows `Query.scope_as_id_read/3`
   admits (dataset, workspace, project, owner, grants, private types), so a
   target in another tenant, a deleted one or one the caller may not read is
   null. So is a target field the caller may not read: a hidden field reads as
@@ -49,13 +56,17 @@ defmodule Barkpark.Content.Query.ReferenceHop do
   import Barkpark.Content.WriteScope, only: [scope_to_dataset: 3]
 
   alias Barkpark.Content.{BoundBodyQuery, CallerContext, Document, Envelope, InvalidFilterError}
-  alias Barkpark.Content.{Query, Schema}
+  alias Barkpark.Content.{DraftId, Query, Schema}
   alias Barkpark.Content.Query.Order
 
   @arrow "->"
   @ops ~w(eq neq neqOrMissing in nin contains notContains startsWith endsWith gt gte lt lte is nbetween)
-  @ref_field ~r/^[a-zA-Z][a-zA-Z0-9_]*$/
-  @target_path ~r/^[a-zA-Z_][a-zA-Z0-9_]*(?:\.[a-zA-Z0-9_]+)*$/
+  @ref_field ~r/\A[a-zA-Z][a-zA-Z0-9_]*\z/
+  @target_path ~r/\A[a-zA-Z_][a-zA-Z0-9_]*(?:\.[a-zA-Z0-9_]+)*\z/
+  # The `_`-named fields a hop may read: promoted columns of ONE document. Any
+  # other `_` name (`_references`, `_rev`, ...) is a pseudo-field over the
+  # whole stored document, hidden reference fields included, and is refused.
+  @system_fields ~w(_id _type _createdAt _updatedAt)
 
   # The source's stored reference, as an id: a bare string or a `{"_ref": id}`.
   @ref_id "CASE jsonb_typeof(?->?) WHEN 'string' THEN ?->>? WHEN 'object' THEN ?->?->>'_ref' END"
@@ -112,9 +123,10 @@ defmodule Barkpark.Content.Query.ReferenceHop do
   """
   def parse_order(spec) when is_binary(spec) do
     if hop?(spec) do
-      case Regex.run(~r/^(.*?)(?::(asc|desc))?$/, spec) do
+      case Regex.run(~r/\A(.*?)(?::(asc|desc))?\z/s, spec) do
         [_, path] -> {:hop, path, :asc}
         [_, path, dir] -> {:hop, path, String.to_existing_atom(dir)}
+        nil -> nil
       end
     end
   end
@@ -235,20 +247,31 @@ defmodule Barkpark.Content.Query.ReferenceHop do
       |> Query.scope_as_id_read(dataset, opts)
       |> select([t], %{id: t.id, doc_id: t.doc_id})
 
+    drafts = DraftId.drafts_prefix() <> "%"
+    # The published side is Core's published predicate (`apply_perspective`):
+    # a `drafts.` row never answers it, whatever the stored ref spells.
+    published = where(candidates, [t], not like(t.doc_id, ^drafts))
+    draft = where(candidates, [t], like(t.doc_id, ^drafts))
+
     Document
     |> where([s], s.type == ^type)
     |> scope_to_dataset(dataset, opts)
-    |> join(:left, [s], p in subquery(candidates),
+    |> join(:left, [s], p in subquery(published),
       on:
         p.doc_id ==
           fragment(@published_ref, s.content, ^ref, s.content, ^ref, s.content, ^ref)
     )
-    |> join(:left, [s], dr in subquery(candidates),
+    |> join(:left, [s], dr in subquery(draft),
       on:
         ^(perspective != :published) and
           dr.doc_id == fragment(@draft_ref, s.content, ^ref, s.content, ^ref, s.content, ^ref)
     )
     |> join(:left, [s, p, dr], t in Document, on: ^chosen(perspective))
+    # A polymorphic reference may match the same id in two target types: keep
+    # ONE target per listing row (the first type by name), so a row is never
+    # repeated and pagination never skips or doubles.
+    |> distinct([s], asc: s.id)
+    |> order_by([s, p, dr, t], asc: t.type)
     |> select([s, p, dr, t], %{
       src_id: s.id,
       id: t.id,
@@ -280,15 +303,18 @@ defmodule Barkpark.Content.Query.ReferenceHop do
         %CallerContext{} ->
           schema = target_schema(target, dataset, opts)
 
-          Envelope.rest_field_readable?(schema, path, ctx) and
+          # Read and sort both drop one `content.` prefix; so does the gate.
+          Envelope.rest_field_readable?(schema, content_path(path), ctx) and
             (BoundBodyQuery.privileged?(ctx) or
-               hd(String.split(path, ".")) not in BoundBodyQuery.projection_keys(schema))
+               not BoundBodyQuery.path?(path, BoundBodyQuery.projection_keys(schema)))
 
         _internal ->
           true
       end
     end)
   end
+
+  defp content_path(path), do: String.replace_prefix(path, "content.", "")
 
   defp target_schema(target, dataset, opts) do
     case Schema.get_schema_for_redaction(target, dataset, opts) do
@@ -335,6 +361,9 @@ defmodule Barkpark.Content.Query.ReferenceHop do
           not Regex.match?(@target_path, path) ->
             {:error, "the right of -> must name a field of the referenced document"}
 
+          pseudo_field?(path) ->
+            {:error, "the right of -> must name a concrete field of the referenced document"}
+
           true ->
             {:ok, ref, path}
         end
@@ -342,6 +371,14 @@ defmodule Barkpark.Content.Query.ReferenceHop do
       parts ->
         {:error, "one hop only (<reference>-><field>); #{length(parts) - 1} hops were given"}
     end
+  end
+
+  # A `_` name other than a promoted column, also behind `content.`.
+  defp pseudo_field?(path) do
+    root = path |> content_path() |> String.split(".") |> hd()
+
+    String.starts_with?(root, "_") and
+      (String.starts_with?(path, "content.") or root not in @system_fields)
   end
 
   defp reference_targets(schema, ref) do
