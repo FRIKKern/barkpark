@@ -315,13 +315,7 @@ defmodule BarkparkWeb.BulldocsBpmlListItemsPushTest do
       {slug, bpml, anchor} = pulled_with(blocks(nested()))
       before = stored(slug)
       {form, from, to} = @edit
-
-      copy =
-        case form do
-          :old -> bpml |> old_copy("l1", @old_nested) |> String.replace(from, to)
-          :now -> String.replace(bpml, from, to)
-          :marked -> bpml |> old_copy("l1", @old_nested) |> mark() |> String.replace(from, to)
-        end
+      copy = bpml |> copy_in(form) |> String.replace(from, to)
 
       answer = push_copy(slug, copy, no_fingerprint(anchor)) |> json_response(422)
       assert answer["error"]["code"] == WriteWall.code()
@@ -329,6 +323,10 @@ defmodule BarkparkWeb.BulldocsBpmlListItemsPushTest do
       assert stored(slug) == before
     end
   end
+
+  defp copy_in(bpml, :old), do: old_copy(bpml, "l1", @old_nested)
+  defp copy_in(bpml, :now), do: bpml
+  defp copy_in(bpml, :marked), do: bpml |> old_copy("l1", @old_nested) |> mark()
 
   defp mark(bpml), do: String.replace(bpml, "<paper ", ~s(<paper print="3" ), global: false)
 
