@@ -266,8 +266,50 @@ defmodule Barkpark.Accounts.Privacy do
       # token hash is credential material.
       revisions: export_revisions(user),
       access_grants: export_grants(user),
-      paper_access: export_paper_access(user)
+      paper_access: export_paper_access(user),
+      access_requests: export_access_requests(user),
+      invitations: export_invitations(user)
     }
+  end
+
+  # The subject's own requests for a seat, pending or decided: the note is text
+  # they wrote. The shape the asker already sees (`AccessRequestRows.own_row/1`):
+  # the slug they sent, never `workspace_id` (an existence oracle for a slug no
+  # workspace has), and never `decided_by` (the admin, not the subject).
+  defp export_access_requests(%User{id: id}) do
+    from(r in AccessRequest,
+      where: r.user_id == ^id,
+      order_by: [asc: r.inserted_at, asc: r.id],
+      select: %{
+        id: r.id,
+        workspace: r.workspace_slug,
+        note: r.note,
+        status: r.status,
+        requested_role: r.requested_role,
+        created_at: r.inserted_at,
+        decided_at: r.decided_at
+      }
+    )
+    |> Repo.all()
+  end
+
+  # Seats offered to the subject and not yet accepted (accepting turns the row
+  # into a membership, listed above). `invited_by` names the admin and is left
+  # out; there is no token on the row.
+  defp export_invitations(%User{id: id}) do
+    from(i in Invitation,
+      join: w in assoc(i, :workspace),
+      where: i.user_id == ^id,
+      order_by: [asc: i.inserted_at, asc: i.id],
+      select: %{
+        id: i.id,
+        workspace_id: w.id,
+        workspace: w.slug,
+        role: i.role,
+        created_at: i.inserted_at
+      }
+    )
+    |> Repo.all()
   end
 
   # Revisions the subject authored: stamped `actor_kind "user"` + their id, or
