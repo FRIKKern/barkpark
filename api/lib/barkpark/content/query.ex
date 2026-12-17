@@ -19,7 +19,7 @@ defmodule Barkpark.Content.Query do
   import Ecto.Query
   alias Barkpark.Repo
   alias Barkpark.Content.{BoundBodyQuery, Document, DraftId, Schema, TagDocsPage, Today}
-  alias Barkpark.Content.Query.{DraftShadow, Order, StructuralReferences}
+  alias Barkpark.Content.Query.{DraftShadow, Order, ReferenceHop, StructuralReferences}
 
   import Barkpark.Content.WriteScope, only: [scope_to_dataset: 3]
 
@@ -135,8 +135,7 @@ defmodule Barkpark.Content.Query do
     opts = Today.prepare_read(opts)
     offset = opts |> Keyword.get(:offset, 0) |> max(0) |> min(@max_offset)
 
-    order =
-      opts |> Keyword.get(:order, :updated_at_desc) |> Order.with_collation(opts[:collation])
+    order = ReferenceHop.list_order(type, dataset, opts)
 
     keys = Keyword.get(opts, :content_keys)
 
@@ -782,8 +781,7 @@ defmodule Barkpark.Content.Query do
   # DISTINCT ON (key) and prepend the same key, with the same parameter, to the
   # ORDER BY, so the first row of each group by `order` is the one kept.
   defp collapsed_query(type, dataset, opts, field) do
-    order =
-      opts |> Keyword.get(:order, :updated_at_desc) |> Order.with_collation(opts[:collation])
+    order = ReferenceHop.list_order(type, dataset, opts)
 
     content =
       BoundBodyQuery.masked_content(type, dataset, opts, BoundBodyQuery.order_fields(order))
@@ -1874,7 +1872,7 @@ defmodule Barkpark.Content.Query do
     {groups, rest} = Map.pop(map, "$or")
 
     with :ok <- validate_or_groups(groups) do
-      case Enum.find_value(rest, &offending_clause/1) do
+      case Enum.find_value(rest, &(ReferenceHop.offending(&1) || offending_clause(&1))) do
         nil -> :ok
         {_field, _op} = bad -> {:error, bad}
       end
@@ -1970,11 +1968,13 @@ defmodule Barkpark.Content.Query do
     end
 
     {groups, map} = Map.pop(map, "$or")
+    {hops, map} = ReferenceHop.split(map)
 
     query =
       query
       |> BoundBodyQuery.scope(type, dataset, Keyword.put(opts, :filter_map, map))
       |> apply_or_groups(groups, type, dataset, opts)
+      |> ReferenceHop.filter(hops, type, dataset, opts, &apply_filter_map/5)
 
     map =
       Today.in_filter(map, opts)

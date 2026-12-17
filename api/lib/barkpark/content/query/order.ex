@@ -28,6 +28,7 @@ defmodule Barkpark.Content.Query.Order do
   # An id is an identifier, not language: no collation (task-7432da7989196de0).
   def with_collation({:field, "_id", _dir} = spec, _collation), do: spec
   def with_collation({:field, field, dir}, collation), do: {:field, field, dir, collation}
+  def with_collation({:hop, path, dir}, collation), do: {:hop, path, dir, collation}
   def with_collation(other, _collation), do: other
 
   # Multi-field sort: a list of specs applied in order. Ecto's order_by accumulates
@@ -70,6 +71,24 @@ defmodule Barkpark.Content.Query.Order do
   def sort(q, {{:field, field, dir, collation}, content}) when collation in @collation_names,
     do: order_by(q, ^content_terms(content, field, dir, collation))
 
+  # One reference hop (task-062d72c129fae3a9): `ReferenceHop.resolve_order/4`
+  # built `rows`, each listing row's `src_id` beside its target's columns. A
+  # row whose target is missing joins nothing and sorts as a missing field.
+  def sort(q, {{:hop_rows, rows, path, dir, collation}, _content}) do
+    q = join(q, :left, [d], h in subquery(rows), on: h.src_id == d.id)
+
+    case path do
+      "_id" ->
+        order_by(q, ^[{dir, dynamic([..., h], h.doc_id)}])
+
+      column when column in ["title", "status"] ->
+        order_by(q, ^hop_column(column, dir, collation))
+
+      _content ->
+        order_by(q, ^content_terms(dynamic([..., h], h.content), path, dir, collation))
+    end
+  end
+
   # Fail LOUD on an unsupported order term, mirroring InvalidFilterError's
   # precedent for an unsupported FILTER (an unsupported SORT is the same
   # defect class) and the identical-shaped fail-loud catch-all already at
@@ -98,6 +117,11 @@ defmodule Barkpark.Content.Query.Order do
 
     text = dynamic(fragment("jsonb_extract_path_text(?, VARIADIC ?)", ^content, ^segs))
     [{dir, numeric}, {dir, collate(text, collation)}]
+  end
+
+  defp hop_column(column, dir, collation) do
+    value = dynamic([..., h], field(h, ^String.to_existing_atom(column)))
+    [{dir, collate(value, collation)}]
   end
 
   defp collate(text, nil), do: text
