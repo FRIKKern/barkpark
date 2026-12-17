@@ -250,9 +250,12 @@ func runInstanceAdminToken(out *writer, g globals, args []string) int {
 
 // installServerToken saves token as server's credential in the bp config through
 // the same connect path `bp login` uses (setup.TargetConnect over
-// configStoreAdapter): the server is probed with the NEW token, then saved and
-// made active, keyed by the Cloud instance id so an existing entry is updated in
-// place. The connect summary redacts the token; in machine output it is dropped.
+// configStoreAdapter): the server is probed with the NEW token, then saved,
+// keyed by the Cloud instance id so an existing entry is updated in place. An
+// active server already set stays active, as with `bp setup --keep-active`:
+// other bp processes on the machine share that default (#27674). With none set,
+// the new server becomes it. The connect summary redacts the token; in machine
+// output it is dropped.
 func installServerToken(out *writer, server, token, instanceID, workspace, project, dataset string) error {
 	var w io.Writer = out.stdout
 	if out.machineOut() {
@@ -267,11 +270,16 @@ func installServerToken(out *writer, server, token, instanceID, workspace, proje
 		Project:    project,
 		Dataset:    dataset,
 	}
+	keepActive := false
+	if cfg, err := LoadConfig(); err == nil && strings.TrimSpace(cfg.ActiveServer()) != "" && !cfg.IsActiveServer(server) {
+		keepActive = true
+	}
 	return setup.Execute(plan, setup.Options{
 		Out:          w,
 		Store:        configStoreAdapter{},
 		KnownServers: loadKnownServers(),
 		RepoPin:      currentRepoPin(),
+		KeepActive:   keepActive,
 	})
 }
 
