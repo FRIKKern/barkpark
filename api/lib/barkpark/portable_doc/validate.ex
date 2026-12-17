@@ -25,6 +25,13 @@ defmodule Barkpark.PortableDoc.Validate do
   The value-depth errors follow the schema walk's, before `duplicate_block_id`,
   as in the JS.
 
+  A result lists at most `max_errors/0` (1000) errors, the first found
+  (`MAX_ERRORS`, stated as `maxErrors` beside `maxValueDepth` in the golden
+  pack's `limits/value-too-deep.json`). With more, it is
+  `{:error, errors, more: n}`, `n` the errors left out; with 1000 or fewer
+  there is no `more`. `all_errors/2` is every error, uncapped, for callers that
+  count errors rather than show them.
+
   The schema describes a finite number of inline levels. For each children
   array the walk reuses the inline rule, so nested references also count toward
   duplicate ids. Legacy string and object children are not inline arrays.
@@ -45,6 +52,7 @@ defmodule Barkpark.PortableDoc.Validate do
             unknown_block_type wrong_field_type value_not_allowed duplicate_block_id too_deep)a
   @max_depth 100
   @max_value_depth ValueDepth.max()
+  @max_errors 1000
 
   @external_resource Spec.path()
   @schema Spec.path()
@@ -74,6 +82,10 @@ defmodule Barkpark.PortableDoc.Validate do
   @spec max_value_depth() :: pos_integer()
   def max_value_depth, do: ValueDepth.max()
 
+  @doc "How many errors a result lists, the first found (`MAX_ERRORS`)."
+  @spec max_errors() :: pos_integer()
+  def max_errors, do: @max_errors
+
   @doc "A Sanity Portable Text block: `_type: \"block\"` with `children`, `markDefs` or `listItem`."
   @spec portable_text_block?(term()) :: boolean()
   def portable_text_block?(%{"_type" => "block"} = value),
@@ -81,19 +93,37 @@ defmodule Barkpark.PortableDoc.Validate do
 
   def portable_text_block?(_value), do: false
 
-  @doc "Validates a decoded JSON doc: a blocks array, or an object with a `blocks` array."
-  @spec validate(term(), Schema.t()) :: :ok | {:error, [error()]}
-  def validate(doc, schema \\ @schema)
+  @doc """
+  Validates a decoded JSON doc: a blocks array, or an object with a `blocks`
+  array. Lists at most `max_errors/0` errors; `more:` counts the rest.
+  """
+  @spec validate(term(), Schema.t()) ::
+          :ok | {:error, [error()]} | {:error, [error()], more: pos_integer()}
+  def validate(doc, schema \\ @schema) do
+    case all_errors(doc, schema) do
+      [] ->
+        :ok
 
-  def validate(blocks, schema) when is_list(blocks), do: walk(blocks, blocks, "", schema)
+      errors ->
+        case Enum.split(errors, @max_errors) do
+          {listed, []} -> {:error, listed}
+          {listed, rest} -> {:error, listed, more: length(rest)}
+        end
+    end
+  end
 
-  def validate(%{"blocks" => blocks} = doc, schema) when is_list(blocks),
+  @doc "Every error of `validate/2`, uncapped and in the same order; `[]` for a valid doc."
+  @spec all_errors(term(), Schema.t()) :: [error()]
+  def all_errors(doc, schema \\ @schema)
+
+  def all_errors(blocks, schema) when is_list(blocks), do: walk(blocks, blocks, "", schema)
+
+  def all_errors(%{"blocks" => blocks} = doc, schema) when is_list(blocks),
     do: walk(doc, blocks, "/blocks", schema)
 
-  def validate(doc, _schema) when is_map(doc),
-    do: {:error, [%{code: :not_a_doc, path: "/blocks"}]}
+  def all_errors(doc, _schema) when is_map(doc), do: [%{code: :not_a_doc, path: "/blocks"}]
 
-  def validate(_doc, _schema), do: {:error, [%{code: :not_a_doc, path: ""}]}
+  def all_errors(_doc, _schema), do: [%{code: :not_a_doc, path: ""}]
 
   @doc "Check the stored layout against the section schema and placement rules without revalidating nested sections."
   @spec valid_place_layout?(map()) :: boolean()
@@ -140,10 +170,7 @@ defmodule Barkpark.PortableDoc.Validate do
     errors = Enum.reverse(errors)
     too_deep = ValueDepth.errors(doc, "", 1, stopped(errors))
 
-    case errors ++ too_deep ++ duplicates(Enum.reverse(ids)) do
-      [] -> :ok
-      errors -> {:error, errors}
-    end
+    errors ++ too_deep ++ duplicates(Enum.reverse(ids))
   end
 
   # The blocks the schema walk stopped at max_depth: only check_block/5 says

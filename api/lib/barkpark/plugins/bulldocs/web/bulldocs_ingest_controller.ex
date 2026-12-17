@@ -203,7 +203,8 @@ defmodule BarkparkWeb.BulldocsIngestController do
 
   The doc is validated first (`Barkpark.PortableDoc.Validate`, depth cap
   `Validate.max_depth/0`): a broken doc is a 422 `validation_failed` carrying
-  every violation, never HTML. A valid doc renders block by block through
+  the first `Validate.max_errors/0` violations, with `more` counting any past
+  them, never HTML. A valid doc renders block by block through
   `Render.render_block/2` with the opts `/papers/:slug` uses, joined as
   `Render.render_blocks/2` joins them. A block the renderer cannot draw (a
   data-shape error such as `BadMapError`) is a 422 naming its path
@@ -228,12 +229,17 @@ defmodule BarkparkWeb.BulldocsIngestController do
         )
 
       {:error, violations} ->
-        ErrorResponse.emit_fields(conn, :unprocessable_entity, %{
-          code: "validation_failed",
-          message: "the doc is not one the reader can render — fix each violation",
-          violations: violations
-        })
+        validation_failed(conn, %{violations: violations})
+
+      {:error, violations, more: more} ->
+        validation_failed(conn, %{violations: violations, more: more})
     end
+  end
+
+  defp validation_failed(conn, fields) do
+    message = "the doc is not one the reader can render — fix each violation"
+    fields = Map.merge(fields, %{code: "validation_failed", message: message})
+    ErrorResponse.emit_fields(conn, :unprocessable_entity, fields)
   end
 
   @doc "The most HTML `POST /v1/plugins/bulldocs/render` answers, in bytes."

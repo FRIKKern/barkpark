@@ -158,7 +158,7 @@
     "limits/terminal-at-the-depth-limit.golden.json": "7baad57b1c3729272e529a8f0b704d550bef27993e8402cee0842087bdbd9445",
     "limits/terminal-one-level-above-the-depth-limit.golden.json": "5071e9ba5465b84b346a3242be6ca7ceab41594a883ce9abdf4a9d86a39a96a7",
     "limits/toc-past-six-levels.golden.json": "1d580b5653eca93828d231cee9c77b77e46ab61733ff206bc27a2f68c125bc6f",
-    "limits/value-too-deep.json": "a3397c888e62c2f1fc923ff3d87017df7ec6c000a0aec0e3a0f495e0fd38c5be",
+    "limits/value-too-deep.json": "b9c9199b3af70fc791bcd49b2f3b5a6b004f165339d9c67b53688bfeac9a70af",
     "locales/en.locale-golden.json": "30bd07f3df2a59a5667c3d5db439211b82e10f1544e658dfe1c28404a2b734c1",
     "locales/nb-NO.locale-golden.json": "2ebcfdd1f220fb74c24c43c18323c968906360d26ea507daa5d4edec72d5c06d",
     "nested-list-carriers.json": "3047c92e72d1722cb65cae040672349b86e0cb933279bc120608b4dea65383f3",
@@ -211,7 +211,7 @@
     "test/support/fixtures/nested-list-carriers.json",
     "test/support/fixtures/portable-doc-limits.json"
   ],
-  "inputs_sha256": "119346de69f1e2d2c5569101cb82170b798bdef7ad963e0281e45d7690388d70",
+  "inputs_sha256": "4b8b0ee2b59a46a2012479e0b2d5feb5bbdc0cb9a01123f37a5f25251f980526",
   "render_version": "422f94794277da6525ec7be8a0cf76f1f41d0dafba59a87c0e9c2a9127423554",
   "stylesheet_sha256": "c69495379132067d89088d86e9a94c56c6a3635b51cd931b50a98a813f2e48ff"
 }

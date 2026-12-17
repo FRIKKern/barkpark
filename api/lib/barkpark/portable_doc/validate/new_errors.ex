@@ -251,10 +251,7 @@ defmodule Barkpark.PortableDoc.Validate.NewErrors do
   end
 
   defp errors(blocks) when is_list(blocks) do
-    case Validate.validate(%{"blocks" => blocks}) do
-      :ok -> []
-      {:error, errors} -> errors
-    end
+    Validate.all_errors(%{"blocks" => blocks})
   end
 
   defp errors(_blocks), do: []

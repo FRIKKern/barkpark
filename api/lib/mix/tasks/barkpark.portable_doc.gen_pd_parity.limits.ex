@@ -44,7 +44,8 @@ defmodule Mix.Tasks.Barkpark.PortableDoc.GenPdParity.Limits do
   (valid), and one level more (`too_deep` at the first path past it). The doc is
   level 1, `blocks` 2, the chart 3, `series` 4, the item 5, `x` 6. Each case is
   `{"name", "doc", "expect"}`, `expect` the `{code, path}` errors as in
-  portable-doc's `fixtures/broken`.
+  portable-doc's `fixtures/broken`. `maxErrors` beside `maxValueDepth` is the
+  error limit (`Validate.max_errors/0`, `MAX_ERRORS`).
   """
   def value_depth do
     max = Barkpark.PortableDoc.Validate.max_value_depth()
@@ -52,6 +53,7 @@ defmodule Mix.Tasks.Barkpark.PortableDoc.GenPdParity.Limits do
     {"limits/value-too-deep.json",
      %{
        "maxValueDepth" => max,
+       "maxErrors" => Barkpark.PortableDoc.Validate.max_errors(),
        "cases" => [
          %{"name" => "series at the value-depth limit", "doc" => chart_at(max), "expect" => []},
          %{

@@ -100,7 +100,7 @@ const SHAPES = [
   {
     name: "value-too-deep.json: cases, each a whole document",
     marks: (value) => Array.isArray(value.cases),
-    keys: ["cases", "maxValueDepth"],
+    keys: ["cases", "maxErrors", "maxValueDepth"],
     documents: (value) => {
       if (!value.cases.every((entry) => onlyKeys(entry, ["doc", "expect", "name"]) && docOf(entry.doc, ["blocks"]))) return null;
       return value.cases.map((entry, index) => [` ${entry.name || index}`, entry.doc.blocks]);
