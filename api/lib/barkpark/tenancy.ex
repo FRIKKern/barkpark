@@ -34,10 +34,11 @@ defmodule Barkpark.Tenancy do
   @spec list_organizations() :: [Organization.t()]
   def list_organizations, do: Repo.all(from o in Organization, order_by: [asc: o.name])
 
-  @doc "Fetch an Organization by slug, or nil."
+  @doc "Fetch an Organization by slug, or nil. A slug that is not text (`SlugText`) is nil, unread."
   @spec get_organization_by_slug(String.t()) :: Organization.t() | nil
-  def get_organization_by_slug(slug) when is_binary(slug),
-    do: Repo.get_by(Organization, slug: slug)
+  def get_organization_by_slug(slug) when is_binary(slug) do
+    if SlugText.text?(slug), do: Repo.get_by(Organization, slug: slug)
+  end
 
   @doc "The seeded default Organization (the migration backfills it), or nil."
   @spec get_default_organization() :: Organization.t() | nil
