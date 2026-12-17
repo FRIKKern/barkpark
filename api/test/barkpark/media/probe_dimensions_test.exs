@@ -121,6 +121,16 @@ defmodule Barkpark.Media.ProbeDimensionsTest do
       assert {:ok, %{width: 7, height: 9}} = Probe.probe(tmp_file!(svg), "image/svg+xml")
     end
 
+    test "an <svg> inside an XML comment is not the root" do
+      svg = ~s(<!-- <svg width="10" height="10"> -->\n<svg width="30" height="40"/>)
+      assert {:ok, %{width: 30, height: 40}} = Probe.probe(tmp_file!(svg), "image/svg+xml")
+    end
+
+    test "a > inside a quoted attribute value does not end the open tag" do
+      svg = ~s(<svg data-label="a>b" data-x='c>d' width="30" height="40"/>)
+      assert {:ok, %{width: 30, height: 40}} = Probe.probe(tmp_file!(svg), "image/svg+xml")
+    end
+
     # R1 P2: no backtracking regex. Each of these is refused after one walk
     # over the 512 KB head.
     test "malformed SVG is refused quickly" do
@@ -187,6 +197,21 @@ defmodule Barkpark.Media.ProbeDimensionsTest do
         tmp_file!([<<0xFF, 0xD8>>, exif_orientation(6), xmp, sof0(400, 300), <<0xFF, 0xD9>>])
 
       assert {:ok, %{width: 300, height: 400}} = Probe.probe(path, "image/jpeg")
+    end
+
+    test "an out-of-range EXIF orientation does not block a later valid one" do
+      for bad <- [0, 9] do
+        path =
+          tmp_file!([
+            <<0xFF, 0xD8>>,
+            exif_orientation(bad),
+            exif_orientation(6),
+            sof0(400, 300),
+            <<0xFF, 0xD9>>
+          ])
+
+        assert {:ok, %{width: 300, height: 400}} = Probe.probe(path, "image/jpeg")
+      end
     end
 
     test "EXIF orientation 1 and 3 keep the raw size" do

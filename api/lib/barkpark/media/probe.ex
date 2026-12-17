@@ -193,7 +193,7 @@ defmodule Barkpark.Media.Probe do
 
   defp exif_orientation(<<"Exif", 0, 0, tiff::binary>>) do
     case tiff_tags(&slice(tiff, &1, &2), [@tiff_orientation]) do
-      {:ok, %{@tiff_orientation => o}} -> o
+      {:ok, %{@tiff_orientation => o}} when o in 1..8 -> o
       _ -> nil
     end
   end
@@ -273,9 +273,16 @@ defmodule Barkpark.Media.Probe do
     end
   end
 
-  # The first `<svg` (any case) followed by whitespace, `>` or `/`.
+  # The first `<svg` (any case) followed by whitespace, `>` or `/`, outside
+  # `<!-- ... -->` comments.
   defp svg_open_tag(bin, from) do
-    case :binary.match(bin, ["<s", "<S"], scope: {from, byte_size(bin) - from}) do
+    case :binary.match(bin, ["<s", "<S", "<!--"], scope: {from, byte_size(bin) - from}) do
+      {pos, 4} ->
+        case :binary.match(bin, "-->", scope: {pos + 4, byte_size(bin) - pos - 4}) do
+          {end_pos, 3} -> svg_open_tag(bin, end_pos + 3)
+          :nomatch -> :error
+        end
+
       {pos, 2} ->
         rest = binary_part(bin, pos + 1, byte_size(bin) - pos - 1)
 
@@ -297,9 +304,25 @@ defmodule Barkpark.Media.Probe do
   defp svg_tag_body(rest) do
     window = binary_part(rest, 0, min(byte_size(rest), @svg_tag_bytes))
 
-    case :binary.match(window, ">") do
-      {end_pos, 1} -> {:ok, binary_part(window, 0, end_pos)}
-      :nomatch -> :error
+    case svg_tag_end(window, 0, nil) do
+      nil -> :error
+      end_pos -> {:ok, binary_part(window, 0, end_pos)}
+    end
+  end
+
+  # Offset of the first `>` outside a quoted attribute value.
+  defp svg_tag_end(window, i, quote) do
+    case window do
+      <<_::binary-size(i), c, _::binary>> ->
+        cond do
+          quote == nil and c == ?> -> i
+          quote == nil and c in [?", ?'] -> svg_tag_end(window, i + 1, c)
+          c == quote -> svg_tag_end(window, i + 1, nil)
+          true -> svg_tag_end(window, i + 1, quote)
+        end
+
+      _ ->
+        nil
     end
   end
 
