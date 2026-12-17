@@ -41,11 +41,17 @@ defmodule Barkpark.StudioChat.Recorder.RestoredAsks do
         state
 
       ids ->
-        state = %{state | pending_asks: MapSet.union(asks, MapSet.new(ids))}
+        leases = asking_leases(session_id, ids)
+        owners = Map.new(Enum.reverse(leases))
+        restored = MapSet.new(ids, &{&1, Map.get(owners, &1)})
+        state = %{state | pending_asks: MapSet.union(asks, restored)}
 
-        case asking_lease(session_id, ids) do
-          nil -> state
-          lease_id -> Map.merge(state, %{runtime_lease: lease_id, runtime_turn_open?: true})
+        case leases do
+          [] ->
+            state
+
+          [{_, lease_id} | _] ->
+            Map.merge(state, %{runtime_lease: lease_id, runtime_turn_open?: true})
         end
     end
   end
@@ -62,16 +68,15 @@ defmodule Barkpark.StudioChat.Recorder.RestoredAsks do
     |> Repo.all()
   end
 
-  defp asking_lease(session_id, ids) do
+  defp asking_leases(session_id, ids) do
     from(e in ExecutionEvent,
       join: l in ExecutionLease,
       on: l.id == e.lease_id,
       where: l.session_id == ^session_id and e.kind == "approval_requested",
       where: fragment("?->>'approval_id'", e.payload) in ^ids,
       order_by: [desc: l.inserted_at, desc: e.inserted_at],
-      limit: 1,
-      select: l.id
+      select: {fragment("?->>'approval_id'", e.payload), l.id}
     )
-    |> Repo.one()
+    |> Repo.all()
   end
 end
