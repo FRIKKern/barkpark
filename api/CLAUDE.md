@@ -67,9 +67,9 @@ Sanity's `drafts.` prefix convention (api-v1.md §6) — `Content.publish_docume
 
 ## PubSub topics
 
-After every mutation `Content` broadcasts (content/broadcast.ex — `tap_broadcast` / `broadcast_document_mutation`):
+For each document mutation, `Content` broadcasts to `doc:ws:#{normalized_workspace_id}:#{dataset}:#{type}:#{published_id}` and exactly one list topic.
 
-- `"documents:#{dataset}"` — global per-dataset stream (legacy, untouched)
-- `"documents:ws:#{workspace_id}:#{dataset}"` — additive workspace-scoped stream (only if the doc carries `workspace_id`)
+- Shared documents (`workspace_id == nil`) use `documents:#{dataset}`.
+- Workspace-owned documents use `documents:ws:#{workspace_id}:#{dataset}`.
 
-`/v1/data/listen/:dataset` streams these as SSE. Task mutations emit `mutation_events` rows — 17 kinds: `task.{claimed,closed,compacted,compaction_restored,criterion,discharged,engagement_lapsed,landed,lease_expired,lease_renewed,mutated,pulse,referenced,relabeled,released,reparented,staged}` (`tasks.ex`, `tasks/landed.ex`, `tasks/renew.ex`, `tasks/ttl_sweeper.ex`, `tasks/compactor.ex`). The `@event_task_*` attributes own this roster — EMITTED names only, never verbs like `task.get`; `scripts/roster-drift-check.sh` re-derives and diffs this line. A consumer on a stale subset drops kinds silently.
+`/v1/data/listen/:dataset` streams list events as SSE. Task mutations emit `mutation_events` rows — 17 kinds: `task.{claimed,closed,compacted,compaction_restored,criterion,discharged,engagement_lapsed,landed,lease_expired,lease_renewed,mutated,pulse,referenced,relabeled,released,reparented,staged}` (`tasks.ex`, `tasks/landed.ex`, `tasks/renew.ex`, `tasks/ttl_sweeper.ex`, `tasks/compactor.ex`). The `@event_task_*` attributes own this roster — EMITTED names only, never verbs like `task.get`; `scripts/roster-drift-check.sh` re-derives and diffs this line. A consumer on a stale subset drops kinds silently.
