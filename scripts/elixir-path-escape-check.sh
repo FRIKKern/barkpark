@@ -433,6 +433,7 @@ js/packages/react/src/blocks/core.ts
 js/packages/react/tests/fixtures/**
 scripts/async_env_seam_scan.exs
 scripts/check-deployyml-filters.sh
+scripts/desk-rig-local/seed.exs
 scripts/pds-door-census.sh
 scripts/pds-elixir-receipt-census.exs
 scripts/pds-live-hetzner-placement-group.sh
