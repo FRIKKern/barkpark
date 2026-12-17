@@ -105,11 +105,37 @@ defmodule BarkparkWeb.TasksBlockedNoticeDatasetTest do
     end
   end
 
-  describe "an unbound token naming no dataset (control)" do
-    test "still gets the other dataset's blocker by doc_id", ctx do
+  describe "an unbound token (control)" do
+    test "still gets the other dataset's blocker by doc_id when naming no dataset", ctx do
       conn = bearer(ctx.ws, [])
 
       for {door, raw} <- claim_then_block(conn, ctx, "w-unbound") do
+        notice = blocked_notice(raw, ctx.t.doc_id)
+        assert notice, "#{door} dropped blocked_while_claimed"
+        assert notice["blockers"] == [ctx.p.doc_id]
+        refute Map.has_key?(notice, "blockers_outside_dataset")
+      end
+    end
+
+    test "still gets the other dataset's blocker by doc_id even when passing ?dataset=", ctx do
+      conn = bearer(ctx.ws, [])
+      worker = "w-unbound-qs"
+      claim(conn, ctx.t.doc_id, worker)
+      {:ok, _} = Tasks.add_dep(ctx.t, ctx.p, "blocks", nil)
+
+      prime_raw =
+        conn |> get("/v1/tasks/prime?worker=#{worker}&dataset=#{@own}") |> response(200)
+
+      renew_raw =
+        conn
+        |> put_req_header("content-type", "application/json")
+        |> post(
+          "/v1/tasks/#{ctx.t.doc_id}/claim?dataset=#{@own}",
+          Jason.encode!(%{worker_id: worker})
+        )
+        |> response(200)
+
+      for {door, raw} <- [prime: prime_raw, renew: renew_raw] do
         notice = blocked_notice(raw, ctx.t.doc_id)
         assert notice, "#{door} dropped blocked_while_claimed"
         assert notice["blockers"] == [ctx.p.doc_id]

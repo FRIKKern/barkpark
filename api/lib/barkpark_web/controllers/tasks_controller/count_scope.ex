@@ -22,6 +22,7 @@ defmodule BarkparkWeb.TasksController.CountScope do
 
   import Ecto.Query, only: [from: 2]
 
+  alias Barkpark.Auth.ApiToken
   alias Barkpark.Content.Document
   alias Barkpark.{Repo, Tasks}
   alias Barkpark.Tasks.Edge
@@ -62,14 +63,15 @@ defmodule BarkparkWeb.TasksController.CountScope do
 
   @doc """
   The `blocked_while_claimed` notice for `task`, as a 0- or 1-item list.
-  Held to a dataset (task-5a02924e469a41d9), `blockers` names only that
-  dataset's blockers and `blockers_outside_dataset` counts the rest, so a task
-  blocked only from outside still reads as blocked without the other row's
-  id. A caller naming no dataset gets every id and no count, as before.
+  For a dataset-bound token (task-5a02924e469a41d9), `blockers` names only
+  that token's bound dataset's blockers and `blockers_outside_dataset` counts
+  the rest, so a task blocked only from outside still reads as blocked without
+  the other row's id. An unbound caller (even one passing `?dataset=...`) gets
+  every id and no count, as before.
   """
   @spec blocked_notices(Document.t(), Plug.Conn.t()) :: [map()]
   def blocked_notices(%Document{} = task, %Plug.Conn{} = conn) do
-    held = dataset(conn)
+    held = bound_dataset(conn)
 
     case Tasks.unsatisfied_blockers(task.id, held) do
       {[], 0} ->
@@ -108,6 +110,11 @@ defmodule BarkparkWeb.TasksController.CountScope do
 
     Map.new(docs, fn d -> {d.id, {Map.get(out, d.id, 0), Map.get(inbound, d.id, 0)}} end)
   end
+
+  defp bound_dataset(%Plug.Conn{assigns: %{api_token: token}}),
+    do: ApiToken.bound_dataset(token)
+
+  defp bound_dataset(%Plug.Conn{}), do: nil
 
   defp dataset(%Plug.Conn{params: %{"dataset" => d}}) when is_binary(d) and d != "", do: d
   defp dataset(%Plug.Conn{}), do: nil
