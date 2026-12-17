@@ -1,0 +1,144 @@
+{
+  "renderer": "pdrender-wasm",
+  "compare": "text",
+  "pack_stamp": "b96874c7c166ae6fa9e4a2531c34ee2e9557e3c224a941ba9f19295f4dcf87fd",
+  "ran_at_sha": "c323635f43bdd2732d6b48efc2b6d6825bb7d4d6",
+  "rows": [
+    {
+      "type": "arrayOf",
+      "status": "pass"
+    },
+    {
+      "type": "chat-approval",
+      "status": "pass"
+    },
+    {
+      "type": "chat-plan",
+      "status": "pass"
+    },
+    {
+      "type": "chat-question",
+      "status": "pass"
+    },
+    {
+      "type": "chat-thinking",
+      "status": "pass"
+    },
+    {
+      "type": "chat-todo",
+      "status": "pass"
+    },
+    {
+      "type": "chat-tool-diff",
+      "status": "pass"
+    },
+    {
+      "type": "codelist",
+      "status": "pass"
+    },
+    {
+      "type": "composite",
+      "status": "pass"
+    },
+    {
+      "type": "criteria-progress",
+      "status": "pass"
+    },
+    {
+      "type": "embed",
+      "status": "pass"
+    },
+    {
+      "type": "field-boolean",
+      "status": "pass"
+    },
+    {
+      "type": "field-color",
+      "status": "pass"
+    },
+    {
+      "type": "field-datetime",
+      "status": "pass"
+    },
+    {
+      "type": "field-image",
+      "status": "pass"
+    },
+    {
+      "type": "field-number",
+      "status": "pass"
+    },
+    {
+      "type": "field-reference",
+      "status": "pass"
+    },
+    {
+      "type": "field-select",
+      "status": "pass"
+    },
+    {
+      "type": "field-slug",
+      "status": "pass"
+    },
+    {
+      "type": "field-string",
+      "status": "pass"
+    },
+    {
+      "type": "field-text",
+      "status": "pass"
+    },
+    {
+      "type": "form",
+      "status": "pass"
+    },
+    {
+      "type": "localizedText",
+      "status": "pass"
+    },
+    {
+      "type": "paper-links",
+      "status": "pass"
+    },
+    {
+      "type": "pre-gate-badge",
+      "status": "pass"
+    },
+    {
+      "type": "questionnaire",
+      "status": "pass"
+    },
+    {
+      "type": "roadmap",
+      "status": "pass"
+    },
+    {
+      "type": "route",
+      "status": "pass"
+    },
+    {
+      "type": "sheet",
+      "status": "pass"
+    },
+    {
+      "type": "status-legend",
+      "status": "pass"
+    },
+    {
+      "type": "task-board",
+      "status": "pass"
+    },
+    {
+      "type": "task-detail",
+      "status": "pass"
+    },
+    {
+      "type": "task-list",
+      "status": "pass"
+    },
+    {
+      "type": "tasks",
+      "status": "pass"
+    }
+  ]
+}

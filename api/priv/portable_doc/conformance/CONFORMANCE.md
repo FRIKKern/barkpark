@@ -16,6 +16,12 @@ conformance/<renderer>.json ◄── { renderer, compare, pack_stamp, ran_at_sh
 | pdrender WASM blob | `pdrender-wasm.json` | `cmd/pdrender-wasm/conformance.mjs` | text | pdrender-wasm |
 | Mobile (React Native) | `mobile.json` | `apps/mobile/__tests__/conformance.test.tsx` | text | mobile |
 
+## Which pack to run
+
+The public pack covers 29 core blocks, 6 developer-docs blocks and 11 data-viz
+blocks. In Barkpark, all six runners also check the separate app pack. Each
+tree has its own stamp and one row per block golden for each renderer.
+
 ## Run
 
 Every runner checks by default: it renders the pack and fails if any row, the
@@ -45,14 +51,14 @@ report, or strict mode.
   let the host paint the reader HTML into the fleet hole. A pass there proves the
   frame, not a canvas renderer.
 - `reference: true` (Elixir only): the goldens are this renderer's output
-  (`gen_pd_parity`, `render_block(input, %{style: :article})`), so 80/80 is by
+  (`gen_pd_parity`, `render_block(input, %{style: :article})`), so 46/46 public passes are by
   construction. The row checks the normaliser and the pack, not the reader.
 
 ## `dom`: the normalised shape
 
 Both the golden's `expectedHtml` and the renderer's output go through the same
 projection. JS: `conformance.mjs` `shapeOf` over any DOM (jsdom, happy-dom).
-Elixir: `Conformance.shape/1` over LazyHTML. They agree on all 80 goldens.
+Elixir: `Conformance.shape/1` over LazyHTML. They agree on all 46 public goldens.
 One parser gap: happy-dom (the React runner) keeps a newline right after
 `<pre>` that the HTML parser drops; no golden starts a `pre` with one.
 

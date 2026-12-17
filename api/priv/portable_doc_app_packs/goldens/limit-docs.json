@@ -1,0 +1,287 @@
+{
+  "_comment": "PortableDoc render limits. `docs`: worst-case docs every reader renders under its time bound. `edges`: small docs at and past each limit; gen_pd_parity renders each into goldens/limits/. Macros: {\"$repeat\": n, \"of\": x} is a list of n copies; {\"$text\": s, \"times\": n} is s repeated; {\"$concat\": [...]} joins lists or strings; {\"$nest\": n, \"wrap\": w, \"leaf\": x} puts x in w's \"$hole\" n times.",
+  "docs": [
+    {
+      "doc": {
+        "snapshot": {
+          "merges": {
+            "$repeat": 400,
+            "of": [
+              0,
+              0,
+              100,
+              100
+            ]
+          },
+          "rows": [
+            [
+              "a",
+              "b"
+            ]
+          ]
+        },
+        "type": "sheet"
+      },
+      "name": "sheet"
+    },
+    {
+      "doc": {
+        "polyline": {
+          "$concat": [
+            {
+              "$text": "~",
+              "times": 60000
+            },
+            "???"
+          ]
+        },
+        "type": "route"
+      },
+      "name": "route"
+    },
+    {
+      "doc": {
+        "input": {
+          "file_path": "f",
+          "new_string": {
+            "$text": "b\n",
+            "times": 2000
+          },
+          "old_string": {
+            "$text": "a\n",
+            "times": 2000
+          }
+        },
+        "type": "chat-tool-diff"
+      },
+      "name": "tool diff"
+    },
+    {
+      "doc": {
+        "input": {
+          "edits": {
+            "$repeat": 5,
+            "of": {
+              "new_string": {
+                "$text": "b\n",
+                "times": 2000
+              },
+              "old_string": {
+                "$text": "a\n",
+                "times": 2000
+              }
+            }
+          },
+          "file_path": "f"
+        },
+        "type": "chat-tool-diff"
+      },
+      "name": "multi edit"
+    },
+    {
+      "doc": {
+        "snapshot": {
+          "merges": {
+            "$repeat": 20000,
+            "of": [
+              0,
+              0,
+              50,
+              50
+            ]
+          },
+          "rows": {
+            "$repeat": 50,
+            "of": {
+              "$repeat": 50,
+              "of": "a"
+            }
+          }
+        },
+        "type": "sheet"
+      },
+      "name": "many merges"
+    }
+  ],
+  "edges": [
+    {
+      "doc": {
+        "polyline": "_p~iF~ps|U_ulLnnqC~~~~~~??",
+        "type": "route"
+      },
+      "name": "route value of seven groups"
+    },
+    {
+      "doc": {
+        "polyline": "_p~iF~ps|U_ulLnnqC~~~~~~~??",
+        "type": "route"
+      },
+      "name": "route value past seven groups"
+    },
+    {
+      "doc": {
+        "snapshot": {
+          "merges": [
+            [
+              0,
+              0,
+              4,
+              2
+            ],
+            [
+              0,
+              2,
+              1,
+              2
+            ]
+          ],
+          "rows": [
+            [
+              "a",
+              "b",
+              "c",
+              "d"
+            ],
+            [
+              "e"
+            ],
+            [
+              "f"
+            ],
+            [
+              "g"
+            ]
+          ]
+        },
+        "type": "sheet"
+      },
+      "name": "sheet merges on a ragged sheet"
+    },
+    {
+      "doc": {
+        "snapshot": {
+          "merges": [
+            [
+              0,
+              0,
+              2,
+              2
+            ],
+            [
+              0,
+              0,
+              1,
+              2
+            ]
+          ],
+          "rows": [
+            [
+              "a",
+              "b"
+            ],
+            [
+              "c",
+              "d"
+            ]
+          ]
+        },
+        "type": "sheet"
+      },
+      "name": "sheet merge past the cells left"
+    },
+    {
+      "doc": {
+        "snapshot": {
+          "merges": [
+            [
+              1,
+              1,
+              3,
+              1
+            ]
+          ],
+          "rows": [
+            [
+              "a",
+              "b"
+            ],
+            [
+              "c"
+            ],
+            [
+              "d",
+              "e"
+            ],
+            [
+              "f",
+              "g"
+            ]
+          ]
+        },
+        "type": "sheet"
+      },
+      "name": "sheet merge with no stored origin"
+    },
+    {
+      "doc": {
+        "snapshot": {
+          "merges": [
+            [
+              0,
+              0,
+              4,
+              1
+            ]
+          ],
+          "rows": [
+            [
+              "a",
+              "b"
+            ],
+            [],
+            [],
+            []
+          ]
+        },
+        "type": "sheet"
+      },
+      "name": "sheet merge down empty rows"
+    },
+    {
+      "doc": {
+        "snapshot": {
+          "merges": [
+            [
+              0,
+              0,
+              1,
+              2
+            ],
+            [
+              0,
+              0,
+              1,
+              3
+            ]
+          ],
+          "rows": [
+            [
+              "a",
+              "b",
+              "c",
+              "d"
+            ],
+            [
+              "e",
+              "f",
+              "g",
+              "h"
+            ]
+          ]
+        },
+        "type": "sheet"
+      },
+      "name": "sheet merges sharing an origin"
+    }
+  ]
+}

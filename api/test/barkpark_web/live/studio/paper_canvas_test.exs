@@ -347,7 +347,7 @@ defmodule BarkparkWeb.Studio.StudioLive.PaperCanvasTest do
 
       for type <- ~w(chat-approval chat-plan chat-question chat-thinking chat-todo chat-tool-diff) do
         block =
-          "../../../../priv/portable_doc/goldens/blocks/#{type}.golden.json"
+          "../../../../priv/portable_doc_app_packs/goldens/blocks/#{type}.golden.json"
           |> Path.expand(__DIR__)
           |> File.read!()
           |> Jason.decode!()

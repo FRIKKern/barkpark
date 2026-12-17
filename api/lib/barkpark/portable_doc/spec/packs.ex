@@ -36,6 +36,7 @@ defmodule Barkpark.PortableDoc.Spec.Packs do
   @app_dir Path.expand("../../../../priv/portable_doc_app_packs", __DIR__)
 
   def core, do: @core
+  def public_names, do: Map.keys(@public)
   def names, do: Map.keys(@all)
   def fetch!(name), do: Map.fetch!(@all, name)
 

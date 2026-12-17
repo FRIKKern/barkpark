@@ -5,6 +5,11 @@ import { join } from "node:path";
 
 export const HERE = import.meta.dirname ?? __dirname;
 export const PACK = join(HERE, "..", "goldens");
+// Barkpark runners opt in to both trees. The synced public pack also runs on its own.
+export const BARKPARK_PACKS = [
+  { name: "public", pack: PACK },
+  { name: "app", pack: join(HERE, "..", "..", "portable_doc_app_packs", "goldens") },
+];
 export const MISSING = Symbol("missing");
 export const UNCHECKED = Symbol("unchecked");
 
@@ -343,7 +348,7 @@ export async function conform({ renderer, compare, judge, pack = PACK }) {
   return { renderer, compare, pack_stamp: stamp, ran_at_sha: headSha(), rows };
 }
 
-export const reportPath = (renderer) => join(HERE, `${renderer}.json`);
+export const reportPath = (renderer, pack = PACK) => join(pack, "..", "conformance", `${renderer}.json`);
 
 export function settle(report, { write = false, strict = false, path = reportPath(report.renderer) } = {}) {
   const problems = [];
@@ -369,16 +374,20 @@ export function counts(report) {
 
 export const modeFromEnv = (env = process.env) => ({ write: env.CONFORMANCE_WRITE === "1", strict: env.CONFORMANCE_STRICT === "1" });
 
-export async function cli(options) {
-  try {
-    const report = await conform(options);
-    const problems = settle(report, modeFromEnv());
-    const c = counts(report);
-    console.log(`${report.renderer}: ${c.pass} pass, ${c.fail} fail, ${c.missing} missing, ${c.unchecked} unchecked of ${report.rows.length}`);
-    for (const p of problems) console.error(p);
-    process.exitCode = problems.length ? 1 : 0;
-  } catch (e) {
-    console.error(`${options.renderer}: ${e.message}`);
-    process.exitCode = 1;
+export async function cli(runs) {
+  process.exitCode = 0;
+  for (const options of Array.isArray(runs) ? runs : [runs]) {
+    const { renderer, pack = PACK } = options;
+    try {
+      const report = await conform(options);
+      const problems = settle(report, { ...modeFromEnv(), path: reportPath(renderer, pack) });
+      const c = counts(report);
+      console.log(`${renderer} (${pack}): ${c.pass} pass, ${c.fail} fail, ${c.missing} missing, ${c.unchecked} unchecked of ${report.rows.length}`);
+      for (const p of problems) console.error(p);
+      if (problems.length) process.exitCode = 1;
+    } catch (e) {
+      console.error(`${renderer} (${pack}): ${e.message}`);
+      process.exitCode = 1;
+    }
   }
 }

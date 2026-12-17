@@ -1,4 +1,4 @@
-import { diffWords, goldenWords, htmlText, loadLimits } from "../../api/priv/portable_doc/conformance/conformance.mjs";
+import { BARKPARK_PACKS, diffWords, goldenWords, htmlText, loadLimits } from "../../api/priv/portable_doc/conformance/conformance.mjs";
 import { loadRenderTUI } from "./load.mjs";
 
 const DOC_MS = 1000;
@@ -40,7 +40,9 @@ function stringify(root) {
 }
 
 const render = await loadRenderTUI();
-const { edges, docs } = loadLimits();
+const limits = BARKPARK_PACKS.map(({ pack }) => loadLimits(pack));
+const edges = limits.flatMap((l) => l.edges);
+const docs = limits.flatMap((l) => l.docs);
 let failed = 0;
 
 for (const edge of edges) {

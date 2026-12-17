@@ -8,8 +8,8 @@ defmodule Barkpark.BpmlStoredDocuments do
   @root Path.expand("../../..", __DIR__)
 
   @sources [
-    {"api/priv/portable_doc/goldens/blocks/*.golden.json", :golden},
-    {"api/priv/portable_doc/goldens/limits/*.golden.json", :golden},
+    {"api/priv/{portable_doc,portable_doc_app_packs}/goldens/blocks/*.golden.json", :golden},
+    {"api/priv/{portable_doc,portable_doc_app_packs}/goldens/limits/*.golden.json", :golden},
     {"api/test/support/fixtures/bpml/*.json", :blocks}
   ]
 
@@ -31,13 +31,11 @@ defmodule Barkpark.BpmlStoredDocuments do
     end
   end
 
-  @doc "The input block of `api/priv/portable_doc/goldens/blocks/<name>.golden.json`."
+  @doc "Read a block golden from its public or private pack."
   @spec golden(String.t()) :: map()
   def golden(name) do
-    @root
-    |> Path.join("api/priv/portable_doc/goldens/blocks/#{name}.golden.json")
-    |> File.read!()
-    |> Jason.decode!()
-    |> Map.fetch!("input")
+    pattern = "api/priv/{portable_doc,portable_doc_app_packs}/goldens/blocks/#{name}.golden.json"
+    [path] = Path.wildcard(Path.join(@root, pattern))
+    path |> File.read!() |> Jason.decode!() |> Map.fetch!("input")
   end
 end

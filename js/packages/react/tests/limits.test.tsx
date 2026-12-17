@@ -3,6 +3,7 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { Window } from 'happy-dom'
 import {
+  BARKPARK_PACKS,
   diffShapes,
   loadLimits,
   shapeOf,
@@ -21,9 +22,8 @@ function nodesOf(html: string): NodeList {
     : doc.body.childNodes) as unknown as NodeList
 }
 
-const { edges, docs } = loadLimits()
-
-describe('@barkpark/react answers each render limit like the reference', () => {
+describe.each(BARKPARK_PACKS)('@barkpark/react render limits for the $name pack', ({ pack }) => {
+  const { edges, docs } = loadLimits(pack)
   it.each(edges.map((e) => [e.name, e] as const))('edge: %s', (_name, edge) => {
     expect(
       diffShapes(shapeOf(nodesOf(render(edge.input))), shapeOf(nodesOf(edge.expectedHtml))),

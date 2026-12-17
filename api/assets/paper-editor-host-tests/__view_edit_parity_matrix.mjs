@@ -83,7 +83,7 @@ const text = (value) => [{ type: "text", value }];
 const para = (id, value) => ({ id, type: "paragraph", content: text(value) });
 const SPECIALTY_TYPES = ["api-endpoint", "bar-chart", "code-tabs", "criteria-progress", "gauge-list", "route"];
 const specialtyFixture = (type) => ({
-  ...JSON.parse(readFileSync(join(REPO, "api/priv/portable_doc/goldens/blocks", `${type}.golden.json`), "utf8")).input,
+  ...JSON.parse(readFileSync(join(REPO, "api/test/support/fixtures/pd-parity", `${type}.golden.json`), "utf8")).input,
   id: `specialty-${type}`,
 });
 

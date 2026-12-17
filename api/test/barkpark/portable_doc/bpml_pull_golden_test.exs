@@ -13,7 +13,10 @@ defmodule Barkpark.PortableDoc.BpmlPullGoldenTest do
   alias Barkpark.PortableDoc.Bpml
 
   @golden Path.expand("../../support/fixtures/bpml_pull_golden.json", __DIR__)
-  @blocks Path.expand("../../../priv/portable_doc/goldens/blocks/*.golden.json", __DIR__)
+  @blocks Path.expand(
+            "../../../priv/{portable_doc,portable_doc_app_packs}/goldens/blocks/*.golden.json",
+            __DIR__
+          )
 
   # Why this test fails, and what a printer change must bring with it.
   @rule """

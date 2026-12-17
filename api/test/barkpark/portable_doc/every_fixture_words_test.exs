@@ -28,7 +28,9 @@ defmodule Barkpark.PortableDoc.EveryFixtureWordsTest do
   # once as an edge in limit-docs.json and once as its golden (task-11bbe4b4ae8c85f4);
   # 201 since the pack gained the ten place goldens and the five seam 2 op goldens (15
   # new documents; the op goldens' other sides repeat a place golden, read once).
-  @documents 201
+  # The public and app locale inputs now form two distinct documents.
+  # The nested fence refusal covers both a public video and a private embed.
+  @documents 203
 
   @callout_documents [
     "blocks/callout",
@@ -130,7 +132,8 @@ defmodule Barkpark.PortableDoc.EveryFixtureWordsTest do
     "limits/sheet-merges-sharing-an-origin" => "block:sheet",
     "limits/tabs-at-the-depth-limit" => "block:tabs",
     "limits/tabs-one-level-above-the-depth-limit" => "block:tabs",
-    "locales/en.locale-golden" => "block:form",
+    "locales/en.locale-golden" => "block:heatmap",
+    "app/locales/en.locale-golden" => "block:form",
     "ops/patch-card-body after" => "block:heading",
     "ops/patch-card-body before" => "block:heading"
   }
@@ -146,7 +149,7 @@ defmodule Barkpark.PortableDoc.EveryFixtureWordsTest do
 
   # {block type, field} => why the printout may lack that field's words. Empty: the
   # one fixture whose callout has a `text` field (task-04de6fc749b11380) is refused
-  # for its form block, so no checked document needs a skip.
+  # for its heatmap block, so no checked document needs a skip.
   @skipped %{}
 
   # Document name => the skipped fields that hid a word in it.

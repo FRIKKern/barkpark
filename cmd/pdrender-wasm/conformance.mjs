@@ -1,4 +1,4 @@
-import { MISSING, cli, columnMajorText, columnWiseText, diffEquation, diffFigureWords, diffTabSections, diffTrackedEyebrow, diffWords, diffWordsSplitPunctuation, diffWordsUnordered, goldenWords, htmlText, loadPack, pdrenderStructuralVerdict, tabPanelWords } from "../../api/priv/portable_doc/conformance/conformance.mjs";
+import { BARKPARK_PACKS, MISSING, cli, columnMajorText, columnWiseText, diffEquation, diffFigureWords, diffTabSections, diffTrackedEyebrow, diffWords, diffWordsSplitPunctuation, diffWordsUnordered, goldenWords, htmlText, loadPack, pdrenderStructuralVerdict, tabPanelWords } from "../../api/priv/portable_doc/conformance/conformance.mjs";
 import { loadRenderTUI } from "./load.mjs";
 
 const render = await loadRenderTUI();
@@ -62,5 +62,5 @@ function duelAssociationDiff(text, input) {
 }
 
 assertStructuralMutants();
-await cli({ renderer: "pdrender-wasm", compare: "text", judge });
+await cli(BARKPARK_PACKS.map(({ pack }) => ({ renderer: "pdrender-wasm", compare: "text", pack, judge })));
 process.exit();

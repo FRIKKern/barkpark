@@ -1,16 +1,16 @@
 defmodule Mix.Tasks.Barkpark.PortableDoc.GenPdParity.Pack do
   @moduledoc """
-  The PortableDoc **golden pack**: one directory holding everything a renderer or
+  The PortableDoc **golden pack**: the fixtures a renderer or
   editor outside Barkpark proves itself against, written by
   `MIX_ENV=test mix barkpark.portable_doc.gen_pd_parity` into
   `api/priv/portable_doc/goldens/`:
 
       stamp.json                       render version, CSS, portable_doc gettext and input hashes, file hashes
-      blocks/<type>.golden.json        the 80 per-type goldens (GenPdParity.build/1)
+      blocks/<type>.golden.json        the public per-type goldens (GenPdParity.build/1)
       locales/<locale>.locale-golden.json   one per known locale (GenPdParity.build_locale/1)
       pages/<theme>-<locale>.html      a full /papers reader page holding every in-scope type
       fragments.json                   type → the reader HTML the canvas paints into its fleet hole
-      email.html                       the :email golden (GenGoldenEmail.render/0)
+      email.html                       public block inputs rendered with the :email style
       css/paper-surface.css            the served (comment-stripped) surface stylesheet
       css/code-tokens.css              the served code-token rules
       css/place.css                    responsive placement rules for article sections
@@ -21,6 +21,9 @@ defmodule Mix.Tasks.Barkpark.PortableDoc.GenPdParity.Pack do
       limit-docs.json, limits/         the shared render limits (GenPdParity.Limits)
       canvas-forbidden-classes.json    reader literals the canvas JS must never write
       i18n/paper-canvas.<locale>.json  StudioLocale.component_strings(:paper_canvas)
+
+  The app packs and the render-only pre-gate badge live in a separate
+  `priv/portable_doc_app_packs/goldens/` tree with their own stamp.
 
   `build/0` is pure over the repo, so `golden_pack_test.exs` regenerates it in
   memory and compares bytes, `stamp.json` included. The stamp names only what
@@ -34,13 +37,13 @@ defmodule Mix.Tasks.Barkpark.PortableDoc.GenPdParity.Pack do
   alias Barkpark.PortableDoc.Patch
   alias Barkpark.PortableDoc.Render
   alias Barkpark.PortableDoc.Render.Stylesheet
+  alias Barkpark.PortableDoc.Spec.Packs
   alias BarkparkWeb.StudioLocale
   alias Mix.Tasks.Barkpark.PortableDoc.GenGoldenEmail
   alias Mix.Tasks.Barkpark.PortableDoc.GenPdParity
   alias Mix.Tasks.Barkpark.PortableDoc.GenPdParity.Limits
 
   @api Path.expand("../../..", __DIR__)
-  @dir Path.join(@api, "priv/portable_doc/goldens")
   @surface Path.join(@api, "assets/paper-surface")
   @carriers Path.join(@api, "test/support/fixtures/nested-list-carriers.json")
   @from_markdown Path.join(@api, "test/support/fixtures/from-markdown.json")
@@ -52,6 +55,7 @@ defmodule Mix.Tasks.Barkpark.PortableDoc.GenPdParity.Pack do
 
   @inputs Enum.sort(
             [
+              "lib/barkpark/portable_doc/spec/packs.ex",
               "lib/mix/tasks/barkpark.portable_doc.gen_golden_email.ex",
               "lib/mix/tasks/barkpark.portable_doc.gen_pd_parity.ex",
               "lib/mix/tasks/barkpark.portable_doc.gen_pd_parity.limits.ex",
@@ -78,7 +82,16 @@ defmodule Mix.Tasks.Barkpark.PortableDoc.GenPdParity.Pack do
   def locales, do: Enum.sort(Barkpark.Tenancy.known_locales())
 
   @doc "The pack directory."
-  def dir, do: @dir
+  def dir(scope \\ :public)
+  def dir(:public), do: Path.join(@api, "priv/portable_doc/goldens")
+  def dir(:app), do: Path.join(@api, "priv/portable_doc_app_packs/goldens")
+
+  def types(:public) do
+    optional = Enum.flat_map(Packs.public_names(), &elem(Packs.fetch!(&1), 1))
+    Enum.sort(Packs.core() ++ optional)
+  end
+
+  def types(:app), do: GenPdParity.types() -- types(:public)
 
   @doc """
   The 14 edit verbs: the six block-list Patch ops, the three editor intents
@@ -100,24 +113,28 @@ defmodule Mix.Tasks.Barkpark.PortableDoc.GenPdParity.Pack do
   end
 
   @doc "Every pack file as `%{relative path => bytes}`, `stamp.json` included."
-  def build do
-    files = files()
+  def build(scope \\ :public) do
+    files = files(scope)
     Map.put(files, "stamp.json", json(stamp(files)))
   end
 
-  @doc "Replace the pack directory's contents with `build/0`."
+  @doc "Replace both generated trees, including removal of stale cases."
   def write! do
     start_endpoint()
-    files = build()
-    File.rm_rf!(@dir)
 
-    for {path, bytes} <- files do
-      target = Path.join(@dir, path)
-      File.mkdir_p!(Path.dirname(target))
-      File.write!(target, bytes)
+    for scope <- [:public, :app] do
+      files = build(scope)
+      root = dir(scope)
+      File.rm_rf!(root)
+
+      for {path, bytes} <- files do
+        target = Path.join(root, path)
+        File.mkdir_p!(Path.dirname(target))
+        File.write!(target, bytes)
+      end
+
+      Mix.shell().info("gen_pd_parity: #{map_size(files)} file(s) in #{root}")
     end
-
-    Mix.shell().info("gen_pd_parity: golden pack — #{map_size(files)} file(s) in #{@dir}")
   end
 
   # The reader layout reads the endpoint's URL config; a test run has it started.
@@ -152,45 +169,53 @@ defmodule Mix.Tasks.Barkpark.PortableDoc.GenPdParity.Pack do
     }
   end
 
-  defp files do
+  defp files(scope) do
+    types = types(scope)
+    limits = Limits.fixture_for(types)
+
     Map.new(
       Enum.concat([
-        Enum.map(
-          GenPdParity.types(),
-          &{"blocks/#{GenPdParity.filename(&1)}", json(GenPdParity.build(&1))}
-        ),
-        Enum.map(
-          locales(),
-          &{"locales/#{GenPdParity.locale_filename(&1)}", json(GenPdParity.build_locale(&1))}
-        ),
+        Enum.map(types, &{"blocks/#{GenPdParity.filename(&1)}", json(GenPdParity.build(&1))}),
+        Enum.map(locales(), fn locale ->
+          {"locales/#{GenPdParity.locale_filename(locale)}",
+           json(GenPdParity.build_locale(locale, types))}
+        end),
         for(
           locale <- locales(),
           theme <- @themes,
-          do: {"pages/#{theme}-#{locale}.html", page(theme, locale)}
+          do: {"pages/#{theme}-#{locale}.html", page(theme, locale, types)}
         ),
-        Enum.map(locales(), &{"i18n/paper-canvas.#{&1}.json", canvas_strings(&1)}),
-        Enum.map(op_cases(), fn {verb, before, op} ->
-          {"ops/#{verb}.json", json(op_fixture(before, op))}
-        end),
-        Enum.map(@place_scenes, &{"place/#{&1}.json", File.read!(place_path(&1))}),
-        Enum.map(from_markdown_cases(), fn {name, fixture} ->
-          {"from-markdown/#{name}.json", json(fixture)}
-        end),
-        Enum.map([Limits.value_depth() | Limits.goldens()], fn {path, golden} ->
-          {path, Jason.encode!(ordered(golden)) <> "\n"}
-        end),
-        [
-          {"fragments.json", json(fragments())},
-          {"email.html", GenGoldenEmail.render()},
-          {"css/paper-surface.css", served_css("paper-surface.css")},
-          {"css/code-tokens.css", served_css("code-tokens.css")},
-          {"css/place.css", served_css("place.css")},
-          {"nested-list-carriers.json", File.read!(@carriers)},
-          {"limit-docs.json", File.read!(Limits.fixture())},
-          {"canvas-forbidden-classes.json", json(canvas_forbidden())}
-        ]
+        Enum.map(Limits.goldens(limits), &limit_file/1),
+        [{"fragments.json", json(fragments(types))}, {"limit-docs.json", json(limits)}],
+        from_markdown_cases(scope),
+        shared_files(scope)
       ])
     )
+  end
+
+  defp limit_file({path, golden}), do: {path, Jason.encode!(ordered(golden)) <> "\n"}
+
+  # The original email walks every internal node kind, including resolved embeds.
+  defp shared_files(:app), do: [{"email.html", GenGoldenEmail.render()}]
+
+  defp shared_files(:public) do
+    Enum.concat([
+      Enum.map(locales(), &{"i18n/paper-canvas.#{&1}.json", canvas_strings(&1)}),
+      Enum.map(op_cases(), fn {verb, before, op} ->
+        {"ops/#{verb}.json", json(op_fixture(before, op))}
+      end),
+      Enum.map(@place_scenes, &{"place/#{&1}.json", File.read!(place_path(&1))}),
+      [
+        limit_file(Limits.value_depth()),
+        {"email.html",
+         Render.render_blocks(Enum.map(types(:public), &GenPdParity.input/1), %{style: :email})},
+        {"css/paper-surface.css", served_css("paper-surface.css")},
+        {"css/code-tokens.css", served_css("code-tokens.css")},
+        {"css/place.css", served_css("place.css")},
+        {"nested-list-carriers.json", File.read!(@carriers)},
+        {"canvas-forbidden-classes.json", json(canvas_forbidden())}
+      ]
+    ])
   end
 
   defp place_path(scene), do: Path.join([@api, @place, scene <> ".json"])
@@ -199,17 +224,23 @@ defmodule Mix.Tasks.Barkpark.PortableDoc.GenPdParity.Pack do
 
   # The Markdown-import cases `FromMarkdown` and `@portable-doc/text` both pass
   # (from_markdown_fixtures_test.exs), one file per case.
-  defp from_markdown_cases, do: @from_markdown |> File.read!() |> Jason.decode!()
+  defp from_markdown_cases(scope) do
+    # This negative case contains an embed inside the rejected fence's source.
+    cases = @from_markdown |> File.read!() |> Jason.decode!()
+    {app, public} = Map.split(cases, ["fence-nested-embed"])
+    selected = if scope == :app, do: app, else: public
+    for {name, fixture} <- selected, do: {"from-markdown/#{name}.json", json(fixture)}
+  end
 
   # The /papers reader page the view-edit parity matrix measures
   # (paper-editor/src/__view_edit_parity_matrix.mjs): the Bulldocs layout, every
   # in-scope type wrapped in its block id, a pinned nonce and CSRF token, the
   # theme on <html>, and <html lang> from the locale the page renders in. The
   # endpoint origin (PORT-dependent) is pinned to @origin.
-  defp page(theme, locale) do
+  defp page(theme, locale, types) do
     Gettext.with_locale(BarkparkWeb.Gettext, StudioLocale.gettext_locale(locale), fn ->
       body =
-        Enum.map_join(GenPdParity.types(), fn type ->
+        Enum.map_join(types, fn type ->
           html = Render.render_block(GenPdParity.input(type), %{style: :article, locale: locale})
           ~s(<div id="#{type}" data-block-id="#{type}">) <> html <> "</div>"
         end)
@@ -250,8 +281,8 @@ defmodule Mix.Tasks.Barkpark.PortableDoc.GenPdParity.Pack do
 
   # What the canvas paints into each fleet hole: the reader HTML, or for a
   # figure its child's (the matrix's `fragments`).
-  defp fragments do
-    Map.new(GenPdParity.types(), fn type ->
+  defp fragments(types) do
+    Map.new(types, fn type ->
       block =
         case GenPdParity.input(type) do
           %{"type" => "figure", "child" => child} -> child
