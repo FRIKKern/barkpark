@@ -212,6 +212,19 @@ defmodule BarkparkWeb.Studio.RefusedValueTypedAwayTest do
       assert Map.take(stored(c), ~w(excerpt g)) == %{"excerpt" => "First", "g" => "g1"}
     end
 
+    test "#{surface}: setting a refused pick back selects the stored option immediately", c do
+      {view, sel} = editor = open(c, @surface)
+      stage = ~s(#{sel} select[name="doc[stage]"] option[selected])
+
+      dom = types(editor, @dom, "stage", "done")
+      assert stored(c)["stage"] == "open"
+      assert has_element?(view, ~s(#{stage}[value="done"]))
+
+      types(editor, dom, "stage", "open")
+      assert has_element?(view, ~s(#{stage}[value="open"]))
+      refute has_element?(view, ~s(#{stage}[value="done"]))
+    end
+
     test "#{surface}: a refused select option set back, a summary, then an array op: it is not saved",
          c do
       a = open(c, @surface)
