@@ -205,7 +205,7 @@ defmodule Barkpark.Content.Broadcast do
         end
 
         ev = save_event(doc, type, dataset, action, prev_rev, source)
-        emit_audit(doc, type, dataset, action, actor_user_id, source)
+        emit_audit(doc, type, dataset, action, audit_actor(actor_user_id, opts), source)
 
         msg = %{
           event_id: ev.id,
@@ -408,10 +408,7 @@ defmodule Barkpark.Content.Broadcast do
   # The behaviour is intended: an unauditable content mutation should fail loud.
   # api/test/barkpark/audit_savepoint_claim_test.exs pins it and reds if the old
   # savepoint sentence is ever made true.
-  defp emit_audit(doc, type, dataset, action, actor_user_id, source) do
-    {actor_type, actor_id} =
-      if actor_user_id, do: {"user", actor_user_id}, else: {nil, nil}
-
+  defp emit_audit(doc, type, dataset, action, {actor_type, actor_id}, source) do
     result =
       Audit.emit(%{
         category: "content_mutation",
@@ -820,6 +817,22 @@ defmodule Barkpark.Content.Broadcast do
   # request ARRIVED on, never from a field the client typed. Anything else —
   # nil, or no key at all — yields `%{}`, which `save_revision/6` writes as
   # three NULL columns: the pre-existing row shape, read as UNMEASURED.
+  # WHO the audit row names: the signed-in user, else the API token the write
+  # door authenticated (#26620) — the same "api_token" kind the revision stamp
+  # and the Activity page use. Anything else stays unrecorded.
+  defp audit_actor(actor_user_id, _opts) when not is_nil(actor_user_id),
+    do: {"user", actor_user_id}
+
+  defp audit_actor(nil, opts) do
+    case Keyword.get(opts, :caller_context) do
+      %CallerContext{principal_type: :api_token, token_id: id} when is_binary(id) ->
+        {"api_token", id}
+
+      _ ->
+        {nil, nil}
+    end
+  end
+
   defp revision_actor_stamp(opts) do
     case Keyword.get(opts, :caller_context) do
       %CallerContext{} = ctx -> CallerContext.actor_stamp(ctx)
