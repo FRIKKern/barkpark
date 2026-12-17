@@ -3314,7 +3314,11 @@ defmodule Barkpark.Content.Papers.BlockOps do
 
   defp admitted_apply_field_block_ops(doc_id, type, field, ops, dataset, opts)
        when is_binary(doc_id) and is_binary(type) and is_binary(field) and is_list(ops) do
-    with {:ok, %Document{} = doc} <- Content.get_document(doc_id, type, dataset, opts),
+    # The batch writes the draft, so it reads and fences the draft when one exists (#28388).
+    target_doc_id = DraftId.draft_id(DraftId.published_id(doc_id))
+
+    with {:ok, %Document{} = doc} <-
+           get_document_op_base(target_doc_id, doc_id, type, dataset, opts),
          {:ok, doc} <- hold_fields_fenced_row(doc, opts),
          {:ok, opts} <- field_ops_fence(doc, field, ops, dataset, opts),
          {:ok, field_def} <- field_definition(type, dataset, field, opts),
@@ -3345,7 +3349,7 @@ defmodule Barkpark.Content.Papers.BlockOps do
         )
 
       attrs = %{
-        "doc_id" => DraftId.draft_id(DraftId.published_id(doc_id)),
+        "doc_id" => target_doc_id,
         "title" => doc.title,
         "status" => doc.status,
         "content" => content

@@ -262,4 +262,55 @@ defmodule Barkpark.Content.FieldBlockOpsTest do
     refute stored == email_html
     assert email_html =~ "font-size:17px"
   end
+
+  # #28388: a batch naming the published id while a draft exists reads, fences and
+  # writes the draft row — not the published row's content and rev.
+  test "a batch naming the published id while a draft exists reads and fences the draft row",
+       %{scope: scope} do
+    seed = create!(scope, %{"content" => %{"description" => %{"blocks" => [para("p0", "Pub")]}}})
+    {:ok, pub} = Content.publish_document(seed.doc_id, "publication", @dataset, scope)
+    assert pub.doc_id == DraftId.published_id(pub.doc_id)
+
+    {:ok, draft} =
+      Content.upsert_document(
+        "publication",
+        %{
+          "doc_id" => DraftId.draft_id(pub.doc_id),
+          "title" => "T",
+          "content" => %{"description" => %{"blocks" => [para("d0", "Draft")]}}
+        },
+        @dataset,
+        scope
+      )
+
+    refute draft.rev == pub.rev
+
+    assert {:ok, %{blocks: [%{"id" => "d0"}, %{"id" => "p1"}], written_doc_id: written}} =
+             Content.apply_field_block_ops(
+               pub.doc_id,
+               "publication",
+               "description",
+               [%{"op" => "append-block", "block" => para("p1", "Hello")}],
+               @dataset,
+               Keyword.put(scope, :if_rev, draft.rev)
+             )
+
+    assert written == draft.doc_id
+
+    # The published rev is stale against the row the batch writes: the answer names
+    # the draft's rev, the one the next batch must send.
+    {:ok, now} = Content.get_document(written, "publication", @dataset, scope)
+
+    assert {:error, {:rev_mismatch, %{expected: stale, actual: actual}}} =
+             Content.apply_field_block_ops(
+               pub.doc_id,
+               "publication",
+               "description",
+               [%{"op" => "append-block", "block" => para("p2", "Again")}],
+               @dataset,
+               Keyword.put(scope, :if_rev, pub.rev)
+             )
+
+    assert {stale, actual} == {pub.rev, now.rev}
+  end
 end
