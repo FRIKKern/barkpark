@@ -87,6 +87,51 @@ defmodule BarkparkWeb.EndpointLowTrustBodyCapTest do
     end
   end
 
+  # Issue #26605: the ecosystem panel upload keeps at most 2 MiB of HTML, but
+  # the route had the general 100 MB cap, so a signed-out 5 MB post was decoded
+  # in full before the token check and the controller's 2 MiB check.
+  describe "the ecosystem panel snapshot upload" do
+    @snapshot_path "/w/nope/p/nope/v1/plugins/ecosystem-panel/snapshot"
+
+    defp snapshot_body(bytes),
+      do:
+        Jason.encode!(%{
+          "html" => String.duplicate("a", bytes),
+          "built_at" => "2026-01-01T00:00:00Z"
+        })
+
+    test "a signed-out 5 MB post is refused 413 by the parser, before the token check", %{
+      conn: conn
+    } do
+      resp = post_json(conn, @snapshot_path, snapshot_body(5_000_000))
+
+      assert resp.status == 413,
+             "a signed-out 5 MB snapshot post was decoded and routed (got #{resp.status})"
+
+      error = Jason.decode!(resp.resp_body)["error"]
+      assert error["code"] == "payload_too_large"
+      assert error["message"] =~ "3.0 MiB for this route"
+      refute resp.resp_body =~ "aaaa"
+    end
+
+    test "the flat copy has the same cap", %{conn: conn} do
+      resp = post_json(conn, "/v1/plugins/ecosystem-panel/snapshot", snapshot_body(5_000_000))
+      assert resp.status == 413
+    end
+
+    test "a body over the 2 MiB html limit but under 3 MiB still reaches the route", %{conn: conn} do
+      resp =
+        post_json(
+          conn,
+          @snapshot_path,
+          snapshot_body(Barkpark.EcosystemPanel.max_bytes() + 1)
+        )
+
+      refute resp.status == 413,
+             "a body the controller should judge was refused at the parser"
+    end
+  end
+
   describe "the control — trusted doors keep the general cap" do
     test "a 2 MB body on the mutate door is parsed and reaches auth", %{conn: conn} do
       resp = post_json(conn, "/v1/data/mutate/production", json_body(2_000_000))

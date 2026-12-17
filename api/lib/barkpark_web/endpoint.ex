@@ -327,6 +327,13 @@ defmodule BarkparkWeb.Endpoint do
   @doc "The body cap of `POST /v1/plugins/bulldocs/render`, in bytes."
   def render_body_length, do: @render_body_length
 
+  # The ecosystem panel upload keeps at most 2 MiB of HTML
+  # (`Barkpark.EcosystemPanel.max_bytes/0`), checked in the controller after
+  # the token check. 3 MiB leaves room for JSON escaping and `built_at`, and
+  # stops a signed-out 5 MB post before it is decoded (issue #26605). Pinned
+  # by `test/barkpark_web/endpoint_low_trust_body_cap_test.exs`.
+  @ecosystem_snapshot_body_length 3 * 1024 * 1024
+
   defp body_length(%Plug.Conn{
          path_info: ["v1", "plugins", "forms", "w", _, "p", _, "d", _, "sites", _, "submissions"]
        }),
@@ -339,6 +346,14 @@ defmodule BarkparkWeb.Endpoint do
 
   defp body_length(%Plug.Conn{path_info: ["v1", "plugins", "bulldocs", "render"]}),
     do: @render_body_length
+
+  defp body_length(%Plug.Conn{path_info: ["v1", "plugins", "ecosystem-panel", "snapshot"]}),
+    do: @ecosystem_snapshot_body_length
+
+  defp body_length(%Plug.Conn{
+         path_info: ["w", _ws, "p", _proj, "v1", "plugins", "ecosystem-panel", "snapshot"]
+       }),
+       do: @ecosystem_snapshot_body_length
 
   # The document data routes (owner ruling #39). One document is capped by
   # `Barkpark.Content.DocumentSize` in the changeset; the body cap stops the
