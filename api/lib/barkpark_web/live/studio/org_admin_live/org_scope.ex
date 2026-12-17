@@ -13,7 +13,9 @@ defmodule BarkparkWeb.Studio.OrgAdminLive.OrgScope do
       acts on every organization, as before.
     * Everyone else sees and acts on an organization only when they administer
       it: it has at least one workspace, and the viewer holds an admin seat
-      (`Barkpark.Tenancy.Auth.workspace_admin?/2`) in EVERY one of them. There
+      (`Barkpark.Tenancy.Auth.workspace_admin?/2`, and `authorize/3` grants
+      `:admin` there, so a user-owned token's owner needs the seat too) in
+      EVERY one of them. There
       are no organization roles; an organization is its workspaces. A SCIM
       token and the MFA, session and sign-in policy reach every member of
       every workspace of the organization, so an admin of one workspace must
@@ -126,7 +128,11 @@ defmodule BarkparkWeb.Studio.OrgAdminLive.OrgScope do
         where: m.principal_id == ^id and m.principal_type == ^type,
         select: m.workspace_id
     )
-    |> Enum.filter(&Auth.workspace_admin?(principal, &1))
+    # `workspace_admin?/2` alone admits a user-owned token whose owner holds no
+    # seat in the workspace (#26650); `authorize/3` holds the owner to it too.
+    |> Enum.filter(
+      &(Auth.workspace_admin?(principal, &1) and Auth.authorize(principal, &1, :admin) == :ok)
+    )
   end
 
   @doc """
