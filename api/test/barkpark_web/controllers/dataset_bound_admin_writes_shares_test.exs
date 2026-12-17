@@ -105,18 +105,23 @@ defmodule BarkparkWeb.DatasetBoundAdminWritesSharesTest do
     prod = scope(ctx, "production")
 
     payloads = [
-      %{scope: "bad;#{staging}:docs:read", surfaces: "docs", access: "read"},
-      %{scope: prod, surfaces: "docs;#{staging}:docs", access: "read"},
+      %{scope: "*;#{staging}", surfaces: "docs", access: "read"},
+      %{scope: prod, surfaces: "bogus;#{staging}:docs", access: "read"},
       %{scope: prod, surfaces: "docs", access: "bad;#{staging}:docs:read"}
     ]
 
     for body <- payloads do
       conn = send_as(ctx.raw, :post, "/v1/shares", body)
-
-      assert conn.status in [403, 422],
-             "expected 403/422 for #{inspect(body)}, got #{conn.status}"
-
+      assert conn.status == 422, "expected 422 for #{inspect(body)}, got #{conn.status}"
       refute shared?(ctx, "staging", :docs)
     end
+
+    media_conn =
+      send_as(ctx.raw, :post, "/v1/shares/media", %{
+        scope: "#{ctx.ws.slug}/default;other/production"
+      })
+
+    assert media_conn.status == 422
+    refute Sharing.media_shared?("other", "default", "production")
   end
 end
