@@ -14,6 +14,11 @@ defmodule Barkpark.Content.ReferenceIntegrity do
       with `bare_only: true`: a `{"_ref", "_weak": true}` object in such a field
       is a weak reference and does not count.
 
+  Both scans pick candidate documents by one dataset rule,
+  `WriteScope.filter_dataset/3`, the same one `Content.list_documents/3` uses
+  for the bare-id scan: `dataset_id` when the dataset resolves, the `dataset`
+  name otherwise (task-df3c4c5abc668611).
+
   It reads live document content, not the `content_edges` table: edges are
   projected by a background job and can lag a write, which would let a delete
   through right after a reference was added.
@@ -29,6 +34,7 @@ defmodule Barkpark.Content.ReferenceIntegrity do
   alias Barkpark.Repo
 
   import Barkpark.Content.Scope, only: [scope_to_workspace: 3]
+  import Barkpark.Content.WriteScope, only: [filter_dataset: 3]
 
   # Every reference object to $id at any depth, skipping `_weak: true`. Bound
   # as a parameter: Ecto reads each `?` in a fragment as a placeholder, and
@@ -106,7 +112,7 @@ defmodule Barkpark.Content.ReferenceIntegrity do
 
     ref_objects =
       from(d in Document,
-        where: d.dataset == ^dataset and d.doc_id not in ^self_ids,
+        where: d.doc_id not in ^self_ids,
         where:
           fragment(
             "jsonb_path_exists(?, (?::text)::jsonpath, jsonb_build_object('id', ?::text))",
@@ -118,6 +124,7 @@ defmodule Barkpark.Content.ReferenceIntegrity do
         limit: ^limit,
         select: %{id: d.doc_id, type: d.type}
       )
+      |> filter_dataset(dataset, opts)
       |> scope_to_workspace(
         Keyword.get(opts, :workspace_id),
         Keyword.get(opts, :project_id)
@@ -220,7 +227,7 @@ defmodule Barkpark.Content.ReferenceIntegrity do
   # every id (500 ids: 231 s).
   defp ref_objects_for_ids(pub_ids, excluded_all, dataset, opts) do
     from(d in Document,
-      where: d.dataset == ^dataset and d.doc_id not in ^excluded_all,
+      where: d.doc_id not in ^excluded_all,
       where:
         fragment(
           "EXISTS (SELECT 1 FROM jsonb_path_query(?, (?::text)::jsonpath) AS r(v) WHERE jsonb_typeof(r.v) = 'string' AND r.v #>> '{}' = ANY(?))",
@@ -230,6 +237,7 @@ defmodule Barkpark.Content.ReferenceIntegrity do
         ),
       select: %{id: d.doc_id, type: d.type, content: d.content}
     )
+    |> filter_dataset(dataset, opts)
     |> scope_to_workspace(Keyword.get(opts, :workspace_id), Keyword.get(opts, :project_id))
     |> Repo.all()
     |> Enum.reduce(%{}, fn row, acc ->
