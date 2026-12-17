@@ -436,7 +436,14 @@ defmodule BarkparkWeb.Studio.PaneBuilder do
         {panes, nil}
 
       %{type: :list} = node ->
-        node = node |> Structure.expand(dataset, scope(opts)) |> StructureCopy.localize()
+        # A deferred node reads documents: projected for the Desk viewer.
+        node =
+          node
+          |> Structure.expand(
+            dataset,
+            ViewerClamp.projection_scope(scope(opts), dataset, opts[:desk_viewer])
+          )
+          |> StructureCopy.localize()
 
         list_pane = %{
           # A declared `paneTitle` names the opened pane (task-a3e829ace0b184ea).

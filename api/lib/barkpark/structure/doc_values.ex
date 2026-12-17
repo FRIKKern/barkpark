@@ -46,10 +46,12 @@ defmodule Barkpark.Structure.DocValues do
   The filter `filter` makes for `doc`: every `{"$doc": path}` replaced by what
   `doc` holds there, and `startsWithAny` turned into a `$or` group. Returns
   `{:ok, filter}`, `:empty` when `startsWithAny` has nothing to match (the
-  list is empty), or `{:error, reason}`.
+  list is empty), or `{:error, reason}`, also when a read value is not data
+  (an object, or a list holding one) or a `startsWithAny` prefix is not a
+  non-empty string.
   """
   @spec resolve_filter(map(), map()) :: {:ok, map()} | :empty | {:error, String.t()}
-  def resolve_filter(filter, doc), do: filter |> substitute(&read(doc, &1)) |> expand_any()
+  def resolve_filter(filter, doc), do: run(filter, &read(doc, &1))
 
   @doc """
   The filter `filter` makes with every `{"$doc": path}` read as one sample id,
@@ -57,21 +59,47 @@ defmodule Barkpark.Structure.DocValues do
   """
   @spec sample_filter(map()) :: {:ok, map()} | {:error, String.t()}
   def sample_filter(filter) do
-    case filter |> substitute(fn _path -> "sample" end) |> expand_any() do
+    case run(filter, fn _path -> "sample" end) do
       :empty -> {:ok, %{}}
       result -> result
     end
   end
 
+  # A document's value goes in only as data: a scalar, or a list of scalars
+  # (what an `[]` read gives). A map or a nested list could carry operators
+  # (`{"$ne": …}`) where the declaration put a value, so it is refused.
+  defp run(filter, reader) do
+    filter |> substitute(reader) |> expand_any()
+  catch
+    {:doc_value, reason} -> {:error, reason}
+  end
+
   defp substitute(%{"$doc" => path} = value, reader)
        when map_size(value) == 1 and is_binary(path),
-       do: reader.(path)
+       do: path |> reader.() |> checked(path)
 
   defp substitute(%{} = map, reader),
     do: Map.new(map, fn {k, v} -> {k, substitute(v, reader)} end)
 
   defp substitute(list, reader) when is_list(list), do: Enum.map(list, &substitute(&1, reader))
   defp substitute(value, _reader), do: value
+
+  defp checked(value, path) do
+    if scalar?(value) or (is_list(value) and Enum.all?(value, &scalar?/1)),
+      do: value,
+      else: throw({:doc_value, "{\"$doc\": #{inspect(path)}} reads #{kind(value)}, not a value"})
+  end
+
+  defp scalar?(value),
+    do: is_nil(value) or is_binary(value) or is_number(value) or is_boolean(value)
+
+  defp kind(list) when is_list(list),
+    do: "a list holding " <> (list |> Enum.find(&(not scalar?(&1))) |> member_kind())
+
+  defp kind(value) when is_map(value), do: "an object"
+
+  defp member_kind(value) when is_map(value), do: "an object"
+  defp member_kind(_list), do: "a list"
 
   defp expand_any(filter) do
     case Enum.filter(filter, &match?({_field, %{"startsWithAny" => _}}, &1)) do
@@ -87,14 +115,18 @@ defmodule Barkpark.Structure.DocValues do
   end
 
   defp or_group(filter, field, rest_ops, prefixes) do
-    prefixes =
-      prefixes |> List.wrap() |> Enum.filter(&(is_binary(&1) and &1 != "")) |> Enum.uniq()
-
+    prefixes = List.wrap(prefixes)
+    bad = Enum.reject(prefixes, &(is_binary(&1) and &1 != ""))
+    prefixes = Enum.uniq(prefixes)
     max = Query.max_or_branches()
 
     cond do
       Map.has_key?(filter, "$or") ->
         {:error, "a child filter cannot use startsWithAny beside its own $or"}
+
+      bad != [] ->
+        {:error,
+         "startsWithAny on #{inspect(field)} takes non-empty strings, not #{inspect(hd(bad))}"}
 
       prefixes == [] ->
         :empty

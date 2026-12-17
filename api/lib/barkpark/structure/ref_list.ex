@@ -21,6 +21,10 @@ defmodule Barkpark.Structure.RefList do
   its document's newest (draft first). A reference to no document keeps its
   place as a row that states the missing id; one the viewer may not read is
   left out.
+
+  Every read runs under the caller's whole document scope (workspace,
+  project, caller, grants) and the viewer's projection: a source the caller
+  may not read lists nothing, and rows show only what the viewer may read.
   """
 
   alias Barkpark.Content
@@ -47,12 +51,24 @@ defmodule Barkpark.Structure.RefList do
     end
   end
 
+  # Read under the caller's whole document scope (`ctx.read_scope`: project,
+  # caller, grants), then projected for the viewer: a source the caller may not
+  # read, or the viewer's projection drops, reads as not found, so neither its
+  # references nor its separator titles show. The rows read the PROJECTED
+  # source, so a field the viewer may not read lists nothing.
   defp source(doc_id, type, ctx) do
-    case Content.get_document(doc_id, type, ctx.dataset, Keyword.take(ctx.scope, [:workspace_id])) do
-      {:ok, doc} -> {:ok, doc}
+    scope = read_scope(ctx)
+
+    with {:ok, doc} <- Content.get_document(doc_id, type, ctx.dataset, reader(scope)),
+         [doc] <- project([doc], scope) do
+      {:ok, doc}
+    else
       _ -> {:error, "the published #{type} document #{inspect(doc_id)} was not found"}
     end
   end
+
+  defp read_scope(ctx), do: Map.get(ctx, :read_scope) || ctx.scope
+  defp reader(scope), do: Keyword.delete(scope, :group_projection)
 
   defp to_rows(entries, item, idx, ctx) do
     separators = List.wrap(item["separators"] || @default_separators)
@@ -102,40 +118,38 @@ defmodule Barkpark.Structure.RefList do
   end
 
   # `%{published_id => newest doc | :hidden}`: one read for every reference,
-  # draft and published rows both, the draft winning. A viewer's projection
-  # (`:group_projection`, the Desk's) leaves out what the viewer may not read.
+  # draft and published rows both, the draft winning, under the caller's whole
+  # document scope. A viewer's projection (`:group_projection`, the Desk's)
+  # leaves out what the viewer may not read and redacts the rest; a row is
+  # built from the PROJECTED document, so a title the viewer may not read is
+  # never shown.
   defp referenced(entries, ctx) do
     ids = for %{"_ref" => ref} <- entries, is_binary(ref) and ref != "", uniq: true, do: ref
+    scope = read_scope(ctx)
 
     found =
       (ids ++ Enum.map(ids, &DraftId.draft_id/1))
-      |> Content.get_documents_by_ids(ctx.dataset, Keyword.delete(ctx.scope, :group_projection))
+      |> Content.get_documents_by_ids(ctx.dataset, reader(scope))
       |> Map.values()
       |> Enum.sort_by(&DraftId.draft?(&1.doc_id))
 
-    visible = project(found, ctx)
+    visible = found |> project(scope) |> Map.new(&{&1.doc_id, &1})
 
     Enum.reduce(found, %{}, fn doc, acc ->
       key = DraftId.published_id(doc.doc_id)
-
-      Map.put(
-        acc,
-        key,
-        if(MapSet.member?(visible, doc.doc_id), do: doc, else: Map.get(acc, key, :hidden))
-      )
+      Map.put(acc, key, Map.get(visible, doc.doc_id) || Map.get(acc, key, :hidden))
     end)
   end
 
-  defp project(docs, ctx) do
-    case ctx.scope[:group_projection] do
+  defp project(docs, scope) do
+    case scope[:group_projection] do
       nil ->
-        MapSet.new(docs, & &1.doc_id)
+        docs
 
       project ->
         docs
         |> Enum.group_by(& &1.type)
         |> Enum.flat_map(fn {type, of_type} -> project.(type, of_type) end)
-        |> MapSet.new(& &1.doc_id)
     end
   end
 end

@@ -12,9 +12,13 @@ defmodule Barkpark.StructureRefListsTest do
   """
   use Barkpark.DataCase, async: false
 
+  import Barkpark.TenancyFixtures
+
   alias Barkpark.Content
   alias Barkpark.Structure
+  alias Barkpark.Structure.DocValues
   alias BarkparkWeb.Studio.PaneBuilder
+  alias BarkparkWeb.Studio.StudioLive.ViewerClamp
 
   @dataset "ref-lists-#{System.unique_integer([:positive])}"
 
@@ -57,6 +61,18 @@ defmodule Barkpark.StructureRefListsTest do
     ])
 
     schema!("edition", [%{"name" => "title", "type" => "string"}])
+    # R1: a title and a reference array the anonymous viewer may not read.
+    schema!("secret", [%{"name" => "title", "type" => "string", "visibility" => "private"}])
+
+    schema!("vault", [
+      %{"name" => "title", "type" => "string"},
+      %{"name" => "editions", "type" => "array", "visibility" => "private"}
+    ])
+
+    schema!("hiddenMenu", [
+      %{"name" => "title", "type" => "string"},
+      %{"name" => "entries", "type" => "array", "visibility" => "private"}
+    ])
 
     doc!("article", "a-1", "Alpha")
     doc!("article", "a-2", "Beta")
@@ -82,6 +98,16 @@ defmodule Barkpark.StructureRefListsTest do
     doc!("series", "s-1", "Serie 1", %{"editions" => refs(["ed-1", "ed-3"])})
     doc!("series", "s-empty", "Tom serie", %{"editions" => []})
     doc!("series", "s-big", "Stor serie", %{"editions" => refs(for i <- 1..17, do: "x-#{i}")})
+    doc!("secret", "sec-1", "Top Secret Title")
+    doc!("menu", "menu-secret", "Meny", %{"entries" => [ref("a-1"), ref("sec-1")]})
+    doc!("vault", "v-1", "Hvelv 1", %{"editions" => refs(["ed-1"])})
+
+    doc!("hiddenMenu", "menu-hidden", "Skjult", %{
+      "entries" => [
+        %{"_type" => "divider", "_key" => "d", "title" => "Private section"},
+        ref("a-1")
+      ]
+    })
 
     {:ok, _} =
       Content.upsert_schema(
@@ -110,6 +136,34 @@ defmodule Barkpark.StructureRefListsTest do
         "title" => "Serier",
         "type" => "series",
         "orderings" => @title,
+        "child" => %{
+          "type" => "edition",
+          "title" => "Utgaver",
+          "filter" => %{"_id" => %{"startsWithAny" => %{"$doc" => "content.editions[]._ref"}}},
+          "orderings" => @title
+        }
+      },
+      %{
+        "kind" => "refList",
+        "id" => "hemmelig",
+        "title" => "Hemmelig",
+        "type" => "menu",
+        "documentId" => "menu-secret",
+        "field" => "content.entries"
+      },
+      %{
+        "kind" => "refList",
+        "id" => "skjult",
+        "title" => "Skjult",
+        "type" => "hiddenMenu",
+        "documentId" => "menu-hidden",
+        "field" => "content.entries"
+      },
+      %{
+        "kind" => "documentTypeList",
+        "id" => "hvelv",
+        "title" => "Hvelv",
+        "type" => "vault",
         "child" => %{
           "type" => "edition",
           "title" => "Utgaver",
@@ -245,5 +299,179 @@ defmodule Barkpark.StructureRefListsTest do
       [node] = Structure.build(@dataset, desk_doc: desk).items |> Enum.filter(&(&1.id == "bad"))
       assert node.error =~ "nope"
     end
+  end
+
+  describe "[2] R1 — reads stay inside the caller's scope and the viewer's projection" do
+    defp ref_item(doc_id, type \\ "menu"),
+      do: %{
+        "kind" => "refList",
+        "id" => "r",
+        "title" => "R",
+        "type" => type,
+        "documentId" => doc_id,
+        "field" => "content.entries"
+      }
+
+    defp scoped_doc!(type, id, title, content, scope) do
+      {:ok, _} =
+        Content.create_document(
+          type,
+          %{"doc_id" => id, "title" => title, "content" => content},
+          @dataset,
+          scope
+        )
+
+      {:ok, _} = Content.publish_document(id, type, @dataset, scope)
+    end
+
+    defp desk_with(items),
+      do: %Content.Document{
+        doc_id: "deskStructure",
+        type: "deskStructure",
+        title: "Desk",
+        content: %{"items" => items}
+      }
+
+    defp node_titles(node), do: Enum.map(node.items, & &1.title)
+
+    test "a source or target in another project is not read, eager or deferred" do
+      ws = create_workspace!()
+      [pa, pb] = [create_project!(ws), create_project!(ws)]
+      a = [workspace_id: ws.id, project_id: pa.id]
+      b = [workspace_id: ws.id, project_id: pb.id]
+
+      {:ok, _} =
+        Content.upsert_schema(
+          %{"name" => "article", "title" => "article", "visibility" => "public", "fields" => []},
+          @dataset,
+          b
+        )
+
+      scoped_doc!("article", "b-art", "Project B article", %{}, b)
+
+      scoped_doc!(
+        "menu",
+        "menu-b",
+        "B",
+        %{"entries" => [%{"_type" => "divider", "title" => "B section"}, ref("b-art")]},
+        b
+      )
+
+      scoped_doc!("menu", "menu-a", "A", %{"entries" => [ref("b-art")]}, a)
+
+      desk = desk_with([ref_item("menu-b"), Map.put(ref_item("menu-a"), "id", "ra")])
+      [other, own] = Structure.build(@dataset, [desk_doc: desk] ++ a).items |> Enum.take(2)
+
+      # The other project's menu: not found, no separator title, no row.
+      assert other.error =~ "not found"
+      assert other.items == []
+
+      # Our menu's reference into the other project: its title never shows.
+      refute "Project B article" in node_titles(own)
+      assert [%{type: :list, error: err}] = own.items
+      assert err =~ "b-art"
+
+      # Deferred: the same answer once the Studio opens it.
+      [deferred | _] =
+        Structure.build(@dataset, [desk_doc: desk, defer_group_by: true] ++ a).items
+
+      opened = Structure.expand(deferred, @dataset, a)
+      assert opened.error =~ "not found"
+      refute "B section" in node_titles(opened)
+
+      # Read from project B, the same declaration lists it.
+      [mine | _] = Structure.build(@dataset, [desk_doc: desk] ++ b).items
+      assert node_titles(mine) == ["B section", "Project B article"]
+    end
+
+    test "a source the viewer's projection drops lists nothing" do
+      node = desk_node("meny", defer_group_by: true)
+      hide_menus = fn type, docs -> if type == "menu", do: [], else: docs end
+      opened = Structure.expand(node, @dataset, group_projection: hide_menus)
+      assert opened.error =~ "not found"
+      assert opened.items == []
+    end
+
+    test "a source field the viewer may not read lists nothing, separators included" do
+      viewer = Content.CallerContext.anonymous()
+      {pane, nil} = last_pane_as(["skjult"], viewer)
+      refute Enum.any?(pane.items, &((&1[:title] || &1[:label]) == "Private section"))
+      assert pane.items == []
+    end
+
+    test "a target's restricted title is redacted on the refList row" do
+      viewer = Content.CallerContext.anonymous()
+      {pane, nil} = last_pane_as(["hemmelig"], viewer)
+      titles = Enum.map(pane.items, & &1.title)
+      assert "Alpha" in titles
+      refute "Top Secret Title" in titles
+
+      node = desk_node("hemmelig", defer_group_by: true)
+
+      opened =
+        Structure.expand(node, @dataset, ViewerClamp.projection_scope([], @dataset, viewer))
+
+      refute "Top Secret Title" in node_titles(opened)
+      assert Enum.find(opened.items, &(&1.doc_id == "sec-1")).title == "sec-1"
+
+      # A writer still reads it.
+      assert "Top Secret Title" in node_titles(Structure.expand(node, @dataset, []))
+    end
+
+    test "a child filter reads the opened document as the viewer may" do
+      {pane, nil} = last_pane(["hvelv", "v-1"])
+      assert shape(pane.items) == ["Hvelv 1", {:divider, "Utgaver (2)"}, "Ed 1", "Ed 1 pocket"]
+
+      {pane, nil} = last_pane_as(["hvelv", "v-1"], Content.CallerContext.anonymous())
+      refute pane[:filter_error]
+      assert shape(pane.items) == ["Hvelv 1", {:divider, "Utgaver (0)"}]
+    end
+  end
+
+  describe "[3] R1 — a $doc value is data, never an operator" do
+    defp doc(content), do: %{doc_id: "d", title: "t", content: content}
+
+    test "a document-supplied map is refused where a value goes" do
+      filter = %{"status" => %{"$doc" => "content.pick"}}
+      assert {:error, reason} = DocValues.resolve_filter(filter, doc(%{"pick" => %{"$ne" => 1}}))
+      assert reason =~ "content.pick"
+      assert reason =~ "object"
+
+      assert {:ok, %{"status" => "x"}} = DocValues.resolve_filter(filter, doc(%{"pick" => "x"}))
+    end
+
+    test "a list of objects or nested lists is refused" do
+      filter = %{"_id" => %{"startsWithAny" => %{"$doc" => "content.editions"}}}
+      editions = refs(["ed-1"])
+      assert {:error, reason} = DocValues.resolve_filter(filter, doc(%{"editions" => editions}))
+      assert reason =~ "a list holding an object"
+
+      assert {:error, reason} = DocValues.resolve_filter(filter, doc(%{"editions" => [["ed-1"]]}))
+      assert reason =~ "a list holding a list"
+    end
+
+    test "a prefix that is not a non-empty string is an error, not dropped" do
+      filter = %{"_id" => %{"startsWithAny" => %{"$doc" => "content.editions[]._ref"}}}
+
+      assert {:error, reason} =
+               DocValues.resolve_filter(
+                 filter,
+                 doc(%{"editions" => [%{"_ref" => "ed-1"}, %{"_ref" => 7}]})
+               )
+
+      assert reason =~ "startsWithAny"
+      assert reason =~ "7"
+
+      assert {:error, _} =
+               DocValues.resolve_filter(%{"_id" => %{"startsWithAny" => ["ed-", ""]}}, doc(%{}))
+
+      assert {:ok, %{"$or" => [%{"_id" => %{"startsWith" => "ed-1"}}]}} =
+               DocValues.resolve_filter(filter, doc(%{"editions" => refs(["ed-1"])}))
+    end
+  end
+
+  defp last_pane_as(path, viewer) do
+    {panes, editor} = PaneBuilder.build(@dataset, path, desk_viewer: viewer)
+    {List.last(panes), editor}
   end
 end

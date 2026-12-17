@@ -36,7 +36,14 @@ defmodule BarkparkWeb.Studio.PaneBuilder.DocChild do
             _ -> nil
           end
 
-        {children, filter_error} = children(child, doc, child_schema, dataset, opts)
+        # The filter reads the document as the viewer may: a value the viewer
+        # may not read matches nothing, so neither rows nor count disclose it.
+        {children, filter_error} =
+          case viewer_doc(doc, type_name, dataset, scope, opts[:desk_viewer]) do
+            nil -> {[], nil}
+            seen -> children(child, seen, child_schema, dataset, opts)
+          end
+
         top = PaneBuilder.doc_items([doc], schema, dataset, opts)
         # Counted after the viewer's clamp, so the count names only visible rows.
         rows = PaneBuilder.doc_items(children, child_schema, dataset, opts)
@@ -65,6 +72,17 @@ defmodule BarkparkWeb.Studio.PaneBuilder.DocChild do
 
         {panes ++ [pane],
          editor(rest, pub_id, type_name, schema, child_schema, node, dataset, opts)}
+    end
+  end
+
+  # The opened document projected for the Desk viewer (`ViewerClamp`), or nil
+  # when the viewer's schema for it cannot be read (fails closed).
+  defp viewer_doc(doc, _type_name, _dataset, _scope, nil), do: doc
+
+  defp viewer_doc(doc, type_name, dataset, scope, viewer) do
+    case ViewerClamp.list_schema(type_name, dataset, scope, viewer) do
+      {:ok, schema} -> ViewerClamp.for_viewer(doc, schema, viewer)
+      _ -> nil
     end
   end
 

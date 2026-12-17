@@ -1257,6 +1257,7 @@ defmodule Barkpark.Structure do
         ctx = %{
           dataset: dataset,
           scope: scope,
+          read_scope: doc_read_scope(opts),
           defer_group_by: Keyword.get(opts, :defer_group_by, false)
         }
 
@@ -1666,6 +1667,7 @@ defmodule Barkpark.Structure do
           :memoize,
           :group_projection
         ]),
+      read_scope: doc_read_scope(opts),
       defer_group_by: false
     }
 
@@ -1676,6 +1678,20 @@ defmodule Barkpark.Structure do
   end
 
   def expand(node, _dataset, _opts), do: node
+
+  # The scope a desk item that reads DOCUMENTS (a `refList`) reads them under:
+  # the caller's whole document scope — project, caller, grants — and the
+  # viewer's projection, never the workspace alone (task-1d6a6fb3ddcfdebc).
+  defp doc_read_scope(opts),
+    do:
+      Keyword.take(opts, [
+        :workspace_id,
+        :project_id,
+        :caller_context,
+        :grant_scoped,
+        :memoize,
+        :group_projection
+      ])
 
   defp group_by_node(item, idx, ctx, type, over, by, over_filter) do
     children =
