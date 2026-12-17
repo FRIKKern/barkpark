@@ -10,7 +10,7 @@ defmodule Mix.Tasks.Barkpark.PortableDoc.GenPdParity.Pack do
       locales/<locale>.locale-golden.json   one per known locale (GenPdParity.build_locale/1)
       pages/<theme>-<locale>.html      a full /papers reader page holding every in-scope type
       fragments.json                   type → the reader HTML the canvas paints into its fleet hole
-      email.html                       the :email golden (GenGoldenEmail.render/0)
+      email.html                       public block inputs rendered with the :email style
       css/paper-surface.css            the served (comment-stripped) surface stylesheet
       css/code-tokens.css              the served code-token rules
       css/place.css                    responsive placement rules for article sections

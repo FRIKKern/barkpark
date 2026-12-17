@@ -16,7 +16,9 @@ standalone render golden or report row.
 From `api/`, run `MIX_ENV=test mix barkpark.portable_doc.gen_pd_parity` to
 rebuild both golden trees. Run
 `CONFORMANCE_WRITE=1 MIX_ENV=test mix barkpark.portable_doc.conformance` to
-refresh both Elixir reports. The other five reports retain the original
-renderer results and run SHAs from the combined pack. The split preserved
-their per-block inputs, HTML, shapes and canvas fragments byte for byte.
+refresh both Elixir reports. Run each of the [other renderers](../portable_doc/conformance/CONFORMANCE.md)
+with `CONFORMANCE_WRITE=1` to refresh its reports for both packs.
+
 The public sync includes only the sibling `portable_doc/` tree.
+Its shared CSS and locale files still carry app reader class names because
+ADR 0014 separates schema and data only.

@@ -19,7 +19,7 @@ conformance/<renderer>.json ◄── { renderer, compare, pack_stamp, ran_at_sh
 ## Which pack to run
 
 The public pack covers 29 core blocks, 6 developer-docs blocks and 11 data-viz
-blocks. In Barkpark, the Elixir runner also checks the separate app pack. Each
+blocks. In Barkpark, all six runners also check the separate app pack. Each
 tree has its own stamp and one row per block golden for each renderer.
 
 ## Run

@@ -29,6 +29,7 @@ design/barkui-tui.json
 internal/pdrender/testdata/**
 api/test/support/fixtures/nested-list-carriers.json
 api/priv/portable_doc/**
+api/priv/portable_doc_app_packs/**
 api/test/support/fixtures/code-block-lang-parity.json
 # internal/pdrender/code_block_emphasis_parity_test.go reads this fixture
 # (pe-bl-code-emphasis — one fixture, three engines); an edit must

@@ -36,8 +36,6 @@ type limitDoc struct {
 	Doc  []byte
 }
 
-var appGoldenPack = filepath.Join("..", "..", "api", "priv", "portable_doc_app_packs", "goldens")
-
 func loadLimitEdges(t *testing.T) []limitEdge {
 	t.Helper()
 	files, _ := filepath.Glob(filepath.Join(conformancePack, "limits", "*.golden.json"))
