@@ -331,7 +331,10 @@ defmodule Barkpark.Content.Mutations do
             # already knows the value it sent). Schema is memoised per type.
             caller = Keyword.get(opts, :caller_context) || CallerContext.anonymous()
 
-            results = apply_all(mutations, dataset, opts, caller)
+            results =
+              Barkpark.BatchMemo.run(:publish_seat, fn ->
+                apply_all(mutations, dataset, opts, caller)
+              end)
 
             # Internal follow-on writes join the batch before its audit flush.
             hook = opts[:after_mutations]

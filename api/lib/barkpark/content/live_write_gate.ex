@@ -50,9 +50,11 @@ defmodule Barkpark.Content.LiveWriteGate do
   """
   @spec check_seat(keyword()) :: :ok | {:error, :publish_not_permitted}
   def check_seat(opts) when is_list(opts) do
-    TenancyAuth.check_publish_seat(
-      Keyword.get(opts, :caller_context),
-      Keyword.get(opts, :workspace_id)
-    )
+    ctx = Keyword.get(opts, :caller_context)
+    workspace = Keyword.get(opts, :workspace_id)
+
+    Barkpark.BatchMemo.fetch(:publish_seat, {ctx, workspace}, fn ->
+      TenancyAuth.check_publish_seat(ctx, workspace)
+    end)
   end
 end

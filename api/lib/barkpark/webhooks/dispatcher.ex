@@ -349,7 +349,11 @@ defmodule Barkpark.Webhooks.Dispatcher do
   def build_payload(event, type, doc_id, document, dataset, opts \\ []) do
     workspace_id = Keyword.get(opts, :workspace_id)
     project_id = Keyword.get(opts, :project_id)
-    {ws_slug, project_slug} = Tenancy.resolve_scope_slugs(workspace_id, project_id)
+
+    {ws_slug, project_slug} =
+      Barkpark.BatchMemo.fetch(:webhook_slugs, {workspace_id, project_id}, fn ->
+        Tenancy.resolve_scope_slugs(workspace_id, project_id)
+      end)
 
     scoped = "bp:ws:#{ws_slug}:p:#{project_slug}:ds:#{dataset}"
 
@@ -617,7 +621,12 @@ defmodule Barkpark.Webhooks.Dispatcher do
   """
   def audit_targets(%Barkpark.Audit.Event{} = event) do
     org_id = event.metadata["organization_id"]
-    webhooks = Webhooks.audit_webhooks_for(event.category, event.action, org_id)
+
+    webhooks =
+      Barkpark.BatchMemo.fetch(:audit_webhooks, {event.category, event.action, org_id}, fn ->
+        Webhooks.audit_webhooks_for(event.category, event.action, org_id)
+      end)
+
     {webhooks, Jason.encode!(audit_payload(event))}
   end
 

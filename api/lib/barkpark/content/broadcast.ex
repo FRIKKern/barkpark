@@ -593,10 +593,12 @@ defmodule Barkpark.Content.Broadcast do
   defp flush_webhooks([]), do: :ok
 
   defp flush_webhooks(webhook_queue) do
-    Enum.reduce(webhook_queue, %{}, fn item, selected ->
-      {key, webhooks} = select_webhooks(item, selected)
-      flush_one_webhook(item, webhooks)
-      Map.put(selected, key, webhooks)
+    Barkpark.BatchMemo.run(:webhook_slugs, fn ->
+      Enum.reduce(webhook_queue, %{}, fn item, selected ->
+        {key, webhooks} = select_webhooks(item, selected)
+        flush_one_webhook(item, webhooks)
+        Map.put(selected, key, webhooks)
+      end)
     end)
 
     :ok
