@@ -303,8 +303,7 @@ defmodule Barkpark.Content.Query.ReferenceHop do
         %CallerContext{} ->
           schema = target_schema(target, dataset, opts)
 
-          # Read and sort both drop one `content.` prefix; so does the gate.
-          Envelope.rest_field_readable?(schema, content_path(path), ctx) and
+          path_readable?(schema, path, ctx) and
             (BoundBodyQuery.privileged?(ctx) or
                not BoundBodyQuery.path?(path, BoundBodyQuery.projection_keys(schema)))
 
@@ -315,6 +314,14 @@ defmodule Barkpark.Content.Query.ReferenceHop do
   end
 
   defp content_path(path), do: String.replace_prefix(path, "content.", "")
+
+  # Read and sort both drop one `content.` prefix; so does the gate. But
+  # `content.status` reads authored JSON, never the public lifecycle column,
+  # so it skips `rest_field_readable?/3`'s bare-`status` pass.
+  defp path_readable?(schema, "content." <> _ = path, ctx),
+    do: Envelope.field_readable?(schema, content_path(path), ctx)
+
+  defp path_readable?(schema, path, ctx), do: Envelope.rest_field_readable?(schema, path, ctx)
 
   defp target_schema(target, dataset, opts) do
     case Schema.get_schema_for_redaction(target, dataset, opts) do

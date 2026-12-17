@@ -81,6 +81,15 @@ defmodule Barkpark.Content.Query.Order do
       "_id" ->
         order_by(q, ^[{dir, dynamic([..., h], h.doc_id)}])
 
+      "_type" ->
+        order_by(q, ^hop_column("type", dir, collation))
+
+      "_createdAt" ->
+        order_by(q, ^[{dir, dynamic([..., h], h.inserted_at)}])
+
+      "_updatedAt" ->
+        order_by(q, ^[{dir, dynamic([..., h], h.updated_at)}])
+
       column when column in ["title", "status"] ->
         order_by(q, ^hop_column(column, dir, collation))
 

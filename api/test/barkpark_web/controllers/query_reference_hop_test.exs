@@ -371,6 +371,72 @@ defmodule BarkparkWeb.QueryReferenceHopTest do
     end
   end
 
+  describe "R2 review regressions" do
+    # P1: `content.status` is authored JSON, not the public lifecycle column.
+    test "a private authored content.status is not observable through a hop",
+         %{conn: conn, raw: {_, ds} = raw} do
+      fields = [
+        %{"name" => "name", "type" => "string"},
+        %{"name" => "status", "type" => "string", "private" => true}
+      ]
+
+      {:ok, _} =
+        Content.upsert_schema(
+          %{
+            "name" => "author",
+            "title" => "author",
+            "visibility" => "public",
+            "fields" => fields
+          },
+          ds,
+          []
+        )
+
+      {:ok, _} =
+        Content.upsert_document(
+          "author",
+          %{"_id" => "au1", "name" => "Ada", "status" => "zzz"},
+          ds
+        )
+
+      {:ok, _} =
+        Content.upsert_document(
+          "author",
+          %{"_id" => "au2", "name" => "Bo", "status" => "aaa"},
+          ds
+        )
+
+      {:ok, _} = Content.publish_document("au1", "author", ds)
+      {:ok, _} = Content.publish_document("au2", "author", ds)
+
+      assert sorted_ids(conn, raw, "perspective=published&filter[author->content.status][eq]=aaa") ==
+               []
+
+      assert ids(conn, raw, "perspective=published&order=author->content.status:asc,_id:desc") ==
+               ids(conn, raw, "perspective=published&order=_id:desc")
+    end
+
+    # P2: every promoted column sorts by its selected column, like `_id`.
+    test "_type, _createdAt and _updatedAt sort by the target's columns",
+         %{conn: conn, raw: {_, ds} = raw} do
+      # Touch au1 so it is updated last; au2 stays the older edit.
+      Process.sleep(5)
+      {:ok, _} = Content.upsert_document("author", %{"_id" => "au1", "name" => "Ada!"}, ds)
+      {:ok, _} = Content.publish_document("au1", "author", ds)
+
+      base = "perspective=published&filter[author->_type][eq]=author"
+
+      assert ids(conn, raw, base <> "&order=author->_updatedAt:desc,_id:asc") ==
+               ["p1", "p6", "p2", "p7"]
+
+      assert ids(conn, raw, base <> "&order=author->_createdAt:asc,_id:asc") ==
+               ["p1", "p6", "p2", "p7"]
+
+      assert ids(conn, raw, base <> "&order=author->_type:asc,_id:desc") ==
+               ["p7", "p6", "p2", "p1"]
+    end
+  end
+
   defp seed_authors!(ds, n) do
     like = Repo.get_by!(Content.Document, doc_id: "au1", type: "author", dataset: ds)
     now = DateTime.utc_now()
