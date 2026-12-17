@@ -122,6 +122,6 @@ defmodule BarkparkWeb.DatasetBoundAdminWritesSharesTest do
       })
 
     assert media_conn.status == 422
-    refute Sharing.media_shared?("other", "default", "production")
+    refute Sharing.media_shared?("other", "production", "production")
   end
 end
