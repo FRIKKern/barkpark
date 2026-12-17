@@ -46,7 +46,7 @@ defmodule Barkpark.PortableDoc.FromMarkdown.KeptBack do
 
   defp fence_errors(%{source: source, path: path}) do
     with {:ok, blocks} when is_list(blocks) <- Jason.decode(source),
-         {:error, errors} <- Validate.validate(%{"blocks" => blocks}) do
+         [_ | _] = errors <- Validate.all_errors(%{"blocks" => blocks}) do
       Enum.map(errors, &%{&1 | path: rebase(&1.path, path)})
     else
       _ -> []
