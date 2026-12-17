@@ -82,6 +82,10 @@ defmodule Barkpark.Content.Papers do
   def op_rev(%{content: content}), do: op_rev_from_content(content)
   def op_rev(_other), do: {:error, {:unreadable_rev, "content.rev"}}
 
+  @doc false
+  def next_rev(%{content: %{"rev" => rev}}) when is_integer(rev) and rev >= 0, do: rev + 1
+  def next_rev(_), do: 1
+
   defp op_rev_from_content(nil), do: {:ok, 0}
 
   defp op_rev_from_content(content) when is_map(content) do

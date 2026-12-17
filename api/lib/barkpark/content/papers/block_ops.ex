@@ -518,7 +518,7 @@ defmodule Barkpark.Content.Papers.BlockOps do
         true -> (existing && get_in(existing.content || %{}, ["body_html"])) || ""
       end
 
-    next_rev = paper_next_rev(existing)
+    next_rev = Papers.next_rev(existing)
 
     base_content = (existing && existing.content) || %{}
 
@@ -1051,7 +1051,7 @@ defmodule Barkpark.Content.Papers.BlockOps do
          {:ok, affected} <- locate_paper_affected(applied_op, new_blocks),
          :ok <- table_write_or_noop(doc, op, blocks, patched, affected) do
       op_kind = Map.get(op, "op")
-      rev = paper_next_rev(doc)
+      rev = Papers.next_rev(doc)
       # Carry the doc's stored article marker into the render so both the
       # body_html cache and the delta fragment match the article palette.
       style = get_in(doc.content || %{}, ["style"])
@@ -1076,9 +1076,8 @@ defmodule Barkpark.Content.Papers.BlockOps do
         # blocks and never drift. Threads the PRE-patch `blocks` as old_blocks so
         # an unbind (fieldName→nil) clears the now-orphaned content[fieldName].
         |> Projection.project(blocks, new_blocks, project_opts(render_opts, slug, doc))
-        |> sync_content_title()
 
-      title = paper_title(content, slug)
+      {content, title} = op_title(doc, content, blocks, new_blocks)
 
       changeset =
         Document.changeset(doc, %{
@@ -1709,7 +1708,7 @@ defmodule Barkpark.Content.Papers.BlockOps do
         {:ok, normalized, paper_current_rev(doc), nil}
       else
         new_blocks = hydrate_changed_sheet_blocks(new_blocks, blocks, doc, dataset, slug)
-        rev = paper_next_rev(doc)
+        rev = Papers.next_rev(doc)
         style = get_in(doc.content || %{}, ["style"])
         scope = [workspace_id: doc.workspace_id, project_id: doc.project_id]
         render_opts = Labels.paper_render_opts(dataset, style, scope)
@@ -1723,9 +1722,8 @@ defmodule Barkpark.Content.Papers.BlockOps do
           # Pre-patch `blocks` as old_blocks: a batch that unbinds a field
           # clears the orphan content[fieldName]; non-unbind ops ⇒ dropped == [].
           |> Projection.project(blocks, new_blocks, project_opts(render_opts, slug, doc))
-          |> sync_content_title()
 
-        title = paper_title(content, slug)
+        {content, title} = op_title(doc, content, blocks, new_blocks)
 
         changeset =
           Document.changeset(doc, %{
@@ -5610,20 +5608,28 @@ defmodule Barkpark.Content.Papers.BlockOps do
 
   defp title_block_text(blocks), do: Papers.Template.derive_title(%{}, blocks)["title"]
 
-  # Doctrine (pdd-t4): the row title IS the locked title block's text. A paper
-  # created with a `title` attribute also stores content["title"], which
-  # `paper_title/2` reads first, so a canvas edit of the title block never
-  # reached the row, the desk or the header (task-23bff317e617928e). An op
-  # keeps that stored field in step with the block; a paper whose content
-  # carries no "title" key keeps its shape.
-  defp sync_content_title(%{"title" => _} = content) do
-    case title_block_text(Map.get(content, "blocks")) do
-      nil -> content
-      text -> Map.put(content, "title", text)
+  # A mutate rename can leave the heading behind. Only a title edit
+  # authorizes replacing the row title with text from the canvas.
+  defp op_title(doc, content, before, after_blocks) do
+    text = title_block_text(after_blocks)
+
+    cond do
+      text != nil and text != title_block_text(before) ->
+        content =
+          if Map.has_key?(content, "title"), do: Map.put(content, "title", text), else: content
+
+        {content, text}
+
+      bound_title(before) != bound_title(after_blocks) ->
+        {content, blank_to_nil(content["title"]) || doc.title}
+
+      true ->
+        {content, doc.title}
     end
   end
 
-  defp sync_content_title(content), do: content
+  defp bound_title(blocks),
+    do: Enum.find_value(blocks, &(&1["fieldName"] == "title" && &1["value"]))
 
   @doc """
   The first heading block's PLAIN text, or `nil` when there is no heading with
@@ -6105,19 +6111,6 @@ defmodule Barkpark.Content.Papers.BlockOps do
   # task's scope) that still call it by its original name/arity.
   defp encrypt_paper_blocks(blocks, dataset, workspace_id),
     do: encrypt_blocks_for_type(@paper_type, blocks, dataset, workspace_id)
-
-  # Next monotonic streaming rev for a paper. Starts at 1 for a fresh paper;
-  # increments the stored integer otherwise.
-  defp paper_next_rev(nil), do: 1
-
-  defp paper_next_rev(%Document{content: content}) when is_map(content) do
-    case Map.get(content, "rev") do
-      n when is_integer(n) -> n + 1
-      _ -> 1
-    end
-  end
-
-  defp paper_next_rev(_), do: 1
 
   # The document's opaque string `rev` (mutation-spine version), distinct from
   # the integer streaming `content["rev"]`. Pure helper duplicated here so the
