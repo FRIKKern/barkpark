@@ -54,8 +54,10 @@ defmodule BarkparkWeb.Contract.PrefBpUrlMountedTest do
       path = bp_path(cmd)
       assert path == @bp_path, "#{id}: bp would send #{path}, not the mounted #{@bp_path}"
 
-      assert %{plug: BarkparkWeb.UserPrefController, plug_opts: ^action} = route(method, path),
-             "#{id}: #{method} #{path} is not mounted"
+      info = route(method, path)
+
+      assert match?(%{plug: BarkparkWeb.UserPrefController, plug_opts: ^action}, info),
+             "#{id}: #{method} #{path} is not mounted (got #{inspect(info)})"
     end
   end
 
