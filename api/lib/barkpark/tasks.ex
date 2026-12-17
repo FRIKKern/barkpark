@@ -781,6 +781,13 @@ defmodule Barkpark.Tasks do
   @spec unsatisfied_blockers(binary()) :: [String.t()]
   defdelegate unsatisfied_blockers(task_uuid), to: Rail
 
+  @doc """
+  `unsatisfied_blockers/1` held to `dataset`: `{doc_ids_in_dataset,
+  count_outside}`. See `Barkpark.Tasks.Rail.unsatisfied_blockers/2`.
+  """
+  @spec unsatisfied_blockers(binary(), String.t() | nil) :: {[String.t()], non_neg_integer()}
+  defdelegate unsatisfied_blockers(task_uuid, dataset), to: Rail
+
   @doc "The mutation_events kinds emitted by this module."
   @spec event_kinds() :: %{
           claimed: String.t(),

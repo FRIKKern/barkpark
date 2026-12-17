@@ -479,7 +479,7 @@ defmodule BarkparkWeb.TasksController do
         # lists, so the line describes what the caller received.
         |> Params.maybe_put_brief_truncation_help(sealed_in_progress ++ sealed_ready, view)
 
-      json(conn, maybe_put_notices(base, prime_notices(in_progress)))
+      json(conn, maybe_put_notices(base, prime_notices(in_progress, conn)))
     else
       {:error, :invalid_ready_order} ->
         bad_request(conn, "order must be closure_nearest when set")
@@ -2883,7 +2883,7 @@ defmodule BarkparkWeb.TasksController do
     notices =
       []
       |> add_execution_policy_notices(task)
-      |> add_blocked_notice(task)
+      |> Kernel.++(CountScope.blocked_notices(task, conn))
       |> add_rail_changed_notice(parent_id, compare_rev, rail_rev, params["observed_rail_rev"])
 
     envelope
@@ -2915,25 +2915,13 @@ defmodule BarkparkWeb.TasksController do
     end)
   end
 
-  defp prime_notices(in_progress) do
-    Enum.flat_map(in_progress, fn %Document{} = d -> add_blocked_notice([], d) end)
-  end
+  defp prime_notices(in_progress, conn),
+    do: Enum.flat_map(in_progress, &CountScope.blocked_notices(&1, conn))
 
   defp task_parent_id(%Document{content: content}) do
     case content && Map.get(content, "parent_id") do
       p when is_binary(p) and p != "" -> p
       _ -> nil
-    end
-  end
-
-  defp add_blocked_notice(notices, %Document{} = task) do
-    case Tasks.unsatisfied_blockers(task.id) do
-      [] ->
-        notices
-
-      blockers ->
-        notices ++
-          [%{type: "blocked_while_claimed", task_id: task.doc_id, blockers: blockers}]
     end
   end
 
