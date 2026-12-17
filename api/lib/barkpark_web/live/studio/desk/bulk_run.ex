@@ -106,19 +106,37 @@ defmodule BarkparkWeb.Studio.Desk.BulkRun do
 
   # Sanity's slug rule first, as the single Publish asks it
   # (`SlugInUse.guard/2`): a draft slug another document holds refuses it.
+  # The publish is fenced on the rev that was checked, so an edit that lands
+  # in between is refused (`{:rev_mismatch, _}`), never published unchecked.
   defp write(:publish, id, type, dataset, opts) do
-    with {:ok, %{fields: fields}} <- Content.get_schema(type, dataset, opts),
-         {:ok, draft} <- Content.get_document(DraftId.draft_id(id), type, dataset, opts),
-         why when is_binary(why) <-
-           SlugInUse.refusal(type, id, fields, draft.content, dataset, opts) do
-      {:error, {:halted, why}}
-    else
-      _ -> Content.publish_document(id, type, dataset, opts)
+    case Content.get_document(DraftId.draft_id(id), type, dataset, opts) do
+      {:ok, draft} ->
+        case slug_refusal(draft, id, type, dataset, opts) do
+          nil ->
+            opts = Keyword.put(opts, :expected_draft_rev, draft.rev)
+            Content.publish_document(id, type, dataset, opts)
+
+          why ->
+            {:error, {:halted, why}}
+        end
+
+      _none ->
+        {:error, :not_found}
     end
   end
 
   defp write(:unpublish, id, type, dataset, opts),
     do: Content.unpublish_document(id, type, dataset, opts)
+
+  defp slug_refusal(draft, id, type, dataset, opts) do
+    case Content.get_schema(type, dataset, opts) do
+      {:ok, %{fields: fields}} ->
+        SlugInUse.refusal(type, id, fields, draft.content, dataset, opts)
+
+      _none ->
+        nil
+    end
+  end
 
   # The references go first, as the single dialog's: a refusal there stops
   # before anything is unpublished.
@@ -184,6 +202,11 @@ defmodule BarkparkWeb.Studio.Desk.BulkRun do
   # Another project owns the paper's public URL (`Papers.SlugOwner`).
   defp reason({:slug_taken, %{slug: slug}}) when is_binary(slug), do: BulkTally.taken_reason(slug)
   defp reason({:schema_validation_failed, errors}), do: Shared.format_field_errors(errors)
+
+  # Edited since its slugs were checked: the single save's words.
+  defp reason({:rev_mismatch, _}),
+    do: gettext("The document changed since you loaded it — reload and retry.")
+
   defp reason(:publish_not_permitted), do: gettext("Your role cannot publish here")
   defp reason(why) when is_binary(why), do: why
   defp reason(_why), do: gettext("Barkpark refused the change")

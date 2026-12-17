@@ -57,10 +57,73 @@ defmodule BarkparkWeb.Studio.DeskBulkRunSlugInUseTest do
 
     assert {:error, :not_found} = Content.get_document(ours, c.type, @dataset)
 
+    assert {:ok, %{content: %{"slug" => "brsu-free-" <> _}}} =
+             Content.get_document(free, c.type, @dataset)
+
     assert BulkRun.summary(:publish, outcomes) == %{
              tone: "critical",
              title: "Published 1 of 2",
              description: "1 failed: Slug: Slug is already in use"
            }
+  end
+
+  test "an edit that lands after the slug check is refused, not published unchecked", c do
+    [theirs, ours] = for k <- 1..2, do: "brsu-#{c.n}-#{k}"
+    taken = "brsu-taken-#{c.n}"
+
+    draft!(c.type, theirs, taken)
+    {:ok, _} = Content.publish_document(theirs, c.type, @dataset)
+    draft!(c.type, ours, "brsu-free-#{c.n}")
+
+    # Another tab saves the taken slug right after the slug check answers.
+    race_after_slug_check(fn ->
+      {:ok, _} =
+        Content.upsert_document(
+          c.type,
+          %{"doc_id" => ours, "title" => ours, "slug" => taken},
+          @dataset
+        )
+    end)
+
+    work =
+      BulkRun.work(c.socket, "desk-pane-1-test", %{type: c.type}, :publish, [{ours, :write}], [])
+
+    assert {:publish, [outcome], []} = work.()
+    assert outcome == {:failed, "The document changed since you loaded it — reload and retry."}
+    assert {:error, :not_found} = Content.get_document(ours, c.type, @dataset)
+  end
+
+  test "a row whose draft is gone but whose published copy stays is skipped", c do
+    id = "brsu-#{c.n}-1"
+    draft!(c.type, id, "brsu-free-#{c.n}")
+    {:ok, _} = Content.publish_document(id, c.type, @dataset)
+
+    work =
+      BulkRun.work(c.socket, "desk-pane-1-test", %{type: c.type}, :publish, [{id, :write}], [])
+
+    assert {:publish, [:skipped], []} = work.()
+  end
+
+  # Runs `edit` once, in this process, just after the slug-in-use query (its
+  # JSONB containment probe) answers.
+  defp race_after_slug_check(edit) do
+    owner = self()
+    handler = {__MODULE__, make_ref()}
+
+    :ok =
+      :telemetry.attach(
+        handler,
+        [:barkpark, :repo, :query],
+        fn _event, _measure, %{query: sql}, _config ->
+          if self() == owner and String.contains?(sql, "@>") and
+               !Process.get(:brsu_raced) do
+            Process.put(:brsu_raced, true)
+            edit.()
+          end
+        end,
+        nil
+      )
+
+    on_exit(fn -> :telemetry.detach(handler) end)
   end
 end
