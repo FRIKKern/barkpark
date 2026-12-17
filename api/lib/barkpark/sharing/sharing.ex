@@ -205,33 +205,40 @@ defmodule Barkpark.Sharing do
   """
   @spec add_share(binary()) :: {:ok, Share.t()} | {:error, term()}
   def add_share(entry) when is_binary(entry) do
-    case parse(entry) do
-      [%Share{} = share] ->
-        attrs = %{
-          workspace_slug: share.workspace_slug,
-          project_slug: share.project_slug,
-          dataset: share.dataset,
-          surfaces: Enum.map(share.surfaces, &Atom.to_string/1),
-          access: Atom.to_string(share.access)
-        }
+    # `parse/1` splits on `;` and silently drops malformed segments, so an
+    # entry containing `;` could smuggle a second valid share past a single-
+    # entry caller (e.g. `bad;ws/proj/staging:docs:read`). Refuse it outright.
+    if String.contains?(entry, ";") do
+      {:error, :invalid}
+    else
+      case parse(entry) do
+        [%Share{} = share] ->
+          attrs = %{
+            workspace_slug: share.workspace_slug,
+            project_slug: share.project_slug,
+            dataset: share.dataset,
+            surfaces: Enum.map(share.surfaces, &Atom.to_string/1),
+            access: Atom.to_string(share.access)
+          }
 
-        %StoredShare{}
-        |> StoredShare.changeset(attrs)
-        |> Repo.insert(
-          on_conflict: {:replace, [:surfaces, :access, :updated_at]},
-          conflict_target: [:workspace_slug, :project_slug, :dataset]
-        )
-        |> case do
-          {:ok, _row} ->
-            refresh()
-            {:ok, share}
+          %StoredShare{}
+          |> StoredShare.changeset(attrs)
+          |> Repo.insert(
+            on_conflict: {:replace, [:surfaces, :access, :updated_at]},
+            conflict_target: [:workspace_slug, :project_slug, :dataset]
+          )
+          |> case do
+            {:ok, _row} ->
+              refresh()
+              {:ok, share}
 
-          {:error, changeset} ->
-            {:error, changeset}
-        end
+            {:error, changeset} ->
+              {:error, changeset}
+          end
 
-      _ ->
-        {:error, :invalid}
+        _ ->
+          {:error, :invalid}
+      end
     end
   end
 
