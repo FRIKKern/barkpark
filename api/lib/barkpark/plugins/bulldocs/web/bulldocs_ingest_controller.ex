@@ -214,7 +214,7 @@ defmodule BarkparkWeb.BulldocsIngestController do
   body cap is `BarkparkWeb.Endpoint.render_body_length/0`.
   """
   def render_doc(conn, params) do
-    with :ok <- Validate.validate(Map.take(params, ["blocks"])),
+    with :ok <- Validate.validate(Map.take(params, ["blocks", "packs"])),
          {:ok, html} <- render_html(params["blocks"]) do
       json(conn, %{html: html})
     else
@@ -737,7 +737,7 @@ defmodule BarkparkWeb.BulldocsIngestController do
 
   # The write's PortableDoc ratchet (R4.5), dry: the errors these blocks would
   # ADD to the paper ingest would replace at `slug` (found by ingest's own
-  # tenant rule, `BlockOps.stored_paper_blocks/3`; none stored: every error). While the
+  # tenant rule, `BlockOps.stored_paper_doc/3`; none stored: every error). While the
   # ratchet is report-only they ride `warnings` with the entry the write queues,
   # and `valid` is unchanged; once it refuses they are violations, so the dry
   # run and the write agree. A scope the write would refuse reads no paper: an
@@ -748,7 +748,7 @@ defmodule BarkparkWeb.BulldocsIngestController do
     stored =
       case resolve_write_scope(conn, params) do
         {:ok, {ws_id, project_id}} ->
-          BlockOps.stored_paper_blocks(slug, dataset, %{
+          BlockOps.stored_paper_doc(slug, dataset, %{
             "workspace_id" => ws_id,
             "project_id" => project_id
           })
@@ -765,7 +765,7 @@ defmodule BarkparkWeb.BulldocsIngestController do
           |> BlockOps.normalize_render_shapes(),
         else: blocks
 
-    {added, existing} = NewErrors.split(stored, written)
+    {added, existing} = NewErrors.split(stored, NewErrors.document(params, written))
     message = NewErrors.message(added, existing)
 
     cond do
@@ -961,11 +961,7 @@ defmodule BarkparkWeb.BulldocsIngestController do
       %{
         "slug" => slug,
         "blocks" => blocks,
-        # The caller's own title (task-4b8770c64ccac487). This whitelist used
-        # to carry no "title", so `BlockOps.paper_title/2`'s `content["title"]`
-        # branch was UNREACHABLE from HTTP: a body carrying a top-level title
-        # got the ordinary 200 receipt and stored the first heading's text
-        # instead — honoured and discarded were byte-identical on the wire.
+        # Preserve the explicit title on the same terms as the dry run.
         # The sibling dry-run `/papers/validate` reads the key (it walls a ref
         # built with `title: merged["title"]`), so the two doors disagreed
         # about one field of one body; the JS SDK's `Paper#toJSON` documents
@@ -991,6 +987,7 @@ defmodule BarkparkWeb.BulldocsIngestController do
         # bypass decision before Content.upsert_paper/1 evaluates it.
         "dedup_bypass" => params["dedup_bypass"]
       }
+      |> Map.merge(Map.take(params, ["packs"]))
       |> put_scope(conn, params)
 
     # Open the advisory channel before the wall runs (authoring-excellence

@@ -29,6 +29,16 @@ defmodule Barkpark.PortableDoc.FromMarkdown.Fence do
     chart stat stats heatmap pullquote eyebrow
   )
 
+  # Fences may hold literal charts and stats, so an import validates under the
+  # data-viz pack, never an app pack. A writer stores these packs beside the
+  # blocks, or its own ratchet counts them as unknown block types.
+  @packs ["data-viz"]
+
+  @doc "The packs an import is validated under and declares when written."
+  def packs, do: @packs
+
+  def document(blocks), do: %{"blocks" => blocks, "packs" => @packs}
+
   @doc "The block types a fence may hold, at any depth."
   def allowed_types, do: @allowed_types
 
@@ -40,7 +50,7 @@ defmodule Barkpark.PortableDoc.FromMarkdown.Fence do
   def splice(source, seen_ids) do
     with {:ok, blocks} when is_list(blocks) and blocks != [] <- Jason.decode(source),
          true <- length(blocks) <= @max_blocks,
-         :ok <- Validate.validate(%{"blocks" => blocks}),
+         :ok <- Validate.validate(document(blocks)),
          {:ok, ids} <- scan([blocks], []),
          true <- Enum.all?(blocks, &allowed_block?/1),
          false <- Enum.any?(ids, &MapSet.member?(seen_ids, &1)) do

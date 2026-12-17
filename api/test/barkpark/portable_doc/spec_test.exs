@@ -24,8 +24,7 @@ defmodule Barkpark.PortableDoc.SpecTest do
   @unread %{
     {"card", "span"} =>
       {"render/section_layout.ex", "read off every grid cell, whatever its type"},
-    {"task-list", "config"} => {"slots.ex", "declared by Slots.query_decl/1; nothing reads it"},
-    {"tasks", "config"} => {"slots.ex", "the task-list shape; nothing reads it"}
+    {"task-list", "config"} => {"slots.ex", "declared by Slots.query_decl/1; nothing reads it"}
   }
 
   @undeclared %{
@@ -41,7 +40,7 @@ defmodule Barkpark.PortableDoc.SpecTest do
                     )
 
   setup_all do
-    schema = Spec.schema()
+    schema = Spec.schema(Fields.all(), Fields.aliases())
 
     strict =
       update_in(schema, ["definitions", "blocks"], fn blocks ->
@@ -63,9 +62,11 @@ defmodule Barkpark.PortableDoc.SpecTest do
   end
 
   describe "the generated file" do
-    test "the committed blocks.schema.json is what gen_spec writes" do
-      assert File.read!(Spec.path()) == Spec.json(),
-             "blocks.schema.json is stale — run `mix barkpark.portable_doc.gen_spec`"
+    test "every committed schema is what gen_spec writes" do
+      for {path, json} <- Spec.files() do
+        assert File.read!(path) == json,
+               "#{path} is stale — run `mix barkpark.portable_doc.gen_spec`"
+      end
     end
 
     @tag :tmp_dir
@@ -108,8 +109,8 @@ defmodule Barkpark.PortableDoc.SpecTest do
   end
 
   describe "the schema and the reader agree on the block types" do
-    test "every type the reader renders is in the schema, and no other", %{schema: schema} do
-      reader = MapSet.new(ComposeCensus.types(@compose_source))
+    test "every stored reader type has one canonical schema or alias", %{schema: schema} do
+      reader = MapSet.new(ComposeCensus.types(@compose_source) -- ["pre-gate-badge", "tasks"])
       spec = schema["definitions"]["blocks"] |> Map.keys() |> MapSet.new()
 
       assert MapSet.size(reader) > 30,
@@ -133,7 +134,7 @@ defmodule Barkpark.PortableDoc.SpecTest do
           {spelling, {block["x-alias-of"], block["x-set"] |> Map.keys() |> Enum.sort()}}
         end)
 
-      assert spec == reader
+      assert spec == Map.put(reader, "tasks", {"task-list", []})
     end
 
     test "an alias renders as its target with x-set applied over the stored fields", %{
@@ -420,12 +421,16 @@ defmodule Barkpark.PortableDoc.SpecTest do
   describe "validation" do
     test "every block in the pd-parity corpus validates", %{root: root} do
       for type <- GenPdParity.types() do
-        assert ExJsonSchema.Validator.validate(root, GenPdParity.input(type)) == :ok, type
+        result = ExJsonSchema.Validator.validate(root, GenPdParity.input(type))
+
+        if type == "pre-gate-badge",
+          do: assert(match?({:error, _}, result)),
+          else: assert(result == :ok, type)
       end
     end
 
     test "every field the pd-parity corpus uses is declared on its block", %{strict: strict} do
-      for type <- GenPdParity.types() do
+      for type <- GenPdParity.types() -- ["pre-gate-badge"] do
         assert ExJsonSchema.Validator.validate(strict, GenPdParity.input(type)) == :ok, type
       end
     end
@@ -593,7 +598,7 @@ defmodule Barkpark.PortableDoc.SpecTest do
       read = Map.get(reads, type, []) -- @unauthored
 
       unread =
-        for field <- Enum.sort(declared -- ["bleed", "id", "locked", "role", "type"]),
+        for field <- Enum.sort(declared -- ["binding", "bleed", "id", "locked", "role", "type"]),
             field not in read,
             not Map.has_key?(@unread, {type, field}),
             do: "block #{type}: field #{field} in the schema but the reader does not read it"

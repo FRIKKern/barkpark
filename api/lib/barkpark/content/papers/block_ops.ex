@@ -420,11 +420,7 @@ defmodule Barkpark.Content.Papers.BlockOps do
     # content[fieldName]. Byte-identical no-op when the "paper" schema marks
     # nothing encrypted (or this is an HTML-only, block-less write); fail closed
     # (HIGH-3) when a marked block cannot be sealed — REJECT, never persist.
-    # Doctrine gate (pdd-t3) — the DIRECT paper write path bypasses plugin
-    # lifecycle hooks (this writes via Repo, not Content.mutations), so the
-    # template shape is enforced here too; the Bulldocs before_save hook covers
-    # the mutate path. Same halt shape as a plugin veto so every caller
-    # (Studio, ingest, bp) renders it identically.
+    # Direct paper writes bypass plugin hooks, so enforce the template here too.
     # Quality gate (p-quality-gate): a hollow RESULT — nothing beyond the
     # enforced title/featured skeleton — is refused, always. Papers publish
     # in place through this path (ingest/chat/mutate stubs; Studio never
@@ -435,7 +431,7 @@ defmodule Barkpark.Content.Papers.BlockOps do
          :ok <- validate_render_shapes_for_type(type, blocks),
          :ok <- maybe_reject_hollow_result(type, blocks),
          :ok <- reject_new_field_loss(existing_paper_blocks(existing), blocks),
-         :ok <- NewErrors.check(existing_paper_blocks(existing), blocks),
+         :ok <- NewErrors.check(existing && existing.content, NewErrors.document(attrs, blocks)),
          {:ok, blocks} <-
            encrypt_blocks_for_type(
              type,
@@ -557,7 +553,7 @@ defmodule Barkpark.Content.Papers.BlockOps do
         true ->
           Map.put(base_content, "body_html", body_html)
       end
-      |> put_or_clear_blocks(blocks, attrs["clear_blocks"])
+      |> put_or_clear_blocks(blocks, attrs)
       |> maybe_put_paper("style", style)
       |> maybe_put_paper("source_doc", attrs["source_doc"])
       |> maybe_put_paper("goal_id", attrs["goal_id"])
@@ -1042,7 +1038,7 @@ defmodule Barkpark.Content.Papers.BlockOps do
          # report-only until :portable_doc_refuse_new_errors is on (NewErrors).
          # Only the blocks the op touched are validated, and before sheet
          # hydration, as the batch path checks.
-         :ok <- NewErrors.check_touched(blocks, normalized),
+         :ok <- NewErrors.check_touched(blocks, normalized, doc.content),
          new_blocks = hydrate_changed_sheet_blocks(normalized, blocks, doc, dataset, slug),
          # Field-encryption CHOKEPOINT (Phase 2): encrypt marked bound block
          # values BEFORE locate/render/project, so the streaming editor stores
@@ -1697,7 +1693,7 @@ defmodule Barkpark.Content.Papers.BlockOps do
            |> maybe_restore_optional_tab_id_omissions(authored_blocks)
            |> Papers.KeepUntouched.shapes(authored_blocks, opts),
          # Same PortableDoc RATCHET as the single-op path, on the batch RESULT.
-         :ok <- NewErrors.check_touched(blocks, normalized),
+         :ok <- NewErrors.check_touched(blocks, normalized, doc.content),
          # Field-encryption CHOKEPOINT (Phase 2): same as the single-op path —
          # encrypt marked bound block values before render/project/persist so the
          # batch write stores ciphertext-at-rest. No-op for an unmarked schema;
@@ -2758,7 +2754,7 @@ defmodule Barkpark.Content.Papers.BlockOps do
     # before it writes. See `Content.Mutations.ensure_content_write_guards/5`.
     # PortableDoc RATCHET (R4.5): the ops may not ADD a validation error, as on
     # the paper op paths; only the blocks they touched are validated.
-    with :ok <- NewErrors.check_touched(blocks, new_blocks),
+    with :ok <- NewErrors.check_touched(blocks, new_blocks, doc.content),
          :ok <- Mutations.ensure_content_write_guards(type, doc, content, dataset, opts),
          {:ok, saved} <-
            Content.upsert_document(type, attrs, dataset, Keyword.put(opts, :forked_from, doc)) do
@@ -3322,14 +3318,15 @@ defmodule Barkpark.Content.Papers.BlockOps do
          {:ok, doc} <- hold_fields_fenced_row(doc, opts),
          {:ok, opts} <- field_ops_fence(doc, field, ops, dataset, opts),
          {:ok, field_def} <- field_definition(type, dataset, field, opts),
-         blocks = field_blocks(Map.get(doc.content || %{}, field)),
+         body = Map.get(doc.content || %{}, field),
+         blocks = field_blocks(body),
          {:ok, new_blocks} <- Patch.apply_patches(blocks, ops),
          :ok <-
            FieldVocabulary.validate(
              FieldVocabulary.from_field(field_def),
              touched_vocabulary_targets(new_blocks, ops)
            ),
-         :ok <- NewErrors.check_touched(blocks, new_blocks) do
+         :ok <- NewErrors.check_touched(blocks, new_blocks, body) do
       scope = [workspace_id: doc.workspace_id, project_id: doc.project_id]
 
       content =
@@ -3346,6 +3343,7 @@ defmodule Barkpark.Content.Papers.BlockOps do
             new_blocks,
             Map.put(Labels.render_opts(dataset, scope), :style, :article)
           )
+          |> Map.merge(NewErrors.document(body, new_blocks))
         )
 
       attrs = %{
@@ -3715,17 +3713,16 @@ defmodule Barkpark.Content.Papers.BlockOps do
       "the renderer ignores. Move the prose into the block's content field."
   end
 
-  @doc """
-  The blocks of the paper an ingest at `slug` would replace, found by the
-  write's own tenant rule (`scope_attrs` carries `"workspace_id"` and
-  `"project_id"` as ingest stamps them); `[]` when there is none. The validate
-  dry run reads it so its PortableDoc ratchet (R4.5) agrees with the write.
-  """
-  def stored_paper_blocks(slug, dataset, scope_attrs) when is_binary(slug),
-    do:
-      @paper_type
-      |> get_existing_blocks_doc_for_write(slug, dataset, scope_attrs)
-      |> existing_paper_blocks()
+  @doc "The document an ingest would replace, using the write's tenant scope."
+  def stored_paper_doc(slug, dataset, scope_attrs) when is_binary(slug) do
+    case get_existing_blocks_doc_for_write(@paper_type, slug, dataset, scope_attrs) do
+      %Document{content: content} when is_map(content) -> Map.take(content, ["blocks", "packs"])
+      _ -> %{}
+    end
+  end
+
+  def stored_paper_blocks(slug, dataset, scope_attrs),
+    do: stored_paper_doc(slug, dataset, scope_attrs)["blocks"] || []
 
   # The stored blocks of the existing paper row (the prev side of the upsert
   # ratchet), or [] for a brand-new paper / an HTML-only row.
@@ -5790,12 +5787,12 @@ defmodule Barkpark.Content.Papers.BlockOps do
   # projection OF those blocks (see `maybe_project/6`), so leaving it behind
   # would keep `Projection.read_blocks/1` returning a block list for a row that
   # just declared itself HTML-only.
-  defp put_or_clear_blocks(content, blocks, _clear) when is_list(blocks),
-    do: Map.put(content, "blocks", blocks)
+  defp put_or_clear_blocks(content, blocks, attrs) when is_list(blocks),
+    do: content |> Map.delete("packs") |> Map.merge(NewErrors.document(attrs, blocks))
 
-  defp put_or_clear_blocks(content, _blocks, clear) do
-    if clear_blocks?(clear),
-      do: content |> Map.delete("blocks") |> Map.delete("body"),
+  defp put_or_clear_blocks(content, _blocks, attrs) do
+    if clear_blocks?(attrs["clear_blocks"]),
+      do: Map.drop(content, ["blocks", "body", "packs"]),
       else: content
   end
 

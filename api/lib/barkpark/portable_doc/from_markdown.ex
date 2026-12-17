@@ -56,6 +56,13 @@ defmodule Barkpark.PortableDoc.FromMarkdown do
   def blocks(markdown), do: markdown |> read() |> elem(0)
 
   @doc """
+  The packs the blocks are validated under (`Fence.packs/0`). A writer that
+  stores imported blocks stores these as the doc's `"packs"` too.
+  """
+  @spec packs() :: [String.t()]
+  defdelegate packs, to: Fence
+
+  @doc """
   `blocks/1` with the ` ```portabledoc ` fences it kept back as code blocks,
   in order: each fence's source and the path of the code block that stands in
   for it. Only a top-level fence is read as one (a fence in a list item or a
@@ -73,7 +80,7 @@ defmodule Barkpark.PortableDoc.FromMarkdown do
 
     case converted do
       {blocks, kept} when is_list(blocks) ->
-        if Validate.validate(%{"blocks" => blocks}) == :ok,
+        if Validate.validate(Fence.document(blocks)) == :ok,
           do: {blocks, kept},
           else: {fallback(markdown), []}
 

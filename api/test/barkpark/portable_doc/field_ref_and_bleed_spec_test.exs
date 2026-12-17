@@ -138,9 +138,9 @@ defmodule Barkpark.PortableDoc.FieldRefAndBleedSpecTest do
              {[], [{"price-1", "/blocks/2/content/0/children/0/children/0/id"}]}
   end
 
-  test "legacy references still accept string and object values and optional picker metadata", %{
-    schema: schema
-  } do
+  test "legacy references still accept string and object values and optional picker metadata" do
+    schema = ExJsonSchema.Schema.resolve(Spec.schema(Spec.Fields.all(), Spec.Fields.aliases()))
+
     for ref <- [
           %{"type" => "field-reference"},
           %{"type" => "field-reference", "value" => "item-42", "label" => "Item"},
@@ -148,7 +148,7 @@ defmodule Barkpark.PortableDoc.FieldRefAndBleedSpecTest do
         ],
         {block, _} <- positions(ref) do
       assert :ok = ExJsonSchema.Validator.validate(schema, block)
-      assert :ok = Validate.validate([block])
+      assert :ok = Validate.validate(%{"blocks" => [block], "packs" => ["schema-fields"]})
     end
   end
 
@@ -156,8 +156,8 @@ defmodule Barkpark.PortableDoc.FieldRefAndBleedSpecTest do
     bad = %{@ref | "path" => "not a pointer"}
     legacy = %{"type" => "field-reference", "value" => bad}
 
-    assert Validate.validate([legacy, bad]) ==
-             {:error, [%{code: :value_not_allowed, path: "/1/path"}]}
+    assert Validate.validate(%{"blocks" => [legacy, bad], "packs" => ["schema-fields"]}) ==
+             {:error, [%{code: :value_not_allowed, path: "/blocks/1/path"}]}
 
     picker = Map.put(legacy, "children", [bad])
 

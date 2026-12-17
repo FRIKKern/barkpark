@@ -40,7 +40,27 @@ defmodule Barkpark.PortableDoc.Spec.Fields do
   # A field target starts with a slash. Each tilde must escape a tilde or slash.
   def json_pointer, do: ~r{^/[^~]*(?:~[01][^~]*)*$}
 
-  def common, do: %{"bleed" => :boolean, "id" => :string, "locked" => :boolean, "role" => :string}
+  # Agility's fieldPath accepts dotted identifiers, excluding prototype keys.
+  @segment "(?!(?:__proto__|constructor|prototype)(?:\\.|$))[a-zA-Z_][a-zA-Z0-9_-]*"
+  @binding_path ~r/^#{@segment}(?:\.#{@segment})*$(?![\s\S])/
+
+  def binding_path, do: @binding_path
+
+  @binding {:object,
+            %{
+              "field" => :binding_path,
+              "mode" => {:enum, ~w(text rich media link value)},
+              "fallback" => :string
+            }, ["field"]}
+
+  def common,
+    do: %{
+      "binding" => @binding,
+      "bleed" => :boolean,
+      "id" => :string,
+      "locked" => :boolean,
+      "role" => :string
+    }
 
   @fields %{
     "action" => %{"href" => :string, "label" => :string, "priority" => :string},
@@ -163,7 +183,7 @@ defmodule Barkpark.PortableDoc.Spec.Fields do
     "gauge-list" => %{
       "groupBy" => :string,
       "max" => :number,
-      "mode" => :string,
+      "mode" => {:enum, ["share"]},
       "rows" => {:array, :object},
       "snapshot" => :array,
       "title" => :string
@@ -225,12 +245,6 @@ defmodule Barkpark.PortableDoc.Spec.Fields do
     },
     "paragraph" => %{"align" => :string, "content" => :inline, "text" => :string},
     "pipeline" => %{"nodes" => {:array, :object}},
-    "pre-gate-badge" => %{
-      "anchor" => :string,
-      "label" => :string,
-      "title" => :string,
-      "tone" => :string
-    },
     "pullquote" => %{"content" => :inline, "text" => :string},
     "questionnaire" => %{"kind" => :string, "questions" => {:array, :object}},
     "roadmap" => %{
@@ -321,12 +335,6 @@ defmodule Barkpark.PortableDoc.Spec.Fields do
       "snapshot" => {:array, :object},
       "title" => :string
     },
-    "tasks" => %{
-      "config" => :object,
-      "query" => :object,
-      "snapshot" => {:array, :object},
-      "title" => :string
-    },
     "terminal" => %{
       "blocks" => :blocks,
       "children" => :blocks,
@@ -349,6 +357,7 @@ defmodule Barkpark.PortableDoc.Spec.Fields do
   }
 
   @aliases %{
+    "tasks" => {"task-list", %{}},
     "bulletList" => {"list", %{}},
     "bullet_list" => {"list", %{}},
     "bulleted-list" => {"list", %{}},

@@ -113,11 +113,37 @@ defmodule BarkparkWeb.BulldocsPortableDocRatchetTest do
     body
   end
 
-  defp assert_refused(conn, path) do
+  defp assert_refused(conn, path, code \\ "value_not_allowed") do
     assert %{"code" => "halted", "message" => message} =
              json_response(conn, 409)["error"] || json_response(conn, 409)
 
-    assert message =~ "adds 1 PortableDoc error(s): value_not_allowed at #{path}"
+    assert message =~ "adds 1 PortableDoc error(s): #{code} at #{path}"
+  end
+
+  test "dry run, ingest and subsequent ops use the paper's pack declaration" do
+    refusing!()
+    slug = slug("packed-paper")
+    block = %{"id" => "example", "type" => "diff", "diff" => "+ok"}
+
+    payload =
+      LabelFixtures.paper_attrs(%{
+        "slug" => slug,
+        "blocks" => [para("intro"), block],
+        "packs" => ["developer-docs"]
+      })
+
+    assert %{"valid" => true} = json_response(post_json("#{@papers}/validate", payload), 200)
+    assert json_response(post_json(@papers, payload), 200)
+    assert Content.get_paper(slug, @dataset).content["packs"] == ["developer-docs"]
+    assert json_response(op(slug, append(%{block | "id" => "second"})), 200)
+
+    assert_refused(
+      post_json(@papers, Map.delete(payload, "packs")),
+      "/blocks/1/type",
+      "unknown_block_type"
+    )
+
+    assert Content.get_paper(slug, @dataset).content["packs"] == ["developer-docs"]
   end
 
   describe "report-only (the default)" do

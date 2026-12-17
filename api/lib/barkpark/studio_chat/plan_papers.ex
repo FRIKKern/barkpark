@@ -26,6 +26,7 @@ defmodule Barkpark.StudioChat.PlanPapers do
   """
 
   alias Barkpark.Content
+  alias Barkpark.PortableDoc.FromMarkdown
   alias Barkpark.PortableDoc.FromMarkdown.KeptBack
   alias Barkpark.StudioChat
   alias Barkpark.StudioChat.Recorder
@@ -160,6 +161,9 @@ defmodule Barkpark.StudioChat.PlanPapers do
              %{
                "slug" => slug,
                "blocks" => blocks,
+               # The packs the import validated under, so the write's own
+               # ratchet accepts a fence's chart, stat or heatmap.
+               "packs" => FromMarkdown.packs(),
                "style" => "article",
                "dataset" => @dataset
              },
