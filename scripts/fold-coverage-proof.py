@@ -170,6 +170,13 @@ LIST_RENAMES = {
     "deploy": (set(), {".github/workflows/lane-gates.yml", ".github/ci-paths/deploy.txt"}),
     "pipefail": (set(), set()),
 }
+# Paths a later PR added to a list on purpose, each with its reason. They are
+# not in the pre-fold filter, so they are named here rather than tolerated.
+POST_FOLD_PATHS = {
+    # TestOpenAPIDeclaresIdempotencyCommittedResponseHeader reads it
+    # (task-4f5bd0d01b878d81); go-path-escape-check.sh requires the glob.
+    "go": {"docs/openapi.json"},
+}
 LIST_SRC = {"go": "go-tests.yml", "doc": "doc-gates.yml", "deploy": "deploy-harnesses.yml",
             "pipefail": "pipefail-sigpipe-scan.yml"}
 
@@ -470,7 +477,12 @@ def main(old_dir, root):
             if not retired <= push:
                 fail("%s: retired globs absent from original paths: %s" % (f, sorted(retired - push)))
             note("%s: retired Scaffy paths %s" % (f, sorted(retired)))
-        want = (push - drop - retired) | add
+        later = POST_FOLD_PATHS.get(part, set())
+        if later & push:
+            fail("%s: post-fold paths already in the original paths: %s" % (f, sorted(later & push)))
+        if later:
+            note("%s: post-fold paths %s" % (f, sorted(later)))
+        want = (push - drop - retired) | add | later
         olist = (oon.get("push") or {}).get("paths") or []
         rep = sorted({g for g in lst if lst.count(g) > 1})
         orep = sorted({g for g in olist if olist.count(g) > 1})
