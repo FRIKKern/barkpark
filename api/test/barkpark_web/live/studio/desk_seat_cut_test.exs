@@ -335,6 +335,25 @@ defmodule BarkparkWeb.Studio.DeskSeatCutTest do
     assert_push_event(view, "desk:field-copied", %{field: "email", empty: _})
   end
 
+  test "the Desk caps gate admits field writes for a member and refuses them for a reader", c do
+    view = open(c)
+
+    for {role, decision} <- [{"member", :cont}, {"reader", :halt}] do
+      change_role(c, role)
+      socket = :sys.get_state(view.pid).socket
+      refute BarkparkWeb.Studio.Caps.admin?(socket)
+      gate = Enum.find(socket.private.lifecycle.handle_event, &(&1.id == :studio_caps_gate))
+
+      for {event, params} <- [
+            {"desk-field-revert", %{"field" => "bio"}},
+            {"desk-field-paste", %{"field" => "bio", "clip" => "Changed"}}
+          ] do
+        assert {^decision, _} = gate.function.(event, params, socket)
+        assert BarkparkWeb.Studio.Caps.classify(event) == :write
+      end
+    end
+  end
+
   test "a viewer cannot use the document and admin write events", c do
     change_role(c, "reader")
     {:ok, view, _} = live(c.conn, c.at)
