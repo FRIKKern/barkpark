@@ -51,24 +51,38 @@ defmodule Barkpark.Content.ReferenceIntegrity do
   # Publishers can share a target. Removals exclude all publishers until
   # commit. Keep these locks separate from destination locks: two documents
   # may publish references to each other while holding their own destinations.
+  # Sort the actual lock keys in one round trip, independent of content order.
   defp lock_targets!([], _, _, _), do: :ok
 
-  defp lock_targets!(ids, dataset, workspace, mode) do
-    workspace = Repo.uuid_or_nil(workspace) || workspace
-    keys = Enum.map(ids, &Jason.encode!(["reference", workspace, dataset, &1]))
-    lock = if mode == :publish, do: "pg_advisory_xact_lock_shared", else: "pg_advisory_xact_lock"
-
-    # Sort the actual lock keys in one round trip, independent of content order.
+  defp lock_targets!(ids, dataset, workspace, :publish) do
     Repo.query!(
       """
-      SELECT #{lock}(key)
+      SELECT pg_advisory_xact_lock_shared(key)
       FROM (SELECT DISTINCT hashtextextended(value, 0) AS key
             FROM unnest($1::text[]) AS ids(value) ORDER BY key) ordered
       """,
-      [keys]
+      [lock_keys(ids, dataset, workspace)]
     )
 
     :ok
+  end
+
+  defp lock_targets!(ids, dataset, workspace, :remove) do
+    Repo.query!(
+      """
+      SELECT pg_advisory_xact_lock(key)
+      FROM (SELECT DISTINCT hashtextextended(value, 0) AS key
+            FROM unnest($1::text[]) AS ids(value) ORDER BY key) ordered
+      """,
+      [lock_keys(ids, dataset, workspace)]
+    )
+
+    :ok
+  end
+
+  defp lock_keys(ids, dataset, workspace) do
+    workspace = Repo.uuid_or_nil(workspace) || workspace
+    Enum.map(ids, &Jason.encode!(["reference", workspace, dataset, &1]))
   end
 
   @doc "Lock the whole removal run before computing its shared referrer snapshot."
