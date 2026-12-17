@@ -48,7 +48,9 @@ defmodule BarkparkWeb.WorkspaceAdminCallerCensusTest do
     {"barkpark/auth/token_seat_restore.ex", :plan} =>
       {:seat_denied, "operator restore; a seat-token predecessor restores as member"},
     {"barkpark/content/caller_context.ex", :owner_admin?} => {:user, "the token's owner"},
-    {"barkpark/media/storage/access.ex", :admin?} => {:user, "token arm reads permissions"},
+    {"barkpark/media/storage/access.ex", :admin?} => {:user, "the account arm"},
+    {"barkpark/media/storage/access.ex", :token_admin?} =>
+      {:seat_denied, "media lock override; the predicate refuses a seat token"},
     {"barkpark/plugins/ecosystem_panel/panel_live.ex", :still_admin?} =>
       {:refused_upstream, "plugin admin LiveView: LiveAuth :admin or :scoped_admin"},
     {"barkpark/sharing/links.ex", :principal_admin?} => {:wrapper, "Links.workspace_admin?/2"},

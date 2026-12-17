@@ -8,7 +8,6 @@ defmodule BarkparkWeb.V1.MediaController do
 
   use BarkparkWeb, :controller
 
-  alias Barkpark.Auth
   alias Barkpark.Content.Errors
   alias Barkpark.Media
   alias Barkpark.Media.Storage.{Access, Actor, Checkout, MediaFile, Relations}
@@ -1041,14 +1040,18 @@ defmodule BarkparkWeb.V1.MediaController do
   # lock requires a true `admin` permission. A stuck lock is an annoyance; a
   # silent steal of another editor's in-flight work is not.
   #
+  # "Admin" is the token's ROLE in the request's workspace, not its global
+  # permission (#24159): a global-admin token seated `member` here may not take
+  # another editor's lock, and a token seated `admin` here may. The rule lives
+  # in `Access.token_admin?/2`, shared with the lock override on metadata edits.
+  #
   # A token-less principal reaches here since the account arm on `require_write/1`
-  # (and, before it, `share_writer`). `Auth.has_permission?/2` is
-  # `permission in (token.permissions || [])`, so a nil token RAISES BadMapError
-  # rather than denying — a 500 where a boolean belongs. Match the token first.
+  # (and, before it, `share_writer`). Match the token first, so a nil token
+  # denies instead of raising.
   defp admin?(conn) do
     case conn.assigns[:api_token] do
       %Barkpark.Auth.ApiToken{} = token ->
-        Auth.has_permission?(token, "admin")
+        Access.token_admin?(token, conn.assigns[:current_workspace])
 
       _ ->
         false
