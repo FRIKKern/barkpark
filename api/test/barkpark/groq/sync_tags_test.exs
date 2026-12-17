@@ -36,6 +36,12 @@ defmodule Barkpark.Groq.SyncTagsTest do
     refute "bp:ds:ds:_all" in Groq.sync_tags("ds", touched(types: MapSet.new(["post"])), "p1")
   end
 
+  test "more missing ids than the budget still refresh on creation" do
+    ids = MapSet.new(1..65, &"missing#{&1}")
+    tags = Groq.sync_tags("ds", touched(ids: ids), "p1")
+    assert tags == ["bp:ds:ds:_all", SyncTag.opaque("p1", "bp:ds:ds:_all")]
+  end
+
   test "both halves fit 128: document tags collapse to type tags past 64" do
     ids = for i <- 1..64, do: "d#{i}"
 

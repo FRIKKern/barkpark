@@ -79,6 +79,31 @@ describe('barkparkFetch — groq', () => {
     expect(init.next?.tags).toEqual(['bp:ds:production:_all', 'posts'])
   })
 
+  it('keeps the dataset fallback when GROQ syncTags are supplied', async () => {
+    const fetchSpy = mockFetch([])
+    const syncTags = ['bp:ds:production:doc:p1', 's1:opaque']
+    await barkparkFetch(makeCfg(), { groq: '*[_id == "p1"][0]', syncTags })
+    const init = fetchSpy.mock.calls[0]![1] as RequestInit & { next?: { tags?: string[] } }
+    expect(init.next?.tags).toEqual(['bp:ds:production:_all', ...syncTags])
+  })
+
+  it('keeps the scoped dataset fallback when flat doc and type syncTags are supplied', async () => {
+    // Retargeted refs (author-> a1 -> a2) and capped tag lists make earlier
+    // syncTags incomplete; scoped `_all` must still revalidate this read.
+    const fetchSpy = mockFetch([])
+    const syncTags = [
+      'bp:ds:production:_all',
+      'bp:ds:production:type:post',
+      'bp:ws:acme:p:blog:ds:production:doc:a1',
+    ]
+    await barkparkFetch(makeCfg({ workspace: 'acme', project: 'blog' }), {
+      groq: '*[_type == "post"]{author->}',
+      syncTags,
+    })
+    const init = fetchSpy.mock.calls[0]![1] as RequestInit & { next?: { tags?: string[] } }
+    expect(init.next?.tags).toEqual(['bp:ws:acme:p:blog:ds:production:_all', ...syncTags])
+  })
+
   it('uses no-store, no tags and the drafts perspective in draft mode', async () => {
     draftModeMock.mockResolvedValue({ isEnabled: true })
     const fetchSpy = mockFetch([])

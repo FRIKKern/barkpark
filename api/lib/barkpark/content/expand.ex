@@ -26,17 +26,24 @@ defmodule Barkpark.Content.Expand do
 
   @spec expand([map()], spec(), String.t(), keyword()) :: [map()]
   def expand(docs, spec, dataset, opts \\ [])
-  def expand([], _spec, _dataset, _opts), do: []
-  def expand(docs, [], _dataset, _opts), do: docs
 
-  def expand(docs, spec, dataset, opts) when is_list(spec) do
-    {heads, nested} = split_paths(spec)
-    docs = expand_level(docs, heads, dataset, opts)
-    {docs, _used} = expand_nested(docs, nested, dataset, opts, 0)
-    docs
+  def expand(docs, spec, dataset, opts) do
+    {expanded, _ids} = expand_with_ids(docs, spec, dataset, opts)
+    expanded
   end
 
-  def expand(docs, spec, dataset, opts), do: expand_level(docs, spec, dataset, opts)
+  @doc "Returns expanded documents and the reference ids looked up, including unresolved ones."
+  def expand_with_ids([], _, _, _), do: {[], []}
+  def expand_with_ids(docs, [], _, _), do: {docs, []}
+
+  def expand_with_ids(docs, spec, dataset, opts) when is_list(spec) do
+    {heads, nested} = split_paths(spec)
+    {docs, ids} = expand_level(docs, heads, dataset, opts)
+    {docs, {_used, ids}} = expand_nested(docs, nested, dataset, opts, {0, ids})
+    {docs, ids}
+  end
+
+  def expand_with_ids(docs, spec, dataset, opts), do: expand_level(docs, spec, dataset, opts)
 
   # `["a", "a.b", "c.d.e"]` → heads `["a", "c"]`, nested `%{"a" => ["b"], "c" => ["d.e"]}`.
   defp split_paths(spec) do
@@ -54,11 +61,11 @@ defmodule Barkpark.Content.Expand do
   # One batch per head: every document the previous hop put at `head`, across
   # all of `docs`, is expanded by the rest of its paths in one call, then put
   # back in the same order. `used` counts documents resolved below hop one.
-  defp expand_nested(docs, nested, _dataset, _opts, used) when map_size(nested) == 0,
-    do: {docs, used}
+  defp expand_nested(docs, nested, _dataset, _opts, acc) when map_size(nested) == 0,
+    do: {docs, acc}
 
-  defp expand_nested(docs, nested, dataset, opts, used) do
-    Enum.reduce(nested, {docs, used}, fn {head, rests}, {docs, used} ->
+  defp expand_nested(docs, nested, dataset, opts, acc) do
+    Enum.reduce(nested, {docs, acc}, fn {head, rests}, {docs, {used, ids}} ->
       children = Enum.flat_map(docs, &expanded_at(Map.get(&1, head)))
       used = used + length(children)
       cap = Application.get_env(:barkpark, :expand_max_nested_docs, @max_nested_docs)
@@ -66,8 +73,8 @@ defmodule Barkpark.Content.Expand do
       if used > cap, do: throw({:expand_too_large, used, cap})
 
       {heads, deeper} = split_paths(rests)
-      children = expand_level(children, heads, dataset, opts)
-      {children, used} = expand_nested(children, deeper, dataset, opts, used)
+      {children, refs} = expand_level(children, heads, dataset, opts)
+      {children, acc} = expand_nested(children, deeper, dataset, opts, {used, refs ++ ids})
 
       {docs, []} =
         Enum.map_reduce(docs, children, fn doc, acc ->
@@ -81,7 +88,7 @@ defmodule Barkpark.Content.Expand do
           end
         end)
 
-      {docs, used}
+      {docs, acc}
     end)
   end
 
@@ -162,14 +169,17 @@ defmodule Barkpark.Content.Expand do
     ref_pairs = collect_ref_pairs(docs, spec, schemas)
     resolved = resolve_refs(ref_pairs, dataset, opts, published_only, caller_context)
 
-    Enum.map(docs, fn doc ->
-      schema = Map.get(schemas, doc["_type"])
+    expanded =
+      Enum.map(docs, fn doc ->
+        schema = Map.get(schemas, doc["_type"])
 
-      case ref_fields_for(schema, spec) do
-        [] -> doc
-        fields -> Enum.reduce(fields, doc, &put_expanded(&1, &2, resolved))
-      end
-    end)
+        case ref_fields_for(schema, spec) do
+          [] -> doc
+          fields -> Enum.reduce(fields, doc, &put_expanded(&1, &2, resolved))
+        end
+      end)
+
+    {expanded, Enum.map(ref_pairs, &elem(&1, 1))}
   end
 
   @doc """

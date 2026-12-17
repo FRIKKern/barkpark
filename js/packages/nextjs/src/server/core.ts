@@ -656,7 +656,7 @@ function throwDecodedBody(response: Response, raw: string, url: string): never {
 
 /**
  * Phase 5 v0.1 fetch helper. Branches on `draftMode()`:
- *   - !isEnabled → cache: 'force-cache' + next.tags = [bp:ds:<ds>:_all, ...userTags, ...syncTags];
+ *   - !isEnabled → cache: 'force-cache' + next.tags = [...autoTags, ...userTags, ...syncTags];
  *                  with opts.revalidate set, next.revalidate instead of cache (Next takes one)
  *   - isEnabled  → cache: 'no-store'   (NEVER set next.tags — Next 15.5.15 silently ignores tags
  *                  on no-store and breaks the SWR / revalidate contract; docs/decisions/0003-sync-tags.md)
@@ -679,25 +679,27 @@ export async function barkparkFetchInner<T = unknown>(
   // workspace+project are configured (matches the s15 revalidate ingest
   // grammar), else LEGACY flat `bp:ds:<dataset>` (back-compat).
   const prefix = resolveTagPrefix(cfg)
-  const dsTag = `${prefix}:_all`
   // `asTagList`, not `?? []`: a bare-string `tags` is iterable and would spread
   // character by character into the tag set below — see that helper's note.
   const userTags = asTagList(opts.tags)
   const knownSyncTags = asTagList(opts.syncTags)
 
-  // Canonical auto-tags so `revalidateTag('<prefix>:doc:<id>')` and
-  // `:type:<type>` fired by the webhook bridge actually match this fetch.
-  // Order: [dsTag, typeTag?, docTag?, ...userTags, ...knownSyncTags]
-  // — userTags trail the canonical set so caller-provided tags still win
-  // ordering for user-visible assertions.
-  // A GROQ read gets no auto-tags: its result is not keyed by one type or doc,
-  // so it rides the dataset-wide tag plus the caller's own.
+  // Next needs tags before fetching. GROQ and expanded reads always keep the
+  // dataset fallback: supplied syncTags come from an earlier response, so a
+  // retargeted reference or a capped tag list would otherwise never refresh.
+  // Supplied syncTags are additive. Only a direct `{type, id}` read drops it.
   const isGroq = opts.groq !== undefined
   const autoTags: string[] = []
+  if (isGroq || opts.expand !== undefined) {
+    autoTags.push(`${prefix}:_all`)
+  } else if (opts.id === undefined) {
+    autoTags.push(`${prefix}:_all`)
+  }
   if (!isGroq && typeof opts.type === 'string' && opts.type.length > 0) {
-    autoTags.push(`${prefix}:type:${opts.type}`)
     if (typeof opts.id === 'string' && opts.id.length > 0) {
-      autoTags.push(`${prefix}:doc:${opts.id}`)
+      autoTags.push(`${prefix}:doc:${opts.id.replace(/^drafts\./, '')}`)
+    } else {
+      autoTags.push(`${prefix}:type:${opts.type}`)
     }
   }
 
@@ -708,7 +710,6 @@ export async function barkparkFetchInner<T = unknown>(
     url,
     isDraft,
     userTags,
-    dsTag,
     autoTags,
     knownSyncTags,
     revalidate: opts.revalidate,
@@ -726,7 +727,6 @@ interface RunFetchInput {
   url: string
   isDraft: boolean
   userTags: readonly string[]
-  dsTag: string
   autoTags: readonly string[]
   knownSyncTags: readonly string[]
   revalidate: number | false | undefined
@@ -799,7 +799,7 @@ async function runRequest<T>(
       // The `typeof t === 'string'` below is an ELEMENT filter, not a container
       // guard — every character of a spread string passes it. The container
       // guard is `asTagList`, applied where userTags/knownSyncTags are built.
-      for (const t of [input.dsTag, ...input.autoTags, ...input.userTags, ...input.knownSyncTags]) {
+      for (const t of [...input.autoTags, ...input.userTags, ...input.knownSyncTags]) {
         if (typeof t === 'string' && t.length > 0 && !seen.has(t)) {
           seen.add(t)
           tags.push(t)
