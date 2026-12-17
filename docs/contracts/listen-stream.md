@@ -10,7 +10,7 @@
 
 **`mutations`** on each `event: mutation`: Sanity's write behind the event, built as the history API builds it: `[{"delete":{"id":<documentId>}}]` for a `delete`, `unpublish` or `discardDraft`, else `[{"createOrReplace":<result>}]`. It is built before `includeResult=false` drops `result`, so it still carries the document. `?includeMutations=false` leaves the key out.
 
-**`actor`** on each `event: mutation`: who made the write, `{"kind","id","label"}`, from the caller the server authenticated (never the request body), as doc history records it. `api_token`: the token id, and the label history shows (the owner's name for an app token; none for a service token). `user`: kind and id only, never a label. A write with no caller (jobs, system) has no `actor` key. Live and replay frames agree.
+**`actor`** on each `event: mutation`: who made the write, `{"kind","id","label"}`, from the caller the server authenticated (never the request body), as doc history records it. `api_token`: the token id, and the label history shows (the owner's name for an app token; none for a service token). `user`: kind and id only, never a label. A write with no caller (jobs, system) has no `actor` key, and preview-JWT streams (`/v1/preview/listen`) omit `actor`. Live and replay frames agree.
 
 **Closes:** slow reader: `event: overloaded`; past 20 streams a credential+address, 100 in all: `event: disconnect`.
 

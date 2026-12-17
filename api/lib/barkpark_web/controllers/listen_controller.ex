@@ -196,7 +196,7 @@ defmodule BarkparkWeb.ListenController do
                 |> Map.put(:transition, if(lf.query, do: "update"))
                 |> Map.put(:include_result, lf.include_result)
                 |> Map.put(:include_mutations, lf.include_mutations)
-                |> Map.put(:actor, ListenActor.for_event(ev))
+                |> Map.put(:actor, unless(preview_listener?(c), do: ListenActor.for_event(ev)))
                 |> put_previous(lf, dataset, caller_context, scope)
                 |> put_effects(lf, dataset, caller_context, scope)
 
@@ -703,6 +703,7 @@ defmodule BarkparkWeb.ListenController do
             ev =
               msg
               |> live_event(result)
+              |> then(&if(preview_listener?(conn), do: Map.delete(&1, :actor), else: &1))
               |> Map.put(:transition, transition)
               |> Map.put(:include_result, lf.include_result)
               |> Map.put(:include_mutations, lf.include_mutations)
@@ -1202,6 +1203,9 @@ defmodule BarkparkWeb.ListenController do
     do: "documents:ws:#{workspace_id}:#{dataset}"
 
   defp list_topic(dataset, _workspace_id), do: "documents:#{dataset}"
+
+  defp preview_listener?(%Plug.Conn{assigns: assigns}),
+    do: Map.has_key?(assigns, :preview_claims)
 
   defp parse_int(nil), do: nil
 

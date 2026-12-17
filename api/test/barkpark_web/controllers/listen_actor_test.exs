@@ -165,4 +165,70 @@ defmodule BarkparkWeb.ListenActorTest do
     assert frame["documentId"] == id
     refute Map.has_key?(frame, "actor")
   end
+
+  test "a preview-JWT listener never receives actor or owner email, live or replay",
+       %{raw: raw, owner: owner} do
+    prior = Application.get_env(:barkpark, :preview)
+
+    Application.put_env(:barkpark, :preview,
+      secret: "test-preview-secret-listen-actor-1234567890",
+      ttl_seconds: 600,
+      issuer: "barkpark"
+    )
+
+    on_exit(fn -> Application.put_env(:barkpark, :preview, prior || []) end)
+
+    id = "drafts.prev-#{System.unique_integer([:positive])}"
+
+    mint_jwt = fn ->
+      mint_resp =
+        post(
+          authed(raw),
+          "/w/listen-actor/p/site/v1/preview-tokens",
+          Jason.encode!(%{"dataset" => @dataset})
+        )
+
+      assert mint_resp.status == 201, "mint: #{mint_resp.status} #{mint_resp.resp_body}"
+      Jason.decode!(mint_resp.resp_body)["token"]
+    end
+
+    preview_stream = fn headers, during ->
+      jwt = mint_jwt.()
+
+      task =
+        Task.async(fn ->
+          Enum.reduce(headers, scoped_conn(), fn {k, v}, c -> put_req_header(c, k, v) end)
+          |> put_req_header("authorization", "Preview " <> jwt)
+          |> put_req_header("accept", "text/event-stream")
+          |> get("/w/listen-actor/p/site/v1/preview/listen/#{@dataset}")
+        end)
+
+      Process.sleep(300)
+      during.()
+      Process.sleep(300)
+      send(task.pid, :retire)
+      conn = Task.await(task, 5_000)
+      assert conn.status == 200, "preview listen: #{conn.status} #{conn.resp_body}"
+
+      conn.resp_body
+      |> String.split("\n\n", trim: true)
+      |> Enum.filter(&String.contains?(&1, "event: mutation"))
+      |> Enum.map(fn block ->
+        [_, data] = Regex.run(~r/^data: (.*)$/m, block)
+        {block, Jason.decode!(data)}
+      end)
+    end
+
+    [{live_block, live}] = preview_stream.([], fn -> mutate!(raw, id, "By token") end)
+    assert live["documentId"] == id
+    refute Map.has_key?(live, "actor")
+    refute live_block =~ owner.email
+
+    [{replay_block, replayed}] =
+      preview_stream.([{"last-event-id", to_string(live["eventId"] - 1)}], fn -> :ok end)
+      |> Enum.filter(fn {_b, d} -> d["eventId"] == live["eventId"] end)
+
+    refute Map.has_key?(replayed, "actor")
+    refute replay_block =~ owner.email
+  end
 end
