@@ -10,6 +10,7 @@ defmodule Barkpark.Plugins.Bulldocs.Events do
   alias Barkpark.Repo
   alias Barkpark.ManagedRuntime.WriteAdmission.Door
   alias Barkpark.Plugins.Bulldocs.Event
+  alias Barkpark.Tenancy.Dataset
 
   @doc """
   Append a lifecycle event. Validates via `Event.changeset/2`
@@ -27,6 +28,10 @@ defmodule Barkpark.Plugins.Bulldocs.Events do
   like a missing id — so no row can point a reader at another tenant's event.
   The `authorization` verdict is never taken from `attrs` here: only
   `record_decision/1`, which runs the checks, can mark a row `"authorized"`.
+
+  A `dataset_id` in `attrs` stamps the dataset of the paper the event is about
+  (task-36581225afea4b2a). It must belong to the row's own project, or the
+  write is refused; without one the row follows its paper (`EventDataset`).
   """
   def create_event(attrs) when is_map(attrs) do
     attrs
@@ -42,6 +47,7 @@ defmodule Barkpark.Plugins.Bulldocs.Events do
       |> Event.changeset(attrs)
       |> validate_linked_event(:request_event_id, [:workspace_id, :project_id, :paper_slug])
       |> validate_linked_event(:parent_event_id, [:workspace_id, :project_id])
+      |> validate_own_dataset()
       |> Repo.insert()
     end)
   end
@@ -64,6 +70,29 @@ defmodule Barkpark.Plugins.Bulldocs.Events do
         else
           Ecto.Changeset.add_error(changeset, field, "does not exist")
         end
+    end
+  end
+
+  # A `dataset_id` stamp must name a dataset of the row's OWN project: a
+  # dataset-bound token trusts it, so a stamp pointing into another project
+  # (or on a row with no project) reads exactly like a missing dataset.
+  defp validate_own_dataset(%Ecto.Changeset{valid?: false} = changeset), do: changeset
+
+  defp validate_own_dataset(changeset) do
+    with dataset_id when is_binary(dataset_id) <- Ecto.Changeset.get_field(changeset, :dataset_id) do
+      project_id = Ecto.Changeset.get_field(changeset, :project_id)
+
+      own? =
+        is_binary(project_id) and
+          Repo.exists?(
+            from(d in Dataset, where: d.id == ^dataset_id and d.project_id == ^project_id)
+          )
+
+      if own?,
+        do: changeset,
+        else: Ecto.Changeset.add_error(changeset, :dataset_id, "does not exist")
+    else
+      _ -> changeset
     end
   end
 
@@ -99,6 +128,9 @@ defmodule Barkpark.Plugins.Bulldocs.Events do
     * `:already_decided` — an authorized decision already exists for it
       (replay of a captured click cannot transfer authority).
 
+  The decision takes its branch, goal and `dataset_id` from the stored
+  request, never from `attrs`.
+
   NOTHING is written on any of those — the refusal path inserts no row, so a
   failed decision mutates no content and no history.
   """
@@ -117,6 +149,7 @@ defmodule Barkpark.Plugins.Bulldocs.Events do
       |> Map.put("branch", request.branch)
       |> Map.put("goal_id", request.goal_id)
       |> Map.put("request_event_id", request.id)
+      |> Map.put("dataset_id", request.dataset_id)
       |> Map.put("authorization", "authorized")
       |> insert_event()
     end

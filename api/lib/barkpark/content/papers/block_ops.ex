@@ -937,6 +937,7 @@ defmodule Barkpark.Content.Papers.BlockOps do
   # W1.5-C: the event inherits the saved paper document's workspace/project —
   # the paper already resolved Default-fallback (new rows) or kept its existing
   # scope (updates), so the event always lands in the paper/goal's workspace.
+  # It carries the paper's `dataset_id` too (task-36581225afea4b2a).
   defp maybe_append_paper_event(attrs, slug, %Document{} = doc) do
     event_type = attrs["event_type"]
 
@@ -949,7 +950,8 @@ defmodule Barkpark.Content.Papers.BlockOps do
         "payload_html" => attrs["payload_html"],
         "branch" => attrs["branch"] || "main",
         "workspace_id" => doc.workspace_id,
-        "project_id" => doc.project_id
+        "project_id" => doc.project_id,
+        "dataset_id" => doc.dataset_id
       }
 
       case Barkpark.Plugins.Bulldocs.Events.create_event(event_attrs) do
