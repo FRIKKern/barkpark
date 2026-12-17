@@ -91,7 +91,7 @@ defmodule Barkpark.StudioChat.Recorder.TurnOwner do
 
         state
         |> settle.(state.runtime_text)
-        |> DisplacedAsks.cancel()
+        |> DisplacedAsks.cancel(lease_id)
         |> Map.merge(%{runtime_text: "", runtime_break?: false, runtime_turn_open?: open?})
         |> spend_stop(stopped?)
         |> adopt(event, lease_id)
@@ -162,7 +162,7 @@ defmodule Barkpark.StudioChat.Recorder.TurnOwner do
 
     if is_binary(owner) and owner != lease_id and not Map.get(state, :runtime_turn_open?, false) and
          MapSet.size(Map.get(state, :pending_asks, MapSet.new())) > 0,
-       do: DisplacedAsks.cancel(state),
+       do: DisplacedAsks.cancel(state, lease_id),
        else: state
   end
 

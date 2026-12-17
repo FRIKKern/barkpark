@@ -5,8 +5,8 @@ defmodule Barkpark.StudioChat.Recorder.DisplacedAsks do
   their own turn ends (task-6b2fede385c12f8d).
 
   A newer lease can ask before its `turn_started` reaches the Recorder.
-  A split cancels only the displaced lease's asks. Its run cannot get an answer: an
-  answer is leased with only the session id and approval id
+  A split keeps only the incoming lease's asks. Other runs cannot get an
+  answer because answers are leased with only the session id and approval id
   (`Runtime.answer_approval/4`), and the host routes it by session to its one
   active run, the NEWER one, which does not know the ask
   ("unknown Claude approval"). That answer lease's close would then end the
@@ -34,14 +34,16 @@ defmodule Barkpark.StudioChat.Recorder.DisplacedAsks do
   @displaced %{"cancel_reason" => "superseded_by_newer_turn"}
   @ended %{"cancel_reason" => "turn_ended"}
 
-  @doc "Cancels only the outgoing owner's asks before TurnOwner adopts the new lease."
-  @spec cancel(map()) :: map()
-  def cancel(state), do: cancel_with(state, @displaced)
+  @doc "Keeps only the incoming lease's asks when it takes ownership."
+  @spec cancel(map(), String.t()) :: map()
+  def cancel(state, incoming) when is_binary(incoming) do
+    cancel_with(state, @displaced, &(&1 != incoming))
+  end
 
   @doc """
-  Cancels the ending turn's pending asks. Called after the turn-end activity publish at the three turn
-  ends (a managed Claude result, a runtime `turn_completed`, a runtime
-  failure). When `Recorder.TurnOwner` marked the closing event as not the
+  Cancels the ending turn's pending asks after publishing the turn-end
+  activity for a managed Claude result, a runtime `turn_completed`, or a
+  runtime failure. When `Recorder.TurnOwner` marked the closing event as not the
   asking run's (`asks_closer?: false`: a refused newer send_turn's close while
   the owner's run is live), the asks stay pending and answerable, and stay
   TRACKED under the owner: the owner's own close, when it comes, is what
@@ -51,18 +53,17 @@ defmodule Barkpark.StudioChat.Recorder.DisplacedAsks do
   @spec cancel_ended(map()) :: map()
   def cancel_ended(state) do
     case Map.pop(state, :asks_closer?, true) do
-      {true, state} -> cancel_with(state, @ended)
-      {false, state} -> state
+      {true, state} ->
+        owner = Map.get(state, :runtime_lease)
+        cancel_with(state, @ended, &(is_nil(&1) or &1 == owner))
+
+      {false, state} ->
+        state
     end
   end
 
-  defp cancel_with(%{pending_asks: asks, session_id: session_id} = state, reason) do
-    owner = Map.get(state, :runtime_lease)
-
-    {cancel, keep} =
-      Enum.split_with(asks, fn {_request_id, lease_id} ->
-        is_nil(lease_id) or lease_id == owner
-      end)
+  defp cancel_with(%{pending_asks: asks, session_id: session_id} = state, reason, cancel?) do
+    {cancel, keep} = Enum.split_with(asks, fn {_request_id, lease_id} -> cancel?.(lease_id) end)
 
     Enum.each(cancel, fn {request_id, _lease_id} ->
       case StudioChat.update_approval_status(session_id, request_id, "canceled", reason) do
@@ -81,5 +82,5 @@ defmodule Barkpark.StudioChat.Recorder.DisplacedAsks do
     %{state | pending_asks: MapSet.new(keep)}
   end
 
-  defp cancel_with(state, _reason), do: state
+  defp cancel_with(state, _reason, _cancel?), do: state
 end
