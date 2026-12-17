@@ -22,7 +22,8 @@ defmodule BarkparkWeb.WorkspaceLocaleController do
   list preview's `|date` shows a date-time as its day in that zone in both
   Studios. `PATCH /w/:ws/p/:proj/v1/workspace/time-zone` sets it, admin-gated
   like the locale: `{"time_zone": "Europe/Oslo"}`, null clears it, and `422
-  invalid_time_zone` answers a name not shaped like an IANA zone.
+  invalid_time_zone` answers a name the IANA tz database (tzdata as shipped in
+  the `tz` package) does not know, typos such as `"Europe/Olso"` included.
   """
   use BarkparkWeb, :controller
 
@@ -114,7 +115,7 @@ defmodule BarkparkWeb.WorkspaceLocaleController do
       conn,
       422,
       "invalid_time_zone",
-      "time_zone must be an IANA zone name such as \"Europe/Oslo\", or null to clear it"
+      "time_zone must be a zone name from the IANA tz database (tzdata, as shipped in the tz package) such as \"Europe/Oslo\" or \"UTC\", or null to clear it"
     )
   end
 

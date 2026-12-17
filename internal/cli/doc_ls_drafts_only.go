@@ -22,11 +22,17 @@ import (
 // changed exit code: after a 2xx `doc ls` whose page came back EMPTY under the
 // default/published perspective, it asks the drafts perspective once (limit 1)
 // through the manifest's own route, and says drafts exist when they do. A
-// caller that already chose drafts or raw is left alone. `-o json` stdout is
-// untouched. Sibling notes: doc_unknown_type.go (no such type) and
-// doc_unpublish_draft_only.go (unpublish of a never-published draft).
+// caller that already chose drafts or raw, or paged with --offset, is left
+// alone. `-o json` stdout is untouched. Sibling notes: doc_unknown_type.go (no
+// such type) and doc_unpublish_draft_only.go (unpublish of a never-published
+// draft).
 func emitDocLsDraftsOnly(out *writer, g globals, ctx manifest.Context, m *manifest.Manifest, cmd manifest.Command, tail []string, status int, respBody []byte) {
 	if cmd.ID != "doc.ls" || status < 200 || status >= 300 || m == nil || !commandDeclaresFlag(cmd, "perspective") {
+		return
+	}
+	// A paged call (--offset N) that ran past the last row is empty because
+	// of the offset, not because nothing is published (#35865).
+	if g.offset > 0 {
 		return
 	}
 	rows, key := extractListRows(unwrapResult(respBody))

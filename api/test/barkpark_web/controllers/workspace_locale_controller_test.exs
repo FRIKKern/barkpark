@@ -142,9 +142,15 @@ defmodule BarkparkWeb.WorkspaceLocaleControllerTest do
     admin_raw: admin,
     member_raw: member
   } do
-    for bad <- ["Oslo time", "../etc", "", 5] do
+    for bad <- ["Oslo time", "../etc", "", 5, "Europe/Olso"] do
       conn = patch(req(admin), time_zone_path(ws, project), Jason.encode!(%{time_zone: bad}))
-      assert %{"error" => %{"code" => "invalid_time_zone"}} = json_response(conn, 422)
+
+      assert %{"error" => %{"code" => "invalid_time_zone", "message" => message}} =
+               json_response(conn, 422)
+
+      # #27947: the refusal names where the zone list comes from.
+      assert message =~ "IANA tz database"
+      assert message =~ "tz package"
     end
 
     conn = patch(req(admin), time_zone_path(ws, project), Jason.encode!(%{}))

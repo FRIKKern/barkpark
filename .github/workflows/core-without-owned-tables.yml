@@ -60,7 +60,7 @@ jobs:
     # the partition suffix ""), so POSTGRES_DB only has to exist.
     services:
       postgres:
-        image: postgres:15
+        image: public.ecr.aws/docker/library/postgres:15
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
@@ -233,7 +233,7 @@ jobs:
     timeout-minutes: 90
     services:
       postgres:
-        image: postgres:15
+        image: public.ecr.aws/docker/library/postgres:15
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres

@@ -1597,6 +1597,10 @@ func (e apiError) hint() string {
 		return "token needs write/admin — check `bp whoami`"
 	case "no_team":
 		return "your Cloud login has no active team — run `bp team use <team>`"
+	case "invalid_time_zone":
+		// #27947: name WHERE valid names come from, so a typo ("Europe/Olso")
+		// is looked up rather than guessed at. Older servers sent no source.
+		return "zone names come from the IANA tz database (tzdata, as shipped in the tz package), e.g. Europe/Oslo or UTC — check the spelling against that list"
 	default:
 		return ""
 	}
