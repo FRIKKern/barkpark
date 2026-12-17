@@ -2,9 +2,12 @@ defmodule Barkpark.PortableDoc.GoldenPackTest do
   @moduledoc """
   Freshness lock for the PortableDoc golden pack (`api/priv/portable_doc/goldens/`):
   the committed bytes equal a fresh `Pack.build/0`, file for file, and the pack
-  holds what it promises. The stamp is checked too: it names only what decides the
-  bytes, so it changes with them and with nothing else. Regenerate with
-  `MIX_ENV=test mix barkpark.portable_doc.gen_pd_parity`.
+  holds what it promises. The stamp is checked too: its keys are fixed and it
+  names no commit. It records the render version and hashes of the stylesheet,
+  the `portable_doc` catalogues, the raw bytes of `@inputs` and every other pack
+  file. The input hash covers raw file bytes, so a comment or a reformat in an
+  input moves the stamp even when every other pack file stays the same.
+  Regenerate with `MIX_ENV=test mix barkpark.portable_doc.gen_pd_parity`.
   """
   use ExUnit.Case, async: true
 
