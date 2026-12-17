@@ -73,7 +73,7 @@ defmodule Barkpark.PortableDoc.FromMarkdown do
 
     case converted do
       {blocks, kept} when is_list(blocks) ->
-        if Validate.validate(%{"blocks" => blocks}) == :ok,
+        if Validate.validate(Fence.document(blocks)) == :ok,
           do: {blocks, kept},
           else: {fallback(markdown), []}
 

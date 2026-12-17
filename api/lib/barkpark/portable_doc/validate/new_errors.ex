@@ -73,7 +73,9 @@ defmodule Barkpark.PortableDoc.Validate.NewErrors do
   to `split/2` when top-level ids repeat on either side.
   """
   @spec split_touched(term(), term()) :: {[Validate.error()], [Validate.error()]}
-  def split_touched(stored, written) when is_list(stored) and is_list(written) do
+  def split_touched(stored, written), do: split_touched(stored, written, %{})
+
+  defp split_touched(stored, written, doc) when is_list(stored) and is_list(written) do
     with {:ok, stored_at, stored_idless} <- by_id(stored),
          {:ok, written_at, _written_idless} <- by_id(written) do
       written_touched =
@@ -91,17 +93,17 @@ defmodule Barkpark.PortableDoc.Validate.NewErrors do
         |> Enum.concat(stored_idless)
         |> Enum.sort_by(fn {_block, index} -> index end)
 
-      split_blocks(written_touched, stored_touched, stored, written)
+      split_blocks(written_touched, stored_touched, stored, written, Validate.Packs.for_doc(doc))
     else
-      _ -> split(stored, written)
+      _ -> split(document(doc, stored), document(doc, written))
     end
   end
 
-  def split_touched(stored, written), do: split(stored, written)
+  defp split_touched(stored, written, _doc), do: split(stored, written)
 
-  defp split_blocks(written_touched, stored_touched, stored, written) do
-    written_reports = reports(written_touched)
-    stored_reports = reports(stored_touched)
+  defp split_blocks(written_touched, stored_touched, stored, written, schema) do
+    written_reports = reports(written_touched, schema)
+    stored_reports = reports(stored_touched, schema)
     found = Enum.flat_map(written_reports, fn {_index, errors, _ids} -> errors end)
     grown = grown_ids(written_reports, stored_reports)
 
@@ -110,14 +112,17 @@ defmodule Barkpark.PortableDoc.Validate.NewErrors do
     else
       known = stored_reports |> Enum.flat_map(fn {_index, errors, _ids} -> errors end)
       {added, existing} = match(found, counts(known, stored), written)
-      {dup_added, dup_existing} = duplicates(grown, written_reports, stored_reports, written)
+
+      {dup_added, dup_existing} =
+        duplicates(grown, written_reports, stored_reports, written, schema)
+
       {added ++ dup_added, existing ++ dup_existing}
     end
   end
 
-  defp reports(at) do
+  defp reports(at, schema) do
     Enum.map(at, fn {block, index} ->
-      {errors, ids} = Validate.check_top_block(block, index)
+      {errors, ids} = Validate.check_top_block(block, index, schema)
       {index, errors, ids}
     end)
   end
@@ -137,16 +142,16 @@ defmodule Barkpark.PortableDoc.Validate.NewErrors do
       |> Enum.flat_map(fn {_index, _errors, ids} -> ids end)
       |> Enum.frequencies_by(&elem(&1, 0))
 
-  defp duplicates([], _written_reports, _stored_reports, _written), do: {[], []}
+  defp duplicates([], _written_reports, _stored_reports, _written, _schema), do: {[], []}
 
-  defp duplicates(grown, written_reports, stored_reports, written) do
+  defp duplicates(grown, written_reports, stored_reports, written, schema) do
     touched = MapSet.new(written_reports, fn {index, _errors, _ids} -> index end)
 
     untouched =
       written
       |> Enum.with_index()
       |> Enum.reject(fn {block, index} -> index in touched or not carries_id?(block, grown) end)
-      |> reports()
+      |> reports(schema)
 
     in_doc_order =
       (written_reports ++ untouched)
@@ -219,7 +224,11 @@ defmodule Barkpark.PortableDoc.Validate.NewErrors do
 
   @doc "`check/2` through `split_touched/2`, for ops and batches."
   @spec check_touched(term(), term()) :: :ok | {:error, {:halted, String.t()}}
-  def check_touched(stored, written), do: verdict(split_touched(stored, written))
+  def check_touched(stored, written, doc \\ %{}), do: verdict(split_touched(stored, written, doc))
+
+  @doc "Keep only the PortableDoc envelope when validating paper content."
+  def document(%{"packs" => names}, blocks), do: %{"blocks" => blocks, "packs" => names}
+  def document(_, blocks), do: %{"blocks" => blocks}
 
   @doc """
   The verdict on errors a caller found itself (`FromMarkdown.KeptBack`):
@@ -250,6 +259,9 @@ defmodule Barkpark.PortableDoc.Validate.NewErrors do
     :ok
   end
 
+  defp errors(%{"blocks" => blocks} = doc) when is_list(blocks),
+    do: Validate.all_errors(document(doc, blocks))
+
   defp errors(blocks) when is_list(blocks) do
     Validate.all_errors(%{"blocks" => blocks})
   end
@@ -263,6 +275,7 @@ defmodule Barkpark.PortableDoc.Validate.NewErrors do
     Enum.frequencies_by(errors, &key(&1, root))
   end
 
+  defp root(%{"blocks" => blocks}), do: root(blocks)
   defp root(blocks), do: %{"blocks" => List.to_tuple(blocks)}
 
   defp key(%{code: code, path: path}, root) do

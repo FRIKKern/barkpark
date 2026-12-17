@@ -21,66 +21,6 @@
       "if": {
         "properties": {
           "type": {
-            "const": "api-endpoint"
-          }
-        },
-        "required": [
-          "type"
-        ]
-      },
-      "then": {
-        "$ref": "#/definitions/blocks/api-endpoint"
-      }
-    },
-    {
-      "if": {
-        "properties": {
-          "type": {
-            "const": "arrayOf"
-          }
-        },
-        "required": [
-          "type"
-        ]
-      },
-      "then": {
-        "$ref": "#/definitions/blocks/arrayOf"
-      }
-    },
-    {
-      "if": {
-        "properties": {
-          "type": {
-            "const": "asciicast"
-          }
-        },
-        "required": [
-          "type"
-        ]
-      },
-      "then": {
-        "$ref": "#/definitions/blocks/asciicast"
-      }
-    },
-    {
-      "if": {
-        "properties": {
-          "type": {
-            "const": "bar-chart"
-          }
-        },
-        "required": [
-          "type"
-        ]
-      },
-      "then": {
-        "$ref": "#/definitions/blocks/bar-chart"
-      }
-    },
-    {
-      "if": {
-        "properties": {
-          "type": {
             "const": "blockquote"
           }
         },
@@ -156,111 +96,6 @@
       "if": {
         "properties": {
           "type": {
-            "const": "chart"
-          }
-        },
-        "required": [
-          "type"
-        ]
-      },
-      "then": {
-        "$ref": "#/definitions/blocks/chart"
-      }
-    },
-    {
-      "if": {
-        "properties": {
-          "type": {
-            "const": "chat-approval"
-          }
-        },
-        "required": [
-          "type"
-        ]
-      },
-      "then": {
-        "$ref": "#/definitions/blocks/chat-approval"
-      }
-    },
-    {
-      "if": {
-        "properties": {
-          "type": {
-            "const": "chat-plan"
-          }
-        },
-        "required": [
-          "type"
-        ]
-      },
-      "then": {
-        "$ref": "#/definitions/blocks/chat-plan"
-      }
-    },
-    {
-      "if": {
-        "properties": {
-          "type": {
-            "const": "chat-question"
-          }
-        },
-        "required": [
-          "type"
-        ]
-      },
-      "then": {
-        "$ref": "#/definitions/blocks/chat-question"
-      }
-    },
-    {
-      "if": {
-        "properties": {
-          "type": {
-            "const": "chat-thinking"
-          }
-        },
-        "required": [
-          "type"
-        ]
-      },
-      "then": {
-        "$ref": "#/definitions/blocks/chat-thinking"
-      }
-    },
-    {
-      "if": {
-        "properties": {
-          "type": {
-            "const": "chat-todo"
-          }
-        },
-        "required": [
-          "type"
-        ]
-      },
-      "then": {
-        "$ref": "#/definitions/blocks/chat-todo"
-      }
-    },
-    {
-      "if": {
-        "properties": {
-          "type": {
-            "const": "chat-tool-diff"
-          }
-        },
-        "required": [
-          "type"
-        ]
-      },
-      "then": {
-        "$ref": "#/definitions/blocks/chat-tool-diff"
-      }
-    },
-    {
-      "if": {
-        "properties": {
-          "type": {
             "const": "code"
           }
         },
@@ -270,36 +105,6 @@
       },
       "then": {
         "$ref": "#/definitions/blocks/code"
-      }
-    },
-    {
-      "if": {
-        "properties": {
-          "type": {
-            "const": "code-tabs"
-          }
-        },
-        "required": [
-          "type"
-        ]
-      },
-      "then": {
-        "$ref": "#/definitions/blocks/code-tabs"
-      }
-    },
-    {
-      "if": {
-        "properties": {
-          "type": {
-            "const": "codelist"
-          }
-        },
-        "required": [
-          "type"
-        ]
-      },
-      "then": {
-        "$ref": "#/definitions/blocks/codelist"
       }
     },
     {
@@ -321,36 +126,6 @@
       "if": {
         "properties": {
           "type": {
-            "const": "composite"
-          }
-        },
-        "required": [
-          "type"
-        ]
-      },
-      "then": {
-        "$ref": "#/definitions/blocks/composite"
-      }
-    },
-    {
-      "if": {
-        "properties": {
-          "type": {
-            "const": "criteria-progress"
-          }
-        },
-        "required": [
-          "type"
-        ]
-      },
-      "then": {
-        "$ref": "#/definitions/blocks/criteria-progress"
-      }
-    },
-    {
-      "if": {
-        "properties": {
-          "type": {
             "const": "diagram"
           }
         },
@@ -366,21 +141,6 @@
       "if": {
         "properties": {
           "type": {
-            "const": "diff"
-          }
-        },
-        "required": [
-          "type"
-        ]
-      },
-      "then": {
-        "$ref": "#/definitions/blocks/diff"
-      }
-    },
-    {
-      "if": {
-        "properties": {
-          "type": {
             "const": "divider"
           }
         },
@@ -390,36 +150,6 @@
       },
       "then": {
         "$ref": "#/definitions/blocks/divider"
-      }
-    },
-    {
-      "if": {
-        "properties": {
-          "type": {
-            "const": "duel"
-          }
-        },
-        "required": [
-          "type"
-        ]
-      },
-      "then": {
-        "$ref": "#/definitions/blocks/duel"
-      }
-    },
-    {
-      "if": {
-        "properties": {
-          "type": {
-            "const": "embed"
-          }
-        },
-        "required": [
-          "type"
-        ]
-      },
-      "then": {
-        "$ref": "#/definitions/blocks/embed"
       }
     },
     {
@@ -471,156 +201,6 @@
       "if": {
         "properties": {
           "type": {
-            "const": "field-boolean"
-          }
-        },
-        "required": [
-          "type"
-        ]
-      },
-      "then": {
-        "$ref": "#/definitions/blocks/field-boolean"
-      }
-    },
-    {
-      "if": {
-        "properties": {
-          "type": {
-            "const": "field-color"
-          }
-        },
-        "required": [
-          "type"
-        ]
-      },
-      "then": {
-        "$ref": "#/definitions/blocks/field-color"
-      }
-    },
-    {
-      "if": {
-        "properties": {
-          "type": {
-            "const": "field-datetime"
-          }
-        },
-        "required": [
-          "type"
-        ]
-      },
-      "then": {
-        "$ref": "#/definitions/blocks/field-datetime"
-      }
-    },
-    {
-      "if": {
-        "properties": {
-          "type": {
-            "const": "field-image"
-          }
-        },
-        "required": [
-          "type"
-        ]
-      },
-      "then": {
-        "$ref": "#/definitions/blocks/field-image"
-      }
-    },
-    {
-      "if": {
-        "properties": {
-          "type": {
-            "const": "field-number"
-          }
-        },
-        "required": [
-          "type"
-        ]
-      },
-      "then": {
-        "$ref": "#/definitions/blocks/field-number"
-      }
-    },
-    {
-      "if": {
-        "properties": {
-          "type": {
-            "const": "field-reference"
-          }
-        },
-        "required": [
-          "type"
-        ]
-      },
-      "then": {
-        "$ref": "#/definitions/blocks/field-reference"
-      }
-    },
-    {
-      "if": {
-        "properties": {
-          "type": {
-            "const": "field-select"
-          }
-        },
-        "required": [
-          "type"
-        ]
-      },
-      "then": {
-        "$ref": "#/definitions/blocks/field-select"
-      }
-    },
-    {
-      "if": {
-        "properties": {
-          "type": {
-            "const": "field-slug"
-          }
-        },
-        "required": [
-          "type"
-        ]
-      },
-      "then": {
-        "$ref": "#/definitions/blocks/field-slug"
-      }
-    },
-    {
-      "if": {
-        "properties": {
-          "type": {
-            "const": "field-string"
-          }
-        },
-        "required": [
-          "type"
-        ]
-      },
-      "then": {
-        "$ref": "#/definitions/blocks/field-string"
-      }
-    },
-    {
-      "if": {
-        "properties": {
-          "type": {
-            "const": "field-text"
-          }
-        },
-        "required": [
-          "type"
-        ]
-      },
-      "then": {
-        "$ref": "#/definitions/blocks/field-text"
-      }
-    },
-    {
-      "if": {
-        "properties": {
-          "type": {
             "const": "figure"
           }
         },
@@ -630,21 +210,6 @@
       },
       "then": {
         "$ref": "#/definitions/blocks/figure"
-      }
-    },
-    {
-      "if": {
-        "properties": {
-          "type": {
-            "const": "filetree"
-          }
-        },
-        "required": [
-          "type"
-        ]
-      },
-      "then": {
-        "$ref": "#/definitions/blocks/filetree"
       }
     },
     {
@@ -666,36 +231,6 @@
       "if": {
         "properties": {
           "type": {
-            "const": "form"
-          }
-        },
-        "required": [
-          "type"
-        ]
-      },
-      "then": {
-        "$ref": "#/definitions/blocks/form"
-      }
-    },
-    {
-      "if": {
-        "properties": {
-          "type": {
-            "const": "gauge-list"
-          }
-        },
-        "required": [
-          "type"
-        ]
-      },
-      "then": {
-        "$ref": "#/definitions/blocks/gauge-list"
-      }
-    },
-    {
-      "if": {
-        "properties": {
-          "type": {
             "const": "heading"
           }
         },
@@ -705,21 +240,6 @@
       },
       "then": {
         "$ref": "#/definitions/blocks/heading"
-      }
-    },
-    {
-      "if": {
-        "properties": {
-          "type": {
-            "const": "heatmap"
-          }
-        },
-        "required": [
-          "type"
-        ]
-      },
-      "then": {
-        "$ref": "#/definitions/blocks/heatmap"
       }
     },
     {
@@ -756,21 +276,6 @@
       "if": {
         "properties": {
           "type": {
-            "const": "lineage"
-          }
-        },
-        "required": [
-          "type"
-        ]
-      },
-      "then": {
-        "$ref": "#/definitions/blocks/lineage"
-      }
-    },
-    {
-      "if": {
-        "properties": {
-          "type": {
             "const": "list"
           }
         },
@@ -780,36 +285,6 @@
       },
       "then": {
         "$ref": "#/definitions/blocks/list"
-      }
-    },
-    {
-      "if": {
-        "properties": {
-          "type": {
-            "const": "localizedText"
-          }
-        },
-        "required": [
-          "type"
-        ]
-      },
-      "then": {
-        "$ref": "#/definitions/blocks/localizedText"
-      }
-    },
-    {
-      "if": {
-        "properties": {
-          "type": {
-            "const": "master-ref"
-          }
-        },
-        "required": [
-          "type"
-        ]
-      },
-      "then": {
-        "$ref": "#/definitions/blocks/master-ref"
       }
     },
     {
@@ -846,21 +321,6 @@
       "if": {
         "properties": {
           "type": {
-            "const": "paper-links"
-          }
-        },
-        "required": [
-          "type"
-        ]
-      },
-      "then": {
-        "$ref": "#/definitions/blocks/paper-links"
-      }
-    },
-    {
-      "if": {
-        "properties": {
-          "type": {
             "const": "paragraph"
           }
         },
@@ -870,36 +330,6 @@
       },
       "then": {
         "$ref": "#/definitions/blocks/paragraph"
-      }
-    },
-    {
-      "if": {
-        "properties": {
-          "type": {
-            "const": "pipeline"
-          }
-        },
-        "required": [
-          "type"
-        ]
-      },
-      "then": {
-        "$ref": "#/definitions/blocks/pipeline"
-      }
-    },
-    {
-      "if": {
-        "properties": {
-          "type": {
-            "const": "pre-gate-badge"
-          }
-        },
-        "required": [
-          "type"
-        ]
-      },
-      "then": {
-        "$ref": "#/definitions/blocks/pre-gate-badge"
       }
     },
     {
@@ -921,51 +351,6 @@
       "if": {
         "properties": {
           "type": {
-            "const": "questionnaire"
-          }
-        },
-        "required": [
-          "type"
-        ]
-      },
-      "then": {
-        "$ref": "#/definitions/blocks/questionnaire"
-      }
-    },
-    {
-      "if": {
-        "properties": {
-          "type": {
-            "const": "roadmap"
-          }
-        },
-        "required": [
-          "type"
-        ]
-      },
-      "then": {
-        "$ref": "#/definitions/blocks/roadmap"
-      }
-    },
-    {
-      "if": {
-        "properties": {
-          "type": {
-            "const": "route"
-          }
-        },
-        "required": [
-          "type"
-        ]
-      },
-      "then": {
-        "$ref": "#/definitions/blocks/route"
-      }
-    },
-    {
-      "if": {
-        "properties": {
-          "type": {
             "const": "section"
           }
         },
@@ -975,96 +360,6 @@
       },
       "then": {
         "$ref": "#/definitions/blocks/section"
-      }
-    },
-    {
-      "if": {
-        "properties": {
-          "type": {
-            "const": "sheet"
-          }
-        },
-        "required": [
-          "type"
-        ]
-      },
-      "then": {
-        "$ref": "#/definitions/blocks/sheet"
-      }
-    },
-    {
-      "if": {
-        "properties": {
-          "type": {
-            "const": "stage"
-          }
-        },
-        "required": [
-          "type"
-        ]
-      },
-      "then": {
-        "$ref": "#/definitions/blocks/stage"
-      }
-    },
-    {
-      "if": {
-        "properties": {
-          "type": {
-            "const": "stat"
-          }
-        },
-        "required": [
-          "type"
-        ]
-      },
-      "then": {
-        "$ref": "#/definitions/blocks/stat"
-      }
-    },
-    {
-      "if": {
-        "properties": {
-          "type": {
-            "const": "stat-grid"
-          }
-        },
-        "required": [
-          "type"
-        ]
-      },
-      "then": {
-        "$ref": "#/definitions/blocks/stat-grid"
-      }
-    },
-    {
-      "if": {
-        "properties": {
-          "type": {
-            "const": "stats"
-          }
-        },
-        "required": [
-          "type"
-        ]
-      },
-      "then": {
-        "$ref": "#/definitions/blocks/stats"
-      }
-    },
-    {
-      "if": {
-        "properties": {
-          "type": {
-            "const": "status-legend"
-          }
-        },
-        "required": [
-          "type"
-        ]
-      },
-      "then": {
-        "$ref": "#/definitions/blocks/status-legend"
       }
     },
     {
@@ -1110,81 +405,6 @@
       },
       "then": {
         "$ref": "#/definitions/blocks/tabs"
-      }
-    },
-    {
-      "if": {
-        "properties": {
-          "type": {
-            "const": "task-board"
-          }
-        },
-        "required": [
-          "type"
-        ]
-      },
-      "then": {
-        "$ref": "#/definitions/blocks/task-board"
-      }
-    },
-    {
-      "if": {
-        "properties": {
-          "type": {
-            "const": "task-detail"
-          }
-        },
-        "required": [
-          "type"
-        ]
-      },
-      "then": {
-        "$ref": "#/definitions/blocks/task-detail"
-      }
-    },
-    {
-      "if": {
-        "properties": {
-          "type": {
-            "const": "task-list"
-          }
-        },
-        "required": [
-          "type"
-        ]
-      },
-      "then": {
-        "$ref": "#/definitions/blocks/task-list"
-      }
-    },
-    {
-      "if": {
-        "properties": {
-          "type": {
-            "const": "tasks"
-          }
-        },
-        "required": [
-          "type"
-        ]
-      },
-      "then": {
-        "$ref": "#/definitions/blocks/tasks"
-      }
-    },
-    {
-      "if": {
-        "properties": {
-          "type": {
-            "const": "terminal"
-          }
-        },
-        "required": [
-          "type"
-        ]
-      },
-      "then": {
-        "$ref": "#/definitions/blocks/terminal"
       }
     },
     {
@@ -1387,6 +607,30 @@
     "aliases": {
       "bulletList": {
         "properties": {
+          "binding": {
+            "properties": {
+              "fallback": {
+                "type": "string"
+              },
+              "field": {
+                "pattern": "^(?!(?:__proto__|constructor|prototype)(?:\\.|$))[a-zA-Z_][a-zA-Z0-9_-]*(?:\\.(?!(?:__proto__|constructor|prototype)(?:\\.|$))[a-zA-Z_][a-zA-Z0-9_-]*)*$(?![\\s\\S])",
+                "type": "string"
+              },
+              "mode": {
+                "enum": [
+                  "text",
+                  "rich",
+                  "media",
+                  "link",
+                  "value"
+                ]
+              }
+            },
+            "required": [
+              "field"
+            ],
+            "type": "object"
+          },
           "bleed": {
             "type": "boolean"
           },
@@ -1461,6 +705,30 @@
       },
       "bullet_list": {
         "properties": {
+          "binding": {
+            "properties": {
+              "fallback": {
+                "type": "string"
+              },
+              "field": {
+                "pattern": "^(?!(?:__proto__|constructor|prototype)(?:\\.|$))[a-zA-Z_][a-zA-Z0-9_-]*(?:\\.(?!(?:__proto__|constructor|prototype)(?:\\.|$))[a-zA-Z_][a-zA-Z0-9_-]*)*$(?![\\s\\S])",
+                "type": "string"
+              },
+              "mode": {
+                "enum": [
+                  "text",
+                  "rich",
+                  "media",
+                  "link",
+                  "value"
+                ]
+              }
+            },
+            "required": [
+              "field"
+            ],
+            "type": "object"
+          },
           "bleed": {
             "type": "boolean"
           },
@@ -1535,6 +803,30 @@
       },
       "bulleted-list": {
         "properties": {
+          "binding": {
+            "properties": {
+              "fallback": {
+                "type": "string"
+              },
+              "field": {
+                "pattern": "^(?!(?:__proto__|constructor|prototype)(?:\\.|$))[a-zA-Z_][a-zA-Z0-9_-]*(?:\\.(?!(?:__proto__|constructor|prototype)(?:\\.|$))[a-zA-Z_][a-zA-Z0-9_-]*)*$(?![\\s\\S])",
+                "type": "string"
+              },
+              "mode": {
+                "enum": [
+                  "text",
+                  "rich",
+                  "media",
+                  "link",
+                  "value"
+                ]
+              }
+            },
+            "required": [
+              "field"
+            ],
+            "type": "object"
+          },
           "bleed": {
             "type": "boolean"
           },
@@ -1609,6 +901,30 @@
       },
       "bulleted_list": {
         "properties": {
+          "binding": {
+            "properties": {
+              "fallback": {
+                "type": "string"
+              },
+              "field": {
+                "pattern": "^(?!(?:__proto__|constructor|prototype)(?:\\.|$))[a-zA-Z_][a-zA-Z0-9_-]*(?:\\.(?!(?:__proto__|constructor|prototype)(?:\\.|$))[a-zA-Z_][a-zA-Z0-9_-]*)*$(?![\\s\\S])",
+                "type": "string"
+              },
+              "mode": {
+                "enum": [
+                  "text",
+                  "rich",
+                  "media",
+                  "link",
+                  "value"
+                ]
+              }
+            },
+            "required": [
+              "field"
+            ],
+            "type": "object"
+          },
           "bleed": {
             "type": "boolean"
           },
@@ -1686,6 +1002,30 @@
           "align": {
             "type": "string"
           },
+          "binding": {
+            "properties": {
+              "fallback": {
+                "type": "string"
+              },
+              "field": {
+                "pattern": "^(?!(?:__proto__|constructor|prototype)(?:\\.|$))[a-zA-Z_][a-zA-Z0-9_-]*(?:\\.(?!(?:__proto__|constructor|prototype)(?:\\.|$))[a-zA-Z_][a-zA-Z0-9_-]*)*$(?![\\s\\S])",
+                "type": "string"
+              },
+              "mode": {
+                "enum": [
+                  "text",
+                  "rich",
+                  "media",
+                  "link",
+                  "value"
+                ]
+              }
+            },
+            "required": [
+              "field"
+            ],
+            "type": "object"
+          },
           "bleed": {
             "type": "boolean"
           },
@@ -1725,6 +1065,30 @@
         "properties": {
           "align": {
             "type": "string"
+          },
+          "binding": {
+            "properties": {
+              "fallback": {
+                "type": "string"
+              },
+              "field": {
+                "pattern": "^(?!(?:__proto__|constructor|prototype)(?:\\.|$))[a-zA-Z_][a-zA-Z0-9_-]*(?:\\.(?!(?:__proto__|constructor|prototype)(?:\\.|$))[a-zA-Z_][a-zA-Z0-9_-]*)*$(?![\\s\\S])",
+                "type": "string"
+              },
+              "mode": {
+                "enum": [
+                  "text",
+                  "rich",
+                  "media",
+                  "link",
+                  "value"
+                ]
+              }
+            },
+            "required": [
+              "field"
+            ],
+            "type": "object"
           },
           "bleed": {
             "type": "boolean"
@@ -1766,6 +1130,30 @@
           "align": {
             "type": "string"
           },
+          "binding": {
+            "properties": {
+              "fallback": {
+                "type": "string"
+              },
+              "field": {
+                "pattern": "^(?!(?:__proto__|constructor|prototype)(?:\\.|$))[a-zA-Z_][a-zA-Z0-9_-]*(?:\\.(?!(?:__proto__|constructor|prototype)(?:\\.|$))[a-zA-Z_][a-zA-Z0-9_-]*)*$(?![\\s\\S])",
+                "type": "string"
+              },
+              "mode": {
+                "enum": [
+                  "text",
+                  "rich",
+                  "media",
+                  "link",
+                  "value"
+                ]
+              }
+            },
+            "required": [
+              "field"
+            ],
+            "type": "object"
+          },
           "bleed": {
             "type": "boolean"
           },
@@ -1803,6 +1191,30 @@
       },
       "numbered_list": {
         "properties": {
+          "binding": {
+            "properties": {
+              "fallback": {
+                "type": "string"
+              },
+              "field": {
+                "pattern": "^(?!(?:__proto__|constructor|prototype)(?:\\.|$))[a-zA-Z_][a-zA-Z0-9_-]*(?:\\.(?!(?:__proto__|constructor|prototype)(?:\\.|$))[a-zA-Z_][a-zA-Z0-9_-]*)*$(?![\\s\\S])",
+                "type": "string"
+              },
+              "mode": {
+                "enum": [
+                  "text",
+                  "rich",
+                  "media",
+                  "link",
+                  "value"
+                ]
+              }
+            },
+            "required": [
+              "field"
+            ],
+            "type": "object"
+          },
           "bleed": {
             "type": "boolean"
           },
@@ -1879,6 +1291,30 @@
       },
       "ordered-list": {
         "properties": {
+          "binding": {
+            "properties": {
+              "fallback": {
+                "type": "string"
+              },
+              "field": {
+                "pattern": "^(?!(?:__proto__|constructor|prototype)(?:\\.|$))[a-zA-Z_][a-zA-Z0-9_-]*(?:\\.(?!(?:__proto__|constructor|prototype)(?:\\.|$))[a-zA-Z_][a-zA-Z0-9_-]*)*$(?![\\s\\S])",
+                "type": "string"
+              },
+              "mode": {
+                "enum": [
+                  "text",
+                  "rich",
+                  "media",
+                  "link",
+                  "value"
+                ]
+              }
+            },
+            "required": [
+              "field"
+            ],
+            "type": "object"
+          },
           "bleed": {
             "type": "boolean"
           },
@@ -1958,6 +1394,30 @@
           "attribution": {
             "type": "string"
           },
+          "binding": {
+            "properties": {
+              "fallback": {
+                "type": "string"
+              },
+              "field": {
+                "pattern": "^(?!(?:__proto__|constructor|prototype)(?:\\.|$))[a-zA-Z_][a-zA-Z0-9_-]*(?:\\.(?!(?:__proto__|constructor|prototype)(?:\\.|$))[a-zA-Z_][a-zA-Z0-9_-]*)*$(?![\\s\\S])",
+                "type": "string"
+              },
+              "mode": {
+                "enum": [
+                  "text",
+                  "rich",
+                  "media",
+                  "link",
+                  "value"
+                ]
+              }
+            },
+            "required": [
+              "field"
+            ],
+            "type": "object"
+          },
           "bleed": {
             "type": "boolean"
           },
@@ -1995,6 +1455,30 @@
     "blocks": {
       "action": {
         "properties": {
+          "binding": {
+            "properties": {
+              "fallback": {
+                "type": "string"
+              },
+              "field": {
+                "pattern": "^(?!(?:__proto__|constructor|prototype)(?:\\.|$))[a-zA-Z_][a-zA-Z0-9_-]*(?:\\.(?!(?:__proto__|constructor|prototype)(?:\\.|$))[a-zA-Z_][a-zA-Z0-9_-]*)*$(?![\\s\\S])",
+                "type": "string"
+              },
+              "mode": {
+                "enum": [
+                  "text",
+                  "rich",
+                  "media",
+                  "link",
+                  "value"
+                ]
+              }
+            },
+            "required": [
+              "field"
+            ],
+            "type": "object"
+          },
           "bleed": {
             "type": "boolean"
           },
@@ -2023,136 +1507,34 @@
         "type": "object",
         "x-tier": "element"
       },
-      "api-endpoint": {
-        "properties": {
-          "bleed": {
-            "type": "boolean"
-          },
-          "id": {
-            "type": "string"
-          },
-          "locked": {
-            "type": "boolean"
-          },
-          "method": {
-            "type": "string"
-          },
-          "params": {
-            "items": {
-              "type": "object"
-            },
-            "type": "array"
-          },
-          "path": {
-            "type": "string"
-          },
-          "role": {
-            "type": "string"
-          },
-          "type": {
-            "const": "api-endpoint"
-          }
-        },
-        "type": "object",
-        "x-tier": "widget"
-      },
-      "arrayOf": {
-        "properties": {
-          "bleed": {
-            "type": "boolean"
-          },
-          "id": {
-            "type": "string"
-          },
-          "label": {
-            "type": "string"
-          },
-          "locked": {
-            "type": "boolean"
-          },
-          "role": {
-            "type": "string"
-          },
-          "type": {
-            "const": "arrayOf"
-          },
-          "value": {
-            "type": "array"
-          }
-        },
-        "type": "object",
-        "x-tier": "element"
-      },
-      "asciicast": {
-        "properties": {
-          "bleed": {
-            "type": "boolean"
-          },
-          "caption": {
-            "type": "string"
-          },
-          "id": {
-            "type": "string"
-          },
-          "locked": {
-            "type": "boolean"
-          },
-          "poster": {
-            "type": "string"
-          },
-          "role": {
-            "type": "string"
-          },
-          "rows": {
-            "type": "integer"
-          },
-          "src": {
-            "type": "string"
-          },
-          "type": {
-            "const": "asciicast"
-          }
-        },
-        "type": "object",
-        "x-tier": "widget"
-      },
-      "bar-chart": {
-        "properties": {
-          "bars": {
-            "items": {
-              "type": "object"
-            },
-            "type": "array"
-          },
-          "bleed": {
-            "type": "boolean"
-          },
-          "id": {
-            "type": "string"
-          },
-          "locked": {
-            "type": "boolean"
-          },
-          "max": {
-            "type": "number"
-          },
-          "role": {
-            "type": "string"
-          },
-          "type": {
-            "const": "bar-chart"
-          },
-          "values": {
-            "type": "boolean"
-          }
-        },
-        "type": "object",
-        "x-tier": "widget"
-      },
       "blockquote": {
         "properties": {
           "attribution": {
             "type": "string"
+          },
+          "binding": {
+            "properties": {
+              "fallback": {
+                "type": "string"
+              },
+              "field": {
+                "pattern": "^(?!(?:__proto__|constructor|prototype)(?:\\.|$))[a-zA-Z_][a-zA-Z0-9_-]*(?:\\.(?!(?:__proto__|constructor|prototype)(?:\\.|$))[a-zA-Z_][a-zA-Z0-9_-]*)*$(?![\\s\\S])",
+                "type": "string"
+              },
+              "mode": {
+                "enum": [
+                  "text",
+                  "rich",
+                  "media",
+                  "link",
+                  "value"
+                ]
+              }
+            },
+            "required": [
+              "field"
+            ],
+            "type": "object"
           },
           "bleed": {
             "type": "boolean"
@@ -2187,6 +1569,30 @@
       },
       "byline": {
         "properties": {
+          "binding": {
+            "properties": {
+              "fallback": {
+                "type": "string"
+              },
+              "field": {
+                "pattern": "^(?!(?:__proto__|constructor|prototype)(?:\\.|$))[a-zA-Z_][a-zA-Z0-9_-]*(?:\\.(?!(?:__proto__|constructor|prototype)(?:\\.|$))[a-zA-Z_][a-zA-Z0-9_-]*)*$(?![\\s\\S])",
+                "type": "string"
+              },
+              "mode": {
+                "enum": [
+                  "text",
+                  "rich",
+                  "media",
+                  "link",
+                  "value"
+                ]
+              }
+            },
+            "required": [
+              "field"
+            ],
+            "type": "object"
+          },
           "bleed": {
             "type": "boolean"
           },
@@ -2214,6 +1620,30 @@
       },
       "callout": {
         "properties": {
+          "binding": {
+            "properties": {
+              "fallback": {
+                "type": "string"
+              },
+              "field": {
+                "pattern": "^(?!(?:__proto__|constructor|prototype)(?:\\.|$))[a-zA-Z_][a-zA-Z0-9_-]*(?:\\.(?!(?:__proto__|constructor|prototype)(?:\\.|$))[a-zA-Z_][a-zA-Z0-9_-]*)*$(?![\\s\\S])",
+                "type": "string"
+              },
+              "mode": {
+                "enum": [
+                  "text",
+                  "rich",
+                  "media",
+                  "link",
+                  "value"
+                ]
+              }
+            },
+            "required": [
+              "field"
+            ],
+            "type": "object"
+          },
           "bleed": {
             "type": "boolean"
           },
@@ -2267,6 +1697,30 @@
       },
       "card": {
         "properties": {
+          "binding": {
+            "properties": {
+              "fallback": {
+                "type": "string"
+              },
+              "field": {
+                "pattern": "^(?!(?:__proto__|constructor|prototype)(?:\\.|$))[a-zA-Z_][a-zA-Z0-9_-]*(?:\\.(?!(?:__proto__|constructor|prototype)(?:\\.|$))[a-zA-Z_][a-zA-Z0-9_-]*)*$(?![\\s\\S])",
+                "type": "string"
+              },
+              "mode": {
+                "enum": [
+                  "text",
+                  "rich",
+                  "media",
+                  "link",
+                  "value"
+                ]
+              }
+            },
+            "required": [
+              "field"
+            ],
+            "type": "object"
+          },
           "bleed": {
             "type": "boolean"
           },
@@ -2308,6 +1762,30 @@
                       "properties": {
                         "alt": {
                           "type": "string"
+                        },
+                        "binding": {
+                          "properties": {
+                            "fallback": {
+                              "type": "string"
+                            },
+                            "field": {
+                              "pattern": "^(?!(?:__proto__|constructor|prototype)(?:\\.|$))[a-zA-Z_][a-zA-Z0-9_-]*(?:\\.(?!(?:__proto__|constructor|prototype)(?:\\.|$))[a-zA-Z_][a-zA-Z0-9_-]*)*$(?![\\s\\S])",
+                              "type": "string"
+                            },
+                            "mode": {
+                              "enum": [
+                                "text",
+                                "rich",
+                                "media",
+                                "link",
+                                "value"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "field"
+                          ],
+                          "type": "object"
                         },
                         "bleed": {
                           "type": "boolean"
@@ -2367,6 +1845,30 @@
       },
       "cards": {
         "properties": {
+          "binding": {
+            "properties": {
+              "fallback": {
+                "type": "string"
+              },
+              "field": {
+                "pattern": "^(?!(?:__proto__|constructor|prototype)(?:\\.|$))[a-zA-Z_][a-zA-Z0-9_-]*(?:\\.(?!(?:__proto__|constructor|prototype)(?:\\.|$))[a-zA-Z_][a-zA-Z0-9_-]*)*$(?![\\s\\S])",
+                "type": "string"
+              },
+              "mode": {
+                "enum": [
+                  "text",
+                  "rich",
+                  "media",
+                  "link",
+                  "value"
+                ]
+              }
+            },
+            "required": [
+              "field"
+            ],
+            "type": "object"
+          },
           "bleed": {
             "type": "boolean"
           },
@@ -2392,215 +1894,32 @@
         "type": "object",
         "x-tier": "widget"
       },
-      "chart": {
-        "properties": {
-          "annotations": {
-            "type": "object"
-          },
-          "axes": {
-            "type": "object"
-          },
-          "bleed": {
-            "type": "boolean"
-          },
-          "caption": {
-            "type": "string"
-          },
-          "id": {
-            "type": "string"
-          },
-          "kind": {
-            "type": "string"
-          },
-          "locked": {
-            "type": "boolean"
-          },
-          "query": {
-            "type": "object"
-          },
-          "role": {
-            "type": "string"
-          },
-          "series": {
-            "items": {
-              "type": "object"
-            },
-            "type": "array"
-          },
-          "type": {
-            "const": "chart"
-          }
-        },
-        "type": "object",
-        "x-tier": "widget"
-      },
-      "chat-approval": {
-        "properties": {
-          "approval_status": {
-            "type": "string"
-          },
-          "bleed": {
-            "type": "boolean"
-          },
-          "id": {
-            "type": "string"
-          },
-          "locked": {
-            "type": "boolean"
-          },
-          "role": {
-            "type": "string"
-          },
-          "summary": {
-            "type": "string"
-          },
-          "tool_name": {
-            "type": "string"
-          },
-          "type": {
-            "const": "chat-approval"
-          }
-        },
-        "type": "object",
-        "x-tier": "widget"
-      },
-      "chat-plan": {
-        "properties": {
-          "approval_status": {
-            "type": "string"
-          },
-          "bleed": {
-            "type": "boolean"
-          },
-          "id": {
-            "type": "string"
-          },
-          "locked": {
-            "type": "boolean"
-          },
-          "preview": {
-            "type": "string"
-          },
-          "role": {
-            "type": "string"
-          },
-          "title": {
-            "type": "string"
-          },
-          "type": {
-            "const": "chat-plan"
-          }
-        },
-        "type": "object",
-        "x-tier": "widget"
-      },
-      "chat-question": {
-        "properties": {
-          "approval_status": {
-            "type": "string"
-          },
-          "bleed": {
-            "type": "boolean"
-          },
-          "id": {
-            "type": "string"
-          },
-          "locked": {
-            "type": "boolean"
-          },
-          "questions": {
-            "items": {
-              "type": "object"
-            },
-            "type": "array"
-          },
-          "role": {
-            "type": "string"
-          },
-          "type": {
-            "const": "chat-question"
-          }
-        },
-        "type": "object",
-        "x-tier": "widget"
-      },
-      "chat-thinking": {
-        "properties": {
-          "bleed": {
-            "type": "boolean"
-          },
-          "id": {
-            "type": "string"
-          },
-          "locked": {
-            "type": "boolean"
-          },
-          "role": {
-            "type": "string"
-          },
-          "tokens": {
-            "type": "integer"
-          },
-          "type": {
-            "const": "chat-thinking"
-          }
-        },
-        "type": "object",
-        "x-tier": "widget"
-      },
-      "chat-todo": {
-        "properties": {
-          "bleed": {
-            "type": "boolean"
-          },
-          "id": {
-            "type": "string"
-          },
-          "locked": {
-            "type": "boolean"
-          },
-          "role": {
-            "type": "string"
-          },
-          "todos": {
-            "items": {
-              "type": "object"
-            },
-            "type": "array"
-          },
-          "type": {
-            "const": "chat-todo"
-          }
-        },
-        "type": "object",
-        "x-tier": "widget"
-      },
-      "chat-tool-diff": {
-        "properties": {
-          "bleed": {
-            "type": "boolean"
-          },
-          "id": {
-            "type": "string"
-          },
-          "input": {
-            "type": "object"
-          },
-          "locked": {
-            "type": "boolean"
-          },
-          "role": {
-            "type": "string"
-          },
-          "type": {
-            "const": "chat-tool-diff"
-          }
-        },
-        "type": "object",
-        "x-tier": "widget"
-      },
       "code": {
         "properties": {
+          "binding": {
+            "properties": {
+              "fallback": {
+                "type": "string"
+              },
+              "field": {
+                "pattern": "^(?!(?:__proto__|constructor|prototype)(?:\\.|$))[a-zA-Z_][a-zA-Z0-9_-]*(?:\\.(?!(?:__proto__|constructor|prototype)(?:\\.|$))[a-zA-Z_][a-zA-Z0-9_-]*)*$(?![\\s\\S])",
+                "type": "string"
+              },
+              "mode": {
+                "enum": [
+                  "text",
+                  "rich",
+                  "media",
+                  "link",
+                  "value"
+                ]
+              }
+            },
+            "required": [
+              "field"
+            ],
+            "type": "object"
+          },
           "bleed": {
             "type": "boolean"
           },
@@ -2681,74 +2000,32 @@
         "type": "object",
         "x-tier": "element"
       },
-      "code-tabs": {
-        "properties": {
-          "bleed": {
-            "type": "boolean"
-          },
-          "id": {
-            "type": "string"
-          },
-          "locked": {
-            "type": "boolean"
-          },
-          "role": {
-            "type": "string"
-          },
-          "syncKey": {
-            "type": "string"
-          },
-          "tabs": {
-            "items": {
-              "type": "object"
-            },
-            "type": "array"
-          },
-          "type": {
-            "const": "code-tabs"
-          }
-        },
-        "type": "object",
-        "x-tier": "widget"
-      },
-      "codelist": {
-        "properties": {
-          "bleed": {
-            "type": "boolean"
-          },
-          "codelistId": {
-            "type": "string"
-          },
-          "id": {
-            "type": "string"
-          },
-          "label": {
-            "type": "string"
-          },
-          "locked": {
-            "type": "boolean"
-          },
-          "plugin": {
-            "type": "string"
-          },
-          "role": {
-            "type": "string"
-          },
-          "type": {
-            "const": "codelist"
-          },
-          "value": {
-            "type": [
-              "string",
-              "number"
-            ]
-          }
-        },
-        "type": "object",
-        "x-tier": "element"
-      },
       "columns": {
         "properties": {
+          "binding": {
+            "properties": {
+              "fallback": {
+                "type": "string"
+              },
+              "field": {
+                "pattern": "^(?!(?:__proto__|constructor|prototype)(?:\\.|$))[a-zA-Z_][a-zA-Z0-9_-]*(?:\\.(?!(?:__proto__|constructor|prototype)(?:\\.|$))[a-zA-Z_][a-zA-Z0-9_-]*)*$(?![\\s\\S])",
+                "type": "string"
+              },
+              "mode": {
+                "enum": [
+                  "text",
+                  "rich",
+                  "media",
+                  "link",
+                  "value"
+                ]
+              }
+            },
+            "required": [
+              "field"
+            ],
+            "type": "object"
+          },
           "bleed": {
             "type": "boolean"
           },
@@ -2777,71 +2054,32 @@
         "type": "object",
         "x-tier": "section"
       },
-      "composite": {
-        "properties": {
-          "bleed": {
-            "type": "boolean"
-          },
-          "fields": {
-            "items": {
-              "type": "object"
-            },
-            "type": "array"
-          },
-          "id": {
-            "type": "string"
-          },
-          "label": {
-            "type": "string"
-          },
-          "locked": {
-            "type": "boolean"
-          },
-          "role": {
-            "type": "string"
-          },
-          "type": {
-            "const": "composite"
-          },
-          "value": {
-            "type": "object"
-          }
-        },
-        "type": "object",
-        "x-tier": "element"
-      },
-      "criteria-progress": {
-        "properties": {
-          "bleed": {
-            "type": "boolean"
-          },
-          "detail": {
-            "type": "string"
-          },
-          "id": {
-            "type": "string"
-          },
-          "locked": {
-            "type": "boolean"
-          },
-          "role": {
-            "type": "string"
-          },
-          "rows": {
-            "items": {
-              "type": "object"
-            },
-            "type": "array"
-          },
-          "type": {
-            "const": "criteria-progress"
-          }
-        },
-        "type": "object",
-        "x-tier": "widget"
-      },
       "diagram": {
         "properties": {
+          "binding": {
+            "properties": {
+              "fallback": {
+                "type": "string"
+              },
+              "field": {
+                "pattern": "^(?!(?:__proto__|constructor|prototype)(?:\\.|$))[a-zA-Z_][a-zA-Z0-9_-]*(?:\\.(?!(?:__proto__|constructor|prototype)(?:\\.|$))[a-zA-Z_][a-zA-Z0-9_-]*)*$(?![\\s\\S])",
+                "type": "string"
+              },
+              "mode": {
+                "enum": [
+                  "text",
+                  "rich",
+                  "media",
+                  "link",
+                  "value"
+                ]
+              }
+            },
+            "required": [
+              "field"
+            ],
+            "type": "object"
+          },
           "bleed": {
             "type": "boolean"
           },
@@ -2867,38 +2105,32 @@
         "type": "object",
         "x-tier": "element"
       },
-      "diff": {
-        "properties": {
-          "bleed": {
-            "type": "boolean"
-          },
-          "diff": {
-            "type": "string"
-          },
-          "file": {
-            "type": "string"
-          },
-          "id": {
-            "type": "string"
-          },
-          "lang": {
-            "type": "string"
-          },
-          "locked": {
-            "type": "boolean"
-          },
-          "role": {
-            "type": "string"
-          },
-          "type": {
-            "const": "diff"
-          }
-        },
-        "type": "object",
-        "x-tier": "widget"
-      },
       "divider": {
         "properties": {
+          "binding": {
+            "properties": {
+              "fallback": {
+                "type": "string"
+              },
+              "field": {
+                "pattern": "^(?!(?:__proto__|constructor|prototype)(?:\\.|$))[a-zA-Z_][a-zA-Z0-9_-]*(?:\\.(?!(?:__proto__|constructor|prototype)(?:\\.|$))[a-zA-Z_][a-zA-Z0-9_-]*)*$(?![\\s\\S])",
+                "type": "string"
+              },
+              "mode": {
+                "enum": [
+                  "text",
+                  "rich",
+                  "media",
+                  "link",
+                  "value"
+                ]
+              }
+            },
+            "required": [
+              "field"
+            ],
+            "type": "object"
+          },
           "bleed": {
             "type": "boolean"
           },
@@ -2918,68 +2150,32 @@
         "type": "object",
         "x-tier": "element"
       },
-      "duel": {
-        "properties": {
-          "bleed": {
-            "type": "boolean"
-          },
-          "id": {
-            "type": "string"
-          },
-          "legendA": {
-            "type": "string"
-          },
-          "legendB": {
-            "type": "string"
-          },
-          "locked": {
-            "type": "boolean"
-          },
-          "role": {
-            "type": "string"
-          },
-          "rows": {
-            "items": {
-              "type": "object"
-            },
-            "type": "array"
-          },
-          "sourceDefault": {
-            "type": "string"
-          },
-          "type": {
-            "const": "duel"
-          }
-        },
-        "type": "object",
-        "x-tier": "widget"
-      },
-      "embed": {
-        "properties": {
-          "bleed": {
-            "type": "boolean"
-          },
-          "id": {
-            "type": "string"
-          },
-          "locked": {
-            "type": "boolean"
-          },
-          "role": {
-            "type": "string"
-          },
-          "target": {
-            "type": "string"
-          },
-          "type": {
-            "const": "embed"
-          }
-        },
-        "type": "object",
-        "x-tier": "widget"
-      },
       "equation": {
         "properties": {
+          "binding": {
+            "properties": {
+              "fallback": {
+                "type": "string"
+              },
+              "field": {
+                "pattern": "^(?!(?:__proto__|constructor|prototype)(?:\\.|$))[a-zA-Z_][a-zA-Z0-9_-]*(?:\\.(?!(?:__proto__|constructor|prototype)(?:\\.|$))[a-zA-Z_][a-zA-Z0-9_-]*)*$(?![\\s\\S])",
+                "type": "string"
+              },
+              "mode": {
+                "enum": [
+                  "text",
+                  "rich",
+                  "media",
+                  "link",
+                  "value"
+                ]
+              }
+            },
+            "required": [
+              "field"
+            ],
+            "type": "object"
+          },
           "bleed": {
             "type": "boolean"
           },
@@ -3007,6 +2203,30 @@
       },
       "expandable": {
         "properties": {
+          "binding": {
+            "properties": {
+              "fallback": {
+                "type": "string"
+              },
+              "field": {
+                "pattern": "^(?!(?:__proto__|constructor|prototype)(?:\\.|$))[a-zA-Z_][a-zA-Z0-9_-]*(?:\\.(?!(?:__proto__|constructor|prototype)(?:\\.|$))[a-zA-Z_][a-zA-Z0-9_-]*)*$(?![\\s\\S])",
+                "type": "string"
+              },
+              "mode": {
+                "enum": [
+                  "text",
+                  "rich",
+                  "media",
+                  "link",
+                  "value"
+                ]
+              }
+            },
+            "required": [
+              "field"
+            ],
+            "type": "object"
+          },
           "bleed": {
             "type": "boolean"
           },
@@ -3046,6 +2266,30 @@
       },
       "eyebrow": {
         "properties": {
+          "binding": {
+            "properties": {
+              "fallback": {
+                "type": "string"
+              },
+              "field": {
+                "pattern": "^(?!(?:__proto__|constructor|prototype)(?:\\.|$))[a-zA-Z_][a-zA-Z0-9_-]*(?:\\.(?!(?:__proto__|constructor|prototype)(?:\\.|$))[a-zA-Z_][a-zA-Z0-9_-]*)*$(?![\\s\\S])",
+                "type": "string"
+              },
+              "mode": {
+                "enum": [
+                  "text",
+                  "rich",
+                  "media",
+                  "link",
+                  "value"
+                ]
+              }
+            },
+            "required": [
+              "field"
+            ],
+            "type": "object"
+          },
           "bleed": {
             "type": "boolean"
           },
@@ -3074,307 +2318,32 @@
         "type": "object",
         "x-tier": "element"
       },
-      "field-boolean": {
-        "properties": {
-          "bleed": {
-            "type": "boolean"
-          },
-          "id": {
-            "type": "string"
-          },
-          "label": {
-            "type": "string"
-          },
-          "locked": {
-            "type": "boolean"
-          },
-          "role": {
-            "type": "string"
-          },
-          "type": {
-            "const": "field-boolean"
-          },
-          "value": {
-            "type": "boolean"
-          }
-        },
-        "type": "object",
-        "x-tier": "element"
-      },
-      "field-color": {
-        "properties": {
-          "bleed": {
-            "type": "boolean"
-          },
-          "id": {
-            "type": "string"
-          },
-          "label": {
-            "type": "string"
-          },
-          "locked": {
-            "type": "boolean"
-          },
-          "role": {
-            "type": "string"
-          },
-          "type": {
-            "const": "field-color"
-          },
-          "value": {
-            "type": "string"
-          }
-        },
-        "type": "object",
-        "x-tier": "element"
-      },
-      "field-datetime": {
-        "properties": {
-          "bleed": {
-            "type": "boolean"
-          },
-          "id": {
-            "type": "string"
-          },
-          "label": {
-            "type": "string"
-          },
-          "locked": {
-            "type": "boolean"
-          },
-          "role": {
-            "type": "string"
-          },
-          "type": {
-            "const": "field-datetime"
-          },
-          "value": {
-            "type": "string"
-          }
-        },
-        "type": "object",
-        "x-tier": "element"
-      },
-      "field-image": {
-        "properties": {
-          "bleed": {
-            "type": "boolean"
-          },
-          "id": {
-            "type": "string"
-          },
-          "label": {
-            "type": "string"
-          },
-          "locked": {
-            "type": "boolean"
-          },
-          "role": {
-            "type": "string"
-          },
-          "type": {
-            "const": "field-image"
-          },
-          "value": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "object"
-              }
-            ]
-          }
-        },
-        "type": "object",
-        "x-tier": "element"
-      },
-      "field-number": {
-        "properties": {
-          "bleed": {
-            "type": "boolean"
-          },
-          "id": {
-            "type": "string"
-          },
-          "label": {
-            "type": "string"
-          },
-          "locked": {
-            "type": "boolean"
-          },
-          "role": {
-            "type": "string"
-          },
-          "type": {
-            "const": "field-number"
-          },
-          "unit": {
-            "type": "string"
-          },
-          "value": {
-            "type": [
-              "string",
-              "number"
-            ]
-          }
-        },
-        "type": "object",
-        "x-tier": "element"
-      },
-      "field-reference": {
-        "properties": {
-          "bleed": {
-            "type": "boolean"
-          },
-          "id": {
-            "type": "string"
-          },
-          "label": {
-            "type": "string"
-          },
-          "locked": {
-            "type": "boolean"
-          },
-          "refType": {
-            "type": "string"
-          },
-          "role": {
-            "type": "string"
-          },
-          "type": {
-            "const": "field-reference"
-          },
-          "value": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "object"
-              }
-            ]
-          }
-        },
-        "type": "object",
-        "x-tier": "element"
-      },
-      "field-select": {
-        "properties": {
-          "bleed": {
-            "type": "boolean"
-          },
-          "id": {
-            "type": "string"
-          },
-          "label": {
-            "type": "string"
-          },
-          "locked": {
-            "type": "boolean"
-          },
-          "options": {
-            "type": "array"
-          },
-          "role": {
-            "type": "string"
-          },
-          "type": {
-            "const": "field-select"
-          },
-          "value": {
-            "type": [
-              "string",
-              "number"
-            ]
-          }
-        },
-        "type": "object",
-        "x-tier": "element"
-      },
-      "field-slug": {
-        "properties": {
-          "bleed": {
-            "type": "boolean"
-          },
-          "id": {
-            "type": "string"
-          },
-          "label": {
-            "type": "string"
-          },
-          "locked": {
-            "type": "boolean"
-          },
-          "role": {
-            "type": "string"
-          },
-          "type": {
-            "const": "field-slug"
-          },
-          "value": {
-            "type": "string"
-          }
-        },
-        "type": "object",
-        "x-tier": "element"
-      },
-      "field-string": {
-        "properties": {
-          "bleed": {
-            "type": "boolean"
-          },
-          "id": {
-            "type": "string"
-          },
-          "label": {
-            "type": "string"
-          },
-          "locked": {
-            "type": "boolean"
-          },
-          "role": {
-            "type": "string"
-          },
-          "type": {
-            "const": "field-string"
-          },
-          "value": {
-            "type": "string"
-          }
-        },
-        "type": "object",
-        "x-tier": "element"
-      },
-      "field-text": {
-        "properties": {
-          "bleed": {
-            "type": "boolean"
-          },
-          "id": {
-            "type": "string"
-          },
-          "label": {
-            "type": "string"
-          },
-          "locked": {
-            "type": "boolean"
-          },
-          "role": {
-            "type": "string"
-          },
-          "type": {
-            "const": "field-text"
-          },
-          "value": {
-            "type": "string"
-          }
-        },
-        "type": "object",
-        "x-tier": "element"
-      },
       "figure": {
         "properties": {
+          "binding": {
+            "properties": {
+              "fallback": {
+                "type": "string"
+              },
+              "field": {
+                "pattern": "^(?!(?:__proto__|constructor|prototype)(?:\\.|$))[a-zA-Z_][a-zA-Z0-9_-]*(?:\\.(?!(?:__proto__|constructor|prototype)(?:\\.|$))[a-zA-Z_][a-zA-Z0-9_-]*)*$(?![\\s\\S])",
+                "type": "string"
+              },
+              "mode": {
+                "enum": [
+                  "text",
+                  "rich",
+                  "media",
+                  "link",
+                  "value"
+                ]
+              }
+            },
+            "required": [
+              "field"
+            ],
+            "type": "object"
+          },
           "bleed": {
             "type": "boolean"
           },
@@ -3400,35 +2369,32 @@
         "type": "object",
         "x-tier": "widget"
       },
-      "filetree": {
-        "properties": {
-          "bleed": {
-            "type": "boolean"
-          },
-          "id": {
-            "type": "string"
-          },
-          "legend": {
-            "type": "string"
-          },
-          "locked": {
-            "type": "boolean"
-          },
-          "role": {
-            "type": "string"
-          },
-          "text": {
-            "type": "string"
-          },
-          "type": {
-            "const": "filetree"
-          }
-        },
-        "type": "object",
-        "x-tier": "widget"
-      },
       "footnote": {
         "properties": {
+          "binding": {
+            "properties": {
+              "fallback": {
+                "type": "string"
+              },
+              "field": {
+                "pattern": "^(?!(?:__proto__|constructor|prototype)(?:\\.|$))[a-zA-Z_][a-zA-Z0-9_-]*(?:\\.(?!(?:__proto__|constructor|prototype)(?:\\.|$))[a-zA-Z_][a-zA-Z0-9_-]*)*$(?![\\s\\S])",
+                "type": "string"
+              },
+              "mode": {
+                "enum": [
+                  "text",
+                  "rich",
+                  "media",
+                  "link",
+                  "value"
+                ]
+              }
+            },
+            "required": [
+              "field"
+            ],
+            "type": "object"
+          },
           "bleed": {
             "type": "boolean"
           },
@@ -3454,82 +2420,34 @@
         "type": "object",
         "x-tier": "widget"
       },
-      "form": {
-        "properties": {
-          "bleed": {
-            "type": "boolean"
-          },
-          "id": {
-            "type": "string"
-          },
-          "kind": {
-            "type": "string"
-          },
-          "locked": {
-            "type": "boolean"
-          },
-          "questions": {
-            "items": {
-              "type": "object"
-            },
-            "type": "array"
-          },
-          "role": {
-            "type": "string"
-          },
-          "type": {
-            "const": "form"
-          }
-        },
-        "type": "object",
-        "x-tier": "widget"
-      },
-      "gauge-list": {
-        "properties": {
-          "bleed": {
-            "type": "boolean"
-          },
-          "groupBy": {
-            "type": "string"
-          },
-          "id": {
-            "type": "string"
-          },
-          "locked": {
-            "type": "boolean"
-          },
-          "max": {
-            "type": "number"
-          },
-          "mode": {
-            "type": "string"
-          },
-          "role": {
-            "type": "string"
-          },
-          "rows": {
-            "items": {
-              "type": "object"
-            },
-            "type": "array"
-          },
-          "snapshot": {
-            "type": "array"
-          },
-          "title": {
-            "type": "string"
-          },
-          "type": {
-            "const": "gauge-list"
-          }
-        },
-        "type": "object",
-        "x-tier": "widget"
-      },
       "heading": {
         "properties": {
           "align": {
             "type": "string"
+          },
+          "binding": {
+            "properties": {
+              "fallback": {
+                "type": "string"
+              },
+              "field": {
+                "pattern": "^(?!(?:__proto__|constructor|prototype)(?:\\.|$))[a-zA-Z_][a-zA-Z0-9_-]*(?:\\.(?!(?:__proto__|constructor|prototype)(?:\\.|$))[a-zA-Z_][a-zA-Z0-9_-]*)*$(?![\\s\\S])",
+                "type": "string"
+              },
+              "mode": {
+                "enum": [
+                  "text",
+                  "rich",
+                  "media",
+                  "link",
+                  "value"
+                ]
+              }
+            },
+            "required": [
+              "field"
+            ],
+            "type": "object"
           },
           "bleed": {
             "type": "boolean"
@@ -3578,64 +2496,34 @@
         "type": "object",
         "x-tier": "element"
       },
-      "heatmap": {
-        "properties": {
-          "bleed": {
-            "type": "boolean"
-          },
-          "cells": {
-            "items": {
-              "type": "array"
-            },
-            "type": "array"
-          },
-          "colLabels": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          },
-          "id": {
-            "type": "string"
-          },
-          "locked": {
-            "type": "boolean"
-          },
-          "marginals": {
-            "type": "boolean"
-          },
-          "max": {
-            "type": "number"
-          },
-          "mode": {
-            "type": "string"
-          },
-          "query": {
-            "type": "object"
-          },
-          "role": {
-            "type": "string"
-          },
-          "rowLabels": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          },
-          "type": {
-            "const": "heatmap"
-          },
-          "values": {
-            "type": "boolean"
-          }
-        },
-        "type": "object",
-        "x-tier": "widget"
-      },
       "image": {
         "properties": {
           "alt": {
             "type": "string"
+          },
+          "binding": {
+            "properties": {
+              "fallback": {
+                "type": "string"
+              },
+              "field": {
+                "pattern": "^(?!(?:__proto__|constructor|prototype)(?:\\.|$))[a-zA-Z_][a-zA-Z0-9_-]*(?:\\.(?!(?:__proto__|constructor|prototype)(?:\\.|$))[a-zA-Z_][a-zA-Z0-9_-]*)*$(?![\\s\\S])",
+                "type": "string"
+              },
+              "mode": {
+                "enum": [
+                  "text",
+                  "rich",
+                  "media",
+                  "link",
+                  "value"
+                ]
+              }
+            },
+            "required": [
+              "field"
+            ],
+            "type": "object"
           },
           "bleed": {
             "type": "boolean"
@@ -3673,6 +2561,30 @@
       },
       "ingress": {
         "properties": {
+          "binding": {
+            "properties": {
+              "fallback": {
+                "type": "string"
+              },
+              "field": {
+                "pattern": "^(?!(?:__proto__|constructor|prototype)(?:\\.|$))[a-zA-Z_][a-zA-Z0-9_-]*(?:\\.(?!(?:__proto__|constructor|prototype)(?:\\.|$))[a-zA-Z_][a-zA-Z0-9_-]*)*$(?![\\s\\S])",
+                "type": "string"
+              },
+              "mode": {
+                "enum": [
+                  "text",
+                  "rich",
+                  "media",
+                  "link",
+                  "value"
+                ]
+              }
+            },
+            "required": [
+              "field"
+            ],
+            "type": "object"
+          },
           "bleed": {
             "type": "boolean"
           },
@@ -3701,38 +2613,32 @@
         "type": "object",
         "x-tier": "element"
       },
-      "lineage": {
-        "properties": {
-          "bleed": {
-            "type": "boolean"
-          },
-          "id": {
-            "type": "string"
-          },
-          "locked": {
-            "type": "boolean"
-          },
-          "nodes": {
-            "items": {
-              "type": "object"
-            },
-            "type": "array"
-          },
-          "role": {
-            "type": "string"
-          },
-          "sourceDefault": {
-            "type": "string"
-          },
-          "type": {
-            "const": "lineage"
-          }
-        },
-        "type": "object",
-        "x-tier": "widget"
-      },
       "list": {
         "properties": {
+          "binding": {
+            "properties": {
+              "fallback": {
+                "type": "string"
+              },
+              "field": {
+                "pattern": "^(?!(?:__proto__|constructor|prototype)(?:\\.|$))[a-zA-Z_][a-zA-Z0-9_-]*(?:\\.(?!(?:__proto__|constructor|prototype)(?:\\.|$))[a-zA-Z_][a-zA-Z0-9_-]*)*$(?![\\s\\S])",
+                "type": "string"
+              },
+              "mode": {
+                "enum": [
+                  "text",
+                  "rich",
+                  "media",
+                  "link",
+                  "value"
+                ]
+              }
+            },
+            "required": [
+              "field"
+            ],
+            "type": "object"
+          },
           "bleed": {
             "type": "boolean"
           },
@@ -3803,68 +2709,32 @@
         "type": "object",
         "x-tier": "element"
       },
-      "localizedText": {
-        "properties": {
-          "bleed": {
-            "type": "boolean"
-          },
-          "id": {
-            "type": "string"
-          },
-          "label": {
-            "type": "string"
-          },
-          "languages": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          },
-          "locked": {
-            "type": "boolean"
-          },
-          "role": {
-            "type": "string"
-          },
-          "type": {
-            "const": "localizedText"
-          },
-          "value": {
-            "type": "object"
-          }
-        },
-        "type": "object",
-        "x-tier": "element"
-      },
-      "master-ref": {
-        "properties": {
-          "bleed": {
-            "type": "boolean"
-          },
-          "id": {
-            "type": "string"
-          },
-          "locked": {
-            "type": "boolean"
-          },
-          "master": {
-            "type": "string"
-          },
-          "role": {
-            "type": "string"
-          },
-          "type": {
-            "const": "master-ref"
-          },
-          "version": {
-            "type": "string"
-          }
-        },
-        "type": "object",
-        "x-tier": "widget"
-      },
       "note": {
         "properties": {
+          "binding": {
+            "properties": {
+              "fallback": {
+                "type": "string"
+              },
+              "field": {
+                "pattern": "^(?!(?:__proto__|constructor|prototype)(?:\\.|$))[a-zA-Z_][a-zA-Z0-9_-]*(?:\\.(?!(?:__proto__|constructor|prototype)(?:\\.|$))[a-zA-Z_][a-zA-Z0-9_-]*)*$(?![\\s\\S])",
+                "type": "string"
+              },
+              "mode": {
+                "enum": [
+                  "text",
+                  "rich",
+                  "media",
+                  "link",
+                  "value"
+                ]
+              }
+            },
+            "required": [
+              "field"
+            ],
+            "type": "object"
+          },
           "bleed": {
             "type": "boolean"
           },
@@ -3924,6 +2794,30 @@
       },
       "notes": {
         "properties": {
+          "binding": {
+            "properties": {
+              "fallback": {
+                "type": "string"
+              },
+              "field": {
+                "pattern": "^(?!(?:__proto__|constructor|prototype)(?:\\.|$))[a-zA-Z_][a-zA-Z0-9_-]*(?:\\.(?!(?:__proto__|constructor|prototype)(?:\\.|$))[a-zA-Z_][a-zA-Z0-9_-]*)*$(?![\\s\\S])",
+                "type": "string"
+              },
+              "mode": {
+                "enum": [
+                  "text",
+                  "rich",
+                  "media",
+                  "link",
+                  "value"
+                ]
+              }
+            },
+            "required": [
+              "field"
+            ],
+            "type": "object"
+          },
           "bleed": {
             "type": "boolean"
           },
@@ -3949,46 +2843,34 @@
         "type": "object",
         "x-tier": "widget"
       },
-      "paper-links": {
-        "properties": {
-          "bleed": {
-            "type": "boolean"
-          },
-          "description": {
-            "type": "string"
-          },
-          "id": {
-            "type": "string"
-          },
-          "layout": {
-            "type": "string"
-          },
-          "locked": {
-            "type": "boolean"
-          },
-          "reasons": {
-            "type": "object"
-          },
-          "refs": {
-            "type": "array"
-          },
-          "role": {
-            "type": "string"
-          },
-          "title": {
-            "type": "string"
-          },
-          "type": {
-            "const": "paper-links"
-          }
-        },
-        "type": "object",
-        "x-tier": "widget"
-      },
       "paragraph": {
         "properties": {
           "align": {
             "type": "string"
+          },
+          "binding": {
+            "properties": {
+              "fallback": {
+                "type": "string"
+              },
+              "field": {
+                "pattern": "^(?!(?:__proto__|constructor|prototype)(?:\\.|$))[a-zA-Z_][a-zA-Z0-9_-]*(?:\\.(?!(?:__proto__|constructor|prototype)(?:\\.|$))[a-zA-Z_][a-zA-Z0-9_-]*)*$(?![\\s\\S])",
+                "type": "string"
+              },
+              "mode": {
+                "enum": [
+                  "text",
+                  "rich",
+                  "media",
+                  "link",
+                  "value"
+                ]
+              }
+            },
+            "required": [
+              "field"
+            ],
+            "type": "object"
           },
           "bleed": {
             "type": "boolean"
@@ -4018,68 +2900,32 @@
         "type": "object",
         "x-tier": "element"
       },
-      "pipeline": {
-        "properties": {
-          "bleed": {
-            "type": "boolean"
-          },
-          "id": {
-            "type": "string"
-          },
-          "locked": {
-            "type": "boolean"
-          },
-          "nodes": {
-            "items": {
-              "type": "object"
-            },
-            "type": "array"
-          },
-          "role": {
-            "type": "string"
-          },
-          "type": {
-            "const": "pipeline"
-          }
-        },
-        "type": "object",
-        "x-tier": "widget"
-      },
-      "pre-gate-badge": {
-        "properties": {
-          "anchor": {
-            "type": "string"
-          },
-          "bleed": {
-            "type": "boolean"
-          },
-          "id": {
-            "type": "string"
-          },
-          "label": {
-            "type": "string"
-          },
-          "locked": {
-            "type": "boolean"
-          },
-          "role": {
-            "type": "string"
-          },
-          "title": {
-            "type": "string"
-          },
-          "tone": {
-            "type": "string"
-          },
-          "type": {
-            "const": "pre-gate-badge"
-          }
-        },
-        "type": "object",
-        "x-tier": "element"
-      },
       "pullquote": {
         "properties": {
+          "binding": {
+            "properties": {
+              "fallback": {
+                "type": "string"
+              },
+              "field": {
+                "pattern": "^(?!(?:__proto__|constructor|prototype)(?:\\.|$))[a-zA-Z_][a-zA-Z0-9_-]*(?:\\.(?!(?:__proto__|constructor|prototype)(?:\\.|$))[a-zA-Z_][a-zA-Z0-9_-]*)*$(?![\\s\\S])",
+                "type": "string"
+              },
+              "mode": {
+                "enum": [
+                  "text",
+                  "rich",
+                  "media",
+                  "link",
+                  "value"
+                ]
+              }
+            },
+            "required": [
+              "field"
+            ],
+            "type": "object"
+          },
           "bleed": {
             "type": "boolean"
           },
@@ -4108,122 +2954,32 @@
         "type": "object",
         "x-tier": "element"
       },
-      "questionnaire": {
-        "properties": {
-          "bleed": {
-            "type": "boolean"
-          },
-          "id": {
-            "type": "string"
-          },
-          "kind": {
-            "type": "string"
-          },
-          "locked": {
-            "type": "boolean"
-          },
-          "questions": {
-            "items": {
-              "type": "object"
-            },
-            "type": "array"
-          },
-          "role": {
-            "type": "string"
-          },
-          "type": {
-            "const": "questionnaire"
-          }
-        },
-        "type": "object",
-        "x-tier": "widget"
-      },
-      "roadmap": {
-        "properties": {
-          "bleed": {
-            "type": "boolean"
-          },
-          "end": {
-            "type": "string"
-          },
-          "id": {
-            "type": "string"
-          },
-          "locked": {
-            "type": "boolean"
-          },
-          "query": {
-            "type": "object"
-          },
-          "role": {
-            "type": "string"
-          },
-          "scale": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          },
-          "snapshot": {
-            "items": {
-              "type": "object"
-            },
-            "type": "array"
-          },
-          "start": {
-            "type": "string"
-          },
-          "today": {
-            "type": "string"
-          },
-          "type": {
-            "const": "roadmap"
-          }
-        },
-        "type": "object",
-        "x-tier": "widget"
-      },
-      "route": {
-        "properties": {
-          "bleed": {
-            "type": "boolean"
-          },
-          "caption": {
-            "type": "string"
-          },
-          "distance": {
-            "type": "string"
-          },
-          "duration": {
-            "type": "string"
-          },
-          "elevation": {
-            "type": "string"
-          },
-          "id": {
-            "type": "string"
-          },
-          "locked": {
-            "type": "boolean"
-          },
-          "polyline": {
-            "type": "string"
-          },
-          "role": {
-            "type": "string"
-          },
-          "sport": {
-            "type": "string"
-          },
-          "type": {
-            "const": "route"
-          }
-        },
-        "type": "object",
-        "x-tier": "widget"
-      },
       "section": {
         "properties": {
+          "binding": {
+            "properties": {
+              "fallback": {
+                "type": "string"
+              },
+              "field": {
+                "pattern": "^(?!(?:__proto__|constructor|prototype)(?:\\.|$))[a-zA-Z_][a-zA-Z0-9_-]*(?:\\.(?!(?:__proto__|constructor|prototype)(?:\\.|$))[a-zA-Z_][a-zA-Z0-9_-]*)*$(?![\\s\\S])",
+                "type": "string"
+              },
+              "mode": {
+                "enum": [
+                  "text",
+                  "rich",
+                  "media",
+                  "link",
+                  "value"
+                ]
+              }
+            },
+            "required": [
+              "field"
+            ],
+            "type": "object"
+          },
           "bleed": {
             "type": "boolean"
           },
@@ -4386,261 +3142,32 @@
         "type": "object",
         "x-tier": "section"
       },
-      "sheet": {
-        "properties": {
-          "bleed": {
-            "type": "boolean"
-          },
-          "id": {
-            "type": "string"
-          },
-          "locked": {
-            "type": "boolean"
-          },
-          "ref": {
-            "type": "string"
-          },
-          "role": {
-            "type": "string"
-          },
-          "snapshot": {
-            "properties": {
-              "merges": {
-                "items": {
-                  "items": {
-                    "maximum": 200000,
-                    "minimum": 0,
-                    "type": "integer"
-                  },
-                  "type": "array"
-                },
-                "type": "array"
-              }
-            },
-            "type": "object"
-          },
-          "tab": {
-            "type": "integer"
-          },
-          "type": {
-            "const": "sheet"
-          }
-        },
-        "type": "object",
-        "x-tier": "widget"
-      },
-      "stage": {
-        "properties": {
-          "bleed": {
-            "type": "boolean"
-          },
-          "detail": {
-            "type": "string"
-          },
-          "files": {
-            "type": "array"
-          },
-          "id": {
-            "type": "string"
-          },
-          "kind": {
-            "type": "string"
-          },
-          "locked": {
-            "type": "boolean"
-          },
-          "role": {
-            "type": "string"
-          },
-          "slots": {
-            "properties": {
-              "detail": {
-                "items": {
-                  "$ref": "#"
-                },
-                "type": "array"
-              },
-              "kind": {
-                "items": {
-                  "$ref": "#"
-                },
-                "type": "array"
-              },
-              "title": {
-                "items": {
-                  "$ref": "#"
-                },
-                "type": "array"
-              }
-            },
-            "type": "object"
-          },
-          "source": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "string"
-              }
-            ]
-          },
-          "title": {
-            "type": "string"
-          },
-          "type": {
-            "const": "stage"
-          }
-        },
-        "type": "object",
-        "x-tier": "widget"
-      },
-      "stat": {
-        "properties": {
-          "bleed": {
-            "type": "boolean"
-          },
-          "body": {
-            "type": "string"
-          },
-          "denom": {
-            "type": [
-              "string",
-              "number"
-            ]
-          },
-          "dots": {
-            "type": "object"
-          },
-          "id": {
-            "type": "string"
-          },
-          "label": {
-            "type": "string"
-          },
-          "locked": {
-            "type": "boolean"
-          },
-          "max": {
-            "type": "number"
-          },
-          "query": {
-            "type": "object"
-          },
-          "role": {
-            "type": "string"
-          },
-          "source": {
-            "type": "string"
-          },
-          "spark": {
-            "items": {
-              "type": "number"
-            },
-            "type": "array"
-          },
-          "type": {
-            "const": "stat"
-          },
-          "unit": {
-            "type": "string"
-          },
-          "value": {
-            "type": [
-              "string",
-              "number"
-            ]
-          },
-          "verdict": {
-            "type": "string"
-          }
-        },
-        "type": "object",
-        "x-tier": "widget"
-      },
-      "stat-grid": {
-        "properties": {
-          "bleed": {
-            "type": "boolean"
-          },
-          "id": {
-            "type": "string"
-          },
-          "items": {
-            "items": {
-              "type": "object"
-            },
-            "type": "array"
-          },
-          "locked": {
-            "type": "boolean"
-          },
-          "role": {
-            "type": "string"
-          },
-          "sourceDefault": {
-            "type": "string"
-          },
-          "type": {
-            "const": "stat-grid"
-          }
-        },
-        "type": "object",
-        "x-tier": "widget"
-      },
-      "stats": {
-        "properties": {
-          "bleed": {
-            "type": "boolean"
-          },
-          "id": {
-            "type": "string"
-          },
-          "items": {
-            "items": {
-              "type": "object"
-            },
-            "type": "array"
-          },
-          "locked": {
-            "type": "boolean"
-          },
-          "role": {
-            "type": "string"
-          },
-          "sourceDefault": {
-            "type": "string"
-          },
-          "type": {
-            "const": "stats"
-          }
-        },
-        "type": "object",
-        "x-tier": "widget"
-      },
-      "status-legend": {
-        "properties": {
-          "bleed": {
-            "type": "boolean"
-          },
-          "id": {
-            "type": "string"
-          },
-          "locked": {
-            "type": "boolean"
-          },
-          "role": {
-            "type": "string"
-          },
-          "type": {
-            "const": "status-legend"
-          }
-        },
-        "type": "object",
-        "x-tier": "widget"
-      },
       "steps": {
         "properties": {
+          "binding": {
+            "properties": {
+              "fallback": {
+                "type": "string"
+              },
+              "field": {
+                "pattern": "^(?!(?:__proto__|constructor|prototype)(?:\\.|$))[a-zA-Z_][a-zA-Z0-9_-]*(?:\\.(?!(?:__proto__|constructor|prototype)(?:\\.|$))[a-zA-Z_][a-zA-Z0-9_-]*)*$(?![\\s\\S])",
+                "type": "string"
+              },
+              "mode": {
+                "enum": [
+                  "text",
+                  "rich",
+                  "media",
+                  "link",
+                  "value"
+                ]
+              }
+            },
+            "required": [
+              "field"
+            ],
+            "type": "object"
+          },
           "bleed": {
             "type": "boolean"
           },
@@ -4685,6 +3212,30 @@
       },
       "table": {
         "properties": {
+          "binding": {
+            "properties": {
+              "fallback": {
+                "type": "string"
+              },
+              "field": {
+                "pattern": "^(?!(?:__proto__|constructor|prototype)(?:\\.|$))[a-zA-Z_][a-zA-Z0-9_-]*(?:\\.(?!(?:__proto__|constructor|prototype)(?:\\.|$))[a-zA-Z_][a-zA-Z0-9_-]*)*$(?![\\s\\S])",
+                "type": "string"
+              },
+              "mode": {
+                "enum": [
+                  "text",
+                  "rich",
+                  "media",
+                  "link",
+                  "value"
+                ]
+              }
+            },
+            "required": [
+              "field"
+            ],
+            "type": "object"
+          },
           "bleed": {
             "type": "boolean"
           },
@@ -4740,6 +3291,30 @@
       },
       "tabs": {
         "properties": {
+          "binding": {
+            "properties": {
+              "fallback": {
+                "type": "string"
+              },
+              "field": {
+                "pattern": "^(?!(?:__proto__|constructor|prototype)(?:\\.|$))[a-zA-Z_][a-zA-Z0-9_-]*(?:\\.(?!(?:__proto__|constructor|prototype)(?:\\.|$))[a-zA-Z_][a-zA-Z0-9_-]*)*$(?![\\s\\S])",
+                "type": "string"
+              },
+              "mode": {
+                "enum": [
+                  "text",
+                  "rich",
+                  "media",
+                  "link",
+                  "value"
+                ]
+              }
+            },
+            "required": [
+              "field"
+            ],
+            "type": "object"
+          },
           "bleed": {
             "type": "boolean"
           },
@@ -4776,179 +3351,32 @@
         "type": "object",
         "x-tier": "section"
       },
-      "task-board": {
-        "properties": {
-          "bleed": {
-            "type": "boolean"
-          },
-          "id": {
-            "type": "string"
-          },
-          "locked": {
-            "type": "boolean"
-          },
-          "query": {
-            "type": "object"
-          },
-          "role": {
-            "type": "string"
-          },
-          "snapshot": {
-            "items": {
-              "type": "object"
-            },
-            "type": "array"
-          },
-          "type": {
-            "const": "task-board"
-          }
-        },
-        "type": "object",
-        "x-tier": "widget"
-      },
-      "task-detail": {
-        "properties": {
-          "bleed": {
-            "type": "boolean"
-          },
-          "id": {
-            "type": "string"
-          },
-          "locked": {
-            "type": "boolean"
-          },
-          "query": {
-            "type": "object"
-          },
-          "role": {
-            "type": "string"
-          },
-          "task": {
-            "type": "object"
-          },
-          "type": {
-            "const": "task-detail"
-          }
-        },
-        "type": "object",
-        "x-tier": "widget"
-      },
-      "task-list": {
-        "properties": {
-          "bleed": {
-            "type": "boolean"
-          },
-          "config": {
-            "type": "object"
-          },
-          "id": {
-            "type": "string"
-          },
-          "locked": {
-            "type": "boolean"
-          },
-          "query": {
-            "type": "object"
-          },
-          "role": {
-            "type": "string"
-          },
-          "snapshot": {
-            "items": {
-              "type": "object"
-            },
-            "type": "array"
-          },
-          "title": {
-            "type": "string"
-          },
-          "type": {
-            "const": "task-list"
-          }
-        },
-        "type": "object",
-        "x-tier": "widget"
-      },
-      "tasks": {
-        "properties": {
-          "bleed": {
-            "type": "boolean"
-          },
-          "config": {
-            "type": "object"
-          },
-          "id": {
-            "type": "string"
-          },
-          "locked": {
-            "type": "boolean"
-          },
-          "query": {
-            "type": "object"
-          },
-          "role": {
-            "type": "string"
-          },
-          "snapshot": {
-            "items": {
-              "type": "object"
-            },
-            "type": "array"
-          },
-          "title": {
-            "type": "string"
-          },
-          "type": {
-            "const": "tasks"
-          }
-        },
-        "type": "object",
-        "x-tier": "widget"
-      },
-      "terminal": {
-        "properties": {
-          "bleed": {
-            "type": "boolean"
-          },
-          "blocks": {
-            "items": {
-              "$ref": "#"
-            },
-            "type": "array"
-          },
-          "children": {
-            "items": {
-              "$ref": "#"
-            },
-            "type": "array"
-          },
-          "footer": {
-            "type": "string"
-          },
-          "id": {
-            "type": "string"
-          },
-          "live": {
-            "type": "boolean"
-          },
-          "locked": {
-            "type": "boolean"
-          },
-          "role": {
-            "type": "string"
-          },
-          "title": {
-            "type": "string"
-          },
-          "type": {
-            "const": "terminal"
-          }
-        },
-        "type": "object",
-        "x-tier": "widget"
-      },
       "toc": {
         "properties": {
+          "binding": {
+            "properties": {
+              "fallback": {
+                "type": "string"
+              },
+              "field": {
+                "pattern": "^(?!(?:__proto__|constructor|prototype)(?:\\.|$))[a-zA-Z_][a-zA-Z0-9_-]*(?:\\.(?!(?:__proto__|constructor|prototype)(?:\\.|$))[a-zA-Z_][a-zA-Z0-9_-]*)*$(?![\\s\\S])",
+                "type": "string"
+              },
+              "mode": {
+                "enum": [
+                  "text",
+                  "rich",
+                  "media",
+                  "link",
+                  "value"
+                ]
+              }
+            },
+            "required": [
+              "field"
+            ],
+            "type": "object"
+          },
           "bleed": {
             "type": "boolean"
           },
@@ -4987,6 +3415,30 @@
       },
       "video": {
         "properties": {
+          "binding": {
+            "properties": {
+              "fallback": {
+                "type": "string"
+              },
+              "field": {
+                "pattern": "^(?!(?:__proto__|constructor|prototype)(?:\\.|$))[a-zA-Z_][a-zA-Z0-9_-]*(?:\\.(?!(?:__proto__|constructor|prototype)(?:\\.|$))[a-zA-Z_][a-zA-Z0-9_-]*)*$(?![\\s\\S])",
+                "type": "string"
+              },
+              "mode": {
+                "enum": [
+                  "text",
+                  "rich",
+                  "media",
+                  "link",
+                  "value"
+                ]
+              }
+            },
+            "required": [
+              "field"
+            ],
+            "type": "object"
+          },
           "bleed": {
             "type": "boolean"
           },
@@ -5354,15 +3806,11 @@
       }
     }
   },
-  "description": "One block of a PortableDoc document. Every type the Barkpark reader renders is under definitions.blocks with its fields and its composition tier (x-tier). definitions.aliases holds the other spellings the reader accepts: each names its type (x-alias-of) and the fields the spelling forces (x-set), which override any stored value. definitions.constraints.declaration is the vocabulary a document type uses to declare its structure. definitions.references holds block and inline references resolved before rendering.",
+  "description": "Block types and their composition tiers (x-tier). Aliases name their target (x-alias-of) and overrides (x-set). Resolve nested blocks against core plus the packs named in the document's packs array.",
   "properties": {
     "type": {
       "enum": [
         "action",
-        "api-endpoint",
-        "arrayOf",
-        "asciicast",
-        "bar-chart",
         "blockquote",
         "bulletList",
         "bullet_list",
@@ -5372,82 +3820,34 @@
         "callout",
         "card",
         "cards",
-        "chart",
-        "chat-approval",
-        "chat-plan",
-        "chat-question",
-        "chat-thinking",
-        "chat-todo",
-        "chat-tool-diff",
         "code",
-        "code-tabs",
-        "codelist",
         "columns",
-        "composite",
-        "criteria-progress",
         "diagram",
-        "diff",
         "divider",
-        "duel",
-        "embed",
         "equation",
         "expandable",
         "eyebrow",
-        "field-boolean",
-        "field-color",
-        "field-datetime",
-        "field-image",
-        "field-number",
         "field-ref",
-        "field-reference",
-        "field-select",
-        "field-slug",
-        "field-string",
-        "field-text",
         "figure",
-        "filetree",
         "footnote",
-        "form",
-        "gauge-list",
         "h1",
         "h2",
         "h3",
         "heading",
-        "heatmap",
         "image",
         "ingress",
-        "lineage",
         "list",
-        "localizedText",
-        "master-ref",
         "note",
         "notes",
         "numbered_list",
         "ordered-list",
-        "paper-links",
         "paragraph",
-        "pipeline",
-        "pre-gate-badge",
         "pullquote",
-        "questionnaire",
         "quote",
-        "roadmap",
-        "route",
         "section",
-        "sheet",
-        "stage",
-        "stat",
-        "stat-grid",
-        "stats",
-        "status-legend",
         "steps",
         "table",
         "tabs",
-        "task-board",
-        "task-detail",
-        "task-list",
-        "tasks",
-        "terminal",
         "toc",
         "video"
       ]

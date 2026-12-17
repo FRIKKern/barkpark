@@ -9,8 +9,7 @@ defmodule Barkpark.PortableDoc.Validate do
   which counts only the errors a write adds and is report-only until
   `:portable_doc_refuse_new_errors` is on.
 
-  The checks come from `priv/portable_doc/spec/blocks.schema.json`, the schema
-  the JS validator reads, compiled once at build time by
+  The checks come from core and the document’s declared packs, compiled once by
   `Barkpark.PortableDoc.Validate.Schema`. A schema keyword the walk cannot follow
   fails the build. Three checks are Barkpark's own: `portable_text_block`
   (`portable_text_block?/1`, which `Content.Validation` uses too),
@@ -43,7 +42,7 @@ defmodule Barkpark.PortableDoc.Validate do
   instead of `too_deep`, exactly as in the JS.
   """
 
-  alias Barkpark.PortableDoc.Spec
+  alias Barkpark.PortableDoc.Validate.Packs
   alias Barkpark.PortableDoc.Validate.PlaceLayout
   alias Barkpark.PortableDoc.Validate.Schema
   alias Barkpark.PortableDoc.Validate.ValueDepth
@@ -54,11 +53,7 @@ defmodule Barkpark.PortableDoc.Validate do
   @max_value_depth ValueDepth.max()
   @max_errors 1000
 
-  @external_resource Spec.path()
-  @schema Spec.path()
-          |> File.read!()
-          |> Jason.decode!(objects: :ordered_objects)
-          |> Schema.compile()
+  @schema Packs.core()
 
   @type code ::
           :not_a_doc
@@ -97,9 +92,9 @@ defmodule Barkpark.PortableDoc.Validate do
   Validates a decoded JSON doc: a blocks array, or an object with a `blocks`
   array. Lists at most `max_errors/0` errors; `more:` counts the rest.
   """
-  @spec validate(term(), Schema.t()) ::
+  @spec validate(term(), Schema.t() | nil) ::
           :ok | {:error, [error()]} | {:error, [error()], more: pos_integer()}
-  def validate(doc, schema \\ @schema) do
+  def validate(doc, schema \\ nil) do
     case all_errors(doc, schema) do
       [] ->
         :ok
@@ -113,8 +108,10 @@ defmodule Barkpark.PortableDoc.Validate do
   end
 
   @doc "Every error of `validate/2`, uncapped and in the same order; `[]` for a valid doc."
-  @spec all_errors(term(), Schema.t()) :: [error()]
-  def all_errors(doc, schema \\ @schema)
+  @spec all_errors(term(), Schema.t() | nil) :: [error()]
+  def all_errors(doc, schema \\ nil)
+
+  def all_errors(doc, nil), do: all_errors(doc, Packs.for_doc(doc))
 
   def all_errors(blocks, schema) when is_list(blocks), do: walk(blocks, blocks, "", schema)
 
@@ -241,6 +238,12 @@ defmodule Barkpark.PortableDoc.Validate do
   defp check_values(acc, value, node, path, schema) do
     acc
     |> error_if(match?({:ok, c} when c != value, node.const), :value_not_allowed, path)
+    |> error_if(
+      node.binding_path and is_binary(value) and
+        not Regex.match?(Barkpark.PortableDoc.Spec.Fields.binding_path(), value),
+      :value_not_allowed,
+      path
+    )
     |> error_if(
       node.enum != nil and not Enum.any?(node.enum, &(&1 == value)),
       if(node.at == schema.type_at, do: :unknown_block_type, else: :value_not_allowed),

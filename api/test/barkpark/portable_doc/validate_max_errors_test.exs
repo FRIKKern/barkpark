@@ -19,6 +19,7 @@ defmodule Barkpark.PortableDoc.ValidateMaxErrorsTest do
     x = Enum.reduce(1..994, List.duplicate([], n), fn _, inner -> [inner] end)
 
     %{
+      "packs" => ["data-viz"],
       "blocks" => [
         %{"type" => "chart", "kind" => "line", "series" => [%{"label" => "s", "x" => x}]}
       ]

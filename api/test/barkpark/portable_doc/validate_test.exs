@@ -9,6 +9,7 @@ defmodule Barkpark.PortableDoc.ValidateTest do
   """
   use ExUnit.Case, async: true
 
+  alias Barkpark.PortableDoc.Spec.Packs
   alias Barkpark.PortableDoc.Validate
   alias Barkpark.PortableDoc.Validate.Schema
 
@@ -86,12 +87,20 @@ defmodule Barkpark.PortableDoc.ValidateTest do
     for file <- files, do: assert({file, Validate.validate(read(file))} == {file, :ok})
   end
 
-  test "every block golden input passes as a one-block doc" do
+  test "each stored golden passes with its packs and the synthetic badge is refused" do
     files = json_in(Path.join(@goldens, "blocks"))
     assert length(files) >= 80
 
-    for file <- files,
-        do: assert({file, Validate.validate(%{"blocks" => [read(file)["input"]]})} == {file, :ok})
+    for file <- files do
+      block = read(file)["input"]
+      result = Validate.validate(%{"packs" => Packs.names(), "blocks" => [block]})
+
+      if block["type"] == "pre-gate-badge" do
+        assert {:error, [%{code: :unknown_block_type}]} = result
+      else
+        assert result == :ok, file
+      end
+    end
   end
 
   test "the nested-list golden and every ops golden doc pass" do
@@ -116,10 +125,14 @@ defmodule Barkpark.PortableDoc.ValidateTest do
   end
 
   test "only field-ref requires fields beyond type" do
-    types = read(Barkpark.PortableDoc.Spec.path())["properties"]["type"]["enum"]
+    paths = [Barkpark.PortableDoc.Spec.path() | Enum.map(Packs.names(), &Packs.path/1)]
+    types = Enum.flat_map(paths, &read(&1)["properties"]["type"]["enum"])
     assert length(types) >= 80
 
-    assert Enum.reject(types, fn type -> Validate.validate([%{"type" => type}]) == :ok end) ==
+    assert Enum.reject(types, fn type ->
+             Validate.validate(%{"blocks" => [%{"type" => type}], "packs" => Packs.names()}) ==
+               :ok
+           end) ==
              ["field-ref"]
   end
 

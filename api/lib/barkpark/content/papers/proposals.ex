@@ -145,7 +145,7 @@ defmodule Barkpark.Content.Papers.Proposals do
            folded
            |> BlockOps.restore_optional_tab_id_omissions(blocks)
            |> BlockOps.normalize_render_shapes(),
-         :ok <- NewErrors.check(blocks, normalized),
+         :ok <- NewErrors.check(draft.content, NewErrors.document(draft.content, normalized)),
          {:ok, new_blocks} <- encrypt_blocks(normalized, dataset, draft.workspace_id) do
       rev = current_rev(draft) + 1
       style = get_in(draft.content || %{}, ["style"])

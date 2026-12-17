@@ -187,9 +187,9 @@ defmodule Barkpark.Plugins.Bulldocs do
   # stored side is the row it overwrites, or, for a draft's first write, the
   # published paper the draft will replace (found by the write's own tenant).
   defp reject_new_portable_doc_errors(%{doc: %{"type" => "paper"} = doc} = payload) do
-    stored = stored_paper_blocks(doc, payload[:prev_doc], payload[:dataset])
+    stored = stored_paper_doc(doc, payload[:prev_doc], payload[:dataset])
 
-    case NewErrors.check(stored, get_in(doc, ["content", "blocks"])) do
+    case NewErrors.check(stored, doc["content"]) do
       :ok -> :ok
       {:error, {:halted, message}} -> {:halt, message}
     end
@@ -197,14 +197,14 @@ defmodule Barkpark.Plugins.Bulldocs do
 
   defp reject_new_portable_doc_errors(_payload), do: :ok
 
-  defp stored_paper_blocks(_doc, %Document{content: content}, _dataset),
-    do: get_in(content || %{}, ["blocks"]) || []
+  defp stored_paper_doc(_doc, %Document{content: content}, _dataset),
+    do: content
 
-  defp stored_paper_blocks(%{"doc_id" => "drafts." <> id} = doc, nil, dataset)
+  defp stored_paper_doc(%{"doc_id" => "drafts." <> id} = doc, nil, dataset)
        when is_binary(dataset),
-       do: BlockOps.stored_paper_blocks(id, dataset, doc)
+       do: BlockOps.stored_paper_doc(id, dataset, doc)
 
-  defp stored_paper_blocks(_doc, _prev_doc, _dataset), do: []
+  defp stored_paper_doc(_doc, _prev_doc, _dataset), do: []
 
   defp published_surface_write?(doc) do
     doc_id = doc["doc_id"] || doc["_id"]
