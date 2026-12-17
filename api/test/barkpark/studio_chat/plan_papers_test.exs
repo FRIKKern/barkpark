@@ -123,7 +123,7 @@ defmodule Barkpark.StudioChat.PlanPapersTest do
       refute doc.content["body_html"] =~ "version one body"
     end
 
-    # Fable R1 P2 on #37072: the importer validates a fence under the data-viz
+    # The importer validates a fence under the data-viz
     # pack, so the write must declare it too or its own ratchet counts the
     # chart/stat/heatmap as `unknown_block_type`.
     test "a data-viz fence writes cleanly with its packs, even when new errors are refused" do
