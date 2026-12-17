@@ -433,6 +433,6 @@ defmodule BarkparkWeb.AccessController do
   # to its own dataset.
   plug(
     BarkparkWeb.Plugs.DatasetBoundAdminWrites,
-    [surface: "members_write"] when action in [:revoke]
+    [surface: "members_write", workspace_from: :grant] when action in [:revoke]
   )
 end
