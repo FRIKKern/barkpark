@@ -118,14 +118,11 @@ defmodule Barkpark.PortableDoc.ConformanceTest do
     empty =
       Path.join(System.tmp_dir!(), "bp-conformance-empty-#{System.unique_integer([:positive])}")
 
+    on_exit(fn -> File.rm_rf!(empty) end)
     File.mkdir_p!(Path.join(empty, "blocks"))
     File.write!(Path.join(empty, "stamp.json"), "{}")
 
-    try do
-      assert_raise RuntimeError, ~r/zero block cases/, fn -> Conformance.report(empty) end
-    after
-      File.rm_rf!(empty)
-    end
+    assert_raise RuntimeError, ~r/zero block cases/, fn -> Conformance.report(empty) end
   end
 
   test "the shape ignores class order, attribute order and whitespace runs" do

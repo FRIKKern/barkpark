@@ -25,6 +25,7 @@ SPEC.loader.exec_module(chronicle)
 class ChroniclePaperTest(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
         self.repo = pathlib.Path(self.temp.name)
         self.git("init", "-b", "main")
         self.git("config", "user.name", "Test Author")
@@ -33,9 +34,6 @@ class ChroniclePaperTest(unittest.TestCase):
         self.commit("2026-08-17T09:00:00Z", "feat(api): add typed exports (#12)")
         self.commit("2026-08-18T10:00:00+02:00", "fix(tui): restore tasks (#13)")
         self.commit("2026-08-23T19:00:00Z", "docs: explain the chronicle")
-
-    def tearDown(self):
-        self.temp.cleanup()
 
     def git(self, *args, env=None):
         return subprocess.check_output(["git", *args], cwd=self.repo, env=env, text=True)

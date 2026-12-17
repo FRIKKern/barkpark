@@ -61,11 +61,9 @@ def sha(value: object) -> str:
 class ScopeFenceTest(unittest.TestCase):
     def setUp(self) -> None:
         self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
         self.log = self.root / "bp-argv.json"
-
-    def tearDown(self) -> None:
-        self.temp.cleanup()
 
     def command(self, output: Path) -> list[str]:
         return [

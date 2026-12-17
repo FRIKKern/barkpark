@@ -1518,17 +1518,17 @@ step_0c() {
 # stdout is unchanged for every existing caller — a caller that ignores the exit
 # code behaves exactly as before. Callers that must tell 1 from 2 read $?.
 manifest_field() {
-  local tar="$1" key="$2" d out rc
-  d="$(mktemp -d "${TMPDIR:-/tmp}/pds-mf.XXXXXX")"
-  TMP_DIRS="$TMP_DIRS $d"
-  if ! tar -xf "$tar" -C "$d" manifest.json 2>/dev/null || [ ! -s "$d/manifest.json" ]; then
+  # Callers use command substitution, so a directory registered here would
+  # never reach the parent's EXIT trap. Read the one member without unpacking.
+  local tar="$1" key="$2" manifest out rc
+  if ! manifest="$(tar -xOf "$tar" manifest.json 2>/dev/null)"; then
     printf '\n'
     return 2
   fi
   out="$(KEY="$key" python3 -c '
 import json, os, sys
 try:
-    d = json.load(open(sys.argv[1]))
+    d = json.load(sys.stdin)
 except Exception:
     raise SystemExit(2)
 if not isinstance(d, dict):
@@ -1536,7 +1536,7 @@ if not isinstance(d, dict):
 v = d.get(os.environ["KEY"])
 if v is None:
     raise SystemExit(1)
-print(v)' "$d/manifest.json" 2>/dev/null)"
+print(v)' <<<"$manifest" 2>/dev/null)"
   rc=$?
   printf '%s\n' "$out"
   return "$rc"

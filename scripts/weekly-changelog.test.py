@@ -16,6 +16,7 @@ WORKFLOW = ROOT / ".github" / "workflows" / "weekly-changelog.yml"
 class WeeklyChangelogTest(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
         self.repo = pathlib.Path(self.temp.name)
         self.git("init", "-b", "main")
         self.git("config", "user.name", "Test Author")
@@ -28,9 +29,6 @@ class WeeklyChangelogTest(unittest.TestCase):
         self.commit("2026-08-20T09:00:00Z", "unconventional maintenance")
         self.week_head = self.git("rev-parse", "HEAD").strip()
         self.commit("2026-08-24T00:00:00Z", "feat: next week (#14)")
-
-    def tearDown(self):
-        self.temp.cleanup()
 
     def git(self, *args, env=None):
         return subprocess.check_output(

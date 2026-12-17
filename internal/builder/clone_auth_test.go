@@ -1,6 +1,7 @@
 package builder
 
 import (
+	"context"
 	"encoding/base64"
 	"net/http"
 	"net/http/cgi"
@@ -135,6 +136,7 @@ func TestCloneGitSource_PrivateRepo_NoToken_FailsTerminally(t *testing.T) {
 // control plane now mints into the claim envelope: the clone SUCCEEDS and the
 // checkout is exactly the requested commit.
 func TestCloneGitSource_PrivateRepo_WithToken_ClonesAtExactSHA(t *testing.T) {
+	isolateTempDir(t)
 	fx := makeAuthedRepoFixture(t)
 	b := &Builder{}
 
@@ -176,6 +178,7 @@ func TestCloneGitSource_PrivateRepo_WithToken_ClonesAtExactSHA(t *testing.T) {
 // writes it into the remote URL, so a later `git remote` read (or anything
 // that reads the repo config) cannot recover it.
 func TestCloneGitSource_TokenNeverPersistedInTheWorkdir(t *testing.T) {
+	isolateTempDir(t)
 	fx := makeAuthedRepoFixture(t)
 	b := &Builder{}
 
@@ -314,4 +317,22 @@ func sawBasicAuth(fx *gitHTTPFixture, token string) bool {
 		}
 	}
 	return false
+}
+
+func TestCloneGitSource_CancellationRemovesWorkdir(t *testing.T) {
+	tmp := isolateTempDir(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	remote := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		cancel() // fetch has begun, so the checkout directory already exists
+		http.Error(w, "canceled", http.StatusServiceUnavailable)
+	}))
+	defer remote.Close()
+	_, err := (&Builder{}).cloneGitSource(ctx, &BuildSource{Kind: "git", URL: remote.URL, Ref: "main"})
+	if err == nil || ctx.Err() == nil {
+		t.Fatalf("expected cancellation during fetch, got %v (context: %v)", err, ctx.Err())
+	}
+	if left := cloneWorkdirs(t, tmp); len(left) != 0 {
+		t.Fatalf("canceled fetch left clone workdirs: %v", left)
+	}
 }

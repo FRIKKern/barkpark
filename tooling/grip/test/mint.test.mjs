@@ -7,8 +7,8 @@
 
 import { deepStrictEqual, ok, strictEqual } from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { testTempDir as tmp } from "../../../scripts/test-temp-dir.mjs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
@@ -36,7 +36,7 @@ function subjectOf(rerun) {
 }
 
 function tmpDir() {
-  return mkdtempSync(join(tmpdir(), "grip-mint-"));
+  return tmp("grip-mint-");
 }
 
 // ── the transform itself ─────────────────────────────────────────────────────
@@ -774,7 +774,7 @@ test("INVARIANCE — original and stripped rerun give four identical answers fro
   strictEqual(minted.binding.rebound, true);
   strictEqual(minted.recipe.rerun, strippedCmd);
 
-  const treeB = mkdtempSync(join(tmpdir(), "grip-treeB-"));
+  const treeB = tmp("grip-treeB-");
   const run = (cmd, cwd) => execFileSync("sh", ["-c", cmd], { cwd, encoding: "utf8" }).trim();
   try {
     execFileSync("git", ["-C", toplevel, "worktree", "add", "--no-checkout", "--detach", treeB, "origin/main"], { stdio: "ignore" });

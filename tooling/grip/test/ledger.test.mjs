@@ -10,8 +10,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { testTempDir as tmp } from "../../../scripts/test-temp-dir.mjs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -49,7 +49,7 @@ const LEDGER_BASELINE_AT_LOAD = new Set(
 );
 
 function tmpLedger() {
-  return mkdtempSync(join(tmpdir(), "grip-ledger-"));
+  return tmp("grip-ledger-");
 }
 
 // A row that is honest in every respect — the baseline the rejection tests

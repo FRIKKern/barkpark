@@ -41,11 +41,9 @@ def receipt(format_name: str, **pins: object) -> dict[str, object]:
 class ReleaseGateTest(unittest.TestCase):
     def setUp(self) -> None:
         self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
         self.activate = self.fixture("activate")
-
-    def tearDown(self) -> None:
-        self.temp.cleanup()
 
     def fixture(self, stage: str) -> dict[str, object]:
         authority = {

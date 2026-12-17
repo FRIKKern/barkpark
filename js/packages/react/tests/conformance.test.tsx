@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest'
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { onTestFinished, describe, expect, it } from 'vitest'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createElement } from 'react'
@@ -25,6 +25,25 @@ import { PortableDoc } from '../src/index'
 import { REGISTERED_TYPES } from '../src/blocks/registry'
 import { fieldBlocks } from '../src/field-blocks'
 import { embedBlocks } from '../src/embed'
+
+function fixtureDir() {
+  const dir = mkdtempSync(join(tmpdir(), 'bp-conformance-'))
+  const cleanup = () => rmSync(dir, { recursive: true, force: true })
+  // An interrupted worker can exit before Vitest runs onTestFinished.
+  const interrupt = (signal: NodeJS.Signals) => {
+    cleanup()
+    process.kill(process.pid, signal)
+  }
+  process.once('SIGINT', interrupt)
+  process.once('SIGTERM', interrupt)
+  onTestFinished(async () => {
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    process.off('SIGINT', interrupt)
+    process.off('SIGTERM', interrupt)
+    cleanup()
+  })
+  return dir
+}
 
 const OPT_IN = { ...fieldBlocks, ...embedBlocks() }
 const KNOWN = new Set([...REGISTERED_TYPES, ...Object.keys(OPT_IN)])
@@ -136,7 +155,7 @@ describe('the shared conformance normaliser', () => {
   })
 
   it('writes unchecked rows and labels host-painted rows', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'bp-conformance-'))
+    const dir = fixtureDir()
     mkdirSync(join(dir, 'blocks'))
     writeFileSync(join(dir, 'stamp.json'), '{}')
     for (const t of ['a', 'b', 'c'])
@@ -167,14 +186,14 @@ describe('the shared conformance normaliser', () => {
   })
 
   it('refuses a pack with zero cases', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'bp-conformance-'))
+    const dir = fixtureDir()
     mkdirSync(join(dir, 'blocks'))
     writeFileSync(join(dir, 'stamp.json'), '{}')
     expect(() => loadPack(dir)).toThrow(/zero block cases/)
   })
 
   it('reads only blocks/*.golden.json from the pack', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'bp-conformance-'))
+    const dir = fixtureDir()
     mkdirSync(join(dir, 'blocks'))
     writeFileSync(join(dir, 'stamp.json'), '{}')
     writeFileSync(join(dir, 'blocks', 'p.golden.json'), '{"type":"p"}')
@@ -207,7 +226,7 @@ describe('the shared conformance normaliser', () => {
   })
 
   it('settle reports a stale stamp, a drifted row, a missing report and strict reds', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'bp-conformance-'))
+    const dir = fixtureDir()
     const path = join(dir, 'x.json')
     const report: Report = {
       renderer: 'x',

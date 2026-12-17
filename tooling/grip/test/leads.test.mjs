@@ -36,8 +36,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { testTempDir as tmp } from "../../../scripts/test-temp-dir.mjs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -58,7 +58,7 @@ const LEDGER_SRC = readFileSync(LEDGER_CLI, "utf8");
 // ── helpers ──────────────────────────────────────────────────────────────────
 
 function tempStore(rows, { run_id = "grip-20260721T000000Z" } = {}) {
-  const dir = mkdtempSync(join(tmpdir(), "grip-leads-"));
+  const dir = tmp("grip-leads-");
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, `${run_id}-test.json`), `${JSON.stringify({ run_id, recipes: rows }, null, 2)}\n`);
   return dir;
@@ -589,7 +589,7 @@ test("leads never reads the stored derived_level as the rendered level", () => {
 // ── 7. prescreen: writes nothing, and reads `.ok` ────────────────────────────
 
 test("`prescreen` reports a per-row verdict and WRITES NOTHING — the real store is byte-identical afterwards", () => {
-  const facts = join(mkdtempSync(join(tmpdir(), "grip-prescreen-")), "facts.json");
+  const facts = join(tmp("grip-prescreen-"), "facts.json");
   writeFileSync(facts, JSON.stringify({
     facts: [
       { claim: "leads.mjs line count", evidence: "…", rerun: "wc -l tooling/grip/leads.mjs" },
@@ -612,7 +612,7 @@ test("`prescreen` reports a per-row verdict and WRITES NOTHING — the real stor
 });
 
 test("`prescreen` over an all-clean facts file exits 0 and still writes nothing", () => {
-  const facts = join(mkdtempSync(join(tmpdir(), "grip-prescreen-ok-")), "facts.json");
+  const facts = join(tmp("grip-prescreen-ok-"), "facts.json");
   writeFileSync(facts, JSON.stringify([{ claim: "x", evidence: "y", rerun: "wc -l tooling/grip/leads.mjs" }]));
   const before = storeFingerprint(DEFAULT_LEDGER_DIR);
   const res = runCli(["prescreen", facts]);
@@ -1027,7 +1027,7 @@ test("the provenance banner is on STDERR for every verb, and STDOUT stays machin
   assert.ok(fold.stderr.includes(PROVENANCE_PREFIX), "…it lands on stderr");
 
   // prescreen inherits it from the same one call site in main(argv).
-  const factsPath = join(mkdtempSync(join(tmpdir(), "grip-leads-facts-")), "facts.json");
+  const factsPath = join(tmp("grip-leads-facts-"), "facts.json");
   writeFileSync(factsPath, `${JSON.stringify([{ claim: "x", evidence: "1", rerun: "wc -l api/lib/x.ex" }])}\n`);
   const prescreen = spawnSync("node", [LEDGER_CLI, "prescreen", factsPath], { encoding: "utf8" });
   assert.ok(prescreen.stderr.includes(PROVENANCE_PREFIX), "prescreen inherits the banner too");

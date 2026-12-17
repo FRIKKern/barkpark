@@ -22,10 +22,11 @@
 // network (proven at wave 6 with a sentinel `curl` shim first on PATH — it never
 // fired), and no test writes inside the repo.
 
+import { testTempDir as tmp } from '../../../../scripts/test-temp-dir.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync, writeSync } from 'node:fs';
+import { chmodSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync, writeSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -45,8 +46,6 @@ const AGG = 'Cloud gate';
 
 const SEAL = 0, NO_SEAL = 1, INFRA = 2, REFUSED = 3; // REFUSED (exit 3): nothing measured — a Refusal, never a verdict
 const EPIC = 'cloud-console-hardening-epic';
-
-const tmp = (prefix) => mkdtempSync(join(tmpdir(), prefix));
 
 // ── THE OBJECT DATABASE IS A PRECONDITION, NOT AN ASSUMPTION ────────────────
 //
@@ -374,6 +373,9 @@ test('PRECONDITION END-TO-END: this file, run from a `.git`-less tree, exits 3 b
     }
     return seen;
   };
+  // The shared fixture helper is outside the sibling walk.
+  mkdirSync(join(root, 'scripts'));
+  writeFileSync(join(root, 'scripts/test-temp-dir.mjs'), readFileSync(join(REPO, 'scripts/test-temp-dir.mjs')));
   const copied = copySibling('seal-predicate.test.mjs');
   // The walk must have SEEN something beyond the file itself, or it has gone blind and
   // the next sibling to arrive reproduces the defect above in silence.
@@ -442,7 +444,7 @@ function mutatedRun(mutate, args, env) {
   const src = readFileSync(PREDICATE, 'utf8');
   const out = mutate(src);
   assert.notEqual(out, src, 'the mutation must actually apply');
-  const path = join(mkdtempSync(join(tmpdir(), 'seal-pred-mut-')), 'mutated.mjs');
+  const path = join(tmp('seal-pred-mut-'), 'mutated.mjs');
   writeFileSync(path, out);
   const r = spawnSync('node', [path, ...args],
     { encoding: 'utf8', timeout: 120000, ...(env ? { env } : {}) });
@@ -516,7 +518,7 @@ test('defect 4: an empty KNOWN_DEFECTS register cannot seal (sentinel derived, n
   const mutated = src.replace(/const CCH_KNOWN_DEFECTS = \[[\s\S]*?\n\];/, 'const CCH_KNOWN_DEFECTS = [];');
   assert.notEqual(mutated, src, 'the CCH_KNOWN_DEFECTS mutation must actually apply');
   assert.doesNotMatch(mutated, new RegExp(firstId), 'the register must really be empty');
-  const path = join(mkdtempSync(join(tmpdir(), 'seal-pred-')), 'empty-register.mjs');
+  const path = join(tmp('seal-pred-'), 'empty-register.mjs');
   writeFileSync(path, mutated);
   const r = spawnSync('node', [path, '--ledger', withRequired('sealable.json'), '--repo', REPO, '--guard-cmd', 'true'], { encoding: 'utf8' });
   const out = `${r.stdout}${r.stderr}`;
