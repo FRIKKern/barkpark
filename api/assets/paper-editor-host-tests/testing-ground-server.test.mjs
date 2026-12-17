@@ -31,7 +31,7 @@ try {
   assert.equal(module.type, "text/javascript");
   assert.match(module.body, /export function lights/);
   assert.equal((await get(`${plain.url}build/bp-paper-editor.css`)).type, "text/css");
-  assert.equal(JSON.parse((await get(`${plain.url}pack/samples.json`)).body).length, 80);
+  assert.equal(JSON.parse((await get(`${plain.url}pack/samples.json`)).body).length, 46);
   assert.equal((await get(`${plain.url}reader-standin.js`)).body, "export const render = () => 'stand-in';");
   const outside = ["package", "json"].join(".");
   for (const path of [`src/../${outside}`, `src/testing-ground/../../${outside}`, `src/%2e%2e/${outside}`, "src/no-such.mjs", "src/testing-ground", "nope"])
