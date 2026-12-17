@@ -751,6 +751,7 @@ defmodule Barkpark.Content.Writer do
     # createOrReplace — both the insert and the prev_doc-update branch below run
     # off this attrs). Mirrors the BlockOps chokepoint for the ingest path.
     attrs = maybe_sanitize_paper_body_html(attrs, type)
+    attrs = advance_paper_rev(attrs, type, prev_doc, opts)
 
     payload = %{
       event: :before_save,
@@ -1371,6 +1372,30 @@ defmodule Barkpark.Content.Writer do
 
   defp maybe_sanitize_paper_body_html(attrs, _type), do: attrs
 
+  # Both mutate paths and restore write drafts. Ignore the caller's counter
+  # and advance from the row being replaced, or the published fork base.
+  defp advance_paper_rev(attrs, "paper", existing, opts) do
+    base = existing || opts[:forked_from] || published_paper(attrs, opts)
+
+    if base || opts[:paper_rev_floor] do
+      next = max(Content.Papers.next_rev(base), opts[:paper_rev_floor] || 1)
+      Map.update(attrs, "content", %{"rev" => next}, &Map.put(&1, "rev", next))
+    else
+      # A new document has no previous token. Keep legacy rev-zero imports.
+      attrs
+    end
+  end
+
+  defp advance_paper_rev(attrs, _, _, _), do: attrs
+
+  defp published_paper(%{"doc_id" => id, "dataset" => dataset} = attrs, opts)
+       when is_binary(id) do
+    scope = CreateDestination.destination_opts(attrs, opts)
+    Content.Papers.get_paper(DraftId.published_id(id), dataset, scope)
+  end
+
+  defp published_paper(_, _), do: nil
+
   # A block-backed Paper's PortableDoc blocks are the source of truth. The
   # generic document writer used to sanitize but otherwise preserve a caller's
   # body_html, so a patch could change blocks while retaining stale HTML and a
@@ -1478,6 +1503,7 @@ defmodule Barkpark.Content.Writer do
       end
 
     attrs = CollectionShare.preserve(attrs, prev_doc, opts)
+    attrs = advance_paper_rev(attrs, type, prev_doc, opts)
     attrs = TitleDerivation.follow_on_upsert(attrs, type, dataset, doc_id, prev_doc, opts)
     # Transition gate (`Tasks.ChangeGuards.transition_legal/6`, the first
     # pre-write fence) immediately after prev-doc resolution, BEFORE
@@ -2424,11 +2450,15 @@ defmodule Barkpark.Content.Writer do
   # only if the row's rev is STILL what the client asserted; otherwise 0 rows
   # change and we surface the SAME `{:rev_mismatch, …}` (→ 412 precondition_failed)
   # that the delete fence already returns. With NO `:if_rev` (the client sent no
-  # ifMatch) the original unfenced last-write-wins `Repo.update` is unchanged.
+  # ifMatch), Papers still compare the row they read so two writers cannot
+  # commit the same integer revision. Other types keep last-write-wins.
   defp fenced_or_plain_update(changeset, existing, opts) do
     case Keyword.get(opts, :if_rev) do
       expected when is_binary(expected) and expected != "" ->
         fenced_update(changeset, existing, expected)
+
+      _ when existing.type == "paper" and is_binary(existing.rev) ->
+        fenced_update(changeset, existing, existing.rev)
 
       _ ->
         Repo.update(changeset)

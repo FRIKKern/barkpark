@@ -563,11 +563,35 @@ defmodule Barkpark.Content.Revisions do
       # It puts back what was stored: the link-href fence does not re-check
       # it (`LinkHrefFence`, task-b923a915151d2038 r2).
       opts = Keyword.put(opts, :restore_revision, true)
+      opts = if type == "paper", do: paper_restore_floor(opts, rev, dataset), else: opts
 
       type
       |> Content.upsert_document(attrs, dataset, write_opts(opts))
       |> InsertOnly.conflict_on_duplicate()
     end
+  end
+
+  # The draft may have been discarded or the document deleted. Include
+  # saved revisions as well as the live row so restoring cannot recycle a token.
+  defp paper_restore_floor(opts, rev, dataset) do
+    highest =
+      Revision
+      |> where([r], r.doc_id == ^rev.doc_id and r.type == "paper")
+      |> scope_to_dataset(dataset, opts)
+      |> scope_to_workspace_or_global(rev.workspace_id, rev.project_id)
+      |> select(
+        [r],
+        fragment(
+          "MAX(CASE WHEN (?->>'rev') ~ '^[0-9]+$' THEN (?->>'rev')::numeric END)",
+          r.content,
+          r.content
+        )
+      )
+      |> Repo.one()
+
+    current = current_row(rev.doc_id, "paper", dataset, opts)
+    floor = if highest, do: Decimal.to_integer(highest) + 1, else: 1
+    Keyword.put(opts, :paper_rev_floor, max(floor, Content.Papers.next_rev(current)))
   end
 
   @doc """
