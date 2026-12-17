@@ -21,12 +21,12 @@ defmodule BarkparkWeb.MediaExtensionlessContentSniffTest do
     * The client's multipart `content_type` stays DISTRUSTED. Sniffing reads
       the BYTES the client uploaded, never the header it claimed, so a header
       lie still cannot set the persisted mime.
-    * `neutralize_dangerous_mime/1` stays in the changeset. Sniffed
-      `image/svg+xml` is collapsed to octet-stream at write, and
-      `MediaFile.serve_content_type/1` collapses the dangerous family again at
-      the serve edge. Sniffing makes that defence STRICTLY stronger: a hostile
+    * `neutralize_dangerous_mime/1` stays in the changeset for html/xml/js;
+      since task-19d58b8926a7e8eb an SVG keeps `image/svg+xml` in the row and
+      `MediaFile.serve_content_type/1` collapses the dangerous family at the
+      serve edge. Sniffing makes that defence STRICTLY stronger: a hostile
       SVG dressed as `pixel.png` used to be persisted as `image/png`; now the
-      bytes give it away and it is neutralized.
+      bytes give it away and it is served as a download.
 
   MUTATION PROOF (criterion 5): replace the `Probe.sniff_mime/2` call in
   `Media.upload/3` with the bare `MIME.from_path(original_name)` it replaced
@@ -175,30 +175,34 @@ defmodule BarkparkWeb.MediaExtensionlessContentSniffTest do
       refute file.mime_type == "text/html"
     end
 
-    test "extensionless SVG bytes are neutralized at write, not stored as image/svg+xml", ctx do
+    test "extensionless SVG bytes are stored as image/svg+xml and served as a download", ctx do
+      # task-19d58b8926a7e8eb: the row keeps the sniffed type; the serve edge
+      # collapses it (no `.svg` path, so no CSP route either).
       file = upload_bytes(ctx, "remote.axd", @svg)
+      assert file.mime_type == "image/svg+xml"
 
-      # Sniffed image/svg+xml → neutralize_dangerous_mime → octet-stream.
-      assert file.mime_type == "application/octet-stream"
-      refute file.mime_type == "image/svg+xml"
+      conn = scoped_conn() |> get("/media/files/#{file.path}")
+      assert conn.status == 200
+      assert get_resp_header(conn, "content-type") == ["application/octet-stream"]
+      assert get_resp_header(conn, "x-content-type-options") == ["nosniff"]
     end
 
-    test "SVG bytes wearing a .png name are caught by the sniff and neutralized", ctx do
-      # STRICTLY STRONGER than main: the extension-only ingest persisted
+    test "SVG bytes wearing a .png name are caught by the sniff, never typed image/png", ctx do
+      # STRICTLY STRONGER than the extension-only ingest, which persisted
       # `image/png` here and never noticed the payload.
       file = upload_bytes(ctx, "pixel.png", @svg)
 
-      assert file.mime_type == "application/octet-stream"
+      assert file.mime_type == "image/svg+xml"
     end
 
     test "an honestly-named .svg is served as image/svg+xml under a script-blocking CSP", ctx do
-      # The write-side neutralizer still downgrades the row. Since
+      # The row keeps image/svg+xml (task-19d58b8926a7e8eb). Since
       # task-3047d0a672092b0e the serve edge types a `.svg` path as
       # image/svg+xml so an <img> renders it, and a CSP with script-src
       # 'none' and sandbox stops its script when it is opened directly.
       file = upload_bytes(ctx, "logo.svg", @svg)
 
-      assert file.mime_type == "application/octet-stream"
+      assert file.mime_type == "image/svg+xml"
 
       conn = scoped_conn() |> get("/media/files/#{file.path}")
       assert conn.status == 200

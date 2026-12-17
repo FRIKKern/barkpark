@@ -302,8 +302,8 @@ defmodule BarkparkWeb.Endpoint do
 
   # ── Low-trust doors cap the body AT THE PARSER (Run-4 Lane B) ─────────────
   #
-  # The general cap is 100 MB (media uploads, imports). Two doors are reachable
-  # by callers with no account: the ANONYMOUS form-submission door and the
+  # The general cap is 100 MB (imports; media uploads, below). Two doors are
+  # reachable by callers with no account: the ANONYMOUS form-submission door and the
   # OUTSIDER ticket door (`bptk_` keys). Their real caps — 64 KiB per form
   # body, 64 KiB per ticket message, 10 MiB per attachment — lived only in the
   # controllers, which run AFTER this parse, and a chunked request carries no
@@ -354,6 +354,18 @@ defmodule BarkparkWeb.Endpoint do
          path_info: ["w", _ws, "p", _proj, "v1", "plugins", "ecosystem-panel", "snapshot"]
        }),
        do: @ecosystem_snapshot_body_length
+
+  # The media upload routes (task-19d58b8926a7e8eb): a 268 MB TIFF from Sanity
+  # was refused at the general 100 MB. Plug's multipart parser writes the file
+  # part to a temp file in 1 MB reads, so the cap bounds disk, not memory.
+  defp body_length(%Plug.Conn{path_info: ["media", "upload"]}),
+    do: Barkpark.Media.upload_ceiling_bytes()
+
+  defp body_length(%Plug.Conn{path_info: ["v1", "media", _dataset, "upload"]}),
+    do: Barkpark.Media.upload_ceiling_bytes()
+
+  defp body_length(%Plug.Conn{path_info: ["w", _ws, "p", _proj, "v1", "media", _ds, "upload"]}),
+    do: Barkpark.Media.upload_ceiling_bytes()
 
   # The document data routes (owner ruling #39). One document is capped by
   # `Barkpark.Content.DocumentSize` in the changeset; the body cap stops the
