@@ -243,7 +243,11 @@ defmodule Barkpark.Groq do
         |> Enum.sort()
         |> Enum.map(&"bp:ds:#{dataset}:type:#{&1}")
 
-      Enum.take(all ++ collapsed, max)
+      # Missing ids and SQL counts may have no recorded type. Never drop
+      # those dependencies or truncate a large set of types silently.
+      if length(collapsed) > max or Enum.any?(doc_ids, &(not Map.has_key?(id_types, &1))),
+        do: Enum.take([SyncTag.all(dataset) | collapsed], max),
+        else: Enum.take(all ++ collapsed, max)
     end
   end
 

@@ -99,6 +99,74 @@ defmodule BarkparkWeb.LiveEventsControllerTest do
     {:ok, _} = Content.publish_document(id, "page", @dataset, scope)
   end
 
+  defp read_tags(token, query) do
+    scoped_conn()
+    |> put_req_header("authorization", "Bearer " <> token)
+    |> get("/w/live-events/p/site/v2025-02-19/data/query/#{@dataset}", %{"query" => query})
+    |> json_response(200)
+    |> Map.fetch!("syncTags")
+    |> MapSet.new()
+  end
+
+  defp event_tags(token, action) do
+    [message] = Enum.filter(stream(token, action), &(&1.event == "message"))
+    MapSet.new(message.data["tags"])
+  end
+
+  test "publishing A refreshes its readers and leaves same-type B cached", %{
+    token: t,
+    scope: scope
+  } do
+    publish!(scope, "product-a")
+    publish!(scope, "product-b")
+    a = read_tags(t, ~s|*[_type == "page" && _id == "product-a"][0]{slug}|)
+    b = read_tags(t, ~s|*[_type == "page" && _id == "product-b"][0]{slug}|)
+    group = read_tags(t, ~s|*[_type == "page" && _id in ["product-a", "product-b"]]|)
+    count_b = read_tags(t, ~s|count(*[_type == "page" && _id == "product-b"])|)
+    filter = read_tags(t, ~s|*[_type == "page" && slug == "changed"]|)
+    changed = event_tags(t, fn -> publish!(scope, "product-a", %{"slug" => "changed"}) end)
+    refute MapSet.disjoint?(changed, a)
+    refute MapSet.disjoint?(changed, group)
+    refute MapSet.disjoint?(changed, filter)
+    assert MapSet.disjoint?(changed, b)
+    assert MapSet.disjoint?(changed, count_b)
+  end
+
+  test "missing ids, filters, lists and counts refresh on creation and deletion", %{
+    token: t,
+    scope: scope
+  } do
+    queries = [
+      ~s|*[_id == "product-a"][0]|,
+      ~s|*[_type == "page" && slug == "new"]|,
+      ~s|*[_type == "page"]|,
+      ~s|count(*[_type == "page"])|,
+      ~s|count(*[_id == "product-a"])|
+    ]
+
+    before = Enum.map(queries, &read_tags(t, &1))
+    created = event_tags(t, fn -> publish!(scope, "product-a", %{"slug" => "new"}) end)
+    after_create = Enum.map(queries, &read_tags(t, &1))
+
+    deleted =
+      event_tags(t, fn -> Content.delete_document("product-a", "page", @dataset, scope) end)
+
+    for tags <- before, do: refute(MapSet.disjoint?(created, tags))
+    for tags <- after_create, do: refute(MapSet.disjoint?(deleted, tags))
+  end
+
+  test "a REST document read subscribes only to its published id", %{token: t, scope: scope} do
+    publish!(scope, "product-b")
+
+    body =
+      scoped_conn()
+      |> put_req_header("authorization", "Bearer " <> t)
+      |> get("/w/live-events/p/site/v1/data/doc/#{@dataset}/page/product-b")
+      |> json_response(200)
+
+    assert body["syncTags"] == ["bp:ds:#{@dataset}:doc:product-b"]
+  end
+
   defp twin(project_id, tag), do: SyncTag.opaque(project_id, tag)
 
   test "below API 2021-03-25 the stream is refused 400", %{conn: conn, token: t} do

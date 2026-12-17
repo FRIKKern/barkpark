@@ -43,7 +43,7 @@ const client = createClient({
 
 ## Sync tags
 
-`bp:ds:<dataset>:type:<type>` for each type a `*[...]` scanned, `bp:ds:<dataset>:doc:<id>` for each document read by id (`_id ==`, `->`) whose type was not scanned, and `bp:ds:<dataset>:_all` for a scan with no `_type` or `_id` filter. [Webhooks](webhook-realtime.md) send them too. Each has an opaque `s1:` twin: `GET …/v{apiVersion}/data/live/events/:dataset` (`live.events()`; token or member, capped as listen, then `goaway`) sends changed docs' twins in `{"tags"}` messages per second; `restart` if `Last-Event-ID` can't resume. Draft mode only: the client sends no token without `includeDrafts`, and anonymous streams await the owner. At most 128 tags: past 64 readable ones, type tags only.
+`bp:ds:<dataset>:type:<type>` for each type a `*[...]` scanned, `bp:ds:<dataset>:doc:<id>` for each ID lookup (`_id ==`, `_id in`, `->`) whose type was not scanned separately. ID lookups include missing documents and stay narrow when combined with a type filter. Use `bp:ds:<dataset>:_all` for a scan with no `_type` or `_id` filter. [Webhooks](webhook-realtime.md) send them too. Each has an opaque `s1:` twin: `GET …/v{apiVersion}/data/live/events/:dataset` (`live.events()`; token or member, capped as listen, then `goaway`) sends changed docs' twins in `{"tags"}` messages per second; `restart` if `Last-Event-ID` can't resume. Draft mode only: the client sends no token without `includeDrafts`, and anonymous streams await the owner. At most 128 tags: past 64 readable ones, fall back to type tags or `_all` if the types are unknown or exceed the budget.
 
 ## Evaluation and limits
 

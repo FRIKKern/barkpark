@@ -88,7 +88,7 @@ export interface BarkparkFetchOptions {
   query?: BuilderState
   /**
    * A GROQ query, run against `/v1/data/groq/{ds}`; `barkparkFetch` resolves to
-   * its `result`. Cached under the dataset-wide tag plus `tags`. Cannot be
+   * its `result`. Uses the dataset tag when dependencies are unknown. Cannot be
    * combined with `id` or `query`.
    */
   groq?: string
@@ -96,7 +96,7 @@ export interface BarkparkFetchOptions {
   params?: Record<string, unknown>
   /** Override the resolved perspective. Draft branch always wins this with 'drafts'. */
   perspective?: Perspective
-  /** Additional Next.js cache tags merged with the dataset-wide tag. */
+  /** Additional Next.js cache tags merged with the automatic tags. */
   tags?: readonly string[]
   /**
    * Forwarded to Next's fetch `next.revalidate`; when set, `cache: 'force-cache'`
@@ -106,8 +106,8 @@ export interface BarkparkFetchOptions {
   /** AbortSignal forwarded to fetch. */
   signal?: AbortSignal
   /**
-   * Pre-known syncTags from a prior cache()-memoized fetch (e.g. preloadDocument).
-   * Wave 4 I3 wires this. v0.1: accepted but optional. See barkparkFetch JSDoc.
+   * Supply the complete syncTags from a prior read of the same query. Readable
+   * dependencies replace the dataset fallback for GROQ and expanded reads.
    */
   syncTags?: readonly string[]
 }

@@ -79,6 +79,14 @@ describe('barkparkFetch — groq', () => {
     expect(init.next?.tags).toEqual(['bp:ds:production:_all', 'posts'])
   })
 
+  it('uses known GROQ document dependencies without subscribing to every publish', async () => {
+    const fetchSpy = mockFetch([])
+    const syncTags = ['bp:ds:production:doc:p1', 's1:opaque']
+    await barkparkFetch(makeCfg(), { groq: '*[_id == "p1"][0]', syncTags })
+    const init = fetchSpy.mock.calls[0]![1] as RequestInit & { next?: { tags?: string[] } }
+    expect(init.next?.tags).toEqual(syncTags)
+  })
+
   it('uses no-store, no tags and the drafts perspective in draft mode', async () => {
     draftModeMock.mockResolvedValue({ isEnabled: true })
     const fetchSpy = mockFetch([])

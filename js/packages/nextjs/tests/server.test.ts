@@ -329,8 +329,8 @@ describe('barkparkFetch — cache-tag namespace (scoped vs flat)', () => {
       .mockResolvedValue(jsonResponse(envelope({ documents: [{ _id: 'p1' }] })))
     await barkparkFetch(makeCfg(), { type: 'post', id: 'p1' })
     const tags = nextTags(fetchSpy.mock.calls[0]![1])
-    expect(tags).toContain('bp:ds:production:_all')
-    expect(tags).toContain('bp:ds:production:type:post')
+    expect(tags).not.toContain('bp:ds:production:_all')
+    expect(tags).not.toContain('bp:ds:production:type:post')
     expect(tags).toContain('bp:ds:production:doc:p1')
     for (const t of tags) expect(t).not.toContain('bp:ws:')
   })
@@ -341,8 +341,8 @@ describe('barkparkFetch — cache-tag namespace (scoped vs flat)', () => {
       .mockResolvedValue(jsonResponse(envelope({ documents: [{ _id: 'p1' }] })))
     await barkparkFetch(makeCfg({ workspace: 'acme', project: 'blog' }), { type: 'post', id: 'p1' })
     const tags = nextTags(fetchSpy.mock.calls[0]![1])
-    expect(tags).toContain('bp:ws:acme:p:blog:ds:production:_all')
-    expect(tags).toContain('bp:ws:acme:p:blog:ds:production:type:post')
+    expect(tags).not.toContain('bp:ws:acme:p:blog:ds:production:_all')
+    expect(tags).not.toContain('bp:ws:acme:p:blog:ds:production:type:post')
     expect(tags).toContain('bp:ws:acme:p:blog:ds:production:doc:p1')
     // The generated grammar MUST match what the s15 revalidate ingest parses.
     for (const t of tags) {

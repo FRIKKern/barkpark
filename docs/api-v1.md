@@ -29,7 +29,7 @@ Document reads and writes echo `X-BP-Contract` (default `0.1`, also for empty). 
 
 Reads return `result`, `schemaHash`, `etag` (doc `_rev` for `ifMatch`), `ms` (int) and `syncTags` (ISR, e.g. `bp:ds:production:type:post`). HTTP `ETag` includes `schemaHash`. Anonymous reads without `fields`/`expand`/`resolve`/`count` support 304.
 
-Read `syncTags` are metadata-only here, unlike webhook `sync_tags` (`js/packages/core/tests/synctags-read-envelope-pin.test.ts`).
+Single reads tag the published document ID. Lists also tag the type so changes to membership refresh the page. Expanded reads tag the referenced IDs, including unresolved targets. Read `syncTags` are metadata-only here, unlike webhook `sync_tags` (`js/packages/core/tests/synctags-read-envelope-pin.test.ts`).
 
 Query `result` is `{count,offset,limit,perspective,hasMore,documents:[...]}` plus `nextOffset` when more.
 

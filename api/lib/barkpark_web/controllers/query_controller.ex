@@ -428,9 +428,9 @@ defmodule BarkparkWeb.QueryController do
         # between Expand.expand/4 and project_fields/maybe_resolve_tasks, so
         # `maybe_source_map_many/5` can diff it against `base_rendered` for
         # expand provenance before `?fields=`/task-resolution touch it.
-        expanded =
+        {expanded, ref_ids} =
           base_rendered
-          |> Expand.expand(
+          |> Expand.expand_with_ids(
             expand_spec,
             dataset,
             [published_only: AnonPerspective.anon_pinned?(conn), caller_context: caller_context] ++
@@ -470,7 +470,10 @@ defmodule BarkparkWeb.QueryController do
           conn,
           inner,
           schema_hash,
-          list_sync_tags(dataset, type, rendered),
+          [
+            "bp:ds:#{dataset}:type:#{type}"
+            | doc_tags(dataset, Enum.map(docs, & &1.doc_id) ++ ref_ids)
+          ],
           etag,
           cache_validator(etag, schema_hash, page_shape(inner)),
           t0,
@@ -1127,15 +1130,14 @@ defmodule BarkparkWeb.QueryController do
       # reason `maybe_source_map/5` cares about (it already reads from
       # `base_rendered`, not the `?fields=`-projected `rendered`, for the
       # SAME reason — see that function's doc).
-      expanded =
-        [base_rendered]
-        |> Expand.expand(
+      {[expanded], ref_ids} =
+        Expand.expand_with_ids(
+          [base_rendered],
           expand_spec,
           dataset,
           [published_only: AnonPerspective.anon_pinned?(conn), caller_context: caller_context] ++
             scope_opts(conn)
         )
-        |> hd()
 
       rendered =
         [expanded]
@@ -1146,7 +1148,7 @@ defmodule BarkparkWeb.QueryController do
 
       schema_hash = Content.schema_hash_for_dataset(dataset, scope_opts(conn))
       etag = doc_etag(doc)
-      sync_tags = doc_sync_tags(dataset, type, doc.doc_id)
+      sync_tags = doc_tags(dataset, [doc.doc_id | ref_ids])
       source_map = maybe_source_map(conn, params, doc, base_rendered, expanded)
 
       respond(
@@ -1594,17 +1596,8 @@ defmodule BarkparkWeb.QueryController do
     |> Enum.map_join(",", fn {k, v} -> "#{k}=#{inspect(v)}" end)
   end
 
-  defp list_sync_tags(dataset, type, rendered) do
-    type_tag = "bp:ds:#{dataset}:type:#{type}"
-    doc_tags = for d <- rendered, do: "bp:ds:#{dataset}:doc:#{Content.published_id(d["_id"])}"
-    [type_tag | doc_tags]
-  end
-
-  defp doc_sync_tags(dataset, type, doc_id) do
-    [
-      "bp:ds:#{dataset}:doc:#{Content.published_id(doc_id)}",
-      "bp:ds:#{dataset}:type:#{type}"
-    ]
+  defp doc_tags(dataset, ids) do
+    for id <- ids, uniq: true, do: "bp:ds:#{dataset}:doc:#{Content.published_id(id)}"
   end
 
   # Tenancy scope opts come from BarkparkWeb.ScopeHelpers.scope_opts/1, the
