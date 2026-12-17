@@ -14,7 +14,7 @@ defmodule BarkparkWeb.Plugs.ScopedApiSessionBoundDatasetTest do
   controls below pin that those conns are untouched.
 
   Shown on `POST /w/:ws/p/:proj/v1/preview-tokens` (`:scoped_api`, no token
-  plug of its own): a request naming no dataset answered 400 "dataset is
+  plug of its own): a request naming no dataset answered 422 "dataset is
   required" for a bound session token, and now mints for the token's dataset.
   """
   use BarkparkWeb.ConnCase, async: false
