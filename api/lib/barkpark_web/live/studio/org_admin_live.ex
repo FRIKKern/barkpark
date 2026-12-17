@@ -206,6 +206,15 @@ defmodule BarkparkWeb.Studio.OrgAdminLive do
     end
   end
 
+  # Past `OrgScope.guard` (the org is the viewer's), an event no clause above
+  # takes, such as an unknown name or `toggle_require_mfa` without `to`, used
+  # to raise FunctionClauseError and kill the viewer's socket
+  # (task-98f0a51d52aaf59c). Refuse it with a flash and write nothing. The
+  # flash names no event or parameter.
+  defp do_event(_event, _params, socket),
+    do:
+      {:noreply, put_flash(socket, :error, gettext("That action is not available on this page."))}
+
   # An organization spans workspaces, so the row names none: the organization
   # rides the metadata, where `Barkpark.Audit`'s organization listing reads it.
   defp observe(socket, surface, event, org_id),
