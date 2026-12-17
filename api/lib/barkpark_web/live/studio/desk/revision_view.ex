@@ -58,6 +58,7 @@ defmodule BarkparkWeb.Studio.Desk.RevisionView do
   alias BarkparkWeb.ScopeHelpers
   alias BarkparkWeb.Studio.Desk.HistoryPanel
   alias BarkparkWeb.Studio.Desk.LiveRefresh
+  alias BarkparkWeb.Studio.StudioLive.Handlers.RemoteValues
   alias BarkparkWeb.Studio.StudioLive.PostIdentity
   alias BarkparkWeb.Studio.StudioLive.ViewerClamp
 
@@ -66,7 +67,22 @@ defmodule BarkparkWeb.Studio.Desk.RevisionView do
   `nil` when the URL names none, the document itself was not found, or the
   form is not its editor (a sheet, a paper). The one already read is kept.
   """
-  def load(%{assigns: %{editing: {dataset, type, id}, chain: [_ | _] = chain}} = socket) do
+  def load(socket) do
+    was_shown? = shown?(socket.assigns)
+    socket = read_named(socket)
+    if was_shown? and not shown?(socket.assigns), do: left(socket), else: socket
+  end
+
+  # The live form is drawn again where the revision's was (#26994). While
+  # the revision was shown, another editor's save was told to the page, but
+  # its locked field did not show it, so the page kept the number of the
+  # value before (bp-array-focus.js `recordSeen`): the next edit would be
+  # merged from that and bring the other's words back. The page is told the
+  # live form's values with fresh numbers, which each field now shows.
+  defp left(socket),
+    do: socket |> assign(:editor_text_born, nil) |> RemoteValues.born()
+
+  defp read_named(%{assigns: %{editing: {dataset, type, id}, chain: [_ | _] = chain}} = socket) do
     rev = List.last(chain)[:rev]
     found? = is_map(socket.assigns[:editor_doc])
     form? = socket.assigns[:editor_view] in [nil, :form]
@@ -91,7 +107,7 @@ defmodule BarkparkWeb.Studio.Desk.RevisionView do
     end
   end
 
-  def load(socket), do: assign(socket, :desk_revision, nil)
+  defp read_named(socket), do: assign(socket, :desk_revision, nil)
 
   @doc "`load/1` only while a revision is shown, for every answer the editor gives."
   def follow(%{assigns: %{desk_revision: %{}}} = socket), do: load(socket)
