@@ -89,7 +89,7 @@ defmodule Barkpark.Content.Revisions do
   import Barkpark.Content.WriteScope, only: [scope_to_dataset: 3]
 
   import Barkpark.Content.Scope,
-    only: [scope_to_workspace_or_global: 3, maybe_scope_to_grants: 2]
+    only: [scope_to_workspace: 3, scope_to_workspace_or_global: 3, maybe_scope_to_grants: 2]
 
   @doc """
   List revisions for a document, newest first.
@@ -578,7 +578,9 @@ defmodule Barkpark.Content.Revisions do
       Revision
       |> where([r], r.doc_id == ^rev.doc_id and r.type == "paper")
       |> scope_to_dataset(dataset, opts)
-      |> scope_to_workspace_or_global(rev.workspace_id, rev.project_id)
+      # Fail closed: a global (nil-workspace) revision reads only the
+      # global layer, never every tenant's rows.
+      |> scope_to_workspace(rev.workspace_id || :shared_only, rev.project_id)
       |> select(
         [r],
         fragment(
