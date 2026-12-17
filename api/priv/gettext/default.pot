@@ -17047,3 +17047,8 @@ msgstr ""
 #, elixir-autogen, elixir-format
 msgid "Yes, restore"
 msgstr ""
+
+#: lib/barkpark_web/live/studio/studio_live/handlers/fields.ex:632
+#, elixir-autogen, elixir-format
+msgid "Remove made no changes. Check the current code and try again."
+msgstr ""

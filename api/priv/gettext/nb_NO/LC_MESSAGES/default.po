@@ -17052,3 +17052,8 @@ msgstr "Slette denne fanen? Cellene i den blir fjernet."
 #, elixir-autogen, elixir-format
 msgid "Yes, restore"
 msgstr "Ja, gjenopprett"
+
+#: lib/barkpark_web/live/studio/studio_live/handlers/fields.ex:632
+#, elixir-autogen, elixir-format
+msgid "Remove made no changes. Check the current code and try again."
+msgstr "Ingen endringer ble gjort. Sjekk koden som vises, og prøv å fjerne den igjen."
