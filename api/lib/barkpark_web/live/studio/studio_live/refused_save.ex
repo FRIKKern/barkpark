@@ -18,6 +18,10 @@ defmodule BarkparkWeb.Studio.StudioLive.RefusedSave do
   4. Still refused: that field is held. Its value stays in the form buffer,
      and the reason is kept with it.
 
+  A refusal for a moved revision skips 2 and 3: leaving fields out cannot
+  win a rev race, and each post already retried it `Forms.max_attempts/0`
+  times. So one autosave makes at most that many write attempts (#26161).
+
   A post from the explicit Save button is never cut down: it lands whole or
   says why not.
 
@@ -111,7 +115,8 @@ defmodule BarkparkWeb.Studio.StudioLive.RefusedSave do
     assign(socket,
       save_status: token,
       editor_save_error: reason_text(reason),
-      editor_save_error_fields: by_field(reason)
+      editor_save_error_fields: by_field(reason),
+      editor_save_race: match?({:rev_mismatch, _}, reason)
     )
   end
 
@@ -133,7 +138,8 @@ defmodule BarkparkWeb.Studio.StudioLive.RefusedSave do
         editor_post_target: keys,
         editor_post_path: socket.assigns[:editor_save_path],
         editor_save_error: nil,
-        editor_save_error_fields: nil
+        editor_save_error_fields: nil,
+        editor_save_race: false
       )
 
     out = writer.(socket, params, trigger)
@@ -148,7 +154,9 @@ defmodule BarkparkWeb.Studio.StudioLive.RefusedSave do
   def write(socket, params, trigger, writer), do: writer.(socket, params, trigger)
 
   # Each cut-down post is tried from the socket as it was before the refused
-  # attempt, so a landed one carries no flash from the refusal.
+  # attempt, so a landed one carries no flash from the refusal. A post that
+  # lost the rev race through all its retries ends the fall-back: a smaller
+  # post loses it too (#26161).
   defp fall_back(socket, out, params, trigger, keys, writer) do
     held_keys = Map.keys(live(socket.assigns)) -- keys
 
@@ -156,11 +164,17 @@ defmodule BarkparkWeb.Studio.StudioLive.RefusedSave do
       [Map.drop(params, held_keys), Map.take(params, keys)]
       |> Enum.reject(&(&1 == params or &1 == %{}))
       |> Enum.dedup()
+      |> then(&if(raced?(out), do: [], else: &1))
 
     last =
       Enum.reduce_while(attempts, out, fn post, _last ->
         tried = writer.(socket, post, trigger)
-        if failed?(tried), do: {:cont, tried}, else: {:halt, release(tried, post)}
+
+        cond do
+          not failed?(tried) -> {:halt, release(tried, post)}
+          raced?(tried) -> {:halt, tried}
+          true -> {:cont, tried}
+        end
       end)
 
     if failed?(last), do: hold(last, params, keys), else: last
@@ -172,6 +186,8 @@ defmodule BarkparkWeb.Studio.StudioLive.RefusedSave do
       _ -> if map_size(params) == 1, do: Map.keys(params), else: []
     end
   end
+
+  defp raced?(socket), do: socket.assigns[:editor_save_race] == true
 
   defp failed?(socket),
     do: socket.assigns[:save_status] in @failed and is_map(socket.assigns[:editor_doc])

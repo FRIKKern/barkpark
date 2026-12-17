@@ -1531,6 +1531,12 @@ defmodule Barkpark.Content.Forms do
   # a couple of editors) starves a wider race before every field lands.
   @max_attempts 30
 
+  @doc """
+  The most write attempts one `upsert_draft/6` makes while its fenced write
+  keeps losing the rev race (#26161): the bound a Studio autosave is held to.
+  """
+  def max_attempts, do: @max_attempts
+
   @spec upsert_draft(Document.t(), String.t(), map() | nil, map(), String.t(), keyword()) ::
           {:ok, Document.t(), map()} | {:error, term()}
   def upsert_draft(base_doc, type, schema, params, dataset, opts \\ []) do
