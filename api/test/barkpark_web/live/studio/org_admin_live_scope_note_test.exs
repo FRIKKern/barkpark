@@ -74,6 +74,35 @@ defmodule BarkparkWeb.Studio.OrgAdminLiveScopeNoteTest do
     refute html =~ "data-org="
   end
 
+  # gh-26655: the dead render (before the socket connects) skips `load/1`, but
+  # whether the viewer is scoped is config-only, so the first paint must carry
+  # the line too, never "No organizations yet." for a scoped admin. The HTML
+  # comes from a plain conn GET, not `live/2`, so it is the disconnected mount.
+  defp dead_html(conn, raw) do
+    conn
+    |> init_test_session(%{"api_token" => raw})
+    |> get("/studio/org-admin")
+    |> html_response(200)
+  end
+
+  test "the first paint shows a scoped admin the line, not \"No organizations yet.\"",
+       %{conn: conn, raw: raw} do
+    html = dead_html(conn, raw)
+
+    assert html =~ @note
+    refute html =~ @none
+  end
+
+  test "the first paint shows a listed operator no scope line",
+       %{conn: conn, raw: raw, token: token} do
+    Application.put_env(:barkpark, :operator_token_ids, [token.id])
+
+    html = dead_html(conn, raw)
+
+    refute html =~ @note
+    assert html =~ "Organization Admin"
+  end
+
   # The org-admin page is flat (no workspace), so it puts no Studio locale and
   # renders English like the rest of its chrome; the catalog carries nb-NO for
   # when it does.

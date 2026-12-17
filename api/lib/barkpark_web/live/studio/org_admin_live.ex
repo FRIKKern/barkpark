@@ -55,6 +55,9 @@ defmodule BarkparkWeb.Studio.OrgAdminLive do
     # `AuditScope.rows/1` — a heavy read. This portal is admin-gated (no crawler
     # consumes the dead HTML), so run `load/1` ONLY on the live mount; the dead
     # render carries empty placeholders (there is no handle_params here).
+    # `org_scoped` is no placeholder: it reads only the operator allowlist, so
+    # the first paint tells a scoped admin the scope line instead of claiming
+    # "No organizations yet." until the socket connects (gh-26655).
     socket =
       if connected?(socket) do
         load(socket)
@@ -62,7 +65,7 @@ defmodule BarkparkWeb.Studio.OrgAdminLive do
         assign(socket,
           page_title: gettext("Organization Admin"),
           orgs: [],
-          org_scoped: false,
+          org_scoped: BarkparkWeb.Studio.OrgAdminLive.OrgScope.scoped?(socket.assigns),
           recent_audit: [],
           minted: %{}
         )
