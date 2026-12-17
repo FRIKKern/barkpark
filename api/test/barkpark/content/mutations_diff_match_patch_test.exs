@@ -93,6 +93,35 @@ defmodule Barkpark.Content.MutationsDiffMatchPatchTest do
     assert DiffMatchPatch.apply("@@ -13,8 +13,9 @@\n %FF%C3\n", "01234567890æcdefghij") == :error
   end
 
+  # task-8db238f9fb7ddd8d (#28271): an emoji before the hunk. TanStack's
+  # merge3 hands `makePatches(base, mine)` straight to `applyPatches`, which
+  # reads the objects' UTF-16 starts as byte offsets, and so refuses the hunk
+  # (@sanity/diff-match-patch 3.2.1, allowExceedingIndices). The patch text,
+  # parsed, carries real byte offsets, and the library places it.
+  test "made_from: applies Make's patch as applyPatches applies makePatches' objects" do
+    base = "one x \n\n Hello ,  😀 First a words ran"
+    mine = "one x \n\n Hello ,  😀 First aworldrds ran"
+    theirs = "one x \n\n Hello ,  😀 First æble😀ords ran"
+
+    patch = DiffMatchPatch.Make.text(units(base), units(mine))
+    assert patch == "@@ -27,12 +27,14 @@\n st a\n- \n wor\n+ldr\n ds r\n"
+
+    assert DiffMatchPatch.apply(patch, theirs, made_from: base) == {:ok, theirs, [false]}
+
+    # applyPatches(parsePatch(patch), theirs, {allowExceedingIndices: true}).
+    assert DiffMatchPatch.apply(patch, theirs) ==
+             {:ok, "one x \n\n Hello ,  😀 First æble😀oldrrds ran", [true]}
+
+    # Without a character over one byte before the hunk the two agree.
+    assert DiffMatchPatch.apply("@@ -4,8 +4,9 @@\n lo world\n+!\n", "Hello world",
+             made_from: "Hello world"
+           ) == {:ok, "Hello world!", [true]}
+  end
+
+  defp units(s) do
+    for <<u::16 <- :unicode.characters_to_binary(s, :utf8, {:utf16, :big})>>, do: u
+  end
+
   test "work past the limits is refused, not done" do
     %{patch_bytes: bytes, hunks: hunks, text_units: units, fuzzy_units: fuzzy} =
       DiffMatchPatch.limits()
@@ -231,6 +260,21 @@ defmodule Barkpark.Content.MutationsDiffMatchPatchTest do
       assert message =~ inspect(@span)
       assert message =~ "[0, 1]"
       assert span_text(scope) == "The!! quick brown fox"
+    end
+
+    test "Sanity's patch text from #28271 lands, so no hunk is named", %{scope: scope} do
+      # The mutate route takes patch text, which the library places (the
+      # refusal in task-8db238f9fb7ddd8d is merge3's patch objects only).
+      text = "one x \n\n Hello ,  😀 First æble😀ords ran"
+      assert {:ok, _} = mutate(%{"set" => %{@span => text}}, scope)
+
+      assert [] ==
+               skipped_warnings(
+                 %{@span => "@@ -27,12 +27,14 @@\n st a\n- \n wor\n+ldr\n ds r\n"},
+                 scope
+               )
+
+      assert span_text(scope) == "one x \n\n Hello ,  😀 First æble😀oldrrds ran"
     end
 
     defp skipped_warnings(dmp, scope) do

@@ -183,8 +183,8 @@ defmodule Barkpark.Content.TextRebase do
   # either. A held field in a text over the unit limit is therefore a clash
   # under every remote save; the banner keeps its words, and the save path
   # still merges its next post.
-  defp places?(base, ours, theirs) do
-    {base, ours} = {units(base), units(ours)}
+  defp places?(base_text, ours, theirs) do
+    {base, ours} = {units(base_text), units(ours)}
     limit = DiffMatchPatch.limits().text_units
 
     if Enum.any?([base, ours, units(theirs)], &(length(&1) > limit)) or
@@ -192,7 +192,8 @@ defmodule Barkpark.Content.TextRebase do
       false
     else
       with patch when is_binary(patch) <- Make.text(base, ours),
-           {:ok, _text, applied} <- DiffMatchPatch.apply(patch, theirs) do
+           {:ok, _text, applied} <-
+             DiffMatchPatch.apply(patch, theirs, made_from: base_text) do
         Enum.all?(applied)
       else
         _too_big_or_refused -> false

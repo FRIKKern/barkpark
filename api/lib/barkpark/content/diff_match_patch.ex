@@ -25,6 +25,7 @@ defmodule Barkpark.Content.DiffMatchPatch do
   """
 
   import Bitwise
+  import Kernel, except: [apply: 3]
 
   alias Barkpark.Content.DiffMatchPatch.Diff
 
@@ -54,13 +55,32 @@ defmodule Barkpark.Content.DiffMatchPatch do
   """
   @spec apply(String.t(), String.t()) ::
           {:ok, String.t(), [boolean()]} | :error | {:error, :limit, String.t()}
-  def apply(patch_text, text) when is_binary(patch_text) and is_binary(text) do
+  def apply(patch_text, text), do: apply(patch_text, text, [])
+
+  @doc """
+  `apply/2`, with one option.
+
+  `made_from: base` applies patch text `Make.text(base, _)` made as
+  `applyPatches(makePatches(base, mine), text, {allowExceedingIndices: true})`
+  applies the patch objects, never stringified (TanStack's `merge3`,
+  barkpark-studio merge.ts). A patch object's start is a UTF-16 offset into
+  `base`, and `applyPatches` reads it as a UTF-8 byte offset into `text`, so
+  with a character over one byte before the hunk the search starts earlier
+  than the patch text's header says, and can refuse a hunk the patch text
+  places (task-8db238f9fb7ddd8d).
+  """
+  @spec apply(String.t(), String.t(), keyword()) ::
+          {:ok, String.t(), [boolean()]} | :error | {:error, :limit, String.t()}
+  def apply(patch_text, text, opts)
+      when is_binary(patch_text) and is_binary(text) and is_list(opts) do
+    made_from = Keyword.get(opts, :made_from)
+
     if Process.get(:dmp_budget),
-      do: do_apply(patch_text, text),
-      else: with_budget(fn -> do_apply(patch_text, text) end)
+      do: do_apply(patch_text, text, made_from),
+      else: with_budget(fn -> do_apply(patch_text, text, made_from) end)
   end
 
-  def apply(_patch_text, _text), do: :error
+  def apply(_patch_text, _text, _opts), do: :error
 
   @doc """
   Warn `patch.hunks_skipped` on the mutate answer when any hunk of the patch at
@@ -84,7 +104,7 @@ defmodule Barkpark.Content.DiffMatchPatch do
     end
   end
 
-  defp do_apply(patch_text, text) do
+  defp do_apply(patch_text, text, made_from) do
     with :ok <-
            spend(
              :bytes,
@@ -103,7 +123,7 @@ defmodule Barkpark.Content.DiffMatchPatch do
              @max_text_units,
              "the text is over #{@max_text_units} UTF-16 units"
            ),
-         {:ok, patches} <- to_unit_offsets(patches, text) do
+         {:ok, patches} <- to_unit_offsets(patches, text, made_from) do
       {result, applied} = patch_apply(patches, units)
 
       case from_units(result) do
@@ -268,11 +288,17 @@ defmodule Barkpark.Content.DiffMatchPatch do
   # not a place: one past the end is the end, and one inside a character is
   # the end of that character (as the library walks with
   # `allowExceedingIndices`). The hunk's context then places it.
-  defp to_unit_offsets(patches, text) do
-    {:ok,
-     Enum.map(patches, fn p ->
-       %{p | start1: unit_offset(text, p.start1), start2: unit_offset(text, p.start2)}
-     end)}
+  #
+  # With `made_from: base` the start is first the UTF-16 offset into `base`
+  # that `makePatches` gave the patch object, and that number is the byte
+  # offset `applyPatches` walks `text` to (see `apply/3`).
+  defp to_unit_offsets(patches, text, made_from) do
+    start =
+      if made_from,
+        do: &unit_offset(text, unit_offset(made_from, &1)),
+        else: &unit_offset(text, &1)
+
+    {:ok, Enum.map(patches, &%{&1 | start1: start.(&1.start1), start2: start.(&1.start2)})}
   end
 
   defp unit_offset(text, target), do: unit_offset(text, target, 0, 0)
