@@ -166,7 +166,10 @@ defmodule BarkparkWeb.DatasetController do
   counts what is deleted so far and `remaining` what the dataset still holds.
   The same POST with `?dataset_id=` polls. The 200 is
   `{emptied: true, dataset, documents, media_files}`. A 503 means the run
-  stopped; what it deleted stays deleted and the next POST continues.
+  stopped; what it deleted stays deleted and the next POST continues. When an
+  earlier empty's unread result belongs to a dataset the name no longer holds,
+  the POST answers 409 `dataset_recreated`, drops that result and deletes
+  nothing; the next POST empties the new dataset.
   """
   def empty(conn, %{"dataset" => name}) do
     with true <- Tenancy.Dataset.valid_slug?(name),
@@ -204,6 +207,19 @@ defmodule BarkparkWeb.DatasetController do
           progress: progress_json(Runs.progress(conn.assigns.current_project.id, name)),
           remaining: remaining_json(conn.assigns.current_project, name)
         })
+
+      # The earlier run's result belongs to a dataset the name no longer holds:
+      # its refusal sample was read for that dataset, so nothing of it is shown
+      # or logged. The next POST empties the new dataset.
+      {:error, {:recreated, _earlier}} ->
+        ErrorResponse.emit_custom(
+          conn,
+          409,
+          "dataset_recreated",
+          "an earlier empty of #{inspect(name)} finished, and the name now holds a new dataset",
+          %{dataset: name},
+          "Nothing was deleted now. A poll sends ?dataset_id=<the 202's dataset_id>; send the POST again to empty the new dataset."
+        )
 
       :unconfirmed ->
         ErrorResponse.emit_custom(

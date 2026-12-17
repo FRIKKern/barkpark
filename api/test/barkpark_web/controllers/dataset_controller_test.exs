@@ -535,6 +535,35 @@ defmodule BarkparkWeb.DatasetControllerTest do
       :ets.delete(Runs, {project.id, "j10-7"})
     end
 
+    test "after a recreate, an empty naming no dataset answers 409 and logs no referrer title",
+         %{ws: ws, project: project, tokens: tokens} do
+      key = {project.id, "j10-7", :empty}
+
+      refused =
+        {:error,
+         {:media_referenced,
+          [%{id: "m-1", count: 1, sample: [%{doc_id: "rv-1", title: "SECRET-REFERRER"}]}]}}
+
+      :ets.insert(
+        Runs,
+        {key, {:done, refused}, Ecto.UUID.generate(), System.monotonic_time(:millisecond)}
+      )
+
+      on_exit(fn -> :ets.delete(Runs, key) end)
+
+      log =
+        ExUnit.CaptureLog.capture_log(fn ->
+          conn = empty_dataset(tokens.owner, ws, project, "j10-7")
+
+          assert %{"error" => %{"code" => "dataset_recreated"}} = json_response(conn, 409)
+          refute conn.resp_body =~ "SECRET-REFERRER"
+        end)
+
+      refute log =~ "SECRET-REFERRER"
+      assert :ets.lookup(Runs, key) == []
+      assert documents_in(Tenancy.get_dataset(project, "j10-7")) == 1
+    end
+
     test "GET /v1/capabilities advertises dataset.empty with --confirm-production",
          %{tokens: tokens} do
       manifest =
