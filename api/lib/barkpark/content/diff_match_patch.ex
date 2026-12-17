@@ -62,6 +62,28 @@ defmodule Barkpark.Content.DiffMatchPatch do
 
   def apply(_patch_text, _text), do: :error
 
+  @doc """
+  Warn `patch.hunks_skipped` on the mutate answer when any hunk of the patch at
+  `path` did not land (task-935971f8773d12f9), naming the 0-based hunk numbers.
+  Says nothing when every hunk landed.
+  """
+  @spec warn_skipped(String.t(), [boolean()]) :: :ok
+  def warn_skipped(path, applied) do
+    case for({true?, i} <- Enum.with_index(applied), !true?, do: i) do
+      [] ->
+        :ok
+
+      skipped ->
+        Barkpark.Content.Warnings.put(
+          "patch.hunks_skipped",
+          "diffMatchPatch on path #{inspect(path)} skipped hunks #{inspect(skipped)} " <>
+            "(0-based): their context is no longer in the text, so that part changed nothing. " <>
+            "Re-read the field and make the patch again.",
+          "warning"
+        )
+    end
+  end
+
   defp do_apply(patch_text, text) do
     with :ok <-
            spend(

@@ -2135,16 +2135,17 @@ defmodule Barkpark.Content.Mutations do
 
   # Sanity's `diffMatchPatch` (task-88240409d3fc3c51): `{"<path>": "<patch_toText>"}`,
   # applied to the string at each path as `Barkpark.Content.DiffMatchPatch`
-  # describes. A hunk that no longer matches is skipped and a path that holds
-  # no string is left as it is, as on Sanity. A patch text that does not
-  # parse, or work past the module's limits, refuses the batch (422).
+  # describes. A hunk that no longer matches is skipped, with a
+  # `patch.hunks_skipped` warning, and a path that holds no string is left as
+  # it is, as on Sanity. A patch text that does not parse, or work past the
+  # module's limits, refuses the batch (422).
   @max_dmp_paths 32
 
   defp dmp_ops({:error, _} = error, _fields, _protected), do: error
   defp dmp_ops(acc, nil, _protected), do: wrap_ok(acc)
 
   defp dmp_ops(acc, fields, protected) when is_map(fields) do
-    pairs = fields |> Enum.filter(fn {_k, v} -> is_binary(v) end) |> Enum.sort()
+    pairs = for {k, v} <- Enum.sort(fields), is_binary(v), do: {k, {k, v}}
 
     if length(pairs) > @max_dmp_paths do
       dmp_error("a patch names over #{@max_dmp_paths} diffMatchPatch paths")
@@ -2161,12 +2162,12 @@ defmodule Barkpark.Content.Mutations do
   defp dmp_ops(_acc, _fields, _protected),
     do: dmp_error("diffMatchPatch must be an object of path: patch text")
 
-  defp dmp_fun(patch_text) do
+  defp dmp_fun({path, patch_text}) do
     fn
       {:ok, current} when is_binary(current) ->
         case DiffMatchPatch.apply(patch_text, current) do
-          {:ok, ^current, _applied} -> :keep
-          {:ok, text, _applied} -> {:put, text}
+          {:ok, ^current, applied} -> DiffMatchPatch.warn_skipped(path, applied) && :keep
+          {:ok, text, applied} -> DiffMatchPatch.warn_skipped(path, applied) && {:put, text}
           {:error, :limit, message} -> {:error, {:dmp, message}}
           :error -> {:error, {:dmp, "the patch text does not parse as diff-match-patch"}}
         end
