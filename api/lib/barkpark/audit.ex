@@ -199,13 +199,14 @@ defmodule Barkpark.Audit do
 
     if outcome == :committed and events != [] do
       Repo.after_commit(fn ->
-        # A batch runs its per-event subscription queries off the request.
+        dispatch = fn ->
+          Barkpark.BatchMemo.run(:audit_webhooks, fn -> Enum.each(events, &safe_bridge/1) end)
+        end
+
         if Application.get_env(:barkpark, :audit_dispatch_async, true) do
-          Task.Supervisor.start_child(Barkpark.TaskSupervisor, fn ->
-            Enum.each(events, &safe_bridge/1)
-          end)
+          Task.Supervisor.start_child(Barkpark.TaskSupervisor, dispatch)
         else
-          Enum.each(events, &safe_bridge/1)
+          dispatch.()
         end
       end)
     end
