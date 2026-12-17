@@ -106,7 +106,17 @@ defmodule Barkpark.Tenancy.Members do
 
   `opts`: `:limit` (a page size; no limit means every row, which is what the
   in-process callers that are not the HTTP surface still want) and `:offset`.
-  Pair it with `count_members/1` for the grand total.
+  Pair it with `count_members/2` for the grand total, passing the same filters.
+
+  Filters (task-f9d583b3c3ee530c), both applied in SQL so paging and the total
+  agree:
+
+    * `:kind` — `:person` (user seats) or `:token` (api_token seats). Unset
+      lists both.
+    * `:revoked` — `:include` (the default here, so in-process callers keep
+      every seat) or `:exclude`, which drops seats whose token row is revoked.
+      A seat whose token was PURGED has no row to be revoked, so it stays,
+      like a seat whose user was deleted: an owner must still see it.
   """
   @spec list_members(binary(), keyword()) :: [member_row()]
   def list_members(workspace_id, opts \\ [])
@@ -117,7 +127,8 @@ defmodule Barkpark.Tenancy.Members do
         []
 
       uuid ->
-        memberships = uuid |> roster_query() |> paged(opts) |> Repo.all()
+        memberships =
+          uuid |> roster_query() |> roster_filters(opts) |> paged(opts) |> Repo.all()
 
         users = identities(memberships, "user")
         tokens = identities(memberships, "api_token")
@@ -130,17 +141,48 @@ defmodule Barkpark.Tenancy.Members do
 
   @doc """
   How many seats the workspace has — the grand total behind a `list_members/2`
-  page, so a client can tell a short page from the last one.
+  page, so a client can tell a short page from the last one. Takes the same
+  `:kind` and `:revoked` filters, so the total counts the rows a page can show.
   """
-  @spec count_members(binary()) :: non_neg_integer()
-  def count_members(workspace_id) when is_binary(workspace_id) do
+  @spec count_members(binary(), keyword()) :: non_neg_integer()
+  def count_members(workspace_id, opts \\ [])
+
+  def count_members(workspace_id, opts) when is_binary(workspace_id) and is_list(opts) do
     case Repo.uuid_or_nil(workspace_id) do
-      nil -> 0
-      uuid -> Repo.aggregate(from(m in Membership, where: m.workspace_id == ^uuid), :count)
+      nil ->
+        0
+
+      uuid ->
+        from(m in Membership, as: :membership, where: m.workspace_id == ^uuid)
+        |> roster_filters(opts)
+        |> Repo.aggregate(:count)
     end
   end
 
-  def count_members(_), do: 0
+  def count_members(_, _), do: 0
+
+  defp roster_filters(query, opts) do
+    query
+    |> kind_filter(Keyword.get(opts, :kind))
+    |> revoked_filter(Keyword.get(opts, :revoked, :include))
+  end
+
+  defp kind_filter(query, :person), do: from(m in query, where: m.principal_type == "user")
+  defp kind_filter(query, :token), do: from(m in query, where: m.principal_type == "api_token")
+  defp kind_filter(query, nil), do: query
+
+  # NOT EXISTS, not an inner join: a seat whose token row is gone must stay.
+  defp revoked_filter(query, :exclude) do
+    revoked =
+      from(t in ApiToken,
+        where: t.id == parent_as(:membership).principal_id and not is_nil(t.revoked_at),
+        select: 1
+      )
+
+    from(m in query, where: m.principal_type != "api_token" or not exists(subquery(revoked)))
+  end
+
+  defp revoked_filter(query, :include), do: query
 
   # Owners, then admins, then members, then custom roles — the ranking the
   # Elixir-side `role_rank/1` used to apply, now expressed in SQL so it
@@ -150,6 +192,7 @@ defmodule Barkpark.Tenancy.Members do
   # order here would make offset paging drop and duplicate rows silently.
   defp roster_query(workspace_uuid) do
     from(m in Membership,
+      as: :membership,
       where: m.workspace_id == ^workspace_uuid,
       order_by: [
         asc:

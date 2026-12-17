@@ -40,21 +40,51 @@ defmodule BarkparkWeb.MemberController do
   and adds the `count/total/limit/offset/hasMore/nextOffset` quintet the other
   paginated list reads carry: without a `total` a caller cannot tell a page
   that happens to be short from the last one.
+
+  Revoked tokens are left out (task-f9d583b3c3ee530c): they can no longer
+  reach the workspace, and a people picker had to page through hundreds of
+  them. `?include=revoked` brings them back for an audit view. `?kind=person`
+  or `?kind=token` lists one principal kind. A seat whose user or token is
+  gone is still listed. `total` counts the filtered roster. Any other `kind`
+  or `include` value is `422`.
   """
   def index(conn, params) do
-    with %{id: ws_id} <- conn.assigns[:current_workspace] do
+    with %{id: ws_id} <- conn.assigns[:current_workspace],
+         {:ok, filters} <- roster_filters(params) do
       {limit, offset} = page_window(params)
 
       members =
-        ws_id |> Members.list_members(limit: limit, offset: offset) |> with_display_names()
+        ws_id
+        |> Members.list_members([limit: limit, offset: offset] ++ filters)
+        |> with_display_names()
 
-      total = Members.count_members(ws_id)
+      total = Members.count_members(ws_id, filters)
 
       json(conn, page_envelope(:members, members, total, limit, offset))
     else
+      {:error, message} -> unprocessable(conn, message)
       _ -> unresolved_workspace(conn)
     end
   end
+
+  # `?kind=` and `?include=` for the roster. An unknown value is refused, not
+  # ignored: a typo that silently answered the whole roster would look like
+  # a filter that works.
+  defp roster_filters(params) do
+    with {:ok, kind} <- roster_kind(Map.get(params, "kind")),
+         {:ok, revoked} <- roster_include(Map.get(params, "include")) do
+      {:ok, [revoked: revoked] ++ if(kind, do: [kind: kind], else: [])}
+    end
+  end
+
+  defp roster_kind(blank) when blank in [nil, ""], do: {:ok, nil}
+  defp roster_kind("person"), do: {:ok, :person}
+  defp roster_kind("token"), do: {:ok, :token}
+  defp roster_kind(_), do: {:error, "kind must be person or token"}
+
+  defp roster_include(blank) when blank in [nil, ""], do: {:ok, :exclude}
+  defp roster_include("revoked"), do: {:ok, :include}
+  defp roster_include(_), do: {:error, "include must be revoked"}
 
   # Each person's display name, as the user menu shows your own (task-2eae7f4056c3a970):
   # read-only, the account's profile name, null when unset. A token seat has no
