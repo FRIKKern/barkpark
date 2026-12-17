@@ -40,7 +40,8 @@ defmodule Barkpark.Content.Forms.ObjectRebase do
 
   @doc """
   `params` with each object field rebased onto `theirs`. Only a field the
-  schema calls `composite`, held as an object in all three, is touched, and
+  schema calls `composite` or `localizedText`, held as an object in all
+  three, is touched, and
   the rich text of an `arrayOf` row, held as a list in all three.
   """
   @spec onto(map(), map(), map(), map() | nil, map()) :: map()
@@ -61,6 +62,23 @@ defmodule Barkpark.Content.Forms.ObjectRebase do
           {{:ok, %{} = m}, %{} = b, %{} = t}
           when not is_struct(m) and not is_struct(b) and not is_struct(t) ->
             Map.put(acc, key, object(field, m, b, t, {seen, at ++ [key]}))
+
+          _ ->
+            acc
+        end
+
+      # A localizedText field is an object of languages (#27691): a post
+      # that left the page before another editor cleared a language carried
+      # it as drawn, and wrote it back. A top-level field left with no
+      # language is unset (""), as the desk's clear of its last one is.
+      %{"name" => key, "type" => "localizedText"} = field, acc when is_binary(key) ->
+        case {Map.fetch(acc, key), Map.get(base, key), Map.get(theirs, key)} do
+          {{:ok, %{} = m}, %{} = b, %{} = t}
+          when not is_struct(m) and not is_struct(b) and not is_struct(t) ->
+            case object(field, m, b, t, {seen, at ++ [key]}) do
+              empty when empty == %{} and at == [] -> Map.put(acc, key, "")
+              kept -> Map.put(acc, key, kept)
+            end
 
           _ ->
             acc

@@ -12,7 +12,8 @@ defmodule BarkparkWeb.Studio.StudioLive.PostPath do
 
   The unit is the path down through `composite` fields only, to the first
   subfield that is not one: an image, a list or any other value inside an
-  object is still taken whole, as a top-level field is.
+  object is still taken whole, as a top-level field is. A language of a
+  `localizedText` field is a subfield too (#27691).
   """
 
   alias Barkpark.Content.CanonicalShapes
@@ -103,6 +104,11 @@ defmodule BarkparkWeb.Studio.StudioLive.PostPath do
   defp inner(%{"type" => "composite"} = field, [sub | _] = rest, %{} = a, %{} = b)
        when is_binary(sub) and not is_struct(a) and not is_struct(b),
        do: unit(rest, %{fields: field["fields"]}, a, b)
+
+  # A language of a localizedText field is its own subfield (#27691).
+  defp inner(%{"type" => "localizedText"}, [lang | _], %{} = a, %{} = b)
+       when is_binary(lang) and not is_struct(a) and not is_struct(b),
+       do: [lang]
 
   defp inner(_field, _rest, _a, _b), do: []
 
