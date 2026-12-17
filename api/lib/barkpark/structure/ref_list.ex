@@ -28,7 +28,7 @@ defmodule Barkpark.Structure.RefList do
   """
 
   alias Barkpark.Content
-  alias Barkpark.Content.DraftId
+  alias Barkpark.Content.{DraftId, Schema}
   alias Barkpark.Structure.{DocValues, Node}
 
   @default_separators ["divider", "separator"]
@@ -59,12 +59,26 @@ defmodule Barkpark.Structure.RefList do
   defp source(doc_id, type, ctx) do
     scope = read_scope(ctx)
 
-    with {:ok, doc} <- Content.get_document(doc_id, type, ctx.dataset, reader(scope)),
+    with true <- visible_type?(type, ctx.dataset, scope),
+         {:ok, doc} <- Content.get_document(doc_id, type, ctx.dataset, reader(scope)),
          [doc] <- project([doc], scope) do
       {:ok, doc}
     else
       _ -> {:error, "the published #{type} document #{inspect(doc_id)} was not found"}
     end
+  end
+
+  # The schema-visibility gate the reference reads pass through
+  # (`Query.scope_as_id_read/3`'s `restrict_to_visible_types`): a caller below
+  # the gate (anonymous, `public-read`) reads only a public type's documents,
+  # so a private source type lists nothing.
+  defp visible_type?(type, dataset, scope) do
+    Schema.bypasses_visibility_gate?(scope[:caller_context]) or
+      (is_binary(dataset) and
+         type in Schema.public_type_names(
+           dataset,
+           Keyword.take(scope, [:workspace_id, :project_id, :memoize])
+         ))
   end
 
   defp read_scope(ctx), do: Map.get(ctx, :read_scope) || ctx.scope

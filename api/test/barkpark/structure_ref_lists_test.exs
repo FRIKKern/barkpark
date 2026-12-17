@@ -357,6 +357,16 @@ defmodule Barkpark.StructureRefListsTest do
         b
       )
 
+      # Each project's own public menu schema: its source passes the type gate.
+      for scope <- [a, b] do
+        {:ok, _} =
+          Content.upsert_schema(
+            %{"name" => "menu", "title" => "menu", "visibility" => "public", "fields" => []},
+            @dataset,
+            scope
+          )
+      end
+
       scoped_doc!("menu", "menu-a", "A", %{"entries" => [ref("b-art")]}, a)
 
       desk = desk_with([ref_item("menu-b"), Map.put(ref_item("menu-a"), "id", "ra")])
@@ -416,6 +426,53 @@ defmodule Barkpark.StructureRefListsTest do
 
       # A writer still reads it.
       assert "Top Secret Title" in node_titles(Structure.expand(node, @dataset, []))
+    end
+
+    test "a private source type lists nothing to an anonymous caller, eager or deferred" do
+      {:ok, _} =
+        Content.upsert_schema(
+          %{
+            "name" => "vaultMenu",
+            "title" => "vaultMenu",
+            "visibility" => "private",
+            "fields" => [
+              %{"name" => "title", "type" => "string"},
+              %{"name" => "entries", "type" => "array"}
+            ]
+          },
+          @dataset
+        )
+
+      doc!("article", "vault-art", "Vault article")
+
+      doc!("vaultMenu", "vault", "Vault", %{
+        "entries" => [%{"_type" => "divider", "title" => "Vault section"}, ref("vault-art")]
+      })
+
+      desk = desk_with([ref_item("vault", "vaultMenu")])
+      anon = [caller_context: Content.CallerContext.anonymous()]
+
+      [eager | _] = Structure.build(@dataset, [desk_doc: desk] ++ anon).items
+      assert eager.error =~ "not found"
+      assert eager.items == []
+
+      [deferred | _] = Structure.build(@dataset, desk_doc: desk, defer_group_by: true).items
+      opened = Structure.expand(deferred, @dataset, anon)
+      assert opened.error =~ "not found"
+      assert opened.items == []
+      refute "Vault section" in node_titles(opened)
+
+      # A signed-in member passes the gate and reads it.
+      member = [
+        caller_context: %Content.CallerContext{
+          principal_type: :user,
+          user_id: Ecto.UUID.generate(),
+          roles: []
+        }
+      ]
+
+      assert node_titles(Structure.expand(deferred, @dataset, member)) ==
+               ["Vault section", "Vault article"]
     end
 
     test "a child filter reads the opened document as the viewer may" do
