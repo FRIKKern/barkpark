@@ -417,6 +417,8 @@ defmodule BarkparkWeb.Router do
       conn
       |> Plug.Conn.fetch_session()
       |> BarkparkWeb.Plugs.OptionalSessionToken.call(strict_on_presented: true)
+      # #26186: the bearer arm's dataset binding, on this API-only arm.
+      |> BarkparkWeb.Plugs.BoundDataset.resolve_assigned()
     else
       BarkparkWeb.Plugs.OptionalToken.call(
         conn,
