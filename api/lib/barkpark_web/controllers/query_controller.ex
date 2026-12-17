@@ -10,6 +10,7 @@ defmodule BarkparkWeb.QueryController do
   alias Barkpark.Content.Envelope
   alias Barkpark.Content.Expand
   alias Barkpark.Content.PreviewLocations
+  alias Barkpark.Content.Query.ReferenceHop
   alias Barkpark.Content.Scope
   alias Barkpark.Repo
   alias BarkparkWeb.AnonPerspective
@@ -365,6 +366,10 @@ defmodule BarkparkWeb.QueryController do
           {field, op} ->
             {:error, {:invalid_filter_op, field, op}}
         end
+
+      # One reference hop (`author->name`): the schema must make it one.
+      refusal = ReferenceHop.refusal(filter_map, order, schema) ->
+        refusal
 
       # WS-B MEDIUM-4: reject a filter/order that targets a field this caller may
       # not SEE — otherwise the WHERE/ORDER becomes an oracle to binary-search or
@@ -1639,6 +1644,11 @@ defmodule BarkparkWeb.QueryController do
       match?({:error, _}, collation) ->
         collation_error(collation)
 
+      ReferenceHop.order_hop?(order) ->
+        order_error(
+          {:error, {:invalid_order, params["order"] <> " (no reference hop on search)"}}
+        )
+
       field = forbidden_query_field(%{}, order, schema, CallerContext.from_conn(conn)) ->
         {:error, {:forbidden_field, field}}
 
@@ -1702,7 +1712,7 @@ defmodule BarkparkWeb.QueryController do
   defp filter_fields(%{} = filter_map) do
     Enum.flat_map(filter_map, fn
       {"$or", groups} when is_list(groups) -> Enum.flat_map(groups, &filter_fields/1)
-      {field, _} -> [field]
+      {field, _} -> [ReferenceHop.source_field(field)]
     end)
   end
 
@@ -1710,6 +1720,7 @@ defmodule BarkparkWeb.QueryController do
 
   defp order_fields(specs) when is_list(specs), do: Enum.flat_map(specs, &order_fields/1)
   defp order_fields({:field, field, _dir}), do: [field]
+  defp order_fields({:hop, path, _dir}), do: [ReferenceHop.source_field(path)]
   defp order_fields(_), do: []
 
   # The documented public filter operators (api-v1.md §4). An op outside this set
@@ -2316,7 +2327,7 @@ defmodule BarkparkWeb.QueryController do
     case Regex.run(~r/^([a-zA-Z][a-zA-Z0-9_]*(?:\.[a-zA-Z0-9_]+)*):(asc|desc)$/, spec) do
       [_, field, "asc"] -> {:field, field, :asc}
       [_, field, "desc"] -> {:field, field, :desc}
-      _ -> {:error, {:invalid_order, spec}}
+      _ -> ReferenceHop.parse_order(spec) || {:error, {:invalid_order, spec}}
     end
   end
 
@@ -2337,7 +2348,8 @@ defmodule BarkparkWeb.QueryController do
       %{
         "order" => [
           "unrecognised order spec #{inspect(spec)}; expected <field>[.<path>]:asc|desc " <>
-            "(dot-paths into JSONB content allowed), _id, _updatedAt or _createdAt with :asc|desc, " <>
+            "(dot-paths into JSONB content allowed), <reference>-><field>[:asc|desc] (one hop), " <>
+            "_id, _updatedAt or _createdAt with :asc|desc, " <>
             "or a view count: popularity, _popularity, _views7d or _views30d with :asc|desc"
         ]
       }, "Fix the order parameter to one of the accepted forms listed above, then resend."}}
