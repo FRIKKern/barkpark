@@ -221,7 +221,7 @@ func usageCommand(out *writer, cmd manifest.Command) {
 	// still says HOW to supply the document while help never advertises a flag
 	// the parser will refuse. A write with neither flag (body from positional
 	// args, e.g. task claim) gets no body line at all.
-	if cmd.Writes {
+	if cmd.SendsBody() {
 		if hint := writeBodyHint(cmd); hint != "" {
 			out.errf("")
 			out.errf("body: %s", hint)
