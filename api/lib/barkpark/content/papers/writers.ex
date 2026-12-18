@@ -26,105 +26,108 @@ defmodule Barkpark.Content.Papers.Writers do
   @type group :: :revision | :exempt
   @type writer :: %{module: module(), function: atom(), records: group(), reason: String.t()}
 
+  # Module names are strings, made atoms in `all/0`: a bare alias here would
+  # be an xref edge from content to every listed writer, plugins and seeds
+  # included, though this list only names them.
   @writers [
     # ── Recording ───────────────────────────────────────────────────────────
-    {Barkpark.Content.Writer, :fenced_update, :revision,
+    {"Barkpark.Content.Writer", :fenced_update, :revision,
      "the core update; its caller pipes it through Broadcast.tap_broadcast (\"update\")"},
-    {Barkpark.Content.InsertOnly, :insert, :revision,
+    {"Barkpark.Content.InsertOnly", :insert, :revision,
      "the core create; Writer.upsert_document taps it (\"create\")"},
-    {Barkpark.Content.Writer.CreateDestination, :insert, :revision,
+    {"Barkpark.Content.Writer.CreateDestination", :insert, :revision,
      "the core create into a new destination; Writer taps it (\"create\")"},
-    {Barkpark.Content.Lifecycle, :publish_after_gate, :revision,
+    {"Barkpark.Content.Lifecycle", :publish_after_gate, :revision,
      "publish; tap_broadcast after the transaction (\"publish\")"},
-    {Barkpark.Content.Lifecycle, :insert_published_if_missing, :revision,
+    {"Barkpark.Content.Lifecycle", :insert_published_if_missing, :revision,
      "the first publish of a row; publish_after_gate taps it (\"publish\")"},
-    {Barkpark.Content.Lifecycle, :do_unpublish_document, :revision,
+    {"Barkpark.Content.Lifecycle", :do_unpublish_document, :revision,
      "unpublish; tap_broadcast (\"unpublish\")"},
-    {Barkpark.Content.Lifecycle, :stamp_superseded_by, :revision,
+    {"Barkpark.Content.Lifecycle", :stamp_superseded_by, :revision,
      "the superseded_by stamp on a predecessor; tap_broadcast (\"update\")"},
-    {Barkpark.Content.Edges, :rewrite_source, :revision,
+    {"Barkpark.Content.Edges", :rewrite_source, :revision,
      "a reference rewrite in the source document; tap_broadcast (\"update\")"},
-    {Barkpark.Content.Sheets, :refresh_doc_sheet_snapshots, :revision,
+    {"Barkpark.Content.Sheets", :refresh_doc_sheet_snapshots, :revision,
      "a sheet embed snapshot refresh in a Paper; tap_broadcast (\"update\")"},
-    {Barkpark.Content.Papers.BlockOps, :write_blocks_doc_row, :revision,
+    {"Barkpark.Content.Papers.BlockOps", :write_blocks_doc_row, :revision,
      "the Paper ingest/create upsert; save_upsert_revision in its transaction (\"create\"/\"update\")"},
-    {Barkpark.Content.Papers.Proposals, :write_proposed_blocks, :revision,
+    {"Barkpark.Content.Papers.Proposals", :write_proposed_blocks, :revision,
      "an agent proposal into drafts.<slug>; in the proposal transaction (\"proposal\")"},
-    {Barkpark.Content.Papers.CompositionMigration, :persist, :revision,
+    {"Barkpark.Content.Papers.CompositionMigration", :persist, :revision,
      "the composite-block migration (--apply); with the update (\"composition-migration\")"},
-    {Barkpark.Content.Papers.DoctrineBackfill, :persist, :revision,
+    {"Barkpark.Content.Papers.DoctrineBackfill", :persist, :revision,
      "the doctrine template backfill (--apply); with the update (\"doctrine-backfill\")"},
-    {Barkpark.CycleFleet, :materialize_paper_locked, :revision,
+    {"Barkpark.CycleFleet", :materialize_paper_locked, :revision,
      "a release Paper; insert_candidate_revision writes one new row with its rev on every " <>
        "accepted write, a re-promotion included (\"publish\")"},
 
     # ── Exempt ──────────────────────────────────────────────────────────────
-    {Barkpark.Content.Papers.BlockOps, :fenced_or_plain_paper_update, :exempt,
+    {"Barkpark.Content.Papers.BlockOps", :fenced_or_plain_paper_update, :exempt,
      "block ops are keystroke-grade autosaves; a caller that marks one as history passes " <>
        ":revision_action (ChangeEvents.save_opted_revision, one row) and a BPML push records " <>
        "its before/after pair (PushRevision)"},
-    {Barkpark.Content.Papers.BlockOps, :fenced_paper_update, :exempt,
+    {"Barkpark.Content.Papers.BlockOps", :fenced_paper_update, :exempt,
      "the rev-fenced UPDATE inside fenced_or_plain_paper_update; that writer owns its history"},
-    {Barkpark.Content.Papers.Proposals, :get_or_seed_draft, :exempt,
+    {"Barkpark.Content.Papers.Proposals", :get_or_seed_draft, :exempt,
      "copies the published content unchanged into drafts.<slug> in the same transaction; " <>
        "write_proposed_blocks records the change"},
-    {Barkpark.Content.Papers.CacheRefresh, :write, :exempt,
+    {"Barkpark.Content.Papers.CacheRefresh", :write, :exempt,
      "rewrites only the derived body_html cache from blocks that are byte-identical to the row, on a read"},
-    {Barkpark.Content.Papers.BackfillBlockIds, :persist, :exempt,
+    {"Barkpark.Content.Papers.BackfillBlockIds", :persist, :exempt,
      "render-identical fill of block ids and list-item shape that keeps the row's rev; " <>
        "a row would repeat the rev of the one before"},
-    {Barkpark.Content.Reseal, :reseal_one, :exempt,
+    {"Barkpark.Content.Reseal", :reseal_one, :exempt,
      "seals plaintext in encrypted fields in place; the value and rev are unchanged"},
-    {Barkpark.Content.Reseal, :upgrade_one, :exempt,
+    {"Barkpark.Content.Reseal", :upgrade_one, :exempt,
      "re-wraps encrypted fields under the current key; the value and rev are unchanged"},
-    {Mix.Tasks.Barkpark.Preview.Backfill, :stamp, :exempt,
+    {"Mix.Tasks.Barkpark.Preview.Backfill", :stamp, :exempt,
      "stamps the derived preview manifest onto a published row and keeps its rev; " <>
        "a row would repeat the rev of the one before"},
-    {Barkpark.Search.PublicIndex, :reindex, :exempt,
+    {"Barkpark.Search.PublicIndex", :reindex, :exempt,
      "fills the derived public_search_vector column; content is not written"},
-    {Barkpark.Search.SearchSlots, :fill_batches, :exempt,
+    {"Barkpark.Search.SearchSlots", :fill_batches, :exempt,
      "fills the derived search fold columns; content is not written"},
-    {Barkpark.CycleFleet, :restore_release_document_in_scope, :exempt,
+    {"Barkpark.CycleFleet", :restore_release_document_in_scope, :exempt,
      "rolls a release back to the revision row it came from and points current_revision_id at it"},
-    {Barkpark.Tenancy.WorkspaceBundle.DatasetRemap, :set_revision_pointers!, :exempt,
+    {"Barkpark.Tenancy.WorkspaceBundle.DatasetRemap", :set_revision_pointers!, :exempt,
      "sets current/released revision pointers after an import; no content"},
-    {Barkpark.Tenancy.WorkspaceBundle, :copy_into, :exempt,
+    {"Barkpark.Tenancy.WorkspaceBundle", :copy_into, :exempt,
      "bundle restore (clean import): COPYs the bundle's documents rows into an empty " <>
        "workspace; the bundle's own revisions member is restored beside them, so history " <>
        "arrives with the rows"},
-    {Barkpark.Tenancy.WorkspaceBundle, :merge_upsert, :exempt,
+    {"Barkpark.Tenancy.WorkspaceBundle", :merge_upsert, :exempt,
      "bundle import (merge): upserts the bundle's documents rows by key from a staging table; " <>
        "the revisions member is imported the same way, so history arrives with the rows"},
-    {Barkpark.Tenancy.WorkspaceBundle, :insert_on_conflict, :exempt,
+    {"Barkpark.Tenancy.WorkspaceBundle", :insert_on_conflict, :exempt,
      "bundle import of the insert_on_conflict members (E3/allowlist rows, first wins); " <>
        "never the documents member, which is copy-imported"},
-    {Barkpark.Tenancy.WorkspaceBundle.DatasetRemap, :copy_in, :exempt,
+    {"Barkpark.Tenancy.WorkspaceBundle.DatasetRemap", :copy_in, :exempt,
      "bundle import into a new dataset: COPYs the remapped documents rows with their " <>
        "remapped revisions member in the same import; history arrives with the rows"},
-    {Barkpark.Tenancy.WorkspaceBundle.ImportConfinement.Rows, :insert!, :exempt,
+    {"Barkpark.Tenancy.WorkspaceBundle.ImportConfinement.Rows", :insert!, :exempt,
      "bundle import, confined to the destination workspace: moves staged rows (documents " <>
        "with their revisions member) into place; history arrives with the rows"},
-    {Barkpark.Tenancy.WorkspaceBundle.ShareLinkStrip, :strip_where!, :exempt,
+    {"Barkpark.Tenancy.WorkspaceBundle.ShareLinkStrip", :strip_where!, :exempt,
      "drops a mediaCollection's shareLink after an import (type = mediaCollection); never a Paper"},
-    {Barkpark.Tenancy.WorkspaceBundle.ShareLinkStrip, :put_back!, :exempt,
+    {"Barkpark.Tenancy.WorkspaceBundle.ShareLinkStrip", :put_back!, :exempt,
      "puts a mediaCollection's own shareLink back after an import; never a Paper"},
-    {Barkpark.Content.Writer.CollectionShare, :turn_off_draft, :exempt,
+    {"Barkpark.Content.Writer.CollectionShare", :turn_off_draft, :exempt,
      "turns off a mediaCollection draft's share link; never a Paper"},
-    {Barkpark.Content.Sessions, :append_event, :exempt,
+    {"Barkpark.Content.Sessions", :append_event, :exempt,
      "appends to a session document; never a Paper"},
-    {Barkpark.Content.Sessions, :touch_conversation, :exempt,
+    {"Barkpark.Content.Sessions", :touch_conversation, :exempt,
      "stamps a session document; never a Paper"},
-    {Barkpark.Tasks.Internal, :admitted_fenced_content_write, :exempt,
+    {"Barkpark.Tasks.Internal", :admitted_fenced_content_write, :exempt,
      "task documents only (claim, pulse, stamp, close); never a Paper"},
-    {Barkpark.Tasks.StrayCriterionKeys, :migrate, :exempt,
+    {"Barkpark.Tasks.StrayCriterionKeys", :migrate, :exempt,
      "a data migration of task acceptance criteria; never a Paper"},
-    {Barkpark.Plugins.OnixEdit.Bokbasen.Status, :write, :exempt,
+    {"Barkpark.Plugins.OnixEdit.Bokbasen.Status", :write, :exempt,
      "ONIX product status from Bokbasen; never a Paper"},
-    {Barkpark.Plugins.OnixEdit.Web.StalenessLive, :acknowledge_write, :exempt,
+    {"Barkpark.Plugins.OnixEdit.Web.StalenessLive", :acknowledge_write, :exempt,
      "acknowledges ONIX product staleness; never a Paper"},
-    {Barkpark.Seeds.Demo, :seed_documents, :exempt,
+    {"Barkpark.Seeds.Demo", :seed_documents, :exempt,
      "seeds a new demo dataset that has no history yet"},
-    {Mix.Tasks.Frt.Seed, :seed_documents, :exempt,
+    {"Mix.Tasks.Frt.Seed", :seed_documents, :exempt,
      "seeds a new FRT test dataset that has no history yet"}
   ]
 
@@ -132,7 +135,12 @@ defmodule Barkpark.Content.Papers.Writers do
   @spec all() :: [writer()]
   def all do
     for {module, function, records, reason} <- @writers,
-        do: %{module: module, function: function, records: records, reason: reason}
+        do: %{
+          module: Module.concat([module]),
+          function: function,
+          records: records,
+          reason: reason
+        }
   end
 
   @doc "The writers whose accepted writes each leave one revision."
