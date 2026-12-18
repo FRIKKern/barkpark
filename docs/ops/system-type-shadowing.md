@@ -16,11 +16,22 @@ the system type. `validate_only` gives the same verdict. Platform writers
 
 Nothing stored changes. A shadowing row a workspace already holds keeps
 serving reads, and its documents keep reading and writing. Only re-applying it
-is refused. To move off it:
+is refused. To move off it without losing published state or breaking
+references:
 
 1. Apply the type under a name of your own, e.g. `acme_ticket`.
-2. Move the documents: one `POST /v1/data/mutate` batch per page that
-   `create`s each document under the new `_type` and `delete`s the old one.
-3. Delete the old schema: `bp schema delete ticket`
+2. Copy the documents under the new `_type` via
+   `POST /v1/data/mutate/:dataset` (or the workspace-scoped route
+   `POST /w/:workspace/p/:project/v1/data/mutate/:dataset`):
+   - `create` each copy as a draft under the new `_type` (using a new `_id`),
+     and publish every copy whose source document was published so live
+     published content does not disappear.
+   - Update any incoming references on other documents to point to the new
+     document IDs before deleting originals (active incoming references block
+     deletion).
+3. Verify the copied documents (published state, counts, and references) before
+   deleting the originals via `POST /v1/data/mutate/:dataset` (or the
+   workspace-scoped mutate route).
+4. Delete the old schema: `bp schema delete ticket`
    (`--force` only if documents are left on purpose).
-4. Rename the local schema file so `bp schema sync` stops sending the old name.
+5. Rename the local schema file so `bp schema sync` stops sending the old name.
