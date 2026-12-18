@@ -456,26 +456,23 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
         # out of the redraw's digests: the page keeps A's words there.
         {:noreply,
          socket
-         |> Shared.rebuild_panes()
+         |> rebuild_after_save()
          |> TextConfirmed.redrawn(socket, rich_held)
-         |> assign(editor_dirty: false, doc_conflict: false, editor_unsaved_keys: MapSet.new())
+         |> settled_dirty([])
          |> HeldFields.drop_paths()
          |> Shared.assign_page_title()
          |> clear_touched()
          |> TextUnderLock.hold(text_held, params)}
 
       "Saved" ->
-        # An explicit save reloads the editor from the just-persisted row —
-        # the local buffer is now clean, so drop the dirty flag and any
-        # stale concurrent-edit banner. A field it left out (a refused clear,
-        # a value that is not a code) is still not saved (`RefusedSave`), and
-        # the page says so, not "Saved".
+        # Rebuild from the saved row. Other tabs can still have unsaved
+        # edits, and a refused clear or invalid code still needs its mark.
         socket =
           socket
           |> saved_flash()
-          |> Shared.rebuild_panes()
+          |> rebuild_after_save()
           |> TextConfirmed.redrawn(socket)
-          |> assign(editor_dirty: false, doc_conflict: false, editor_unsaved_keys: MapSet.new())
+          |> settled_dirty([])
           |> HeldFields.drop_paths()
           |> Shared.assign_page_title()
           |> clear_touched()
@@ -483,7 +480,32 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
         {:noreply, socket}
 
       _ ->
-        {:noreply, socket}
+        {:noreply, keep_refused_submit(socket, params)}
+    end
+  end
+
+  # A submit posts only the open tab. Rebuilding from the stored row must
+  # leave edits on the other tabs in the buffer.
+  defp rebuild_after_save(socket) do
+    keys = MapSet.to_list(socket.assigns[:editor_unsaved_keys] || MapSet.new())
+    rebuilt = Shared.rebuild_panes(socket)
+
+    if keys != [] and
+         Shared.same_editor_doc?(socket.assigns.editor_doc, rebuilt.assigns.editor_doc) do
+      PostedEdits.put(rebuilt, Map.take(socket.assigns.editor_form, keys))
+    else
+      rebuilt
+    end
+  end
+
+  # Enter can submit before the change event. Keep the new input without
+  # treating every field on the submitted tab as dirty.
+  defp keep_refused_submit(socket, params) do
+    if socket.assigns[:save_status] in ["Save failed", "Save cancelled"] do
+      changes = PostedEdits.submit_changes(socket, params) |> Map.drop(RefusedSave.clears(socket))
+      socket |> PostedEdits.put(changes) |> settle_unsaved(Map.keys(changes))
+    else
+      socket
     end
   end
 
@@ -1437,6 +1459,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
 
       {:noreply,
        saved
+       |> keep_unsaved_values(new_form, keys)
        |> settle_dirty(keys)
        |> row_draws()
        |> HeldFields.restore(held)
@@ -1611,14 +1634,14 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
   # `editor_dirty` gates the concurrent-edit guard in
   # `Handlers.Lifecycle.doc_updated/2` + `document_changed/2`: while it is set,
   # a remote save does not replace the buffer. It means "the buffer holds an
-  # edit the store does not have", so a save that LANDED clears it
+  # edit the store does not have", so a landed save clears the posted keys
   # (task-6f5426c4b04de74b): the form then equals the store, and a later remote
   # save refreshes it. Before, the first keystroke set it for the rest of the
   # session, every remote save after it read as a conflict, B's form kept A's
   # old values, and B's next keystroke in that field wrote them back over A's.
   # A save that did not land keeps the buffer dirty and remembers the field
   # typed in (`editor_unsaved_keys`), so a remote save keeps that field and
-  # takes the others. Also reset on navigation, explicit save and Reload.
+  # takes the others. Navigation and Reload reset the whole set.
   #
   # A landed save also takes down the "Updated by another user" banner: what
   # it said was kept is now saved (#25880 review).
@@ -1631,7 +1654,12 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
   defp settled_dirty(socket, keys) do
     if socket.assigns[:save_status] == "Saved" do
       # A field the store refused earlier is still not saved (`RefusedSave`).
-      held = MapSet.new(RefusedSave.keys(socket))
+      held =
+        MapSet.union(
+          socket.assigns[:editor_unsaved_keys] || MapSet.new(),
+          MapSet.new(RefusedSave.keys(socket))
+        )
+
       dirty? = MapSet.size(held) > 0
 
       assign(socket,
