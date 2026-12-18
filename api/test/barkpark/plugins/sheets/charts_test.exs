@@ -217,6 +217,49 @@ defmodule Barkpark.Plugins.Sheets.ChartsTest do
              charts(history(other, "undo"))
   end
 
+  test "undo of a row or column edit leaves another editor's chart changes in place" do
+    state = state() |> run(set("A1:C4", %{"title" => "mine"})) |> run(set("A1:B2"))
+    as_u2 = fn st, op -> elem(Ops.apply_one(Map.put(op, "user", "u2"), st), 1) end
+
+    inserted = run(state, %{"op" => "insert_rows", "tab" => 0, "at" => 2, "count" => 1})
+    assert [%{"range" => "A1:C5"}, %{"range" => "A1:B3"}] = charts(inserted)
+
+    # Another editor retitles the first chart and deletes the second.
+    other =
+      inserted
+      |> as_u2.(set("A1:C5", %{"id" => "ch-1", "title" => "theirs"}))
+      |> as_u2.(%{"op" => "delete_chart", "tab" => 0, "id" => "ch-2"})
+
+    # My undo takes the row out again and moves their chart with it; it does
+    # not put back the title or the chart they deleted.
+    undone = history(other, "undo")
+    assert tab_cells(undone) == tab_cells(state)
+    assert [%{"id" => "ch-1", "range" => "A1:C4", "title" => "theirs"}] = charts(undone)
+
+    # The same for a column edit.
+    cols = run(state, %{"op" => "delete_cols", "tab" => 0, "at" => 3, "count" => 1})
+    theirs = as_u2.(cols, set("A1:B2", %{"id" => "ch-2", "type" => "bar"}))
+
+    assert [%{"range" => "A1:C4"}, %{"id" => "ch-2", "type" => "bar"}] =
+             charts(history(theirs, "undo"))
+  end
+
+  test "undo of a row delete brings back a chart the delete removed, not one deleted since" do
+    state = state() |> run(set("A3:C3")) |> run(set("A1:B2"))
+    deleted = run(state, %{"op" => "delete_rows", "tab" => 0, "at" => 3, "count" => 1})
+    assert [%{"id" => "ch-2"}] = charts(deleted)
+
+    {:ok, other, _} =
+      Ops.apply_one(
+        %{"op" => "delete_chart", "tab" => 0, "id" => "ch-2", "user" => "u2"},
+        deleted
+      )
+
+    undone = history(other, "undo")
+    assert [%{"id" => "ch-1", "range" => "A3:C3"}] = charts(undone)
+    assert [] = charts(history(undone, "redo"))
+  end
+
   test "reading stored charts is total: junk is dropped, never raised on" do
     good = %{"id" => "a", "range" => "A1:B2", "type" => "line"}
 

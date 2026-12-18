@@ -152,8 +152,15 @@ defmodule Barkpark.Plugins.Sheets.Session.Ops do
       # (own tab and every other tab holding a cross-tab ref), which is what
       # makes the undo lossless. See `shift_inverse/6`.
       inverse = shift_inverse(op, tab_idx, old_tab, state, axis, change)
-      # On a tab with charts, undo also puts each chart back as it was.
-      inverse = Charts.wrap_shift_inverse(inverse, old_tab, tab_idx)
+      # On a tab with charts, undo also puts back a chart the edit trimmed,
+      # shrank or removed — one the inverse alone would not restore.
+      inverse =
+        Charts.wrap_shift_inverse(
+          inverse,
+          old_tab,
+          undone_charts(op, new_tab, at, count),
+          tab_idx
+        )
 
       state =
         apply_structural(state, tab_idx, new_tab, true, %{
@@ -1227,6 +1234,23 @@ defmodule Barkpark.Plugins.Sheets.Session.Ops do
 
     {:structural_restore, %{"op" => insert_op, "tab" => tab_idx, "at" => at, "count" => count},
      captured, cross}
+  end
+
+  # The edit's charts as the inverse row/column edit leaves them — what undo
+  # gets before it puts any chart back.
+  defp undone_charts(op, new_tab, at, count) do
+    inverse_op =
+      case op do
+        "insert_rows" -> "delete_rows"
+        "insert_cols" -> "delete_cols"
+        "delete_rows" -> "insert_rows"
+        "delete_cols" -> "insert_cols"
+      end
+
+    case structural_shift(inverse_op, Map.take(new_tab, ["charts"]), at, count) do
+      {:ok, tab} -> tab
+      {:error, _code, _message} -> %{}
+    end
   end
 
   defp delete_op_for("insert_rows"), do: "delete_rows"
