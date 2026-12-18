@@ -95,7 +95,8 @@ stage() { [ -n "$1" ] && git -C "$T/$1" add -A; }
 edit() { [ -f "$T/$1" ] && sed "$2" "$T/$1" > "$T/$1.new" && mv "$T/$1.new" "$T/$1"; }
 add_after() { # add_after <file> <exact line> <text, \n allowed>
   [ -f "$T/$1" ] || return 1
-  awk -v k="$2" -v t="$3" '{ print } $0 == k && !d { print t; d = 1 }' "$T/$1" > "$T/$1.new" || return 1
+  awk -v k="$2" -v t="$3" '{ print } $0 == k && !d { print t; d = 1 } END { if (!d) exit 1 }' "$T/$1" > "$T/$1.new" \
+    || { rm -f "$T/$1.new"; return 1; }
   mv "$T/$1.new" "$T/$1"
 }
 expect() { # expect <label> <case dir> <exit> [text the output must carry]
@@ -202,7 +203,7 @@ plant n2;  printf 'V=26.2\nasdf install erlang "$V"\n' >> "$T/n2/deploy/install.
 expect "N2 NOT CAUGHT: V=26.2 on a line naming no tool (task-1c24786728762c92)" n2 0
 plant n3;  printf 'asdf install erlang \\\n  26.2.5\n' >> "$T/n3/deploy/install.sh"; stage n3
 expect "N3 NOT CAUGHT: a line continuation splits tool and number (task-1c24786728762c92)" n3 0
-plant n4;  add_after n4/$W '  prod:' '    strategy:\n      matrix:\n        beam: ["26.2.5"]'; add_after n4/$W '    steps:' '      - run: asdf install erlang ${{ matrix.beam }}'; stage n4
+plant n4;  add_after n4/$W '  prod:' '    strategy:\n      matrix:\n        beam: ["26.2.5"]'; printf '      - run: asdf install erlang ${{ matrix.beam }}\n' >> "$T/n4/$W"; stage n4
 expect "N4 NOT CAUGHT: a neutral matrix key (task-1c24786728762c92)" n4 0
 plant n5;  printf 'ERLVSN=26.2.5\nasdf install erlang "$ERLVSN"\n' >> "$T/n5/deploy/install.sh"; stage n5
 expect "N5 NOT CAUGHT: ERLVSN= names no tool word (task-1c24786728762c92)" n5 0

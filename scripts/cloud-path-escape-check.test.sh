@@ -2280,31 +2280,35 @@ echo
 echo "case NUL: --match cloud --null reads NUL-terminated records"
 NUL_IN="$TMPROOT/nul-match.in"
 printf '%s\0%s\0' docs/x.md "cloud/li"$'\n'"b/x.ex" >"$NUL_IN"
-nul_out="$(bash "$SCRIPT" --match cloud --null <"$NUL_IN" 2>&1)" || true
-if [ "$nul_out" = true ]; then
+nul_rc=0
+nul_out="$(bash "$SCRIPT" --match cloud --null <"$NUL_IN" 2>&1)" || nul_rc=$?
+if [ "$nul_rc" -eq 0 ] && [ "$nul_out" = true ]; then
   ok "--null: cloud/li<LF>b/x.ex is IN the set -> true"
 else
-  bad "--null: cloud/li<LF>b/x.ex answered '$nul_out', wanted true"
+  bad "--null: cloud/li<LF>b/x.ex exited $nul_rc answered '$nul_out', wanted rc=0 true"
 fi
 printf '%s\0' docs/x.md "cloud"$'\n'"foo/x.ex" >"$NUL_IN"
-nul_out="$(bash "$SCRIPT" --match cloud --null <"$NUL_IN" 2>&1)" || true
-if [ "$nul_out" = false ]; then
+nul_rc=0
+nul_out="$(bash "$SCRIPT" --match cloud --null <"$NUL_IN" 2>&1)" || nul_rc=$?
+if [ "$nul_rc" -eq 0 ] && [ "$nul_out" = false ]; then
   ok "--null: cloud<LF>foo/x.ex is ONE record, not in the set -> false"
 else
-  bad "--null: cloud<LF>foo/x.ex answered '$nul_out', wanted false — the matcher still splits records"
+  bad "--null: cloud<LF>foo/x.ex exited $nul_rc answered '$nul_out', wanted rc=0 false — the matcher still splits records"
 fi
 printf '%s\0%s' docs/x.md "cloud/li"$'\n'"b/x.ex" >"$NUL_IN"
-nul_out="$(bash "$SCRIPT" --match cloud --null <"$NUL_IN" 2>&1)" || true
-if [ "$nul_out" = true ]; then
+nul_rc=0
+nul_out="$(bash "$SCRIPT" --match cloud --null <"$NUL_IN" 2>&1)" || nul_rc=$?
+if [ "$nul_rc" -eq 0 ] && [ "$nul_out" = true ]; then
   ok "--null: an unterminated LAST record is still read"
 else
-  bad "--null: an unterminated last record was dropped ('$nul_out')"
+  bad "--null: an unterminated last record exited $nul_rc ('$nul_out'), wanted rc=0 true"
 fi
-nul_out="$(printf '%s\n%s\n' docs/x.md "cloud/li"$'\n'"b/x.ex" | bash "$SCRIPT" --match cloud 2>&1)" || true
-if [ "$nul_out" = true ]; then
+nul_rc=0
+nul_out="$(printf '%s\n%s\n' docs/x.md "cloud/li"$'\n'"b/x.ex" | bash "$SCRIPT" --match cloud 2>&1)" || nul_rc=$?
+if [ "$nul_rc" -eq 0 ] && [ "$nul_out" = true ]; then
   ok "control: the same bytes read as LINES answer true — newline mode is unchanged"
 else
-  bad "control: newline mode answered '$nul_out', wanted true"
+  bad "control: newline mode exited $nul_rc answered '$nul_out', wanted rc=0 true"
 fi
 nul_rc=0
 nul_out="$(bash "$SCRIPT" --match cloud --nul </dev/null 2>&1)" || nul_rc=$?

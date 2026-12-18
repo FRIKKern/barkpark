@@ -38,10 +38,29 @@ note() { printf '       %s\n' "$*"; }
 # reap the stub server first, then remove the scratch dir (chmod-safe).
 STUB_PID=""
 harness_tmpdir pdf-census-test || exit 1
+reap_stub_pid() { # terminate $STUB_PID with SIGTERM -> SIGKILL fallback so wait cannot hang
+  [ -n "$STUB_PID" ] || return 0
+  local _i=0
+  while [ "$_i" -lt 20 ] && kill -0 "$STUB_PID" 2>/dev/null; do
+    sleep 0.1
+    _i=$((_i + 1))
+  done
+  if kill -0 "$STUB_PID" 2>/dev/null; then
+    kill "$STUB_PID" 2>/dev/null || true
+    _i=0
+    while [ "$_i" -lt 20 ] && kill -0 "$STUB_PID" 2>/dev/null; do
+      sleep 0.1
+      _i=$((_i + 1))
+    done
+    kill -9 "$STUB_PID" 2>/dev/null || true
+  fi
+  wait "$STUB_PID" 2>/dev/null || true
+  STUB_PID=""
+}
 cleanup() {
   if [ -n "$STUB_PID" ]; then
     kill "$STUB_PID" 2>/dev/null || true
-    wait "$STUB_PID" 2>/dev/null || true
+    reap_stub_pid
   fi
   harness_cleanup
 }
@@ -174,8 +193,8 @@ start_stub() { # mode total nmatch
   : >"$STUB_LOG" || { bad "cannot reset the stub log $STUB_LOG"; return 1; }
   rm -f "$TMP/ready"
   mkfifo "$TMP/ready" || { bad "cannot make the stub's ready FIFO"; return 1; }
-  ( STUB_MODE="$1" STUB_TOTAL="$2" STUB_MATCH="$3" STUB_PREFIX="pfx-" STUB_LOG="$STUB_LOG" \
-      python3 "$TMP/stub.py" 2>"$TMP/stub.err" || echo STUBFAIL ) > "$TMP/ready" &
+  STUB_MODE="$1" STUB_TOTAL="$2" STUB_MATCH="$3" STUB_PREFIX="pfx-" STUB_LOG="$STUB_LOG" \
+    python3 "$TMP/stub.py" > "$TMP/ready" 2>"$TMP/stub.err" &
   STUB_PID=$!
   # A FIFO read blocks until the server has bound and printed its port — no
   # sleep, no poll, and no race that only shows up under load.
@@ -184,7 +203,7 @@ start_stub() { # mode total nmatch
   case "$STUB_PORT" in
     ""|STUBFAIL|*[!0-9]*)
       bad "stub server did not start: $(tr '\n' ' ' < "$TMP/stub.err" | cut -c1-160)"
-      STUB_PID=""
+      reap_stub_pid
       return 1 ;;
   esac
   STUB_BASE="http://127.0.0.1:$STUB_PORT"
@@ -194,10 +213,7 @@ stop_stub() { # ask the server to shut down, then reap it — never orphan pytho
   if [ -n "$STUB_BASE" ]; then
     curl -sS --max-time 5 "$STUB_BASE/__quit" >/dev/null 2>&1 || true
   fi
-  if [ -n "$STUB_PID" ]; then
-    wait "$STUB_PID" 2>/dev/null || true
-  fi
-  STUB_PID=""
+  reap_stub_pid
   STUB_BASE=""
 }
 

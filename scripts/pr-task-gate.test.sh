@@ -658,12 +658,15 @@ check_says "403 names the secret"     3 "BARKPARK_TASK_TOKEN" "TASK_ID=deny403 L
 # THE ANTI-REGRESSION, stated as an ABSENCE. The exact sentence the gate printed
 # on 2026-09-01 must not appear on a 401 — an exit code alone would not have
 # caught that day, because the code was "right" for the branch it took.
-: > "$fixtures/says.out"
-( TASK_ID=deny401 LEDGER_BASE="$AUTH" LEDGER_TOKEN=stale-token PR_TASK_GATE_RETRIES=3 bash "$GATE" )   > "$fixtures/says.out" 2>&1
-if grep -qiF -- 'did not answer' "$fixtures/says.out" || grep -qF -- 'UNCHECKED' "$fixtures/says.out"; then
+: > "$fixtures/says.out" || exit 99
+rc401=0
+( TASK_ID=deny401 LEDGER_BASE="$AUTH" LEDGER_TOKEN=stale-token PR_TASK_GATE_RETRIES=3 bash "$GATE" )   > "$fixtures/says.out" 2>&1 || rc401=$?
+if [ "$rc401" -ne 3 ]; then
+  badf '%-40s got exit %s (want 3)' "401 never says the ledger did not answer" "$rc401"
+elif grep -qiF -- 'did not answer' "$fixtures/says.out" || grep -qF -- 'UNCHECKED' "$fixtures/says.out"; then
   badf '%-40s a refused credential still tells the outage story' "401 never says the ledger did not answer"
 else
-  okf '%-40s (no outage story on a 401)' "401 never says the ledger did not answer"
+  okf '%-40s (exit 3, no outage story on a 401)' "401 never says the ledger did not answer"
 fi
 
 # NO RETRIES ON 401 — counted, not timed. `PR_TASK_GATE_RETRIES=3` with a 5s
@@ -1757,7 +1760,7 @@ STUBB
   # read against five ids and arm B five — that gap IS the defect, measured.
   # The counters are RESET and each arm run exactly once here, so these are
   # per-run absolutes (1 and 5) and not a ratio that a repeated arm could fake.
-  : > "$READS_A"; : > "$READS_B"
+  : > "$READS_A" && : > "$READS_B" || exit 99
   ( eval "LEDGER_BASE=\"$BASE\" PATH=\"$STUB_A:\$PATH\" LEDGER_TOKEN=harness-token BODY_TASK_ID=active LANDING_COMMITS_DIR=\"$DIR_FIVE\" bash \"$GATE\" --check-landing-trailers" ) >/dev/null 2>&1
   ( eval "LEDGER_BASE=\"$BASE\" PATH=\"$STUB_B:\$PATH\" LEDGER_TOKEN=harness-token BODY_TASK_ID=active LANDING_COMMITS_DIR=\"$DIR_FIVE\" bash \"$GATE\" --check-landing-trailers" ) >/dev/null 2>&1
   reads_a="$(grep -c . "$READS_A" || true)"; reads_b="$(grep -c . "$READS_B" || true)"
@@ -1773,7 +1776,7 @@ STUBB
   # work, and it is not riding on some other refusal.
   NOCOUNT="$fixtures/nocount-gate.sh"
   # shellcheck disable=SC2016  # the $-names are the GATE's text to match, not ours to expand
-  sed -e 's/^  if \[ "\$landing_reached" != "\$landing_n" \]; then$/  if false; then/' "$GATE" > "$NOCOUNT"
+  sed -e 's/^  if \[ "\$landing_reached" != "\$landing_n" \]; then$/  if false; then/' "$GATE" > "$NOCOUNT" || exit 99
   if ! grep -q 'if false; then' "$NOCOUNT"; then
     badf '%-46s the mutation did not apply — the identity guard was reworded' "mutation: identity removed reds i1"
   else

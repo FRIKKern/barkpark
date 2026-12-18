@@ -244,7 +244,7 @@ if [ "$rc" -eq 0 ]; then ok "15) every gate step of every breaker job arms the c
 mut="$TMP/wf-mut"; rm -rf "$mut"; mkdir -p "$mut" && cp "$ROOT"/.github/workflows/*.yml "$mut/" || exit 1
 victim="$(grep -ln 'main-red breaker: the Decide step below owns the verdict' "$mut"/*.yml 2>/dev/null | head -1)"
 if [ -n "$victim" ] && grep -q 'scripts/breaker-capture.sh' "$victim"; then
-  python3 - "$victim" <<'MUTATE'
+  python3 - "$victim" <<'MUTATE' || exit 1
 import sys
 p = sys.argv[1]; lines = open(p).read().split("\n")
 for i, l in enumerate(lines):
@@ -266,7 +266,7 @@ fi
 mut2="$TMP/wf-mut-decide"; rm -rf "$mut2"; mkdir -p "$mut2" && cp "$ROOT"/.github/workflows/*.yml "$mut2/" || exit 1
 dvictim="$mut2/required-checks-drift.yml"
 if [ -f "$dvictim" ]; then
-  python3 - "$dvictim" > "$TMP/decide-mut.count" <<'MUTATE'
+  python3 - "$dvictim" > "$TMP/decide-mut.count" <<'MUTATE' || exit 1
 import re, sys
 p = sys.argv[1]; lines = open(p).read().split("\n")
 # Drop the LAST Decide step's run line (and its `- name:` header) — enough to
@@ -675,7 +675,7 @@ mutate() { # $1 label, $2 anchor, $3 replacement, $4 EXPECTED occurrence count (
   cp "$SUBJECT" "$TMP/mut-subject.sh" || { bad "19) MUTATION $lbl could not copy the subject"; return 1; }
   n="$(grep -cF "$anchor" "$TMP/mut-subject.sh")"
   if [ "$n" != "$want" ]; then bad "19) MUTATION $lbl anchor matched $n time(s), not the declared $want — the mutation is not aimed at every place the behaviour lives"; return 1; fi
-  ANCHOR="$anchor" REPL="$repl" WANT="$want" python3 - "$TMP/mut-subject.sh" <<'M'
+  ANCHOR="$anchor" REPL="$repl" WANT="$want" python3 - "$TMP/mut-subject.sh" <<'M' || { bad "19) MUTATION $lbl python rewrite failed"; return 1; }
 import os, sys
 p = sys.argv[1]; s = open(p).read()
 assert s.count(os.environ["ANCHOR"]) == int(os.environ["WANT"])
@@ -772,7 +772,7 @@ cat > "$jobsdir/900001.json" <<'J' || exit 1
 {"jobs":[{"id":9001,"name":"Doc budgets + anchors","conclusion":"skipped","steps":[]}]}
 J
 # 900002 — one merge older: the job RAN and failed on our step.
-cp "$main_red_s2" "$jobsdir/900002.json"
+cp "$main_red_s2" "$jobsdir/900002.json" || exit 1
 walk_run() { # $1 = subject override (or "")
   ( export PATH="$TMP/bin:$PATH" STEP_OUTCOMES="$out_s2" STEP_NAMES="$NAMES" JOB_NAME="Doc budgets + anchors" \
       WORKFLOW_FILE="doc-gates.yml" GITHUB_EVENT_NAME=pull_request GITHUB_REPOSITORY=o/r GITHUB_TOKEN=t \
@@ -789,7 +789,7 @@ case "$out" in *"the red is this PR's own"*) bad "20) blamed the author over a s
 #      the job, the newest informative run is kept and the verdict is
 #      undetermined — never an invented green.
 jobsdir2="$TMP/jobsdir2"; mkdir -p "$jobsdir2" || exit 1
-cp "$jobsdir/900001.json" "$jobsdir2/900001.json"; cp "$jobsdir/900001.json" "$jobsdir2/900002.json"
+cp "$jobsdir/900001.json" "$jobsdir2/900001.json" && cp "$jobsdir/900001.json" "$jobsdir2/900002.json" || exit 1
 out="$( (export PATH="$TMP/bin:$PATH" STEP_OUTCOMES="$out_s2" STEP_NAMES="$NAMES" JOB_NAME="Doc budgets + anchors" WORKFLOW_FILE="doc-gates.yml" GITHUB_EVENT_NAME=pull_request GITHUB_REPOSITORY=o/r GITHUB_TOKEN=t GITHUB_STEP_SUMMARY="$TMP/summary.md" MAIN_RED_BREAKER_RUNS_FIXTURE="$runs_walk" MAIN_RED_BREAKER_JOBS_DIR="$jobsdir2"; bash "$SUBJECT" 2>&1; echo "RC=$?") )"
 has "$out" "OWNERSHIP-UNDETERMINED" "20b) no run in the window executed the job => undetermined, not green"
 has "$out" "EXECUTED in any of the newest 2 informative main run" "20b) and the walk says it found none"
@@ -802,7 +802,7 @@ has "$out" "RC=1" "20b) rc 1"
 # step) is found. The same runs under a pre-fold file name keep the 5-run walk
 # and say they found nothing: the wider window is the host's only.
 runs_host="$TMP/runs-host.json"; jobs_host="$TMP/jobs-host"; mkdir -p "$jobs_host" || exit 1
-python3 - "$runs_host" "$jobs_host" "$jobsdir/900001.json" "$main_red_s2" <<'PYH'
+python3 - "$runs_host" "$jobs_host" "$jobsdir/900001.json" "$main_red_s2" <<'PYH' || exit 1
 import json, shutil, sys
 runs = []
 for i in range(1, 10):
@@ -830,7 +830,7 @@ runs_ip="$TMP/runs-ip.json"; jobs_ip="$TMP/jobs-ip"; mkdir -p "$jobs_ip" || exit
 cat > "$runs_ip" <<'J' || exit 1
 {"workflow_runs":[{"id":920001,"status":"in_progress","conclusion":null,"head_sha":"aaaa0000bbbb","updated_at":"2026-12-12T12:00:00Z"}]}
 J
-cp "$main_red_s2" "$jobs_ip/920001.json"
+cp "$main_red_s2" "$jobs_ip/920001.json" || exit 1
 out="$( (export PATH="$TMP/bin:$PATH" STEP_OUTCOMES="$out_s2" STEP_NAMES="$NAMES" JOB_NAME="Doc budgets + anchors" WORKFLOW_FILE="lane-gates.yml" GITHUB_EVENT_NAME=pull_request GITHUB_REPOSITORY=o/r GITHUB_TOKEN=t GITHUB_STEP_SUMMARY="$TMP/summary.md" MAIN_RED_BREAKER_RUNS_FIXTURE="$runs_ip" MAIN_RED_BREAKER_JOBS_DIR="$jobs_ip"; bash "$SUBJECT" 2>&1; echo "RC=$?") )"
 has "$out" "Main run 920001" "20d) PR F: an in-progress host run whose job already concluded is judged by the job"
 out="$( (export PATH="$TMP/bin:$PATH" STEP_OUTCOMES="$out_s2" STEP_NAMES="$NAMES" JOB_NAME="Doc budgets + anchors" WORKFLOW_FILE="doc-gates.yml" GITHUB_EVENT_NAME=pull_request GITHUB_REPOSITORY=o/r GITHUB_TOKEN=t GITHUB_STEP_SUMMARY="$TMP/summary.md" MAIN_RED_BREAKER_RUNS_FIXTURE="$runs_ip" MAIN_RED_BREAKER_JOBS_DIR="$jobs_ip"; bash "$SUBJECT" 2>&1; echo "RC=$?") )"
@@ -852,7 +852,7 @@ has "$out" "OWNERSHIP-UNDETERMINED" "20d) a pre-fold file still ignores an in-pr
 # Both report DOS.StringToAtom in lib/barkpark/content/validation.ex, at the
 # same Sobelow-reported line (the normaliser erases the digits either way).
 sob_main_log="$TMP/sob-main.log"; sob_ours_same="$TMP/sob-ours-same.txt"; sob_ours_diff="$TMP/sob-ours-diff.txt"
-python3 - "$SEMI_STEP" "$sob_main_log" "$sob_ours_same" "$sob_ours_diff" <<'PY'
+python3 - "$SEMI_STEP" "$sob_main_log" "$sob_ours_same" "$sob_ours_diff" <<'PY' || exit 1
 import io, sys
 step = sys.argv[1]
 job = "Sobelow static analysis (regression gate, baseline .sobelow-skips)"
