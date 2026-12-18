@@ -166,9 +166,10 @@ defmodule BarkparkWeb.Studio.ReadOnlySeatWriteGateTest do
         html = BarkparkWeb.EditorPost.press(view, "unpublish")
         assert html =~ ~s(data-test-id="unpublish-guard-modal")
         assert snapshot(id) == before, "the dialog alone must not unpublish"
+        BarkparkWeb.EditorPost.press(view, "confirm-unpublish")
+      else
+        fire(view, unquote(event))
       end
-
-      fire(view, unquote(event))
 
       refute snapshot(id) == before
     end
