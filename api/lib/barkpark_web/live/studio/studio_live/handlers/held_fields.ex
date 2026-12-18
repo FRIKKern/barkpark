@@ -35,6 +35,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.HeldFields do
   import Phoenix.Component, only: [assign: 2]
 
   alias Barkpark.Content
+  alias Barkpark.Content.Forms
   alias BarkparkWeb.ScopeHelpers
   alias BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote.FormPath
   alias BarkparkWeb.Studio.StudioLive.Path
@@ -222,10 +223,31 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.HeldFields do
 
   defp put_mine({kp, value}, form) do
     case find(form, kp) do
-      {:ok, at} -> FormPath.put(form, at, value)
+      {:ok, at} -> put_making(form, at, value)
       :error -> form
     end
   end
+
+  # As `FormPath.put/3`, but an object on the path that the write left
+  # blank ("", nil, the unset marker) is made again: a tag field's last tag
+  # unsets an object the store's blank left empty, and A's held words in it
+  # had nowhere to go back (#26956 r2 review). A row that is gone stays gone.
+  defp put_making(_value, [], new), do: new
+
+  defp put_making(list, [i | rest], new)
+       when is_list(list) and is_integer(i) and i < length(list),
+       do: List.update_at(list, i, &put_making(&1, rest, new))
+
+  defp put_making(%{} = map, [seg | rest], new) when not is_struct(map) and is_binary(seg),
+    do: Map.put(map, seg, put_making(Map.get(map, seg), rest, new))
+
+  defp put_making(value, [seg | rest] = path, new) when is_binary(seg) do
+    if value in [nil, "", Forms.unset()],
+      do: %{seg => put_making(nil, rest, new)},
+      else: FormPath.put(value, path, new)
+  end
+
+  defp put_making(value, path, new), do: FormPath.put(value, path, new)
 
   defp stored_map(%{content: %{} = content} = doc), do: Map.put(content, "title", doc.title)
   defp stored_map(_doc), do: %{}

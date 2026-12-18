@@ -323,10 +323,48 @@ defmodule BarkparkWeb.Studio.DeskTagsFieldTest do
       )
 
     _ = render(view)
+    hold(view, "")
 
+    EditorPost.press_on(view, element(view, ~s(#{@form} button[aria-label="Remove k1"])))
+
+    assert stored(c)["seo"] == %{"metaTitle" => "Theirs"}
+    # A's held words are back in the form after the write.
+    assert :sys.get_state(view.pid).socket.assigns.editor_form["seo"]["metaTitle"] == ""
+  end
+
+  # R2 review, the other way round: B has cleared seo.metaTitle and A holds
+  # "Mine". The store's blank goes in, seo is left blank and is unset with
+  # the last tag; A's held words must still come back into the form, in an
+  # object the write had taken away.
+  test "the last tag removed beside a held subfield the other editor cleared keeps A's words",
+       c do
+    view = desk(c)
+
+    {:ok, _} =
+      Content.upsert_document(
+        c.type,
+        %{
+          "doc_id" => "drafts." <> c.id,
+          "title" => "Tagged",
+          "seo" => %{"keywords" => ["k1"]}
+        },
+        @dataset
+      )
+
+    _ = render(view)
+    hold(view, "Mine")
+
+    EditorPost.press_on(view, element(view, ~s(#{@form} button[aria-label="Remove k1"])))
+
+    refute Map.has_key?(stored(c), "seo")
+    assert :sys.get_state(view.pid).socket.assigns.editor_form["seo"]["metaTitle"] == "Mine"
+  end
+
+  # A holds `value` in seo.metaTitle under the banner, as a text hold leaves it.
+  defp hold(view, value) do
     :sys.replace_state(view.pid, fn state ->
       socket = state.socket
-      form = put_in(socket.assigns.editor_form, ["seo", "metaTitle"], "")
+      form = put_in(socket.assigns.editor_form, ["seo", "metaTitle"], value)
 
       assigns =
         Map.merge(socket.assigns, %{
@@ -340,12 +378,6 @@ defmodule BarkparkWeb.Studio.DeskTagsFieldTest do
 
       %{state | socket: %{socket | assigns: assigns}}
     end)
-
-    EditorPost.press_on(view, element(view, ~s(#{@form} button[aria-label="Remove k1"])))
-
-    assert stored(c)["seo"] == %{"metaTitle" => "Theirs"}
-    # A's held words are back in the form after the write.
-    assert :sys.get_state(view.pid).socket.assigns.editor_form["seo"]["metaTitle"] == ""
   end
 
   test "an array of texts with the tags layout draws and saves as tags, a member list of one too",
