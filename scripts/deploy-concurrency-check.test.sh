@@ -255,7 +255,8 @@ fi
 echo "gh stub: unexpected invocation: $*" >&2
 exit 97
 EOF
-chmod +x "$TMP/bin/gh" || { echo "HARNESS-UNAVAILABLE: could not make the gh stub executable" >&2; exit 2; }
+chmod +x "$TMP/bin/gh" && [ -x "$TMP/bin/gh" ] && [ "$(PATH="$TMP/bin:$PATH" command -v gh)" = "$TMP/bin/gh" ] \
+  || { echo "HARNESS-UNAVAILABLE: gh stub is not executable or not resolved first on PATH" >&2; exit 2; }
 
 # run_step <event> <sha> <last-success-sha> <dispatch-targets> <legs>
 # <legs> is how many deploy legs the last successful run concluded success on;

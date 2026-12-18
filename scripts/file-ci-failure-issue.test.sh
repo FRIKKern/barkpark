@@ -20,6 +20,7 @@ SCRIPT="scripts/file-ci-failure-issue.sh"
 
 harness_tmpdir file-ci-failure-issue || exit 1
 work="$TMP"
+SRV_PID=""
 # Stop the fake API before the scratch dir goes. `wait` reaps it, so the shell
 # prints no "Terminated" job notice on stderr.
 trap 'if [ -n "${SRV_PID:-}" ]; then kill "$SRV_PID" 2>/dev/null; wait "$SRV_PID" 2>/dev/null; fi; harness_cleanup' EXIT

@@ -103,8 +103,9 @@ esac
 echo "stub: unexpected call: $method $url" >&2
 exit 9
 STUB
-chmod +x "$BIN/gh" || fixture_failed "chmod +x on the gh stub"
+chmod +x "$BIN/gh" && [ -x "$BIN/gh" ] || fixture_failed "chmod +x on the gh stub"
 export PATH="$BIN:$PATH"
+[ "$(command -v gh)" = "$BIN/gh" ] || fixture_failed "gh did not resolve to stub $BIN/gh"
 
 SPEC="$TMP/spec.json"
 cat > "$SPEC" <<'JSON' || fixture_failed "writing $SPEC"

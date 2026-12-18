@@ -1078,12 +1078,15 @@ fi
 
 # M5 — the table is DELETED. The failure a "no disagreements" check reports as
 #      clean unless it refuses on an absent table.
-grep -v '^#[[:space:]]*census:' "$WF" > "$CENSUS_MUT/m5.yml"
-d="$(census_diff "$CENSUS_MUT/m5.yml" "$CENSUS_BL")"
-if has "$d" "REFUSED"; then
-  ok "MUTANT table-deleted: an absent census REFUSES instead of reading clean"
+if grep -v '^#[[:space:]]*census:' "$WF" > "$CENSUS_MUT/m5.yml" && [ -s "$CENSUS_MUT/m5.yml" ]; then
+  d="$(census_diff "$CENSUS_MUT/m5.yml" "$CENSUS_BL")"
+  if has "$d" "REFUSED"; then
+    ok "MUTANT table-deleted: an absent census REFUSES instead of reading clean"
+  else
+    bad "MUTANT table-deleted: an absent census read as clean — the hole this case exists for"
+  fi
 else
-  bad "MUTANT table-deleted: an absent census read as clean — the hole this case exists for"
+  bad "MUTANT table-deleted: could not plant $CENSUS_MUT/m5.yml"
 fi
 
 # M6 — the baseline file is gone. Unreadable input is CANNOT READ, not a pass.
@@ -1161,7 +1164,11 @@ case "$1" in
 esac
 STUB
 printf '#!/usr/bin/env bash\necho "curl stubbed in case 8: no network" >&2\nexit 7\n' >"$C8/bin/curl" &&
-  chmod +x "$C8/bin/mix" "$C8/bin/curl" || fixture_failed "the curl stub, or chmod +x on the stubs"
+  chmod +x "$C8/bin/mix" "$C8/bin/curl" &&
+  [ -x "$C8/bin/mix" ] && [ -x "$C8/bin/curl" ] &&
+  [ "$(PATH="$C8/bin:$PATH" command -v mix)" = "$C8/bin/mix" ] &&
+  [ "$(PATH="$C8/bin:$PATH" command -v curl)" = "$C8/bin/curl" ] ||
+  fixture_failed "the curl/mix stubs are not executable or not resolved first on PATH"
 
 # Planted reports. The ids are invented and match no real advisory.
 c8_report() {  # <file> <severity or ""> : one api advisory
@@ -1381,11 +1388,17 @@ if { cat "$C8_BPM" && echo "CVE_CHECK_NAME=\"$C8_JOB\""; } >"$C8/bp-merge.sh"; t
 else
   bad "8k MUTANT: the bp-merge.sh copy could not be planted"
 fi
-sed "s/      failure()\$/      failure() \&\& github.event_name == 'push'/" "$WF" >"$C8/narrow.yml"
-if cmp -s "$WF" "$C8/narrow.yml"; then
-  bad "8l MUTANT: the plant did not change the report job's if:"
+if sed "s/      failure()\$/      failure() \&\& github.event_name == 'push'/" "$WF" >"$C8/narrow.yml"; then
+  cmp_rc=0; cmp -s "$WF" "$C8/narrow.yml" || cmp_rc=$?
+  if [ "$cmp_rc" -eq 0 ]; then
+    bad "8l MUTANT: the plant did not change the report job's if:"
+  elif [ "$cmp_rc" -eq 1 ]; then
+    c8_row "8l MUTANT: the report job's if: narrowed to push" fire c8_row_d "$C8/narrow.yml"
+  else
+    bad "8l MUTANT: cmp failed with rc=$cmp_rc comparing $WF and $C8/narrow.yml"
+  fi
 else
-  c8_row "8l MUTANT: the report job's if: narrowed to push" fire c8_row_d "$C8/narrow.yml"
+  bad "8l MUTANT: could not plant $C8/narrow.yml"
 fi
 echo
 
