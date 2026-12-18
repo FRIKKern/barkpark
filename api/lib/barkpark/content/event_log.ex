@@ -32,13 +32,10 @@ defmodule Barkpark.Content.EventLog do
 
   @doc """
   Return a lazy Stream of mutation_events for dataset with id > since, oldest
-  first — keyset-paginated in `@replay_batch`-sized batches so a small
-  Last-Event-ID never materializes the whole (monotonically growing) backlog
-  onto the heap. Output is identical to the old one-shot Repo.all (same events,
-  same id order); only the memory profile changes. `Enum`/`Stream` consumers
-  work unchanged; a caller that needs a materialized list wraps in
-  `Enum.to_list/1`. Pass `batch: N` to override the page size (tests use a tiny
-  batch to prove the loop advances the cursor across a boundary).
+  first, through a fixed replay cutoff. An unsettled cutoff leaves the cursor
+  unchanged (empty stream). The SSE controller waits for a safe cutoff before
+  sending the welcome and passes it as `:through`. Keyset pagination keeps
+  one batch on the heap. Pass `batch: N` to override the page size.
 
   With a non-nil `workspace_id`, only events whose own denormalised
   `mutation_events.workspace_id` matches are returned — the SSE stream is the
@@ -83,7 +80,7 @@ defmodule Barkpark.Content.EventLog do
       order_by: e.id,
       limit: ^batch
     )
-    |> keyset_stream(since, batch)
+    |> keyset_stream(since, batch, opts)
   end
 
   # The empty-scope sentinel: the SHARED layer (`workspace_id IS NULL`) only —
@@ -98,7 +95,7 @@ defmodule Barkpark.Content.EventLog do
       order_by: e.id,
       limit: ^batch
     )
-    |> keyset_stream(since, batch)
+    |> keyset_stream(since, batch, opts)
   end
 
   def replay_since(dataset, since, workspace_id, opts)
@@ -113,15 +110,15 @@ defmodule Barkpark.Content.EventLog do
       limit: ^batch
     )
     |> narrow_project(Keyword.get(opts, :project_id))
-    |> keyset_stream(since, batch)
+    |> keyset_stream(since, batch, opts)
   end
 
   def replay_since(_dataset, _since, _workspace_id, _opts), do: []
 
   @doc """
   The newest `mutation_events.id` visible to a stream with this exact scope
-  right now, or `nil` when none exists — task-399143cf7ac6b952: the id a
-  fresh listener's welcome frame carries, so a client that disconnects before
+  through the cutoff, or `nil` when empty or unsettled. A fresh listener's
+  welcome frame carries this id so a client that disconnects before
   any live event arrives still has a Last-Event-ID to resume from on
   reconnect, instead of nothing (and therefore no replay at all).
 
@@ -131,18 +128,18 @@ defmodule Barkpark.Content.EventLog do
   """
   def head_event_id(dataset, workspace_id \\ nil, opts \\ [])
 
-  def head_event_id(dataset, nil, _opts) do
+  def head_event_id(dataset, nil, opts) do
     from(e in MutationEvent, where: e.dataset == ^dataset and e.type != "listener")
     |> DocumentAccess.scope_generic()
-    |> Repo.aggregate(:max, :id)
+    |> scoped_head(opts)
   end
 
-  def head_event_id(dataset, :shared_only, _opts) do
+  def head_event_id(dataset, :shared_only, opts) do
     from(e in MutationEvent,
       where: e.dataset == ^dataset and is_nil(e.workspace_id) and e.type != "listener"
     )
     |> DocumentAccess.scope_generic()
-    |> Repo.aggregate(:max, :id)
+    |> scoped_head(opts)
   end
 
   def head_event_id(dataset, workspace_id, opts) when is_binary(workspace_id) do
@@ -151,10 +148,17 @@ defmodule Barkpark.Content.EventLog do
     )
     |> narrow_project(Keyword.get(opts, :project_id))
     |> DocumentAccess.scope_generic()
-    |> Repo.aggregate(:max, :id)
+    |> scoped_head(opts)
   end
 
   def head_event_id(_dataset, _workspace_id, _opts), do: nil
+
+  defp scoped_head(query, opts) do
+    case Keyword.get_lazy(opts, :through, fn -> replay_cutoff(2_000) end) do
+      :busy -> nil
+      high -> query |> where([e], e.id <= ^high) |> Repo.aggregate(:max, :id)
+    end
+  end
 
   @doc """
   The id of this database's event log, as a string UUID (#27410): what a
@@ -224,8 +228,9 @@ defmodule Barkpark.Content.EventLog do
   @doc """
   One page of the changed-since cursor (`GET /v1/data/changes/:dataset`,
   barkpark#36447): the events after `since`, in feed order, at most `limit` of
-  them, collapsed to the LAST event per document: `(project, dataset leaf,
-  type, doc_id)`, not `doc_id` alone.
+  them. With `events: true`, return every write. Otherwise collapse to the
+  last event per document: `(project, dataset leaf, type, doc_id)`, not
+  `doc_id` alone.
 
   Same row filter as `replay_since/4` on its two request arms (the
   denormalised `workspace_id`, so delete tombstones survive; `type !=
@@ -308,12 +313,16 @@ defmodule Barkpark.Content.EventLog do
     # them: the same id in two projects, or with two types, is two documents.
     # The page is in feed order, so the last write per key wins.
     events =
-      page
-      |> Enum.reduce(%{}, fn {e, _pos} = entry, acc ->
-        Map.put(acc, {e.project_id, e.dataset_id, e.type, e.doc_id}, entry)
-      end)
-      |> Map.values()
-      |> Enum.sort_by(fn {_e, pos} -> pos end)
+      if Keyword.get(opts, :events, false) do
+        page
+      else
+        page
+        |> Enum.reduce(%{}, fn {e, _pos} = entry, acc ->
+          Map.put(acc, {e.project_id, e.dataset_id, e.type, e.doc_id}, entry)
+        end)
+        |> Map.values()
+        |> Enum.sort_by(fn {_e, pos} -> pos end)
+      end
 
     %{
       events: events,
@@ -372,13 +381,75 @@ defmodule Barkpark.Content.EventLog do
 
   defp narrow_project(query, _), do: query
 
+  @doc """
+  An inclusive upper bound for integer listen cursors, or `:busy` if a
+  transaction could still commit a lower id. Wait at most `wait_ms` for it.
+
+  Read the high id FIRST. With bigserial's CACHE 1, a later nextval cannot
+  land below it. Every earlier nextval holds RowExclusiveLock on the sequence
+  until its transaction ends. Sample those holders after the read, then read
+  the events in a fresh snapshot after they finish. Only wait for the original
+  holders, so steady writes cannot starve replay. No writer is blocked.
+
+  Filtering on xact_id < xmin alone would not protect integer cursors: an
+  older transaction can allocate a higher sequence id than a newer one.
+  """
+  def replay_cutoff(wait_ms) do
+    high = Repo.aggregate(MutationEvent, :max, :id) || 0
+    deadline = System.monotonic_time(:millisecond) + wait_ms
+    await_writers(sequence_writers(), high, deadline, 10)
+  end
+
+  defp sequence_writers do
+    # Sandbox tests read their own uncommitted fixtures. Other sandbox
+    # transactions never commit and must not block that read. Unboxed tests
+    # and autocommit readers have no assigned xid and use the real barrier.
+    %{rows: rows} =
+      Repo.query!(
+        """
+        SELECT virtualtransaction FROM pg_locks
+        WHERE locktype = 'relation' AND relation = 'mutation_events_id_seq'::regclass
+          AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
+          AND mode = 'RowExclusiveLock' AND granted AND pid IS DISTINCT FROM pg_backend_pid()
+          AND NOT ($1 AND pg_current_xact_id_if_assigned() IS NOT NULL)
+        """,
+        [own_xact_settles?()]
+      )
+
+    MapSet.new(rows)
+  end
+
+  defp await_writers(writers, high, deadline, delay) do
+    remaining = deadline - System.monotonic_time(:millisecond)
+
+    cond do
+      MapSet.size(writers) == 0 ->
+        high
+
+      remaining <= 0 ->
+        :busy
+
+      true ->
+        Process.sleep(min(delay, remaining))
+
+        await_writers(
+          MapSet.intersection(writers, sequence_writers()),
+          high,
+          deadline,
+          min(delay * 2, 100)
+        )
+    end
+  end
+
   # Drive the ordered, `limit`-bounded `base_query` as a keyset cursor: each step
   # fetches one batch with `id > cursor`, emits it, and advances the cursor to
   # the batch's last id; a batch shorter than `batch` is the tail, so we stop.
   # Emitting batches lazily (Stream.unfold → flat_map) keeps at most one batch of
   # structs on the heap regardless of how far back the resume cursor points.
-  defp keyset_stream(base_query, since, batch) do
-    base_query = DocumentAccess.scope_generic(base_query)
+  defp keyset_stream(base_query, since, batch, opts) do
+    cutoff = Keyword.get_lazy(opts, :through, fn -> replay_cutoff(0) end)
+    through = if cutoff == :busy, do: since, else: cutoff
+    base_query = base_query |> DocumentAccess.scope_generic() |> where([e], e.id <= ^through)
 
     Stream.unfold(since, fn
       nil ->

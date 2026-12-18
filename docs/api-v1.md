@@ -29,7 +29,7 @@ Doc reads/writes echo `X-BP-Contract` (default `0.1`, also if empty). `0.2` adds
 
 Reads return `result`, `schemaHash`, `etag` (doc `_rev` for `ifMatch`), `ms` (int), `syncTags` (ISR, e.g. `bp:ds:production:type:post`). HTTP `ETag` includes `schemaHash`. Anonymous reads without `fields`/`expand`/`resolve`/`count` can 304.
 
-Single reads tag the published ID; lists also the type, so membership changes refresh. Expanded reads tag referenced IDs (unresolved too). Read `syncTags` are metadata-only, unlike webhook `sync_tags` (`js/packages/core/tests/synctags-read-envelope-pin.test.ts`).
+Read `syncTags` (metadata only, unlike webhook `sync_tags`) tag published IDs, list types and expanded refs, even unresolved IDs.
 
 Query `result` is `{count,offset,limit,perspective,hasMore,documents:[...]}` plus `nextOffset` when more.
 
@@ -133,7 +133,9 @@ SSE: `/w/…/p/…` streams a project, flat a workspace.
 
 `?query=*[…]`: docs matching before/after, with `transition`; `includeResult=false` no result.
 
-**Mutation frame:** `id: <n>`, `event: mutation`, `data`: `eventId` (int, `Last-Event-ID`), `mutation` (kind), `type`, `documentId` (`drafts.` if draft), `rev`/`resultRev` (new), `previousRev` (`null` on create; a published doc's first draft: `update`, its rev), `result` (envelope), `syncTags`, `timestamp`, `visibility`, `mutations` (Sanity's write; `includeMutations=false`: none). Opt-ins (`null` >1 MB): `includePreviousRevision=true`: `previous` (redacted); `effectFormat=mendoza` (else 400): `effects` `{apply,revert}`. Keepalive, closes: [frames](contracts/listen-stream.md).
+**Mutation:** `id: <n>`, `event: mutation`, `data`: `eventId` (int, `Last-Event-ID`), `mutation` (kind), `type`, `documentId` (`drafts.` if draft), `rev`/`resultRev` (new), `previousRev` (`null` on create; a published doc's first draft: `update`, its rev), `result` (envelope), `syncTags`, `timestamp`, `visibility`, `mutations` (Sanity's write; `includeMutations=false`: none). Opt-ins (`null` >1 MB): `includePreviousRevision=true`: `previous` (redacted); `effectFormat=mendoza` (else 400): `effects` `{apply,revert}`.
+
+`GET /v1/data/changes/:dataset?events=true&since=0` [token] lists each mutation in `changes`, including deletes. Only transactions below snapshot xmin appear, ordered by transaction then event ID. Resume with `cursor` as `since`.
 
 **Chat stream** (`GET /v1/chat/sessions/:id/events` [admin]) never sheds, adds `event: workflow` (live summary, unreplayable, no `id:`).
 

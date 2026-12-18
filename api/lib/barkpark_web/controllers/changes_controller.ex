@@ -8,6 +8,7 @@ defmodule BarkparkWeb.ChangesController do
   client that syncs offline and cannot hold a listen stream open. A change is
   the document's LAST event in the page: its id, type, mutation, rev, previous
   rev, whether the row is gone (`deleted`), and the cursor just past it.
+  With `?events=true`, the page keeps every mutation, including deletes.
   Fetch the document itself (or its history) through the existing reads.
 
   ## The cursor
@@ -68,6 +69,7 @@ defmodule BarkparkWeb.ChangesController do
           do: [limit: limit, project_id: project_id],
           else: [limit: limit]
 
+      page_opts = Keyword.put(page_opts, :events, params["events"] == "true")
       page(conn, dataset, since, {scope, workspace_id, cursor_scope}, page_opts)
     else
       {_key, _value} = bad -> StrictReadParams.refuse_int(conn, bad)

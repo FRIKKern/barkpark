@@ -95,6 +95,23 @@ defmodule BarkparkWeb.ChangesControllerTest do
       assert all["cursor"] == c3
     end
 
+    test "events=true retains every write and resumes between mutations of one document", ctx do
+      {:ok, _} = create_doc(ctx.ws_a, ctx.proj_a, "p1", "one")
+      {:ok, _} = update_doc(ctx.ws_a, ctx.proj_a, "drafts.p1", "edited")
+
+      {:ok, _} =
+        Content.delete_document("drafts.p1", "post", @dataset, scope(ctx.ws_a, ctx.proj_a))
+
+      page = changes(ctx.tok_a, ctx.ws_a, ctx.proj_a, events: true)
+      assert [create, update, delete] = page["changes"]
+      assert Enum.map(page["changes"], & &1["mutation"]) == ["create", "update", "delete"]
+      assert delete["deleted"]
+      assert page["cursor"] == delete["cursor"]
+      resumed = changes(ctx.tok_a, ctx.ws_a, ctx.proj_a, events: true, since: create["cursor"])
+      assert resumed["changes"] == [update, delete]
+      assert changes(ctx.tok_a, ctx.ws_a, ctx.proj_a)["changes"] == [delete]
+    end
+
     test "a publish lists the new published document and flags the folded draft deleted", ctx do
       {:ok, _} = create_doc(ctx.ws_a, ctx.proj_a, "pub", "to publish")
       c0 = changes(ctx.tok_a, ctx.ws_a, ctx.proj_a)["cursor"]

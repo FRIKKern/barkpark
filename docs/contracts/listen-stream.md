@@ -12,7 +12,7 @@
 
 **`actor`** on each `event: mutation`: server-authenticated caller `{"kind","id","label"}` (never request body), matching doc history. `api_token`: id and history label (owner name for app tokens; none for service tokens). `user`: kind and id only, no label. No-caller writes (jobs/system) and `/v1/preview/listen` omit `actor`. Live and replay agree.
 
-**Closes:** slow reader: `event: overloaded`; past 20 streams a credential+address, 100 in all: `event: disconnect`.
+**Closes:** `event: overloaded` for a slow reader or, before welcome, `replay_pending` if writes still block replay after 2 s. Retry with the same cursor. Past 20 streams a credential+address, 100 in all: `event: disconnect`.
 
 **Older clients** keep working: `@barkpark/core` yields `replay-finished` as a `welcome` event (its rule for any unknown event name), `bp listen` prints it as one more NDJSON line, the Elixir sync reader and the site's listen proxy drop it, and every client ignores the new `eventLogId` key.
 

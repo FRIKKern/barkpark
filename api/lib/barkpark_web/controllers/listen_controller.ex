@@ -146,6 +146,18 @@ defmodule BarkparkWeb.ListenController do
       |> put_resp_header("connection", "keep-alive")
       |> send_chunked(200)
 
+    case EventLog.replay_cutoff(2_000) do
+      :busy ->
+        send(forwarder, :stop)
+        shed(conn, "replay_pending")
+
+      through ->
+        opts = Keyword.put(replay_opts(lf), :through, through)
+        replay(conn, dataset, workspace_id, caller_context, scope, lf, forwarder, since, opts)
+    end
+  end
+
+  defp replay(conn, dataset, workspace_id, caller_context, scope, lf, forwarder, since, opts) do
     # Guard the welcome frame the same way every other chunk/2 site here does.
     # `Plug.Conn.chunk/2`'s own spec is `{:ok, t} | {:error, term} | no_return`,
     # so a client that disconnects between send_chunked(200) above and this
@@ -161,7 +173,7 @@ defmodule BarkparkWeb.ListenController do
     # branch. No mutation proof is shipped with this change and none exists;
     # the census above is the evidence. The change is a strict widening — the
     # {:ok, _} path is behaviourally identical.
-    head = head_event_id(dataset, workspace_id, replay_opts(lf))
+    head = head_event_id(dataset, workspace_id, opts)
 
     conn =
       case chunk(conn, welcome_frame(head, EventLog.log_id())) do
@@ -174,7 +186,7 @@ defmodule BarkparkWeb.ListenController do
     {replay, conn, scanned} =
       if since do
         Enum.reduce_while(
-          replay_since(dataset, since, workspace_id, replay_opts(lf)),
+          replay_since(dataset, since, workspace_id, opts),
           {:ok, conn, since},
           fn ev, {:ok, c, _scanned} ->
             # The replay path reads the STORED mutation_events.document — a frozen,
@@ -908,11 +920,13 @@ defmodule BarkparkWeb.ListenController do
   # the client can tell backpressure-close from a network drop and immediately
   # reconnect with Last-Event-ID to re-sync the missed events.
   @doc false
-  def overloaded_frame,
-    do: "event: overloaded\ndata: {\"type\":\"overloaded\",\"reason\":\"slow_consumer\"}\n\n"
+  def overloaded_frame, do: overloaded_frame("slow_consumer")
 
-  defp shed(conn) do
-    case chunk(conn, overloaded_frame()) do
+  defp overloaded_frame(reason),
+    do: "event: overloaded\ndata: {\"type\":\"overloaded\",\"reason\":\"#{reason}\"}\n\n"
+
+  defp shed(conn, reason \\ "slow_consumer") do
+    case chunk(conn, overloaded_frame(reason)) do
       {:ok, c} -> c
       _ -> conn
     end
