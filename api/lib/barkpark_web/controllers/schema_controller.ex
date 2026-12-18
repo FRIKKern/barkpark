@@ -4,6 +4,7 @@ defmodule BarkparkWeb.SchemaController do
   alias Barkpark.Content
   alias Barkpark.Content.SchemaDefinition
   alias Barkpark.Content.SchemaUnknownKeys
+  alias Barkpark.Content.SystemTypeShadow
 
   import BarkparkWeb.ScopeHelpers, only: [scope_opts: 1]
 
@@ -81,15 +82,19 @@ defmodule BarkparkWeb.SchemaController do
     #
     # BOTH branches run `validate_fields/1` first, from the same call site, so
     # the validate-only verdict cannot drift from the write's refusal set.
+    # `SystemTypeShadow.check/1` runs before it in both: a customer type may
+    # not take a system type's name (#23079).
     if validate_only?(params) do
-      with :ok <- validate_fields(attrs),
+      with :ok <- SystemTypeShadow.check(attrs),
+           :ok <- validate_fields(attrs),
            {:ok, schema} <- Content.Schema.validate_schema(attrs, dataset, scope_opts(conn)) do
         conn
         |> put_status(:ok)
         |> json(with_key_warnings(Content.serialize_schema_for_sdk(schema), attrs, conn))
       end
     else
-      with :ok <- validate_fields(attrs),
+      with :ok <- SystemTypeShadow.check(attrs),
+           :ok <- validate_fields(attrs),
            {:ok, schema} <- Content.upsert_schema(attrs, dataset, scope_opts(conn)) do
         conn
         |> put_status(:created)
