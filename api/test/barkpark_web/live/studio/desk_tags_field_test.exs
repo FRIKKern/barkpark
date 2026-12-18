@@ -304,6 +304,50 @@ defmodule BarkparkWeb.Studio.DeskTagsFieldTest do
     assert content["kicker"] == "K"
   end
 
+  # R1 review: the held values go in before the unset. A's held
+  # seo.metaTitle is blank and B has stored "Theirs": unset first, seo was
+  # blank and went out as "", the stored title could not be put back into
+  # it, and the save erased B's title.
+  test "the last tag removed beside a held blank subfield keeps the other editor's value", c do
+    view = desk(c)
+
+    {:ok, _} =
+      Content.upsert_document(
+        c.type,
+        %{
+          "doc_id" => "drafts." <> c.id,
+          "title" => "Tagged",
+          "seo" => %{"metaTitle" => "Theirs", "keywords" => ["k1"]}
+        },
+        @dataset
+      )
+
+    _ = render(view)
+
+    :sys.replace_state(view.pid, fn state ->
+      socket = state.socket
+      form = put_in(socket.assigns.editor_form, ["seo", "metaTitle"], "")
+
+      assigns =
+        Map.merge(socket.assigns, %{
+          editor_form: form,
+          editor_dirty: true,
+          editor_unsaved_keys: MapSet.new(["seo"]),
+          doc_conflict: true,
+          editor_clash_fields: ["seo"],
+          editor_held_paths: %{{:text, "seo.metaTitle"} => ["seo", "metaTitle"]}
+        })
+
+      %{state | socket: %{socket | assigns: assigns}}
+    end)
+
+    EditorPost.press_on(view, element(view, ~s(#{@form} button[aria-label="Remove k1"])))
+
+    assert stored(c)["seo"] == %{"metaTitle" => "Theirs"}
+    # A's held words are back in the form after the write.
+    assert :sys.get_state(view.pid).socket.assigns.editor_form["seo"]["metaTitle"] == ""
+  end
+
   test "an array of texts with the tags layout draws and saves as tags, a member list of one too",
        c do
     view = desk(c)

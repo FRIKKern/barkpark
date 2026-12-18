@@ -57,10 +57,14 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Tags do
     end
   end
 
+  # The held values go in before the last tag's unset: an object left blank
+  # by A's held subfield is not blank with B's stored one, and an object
+  # unset to "" first had no key left to put B's value back into.
   defp save(socket, form, key_path, next) do
-    new_form = put(form, key_path, next)
     keys = Enum.take(key_path, 1)
+    new_form = StudioLive.put_value_at(form, key_path, next)
     {new_form, held} = HeldFields.stored(socket, new_form, keys)
+    new_form = unset_empty(new_form, key_path, next)
     saved = socket |> RefusedSave.target(keys) |> Shared.do_autosave(new_form, :array_op)
     {:noreply, saved |> Fields.settle_dirty(keys) |> HeldFields.restore(held)}
   end
@@ -70,7 +74,6 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Tags do
   # reads as "clear it" (`Content.Forms.build_content/2`); a key in an
   # object is posted as the unset marker, and an object left blank outside
   # a row is unset in turn, as TanStack's `write()` does.
-  defp put(form, key_path, []), do: Fields.unset_at(form, key_path)
-
-  defp put(form, key_path, next), do: StudioLive.put_value_at(form, key_path, next)
+  defp unset_empty(form, key_path, []), do: Fields.unset_at(form, key_path)
+  defp unset_empty(form, _key_path, _next), do: form
 end
