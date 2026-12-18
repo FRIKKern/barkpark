@@ -410,7 +410,7 @@ defmodule Barkpark.Content.Papers.WritersRevisionTest do
       :ok
     end
 
-    @covers {Barkpark.CycleFleet, :materialize_release_paper}
+    @covers {Barkpark.CycleFleet, :materialize_paper_locked}
     test "the first materialization leaves one publish row, under the candidate id, with its rev" do
       slug = slug("writers-release")
       doc = released_paper!(slug)
@@ -460,6 +460,33 @@ defmodule Barkpark.Content.Papers.WritersRevisionTest do
 
       assert [] = added(slug, fn -> assert {:error, _} = materialize(cand) end)
       assert Repo.get!(Document, doc.id).rev == doc.rev
+    end
+
+    # Called on its own, outside any transaction: the content update runs
+    # before the revision check, so a conflict must roll it back (#28410).
+    test "a standalone call that hits a conflicting candidate row changes nothing" do
+      slug = slug("writers-release-conflict")
+      base = released_paper!(slug)
+      cand = candidate(base, "released")
+
+      assert [_first] = added(slug, fn -> assert {:ok, _} = materialize(cand) end)
+      :ok = restore(base)
+      before = Repo.get!(Document, base.id)
+      conflicting = %{candidate(base, "other") | id: cand.id}
+
+      refute Repo.in_transaction?()
+
+      assert [] =
+               added(slug, fn ->
+                 assert {:error, :paper_candidate_conflict} =
+                          CycleFleet.materialize_release_paper(conflicting)
+               end)
+
+      after_call = Repo.get!(Document, base.id)
+
+      for field <- [:rev, :current_revision_id, :released_revision_id, :title, :status, :content] do
+        assert Map.get(after_call, field) == Map.get(before, field), "#{field} changed"
+      end
     end
   end
 

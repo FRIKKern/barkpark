@@ -54,7 +54,7 @@ defmodule Barkpark.Content.Papers.Writers do
      "the composite-block migration (--apply); with the update (\"composition-migration\")"},
     {Barkpark.Content.Papers.DoctrineBackfill, :persist, :revision,
      "the doctrine template backfill (--apply); with the update (\"doctrine-backfill\")"},
-    {Barkpark.CycleFleet, :materialize_release_paper, :revision,
+    {Barkpark.CycleFleet, :materialize_paper_locked, :revision,
      "a release Paper; insert_candidate_revision writes one new row with its rev on every " <>
        "accepted write, a re-promotion included (\"publish\")"},
 

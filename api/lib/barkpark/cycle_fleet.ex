@@ -3018,12 +3018,23 @@ defmodule Barkpark.CycleFleet do
     end
   end
 
-  # Public ONLY so `WritersRevisionTest` can drive one materialization, the
-  # first and a re-promotion, without a whole promotion chain (#28410). The
-  # caller holds the transaction; production reaches it through
-  # `materialize_release_papers/2`.
+  # Public ONLY for `WritersRevisionTest` (#28410). Called outside production's
+  # transaction it takes its own, so an error never commits the update.
   @doc false
   def materialize_release_paper(candidate) do
+    if Repo.in_transaction?() do
+      materialize_paper_locked(candidate)
+    else
+      case Repo.transaction(fn ->
+             with {:error, why} <- materialize_paper_locked(candidate), do: Repo.rollback(why)
+           end) do
+        {:ok, result} -> result
+        {:error, reason} -> {:error, reason}
+      end
+    end
+  end
+
+  defp materialize_paper_locked(candidate) do
     document =
       Repo.one(from d in Document, where: d.id == ^candidate.document_id, lock: "FOR UPDATE")
 
@@ -3073,22 +3084,14 @@ defmodule Barkpark.CycleFleet do
 
       {:ok, revision, receipt}
     else
-      false -> {:error, :paper_candidate_stale}
-      {0, _} -> {:error, :paper_candidate_stale}
       {:error, reason} -> {:error, reason}
       _ -> {:error, :paper_candidate_stale}
     end
   end
 
-  # Every accepted materialization is a content write, so it leaves ONE new
-  # revision row of what it wrote, with the row's `rev` (#28410,
-  # `Papers.Writers`). The first materialization of a candidate takes the
-  # candidate's id as the revision id. A candidate already materialized once
-  # (its row is there: the release was rolled back to the base and promoted
-  # again) is a second real write of the same content, so it gets a row of its
-  # own under a fresh id — reusing the old row would leave the write with no
-  # history. Either insert moves `current_revision_id`/`released_revision_id`
-  # to the new row in the bind trigger, and the receipt names that row.
+  # Every materialization writes ONE new revision row with its `rev` (#28410):
+  # under the candidate id the first time, under a fresh id on a re-promotion
+  # after a rollback. The bind trigger moves both pointers to the new row.
   defp insert_candidate_revision(candidate, document) do
     attrs = %{
       document_id: document.id,
@@ -3125,12 +3128,9 @@ defmodule Barkpark.CycleFleet do
     |> Repo.insert()
   end
 
-  # The earlier row is the same candidate when everything it snapshotted
-  # matches; `rev` is left out, since a row written before #28410 has none.
+  # Same candidate when every snapshotted field matches; pre-#28410 rows lack `rev`.
   defp exact_candidate_revision?(revision, attrs) do
-    attrs
-    |> Map.delete(:rev)
-    |> Enum.all?(fn {field, value} -> Map.get(revision, field) == value end)
+    Enum.all?(Map.delete(attrs, :rev), fn {field, value} -> Map.get(revision, field) == value end)
   end
 
   defp legacy_promotion_gate(target, receipt_digest, release_admission, successor_revision) do

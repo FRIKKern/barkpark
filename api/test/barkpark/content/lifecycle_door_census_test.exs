@@ -194,8 +194,7 @@ defmodule Barkpark.Content.LifecycleDoorCensusTest do
       {:system,
        "type:session conversation registry: whitelisted, server-stamped fields; no " <>
          "draft layer, and it never rewrites what a seat published"},
-    "barkpark/cycle_fleet.ex materialize_release_paper/1" => {:system, "cycle fleet ledger"},
-    "barkpark/cycle_fleet.ex insert_candidate_revision/2" => {:system, "cycle fleet ledger"},
+    "barkpark/cycle_fleet.ex materialize_paper_locked/1" => {:system, "cycle fleet ledger"},
     "barkpark/cycle_fleet.ex restore_release_document_in_scope/4" =>
       {:system, "cycle fleet ledger"},
     "barkpark/tasks/internal.ex admitted_fenced_content_write/4" =>
