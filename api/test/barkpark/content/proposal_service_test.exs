@@ -210,7 +210,14 @@ defmodule Barkpark.Content.ProposalServiceTest do
   test "accepts Norwegian clock times but still rejects hosts and addresses" do
     build = &ProposalRows.build(%{"title" => "Old"}, %{rev: "rev"}, ["title"], &1)
 
-    for text <- ["Havlys kl 19.30", "09.00", "kl. 09.00", "19.30–21.00", "Slutt 23.59."] do
+    for text <- [
+          "Havlys kl 19.30",
+          "09.00",
+          "kl. 09.00",
+          "19.30–21.00",
+          "Slutt 23.59.",
+          "(19.30)"
+        ] do
       assert {:ok, [%{"after" => ^text}]} = build.(text)
     end
 
@@ -228,6 +235,10 @@ defmodule Barkpark.Content.ProposalServiceTest do
           "kl 19.30.0",
           "24.00.no",
           "19.30.no",
+          "19.30:8080",
+          "foo:19.30",
+          "19.30-example",
+          "example-19.30",
           "localhost:4000",
           "10.0.0.1:80"
         ] do
