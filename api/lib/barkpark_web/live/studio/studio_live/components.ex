@@ -1190,6 +1190,8 @@ defmodule BarkparkWeb.Studio.StudioLive.Components do
   # Each ref carries a resolved :title (from reverse_referencers) — a row is a
   # <button> when the referencer is navigable (`from_doc_id`), else a static div;
   # both paths show the title, never the raw id. `open-backlink` jumps to it.
+  # The button hands the press answer its title alone with `data-press-name`;
+  # its text runs the title and the type line together (task-8fb536c13c1beb0f).
   attr(:title, :string, required: true)
   attr(:refs, :list, required: true)
   attr(:test_id, :string, required: true)
@@ -1208,6 +1210,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Components do
             phx-value-slug={ref.from_doc_id}
             phx-value-type={ref.type}
             data-test-id="backlink-row"
+            data-press-name={BarkparkWeb.Studio.DocTitle.shown(ref.title) || gettext("Untitled")}
           >
             <span class="bp-doc-backlink__title">{BarkparkWeb.Studio.DocTitle.shown(ref.title) || gettext("Untitled")}</span>
             <span class="bp-doc-backlink__meta">{ref.type} / {ref.via_field}</span>
