@@ -62,6 +62,8 @@ defmodule BarkparkWeb.Components.Fields.CompositeField do
   # dialog routes them to its own buffer (task-19392d1e6fc661e6).
   attr :on_reorder, :string, default: "array_op"
   attr :target, :any, default: nil
+  # A read-only document's object (#26963): its arrays' item menus offer Copy only.
+  attr :read_doc, :boolean, default: false
   # This object's bare field path (`cta`), in the desk only: a subfield's
   # input is then `id="cta.kind"`, as Sanity's Studio names it. nil keeps
   # the `f-…` ids.
@@ -81,6 +83,7 @@ defmodule BarkparkWeb.Components.Fields.CompositeField do
       |> Map.put_new(:plugin_name, "core")
       |> Map.put_new(:path, "")
       |> Map.put_new(:readonly, false)
+      |> Map.put_new(:read_doc, false)
       |> Map.put_new(:bare, false)
       |> Map.put_new(:dataset, "production")
       |> Map.put_new(:scope_prefix, "")
@@ -104,7 +107,7 @@ defmodule BarkparkWeb.Components.Fields.CompositeField do
           field={@field} value={@value} errors={@errors} warnings={@warnings} subfields={@subfields} groups={@groups}
           tabs_id={@tabs_id} path={@path} readonly={@readonly} on_change={@on_change} plugin_name={@plugin_name}
             dataset={@dataset} scope_prefix={@scope_prefix} api_token_raw={@api_token_raw} root={@root} row_mounts={@row_mounts}
-            on_reorder={@on_reorder} target={@target} id_base={@id_base} switch_doc={@switch_doc}
+            on_reorder={@on_reorder} target={@target} id_base={@id_base} switch_doc={@switch_doc} read_doc={@read_doc}
             id_segments={@id_segments}
         />
       <% @depth >= 2 -> %>
@@ -115,7 +118,7 @@ defmodule BarkparkWeb.Components.Fields.CompositeField do
             field={@field} value={@value} errors={@errors} warnings={@warnings} subfields={@subfields} groups={@groups}
             tabs_id={@tabs_id} path={@path} readonly={@readonly} on_change={@on_change} plugin_name={@plugin_name}
             dataset={@dataset} scope_prefix={@scope_prefix} api_token_raw={@api_token_raw} root={@root} row_mounts={@row_mounts}
-            on_reorder={@on_reorder} target={@target} id_base={@id_base} switch_doc={@switch_doc}
+            on_reorder={@on_reorder} target={@target} id_base={@id_base} switch_doc={@switch_doc} read_doc={@read_doc}
             id_segments={@id_segments}
           />
         </details>
@@ -127,7 +130,7 @@ defmodule BarkparkWeb.Components.Fields.CompositeField do
             field={@field} value={@value} errors={@errors} warnings={@warnings} subfields={@subfields} groups={@groups}
             tabs_id={@tabs_id} path={@path} readonly={@readonly} on_change={@on_change} plugin_name={@plugin_name}
             dataset={@dataset} scope_prefix={@scope_prefix} api_token_raw={@api_token_raw} root={@root} row_mounts={@row_mounts}
-            on_reorder={@on_reorder} target={@target} id_base={@id_base} switch_doc={@switch_doc}
+            on_reorder={@on_reorder} target={@target} id_base={@id_base} switch_doc={@switch_doc} read_doc={@read_doc}
             id_segments={@id_segments}
           />
         </fieldset>
@@ -186,6 +189,7 @@ defmodule BarkparkWeb.Components.Fields.CompositeField do
   attr :on_reorder, :string, default: "array_op"
   attr :target, :any, default: nil
   attr :id_base, :string, default: nil
+  attr :read_doc, :boolean, default: false
 
   defp composite_body(assigns) do
     ~H"""
@@ -357,6 +361,7 @@ defmodule BarkparkWeb.Components.Fields.CompositeField do
       plugin_name: assigns.plugin_name,
       path: child_path(assigns.path, sub.name),
       readonly: assigns.readonly,
+      read_doc: Map.get(assigns, :read_doc, false),
       dataset: Map.get(assigns, :dataset) || "production",
       scope_prefix: Map.get(assigns, :scope_prefix) || "",
       api_token_raw: Map.get(assigns, :api_token_raw) || "",
@@ -382,6 +387,7 @@ defmodule BarkparkWeb.Components.Fields.CompositeField do
       plugin_name: assigns.plugin_name,
       path: child_path(assigns.path, sub.name),
       readonly: assigns.readonly,
+      read_doc: Map.get(assigns, :read_doc, false),
       dataset: Map.get(assigns, :dataset) || "production",
       scope_prefix: Map.get(assigns, :scope_prefix) || "",
       api_token_raw: Map.get(assigns, :api_token_raw) || "",

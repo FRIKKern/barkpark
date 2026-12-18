@@ -74,6 +74,71 @@
     items[to].focus();
   });
 
+  // A read-only document's menu (`ArrayItemMenu`, #26963): its fields sit in
+  // a disabled fieldset, where no button can be pressed, so its "…" is a
+  // `role="button"` span (`data-desk-item-menu-opener`, the menu's id) and its
+  // Copy a `role="menuitem"` div. A click, Enter or Space opens and closes
+  // it; an item's own click (Copy's phx-click) runs, then the menu closes.
+  var OPENER = "[data-desk-item-menu-opener]";
+  var shutBy = null;
+
+  function menuOf(el) {
+    return doc.getElementById(el.getAttribute("data-desk-item-menu-opener") || "");
+  }
+
+  function isOpen(menu) {
+    try {
+      return menu.matches(":popover-open");
+    } catch (_e) {
+      return false;
+    }
+  }
+
+  // The press that light-dismisses an open menu is on its opener: that
+  // press's click must not open it again.
+  doc.addEventListener(
+    "pointerdown",
+    function (e) {
+      var o = e.target && e.target.closest ? e.target.closest(OPENER) : null;
+      var menu = o && menuOf(o);
+      shutBy = menu && isOpen(menu) ? o : null;
+    },
+    true
+  );
+
+  doc.addEventListener("click", function (e) {
+    var t = e.target && e.target.closest ? e.target : null;
+    if (!t) return;
+    var o = t.closest(OPENER);
+    if (o) {
+      var menu = menuOf(o);
+      var shut = shutBy === o;
+      shutBy = null;
+      if (!menu || !menu.showPopover) return;
+      if (isOpen(menu)) menu.hidePopover();
+      else if (!shut) menu.showPopover();
+      return;
+    }
+    var item = t.closest('[role="menuitem"]');
+    var owner = item && !item.matches("button, a") ? item.closest(MENU) : null;
+    if (owner && isOpen(owner)) {
+      setTimeout(function () {
+        owner.hidePopover();
+        var back = buttonOf(owner);
+        if (back && back.isConnected) back.focus();
+      }, 0);
+    }
+  });
+
+  doc.addEventListener("keydown", function (e) {
+    if (e.key !== "Enter" && e.key !== " ") return;
+    var t = e.target;
+    if (!t || !t.matches || !(t.matches(OPENER) || (t.matches('[role="menuitem"]') && !t.matches("button, a"))))
+      return;
+    e.preventDefault();
+    t.click();
+  });
+
   // ── The dialog ────────────────────────────────────────────────────────
 
   function shown(el) {
@@ -175,6 +240,16 @@
     true
   );
 
+  // Where the last press began: the dialog itself is its dimmed page.
+  var downOn = null;
+  doc.addEventListener(
+    "pointerdown",
+    function (e) {
+      downOn = e.target;
+    },
+    true
+  );
+
   doc.addEventListener("click", function (e) {
     var t = e.target && e.target.closest ? e.target : null;
     if (!t) return;
@@ -182,8 +257,11 @@
     if (opens) return open(doc.getElementById(opens.getAttribute("data-desk-item-open")));
     var closes = t.closest("[data-desk-item-close]");
     if (closes) return close(closes.closest(DIALOG));
-    // A press on the dimmed page round the dialog closes it.
-    if (t.matches(DIALOG) && t.open) {
+    // A press on the dimmed page round the dialog closes it: one that began
+    // there too, not a text selection begun inside that ended outside.
+    var began = downOn;
+    downOn = null;
+    if (t.matches(DIALOG) && t.open && began === t) {
       var r = t.getBoundingClientRect();
       if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) close(t);
     }

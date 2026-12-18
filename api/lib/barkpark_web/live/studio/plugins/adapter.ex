@@ -110,7 +110,8 @@ defmodule BarkparkWeb.Studio.Plugins.Adapter do
           root: Map.get(assigns, :editor_form),
           # Remounts a row's rich text editor when another row came under it (`RowMounts`).
           row_mounts: RowMounts.drawn(assigns),
-          id_base: id_base
+          id_base: id_base,
+          read_doc: desk_readonly?(assigns)
         })
 
       "arrayOf" ->
@@ -121,6 +122,9 @@ defmodule BarkparkWeb.Studio.Plugins.Adapter do
           warnings: warnings_for(assigns, name),
           on_change: @structured_on_change,
           on_reorder: "array_op",
+          # A read-only desk document (its published version, an old
+          # revision, a viewer): each item's menu offers Copy only (#26963).
+          read_doc: desk_readonly?(assigns),
           plugin_name: plugin,
           path: path,
           switch_doc: PostIdentity.of(%{assigns: assigns}),
@@ -445,4 +449,9 @@ defmodule BarkparkWeb.Studio.Plugins.Adapter do
       {k, v} -> {k, v}
     end)
   end
+
+  defp desk_readonly?(assigns),
+    do:
+      is_binary(Map.get(assigns, :desk_base)) and
+        BarkparkWeb.Studio.Desk.ReadonlyFields.readonly?(assigns)
 end
