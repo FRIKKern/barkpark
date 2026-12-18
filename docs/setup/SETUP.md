@@ -117,9 +117,10 @@ Details worth knowing:
 
 ## Verify it's running
 
-There is **no `/health` endpoint**. The token-free liveness probe is `/api/schemas` — deliberately not token-gated, and the same probe the blue/green deploy health gate and the uptime monitor use. It carries legacy headers (`Deprecation: true` / `Sunset: Wed, 31 Dec 2026 23:59:59 GMT`) and 404s after that sunset; it lists **public** schemas only:
+There is **no `/health` endpoint**. The token-free liveness probe is `/status.json` — the one the blue/green deploy health gate and `deploy/uptime-kuma/README.md` use; a 200 means the server is up and the database answers. `/api/schemas` is also token-free and lists **public** schemas only, but it carries legacy headers (`Deprecation: true` / `Sunset: Wed, 31 Dec 2026 23:59:59 GMT`) and goes away after that sunset (it 404s once a release removes the route):
 
 ```bash
+curl -fsS localhost:4000/status.json | head -c 200
 curl -fsS localhost:4000/api/schemas | head -c 200
 # → [{"name":"author",...}]
 ```
