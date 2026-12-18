@@ -3018,7 +3018,12 @@ defmodule Barkpark.CycleFleet do
     end
   end
 
-  defp materialize_release_paper(candidate) do
+  # Public ONLY so `WritersRevisionTest` can drive one materialization, the
+  # first and a re-promotion, without a whole promotion chain (#28410). The
+  # caller holds the transaction; production reaches it through
+  # `materialize_release_papers/2`.
+  @doc false
+  def materialize_release_paper(candidate) do
     document =
       Repo.one(from d in Document, where: d.id == ^candidate.document_id, lock: "FOR UPDATE")
 
@@ -3061,8 +3066,8 @@ defmodule Barkpark.CycleFleet do
         },
         "after" => %{
           "rev" => candidate.id,
-          "current_revision_id" => candidate.id,
-          "released_revision_id" => candidate.id
+          "current_revision_id" => revision.id,
+          "released_revision_id" => revision.id
         }
       }
 
@@ -3075,6 +3080,15 @@ defmodule Barkpark.CycleFleet do
     end
   end
 
+  # Every accepted materialization is a content write, so it leaves ONE new
+  # revision row of what it wrote, with the row's `rev` (#28410,
+  # `Papers.Writers`). The first materialization of a candidate takes the
+  # candidate's id as the revision id. A candidate already materialized once
+  # (its row is there: the release was rolled back to the base and promoted
+  # again) is a second real write of the same content, so it gets a row of its
+  # own under a fresh id — reusing the old row would leave the write with no
+  # history. Either insert moves `current_revision_id`/`released_revision_id`
+  # to the new row in the bind trigger, and the receipt names that row.
   defp insert_candidate_revision(candidate, document) do
     attrs = %{
       document_id: document.id,
@@ -3086,6 +3100,7 @@ defmodule Barkpark.CycleFleet do
       status: candidate.status,
       content: candidate.content,
       action: "publish",
+      rev: candidate.id,
       workspace_id: document.workspace_id,
       project_id: document.project_id
     }
@@ -3094,32 +3109,28 @@ defmodule Barkpark.CycleFleet do
            from revision in Revision, where: revision.id == ^candidate.id, lock: "FOR SHARE"
          ) do
       nil ->
-        %Revision{}
-        |> Revision.changeset(attrs)
-        |> Ecto.Changeset.put_change(:id, candidate.id)
-        |> Repo.insert()
+        insert_release_revision(attrs, candidate.id)
 
       %Revision{} = revision ->
-        if exact_candidate_revision?(revision, attrs) do
-          {count, _} =
-            Repo.update_all(
-              from(row in Document, where: row.id == ^document.id and row.rev == ^candidate.id),
-              set: [
-                current_revision_id: candidate.id,
-                released_revision_id: candidate.id,
-                updated_at: DateTime.utc_now()
-              ]
-            )
-
-          if count == 1, do: {:ok, revision}, else: {:error, :paper_candidate_stale}
-        else
-          {:error, :paper_candidate_conflict}
-        end
+        if exact_candidate_revision?(revision, attrs),
+          do: insert_release_revision(attrs, Ecto.UUID.generate()),
+          else: {:error, :paper_candidate_conflict}
     end
   end
 
+  defp insert_release_revision(attrs, id) do
+    %Revision{}
+    |> Revision.changeset(attrs)
+    |> Ecto.Changeset.put_change(:id, id)
+    |> Repo.insert()
+  end
+
+  # The earlier row is the same candidate when everything it snapshotted
+  # matches; `rev` is left out, since a row written before #28410 has none.
   defp exact_candidate_revision?(revision, attrs) do
-    Enum.all?(attrs, fn {field, value} -> Map.get(revision, field) == value end)
+    attrs
+    |> Map.delete(:rev)
+    |> Enum.all?(fn {field, value} -> Map.get(revision, field) == value end)
   end
 
   defp legacy_promotion_gate(target, receipt_digest, release_admission, successor_revision) do

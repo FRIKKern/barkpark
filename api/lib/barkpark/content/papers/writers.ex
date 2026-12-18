@@ -55,7 +55,8 @@ defmodule Barkpark.Content.Papers.Writers do
     {Barkpark.Content.Papers.DoctrineBackfill, :persist, :revision,
      "the doctrine template backfill (--apply); with the update (\"doctrine-backfill\")"},
     {Barkpark.CycleFleet, :materialize_release_paper, :revision,
-     "a release Paper; insert_candidate_revision writes its row (\"publish\")"},
+     "a release Paper; insert_candidate_revision writes one new row with its rev on every " <>
+       "accepted write, a re-promotion included (\"publish\")"},
 
     # ── Exempt ──────────────────────────────────────────────────────────────
     {Barkpark.Content.Papers.BlockOps, :fenced_or_plain_paper_update, :exempt,
@@ -83,12 +84,28 @@ defmodule Barkpark.Content.Papers.Writers do
      "fills the derived public_search_vector column; content is not written"},
     {Barkpark.Search.SearchSlots, :fill_batches, :exempt,
      "fills the derived search fold columns; content is not written"},
-    {Barkpark.CycleFleet, :insert_candidate_revision, :exempt,
-     "writes the revision row of materialize_release_paper and points the row at it; no content"},
     {Barkpark.CycleFleet, :restore_release_document_in_scope, :exempt,
      "rolls a release back to the revision row it came from and points current_revision_id at it"},
     {Barkpark.Tenancy.WorkspaceBundle.DatasetRemap, :set_revision_pointers!, :exempt,
      "sets current/released revision pointers after an import; no content"},
+    {Barkpark.Tenancy.WorkspaceBundle, :copy_into, :exempt,
+     "bundle restore (clean import): COPYs the bundle's documents rows into an empty " <>
+       "workspace; the bundle's own revisions member is restored beside them, so history " <>
+       "arrives with the rows"},
+    {Barkpark.Tenancy.WorkspaceBundle, :merge_upsert, :exempt,
+     "bundle import (merge): upserts the bundle's documents rows by key from a staging table; " <>
+       "the revisions member is imported the same way, so history arrives with the rows"},
+    {Barkpark.Tenancy.WorkspaceBundle, :insert_on_conflict, :exempt,
+     "bundle import of the insert_on_conflict members (E3/allowlist rows, first wins); " <>
+       "never the documents member, which is copy-imported"},
+    {Barkpark.Tenancy.WorkspaceBundle.DatasetRemap, :copy_in, :exempt,
+     "bundle import into a new dataset: COPYs the remapped documents rows with their " <>
+       "remapped revisions member in the same import; history arrives with the rows"},
+    {Barkpark.Tenancy.WorkspaceBundle.ImportConfinement.Rows, :insert!, :exempt,
+     "bundle import, confined to the destination workspace: moves staged rows (documents " <>
+       "with their revisions member) into place; history arrives with the rows"},
+    {Barkpark.Tenancy.WorkspaceBundle.ShareLinkStrip, :strip_where!, :exempt,
+     "drops a mediaCollection's shareLink after an import (type = mediaCollection); never a Paper"},
     {Barkpark.Tenancy.WorkspaceBundle.ShareLinkStrip, :put_back!, :exempt,
      "puts a mediaCollection's own shareLink back after an import; never a Paper"},
     {Barkpark.Content.Writer.CollectionShare, :turn_off_draft, :exempt,

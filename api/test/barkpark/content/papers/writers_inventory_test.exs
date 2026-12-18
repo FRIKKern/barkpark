@@ -8,9 +8,10 @@ defmodule Barkpark.Content.Papers.WritersInventoryTest do
   `Writers.update_with_revision`) call whose
   target is a document (`Document.changeset`, `from(d in Document)`,
   `%Document{}`, `insert_all(Document, …)`, or a `Repo.update(changeset)` in a
-  function that took or built a `%Document{}`), or a raw query whose SQL is an
-  `UPDATE` or `INSERT INTO documents`. The write is named by its module and
-  the `def`/`defp` around it.
+  function that took or built a `%Document{}`), or a raw query or COPY stream
+  whose SQL is an `UPDATE`, `INSERT INTO` or `COPY` of `documents`, or of a
+  table named at run time (a bundle import), a staging `qi(tmp)` aside. The
+  write is named by its module and the `def`/`defp` around it.
   """
   use ExUnit.Case, async: true
 
@@ -19,11 +20,15 @@ defmodule Barkpark.Content.Papers.WritersInventoryTest do
   @lib Path.expand("../../../../lib", __DIR__)
 
   @write ~r/Repo\.(update|update!|update_all|insert|insert!|insert_all|insert_or_update|insert_or_update!)\(|Writers\.update_with_revision\(/
-  @query ~r/(Repo|SQL|repo)\.query!?\(/
+  @query ~r/(Repo|SQL|repo)\.(query!?|stream)\(/
   @target ~r/Document\.changeset|\bin Document\b|%Document\{\}\s*\|>|_all\(\s*Document\b/
   @changeset_write ~r/Repo\.(update|insert)!?\(\s*changeset/
   @struct_in_scope ~r/%Document\{|Document\.changeset/
-  @sql ~r/(UPDATE|INSERT INTO)\s+documents\b/i
+  @sql ~r/(UPDATE|INSERT INTO|COPY)\s+(public\.)?"?documents\b/i
+  # SQL whose target table is interpolated (a bundle import names its tables at
+  # run time): it can write `documents`, so it counts. A staging temp table
+  # (`qi(tmp)`) is not a documents write.
+  @dynamic_sql ~r/(UPDATE|INSERT INTO|COPY)\s+#\{(?!qi\(tmp\)\})/i
   @def ~r/^\s*defp?\s+([a-z_][a-zA-Z0-9_?!]*)/
   @module ~r/^\s*defmodule\s+([A-Z][\w.]*)\s+do/
   @attr ~r/^\s*@([a-z_]\w*)\s+(~S)?"""/
@@ -94,6 +99,7 @@ defmodule Barkpark.Content.Papers.WritersInventoryTest do
     sql? =
       Regex.match?(@query, line) and
         (Regex.match?(@sql, slice(lines, max(start, i - 15), i + 15)) or
+           Regex.match?(@dynamic_sql, slice(lines, start, i + 3)) or
            Enum.any?(sql_attrs, &String.contains?(slice(lines, start, i + 2), "@" <> &1)))
 
     ecto? or sql?
@@ -149,8 +155,31 @@ defmodule Barkpark.Content.Papers.WritersInventoryTest do
     end
     """)
 
+    File.write!(Path.join(dir, "bundle_writer.ex"), """
+    defmodule Barkpark.Tenancy.NewBundle do
+      defp copy_docs, do: SQL.stream(Repo, "COPY documents FROM STDIN", [])
+
+      defp copy_table(table, cols) do
+        Ecto.Adapters.SQL.stream(Repo, "COPY \#{qi(table)} (\#{cols}) FROM STDIN", [])
+      end
+
+      defp move(table, tmp) do
+        Repo.query!(
+          "INSERT INTO \#{qi(table)} SELECT * FROM \#{qi(tmp)}",
+          []
+        )
+      end
+
+      defp stage(tmp), do: Repo.query!("COPY \#{qi(tmp)} FROM STDIN", [])
+    end
+    """)
+
     found = scan(dir)
     assert MapSet.member?(found, {"Barkpark.Content.Papers.NewWriter", "stamp"})
+    assert MapSet.member?(found, {"Barkpark.Tenancy.NewBundle", "copy_docs"})
+    assert MapSet.member?(found, {"Barkpark.Tenancy.NewBundle", "copy_table"})
+    assert MapSet.member?(found, {"Barkpark.Tenancy.NewBundle", "move"})
+    refute MapSet.member?(found, {"Barkpark.Tenancy.NewBundle", "stage"})
     refute MapSet.subset?(found, registered())
   end
 end
