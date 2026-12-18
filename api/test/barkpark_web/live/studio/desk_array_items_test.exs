@@ -81,6 +81,22 @@ defmodule BarkparkWeb.Studio.DeskArrayItemsTest do
             %{"name" => "notes", "title" => "Notes", "type" => "string"},
             links,
             %{
+              "name" => "seo",
+              "title" => "SEO",
+              "type" => "composite",
+              "fields" => [
+                %{
+                  "name" => "links",
+                  "title" => "SEO links",
+                  "type" => "arrayOf",
+                  "of" => %{
+                    "type" => "composite",
+                    "fields" => [%{"name" => "label", "title" => "Label", "type" => "string"}]
+                  }
+                }
+              ]
+            },
+            %{
               "name" => "cards",
               "title" => "Cards",
               "type" => "arrayOf",
@@ -106,7 +122,12 @@ defmodule BarkparkWeb.Studio.DeskArrayItemsTest do
     {:ok, _} =
       Content.create_document(
         type,
-        %{"doc_id" => id, "title" => "Items", "links" => @links},
+        %{
+          "doc_id" => id,
+          "title" => "Items",
+          "links" => @links,
+          "seo" => %{"links" => [%{"_key" => "s1", "label" => "Nested link"}]}
+        },
         @dataset
       )
 
@@ -374,6 +395,52 @@ defmodule BarkparkWeb.Studio.DeskArrayItemsTest do
     assert [_, _, %{"kind" => "docLink", "_key" => key}] = links(c)
     assert_push_event(view, "desk:item-open", %{path: "doc[links]", index: 2})
     refute has_element?(view, ~s(#{item(key)} > dialog [name="doc[links][2].url"]))
+  end
+
+  # #26963 (from #26813's review): a press that names no item, no index and
+  # no key, is not read as item 0.
+  test "Duplicate and the adds with no index and no key change nothing", c do
+    view = desk(c)
+
+    for action <- ~w(duplicate add-before add-after) do
+      control = element(view, menu_item("l1", action))
+      render_click(control, Map.merge(EditorPost.mark(view), %{"index" => "", "key" => ""}))
+      assert links(c) == @links, action
+    end
+
+    # CONTROL: the same press naming item 0 by its place is written.
+    view
+    |> element(menu_item("l1", "duplicate"))
+    |> render_click(Map.merge(EditorPost.mark(view), %{"index" => "0", "key" => ""}))
+
+    assert [%{"_key" => "l1"}, %{"title" => "Sanity docs"}, %{"_key" => "l2"}] = links(c)
+  end
+
+  test "the open draft's item menu keeps its writes", c do
+    view = desk(c)
+    assert has_element?(view, ~s|#{item("l1")} button.dk-item-menu-button:not([disabled])|)
+    refute has_element?(view, ~s(#{item("l1")} [data-desk-item-menu-opener]))
+
+    for action <- ~w(remove copy duplicate add-before add-after),
+        do: assert(has_element?(view, menu_item("l1", action)), action)
+  end
+
+  # #26963: Sanity's path is a list of segments, `["seo", "links", {_key}]`,
+  # not the dotted name `"seo.links"`.
+  test "a nested item's Copy carries Sanity's path segments", c do
+    view = desk(c)
+    nested = ~s(#{@form} li[data-item-path='seo.links[_key=="s1"]'] [role="menu"])
+
+    view
+    |> element(~s(#{nested} [data-desk-item-action="copy"]))
+    |> render_click(%{"field" => "seo"})
+
+    assert_push_event(view, "desk:field-copied", %{field: "seo", json: json})
+
+    assert %{
+             "valuePath" => ["seo", "links", %{"_key" => "s1"}],
+             "value" => [%{"_key" => "s1", "label" => "Nested link"}]
+           } = Jason.decode!(json)
   end
 
   test "an item's Copy is a read for the capability gate; the menu's writes stay array_op" do

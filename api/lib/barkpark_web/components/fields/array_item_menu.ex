@@ -27,6 +27,13 @@ defmodule BarkparkWeb.Components.Fields.ArrayItemMenu do
   reads for that (`data-desk-field`, `data-desk-copy-failed`), and the item
   carries `data-desk-field-copy`, so the clipboard write starts in the click
   as it does for a field.
+
+  A READ-ONLY DOCUMENT (`readonly`, or the desk's published version, an old
+  revision or a viewer, `Desk.ReadonlyFields`) keeps the menu with Copy only:
+  a read stays reachable, and no write is drawn. Those fields sit in a
+  disabled fieldset, where no button can be pressed, so the "…" there is a
+  `role="button"` span and Copy a `role="menuitem"` div; `bp-desk-array-menu.js`
+  opens and closes that menu (`data-desk-item-menu-opener`).
   """
   use Phoenix.Component
   use Gettext, backend: BarkparkWeb.Gettext
@@ -65,7 +72,16 @@ defmodule BarkparkWeb.Components.Fields.ArrayItemMenu do
       )
 
     ~H"""
-    <div class="dk-item-actions">
+    <.read_menu
+      :if={@readonly}
+      button_id={@button_id}
+      menu_id={@menu_id}
+      field={@field}
+      path={@path}
+      index={@index}
+      key={@key}
+    />
+    <div :if={!@readonly} class="dk-item-actions">
       <button
         type="button"
         id={@button_id}
@@ -76,7 +92,6 @@ defmodule BarkparkWeb.Components.Fields.ArrayItemMenu do
         aria-label={gettext("Item actions")}
         data-tip={gettext("Show more")}
         data-tip-side="right"
-        disabled={@readonly}
         phx-mounted={JS.ignore_attributes(["aria-expanded", "style"])}
       ><BarkparkWeb.Icons.desk_icon name="ellipsis-horizontal" size={21} /></button>
       <div
@@ -169,6 +184,59 @@ defmodule BarkparkWeb.Components.Fields.ArrayItemMenu do
           phx-value-open="item"
           data-desk-item-action="add-after"
         >{gettext("Add item after")}</Menu.item>
+      </div>
+    </div>
+    """
+  end
+
+  attr :button_id, :string, required: true
+  attr :menu_id, :string, required: true
+  attr :field, :string, required: true
+  attr :path, :string, required: true
+  attr :index, :integer, required: true
+  attr :key, :string, default: nil
+
+  # A read-only document's menu: Copy only, drawn of elements a disabled
+  # fieldset leaves pressable (`bp-desk-array-menu.js` opens it).
+  defp read_menu(assigns) do
+    ~H"""
+    <div class="dk-item-actions">
+      <span
+        role="button"
+        tabindex="0"
+        id={@button_id}
+        class="icon-btn dk-item-menu-button"
+        aria-haspopup="menu"
+        aria-expanded="false"
+        aria-controls={@menu_id}
+        aria-label={gettext("Item actions")}
+        data-tip={gettext("Show more")}
+        data-tip-side="right"
+        data-desk-item-menu-opener={@menu_id}
+        phx-mounted={JS.ignore_attributes(["aria-expanded", "style"])}
+      ><BarkparkWeb.Icons.desk_icon name="ellipsis-horizontal" size={21} /></span>
+      <div
+        id={@menu_id}
+        popover
+        role="menu"
+        aria-labelledby={@button_id}
+        class="dk-item-menu dk-menu"
+        data-desk-item-menu
+        data-desk-field={@field}
+        data-desk-copy-failed={gettext("Could not copy to the clipboard")}
+        data-desk-unavailable={gettext("Copy and paste did not load. Reload the page.")}
+      >
+        <div
+          role="menuitem"
+          tabindex="-1"
+          class="dk-menu-item"
+          phx-click="desk-item-copy"
+          phx-value-path={@path}
+          phx-value-index={@index}
+          phx-value-key={@key}
+          data-desk-field-copy
+          data-desk-item-action="copy"
+        >{gettext("Copy")}<span class="dk-menu-icon" aria-hidden="true"><BarkparkWeb.Icons.desk_icon name="copy" size={21} /></span></div>
       </div>
     </div>
     """

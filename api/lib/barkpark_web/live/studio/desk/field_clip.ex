@@ -141,9 +141,21 @@ defmodule BarkparkWeb.Studio.Desk.FieldClip do
   under the array's signature, marked to be appended (the TanStack Studio's
   `copyItem`), so a Paste field on an array of that kind adds it at the end
   with a new `_key` (`Handlers.FieldPaste`).
+
+  `at` is the array's path as Sanity's path segments, `["seo", "links"]` for
+  a list inside an object, a parent item by its `_key` (`%{"_key" => "s1"}`)
+  or else its place (#26963); by default the field's own name. The item is
+  its last segment: its `_key`, or else its place.
   """
-  @spec item_copy(map(), term(), non_neg_integer(), String.t() | nil, String.t() | nil) :: copy()
-  def item_copy(%{"name" => name} = field, item, index, doc_id, doc_type) do
+  @spec item_copy(
+          map(),
+          term(),
+          non_neg_integer(),
+          String.t() | nil,
+          String.t() | nil,
+          [String.t() | non_neg_integer() | map()] | nil
+        ) :: copy()
+  def item_copy(%{"name" => name} = field, item, index, doc_id, doc_type, at \\ nil) do
     sig = sig(field)
     step = if is_map(item) and is_binary(item["_key"]), do: %{"_key" => item["_key"]}, else: index
 
@@ -153,7 +165,7 @@ defmodule BarkparkWeb.Studio.Desk.FieldClip do
       "documentType" => doc_type,
       "isDocument" => false,
       "schemaTypeName" => sanity_type(sig),
-      "valuePath" => [name, step],
+      "valuePath" => (at || [name]) ++ [step],
       "value" => [item],
       "patchType" => "append",
       "barkpark" => %{
