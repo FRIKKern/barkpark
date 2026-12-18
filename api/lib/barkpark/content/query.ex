@@ -19,7 +19,7 @@ defmodule Barkpark.Content.Query do
   import Ecto.Query
   alias Barkpark.Repo
   alias Barkpark.Content.{BoundBodyQuery, Document, DraftId, Schema, TagDocsPage, Today}
-  alias Barkpark.Content.Query.{DraftShadow, Order, ReferenceHop, StructuralReferences}
+  alias Barkpark.Content.Query.{BodyLinks, DraftShadow, Order, ReferenceHop, StructuralReferences}
 
   import Barkpark.Content.WriteScope, only: [scope_to_dataset: 3]
 
@@ -1055,7 +1055,7 @@ defmodule Barkpark.Content.Query do
       matches =
         case field["type"] do
           "richText" ->
-            body_link_match(name, dynamic(type(^asset_ids, {:array, :string})))
+            BodyLinks.matches(name, dynamic(type(^asset_ids, {:array, :string})))
 
           "reference" ->
             dynamic(
@@ -1148,7 +1148,7 @@ defmodule Barkpark.Content.Query do
         cond do
           field["type"] == "richText" ->
             ids = [pub_id, draft_id]
-            body_link_match(name, dynamic(type(^ids, {:array, :string})))
+            BodyLinks.matches(name, dynamic(type(^ids, {:array, :string})))
 
           field["type"] == "reference" ->
             dynamic(
@@ -1227,38 +1227,6 @@ defmodule Barkpark.Content.Query do
     end)
   end
 
-  # Match the two BlockOps.field_blocks shapes. As in Edges.wikilink_target,
-  # a picker id takes precedence over the displayed target.
-  defp body_link_match(name, ids) do
-    dynamic(
-      [d],
-      fragment(
-        ~S"""
-        EXISTS (
-          SELECT 1
-          FROM jsonb_path_query(
-            CASE WHEN jsonb_typeof(?->?) = 'array' THEN ?->? ELSE ?->?->'blocks' END,
-            'strict $.** \? (exists(@._ref) || @.type == "wikilink")'
-          ) AS links(node)
-          CROSS JOIN LATERAL (SELECT CASE WHEN jsonb_typeof(node->'attrs') = 'object'
-                                          THEN node->'attrs' ELSE node END AS attrs) AS link
-          WHERE COALESCE(NULLIF(node->>'_ref', ''),
-                         NULLIF(attrs->>'docId', ''),
-                         NULLIF(attrs->>'doc_id', ''),
-                         attrs->>'target') = ANY(?)
-        )
-        """,
-        d.content,
-        ^name,
-        d.content,
-        ^name,
-        d.content,
-        ^name,
-        ^ids
-      )
-    )
-  end
-
   @ref_target "__bp_ref_target__"
   @ref_target_draft "__bp_ref_target_draft__"
 
@@ -1305,43 +1273,59 @@ defmodule Barkpark.Content.Query do
   end
 
   defp count_holders_of_type(schema, ids, dataset, templates, opts) do
-    probe =
-      Enum.reduce(templates, dynamic(false), fn
-        {:body, name}, acc ->
-          ids =
-            dynamic(
-              fragment(
-                "ARRAY[?::text, 'drafts.' || ?::text]",
-                parent_as(:target).id,
-                parent_as(:target).id
-              )
-            )
-
-          match = body_link_match(name, ids)
-          dynamic([d], ^acc or ^match)
-
-        template, acc ->
-          dynamic(
-            [d],
-            ^acc or
-              fragment(
-                "? @> replace(replace(?, ?, to_jsonb(?::text)::text), ?, to_jsonb('drafts.' || ?::text)::text)::jsonb",
-                d.content,
-                ^template,
-                ^~s("#{@ref_target}"),
-                parent_as(:target).id,
-                ^~s("#{@ref_target_draft}"),
-                parent_as(:target).id
-              )
-          )
-      end)
-
-    holders =
+    scoped =
       schema.name
       |> base_query(dataset, %{}, opts)
       |> Barkpark.Content.Scope.scope_to_owner(Keyword.get(opts, :caller_context))
       |> restrict_to_visible_types(dataset, opts)
       |> maybe_require_published(opts)
+
+    {bodies, probes} = Enum.split_with(templates, &match?({:body, _}, &1))
+
+    pairs =
+      case {bodies, probes} do
+        {[], _} ->
+          containment_pairs(scoped, ids, probes)
+
+        {_, []} ->
+          BodyLinks.pairs(scoped, ids, bodies)
+
+        _ ->
+          body_pairs = BodyLinks.pairs(scoped, ids, bodies)
+          containment_pairs(scoped, ids, probes) |> union_all(^body_pairs)
+      end
+
+    from(p in subquery(pairs),
+      group_by: p.id,
+      select: {p.id, count(p.doc, :distinct)}
+    )
+    # Unnamed, so Postgres plans each run for the probes it is sent. A named
+    # statement turns generic on its sixth run, cannot see which index entries
+    # a containment value selects, and scans the type: over 18,000 products
+    # 100 ids went from 45 ms to past the 45 s pool timeout.
+    |> Repo.all(prepare: :unnamed)
+  end
+
+  defp containment_pairs(scoped, ids, templates) do
+    probe =
+      Enum.reduce(templates, dynamic(false), fn template, acc ->
+        dynamic(
+          [d],
+          ^acc or
+            fragment(
+              "? @> replace(replace(?, ?, to_jsonb(?::text)::text), ?, to_jsonb('drafts.' || ?::text)::text)::jsonb",
+              d.content,
+              ^template,
+              ^~s("#{@ref_target}"),
+              parent_as(:target).id,
+              ^~s("#{@ref_target_draft}"),
+              parent_as(:target).id
+            )
+        )
+      end)
+
+    holders =
+      scoped
       |> where(
         [d],
         fragment("regexp_replace(?, '^drafts\\.', '')", d.doc_id) != parent_as(:target).id
@@ -1353,14 +1337,8 @@ defmodule Barkpark.Content.Query do
       as: :target,
       inner_lateral_join: h in subquery(holders),
       on: true,
-      group_by: t.id,
-      select: {t.id, count(h.doc, :distinct)}
+      select: %{id: t.id, doc: h.doc}
     )
-    # Unnamed, so Postgres plans each run for the probes it is sent. A named
-    # statement turns generic on its sixth run, cannot see which index entries
-    # a containment value selects, and scans the type: over 18,000 products
-    # 100 ids went from 45 ms to past the 45 s pool timeout.
-    |> Repo.all(prepare: :unnamed)
   end
 
   # A body field or containment JSON for each declared reference position the caller may
