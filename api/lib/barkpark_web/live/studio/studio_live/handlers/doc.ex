@@ -344,10 +344,15 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Doc do
     {:noreply, assign(socket, show_unpublish_guard: false, unpublish_refs: [])}
   end
 
+  # The confirm counts only while the dialog is open and the document is
+  # still published, as the dialog showed it (#26387). Otherwise the
+  # `disconnect` would rewrite the referrers of a document that stays put.
   def confirm_unpublish(params, socket) do
     doc = socket.assigns[:editor_doc]
+    type = socket.assigns[:editor_type]
 
-    if doc && socket.assigns[:editor_type] do
+    if doc && type && socket.assigns[:show_unpublish_guard] == true &&
+         published?(socket, doc, type) do
       disconnect? = params["disconnect"] == "true"
 
       disconnect =
@@ -383,6 +388,18 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Doc do
     else
       {:noreply, assign(socket, show_unpublish_guard: false, unpublish_refs: [])}
     end
+  end
+
+  defp published?(socket, doc, type) do
+    match?(
+      {:ok, %{status: "published"}},
+      Content.get_document(
+        Content.published_id(doc.doc_id),
+        type,
+        socket.assigns.dataset,
+        ScopeHelpers.scope_opts(socket)
+      )
+    )
   end
 
   defp confirms_referenced_unpublish?(socket) do

@@ -107,7 +107,15 @@ defmodule BarkparkWeb.Studio.ReadOnlySeatWriteGateTest do
   defp fire(view, "autosave"),
     do: BarkparkWeb.EditorPost.change(view, %{"doc" => %{"title" => "After"}})
 
+  # A confirm counts only from its open dialog (#26387): open it first.
+  defp fire(view, "confirm-delete"), do: fire_from(view, "delete-doc", "confirm-delete")
+  defp fire(view, "confirm-unpublish"), do: fire_from(view, "unpublish", "confirm-unpublish")
   defp fire(view, event), do: BarkparkWeb.EditorPost.press(view, event)
+
+  defp fire_from(view, opener, confirm) do
+    BarkparkWeb.EditorPost.press(view, opener)
+    BarkparkWeb.EditorPost.press(view, confirm)
+  end
 
   # Every write event, fired by a read-only custom role (refused, nothing
   # changes) and by a `member` (the change lands). The member half is what

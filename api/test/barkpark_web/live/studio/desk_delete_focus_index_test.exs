@@ -147,6 +147,7 @@ defmodule BarkparkWeb.Studio.DeskDeleteFocusIndexTest do
 
     other = List.last(c.ids)
 
+    BarkparkWeb.EditorPost.press(view, "delete-doc")
     BarkparkWeb.EditorPost.press(view, "confirm-delete", %{"id" => other, "index" => "3"})
     assert_push_event(view, "bp:focus-after-delete", %{id: ^id})
     refute exists?(c, id)

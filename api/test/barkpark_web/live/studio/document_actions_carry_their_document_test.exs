@@ -136,6 +136,10 @@ defmodule BarkparkWeb.Studio.DocumentActionsCarryTheirDocumentTest do
   defp params("restore-revision", c, id), do: %{"id" => revision(c, id)}
   defp params(_event, _c, _id), do: %{}
 
+  defp opener("confirm-delete"), do: "delete-doc"
+  defp opener("confirm-unpublish"), do: "unpublish"
+  defp opener(_event), do: nil
+
   # What the page and the store hold: a press that did nothing leaves it.
   defp held(c, view), do: {rows(c), dialog?(view), flash(view)}
 
@@ -199,6 +203,8 @@ defmodule BarkparkWeb.Studio.DocumentActionsCarryTheirDocumentTest do
         of_a = rows_of(c, c.a)
         before = {rows(c), dialog?(view)}
 
+        # A confirm counts only from its open dialog (#26387).
+        if opener = opener(@event), do: EditorPost.press(view, opener)
         EditorPost.press(view, @event, params(@event, c, c.b))
         render(view)
 

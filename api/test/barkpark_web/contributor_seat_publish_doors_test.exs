@@ -398,6 +398,7 @@ defmodule BarkparkWeb.ContributorSeatPublishDoorsTest do
       {:ok, view, _} = live(conn, scoped_studio("/d/#{@dataset}/studio/#{@type_name}/#{id}"))
 
       referrer = referrer!(id)
+      EditorPost.press(view, "delete-doc")
       render_hook(view, "confirm-delete", Map.put(EditorPost.mark(view), "disconnect", "true"))
       assert {:ok, disconnected} = Content.get_document(referrer.doc_id, @type_name, @dataset)
       assert disconnected.content == Map.delete(referrer.content, "link")
