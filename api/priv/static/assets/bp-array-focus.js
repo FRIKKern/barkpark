@@ -612,6 +612,12 @@
 // confirm of each one's dialog). Their controls are outside the form, and
 // a sheet or a paper has no editor form, so the page carries the open
 // document's mark once more (`#bp-doc`), read when there is no form.
+//
+// task-368a66776be34e00: so are a rich-text object dialog's Save, Remove
+// and list buttons, a schema's own action and its dialog's steps. The
+// rich-text hooks (`pt-*`, `field-block-ops`) push their events from
+// script and put `BarkparkDocMark()` in the payload themselves; they are
+// listed for a control that names them.
 (function () {
   "use strict";
 
@@ -621,7 +627,11 @@
     "publish", "unpublish", "confirm-unpublish", "delete-doc", "confirm-delete", "discard-draft",
     "confirm-discard", "duplicate-doc", "restore-revision", "ask-restore-revision",
     "confirm-restore-revision", "paper-publish", "desk-field-revert",
-    "tree_node_select", "tree_node_clear"
+    "tree_node_select", "tree_node_clear",
+    "object-dialog-save", "object-dialog-remove", "object-dialog-array-op",
+    "schema_action", "confirm-modal-dryrun", "confirm-modal-real",
+    "pt-block-open", "pt-block-insert", "pt-def-open", "pt-def-insert",
+    "pt-inline-open", "pt-inline-insert", "field-block-ops"
   ];
 
   // Whether a binding (an event name, or LiveView's JSON commands) sends one.

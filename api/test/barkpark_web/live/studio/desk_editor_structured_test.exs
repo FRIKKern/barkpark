@@ -538,7 +538,7 @@ defmodule BarkparkWeb.Studio.DeskEditorStructuredTest do
         dialog = ~s(#bp-object-dialog[role="dialog"][data-object-key="#{key}"])
 
         assert_open = fn ->
-          render_hook(view, "pt-block-open", %{"field" => "notes", "key" => key})
+          BarkparkWeb.EditorPost.push(view, "pt-block-open", %{"field" => "notes", "key" => key})
           assert has_element?(view, dialog), "The Portable Text block must open its own dialog"
         end
 
@@ -562,7 +562,7 @@ defmodule BarkparkWeb.Studio.DeskEditorStructuredTest do
         canvas = ~s(#{@form} [phx-hook="BarkparkFieldCanvas"])
         [rev] = attrs(view, canvas, "data-document-rev")
 
-        render_hook(view, "field-block-ops", %{
+        BarkparkWeb.EditorPost.push(view, "field-block-ops", %{
           "field" => "canvas",
           "if_rev" => rev,
           "ops" => [

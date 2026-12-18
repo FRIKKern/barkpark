@@ -99,6 +99,9 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.FieldBlocks do
 
   def field_block_ops(params, socket), do: reply(socket, params, false)
 
+  @doc "The answer to ops the socket would not run: not saved."
+  def refused(params, socket), do: reply(socket, params, false)
+
   defp reply(socket, params, saved, rev \\ nil) do
     payload = %{saved: saved, request_id: is_map(params) && params["request_id"]}
     payload = if saved, do: Map.put(payload, :rev, rev), else: payload

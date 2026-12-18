@@ -70,6 +70,14 @@ defmodule BarkparkWeb.EditorPost do
   def press(view, event, params \\ %{}, marks \\ nil) when is_binary(event),
     do: render_click(view, event, Map.merge(doc(view, marks), params))
 
+  @doc """
+  An event a hook pushes from script (the rich-text editor's `pt-*`, a field
+  canvas's `field-block-ops`), with the page's mark in its payload as the
+  hook puts it there.
+  """
+  def push(view, event, params \\ %{}, marks \\ nil) when is_binary(event),
+    do: render_hook(view, event, Map.merge(doc(view, marks), params))
+
   @doc "The same press on a control of the page: an `element/3` of `view`."
   def press_on(view, %Phoenix.LiveViewTest.Element{} = control, marks \\ nil),
     do: render_click(control, doc(view, marks))

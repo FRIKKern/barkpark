@@ -487,7 +487,7 @@ defmodule BarkparkWeb.Studio.StudioPortableTextVocabularyTest do
         ~s(<span data-pt-def="#{key}">editable sentence</span>)
       )
 
-    render_hook(view, "pt-def-insert", %{
+    BarkparkWeb.EditorPost.push(view, "pt-def-insert", %{
       "field" => field,
       "type" => type,
       "key" => key,
@@ -584,7 +584,7 @@ defmodule BarkparkWeb.Studio.StudioPortableTextVocabularyTest do
     test "a stored annotation opens with its fields and saves by its _key",
          %{conn: conn, ws: ws, proj: proj, scope: scope} do
       {:ok, view, _html} = live(conn, doc_path(ws, proj))
-      render_hook(view, "pt-def-open", %{"field" => "docBody", "key" => "dbm1"})
+      BarkparkWeb.EditorPost.push(view, "pt-def-open", %{"field" => "docBody", "key" => "dbm1"})
       assert has_element?(view, ~s(#bp-object-dialog[data-object-key="dbm1"]))
 
       view
@@ -604,7 +604,7 @@ defmodule BarkparkWeb.Studio.StudioPortableTextVocabularyTest do
       scope: scope
     } do
       {:ok, view, _html} = live(conn, doc_path(ws, proj))
-      render_hook(view, "pt-def-open", %{"field" => "cardText", "key" => "ctm1"})
+      BarkparkWeb.EditorPost.push(view, "pt-def-open", %{"field" => "cardText", "key" => "ctm1"})
       view |> element("[data-object-dialog-remove]") |> render_click()
       assert_push_event(view, "bp:pt-def-remove", %{key: "ctm1"})
 
@@ -619,7 +619,7 @@ defmodule BarkparkWeb.Studio.StudioPortableTextVocabularyTest do
       {:ok, view, _html} = live(conn, doc_path(ws, proj))
       html = PortableText.to_html(stored!(scope)["simpleBlockContent"])
 
-      render_hook(view, "pt-def-insert", %{
+      BarkparkWeb.EditorPost.push(view, "pt-def-insert", %{
         "field" => "simpleBlockContent",
         "type" => "link",
         "key" => "nope0001",
@@ -646,7 +646,7 @@ defmodule BarkparkWeb.Studio.StudioPortableTextVocabularyTest do
         |> PortableText.to_html()
         |> String.replace("sits here.", "sits here." <> placeholder)
 
-      render_hook(view, "pt-inline-insert", %{
+      BarkparkWeb.EditorPost.push(view, "pt-inline-insert", %{
         "field" => "docBody",
         "type" => "docInlineImage",
         "key" => key,
@@ -674,7 +674,9 @@ defmodule BarkparkWeb.Studio.StudioPortableTextVocabularyTest do
     test "a stored inline object opens and saves by its _key",
          %{conn: conn, ws: ws, proj: proj, scope: scope} do
       {:ok, view, _html} = live(conn, doc_path(ws, proj))
-      render_hook(view, "pt-inline-open", %{"field" => "docBody", "key" => "dbi1"})
+
+      BarkparkWeb.EditorPost.push(view, "pt-inline-open", %{"field" => "docBody", "key" => "dbi1"})
+
       assert has_element?(view, ~s(#bp-object-dialog[data-object-type="docBreak"]))
 
       view
