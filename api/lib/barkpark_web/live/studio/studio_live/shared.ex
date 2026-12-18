@@ -639,7 +639,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
              schema,
              Map.drop(posted, untouched),
              socket.assigns.dataset,
-             RemoteValues.write_opts(socket) ++ hook_opts(socket)
+             RemoteValues.write_opts(socket) ++ hook_opts(socket) ++ NewDoc.write_opts(socket)
            ) do
         {:ok, saved_doc, errs} ->
           ensure_sanity_image_assets(socket, schema, saved_doc)

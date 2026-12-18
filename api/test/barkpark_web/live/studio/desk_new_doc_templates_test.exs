@@ -3,21 +3,30 @@ defmodule BarkparkWeb.Studio.DeskNewDocTemplatesTest do
   The desk's templates (`desk.templates`, `Desk.NewDoc`) and the navbar's
   Create new (`Desk.NewDocMenu`), from the review of #26970: a template's
   value stores only declared fields, a template id is offered once, the
-  navbar lists only the types its user may create, and a second tab's write
-  of a document the first tab stored is no new document for the quota.
-  Each stored-row check reads the row back from the database.
+  navbar lists only the types its user may create (its write tier and its
+  grants for each type), a second tab's write of a draft the first tab
+  stored is no new document for the quota, and a write that inserts a draft
+  row (the first tab published, so no draft is left) needs room, asked
+  again in the write's transaction. Each stored-row check reads the row back
+  from the database.
   """
   use BarkparkWeb.ConnCase, async: false
 
   import Ecto.Query
   import Phoenix.LiveViewTest
+  import Barkpark.AccessFixtures
+  import Barkpark.TenancyFixtures
 
+  alias Barkpark.Accounts
   alias Barkpark.Auth
   alias Barkpark.Content
+  alias Barkpark.Content.CallerContext
   alias Barkpark.Repo
   alias Barkpark.Tenancy
   alias Barkpark.Tenancy.Quota
   alias BarkparkWeb.EditorPost
+  alias BarkparkWeb.Studio.Desk.NewDocMenu
+  alias BarkparkWeb.Studio.StudioLive.Shared
 
   @dataset "production"
   @uuid "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
@@ -42,6 +51,7 @@ defmodule BarkparkWeb.Studio.DeskNewDocTemplatesTest do
                   "_type" => "ndt_other",
                   "_rev" => "ndt-rev",
                   "_createdAt" => "2020-01-01T00:00:00Z",
+                  "_updatedAt" => "2020-01-02T00:00:00Z",
                   "bogus" => "not a field",
                   "summary" => "From the template"
                 }
@@ -67,6 +77,7 @@ defmodule BarkparkWeb.Studio.DeskNewDocTemplatesTest do
      conn: Plug.Test.init_test_session(conn, %{"api_token" => raw}),
      token: token,
      ws: ws,
+     proj: proj,
      base: "/w/#{ws.slug}/p/#{proj.slug}/d/#{@dataset}/studio/_desk",
      post: post,
      n: n}
@@ -122,7 +133,7 @@ defmodule BarkparkWeb.Studio.DeskNewDocTemplatesTest do
     row = Repo.one!(from d in Content.Document, where: d.doc_id == ^"drafts.#{id}")
     assert row.content["summary"] == "From the template"
 
-    for key <- ~w(_id _type _rev _createdAt bogus) do
+    for key <- ~w(_id _type _rev _createdAt _updatedAt bogus) do
       refute Map.has_key?(row.content, key), "#{key} was stored: #{inspect(row.content)}"
     end
 
@@ -163,7 +174,52 @@ defmodule BarkparkWeb.Studio.DeskNewDocTemplatesTest do
     refute has_element?(reader, ~s(#dk-new-doc [role="option"]))
   end
 
-  test "a second tab's write of a new document the first stored needs no quota room", c do
+  test "the navbar's Create new lists a type its grant may create, not one it may not", c do
+    # A grantee's socket, as `LiveScope` leaves it: the write tier lets it
+    # write, and its write grant names one type. The desk offers both types.
+    ws = create_workspace!("ndt-grant-#{c.n}")
+    proj = create_project!(ws, "ndt-grant-proj")
+    allowed = "ndt_allowed_#{c.n}"
+    denied = "ndt_denied_#{c.n}"
+
+    email = "ndt-grant-#{c.n}@example.com"
+    {:ok, user} = Accounts.register_user(%{email: email, password: "correct-horse-battery"})
+
+    grant =
+      bind_grant!(ws, user, %{
+        capabilities: ["read", "write"],
+        project_id: proj.id,
+        dataset: @dataset,
+        type: allowed
+      })
+
+    ctx = %CallerContext{grants: [grant]}
+
+    assigns = %{
+      current_workspace: ws,
+      current_project: proj,
+      dataset: @dataset,
+      caps: %{read: true, write: true},
+      write_gate?: true,
+      write_gate_ctx: ctx,
+      caller_context: ctx
+    }
+
+    all = %{
+      allowed => [%{id: allowed, title: "Granted kind", type: allowed, value: %{}}],
+      denied => [%{id: denied, title: "Withheld kind", type: denied, value: %{}}]
+    }
+
+    assert [%{type: ^allowed}] = NewDocMenu.picks(all, assigns)
+
+    # A member's socket (no grant gate) is offered both.
+    member = Map.drop(assigns, [:write_gate?, :write_gate_ctx, :caller_context])
+
+    assert all |> NewDocMenu.picks(member) |> Enum.map(& &1.type) |> Enum.sort() ==
+             Enum.sort([allowed, denied])
+  end
+
+  test "a second tab's write of a draft the first stored needs no quota room, and lands", c do
     first = open(c.conn, "#{c.base}/#{c.post}")
     landed = create(first, c.post, c.post)
     id = id_of(landed)
@@ -176,9 +232,66 @@ defmodule BarkparkWeb.Studio.DeskNewDocTemplatesTest do
 
     # The workspace is now full: the second tab's write adds no document.
     {:ok, _} = Quota.set_quota(c.ws, Quota.usage(c.ws.id))
-    html = EditorPost.change(second, %{"doc" => %{"title" => "From the second tab"}})
+    html = EditorPost.change(second, %{"doc" => %{"summary" => "From the second tab"}})
 
     refute html =~ "reached its document quota"
     assert rows(c.post) == ["drafts." <> id]
+
+    row = Repo.one!(from d in Content.Document, where: d.doc_id == ^"drafts.#{id}")
+    assert row.content["summary"] == "From the second tab"
+    assert row.title == "From the first tab"
   end
+
+  test "a second tab's write after the first published inserts a draft, so a full quota refuses it",
+       c do
+    first = open(c.conn, "#{c.base}/#{c.post}")
+    landed = create(first, c.post, c.post)
+    id = id_of(landed)
+
+    second = open(c.conn, landed)
+    assert poll(second, fn -> editing?(second) end)
+
+    EditorPost.change(first, %{"doc" => %{"title" => "From the first tab"}})
+    {:ok, _} = Content.publish_document(id, c.post, @dataset, scope(c))
+    assert rows(c.post) == [id]
+
+    {:ok, _} = Quota.set_quota(c.ws, Quota.usage(c.ws.id))
+    html = EditorPost.change(second, %{"doc" => %{"summary" => "From the second tab"}})
+
+    assert html =~ "reached its document quota"
+    assert rows(c.post) == [id]
+  end
+
+  test "the save asks the quota again when it inserts the draft row", c do
+    first = open(c.conn, "#{c.base}/#{c.post}")
+    landed = create(first, c.post, c.post)
+    id = id_of(landed)
+
+    second = open(c.conn, landed)
+    assert poll(second, fn -> editing?(second) end)
+
+    # The preflight saw room; then the first tab published and the
+    # workspace filled. The save itself, past `room/1`, must still refuse.
+    socket = :sys.get_state(second.pid).socket
+    EditorPost.change(first, %{"doc" => %{"title" => "From the first tab"}})
+    {:ok, _} = Content.publish_document(id, c.post, @dataset, scope(c))
+    {:ok, _} = Quota.set_quota(c.ws, Quota.usage(c.ws.id))
+
+    refused = Shared.do_autosave(socket, %{"summary" => "Past the preflight"})
+
+    assert refused.assigns.save_status == "Save cancelled"
+    assert refused.assigns.editor_save_error =~ "reached its document quota"
+    assert rows(c.post) == [id]
+
+    # A suspended workspace is refused with its own words.
+    {:ok, _} = Quota.set_quota(c.ws, nil)
+    {:ok, _} = Quota.suspend(Repo.reload!(c.ws), "ndt test")
+
+    suspended = Shared.do_autosave(socket, %{"summary" => "Past the preflight"})
+
+    assert suspended.assigns.editor_save_error =~ "suspended"
+    assert rows(c.post) == [id]
+  end
+
+  defp scope(c), do: [workspace_id: c.ws.id, project_id: c.proj.id]
 end

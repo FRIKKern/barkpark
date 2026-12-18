@@ -1598,6 +1598,7 @@ defmodule Barkpark.Content.Forms do
     {over, write_opts} = Keyword.pop(write_opts, :saved_over, [])
     {seen, write_opts} = Keyword.pop(write_opts, :text_seen, %{})
     {row, write_opts} = Keyword.pop(write_opts, :if_row)
+    {admit, write_opts} = Keyword.pop(write_opts, :admit_new_row)
     params_now = TextRebase.rebase(params, bases, text_values(current), seen)
     write_opts = Keyword.put(write_opts, :whole_fields, for({key, :whole} <- bases, do: key))
 
@@ -1623,12 +1624,26 @@ defmodule Barkpark.Content.Forms do
         end
 
       {:ok, %Document{} = doc, errs} ->
+        :ok = admit_new_row(admit, current)
         {:ok, saved_over(doc, current, over), errs}
 
       other ->
         other
     end
   end
+
+  # `:admit_new_row`: a check run, still under the lock and in the write's
+  # transaction, after a write that inserted the draft row (`current` was no
+  # draft, so it had no rev). `{:error, reason}` rolls the insert back and is
+  # the save's refusal; an update of a draft row runs no check.
+  defp admit_new_row(admit, %{rev: nil}) when is_function(admit, 0) do
+    case admit.() do
+      :ok -> :ok
+      {:error, reason} -> Barkpark.Repo.rollback(reason)
+    end
+  end
+
+  defp admit_new_row(_admit, _current), do: :ok
 
   # `:saved_over` (task-2f3af2d2f7f56811): the named top-level fields as the
   # row this attempt merged onto, and so the write landed over, held them.

@@ -241,14 +241,35 @@ defmodule BarkparkWeb.Studio.Desk.NewDoc do
     end
   end
 
-  # Another tab stored the new document since this one opened it: its write
-  # adds no document, so it needs no room (a stale form is the save's to refuse).
+  # Another tab stored the new document's draft since this one opened it:
+  # this write updates that row, so it needs no room (a stale form is the
+  # save's to refuse). A published row with no draft is not enough: the
+  # write inserts a draft row, and the quota counts it.
   defp stored?(%{assigns: %{desk_new: %{id: id, type: type}, dataset: dataset}} = socket) do
     case Content.fetch_doc_with_draft(type, id, dataset, Shared.hook_opts(socket)) do
-      {nil, _draft?, _published?} -> false
-      _ -> true
+      {%Document{}, true, _published?} -> true
+      _ -> false
     end
   end
+
+  @doc """
+  The new document's write options for `Content.upsert_draft/6`: when the
+  write inserts its draft row, the quota is asked again in the write's
+  transaction (`QuotaGate.check_after_create/1`), so a row another tab
+  published or deleted since `room/1` cannot slip past it. A suspended
+  workspace is refused with its own words.
+  """
+  def write_opts(socket) do
+    if unborn?(socket.assigns) do
+      ws = workspace_id(socket.assigns)
+      [admit_new_row: fn -> admit(QuotaGate.check_after_create(ws)) end]
+    else
+      []
+    end
+  end
+
+  defp admit(:ok), do: :ok
+  defp admit({:error, message}), do: {:error, {:halted, message}}
 
   @doc "The document's menu items: none of its actions before it is stored."
   def offered(items, assigns) do
