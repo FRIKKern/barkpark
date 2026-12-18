@@ -45,6 +45,7 @@ defmodule BarkparkWeb.Studio.RefusedSaveTest do
     n = System.unique_integer([:positive])
     type = "rs_post_#{n}"
     doc_id = "rs-post-#{n}"
+    ref = %{"type" => "reference", "to" => [%{"type" => type}]}
 
     {:ok, _} =
       Content.upsert_schema(
@@ -56,6 +57,8 @@ defmodule BarkparkWeb.Studio.RefusedSaveTest do
             %{"name" => "title", "title" => "Title", "type" => "string"},
             %{"name" => "excerpt", "title" => "Excerpt", "type" => "string"},
             %{"name" => "slug", "title" => "Slug", "type" => "slug"},
+            Map.merge(ref, %{"name" => "source", "title" => "Source"}),
+            %{"name" => "links", "title" => "Links", "type" => "arrayOf", "of" => ref},
             %{"name" => "note", "title" => "Note", "type" => "string"}
           ]
         },
@@ -71,6 +74,11 @@ defmodule BarkparkWeb.Studio.RefusedSaveTest do
           "content" => %{
             "excerpt" => Map.get(context, :excerpt, "First"),
             "note" => "N",
+            "source" => %{"_type" => "reference", "_ref" => "one", "_weak" => true},
+            "links" => [
+              %{"_type" => "reference", "_ref" => "one", "_key" => "a"},
+              %{"_type" => "reference", "_ref" => "two", "_key" => "b"}
+            ],
             "slug" => %{"_type" => "slug", "current" => "fixture-post"}
           }
         },
@@ -239,6 +247,34 @@ defmodule BarkparkWeb.Studio.RefusedSaveTest do
     assigns = :sys.get_state(view.pid).socket.assigns
     assert assigns.editor_unsaved_keys == MapSet.new(["title"])
     assert assigns.editor_form["slug"] == "fixture-post"
+  end
+
+  test "a refused Save keeps reference metadata when the picker posts only IDs", c do
+    view = open(c)
+    before = :sys.get_state(view.pid).socket.assigns.editor_form
+    assert [%{"_key" => "a"}, %{"_key" => "b"}] = before["links"]
+    assert before["source"]["_weak"]
+
+    doc = %{"title" => @long, "source" => "one", "links" => %{"0" => "one", "1" => "two"}}
+    view |> element("#editor-form") |> render_submit(%{"doc" => doc})
+
+    assigns = :sys.get_state(view.pid).socket.assigns
+    assert assigns.save_status == "Save failed"
+    assert assigns.editor_unsaved_keys == MapSet.new(["title"])
+    assert assigns.editor_form["links"] == before["links"]
+    assert assigns.editor_form["source"] == before["source"]
+  end
+
+  test "a refused Save keeps a changed reference and reordered rows", c do
+    view = open(c)
+    doc = %{"title" => @long, "source" => "two", "links" => %{"0" => "two", "1" => "one"}}
+    view |> element("#editor-form") |> render_submit(%{"doc" => doc})
+
+    assigns = :sys.get_state(view.pid).socket.assigns
+    assert assigns.save_status == "Save failed"
+    assert assigns.editor_unsaved_keys == MapSet.new(["title", "source", "links"])
+    assert [%{"_ref" => "two"}, %{"_ref" => "one"}] = assigns.editor_form["links"]
+    assert assigns.editor_form["source"]["_ref"] == "two"
   end
 
   test "the Save button's refusal says why: nothing is cut out of an explicit save", c do
