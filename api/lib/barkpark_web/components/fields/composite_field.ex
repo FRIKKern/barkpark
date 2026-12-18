@@ -252,10 +252,13 @@ defmodule BarkparkWeb.Components.Fields.CompositeField do
   # text input until its first save and the editor after, so that save swapped
   # the element under the caret, the focus fell to the page and the next keys
   # were lost ("Note text" in a new array row kept "N").
+  # An HTML string opens in it too (#26099), as a top-level richText's does
+  # (`FieldInputs`): an import or a `/v1` write leaves one, and the row drew
+  # a text input showing the raw HTML.
   defp render_subfield_guarded(%{readonly: false} = assigns, %{type: "richText"} = sub) do
     value = get_value(assigns.value, sub.name, nil)
 
-    if (Barkpark.Content.PortableText.value?(value) or value in [nil, "", []]) and
+    if (Barkpark.Content.PortableText.value?(value) or is_binary(value) or value in [nil, []]) and
          Barkpark.Content.RichTextFormat.format(Map.get(sub, :raw) || %{}) != :portable_doc do
       owner_key = get_value(assigns.value, "_key", nil)
       input_id = rt_editor_id(assigns, sub.name, owner_key)
@@ -275,6 +278,10 @@ defmodule BarkparkWeb.Components.Fields.CompositeField do
             mount_suffix(assigns),
         owner: owner_entry(child_path(assigns.path, sub.name), owner_key, value, outer),
         html: drawn_html(value),
+        # A stored string posts as stored, as a top-level one does: an
+        # untouched save keeps what the drawing leaves out (a class, a
+        # handler) instead of writing the drawing over it.
+        posted: if(is_binary(value), do: value, else: drawn_html(value)),
         label: title_for(sub),
         vocabulary:
           case Barkpark.Content.PortableText.editor_vocabulary(Map.get(sub, :raw) || %{},
@@ -313,6 +320,10 @@ defmodule BarkparkWeb.Components.Fields.CompositeField do
   (task-9b705d11bf85560e).
   """
   def drawn_html(value) when value in [nil, "", []], do: ""
+  # A stored HTML string is drawn as a top-level one is (`LegacyRichHtml`).
+  def drawn_html(value) when is_binary(value),
+    do: Barkpark.Content.LegacyRichHtml.for_editor(value)
+
   def drawn_html(value), do: Barkpark.Content.PortableText.to_html(value)
 
   def drawn_digest(value), do: TextConfirmed.digest(drawn_html(value))
@@ -326,7 +337,7 @@ defmodule BarkparkWeb.Components.Fields.CompositeField do
   defp rich_text_subfield_input(assigns) do
     ~H"""
     <div id={@wrap_id} phx-update="ignore" phx-hook="BarkparkFieldBridge" data-pt-subfield={@input_name}>
-      <input type="hidden" id={"bp-rt-hidden-#{@input_id}"} name={@input_name} value={@html} phx-debounce="500" />
+      <input type="hidden" id={"bp-rt-hidden-#{@input_id}"} name={@input_name} value={@posted} phx-debounce="500" />
       <%!-- The owner `_key` this editor was drawn under and the digest of
            the HTML drawn, inside the ignored wrapper: they change only when a
            remount reaches the page, so a post says which value it was typed
