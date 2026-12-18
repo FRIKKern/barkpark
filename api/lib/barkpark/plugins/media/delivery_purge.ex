@@ -45,9 +45,13 @@ defmodule Barkpark.Plugins.Media.DeliveryPurge do
     with @asset_type <- field(doc, :type),
          true <- changed?(event, prev, doc, payload),
          %MediaFile{} = file <- blob(doc) || blob(prev) do
-      paths = Cdn.invalidation_paths(file)
-      paths = if file.path, do: paths, else: tl(paths)
-      Task.Supervisor.start_child(Barkpark.TaskSupervisor, fn -> Cdn.invalidate_paths(paths) end)
+      # The paths are gathered in the task: they ask every connected node for
+      # its transform URLs (`TransformUrls.cluster_urls/1`), which the write
+      # must not wait for.
+      Task.Supervisor.start_child(Barkpark.TaskSupervisor, fn ->
+        paths = Cdn.invalidation_paths(file)
+        Cdn.invalidate_paths(if file.path, do: paths, else: tl(paths))
+      end)
     end
 
     :ok

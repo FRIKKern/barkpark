@@ -56,8 +56,8 @@ A Sanity-shaped image value stores `crop` `{top, bottom, left, right}` and `hots
 ## Caching and limits
 
 - The cache key hashes the normalised parameters, format, watermark profile and focal point. An AVIF key adds the encoder settings. Files live at `_renditions/<asset id>/t/<hash>.<fm>`, deleted with the asset.
-- Concurrent first requests for one key render once. Cold renders per node are capped (`Barkpark.Media.RenderSlots`), then 503 `render_busy` + `Retry-After`.
-- A public asset answers `Cache-Control: public, max-age=2592000`, a strong `ETag`, `304` on `If-None-Match`, and `Vary: Accept`; a `focalPoint` or `bp_visibility` change purges each public transform URL served (`Plugins.Media.DeliveryPurge`). A non-public asset answers `no-store`.
+- Concurrent first requests for one key render once. Cold renders per node are capped (`RenderSlots`), then 503 `render_busy` + `Retry-After`.
+- Public: `Cache-Control: public, max-age=2592000`, strong `ETag`, `304` on `If-None-Match`, `Vary: Accept`; a `focalPoint` or `bp_visibility` change purges each public transform URL any node served (`DeliveryPurge`). Non-public: `no-store`; signed or changed mid-render: `private, no-store`.
 - `w`, `h` cap at 4096; above 100 they round up to a multiple of 10. An asset keeps at most 100 cached transforms; then 429 `transform_variant_limit`. Config: `Barkpark.Media.Transform` (`max_dimension`, `dimension_step`, `max_variants_per_asset`).
 - Access is the original's (`:original`); the watermark profile applies.
 

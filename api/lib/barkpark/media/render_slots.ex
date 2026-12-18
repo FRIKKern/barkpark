@@ -133,8 +133,9 @@ defmodule Barkpark.Media.RenderSlots do
   # ── server ───────────────────────────────────────────────────────────────
   #
   # `holders` maps each slot (the holder's monitor ref) to its pid. `waiters`
-  # is a FIFO of `{monitor_ref, from, timer}`. A waiter that gets a slot keeps
-  # its monitor ref as the slot, so it is monitored without a gap.
+  # is a FIFO of `{monitor_ref, from, timer, deadline}`, the deadline in
+  # monotonic ms. A waiter that gets a slot keeps its monitor ref as the slot,
+  # so it is monitored without a gap.
 
   @impl true
   def init(_opts), do: {:ok, %{holders: %{}, waiters: :queue.new()}}
@@ -152,8 +153,10 @@ defmodule Barkpark.Media.RenderSlots do
       true ->
         ref = Process.monitor(pid)
         timer = Process.send_after(self(), {:expire, ref}, wait)
+        deadline = System.monotonic_time(:millisecond) + wait
+        waiter = {ref, from, timer, deadline}
         # A raised limit can leave a slot free behind a queue: grant in order.
-        {:noreply, grant(%{state | waiters: :queue.in({ref, from, timer}, state.waiters)})}
+        {:noreply, grant(%{state | waiters: :queue.in(waiter, state.waiters)})}
     end
   end
 
@@ -178,7 +181,7 @@ defmodule Barkpark.Media.RenderSlots do
       {nil, state} ->
         {:noreply, state}
 
-      {{^ref, from, _timer}, state} ->
+      {{^ref, from, _timer, _deadline}, state} ->
         Process.demonitor(ref, [:flush])
         GenServer.reply(from, {:error, :busy})
         {:noreply, state}
@@ -196,13 +199,25 @@ defmodule Barkpark.Media.RenderSlots do
     end
   end
 
-  # Hand free slots to the queue's head, in arrival order.
+  # Hand free slots to the queue's head, in arrival order. A waiter whose time
+  # is up never gets one, even when its `{:expire, ref}` is still in this
+  # mailbox behind the release that freed the slot: its timer has fired
+  # (`cancel_timer/1` answers `false`) or its deadline has passed. It is
+  # answered busy here, and the late `:expire` finds nothing to do.
   defp grant(state) do
     with true <- map_size(state.holders) < limit(),
-         {{:value, {ref, from, timer}}, waiters} <- :queue.out(state.waiters) do
-      Process.cancel_timer(timer)
-      GenServer.reply(from, {:ok, ref})
-      grant(%{state | holders: Map.put(state.holders, ref, pid_of(from)), waiters: waiters})
+         {{:value, {ref, from, timer, deadline}}, waiters} <- :queue.out(state.waiters) do
+      state = %{state | waiters: waiters}
+
+      if Process.cancel_timer(timer) != false and
+           System.monotonic_time(:millisecond) <= deadline do
+        GenServer.reply(from, {:ok, ref})
+        grant(%{state | holders: Map.put(state.holders, ref, pid_of(from))})
+      else
+        Process.demonitor(ref, [:flush])
+        GenServer.reply(from, {:error, :busy})
+        grant(state)
+      end
     else
       _ -> state
     end
@@ -211,11 +226,11 @@ defmodule Barkpark.Media.RenderSlots do
   defp pid_of({pid, _tag}), do: pid
 
   defp take_waiter(state, ref) do
-    case Enum.split_with(:queue.to_list(state.waiters), &match?({^ref, _, _}, &1)) do
+    case Enum.split_with(:queue.to_list(state.waiters), &match?({^ref, _, _, _}, &1)) do
       {[], _rest} ->
         {nil, state}
 
-      {[{^ref, _from, timer} = waiter], rest} ->
+      {[{^ref, _from, timer, _deadline} = waiter], rest} ->
         Process.cancel_timer(timer)
         {waiter, %{state | waiters: :queue.from_list(rest)}}
     end

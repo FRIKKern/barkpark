@@ -9,7 +9,7 @@ defmodule Barkpark.Media.Delivery.Cdn do
 
   alias Barkpark.Content
   alias Barkpark.Media.Delivery.Urls
-  alias Barkpark.Media.Renditions
+  alias Barkpark.Media.{Renditions, TransformUrls}
   alias Barkpark.Media.Storage.MediaFile
   alias Barkpark.Webhooks.Dispatcher
 
@@ -34,8 +34,13 @@ defmodule Barkpark.Media.Delivery.Cdn do
 
   @doc """
   Relative paths that should be purged when an asset changes: the original,
-  each preset and every public transform URL this node has answered for it
-  (`Renditions.transform_urls/1`, path and query as the cache keys them).
+  each preset and every public transform URL any connected node answered for
+  it (`TransformUrls.cluster_urls/1`).
+
+  A transform URL keeps its query string (`/media/files/a.jpg?w=200&fm=webp`),
+  because a shared cache keys it that way: the `:http` adapter receives it as
+  is, and the CDN behind it must purge the path and query as one key. A signed
+  URL is never among them.
   """
   @spec invalidation_paths(%MediaFile{}) :: [String.t()]
   def invalidation_paths(%MediaFile{} = file) do
@@ -44,7 +49,7 @@ defmodule Barkpark.Media.Delivery.Cdn do
     renditions =
       if image?(file) do
         Enum.map(Renditions.presets(), fn preset -> "/media/renditions/#{file.id}/#{preset}" end) ++
-          Renditions.transform_urls(file.id)
+          TransformUrls.cluster_urls(file.id)
       else
         []
       end

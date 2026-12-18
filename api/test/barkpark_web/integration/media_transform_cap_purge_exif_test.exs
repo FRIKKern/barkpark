@@ -19,7 +19,9 @@ defmodule BarkparkWeb.Integration.MediaTransformCapPurgeExifTest do
 
   alias Barkpark.Auth
   alias Barkpark.Media
-  alias Barkpark.Media.{RenderSlots, Renditions}
+  alias Barkpark.Media.{RenderSlots, Renditions, TransformUrls}
+  alias Barkpark.Media.Delivery.Cdn
+  alias Barkpark.Media.Storage.SignedUrl
   alias Barkpark.Plugins.Media.Assets
 
   setup do
@@ -87,6 +89,7 @@ defmodule BarkparkWeb.Integration.MediaTransformCapPurgeExifTest do
     on_exit(fn ->
       File.rm(Path.join(Media.upload_dir(), stored))
       Renditions.delete_for_file(id)
+      TransformUrls.forget(id)
       Assets.delete_for_blob(id, "production")
     end)
 
@@ -277,7 +280,7 @@ defmodule BarkparkWeb.Integration.MediaTransformCapPurgeExifTest do
          %{conn: conn} do
       result = upload(conn)
       urls = served_transform_urls(result)
-      assert Enum.sort(Renditions.transform_urls(result["id"])) == Enum.sort(urls)
+      assert Enum.sort(TransformUrls.urls(result["id"])) == Enum.sort(urls)
 
       patch_asset(result["id"], %{"focalPoint" => %{"x" => 0.95, "y" => 0.5}})
       paths = assert_purged(urls)
@@ -307,6 +310,9 @@ defmodule BarkparkWeb.Integration.MediaTransformCapPurgeExifTest do
 
     test "a change to neither field purges nothing", %{conn: conn} do
       result = upload(conn)
+      # The upload's own purge (`Processing.finish/3`) runs on a task: wait for
+      # it, or it can land after the drain below and read as the patch's.
+      assert_purged([result["originalUrl"]])
       served_transform_urls(result)
       drain_purges()
 
@@ -319,18 +325,116 @@ defmodule BarkparkWeb.Integration.MediaTransformCapPurgeExifTest do
       result = upload(conn)
       [first | _] = served_transform_urls(result)
 
-      index = Path.join([Media.upload_dir(), "_renditions", result["id"], "t", ".urls"])
-      filler = Enum.map(1..Renditions.max_transform_urls(), &"/filler?#{&1}\n")
+      index = Path.join([Media.upload_dir(), "_transform_urls", result["id"]])
+      filler = Enum.map(1..TransformUrls.max_urls(), &"/filler?#{&1}\n")
       File.write!(index, filler)
 
       resp = get_image(result["originalUrl"] <> "?w=90")
       assert resp.status == 200
       assert get_resp_header(resp, "cache-control") == ["public, no-cache"]
-      refute (result["originalUrl"] <> "?w=90") in Renditions.transform_urls(result["id"])
+      refute (result["originalUrl"] <> "?w=90") in TransformUrls.urls(result["id"])
 
       # A URL already on the list keeps its 30 days.
       File.write!(index, [first, "\n" | filler])
       assert get_resp_header(get_image(first), "cache-control") == ["public, max-age=2592000"]
+    end
+  end
+
+  # ── 2b. a change while a render waits; signed URLs ───────────────────────
+
+  describe "a transform answer the CDN must not keep" do
+    setup do
+      restore_env_on_exit(RenderSlots)
+      Application.put_env(:barkpark, RenderSlots, max_concurrent: 1, wait_ms: 60_000)
+      :ok
+    end
+
+    # Holds the only render slot, queues a cold public transform behind it,
+    # runs `change` while that request waits (after its access check), then
+    # frees the slot and returns the request's answer.
+    defp render_across(url, change) do
+      test = self()
+
+      holder =
+        spawn(fn ->
+          RenderSlots.run(fn ->
+            send(test, {:holding, self()})
+
+            receive do
+              :release -> :ok
+            end
+          end)
+        end)
+
+      assert_receive {:holding, ^holder}, 5_000
+      request = Task.async(fn -> get_image(url) end)
+      wait_for_waiters(1)
+
+      change.()
+
+      send(holder, :release)
+      Task.await(request, 30_000)
+    end
+
+    defp media_file(result) do
+      %Barkpark.Media.Storage.MediaFile{
+        id: result["id"],
+        path: result["path"],
+        mime_type: "image/jpeg"
+      }
+    end
+
+    test "public to private while the render waits: refused, no-store, URL not recorded",
+         %{conn: conn} do
+      result = upload(conn)
+      url = result["originalUrl"] <> "?w=130"
+
+      resp =
+        render_across(url, fn -> patch_asset(result["id"], %{"bp_visibility" => "private"}) end)
+
+      assert resp.status == 403
+      assert get_resp_header(resp, "cache-control") == ["no-store"]
+      assert get_resp_header(resp, "etag") == []
+      refute url in TransformUrls.urls(result["id"])
+      refute url in Cdn.invalidation_paths(media_file(result))
+    end
+
+    test "a focal-point change while the render waits: served private, URL not recorded",
+         %{conn: conn} do
+      result = upload(conn)
+      url = result["originalUrl"] <> "?w=100&h=100&fit=crop"
+
+      resp =
+        render_across(url, fn ->
+          patch_asset(result["id"], %{"focalPoint" => %{"x" => 0.95, "y" => 0.5}})
+        end)
+
+      assert resp.status == 200
+      assert get_resp_header(resp, "cache-control") == ["private, no-store"]
+      assert get_resp_header(resp, "etag") == []
+      refute url in TransformUrls.urls(result["id"])
+
+      # The next request renders for the new focal point and is shared again.
+      fresh = get_image(url)
+      assert get_resp_header(fresh, "cache-control") == ["public, max-age=2592000"]
+      assert blue?(centre_rgb(decode(fresh)))
+      assert url in TransformUrls.urls(result["id"])
+    end
+
+    test "a signed transform URL is served private and never recorded or purged",
+         %{conn: conn} do
+      result = upload(conn)
+      signed = SignedUrl.sign(result["originalUrl"] <> "?w=110", result["id"])
+      assert signed =~ "&_=" and signed =~ "&exp="
+
+      resp = get_image(signed)
+      assert resp.status == 200
+      assert get_resp_header(resp, "cache-control") == ["private, no-store"]
+      assert get_resp_header(resp, "etag") == []
+
+      assert TransformUrls.urls(result["id"]) == []
+      paths = Cdn.invalidation_paths(media_file(result))
+      refute Enum.any?(paths, &String.contains?(&1, ["_=", "exp="]))
     end
   end
 

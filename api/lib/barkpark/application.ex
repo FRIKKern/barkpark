@@ -646,6 +646,9 @@ defmodule Barkpark.Application do
         # Media render admission (#23095): how many first-request image
         # renders run at once. Before the Endpoint, so the first request finds it.
         Barkpark.Media.RenderSlots,
+        # One writer for the per-asset lists of public transform URLs the CDN
+        # purge reads (#23095), so concurrent requests cannot pass its cap.
+        Barkpark.Media.TransformUrls,
         # Dedicated supervisor for outbound webhook/media deliveries. The
         # generic TaskSupervisor has max_children: :infinity, so a webhook
         # storm or a slow endpoint (each child sleeps in-task on retry

@@ -122,6 +122,47 @@ defmodule Barkpark.Media.RenderSlotsTest do
     assert RenderSlots.stats() == %{held: 0, waiting: 0}
   end
 
+  test "a waiter whose time ran out is answered busy, not granted the slot freed after it" do
+    configure(max_concurrent: 1, wait_ms: 50)
+    holder = hold_slot()
+    server = Process.whereis(RenderSlots)
+
+    test = self()
+    spawn(fn -> send(test, {:waiter, RenderSlots.run(fn -> :rendered end)}) end)
+    await_stats(%{held: 1, waiting: 1})
+
+    # Freeze the limiter, free the slot (its :DOWN queues), then let the
+    # waiter's timer fire (its :expire queues behind the :DOWN). On resume the
+    # :DOWN frees the slot first, while the waiter is still in the queue.
+    :ok = :sys.suspend(server)
+    Process.exit(holder, :kill)
+    await_mailbox(server, 2)
+    :ok = :sys.resume(server)
+
+    assert_receive {:waiter, {:error, :render_busy}}, 5_000
+    await_stats(%{held: 0, waiting: 0})
+    assert RenderSlots.run(fn -> :next end) == :next
+  end
+
+  # Wait until `pid` holds `n` messages, or 5 s pass.
+  defp await_mailbox(pid, n, deadline \\ System.monotonic_time(:millisecond) + 5_000) do
+    {:message_queue_len, len} = Process.info(pid, :message_queue_len)
+
+    cond do
+      len >= n ->
+        :ok
+
+      System.monotonic_time(:millisecond) > deadline ->
+        flunk("the limiter holds #{len} messages, expected #{n}")
+
+      true ->
+        receive do
+        after
+          5 -> await_mailbox(pid, n, deadline)
+        end
+    end
+  end
+
   test "a holder killed mid-render frees its slot to the next waiter" do
     configure(max_concurrent: 1, wait_ms: 60_000)
     holder = hold_slot()
