@@ -93,8 +93,10 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --base)          [ $# -ge 2 ] || refuse "--base needs a ref"; BASE="$2"; shift 2 ;;
     --base=*)        BASE="${1#--base=}"; shift ;;
-    --files-from)    [ $# -ge 2 ] || refuse "--files-from needs a file"; FILES_FROM="$2"; shift 2 ;;
-    --files-from=*)  FILES_FROM="${1#--files-from=}"; shift ;;
+    --files-from)    [ $# -ge 2 ] && [ -n "$2" ] || refuse "--files-from needs a file"
+                     FILES_FROM="$2"; shift 2 ;;
+    --files-from=*)  FILES_FROM="${1#--files-from=}"
+                     [ -n "$FILES_FROM" ] || refuse "--files-from needs a file"; shift ;;
     --include-dirty) DIRTY=1; shift ;;
     --plan)          PLAN=1; shift ;;
     -h|--help)       usage; exit 0 ;;

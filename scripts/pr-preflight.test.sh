@@ -298,6 +298,10 @@ mkdir -p "$TMP/a-dir"
 pf "$R" --base base --files-from "$TMP/a-dir"
 expect_rc  "7.10 a directory as --files-from refuses with 2, not an empty green" 2
 expect_out "7.11 and says why" "is not a regular readable file"
+pf "$R" --base base --files-from ""
+expect_rc  "7.14 an empty --files-from value refuses with 2, not a fallback diff" 2
+pf "$R" --base base --files-from=
+expect_rc  "7.15 an empty --files-from= refuses with 2 too" 2
 printf 'docs/guide.md\n' >"$TMP/stdin-paths"
 OUT="$(cd "$R" && PR_PREFLIGHT_ROOT="$R" "$PF_SH" "$PF" --plan --files-from - <"$TMP/stdin-paths" 2>&1)"; RC=$?
 expect_rc  "7.12 --files-from - reads stdin" 0
