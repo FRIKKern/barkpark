@@ -50,11 +50,31 @@ defmodule BarkparkWeb.Studio.Desk.SlugInUse do
 
     case taken_titles(socket.assigns, asks) do
       [] -> :cont
-      titles -> {:halt, put_flash(socket, :error, "#{Enum.join(titles, ", ")}: #{words()}")}
+      titles -> {:halt, put_flash(socket, :error, refusal_words(titles))}
     end
   end
 
   def guard(_event, _socket), do: :cont
+
+  @doc """
+  The refusal of a write that publishes document `id` of `type` with
+  `content` outside the editor (`BulkRun`), as `guard/2` words it: its
+  taken slugs' titles and "Slug is already in use", or nil when none is
+  taken. Each slug is asked now, under `opts`'s read scope.
+  """
+  def refusal(type, id, fields, content, dataset, opts) do
+    assigns = %{editor_schema: %{fields: fields}, editor_doc: %{content: content || %{}}}
+    pub = Content.published_id(id)
+
+    titles =
+      for {slug, value} <- slugs(assigns),
+          Rule.taken?(type, slug.names, value, pub, dataset, opts),
+          do: slug.title
+
+    if titles != [], do: refusal_words(titles)
+  end
+
+  defp refusal_words(titles), do: "#{Enum.join(titles, ", ")}: #{words()}"
 
   @doc "The open document's slug fields that are taken, as `ValidationPanel` problems."
   def problems(assigns) do
