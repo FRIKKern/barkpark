@@ -29,18 +29,21 @@ set -uo pipefail
 SELF="$(basename "$0")"
 SCRIPT_DIR="$(cd -P -- "$(dirname -- "$0")" && pwd)"
 TARGET_SCRIPT="$SCRIPT_DIR/pdf-efficiency-proof.sh"
+. "$SCRIPT_DIR/lib/harness.sh"
 
-N_PASS=0
-N_FAIL=0
-ok()   { N_PASS=$((N_PASS + 1)); printf '  ok   %s\n' "$*"; }
-nope() { N_FAIL=$((N_FAIL + 1)); printf '  FAIL %s\n' "$*"; }
 note() { printf '       %s\n' "$*"; }
 
-TMP="$(mktemp -d "${TMPDIR:-/tmp}/pdf-census-test.XXXXXX")"
+# STUB_PID is set before the trap that reads it. harness_tmpdir arms its own
+# EXIT trap, so ours replaces it AFTER the call and ends in harness_cleanup:
+# reap the stub server first, then remove the scratch dir (chmod-safe).
 STUB_PID=""
+harness_tmpdir pdf-census-test || exit 1
 cleanup() {
-  [ -z "$STUB_PID" ] || kill "$STUB_PID" 2>/dev/null || true
-  rm -rf "$TMP"
+  if [ -n "$STUB_PID" ]; then
+    kill "$STUB_PID" 2>/dev/null || true
+    wait "$STUB_PID" 2>/dev/null || true
+  fi
+  harness_cleanup
 }
 trap cleanup EXIT
 
@@ -53,22 +56,26 @@ END_N="$(grep -c '^# <<< CENSUS-WALK END' "$TARGET_SCRIPT" || true)"
 if [ "$BEGIN_N" = "1" ] && [ "$END_N" = "1" ]; then
   ok "CENSUS-WALK markers appear exactly once each in $(basename "$TARGET_SCRIPT")"
 else
-  nope "CENSUS-WALK markers: $BEGIN_N begin / $END_N end (want 1 / 1) — the extraction anchor is ambiguous"
+  bad "CENSUS-WALK markers: $BEGIN_N begin / $END_N end (want 1 / 1) — the extraction anchor is ambiguous"
 fi
 
 REGION="$TMP/region.sh"
-sed -n '/^# >>> CENSUS-WALK BEGIN/,/^# <<< CENSUS-WALK END/p' "$TARGET_SCRIPT" > "$REGION"
+sed -n '/^# >>> CENSUS-WALK BEGIN/,/^# <<< CENSUS-WALK END/p' "$TARGET_SCRIPT" > "$REGION" \
+  || { echo "$SELF: cannot write the extracted region to $REGION" >&2; exit 1; }
 REGION_LINES="$(wc -l < "$REGION" | tr -d ' ')"
 if [ "$REGION_LINES" -gt 40 ] && grep -q '^census_ours() {' "$REGION"; then
   ok "extracted $REGION_LINES lines of census walk, carrying census_ours()"
 else
-  nope "extracted region is $REGION_LINES lines and/or has no census_ours() — nothing to test"
-  printf '\n%s: 0 passed, 1 failed (extraction)\n' "$SELF"; exit 0
+  bad "extracted region is $REGION_LINES lines and/or has no census_ours() — nothing to test"
+  # Nothing below can run without the region: stop here, and RED. This used to
+  # exit 0 after printing "1 failed" — a vacuous green on a lost anchor.
+  echo
+  harness_finish "$SELF (extraction)"
 fi
 
 # The defect this replaced, asserted absent: a census taken from ONE capped read.
 if grep -q 'perspective=raw&limit=1000"' "$TARGET_SCRIPT"; then
-  nope "the single unpaginated 'perspective=raw&limit=1000' census read is STILL in the script"
+  bad "the single unpaginated 'perspective=raw&limit=1000' census read is STILL in the script"
 else
   ok "the single unpaginated 'perspective=raw&limit=1000' census read is gone"
 fi
@@ -76,13 +83,13 @@ for TOKEN in 'count=true' 'offset=$off' 'CENSUS-TRUNCATED' 'CENSUS-PAGE-OVERRUN'
   if grep -qF -- "$TOKEN" "$REGION"; then
     ok "region carries: $TOKEN"
   else
-    nope "region is missing: $TOKEN"
+    bad "region is missing: $TOKEN"
   fi
 done
 
 # ── 2. the stub server ───────────────────────────────────────────────────────
 
-cat > "$TMP/stub.py" <<'PY'
+cat > "$TMP/stub.py" <<'PY' || { echo "$SELF: cannot write the stub server" >&2; exit 1; }
 import json, os, threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from urllib.parse import urlparse, parse_qs
@@ -164,9 +171,9 @@ PY
 STUB_LOG="$TMP/stub.log"
 STUB_BASE=""
 start_stub() { # mode total nmatch
-  : >"$STUB_LOG"
+  : >"$STUB_LOG" || { bad "cannot reset the stub log $STUB_LOG"; return 1; }
   rm -f "$TMP/ready"
-  mkfifo "$TMP/ready"
+  mkfifo "$TMP/ready" || { bad "cannot make the stub's ready FIFO"; return 1; }
   ( STUB_MODE="$1" STUB_TOTAL="$2" STUB_MATCH="$3" STUB_PREFIX="pfx-" STUB_LOG="$STUB_LOG" \
       python3 "$TMP/stub.py" 2>"$TMP/stub.err" || echo STUBFAIL ) > "$TMP/ready" &
   STUB_PID=$!
@@ -176,7 +183,7 @@ start_stub() { # mode total nmatch
   read -r STUB_PORT < "$TMP/ready" || true
   case "$STUB_PORT" in
     ""|STUBFAIL|*[!0-9]*)
-      nope "stub server did not start: $(tr '\n' ' ' < "$TMP/stub.err" | cut -c1-160)"
+      bad "stub server did not start: $(tr '\n' ' ' < "$TMP/stub.err" | cut -c1-160)"
       STUB_PID=""
       return 1 ;;
   esac
@@ -197,7 +204,8 @@ stop_stub() { # ask the server to shut down, then reap it — never orphan pytho
 # ── 3. the driver: the extracted region, verbatim, plus a minimal shell ──────
 
 build_driver() { # region_file out_file — the region VERBATIM, plus a bare shell
-  cat > "$2" <<'DRV'
+  # Every write is checked: a half-written driver must never reach a stub.
+  cat > "$2" <<'DRV' || return 1
 #!/usr/bin/env bash
 set -euo pipefail
 say() { printf '%s\n' "$*"; }
@@ -209,9 +217,12 @@ DRV
   # The extracted region now calls bp_curl_body, so the driver must source the
   # same shared helper the proof script does (task-c2f96f8121c64601). Resolved
   # from the SUBJECT's own directory, never hard-coded.
-  printf '. %q\n' "$(cd "$(dirname "$TARGET_SCRIPT")" && pwd)/lib/bp-curl.sh" >> "$2"
-  cat "$1" >> "$2"
-  cat >> "$2" <<'DRV'
+  local lib
+  lib="$(cd "$(dirname "$TARGET_SCRIPT")" && pwd)/lib/bp-curl.sh" || return 1
+  [ -f "$lib" ] || return 1
+  printf '. %q\n' "$lib" >> "$2" || return 1
+  cat "$1" >> "$2" || return 1
+  cat >> "$2" <<'DRV' || return 1
 census_ours
 printf 'CENSUS=%s\n' "$CENSUS"
 DRV
@@ -219,13 +230,14 @@ DRV
 
 run_driver() { # driver_file -> DRIVER_RC, DRIVER_OUT
   local d="$1" wd
-  wd="$(mktemp -d "$TMP/wd.XXXXXX")"
+  wd="$(mktemp -d "$TMP/wd.XXXXXX")" && [ -n "$wd" ] && [ -d "$wd" ] \
+    || { echo "$SELF: mktemp -d for the driver's workdir failed" >&2; exit 1; }
   DRIVER_OUT="$(CENSUS_PAGE_LIMIT="$PAGE_LIMIT" bash "$d" "$wd" "$STUB_BASE" 2>&1)"
   DRIVER_RC=$?
 }
 
 DRIVER="$TMP/driver.sh"
-build_driver "$REGION" "$DRIVER"
+build_driver "$REGION" "$DRIVER" || { echo "$SELF: cannot build the census driver" >&2; exit 1; }
 
 # ── 4. the honest walk: a complete corpus, three pages, count=true on each ───
 
@@ -235,32 +247,32 @@ if start_stub complete 2500 7; then
   stop_stub
   OFFSETS="$(cut -d' ' -f2 "$STUB_LOG" | tr '\n' ' ' | sed 's/ *$//')"
   COUNTS="$(cut -d' ' -f3 "$STUB_LOG" | sort -u | tr '\n' ' ' | sed 's/ *$//')"
-  CENSUS_LINE="$(printf '%s\n' "$DRIVER_OUT" | grep '^CENSUS=' || true)"
+  CENSUS_LINE="$(grep '^CENSUS=' <<<"$DRIVER_OUT" || true)"
   if [ "$DRIVER_RC" -eq 0 ] && [ "$CENSUS_LINE" = "CENSUS=7" ]; then
     ok "complete corpus (total=2500, 7 rows carry the prefix): rc=0, '$CENSUS_LINE'"
   else
-    nope "complete corpus: rc=$DRIVER_RC output '$(printf '%s' "$DRIVER_OUT" | tr '\n' '|')' (want rc=0, CENSUS=7)"
+    bad "complete corpus: rc=$DRIVER_RC output '$(printf '%s' "$DRIVER_OUT" | tr '\n' '|')' (want rc=0, CENSUS=7)"
   fi
-  WALKLINE="$(printf '%s\n' "$DRIVER_OUT" | grep 'census walk:' || true)"
-  if printf '%s' "$WALKLINE" | grep -q '3 page(s) of 1000, 2500 row(s) read, server total=2500'; then
+  WALKLINE="$(grep 'census walk:' <<<"$DRIVER_OUT" || true)"
+  if grep -q '3 page(s) of 1000, 2500 row(s) read, server total=2500' <<<"$WALKLINE"; then
     ok "the walk states its own sample size: $(printf '%s' "$WALKLINE" | sed 's/^ *//')"
   else
-    nope "the walk did not state 3 pages / 2500 rows / total=2500: '$WALKLINE'"
+    bad "the walk did not state 3 pages / 2500 rows / total=2500: '$WALKLINE'"
   fi
   if [ "$OFFSETS" = "offset=0 offset=1000 offset=2000" ]; then
     ok "the walk paged: requested $OFFSETS (an offset loop, not one capped read)"
   else
-    nope "the walk requested offsets '$OFFSETS' (want 'offset=0 offset=1000 offset=2000')"
+    bad "the walk requested offsets '$OFFSETS' (want 'offset=0 offset=1000 offset=2000')"
   fi
   if [ "$COUNTS" = "count=true" ]; then
     ok "every page asked for count=true"
   else
-    nope "count= values across the walk: '$COUNTS' (want only count=true)"
+    bad "count= values across the walk: '$COUNTS' (want only count=true)"
   fi
   if grep -q 'filter=pfx-' "$STUB_LOG"; then
     ok "the read narrows server-side with filter[_id][contains]=pfx-"
   else
-    nope "no filter[_id][contains] reached the server: $(head -1 "$STUB_LOG")"
+    bad "no filter[_id][contains] reached the server: $(head -1 "$STUB_LOG")"
   fi
 fi
 
@@ -273,11 +285,13 @@ refuse_case() { # mode total nmatch page_limit expected_name label
   run_driver "$DRIVER"
   stop_stub
   LAST_RC="$DRIVER_RC"; LAST_OUT="$DRIVER_OUT"
-  if [ "$DRIVER_RC" -ne 0 ] && printf '%s' "$DRIVER_OUT" | grep -q "$want" \
-     && ! printf '%s' "$DRIVER_OUT" | grep -q '^CENSUS='; then
+  # census_refuse exits 1 — that exact status, not any non-zero (a crash in
+  # the driver is not a refusal).
+  if [ "$DRIVER_RC" -eq 1 ] && grep -q "$want" <<<"$DRIVER_OUT" \
+     && ! grep -q '^CENSUS=' <<<"$DRIVER_OUT"; then
     ok "$label -> rc=$DRIVER_RC, refuses by name ($want), reports NO census"
   else
-    nope "$label -> rc=$DRIVER_RC, want non-zero + '$want' + no CENSUS= line; got: $(printf '%s' "$DRIVER_OUT" | tr '\n' '|')"
+    bad "$label -> rc=$DRIVER_RC, want 1 + '$want' + no CENSUS= line; got: $(printf '%s' "$DRIVER_OUT" | tr '\n' '|')"
   fi
 }
 
@@ -291,7 +305,7 @@ GARBAGE_TRIES="$(wc -l < "$STUB_LOG" | tr -d ' ')"
 if [ "$GARBAGE_TRIES" = "6" ]; then
   ok "a non-envelope page was retried CENSUS_PAGE_TRIES=6 times before the refusal (an intermittent 500 is not a verdict; a persistent one is)"
 else
-  nope "a non-envelope page was fetched $GARBAGE_TRIES time(s), want 6 (CENSUS_PAGE_TRIES)"
+  bad "a non-envelope page was fetched $GARBAGE_TRIES time(s), want 6 (CENSUS_PAGE_TRIES)"
 fi
 refuse_case dup            5  5    2 CENSUS-DUP-ROWS      "a page window that shifts mid-walk"
 
@@ -301,12 +315,17 @@ mutate_out() { # anchor out_file — delete the ONE line carrying the anchor
   local anchor="$1" out="$2" hits
   hits="$(grep -c -- "$anchor" "$REGION" || true)"
   if [ "$hits" != "1" ]; then
-    nope "mutation anchor '$anchor' matched $hits line(s) in the region (want exactly 1) — a mutation that did not apply is not a catch"
+    bad "mutation anchor '$anchor' matched $hits line(s) in the region (want exactly 1) — a mutation that did not apply is not a catch"
     return 1
   fi
-  grep -v -- "$anchor" "$REGION" > "$out"
-  if cmp -s "$REGION" "$out"; then
-    nope "mutation '$anchor' produced a byte-identical region — it did not apply"
+  grep -v -- "$anchor" "$REGION" > "$out" || { bad "mutation '$anchor': cannot write $out"; return 1; }
+  local cmp_rc=0
+  cmp -s "$REGION" "$out" || cmp_rc=$?
+  if [ "$cmp_rc" -eq 0 ]; then
+    bad "mutation '$anchor' produced a byte-identical region — it did not apply"
+    return 1
+  elif [ "$cmp_rc" -ne 1 ]; then
+    bad "mutation '$anchor': cmp could not compare the regions (rc=$cmp_rc)"
     return 1
   fi
   ok "mutation applied: '$anchor' matched exactly 1 line and the region changed"
@@ -317,17 +336,17 @@ mutant_run() { # anchor mode total nmatch page_limit label
   local anchor="$1" mode="$2" total="$3" nmatch="$4" plimit="$5" label="$6"
   local mregion="$TMP/region-mut.sh" mdriver="$TMP/driver-mut.sh"
   mutate_out "$anchor" "$mregion" || return 0
-  build_driver "$mregion" "$mdriver"
+  build_driver "$mregion" "$mdriver" || { bad "$label -> cannot build the mutant driver"; return 0; }
   PAGE_LIMIT="$plimit"
   start_stub "$mode" "$total" "$nmatch" || return 0
   run_driver "$mdriver"
   stop_stub
   MUT_RC="$DRIVER_RC"; MUT_OUT="$DRIVER_OUT"
-  MUT_OUT="$(printf '%s\n' "$DRIVER_OUT" | grep '^CENSUS=' || true)"
+  MUT_OUT="$(grep '^CENSUS=' <<<"$DRIVER_OUT" || true)"
   if [ "$DRIVER_RC" -eq 0 ] && [ -n "$MUT_OUT" ]; then
     ok "$label -> with the refusal removed the IDENTICAL run prints '$MUT_OUT' (rc=0)"
   else
-    nope "$label -> mutant rc=$DRIVER_RC out '$(printf '%s' "$DRIVER_OUT" | tr '\n' '|')' (want rc=0 and a CENSUS= number)"
+    bad "$label -> mutant rc=$DRIVER_RC out '$(printf '%s' "$DRIVER_OUT" | tr '\n' '|')' (want rc=0 and a CENSUS= number)"
   fi
 }
 
@@ -342,9 +361,8 @@ note "pages never end, refusal REMOVED : rc=$MUT_OVERRUN_RC  $MUT_OVERRUN_OUT   
 note "short page vs total=5000, PRESENT: rc=$TRUNC_RC  $(printf '%s' "$TRUNC_OUT" | grep -o 'CENSUS-TRUNCATED.*' | cut -c1-96)"
 note "short page vs total=5000, REMOVED: rc=$MUT_TRUNC_RC  $MUT_TRUNC_OUT   <- 3 rows read of 5000, printed as the answer"
 
-printf '\n%s: %d passed, %d failed\n' "$SELF" "$N_PASS" "$N_FAIL"
-if [ "$N_FAIL" -gt 0 ]; then
-  printf '%s: FAILING — the census walk does not behave as claimed\n' "$SELF"
-  exit 1
+echo
+if [ "$FAIL" -gt 0 ]; then
+  printf '%s: FAILING — the census walk does not behave as claimed\n' "$SELF" >&2
 fi
-exit 0
+harness_finish "$SELF"

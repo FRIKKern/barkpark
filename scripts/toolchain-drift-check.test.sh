@@ -26,20 +26,25 @@ case ":${SHELLOPTS:-}:" in
 esac
 
 set -euo pipefail
+. "$(dirname "${BASH_SOURCE[0]}")/lib/harness.sh"
 
 CHECK="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/toolchain-drift-check.sh"
 TABLE_REL="scripts/toolchain-owners.tsv"
-T="$(mktemp -d "${TMPDIR:-/tmp}/tdrift.XXXXXX")" || { echo "HARNESS-UNAVAILABLE: mktemp failed" >&2; exit 2; }
-trap 'rm -rf "$T"' EXIT
-PASS=0 FAIL=0
+harness_tmpdir tdrift || { echo "HARNESS-UNAVAILABLE: mktemp failed" >&2; exit 2; }
+T="$TMP"
+
+# A fixture step that fails stops the run: every helper below returns 1 on its
+# first failed step, and every call is a plain top-level command under set -e,
+# so a half-built tree can never reach expect() and pass for the wrong reason.
 
 plant() { # plant <dir>: a clean git tree that must pass
   local d="$T/$1"
-  mkdir -p "$d/.github/workflows" "$d/scripts" "$d/deploy" "$d/tools" "$d/img"
-  printf 'erlang 27.3.4\nelixir 1.18.4-otp-27\nnodejs 26.5.0\n' > "$d/.tool-versions"
-  printf '# images\nerlang 27.3.4.13\nelixir 1.18.4-otp-27\n' > "$d/deploy/image.tool-versions"
-  printf 'erlang 27.3.4\nelixir 1.19.5-otp-27\n' > "$d/tools/format.tool-versions"
-  cat > "$d/$TABLE_REL" <<'TSV'
+  [ -n "$1" ] && [ ! -e "$d" ] || return 1
+  mkdir -p "$d/.github/workflows" "$d/scripts" "$d/deploy" "$d/tools" "$d/img" || return 1
+  printf 'erlang 27.3.4\nelixir 1.18.4-otp-27\nnodejs 26.5.0\n' > "$d/.tool-versions" || return 1
+  printf '# images\nerlang 27.3.4.13\nelixir 1.18.4-otp-27\n' > "$d/deploy/image.tool-versions" || return 1
+  printf 'erlang 27.3.4\nelixir 1.19.5-otp-27\n' > "$d/tools/format.tool-versions" || return 1
+  cat > "$d/$TABLE_REL" <<'TSV' || return 1
 # owners
 .tool-versions  .github/workflows/ci.yml
 .tool-versions  deploy/install.sh
@@ -50,7 +55,7 @@ tools/format.tool-versions  scripts/fmt.sh
 data  scripts/names.test.sh  past check names
 pin  tools/format.tool-versions  1.19.5  the formatter's Elixir
 TSV
-  cat > "$d/.github/workflows/ci.yml" <<'YML'
+  cat > "$d/.github/workflows/ci.yml" <<'YML' || return 1
 name: ci
 on: push
 jobs:
@@ -79,28 +84,30 @@ jobs:
           version-file: .tool-versions
           version-type: strict
 YML
-  printf 'FROM hexpm/elixir:1.18.4-erlang-27.3.4.13-debian-bookworm-20260623-slim AS build\nFROM debian:bookworm-slim\n' > "$d/img/Dockerfile"
-  printf '#!/bin/sh\nERLANG_VERSION="${ERLANG_VERSION:-27.3.4}"\nELIXIR_VERSION="${ELIXIR_VERSION:-1.18.4-otp-27}"\n' > "$d/deploy/install.sh"
-  printf '#!/bin/sh\n# reads the pin\nsed -n p "$ROOT/tools/format.tool-versions"\nnode -e "fetch(\\"http://127.0.0.1:4000\\")"\ncommand -v node 2>/dev/null\n' > "$d/scripts/fmt.sh"
-  printf '#!/bin/sh\necho "Test (Elixir 1.18.1 / OTP 27.0)"\n' > "$d/scripts/names.test.sh"
-  git -C "$d" init -q
+  printf 'FROM hexpm/elixir:1.18.4-erlang-27.3.4.13-debian-bookworm-20260623-slim AS build\nFROM debian:bookworm-slim\n' > "$d/img/Dockerfile" || return 1
+  printf '#!/bin/sh\nERLANG_VERSION="${ERLANG_VERSION:-27.3.4}"\nELIXIR_VERSION="${ELIXIR_VERSION:-1.18.4-otp-27}"\n' > "$d/deploy/install.sh" || return 1
+  printf '#!/bin/sh\n# reads the pin\nsed -n p "$ROOT/tools/format.tool-versions"\nnode -e "fetch(\\"http://127.0.0.1:4000\\")"\ncommand -v node 2>/dev/null\n' > "$d/scripts/fmt.sh" || return 1
+  printf '#!/bin/sh\necho "Test (Elixir 1.18.1 / OTP 27.0)"\n' > "$d/scripts/names.test.sh" || return 1
+  git -C "$d" init -q || return 1
   stage "$1"
 }
-stage() { git -C "$T/$1" add -A; }
-edit() { sed "$2" "$T/$1" > "$T/$1.new"; mv "$T/$1.new" "$T/$1"; }
+stage() { [ -n "$1" ] && git -C "$T/$1" add -A; }
+edit() { [ -f "$T/$1" ] && sed "$2" "$T/$1" > "$T/$1.new" && mv "$T/$1.new" "$T/$1"; }
 add_after() { # add_after <file> <exact line> <text, \n allowed>
-  awk -v k="$2" -v t="$3" '{ print } $0 == k && !d { print t; d = 1 }' "$T/$1" > "$T/$1.new"
+  [ -f "$T/$1" ] || return 1
+  awk -v k="$2" -v t="$3" '{ print } $0 == k && !d { print t; d = 1 }' "$T/$1" > "$T/$1.new" || return 1
   mv "$T/$1.new" "$T/$1"
 }
 expect() { # expect <label> <case dir> <exit> [text the output must carry]
   local out rc=0
+  [ -d "$T/$2" ] || { bad "$1 -> no case tree at $T/$2"; return 0; }
   out="$(bash "$CHECK" --root "$T/$2" --check 2>&1)" || rc=$?
   if [ "$rc" -ne "$3" ]; then
-    FAIL=$((FAIL + 1)); echo "FAIL - $1 -> exit $rc (want $3)"; sed 's/^/       /' <<<"$out"; return 0
+    bad "$1 -> exit $rc (want $3)"; sed 's/^/       /' <<<"$out" >&2; return 0
   fi
   case "$out" in
-    *"${4:-}"*) PASS=$((PASS + 1)); echo "ok   - $1 -> exit $3${4:+, names '$4'}" ;;
-    *) FAIL=$((FAIL + 1)); echo "FAIL - $1 -> exit $3 but does not name '$4'"; sed 's/^/       /' <<<"$out" ;;
+    *"${4:-}"*) ok "$1 -> exit $3${4:+, names '$4'}" ;;
+    *) bad "$1 -> exit $3 but does not name '$4'"; sed 's/^/       /' <<<"$out" >&2 ;;
   esac
 }
 W=.github/workflows/ci.yml
@@ -302,10 +309,12 @@ expect "a pin row that does not say what it pins" t4 1 'pin row `img/Dockerfile.
 
 # ── line rows: one prose line, by the hash of its text ───────────────────────
 line_plant() { # line_plant <dir>: a census line naming elixir beside CPU seconds, with its row
-  plant "$1"
-  printf '#!/bin/sh\ncat <<EOF\ngate-a PRICE elixir gate CPU=1.25+0.31s\nEOF\n' > "$T/$1/scripts/census.sh"
-  printf 'line  scripts/census.sh  %s  gate-a :: CPU-second prices beside gate names\n' \
-    "$(printf '%s' 'gate-a PRICE elixir gate CPU=1.25+0.31s' | git hash-object --stdin | cut -c1-12)" >> "$T/$1/$TABLE_REL"
+  local h
+  plant "$1" || return 1
+  printf '#!/bin/sh\ncat <<EOF\ngate-a PRICE elixir gate CPU=1.25+0.31s\nEOF\n' > "$T/$1/scripts/census.sh" || return 1
+  h="$(printf '%s' 'gate-a PRICE elixir gate CPU=1.25+0.31s' | git hash-object --stdin | cut -c1-12)" || return 1
+  case "$h" in [0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]) ;; *) return 1 ;; esac
+  printf 'line  scripts/census.sh  %s  gate-a :: CPU-second prices beside gate names\n' "$h" >> "$T/$1/$TABLE_REL" || return 1
   stage "$1"
 }
 line_plant h0; expect "a line row covers its line" h0 0
@@ -326,5 +335,4 @@ mkdir -p "$T/nogit/scripts"; printf '.tool-versions  x\n' > "$T/nogit/$TABLE_REL
 expect "a tree that is not a git work tree refuses" nogit 2 "not a git work tree"
 
 echo
-echo "selftest: $PASS passed, $FAIL failed"
-exit $((FAIL > 0))
+harness_finish selftest

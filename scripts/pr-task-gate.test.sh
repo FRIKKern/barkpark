@@ -6,6 +6,8 @@
 # Run: bash scripts/pr-task-gate.test.sh   (exit 0 = all green)
 
 set -uo pipefail
+# shellcheck source=/dev/null
+. "$(dirname "${BASH_SOURCE[0]}")/lib/harness.sh"
 # Hard-exit on a failed cd: silently running from the wrong directory would make
 # every `bash "$GATE"` a "file not found" — which the harness would read as an
 # exit code, not as a broken run. A gate must never be able to go vacuously green.
@@ -26,22 +28,42 @@ WORKFLOW="${PR_TASK_GATE_WORKFLOW:-.github/workflows/pr-task-gate.yml}"
 # by wall-clock, so zeroing the delay costs no coverage.
 export PR_TASK_GATE_RETRY_DELAY="${PR_TASK_GATE_RETRY_DELAY:-0}"
 
-fixtures="$(mktemp -d)"
+# One cleanup for every fixture server this file starts. Each PID is set
+# empty BEFORE the trap is armed, so the trap never kills a stale number.
 # `wait` after the kill reaps the server so bash does not print a job-control
 # "Terminated: 15" line AFTER the passing summary — trailing scare-text on a
 # green run is how a gate teaches its readers to stop trusting its output.
-trap 'kill "${SRV_PID:-0}" 2>/dev/null; wait "${SRV_PID:-0}" 2>/dev/null; rm -rf "$fixtures"' EXIT
+SRV_PID="" FLAKY_PID="" AUTH_PID="" REC_PID=""
+harness_tmpdir pr-task-gate || exit 99
+fixtures="$TMP"
+cleanup() {
+  local p
+  for p in $SRV_PID $FLAKY_PID $AUTH_PID $REC_PID; do
+    kill "$p" 2>/dev/null
+    wait "$p" 2>/dev/null
+  done
+  harness_cleanup
+}
+trap cleanup EXIT
+# A port file holds one decimal number, or the server did not come up.
+is_port() { case "$1" in ""|*[!0-9]*) return 1 ;; esac; }
+# okf/badf FORMAT ARGS...: ok/bad with a printf-formatted message (the
+# padded label columns this file has always printed).
+# shellcheck disable=SC2059
+okf()  { local f="$1"; shift; ok  "$(printf "$f" "$@")"; }
+# shellcheck disable=SC2059
+badf() { local f="$1"; shift; bad "$(printf "$f" "$@")"; }
 
 # The gate GETs /v1/data/doc/production/task/<id>. Lay fixtures at that path so
 # a plain static file server answers exactly what the ledger would.
-mkdir -p "$fixtures/v1/data/doc/production/task"
+mkdir -p "$fixtures/v1/data/doc/production/task" || exit 99
 doc() { # doc <id> <lifecycle> <worker|-> [closed_by]
   local id="$1" lc="$2" w="$3" cb="${4:--}"
   local claim="null" fields=""
   [ "$w"  != "-" ] && fields="\"worker\":\"$w\",\"epoch\":1"
   [ "$cb" != "-" ] && fields="${fields:+$fields,}\"closed_by\":\"$cb\""
   [ -n "$fields" ] && claim="{$fields}"
-  cat > "$fixtures/v1/data/doc/production/task/$id" <<EOF
+  cat > "$fixtures/v1/data/doc/production/task/$id" <<EOF || exit 99
 {"result":{"_id":"$id","_type":"task","lifecycle_status":"$lc","claim":$claim}}
 EOF
 }
@@ -72,15 +94,15 @@ doc spacey      in_progress "fable tob"
 doc spaceclosed "done"      "fable tob" "lead truthgrip"
 # 404 fixture: an id with no file → http.server returns 404 for /task/ghost
 # (missing.json below is a malformed-JSON body served with 200 to test parsing)
-printf 'not json{' > "$fixtures/v1/data/doc/production/task/garbled"
+printf 'not json{' > "$fixtures/v1/data/doc/production/task/garbled" || exit 99
 # THE TWO 200-WITHOUT-A-DOCUMENT SHAPES (D59). Both are well-formed JSON that
 # answers without answering: a null `result`, and a bare document served with no
 # envelope at all (what `?filterresponse=false` emits). Neither is evidence that
 # the task does not exist — a task that genuinely does not exist answers 404,
 # which `ghost` above pins as a definitive red — so both must read UNCHECKED.
-printf '{"result":null}' > "$fixtures/v1/data/doc/production/task/nullresult"
+printf '{"result":null}' > "$fixtures/v1/data/doc/production/task/nullresult" || exit 99
 printf '{"_id":"baredoc","_type":"task","lifecycle_status":"in_progress","claim":{"worker":"fable-tob"}}' \
-  > "$fixtures/v1/data/doc/production/task/baredoc"
+  > "$fixtures/v1/data/doc/production/task/baredoc" || exit 99
 
 # ── Lapsed-claim fixtures (D23) ───────────────────────────────────────────────
 # The TTL sweeper reaps a claim out from under a PR that sits in review longer
@@ -89,7 +111,7 @@ printf '{"_id":"baredoc","_type":"task","lifecycle_status":"in_progress","claim"
 # were that reap, not a missing task. These fixtures pin the exact predicate —
 # every clause has a fixture that goes red when the clause is deleted.
 raw_doc() { # raw_doc <id> <lifecycle> <claim-json>
-  cat > "$fixtures/v1/data/doc/production/task/$1" <<EOF
+  cat > "$fixtures/v1/data/doc/production/task/$1" <<EOF || exit 99
 {"result":{"_id":"$1","_type":"task","lifecycle_status":"$2","claim":$3}}
 EOF
 }
@@ -101,6 +123,9 @@ t = datetime.now(timezone.utc) - timedelta(seconds=int(sys.argv[1]))
 print(t.isoformat().replace("+00:00", "Z"))
 PY
 }
+# A dead python3 would make every stamp empty, and an empty expired_at reds
+# the "fails" rows for the wrong reason. Refuse instead.
+case "$(iso_ago 0)" in 2*Z) ;; *) echo "TEST HARNESS FAIL: iso_ago cannot mint a timestamp (python3?)" >&2; exit 99 ;; esac
 EXP_RECENT="$(iso_ago 600)"       # claim lapsed 10 min ago
 EXP_STALE="$(iso_ago 604800)"     # claim lapsed 7 days ago
 # The PR's own created_at, which is what the lease is now measured against
@@ -166,7 +191,7 @@ raw_doc lapseexact open "{\"worker\":null,\"epoch\":3,\"previous_worker\":\"fabl
 # lifecycle_status and claim.
 stage_doc() { # stage_doc <id> <extra-content-json-or-empty>
   local id="$1" extra="$2"
-  cat > "$fixtures/v1/data/doc/production/task/$id" <<EOF
+  cat > "$fixtures/v1/data/doc/production/task/$id" <<EOF || exit 99
 {"result":{"_id":"$id","_type":"task","lifecycle_status":"open","claim":{"worker":"fable-tob","epoch":2}${extra:+,$extra}}}
 EOF
 }
@@ -215,7 +240,7 @@ for _ in $(seq 1 100); do
   [ -s "$portfile" ] && port="$(tr -d ' \n' < "$portfile")" && [ -n "$port" ] && break
   sleep 0.1
 done
-if [ -z "$port" ]; then echo "TEST HARNESS FAIL: the fixture server never announced a port" >&2; exit 99; fi
+is_port "$port" || { echo "TEST HARNESS FAIL: the fixture server never announced a port ('$port')" >&2; exit 99; }
 BASE="http://127.0.0.1:$port"
 
 # Hermeticity: the token-matrix rows below distinguish token-PRESENT from
@@ -226,15 +251,14 @@ BASE="http://127.0.0.1:$port"
 # local run match.
 unset LEDGER_TOKEN
 
-pass=0 fail=0
 check() { # check <label> <expected_exit> <env...>
   local label="$1" want="$2"; shift 2
   # Default LEDGER_BASE FIRST so a per-check override (passed in "$@") wins —
   # in `A=1 A=2 cmd` the last assignment takes effect.
   ( eval "LEDGER_BASE=\"$BASE\" $* bash \"$GATE\"" ) >/dev/null 2>&1
   local got=$?
-  if [ "$got" = "$want" ]; then pass=$((pass+1)); printf 'ok   %-40s (exit %s)\n' "$label" "$got"
-  else fail=$((fail+1)); printf 'FAIL %-40s want %s got %s\n' "$label" "$want" "$got"; fi
+  if [ "$got" = "$want" ]; then okf '%-40s (exit %s)' "$label" "$got"
+  else badf '%-40s want %s got %s' "$label" "$want" "$got"; fi
 }
 
 # An exit code alone cannot tell a refusal apart from the clause standing next
@@ -248,12 +272,12 @@ check_says() { # check_says <label> <expected_exit> <substring> <env...>
   ( eval "LEDGER_BASE=\"$BASE\" $* bash \"$GATE\"" ) > "$out" 2>&1
   got=$?
   if [ "$got" != "$want" ]; then
-    fail=$((fail+1)); printf 'FAIL %-40s want exit %s got %s\n' "$label" "$want" "$got"; return
+    badf '%-40s want exit %s got %s' "$label" "$want" "$got"; return
   fi
   if ! grep -qF -- "$sub" "$out"; then
-    fail=$((fail+1)); printf 'FAIL %-40s exit %s ok, but output lacks %s\n' "$label" "$got" "$sub"; return
+    badf '%-40s exit %s ok, but output lacks %s' "$label" "$got" "$sub"; return
   fi
-  pass=$((pass+1)); printf 'ok   %-40s (exit %s, says it)\n' "$label" "$got"
+  okf '%-40s (exit %s, says it)' "$label" "$got"
 }
 
 check "active task passes"          0 'TASK_ID=active'
@@ -409,10 +433,9 @@ cited_rc=$?
 # (2 is UNCHECKED, anything else is a broken run) — and on any other status the
 # harness must SHOW what the gate actually said instead of an empty citation.
 if [ "$cited_rc" != "1" ]; then
-  fail=$((fail+1))
-  printf 'FAIL %-40s gate exited %s (want 1 — refusal); its output was:\n' \
+  badf '%-40s gate exited %s (want 1 — refusal); its output was:' \
     "cited ordering-clause line is real" "$cited_rc"
-  tail -20 "$fixtures/says.out" | sed -e 's/^/       | /'
+  tail -20 "$fixtures/says.out" | sed -e 's/^/       | /' >&2
 else
   cited_line="$(grep -oE 'pr-task-gate\.sh:[0-9]+' "$fixtures/says.out" | head -1)"
   cited_line="${cited_line##*:}"
@@ -426,9 +449,9 @@ else
   # top of this file an early-closing reader kills the producer, pipefail hands
   # back 141, and a TRUE match reads as a miss. A here-string forks no writer.
   if [ -n "$cited_line" ] && grep -qE '^[[:space:]]*\[ "\$released_ge_expired" = "no" \].*\|\| fail' <<<"$cited_src"; then
-    pass=$((pass+1)); printf 'ok   %-40s (line %s is the ordering clause)\n' "cited ordering-clause line is real" "$cited_line"
+    okf '%-40s (line %s is the ordering clause)' "cited ordering-clause line is real" "$cited_line"
   else
-    fail=$((fail+1)); printf 'FAIL %-40s cited line %s reads: %s\n' "cited ordering-clause line is real" "${cited_line:-<none>}" "${cited_src:-<nothing>}"
+    badf '%-40s cited line %s reads: %s' "cited ordering-clause line is real" "${cited_line:-<none>}" "${cited_src:-<nothing>}"
   fi
 fi
 
@@ -479,7 +502,7 @@ check      "token present, happy path passes"  0 'TASK_ID=active LEDGER_TOKEN=ha
 # A flaky ledger that 500s the first N requests per id and then answers. This is
 # the only way to prove the retry is REAL (a blip is survived) and BOUNDED (a
 # genuine outage still reds) rather than either a decoration or an infinite loop.
-cat > "$fixtures/flaky.py" <<'PY'
+cat > "$fixtures/flaky.py" <<'PY' || exit 99
 import os
 from collections import defaultdict
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -515,15 +538,14 @@ srv.serve_forever()
 PY
 python3 "$fixtures/flaky.py" > "$fixtures/flaky.port" 2>/dev/null &
 FLAKY_PID=$!
-# Re-arm the trap so the flaky server is reaped too (same reason as SRV_PID).
-trap 'kill "${SRV_PID:-0}" "${FLAKY_PID:-0}" 2>/dev/null; wait "${SRV_PID:-0}" "${FLAKY_PID:-0}" 2>/dev/null; rm -rf "$fixtures"' EXIT
+# cleanup() reaps FLAKY_PID too (same reason as SRV_PID).
 flaky_port=""
 for _ in $(seq 1 50); do
   flaky_port="$(head -1 "$fixtures/flaky.port" 2>/dev/null || true)"
   [ -n "$flaky_port" ] && break
   sleep 0.1
 done
-[ -n "$flaky_port" ] || { echo "TEST HARNESS FAIL: flaky server did not report a port" >&2; exit 99; }
+is_port "$flaky_port" || { echo "TEST HARNESS FAIL: flaky server did not report a port ('$flaky_port')" >&2; exit 99; }
 FLAKY="http://127.0.0.1:$flaky_port"
 
 check "two 500s then 200 passes"      0 "TASK_ID=blip1 LEDGER_BASE=$FLAKY PR_TASK_GATE_RETRIES=3"
@@ -538,8 +560,8 @@ check "unreachable host is UNCHECKED" 2 "TASK_ID=active LEDGER_BASE=http://127.0
 t404=$SECONDS
 ( TASK_ID=ghost LEDGER_BASE="$BASE" PR_TASK_GATE_RETRIES=3 PR_TASK_GATE_RETRY_DELAY=5 bash "$GATE" ) >/dev/null 2>&1
 rc404=$?; el404=$((SECONDS - t404))
-if [ "$rc404" = 2 ] && [ "$el404" -lt 5 ]; then pass=$((pass+1)); printf 'ok   %-40s (exit 2, %ss)\n' "token-absent 404 fails fast, never retried" "$el404"
-else fail=$((fail+1)); printf 'FAIL %-40s want exit 2 under 5s, got %s in %ss\n' "token-absent 404 fails fast, never retried" "$rc404" "$el404"; fi
+if [ "$rc404" = 2 ] && [ "$el404" -lt 5 ]; then okf '%-40s (exit 2, %ss)' "token-absent 404 fails fast, never retried" "$el404"
+else badf '%-40s want exit 2 under 5s, got %s in %ss' "token-absent 404 fails fast, never retried" "$rc404" "$el404"; fi
 
 # A retry count that is not a positive integer would make the bound test error
 # out, which reads as FALSE and retries forever — a gate that hangs instead of
@@ -564,7 +586,7 @@ else fail=$((fail+1)); printf 'FAIL %-40s want exit 2 under 5s, got %s in %ss\n'
 #     on the refusal rows cannot be bought by a broken fixture;
 #   • counting is how "401 is not retried" is proven as a FACT about requests,
 #     not inferred from elapsed time (which a fast machine can fake).
-cat > "$fixtures/auth.py" <<'PY'
+cat > "$fixtures/auth.py" <<'PY' || exit 99
 import json
 from collections import defaultdict
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -609,14 +631,13 @@ srv.serve_forever()
 PY
 python3 "$fixtures/auth.py" > "$fixtures/auth.port" 2>/dev/null &
 AUTH_PID=$!
-trap 'kill "${SRV_PID:-0}" "${FLAKY_PID:-0}" "${AUTH_PID:-0}" 2>/dev/null; wait "${SRV_PID:-0}" "${FLAKY_PID:-0}" "${AUTH_PID:-0}" 2>/dev/null; rm -rf "$fixtures"' EXIT
 auth_port=""
 for _ in $(seq 1 50); do
   auth_port="$(head -1 "$fixtures/auth.port" 2>/dev/null || true)"
   [ -n "$auth_port" ] && break
   sleep 0.1
 done
-[ -n "$auth_port" ] || { echo "TEST HARNESS FAIL: the auth stub never announced a port" >&2; exit 99; }
+is_port "$auth_port" || { echo "TEST HARNESS FAIL: the auth stub never announced a port ('$auth_port')" >&2; exit 99; }
 AUTH="http://127.0.0.1:$auth_port"
 
 # NON-VACUITY FIRST. If this row ever reds, every refusal row below is measuring
@@ -640,9 +661,9 @@ check_says "403 names the secret"     3 "BARKPARK_TASK_TOKEN" "TASK_ID=deny403 L
 : > "$fixtures/says.out"
 ( TASK_ID=deny401 LEDGER_BASE="$AUTH" LEDGER_TOKEN=stale-token PR_TASK_GATE_RETRIES=3 bash "$GATE" )   > "$fixtures/says.out" 2>&1
 if grep -qiF -- 'did not answer' "$fixtures/says.out" || grep -qF -- 'UNCHECKED' "$fixtures/says.out"; then
-  fail=$((fail+1)); printf 'FAIL %-40s a refused credential still tells the outage story\n' "401 never says the ledger did not answer"
+  badf '%-40s a refused credential still tells the outage story' "401 never says the ledger did not answer"
 else
-  pass=$((pass+1)); printf 'ok   %-40s (no outage story on a 401)\n' "401 never says the ledger did not answer"
+  okf '%-40s (no outage story on a 401)' "401 never says the ledger did not answer"
 fi
 
 # NO RETRIES ON 401 — counted, not timed. `PR_TASK_GATE_RETRIES=3` with a 5s
@@ -671,9 +692,9 @@ case "$before401$after401" in
   *) delta401=$((after401 - before401)) ;;
 esac
 if [ "$rc401" = "3" ] && [ "$delta401" = "1" ] && [ "$el401" -lt 5 ]; then
-  pass=$((pass+1)); printf 'ok   %-40s (exactly 1 request, %ss — three 5s retries were on offer)\n' "401 is never retried" "$el401"
+  okf '%-40s (exactly 1 request, %ss — three 5s retries were on offer)' "401 is never retried" "$el401"
 else
-  fail=$((fail+1)); printf 'FAIL %-40s want exit 3, exactly 1 new request, under 5s; got exit %s delta %s in %ss\n' "401 is never retried" "$rc401" "$delta401" "$el401"
+  badf '%-40s want exit 3, exactly 1 new request, under 5s; got exit %s delta %s in %ss' "401 is never retried" "$rc401" "$delta401" "$el401"
 fi
 
 # ── 5xx / TRANSPORT: the retry path is UNCHANGED, and now backs off ──────────
@@ -687,9 +708,9 @@ tbk=$SECONDS
 ( LEDGER_BASE="http://127.0.0.1:1" TASK_ID=active PR_TASK_GATE_RETRIES=3 PR_TASK_GATE_RETRY_DELAY=1 bash "$GATE" ) >/dev/null 2>&1
 rcbk=$?; elbk=$((SECONDS - tbk))
 if [ "$rcbk" = "2" ] && [ "$elbk" -ge 3 ]; then
-  pass=$((pass+1)); printf 'ok   %-40s (3 attempts at base 1s took %ss; a fixed delay would take 2s)\n' "retry backoff is EXPONENTIAL" "$elbk"
+  okf '%-40s (3 attempts at base 1s took %ss; a fixed delay would take 2s)' "retry backoff is EXPONENTIAL" "$elbk"
 else
-  fail=$((fail+1)); printf 'FAIL %-40s want exit 2 and >=3s (1s+2s); got exit %s in %ss\n' "retry backoff is EXPONENTIAL" "$rcbk" "$elbk"
+  badf '%-40s want exit 2 and >=3s (1s+2s); got exit %s in %ss' "retry backoff is EXPONENTIAL" "$rcbk" "$elbk"
 fi
 
 # TIMEOUT / UNREACHABLE ACROSS EVERY RETRY still ends in the UNCHECKED (exit 2)
@@ -707,8 +728,8 @@ check "non-numeric delay refused"     1 "TASK_ID=active PR_TASK_GATE_RETRY_DELAY
 t0=$SECONDS
 ( LEDGER_BASE="http://127.0.0.1:1" TASK_ID=active PR_TASK_GATE_RETRIES=2 PR_TASK_GATE_RETRY_DELAY=1 bash "$GATE" ) >/dev/null 2>&1
 elapsed=$((SECONDS - t0))
-if [ "$elapsed" -ge 1 ]; then pass=$((pass+1)); printf 'ok   %-40s (%ss)\n' "retry backoff actually sleeps" "$elapsed"
-else fail=$((fail+1)); printf 'FAIL %-40s want >=1s got %ss\n' "retry backoff actually sleeps" "$elapsed"; fi
+if [ "$elapsed" -ge 1 ]; then okf '%-40s (%ss)' "retry backoff actually sleeps" "$elapsed"
+else badf '%-40s want >=1s got %ss' "retry backoff actually sleeps" "$elapsed"; fi
 
 # ── Trailer extraction ────────────────────────────────────────────────────────
 # Turning a PR body into a task id is a SEPARATE contract from the ledger
@@ -721,8 +742,8 @@ extract() { PR_BODY="$1" bash "$GATE" --extract-task-id; }
 check_extract() { # check_extract <label> <pr_body> <expected_id>
   local label="$1" body="$2" want="$3" got
   got="$(extract "$body")"
-  if [ "$got" = "$want" ]; then pass=$((pass+1)); printf 'ok   %-40s (id %s)\n' "$label" "${got:-<empty>}"
-  else fail=$((fail+1)); printf 'FAIL %-40s want %s got %s\n' "$label" "${want:-<empty>}" "${got:-<empty>}"; fi
+  if [ "$got" = "$want" ]; then okf '%-40s (id %s)' "$label" "${got:-<empty>}"
+  else badf '%-40s want %s got %s' "$label" "${want:-<empty>}" "${got:-<empty>}"; fi
 }
 
 check_extract "trailer: plain id"        $'Does a thing.\n\nTask: cch-bl-x\n'   'cch-bl-x'
@@ -758,9 +779,9 @@ check_extract "repeat: same id twice is fine" \
 amb_out="$(PR_BODY=$'Task: first-one\nTask: second-one\n' bash "$GATE" --extract-task-id 2>"$fixtures/amb.err")"; amb_rc=$?
 if [ "$amb_rc" = "4" ] && [ -z "$amb_out" ] && grep -q 'ambiguous task reference' "$fixtures/amb.err" \
    && grep -q 'first-one' "$fixtures/amb.err" && grep -q 'second-one' "$fixtures/amb.err"; then
-  pass=$((pass+1)); printf 'ok   %-40s (exit 4, both ids named)\n' "ambiguity: two distinct ids REFUSE"
+  okf '%-40s (exit 4, both ids named)' "ambiguity: two distinct ids REFUSE"
 else
-  fail=$((fail+1)); printf 'FAIL %-40s rc=%s stdout=[%s] err=%s\n' "ambiguity: two distinct ids REFUSE" \
+  badf '%-40s rc=%s stdout=[%s] err=%s' "ambiguity: two distinct ids REFUSE" \
     "$amb_rc" "$amb_out" "$(cat "$fixtures/amb.err")"
 fi
 
@@ -769,9 +790,9 @@ fi
 # already wrote is the wrong instruction, and wrong instructions get gates
 # worked around rather than satisfied.
 if grep -q 'no task reference found' "$fixtures/amb.err"; then
-  fail=$((fail+1)); printf 'FAIL %-40s ambiguity reported as absence\n' "ambiguity: not reported as absence"
+  badf '%-40s ambiguity reported as absence' "ambiguity: not reported as absence"
 else
-  pass=$((pass+1)); printf 'ok   %-40s\n' "ambiguity: not reported as absence"
+  okf '%-40s' "ambiguity: not reported as absence"
 fi
 # THE SECOND-CITATION FORM IS INVISIBLE HERE (task-29781d0921e5a885). A merged
 # PR names the OTHER rows it discharged with `Discharges:` lines, and the whole
@@ -844,20 +865,20 @@ PY
 judge() { # judge <label> <want_exit> <got_exit> <want_substring|-> <outfile>
   local label="$1" want="$2" got="$3" sub="$4" out="$5"
   if [ "$got" != "$want" ]; then
-    fail=$((fail+1)); printf 'FAIL %-40s want exit %s got %s\n' "$label" "$want" "$got"; return
+    badf '%-40s want exit %s got %s' "$label" "$want" "$got"; return
   fi
   if [ "$sub" != "-" ] && ! grep -qF -- "$sub" "$out"; then
-    fail=$((fail+1)); printf 'FAIL %-40s exit %s ok, but output lacks %s\n' "$label" "$got" "$sub"; return
+    badf '%-40s exit %s ok, but output lacks %s' "$label" "$got" "$sub"; return
   fi
-  pass=$((pass+1)); printf 'ok   %-40s (exit %s)\n' "$label" "$got"
+  okf '%-40s (exit %s)' "$label" "$got"
 }
 
 # Extraction itself must be able to fail loudly: a typo'd step id has to abort
 # the harness, never silently run an empty body and report green.
 if step_body no-such-step-id >/dev/null 2>&1; then
-  fail=$((fail+1)); printf 'FAIL %-40s extractor accepted a nonexistent step id\n' "step extractor is falsifiable"
+  badf '%-40s extractor accepted a nonexistent step id' "step extractor is falsifiable"
 else
-  pass=$((pass+1)); printf 'ok   %-40s (aborts on an unknown step id)\n' "step extractor is falsifiable"
+  okf '%-40s (aborts on an unknown step id)' "step extractor is falsifiable"
 fi
 for _s in verify cutoff hotfix hotfix_record; do
   if ! step_body "$_s" > "$fixtures/body.$_s" 2>/dev/null; then
@@ -866,7 +887,11 @@ for _s in verify cutoff hotfix hotfix_record; do
 done
 
 run_step() { # run_step <id> — the body verbatim, under GitHub's shell
-  bash --noprofile --norc -e -o pipefail "$fixtures/body.$1"
+  # Outside Actions the verify body writes its capture to
+  # ${RUNNER_TEMP:-${TMPDIR:-/tmp}}/pr-task-gate.err. TMPDIR points into the
+  # scratch dir so that file is removed with it (it used to outlive the run),
+  # and RUNNER_TEMP stays unset so the default branch is still the one run.
+  TMPDIR="$fixtures" bash --noprofile --norc -e -o pipefail "$fixtures/body.$1"
 }
 
 # -- verify step: exit 2 must REACH the handler and become an honest red -------
@@ -932,13 +957,13 @@ verify_step_case "step verify: bad body has its own arm" 1 \
 vrc=$?
 cat "$vsum" >> "$so"
 if [ "$vrc" != "1" ]; then
-  fail=$((fail+1)); printf 'FAIL %-40s step exited %s (want 1)\n' "step verify: 401 is never an outage story" "$vrc"
+  badf '%-40s step exited %s (want 1)' "step verify: 401 is never an outage story" "$vrc"
 elif grep -qF -- 'The task ledger did not answer' "$so"; then
-  fail=$((fail+1)); printf 'FAIL %-40s the 401 still reaches the outage message\n' "step verify: 401 is never an outage story"
+  badf '%-40s the 401 still reaches the outage message' "step verify: 401 is never an outage story"
 elif grep -qF -- 'Ledger unreachable' "$so"; then
-  fail=$((fail+1)); printf 'FAIL %-40s the 401 still wears the "Ledger unreachable" title\n' "step verify: 401 is never an outage story"
+  badf '%-40s the 401 still wears the "Ledger unreachable" title' "step verify: 401 is never an outage story"
 else
-  pass=$((pass+1)); printf 'ok   %-40s (no outage story, in log or summary)\n' "step verify: 401 is never an outage story"
+  okf '%-40s (no outage story, in log or summary)' "step verify: 401 is never an outage story"
 fi
 
 # ...and the outage arm, when it IS a real outage, may no longer state its
@@ -952,15 +977,15 @@ fi
 orc=$?
 osum="$(cat "$vsum")"
 if [ "$orc" != "1" ]; then
-  fail=$((fail+1)); printf 'FAIL %-40s step exited %s (want 1)\n' "step verify: outage QUOTES its attempts" "$orc"
+  badf '%-40s step exited %s (want 1)' "step verify: outage QUOTES its attempts" "$orc"
 # D37: here-strings below — $osum is a whole step summary, exactly the
 # output-length-dependent shape where `printf | grep -q` answers 141.
 elif ! grep -qF -- 'Evidence — what the ledger actually returned on each attempt:' <<<"$osum"; then
-  fail=$((fail+1)); printf 'FAIL %-40s the summary states the claim with no evidence behind it\n' "step verify: outage QUOTES its attempts"
+  badf '%-40s the summary states the claim with no evidence behind it' "step verify: outage QUOTES its attempts"
 elif ! grep -qF -- 'could not reach the ledger' <<<"$osum"; then
-  fail=$((fail+1)); printf 'FAIL %-40s the evidence clause is present but empty of attempt lines\n' "step verify: outage QUOTES its attempts"
+  badf '%-40s the evidence clause is present but empty of attempt lines' "step verify: outage QUOTES its attempts"
 else
-  pass=$((pass+1)); printf 'ok   %-40s (summary carries the attempt lines)\n' "step verify: outage QUOTES its attempts"
+  okf '%-40s (summary carries the attempt lines)' "step verify: outage QUOTES its attempts"
 fi
 
 # -- THE SECRET-PROVENANCE COMMENT, asserted as text --------------------------
@@ -978,9 +1003,9 @@ do
   grep -qF -- "$_needle" "$WORKFLOW_ABS" || { prov_ok=0; printf '       | missing from %s: %s\n' "$WORKFLOW" "$_needle"; }
 done
 if [ "$prov_ok" = "1" ]; then
-  pass=$((pass+1)); printf 'ok   %-40s (label, date, scope and the prohibition)\n' "secret provenance is recorded"
+  okf '%-40s (label, date, scope and the prohibition)' "secret provenance is recorded"
 else
-  fail=$((fail+1)); printf 'FAIL %-40s the provenance comment does not say what the secret holds\n' "secret provenance is recorded"
+  badf '%-40s the provenance comment does not say what the secret holds' "secret provenance is recorded"
 fi
 
 # The re-land advisory (pr-meta.yml since 2026-12-06) reads the SAME secret. A 401 there must not read as a generic
@@ -989,36 +1014,37 @@ fi
 RELAND="${PR_TASK_GATE_RELAND:-.github/workflows/pr-meta.yml}"
 case "$RELAND" in /*) RELAND_ABS="$RELAND" ;; *) RELAND_ABS="$PWD/$RELAND" ;; esac
 if [ ! -f "$RELAND_ABS" ]; then
-  fail=$((fail+1)); printf 'FAIL %-40s %s not found\n' "reland-check classifies a 401 too" "$RELAND"
+  badf '%-40s %s not found' "reland-check classifies a 401 too" "$RELAND"
 elif grep -qF -- 'HTTP 401 from the ledger' "$RELAND_ABS" \
   && grep -qF -- '::warning title=BARKPARK_TASK_TOKEN was REFUSED' "$RELAND_ABS"; then
-  pass=$((pass+1)); printf 'ok   %-40s (advisory ::warning names the secret)\n' "reland-check classifies a 401 too"
+  okf '%-40s (advisory ::warning names the secret)' "reland-check classifies a 401 too"
 else
-  fail=$((fail+1)); printf 'FAIL %-40s a 401 there still folds into the generic DID NOT RUN warning\n' "reland-check classifies a 401 too"
+  badf '%-40s a 401 there still folds into the generic DID NOT RUN warning' "reland-check classifies a 401 too"
 fi
 
 # -- cutoff step: three states, and UNKNOWN is not "old" ----------------------
 # A hermetic repo with one pre-gate commit and one post-gate commit, so the
 # grandfather can be exercised for real instead of asserted about.
 gitrepo="$fixtures/basegit"
-mkdir -p "$gitrepo"
+mkdir -p "$gitrepo" || exit 99
 (
   cd "$gitrepo" || exit 99
-  git init -q -b main .
-  git config user.email harness@example.invalid
-  git config user.name "pr-task-gate harness"
-  echo pre > README.md
-  git add README.md
-  git commit -qm "pre-gate"
-  git rev-parse HEAD > "$gitrepo/.sha-pre"
-  mkdir -p .github/workflows
-  echo "name: pr-task-gate" > .github/workflows/pr-task-gate.yml
-  git add .github/workflows/pr-task-gate.yml
-  git commit -qm "the gate lands"
+  git init -q -b main . &&
+  git config user.email harness@example.invalid &&
+  git config user.name "pr-task-gate harness" &&
+  echo pre > README.md &&
+  git add README.md &&
+  git commit -qm "pre-gate" &&
+  git rev-parse HEAD > "$gitrepo/.sha-pre" &&
+  mkdir -p .github/workflows &&
+  echo "name: pr-task-gate" > .github/workflows/pr-task-gate.yml &&
+  git add .github/workflows/pr-task-gate.yml &&
+  git commit -qm "the gate lands" &&
   git rev-parse HEAD > "$gitrepo/.sha-post"
 ) >/dev/null 2>&1 || { echo "TEST HARNESS FAIL: could not build the hermetic base repo" >&2; exit 99; }
-SHA_PRE="$(cat "$gitrepo/.sha-pre")"
-SHA_POST="$(cat "$gitrepo/.sha-post")"
+SHA_PRE="$(cat "$gitrepo/.sha-pre")" && SHA_POST="$(cat "$gitrepo/.sha-post")" || exit 99
+case "$SHA_PRE$SHA_POST" in *[!0-9a-f]*|"") echo "TEST HARNESS FAIL: the hermetic base repo has no commit shas" >&2; exit 99 ;; esac
+[ "${#SHA_PRE}" -eq 40 ] && [ "${#SHA_POST}" -eq 40 ] || { echo "TEST HARNESS FAIL: the hermetic base repo shas are not 40 hex" >&2; exit 99; }
 
 cutoff_case() { # cutoff_case <label> <base_sha> <want_exit> <want_in_GITHUB_OUTPUT|-> [want_absent] [want_in_stdout] [repo]
   local label="$1" sha="$2" want="$3" wantout="$4" absent="${5:-}" saysub="${6:-}" repo="${7:-$gitrepo}" got
@@ -1029,21 +1055,21 @@ cutoff_case() { # cutoff_case <label> <base_sha> <want_exit> <want_in_GITHUB_OUT
   got=$?
   cat "$ss" >> "$so"
   if [ "$got" != "$want" ]; then
-    fail=$((fail+1)); printf 'FAIL %-40s want exit %s got %s\n' "$label" "$want" "$got"; return
+    badf '%-40s want exit %s got %s' "$label" "$want" "$got"; return
   fi
   if [ "$wantout" != "-" ] && ! grep -qF -- "$wantout" "$go"; then
-    fail=$((fail+1)); printf 'FAIL %-40s GITHUB_OUTPUT lacks %s (got: %s)\n' "$label" "$wantout" "$(tr '\n' ' ' < "$go")"; return
+    badf '%-40s GITHUB_OUTPUT lacks %s (got: %s)' "$label" "$wantout" "$(tr '\n' ' ' < "$go")"; return
   fi
   if [ -n "$absent" ] && grep -qF -- "$absent" "$go"; then
-    fail=$((fail+1)); printf 'FAIL %-40s GITHUB_OUTPUT contains %s and must not\n' "$label" "$absent"; return
+    badf '%-40s GITHUB_OUTPUT contains %s and must not' "$label" "$absent"; return
   fi
   # What the step SAYS is part of the contract, not decoration: a grandfathered
   # run is a green that verified nothing, and the only channel that reaches the
   # check-run API is an annotation. Asserted on stdout+summary.
   if [ -n "$saysub" ] && ! grep -qF -- "$saysub" "$so"; then
-    fail=$((fail+1)); printf 'FAIL %-40s output lacks %s (got: %s)\n' "$label" "$saysub" "$(tr '\n' ' ' < "$so")"; return
+    badf '%-40s output lacks %s (got: %s)' "$label" "$saysub" "$(tr '\n' ' ' < "$so")"; return
   fi
-  pass=$((pass+1)); printf 'ok   %-40s (exit %s)\n' "$label" "$got"
+  okf '%-40s (exit %s)' "$label" "$got"
 }
 
 # -- the verify step must PLUMB the PR open time -------------------------------
@@ -1053,9 +1079,9 @@ cutoff_case() { # cutoff_case <label> <base_sha> <want_exit> <want_in_GITHUB_OUT
 # claim would hit the refusal and red. The env line is checked as text, in the
 # same file the step bodies are extracted from, for exactly that reason.
 if grep -qE '^\s*PR_OPENED_AT:\s*\$\{\{\s*github\.event\.pull_request\.created_at\s*\}\}\s*$' "$WORKFLOW_ABS"; then
-  pass=$((pass+1)); printf 'ok   %-40s (workflow passes created_at)\n' "verify step plumbs PR_OPENED_AT"
+  okf '%-40s (workflow passes created_at)' "verify step plumbs PR_OPENED_AT"
 else
-  fail=$((fail+1)); printf 'FAIL %-40s %s has no PR_OPENED_AT: ${{ github.event.pull_request.created_at }} line\n' "verify step plumbs PR_OPENED_AT" "$WORKFLOW"
+  badf '%-40s %s has no PR_OPENED_AT: ${{ github.event.pull_request.created_at }} line' "verify step plumbs PR_OPENED_AT" "$WORKFLOW"
 fi
 
 cutoff_case "step cutoff: post-gate enforces"  "$SHA_POST" 0 "enforced=1"
@@ -1094,7 +1120,7 @@ renamedrepo="$fixtures/basegit-renamed"
 cp -R "$gitrepo" "$renamedrepo" 2>/dev/null || { echo "TEST HARNESS FAIL: could not copy the hermetic base repo" >&2; exit 99; }
 (
   cd "$renamedrepo" || exit 99
-  git mv .github/workflows/pr-task-gate.yml .github/workflows/pr-task-gate-renamed.yml
+  git mv .github/workflows/pr-task-gate.yml .github/workflows/pr-task-gate-renamed.yml &&
   git commit -qm "rename the gate out from under its own predicate"
 ) >/dev/null 2>&1 || { echo "TEST HARNESS FAIL: could not build the renamed-gate repo" >&2; exit 99; }
 cutoff_case "step cutoff: renamed gate fails closed" "$SHA_POST" 1 "-" "enforced=" \
@@ -1123,12 +1149,12 @@ hotfix_case() { # hotfix_case <label> <labels-json-array> <want hotfix=N>
     bash --noprofile --norc -e -o pipefail "$fixtures/body.hotfix" ) > "$so" 2>&1
   got=$?
   if [ "$got" != "0" ]; then
-    fail=$((fail+1)); printf 'FAIL %-40s step exited %s (must always decide, never abort)\n' "$label" "$got"; return
+    badf '%-40s step exited %s (must always decide, never abort)' "$label" "$got"; return
   fi
   if ! grep -qFx -- "$want" "$go"; then
-    fail=$((fail+1)); printf 'FAIL %-40s GITHUB_OUTPUT wants %s (got: %s)\n' "$label" "$want" "$(tr '\n' ' ' < "$go")"; return
+    badf '%-40s GITHUB_OUTPUT wants %s (got: %s)' "$label" "$want" "$(tr '\n' ' ' < "$go")"; return
   fi
-  pass=$((pass+1)); printf 'ok   %-40s (%s)\n' "$label" "$want"
+  okf '%-40s (%s)' "$label" "$want"
 }
 
 hotfix_case "step hotfix: label first engages"  '[{"name":"hotfix!"},{"name":"bug"}]' "hotfix=1"
@@ -1153,8 +1179,8 @@ hotfix_case "step hotfix: no labels at all"     '[]' "hotfix=0"
 # start-up, so one server serves both the "no published twin" and the "published
 # twin exists" world without a second port to race on.
 recport="$fixtures/rec.port"
-: > "$fixtures/rec.port.log"
-echo 404 > "$fixtures/rec.port.docstatus"
+: > "$fixtures/rec.port.log" || exit 99
+echo 404 > "$fixtures/rec.port.docstatus" || exit 99
 python3 - "$recport" >/dev/null 2>&1 <<'PY' &
 import sys
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -1193,13 +1219,12 @@ with open(sys.argv[1], "w") as f:
 srv.serve_forever()
 PY
 REC_PID=$!
-trap 'kill "${SRV_PID:-0}" "${FLAKY_PID:-0}" "${REC_PID:-0}" 2>/dev/null; wait "${SRV_PID:-0}" "${FLAKY_PID:-0}" "${REC_PID:-0}" 2>/dev/null; rm -rf "$fixtures"' EXIT
 rec_port=""
 for _ in $(seq 1 100); do
   [ -s "$recport" ] && rec_port="$(tr -d ' \n' < "$recport")" && [ -n "$rec_port" ] && break
   sleep 0.1
 done
-[ -n "$rec_port" ] || { echo "TEST HARNESS FAIL: the record stub never announced a port" >&2; exit 99; }
+is_port "$rec_port" || { echo "TEST HARNESS FAIL: the record stub never announced a port ('$rec_port')" >&2; exit 99; }
 REC_BASE="http://127.0.0.1:$rec_port"
 
 record_case() { # record_case <label> <token> <ledger base> <want exit> <want substring>
@@ -1248,21 +1273,18 @@ idem_case() { # idem_case <label> <doc status> <want mutate POST: yes|no>
   echo 404 > "$fixtures/rec.port.docstatus"
   # The read must actually have happened, or the whole pair measures nothing.
   if ! grep -qF "GET /v1/data/doc/production/task/hotfix-pr-4242" "$fixtures/rec.port.log"; then
-    fail=$((fail+1))
-    printf 'FAIL %-40s the step never READ the published set (no GET in the stub log)\n' "$label"
+    badf '%-40s the step never READ the published set (no GET in the stub log)' "$label"
     return
   fi
   posts="$(grep -cF "POST /v1/data/mutate/production" "$fixtures/rec.port.log" || true)"
   if [ "$got" != "0" ]; then
-    fail=$((fail+1)); printf 'FAIL %-40s want exit 0 got %s\n' "$label" "$got"
+    badf '%-40s want exit 0 got %s' "$label" "$got"
   elif [ "$want_post" = "no" ] && [ "$posts" != "0" ]; then
-    fail=$((fail+1))
-    printf 'FAIL %-40s a published record exists, yet the step issued %s mutate POST(s) — that write mints a draft twin\n' "$label" "$posts"
+    badf '%-40s a published record exists, yet the step issued %s mutate POST(s) — that write mints a draft twin' "$label" "$posts"
   elif [ "$want_post" = "yes" ] && [ "$posts" = "0" ]; then
-    fail=$((fail+1))
-    printf 'FAIL %-40s no published record, yet the step issued NO mutate POST — the override would never be filed\n' "$label"
+    badf '%-40s no published record, yet the step issued NO mutate POST — the override would never be filed' "$label"
   else
-    pass=$((pass+1)); printf 'ok   %-40s (exit 0, mutate POSTs=%s)\n' "$label" "$posts"
+    okf '%-40s (exit 0, mutate POSTs=%s)' "$label" "$posts"
   fi
 }
 
@@ -1349,15 +1371,15 @@ lane_title="$(sed -n 's/.*::error title=\([^:]*\)::.*/\1/p' "$lane_out" | head -
 lane_can_pass=0
 [ "$lane_rc" = "0" ] && lane_can_pass=1
 if [ "$lane_rc" = "0" ]; then
-  fail=$((fail+1)); printf 'FAIL %-40s the lane PASSED with no token — the census law inverts, and the doc must now document it\n' "census A: no-token lane refuses"
+  badf '%-40s the lane PASSED with no token — the census law inverts, and the doc must now document it' "census A: no-token lane refuses"
 elif [ "$lane_title" != "Hotfix override not recorded" ]; then
-  fail=$((fail+1)); printf 'FAIL %-40s exit %s but the annotation title was [%s]\n' "census A: no-token lane refuses" "$lane_rc" "$lane_title"
+  badf '%-40s exit %s but the annotation title was [%s]' "census A: no-token lane refuses" "$lane_rc" "$lane_title"
 elif ! grep -qF -- 'BARKPARK_TASK_TOKEN is not set' "$lane_out"; then
-  fail=$((fail+1)); printf 'FAIL %-40s reds for the wrong reason (no missing-secret wording; the token check may have moved below the curl)\n' "census A: no-token lane refuses"
+  badf '%-40s reds for the wrong reason (no missing-secret wording; the token check may have moved below the curl)' "census A: no-token lane refuses"
 elif grep -qF -- 'returned HTTP' "$lane_out"; then
-  fail=$((fail+1)); printf 'FAIL %-40s reported a LEDGER OUTAGE against a healthy stub — this case is measuring the wrong failure\n' "census A: no-token lane refuses"
+  badf '%-40s reported a LEDGER OUTAGE against a healthy stub — this case is measuring the wrong failure' "census A: no-token lane refuses"
 else
-  pass=$((pass+1)); printf 'ok   %-40s (exit %s, title=%s)\n' "census A: no-token lane refuses" "$lane_rc" "$lane_title"
+  okf '%-40s (exit %s, title=%s)' "census A: no-token lane refuses" "$lane_rc" "$lane_title"
 fi
 
 # SIDE B — PROSE. The doc that owns the topic, plus this workflow's own ::error
@@ -1370,11 +1392,11 @@ census_doc="docs/ops/merge-gates.md"
 promises="$(promise_count sentence "$census_doc" "$census_errors")"
 
 if [ "$lane_can_pass" = "0" ] && [ "$promises" != "0" ]; then
-  fail=$((fail+1)); printf 'FAIL %-40s the lane REFUSES but %s surface(s) still promise it as an escape (scan: %s + %s ::error strings)\n' "census law: refusal => no promises" "$promises" "$census_doc" "$WORKFLOW"
+  badf '%-40s the lane REFUSES but %s surface(s) still promise it as an escape (scan: %s + %s ::error strings)' "census law: refusal => no promises" "$promises" "$census_doc" "$WORKFLOW"
 elif [ "$lane_can_pass" = "1" ] && [ "$promises" = "0" ]; then
-  fail=$((fail+1)); printf 'FAIL %-40s the lane PASSES but no surface documents the escape\n' "census law: passing => documented"
+  badf '%-40s the lane PASSES but no surface documents the escape' "census law: passing => documented"
 else
-  pass=$((pass+1)); printf 'ok   %-40s (lane_can_pass=%s, promises=%s)\n' "census law holds in both directions" "$lane_can_pass" "$promises"
+  okf '%-40s (lane_can_pass=%s, promises=%s)' "census law holds in both directions" "$lane_can_pass" "$promises"
 fi
 
 # NECESSITY OF THE SENTENCE SCAN, pinned on the PRE-FIX BYTES. These three are
@@ -1396,14 +1418,14 @@ EOF
 got_sentence="$(promise_count sentence "$prefix_doc" "$prefix_err")"
 got_line="$(promise_count line "$prefix_doc" "$prefix_err")"
 if [ "$got_sentence" = "3" ]; then
-  pass=$((pass+1)); printf 'ok   %-40s (3 of 3 on the pre-fix bytes)\n' "census B: sentence scan finds all 3"
+  okf '%-40s (3 of 3 on the pre-fix bytes)' "census B: sentence scan finds all 3"
 else
-  fail=$((fail+1)); printf 'FAIL %-40s wanted 3 promises on the pre-fix bytes, got %s\n' "census B: sentence scan finds all 3" "$got_sentence"
+  badf '%-40s wanted 3 promises on the pre-fix bytes, got %s' "census B: sentence scan finds all 3" "$got_sentence"
 fi
 if [ "$got_line" = "1" ]; then
-  pass=$((pass+1)); printf 'ok   %-40s (line scan sees 1 of 3 — the wrapped ones are invisible)\n' "census B: line scan is insufficient"
+  okf '%-40s (line scan sees 1 of 3 — the wrapped ones are invisible)' "census B: line scan is insufficient"
 else
-  fail=$((fail+1)); printf 'FAIL %-40s the line-scoped variant was expected to find exactly 1 of 3 (got %s); if it now finds 3 the sentence scan is untested, if 0 the fixture drifted\n' "census B: line scan is insufficient" "$got_line"
+  badf '%-40s the line-scoped variant was expected to find exactly 1 of 3 (got %s); if it now finds 3 the sentence scan is untested, if 0 the fixture drifted' "census B: line scan is insufficient" "$got_line"
 fi
 
 # ...and a promise soft-wrapped across FOUR lines, which is the shape a future
@@ -1416,9 +1438,9 @@ still
 passes, which is why nobody worries about it.
 EOF
 if [ "$(promise_count sentence "$wrapped")" = "1" ] && [ "$(promise_count line "$wrapped")" = "0" ]; then
-  pass=$((pass+1)); printf 'ok   %-40s (caught across 4 wrapped lines; line scan blind)\n' "census B: 4-line wrap is caught"
+  okf '%-40s (caught across 4 wrapped lines; line scan blind)' "census B: 4-line wrap is caught"
 else
-  fail=$((fail+1)); printf 'FAIL %-40s sentence=%s line=%s (want 1 and 0)\n' "census B: 4-line wrap is caught" "$(promise_count sentence "$wrapped")" "$(promise_count line "$wrapped")"
+  badf '%-40s sentence=%s line=%s (want 1 and 0)' "census B: 4-line wrap is caught" "$(promise_count sentence "$wrapped")" "$(promise_count line "$wrapped")"
 fi
 
 # -- the refusal must be MACHINE-READABLE, not just human-readable -------------
@@ -1444,9 +1466,9 @@ check_says "violation annotates"    1 '::error title=PR is not task-backed::' 'T
 ( TASK_ID=active LEDGER_BASE=http://127.0.0.1:1 PR_TASK_GATE_RETRIES=1 bash "$GATE" ) \
   > "$fixtures/says.out" 2>&1
 if grep -qF -- 'title=PR is not task-backed' "$fixtures/says.out"; then
-  fail=$((fail+1)); printf 'FAIL %-40s an outage was annotated as a PR fault\n' "outage is not a PR fault"
+  badf '%-40s an outage was annotated as a PR fault' "outage is not a PR fault"
 else
-  pass=$((pass+1)); printf 'ok   %-40s (no false accusation)\n' "outage is not a PR fault"
+  okf '%-40s (no false accusation)' "outage is not a PR fault"
 fi
 
 # ════════════════════════════════════════════════════════════════════════════
@@ -1473,10 +1495,10 @@ SPECIMEN_BODY="$(printf 'fix(cli): brief fixtures (#19417)\n\nTask: active\n')"
 landing_dir() { # landing_dir <name> [<sha> <message>]...
   local name="$1"; shift
   local d="$fixtures/landing-$name" n=0
-  rm -rf "$d"; mkdir -p "$d"
+  rm -rf "$d" && mkdir -p "$d" || return 1
   while [ "$#" -gt 0 ]; do
     n=$((n + 1))
-    printf '%s' "$2" > "$d/$(printf '%04d' "$n")-$1.msg"
+    printf '%s' "$2" > "$d/$(printf '%04d' "$n")-$1.msg" || return 1
     shift 2
   done
   printf '%s' "$d"
@@ -1485,21 +1507,21 @@ landing_dir() { # landing_dir <name> [<sha> <message>]...
 # file, so the local server 404s it exactly as the live ledger 404s
 # task-PENDING-nightly.
 SPECIMEN_SHA="9f931a6f83ffb2183cd7bac583d06b5ddf2f7b90"
-DIR_SPECIMEN="$(landing_dir specimen "$SPECIMEN_SHA" "$(printf 'test(tasks): the last 7 briefless publish fixtures\n\nTask: ghost\n')")"
+DIR_SPECIMEN="$(landing_dir specimen "$SPECIMEN_SHA" "$(printf 'test(tasks): the last 7 briefless publish fixtures\n\nTask: ghost\n')")" || exit 99
 # shellcheck disable=SC2034  # DIR_* are read by name inside MODE_ENV, which mode_check evals
 DIR_BOTH_OK="$(landing_dir bothok \
   aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1 "$(printf 'fix(a): one\n\nTask: active\n')" \
-  bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb2 "$(printf 'fix(b): two\n\nTask: doneclosed\n')")"
+  bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb2 "$(printf 'fix(b): two\n\nTask: doneclosed\n')")" || exit 99
 # shellcheck disable=SC2034  # read by name inside MODE_ENV
 DIR_NONE="$(landing_dir none \
-  ccccccccccccccccccccccccccccccccccccccc3 "$(printf 'chore: no trailer anywhere\n\njust prose\n')")"
+  ccccccccccccccccccccccccccccccccccccccc3 "$(printf 'chore: no trailer anywhere\n\njust prose\n')")" || exit 99
 # THE SAME DEAD ID IN TWO COMMITS. A rebase that fixed one and missed the other
 # must not read as fixed, so every commit naming it is listed — not just the
 # first one the scan happened to reach.
 # shellcheck disable=SC2034  # read by name inside MODE_ENV
 DIR_TWICE="$(landing_dir twice \
   ddddddddddddddddddddddddddddddddddddddd4 "$(printf 'fix(c): three\n\nTask: ghost\n')" \
-  eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee5 "$(printf 'fix(d): four\n\nTask: ghost\n')")"
+  eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee5 "$(printf 'fix(d): four\n\nTask: ghost\n')")" || exit 99
 
 mode_check() { # mode_check <label> <expected_exit> <substring|-> <script> <args...> ; env via MODE_ENV
   local label="$1" want="$2" sub="$3" script="$4"; shift 4
@@ -1507,14 +1529,14 @@ mode_check() { # mode_check <label> <expected_exit> <substring|-> <script> <args
   ( eval "LEDGER_BASE=\"$BASE\" ${MODE_ENV:-} bash \"$script\" $*" ) > "$out" 2>&1
   got=$?
   if [ "$got" != "$want" ]; then
-    fail=$((fail+1)); printf 'FAIL %-46s want exit %s got %s\n' "$label" "$want" "$got"
-    sed -e 's/^/       | /' "$out" | tail -6; return
+    badf '%-46s want exit %s got %s' "$label" "$want" "$got"
+    sed -e 's/^/       | /' "$out" | tail -6 >&2; return
   fi
   if [ "$sub" != "-" ] && ! grep -qF -- "$sub" "$out"; then
-    fail=$((fail+1)); printf 'FAIL %-46s exit %s ok, output lacks [%s]\n' "$label" "$got" "$sub"
-    sed -e 's/^/       | /' "$out" | tail -6; return
+    badf '%-46s exit %s ok, output lacks [%s]' "$label" "$got" "$sub"
+    sed -e 's/^/       | /' "$out" | tail -6 >&2; return
   fi
-  pass=$((pass+1)); printf 'ok   %-46s (exit %s)\n' "$label" "$got"
+  okf '%-46s (exit %s)' "$label" "$got"
 }
 
 # ── c0 — THE HOLE, on the specimen shape, as the gate behaves WITHOUT the new
@@ -1532,9 +1554,9 @@ body_rc=$?
 ( TASK_ID="$commit_id" LEDGER_BASE="$BASE" LEDGER_TOKEN=harness-token bash "$GATE" ) >/dev/null 2>&1
 commit_rc=$?
 if [ "$body_id" = "active" ] && [ "$commit_id" = "ghost" ] && [ "$body_rc" = "0" ] && [ "$commit_rc" = "1" ]; then
-  pass=$((pass+1)); printf 'ok   %-46s (body=%s passes rc0; landing=%s is rc1 and was never read)\n' "c0: the body-only gate passes the specimen" "$body_id" "$commit_id"
+  okf '%-46s (body=%s passes rc0; landing=%s is rc1 and was never read)' "c0: the body-only gate passes the specimen" "$body_id" "$commit_id"
 else
-  fail=$((fail+1)); printf 'FAIL %-46s body_id=%s(rc %s) commit_id=%s(rc %s) — want active/0 and ghost/1\n' "c0: the body-only gate passes the specimen" "$body_id" "$body_rc" "$commit_id" "$commit_rc"
+  badf '%-46s body_id=%s(rc %s) commit_id=%s(rc %s) — want active/0 and ghost/1' "c0: the body-only gate passes the specimen" "$body_id" "$body_rc" "$commit_id" "$commit_rc"
 fi
 
 # ── c1 — the same shape is now REFUSED, and the refusal names the COMMIT, the
@@ -1596,17 +1618,17 @@ mode_check "resolve-only: a 404 is still rc 1"     1 "does not exist"           
 # it-should-be-red. PR_TASK_GATE_TRAILER_LIB is why the mutant can live in a
 # temp directory without losing the grammar.
 MUTANT="$fixtures/mutant-gate.sh"
-sed -e 's/^  if \[ -n "\$landing_bad" \]; then$/  if false; then/' "$GATE" > "$MUTANT"
+sed -e 's/^  if \[ -n "\$landing_bad" \]; then$/  if false; then/' "$GATE" > "$MUTANT" || exit 99
 if ! grep -q 'if false; then' "$MUTANT"; then
-  fail=$((fail+1)); printf 'FAIL %-46s the mutation did not apply — the refusal guard was renamed\n' "mutation: refusal removed reds c1"
+  badf '%-46s the mutation did not apply — the refusal guard was renamed' "mutation: refusal removed reds c1"
 else
   MODE_ENV="PR_TASK_GATE_TRAILER_LIB=scripts/lib/task-trailers.sh LEDGER_TOKEN=harness-token BODY_TASK_ID=active LANDING_COMMITS_DIR=\"\$DIR_SPECIMEN\""
   ( eval "LEDGER_BASE=\"$BASE\" $MODE_ENV bash \"$MUTANT\" --check-landing-trailers" ) >/dev/null 2>&1
   mut_rc=$?
   if [ "$mut_rc" = "0" ]; then
-    pass=$((pass+1)); printf 'ok   %-46s (mutant passes the dead trailer: the c1 arms are what catch it)\n' "mutation: refusal removed reds c1"
+    okf '%-46s (mutant passes the dead trailer: the c1 arms are what catch it)' "mutation: refusal removed reds c1"
   else
-    fail=$((fail+1)); printf 'FAIL %-46s mutant exited %s, so c1 is NOT what refuses — something else is, and c1 proves nothing\n' "mutation: refusal removed reds c1" "$mut_rc"
+    badf '%-46s mutant exited %s, so c1 is NOT what refuses — something else is, and c1 proves nothing' "mutation: refusal removed reds c1" "$mut_rc"
   fi
 fi
 
@@ -1615,8 +1637,8 @@ fi
 # reads no trailers at all. The c2 arm must be the thing that notices, and it
 # notices via the SCAN SIZE, not the exit code.
 BLIND="$fixtures/blind-lib.sh"
-cp scripts/lib/task-trailers.sh "$BLIND"
-printf '\ntask_trailer_ids() { :; }\ntask_trailer_count() { printf 0; }\n' >> "$BLIND"
+cp scripts/lib/task-trailers.sh "$BLIND" &&
+  printf '\ntask_trailer_ids() { :; }\ntask_trailer_count() { printf 0; }\n' >> "$BLIND" || exit 99
 blind_out="$( eval "LEDGER_BASE=\"$BASE\" PR_TASK_GATE_TRAILER_LIB=\"$BLIND\" LEDGER_TOKEN=harness-token LANDING_COMMITS_DIR=\"\$DIR_BOTH_OK\" bash \"$GATE\" --check-landing-trailers" 2>&1 )"
 blind_rc=$?
 # NO PIPE INTO `grep -q` HERE. grep -q exits on its first match and the writer
@@ -1624,9 +1646,9 @@ blind_rc=$?
 # neither "found" nor "not found" — a test that decides on it is a coin flip
 # under load. Shell substring removal answers the same question with no pipe.
 if [ "$blind_rc" = "0" ] && [ "${blind_out#*scanned 2 distinct}" = "$blind_out" ]; then
-  pass=$((pass+1)); printf 'ok   %-46s (blind scan still exits 0 — only the scan-size assertion sees it)\n' "mutation: blind scan reds c2"
+  okf '%-46s (blind scan still exits 0 — only the scan-size assertion sees it)' "mutation: blind scan reds c2"
 else
-  fail=$((fail+1)); printf 'FAIL %-46s blind rc=%s; the vacuity guard is not doing the work\n' "mutation: blind scan reds c2" "$blind_rc"
+  badf '%-46s blind rc=%s; the vacuity guard is not doing the work' "mutation: blind scan reds c2" "$blind_rc"
 fi
 
 # Mutant 3 — THE SHA DROPPED FROM THE REFUSAL. This is the one the exit code
@@ -1636,9 +1658,9 @@ fi
 # code. Without this mutant, "the refusal names the commit" is a claim nobody
 # has ever watched fail.
 SHALESS="$fixtures/shaless-gate.sh"
-sed -e 's/${bad_sha:0:10} \\"${bad_subject}\\" names //' "$GATE" > "$SHALESS"
+sed -e 's/${bad_sha:0:10} \\"${bad_subject}\\" names //' "$GATE" > "$SHALESS" || exit 99
 if ! grep -q 'landing_bad:+; }${landing_id} (the ledger answered' "$SHALESS"; then
-  fail=$((fail+1)); printf 'FAIL %-46s the mutation did not apply — the refusal sentence was reworded\n' "mutation: sha dropped reds c1"
+  badf '%-46s the mutation did not apply — the refusal sentence was reworded' "mutation: sha dropped reds c1"
 else
   shaless_out="$( eval "LEDGER_BASE=\"$BASE\" PR_TASK_GATE_TRAILER_LIB=scripts/lib/task-trailers.sh LEDGER_TOKEN=harness-token BODY_TASK_ID=active LANDING_COMMITS_DIR=\"$DIR_SPECIMEN\" bash \"$SHALESS\" --check-landing-trailers" 2>&1 )"
   shaless_rc=$?
@@ -1648,9 +1670,9 @@ else
   if [ "$shaless_rc" = "1" ] \
      && [ "${shaless_out#*ghost}" != "$shaless_out" ] \
      && [ "${shaless_out#*9f931a6f83}" = "$shaless_out" ]; then
-    pass=$((pass+1)); printf 'ok   %-46s (still exit 1, still names ghost, sha GONE — only the sha arm sees it)\n' "mutation: sha dropped reds c1"
+    okf '%-46s (still exit 1, still names ghost, sha GONE — only the sha arm sees it)' "mutation: sha dropped reds c1"
   else
-    fail=$((fail+1)); printf 'FAIL %-46s rc=%s; the sha assertion is not doing the work\n' "mutation: sha dropped reds c1" "$shaless_rc"
+    badf '%-46s rc=%s; the sha assertion is not doing the work' "mutation: sha dropped reds c1" "$shaless_rc"
   fi
 fi
 
@@ -1674,7 +1696,7 @@ fi
 # ════════════════════════════════════════════════════════════════════════════
 REAL_CURL="$(command -v curl || true)"
 if [ -z "$REAL_CURL" ]; then
-  fail=$((fail+1)); printf 'FAIL %-46s no curl on PATH to forward to\n' "identity: stub harness is runnable"
+  badf '%-46s no curl on PATH to forward to' "identity: stub harness is runnable"
 else
   # FIVE distinct ids, five commits, every one of them resolvable — so the ONLY
   # thing that can red these arms is the count, never a dead trailer.
@@ -1684,29 +1706,35 @@ else
     2222222222222222222222222222222222222222 "$(printf 'fix(b): two\n\nTask: doneclosed\n')" \
     3333333333333333333333333333333333333333 "$(printf 'fix(c): three\n\nTask: openone\n')" \
     4444444444444444444444444444444444444444 "$(printf 'fix(d): four\n\nTask: spacey\n')" \
-    5555555555555555555555555555555555555555 "$(printf 'fix(e): five\n\nTask: spaceclosed\n')")"
+    5555555555555555555555555555555555555555 "$(printf 'fix(e): five\n\nTask: spaceclosed\n')")" || exit 99
 
   # Each stub TALLIES its own invocations, so "how many ledger reads were
   # actually issued" is measured rather than inferred from the verdict — the
   # inference is the very thing that was broken.
   READS_A="$fixtures/reads-a.txt"; READS_B="$fixtures/reads-b.txt"
   STUB_A="$fixtures/stub-a"; STUB_B="$fixtures/stub-b"
-  mkdir -p "$STUB_A" "$STUB_B"
+  mkdir -p "$STUB_A" "$STUB_B" || exit 99
   # STUB A — reads stdin. One line different from STUB B.
-  cat > "$STUB_A/curl" <<STUBA
+  cat > "$STUB_A/curl" <<STUBA || exit 99
 #!/usr/bin/env bash
 cat > /dev/null
 echo read >> "$READS_A"
 exec "$REAL_CURL" "\$@"
 STUBA
   # STUB B — the control: identical, minus the stdin read.
-  cat > "$STUB_B/curl" <<STUBB
+  cat > "$STUB_B/curl" <<STUBB || exit 99
 #!/usr/bin/env bash
 echo read >> "$READS_B"
 exec "$REAL_CURL" "\$@"
 STUBB
-  chmod +x "$STUB_A/curl" "$STUB_B/curl"
-  : > "$READS_A"; : > "$READS_B"
+  chmod +x "$STUB_A/curl" "$STUB_B/curl" || exit 99
+  # Each stub must be the curl the gate finds, or the arms run the real one.
+  for _stub in "$STUB_A" "$STUB_B"; do
+    [ -x "$_stub/curl" ] || { echo "TEST HARNESS FAIL: $_stub/curl is not executable" >&2; exit 99; }
+    [ "$(PATH="$_stub:$PATH" command -v curl)" = "$_stub/curl" ] \
+      || { echo "TEST HARNESS FAIL: $_stub/curl is not the curl on PATH" >&2; exit 99; }
+  done
+  : > "$READS_A" && : > "$READS_B" || exit 99
 
   # ── i1 — THE MUTATION. A stdin-reading child truncates the loop to one
   # iteration; the gate must REFUSE, and the refusal must state BOTH numbers.
@@ -1734,9 +1762,9 @@ STUBB
   ( eval "LEDGER_BASE=\"$BASE\" PATH=\"$STUB_B:\$PATH\" LEDGER_TOKEN=harness-token BODY_TASK_ID=active LANDING_COMMITS_DIR=\"$DIR_FIVE\" bash \"$GATE\" --check-landing-trailers" ) >/dev/null 2>&1
   reads_a="$(grep -c . "$READS_A" || true)"; reads_b="$(grep -c . "$READS_B" || true)"
   if [ "$reads_a" = "1" ] && [ "$reads_b" = "5" ]; then
-    pass=$((pass+1)); printf 'ok   %-46s (stdin-reading child issued %s read(s) for 5 ids; control issued %s)\n' "i3: the truncation is visible in read counts" "$reads_a" "$reads_b"
+    okf '%-46s (stdin-reading child issued %s read(s) for 5 ids; control issued %s)' "i3: the truncation is visible in read counts" "$reads_a" "$reads_b"
   else
-    fail=$((fail+1)); printf 'FAIL %-46s stdin-stub reads=%s (want 1) control reads=%s (want 5)\n' "i3: the truncation is visible in read counts" "$reads_a" "$reads_b"
+    badf '%-46s stdin-stub reads=%s (want 1) control reads=%s (want 5)' "i3: the truncation is visible in read counts" "$reads_a" "$reads_b"
   fi
 
   # ── i4 — MUTANT: the identity check removed. Same stdin-reading stub, same
@@ -1747,16 +1775,16 @@ STUBB
   # shellcheck disable=SC2016  # the $-names are the GATE's text to match, not ours to expand
   sed -e 's/^  if \[ "\$landing_reached" != "\$landing_n" \]; then$/  if false; then/' "$GATE" > "$NOCOUNT"
   if ! grep -q 'if false; then' "$NOCOUNT"; then
-    fail=$((fail+1)); printf 'FAIL %-46s the mutation did not apply — the identity guard was reworded\n' "mutation: identity removed reds i1"
+    badf '%-46s the mutation did not apply — the identity guard was reworded' "mutation: identity removed reds i1"
   else
     nocount_out="$( eval "LEDGER_BASE=\"$BASE\" PATH=\"$STUB_A:\$PATH\" PR_TASK_GATE_TRAILER_LIB=scripts/lib/task-trailers.sh LEDGER_TOKEN=harness-token BODY_TASK_ID=active LANDING_COMMITS_DIR=\"$DIR_FIVE\" bash \"$NOCOUNT\" --check-landing-trailers" 2>&1 )"
     nocount_rc=$?
     # No pipe into `grep -q`: under pipefail a SIGPIPE'd writer returns 141,
     # which is neither found nor not-found. Substring removal, same question.
     if [ "$nocount_rc" = "0" ] && [ "${nocount_out#*every one of the 5 Task: trailer}" != "$nocount_out" ]; then
-      pass=$((pass+1)); printf 'ok   %-46s (mutant PASSES over 5 having resolved 1 — only the count sees it)\n' "mutation: identity removed reds i1"
+      okf '%-46s (mutant PASSES over 5 having resolved 1 — only the count sees it)' "mutation: identity removed reds i1"
     else
-      fail=$((fail+1)); printf 'FAIL %-46s mutant rc=%s; i1 is NOT what refuses, so it proves nothing\n' "mutation: identity removed reds i1" "$nocount_rc"
+      badf '%-46s mutant rc=%s; i1 is NOT what refuses, so it proves nothing' "mutation: identity removed reds i1" "$nocount_rc"
     fi
   fi
   MODE_ENV=""
@@ -1768,18 +1796,18 @@ fi
 # self-test` job, which has NO paths filter — so it is covered on every PR,
 # including the ones that edit it, without a shell-harnesses.yml row.
 if bash scripts/lib/task-trailers.sh --selftest >"$fixtures/lib.out" 2>&1; then
-  pass=$((pass+1)); printf 'ok   %-46s (%s)\n' "shared trailer resolver selftest" "$(tail -1 "$fixtures/lib.out")"
+  okf '%-46s (%s)' "shared trailer resolver selftest" "$(tail -1 "$fixtures/lib.out")"
 else
-  fail=$((fail+1)); printf 'FAIL %-46s\n' "shared trailer resolver selftest"
-  sed -e 's/^/       | /' "$fixtures/lib.out"
+  badf '%-46s' "shared trailer resolver selftest"
+  sed -e 's/^/       | /' "$fixtures/lib.out" >&2
 fi
 # THE GRAMMAR IS NOT DUPLICATED. The regex lives in exactly one file; a copy in
 # either reader is how #5290 went red on a correct trailer.
 dupes="$(grep -l "\\^task:\\[\\[:space:\\]\\]\\*" scripts/pr-task-gate.sh scripts/landed-mark.sh 2>/dev/null | tr '\n' ' ')"
 if [ -z "$dupes" ]; then
-  pass=$((pass+1)); printf 'ok   %-46s (neither reader carries a second copy)\n' "one grammar, one file"
+  okf '%-46s (neither reader carries a second copy)' "one grammar, one file"
 else
-  fail=$((fail+1)); printf 'FAIL %-46s the trailer regex reappeared in: %s\n' "one grammar, one file" "$dupes"
+  badf '%-46s the trailer regex reappeared in: %s' "one grammar, one file" "$dupes"
 fi
 MODE_ENV=""
 
@@ -1791,9 +1819,9 @@ MODE_ENV=""
 # pointed at a PRE-FIX copy and shown red).
 wf_want() { # wf_want <label> <substring>
   if grep -qF -- "$2" "$WORKFLOW"; then
-    pass=$((pass+1)); printf 'ok   %-46s\n' "$1"
+    okf '%-46s' "$1"
   else
-    fail=$((fail+1)); printf 'FAIL %-46s %s lacks [%s]\n' "$1" "$WORKFLOW" "$2"
+    badf '%-46s %s lacks [%s]' "$1" "$WORKFLOW" "$2"
   fi
 }
 wf_want "workflow runs --check-landing-trailers" "--check-landing-trailers"
@@ -1835,19 +1863,18 @@ PY
 }
 cv="$(conc_verdict "$WORKFLOW")"
 if [ "$cv" = "PER-HEAD" ]; then
-  pass=$((pass+1)); printf 'ok   %-46s\n' "concurrency group is per head sha"
+  okf '%-46s' "concurrency group is per head sha"
 else
-  fail=$((fail+1)); printf 'FAIL %-46s got %s\n' "concurrency group is per head sha" "$cv"
+  badf '%-46s got %s' "concurrency group is per head sha" "$cv"
 fi
-conc_mut="$(mktemp)"
-sed 's/pr-task-gate-${{ github.event.pull_request.head.sha || github.ref }}/pr-task-gate-${{ github.ref }}/' "$WORKFLOW" > "$conc_mut"
-cm="$(conc_verdict "$conc_mut")"; rm -f "$conc_mut"
+conc_mut="$fixtures/conc-mut.yml"
+sed 's/pr-task-gate-${{ github.event.pull_request.head.sha || github.ref }}/pr-task-gate-${{ github.ref }}/' "$WORKFLOW" > "$conc_mut" || exit 99
+cm="$(conc_verdict "$conc_mut")"
 if [ "$cm" = "PER-REF" ]; then
-  pass=$((pass+1)); printf 'ok   %-46s\n' "mutation: a per-ref group reds this arm"
+  okf '%-46s' "mutation: a per-ref group reds this arm"
 else
-  fail=$((fail+1)); printf 'FAIL %-46s got %s\n' "mutation: a per-ref group reds this arm" "$cm"
+  badf '%-46s got %s' "mutation: a per-ref group reds this arm" "$cm"
 fi
 
 echo "---"
-echo "passed: $pass  failed: $fail"
-[ "$fail" = 0 ]
+harness_finish "pr-task-gate.test.sh"

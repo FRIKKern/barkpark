@@ -179,4 +179,19 @@
 #   date       2026-12-12
 #   tree       origin/main 726ac98791ecb7e15fb2d181234c0350db08d3b5 plus this change (0 commits behind)
 #
-77
+# ── RE-MEASURED 2026-12-18 (R21 harness migration) ──────────────────────────
+#
+# 77 -> 74 (a FALL of 3, past the slack bound of 2, so it is banked here).
+# WHAT MOVED THE NUMBER. origin/main 6659ddbf6f61cf51804296a71fe1a9da6213bf9b
+# measures 76 (arrears 1, inside the bound). scripts/pdf-efficiency-proof.test.sh:
+# two `printf '%s' "$DRIVER_OUT" | grep -q …` conditions in refuse_case are now
+# here-strings, `grep -q … <<<"$DRIVER_OUT"`. Measured per file: origin/main's
+# copy 2, this one 0. No other file moved.
+#
+#     bash scripts/pipefail-sigpipe-scan.sh --only-shape variable-producer --count-only
+#     -> pipefail-sigpipe-scan: 74 finding(s) — high 4 · medium 70 · low 0 — over 529 file(s)
+#
+#   date       2026-12-18
+#   tree       origin/main 6659ddbf6f61cf51804296a71fe1a9da6213bf9b plus this change (0 commits behind)
+#
+74

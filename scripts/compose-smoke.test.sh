@@ -60,28 +60,36 @@ case ":${SHELLOPTS:-}:" in
     ;;
 esac
 
+. "$(dirname "${BASH_SOURCE[0]}")/lib/harness.sh"
+
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/.." && pwd)"
 SMOKE="${COMPOSE_SMOKE_SH:-$ROOT/scripts/compose-smoke.sh}"
 
-pass=0; fail=0; cases=0
+cases=0
 check() { # check <label> <expected> <actual>
   cases=$((cases+1))
-  if [ "$2" = "$3" ]; then pass=$((pass+1)); printf 'ok   %-64s (%s)\n' "$1" "$3"
-  else fail=$((fail+1)); printf 'FAIL %-64s want %s got %s\n' "$1" "$2" "$3"; fi
+  if [ "$2" = "$3" ]; then ok "$(printf '%-64s (%s)' "$1" "$3")"
+  else bad "$(printf '%-64s want %s got %s' "$1" "$2" "$3")"; fi
 }
-has() { # has <haystack-file> <needle> -> 1|0
-  grep -Fq -- "$2" "$1" && echo 1 || echo 0
+has() { # has <haystack-file> <needle> -> 1|0, or grep-rc-N when grep could not read it
+  # A missing or unreadable file is NOT "absent": it answers a string that no
+  # check expects, so a negative check (want 0) cannot pass on a lost log.
+  local rc=0
+  grep -Fq -- "$2" "$1" || rc=$?
+  case "$rc" in 0) echo 1 ;; 1) echo 0 ;; *) echo "grep-rc-$rc" ;; esac
 }
 
 [ -r "$SMOKE" ] || { echo "FAIL: cannot read $SMOKE" >&2; exit 2; }
 
-TMP="$(mktemp -d -t compose-smoke-test.XXXXXX)"
-trap 'rm -rf "$TMP"' EXIT
+harness_tmpdir compose-smoke-test || exit 1
 
 # ── the fake docker ─────────────────────────────────────────────────────────
-mkdir -p "$TMP/bin"
-cat > "$TMP/bin/docker" <<'FAKE'
+# Built and checked before any scenario: it must be executable and be the
+# docker PATH finds first, so a noexec scratch dir can never fall through to a
+# real daemon.
+mkdir -p "$TMP/bin" || exit 1
+cat > "$TMP/bin/docker" <<'FAKE' || exit 1
 #!/usr/bin/env bash
 # Fake docker for compose-smoke.test.sh. Answers only the argv shapes
 # compose-smoke.sh's green arm actually issues; anything else is a hard error,
@@ -208,11 +216,14 @@ case "${1:-}" in
   *) echo "fake docker: unhandled argv: $*" >&2; exit 97 ;;
 esac
 FAKE
-chmod +x "$TMP/bin/docker"
+chmod +x "$TMP/bin/docker" || exit 1
+[ -x "$TMP/bin/docker" ] || { echo "FATAL: the fake docker is not executable" >&2; exit 1; }
+[ "$(PATH="$TMP/bin:$PATH" command -v docker)" = "$TMP/bin/docker" ] \
+  || { echo "FATAL: the fake docker is not first on PATH" >&2; exit 1; }
 
 # ── the mutant: the same script with the fix removed ─────────────────────────
-mkdir -p "$TMP/mutant/scripts" "$TMP/real/scripts"
-cp "$SMOKE" "$TMP/real/scripts/compose-smoke.sh"
+mkdir -p "$TMP/mutant/scripts" "$TMP/real/scripts" || exit 1
+cp "$SMOKE" "$TMP/real/scripts/compose-smoke.sh" || exit 1
 # `$cid` below is a LITERAL: it is the text in compose-smoke.sh, not a variable here.
 # shellcheck disable=SC2016
 ANCHORS="$(grep -c 'assert_container_alive "\$cid"' "$SMOKE" || true)"
@@ -243,9 +254,11 @@ REGISTRY
 )"
 ALIVE_ACTUAL="$(ALIVE_LABELS "$SMOKE")"
 if [ "$ALIVE_ACTUAL" != "$ALIVE_EXPECTED" ]; then
-  echo "── assert_container_alive call sites moved. Name the movers, do not bump a number ──"
-  diff <(printf '%s\n' "$ALIVE_EXPECTED") <(printf '%s\n' "$ALIVE_ACTUAL") || true
-  echo "──────────────────────────────────────────────────────────────────────────────────"
+  {
+    echo "── assert_container_alive call sites moved. Name the movers, do not bump a number ──"
+    diff <(printf '%s\n' "$ALIVE_EXPECTED") <(printf '%s\n' "$ALIVE_ACTUAL") || true
+    echo "──────────────────────────────────────────────────────────────────────────────────"
+  } >&2
 fi
 check "every call site is a REGISTERED, named probe point" 1 \
   "$([ "$ALIVE_ACTUAL" = "$ALIVE_EXPECTED" ] && echo 1 || echo 0)"
@@ -260,8 +273,8 @@ check "the control mutated exactly one label (not a vacuous no-op)" 1 \
 
 # shellcheck disable=SC2016
 sed 's/^\( *\)assert_container_alive "\$cid".*/\1: # MUTATED: fix removed/' "$SMOKE" \
-  > "$TMP/mutant/scripts/compose-smoke.sh"
-chmod +x "$TMP/mutant/scripts/compose-smoke.sh" "$TMP/real/scripts/compose-smoke.sh"
+  > "$TMP/mutant/scripts/compose-smoke.sh" || exit 1
+chmod +x "$TMP/mutant/scripts/compose-smoke.sh" "$TMP/real/scripts/compose-smoke.sh" || exit 1
 MUT_DIFF="$(diff "$SMOKE" "$TMP/mutant/scripts/compose-smoke.sh" | grep -c '^>' || true)"
 check "mutation applied (non-empty diff, one line per site)" 7 "$MUT_DIFF"
 # shellcheck disable=SC2016
@@ -274,21 +287,24 @@ check "mutant carries no live call site" 0 \
 # It is the control for "a probe never seen red is not known to probe anything":
 # against a release where six plugins are dead OR every admin mount 500s, THIS
 # arm must still exit 0 — and the real one must not.
-mkdir -p "$TMP/prefix/scripts"
+mkdir -p "$TMP/prefix/scripts" || exit 1
 # shellcheck disable=SC2016
 NEWCALLS="$(grep -cE '^ *assert_(liveview_mount|plugin_census) "\$cid"' "$SMOKE" || true)"
 check "both new probes are called from the green arm" 2 "$NEWCALLS"
 sed -E 's/^( *)assert_(liveview_mount|plugin_census) "\$cid".*/\1: # PRE-FIX: probe removed/' "$SMOKE" \
-  > "$TMP/prefix/scripts/compose-smoke.sh"
-chmod +x "$TMP/prefix/scripts/compose-smoke.sh"
+  > "$TMP/prefix/scripts/compose-smoke.sh" || exit 1
+chmod +x "$TMP/prefix/scripts/compose-smoke.sh" || exit 1
 # shellcheck disable=SC2016
 check "pre-fix mutant carries no live new-probe call" 0 \
   "$(grep -cE '^ *assert_(liveview_mount|plugin_census) "\$cid"' "$TMP/prefix/scripts/compose-smoke.sh" || true)"
 
 # ── the runner ──────────────────────────────────────────────────────────────
 run() { # run <variant real|mutant> <scenario> -> writes $TMP/out, echoes rc
+  # Runs inside $(...), where set -e never reaches: a failed state-dir step
+  # returns 1, and every call site stops the run on it (`|| exit 1`).
   local variant="$1" scenario="$2" st
-  st="$TMP/state.$variant.$scenario"; rm -rf "$st"; mkdir -p "$st"
+  st="$TMP/state.$variant.$scenario"
+  rm -rf "$st" && mkdir -p "$st" && : > "$TMP/out" || return 1
   FAKE_DOCKER_STATE="$st" FAKE_DOCKER_SCENARIO="$scenario" \
   COMPOSE_SMOKE_HEALTH_TIMEOUT=10 \
   PATH="$TMP/bin:$PATH" \
@@ -302,7 +318,7 @@ LOGIN_MSG='in-container wget /login failed'
 
 echo ""
 echo "== 0. RED WITHOUT THE FIX — the mutant reproduces the filed symptom =="
-rc="$(run mutant death)"
+rc="$(run mutant death)" || exit 1
 sed -n '1,40p' "$TMP/out"
 check "mutant: green arm fails"                        1 "$rc"
 check "mutant: blames the wget probe (the WRONG cause)" 1 "$(has "$TMP/out" "$WGET_MSG")"
@@ -311,7 +327,7 @@ check "mutant: reached healthy first"                   1 "$(has "$TMP/out" 'api
 
 echo ""
 echo "== 1. GREEN WITH THE FIX — the same death now names the container =="
-rc="$(run real death)"
+rc="$(run real death)" || exit 1
 sed -n '1,40p' "$TMP/out"
 check "real: green arm fails"                           1 "$rc"
 check "real: names the container state (the RIGHT cause)" 1 "$(has "$TMP/out" "$STATE_MSG")"
@@ -327,10 +343,10 @@ EXECS="$(grep -c 'compose exec -T api wget' "$SMOKE" || true)"
 # reads + the LiveView dead render. If a probe is added or deleted, this reds
 # and whoever moved it must say which.
 check "the green arm has exactly five in-container wget probes" 5 "$EXECS"
-rc="$(run mutant death_login)"
+rc="$(run mutant death_login)" || exit 1
 check "mutant: a death before /login blames the /login wget" 1 "$(has "$TMP/out" "$LOGIN_MSG")"
 check "mutant: never names the container state"          0 "$(has "$TMP/out" "$STATE_MSG")"
-rc="$(run real death_login)"
+rc="$(run real death_login)" || exit 1
 sed -n '1,40p' "$TMP/out"
 check "real: /status.json still passed"                   1 "$(has "$TMP/out" '/status.json serves in-container')"
 check "real: names the container state at /login"        1 "$(has "$TMP/out" "$STATE_MSG")"
@@ -339,7 +355,7 @@ check "real: says where it re-inspected"                 1 "$(has "$TMP/out" 'th
 
 echo ""
 echo "== 3. NEGATIVE ARM — container fine, route 500s: still a PROBE failure =="
-rc="$(run real http500)"
+rc="$(run real http500)" || exit 1
 sed -n '1,40p' "$TMP/out"
 check "real: green arm fails"                            1 "$rc"
 check "real: blames the wget probe"                      1 "$(has "$TMP/out" "$WGET_MSG")"
@@ -347,7 +363,7 @@ check "real: does NOT relabel it a container death"      0 "$(has "$TMP/out" "$S
 
 echo ""
 echo "== 4. NON-VACUITY — an all-healthy run must still pass end to end =="
-rc="$(run real ok)"
+rc="$(run real ok)" || exit 1
 check "real: a clean run exits 0"                        0 "$rc"
 check "real: both probes passed"                         1 "$(has "$TMP/out" '/login serves in-container')"
 check "real: no container-state message on a clean run"  0 "$(has "$TMP/out" "$STATE_MSG")"
@@ -360,22 +376,22 @@ echo "== 5. PLUGIN CENSUS — registration OUTCOME reds where liveness passed ==
 # task-a6ef8e3b2c78054f. The census fixture is the FILED defect verbatim: six of
 # nine plugins failed to register, every HTTP route still serves.
 CENSUS_MSG='plugins failed to register their document types'
-rc="$(run prefix census_failed)"
+rc="$(run prefix census_failed)" || exit 1
 check "PRE-FIX: six dead plugins PASS the old green arm"   0 "$rc"
 check "PRE-FIX: never names the registration failure"      0 "$(has "$TMP/out" "$CENSUS_MSG")"
-rc="$(run real census_failed)"
+rc="$(run real census_failed)" || exit 1
 sed -n '1,60p' "$TMP/out"
 check "real: six dead plugins RED the green arm"           1 "$rc"
 check "real: names the registration failure"               1 "$(has "$TMP/out" "$CENSUS_MSG")"
 check "real: names the culprit plugins"                    1 "$(has "$TMP/out" "bulldocs,frt,media,onixedit,scaffy,sheets")"
 check "real: the HTTP probes were all green first"         1 "$(has "$TMP/out" '/login serves in-container')"
-rc="$(run real census_empty)"
+rc="$(run real census_empty)" || exit 1
 check "real: a census of ZERO plugins is not a pass"       1 "$rc"
 check "real: names the vacuity floor"                      1 "$(has "$TMP/out" 'a green with no subject')"
-rc="$(run real census_no_json)"
+rc="$(run real census_no_json)" || exit 1
 check "real: a census with no JSON envelope is not a pass" 1 "$rc"
 check "real: refuses to read a missing census as healthy"  1 "$(has "$TMP/out" 'Refusing to read a missing census')"
-rc="$(run real census_rpc_down)"
+rc="$(run real census_rpc_down)" || exit 1
 check "real: an unreachable census node fails"             1 "$rc"
 
 echo ""
@@ -384,26 +400,26 @@ echo "== 6. LIVEVIEW MOUNT — a dead mount reds where the controllers passed ==
 # controller routes green, every admin/ops mount 500s.
 CRASH_MSG='the LiveView MOUNT CRASHED'
 CONN_MSG='a connection failure, not a mount verdict'
-rc="$(run prefix live500)"
+rc="$(run prefix live500)" || exit 1
 check "PRE-FIX: a dead admin mount PASSES the old green arm" 0 "$rc"
 check "PRE-FIX: never names the mount"                       0 "$(has "$TMP/out" "$CRASH_MSG")"
-rc="$(run real live500)"
+rc="$(run real live500)" || exit 1
 sed -n '1,60p' "$TMP/out"
 check "real: a dead admin mount REDS the green arm"          1 "$rc"
 check "real: names the mount crash"                          1 "$(has "$TMP/out" "$CRASH_MSG")"
 check "real: does NOT call it a connection failure"          0 "$(has "$TMP/out" "$CONN_MSG")"
-rc="$(run real live_noconn)"
+rc="$(run real live_noconn)" || exit 1
 check "real: no status line also fails"                      1 "$rc"
 check "real: names it a CONNECTION failure, not a crash"     1 "$(has "$TMP/out" "$CONN_MSG")"
 check "real: does NOT relabel it a mount crash"              0 "$(has "$TMP/out" "$CRASH_MSG")"
-rc="$(run real live_logcrash)"
+rc="$(run real live_logcrash)" || exit 1
 check "real: an innocent 302 with a crash in the log fails"  1 "$rc"
 check "real: names the log anchor"                           1 "$(has "$TMP/out" 'UndefinedFunctionError')"
 check "real: the 302 itself was accepted first"              1 "$(has "$TMP/out" 'answered HTTP 302')"
 
 echo ""
 echo "== 7. GREEN EVIDENCE — a pass NAMES what registered (a6ef c2) =="
-rc="$(run real ok)"
+rc="$(run real ok)" || exit 1
 check "real: a clean run still exits 0"                      0 "$rc"
 check "real: the run log carries the schema COUNTS"          1 "$(has "$TMP/out" '9 plugins registered 14 schemas')"
 check "real: the run log names the schema TYPE NAMES"        1 "$(has "$TMP/out" 'paper')"
@@ -412,13 +428,14 @@ check "real: no unhandled argv in the fullest scenario"      0 "$(has "$TMP/out"
 
 echo ""
 echo "---"
-echo "compose-smoke green-arm cause attribution: $pass passed, $fail failed, $cases cases"
 # COUNT FLOOR. A harness whose cases stopped running is a harness that passes
 # for the wrong reason. Every case above is unconditional, so the count is a
-# constant: if it drops, something silently stopped executing.
+# constant: if it drops, something silently stopped executing. Checked before
+# the summary, so a short run never prints a clean-looking verdict line.
 FLOOR=50
 if [ "$cases" -lt "$FLOOR" ]; then
   echo "FAIL: only $cases cases ran, floor is $FLOOR — the harness went partly vacuous." >&2
   exit 2
 fi
-[ "$fail" = 0 ]
+echo "compose-smoke green-arm cause attribution: $cases cases"
+harness_finish "compose-smoke green-arm cause attribution"
