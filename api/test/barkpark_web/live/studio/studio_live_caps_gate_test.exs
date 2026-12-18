@@ -419,10 +419,23 @@ defmodule BarkparkWeb.Studio.StudioLiveCapsGateTest do
     end
 
     test "an ADMIN is not over-denied — schema_action reaches the handler", %{conn: conn} do
-      {:ok, view, _html} = token_view(conn, @admin)
+      # A schema action is pressed in an open document and names it
+      # (`PostIdentity`): the page shows one.
+      {:ok, _} =
+        Content.create_document(
+          "post",
+          %{"doc_id" => "caps-admin-doc", "title" => "Caps"},
+          @dataset
+        )
+
+      {:ok, view, _html} =
+        conn
+        |> Plug.Test.init_test_session(%{"api_token" => @admin})
+        |> live(scoped_studio("/d/#{@dataset}/studio/post/caps-admin-doc"))
+
       assert caps(view).admin == true
 
-      render_hook(view, "schema_action", %{"name" => "not-a-real-action"})
+      BarkparkWeb.EditorPost.press(view, "schema_action", %{"name" => "not-a-real-action"})
 
       # The handler's own unknown-action branch flashed :info — only reachable
       # PAST the gate, so this is a positive pass proof, not an absent deny.

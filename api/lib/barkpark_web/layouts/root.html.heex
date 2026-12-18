@@ -6894,13 +6894,14 @@
       mounted() {
         const field = this.el.dataset.field;
         const editor = () => this.el.querySelector("bp-rich-text-editor");
+        const _bp_doc = () => (window.BarkparkDocMark ? window.BarkparkDocMark() : ""); // PostIdentity
         this._onOpen = (e) => {
           const d = e.detail || {};
-          this.pushEvent("pt-block-open", { field, key: d.key, html: d.html });
+          this.pushEvent("pt-block-open", { field, key: d.key, html: d.html, _bp_doc: _bp_doc() });
         };
         this._onInsert = (e) => {
           const d = e.detail || {};
-          this.pushEvent("pt-block-insert", { field, type: d.type, pending: d.pending, html: d.html });
+          this.pushEvent("pt-block-insert", { field, type: d.type, pending: d.pending, html: d.html, _bp_doc: _bp_doc() });
         };
         this.el.addEventListener("bp-pt-block-open", this._onOpen);
         this.el.addEventListener("bp-pt-block-insert", this._onInsert);
@@ -6912,7 +6913,7 @@
         };
         this._onForward = (e) => {
           const d = e.detail || {};
-          this.pushEvent(this._forward[e.type], { field, key: d.key, type: d.type, html: d.html });
+          this.pushEvent(this._forward[e.type], { field, key: d.key, type: d.type, html: d.html, _bp_doc: _bp_doc() });
         };
         for (const name of Object.keys(this._forward)) this.el.addEventListener(name, this._onForward);
         const call = (method, ...args) => {
@@ -7168,10 +7169,10 @@
           this._banner?.remove();
           this._banner = null;
         };
-        const send = (ops, seq) => {
+        const send = (ops, seq, _bp_doc = window.BarkparkDocMark ? window.BarkparkDocMark() : "") => { // "Keep mine" resends the first mark
           const requestId = `field-${field}-${Date.now().toString(36)}-${++this._requests}`;
           const wc = this.el.querySelector("bp-paper-canvas");
-          this.pushEvent("field-block-ops", { field, ops, if_rev: this._rev, request_id: requestId }, (reply) => {
+          this.pushEvent("field-block-ops", { field, ops, if_rev: this._rev, request_id: requestId, _bp_doc }, (reply) => {
             if (!reply || reply.request_id !== requestId) return;
             if (reply.saved === true) {
               if (reply.rev) this._rev = reply.rev;
@@ -7185,7 +7186,7 @@
                 ["keep", "Keep mine", () => {
                   if (current) this._rev = current;
                   clearBanner();
-                  send(ops, seq);
+                  send(ops, seq, _bp_doc);
                 }],
                 ["latest", "Use latest", () => window.location.reload()],
               ]);

@@ -39,7 +39,11 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.ObjectBlocks do
         title: "Sitat", member: %Field{}, member_raw: %{...}, value: %{...},
         stored: %{...}, touched: MapSet.t()}
 
-  `kind` is `:block`, `:annotation` or `:inline`.
+  `kind` is `:block`, `:annotation` or `:inline`. `doc` is the mark of the
+  document it was opened in (`PostIdentity.value/3`): every event of the
+  hook and of the dialog names its document and is run only for the open
+  one, and the dialog closes when the editor holds another
+  (`PostIdentity.leave/2`).
   """
   use Gettext, backend: BarkparkWeb.Gettext
 
@@ -50,7 +54,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.ObjectBlocks do
   alias BarkparkWeb.Components.Fields.ArrayField
   alias BarkparkWeb.ScopeHelpers
   alias BarkparkWeb.Studio.Plugins.Adapter
-  alias BarkparkWeb.Studio.StudioLive.{Path, Shared}
+  alias BarkparkWeb.Studio.StudioLive.{Path, PostIdentity, Shared}
 
   # The input-name prefix of the dialog's fields: `doc[__object].quote`,
   # `doc[__object].author.label`. A `doc[...]` envelope followed by dotted
@@ -510,14 +514,17 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.ObjectBlocks do
   end
 
   defp dialog_for(socket, field, %{"_type" => type} = block) do
-    with {:ok, raw} <- member_raw(socket, type), do: dialog_from(field, :block, raw, block)
+    with {:ok, raw} <- member_raw(socket, type),
+         {:ok, dialog} <- dialog_from(field, :block, raw, block),
+         do: {:ok, of_doc(dialog, socket)}
   end
 
   defp dialog_for(_socket, _field, _block), do: :error
 
   defp dialog_for(socket, %{"name" => field} = field_def, kind, %{"_type" => type} = object) do
     with {:ok, raw} <- member_raw_for(socket, field_def, kind, type),
-         do: dialog_from(field, kind, raw, object)
+         {:ok, dialog} <- dialog_from(field, kind, raw, object),
+         do: {:ok, of_doc(dialog, socket)}
   end
 
   defp dialog_for(_socket, _field_def, _kind, _object), do: :error
@@ -541,6 +548,10 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.ObjectBlocks do
   end
 
   defp dialog_from(_field, _kind, _raw, _object), do: :error
+
+  # The document the dialog was opened in: its form and Remove carry it
+  # (`PostIdentity`), so a change, a save or a Remove is run for it alone.
+  defp of_doc(dialog, socket), do: Map.put(dialog, :doc, PostIdentity.of(socket))
 
   defp member_raw(socket, type) do
     Schema.object_type_field(type, socket.assigns.dataset, ScopeHelpers.scope_opts(socket))

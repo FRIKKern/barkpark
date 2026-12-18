@@ -125,7 +125,7 @@ defmodule BarkparkWeb.Studio.LinkDialogHrefTest do
         ~s(<span data-pt-def="#{key}">editable sentence</span>)
       )
 
-    render_hook(view, "pt-def-insert", %{
+    BarkparkWeb.EditorPost.push(view, "pt-def-insert", %{
       "field" => field,
       "type" => type,
       "key" => key,

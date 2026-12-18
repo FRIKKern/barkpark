@@ -646,25 +646,39 @@ defmodule BarkparkWeb.Studio.StudioLive do
   def handle_event("array_op", params, socket),
     do: PostIdentity.pressed(params, socket, &ArrayItems.array_op/2)
 
-  # The Classic rich-text editor's block dialog (task-19392d1e6fc661e6).
-  def handle_event("pt-block-open", params, socket), do: ObjectBlocks.open(params, socket)
-  def handle_event("pt-block-insert", params, socket), do: ObjectBlocks.insert(params, socket)
-  def handle_event("pt-def-open", params, socket), do: ObjectBlocks.open_def(params, socket)
-  def handle_event("pt-def-insert", params, socket), do: ObjectBlocks.insert_def(params, socket)
-  def handle_event("pt-inline-open", params, socket), do: ObjectBlocks.open_inline(params, socket)
+  # The Classic rich-text editor's block dialog (task-19392d1e6fc661e6). Its
+  # hook's pushes, and the dialog's own events, name the document they were
+  # pressed in (`PostIdentity.pressed/3`); the dialog closes on a switch.
+  def handle_event("pt-block-open", params, socket),
+    do: PostIdentity.pressed(params, socket, &ObjectBlocks.open/2)
+
+  def handle_event("pt-block-insert", params, socket),
+    do: PostIdentity.pressed(params, socket, &ObjectBlocks.insert/2)
+
+  def handle_event("pt-def-open", params, socket),
+    do: PostIdentity.pressed(params, socket, &ObjectBlocks.open_def/2)
+
+  def handle_event("pt-def-insert", params, socket),
+    do: PostIdentity.pressed(params, socket, &ObjectBlocks.insert_def/2)
+
+  def handle_event("pt-inline-open", params, socket),
+    do: PostIdentity.pressed(params, socket, &ObjectBlocks.open_inline/2)
 
   def handle_event("pt-inline-insert", params, socket),
-    do: ObjectBlocks.insert_inline(params, socket)
+    do: PostIdentity.pressed(params, socket, &ObjectBlocks.insert_inline/2)
 
-  def handle_event("object-dialog-remove", _params, socket), do: ObjectBlocks.remove(socket)
+  def handle_event("object-dialog-remove", params, socket),
+    do: PostIdentity.pressed_in(params, socket, &ObjectBlocks.remove/1)
 
   def handle_event("object-dialog-change", params, socket),
-    do: ObjectBlocks.change(params, socket)
+    do: PostIdentity.pressed(params, socket, &ObjectBlocks.change/2)
 
   def handle_event("object-dialog-array-op", params, socket),
-    do: ObjectBlocks.array_op(params, socket)
+    do: PostIdentity.pressed(params, socket, &ObjectBlocks.array_op/2)
 
-  def handle_event("object-dialog-save", params, socket), do: ObjectBlocks.save(params, socket)
+  def handle_event("object-dialog-save", params, socket),
+    do: PostIdentity.pressed(params, socket, &ObjectBlocks.save/2)
+
   def handle_event("object-dialog-close", _params, socket), do: ObjectBlocks.close(socket)
 
   def handle_event("show-history", _params, socket), do: History.show_history(socket)
@@ -788,13 +802,18 @@ defmodule BarkparkWeb.Studio.StudioLive do
   def handle_event("bulk-publish", _params, socket), do: Bulk.bulk_publish(socket)
   def handle_event("bulk-unpublish", _params, socket), do: Bulk.bulk_unpublish(socket)
 
-  def handle_event("schema_action", params, socket), do: Schema.schema_action(params, socket)
+  # A schema's own action, and the steps of the dialog it opens, are run for
+  # the document they were pressed in; the dialog closes on a switch.
+  def handle_event("schema_action", params, socket),
+    do: PostIdentity.pressed(params, socket, &Schema.schema_action/2)
+
   def handle_event("close-confirm-modal", _params, socket), do: Schema.close_confirm_modal(socket)
 
-  def handle_event("confirm-modal-dryrun", _params, socket),
-    do: Schema.confirm_modal_dryrun(socket)
+  def handle_event("confirm-modal-dryrun", params, socket),
+    do: PostIdentity.pressed_in(params, socket, &Schema.confirm_modal_dryrun/1)
 
-  def handle_event("confirm-modal-real", _params, socket), do: Schema.confirm_modal_real(socket)
+  def handle_event("confirm-modal-real", params, socket),
+    do: PostIdentity.pressed_in(params, socket, &Schema.confirm_modal_real/1)
 
   def handle_event("paper-toggle-edit", _params, socket), do: Paper.paper_toggle_edit(socket)
   def handle_event("paper-edit-block", params, socket), do: Paper.paper_edit_block(params, socket)
@@ -854,8 +873,14 @@ defmodule BarkparkWeb.Studio.StudioLive do
     do: Paper.paper_history_step(params, socket)
 
   # Gyldendal parity E1 — a block-configured richText FIELD's canvas ops.
-  def handle_event("field-block-ops", params, socket),
-    do: FieldBlocks.field_block_ops(params, socket)
+  # Its ops name the document the canvas was drawn for; a refused batch is
+  # answered as not saved, with no other document's revision.
+  def handle_event("field-block-ops", params, socket) do
+    case PostIdentity.pressed(params, socket, &FieldBlocks.field_block_ops/2) do
+      {:noreply, socket} -> FieldBlocks.refused(params, socket)
+      reply -> reply
+    end
+  end
 
   # t9: live task-block preview — the canvas hook requests fresh resolved rows on
   # mount and ~500ms-debounced after a query edit; we push them on the parallel
