@@ -13972,6 +13972,11 @@ msgstr ""
 msgid "Show replace"
 msgstr ""
 
+#: lib/barkpark_web/studio_locale.ex:427
+#, elixir-autogen, elixir-format
+msgid "%{count} more in step and tab titles, which find does not search"
+msgstr ""
+
 #: lib/barkpark_web/live/studio/desk/field_actions.ex:107
 #: lib/barkpark_web/live/studio/desk/field_actions.ex:108
 #: lib/barkpark_web/live/studio/desk/field_actions.ex:133
