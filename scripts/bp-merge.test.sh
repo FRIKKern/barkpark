@@ -17,22 +17,23 @@
 # this whole epic exists to abolish.
 
 set -uo pipefail
+# shellcheck source=/dev/null
+. "$(dirname "${BASH_SOURCE[0]}")/lib/harness.sh"
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 
 # shellcheck source=/dev/null
 BP_MERGE_LIB=1 . "$ROOT/scripts/bp-merge.sh"
 
-pass=0; fail=0
+harness_tmpdir bp-merge || exit 1
 
 check() { # label expected_state fixture
   local label="$1" want="$2" fixture="$3" got
   got="$(classify_refusal "$fixture")"
   if [ "$got" = "$want" ]; then
-    pass=$((pass + 1)); echo "  ok   $label -> $got"
+    ok "$label -> $got"
   else
-    fail=$((fail + 1))
-    echo "  FAIL $label: expected $want, got $got" >&2
+    bad "$label: expected $want, got $got"
     printf '       fixture: %s\n' "$fixture" >&2
   fi
 }
@@ -41,9 +42,8 @@ advice_contains() { # label state needle [run_id]
   local label="$1" state="$2" needle="$3" out
   out="$(refusal_advice "$state" 123 deadbeef "${4:-}")"
   case "$out" in
-    *"$needle"*) pass=$((pass + 1)); echo "  ok   $label" ;;
-    *) fail=$((fail + 1))
-       echo "  FAIL $label: advice for $state does not contain '$needle'" >&2
+    *"$needle"*) ok "$label" ;;
+    *) bad "$label: advice for $state does not contain '$needle'"
        printf '%s\n' "$out" | sed 's/^/       /' >&2 ;;
   esac
 }
@@ -137,38 +137,38 @@ CB_FIXTURE='X Pull request FRIKKern/barkpark#6414 is not mergeable: the base bra
 Try running: gh pr merge --squash --admin  # add the --admin flag to override and merge now'
 out="$(counter_line "$CB_FIXTURE")"
 if printf '%s' "$out" | grep -q 'DEAD'; then
-  pass=$((pass + 1)); echo "  ok   21c refuse() prints a counter-line when gh suggests the admin override (D78)"
+  ok "21c refuse() prints a counter-line when gh suggests the admin override (D78)"
 else
-  fail=$((fail + 1)); echo "  FAIL no counter-line for a gh message carrying the admin-override hint" >&2
+  bad "no counter-line for a gh message carrying the admin-override hint"
 fi
 if printf '%s' "$out" | grep -q "merge verb is this script"; then
-  pass=$((pass + 1)); echo "  ok   21d …and it POINTS somewhere (the artifact), rather than only saying no"
+  ok "21d …and it POINTS somewhere (the artifact), rather than only saying no"
 else
-  fail=$((fail + 1)); echo "  FAIL the counter-line does not point at the replacement verb" >&2
+  bad "the counter-line does not point at the replacement verb"
 fi
 # A message that never mentioned an override gets no lecture — a wrapper that
 # argues with things gh did not say is noise, and noise is how a real refusal
 # gets skimmed past.
 if [ -z "$(counter_line 'GraphQL: Required status check "Elixir gate" is in progress.')" ]; then
-  pass=$((pass + 1)); echo "  ok   21e …and stays SILENT on a message that never suggested an override"
+  ok "21e …and stays SILENT on a message that never suggested an override"
 else
-  fail=$((fail + 1)); echo "  FAIL the counter-line fires on a message that mentioned no override" >&2
+  bad "the counter-line fires on a message that mentioned no override"
 fi
 # And it must be reachable from refuse(): a counter-line nothing calls is a
 # comment. Asserted structurally, because refuse() exits and cannot be driven
 # from this harness.
 if grep -q 'counter_line "\$msg"' "$ROOT/scripts/bp-merge.sh"; then
-  pass=$((pass + 1)); echo "  ok   21f refuse() actually calls counter_line (not a dead helper)"
+  ok "21f refuse() actually calls counter_line (not a dead helper)"
 else
-  fail=$((fail + 1)); echo "  FAIL counter_line is defined but refuse() never calls it" >&2
+  bad "counter_line is defined but refuse() never calls it"
 fi
 # The verbatim quote is NOT filtered. If refuse() ever starts editing gh's
 # message, the wrapper is lying about what GitHub said.
 if grep -q "gh said, verbatim" "$ROOT/scripts/bp-merge.sh" \
    && ! grep -qE 'msg.*\|.*(sed .*s/--admin|grep -v)' "$ROOT/scripts/bp-merge.sh"; then
-  pass=$((pass + 1)); echo "  ok   21g gh's message is still quoted VERBATIM — countered beneath, never edited"
+  ok "21g gh's message is still quoted VERBATIM — countered beneath, never edited"
 else
-  fail=$((fail + 1)); echo "  FAIL refuse() filters gh's message instead of countering it" >&2
+  bad "refuse() filters gh's message instead of countering it"
 fi
 
 # ── the merge that LANDED and still exited non-zero ──────────────────────────
@@ -251,19 +251,17 @@ pr_state
 blind_ok=0
 case "$PR_STATE_ERROR" in *"rate limit already exceeded"*) blind_ok=1 ;; esac
 if [ "$PR_STATE_READ" = "UNKNOWN" ] && [ "$blind_ok" -eq 1 ]; then
-  pass=$((pass + 1)); echo "  ok   40 a FAILED state read answers UNKNOWN and keeps what the API said"
+  ok "40 a FAILED state read answers UNKNOWN and keeps what the API said"
 else
-  fail=$((fail + 1))
-  echo "  FAIL a failed state read lost the error (state='$PR_STATE_READ' err='$PR_STATE_ERROR')" >&2
+  bad "a failed state read lost the error (state='$PR_STATE_READ' err='$PR_STATE_ERROR')"
 fi
 # And a read that WORKS must answer the state and clear any stale error.
 gh() { printf 'MERGED\n'; }
 pr_state
 if [ "$PR_STATE_READ" = "MERGED" ] && [ -z "$PR_STATE_ERROR" ]; then
-  pass=$((pass + 1)); echo "  ok   40a …and a successful read answers the state and clears the error"
+  ok "40a …and a successful read answers the state and clears the error"
 else
-  fail=$((fail + 1))
-  echo "  FAIL a successful state read is wrong (state='$PR_STATE_READ' err='$PR_STATE_ERROR')" >&2
+  bad "a successful state read is wrong (state='$PR_STATE_READ' err='$PR_STATE_ERROR')"
 fi
 unset -f gh
 unset PR_NUMBER
@@ -278,35 +276,33 @@ unset PR_NUMBER
 bpm_code="$(grep -vE '^[[:space:]]*#' "$ROOT/scripts/bp-merge.sh")"
 case "$bpm_code" in
   *'$(pr_state)'*)
-    fail=$((fail + 1))
-    echo "  FAIL pr_state is called in a command substitution — PR_STATE_ERROR dies in the subshell" >&2 ;;
+    bad "pr_state is called in a command substitution — PR_STATE_ERROR dies in the subshell" ;;
   *)
-    pass=$((pass + 1))
-    echo "  ok   40b the reader is never called in a command substitution, which would discard its globals" ;;
+    ok "40b the reader is never called in a command substitution, which would discard its globals" ;;
 esac
 if grep -q 'PR_STATE_READ" = "UNKNOWN"' "$ROOT/scripts/bp-merge.sh"; then
-  pass=$((pass + 1)); echo "  ok   41 refuse() checks whether the landed-check could read the state at all"
+  ok "41 refuse() checks whether the landed-check could read the state at all"
 else
-  fail=$((fail + 1)); echo "  FAIL refuse() cannot tell a CONFIRMED-open PR from an unreadable one" >&2
+  bad "refuse() cannot tell a CONFIRMED-open PR from an unreadable one"
 fi
 if grep -q 'the landed-check could NOT read the PR state' "$ROOT/scripts/bp-merge.sh"; then
-  pass=$((pass + 1)); echo "  ok   42 …and says so, quoting what the API answered instead"
+  ok "42 …and says so, quoting what the API answered instead"
 else
-  fail=$((fail + 1)); echo "  FAIL a blind landed-check is silent — the refusal looks as confident as a read one" >&2
+  bad "a blind landed-check is silent — the refusal looks as confident as a read one"
 fi
 
 if grep -q 'merged_despite_error "\$out"' "$ROOT/scripts/bp-merge.sh"; then
-  pass=$((pass + 1)); echo "  ok   29 merge_loop asks the API whether the PR MERGED before classifying any string"
+  ok "29 merge_loop asks the API whether the PR MERGED before classifying any string"
 else
-  fail=$((fail + 1)); echo "  FAIL merge_loop classifies the message without first reading the PR state" >&2
+  bad "merge_loop classifies the message without first reading the PR state"
 fi
 # And the state check must run BEFORE classify_refusal, or the false stall
 # survives: the string would be classified and refuse() would exit 1 first.
 if awk '/merged_despite_error "\$out"/ {seen=1} /state="\$\(classify_refusal/ {print (seen ? "OK" : "LATE"); exit}' \
      "$ROOT/scripts/bp-merge.sh" | grep -q OK; then
-  pass=$((pass + 1)); echo "  ok   30 …and it does so BEFORE classify_refusal, or the refusal would exit first"
+  ok "30 …and it does so BEFORE classify_refusal, or the refusal would exit first"
 else
-  fail=$((fail + 1)); echo "  FAIL the state read happens after classification — the false stall survives" >&2
+  bad "the state read happens after classification — the false stall survives"
 fi
 # The comparison moved from an inlined `$(pr_state)` to the RECORDED read (rows
 # 40-42: a read that failed must be distinguishable from a PR the API said is
@@ -315,9 +311,9 @@ fi
 if grep -q 'pr_state() {' "$ROOT/scripts/bp-merge.sh" \
    && grep -qF -- 'gh pr view "$PR_NUMBER" --json state' "$ROOT/scripts/bp-merge.sh" \
    && grep -q '\[ "\$PR_STATE_READ" = "MERGED" \]' "$ROOT/scripts/bp-merge.sh"; then
-  pass=$((pass + 1)); echo "  ok   31 the landed-check reads STATE from the API, never a message shape"
+  ok "31 the landed-check reads STATE from the API, never a message shape"
 else
-  fail=$((fail + 1)); echo "  FAIL the landed-check is not a state read" >&2
+  bad "the landed-check is not a state read"
 fi
 # 32/33. THE ONLY WRITE THIS SCRIPT PERFORMS is the remote head-branch delete on
 # the landed-despite-error path, and `headRefName` is a bare branch name that
@@ -332,14 +328,14 @@ fi
 if grep -qE -- '--json isCrossRepository( |$)' "$ROOT/scripts/bp-merge.sh" \
    && grep -qE -- "--jq '\.isCrossRepository'" "$ROOT/scripts/bp-merge.sh" \
    && grep -q '\[ "\$cross" != "false" \]' "$ROOT/scripts/bp-merge.sh"; then
-  pass=$((pass + 1)); echo "  ok   32 the head-branch delete is fenced on isCrossRepository (a fork's head name is another branch here)"
+  ok "32 the head-branch delete is fenced on isCrossRepository (a fork's head name is another branch here)"
 else
-  fail=$((fail + 1)); echo "  FAIL the head-branch delete is unfenced — a fork PR would delete a same-named branch in THIS repo" >&2
+  bad "the head-branch delete is unfenced — a fork PR would delete a same-named branch in THIS repo"
 fi
 if grep -q '\[ "\$head" = "\$base" \]' "$ROOT/scripts/bp-merge.sh"; then
-  pass=$((pass + 1)); echo "  ok   33 …and it refuses when head and base are the same branch"
+  ok "33 …and it refuses when head and base are the same branch"
 else
-  fail=$((fail + 1)); echo "  FAIL nothing stops the delete from targeting the base branch" >&2
+  bad "nothing stops the delete from targeting the base branch"
 fi
 
 # ── the two flags this repo's merge protocol must stop using ─────────────────
@@ -350,9 +346,9 @@ code_only() { grep -vE '^[[:space:]]*#' "$ROOT/scripts/bp-merge.sh"; }
 for flag in "--admin" "--auto"; do
   n="$(code_only | grep -c -- "$flag" || true)"
   if [ "$n" -eq 0 ]; then
-    pass=$((pass + 1)); echo "  ok   22/23 no executable line in bp-merge.sh emits $flag"
+    ok "22/23 no executable line in bp-merge.sh emits $flag"
   else
-    fail=$((fail + 1)); echo "  FAIL bp-merge.sh has $n executable line(s) carrying $flag" >&2
+    bad "bp-merge.sh has $n executable line(s) carrying $flag"
     code_only | grep -n -- "$flag" >&2
   fi
 done
@@ -360,29 +356,29 @@ done
 # ── the artifact is a WRAPPER, and says so ───────────────────────────────────
 for needle in "THIN WRAPPER AND NEVER A REQUIRED DEPENDENCY" "gh pr merge --squash"; do
   if grep -qF "$needle" "$ROOT/scripts/bp-merge.sh"; then
-    pass=$((pass + 1)); echo "  ok   24 header states the graceful-degradation contract ($needle)"
+    ok "24 header states the graceful-degradation contract ($needle)"
   else
-    fail=$((fail + 1)); echo "  FAIL header is missing '$needle' (D55)" >&2
+    bad "header is missing '$needle' (D55)"
   fi
 done
 
 # ── the pre-flight is DELEGATED, never reimplemented (D14) ───────────────────
 if grep -qE '"\$VERIFY" --deadlock' "$ROOT/scripts/bp-merge.sh"; then
-  pass=$((pass + 1)); echo "  ok   25 pre-flight CALLS required-checks-verify.sh --deadlock"
+  ok "25 pre-flight CALLS required-checks-verify.sh --deadlock"
 else
-  fail=$((fail + 1)); echo "  FAIL pre-flight does not shell out to the existing detector (D14)" >&2
+  bad "pre-flight does not shell out to the existing detector (D14)"
 fi
 if bash -n "$ROOT/scripts/bp-merge.sh"; then
-  pass=$((pass + 1)); echo "  ok   26 bp-merge.sh parses"
+  ok "26 bp-merge.sh parses"
 else
-  fail=$((fail + 1)); echo "  FAIL bp-merge.sh does not parse" >&2
+  bad "bp-merge.sh does not parse"
 fi
 # Argument-free: any argument other than --help is refused.
 out="$(bash "$ROOT/scripts/bp-merge.sh" 6414 2>&1)" && rc=0 || rc=$?
 if [ "${rc:-0}" -ne 0 ] && printf '%s' "$out" | grep -q 'takes NO arguments'; then
-  pass=$((pass + 1)); echo "  ok   27 the command is argument-free and says so"
+  ok "27 the command is argument-free and says so"
 else
-  fail=$((fail + 1)); echo "  FAIL passing an argument was not refused (rc=${rc:-0}): $out" >&2
+  bad "passing an argument was not refused (rc=${rc:-0}): $out"
 fi
 
 # A pipeline into `grep -q` is the 141 hazard this repo scans for: grep exits on
@@ -440,14 +436,14 @@ advice_contains "44e …and tells the reader NOT to take gh's queue-the-merge of
 # verb in gh's voice, exactly as D78 found for the admin override.
 out="$(counter_line "$DIRTY_FIXTURE")"
 if out_has "$out" 'DEAD'; then
-  pass=$((pass + 1)); echo "  ok   45 counter_line answers gh's QUEUE-the-merge suggestion on the DIRTY message"
+  ok "45 counter_line answers gh's QUEUE-the-merge suggestion on the DIRTY message"
 else
-  fail=$((fail + 1)); echo "  FAIL the DIRTY refusal quotes gh's queue suggestion with nothing beneath it" >&2
+  bad "the DIRTY refusal quotes gh's queue suggestion with nothing beneath it"
 fi
 if [ -z "$(counter_line 'GraphQL: Required status check "Elixir gate" is in progress.')" ]; then
-  pass=$((pass + 1)); echo "  ok   45a …and still stays SILENT on a message that suggested nothing"
+  ok "45a …and still stays SILENT on a message that suggested nothing"
 else
-  fail=$((fail + 1)); echo "  FAIL the queue counter-line fires on a message that made no suggestion" >&2
+  bad "the queue counter-line fires on a message that made no suggestion"
 fi
 
 # ── 46. THE EXIT CODE IS DISTINCT, and it is DRIVEN, not grepped ─────────────
@@ -466,14 +462,14 @@ drive_refuse() { # state message -> prints rc
 rc_dirty="$(drive_refuse DIRTY "$DIRTY_FIXTURE")"
 rc_wait="$(drive_refuse WAIT 'GraphQL: Required status check "Elixir gate" is in progress.')"
 if [ "$rc_dirty" = "4" ]; then
-  pass=$((pass + 1)); echo "  ok   46 refuse() exits 4 on DIRTY — a code a retry-on-1 caller must not retry"
+  ok "46 refuse() exits 4 on DIRTY — a code a retry-on-1 caller must not retry"
 else
-  fail=$((fail + 1)); echo "  FAIL refuse() exited $rc_dirty on DIRTY, not the documented 4" >&2
+  bad "refuse() exited $rc_dirty on DIRTY, not the documented 4"
 fi
 if [ "$rc_wait" = "1" ]; then
-  pass=$((pass + 1)); echo "  ok   46a …and every other refusal still exits 1 (control: WAIT)"
+  ok "46a …and every other refusal still exits 1 (control: WAIT)"
 else
-  fail=$((fail + 1)); echo "  FAIL the new exit code leaked onto other states (WAIT exited $rc_wait)" >&2
+  bad "the new exit code leaked onto other states (WAIT exited $rc_wait)"
 fi
 
 # ── 47-51. THE PRE-FLIGHT READ, driven end-to-end through main() with a STUBBED
@@ -482,10 +478,11 @@ fi
 # and the assertion "zero merge calls" is made against a LOG of every gh argv
 # the run produced. A test that asserted "the read happens first" by grepping
 # the source would stay green if someone moved the call after merge_loop.
-BPM_TMP="$(mktemp -d)"
-trap 'rm -rf "$BPM_TMP"' EXIT
-printf '#!/usr/bin/env bash\nexit 0\n' > "$BPM_TMP/verify.sh"
-chmod +x "$BPM_TMP/verify.sh"
+BPM_TMP="$TMP/bpm"
+mkdir "$BPM_TMP" || exit 1
+printf '#!/usr/bin/env bash\nexit 0\n' > "$BPM_TMP/verify.sh" || exit 1
+chmod +x "$BPM_TMP/verify.sh" || exit 1
+[ -x "$BPM_TMP/verify.sh" ] || { echo "FATAL: the verify.sh stand-in is not executable" >&2; exit 1; }
 GH_ARGV_LOG="$BPM_TMP/gh-argv.log"
 GH_MERGEABLE_STATE="clean"
 GH_MERGEABLE_RC=0
@@ -534,16 +531,15 @@ drive_main() { # state rc_of_the_api_read -> sets DM_RC, DM_OUT, DM_MERGE_CALLS,
 drive_main dirty
 if [ "$DM_RC" = "4" ] && [ "$DM_MERGE_CALLS" -eq 0 ] \
    && out_has "$DM_OUT" 'REFUSED — DIRTY'; then
-  pass=$((pass + 1)); echo "  ok   47 mergeable_state=dirty refuses by NAME before the merge call (rc=$DM_RC, merge calls=$DM_MERGE_CALLS)"
+  ok "47 mergeable_state=dirty refuses by NAME before the merge call (rc=$DM_RC, merge calls=$DM_MERGE_CALLS)"
 else
-  fail=$((fail + 1))
-  echo "  FAIL dirty was not refused pre-merge (rc=$DM_RC merge_calls=$DM_MERGE_CALLS)" >&2
+  bad "dirty was not refused pre-merge (rc=$DM_RC merge_calls=$DM_MERGE_CALLS)"
   printf '%s\n' "$DM_OUT" | sed 's/^/       /' >&2
 fi
 if out_has "$DM_OUT" 'push --force-with-lease'; then
-  pass=$((pass + 1)); echo "  ok   47a …and prints the rebase remedy, not just the verdict"
+  ok "47a …and prints the rebase remedy, not just the verdict"
 else
-  fail=$((fail + 1)); echo "  FAIL the dirty pre-flight refusal names no resolving command" >&2
+  bad "the dirty pre-flight refusal names no resolving command"
 fi
 
 # 47b. THE WHOLE VERB, END TO END. Rows 77-83 drive preflight_label_hold
@@ -553,10 +549,9 @@ fi
 GH_LABELS='["hold"]'
 drive_main clean
 if [ "$DM_RC" = "7" ] && [ "$DM_MERGE_CALLS" -eq 0 ] && out_has "$DM_OUT" 'REFUSED — PR-LABEL HOLD'; then
-  pass=$((pass + 1)); echo "  ok   47b main() itself refuses a 'hold'-labelled PR on exit 7, merge call never spent"
+  ok "47b main() itself refuses a 'hold'-labelled PR on exit 7, merge call never spent"
 else
-  fail=$((fail + 1))
-  echo "  FAIL main() did not refuse a held PR (rc=$DM_RC merge_calls=$DM_MERGE_CALLS)" >&2
+  bad "main() did not refuse a held PR (rc=$DM_RC merge_calls=$DM_MERGE_CALLS)"
   printf '%s\n' "$DM_OUT" | sed 's/^/       /' >&2
 fi
 # 47c. CONTROL, SAME PATH: with the hold removed the identical run MERGES. The
@@ -565,10 +560,9 @@ fi
 GH_LABELS='["needs-review"]'
 drive_main clean
 if [ "$DM_RC" = "0" ] && [ "$DM_MERGE_CALLS" -ge 1 ]; then
-  pass=$((pass + 1)); echo "  ok   47c CONTROL: removing the label lets the SAME run merge (rc=$DM_RC, merge calls=$DM_MERGE_CALLS)"
+  ok "47c CONTROL: removing the label lets the SAME run merge (rc=$DM_RC, merge calls=$DM_MERGE_CALLS)"
 else
-  fail=$((fail + 1))
-  echo "  FAIL the unlabelled control did not merge (rc=$DM_RC merge_calls=$DM_MERGE_CALLS) — 47b may be refusing for another reason" >&2
+  bad "the unlabelled control did not merge (rc=$DM_RC merge_calls=$DM_MERGE_CALLS) — 47b may be refusing for another reason"
   printf '%s\n' "$DM_OUT" | sed 's/^/       /' >&2
 fi
 
@@ -576,10 +570,9 @@ fi
 drive_main unknown
 if [ "$DM_RC" = "1" ] && [ "$DM_MERGE_CALLS" -eq 0 ] && [ "$DM_API_CALLS" -eq 3 ] \
    && out_has "$DM_OUT" "STILL 'unknown'"; then
-  pass=$((pass + 1)); echo "  ok   48 mergeable_state=unknown re-polls ($DM_API_CALLS reads) and then REFUSES — never a green"
+  ok "48 mergeable_state=unknown re-polls ($DM_API_CALLS reads) and then REFUSES — never a green"
 else
-  fail=$((fail + 1))
-  echo "  FAIL unknown was mishandled (rc=$DM_RC merge_calls=$DM_MERGE_CALLS api_calls=$DM_API_CALLS)" >&2
+  bad "unknown was mishandled (rc=$DM_RC merge_calls=$DM_MERGE_CALLS api_calls=$DM_API_CALLS)"
   printf '%s\n' "$DM_OUT" | sed 's/^/       /' >&2
 fi
 
@@ -588,19 +581,18 @@ fi
 drive_main clean
 if [ "$DM_RC" = "0" ] && [ "$DM_MERGE_CALLS" -eq 1 ] \
    && out_has "$DM_OUT" 'MERGED #123'; then
-  pass=$((pass + 1)); echo "  ok   49 CONTROL: mergeable_state=clean reaches the merge call and merges (merge calls=$DM_MERGE_CALLS)"
+  ok "49 CONTROL: mergeable_state=clean reaches the merge call and merges (merge calls=$DM_MERGE_CALLS)"
 else
-  fail=$((fail + 1))
-  echo "  FAIL the clean control did not merge (rc=$DM_RC merge_calls=$DM_MERGE_CALLS)" >&2
+  bad "the clean control did not merge (rc=$DM_RC merge_calls=$DM_MERGE_CALLS)"
   printf '%s\n' "$DM_OUT" | sed 's/^/       /' >&2
 fi
 # `unstable` is a NON-required check being red. The branch policy allows it, so
 # the pre-flight must not invent a refusal the server would not make.
 drive_main unstable
 if [ "$DM_RC" = "0" ] && [ "$DM_MERGE_CALLS" -eq 1 ]; then
-  pass=$((pass + 1)); echo "  ok   49a CONTROL: 'unstable' (a non-required check is red) is NOT a conflict and still merges"
+  ok "49a CONTROL: 'unstable' (a non-required check is red) is NOT a conflict and still merges"
 else
-  fail=$((fail + 1)); echo "  FAIL the pre-flight refused 'unstable', which the branch policy allows (rc=$DM_RC)" >&2
+  bad "the pre-flight refused 'unstable', which the branch policy allows (rc=$DM_RC)"
 fi
 
 # 50. AN UNREADABLE READ IS A REFUSAL, never a skip — and it must SAY it
@@ -610,32 +602,29 @@ if [ "$DM_RC" = "1" ] && [ "$DM_MERGE_CALLS" -eq 0 ] \
    && out_has "$DM_OUT" 'could not READ mergeable_state' \
    && out_has "$DM_OUT" 'rate limit already exceeded' \
    && out_has "$DM_OUT" 'NOTHING was measured'; then
-  pass=$((pass + 1)); echo "  ok   50 a FAILED mergeable_state read refuses, quotes the API, and claims nothing about the PR"
+  ok "50 a FAILED mergeable_state read refuses, quotes the API, and claims nothing about the PR"
 else
-  fail=$((fail + 1))
-  echo "  FAIL an unreadable pre-flight did not refuse honestly (rc=$DM_RC merge_calls=$DM_MERGE_CALLS)" >&2
+  bad "an unreadable pre-flight did not refuse honestly (rc=$DM_RC merge_calls=$DM_MERGE_CALLS)"
   printf '%s\n' "$DM_OUT" | sed 's/^/       /' >&2
 fi
 unset -f gh drive_main drive_refuse out_has
-rm -rf "$BPM_TMP"
-trap - EXIT
 
 # 51. The read is the one the task specifies — REST .mergeable_state — and not a
 # re-derivation from a check rollup, which cannot see the diff at all.
 if grep -qF -- 'gh api "repos/{owner}/{repo}/pulls/$PR_NUMBER" --jq' "$ROOT/scripts/bp-merge.sh" \
    && grep -qF -- ".mergeable_state" "$ROOT/scripts/bp-merge.sh"; then
-  pass=$((pass + 1)); echo "  ok   51 the pre-flight reads .mergeable_state over REST, the same read pr-required makes"
+  ok "51 the pre-flight reads .mergeable_state over REST, the same read pr-required makes"
 else
-  fail=$((fail + 1)); echo "  FAIL the mergeable_state read is not a REST .mergeable_state read" >&2
+  bad "the mergeable_state read is not a REST .mergeable_state read"
 fi
 # And it is WIRED into main between the deadlock pre-flight and the merge loop.
 # Rows 47-50 drive this for real; this row exists so a deletion reds with a
 # sentence that names the cause rather than only a wrong exit code.
 if awk '/^  preflight_mergeable$/ {seen=1} /^  merge_loop$/ {print (seen ? "OK" : "LATE"); exit}' \
      "$ROOT/scripts/bp-merge.sh" | grep -q OK; then
-  pass=$((pass + 1)); echo "  ok   51a …and main() runs it BEFORE merge_loop"
+  ok "51a …and main() runs it BEFORE merge_loop"
 else
-  fail=$((fail + 1)); echo "  FAIL preflight_mergeable is not called before merge_loop in main()" >&2
+  bad "preflight_mergeable is not called before merge_loop in main()"
 fi
 
 # ── 52-58. THE BOUNDED RETRY ON 'Base branch was modified' ──────────────────
@@ -660,16 +649,17 @@ fi
 # attempt. `api` answers whatever BM_STATE says, which is how the re-read gate
 # is driven. Every argv is logged, and row 55 reads that log to prove the
 # re-read happened BETWEEN the two merge calls.
-BM_TMP="$(mktemp -d)"
-trap 'rm -rf "$BM_TMP"' EXIT
-printf '#!/usr/bin/env bash\nexit 0\n' > "$BM_TMP/verify.sh"
-chmod +x "$BM_TMP/verify.sh"
+BM_TMP="$TMP/bm"
+mkdir "$BM_TMP" || exit 1
+printf '#!/usr/bin/env bash\nexit 0\n' > "$BM_TMP/verify.sh" || exit 1
+chmod +x "$BM_TMP/verify.sh" || exit 1
+[ -x "$BM_TMP/verify.sh" ] || { echo "FATAL: the verify.sh stand-in is not executable" >&2; exit 1; }
 BM_FIXTURE='GraphQL: Base branch was modified. Review and try the merge again. (mergePullRequest)'
 BM_LOG="$BM_TMP/gh-argv.log"
 BM_COUNT="$BM_TMP/merge-attempts"
 BM_MODE="transient-then-success"
 BM_STATE="clean"
-: > "$BM_LOG"; printf '0\n' > "$BM_COUNT"
+: > "$BM_LOG" && printf '0\n' > "$BM_COUNT" || exit 1
 
 gh() {
   printf '%s\n' "$*" >> "$BM_LOG"
@@ -707,7 +697,7 @@ BASE_MODIFIED_RETRY_SLEEP=0
 
 drive_bm() { # mode recheck_state -> BM_RC, BM_OUT, BM_ATTEMPTS
   BM_MODE="$1"; BM_STATE="${2:-clean}"
-  : > "$BM_LOG"; printf '0\n' > "$BM_COUNT"
+  : > "$BM_LOG" && printf '0\n' > "$BM_COUNT" || exit 1
   BM_RC=0
   BM_OUT="$( VERIFY="$BM_TMP/verify.sh" merge_loop 2>&1 )" || BM_RC=$?
   BM_ATTEMPTS="$(cat "$BM_COUNT")"
@@ -722,16 +712,15 @@ POLL_SECONDS=0
 # 52. DIRECTION A — transient, then it merges. Exactly two attempts.
 drive_bm transient-then-success clean
 if [ "$BM_RC" = "0" ] && [ "$BM_ATTEMPTS" = "2" ] && bm_has "$BM_OUT" 'MERGED #123'; then
-  pass=$((pass + 1)); echo "  ok   52 transient-then-success MERGES after exactly $BM_ATTEMPTS merge attempts (rc=$BM_RC)"
+  ok "52 transient-then-success MERGES after exactly $BM_ATTEMPTS merge attempts (rc=$BM_RC)"
 else
-  fail=$((fail + 1))
-  echo "  FAIL the transient refusal was not retried into a merge (rc=$BM_RC attempts=$BM_ATTEMPTS)" >&2
+  bad "the transient refusal was not retried into a merge (rc=$BM_RC attempts=$BM_ATTEMPTS)"
   printf '%s\n' "$BM_OUT" | sed 's/^/       /' >&2
 fi
 if bm_has "$BM_OUT" 'the base moved under the merge call'; then
-  pass=$((pass + 1)); echo "  ok   52a …and says WHY it retried, in a line naming the condition"
+  ok "52a …and says WHY it retried, in a line naming the condition"
 else
-  fail=$((fail + 1)); echo "  FAIL the retry is silent — a retried write must announce itself" >&2
+  bad "the retry is silent — a retried write must announce itself"
 fi
 
 # 53/54. DIRECTION B — always transient. It must REFUSE, and it must have
@@ -739,17 +728,16 @@ fi
 # stub, not from reading the source.
 drive_bm always-transient clean
 if [ "$BM_RC" = "1" ] && [ "$BM_ATTEMPTS" = "2" ]; then
-  pass=$((pass + 1)); echo "  ok   53 always-transient REFUSES (rc=$BM_RC) after exactly $BM_ATTEMPTS merge attempts — the retry is BOUNDED"
+  ok "53 always-transient REFUSES (rc=$BM_RC) after exactly $BM_ATTEMPTS merge attempts — the retry is BOUNDED"
 else
-  fail=$((fail + 1))
-  echo "  FAIL the bound did not hold (rc=$BM_RC attempts=$BM_ATTEMPTS; expected rc=1 attempts=2)" >&2
+  bad "the bound did not hold (rc=$BM_RC attempts=$BM_ATTEMPTS; expected rc=1 attempts=2)"
   printf '%s\n' "$BM_OUT" | sed 's/^/       /' >&2
 fi
 if bm_has "$BM_OUT" 'REFUSED — BASE_MODIFIED' \
    && bm_has "$BM_OUT" 'AGAIN after 2 merge attempts'; then
-  pass=$((pass + 1)); echo "  ok   54 …and the refusal NAMES the state and quotes the attempt count"
+  ok "54 …and the refusal NAMES the state and quotes the attempt count"
 else
-  fail=$((fail + 1)); echo "  FAIL the bounded refusal does not name BASE_MODIFIED or its attempt count" >&2
+  bad "the bounded refusal does not name BASE_MODIFIED or its attempt count"
   printf '%s\n' "$BM_OUT" | sed 's/^/       /' >&2
 fi
 
@@ -758,9 +746,9 @@ fi
 # though both attempt counts would be unchanged.
 drive_bm transient-then-success clean
 if awk '/^pr merge/ {m++; next} /^api / {if (m==1) between=1} END {exit !(m==2 && between)}' "$BM_LOG"; then
-  pass=$((pass + 1)); echo "  ok   55 a mergeable_state re-read sits BETWEEN the two merge calls (never a retry off the stale read)"
+  ok "55 a mergeable_state re-read sits BETWEEN the two merge calls (never a retry off the stale read)"
 else
-  fail=$((fail + 1)); echo "  FAIL no fresh mergeable_state read between the two merge attempts" >&2
+  bad "no fresh mergeable_state read between the two merge attempts"
   sed 's/^/       /' "$BM_LOG" >&2
 fi
 
@@ -770,19 +758,18 @@ fi
 # swallowing a genuine conflict.
 drive_bm transient-then-success dirty
 if [ "$BM_RC" != "0" ] && [ "$BM_ATTEMPTS" = "1" ] && bm_has "$BM_OUT" 'the re-read says DIRTY'; then
-  pass=$((pass + 1)); echo "  ok   56 a re-read of DIRTY spends NO retry (attempts=$BM_ATTEMPTS, rc=$BM_RC) — a conflict is never retried"
+  ok "56 a re-read of DIRTY spends NO retry (attempts=$BM_ATTEMPTS, rc=$BM_RC) — a conflict is never retried"
 else
-  fail=$((fail + 1))
-  echo "  FAIL the retry ignored a DIRTY re-read (rc=$BM_RC attempts=$BM_ATTEMPTS)" >&2
+  bad "the retry ignored a DIRTY re-read (rc=$BM_RC attempts=$BM_ATTEMPTS)"
   printf '%s\n' "$BM_OUT" | sed 's/^/       /' >&2
 fi
 # 56a. Same shape for 'unknown': GitHub has not recomputed mergeability since
 # the base moved, and unknown is never a green anywhere else in this file.
 drive_bm transient-then-success unknown
 if [ "$BM_RC" != "0" ] && [ "$BM_ATTEMPTS" = "1" ]; then
-  pass=$((pass + 1)); echo "  ok   56a …and an 'unknown' re-read spends no retry either (attempts=$BM_ATTEMPTS)"
+  ok "56a …and an 'unknown' re-read spends no retry either (attempts=$BM_ATTEMPTS)"
 else
-  fail=$((fail + 1)); echo "  FAIL an 'unknown' re-read still spent the retry (attempts=$BM_ATTEMPTS)" >&2
+  bad "an 'unknown' re-read still spent the retry (attempts=$BM_ATTEMPTS)"
 fi
 
 # 57. CONTROL: THE STUB IS REACHED. Every row above is a claim about attempt
@@ -792,27 +779,24 @@ fi
 # every other message.
 drive_bm never-transient clean
 if [ "$BM_RC" = "0" ] && [ "$BM_ATTEMPTS" = "1" ] && bm_has "$BM_OUT" 'MERGED #123'; then
-  pass=$((pass + 1)); echo "  ok   57 CONTROL: a non-transient merge still takes exactly ONE attempt (the arm is inert off its message)"
+  ok "57 CONTROL: a non-transient merge still takes exactly ONE attempt (the arm is inert off its message)"
 else
-  fail=$((fail + 1))
-  echo "  FAIL the control run is wrong (rc=$BM_RC attempts=$BM_ATTEMPTS) — the counts above may be vacuous" >&2
+  bad "the control run is wrong (rc=$BM_RC attempts=$BM_ATTEMPTS) — the counts above may be vacuous"
 fi
 
 # 58. THE BOUND IS A LITERAL, NOT AN ENV KNOB. Every other budget in this file
 # is overridable; this one governs how many times a WRITE is repeated, and an
 # env-tunable retry count is an unbounded loop one variable away.
 if grep -qE '^BASE_MODIFIED_RETRY_BUDGET=1$' "$ROOT/scripts/bp-merge.sh"; then
-  pass=$((pass + 1)); echo "  ok   58 the retry bound is a literal 1, unreachable from the environment"
+  ok "58 the retry bound is a literal 1, unreachable from the environment"
 else
-  fail=$((fail + 1)); echo "  FAIL the retry bound is not a literal — it can be widened from the environment" >&2
+  bad "the retry bound is not a literal — it can be widened from the environment"
 fi
 advice_contains "58a BASE_MODIFIED advice says the condition is transient" BASE_MODIFIED 'TRANSIENT'
 advice_contains "58b …and names a resolving command like every other arm"  BASE_MODIFIED 'scripts/bp-merge.sh'
 advice_contains "58c …and says it is NOT a finding about the checks"       BASE_MODIFIED 'NOT a finding about the checks'
 
 unset -f gh bm_has drive_bm
-rm -rf "$BM_TMP"
-trap - EXIT
 
 # ── 59-73. THE MAIN-RED HOLD PRE-FLIGHT ─────────────────────────────────────
 #
@@ -832,14 +816,15 @@ trap - EXIT
 #
 # preflight_hold exits rather than returning, so every row runs it in a
 # SUBSHELL and reads the exit code on the very next line.
-HOLD_TMP="$(mktemp -d)"
+HOLD_TMP="$TMP/hold"
+mkdir "$HOLD_TMP" || exit 1
 HOLD_REG="$HOLD_TMP/holds.json"
 HOLD_FILES=""
 HOLD_COMMENT_RC=0
 HOLD_COMMENT_LOG="$HOLD_TMP/gh-comment.log"
-: > "$HOLD_COMMENT_LOG"
+: > "$HOLD_COMMENT_LOG" || exit 1
 
-cat > "$HOLD_REG" <<'HOLDREG'
+cat > "$HOLD_REG" <<'HOLDREG' || exit 1
 {
   "version": 1,
   "holds": [
@@ -887,15 +872,15 @@ hold_has() { case "$1" in *"$2"*) return 0 ;; *) return 1 ;; esac; }
 
 hold_row() { # label want_rc needle... ; uses HOLD_RC/HOLD_OUT
   local label="$1" want="$2"; shift 2
-  local bad="" n
-  [ "$HOLD_RC" = "$want" ] || bad="exit $HOLD_RC (wanted $want)"
+  local why="" n
+  [ "$HOLD_RC" = "$want" ] || why="exit $HOLD_RC (wanted $want)"
   for n in "$@"; do
-    hold_has "$HOLD_OUT" "$n" || bad="$bad; missing '$n'"
+    hold_has "$HOLD_OUT" "$n" || why="$why; missing '$n'"
   done
-  if [ -z "$bad" ]; then
-    pass=$((pass + 1)); echo "  ok   $label (exit $HOLD_RC)"
+  if [ -z "$why" ]; then
+    ok "$label (exit $HOLD_RC)"
   else
-    fail=$((fail + 1)); echo "  FAIL $label: $bad" >&2
+    bad "$label: $why"
     printf '%s\n' "$HOLD_OUT" | sed 's/^/       /' >&2
   fi
 }
@@ -908,9 +893,9 @@ echo "── main-red hold pre-flight: real main-red-hold.sh, fixture registry, 
 # verdict about an empty file.
 if [ "$(jq -r '.holds | length' "$HOLD_REG")" = "1" ] \
    && [ "$(jq -r '.holds[0].id' "$HOLD_REG")" = "st-taskboard-drift" ]; then
-  pass=$((pass + 1)); echo "  ok   59 CONTROL: the fixture registry carries exactly one hold, id st-taskboard-drift"
+  ok "59 CONTROL: the fixture registry carries exactly one hold, id st-taskboard-drift"
 else
-  fail=$((fail + 1)); echo "  FAIL the fixture registry is not the shape every row below assumes" >&2
+  bad "the fixture registry is not the shape every row below assumes"
 fi
 
 # 60. DIRECTION A — HELD. The file list is quoted in the verdict, and the
@@ -929,11 +914,9 @@ echo "       file list that decided 60: internal/taskboard/golden.go, docs/INDEX
 HOLD_BANNERS="$(grep -c 'REFUSED — MAIN-RED HOLD' "$ROOT/scripts/bp-merge.sh" || true)"
 HOLD_OTHER="$(grep -c 'bp-merge: REFUSED — ' "$ROOT/scripts/bp-merge.sh" || true)"
 if [ "$HOLD_BANNERS" -ge 1 ] && [ "$HOLD_OTHER" -gt "$HOLD_BANNERS" ]; then
-  pass=$((pass + 1))
-  echo "  ok   60a the HOLD banner is its own string ($HOLD_BANNERS hold arm(s) among $HOLD_OTHER 'REFUSED — ' arms)"
+  ok "60a the HOLD banner is its own string ($HOLD_BANNERS hold arm(s) among $HOLD_OTHER 'REFUSED — ' arms)"
 else
-  fail=$((fail + 1))
-  echo "  FAIL CANNOT READ: banner census came back $HOLD_BANNERS/$HOLD_OTHER — below the floor of 1 hold arm strictly inside a larger refusal set" >&2
+  bad "CANNOT READ: banner census came back $HOLD_BANNERS/$HOLD_OTHER — below the floor of 1 hold arm strictly inside a larger refusal set"
 fi
 
 # 61. DIRECTION B — CLEAR, SAME REGISTRY, SAME RUN. A PR touching nothing held
@@ -947,9 +930,9 @@ echo "       file list that decided 61: docs/INDEX.md, scripts/doctor.sh"
 # 61a. AND THE VERDICTS DIFFER. Two rows that printed the same thing would be
 # one row twice.
 if hold_has "$HOLD_OUT" "CLEAR" && ! hold_has "$HOLD_OUT" "REFUSED — MAIN-RED HOLD"; then
-  pass=$((pass + 1)); echo "  ok   61a …and the CLEAR verdict carries no HOLD refusal (the two arms are not one arm twice)"
+  ok "61a …and the CLEAR verdict carries no HOLD refusal (the two arms are not one arm twice)"
 else
-  fail=$((fail + 1)); echo "  FAIL the CLEAR run still printed a HOLD refusal" >&2
+  bad "the CLEAR run still printed a HOLD refusal"
 fi
 
 # 62-64. FAIL CLOSED. Three unreadable shapes, each exit 6 with the distinct
@@ -957,11 +940,11 @@ fi
 drive_hold 'internal/taskboard/golden.go' "$HOLD_TMP/does-not-exist.json"
 hold_row "62 a MISSING registry is CANNOT READ, never CLEAR" 6 "HOLD CHECK CANNOT READ"
 
-: > "$HOLD_TMP/empty.json"
+: > "$HOLD_TMP/empty.json" || exit 1
 drive_hold 'internal/taskboard/golden.go' "$HOLD_TMP/empty.json"
 hold_row "63 an EMPTY registry is CANNOT READ, never CLEAR" 6 "HOLD CHECK CANNOT READ"
 
-printf '{ "holds": [ {,,, \n' > "$HOLD_TMP/garbage.json"
+printf '{ "holds": [ {,,, \n' > "$HOLD_TMP/garbage.json" || exit 1
 drive_hold 'internal/taskboard/golden.go' "$HOLD_TMP/garbage.json"
 hold_row "64 an UNPARSEABLE registry is CANNOT READ, never CLEAR" 6 "HOLD CHECK CANNOT READ"
 
@@ -985,9 +968,9 @@ HOLD_V_CANT="bp-merge: HOLD CHECK CANNOT READ"
 drive_hold 'internal/taskboard/golden.go' "$HOLD_TMP/does-not-exist.json"
 if hold_has "$HOLD_OUT" "$HOLD_V_CANT" \
    && ! hold_has "$HOLD_OUT" "$HOLD_V_CLEAR" && ! hold_has "$HOLD_OUT" "$HOLD_V_HELD"; then
-  pass=$((pass + 1)); echo "  ok   66 the CANNOT READ verdict line is neither the CLEAR one nor the HELD one — it claims neither"
+  ok "66 the CANNOT READ verdict line is neither the CLEAR one nor the HELD one — it claims neither"
 else
-  fail=$((fail + 1)); echo "  FAIL the CANNOT READ verdict is confusable with a CLEAR or a HELD one" >&2
+  bad "the CANNOT READ verdict is confusable with a CLEAR or a HELD one"
   printf '%s\n' "$HOLD_OUT" | sed 's/^/       /' >&2
 fi
 
@@ -1001,9 +984,9 @@ hold_has "$HOLD_OUT" "$HOLD_V_HELD" && HOLD_S2=1 || HOLD_S2=0
 drive_hold 'internal/taskboard/golden.go' "$HOLD_TMP/does-not-exist.json"
 hold_has "$HOLD_OUT" "$HOLD_V_CANT" && HOLD_S3=1 || HOLD_S3=0
 if [ "$HOLD_S1$HOLD_S2$HOLD_S3" = "111" ]; then
-  pass=$((pass + 1)); echo "  ok   66a CONTROL: all three verdict sentinels fire on their own case (clear/held/cannot-read = $HOLD_S1$HOLD_S2$HOLD_S3)"
+  ok "66a CONTROL: all three verdict sentinels fire on their own case (clear/held/cannot-read = $HOLD_S1$HOLD_S2$HOLD_S3)"
 else
-  fail=$((fail + 1)); echo "  FAIL CANNOT READ: sentinel control came back $HOLD_S1$HOLD_S2$HOLD_S3, not 111 — row 66's absences assert nothing" >&2
+  bad "CANNOT READ: sentinel control came back $HOLD_S1$HOLD_S2$HOLD_S3, not 111 — row 66's absences assert nothing"
 fi
 
 # 67-70. THE OVERRIDE. Explicit, three-part, and the RECORD IS A PRECONDITION.
@@ -1014,7 +997,7 @@ drive_hold_ov() { # id who why files registry
                BP_MERGE_HOLD_OVERRIDE_WHY="$3" HOLD_REGISTRY="$5" preflight_hold 2>&1 )" || HOLD_RC=$?
 }
 
-: > "$HOLD_COMMENT_LOG"
+: > "$HOLD_COMMENT_LOG" || exit 1
 HOLD_COMMENT_RC=0
 drive_hold_ov st-taskboard-drift 'lead-cli' 'carries the fix for this very red' \
   'internal/taskboard/golden.go' "$HOLD_REG"
@@ -1023,9 +1006,9 @@ hold_row "67 a COMPLETE override releases the hold" 0 \
 if grep -q 'AUTHORISED BY: lead-cli' "$HOLD_COMMENT_LOG" \
    && grep -q 'REASON: carries the fix for this very red' "$HOLD_COMMENT_LOG" \
    && grep -q 'st-taskboard-drift' "$HOLD_COMMENT_LOG"; then
-  pass=$((pass + 1)); echo "  ok   67a …and the WHO and the WHY landed in a PR COMMENT, not only in stdout"
+  ok "67a …and the WHO and the WHY landed in a PR COMMENT, not only in stdout"
 else
-  fail=$((fail + 1)); echo "  FAIL the override left no durable record: gh pr comment was not called with who/why/id" >&2
+  bad "the override left no durable record: gh pr comment was not called with who/why/id"
   sed 's/^/       /' "$HOLD_COMMENT_LOG" >&2
 fi
 
@@ -1037,7 +1020,7 @@ drive_hold_ov some-other-hold 'lead-cli' 'because' 'internal/taskboard/golden.go
 hold_row "69 an override naming a hold this PR is NOT held by is refused" 5 \
   "OVERRIDE NAMES THE WRONG HOLD"
 
-: > "$HOLD_COMMENT_LOG"
+: > "$HOLD_COMMENT_LOG" || exit 1
 HOLD_COMMENT_RC=1
 drive_hold_ov st-taskboard-drift 'lead-cli' 'carries the fix' 'internal/taskboard/golden.go' "$HOLD_REG"
 hold_row "70 an override whose RECORD could not be posted refuses — the hold stands" 5 \
@@ -1052,12 +1035,12 @@ hold_row "71 an override CANNOT open the unreadable-registry door" 6 "HOLD CHECK
 
 # 72. CONTROL: the override is INERT on a CLEAR PR. A door that also changed
 # the cleared path would mean rows 61 and 67 were measuring the same thing.
-: > "$HOLD_COMMENT_LOG"
+: > "$HOLD_COMMENT_LOG" || exit 1
 drive_hold_ov st-taskboard-drift 'lead-cli' 'because' 'docs/INDEX.md' "$HOLD_REG"
 if [ "$HOLD_RC" = "0" ] && hold_has "$HOLD_OUT" "CLEAR" && [ ! -s "$HOLD_COMMENT_LOG" ]; then
-  pass=$((pass + 1)); echo "  ok   72 CONTROL: the override is inert on a CLEAR PR and posts nothing"
+  ok "72 CONTROL: the override is inert on a CLEAR PR and posts nothing"
 else
-  fail=$((fail + 1)); echo "  FAIL the override changed the CLEAR path (rc=$HOLD_RC, comment log $(wc -c < "$HOLD_COMMENT_LOG") bytes)" >&2
+  bad "the override changed the CLEAR path (rc=$HOLD_RC, comment log $(wc -c < "$HOLD_COMMENT_LOG") bytes)"
 fi
 
 # 73. MUTATION, BOTH DIRECTIONS AND ASYMMETRIC. The fail-closed arm is the one
@@ -1072,10 +1055,10 @@ fi
 # the HELD case. Two arms that red together may be one arm twice; these two do
 # not move together.
 HOLD_MUT="$HOLD_TMP/bp-merge-mutant.sh"
-cp "$ROOT/scripts/bp-merge.sh" "$HOLD_MUT"
+cp "$ROOT/scripts/bp-merge.sh" "$HOLD_MUT" || exit 1
 HOLD_MUT_LINE="$(grep -n '^hold_cannot_read() { # \$1 = what could not be read$' "$HOLD_MUT" | cut -d: -f1)"
 if [ -z "$HOLD_MUT_LINE" ]; then
-  fail=$((fail + 1)); echo "  FAIL 73 CANNOT READ: could not locate hold_cannot_read()'s definition line — the mutation has no anchor and nothing below was measured" >&2
+  bad "73 CANNOT READ: could not locate hold_cannot_read()'s definition line — the mutation has no anchor and nothing below was measured"
 else
   # Replace the BODY's exit with a `return 0`, anchored at the located line.
   # The defect being simulated is the one the criterion names: the unreadable
@@ -1083,7 +1066,7 @@ else
   awk -v L="$HOLD_MUT_LINE" 'NR==L {print "hold_cannot_read() { echo \"bp-merge: (mutant) ignoring unreadable registry: $1\"; return 0; }"; print "hold_cannot_read_dead() {"; next} {print}' \
     "$HOLD_MUT" > "$HOLD_MUT.tmp" && mv "$HOLD_MUT.tmp" "$HOLD_MUT"
   if sed -n "${HOLD_MUT_LINE}p" "$HOLD_MUT" | grep -q '(mutant) ignoring unreadable registry'; then
-    pass=$((pass + 1)); echo "  ok   73a the mutation landed on line $HOLD_MUT_LINE, the line hold_cannot_read() is defined on"
+    ok "73a the mutation landed on line $HOLD_MUT_LINE, the line hold_cannot_read() is defined on"
 
     HOLD_MUT_RC=0
     HOLD_MUT_OUT="$(
@@ -1093,9 +1076,9 @@ else
       HOLD_REGISTRY="$HOLD_TMP/does-not-exist.json" preflight_hold 2>&1
     )" || HOLD_MUT_RC=$?
     if [ "$HOLD_MUT_RC" = "0" ]; then
-      pass=$((pass + 1)); echo "  ok   73b the MUTANT falls open on an unreadable registry (exit 0) — the guard is load-bearing"
+      ok "73b the MUTANT falls open on an unreadable registry (exit 0) — the guard is load-bearing"
     else
-      fail=$((fail + 1)); echo "  FAIL 73b the mutant still refused (exit $HOLD_MUT_RC) — row 62-65 would pass with the guard gutted, so they assert nothing" >&2
+      bad "73b the mutant still refused (exit $HOLD_MUT_RC) — row 62-65 would pass with the guard gutted, so they assert nothing"
       printf '%s\n' "$HOLD_MUT_OUT" | sed 's/^/       /' >&2
     fi
 
@@ -1107,13 +1090,13 @@ else
       HOLD_REGISTRY="$HOLD_REG" preflight_hold 2>&1
     )" || HOLD_MUT_HELD_RC=$?
     if [ "$HOLD_MUT_HELD_RC" = "5" ]; then
-      pass=$((pass + 1)); echo "  ok   73c ASYMMETRY: the same mutant STILL refuses the HELD case (exit 5) — 62-65 and 60 are different arms"
+      ok "73c ASYMMETRY: the same mutant STILL refuses the HELD case (exit 5) — 62-65 and 60 are different arms"
     else
-      fail=$((fail + 1)); echo "  FAIL 73c the mutation moved the HELD arm too (exit $HOLD_MUT_HELD_RC); the two arms are not independent" >&2
+      bad "73c the mutation moved the HELD arm too (exit $HOLD_MUT_HELD_RC); the two arms are not independent"
       printf '%s\n' "$HOLD_MUT_HELD_OUT" | sed 's/^/       /' >&2
     fi
   else
-    fail=$((fail + 1)); echo "  FAIL 73a CANNOT READ: the mutation did NOT land on line $HOLD_MUT_LINE; nothing below it was measured" >&2
+    bad "73a CANNOT READ: the mutation did NOT land on line $HOLD_MUT_LINE; nothing below it was measured"
   fi
 fi
 
@@ -1125,9 +1108,9 @@ hold_row "74 the ORIGINAL still refuses the same input the mutant merged" 6 "HOL
 # 75. WIRED INTO main(), AND BEFORE THE PRE-FLIGHT THAT SPENDS API READS.
 if awk '/^  preflight_hold$/ {seen=1} /^  preflight$/ {print (seen ? "OK" : "LATE"); exit}' \
      "$ROOT/scripts/bp-merge.sh" | grep -q OK; then
-  pass=$((pass + 1)); echo "  ok   75 main() runs preflight_hold BEFORE preflight"
+  ok "75 main() runs preflight_hold BEFORE preflight"
 else
-  fail=$((fail + 1)); echo "  FAIL preflight_hold is not called before preflight in main()" >&2
+  bad "preflight_hold is not called before preflight in main()"
 fi
 
 echo
@@ -1149,15 +1132,15 @@ drive_label() { # raw-gh-output gh-rc -> LBL_RC, LBL_OUT
 
 label_row() { # label want_rc needle...
   local label="$1" want="$2"; shift 2
-  local bad="" n
-  [ "$LBL_RC" = "$want" ] || bad="exit $LBL_RC (wanted $want)"
+  local why="" n
+  [ "$LBL_RC" = "$want" ] || why="exit $LBL_RC (wanted $want)"
   for n in "$@"; do
-    hold_has "$LBL_OUT" "$n" || bad="$bad; missing '$n'"
+    hold_has "$LBL_OUT" "$n" || why="$why; missing '$n'"
   done
-  if [ -z "$bad" ]; then
-    pass=$((pass + 1)); echo "  ok   $label (exit $LBL_RC)"
+  if [ -z "$why" ]; then
+    ok "$label (exit $LBL_RC)"
   else
-    fail=$((fail + 1)); echo "  FAIL $label: $bad" >&2
+    bad "$label: $why"
     printf '%s\n' "$LBL_OUT" | sed 's/^/       /' >&2
   fi
 }
@@ -1172,9 +1155,9 @@ LBL_GH_CLEAR='{"labels":[]}'
 LBL_RAW_HELD="$(printf '%s' "$LBL_GH_HELD"  | jq -r '[.labels[].name]|@json')"
 LBL_RAW_CLEAR="$(printf '%s' "$LBL_GH_CLEAR" | jq -r '[.labels[].name]|@json')"
 if [ "$LBL_RAW_HELD" = '["hold"]' ] && [ "$LBL_RAW_CLEAR" = '[]' ]; then
-  pass=$((pass + 1)); echo "  ok   76 CONTROL: the live jq projection over a REAL gh object yields ${LBL_RAW_HELD} / ${LBL_RAW_CLEAR}"
+  ok "76 CONTROL: the live jq projection over a REAL gh object yields ${LBL_RAW_HELD} / ${LBL_RAW_CLEAR}"
 else
-  fail=$((fail + 1)); echo "  FAIL 76 the projection over a real gh object yielded [$LBL_RAW_HELD] / [$LBL_RAW_CLEAR]" >&2
+  bad "76 the projection over a real gh object yielded [$LBL_RAW_HELD] / [$LBL_RAW_CLEAR]"
 fi
 
 # 77. DIRECTION A — HELD refuses, on 7, and names the door.
@@ -1219,11 +1202,11 @@ _j_empty="$(printf '%s' '{"labels":[]}' | jq -r '[.labels[].name]|join(",")')"
 _j_none=""
 if [ "$_j_empty" = "$_j_none" ]; then
   case "$_j_empty" in
-    *hold*) fail=$((fail + 1)); echo "  FAIL 84 CONTROL: the retired glob matched an empty string" >&2 ;;
-    *) pass=$((pass + 1)); echo "  ok   84 CONTROL the retired join(\",\") reader renders 'no labels' and 'no read' identically, and its glob calls both 'not held'" ;;
+    *hold*) bad "84 CONTROL: the retired glob matched an empty string" ;;
+    *) ok "84 CONTROL the retired join(\",\") reader renders 'no labels' and 'no read' identically, and its glob calls both 'not held'" ;;
   esac
 else
-  fail=$((fail + 1)); echo "  FAIL 84 CONTROL: join(\",\") did not collapse the two cases — row 82 pins nothing" >&2
+  bad "84 CONTROL: join(\",\") did not collapse the two cases — row 82 pins nothing"
 fi
 
 # 85. WIRED INTO main(), and FIRST — before preflight_hold and before the
@@ -1231,9 +1214,9 @@ fi
 # must not be reached only after the expensive ones agree.
 if awk '/^  preflight_label_hold$/ {seen=1} /^  preflight_hold$/ {print (seen ? "OK" : "LATE"); exit}' \
      "$ROOT/scripts/bp-merge.sh" | grep -q OK; then
-  pass=$((pass + 1)); echo "  ok   85 main() runs preflight_label_hold BEFORE preflight_hold"
+  ok "85 main() runs preflight_label_hold BEFORE preflight_hold"
 else
-  fail=$((fail + 1)); echo "  FAIL preflight_label_hold is not called before preflight_hold in main()" >&2
+  bad "preflight_label_hold is not called before preflight_hold in main()"
 fi
 
 # 86. THE TWO HOLDS STAY ON DIFFERENT CODES. Row 77 says 7 and row 60 says 5; if
@@ -1242,18 +1225,18 @@ if [ "$(grep -c 'exit 7' "$ROOT/scripts/bp-merge.sh")" -ge 1 ] \
    && [ "$(grep -c 'exit 8' "$ROOT/scripts/bp-merge.sh")" -ge 1 ] \
    && [ "$(grep -c 'exit 5' "$ROOT/scripts/bp-merge.sh")" -ge 1 ] \
    && [ "$(grep -c 'exit 6' "$ROOT/scripts/bp-merge.sh")" -ge 1 ]; then
-  pass=$((pass + 1)); echo "  ok   86 label hold (7/8) and main-red hold (5/6) are separate codes"
+  ok "86 label hold (7/8) and main-red hold (5/6) are separate codes"
 else
-  fail=$((fail + 1)); echo "  FAIL the two hold claims no longer carry distinct exit codes" >&2
+  bad "the two hold claims no longer carry distinct exit codes"
 fi
 
 # 87. AND THE EXIT-CODE DOC BLOCK MATCHES THE CODE. A documented contract that
 # drifts from the implementation is how a caller learns the wrong thing.
 _doc="$(bash "$ROOT/scripts/bp-merge.sh" --help 2>&1)"
 if hold_has "$_doc" "7 PR-LABEL HOLD" && hold_has "$_doc" "8 PR-LABEL HOLD CANNOT READ"; then
-  pass=$((pass + 1)); echo "  ok   87 --help documents exit 7 and exit 8"
+  ok "87 --help documents exit 7 and exit 8"
 else
-  fail=$((fail + 1)); echo "  FAIL --help does not document the new exit codes" >&2
+  bad "--help does not document the new exit codes"
 fi
 
 unset -f drive_label label_row
@@ -1273,7 +1256,8 @@ unset PR_NUMBER
 #
 # preflight_sigpipe exits rather than returning, so every row runs it in a
 # SUBSHELL and reads the exit code on the very next line.
-SIG_TMP="$(mktemp -d)"
+SIG_TMP="$TMP/sig"
+mkdir "$SIG_TMP" || exit 1
 SIG_FILES=""
 SIG_CHECKS=""
 
@@ -1302,15 +1286,15 @@ drive_sig() { # files checks -> SIG_RC, SIG_OUT
 
 sig_row() { # label want_rc needle...
   local label="$1" want="$2"; shift 2
-  local bad="" n
-  [ "$SIG_RC" = "$want" ] || bad="exit $SIG_RC (wanted $want)"
+  local why="" n
+  [ "$SIG_RC" = "$want" ] || why="exit $SIG_RC (wanted $want)"
   for n in "$@"; do
-    sig_has "$SIG_OUT" "$n" || bad="$bad; missing '$n'"
+    sig_has "$SIG_OUT" "$n" || why="$why; missing '$n'"
   done
-  if [ -z "$bad" ]; then
-    pass=$((pass + 1)); echo "  ok   $label (exit $SIG_RC)"
+  if [ -z "$why" ]; then
+    ok "$label (exit $SIG_RC)"
   else
-    fail=$((fail + 1)); echo "  FAIL $label: $bad" >&2
+    bad "$label: $why"
     printf '%s\n' "$SIG_OUT" | sed 's/^/       /' >&2
   fi
 }
@@ -1332,15 +1316,15 @@ echo "── 88-100. pipefail SIGPIPE scan pre-flight ──"
 # scanner declares a FOURTH root that exists nowhere in this repo, and the
 # reader must follow it. Its opposite is row 89b, where the same reader must
 # still say NO to a path under none of them.
-cat > "$SIG_TMP/fake-scan.sh" <<'FAKE'
+cat > "$SIG_TMP/fake-scan.sh" <<'FAKE' || exit 1
 #!/usr/bin/env bash
 targets=("$ROOT/scripts" "$ROOT/.github" "$ROOT/deploy" "$ROOT/zzz-fourth")
 FAKE
 _got="$( SIGPIPE_SCRIPT="$SIG_TMP/fake-scan.sh" sigpipe_roots | tr '\n' ' ' )"
 if [ "$_got" = "scripts .github deploy zzz-fourth " ]; then
-  pass=$((pass + 1)); echo "  ok   88 the scanned roots are DERIVED from the scanner (followed a 4th root)"
+  ok "88 the scanned roots are DERIVED from the scanner (followed a 4th root)"
 else
-  fail=$((fail + 1)); echo "  FAIL 88 sigpipe_roots did not follow the scanner: got '$_got'" >&2
+  bad "88 sigpipe_roots did not follow the scanner: got '$_got'"
 fi
 
 # 88b. AND AN UNPARSEABLE SCANNER IS 2, NEVER 1. "I could not find the roots"
@@ -1349,9 +1333,9 @@ fi
 _rc=0; SIGPIPE_SCRIPT=/dev/null sigpipe_touches "scripts/x.sh" || _rc=$?
 SIGPIPE_SCRIPT="$ROOT/scripts/pipefail-sigpipe-scan.sh"
 if [ "$_rc" = "2" ]; then
-  pass=$((pass + 1)); echo "  ok   88b an underivable root set is 2 (unanswered), never 1 (not applicable)"
+  ok "88b an underivable root set is 2 (unanswered), never 1 (not applicable)"
 else
-  fail=$((fail + 1)); echo "  FAIL 88b underivable roots returned $_rc, wanted 2" >&2
+  bad "88b underivable roots returned $_rc, wanted 2"
 fi
 
 # 89. NOT APPLICABLE — a PR under none of the roots passes without ever reading
@@ -1394,7 +1378,7 @@ for _c in "${_cands[@]}"; do
 done
 _sitefile="${_sitepath#$ROOT/}"; _sitefile="${_sitefile%%:*}"
 if [ -z "$_sitefile" ]; then
-  fail=$((fail + 1)); echo "  FAIL 91 PRECONDITION: a live scan of this repo reported NO high finding, so the naming arm would measure nothing" >&2
+  bad "91 PRECONDITION: a live scan of this repo reported NO high finding, so the naming arm would measure nothing"
 else
   drive_sig "$_sitefile" "$(sig_check 2026-09-22T10:00:00Z completed failure https://example/run/red)"
   sig_row "91 a RED verdict refuses and names the site in this PR's own files" 9 \
@@ -1490,9 +1474,9 @@ if awk '/^  preflight_hold$/ {seen=1} /^  preflight_sigpipe$/ {print (seen ? "OK
      "$ROOT/scripts/bp-merge.sh" | grep -q OK \
    && awk '/^  preflight_sigpipe$/ {seen=1} /^  preflight$/ {print (seen ? "OK" : "LATE"); exit}' \
         "$ROOT/scripts/bp-merge.sh" | grep -q OK; then
-  pass=$((pass + 1)); echo "  ok   100 main() runs preflight_sigpipe after the holds and before preflight"
+  ok "100 main() runs preflight_sigpipe after the holds and before preflight"
 else
-  fail=$((fail + 1)); echo "  FAIL 100 preflight_sigpipe is not wired between preflight_hold and preflight" >&2
+  bad "100 preflight_sigpipe is not wired between preflight_hold and preflight"
 fi
 
 # 100b. THE EXIT CODES ARE DISTINCT FROM EVERY OTHER CLAIM, and --help says so.
@@ -1500,19 +1484,16 @@ fi
 # answered — the same rule rows 86 and 87 hold for the two holds.
 _sigdoc="$(bash "$ROOT/scripts/bp-merge.sh" --help 2>&1)"
 if sig_has "$_sigdoc" "9 SIGPIPE SCAN RED" && sig_has "$_sigdoc" "10 SIGPIPE SCAN CANNOT READ"; then
-  pass=$((pass + 1)); echo "  ok   100b --help documents exit 9 and exit 10"
+  ok "100b --help documents exit 9 and exit 10"
 else
-  fail=$((fail + 1)); echo "  FAIL 100b --help does not document the sigpipe exit codes" >&2
+  bad "100b --help does not document the sigpipe exit codes"
 fi
 
 unset -f sig_has sig_row drive_sig sig_check sig_pair
 unset SIG_FILES SIG_CHECKS SIG_RC SIG_OUT
-rm -rf "$SIG_TMP"
 
 unset -f gh hold_has hold_row drive_hold drive_hold_ov
-rm -rf "$HOLD_TMP"
 
 echo
-echo "bp-merge harness: $pass passed, $fail failed"
-[ "$fail" -eq 0 ] || exit 1
+harness_finish "bp-merge harness"
 echo "HARNESS OK — every arm of the refusal table is exercised, and an unknown string refuses."
