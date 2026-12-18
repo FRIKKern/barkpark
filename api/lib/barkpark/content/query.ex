@@ -19,7 +19,7 @@ defmodule Barkpark.Content.Query do
   import Ecto.Query
   alias Barkpark.Repo
   alias Barkpark.Content.{BoundBodyQuery, Document, DraftId, Schema, TagDocsPage, Today}
-  alias Barkpark.Content.Query.{DraftShadow, Order, ReferenceHop, StructuralReferences}
+  alias Barkpark.Content.Query.{BodyLinks, DraftShadow, Order, ReferenceHop, StructuralReferences}
 
   import Barkpark.Content.WriteScope, only: [scope_to_dataset: 3]
 
@@ -1054,6 +1054,9 @@ defmodule Barkpark.Content.Query do
 
       matches =
         case field["type"] do
+          "richText" ->
+            BodyLinks.matches(name, dynamic(type(^asset_ids, {:array, :string})))
+
           "reference" ->
             dynamic(
               [d],
@@ -1143,6 +1146,10 @@ defmodule Barkpark.Content.Query do
       # or hidden fields as links. Nested plugin links stay on the graph arm.
       matches =
         cond do
+          field["type"] == "richText" ->
+            ids = [pub_id, draft_id]
+            BodyLinks.matches(name, dynamic(type(^ids, {:array, :string})))
+
           field["type"] == "reference" ->
             dynamic(
               [d],
@@ -1234,7 +1241,8 @@ defmodule Barkpark.Content.Query do
   several fields, a draft and a published version, or both. Projected
   plugin edges are not counted.
 
-  Every declared position becomes a containment probe, `content @> {path:
+  Top-level rich text uses the live body walker. Other declared positions
+  use a containment probe, `content @> {path:
   id}`, for each stored shape: a bare id, `{_ref}`, an array of either, and
   `{asset: {_ref}}` for an image or file. One probe per target id per type,
   so the GIN `documents_content_path_idx` answers it and the cost follows the
@@ -1265,6 +1273,40 @@ defmodule Barkpark.Content.Query do
   end
 
   defp count_holders_of_type(schema, ids, dataset, templates, opts) do
+    scoped =
+      schema.name
+      |> base_query(dataset, %{}, opts)
+      |> Barkpark.Content.Scope.scope_to_owner(Keyword.get(opts, :caller_context))
+      |> restrict_to_visible_types(dataset, opts)
+      |> maybe_require_published(opts)
+
+    {bodies, probes} = Enum.split_with(templates, &match?({:body, _}, &1))
+
+    pairs =
+      case {bodies, probes} do
+        {[], _} ->
+          containment_pairs(scoped, ids, probes)
+
+        {_, []} ->
+          BodyLinks.pairs(scoped, ids, bodies)
+
+        _ ->
+          body_pairs = BodyLinks.pairs(scoped, ids, bodies)
+          containment_pairs(scoped, ids, probes) |> union_all(^body_pairs)
+      end
+
+    from(p in subquery(pairs),
+      group_by: p.id,
+      select: {p.id, count(p.doc, :distinct)}
+    )
+    # Unnamed, so Postgres plans each run for the probes it is sent. A named
+    # statement turns generic on its sixth run, cannot see which index entries
+    # a containment value selects, and scans the type: over 18,000 products
+    # 100 ids went from 45 ms to past the 45 s pool timeout.
+    |> Repo.all(prepare: :unnamed)
+  end
+
+  defp containment_pairs(scoped, ids, templates) do
     probe =
       Enum.reduce(templates, dynamic(false), fn template, acc ->
         dynamic(
@@ -1283,11 +1325,7 @@ defmodule Barkpark.Content.Query do
       end)
 
     holders =
-      schema.name
-      |> base_query(dataset, %{}, opts)
-      |> Barkpark.Content.Scope.scope_to_owner(Keyword.get(opts, :caller_context))
-      |> restrict_to_visible_types(dataset, opts)
-      |> maybe_require_published(opts)
+      scoped
       |> where(
         [d],
         fragment("regexp_replace(?, '^drafts\\.', '')", d.doc_id) != parent_as(:target).id
@@ -1299,17 +1337,11 @@ defmodule Barkpark.Content.Query do
       as: :target,
       inner_lateral_join: h in subquery(holders),
       on: true,
-      group_by: t.id,
-      select: {t.id, count(h.doc, :distinct)}
+      select: %{id: t.id, doc: h.doc}
     )
-    # Unnamed, so Postgres plans each run for the probes it is sent. A named
-    # statement turns generic on its sixth run, cannot see which index entries
-    # a containment value selects, and scans the type: over 18,000 products
-    # 100 ids went from 45 ms to past the 45 s pool timeout.
-    |> Repo.all(prepare: :unnamed)
   end
 
-  # The containment JSON of every declared reference position the caller may
+  # A body field or containment JSON for each declared reference position the caller may
   # read, as text with the target id as a placeholder. Objects (`composite`,
   # `object`) and object arrays are walked; a position inside an array is
   # wrapped in a one-element array, which `@>` matches against any element.
@@ -1333,6 +1365,9 @@ defmodule Barkpark.Content.Query do
     asset = fn id -> %{"asset" => %{"_ref" => id}} end
 
     case field["type"] do
+      "richText" when length(path) == 1 ->
+        [{:body, field["name"]}]
+
       "reference" ->
         Enum.map([target, %{"_ref" => target}], &probe_json(path, &1))
 
@@ -1470,10 +1505,11 @@ defmodule Barkpark.Content.Query do
     )
   end
 
-  # A field `list_reference_holders/3` can match: a reference, an image or file
+  # A field `list_reference_holders/3` can match: rich text, a reference, an image or file
   # (its `asset._ref`), or an array allowing one of those. Any other field's
   # arm is `false`.
-  defp link_field?(%{"type" => type}) when type in ["reference", "image", "file"], do: true
+  defp link_field?(%{"type" => type}) when type in ["reference", "image", "file", "richText"],
+    do: true
 
   defp link_field?(%{"type" => "arrayOf"} = field),
     do: Enum.any?(array_member_types(field), &(&1 in ["reference", "image", "file"]))

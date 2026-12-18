@@ -83,4 +83,76 @@ defmodule Barkpark.Content.ReferenceHoldersQueryCostTest do
     # rcarticle (reference) and rcgallery (image array); not rcperson, rcnote, rctagged.
     assert queries == 2
   end
+
+  test "a body-only type drops self links and counts both readable fields once" do
+    schema!("rcbody", [
+      %{"name" => "intro", "type" => "richText"},
+      %{"name" => "body", "type" => "richText"}
+    ])
+
+    content = %{
+      "intro" => [%{"_ref" => "ada"}],
+      "body" => [%{"_ref" => "ada"}, %{"_ref" => "drafts.source"}, %{"_ref" => "bob"}]
+    }
+
+    {:ok, _} =
+      Content.create_document("rcbody", %{"doc_id" => "source", "content" => content}, @ds)
+
+    assert Content.Query.count_reference_holders(["ada", "bob", "source"], @ds, type: "rcbody") ==
+             %{"ada" => 1, "bob" => 1, "source" => 0}
+  end
+
+  test "100 targets share one body walk alongside the containment probes" do
+    schema!("rcmixed", [
+      %{"name" => "author", "type" => "reference", "refType" => "rcperson"},
+      %{"name" => "body", "type" => "richText"}
+    ])
+
+    content = %{
+      "author" => "ada",
+      "body" => [
+        %{"_ref" => "ada"},
+        %{"type" => "wikilink", "attrs" => %{"docId" => "drafts.bob", "target" => "label"}},
+        %{"_ref" => "", "target" => "label"}
+      ]
+    }
+
+    {:ok, _} =
+      Content.create_document("rcmixed", %{"doc_id" => "mixed", "content" => content}, @ds)
+
+    ids = ["ada", "bob", "label" | Enum.map(1..97, &"other#{&1}")]
+    me = self()
+    handler = {__MODULE__, make_ref()}
+
+    :telemetry.attach(
+      handler,
+      [:barkpark, :repo, :query],
+      fn _, _, meta, _ ->
+        if self() == me and meta.query =~ "jsonb_path_query" do
+          send(me, {handler, meta.query, meta.params})
+        end
+      end,
+      nil
+    )
+
+    try do
+      assert %{"ada" => 1, "bob" => 1, "label" => 0} =
+               Content.Query.count_reference_holders(ids, @ds, type: "rcmixed")
+    after
+      :telemetry.detach(handler)
+    end
+
+    assert_received {^handler, sql, params}
+    refute_received {^handler, _, _}
+    assert [indexed, body] = String.split(sql, "UNION ALL")
+    assert indexed =~ "@>"
+    refute indexed =~ "jsonb_path_query"
+    assert body =~ "jsonb_path_query"
+
+    %{rows: [[[plan]]]} = Repo.query!("EXPLAIN (ANALYZE, FORMAT JSON) " <> sql, params)
+    assert [%{"Actual Loops" => 1}] = body_walks(plan["Plan"])
+  end
+
+  defp body_walks(%{"Function Name" => "jsonb_path_query"} = node), do: [node]
+  defp body_walks(node), do: Enum.flat_map(Map.get(node, "Plans", []), &body_walks/1)
 end
