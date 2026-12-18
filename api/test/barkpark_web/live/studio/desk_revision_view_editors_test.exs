@@ -35,11 +35,23 @@ defmodule BarkparkWeb.Studio.DeskRevisionViewEditorsTest do
     view
   end
 
+  # A picked History row on an editor that is not the form: no revision form
+  # or Revert, and the note says where a revision is restored (Classic
+  # Studio's History), not the revision's raw id (#26980).
   defp not_shown!(view, rev) do
     refute has_element?(view, "[data-pane-editing] [data-desk-revision-form]")
     refute has_element?(view, "[data-pane-editing] [data-desk-revision-footer]")
     refute has_element?(view, "[data-pane-editing] [data-desk-revert-confirm]")
-    assert has_element?(view, "[data-pane-editing] [data-desk-left-out]", rev)
+    assert has_element?(view, "[data-pane-editing] [data-desk-revision='#{rev}']")
+
+    note =
+      view
+      |> element("[data-pane-editing] [data-desk-left-out]", "Classic Studio")
+      |> render()
+
+    assert note =~ "restore an earlier revision"
+    assert note =~ "History"
+    refute note =~ rev
   end
 
   describe "a sheet" do
@@ -108,6 +120,51 @@ defmodule BarkparkWeb.Studio.DeskRevisionViewEditorsTest do
         )
 
       view = open(c, "sheet;#{id}" <> @history <> ",rev=#{old.id}")
+      not_shown!(view, old.id)
+    end
+
+    test "with a row picked, the grid still writes the live sheet, not the revision", c do
+      id = "rvgrid-#{System.unique_integer([:positive])}"
+      tab = fn v -> %{"tabs" => [%{"name" => "Sheet 1", "cells" => %{"A1" => %{"v" => v}}}]} end
+
+      {:ok, _} =
+        Content.create_document(
+          "sheet",
+          %{"doc_id" => id, "title" => "Sheet G", "content" => tab.("OLD")},
+          @dataset
+        )
+
+      {:ok, _} =
+        Content.upsert_document(
+          "sheet",
+          %{"doc_id" => Content.draft_id(id), "title" => "Sheet G", "content" => tab.("LIVE")},
+          @dataset
+        )
+
+      old =
+        id
+        |> Content.list_revisions("sheet", @dataset, limit: 10)
+        |> Enum.find(
+          &(get_in(&1.content || %{}, ["tabs", Access.at(0), "cells", "A1", "v"]) == "OLD")
+        )
+
+      view = open(c, "sheet;#{id}" <> @history <> ",rev=#{old.id}")
+      # The grid is the live sheet's: the anti-vacuity guard for `with_target`.
+      assert render(view) =~ ~s(id="sheet-grid-#{id}")
+      grid = with_target(view, "#sheet-grid-#{id}")
+      render_hook(grid, "cell-click", %{"ref" => "A1", "shift" => false})
+      render_hook(grid, "edit-commit", %{"value" => "TYPED", "move" => "none"})
+      render(view)
+
+      :ok = Barkpark.Plugins.Sheets.Session.flush(id, @dataset)
+
+      a1 =
+        [id, Content.draft_id(id)]
+        |> Enum.flat_map(&Barkpark.Repo.all(sheet_rows(&1)))
+        |> Enum.map(&get_in(&1 || %{}, ["tabs", Access.at(0), "cells", "A1", "v"]))
+
+      assert "TYPED" in a1
+      # The note still says where to restore, over the live grid.
       not_shown!(view, old.id)
     end
   end
@@ -201,6 +258,8 @@ defmodule BarkparkWeb.Studio.DeskRevisionViewEditorsTest do
 
     view = open(c, "#{type};#{id}" <> @history)
     assert has_element?(view, holder <> ":not([disabled]) #editor-form")
+    # Enabled, the holder is no unlabelled group to a screen reader (#26980).
+    assert has_element?(view, holder <> "[role=none]:not([disabled]) #editor-form")
     live_order = order.(view)
 
     render_patch(view, "#{c.base}/#{type};#{id}" <> @history <> ",rev=#{rev.id}")
@@ -213,5 +272,25 @@ defmodule BarkparkWeb.Studio.DeskRevisionViewEditorsTest do
            )
 
     assert order.(view) == live_order
+  end
+
+  test "an item dialog left open is not drawn in the revision's form" do
+    assigns = %{
+      desk_revision: %{id: "r1", doc: %{title: "t", content: %{}}, form: %{}},
+      editor_schema: %{fields: []},
+      object_dialog: %{kind: :block, value: %{}},
+      __changed__: %{}
+    }
+
+    assert BarkparkWeb.Studio.Desk.RevisionView.shell_assigns(assigns).object_dialog == nil
+  end
+
+  defp sheet_rows(doc_id) do
+    import Ecto.Query
+
+    from(d in Barkpark.Content.Document,
+      where: d.doc_id == ^doc_id and d.type == "sheet",
+      select: d.content
+    )
   end
 end

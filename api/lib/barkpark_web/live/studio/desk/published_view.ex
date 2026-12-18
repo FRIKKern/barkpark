@@ -211,6 +211,7 @@ defmodule BarkparkWeb.Studio.Desk.PublishedView do
       cross_violations: [],
       show_delete: false,
       show_unpublish_guard: false,
+      object_dialog: nil,
       desk_changes: nil
     )
     |> HistoryPanel.waiting()
