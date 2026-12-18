@@ -6894,8 +6894,7 @@
       mounted() {
         const field = this.el.dataset.field;
         const editor = () => this.el.querySelector("bp-rich-text-editor");
-        // Each push names the document it was made in (`PostIdentity`).
-        const _bp_doc = () => (window.BarkparkDocMark ? window.BarkparkDocMark() : "");
+        const _bp_doc = () => (window.BarkparkDocMark ? window.BarkparkDocMark() : ""); // PostIdentity
         this._onOpen = (e) => {
           const d = e.detail || {};
           this.pushEvent("pt-block-open", { field, key: d.key, html: d.html, _bp_doc: _bp_doc() });
@@ -7170,11 +7169,7 @@
           this._banner?.remove();
           this._banner = null;
         };
-        // The ops name the document they were made in, read when they are
-        // first sent; "Keep mine" resends them under that same name, so a
-        // retry from a page that has moved on is refused (`PostIdentity`).
-        const send = (ops, seq, doc) => {
-          const _bp_doc = doc != null ? doc : (window.BarkparkDocMark ? window.BarkparkDocMark() : "");
+        const send = (ops, seq, _bp_doc = window.BarkparkDocMark ? window.BarkparkDocMark() : "") => { // "Keep mine" resends the first mark
           const requestId = `field-${field}-${Date.now().toString(36)}-${++this._requests}`;
           const wc = this.el.querySelector("bp-paper-canvas");
           this.pushEvent("field-block-ops", { field, ops, if_rev: this._rev, request_id: requestId, _bp_doc }, (reply) => {

@@ -377,7 +377,10 @@ defmodule BarkparkWeb.Studio.ObjectPressesCarryTheirDocumentTest do
           })
         )
 
+        # Refused before any revision is read: neither B's nor a new one.
         assert_reply(view, %{saved: false} = reply)
+        refute Map.has_key?(reply, :current_rev)
+        refute Map.has_key?(reply, :rev)
         reply
       end
 
