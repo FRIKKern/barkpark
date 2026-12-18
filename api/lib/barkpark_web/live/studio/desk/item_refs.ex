@@ -28,6 +28,12 @@ defmodule BarkparkWeb.Studio.Desk.ItemRefs do
   alias BarkparkWeb.Studio.Desk.Refs
   alias BarkparkWeb.Studio.StudioLive.ViewerClamp
 
+  # How deep `ids/2` reads into objects and arrays, and how many ids it
+  # keeps: a document nested deeper, or holding more, reads no more.
+  @max_depth 8
+  @max_ids 500
+  @object_types ["composite", "object"]
+
   @doc "The socket with `desk_item_refs` following the editor's buffer."
   def follow(%{assigns: %{editor_schema: %{} = schema, dataset: dataset} = assigns} = socket)
       when is_binary(dataset) do
@@ -71,55 +77,114 @@ defmodule BarkparkWeb.Studio.Desk.ItemRefs do
   reference, `ArrayRefRow`), in order, without repeats. Read from the buffer
   alone.
 
+  Arrays and objects inside an item, or inside an object field, are read the
+  same way, so a doc link in a nested array is named by its title too. The
+  walk follows the schema, not the value: it goes at most `@max_depth`
+  levels deep and keeps the first `@max_ids` ids, so a deep or very large
+  document reads a bounded list.
+
   `of` is one object (`%{"fields" => ...}`) or, Sanity's way, a list of
   members: a one-member list applies to every item, a longer one gives each
   item the member its `_type` names (the member's `name`, else its `type`).
   """
   @spec ids(map() | nil, map()) :: [String.t()]
   def ids(form, schema) when is_map(form) do
-    for %{"name" => name, "type" => type, "of" => of} <- Map.get(schema, :fields) || [],
-        type in ["arrayOf", "array"],
-        is_map(of) or is_list(of),
-        item <- List.wrap(form[name]),
-        id <- item_ids(of, item),
-        uniq: true,
-        do: id
+    (Map.get(schema, :fields) || [])
+    |> fields_ids(form, 0)
+    |> Stream.uniq()
+    |> Enum.take(@max_ids)
   end
 
   def ids(_form, _schema), do: []
 
   @doc """
-  The document types the reference subfields inside object arrays of `schema`
-  can point at, or `:any` when one names no target type.
+  The document types the references `ids/2` reads in `schema` can point at,
+  or `:any` when one names no target type. It walks the schema as `ids/2`
+  walks the form, top-level arrays and objects alike, to the same depth, so
+  a save of any target `ids/2` names is heard.
   """
   @spec target_types(map()) :: MapSet.t(String.t()) | :any
   def target_types(schema) do
-    fields =
-      for %{"type" => type, "of" => of} <- Map.get(schema, :fields) || [],
-          type in ["arrayOf", "array"],
-          %{"fields" => subfields} <- List.wrap(of),
-          is_list(subfields),
-          %{"type" => "reference"} = field <- subfields,
-          do: field
-
+    fields = fields_refs(Map.get(schema, :fields) || [], 0)
     Refs.target_types(%{fields: fields})
   end
 
-  # A row of an array of references is the reference itself (`{_ref}` or a
-  # bare id); an object item holds its references in its subfields.
-  defp item_ids(%{"type" => "reference"}, item), do: List.wrap(ref_id(item))
+  # The reference fields `fields_ids/3` reads under `fields`: the rows of its
+  # arrays of references, and what its object items and objects hold, to
+  # `@max_depth`.
+  defp fields_refs(fields, depth) when is_list(fields) and depth <= @max_depth do
+    Enum.flat_map(fields, fn
+      %{"type" => type, "of" => of} when type in ["arrayOf", "array"] ->
+        Enum.flat_map(List.wrap(of), fn
+          %{"type" => "reference"} = ref -> [ref]
+          %{"fields" => subs} -> item_refs(subs, depth + 1)
+          _ -> []
+        end)
 
-  defp item_ids(of, %{} = item) do
+      %{"type" => type, "fields" => subs} when type in @object_types ->
+        fields_refs(subs, depth + 1)
+
+      _ ->
+        []
+    end)
+  end
+
+  defp fields_refs(_fields, _depth), do: []
+
+  # An object item's reference subfields, and those under its own arrays and
+  # objects, as `item_ids/3`.
+  defp item_refs(fields, depth) when is_list(fields) and depth <= @max_depth,
+    do: Enum.filter(fields, &match?(%{"type" => "reference"}, &1)) ++ fields_refs(fields, depth)
+
+  defp item_refs(_fields, _depth), do: []
+
+  # The ids `fields` hold in `value` (the form, an item or an object): the
+  # rows of its arrays, and what its objects hold, to `@max_depth`. Lazy, so
+  # `ids/2` stops reading at `@max_ids`.
+  defp fields_ids(fields, %{} = value, depth) when is_list(fields) and depth <= @max_depth do
+    Stream.flat_map(fields, fn
+      %{"name" => name, "type" => type, "of" => of}
+      when type in ["arrayOf", "array"] and (is_map(of) or is_list(of)) ->
+        value |> Map.get(name) |> rows() |> Stream.flat_map(&item_ids(of, &1, depth + 1))
+
+      %{"name" => name, "type" => type, "fields" => subs} when type in @object_types ->
+        fields_ids(subs, Map.get(value, name), depth + 1)
+
+      _ ->
+        []
+    end)
+  end
+
+  defp fields_ids(_fields, _value, _depth), do: []
+
+  defp rows(list) when is_list(list), do: list
+  defp rows(_value), do: []
+
+  # A row of an array of references is the reference itself (`{_ref}` or a
+  # bare id); an object item holds its references in its subfields, and
+  # more in its own arrays and objects. An object item past `@max_depth`
+  # reads nothing, as `item_refs/2`.
+  defp item_ids(%{"type" => "reference"}, item, _depth), do: List.wrap(ref_id(item))
+
+  defp item_ids(of, %{} = item, depth) do
     case member(of, item) do
       %{"type" => "reference"} ->
         List.wrap(ref_id(item))
 
-      member ->
-        for ref <- ref_names(member), id = ref_id(item[ref]), id != nil, do: id
+      %{"fields" => fields} when is_list(fields) and depth <= @max_depth ->
+        fields
+        |> Stream.flat_map(fn
+          %{"name" => n, "type" => "reference"} -> List.wrap(ref_id(item[n]))
+          _ -> []
+        end)
+        |> Stream.concat(fields_ids(fields, item, depth))
+
+      _ ->
+        []
     end
   end
 
-  defp item_ids(_of, _item), do: []
+  defp item_ids(_of, _item, _depth), do: []
 
   defp member([one], _item), do: one
 
@@ -127,11 +192,6 @@ defmodule BarkparkWeb.Studio.Desk.ItemRefs do
     do: Enum.find(members, &(is_map(&1) and (&1["name"] || &1["type"]) == item["_type"]))
 
   defp member(of, _item), do: of
-
-  defp ref_names(%{"fields" => fields}) when is_list(fields),
-    do: for(%{"name" => n, "type" => "reference"} <- fields, do: n)
-
-  defp ref_names(_of), do: []
 
   defp ref_id(%{"_ref" => id}) when is_binary(id) and id != "", do: Content.published_id(id)
   defp ref_id(id) when is_binary(id) and id != "", do: Content.published_id(id)

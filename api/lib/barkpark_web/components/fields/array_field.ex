@@ -686,7 +686,8 @@ defmodule BarkparkWeb.Components.Fields.ArrayField do
           read_doc: Map.get(assigns, :read_doc, false),
           switch_doc: assigns[:switch_doc],
           id_segments: row_id_segments(assigns, row_value, idx, Map.get(assigns, :dup_keys, %{})),
-          target: Map.get(assigns, :target)
+          target: Map.get(assigns, :target),
+          ref_titles: assigns[:ref_titles] || %{}
         })
 
       "codelist" ->
@@ -829,7 +830,8 @@ defmodule BarkparkWeb.Components.Fields.ArrayField do
       id_segments: row_id_segments(assigns, row_value, idx, Map.get(assigns, :dup_keys, %{})),
       row_mounts: assigns[:row_mounts] || %{},
       on_reorder: assigns[:on_reorder] || "array_op",
-      target: assigns[:target]
+      target: assigns[:target],
+      ref_titles: assigns[:ref_titles] || %{}
     })
   end
 
