@@ -69,15 +69,11 @@ while [ $# -gt 0 ]; do
   esac
 done
 
-pass=0
-fail=0
-
-ok() { pass=$((pass + 1)); echo "ok   - $1"; }
-no() { fail=$((fail + 1)); echo "FAIL - $1" >&2; }
+. "$HERE/lib/harness.sh"
 
 assert_eq() {
   local label="$1" want="$2" got="$3"
-  if [ "$want" = "$got" ]; then ok "$label"; else no "$label: wanted '$want', got '$got'"; fi
+  if [ "$want" = "$got" ]; then ok "$label"; else bad "$label: wanted '$want', got '$got'"; fi
 }
 
 [ -f "$SUBJECT" ] || { echo "FAIL - subject $SUBJECT is missing" >&2; exit 1; }
@@ -112,17 +108,17 @@ if src.count(old) != 1:
     sys.exit(1)
 open(path, "w", encoding="utf-8").write(src.replace(old, new))
 ' "$COPY" "$old" "$new" || {
-    no "$label: could not apply the disarm (the target bytes are gone — this proof is stale)"
+    bad "$label: could not apply the disarm (the target bytes are gone — this proof is stale)"
     rm -f "$COPY"; COPY=""
     return
   }
   if cmp -s "$SUBJECT" "$COPY"; then
-    no "$label: the disarm changed NOTHING — the expression no longer matches the guard, so this proof was measuring an unmutated copy"
+    bad "$label: the disarm changed NOTHING — the expression no longer matches the guard, so this proof was measuring an unmutated copy"
     rm -f "$COPY"; COPY=""
     return
   fi
   if bash "$COPY" --selftest >/dev/null 2>&1; then
-    no "$label: the DISARMED COPY still passed its own --selftest (this is exactly the probe-re-exec vacuity)"
+    bad "$label: the DISARMED COPY still passed its own --selftest (this is exactly the probe-re-exec vacuity)"
   else
     ok "$label: the disarmed copy reds its OWN --selftest"
   fi
@@ -153,7 +149,7 @@ disarm_proof "A3 spec-derived authority neutered" \
 if bash "$SUBJECT" --selftest >/dev/null 2>&1; then
   ok "A4 the pristine original passes its own --selftest at the same moment"
 else
-  no "A4 the pristine original FAILED its own --selftest — the disarm proofs above are meaningless"
+  bad "A4 the pristine original FAILED its own --selftest — the disarm proofs above are meaningless"
 fi
 
 # A5. The guard's selftest must actually assert something. A harness of zero
@@ -162,7 +158,7 @@ st_cases="$(bash "$SUBJECT" --selftest 2>/dev/null | sed -n 's/^\([0-9][0-9]*\) 
 if [ "${st_cases:-0}" -ge 15 ]; then
   ok "A5 the guard --selftest runs ${st_cases} assertions"
 else
-  no "A5 the guard --selftest runs only ${st_cases:-0} assertions"
+  bad "A5 the guard --selftest runs only ${st_cases:-0} assertions"
 fi
 
 # ── § B — THE VENUE ──────────────────────────────────────────────────────────
@@ -189,11 +185,11 @@ assert_eq "B2 no new JOB was added for it" "0" "$job_named"
 needs_line="$(awk '/^  elixir-gate:/ { g = 1 } g && /^    needs:/ { print; exit }' "$WORKFLOW")"
 case "$needs_line" in
   *path-escape*) ok "B3 path-escape is in elixir-gate needs: $needs_line" ;;
-  *) no "B3 path-escape is NOT in elixir-gate needs (read: '$needs_line')" ;;
+  *) bad "B3 path-escape is NOT in elixir-gate needs (read: '$needs_line')" ;;
 esac
 case "$needs_line" in
   *path-escape-beside*) ok "B3b the twin path-escape-beside is in elixir-gate needs too" ;;
-  *) no "B3b path-escape-beside is NOT in elixir-gate needs — a deferred red would not reach the gate" ;;
+  *) bad "B3b path-escape-beside is NOT in elixir-gate needs — a deferred red would not reach the gate" ;;
 esac
 
 # B4. The aggregator renders `Elixir gate`, and the committed spec REQUIRES it.
@@ -202,7 +198,7 @@ assert_eq "B4a elixir-gate renders the constant name" "Elixir gate" "$gate_name"
 if grep -q '"context": "Elixir gate"' "$SPEC"; then
   ok "B4b .github/required-checks.json lists 'Elixir gate' as a required context"
 else
-  no "B4b 'Elixir gate' is NOT in the committed required set — the venue claim is false"
+  bad "B4b 'Elixir gate' is NOT in the committed required set — the venue claim is false"
 fi
 
 # B5. path-escape carries the gate value NEVER in the aggregator's decide body,
@@ -217,7 +213,7 @@ case "$b5_decide" in
   *NEVER*)
     ok "B5 the aggregator judges path-escape with gate value NEVER" ;;
   *)
-    no "B5 the aggregator no longer judges path-escape with gate value NEVER" ;;
+    bad "B5 the aggregator no longer judges path-escape with gate value NEVER" ;;
 esac
 
 # B6. path-escape is unfiltered and blocking: no job-level `if:`, no
@@ -226,7 +222,7 @@ pe_body="$(awk '/^  path-escape:/ { p = 1; next } p && /^  [a-z-]+:[ \t]*$/ { ex
 # D37: here-string, not a pipe — a here-string is a file the shell hands grep,
 # so there is no producer to take SIGPIPE when grep -q exits at its first match.
 if grep -qE '^    (if|continue-on-error):' <<<"$pe_body"; then
-  no "B6 path-escape gained an 'if:' or 'continue-on-error:' — it can now go dark or launder a red"
+  bad "B6 path-escape gained an 'if:' or 'continue-on-error:' — it can now go dark or launder a red"
 else
   ok "B6 path-escape carries no job-level 'if:' and no continue-on-error"
 fi
@@ -236,7 +232,7 @@ fi
 on_body="$(awk '/^on:/ { o = 1; next } o && /^[a-zA-Z]/ { exit } o' "$WORKFLOW")"
 # D37: here-string, not a pipe (same reason as B6 above).
 if grep -qE '^[ \t]+paths(-ignore)?:' <<<"$on_body"; then
-  no "B7 elixir.yml gained a workflow-level paths filter — the required context can now be ABSENT, which reports 'expected' forever"
+  bad "B7 elixir.yml gained a workflow-level paths filter — the required context can now be ABSENT, which reports 'expected' forever"
 else
   ok "B7 elixir.yml carries no workflow-level 'paths:' key"
 fi
@@ -244,7 +240,7 @@ fi
 # B8. NOT in doc-gates.yml. Its context is an S4 PATHS-FILTERED exclusion row,
 #     so a guard landed there joins the dead ones.
 if [ -f "$DOC_GATES" ] && grep -q 'merge-authority-claim-check' "$DOC_GATES"; then
-  no "B8 the guard is wired into doc-gates.yml, whose context 'Doc budgets + anchors' is an S4 exclusion and cannot stop a merge"
+  bad "B8 the guard is wired into doc-gates.yml, whose context 'Doc budgets + anchors' is an S4 exclusion and cannot stop a merge"
 else
   ok "B8 the guard is not wired into doc-gates.yml"
 fi
@@ -259,11 +255,9 @@ assert_eq "B9 no duplicate step ids on path-escape" "" "$dupe_ids"
 if bash "$SUBJECT" >/dev/null 2>&1; then
   ok "B10 the guard is green on this tree at its committed baseline"
 else
-  no "B10 the guard is RED on this tree"
+  bad "B10 the guard is RED on this tree"
 fi
 
 echo
 echo "----"
-echo "$pass passed, $fail failed"
-if [ "$fail" -eq 0 ]; then exit 0; fi
-exit 1
+harness_finish "merge-authority-claim-check.test.sh"

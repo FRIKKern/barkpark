@@ -36,19 +36,15 @@ set -euo pipefail
 HERE="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 SCRIPT="$HERE/registration-sample.sh"
 
-pass=0
-fail=0
-ok() { pass=$((pass + 1)); echo "  ok   — $1"; }
-no() { fail=$((fail + 1)); echo "  FAIL — $1" >&2; }
+. "$HERE/lib/harness.sh"
 
 # honest-gates D37: never `printf … | grep -q`.
 has()      { grep -q   -- "$2" <<<"$1"; }
 has_line() { grep -qx  -- "$2" <<<"$1"; }
 has_ere()  { grep -qE  -- "$2" <<<"$1"; }
 
-TMPROOT="$(mktemp -d "${TMPDIR:-/tmp}/registration-sample-test.XXXXXX")"
-cleanup() { rm -rf "$TMPROOT"; }
-trap cleanup EXIT
+harness_tmpdir registration-sample-test || exit 1
+TMPROOT="$TMP"
 
 # ── fixture construction ─────────────────────────────────────────────────────
 # Shas are synthetic 40-char oids; --fixture-dir never touches git, which is the
@@ -194,25 +190,25 @@ CONTROL="$TMPROOT/control"
 make_control "$CONTROL"
 run_sampler "$CONTROL"
 
-if [ "$RC" -eq 0 ]; then ok "control exits 0"; else no "control exited $RC, expected 0"; echo "$OUT" >&2; fi
-if has "$OUT" 'the bar is cleared'; then ok "control prints the cleared verdict"; else no "control never printed the cleared verdict"; fi
-if has_line "$OUT" 'qualifying            4   (need >= 2)'; then ok "control counts 4 qualifying heads"; else no "control qualifying count wrong"; echo "$OUT" >&2; fi
+if [ "$RC" -eq 0 ]; then ok "control exits 0"; else bad "control exited $RC, expected 0"; echo "$OUT" >&2; fi
+if has "$OUT" 'the bar is cleared'; then ok "control prints the cleared verdict"; else bad "control never printed the cleared verdict"; fi
+if has_line "$OUT" 'qualifying            4   (need >= 2)'; then ok "control counts 4 qualifying heads"; else bad "control qualifying count wrong"; echo "$OUT" >&2; fi
 # Qualifying heads in the control are H1..H4; how many of them are NEITHER-shape
 # is the ratchets' call, not this file's.
 CONTROL_NEITHER="$(neither_among "$CONTROL" "$H1" "$H2" "$H3" "$H4")"
 if [ "$CONTROL_NEITHER" -ge 1 ]; then
   ok "the control fixture still carries $CONTROL_NEITHER NEITHER-shape qualifier(s) (derived from the ratchets)"
 else
-  no "no fixture head is NEITHER-shape any more — both path sets have swallowed the control diffs, so the shape clause is UNEXERCISED. Give one head a path outside CONSOLE_PATHS and CLOUD_PATHS."
+  bad "no fixture head is NEITHER-shape any more — both path sets have swallowed the control diffs, so the shape clause is UNEXERCISED. Give one head a path outside CONSOLE_PATHS and CLOUD_PATHS."
 fi
-if has_line "$OUT" "$(neither_line "$CONTROL_NEITHER")"; then ok "control counts $CONTROL_NEITHER NEITHER-shape qualifiers, agreeing with the ratchets"; else no "control neither-shape count wrong (ratchets say $CONTROL_NEITHER)"; echo "$OUT" >&2; fi
-if has_line "$OUT" 'shim defects          0   (need 0)'; then ok "control reports zero shim defects"; else no "control shim-defect count wrong"; fi
+if has_line "$OUT" "$(neither_line "$CONTROL_NEITHER")"; then ok "control counts $CONTROL_NEITHER NEITHER-shape qualifiers, agreeing with the ratchets"; else bad "control neither-shape count wrong (ratchets say $CONTROL_NEITHER)"; echo "$OUT" >&2; fi
+if has_line "$OUT" 'shim defects          0   (need 0)'; then ok "control reports zero shim defects"; else bad "control shim-defect count wrong"; fi
 # The four-cause classifier must be visible in the GREEN case, not only the reds.
-if has "$OUT" 'ABSENT:NO-RUN'; then ok "control resolves one absence as NO-RUN"; else no "control never showed NO-RUN"; fi
-if has "$OUT" 'ABSENT:CADENCE'; then ok "control resolves another absence as CADENCE"; else no "control never showed CADENCE"; fi
+if has "$OUT" 'ABSENT:NO-RUN'; then ok "control resolves one absence as NO-RUN"; else bad "control never showed NO-RUN"; fi
+if has "$OUT" 'ABSENT:CADENCE'; then ok "control resolves another absence as CADENCE"; else bad "control never showed CADENCE"; fi
 # H6's check-run feed is empty; a die-on-empty primitive would abort right here.
-if has "$OUT" "${H6:0:9}"; then ok "an EMPTY check-run feed is a CADENCE row, not an abort"; else no "the empty-feed head never made it into the table"; fi
-if has "$OUT" 'BOTH'; then ok "the BOTH-shape head classifies through the real --match"; else no "no BOTH-shape head — path classification is not being exercised"; fi
+if has "$OUT" "${H6:0:9}"; then ok "an EMPTY check-run feed is a CADENCE row, not an abort"; else bad "the empty-feed head never made it into the table"; fi
+if has "$OUT" 'BOTH'; then ok "the BOTH-shape head classifies through the real --match"; else bad "no BOTH-shape head — path classification is not being exercised"; fi
 echo
 
 # ── PLANT A — dropped Cloud gate on a CONCLUDED run ──────────────────────────
@@ -225,17 +221,17 @@ write_checkruns "$PA" "$H2" \
   "$(check_run_json 'Elixir gate'  success completed '2026-07-30T10:00:00Z')"
 run_sampler "$PA"
 
-if [ "$RC" -ne 0 ]; then ok "plant A reds (exit $RC)"; else no "plant A exited 0 — a shim defect passed"; echo "$OUT" >&2; fi
-if has "$OUT" 'ABSENT:SHIM-DEFECT'; then ok "plant A names the cause SHIM-DEFECT"; else no "plant A did not classify the absence as a shim defect"; echo "$OUT" >&2; fi
-if has_line "$OUT" 'shim defects          1   (need 0)'; then ok "plant A counts exactly one shim defect"; else no "plant A shim-defect count wrong"; echo "$OUT" >&2; fi
+if [ "$RC" -ne 0 ]; then ok "plant A reds (exit $RC)"; else bad "plant A exited 0 — a shim defect passed"; echo "$OUT" >&2; fi
+if has "$OUT" 'ABSENT:SHIM-DEFECT'; then ok "plant A names the cause SHIM-DEFECT"; else bad "plant A did not classify the absence as a shim defect"; echo "$OUT" >&2; fi
+if has_line "$OUT" 'shim defects          1   (need 0)'; then ok "plant A counts exactly one shim defect"; else bad "plant A shim-defect count wrong"; echo "$OUT" >&2; fi
 # THE POINT: the count bar is still satisfied. A count-only precondition passes here.
-if has_line "$OUT" 'qualifying            3   (need >= 2)'; then ok "plant A still satisfies the COUNT bar (3 >= 2)"; else no "plant A qualifying count wrong — the mutation moved more than the shim"; echo "$OUT" >&2; fi
+if has_line "$OUT" 'qualifying            3   (need >= 2)'; then ok "plant A still satisfies the COUNT bar (3 >= 2)"; else bad "plant A qualifying count wrong — the mutation moved more than the shim"; echo "$OUT" >&2; fi
 # H2 is the shim-defect head, so the qualifiers left are H1, H3, H4.
 PA_NEITHER="$(neither_among "$PA" "$H1" "$H3" "$H4")"
-if [ "$PA_NEITHER" -ge 1 ]; then ok "plant A's mutation leaves $PA_NEITHER NEITHER-shape qualifier(s) — the shape bar is still satisfiable"; else no "plant A now has no NEITHER-shape qualifier, so the shape clause would ALSO trip and the mutation is no longer isolated"; fi
-if has_line "$OUT" "$(neither_line "$PA_NEITHER")"; then ok "plant A still satisfies the SHAPE bar ($PA_NEITHER >= 1)"; else no "plant A neither-shape count wrong (ratchets say $PA_NEITHER)"; echo "$OUT" >&2; fi
-if has "$OUT" 'REFUSE: 1 shim defect'; then ok "plant A refuses ON the shim defect, with the count bar green"; else no "plant A refusal did not cite the shim defect"; fi
-if has "$OUT" 'REFUSE: only'; then no "plant A also tripped the count clause — the mutation is not isolated"; else ok "plant A trips ONLY the shim-defect clause"; fi
+if [ "$PA_NEITHER" -ge 1 ]; then ok "plant A's mutation leaves $PA_NEITHER NEITHER-shape qualifier(s) — the shape bar is still satisfiable"; else bad "plant A now has no NEITHER-shape qualifier, so the shape clause would ALSO trip and the mutation is no longer isolated"; fi
+if has_line "$OUT" "$(neither_line "$PA_NEITHER")"; then ok "plant A still satisfies the SHAPE bar ($PA_NEITHER >= 1)"; else bad "plant A neither-shape count wrong (ratchets say $PA_NEITHER)"; echo "$OUT" >&2; fi
+if has "$OUT" 'REFUSE: 1 shim defect'; then ok "plant A refuses ON the shim defect, with the count bar green"; else bad "plant A refusal did not cite the shim defect"; fi
+if has "$OUT" 'REFUSE: only'; then bad "plant A also tripped the count clause — the mutation is not isolated"; else ok "plant A trips ONLY the shim-defect clause"; fi
 echo
 
 # ── PLANT B — no NEITHER-shape qualifier left ────────────────────────────────
@@ -249,16 +245,16 @@ printf 'cloud/lib/b.ex\n' >"$PB/changed-$H2.txt"
 printf 'cloud/lib/c.ex\n' >"$PB/changed-$H4.txt"
 run_sampler "$PB"
 
-if [ "$RC" -ne 0 ]; then ok "plant B reds (exit $RC)"; else no "plant B exited 0 — a shape-blind sample passed"; echo "$OUT" >&2; fi
-if has_line "$OUT" 'qualifying            4   (need >= 2)'; then ok "plant B still satisfies the COUNT bar (4 >= 2)"; else no "plant B qualifying count wrong"; echo "$OUT" >&2; fi
+if [ "$RC" -ne 0 ]; then ok "plant B reds (exit $RC)"; else bad "plant B exited 0 — a shape-blind sample passed"; echo "$OUT" >&2; fi
+if has_line "$OUT" 'qualifying            4   (need >= 2)'; then ok "plant B still satisfies the COUNT bar (4 >= 2)"; else bad "plant B qualifying count wrong"; echo "$OUT" >&2; fi
 # The mutation's whole claim is that NO qualifier is NEITHER-shape any more; ask
 # the ratchets whether it still does what it says before believing the sampler.
 PB_NEITHER="$(neither_among "$PB" "$H1" "$H2" "$H3" "$H4")"
-if [ "$PB_NEITHER" -eq 0 ]; then ok "plant B's reshape genuinely removes every NEITHER-shape qualifier (derived from the ratchets)"; else no "plant B's reshape has decayed — the ratchets still score $PB_NEITHER qualifier(s) NEITHER, so the shape clause is not what reds"; fi
-if has_line "$OUT" "$(neither_line "$PB_NEITHER")"; then ok "plant B has $PB_NEITHER NEITHER-shape qualifiers"; else no "plant B neither-shape count wrong (ratchets say $PB_NEITHER)"; echo "$OUT" >&2; fi
-if has "$OUT" 'touch NEITHER path set, need 1'; then ok "plant B refuses ON the shape clause"; else no "plant B refusal did not cite the shape clause"; echo "$OUT" >&2; fi
-if has "$OUT" 'REFUSE: only'; then no "plant B also tripped the count clause — not isolated"; else ok "plant B does not trip the count clause"; fi
-if has_line "$OUT" 'shim defects          0   (need 0)'; then ok "plant B reports no shim defect"; else no "plant B also reported a shim defect — not isolated"; fi
+if [ "$PB_NEITHER" -eq 0 ]; then ok "plant B's reshape genuinely removes every NEITHER-shape qualifier (derived from the ratchets)"; else bad "plant B's reshape has decayed — the ratchets still score $PB_NEITHER qualifier(s) NEITHER, so the shape clause is not what reds"; fi
+if has_line "$OUT" "$(neither_line "$PB_NEITHER")"; then ok "plant B has $PB_NEITHER NEITHER-shape qualifiers"; else bad "plant B neither-shape count wrong (ratchets say $PB_NEITHER)"; echo "$OUT" >&2; fi
+if has "$OUT" 'touch NEITHER path set, need 1'; then ok "plant B refuses ON the shape clause"; else bad "plant B refusal did not cite the shape clause"; echo "$OUT" >&2; fi
+if has "$OUT" 'REFUSE: only'; then bad "plant B also tripped the count clause — not isolated"; else ok "plant B does not trip the count clause"; fi
+if has_line "$OUT" 'shim defects          0   (need 0)'; then ok "plant B reports no shim defect"; else bad "plant B also reported a shim defect — not isolated"; fi
 echo
 
 # ── PLANT C — everything in flight ───────────────────────────────────────────
@@ -277,12 +273,12 @@ for sha in "$H1" "$H2" "$H3" "$H4"; do
 done
 run_sampler "$PC"
 
-if [ "$RC" -ne 0 ]; then ok "plant C reds (exit $RC)"; else no "plant C exited 0 — an unsettled window was treated as proof"; echo "$OUT" >&2; fi
-if has "$OUT" 'ABSENT:IN-FLIGHT'; then ok "plant C names the cause IN-FLIGHT"; else no "plant C did not classify the absence as in-flight"; echo "$OUT" >&2; fi
-if has "$OUT" 'UNSETTLED'; then ok "plant C marks the heads UNSETTLED"; else no "plant C never printed an UNSETTLED verdict"; echo "$OUT" >&2; fi
-if has_line "$OUT" 'unsettled (excluded)  4'; then ok "plant C excludes all four heads from the sample"; else no "plant C unsettled count wrong"; echo "$OUT" >&2; fi
-if has_line "$OUT" 'qualifying            0   (need >= 2)'; then ok "plant C leaves zero qualifying heads"; else no "plant C qualifying count wrong"; echo "$OUT" >&2; fi
-if has_line "$OUT" 'shim defects          0   (need 0)'; then ok "plant C reports NO shim defect — in-flight is not a bug"; else no "plant C mis-blamed an in-flight run on the shim"; echo "$OUT" >&2; fi
+if [ "$RC" -ne 0 ]; then ok "plant C reds (exit $RC)"; else bad "plant C exited 0 — an unsettled window was treated as proof"; echo "$OUT" >&2; fi
+if has "$OUT" 'ABSENT:IN-FLIGHT'; then ok "plant C names the cause IN-FLIGHT"; else bad "plant C did not classify the absence as in-flight"; echo "$OUT" >&2; fi
+if has "$OUT" 'UNSETTLED'; then ok "plant C marks the heads UNSETTLED"; else bad "plant C never printed an UNSETTLED verdict"; echo "$OUT" >&2; fi
+if has_line "$OUT" 'unsettled (excluded)  4'; then ok "plant C excludes all four heads from the sample"; else bad "plant C unsettled count wrong"; echo "$OUT" >&2; fi
+if has_line "$OUT" 'qualifying            0   (need >= 2)'; then ok "plant C leaves zero qualifying heads"; else bad "plant C qualifying count wrong"; echo "$OUT" >&2; fi
+if has_line "$OUT" 'shim defects          0   (need 0)'; then ok "plant C reports NO shim defect — in-flight is not a bug"; else bad "plant C mis-blamed an in-flight run on the shim"; echo "$OUT" >&2; fi
 echo
 
 # ── the two structural traps ─────────────────────────────────────────────────
@@ -291,29 +287,29 @@ PD="$TMPROOT/empty-diff"
 make_control "$PD"
 : >"$PD/changed-$H1.txt"          # a revert pair / merge commit: no changed paths
 run_sampler "$PD"
-if has "$OUT" 'EXCLUDED (empty diff'; then ok "an empty-diff head is EXCLUDED, never scored NEITHER"; else no "empty-diff head was not excluded"; echo "$OUT" >&2; fi
-if has_line "$OUT" 'empty-diff (excluded) 1'; then ok "the empty-diff exclusion is counted in the summary"; else no "empty-diff count missing from the summary"; fi
+if has "$OUT" 'EXCLUDED (empty diff'; then ok "an empty-diff head is EXCLUDED, never scored NEITHER"; else bad "empty-diff head was not excluded"; echo "$OUT" >&2; fi
+if has_line "$OUT" 'empty-diff (excluded) 1'; then ok "the empty-diff exclusion is counted in the summary"; else bad "empty-diff count missing from the summary"; fi
 # H1 is the emptied head, so the qualifiers left are H2, H3, H4. If H1 leaked in
 # it would score NEITHER and read one HIGHER than the ratchets allow.
 PD_NEITHER="$(neither_among "$PD" "$H2" "$H3" "$H4")"
-if has_line "$OUT" "$(neither_line "$PD_NEITHER")"; then ok "the excluded head did not inflate the NEITHER count (ratchets say $PD_NEITHER)"; else no "the empty-diff head leaked into the NEITHER count (ratchets say $PD_NEITHER)"; echo "$OUT" >&2; fi
+if has_line "$OUT" "$(neither_line "$PD_NEITHER")"; then ok "the excluded head did not inflate the NEITHER count (ratchets say $PD_NEITHER)"; else bad "the empty-diff head leaked into the NEITHER count (ratchets say $PD_NEITHER)"; echo "$OUT" >&2; fi
 
 # The sampler must delegate every path decision. A `/**` glob or a `.github/`
 # literal in the executable body means it has started to fork the ratchets.
 body="$(sed -e '/^#/d' -e 's/[[:space:]]#.*$//' "$SCRIPT")"
-if has "$body" '/\*\*'; then no "the sampler carries a '/**' glob — path logic must live in the ratchets"; else ok "the sampler carries no path glob of its own"; fi
-if has_ere "$body" 'console-path-escape-check\.sh"? --match console'; then ok "console classification shells out to the ratchet"; else no "console classification does not shell out to the ratchet"; fi
-if has_ere "$body" 'cloud-path-escape-check\.sh"? --match cloud'; then ok "cloud classification shells out to the ratchet"; else no "cloud classification does not shell out to the ratchet"; fi
-if has "$body" 'quotepath=false'; then ok "the diff producer sets core.quotepath=false"; else no "the diff producer is not quotepath-hardened"; fi
-if has "$body" -- '-z --name-only --no-renames'; then ok "the diff producer is NUL-delimited and rename-free"; else no "the diff producer is not -z/--no-renames hardened"; fi
-if has "$body" 'rev-parse --verify --quiet "\$head\^{commit}"'; then ok "refs are normalised to a full oid before any runs query"; else no "an abbreviated sha could reach actions/runs?head_sha="; fi
+if has "$body" '/\*\*'; then bad "the sampler carries a '/**' glob — path logic must live in the ratchets"; else ok "the sampler carries no path glob of its own"; fi
+if has_ere "$body" 'console-path-escape-check\.sh"? --match console'; then ok "console classification shells out to the ratchet"; else bad "console classification does not shell out to the ratchet"; fi
+if has_ere "$body" 'cloud-path-escape-check\.sh"? --match cloud'; then ok "cloud classification shells out to the ratchet"; else bad "cloud classification does not shell out to the ratchet"; fi
+if has "$body" 'quotepath=false'; then ok "the diff producer sets core.quotepath=false"; else bad "the diff producer is not quotepath-hardened"; fi
+if has "$body" -- '-z --name-only --no-renames'; then ok "the diff producer is NUL-delimited and rename-free"; else bad "the diff producer is not -z/--no-renames hardened"; fi
+if has "$body" 'rev-parse --verify --quiet "\$head\^{commit}"'; then ok "refs are normalised to a full oid before any runs query"; else bad "an abbreviated sha could reach actions/runs?head_sha="; fi
 
 # The shared primitive must NOT inherit the incumbents' die-on-empty.
 lib="$HERE/lib/check-runs.sh"
-if [ -f "$lib" ]; then ok "scripts/lib/check-runs.sh exists"; else no "scripts/lib/check-runs.sh is missing"; fi
+if [ -f "$lib" ]; then ok "scripts/lib/check-runs.sh exists"; else bad "scripts/lib/check-runs.sh is missing"; fi
 libbody="$(sed -e '/^#/d' "$lib")"
-if has "$libbody" 'refusing to generate'; then no "the shared primitive inherited a die-on-empty"; else ok "the shared primitive does not die on an empty feed"; fi
-if has "$(sed -e '/^#/d' "$SCRIPT")" 'scripts/lib/check-runs.sh'; then ok "the sampler sources the shared primitive"; else no "the sampler does not source scripts/lib/check-runs.sh"; fi
+if has "$libbody" 'refusing to generate'; then bad "the shared primitive inherited a die-on-empty"; else ok "the shared primitive does not die on an empty feed"; fi
+if has "$(sed -e '/^#/d' "$SCRIPT")" 'scripts/lib/check-runs.sh'; then ok "the sampler sources the shared primitive"; else bad "the sampler does not source scripts/lib/check-runs.sh"; fi
 echo
 
 # The primitive must OWN its exit status. As a bare pipeline it returned
@@ -333,19 +329,19 @@ run_rows() { # <sha> — fresh bash, default options, stdout only
 set +e
 out="$(run_rows aaa 2>/dev/null)"; rc=$?
 set -e
-if [ "$rc" -eq 2 ] && [ -z "$out" ]; then ok "a non-object element returns 2 with nothing on stdout under DEFAULT shell options"; else no "non-object element: rc=$rc out='$out' — the silent empty set is back"; fi
+if [ "$rc" -eq 2 ] && [ -z "$out" ]; then ok "a non-object element returns 2 with nothing on stdout under DEFAULT shell options"; else bad "non-object element: rc=$rc out='$out' — the silent empty set is back"; fi
 set +e
 out="$(run_rows bbb 2>/dev/null)"; rc=$?
 set -e
-if [ "$rc" -eq 2 ] && [ -z "$out" ]; then ok "a null element returns 2, never a phantom row"; else no "null element: rc=$rc out='$out'"; fi
+if [ "$rc" -eq 2 ] && [ -z "$out" ]; then ok "a null element returns 2, never a phantom row"; else bad "null element: rc=$rc out='$out'"; fi
 set +e
 out="$(run_rows ccc 2>/dev/null)"; rc=$?
 set -e
-if [ "$rc" -eq 2 ] && [ -z "$out" ]; then ok "a nameless run returns 2, never an empty-name row"; else no "nameless run: rc=$rc out='$out'"; fi
+if [ "$rc" -eq 2 ] && [ -z "$out" ]; then ok "a nameless run returns 2, never an empty-name row"; else bad "nameless run: rc=$rc out='$out'"; fi
 set +e
 out="$(run_rows ddd 2>/dev/null)"; rc=$?
 set -e
-if [ "$rc" -eq 0 ] && [ -z "$out" ]; then ok "an EMPTY feed still returns 0 rows and exit 0 — the caller rules (the deliberate divergence holds)"; else no "empty feed: rc=$rc out='$out' — the deliberate divergence broke"; fi
+if [ "$rc" -eq 0 ] && [ -z "$out" ]; then ok "an EMPTY feed still returns 0 rows and exit 0 — the caller rules (the deliberate divergence holds)"; else bad "empty feed: rc=$rc out='$out' — the deliberate divergence broke"; fi
 echo
 
 # ── THE LIVE READ IS PAGED, AND A TRUNCATED READ IS NEVER A SMALL ANSWER ─────
@@ -399,28 +395,28 @@ set +e
 out="$(live_rows complete 2>/dev/null)"; rc=$?
 set -e
 n="$(printf '%s\n' "$out" | grep -c . || true)"
-if [ "$rc" -eq 0 ] && [ "$n" -eq 104 ]; then ok "a 104-run head reads all 104 rows across two pages (the pre-fix read saw 100)"; else no "paged read: rc=$rc rows=$n, expected rc 0 and 104"; fi
+if [ "$rc" -eq 0 ] && [ "$n" -eq 104 ]; then ok "a 104-run head reads all 104 rows across two pages (the pre-fix read saw 100)"; else bad "paged read: rc=$rc rows=$n, expected rc 0 and 104"; fi
 # The ordinary case must be UNCHANGED and must not pay for a second request.
 set +e
 out="$(live_rows small 2>/dev/null)"; rc=$?
 set -e
 n="$(printf '%s\n' "$out" | grep -c . || true)"
-if [ "$rc" -eq 0 ] && [ "$n" -eq 7 ]; then ok "a feed under one page is unchanged — 7 rows, exit 0, one request"; else no "small feed: rc=$rc rows=$n"; fi
+if [ "$rc" -eq 0 ] && [ "$n" -eq 7 ]; then ok "a feed under one page is unchanged — 7 rows, exit 0, one request"; else bad "small feed: rc=$rc rows=$n"; fi
 # A genuinely short feed with NO total_count is still an answer …
 set +e
 out="$(live_rows no_total_short 2>/dev/null)"; rc=$?
 set -e
 n="$(printf '%s\n' "$out" | grep -c . || true)"
-if [ "$rc" -eq 0 ] && [ "$n" -eq 7 ]; then ok "a short page with no total_count is a legitimate small answer (rc 0, 7 rows)"; else no "no_total_short: rc=$rc rows=$n"; fi
+if [ "$rc" -eq 0 ] && [ "$n" -eq 7 ]; then ok "a short page with no total_count is a legitimate small answer (rc 0, 7 rows)"; else bad "no_total_short: rc=$rc rows=$n"; fi
 # … while every read that CANNOT be vouched for refuses with an EMPTY stdout.
 for s in page1_fails page2_fails page2_empty no_total_full over_cap; do
   set +e
   out="$(live_rows "$s" 2>/dev/null)"; rc=$?
   set -e
-  if [ "$rc" -eq 2 ] && [ -z "$out" ]; then ok "$s: refuses with rc 2 and NOTHING on stdout — never byte-identical to a small answer"; else no "$s: rc=$rc out='$out' — a truncated read is masquerading as a complete one"; fi
+  if [ "$rc" -eq 2 ] && [ -z "$out" ]; then ok "$s: refuses with rc 2 and NOTHING on stdout — never byte-identical to a small answer"; else bad "$s: rc=$rc out='$out' — a truncated read is masquerading as a complete one"; fi
 done
-if has "$libbody" 'total_count'; then ok "the reader proves its count against the feed's own total_count"; else no "the reader no longer checks total_count — completeness is unproven"; fi
-if has "$libbody" 'BARKPARK_CHECK_RUNS_MAX_PAGES'; then ok "the page ceiling is an EXPLICIT bound, not an accident of per_page"; else no "the reader has no explicit page ceiling"; fi
+if has "$libbody" 'total_count'; then ok "the reader proves its count against the feed's own total_count"; else bad "the reader no longer checks total_count — completeness is unproven"; fi
+if has "$libbody" 'BARKPARK_CHECK_RUNS_MAX_PAGES'; then ok "the page ceiling is an EXPLICIT bound, not an accident of per_page"; else bad "the reader has no explicit page ceiling"; fi
 echo
 
 # ── usage guards ─────────────────────────────────────────────────────────────
@@ -428,17 +424,16 @@ echo "usage — the instrument fails loudly rather than measuring nothing"
 set +e
 out="$(bash "$SCRIPT" --fixture-dir "$TMPROOT/does-not-exist" 2>&1)"; rc=$?
 set -e
-if [ "$rc" -eq 2 ]; then ok "a missing fixture directory exits 2 (cannot measure), not 1"; else no "missing fixture dir exited $rc, expected 2"; fi
+if [ "$rc" -eq 2 ]; then ok "a missing fixture directory exits 2 (cannot measure), not 1"; else bad "missing fixture dir exited $rc, expected 2"; fi
 set +e
 out="$(bash "$SCRIPT" --limit 0 2>&1)"; rc=$?
 set -e
-if [ "$rc" -eq 2 ]; then ok "--limit 0 exits 2"; else no "--limit 0 exited $rc, expected 2"; fi
+if [ "$rc" -eq 2 ]; then ok "--limit 0 exits 2"; else bad "--limit 0 exited $rc, expected 2"; fi
 set +e
 out="$(bash "$SCRIPT" --nonsense 2>&1)"; rc=$?
 set -e
-if [ "$rc" -eq 2 ]; then ok "an unknown argument exits 2"; else no "unknown argument exited $rc, expected 2"; fi
+if [ "$rc" -eq 2 ]; then ok "an unknown argument exits 2"; else bad "unknown argument exited $rc, expected 2"; fi
 echo
 
 echo "----"
-echo "pass $pass   fail $fail"
-[ "$fail" -eq 0 ] || exit 1
+harness_finish "registration-sample.test.sh"

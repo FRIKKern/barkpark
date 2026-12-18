@@ -58,26 +58,22 @@ LIB="$HERE/lib/check-runs.sh"
 # copy of release-scan.sh alone is a broken installation and the script says so
 # and exits — which is the intended behaviour, not something to work around.
 install_scan() { # <repo root>
-  mkdir -p "$1/scripts/lib"
-  cp "$SCAN" "$1/scripts/release-scan.sh"
-  cp "$LIB" "$1/scripts/lib/check-runs.sh"
+  mkdir -p "$1/scripts/lib" &&
+    cp "$SCAN" "$1/scripts/release-scan.sh" &&
+    cp "$LIB" "$1/scripts/lib/check-runs.sh" ||
+    { bad "install_scan: could not install release-scan.sh into $1"; return 1; }
 }
 SHA_GREEN_SUITES="025c249717a40f1a9ca6741fb6eafaab83ef3a92"
 SHA_RED_SUITE="2c8fe0da467cd3772e250655352a25f7c5b68ee4"
 
-fails=0
-pass() { echo "  PASS: $*"; }
-fail() { echo "  FAIL: $*"; fails=$((fails + 1)); }
-
-TMP="$(mktemp -d)"
-cleanup() { chmod -R u+w "$TMP" 2>/dev/null || true; find "$TMP" -depth -delete 2>/dev/null || true; }
-trap cleanup EXIT
+. "$HERE/lib/harness.sh"
+harness_tmpdir release-scan-test || exit 1
 
 # ── assertion helpers ────────────────────────────────────────────────────────
 # assert_eq <name> <expected> <actual>
 assert_eq() {
-  if [ "$2" = "$3" ]; then pass "$1"; else
-    fail "$1"; printf '    expected: %s\n    actual:   %s\n' "$2" "$3"; fi
+  if [ "$2" = "$3" ]; then ok "$1"; else
+    bad "$1"; printf '    expected: %s\n    actual:   %s\n' "$2" "$3" >&2; fi
 }
 # jq_of <json> <filter>
 jq_of() { printf '%s' "$1" | jq -r "$2" 2>/dev/null; }
@@ -88,8 +84,8 @@ jq_of() { printf '%s' "$1" | jq -r "$2" 2>/dev/null; }
 # filters under test are the ones that actually run, not a paraphrase. A
 # missing fixture exits non-zero, which is exactly how a real gh failure looks.
 BIN="$TMP/bin"
-mkdir -p "$BIN"
-cat >"$BIN/gh" <<'FAKEGH'
+mkdir -p "$BIN" || { bad "fixture: could not create fake bin dir $BIN"; exit 1; }
+cat >"$BIN/gh" <<'FAKEGH' || { bad "fixture: could not write fake gh"; exit 1; }
 #!/usr/bin/env bash
 set -uo pipefail
 [ "${1:-}" = "api" ] || { echo "fake gh: only \`gh api\` is emulated: $*" >&2; exit 1; }
@@ -133,7 +129,7 @@ src="${GH_FIXTURE_DIR:-}/$file"
 [ -f "$src" ] || { echo "fake gh: no fixture $src" >&2; exit 1; }
 if [ -n "$filter" ]; then jq "$filter" <"$src"; else cat "$src"; fi
 FAKEGH
-chmod +x "$BIN/gh"
+chmod +x "$BIN/gh" && [ -x "$BIN/gh" ] || { bad "fixture: could not mark fake gh executable"; exit 1; }
 PATH="$BIN:$PATH"
 export PATH
 
@@ -265,8 +261,7 @@ jq -c '.check_runs |= map(select(.name != "Full production Paper reader audit"))
   "$FB/check-runs.json" > "$FT/check-runs-short.json"
 
 serve_runs() { # <file> — install it as page one of $FT and scan
-  cp "$1" "$FT/check-runs.json"
-  run_scan "$FT" "$SHA_RED_SUITE"
+  cp "$1" "$FT/check-runs.json" && run_scan "$FT" "$SHA_RED_SUITE"
 }
 
 echo "── T. a check-run read that cannot be vouched for refuses instead of reading green ──"
@@ -410,15 +405,15 @@ echo "── F. no name-based advisory classification survives in the script ─
 # purpose, and a guard that cannot tell prose from code is its own false red.
 scan_code="$(grep -vE '^[[:space:]]*#' "$SCAN")"
 if grep -qiE 'test\("advisory\|lighthouse"\)|ascii_downcase\) *\| *test\(' <<<"$scan_code"; then
-  fail "F1 a name-regex advisory classifier is still present in release-scan.sh"
+  bad "F1 a name-regex advisory classifier is still present in release-scan.sh"
 else
-  pass "F1 no name-regex advisory classifier in release-scan.sh"
+  ok "F1 no name-regex advisory classifier in release-scan.sh"
 fi
 if grep -qn 'conclusion == "cancelled"' "$SCAN" && grep -q 'status: (' "$SCAN" &&
    grep -qE 'if .*\$red_suites \| length' "$SCAN"; then
-  pass "F2 ci.status is derived from suite conclusions, cancelled handled apart"
+  ok "F2 ci.status is derived from suite conclusions, cancelled handled apart"
 else
-  fail "F2 ci.status derivation no longer reads as suite-rollup + separate cancelled"
+  bad "F2 ci.status derivation no longer reads as suite-rollup + separate cancelled"
 fi
 
 # ── G. the shallow-clone guard, proven BY MUTATION in real git repos ─────────
@@ -465,7 +460,7 @@ git clone -q --depth 1 "file://$ORIGIN" "$SHALLOW" >>"$GITLOG" 2>&1
 install_scan "$SHALLOW"
 
 # ── G0. is the fixture even real? ────────────────────────────────────────────
-g0_fails_before=$fails
+g0_fails_before=$FAIL
 assert_eq "G0a the bare origin HEAD is main, not the runner's init.defaultBranch" \
   "refs/heads/main" "$(git --git-dir="$ORIGIN" symbolic-ref HEAD 2>/dev/null)"
 assert_eq "G0b the seed actually pushed its 3 commits to the origin" \
@@ -478,10 +473,12 @@ assert_eq "G0e the shallow clone is ACTUALLY shallow (an empty clone is not)" \
   "true" "$(git -C "$SHALLOW" rev-parse --is-shallow-repository 2>/dev/null)"
 assert_eq "G0f …and carries origin/main, so the guard has something to refuse" \
   "yes" "$(git -C "$SHALLOW" rev-parse -q --verify origin/main >/dev/null 2>&1 && echo yes || echo no)"
-if [ "$fails" -ne "$g0_fails_before" ]; then
-  echo "  !! G FIXTURE IS BROKEN — read every G1-G7 result below as 'fixture broken',"
-  echo "     not as a release-scan.sh defect. git construction log:"
-  sed 's/^/       /' "$GITLOG"
+if [ "$FAIL" -ne "$g0_fails_before" ]; then
+  {
+    echo "  !! G FIXTURE IS BROKEN — read every G1-G7 result below as 'fixture broken',"
+    echo "     not as a release-scan.sh defect. git construction log:"
+    sed 's/^/       /' "$GITLOG"
+  } >&2
 fi
 
 out_g="$(GH_FIXTURE_DIR="$FE" bash "$DEEP/scripts/release-scan.sh" origin/main 2>/dev/null)"; rc_g=$?
@@ -494,9 +491,9 @@ err_g="$(GH_FIXTURE_DIR="$FE" bash "$SHALLOW/scripts/release-scan.sh" origin/mai
 assert_eq "G4 a shallow clone FAILS loudly instead of shrugging in green" \
   "3" "$rc_s"
 if grep -qF "FATAL shallow repository" <<<"$err_g"; then
-  pass "G5 the failure names the cause on stderr"
+  ok "G5 the failure names the cause on stderr"
 else
-  fail "G5 the failure does not name the cause"; printf '    stderr: %s\n' "$err_g"
+  bad "G5 the failure does not name the cause"; printf '    stderr: %s\n' "$err_g" >&2
 fi
 out_s="$(GH_FIXTURE_DIR="$FE" RELEASE_SCAN_ALLOW_SHALLOW=1 bash "$SHALLOW/scripts/release-scan.sh" origin/main 2>/dev/null)"; rc_o=$?
 assert_eq "G6 the documented override proceeds (exit 0)" "0" "$rc_o"
@@ -583,7 +580,7 @@ install_scan "$OFFHEAD"
 OFF_SHA="$(git -C "$OFFHEAD" commit-tree -m "off-head graft specimen" "$(git -C "$OFFHEAD" rev-parse 'HEAD^{tree}')" 2>>"$GITLOG")"
 printf '%s\n' "$OFF_SHA" > "$OFFHEAD/.git/shallow"
 
-j0_fails_before=$fails
+j0_fails_before=$FAIL
 assert_eq "J0a the fixture's object store now reports SHALLOW" \
   "true" "$(git -C "$OFFHEAD" rev-parse --is-shallow-repository 2>/dev/null)"
 assert_eq "J0b …the graft is a real object" \
@@ -592,10 +589,12 @@ assert_eq "J0c …and it is NOT an ancestor of HEAD (else this is just the G cas
   "no" "$(git -C "$OFFHEAD" merge-base --is-ancestor "$OFF_SHA" HEAD >/dev/null 2>&1 && echo yes || echo no)"
 assert_eq "J0d …while HEAD's own history is still whole (3 commits, as seeded)" \
   "3" "$(git -C "$OFFHEAD" rev-list --count HEAD 2>/dev/null)"
-if [ "$fails" -ne "$j0_fails_before" ]; then
-  echo "  !! J FIXTURE IS BROKEN — read every J1-J5 result below as 'fixture broken',"
-  echo "     not as a release-scan.sh defect. git construction log:"
-  sed 's/^/       /' "$GITLOG"
+if [ "$FAIL" -ne "$j0_fails_before" ]; then
+  {
+    echo "  !! J FIXTURE IS BROKEN — read every J1-J5 result below as 'fixture broken',"
+    echo "     not as a release-scan.sh defect. git construction log:"
+    sed 's/^/       /' "$GITLOG"
+  } >&2
 fi
 
 out_j="$(GH_FIXTURE_DIR="$FE" bash "$OFFHEAD/scripts/release-scan.sh" origin/main 2>/dev/null)"; rc_j=$?
@@ -639,9 +638,9 @@ PATH="$GITSHIM:$PATH" FAKE_IS_SHALLOW=true GH_FIXTURE_DIR="$FE" \
   bash "$DEEP/scripts/release-scan.sh" origin/main >/dev/null 2>"$TMP/j4.err" || j4_rc=$?
 assert_eq "J4a store-shallow with an unreadable/missing graft list FAILS CLOSED (exit 3)" "3" "$j4_rc"
 if grep -qF "fails CLOSED" <"$TMP/j4.err"; then
-  pass "J4b …and the refusal says it is failing closed, not that HEAD is grafted"
+  ok "J4b …and the refusal says it is failing closed, not that HEAD is grafted"
 else
-  fail "J4b the refusal does not name the fail-closed reason"; sed 's/^/    stderr: /' "$TMP/j4.err"
+  bad "J4b the refusal does not name the fail-closed reason"; sed 's/^/    stderr: /' "$TMP/j4.err" >&2
 fi
 
 j5_rc=0
@@ -684,9 +683,9 @@ MUTATE
 mut_rc=0
 GH_FIXTURE_DIR="$FE" bash "$MUTANT/scripts/release-scan.sh" origin/main >/dev/null 2>&1 || mut_rc=$?
 if [ "$mut_rc" = "3" ]; then
-  pass "J5 MUTATION: keying on the store flag alone FATALs this fixture (exit 3) — J1 is load-bearing"
+  ok "J5 MUTATION: keying on the store flag alone FATALs this fixture (exit 3) — J1 is load-bearing"
 else
-  fail "J5 MUTATION did not red: the store-flag predicate exits $mut_rc on the off-HEAD fixture, so J1 proves nothing"
+  bad "J5 MUTATION did not red: the store-flag predicate exits $mut_rc on the off-HEAD fixture, so J1 proves nothing"
 fi
 
 # ── I. optional live re-record check (anti-rot for the recorded payloads) ────
@@ -701,9 +700,4 @@ else
 fi
 
 echo
-if [ "$fails" -eq 0 ]; then
-  echo "release-scan.test.sh: ALL PASS"
-  exit 0
-fi
-echo "release-scan.test.sh: $fails FAILING"
-exit 1
+harness_finish "release-scan.test.sh"
