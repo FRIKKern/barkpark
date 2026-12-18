@@ -2076,7 +2076,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Components do
             editor_doc={@editor_doc}
             editor_schema={@editor_schema}
             editor_type={@editor_type}
-            editor_form={@editor_form}
+            editor_form={RefusedSave.display_form(assigns)}
             editor_is_draft={@editor_is_draft}
             dataset={@dataset}
             validation_errors={RefusedSave.marks(@validation_errors, assigns)}

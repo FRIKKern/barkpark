@@ -31,40 +31,21 @@ defmodule BarkparkWeb.Studio.SingleEditorSaveSequencesTest do
   back after that field was filled. Each was fixed and the next one found by
   hand. This test walks the space instead.
 
-  The type has two tabs. Tab one: `f`, `g`, `summary`, `stage` (a select).
+  The type has two tabs. Tab one: `rows`, `f`, `g`, `summary`, `stage` (a select).
   Tab two: `must` (required; the dataset enforces its schema) and `other`.
   A `before_save` hook refuses some values of `f` and `stage`. Half of the
   sequences start from a document that has no `must`, so every save of it is
   refused until tab two is filled.
 
-  A step types a value into a field of the open tab, often the value it had
-  at the start, or switches tab. The page is modelled as a browser: it posts
-  the inputs of the open tab as the person has them, and after each post
-  every input but the one typed in shows what the server draws.
+  A step types, swaps the two rows, switches tab, presses Save, or presses
+  Enter before the last change reaches the server. The form posts the open
+  tab. After every step, even a refusal, each visible input must show the
+  last value the person chose. The store may lag, but a field may move
+  only to that value. A refused text clear stays empty on the page while
+  later posts leave it out of the write (#27936).
 
-  After every step:
-
-    * STORED: a field's stored value moves only to what the person last
-      typed there
-    * DRAWN: each drawn input shows what the person last typed there, or the
-      stored value when they typed nothing. The input just typed in is left
-      out: a patch never sets it.
-
-  One exception, in the desk only (#27936): a refused clear, the person
-  taking text away from a stored value, is not held. The input is drawn as
-  stored, and the field reads "Not saved". Nothing is stored for it (STORED
-  holds as above). That a later post leaves the field out is pinned in
-  `desk_refused_clear_test.exs`: the page modelled here posts what the
-  server drew, so it never posts the clear again.
-
-  Seeded: sequence `n` is the same on every run. `SEQUENCES` sets how many
-  run per surface at compile time (default #{20}; 300 take about four
-  minutes). The two sequences the reviews found are also run by name.
-
-  300 per surface, when written: 0 fail with `StudioLive.PostedEdits`; 240 of
-  600 fail on main (a post that changes nothing left the typed-away value in
-  the buffer, and after a tab switch it was drawn and stored); 278 and 66
-  fail on the two earlier heads of #26396.
+  Sequence `n` uses the same seed on every run. `SEQUENCES` sets the count
+  per surface at compile time (default 20). The review cases also run by name.
   """
   use BarkparkWeb.ConnCase, async: false
 
@@ -83,6 +64,13 @@ defmodule BarkparkWeb.Studio.SingleEditorSaveSequencesTest do
   @fields [
     %{"name" => "title", "title" => "Title", "type" => "string", "group" => "one"},
     %{"name" => "f", "title" => "F", "type" => "string", "group" => "one"},
+    %{
+      "name" => "rows",
+      "title" => "Rows",
+      "type" => "arrayOf",
+      "of" => %{"type" => "string"},
+      "group" => "one"
+    },
     %{"name" => "g", "title" => "G", "type" => "string", "group" => "one"},
     %{"name" => "summary", "title" => "Summary", "type" => "string", "group" => "one"},
     %{
@@ -107,8 +95,9 @@ defmodule BarkparkWeb.Studio.SingleEditorSaveSequencesTest do
     %{"name" => "two", "title" => "Two"}
   ]
 
-  @names ~w(title f g summary stage must other)
-  @start %{"f" => "f0", "g" => "g0", "stage" => "open", "other" => "o0"}
+  @tabs %{"one" => ~w(title f g summary stage rows), "two" => ~w(must other)}
+  @names @tabs["one"] ++ @tabs["two"]
+  @start %{"rows" => ["a", "b"], "f" => "f0", "g" => "g0", "stage" => "open", "other" => "o0"}
 
   # {field, weight, the values a step may type}. The first value is the one
   # the document starts with; it is chosen half of the time.
@@ -177,9 +166,25 @@ defmodule BarkparkWeb.Studio.SingleEditorSaveSequencesTest do
     end
   end
 
-  # The two sequences the reviews of #26396 found by hand.
+  # The three reviews of #26396 and #26456.
   for surface <- [:studio, :desk] do
     @surface surface
+
+    test "#{surface}: refused move, refused Enter and Save on another tab", c do
+      assert_none([
+        run(c, @surface, "move", false, [:move, :switch, :switch]),
+        run(c, @surface, "Enter", true, [{:enter, "FAIL f"}, :switch, :switch]),
+        run(c, @surface, "Save", false, [
+          {:type, "f", "f typed"},
+          :save,
+          :switch,
+          {:type, "must", "here"},
+          :save,
+          :switch
+        ]),
+        run(c, @surface, "other tab", true, [{:type, "f", "FAIL f"}, :switch, :save, :switch])
+      ])
+    end
 
     test "#{surface}: a refused value typed back, then two other changes (first review)", c do
       ops = [
@@ -250,12 +255,11 @@ defmodule BarkparkWeb.Studio.SingleEditorSaveSequencesTest do
 
     state = %{
       tab: "one",
-      # What the person has in each input they have seen.
+      # What the server drew on the open tab.
       dom: drawn(page),
       # What the person last typed in each field; the start value otherwise.
       meant: store,
       store: store,
-      surface: surface,
       failed?: false,
       log: ["start (must #{if with_must?, do: "stored", else: "missing"}): #{inspect(store)}"]
     }
@@ -267,9 +271,9 @@ defmodule BarkparkWeb.Studio.SingleEditorSaveSequencesTest do
       |> Enum.with_index(1)
       |> Enum.reduce(state, fn {op, i}, state ->
         op = if op == :random, do: random_op(state), else: op
-        {state, typed} = step(page, state, op, i)
+        state = step(page, state, op, i)
         now = stored(c, doc_id)
-        whys = check(page, state, now, typed)
+        whys = check(state, now)
 
         %{
           state
@@ -287,15 +291,21 @@ defmodule BarkparkWeb.Studio.SingleEditorSaveSequencesTest do
 
   defp random_op(state) do
     typing = Map.fetch!(@typing, state.tab)
-    total = @switch_weight + Enum.sum(for {_, w, _} <- typing, do: w)
-    roll = :rand.uniform(total)
+    actions = if state.tab == "one", do: [:save, :move, {:enter, "FAIL f"}], else: [:save]
+    weighted = @switch_weight + Enum.sum(for {_, w, _} <- typing, do: w)
+    roll = :rand.uniform(weighted + length(actions))
 
-    if roll <= @switch_weight do
-      :switch
-    else
-      {name, values} = pick(typing, roll - @switch_weight)
-      value = if :rand.uniform(2) == 1, do: hd(values), else: Enum.random(tl(values))
-      {:type, name, value}
+    cond do
+      roll > weighted ->
+        Enum.at(actions, roll - weighted - 1)
+
+      roll <= @switch_weight ->
+        :switch
+
+      true ->
+        {name, values} = pick(typing, roll - @switch_weight)
+        value = if :rand.uniform(2) == 1, do: hd(values), else: Enum.random(tl(values))
+        {:type, name, value}
     end
   end
 
@@ -303,58 +313,67 @@ defmodule BarkparkWeb.Studio.SingleEditorSaveSequencesTest do
     if roll <= weight, do: {name, values}, else: pick(rest, roll - weight)
   end
 
-  # Returns the state and the field typed in (nil for a tab switch).
   defp step({view, _sel} = page, state, :switch, i) do
     tab = if state.tab == "one", do: "two", else: "one"
     view |> element("#bp-group-tab-#{tab}") |> render_click()
-    # The inputs of the tab now shown are drawn anew.
-    {%{state | tab: tab, dom: drawn(page), log: ["#{i}. open tab #{tab}" | state.log]}, nil}
+    %{state | tab: tab, dom: drawn(page), log: ["#{i}. open tab #{tab}" | state.log]}
   end
 
-  defp step({view, sel} = page, state, {:type, name, value}, i) do
-    dom = Map.put(state.dom, name, value)
-    view |> element(sel) |> render_change(%{"_target" => ["doc", name], "doc" => dom})
-    # The patch: every input but the one typed in shows what the server draws.
-    dom = Map.merge(drawn(page), %{name => value})
+  defp step({view, _sel} = page, state, :move, i) do
+    BarkparkWeb.EditorPost.press(view, "array_op", %{
+      "action" => "move_down",
+      "field" => "rows",
+      "path" => "doc[rows]",
+      "index" => "0"
+    })
 
-    state = %{
+    meant = Map.update!(state.meant, "rows", &Enum.reverse/1)
+    %{state | dom: drawn(page), meant: meant, log: ["#{i}. move row" | state.log]}
+  end
+
+  defp step({view, sel} = page, state, :save, i) do
+    view |> element(sel) |> render_submit()
+    %{state | dom: drawn(page), log: ["#{i}. Save" | state.log]}
+  end
+
+  defp step(page, state, {:enter, value}, i), do: step(page, state, {:enter, "f", value}, i)
+
+  defp step({view, sel} = page, state, {action, name, value}, i) do
+    # LiveViewTest supplies all other rendered inputs, including indexed rows.
+    form = element(view, sel)
+    post = %{"doc" => %{name => value}}
+
+    case action do
+      :enter -> render_submit(form, post)
+      :type -> render_change(form, Map.put(post, "_target", ["doc", name]))
+    end
+
+    %{
       state
-      | dom: dom,
+      | dom: drawn(page),
         meant: Map.put(state.meant, name, value),
-        log: ["#{i}. type #{name} = #{inspect(value)}" | state.log]
+        log: ["#{i}. #{action} #{name} = #{inspect(value)}" | state.log]
     }
-
-    {state, name}
   end
 
-  # A patch never sets the input being typed in, so `typed` is not checked
-  # against what the server draws until the person is somewhere else.
-  defp check(page, state, now, typed) do
+  defp check(state, now) do
     moved =
-      for name <- @names, now[name] != state.store[name], now[name] != state.meant[name] do
+      for name <- @names,
+          now[name] != state.store[name],
+          now[name] != state.meant[name] do
         "STORED: #{name} went from #{inspect(state.store[name])} to #{inspect(now[name])}; " <>
           "the person last typed #{inspect(state.meant[name])}"
       end
 
-    not_saved = not_saved(page)
-
     shown =
-      for {name, value} <- drawn(page),
-          name != typed,
-          value != state.meant[name],
-          not refused_clear?(state, now, name, value, not_saved) do
+      for name <- @tabs[state.tab], state.dom[name] != state.meant[name] do
+        value = state.dom[name]
+
         "DRAWN: the #{name} input shows #{inspect(value)}; the person last typed " <>
           inspect(state.meant[name])
       end
 
     moved ++ shown
-  end
-
-  # The desk draws a refused clear as stored, and the field reads "Not saved"
-  # (#27936): the person emptied a field the store still holds.
-  defp refused_clear?(state, now, name, value, not_saved) do
-    state.surface == :desk and state.meant[name] == "" and now[name] != "" and
-      value == now[name] and MapSet.member?(not_saved, name)
   end
 
   # ── The page and the store ────────────────────────────────────────────────
@@ -366,16 +385,9 @@ defmodule BarkparkWeb.Studio.SingleEditorSaveSequencesTest do
     for name <- @names, value = drawn_value(form, name), into: %{}, do: {name, value}
   end
 
-  # The fields whose row in the form reads "Not saved".
-  defp not_saved({view, sel}) do
-    form = view |> element(sel) |> render() |> LazyHTML.from_fragment()
-
-    for name <- @names,
-        row <- LazyHTML.query(form, ".editor-field"),
-        Enum.count(LazyHTML.query(row, ~s|[name="doc[#{name}]"]|)) > 0,
-        row |> LazyHTML.query(".field-errors") |> LazyHTML.text() =~ "Not saved",
-        into: MapSet.new(),
-        do: name
+  defp drawn_value(form, "rows") do
+    rows = LazyHTML.query(form, ~s([data-field-name="rows"] input[type="text"]))
+    if Enum.count(rows) > 0, do: LazyHTML.attribute(rows, "value")
   end
 
   defp drawn_value(form, name) do

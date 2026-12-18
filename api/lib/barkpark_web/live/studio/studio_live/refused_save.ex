@@ -38,22 +38,22 @@ defmodule BarkparkWeb.Studio.StudioLive.RefusedSave do
 
   With no field to name, `status/1` adds the reason to "Save failed".
 
-  ## A refused clear is not held
+  ## A refused clear leaves free text blank on screen and the stored value intact
 
   In the desk, a change that takes text away from the stored value is a
   clear: the field or a key in it unset (`Forms.unset/0`, or "" over a
   value), a language or a key left out, or emptied, also inside an array
-  row. A refused clear is not held (task-48b10c6eb7ec20c5,
-  task-8513709a4e52f781). Held, it was in the buffer, so the next post of
-  another field wrote it, and undo then took back only that other field.
+  row. Keeping a refused clear in the buffer let the next edit to another
+  field persist the clear. Undo then restored only that other field
+  (task-48b10c6eb7ec20c5, task-8513709a4e52f781).
 
   The buffer keeps the stored value instead (a pick puts its form in the
   buffer before the write; that is set back), and `editor_refused_clears`
   keeps the field with the reason. While the buffer still holds that value:
   the field reads "Not saved: <reason>" and is named in the save region, as
   a held field is, and a later post of another field, the explicit Save
-  too, leaves it out, as the page can still show it empty (the input had
-  the focus when the refusal came back). A change of the field itself is a
+  too, leaves it out. Free text stays empty on the page even after focus
+  moves (`display_form/1`). A change of the field itself is a
   new try. A reload, or another document, drops it.
   """
   use Gettext, backend: BarkparkWeb.Gettext
@@ -63,6 +63,7 @@ defmodule BarkparkWeb.Studio.StudioLive.RefusedSave do
   alias Barkpark.Content
   alias Barkpark.Content.Forms
   alias BarkparkWeb.Studio.SaveStatus
+  alias BarkparkWeb.Studio.StudioLive.Handlers.RemoteValues
   alias BarkparkWeb.Studio.StudioLive.PostedEdits
   alias BarkparkWeb.Studio.StudioLive.Shared
 
@@ -194,6 +195,12 @@ defmodule BarkparkWeb.Studio.StudioLive.RefusedSave do
 
   # A field in a post that landed is saved.
   defp release(socket, post) do
+    # Other tabs did not post their pending edits.
+    unsaved = socket.assigns[:editor_unsaved_keys] || MapSet.new()
+
+    socket =
+      assign(socket, :editor_unsaved_keys, MapSet.difference(unsaved, MapSet.new(Map.keys(post))))
+
     case socket.assigns[:editor_refused] do
       {key, held} when held != %{} ->
         assign(socket, :editor_refused, {key, Map.drop(held, Map.keys(post))})
@@ -305,6 +312,18 @@ defmodule BarkparkWeb.Studio.StudioLive.RefusedSave do
       :editor_refused_clears,
       {doc_key(socket.assigns), Map.merge(live_clears(socket.assigns), refused)}
     )
+  end
+
+  @doc """
+  Draw a refused text clear as empty even after focus moves. The write
+  buffer keeps the stored value so another field's save cannot clear it.
+  """
+  def display_form(assigns) do
+    Enum.reduce(live_clears(assigns), assigns.editor_form, fn {key, _}, form ->
+      if RemoteValues.free_text?(assigns[:editor_schema], key),
+        do: Map.put(form, key, ""),
+        else: form
+    end)
   end
 
   @doc "The top-level fields of the open document whose clear was refused."
