@@ -17,7 +17,9 @@ defmodule BarkparkWeb.GroqResultCacheTest do
 
   alias Barkpark.{Auth, Content, Repo, Tenancy}
   alias Barkpark.Content.Document
+  alias Barkpark.Content.Broadcast
   alias Barkpark.Groq.ResultCache
+  alias Barkpark.Groq.ResultCache.Tables
 
   @dataset "groq_cache_ds"
   @version "v2025-02-19"
@@ -297,6 +299,8 @@ defmodule BarkparkWeb.GroqResultCacheTest do
 
   defp groq(query, scope_opts) do
     {:ok, out} = Barkpark.Groq.query(query, %{}, dataset: @dataset, scope_opts: scope_opts)
+    # The result reaches the cache by a cast; let it land before the next read.
+    ResultCache.sync()
     {out.result_json |> IO.iodata_to_binary() |> Jason.decode!(), last_cache_result()}
   end
 
@@ -353,19 +357,179 @@ defmodule BarkparkWeb.GroqResultCacheTest do
     generation = ResultCache.begin(key)
     assert generation != nil
 
-    old = Process.whereis(ResultCache)
-    ref = Process.monitor(old)
-    Process.exit(old, :kill)
-    assert_receive {:DOWN, ^ref, _, _, _}
-    wait_restart(old)
+    restart!()
 
     # The restarted cache watches the scope again for a new read ...
     assert ResultCache.begin(key) not in [nil, generation]
 
     # ... and the old read's generation names the old incarnation.
     ResultCache.put(key, generation, %{result_json: "[]", sync_tags: []}, [])
+    ResultCache.sync()
     assert ResultCache.get(key) == :miss
     assert ResultCache.size() == 0
+  end
+
+  defp restart! do
+    old = Process.whereis(ResultCache)
+    ref = Process.monitor(old)
+    Process.exit(old, :kill)
+    assert_receive {:DOWN, ^ref, _, _, _}
+    wait_restart(old)
+  end
+
+  defp put_config(kv) do
+    prior = Application.get_env(:barkpark, ResultCache)
+    on_exit(fn -> Application.put_env(:barkpark, ResultCache, prior || []) end)
+    Application.put_env(:barkpark, ResultCache, Keyword.merge(prior || [], kv))
+  end
+
+  test "an entry whose generation moved while it was pending is never served",
+       %{scope: scope} do
+    key = key!(@q, dataset: @dataset, scope_opts: scope)
+    {hash, ws, _dataset} = key
+    tags = ["bp:ds:#{@dataset}:type:post"]
+    out = %{result_json: "[]", sync_tags: tags}
+    me = self()
+
+    # Inside the store, between the pending insert and the generation check,
+    # another process commits a write of ANOTHER type in the workspace: its
+    # tags miss the entry, so only the generation can catch it.
+    put_config(
+      pending_hook: fn ^hash ->
+        send(me, {:in_table, :ets.member(Tables.current().entries, hash)})
+        send(me, {:pending, ResultCache.get(key)})
+
+        Task.async(fn ->
+          ResultCache.invalidate(
+            {:document_changed, %{type: "author", doc_id: "a1", workspace_id: ws}}
+          )
+        end)
+        |> Task.await()
+
+        send(me, {:after_write, ResultCache.get(key)})
+      end
+    )
+
+    ResultCache.put(key, ResultCache.begin(key), out, tags)
+    ResultCache.sync()
+
+    assert_received {:in_table, true}
+    assert_received {:pending, :miss}
+    assert_received {:after_write, :miss}
+    assert ResultCache.get(key) == :miss
+    assert %{entries: 0} = ResultCache.stats()
+
+    # With no write in between, the same store is published and served.
+    put_config(pending_hook: nil)
+    ResultCache.put(key, ResultCache.begin(key), out, tags)
+    ResultCache.sync()
+    assert {:ok, %{result_json: "[]"}} = ResultCache.get(key)
+  end
+
+  test "tables from before a restart cannot touch or miscount the restarted cache's",
+       %{scope: scope} do
+    key = key!(@q, dataset: @dataset, scope_opts: scope)
+    {hash, ws, dataset} = key
+    old_generation = ResultCache.begin(key)
+    old = Tables.current()
+
+    restart!()
+    new = Tables.current()
+    assert new.entries != old.entries and new.incarnation != old.incarnation
+
+    assert {[%{"title" => "One"}], :miss} = groq(@q, scope)
+    assert {[%{"title" => "One"}], :hit} = groq(@q, scope)
+    before = ResultCache.stats()
+    assert %{entries: 1} = before
+
+    # A store, removal or invalidation interrupted by the restart and resumed
+    # with the old tables fails at once and touches nothing.
+    entry = {hash, ws, dataset, [:all], 2, %{result_json: "[]", sync_tags: []}}
+    assert_raise ArgumentError, fn -> Tables.store(old, entry, old_generation, 60_000, nil) end
+    assert_raise ArgumentError, fn -> Tables.remove(old, hash) end
+    assert_raise ArgumentError, fn -> Tables.drop_all(old) end
+
+    assert_raise ArgumentError, fn ->
+      Tables.invalidate(old, {:document_changed, %{type: "post", doc_id: "p1", workspace_id: ws}})
+    end
+
+    # Handed to the new process, the old read's result is refused too.
+    ResultCache.put(key, old_generation, %{result_json: "[]", sync_tags: []}, [])
+    ResultCache.sync()
+
+    assert ResultCache.stats() == before
+    assert Tables.lookup(new, {:live, ws, dataset}, 0) == 1
+    assert {[%{"title" => "One"}], :hit} = groq(@q, scope)
+  end
+
+  test "a store and an empty-scope prune never leave an entry without its subscription",
+       %{scope: scope} do
+    key = key!(@q, dataset: @dataset, scope_opts: scope)
+    {_hash, ws, _dataset} = key
+    tags = ["bp:ds:#{@dataset}:type:post"]
+    out = %{result_json: "[]", sync_tags: tags}
+    pid = Process.whereis(ResultCache)
+
+    for order <- [:store_first, :prune_first] do
+      ResultCache.clear()
+      # Watched with no entry yet: the scope a prune unsubscribes.
+      generation = ResultCache.begin(key)
+      :sys.suspend(pid)
+
+      prune =
+        try do
+          if order == :store_first do
+            ResultCache.put(key, generation, out, tags)
+            wait_queue(pid, 1)
+            prune = Task.async(&ResultCache.prune/0)
+            wait_queue(pid, 2)
+            prune
+          else
+            prune = Task.async(&ResultCache.prune/0)
+            wait_queue(pid, 1)
+            ResultCache.put(key, generation, out, tags)
+            wait_queue(pid, 2)
+            prune
+          end
+        after
+          :sys.resume(pid)
+        end
+
+      Task.await(prune)
+      stats = ResultCache.stats()
+
+      if order == :store_first do
+        assert {:ok, _} = ResultCache.get(key)
+        assert %{entries: 1, watched: 1, topics: topics} = stats
+        assert topics > 0
+      else
+        assert ResultCache.get(key) == :miss
+        assert stats == %{entries: 0, watched: 0, generations: 0, topics: 0}
+      end
+
+      # A write on another node reaches this cache only through the
+      # subscription: the kept entry must hear it.
+      Phoenix.PubSub.broadcast(
+        Barkpark.PubSub,
+        Broadcast.workspace_list_topic(@dataset, ws),
+        {:document_changed, %{type: "post", doc_id: "p1", workspace_id: ws}}
+      )
+
+      ResultCache.sync()
+      assert ResultCache.get(key) == :miss
+      assert %{entries: 0} = ResultCache.stats()
+    end
+  end
+
+  defp wait_queue(pid, n, tries \\ 200) do
+    case Process.info(pid, :message_queue_len) do
+      {:message_queue_len, len} when len >= n ->
+        :ok
+
+      _ when tries > 0 ->
+        Process.sleep(5)
+        wait_queue(pid, n, tries - 1)
+    end
   end
 
   defp wait_restart(old, tries \\ 100) do
