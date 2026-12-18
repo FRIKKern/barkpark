@@ -436,6 +436,86 @@ defmodule BarkparkWeb.Integration.MediaTransformCapPurgeExifTest do
       paths = Cdn.invalidation_paths(media_file(result))
       refute Enum.any?(paths, &String.contains?(&1, ["_=", "exp="]))
     end
+
+    test "a signed URL to an asset made private while the render waits: refused, no-store",
+         %{conn: conn} do
+      result = upload(conn)
+      signed = SignedUrl.sign(result["originalUrl"] <> "?w=115", result["id"])
+
+      resp =
+        render_across(signed, fn ->
+          patch_asset(result["id"], %{"bp_visibility" => "private"})
+        end)
+
+      assert resp.status == 403
+      assert get_resp_header(resp, "cache-control") == ["no-store"]
+      assert get_resp_header(resp, "etag") == []
+      assert TransformUrls.urls(result["id"]) == []
+    end
+
+    # Suspends the URL list, lets a cold public transform render and block in
+    # `TransformUrls.record/2`, runs `change` (whose purge cannot see the URL
+    # yet), then resumes the list and returns the request's answer.
+    defp record_across(url, change) do
+      list = Process.whereis(TransformUrls)
+      :ok = :sys.suspend(list)
+
+      try do
+        request = Task.async(fn -> get_image(url) end)
+        wait_for_call(list)
+        change.()
+        :ok = :sys.resume(list)
+        Task.await(request, 30_000)
+      after
+        _ = :sys.resume(list)
+      end
+    end
+
+    defp wait_for_call(pid, tries \\ 1_000) do
+      {:message_queue_len, queued} = Process.info(pid, :message_queue_len)
+
+      cond do
+        queued > 0 ->
+          :ok
+
+        tries == 0 ->
+          flunk("no request reached the transform URL list")
+
+        true ->
+          receive do
+          after
+            5 -> wait_for_call(pid, tries - 1)
+          end
+      end
+    end
+
+    test "public to private while the URL is being recorded: refused, no-store",
+         %{conn: conn} do
+      result = upload(conn)
+      url = result["originalUrl"] <> "?w=125"
+
+      resp =
+        record_across(url, fn -> patch_asset(result["id"], %{"bp_visibility" => "private"}) end)
+
+      assert resp.status == 403
+      assert get_resp_header(resp, "cache-control") == ["no-store"]
+      assert get_resp_header(resp, "etag") == []
+    end
+
+    test "a focal-point change while the URL is being recorded: served private, never shared",
+         %{conn: conn} do
+      result = upload(conn)
+      url = result["originalUrl"] <> "?w=105&h=105&fit=crop"
+
+      resp =
+        record_across(url, fn ->
+          patch_asset(result["id"], %{"focalPoint" => %{"x" => 0.95, "y" => 0.5}})
+        end)
+
+      assert resp.status == 200
+      assert get_resp_header(resp, "cache-control") == ["private, no-store"]
+      assert get_resp_header(resp, "etag") == []
+    end
   end
 
   # ── 3. EXIF-rotated JPEGs ─────────────────────────────────────────────────

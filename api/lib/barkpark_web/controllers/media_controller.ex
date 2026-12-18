@@ -575,38 +575,53 @@ defmodule BarkparkWeb.MediaController do
   # How a shared cache may keep a transform answer
   # (`Delivery.put_transform_cache_headers/4`'s `cache:`), #23095.
   #
-  # A non-public answer is `no-store` whatever this says. A signed URL (`_` or
-  # `exp`, `SignedUrl`) is `:private`: its signature is a credential, so it is
-  # never recorded, never sent to the purge adapter, and never shared.
+  # A non-public answer is `no-store` whatever this says.
   #
   # A public answer is read again after the render. The render may wait for a
   # slot and take seconds, and a focal-point or visibility change in that time
   # purged the CDN before this answer existed: kept for 30 days, it would
   # outlive the change. So the row and the document are loaded again. An asset
-  # gone, or no longer open to this caller, is refused (`no-store`); one whose
-  # visibility, focal point or watermark changed is served `:private`, and its
-  # URL is not recorded. Otherwise the URL (path and query, as a cache keys it)
-  # goes on the asset's list, which the purge reads: `:shared` when it fits,
-  # `:unrecorded` when the list is full.
+  # gone, or no longer open to this caller, is refused (`no-store`). This holds
+  # for a signed URL (`_` or `exp`, `SignedUrl`) too, which is then `:private`:
+  # its signature is a credential, so it is never recorded, never sent to the
+  # purge adapter, and never shared. An asset whose visibility, focal point or
+  # watermark changed is served `:private`, and its URL is not recorded.
+  #
+  # Otherwise the URL (path and query, as a cache keys it) goes on the asset's
+  # list, which the purge reads: `:unrecorded` when the list is full. A change
+  # that commits while the URL is being added may purge before the URL is on
+  # the list, so the asset is read a third time after it is: `:shared` only
+  # when nothing changed, else refused or `:private` as above.
   defp transform_cache(conn, file, doc) do
-    cond do
-      Access.visibility(doc) != "public" -> {:ok, :shared}
-      signed_request?(conn) -> {:ok, :private}
-      true -> fresh_transform_cache(conn, file, doc)
+    if Access.visibility(doc) != "public" do
+      {:ok, :shared}
+    else
+      with {:ok, fresh} <- reload_for_delivery(conn, file) do
+        cond do
+          signed_request?(conn) -> {:ok, :private}
+          delivery_key(fresh) != delivery_key(doc) -> {:ok, :private}
+          TransformUrls.record(file, cache_key_url(conn)) != :ok -> {:ok, :unrecorded}
+          true -> shared_after_record(conn, file, doc)
+        end
+      end
     end
   end
 
-  defp fresh_transform_cache(conn, file, doc) do
+  defp shared_after_record(conn, file, doc) do
+    with {:ok, fresh} <- reload_for_delivery(conn, file) do
+      if delivery_key(fresh) == delivery_key(doc), do: {:ok, :shared}, else: {:ok, :private}
+    end
+  end
+
+  # The row and asset document as stored now, if this caller may still have
+  # the original.
+  defp reload_for_delivery(conn, file) do
     scope = MediaFile.scope_opts(file)
 
     with {:ok, fresh_file} <- Media.get_file(file.id, scope),
          fresh = Media.asset_doc_for_file(fresh_file, fresh_file.dataset, scope),
          true <- Access.allowed?(conn, fresh_file, fresh, :original) do
-      cond do
-        delivery_key(fresh) != delivery_key(doc) -> {:ok, :private}
-        TransformUrls.record(file, cache_key_url(conn)) == :ok -> {:ok, :shared}
-        true -> {:ok, :unrecorded}
-      end
+      {:ok, fresh}
     else
       {:error, :not_found} -> {:error, :changed_to_gone}
       false -> {:error, :changed_to_forbidden}
