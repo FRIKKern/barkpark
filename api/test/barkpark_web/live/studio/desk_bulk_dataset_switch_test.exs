@@ -15,6 +15,7 @@ defmodule BarkparkWeb.Studio.DeskBulkDatasetSwitchTest do
   alias Barkpark.Auth
   alias Barkpark.Content
   alias Barkpark.Tenancy
+  alias BarkparkWeb.Studio.Desk.Bulk
 
   @dataset "production"
   @list ~s([data-pane-index="1"])
@@ -157,6 +158,48 @@ defmodule BarkparkWeb.Studio.DeskBulkDatasetSwitchTest do
            )
 
     refute_push_event(view, "desk:bulk-toast", %{title: "Published 1 of 1"}, 300)
+  end
+
+  # Exercise a completion that passed the run-ref check. A normal patch
+  # drops the selection first and would hide a missing editor identity check.
+  defp complete_publish(c, dataset, type) do
+    base = String.replace(c.base, "/d/#{@dataset}/", "/d/#{dataset}/")
+    render_patch(c.view, "#{base}/#{c.note};#{c.a}")
+    render_async(c.view, 5_000)
+    socket = :sys.get_state(c.view.pid).socket
+    assert socket.assigns.editing == {dataset, c.note, c.a}
+    assert socket.assigns.editor_form["title"] == "Here"
+
+    pane = pane_id(c.view)
+    ref = make_ref()
+    {_, tenant} = socket.assigns.desk_bulk_scope
+    scope = {@dataset, tenant}
+    run = %{scope: scope, type: type, running: %{ref: ref}}
+
+    socket =
+      Phoenix.Component.assign(socket,
+        desk_bulk_scope: scope,
+        desk_bulk: %{pane => run},
+        editor_form: Map.put(socket.assigns.editor_form, "title", "Before reload")
+      )
+
+    result = {:ok, {:publish, [:done], [c.a]}}
+    {:noreply, socket} = Bulk.handle_async({:run, pane, ref}, result, socket)
+    assert socket.assigns.desk_bulk == %{}
+    socket.assigns.editor_form["title"]
+  end
+
+  test "a publish leaves the same id open in another dataset untouched", c do
+    {:ok, _} = Content.create_document(c.note, %{"doc_id" => c.a, "title" => "Here"}, c.other)
+    assert complete_publish(c, c.other, c.note) == "Before reload"
+  end
+
+  test "a publish leaves the same id open under another type untouched", c do
+    assert complete_publish(c, @dataset, "other_type") == "Before reload"
+  end
+
+  test "a publish reloads the matching clean editor", c do
+    assert complete_publish(c, @dataset, c.note) == "Here"
   end
 
   test "a run that ends after a dataset switch leaves the new dataset's selection alone", c do

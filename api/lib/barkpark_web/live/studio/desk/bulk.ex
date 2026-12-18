@@ -466,23 +466,23 @@ defmodule BarkparkWeb.Studio.Desk.Bulk do
   # there alone.
   def handle_async({:run, pane, ref}, result, socket) do
     case of(socket.assigns, pane) do
-      %{running: %{ref: ^ref}} -> ended(pane, result, socket)
+      %{running: %{ref: ^ref}} = state -> ended(pane, state, result, socket)
       _other -> {:noreply, socket}
     end
   end
 
   # One summary, and the selection ends.
-  defp ended(pane, {:ok, {action, outcomes, written}}, socket)
+  defp ended(pane, state, {:ok, {action, outcomes, written}}, socket)
        when is_list(outcomes) do
     {:noreply,
-     socket |> toast(BulkRun.summary(action, outcomes)) |> stop(pane) |> reread(written)}
+     socket |> toast(BulkRun.summary(action, outcomes)) |> stop(pane) |> reread(state, written)}
   end
 
   # Refused before anything was unpublished: the ticks stay.
-  defp ended(pane, {:ok, {:refused, why}}, socket),
+  defp ended(pane, _state, {:ok, {:refused, why}}, socket),
     do: {:noreply, socket |> toast("critical", why) |> unbusy(pane) |> idle(pane)}
 
-  defp ended(pane, _crashed, socket) do
+  defp ended(pane, _state, _crashed, socket) do
     {:noreply,
      socket
      |> toast("critical", gettext("The bulk action stopped before it finished"))
@@ -501,13 +501,17 @@ defmodule BarkparkWeb.Studio.Desk.Bulk do
   # The document open in the editor was one of them: the editor reads it
   # again, as after its own Publish. Its frames came from the task, so the
   # Studio took them for someone else's save. Unsaved typing is left alone.
-  defp reread(%{assigns: %{editing: {_dataset, _type, id}} = assigns} = socket, written) do
+  defp reread(
+         %{assigns: %{editing: {dataset, type, id}} = assigns} = socket,
+         %{scope: {dataset, _tenant}, type: type},
+         written
+       ) do
     if id in written and assigns[:editor_dirty] != true,
       do: EditorHost.reread(socket),
       else: socket
   end
 
-  defp reread(socket, _written), do: socket
+  defp reread(socket, _state, _written), do: socket
 
   defp idle(socket, pane) do
     case of(socket.assigns, pane) do
