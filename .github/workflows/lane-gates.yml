@@ -41,14 +41,14 @@ on:
   pull_request:
 
 # Per-sha on main (never replaced: required contexts live here, see
-# required-context-never-cancels-check.sh and main-run-concurrency-check.sh),
-# per-head on PRs. The group holds the head sha, so a new push to a PR opens a
-# NEW group and does not replace the old head's run here; that run is stopped
-# by supersede-sweep.yml, which fires on `synchronize` for same-repo heads only
-# (a fork head's old run runs to its end). cancel-in-progress only collapses a
-# re-run of the SAME head. #36568's shape.
+# required-context-never-cancels-check.sh and main-run-concurrency-check.sh).
+# On a PR, a first-attempt run shares its PR ref group, so a new head cancels
+# the older head's run when it is created, for fork heads too. A rerun
+# (attempt 2+) gets a group keyed by the PR head sha and cannot evict the live
+# head (#36347). supersede-sweep.yml stays the fallback for older heads outside
+# the group. Same expression as elixir.yml.
 concurrency:
-  group: lane-gates-${{ github.ref == 'refs/heads/main' && github.sha || format('{0}-{1}', github.ref, github.event.pull_request.head.sha) }}
+  group: lane-gates-${{ github.ref == 'refs/heads/main' && github.sha || github.event_name == 'pull_request' && github.run_attempt == '1' && github.ref || format('{0}-{1}-{2}', github.ref, github.event.pull_request.head.sha, github.run_attempt) }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
