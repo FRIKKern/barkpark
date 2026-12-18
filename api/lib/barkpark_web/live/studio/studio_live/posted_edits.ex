@@ -124,13 +124,20 @@ defmodule BarkparkWeb.Studio.StudioLive.PostedEdits do
   @doc "New values from a refused submit, excluding stale echoes of a remote save."
   def submit_changes(socket, raw) do
     form = socket.assigns[:editor_form] || %{}
-    params = Forms.coerce_params(raw, socket.assigns[:editor_schema])
+    schema = socket.assigns[:editor_schema]
+
+    # A fresh form holds input values (slug text, HTML, image JSON). Compare
+    # those before parsing HTML can give unchanged blocks new keys. A previous
+    # post may already have put storage values in the buffer.
+    raw = Map.reject(raw, fn {key, value} -> value == form[key] end)
+    params = Forms.coerce_params(raw, schema)
+    buffered = form |> Map.take(Map.keys(raw)) |> Forms.coerce_params(schema)
     stale = old_values(socket, params, raw, waiting(socket, form))
 
     params
     |> Map.drop(stale)
     |> Forms.unset_as_nil()
-    |> Map.reject(fn {key, value} -> value == form[key] end)
+    |> Map.reject(fn {key, value} -> value == buffered[key] end)
   end
 
   defp merge(socket, params, kept), do: buffer(socket, Map.drop(params, kept))

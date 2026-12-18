@@ -38,14 +38,14 @@ defmodule BarkparkWeb.Studio.StudioLive.RefusedSave do
 
   With no field to name, `status/1` adds the reason to "Save failed".
 
-  ## A refused clear is not held
+  ## A refused clear leaves free text blank on screen and the stored value intact
 
   In the desk, a change that takes text away from the stored value is a
   clear: the field or a key in it unset (`Forms.unset/0`, or "" over a
   value), a language or a key left out, or emptied, also inside an array
-  row. A refused clear is not held (task-48b10c6eb7ec20c5,
-  task-8513709a4e52f781). Held, it was in the buffer, so the next post of
-  another field wrote it, and undo then took back only that other field.
+  row. Keeping a refused clear in the buffer let the next edit to another
+  field persist the clear. Undo then restored only that other field
+  (task-48b10c6eb7ec20c5, task-8513709a4e52f781).
 
   The buffer keeps the stored value instead (a pick puts its form in the
   buffer before the write; that is set back), and `editor_refused_clears`

@@ -41,7 +41,7 @@ defmodule BarkparkWeb.Studio.RefusedSaveTest do
   @dataset "production"
   @long String.duplicate("x", 300)
 
-  setup %{conn: conn} do
+  setup %{conn: conn} = context do
     n = System.unique_integer([:positive])
     type = "rs_post_#{n}"
     doc_id = "rs-post-#{n}"
@@ -55,6 +55,7 @@ defmodule BarkparkWeb.Studio.RefusedSaveTest do
           "fields" => [
             %{"name" => "title", "title" => "Title", "type" => "string"},
             %{"name" => "excerpt", "title" => "Excerpt", "type" => "string"},
+            %{"name" => "slug", "title" => "Slug", "type" => "slug"},
             %{"name" => "note", "title" => "Note", "type" => "string"}
           ]
         },
@@ -66,8 +67,12 @@ defmodule BarkparkWeb.Studio.RefusedSaveTest do
         type,
         %{
           "doc_id" => doc_id,
-          "title" => "Fixture post",
-          "content" => %{"excerpt" => "First", "note" => "N"}
+          "title" => Map.get(context, :title, "Fixture post"),
+          "content" => %{
+            "excerpt" => Map.get(context, :excerpt, "First"),
+            "note" => "N",
+            "slug" => %{"_type" => "slug", "current" => "fixture-post"}
+          }
         },
         @dataset
       )
@@ -203,6 +208,37 @@ defmodule BarkparkWeb.Studio.RefusedSaveTest do
     assert stored(c) == {"Fixture post", "First", "N2"}
     assert mark(view, "title") =~ "255"
     assert mark(view, "excerpt") =~ "forced by the test"
+  end
+
+  # A blank title forces a write even on an untouched form. The hook
+  # installed after fixture creation refuses that write.
+  @tag title: "", excerpt: "FAIL"
+  test "a refused Save of an untouched form leaves the editor clean", c do
+    view = open(c)
+
+    view
+    |> element("#editor-form")
+    |> render_submit(%{"doc" => %{"title" => "", "excerpt" => "FAIL", "slug" => "fixture-post"}})
+
+    assigns = :sys.get_state(view.pid).socket.assigns
+    assert assigns.save_status == "Save cancelled"
+    refute assigns.editor_dirty
+    assert assigns.editor_unsaved_keys == MapSet.new()
+    assert assigns.editor_form["slug"] == "fixture-post"
+  end
+
+  test "a refused Save leaves an untouched slug clean", c do
+    view = open(c)
+    assert :sys.get_state(view.pid).socket.assigns.editor_form["slug"] == "fixture-post"
+
+    view
+    |> element("#editor-form")
+    |> render_submit(%{"doc" => %{"title" => @long, "slug" => "fixture-post"}})
+
+    assert status(view) =~ "Save failed"
+    assigns = :sys.get_state(view.pid).socket.assigns
+    assert assigns.editor_unsaved_keys == MapSet.new(["title"])
+    assert assigns.editor_form["slug"] == "fixture-post"
   end
 
   test "the Save button's refusal says why: nothing is cut out of an explicit save", c do
