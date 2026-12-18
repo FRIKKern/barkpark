@@ -5,6 +5,10 @@ defmodule BarkparkWeb.Studio.DeskNestedItemRefsTest do
   array is nested too: an array inside an object array's item, and an
   array inside an object field. The targets are read for the viewer, so a
   target the viewer may not read still shows its id.
+
+  The boxed array points at its own type (`boxed`), so a save of that type
+  alone must reach the desk: `target_types/1` walks top-level objects as
+  `ids/2` does, and stops at the same depth.
   """
   use BarkparkWeb.ConnCase, async: false
 
@@ -39,7 +43,7 @@ defmodule BarkparkWeb.Studio.DeskNestedItemRefsTest do
     }
   end
 
-  defp fields(post) do
+  defp fields(post, boxed \\ nil) do
     [
       %{"name" => "title", "title" => "Title", "type" => "string"},
       %{
@@ -55,7 +59,12 @@ defmodule BarkparkWeb.Studio.DeskNestedItemRefsTest do
           ]
         }
       },
-      %{"name" => "box", "title" => "Box", "type" => "composite", "fields" => [links(post)]}
+      %{
+        "name" => "box",
+        "title" => "Box",
+        "type" => "composite",
+        "fields" => [links(boxed || post)]
+      }
     ]
   end
 
@@ -66,19 +75,22 @@ defmodule BarkparkWeb.Studio.DeskNestedItemRefsTest do
     n = System.unique_integer([:positive])
     type = "nrefs_#{n}"
     post = "nrefs_post_#{n}"
+    boxed = "nrefs_boxed_#{n}"
     first = "nrefs-first-#{n}"
     second = "nrefs-second-#{n}"
 
-    {:ok, _} =
-      Content.upsert_schema(
-        %{
-          "name" => post,
-          "title" => "Post",
-          "visibility" => "public",
-          "fields" => [%{"name" => "title", "title" => "Title", "type" => "string"}]
-        },
-        @dataset
-      )
+    for {name, title} <- [{post, "Post"}, {boxed, "Boxed"}] do
+      {:ok, _} =
+        Content.upsert_schema(
+          %{
+            "name" => name,
+            "title" => title,
+            "visibility" => "public",
+            "fields" => [%{"name" => "title", "title" => "Title", "type" => "string"}]
+          },
+          @dataset
+        )
+    end
 
     {:ok, _} =
       Content.upsert_schema(
@@ -86,13 +98,16 @@ defmodule BarkparkWeb.Studio.DeskNestedItemRefsTest do
           "name" => type,
           "title" => "Nested",
           "visibility" => "public",
-          "fields" => fields(post)
+          "fields" => fields(post, boxed)
         },
         @dataset
       )
 
-    for {id, title} <- [{first, "Nested target one"}, {second, "Boxed target two"}] do
-      {:ok, _} = Content.create_document(post, %{"doc_id" => id, "title" => title}, @dataset)
+    for {doc_type, id, title} <- [
+          {post, first, "Nested target one"},
+          {boxed, second, "Boxed target two"}
+        ] do
+      {:ok, _} = Content.create_document(doc_type, %{"doc_id" => id, "title" => title}, @dataset)
     end
 
     id = "nrefs-#{n}"
@@ -122,7 +137,8 @@ defmodule BarkparkWeb.Studio.DeskNestedItemRefsTest do
     conn = Plug.Test.init_test_session(conn, %{"api_token" => raw})
     root = "/w/#{ws.slug}/p/#{proj.slug}/d/#{@dataset}/studio"
 
-    {:ok, conn: conn, desk: "#{root}/_desk/#{type};#{id}", first: first, second: second}
+    {:ok,
+     conn: conn, desk: "#{root}/_desk/#{type};#{id}", first: first, second: second, boxed: boxed}
   end
 
   defp eventually(fun), do: Enum.any?(1..200, fn _ -> fun.() or (Process.sleep(10) && false) end)
@@ -157,6 +173,58 @@ defmodule BarkparkWeb.Studio.DeskNestedItemRefsTest do
 
     assert eventually(fn -> subtitles(view, @boxed) == ["Boxed target two"] end),
            "boxed preview: #{inspect(subtitles(view, @boxed))}"
+  end
+
+  test "renaming a target named only in an object field's array refreshes its preview", c do
+    {:ok, view, _html} = live(c.conn, c.desk)
+    render_async(view, 5_000)
+    assert eventually(fn -> subtitles(view, @boxed) == ["Boxed target two"] end)
+
+    {:ok, _} =
+      Content.upsert_document(
+        c.boxed,
+        %{"doc_id" => c.second, "title" => "Boxed target renamed"},
+        @dataset
+      )
+
+    send(view.pid, {:document_changed, %{type: c.boxed, doc_id: c.second}})
+
+    assert eventually(fn -> subtitles(view, @boxed) == ["Boxed target renamed"] end),
+           "boxed preview after rename: #{inspect(subtitles(view, @boxed))}"
+  end
+
+  test "target_types/1 names the type of a link only an object field's array holds" do
+    assert ItemRefs.target_types(%{fields: fields("post", "boxed")}) ==
+             MapSet.new(["post", "boxed"])
+  end
+
+  test "ids/2 and target_types/1 stop at the same depth" do
+    # A top-level array whose item holds `k` objects around a links array:
+    # the links' items sit at depth k + 2.
+    wrap = fn k ->
+      chain =
+        Enum.reduce(1..k, links("post"), fn i, inner ->
+          %{"name" => "o#{i}", "type" => "composite", "fields" => [inner]}
+        end)
+
+      value =
+        Enum.reduce(1..k, %{"links" => [link("d", "d", "p-deep")]}, fn i, inner ->
+          %{"o#{i}" => inner}
+        end)
+
+      top = %{"name" => "items", "type" => "arrayOf", "of" => %{"fields" => [chain]}}
+      {%{fields: [top]}, %{"items" => [value]}}
+    end
+
+    # Items at depth 8, the last read: both name the link.
+    {schema, value} = wrap.(6)
+    assert ItemRefs.ids(value, schema) == ["p-deep"]
+    assert ItemRefs.target_types(schema) == MapSet.new(["post"])
+
+    # Items at depth 9: neither does.
+    {schema, value} = wrap.(7)
+    assert ItemRefs.ids(value, schema) == []
+    assert ItemRefs.target_types(schema) == MapSet.new()
   end
 
   test "ids/2 reads nested arrays and objects, and stops at its depth" do

@@ -98,46 +98,45 @@ defmodule BarkparkWeb.Studio.Desk.ItemRefs do
   def ids(_form, _schema), do: []
 
   @doc """
-  The document types the reference subfields inside object arrays of `schema`
-  can point at, at any depth `ids/2` reads, or `:any` when one names no
-  target type.
+  The document types the references `ids/2` reads in `schema` can point at,
+  or `:any` when one names no target type. It walks the schema as `ids/2`
+  walks the form, top-level arrays and objects alike, to the same depth, so
+  a save of any target `ids/2` names is heard.
   """
   @spec target_types(map()) :: MapSet.t(String.t()) | :any
   def target_types(schema) do
-    fields =
-      for %{"type" => type, "of" => of} <- Map.get(schema, :fields) || [],
-          type in ["arrayOf", "array"],
-          %{"fields" => subfields} <- List.wrap(of),
-          is_list(subfields),
-          field <- nested_refs(subfields, 1),
-          do: field
-
+    fields = fields_refs(Map.get(schema, :fields) || [], 0)
     Refs.target_types(%{fields: fields})
   end
 
-  # The reference fields among an item's `fields`, and those of its objects
-  # and its arrays' members, to `@max_depth`.
-  defp nested_refs(fields, depth) when is_list(fields) and depth <= @max_depth do
+  # The reference fields `fields_ids/3` reads under `fields`: the rows of its
+  # arrays of references, and what its object items and objects hold, to
+  # `@max_depth`.
+  defp fields_refs(fields, depth) when is_list(fields) and depth <= @max_depth do
     Enum.flat_map(fields, fn
-      %{"type" => "reference"} = field ->
-        [field]
-
-      %{"type" => type, "fields" => subs} when type in @object_types ->
-        nested_refs(subs, depth + 1)
-
       %{"type" => type, "of" => of} when type in ["arrayOf", "array"] ->
         Enum.flat_map(List.wrap(of), fn
           %{"type" => "reference"} = ref -> [ref]
-          %{"fields" => subs} -> nested_refs(subs, depth + 1)
+          %{"fields" => subs} -> item_refs(subs, depth + 1)
           _ -> []
         end)
+
+      %{"type" => type, "fields" => subs} when type in @object_types ->
+        fields_refs(subs, depth + 1)
 
       _ ->
         []
     end)
   end
 
-  defp nested_refs(_fields, _depth), do: []
+  defp fields_refs(_fields, _depth), do: []
+
+  # An object item's reference subfields, and those under its own arrays and
+  # objects, as `item_ids/3`.
+  defp item_refs(fields, depth) when is_list(fields) and depth <= @max_depth,
+    do: Enum.filter(fields, &match?(%{"type" => "reference"}, &1)) ++ fields_refs(fields, depth)
+
+  defp item_refs(_fields, _depth), do: []
 
   # The ids `fields` hold in `value` (the form, an item or an object): the
   # rows of its arrays, and what its objects hold, to `@max_depth`. Lazy, so
@@ -163,7 +162,8 @@ defmodule BarkparkWeb.Studio.Desk.ItemRefs do
 
   # A row of an array of references is the reference itself (`{_ref}` or a
   # bare id); an object item holds its references in its subfields, and
-  # more in its own arrays and objects.
+  # more in its own arrays and objects. An object item past `@max_depth`
+  # reads nothing, as `item_refs/2`.
   defp item_ids(%{"type" => "reference"}, item, _depth), do: List.wrap(ref_id(item))
 
   defp item_ids(of, %{} = item, depth) do
@@ -171,7 +171,7 @@ defmodule BarkparkWeb.Studio.Desk.ItemRefs do
       %{"type" => "reference"} ->
         List.wrap(ref_id(item))
 
-      %{"fields" => fields} when is_list(fields) ->
+      %{"fields" => fields} when is_list(fields) and depth <= @max_depth ->
         fields
         |> Stream.flat_map(fn
           %{"name" => n, "type" => "reference"} -> List.wrap(ref_id(item[n]))
