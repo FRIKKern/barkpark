@@ -7,16 +7,15 @@
 #   - the build is queued with --no-wait, and show-run is polled until it ends;
 #   - the last stdout line is the image ref, and a failed run exits 1.
 set -uo pipefail
+. "$(dirname "${BASH_SOURCE[0]}")/lib/harness.sh"
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-TMP="$(mktemp -d)"
-trap 'rm -rf "$TMP"' EXIT
-fails=0
-check() { if eval "$2"; then echo "  PASS: $1"; else echo "  FAIL: $1"; fails=$((fails + 1)); fi; }
+harness_tmpdir acr-build || exit 1
+check() { if eval "$2"; then ok "$1"; else bad "$1"; fi; }
 
-SHA="$(git -C "$ROOT" rev-parse HEAD)"
-mkdir -p "$TMP/bin"
-cat > "$TMP/bin/az" <<'AZ'
+SHA="$(git -C "$ROOT" rev-parse HEAD)" && [ -n "$SHA" ] || { echo "acr-build.test.sh: cannot read HEAD of $ROOT" >&2; exit 1; }
+mkdir -p "$TMP/bin" || exit 1
+cat > "$TMP/bin/az" <<'AZ' || exit 1
 #!/usr/bin/env bash
 echo "az $*" >> "$CALLS"
 case "$1 $2" in
@@ -33,7 +32,9 @@ case "$1 $2" in
   "acr show") echo "crtest.azurecr.io" ;;
 esac
 AZ
-chmod +x "$TMP/bin/az"
+# The fake az must be the one on PATH, or the run would reach the real one.
+chmod +x "$TMP/bin/az" && [ -x "$TMP/bin/az" ] && [ "$(PATH="$TMP/bin:$PATH" command -v az)" = "$TMP/bin/az" ] \
+  || { echo "acr-build.test.sh: the az stub is not executable or not first on PATH" >&2; exit 1; }
 
 run() {
   rm -f "$TMP/calls" "$TMP/polls" "$TMP/ctx"
@@ -58,5 +59,4 @@ out="$(run FAKE_STATUSES="Running Failed")"; rc=$?
 check "it exits 1 and prints no image ref" '[ "$rc" -eq 1 ] && ! grep -q azurecr.io <<<"$out"'
 check "it names the command that shows the log" 'grep -q "az acr task logs -r crtest --run-id run-7" "$TMP/err"'
 
-if [ "$fails" -ne 0 ]; then echo "acr-build: $fails failed"; exit 1; fi
-echo "acr-build: all checks passed"
+harness_finish "acr-build.test.sh"

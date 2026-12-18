@@ -10,24 +10,31 @@
 # the re-run of a first install that stopped before the list step, and no token
 # id is ever printed.
 set -uo pipefail
+. "$(dirname "${BASH_SOURCE[0]}")/lib/harness.sh"
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-TMP="$(mktemp -d)"
-trap 'rm -rf "$TMP"' EXIT
+harness_tmpdir deploy-admin-token-recovery || exit 1
 
-fails=0
-check() { if eval "$2"; then echo "  PASS: $1"; else echo "  FAIL: $1"; fails=$((fails + 1)); fi; }
+check() { if eval "$2"; then ok "$1"; else bad "$1"; fi; }
+# A fixture step that fails stops the run.
+fixture_failed() { echo "deploy-admin-token-recovery.test.sh: could not build the fixture ($1)" >&2; exit 1; }
+# stub_first <bindir> <tool>: the planted stub is the one PATH finds first, so a
+# run can never reach the real tool (a real sudo, docker or sed).
+stub_first() {
+  [ -x "$1/$2" ] && [ "$(PATH="$1:$PATH" command -v "$2")" = "$1/$2" ] \
+    || { echo "deploy-admin-token-recovery.test.sh: the $2 stub in $1 is not executable or not first on PATH" >&2; exit 1; }
+}
 
 awk '/^bp_run\(\) \{$/{on=1} on{print} on && /^\}$/{exit}' "$ROOT/deploy.sh" > "$TMP/run.sh"
 awk '/^bp_mask_ids\(\) \{$/{on=1} on{print} on && /^\}$/{exit}' "$ROOT/deploy.sh" >> "$TMP/run.sh"
 awk '/^SEED_PROFILE="\$\{BARKPARK_SEED_PROFILE:-clean\}"$/{on=1} on{print} on && /^fi$/{exit}' "$ROOT/deploy.sh" > "$TMP/pre.sh"
 awk '/^if \[ -n "\$RECOVERY_MINT" \]/{on=1} on{print} on && /^fi$/{exit}' "$ROOT/deploy.sh" > "$TMP/post.sh"
-grep -q 'docker run --rm --network host' "$TMP/run.sh" || { echo "FATAL: bp_run not found in deploy.sh"; exit 1; }
-grep -q RECOVERY_MINT=1 "$TMP/pre.sh" || { echo "FATAL: token block not found in deploy.sh"; exit 1; }
-grep -q 'bin/admin-token' "$TMP/post.sh" || { echo "FATAL: recovery block not found in deploy.sh"; exit 1; }
+grep -q 'docker run --rm --network host' "$TMP/run.sh" || { echo "FATAL: bp_run not found in deploy.sh" >&2; exit 1; }
+grep -q RECOVERY_MINT=1 "$TMP/pre.sh" || { echo "FATAL: token block not found in deploy.sh" >&2; exit 1; }
+grep -q 'bin/admin-token' "$TMP/post.sh" || { echo "FATAL: recovery block not found in deploy.sh" >&2; exit 1; }
 
-mkdir -p "$TMP/bin"
-cat > "$TMP/bin/docker" <<'DOCKER'
+mkdir -p "$TMP/bin" || fixture_failed "bin"
+cat > "$TMP/bin/docker" <<'DOCKER' || fixture_failed "fake docker"
 #!/usr/bin/env bash
 echo "$*" >> "$DOCKER_LOG"
 [ -n "${MINT_FAIL:-}" ] && { echo "admin-token: boom" >&2; exit 1; }
@@ -38,7 +45,8 @@ printf 'bp_admin_fake\n' > "$file"
 echo "Admin token id: 11111111-2222-3333-4444-555555555555"
 echo "Token written to $file (mode 0600). Id written to $file.id."
 DOCKER
-chmod +x "$TMP/bin/docker"
+chmod +x "$TMP/bin/docker" || fixture_failed "fake docker"
+stub_first "$TMP/bin" docker
 
 run() { # $1 = FRESH_ENV value; rest = extra env
   local fresh="$1"; shift
@@ -87,9 +95,9 @@ echo "operator list:"
 awk '/^bp_mask_ids\(\) \{$/{on=1} on{print} on && /^\}$/{exit}' "$ROOT/deploy.sh" > "$TMP/mask.sh"
 awk '/^bp_setup_token_id\(\) \{$/{on=1} on{print} on && /^\}$/{exit}' "$ROOT/deploy.sh" > "$TMP/resolve.sh"
 awk '/^ADMIN_TOKEN_ID_FILE="\$ADMIN_TOKEN_FILE\.id"$/{on=1} on{print} on && /^# ── end operator list ──$/{exit}' "$ROOT/deploy.sh" > "$TMP/list.sh"
-grep -q 'sed \$u -E' "$TMP/mask.sh" || { echo "FATAL: bp_mask_ids not found in deploy.sh"; exit 1; }
-grep -q 'BEGIN READ ONLY' "$TMP/resolve.sh" || { echo "FATAL: bp_setup_token_id not found in deploy.sh"; exit 1; }
-grep -q 'end operator list' "$TMP/list.sh" || { echo "FATAL: operator list block not found in deploy.sh"; exit 1; }
+grep -q 'sed \$u -E' "$TMP/mask.sh" || { echo "FATAL: bp_mask_ids not found in deploy.sh" >&2; exit 1; }
+grep -q 'BEGIN READ ONLY' "$TMP/resolve.sh" || { echo "FATAL: bp_setup_token_id not found in deploy.sh" >&2; exit 1; }
+grep -q 'end operator list' "$TMP/list.sh" || { echo "FATAL: operator list block not found in deploy.sh" >&2; exit 1; }
 
 # Synthetic fixtures only.
 TOKEN="bp_admin_synthetic-operator-list-fixture"
@@ -101,10 +109,10 @@ else
   HASH="$(printf '%s' "$TOKEN" | shasum -a 256 | cut -d' ' -f1)"
 fi
 
-mkdir -p "$TMP/opbin"
+mkdir -p "$TMP/opbin" || fixture_failed "opbin"
 # fake sudo: `sudo -u postgres env PGOPTIONS=... psql ... -d DB`, SQL on stdin.
 # It logs argv and the SQL, and answers from $ROWS ("one", "none", "two", "fail").
-cat > "$TMP/opbin/sudo" <<'SUDO'
+cat > "$TMP/opbin/sudo" <<'SUDO' || fixture_failed "fake sudo"
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "$SUDO_LOG"
 sql="$(cat)"
@@ -119,15 +127,18 @@ case "$ROWS" in
   two) echo "$FIX_ID"; echo "$FIX_OTHER" ;;
 esac
 SUDO
-chmod +x "$TMP/opbin/sudo"
+chmod +x "$TMP/opbin/sudo" || fixture_failed "fake sudo"
+stub_first "$TMP/opbin" sudo
 # sed shim: logs its argv, then runs the real sed, so a check can see that no
 # token id is ever in a command's arguments.
-REAL_SED="$(command -v sed)"
-printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> "$SED_LOG"\nexec "%s" "$@"\n' "$REAL_SED" > "$TMP/opbin/sed"
-chmod +x "$TMP/opbin/sed"
+REAL_SED="$(command -v sed)" && [ -n "$REAL_SED" ] || fixture_failed "no sed on PATH"
+printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> "$SED_LOG"\nexec "%s" "$@"\n' "$REAL_SED" > "$TMP/opbin/sed" \
+  && chmod +x "$TMP/opbin/sed" || fixture_failed "sed shim"
+stub_first "$TMP/opbin" sed
 if ! command -v sha256sum > /dev/null 2>&1; then
-  printf '#!/usr/bin/env bash\nexec shasum -a 256 "$@"\n' > "$TMP/opbin/sha256sum"
-  chmod +x "$TMP/opbin/sha256sum"
+  printf '#!/usr/bin/env bash\nexec shasum -a 256 "$@"\n' > "$TMP/opbin/sha256sum" \
+    && chmod +x "$TMP/opbin/sha256sum" || fixture_failed "sha256sum shim"
+  stub_first "$TMP/opbin" sha256sum
 fi
 
 # oprun FRESH ROWS ADMIN_TOKEN_ID [extra env...] — the block on $TMP/opapp/.env
@@ -141,7 +152,10 @@ oprun() {
     bash -c 'set -euo pipefail; ADMIN_TOKEN_ID="$SEED_ID"; . "$1"; . "$2"; . "$3"; echo "STATE=$OPERATOR_LIST"' \
     _ "$TMP/mask.sh" "$TMP/resolve.sh" "$TMP/list.sh" 2>&1
 }
-fresh_env() { rm -rf "${TMP:?}/opapp" "${TMP:?}/opetc"; mkdir -p "$TMP/opapp"; printf 'SECRET_KEY_BASE=x\nBARKPARK_SHAPE=solo\n' > "$TMP/opapp/.env"; }
+fresh_env() {
+  rm -rf "${TMP:?}/opapp" "${TMP:?}/opetc" && mkdir -p "$TMP/opapp" &&
+    printf 'SECRET_KEY_BASE=x\nBARKPARK_SHAPE=solo\n' > "$TMP/opapp/.env" || fixture_failed "fresh .env"
+}
 ids_line() { grep '^BARKPARK_OPERATOR_TOKEN_IDS=' "$TMP/opapp/.env" || true; }
 
 echo "fresh box, the setup token resolves:"
@@ -182,24 +196,24 @@ fresh_env
 out="$(oprun "" one "$ID" BARKPARK_SEED_ADMIN_TOKEN="$TOKEN")"
 check "an unarmed box keeps its .env (and its startup warning)" '[ -z "$(ids_line)" ] && [ ! -s "$TMP/sudo.log" ] && grep -q "^STATE=$" <<<"$out"'
 check "its id file is still written" '[ "$(cat "$TMP/opetc/admin-token.id")" = "$ID" ]'
-fresh_env; echo 'BARKPARK_OPERATOR_FAIL_CLOSED=1' >> "$TMP/opapp/.env"
+fresh_env; echo 'BARKPARK_OPERATOR_FAIL_CLOSED=1' >> "$TMP/opapp/.env" || fixture_failed "armed .env"
 out="$(oprun "" one "$ID")"
 check "an armed box gets the new admin token's id, as before" '[ "$(ids_line)" = "BARKPARK_OPERATOR_TOKEN_IDS=$ID" ]'
 check "without printing it" '! grep -q "$ID" <<<"$out"'
-fresh_env; printf 'BARKPARK_OPERATOR_FAIL_CLOSED=1\nBARKPARK_OPERATOR_TOKEN_IDS=%s\n' "$OTHER" >> "$TMP/opapp/.env"
+fresh_env; printf 'BARKPARK_OPERATOR_FAIL_CLOSED=1\nBARKPARK_OPERATOR_TOKEN_IDS=%s\n' "$OTHER" >> "$TMP/opapp/.env" || fixture_failed "armed .env"
 out="$(oprun "" one "$ID")"
 check "an armed box keeps the ids it has" '[ "$(ids_line)" = "BARKPARK_OPERATOR_TOKEN_IDS=$OTHER,$ID" ] && [ ! -e "$TMP/opapp/.env.bak" ]'
 check "no id is in sed's arguments" '[ -s "$TMP/sed.log" ] && ! grep -q "$ID\|$OTHER" "$TMP/sed.log"'
-fresh_env; printf 'BARKPARK_OPERATOR_TOKEN_IDS=%s\n' "$OTHER" >> "$TMP/opapp/.env"
+fresh_env; printf 'BARKPARK_OPERATOR_TOKEN_IDS=%s\n' "$OTHER" >> "$TMP/opapp/.env" || fixture_failed "armed .env"
 out="$(oprun "" one "$ID")"
 check "a box armed by its id list gets a re-run's new admin token id" '[ "$(grep -c "^BARKPARK_OPERATOR_TOKEN_IDS=" "$TMP/opapp/.env")" = 1 ] && [ "$(ids_line)" = "BARKPARK_OPERATOR_TOKEN_IDS=$OTHER,$ID" ]'
 check "without printing either id" '! grep -q "$ID\|$OTHER" <<<"$out"'
-fresh_env; printf 'BARKPARK_OPERATOR_TOKEN_IDS=" , "\n' >> "$TMP/opapp/.env"
+fresh_env; printf 'BARKPARK_OPERATOR_TOKEN_IDS=" , "\n' >> "$TMP/opapp/.env" || fixture_failed "armed .env"
 out="$(oprun "" one "$ID")"
 check "a blank id list does not count as armed" '[ "$(ids_line)" = "BARKPARK_OPERATOR_TOKEN_IDS=\" , \"" ]'
 
 echo "fresh box, the setup token does not resolve, the env file armed the list:"
-fresh_env; echo 'BARKPARK_OPERATOR_FAIL_CLOSED=1' >> "$TMP/opapp/.env"
+fresh_env; echo 'BARKPARK_OPERATOR_FAIL_CLOSED=1' >> "$TMP/opapp/.env" || fixture_failed "armed .env"
 out="$(oprun 1 none "$ID" BARKPARK_SEED_ADMIN_TOKEN="$TOKEN")"; rc=$?
 check "the seed's id goes on the list, as before" '[ "$rc" -eq 0 ] && [ "$(ids_line)" = "BARKPARK_OPERATOR_TOKEN_IDS=$ID" ] && grep -q "^STATE=set " <<<"$out"'
 check "and the run does not claim the list is unset" '! grep -q "stays unset" <<<"$out" && ! grep -q "$ID" <<<"$out"'
@@ -210,11 +224,13 @@ echo "first install stopped between the .env write and the list step:"
 # must still set the list, as the fresh box it is. A .env without the marker
 # (a box installed earlier) is untouched, as before.
 awk '/^FRESH_ENV=""$/{on=1} on{print} on && /^fi$/{exit}' "$ROOT/deploy.sh" > "$TMP/env.sh"
-grep -q 'Generating .env' "$TMP/env.sh" || { echo "FATAL: .env block not found in deploy.sh"; exit 1; }
+grep -q 'Generating .env' "$TMP/env.sh" || { echo "FATAL: .env block not found in deploy.sh" >&2; exit 1; }
 # The .env block's `sed -i EXPR FILE` is GNU sed; this shim runs it on BSD sed too.
-mkdir -p "$TMP/envbin"
-printf '#!/usr/bin/env bash\nif [ "$1" = -i ]; then "%s" "$2" "$3" > "$3.new" && cat "$3.new" > "$3" && rm -f "$3.new"; else exec "%s" "$@"; fi\n' "$REAL_SED" "$REAL_SED" > "$TMP/envbin/sed"
-chmod +x "$TMP/envbin/sed"
+mkdir -p "$TMP/envbin" || fixture_failed "envbin"
+printf '#!/usr/bin/env bash\nif [ "$1" = -i ]; then "%s" "$2" "$3" > "$3.new" && cat "$3.new" > "$3" && rm -f "$3.new"; else exec "%s" "$@"; fi\n' "$REAL_SED" "$REAL_SED" > "$TMP/envbin/sed" \
+  || fixture_failed "BSD sed -i shim"
+chmod +x "$TMP/envbin/sed" || fixture_failed "BSD sed -i shim"
+stub_first "$TMP/envbin" sed
 # envrun ROWS ADMIN_TOKEN_ID STOP [extra env...] — the .env block on $TMP/opapp,
 # then, unless STOP is set, the list block; STOP ends the run with a failure.
 envrun() {
@@ -227,7 +243,7 @@ envrun() {
     bash -c 'set -euo pipefail; . "$1"; [ -z "$STOP" ] || { echo "seed failed"; exit 1; }; ADMIN_TOKEN_ID="$SEED_ID"; . "$2"; . "$3"; . "$4"; echo "STATE=$OPERATOR_LIST"' \
     _ "$TMP/env.sh" "$TMP/mask.sh" "$TMP/resolve.sh" "$TMP/list.sh" < /dev/null 2>&1
 }
-rm -rf "${TMP:?}/opapp" "${TMP:?}/opetc"; mkdir -p "$TMP/opapp"
+rm -rf "${TMP:?}/opapp" "${TMP:?}/opetc" && mkdir -p "$TMP/opapp" || fixture_failed "empty opapp"
 out="$(envrun one "" 1 BARKPARK_SEED_ADMIN_TOKEN="$TOKEN")"; rc=$?
 check "the first run fails after writing the .env" '[ "$rc" -ne 0 ] && grep -q "^DATABASE_URL=" "$TMP/opapp/.env" && [ -z "$(ids_line)" ]'
 check "it leaves the fresh-install marker" '[ -e "$TMP/opapp/.env.installing" ]'
@@ -238,17 +254,17 @@ check "the re-run lists exactly the setup token's id" '[ "$(ids_line)" = "BARKPA
 check "the re-run resolves it by hash, read-only" 'grep -q "default_transaction_read_only=on" "$TMP/sudo.log" && grep -q "^BEGIN READ ONLY;$" "$TMP/sql.log"'
 check "the re-run prints no id and no token" '! grep -q "$ID\|$TOKEN" <<<"$out" && ! grep -q "$ID\|$TOKEN" "$TMP/sed.log"'
 check "the list step removes the marker" '[ ! -e "$TMP/opapp/.env.installing" ]'
-cp "$TMP/opapp/.env" "$TMP/env.armed"
+cp "$TMP/opapp/.env" "$TMP/env.armed" || fixture_failed "env.armed copy"
 out="$(envrun one "" "" BARKPARK_SEED_ADMIN_TOKEN="$TOKEN")"; rc=$?
 check "a later re-run is an installed box's re-run" '[ "$rc" -eq 0 ] && ! grep -q "first install that stopped early" <<<"$out" && ! grep -q PGOPTIONS "$TMP/sudo.log" && [ "$(ids_line)" = "BARKPARK_OPERATOR_TOKEN_IDS=$ID" ]'
 
 echo "a first install that runs through:"
-rm -rf "${TMP:?}/opapp" "${TMP:?}/opetc"; mkdir -p "$TMP/opapp"
+rm -rf "${TMP:?}/opapp" "${TMP:?}/opetc" && mkdir -p "$TMP/opapp" || fixture_failed "empty opapp"
 out="$(envrun one "$ID" "" BARKPARK_SEED_ADMIN_TOKEN="$TOKEN")"; rc=$?
 check "it sets the list and leaves no marker" '[ "$rc" -eq 0 ] && [ "$(ids_line)" = "BARKPARK_OPERATOR_TOKEN_IDS=$ID" ] && [ ! -e "$TMP/opapp/.env.installing" ]'
 
 echo "an old .env without the marker:"
-fresh_env; cp "$TMP/opapp/.env" "$TMP/env.before"
+fresh_env; cp "$TMP/opapp/.env" "$TMP/env.before" || fixture_failed "env.before copy"
 out="$(envrun one "$ID" "" BARKPARK_SEED_ADMIN_TOKEN="$TOKEN")"; rc=$?
 check "an unarmed box keeps its .env byte for byte" '[ "$rc" -eq 0 ] && cmp -s "$TMP/env.before" "$TMP/opapp/.env" && grep -q "^STATE=$" <<<"$out"'
 check "it is not treated as fresh and the lookup does not run" '! grep -q "first install that stopped early" <<<"$out" && ! grep -q PGOPTIONS "$TMP/sudo.log" && [ ! -e "$TMP/opapp/.env.installing" ]'
@@ -258,5 +274,4 @@ masked="$(printf 'Admin token id: %s\n  To give this token platform operator acc
 check "the id is masked" '! grep -q "$ID" <<<"$masked" && grep -q "^Admin token id: <id, kept on the box>$" <<<"$masked"'
 check "the hint is dropped and other lines pass through" '! grep -q "To give this token" <<<"$masked" && ! grep -q "and restart\.$" <<<"$masked" && grep -q "^Seeded welcome paper$" <<<"$masked"'
 
-if [ "$fails" -ne 0 ]; then echo "deploy-admin-token-recovery: $fails failed"; exit 1; fi
-echo "deploy-admin-token-recovery: all checks passed"
+harness_finish "deploy-admin-token-recovery.test.sh"

@@ -1,28 +1,24 @@
 #!/usr/bin/env bash
 # Hermetic regression: exercise the real gate with copies of committed goldens.
+# Fixture steps run under set -e, so a failed copy or write stops the run.
 set -euo pipefail
+. "$(dirname "${BASH_SOURCE[0]}")/lib/harness.sh"
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-TMP="$(mktemp -d "${TMPDIR:-/tmp}/pd-parity-completeness.XXXXXX")"
-# Recoverable local cleanup; disposable CI runners need no trash installation.
-trap 'if command -v trash >/dev/null 2>&1; then trash "$TMP"; else echo "Test tree retained: $TMP"; fi' EXIT
+harness_tmpdir pd-parity-completeness || exit 1
 mkdir -p "$TMP/scripts" "$TMP/api/lib/barkpark/portable_doc/render" \
   "$TMP/api/test/support/fixtures/pd-parity"
 cp -f "$ROOT/scripts/pd-parity-completeness.sh" "$TMP/scripts/"
 cp -f "$ROOT"/api/test/support/fixtures/pd-parity/*.golden.json \
   "$TMP/api/test/support/fixtures/pd-parity/"
 COMPOSE="$TMP/api/lib/barkpark/portable_doc/render/compose.ex"
-checks=0
-failures=0
 run() {
   local label="$1" expected="$2" needle="$3" output rc=0
   output="$(bash "$TMP/scripts/pd-parity-completeness.sh" 2>&1)" || rc=$?
-  checks=$((checks + 1))
   if [ "$rc" -eq "$expected" ] && [[ "$output" == *"$needle"* ]]; then
-    echo "PASS: $label (exit $rc)"
+    ok "$label (exit $rc)"
   else
-    echo "FAIL: $label (expected exit $expected and '$needle', got $rc)"
-    printf '%s\n' "$output"
-    failures=$((failures + 1))
+    printf '%s\n' "$output" >&2
+    bad "$label (expected exit $expected and '$needle', got $rc)"
   fi
 }
 baseline() {
@@ -117,5 +113,4 @@ def compose_block(%{"type" => t}, _style)
     ], do: nil
 EX
 run 'new guarded dispatch in actual source requires a golden' 1 'no golden fixture for in-scope type(s): new-guard'
-echo "$checks checks, $failures failures"
-[ "$failures" -eq 0 ]
+harness_finish "pd-parity-completeness.test.sh"

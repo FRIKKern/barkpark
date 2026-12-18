@@ -1,16 +1,23 @@
 #!/usr/bin/env bash
 # Run the sweep's workflow step against a stub GitHub API. No network or token is needed.
+# Fail-fast: the first failed check stops the run. fail prints the last sweep
+# run's stderr and the FAIL line on stderr, then exits 1 with the summary.
 set -euo pipefail
+. "$(dirname "${BASH_SOURCE[0]}")/lib/harness.sh"
 cd "$(dirname "$0")/.."
 
-fail() { echo "FAIL: $*" >&2; exit 1; }
+fail() {
+  if [ -n "${TMP:-}" ] && [ -s "$TMP/sweep.err" ]; then cat "$TMP/sweep.err" >&2; fi
+  bad "$*"
+  harness_finish "supersede-sweep.test.sh"
+}
 group="\${{ github.ref == 'refs/heads/main' && github.sha || github.event_name == 'pull_request' && github.run_attempt == '1' && github.ref || format('{0}-{1}-{2}', github.ref, github.event.pull_request.head.sha, github.run_attempt) }}"
 cancel="\${{ github.ref != 'refs/heads/main' }}"
 for workflow in elixir cloud console-harness; do
   concurrency=$(awk '/^concurrency:/{in_group=1; next} /^[^ ]/{in_group=0} in_group' ".github/workflows/$workflow.yml")
   grep -Fxq "  group: $workflow-$group" <<< "$concurrency" || fail "$workflow concurrency group"
   grep -Fxq "  cancel-in-progress: $cancel" <<< "$concurrency" || fail "$workflow cancel-in-progress"
-  echo "ok - $workflow supersedes first-attempt PR runs by ref, isolates reruns and preserves main concurrency"
+  ok "$workflow supersedes first-attempt PR runs by ref, isolates reruns and preserves main concurrency"
 done
 
 wf=.github/workflows/supersede-sweep.yml
@@ -22,7 +29,7 @@ grep -Fxq '    if: github.event.pull_request.head.repo.full_name == github.repos
 perms=$(awk '/^permissions:/{p=1; next} /^[^ ]/{p=0} p' "$wf")
 [[ "$perms" == $'  actions: write\n  contents: read' ]] || fail "permissions must be exactly actions: write, contents: read"
 ! grep -E 'secrets\.' "$wf" || fail "only GITHUB_TOKEN"
-echo 'ok - sweep job: no checkout, runner from vars.SWEEP_RUNNER with a hosted default, fork guard, minimal permissions'
+ok 'sweep job: no checkout, runner from vars.SWEEP_RUNNER with a hosted default, fork guard, minimal permissions'
 
 sweep=$(awk '/^        run: \|$/{in_run=1; next} in_run && /^          /{print substr($0,11); next} in_run && NF{exit}' "$wf")
 [[ -n "$sweep" ]] || fail "could not extract the sweep step"
@@ -30,9 +37,10 @@ sweep=$(awk '/^        run: \|$/{in_run=1; next} in_run && /^          /{print s
 export REPO=owner/repo PR_NUMBER=42 HEAD_BRANCH=feature/pr GITHUB_RUN_ID=26
 export OLD_SHA=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 export LIVE_SHA=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
-CANCEL_LOG=$(mktemp)
+harness_tmpdir supersede-sweep || exit 1
+CANCEL_LOG="$TMP/cancel.log"
+: > "$CANCEL_LOG" || exit 1
 export CANCEL_LOG
-trap 'rm -f "$CANCEL_LOG"' EXIT
 
 # Each status listing N returns runs N1..N7 (any workflow):
 #   N1 old head, this repo, pull_request, this branch  -> cancel
@@ -106,30 +114,40 @@ gh() {
 }
 sleep() { :; }
 export -f gh sleep
-bash -c "$sweep"
+# run_sweep [VAR=value ...]: run the sweep step. Its stderr (one note per cancel
+# request) goes to $TMP/sweep.err: a pass prints it on stdout, fail on stderr.
+run_sweep() { env "$@" bash -c "$sweep" 2>"$TMP/sweep.err"; }
+# The sweep must see the stub gh, never the real one on PATH.
+[ "$(env bash -c 'type -t gh')" = function ] || { echo "supersede-sweep.test.sh: the gh stub is not visible to the sweep" >&2; exit 1; }
+
+rc=0
+run_sweep || rc=$?
+[[ "$rc" -eq 0 ]] || fail "expected the sweep to exit 0, got $rc"
+cat "$TMP/sweep.err"
 
 [[ "$(sed -n 's/^list //p' "$CANCEL_LOG")" == $'1\n2\n3\n4\n5' ]] || fail "expected queued, in_progress, waiting, requested and pending"
-echo 'ok - lists queued, in-progress, waiting, requested and pending PR runs of every workflow'
+ok 'lists queued, in-progress, waiting, requested and pending PR runs of every workflow'
 stale_runs=$'11\n16\n21\n31\n36\n41\n46\n51\n56'
 [[ "$(sed -n 's/^cancel //p' "$CANCEL_LOG" | sort -u)" == "$stale_runs" ]] \
   || fail "expected only old-head pull_request runs of this branch and repository, never the sweep's own run"
-echo 'ok - spares the live head, forks, push and merge-queue runs, other branches and its own run'
+ok 'spares the live head, forks, push and merge-queue runs, other branches and its own run'
 [[ "$(grep -Fxc 'cancel 11' "$CANCEL_LOG")" == 2 ]] || fail "expected a retry after a transient cancellation failure"
 [[ "$(grep -Fxc 'cancel 21' "$CANCEL_LOG")" == 1 ]] || fail "expected an already completed run to settle without a retry"
-echo 'ok - retries transient failures and accepts a run that already completed'
+ok 'retries transient failures and accepts a run that already completed'
 
 : > "$CANCEL_LOG"
 rc=0
-FAIL_FIRST_CANCEL=1 bash -c "$sweep" || rc=$?
+run_sweep FAIL_FIRST_CANCEL=1 || rc=$?
+cat "$TMP/sweep.err"
 [[ "$rc" -ne 0 ]] || fail "expected a permanent cancellation failure to make the sweep fail"
 [[ "$(grep -Fxc 'cancel 11' "$CANCEL_LOG")" == 4 ]] || fail "expected all retries on the first run"
 [[ "$(sed -n 's/^cancel //p' "$CANCEL_LOG" | sort -u)" == "$stale_runs" ]] || fail "expected later stale runs to be cancelled despite the first failure"
-echo 'ok - sweeps later runs and exits non-zero when the first cancellation keeps failing'
+ok 'sweeps later runs and exits non-zero when the first cancellation keeps failing'
 
 : > "$CANCEL_LOG"
 rc=0
-LIVE_HEAD_BAD=1 bash -c "$sweep" 2>/dev/null || rc=$?
+run_sweep LIVE_HEAD_BAD=1 || rc=$?
 [[ "$rc" -ne 0 ]] || fail "expected an unreadable live head to fail the sweep"
 ! grep -q '^cancel ' "$CANCEL_LOG" || fail "nothing may be cancelled without a live head"
-echo 'ok - cancels nothing and fails when the live head cannot be read'
-echo '9 scenarios passed'
+ok 'cancels nothing and fails when the live head cannot be read'
+harness_finish "supersede-sweep.test.sh"
