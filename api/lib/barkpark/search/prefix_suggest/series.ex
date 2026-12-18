@@ -105,12 +105,14 @@ defmodule Barkpark.Search.PrefixSuggest.Series do
         limit: ^@candidates,
         select: %{id: d.id, updated_at: d.updated_at}
       )
-      |> select_merge(^%{series: series_text(hidden)})
+      |> select_merge(^%{series: series_text(hidden), series_key: series_key(hidden)})
 
-    # One row per series text, the most recently updated document carrying it.
+    # One row per distinct readable series value tuple, the most recently updated
+    # document carrying it — preserves individual value boundaries (e.g.
+    # "Nord-Krim" vs ["Nord", "Krim"]) while still collapsing identical series.
     distinct_series =
       from(c in subquery(candidates),
-        distinct: c.series,
+        distinct: [c.series, c.series_key],
         order_by: [desc: c.updated_at, desc: c.id],
         select: %{id: c.id, series: c.series}
       )
@@ -143,6 +145,37 @@ defmodule Barkpark.Search.PrefixSuggest.Series do
           d.type
         )
       )
+
+  # Distinct key preserving individual value boundaries across readable series keys.
+  defp series_key(hidden) when hidden == %{} do
+    dynamic(
+      [d],
+      fragment(
+        "jsonb_build_array(? -> 'series', ? -> 'Series', ? -> 'seriesTitle', ? -> 'SeriesTitle', ? -> 'seriesName', ? -> 'SeriesName')",
+        d.content,
+        d.content,
+        d.content,
+        d.content,
+        d.content,
+        d.content
+      )
+    )
+  end
+
+  defp series_key(hidden) do
+    dynamic(
+      [d],
+      fragment(
+        """
+        (SELECT jsonb_build_array(c -> 'series', c -> 'Series', c -> 'seriesTitle', c -> 'SeriesTitle', c -> 'seriesName', c -> 'SeriesName')
+         FROM (SELECT (? - ARRAY(SELECT jsonb_array_elements_text(coalesce(?::jsonb -> ?, '[]'::jsonb)))) AS c) s)
+        """,
+        d.content,
+        type(^hidden, :map),
+        d.type
+      )
+    )
+  end
 
   # One catalog read serves the type gate and `hidden_keys/2`: the read the
   # search's gate makes. A caller who passes the gate reads every type, so

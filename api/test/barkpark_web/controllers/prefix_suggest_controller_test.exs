@@ -468,5 +468,21 @@ defmodule BarkparkWeb.PrefixSuggestControllerTest do
       assert result(ctx.path_a, q: "har", type: "memo") == []
       refute result(ctx.path_a, q: "har", type: "book") == []
     end
+
+    test "SQL deduplication preserves individual series value boundaries (Nord-Krim vs [Nord, Krim])",
+         ctx do
+      publish!(ctx.scope_a, "book", "nk-older", %{
+        "displayName" => "Older Nord-Krim",
+        "Series" => "Nord-Krim"
+      })
+
+      publish!(ctx.scope_a, "book", "nk-newer", %{
+        "displayName" => "Newer split series",
+        "Series" => ["Nord", "Krim"]
+      })
+
+      hits = result(ctx.path_a, q: "nord krim", fields: "series")
+      assert Enum.any?(hits, &(&1["field"] == "series" and &1["text"] == "Nord-Krim"))
+    end
   end
 end
