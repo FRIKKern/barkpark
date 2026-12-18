@@ -1,7 +1,7 @@
 <!-- doc-tier: agent | canonical-for: schema-field-reference | budget: 2400tok -->
 # Schema reference
 
-Every key a schema may declare when you `POST /v1/schemas/:dataset` (or `bp schema apply`), what each field `type` means, and what the server checks. The four nested v2 types, stored value shapes and `flat_mode` are detailed in [schema-v2.md](schema-v2.md).
+Every key a schema may declare when you `POST /v1/schemas/:dataset` (or `bp schema apply`), what each field `type` means, and what the server checks. Nested v2 types, value shapes and `flat_mode`: [schema-v2.md](schema-v2.md). From Sanity: [sanity-schema.md](sanity-schema.md).
 
 ## The schema object
 
@@ -20,8 +20,8 @@ A top-level `validations` list is read by `parse/2` but not cast, so it is not s
 | `title`, `description` | Label and help text in Studio. |
 | `validation` | Rules, see [Validation](#validation). |
 | `visibleWhen` | `{field, operator, value?, scope?}`. Operators and `valueField`: [schema-cross-validations.md](schema-cross-validations.md). An unknown operator means visible. `field` is a dotted path; `scope` is `document` (default) or `parent` (the enclosing object or array item; refused 422 on a top-level field of a document schema, allowed on a `kind: "object"` schema's own fields, which read the object where the type is used). `{all|any|one: [...]}` combine predicates and may nest, as in `cross_validations`; each predicate carries its own `scope`. Hidden fields are still validated. |
-| `hidden` | `true` hides the field in Studio whatever `visibleWhen` says. The stored value stays: a save writes only the fields the form posts, so the hidden value is kept. Only the literal `true` counts; for a condition use `visibleWhen`. Hidden fields are still validated and still returned by the API. |
-| `readOnly` | `true`, or a `visibleWhen`-shaped predicate (read-only while it holds; `_createdAt` etc. too). Non-admin API writes, top-level only. |
+| `hidden` | `true`, or a `visibleWhen`-shaped predicate (hidden while it holds), hides the field in Studio whatever `visibleWhen` says. A save writes only the posted fields, so the stored value stays. Hidden fields are still validated and returned by the API. |
+| `readOnly` | `true`, or that predicate (read-only while it holds; `_createdAt` etc. too). Non-admin API writes, top-level only. An unknown operator is refused. |
 | `group` | The schema `groups` tab this field sits on (or a composite's `groups` tab). |
 | `surface` | `body` or `sidebar`; anything else is refused. Metadata only. |
 | `encrypted`, `private`, `visibility`, `readable_by` | Encryption at rest and per-field read visibility. |
@@ -37,7 +37,7 @@ The `builtin_field_types/0` list in `Barkpark.Content.Schema`. "No value check" 
 |---|---|
 | `string` | One line of text. |
 | `text` | Multi-line text; `rows` sets the textarea height (default 3). |
-| `number`, `integer`, `float` | Numeric input. `min`/`max` compare the value (v2 schemas only). |
+| `number`, `integer`, `float` | Numeric input. `min`/`max` compare the value. |
 | `boolean` | Checkbox. |
 | `date`, `datetime`, `time` | Datetime picker for `datetime`; no value check. |
 | `color` | Colour picker. |
@@ -73,8 +73,8 @@ The `builtin_field_types/0` list in `Barkpark.Content.Schema`. "No value check" 
 | Key | Effect |
 |---|---|
 | `required` | `true` fails on `null` or `""` only. An empty list or map passes; use `min: 1` on an `arrayOf`. A `localizedText` needs text in at least one language; its `pattern`/`min`/`max` apply to each language at `/field/<lang>`. A bare `required` on the field (outside `validation`) is refused 422. |
-| `min`, `max` | String: character count (an empty string skips `min`). Number: the value, v2 schemas only. `arrayOf`: item count. Non-number bounds are ignored. |
-| `pattern` | Regex the string must match. Skipped for empty or non-string values; an invalid regex is ignored. |
+| `min`, `max` | String: character count (an empty string skips `min`). Number: the value. `arrayOf`: item count. Non-number bounds are ignored. |
+| `pattern` | PCRE regex the string must match; empty values skip it. Save refuses one that does not compile or tops 1000 bytes. A match past a step limit fails. |
 | `unique` | `true` on an `arrayOf`: no two items with the same `_ref` or value. |
 | `message` | Replaces the wording of every finding the map produces with one finding, code `custom`. |
 | `level` | `error` (default), `warning` or `info`. `warning` and `info` never block. Any other value counts as `error`. |
@@ -83,7 +83,7 @@ The `builtin_field_types/0` list in `Barkpark.Content.Schema`. "No value check" 
 
 Where findings go: Studio blocks publish on errors and shows warnings. API writes return them as `warnings` (code `schema_validation`) unless the dataset is listed in `BARKPARK_SCHEMA_ENFORCE_DATASETS`, where errors refuse the write with 422 `validation_failed`.
 
-A flat schema (no `composite`, `arrayOf`, `codelist`, `localizedText`, structured `image`/`file`, or object blocks) checks top-level fields only and never range-checks numbers.
+A flat schema (no `composite`, `arrayOf`, `codelist`, `localizedText`, structured `image`/`file`, object blocks or number rule) checks top-level fields only.
 
 ## Cross-field rules
 

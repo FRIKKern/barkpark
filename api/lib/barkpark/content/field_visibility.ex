@@ -21,8 +21,9 @@ defmodule Barkpark.Content.FieldVisibility do
         }
       }
 
-  Supported operators: `eq`, `neq`, `in`, `empty`, `non_empty`, `starts_with`,
-  and the count family `count_eq`, `count_neq`, `count_gt`, `count_lt` (Gyldendal
+  Supported operators (`operators/0`): `eq`, `neq`, `in`, `empty`, `non_empty`,
+  `starts_with`, `truthy`, `falsy` (Sanity's `!!parent.x` and `!parent.x`:
+  `nil`, `false`, `""`, `0` and an empty list are falsy), and the count family `count_eq`, `count_neq`, `count_gt`, `count_lt` (Gyldendal
   parity E1.5 — Sanity's `hidden: ({parent}) => parent.banners?.length !== 2`
   becomes `{"field": "banners", "operator": "count_neq", "value": 2}` read as
   "visible when …"; a list counts its rows, a map its keys, nil/"" count 0).
@@ -50,6 +51,11 @@ defmodule Barkpark.Content.FieldVisibility do
   `"hidden": true` on a field hides it whatever `visibleWhen` says: the field
   keeps its stored value, the Studio form does not draw it, and the save path
   merges the posted fields into the stored content, so the value survives.
+  `"hidden"` may also be a predicate of the same shape: the field is hidden
+  while it holds (task-3e869c5cf35966c0), Sanity's
+  `hidden: ({parent}) => parent.kind !== "url"` written as
+  `{"field": "kind", "operator": "neq", "value": "url", "scope": "parent"}`.
+  `readOnly` takes the same predicate (`Barkpark.Content.ReadOnlyFields`).
 
   `{"all": [...]}` and `{"any": [...]}` combine predicates, the shape
   `cross_validations` rules use, and may nest. Sanity's
@@ -78,14 +84,19 @@ defmodule Barkpark.Content.FieldVisibility do
   predicate reads. With no parent (a top-level field) it reads the document.
   """
   def visible?(field, doc, parent) when is_map(doc) do
-    if hidden?(field) do
-      false
-    else
-      case extract_visible_when(field) do
-        nil -> true
-        %{} = cond -> holds?(cond, doc, parent)
-        _ -> true
-      end
+    cond do
+      hidden?(field) ->
+        false
+
+      hidden_now?(field, doc, parent) ->
+        false
+
+      true ->
+        case extract_visible_when(field) do
+          nil -> true
+          %{} = cond -> holds?(cond, doc, parent)
+          _ -> true
+        end
     end
   end
 
@@ -107,6 +118,36 @@ defmodule Barkpark.Content.FieldVisibility do
   end
 
   def hidden?(_), do: false
+
+  @doc """
+  The predicate of a conditional `hidden` (a non-empty map), or `nil`. The
+  field is hidden while the predicate holds; `visible?/3` evaluates it.
+  `hidden?/1` stays `false` for such a field, because it is not always hidden.
+  """
+  def hidden_condition(field) when is_map(field) do
+    raw = Map.get(field, :raw)
+
+    value =
+      Map.get(field, "hidden") || Map.get(field, :hidden) ||
+        if(is_map(raw), do: Map.get(raw, "hidden"))
+
+    if is_map(value) and map_size(value) > 0, do: value
+  end
+
+  def hidden_condition(_), do: nil
+
+  defp hidden_now?(field, doc, parent) do
+    case hidden_condition(field) do
+      nil -> false
+      pred -> holds?(pred, doc, parent)
+    end
+  end
+
+  @operators ~w(eq neq in empty non_empty starts_with truthy falsy
+                count_eq count_neq count_gt count_lt gt gte lt lte)
+
+  @doc "The operators a predicate leaf may name."
+  def operators, do: @operators
 
   @doc "The map a predicate's path starts from: the parent for `\"scope\": \"parent\"`."
   def scope_root(cond, doc, parent) do
@@ -251,6 +292,11 @@ defmodule Barkpark.Content.FieldVisibility do
   defp apply_op("empty", _, _), do: false
   defp apply_op("non_empty", v, e), do: not apply_op("empty", v, e)
 
+  # A path through a list gives its leaf values: truthy when any row is.
+  defp apply_op("truthy", values, _) when is_list(values), do: Enum.any?(values, &truthy?/1)
+  defp apply_op("truthy", value, _), do: truthy?(value)
+  defp apply_op("falsy", value, e), do: not apply_op("truthy", value, e)
+
   defp apply_op("starts_with", v, prefix)
        when is_binary(v) and is_binary(prefix),
        do: String.starts_with?(v, prefix)
@@ -300,4 +346,7 @@ defmodule Barkpark.Content.FieldVisibility do
   defp count_of(list) when is_list(list), do: length(list)
   defp count_of(%{} = m), do: map_size(m)
   defp count_of(_), do: 0
+
+  defp truthy?(value) when is_number(value), do: value != 0
+  defp truthy?(value), do: value not in [nil, false, ""]
 end
