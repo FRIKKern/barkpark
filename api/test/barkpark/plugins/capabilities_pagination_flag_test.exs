@@ -576,6 +576,8 @@ defmodule Barkpark.Plugins.CapabilitiesPaginationFlagTest do
       {:top_n, "typeahead, ≤20 suggestions — a ranked head, not a set"},
     "BarkparkWeb.V1.MediaController.search_suggestions" =>
       {:top_n, "typeahead, ≤20 suggestions — a ranked head, not a set"},
+    "BarkparkWeb.PrefixSuggestController.suggest" =>
+      {:top_n, "type-ahead, ≤20 suggestions — a ranked head, not a set"},
     "BarkparkWeb.QueryController.related" =>
       {:top_n, "a ranked related-documents head, not a set"},
     "BarkparkWeb.QueryController.tag_docs" =>

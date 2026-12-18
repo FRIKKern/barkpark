@@ -102,6 +102,12 @@ ExUnit.start(
     #
     #     mix test --include groq_bench test/barkpark_web/controllers/groq_bench_test.exs
     :groq_bench,
+    # The suggest benchmark (task-80c016030f4a4657) seeds 30,000 books and
+    # times the type-ahead keystrokes; it prints p50/p95/p99 and asserts the
+    # p95. Run it on purpose:
+    #
+    #     mix test --include suggest_bench test/barkpark_web/controllers/prefix_suggest_bench_test.exs
+    :suggest_bench,
     # Plugin tests 3 and 4 (decision 0020). Each has its own CI step: the
     # core-boundary ratchet in elixir.yml, the per-plugin removal boot in
     # elixir-nightly.yml. The boot restarts the app once per plugin, which no

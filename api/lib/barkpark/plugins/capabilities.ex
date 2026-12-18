@@ -2656,22 +2656,8 @@ defmodule Barkpark.Plugins.Capabilities do
       # -> "admin". `scoped_prefix` is set ONLY where router.ex actually
       # mounts a `/w/:workspace_slug/p/:project_slug` mirror — settings,
       # synonym-preview, promote and reindex have none.
-      core_cmd(
-        "search.suggestions",
-        "search",
-        "suggestions",
-        "Typeahead suggestions for a document search box — recent/popular/nohits queries.",
-        "GET",
-        "/v1/data/search/:dataset/suggestions",
-        "none",
-        args: [
-          arg("q", false, "string", "Partial query to filter suggestions (optional).")
-        ],
-        flags: [flag("limit", "int", "Max suggestions per bucket (default 8, max 20).")],
-        writes: false,
-        default_output: "table",
-        scoped_prefix: "/w/:workspace_slug/p/:project_slug"
-      ),
+      Barkpark.Plugins.Capabilities.SearchSuggestCommands.suggestions(),
+      Barkpark.Plugins.Capabilities.SearchSuggestCommands.suggest(),
       core_cmd(
         "search.interaction",
         "search",

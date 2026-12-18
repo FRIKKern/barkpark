@@ -3714,12 +3714,12 @@ defmodule BarkparkWeb.Router do
   # CONTEXT task. The flat routes below remain the back-compat alias.
   scope "/w/:workspace_slug/p/:project_slug", BarkparkWeb do
     pipe_through(:scoped_api)
-
-    # Public reads (mirror of /v1/data public scope)
+    # Public reads (mirror of /v1/data public scope; suggest is scoped-only, #23007)
     get("/v1/data/search/:dataset/suggestions", SearchController, :search_suggestions)
     post("/v1/data/search/:dataset/interaction", SearchController, :search_interaction)
     post("/v1/data/search/:dataset/correction", SearchController, :correction)
     get("/v1/data/search/:dataset", SearchController, :search)
+    get("/v1/data/suggest/:dataset", PrefixSuggestController, :suggest)
     get("/v1/search/:dataset", FederatedSearchController, :search)
   end
 
