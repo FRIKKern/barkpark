@@ -24,8 +24,20 @@ defmodule Barkpark.Media.Delivery.Urls do
   # A transform URL names its whole output: the blob at a path is written once,
   # and every parameter, the watermark and the stored focal point are in the
   # cache key. 30 days, not `immutable`: a focal-point or visibility change
-  # reuses the URL, so an edge copy must still expire.
+  # reuses the URL. The origin records every public transform URL it answers
+  # (`TransformUrls.record/2`) and such a change purges each one from the CDN
+  # (`Cdn.invalidation_paths/1`, #23095).
   @transform_cache "public, max-age=2592000"
+
+  # A public transform URL the origin could not record (the asset's list is
+  # full) can never be purged, so a shared cache must revalidate it on every
+  # use: the 304 is cheap, and a visibility change answers 403 at once.
+  @transform_unrecorded_cache "public, no-cache"
+
+  # A transform answer no shared cache may keep: a signed URL (its signature is
+  # a credential, and the purge never names it) or bytes made for an asset
+  # whose focal point or visibility changed while they rendered.
+  @transform_private_cache "private, no-store"
 
   @doc "Original binary URL (WoodWing `originalUrl`)."
   @spec original_url(%MediaFile{}, keyword()) :: String.t()
@@ -144,22 +156,46 @@ defmodule Barkpark.Media.Delivery.Urls do
   lifetime for public assets: `#{@transform_cache}`, a strong ETag and a 304
   on a matching `If-None-Match`. A non-public asset gets `#{@no_store_cache}`
   and no ETag.
+
+  `cache:` picks the public answer's lifetime:
+
+    * `:shared` (the default) — `#{@transform_cache}`, for a URL the CDN purge
+      reaches (`TransformUrls.record/2` answered `:ok`);
+    * `:unrecorded` — `#{@transform_unrecorded_cache}`, for a URL it cannot
+      reach (`:full`), so a shared cache revalidates it;
+    * `:private` — `#{@transform_private_cache}` and no ETag, for a signed URL
+      or bytes rendered before a focal-point or visibility change.
   """
-  @spec put_transform_cache_headers(Plug.Conn.t(), String.t(), String.t() | nil) ::
+  @spec put_transform_cache_headers(Plug.Conn.t(), String.t(), String.t() | nil, keyword()) ::
           Plug.Conn.t()
-  def put_transform_cache_headers(conn, full_path, "public") do
+  def put_transform_cache_headers(conn, full_path, visibility, opts \\ [])
+
+  def put_transform_cache_headers(conn, full_path, "public", opts) do
+    case Keyword.get(opts, :cache, :shared) do
+      :private ->
+        Plug.Conn.put_resp_header(conn, "cache-control", @transform_private_cache)
+
+      :unrecorded ->
+        put_public_transform_headers(conn, full_path, @transform_unrecorded_cache)
+
+      :shared ->
+        put_public_transform_headers(conn, full_path, @transform_cache)
+    end
+  end
+
+  def put_transform_cache_headers(conn, full_path, visibility, _opts),
+    do: put_file_cache_headers(conn, full_path, visibility)
+
+  defp put_public_transform_headers(conn, full_path, cache_control) do
     etag = etag_for(full_path)
 
     conn =
       conn
-      |> Plug.Conn.put_resp_header("cache-control", @transform_cache)
+      |> Plug.Conn.put_resp_header("cache-control", cache_control)
       |> Plug.Conn.put_resp_header("etag", etag)
 
     if if_none_match_hit?(conn, etag), do: Plug.Conn.send_resp(conn, 304, ""), else: conn
   end
-
-  def put_transform_cache_headers(conn, full_path, visibility),
-    do: put_file_cache_headers(conn, full_path, visibility)
 
   @doc """
   The D12 `cache-control` VALUE for an asset's bytes, by `bp_visibility`.

@@ -76,10 +76,13 @@ defmodule Barkpark.Content.PatchLock do
     :ok
   end
 
-  # `Repo.transaction/1` wraps a non-:ok/:error return as `{:ok, value}`; a
-  # caller here never rolls back explicitly, so unwrap unconditionally. Kept
+  # `Repo.transaction/1` wraps a non-:ok/:error return as `{:ok, value}`, so
+  # a commit is unwrapped; a `Repo.rollback(reason)` in `fun` (a check run
+  # on the insert, the writer's `:admit_new_row`) is its
+  # `{:error, reason}`. Kept
   # OUTSIDE `with_deferred_queue`'s own fun so its flush/clear decision still
   # sees the RAW `{:ok, value} | {:error, reason}` that `Repo.transaction/1`
   # produces, not whatever shape `fun` itself returned.
   defp unwrap_transaction_result({:ok, result}), do: result
+  defp unwrap_transaction_result({:error, _reason} = refused), do: refused
 end

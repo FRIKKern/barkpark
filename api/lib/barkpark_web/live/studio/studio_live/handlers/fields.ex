@@ -1197,14 +1197,16 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
     end
   end
 
-  # Also a desk Remove in a tree codelist (`picked_form/3`).
-  defp unset_at(doc, [root]), do: Map.put(doc, root, "")
+  # Also a desk Remove in a tree codelist (`picked_form/3`) and a tags
+  # field's last tag removed (`Handlers.Tags`).
+  @doc false
+  def unset_at(doc, [root]), do: Map.put(doc, root, "")
 
   # A key in an object is written as `Forms.unset/0`, which the save reads
   # as unset: a key left out would be kept as stored, and a nil is a stored
   # null the form drew back. A row of a list of codes (`arrayOf` a codelist)
   # is dropped from the list, as TanStack does; the last one leaves `[]`.
-  defp unset_at(doc, path) do
+  def unset_at(doc, path) do
     {parent, [key]} = Enum.split(path, -1)
 
     case value_at(doc, parent) do

@@ -13522,6 +13522,11 @@ msgstr ""
 msgid "This is the current document. Revision “%{rev}” is not shown here."
 msgstr ""
 
+#: lib/barkpark_web/live/studio/desk/editor_host.ex:1381
+#, elixir-autogen, elixir-format
+msgid "This editor shows the current document only. To restore an earlier revision, open this document in Classic Studio (in the Help and resources menu) and use its History."
+msgstr ""
+
 #: lib/barkpark_web/live/studio/desk/pane_component.ex:872
 #, elixir-autogen, elixir-format
 msgid "This list is not on the desk."
@@ -13973,6 +13978,11 @@ msgstr ""
 #: lib/barkpark_web/studio_locale.ex:437
 #, elixir-autogen, elixir-format
 msgid "Show replace"
+msgstr ""
+
+#: lib/barkpark_web/studio_locale.ex:427
+#, elixir-autogen, elixir-format
+msgid "%{count} more in step and tab titles, which find does not search"
 msgstr ""
 
 #: lib/barkpark_web/live/studio/desk/field_actions.ex:107

@@ -693,6 +693,11 @@ defmodule Barkpark.Content.Writer do
       {^site, module, message} when is_atom(module) and is_binary(message) ->
         raise module, message
 
+      # A test's interleaving at this site (`InsertOnly.seam!/1`'s shape).
+      {^site, fun} when is_function(fun, 0) ->
+        fun.()
+        :ok
+
       _ ->
         :ok
     end
@@ -744,6 +749,7 @@ defmodule Barkpark.Content.Writer do
     # `:before_save` nag below already sees the flag and stays quiet about
     # what was handled. See `flag_merge_gates_at_birth/6`.
     attrs = flag_merge_gates_at_birth(type, attrs, prev_doc, doc_id, dataset, opts)
+    attrs = stamp_criterion_rewriters(type, attrs, prev_doc, doc_id, dataset, opts)
 
     # XSS hardening: the raw mutate/Writer path stores content verbatim, so an
     # attacker-supplied content["body_html"] would persist and later be emitted
@@ -1556,6 +1562,7 @@ defmodule Barkpark.Content.Writer do
     attrs = stamp_task_creator(type, attrs, prev_doc, doc_id, dataset, opts)
 
     attrs = flag_merge_gates_at_birth(type, attrs, prev_doc, doc_id, dataset, opts)
+    attrs = stamp_criterion_rewriters(type, attrs, prev_doc, doc_id, dataset, opts)
 
     # Both checks run on the merged document, before the save hooks.
     with :ok <- check_document_schema(type, attrs, dataset, prev_doc),
@@ -1624,6 +1631,7 @@ defmodule Barkpark.Content.Writer do
                 # `save_event` now un-births the row instead of stranding it.
                 Broadcast.write_atomically(fn ->
                   InsertOnly.insert(enc_attrs, type, dataset, opts)
+                  |> admit_new_row(opts)
                   |> Broadcast.tap_broadcast(
                     dataset,
                     type,
@@ -1644,6 +1652,26 @@ defmodule Barkpark.Content.Writer do
         end
     end
   end
+
+  # `:admit_new_row` (`Forms.upsert_draft/6`'s callers): a check run on THIS
+  # write's insert, in its transaction, so it holds whatever the caller read
+  # before (a draft another tab published or deleted since is no row here,
+  # and this insert is asked). `{:error, reason}` rolls the insert back and is
+  # the write's refusal. An update runs no check.
+  defp admit_new_row({:ok, %Document{}} = inserted, opts) do
+    case Keyword.get(opts, :admit_new_row) do
+      admit when is_function(admit, 0) ->
+        case admit.() do
+          :ok -> inserted
+          {:error, reason} -> Repo.rollback(reason)
+        end
+
+      _ ->
+        inserted
+    end
+  end
+
+  defp admit_new_row(other, _opts), do: other
 
   @doc false
   def take_deferred_after_save do
@@ -1776,6 +1804,42 @@ defmodule Barkpark.Content.Writer do
 
   defp flag_merge_gates_at_birth(_type, attrs, _prev_doc, _doc_id, _dataset, _opts), do: attrs
 
+  # THE REWRITER STAMP (task-f029755fe1bf75c2). A criterion whose words this
+  # write introduced on a claimed row carries `rewritten_by` — the caller's
+  # token, user and label — so the writer of those words cannot be the one who
+  # confirms them (`Tasks.CriteriaReview`). Server-set after the fences on BOTH
+  # doors (create/replace and upsert), like the creator stamp: a body's own
+  # `rewritten_by` never survives. Replication (`source: :sync`) mirrors
+  # upstream verbatim.
+  defp stamp_criterion_rewriters("task", attrs, prev_doc, doc_id, dataset, opts) do
+    with false <- Keyword.get(opts, :source, :api) == :sync,
+         {key, content} <- content_entry(attrs),
+         list when is_list(list) <- Map.get(content, "acceptance_criteria") do
+      was =
+        case prev_doc || published_counterpart(doc_id, dataset, opts) do
+          %Document{content: %{} = was} -> was
+          _ -> nil
+        end
+
+      stamped = Criteria.stamp_rewriters(list, was, rewriter(Keyword.get(opts, :caller_context)))
+      Map.put(attrs, key, Map.put(content, "acceptance_criteria", stamped))
+    else
+      _ -> attrs
+    end
+  end
+
+  defp stamp_criterion_rewriters(_type, attrs, _prev_doc, _doc_id, _dataset, _opts), do: attrs
+
+  defp rewriter(%Barkpark.Content.CallerContext{token_id: token, user_id: user} = ctx) do
+    %{
+      "token" => token,
+      "user" => user,
+      "label" => Barkpark.Content.CallerContext.actor_stamp(ctx).actor_label
+    }
+  end
+
+  defp rewriter(_no_caller), do: %{}
+
   defp content_entry(attrs) when is_map(attrs) do
     cond do
       is_map(Map.get(attrs, "content")) -> {"content", Map.get(attrs, "content")}
@@ -1812,7 +1876,7 @@ defmodule Barkpark.Content.Writer do
   defp resolved_created_by(nil = _prev_doc, doc_id, dataset, opts) do
     case published_counterpart(doc_id, dataset, opts) do
       %Document{content: content} -> Map.get(content || %{}, "created_by")
-      nil -> caller_creator_stamp(opts)
+      nil -> caller_creator_stamp(doc_id, opts)
     end
   end
 
@@ -1831,13 +1895,15 @@ defmodule Barkpark.Content.Writer do
     end
   end
 
-  defp caller_creator_stamp(opts) do
+  defp caller_creator_stamp(doc_id, opts) do
     case Barkpark.Content.CallerContext.actor_stamp_from_opts(opts) do
       %{actor_id: id, actor_kind: kind, actor_label: label} when is_binary(id) ->
         base = %{
           "kind" => kind,
           "id" => id,
-          "at" => DateTime.utc_now() |> DateTime.truncate(:second) |> DateTime.to_iso8601()
+          "at" =>
+            opts[:task_births][doc_id] ||
+              DateTime.utc_now() |> DateTime.truncate(:second) |> DateTime.to_iso8601()
         }
 
         if is_binary(label), do: Map.put(base, "label", label), else: base

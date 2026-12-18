@@ -45,7 +45,12 @@ defmodule BarkparkWeb.Studio.StudioBetaDocActionsTest do
   end
 
   defp open_beta(conn) do
-    {:ok, view, _html} = live(conn, scoped_studio("/d/#{@dataset}/studio/betaact/betaact-1"))
+    {:ok, view, _html} =
+      live(
+        with_default_workspace_admin(conn, @dataset),
+        scoped_studio("/d/#{@dataset}/studio/betaact/betaact-1")
+      )
+
     html = view |> element(~s([data-test-id="editor-mode-beta"])) |> render_click()
     assert html =~ ~s(data-test-id="studio-doc-beta-editor")
     {view, html}
@@ -75,7 +80,7 @@ defmodule BarkparkWeb.Studio.StudioBetaDocActionsTest do
     {view, _html} = open_beta(conn)
     assert {:error, :not_found} = Content.get_document("betaact-1", "betaact", @dataset)
 
-    BarkparkWeb.EditorPost.press_on(
+    BarkparkWeb.PublishReviewTestHelpers.publish_on(
       view,
       element(view, ~s([data-test-id="studio-beta-doc-actions"] [phx-click="publish"]))
     )

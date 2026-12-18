@@ -113,13 +113,15 @@ defmodule BarkparkWeb.ReaderWritesCommentsTest do
     id = new_id()
     assert json_response(add_comment(v1, id, "hello"), 200)
 
-    conn =
-      mutate(v2, [
-        %{"patch" => %{"id" => id, "type" => @comment, "set" => %{"state" => "resolved"}}},
-        %{"publish" => %{"id" => id, "type" => @comment}}
-      ])
+    patch = %{"patch" => %{"id" => id, "type" => @comment, "set" => %{"state" => "resolved"}}}
+    publish = %{"publish" => %{"id" => id, "type" => @comment}}
 
-    assert json_response(conn, 200)
+    assert json_response(mutate(v2, [patch, publish]), 428)["error"]["code"] ==
+             "publish_approval_required"
+
+    assert {:error, :not_found} = draft(id)
+    assert json_response(mutate(v2, [patch]), 200)
+    studio(v2, @comment, id) |> BarkparkWeb.PublishReviewTestHelpers.publish()
     assert published(id).content["state"] == "resolved"
   end
 
@@ -194,13 +196,15 @@ defmodule BarkparkWeb.ReaderWritesCommentsTest do
     id = new_id()
     assert json_response(add_comment(v1, id, "draft one"), 200)
 
-    conn =
-      mutate(v1, [
-        %{"patch" => %{"id" => id, "type" => @comment, "set" => %{"message" => "edited"}}},
-        %{"publish" => %{"id" => id, "type" => @comment}}
-      ])
+    patch = %{"patch" => %{"id" => id, "type" => @comment, "set" => %{"message" => "edited"}}}
+    publish = %{"publish" => %{"id" => id, "type" => @comment}}
 
-    assert json_response(conn, 200)
+    assert json_response(mutate(v1, [patch, publish]), 428)["error"]["code"] ==
+             "publish_approval_required"
+
+    assert {:error, :not_found} = draft(id)
+    assert json_response(mutate(v1, [patch]), 200)
+    studio(v1, @comment, id) |> BarkparkWeb.PublishReviewTestHelpers.publish()
     assert published(id).content["message"] == "edited"
   end
 
@@ -208,13 +212,16 @@ defmodule BarkparkWeb.ReaderWritesCommentsTest do
     id = new_id()
     assert json_response(add_comment(v1, id, "original"), 200)
 
-    conn =
-      mutate(w, [
-        %{"patch" => %{"id" => id, "type" => @comment, "set" => %{"message" => "by writer"}}},
-        %{"publish" => %{"id" => id, "type" => @comment}}
-      ])
+    patch = %{"patch" => %{"id" => id, "type" => @comment, "set" => %{"message" => "by writer"}}}
+    publish = %{"publish" => %{"id" => id, "type" => @comment}}
 
-    assert json_response(conn, 200)
+    assert json_response(mutate(w, [patch, publish]), 428)["error"]["code"] ==
+             "publish_approval_required"
+
+    assert {:error, :not_found} = draft(id)
+    assert json_response(mutate(w, [patch]), 200)
+    op = BarkparkWeb.PublishReviewTestHelpers.approve_token(w, @dataset, id, @comment)
+    assert json_response(mutate(w, [%{"publish" => op}]), 200)
     assert published(id).content["message"] == "by writer"
   end
 
@@ -226,12 +233,12 @@ defmodule BarkparkWeb.ReaderWritesCommentsTest do
       |> assert_refused()
 
       assert json_response(
-               mutate(w, [
-                 %{"create" => %{"_id" => post_id, "_type" => "post", "title" => "x"}},
-                 %{"publish" => %{"id" => post_id, "type" => "post"}}
-               ]),
+               mutate(w, [%{"create" => %{"_id" => post_id, "_type" => "post", "title" => "x"}}]),
                200
              )
+
+      op = BarkparkWeb.PublishReviewTestHelpers.approve_token(w, @dataset, post_id, "post")
+      assert json_response(mutate(w, [%{"publish" => op}]), 200)
 
       mutate(v1, [%{"patch" => %{"id" => post_id, "type" => "post", "set" => %{"title" => "y"}}}])
       |> assert_refused()
@@ -322,7 +329,7 @@ defmodule BarkparkWeb.ReaderWritesCommentsTest do
       assert d.content["state"] == "resolved"
       assert d.content["message"] == "original"
 
-      BarkparkWeb.EditorPost.press(view, "publish")
+      BarkparkWeb.PublishReviewTestHelpers.publish(view)
       assert published(id).content["state"] == "resolved"
       assert published(id).content["message"] == "original"
     end

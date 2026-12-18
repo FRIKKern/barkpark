@@ -122,6 +122,7 @@ defmodule BarkparkWeb.Studio.DeskBulkDatasetSwitchTest do
     render_click(view, "bulk-select", %{"pane" => pane, "on" => "true"})
     tick(view, a)
     view |> element(~s(#{@bar} button.publish), "Publish selected") |> render_click()
+    BarkparkWeb.PublishReviewTestHelpers.confirm(view)
     assert_receive {:held, run}, 5_000
     {pane, run}
   end

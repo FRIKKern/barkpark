@@ -1303,6 +1303,8 @@
                   "payload_too_large",
                   "precondition_failed",
                   "private_field_bound",
+                  "publish_approval_required",
+                  "publish_review_stale",
                   "quota_exceeded",
                   "rate_limited",
                   "replay_unavailable",

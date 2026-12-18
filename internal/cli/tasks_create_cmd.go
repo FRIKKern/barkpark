@@ -22,7 +22,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"net/http"
 	"strings"
 
 	"github.com/FRIKKern/barkpark/internal/manifest"
@@ -93,7 +92,13 @@ func runTaskCreate(out *writer, g globals, ctx manifest.Context, tail []string) 
 	for k, v := range body {
 		createOp[k] = v
 	}
-	mutations := []map[string]any{{"create": createOp}}
+	if value, assigned := createOp["_id"]; assigned && publish {
+		id, ok := value.(string)
+		if !ok || !taskBirthIDPattern.MatchString(strings.TrimPrefix(id, "drafts.")) {
+			return usageErrf(out, func() { printTaskCreateHelp(out) }, "expected a task document id in --set _id")
+		}
+	}
+	mutations, birthID := taskBirthMutations(createOp, publish)
 
 	if g.dryRun {
 		return taskCreateDryRun(out, ctx, mutations, publish)
@@ -142,14 +147,12 @@ func runTaskCreate(out *writer, g globals, ctx manifest.Context, tail []string) 
 		}
 	}
 
-	// ONE KEY BASE PER INVOCATION, SPLIT PER LEG. Minted here — after every
-	// refusal that can be pronounced without a write, so a run that never sends
-	// never burns one. The publish follow-up derives its own key from the same
-	// base: the plug binds a key to the request (path AND body), and both legs
-	// POST the same path with different bodies, so sharing one key would have
-	// the publish refused 422 idempotency_key_reused and never run (legKey says
-	// this at length, tasks_create_idempotency.go).
+	// The batch and its key are stable across retries. No later request
+	// may promote a stored draft on the strength of having created it.
 	idemBase := newIdempotencyKey()
+	if publish {
+		return publishTaskBirth(out, ctx, mutations, birthID, title, idemBase)
+	}
 
 	httpStatus, respBody, attempts, err := sendMutationsIdempotent(sendCreateTaskMutations, ctx, mutations, legKey(idemBase, "create"))
 	if err != nil {
@@ -215,9 +218,8 @@ func runTaskCreate(out *writer, g globals, ctx manifest.Context, tail []string) 
 	warnings := mutateWarnings(respBody)
 
 	// WRITE-FENCE EXEMPTION (builtinWriteCensus, dispCannotLie): nothing below
-	// renders without a SERVER-GENERATED id out of results[0], and the publish
-	// arm repeats the same requirement on its own response. That is the fence's
-	// own discriminator plus a field check, not a status.
+	// renders without a server-generated id from results[0]. Published batches
+	// check both returned ids and the live row's _draft field in taskBirthResult.
 	created, ok := firstMutationRecord(respBody)
 	if !ok {
 		// A 2xx WITH NO ID IS NOT A REFUSAL. The server accepted the mutation and
@@ -236,310 +238,26 @@ func runTaskCreate(out *writer, g globals, ctx manifest.Context, tail []string) 
 	draftID := created.id
 	bareID := strings.TrimPrefix(draftID, "drafts.")
 
-	// The record the receipt speaks for. Publishing writes a SECOND record (the
-	// published twin), and that is the one the receipt then describes, so the
-	// publish response's document replaces the draft's.
-	record := created
-
-	if publish {
-		// Publish is a second mutation over the same scoped-mutate endpoint; the
-		// server's Content.publish_document derives the drafts. twin from the bare
-		// id. A publish failure still leaves the draft in place — the pre-flight
-		// above pre-empts the two walls a client can know about, and what reaches
-		// here is the residue (duplicate_of, a registry we could not read, a rule
-		// this binary predates). The draft is NOT deleted: it holds the caller's
-		// authored title/description/criteria and the refusal is usually one edit
-		// from clearing. It is NAMED instead — renderOrphanedDraftRemedy prints the
-		// `drafts.` id, the consequence, and both exits.
-		pubOp := map[string]any{"publish": map[string]any{"id": bareID, "type": "task"}}
-		pStatus, pBody, pHeader, pAttempts, pErr := sendMutationsIdempotentFull(sendTaskMutationsFull, ctx, []map[string]any{pubOp}, legKey(idemBase, "publish"))
-		if pErr == nil && committedFault(pStatus, pHeader) {
-			// The server says the publish COMMITTED and only its answer was a
-			// fault (tasks_create_committed_fault.go): the task is published.
-			record = renderCommittedPublishNote(out, bareID, pStatus, pBody)
-		} else {
-			if pErr != nil {
-				// RESIDUE, NOT DEBRIS TO SWEEP. A transport error means the publish
-				// may have LANDED and only the response was lost, so discarding here
-				// could throw away the draft twin of a row that is already on the
-				// board. The class is named instead (see taskCreateResidueClasses).
-				//
-				// Unlike the create leg, this one KNOWS the id — the create response
-				// named it seconds ago — so the caller gets `bp task get <id>` rather
-				// than a title search.
-				code := renderAmbiguousWrite(out, ambiguousWrite{
-					class: residuePublishAmbiguousTransport, leg: "publish", docID: bareID,
-					title: title, detail: pErr.Error(),
-				})
-				renderTaskCreateResidue(out, residuePublishAmbiguousTransport, draftID, bareID)
-				return code
-			}
-			if pStatus < 200 || pStatus >= 300 {
-				if pStatus >= 500 {
-					// Same ambiguity as the create path's 5xx arm: a server fault can
-					// hide a publish that committed before the failure. Not discarded.
-					code := renderAmbiguousWrite(out, ambiguousWrite{
-						class: residuePublishAmbiguousServerFault, leg: "publish", docID: bareID,
-						title: title, detail: mutateErrorMessage(pStatus, pBody),
-					})
-					renderTaskCreateResidue(out, residuePublishAmbiguousServerFault, draftID, bareID)
-					return code
-				}
-				// A resend refused over this leg's own key speaks about the KEY:
-				// an earlier publish attempt went out first and may have committed,
-				// so the draft is KEPT and named, never discarded as refused.
-				if resendRefusedOwnKey(pAttempts, pBody) {
-					code := renderAmbiguousWrite(out, ambiguousWrite{
-						class: residuePublishResendKeyRefused, leg: "publish", docID: bareID,
-						title: title, detail: mutateErrorMessage(pStatus, pBody),
-					})
-					renderTaskCreateResidue(out, residuePublishResendKeyRefused, draftID, bareID)
-					return code
-				}
-				// A 4xx on a RESEND is not a definite refusal unless its code is a
-				// named wall (publishWallCodes): the server reads the draft before
-				// any wall, so only those prove no earlier attempt published, and
-				// they fall through to the refusal below with their own code and
-				// resume block. Anything else (not_found, 402, a code this binary
-				// does not know) is kept, checked first, never discarded. A 4xx on
-				// the FIRST send is always the refusal below.
-				if resendMayHaveLanded(pAttempts, pStatus, pBody) {
-					code := renderAmbiguousWrite(out, ambiguousWrite{
-						class: residuePublishResendRefused, leg: "publish", docID: bareID,
-						title: title, detail: mutateErrorMessage(pStatus, pBody),
-					})
-					renderTaskCreateResidue(out, residuePublishResendRefused, draftID, bareID)
-					return code
-				}
-				// UNDER -o json/yaml THE REFUSAL IS THE ANSWER, and it goes to
-				// STDOUT as one envelope. The human arm below prints the refusal,
-				// the duplicate resume, and then the discard's own outcome as
-				// separate stderr blocks; a machine caller cannot be handed three
-				// documents (json.load reads the FIRST value and stops), so the
-				// discard runs QUIETLY first and its outcome rides inside the one
-				// envelope's details as draft_discarded/discard_error. Exit code is
-				// unchanged: exitGeneric, exactly what discardCreatedTaskDraft
-				// returns on every one of its arms.
-				if code, machine := renderCreatePublishRefusalEnvelope(out, ctx, pStatus, pBody, draftID, bareID, title); machine {
-					return code
-				}
-				out.userErr("task create: created %s but publish failed: %s", draftID, mutateErrorMessage(pStatus, pBody))
-				// A duplicate_of refusal on the PUBLISH leg names the incumbent, and
-				// after an ambiguous earlier attempt that incumbent is the caller's
-				// own row. Say so before the draft is discarded below, so the exit is
-				// a resume instruction and not a dead end.
-				renderDuplicateResume(out, incumbentTaskID(pBody))
-				// A 4xx IS a refusal: the server evaluated the wall (duplicate_of,
-				// invalid_epic_paper_quality, dedup_unavailable, a rule this binary
-				// predates) and committed nothing. The draft this run created seconds
-				// ago is therefore the WHOLE row — no published twin exists — so it is
-				// discarded in the same run rather than left as a phantom the caller
-				// must be talked through disposing of. This is `bp doc discard-draft`
-				// on a never-published document, i.e. the guard's --delete-unpublished
-				// semantics (discard_draft_guard.go): here the absence of a twin is not
-				// probed but KNOWN, because this process created the draft.
-				return discardCreatedTaskDraft(out, ctx, draftID, bareID, title, publishRefusalCode(pBody))
-			}
-			// PDS wave 48: "published" used to be asserted here off the 2xx alone.
-			// It is now read off the record the publish mutation returned, so a
-			// publish that did not produce a published twin cannot print one.
-			published, pok := firstMutationRecord(pBody)
-			if !pok {
-				// The last of the six ambiguous arms, and the subtlest: a 2xx with no
-				// record. It already said the right sentence — it just said it on
-				// stderr only, at the same exit code as a definite refusal.
-				code := renderAmbiguousWrite(out, ambiguousWrite{
-					class: residuePublishResultUnreadable, leg: "publish", docID: bareID,
-					title: title, detail: "the publish response carried no result",
-				})
-				renderTaskCreateResidue(out, residuePublishResultUnreadable, draftID, bareID)
-				return code
-			}
-			record = published
-			// The publish mutation re-runs the same before_save gate, so it can raise
-			// the same advisory again; dedupeMutateWarnings keeps one copy of each.
-			warnings = append(warnings, mutateWarnings(pBody)...)
-		}
-	}
-
-	if !publish {
-		// THE DRAFT-FIRST NAG. `bp task create` defaults to a draft while the MCP
-		// `task_create` tool defaults publish TRUE — 17 of the 23 rows stranded on
-		// the rail were planner-filed sub-tasks created here and never published,
-		// by callers who had no idea the two front doors disagree. One line, on
-		// stderr so the stdout receipt (human and -o json) is unchanged byte for
-		// byte, said unconditionally on the no---publish path rather than off the
-		// server-echoed on_board (which is silent whenever the server echoes no
-		// _draft — the one shape where the caller most needs telling).
-		out.errf("%s", taskDraftFirstNotice(bareID))
-	}
-
-	return renderTaskCreated(out, draftID, record, dedupeMutateWarnings(warnings))
+	out.errf("%s", taskDraftFirstNotice(bareID))
+	return renderTaskCreated(out, draftID, created, dedupeMutateWarnings(warnings))
 }
 
-// taskDraftFirstNotice is the one line a draft-first create owes its caller:
-// what the row is NOT (on the board, on `bp task ready` as a published pair)
-// and the one command that changes it. taskPublishCommand owns the spelling —
-// `task` has no publish verb, so this must never say `bp task publish`.
+// Older servers accept the identity-only command. A publisher must use the
+// two-step review contract where approval is enforced, even with --yes.
+const taskPublishReviewNote = "For servers requiring review (HTTP 428), confirm the full draft in Studio or follow docs/contracts/publish-approval.md. --yes cannot confirm a review."
+
 func taskDraftFirstNotice(bareID string) string {
-	return "note: created as a DRAFT — not on the board and not in `bp task ready` as a pair; publish with: " + taskPublishCommand(bareID)
+	return "note: created as a DRAFT — not on the board and not in `bp task ready` as a pair. Review and publish in Studio (legacy servers: " + taskPublishCommand(bareID) + ")."
 }
 
-// THE RESIDUE SET. Every state in which `bp task create --publish` can end
-// without the draft it wrote being either published or discarded. It is a
-// CLOSED, NAMED list rather than a catch-all sentence, because the caller who
-// finds a `drafts.` row on the queue needs to know which of these produced it —
-// and because a future arm added without a name here reds
-// TestTaskCreateResidueSetIsEnumerated.
+// Keep the machine-readable classes stable for ambiguous batch outcomes.
 const (
-	// residuePublishAmbiguousTransport: the publish request never came back. The
-	// publish may have landed; discarding could destroy the draft twin of a
-	// published row.
-	residuePublishAmbiguousTransport = "publish_ambiguous_transport"
-	// residuePublishAmbiguousServerFault: the publish answered 5xx, which can
-	// hide a write that committed before the failure.
+	residuePublishAmbiguousTransport   = "publish_ambiguous_transport"
 	residuePublishAmbiguousServerFault = "publish_ambiguous_server_fault"
-	// residuePublishResultUnreadable: the publish answered 2xx but echoed no
-	// record, so whether a published twin exists is unknown.
-	residuePublishResultUnreadable = "publish_result_unreadable"
-	// residuePublishResendKeyRefused: a RESEND of the publish was refused over
-	// the leg's own Idempotency-Key (422 idempotency_key_reused, or 409
-	// idempotency_key_in_use after every resend). An earlier attempt may have
-	// published; discarding could destroy the draft twin of a row on the board.
-	residuePublishResendKeyRefused = "publish_resend_key_refused"
-	// residuePublishResendRefused: a RESEND of the publish was refused with
-	// any other 4xx (not_found, duplicate_of, …). An earlier attempt may have
-	// committed: a landed publish removes the draft, so the resend answers
-	// not_found. Not a definite refusal, so nothing is discarded.
-	residuePublishResendRefused = "publish_resend_refused"
-	// residueDiscardFailed: the publish was definitively refused and the discard
-	// that would have cleaned up was itself refused or unreachable.
-	residueDiscardFailed = "discard_failed"
+	residuePublishResultUnreadable     = "publish_result_unreadable"
+	residuePublishResendKeyRefused     = "publish_resend_key_refused"
+	residuePublishResendRefused        = "publish_resend_refused"
 )
-
-// taskCreateResidueClasses maps each residue name to why the draft is still
-// there. Iterated by the test that asserts the set is closed.
-var taskCreateResidueClasses = map[string]string{
-	residuePublishAmbiguousTransport:   "the publish request never came back, so it may have landed — discarding could destroy the draft twin of a row that IS on the board",
-	residuePublishAmbiguousServerFault: "the publish answered a server fault, which can hide a write that committed before the failure",
-	residuePublishResultUnreadable:     "the publish answered 2xx but echoed no record, so whether a published twin exists is unknown",
-	residueDiscardFailed:               "the publish was refused and the follow-up discard could not be performed",
-	residuePublishResendKeyRefused:     "a resend of the publish was refused over its own Idempotency-Key, after an earlier attempt that may have published",
-	residuePublishResendRefused:        "a resend of the publish was refused, after an earlier attempt that may have published (a landed publish removes the draft the resend asks for)",
-}
-
-// renderTaskCreateResidue names the residue class on stderr and then prints the
-// existing orphaned-draft remedy. Naming the class first is the point: "a draft
-// was left" is a fact, and the class says WHY it was left rather than cleaned
-// up, which is the difference between a caller who retries into a second
-// phantom and one who re-reads the row.
-func renderTaskCreateResidue(out *writer, class, draftID, bareID string) {
-	why := taskCreateResidueClasses[class]
-	if why == "" {
-		why = "unclassified"
-	}
-	out.errf("  residue[%s]: the draft was NOT discarded — %s.", class, why)
-	if class == residueDiscardFailed {
-		// The publish was definitively refused: the row IS a draft only.
-		renderOrphanedDraftRemedy(out, draftID, bareID)
-		return
-	}
-	// Every other residue class is a publish that may have landed.
-	for _, line := range maybePublishedRemedyLines(draftID, bareID) {
-		out.errf("  %s", line)
-	}
-}
-
-// discardCreatedTaskDraft removes the draft this run just created, after the
-// server definitively REFUSED to publish it. It sends the same `discardDraft`
-// mutation `bp doc discard-draft` rides (Content.Mutations apply_one
-// "discardDraft" -> Content.discard_draft), which on a never-published document
-// deletes the row — the behaviour discard_draft_guard.go exists to stop a human
-// from stumbling into blind. It is correct HERE precisely because the guard's
-// three-state question is already answered: this process created the draft
-// moments ago and the publish that would have minted its twin was refused, so
-// the twin is known-absent rather than probed-absent.
-//
-// Returns the process exit code: non-zero either way (the create --publish did
-// not do what was asked), but the two paths differ in what is left on the
-// server, and both say which.
-func discardCreatedTaskDraft(out *writer, ctx manifest.Context, draftID, bareID, title, refusalCode string) int {
-	why, byServer, foundNothing := discardCreatedTaskDraftQuiet(ctx, bareID, refusalCode)
-	if foundNothing {
-		return renderDiscardFoundNothing(out, draftID, bareID, title, refusalCode)
-	}
-	if why != "" {
-		out.errf("  %s", why)
-		renderTaskCreateResidue(out, residueDiscardFailed, draftID, bareID)
-		return exitGeneric
-	}
-	if byServer {
-		out.errf("  the server already discarded %s when it refused the publish — the refused publish left NO draft behind (nothing to claim, nothing on the queue).", draftID)
-	} else {
-		out.errf("  discarded %s — the refused publish left NO draft behind (nothing to claim, nothing on the queue).", draftID)
-	}
-	out.errf("  nothing was kept: re-file with the refusal above fixed, e.g. bp task create --publish …")
-	return exitGeneric
-}
-
-// discardCreatedTaskDraftQuiet is the MUTATION half of discardCreatedTaskDraft
-// with no rendering at all: it returns "" when the draft is gone, and otherwise
-// the one sentence saying why it is still there. It exists because the two
-// output shapes need the same side effect and DIFFERENT renderings — stderr
-// prose for a human, a `discard_error` key inside one JSON envelope for a
-// script — and doing the discard in two places is how the two drift.
-//
-// ALREADY GONE IS GONE (task-9a97e96c35fba472). On a duplicate_of refusal the
-// SERVER deletes the refused draft itself (Lifecycle.discard_refused_duplicate_draft/5,
-// re-run after the batch rollback by Mutations.compensating_discard/4) and says
-// so in the refusal message, so this discard answers 404 not_found. That 404 is
-// the cleanup having already happened, not a failure of it: the second return
-// is true and no reason is given. The exemption is keyed on BOTH codes — the
-// refusal's duplicate_of and the discard's not_found — so a 404 after any other
-// refusal (where no server-side discard ran) is still residue, as is any other
-// discard failure after a duplicate_of. A duplicate_of refusal on a CLAIMED
-// draft keeps the draft server-side; the discard then finds it, so that path
-// never reaches the exemption.
-//
-// FOUND NOTHING (#26871 review). After any OTHER refusal, a discard answering
-// not_found proves there is no draft, so "DRAFT ONLY" would be false: the third
-// return is true, and the caller says the publish may have landed and to check
-// the row first.
-func discardCreatedTaskDraftQuiet(ctx manifest.Context, bareID, refusalCode string) (string, bool, bool) {
-	op := map[string]any{"discardDraft": map[string]any{"id": bareID, "type": "task"}}
-	status, body, err := sendTaskMutations(ctx, []map[string]any{op}, "")
-	notFound := status == http.StatusNotFound && classifyErrorBody(status, body).code == "not_found"
-	switch {
-	case err != nil:
-		return fmt.Sprintf("the follow-up discard never reached the server (%v)", err), false, false
-	case refusalCode == "duplicate_of" && notFound:
-		return "", true, false
-	case notFound:
-		return "", false, true
-	case status < 200 || status >= 300:
-		return "the follow-up discard was refused: " + mutateErrorMessage(status, body), false, false
-	}
-	return "", false, false
-}
-
-// renderDiscardFoundNothing is the answer when the publish was refused but the
-// follow-up discard found no draft. The refusal is definite (only a named wall
-// or a first send reaches the discard), so the headline says "refused", not
-// "may have landed" (rev26733). The row's state is still unknown (another
-// writer may have published or deleted it), so it is exit 9 and the remedy
-// checks the row and offers no delete.
-func renderDiscardFoundNothing(out *writer, draftID, bareID, title, refusalCode string) int {
-	code := renderAmbiguousWrite(out, ambiguousWrite{
-		class: ambiguityPublishDiscardFoundNothing, leg: "publish", docID: bareID, title: title,
-		headline: "the publish was refused, and no draft is left",
-		detail:   fmt.Sprintf("refusal %s; the follow-up discard found no draft %s", refusalCode, draftID),
-	})
-	out.errf("  no draft %s is left. Check the row BEFORE anything else:", draftID)
-	out.errf("    bp task get %s", bareID)
-	out.errf("  if it shows published, another writer filed it: nothing to do.")
-	out.errf("  if it is not found, nothing was kept: re-file with the refusal fixed, e.g. bp task create --publish …")
-	return code
-}
 
 // publishRefusalCode is the server's error.code on a refused publish ("" when
 // the body carries no canonical envelope).
@@ -548,52 +266,6 @@ func publishRefusalCode(body []byte) string {
 		return env.Code
 	}
 	return ""
-}
-
-// renderCreatePublishRefusalEnvelope is the -o json/yaml answer to a publish leg
-// the server definitively REFUSED (a 4xx: the publish wall's unknown_tag /
-// label_spine / duplicate_of, or any rule this binary predates). It performs the
-// same cleanup the human path does — the draft this run created seconds ago is
-// the whole row, so it is discarded — and then writes ONE envelope to stdout
-// carrying the server's own code, message, hint and details, plus the four
-// client-side facts a caller cannot get from the server's body: which draft was
-// created, which bare id it would have become, whether the cleanup succeeded,
-// and the incumbent id when the refusal was a duplicate.
-//
-// The second return says whether the machine shape was taken at all; false means
-// the caller must print its human block, unchanged.
-func renderCreatePublishRefusalEnvelope(out *writer, ctx manifest.Context, status int, body []byte, draftID, bareID, title string) (int, bool) {
-	if out.output != "json" && out.output != "yaml" {
-		return 0, false
-	}
-	ae := classifyError(status, body)
-	discardErr, _, foundNothing := discardCreatedTaskDraftQuiet(ctx, bareID, publishRefusalCode(body))
-	if foundNothing {
-		return renderDiscardFoundNothing(out, draftID, bareID, title, publishRefusalCode(body)), true
-	}
-
-	payload := map[string]any{
-		"draft_id":        draftID,
-		"task_id":         bareID,
-		"draft_discarded": discardErr == "",
-	}
-	if discardErr != "" {
-		payload["discard_error"] = discardErr
-		payload["residue"] = residueDiscardFailed
-	}
-	if incumbent := incumbentTaskID(body); incumbent != "" {
-		payload["duplicate_of"] = incumbent
-	}
-	if d := normalizeDetails(ae.details); d != nil {
-		payload["server_details"] = d
-	}
-	raw, err := json.Marshal(payload)
-	if err != nil {
-		raw = nil
-	}
-	msg := "task create: created " + draftID + " but publish failed: " + ae.errorMessage()
-	renderErrorEnvelopeDetailed(out, ae.code, msg, ae.requestID, ae.hint(), json.RawMessage(raw))
-	return exitGeneric, true
 }
 
 // renderTagRegistryUnreadableRefusal is the fail-closed answer to a tag registry
@@ -722,6 +394,10 @@ type taskCreateRecord struct {
 // the body does not decode or carries no usable id — the two cases in which
 // nothing about the write can be claimed.
 func firstMutationRecord(body []byte) (taskCreateRecord, bool) {
+	return mutationRecord(body, 0)
+}
+
+func mutationRecord(body []byte, index int) (taskCreateRecord, bool) {
 	var parsed struct {
 		Results []struct {
 			ID       string `json:"id"`
@@ -735,10 +411,10 @@ func firstMutationRecord(body []byte) (taskCreateRecord, bool) {
 	if err := json.Unmarshal(body, &parsed); err != nil {
 		return taskCreateRecord{}, false
 	}
-	if len(parsed.Results) == 0 {
+	if len(parsed.Results) <= index {
 		return taskCreateRecord{}, false
 	}
-	r := parsed.Results[0]
+	r := parsed.Results[index]
 	rec := taskCreateRecord{id: r.ID}
 	if r.Document != nil {
 		if r.Document.ID != "" {
@@ -839,6 +515,7 @@ func renderTaskCreated(out *writer, draftID string, rec taskCreateRecord, warnin
 		}
 		if !onBoard {
 			receipt["publish_command"] = taskPublishCommand(bareID)
+			receipt["publish_review"] = taskPublishReviewNote
 		}
 		out.renderJSON(receipt)
 		return exitOK
@@ -876,7 +553,7 @@ func renderTaskCreated(out *writer, draftID string, rec taskCreateRecord, warnin
 	return exitOK
 }
 
-// taskPublishCommand is the ONE command that puts a created draft on the board.
+// taskPublishCommand names the legacy identity-only command.
 // It is `bp doc publish`, not `bp task publish`: `task` has no publish verb
 // (ls, ready, prime, events, get, claim, close, release, stamp, next, move,
 // stage, pulse), so a remedy naming a `bp task publish` would send the reader
@@ -896,7 +573,7 @@ func taskDraftRemedyLines(bareID string, onBoard bool) []string {
 	}
 	return []string{
 		"  NOT ON THE BOARD — a draft is invisible to `bp task ready` and cannot be claimed.",
-		"  publish it:  " + taskPublishCommand(bareID),
+		"  publish it on a legacy server:  " + taskPublishCommand(bareID),
 		"  or create it published next time:  bp task create --publish …",
 	}
 }
@@ -1022,26 +699,8 @@ func taskCriterionTexts(value any) []any {
 	return out
 }
 
-// sendTaskMutations POSTs a mutate batch to /v1/data/mutate/<dataset> and
-// returns the raw HTTP status + response body, never rendering. It is the
-// headless send primitive for the task-create path: runTaskCreate calls it to
-// file the {create:{_type:task}} mutation (and then the follow-up publish), and
-// the MCP task_create tool calls it to file a task headlessly and hand the raw
-// response body back to the client verbatim. It rides the same scoped mutate
-// endpoint + bearer auth apiclient.MutateResults uses, over the CLI's shared
-// 30s doRequest transport (the same budget every manifest write gets), so the
-// two never drift on the task write contract. Writes nothing to stdout.
-// sendCreateTaskMutations is the injection seam for the CREATE mutation only
-// (the publish follow-up below still calls sendTaskMutations directly — its
-// ambiguity story already has a known bareID to point at, per this task's
-// brief). Tests override this file-local variable to simulate a transport
-// error or a 5xx without touching the shared sendTaskMutations helper, which
-// the MCP task_create tool also calls.
-//
-// idempotencyKey, when non-empty, rides as the Idempotency-Key header the
-// mutate door honours (tasks_create_idempotency.go). Empty means "no key" —
-// the pre-existing behaviour for every caller that has no invocation-scoped key
-// to spend.
+// Tests inject transport errors on draft-only creates here. Published
+// batches use sendTaskMutationsFull to retain the committed-fault header.
 var sendCreateTaskMutations keyedMutationSender = sendTaskMutations
 
 func sendTaskMutations(ctx manifest.Context, mutations []map[string]any, idempotencyKey string) (int, []byte, error) {
@@ -1357,7 +1016,7 @@ func taskCreateDryRun(out *writer, ctx manifest.Context, mutations []map[string]
 	raw, _ := json.Marshal(map[string]any{"mutations": mutations})
 	out.outf("%s", string(raw))
 	if publish {
-		out.errf("(then publish the created draft to collapse it to published)")
+		out.errf("(create and publish the task in one transaction)")
 	}
 	return exitOK
 }
@@ -1381,8 +1040,9 @@ func printTaskCreateHelp(out *writer) {
   lifecycle_status="open" defaults, so you only supply the title (and any
   optional fields). By default the task is created as a DRAFT — not on the
   board, and not in "bp task ready" as a published pair — and bp task create
-  says so on stderr with the one command that fixes it. --publish collapses it
-  to published in the same call.
+  says so on stderr. For a saved draft, review and confirm in Studio
+  (docs/contracts/publish-approval.md). --publish creates and publishes
+  a new document in one atomic request.
 
   ASYMMETRY, ON PURPOSE: the MCP task_create tool defaults publish TRUE while
   this CLI verb defaults it FALSE (draft-first). An agent filing through MCP
@@ -1430,13 +1090,9 @@ flags:
                    with: bp doc ls tag --all . A row that cannot clear the wall
                    is refused BEFORE anything is created, and if the registry
                    itself cannot be read the publish is refused too
-                   (tag_registry_unreadable) rather than written blind. A
-                   refusal the server can only raise AFTER the create (e.g.
-                   duplicate_of) discards the just-created draft in the same
-                   run — so a failed --publish never leaves a draft behind
-                   except in the named residue cases it prints
-                   (residue[<class>]: … ), which are the ones where the publish
-                   may actually have landed.
+                   (tag_registry_unreadable). Create and publish commit together.
+                   A refusal leaves no draft. If the answer is lost, check the
+                   printed task id before retrying.
 
 write globals: --dry-run (print the request, don't send) · --yes (skip the
 prod confirmation) · -o json (structured receipt)

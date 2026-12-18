@@ -50,6 +50,18 @@ defmodule BarkparkWeb.SanityActionsTest do
     )
   end
 
+  defp approved(ctx, attrs) do
+    op =
+      BarkparkWeb.PublishReviewTestHelpers.approve_token(
+        ctx.writer,
+        @dataset,
+        attrs["publishedId"],
+        "note"
+      )
+
+    a("publish", Map.put(attrs, "publishApproval", op["publishApproval"]))
+  end
+
   defp row(id, scope) do
     case Content.get_document(id, "note", @dataset, scope) do
       {:ok, %{doc_id: ^id} = doc} -> doc
@@ -86,7 +98,7 @@ defmodule BarkparkWeb.SanityActionsTest do
 
     resp =
       act(ctx, [
-        a("publish", %{
+        approved(ctx, %{
           "draftId" => "drafts.p1",
           "publishedId" => "p1",
           "ifDraftRevisionId" => draft.rev
@@ -104,7 +116,7 @@ defmodule BarkparkWeb.SanityActionsTest do
     attrs = %{"doc_id" => id, "title" => "hello", "website" => "#top"}
     assert {:ok, draft} = Content.create_document("note", attrs, @dataset, ctx.scope)
 
-    resp = act(ctx, [a("publish", %{"publishedId" => id})])
+    resp = act(ctx, [approved(ctx, %{"publishedId" => id})])
 
     assert %{"code" => "validation_failed", "details" => %{"website" => ["Not a valid URL"]}} =
              json_response(resp, 422)["error"]
@@ -118,7 +130,7 @@ defmodule BarkparkWeb.SanityActionsTest do
 
     resp =
       act(ctx, [
-        a("publish", %{
+        approved(ctx, %{
           "draftId" => "drafts.p2",
           "publishedId" => "p2",
           "ifDraftRevisionId" => "stale"
@@ -263,7 +275,7 @@ defmodule BarkparkWeb.SanityActionsTest do
     refute row("drafts.rd2", ctx.scope) || row("rd2", ctx.scope)
   end
 
-  test "replaceDraft then publish in one batch publishes the replaced content", ctx do
+  test "replaceDraft needs a fresh publish review and a stale batch rolls back", ctx do
     draft!("rd3", "old", ctx.scope)
 
     resp =
@@ -272,10 +284,27 @@ defmodule BarkparkWeb.SanityActionsTest do
           "publishedId" => "rd3",
           "attributes" => %{"_type" => "note", "title" => "new"}
         }),
-        a("publish", %{"draftId" => "drafts.rd3", "publishedId" => "rd3"})
+        approved(ctx, %{"draftId" => "drafts.rd3", "publishedId" => "rd3"})
       ])
 
-    assert json_response(resp, 200)["transactionId"]
+    assert json_response(resp, 409)["error"]["code"] == "publish_review_stale"
+    assert row("drafts.rd3", ctx.scope).title == "old"
+    refute row("rd3", ctx.scope)
+
+    assert json_response(
+             act(ctx, [
+               a("replaceDraft", %{
+                 "publishedId" => "rd3",
+                 "attributes" => %{"_type" => "note", "title" => "new"}
+               })
+             ]),
+             200
+           )
+
+    assert json_response(act(ctx, [approved(ctx, %{"publishedId" => "rd3"})]), 200)[
+             "transactionId"
+           ]
+
     assert row("rd3", ctx.scope).title == "new"
     refute row("drafts.rd3", ctx.scope)
   end
@@ -285,7 +314,7 @@ defmodule BarkparkWeb.SanityActionsTest do
 
     resp =
       act(ctx, [
-        a("publish", %{"draftId" => "drafts.k1", "publishedId" => "k1"}),
+        approved(ctx, %{"draftId" => "drafts.k1", "publishedId" => "k1"}),
         a("version.create", %{"publishedId" => "k1"})
       ])
 
@@ -301,7 +330,7 @@ defmodule BarkparkWeb.SanityActionsTest do
     draft!("r1", "hello", ctx.scope)
 
     resp =
-      act(ctx, [a("publish", %{"draftId" => "drafts.r1", "publishedId" => "r1"})], %{
+      act(ctx, [approved(ctx, %{"draftId" => "drafts.r1", "publishedId" => "r1"})], %{
         "dryRun" => true
       })
 
@@ -316,7 +345,7 @@ defmodule BarkparkWeb.SanityActionsTest do
 
     resp =
       act(ctx, [
-        a("publish", %{"draftId" => "drafts.t1", "publishedId" => "t1"}),
+        approved(ctx, %{"draftId" => "drafts.t1", "publishedId" => "t1"}),
         a("create", %{"publishedId" => "t2", "attributes" => %{"_type" => "note"}})
       ])
 

@@ -199,7 +199,7 @@ defmodule BarkparkWeb.MutateTaskPublishedFirstTest do
     assert draft.content["tags"] == tags
 
     resp =
-      post(
+      BarkparkWeb.PublishReviewTestHelpers.reviewed_post(
         authed(),
         "/v1/data/mutate/#{@dataset}",
         Jason.encode!(%{"mutations" => [%{"publish" => %{"id" => id, "type" => "task"}}]})

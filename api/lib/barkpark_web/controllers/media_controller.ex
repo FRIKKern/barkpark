@@ -3,7 +3,8 @@ defmodule BarkparkWeb.MediaController do
 
   alias Barkpark.Content.Errors
   alias Barkpark.Media
-  alias Barkpark.Media.{Blobstore, Delivery, ImageBackend, Renditions, SanityAsset, Transform}
+  alias Barkpark.Media.{Blobstore, Delivery, ImageBackend, RenderSlots, Renditions}
+  alias Barkpark.Media.{SanityAsset, Transform, TransformUrls}
   alias Barkpark.Media.Storage.{Access, MediaFile}
   alias Barkpark.Media.WhereUsed
   alias Barkpark.Tenancy
@@ -476,13 +477,14 @@ defmodule BarkparkWeb.MediaController do
          plan = SanityAsset.rescale_rect(plan, declared_size, stored_size(doc)),
          plan = resolve_plan(conn, plan, file, doc),
          {:ok, relative} <-
-           Renditions.transform(file, plan, watermark: Access.watermark_profile(doc)) do
+           Renditions.transform(file, plan, watermark: Access.watermark_profile(doc)),
+         {:ok, cache} <- transform_cache(conn, file, doc) do
       full_path = Media.file_path(relative)
       mime = Transform.mime(plan.fm)
 
       conn
       |> put_resp_header("vary", "Accept")
-      |> Delivery.put_transform_cache_headers(full_path, Access.visibility(doc))
+      |> Delivery.put_transform_cache_headers(full_path, Access.visibility(doc), cache: cache)
       |> maybe_send_file(full_path, mime,
         disposition: sanity_disposition(conn, file, disposition(mime))
       )
@@ -526,6 +528,16 @@ defmodule BarkparkWeb.MediaController do
           %{limit: Transform.max_variants_per_asset()}
         )
 
+      {:error, :render_busy} ->
+        render_busy(conn)
+
+      # The asset changed while this answer rendered (`transform_cache/3`).
+      {:error, :changed_to_forbidden} ->
+        conn |> put_resp_header("cache-control", "no-store") |> forbidden()
+
+      {:error, :changed_to_gone} ->
+        conn |> put_resp_header("cache-control", "no-store") |> not_found("file not found")
+
       {:error, {:write_admission, _}} = refused ->
         env = Errors.to_envelope(refused, conn)
 
@@ -558,6 +570,91 @@ defmodule BarkparkWeb.MediaController do
   # before any decode, on a transform URL or a named preset alike.
   defp over_source_cap(conn, limit) do
     bad_request(conn, "not_transformable", "image transforms refuse a #{limit}", %{limit: limit})
+  end
+
+  # How a shared cache may keep a transform answer
+  # (`Delivery.put_transform_cache_headers/4`'s `cache:`), #23095.
+  #
+  # A non-public answer is `no-store` whatever this says.
+  #
+  # A public answer is read again after the render. The render may wait for a
+  # slot and take seconds, and a focal-point or visibility change in that time
+  # purged the CDN before this answer existed: kept for 30 days, it would
+  # outlive the change. So the row and the document are loaded again. An asset
+  # gone, or no longer open to this caller, is refused (`no-store`). This holds
+  # for a signed URL (`_` or `exp`, `SignedUrl`) too, which is then `:private`:
+  # its signature is a credential, so it is never recorded, never sent to the
+  # purge adapter, and never shared. An asset whose visibility, focal point or
+  # watermark changed is served `:private`, and its URL is not recorded.
+  #
+  # Otherwise the URL (path and query, as a cache keys it) goes on the asset's
+  # list, which the purge reads: `:unrecorded` when the list is full. A change
+  # that commits while the URL is being added may purge before the URL is on
+  # the list, so the asset is read a third time after it is: `:shared` only
+  # when nothing changed, else refused or `:private` as above.
+  defp transform_cache(conn, file, doc) do
+    if Access.visibility(doc) != "public" do
+      {:ok, :shared}
+    else
+      with {:ok, fresh} <- reload_for_delivery(conn, file) do
+        cond do
+          signed_request?(conn) -> {:ok, :private}
+          delivery_key(fresh) != delivery_key(doc) -> {:ok, :private}
+          TransformUrls.record(file, cache_key_url(conn)) != :ok -> {:ok, :unrecorded}
+          true -> shared_after_record(conn, file, doc)
+        end
+      end
+    end
+  end
+
+  defp shared_after_record(conn, file, doc) do
+    with {:ok, fresh} <- reload_for_delivery(conn, file) do
+      if delivery_key(fresh) == delivery_key(doc), do: {:ok, :shared}, else: {:ok, :private}
+    end
+  end
+
+  # The row and asset document as stored now, if this caller may still have
+  # the original.
+  defp reload_for_delivery(conn, file) do
+    scope = MediaFile.scope_opts(file)
+
+    with {:ok, fresh_file} <- Media.get_file(file.id, scope),
+         fresh = Media.asset_doc_for_file(fresh_file, fresh_file.dataset, scope),
+         true <- Access.allowed?(conn, fresh_file, fresh, :original) do
+      {:ok, fresh}
+    else
+      {:error, :not_found} -> {:error, :changed_to_gone}
+      false -> {:error, :changed_to_forbidden}
+    end
+  end
+
+  # What the bytes and their audience depend on beyond the URL.
+  defp delivery_key(doc),
+    do: {Access.visibility(doc), stored_focal_point(doc), Access.watermark_profile(doc)}
+
+  defp signed_request?(conn),
+    do: Map.has_key?(conn.query_params, "_") or Map.has_key?(conn.query_params, "exp")
+
+  defp cache_key_url(%Plug.Conn{query_string: "", request_path: path}), do: path
+
+  defp cache_key_url(%Plug.Conn{query_string: query, request_path: path}),
+    do: path <> "?" <> query
+
+  # Every render slot stayed held for the wait (`Barkpark.Media.RenderSlots`):
+  # a transient 503 with `Retry-After`, never cached. A cached rendition never
+  # gets here.
+  defp render_busy(conn) do
+    retry_after = RenderSlots.retry_after_s()
+
+    conn
+    |> put_resp_header("retry-after", Integer.to_string(retry_after))
+    |> put_resp_header("cache-control", "no-store")
+    |> error_response(
+      503,
+      "render_busy",
+      "every image render slot on this server is busy; retry in #{retry_after} s",
+      %{retry_after: retry_after}
+    )
   end
 
   # Upload's analysis (`metadata.hasAlpha`) picks PNG over JPEG for a TIFF,
@@ -784,6 +881,9 @@ defmodule BarkparkWeb.MediaController do
 
       {:error, {:not_transformable, limit}} ->
         over_source_cap(conn, limit)
+
+      {:error, :render_busy} ->
+        render_busy(conn)
 
       # C083: a held instance cannot write the rendition; 503 transient, never 404.
       {:error, {:write_admission, _}} = refused ->

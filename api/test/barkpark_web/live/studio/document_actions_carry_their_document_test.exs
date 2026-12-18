@@ -223,6 +223,10 @@ defmodule BarkparkWeb.Studio.DocumentActionsCarryTheirDocumentTest do
         before = {rows(c), dialog?(view)}
 
         EditorPost.press(view, @event, params(@event, c, c.b))
+
+        if has_element?(view, "#approve-publication"),
+          do: BarkparkWeb.PublishReviewTestHelpers.confirm(view)
+
         render(view)
 
         if opener(@event),

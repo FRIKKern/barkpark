@@ -19,6 +19,32 @@ defmodule Barkpark.Content.CommentState do
 
   @type_name "studioComment"
 
+  # Resolve/reopen on a saved comment reviews the resulting state without
+  # writing a patch first. The signed draft still names the unmodified row.
+  def project(%{type: @type_name} = draft, opts) do
+    case opts[:comment_state] do
+      state when state in ~w(open resolved) ->
+        content = Map.put(draft.content, "state", state)
+
+        with :ok <- ClientFieldChecks.check(@type_name, draft, content, draft.dataset, opts),
+             :ok <-
+               ReadOnlyFields.check_desk(
+                 @type_name,
+                 draft,
+                 %{"content" => content},
+                 draft.dataset,
+                 opts
+               ) do
+          {:ok, %{draft | content: content}}
+        end
+
+      nil ->
+        {:ok, draft}
+    end
+  end
+
+  def project(draft, _opts), do: {:ok, draft}
+
   @doc """
   Publish a thread state change from its live revision and copy the state to
   the stored draft while preserving its pending edits.
@@ -63,6 +89,7 @@ defmodule Barkpark.Content.CommentState do
          {:ok,
           %{content: %{"documentType" => ^type, "documentId" => ^document_id} = content} = live} <-
            Content.get_document(id, @type_name, dataset, lock_opts),
+         true <- opts[:comment_rev] in [nil, live.rev],
          {:ok, %{} = fields} <- change.(content, live),
          content = Map.merge(content, fields),
          :ok <- ClientFieldChecks.check(@type_name, live, content, dataset, opts),

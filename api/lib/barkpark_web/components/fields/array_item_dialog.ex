@@ -43,6 +43,11 @@ defmodule BarkparkWeb.Components.Fields.ArrayItemDialog do
   attr :preview, :map, required: true
   attr :finding, :boolean, default: false
   attr :readonly, :boolean, default: false
+
+  attr :read_doc, :boolean,
+    default: false,
+    doc: "a read-only document's (#26963): the item's menu offers Copy only"
+
   attr :on_reorder, :string, default: "array_op"
   attr :target, :any, default: nil
   attr :help_id, :string, required: true, doc: "the array's keyboard help, for the handle"
@@ -56,6 +61,7 @@ defmodule BarkparkWeb.Components.Fields.ArrayItemDialog do
     assigns =
       assigns
       |> Map.put_new(:__changed__, nil)
+      |> Map.put_new(:read_doc, false)
       |> assign(
         dialog_id: assigns.row_id <> "-dialog",
         label: "#{assigns.field_title} / #{assigns.preview.title}"
@@ -98,7 +104,7 @@ defmodule BarkparkWeb.Components.Fields.ArrayItemDialog do
         path={@path}
         index={@idx}
         key={@key}
-        readonly={@readonly}
+        readonly={@readonly or @read_doc}
         on_reorder={@on_reorder}
         target={@target}
       />

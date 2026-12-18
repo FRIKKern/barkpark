@@ -150,7 +150,7 @@ defmodule BarkparkWeb.MutateReservedEnvelopeKeysTest do
     create!(conn)
     seed_legacy_content!(reserved_values("user-created"))
 
-    mutate!(conn, %{"publish" => target()})
+    publish!(conn)
 
     stored = stored_content(@id)
     assert Map.take(stored, @reserved) == %{}
@@ -162,7 +162,7 @@ defmodule BarkparkWeb.MutateReservedEnvelopeKeysTest do
     set = Map.put(Map.delete(reserved_values("user-created"), "_id"), "subtitle", "edited")
 
     patch!(conn, %{"set" => set, "inc" => %{"_id" => 1}})
-    mutate!(conn, %{"publish" => target()})
+    publish!(conn)
 
     stored = stored_content(@id)
     assert Map.take(stored, @reserved) == %{}
@@ -178,6 +178,21 @@ defmodule BarkparkWeb.MutateReservedEnvelopeKeysTest do
   end
 
   defp patch!(conn, ops), do: mutate!(conn, %{"patch" => Map.merge(target(), ops)})
+
+  defp publish!(conn) do
+    review_resp =
+      conn
+      |> put_req_header("authorization", "Bearer barkpark-dev-token")
+      |> put_req_header("content-type", "application/json")
+      |> post("/v1/data/publish-review/test", Jason.encode!(target()))
+
+    assert review_resp.status == 200, review_resp.resp_body
+    %{"review" => token} = Jason.decode!(review_resp.resp_body)
+
+    mutate!(conn, %{
+      "publish" => Map.put(target(), "publishApproval", %{"confirm" => true, "review" => token})
+    })
+  end
 
   defp mutate!(conn, mutation) do
     resp = mutate(conn, mutation)

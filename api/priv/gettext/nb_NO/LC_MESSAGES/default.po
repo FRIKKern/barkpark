@@ -13524,6 +13524,11 @@ msgstr "Utkastet ble forkastet et annet sted, så det du skrev i det, ble ikke l
 msgid "This is the current document. Revision “%{rev}” is not shown here."
 msgstr "Dette er dokumentet slik det er nå. Revisjon «%{rev}» vises ikke her."
 
+#: lib/barkpark_web/live/studio/desk/editor_host.ex:1381
+#, elixir-autogen, elixir-format
+msgid "This editor shows the current document only. To restore an earlier revision, open this document in Classic Studio (in the Help and resources menu) and use its History."
+msgstr "Denne editoren viser bare dokumentet slik det er nå. For å gjenopprette en tidligere revisjon, åpne dokumentet i Klassisk Studio (i menyen Hjelp og ressurser) og bruk Historikk der."
+
 #: lib/barkpark_web/live/studio/desk/pane_component.ex:872
 #, elixir-autogen, elixir-format
 msgid "This list is not on the desk."
@@ -13976,6 +13981,11 @@ msgstr "Erstattet %{count}"
 #, elixir-autogen, elixir-format
 msgid "Show replace"
 msgstr "Vis erstatt"
+
+#: lib/barkpark_web/studio_locale.ex:427
+#, elixir-autogen, elixir-format
+msgid "%{count} more in step and tab titles, which find does not search"
+msgstr "%{count} til i steg- og fanetitler, som søket ikke går gjennom"
 
 #: lib/barkpark_web/live/studio/desk/field_actions.ex:107
 #: lib/barkpark_web/live/studio/desk/field_actions.ex:108
@@ -17057,3 +17067,33 @@ msgstr "Ja, gjenopprett"
 #, elixir-autogen, elixir-format
 msgid "Remove made no changes. Check the current code and try again."
 msgstr "Ingen endringer ble gjort. Sjekk koden som vises, og prøv å fjerne den igjen."
+
+msgid "The document changed. Review it again before scheduling."
+msgstr "Dokumentet er endret. Gå gjennom det på nytt før du planlegger publisering."
+
+msgid "Approve and schedule for %{time}"
+msgstr "Godkjenn og planlegg publisering til %{time}"
+
+msgid "Review changes before publishing"
+msgstr "Gå gjennom endringene før publisering"
+
+msgid "Review the current version before publishing."
+msgstr "Gå gjennom den nåværende versjonen før publisering."
+
+msgid "Could not review the whole document. Check your access and try again."
+msgstr "Kunne ikke vise hele dokumentet. Sjekk tilgangene dine og prøv igjen."
+
+msgid "Changes since last publication"
+msgstr "Endringer siden forrige publisering"
+
+msgid "First publication"
+msgstr "Første publisering"
+
+msgid "Full public version"
+msgstr "Hele den offentlige versjonen"
+
+msgid "No drafts to publish."
+msgstr "Ingen utkast å publisere."
+
+msgid "Approve and publish"
+msgstr "Godkjenn og publiser"

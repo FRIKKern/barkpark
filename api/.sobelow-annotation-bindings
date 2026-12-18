@@ -34,6 +34,9 @@ lib/barkpark/media/renditions.ex	generate
 lib/barkpark/media/renditions.ex	promote
 lib/barkpark/media/renditions.ex	promote
 lib/barkpark/media/renditions.ex	variant_count
+lib/barkpark/media/transform_urls.ex	append
+lib/barkpark/media/transform_urls.ex	read
+lib/barkpark/media/transform_urls.ex	remove
 lib/barkpark/migration_paths.ex	read_manifest
 lib/barkpark/plugins/bulldocs.ex	register_schemas
 lib/barkpark/plugins/bulldocs/web/bulldocs_email_controller.ex	show

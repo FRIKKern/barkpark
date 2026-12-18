@@ -110,7 +110,16 @@ defmodule BarkparkWeb.SanityCompat.NextBlogLiveLoopTest do
   end
 
   defp publish(site) do
+    conn = scoped_conn() |> put_req_header("authorization", "Bearer " <> site.write_token)
+
+    op =
+      BarkparkWeb.PublishReviewTestHelpers.approve(conn, data_path(site, "actions"), %{
+        "id" => "post-hello",
+        "type" => "post"
+      })
+
     action = %{
+      "publishApproval" => op["publishApproval"],
       "actionType" => "sanity.action.document.publish",
       "draftId" => @draft_id,
       "publishedId" => "post-hello"

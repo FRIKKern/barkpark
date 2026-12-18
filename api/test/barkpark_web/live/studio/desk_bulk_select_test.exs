@@ -197,6 +197,7 @@ defmodule BarkparkWeb.Studio.DeskBulkSelectTest do
     for id <- [a, b, c3], do: tick(c, id)
 
     c.view |> element(~s(#{@bar} button.publish), "Publish selected") |> render_click()
+    BarkparkWeb.PublishReviewTestHelpers.confirm(c.view)
 
     assert_push_event(
       c.view,
@@ -351,6 +352,7 @@ defmodule BarkparkWeb.Studio.DeskBulkSelectTest do
     {:ok, _} = Content.delete_document(c3, c.note, @dataset)
 
     c.view |> element(~s(#{@bar} button.publish)) |> render_click()
+    BarkparkWeb.PublishReviewTestHelpers.confirm(c.view)
 
     assert_push_event(
       c.view,
@@ -398,6 +400,7 @@ defmodule BarkparkWeb.Studio.DeskBulkSelectTest do
     select(c)
     tick(c, b)
     view |> element(~s(#{@bar} button.publish)) |> render_click()
+    BarkparkWeb.PublishReviewTestHelpers.confirm(view)
     assert_push_event(view, "desk:bulk-toast", %{title: "Published 1 of 1"}, 5_000)
 
     assert eventually(fn ->

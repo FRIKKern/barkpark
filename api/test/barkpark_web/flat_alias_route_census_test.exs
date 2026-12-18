@@ -657,6 +657,9 @@ defmodule BarkparkWeb.FlatAliasRouteCensusTest do
        "threads ScopeHelpers.scope_opts/1 into EventLog.changes_page/4, which filters " <>
          "mutation_events on the resolved workspace_id like listen's replay, and drops each " <>
          "document ListenController.redacted_result/4 drops."},
+    {"POST", "/v1/data/publish-review/:dataset"} =>
+      {:workspace_derived,
+       "Resolves the same write workspace as mutate, then scopes both draft and published reads to that workspace and caller."},
     # MutateController.mutate
     {"POST", "/v1/data/mutate/:dataset"} =>
       {:workspace_derived,

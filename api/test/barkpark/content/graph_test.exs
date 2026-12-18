@@ -1337,7 +1337,7 @@ defmodule Barkpark.Content.GraphTest do
         )
 
       {:ok, doc} =
-        Content.publish_document(
+        BarkparkWeb.PublishReviewTestHelpers.publish_document(
           id,
           "owned_node",
           @dataset,

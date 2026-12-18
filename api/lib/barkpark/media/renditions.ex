@@ -18,7 +18,7 @@ defmodule Barkpark.Media.Renditions do
 
   alias Barkpark.ManagedRuntime.WriteAdmission.Door
   alias Barkpark.Media
-  alias Barkpark.Media.{Blobstore, ImageBackend, Transform}
+  alias Barkpark.Media.{Blobstore, ImageBackend, RenderSlots, Transform}
   alias Barkpark.Media.Storage.MediaFile
 
   # MIME types the rendition backend decodes. PNG, JPEG, GIF and WebP, plus
@@ -153,7 +153,9 @@ defmodule Barkpark.Media.Renditions do
       `transform/4` (the ImageMagick backend on Windows);
     * `{:error, :variant_limit}` — this asset already holds
       `Transform.max_variants_per_asset/0` cached transforms and this plan is
-      not one of them.
+      not one of them;
+    * `{:error, :render_busy}` — the plan is not cached and every render slot
+      stayed held for the wait (`Barkpark.Media.RenderSlots`).
   """
   @spec transform(%MediaFile{}, Transform.plan(), keyword()) ::
           {:ok, String.t()} | {:error, term()}
@@ -234,7 +236,9 @@ defmodule Barkpark.Media.Renditions do
         if File.exists?(dest) do
           {:ok, rel}
         else
-          do_generate(file, label, dest, rel, render)
+          # A cache miss renders under a node-wide slot (`RenderSlots`): past
+          # the cap this waits, then answers `{:error, :render_busy}` (503).
+          RenderSlots.run(fn -> do_generate(file, label, dest, rel, render) end)
         end
       end,
       [node()]

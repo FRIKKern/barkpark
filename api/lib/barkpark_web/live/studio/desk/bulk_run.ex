@@ -80,7 +80,15 @@ defmodule BarkparkWeb.Studio.Desk.BulkRun do
 
                     with :ok <- authorized(socket) do
                       action
-                      |> outcome(write(action, id, type, dataset, opts))
+                      |> outcome(
+                        write(
+                          action,
+                          id,
+                          type,
+                          dataset,
+                          BarkparkWeb.Studio.PublishReview.opts(socket, id, opts)
+                        )
+                      )
                       |> settled(fn -> there?(id, type, dataset, scope) end)
                     else
                       {:refused, message} -> {:failed, message}

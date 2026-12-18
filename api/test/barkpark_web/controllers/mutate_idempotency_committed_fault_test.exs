@@ -118,7 +118,8 @@ defmodule BarkparkWeb.MutateIdempotencyCommittedFaultTest do
       assert post_keyed(unique("k"), Jason.encode!(draft)).status == 200
 
       key = unique("k")
-      publish = Jason.encode!(%{"mutations" => [%{"publish" => %{"id" => id, "type" => "post"}}]})
+      op = BarkparkWeb.PublishReviewTestHelpers.approve_token(@token, @dataset, id, "post")
+      publish = Jason.encode!(%{"mutations" => [%{"publish" => op}]})
       fault!(:after_commit, RuntimeError, "boom after publish")
       assert_error_sent(500, fn -> post_keyed(key, publish) end)
       clear_fault!()

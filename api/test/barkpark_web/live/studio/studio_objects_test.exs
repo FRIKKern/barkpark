@@ -400,7 +400,7 @@ defmodule BarkparkWeb.Studio.StudioObjectsTest do
       |> render_change(%{"_target" => ["doc[__object].quote"]})
 
       view |> form("#bp-object-dialog-form-c3d0c0de0006") |> render_submit()
-      BarkparkWeb.EditorPost.press(view, "publish", %{})
+      BarkparkWeb.PublishReviewTestHelpers.publish(view)
 
       refute render(view) =~ "Fix validation errors before publishing"
       {:ok, doc} = Content.get_document(@article, "article", @dataset, scope)

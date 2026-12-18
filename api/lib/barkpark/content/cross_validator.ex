@@ -174,7 +174,7 @@ defmodule Barkpark.Content.CrossValidator do
 
   defp item_scoped(pred), do: pred
 
-  @operators ~w(eq neq in empty non_empty starts_with count_eq count_neq count_gt count_lt gt gte lt lte)
+  @operators Barkpark.Content.FieldVisibility.operators()
 
   @doc """
   The rules split into `{evaluable, unevaluable}` (task-9754deb160e95a80).

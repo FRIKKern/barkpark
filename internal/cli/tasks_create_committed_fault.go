@@ -5,10 +5,10 @@ package cli
 // committed and then answered 5xx is replayed as that 5xx rather than run
 // again, and the answer (first and replayed) carries `Idempotency-Committed:
 // true`. That header turns "a server fault, which may hide a commit" into "it
-// committed": on the publish leg, where bp already knows the id, the task IS
+// committed": on the atomic batch, where bp already knows the id, the task IS
 // published and the receipt is printed with exit 0.
 //
-// The create leg cannot do the same: a 5xx body names no id, so the row exists
+// A draft-only create cannot do the same: a 5xx body names no id, so the row exists
 // but bp cannot point at it. It stays ambiguous (exit 9) there.
 
 import (

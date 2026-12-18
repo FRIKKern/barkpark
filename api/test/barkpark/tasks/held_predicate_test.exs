@@ -193,8 +193,10 @@ defmodule Barkpark.Tasks.HeldPredicateTest do
   # place its keys are minted:
   #
   #   Tasks.Claim.do_claim_resolved/7  worker ts_iso epoch work_digest
-  #                                    work_field_digests  (a map LITERAL —
-  #                                    unconditional, every claim has all five)
+  #                                    work_field_digests claimed_at
+  #                                    criterion_digests criteria_read_at
+  #                                    (unconditional, every claim has all
+  #                                    eight)
   #                                    + resources / execution_policy /
   #                                      criteria_unstated_override / session +
   #                                      session_origin, each behind an `if`
@@ -209,7 +211,9 @@ defmodule Barkpark.Tasks.HeldPredicateTest do
   #                                    earlier hand enumeration of "the released
   #                                    claim" listed `now` as always-present
   #                                    because it happened to read a pulsed row.
-  #   Tasks.TtlSweeper.apply_reap/1    expired_at previous_worker
+  #   Tasks.TtlSweeper.apply_reap/1    expired_at previous_worker, keeps
+  #                                    claimed_at, + baseline_holders while a
+  #                                    change is unconfirmed (as release)
   #   Tasks.Release.apply_release_update/2  +released_by +released_at,
   #                                    -resources -expired_at
   #
@@ -233,7 +237,9 @@ defmodule Barkpark.Tasks.HeldPredicateTest do
   #                                                          this row exists to
   #                                                          carry
   #                        carried       now ts_iso work_digest
-  #                                      work_field_digests — required because
+  #                                      work_field_digests claimed_at
+  #                                      criterion_digests criteria_read_at
+  #                                      — required because
   #                                      the claim writes them unconditionally
   #                                      and release's contract is "preserve the
   #                                      claim OBJECT"; a silent drop here IS a
@@ -251,13 +257,14 @@ defmodule Barkpark.Tasks.HeldPredicateTest do
 
   @load_bearing_claim_keys ~w(worker epoch)
   @audit_claim_keys ~w(released_by released_at)
-  @carried_claim_keys ~w(ts_iso work_digest work_field_digests)
+  @carried_claim_keys ~w(ts_iso work_digest work_field_digests claimed_at criterion_digests criteria_read_at)
   @forbidden_claim_keys ~w(resources expired_at)
 
   # Minted behind a condition by claim/pulse/reap — legal to be absent, and
   # legal to be present. Listed so the growth ratchet does not red on them.
   @conditional_claim_keys ~w(now session session_origin execution_policy
-                             criteria_unstated_override previous_worker)
+                             criteria_unstated_override previous_worker
+                             baseline_holders)
 
   @required_claim_keys @load_bearing_claim_keys ++ @audit_claim_keys ++ @carried_claim_keys
   @known_claim_keys @required_claim_keys ++ @conditional_claim_keys

@@ -116,7 +116,7 @@ defmodule BarkparkWeb.Studio.DeskDocFooterTest do
     assert eventually(fn -> status(view) == "Saved" end), status(view)
     refute has_element?(view, ~s(#{@publish}[disabled]))
 
-    BarkparkWeb.EditorPost.press_on(view, element(view, @publish))
+    BarkparkWeb.PublishReviewTestHelpers.publish_on(view, element(view, @publish))
 
     assert eventually(fn ->
              match?({:error, _}, Content.get_document("drafts." <> c.id, c.type, @dataset))

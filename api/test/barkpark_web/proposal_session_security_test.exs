@@ -157,7 +157,17 @@ defmodule BarkparkWeb.ProposalSessionSecurityTest do
        ctx do
     assert_denied(ctx, ctx.writer_raw, ~w(delete publish unpublish))
     assert json_response(mutate(ctx.writer_raw, [patch_draft(ctx)]), 200)
-    assert json_response(mutate(ctx.publisher_raw, [operation(ctx, "publish")]), 200)
+    assert json_response(mutate(ctx.publisher_raw, [operation(ctx, "publish")]), 428)
+
+    approved =
+      BarkparkWeb.PublishReviewTestHelpers.approve_token(
+        ctx.publisher_raw,
+        @dataset,
+        ctx.draft,
+        @type_name
+      )
+
+    assert json_response(mutate(ctx.publisher_raw, [%{"publish" => approved}]), 200)
     assert json_response(mutate(ctx.publisher_raw, [operation(ctx, "unpublish")]), 200)
   end
 

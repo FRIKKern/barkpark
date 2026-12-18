@@ -174,7 +174,20 @@ defmodule BarkparkWeb.MutateLiveEditTest do
     assert row(ctx, "drafts.old").content["body"] == "draft"
 
     # Publishing the left-over draft settles it; the next write is live.
-    ok!(mutate(ctx, [%{"publish" => %{"id" => "old", "type" => ctx.type}}]))
+    ok!(
+      mutate(ctx, [
+        %{
+          "publish" =>
+            BarkparkWeb.PublishReviewTestHelpers.approve_token(
+              ctx.token,
+              ctx.dataset,
+              "old",
+              ctx.type
+            )
+        }
+      ])
+    )
+
     assert body(ctx, "old") == "draft"
     ok!(mutate(ctx, [%{"createOrReplace" => doc(ctx, "old", "live")}]))
     assert body(ctx, "old") == "live"

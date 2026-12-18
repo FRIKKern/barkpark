@@ -95,7 +95,9 @@ defmodule BarkparkWeb.DocGetIdParityTest do
   defp mutate(conn, mutation) do
     conn
     |> bearer()
-    |> post("/v1/data/mutate/#{@dataset}", %{"mutations" => [mutation]})
+    |> BarkparkWeb.PublishReviewTestHelpers.reviewed_post("/v1/data/mutate/#{@dataset}", %{
+      "mutations" => [mutation]
+    })
   end
 
   defp doc_get(conn, doc_id, perspective) do

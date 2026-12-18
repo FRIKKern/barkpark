@@ -36,7 +36,12 @@ defmodule BarkparkWeb.Studio.NumberFieldPublishTest do
   end
 
   test "a non-numeric value in a number field blocks publish, inline on the field", %{conn: conn} do
-    {:ok, view, _} = live(conn, scoped_studio("/d/#{@dataset}/studio/notice/n1"))
+    {:ok, view, _} =
+      live(
+        with_default_workspace_admin(conn, @dataset),
+        scoped_studio("/d/#{@dataset}/studio/notice/n1")
+      )
+
     BarkparkWeb.EditorPost.change(view, %{"doc" => %{"title" => "N", "count" => "abc"}})
 
     html = BarkparkWeb.EditorPost.press(view, "publish")
@@ -47,10 +52,15 @@ defmodule BarkparkWeb.Studio.NumberFieldPublishTest do
   end
 
   test "a numeric value publishes as a number", %{conn: conn} do
-    {:ok, view, _} = live(conn, scoped_studio("/d/#{@dataset}/studio/notice/n1"))
+    {:ok, view, _} =
+      live(
+        with_default_workspace_admin(conn, @dataset),
+        scoped_studio("/d/#{@dataset}/studio/notice/n1")
+      )
+
     BarkparkWeb.EditorPost.change(view, %{"doc" => %{"title" => "N", "count" => "7.5"}})
 
-    html = BarkparkWeb.EditorPost.press(view, "publish")
+    html = BarkparkWeb.PublishReviewTestHelpers.publish(view)
 
     refute html =~ "Must be a number"
     assert {:ok, published} = Content.get_document("n1", "notice", @dataset)

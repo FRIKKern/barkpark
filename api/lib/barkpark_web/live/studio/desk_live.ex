@@ -246,6 +246,7 @@ defmodule BarkparkWeb.Studio.DeskLive do
 
     socket
     |> assign(
+      publish_review: nil,
       desk_publish?: false,
       show_unpublish_guard: false,
       unpublish_refs: [],
@@ -1186,7 +1187,7 @@ defmodule BarkparkWeb.Studio.DeskLive do
       <LeaveGuard.dialog :if={@desk_leave} id="dk-leave-dialog" leave={@desk_leave} message={LeaveGuard.message(assigns)} />
     </div>
     <%!-- The navbar's Create new (J37): its button is the layout's. --%>
-    <NewDocMenu.picker picks={NewDocMenu.picks(@desk.new)} />
+    <NewDocMenu.picker picks={NewDocMenu.picks(@desk.new, assigns)} />
     <%!-- The presence profile (the display name and colour others see):
           the navbar's own pill and the drawer's "Your profile" open it, with
           a document open or not. The hosted editor's shell leaves its own
@@ -1209,6 +1210,7 @@ defmodule BarkparkWeb.Studio.DeskLive do
           (`FrameHead`), outside the panes so their walk never meets it. --%>
     <FrameHead.template />
     <%!-- What an action did, as a toast at the bottom right (`Toasts`). --%>
+    <BarkparkWeb.Studio.PublishReview.dialog review={assigns[:publish_review]} schema={assigns[:editor_schema]} />
     <Toasts.host flash={@flash} />
     <div
       class="pane-layout panes dk"

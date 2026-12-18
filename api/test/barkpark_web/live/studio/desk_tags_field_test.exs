@@ -263,18 +263,121 @@ defmodule BarkparkWeb.Studio.DeskTagsFieldTest do
     assert stored(c)["tags"] == ["back"]
   end
 
-  test "inside an object, a tags field adds, and its last tag removed leaves an empty list", c do
+  test "inside an object, a tags field adds, and its last tag removed drops the key", c do
     view = desk(c)
     assert has_element?(view, ~s(#{@form} .tags-box input.tags-input[id="seo.keywords"]))
     add = element(view, ~s(#{@form} [data-tags-add][phx-value-field="keywords"]))
     render_click(add, Map.merge(EditorPost.mark(view), %{"value" => "k2"}))
     assert stored(c)["seo"] == %{"metaTitle" => "Meta", "keywords" => ["k1", "k2"]}
 
-    for tag <- ["k1", "k2"] do
-      EditorPost.press_on(view, element(view, ~s(#{@form} button[aria-label="Remove #{tag}"])))
-    end
+    EditorPost.press_on(view, element(view, ~s(#{@form} button[aria-label="Remove k1"])))
+    assert stored(c)["seo"] == %{"metaTitle" => "Meta", "keywords" => ["k2"]}
 
-    assert stored(c)["seo"] == %{"metaTitle" => "Meta", "keywords" => []}
+    # The last one goes as TanStack's does: the key is unset, not `[]`, and
+    # the object's other subfields stay.
+    EditorPost.press_on(view, element(view, ~s(#{@form} button[aria-label="Remove k2"])))
+    assert stored(c)["seo"] == %{"metaTitle" => "Meta"}
+    refute has_element?(view, ~s(#{@form} button[aria-label^="Remove k"]))
+
+    # Then a tag is a list again.
+    render_click(add, Map.merge(EditorPost.mark(view), %{"value" => "k3"}))
+    assert stored(c)["seo"] == %{"metaTitle" => "Meta", "keywords" => ["k3"]}
+  end
+
+  test "an object whose only subfield was its tags is unset with the last tag", c do
+    {:ok, _} =
+      Content.upsert_document(
+        c.type,
+        %{
+          "doc_id" => c.id,
+          "title" => "Tagged",
+          "kicker" => "K",
+          "seo" => %{"keywords" => ["k1"]}
+        },
+        @dataset
+      )
+
+    view = desk(c)
+    EditorPost.press_on(view, element(view, ~s(#{@form} button[aria-label="Remove k1"])))
+    content = stored(c)
+    refute Map.has_key?(content, "seo")
+    assert content["kicker"] == "K"
+  end
+
+  # R1 review: the held values go in before the unset. A's held
+  # seo.metaTitle is blank and B has stored "Theirs": unset first, seo was
+  # blank and went out as "", the stored title could not be put back into
+  # it, and the save erased B's title.
+  test "the last tag removed beside a held blank subfield keeps the other editor's value", c do
+    view = desk(c)
+
+    {:ok, _} =
+      Content.upsert_document(
+        c.type,
+        %{
+          "doc_id" => "drafts." <> c.id,
+          "title" => "Tagged",
+          "seo" => %{"metaTitle" => "Theirs", "keywords" => ["k1"]}
+        },
+        @dataset
+      )
+
+    _ = render(view)
+    hold(view, "")
+
+    EditorPost.press_on(view, element(view, ~s(#{@form} button[aria-label="Remove k1"])))
+
+    assert stored(c)["seo"] == %{"metaTitle" => "Theirs"}
+    # A's held words are back in the form after the write.
+    assert :sys.get_state(view.pid).socket.assigns.editor_form["seo"]["metaTitle"] == ""
+  end
+
+  # R2 review, the other way round: B has cleared seo.metaTitle and A holds
+  # "Mine". The store's blank goes in, seo is left blank and is unset with
+  # the last tag; A's held words must still come back into the form, in an
+  # object the write had taken away.
+  test "the last tag removed beside a held subfield the other editor cleared keeps A's words",
+       c do
+    view = desk(c)
+
+    {:ok, _} =
+      Content.upsert_document(
+        c.type,
+        %{
+          "doc_id" => "drafts." <> c.id,
+          "title" => "Tagged",
+          "seo" => %{"keywords" => ["k1"]}
+        },
+        @dataset
+      )
+
+    _ = render(view)
+    hold(view, "Mine")
+
+    EditorPost.press_on(view, element(view, ~s(#{@form} button[aria-label="Remove k1"])))
+
+    refute Map.has_key?(stored(c), "seo")
+    assert :sys.get_state(view.pid).socket.assigns.editor_form["seo"]["metaTitle"] == "Mine"
+  end
+
+  # A holds `value` in seo.metaTitle under the banner, as a text hold leaves it.
+  defp hold(view, value) do
+    :sys.replace_state(view.pid, fn state ->
+      socket = state.socket
+      form = put_in(socket.assigns.editor_form, ["seo", "metaTitle"], value)
+
+      assigns =
+        Map.merge(socket.assigns, %{
+          editor_form: form,
+          editor_dirty: true,
+          editor_unsaved_keys: MapSet.new(["seo"]),
+          doc_conflict: true,
+          editor_clash_fields: ["seo"],
+          editor_held_paths: %{{:text, "seo.metaTitle"} => ["seo", "metaTitle"]}
+        })
+
+      %{state | socket: %{socket | assigns: assigns}}
+    end)
   end
 
   test "an array of texts with the tags layout draws and saves as tags, a member list of one too",

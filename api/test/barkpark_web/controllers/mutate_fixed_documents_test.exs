@@ -57,7 +57,10 @@ defmodule BarkparkWeb.MutateFixedDocumentsTest do
     scoped_conn()
     |> put_req_header("authorization", "Bearer " <> ctx.token)
     |> put_req_header("content-type", "application/json")
-    |> post("/v1/data/mutate/#{ctx.dataset}", Jason.encode!(%{"mutations" => mutations}))
+    |> BarkparkWeb.PublishReviewTestHelpers.reviewed_post(
+      "/v1/data/mutate/#{ctx.dataset}",
+      Jason.encode!(%{"mutations" => mutations})
+    )
   end
 
   defp doc(ctx, id, type \\ nil),
