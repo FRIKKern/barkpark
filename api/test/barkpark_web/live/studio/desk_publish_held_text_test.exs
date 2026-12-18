@@ -97,29 +97,84 @@ defmodule BarkparkWeb.Studio.DeskPublishHeldTextTest do
 
   defp strip(html), do: html |> String.replace(~r/<[^>]+>/, "") |> String.trim()
 
-  test "the desk: a held excerpt is still in the form after publish, still not saved", c do
+  defp open(c) do
     {:ok, view, _html} = live(c.conn, "#{c.base}/_desk/#{c.type};#{c.doc_id}")
     render_async(view, 5_000)
     assert eventually(fn -> has_element?(view, "[data-pane-editing] #editor-form") end)
+    view
+  end
+
+  defp stored(c), do: Content.get_document(c.doc_id, c.type, @dataset)
+
+  # The held excerpt is in the form, marked "Not saved", and the leave guard
+  # names it (and only it).
+  defp assert_held(view, text, reason) do
+    assert shown(view, "excerpt") == text
+
+    field = ~s|#editor-form .editor-field:has(input[name="doc[excerpt]"]) .field-errors|
+    assert view |> element(field) |> render() |> strip() =~ "Not saved: " <> reason
+
+    pane = view |> element("[data-pane-editing][data-desk-held]") |> render()
+    [_, ask] = Regex.run(~r/data-desk-held="([^"]*)"/, pane)
+    assert ask == "Not saved: Excerpt. What you typed there will be lost."
+
+    assert MapSet.member?(:sys.get_state(view.pid).socket.assigns.editor_unsaved_keys, "excerpt")
+  end
+
+  test "the desk: a held excerpt is still in the form after publish, still not saved", c do
+    view = open(c)
 
     change(view, "excerpt", "Typed FAIL")
     change(view, "note", "N2")
-    assert shown(view, "excerpt") == "Typed FAIL"
+    assert_held(view, "Typed FAIL", "forced by the test")
 
     PublishReviewTestHelpers.publish(view)
     render_async(view, 5_000)
 
     # Publish took the stored excerpt; the form keeps what was typed.
-    {:ok, published} = Content.get_document(c.doc_id, c.type, @dataset)
+    {:ok, published} = stored(c)
     assert published.content["excerpt"] == "First"
     assert published.content["note"] == "N2"
 
-    assert shown(view, "excerpt") == "Typed FAIL"
     assert shown(view, "note") == "N2"
+    assert_held(view, "Typed FAIL", "forced by the test")
+  end
 
-    field = ~s|#editor-form .editor-field:has(input[name="doc[excerpt]"]) .field-errors|
-    assert view |> element(field) |> render() |> strip() =~ "forced by the test"
+  test "the desk: a held excerpt is still in the form after publish and unpublish", c do
+    view = open(c)
 
-    assert has_element?(view, ~s([data-pane-editing][data-desk-held]))
+    change(view, "excerpt", "Typed FAIL")
+    PublishReviewTestHelpers.publish(view)
+    render_async(view, 5_000)
+    assert {:ok, _} = stored(c)
+    assert_held(view, "Typed FAIL", "forced by the test")
+
+    BarkparkWeb.EditorPost.press(view, "unpublish", %{})
+    BarkparkWeb.EditorPost.press(view, "confirm-unpublish", %{})
+    render_async(view, 5_000)
+
+    # Unpublished, and the form still keeps what was typed.
+    assert {:error, _} = stored(c)
+    assert_held(view, "Typed FAIL", "forced by the test")
+  end
+
+  test "the desk: typing held over another editor's save is kept across publish", c do
+    a = open(c)
+    b = open(c)
+
+    # B's excerpt does not land; A rewrites the same excerpt: a conflict.
+    change(b, "excerpt", "Fi FAIL")
+    change(a, "excerpt", "Fixed")
+    render(b)
+    assert has_element?(b, ~s([data-test-id="doc-conflict-banner"]))
+    assert shown(b, "excerpt") == "Fi FAIL"
+
+    PublishReviewTestHelpers.publish(b)
+    render_async(b, 5_000)
+
+    # Publish took A's stored excerpt; B's typing stays, still not saved.
+    {:ok, published} = stored(c)
+    assert published.content["excerpt"] == "Fixed"
+    assert_held(b, "Fi FAIL", "forced by the test")
   end
 end

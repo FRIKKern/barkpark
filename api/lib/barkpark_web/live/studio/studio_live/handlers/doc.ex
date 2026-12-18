@@ -194,6 +194,14 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Doc do
     end
   end
 
+  # Unpublish draws the form again from the store too; a held field keeps its
+  # typed text there as well (#26163).
+  defp unpublish_keeping_held(socket, force?) do
+    held = held(socket)
+    {:noreply, socket} = Shared.do_unpublish(socket, force?)
+    {:noreply, keep_held(socket, held)}
+  end
+
   # The patch after a publish swaps Publish for Unpublish, and the focus left
   # with the removed button, onto <body>. A publish that landed (the revision
   # moved) asks the client to focus the document's header, a non-action
@@ -376,7 +384,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Doc do
       # dialog, `Desk.UnpublishDialog`). The Studio asks only when another
       # document refers to this one.
       if refs == [] and not desk?(socket) do
-        Shared.do_unpublish(socket)
+        unpublish_keeping_held(socket, false)
       else
         {:noreply, assign(socket, show_unpublish_guard: true, unpublish_refs: refs)}
       end
@@ -432,7 +440,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Doc do
 
           socket
           |> assign(show_unpublish_guard: false, unpublish_refs: [])
-          |> Shared.do_unpublish(force?)
+          |> unpublish_keeping_held(force?)
       end
     else
       {:noreply, assign(socket, show_unpublish_guard: false, unpublish_refs: [])}
