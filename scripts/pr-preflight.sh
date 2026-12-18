@@ -36,7 +36,9 @@
 # (`--no-renames`, so a move reaches both its old and new path). With
 # --include-dirty, staged, unstaged and untracked paths are added. With
 # --files-from, the list is read from a file instead and git is used only for
-# "was this path in the base?". Content checks read the working tree, like the
+# "was this path in the base?"; FILE must be a regular readable file, or `-`
+# for stdin. Paths come from git NUL-delimited, so a name git would quote
+# (a `"`, a `\`, a tab) still routes. Content checks read the working tree, like the
 # gate scripts beside them. new-lineref-check reads commits only: commit
 # before trusting its verdict on dirty work.
 #
@@ -58,6 +60,11 @@
 #   2  nothing failed, but at least one reached gate could not run (MISSING_DEP),
 #      or the diff could not be read, or bad usage. Never a pass.
 #
+# SKIPPED. A gate that exits 0 but prints `<gate>: SKIPPED` (new-lineref-check
+# does when HEAD is the merge base, e.g. a dirty-only run) looked at nothing.
+# It is reported as SKIPPED and counted apart from passed; it does not change
+# the exit code.
+#
 # bash 3.2 safe (macOS /bin/bash): no associative arrays, no mapfile.
 set -uo pipefail
 
@@ -70,6 +77,7 @@ PLAN=0
 PASSED=0
 FAILED=0
 MISSING_DEP=0
+SKIPPED=0
 
 usage() {
   sed -n '/^# Usage:/,/^# bash 3.2/p' "$0" | sed -e '$d' -e 's/^# \{0,1\}//'
@@ -77,7 +85,7 @@ usage() {
 
 refuse() {
   echo "pr-preflight: REFUSED: $*" >&2
-  echo "pr-preflight: $PASSED passed, $FAILED failed, $MISSING_DEP missing_dep" >&2
+  echo "pr-preflight: $PASSED passed, $FAILED failed, $MISSING_DEP missing_dep, $SKIPPED skipped" >&2
   exit 2
 }
 
@@ -96,7 +104,7 @@ done
 
 # Resolve a relative --files-from against the caller's directory, before cd.
 if [ -n "$FILES_FROM" ]; then
-  case "$FILES_FROM" in /*) ;; *) FILES_FROM="$PWD/$FILES_FROM" ;; esac
+  case "$FILES_FROM" in -|/*) ;; *) FILES_FROM="$PWD/$FILES_FROM" ;; esac
 fi
 
 cd "$ROOT" 2>/dev/null || refuse "cannot enter $ROOT"
@@ -108,6 +116,8 @@ CHANGED="$WORK/changed"
 # ---------------------------------------------------------------- the diff ---
 command -v git >/dev/null 2>&1 || refuse "git is not on PATH; cannot read the diff"
 gitq() { git -c core.quotepath=off "$@"; }
+# NUL-delimited names, one per line: git never quotes a -z name.
+zlines() { tr '\0' '\n'; }
 
 BASE_SHA="$(git rev-parse --verify -q "$BASE^{commit}" 2>/dev/null)" || BASE_SHA=""
 MB=""
@@ -116,20 +126,31 @@ if [ -n "$BASE_SHA" ]; then
 fi
 
 if [ -n "$FILES_FROM" ]; then
-  [ -r "$FILES_FROM" ] || refuse "--files-from $FILES_FROM is not readable"
-  sed -e 's/\r$//' -e 's#^\./##' "$FILES_FROM" \
-    | grep -v '^[[:space:]]*$' | grep -v '^#' | LC_ALL=C sort -u >"$CHANGED"
+  # A directory or other non-file can be "readable" and still yield no lines;
+  # an empty list would be a green. Demand a regular readable file.
+  if [ "$FILES_FROM" = "-" ]; then
+    cat >"$WORK/files-from" || refuse "--files-from -: cannot read stdin"
+    FF_SRC="$WORK/files-from"
+  else
+    [ -f "$FILES_FROM" ] && [ -r "$FILES_FROM" ] \
+      || refuse "--files-from $FILES_FROM is not a regular readable file"
+    FF_SRC="$FILES_FROM"
+  fi
+  sed -e 's/\r$//' -e 's#^\./##' "$FF_SRC" >"$WORK/files-raw" \
+    || refuse "--files-from $FILES_FROM could not be read"
+  awk 'NF && !/^#/' "$WORK/files-raw" | LC_ALL=C sort -u >"$CHANGED" \
+    || refuse "--files-from $FILES_FROM could not be parsed"
 else
   [ -n "$BASE_SHA" ] || refuse "cannot resolve base ref '$BASE' (git fetch origin main?)"
   [ -n "$MB" ] || refuse "no merge-base between '$BASE' and HEAD"
   {
     if [ "$DIRTY" = 1 ]; then
-      gitq diff --name-only --no-renames "$MB" || echo "::diff-failed::"
-      gitq ls-files --others --exclude-standard || echo "::diff-failed::"
+      { gitq diff -z --name-only --no-renames "$MB" || echo "::diff-failed::"; } | zlines
+      { gitq ls-files -z --others --exclude-standard || echo "::diff-failed::"; } | zlines
     else
-      gitq diff --name-only --no-renames "$MB" HEAD || echo "::diff-failed::"
+      { gitq diff -z --name-only --no-renames "$MB" HEAD || echo "::diff-failed::"; } | zlines
     fi
-  } | LC_ALL=C sort -u >"$CHANGED"
+  } | LC_ALL=C sort -u >"$CHANGED" || refuse "could not list the diff"
   if grep -q '^::diff-failed::$' "$CHANGED"; then refuse "git diff failed"; fi
 fi
 
@@ -141,7 +162,7 @@ echo "pr-preflight: $N_CHANGED changed path(s) ($SRC)"
 
 if [ "$N_CHANGED" -eq 0 ]; then
   echo "pr-preflight: empty diff, no gate is reached"
-  echo "pr-preflight: $PASSED passed, $FAILED failed, $MISSING_DEP missing_dep"
+  echo "pr-preflight: $PASSED passed, $FAILED failed, $MISSING_DEP missing_dep, $SKIPPED skipped"
   exit 0
 fi
 
@@ -199,7 +220,12 @@ gate() {
   ( "$@" ) >"$log" 2>&1
   rc=$?
   dt=$((SECONDS - t0))
-  if [ "$rc" -eq 0 ]; then
+  if [ "$rc" -eq 0 ] && grep -q "^$name: SKIPPED" "$log"; then
+    # Exit 0 but it says it looked at nothing: not a pass.
+    SKIPPED=$((SKIPPED + 1))
+    printf '  SKIPPED %s (%ss): ' "$name" "$dt"
+    grep -m1 "^$name: SKIPPED" "$log" | sed "s/^$name: SKIPPED *//"
+  elif [ "$rc" -eq 0 ]; then
     PASSED=$((PASSED + 1))
     printf '  ok   %s (%ss)\n' "$name" "$dt"
   else
@@ -228,12 +254,14 @@ EOF
 # The rule of api/test/barkpark/casterror_status_contract_test.exs, verbatim:
 # an api/lib .ex line naming CastError and 500 must carry a justifier.
 check_casterror_status() {
-  local p hits=0
+  local p line hits=0
   while IFS= read -r p; do
     [ -n "$p" ] && [ -f "$p" ] || continue
+    # Prefix with printf, never by building a sed program from a filename.
     grep -n 'CastError' "$p" | grep '500' \
       | grep -vE 'FunctionClauseError|fallback|chunked|wrong' \
-      | sed "s#^#$p:#" >>"$WORK/casterror.hits"
+      | while IFS= read -r line; do printf '%s:%s\n' "$p" "$line"; done \
+      >>"$WORK/casterror.hits"
   done <<EOF
 $(changed_matching '^api/lib/.*\.ex$')
 EOF
@@ -338,7 +366,7 @@ if [ "$PLAN" = 1 ]; then
   exit 0
 fi
 
-echo "pr-preflight: $PASSED passed, $FAILED failed, $MISSING_DEP missing_dep"
+echo "pr-preflight: $PASSED passed, $FAILED failed, $MISSING_DEP missing_dep, $SKIPPED skipped"
 [ "$FAILED" -gt 0 ] && exit 1
 [ "$MISSING_DEP" -gt 0 ] && exit 2
 exit 0

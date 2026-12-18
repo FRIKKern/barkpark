@@ -14,7 +14,10 @@
 #   5  Z8: a reached gate whose tool is missing is MISSING_DEP and exit 2,
 #      never 0; a FAIL beside it still wins with exit 1
 #   6  --plan routing: each diff shape selects exactly its gates
-#   7  CLI edges: --help, bad argument, empty diff, unresolvable base
+#   7  CLI edges: --help, bad argument, empty diff, unresolvable base,
+#      a directory as --files-from
+#   8  review P2s: a `#` or a git-quoted name keeps its violation; a gate that
+#      exits 0 saying SKIPPED is reported as skipped, not passed
 #
 # PR_PREFLIGHT_SHELL picks the shell the preflight runs under (default: the
 # shell running this file), so `/bin/bash scripts/pr-preflight.test.sh` proves
@@ -291,5 +294,40 @@ expect_out "7.8 --include-dirty sees it" "1 changed path(s)"
 printf 'x\n' >"$R/docs/untracked.md"
 pf "$R" --base base --include-dirty --plan
 expect_out "7.9 --include-dirty sees untracked paths" "2 changed path(s)"
+mkdir -p "$TMP/a-dir"
+pf "$R" --base base --files-from "$TMP/a-dir"
+expect_rc  "7.10 a directory as --files-from refuses with 2, not an empty green" 2
+expect_out "7.11 and says why" "is not a regular readable file"
+printf 'docs/guide.md\n' >"$TMP/stdin-paths"
+OUT="$(cd "$R" && PR_PREFLIGHT_ROOT="$R" "$PF_SH" "$PF" --plan --files-from - <"$TMP/stdin-paths" 2>&1)"; RC=$?
+expect_rc  "7.12 --files-from - reads stdin" 0
+expect_out "7.13 and counts its path" "1 changed path(s)"
+
+# ─────────────────────────────────────────────────────────────────────────────
+section "8. filenames are data; SKIPPED is not a pass"
+R="$TMP/r8"; new_repo "$R"
+mkdir -p "$R/api/lib/barkpark"
+printf 'defmodule A do\n  # Ecto.CastError -> 500 here.\nend\n' >"$R/api/lib/barkpark/a#b.ex"
+commit_all "$R" "hash in a name"
+pf "$R" --base base
+expect_rc  "8.1 a # in an api/lib name still reds" 1
+expect_out "8.2 its line is cited under its real name" "api/lib/barkpark/a#b.ex:2:"
+R="$TMP/r8b"; new_repo "$R"
+mkdir -p "$R/api/lib/barkpark"
+printf 'defmodule Q do\n  # Ecto.CastError -> 500 here.\nend\n' >"$R/api/lib/barkpark/q\"x.ex"
+commit_all "$R" "quote in a name"
+pf "$R" --base base
+expect_rc  "8.3 a name git would quote still routes and reds" 1
+expect_out "8.4 cited unquoted" 'api/lib/barkpark/q"x.ex:2:'
+R="$TMP/r8c"; new_repo "$R"
+printf '#!/usr/bin/env bash\necho "new-lineref-check: SKIPPED — HEAD is the merge base"\nexit 0\n' \
+  >"$R/scripts/new-lineref-check.sh"
+commit_all "$R" "a gate that skips"
+bump_docs "$R" 1; commit_all "$R" "docs"
+pf "$R" --base base
+expect_rc  "8.5 a SKIPPED gate does not change the exit code" 0
+expect_out "8.6 it is reported as SKIPPED" "SKIPPED new-lineref-check"
+expect_no_out "8.7 and never as ok" "ok   new-lineref-check"
+expect_out "8.8 the summary counts it apart from passed" "0 missing_dep, 1 skipped"
 
 harness_finish "pr-preflight.test.sh"
