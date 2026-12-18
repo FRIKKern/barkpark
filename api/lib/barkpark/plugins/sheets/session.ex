@@ -139,8 +139,9 @@ defmodule Barkpark.Plugins.Sheets.Session do
       conditional-format range (an insert that would grow it past 2,000 cells
       trims its end); deleting every row or column of the range removes the
       chart. Undo of a row/column edit puts back the charts it trimmed,
-      shrank or removed with a `{:charts, tab, items}` entry that cannot fail
-      and leaves another editor's chart changes in place.
+      shrank or removed with a `{:charts, tab, items, inverse}` entry whose
+      chart half cannot fail and leaves another editor's chart changes and
+      chart order in place.
     * `%{"op" => "sort_range", "tab" => i, "range" => "A2:D50",
       "keys" => [%{"col" => 0, "dir" => "asc"}, …]}` — sorts the range's rows
       in place (SF-A): a PURE row permutation that moves every cell map
