@@ -154,4 +154,84 @@ defmodule Barkpark.Search.ReferenceTitleSearchTest do
     read_ctx = CallerContext.from_token(%{id: Ecto.UUID.generate(), permissions: ["read"]})
     assert hit_ids("zephyrquill", scope, type: "post", caller_context: read_ctx) == []
   end
+
+  test "a restricted target title does not match for a non-admin caller" do
+    scope = scope!()
+    schemas!(scope)
+
+    {:ok, _} =
+      Content.upsert_schema(
+        %{
+          "name" => "author",
+          "title" => "Author",
+          "visibility" => "public",
+          "fields" => [%{"name" => "title", "type" => "string", "private" => true}]
+        },
+        @ds,
+        scope
+      )
+
+    publish!("author", "author-ada", %{"title" => "Ada Zephyrquill"}, scope)
+
+    publish!(
+      "post",
+      "post-obj",
+      %{"title" => "Fixture post 03", "author" => ref("author-ada")},
+      scope
+    )
+
+    read_ctx = CallerContext.from_token(%{id: Ecto.UUID.generate(), permissions: ["read"]})
+    assert hit_ids("zephyrquill", scope, type: "post", caller_context: read_ctx) == []
+
+    admin = CallerContext.from_token(%{id: Ecto.UUID.generate(), permissions: ["admin"]})
+    assert hit_ids("zephyrquill", scope, type: "post", caller_context: admin) == ["post-obj"]
+  end
+
+  test "an id that collides across types matches only the declared refType" do
+    scope = scope!()
+    schemas!(scope)
+
+    {:ok, _} =
+      Content.upsert_schema(%{"name" => "venue", "title" => "Venue"}, @ds, scope)
+
+    publish!("author", "person-1", %{"title" => "Plain Author"}, scope)
+    publish!("venue", "person-1", %{"title" => "Zephyrquill Hall"}, scope)
+
+    publish!(
+      "post",
+      "post-obj",
+      %{"title" => "Fixture post 03", "author" => ref("person-1")},
+      scope
+    )
+
+    ctx = user()
+    assert hit_ids("zephyrquill", scope, type: "post", caller_context: ctx) == []
+    assert hit_ids("plain", scope, type: "post", caller_context: ctx) == ["post-obj"]
+  end
+
+  test "more than 200 matching targets all count and page" do
+    scope = scope!()
+    schemas!(scope)
+
+    for n <- 1..205 do
+      publish!("author", "author-#{n}", %{"title" => "Ada Zephyrquill #{n}"}, scope)
+
+      publish!(
+        "post",
+        "post-#{n}",
+        %{"title" => "Fixture post #{n}", "author" => ref("author-#{n}")},
+        scope
+      )
+    end
+
+    {hits, total, _meta} =
+      Content.search_documents(
+        "zephyrquill",
+        @ds,
+        [type: "post", caller_context: user(), limit: 5] ++ scope
+      )
+
+    assert total == 205
+    assert length(hits) == 5
+  end
 end

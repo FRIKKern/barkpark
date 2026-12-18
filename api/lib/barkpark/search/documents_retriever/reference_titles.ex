@@ -8,26 +8,31 @@ defmodule Barkpark.Search.DocumentsRetriever.ReferenceTitles do
 
     1. the referenced documents: rows of the caller's own scoped search base
        BEFORE the type filter (workspace, project, dataset, owner, grants,
-       anonymous type gate, pending-refresh gate, perspective all applied) whose
-       search title holds every query word (`:all`) or one (`:any`) at a word
-       start. A caller who does not read the full index (not an admin) matches
-       only titles of documents with no restricted field, as the retriever's own
-       slot arms do, so no hidden title is ever an oracle;
+       anonymous type gate, pending-refresh gate, perspective all applied), of
+       a type the reference field declares (`refType`, `to`, `refTypes`),
+       whose search title holds every query word (`:all`) or one (`:any`) at a
+       word start. A caller who does not read the full index (not an admin)
+       matches only target types whose title fields it may read in stored
+       content (`Envelope.content_field_readable?/3`), and only documents with
+       no restricted field, as the retriever's own slot arms do, so no hidden
+       title is ever an oracle;
     2. the referring documents: rows of the searched type(s) whose reference
        field — a `reference`, or an array of references, bare id or `{_ref}` —
-       holds one of those ids. Only fields the caller may read
-       (`Envelope.field_readable?/3`) take part; a nil caller reads none.
+       holds one of those ids. Only fields the caller may read in stored
+       content take part; a nil caller reads none, and a field that declares no
+       target type takes no part.
 
-  Without a `type`/`types` there are no reference fields to read and no arm.
+  The referenced documents are a SQL subquery of the same statement: no extra
+  round trip and no cap, so every match counts and pages.
   """
 
   import Ecto.Query
 
-  alias Barkpark.Content.{DraftId, Envelope, Schema, WriteScope}
+  alias Barkpark.Content.{CallerContext, DraftId, Envelope, Schema, WriteScope}
   alias Barkpark.Search.Fold
 
-  # Referenced documents read per search: enough for a picker's page.
-  @max_targets 200
+  # The fields a document's search title may be read from (`bp_search_slots`).
+  @label_fallbacks ~w(name displayName label heading headline)
 
   @spec arm(Ecto.Queryable.t(), [map()], :all | :any, String.t(), keyword()) ::
           Ecto.Query.dynamic_expr() | nil
@@ -36,26 +41,27 @@ defmodule Barkpark.Search.DocumentsRetriever.ReferenceTitles do
   def arm(scoped, groups, match, dataset, opts) do
     ctx = Keyword.get(opts, :caller_context)
 
-    # A nil caller reads no declared field (`Envelope.field_readable?/3`), so
-    # an anonymous search pays no schema read for an arm it cannot have.
+    # A nil caller reads no declared field, so an anonymous search pays no
+    # schema read for an arm it cannot have.
     with true <- not is_nil(ctx),
          [_ | _] = fields <- ref_fields(searched_types(opts), dataset, ctx, opts),
-         title when not is_nil(title) <- title_match(groups, match),
-         [_ | _] = ids <- target_ids(scoped, title, ctx) do
+         title when not is_nil(title) <- title_match(groups, match) do
       fields
-      |> Enum.map(fn {type, field} ->
+      |> Enum.map(fn {type, field, targets} ->
+        ids = target_ids(scoped, title, targets, ctx)
+
         dynamic(
           [d],
           d.type == ^type and
             fragment(
-              "EXISTS (SELECT 1 FROM jsonb_array_elements(CASE jsonb_typeof(?->?) WHEN 'array' THEN ?->? ELSE jsonb_build_array(?->?) END) AS e(j) WHERE (CASE jsonb_typeof(e.j) WHEN 'string' THEN e.j #>> '{}' WHEN 'object' THEN e.j ->> '_ref' END) = ANY(?))",
+              "EXISTS (SELECT 1 FROM jsonb_array_elements(CASE jsonb_typeof(?->?) WHEN 'array' THEN ?->? ELSE jsonb_build_array(?->?) END) AS e(j) WHERE (CASE jsonb_typeof(e.j) WHEN 'string' THEN e.j #>> '{}' WHEN 'object' THEN e.j ->> '_ref' END) IN ?)",
               d.content,
               ^field,
               d.content,
               ^field,
               d.content,
               ^field,
-              type(^ids, {:array, :string})
+              subquery(ids)
             )
         )
       end)
@@ -73,30 +79,95 @@ defmodule Barkpark.Search.DocumentsRetriever.ReferenceTitles do
     end
   end
 
+  # `{type, field, target_types}` for each reference field the caller may read,
+  # narrowed to the target types whose title the caller may read.
   defp ref_fields(types, dataset, ctx, opts) do
     scope_opts = Keyword.take(opts, [:workspace_id, :project_id])
 
     # One schema read per type and request: the recovery passes ask again.
     schemas =
       WriteScope.request_memo(opts, {:search_reference_fields, dataset, scope_opts, types}, fn ->
-        for type <- Enum.uniq(types),
-            {:ok, schema} <- [Schema.get_schema_for_redaction(type, dataset, scope_opts)],
-            do: {type, schema}
+        searched = read_schemas(Enum.uniq(types), dataset, scope_opts)
+
+        targets =
+          for {_type, schema} <- searched,
+              %{"name" => name} = field when is_binary(name) <- List.wrap(schema.fields),
+              target <- ref_types(field),
+              uniq: true,
+              do: target
+
+        Map.merge(read_schemas(targets -- Map.keys(searched), dataset, scope_opts), searched)
       end)
 
-    for {type, schema} <- schemas,
+    for type <- Enum.uniq(types),
+        {:ok, schema} <- [Map.fetch(schemas, type)],
         %{"name" => name} = field when is_binary(name) <- List.wrap(schema.fields),
-        reference_field?(field),
-        Envelope.field_readable?(schema, name, ctx),
-        do: {type, name}
+        [_ | _] = declared <- [ref_types(field)],
+        Envelope.content_field_readable?(schema, name, ctx),
+        [_ | _] = targets <- [Enum.filter(declared, &title_readable?(schemas[&1], ctx))],
+        do: {type, name, targets}
   end
 
-  defp reference_field?(%{"type" => "reference"}), do: true
+  defp read_schemas(types, dataset, scope_opts) do
+    for type <- types,
+        {:ok, schema} <- [Schema.get_schema_for_redaction(type, dataset, scope_opts)],
+        into: %{},
+        do: {type, schema}
+  end
 
-  defp reference_field?(%{"type" => kind, "of" => of}) when kind in ["array", "arrayOf"],
-    do: of |> List.wrap() |> Enum.any?(&match?(%{"type" => "reference"}, &1))
+  # The target types a reference field declares; none for a non-reference field.
+  defp ref_types(%{"type" => "reference"} = field), do: declared_types(field)
 
-  defp reference_field?(_), do: false
+  defp ref_types(%{"type" => kind, "of" => of}) when kind in ["array", "arrayOf"] do
+    of
+    |> List.wrap()
+    |> Enum.filter(&match?(%{"type" => "reference"}, &1))
+    |> Enum.flat_map(&declared_types/1)
+    |> Enum.uniq()
+  end
+
+  defp ref_types(_field), do: []
+
+  defp declared_types(field) do
+    ([field["refType"]] ++ type_names(field["to"]) ++ type_names(field["refTypes"]))
+    |> Enum.filter(&(is_binary(&1) and &1 != ""))
+    |> Enum.uniq()
+  end
+
+  defp type_names(list) when is_list(list),
+    do:
+      Enum.map(list, fn
+        %{"type" => t} -> t
+        t -> t
+      end)
+
+  defp type_names(t) when is_binary(t), do: [t]
+  defp type_names(_), do: []
+
+  # Whether the caller may read every field a target type's search title can
+  # come from: `title`, a `search: "title"` field, the list preview's title and
+  # the name-like fallbacks. A type with no schema is read only in full.
+  defp title_readable?(_schema, %CallerContext{is_admin: true}), do: true
+  defp title_readable?(_schema, :internal), do: true
+  defp title_readable?(nil, _ctx), do: false
+
+  defp title_readable?(schema, ctx),
+    do: Enum.all?(label_fields(schema), &Envelope.content_field_readable?(schema, &1, ctx))
+
+  defp label_fields(schema) do
+    searched =
+      for %{"name" => name, "search" => "title"} when is_binary(name) <- List.wrap(schema.fields),
+          do: name
+
+    preview =
+      case schema.list_preview do
+        %{"title" => name} when is_binary(name) -> [name]
+        %{"title" => %{"field" => name}} when is_binary(name) -> [name]
+        _ -> []
+      end
+
+    Enum.uniq(["title" | searched ++ preview ++ @label_fallbacks])
+  end
 
   # The folded search title (the same expression as the retriever's
   # `folded_search_label/0`, so its trigram index serves it) holding each
@@ -122,17 +193,30 @@ defmodule Barkpark.Search.DocumentsRetriever.ReferenceTitles do
     |> combine(match)
   end
 
-  defp target_ids(scoped, title, ctx) do
+  # The ids of the caller's matching targets, and each draft's published id,
+  # as a subquery of the search's own statement.
+  defp target_ids(scoped, title, targets, ctx) do
+    prefix = DraftId.drafts_prefix()
+
     scoped
     |> exclude(:order_by)
     |> exclude(:select)
+    |> exclude(:preload)
     |> where(^title)
     |> where(^public_only(ctx))
-    |> limit(@max_targets)
-    |> select([t], t.doc_id)
-    |> Barkpark.Repo.all()
-    |> Enum.flat_map(&[&1, DraftId.published_id(&1)])
-    |> Enum.uniq()
+    |> where([t], t.type in ^targets)
+    |> select(
+      [t],
+      fragment(
+        "unnest(ARRAY[?, CASE WHEN starts_with(?, ?) THEN substr(?, ?) ELSE ? END])",
+        t.doc_id,
+        t.doc_id,
+        ^prefix,
+        t.doc_id,
+        ^(String.length(prefix) + 1),
+        t.doc_id
+      )
+    )
   end
 
   # The search title slot is filled from unredacted content; outside the full
