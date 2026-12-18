@@ -14,11 +14,16 @@
 # Run: bash scripts/file-ci-failure-issue.test.sh   (exit 0 = all green)
 
 set -uo pipefail
+. "$(dirname "${BASH_SOURCE[0]}")/lib/harness.sh"
 cd "$(dirname "$0")/.."
 SCRIPT="scripts/file-ci-failure-issue.sh"
 
-work="$(mktemp -d)"
-trap 'kill "${SRV_PID:-0}" 2>/dev/null; rm -rf "$work"' EXIT
+harness_tmpdir file-ci-failure-issue || exit 1
+work="$TMP"
+SRV_PID=""
+# Stop the fake API before the scratch dir goes. `wait` reaps it, so the shell
+# prints no "Terminated" job notice on stderr.
+trap 'if [ -n "${SRV_PID:-}" ]; then kill "$SRV_PID" 2>/dev/null; wait "$SRV_PID" 2>/dev/null; fi; harness_cleanup' EXIT
 
 MODE_FILE="$work/mode"
 LOG_FILE="$work/requests.log"
@@ -218,7 +223,6 @@ done
 API="http://127.0.0.1:$port"
 
 # --- assertions ------------------------------------------------------------
-pass=0 fail=0
 out=""; err=""; got=0
 
 run() { # run <mode> [--resolve] [env overrides...]
@@ -239,9 +243,6 @@ run() { # run <mode> [--resolve] [env overrides...]
           $* bash \"$SCRIPT\" $option" ) >"$out" 2>"$err"
   got=$?
 }
-
-ok()   { pass=$((pass+1)); printf 'ok   %s\n' "$1"; }
-bad()  { fail=$((fail+1)); printf 'FAIL %s\n' "$1"; }
 
 want_exit() { # want_exit <label> <expected>
   if [ "$got" = "$2" ]; then ok "$1 (exit $got)"; else bad "$1 — want exit $2 got $got"; fi
@@ -782,9 +783,11 @@ sys.exit(1 if fail else 0)
 MGWPY
 
 MGW_WF=".github/workflows/main-gate-watch.yml"
-if python3 "$work/mgw-reporter-wiring.py" "$MGW_WF"; then
+if python3 "$work/mgw-reporter-wiring.py" "$MGW_WF" >"$work/mgw.out" 2>&1; then
+  cat "$work/mgw.out"
   ok "mgw wiring: the parsed guards fire on fault/scream/absence and NOT on green/cancelled/non-main"
 else
+  cat "$work/mgw.out" >&2
   bad "mgw wiring: see the BAD lines above"
 fi
 
@@ -806,5 +809,4 @@ else
   bad "mgw mutation: could not disarm the ref guard in the workflow copy"
 fi
 
-echo "passed: $pass  failed: $fail"
-[ "$fail" = 0 ]
+harness_finish "file-ci-failure-issue.test.sh"

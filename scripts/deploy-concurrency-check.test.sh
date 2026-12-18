@@ -37,13 +37,11 @@ command -v git >/dev/null || { echo "HARNESS-UNAVAILABLE: no git" >&2; exit 2; }
 [ -f "$GATE" ] || { echo "HARNESS-UNAVAILABLE: $GATE missing" >&2; exit 2; }
 [ -f "$WORKFLOW" ] || { echo "HARNESS-UNAVAILABLE: $WORKFLOW missing" >&2; exit 2; }
 
-TMP="$(mktemp -d)"
-trap 'rm -rf "$TMP"' EXIT
+. "$REPO_ROOT/scripts/lib/harness.sh"
+harness_tmpdir deploy-concurrency-check || exit 2
 
-PASS=0
-FAIL=0
-ok()   { PASS=$((PASS + 1)); printf '  PASS  %s\n' "$1"; }
-bad()  { FAIL=$((FAIL + 1)); printf '  FAIL  %s\n' "$1"; [ -n "${2:-}" ] && printf '        %s\n' "$2"; return 0; }
+# bad_out <msg> <detail> — a FAIL with its indented detail line, both on stderr.
+bad_out() { bad "$1"; [ -n "${2:-}" ] && printf '        %s\n' "$2" >&2; return 0; }
 
 # expect_rc <label> <want-rc> <file>
 expect_rc() {
@@ -52,7 +50,7 @@ expect_rc() {
   if [ "$got" -eq "$want" ]; then
     ok "$label (rc=$got)"
   else
-    bad "$label — wanted rc=$want, got rc=$got" "$(printf '%s' "$out" | head -3 | tr '\n' ' ')"
+    bad_out "$label — wanted rc=$want, got rc=$got" "$(printf '%s' "$out" | head -3 | tr '\n' ' ')"
   fi
 }
 
@@ -214,17 +212,18 @@ FIX="$TMP/repo"
 mkdir -p "$FIX"
 (
   cd "$FIX" || exit 2
-  git init -q -b main .
-  git config user.email h@example.invalid
-  git config user.name harness
-  mkdir -p docs api
-  echo a >docs/a.md; git add -A; git commit -qm A
-  echo b >api/b.ex;  git add -A; git commit -qm B
-  echo c >api/c.ex;  git add -A; git commit -qm C
+  git init -q -b main . &&
+    git config user.email h@example.invalid &&
+    git config user.name harness &&
+    mkdir -p docs api &&
+    echo a >docs/a.md && git add -A && git commit -qm A &&
+    echo b >api/b.ex && git add -A && git commit -qm B &&
+    echo c >api/c.ex && git add -A && git commit -qm C
 ) || { echo "HARNESS-UNAVAILABLE: could not build the fixture repo" >&2; exit 2; }
-SHA_A="$(git -C "$FIX" rev-parse HEAD~2)"
-SHA_B="$(git -C "$FIX" rev-parse HEAD~1)"
-SHA_C="$(git -C "$FIX" rev-parse HEAD)"
+SHA_A="$(git -C "$FIX" rev-parse HEAD~2)" &&
+  SHA_B="$(git -C "$FIX" rev-parse HEAD~1)" &&
+  SHA_C="$(git -C "$FIX" rev-parse HEAD)" ||
+  { echo "HARNESS-UNAVAILABLE: could not read the fixture repo's shas" >&2; exit 2; }
 
 # A `gh` stub for the two calls the extracted step makes. The anchor is no
 # longer "the last run that SUCCEEDED" but "the last run whose control-plane or
@@ -233,8 +232,10 @@ SHA_C="$(git -C "$FIX" rev-parse HEAD)"
 # conclusions. GH_LAST_SUCCESS_SHA is the candidate's head;
 # GH_LAST_SUCCESS_LEGS is how many of its deploy legs succeeded — 0 models a
 # run that exited superseded-at-start or already-covered and touched no box.
-mkdir -p "$TMP/bin"
-cat >"$TMP/bin/gh" <<'EOF'
+# The stub must shadow the real gh, or the step would reach GitHub: any failed
+# write here stops the run.
+mkdir -p "$TMP/bin" || { echo "HARNESS-UNAVAILABLE: could not make $TMP/bin" >&2; exit 2; }
+cat >"$TMP/bin/gh" <<'EOF' || { echo "HARNESS-UNAVAILABLE: could not write the gh stub" >&2; exit 2; }
 #!/usr/bin/env bash
 # harness stub: exactly two invocations are reachable from the extracted step.
 # Anything else is a loud failure, not a silent empty answer.
@@ -254,7 +255,8 @@ fi
 echo "gh stub: unexpected invocation: $*" >&2
 exit 97
 EOF
-chmod +x "$TMP/bin/gh"
+chmod +x "$TMP/bin/gh" && [ -x "$TMP/bin/gh" ] && [ "$(PATH="$TMP/bin:$PATH" command -v gh)" = "$TMP/bin/gh" ] \
+  || { echo "HARNESS-UNAVAILABLE: gh stub is not executable or not resolved first on PATH" >&2; exit 2; }
 
 # run_step <event> <sha> <last-success-sha> <dispatch-targets> <legs>
 # <legs> is how many deploy legs the last successful run concluded success on;
@@ -294,7 +296,7 @@ expect_step() {
   local got
   got="$(run_step "$@")"
   if [ "$got" = "$want" ]; then ok "$label"
-  else bad "$label" "wanted [$want], got [$got]"; fi
+  else bad_out "$label" "wanted [$want], got [$got]"; fi
 }
 
 # B1 — THE FIX. Our sha is B; the last successful deploy shipped C, which
@@ -348,7 +350,7 @@ expect_mrc() {
   local label="$1" want="$2"; shift 2
   local got=0 out
   out="$(MAIN_CONCURRENCY_TARGETS="$*" bash "$MGATE" 2>&1)" || got=$?
-  if [ "$got" -eq "$want" ]; then ok "$label (rc=$got)"; else bad "$label — wanted rc=$want, got rc=$got" "$(printf '%s' "$out" | grep -E '^FAIL|HARNESS' | head -2 | tr '\n' ' ')"; fi
+  if [ "$got" -eq "$want" ]; then ok "$label (rc=$got)"; else bad_out "$label — wanted rc=$want, got rc=$got" "$(printf '%s' "$out" | grep -E '^FAIL|HARNESS' | head -2 | tr '\n' ' ')"; fi
 }
 # C1 — the LIVE workflows. If this ever reds, the fix regressed on main.
 # doc-gates.yml folded into lane-gates.yml (PR F), whose group is per-sha.
@@ -418,7 +420,7 @@ grep_out() {
   if grep -qE "$pat" <<<"$out"; then
     ok "$label"
   else
-    bad "$label — no line matching /$pat/" "$(printf '%s' "$out" | tail -3 | tr '\n' ' ')"
+    bad_out "$label — no line matching /$pat/" "$(printf '%s' "$out" | tail -3 | tr '\n' ' ')"
   fi
 }
 
@@ -483,9 +485,8 @@ grep_out "D5 a workflow with no ssh/scp strings says so instead of greening sile
   "$TMP/fixed.yml" "ssh keepalive: no SSH=/SCP= strings"
 
 echo ""
-printf 'deploy-concurrency-check.test.sh: %d passed, %d failed\n' "$PASS" "$FAIL"
 if [ "$PASS" -eq 0 ]; then
   echo "HARNESS-UNAVAILABLE: zero cases ran — a green over an empty matrix is not a verdict" >&2
   exit 2
 fi
-[ "$FAIL" -eq 0 ] || exit 1
+harness_finish "deploy-concurrency-check.test.sh"

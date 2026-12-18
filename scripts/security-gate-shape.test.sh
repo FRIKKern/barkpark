@@ -69,17 +69,11 @@ HERE="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 REAL_ROOT="$(cd -- "$HERE/.." && pwd)"
 WF="$REAL_ROOT/.github/workflows/security.yml"
 
-pass=0
-fail=0
+. "$(dirname "${BASH_SOURCE[0]}")/lib/harness.sh"
 
-ok() {
-  pass=$((pass + 1))
-  echo "  ok   — $1"
-}
-no() {
-  fail=$((fail + 1))
-  echo "  FAIL — $1" >&2
-}
+# A fixture step that fails aborts the run: a half-built repo or a missing stub
+# would let a case judge the wrong head, or reach the real mix/curl.
+fixture_failed() { echo "security-gate-shape.test.sh: fixture step failed: $*" >&2; exit 1; }
 
 # ── charter D37: never `printf … | grep -q` ────────────────────────────────
 # `printf '%s\n' "$x" | grep -q …` under `set -o pipefail` is a SIGPIPE trap on
@@ -89,9 +83,8 @@ no() {
 # writer process to kill.
 has() { grep -q -- "$2" <<<"$1"; }
 
-TMPROOT="$(mktemp -d "${TMPDIR:-/tmp}/security-gate-shape.XXXXXX")"
-cleanup() { rm -rf "$TMPROOT"; }
-trap cleanup EXIT
+harness_tmpdir security-gate-shape || exit 1
+TMPROOT="$TMP"
 
 echo "security-gate-shape.test.sh"
 echo
@@ -343,7 +336,7 @@ python3 "$EMIT" "$WF" "$FACTS"
 
 fact() { sed -n "s|^$1=||p" "$FACTS"; }
 assert_fact() {
-  if [ "$(fact "$1")" = "$2" ]; then ok "$1 = $2"; else no "$1 = '$(fact "$1")', wanted '$2'"; fi
+  if [ "$(fact "$1")" = "$2" ]; then ok "$1 = $2"; else bad "$1 = '$(fact "$1")', wanted '$2'"; fi
 }
 # A lower bound, never an equality: pinning the exact roster would red this
 # harness the day a legitimate group is added, which is churn, not safety. The
@@ -352,10 +345,10 @@ assert_fact_min() {
   local got
   got="$(fact "$1")"
   case "$got" in
-    '' | *[!0-9]*) no "$1 = '$got' — not a number, the emitter is broken" ;;
+    '' | *[!0-9]*) bad "$1 = '$got' — not a number, the emitter is broken" ;;
     *)
       if [ "$got" -ge "$2" ]; then ok "$1 = $got (>= $2)"; else
-        no "$1 = $got, wanted >= $2 — the detector is neutered, not the tree clean"
+        bad "$1 = $got, wanted >= $2 — the detector is neutered, not the tree clean"
       fi
       ;;
   esac
@@ -428,12 +421,12 @@ assert_fact "ungated::main-red-breaker-mix-audit" ""
 if grep -Eq '^ *decide "mix-audit" +"\$\{R_AUDIT\}" +"\$\{O_LOCKS' "$WF"; then
   ok "the aggregator judges mix-audit's skip against O_LOCKS, the output that gates it"
 else
-  no "the aggregator does not judge mix-audit against O_LOCKS — a skip authorised by locks=false would red"
+  bad "the aggregator does not judge mix-audit against O_LOCKS — a skip authorised by locks=false would red"
 fi
 if grep -q 'O_LOCKS: \${{ steps.sets.outputs.locks }}' "$WF"; then
   ok "the aggregator binds O_LOCKS from the dispatcher"
 else
-  no "O_LOCKS is not bound in the aggregator — it would always be empty, and an empty gate is not 'false'"
+  bad "O_LOCKS is not bound in the aggregator — it would always be empty, and an empty gate is not 'false'"
 fi
 echo
 
@@ -532,7 +525,7 @@ mutant() {
   if [ "$got" = "$want" ]; then
     ok "mutation[$mode]: $key = '${got}'"
   else
-    no "mutation[$mode]: $key = '${got}', wanted '${want}'"
+    bad "mutation[$mode]: $key = '${got}', wanted '${want}'"
   fi
 }
 
@@ -595,18 +588,20 @@ PY
 
 OUT="$TMPROOT/step.out"
 DR="$TMPROOT/dispatchrepo"
-mkdir -p "$DR/api/lib" "$DR/docs" "$DR/.github/workflows"
-: >"$DR/api/lib/thing.ex"
-# NON-EMPTY on purpose: the rename cases below need git's rename detection to
-# actually fire, and an empty blob is not a rename source worth the name.
-printf 'moved-a\nmoved-b\nmoved-c\n' >"$DR/api/lib/moved.ex"
-: >"$DR/docs/guide.md"
-: >"$DR/.github/workflows/security.yml"
-: >"$DR/.github/workflows/elixir.yml"
-git -C "$DR" init -q
-git -C "$DR" add -A >/dev/null 2>&1
-git -C "$DR" -c user.email=t@t -c user.name=t commit -qm base >/dev/null 2>&1
-BASE_SHA="$(git -C "$DR" rev-parse HEAD)"
+# NON-EMPTY moved.ex on purpose: the rename cases below need git's rename
+# detection to actually fire, and an empty blob is not a rename source worth
+# the name.
+mkdir -p "$DR/api/lib" "$DR/docs" "$DR/.github/workflows" &&
+  : >"$DR/api/lib/thing.ex" &&
+  printf 'moved-a\nmoved-b\nmoved-c\n' >"$DR/api/lib/moved.ex" &&
+  : >"$DR/docs/guide.md" &&
+  : >"$DR/.github/workflows/security.yml" &&
+  : >"$DR/.github/workflows/elixir.yml" &&
+  git -C "$DR" init -q &&
+  git -C "$DR" add -A >/dev/null 2>&1 &&
+  git -C "$DR" -c user.email=t@t -c user.name=t commit -qm base >/dev/null 2>&1 ||
+  fixture_failed "the dispatch repo's base commit"
+BASE_SHA="$(git -C "$DR" rev-parse HEAD)" && [ -n "$BASE_SHA" ] || fixture_failed "rev-parse of the base commit"
 
 # dispatch <label> <expected-rc> <expected-api> <event> <base> <expected-locks>
 #
@@ -625,7 +620,7 @@ dispatch() {
   if [ "$rc" -eq "$want" ]; then
     ok "$label -> exit $rc"
   else
-    no "$label -> exit $rc, wanted $want"
+    bad "$label -> exit $rc, wanted $want"
     sed 's/^/        /' "$OUT" >&2
     return 0
   fi
@@ -637,49 +632,53 @@ dispatch() {
   if [ "$got" = "$wa" ]; then
     ok "  …emits api=$got"
   else
-    no "  …emitted api=$got, wanted api=$wa"
+    bad "  …emitted api=$got, wanted api=$wa"
   fi
   gotl="$(sed -n 's/^locks=//p' "$TMPROOT/gh_output")"
   if [ "$gotl" = "$wl" ]; then
     ok "  …emits locks=$gotl"
   else
-    no "  …emitted locks='$gotl', wanted locks=$wl"
+    bad "  …emitted locks='$gotl', wanted locks=$wl"
   fi
 }
 
 says() {
   if has "$(cat "$OUT")" "$1"; then ok "  …$2"; else
-    no "  …never printed '$1': $(cat "$OUT")"
+    bad "  …never printed '$1': $(cat "$OUT")"
   fi
 }
 
 # a docs-only PR is the whole point of the shim: skip the heavy jobs honestly —
 # and, unlike the old workflow-level filter, still publish a check run.
-git -C "$DR" checkout -q -b docs-only
-: >"$DR/docs/another.md"
-git -C "$DR" add -A >/dev/null 2>&1
-git -C "$DR" -c user.email=t@t -c user.name=t commit -qm docs >/dev/null 2>&1
+git -C "$DR" checkout -q -b docs-only &&
+  : >"$DR/docs/another.md" &&
+  git -C "$DR" add -A >/dev/null 2>&1 &&
+  git -C "$DR" -c user.email=t@t -c user.name=t commit -qm docs >/dev/null 2>&1 ||
+  fixture_failed "the docs-only branch"
 dispatch "docs-only PR" 0 false pull_request "$BASE_SHA" false
 
-git -C "$DR" checkout -q -b apichange "$BASE_SHA"
-printf 'x\n' >"$DR/api/lib/thing.ex"
-git -C "$DR" add -A >/dev/null 2>&1
-git -C "$DR" -c user.email=t@t -c user.name=t commit -qm api >/dev/null 2>&1
+git -C "$DR" checkout -q -b apichange "$BASE_SHA" &&
+  printf 'x\n' >"$DR/api/lib/thing.ex" &&
+  git -C "$DR" add -A >/dev/null 2>&1 &&
+  git -C "$DR" -c user.email=t@t -c user.name=t commit -qm api >/dev/null 2>&1 ||
+  fixture_failed "the apichange branch"
 dispatch "api/** PR" 0 true pull_request "$BASE_SHA" false
 
 # the workflow's own file is in the set — editing the gate must run the gate
-git -C "$DR" checkout -q -b wfchange "$BASE_SHA"
-printf 'x\n' >"$DR/.github/workflows/security.yml"
-git -C "$DR" add -A >/dev/null 2>&1
-git -C "$DR" -c user.email=t@t -c user.name=t commit -qm wf >/dev/null 2>&1
+git -C "$DR" checkout -q -b wfchange "$BASE_SHA" &&
+  printf 'x\n' >"$DR/.github/workflows/security.yml" &&
+  git -C "$DR" add -A >/dev/null 2>&1 &&
+  git -C "$DR" -c user.email=t@t -c user.name=t commit -qm wf >/dev/null 2>&1 ||
+  fixture_failed "the wfchange branch"
 dispatch "security.yml-only PR" 0 true pull_request "$BASE_SHA" true
 
 # …and a NEIGHBOURING workflow is not, so the filter is a filter and not a
 # tautology that returns true for everything.
-git -C "$DR" checkout -q -b otherwf "$BASE_SHA"
-printf 'x\n' >"$DR/.github/workflows/elixir.yml"
-git -C "$DR" add -A >/dev/null 2>&1
-git -C "$DR" -c user.email=t@t -c user.name=t commit -qm otherwf >/dev/null 2>&1
+git -C "$DR" checkout -q -b otherwf "$BASE_SHA" &&
+  printf 'x\n' >"$DR/.github/workflows/elixir.yml" &&
+  git -C "$DR" add -A >/dev/null 2>&1 &&
+  git -C "$DR" -c user.email=t@t -c user.name=t commit -qm otherwf >/dev/null 2>&1 ||
+  fixture_failed "the otherwf branch"
 dispatch "elixir.yml-only PR" 0 false pull_request "$BASE_SHA" false
 
 # ── THE LOCK SET (task-76e529e61d9e34d0) ─────────────────────────────────
@@ -688,29 +687,32 @@ dispatch "elixir.yml-only PR" 0 false pull_request "$BASE_SHA" false
 # are the other side of it, so the pair cannot pass by the lock arm being
 # unreachable: a lockfile edit MUST dispatch the audit, and a lockfile in the
 # OTHER tree (cloud/) must too, because the second oracle reads both.
-git -C "$DR" checkout -q -b lockchange "$BASE_SHA"
-mkdir -p "$DR/api"
-printf 'lock\n' >"$DR/api/mix.lock"
-git -C "$DR" add -A >/dev/null 2>&1
-git -C "$DR" -c user.email=t@t -c user.name=t commit -qm lock >/dev/null 2>&1
+git -C "$DR" checkout -q -b lockchange "$BASE_SHA" &&
+  mkdir -p "$DR/api" &&
+  printf 'lock\n' >"$DR/api/mix.lock" &&
+  git -C "$DR" add -A >/dev/null 2>&1 &&
+  git -C "$DR" -c user.email=t@t -c user.name=t commit -qm lock >/dev/null 2>&1 ||
+  fixture_failed "the lockchange branch"
 dispatch "api/mix.lock PR" 0 true pull_request "$BASE_SHA" true
 
-git -C "$DR" checkout -q -b cloudlock "$BASE_SHA"
-mkdir -p "$DR/cloud"
-printf 'lock\n' >"$DR/cloud/mix.lock"
-git -C "$DR" add -A >/dev/null 2>&1
-git -C "$DR" -c user.email=t@t -c user.name=t commit -qm cloudlock >/dev/null 2>&1
+git -C "$DR" checkout -q -b cloudlock "$BASE_SHA" &&
+  mkdir -p "$DR/cloud" &&
+  printf 'lock\n' >"$DR/cloud/mix.lock" &&
+  git -C "$DR" add -A >/dev/null 2>&1 &&
+  git -C "$DR" -c user.email=t@t -c user.name=t commit -qm cloudlock >/dev/null 2>&1 ||
+  fixture_failed "the cloudlock branch"
 # api=FALSE, locks=TRUE — the ONE shape that proves the two outputs are
 # independent and not two names for the same predicate. (The job is still gated
 # behind this dispatcher only; the pre-existing topological note in the
 # mix-audit step about cloud-only PRs is what this arm now makes reachable.)
 dispatch "cloud/mix.lock-only PR" 0 false pull_request "$BASE_SHA" true
 
-git -C "$DR" checkout -q -b oraclechange "$BASE_SHA"
-mkdir -p "$DR/scripts"
-printf 'x\n' >"$DR/scripts/hex-audit-oracle.sh"
-git -C "$DR" add -A >/dev/null 2>&1
-git -C "$DR" -c user.email=t@t -c user.name=t commit -qm oracle >/dev/null 2>&1
+git -C "$DR" checkout -q -b oraclechange "$BASE_SHA" &&
+  mkdir -p "$DR/scripts" &&
+  printf 'x\n' >"$DR/scripts/hex-audit-oracle.sh" &&
+  git -C "$DR" add -A >/dev/null 2>&1 &&
+  git -C "$DR" -c user.email=t@t -c user.name=t commit -qm oracle >/dev/null 2>&1 ||
+  fixture_failed "the oraclechange branch"
 dispatch "the oracle script itself" 0 false pull_request "$BASE_SHA" true
 
 # push to main never skips, regardless of what changed — BOTH sets, because a
@@ -730,24 +732,27 @@ dispatch "push event" 0 true push "" true
 # (1) a DOUBLE-QUOTE path inside the declared set. Not merely a non-ASCII one:
 #     core.quotepath=false silences the octal escaping and leaves this class
 #     wide open, so a fix tested only against é would certify a hole.
-git -C "$DR" checkout -q -b dquote "$BASE_SHA"
-printf 'x\n' >"$DR/api/lib/we\"ird.ex"
-git -C "$DR" add -A >/dev/null 2>&1
-git -C "$DR" -c user.email=t@t -c user.name=t commit -qm dquote >/dev/null 2>&1
+git -C "$DR" checkout -q -b dquote "$BASE_SHA" &&
+  printf 'x\n' >"$DR/api/lib/we\"ird.ex" &&
+  git -C "$DR" add -A >/dev/null 2>&1 &&
+  git -C "$DR" -c user.email=t@t -c user.name=t commit -qm dquote >/dev/null 2>&1 ||
+  fixture_failed "the dquote branch"
 dispatch 'a path containing a double quote' 0 true pull_request "$BASE_SHA" false
 
 # (2) a rename OUT of the declared set. Analysed code just left api/** — the
 #     scan MUST run — but rename detection names only docs/.
-git -C "$DR" checkout -q -b renameout "$BASE_SHA"
-git -C "$DR" mv api/lib/moved.ex docs/moved.ex >/dev/null 2>&1
-git -C "$DR" -c user.email=t@t -c user.name=t commit -qm renameout >/dev/null 2>&1
+git -C "$DR" checkout -q -b renameout "$BASE_SHA" &&
+  git -C "$DR" mv api/lib/moved.ex docs/moved.ex >/dev/null 2>&1 &&
+  git -C "$DR" -c user.email=t@t -c user.name=t commit -qm renameout >/dev/null 2>&1 ||
+  fixture_failed "the renameout branch"
 dispatch "a rename OUT of the declared set" 0 true pull_request "$BASE_SHA" false
 
 # (3) …and a rename INTO the set still classifies true — `--no-renames` prints
 #     BOTH sides, so closing (2) must not have cost the obvious direction.
-git -C "$DR" checkout -q -b renamein "$BASE_SHA"
-git -C "$DR" mv docs/guide.md api/lib/guide.md >/dev/null 2>&1
-git -C "$DR" -c user.email=t@t -c user.name=t commit -qm renamein >/dev/null 2>&1
+git -C "$DR" checkout -q -b renamein "$BASE_SHA" &&
+  git -C "$DR" mv docs/guide.md api/lib/guide.md >/dev/null 2>&1 &&
+  git -C "$DR" -c user.email=t@t -c user.name=t commit -qm renamein >/dev/null 2>&1 ||
+  fixture_failed "the renamein branch"
 dispatch "a rename INTO the declared set" 0 true pull_request "$BASE_SHA" false
 
 # (4) A NEWLINE INSIDE A PATH (cch-bl-nul-native-path-matcher). The case loop
@@ -755,11 +760,12 @@ dispatch "a rename INTO the declared set" 0 true pull_request "$BASE_SHA" false
 #     `api/*` arm WHOLE. Green on the old tr producer too — its `api/li`
 #     fragment still matched — so this pins the new reader rather than
 #     reproducing a skip: `api/*` cannot be skipped by a split.
-git -C "$DR" checkout -q -b nldir "$BASE_SHA"
-mkdir -p "$DR/api/li"$'\n'"b"
-printf 'x\n' >"$DR/api/li"$'\n'"b/x.ex"
-git -C "$DR" add -A >/dev/null 2>&1
-git -C "$DR" -c user.email=t@t -c user.name=t commit -qm nldir >/dev/null 2>&1
+git -C "$DR" checkout -q -b nldir "$BASE_SHA" &&
+  mkdir -p "$DR/api/li"$'\n'"b" &&
+  printf 'x\n' >"$DR/api/li"$'\n'"b/x.ex" &&
+  git -C "$DR" add -A >/dev/null 2>&1 &&
+  git -C "$DR" -c user.email=t@t -c user.name=t commit -qm nldir >/dev/null 2>&1 ||
+  fixture_failed "the nldir branch"
 dispatch '(4) a NEWLINE inside the directory of an in-set path (api/li<LF>b/x.ex)' 0 true pull_request "$BASE_SHA" false
 
 # THE FAILURE PATHS — the polarity that makes the shim safe.
@@ -767,7 +773,7 @@ dispatch '(4) a NEWLINE inside the directory of an in-set path (api/li<LF>b/x.ex
 # branch-sync PR nets to nothing and is perfectly legal, and an ::error:: there
 # leaves its author with a red check run and no self-service fix. It dispatches
 # TRUE — the whole security suite: expensive, never wrong. Everything else reds.
-git -C "$DR" checkout -q -b emptydiff "$BASE_SHA"
+git -C "$DR" checkout -q -b emptydiff "$BASE_SHA" || fixture_failed "the emptydiff branch"
 dispatch "empty diff (base == HEAD)" 0 true pull_request "$(git -C "$DR" rev-parse HEAD)" true
 says "changed-file set is EMPTY" "names the shape"
 says "::warning" "as a WARNING, not a brick"
@@ -818,7 +824,7 @@ gate() {
   if [ "$rc" -eq "$want" ]; then
     ok "$label -> exit $rc"
   else
-    no "$label -> exit $rc, wanted $want"
+    bad "$label -> exit $rc, wanted $want"
     sed 's/^/        /' "$OUT" >&2
   fi
 }
@@ -983,7 +989,7 @@ d="$(census_diff "$WF" "$CENSUS_BL")"
 if [ -z "$d" ]; then
   ok "the header census matches api/.sobelow-skips exactly (real tree, both directions)"
 else
-  no "the header census disagrees with api/.sobelow-skips:"$'\n'"$d"
+  bad "the header census disagrees with api/.sobelow-skips:"$'\n'"$d"
 fi
 
 # The declared table must actually be a table — this is the control that proves
@@ -993,7 +999,7 @@ n_declared="$(sed -n 's/^#[[:space:]]*census:.*/x/p' "$WF" | wc -l | tr -d ' ')"
 if [ "$n_declared" -ge 2 ]; then
   ok "the census table is non-empty ($n_declared rows declared) — the arm above compared something"
 else
-  no "the census table has $n_declared rows; the match above is vacuous"
+  bad "the census table has $n_declared rows; the match above is vacuous"
 fi
 
 # ── the mutants: every assertion above must be able to FIRE ─────────────────
@@ -1006,7 +1012,7 @@ d="$(census_diff "$CENSUS_MUT/m1.yml" "$CENSUS_BL")"
 if has "$d" "total=999"; then
   ok "MUTANT total: a rotted row count fires, and the line names total"
 else
-  no "MUTANT total: a rotted row count did NOT fire"
+  bad "MUTANT total: a rotted row count did NOT fire"
 fi
 
 # M2 — one class rots while the total stays right (the half that a bare row
@@ -1033,20 +1039,20 @@ mut_class_list="$(sed -n 's/^#[[:space:]]*census:[[:space:]]*\([A-Za-z][A-Za-z0-
   | grep -vx 'total' || true)"
 mut_class="${mut_class_list%%$'\n'*}"
 if [ -z "$mut_class" ]; then
-  no "MUTANT per-class: the table declares no per-class row to mutate — nothing to prove"
+  bad "MUTANT per-class: the table declares no per-class row to mutate — nothing to prove"
 else
   sed "s/^#\([[:space:]]*\)census: ${mut_class}=.*/#\1census: ${mut_class}=18/" "$WF" > "$CENSUS_MUT/m2.yml"
   # PLANT CHECK: the mutation must actually have changed the file. Without it a
   # sed that matches nothing yields a mutant equal to the original and the arm
   # below would be asserting against an unmutated table.
   if cmp -s "$WF" "$CENSUS_MUT/m2.yml"; then
-    no "MUTANT per-class: the plant did not change the table (class '${mut_class}' did not sed) — the arm would have proven nothing"
+    bad "MUTANT per-class: the plant did not change the table (class '${mut_class}' did not sed) — the arm would have proven nothing"
   else
     d="$(census_diff "$CENSUS_MUT/m2.yml" "$CENSUS_BL")"
     if has "$d" "$mut_class"; then
       ok "MUTANT per-class: a drifted class fires even with the total correct (mutated '${mut_class}', derived from the table)"
     else
-      no "MUTANT per-class: a drifted class did NOT fire (mutated '${mut_class}')"
+      bad "MUTANT per-class: a drifted class did NOT fire (mutated '${mut_class}')"
     fi
   fi
 fi
@@ -1057,7 +1063,7 @@ d="$(census_diff "$WF" "$CENSUS_MUT/m3-skips")"
 if has "$d" "total="; then
   ok "MUTANT baseline-grew: adding a baseline row without touching the table fires"
 else
-  no "MUTANT baseline-grew: adding a baseline row did NOT fire"
+  bad "MUTANT baseline-grew: adding a baseline row did NOT fire"
 fi
 
 # M4 — a WHOLE CLASS appears in the file that the table never mentions. The
@@ -1067,17 +1073,20 @@ d="$(census_diff "$WF" "$CENSUS_MUT/m4-skips")"
 if has "$d" "SQL.Query"; then
   ok "MUTANT new-class: an undeclared detector class fires by name"
 else
-  no "MUTANT new-class: an undeclared detector class did NOT fire"
+  bad "MUTANT new-class: an undeclared detector class did NOT fire"
 fi
 
 # M5 — the table is DELETED. The failure a "no disagreements" check reports as
 #      clean unless it refuses on an absent table.
-grep -v '^#[[:space:]]*census:' "$WF" > "$CENSUS_MUT/m5.yml"
-d="$(census_diff "$CENSUS_MUT/m5.yml" "$CENSUS_BL")"
-if has "$d" "REFUSED"; then
-  ok "MUTANT table-deleted: an absent census REFUSES instead of reading clean"
+if grep -v '^#[[:space:]]*census:' "$WF" > "$CENSUS_MUT/m5.yml" && [ -s "$CENSUS_MUT/m5.yml" ]; then
+  d="$(census_diff "$CENSUS_MUT/m5.yml" "$CENSUS_BL")"
+  if has "$d" "REFUSED"; then
+    ok "MUTANT table-deleted: an absent census REFUSES instead of reading clean"
+  else
+    bad "MUTANT table-deleted: an absent census read as clean — the hole this case exists for"
+  fi
 else
-  no "MUTANT table-deleted: an absent census read as clean — the hole this case exists for"
+  bad "MUTANT table-deleted: could not plant $CENSUS_MUT/m5.yml"
 fi
 
 # M6 — the baseline file is gone. Unreadable input is CANNOT READ, not a pass.
@@ -1085,7 +1094,7 @@ d="$(census_diff "$WF" "$CENSUS_MUT/does-not-exist")"
 if has "$d" "REFUSED"; then
   ok "MUTANT baseline-missing: an unreadable baseline REFUSES rather than greening"
 else
-  no "MUTANT baseline-missing: an unreadable baseline read as clean"
+  bad "MUTANT baseline-missing: an unreadable baseline read as clean"
 fi
 echo
 
@@ -1102,7 +1111,7 @@ echo
 # decides with the Decide step's own STEP_NAMES and JOB_NAME.
 echo "case 8: a planted unrecorded HIGH reaches the CVE audit job's verdict"
 C8="$TMPROOT/c8"
-mkdir -p "$C8/bin"
+mkdir -p "$C8/bin" || fixture_failed "mkdir $C8/bin"
 C8_REQ="$REAL_ROOT/.github/required-checks.json"
 C8_BPM="$REAL_ROOT/scripts/bp-merge.sh"
 
@@ -1145,7 +1154,7 @@ PY
 }
 c8f() { python3 -c 'import json,sys; v=json.load(open(sys.argv[1]))[sys.argv[2]]; print(v if isinstance(v, str) else json.dumps(v))' "$1" "$2"; }
 
-cat >"$C8/bin/mix" <<'STUB'
+cat >"$C8/bin/mix" <<'STUB' || fixture_failed "writing the mix stub"
 #!/usr/bin/env bash
 # replays a planted report per lock directory; no network, no project
 case "$1" in
@@ -1154,8 +1163,12 @@ case "$1" in
   *) exit 2 ;;
 esac
 STUB
-printf '#!/usr/bin/env bash\necho "curl stubbed in case 8: no network" >&2\nexit 7\n' >"$C8/bin/curl"
-chmod +x "$C8/bin/mix" "$C8/bin/curl"
+printf '#!/usr/bin/env bash\necho "curl stubbed in case 8: no network" >&2\nexit 7\n' >"$C8/bin/curl" &&
+  chmod +x "$C8/bin/mix" "$C8/bin/curl" &&
+  [ -x "$C8/bin/mix" ] && [ -x "$C8/bin/curl" ] &&
+  [ "$(PATH="$C8/bin:$PATH" command -v mix)" = "$C8/bin/mix" ] &&
+  [ "$(PATH="$C8/bin:$PATH" command -v curl)" = "$C8/bin/curl" ] ||
+  fixture_failed "the curl/mix stubs are not executable or not resolved first on PATH"
 
 # Planted reports. The ids are invented and match no real advisory.
 c8_report() {  # <file> <severity or ""> : one api advisory
@@ -1163,21 +1176,23 @@ c8_report() {  # <file> <severity or ""> : one api advisory
     echo "  planted 0.0.1 - EEF-CVE-2099-80001${2:+ ($2)}"
     echo "    aka: CVE-2099-80001"; } >"$1"
 }
-mkdir -p "$C8/reports"
-c8_report "$C8/reports/high.txt" HIGH
-c8_report "$C8/reports/medium.txt" MEDIUM
-c8_report "$C8/reports/unknown.txt" ""
+mkdir -p "$C8/reports" &&
+  c8_report "$C8/reports/high.txt" HIGH &&
+  c8_report "$C8/reports/medium.txt" MEDIUM &&
+  c8_report "$C8/reports/unknown.txt" "" || fixture_failed "the planted reports"
 
 # run_c8 <workflow> <api report|-> <event> [mix.exs list id] [baseline record] [main jobs fixture] [main log fixture]
 # Sets C8_ORC (the oracle's exit), C8_RC (the breaker's exit) and C8_OUT.
 run_c8() {
   local wf="$1" rep="$2" ev="$3" exs="${4:-}" brec="${5:-}" mainjobs="${6:-}" mainlog="${7:-}" r="$C8/root"
-  rm -rf "$r" "$C8/rep"; mkdir -p "$r/scripts" "$r/api" "$r/cloud" "$r/.github" "$C8/rep"
-  cp "$REAL_ROOT/scripts/hex-audit-oracle.sh" "$r/scripts/"
-  : >"$r/api/mix.lock"; : >"$r/cloud/mix.lock"
-  [ "$rep" = "-" ] || cp "$rep" "$C8/rep/api.txt"
-  [ -z "$exs" ] || printf '  defp ignored_advisories do\n    [\n      "%s"\n    ]\n  end\n' "$exs" >"$r/api/mix.exs"
-  { cat "$REAL_ROOT/.github/hex-audit-baseline.txt"; [ -z "$brec" ] || echo "$brec"; } >"$r/.github/hex-audit-baseline.txt"
+  rm -rf "$r" "$C8/rep" &&
+    mkdir -p "$r/scripts" "$r/api" "$r/cloud" "$r/.github" "$C8/rep" &&
+    cp "$REAL_ROOT/scripts/hex-audit-oracle.sh" "$r/scripts/" &&
+    : >"$r/api/mix.lock" && : >"$r/cloud/mix.lock" &&
+    { [ "$rep" = "-" ] || cp "$rep" "$C8/rep/api.txt"; } &&
+    { [ -z "$exs" ] || printf '  defp ignored_advisories do\n    [\n      "%s"\n    ]\n  end\n' "$exs" >"$r/api/mix.exs"; } &&
+    { cat "$REAL_ROOT/.github/hex-audit-baseline.txt" && { [ -z "$brec" ] || echo "$brec"; }; } >"$r/.github/hex-audit-baseline.txt" ||
+    fixture_failed "the case 8 oracle root"
   c8_facts "$wf" "$C8/facts.json"
   local args; args="$(c8f "$C8/facts.json" oracle_args)"
   # shellcheck disable=SC2086  # the step's own argument words, as the runner splits them
@@ -1209,7 +1224,7 @@ C8_STEP="$(c8f "$C8/real.json" oracle_name)"
 if [ "$(c8f "$C8/real.json" oracle_count)" = 1 ] && [ -n "$C8_STEP" ]; then
   ok "the CVE job has exactly one ratchet oracle step: '$C8_STEP'"
 else
-  no "the CVE job has $(c8f "$C8/real.json" oracle_count) steps running hex-audit-oracle.sh --baseline, wanted 1"
+  bad "the CVE job has $(c8f "$C8/real.json" oracle_count) steps running hex-audit-oracle.sh --baseline, wanted 1"
 fi
 
 # 8a — THE RED. A planted unrecorded HIGH, on a push to main.
@@ -1218,7 +1233,7 @@ run_c8 "$WF" "$C8/reports/high.txt" push
 if [ "$C8_ORC" = 1 ] && [ "$C8_RC" = 1 ] && c8_names_step; then
   ok "8a: an unrecorded HIGH reds '$C8_JOB' by name on a push (oracle exit 1, Decide exit 1, step named)"
 else
-  no "8a: an unrecorded HIGH did not red '$C8_JOB' by name (oracle exit $C8_ORC, Decide exit $C8_RC): ${C8_OUT##*$'\n'}"
+  bad "8a: an unrecorded HIGH did not red '$C8_JOB' by name (oracle exit $C8_ORC, Decide exit $C8_RC): ${C8_OUT##*$'\n'}"
 fi
 # 8b — the same HIGH on a lock pull request, main green on that step: this PR's own.
 # Main's green is proven the way the breaker requires: its jobs listing has the
@@ -1231,33 +1246,33 @@ run_c8 "$WF" "$C8/reports/high.txt" pull_request "" "" "$C8/main-green.json" "$C
 if [ "$C8_ORC" = 1 ] && [ "$C8_RC" = 1 ] && has "$C8_OUT" "the red is this PR's own" && has "$C8_OUT" "$C8_STEP"; then
   ok "8b: on a lock PR with main green on the step, the HIGH is the PR's own red (Decide exit 1)"
 else
-  no "8b: on a lock PR with main green on the step, Decide exit $C8_RC (oracle $C8_ORC), wanted 1 and 'the red is this PR's own': ${C8_OUT##*$'\n'}"
+  bad "8b: on a lock PR with main green on the step, Decide exit $C8_RC (oracle $C8_ORC), wanted 1 and 'the red is this PR's own': ${C8_OUT##*$'\n'}"
 fi
 # 8c/8d — the controls: the same HIGH excepted in mix.exs, or recorded in the baseline.
 run_c8 "$WF" "$C8/reports/high.txt" push "EEF-CVE-2099-80001"
 if [ "$C8_ORC" = 0 ] && [ "$C8_RC" = 0 ]; then
   ok "8c: CONTROL — the same HIGH in api/mix.exs ignored_advisories leaves the job green"
 else
-  no "8c: the HIGH excepted in mix.exs still reds (oracle exit $C8_ORC, Decide exit $C8_RC)"
+  bad "8c: the HIGH excepted in mix.exs still reds (oracle exit $C8_ORC, Decide exit $C8_RC)"
 fi
 run_c8 "$WF" "$C8/reports/high.txt" push "" "api:EEF-CVE-2099-80001 planted 0.0.1 HIGH"
 if [ "$C8_ORC" = 0 ] && [ "$C8_RC" = 0 ]; then
   ok "8d: CONTROL — the same HIGH recorded in the baseline leaves the job green"
 else
-  no "8d: the HIGH recorded in the baseline still reds (oracle exit $C8_ORC, Decide exit $C8_RC)"
+  bad "8d: the HIGH recorded in the baseline still reds (oracle exit $C8_ORC, Decide exit $C8_RC)"
 fi
 # 8e/8f — the floor: MEDIUM prints and does not red; no severity counts as HIGH.
 run_c8 "$WF" "$C8/reports/medium.txt" push
 if [ "$C8_ORC" = 0 ] && [ "$C8_RC" = 0 ] && has "$(cat "$C8/oracle.out")" "EEF-CVE-2099-80001"; then
   ok "8e: FLOOR — an unrecorded MEDIUM is printed and leaves the job green"
 else
-  no "8e: an unrecorded MEDIUM: oracle exit $C8_ORC, Decide exit $C8_RC, wanted 0 and 0 with the id printed"
+  bad "8e: an unrecorded MEDIUM: oracle exit $C8_ORC, Decide exit $C8_RC, wanted 0 and 0 with the id printed"
 fi
 run_c8 "$WF" "$C8/reports/unknown.txt" push
 if [ "$C8_ORC" = 1 ] && [ "$C8_RC" = 1 ] && c8_names_step; then
   ok "8f: FLOOR — an unrecorded advisory with no severity reds by name (never downgraded)"
 else
-  no "8f: an unrecorded advisory with no severity: oracle exit $C8_ORC, Decide exit $C8_RC, wanted 1 and 1"
+  bad "8f: an unrecorded advisory with no severity: oracle exit $C8_ORC, Decide exit $C8_RC, wanted 1 and 1"
 fi
 # 8g — MUTANT: the oracle step loses its id. 8a's red must vanish, or 8a proves nothing.
 python3 - "$WF" "$C8/no-id.yml" "$C8_STEP" <<'PY'
@@ -1276,20 +1291,20 @@ for l in lines:
 open(dst, "w").write("\n".join(out))
 PY
 if cmp -s "$WF" "$C8/no-id.yml"; then
-  no "8g: MUTANT no-id: the plant did not change the workflow (the oracle step carries no id)"
+  bad "8g: MUTANT no-id: the plant did not change the workflow (the oracle step carries no id)"
 else
   run_c8 "$C8/no-id.yml" "$C8/reports/high.txt" push
   if [ "$C8_RC" = 0 ]; then
     ok "8g: MUTANT no-id — without the step's id the same HIGH leaves Decide at exit 0, so 8a can fire"
   else
-    no "8g: MUTANT no-id — Decide still exit $C8_RC without the step's id; 8a is not testing the id"
+    bad "8g: MUTANT no-id — Decide still exit $C8_RC without the step's id; 8a is not testing the id"
   fi
 fi
 # 8h — the daily run: a new advisory reds main within a day, with no diff.
 if has "$(c8f "$C8/real.json" crons)" '"41 4 \* \* \*"'; then
   ok "8h: security.yml runs daily on a schedule (cron 41 4 * * *)"
 else
-  no "8h: security.yml has no daily schedule (crons: $(c8f "$C8/real.json" crons))"
+  bad "8h: security.yml has no daily schedule (crons: $(c8f "$C8/real.json" crons))"
 fi
 
 # 8i-8l — WHY A RED HERE STOPS NO OTHER PR'S MERGE. The job's light is its own;
@@ -1337,38 +1352,55 @@ c8_row() {  # <label> <want: pass|fire> <function> <args…>
   why="$("$f" "$@" 2>&1)" || rc=$?
   if [ "$want" = pass ] && [ "$rc" = 0 ]; then ok "$label"
   elif [ "$want" = fire ] && [ "$rc" != 0 ]; then ok "$label (fired: $why)"
-  else no "$label (exit $rc${why:+: $why})"; fi
+  else bad "$label (exit $rc${why:+: $why})"; fi
 }
 c8_row "8i: no step in security.yml opens or lifts a main-red hold" pass c8_row_a "$WF"
 c8_row "8j: Security gate and the CVE job are excluded and not required" pass c8_row_b "$C8_REQ" "$WF"
 c8_row "8k: scripts/bp-merge.sh names no security.yml check" pass c8_row_c "$C8_BPM" "$WF"
 c8_row "8l: the report job's if: still covers a scheduled red on main" pass c8_row_d "$WF"
-# Their mutants, on copies.
-python3 - "$WF" "$C8/hold.yml" <<'PY'
+# Their mutants, on copies. A plant that fails is a red, never a "fired" row:
+# a missing copy would make the row's reader fail, and that reads as fired.
+if python3 - "$WF" "$C8/hold.yml" <<'PY'
 import sys
 s = open(sys.argv[1]).read()
 o = "      - name: Decide (main-red breaker — inherited reds are neutral, own reds fail)\n"
 assert o in s, "no Decide step to plant before"
 open(sys.argv[2], "w").write(s.replace(o, "      - name: planted hold\n        run: bash scripts/main-red-hold.sh open --tree api\n\n" + o, 1))
 PY
-c8_row "8i MUTANT: a planted 'main-red-hold.sh open' step" fire c8_row_a "$C8/hold.yml"
-python3 - "$C8_REQ" "$C8/req.json" <<'PY'
+then
+  c8_row "8i MUTANT: a planted 'main-red-hold.sh open' step" fire c8_row_a "$C8/hold.yml"
+else
+  bad "8i MUTANT: the hold step could not be planted"
+fi
+if python3 - "$C8_REQ" "$C8/req.json" <<'PY'
 import json, sys
 d = json.load(open(sys.argv[1]))
 d["protection"]["required_status_checks"]["checks"].append({"context": "Security gate", "app_id": 15368})
 json.dump(d, open(sys.argv[2], "w"))
 PY
-c8_row "8j MUTANT: Security gate moved into the required set" fire c8_row_b "$C8/req.json" "$WF"
-{ cat "$C8_BPM"; echo "CVE_CHECK_NAME=\"$C8_JOB\""; } >"$C8/bp-merge.sh"
-c8_row "8k MUTANT: bp-merge.sh names the CVE job" fire c8_row_c "$C8/bp-merge.sh" "$WF"
-sed "s/      failure()\$/      failure() \&\& github.event_name == 'push'/" "$WF" >"$C8/narrow.yml"
-if cmp -s "$WF" "$C8/narrow.yml"; then
-  no "8l MUTANT: the plant did not change the report job's if:"
+then
+  c8_row "8j MUTANT: Security gate moved into the required set" fire c8_row_b "$C8/req.json" "$WF"
 else
-  c8_row "8l MUTANT: the report job's if: narrowed to push" fire c8_row_d "$C8/narrow.yml"
+  bad "8j MUTANT: the required-set copy could not be planted"
+fi
+if { cat "$C8_BPM" && echo "CVE_CHECK_NAME=\"$C8_JOB\""; } >"$C8/bp-merge.sh"; then
+  c8_row "8k MUTANT: bp-merge.sh names the CVE job" fire c8_row_c "$C8/bp-merge.sh" "$WF"
+else
+  bad "8k MUTANT: the bp-merge.sh copy could not be planted"
+fi
+if sed "s/      failure()\$/      failure() \&\& github.event_name == 'push'/" "$WF" >"$C8/narrow.yml"; then
+  cmp_rc=0; cmp -s "$WF" "$C8/narrow.yml" || cmp_rc=$?
+  if [ "$cmp_rc" -eq 0 ]; then
+    bad "8l MUTANT: the plant did not change the report job's if:"
+  elif [ "$cmp_rc" -eq 1 ]; then
+    c8_row "8l MUTANT: the report job's if: narrowed to push" fire c8_row_d "$C8/narrow.yml"
+  else
+    bad "8l MUTANT: cmp failed with rc=$cmp_rc comparing $WF and $C8/narrow.yml"
+  fi
+else
+  bad "8l MUTANT: could not plant $C8/narrow.yml"
 fi
 echo
 
 echo "----"
-echo "$pass passed, $fail failed"
-[ "$fail" -eq 0 ] || exit 1
+harness_finish "security-gate-shape.test.sh"

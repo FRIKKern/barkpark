@@ -34,10 +34,7 @@ command -v python3 >/dev/null || { echo "HARNESS-UNAVAILABLE: python3 missing" >
 python3 -c 'import yaml' 2>/dev/null || { echo "HARNESS-UNAVAILABLE: PyYAML missing" >&2; exit 2; }
 command -v git >/dev/null || { echo "HARNESS-UNAVAILABLE: git missing" >&2; exit 2; }
 
-pass=0
-fail=0
-ok() { pass=$((pass + 1)); echo "ok   $*"; }
-no() { fail=$((fail + 1)); echo "FAIL $*"; }
+. "$(dirname "${BASH_SOURCE[0]}")/lib/harness.sh"
 
 echo "== breaker STEP_NAMES drift =="
 
@@ -242,8 +239,8 @@ if [ "$rc" -eq 0 ]; then
   # prose-only candidates). Printed on green too: nothing is skipped silently.
   grep -F 'NOTE: ' <<<"$out"
 else
-  no "1) the shipped tree DRIFTS:"
-  printf '%s\n' "$out"
+  bad "1) the shipped tree DRIFTS:"
+  printf '%s\n' "$out" >&2
 fi
 
 # ── mutants: the harness has to be shown losing ──────────────────────────────
@@ -252,13 +249,12 @@ fi
 SUBJ="$ROOT/.github/workflows/lane-gates.yml"  # Doc's host since the fold (PR F)
 [ -f "$SUBJ" ] || { echo "HARNESS-UNAVAILABLE: $SUBJ not readable" >&2; exit 2; }
 
-TMP="$(mktemp -d -t breaker-step-names.XXXXXX)" || { echo "HARNESS-UNAVAILABLE: mktemp" >&2; exit 2; }
-trap 'rm -rf "$TMP"' EXIT
+harness_tmpdir breaker-step-names || { echo "HARNESS-UNAVAILABLE: mktemp" >&2; exit 2; }
 
 mutate() { # <label> <python-mutation> <expected substring>
   local label="$1" mut="$2" want="$3"
   local copy="$TMP/mutant.yml"
-  cp "$SUBJ" "$copy"
+  cp "$SUBJ" "$copy" || { bad "$label — could not copy $SUBJ into the scratch dir"; return; }
   python3 - "$copy" <<PY
 import re, sys
 p = sys.argv[1]
@@ -267,7 +263,7 @@ $mut
 open(p, 'w').write(s)
 PY
   if diff -q "$SUBJ" "$copy" >/dev/null; then
-    no "$label — the mutation applied no change (the anchor drifted); the case proves nothing"
+    bad "$label — the mutation applied no change (the anchor drifted); the case proves nothing"
     return
   fi
   local mout mrc
@@ -279,7 +275,7 @@ PY
   if [ "$mrc" -ne 0 ] && grep -qF -- "$want" <<<"$mout"; then
     ok "$label — mutant reds, naming: $(grep -m1 -F -- "$want" <<<"$mout")"
   else
-    no "$label — mutant did NOT red on '$want' (rc=$mrc); got: $mout"
+    bad "$label — mutant did NOT red on '$want' (rc=$mrc); got: $mout"
   fi
 }
 
@@ -333,10 +329,8 @@ out2="$(drift_check "${abs[@]}" 2>&1)"
 if [ $? -eq 0 ]; then
   ok "6) the untouched tree re-reads green after the mutants — $(tail -1 <<<"$out2")"
 else
-  no "6) the untouched tree is NOT green on re-read: $out2"
+  bad "6) the untouched tree is NOT green on re-read: $out2"
 fi
 
 echo
-echo "breaker STEP_NAMES drift: $pass passed, $fail failed"
-[ "$fail" -eq 0 ] || exit 1
-exit 0
+harness_finish "breaker STEP_NAMES drift"
