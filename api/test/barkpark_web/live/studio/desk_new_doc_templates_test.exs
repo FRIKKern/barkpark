@@ -293,5 +293,47 @@ defmodule BarkparkWeb.Studio.DeskNewDocTemplatesTest do
     assert rows(c.post) == [id]
   end
 
+  test "a publish between the save's read and its write leaves no draft row past a full quota",
+       c do
+    first = open(c.conn, "#{c.base}/#{c.post}")
+    landed = create(first, c.post, c.post)
+    id = id_of(landed)
+
+    second = open(c.conn, landed)
+    assert poll(second, fn -> editing?(second) end)
+
+    # The first tab stores the draft: the save below reads it, an update.
+    EditorPost.change(first, %{"doc" => %{"title" => "From the first tab"}})
+    assert rows(c.post) == ["drafts." <> id]
+    {:ok, _} = Quota.set_quota(c.ws, Quota.usage(c.ws.id))
+    socket = :sys.get_state(second.pid).socket
+
+    # The first tab publishes after `Forms` read the draft and before the
+    # writer reads the row, so the writer inserts a new draft row.
+    on_exit(fn -> Application.delete_env(:barkpark, :writer_fault) end)
+
+    Application.put_env(
+      :barkpark,
+      :writer_fault,
+      {:upsert_prev_doc_lookup,
+       fn ->
+         Application.delete_env(:barkpark, :writer_fault)
+         {:ok, _} = Content.publish_document(id, c.post, @dataset, scope(c))
+       end}
+    )
+
+    refused = Shared.do_autosave(socket, %{"summary" => "Past the read"})
+
+    refute Application.get_env(:barkpark, :writer_fault), "the publish never ran"
+    assert refused.assigns.editor_save_error =~ "reached its document quota"
+
+    # No second row: the inserted draft is rolled back. The test's sandbox
+    # runs the publish on the save's own connection, so it is rolled back
+    # with it; another tab's publish commits on its own.
+    assert rows(c.post) == ["drafts." <> id]
+    row = Repo.one!(from d in Content.Document, where: d.doc_id == ^"drafts.#{id}")
+    refute row.content["summary"] == "Past the read"
+  end
+
   defp scope(c), do: [workspace_id: c.ws.id, project_id: c.proj.id]
 end

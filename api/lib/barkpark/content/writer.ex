@@ -693,6 +693,11 @@ defmodule Barkpark.Content.Writer do
       {^site, module, message} when is_atom(module) and is_binary(message) ->
         raise module, message
 
+      # A test's interleaving at this site (`InsertOnly.seam!/1`'s shape).
+      {^site, fun} when is_function(fun, 0) ->
+        fun.()
+        :ok
+
       _ ->
         :ok
     end
@@ -1624,6 +1629,7 @@ defmodule Barkpark.Content.Writer do
                 # `save_event` now un-births the row instead of stranding it.
                 Broadcast.write_atomically(fn ->
                   InsertOnly.insert(enc_attrs, type, dataset, opts)
+                  |> admit_new_row(opts)
                   |> Broadcast.tap_broadcast(
                     dataset,
                     type,
@@ -1644,6 +1650,26 @@ defmodule Barkpark.Content.Writer do
         end
     end
   end
+
+  # `:admit_new_row` (`Forms.upsert_draft/6`'s callers): a check run on THIS
+  # write's insert, in its transaction, so it holds whatever the caller read
+  # before (a draft another tab published or deleted since is no row here,
+  # and this insert is asked). `{:error, reason}` rolls the insert back and is
+  # the write's refusal. An update runs no check.
+  defp admit_new_row({:ok, %Document{}} = inserted, opts) do
+    case Keyword.get(opts, :admit_new_row) do
+      admit when is_function(admit, 0) ->
+        case admit.() do
+          :ok -> inserted
+          {:error, reason} -> Repo.rollback(reason)
+        end
+
+      _ ->
+        inserted
+    end
+  end
+
+  defp admit_new_row(other, _opts), do: other
 
   @doc false
   def take_deferred_after_save do
