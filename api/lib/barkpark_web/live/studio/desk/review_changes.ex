@@ -425,13 +425,18 @@ defmodule BarkparkWeb.Studio.Desk.ReviewChanges do
       else: saved
   end
 
-  # A rich text stored as blocks (a classic body `{blocks, html}`, a block
-  # list) is written whole: the save takes it as the body's blocks, not as
-  # an edit it reads against the stored ones (#26990).
-  defp whole(params, name, %{"type" => "richText"}, value) when is_map(value) or is_list(value),
+  # A rich text is written whole: the save takes it as the body, not as an
+  # edit it reads against the stored blocks (#26990). That holds for an
+  # empty one too (`[]`, `{blocks: [], html: ""}`, nothing) and for plain
+  # HTML: either replaces a draft's blocks.
+  defp whole(params, name, %{"type" => "richText"}, _value),
     do: Map.put(params, :bases, %{name => :whole})
 
   defp whole(params, _name, _field, _value), do: params
+
+  # A rich text stored as blocks keeps its shape, empty or not: an empty
+  # block body is a value to write back, not "nothing".
+  defp posted(%{"type" => "richText"}, value) when is_map(value) or is_list(value), do: value
 
   defp posted(field, value) do
     cond do

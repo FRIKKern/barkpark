@@ -1213,16 +1213,18 @@ defmodule Barkpark.Content.Forms do
     end
   end
 
-  # A `body` written whole that is itself a block body (`{blocks, html}` or a
-  # bare PortableDoc block list, as Review changes' Revert writes the
-  # published one): its blocks are the body's authority from now on. The
-  # save reads a body's blocks from the store and drops a posted `body`, so
-  # without this the revert wrote nothing (#26990). A document with
-  # top-level `blocks` keeps those as its authority.
+  # A `body` written whole (Review changes' Revert, an undo) replaces the
+  # stored one. The save reads a body's blocks from the store and drops a
+  # posted `body`, so without this the revert wrote nothing (#26990). A
+  # block body (`{blocks, html}` or a bare PortableDoc block list, empty
+  # included) is the body's authority from now on; any other value (none,
+  # plain HTML) takes the stored blocks away, so the post is what is
+  # written. A document with top-level `blocks` keeps those as its
+  # authority.
   defp whole_body(content, %{"body" => body}, blocks) when not is_list(blocks) do
     case historical_body_blocks(%{"body" => body}) do
       {:ok, _blocks, _source} -> Map.put(content, "body", body)
-      _ -> content
+      _ -> Map.delete(content, "body")
     end
   end
 

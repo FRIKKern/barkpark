@@ -13,13 +13,14 @@ defmodule BarkparkWeb.Studio.DeskReviewRevertClassicBodyTest do
   alias Barkpark.Content
   alias Barkpark.Tenancy
   alias BarkparkWeb.EditorPost
+  alias BarkparkWeb.Studio.Desk.FieldDiff
   alias BarkparkWeb.Studio.StudioLive.PostIdentity
 
   @dataset "production"
   @review ",changesInspectorTab=review,inspect=sanity%2Fstructure%2Fhistory"
   @panel ~s([data-pane-editing] aside[aria-label="History"] [role="tabpanel"])
 
-  setup %{conn: conn} do
+  setup %{conn: conn} = context do
     n = System.unique_integer([:positive])
     type = "rvc_#{n}"
 
@@ -48,15 +49,22 @@ defmodule BarkparkWeb.Studio.DeskReviewRevertClassicBodyTest do
       }
     end
 
-    published = body.([para.("p1", "First paragraph."), para.("p2", "Second paragraph.")])
+    published =
+      Map.get_lazy(context, :published, fn ->
+        body.([para.("p1", "First paragraph."), para.("p2", "Second paragraph.")])
+      end)
+
     draft = body.([para.("p1", "First paragraph, edited."), para.("p2", "Second paragraph.")])
 
     id = "rvc-#{n}"
 
+    # `published: :none` publishes a document with no body at all.
+    content = if published == :none, do: %{}, else: %{"body" => published}
+
     {:ok, _} =
       Content.create_document(
         type,
-        %{"doc_id" => id, "title" => "Classic post", "content" => %{"body" => published}},
+        %{"doc_id" => id, "title" => "Classic post", "content" => content},
         @dataset
       )
 
@@ -97,6 +105,9 @@ defmodule BarkparkWeb.Studio.DeskReviewRevertClassicBodyTest do
     doc.content
   end
 
+  defp expected_body(:none), do: nil
+  defp expected_body(published), do: published
+
   defp mark(view), do: Map.take(EditorPost.marks(view), [PostIdentity.key()])
 
   test "Revert on a classic body {blocks, html} restores the published body", c do
@@ -113,5 +124,33 @@ defmodule BarkparkWeb.Studio.DeskReviewRevertClassicBodyTest do
 
     refute has_element?(view, ~s(#{@panel} li[data-field="body"]))
     assert has_element?(view, @panel, "There are no changes")
+  end
+
+  # Revert to a published body with no blocks clears the draft's blocks: an
+  # empty body is not "nothing to write" (R1 on #37143).
+  for {label, published} <- [
+        {"an empty {blocks, html}", %{"blocks" => [], "html" => ""}},
+        {"an empty block list", []},
+        {"no body", :none},
+        {"plain HTML", "<p>Published words.</p>"}
+      ] do
+    @tag published: published
+    test "Revert to #{label} clears a populated {blocks, html} draft", c do
+      {:ok, view, _} = live(c.conn, c.url <> @review)
+      render_async(view, 5_000)
+      assert eventually(fn -> has_element?(view, "[data-pane-editing] #editor-form") end)
+      assert has_element?(view, ~s(#{@panel} li[data-field="body"]))
+
+      render_hook(view, "desk-field-revert", Map.merge(mark(view), %{"field" => "body"}))
+
+      body = stored(c, Content.draft_id(c.id))["body"]
+      expected = expected_body(c.published_body)
+
+      refute match?(%{"blocks" => [_ | _]}, body), "draft kept its blocks: #{inspect(body)}"
+      assert FieldDiff.same?(body, expected), "draft body is #{inspect(body)}"
+
+      refute has_element?(view, ~s(#{@panel} li[data-field="body"]))
+      assert has_element?(view, @panel, "There are no changes")
+    end
   end
 end
