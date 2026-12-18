@@ -19,6 +19,9 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Tags do
   the stored tags.
   """
 
+  import Phoenix.Component, only: [assign: 3]
+
+  alias Barkpark.Content.Forms
   alias BarkparkWeb.Components.Fields.TagsField
   alias BarkparkWeb.Studio.StudioLive
   alias BarkparkWeb.Studio.StudioLive.Handlers.Fields
@@ -34,8 +37,11 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Tags do
       current = rebase(socket, form, key_path)
 
       case TagsField.apply_op(action, current, params) do
-        ^current -> {:noreply, socket}
-        next -> save(socket, form, key_path, next)
+        ^current ->
+          {:noreply, show(socket, form, key_path, current)}
+
+        next ->
+          save(socket, form, key_path, next, under_lock(socket, form, key_path, next, params))
       end
     else
       _ -> {:noreply, socket}
@@ -77,6 +83,52 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Tags do
     end
   end
 
+  # A press that changes nothing still shows the merged list: another
+  # editor's Remove of the tag this tab pressed takes the chip away here
+  # too, and the tab's other unsaved values stay.
+  defp show(socket, form, key_path, current) do
+    if current == StudioLive.list_value_at(form, key_path),
+      do: socket,
+      else: assign(socket, :editor_form, StudioLive.put_value_at(form, key_path, current))
+  end
+
+  # The press again on the row the save reads under its lock
+  # (`Forms.upsert_draft/6`, `:params_under_lock`): a write by another
+  # editor after `rebase/3` read the store, or on a retry, is merged as
+  # theirs, not written over with the list computed before the lock.
+  defp under_lock(socket, form, key_path, next, %{"action" => action} = params) do
+    base_doc = socket.assigns[:editor_doc]
+    mine = StudioLive.list_value_at(form, key_path)
+
+    fn posted, row ->
+      with {:ok, base} <- HeldFields.stored_at(base_doc, form, key_path),
+           {:ok, theirs} <- HeldFields.stored_at(row, form, key_path),
+           {:ok, base} <- list(base),
+           {:ok, theirs} <- list(theirs),
+           now when now != next <- TagsField.apply_op(action, merge(base, mine, theirs), params),
+           true <- posted?(posted, key_path) do
+        StudioLive.put_value_at(posted, key_path, posted_value(key_path, now))
+      else
+        _ -> posted
+      end
+    end
+  end
+
+  defp posted?(posted, [key]), do: is_map(posted) and Map.has_key?(posted, key)
+
+  defp posted?(posted, [seg | rest]) when is_map(posted) and is_binary(seg),
+    do: posted?(Map.get(posted, seg), rest)
+
+  defp posted?(posted, [idx | rest]) when is_list(posted) and is_integer(idx),
+    do: posted?(Enum.at(posted, idx), rest)
+
+  defp posted?(_posted, _path), do: false
+
+  # No tags left is posted as `unset_empty/3` posts it.
+  defp posted_value([_key], []), do: ""
+  defp posted_value(_key_path, []), do: Forms.unset()
+  defp posted_value(_key_path, list), do: list
+
   # A stored list; no key is no tags. Anything else is not merged.
   defp list(value) when value in [nil, ""], do: {:ok, []}
   defp list(value) when is_list(value), do: {:ok, value}
@@ -95,14 +147,40 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Tags do
   # The held values go in before the last tag's unset: an object left blank
   # by A's held subfield is not blank with B's stored one, and an object
   # unset to "" first had no key left to put B's value back into.
-  defp save(socket, form, key_path, next) do
+  defp save(socket, form, key_path, next, under_lock) do
     keys = Enum.take(key_path, 1)
     new_form = StudioLive.put_value_at(form, key_path, next)
     {new_form, held} = HeldFields.stored(socket, new_form, keys)
     new_form = unset_empty(new_form, key_path, next)
-    saved = socket |> RefusedSave.target(keys) |> Shared.do_autosave(new_form, :array_op)
+
+    saved =
+      socket
+      |> assign(:editor_params_under_lock, under_lock)
+      |> RefusedSave.target(keys)
+      |> Shared.do_autosave(new_form, :array_op)
+      |> assign(:editor_params_under_lock, nil)
+      |> landed(form, key_path)
+
     {:noreply, saved |> Fields.settle_dirty(keys) |> HeldFields.restore(held)}
   end
+
+  # The form shows the list the save stored, which a write under the lock
+  # may have merged with another editor's.
+  defp landed(%{assigns: %{editor_write_landed: true}} = socket, form, key_path) do
+    stored =
+      with {:ok, value} <- HeldFields.stored_at(socket.assigns.editor_doc, form, key_path),
+           {:ok, list} <- list(value),
+           do: list,
+           else: (_ -> nil)
+
+    now = socket.assigns[:editor_form]
+
+    if is_list(stored) and stored != StudioLive.list_value_at(now, key_path),
+      do: assign(socket, :editor_form, StudioLive.put_value_at(now, key_path, stored)),
+      else: socket
+  end
+
+  defp landed(socket, _form, _key_path), do: socket
 
   # No tags left: the field is unset by the desk's rule for a Remove
   # (`Fields.unset_at/2`): a top-level field is posted "", which the save

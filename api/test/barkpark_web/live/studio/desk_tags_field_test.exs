@@ -436,6 +436,48 @@ defmodule BarkparkWeb.Studio.DeskTagsFieldTest do
       assert Tags.merge([], ~w(m), ~w(t)) == ~w(t m)
     end
 
+    # The press read the store, then B wrote before the save took its lock:
+    # the save changes the row it reads under the lock, B's tag in it.
+    test "B's write after the press read the store: both tags are stored", c do
+      view = desk(c)
+      unsaved(view, "Mine")
+
+      between_read_and_lock(fn -> theirs(c, %{"tags" => ["fixture", "t0", "theirs"]}) end, fn ->
+        enter(view, "mine")
+      end)
+
+      assert stored(c)["tags"] == ["fixture", "t0", "theirs", "mine"]
+      assert form(view)["tags"] == ["fixture", "t0", "theirs", "mine"]
+      assert form(view)["title"] == "Mine"
+    end
+
+    test "B's write after the press read the store, A's Remove: both changes stored", c do
+      view = desk(c)
+      unsaved(view, "Mine")
+
+      between_read_and_lock(fn -> theirs(c, %{"tags" => ["fixture", "t0", "theirs"]}) end, fn ->
+        remove(view, "fixture")
+      end)
+
+      assert stored(c)["tags"] == ["t0", "theirs"]
+      assert form(view)["tags"] == ["t0", "theirs"]
+    end
+
+    test "B removed the tag A presses Remove on: the chip goes, A's title stays", c do
+      view = desk(c)
+      unsaved(view, "Mine")
+      theirs(c, %{"tags" => ["t0"]})
+      _ = render(view)
+      assert chips(view) == ["fixture", "t0"]
+
+      remove(view, "fixture")
+
+      assert stored(c)["tags"] == ["t0"]
+      assert form(view)["tags"] == ["t0"]
+      assert chips(view) == ["t0"]
+      assert form(view)["title"] == "Mine"
+    end
+
     test "B's write in the form already: the press still lands once", c do
       view = desk(c)
       theirs(c, %{"tags" => ["fixture", "t0", "theirs"]})
@@ -480,6 +522,39 @@ defmodule BarkparkWeb.Studio.DeskTagsFieldTest do
   end
 
   defp form(view), do: :sys.get_state(view.pid).socket.assigns.editor_form
+
+  # Runs `write` once in the view's process at the save's log line: after
+  # the press has read the store, before the save takes its lock.
+  defp between_read_and_lock(write, press) do
+    id = :"tags_between_#{System.unique_integer([:positive])}"
+    once = :atomics.new(1, [])
+    level = Logger.level()
+    Logger.configure(level: :info)
+    :ok = :logger.add_handler(id, __MODULE__.Between, %{config: %{write: write, once: once}})
+
+    try do
+      ExUnit.CaptureLog.capture_log(press)
+    after
+      :logger.remove_handler(id)
+      Logger.configure(level: level)
+    end
+
+    assert :atomics.get(once, 1) == 1, "B's write never ran between the read and the lock"
+  end
+
+  defmodule Between do
+    @moduledoc false
+    def log(%{msg: msg}, %{config: %{write: write, once: once}}) do
+      if line(msg) =~ "studio.autosave" and line(msg) =~ "trigger=array_op" and
+           :atomics.compare_exchange(once, 1, 0, 1) == :ok,
+         do: write.()
+
+      :ok
+    end
+
+    defp line({:string, chardata}), do: IO.chardata_to_string(chardata)
+    defp line(_msg), do: ""
+  end
 
   test "an array of texts with the tags layout draws and saves as tags, a member list of one too",
        c do

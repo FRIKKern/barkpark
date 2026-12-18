@@ -1598,7 +1598,9 @@ defmodule Barkpark.Content.Forms do
     {over, write_opts} = Keyword.pop(write_opts, :saved_over, [])
     {seen, write_opts} = Keyword.pop(write_opts, :text_seen, %{})
     {row, write_opts} = Keyword.pop(write_opts, :if_row)
+    {under_lock, write_opts} = Keyword.pop(write_opts, :params_under_lock)
     params_now = TextRebase.rebase(params, bases, text_values(current), seen)
+    params_now = params_under_lock(under_lock, params_now, current)
     write_opts = Keyword.put(write_opts, :whole_fields, for({key, :whole} <- bases, do: key))
 
     case same_row(row, current, write_opts) || expected(expect, current) ||
@@ -1629,6 +1631,12 @@ defmodule Barkpark.Content.Forms do
         other
     end
   end
+
+  # `:params_under_lock` (#26958): a caller's change recomputed on the row
+  # this attempt read under the lock, as a tag press is, so a writer that
+  # landed after the caller read the row is changed, not written over.
+  defp params_under_lock(fun, params, current) when is_function(fun, 2), do: fun.(params, current)
+  defp params_under_lock(_fun, params, _current), do: params
 
   # `:admit_new_row` rides in `write_opts` to the writer, which runs it on
   # the insert itself: `current` above can be a draft a publish (which takes
