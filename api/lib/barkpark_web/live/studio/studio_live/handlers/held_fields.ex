@@ -82,7 +82,8 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.HeldFields do
   # socket had when the hold began: B's second save during the hold is not
   # in it, and a write of the whole form put B's first value back over the
   # second (#29078 r2 review, task-50094855250e5dad).
-  defp store_row(socket) do
+  @doc "The open document's row in the store now, else the row the socket holds."
+  def store_row(socket) do
     own = socket.assigns[:editor_doc]
 
     with %{doc_id: id} when is_binary(id) <- own,
@@ -211,6 +212,15 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.HeldFields do
 
   defp find(value, [seg | rest]),
     do: with({:ok, at} <- find(FormPath.get(value, [seg]), rest), do: {:ok, [seg | at]})
+
+  @doc """
+  `{:ok, value}` at the form's `path` in the row `doc`, each row on the path
+  found by its `_key` in `form`; `:error` where a row is gone.
+  """
+  def stored_at(doc, form, path) do
+    store = stored_map(doc)
+    with {:ok, at} <- find(store, keyed(form, path)), do: {:ok, FormPath.get(store, at)}
+  end
 
   defp store_at(form, kp, doc) do
     store = stored_map(doc)

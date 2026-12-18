@@ -31,7 +31,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Tags do
     with {field, key_path} when not is_nil(field) and key_path != [] <- target(params, socket),
          true <- TagsField.tags_field?(field) do
       form = socket.assigns[:editor_form] || %{}
-      current = StudioLive.list_value_at(form, key_path)
+      current = rebase(socket, form, key_path)
 
       case TagsField.apply_op(action, current, params) do
         ^current -> {:noreply, socket}
@@ -54,6 +54,41 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Tags do
 
       path ->
         {Shared.find_field_by_path(socket, path), path}
+    end
+  end
+
+  # The list the press changes: the form's, with what another editor has
+  # stored since the row the form was built on (`editor_doc`). A tab that
+  # holds unsaved words keeps its whole buffer under B's save
+  # (`Lifecycle.doc_updated/2`), its tags as it last saw them, and the press
+  # wrote that list back over B's newer tags (#26958). As the TanStack
+  # Studio rebases a pending edit on theirs: B's adds and removes stand, and
+  # so do A's.
+  defp rebase(socket, form, key_path) do
+    mine = StudioLive.list_value_at(form, key_path)
+
+    with {:ok, base} <- HeldFields.stored_at(socket.assigns[:editor_doc], form, key_path),
+         {:ok, theirs} <- HeldFields.stored_at(HeldFields.store_row(socket), form, key_path),
+         {:ok, base} <- list(base),
+         {:ok, theirs} <- list(theirs) do
+      merge(base, mine, theirs)
+    else
+      _ -> mine
+    end
+  end
+
+  # A stored list; no key is no tags. Anything else is not merged.
+  defp list(value) when value in [nil, ""], do: {:ok, []}
+  defp list(value) when is_list(value), do: {:ok, value}
+  defp list(_value), do: :error
+
+  @doc false
+  # Theirs, less what A removed from the base, then what A added.
+  def merge(base, mine, theirs) do
+    cond do
+      theirs == base -> mine
+      mine == base -> theirs
+      true -> (theirs -- (base -- mine)) ++ ((mine -- base) -- theirs)
     end
   end
 

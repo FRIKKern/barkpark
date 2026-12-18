@@ -380,6 +380,107 @@ defmodule BarkparkWeb.Studio.DeskTagsFieldTest do
     end)
   end
 
+  # #26958: A has an unsaved edit, so a write by B does not redraw A's
+  # form, and A's tags are the ones A last saw. A tag press saved A's list
+  # with the one change over the store's: B's newer tags were lost.
+  describe "a tag press while another editor has changed the tags" do
+    test "B adds a tag, A removes another: both changes are stored", c do
+      view = desk(c)
+      unsaved(view, "Mine")
+      theirs(c, %{"tags" => ["fixture", "t0", "theirs"]})
+      _ = render(view)
+
+      remove(view, "fixture")
+
+      assert stored(c)["tags"] == ["t0", "theirs"]
+      assert form(view)["tags"] == ["t0", "theirs"]
+      assert form(view)["title"] == "Mine"
+    end
+
+    test "B removes a tag, A adds one: both changes are stored", c do
+      view = desk(c)
+      unsaved(view, "Mine")
+      theirs(c, %{"tags" => ["t0"]})
+      _ = render(view)
+
+      enter(view, "mine")
+
+      assert stored(c)["tags"] == ["t0", "mine"]
+      assert form(view)["tags"] == ["t0", "mine"]
+      assert form(view)["title"] == "Mine"
+    end
+
+    test "inside an object: B adds a keyword, A removes another", c do
+      view = desk(c)
+      unsaved(view, "Mine")
+      theirs(c, %{"seo" => %{"metaTitle" => "Meta", "keywords" => ["k1", "k2"]}})
+      _ = render(view)
+
+      EditorPost.press_on(view, element(view, ~s(#{@form} button[aria-label="Remove k1"])))
+
+      assert stored(c)["seo"] == %{"metaTitle" => "Meta", "keywords" => ["k2"]}
+      assert form(view)["seo"]["keywords"] == ["k2"]
+      assert form(view)["title"] == "Mine"
+    end
+
+    test "the merge keeps each side's adds and removes, once each" do
+      alias BarkparkWeb.Studio.StudioLive.Handlers.Tags
+
+      # Nobody else wrote: A's list as it is.
+      assert Tags.merge(~w(a b), ~w(b c), ~w(a b)) == ~w(b c)
+      # Only B wrote: B's list.
+      assert Tags.merge(~w(a b), ~w(a b), ~w(a b x)) == ~w(a b x)
+      # Both: B's list, less A's removes, then A's adds not already there.
+      assert Tags.merge(~w(a b), ~w(b c), ~w(a b x)) == ~w(b x c)
+      assert Tags.merge(~w(a b), ~w(a b c), ~w(a c)) == ~w(a c)
+      assert Tags.merge([], ~w(m), ~w(t)) == ~w(t m)
+    end
+
+    test "B's write in the form already: the press still lands once", c do
+      view = desk(c)
+      theirs(c, %{"tags" => ["fixture", "t0", "theirs"]})
+      _ = render(view)
+      remove(view, "t0")
+      assert stored(c)["tags"] == ["fixture", "theirs"]
+    end
+  end
+
+  # A has typed `title` and not saved it, and the tab does not name the
+  # field: B's save then keeps A's whole buffer under the banner
+  # (`Lifecycle.doc_updated/2`), its tags as A last saw them.
+  defp unsaved(view, title) do
+    :sys.replace_state(view.pid, fn state ->
+      socket = state.socket
+      form = Map.put(socket.assigns.editor_form, "title", title)
+
+      assigns =
+        Map.merge(socket.assigns, %{
+          editor_form: form,
+          editor_dirty: true,
+          editor_unsaved_keys: MapSet.new()
+        })
+
+      %{state | socket: %{socket | assigns: assigns}}
+    end)
+  end
+
+  # B's save: the draft with `changes` over the fixture.
+  defp theirs(c, changes) do
+    base = Map.drop(stored(c), ["title"])
+
+    {:ok, _} =
+      Content.upsert_document(
+        c.type,
+        Map.merge(
+          base,
+          Map.merge(%{"doc_id" => "drafts." <> c.id, "title" => "Tagged"}, changes)
+        ),
+        @dataset
+      )
+  end
+
+  defp form(view), do: :sys.get_state(view.pid).socket.assigns.editor_form
+
   test "an array of texts with the tags layout draws and saves as tags, a member list of one too",
        c do
     view = desk(c)
