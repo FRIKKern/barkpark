@@ -25,6 +25,8 @@ defmodule BarkparkWeb.Studio.Desk.NewDocMenu do
   use BarkparkWeb, :html
 
   alias Barkpark.Content
+  alias BarkparkWeb.LiveScope
+  alias BarkparkWeb.Studio.Caps
   alias BarkparkWeb.Studio.Desk.Menu
   alias BarkparkWeb.Studio.Desk.NewDoc
   alias BarkparkWeb.Studio.PaneBuilder
@@ -47,11 +49,37 @@ defmodule BarkparkWeb.Studio.Desk.NewDocMenu do
         do: {schema.name, NewDoc.choices(schema)}
   end
 
-  @doc "The navbar's list: every choice of every type, A to Z by title."
-  @spec picks(%{String.t() => [NewDoc.choice()]}) :: [NewDoc.choice()]
-  def picks(all) do
-    all |> Map.values() |> List.flatten() |> Enum.sort_by(&{String.downcase(&1.title), &1.id})
+  @doc """
+  The navbar's list: every choice of every type the page's user may create,
+  A to Z by title. A type is offered when the page's write gates let
+  `new-document` of it through: the socket's write tier (`Caps`), then its
+  grants for that type (`LiveScope.write_check/2`). Both read the page's
+  assigns only.
+  """
+  @spec picks(%{String.t() => [NewDoc.choice()]}, map()) :: [NewDoc.choice()]
+  def picks(all, assigns) do
+    writer? = Caps.write_capable?(assigns, assigns[:caps] || %{})
+
+    for {type, choices} <- all,
+        writer? and LiveScope.write_check(assigns, target(assigns, type)) == :ok,
+        choice <- choices do
+      choice
+    end
+    |> Enum.sort_by(&{String.downcase(&1.title), &1.id})
   end
+
+  # The target `LiveScope` resolves for `new-document` of `type`.
+  defp target(assigns, type) do
+    %{
+      workspace_id: id(assigns[:current_workspace]),
+      project_id: id(assigns[:current_project]),
+      dataset: assigns[:dataset],
+      type: type
+    }
+  end
+
+  defp id(%{id: id}), do: id
+  defp id(_scope), do: nil
 
   attr :id, :string, required: true, doc: "the pane's id"
   attr :index, :integer, required: true
