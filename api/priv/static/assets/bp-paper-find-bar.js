@@ -442,11 +442,14 @@
     if (!mod) return;
     // With Alt the key is the bar with its replace row open (and on a Mac
     // Alt changes the letter, so that one is read from the key's place).
-    // Elsewhere AltGr arrives as Ctrl+Alt: a key with the AltGraph state, or
-    // one that types a character other than f, belongs to the paper.
+    // Elsewhere AltGr arrives as Ctrl+Alt: when the key does not resolve to f
+    // and either has the AltGraph state (e.g. a dead key) or types a character,
+    // it belongs to the paper. Genuine Ctrl+Alt+F (even when a browser sets
+    // AltGraph for Ctrl+Alt) still opens the replace row.
     var altGr = typeof event.getModifierState === "function" && event.getModifierState("AltGraph");
     var typed = String(event.key || "");
-    if (!MAC && event.altKey && (altGr || (typed.length === 1 && typed.toLowerCase() !== "f"))) return;
+    var isF = typed.toLowerCase() === "f";
+    if (!MAC && event.altKey && !isF && (altGr || typed.length === 1)) return;
     var key = event.altKey ? (event.code === "KeyF" ? "alt-f" : "") : typed.toLowerCase();
     var inBar = !!bar && bar.el.contains(event.target);
     if ((key === "f" || key === "alt-f") && !event.shiftKey) {

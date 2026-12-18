@@ -223,12 +223,19 @@ try {
     const altGr = key(a.firstChild, { key: "đ", code: "KeyF", ctrlKey: true, altKey: true, modifierAltGraph: true });
     assert.equal(altGr.defaultPrevented, false, "AltGr+F types its character in the paper");
     assert.equal(bar(), null, "AltGr+F opens no bar");
+    const altGrDead = key(a.firstChild, { key: "Dead", code: "KeyF", ctrlKey: true, altKey: true, modifierAltGraph: true });
+    assert.equal(altGrDead.defaultPrevented, false, "AltGr+F dead key uses AltGraph state alone and stays in the paper");
+    assert.equal(bar(), null, "AltGr+F dead key opens no bar");
     const noState = key(a.firstChild, { key: "[", code: "KeyF", ctrlKey: true, altKey: true });
     assert.equal(noState.defaultPrevented, false, "a Ctrl+Alt key that types a character other than f is the paper's");
     assert.equal(bar(), null);
     const ctrlAltF = key(a.firstChild, { key: "f", code: "KeyF", ctrlKey: true, altKey: true });
     assert.equal(ctrlAltF.defaultPrevented, true, "Ctrl+Alt+F is taken");
     assert.equal(part("replace-row").hidden, false, "Ctrl+Alt+F opens the bar with its replace row");
+    key(part("query"), { key: "Escape" });
+    const ctrlAltFWithAltGraph = key(a.firstChild, { key: "f", code: "KeyF", ctrlKey: true, altKey: true, modifierAltGraph: true });
+    assert.equal(ctrlAltFWithAltGraph.defaultPrevented, true, "Ctrl+Alt+F with AltGraph state (Firefox on Windows) still opens replace");
+    assert.equal(part("replace-row").hidden, false, "Ctrl+Alt+F with AltGraph state opens the replace row");
     key(part("query"), { key: "Escape" });
   }
 
