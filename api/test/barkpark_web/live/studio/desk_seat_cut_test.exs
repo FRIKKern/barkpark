@@ -807,6 +807,24 @@ defmodule BarkparkWeb.Studio.DeskSeatCutTest do
     refute has_element?(view, ~s(button[phx-click="shares-open"]))
   end
 
+  # #26776: Copy field and Paste field are classified in `Caps` (copy :read,
+  # paste :write), so a write seat that is not admin runs both on the desk.
+  # Unclassified, each would fall to Caps' default deny (admin only).
+  test "a member can copy a field and paste it on the desk", c do
+    change_role(c, "member")
+    {:ok, view, _} = live(c.conn, c.at)
+    render_async(view, 5_000)
+
+    refute render_hook(view, "desk-field-copy", %{"field" => "bio"}) =~ "have access to do that"
+    assert_push_event(view, "desk:field-copied", %{field: "bio", json: json})
+
+    clip = json |> Jason.decode!() |> put_in(["barkpark", "field", "value"], "Pasted biography")
+    pressed = Map.take(EditorPost.marks(view), ["_bp_doc"])
+    params = Map.merge(pressed, %{"field" => "bio", "clip" => Jason.encode!(clip)})
+    refute render_hook(view, "desk-field-paste", params) =~ "have access to do that"
+    assert draft(c).content["bio"] == "Pasted biography"
+  end
+
   test "a contributor can open the editor but cannot publish or schedule publication", c do
     change_role(c, "contributor")
     {:ok, view, _} = live(c.conn, c.at)
