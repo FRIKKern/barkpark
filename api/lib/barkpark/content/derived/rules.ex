@@ -26,7 +26,9 @@ defmodule Barkpark.Content.Derived.Rules do
     * `inherit`: this document's `from` when it is set, otherwise the
       referenced document's `field`.
 
-  `via` names a top-level `reference` field of the same schema. `field` names
+  `via` names a top-level `reference` field of the same schema. Neither
+  `from` nor `via` may name another derived field: its stored value is the
+  server's, and a draft could forge it before the run replaces it. `field` names
   the field read on the referenced document and defaults to the derived
   field's own name, so a category's `urlPath` builds on its parent's
   `urlPath`. `via` is optional for `path` and required for the other kinds.
@@ -64,7 +66,9 @@ defmodule Barkpark.Content.Derived.Rules do
           source: String.t(),
           prefix: String.t(),
           targets: [String.t()],
-          audience: Disclosure.audience()
+          audience: Disclosure.audience(),
+          from_field: map() | nil,
+          schema: map()
         }
 
   @doc "The kinds a rule may name."
@@ -131,7 +135,17 @@ defmodule Barkpark.Content.Derived.Rules do
       source: spec["field"] || name,
       prefix: spec["prefix"] || "",
       targets: via && fields |> field_named(via) |> ref_types(),
-      audience: Disclosure.audience(field, schema)
+      audience: Disclosure.audience(field, schema),
+      from_field: spec["from"] && field_named(fields, spec["from"]),
+      schema: caps(schema)
+    }
+  end
+
+  # Only what `Disclosure.audience/2` reads of the schema.
+  defp caps(schema) do
+    %{
+      "visibility" => Map.get(schema, :visibility, Map.get(schema, "visibility")),
+      "owner_scoped" => Map.get(schema, :owner_scoped, Map.get(schema, "owner_scoped"))
     }
   end
 
@@ -210,6 +224,8 @@ defmodule Barkpark.Content.Derived.Rules do
       kind_error(kind),
       via_error(name, kind, spec["via"], fields),
       from_error(name, kind, spec["from"], names),
+      derived_input_error(name, "from", spec["from"], fields),
+      derived_input_error(name, "via", spec["via"], fields),
       string_error("field", spec["field"]),
       string_error("prefix", spec["prefix"]),
       if(Map.has_key?(spec, "prefix") and kind != "path", do: "prefix is only read by kind path"),
@@ -225,6 +241,21 @@ defmodule Barkpark.Content.Derived.Rules do
         "#{inspect(name)} is a reserved envelope key; " <>
           "name the derived field something else"
   end
+
+  # A derived field's stored value is whatever a draft sent until the run
+  # replaces it, so no rule may read one: `from` and `via` name authored
+  # fields only.
+  defp derived_input_error(name, key, input, fields) when is_binary(input) and input != name do
+    case field_named(fields, input) do
+      %{"derived" => _} ->
+        "#{key} #{inspect(input)} is itself a derived field; read the field it is derived from"
+
+      _ ->
+        nil
+    end
+  end
+
+  defp derived_input_error(_name, _key, _input, _fields), do: nil
 
   # `from` and `via` sit on the same row as the derived field. A value read
   # from them may only reach readers who could read them.

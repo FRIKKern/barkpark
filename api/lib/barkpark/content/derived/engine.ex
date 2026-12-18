@@ -18,7 +18,12 @@ defmodule Barkpark.Content.Derived.Engine do
 
   A value is copied only when everyone who reads the derived field may read
   its source (`Barkpark.Content.Derived.Disclosure`); otherwise the rule
-  writes no value and the run logs why.
+  writes no value and the run logs why. A nested child narrower than the
+  derived field is removed from a copied object or array.
+
+  Rules read only authored fields: every derived key is dropped from the
+  content before any rule runs, so a value a draft forged for one never
+  feeds another.
 
   ## The write
 
@@ -77,20 +82,24 @@ defmodule Barkpark.Content.Derived.Engine do
 
       schema ->
         content = if is_map(content), do: content, else: %{}
-        merge(content, values(scope, doc_id, content, schema))
+        merge(content, values(scope, {type, doc_id}, content, schema))
     end
   end
 
   # Every derived field of the schema: its computed value, or nil (no key).
   # A rule that cannot run (a cycle) leaves nil, never the stored value.
-  defp values(scope, doc_id, content, schema) do
+  defp values(scope, self, content, schema) do
     blank = Map.new(Rules.derived_fields(schema), &{&1, nil})
 
-    case compute(scope, doc_id, content, Rules.for_schema(schema)) do
+    case compute(scope, self, authored(content, schema), Rules.for_schema(schema)) do
       {:ok, values} -> Map.merge(blank, values)
       {:error, _} -> blank
     end
   end
+
+  # The content a rule may read: every derived key dropped first, so a value
+  # a draft sent for one (or a stale stored one) never feeds another rule.
+  defp authored(content, schema), do: Map.drop(content, Rules.derived_fields(schema))
 
   @doc "Whether any schema in the scope's dataset declares a rule."
   @spec any_rules?(scope()) :: boolean()
@@ -128,7 +137,9 @@ defmodule Barkpark.Content.Derived.Engine do
     Broadcast.write_atomically(fn ->
       with %Document{} = locked <- lock(doc),
            content = if(is_map(locked.content), do: locked.content, else: %{}),
-           {:ok, values} <- compute(scope, locked.doc_id, content, Rules.for_schema(schema)) do
+           self = {locked.type, locked.doc_id},
+           base = authored(content, schema),
+           {:ok, values} <- compute(scope, self, base, Rules.for_schema(schema)) do
         case merge(content, Map.merge(blank, values)) do
           ^content ->
             :unchanged
@@ -177,22 +188,26 @@ defmodule Barkpark.Content.Derived.Engine do
   end
 
   @doc """
-  The derived values of a document with `content`, as `%{field => value}`.
-  `{:error, {:cycle, message}}` when a `via` chain leads back to `doc_id`.
+  The derived values of the document `{type, doc_id}` with `content` (its
+  authored fields: no derived key), as `%{field => value}`.
+  `{:error, {:cycle, message}}` when a `via` chain leads back to it.
   """
-  @spec compute(scope(), String.t(), map(), [Rules.rule()]) ::
+  @spec compute(scope(), {String.t(), String.t()}, map(), [Rules.rule()]) ::
           {:ok, map()} | {:error, {:cycle, String.t()}}
-  def compute(scope, doc_id, content, rules) do
+  def compute(scope, {_type, doc_id} = self, content, rules) do
     Enum.reduce_while(rules, {:ok, %{}}, fn rule, {:ok, acc} ->
       ref = rule.via && ref_id(content[rule.via])
 
-      with :ok <- no_cycle(scope, doc_id, ref, rule) do
+      with :ok <- no_cycle(scope, self, ref, rule) do
         parent = ref && published(scope, ref, rule.targets)
+        own = rule.from && scrub_own(content[rule.from], rule)
 
         value =
-          if disclosed?(scope, doc_id, rule, parent),
-            do: value(rule, content, ref, parent && parent.content),
-            else: nil
+          case parent && disclosed(scope, doc_id, rule, parent) do
+            :refused -> nil
+            # No referenced row: no `ref` to append, no `source` to read.
+            source -> value(rule, own, parent && ref, source)
+          end
 
         {:cont, {:ok, Map.put(acc, rule.field, value)}}
       else
@@ -201,11 +216,15 @@ defmodule Barkpark.Content.Derived.Engine do
     end)
   end
 
-  # A referenced document's `source` field may reach the derived field only
-  # when everyone who reads the derived field could read it there.
-  defp disclosed?(_scope, _doc_id, _rule, nil), do: true
+  # `from` passed as a whole when the schema was applied; a narrower child
+  # inside it still may not reach the derived field.
+  defp scrub_own(value, rule),
+    do: Disclosure.scrub(value, rule.from_field, rule.schema, rule.audience, true)
 
-  defp disclosed?(scope, doc_id, rule, %Document{} = parent) do
+  # The referenced document's `source` value, with every nested child fewer
+  # readers may read than the derived field removed, or `:refused` when the
+  # field as a whole is narrower.
+  defp disclosed(scope, doc_id, rule, %Document{} = parent) do
     parent_schema =
       case Content.Schema.get_schema_for_redaction(
              parent.type,
@@ -221,25 +240,28 @@ defmodule Barkpark.Content.Derived.Engine do
         Enum.find(parent_schema.fields || [], &match?(%{"name" => n} when n == rule.source, &1))
 
     if Disclosure.allowed?(Disclosure.audience(source, parent_schema), rule.audience, false) do
-      true
+      content = if is_map(parent.content), do: parent.content, else: %{}
+      Disclosure.scrub(content[rule.source], source, parent_schema, rule.audience, false)
     else
       Logger.warning(
         "derived fields: #{rule.field} of #{doc_id} left empty: #{rule.source} on " <>
           "#{parent.type} #{parent.doc_id} is readable by fewer readers than #{rule.field}"
       )
 
-      false
+      :refused
     end
   end
 
-  defp value(%{kind: "path"} = rule, content, _ref, parent) do
-    case segment(content[rule.from]) do
+  # `own` is this document's `from` value, `source` the referenced
+  # document's `field` value; both already scrubbed.
+  defp value(%{kind: "path"} = rule, own, _ref, source) do
+    case segment(own) do
       nil ->
         nil
 
       segment ->
         base =
-          case parent && parent[rule.source] do
+          case source do
             base when is_binary(base) and base != "" -> base
             _ -> rule.prefix
           end
@@ -248,17 +270,11 @@ defmodule Barkpark.Content.Derived.Engine do
     end
   end
 
-  defp value(%{kind: "ancestors"} = rule, _content, ref, parent) do
-    case parent do
-      nil -> []
-      parent -> ids(parent[rule.source]) ++ [ref]
-    end
-  end
+  defp value(%{kind: "ancestors"}, _own, nil, _source), do: []
+  defp value(%{kind: "ancestors"}, _own, ref, source), do: ids(source) ++ [ref]
 
-  defp value(%{kind: "inherit"} = rule, content, _ref, parent) do
-    own = rule.from && content[rule.from]
-    if present?(own), do: own, else: parent && parent[rule.source]
-  end
+  defp value(%{kind: "inherit"}, own, _ref, source),
+    do: if(present?(own), do: own, else: source)
 
   defp segment(%{"current" => current}), do: segment(current)
 
@@ -285,36 +301,45 @@ defmodule Barkpark.Content.Derived.Engine do
   def ref_id(id) when is_binary(id) and id != "", do: DraftId.published_id(id)
   def ref_id(_), do: nil
 
-  # Walks `via` from the referenced document up. Reaching `doc_id` again, or
-  # walking past @max_hops, is a cycle: the values would grow on every pass.
-  defp no_cycle(_scope, _doc_id, nil, _rule), do: :ok
+  # Walks `via` from the referenced document up. Reaching the document
+  # itself again, or walking past @max_hops, is a cycle: the values would grow
+  # on every pass. A document is its `{type, doc_id}`: a `book` "x" naming a
+  # `category` "x" is not a loop.
+  defp no_cycle(_scope, _self, nil, _rule), do: :ok
 
-  defp no_cycle(scope, doc_id, ref, rule), do: walk(scope, doc_id, ref, rule, [doc_id], 0)
+  defp no_cycle(scope, {_type, doc_id} = self, ref, rule),
+    do: walk(scope, doc_id, ref, rule, [self], 0)
 
   defp walk(_scope, _doc_id, nil, _rule, _seen, _hops), do: :ok
 
   defp walk(_scope, doc_id, ref, rule, seen, hops) when hops >= @max_hops,
-    do: cycle(doc_id, rule, Enum.reverse([ref | seen]), "longer than #{@max_hops} hops")
+    do: cycle(doc_id, rule, [ref | Enum.map(seen, &elem(&1, 1))], "longer than #{@max_hops} hops")
 
   defp walk(scope, doc_id, ref, rule, seen, hops) do
-    if ref in seen do
-      cycle(doc_id, rule, Enum.reverse([ref | seen]), "loops")
-    else
-      next =
-        case published(scope, ref, rule.targets) do
-          %Document{content: %{} = content} -> ref_id(content[rule.via])
-          _ -> nil
+    case published(scope, ref, rule.targets) do
+      %Document{type: type, content: content} ->
+        if {type, ref} in seen do
+          cycle(doc_id, rule, [ref | Enum.map(seen, &elem(&1, 1))], "loops")
+        else
+          next = if is_map(content), do: ref_id(content[rule.via])
+          walk(scope, doc_id, next, rule, [{type, ref} | seen], hops + 1)
         end
 
-      walk(scope, doc_id, next, rule, [ref | seen], hops + 1)
+      # Not published (yet): only the document itself, being published now,
+      # can still close the loop.
+      nil ->
+        if Enum.any?(seen, fn {type, id} -> id == ref and reads_type?(rule.targets, type) end),
+          do: cycle(doc_id, rule, [ref | Enum.map(seen, &elem(&1, 1))], "loops"),
+          else: :ok
     end
   end
 
+  # `chain` is newest first.
   defp cycle(doc_id, rule, chain, how) do
     {:error,
      {:cycle,
       "#{rule.field} of #{doc_id}: the #{rule.via} chain #{how} " <>
-        "(#{Enum.join(chain, " -> ")}); fix the reference, then publish again"}}
+        "(#{chain |> Enum.reverse() |> Enum.join(" -> ")}); fix the reference, then publish again"}}
   end
 
   @doc """
@@ -329,7 +354,7 @@ defmodule Barkpark.Content.Derived.Engine do
   def referrers(scope, doc_id, source_type, after_pk, limit) do
     case referrer_plan(scope, source_type) do
       [] -> []
-      plan -> referrer_page(scope, plan, doc_id, after_pk, limit)
+      plan -> referrer_page(scope, plan, {source_type, doc_id}, after_pk, limit)
     end
   end
 
@@ -350,7 +375,7 @@ defmodule Barkpark.Content.Derived.Engine do
   defp reads_type?([], _type), do: true
   defp reads_type?(targets, type), do: type in targets
 
-  defp referrer_page(scope, plan, doc_id, after_pk, limit) do
+  defp referrer_page(scope, plan, {source_type, doc_id}, after_pk, limit) do
     ids = [doc_id, DraftId.draft_id(doc_id)]
 
     linked =
@@ -369,7 +394,7 @@ defmodule Barkpark.Content.Derived.Engine do
       end
 
     scoped(scope)
-    |> where([d], d.doc_id not in ^ids)
+    |> where(^not_itself(ids, source_type))
     |> where(^linked)
     |> then(fn q ->
       if after_pk, do: where(q, [d], d.id > type(^after_pk, :binary_id)), else: q
@@ -379,6 +404,11 @@ defmodule Barkpark.Content.Derived.Engine do
     |> select([d], {d.id, d.doc_id, d.type})
     |> Repo.all()
   end
+
+  # The source document never refers itself. It is its `{type, doc_id}`: a
+  # `book` "x" that names a `category` "x" is a referrer of that category.
+  defp not_itself(ids, nil), do: dynamic([d], d.doc_id not in ^ids)
+  defp not_itself(ids, type), do: dynamic([d], not (d.doc_id in ^ids and d.type == ^type))
 
   @doc "One page of published documents of `type` in scope, as `{pk, doc_id}`."
   @spec type_page(scope(), String.t(), String.t() | nil, pos_integer()) :: [

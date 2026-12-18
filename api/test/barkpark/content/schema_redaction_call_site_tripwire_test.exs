@@ -164,7 +164,7 @@ defmodule Barkpark.Content.SchemaRedactionCallSiteTripwireTest do
                               # gh-23013: who may read a referenced document's
                               # field, so a derived copy never reaches more
                               # readers than Envelope would show it to
-                              "barkpark/content/derived/engine.ex:disclosed?",
+                              "barkpark/content/derived/engine.ex:disclosed",
                               # the five pre-existing two-step sites, now delegating
                               # a bound value's target schema (the live-value
                               # resolve and the reader's binding redaction)

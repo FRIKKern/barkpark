@@ -603,6 +603,167 @@ defmodule Barkpark.Content.DerivedTest do
     end
   end
 
+  describe "R2 review regressions" do
+    defp chain_schema(fields),
+      do: %{
+        "name" => "dv_chain",
+        "title" => "Chain",
+        "visibility" => "public",
+        "fields" => fields
+      }
+
+    test "a derived field never reads another derived field a draft forged", %{scope: scope} do
+      fields = [
+        %{"name" => "slug", "type" => "string"},
+        %{
+          "name" => "first",
+          "type" => "string",
+          "derived" => %{"kind" => "path", "from" => "slug", "prefix" => "/a"}
+        },
+        %{
+          "name" => "second",
+          "type" => "string",
+          "derived" => %{"kind" => "path", "from" => "first", "prefix" => "/b"}
+        }
+      ]
+
+      # Refused on apply ...
+      assert {:error, cs} = Content.upsert_schema(chain_schema(fields), @ds, scope)
+      assert error_text(cs) =~ "second: from \"first\" is itself a derived field"
+
+      # ... and a row stored before that check still never copies the forgery.
+      {:ok, _} = Content.upsert_schema(chain_schema(Enum.take(fields, 2)), @ds, scope)
+
+      {1, _} =
+        Repo.update_all(
+          from(s in Barkpark.Content.SchemaDefinition,
+            where: s.name == "dv_chain" and s.workspace_id == ^scope[:workspace_id]
+          ),
+          set: [fields: fields]
+        )
+
+      doc =
+        publish!(
+          "dv_chain",
+          "ch-1",
+          %{"slug" => "s", "first" => "/forfalsket", "second" => "/forfalsket"},
+          scope
+        )
+
+      drain()
+
+      for content <- [doc.content, content!("dv_chain", "ch-1", scope)] do
+        assert content["first"] == "/a/s"
+        refute Map.has_key?(content, "second")
+        refute inspect(content) =~ "forfalsket"
+      end
+    end
+
+    test "a private child inside a public object never reaches a public derived field",
+         %{scope: scope} do
+      kids = [
+        %{"name" => "label", "type" => "string"},
+        %{"name" => "pin", "type" => "string", "private" => true}
+      ]
+
+      {:ok, _} =
+        Content.upsert_schema(
+          %{
+            "name" => "dv_safe",
+            "title" => "Safe",
+            "visibility" => "public",
+            "fields" => [
+              %{"name" => "info", "type" => "object", "fields" => kids},
+              %{
+                "name" => "notes",
+                "type" => "array",
+                "of" => [%{"type" => "object", "name" => "note", "fields" => kids}]
+              }
+            ]
+          },
+          @ds,
+          scope
+        )
+
+      {:ok, _} =
+        Content.upsert_schema(
+          %{
+            "name" => "dv_holder",
+            "title" => "Holder",
+            "visibility" => "public",
+            "fields" => [
+              %{"name" => "safe", "type" => "reference", "refType" => "dv_safe"},
+              %{"name" => "ownInfo", "type" => "object", "fields" => kids},
+              %{
+                "name" => "info",
+                "type" => "object",
+                "derived" => %{"kind" => "inherit", "via" => "safe"}
+              },
+              %{
+                "name" => "notes",
+                "type" => "array",
+                "derived" => %{"kind" => "inherit", "via" => "safe"}
+              },
+              %{
+                "name" => "card",
+                "type" => "object",
+                "derived" => %{
+                  "kind" => "inherit",
+                  "from" => "ownInfo",
+                  "via" => "safe",
+                  "field" => "info"
+                }
+              }
+            ]
+          },
+          @ds,
+          scope
+        )
+
+      secret = %{"label" => "hei", "pin" => "4711"}
+
+      publish!(
+        "dv_safe",
+        "s-1",
+        %{"info" => secret, "notes" => [Map.put(secret, "_type", "note"), secret]},
+        scope
+      )
+
+      holder = publish!("dv_holder", "h-1", %{"safe" => ref("s-1")}, scope)
+      own = publish!("dv_holder", "h-2", %{"safe" => ref("s-1"), "ownInfo" => secret}, scope)
+      drain()
+
+      for content <- [holder.content, content!("dv_holder", "h-1", scope)] do
+        assert content["info"] == %{"label" => "hei"}
+        assert content["card"] == %{"label" => "hei"}
+        assert content["notes"] == [%{"_type" => "note", "label" => "hei"}, %{"label" => "hei"}]
+        refute inspect(content) =~ "4711"
+      end
+
+      for content <- [own.content, content!("dv_holder", "h-2", scope)] do
+        assert content["card"] == %{"label" => "hei"}
+        refute inspect(Map.drop(content, ["ownInfo"])) =~ "4711"
+      end
+    end
+
+    test "a book and a category sharing an id are no cycle and the cascade reaches the book",
+         %{scope: scope} do
+      publish!("dv_category", "x", %{"slug" => "kat", "ownBrand" => "Merke"}, scope)
+      book = publish!("dv_book", "x", %{"slug" => "bok", "category" => ref("x")}, scope)
+      drain()
+
+      assert book.content["urlPath"] == "/kategori/kat/bok"
+      assert book.content["brand"] == "Merke"
+
+      republish!("dv_category", "x", %{"slug" => "ny", "ownBrand" => "Nytt"}, scope)
+      drain()
+
+      book = content!("dv_book", "x", scope)
+      assert book["urlPath"] == "/kategori/ny/bok"
+      assert book["brand"] == "Nytt"
+    end
+  end
+
   describe "[1] failures are visible and retried" do
     setup do
       previous = Application.get_env(:barkpark, :max_document_bytes)

@@ -20,7 +20,13 @@ defmodule Barkpark.Content.Derived.Disclosure do
   source on a referenced document passes only into an admin-only target.
   """
 
+  alias Barkpark.Content.Forms
+  alias Barkpark.Crypto.FieldCipher
+
   @type audience :: {non_neg_integer(), MapSet.t()}
+
+  # Declared depth walked by `scrub/5`, as `Barkpark.Content.Envelope` does.
+  @max_depth 32
 
   # Ranks: who reads the field, widest last.
   @nobody 0
@@ -62,6 +68,99 @@ defmodule Barkpark.Content.Derived.Disclosure do
 
     base_ok and grants_ok
   end
+
+  @doc """
+  `value`, read from `field` on a row of `schema`, with every nested child
+  that fewer readers may read than `target` removed. The walk follows the
+  declared shape (`fields` of an object, `of` of an array), as
+  `Barkpark.Content.Envelope` does on a read: the source field passing as a
+  whole says nothing about a `private` child inside it. Ciphertext is never
+  copied. A rich-text value with any narrower declared object is not copied
+  at all (nil), and nothing below #{@max_depth} declared levels is.
+  """
+  @spec scrub(term(), map() | nil, map() | nil, audience(), boolean()) :: term()
+  def scrub(value, field, schema, target, same_row?),
+    do: scrub(value, field, {schema, target, same_row?}, 1)
+
+  defp scrub(_value, _field, _ctx, depth) when depth > @max_depth, do: nil
+
+  defp scrub(value, field, ctx, depth) do
+    cond do
+      FieldCipher.encrypted?(value) -> nil
+      not is_map(field) -> value
+      attr(field, "type") == "richText" -> if narrower_inside?(field, ctx), do: nil, else: value
+      is_map(value) -> scrub_children(value, list(attr(field, "fields")), ctx, depth)
+      is_list(value) -> scrub_items(value, members(field), ctx, depth)
+      true -> value
+    end
+  end
+
+  defp scrub_children(value, kids, ctx, depth) do
+    Enum.reduce(value, %{}, fn {key, child}, acc ->
+      kid = Enum.find(kids, &(is_map(&1) and attr(&1, "name") == key))
+
+      cond do
+        FieldCipher.encrypted?(child) -> acc
+        kid && not readable?(kid, ctx) -> acc
+        true -> Map.put(acc, key, scrub(child, kid, ctx, depth + 1))
+      end
+    end)
+  end
+
+  defp scrub_items(value, [], _ctx, _depth),
+    do: Enum.reject(value, &FieldCipher.encrypted?/1)
+
+  defp scrub_items(value, members, ctx, depth) do
+    value
+    |> Enum.reject(&FieldCipher.encrypted?/1)
+    |> Enum.map(fn item ->
+      type = if is_map(item), do: item["_type"]
+
+      # An item of no known member gets every member's restrictions.
+
+      case members do
+        [member] ->
+          scrub_item(item, member, ctx, depth)
+
+        _ ->
+          case Forms.member_for(members, type) do
+            %{} = member -> scrub_item(item, member, ctx, depth)
+            nil -> Enum.reduce(members, item, &scrub_item(&2, &1, ctx, depth))
+          end
+      end
+    end)
+    |> Enum.reject(&(&1 == :dropped))
+  end
+
+  defp scrub_item(:dropped, _member, _ctx, _depth), do: :dropped
+
+  defp scrub_item(item, member, ctx, depth) do
+    if readable?(member, ctx), do: scrub(item, member, ctx, depth + 1), else: :dropped
+  end
+
+  defp members(field) do
+    case attr(field, "of") do
+      %{} = of -> [of]
+      of when is_list(of) -> Enum.filter(of, &is_map/1)
+      _ -> []
+    end
+  end
+
+  defp readable?(field, {schema, target, same_row?}),
+    do: allowed?(audience(field, schema), target, same_row?)
+
+  # Any declared field anywhere below `field` that `target` may not read.
+  defp narrower_inside?(field, ctx) when is_map(field) do
+    Enum.any?(field, fn {_key, inner} -> narrower?(inner, ctx) end)
+  end
+
+  defp narrower?(inner, ctx) when is_list(inner), do: Enum.any?(inner, &narrower?(&1, ctx))
+
+  defp narrower?(inner, ctx) when is_map(inner) do
+    (Map.has_key?(inner, "name") and not readable?(inner, ctx)) or narrower_inside?(inner, ctx)
+  end
+
+  defp narrower?(_inner, _ctx), do: false
 
   # The schema caps who reads any of its fields. Grants never reach past the
   # row: an owner-scoped row hides its fields from a granted non-owner.
