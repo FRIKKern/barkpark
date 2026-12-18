@@ -809,13 +809,37 @@ defmodule Barkpark.PluginFreeBootTest do
           ws.id
         )
 
+      review_conn =
+        BarkparkWeb.ConnCase.scoped_conn()
+        |> put_req_header("authorization", "Bearer " <> raw_token)
+        |> put_req_header("content-type", "application/json")
+        |> post(
+          "/v1/data/publish-review/production",
+          Jason.encode!(%{"id" => doc_id, "type" => "post"})
+        )
+
+      review = json_response(review_conn, 200)
+
       conn =
         BarkparkWeb.ConnCase.scoped_conn()
         |> put_req_header("authorization", "Bearer " <> raw_token)
         |> put_req_header("content-type", "application/json")
         |> post(
           "/v1/data/mutate/production",
-          Jason.encode!(%{"mutations" => [%{"publish" => %{"id" => doc_id, "type" => "post"}}]})
+          Jason.encode!(%{
+            "mutations" => [
+              %{
+                "publish" => %{
+                  "id" => doc_id,
+                  "type" => "post",
+                  "publishApproval" => %{
+                    "confirm" => true,
+                    "review" => review["review"]
+                  }
+                }
+              }
+            ]
+          })
         )
 
       body = json_response(conn, 422)
