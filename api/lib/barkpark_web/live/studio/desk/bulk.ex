@@ -171,8 +171,10 @@ defmodule BarkparkWeb.Studio.Desk.Bulk do
 
   def pick(socket, _params), do: {:noreply, socket}
 
-  defp entries(%{data: %{ok?: true, result: %{entries: entries}}}) when is_list(entries),
-    do: entries
+  # A pane keeps its previous rows on screen while it reads another dataset.
+  defp entries(%{shown_key: key, data_key: key, data: %{ok?: true, result: %{entries: entries}}})
+       when is_list(entries),
+       do: entries
 
   defp entries(_assigns), do: []
 
