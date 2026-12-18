@@ -2035,8 +2035,7 @@ defmodule Barkpark.Content.Mutations do
   @keyed_patch_ops ~w(set setIfMissing inc dec append prepend)
 
   defp patch_mentions_status?(patch) do
-    paths = patch_paths(patch) ++ patch_keys(patch["diffMatchPatch"])
-    Enum.any?(paths, &(PatchPath.root(&1) == "status"))
+    Enum.any?(patch_paths(patch), &(PatchPath.root(&1) == "status"))
   end
 
   defp patch_keys(fields) when is_map(fields), do: Enum.filter(Map.keys(fields), &is_binary/1)
@@ -2382,7 +2381,8 @@ defmodule Barkpark.Content.Mutations do
   # sent 133 field patches back in five minutes, stale only because others wrote other fields
   # or the body; each cost a read, a rebase and a resend. The block-ops door has the same
   # opt-in for blocks (`fence: "blocks"`). Without it: the 412 as before. Under it, see
-  # `FieldFence`. Returns the rev to fence on.
+  # `FieldFence`. Returns the rev to fence on. A `diffMatchPatch` path is fenced like the
+  # rest (task-7eaa54459d6c72a5): its hunks were cut from the text at `ifRevisionID`.
   defp patch_fence(existing, patch, dataset, opts) do
     expected = if_rev(patch)
 
@@ -2401,8 +2401,9 @@ defmodule Barkpark.Content.Mutations do
     end)
   end
 
+  # Every path a patch writes: the keyed ops, `diffMatchPatch`, unset and insert anchors.
   defp patch_paths(patch) do
-    keyed = Enum.flat_map(@keyed_patch_ops, &patch_keys(patch[&1]))
+    keyed = Enum.flat_map(@keyed_patch_ops ++ ["diffMatchPatch"], &patch_keys(patch[&1]))
     unset = list_or_empty(patch["unset"])
 
     insert =
