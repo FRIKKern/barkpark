@@ -852,6 +852,7 @@ defmodule BarkparkWeb.Components.Fields.ArrayField do
       finding: row_findings?(assigns, idx),
       readonly: assigns.readonly,
       read_doc: Map.get(assigns, :read_doc, false),
+      types: (assigns[:typing] || %{})[:types],
       on_reorder: assigns.on_reorder,
       target: assigns.target,
       help_id: help_id(assigns),

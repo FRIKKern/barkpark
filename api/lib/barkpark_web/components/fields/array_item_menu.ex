@@ -20,6 +20,12 @@ defmodule BarkparkWeb.Components.Fields.ArrayItemMenu do
   string row's input takes the caret instead; a string's Duplicate opens
   nothing, `opens_copy`).
 
+  A TYPED ARRAY (`types`, `ArrayField.member_typing/1`, #26961): Add item
+  before and Add item after open a menu of the item types, nested in the
+  item's menu, as the array's Add item does (`add_menu/1`); the type chosen
+  sends the same `insert_row` with its `kind`, so the new item is of that
+  type, at that place, and opens.
+
   Copy writes nothing: it sends `desk-item-copy`, naming the item by its
   `_key` too (a peer's insert above it moves its index), and the server answers
   with the item as a clipboard item, as a field's Copy field is answered
@@ -62,6 +68,11 @@ defmodule BarkparkWeb.Components.Fields.ArrayItemMenu do
   attr :opens_copy, :boolean,
     default: true,
     doc: "whether Duplicate opens the copy (an object item's dialog); a string's copy does not"
+
+  attr :types, :list,
+    default: nil,
+    doc:
+      "`%{value, title}` of each item type of a typed array (`ArrayField.member_typing/1`): the two adds then ask for the type (#26961)"
 
   @doc "The item's \"…\" button and its menu."
   def menu(assigns) do
@@ -151,40 +162,111 @@ defmodule BarkparkWeb.Components.Fields.ArrayItemMenu do
           disabled={!@duplicable}
           data-desk-item-action="duplicate"
         >{gettext("Duplicate")}</Menu.item>
-        <Menu.item
-          role="menuitem"
-          tabindex="-1"
-          icon="insert-above"
-          popovertarget={@menu_id}
-          popovertargetaction="hide"
-          phx-click={@on_reorder}
-          phx-target={@target}
-          phx-value-action="insert_row"
-          phx-value-field={@field}
-          phx-value-path={@path}
-          phx-value-index={@index}
-          phx-value-key={@key}
-          phx-value-open="item"
-          data-desk-item-action="add-before"
-        >{gettext("Add item before")}</Menu.item>
-        <Menu.item
-          role="menuitem"
-          tabindex="-1"
-          icon="insert-below"
-          popovertarget={@menu_id}
-          popovertargetaction="hide"
-          phx-click={@on_reorder}
-          phx-target={@target}
-          phx-value-action="insert_row"
-          phx-value-field={@field}
-          phx-value-path={@path}
-          phx-value-index={@index + 1}
-          phx-value-key={@key}
-          phx-value-place="after"
-          phx-value-open="item"
-          data-desk-item-action="add-after"
-        >{gettext("Add item after")}</Menu.item>
+        <.add
+          :for={{at, place} <- [{@index, "before"}, {@index + 1, "after"}]}
+          stem={@stem}
+          menu_id={@menu_id}
+          place={place}
+          types={@types}
+          field={@field}
+          path={@path}
+          index={at}
+          key={@key}
+          on_reorder={@on_reorder}
+          target={@target}
+        />
       </div>
+    </div>
+    """
+  end
+
+  attr :stem, :string, required: true
+  attr :menu_id, :string, required: true
+  attr :place, :string, required: true, doc: ~s("before" or "after")
+  attr :types, :list, default: nil
+  attr :field, :string, required: true
+  attr :path, :string, required: true
+  attr :index, :integer, required: true, doc: "where the new item goes"
+  attr :key, :string, default: nil
+  attr :on_reorder, :string, required: true
+  attr :target, :any, default: nil
+
+  # Add item before or after. In a typed array (#26961) it opens a menu of
+  # the types, as the array's own Add item does, and the item added is of
+  # the type chosen; a type's press closes both menus. Otherwise it adds an
+  # empty item at once.
+  defp add(assigns) do
+    assigns =
+      assign(assigns,
+        opener_id: "#{assigns.stem}-add-#{assigns.place}",
+        types_id: "#{assigns.stem}-add-#{assigns.place}-menu",
+        icon: if(assigns.place == "before", do: "insert-above", else: "insert-below"),
+        label:
+          if(assigns.place == "before",
+            do: gettext("Add item before"),
+            else: gettext("Add item after")
+          )
+      )
+
+    ~H"""
+    <Menu.item
+      :if={@types == [] or is_nil(@types)}
+      role="menuitem"
+      tabindex="-1"
+      icon={@icon}
+      popovertarget={@menu_id}
+      popovertargetaction="hide"
+      phx-click={@on_reorder}
+      phx-target={@target}
+      phx-value-action="insert_row"
+      phx-value-field={@field}
+      phx-value-path={@path}
+      phx-value-index={@index}
+      phx-value-key={@key}
+      phx-value-place={@place == "after" && "after"}
+      phx-value-open="item"
+      data-desk-item-action={"add-" <> @place}
+    >{@label}</Menu.item>
+    <Menu.item
+      :if={@types not in [nil, []]}
+      id={@opener_id}
+      role="menuitem"
+      tabindex="-1"
+      icon={@icon}
+      popovertarget={@types_id}
+      aria-haspopup="menu"
+      aria-expanded="false"
+      phx-mounted={JS.ignore_attributes(["aria-expanded", "style"])}
+      data-desk-item-action={"add-" <> @place}
+    >{@label}</Menu.item>
+    <div
+      :if={@types not in [nil, []]}
+      id={@types_id}
+      popover
+      role="menu"
+      aria-labelledby={@opener_id}
+      class="dk-item-menu dk-menu"
+      data-desk-item-menu
+      data-desk-item-submenu
+    >
+      <Menu.item
+        :for={type <- @types}
+        role="menuitem"
+        tabindex="-1"
+        popovertarget={@menu_id}
+        popovertargetaction="hide"
+        phx-click={@on_reorder}
+        phx-target={@target}
+        phx-value-action="insert_row"
+        phx-value-field={@field}
+        phx-value-path={@path}
+        phx-value-index={@index}
+        phx-value-key={@key}
+        phx-value-place={@place == "after" && "after"}
+        phx-value-kind={type.value}
+        phx-value-open="item"
+        data-desk-item-action={"add-" <> @place <> "-type"}
+      >{type.title}</Menu.item>
     </div>
     """
   end

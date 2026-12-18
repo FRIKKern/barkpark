@@ -165,6 +165,18 @@ defmodule BarkparkWeb.Studio.DeskArrayItemsTest do
   defp menu_item(key, action),
     do: ~s(#{item(key)} [role="menu"] [data-desk-item-action="#{action}"])
 
+  defp type_item(key, place, kind),
+    do: ~s(#{menu_item(key, "add-#{place}-type")}[phx-value-kind="#{kind}"])
+
+  # The names of the types an item's add before or after offers, in order.
+  defp type_names(view, key, place) do
+    view
+    |> element(~s(#{item(key)} [role="menu"][data-desk-item-submenu][id$="-add-#{place}-menu"]))
+    |> render()
+    |> then(&Regex.scan(~r/role="menuitem"[^>]*>([^<]+)</, &1))
+    |> Enum.map(fn [_, name] -> String.trim(name) end)
+  end
+
   defp press(view, key, action),
     do: EditorPost.press_on(view, element(view, menu_item(key, action)))
 
@@ -186,6 +198,8 @@ defmodule BarkparkWeb.Studio.DeskArrayItemsTest do
       view
       |> element(menu)
       |> render()
+      # The menu's own items; a typed array's adds hold a type menu each.
+      |> String.replace(~r/<div[^>]*data-desk-item-submenu.*?<\/div>/s, "")
       |> then(&Regex.scan(~r/role="menuitem"[^>]*>([^<]+)</, &1))
       |> Enum.map(fn [_, name] -> String.trim(name) end)
 
@@ -240,17 +254,66 @@ defmodule BarkparkWeb.Studio.DeskArrayItemsTest do
            )
   end
 
-  test "Add item before and after put an empty item there and open it", c do
+  # #26961: an item of a typed array (`options.typeField`) is always of one
+  # of its types, so the menu's adds ask which, as the array's Add item does.
+  test "Add item after on a typed array opens the type menu and inserts an item of the chosen type",
+       c do
     view = desk(c)
-    press(view, "l2", "add-before")
-    assert [%{"_key" => "l1"}, added, %{"_key" => "l2"}] = links(c)
-    assert is_binary(added["_key"]) and added["title"] in [nil, ""]
-    assert_push_event(view, "desk:item-open", %{path: "doc[links]", index: 1})
+    opener = menu_item("l1", "add-after")
+    types_id = ~s(links[_key=="l1"]-add-after-menu)
 
-    press(view, "l2", "add-after")
-    assert [_, _, %{"_key" => "l2"}, after_] = links(c)
-    assert is_binary(after_["_key"])
-    assert_push_event(view, "desk:item-open", %{path: "doc[links]", index: 3})
+    assert has_element?(
+             view,
+             ~s(#{opener}[aria-haspopup="menu"][popovertarget='#{types_id}']),
+             "Add item after"
+           )
+
+    refute has_element?(view, ~s(#{opener}[phx-click]))
+    assert type_names(view, "l1", "after") == ["External link", "Document link"]
+
+    EditorPost.press_on(view, element(view, type_item("l1", "after", "docLink")))
+
+    assert [%{"_key" => "l1"}, %{"kind" => "docLink", "_key" => key}, %{"_key" => "l2"}] =
+             links(c)
+
+    assert is_binary(key) and key not in ["l1", "l2"]
+    assert_push_event(view, "desk:item-open", %{path: "doc[links]", index: 1})
+    # The new item's dialog shows its own type's fields.
+    assert has_element?(view, ~s(#{item(key)} > dialog [name="doc[links][1].title"]))
+    refute has_element?(view, ~s(#{item(key)} > dialog [name="doc[links][1].url"]))
+  end
+
+  test "Add item before on a typed array asks for the type and inserts one before the item",
+       c do
+    view = desk(c)
+    opener = menu_item("l2", "add-before")
+    types_id = ~s(links[_key=="l2"]-add-before-menu)
+    assert has_element?(view, ~s(#{opener}[popovertarget='#{types_id}']), "Add item before")
+    assert type_names(view, "l2", "before") == ["External link", "Document link"]
+
+    EditorPost.press_on(view, element(view, type_item("l2", "before", "externalLink")))
+
+    assert [%{"_key" => "l1"}, %{"kind" => "externalLink"} = added, %{"_key" => "l2"}] =
+             links(c)
+
+    assert added["title"] in [nil, ""]
+    assert_push_event(view, "desk:item-open", %{path: "doc[links]", index: 1})
+  end
+
+  test "an array of one item type keeps the direct Add item before and after", c do
+    view = desk(c)
+    nested = ~s(#{@form} li[data-item-path='seo.links[_key=="s1"]'] [role="menu"])
+    refute has_element?(view, ~s(#{nested} [data-desk-item-submenu]))
+
+    for {action, at} <- [{"add-after", 1}, {"add-before", 0}] do
+      control = ~s(#{nested} [data-desk-item-action="#{action}"][phx-value-action="insert_row"])
+      EditorPost.press_on(view, element(view, control))
+      assert_push_event(view, "desk:item-open", %{index: ^at})
+    end
+
+    {doc, _, _} = Content.fetch_doc_with_draft(c.type, c.id, @dataset)
+    assert [%{} = before, %{"_key" => "s1"}, %{} = after_] = doc.content["seo"]["links"]
+    assert is_binary(before["_key"]) and is_binary(after_["_key"])
   end
 
   test "Remove takes the item out; the handle's drop moves one", c do
@@ -258,7 +321,7 @@ defmodule BarkparkWeb.Studio.DeskArrayItemsTest do
     press(view, "l1", "remove")
     assert [%{"_key" => "l2"}] = links(c)
 
-    press(view, "l2", "add-after")
+    EditorPost.press_on(view, element(view, type_item("l2", "after", "docLink")))
     [_, %{"_key" => new}] = links(c)
 
     EditorPost.press(view, "array_op", %{
@@ -402,8 +465,12 @@ defmodule BarkparkWeb.Studio.DeskArrayItemsTest do
   test "Duplicate and the adds with no index and no key change nothing", c do
     view = desk(c)
 
-    for action <- ~w(duplicate add-before add-after) do
-      control = element(view, menu_item("l1", action))
+    for control <- [
+          element(view, menu_item("l1", "duplicate")),
+          element(view, type_item("l1", "before", "docLink")),
+          element(view, type_item("l1", "after", "docLink"))
+        ] do
+      action = control.selector
       render_click(control, Map.merge(EditorPost.mark(view), %{"index" => "", "key" => ""}))
       assert links(c) == @links, action
     end
@@ -441,6 +508,24 @@ defmodule BarkparkWeb.Studio.DeskArrayItemsTest do
              "valuePath" => ["seo", "links", %{"_key" => "s1"}],
              "value" => [%{"_key" => "s1", "label" => "Nested link"}]
            } = Jason.decode!(json)
+  end
+
+  test "a read-only typed array's item menu draws no add and no type menu; its control does" do
+    menu = fn readonly ->
+      render_component(&BarkparkWeb.Components.Fields.ArrayItemMenu.menu/1,
+        stem: ~s(links[_key=="l1"]),
+        field: "links",
+        path: "doc[links]",
+        index: 0,
+        key: "l1",
+        readonly: readonly,
+        types: [%{value: "docLink", title: "Document link"}]
+      )
+    end
+
+    refute menu.(true) =~ "data-desk-item-submenu"
+    refute menu.(true) =~ "add-after"
+    assert menu.(false) =~ "data-desk-item-submenu"
   end
 
   test "an item's Copy is a read for the capability gate; the menu's writes stay array_op" do

@@ -30,6 +30,7 @@
   var doc = window.document;
   var MENU = "[data-desk-item-menu]";
   var ITEM = '[role="menuitem"]:not([disabled])';
+  var SUBMENU = "[data-desk-item-submenu]";
   var DIALOG = "dialog[data-desk-item-dialog]";
   var FOCUSABLE =
     'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), ' +
@@ -37,6 +38,13 @@
   var opener = null;
 
   // ── The menu ──────────────────────────────────────────────────────────
+
+  // A menu's own items, not those of a menu nested in it.
+  function itemsOf(menu) {
+    return Array.prototype.filter.call(menu.querySelectorAll(ITEM), function (el) {
+      return el.closest(MENU) === menu;
+    });
+  }
 
   function buttonOf(menu) {
     return doc.getElementById(menu.getAttribute("aria-labelledby") || "");
@@ -50,11 +58,22 @@
       var button = buttonOf(menu);
       var open = e.newState === "open";
       if (button) button.setAttribute("aria-expanded", open ? "true" : "false");
+      // A typed array's add asks for the type in a menu nested in the
+      // item's (#26961): it is placed by its own item, under its own anchor
+      // name, so the item's menu stays where it is.
+      if (menu.matches(SUBMENU)) {
+        if (!button) return;
+        if (!open) return button.style.removeProperty("anchor-name");
+        button.style.setProperty("anchor-name", "--dk-item-submenu");
+        var head = itemsOf(menu)[0];
+        if (head) head.focus();
+        return;
+      }
       if (!open) return;
       if (opener && opener !== button) opener.style.removeProperty("anchor-name");
       opener = button;
       if (button) button.style.setProperty("anchor-name", "--dk-item-menu");
-      var first = menu.querySelector(ITEM);
+      var first = itemsOf(menu)[0];
       if (first) first.focus();
     },
     true
@@ -66,7 +85,7 @@
     if (e.key === "Tab") return menu.hidePopover();
     var step = { ArrowDown: 1, ArrowUp: -1, Home: -Infinity, End: Infinity }[e.key];
     if (step === undefined) return;
-    var items = Array.prototype.slice.call(menu.querySelectorAll(ITEM));
+    var items = itemsOf(menu);
     if (!items.length) return;
     e.preventDefault();
     var at = items.indexOf(doc.activeElement);
