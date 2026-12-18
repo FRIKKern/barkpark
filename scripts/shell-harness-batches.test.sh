@@ -30,11 +30,8 @@ for f in "$GEN" "$MATRIX" "$BRUN" "$LEGS" "$BATCHES"; do
 done
 command -v python3 >/dev/null 2>&1 || { echo "CANNOT MEASURE: python3 missing" >&2; exit 2; }
 
-TMP="$(mktemp -d "${TMPDIR:-/tmp}/shbt.XXXXXX")"
-trap 'rm -rf "$TMP"' EXIT
-PASS=0; FAIL=0
-ok()  { PASS=$((PASS + 1)); echo "ok - $*"; }
-bad() { FAIL=$((FAIL + 1)); echo "not ok - $*"; }
+. scripts/lib/harness.sh
+harness_tmpdir shbt || exit 1
 
 # ── A: the committed file ─────────────────────────────────────────────────────
 if out="$(python3 "$GEN" --check 2>&1)"; then ok "A check: $out"
@@ -140,6 +137,5 @@ out="$(cd "$TMP" && SHELL_HARNESS_LEGS="$TMP/legs.json" bash "$ROOT/$BRUN" one n
 if [ "$rc" -eq 2 ] && grep -q "nope" <<<"$out"; then ok "D unknown leg: refused (exit 2), named"
 else bad "D unknown leg: exit $rc: $out"; fi
 
-echo "── $PASS passed / $FAIL failed ──"
 [ "$PASS" -ge 15 ] || { echo "only $PASS assertions ran — the harness shrank" >&2; exit 2; }
-[ "$FAIL" -eq 0 ]
+harness_finish "shell-harness-batches.test.sh"

@@ -4,10 +4,8 @@
 set -uo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
-fails=0
-pass() { echo "  PASS: $*"; }
-fail() { echo "  FAIL: $*"; fails=$((fails + 1)); }
-check() { if eval "$2"; then pass "$1"; else fail "$1 (cond: $2)"; fi; }
+. "$(dirname "${BASH_SOURCE[0]}")/lib/harness.sh"
+check() { if eval "$2"; then ok "$1"; else bad "$1 (cond: $2)"; fi; }
 
 # ── Digest: resolve ONE tool up front, then REFUSE on failure ───────────────
 # `shasum` is the macOS-canonical digest tool; GNU coreutils ships `sha256sum`
@@ -46,11 +44,9 @@ die_digest() {
 }
 # Compare two already-captured digests WITHOUT re-entering `eval`, so no call
 # site can smuggle an unguarded `$( … )` back into an equality assertion.
-check_eq() { if [ "$2" = "$3" ]; then pass "$1"; else fail "$1 (digests differ)"; fi; }
+check_eq() { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1 (digests differ)"; fi; }
 
-TMP="$(mktemp -d)"
-cleanup() { find "$TMP" -depth -delete 2>/dev/null || true; }
-trap cleanup EXIT
+harness_tmpdir fetch-prebuilt || exit 1
 
 make_repo() {
   local root="$1"
@@ -262,8 +258,4 @@ check "an otp mismatch never downloads the tarball" \
 after="$(snapshot "$STAMPED")" || die_digest "stamped sentinels after the arm"
 check_eq "stamp-gate arms swapped nothing" "$before" "$after"
 
-if [ "$fails" -ne 0 ]; then
-  echo "fetch-prebuilt tests: $fails failure(s)" >&2
-  exit 1
-fi
-echo "fetch-prebuilt tests: PASS"
+harness_finish "fetch-prebuilt.test.sh"

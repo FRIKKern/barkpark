@@ -11,11 +11,8 @@
 set -uo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SUBJECT="$ROOT/scripts/task-lease-sweep.sh"
-TMP="$(mktemp -d -t task-lease-sweep-test.XXXXXX)"
-trap 'rm -rf "$TMP"' EXIT
-PASS=0; FAIL=0
-ok()  { PASS=$((PASS + 1)); echo "  PASS  $1"; }
-bad() { FAIL=$((FAIL + 1)); echo "  FAIL  $1"; }
+. "$(dirname "${BASH_SOURCE[0]}")/lib/harness.sh"
+harness_tmpdir task-lease-sweep-test || exit 1
 has() { case "$1" in *"$2"*) ok "$3" ;; *) bad "$3 — '$2' not in output: $(printf '%s' "$1" | tr '\n' ' ' | cut -c1-240)" ;; esac; }
 
 mkdir -p "$TMP/bin"
@@ -124,4 +121,4 @@ has "$out" "walked 1 of the 3" "9b) the refusal names BOTH numbers"
 has "$out" "RC=2" "9b) rc 2 — a truncated sweep is unmeasured, never a pass"
 case "$out" in *"1 open PR(s)"*) bad "9b) the false tally printed anyway — the refusal must come first" ;; *) ok "9b) no false tally printed alongside the refusal" ;; esac
 
-echo; echo "task-lease-sweep.test.sh: $PASS passed, $FAIL failed"; [ "$FAIL" -eq 0 ]
+echo; harness_finish "task-lease-sweep.test.sh"

@@ -19,14 +19,10 @@
 set -uo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
-fails=0
-pass() { echo "  PASS: $*"; }
-fail() { echo "  FAIL: $*"; fails=$((fails + 1)); }
-check() { if eval "$2"; then pass "$1"; else fail "$1 (cond: $2)"; fi; }
+. "$(dirname "${BASH_SOURCE[0]}")/lib/harness.sh"
+check() { if eval "$2"; then ok "$1"; else bad "$1 (cond: $2)"; fi; }
 
-TMP="$(mktemp -d)"
-cleanup() { find "$TMP" -depth -delete 2>/dev/null || true; }
-trap cleanup EXIT
+harness_tmpdir build-guard || exit 1
 
 REPO="$TMP/repo"
 mkdir -p "$REPO/scripts"
@@ -167,8 +163,4 @@ check "the build ran to its end" "[ -f '$MARKER' ]"
 check "every line after the reader left is in the log" "grep -qx 'after-reader-gone 10' '$TMP/long.log' && grep -qx 'last' '$TMP/long.log'"
 check "the guard returned the build's exit code, not a pipe error" "[ '$guard_rc' = 0 ]"
 
-if [ "$fails" -ne 0 ]; then
-  echo "build-guard tests: $fails failure(s)" >&2
-  exit 1
-fi
-echo "build-guard tests: PASS"
+harness_finish "build-guard.test.sh"

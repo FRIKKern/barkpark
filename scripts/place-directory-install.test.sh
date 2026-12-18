@@ -27,16 +27,12 @@ set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 REPO="$(cd "$HERE/.." && pwd)"
 SUBJECT="$REPO/templates/place-directory/install.sh"
-fails=0
-pass() { echo "  PASS: $*"; }
-fail() { echo "  FAIL: $*"; fails=$((fails + 1)); }
-check() { if eval "$2"; then pass "$1"; else fail "$1 (cond: $2)"; fi; }
+. "$(dirname "${BASH_SOURCE[0]}")/lib/harness.sh"
+check() { if eval "$2"; then ok "$1"; else bad "$1 (cond: $2)"; fi; }
 
 [ -f "$SUBJECT" ] || { echo "CANNOT READ: $SUBJECT is missing"; exit 2; }
 
-TMP="$(mktemp -d)"
-cleanup() { chmod -R u+w "$TMP" 2>/dev/null || true; find "$TMP" -depth -delete 2>/dev/null || true; }
-trap cleanup EXIT
+harness_tmpdir place-directory-install || exit 1
 
 FAKE="$TMP/fakebin"
 mkdir -p "$FAKE"
@@ -186,9 +182,4 @@ check "D vs A: the SAME fixture greens the old shape and reds the new one" '[ "$
 sed 's/^/    D| /' "$OUT_D"
 
 echo
-if [ "$fails" -eq 0 ]; then
-  echo "place-directory-install.test.sh: ALL CHECKS PASSED"
-  exit 0
-fi
-echo "place-directory-install.test.sh: $fails CHECK(S) FAILED"
-exit 1
+harness_finish "place-directory-install.test.sh"

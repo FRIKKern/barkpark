@@ -27,16 +27,13 @@ set -uo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 CHECK="$ROOT/scripts/registry-impact-check.sh"
-TESTS=0; FAILS=0; SKIPS=0
-
-ok()   { TESTS=$((TESTS+1)); echo "PASS: $1"; }
-bad()  { TESTS=$((TESTS+1)); FAILS=$((FAILS+1)); echo "FAIL: $1"; }
+. "$ROOT/scripts/lib/harness.sh"
+SKIPS=0
 skip() { SKIPS=$((SKIPS+1)); echo "SKIP: $1"; }
 
 [ -f "$CHECK" ] || { echo "registry-impact-check.test: REFUSING — no $CHECK" >&2; exit 2; }
 
-TMP="$(mktemp -d "${TMPDIR:-/tmp}/ric-test.XXXXXX")" || { echo "REFUSING — no tempdir" >&2; exit 2; }
-trap 'rm -rf "$TMP"' EXIT
+harness_tmpdir ric-test || { echo "REFUSING — no tempdir" >&2; exit 2; }
 
 have_rev() { git -C "$ROOT" rev-parse --verify --quiet "$1^{commit}" >/dev/null 2>&1; }
 
@@ -218,14 +215,13 @@ grep -q 'below the floor' <<< "$outf2" \
 
 # ------------------------------------------------------------------------ tally
 echo ""
-if [ "$TESTS" -eq 0 ]; then
+if [ $((PASS + FAIL)) -eq 0 ]; then
   echo "registry-impact-check.test: CANNOT READ — this tally measures nothing (0 arms ran)"
   exit 2
 fi
-echo "registry-impact-check.test: $((TESTS - FAILS))/$TESTS checks passed, $SKIPS skipped"
+echo "registry-impact-check.test: $SKIPS skipped"
 if [ "$SKIPS" -gt 0 ]; then
   echo "  NOTE: $SKIPS arm(s) were skipped for missing git history. Those arms measured NOTHING;"
   echo "  this result is a statement about the arms that ran, not about the ones that did not."
 fi
-[ "$FAILS" -eq 0 ] || exit 1
-exit 0
+harness_finish "registry-impact-check.test.sh"
