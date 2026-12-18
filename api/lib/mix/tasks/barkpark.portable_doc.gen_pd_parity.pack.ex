@@ -10,7 +10,7 @@ defmodule Mix.Tasks.Barkpark.PortableDoc.GenPdParity.Pack do
       locales/<locale>.locale-golden.json   one per known locale (GenPdParity.build_locale/1)
       pages/<theme>-<locale>.html      a full /papers reader page holding every in-scope type
       fragments.json                   type → the reader HTML the canvas paints into its fleet hole
-      email.html                       public block inputs rendered with the :email style
+      email.html                       core email examples and the public block gallery
       css/paper-surface.css            the served (comment-stripped) surface stylesheet
       css/code-tokens.css              the served code-token rules
       css/place.css                    responsive placement rules for article sections
@@ -87,8 +87,7 @@ defmodule Mix.Tasks.Barkpark.PortableDoc.GenPdParity.Pack do
   def dir(:app), do: Path.join(@api, "priv/portable_doc_app_packs/goldens")
 
   def types(:public) do
-    optional = Enum.flat_map(Packs.public_names(), &elem(Packs.fetch!(&1), 1))
-    Enum.sort(Packs.core() ++ optional)
+    public_groups() |> List.flatten() |> Enum.sort()
   end
 
   def types(:app), do: GenPdParity.types() -- types(:public)
@@ -195,6 +194,21 @@ defmodule Mix.Tasks.Barkpark.PortableDoc.GenPdParity.Pack do
 
   defp limit_file({path, golden}), do: {path, Jason.encode!(ordered(golden)) <> "\n"}
 
+  defp public_groups do
+    optional = for name <- Enum.sort(Packs.public_names()), do: elem(Packs.fetch!(name), 1)
+    [Packs.core() | optional]
+  end
+
+  defp public_email do
+    groups =
+      for types <- public_groups() do
+        nodes = Enum.map(types, &Render.compose_block(GenPdParity.input(&1)))
+        %{"kind" => "PdBox", "children" => nodes}
+      end
+
+    GenGoldenEmail.render_public(groups)
+  end
+
   # The original email walks every internal node kind, including resolved embeds.
   defp shared_files(:app), do: [{"email.html", GenGoldenEmail.render()}]
 
@@ -207,8 +221,7 @@ defmodule Mix.Tasks.Barkpark.PortableDoc.GenPdParity.Pack do
       Enum.map(@place_scenes, &{"place/#{&1}.json", File.read!(place_path(&1))}),
       [
         limit_file(Limits.value_depth()),
-        {"email.html",
-         Render.render_blocks(Enum.map(types(:public), &GenPdParity.input/1), %{style: :email})},
+        {"email.html", public_email()},
         {"css/paper-surface.css", served_css("paper-surface.css")},
         {"css/code-tokens.css", served_css("code-tokens.css")},
         {"css/place.css", served_css("place.css")},

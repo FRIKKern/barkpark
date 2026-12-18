@@ -78,21 +78,30 @@ defmodule Barkpark.PortableDoc.Render.ParityFixture do
     }
   end
 
+  @doc "Keep the reference callouts at the top level, separate from the block examples."
+  def public_email_tree(groups) do
+    gallery = %{"kind" => "PdBox", "children" => groups}
+
+    %{
+      "kind" => "PdContainer",
+      "children" => List.flatten([prose(), media(), callouts(), gallery])
+    }
+  end
+
+  defp prose do
+    [headings(), paragraphs(), text_marks(), text_roles(), inline_row(), lists()]
+  end
+
+  defp media do
+    [buttons(), %{"kind" => "PdHr"}, %{"kind" => "PdHr", "thickness" => 3}, image(), table()]
+  end
+
   defp children do
     List.flatten([
-      headings(),
-      paragraphs(),
-      text_marks(),
-      text_roles(),
-      inline_row(),
-      lists(),
+      prose(),
       internal_refs(),
       valuerefs(),
-      buttons(),
-      %{"kind" => "PdHr"},
-      %{"kind" => "PdHr", "thickness" => 3},
-      image(),
-      table(),
+      media(),
       sheet(),
       callouts(),
       box(),

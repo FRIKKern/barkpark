@@ -101,6 +101,21 @@ defmodule Barkpark.PortableDoc.GoldenPackTest do
 
   defp unknown_types(_, _), do: []
 
+  test "public email wraps the core examples and every public block", %{committed: public} do
+    html = public["email.html"]
+    assert String.starts_with?(html, ~s(<div style="max-width:600px;))
+    assert String.ends_with?(html, "</div>")
+
+    for level <- 1..3, do: assert(html =~ "<h#{level} ")
+
+    for type <- Pack.types(:public) do
+      fragment = Render.render_block(GenPdParity.input(type), %{style: :email})
+      assert fragment != "" and html =~ fragment, "missing email block: #{type}"
+    end
+
+    refute html =~ "embedded body"
+  end
+
   test "the split retains every limit case exactly once", %{committed: public, app: app} do
     source = GenPdParity.Limits.fixture() |> File.read!() |> Jason.decode!()
 
