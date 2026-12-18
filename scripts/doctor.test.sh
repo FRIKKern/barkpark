@@ -155,20 +155,20 @@ run_doctor() { # <work> <bindir> — full doctor output, fake bp shadowing real 
 echo "== doctor.sh section 2 — 11-cell verdict matrix =="
 
 # ── 1. at-tip → GREEN ────────────────────────────────────────────────────────
-R1="$TMP/c1"; mkdir -p "$R1"; W1="$(base_repo "$R1")" || bad "fixture: base_repo could not build $R1"
+R1="$TMP/c1"; mkdir -p "$R1" && W1="$(base_repo "$R1")" || { bad "fixture: base_repo could not build $R1"; exit 1; }
 A1="$($GIT -C "$W1" rev-parse HEAD)"
 make_bp "$R1/bin" "$A1"
 assert_green "1. at-tip: bp == origin/main is GREEN" "$(run_doctor "$W1" "$R1/bin")"
 
 # ── 2. behind-Go → RED ───────────────────────────────────────────────────────
-R2="$TMP/c2"; mkdir -p "$R2"; W2="$(base_repo "$R2")" || bad "fixture: base_repo could not build $R2"
+R2="$TMP/c2"; mkdir -p "$R2" && W2="$(base_repo "$R2")" || { bad "fixture: base_repo could not build $R2"; exit 1; }
 A2="$($GIT -C "$W2" rev-parse HEAD)"                 # bp built here …
 advance_origin "$W2" main.go 'package main // v2' 'B: go change'   # … origin moved on
 make_bp "$R2/bin" "$A2"
 assert_red "2. behind-Go: origin/main gained a .go change → RED" "$(run_doctor "$W2" "$R2/bin")"
 
 # ── 3. behind-docs-only → GREEN ──────────────────────────────────────────────
-R3="$TMP/c3"; mkdir -p "$R3"; W3="$(base_repo "$R3")" || bad "fixture: base_repo could not build $R3"
+R3="$TMP/c3"; mkdir -p "$R3" && W3="$(base_repo "$R3")" || { bad "fixture: base_repo could not build $R3"; exit 1; }
 A3="$($GIT -C "$W3" rev-parse HEAD)"
 advance_origin "$W3" README.md 'docs v2' 'C: docs only'
 make_bp "$R3/bin" "$A3"
@@ -178,7 +178,7 @@ assert_green "3. behind-docs-only: no Go input changed → GREEN" "$(run_doctor 
 # bp built at a LOCAL commit D ahead of origin/main (unpushed Go work). merge-base
 # (D, origin/main) == origin/main tip, so the diff is empty. A bare
 # `git diff BP_COMMIT origin/main` would FALSE-RED this — the flip that D1 forbids.
-R4="$TMP/c4"; mkdir -p "$R4"; W4="$(base_repo "$R4")" || bad "fixture: base_repo could not build $R4"
+R4="$TMP/c4"; mkdir -p "$R4" && W4="$(base_repo "$R4")" || { bad "fixture: base_repo could not build $R4"; exit 1; }
 # A failed commit here would leave HEAD at the tip and green this cell for free.
 { printf 'package main // local ahead\n' > "$W4/main.go" &&
   $GIT -C "$W4" add -A && $GIT -C "$W4" commit --quiet -m 'D: local unpushed go'; } ||   # NOT pushed
@@ -193,7 +193,7 @@ assert_green "4. ahead-with-local-Go: merge-base==tip → GREEN (not false-red)"
 # not PREDATE main — it carries a commit main has never seen, and `make
 # cli-install` would rebuild from this same checkout and reinstall it. Before
 # W34 S2 this cell printed the identical "predates Go changes" string as cell 2.
-R5="$TMP/c5"; mkdir -p "$R5"; W5="$(base_repo "$R5")" || bad "fixture: base_repo could not build $R5"
+R5="$TMP/c5"; mkdir -p "$R5" && W5="$(base_repo "$R5")" || { bad "fixture: base_repo could not build $R5"; exit 1; }
 advance_origin "$W5" main.go 'package main // v2 diverge' 'B: go change on main'
 { $GIT -C "$W5" checkout --quiet -b diverge "$($GIT -C "$W5" rev-list --max-parents=0 HEAD | tail -1)" &&
   printf 'docs on a divergent branch\n' > "$W5/README.md" &&
@@ -206,14 +206,14 @@ assert_diverged "5. diverged: off origin/main's history → RED, not 'predates'"
 assert_has "5. diverged: the remedy is a rebase, not a rebuild" "$OUT5" "run: git pull --rebase"
 
 # ── 6. unknown-commit → SKIP ─────────────────────────────────────────────────
-R6="$TMP/c6"; mkdir -p "$R6"; W6="$(base_repo "$R6")" || bad "fixture: base_repo could not build $R6"
+R6="$TMP/c6"; mkdir -p "$R6" && W6="$(base_repo "$R6")" || { bad "fixture: base_repo could not build $R6"; exit 1; }
 make_bp "$R6/bin" "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef"   # not in the checkout
 OUT6="$(run_doctor "$W6" "$R6/bin")"
 assert_has        "6. unknown-commit: loud skip line present" "$OUT6" "bp build commit not in this checkout"
 assert_clean_skip "6. unknown-commit: no green/red verdict leaked" "$OUT6"
 
 # ── 7. no-stamp → RED ────────────────────────────────────────────────────────
-R7="$TMP/c7"; mkdir -p "$R7"; W7="$(base_repo "$R7")" || bad "fixture: base_repo could not build $R7"
+R7="$TMP/c7"; mkdir -p "$R7" && W7="$(base_repo "$R7")" || { bad "fixture: base_repo could not build $R7"; exit 1; }
 make_bp "$R7/bin" ""   # bp version emits no "commit" field
 assert_has "7. no-stamp: loud RED for unstamped bp" "$(run_doctor "$W7" "$R7/bin")" \
   "installed bp has NO build-commit stamp"
@@ -228,7 +228,7 @@ R8="$TMP/c8"; W8="$R8/work"
   cp "$BP_STALENESS" "$W8/scripts/lib/bp-staleness.sh" &&
   printf 'echo deploy\n' > "$W8/deploy.sh" && printf 'package main\n' > "$W8/main.go" &&
   $GIT -C "$W8" add -A && $GIT -C "$W8" commit --quiet -m A; } ||
-  bad "8. fixture: could not build the repo with no origin/main"
+  { bad "8. fixture: could not build the repo with no origin/main"; exit 1; }
 A8="$($GIT -C "$W8" rev-parse HEAD)"     # exists → cat-file passes; no origin/main
 make_bp "$R8/bin" "$A8"
 OUT8="$(run_doctor "$W8" "$R8/bin")"
@@ -279,7 +279,7 @@ if [ "$RC5" -eq 0 ]; then ok "10. doctor still exits 0 on the diverged RED (advi
 # case FAILS against that old code, so it is a guard that can lose.
 # The PATH is rebuilt from scratch (a bindir holding only a git symlink) so a bp
 # installed anywhere on this host cannot satisfy `command -v bp` by accident.
-R11="$TMP/c11"; mkdir -p "$R11"; W11="$(base_repo "$R11")" || bad "fixture: base_repo could not build $R11"
+R11="$TMP/c11"; mkdir -p "$R11" && W11="$(base_repo "$R11")" || { bad "fixture: base_repo could not build $R11"; exit 1; }
 NOBP="$R11/nobp"; mkdir -p "$NOBP"
 for t in git curl; do
   p="$(command -v "$t" 2>/dev/null)" && ln -sf "$p" "$NOBP/$t"
@@ -300,7 +300,7 @@ if [ "$RC11" -eq 0 ]; then ok "11. missing bp stays advisory (exit 0)"; else
 # early version, printf could receive SIGPIPE and turn a match into "pending".
 # Keep this fixture larger than a pipe buffer, with matches at both ends, and
 # drive the actual doctor. PostgreSQL is stubbed: no live DB is needed here.
-R12="$TMP/c12"; mkdir -p "$R12"; W12="$(base_repo "$R12")" || bad "fixture: base_repo could not build $R12"
+R12="$TMP/c12"; mkdir -p "$R12" && W12="$(base_repo "$R12")" || { bad "fixture: base_repo could not build $R12"; exit 1; }
 make_bp "$R12/bin" "$($GIT -C "$W12" rev-parse HEAD)"
 { mkdir -p "$W12/api/priv/repo/migrations" &&
   printf '# fixture\n' > "$W12/api/priv/repo/migrations/20260101000001_first.exs" &&

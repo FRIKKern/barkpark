@@ -84,8 +84,8 @@ jq_of() { printf '%s' "$1" | jq -r "$2" 2>/dev/null; }
 # filters under test are the ones that actually run, not a paraphrase. A
 # missing fixture exits non-zero, which is exactly how a real gh failure looks.
 BIN="$TMP/bin"
-mkdir -p "$BIN"
-cat >"$BIN/gh" <<'FAKEGH'
+mkdir -p "$BIN" || { bad "fixture: could not create fake bin dir $BIN"; exit 1; }
+cat >"$BIN/gh" <<'FAKEGH' || { bad "fixture: could not write fake gh"; exit 1; }
 #!/usr/bin/env bash
 set -uo pipefail
 [ "${1:-}" = "api" ] || { echo "fake gh: only \`gh api\` is emulated: $*" >&2; exit 1; }
@@ -129,7 +129,7 @@ src="${GH_FIXTURE_DIR:-}/$file"
 [ -f "$src" ] || { echo "fake gh: no fixture $src" >&2; exit 1; }
 if [ -n "$filter" ]; then jq "$filter" <"$src"; else cat "$src"; fi
 FAKEGH
-chmod +x "$BIN/gh"
+chmod +x "$BIN/gh" && [ -x "$BIN/gh" ] || { bad "fixture: could not mark fake gh executable"; exit 1; }
 PATH="$BIN:$PATH"
 export PATH
 
