@@ -15,7 +15,11 @@
 //
 // The bar opens as one row, which fits above the paper's title; the replace
 // row opens from its button or with Mod+Alt+F, and stays as left. A paper
-// that cannot be edited gets no replace row.
+// that cannot be edited gets no replace row. On Windows AltGr arrives as
+// Ctrl+Alt, so a Ctrl+Alt key that types a character is left to the paper.
+//
+// Step titles and tab labels sit outside the canvases and are not searched;
+// when the query is in them the bar says how many times, under the rows.
 //
 // Replace all is one transaction per canvas, so one undo step per run of
 // prose it changed (a paper that is one run undoes it in one step).
@@ -48,6 +52,8 @@
     ".bp-find-bar__btn:hover:not(:disabled){background:var(--bg-accent)}" +
     ".bp-find-bar__btn[aria-pressed=\"true\"]{background:var(--primary-soft);border-color:var(--ring)}" +
     ".bp-find-bar__btn:disabled{opacity:.5;cursor:default}" +
+    ".bp-find-bar__note{margin:0;color:var(--fg-muted)}" +
+    ".bp-find-bar__note[hidden]{display:none}" +
     ".bp-find-bar__input:focus-visible,.bp-find-bar__btn:focus-visible{outline:2px solid var(--ring);outline-offset:-1px}" +
     "bp-paper-canvas:not([data-find-current]) .bp-find-match--active{background:hsl(var(--warn-hsl) / 0.28);outline:none}";
 
@@ -76,6 +82,22 @@
 
   function editable(canvas) {
     return canvas.getAttribute("editable") !== "false";
+  }
+
+  // Text in the paper that no canvas holds, so find does not search it.
+  var OUTSIDE = ".bp-steps__title,.bp-tabs__label";
+
+  function outsideCount(root, query, caseSensitive) {
+    if (!query) return 0;
+    var needle = caseSensitive ? query : query.toLowerCase();
+    var total = 0;
+    Array.prototype.forEach.call(root.querySelectorAll(OUTSIDE), function (el) {
+      if (el.closest("bp-paper-canvas")) return;
+      var field = el.querySelector("textarea,input");
+      var text = String(field ? field.value : el.textContent);
+      total += (caseSensitive ? text : text.toLowerCase()).split(needle).length - 1;
+    });
+    return total;
   }
 
   function stateOf(canvas) {
@@ -136,8 +158,11 @@
     [bar.find, bar.count, bar.caseBtn, bar.prevBtn, bar.nextBtn, bar.toggleBtn, button("×", t("Close"), "close")]
       .forEach(function (child) { findRow.appendChild(child); });
     [bar.replace, bar.replaceBtn, bar.replaceAllBtn].forEach(function (child) { replaceRow.appendChild(child); });
+    bar.outside = make("p", "bp-find-bar__note", { "data-find": "outside" });
+    bar.outside.hidden = true;
     el.appendChild(findRow);
     el.appendChild(replaceRow);
+    el.appendChild(bar.outside);
     bar.replaceRow = replaceRow;
     el.addEventListener("input", onInput);
     el.addEventListener("click", onClick);
@@ -147,6 +172,8 @@
 
   // Top right of the pane that scrolls the paper, so the bar stays put while
   // the paper moves under it; with no such pane, top right of the editor.
+  // A pane that ends short of the viewport's right edge on a narrow screen
+  // would push the bar's left edge off it, so the bar moves right to fit.
   function place() {
     if (!bar) return;
     var box = bar.root.getBoundingClientRect();
@@ -155,7 +182,11 @@
       if (overflow === "auto" || overflow === "scroll") { box = el.getBoundingClientRect(); break; }
     }
     bar.el.style.top = Math.max(box.top, 0) + 8 + "px";
-    bar.el.style.right = Math.max((window.innerWidth || 0) - box.right, 0) + 8 + "px";
+    var viewport = window.innerWidth || 0;
+    var right = Math.max(viewport - box.right, 0) + 8;
+    var width = bar.el.getBoundingClientRect().width || bar.el.offsetWidth || 0;
+    if (viewport && width && viewport - right - width < 8) right = Math.max(viewport - width - 8, 0);
+    bar.el.style.right = right + "px";
   }
 
   // ── find ───────────────────────────────────────────────────────────────────
@@ -246,6 +277,10 @@
     var text = bar.said ||
       (!bar.find.value ? "" : total ? t("%{index} of %{count}", { index: position || 1, count: total }) : t("No matches"));
     if (bar.count.textContent !== text) bar.count.textContent = text;
+    var outside = outsideCount(bar.root, bar.find.value, bar.caseBtn.getAttribute("aria-pressed") === "true");
+    var note = outside ? t("%{count} more in step and tab titles, which find does not search", { count: outside }) : "";
+    if (bar.outside.textContent !== note) bar.outside.textContent = note;
+    bar.outside.hidden = !note;
     var canReplace = list.some(editable);
     bar.toggleBtn.hidden = !canReplace;
     bar.toggleBtn.setAttribute("aria-expanded", replaceOpen ? "true" : "false");
@@ -407,7 +442,12 @@
     if (!mod) return;
     // With Alt the key is the bar with its replace row open (and on a Mac
     // Alt changes the letter, so that one is read from the key's place).
-    var key = event.altKey ? (event.code === "KeyF" ? "alt-f" : "") : String(event.key || "").toLowerCase();
+    // Elsewhere AltGr arrives as Ctrl+Alt: a key with the AltGraph state, or
+    // one that types a character other than f, belongs to the paper.
+    var altGr = typeof event.getModifierState === "function" && event.getModifierState("AltGraph");
+    var typed = String(event.key || "");
+    if (!MAC && event.altKey && (altGr || (typed.length === 1 && typed.toLowerCase() !== "f"))) return;
+    var key = event.altKey ? (event.code === "KeyF" ? "alt-f" : "") : typed.toLowerCase();
     var inBar = !!bar && bar.el.contains(event.target);
     if ((key === "f" || key === "alt-f") && !event.shiftKey) {
       var root = inBar ? bar.root : editorRoot(event.target);

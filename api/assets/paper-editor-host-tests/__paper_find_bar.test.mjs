@@ -22,6 +22,7 @@ const NB = {
   "No matches": "Ingen treff", "Previous match": "Forrige treff", "Next match": "Neste treff",
   "Match case": "Skill mellom store og små bokstaver", "Replace with": "Erstatt med", "Replace": "Erstatt",
   "Replace all": "Erstatt alle", "Replaced %{count}": "Erstattet %{count}", "Close": "Lukk", "Show replace": "Vis erstatt",
+  "%{count} more in step and tab titles, which find does not search": "%{count} til i steg- og fanetitler, som søket ikke går gjennom",
 };
 
 // A canvas that finds `query` in its own text, as the engine does: findSet
@@ -209,7 +210,71 @@ try {
     assert.equal(bar(), null, "no bar without a canvas");
   }
 
-  console.log("ok paper find bar: opens on Mod+F, counts, steps across runs, replaces, closes; read-only and no-canvas editors covered");
+  // #26367: on Windows AltGr is reported as Ctrl+Alt, so AltGr+F (a
+  // character on some layouts) opened the bar with its replace row and the
+  // character was lost. AltGr+F types in the paper; Ctrl+Alt+F still opens
+  // the replace row.
+  {
+    const a = canvas("one f");
+    mount([a]);
+    modF(a.firstChild);
+    if (!part("replace-row").hidden) part("toggle").click(); // the row as last left: closed
+    key(part("query"), { key: "Escape" });
+    const altGr = key(a.firstChild, { key: "đ", code: "KeyF", ctrlKey: true, altKey: true, modifierAltGraph: true });
+    assert.equal(altGr.defaultPrevented, false, "AltGr+F types its character in the paper");
+    assert.equal(bar(), null, "AltGr+F opens no bar");
+    const noState = key(a.firstChild, { key: "[", code: "KeyF", ctrlKey: true, altKey: true });
+    assert.equal(noState.defaultPrevented, false, "a Ctrl+Alt key that types a character other than f is the paper's");
+    assert.equal(bar(), null);
+    const ctrlAltF = key(a.firstChild, { key: "f", code: "KeyF", ctrlKey: true, altKey: true });
+    assert.equal(ctrlAltF.defaultPrevented, true, "Ctrl+Alt+F is taken");
+    assert.equal(part("replace-row").hidden, false, "Ctrl+Alt+F opens the bar with its replace row");
+    key(part("query"), { key: "Escape" });
+  }
+
+  // #26367: step titles and tab labels live outside the canvases, so find
+  // does not search them. The bar says how many matches sit there.
+  {
+    const a = canvas("Install the tool");
+    const root = mount([a], NB);
+    root.insertAdjacentHTML(
+      "beforeend",
+      '<ol class="bp-steps"><li><div class="bp-steps__title"><textarea>Install first</textarea></div></li></ol>' +
+        '<div class="bp-tabs"><section><p class="bp-tabs__label">Install on a Mac</p></section></div>',
+    );
+    root.querySelector("textarea").value = "Install it first, then install the rest";
+    modF(a.firstChild);
+    await type("install");
+    assert.equal(part("count").textContent, "1 av 1");
+    assert.equal(part("outside").hidden, false, "the matches outside the text are named");
+    assert.equal(part("outside").textContent, "3 til i steg- og fanetitler, som søket ikke går gjennom");
+    part("case").click();
+    assert.equal(part("outside").textContent, "1 til i steg- og fanetitler, som søket ikke går gjennom", "match case counts there too");
+    part("case").click();
+    await type("tool");
+    assert.equal(part("outside").hidden, true, "no note when the titles hold no match");
+    key(part("query"), { key: "Escape" });
+  }
+
+  // #26367: at 420 px the bar stays inside the viewport, even when the
+  // paper's pane ends short of the viewport's right edge.
+  {
+    const a = canvas("narrow");
+    const root = mount([a]);
+    const wide = window.innerWidth;
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: 420 });
+    root.getBoundingClientRect = () => ({ top: 0, left: 0, right: 300, bottom: 600, width: 300, height: 600 });
+    modF(a.firstChild);
+    bar().getBoundingClientRect = () => ({ top: 8, left: 0, right: 404, bottom: 60, width: 404, height: 52 });
+    window.dispatchEvent(new window.Event("resize"));
+    const right = parseFloat(bar().style.right);
+    assert.ok(420 - right - 404 >= 8 && right >= 8, `the bar's left edge is at ${420 - right - 404}px, its right ${right}px`);
+    assert.match(document.getElementById("bp-find-bar-css").textContent, /width:min\(440px,calc\(100vw - 16px\)\)/);
+    key(part("query"), { key: "Escape" });
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: wide });
+  }
+
+  console.log("ok paper find bar: opens on Mod+F, counts, steps across runs, replaces, closes; read-only and no-canvas editors covered; AltGr+F types, step/tab titles named, fits 420 px");
 } finally {
   window.close();
 }
