@@ -1029,7 +1029,7 @@ defmodule BarkparkWeb.StudioComponents.Editor do
                 <%= for entry <- shown_entries(@editor_schema, @nav_group, @editor_form, @parent_assigns) do %>
                   <Fieldsets.entry :let={field} entry={entry} scope={@editor_doc.doc_id}>
                   <.studio_field_renderer
-                    field={BarkparkWeb.Studio.Desk.FieldLock.resolve(field, @editor_form, desk?(@parent_assigns))}
+                    field={BarkparkWeb.Studio.Desk.FieldLock.resolve(field, BarkparkWeb.Studio.Desk.FieldLock.values(@editor_form, @editor_doc), desk?(@parent_assigns))}
                     editor_form={@editor_form}
                     dataset={@dataset}
                     validation_errors={@validation_errors}
