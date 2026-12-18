@@ -304,6 +304,41 @@ defmodule BarkparkWeb.Studio.DeskDocClipTest do
       assert revisions(c, c.to) == before + 1
     end
 
+    test "a paste that changes nothing adds no revision", c do
+      %{json: json} = copy(c, c.to)
+      view = open(c, c.to)
+      before = revisions(c, c.to)
+
+      assert changes(c, view, json) == %{}
+      assert revisions(c, c.to) == before
+    end
+
+    test "a refused field does not keep its siblings out: they save in one revision", c do
+      view = open(c, c.to)
+      before = revisions(c, c.to)
+
+      # A title over the column's 255 characters is refused by the store.
+      clip =
+        doc_clip([
+          %{"name" => "title", "sig" => "string", "value" => String.duplicate("x", 300)},
+          %{"name" => "excerpt", "sig" => "string", "value" => "Pasted excerpt"},
+          %{"name" => "count", "sig" => "number", "value" => 42}
+        ])
+
+      assert changes(c, view, clip) == %{
+               "excerpt" => {"Target excerpt", "Pasted excerpt"},
+               "count" => {9, 42}
+             }
+
+      assert revisions(c, c.to) == before + 1
+
+      # The title is held with the store's words, and the footer names it.
+      field = ~s|#{@form} .editor-field:has(input[name="doc[title]"]) .field-errors|
+      assert eventually(fn -> has_element?(view, field) end)
+      assert view |> element(field) |> render() =~ "should be at most 255 character(s)"
+      assert has_element?(view, ~s([data-pane-editing][data-desk-save="Save failed"]))
+    end
+
     test "writes only the schema's own fields: no system key, nothing it does not declare", c do
       view = open(c, c.to)
 

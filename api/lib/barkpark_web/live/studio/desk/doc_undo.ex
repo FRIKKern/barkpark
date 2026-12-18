@@ -184,36 +184,55 @@ defmodule BarkparkWeb.Studio.Desk.DocUndo do
   Several top-level fields written as ONE save (Paste document): `writes`
   the `{name, value}` of each, in order, and `bases` the built bases
   (`:whole` for a rich text). One save adds one revision to History, not
-  one per field (#27096). Each field it changed keeps its own step of the
-  undo, as `write_built/2` keeps it, from the value the save landed over.
+  one per field (#27096). Each field the save changed keeps its own step of
+  the undo, as `write_built/2` keeps it: from the value the save landed over
+  (`:saved_over`, read under its lock) to the value it left. A field the
+  save left as it was keeps none, even when the editor's copy was behind
+  another editor's save: an undo of it would put back a value older than
+  theirs. A field named twice is written once; no writes write nothing.
   """
-  def write_built_all([_ | _] = writes, bases, socket) do
+  def write_built_all([], _bases, socket), do: {:noreply, socket}
+
+  def write_built_all(writes, bases, socket) when is_list(writes) do
     socket = assign(socket, :editor_write_landed, nil)
     schema = socket.assigns[:editor_schema]
+    writes = writes |> Enum.reverse() |> Enum.uniq_by(&elem(&1, 0)) |> Enum.reverse()
     keys = Enum.map(writes, &elem(&1, 0))
-    valued = Enum.filter(keys, &valued?(schema, &1))
+    kept = Enum.filter(keys, &(RemoteValues.free_text?(schema, &1) or valued?(schema, &1)))
     params = %{"doc" => Map.new(writes), :targets => keys, :bases => bases}
 
     {:noreply, saved} =
       socket
-      |> assign(:editor_saved_over, valued)
+      |> assign(:editor_saved_over, kept)
       |> then(&EditorHost.write_built(params, &1))
 
     saved = reported(saved)
 
     {:noreply,
-     Enum.reduce(writes, saved, fn {key, value}, acc ->
-       cond do
-         RemoteValues.free_text?(schema, key) ->
-           record(acc, %{"_target" => ["doc", key], "doc" => %{key => value}}, socket)
-
-         key in valued ->
-           value_step(acc, socket, key, "doc[#{key}]")
-
-         true ->
-           acc
-       end
+     Enum.reduce(kept, saved, fn key, acc ->
+       if RemoteValues.free_text?(schema, key),
+         do: text_step(acc, socket, key),
+         else: value_step(acc, socket, key, "doc[#{key}]")
      end)}
+  end
+
+  # A free-text field's step of a save of several fields: the text the save
+  # landed over and the text it left, only when they differ.
+  defp text_step(saved, before, key) do
+    with mark when is_binary(mark) <- PostIdentity.of(saved),
+         ^mark <- PostIdentity.of(before),
+         true <- landed?(saved, before),
+         %{saved_over: %{^key => was}} <- saved.assigns[:editor_doc],
+         from when is_binary(from) <- text(was),
+         left when is_binary(left) <- stored(saved, key),
+         true <- from != left,
+         true <-
+           byte_size(from) <= TextRebase.max_bytes() and
+             byte_size(left) <= TextRebase.max_bytes() do
+      add(saved, mark, key, {from, left}, :text, nil)
+    else
+      _ -> saved
+    end
   end
 
   defp valued?(schema, key),
