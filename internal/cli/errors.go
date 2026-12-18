@@ -147,14 +147,16 @@ var codeExit = map[string]int{
 	"bad_request": exitUsage,
 	// A changeset's own field errors (invalid key/value shape for the
 	// stored JSON) — a validation bucket, not a credential one.
-	"invalid_pref":        exitValidation,
-	"rev_mismatch":        exitConflict,
-	"paper_exists":        exitConflict,
-	"slug_taken":          exitConflict, // 409, content/papers/slug_owner.ex: another project owns the public slug
-	"paper_not_in_scope":  exitConflict,
-	"fixed_document":      exitConflict, // 409, content/fixed_documents.ex (task-f4c80d82cc25b19b)
-	"precondition_failed": exitConflict,
-	"conflict":            exitConflict,
+	"invalid_pref":              exitValidation,
+	"rev_mismatch":              exitConflict,
+	"paper_exists":              exitConflict,
+	"slug_taken":                exitConflict, // 409, content/papers/slug_owner.ex: another project owns the public slug
+	"paper_not_in_scope":        exitConflict,
+	"fixed_document":            exitConflict, // 409, content/fixed_documents.ex (task-f4c80d82cc25b19b)
+	"precondition_failed":       exitConflict,
+	"conflict":                  exitConflict,
+	"publish_approval_required": exitConflict, // 428, content/publish_approval.ex: explicit review confirmation required before publishing
+	"publish_review_stale":      exitConflict, // 409, content/publish_approval.ex: draft, base, or actor changed after review
 	// A plugin lifecycle veto. The bare-string {"error":"halted"} shape is still
 	// special-cased in classifyError (exit 6), but once the server moved halt to
 	// the CANONICAL {"error":{"code":"halted"}} envelope (#559/#560) it arrives
