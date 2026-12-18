@@ -368,14 +368,21 @@ defmodule BarkparkWeb.Studio.Desk.Bulk do
         titles = if writer?, do: socket.assigns.doc_titles, else: %{}
         docs = for id <- ids, do: %{id: id, title: titles[id] || id, rows: []}
         reader = %{dataset: dataset, scope: scope}
+        rows_for = refs_fun()
 
         socket
         |> assign(:desk_bulk_confirm, %{pane: pane, docs: docs, checking: true, busy: false})
-        |> start_async({:desk_bulk, {:refs, pane}}, fn -> DocDialog.rows_for(ids, reader) end)
+        |> start_async({:desk_bulk, {:refs, pane}}, fn -> rows_for.(ids, reader) end)
       end
     else
       :error -> ask_failed(socket)
     end
+  end
+
+  # Who refers is `DocDialog.rows_for/2`; a test may hold it through app env
+  # (`:desk_bulk_refs_fun`) to see the dialog before the read lands.
+  defp refs_fun do
+    Application.get_env(:barkpark, :desk_bulk_refs_fun) || (&DocDialog.rows_for/2)
   end
 
   @doc """
