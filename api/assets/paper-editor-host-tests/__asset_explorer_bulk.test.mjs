@@ -25,7 +25,8 @@ window.fetch = async (url, init = {}) => {
   if (method !== "GET") calls.push({ path, method, headers: init.headers, body: init.body });
   if (path.endsWith("/delete-many")) {
     const { status, body } = answer(JSON.parse(init.body).ids);
-    const gone = (body.result || body.error.details).deleted;
+    const out = body.result || body.error.details;
+    const gone = out.deleted.concat(out.gone || []);
     hits = hits.filter((row) => !gone.includes(row.id));
     return json(status, body);
   }
@@ -211,15 +212,19 @@ confirmDelete.before = 0;
   }
   assert.equal(dialog.isConnected, true, "the confirm stays up while the delete runs");
   assert.equal(ok.disabled, true, "and cannot be pressed again");
+  assert.equal(window.document.activeElement, dialog, "the busy dialog holds focus itself");
   await tick(80);
   assert.deepEqual(deletes(), [{ ids: ["blob-0", "blob-1"] }], "a double click sends one delete");
   assert.deepEqual(opened, [], "a double click on the confirm does not open a file and leave the page");
   assert.equal(el._selected, null, "nor open one in the inspector");
   assert.equal(dialog.isConnected, false, "the confirm closes when the grid reloads");
   assert.equal(el.querySelectorAll(".bp-ae-tick").length, 1, "the grid reloaded without the deleted files");
+  assert.equal(el.querySelector(".bp-ae-bulk").hidden, true, "nothing ticked: the bar hides");
+  assert.equal(window.document.activeElement, box(el, 2), "focus lands on the grid, not the hidden bar");
 }
 
-// 6. A later chunk fails: the first 100 are gone, and the message says so.
+// 6. A later chunk fails after the first one deleted 90 and found 10 already
+//    gone: the message counts the 90 this delete removed, not 100.
 {
   const el = await mount(150);
   const toasts = [];
@@ -231,7 +236,7 @@ confirmDelete.before = 0;
   let n = 0;
   answer = (ids) =>
     ++n === 1
-      ? { status: 200, body: { result: { deleted: ids, gone: [], refused: [] } } }
+      ? { status: 200, body: { result: { deleted: ids.slice(10), gone: ids.slice(0, 10), refused: [] } } }
       : { status: 500, body: { error: { code: "internal", details: { deleted: [] } } } };
   box(el, 0).focus();
   window.document.dispatchEvent(new window.KeyboardEvent("keydown", { key: "a", ctrlKey: true, bubbles: true, cancelable: true }));
@@ -239,11 +244,83 @@ confirmDelete.before = 0;
   assert.deepEqual(deletes().map((b) => b.ids.length), [100, 50]);
   assert.equal(toasts.length, 1);
   assert.match(toasts[0], /Delete failed \(500\)/, "the failure is named");
-  assert.match(toasts[0], /100 files deleted/, "and how many were deleted before it");
+  assert.match(toasts[0], /90 files deleted/, "and how many this delete removed before it");
+  assert.doesNotMatch(toasts[0], /100 files/, "files already gone are not counted as deleted");
   assert.equal(ticked(el).length, 50, "the 50 not deleted stay ticked");
   answer = (ids) => ({ status: 200, body: { result: { deleted: ids, gone: [], refused: [] } } });
 }
 
+// Collects the explorer's toasts.
+const toastsOf = (el) => {
+  const toasts = [];
+  const toast = el._toast.bind(el);
+  el._toast = (msg) => {
+    toasts.push(msg);
+    toast(msg);
+  };
+  return toasts;
+};
+
+// 7. Nothing deleted before the failure: the message names the failure only.
+{
+  const el = await mount(2);
+  const toasts = toastsOf(el);
+  answer = () => ({ status: 500, body: { error: { code: "internal", details: { deleted: [] } } } });
+  tickBox(el, 0);
+  await confirmDelete(el);
+  assert.deepEqual(toasts, ["Delete failed (500)"], "no deleted count when nothing was deleted");
+  assert.deepEqual(ticked(el), ["asset-0"], "the file stays ticked");
+  assert.equal(el.querySelector(".bp-ae-bulk-confirm"), null, "the confirm closes");
+  assert.equal(window.document.activeElement, el.querySelector(".bp-ae-bulk-delete"), "focus goes back to the visible bar");
+  answer = (ids) => ({ status: 200, body: { result: { deleted: ids, gone: [], refused: [] } } });
+}
+
+// 8. The reload is slow: the dialog stays, both buttons off, focus on it and
+//    Tab kept there, until the reload lands; then focus goes to the grid.
+{
+  const el = await mount(3);
+  const reload = el._loadAssets.bind(el);
+  let land;
+  const held = new Promise((r) => (land = r));
+  el._loadAssets = () => held.then(() => reload());
+  tickBox(el, 0);
+  el.querySelector(".bp-ae-bulk-delete").click();
+  const dialog = el.querySelector(".bp-ae-bulk-confirm");
+  dialog.querySelector(".bp-ae-bulk-confirm-ok").click();
+  await tick(80);
+  assert.deepEqual(deletes(), [{ ids: ["blob-0"] }], "the delete went out");
+  assert.equal(dialog.isConnected, true, "the dialog waits for the reload");
+  assert.equal(dialog.querySelector(".bp-ae-bulk-confirm-ok").disabled, true);
+  assert.equal(dialog.querySelector(".bp-ae-bulk-confirm-cancel").disabled, true);
+  assert.equal(dialog.getAttribute("aria-busy"), "true");
+  assert.equal(window.document.activeElement, dialog, "focus is on the busy dialog");
+  for (const shiftKey of [false, true]) {
+    const tab = new window.KeyboardEvent("keydown", { key: "Tab", shiftKey, bubbles: true, cancelable: true });
+    window.document.activeElement.dispatchEvent(tab);
+    assert.equal(tab.defaultPrevented, true, "Tab does not leave the busy dialog");
+    assert.equal(window.document.activeElement, dialog);
+  }
+  window.document.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+  assert.equal(dialog.isConnected, true, "Escape does not close it mid-delete");
+  land();
+  await tick(80);
+  assert.equal(dialog.isConnected, false, "the dialog closes when the reload lands");
+  assert.equal(window.document.activeElement, box(el, 1), "focus goes to the grid's first file");
+}
+
+// 9. The reload fails: the dialog still closes and focus lands somewhere seen.
+{
+  const el = await mount(1);
+  el._loadAssets = () => Promise.reject(new Error("reload failed"));
+  tickBox(el, 0);
+  const dialog = await confirmDelete(el);
+  assert.equal(dialog.isConnected, false, "a failed reload does not leave the dialog up");
+  const active = window.document.activeElement;
+  assert.notEqual(active, window.document.body, "focus is not lost");
+  assert.equal(active.closest("[hidden]"), null, "nor left in the hidden bar");
+  assert.equal(active, box(el, 0), "the grid was not redrawn, so it goes to the file still shown");
+}
+
 dom.window.close();
-console.log("ok asset explorer bulk: one delete-many call, refusals kept and named, chunks of 100, drop uploads, double-click confirm, partial failure count");
+console.log("ok asset explorer bulk: one delete-many call, refusals kept and named, chunks of 100, drop uploads, double-click confirm, partial failure count, busy focus, reload held and failed");
 process.exit(0);

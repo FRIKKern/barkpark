@@ -187,12 +187,15 @@
     // up, its buttons off, until the caller closes it after the grid reloads:
     // the second click of a double click then lands on the disabled confirm,
     // not on a file card under it, whose dblclick opens the file and leaves
-    // the page in the middle of the delete.
+    // the page in the middle of the delete. While busy the dialog itself holds
+    // focus (it has no enabled control left) and Tab stays on it. close(back)
+    // gives focus to `back` when it is in view.
     function ask(title, hint, okLabel) {
       return new Promise(function (resolve) {
         var modal = h("div", "bp-ae-modal bp-ae-bulk-confirm", null, {
           role: "dialog",
-          "aria-labelledby": "bp-ae-bulk-confirm-title"
+          "aria-labelledby": "bp-ae-bulk-confirm-title",
+          tabindex: "-1"
         });
         modal.setAttribute("aria-modal", "true");
         var card = h("div", "bp-ae-modal-card");
@@ -209,10 +212,17 @@
         modal.append(backdrop, card);
         var release = null;
         var answered = false;
-        var close = function () {
+        var holdTab = function (e) {
+          if (e.key !== "Tab" || !answered) return;
+          e.preventDefault();
+          modal.focus();
+        };
+        var close = function (back) {
           if (!modal.isConnected) return;
+          document.removeEventListener("keydown", holdTab, true);
           modal.remove();
           if (release) release();
+          if (back && inView(back)) back.focus();
         };
         var done = function (answer) {
           if (answered) return;
@@ -222,6 +232,8 @@
             resolve(null);
             return;
           }
+          // Focus first: a disabled button that has focus drops it to <body>.
+          modal.focus();
           ok.disabled = true;
           cancel.disabled = true;
           modal.setAttribute("aria-busy", "true");
@@ -234,6 +246,7 @@
         backdrop.addEventListener("click", function () { done(false); });
         cancel.addEventListener("click", function () { done(false); });
         ok.addEventListener("click", function () { done(true); });
+        document.addEventListener("keydown", holdTab, true);
         ex.appendChild(modal);
         cancel.focus();
       });
@@ -307,14 +320,33 @@
 
     // `force` is sent only from the refusal panel's second confirm. The call
     // may take minutes: no timeout, one request at a time, bar disabled.
-    // `closeConfirm` closes the confirm once the grid has reloaded.
+    // `closeConfirm` closes the confirm once the grid has reloaded, or failed
+    // to: the explorer shows its own load error, and the dialog must not stay.
     async function runDelete(docs, force, closeConfirm) {
       try {
         await deleteAndReload(docs, force);
-      } finally {
-        closeConfirm();
+      } catch (_e) {
+        // nothing more to say here; focus still goes back below
       }
-      if (refused.length) panel.focus();
+      closeConfirm(returnTarget());
+    }
+
+    // Not hidden, not disabled, in the page.
+    function inView(el) {
+      return !!el && el.isConnected && !el.disabled && !el.hidden && !(el.closest && el.closest("[hidden]"));
+    }
+
+    // Where focus goes once the confirm closes: the files left behind, else
+    // the bar's Delete, else, when the bar hid with nothing ticked, the grid's
+    // first file, else the search field.
+    function returnTarget() {
+      var candidates = [
+        refused.length ? panel : null,
+        deleteBtn,
+        ex._gridEl && ex._gridEl.querySelector(".bp-ae-tick"),
+        ex._searchEl
+      ];
+      return candidates.find(inView) || null;
     }
 
     async function deleteAndReload(docs, force) {
@@ -325,7 +357,8 @@
       renderPanel();
       var byBlob = new Map(docs.map(function (d) { return [d._blobId, d]; }));
       var ids = Array.from(byBlob.keys());
-      var gone = new Set();
+      var gone = new Set(); // deleted now, or already gone before
+      var deletedNow = 0; // deleted by this call: what a failure message counts
       var failure = "";
       var progress = function (done) {
         paint(_t("Deleting… %{done} of %{total}", { done: done, total: ids.length }));
@@ -354,6 +387,9 @@
           failure = _t("The delete request failed. The list shows what is left.");
         }
         if (out) {
+          out.deleted.forEach(function (id) {
+            if (byBlob.has(id)) deletedNow++;
+          });
           out.deleted.concat(out.gone || []).forEach(function (id) {
             var doc = byBlob.get(id);
             if (doc) gone.add(doc._id);
@@ -369,11 +405,13 @@
       gone.forEach(function (id) { ticked.delete(id); });
       paint();
       dropInspected(gone);
-      // A later chunk can fail after earlier ones deleted files: say both.
-      var deleted =
-        gone.size === 1 ? _t("1 file deleted") : gone.size ? _t("%{count} files deleted", { count: gone.size }) : "";
-      if (failure) ex._toast(deleted ? failure.replace(/\.?$/, ". ") + deleted : failure);
-      else if (deleted) ex._toast(deleted);
+      // A later chunk can fail after earlier ones deleted files: say both,
+      // counting only files this call deleted, not ones already gone.
+      var count = function (n) {
+        return n === 1 ? _t("1 file deleted") : n ? _t("%{count} files deleted", { count: n }) : "";
+      };
+      if (failure) ex._toast(deletedNow ? failure.replace(/\.?$/, ". ") + count(deletedNow) : failure);
+      else if (gone.size) ex._toast(count(gone.size));
       renderPanel();
       // Refreshes the grid, the counts and the facets; decorate() then drops
       // the ticks of files that are gone and keeps the refused ones.
