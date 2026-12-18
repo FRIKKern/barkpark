@@ -943,6 +943,17 @@ defmodule Barkpark.Plugins.Sheets.Session.Ops do
     end
   end
 
+  # Redoing a row/column edit that trims or removes a chart yields its own
+  # `{:charts, …}` inverse. Both halves restore against the same tab before the
+  # rows move, so they fold into one entry instead of nesting deeper on every
+  # undo/redo cycle; this call's items go last, as they would have run last.
+  defp charts_counter(tab_idx, counter, {:charts, tab_idx, inner, inverse}) do
+    ids = MapSet.new(counter, &elem(&1, 0))
+    {:charts, tab_idx, Enum.reject(inner, &MapSet.member?(ids, elem(&1, 0))) ++ counter, inverse}
+  end
+
+  defp charts_counter(tab_idx, counter, inverse), do: {:charts, tab_idx, counter, inverse}
+
   defp apply_entry({:cell, tab, ref, cell}, state) do
     with {:ok, tab_idx} <- fetch_tab(state.content, tab) do
       counter = {:cell, tab_idx, ref, cell_before(state, tab_idx, ref)}
@@ -966,7 +977,7 @@ defmodule Barkpark.Plugins.Sheets.Session.Ops do
       structure = %{op: "set_chart", at: nil, count: nil, tab: tab_idx}
 
       {:ok, apply_structural(state, tab_idx, new_tab, false, structure),
-       {:charts, tab_idx, counter, inverse_counter}}
+       charts_counter(tab_idx, counter, inverse_counter)}
     end
   end
 

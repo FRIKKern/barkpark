@@ -409,6 +409,9 @@ defmodule Barkpark.Plugins.Sheets.Charts do
   @spec put_back(map(), list()) :: {map(), list()}
   def put_back(tab, items) when is_map(tab) and is_list(items) do
     before = list(tab)
+    # A `{id, chart, at, left}` item (the `restore/3` form) is read as its
+    # first three fields, so an entry of either shape can never raise here.
+    items = Enum.map(items, &three/1)
 
     counter =
       for {id, _chart, _at} <- items do
@@ -446,6 +449,9 @@ defmodule Barkpark.Plugins.Sheets.Charts do
     {Map.put(tab, "charts", list(%{"charts" => charts})),
      Enum.sort_by(counter, fn {_id, _chart, at} -> at end)}
   end
+
+  defp three({id, chart, at, _left}), do: {id, chart, at}
+  defp three(item), do: item
 
   # ── data ─────────────────────────────────────────────────────────────────
 

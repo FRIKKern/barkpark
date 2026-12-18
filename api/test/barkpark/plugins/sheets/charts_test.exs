@@ -312,6 +312,45 @@ defmodule Barkpark.Plugins.Sheets.ChartsTest do
     assert [] = charts(history(undone, "redo"))
   end
 
+  # How many `{:charts, …}` wrappers sit on top of each other in an entry.
+  defp chart_depth({:charts, _tab, _items, inverse}), do: 1 + chart_depth(inverse)
+  defp chart_depth(_entry), do: 0
+
+  defp top(state, kind), do: state |> Map.fetch!(kind) |> Map.fetch!(@user) |> hd()
+
+  test "undo and redo of a chart-removing row delete stay one chart entry deep" do
+    state = run(state(), set("A3:C3"))
+    deleted = run(state, %{"op" => "delete_rows", "tab" => 0, "at" => 3, "count" => 1})
+    assert charts(deleted) == []
+
+    final =
+      Enum.reduce(1..4, deleted, fn _, st ->
+        undone = history(st, "undo")
+        assert [%{"id" => "ch-1", "range" => "A3:C3"}] = charts(undone)
+        assert chart_depth(top(undone, :redo)) == 1
+
+        redone = history(undone, "redo")
+        assert charts(redone) == []
+        assert chart_depth(top(redone, :undo)) == 1
+        redone
+      end)
+
+    assert [%{"id" => "ch-1", "range" => "A3:C3"}] = charts(history(final, "undo"))
+  end
+
+  test "put_back takes an item with the restore form's fourth field" do
+    [chart] =
+      Charts.list(%{"charts" => [%{"id" => "ch-1", "range" => "A1:B2", "type" => "line"}]})
+
+    tab = %{"cells" => cells()}
+
+    assert {%{"charts" => [^chart]}, [{"ch-1", nil, 0}]} =
+             Charts.put_back(tab, [{"ch-1", chart, 0, nil}])
+
+    assert {%{"charts" => []}, [{"ch-1", ^chart, 0}]} =
+             Charts.put_back(Map.put(tab, "charts", [chart]), [{"ch-1", nil, 0, chart}])
+  end
+
   test "reading stored charts is total: junk is dropped, never raised on" do
     good = %{"id" => "a", "range" => "A1:B2", "type" => "line"}
 
