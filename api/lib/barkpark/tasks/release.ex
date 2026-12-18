@@ -45,6 +45,7 @@ defmodule Barkpark.Tasks.Release do
 
   import Ecto.Query, only: [from: 2]
 
+  alias Barkpark.Tasks.CriteriaReview
   alias Barkpark.Tasks.LockKey
   alias Barkpark.Content.{Document, MutationEvent}
   alias Barkpark.Repo
@@ -242,7 +243,10 @@ defmodule Barkpark.Tasks.Release do
 
     released_claim =
       claim
-      |> Map.put("worker", nil)
+      # `worker` cleared; the holder kept while a change against the baseline
+      # is unconfirmed, so they cannot read their own rewrite as a second
+      # reader once released (task-f029755fe1bf75c2).
+      |> CriteriaReview.release_claim(Map.get(doc.content, "acceptance_criteria"))
       |> Map.put("epoch", (Map.get(claim, "epoch") || 0) + 1)
       |> Map.put("released_by", worker_id)
       |> Map.put("released_at", ts_iso)

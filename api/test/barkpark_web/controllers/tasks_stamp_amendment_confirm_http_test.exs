@@ -11,6 +11,7 @@ defmodule BarkparkWeb.TasksStampAmendmentConfirmHttpTest do
 
   @dataset "production"
   @token "amend-confirm-http-write"
+  @reviewer_token "amend-confirm-http-reviewer"
   @old "the importer keeps every heading"
   @new "the importer keeps every heading and every table"
 
@@ -29,6 +30,7 @@ defmodule BarkparkWeb.TasksStampAmendmentConfirmHttpTest do
     end
 
     {:ok, _} = Auth.create_token(@token, "amend-confirm", @dataset, ["write"], ws.id)
+    {:ok, _} = Auth.create_token(@reviewer_token, "amend-review", @dataset, ["write"], ws.id)
 
     {:ok, task} =
       Content.create_document(
@@ -49,14 +51,15 @@ defmodule BarkparkWeb.TasksStampAmendmentConfirmHttpTest do
     %{task: task, scope: scope}
   end
 
-  defp post_json(conn, path, body) do
+  defp post_json(conn, path, body, token \\ @token) do
     conn
-    |> put_req_header("authorization", "Bearer " <> @token)
+    |> put_req_header("authorization", "Bearer " <> token)
     |> put_req_header("content-type", "application/json")
     |> post(path, Jason.encode!(body))
   end
 
-  defp stamp(conn, task, body), do: post_json(conn, "/v1/tasks/#{task.doc_id}/stamp", body)
+  defp stamp(conn, task, body, token \\ @token),
+    do: post_json(conn, "/v1/tasks/#{task.doc_id}/stamp", body, token)
 
   defp rev(task, scope) do
     {:ok, doc} = Content.get_document(task.doc_id, "task", @dataset, scope)
@@ -96,8 +99,8 @@ defmodule BarkparkWeb.TasksStampAmendmentConfirmHttpTest do
     assert body["reason"] == "amendment_unconfirmed:0"
     assert body["message"] =~ "--confirm-amendment"
 
-    confirm =
-      stamp(conn, task, %{
+    confirm_body = fn ->
+      %{
         worker_id: "reviewer",
         observed_epoch: 0,
         criterion: 0,
@@ -105,8 +108,14 @@ defmodule BarkparkWeb.TasksStampAmendmentConfirmHttpTest do
         "confirm-amendment": "true",
         note: "read it against the importer tests",
         "observed-rev": rev(task, scope)
-      })
+      }
+    end
 
+    # The amender's own token under another worker name is still the amender
+    # (task-f029755fe1bf75c2): the confirmation needs another caller.
+    assert stamp(conn, task, confirm_body.()).status == 409
+
+    confirm = stamp(conn, task, confirm_body.(), @reviewer_token)
     assert confirm.status == 200
 
     assert stamp(conn, task, met).status == 200

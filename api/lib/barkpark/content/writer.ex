@@ -749,6 +749,7 @@ defmodule Barkpark.Content.Writer do
     # `:before_save` nag below already sees the flag and stays quiet about
     # what was handled. See `flag_merge_gates_at_birth/6`.
     attrs = flag_merge_gates_at_birth(type, attrs, prev_doc, doc_id, dataset, opts)
+    attrs = stamp_criterion_rewriters(type, attrs, prev_doc, doc_id, dataset, opts)
 
     # XSS hardening: the raw mutate/Writer path stores content verbatim, so an
     # attacker-supplied content["body_html"] would persist and later be emitted
@@ -1561,6 +1562,7 @@ defmodule Barkpark.Content.Writer do
     attrs = stamp_task_creator(type, attrs, prev_doc, doc_id, dataset, opts)
 
     attrs = flag_merge_gates_at_birth(type, attrs, prev_doc, doc_id, dataset, opts)
+    attrs = stamp_criterion_rewriters(type, attrs, prev_doc, doc_id, dataset, opts)
 
     # Both checks run on the merged document, before the save hooks.
     with :ok <- check_document_schema(type, attrs, dataset, prev_doc),
@@ -1801,6 +1803,42 @@ defmodule Barkpark.Content.Writer do
   end
 
   defp flag_merge_gates_at_birth(_type, attrs, _prev_doc, _doc_id, _dataset, _opts), do: attrs
+
+  # THE REWRITER STAMP (task-f029755fe1bf75c2). A criterion whose words this
+  # write introduced on a claimed row carries `rewritten_by` — the caller's
+  # token, user and label — so the writer of those words cannot be the one who
+  # confirms them (`Tasks.CriteriaReview`). Server-set after the fences on BOTH
+  # doors (create/replace and upsert), like the creator stamp: a body's own
+  # `rewritten_by` never survives. Replication (`source: :sync`) mirrors
+  # upstream verbatim.
+  defp stamp_criterion_rewriters("task", attrs, prev_doc, doc_id, dataset, opts) do
+    with false <- Keyword.get(opts, :source, :api) == :sync,
+         {key, content} <- content_entry(attrs),
+         list when is_list(list) <- Map.get(content, "acceptance_criteria") do
+      was =
+        case prev_doc || published_counterpart(doc_id, dataset, opts) do
+          %Document{content: %{} = was} -> was
+          _ -> nil
+        end
+
+      stamped = Criteria.stamp_rewriters(list, was, rewriter(Keyword.get(opts, :caller_context)))
+      Map.put(attrs, key, Map.put(content, "acceptance_criteria", stamped))
+    else
+      _ -> attrs
+    end
+  end
+
+  defp stamp_criterion_rewriters(_type, attrs, _prev_doc, _doc_id, _dataset, _opts), do: attrs
+
+  defp rewriter(%Barkpark.Content.CallerContext{token_id: token, user_id: user} = ctx) do
+    %{
+      "token" => token,
+      "user" => user,
+      "label" => Barkpark.Content.CallerContext.actor_stamp(ctx).actor_label
+    }
+  end
+
+  defp rewriter(_no_caller), do: %{}
 
   defp content_entry(attrs) when is_map(attrs) do
     cond do

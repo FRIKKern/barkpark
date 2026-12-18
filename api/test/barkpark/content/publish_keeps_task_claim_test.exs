@@ -93,8 +93,12 @@ defmodule Barkpark.Content.PublishKeepsTaskClaimTest do
 
     {:ok, reread} = Content.get_document(id, "task", @dataset, scope)
 
-    assert reread.content["acceptance_criteria"] == criteria,
+    assert Enum.map(reread.content["acceptance_criteria"], &Map.delete(&1, "rewritten_by")) ==
+             criteria,
            "the criteria must land"
+
+    assert Enum.all?(reread.content["acceptance_criteria"], &is_map(&1["rewritten_by"])),
+           "claimed-task criteria written through the doc door must be stamped with rewritten_by"
 
     assert reread.content["lifecycle_status"] == "in_progress",
            "publish reopened the row: #{inspect(reread.content["lifecycle_status"])}"

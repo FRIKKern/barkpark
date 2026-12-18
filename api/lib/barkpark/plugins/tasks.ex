@@ -127,11 +127,10 @@ defmodule Barkpark.Plugins.Tasks do
   decides which refusal a write that trips two fences receives — and
   `pre_write_fences_test.exs` pins it.
 
-  The two change guards (`Barkpark.Tasks.ChangeGuards`, formerly the writer's
-  own `ensure_task_transition_legal/6` and
-  `ensure_close_reason_lands_with_a_close/6`, task-d91ccf54d43b9800) come
-  FIRST, where the writer ran them: before every other fence, so an illegal
-  lifecycle transition is refused as one before any sibling judges the write.
+  The two change guards (`Barkpark.Tasks.ChangeGuards`, formerly the writer's own
+  `ensure_task_transition_legal/6` and `ensure_close_reason_lands_with_a_close/6`,
+  task-d91ccf54d43b9800) come FIRST, where the writer ran them: before every other
+  fence, so an illegal lifecycle transition is refused before any sibling judges it.
 
   The two birth guards (`Barkpark.Tasks.BirthGuards`, formerly the writer's own
   `ensure_task_born_adjudicated/5` and `ensure_task_surface_declared/5`,
@@ -148,6 +147,7 @@ defmodule Barkpark.Plugins.Tasks do
       {Barkpark.Tasks.DraftTerminalFence, :check},
       {Barkpark.Tasks.DatasetTwinFence, :check},
       {Barkpark.Tasks.TerminalCriteriaFence, :check},
+      {Barkpark.Tasks.CriteriaReviewFence, :check},
       {Barkpark.Tasks.CriteriaRequiredFence, :check},
       {Barkpark.Tasks.BirthGuards, :born_adjudicated},
       {Barkpark.Tasks.BirthGuards, :surface_declared},
