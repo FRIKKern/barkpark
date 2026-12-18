@@ -405,9 +405,11 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.ObjectBlocks do
           stored
       end
 
+    # A Save that leaves the body as stored is not an edit: writing it would
+    # store a new document no one edited, or a draft identical to the
+    # published one (#26972, as `flush_html/3` below).
     socket =
-      socket
-      |> write_body(field, blocks)
+      if(blocks == body, do: socket, else: write_body(socket, field, blocks))
       |> push_update(dialog, value)
       |> assign(object_dialog: nil)
 

@@ -1426,44 +1426,52 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
             )
         end
 
-      new_form = StudioLive.put_value_at(form, key_path, new_list)
-      # A refused array change is held under its own field (`RefusedSave`).
-      keys = Enum.take(key_path, 1)
-      {new_form, held} = HeldFields.stored(socket, new_form, keys)
-      # A row A removes is A's doing: a post sent before the redraw that
-      # carries it is not shown as lost (`DroppedRows`).
-      socket =
-        if action == "remove_row",
-          do: RichTextRemote.DroppedRows.removed(socket, row_at(current, idx), key_path ++ [idx]),
-          else: socket
+      # A press that leaves the list as it was (Remove or a move with no row
+      # there) changes nothing and writes nothing: on a new document it would
+      # store a document no one edited (#26972).
+      if List.wrap(new_list) == List.wrap(current) do
+        {:noreply, socket}
+      else
+        new_form = StudioLive.put_value_at(form, key_path, new_list)
+        # A refused array change is held under its own field (`RefusedSave`).
+        keys = Enum.take(key_path, 1)
+        {new_form, held} = HeldFields.stored(socket, new_form, keys)
+        # A row A removes is A's doing: a post sent before the redraw that
+        # carries it is not shown as lost (`DroppedRows`).
+        socket =
+          if action == "remove_row",
+            do:
+              RichTextRemote.DroppedRows.removed(socket, row_at(current, idx), key_path ++ [idx]),
+            else: socket
 
-      doc_before = socket.assigns[:editor_doc]
+        doc_before = socket.assigns[:editor_doc]
 
-      socket =
-        BarkparkWeb.Studio.Desk.ViewerRestore.RowTags.track_array_op(
-          socket,
-          key_path,
-          action,
-          idx,
-          params,
-          current,
-          new_list
-        )
+        socket =
+          BarkparkWeb.Studio.Desk.ViewerRestore.RowTags.track_array_op(
+            socket,
+            key_path,
+            action,
+            idx,
+            params,
+            current,
+            new_list
+          )
 
-      saved = socket |> RefusedSave.target(keys) |> autosave(new_form, :array_op, :built)
+        saved = socket |> RefusedSave.target(keys) |> autosave(new_form, :array_op, :built)
 
-      saved =
-        if saved.assigns[:editor_doc] != doc_before,
-          do: Phoenix.Component.assign(saved, :desk_row_tags, nil),
-          else: saved
+        saved =
+          if saved.assigns[:editor_doc] != doc_before,
+            do: Phoenix.Component.assign(saved, :desk_row_tags, nil),
+            else: saved
 
-      {:noreply,
-       saved
-       |> keep_unsaved_values(new_form, keys)
-       |> settle_dirty(keys)
-       |> row_draws()
-       |> HeldFields.restore(held)
-       |> RichTextRemote.DroppedRows.settled()}
+        {:noreply,
+         saved
+         |> keep_unsaved_values(new_form, keys)
+         |> settle_dirty(keys)
+         |> row_draws()
+         |> HeldFields.restore(held)
+         |> RichTextRemote.DroppedRows.settled()}
+      end
     end
   end
 
