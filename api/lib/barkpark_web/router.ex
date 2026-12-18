@@ -3929,8 +3929,7 @@ defmodule BarkparkWeb.Router do
     get("/files/:sanity_project/:dataset/*rest", MediaController, :serve_sanity_file)
   end
 
-  # Token-required scoped reads (export/analytics/locale/codelists), plus the
-  # write-gated search reindex.
+  # Token-required scoped reads (export/analytics/locale/codelists) + write-gated reindex.
   scope "/w/:workspace_slug/p/:project_slug", BarkparkWeb do
     pipe_through([:scoped_api, :require_token])
 
@@ -3943,9 +3942,6 @@ defmodule BarkparkWeb.Router do
     get("/v1/codelists/:codelist_id", CodelistController, :show)
 
     get("/v1/data/export/:dataset", ExportController, :export)
-    # Scoped twin of the flat reindex (#23081): same `:require_token` gate, so
-    # PublicRead refuses the public tier and RequireWriteForMutation refuses a
-    # read token; the rebuild runs for the URL's workspace and project.
     post("/v1/data/search/:dataset/reindex", SearchController, :reindex)
     # Sanity's export (@sanity/export, `sanity dataset export`): Sanity NDJSON, `?types=a,b`.
     get("/v:api_version/data/export/:dataset", ExportController, :sanity_export)
@@ -4051,9 +4047,7 @@ defmodule BarkparkWeb.Router do
     post("/v1/papers/:slug/ops", PaperOpsController, :apply_op)
   end
 
-  # Scoped search admin (insights/synonyms/settings). Settings is the scoped
-  # twin of the flat `:flat_admin_api` pair (#23081): the URL names the
-  # workspace, so two workspaces sharing a dataset slug keep separate rows.
+  # Scoped search admin (settings/insights/synonyms); the URL names the workspace (#23081).
   scope "/w/:workspace_slug/p/:project_slug", BarkparkWeb do
     pipe_through([:scoped_api, :scoped_seat_admin])
 
