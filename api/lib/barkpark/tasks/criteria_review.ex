@@ -25,15 +25,21 @@ defmodule Barkpark.Tasks.CriteriaReview do
   rewrite: `[A, B] -> [B, B]` and `[A, B] -> [B, B, C]` both need a reader.
 
   WHO MAY NOT CONFIRM (`writer/2`). The writer of the CURRENT words: the last
-  amender when that amendment wrote them; else the caller of the document write
-  that wrote them (`rewritten_by`, stamped by the document door from its caller
-  context, compared by token, token owner and label); else, for an unattributed
-  rewrite, the claim holder. A historical amender whose words were later
-  overwritten is not the writer.
+  amender when that amendment wrote them (by worker name and, when `--amend`
+  came with a token, by that token and its owner); else the caller of the
+  document write that wrote them (`rewritten_by`, stamped by the document door
+  from its caller context, compared by token, token owner and label); else, for
+  an unattributed rewrite, the claim holder and every holder since the baseline
+  (`baseline_holders`, kept by release and reclaim; `previous_worker` after a
+  reap). A historical amender whose words were later overwritten is not the
+  writer. A caller with no token cannot be told apart from an authenticated
+  writer, so it never confirms one. Words repeated in the list are judged as a
+  group: no writer of any copy since the baseline confirms any copy.
 
-  WHICH CONFIRMATION COUNTS (`confirmed?/2`). A record with a non-blank worker,
-  the digest of exactly the current words, the current amendment count and the
-  baseline's `criteria_read_at`, by someone other than the writer. A record the
+  WHICH CONFIRMATION COUNTS (`confirmed?/3`). A record with a non-blank worker,
+  the digest of exactly the current words, the current amendment count and
+  exactly the baseline's read time (`read_time/1`: `criteria_read_at`, else the
+  claim start — never "any"), by someone other than the writer. A record the
   stamp verb did not write (one forged into a document write) is refused at the
   document door (`Tasks.CriteriaReviewFence`), and one forged into a birth
   cannot know the read time of a claim that does not exist yet.
@@ -41,7 +47,8 @@ defmodule Barkpark.Tasks.CriteriaReview do
   LEGACY CLAIMS (no `criterion_digests`) fall back to the signed and attributed
   records: an amendment or document rewrite stamped at or after `claimed_at`,
   the claim start that renewal and pulse keep, or `ts_iso` for a claim older
-  than that key.
+  than that key. The document door stamps `rewritten_by` on every claimed row,
+  legacy or not, so an ordinary document rewrite under a legacy claim is seen.
   """
 
   alias Barkpark.Tasks.AmendmentConfirmation
@@ -73,13 +80,37 @@ defmodule Barkpark.Tasks.CriteriaReview do
       is_list(Map.get(prior, "criterion_digests")) ->
         %{
           "criterion_digests" => Map.get(prior, "criterion_digests"),
-          "criteria_read_at" => Map.get(prior, "criteria_read_at") || start(prior) || now
+          "criteria_read_at" => Map.get(prior, "criteria_read_at") || start(prior) || now,
+          "baseline_holders" => holders(prior)
         }
 
       true ->
-        %{"claimed_at" => start(prior) || now}
+        %{"claimed_at" => start(prior) || now, "baseline_holders" => holders(prior)}
     end
   end
+
+  @doc """
+  The claim as a release leaves it: `worker` cleared and, while a change
+  against the baseline is unconfirmed, the released holder kept in
+  `baseline_holders`, so they cannot confirm their own unattributed rewrite
+  while nobody holds the row, nor after a reclaim.
+  """
+  @spec release_claim(map(), term()) :: map()
+  def release_claim(%{} = claim, list) do
+    released = Map.put(claim, "worker", nil)
+
+    if pending(list, claim) == [],
+      do: released,
+      else: Map.put(released, "baseline_holders", holders(claim))
+  end
+
+  @doc """
+  The read time a confirmation binds to: the baseline's `criteria_read_at`,
+  else the claim start. Exact, never a wildcard.
+  """
+  @spec read_time(map()) :: String.t()
+  def read_time(%{} = claim),
+    do: Map.get(claim, "criteria_read_at") || start(claim) || "no-claim-start"
 
   defp start(claim), do: Map.get(claim, "claimed_at") || Map.get(claim, "ts_iso")
 
@@ -91,7 +122,7 @@ defmodule Barkpark.Tasks.CriteriaReview do
   def pending(list, %{} = claim) when is_list(list) do
     claim
     |> rows(list)
-    |> Enum.reject(fn {_index, entry} -> confirmed?(entry, claim) end)
+    |> Enum.reject(fn {_index, entry, writers} -> confirmed?(entry, claim, writers) end)
     |> Enum.map(&elem(&1, 0))
   end
 
@@ -134,10 +165,14 @@ defmodule Barkpark.Tasks.CriteriaReview do
   def confirmable(list, index, %{} = claim, confirmer) when is_list(list) do
     entry = Enum.at(list, index)
 
-    cond do
-      not is_map(entry) or index not in candidates(claim, list) -> :unchanged
-      conflict?(writer(entry, claim), confirmer) -> :self
-      true -> :ok
+    case Enum.find(groups(claim, list), fn {_n, members, _w} ->
+           List.keymember?(members, index, 0)
+         end) do
+      {_n, _members, writers} when is_map(entry) ->
+        if Enum.any?(writers, &conflict?(&1, confirmer)), do: :self, else: :ok
+
+      _ ->
+        :unchanged
     end
   end
 
@@ -147,8 +182,12 @@ defmodule Barkpark.Tasks.CriteriaReview do
   The document door's writer stamp: every criterion whose words this write
   introduced carries `rewritten_by` (the caller's token, user and label, and
   the digest of the words), every other criterion keeps what the row had for its
-  words, and a caller-supplied `rewritten_by` never survives. Only a row with a
-  baseline is stamped; a row nobody has claimed yet has no change to attribute.
+  words, and a caller-supplied `rewritten_by` never survives. The row's words
+  are matched one for one, as a multiset: `[A, B] -> [B, B]` keeps the old B's
+  record on one copy and stamps the caller on the other. Every claimed row is
+  stamped, legacy or not (a write with no caller still records the digest and
+  time, and its writer falls back to the holder); a row nobody has claimed yet
+  has no change to attribute.
   """
   @spec stamp_rewriters(list(), term(), map()) :: list()
   def stamp_rewriters(list, was_content, by) when is_list(list) do
@@ -158,59 +197,41 @@ defmodule Barkpark.Tasks.CriteriaReview do
         _ -> []
       end
 
-    kept =
-      Enum.reduce(was, %{}, fn
-        %{"criterion" => words, "rewritten_by" => %{} = by}, acc -> Map.put(acc, words, by)
-        %{"criterion" => words}, acc -> Map.put_new(acc, words, nil)
-        _other, acc -> acc
-      end)
+    pool =
+      for %{"criterion" => words} = entry <- was,
+          do: {words, Map.get(entry, "rewritten_by")}
 
-    baseline? =
-      match?(%{"claim" => %{"criterion_digests" => digests}} when is_list(digests), was_content)
-
+    claimed? = match?(%{"claim" => %{} = claim} when map_size(claim) > 0, was_content)
     by = by |> Enum.reject(fn {_k, v} -> v in [nil, ""] end) |> Map.new()
 
-    Enum.map(list, fn
-      %{} = entry ->
+    list
+    |> Enum.map_reduce(pool, fn
+      %{} = entry, pool ->
         words = Map.get(entry, "criterion")
         entry = entry |> Map.delete("rewritten_by") |> Map.delete(:rewritten_by)
 
-        case Map.fetch(kept, words) do
-          {:ok, %{} = record} ->
-            Map.put(entry, "rewritten_by", record)
-
-          {:ok, _none} ->
-            entry
-
-          :error when baseline? and by != %{} ->
-            Map.put(entry, "rewritten_by", rewrite_record(by, words))
-
-          :error ->
-            entry
+        case List.keytake(pool, words, 0) do
+          {{_words, %{} = record}, rest} -> {Map.put(entry, "rewritten_by", record), rest}
+          {_unattributed, rest} -> {entry, rest}
+          nil when claimed? -> {Map.put(entry, "rewritten_by", rewrite_record(by, words)), pool}
+          nil -> {entry, pool}
         end
 
-      other ->
-        other
+      other, pool ->
+        {other, pool}
     end)
+    |> elem(0)
   end
 
   def stamp_rewriters(list, _was_content, _by), do: list
 
   # ── matching ────────────────────────────────────────────────────────────────
 
-  # The criteria changed against the claim's baseline, as `{index, entry}`. In a
-  # group of equal words, baseline slots go to unconfirmed met entries first, so
-  # a confirmation on any member counts for the group.
-  defp rows(claim, list) do
-    case Map.get(claim, "criterion_digests") do
-      base when is_list(base) -> changed_against(list, base, claim)
-      _legacy -> legacy_changed(list, claim)
-    end
-  end
-
-  # Every criterion a confirmation may land on: each member of a group of
-  # equal words that holds more criteria than the baseline did.
-  defp candidates(claim, list) do
+  # Every criterion a confirmation may land on, as `{baseline_count, members,
+  # writers}`: a group of equal words holding more criteria than the baseline
+  # did (or one changed legacy criterion), its `{index, entry}` members, and
+  # everyone who may not confirm any of them (`group_writers/3`).
+  defp groups(claim, list) do
     case Map.get(claim, "criterion_digests") do
       base when is_list(base) ->
         case regrouped(list, base) do
@@ -218,12 +239,43 @@ defmodule Barkpark.Tasks.CriteriaReview do
             []
 
           {groups, counts} ->
-            for {d, g} <- groups, length(g) > Map.get(counts, d, 0), {i, _e, _d} <- g, do: i
+            for {d, g} <- groups, Map.get(counts, d, 0) < length(g) do
+              n = Map.get(counts, d, 0)
+              members = Enum.map(g, fn {i, e, _d} -> {i, e} end)
+              {n, members, group_writers(members, length(g) - n, claim)}
+            end
         end
 
       _legacy ->
-        Enum.map(legacy_changed(list, claim), &elem(&1, 0))
+        for {i, e} <- legacy_changed(list, claim), do: {0, [{i, e}], [writer(e, claim)]}
     end
+  end
+
+  # The criteria changed against the claim's baseline, as `{index, entry,
+  # writers}`. In a group of equal words, baseline slots go to unconfirmed met
+  # entries first, so a confirmation on any member counts for the group.
+  defp rows(claim, list) do
+    claim
+    |> groups(list)
+    |> Enum.flat_map(fn {n, members, writers} ->
+      members
+      |> Enum.sort_by(fn {i, e} -> {confirmed?(e, claim, writers), not met?(e), i} end)
+      |> Enum.drop(n)
+      |> Enum.filter(fn {_i, e} -> is_map(e) end)
+      |> Enum.map(fn {i, e} -> {i, e, writers} end)
+    end)
+    |> Enum.sort()
+  end
+
+  # Every writer of a copy since the baseline. When fewer copies carry a
+  # writer than the group grew by, the rest were written unattributed, so the
+  # holders are writers too.
+  defp group_writers(members, grew_by, claim) do
+    authored = Enum.map(members, fn {_i, e} -> authored(e, claim) end)
+    writers = for {w, _fresh?} <- authored, not match?({:holder, _}, w), uniq: true, do: w
+    fresh = Enum.count(authored, fn {w, fresh?} -> fresh? and not match?({:holder, _}, w) end)
+
+    if fresh < grew_by, do: writers ++ [{:holder, holders(claim)}], else: writers
   end
 
   # `nil` when every baseline wording is still present (nothing was rewritten,
@@ -239,25 +291,6 @@ defmodule Barkpark.Tasks.CriteriaReview do
     if Enum.any?(base_counts, fn {d, n} -> Map.get(now_counts, d, 0) < n end),
       do: {Enum.group_by(indexed, &elem(&1, 2)), base_counts},
       else: nil
-  end
-
-  defp changed_against(list, base, claim) do
-    case regrouped(list, base) do
-      nil -> []
-      {groups, base_counts} -> slots_taken(groups, base_counts, claim)
-    end
-  end
-
-  defp slots_taken(groups, base_counts, claim) do
-    groups
-    |> Enum.flat_map(fn {d, group} ->
-      group
-      |> Enum.sort_by(fn {i, entry, _d} -> {confirmed?(entry, claim), not met?(entry), i} end)
-      |> Enum.drop(Map.get(base_counts, d, 0))
-    end)
-    |> Enum.filter(fn {_i, entry, _d} -> is_map(entry) end)
-    |> Enum.map(fn {i, entry, _d} -> {i, entry} end)
-    |> Enum.sort()
   end
 
   defp legacy_changed(list, claim) do
@@ -279,77 +312,105 @@ defmodule Barkpark.Tasks.CriteriaReview do
 
   @doc false
   # The writer of the CURRENT words (see the moduledoc).
-  def writer(entry, claim) do
+  def writer(entry, claim), do: entry |> authored(claim) |> elem(0)
+
+  # `{writer, fresh?}`: fresh when the record naming the writer is at or after
+  # the baseline's read time.
+  defp authored(entry, claim) do
     current = words_digest(entry)
 
-    case List.last(list(entry, "amendments")) do
-      %{"worker" => amender, "criterion_digest" => ^current} when is_binary(amender) ->
-        {:worker, amender}
+    case AmendmentConfirmation.current_amendment(entry) do
+      %{"criterion_digest" => ^current} = amendment ->
+        {amender(amendment), fresh?(amendment, "ts", claim)}
 
-      %{"worker" => amender} = last
-      when is_binary(amender) and not is_map_key(last, "criterion_digest") ->
-        if since?(last, "ts", claim),
-          do: {:worker, amender},
+      %{} = amendment ->
+        if since?(amendment, "ts", claim),
+          do: {amender(amendment), true},
           else: rewriter(entry, current, claim)
 
-      _ ->
+      nil ->
         rewriter(entry, current, claim)
+    end
+  end
+
+  # A signed amendment is compared by worker name and, when `--amend` came with
+  # a token, by that token and its owner.
+  defp amender(%{"worker" => worker} = amendment) do
+    case Map.take(amendment, ["authenticated_token_id", "authenticated_user_id"]) do
+      ids when map_size(ids) == 0 ->
+        {:worker, worker}
+
+      ids ->
+        {:actor,
+         %{
+           "token" => Map.get(ids, "authenticated_token_id"),
+           "user" => Map.get(ids, "authenticated_user_id"),
+           "label" => worker
+         }}
     end
   end
 
   defp rewriter(entry, current, claim) do
     case Map.get(entry, "rewritten_by") do
       %{"digest" => ^current} = by when is_map_key(by, "token") or is_map_key(by, "user") ->
-        {:actor, by}
+        {{:actor, by}, fresh?(by, "at", claim)}
 
       _ ->
-        {:holder, holder(claim)}
+        {{:holder, holders(claim)}, false}
     end
   end
 
+  # A caller with no token cannot be told apart from an authenticated writer.
   defp conflict?({:actor, by}, confirmer) do
     token = Map.get(confirmer, "token")
     user = Map.get(confirmer, "user")
 
-    (is_nil(token) and is_nil(user)) or
-      (is_binary(token) and token == Map.get(by, "token")) or
+    is_nil(token) or token == Map.get(by, "token") or
       (is_binary(user) and user == Map.get(by, "user")) or
       AmendmentConfirmation.same_worker?(Map.get(by, "label"), Map.get(confirmer, "worker"))
   end
 
-  defp conflict?({_kind, worker}, confirmer),
+  defp conflict?({:holder, workers}, confirmer),
+    do: Enum.any?(workers, &AmendmentConfirmation.same_worker?(&1, Map.get(confirmer, "worker")))
+
+  defp conflict?({:worker, worker}, confirmer),
     do: AmendmentConfirmation.same_worker?(worker, Map.get(confirmer, "worker"))
 
-  defp confirmed?(entry, claim) when is_map(entry) do
+  defp confirmed?(entry, claim, writers) when is_map(entry) do
     count = AmendmentConfirmation.amendment_count(entry)
     current = words_digest(entry)
-    read_at = Map.get(claim, "criteria_read_at")
-    writer = writer(entry, claim)
+    read_at = read_time(claim)
 
     entry
     |> list("confirmations")
     |> Enum.any?(fn
       %{"amendment" => ^count, "criterion_digest" => ^current, "worker" => worker} = record
       when is_binary(worker) ->
-        String.trim(worker) != "" and (is_nil(read_at) or Map.get(record, "read_at") == read_at) and
-          not conflict?(writer, %{
-            "worker" => worker,
-            "token" => Map.get(record, "authenticated_token_id"),
-            "user" => Map.get(record, "authenticated_user_id")
-          })
+        confirmer = %{
+          "worker" => worker,
+          "token" => Map.get(record, "authenticated_token_id"),
+          "user" => Map.get(record, "authenticated_user_id")
+        }
+
+        String.trim(worker) != "" and Map.get(record, "read_at") == read_at and
+          not Enum.any?(writers, &conflict?(&1, confirmer))
 
       _ ->
         false
     end)
   end
 
-  defp confirmed?(_entry, _claim), do: false
+  defp confirmed?(_entry, _claim, _writers), do: false
 
-  defp holder(claim) do
-    case Map.get(claim, "worker") do
-      worker when is_binary(worker) -> worker
-      _ -> ""
-    end
+  # Everyone who held the row since its baseline: the holder, the holders a
+  # release or reclaim kept, and the worker a reap freed.
+  defp holders(claim) do
+    worker = Map.get(claim, "worker")
+    reaped = if is_nil(worker), do: [Map.get(claim, "previous_worker")], else: []
+
+    ([worker] ++ list(claim, "baseline_holders") ++ reaped)
+    |> Enum.filter(&(is_binary(&1) and String.trim(&1) != ""))
+    |> Enum.uniq()
   end
 
   defp rewrite_record(by, words) do
@@ -372,6 +433,9 @@ defmodule Barkpark.Tasks.CriteriaReview do
   end
 
   defp since?(_record, _key, _claim), do: false
+
+  defp fresh?(%{} = record, key, claim),
+    do: since?(record, key, %{"claimed_at" => read_time(claim)})
 
   defp words_digest(%{} = entry), do: digest(Map.get(entry, "criterion"))
   defp words_digest(_entry), do: digest(nil)

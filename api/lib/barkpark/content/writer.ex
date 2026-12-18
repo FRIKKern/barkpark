@@ -744,6 +744,7 @@ defmodule Barkpark.Content.Writer do
     # `:before_save` nag below already sees the flag and stays quiet about
     # what was handled. See `flag_merge_gates_at_birth/6`.
     attrs = flag_merge_gates_at_birth(type, attrs, prev_doc, doc_id, dataset, opts)
+    attrs = stamp_criterion_rewriters(type, attrs, prev_doc, doc_id, dataset, opts)
 
     # XSS hardening: the raw mutate/Writer path stores content verbatim, so an
     # attacker-supplied content["body_html"] would persist and later be emitted
@@ -1780,9 +1781,10 @@ defmodule Barkpark.Content.Writer do
   # THE REWRITER STAMP (task-f029755fe1bf75c2). A criterion whose words this
   # write introduced on a claimed row carries `rewritten_by` — the caller's
   # token, user and label — so the writer of those words cannot be the one who
-  # confirms them (`Tasks.CriteriaReview`). Server-set after the fences, like
-  # the creator stamp: a body's own `rewritten_by` never survives. Replication
-  # (`source: :sync`) mirrors upstream verbatim.
+  # confirms them (`Tasks.CriteriaReview`). Server-set after the fences on BOTH
+  # doors (create/replace and upsert), like the creator stamp: a body's own
+  # `rewritten_by` never survives. Replication (`source: :sync`) mirrors
+  # upstream verbatim.
   defp stamp_criterion_rewriters("task", attrs, prev_doc, doc_id, dataset, opts) do
     with false <- Keyword.get(opts, :source, :api) == :sync,
          {key, content} <- content_entry(attrs),

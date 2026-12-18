@@ -828,11 +828,17 @@ defmodule Barkpark.Tasks.Internal do
           # this verb exists to add a second to. Only while that wording is
           # the current one: an amender whose words were overwritten since is
           # a reader of the new words, not their writer (task-f029755fe1bf75c2).
+          # The same authenticated caller under another worker name is the
+          # amender too (`AmendmentConfirmation.same_caller?/2`).
           confirms?(update) and
-              AmendmentConfirmation.same_worker?(
-                AmendmentConfirmation.current_amender(entry),
-                get_in(update, ["confirmation", "worker"])
-              ) ->
+              (AmendmentConfirmation.same_worker?(
+                 AmendmentConfirmation.current_amender(entry),
+                 get_in(update, ["confirmation", "worker"])
+               ) or
+                 AmendmentConfirmation.same_caller?(
+                   AmendmentConfirmation.current_amendment(entry),
+                   Map.get(update, "confirmation")
+                 )) ->
             {:error, :self_confirmation}
 
           true ->

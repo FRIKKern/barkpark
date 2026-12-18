@@ -32,16 +32,15 @@ defmodule Barkpark.Tasks.AmendmentConfirmation do
 
   @doc """
   The worker whose amendment of this criterion still waits for another
-  worker's confirmation, or `nil` when there is none (no amendment, or the
-  last one is confirmed).
+  worker's confirmation, or `nil` when there is none (no amendment, the last
+  one is confirmed, or its words have since been overwritten — the writer of
+  the new words answers for them, `current_amendment/1`).
   """
   @spec awaiting_amender(term()) :: String.t() | nil
   def awaiting_amender(%{} = entry) do
-    amendments = list(entry, "amendments")
-
-    case List.last(amendments) do
-      %{"worker" => amender} ->
-        if confirmed?(entry, length(amendments), amender), do: nil, else: amender
+    case current_amendment(entry) do
+      %{"worker" => amender} = amendment ->
+        if confirmed?(entry, amendment_count(entry), amendment), do: nil, else: amender
 
       _ ->
         nil
@@ -89,39 +88,99 @@ defmodule Barkpark.Tasks.AmendmentConfirmation do
   def self_amended_met(_list, _worker), do: []
 
   @doc """
-  The last amender when their amendment wrote the criterion's CURRENT words
-  (its `criterion_digest` matches them, or it is an older record without one),
-  else `nil`. A worker whose wording was later overwritten is not the writer of
-  the words a confirmation reads (task-f029755fe1bf75c2).
+  The last amender when their amendment wrote the criterion's CURRENT words,
+  else `nil` (`current_amendment/1`). A worker whose wording was later
+  overwritten is not the writer of the words a confirmation reads
+  (task-f029755fe1bf75c2).
   """
   @spec current_amender(term()) :: String.t() | nil
-  def current_amender(%{} = entry) do
-    case List.last(list(entry, "amendments")) do
-      %{"worker" => amender, "criterion_digest" => digest} ->
-        if digest == Barkpark.Tasks.CriteriaReview.digest(Map.get(entry, "criterion")),
-          do: amender,
-          else: nil
+  def current_amender(entry) do
+    case current_amendment(entry) do
+      %{"worker" => amender} -> amender
+      _ -> nil
+    end
+  end
 
-      %{"worker" => amender} ->
-        amender
+  @doc """
+  The last amendment record when it wrote the criterion's CURRENT words, else
+  `nil`. A record carrying `criterion_digest` must match the words; an older
+  record without one counts unless a later write replaced its words — the
+  words went back to the ones it superseded, or a document rewrite stamped
+  them since (`rewritten_by`, `Tasks.CriteriaReview`).
+  """
+  @spec current_amendment(term()) :: map() | nil
+  def current_amendment(%{} = entry) do
+    current = Barkpark.Tasks.CriteriaReview.digest(Map.get(entry, "criterion"))
+
+    case List.last(list(entry, "amendments")) do
+      %{"worker" => amender, "criterion_digest" => digest} = last when is_binary(amender) ->
+        if digest == current, do: last, else: nil
+
+      %{"worker" => amender} = last when is_binary(amender) ->
+        if overwritten?(entry, last, current), do: nil, else: last
 
       _ ->
         nil
     end
   end
 
-  def current_amender(_entry), do: nil
+  def current_amendment(_entry), do: nil
 
-  # A record needs a non-blank worker, and when it carries the digest of the
-  # words it read, those must be the current words (task-f029755fe1bf75c2).
-  defp confirmed?(entry, count, amender) do
+  @doc """
+  Whether a confirmation `record` comes from the same authenticated caller as
+  the `amendment` it would confirm: same token, same token owner, or — when the
+  amendment was signed by a token — no token at all, which cannot be told
+  apart from it. An amendment with no recorded caller matches no one here; the
+  worker name is compared separately.
+  """
+  @spec same_caller?(term(), term()) :: boolean()
+  def same_caller?(%{} = amendment, %{} = record) do
+    by_token = Map.get(amendment, "authenticated_token_id")
+    by_user = Map.get(amendment, "authenticated_user_id")
+    token = Map.get(record, "authenticated_token_id")
+    user = Map.get(record, "authenticated_user_id")
+
+    cond do
+      is_nil(by_token) and is_nil(by_user) -> false
+      is_nil(token) -> true
+      token == by_token -> true
+      true -> is_binary(user) and user == by_user
+    end
+  end
+
+  def same_caller?(_amendment, _record), do: false
+
+  defp overwritten?(entry, amendment, current) do
+    Map.get(amendment, "superseded_criterion") == Map.get(entry, "criterion") or
+      case Map.get(entry, "rewritten_by") do
+        %{"digest" => ^current, "at" => at} -> later?(at, Map.get(amendment, "ts"))
+        _ -> false
+      end
+  end
+
+  defp later?(at, ts) when is_binary(at) and is_binary(ts) do
+    with {:ok, a, _} <- DateTime.from_iso8601(at),
+         {:ok, t, _} <- DateTime.from_iso8601(ts) do
+      DateTime.compare(a, t) != :lt
+    else
+      _ -> true
+    end
+  end
+
+  defp later?(_at, _ts), do: true
+
+  # A record needs a non-blank worker other than the amender's, from another
+  # authenticated caller (`same_caller?/2`), and when it carries the digest of
+  # the words it read, those must be the current words (task-f029755fe1bf75c2).
+  defp confirmed?(entry, count, amendment) do
     current = Barkpark.Tasks.CriteriaReview.digest(Map.get(entry, "criterion"))
 
     entry
     |> list("confirmations")
     |> Enum.any?(fn
       %{"amendment" => ^count, "worker" => worker} = record when is_binary(worker) ->
-        String.trim(worker) != "" and not same_worker?(worker, amender) and
+        String.trim(worker) != "" and not same_worker?(worker, Map.get(amendment, "worker")) and
+          not same_caller?(amendment, record) and
           Map.get(record, "criterion_digest", current) == current
 
       _ ->

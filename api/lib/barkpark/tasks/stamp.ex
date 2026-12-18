@@ -273,8 +273,9 @@ defmodule Barkpark.Tasks.Stamp do
         `reason` sits beside the actor and the ts. The flag on a row that is NOT
         a gate lifts nothing and records nothing.
       * `:caller_token_id` (optional) — audit stamp on the event row.
-      * `:caller_user_id` (optional) — the token's owner, recorded on a
-        confirmation so its writer cannot confirm under another token.
+      * `:caller_user_id` (optional) — the token's owner. With the token it is
+        recorded on an amendment and on a confirmation, so the writer of a
+        wording cannot confirm it under another worker name or token.
 
   THE MERGE-GATE REFUSAL. A criterion the LEAD closes on merge is not the
   builder's to flip — flipping it fabricates a done before the PR exists (the
@@ -767,10 +768,9 @@ defmodule Barkpark.Tasks.Stamp do
     }
 
     update =
-      case Map.get(claim, "criteria_read_at") do
-        at when is_binary(at) -> put_in(update, ["confirmation", "read_at"], at)
-        _ -> update
-      end
+      if claim == %{},
+        do: update,
+        else: put_in(update, ["confirmation", "read_at"], CriteriaReview.read_time(claim))
 
     case CriteriaReview.confirmable(
            Map.get(content, "acceptance_criteria"),
@@ -786,26 +786,28 @@ defmodule Barkpark.Tasks.Stamp do
 
   defp mark_changed_since_claim(_doc, update, _tag, _worker_id), do: {:ok, update}
 
-  # Who confirms, as the server knows them: the caller's token and its owner.
-  # A writer is compared on these as well as on the worker name.
-  defp put_confirmer(%{"confirmation" => %{} = record} = update, opts) do
-    record =
-      Enum.reduce(
-        [
-          {"authenticated_token_id", Keyword.get(opts, :caller_token_id)},
-          {"authenticated_user_id", Keyword.get(opts, :caller_user_id)}
-        ],
-        record,
-        fn
-          {key, value}, acc when is_binary(value) and value != "" -> Map.put(acc, key, value)
-          _none, acc -> acc
-        end
-      )
-
-    Map.put(update, "confirmation", record)
+  # Who amends or confirms, as the server knows them: the caller's token and
+  # its owner. A writer is compared on these as well as on the worker name.
+  defp put_confirmer(update, opts) do
+    case Enum.find(["confirmation", "amendment"], &is_map(Map.get(update, &1))) do
+      nil -> update
+      key -> Map.put(update, key, put_caller(Map.fetch!(update, key), opts))
+    end
   end
 
-  defp put_confirmer(update, _opts), do: update
+  defp put_caller(record, opts) do
+    Enum.reduce(
+      [
+        {"authenticated_token_id", Keyword.get(opts, :caller_token_id)},
+        {"authenticated_user_id", Keyword.get(opts, :caller_user_id)}
+      ],
+      record,
+      fn
+        {key, value}, acc when is_binary(value) and value != "" -> Map.put(acc, key, value)
+        _none, acc -> acc
+      end
+    )
+  end
 
   # THE READ-BEFORE-WRITE FENCE, shared by the sealed-row withdrawal (D745) and
   # the post-close attempt (task-d68754135a6a9f66): you cannot annotate a row

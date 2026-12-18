@@ -83,7 +83,9 @@ defmodule Barkpark.Tasks.CriterionChangedSinceClaimTest do
         criterion: 0,
         criterion_text: Keyword.get(opts, :from, @c0),
         observed_rev: Keyword.get(opts, :rev),
-        outcome: {:amend, {Keyword.get(opts, :to, @new_c0), "the old wording missed tables"}}
+        outcome: {:amend, {Keyword.get(opts, :to, @new_c0), "the old wording missed tables"}},
+        caller_token_id: Keyword.get(opts, :caller_token_id),
+        caller_user_id: Keyword.get(opts, :caller_user_id)
       )
   end
 
@@ -507,7 +509,11 @@ defmodule Barkpark.Tasks.CriterionChangedSinceClaimTest do
         )
 
       {:ok, _} = doc_door_write(task, scope, criteria)
-      refute Map.has_key?(entry(task, 0), "rewritten_by")
+
+      # The claimed row records the rewrite (no caller here, so no one is
+      # named), never the token the body claimed.
+      assert %{"digest" => _} = by = entry(task, 0)["rewritten_by"]
+      refute Map.has_key?(by, "token")
     end
   end
 
@@ -870,6 +876,399 @@ defmodule Barkpark.Tasks.CriterionChangedSinceClaimTest do
       assert {:error, {:amendment_unconfirmed, [0]}} = close_done(task, epoch)
       assert {:ok, _} = confirm(task, "lead", later)
       assert {:ok, _} = close_done(task, epoch)
+    end
+  end
+
+  # ── R2 review: the eight ways still round the rule (task-f029755fe1bf75c2) ──
+
+  # THE OTHER DOCUMENT DOOR: create/replace (`Content.create_document/4`) of
+  # the row that already exists.
+  defp create_door_write(task, scope, criteria, opts) do
+    doc = reload(task)
+
+    Content.create_document(
+      "task",
+      %{
+        "doc_id" => doc.doc_id,
+        "title" => doc.title,
+        "content" => Map.put(doc.content, "acceptance_criteria", criteria)
+      },
+      @dataset,
+      scope ++ opts
+    )
+  end
+
+  defp met_as!(task, worker, epoch, pairs) do
+    for {text, i} <- pairs do
+      {:ok, _} =
+        Stamp.stamp(task.id, worker,
+          observed_epoch: epoch,
+          criterion: i,
+          criterion_text: text,
+          outcome: {:met, @evidence}
+        )
+    end
+  end
+
+  defp make_legacy!(task) do
+    doc = reload(task)
+
+    legacy =
+      Map.drop(doc.content["claim"], ["criterion_digests", "criteria_read_at", "claimed_at"])
+
+    {1, _} =
+      from(d in Document, where: d.id == ^doc.id)
+      |> Repo.update_all(set: [content: Map.put(doc.content, "claim", legacy)])
+
+    legacy
+  end
+
+  describe "R2 P1-1: create/replace stamps the writer like upsert does" do
+    test "Bob replaces Alice's claimed draft; his rewrite is his, a forged one is stripped",
+         %{scope: scope} do
+      bob = Ecto.UUID.generate()
+      carol = Ecto.UUID.generate()
+      task = new_task!(scope)
+      epoch = claim!(task, scope, "alice")
+
+      criteria =
+        List.update_at(
+          reload(task).content["acceptance_criteria"],
+          0,
+          &Map.merge(&1, %{
+            "criterion" => @new_c0,
+            "rewritten_by" => %{"token" => carol, "digest" => CriteriaReview.digest(@new_c0)}
+          })
+        )
+
+      assert {:ok, _} = create_door_write(task, scope, criteria, token_caller(bob, nil))
+      assert %{"token" => ^bob} = entry(task, 0)["rewritten_by"]
+
+      met_as!(task, "alice", epoch, [{@new_c0, 0}, {@c1, 1}])
+      assert {:error, {:amendment_unconfirmed, [0]}} = close_done(task, epoch, "alice")
+      assert {:error, :self_confirmation} = confirm(task, "dave", @new_c0, caller_token_id: bob)
+      assert {:ok, _} = confirm(task, "carol", @new_c0, caller_token_id: carol)
+      assert {:ok, _} = close_done(task, epoch, "alice")
+    end
+
+    test "a birth through create never keeps a body's rewritten_by", %{scope: scope} do
+      doc_id = "changed-since-claim-#{System.unique_integer([:positive])}"
+
+      {:ok, born} =
+        Content.create_document(
+          "task",
+          %{
+            "doc_id" => doc_id,
+            "title" => doc_id,
+            "content" => %{
+              "kind" => "task",
+              "lifecycle_status" => "open",
+              "description" => "born with a forged writer",
+              "acceptance_criteria" => [
+                %{
+                  "criterion" => @c0,
+                  "met" => false,
+                  "evidence" => "",
+                  "rewritten_by" => %{
+                    "token" => "someone",
+                    "digest" => CriteriaReview.digest(@c0)
+                  }
+                }
+              ]
+            }
+          },
+          @dataset,
+          scope
+        )
+
+      refute Map.has_key?(hd(born.content["acceptance_criteria"]), "rewritten_by")
+    end
+  end
+
+  describe "R2 P1-2: duplicate wording is matched one for one" do
+    test "Alice claims [A, B], Bob writes [B, B]: Bob confirms neither copy", %{scope: scope} do
+      bob = Ecto.UUID.generate()
+      carol = Ecto.UUID.generate()
+      task = new_task!(scope)
+      epoch = claim!(task, scope, "alice")
+
+      criteria = [
+        %{"criterion" => @c1, "met" => false, "evidence" => ""},
+        %{"criterion" => @c1, "met" => false, "evidence" => ""}
+      ]
+
+      {:ok, _} = doc_door_write(task, scope, criteria, token_caller(bob, nil))
+
+      assert [nil, %{"token" => ^bob}] =
+               Enum.map(reload(task).content["acceptance_criteria"], & &1["rewritten_by"])
+
+      met_as!(task, "alice", epoch, [{@c1, 0}, {@c1, 1}])
+      assert {:error, {:amendment_unconfirmed, [1]}} = close_done(task, epoch, "alice")
+
+      for i <- [0, 1] do
+        assert {:error, :self_confirmation} =
+                 confirm(task, "dave", @c1, index: i, caller_token_id: bob)
+      end
+
+      assert {:error, {:amendment_unconfirmed, [1]}} = close_done(task, epoch, "alice")
+      assert {:ok, _} = confirm(task, "carol", @c1, index: 0, caller_token_id: carol)
+      assert {:ok, _} = close_done(task, epoch, "alice")
+    end
+  end
+
+  describe "R2 P1-3: a document rewrite under a legacy claim is seen" do
+    test "legacy claim, Bob rewrites through the document door: close needs a reader",
+         %{scope: scope} do
+      bob = Ecto.UUID.generate()
+      carol = Ecto.UUID.generate()
+      task = new_task!(scope)
+      epoch = claim!(task, scope, "alice")
+      make_legacy!(task)
+
+      doc_door_rewrite!(task, scope, @new_c0, token_caller(bob, nil))
+      assert %{"token" => ^bob} = entry(task, 0)["rewritten_by"]
+
+      met_as!(task, "alice", epoch, [{@new_c0, 0}, {@c1, 1}])
+      assert {:error, {:amendment_unconfirmed, [0]}} = close_done(task, epoch, "alice")
+      assert {:error, :self_confirmation} = confirm(task, "dave", @new_c0, caller_token_id: bob)
+      assert {:ok, _} = confirm(task, "carol", @new_c0, caller_token_id: carol)
+      assert {:ok, _} = close_done(task, epoch, "alice")
+    end
+  end
+
+  describe "R2 P1-4: a release keeps the holder as a writer" do
+    test "Alice rewrites unattributed, releases, cannot confirm, reclaims: still refused",
+         %{scope: scope} do
+      task = new_task!(scope)
+      epoch = claim!(task, scope, "alice")
+      raw_rewrite!(task)
+      met_as!(task, "alice", epoch, [{@new_c0, 0}, {@c1, 1}])
+
+      {:ok, _} = Tasks.release(task.id, "alice", observed_epoch: epoch)
+      assert reload(task).content["claim"]["baseline_holders"] == ["alice"]
+      assert {:error, :self_confirmation} = confirm(task, "alice")
+
+      epoch = claim!(task, scope, "alice")
+      assert {:error, {:amendment_unconfirmed, [0]}} = close_done(task, epoch, "alice")
+      assert {:error, :self_confirmation} = confirm(task, "alice")
+
+      # A different reclaimer: the released holder still cannot read their own.
+      {:ok, _} = Tasks.release(task.id, "alice", observed_epoch: epoch)
+      epoch = claim!(task, scope, "bob")
+      assert {:error, :self_confirmation} = confirm(task, "alice")
+      assert {:ok, _} = confirm(task, "reviewer")
+      assert {:ok, _} = close_done(task, epoch, "bob")
+    end
+
+    test "the released holder list cannot be moved by a document write", %{scope: scope} do
+      task = new_task!(scope)
+      epoch = claim!(task, scope, "alice")
+      raw_rewrite!(task)
+      {:ok, _} = Tasks.release(task.id, "alice", observed_epoch: epoch)
+      doc = reload(task)
+
+      assert {:error, {:invalid_task_content, %{"claim" => [message]}}} =
+               doc_door_write(task, scope, doc.content["acceptance_criteria"], [], %{
+                 "claim" => Map.put(doc.content["claim"], "baseline_holders", [])
+               })
+
+      assert message =~ "baseline_holders"
+    end
+
+    test "a release with nothing unconfirmed adds no holder list", %{scope: scope} do
+      task = new_task!(scope)
+      epoch = claim!(task, scope, "alice")
+      {:ok, _} = Tasks.release(task.id, "alice", observed_epoch: epoch)
+      refute Map.has_key?(reload(task).content["claim"], "baseline_holders")
+    end
+  end
+
+  describe "R2 P1-5: an amendment is signed by its caller, not only its worker name" do
+    test "under the claim: the amender's token cannot confirm as another worker",
+         %{scope: scope} do
+      token = Ecto.UUID.generate()
+      user = Ecto.UUID.generate()
+      task = new_task!(scope)
+      epoch = claim!(task, scope)
+      amend!(task, "builder", epoch, caller_token_id: token, caller_user_id: user)
+
+      assert [%{"authenticated_token_id" => ^token, "authenticated_user_id" => ^user}] =
+               entry(task, 0)["amendments"]
+
+      assert {:error, :self_confirmation} =
+               confirm(task, "reviewer", @new_c0, caller_token_id: token)
+
+      assert {:error, :self_confirmation} =
+               confirm(task, "reviewer", @new_c0,
+                 caller_token_id: Ecto.UUID.generate(),
+                 caller_user_id: user
+               )
+
+      assert {:error, :self_confirmation} = confirm(task, "reviewer")
+      assert {:ok, _} = confirm(task, "reviewer", @new_c0, caller_token_id: Ecto.UUID.generate())
+      both_met!(task, epoch)
+      assert {:ok, _} = close_done(task, epoch)
+    end
+
+    test "on an unclaimed row: the same token under another name is the amender",
+         %{scope: scope} do
+      token = Ecto.UUID.generate()
+      task = new_task!(scope)
+      amend!(task, "builder", 0, rev: reload(task).rev, caller_token_id: token)
+
+      assert {:error, :self_confirmation} =
+               confirm(task, "reviewer", @new_c0, caller_token_id: token)
+
+      assert {:ok, _} = confirm(task, "reviewer", @new_c0, caller_token_id: Ecto.UUID.generate())
+    end
+  end
+
+  describe "R2 P2-6: a confirmation binds to the exact read time" do
+    setup do
+      %{
+        claim: %{
+          "worker" => "builder",
+          "criterion_digests" => [CriteriaReview.digest(@c0)],
+          "claimed_at" => "2026-11-22T10:00:00Z"
+        }
+      }
+    end
+
+    defp confirmed_entry(read_at) do
+      record =
+        %{
+          "amendment" => 0,
+          "worker" => "reviewer",
+          "criterion_digest" => CriteriaReview.digest(@new_c0)
+        }
+
+      record = if read_at, do: Map.put(record, "read_at", read_at), else: record
+      [Map.put(met_entry(@new_c0), "confirmations", [record])]
+    end
+
+    test "no criteria_read_at: only the claim start counts, never any time", %{claim: claim} do
+      assert CriteriaReview.unconfirmed_since_claim(
+               confirmed_entry("1999-01-01T00:00:00Z"),
+               claim
+             ) ==
+               [0]
+
+      assert CriteriaReview.unconfirmed_since_claim(confirmed_entry(nil), claim) == [0]
+
+      assert CriteriaReview.unconfirmed_since_claim(
+               confirmed_entry("2026-11-22T10:00:00Z"),
+               claim
+             ) == []
+    end
+
+    test "the stamp verb records the claim start when the claim has no read time",
+         %{scope: scope} do
+      task = new_task!(scope)
+      epoch = claim!(task, scope)
+      legacy = make_legacy!(task)
+      doc_door_rewrite!(task, scope, @new_c0, token_caller(Ecto.UUID.generate(), nil))
+      assert {:ok, _} = confirm(task, "reviewer", @new_c0, caller_token_id: Ecto.UUID.generate())
+      assert [%{"read_at" => read_at}] = entry(task, 0)["confirmations"]
+      assert read_at == legacy["ts_iso"]
+      both_met!(task, epoch)
+      assert {:ok, _} = close_done(task, epoch)
+    end
+  end
+
+  describe "R2 P2-7: an amender whose words were overwritten is not held to them" do
+    defp digestless(ts, extra \\ %{}),
+      do: Map.merge(%{"worker" => "lead", "ts" => ts, "superseded_criterion" => @c0}, extra)
+
+    test "a digestless amendment overwritten by a later document rewrite blocks no one" do
+      entry = %{
+        "criterion" => @new_c0,
+        "amendments" => [digestless("2026-11-22T10:00:00Z")],
+        "rewritten_by" => %{
+          "token" => "bob",
+          "digest" => CriteriaReview.digest(@new_c0),
+          "at" => "2026-11-22T11:00:00Z"
+        }
+      }
+
+      assert Barkpark.Tasks.AmendmentConfirmation.awaiting_amender(entry) == nil
+
+      assert Barkpark.Tasks.AmendmentConfirmation.awaiting_amender(
+               Map.delete(entry, "rewritten_by")
+             ) ==
+               "lead"
+    end
+
+    test "a digestless amendment whose words were reverted blocks no one" do
+      entry = %{"criterion" => @c0, "amendments" => [digestless("2026-11-22T10:00:00Z")]}
+      assert Barkpark.Tasks.AmendmentConfirmation.awaiting_amender(entry) == nil
+    end
+
+    test "the holder whose old amendment was overwritten stamps and closes after a reader",
+         %{scope: scope} do
+      bob = Ecto.UUID.generate()
+      task = new_task!(scope)
+
+      raw_criteria!(task, [
+        %{
+          "criterion" => @new_c0,
+          "met" => false,
+          "evidence" => "",
+          "amendments" => [digestless(DateTime.utc_now() |> DateTime.to_iso8601())]
+        },
+        %{"criterion" => @c1, "met" => false, "evidence" => ""}
+      ])
+
+      epoch = claim!(task, scope, "lead")
+      later = @new_c0 <> " and every list"
+      doc_door_rewrite!(task, scope, later, token_caller(bob, nil))
+
+      met_as!(task, "lead", epoch, [{later, 0}, {@c1, 1}])
+      assert {:error, {:amendment_unconfirmed, [0]}} = close_done(task, epoch, "lead")
+      assert {:ok, _} = confirm(task, "lead", later, caller_token_id: Ecto.UUID.generate())
+      assert {:ok, _} = close_done(task, epoch, "lead")
+    end
+  end
+
+  describe "R2 P2-8: a confirmation without a token never answers an attributed rewrite" do
+    test "a tokenless caller with some other user id is refused", %{scope: scope} do
+      bob = Ecto.UUID.generate()
+      task = new_task!(scope)
+      epoch = claim!(task, scope, "alice")
+      doc_door_rewrite!(task, scope, @new_c0, token_caller(bob, Ecto.UUID.generate()))
+      met_as!(task, "alice", epoch, [{@new_c0, 0}, {@c1, 1}])
+
+      assert {:error, :self_confirmation} =
+               confirm(task, "dave", @new_c0, caller_user_id: Ecto.UUID.generate())
+
+      assert {:error, {:amendment_unconfirmed, [0]}} = close_done(task, epoch, "alice")
+    end
+
+    test "a record without a token does not count at close" do
+      claim = %{
+        "worker" => "alice",
+        "criterion_digests" => [CriteriaReview.digest(@c0)],
+        "criteria_read_at" => "2026-11-22T10:00:00Z"
+      }
+
+      list = [
+        met_entry(@new_c0)
+        |> Map.put("rewritten_by", %{
+          "token" => "bob",
+          "digest" => CriteriaReview.digest(@new_c0),
+          "at" => "2026-11-22T11:00:00Z"
+        })
+        |> Map.put("confirmations", [
+          %{
+            "amendment" => 0,
+            "worker" => "dave",
+            "criterion_digest" => CriteriaReview.digest(@new_c0),
+            "read_at" => "2026-11-22T10:00:00Z",
+            "authenticated_user_id" => "someone"
+          }
+        ])
+      ]
+
+      assert CriteriaReview.unconfirmed_since_claim(list, claim) == [0]
     end
   end
 end

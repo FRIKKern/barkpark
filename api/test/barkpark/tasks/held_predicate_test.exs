@@ -261,7 +261,8 @@ defmodule Barkpark.Tasks.HeldPredicateTest do
   # Minted behind a condition by claim/pulse/reap — legal to be absent, and
   # legal to be present. Listed so the growth ratchet does not red on them.
   @conditional_claim_keys ~w(now session session_origin execution_policy
-                             criteria_unstated_override previous_worker)
+                             criteria_unstated_override previous_worker
+                             baseline_holders)
 
   @required_claim_keys @load_bearing_claim_keys ++ @audit_claim_keys ++ @carried_claim_keys
   @known_claim_keys @required_claim_keys ++ @conditional_claim_keys

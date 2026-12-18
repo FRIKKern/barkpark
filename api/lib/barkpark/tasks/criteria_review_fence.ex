@@ -16,13 +16,14 @@ defmodule Barkpark.Tasks.CriteriaReviewFence do
     * carries a `confirmations` or `amendments` record the row before it did
       not carry (moving, keeping or dropping existing records is fine — only
       `bp task stamp --amend` / `--confirm-amendment` mint them), or
-    * changes the claim's `criterion_digests`, `criteria_read_at` or
-      `claimed_at` (only `bp task claim` and its renewals write them). On the
+    * changes the claim's `criterion_digests`, `criteria_read_at`,
+      `claimed_at` or `baseline_holders` (only `bp task claim`, its renewals
+      and `bp task release` write them). On the
       row itself, dropping them counts; a draft written beside a claimed
       published row may carry no claim, as before.
 
-  `rewritten_by` needs no fence: the writer stamps it after this fence from the
-  caller, whatever the body said.
+  `rewritten_by` needs no fence: both document doors (create/replace and
+  upsert) stamp it after this fence from the caller, whatever the body said.
 
   NOT FENCED, like every sibling: a birth (no row before it and no published
   twin — a forged confirmation at birth cannot know the read time of a claim
@@ -35,7 +36,7 @@ defmodule Barkpark.Tasks.CriteriaReviewFence do
   alias Barkpark.Content.{Document, DraftId}
 
   @record_keys ~w(confirmations amendments)
-  @claim_keys ~w(criterion_digests criteria_read_at claimed_at)
+  @claim_keys ~w(criterion_digests criteria_read_at claimed_at baseline_holders)
 
   @doc "Refuse a document write that mints review records or moves the baseline."
   @spec check(
@@ -173,6 +174,7 @@ defmodule Barkpark.Tasks.CriteriaReviewFence do
   defp moved_message(keys) do
     "this write changes claim.#{Enum.join(keys, ", claim.")}, the words the claim read " <>
       "and when. A done close measures every criterion against them, so only `bp task " <>
-      "claim` and its renewals write them. Carry the claim verbatim from the row you read."
+      "claim`, its renewals and `bp task release` write them. Carry the claim verbatim " <>
+      "from the row you read."
   end
 end
