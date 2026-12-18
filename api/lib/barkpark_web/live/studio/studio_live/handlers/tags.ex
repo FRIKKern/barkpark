@@ -13,10 +13,10 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Tags do
   would store a bare string in it.
 
   The last tag removed unsets the field, as Sanity's and the TanStack
-  Studio's do: the save carries an empty value for the key, and the store
-  drops it, so the document has no `tags`, not `[]`. A tags field inside
-  an object is saved as `[]` instead: the save merges an object over the
-  stored one, so a key left out would keep the stored tags.
+  Studio's do, so the document has no `tags`, not `[]`. Inside an object
+  too: the key is posted as the unset marker (`Forms.unset/0`), since the
+  save merges an object over the stored one and a key left out would keep
+  the stored tags.
   """
 
   alias BarkparkWeb.Components.Fields.TagsField
@@ -65,11 +65,12 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Tags do
     {:noreply, saved |> Fields.settle_dirty(keys) |> HeldFields.restore(held)}
   end
 
-  # No tags left: a top-level field is posted empty, which the save reads
-  # as "clear it" (`Content.Forms.build_content/2`). Inside an object the
-  # save merges the object over the stored one, so a missing key would keep
-  # the stored tags: there the field is saved as an empty list.
-  defp put(form, [key], []), do: StudioLive.put_value_at(form, [key], "")
+  # No tags left: the field is unset by the desk's rule for a Remove
+  # (`Fields.unset_at/2`): a top-level field is posted "", which the save
+  # reads as "clear it" (`Content.Forms.build_content/2`); a key in an
+  # object is posted as the unset marker, and an object left blank outside
+  # a row is unset in turn, as TanStack's `write()` does.
+  defp put(form, key_path, []), do: Fields.unset_at(form, key_path)
 
   defp put(form, key_path, next), do: StudioLive.put_value_at(form, key_path, next)
 end

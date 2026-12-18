@@ -263,18 +263,45 @@ defmodule BarkparkWeb.Studio.DeskTagsFieldTest do
     assert stored(c)["tags"] == ["back"]
   end
 
-  test "inside an object, a tags field adds, and its last tag removed leaves an empty list", c do
+  test "inside an object, a tags field adds, and its last tag removed drops the key", c do
     view = desk(c)
     assert has_element?(view, ~s(#{@form} .tags-box input.tags-input[id="seo.keywords"]))
     add = element(view, ~s(#{@form} [data-tags-add][phx-value-field="keywords"]))
     render_click(add, Map.merge(EditorPost.mark(view), %{"value" => "k2"}))
     assert stored(c)["seo"] == %{"metaTitle" => "Meta", "keywords" => ["k1", "k2"]}
 
-    for tag <- ["k1", "k2"] do
-      EditorPost.press_on(view, element(view, ~s(#{@form} button[aria-label="Remove #{tag}"])))
-    end
+    EditorPost.press_on(view, element(view, ~s(#{@form} button[aria-label="Remove k1"])))
+    assert stored(c)["seo"] == %{"metaTitle" => "Meta", "keywords" => ["k2"]}
 
-    assert stored(c)["seo"] == %{"metaTitle" => "Meta", "keywords" => []}
+    # The last one goes as TanStack's does: the key is unset, not `[]`, and
+    # the object's other subfields stay.
+    EditorPost.press_on(view, element(view, ~s(#{@form} button[aria-label="Remove k2"])))
+    assert stored(c)["seo"] == %{"metaTitle" => "Meta"}
+    refute has_element?(view, ~s(#{@form} button[aria-label^="Remove k"]))
+
+    # Then a tag is a list again.
+    render_click(add, Map.merge(EditorPost.mark(view), %{"value" => "k3"}))
+    assert stored(c)["seo"] == %{"metaTitle" => "Meta", "keywords" => ["k3"]}
+  end
+
+  test "an object whose only subfield was its tags is unset with the last tag", c do
+    {:ok, _} =
+      Content.upsert_document(
+        c.type,
+        %{
+          "doc_id" => c.id,
+          "title" => "Tagged",
+          "kicker" => "K",
+          "seo" => %{"keywords" => ["k1"]}
+        },
+        @dataset
+      )
+
+    view = desk(c)
+    EditorPost.press_on(view, element(view, ~s(#{@form} button[aria-label="Remove k1"])))
+    content = stored(c)
+    refute Map.has_key?(content, "seo")
+    assert content["kicker"] == "K"
   end
 
   test "an array of texts with the tags layout draws and saves as tags, a member list of one too",
