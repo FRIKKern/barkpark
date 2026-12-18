@@ -449,7 +449,9 @@ else
 fi
 
 # ── C: golden — every arm's emitted ssh argv/stdin + verdict ────────────────
-all_cases > "$WORK/actual.txt" || exit 1
+# Unguarded on purpose: a `|| …` here would turn set -e off inside all_cases
+# and run_case, so a failed setup line there could hide behind the last printf.
+all_cases > "$WORK/actual.txt"
 g_cmp=0
 [ ! -f "$GOLDEN" ] || cmp -s "$GOLDEN" "$WORK/actual.txt" || g_cmp=$?
 if [ ! -f "$GOLDEN" ]; then
@@ -1882,6 +1884,14 @@ fbi_box_on() { # fbi_box_on BOXDIR [ROOT]
 $(cat "$WORK/fbi-box.sh")
 fbi_box" 2>&1)
 }
+# fbi_flag_of BOXDIR — the fbi-flag value of the box body on BOXDIR, with the
+# body's own exit status: a value printed before a crash is not an answer.
+fbi_flag_of() {
+  local o r=0
+  o=$(fbi_box_on "$1") || r=$?
+  sed -n 's/^fbi-flag=//p' <<< "$o"
+  return "$r"
+}
 # The section-4 lines of an inventory run, folded by the box body's rule. A
 # slot with no .slots/<slot>.env is not a source (its unit cannot boot without
 # its EnvironmentFile=): section 4 prints it unknown, the box body skips it.
@@ -1916,11 +1926,12 @@ d_rc=0
 d_inv=$(cd "$WORK" && env -i PATH="$FBI/boxbin:$PATH" HOME="$WORK" LC_ALL=C FBI="$FBI" FBI_BOX="$FBI/dirbox" \
   CP_OPS_INV_ROOT="$FBI/dirbox/root" bash -c "$(cat "$ROOT/$INV_REMOTE")" guerrilla-operator-inventory 2>&1) || d_rc=$?
 : > "$FBI/violations"
-if [ "$d_rc" = 1 ] && [ "$(fbi_box_on "$FBI/dirbox" | sed -n 's/^fbi-flag=//p')" = unknown ] \
+df_rc=0; d_flag=$(fbi_flag_of "$FBI/dirbox") || df_rc=$?
+if [ "$d_rc" = 1 ] && [ "$df_rc" = 0 ] && [ "$d_flag" = unknown ] \
    && grep -qx 'allow_bundle_import\[next boot, barkpark.service\]=false (from .env)' <<< "$d_inv"; then
   ok "F4 a .env grep cannot read is unknown in the box body; the inventory's dotenv_of reads the same tree as unset (false)"
 else
-  bad "F4 a .env grep cannot read did not come out unknown (inventory exit $d_rc, want 1)"
+  bad "F4 a .env grep cannot read did not come out unknown: box body '$d_flag' (exit $df_rc, want 0), inventory exit $d_rc, want 1"
 fi
 # A .env that IS a regular file but grep cannot read (exit 2, an I/O error):
 # unknown too, not "key unset". The false box's tree, a grep that fails on .env.
@@ -1929,14 +1940,17 @@ REAL_GREP=$(command -v grep)
 printf '#!/usr/bin/env bash\ncase "${*: -1}" in */.env) echo "grep: simulated I/O error" >&2; exit 2 ;; esac\nexec "%s" "$@"\n' "$REAL_GREP" > "$FBI/grep2/grep" || exit 1
 chmod +x "$FBI/grep2/grep" || exit 1
 stub_check "$FBI/grep2" grep
-g_flag=$(cd "$WORK" && env -i PATH="$FBI/grep2:$FBI/boxbin:$PATH" HOME="$WORK" LC_ALL=C FBI="$FBI" FBI_BOX="$FBI/boxes/192.0.2.12" \
+g_rc=0
+g_out=$(cd "$WORK" && env -i PATH="$FBI/grep2:$FBI/boxbin:$PATH" HOME="$WORK" LC_ALL=C FBI="$FBI" FBI_BOX="$FBI/boxes/192.0.2.12" \
   CP_OPS_INV_ROOT="$FBI/boxes/192.0.2.12/root" bash -c "set -uo pipefail
 $(cat "$WORK/fbi-box.sh")
-fbi_box" 2>&1 | sed -n 's/^fbi-flag=//p')
-if [ "$g_flag" = unknown ] && [ "$(fbi_box_on "$FBI/boxes/192.0.2.12" | sed -n 's/^fbi-flag=//p')" = false ]; then
+fbi_box" 2>&1) || g_rc=$?
+g_flag=$(sed -n 's/^fbi-flag=//p' <<< "$g_out")
+gc_rc=0; gc_flag=$(fbi_flag_of "$FBI/boxes/192.0.2.12") || gc_rc=$?
+if [ "$g_rc" = 0 ] && [ "$g_flag" = unknown ] && [ "$gc_rc" = 0 ] && [ "$gc_flag" = false ]; then
   ok "F4 grep exit 2 on a regular .env: unknown (the same tree reads false when grep can read it)"
 else
-  bad "F4 grep exit 2 on a regular .env gave '$g_flag', want unknown"
+  bad "F4 grep exit 2 on a regular .env gave '$g_flag' (exit $g_rc), want unknown (exit 0); control '$gc_flag' (exit $gc_rc), want false (exit 0)"
 fi
 # F8 — imported_operator_owned_tokens, the box body alone on variants of box 1.
 # A number only when every operator-matching token's provenance is known.
@@ -2075,12 +2089,13 @@ for spec in "open|arm=yes np=0 signup=yes" "off|arm=yes np=0 signup=no" "oidc|ar
     bad "F10 ${spec%%|*}: got '$got', want '${spec#*|}'"
   fi
 done
-got=$(fbi_box_on "$FBI/a-flagnl" | sed -n 's/^fbi-flag=//p')
-if [ "$got" = false ] && [ "$(fbi_box_on "$FBI/a-open" | sed -n 's/^fbi-flag=//p')" = false ] \
-   && [ "$(fbi_box_on "$FBI/boxes/192.0.2.11" | sed -n 's/^fbi-flag=//p')" = true ]; then
+nl_rc=0; got=$(fbi_flag_of "$FBI/a-flagnl") || nl_rc=$?
+op_rc=0; op_flag=$(fbi_flag_of "$FBI/a-open") || op_rc=$?
+b1_rc=0; b1_flag=$(fbi_flag_of "$FBI/boxes/192.0.2.11") || b1_rc=$?
+if [ "$nl_rc$op_rc$b1_rc" = 000 ] && [ "$got" = false ] && [ "$op_flag" = false ] && [ "$b1_flag" = true ]; then
   ok "F10 a flag value holding a newline reads false (control: box 1's yes reads true)"
 else
-  bad "F10 a flag value holding a newline gave '$got', want false"
+  bad "F10 a flag value holding a newline gave '$got' (exit $nl_rc), want false; a-open '$op_flag' (exit $op_rc), want false; box 1 '$b1_flag' (exit $b1_rc), want true; every exit want 0"
 fi
 # F9 — the CP's answer parser, one field at a time: a box answer where ONLY
 # fbi-calls is malformed (7x; every other line valid) must not be taken. The
@@ -2481,7 +2496,8 @@ $PAI_OTHER1" "trailing-newline|$PAI_CANARY
     g4_bad=1
   fi
 done
-out=$(pai_fresh; env -i PATH="$PAI/bin:$PATH" HOME="$PAI/home" LC_ALL=C CP_OPS_DRY_RUN=1 DEPLOY_SSH_KEY=dummy-key \
+pai_fresh   # outside the $(…) below: there its 125 would be overwritten
+out=$(env -i PATH="$PAI/bin:$PATH" HOME="$PAI/home" LC_ALL=C CP_OPS_DRY_RUN=1 DEPLOY_SSH_KEY=dummy-key \
   CP_HOST=cp.example.invalid PAI_FX="$PAI/fx" PAI_LOG="$PAI/log" CP_OPS_PAI_ROOT="$PAI/root" \
   bash "$RUNNER" cp-set-platform-admin-ids < /dev/null 2>&1; echo "=== exit $?")
 if [ "$out" != "$(pai_want 0 unchanged no refused:invalid-secret 1)" ] || [ -e "$PAI/log/argv" ]; then

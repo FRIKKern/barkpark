@@ -985,7 +985,10 @@ for site in api/test/barkpark/pds_door_census_test.exs \
     bad "the live execution-cwd site in $site no longer matches — the task's claim is stale"
   fi
 done
-if has_line "$("$SCRIPT" --list-escapes | cut -f3 | sort -u)" "test-rootexec"; then
+le_rc=0; le_out=$("$SCRIPT" --list-escapes) || le_rc=$?
+if [ "$le_rc" != 0 ]; then
+  bad "--list-escapes on the real tree exited $le_rc, want 0 — no verdict on its cd: sites"
+elif has_line "$(cut -f3 <<<"$le_out" | sort -u)" "test-rootexec"; then
   bad "the real tree unexpectedly resolves an execution-cwd read — declare it or explain it here"
 else
   ok "the real tree's cd: sites are seen but resolve to no new read (args are variables, not literals)"
@@ -1562,14 +1565,19 @@ check_match "tooling/cost-meter/METER.md.orig" test false
 # fails ("compile=true but test=…"), so a set edit that broke containment would
 # deadlock every api/** PR rather than mis-dispatch one. Proven statically here
 # so that failure lands in the harness instead of on a stranger's PR.
-while IFS= read -r g; do
-  [ -n "$g" ] || continue
-  probe="${g%/\*\*}"
-  case "$g" in */'**') probe="$probe/probe.txt" ;; esac
-  check_match "$probe" test true
-done <<EOF
-$("$SCRIPT" --print-set compile)
+cs_rc=0; compile_set=$("$SCRIPT" --print-set compile) || cs_rc=$?
+if [ "$cs_rc" != 0 ] || [ -z "$compile_set" ]; then
+  bad "--print-set compile exited $cs_rc with $(printf '%s' "$compile_set" | wc -c | tr -d ' ') bytes, want 0 and a nonempty set — compile ⊆ test unchecked"
+else
+  while IFS= read -r g; do
+    [ -n "$g" ] || continue
+    probe="${g%/\*\*}"
+    case "$g" in */'**') probe="$probe/probe.txt" ;; esac
+    check_match "$probe" test true
+  done <<EOF
+$compile_set
 EOF
+fi
 echo
 
 # ── case 6b: a glob-consumed family is dispatched WHOLE ────────────────────
