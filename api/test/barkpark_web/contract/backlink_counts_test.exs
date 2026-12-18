@@ -38,6 +38,8 @@ defmodule BarkparkWeb.Contract.BacklinkCountsTest do
         "visibility" => "public",
         "fields" => [
           ref("author"),
+          %{"name" => "body", "type" => "richText"},
+          %{"name" => "hidden", "type" => "richText", "private" => true},
           %{
             "name" => "contributors",
             "type" => "arrayOf",
@@ -98,6 +100,33 @@ defmodule BarkparkWeb.Contract.BacklinkCountsTest do
     |> get("/v1/data/backlink-counts/#{@ds}?" <> query)
     |> json_response(200)
     |> Map.fetch!("result")
+  end
+
+  test "backlinks find an unpublished body wikilink before projection", %{conn: conn} do
+    link = %{"type" => "wikilink", "attrs" => %{"docId" => "k3", "target" => "Label"}}
+    doc("bcproduct", "draft", %{"body" => [%{"type" => "paragraph", "content" => [link]}]}, false)
+    doc("bcproduct", "private", %{"hidden" => [link]}, false)
+
+    result =
+      conn
+      |> put_req_header("authorization", "Bearer " <> @token)
+      |> get("/v1/data/backlinks/#{@ds}/k3")
+      |> json_response(200)
+      |> Map.fetch!("result")
+
+    assert [%{"from_doc_id" => "draft", "via_field" => "body"}] = result["backlinks"]
+  end
+
+  test "counts include body links once across fields and versions", %{conn: conn} do
+    link = %{"type" => "wikilink", "target" => "k3"}
+    doc("bcproduct", "wrapped", %{"body" => %{"blocks" => [link, link]}})
+    doc("bcproduct", "wrapped", %{"body" => [link]}, false)
+    doc("bcproduct", "draft", %{"body" => [link, %{"_ref" => "k2"}]}, false)
+    doc("bcproduct", "both", %{"body" => [link], "author" => "k3"})
+    doc("bcproduct", "private", %{"hidden" => [link]}, false)
+
+    assert Content.count_reference_holders(["k3"], @ds, require_published: true) == %{"k3" => 2}
+    assert counts(conn, "ids=k2,k3&type=bcproduct")["byId"] == %{"k2" => 3, "k3" => 3}
   end
 
   test "each id counts its referrers once, across fields, nesting and versions", %{conn: conn} do

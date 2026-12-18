@@ -1054,6 +1054,9 @@ defmodule Barkpark.Content.Query do
 
       matches =
         case field["type"] do
+          "richText" ->
+            body_link_match(name, dynamic(type(^asset_ids, {:array, :string})))
+
           "reference" ->
             dynamic(
               [d],
@@ -1143,6 +1146,10 @@ defmodule Barkpark.Content.Query do
       # or hidden fields as links. Nested plugin links stay on the graph arm.
       matches =
         cond do
+          field["type"] == "richText" ->
+            ids = [pub_id, draft_id]
+            body_link_match(name, dynamic(type(^ids, {:array, :string})))
+
           field["type"] == "reference" ->
             dynamic(
               [d],
@@ -1220,6 +1227,38 @@ defmodule Barkpark.Content.Query do
     end)
   end
 
+  # Match the two BlockOps.field_blocks shapes. As in Edges.wikilink_target,
+  # a picker id takes precedence over the displayed target.
+  defp body_link_match(name, ids) do
+    dynamic(
+      [d],
+      fragment(
+        ~S"""
+        EXISTS (
+          SELECT 1
+          FROM jsonb_path_query(
+            CASE WHEN jsonb_typeof(?->?) = 'array' THEN ?->? ELSE ?->?->'blocks' END,
+            'strict $.** \? (exists(@._ref) || @.type == "wikilink")'
+          ) AS links(node)
+          CROSS JOIN LATERAL (SELECT CASE WHEN jsonb_typeof(node->'attrs') = 'object'
+                                          THEN node->'attrs' ELSE node END AS attrs) AS link
+          WHERE COALESCE(NULLIF(node->>'_ref', ''),
+                         NULLIF(attrs->>'docId', ''),
+                         NULLIF(attrs->>'doc_id', ''),
+                         attrs->>'target') = ANY(?)
+        )
+        """,
+        d.content,
+        ^name,
+        d.content,
+        ^name,
+        d.content,
+        ^name,
+        ^ids
+      )
+    )
+  end
+
   @ref_target "__bp_ref_target__"
   @ref_target_draft "__bp_ref_target_draft__"
 
@@ -1234,7 +1273,8 @@ defmodule Barkpark.Content.Query do
   several fields, a draft and a published version, or both. Projected
   plugin edges are not counted.
 
-  Every declared position becomes a containment probe, `content @> {path:
+  Top-level rich text uses the live body walker. Other declared positions
+  use a containment probe, `content @> {path:
   id}`, for each stored shape: a bare id, `{_ref}`, an array of either, and
   `{asset: {_ref}}` for an image or file. One probe per target id per type,
   so the GIN `documents_content_path_idx` answers it and the cost follows the
@@ -1266,20 +1306,34 @@ defmodule Barkpark.Content.Query do
 
   defp count_holders_of_type(schema, ids, dataset, templates, opts) do
     probe =
-      Enum.reduce(templates, dynamic(false), fn template, acc ->
-        dynamic(
-          [d],
-          ^acc or
-            fragment(
-              "? @> replace(replace(?, ?, to_jsonb(?::text)::text), ?, to_jsonb('drafts.' || ?::text)::text)::jsonb",
-              d.content,
-              ^template,
-              ^~s("#{@ref_target}"),
-              parent_as(:target).id,
-              ^~s("#{@ref_target_draft}"),
-              parent_as(:target).id
+      Enum.reduce(templates, dynamic(false), fn
+        {:body, name}, acc ->
+          ids =
+            dynamic(
+              fragment(
+                "ARRAY[?::text, 'drafts.' || ?::text]",
+                parent_as(:target).id,
+                parent_as(:target).id
+              )
             )
-        )
+
+          match = body_link_match(name, ids)
+          dynamic([d], ^acc or ^match)
+
+        template, acc ->
+          dynamic(
+            [d],
+            ^acc or
+              fragment(
+                "? @> replace(replace(?, ?, to_jsonb(?::text)::text), ?, to_jsonb('drafts.' || ?::text)::text)::jsonb",
+                d.content,
+                ^template,
+                ^~s("#{@ref_target}"),
+                parent_as(:target).id,
+                ^~s("#{@ref_target_draft}"),
+                parent_as(:target).id
+              )
+          )
       end)
 
     holders =
@@ -1309,7 +1363,7 @@ defmodule Barkpark.Content.Query do
     |> Repo.all(prepare: :unnamed)
   end
 
-  # The containment JSON of every declared reference position the caller may
+  # A body field or containment JSON for each declared reference position the caller may
   # read, as text with the target id as a placeholder. Objects (`composite`,
   # `object`) and object arrays are walked; a position inside an array is
   # wrapped in a one-element array, which `@>` matches against any element.
@@ -1333,6 +1387,9 @@ defmodule Barkpark.Content.Query do
     asset = fn id -> %{"asset" => %{"_ref" => id}} end
 
     case field["type"] do
+      "richText" when length(path) == 1 ->
+        [{:body, field["name"]}]
+
       "reference" ->
         Enum.map([target, %{"_ref" => target}], &probe_json(path, &1))
 
@@ -1470,10 +1527,11 @@ defmodule Barkpark.Content.Query do
     )
   end
 
-  # A field `list_reference_holders/3` can match: a reference, an image or file
+  # A field `list_reference_holders/3` can match: rich text, a reference, an image or file
   # (its `asset._ref`), or an array allowing one of those. Any other field's
   # arm is `false`.
-  defp link_field?(%{"type" => type}) when type in ["reference", "image", "file"], do: true
+  defp link_field?(%{"type" => type}) when type in ["reference", "image", "file", "richText"],
+    do: true
 
   defp link_field?(%{"type" => "arrayOf"} = field),
     do: Enum.any?(array_member_types(field), &(&1 in ["reference", "image", "file"]))
