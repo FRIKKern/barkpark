@@ -14,7 +14,13 @@ defmodule BarkparkWeb.SearchRulesImport do
 
   @spec respond(Plug.Conn.t(), String.t(), String.t(), map(), binary() | nil) :: Plug.Conn.t()
   def respond(conn, surface, dataset, params, workspace_id) do
-    format = params |> Map.get("format", "") |> to_string() |> String.downcase()
+    # A `format` that is not a string (a map, a list, a number) is refused as an
+    # unknown format, never passed to `to_string/1`.
+    format =
+      case Map.get(params, "format") do
+        format when is_binary(format) -> String.downcase(format)
+        _ -> ""
+      end
 
     case RulesImport.run(surface, dataset, format, params["content"], workspace_id) do
       {:ok, summary} ->

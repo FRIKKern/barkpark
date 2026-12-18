@@ -100,6 +100,22 @@ defmodule Barkpark.Search.DecompoundSearchTest do
     assert SurfaceConfigs.get("documents", @ds, a.ws.id)["decompound"] == true
   end
 
+  test "an explicit null decompound is refused and keeps the setting", %{a: a} do
+    decompound(a.ws, true)
+
+    assert {:error, %Ecto.Changeset{errors: [decompound: {"must be true or false", _}]}} =
+             SurfaceConfigs.upsert("documents", @ds, %{"decompound" => nil}, a.ws.id)
+
+    assert SurfaceConfigs.get("documents", @ds, a.ws.id)["decompound"] == true
+
+    # A first write for a surface with no row yet is refused the same way.
+    assert {:error, %Ecto.Changeset{}} =
+             SurfaceConfigs.upsert("media", @ds, %{"decompound" => nil}, a.ws.id)
+
+    {:ok, _} = SurfaceConfigs.upsert("documents", @ds, %{}, a.ws.id)
+    assert SurfaceConfigs.get("documents", @ds, a.ws.id)["decompound"] == true
+  end
+
   test "another workspace's rule does not apply", %{a: a, b: b} do
     rule("documents", a.ws, "barnebok", "barne+bok")
     decompound(a.ws, true)

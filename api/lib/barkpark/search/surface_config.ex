@@ -59,6 +59,9 @@ defmodule Barkpark.Search.SurfaceConfig do
   def changeset(config, attrs) do
     config
     |> cast(attrs, @castable)
+    # #23006: an explicit `decompound: null` is refused here, not by the
+    # column's NOT NULL (a 500). Omitting the key keeps the stored value.
+    |> validate_required([:decompound], message: "must be true or false")
     |> validate_inclusion(:zero_hit_strategy, @zero_hit_strategies,
       message: "must be one of: " <> Enum.join(@zero_hit_strategies, ", ")
     )

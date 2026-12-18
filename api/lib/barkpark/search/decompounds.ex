@@ -33,11 +33,19 @@ defmodule Barkpark.Search.Decompounds do
   Normalize a rule: the compound and its parts, lowercased and trimmed.
 
   `parts` is a list, or one string split on `+`, `,` or whitespace
-  (`"barne+bok"`, `"barne bok"`). A rule needs one compound word and at least
+  (`"barne+bok"`, `"barne bok"`). A list must hold only strings. A rule needs one compound word and at least
   two part words, none of them the compound itself.
   """
   @spec normalize(term(), term()) :: {:ok, String.t(), [String.t()]} | {:error, String.t()}
-  def normalize(compound, parts) do
+  def normalize(compound, parts) when is_list(parts) and parts != [] do
+    if Enum.all?(parts, &is_binary/1),
+      do: normalize_parts(compound, parts),
+      else: {:error, "each part must be a string"}
+  end
+
+  def normalize(compound, parts), do: normalize_parts(compound, parts)
+
+  defp normalize_parts(compound, parts) do
     compound = if is_binary(compound), do: Sanitizer.normalize(compound), else: ""
     parts = parts |> split_parts() |> Enum.map(&Sanitizer.normalize/1) |> Enum.reject(&(&1 == ""))
 
@@ -51,8 +59,7 @@ defmodule Barkpark.Search.Decompounds do
     end
   end
 
-  defp split_parts(parts) when is_list(parts),
-    do: Enum.flat_map(parts, &if(is_binary(&1), do: [&1], else: [""]))
+  defp split_parts(parts) when is_list(parts), do: parts
 
   defp split_parts(parts) when is_binary(parts), do: String.split(parts, ~r/[+,\s]+/u, trim: true)
   defp split_parts(_), do: []

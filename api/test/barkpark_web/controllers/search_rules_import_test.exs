@@ -90,6 +90,24 @@ defmodule BarkparkWeb.SearchRulesImportTest do
       assert Synonyms.list(unquote(surface), @ds, ws.id) == []
     end
 
+    test "#{surface}: a format that is not a string is a 422, not a crash", %{
+      ws: ws,
+      token: token
+    } do
+      for format <- [%{}, ["csv"], 1] do
+        body = import!(token, unquote(flat), %{"format" => format, "content" => @csv})
+
+        assert %{
+                 "error" => %{
+                   "code" => "validation_failed",
+                   "details" => %{"problems" => [%{"message" => "format must be csv or json"}]}
+                 }
+               } = json_response(body, 422)
+      end
+
+      assert Synonyms.list(unquote(surface), @ds, ws.id) == []
+    end
+
     test "#{surface}: a token without a workspace is refused" do
       raw = "tok-" <> Ecto.UUID.generate()
 

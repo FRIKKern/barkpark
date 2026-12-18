@@ -99,6 +99,87 @@ defmodule Barkpark.Search.RulesImportTest do
     end
   end
 
+  describe "limits" do
+    test "a file over 2,000,000 bytes is refused before it is read", %{ws: ws} do
+      csv = "kind,from,to\n" <> String.duplicate("one_way,roman,bok\n", 120_000)
+      assert byte_size(csv) > 2_000_000
+
+      assert {:error, [%{row: nil, message: "the file is larger than 2000000 bytes"}]} =
+               RulesImport.run("documents", @ds, "csv", csv, ws.id)
+
+      json =
+        ~s({"synonyms": [{"from": "a", "to": ") <> String.duplicate("b", 2_000_000) <> ~s("}]})
+
+      assert {:error, [%{message: "the file is larger than 2000000 bytes"}]} =
+               RulesImport.run("documents", @ds, "json", json, ws.id)
+
+      assert Synonyms.list("documents", @ds, ws.id) == []
+    end
+
+    test "CSV stops at the first row past 5,000 and names its line", %{ws: ws} do
+      rows = for i <- 1..5_001, do: "one_way,ord#{i},bok\n"
+      csv = IO.iodata_to_binary(["kind,from,to\n" | rows])
+
+      assert {:error, [%{row: 5_002, message: "at most 5000 rows per import"}]} =
+               RulesImport.run("documents", @ds, "csv", csv, ws.id)
+
+      ok = IO.iodata_to_binary(["kind,from,to\n" | Enum.take(rows, 5_000)])
+      assert {:ok, {:ok, entries}} = {:ok, RulesImport.parse("csv", ok)}
+      assert length(entries) == 5_000
+      assert Synonyms.list("documents", @ds, ws.id) == []
+    end
+
+    test "JSON with more than 5,000 rules is refused", %{ws: ws} do
+      json =
+        Jason.encode!(%{"synonyms" => for(i <- 1..5_001, do: %{"from" => "o#{i}", "to" => "b"})})
+
+      assert {:error, [%{message: "at most 5000 rows per import"}]} =
+               RulesImport.run("documents", @ds, "json", json, ws.id)
+    end
+
+    test "a field longer than 256 characters is refused", %{ws: ws} do
+      long = String.duplicate("a", 257)
+
+      csv =
+        "kind,from,to\none_way,roman,bok\none_way,#{long},bok\ndecompound,barnebok,barne+#{long}\n"
+
+      assert {:error, problems} = RulesImport.run("documents", @ds, "csv", csv, ws.id)
+
+      assert problems == [
+               %{row: 3, message: "from is longer than 256 characters"},
+               %{row: 4, message: "to is longer than 256 characters"}
+             ]
+
+      json = Jason.encode!(%{"decompounds" => [%{"compound" => "x", "parts" => ["a", long]}]})
+
+      assert {:error, [%{row: "decompounds[1]", message: "to is longer than 256 characters"}]} =
+               RulesImport.run("documents", @ds, "json", json, ws.id)
+
+      assert Synonyms.list("documents", @ds, ws.id) == []
+    end
+  end
+
+  test "a CSV problem names the line its record starts on, after a multiline field", %{ws: ws} do
+    csv = """
+    kind,from,to
+    one_way,roman,"bok
+    med to
+    linjer"
+    sideways,a,b
+    one_way,"x
+    y",
+    """
+
+    assert {:error, problems} = RulesImport.run("documents", @ds, "csv", csv, ws.id)
+
+    assert problems == [
+             %{row: 5, message: "kind must be one_way, alt_correction or decompound"},
+             %{row: 6, message: "to is required"}
+           ]
+
+    assert Synonyms.list("documents", @ds, ws.id) == []
+  end
+
   describe "JSON" do
     test "imports synonyms, a list of targets and decompound rules", %{ws: ws} do
       json =
@@ -129,6 +210,36 @@ defmodule Barkpark.Search.RulesImportTest do
                %{row: "synonyms[2]", message: "a rule must be an object"},
                %{row: "synonyms[3]", message: "from and to are the same"},
                %{row: "decompounds[1]", message: "a compound needs at least two parts"}
+             ]
+
+      assert Synonyms.list("documents", @ds, ws.id) == []
+    end
+
+    test "an empty or non-string target list rolls back the valid rows too", %{ws: ws} do
+      json =
+        Jason.encode!(%{
+          "synonyms" => [
+            %{"from" => "roman", "to" => "bok"},
+            %{"from" => "krim", "to" => []},
+            %{"from" => "thriller", "to" => ["spenning", 7]},
+            %{"from" => "lyd", "to" => ["lydbok"]}
+          ],
+          "decompounds" => [
+            %{"compound" => "barnebok", "parts" => ["barne", "bok"]},
+            %{"compound" => "kokebok", "parts" => ["koke", 1, "bok"]},
+            %{"compound" => "lydbok", "parts" => ["lyd", nil, "bok"]},
+            %{"compound" => "hagebok", "parts" => []}
+          ]
+        })
+
+      assert {:error, problems} = RulesImport.run("documents", @ds, "json", json, ws.id)
+
+      assert problems == [
+               %{row: "synonyms[2]", message: "to must not be an empty list"},
+               %{row: "synonyms[3]", message: "every to must be a string"},
+               %{row: "decompounds[2]", message: "each part must be a string"},
+               %{row: "decompounds[3]", message: "each part must be a string"},
+               %{row: "decompounds[4]", message: "a compound needs at least two parts"}
              ]
 
       assert Synonyms.list("documents", @ds, ws.id) == []
