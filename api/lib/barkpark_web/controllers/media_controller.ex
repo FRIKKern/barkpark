@@ -3,7 +3,8 @@ defmodule BarkparkWeb.MediaController do
 
   alias Barkpark.Content.Errors
   alias Barkpark.Media
-  alias Barkpark.Media.{Blobstore, Delivery, ImageBackend, Renditions, SanityAsset, Transform}
+  alias Barkpark.Media.{Blobstore, Delivery, ImageBackend, RenderSlots, Renditions}
+  alias Barkpark.Media.{SanityAsset, Transform}
   alias Barkpark.Media.Storage.{Access, MediaFile}
   alias Barkpark.Media.WhereUsed
   alias Barkpark.Tenancy
@@ -479,10 +480,13 @@ defmodule BarkparkWeb.MediaController do
            Renditions.transform(file, plan, watermark: Access.watermark_profile(doc)) do
       full_path = Media.file_path(relative)
       mime = Transform.mime(plan.fm)
+      visibility = Access.visibility(doc)
 
       conn
       |> put_resp_header("vary", "Accept")
-      |> Delivery.put_transform_cache_headers(full_path, Access.visibility(doc))
+      |> Delivery.put_transform_cache_headers(full_path, visibility,
+        recorded: record_transform_url(conn, file, visibility)
+      )
       |> maybe_send_file(full_path, mime,
         disposition: sanity_disposition(conn, file, disposition(mime))
       )
@@ -526,6 +530,9 @@ defmodule BarkparkWeb.MediaController do
           %{limit: Transform.max_variants_per_asset()}
         )
 
+      {:error, :render_busy} ->
+        render_busy(conn)
+
       {:error, {:write_admission, _}} = refused ->
         env = Errors.to_envelope(refused, conn)
 
@@ -558,6 +565,39 @@ defmodule BarkparkWeb.MediaController do
   # before any decode, on a transform URL or a named preset alike.
   defp over_source_cap(conn, limit) do
     bad_request(conn, "not_transformable", "image transforms refuse a #{limit}", %{limit: limit})
+  end
+
+  # A public transform answer may be kept by a shared cache, so its URL (as the
+  # cache keys it: path and query) goes on the asset's list, which the CDN purge
+  # on a visibility or focal-point change reads (#23095). A non-public answer is
+  # `no-store` and needs no entry.
+  defp record_transform_url(conn, file, "public") do
+    url =
+      case conn.query_string do
+        "" -> conn.request_path
+        query -> conn.request_path <> "?" <> query
+      end
+
+    Renditions.record_transform_url(file, url) == :ok
+  end
+
+  defp record_transform_url(_conn, _file, _visibility), do: true
+
+  # Every render slot stayed held for the wait (`Barkpark.Media.RenderSlots`):
+  # a transient 503 with `Retry-After`, never cached. A cached rendition never
+  # gets here.
+  defp render_busy(conn) do
+    retry_after = RenderSlots.retry_after_s()
+
+    conn
+    |> put_resp_header("retry-after", Integer.to_string(retry_after))
+    |> put_resp_header("cache-control", "no-store")
+    |> error_response(
+      503,
+      "render_busy",
+      "every image render slot on this server is busy; retry in #{retry_after} s",
+      %{retry_after: retry_after}
+    )
   end
 
   # Upload's analysis (`metadata.hasAlpha`) picks PNG over JPEG for a TIFF,
@@ -784,6 +824,9 @@ defmodule BarkparkWeb.MediaController do
 
       {:error, {:not_transformable, limit}} ->
         over_source_cap(conn, limit)
+
+      {:error, :render_busy} ->
+        render_busy(conn)
 
       # C083: a held instance cannot write the rendition; 503 transient, never 404.
       {:error, {:write_admission, _}} = refused ->

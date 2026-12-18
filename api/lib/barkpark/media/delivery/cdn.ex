@@ -32,14 +32,19 @@ defmodule Barkpark.Media.Delivery.Cdn do
     end
   end
 
-  @doc "Relative paths that should be purged when an asset changes."
+  @doc """
+  Relative paths that should be purged when an asset changes: the original,
+  each preset and every public transform URL this node has answered for it
+  (`Renditions.transform_urls/1`, path and query as the cache keys them).
+  """
   @spec invalidation_paths(%MediaFile{}) :: [String.t()]
   def invalidation_paths(%MediaFile{} = file) do
     original = "/media/files/#{file.path}"
 
     renditions =
       if image?(file) do
-        Enum.map(Renditions.presets(), fn preset -> "/media/renditions/#{file.id}/#{preset}" end)
+        Enum.map(Renditions.presets(), fn preset -> "/media/renditions/#{file.id}/#{preset}" end) ++
+          Renditions.transform_urls(file.id)
       else
         []
       end
