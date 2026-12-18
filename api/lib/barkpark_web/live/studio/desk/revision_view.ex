@@ -68,9 +68,24 @@ defmodule BarkparkWeb.Studio.Desk.RevisionView do
   """
   def load(socket) do
     was_shown? = shown?(socket.assigns)
+    was_read? = socket.assigns[:desk_revision] != nil
     socket = read_named(socket)
-    if was_shown? and not shown?(socket.assigns), do: left(socket), else: socket
+
+    cond do
+      was_shown? and not shown?(socket.assigns) -> left(socket)
+      not was_read? and socket.assigns[:desk_revision] != nil -> close_dialogs(socket)
+      true -> socket
+    end
   end
+
+  @doc """
+  The live form's dialogs (an item's, Discard, a schema action's), closed as
+  a read-only view is entered. Same-document navigation keeps the socket, so
+  a dialog only hidden while the view is drawn would open again over the
+  live form on the way back (#26980).
+  """
+  def close_dialogs(socket),
+    do: assign(socket, object_dialog: nil, show_discard: false, confirm_modal: nil)
 
   # The live form is drawn again where the revision's was (#26994). While
   # the revision was shown, another editor's save was told to the page, but

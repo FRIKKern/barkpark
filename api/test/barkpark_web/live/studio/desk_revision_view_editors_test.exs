@@ -285,6 +285,116 @@ defmodule BarkparkWeb.Studio.DeskRevisionViewEditorsTest do
     assert BarkparkWeb.Studio.Desk.RevisionView.shell_assigns(assigns).object_dialog == nil
   end
 
+  # A dialog the live form opened (an item's, Discard's) is the live
+  # document's: stepping into a read-only view puts it away, so the form is
+  # not handed it back on the way out (#26980).
+  describe "a dialog left open over the live form" do
+    setup c do
+      n = System.unique_integer([:positive])
+      quote_type = "rvdq#{n}"
+      type = "rvd#{n}"
+
+      for schema <- [
+            %{
+              "name" => quote_type,
+              "kind" => "object",
+              "title" => "Quote",
+              "fields" => [
+                %{"name" => "quote", "type" => "text"},
+                %{"name" => "author", "title" => "Author", "type" => "string"}
+              ]
+            },
+            %{
+              "name" => type,
+              "title" => "Dialogs #{n}",
+              "visibility" => "public",
+              "fields" => [
+                %{"name" => "title", "title" => "Title", "type" => "string"},
+                %{
+                  "name" => "notes",
+                  "type" => "richText",
+                  "format" => "portableText",
+                  "blocks" => %{"of" => [%{"name" => quote_type}]}
+                }
+              ]
+            }
+          ] do
+        {:ok, _} = Content.upsert_schema(schema, @dataset)
+      end
+
+      key = "qqqqqqqqqqq1"
+      notes = [%{"_type" => quote_type, "_key" => key, "quote" => "To be", "author" => "Ann"}]
+      id = "rvd-#{n}"
+
+      {:ok, _} =
+        Content.create_document(
+          type,
+          %{"doc_id" => id, "title" => "v1", "content" => %{"notes" => notes}},
+          @dataset
+        )
+
+      {:ok, _} = Content.publish_document(id, type, @dataset)
+
+      {:ok, _} =
+        Content.upsert_document(
+          type,
+          %{"doc_id" => Content.draft_id(id), "title" => "v2", "content" => %{"notes" => notes}},
+          @dataset
+        )
+
+      rev =
+        id
+        |> Content.list_revisions(type, @dataset, limit: 10)
+        |> Enum.find(&(&1.action == "publish"))
+
+      {:ok, live: "#{c.base}/#{type};#{id}" <> @history, rev: rev.id, key: key}
+    end
+
+    defp open_dialogs!(view, key) do
+      item = ~s(#bp-object-dialog[role="dialog"][data-object-key="#{key}"])
+      BarkparkWeb.EditorPost.push(view, "pt-block-open", %{"field" => "notes", "key" => key})
+      assert has_element?(view, item), "the item's dialog must open over the live form"
+      BarkparkWeb.EditorPost.press(view, "discard-draft", %{})
+      assert has_element?(view, ~s([data-desk-dialog="discard"]))
+      item
+    end
+
+    defp back_dismissed!(view, live, item) do
+      render_patch(view, live)
+      render_async(view, 5_000)
+      assert has_element?(view, "[data-pane-editing] #editor-form")
+      refute has_element?(view, "[data-pane-editing] [data-desk-revision-form]")
+      refute has_element?(view, item), "the item's dialog came back over the live form"
+      refute has_element?(view, ~s([data-desk-dialog="discard"])), "Discard came back"
+    end
+
+    test "a picked History row puts it away, and back on the live form it stays away", c do
+      view = open(c, c.live |> String.replace_prefix(c.base <> "/", ""))
+      item = open_dialogs!(view, c.key)
+
+      render_patch(view, c.live <> ",rev=#{c.rev}")
+      render_async(view, 5_000)
+      assert has_element?(view, "[data-pane-editing] [data-desk-revision-form]")
+      refute has_element?(view, item)
+      refute has_element?(view, ~s([data-desk-dialog="discard"]))
+
+      back_dismissed!(view, c.live, item)
+    end
+
+    test "the published view puts it away, and back on the live form it stays away", c do
+      view = open(c, c.live |> String.replace_prefix(c.base <> "/", ""))
+      item = open_dialogs!(view, c.key)
+
+      render_patch(view, c.live <> "?perspective=published")
+      render_async(view, 5_000)
+      assert has_element?(view, "[data-pane-editing] [data-desk-published-form]")
+      refute has_element?(view, item)
+      refute has_element?(view, ~s([data-desk-dialog="discard"]))
+
+      back_dismissed!(view, c.live, item)
+    end
+  end
+
   defp sheet_rows(doc_id) do
     import Ecto.Query
 
