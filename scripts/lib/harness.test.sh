@@ -110,7 +110,7 @@ else fail "6.4 TMP '$TP' survived the script"; fi
 # The read-only fixture: a 444 file in a 555 dir in a 555 dir. A plain
 # `rm -rf` cannot remove it, which the control (6.5) proves on a twin before
 # 6.6 trusts the cleanup. Root ignores modes, so there the control is skipped.
-RO_FIXTURE='mkdir -p "$TMP/locked/deep" && echo x >"$TMP/locked/deep/f" && chmod 444 "$TMP/locked/deep/f" && chmod 555 "$TMP/locked/deep" "$TMP/locked"'
+RO_FIXTURE='[ -n "${TMP:-}" ] && [ -d "$TMP" ] || { echo "FAIL: tmpdir creation failed" >&2; exit 1; } && mkdir -p "$TMP/locked/deep" && echo x >"$TMP/locked/deep/f" && chmod 444 "$TMP/locked/deep/f" && chmod 555 "$TMP/locked/deep" "$TMP/locked"'
 if [ "$(id -u)" = 0 ]; then
   echo "  skip 6.5 running as root: file modes do not bind, the control cannot fail"
 else
@@ -137,6 +137,11 @@ TP="$(cat "$WORK/tmp_own_trap.fd3")"
 if [ -n "$TP" ] && [ ! -e "$TP" ] && grep -qx "own cleanup ran" "$WORK/tmp_own_trap.err"; then
   pass "6.9 a caller's own EXIT trap can call harness_cleanup and TMP is still removed"
 else fail "6.9 own-trap cleanup: TMP '$TP' exists=$([ -e "$TP" ] && echo yes || echo no)"; fi
+
+probe tmp_fail 'TMPDIR="$WORK/no/such/dir" harness_tmpdir p; echo "rc=$? tmp=${TMP:-} trap=$(trap -p EXIT)" >&3'
+same "6.11 harness_tmpdir returns 1 when mktemp fails: TMP unset, no EXIT trap" "$WORK/tmp_fail.fd3" 'rc=1 tmp= trap=\n'
+if grep -q "harness_tmpdir: mktemp -d failed" "$WORK/tmp_fail.err"; then pass "6.12 that failure is loud on stderr"
+else fail "6.12 no stderr from failed harness_tmpdir: $(cat "$WORK/tmp_fail.err")"; fi
 
 probe cleanup_noop 'harness_cleanup' 'echo "rc=$?" >&3'
 same "6.10 harness_cleanup with no TMP is a no-op that returns 0" "$WORK/cleanup_noop.fd3" 'rc=0\n'

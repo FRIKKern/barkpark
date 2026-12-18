@@ -49,11 +49,16 @@ harness_cleanup() {
 }
 
 harness_tmpdir() {
+  local t
   if [ -n "${1:-}" ]; then
-    TMP="$(mktemp -d "${TMPDIR:-/tmp}/$1.XXXXXX")"
+    t="$(mktemp -d "${TMPDIR:-/tmp}/$1.XXXXXX")"
   else
-    TMP="$(mktemp -d)"
+    t="$(mktemp -d)"
+  fi || { echo "harness_tmpdir: mktemp -d failed" >&2; return 1; }
+  if [ -z "$t" ] || [ ! -d "$t" ]; then
+    echo "harness_tmpdir: mktemp -d gave no directory ('$t')" >&2; return 1
   fi
+  TMP="$t"
   trap harness_cleanup EXIT
 }
 

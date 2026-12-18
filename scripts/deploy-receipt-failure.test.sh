@@ -66,6 +66,7 @@ assert_rc()   { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1 (rc=$2, want $3)"
 assert_rc_ne(){ if [ "$2" != "$3" ]; then ok "$1"; else bad "$1 (rc=$2, must not be $3)"; fi; }
 
 harness_tmpdir deploy-receipt
+[ -n "${TMP:-}" ] && [ -d "$TMP" ] || { echo "FAIL: tmpdir creation failed" >&2; exit 1; }
 ROOT="$TMP"
 
 # ── The stub PATH ────────────────────────────────────────────────────────────
