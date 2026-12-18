@@ -566,11 +566,20 @@
   // the document header is asked to take the focus, as after a search hit:
   // the root layout's `bp:focus-doc-header` focuses it only while focus is
   // on <body>. An input that stays, or a key or press meanwhile, ends it.
-  function leave() {
+  function leave(event) {
     var form = document.getElementById("editor-form");
     var active = document.activeElement;
     flush();
     if (!form || !active || !form.contains(active)) return;
+    // Back to the list removes the header too. Keep the selected document's
+    // row id across the patch, which may replace the link itself.
+    var nav = event.detail;
+    var desk = form.closest("#desk-panes");
+    var rowId;
+    if (desk && nav && nav.pop && nav.direction === "backward") {
+      var rows = desk.querySelectorAll('a[data-desk-row][data-desk-opens="doc"][aria-current="true"]');
+      if (rows.length) rowId = rows[rows.length - 1].id;
+    }
     var moved = false;
     var move = function () {
       moved = true;
@@ -581,7 +590,7 @@
     var wait = function () {
       if (moved) return;
       if (!active.isConnected) {
-        window.dispatchEvent(new CustomEvent("phx:bp:focus-doc-header"));
+        window.dispatchEvent(new CustomEvent("phx:bp:focus-doc-header", { detail: { rowId: rowId } }));
       } else if (Date.now() < until) {
         setTimeout(wait, 50);
         return;

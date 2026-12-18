@@ -10,10 +10,11 @@
 // jsdom. A `blur` listener on each input stands in for LiveView's.
 //
 // Run: node ../paper-editor-host-tests/__editor_form_leave.test.mjs
+import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import { JSDOM } from "./jsdom.mjs";
 
-const dom = new JSDOM("<!doctype html><html><body></body></html>", { url: "http://localhost/" });
+const dom = new JSDOM("<!doctype html><html><body></body></html>", { url: "http://localhost/", runScripts: "outside-only" });
 const { window } = dom;
 for (const name of ["document", "Element", "Event", "CustomEvent", "MouseEvent", "HTMLElement", "Node", "MutationObserver"]) {
   globalThis[name] = window[name];
@@ -171,6 +172,46 @@ await check("with nothing waiting a press does nothing", () => {
   click(document.getElementById("row"));
   fire("phx:page-loading-start");
   assert.deepEqual(blurred, []);
+});
+
+// Run the layout's actual focus listener alongside the form leave handler.
+const layout = readFileSync(new URL("../../lib/barkpark_web/layouts/root.html.heex", import.meta.url), "utf8");
+const start = layout.indexOf('window.addEventListener("phx:bp:focus-doc-header"');
+assert.ok(start > 0);
+window.eval(layout.slice(start, layout.indexOf("\n    });", start) + "\n    });".length));
+
+function backFromField() {
+  document.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Tab", bubbles: true }));
+  document.body.innerHTML = `
+    <div id="desk-panes">
+      <section><a href="#other" data-desk-row>Fjorden</a>
+        <a id="fjellet-open" href="#fjellet" data-desk-row data-desk-opens="doc" aria-current="true">Fjellet</a>
+      </section>
+      <section class="dk-edit" data-pane-editing>
+        <form id="editor-form"><input phx-debounce="300"></form>
+      </section>
+    </div>`;
+  const input = document.querySelector("input");
+  input.focus();
+  input.value = "edit";
+  edit(input);
+  window.dispatchEvent(new window.CustomEvent("phx:navigate", { detail: { pop: true, direction: "backward" } }));
+  document.querySelector("[data-pane-editing]").remove();
+  document.getElementById("fjellet-open").outerHTML = '<a id="fjellet-open" href="#fjellet" data-desk-row>Fjellet</a>';
+}
+
+await check("Back from a field to the list focuses the document's redrawn row", async () => {
+  backFromField();
+  await sleep(120);
+  assert.equal(document.activeElement.id, "fjellet-open", document.activeElement.tagName);
+});
+
+await check("Back to another document prefers its header over the row", async () => {
+  backFromField();
+  document.getElementById("desk-panes").insertAdjacentHTML("beforeend",
+    '<section class="dk-edit" data-pane-editing><div data-focus-doc-header class="pane-header" tabindex="-1">Fjorden</div></section>');
+  await sleep(120);
+  assert.equal(document.activeElement.textContent, "Fjorden");
 });
 
 window.close();
