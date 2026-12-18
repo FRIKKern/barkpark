@@ -16,10 +16,12 @@ defmodule BarkparkWeb.ScopedAdminTokenRouteCoverageTest do
              {:get, "/v1/data/search/:dataset/insights"},
              {:get, "/v1/data/search/:dataset/synonyms"},
              {:post, "/v1/data/search/:dataset/synonyms"},
+             {:post, "/v1/data/search/:dataset/synonyms/import"},
              {:delete, "/v1/data/search/:dataset/synonyms/:id"},
              {:get, "/v1/media/:dataset/search/insights"},
              {:get, "/v1/media/:dataset/search/synonyms"},
              {:post, "/v1/media/:dataset/search/synonyms"},
+             {:post, "/v1/media/:dataset/search/synonyms/import"},
              {:delete, "/v1/media/:dataset/search/synonyms/:id"}
            ])
 

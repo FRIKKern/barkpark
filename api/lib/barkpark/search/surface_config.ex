@@ -19,12 +19,15 @@ defmodule Barkpark.Search.SurfaceConfig do
     field :typo_policy, :map, default: %{}
     field :zero_hit_strategy, :string, default: "drop_tokens"
     field :highlight_fields, {:array, :string}, default: []
+    # #23006: a query word that is a part of a decompound rule also matches
+    # the compound (`bok` → `barnebok`). Off unless a surface turns it on.
+    field :decompound, :boolean, default: false
 
     timestamps(type: :utc_datetime_usec)
   end
 
-  # Only these four are settable from a caller PUT; surface + scope are server-set.
-  @castable [:searchable_fields, :typo_policy, :zero_hit_strategy, :highlight_fields]
+  # Only these are settable from a caller PUT; surface + scope are server-set.
+  @castable [:searchable_fields, :typo_policy, :zero_hit_strategy, :highlight_fields, :decompound]
 
   # The recovery strategies `Barkpark.Search.QueryPipeline` actually implements.
   # Anything else used to be STORED and then behave like "none": `try_drop_tokens/5`

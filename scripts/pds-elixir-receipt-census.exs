@@ -1316,6 +1316,7 @@ defmodule PDS.Census do
     {:post, "/v1/data/schedules/:dataset/:schedule_id/resume", "BarkparkWeb.ScheduleController", :resume, :status_only_receipt},
     {:post, "/v1/data/search/:dataset/synonyms", "BarkparkWeb.SearchController", :create_search_synonym, :status_only_receipt},
     {:post, "/v1/data/search/:dataset/synonyms/promote", "BarkparkWeb.SearchController", :promote_search_synonym, :status_only_receipt},
+    {:post, "/v1/data/search/:dataset/synonyms/import", "BarkparkWeb.SearchController", :import_search_synonyms, :status_only_receipt},
     {:post, "/v1/fleet/support-tokens", "BarkparkWeb.FleetSupportTokenController", :create, :status_only_receipt},
     {:post, "/v1/media/:dataset/:id/checkout", "BarkparkWeb.V1.MediaController", :checkout, :status_only_receipt},
     {:post, "/v1/media/:dataset/:id/undo-checkout", "BarkparkWeb.V1.MediaController", :undo_checkout, :status_only_receipt},
@@ -1325,6 +1326,7 @@ defmodule PDS.Census do
     {:post, "/v1/media/:dataset/processing/:id/callback", "BarkparkWeb.V1.MediaProcessingController", :callback, :status_only_receipt},
     {:post, "/v1/media/:dataset/search/synonyms", "BarkparkWeb.V1.MediaController", :create_search_synonym, :status_only_receipt},
     {:post, "/v1/media/:dataset/search/synonyms/promote", "BarkparkWeb.V1.MediaController", :promote_search_synonym, :status_only_receipt},
+    {:post, "/v1/media/:dataset/search/synonyms/import", "BarkparkWeb.V1.MediaController", :import_search_synonyms, :status_only_receipt},
     {:post, "/v1/media/:dataset/upload", "BarkparkWeb.V1.MediaController", :upload, :status_only_receipt},
     {:post, "/v1/plugins/ecosystem-panel/snapshot", "BarkparkWeb.EcosystemPanelSnapshotController", :create, :status_only_receipt},
     {:post, "/v1/plugins/tickets/keys", "BarkparkWeb.TicketKeysController", :create, :status_only_receipt},
@@ -1401,12 +1403,14 @@ defmodule PDS.Census do
     {:post, "/w/:workspace_slug/p/:project_slug/v1/data/schedules/:dataset/:schedule_id/pause", "BarkparkWeb.ScheduleController", :pause, :status_only_receipt},
     {:post, "/w/:workspace_slug/p/:project_slug/v1/data/schedules/:dataset/:schedule_id/resume", "BarkparkWeb.ScheduleController", :resume, :status_only_receipt},
     {:post, "/w/:workspace_slug/p/:project_slug/v1/data/search/:dataset/synonyms", "BarkparkWeb.SearchController", :create_search_synonym, :status_only_receipt},
+    {:post, "/w/:workspace_slug/p/:project_slug/v1/data/search/:dataset/synonyms/import", "BarkparkWeb.SearchController", :import_search_synonyms, :status_only_receipt},
     {:post, "/w/:workspace_slug/p/:project_slug/v1/media/:dataset/:id/checkout", "BarkparkWeb.V1.MediaController", :checkout, :status_only_receipt},
     {:post, "/w/:workspace_slug/p/:project_slug/v1/media/:dataset/:id/undo-checkout", "BarkparkWeb.V1.MediaController", :undo_checkout, :status_only_receipt},
     {:post, "/w/:workspace_slug/p/:project_slug/v1/media/:dataset/collections", "BarkparkWeb.V1.MediaCollectionsController", :create, :status_only_receipt},
     {:post, "/w/:workspace_slug/p/:project_slug/v1/media/:dataset/collections/:id/members", "BarkparkWeb.V1.MediaCollectionsController", :add_member, :status_only_receipt},
     {:post, "/w/:workspace_slug/p/:project_slug/v1/media/:dataset/collections/:id/share", "BarkparkWeb.V1.MediaCollectionsController", :share, :status_only_receipt},
     {:post, "/w/:workspace_slug/p/:project_slug/v1/media/:dataset/search/synonyms", "BarkparkWeb.V1.MediaController", :create_search_synonym, :status_only_receipt},
+    {:post, "/w/:workspace_slug/p/:project_slug/v1/media/:dataset/search/synonyms/import", "BarkparkWeb.V1.MediaController", :import_search_synonyms, :status_only_receipt},
     {:post, "/w/:workspace_slug/p/:project_slug/v1/media/:dataset/upload", "BarkparkWeb.V1.MediaController", :upload, :status_only_receipt},
     {:post, "/w/:workspace_slug/p/:project_slug/v1/plugins/ecosystem-panel/snapshot", "BarkparkWeb.EcosystemPanelSnapshotController", :create, :status_only_receipt},
     {:post, "/w/:workspace_slug/p/:project_slug/v1/plugins/tickets/keys", "BarkparkWeb.TicketKeysController", :create, :status_only_receipt},
@@ -1821,18 +1825,18 @@ defmodule PDS.Census do
     %{
       key: {"api/lib/barkpark_web/controllers/search_controller.ex",
             "BarkparkWeb.SearchController.delete_search_synonym/2", "57054890", "120063507"},
-      basis_spans: [{713, 738}],
+      basis_spans: [{722, 747}],
       basis_token: "no failure reaches this receipt",
       class: "CATCH-ALL-TO-SUCCESS",
       confirmation: "declared",
       basis:
-        "the in-code ruling at :713-738, added by #18899 — three stated grounds, of which " <>
-          "the token anchors the third: `NO FAILURE REACHES THIS RECEIPT` on :730. " <>
+        "the in-code ruling at :722-747, added by #18899 — three stated grounds, of which " <>
+          "the token anchors the third: `NO FAILURE REACHES THIS RECEIPT` on :739. " <>
           "RE-ANCHORED off :440-465 on task-3623955d22974d71 by +160 lines of search " <>
           "parameter parsing (match, suggest, facet, filter) above it, and off :600-625 " <>
           "on task-5ddc3e08684f0d48 by +41 lines (order), and off :641-666 on " <>
           "task-3bbf99d2bce8ee51 by +44 (collapse), and off :685-710 by +18 (insights), " <>
-          "and off :703-728 by +10 (workspace-scoped settings, #23081).",
+          "and off :703-728 by +10 (#23081), and off :713-738 by +9 (#23006).",
       why:
         "the arm fires and this row withholds the finding. The `_ws_id` head is NOT a " <>
           "failure sink: it is the non-nil half of the two-way split on token_workspace_id/1 " <>
@@ -1845,13 +1849,13 @@ defmodule PDS.Census do
     %{
       key: {"api/lib/barkpark_web/controllers/v1/media_controller.ex",
             "BarkparkWeb.V1.MediaController.delete_search_synonym/2", "57054890", "20252134"},
-      basis_spans: [{227, 252}],
+      basis_spans: [{235, 260}],
       basis_token: "no failure reaches this receipt",
       class: "CATCH-ALL-TO-SUCCESS",
       confirmation: "declared",
       basis:
-        "the in-code ruling at :227-252, added by #18899 — the `media` surface twin of the " <>
-          "search_controller row above, token `NO FAILURE REACHES THIS RECEIPT` on :245.",
+        "the in-code ruling at :235-260, added by #18899 — the `media` surface twin of the " <>
+          "search_controller row above, token `NO FAILURE REACHES THIS RECEIPT` on :253 (+8, #23006).",
       why:
         "the arm fires and this row withholds the finding, for the reason its twin states: " <>
           "same split, same @spec'd delete, same 404 beside the receipt. TWO ROWS, NOT ONE " <>

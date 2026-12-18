@@ -63,7 +63,8 @@ defmodule Barkpark.Search.SurfaceConfigs do
     # in the pipeline (kept only if it returns more hits). Distinct from the
     # zero-hit recovery path. See QueryPipeline.search_documents/5.
     "low_hit_threshold" => 3,
-    "highlight_fields" => ["title"]
+    "highlight_fields" => ["title"],
+    "decompound" => false
   }
 
   @default_media %{
@@ -80,7 +81,8 @@ defmodule Barkpark.Search.SurfaceConfigs do
       "similarity_threshold_relaxed" => 0.15
     },
     "zero_hit_strategy" => "drop_tokens",
-    "highlight_fields" => ["title", "original_name", "filename"]
+    "highlight_fields" => ["title", "original_name", "filename"],
+    "decompound" => false
   }
 
   @spec get(String.t(), String.t(), binary() | nil) :: map()
@@ -172,7 +174,16 @@ defmodule Barkpark.Search.SurfaceConfigs do
           defaults["highlight_fields"]
     }
 
-    case get_row(surface, scope, workspace_id) do
+    row = get_row(surface, scope, workspace_id)
+    # `false` is a value here, so `||` cannot pick it: an omitted key keeps the
+    # row's current setting instead of switching decompounding off.
+    merged =
+      case Enum.find(["decompound", :decompound], &Map.has_key?(attrs, &1)) do
+        nil -> Map.put(merged, :decompound, (row && row.decompound) || false)
+        key -> Map.put(merged, :decompound, Map.get(attrs, key))
+      end
+
+    case row do
       nil ->
         insert_config(surface, scope, merged, workspace_id)
 
@@ -310,7 +321,8 @@ defmodule Barkpark.Search.SurfaceConfigs do
       "searchable_fields" => normalize_fields(row.searchable_fields),
       "typo_policy" => row.typo_policy || %{},
       "zero_hit_strategy" => row.zero_hit_strategy || "drop_tokens",
-      "highlight_fields" => row.highlight_fields || []
+      "highlight_fields" => row.highlight_fields || [],
+      "decompound" => row.decompound == true
     }
   end
 

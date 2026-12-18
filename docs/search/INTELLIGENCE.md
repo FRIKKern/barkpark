@@ -33,9 +33,9 @@ rollups: `Barkpark.Search.Crystallizer`.
 | **crystal** | Day/week/month aggregate | Popular query + filter fingerprint |
 | **merge pattern** | Refinement transition | `zero_to_hit`, `facet_add` |
 
-Schemas: `Barkpark.Search.{Event, Crystal, MergePattern, Synonym}` (synonym map
-+ candidates, Phase 4). The plural `Barkpark.Search.Synonyms` is the CONTEXT module,
-not a schema — the Ecto schema over `search_synonyms` is the singular `Synonym`.
+Schemas: `Barkpark.Search.{Event, Crystal, MergePattern, Synonym}`; `Synonyms` is the
+context. `decompound` rows split a compound (`barnebok` = `barne bok`): a surface
+with `decompound` on finds it for `bok`.
 
 ## Adapters
 
@@ -63,6 +63,7 @@ see `docs/api-v1.md` §1a.
 | `GET …/search/:dataset/insights` | admin | Crystals, merge patterns, hints, synonymCandidates |
 | `GET …/search/:dataset/synonyms` | admin | List synonym map |
 | `POST …/search/:dataset/synonyms` | admin | Create synonym |
+| `POST …/search/:dataset/synonyms/import` | admin | Bulk CSV/JSON import |
 | `DELETE …/search/:dataset/synonyms/:id` | admin | Delete synonym |
 
 `?perspective=` on document search means what it means on the query and doc

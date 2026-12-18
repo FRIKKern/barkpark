@@ -18,7 +18,7 @@ defmodule BarkparkWeb.V1.MediaController do
   alias BarkparkWeb.AnonPerspective
   alias BarkparkWeb.MediaVisibilityCopy
   alias BarkparkWeb.Plugs.RequireWritePermission
-  alias BarkparkWeb.SearchIntel
+  alias BarkparkWeb.{SearchIntel, SearchRulesImport}
 
   import BarkparkWeb.ParamCoercion, only: [bin: 1]
   import BarkparkWeb.ScopeHelpers, only: [scope_opts: 1]
@@ -163,6 +163,14 @@ defmodule BarkparkWeb.V1.MediaController do
           {:error, %Ecto.Changeset{} = changeset} ->
             validation_error(conn, changeset)
         end
+    end
+  end
+
+  # Bulk synonyms + decompound rules from a CSV or JSON file (#23006).
+  def import_search_synonyms(conn, %{"dataset" => dataset} = params) do
+    case token_workspace_id(conn) do
+      nil -> nil_workspace_write_error(conn)
+      _ws_id -> SearchRulesImport.respond(conn, "media", dataset, params, workspace_id(conn))
     end
   end
 

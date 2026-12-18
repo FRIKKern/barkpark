@@ -539,6 +539,10 @@ defmodule BarkparkWeb.RequireAdminRouteCensusTest do
       {:tenant_bound, "token_workspace_id", "D58/D71 fail-closed before Synonyms.create/4."},
     {:post, "/v1/data/search/:dataset/synonyms/promote"} =>
       {:tenant_bound, "token_workspace_id", "D58/D71 fail-closed before Synonyms.promote/4."},
+    {:post, "/v1/data/search/:dataset/synonyms/import"} =>
+      {:tenant_bound, "explicit_workspace_id",
+       "D58/D71 fail-closed (the token's workspace on the flat tree) before RulesImport.run/5, " <>
+         "which writes only the derived workspace's rows."},
     {:delete, "/v1/data/search/:dataset/synonyms/:id"} =>
       {:tenant_bound, "token_workspace_id",
        "Synonyms.delete/4 additionally refuses a row whose workspace_id is a DIFFERENT " <>
@@ -625,6 +629,8 @@ defmodule BarkparkWeb.RequireAdminRouteCensusTest do
       {:tenant_bound, "token_workspace_id", "D58/D71 fail-closed before Synonyms.create/4."},
     {:post, "/v1/media/:dataset/search/synonyms/promote"} =>
       {:tenant_bound, "token_workspace_id", "D58/D71 fail-closed before Synonyms.promote/4."},
+    {:post, "/v1/media/:dataset/search/synonyms/import"} =>
+      {:tenant_bound, "token_workspace_id", "D58/D71 fail-closed before RulesImport.run/5."},
     {:delete, "/v1/media/:dataset/search/synonyms/:id"} =>
       {:tenant_bound, "token_workspace_id",
        "Synonyms.delete/4 refuses a row belonging to a different workspace."}

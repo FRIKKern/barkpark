@@ -3118,12 +3118,9 @@ defmodule BarkparkWeb.Router do
     post("/access", AccessController, :mint)
   end
 
-  # search-surface-config settings — per-workspace attributed (charter D45/D49).
-  # These two routes run the bespoke admin pipeline that derives the caller's
-  # OWN workspace before the admin gate, so a shared dataset slug no longer means
-  # a shared config row. The sibling insights/synonyms routes below run the SAME
-  # bespoke pipeline (charter D85/D86 — repoint) so their reads and writes land
-  # on the caller's own workspace instead of collapsing to Default.
+  # search settings — per-workspace (charter D45/D49): the admin pipeline derives
+  # the caller's OWN workspace first, so a shared dataset slug never shares a
+  # config row. insights/synonyms below ride the same pipeline (D85/D86).
   scope "/v1/data", BarkparkWeb do
     pipe_through(:flat_admin_api)
 
@@ -3131,13 +3128,10 @@ defmodule BarkparkWeb.Router do
     put("/search/:dataset/settings", SearchController, :update_search_settings)
   end
 
-  # insights + synonyms — per-workspace attributed (charter D85/D86). Repointed
-  # off `[:api, :require_admin]` (which ran AssignDefaultScope with NO
-  # DeriveWorkspaceFromToken → collapsed every caller to Default) onto the
-  # bespoke `:flat_admin_api` pipeline: DeriveWorkspaceFromToken (fail-
-  # SOFT) runs before AssignDefaultScope, so a workspace-bound admin token
-  # resolves ITS workspace while a nil-workspace token still falls through to
-  # Default/global (READs stay global-legacy by D59 — never over-blocked).
+  # insights + synonyms — per-workspace (charter D85/D86): `:flat_admin_api`
+  # runs DeriveWorkspaceFromToken (fail-SOFT) before AssignDefaultScope, so a
+  # workspace-bound admin token resolves ITS workspace; a nil-workspace token
+  # falls through to Default/global (READs stay global-legacy by D59).
   scope "/v1/data", BarkparkWeb do
     pipe_through(:flat_admin_api)
 
@@ -3146,6 +3140,7 @@ defmodule BarkparkWeb.Router do
     get("/search/:dataset/synonyms/preview", SearchController, :preview_search_synonym)
     post("/search/:dataset/synonyms", SearchController, :create_search_synonym)
     post("/search/:dataset/synonyms/promote", SearchController, :promote_search_synonym)
+    post("/search/:dataset/synonyms/import", SearchController, :import_search_synonyms)
     delete("/search/:dataset/synonyms/:id", SearchController, :delete_search_synonym)
   end
 
@@ -3628,10 +3623,8 @@ defmodule BarkparkWeb.Router do
     put("/:dataset/search/settings", V1.MediaController, :update_search_settings)
   end
 
-  # media insights + synonyms — per-workspace attributed (charter D85/D86),
-  # repointed onto the same bespoke `:flat_admin_api` pipeline as the
-  # documents block above so a workspace-bound admin token resolves ITS workspace
-  # instead of collapsing to Default; a nil-workspace token still falls through.
+  # media insights + synonyms — per-workspace (charter D85/D86), on the same
+  # `:flat_admin_api` pipeline as the documents block above.
   scope "/v1/media", BarkparkWeb do
     pipe_through(:flat_admin_api)
 
@@ -3640,6 +3633,7 @@ defmodule BarkparkWeb.Router do
     get("/:dataset/search/synonyms/preview", V1.MediaController, :preview_search_synonym)
     post("/:dataset/search/synonyms", V1.MediaController, :create_search_synonym)
     post("/:dataset/search/synonyms/promote", V1.MediaController, :promote_search_synonym)
+    post("/:dataset/search/synonyms/import", V1.MediaController, :import_search_synonyms)
     delete("/:dataset/search/synonyms/:id", V1.MediaController, :delete_search_synonym)
   end
 
@@ -4056,6 +4050,7 @@ defmodule BarkparkWeb.Router do
     get("/v1/data/search/:dataset/insights", SearchController, :search_insights)
     get("/v1/data/search/:dataset/synonyms", SearchController, :search_synonyms)
     post("/v1/data/search/:dataset/synonyms", SearchController, :create_search_synonym)
+    post("/v1/data/search/:dataset/synonyms/import", SearchController, :import_search_synonyms)
     delete("/v1/data/search/:dataset/synonyms/:id", SearchController, :delete_search_synonym)
   end
 
@@ -4250,6 +4245,7 @@ defmodule BarkparkWeb.Router do
     get("/v1/media/:dataset/search/synonyms", V1.MediaController, :search_synonyms)
     post("/v1/media/:dataset/search/synonyms", V1.MediaController, :create_search_synonym)
     delete("/v1/media/:dataset/search/synonyms/:id", V1.MediaController, :delete_search_synonym)
+    post("/v1/media/:dataset/search/synonyms/import", V1.MediaController, :import_search_synonyms)
   end
 
   # Scoped v1 media — public reads.

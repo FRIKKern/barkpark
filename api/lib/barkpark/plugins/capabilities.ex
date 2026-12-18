@@ -2204,16 +2204,8 @@ defmodule Barkpark.Plugins.Capabilities do
         default_output: "minimal",
         scoped_prefix: "/w/:workspace_slug/p/:project_slug"
       ),
-      # ── media search-surface config + synonyms (task-b1801ed5c86d2e2e). Nine
-      # routes under /v1/media/:dataset/search/* had zero commands — settings,
-      # insights, synonyms (list/create/promote/preview/delete) and interaction
-      # all rode the `media` noun with no verb at all. settings/insights/
-      # synonyms sit behind `:flat_admin_api` (RequireAdmin) -> tier "admin",
-      # matching the documents-search block below; search-interaction rides
-      # bare `:api` -> "none", same as `media.suggest`/`media.search`.
-      # `scoped_prefix` is set ONLY where router.ex actually mounts a
-      # `/w/:workspace_slug/p/:project_slug` mirror — settings, synonym-preview
-      # and promote have none.
+      # ── media search config + synonyms (task-b1801ed5c86d2e2e): tiers and
+      # `scoped_prefix` follow the same rule as the /v1/data/search block below.
       # ── paper masters over HTTP (task-2dc7b441443f3aaf). Member token,
       # scoped `/w/:workspace_slug/p/:project_slug` — the same checks the
       # Studio canvas's save/insert/pin/detach events get in-process
@@ -2360,11 +2352,9 @@ defmodule Barkpark.Plugins.Capabilities do
         scoped_prefix: "/w/:workspace_slug/p/:project_slug"
       ),
       # ── paper access trail (edit-on-the-link slice 4, task-e99a8e946f80f52c).
-      # Behind `:flat_admin_api` (RequireToken + RequireAdmin) -> tier "admin",
-      # the same pipeline the media/documents search-config blocks below ride.
-      # No `scoped_prefix`: router.ex mounts no
-      # /w/:workspace_slug/p/:project_slug mirror for it — the workspace is
-      # derived from the token by DeriveWorkspaceFromToken instead.
+      # `:flat_admin_api` (RequireToken + RequireAdmin) -> tier "admin". No
+      # `scoped_prefix`: no /w/…/p/… mirror; DeriveWorkspaceFromToken picks the
+      # workspace from the token.
       core_cmd(
         "paper.access",
         "paper",
@@ -2497,6 +2487,21 @@ defmodule Barkpark.Plugins.Capabilities do
         flags: [flag("kind", "string", "one_way | alt_correction.", default: "one_way")],
         writes: true,
         default_output: "table"
+      ),
+      core_cmd(
+        "media.import-search-synonyms",
+        "media",
+        "import-search-synonyms",
+        "Import media search synonyms and decompound rules from a CSV or JSON file; all or nothing.",
+        "POST",
+        "/v1/media/:dataset/search/synonyms/import",
+        "admin",
+        args: [
+          arg("format", true, "string", "csv | json."),
+          arg("content", true, "string", "The file's text.")
+        ],
+        writes: true,
+        scoped_prefix: "/w/:workspace_slug/p/:project_slug"
       ),
       core_cmd(
         "media.delete-search-synonym",
@@ -2646,16 +2651,9 @@ defmodule Barkpark.Plugins.Capabilities do
         views: agent_views_descriptor(),
         scoped_prefix: "/w/:workspace_slug/p/:project_slug"
       ),
-      # ── search settings / synonyms / insights / suggestions / interaction /
-      # correction / reindex (task-b1801ed5c86d2e2e). `search.query` above was
-      # the ONLY command this whole /v1/data/search/:dataset family had —
-      # twelve sibling routes rode the same noun with zero verbs. Tiers read
-      # off each route's OWN pipeline (docs/cli/manifest.schema.json rule):
-      # bare `[:api, :api_grant_read]` -> "none" (same as search.query),
-      # `[:api, :require_token]` -> "read", `:flat_admin_api` (RequireAdmin)
-      # -> "admin". `scoped_prefix` is set ONLY where router.ex actually
-      # mounts a `/w/:workspace_slug/p/:project_slug` mirror — settings,
-      # synonym-preview, promote and reindex have none.
+      # ── /v1/data/search/:dataset (task-b1801ed5c86d2e2e). Tier = the route's
+      # pipeline: grant_read "none", require_token "read", flat_admin_api "admin";
+      # `scoped_prefix` only where router.ex mounts the /w/…/p/… mirror.
       core_cmd(
         "search.suggestions",
         "search",
@@ -2877,6 +2875,21 @@ defmodule Barkpark.Plugins.Capabilities do
         flags: [flag("kind", "string", "one_way | alt_correction.", default: "one_way")],
         writes: true,
         default_output: "table"
+      ),
+      core_cmd(
+        "search.import-synonyms",
+        "search",
+        "import-synonyms",
+        "Import search synonyms and decompound rules from a CSV or JSON file; all or nothing.",
+        "POST",
+        "/v1/data/search/:dataset/synonyms/import",
+        "admin",
+        args: [
+          arg("format", true, "string", "csv | json."),
+          arg("content", true, "string", "The file's text.")
+        ],
+        writes: true,
+        scoped_prefix: "/w/:workspace_slug/p/:project_slug"
       ),
       core_cmd(
         "search.delete-synonym",

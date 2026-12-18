@@ -4,14 +4,16 @@ defmodule Barkpark.Search.Synonyms do
 
   `one_way` — searching `from` also matches `to`.
   `alt_correction` — `from` and `to` are interchangeable.
+  `decompound` — `from` is a compound, `to` its parts (`Decompounds`); never
+  expanded or offered as a correction here.
   """
 
   import Ecto.Query
   alias Barkpark.Content.Scope
-  alias Barkpark.Search.{Crystal, Crystallizer, MergePattern, Sanitizer, Synonym}
+  alias Barkpark.Search.{Crystal, Crystallizer, Decompounds, MergePattern, Sanitizer, Synonym}
   alias Barkpark.Repo
 
-  @kinds ~w(one_way alt_correction)
+  @kinds ~w(one_way alt_correction decompound)
   @sources ~w(manual auto)
 
   @spec list(String.t(), String.t(), binary() | nil) :: [map()]
@@ -35,9 +37,8 @@ defmodule Barkpark.Search.Synonyms do
     kind = normalize_kind(Map.get(attrs, "kind") || Map.get(attrs, :kind))
     source = normalize_source(Map.get(attrs, "source") || Map.get(attrs, :source))
 
-    if from_q in [nil, ""] or to_q in [nil, ""] do
-      {:error, invalid_changeset("from and to are required")}
-    else
+    with false <- from_q in [nil, ""] or to_q in [nil, ""],
+         {:ok, to_q} <- rule_target(kind, from_q, to_q) do
       %Synonym{}
       |> Synonym.changeset(
         %{
@@ -57,8 +58,21 @@ defmodule Barkpark.Search.Synonyms do
         {:ok, row} -> {:ok, synonym_payload(row)}
         error -> error
       end
+    else
+      true -> {:error, invalid_changeset("from and to are required")}
+      {:error, message} -> {:error, invalid_changeset(message)}
     end
   end
+
+  # A decompound rule's `to` is its parts, stored joined by one space.
+  defp rule_target("decompound", from_q, to_q) do
+    case Decompounds.normalize(from_q, to_q) do
+      {:ok, _compound, parts} -> {:ok, Enum.join(parts, " ")}
+      error -> error
+    end
+  end
+
+  defp rule_target(_kind, _from_q, to_q), do: {:ok, to_q}
 
   @spec delete(String.t(), String.t(), String.t(), binary() | nil) :: :ok | {:error, :not_found}
   def delete(id, surface, scope, workspace_id \\ nil)
@@ -114,6 +128,7 @@ defmodule Barkpark.Search.Synonyms do
         from(s in Synonym,
           where:
             s.surface == ^surface and s.scope == ^scope and s.enabled == true and
+              s.kind != "decompound" and
               (s.from_query == ^normalized or
                  (s.kind == "alt_correction" and s.to_query == ^normalized))
         )
@@ -163,6 +178,7 @@ defmodule Barkpark.Search.Synonyms do
         from(s in Synonym,
           where:
             s.surface == ^surface and s.scope == ^scope and s.enabled == true and
+              s.kind != "decompound" and
               (s.from_query in ^normals or
                  (s.kind == "alt_correction" and s.to_query in ^normals)),
           order_by: [asc: s.from_query, asc: s.to_query]
@@ -244,6 +260,7 @@ defmodule Barkpark.Search.Synonyms do
       from(s in Synonym,
         where:
           s.surface == ^surface and s.scope == ^scope and s.enabled == true and
+            s.kind != "decompound" and
             (s.from_query == ^normalized or
                (s.kind == "alt_correction" and s.to_query == ^normalized)),
         order_by: [asc: s.from_query, asc: s.to_query],

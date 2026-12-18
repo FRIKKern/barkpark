@@ -5,6 +5,7 @@ defmodule BarkparkWeb.SearchController do
   alias Barkpark.Content.{CallerContext, SearchIntelligence}
   alias Barkpark.Search.{BodyBound, HitEnvelope, SurfaceConfigs, Synonyms}
   alias BarkparkWeb.{AnonPerspective, ErrorResponse, ReadPerspective, SearchIntel}
+  alias BarkparkWeb.SearchRulesImport
 
   import BarkparkWeb.ScopeHelpers, only: [scope_opts: 1]
   import BarkparkWeb.ParamCoercion, only: [bin: 1]
@@ -661,6 +662,14 @@ defmodule BarkparkWeb.SearchController do
           {:error, %Ecto.Changeset{} = changeset} ->
             validation_error(conn, changeset)
         end
+    end
+  end
+
+  # Bulk synonyms + decompound rules from a CSV or JSON file (#23006).
+  def import_search_synonyms(conn, %{"dataset" => dataset} = params) do
+    case explicit_workspace_id(conn) do
+      nil -> nil_workspace_write_error(conn)
+      _ws_id -> SearchRulesImport.respond(conn, "documents", dataset, params, workspace_id(conn))
     end
   end
 

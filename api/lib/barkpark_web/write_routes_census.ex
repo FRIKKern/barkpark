@@ -191,11 +191,11 @@ defmodule BarkparkWeb.WriteRoutesCensus do
     {Web.SearchController, [:search_interaction, :correction], :search_feedback, :reader, :write},
     {Web.SearchController, [:reindex], :reindex, :bearer, :write},
     {Web.SearchController,
-     ~w(update_search_settings create_search_synonym promote_search_synonym delete_search_synonym)a,
-     :search_configuration, :admin, :write},
+     ~w(update_search_settings create_search_synonym promote_search_synonym delete_search_synonym
+       import_search_synonyms)a, :search_configuration, :admin, :write},
     {Web.V1.MediaController,
-     ~w(update_search_settings create_search_synonym promote_search_synonym delete_search_synonym)a,
-     :media_search_configuration, :admin, :write},
+     ~w(update_search_settings create_search_synonym promote_search_synonym delete_search_synonym
+       import_search_synonyms)a, :media_search_configuration, :admin, :write},
     {Web.V1.MediaController, [:search_interaction], :media_feedback, :reader, :write},
     {Web.MediaController, [:put_blob], :store_blob, :workspace_admin, :write},
     {Web.MediaController, [:upload, :delete], :media_asset, :writer, :write},

@@ -6,6 +6,7 @@ defmodule Barkpark.Search.QueryPipeline do
   alias Barkpark.Content
 
   alias Barkpark.Search.{
+    Decompounds,
     DocumentsRetriever,
     Highlighter,
     QueryParser,
@@ -63,7 +64,7 @@ defmodule Barkpark.Search.QueryPipeline do
     parsed = QueryParser.parse(raw_query)
 
     {parsed, corrected_to} =
-      expand_synonyms(surface, scope, parsed, Keyword.get(opts, :workspace_id))
+      expand_synonyms(surface, scope, parsed, config, Keyword.get(opts, :workspace_id))
 
     {hits, total, recovery, engine_meta, engine_used} =
       case surface do
@@ -119,7 +120,7 @@ defmodule Barkpark.Search.QueryPipeline do
      }}
   end
 
-  defp expand_synonyms(surface, scope, parsed, workspace_id) do
+  defp expand_synonyms(surface, scope, parsed, config, workspace_id) do
     positive = Map.get(parsed, :terms, []) ++ Map.get(parsed, :phrases, [])
 
     if positive == [] do
@@ -131,6 +132,7 @@ defmodule Barkpark.Search.QueryPipeline do
       # Every word's synonyms and the correction in one read (Synonyms.expand_terms/4),
       # not two reads per word.
       {terms_of, corrected_to} = Synonyms.expand_terms(surface, scope, positive, workspace_id)
+      terms_of = add_compounds(terms_of, surface, scope, positive, config, workspace_id)
 
       alternatives =
         Map.new(positive, fn term ->
@@ -150,6 +152,19 @@ defmodule Barkpark.Search.QueryPipeline do
        corrected_to}
     end
   end
+
+  # Decompounding (#23006), when the surface turns it on: a word that is a part
+  # of a compound rule also matches the compound (`bok` → `barnebok`), as one
+  # more alternative of that word.
+  defp add_compounds(terms_of, surface, scope, words, %{"decompound" => true}, workspace_id) do
+    surface
+    |> Decompounds.compounds_for(scope, words, workspace_id)
+    |> Enum.reduce(terms_of, fn {word, compounds}, acc ->
+      Map.update(acc, word, compounds, &(&1 ++ compounds))
+    end)
+  end
+
+  defp add_compounds(terms_of, _surface, _scope, _words, _config, _workspace_id), do: terms_of
 
   defp search_documents(scope, parsed, config, context, opts) do
     filters = Map.get(context, :filters, %{})
