@@ -752,6 +752,40 @@ defmodule BarkparkWeb.Studio.DeskCommentsPanelTest do
     assert has_element?(view, @panel, "A viewer can post")
   end
 
+  test "resolving a saved comment draft reviews its message and resulting state before promotion",
+       c do
+    comment_schema!()
+    id = stored_comment!(c, "excerpt", "Published message")
+    {:ok, live} = Content.get_document(id, "studioComment", "production")
+
+    {:ok, draft} =
+      Content.upsert_document(
+        "studioComment",
+        %{"doc_id" => id, "content" => Map.put(live.content, "message", "Pending message")},
+        "production"
+      )
+
+    view = desk(c)
+    view |> element(@header_button) |> render_click()
+    assert_patch(view)
+    resolve(view, id)
+    assert has_element?(view, "#publish-review [data-field=message] ins", "Pending message")
+    assert has_element?(view, "#publish-review [data-field=state] ins", "resolved")
+    assert {:ok, ^live} = Content.get_document(id, "studioComment", "production")
+    assert {:ok, pending} = Content.get_document(draft.doc_id, "studioComment", "production")
+    assert {pending.rev, pending.content} == {draft.rev, draft.content}
+    BarkparkWeb.PublishReviewTestHelpers.confirm(view)
+
+    {:ok, published} = Content.get_document(id, "studioComment", "production")
+    assert published.content == Map.put(draft.content, "state", "resolved")
+
+    assert {:error, :not_found} =
+             Content.get_document(draft.doc_id, "studioComment", "production")
+
+    assert Repo.get_by!(Content.PublishApproval, published_rev: published.rev).draft_rev ==
+             draft.rev
+  end
+
   test "a viewer sees a resolved draft comment and the member's next publish keeps its state",
        c do
     comment_schema!()

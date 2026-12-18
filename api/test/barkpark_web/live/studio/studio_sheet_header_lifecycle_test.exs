@@ -87,6 +87,21 @@ defmodule BarkparkWeb.Studio.StudioSheetHeaderLifecycleTest do
     doc
   end
 
+  defp editor(conn) do
+    raw = "sheet-editor-" <> Ecto.UUID.generate()
+
+    {:ok, _} =
+      Barkpark.Auth.create_token(
+        raw,
+        "Sheet editor",
+        @dataset,
+        ~w(read write publish),
+        Barkpark.TenancyFixtures.default_workspace_id!()
+      )
+
+    Plug.Test.init_test_session(conn, %{"api_token" => raw})
+  end
+
   defp open!(conn, slug) do
     {:ok, view, html} = live(conn, scoped_studio("/d/#{@dataset}/studio/sheet/#{slug}"))
     {view, with_target(view, "#sheet-grid-#{slug}"), html}
@@ -129,7 +144,7 @@ defmodule BarkparkWeb.Studio.StudioSheetHeaderLifecycleTest do
   test "Publish flushes the session, so the published row carries the cell just typed",
        %{conn: conn} do
     create_sheet!("hdr-publish")
-    {view, _target, _html} = open!(conn, "hdr-publish")
+    {view, _target, _html} = open!(editor(conn), "hdr-publish")
 
     type_pending_cell!(conn, "hdr-publish", "A1", 42)
 
@@ -138,7 +153,10 @@ defmodule BarkparkWeb.Studio.StudioSheetHeaderLifecycleTest do
            "the 60 s debounce should have kept A1 out of the store before Publish"
 
     html =
-      BarkparkWeb.EditorPost.press_on(view, element(view, ~s([data-test-id="sheet-publish"])))
+      BarkparkWeb.PublishReviewTestHelpers.publish_on(
+        view,
+        element(view, ~s([data-test-id="sheet-publish"]))
+      )
 
     assert html =~ "Published sheets are public"
 
@@ -155,11 +173,14 @@ defmodule BarkparkWeb.Studio.StudioSheetHeaderLifecycleTest do
   test "Unpublish keeps the session's cells on the draft and never resurrects the published row",
        %{conn: conn} do
     create_sheet!("hdr-unpub")
-    {view, target, _html} = open!(conn, "hdr-unpub")
+    {view, target, _html} = open!(editor(conn), "hdr-unpub")
     type_cell!(target, "A1", "42")
 
     html =
-      BarkparkWeb.EditorPost.press_on(view, element(view, ~s([data-test-id="sheet-publish"])))
+      BarkparkWeb.PublishReviewTestHelpers.publish_on(
+        view,
+        element(view, ~s([data-test-id="sheet-publish"]))
+      )
 
     assert html =~ ~s(data-test-id="sheet-unpublish")
     refute html =~ ~s(data-test-id="sheet-publish")

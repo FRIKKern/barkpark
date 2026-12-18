@@ -153,7 +153,9 @@ defmodule BarkparkWeb.Studio.ReadOnlySeatWriteGateTest do
       before = snapshot(id)
       {:ok, view, _} = open(user_conn(conn, ws_id, role), id)
 
-      fire(view, unquote(event))
+      if unquote(event) == "publish",
+        do: BarkparkWeb.EditorPost.press(view, "publish"),
+        else: fire(view, unquote(event))
 
       assert snapshot(id) == before
     end

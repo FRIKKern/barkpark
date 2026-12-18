@@ -27,17 +27,18 @@ type publishAnswer struct {
 	body      string
 }
 
-// committedPublishDoor accepts the create and answers every publish with a 500
+// committedPublishDoor answers every atomic batch with a 500
 // marked committed (or not, when committed is false). It records mutation kinds.
 func committedPublishDoor(t *testing.T, committed bool) (*httptest.Server, func() []string) {
 	t.Helper()
 	return committedScriptDoor(t, publishAnswer{status: http.StatusInternalServerError, committed: committed, body: fault500})
 }
 
-// committedScriptDoor accepts the create and answers the Nth publish with
+// committedScriptDoor answers the Nth batch with
 // script[N]; the last answer repeats. It records mutation kinds.
 func committedScriptDoor(t *testing.T, script ...publishAnswer) (*httptest.Server, func() []string) {
 	t.Helper()
+	fixedTaskBirthID(t, "task-950")
 	publishes := 0
 	var mu sync.Mutex
 	var kinds []string
@@ -50,32 +51,21 @@ func committedScriptDoor(t *testing.T, script ...publishAnswer) (*httptest.Serve
 			Mutations []map[string]json.RawMessage `json:"mutations"`
 		}
 		_ = json.NewDecoder(req.Body).Decode(&body)
-		kind := "other"
-		if len(body.Mutations) > 0 {
-			for k := range body.Mutations[0] {
-				kind = k
-			}
-		}
+		assertTaskBatch(t, body.Mutations, "task-950")
+		kind := "publish"
 		mu.Lock()
 		kinds = append(kinds, kind)
 		mu.Unlock()
 		rw.Header().Set("Content-Type", "application/json")
-		switch kind {
-		case "create":
-			_, _ = rw.Write([]byte(`{"results":[{"id":"drafts.task-950","document":{"_id":"drafts.task-950","_draft":true}}]}`))
-		case "publish":
-			mu.Lock()
-			a := script[min(publishes, len(script)-1)]
-			publishes++
-			mu.Unlock()
-			if a.committed {
-				rw.Header().Set("Idempotency-Committed", "true")
-			}
-			rw.WriteHeader(a.status)
-			_, _ = rw.Write([]byte(a.body))
-		default:
-			_, _ = rw.Write([]byte(`{"results":[{"id":"drafts.task-950","operation":"discardDraft"}]}`))
+		mu.Lock()
+		a := script[min(publishes, len(script)-1)]
+		publishes++
+		mu.Unlock()
+		if a.committed {
+			rw.Header().Set("Idempotency-Committed", "true")
 		}
+		rw.WriteHeader(a.status)
+		_, _ = rw.Write([]byte(a.body))
 	}))
 	t.Cleanup(ts.Close)
 	return ts, func() []string {
@@ -192,7 +182,7 @@ func TestTaskCreatePublishCommittedFaultSurvivesLaterBareFaults(t *testing.T) {
 
 // task-4f5bd0d01b878d81 (1). Only a 5xx can be a committed fault. A 4xx is the
 // server refusing the write, so a header on it is ignored: still a refusal
-// (draft discarded, exit generic), never a published receipt.
+// (batch rolled back, exit conflict), never a published receipt.
 func TestTaskCreatePublish4xxCarryingCommittedIsStillARefusal(t *testing.T) {
 	code, so, se, kinds := runCommittedScript(t, "json",
 		publishAnswer{status: http.StatusUnprocessableEntity, committed: true, body: duplicateOfOther422},
@@ -200,11 +190,11 @@ func TestTaskCreatePublish4xxCarryingCommittedIsStillARefusal(t *testing.T) {
 	if code == exitOK {
 		t.Fatalf("a 4xx marked committed was printed as published\nstdout=%s\nstderr=%s", so, se)
 	}
-	if code != exitGeneric {
-		t.Fatalf("exit = %d, want exitGeneric (a refusal)\nstdout=%s\nstderr=%s", code, so, se)
+	if code != exitConflict {
+		t.Fatalf("exit = %d, want exitConflict (a refusal)\nstdout=%s\nstderr=%s", code, so, se)
 	}
-	if !sentDiscard(kinds) {
-		t.Fatalf("a refused publish kept its draft: %v", kinds)
+	if sentDiscard(kinds) {
+		t.Fatalf("a refused batch sent a discard: %v", kinds)
 	}
 	if strings.Contains(se+so, "COMMITTED") {
 		t.Fatalf("a 4xx is called committed:\nstdout=%s\nstderr=%s", so, se)

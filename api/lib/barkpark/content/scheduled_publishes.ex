@@ -37,6 +37,7 @@ defmodule Barkpark.Content.ScheduledPublishes do
   alias Barkpark.Repo
   alias Barkpark.Content
   alias Barkpark.Content.{Broadcast, CallerContext, DraftId, FieldErrors, ScheduledPublish, Scope}
+  alias Barkpark.Content.PublishApproval
   alias Barkpark.Content.Workers.ScheduledPublishWorker
   alias Barkpark.Tenancy.Auth, as: TenancyAuth
 
@@ -45,8 +46,8 @@ defmodule Barkpark.Content.ScheduledPublishes do
   string or a `DateTime`, in the future).
 
   `opts` carries the request scope (`scope_opts/1`): `:caller_context`,
-  `:workspace_id`, `:project_id`. `opts[:draft_rev]` pins the draft revision:
-  the publish then happens only if the draft is still at that rev.
+  `:workspace_id`, `:project_id` and `:publish_approval`. The job is bound to this exact
+  review even if the caller supplied no additional `:draft_rev` precondition.
   """
   def schedule(type, doc_id, dataset, publish_at, opts)
       when is_binary(type) and is_binary(doc_id) and is_binary(dataset) do
@@ -56,7 +57,8 @@ defmodule Barkpark.Content.ScheduledPublishes do
          :ok <- Barkpark.Content.LiveWriteGate.check_seat(opts),
          {:ok, at} <- future_time(publish_at),
          {:ok, draft} <- fetch_draft(doc_id, type, dataset, opts),
-         :ok <- check_pin(draft, Keyword.get(opts, :draft_rev)) do
+         :ok <- check_pin(draft, Keyword.get(opts, :draft_rev)),
+         {:ok, digest} <- PublishApproval.schedule(draft, opts) do
       attrs =
         Map.merge(principal, %{
           workspace_id: workspace_id(opts),
@@ -65,7 +67,8 @@ defmodule Barkpark.Content.ScheduledPublishes do
           type: type,
           doc_id: DraftId.published_id(doc_id),
           publish_at: at,
-          draft_rev: Keyword.get(opts, :draft_rev)
+          draft_rev: draft.rev,
+          approval_digest: digest
         })
 
       Repo.transaction(fn ->
@@ -314,6 +317,8 @@ defmodule Barkpark.Content.ScheduledPublishes do
       {:ok, ctx} ->
         opts = [
           source: :schedule,
+          expected_draft_rev: row.draft_rev,
+          publish_approval: {:scheduled, row.approval_digest},
           user_id: row.acting_user_id,
           caller_context: ctx,
           workspace_id: read_scope(row),
@@ -518,6 +523,9 @@ defmodule Barkpark.Content.ScheduledPublishes do
       {:error, _} -> where(query, [], false)
     end
   end
+
+  defp failure_reason(reason) when reason in [:publish_review_stale, :publish_approval_required],
+    do: "the review is missing or stale. Review the document and schedule it again."
 
   defp failure_reason({:not_found, message}) when is_binary(message), do: message
   defp failure_reason({:rev_mismatch, _}), do: "the draft changed after it was scheduled"

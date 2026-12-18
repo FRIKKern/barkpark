@@ -44,7 +44,7 @@ defmodule BarkparkWeb.Studio.NumberFieldPublishTest do
 
     BarkparkWeb.EditorPost.change(view, %{"doc" => %{"title" => "N", "count" => "abc"}})
 
-    html = BarkparkWeb.PublishReviewTestHelpers.publish(view)
+    html = BarkparkWeb.EditorPost.press(view, "publish")
 
     assert html =~ "Fix validation errors before publishing"
     assert html =~ "Must be a number"

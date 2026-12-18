@@ -315,8 +315,8 @@ defmodule BarkparkWeb.Studio.Desk.ReviewChanges do
   @doc "The same field order, with exact comparisons including empty values and undeclared keys."
   def publish_fields(before, result, schema) do
     fields = FieldDiff.fields(schema) |> Enum.map(& &1["name"])
-    old = if before, do: before.content, else: %{}
-    new = result.content
+    old = (before && before.content) || %{}
+    new = result.content || %{}
     keys = Enum.uniq(fields ++ Enum.sort(Map.keys(old) ++ Map.keys(new)))
 
     title = if before, do: {:ok, before.title}, else: :error

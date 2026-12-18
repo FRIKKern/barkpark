@@ -95,7 +95,7 @@ defmodule Barkpark.Tenancy.WorkspaceBundle.Catalog do
     epic_benchmark_experiments github_sync_conflicts media_files mutation_events
     paper_access_log
     paper_events
-    projects proposal_changesets registered_chat_hosts revisions roles scheduled_publishes
+    projects proposal_changesets publish_approvals registered_chat_hosts revisions roles scheduled_publishes
     schema_definitions search_intel_crystals search_intel_events
     search_intel_merge_patterns search_surface_config search_synonyms
     secrets secrets_audit preview_links share_links sync_cursors sync_dead_letters
@@ -847,7 +847,7 @@ defmodule Barkpark.Tenancy.WorkspaceBundle.Catalog do
     epic_assignment_results epic_assignment_runtime_attempts
     epic_assignment_tasks epic_assignments epic_benchmark_attempts
     epic_benchmark_experiments github_sync_conflicts mutation_events
-    paper_access_log plugin_doc_state preview_token_jti proposal_changesets proposal_rejections
+    paper_access_log plugin_doc_state preview_token_jti proposal_changesets proposal_rejections publish_approvals
     registered_chat_hosts
     revisions scheduled_publishes search_intel_events
     secrets secrets_audit

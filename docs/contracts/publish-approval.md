@@ -12,7 +12,7 @@ Save pending edits first. As the publishing principal, send `POST /w/:workspace_
 
 Show the full `result` and every difference from `before`. Each has a `title` and a `content` object. Compare the union of keys, including removed keys and changes between absent, null and empty values. A null `before` means first publication. A publisher who cannot read the whole pair cannot approve it.
 
-The response includes `draftRevision`, `draftHash`, `publishedRevision`, `diffDigest` and a signed `review`. Keep the review with the displayed values. Treat it as opaque and discard it on cancel. For an atomic first `create` or `createIfNotExists` followed by `publish`, also send the proposed document as `create`, with matching `_id` and `_type`. Core previews it without writing. Its hash binds the content until the exclusive insert supplies a revision.
+The response includes `draftRevision`, `draftHash`, `publishedRevision`, `diffDigest` and a signed `review`. Keep the review with the displayed values. Treat it as opaque and discard it on cancel.
 
 ## Confirm
 
@@ -26,4 +26,26 @@ For the Sanity document publish action, put `publishApproval` on the action. For
 
 Missing confirmation returns 428. A mismatched or expired review returns 409. Existing revision preconditions can still return 412. Show a fresh review and wait for a new confirmation. Never refresh the token and retry automatically. Reviews expire after 30 minutes. The publication transaction records the actual published revision, principal, draft and base revisions, diff digest, result hash and any proposal ID in `publish_approvals`.
 
-This contract covers explicit document publication. Scheduled jobs, live-edit writes, direct replacement payloads and inline collaboration comment actions have separate semantics. Promoting a saved comment draft still requires review.
+A retry by the same publisher on an already published proposal returns its original revision. It cannot promote a subsequent edit. Another publisher cannot reuse that receipt.
+
+## First publication in one transaction
+
+A batch containing exactly a `create` followed by a `publish` may omit review when the first operation exclusively creates a new document. Supply the complete document with a fresh `_id` and matching `_type`. The second operation must publish the same row and revision with no prior draft or public version. New folder, `bp task create --publish` and MCP `task_create` use this form. A refusal rolls back both operations.
+
+To preview a first publication, include the proposed document as `create` in the review request. Its hash binds the content until the insert supplies a revision. A conditional `createIfNotExists` never grants permission to publish. If a draft already exists, review the stored draft. Save edits before requesting review, including a patch to an existing comment. Promoting a saved comment from the desk shows the resulting thread state alongside its other edits.
+
+## Scheduling
+
+Send `POST /v1/data/schedules/:dataset` (or its workspace/project URL) after confirming the review.
+
+```json
+{"id":"havlys","type":"event","publishAt":"2030-06-10T12:00:00Z","publishApproval":{"review":"<signed review>","confirm":true}}
+```
+
+The server verifies the review when scheduling and saves its fingerprint and draft revision. When due, the job checks the scheduler’s access again and compares the draft, published base and final values with the confirmed version. The job can run after the review token expires. On a mismatch it leaves both versions intact. A successful job writes the approval audit row. Resume keeps the same consent. Cancel and schedule again after edits or for older pending jobs without a review.
+
+## CLI and SDK callers
+
+`bp doc publish <type> <id>`, `@barkpark/core`’s `client.publish(id, type)` and the transaction publish helper send only the document identity. These calls receive 428 when promoting stored drafts. Neither `--yes` nor an idempotency key confirms a publication. The same applies to scheduling clients that omit `publishApproval`.
+
+For an existing draft, use Studio’s review dialog or the two HTTP requests above. For example, after `bp task create` without `--publish`, review with `{"type":"task","id":"task-…"}`, display the complete result and deletions, then send the confirmed mutation with that task ID. Use the same account or token for both requests and distinct idempotency keys if supplied. Proposal publication requires a signed-in reviewer.

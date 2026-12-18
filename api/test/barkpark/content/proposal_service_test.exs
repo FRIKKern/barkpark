@@ -669,6 +669,7 @@ defmodule Barkpark.Content.ProposalServiceTest do
     assert read(%{c | id: id}).rev == rev
     assert {:ok, %{status: :published, receipt: saved}} = ProposalService.show(c.scope, p.id)
     assert saved.rev_after == receipt.rev_after
+    assert {:ok, %{_rev: ^rev}} = ProposalService.publish(c.scope, p.id)
     assert saved.published_rev == rev
     assert saved.published_by == c.scope.caller_context.user_id
     refute Map.has_key?(saved, :apply_key)

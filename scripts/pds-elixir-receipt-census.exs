@@ -1307,6 +1307,8 @@ defmodule PDS.Census do
     {:post, "/v1/data/doc/:dataset/:type/:doc_id/ops", "BarkparkWeb.DocumentOpsController", :apply_op, :status_only_receipt},
     {:post, "/v1/data/doc/:dataset/:type/:doc_id/fields/:field/ops", "BarkparkWeb.DocumentOpsController", :apply_field_ops, :status_only_receipt},
     {:post, "/v1/data/mutate/:dataset", "BarkparkWeb.MutateController", :mutate, :status_only_receipt},
+    {:post, "/v1/data/publish-review/:dataset", "BarkparkWeb.MutateController", :review,
+     :status_only_receipt},
     {:post, "/v1/data/revision/:dataset/:id/restore", "BarkparkWeb.HistoryController", :restore, :status_only_receipt},
     # task-8e88b5539acafdae — schedule/cancel answer the stored row read back
     # (`%{schedule: …}`), never an `ok: true` literal.
@@ -1385,6 +1387,8 @@ defmodule PDS.Census do
     {:post, "/w/:workspace_slug/p/:project_slug/v1/data/doc/:dataset/:type/:doc_id/ops", "BarkparkWeb.DocumentOpsController", :apply_op, :status_only_receipt},
     {:post, "/w/:workspace_slug/p/:project_slug/v1/data/doc/:dataset/:type/:doc_id/fields/:field/ops", "BarkparkWeb.DocumentOpsController", :apply_field_ops, :status_only_receipt},
     {:post, "/w/:workspace_slug/p/:project_slug/v1/data/mutate/:dataset", "BarkparkWeb.MutateController", :mutate, :status_only_receipt},
+    {:post, "/w/:workspace_slug/p/:project_slug/v1/data/publish-review/:dataset",
+     "BarkparkWeb.MutateController", :review, :status_only_receipt},
     # task-c6cbf346a07ff01e: Sanity's dated mutate twin and its Actions API, the same batch and receipt.
     {:post, "/w/:workspace_slug/p/:project_slug/v:api_version/data/mutate/:dataset", "BarkparkWeb.MutateController", :mutate, :status_only_receipt},
     {:post, "/w/:workspace_slug/p/:project_slug/v:api_version/data/actions/:dataset", "BarkparkWeb.SanityActionsController", :create, :status_only_receipt},
@@ -3205,7 +3209,6 @@ defmodule PDS.Census do
         "second GET that the value cleared to nil — same unjudged_other basis as update/2 " <>
         "above."}
   ]
-
 
   # ---------------------------------------------------------------- entrypoint
 

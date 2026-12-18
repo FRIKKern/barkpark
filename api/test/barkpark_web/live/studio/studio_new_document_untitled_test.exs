@@ -75,7 +75,7 @@ defmodule BarkparkWeb.Studio.StudioNewDocumentUntitledTest do
     assert draft.title == nil
     refute render(view) =~ ~s(value="Untitled")
 
-    html = BarkparkWeb.PublishReviewTestHelpers.publish(view)
+    html = BarkparkWeb.EditorPost.press(view, "publish")
     assert html =~ "Fix validation errors before publishing"
 
     pub_id = Content.published_id(draft.doc_id)

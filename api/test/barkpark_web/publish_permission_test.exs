@@ -198,6 +198,7 @@ defmodule BarkparkWeb.PublishPermissionTest do
 
       at = DateTime.add(DateTime.utc_now(), 3600, :second)
 
+      scope = BarkparkWeb.PublishReviewTestHelpers.approved_opts(id, @type_name, @dataset, scope)
       assert {:ok, row} = ScheduledPublishes.schedule(@type_name, id, @dataset, at, scope)
 
       token |> ApiToken.changeset(%{permissions: ~w(read write)}) |> Repo.update!()

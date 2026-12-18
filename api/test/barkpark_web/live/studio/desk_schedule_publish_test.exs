@@ -119,6 +119,9 @@ defmodule BarkparkWeb.Studio.DeskSchedulePublishTest do
 
     {value, at, local} = ahead(c.zone)
     schedule(view, value)
+    assert rows(c.id) == []
+    assert has_element?(view, "#approve-publication", "Approve and schedule")
+    BarkparkWeb.PublishReviewTestHelpers.confirm(view)
 
     assert [row] = rows(c.id)
     assert row.status == "scheduled"
@@ -141,6 +144,9 @@ defmodule BarkparkWeb.Studio.DeskSchedulePublishTest do
     view = open(user_conn(conn, c.ws_id, "admin"), c)
     {value, _at, _local} = ahead(c.zone)
     schedule(view, value)
+    assert rows(c.id) == []
+    assert has_element?(view, "#approve-publication", "Approve and schedule")
+    BarkparkWeb.PublishReviewTestHelpers.confirm(view)
     assert [%{status: "scheduled"}] = rows(c.id)
 
     view |> element("#{@pending} [data-desk-schedule-cancel]") |> render_click()

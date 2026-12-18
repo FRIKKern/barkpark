@@ -184,7 +184,7 @@ defmodule BarkparkWeb.Studio.EditorNestedValidationTest do
     refute html =~ ~s(class="field-errors")
     refute html =~ ~s(data-test-id="validation-warnings")
 
-    BarkparkWeb.PublishReviewTestHelpers.publish_on(
+    BarkparkWeb.EditorPost.press_on(
       view,
       element(view, ~s(button[phx-click="publish"]))
     )

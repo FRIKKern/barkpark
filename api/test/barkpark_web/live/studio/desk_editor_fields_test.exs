@@ -249,7 +249,8 @@ defmodule BarkparkWeb.Studio.DeskEditorFieldsTest do
             assert has_element?(view, "[data-pane-editing] button[data-desk-publish][disabled]")
 
           :studio ->
-            publish(view, :studio)
+            BarkparkWeb.EditorPost.press_on(view, element(view, ~s(button[phx-click="publish"])))
+            refute has_element?(view, "#publish-review")
             assert render(view) =~ "Fix validation errors before publishing"
         end
 

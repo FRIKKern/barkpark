@@ -105,11 +105,13 @@ defmodule Barkpark.Content.StrengthenOnPublishTest do
       ctx = CallerContext.from_token(token, workspace_id: ws.id)
       at = DateTime.add(DateTime.utc_now(), 3600)
 
-      {:ok, row} =
-        ScheduledPublishes.schedule(@post, "sop-sched", @ds, at,
+      approved =
+        BarkparkWeb.PublishReviewTestHelpers.approved_opts("sop-sched", @post, @ds,
           caller_context: ctx,
           workspace_id: ws.id
         )
+
+      {:ok, row} = ScheduledPublishes.schedule(@post, "sop-sched", @ds, at, approved)
 
       assert {:ok, %{status: "published"}} = ScheduledPublishes.run(row.id)
       assert published_content("sop-sched", opts)["editor"] == strong("ann")

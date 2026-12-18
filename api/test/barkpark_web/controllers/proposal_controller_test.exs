@@ -105,7 +105,7 @@ defmodule BarkparkWeb.ProposalControllerTest do
 
     assert approved_rev == applied["rev_after"]
 
-    replay = action(ctx, proposal["id"], "publish", approval)
+    replay = action(ctx, proposal["id"], "publish", %{})
     assert replay["_rev"] == published["_rev"]
   end
 
@@ -404,7 +404,60 @@ defmodule BarkparkWeb.ProposalControllerTest do
     assert audit.diff_digest == diff_digest(base, accepted)
   end
 
-  test "an atomic create cannot publish missing or substituted content without consent", ctx do
+  test "a scheduled Havlys review cannot publish another editor's later Sal D edit", ctx do
+    {b, base, draft, _proposal} = havlys(ctx)
+    assert draft.content["venue"] == "Sal C"
+    caller = Content.CallerContext.from_user(ctx.reviewer.id, load_grants: false)
+
+    opts =
+      [caller_context: caller, publish_approval: approval(ctx, base.doc_id)["publishApproval"]] ++
+        ctx.opts
+
+    {:ok, row} =
+      Content.ScheduledPublishes.schedule(
+        @type_name,
+        base.doc_id,
+        @dataset,
+        DateTime.add(DateTime.utc_now(), 3600),
+        opts
+      )
+
+    assert row.draft_rev == draft.rev
+    edited = edit_as(b, draft, %{"venue" => "Sal D"})
+    assert {:ok, %{status: "failed", reason: reason}} = Content.ScheduledPublishes.run(row.id)
+    assert reason =~ "draft changed"
+    assert {:ok, ^base} = read(ctx, base.doc_id)
+    assert {:ok, ^edited} = read(ctx, draft.doc_id)
+    assert_public(ctx, base.doc_id, base)
+    refute Repo.get_by(Content.PublishApproval, draft_id: draft.id)
+  end
+
+  test "only the exact exclusive create can publish without a stored-draft review", ctx do
+    draft = create_draft(ctx, "prior")
+    id = published_id(draft)
+    path = "/w/#{ctx.workspace.slug}/p/#{ctx.project.slug}/v1/data/mutate/#{@dataset}"
+
+    send_batch = fn ops ->
+      post(browser_request(ctx), path, Jason.encode!(%{"mutations" => ops}))
+    end
+
+    create = fn id -> %{"create" => %{"_type" => @type_name, "_id" => id, "title" => "New"}} end
+    publish = fn id -> %{"publish" => %{"id" => id, "type" => @type_name}} end
+    fresh = "new-" <> Ecto.UUID.generate()
+    assert json_response(send_batch.([create.(fresh), publish.(id)]), 428)
+    assert json_response(send_batch.([create.(id), publish.(id)]), 409)
+    assert {:ok, ^draft} = read(ctx, draft.doc_id)
+    patch = %{"patch" => %{"id" => fresh, "type" => @type_name, "set" => %{"venue" => "Changed"}}}
+    assert json_response(send_batch.([create.(fresh), patch, publish.(fresh)]), 428)
+    assert {:error, :not_found} = read(ctx, Content.draft_id(fresh))
+    assert json_response(send_batch.([create.(fresh), publish.(fresh)]), 200)
+    {:ok, initial} = read(ctx, fresh)
+    assert json_response(send_batch.([create.(fresh), publish.(fresh)]), 428)
+    assert {:ok, ^initial} = read(ctx, fresh)
+    assert {:error, :not_found} = read(ctx, Content.draft_id(fresh))
+  end
+
+  test "an optional signed first review still rejects substituted content", ctx do
     id = "first-" <> Ecto.UUID.generate()
     attrs = %{"_type" => @type_name, "_id" => id, "title" => "Havlys", "venue" => "Sal C"}
     op = %{"type" => @type_name, "id" => id}
@@ -418,7 +471,6 @@ defmodule BarkparkWeb.ProposalControllerTest do
       )
     end
 
-    assert json_response(send_pair.(attrs, op), 428)
     approved = BarkparkWeb.PublishReviewTestHelpers.approve(browser_request(ctx), path, op, attrs)
     assert json_response(send_pair.(Map.put(attrs, "venue", "Sal D"), approved), 409)
     assert {:error, :not_found} = read(ctx, id)

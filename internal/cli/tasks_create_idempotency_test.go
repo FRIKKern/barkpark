@@ -1,30 +1,8 @@
 package cli
 
-// tasks_create_idempotency_test.go — task-a520c703e4e9b931.
-//
-// THE DOOR IN THESE TESTS EMULATES THE PLUG, not just a header sink. An earlier
-// draft of this file recorded the Idempotency-Key and nothing else, and that is
-// precisely why it could not see the defect the criterion was re-cut for: the
-// server hashes (raw_key, token_id, method, request_path) and NOTHING FROM THE
-// BODY (api/lib/barkpark_web/plugs/idempotency.ex — `Idempotency.hash_key/4`), and both legs of
-// `bp task create --publish` POST the same path. A door that only records
-// headers is green whether the two legs share a key or not — while a real
-// server, handed a shared key, would REPLAY the create response for the publish
-// request and the publish would silently never run.
-//
-// So idemPlugDoor caches the first response per (key, method, path) and replays
-// it with `Idempotency-Replay: true`, exactly as the plug does, and the c0
-// detector asserts the PUBLISH ACTUALLY EXECUTED — the row ends published, not
-// merely created. That assertion is what goes red under a shared key.
-//
-// THE CLAIMS:
-//
-//	c0  every mutate request carries an Idempotency-Key; the create leg and the
-//	    publish leg of one invocation carry DIFFERENT keys; two invocations never
-//	    share one; and the publish leg runs.
-//	c1  a resend of ONE leg carries that leg's SAME key, and exactly one row
-//	    results.
-
+// The server replays a completed request under the same key. Count the
+// executed writes as well as HTTP requests so a replayed create cannot be
+// mistaken for a successful publication. Pin the complete body across retries.
 import (
 	"bytes"
 	"encoding/json"
@@ -40,6 +18,7 @@ import (
 
 // idemSeen is one request as the door saw it.
 type idemSeen struct {
+	payload  string
 	leg      string
 	key      string
 	replayed bool
@@ -113,8 +92,7 @@ func (d *idemPlugDoor) serve(t *testing.T) *httptest.Server {
 		}
 
 		key := req.Header.Get(idempotencyHeader)
-		// THE PLUG'S SCOPE, VERBATIM: key + method + path. NOT the body. This one
-		// line is the whole reason the two legs need different keys.
+		// Cache by request identity. The test also compares the replayed payload.
 		scope := key + "|" + req.Method + "|" + req.URL.Path
 
 		d.mu.Lock()
@@ -122,7 +100,8 @@ func (d *idemPlugDoor) serve(t *testing.T) *httptest.Server {
 		if key != "" {
 			cached, replay = d.cache[scope]
 		}
-		d.seen = append(d.seen, idemSeen{leg: leg, key: key, replayed: replay})
+		encoded, _ := json.Marshal(body)
+		d.seen = append(d.seen, idemSeen{payload: string(encoded), leg: leg, key: key, replayed: replay})
 		d.mu.Unlock()
 
 		if replay {
@@ -164,12 +143,23 @@ func (d *idemPlugDoor) serve(t *testing.T) *httptest.Server {
 				return
 			}
 			d.mu.Lock()
-			d.created = append(d.created, d.docID)
 			id := d.docID
+			var results []any
+			if len(body.Mutations) == 2 {
+				bare, _ := op["create"]["_id"].(string)
+				if bare == "" || body.Mutations[1]["publish"]["id"] != bare {
+					t.Error("invalid atomic publish")
+				}
+				d.published = append(d.published, bare)
+				id = "drafts." + bare
+				results = []any{map[string]any{"id": id}, map[string]any{"id": bare, "document": map[string]any{"_id": bare, "_draft": false}}}
+			} else {
+				results = []any{map[string]any{"id": id, "document": map[string]any{"_id": id, "_draft": true}}}
+			}
+			d.created = append(d.created, id)
 			lost := d.answerLostAfterCommit
 			d.mu.Unlock()
-			payload, _ := json.Marshal(map[string]any{"results": []any{map[string]any{
-				"id": id, "document": map[string]any{"_id": id, "_draft": true}}}})
+			payload, _ := json.Marshal(map[string]any{"results": results})
 			record(http.StatusOK, payload)
 			if lost {
 				// The write landed and the response was recorded; the client never
@@ -177,16 +167,6 @@ func (d *idemPlugDoor) serve(t *testing.T) *httptest.Server {
 				hijackAndClose(rw)
 				return
 			}
-			rw.Header().Set("Content-Type", "application/json")
-			_, _ = rw.Write(payload)
-		case "publish":
-			bare, _ := op["publish"]["id"].(string)
-			d.mu.Lock()
-			d.published = append(d.published, bare)
-			d.mu.Unlock()
-			payload, _ := json.Marshal(map[string]any{"results": []any{map[string]any{
-				"id": bare, "document": map[string]any{"_id": bare, "_draft": false, "lifecycle_status": "open"}}}})
-			record(http.StatusOK, payload)
 			rw.Header().Set("Content-Type", "application/json")
 			_, _ = rw.Write(payload)
 		default:
@@ -212,14 +192,7 @@ func createArgs(title string, extra ...string) []string {
 	return append(args, extra...)
 }
 
-// TestTaskCreatePublishLegRunsUnderItsOwnKey is the c0 DETECTOR — the one the
-// corrected criterion names, and the one a header-only door could not have
-// written. It is RED three ways:
-//
-//	no header at all        every recorded key is "" (main today)
-//	one key for both legs   the publish request is REPLAYED, published is EMPTY
-//	one key across runs     the second invocation replays the first's answer
-func TestTaskCreatePublishLegRunsUnderItsOwnKey(t *testing.T) {
+func TestTaskCreateAtomicPublishRunsUnderOneKey(t *testing.T) {
 	door := &idemPlugDoor{docID: "drafts.task-901"}
 	ts := door.serve(t)
 	defer ts.Close()
@@ -235,21 +208,8 @@ func TestTaskCreatePublishLegRunsUnderItsOwnKey(t *testing.T) {
 	seen, created, published := door.snapshot()
 	t.Logf("requests=%+v created=%v published=%v", seen, created, published)
 
-	if len(seen) != 2 || seen[0].leg != "create" || seen[1].leg != "publish" {
-		t.Fatalf("recorded %+v, want exactly create then publish", seen)
-	}
-	for _, s := range seen {
-		if s.key == "" {
-			t.Fatalf("the %s leg carried NO %s header: %+v", s.leg, idempotencyHeader, seen)
-		}
-	}
-	// THE CORRECTED REQUIREMENT. Same path, key not hashed over the body — so a
-	// shared key is a silently skipped publish.
-	if seen[0].key == seen[1].key {
-		t.Fatalf("both legs carried the SAME key %q — the plug hashes (key, token, method, path) and NOT the body, so the publish replays the create's response", seen[0].key)
-	}
-	if seen[1].replayed {
-		t.Fatalf("the publish request was answered from the idempotency cache — the publish handler never ran")
+	if len(seen) != 1 || seen[0].key == "" || seen[0].replayed {
+		t.Fatalf("expected one fresh keyed batch: %v", seen)
 	}
 	// The proof that the publish EXECUTED, independent of anything bp printed.
 	if len(published) != 1 {
@@ -275,7 +235,7 @@ func TestTaskCreatePublishLegRunsUnderItsOwnKey(t *testing.T) {
 			t.Fatalf("a second invocation replayed a first-invocation key — keys are per-invocation: %+v", seen2)
 		}
 	}
-	if len(created2) != 2 || len(published2) != 2 {
+	if len(seen2) != 2 || seen2[0].key == seen2[1].key || len(created2) != 2 || len(published2) != 2 || published2[0] == published2[1] {
 		t.Fatalf("after two invocations created=%v published=%v, want two of each", created2, published2)
 	}
 }
@@ -317,13 +277,16 @@ func TestTaskCreateResendReusesThatLegsKeyAndLandsOneRow(t *testing.T) {
 			if len(creates) != 2 {
 				t.Fatalf("recorded %d create attempts, want exactly 2 (one failure + one resend): %+v", len(creates), seen)
 			}
+			if creates[0].payload != creates[1].payload {
+				t.Fatal("retry changed the batch")
+			}
 			if creates[0].key == "" || creates[0].key != creates[1].key {
 				t.Fatalf("the resend did not reuse the create leg's key: %q then %q", creates[0].key, creates[1].key)
 			}
 			if len(created) != 1 {
 				t.Fatalf("landed %d rows, want exactly 1: %v", len(created), created)
 			}
-			// The publish leg still runs, under its own key, after the resend.
+			// Both mutations commit once under that key.
 			if len(published) != 1 {
 				t.Fatalf("the publish handler ran %d times, want 1", len(published))
 			}

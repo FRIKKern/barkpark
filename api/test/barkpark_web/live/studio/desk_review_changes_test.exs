@@ -10,6 +10,15 @@ defmodule BarkparkWeb.Studio.DeskReviewChangesTest do
   """
   use BarkparkWeb.ConnCase, async: false
 
+  test "publication fields tolerate absent content on either side" do
+    empty = %{title: nil, content: nil}
+    full = %{title: nil, content: %{"venue" => "Sal C"}}
+    fields = &BarkparkWeb.Studio.Desk.ReviewChanges.publish_fields(&1, &2, nil)
+    assert [%{name: "venue", before: :error}] = fields.(empty, full)
+    assert [%{name: "venue", after: :error}] = fields.(full, empty)
+    assert [%{name: "title"}] = fields.(nil, empty)
+  end
+
   import Phoenix.LiveViewTest
 
   alias Barkpark.Auth

@@ -124,7 +124,7 @@ defmodule BarkparkWeb.Studio.EditorWarningsAndSlugSourceTest do
       {view, html} = open!(conn, ws, proj, doc)
       assert html =~ ~s(data-slug-source="name")
 
-      BarkparkWeb.PublishReviewTestHelpers.publish_on(
+      BarkparkWeb.EditorPost.press_on(
         view,
         element(view, ~s(button[phx-click="slug-generate"][phx-value-field="slug"]))
       )
@@ -160,7 +160,7 @@ defmodule BarkparkWeb.Studio.EditorWarningsAndSlugSourceTest do
 
       {view, _html} = open!(conn, ws, proj, doc)
 
-      BarkparkWeb.PublishReviewTestHelpers.publish_on(
+      BarkparkWeb.EditorPost.press_on(
         view,
         element(view, ~s(button[phx-click="slug-generate"][phx-value-field="slug"]))
       )
@@ -241,7 +241,7 @@ defmodule BarkparkWeb.Studio.EditorWarningsAndSlugSourceTest do
       assert html =~ ~s(class="field-errors")
       assert html =~ "Does not match required format"
 
-      BarkparkWeb.PublishReviewTestHelpers.publish_on(
+      BarkparkWeb.EditorPost.press_on(
         view,
         element(view, ~s(button[phx-click="publish"]))
       )

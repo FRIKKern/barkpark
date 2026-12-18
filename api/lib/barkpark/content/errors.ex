@@ -11,14 +11,28 @@ defmodule Barkpark.Content.Errors do
   @hints %{
     "not_found" =>
       "Check the document _id, type, and dataset in the URL — the resource does not exist in this scope.",
-    # Shared across API tokens, webhook HMACs, OIDC and other credentials.
-    # Only a route-specific ErrorResponse.emit_custom/6 may name the kind.
+    # CREDENTIAL-AGNOSTIC BY CONSTRUCTION (task-57081836b628df35). This entry is
+    # the code-keyed DEFAULT and `put_hint/1` dispatches on the CODE STRING
+    # ALONE — no module, no conn, no route — so it is served verbatim at every
+    # "unauthorized" emitter: the GitHub webhook HMAC gate, the ingest-token
+    # plug, the media-processing callback, the login-session gates, and the
+    # OIDC/SAML/social callbacks. It therefore MUST NOT name a credential kind.
+    # It used to read "Send a valid token via the Authorization: Bearer header;
+    # tokens are dataset-scoped", which named a dataset-scoped API token at
+    # eleven call sites that between them want an HMAC signature, an ingest
+    # token, a callback token, a login session or an IdP assertion — so the
+    # refusal sent the caller to fetch a credential the route would refuse
+    # again. A route that CAN name its own credential now passes one through
+    # `ErrorResponse.emit_custom/6`, which wins over this default.
     "unauthorized" =>
       "This route refused the credential it was given. The message names what this route accepts — present that and re-send; re-sending the same credential, or one that authenticates on another route, will refuse again.",
     "forbidden" => "Use a token with write/admin permission that is a member of this workspace.",
     "cors_forbidden" =>
       "Add this origin to the dataset's allowed origins, or call from a server-side token instead.",
     "csrf_required" => "Add the x-requested-with header to cookie-authenticated mutations.",
+    "publish_approval_required" =>
+      "Show the full publish review and ask the publisher to confirm.",
+    "publish_review_stale" => "Request a fresh review and confirm the current changes.",
     "rev_mismatch" => "Re-fetch the document, then retry with its current _rev in ifRevisionID.",
     "precondition_failed" =>
       "Re-fetch the document and retry with the current revision — it changed under you.",
@@ -850,18 +864,10 @@ defmodule Barkpark.Content.Errors do
     }
 
   defp build({:error, :publish_approval_required}),
-    do: %{
-      code: "publish_approval_required",
-      status: 428,
-      message: "Review the full document and confirm publication."
-    }
+    do: Barkpark.Content.PublishApproval.error(:publish_approval_required)
 
   defp build({:error, :publish_review_stale}),
-    do: %{
-      code: "publish_review_stale",
-      status: 409,
-      message: "Review the current draft and published version again."
-    }
+    do: Barkpark.Content.PublishApproval.error(:publish_review_stale)
 
   defp build({:error, :rev_mismatch}),
     do: %{code: "rev_mismatch", message: "document was modified by another writer", status: 409}
@@ -1935,12 +1941,10 @@ defmodule Barkpark.Content.Errors do
   # `:forbidden_membership`) — so the arm's hint wins.
   defp put_hint(%{hint: hint} = env) when is_binary(hint) and hint != "", do: env
 
-  defp put_hint(env) do
-    case @hints[env.code] do
-      nil -> env
-      hint -> Map.put(env, :hint, hint)
-    end
-  end
+  defp put_hint(%{code: code} = env) when is_map_key(@hints, code),
+    do: Map.put(env, :hint, @hints[code])
+
+  defp put_hint(env), do: env
 
   defp put_request_id(env, conn) do
     case request_id(conn) do
@@ -1951,22 +1955,19 @@ defmodule Barkpark.Content.Errors do
 
   defp request_id(conn) do
     case Logger.metadata()[:request_id] do
-      id when is_binary(id) and id != "" ->
-        id
-
-      _ ->
-        case conn do
-          %Plug.Conn{} ->
-            case Plug.Conn.get_resp_header(conn, "x-request-id") do
-              [id | _] when is_binary(id) and id != "" -> id
-              _ -> nil
-            end
-
-          _ ->
-            nil
-        end
+      id when is_binary(id) and id != "" -> id
+      _ -> response_id(conn)
     end
   end
+
+  defp response_id(%Plug.Conn{} = conn) do
+    case Plug.Conn.get_resp_header(conn, "x-request-id") do
+      [id | _] when is_binary(id) and id != "" -> id
+      _ -> nil
+    end
+  end
+
+  defp response_id(_), do: nil
 
   # Owner ruling #39: one document over the configured size cap. 413 (the
   # request is too large for this door), named so a client can tell it from

@@ -1,5 +1,6 @@
 defmodule BarkparkWeb.PublishReviewTestHelpers do
   @moduledoc "Explicit second press and signed approvals for publish contract tests."
+  import ExUnit.Assertions
   import Phoenix.ConnTest
   import Phoenix.LiveViewTest
 
@@ -8,8 +9,9 @@ defmodule BarkparkWeb.PublishReviewTestHelpers do
   def confirm(view), do: view |> element("#approve-publication") |> render_click()
 
   def publish(view, event \\ "publish") do
-    html = BarkparkWeb.EditorPost.press(view, event)
-    if has_element?(view, "#approve-publication"), do: confirm(view), else: html
+    BarkparkWeb.EditorPost.press(view, event)
+    assert has_element?(view, "#publish-review #approve-publication")
+    confirm(view)
   end
 
   def bulk(view) do
@@ -18,8 +20,23 @@ defmodule BarkparkWeb.PublishReviewTestHelpers do
   end
 
   def publish_on(view, control) do
-    html = BarkparkWeb.EditorPost.press_on(view, control)
-    if has_element?(view, "#approve-publication"), do: confirm(view), else: html
+    BarkparkWeb.EditorPost.press_on(view, control)
+    assert has_element?(view, "#publish-review #approve-publication")
+    confirm(view)
+  end
+
+  # BulkRun unit tests start after the dialog confirmed each selected draft.
+  def approved_bulk_socket(socket, type, ids) do
+    token = %{id: Ecto.UUID.generate(), permissions: ~w(read write admin)}
+    socket = Phoenix.Component.assign(socket, :api_token, token)
+    opts = BarkparkWeb.Studio.StudioLive.Shared.hook_opts(socket)
+
+    approvals =
+      Map.new(ids, fn id ->
+        {id, approved_opts(id, type, socket.assigns.dataset, opts)[:publish_approval]}
+      end)
+
+    Phoenix.Component.assign(socket, :confirming_publish, approvals)
   end
 
   def publish_document(id, type, dataset, opts) do

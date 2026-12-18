@@ -217,25 +217,42 @@ defmodule Barkpark.Content.PublishApproval do
         do: {did, at}
   end
 
-  def replay?(rev, %{"confirm" => true, "review" => token}, opts) when is_binary(token) do
-    with {:ok, signed} <-
-           Phoenix.Token.verify(BarkparkWeb.Endpoint, @salt, token, max_age: @max_age),
-         true <- signed.actor == publisher(opts),
-         {id, draft_rev, _} <- signed.draft,
-         %__MODULE__{} = audit <- Repo.get_by(__MODULE__, published_rev: rev) do
-      audit.actor_id == signed.actor.actor_id and audit.actor_kind == signed.actor.actor_kind and
-        audit.draft_id == id and audit.draft_rev == draft_rev and
-        audit.base_rev == (signed.base && elem(signed.base, 1)) and
-        audit.diff_digest == signed.diff_digest
-    else
-      _ -> false
+  def error(:publish_approval_required),
+    do: %{
+      code: "publish_approval_required",
+      status: 428,
+      message: "Review the full document and confirm publication."
+    }
+
+  def error(:publish_review_stale),
+    do: %{
+      code: "publish_review_stale",
+      status: 409,
+      message: "Review the current draft and published version again."
+    }
+
+  # The caller confirms the ordinary, short-lived review now. Save only a
+  # fingerprint of its verified claims. The worker cannot renew that consent.
+  def schedule(draft, opts) do
+    base = incumbent(DraftId.published_id(draft.doc_id), draft.type, draft.dataset, opts)
+
+    with {:ok, checked} <- check(draft, base, opts) do
+      {:ok, digest(Keyword.fetch!(checked, :reviewed))}
     end
   end
 
-  def replay?(_, _, _), do: false
-
   def check(draft, base, opts) do
     case opts[:publish_approval] do
+      {:scheduled, fingerprint} when is_binary(fingerprint) ->
+        with {:ok, result} <- Lifecycle.public_result(draft, base, opts),
+             signed = claims(draft, base, result, opts),
+             true <- digest(signed) == fingerprint,
+             :ok <- visible([draft, base, result], opts) do
+          {:ok, Keyword.put(opts, :reviewed, signed)}
+        else
+          _ -> {:error, :publish_review_stale}
+        end
+
       %{"confirm" => true, "review" => token} when is_binary(token) ->
         with {:ok, signed} <-
                Phoenix.Token.verify(BarkparkWeb.Endpoint, @salt, token, max_age: @max_age),
@@ -247,38 +264,27 @@ defmodule Barkpark.Content.PublishApproval do
           _ -> {:error, :publish_review_stale}
         end
 
+      nil when is_nil(base) ->
+        if opts[:atomic_create] && inline?(draft, base, opts),
+          do: {:ok, Keyword.put(opts, :exclusive_birth, true)},
+          else: require_review(opts)
+
       _ ->
-        if required?(draft, base, opts),
-          do: {:error, :publish_approval_required},
-          else: {:ok, opts}
+        require_review(opts)
     end
   end
 
-  # A newly-created row and an inline comment edit starting from a public
-  # row have no saved draft to promote. Only that exact transaction-local
-  # row/revision pair qualifies. A noop or patch of a stored draft never does.
-  def patch_op(%{type: "studioComment", status: "published", rev: rev}),
-    do: {:inline_comment, rev}
-
-  def patch_op(_), do: "update"
-
-  def track(cache, doc, "create"), do: {"create", remember(cache, doc, nil)}
-  def track(cache, doc, {:inline_comment, rev}), do: {"update", remember(cache, doc, rev)}
-  def track(cache, _, op), do: {op, cache}
-
-  defp remember(cache, doc, rev) do
-    key = {doc.id, doc.rev, rev}
-    Map.update(cache, :inline_writes, MapSet.new([key]), &MapSet.put(&1, key))
+  defp require_review(opts) do
+    if required?(opts),
+      do: {:error, :publish_approval_required},
+      else: {:ok, opts}
   end
 
-  defp inline?(draft, base, opts) do
-    MapSet.member?(opts[:inline_writes] || MapSet.new(), {draft.id, draft.rev, base && base.rev})
-  end
+  defp inline?(draft, nil, opts), do: opts[:batch_create] == {draft.id, draft.rev}
+  defp inline?(_, _, _), do: false
 
-  defp required?(draft, base, opts) do
-    comment = draft.type == "studioComment" and inline?(draft, base, opts)
-
-    !comment and !opts[:implicit_patch] and opts[:source] != :schedule and
+  defp required?(opts) do
+    !opts[:implicit_patch] and
       (opts[:api_shape_checks] == true or opts[:source] == :studio or
          match?(
            %CallerContext{principal_type: kind} when kind in [:user, :api_token],
@@ -287,6 +293,9 @@ defmodule Barkpark.Content.PublishApproval do
   end
 
   def verify_locked!(draft, base, attrs, opts) do
+    if opts[:exclusive_birth] && !inline?(draft, base, opts),
+      do: Repo.rollback(:publish_approval_required)
+
     if signed = opts[:reviewed] do
       result = %{draft | title: attrs["title"], content: attrs["content"]}
       if signed != claims(draft, base, result, opts), do: Repo.rollback(:publish_review_stale)

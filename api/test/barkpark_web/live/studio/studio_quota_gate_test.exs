@@ -107,7 +107,10 @@ defmodule BarkparkWeb.Studio.StudioQuotaGateTest do
       before = snapshot(id)
       {:ok, view, _} = open(conn, id)
 
-      html = fire(view, event)
+      html =
+        if event == "publish",
+          do: BarkparkWeb.EditorPost.press(view, "publish"),
+          else: fire(view, event)
 
       assert html =~ @suspended, event
       assert snapshot(id) == before, "#{event} wrote"
@@ -160,7 +163,7 @@ defmodule BarkparkWeb.Studio.StudioQuotaGateTest do
     suspend!(ws_id)
     {:ok, view, _} = open(conn, id)
 
-    html = fire(view, "publish")
+    html = BarkparkWeb.EditorPost.press(view, "publish")
 
     assert html =~ "You don&#39;t have access to do that." or
              html =~ "You don't have access to do that."

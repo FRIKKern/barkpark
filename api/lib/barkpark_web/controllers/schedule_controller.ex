@@ -3,7 +3,7 @@ defmodule BarkparkWeb.ScheduleController do
   Scheduled publishes of a document's draft (task-8e88b5539acafdae).
 
     * `POST   /v1/data/schedules/:dataset` — `{"id", "type", "publishAt",
-      "ifRevisionID"?}` schedules the draft. `ifRevisionID` pins the draft rev.
+      "publishApproval", "ifRevisionID"?}` schedules the reviewed draft.
     * `GET    /v1/data/schedules/:dataset` — `?id=&type=&status=&order=&limit=&offset=`
       lists them (default: `scheduled` only; `status=scheduled,paused` for
       several, `status=all` for every status; an unknown status is 400) as
@@ -26,7 +26,10 @@ defmodule BarkparkWeb.ScheduleController do
   alias BarkparkWeb.ErrorResponse
 
   def create(conn, %{"dataset" => dataset} = params) do
-    opts = scope_opts(conn) |> put_pin(params["ifRevisionID"])
+    opts =
+      scope_opts(conn)
+      |> put_pin(params["ifRevisionID"])
+      |> Keyword.put(:publish_approval, params["publishApproval"])
 
     case ScheduledPublishes.schedule(
            params["type"],

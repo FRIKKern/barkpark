@@ -30,7 +30,7 @@ defmodule BarkparkWeb.Studio.StudioFlashContainerTest do
     {:ok, _} =
       Content.create_document("post", %{"doc_id" => "flash-doc", "title" => "Flash"}, @dataset)
 
-    {:ok, conn: conn}
+    {:ok, conn: with_default_workspace_admin(conn, @dataset)}
   end
 
   # The ids of .studio-shell's element children, in order; id-less ones as "".
@@ -49,7 +49,7 @@ defmodule BarkparkWeb.Studio.StudioFlashContainerTest do
     refute html =~ ~s(class="flash flash-)
 
     # Publishing answers with a flash.
-    after_html = BarkparkWeb.EditorPost.press(view, "publish", %{})
+    after_html = BarkparkWeb.PublishReviewTestHelpers.publish(view)
 
     assert after_html =~ ~s(class="flash flash-)
     assert shell_children(after_html) == before

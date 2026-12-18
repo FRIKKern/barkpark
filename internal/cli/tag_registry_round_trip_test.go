@@ -111,6 +111,7 @@ func newTagRoundTripHarness(t *testing.T) *tagRoundTripHarness {
 // offset/limit so a registry larger than one page drives the REAL `--all`
 // stitch rather than the single-page passthrough.
 func newTagRoundTripHarnessRows(t *testing.T, rows []string) *tagRoundTripHarness {
+	fixedTaskBirthID(t, "task-round-trip")
 	t.Helper()
 	h := &tagRoundTripHarness{t: t}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -134,7 +135,7 @@ func newTagRoundTripHarnessRows(t *testing.T, rows []string) *tagRoundTripHarnes
 		case strings.Contains(r.URL.Path, "/v1/data/mutate/"):
 			raw, _ := io.ReadAll(r.Body)
 			h.mutation = append(h.mutation, string(raw))
-			_, _ = w.Write([]byte(`{"transactionId":"tx1","results":[{"id":"task-round-trip","operation":"create",` +
+			_, _ = w.Write([]byte(`{"transactionId":"tx1","results":[{"id":"drafts.task-round-trip","operation":"create"},{"id":"task-round-trip","operation":"publish",` +
 				`"document":{"_id":"task-round-trip","_draft":false,"lifecycle_status":"open"}}]}`))
 		default:
 			w.WriteHeader(http.StatusNotFound)

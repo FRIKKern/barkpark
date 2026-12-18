@@ -294,13 +294,9 @@ defmodule Barkpark.Content.ProposalService do
       locked(scope, Receipt, receipt_id, fn receipt, doc, _view ->
         cond do
           receipt.published_rev ->
-            if Barkpark.Content.PublishApproval.replay?(
-                 receipt.published_rev,
-                 approval,
-                 opts(scope, [])
-               ),
-               do: %{_rev: receipt.published_rev},
-               else: abort(409, :proposal_stale)
+            if receipt.published_by == scope.caller_context.user_id,
+              do: %{_rev: receipt.published_rev},
+              else: abort(409, :proposal_stale)
 
           receipt.undo_rev ->
             abort(409, :proposal_undone)

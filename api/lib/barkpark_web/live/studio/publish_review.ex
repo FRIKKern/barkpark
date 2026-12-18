@@ -20,7 +20,9 @@ defmodule BarkparkWeb.Studio.PublishReview do
 
       {nonce, %{nonce: nonce, event: ^event, reviews: reviews, pane: pane}}
       when is_binary(nonce) ->
-        if pane == params["pane"] do
+        context = socket.assigns.publish_review[:context] || %{}
+
+        if pane == params["pane"] and matches_context?(context, params) do
           approvals =
             Map.new(reviews, fn r -> {r.id, %{"confirm" => true, "review" => r.review}} end)
 
@@ -35,6 +37,13 @@ defmodule BarkparkWeb.Studio.PublishReview do
     end
   end
 
+  # Comment controls name both the thread and the requested state. A delayed or
+  # altered confirmation must never fall through to another thread's live action.
+  defp matches_context?(%{id: id, state: state, scope: scope}, params),
+    do: params["id"] == id and params["state"] == state and params["scope"] == scope
+
+  defp matches_context?(_, _), do: true
+
   defp stale(socket),
     do:
       {:noreply,
@@ -45,8 +54,10 @@ defmodule BarkparkWeb.Studio.PublishReview do
     Keyword.put(opts, :publish_approval, approval)
   end
 
-  def ask(socket, event, type, ids, pane \\ nil) do
-    opts = [name_tag: event == "publish" and type == "tag"] ++ Shared.hook_opts(socket)
+  def ask(socket, event, type, ids, pane \\ nil, context \\ %{}) do
+    opts =
+      [name_tag: event == "publish" and type == "tag", comment_state: context[:state]] ++
+        Shared.hook_opts(socket)
 
     with {:ok, reviews} <- collect(ids, type, socket.assigns.dataset, opts, event) do
       review = %{
@@ -54,6 +65,7 @@ defmodule BarkparkWeb.Studio.PublishReview do
         event: event,
         pane: pane,
         reviews: reviews,
+        context: context,
         identity: PostIdentity.of(socket)
       }
 
@@ -94,6 +106,8 @@ defmodule BarkparkWeb.Studio.PublishReview do
   attr :schema, :any, default: nil
 
   def dialog(assigns) do
+    assigns = assign(assigns, :context, (assigns.review && assigns.review[:context]) || %{})
+
     ~H"""
     <div :if={@review} id={"publish-review-#{@review.nonce}"} style="position:fixed;inset:0;z-index:10000;background:#10172480;display:grid;place-items:center">
       <section id="publish-review" role="dialog" aria-modal="true" aria-labelledby="publish-heading"
@@ -125,8 +139,9 @@ defmodule BarkparkWeb.Studio.PublishReview do
         <p :if={@review.reviews == []}>{gettext("No drafts to publish.")}</p>
         <button class="btn" type="button" phx-target={@target} phx-click="close-publish-review">{gettext("Cancel")}</button>
         <button class="btn primary" id="approve-publication" type="button" phx-target={@target} phx-click={@review.event}
-          phx-value-confirm_review={@review.nonce} phx-value-_bp_doc={@review.identity} phx-value-pane={@review.pane}>
-          {gettext("Approve and publish")}
+          phx-value-confirm_review={@review.nonce} phx-value-_bp_doc={@review.identity} phx-value-pane={@review.pane}
+          phx-value-id={@context[:id]} phx-value-state={@context[:state]} phx-value-scope={@context[:scope]}>
+          {if @context[:at], do: gettext("Approve and schedule for %{time}", time: @context.at), else: gettext("Approve and publish")}
         </button>
       </section>
     </div>

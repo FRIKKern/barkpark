@@ -1310,67 +1310,9 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.Paper do
     socket
   end
 
-  # The wall's tag refusals in the sidebar's own words (task-3a5b9cda74564d1c):
-  # the UI calls them Labels and has no `{tag, strength, rationale}` anywhere.
-  # Every other refusal keeps the shared plain-language formatter.
-  @doc false
-  def paper_wall_copy(details) when is_list(details),
-    do: details |> Enum.map(&paper_wall_copy/1) |> Enum.join(" · ")
-
-  def paper_wall_copy(%{} = detail) do
-    field = Map.get(detail, :field) || Map.get(detail, "field")
-    rule = to_string(Map.get(detail, :rule) || Map.get(detail, "rule") || "")
-
-    cond do
-      field != "tags" ->
-        Shared.format_wall_details(detail)
-
-      rule =~ ~r/requires a `tags` array|at least \d+ tag/ ->
-        "a paper needs at least one label. Add one in the Labels section: a registered label, a strength from 1 to 100 and a short reason."
-
-      rule =~ "at most" ->
-        "Labels — " <> labels_words(rule) <> " Remove the weakest in the Labels section."
-
-      true ->
-        "Labels — " <> labels_words(rule)
-    end
-  end
-
-  def paper_wall_copy(other), do: Shared.format_wall_details(other)
-
-  defp labels_words(text) do
-    text
-    |> String.replace("`", "")
-    |> String.replace("{tag, strength, rationale}", "label with a strength and a reason")
-    |> String.replace("rationale", "reason")
-    |> String.replace(~r/\btags\b/, "labels")
-    |> String.replace(~r/\btag\b/, "label")
-  end
-
-  @doc false
-  def unknown_label_copy(%{unknown: unknown} = payload, socket) when is_list(unknown) do
-    suggestions = Map.get(payload, :suggestions, %{})
-
-    remedy =
-      if BarkparkWeb.Studio.Caps.admin_affordance?(socket.assigns[:caps]),
-        do: "register it from the Labels section, or pick a registered one",
-        else: "pick a registered one from the Labels suggestions, or ask an admin to add it"
-
-    names =
-      Enum.map_join(unknown, " · ", fn name ->
-        case Map.get(suggestions, name, []) do
-          [] ->
-            "“#{name}” is not a registered label"
-
-          near ->
-            "“#{name}” is not a registered label (did you mean #{Enum.map_join(near, ", ", &"“#{&1}”")}?)"
-        end
-      end)
-
-    names <> " — " <> remedy <> "."
-  end
-
-  def unknown_label_copy(payload, _socket), do: Shared.format_wall_details(payload)
+  alias BarkparkWeb.Studio.StudioLive.Shared.Paper.LabelErrors
+  defdelegate paper_wall_copy(details), to: LabelErrors
+  defdelegate unknown_label_copy(payload, socket), to: LabelErrors
 
   # One writer for both sidebar metadata fields: whole-content upsert on the
   # draft row, rev-fenced against a concurrent canvas save (the fence surfaces
@@ -1408,9 +1350,32 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.Paper do
     end
   end
 
-  # spd-w19 / D258. A repair that creates the first block must both
-  # re-derive block mode and fill the read-only stream. In block mode
-  # the delta path already updates it, so avoid a per-op full render.
+  # spd-w19 / D258 — THE WAY OUT HAS TO GET YOU OUT.
+  #
+  # After an accepted single op the pane used to re-assign `paper_doc` and
+  # NOTHING else (`sync_paper_edit_doc/1`). That is correct while the pane is
+  # ALREADY in block mode — the canvas re-renders off `paper_doc.content`, and
+  # the read-only stream is kept live by the per-block delta path — but it is
+  # exactly wrong on the ONE transition the never-blank notice exists to serve:
+  # a resolved-but-unrenderable document whose repair button (`paper-add-block`)
+  # MINTS the missing block list. The write landed, `paper_block_mode` stayed
+  # false, and the notice re-rendered over a document that now had a real body.
+  # The writer's own broadcast cannot rescue it either —
+  # `Handlers.Lifecycle.paper_block/2` is a deliberate no-op for `sender ==
+  # self()`.
+  #
+  # `refetch_paper/1` is the whole repair, and BOTH halves of it are load-bearing:
+  # it re-derives `paper_block_mode` / `paper_rev` from the fresh document AND
+  # fills the `:paper_blocks` stream. The assign half alone would flip
+  # `paper_block_mode` true while the stream is still `setup_paper_view/2`'s
+  # empty reset — under `BARKPARK_PAPER_CANVAS=0` (`show_editor` false) that
+  # renders an `<article phx-update="stream">` with ZERO children: a NEW blank
+  # of precisely the class this wave outlaws.
+  #
+  # It runs ONLY on the mode transition, keyed on the assign the render actually
+  # branches on. In block mode the cheap path stays cheap — `refetch_paper/1`
+  # re-renders every top-level block server-side, and paying that on every
+  # keystroke-sized op would be a perf regression for zero rendered difference.
   defp resync_pane_after_op(socket) do
     if socket.assigns[:paper_block_mode] do
       sync_paper_edit_doc(socket)

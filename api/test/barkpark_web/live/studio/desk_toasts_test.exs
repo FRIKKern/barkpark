@@ -85,6 +85,7 @@ defmodule BarkparkWeb.Studio.DeskToastsTest do
     view |> form("#editor-form") |> render_change(%{"doc" => %{"title" => "Toast to publish"}})
 
     press(view, "Publish")
+    BarkparkWeb.PublishReviewTestHelpers.confirm(view)
 
     assert_push_event(view, "desk:toast", %{
       tone: "positive",

@@ -394,7 +394,7 @@ defmodule Barkpark.Content.Mutations do
       mutations
       |> Enum.with_index()
       |> Enum.chunk_by(fn {m, _index} -> reference_removal_group(m) end)
-      |> Enum.map_reduce(%{}, fn chunk, cache ->
+      |> Enum.map_reduce(Content.PublishBatch.start(mutations), fn chunk, cache ->
         apply_chunk(chunk, dataset, opts, caller, cache)
       end)
 
@@ -410,33 +410,6 @@ defmodule Barkpark.Content.Mutations do
        do: {"unpublish", false}
 
   defp reference_removal_group(_mutation), do: nil
-
-  # A createIfNotExists noop on a published row makes its trailing publish a noop.
-  @noop_creates_key :create_if_not_exists_noops
-
-  defp note_create_if_not_exists_noop(%{"createIfNotExists" => _}, "noop", doc, cache) do
-    if DraftId.draft?(doc.doc_id),
-      do: cache,
-      else:
-        Map.update(
-          cache,
-          @noop_creates_key,
-          MapSet.new([doc.doc_id]),
-          &MapSet.put(&1, doc.doc_id)
-        )
-  end
-
-  defp note_create_if_not_exists_noop(_, _, _, cache), do: cache
-
-  defp publish_opts(%{"publish" => %{"id" => id}}, opts, cache) when is_binary(id) do
-    opts = Keyword.put(opts, :inline_writes, Map.get(cache, :inline_writes, MapSet.new()))
-
-    if MapSet.member?(Map.get(cache, @noop_creates_key, MapSet.new()), DraftId.published_id(id)),
-      do: Keyword.put(opts, :after_create_if_not_exists_noop, true),
-      else: opts
-  end
-
-  defp publish_opts(_, opts, _), do: opts
 
   defp apply_chunk([{first, _}, _ | _] = chunk, dataset, opts, caller, cache) do
     case reference_removal_group(first) do
@@ -458,13 +431,12 @@ defmodule Barkpark.Content.Mutations do
     Enum.map_reduce(chunk, cache, fn {m, index}, cache ->
       case m
            |> with_exact_id(dataset, opts, fn m, opts ->
-             apply_one(m, dataset, publish_opts(m, opts, cache))
+             apply_one(m, dataset, Content.PublishBatch.options(m, opts, cache))
            end)
            |> if_exists(m) do
         {:ok, doc, op} ->
           :ok = between_mutations_barrier()
-          cache = note_create_if_not_exists_noop(m, op, doc, cache)
-          {op, cache} = Content.PublishApproval.track(cache, doc, op)
+          cache = Content.PublishBatch.track(m, op, doc, cache)
           {schema, cache} = echo_schema(doc.type, dataset, opts, cache)
 
           {%{
@@ -1307,7 +1279,7 @@ defmodule Barkpark.Content.Mutations do
                patch_write_opts(opts, fence_rev, existing)
              ),
            {:ok, doc} <- land_patch(existing, type, doc, dataset, opts),
-           do: {:ok, doc, Content.PublishApproval.patch_op(existing)}
+           do: {:ok, doc, "update"}
     end
   end
 
@@ -1356,7 +1328,7 @@ defmodule Barkpark.Content.Mutations do
                patch_write_opts(opts, fence_rev, existing)
              ),
            {:ok, doc} <- land_patch(existing, type, doc, dataset, opts),
-           do: {:ok, doc, Content.PublishApproval.patch_op(existing)}
+           do: {:ok, doc, "update"}
     end
   end
 

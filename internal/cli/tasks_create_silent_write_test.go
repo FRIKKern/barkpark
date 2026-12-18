@@ -101,7 +101,7 @@ func (l *silentWriteLedger) serve(t *testing.T) *httptest.Server {
 
 		if _, ok := op["create"]; ok {
 			// IDEMPOTENCY, MODELLED. task-a520c703e4e9b931 put an
-			// Idempotency-Key on both legs of `bp task create` and a narrow
+			// Idempotency-Key on each batch of `bp task create` and a narrow
 			// resend behind it, so this fake door has to behave like the real
 			// one (plugs/idempotency.ex) or it measures a server nobody runs: a
 			// key it has already served REPLAYS that key's outcome and writes
@@ -123,7 +123,7 @@ func (l *silentWriteLedger) serve(t *testing.T) *httptest.Server {
 			if replay {
 				// The recorded outcome for this key was a dropped connection;
 				// replaying it re-drops without a second write.
-				if l.dropCreate {
+				if l.dropCreate || l.dropPublish {
 					hijackAndClose(rw)
 					return
 				}
@@ -149,11 +149,24 @@ func (l *silentWriteLedger) serve(t *testing.T) *httptest.Server {
 
 			// THE WRITE COMMITS FIRST — that is the whole shape of this defect.
 			l.mu.Lock()
-			l.landed = append(l.landed, l.docID)
-			drop := l.dropCreate
+			if len(body.Mutations) == 2 {
+				id := body.Mutations[1]["publish"]["id"].(string)
+				if id != op["create"]["_id"] {
+					t.Error("different task ids")
+				}
+				l.landed = append(l.landed, id)
+				l.published = append(l.published, id)
+			} else {
+				l.landed = append(l.landed, l.docID)
+			}
+			drop := l.dropCreate || l.dropPublish
 			l.mu.Unlock()
 			if drop {
 				hijackAndClose(rw)
+				return
+			}
+			if l.publishEmptyResult {
+				_, _ = rw.Write([]byte(`{"results":[]}`))
 				return
 			}
 			doc := map[string]any{"_id": l.docID, "_draft": true}
@@ -161,28 +174,6 @@ func (l *silentWriteLedger) serve(t *testing.T) *httptest.Server {
 			return
 		}
 
-		if pub, ok := op["publish"]; ok {
-			bare, _ := pub["id"].(string)
-			l.mu.Lock()
-			l.published = append(l.published, bare)
-			l.landed = append(l.landed, bare)
-			drop := l.dropPublish
-			l.mu.Unlock()
-			if drop {
-				hijackAndClose(rw)
-				return
-			}
-			l.mu.Lock()
-			empty := l.publishEmptyResult
-			l.mu.Unlock()
-			if empty {
-				_, _ = rw.Write([]byte(`{"results":[]}`))
-				return
-			}
-			doc := map[string]any{"_id": bare, "_draft": false, "lifecycle_status": "open"}
-			_ = json.NewEncoder(rw).Encode(map[string]any{"results": []any{map[string]any{"id": bare, "document": doc}}})
-			return
-		}
 		rw.WriteHeader(http.StatusBadRequest)
 	}))
 }
@@ -215,7 +206,7 @@ func TestReproCreateAnswerLostIsSilentOnStdout(t *testing.T) {
 	var so, se bytes.Buffer
 	w := &writer{stdout: &so, stderr: &se, output: "json"}
 	ctx := manifest.Context{Server: ts.URL, Dataset: "production", Token: "tok"}
-	code := runTaskCreate(w, globals{yes: true}, ctx, []string{"A row the operator will never hear about", "--description", "The create answer is lost after the write commits.", "--set", `tags:=[{"tag":"tasks","strength":80,"rationale":"a create whose answer is lost is a tasks-plugin defect"}]`, "--publish"})
+	code := runTaskCreate(w, globals{yes: true}, ctx, []string{"A row the operator will never hear about", "--description", "The create answer is lost after the write commits.", "--set", `tags:=[{"tag":"tasks","strength":80,"rationale":"a create whose answer is lost is a tasks-plugin defect"}]`})
 
 	t.Logf("REPRO create-answer-lost: exit=%d\nstdout=%q\nstderr=%s\nserver ledger read-back=%v",
 		code, so.String(), se.String(), led.rows())
@@ -248,6 +239,7 @@ func TestReproCreateAnswerLostIsSilentOnStdout(t *testing.T) {
 // TestReproPublishAnswerLostIsSilentOnStdout is the c0 reproduction for the
 // PUBLISH leg: the create succeeds, the publish lands and its answer is lost.
 func TestReproPublishAnswerLostIsSilentOnStdout(t *testing.T) {
+	fixedTaskBirthID(t, "task-502")
 	led := &silentWriteLedger{docID: "drafts.task-502", dropPublish: true}
 	ts := led.serve(t)
 	defer ts.Close()
@@ -260,7 +252,7 @@ func TestReproPublishAnswerLostIsSilentOnStdout(t *testing.T) {
 	t.Logf("REPRO publish-answer-lost: exit=%d\nstdout=%q\nstderr=%s\nserver ledger read-back=%v",
 		code, so.String(), se.String(), led.rows())
 
-	if len(led.rows()) < 2 {
+	if len(led.rows()) != 1 {
 		t.Fatalf("the reproduction did not land create+publish: %v", led.rows())
 	}
 	if code != exitAmbiguous {
@@ -270,7 +262,7 @@ func TestReproPublishAnswerLostIsSilentOnStdout(t *testing.T) {
 	if env.Error.Details.Class != residuePublishAmbiguousTransport {
 		t.Errorf("details.class = %q, want %q", env.Error.Details.Class, residuePublishAmbiguousTransport)
 	}
-	// THIS leg knows the id — the create response named it seconds ago — so the
+	// The batch knows the id before sending it — so the
 	// caller gets a read on the row, not a search.
 	if env.Error.Details.DocID != "task-502" {
 		t.Errorf("details.doc_id = %q, want task-502", env.Error.Details.DocID)
@@ -282,10 +274,10 @@ func TestReproPublishAnswerLostIsSilentOnStdout(t *testing.T) {
 	if !strings.Contains(se.String(), "bp task get task-502") {
 		t.Errorf("stderr does not tell the operator which read to run:\n%s", se.String())
 	}
-	// The residue line still rides alongside — one event, one vocabulary.
-	if !strings.Contains(se.String(), "residue["+residuePublishAmbiguousTransport+"]") {
-		t.Errorf("the residue class line was lost:\n%s", se.String())
+	if strings.Contains(se.String(), "bp doc delete") || strings.Contains(se.String(), "DRAFT ONLY") {
+		t.Errorf("unsafe cleanup after an ambiguous commit: %s", se.String())
 	}
+
 }
 
 // TestReproRetryIsRefusedAsAFreshDuplicate is the c2 reproduction: the row the
@@ -423,15 +415,14 @@ func TestTaskCreateAmbiguityClassesAreEnumerated(t *testing.T) {
 		residuePublishResultUnreadable,
 		residuePublishResendKeyRefused,
 		residuePublishResendRefused,
-		ambiguityPublishDiscardFoundNothing,
 	} {
 		why, ok := taskCreateAmbiguityClasses[class]
 		if !ok || strings.TrimSpace(why) == "" {
 			t.Errorf("ambiguity class %q carries no explanation", class)
 		}
 	}
-	if len(taskCreateAmbiguityClasses) != 10 {
-		t.Errorf("taskCreateAmbiguityClasses has %d entries, want 10 — a new arm needs a name and a why", len(taskCreateAmbiguityClasses))
+	if len(taskCreateAmbiguityClasses) != 9 {
+		t.Errorf("taskCreateAmbiguityClasses has %d entries, want 9 — a new arm needs a name and a why", len(taskCreateAmbiguityClasses))
 	}
 }
 
@@ -463,6 +454,7 @@ func TestIncumbentTaskIDReadsBothDedupShapes(t *testing.T) {
 // the subtlest ambiguous arm — the publish very likely landed. It used to exit
 // 1, the same code as an outright refusal, with nothing on stdout.
 func TestPublishResultUnreadableIsNotAPlainFailure(t *testing.T) {
+	fixedTaskBirthID(t, "task-504")
 	led := &silentWriteLedger{docID: "drafts.task-504", publishEmptyResult: true}
 	ts := led.serve(t)
 	defer ts.Close()

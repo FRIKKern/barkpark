@@ -322,6 +322,7 @@ defmodule Barkpark.Content.Lifecycle do
     # now has a published version, so the gates and the published row see the
     # strong form (task-3fa8b7a435a9ed83).
     with {:ok, opts} <- review_stored(draft, published, opts),
+         {:ok, draft} <- Content.CommentState.project(draft, opts),
          {:ok, draft} <- prepare_paper_render_shapes(draft, type),
          original = draft,
          draft = StrengthenOnPublish.strengthen(draft, dataset, opts),
@@ -338,7 +339,8 @@ defmodule Barkpark.Content.Lifecycle do
 
   @doc "The candidate values, including the same derived fields as the publish write."
   def public_result(draft, base, opts) do
-    with {:ok, normalized} <- prepare_paper_render_shapes(draft, draft.type) do
+    with {:ok, draft} <- Content.CommentState.project(draft, opts),
+         {:ok, normalized} <- prepare_paper_render_shapes(draft, draft.type) do
       candidate = StrengthenOnPublish.strengthen(normalized, draft.dataset, opts)
       content = AuthoringWall.stamp_main_tag(candidate.content, draft.type)
       attrs = %{"content" => content}
