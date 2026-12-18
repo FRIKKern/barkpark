@@ -130,21 +130,18 @@ defmodule Barkpark.Content.Broadcast do
     # the global one for a shared-layer (nil-workspace) document, the
     # workspace-keyed one for a workspace-owned document. Never both.
     if shared_layer?(doc.workspace_id) do
-      Phoenix.PubSub.broadcast(
-        Barkpark.PubSub,
+      pubsub_broadcast(
         global_list_topic(dataset),
         {:document_changed, msg}
       )
     else
-      Phoenix.PubSub.broadcast(
-        Barkpark.PubSub,
+      pubsub_broadcast(
         workspace_list_topic(dataset, doc.workspace_id),
         {:document_changed, msg}
       )
     end
 
-    Phoenix.PubSub.broadcast(
-      Barkpark.PubSub,
+    pubsub_broadcast(
       doc_topic(DraftId.published_id(doc.doc_id), doc.type, doc.workspace_id, dataset),
       {:doc_updated, msg}
     )
@@ -474,8 +471,16 @@ defmodule Barkpark.Content.Broadcast do
       record_orphan_if_unowned(:broadcast, %{topic: topic})
       ProcessQueue.push(:barkpark_deferred_broadcasts, {topic, msg})
     else
-      Phoenix.PubSub.broadcast(Barkpark.PubSub, topic, msg)
+      pubsub_broadcast(topic, msg)
     end
+  end
+
+  # Every committed announcement first clears the GROQ results it makes stale
+  # in THIS process (gh-23088), so a read after the write returns never sees
+  # them; the broadcast then reaches the other nodes' caches too.
+  defp pubsub_broadcast(topic, msg) do
+    Barkpark.Groq.ResultCache.invalidate(msg)
+    Phoenix.PubSub.broadcast(Barkpark.PubSub, topic, msg)
   end
 
   # Personal Dev Fleet listener presence NEVER fans out to remote webhooks
@@ -553,9 +558,7 @@ defmodule Barkpark.Content.Broadcast do
   end
 
   defp deliver(broadcasts, webhook_queue, upserts, visibility) do
-    Enum.each(broadcasts, fn {topic, msg} ->
-      Phoenix.PubSub.broadcast(Barkpark.PubSub, topic, msg)
-    end)
+    Enum.each(broadcasts, fn {topic, msg} -> pubsub_broadcast(topic, msg) end)
 
     # POST-COMMIT, OUTSIDE THE REQUEST (task-6e2552cdeb223fa2). Each queued
     # webhook used to encode its payload and run the `active_webhooks_for`

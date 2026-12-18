@@ -272,7 +272,7 @@ defmodule BarkparkWeb.GroqResultCacheTest do
 
   test "a result read before a write's announcement is not stored after it", %{scope: scope} do
     opts = [dataset: @dataset, scope_opts: scope, perspective: :published]
-    key = ResultCache.key(@q, %{}, opts)
+    key = key!(@q, opts)
     generation = ResultCache.begin(key)
 
     # The write commits and is announced while the read is still running ...
@@ -288,6 +288,125 @@ defmodule BarkparkWeb.GroqResultCacheTest do
     ResultCache.sync()
     assert ResultCache.get(key) == :miss
     assert ResultCache.size() == 0
+  end
+
+  defp key!(query, opts, params \\ %{}) do
+    {:ok, tree} = Barkpark.Groq.Parser.parse(query, params)
+    ResultCache.key(query, params, tree, opts)
+  end
+
+  defp groq(query, scope_opts) do
+    {:ok, out} = Barkpark.Groq.query(query, %{}, dataset: @dataset, scope_opts: scope_opts)
+    {out.result_json |> IO.iodata_to_binary() |> Jason.decode!(), last_cache_result()}
+  end
+
+  test "a grant-scoped read, or a caller holding grants, is never cached", %{scope: scope} do
+    assert {_, :bypass} = groq(@q, scope ++ [grant_scoped: true])
+    assert {_, :bypass} = groq(@q, scope ++ [grant_scoped: true])
+    assert ResultCache.size() == 0
+
+    granted = %Barkpark.Content.CallerContext{grants: [%Barkpark.Access.Grant{}]}
+    assert key!(@q, dataset: @dataset, scope_opts: scope ++ [caller_context: granted]) == nil
+
+    # The same scope without grants is cached.
+    assert {[_], :miss} = groq(@q, scope)
+    assert {[_], :hit} = groq(@q, scope)
+  end
+
+  test "a read right after a committed write misses, with the cache process stopped",
+       %{token: t, scope: scope} do
+    assert {[%{"title" => "One"}], :miss} = query(t, @q)
+    assert {[%{"title" => "One"}], :hit} = query(t, @q)
+
+    # The cache process hears nothing while suspended: only the writer's own
+    # invalidation can clear the entry.
+    pid = Process.whereis(ResultCache)
+    :sys.suspend(pid)
+
+    try do
+      {:ok, _} =
+        Content.apply_mutations(
+          [%{"patch" => %{"id" => "p1", "type" => "post", "set" => %{"title" => "Now"}}}],
+          @dataset,
+          scope
+        )
+
+      {:ok, _} = Content.publish_document("p1", "post", @dataset, scope)
+
+      # The same HTTP read, with no wait on the cache process.
+      body =
+        scoped_conn()
+        |> put_req_header("authorization", "Bearer " <> t)
+        |> get("/w/groq-cache-a/p/site/#{@version}/data/query/#{@dataset}", %{"query" => @q})
+        |> json_response(200)
+
+      assert body["result"] == [%{"_id" => "p1", "title" => "Now"}]
+      assert last_cache_result() == :miss
+    after
+      :sys.resume(pid)
+    end
+  end
+
+  test "a read begun before a cache restart stores nothing after it", %{scope: scope} do
+    opts = [dataset: @dataset, scope_opts: scope, perspective: :published]
+    key = key!(@q, opts)
+    generation = ResultCache.begin(key)
+    assert generation != nil
+
+    old = Process.whereis(ResultCache)
+    ref = Process.monitor(old)
+    Process.exit(old, :kill)
+    assert_receive {:DOWN, ^ref, _, _, _}
+    wait_restart(old)
+
+    # The restarted cache watches the scope again for a new read ...
+    assert ResultCache.begin(key) not in [nil, generation]
+
+    # ... and the old read's generation names the old incarnation.
+    ResultCache.put(key, generation, %{result_json: "[]", sync_tags: []}, [])
+    assert ResultCache.get(key) == :miss
+    assert ResultCache.size() == 0
+  end
+
+  defp wait_restart(old, tries \\ 100) do
+    case Process.whereis(ResultCache) do
+      pid when is_pid(pid) and pid != old ->
+        ResultCache.sync()
+
+      _ when tries > 0 ->
+        Process.sleep(10)
+        wait_restart(old, tries - 1)
+    end
+  end
+
+  test "now() is found in the parsed query, through comments; a $now param is not now()",
+       %{token: t} do
+    q = "count(*[_type == \"post\" && dateTime(_updatedAt) < dateTime::now // later\n()])"
+    assert {1, :bypass} = query(t, q)
+    assert {1, :bypass} = query(t, q)
+
+    pq = ~s|count(*[_type == "post" && title != $now])|
+    assert {1, :miss} = query(t, pq, %{"$now" => ~s("x")})
+    assert {1, :hit} = query(t, pq, %{"$now" => ~s("x")})
+  end
+
+  test "subscriptions and counters go with the last entry of their scope", %{token: t} do
+    query(t, @q)
+    assert %{entries: 1, watched: 1, generations: 1, topics: topics} = ResultCache.stats()
+    assert topics > 0
+
+    ResultCache.clear()
+    assert ResultCache.stats() == %{entries: 0, watched: 0, generations: 0, topics: 0}
+
+    # Expiry, then a prune, drops them too.
+    prior = Application.get_env(:barkpark, Barkpark.Groq.ResultCache)
+    on_exit(fn -> Application.put_env(:barkpark, Barkpark.Groq.ResultCache, prior || []) end)
+    Application.put_env(:barkpark, Barkpark.Groq.ResultCache, ttl_ms: 0)
+
+    query(t, @q)
+    assert %{watched: 1} = ResultCache.stats()
+    ResultCache.prune()
+    assert ResultCache.stats() == %{entries: 0, watched: 0, generations: 0, topics: 0}
   end
 
   test "a query that reads now() is never cached", %{token: t} do

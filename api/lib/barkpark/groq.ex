@@ -71,7 +71,7 @@ defmodule Barkpark.Groq do
       {:error, {:limit, "the query is #{byte_size(query)} bytes; the limit is #{max_query}"}}
     else
       with {:ok, tree} <- parse(query, params) do
-        cached_run(tree, ResultCache.key(query, params, opts), opts)
+        cached_run(tree, ResultCache.key(query, params, tree, opts), opts)
       end
     end
   end
