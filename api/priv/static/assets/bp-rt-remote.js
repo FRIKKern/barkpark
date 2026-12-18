@@ -294,18 +294,25 @@
     sel.setBaseAndExtent(anchor[0], anchor[1], focus[0], focus[1]);
   };
 
+  // The hidden input the form posts: a stored HTML string as stored
+  // (`posted`), so markup the editor does not draw (a class) is not lost
+  // and a class-only change of it is not left out (#26099); else as shown.
+  const post = (editor, posted) => {
+    const id = editor.dataset.bridgeTarget;
+    const input = id ? document.getElementById(id) : null;
+    if (input) input.value = typeof posted === "string" ? posted : editor.value;
+  };
+
   // Through the editor's first-paint path, and into the hidden input the
   // form posts, so a later post of another field carries what is shown.
-  const show = (w, editor, html, digest) => {
+  const show = (w, editor, html, digest, posted) => {
     const body = editor.querySelector(".bp-rte-body");
     const caret = caretIn(body);
     editor.value = html;
     shownAt.set(editor, Date.now());
     drewAt.set(editor, typeof digest === "string" ? digest : null);
     if (caret && body) caretBack(body, caret);
-    const id = editor.dataset.bridgeTarget;
-    const input = id ? document.getElementById(id) : null;
-    if (input) input.value = editor.value;
+    post(editor, posted);
   };
 
   const tryShow = (name) => {
@@ -323,7 +330,7 @@
     // since the last draw: A's next post is held against it instead
     // (task-eeda66fac5af065f).
     if (theirs.born && typedSince(editor)) return;
-    show(w, editor, theirs.html, theirs.digest);
+    show(w, editor, theirs.html, theirs.digest, theirs.posted);
     waiting.delete(name);
     mark(w);
   };
@@ -365,13 +372,17 @@
           waiting.delete(name);
           // What it shows is this value: the one it is typed on from here.
           drewAt.set(editor, typeof v.digest === "string" ? v.digest : null);
+          // A stored string that draws the same may still be another one.
+          if (typeof v.posted === "string") post(editor, v.posted);
         } else if (!theirs || theirs.seq < v.seq) {
           const seen = theirs && !v.own ? theirs.seen : v.born ? before : v.seq - 1;
           // Another save over a waiting stored one keeps it from words typed
           // offline: the page still reports the old number. The hold's own
           // view (`held`) is drawn as a hold's is (#28779 r2 review).
           const born = !!v.born || (!!theirs && theirs.born && !v.own && !v.held);
-          waiting.set(name, {seq: v.seq, html: v.html, digest: v.digest, reload: !!v.reload, seen, born, doc});
+          waiting.set(name, {
+            seq: v.seq, html: v.html, digest: v.digest, posted: v.posted, reload: !!v.reload, seen, born, doc,
+          });
         }
         tryShow(name);
       }

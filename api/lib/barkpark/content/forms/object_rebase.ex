@@ -446,5 +446,19 @@ defmodule Barkpark.Content.Forms.ObjectRebase do
     end
   end
 
+  # A row's HTML string post (a stored string posts as stored, #26099) is
+  # rebased as a top-level one is (`HtmlBody.rebase/3`): kept when the tab
+  # showed the store or the post is it, else the store. Read as blocks it
+  # matched no clause above and was written over another writer's string.
+  defp rich_text(base, mine, theirs, seen) when is_binary(mine) do
+    was =
+      case seen do
+        {:ok, was} -> was
+        _ -> base
+      end
+
+    HtmlBody.rebase(mine, theirs, was)
+  end
+
   defp rich_text(_base, mine, _theirs, _seen), do: mine
 end
