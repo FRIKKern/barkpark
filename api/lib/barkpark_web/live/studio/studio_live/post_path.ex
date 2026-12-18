@@ -12,7 +12,8 @@ defmodule BarkparkWeb.Studio.StudioLive.PostPath do
 
   The unit is the path down through `composite` fields only, to the first
   subfield that is not one: an image, a list or any other value inside an
-  object is still taken whole, as a top-level field is.
+  object is still taken whole, as a top-level field is. A language of a
+  `localizedText` field is a subfield too (#27691).
   """
 
   alias Barkpark.Content.CanonicalShapes
@@ -40,8 +41,10 @@ defmodule BarkparkWeb.Studio.StudioLive.PostPath do
     end
   end
 
+  # A localizedText field one side holds no value for (a clear of its last
+  # language unset it) is read as no language (#27691).
   def put(to, from, [key | rest]),
-    do: Map.put(to, key, put(Map.fetch!(to, key), Map.fetch!(from, key), rest))
+    do: Map.put(to, key, put(object(Map.get(to, key)), object(Map.get(from, key)), rest))
 
   @doc """
   `params` (a post's content fields) with the object field the post is a
@@ -54,8 +57,10 @@ defmodule BarkparkWeb.Studio.StudioLive.PostPath do
     keys = List.wrap(socket.assigns[:editor_post_target])
     content = base.content || %{}
 
+    # A post that unset the field ("", the clear of its last language) is
+    # written as posted.
     case socket.assigns[:editor_post_path] do
-      [key, _ | _] = path when is_map_key(params, key) and is_map_key(content, key) ->
+      [key, _ | _] = path when is_map_key(params, key) and is_map(:erlang.map_get(key, params)) ->
         if key in keys do
           case unit(path, shapes(socket), params, content) do
             [_, _ | _] = at -> Map.put(params, key, Map.fetch!(put(content, params, at), key))
@@ -83,7 +88,7 @@ defmodule BarkparkWeb.Studio.StudioLive.PostPath do
     keys = List.wrap(socket.assigns[:editor_post_target])
 
     case socket.assigns[:editor_post_path] do
-      [key, _ | _] = path when is_map_key(params, key) and is_map_key(form, key) ->
+      [key, _ | _] = path when is_map_key(params, key) and is_map(:erlang.map_get(key, params)) ->
         with true <- key in keys,
              [_, _ | _] = at <- unit(path, shapes(socket), form, params) do
           Map.put(params, key, Map.fetch!(put(form, params, at), key))
@@ -104,7 +109,19 @@ defmodule BarkparkWeb.Studio.StudioLive.PostPath do
        when is_binary(sub) and not is_struct(a) and not is_struct(b),
        do: unit(rest, %{fields: field["fields"]}, a, b)
 
+  # A language of a localizedText field is its own subfield (#27691), also
+  # when one side holds no value there (unset by the clear of its last
+  # language).
+  defp inner(%{"type" => "localizedText"}, [lang | _], a, b) when is_binary(lang) do
+    if languages?(a) and languages?(b) and (is_map(a) or is_map(b)), do: [lang], else: []
+  end
+
   defp inner(_field, _rest, _a, _b), do: []
+
+  defp languages?(value), do: value in [nil, ""] or (is_map(value) and not is_struct(value))
+
+  defp object(%{} = value) when not is_struct(value), do: value
+  defp object(_value), do: %{}
 
   defp shapes_fields(%{fields: fields}) when is_list(fields), do: fields
   defp shapes_fields(_shapes), do: []

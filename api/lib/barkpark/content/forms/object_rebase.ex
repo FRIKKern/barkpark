@@ -40,7 +40,8 @@ defmodule Barkpark.Content.Forms.ObjectRebase do
 
   @doc """
   `params` with each object field rebased onto `theirs`. Only a field the
-  schema calls `composite`, held as an object in all three, is touched, and
+  schema calls `composite` or `localizedText`, held as an object in all
+  three, is touched, and
   the rich text of an `arrayOf` row, held as a list in all three.
   """
   @spec onto(map(), map(), map(), map() | nil, map()) :: map()
@@ -66,6 +67,25 @@ defmodule Barkpark.Content.Forms.ObjectRebase do
             acc
         end
 
+      # A localizedText field is an object of languages (#27691): a post
+      # that left the page before another editor cleared a language carried
+      # it as drawn, and wrote it back. A store with no value there (the
+      # clear of its last language unset it) holds no language. A
+      # top-level field left with no language is unset (""), as the
+      # desk's clear of its last one is.
+      %{"name" => key, "type" => "localizedText"} = field, acc when is_binary(key) ->
+        case {Map.fetch(acc, key), Map.get(base, key), languages(Map.get(theirs, key))} do
+          {{:ok, %{} = m}, %{} = b, %{} = t}
+          when not is_struct(m) and not is_struct(b) and not is_struct(t) ->
+            case object(field, m, b, t, {seen, at ++ [key]}) do
+              empty when empty == %{} and at == [] -> Map.put(acc, key, "")
+              kept -> Map.put(acc, key, kept)
+            end
+
+          _ ->
+            acc
+        end
+
       # A row's rich text (task-2dce62676ad14c3c): the array was written as
       # posted, over a row text another editor saved under the post.
       %{"name" => key, "type" => "arrayOf"} = field, acc when is_binary(key) ->
@@ -81,6 +101,9 @@ defmodule Barkpark.Content.Forms.ObjectRebase do
         acc
     end)
   end
+
+  defp languages(value) when value in [nil, ""], do: %{}
+  defp languages(value), do: value
 
   # Each posted row with a `_key` the store still holds, and each keyless
   # row over a keyless one at its index: its rich text subfields read as an
