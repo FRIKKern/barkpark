@@ -305,4 +305,53 @@ defmodule BarkparkWeb.Studio.NestedRichTextHtmlRowTest do
       assert attr(one(later, ~s(#{@wrap} input[name="#{@name}"])), "value") =~ unquote(shown)
     end
   end
+
+  # Markup the editor does not draw (a class) is still another stored
+  # string: the page's hidden input must take it, or an untouched save of
+  # another field writes the old string back over the new one.
+  test "another writer's class-only change of the row's HTML string reaches its hidden input", %{
+    conn: conn,
+    path: path,
+    scope: scope
+  } do
+    {:ok, view, _html} = live(conn, path)
+    drain(view)
+
+    restyled = String.replace(@stored_html, ~s(class="lead"), ~s(class="aside"))
+    written(scope, restyled)
+
+    assert_push_event(view, "bp:rt-remote", %{values: %{@name => %{posted: posted}}}, 3_000)
+    assert posted == restyled
+  end
+
+  # B writes another HTML string while A's post of the row's body is read
+  # and written: two strings that draw differently are two values, never
+  # one empty value each (`UnderLock`), so A's post never lands silently
+  # over B's words.
+  test "another writer's HTML string landing under A's row post holds A; B's words stay", %{
+    conn: conn,
+    path: path,
+    scope: scope
+  } do
+    {:ok, view, _html} = live(conn, path)
+
+    assert_push_event(view, "bp:rt-remote", %{values: %{@name => %{seq: seq, born: true}}}, 3_000)
+    drain(view)
+
+    later =
+      BarkparkWeb.ObjectRichText.inside(view, fn -> written(scope, @replaced) end, fn ->
+        view
+        |> form("#editor-form")
+        |> render_change(%{
+          @name => "<p>Synthetic words, then <strong>strong ones</strong>. More.</p>",
+          "_target" => [@name],
+          "_bp_rt_seen" => ["#{@name}|#{seq}"]
+        })
+      end)
+
+    {:ok, draft} = Content.get_document("drafts.page-1", "htmlRowPage", @dataset, scope)
+    assert [%{"body" => body}] = draft.content["sections"]
+    assert words(body) == ["Replaced by another writer."]
+    assert later =~ "Someone else rewrote"
+  end
 end

@@ -657,7 +657,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote.UnderLock do
       # Both stored: a block field another editor set (`level`, an
       # unknown field) is a move too (task-6174d8fa01658a68, #28867
       # review B1), or A's words the store kept over went unheld.
-      PortableTextMerge.same_shape?(was, before) ->
+      same_stored?(was, before) ->
         {s, acts}
 
       holds?(acts, name) ->
@@ -776,6 +776,15 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote.UnderLock do
       Enum.any?(acts, &match?({kind, ^name, _, _} when kind in [:held], &1)) or
         Enum.any?(acts, &match?({:still, ^name, _}, &1))
 
+  # A row's stored HTML string (#26099) is one value by its bytes
+  # (`HtmlBody.exact?/2`), as a top-level one is. Read by `list/1` as it
+  # was, every string was empty: another writer's string landing under A's
+  # post read as the one A typed on, and A's words went unheld.
+  defp same_stored?(a, b) when is_binary(a) or is_binary(b), do: HtmlBody.exact?(a, b)
+  defp same_stored?(a, b), do: PortableTextMerge.same_shape?(a, b)
+
   defp list(value) when is_list(value), do: value
+  # A stored HTML string merges as the blocks its editor reads it as.
+  defp list(value) when is_binary(value), do: HtmlBody.blocks(value)
   defp list(_value), do: []
 end

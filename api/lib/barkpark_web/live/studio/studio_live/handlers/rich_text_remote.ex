@@ -112,7 +112,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote do
         {s, seq} = next_seq(s)
         name = input_name(path)
         s = if was == :unchanged, do: s, else: log(s, name, {seq, was, now})
-        {s, Map.put(values, name, Map.merge(%{seq: seq, html: html(now)}, flags))}
+        {s, Map.put(values, name, Map.merge(value(now), Map.put(flags, :seq, seq)))}
       end)
 
     send_values(socket, values)
@@ -538,7 +538,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote do
           {s, seq} = next_seq(s)
           name = input_name(path)
 
-          {s, Map.put(values, name, %{seq: seq, html: html(now), born: true}),
+          {s, Map.put(values, name, Map.merge(value(now), %{seq: seq, born: true})),
            Map.put(born, name, {seq, now})}
         end)
 
@@ -795,6 +795,13 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote do
       true -> ""
     end
   end
+
+  # What the page is sent for a value: its HTML as drawn, and a stored HTML
+  # string as stored (`posted`), for the hidden input the form posts, as the
+  # first paint fills it (`CompositeField`). Markup the editor does not draw
+  # (a class) changes no drawing, and the input kept the old string (#26099).
+  defp value(now) when is_binary(now), do: %{html: html(now), posted: now}
+  defp value(now), do: %{html: html(now)}
 
   defp list(value) when is_list(value), do: value
   # A stored HTML string merges as the blocks its editor reads it as.
