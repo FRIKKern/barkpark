@@ -44,13 +44,15 @@ defmodule Barkpark.Content.ProposalRows do
   @markup ~r"[<>\[\]`*_~{}|\x00-\x09\x0B-\x1F\x7F\p{Cf}]|&(?:\#|\w+;)"u
   @block ~r/^\h*(?:\#|[-+]\s|\d+[.)]\s|[-=]{2,})|^\h{4}|\n\h*[-=]\h*$/mu
   @address ~r"[\\/@]|[\p{L}\d][.。][\p{L}\d]|\b[a-z][a-z\d+.\-]*:\S"iu
+  # A standalone clock time like "19.30" is not a host; "19.30.1.2" still is.
+  @clock ~r"(?<![\p{L}\d.。])(?:[01]?\d|2[0-3])[.。][0-5]\d(?![\p{L}\d]|[.。][\p{L}\d])"u
 
   defp plain?(value) when is_binary(value) and byte_size(value) <= 65_536 do
     if String.valid?(value) do
       text = String.normalize(value, :nfkc)
 
       not Regex.match?(@markup, text) and not Regex.match?(@block, text) and
-        not Regex.match?(@address, text)
+        not Regex.match?(@address, Regex.replace(@clock, text, " "))
     else
       false
     end

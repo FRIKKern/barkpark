@@ -207,6 +207,34 @@ defmodule Barkpark.Content.ProposalServiceTest do
     end
   end
 
+  test "accepts Norwegian clock times but still rejects hosts and addresses" do
+    build = &ProposalRows.build(%{"title" => "Old"}, %{rev: "rev"}, ["title"], &1)
+
+    for text <- ["Havlys kl 19.30", "09.00", "kl. 09.00", "19.30–21.00", "Slutt 23.59."] do
+      assert {:ok, [%{"after" => ^text}]} = build.(text)
+    end
+
+    for text <- [
+          "https://example.com",
+          "ftp://site",
+          "foo.no",
+          "example.com",
+          "sub.domain.org",
+          "me@example.org",
+          "127.0.0.1",
+          "192.168.1.1",
+          "19.30.1.2",
+          "19.30.0",
+          "kl 19.30.0",
+          "24.00.no",
+          "19.30.no",
+          "localhost:4000",
+          "10.0.0.1:80"
+        ] do
+      assert {:error, %{code: :invalid_instruction}} = build.(text)
+    end
+  end
+
   test "the instruction cannot supply patches, remote targets, before values or stamps", c do
     for selection <- [
           ["_id"],
