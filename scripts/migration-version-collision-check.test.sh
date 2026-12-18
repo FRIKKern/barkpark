@@ -30,12 +30,8 @@ if [ ! -r "$CHECK" ]; then
   exit 2
 fi
 
-pass=0
-fail=0
+. "$(dirname "${BASH_SOURCE[0]}")/lib/harness.sh"
 skipped=()
-
-ok() { pass=$((pass + 1)); printf 'PASS  %s\n' "$1"; }
-bad() { fail=$((fail + 1)); printf 'FAIL  %s\n' "$1"; }
 
 # assert_rc <expected-rc> <label> -- <command...>
 run_check() {
@@ -74,12 +70,14 @@ expect_no_out() {
   fi
 }
 
-TMP=$(mktemp -d "${TMPDIR:-/tmp}/migcheck.XXXXXX") || { printf 'CANNOT READ: mktemp failed\n' >&2; exit 2; }
+harness_tmpdir migcheck
+[ -d "$TMP" ] || { printf 'CANNOT READ: mktemp failed\n' >&2; exit 2; }
+# Replaces the harness EXIT trap: drop the fixture database, then the scratch dir.
 cleanup() {
   if [ -n "${FIXTURE_DB:-}" ]; then
     dropdb --if-exists "$FIXTURE_DB" >/dev/null 2>&1 || true
   fi
-  rm -rf "$TMP"
+  harness_cleanup
 }
 trap cleanup EXIT
 
@@ -337,6 +335,4 @@ if [ "${#skipped[@]}" -gt 0 ]; then
   printf 'DISCLOSURE: %s arm(s) did not run:\n' "${#skipped[@]}"
   for s in "${skipped[@]}"; do printf '  - %s\n' "$s"; done
 fi
-printf '%s assertions passed, %s failed\n' "$pass" "$fail"
-[ "$fail" -eq 0 ] || exit 1
-exit 0
+harness_finish "migration-version-collision-check.test.sh"

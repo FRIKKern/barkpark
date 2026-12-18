@@ -58,18 +58,16 @@ done
 REAL_MAKE="$(command -v make || true)"
 [ -n "$REAL_MAKE" ] || { echo "FATAL: no make on PATH."; exit 2; }
 
-PASS=0; FAIL=0; FAILED_NAMES=""
-ok()  { PASS=$((PASS+1)); echo "PASS: $1"; }
-bad() { FAIL=$((FAIL+1)); FAILED_NAMES="$FAILED_NAMES
-  - $1"; echo "FAIL: $1"; }
+. "$(dirname "${BASH_SOURCE[0]}")/lib/harness.sh"
 # assert_has NAME FILE NEEDLE   — the receipt SAYS the honest thing
 assert_has()  { if grep -qF -- "$3" "$2"; then ok "$1"; else bad "$1 (missing: $3)"; fi; }
 assert_lacks(){ if grep -qF -- "$3" "$2"; then bad "$1 (present but must not be: $3)"; else ok "$1"; fi; }
 assert_rc()   { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1 (rc=$2, want $3)"; fi; }
 assert_rc_ne(){ if [ "$2" != "$3" ]; then ok "$1"; else bad "$1 (rc=$2, must not be $3)"; fi; }
 
-ROOT="$(mktemp -d "${TMPDIR:-/tmp}/deploy-receipt.XXXXXX")"
-trap 'rm -rf "$ROOT"' EXIT
+harness_tmpdir deploy-receipt || exit 1
+[ -n "${TMP:-}" ] && [ -d "$TMP" ] || { echo "FAIL: tmpdir creation failed" >&2; exit 1; }
+ROOT="$TMP"
 
 # ── The stub PATH ────────────────────────────────────────────────────────────
 BIN="$ROOT/bin"; ALLOW="$ROOT/allow"
@@ -388,10 +386,9 @@ if [ ! -e "$BIN/go" ] && [ ! -e "$ALLOW/go" ]; then ok "hermetic: go is in neith
 if [ ! -e "$BIN/systemd" ] && [ -x "$BIN/systemctl" ]; then ok "hermetic: systemctl resolves ONLY to the stub"; else bad "hermetic: systemctl is not stubbed"; fi
 
 echo
-TOTAL=$((PASS+FAIL))
 if [ "$FAIL" -eq 0 ]; then
-  echo "OK — $PASS/$TOTAL checks: every deploy receipt descends from a measurement or refuses."
-  exit 0
+  say "OK — every deploy receipt descends from a measurement or refuses."
+else
+  say "FAILED — a deploy receipt asserts something nobody observed (each FAIL above names one)."
 fi
-echo "FAILED: $FAIL of $TOTAL check(s) — a deploy receipt asserts something nobody observed.$FAILED_NAMES"
-exit 1
+harness_finish "deploy-receipt-failure.test.sh"

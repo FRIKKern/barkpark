@@ -1366,7 +1366,7 @@
       },
       {
         "name": "harness + dispatcher syntax check",
-        "run": "bash -n scripts/shell-harnesses-dispatch.test.sh\nbash -n scripts/shell-harness-dispatch.sh\nbash -n scripts/pr-preflight.sh\nbash -n scripts/pr-preflight.test.sh\n",
+        "run": "bash -n scripts/shell-harnesses-dispatch.test.sh\nbash -n scripts/shell-harness-dispatch.sh\nbash -n scripts/pr-preflight.sh\nbash -n scripts/pr-preflight.test.sh\nbash -n scripts/lib/harness.sh\nbash -n scripts/lib/harness.test.sh\n",
         "env": {}
       },
       {
@@ -1392,6 +1392,11 @@
       {
         "name": "pr-preflight: the local fast-gate runner's hermetic selftest",
         "run": "bash scripts/pr-preflight.test.sh",
+        "env": {}
+      },
+      {
+        "name": "scripts/lib/harness.sh unit test (the shared ok/bad/tmpdir/finish contract)",
+        "run": "bash scripts/lib/harness.test.sh",
         "env": {}
       }
     ]

@@ -33,9 +33,7 @@ set -uo pipefail
 ROOT="${SKILL_ROOT_OVERRIDE:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
 SKILL="$ROOT/.claude/skills/orchestrate-tasks"
 CEILING_VAR='CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS'
-pass=0; fail=0
-ok()  { pass=$((pass + 1)); echo "  PASS $*"; }
-bad() { fail=$((fail + 1)); echo "  FAIL $*"; }
+. "$(dirname "${BASH_SOURCE[0]}")/lib/harness.sh"
 
 [ -d "$SKILL" ] || { echo "orchestrate-launch-recipe.test.sh: CANNOT READ $SKILL — not a measurement, a refusal" >&2; exit 2; }
 
@@ -169,14 +167,14 @@ done
 # 9, so its presence IS "you are the inner run".
 if [ -n "${SKILL_ROOT_OVERRIDE:-}" ]; then
   echo
-  echo "orchestrate-launch-recipe.test.sh (mutant arm): $pass passed, $fail failed"
-  [ "$fail" -eq 0 ] || exit 1
+  harness_finish "orchestrate-launch-recipe.test.sh (mutant arm)"
   exit 0
 fi
 
 echo "== arm 9 (MUTATION): strip $CEILING_VAR from the recipes in a scratch copy — this harness must RED"
-mut=$(mktemp -d) || { echo "CANNOT MEASURE: mktemp failed" >&2; exit 2; }
-trap 'rm -rf "$mut"' EXIT
+harness_tmpdir
+[ -d "$TMP" ] || { echo "CANNOT MEASURE: mktemp failed" >&2; exit 2; }
+mut="$TMP"
 mkdir -p "$mut/.claude/skills" "$mut/scripts"
 cp -R "$SKILL" "$mut/.claude/skills/orchestrate-tasks"
 while IFS= read -r f; do
@@ -196,6 +194,4 @@ else
 fi
 
 echo
-echo "orchestrate-launch-recipe.test.sh: $pass passed, $fail failed"
-[ "$fail" -eq 0 ] || exit 1
-exit 0
+harness_finish "orchestrate-launch-recipe.test.sh"
