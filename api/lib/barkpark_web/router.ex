@@ -3929,7 +3929,8 @@ defmodule BarkparkWeb.Router do
     get("/files/:sanity_project/:dataset/*rest", MediaController, :serve_sanity_file)
   end
 
-  # Token-required scoped reads (export/analytics/locale/codelists).
+  # Token-required scoped reads (export/analytics/locale/codelists), plus the
+  # write-gated search reindex.
   scope "/w/:workspace_slug/p/:project_slug", BarkparkWeb do
     pipe_through([:scoped_api, :require_token])
 
@@ -3942,6 +3943,10 @@ defmodule BarkparkWeb.Router do
     get("/v1/codelists/:codelist_id", CodelistController, :show)
 
     get("/v1/data/export/:dataset", ExportController, :export)
+    # Scoped twin of the flat reindex (#23081): same `:require_token` gate, so
+    # PublicRead refuses the public tier and RequireWriteForMutation refuses a
+    # read token; the rebuild runs for the URL's workspace and project.
+    post("/v1/data/search/:dataset/reindex", SearchController, :reindex)
     # Sanity's export (@sanity/export, `sanity dataset export`): Sanity NDJSON, `?types=a,b`.
     get("/v:api_version/data/export/:dataset", ExportController, :sanity_export)
     get("/v1/data/validate/:dataset", ValidateController, :validate)
@@ -4046,10 +4051,14 @@ defmodule BarkparkWeb.Router do
     post("/v1/papers/:slug/ops", PaperOpsController, :apply_op)
   end
 
-  # Scoped admin reads (search insights/synonyms).
+  # Scoped search admin (insights/synonyms/settings). Settings is the scoped
+  # twin of the flat `:flat_admin_api` pair (#23081): the URL names the
+  # workspace, so two workspaces sharing a dataset slug keep separate rows.
   scope "/w/:workspace_slug/p/:project_slug", BarkparkWeb do
     pipe_through([:scoped_api, :scoped_seat_admin])
 
+    get("/v1/data/search/:dataset/settings", SearchController, :search_settings)
+    put("/v1/data/search/:dataset/settings", SearchController, :update_search_settings)
     get("/v1/data/search/:dataset/insights", SearchController, :search_insights)
     get("/v1/data/search/:dataset/synonyms", SearchController, :search_synonyms)
     post("/v1/data/search/:dataset/synonyms", SearchController, :create_search_synonym)

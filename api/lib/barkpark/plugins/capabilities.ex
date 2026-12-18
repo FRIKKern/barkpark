@@ -2756,7 +2756,8 @@ defmodule Barkpark.Plugins.Capabilities do
           )
         ],
         writes: true,
-        default_output: "minimal"
+        default_output: "minimal",
+        scoped_prefix: "/w/:workspace_slug/p/:project_slug"
       ),
       core_cmd(
         "search.settings",
@@ -2768,7 +2769,8 @@ defmodule Barkpark.Plugins.Capabilities do
         "/v1/data/search/:dataset/settings",
         "admin",
         writes: false,
-        default_output: "table"
+        default_output: "table",
+        scoped_prefix: "/w/:workspace_slug/p/:project_slug"
       ),
       core_cmd(
         "search.update-settings",
@@ -2790,7 +2792,8 @@ defmodule Barkpark.Plugins.Capabilities do
           )
         ],
         writes: true,
-        default_output: "table"
+        default_output: "table",
+        scoped_prefix: "/w/:workspace_slug/p/:project_slug"
       ),
       core_cmd(
         "search.insights",

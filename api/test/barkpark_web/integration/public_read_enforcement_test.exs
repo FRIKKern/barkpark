@@ -530,22 +530,29 @@ defmodule BarkparkWeb.Integration.PublicReadEnforcementTest do
     #     make the stale comment true again, which would punch a POST-shaped
     #     hole through a clamp governing 44 routes.
     #
-    # There is no scoped mirror to certify: `/v1/data/search/:dataset/reindex`
-    # is declared only in the flat scope, so the FLAT arm is the whole surface.
+    # The scoped mirror (#23081) rides `[:scoped_api, :require_token]`, so the
+    # same clamp covers it; both arms are certified.
     test "reindex: POST is 403 forbidden for a public-read token (the non-GET arm)", %{
       conn: conn,
-      public_read: token
+      public_read: token,
+      ws: ws,
+      project: project
     } do
-      body =
-        conn
-        |> authed(token)
-        |> post("/v1/data/search/#{@dataset}/reindex")
-        |> json_response(403)
+      for path <- [
+            "/v1/data/search/#{@dataset}/reindex",
+            "/w/#{ws.slug}/p/#{project.slug}/v1/data/search/#{@dataset}/reindex"
+          ] do
+        body =
+          conn
+          |> authed(token)
+          |> post(path)
+          |> json_response(403)
 
-      assert body["error"]["code"] == "forbidden"
+        assert body["error"]["code"] == "forbidden"
 
-      assert body["error"]["message"] ==
-               "public-read tokens may only read published public documents"
+        assert body["error"]["message"] ==
+                 "public-read tokens may only read published public documents"
+      end
     end
 
     # The twin that makes the case above mean something. Without it, deleting
