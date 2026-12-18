@@ -343,3 +343,21 @@ test("detaching an open card releases its outside listener across remounts", (t)
   assert.equal(listeners.size, 0);
   picker.remove();
 });
+
+test("a card mounted again after a remote rename reads the pane's latest title", async (t) => {
+  const pane = document.querySelector(".dk-edit");
+  const { picker } = mount("desk");
+  await tick();
+  assert.equal(picker.querySelector(".t").textContent, "Ola Berg");
+  const refs = [{ path: "author", id: "author-berg", title: "Ola Dahl", type: "author" }];
+  pane.dataset.deskRefTargets = JSON.stringify(refs);
+  t.after(() => delete pane.dataset.deskRefTargets);
+  window.dispatchEvent(new CustomEvent("phx:desk:ref-targets", { detail: { refs } }));
+  assert.equal(picker.querySelector(".t").textContent, "Ola Dahl");
+  picker.remove();
+
+  const replacement = mount("desk").picker;
+  t.after(() => replacement.remove());
+  await tick();
+  assert.equal(replacement.querySelector(".t").textContent, "Ola Dahl");
+});

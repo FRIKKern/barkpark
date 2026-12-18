@@ -33,6 +33,7 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
   alias Barkpark.Content.Document
   alias Barkpark.Content.Envelope
   alias Barkpark.Content.TitleDerivation
+  alias BarkparkWeb.Components.Fields.Visibility
   alias BarkparkWeb.ScopeHelpers
   alias BarkparkWeb.Studio.Desk.CommentsPanel
   alias BarkparkWeb.Studio.Desk.CommentActions
@@ -44,6 +45,7 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
   alias BarkparkWeb.Studio.Desk.DocMenu
   alias BarkparkWeb.Studio.Desk.DocStatus
   alias BarkparkWeb.Studio.Desk.FieldComments
+  alias BarkparkWeb.Studio.Desk.FieldGroups
   alias BarkparkWeb.Studio.Desk.FocusMode
   alias BarkparkWeb.Studio.Desk.HistoryPanel
   alias BarkparkWeb.Studio.Desk.IncomingRefs
@@ -335,7 +337,7 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
       socket
       |> assign(active_refs: refs, desk_ref_ids: key)
       |> Phoenix.LiveView.push_event("desk:ref-targets", %{
-        refs: Enum.map(refs, &Map.take(&1, [:path, :id, :title, :type])) ++ missing
+        refs: card_targets(refs) ++ missing
       })
     else
       _ -> socket
@@ -367,12 +369,19 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
     end
   end
 
-  # The references as menu items, "Open reference: <title>", each a patch to
-  # the next pane, as the strip's links were. Not a single reference field's:
-  # its card in the form is that link (TanStack's RefInput), and a hidden
-  # twin here would answer for it first. An array's rows are not links yet.
+  defp card_targets(refs), do: Enum.map(refs, &Map.take(&1, [:path, :id, :title, :type]))
+
+  # Only a visible single reference has its own link in the form.
   defp ref_items(%{active_refs: refs, chain: chain, view: view, base: base} = assigns) do
-    carded = for {name, :one} <- Refs.fields(assigns[:editor_schema] || %{}), do: name
+    schema = assigns[:editor_schema]
+    form = assigns[:editor_form] || %{}
+    group = FieldGroups.current(schema, assigns[:nav_group], form)
+
+    carded =
+      for %{"type" => "reference", "name" => name} = field <- (schema && schema.fields) || [],
+          is_nil(group) or FieldGroups.in_group?(field, group),
+          Visibility.visible?(field, form),
+          do: name
 
     for ref <- refs, ref.path not in carded do
       %{
@@ -1418,6 +1427,7 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
       data-pane={"doc:#{@view.pane.id}"}
       data-pane-editing
       data-desk-path={@view.pane[:path]}
+      data-desk-ref-targets={Jason.encode!(card_targets(@active_refs))}
       data-desk-others={PresenceOthers.encode(assigns)}
       data-desk-focused={assigns[:desk_focus] == @view.index}
       data-desk-document={document_node?(@view.pane)}

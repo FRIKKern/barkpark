@@ -26,7 +26,7 @@ defmodule BarkparkWeb.Studio.DeskRefTitlesTest do
 
   @dataset "production"
 
-  setup %{conn: conn} do
+  setup %{conn: conn} = context do
     n = System.unique_integer([:positive])
     author = "rt_author_#{n}"
     post = "rt_post_#{n}"
@@ -49,7 +49,13 @@ defmodule BarkparkWeb.Studio.DeskRefTitlesTest do
           {post,
            [
              %{"name" => "title", "title" => "Title", "type" => "string"},
-             %{"name" => "author", "title" => "Author", "type" => "reference", "to" => [author]}
+             %{
+               "name" => "author",
+               "title" => "Author",
+               "type" => "reference",
+               "to" => [author],
+               "hidden" => context[:hidden_author] == true
+             }
            ]}
         ] do
       {:ok, _} =
@@ -173,8 +179,32 @@ defmodule BarkparkWeb.Studio.DeskRefTitlesTest do
       5_000
     )
 
+    # A fresh picker mounts after the push and reads the current pane.
+    [targets] =
+      view
+      |> element(@edit)
+      |> render()
+      |> LazyHTML.from_fragment()
+      |> LazyHTML.attribute("data-desk-ref-targets")
+
+    assert [%{"path" => "author", "id" => ^ada, "title" => "Ada Byron"}] = Jason.decode!(targets)
+
     # The card is that link: the menu holds no hidden twin of it.
     refute has_element?(view, @edit <> ~s( a[data-desk-doc-action="open-reference"]))
+  end
+
+  @tag :hidden_author
+  test "a hidden single reference can still open its target from the menu", c do
+    {:ok, view, _html} = live(c.conn, "#{c.base}/#{c.post};#{c.one}")
+    assert_push_event(view, "desk:ref-targets", %{refs: [%{title: "Ada Lovelace"}]}, 5_000)
+    refute has_element?(view, @edit <> ~s( bp-reference-picker[data-input-id="author"]))
+
+    assert has_element?(
+             view,
+             @edit <>
+               ~s( a[data-desk-doc-action="open-reference"][href$=";#{c.ada},type=#{c.author},parentRefPath=author"]),
+             "Ada Lovelace"
+           )
   end
 
   test "(c) a reference no document holds is pushed as missing, for its card's Document unavailable",
