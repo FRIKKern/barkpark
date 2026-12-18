@@ -1199,6 +1199,7 @@ defmodule Barkpark.Content.Forms do
       |> Map.merge(whole)
 
     blocks = Map.get(base_content, "blocks")
+    base_content = whole_body(base_content, whole, blocks)
 
     cond do
       not is_list(blocks) or Writer.declares_ordinary_blocks_array?(schema) ->
@@ -1211,6 +1212,23 @@ defmodule Barkpark.Content.Forms do
         classic_save_preserving_ambiguous_body(base_content, params, schema)
     end
   end
+
+  # A `body` written whole (Review changes' Revert, an undo) replaces the
+  # stored one. The save reads a body's blocks from the store and drops a
+  # posted `body`, so without this the revert wrote nothing (#26990). A
+  # block body (`{blocks, html}` or a bare PortableDoc block list, empty
+  # included) is the body's authority from now on; any other value (none,
+  # plain HTML) takes the stored blocks away, so the post is what is
+  # written. A document with top-level `blocks` keeps those as its
+  # authority.
+  defp whole_body(content, %{"body" => body}, blocks) when not is_list(blocks) do
+    case historical_body_blocks(%{"body" => body}) do
+      {:ok, _blocks, _source} -> Map.put(content, "body", body)
+      _ -> Map.delete(content, "body")
+    end
+  end
+
+  defp whole_body(content, _whole, _blocks), do: content
 
   # The posted content fields the save reads as edits: a field whose post is
   # only what the form drew for `snapshot` is dropped.

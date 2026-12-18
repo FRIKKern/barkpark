@@ -411,7 +411,10 @@ defmodule BarkparkWeb.Studio.Desk.ReviewChanges do
   # One field, as its input would have posted it: the stored value itself
   # (an object, a list, an image as the save path keeps them), or nothing.
   defp write(%{name: name, field: field, before: value}, socket) do
-    params = %{"doc" => %{name => posted(field, value)}, "_target" => ["doc", name]}
+    params =
+      %{"doc" => %{name => posted(field, value)}, "_target" => ["doc", name]}
+      |> whole(name, field, value)
+
     {:noreply, saved} = EditorHost.write_built(params, socket)
 
     if field["type"] in @widget_types,
@@ -421,6 +424,19 @@ defmodule BarkparkWeb.Studio.Desk.ReviewChanges do
         |> BarkparkWeb.Studio.StudioLive.Handlers.TextConfirmed.redrawn(saved),
       else: saved
   end
+
+  # A rich text is written whole: the save takes it as the body, not as an
+  # edit it reads against the stored blocks (#26990). That holds for an
+  # empty one too (`[]`, `{blocks: [], html: ""}`, nothing) and for plain
+  # HTML: either replaces a draft's blocks.
+  defp whole(params, name, %{"type" => "richText"}, _value),
+    do: Map.put(params, :bases, %{name => :whole})
+
+  defp whole(params, _name, _field, _value), do: params
+
+  # A rich text stored as blocks keeps its shape, empty or not: an empty
+  # block body is a value to write back, not "nothing".
+  defp posted(%{"type" => "richText"}, value) when is_map(value) or is_list(value), do: value
 
   defp posted(field, value) do
     cond do
