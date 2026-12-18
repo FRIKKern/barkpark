@@ -148,4 +148,27 @@ defmodule BarkparkWeb.Studio.LocalizedClearedStalePostTest do
 
     assert eventually(fn -> not Map.has_key?(stored(c), "caption") end)
   end
+
+  test "B's clear of the only language stays cleared after A's stale post adds another", c do
+    {:ok, _} =
+      Content.upsert_document(
+        c.type,
+        %{"doc_id" => c.id, "title" => "T0", "content" => %{"caption" => %{"nob" => "n0"}}},
+        @dataset
+      )
+
+    a = open(c)
+    b = open(c)
+    assert assigns(a).editor_form["caption"] == %{"nob" => "n0"}
+
+    posts(b, "doc[caption].nob", %{"nob" => "", "eng" => ""})
+    assert eventually(fn -> not Map.has_key?(stored(c), "caption") end)
+    assert eventually(fn -> assigns(a).editor_form["caption"] in [nil, "", %{}] end)
+
+    # A typed English; the post left A's page before B's clear reached it.
+    posts(a, "doc[caption].eng", %{"nob" => "n0", "eng" => "eA"})
+
+    assert eventually(fn -> get_in(stored(c), ["caption", "eng"]) == "eA" end)
+    assert stored(c)["caption"] == %{"eng" => "eA"}
+  end
 end

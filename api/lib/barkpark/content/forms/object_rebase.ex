@@ -69,10 +69,12 @@ defmodule Barkpark.Content.Forms.ObjectRebase do
 
       # A localizedText field is an object of languages (#27691): a post
       # that left the page before another editor cleared a language carried
-      # it as drawn, and wrote it back. A top-level field left with no
-      # language is unset (""), as the desk's clear of its last one is.
+      # it as drawn, and wrote it back. A store with no value there (the
+      # clear of its last language unset it) holds no language. A
+      # top-level field left with no language is unset (""), as the
+      # desk's clear of its last one is.
       %{"name" => key, "type" => "localizedText"} = field, acc when is_binary(key) ->
-        case {Map.fetch(acc, key), Map.get(base, key), Map.get(theirs, key)} do
+        case {Map.fetch(acc, key), Map.get(base, key), languages(Map.get(theirs, key))} do
           {{:ok, %{} = m}, %{} = b, %{} = t}
           when not is_struct(m) and not is_struct(b) and not is_struct(t) ->
             case object(field, m, b, t, {seen, at ++ [key]}) do
@@ -99,6 +101,9 @@ defmodule Barkpark.Content.Forms.ObjectRebase do
         acc
     end)
   end
+
+  defp languages(value) when value in [nil, ""], do: %{}
+  defp languages(value), do: value
 
   # Each posted row with a `_key` the store still holds, and each keyless
   # row over a keyless one at its index: its rich text subfields read as an
