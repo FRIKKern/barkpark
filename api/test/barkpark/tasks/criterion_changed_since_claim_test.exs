@@ -1553,6 +1553,34 @@ defmodule Barkpark.Tasks.CriterionChangedSinceClaimTest do
       assert entry(task, 0)["amendments"] ==
                doc.content["acceptance_criteria"] |> hd() |> Map.get("amendments")
     end
+
+    # A row an older write left holding `key` as a bare record (past the door).
+    defp bare_record_row!(scope, key) do
+      {task, _epoch} = amended_by!(scope, Ecto.UUID.generate())
+      assert {:ok, _} = confirm(task, "reviewer", @new_c0, caller_token_id: Ecto.UUID.generate())
+
+      listed = reload(task).content["acceptance_criteria"]
+      raw_criteria!(task, List.update_at(listed, 0, &Map.update!(&1, key, fn [r] -> r end)))
+      {task, listed}
+    end
+
+    for key <- ["amendments", "confirmations"] do
+      test "a bare #{key} record already on the row cannot be dropped", %{scope: scope} do
+        {task, listed} = bare_record_row!(scope, unquote(key))
+        criteria = List.update_at(listed, 0, &Map.put(&1, unquote(key), []))
+
+        assert refused(doc_door_write(task, scope, criteria)) =~ "drops #{unquote(key)}"
+        assert is_map(entry(task, 0)[unquote(key)])
+      end
+
+      test "a bare #{key} record already on the row may be repaired to a list",
+           %{scope: scope} do
+        {task, listed} = bare_record_row!(scope, unquote(key))
+
+        assert {:ok, _} = doc_door_write(task, scope, listed)
+        assert entry(task, 0)[unquote(key)] == hd(listed)[unquote(key)]
+      end
+    end
   end
 
   describe "R4 P2-3: a legacy claim with claimed_at set to null keeps its start" do

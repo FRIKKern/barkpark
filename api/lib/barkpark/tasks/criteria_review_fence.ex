@@ -131,9 +131,14 @@ defmodule Barkpark.Tasks.CriteriaReviewFence do
     end)
   end
 
+  # A bare record counts as `[record]`. Only the row before the write can
+  # still hold one (`malformed_records/1` refuses it in the body), so a row
+  # left with one by an older write keeps it: dropping it is refused, and
+  # repairing it to `[record]` mints nothing.
   defp records(entry, key) do
     case Map.get(entry, key) do
       l when is_list(l) -> Enum.map(l, &stringify/1)
+      %{} = record -> [stringify(record)]
       _ -> []
     end
   end
