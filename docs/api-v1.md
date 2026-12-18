@@ -29,7 +29,7 @@ Doc reads/writes echo `X-BP-Contract` (default `0.1`, also if empty). `0.2` adds
 
 Reads return `result`, `schemaHash`, `etag` (doc `_rev` for `ifMatch`), `ms` (int), `syncTags` (ISR, e.g. `bp:ds:production:type:post`). HTTP `ETag` includes `schemaHash`. Anonymous reads without `fields`/`expand`/`resolve`/`count` can 304.
 
-Read `syncTags` (metadata only) tag published IDs, list types and expanded references, even unresolved IDs.
+Read `syncTags` (metadata only, unlike webhook `sync_tags`) tag published IDs, list types and expanded refs, even unresolved IDs.
 
 Query `result` is `{count,offset,limit,perspective,hasMore,documents:[...]}` plus `nextOffset` when more.
 
