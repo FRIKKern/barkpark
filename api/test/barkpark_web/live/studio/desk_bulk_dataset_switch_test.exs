@@ -16,6 +16,7 @@ defmodule BarkparkWeb.Studio.DeskBulkDatasetSwitchTest do
   alias Barkpark.Content
   alias Barkpark.Tenancy
   alias BarkparkWeb.Studio.Desk.Bulk
+  alias BarkparkWeb.Studio.Desk.PaneComponent
 
   @dataset "production"
   @list ~s([data-pane-index="1"])
@@ -125,14 +126,17 @@ defmodule BarkparkWeb.Studio.DeskBulkDatasetSwitchTest do
     {pane, run}
   end
 
-  # To `dataset`'s list, the same pane, once it shows `row`.
-  # (`render_async/2` would wait on the held run too.)
-  defp go_to(c, dataset, pane, row) do
+  defp switch_dataset(c, dataset) do
     render_patch(
       c.view,
       String.replace(c.base, "/d/#{@dataset}/", "/d/#{dataset}/") <> "/#{c.note}"
     )
+  end
 
+  # To `dataset`'s list, the same pane, once it shows `row`.
+  # (`render_async/2` would wait on the held run too.)
+  defp go_to(c, dataset, pane, row) do
+    switch_dataset(c, dataset)
     assert eventually(fn -> has_element?(c.view, ~s(#{@list} input[phx-value-id="#{row}"])) end)
     assert pane_id(c.view) == pane
   end
@@ -200,6 +204,43 @@ defmodule BarkparkWeb.Studio.DeskBulkDatasetSwitchTest do
 
   test "a publish reloads the matching clean editor", c do
     assert complete_publish(c, @dataset, c.note) == "Here"
+  end
+
+  test "a tick while the next dataset loads cannot select an old row", c do
+    test = self()
+    other = c.other
+    note = c.note
+
+    on_exit(fn -> Application.delete_env(:barkpark, PaneComponent) end)
+
+    Application.put_env(:barkpark, PaneComponent,
+      reader: fn pane, node, dataset, scope, title ->
+        if dataset == other and match?(%{kind: :list, type: ^note}, pane) do
+          send(test, {:reading, self()})
+
+          receive do
+            :release -> :ok
+          after
+            5_000 -> raise "list read was never released"
+          end
+        end
+
+        PaneComponent.read(pane, node, dataset, scope, title)
+      end
+    )
+
+    switch_dataset(c, other)
+    assert_receive {:reading, reader}, 5_000
+
+    try do
+      tick(c.view, c.a)
+      refute has_element?(c.view, @bar)
+    after
+      send(reader, :release)
+    end
+
+    render_async(c.view, 5_000)
+    tick_fresh(c.view, pane_id(c.view), c.b)
   end
 
   test "a run that ends after a dataset switch leaves the new dataset's selection alone", c do
