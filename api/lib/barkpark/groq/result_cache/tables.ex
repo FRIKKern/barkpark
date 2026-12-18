@@ -12,6 +12,12 @@ defmodule Barkpark.Groq.ResultCache.Tables do
   Only the cache process stores, shrinks and prunes. Readers read here
   directly; writers drop entries here directly (`invalidate/2`), in their own
   process, before their write returns.
+
+  A writer only takes the entry row; the cache process does the rest
+  (`release/3`): the order row is the entry's receipt, holding everything its
+  index rows and counters need. A writer killed right after its take leaves
+  that receipt behind, and the next prune or shrink (`reconcile/1`) finds it
+  and releases it, so no index row, byte or scope count outlives its entry.
   """
 
   alias Barkpark.Content.DraftId
@@ -20,7 +26,7 @@ defmodule Barkpark.Groq.ResultCache.Tables do
 
   # entries: {hash, ws, dataset, deps, seq, expires_at, bytes, out, generation, ready}
   # index:   {dep, ws, hash, seq}
-  # order:   {seq, hash}
+  # order:   {seq, hash, ws, dataset, deps, bytes}, the receipt release/3 settles
   # meta:    generations, counters, watched scopes
   @enforce_keys [:entries, :index, :order, :meta, :incarnation]
   defstruct @enforce_keys
@@ -86,7 +92,7 @@ defmodule Barkpark.Groq.ResultCache.Tables do
       expires_at = System.monotonic_time(:millisecond) + ttl_ms
 
       Enum.each(deps, &:ets.insert(tables.index, {&1, ws, hash, seq}))
-      :ets.insert(tables.order, {seq, hash})
+      :ets.insert(tables.order, {seq, hash, ws, dataset, deps, bytes})
       :ets.update_counter(tables.meta, :bytes, bytes, {:bytes, 0})
       count(tables, ws, dataset, 1)
 
@@ -160,36 +166,85 @@ defmodule Barkpark.Groq.ResultCache.Tables do
     :ok
   end
 
-  @doc "Oldest first, until both bounds hold. Cache process only."
+  @doc """
+  Oldest first, until both bounds hold. Cache process only. Settles orphaned
+  receipts first, so a killed writer's bytes never evict a live entry.
+  """
   @spec shrink(t(), pos_integer(), pos_integer()) :: :ok
   def shrink(tables, max_entries, max_bytes) do
-    over? =
-      :ets.info(tables.order, :size) > max_entries or lookup(tables, :bytes, 0) > max_bytes
+    if over?(tables, max_entries, max_bytes), do: reconcile(tables)
+    evict(tables, max_entries, max_bytes)
+  end
 
-    with true <- over?,
+  defp evict(tables, max_entries, max_bytes) do
+    with true <- over?(tables, max_entries, max_bytes),
          seq when is_integer(seq) <- :ets.first(tables.order),
-         [{^seq, hash}] <- :ets.take(tables.order, seq) do
+         [{^seq, hash, _, _, _, _}] <- :ets.lookup(tables.order, seq) do
       remove(tables, hash)
-      shrink(tables, max_entries, max_bytes)
+      release(tables, seq, hash)
+      evict(tables, max_entries, max_bytes)
     else
       _ -> :ok
     end
   end
 
-  @doc "Drops one entry. `:ets.take/2` gives it to one process only, so counts stay right."
+  defp over?(tables, max_entries, max_bytes),
+    do: :ets.info(tables.order, :size) > max_entries or lookup(tables, :bytes, 0) > max_bytes
+
+  @doc """
+  Drops one entry. The take is instant and gives the row to one process only;
+  its index rows and counters are settled by the cache process (`release/3`):
+  at once when this is the cache process, by a message otherwise.
+  """
   @spec remove(t(), binary()) :: :ok
   def remove(tables, hash) do
     case :ets.take(tables.entries, hash) do
-      [{^hash, ws, dataset, deps, seq, _expires_at, bytes, _out, _gen, _ready}] ->
-        :ets.delete(tables.order, seq)
-        Enum.each(deps, &:ets.delete_object(tables.index, {&1, ws, hash, seq}))
-        :ets.update_counter(tables.meta, :bytes, -bytes, {:bytes, 0})
-        count(tables, ws, dataset, -1)
+      [{^hash, _ws, _dataset, _deps, seq, _expires_at, _bytes, _out, _gen, _ready}] ->
+        case :ets.info(tables.entries, :owner) do
+          owner when owner == self() -> release(tables, seq, hash)
+          owner when is_pid(owner) -> GenServer.cast(owner, {:release, seq, hash})
+          _ -> :ok
+        end
+
         :ok
 
       [] ->
         :ok
     end
+  end
+
+  @doc """
+  Settles the receipt `{seq, hash}` once its entry is gone: index rows, bytes
+  and the scope count. Cache process only. A receipt whose entry is still
+  there, or one already settled, is left alone, so a late or repeated message
+  does nothing.
+  """
+  @spec release(t(), integer(), binary()) :: :ok
+  def release(tables, seq, hash) do
+    with [{^seq, ^hash, ws, dataset, deps, bytes}] <- :ets.lookup(tables.order, seq),
+         false <- live?(tables, hash, seq) do
+      :ets.delete(tables.order, seq)
+      Enum.each(deps, &:ets.delete_object(tables.index, {&1, ws, hash, seq}))
+      :ets.update_counter(tables.meta, :bytes, -bytes, {:bytes, 0})
+      count(tables, ws, dataset, -1)
+    end
+
+    :ok
+  end
+
+  @doc "Settles every receipt whose entry is gone. Cache process only."
+  @spec reconcile(t()) :: :ok
+  def reconcile(tables) do
+    for [seq, hash] <- :ets.match(tables.order, {:"$1", :"$2", :_, :_, :_, :_}),
+        not live?(tables, hash, seq),
+        do: release(tables, seq, hash)
+
+    :ok
+  end
+
+  # Writers only take entries, so an entry gone here stays gone.
+  defp live?(tables, hash, seq) do
+    match?([{^hash, _, _, _, ^seq, _, _, _, _, _}], :ets.lookup(tables.entries, hash))
   end
 
   @doc "The generation a read starts from, or nil when its workspace is not watched."

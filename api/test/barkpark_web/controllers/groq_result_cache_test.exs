@@ -462,6 +462,33 @@ defmodule BarkparkWeb.GroqResultCacheTest do
     assert {[%{"title" => "One"}], :hit} = groq(@q, scope)
   end
 
+  test "a writer killed between taking an entry and its cleanup leaks no accounting",
+       %{scope: scope, scope_b: scope_b} do
+    key = key!(@q, dataset: @dataset, scope_opts: scope)
+    {hash, ws, dataset} = key
+    assert {_, :miss} = groq(@q, scope)
+    tables = Tables.current()
+    bytes = :ets.lookup_element(tables.entries, hash, 7)
+
+    # The writer took the entry and died before anything else ran.
+    assert [_] = :ets.take(tables.entries, hash)
+
+    # Its bytes must not evict the next entry: room for one entry, not two.
+    put_config(max_bytes: bytes + div(bytes, 2))
+    assert {_, :miss} = groq(@q, scope_b)
+    assert {_, :hit} = groq(@q, scope_b)
+
+    # A prune finds the orphan's rows and counters and drops them.
+    ResultCache.prune()
+    assert [row] = :ets.tab2list(tables.order)
+    kept = elem(row, 1)
+    assert kept != hash
+    assert :ets.match(tables.index, {:_, :_, hash, :_}) == []
+    assert Tables.lookup(tables, {:live, ws, dataset}, 0) == 0
+    assert %{entries: 1, watched: 1} = ResultCache.stats()
+    assert Tables.lookup(tables, :bytes, 0) == :ets.lookup_element(tables.entries, kept, 7)
+  end
+
   test "a store and an empty-scope prune never leave an entry without its subscription",
        %{scope: scope} do
     key = key!(@q, dataset: @dataset, scope_opts: scope)

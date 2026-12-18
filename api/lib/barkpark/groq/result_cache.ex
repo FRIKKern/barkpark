@@ -41,7 +41,9 @@ defmodule Barkpark.Groq.ResultCache do
   Stores, pruning and unsubscribing all run in this process, one at a time,
   so a store can never land between a scope's empty check and its
   unsubscribe. Lookups and a writer's own invalidation stay in the caller's
-  process, straight against the tables.
+  process, straight against the tables: the writer takes the entry, and this
+  process settles its index rows and counters, sweeping up after a writer
+  killed in between on every prune and before any eviction.
 
   The tables belong to one incarnation of this process
   (`Barkpark.Groq.ResultCache.Tables`): a restart makes new ones, and
@@ -212,7 +214,7 @@ defmodule Barkpark.Groq.ResultCache do
 
   @doc "How many results are stored."
   @spec size() :: non_neg_integer()
-  def size, do: with_tables(&:ets.info(&1.order, :size)) || 0
+  def size, do: with_tables(&:ets.info(&1.entries, :size)) || 0
 
   @doc "Entries, watched scopes, generation counters and subscribed topics."
   @spec stats() :: map()
@@ -289,6 +291,12 @@ defmodule Barkpark.Groq.ResultCache do
     {:noreply, state}
   end
 
+  # A writer took an entry in its own process; settle what it left.
+  def handle_cast({:release, seq, hash}, state) do
+    Tables.release(state.tables, seq, hash)
+    {:noreply, state}
+  end
+
   @impl true
   def handle_call({:watch, ws, dataset}, _from, %{tables: tables} = state) do
     topics =
@@ -311,6 +319,7 @@ defmodule Barkpark.Groq.ResultCache do
 
   def handle_call(:clear, _from, state) do
     Tables.drop_all(state.tables)
+    Tables.reconcile(state.tables)
     {:reply, :ok, prune_scopes(state)}
   end
 
@@ -319,7 +328,7 @@ defmodule Barkpark.Groq.ResultCache do
 
   def handle_call(:stats, _from, %{tables: tables} = state) do
     stats = %{
-      entries: :ets.info(tables.order, :size),
+      entries: :ets.info(tables.entries, :size),
       watched: length(:ets.match(tables.meta, {{:watched, :_, :_}, :_})),
       generations: length(:ets.match(tables.meta, {{:gen, :_}, :_})),
       topics: MapSet.size(state.topics)
@@ -347,6 +356,7 @@ defmodule Barkpark.Groq.ResultCache do
 
   defp prune(state) do
     Tables.drop_expired(state.tables, System.monotonic_time(:millisecond))
+    Tables.reconcile(state.tables)
     prune_scopes(state)
   end
 
