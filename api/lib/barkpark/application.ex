@@ -606,6 +606,9 @@ defmodule Barkpark.Application do
         # Keeps the type census between document writes; it subscribes to the
         # same document-list topics, so it also starts after PubSub.
         Barkpark.Content.TypeCensusCache,
+        # GROQ results between document writes (gh-23088); it subscribes to
+        # the document-list topics too, so it also starts after PubSub.
+        Barkpark.Groq.ResultCache,
         {Task.Supervisor, name: Barkpark.TaskSupervisor},
         # Boot-time collector for workspace-bundle temp files a SIGKILLed BEAM
         # could not clean up after itself (PDS-D210). The export engine's

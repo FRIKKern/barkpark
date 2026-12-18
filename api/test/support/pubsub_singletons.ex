@@ -101,10 +101,15 @@ defmodule Barkpark.PubSubSingletons do
   # Barkpark.Content.TypeCensusCache subscribes to the same document-list
   # topics and only counts the announcements in its own ETS table. The census
   # read runs in the CALLER's process, never in this GenServer's callbacks.
+  #
+  # Barkpark.Groq.ResultCache subscribes to the document-list and schema
+  # topics and only drops entries from its own ETS tables. The GROQ read runs
+  # in the CALLER's process, never in this GenServer's callbacks.
   @no_repo [
     Barkpark.StudioChat.FleetHub,
     BarkparkWeb.Studio.ConnectHandoff,
-    Barkpark.Content.TypeCensusCache
+    Barkpark.Content.TypeCensusCache,
+    Barkpark.Groq.ResultCache
   ]
 
   @doc "Singletons that reach `Repo`; `drain!/1` quiesces exactly these."
