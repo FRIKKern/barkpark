@@ -27,6 +27,13 @@ defmodule Barkpark.Content.Derived.Worker do
       cascade depth is capped at `@max_depth`. Both cancel the job with the
       reason on record, never silently.
 
+  ## One transaction
+
+  A `"doc"` job's write and the jobs it enqueues for the documents that read
+  it commit together: a failure after the write rolls both back, and the
+  retry redoes both, so no update commits without its cascade. A `"type"`
+  page and its continuation commit together too.
+
   ## Failures
 
   A failed write (a refused changeset, a database error, a raise) returns
@@ -48,7 +55,9 @@ defmodule Barkpark.Content.Derived.Worker do
 
   require Logger
 
+  alias Barkpark.Content.Broadcast
   alias Barkpark.Content.Derived.Engine
+  alias Barkpark.Repo
 
   @max_depth 16
   @page 200
@@ -89,43 +98,64 @@ defmodule Barkpark.Content.Derived.Worker do
     if depth > @max_depth do
       fail(args, :cancel, "cascade stopped at depth #{depth} (max #{@max_depth}) on #{doc_id}")
     else
-      case Engine.recompute(args, doc_id, args["type"]) do
-        {:ok, outcome} ->
-          if args["cascade"] == true or outcome == :changed, do: cascade(args, doc_id, depth)
-          :ok
-
-        {:error, {:cycle, message}} ->
-          fail(args, :cancel, message)
-
-        {:error, reason} ->
-          fail(args, :error, "#{doc_id}: #{inspect(reason)}")
+      args
+      |> run_doc(doc_id, depth)
+      |> case do
+        {:ok, _outcome} -> :ok
+        {:error, {:cycle, message}} -> fail(args, :cancel, message)
+        {:error, reason} -> fail(args, :error, "#{doc_id}: #{inspect(reason)}")
       end
     end
   end
 
   def perform(%Oban.Job{args: %{"mode" => "type", "type" => type} = args}) when is_binary(type) do
-    page = Engine.type_page(args, type, args["after"], page_size())
+    atomically(fn ->
+      page = Engine.type_page(args, type, args["after"], page_size())
 
-    page
-    |> Enum.map(fn {_pk, doc_id} ->
-      args
-      |> doc_args(doc_id, type, trigger: "recompute", cascade: true)
-      |> new()
+      page
+      |> Enum.map(fn {_pk, doc_id} ->
+        args
+        |> doc_args(doc_id, type, trigger: "recompute", cascade: true)
+        |> new()
+      end)
+      |> enqueue!()
+
+      if length(page) == page_size() do
+        {last_pk, _} = List.last(page)
+        enqueue!([args |> Map.put("after", last_pk) |> new()])
+      end
+
+      :ok
     end)
-    |> enqueue()
-
-    if length(page) == page_size() do
-      {last_pk, _} = List.last(page)
-      enqueue([args |> Map.put("after", last_pk) |> new()])
+    |> case do
+      {:ok, :ok} -> :ok
+      {:error, reason} -> fail(args, :error, "#{type}: #{inspect(reason)}")
     end
-
-    :ok
   end
 
   def perform(_job), do: {:cancel, "unknown derived-field job"}
 
-  defp cascade(args, doc_id, depth, after_pk \\ nil) do
-    page = Engine.referrers(args, doc_id, after_pk, page_size())
+  # The write and its cascade, in one transaction (see "One transaction").
+  defp run_doc(args, doc_id, depth) do
+    atomically(fn ->
+      case Engine.recompute(args, doc_id, args["type"]) do
+        {:ok, outcome} ->
+          if args["cascade"] == true or outcome == :changed, do: cascade!(args, doc_id, depth)
+          outcome
+
+        {:error, reason} ->
+          Repo.rollback(reason)
+      end
+    end)
+  end
+
+  # The deferred broadcasts of the write go out on commit, never on rollback.
+  defp atomically(fun) do
+    Broadcast.with_deferred_queue(fn -> Repo.transaction(fun) end)
+  end
+
+  defp cascade!(args, doc_id, depth, after_pk \\ nil) do
+    page = Engine.referrers(args, doc_id, args["type"], after_pk, page_size())
 
     page
     |> Enum.map(fn {_pk, referrer, type} ->
@@ -138,19 +168,27 @@ defmodule Barkpark.Content.Derived.Worker do
       )
       |> new()
     end)
-    |> enqueue()
+    |> enqueue!()
 
     if length(page) == page_size() do
       {last_pk, _, _} = List.last(page)
-      cascade(args, doc_id, depth, last_pk)
+      cascade!(args, doc_id, depth, last_pk)
     end
 
     :ok
   end
 
   # One insert per job, so each gets its own uniqueness check: a document
-  # already waiting for a run is not queued twice.
-  defp enqueue(changesets), do: Enum.each(changesets, &({:ok, _} = Oban.insert(&1)))
+  # already waiting for a run is not queued twice. A refused insert rolls the
+  # transaction back.
+  defp enqueue!(changesets) do
+    Enum.each(changesets, fn changeset ->
+      case Oban.insert(changeset) do
+        {:ok, _job} -> :ok
+        {:error, reason} -> Repo.rollback({:enqueue_failed, reason})
+      end
+    end)
+  end
 
   defp fail(args, kind, message) do
     Logger.warning(

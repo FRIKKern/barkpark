@@ -8,24 +8,36 @@ defmodule Barkpark.Content.Derived.Engine do
   Every read here is bound to one `scope`: `"workspace_id"`, `"project_id"`
   and `"dataset"`, compared with `IS NOT DISTINCT FROM`. A referenced id
   resolves only to a published row in that same scope, so a rule can never
-  read or write another tenant's document.
+  read or write another tenant's document. The rules come only from a schema
+  stored for exactly that scope: a workspace-wide, shared or other project's
+  schema of the same name never governs these rows.
+
+  A referenced id resolves among the types the `via` field names; an id two
+  of them publish resolves to nothing rather than to whichever row comes
+  first.
+
+  A value is copied only when everyone who reads the derived field may read
+  its source (`Barkpark.Content.Derived.Disclosure`); otherwise the rule
+  writes no value and the run logs why.
 
   ## The write
 
   Only the published row is written. The row is locked (`FOR UPDATE`), the
   values are computed from what it holds under the lock, and a row whose
   derived values already match is left alone: no revision, no event. A
-  changed row gets a new `rev`, a revision and a `mutation_events` row with
-  source `derived` (so webhooks and listeners see it), all in one
-  transaction. The write never goes through `Content.publish_document/4`, so it
+  changed row gets a new `rev`, a revision (required: no revision, no write)
+  and a `mutation_events` row with source `derived` (so webhooks and
+  listeners see it), all in one transaction. The write never goes through `Content.publish_document/4`, so it
   fires no `:after_publish` hook and cannot start another run of itself.
   """
 
   import Ecto.Query
 
+  require Logger
+
   alias Barkpark.Content
   alias Barkpark.Content.{Broadcast, Document, DraftId, Writer}
-  alias Barkpark.Content.Derived.Rules
+  alias Barkpark.Content.Derived.{Disclosure, Rules}
   alias Barkpark.Repo
 
   # A `via` chain longer than this is treated as a cycle.
@@ -33,12 +45,50 @@ defmodule Barkpark.Content.Derived.Engine do
 
   @type scope :: %{required(String.t()) => String.t() | nil}
 
-  @doc "The rules of `type` in `scope` (the schema a publish of it resolves)."
+  @doc "The rules of `type` in `scope`, from the schema stored for exactly that scope."
   @spec rules(scope(), String.t()) :: [Rules.rule()]
-  def rules(scope, type) do
-    case Content.resolve_schema(type, scope["dataset"], schema_opts(scope)) do
-      {:ok, schema} -> Rules.for_schema(schema)
-      _ -> []
+  def rules(scope, type), do: scope |> schema(type) |> Rules.for_schema()
+
+  @doc """
+  The schema of `type` stored for exactly `scope` (same workspace, project
+  and dataset), or nil. Never the workspace-wide, shared or another
+  project's schema a read may fall back to.
+  """
+  @spec schema(scope(), String.t()) :: map() | nil
+  def schema(scope, type) when is_binary(type) do
+    case Content.get_schema(type, scope["dataset"], schema_opts(scope)) do
+      {:ok, schema} -> if owned?(schema, scope), do: schema
+      _ -> nil
+    end
+  end
+
+  def schema(_scope, _type), do: nil
+
+  @doc """
+  `content` with every derived field of its schema set by the server: the
+  computed value, or no key. A value the caller sent for one never stays.
+  Used inside the publish transaction (`Barkpark.Content.Derived.stamp/1`).
+  """
+  @spec stamp(scope(), String.t(), String.t(), map() | nil) :: map() | nil
+  def stamp(scope, doc_id, type, content) do
+    case schema(scope, type) do
+      nil ->
+        content
+
+      schema ->
+        content = if is_map(content), do: content, else: %{}
+        merge(content, values(scope, doc_id, content, schema))
+    end
+  end
+
+  # Every derived field of the schema: its computed value, or nil (no key).
+  # A rule that cannot run (a cycle) leaves nil, never the stored value.
+  defp values(scope, doc_id, content, schema) do
+    blank = Map.new(Rules.derived_fields(schema), &{&1, nil})
+
+    case compute(scope, doc_id, content, Rules.for_schema(schema)) do
+      {:ok, values} -> Map.merge(blank, values)
+      {:error, _} -> blank
     end
   end
 
@@ -55,24 +105,31 @@ defmodule Barkpark.Content.Derived.Engine do
   """
   @spec recompute(scope(), String.t(), String.t() | nil) :: {:ok, atom()} | {:error, term()}
   def recompute(scope, doc_id, type) do
-    case published(scope, doc_id, type) do
+    case published(scope, doc_id, type && [type]) do
       nil ->
         {:ok, :absent}
 
       %Document{} = doc ->
-        case rules(scope, doc.type) do
-          [] -> {:ok, :no_rules}
-          rules -> write(scope, doc, rules)
+        case schema(scope, doc.type) do
+          nil ->
+            {:ok, :no_rules}
+
+          schema ->
+            if Rules.for_schema(schema) == [],
+              do: {:ok, :no_rules},
+              else: write(scope, doc, schema)
         end
     end
   end
 
-  defp write(scope, %Document{} = doc, rules) do
+  defp write(scope, %Document{} = doc, schema) do
+    blank = Map.new(Rules.derived_fields(schema), &{&1, nil})
+
     Broadcast.write_atomically(fn ->
       with %Document{} = locked <- lock(doc),
            content = if(is_map(locked.content), do: locked.content, else: %{}),
-           {:ok, values} <- compute(scope, locked.doc_id, content, rules) do
-        case merge(content, values) do
+           {:ok, values} <- compute(scope, locked.doc_id, content, Rules.for_schema(schema)) do
+        case merge(content, Map.merge(blank, values)) do
           ^content ->
             :unchanged
 
@@ -85,7 +142,9 @@ defmodule Barkpark.Content.Derived.Engine do
               locked.type,
               "update",
               locked.rev,
-              :derived
+              :derived,
+              nil,
+              require_revision: true
             )
         end
       else
@@ -128,13 +187,49 @@ defmodule Barkpark.Content.Derived.Engine do
       ref = rule.via && ref_id(content[rule.via])
 
       with :ok <- no_cycle(scope, doc_id, ref, rule) do
-        parent = ref && published(scope, ref, nil)
-        parent_content = (parent && parent.content) || nil
-        {:cont, {:ok, Map.put(acc, rule.field, value(rule, content, ref, parent_content))}}
+        parent = ref && published(scope, ref, rule.targets)
+
+        value =
+          if disclosed?(scope, doc_id, rule, parent),
+            do: value(rule, content, ref, parent && parent.content),
+            else: nil
+
+        {:cont, {:ok, Map.put(acc, rule.field, value)}}
       else
         {:error, _} = error -> {:halt, error}
       end
     end)
+  end
+
+  # A referenced document's `source` field may reach the derived field only
+  # when everyone who reads the derived field could read it there.
+  defp disclosed?(_scope, _doc_id, _rule, nil), do: true
+
+  defp disclosed?(scope, doc_id, rule, %Document{} = parent) do
+    parent_schema =
+      case Content.Schema.get_schema_for_redaction(
+             parent.type,
+             scope["dataset"],
+             schema_opts(scope)
+           ) do
+        {:ok, schema} -> schema
+        :error -> nil
+      end
+
+    source =
+      parent_schema &&
+        Enum.find(parent_schema.fields || [], &match?(%{"name" => n} when n == rule.source, &1))
+
+    if Disclosure.allowed?(Disclosure.audience(source, parent_schema), rule.audience, false) do
+      true
+    else
+      Logger.warning(
+        "derived fields: #{rule.field} of #{doc_id} left empty: #{rule.source} on " <>
+          "#{parent.type} #{parent.doc_id} is readable by fewer readers than #{rule.field}"
+      )
+
+      false
+    end
   end
 
   defp value(%{kind: "path"} = rule, content, _ref, parent) do
@@ -206,7 +301,7 @@ defmodule Barkpark.Content.Derived.Engine do
       cycle(doc_id, rule, Enum.reverse([ref | seen]), "loops")
     else
       next =
-        case published(scope, ref, nil) do
+        case published(scope, ref, rule.targets) do
           %Document{content: %{} = content} -> ref_id(content[rule.via])
           _ -> nil
         end
@@ -223,26 +318,37 @@ defmodule Barkpark.Content.Derived.Engine do
   end
 
   @doc """
-  One page of published documents whose rules read `doc_id` through `via`,
-  as `{pk, doc_id, type}`, after the pk `after_pk`. At most `limit` rows.
+  One page of published documents whose rules read `doc_id` (of
+  `source_type`) through `via`, as `{pk, doc_id, type}`, after the pk
+  `after_pk`. At most `limit` rows. A `via` field that names other types
+  never reads it.
   """
-  @spec referrers(scope(), String.t(), String.t() | nil, pos_integer()) :: [
+  @spec referrers(scope(), String.t(), String.t() | nil, String.t() | nil, pos_integer()) :: [
           {String.t(), String.t(), String.t()}
         ]
-  def referrers(scope, doc_id, after_pk, limit) do
-    case referrer_plan(scope) do
+  def referrers(scope, doc_id, source_type, after_pk, limit) do
+    case referrer_plan(scope, source_type) do
       [] -> []
       plan -> referrer_page(scope, plan, doc_id, after_pk, limit)
     end
   end
 
-  # `{type, [via field]}` for every schema in scope whose rules read a reference.
-  defp referrer_plan(scope) do
+  # `{type, [via field]}` for every schema in scope whose rules read a
+  # reference that may point at `source_type`.
+  defp referrer_plan(scope, source_type) do
     for schema <- schemas(scope),
-        vias = schema |> Rules.for_schema() |> Enum.map(& &1.via) |> Enum.reject(&is_nil/1),
+        vias =
+          schema
+          |> Rules.for_schema()
+          |> Enum.filter(&(&1.via && reads_type?(&1.targets, source_type)))
+          |> Enum.map(& &1.via),
         vias != [],
         do: {schema.name, Enum.uniq(vias)}
   end
+
+  defp reads_type?(_targets, nil), do: true
+  defp reads_type?([], _type), do: true
+  defp reads_type?(targets, type), do: type in targets
 
   defp referrer_page(scope, plan, doc_id, after_pk, limit) do
     ids = [doc_id, DraftId.draft_id(doc_id)]
@@ -295,12 +401,18 @@ defmodule Barkpark.Content.Derived.Engine do
   def count(scope, type),
     do: scoped(scope) |> where([d], d.type == ^type) |> select([d], count(d.id)) |> Repo.one()
 
-  defp published(scope, doc_id, type) do
+  # The published row `doc_id` names among `types` (any type when nil or
+  # empty). Two rows, one per type, is ambiguous and resolves to nothing.
+  defp published(scope, doc_id, types) do
     scoped(scope)
     |> where([d], d.doc_id == ^DraftId.published_id(doc_id))
-    |> then(fn q -> if type, do: where(q, [d], d.type == ^type), else: q end)
-    |> limit(1)
-    |> Repo.one()
+    |> then(fn q -> if types not in [nil, []], do: where(q, [d], d.type in ^types), else: q end)
+    |> limit(2)
+    |> Repo.all()
+    |> case do
+      [doc] -> doc
+      _ -> nil
+    end
   end
 
   # Published rows of exactly this workspace, project and dataset.
@@ -322,7 +434,18 @@ defmodule Barkpark.Content.Derived.Engine do
     )
   end
 
-  defp schemas(scope), do: Content.list_schemas(scope["dataset"], schema_opts(scope))
+  defp schemas(scope) do
+    scope["dataset"]
+    |> Content.list_schemas(schema_opts(scope))
+    |> Enum.filter(&owned?(&1, scope))
+  end
+
+  # Stored for exactly this workspace, project and dataset.
+  defp owned?(schema, scope) do
+    Map.get(schema, :workspace_id) == scope["workspace_id"] and
+      Map.get(schema, :project_id) == scope["project_id"] and
+      Map.get(schema, :dataset) == scope["dataset"]
+  end
 
   defp schema_opts(scope) do
     [workspace_id: scope["workspace_id"], project_id: scope["project_id"]]

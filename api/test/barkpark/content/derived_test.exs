@@ -7,9 +7,13 @@ defmodule Barkpark.Content.DerivedTest do
     * [1] a failed hook run is retried and stays visible with its error;
     * [2] the recompute command rebuilds a whole type;
 
-  plus the hook's own guarantees: loop safety (a derived write never starts
-  another publish run, a reference cycle cancels, the cascade depth is
-  capped), tenant isolation (same dataset name and ids in two workspaces) and
+  plus the hook's own guarantees: the publish itself writes the values (a
+  draft's value for a derived field never reaches the published row), loop
+  safety (a derived write never starts another publish run, a reference
+  cycle cancels, the cascade depth is capped), tenant isolation (same dataset
+  name and ids in two workspaces, and another project's schema never
+  governs), no disclosure (a restricted source is never copied to a wider
+  audience), typed reference lookup, the run committing with its write, and
   the schema-apply refusal of a malformed rule.
 
   async: false: `:max_document_bytes` is node-global Application env.
@@ -21,7 +25,7 @@ defmodule Barkpark.Content.DerivedTest do
   import ExUnit.CaptureLog
 
   alias Barkpark.{Content, Repo, TenancyFixtures}
-  alias Barkpark.Content.{Derived, Document, MutationEvent}
+  alias Barkpark.Content.{Broadcast, Derived, Document, MutationEvent}
   alias Barkpark.Content.Derived.{Runs, Worker}
 
   @ds "derived_fields_test"
@@ -331,6 +335,274 @@ defmodule Barkpark.Content.DerivedTest do
     end
   end
 
+  describe "the publish owns the derived fields" do
+    test "a draft's value for a derived field never reaches the published row",
+         %{scope: scope} do
+      publish!("dv_category", "c-root", %{"slug" => "boker", "ownBrand" => "Gyldendal"}, scope)
+      drain()
+
+      forged = %{
+        "slug" => "roman",
+        "parent" => ref("c-root"),
+        "urlPath" => "/forfalsket",
+        "ancestors" => ["c-falsk"],
+        "brand" => "Falsk"
+      }
+
+      {:ok, _} =
+        Content.create_document(
+          "dv_category",
+          Map.merge(%{"_id" => "c-kid", "title" => "c-kid"}, forged),
+          @ds,
+          scope
+        )
+
+      {:ok, published} = Content.publish_document("c-kid", "dv_category", @ds, scope)
+
+      # Before any run: the row, the publish answer and its event.
+      expected = %{
+        "urlPath" => "/kategori/boker/roman",
+        "ancestors" => ["c-root"],
+        "brand" => "Gyldendal"
+      }
+
+      assert Map.take(published.content, Map.keys(expected)) == expected
+      assert Map.take(content!("dv_category", "c-kid", scope), Map.keys(expected)) == expected
+
+      %MutationEvent{} =
+        event =
+        Repo.one!(
+          from(e in MutationEvent,
+            where: e.doc_id == "c-kid" and e.mutation == "publish" and e.rev == ^published.rev
+          )
+        )
+
+      refute inspect(event) =~ "forfalsket"
+
+      assert [%Oban.Job{state: "available"}] =
+               all_enqueued(worker: Worker, args: %{doc_id: "c-kid"})
+    end
+
+    test "a forged value with no rule to compute it is dropped, not kept", %{scope: scope} do
+      published =
+        publish!(
+          "dv_category",
+          "c-solo",
+          %{"ownBrand" => "", "urlPath" => "/forfalsket", "brand" => "Falsk"},
+          scope
+        )
+
+      # No slug: no path. No parent and no own brand: no brand.
+      refute Map.has_key?(published.content, "urlPath")
+      refute Map.has_key?(published.content, "brand")
+      assert published.content["ancestors"] == []
+    end
+  end
+
+  describe "the run commits with its write" do
+    test "a publish that rolls back leaves no run", %{scope: scope} do
+      {:ok, _} =
+        Content.create_document("dv_category", %{"_id" => "c-r", "title" => "r"}, @ds, scope)
+
+      # The queue owner a caller that opens its own transaction brings.
+      assert {:error, :undo} =
+               Broadcast.with_deferred_queue(fn ->
+                 Repo.transaction(fn ->
+                   {:ok, _} = Content.publish_document("c-r", "dv_category", @ds, scope)
+                   assert [%Oban.Job{}] = all_enqueued(worker: Worker, args: %{doc_id: "c-r"})
+                   Repo.rollback(:undo)
+                 end)
+               end)
+
+      assert all_enqueued(worker: Worker) == []
+    end
+
+    test "a cascade that fails rolls the write back, and the retry does both",
+         %{scope: scope} do
+      tree!(scope)
+
+      # Strip the kid's path behind the hook's back.
+      kid_row =
+        Repo.one!(
+          from(d in Document,
+            where:
+              d.workspace_id == ^scope[:workspace_id] and d.doc_id == "c-kid" and
+                d.status == "published"
+          )
+        )
+
+      kid_row
+      |> Ecto.Changeset.change(content: Map.drop(kid_row.content, ["urlPath"]))
+      |> Repo.update!()
+
+      args =
+        scope_map(scope)
+        |> Worker.doc_args("c-kid", "dv_category", trigger: "publish", cascade: true)
+
+      # A page size the referrer query cannot take: the write succeeds, then
+      # the cascade after it raises.
+      previous = Application.get_env(:barkpark, Worker)
+      Application.put_env(:barkpark, Worker, page: "not a number")
+
+      try do
+        assert_raise Ecto.Query.CastError, fn -> perform_job(Worker, args) end
+      after
+        if previous,
+          do: Application.put_env(:barkpark, Worker, previous),
+          else: Application.delete_env(:barkpark, Worker)
+      end
+
+      # Nothing of the failed attempt committed: no value, no cascade.
+      refute Map.has_key?(content!("dv_category", "c-kid", scope), "urlPath")
+      assert all_enqueued(worker: Worker, args: %{doc_id: "b-1", source_id: "c-kid"}) == []
+
+      assert :ok = perform_job(Worker, args)
+      assert content!("dv_category", "c-kid", scope)["urlPath"] == "/kategori/boker/roman"
+
+      assert [%Oban.Job{}] =
+               all_enqueued(worker: Worker, args: %{doc_id: "b-1", source_id: "c-kid"})
+    end
+  end
+
+  describe "only this scope's schema governs" do
+    test "another project's rules never run on this project's documents", %{scope: scope} do
+      # Same workspace, another project, no schema of its own.
+      other = [
+        workspace_id: scope[:workspace_id],
+        project_id: TenancyFixtures.create_project!(scope[:workspace_id]).id
+      ]
+
+      assert Derived.Engine.rules(scope_map(other), "dv_category") == []
+
+      {:ok, _} =
+        Content.create_document(
+          "dv_category",
+          %{"_id" => "c-there", "title" => "t", "slug" => "der", "urlPath" => "/egen"},
+          @ds,
+          other
+        )
+
+      {:ok, published} = Content.publish_document("c-there", "dv_category", @ds, other)
+      drain()
+
+      # The value is the project's own content, untouched by the rules.
+      assert published.content["urlPath"] == "/egen"
+      refute Map.has_key?(published.content, "ancestors")
+      assert content!("dv_category", "c-there", other)["urlPath"] == "/egen"
+
+      jobs =
+        Repo.all(
+          from(j in Oban.Job,
+            where:
+              j.worker == ^inspect(Worker) and
+                fragment("?->>'project_id' = ?", j.args, ^other[:project_id])
+          )
+        )
+
+      assert jobs == []
+    end
+  end
+
+  describe "a referenced id resolves within its declared types" do
+    test "two published types sharing an id: the field's refType decides", %{scope: scope} do
+      publish!("dv_book", "c-same", %{"slug" => "bok"}, scope)
+      publish!("dv_category", "c-same", %{"slug" => "kat", "ownBrand" => "Riktig"}, scope)
+      drain()
+
+      kid =
+        publish!("dv_category", "c-under", %{"slug" => "under", "parent" => ref("c-same")}, scope)
+
+      assert kid.content["urlPath"] == "/kategori/kat/under"
+      assert kid.content["ancestors"] == ["c-same"]
+      assert kid.content["brand"] == "Riktig"
+    end
+  end
+
+  describe "no disclosure" do
+    defp vault_schemas!(scope, target) do
+      {:ok, _} =
+        Content.upsert_schema(
+          %{
+            "name" => "dv_vault",
+            "title" => "Vault",
+            "visibility" => "public",
+            "fields" => [%{"name" => "code", "type" => "string", "private" => true}]
+          },
+          @ds,
+          scope
+        )
+
+      Content.upsert_schema(
+        %{
+          "name" => "dv_item",
+          "title" => "Item",
+          "visibility" => "public",
+          "fields" => [
+            %{"name" => "vault", "type" => "reference", "refType" => "dv_vault"},
+            Map.merge(
+              %{
+                "name" => "code",
+                "type" => "string",
+                "derived" => %{"kind" => "inherit", "via" => "vault"}
+              },
+              target
+            )
+          ]
+        },
+        @ds,
+        scope
+      )
+    end
+
+    test "a referenced private field is never copied into a public one", %{scope: scope} do
+      {:ok, _} = vault_schemas!(scope, %{})
+      publish!("dv_vault", "v-1", %{"code" => "hemmelig"}, scope)
+
+      log =
+        capture_log(fn ->
+          item = publish!("dv_item", "i-1", %{"vault" => ref("v-1"), "code" => "x"}, scope)
+          refute Map.has_key?(item.content, "code")
+          drain()
+        end)
+
+      assert log =~ "code on dv_vault v-1 is readable by fewer readers than code"
+      refute Map.has_key?(content!("dv_item", "i-1", scope), "code")
+    end
+
+    test "a target as private as its source gets the value", %{scope: scope} do
+      {:ok, _} = vault_schemas!(scope, %{"private" => true})
+      publish!("dv_vault", "v-1", %{"code" => "hemmelig"}, scope)
+
+      item = publish!("dv_item", "i-1", %{"vault" => ref("v-1")}, scope)
+      assert item.content["code"] == "hemmelig"
+    end
+
+    test "a schema whose own restricted field feeds a public derived field is refused",
+         %{scope: scope} do
+      assert {:error, cs} =
+               Content.upsert_schema(
+                 %{
+                   "name" => "dv_leak",
+                   "title" => "Leak",
+                   "visibility" => "public",
+                   "fields" => [
+                     %{"name" => "secret", "type" => "string", "visibility" => "owner_only"},
+                     %{
+                       "name" => "shown",
+                       "type" => "string",
+                       "derived" => %{"kind" => "path", "from" => "secret"}
+                     }
+                   ]
+                 },
+                 @ds,
+                 scope
+               )
+
+      assert error_text(cs) =~
+               "from \"secret\" is readable by fewer readers than shown"
+    end
+  end
+
   describe "[1] failures are visible and retried" do
     setup do
       previous = Application.get_env(:barkpark, :max_document_bytes)
@@ -342,15 +614,20 @@ defmodule Barkpark.Content.DerivedTest do
       end)
     end
 
-    test "a refused write is retried, listed with its error, then completes", %{scope: scope} do
-      long = String.duplicate("x", 1_000)
-      publish!("dv_category", "c-root", %{"slug" => "boker", "ownBrand" => long}, scope)
+    # The publish writes its own values, so the failure is staged in the
+    # cascade: the child fits until its parent's brand grows past the cap.
+    defp oversized_cascade!(scope, long) do
+      publish!("dv_category", "c-root", %{"slug" => "boker", "ownBrand" => "kort"}, scope)
+      publish!("dv_category", "c-kid", %{"slug" => @long_slug, "parent" => ref("c-root")}, scope)
       drain()
 
-      # The cap lets each document stand alone, but not the child plus the
-      # path and brand derived for it.
       Application.put_env(:barkpark, :max_document_bytes, 2_600)
-      publish!("dv_category", "c-kid", %{"slug" => @long_slug, "parent" => ref("c-root")}, scope)
+      republish!("dv_category", "c-root", %{"ownBrand" => long}, scope)
+    end
+
+    test "a refused write is retried, listed with its error, then completes", %{scope: scope} do
+      long = String.duplicate("x", 1_000)
+      oversized_cascade!(scope, long)
 
       # Only what is due now: the retry Oban schedules stays waiting.
       log = capture_log(fn -> Oban.drain_queue(queue: :default, with_recursion: true) end)
@@ -364,7 +641,7 @@ defmodule Barkpark.Content.DerivedTest do
       assert run["maxAttempts"] == 5
       assert [%{"attempt" => 1, "error" => error}] = run["errors"]
       assert error =~ "write_refused"
-      refute Map.has_key?(content!("dv_category", "c-kid", scope), "brand")
+      assert content!("dv_category", "c-kid", scope)["brand"] == "kort"
 
       # Once the cause is gone, the retry lands the value.
       Application.put_env(:barkpark, :max_document_bytes, 10_000_000)
@@ -378,18 +655,8 @@ defmodule Barkpark.Content.DerivedTest do
     end
 
     test "the attempts run out into a kept, discarded run", %{scope: scope} do
-      Application.put_env(:barkpark, :max_document_bytes, 2_600)
-      long = String.duplicate("y", 1_000)
-      publish!("dv_category", "c-root", %{"slug" => "r", "ownBrand" => long}, scope)
-      drain()
-
       capture_log(fn ->
-        publish!(
-          "dv_category",
-          "c-kid",
-          %{"slug" => @long_slug, "parent" => ref("c-root")},
-          scope
-        )
+        oversized_cascade!(scope, String.duplicate("y", 1_000))
 
         # Every retry, back to back.
         drain()
@@ -529,6 +796,31 @@ defmodule Barkpark.Content.DerivedTest do
       assert error_text(cs) =~ "seo.canon: derived is read on top-level fields only"
 
       assert {:ok, _} = bad.(%{"kind" => "path", "from" => "slug"}, [])
+    end
+
+    test "refuses a derived field named like a reserved envelope key", %{scope: scope} do
+      for reserved <- ["_rev", "_updatedAt"] do
+        assert {:error, cs} =
+                 Content.upsert_schema(
+                   %{
+                     "name" => "dv_reserved",
+                     "title" => "Reserved",
+                     "visibility" => "public",
+                     "fields" => [
+                       %{"name" => "slug", "type" => "string"},
+                       %{
+                         "name" => reserved,
+                         "type" => "string",
+                         "derived" => %{"kind" => "path", "from" => "slug"}
+                       }
+                     ]
+                   },
+                   @ds,
+                   scope
+                 )
+
+        assert error_text(cs) =~ "#{inspect(reserved)} is a reserved envelope key"
+      end
     end
   end
 

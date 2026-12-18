@@ -30,11 +30,27 @@ defmodule Barkpark.Content.Derived.Rules do
   the field read on the referenced document and defaults to the derived
   field's own name, so a category's `urlPath` builds on its parent's
   `urlPath`. `via` is optional for `path` and required for the other kinds.
+  The referenced document is looked up among the types the `via` field names
+  (`refType`, `to`, `refTypes`); an id that two of them publish, or that two
+  types publish when the field names none, resolves to nothing.
+
+  A derived field is the server's: a value a draft carries for it is replaced
+  on publish (`Barkpark.Content.Derived.stamp/1`). Its name may not be a
+  reserved envelope key (`_id`, `_type`, `_rev`, …), which content never keeps.
+
+  A rule never copies a value to readers who could not read its source
+  (`Barkpark.Content.Derived.Disclosure`): `from` and `via` must be readable
+  by everyone who reads the derived field, or the schema is refused, and a
+  referenced document's `field` that is narrower than the derived field is not
+  copied (the run writes no value).
 
   The schema is the registration: a workspace, project and dataset declare
   their own rules with `bp schema apply`, and the rules apply only to
   documents in that same scope.
   """
+
+  alias Barkpark.Content.Derived.Disclosure
+  alias Barkpark.Content.Envelope
 
   @kinds ~w(path ancestors inherit)
   @needs_via ~w(ancestors inherit)
@@ -46,7 +62,9 @@ defmodule Barkpark.Content.Derived.Rules do
           from: String.t() | nil,
           via: String.t() | nil,
           source: String.t(),
-          prefix: String.t()
+          prefix: String.t(),
+          targets: [String.t()],
+          audience: Disclosure.audience()
         }
 
   @doc "The kinds a rule may name."
@@ -58,43 +76,98 @@ defmodule Barkpark.Content.Derived.Rules do
   schema is applied, so only rows stored before that check can hold one.
   """
   @spec for_schema(map() | nil) :: [rule()]
-  def for_schema(%{fields: fields}), do: from_fields(fields)
-  def for_schema(%{"fields" => fields}), do: from_fields(fields)
+  def for_schema(%{} = schema) do
+    case fields_of(schema) do
+      fields when is_list(fields) ->
+        for %{"name" => name, "derived" => spec} = field <- fields,
+            is_binary(name),
+            errors(name, spec, fields, schema) == [],
+            do: build(field, spec, fields, schema)
+
+      _ ->
+        []
+    end
+  end
+
   def for_schema(_), do: []
+
+  @doc """
+  The names of every top-level field that declares `derived`, well formed or
+  not: the keys only the server writes. Reserved envelope keys are left out.
+  """
+  @spec derived_fields(map() | nil) :: [String.t()]
+  def derived_fields(%{} = schema) do
+    case fields_of(schema) do
+      fields when is_list(fields) ->
+        for %{"name" => name, "derived" => _} <- fields,
+            is_binary(name),
+            name not in Envelope.reserved_keys(),
+            do: name
+
+      _ ->
+        []
+    end
+  end
+
+  def derived_fields(_), do: []
 
   @doc "Whether any schema in the list declares a rule."
   @spec any?([map()]) :: boolean()
   def any?(schemas), do: Enum.any?(schemas, &(for_schema(&1) != []))
 
-  defp from_fields(fields) when is_list(fields) do
-    for %{"name" => name, "derived" => spec} = _field <- fields,
-        is_binary(name),
-        errors(name, spec, fields) == [],
-        do: build(name, spec)
-  end
+  defp fields_of(%{fields: fields}), do: fields
+  defp fields_of(%{"fields" => fields}), do: fields
+  defp fields_of(_), do: nil
 
-  defp from_fields(_), do: []
+  defp build(field, spec, fields, schema) do
+    name = field["name"]
+    via = spec["via"]
 
-  defp build(name, spec) do
     %{
       field: name,
       kind: spec["kind"],
       from: spec["from"],
-      via: spec["via"],
+      via: via,
       source: spec["field"] || name,
-      prefix: spec["prefix"] || ""
+      prefix: spec["prefix"] || "",
+      targets: via && fields |> field_named(via) |> ref_types(),
+      audience: Disclosure.audience(field, schema)
     }
   end
+
+  @doc "The type names a reference field may point at; `[]` when it names none."
+  @spec ref_types(map() | nil) :: [String.t()]
+  def ref_types(%{} = field) do
+    ([field["refType"]] ++ type_names(field["to"]) ++ type_names(field["refTypes"]))
+    |> Enum.filter(&(is_binary(&1) and &1 != ""))
+    |> Enum.uniq()
+  end
+
+  def ref_types(_), do: []
+
+  defp type_names(list) when is_list(list),
+    do:
+      Enum.map(list, fn
+        %{"type" => t} -> t
+        t -> t
+      end)
+
+  defp type_names(t) when is_binary(t), do: [t]
+  defp type_names(_), do: []
+
+  defp field_named(fields, name), do: Enum.find(fields, &match?(%{"name" => ^name}, &1))
 
   @doc """
   Every problem with the `derived` objects in a schema's `fields`, as
   `"<field>: <message>"` strings. `[]` when every rule is well formed.
   """
-  @spec validate(term()) :: [String.t()]
-  def validate(fields) when is_list(fields) do
+  @spec validate(term(), map()) :: [String.t()]
+  def validate(fields, schema \\ %{})
+
+  def validate(fields, schema) when is_list(fields) do
     top =
       for %{"name" => name, "derived" => spec} <- fields,
-          message <- errors(name, spec, fields),
+          message <- errors(name, spec, fields, schema),
           do: "#{name}: #{message}"
 
     nested =
@@ -107,7 +180,7 @@ defmodule Barkpark.Content.Derived.Rules do
     top ++ nested
   end
 
-  def validate(_), do: []
+  def validate(_fields, _schema), do: []
 
   # Dotted paths of nested fields that carry `derived`, which no run reads.
   defp nested_derived(field, path) when is_map(field) do
@@ -123,24 +196,55 @@ defmodule Barkpark.Content.Derived.Rules do
 
   defp nested_derived(_field, _path), do: []
 
-  defp errors(_name, spec, _fields) when not is_map(spec),
-    do: ["derived must be an object"]
+  defp errors(name, spec, _fields, _schema) when not is_map(spec) do
+    [reserved_error(name), "derived must be an object"] |> Enum.reject(&is_nil/1)
+  end
 
-  defp errors(name, spec, fields) do
+  defp errors(name, spec, fields, schema) do
     names = for %{"name" => n} <- fields, is_binary(n), do: n
     kind = spec["kind"]
 
     [
+      reserved_error(name),
       unknown_keys(spec),
       kind_error(kind),
       via_error(name, kind, spec["via"], fields),
       from_error(name, kind, spec["from"], names),
       string_error("field", spec["field"]),
       string_error("prefix", spec["prefix"]),
-      if(Map.has_key?(spec, "prefix") and kind != "path", do: "prefix is only read by kind path")
+      if(Map.has_key?(spec, "prefix") and kind != "path", do: "prefix is only read by kind path"),
+      disclosure_error(name, "via", spec["via"], fields, schema),
+      disclosure_error(name, "from", spec["from"], fields, schema)
     ]
     |> Enum.reject(&is_nil/1)
   end
+
+  defp reserved_error(name) do
+    if name in Envelope.reserved_keys(),
+      do:
+        "#{inspect(name)} is a reserved envelope key; " <>
+          "name the derived field something else"
+  end
+
+  # `from` and `via` sit on the same row as the derived field. A value read
+  # from them may only reach readers who could read them.
+  defp disclosure_error(name, key, input, fields, schema) when is_binary(input) do
+    with %{} = source <- field_named(fields, input),
+         %{} = target <- field_named(fields, name),
+         false <-
+           Disclosure.allowed?(
+             Disclosure.audience(source, schema),
+             Disclosure.audience(target, schema),
+             true
+           ) do
+      "#{key} #{inspect(input)} is readable by fewer readers than #{name}; " <>
+        "give #{name} the same private, visibility or readable_by"
+    else
+      _ -> nil
+    end
+  end
+
+  defp disclosure_error(_name, _key, _input, _fields, _schema), do: nil
 
   defp unknown_keys(spec) do
     case Map.keys(spec) -- @keys do
@@ -192,14 +296,21 @@ defmodule Barkpark.Content.Derived.Rules do
   @doc "Schema changeset step: refuses a malformed `derived` object on apply."
   @spec validate_changeset(Ecto.Changeset.t()) :: Ecto.Changeset.t()
   def validate_changeset(changeset) do
-    case Ecto.Changeset.get_change(changeset, :fields) do
-      nil ->
-        changeset
+    # A change of who reads the schema can widen a derived field too.
+    if Enum.any?([:fields, :visibility, :owner_scoped], &Ecto.Changeset.changed?(changeset, &1)) do
+      schema = %{
+        visibility: Ecto.Changeset.get_field(changeset, :visibility),
+        owner_scoped: Ecto.Changeset.get_field(changeset, :owner_scoped)
+      }
 
-      fields ->
-        Enum.reduce(validate(fields), changeset, fn message, acc ->
-          Ecto.Changeset.add_error(acc, :fields, "derived " <> message)
-        end)
+      changeset
+      |> Ecto.Changeset.get_field(:fields)
+      |> validate(schema)
+      |> Enum.reduce(changeset, fn message, acc ->
+        Ecto.Changeset.add_error(acc, :fields, "derived " <> message)
+      end)
+    else
+      changeset
     end
   end
 end

@@ -41,6 +41,7 @@ defmodule Barkpark.Content.Lifecycle do
   alias Barkpark.Content.{
     AuthoringWall,
     Broadcast,
+    Derived,
     Document,
     DraftId,
     EmptyListMembers,
@@ -679,6 +680,11 @@ defmodule Barkpark.Content.Lifecycle do
                     :ok -> :ok
                     {:error, reason} -> Repo.rollback(reason)
                   end
+
+                  # Derived fields are the server's (gh-23013): computed here,
+                  # under the publish locks, so a value the draft carries for
+                  # one never lands on the published row or its event.
+                  pub_attrs = Derived.stamp(pub_attrs)
 
                   {pub_result, prev_pub_rev} =
                     if InsertOnly.requested?(opts) do

@@ -4,47 +4,67 @@ defmodule Barkpark.Content.Derived do
 
   A schema field may declare a `derived` rule (`Barkpark.Content.Derived.Rules`:
   a `urlPath`, a category's ancestors, a field inherited from a referenced
-  document). After every publish, unpublish or delete in a dataset whose
-  schemas declare one, a `Barkpark.Content.Derived.Worker` job recomputes the
-  published document and every document whose rules read it, and writes the
-  values onto the published rows, so reads stay flat.
+  document). The server owns those fields:
 
-    * `enqueue_after/1`: the after-write listener (`config :barkpark,
-      :after_write_listeners`), post-commit.
-    * `recompute_type/3`: the recompute command, a whole type
+    * `stamp/1`: inside the publish transaction, the published row gets the
+      computed values. A value the draft carries for a derived field never
+      reaches the published row, a reader or a webhook.
+    * `enqueue!/4`: inside the same transaction as a publish, unpublish or
+      delete (called from `Barkpark.Content.Broadcast.tap_broadcast/8`), a
+      `Barkpark.Content.Derived.Worker` job is inserted. It recomputes the
+      document and every document whose rules read it. The job commits with
+      the write or not at all.
+    * `recompute_type/2`: the recompute command, a whole type
       (`POST …/v1/schemas/:dataset/:name/recompute`, `bp schema recompute`).
     * `Barkpark.Content.Derived.Runs`: every run and failure
       (`GET …/v1/schemas/:dataset/:name/hook-runs`, `bp schema hook-runs`).
 
-  Everything is bound to the document's own workspace, project and dataset.
-
-  A publish copies the draft, so between the publish and its run (one Oban
-  job, normally well under a second) the published row carries the draft's
-  values for the derived fields. Only the run writes them.
+  Everything is bound to the document's own workspace, project and dataset,
+  and to the schema stored for exactly that scope.
   """
-
-  require Logger
 
   alias Barkpark.Content.Derived.{Engine, Worker}
   alias Barkpark.Content.{Document, DraftId}
 
-  @events %{after_publish: "publish", after_unpublish: "unpublish", after_delete: "delete"}
+  @actions ~w(publish unpublish delete)
 
   @doc """
-  The after-write listener. On a publish, unpublish or delete in a dataset
-  whose schemas declare a derived rule, enqueue a run for the document.
-  Always `:ok`: the write already committed. A failed enqueue is logged at
-  error level, never dropped quietly.
+  Publish attrs (`"doc_id"`, `"type"`, `"dataset"`, `"workspace_id"`,
+  `"project_id"`, `"content"`) with every derived field of the type set by
+  the server. Called inside the publish transaction, after its locks.
   """
-  @spec enqueue_after(map()) :: :ok
-  def enqueue_after(%{event: event, doc: %Document{} = doc} = payload)
-      when is_map_key(@events, event) do
-    scope = scope(doc, payload[:dataset])
+  @spec stamp(map()) :: map()
+  def stamp(%{"type" => type, "doc_id" => doc_id, "dataset" => dataset} = attrs)
+      when is_binary(type) and is_binary(dataset) do
+    scope = %{
+      "workspace_id" => attrs["workspace_id"],
+      "project_id" => attrs["project_id"],
+      "dataset" => dataset
+    }
 
-    if get_in(payload, [:ctx, :source]) != :derived and is_binary(scope["dataset"]) and
-         Engine.any_rules?(scope) do
+    Map.put(attrs, "content", Engine.stamp(scope, doc_id, type, attrs["content"]))
+  end
+
+  def stamp(attrs), do: attrs
+
+  @doc """
+  Insert the run for a publish, unpublish or delete of `doc`, in the caller's
+  transaction. A no-op for any other action, for the run's own writes
+  (`source` `:derived`) and in a dataset whose schemas declare no rule. A
+  failed insert raises, so the write rolls back with it.
+  """
+  @spec enqueue!(Document.t(), String.t() | nil, String.t(), term()) :: :ok
+  def enqueue!(%Document{} = doc, dataset, action, source)
+      when action in @actions and source != :derived do
+    scope = %{
+      "workspace_id" => doc.workspace_id,
+      "project_id" => doc.project_id,
+      "dataset" => doc.dataset || dataset
+    }
+
+    if is_binary(scope["dataset"]) and Engine.any_rules?(scope) do
       scope
-      |> Worker.doc_args(DraftId.published_id(doc.doc_id), doc.type, trigger: @events[event])
+      |> Worker.doc_args(DraftId.published_id(doc.doc_id), doc.type, trigger: action)
       |> Worker.new()
       |> Oban.insert()
       |> case do
@@ -52,17 +72,15 @@ defmodule Barkpark.Content.Derived do
           :ok
 
         {:error, reason} ->
-          Logger.error(
-            "derived fields: could not enqueue the run for #{doc.type} #{doc.doc_id}: " <>
-              inspect(reason)
-          )
+          raise "derived fields: could not enqueue the run for #{doc.type} " <>
+                  "#{doc.doc_id}: #{inspect(reason)}"
       end
     end
 
     :ok
   end
 
-  def enqueue_after(_payload), do: :ok
+  def enqueue!(_doc, _dataset, _action, _source), do: :ok
 
   @doc """
   Enqueue the rebuild of every published document of `type` in `scope`
@@ -82,13 +100,5 @@ defmodule Barkpark.Content.Derived do
           {:ok, %{job: job, documents: Engine.count(scope, type)}}
         end
     end
-  end
-
-  defp scope(%Document{} = doc, dataset) do
-    %{
-      "workspace_id" => doc.workspace_id,
-      "project_id" => doc.project_id,
-      "dataset" => doc.dataset || dataset
-    }
   end
 end

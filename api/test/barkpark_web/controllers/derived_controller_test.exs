@@ -149,6 +149,47 @@ defmodule BarkparkWeb.DerivedControllerTest do
     assert all_enqueued(worker: Barkpark.Content.Derived.Worker, args: %{"mode" => "type"}) == []
   end
 
+  test "both answers carry the keys the OpenAPI contract requires" do
+    a = tenant!("admin")
+    publish!("home", %{"slug" => "hjem"}, a.scope)
+    drain()
+
+    paths = Barkpark.Api.OpenApi.spec()["paths"]
+    prefix = "/w/{workspace_slug}/p/{project_slug}/v1/schemas/{dataset}/{name}"
+
+    runs_schema =
+      get_in(paths, [
+        prefix <> "/hook-runs",
+        "get",
+        "responses",
+        "200",
+        "content",
+        "application/json",
+        "schema"
+      ])
+
+    recompute_op = get_in(paths, [prefix <> "/recompute", "post"])
+
+    recompute_schema =
+      get_in(recompute_op, ["responses", "202", "content", "application/json", "schema"])
+
+    refute Map.has_key?(recompute_op["responses"], "200")
+    assert recompute_op["requestBody"]["required"] == false
+
+    runs = Jason.decode!(get(req(a.raw), "#{a.base}/dvc_page/hook-runs").resp_body)
+    assert Enum.sort(Map.keys(runs)) == Enum.sort(Map.keys(runs_schema["properties"]))
+    [run] = runs["runs"]
+    item = runs_schema["properties"]["runs"]["items"]
+    assert Enum.sort(Map.keys(run)) == Enum.sort(Map.keys(item["properties"]))
+    assert Enum.all?(item["required"], &Map.has_key?(run, &1))
+
+    # No body at all is accepted, as the contract says.
+    started = post(req(a.raw), "#{a.base}/dvc_page/recompute")
+    assert started.status == 202, started.resp_body
+    body = Jason.decode!(started.resp_body)
+    assert Enum.sort(Map.keys(body)) == Enum.sort(recompute_schema["required"])
+  end
+
   test "bp reaches both verbs through the capabilities manifest" do
     commands = Capabilities.manifest("admin")["commands"]
     ids = for %{"id" => id} <- commands, do: id

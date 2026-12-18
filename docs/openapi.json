@@ -15155,7 +15155,162 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Document"
+                  "additionalProperties": false,
+                  "properties": {
+                    "count": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "dataset": {
+                      "type": "string"
+                    },
+                    "runs": {
+                      "items": {
+                        "properties": {
+                          "attempt": {
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          "attemptedAt": {
+                            "format": "date-time",
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "cancelledAt": {
+                            "format": "date-time",
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "completedAt": {
+                            "format": "date-time",
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "depth": {
+                            "type": [
+                              "integer",
+                              "null"
+                            ]
+                          },
+                          "discardedAt": {
+                            "format": "date-time",
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "docId": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "errors": {
+                            "items": {
+                              "properties": {
+                                "at": {
+                                  "type": "string"
+                                },
+                                "attempt": {
+                                  "type": "integer"
+                                },
+                                "error": {
+                                  "type": "string"
+                                }
+                              },
+                              "type": "object"
+                            },
+                            "type": "array"
+                          },
+                          "failed": {
+                            "type": "boolean"
+                          },
+                          "id": {
+                            "type": "integer"
+                          },
+                          "insertedAt": {
+                            "format": "date-time",
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "maxAttempts": {
+                            "minimum": 1,
+                            "type": "integer"
+                          },
+                          "mode": {
+                            "enum": [
+                              "doc",
+                              "type"
+                            ],
+                            "type": "string"
+                          },
+                          "scheduledAt": {
+                            "format": "date-time",
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "sourceId": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "state": {
+                            "enum": [
+                              "available",
+                              "scheduled",
+                              "executing",
+                              "retryable",
+                              "completed",
+                              "discarded",
+                              "cancelled"
+                            ],
+                            "type": "string"
+                          },
+                          "trigger": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "type": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "mode",
+                          "type",
+                          "state",
+                          "failed",
+                          "attempt",
+                          "errors"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "type": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "dataset",
+                    "count",
+                    "runs"
+                  ],
+                  "type": "object"
                 }
               }
             },
@@ -15169,6 +15324,16 @@
           },
           "404": {
             "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "validation_failed: state is not a run state."
           },
           "429": {
             "$ref": "#/components/responses/RateLimited"
@@ -16432,23 +16597,48 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/Document"
+                "maxProperties": 0,
+                "type": "object"
               }
             }
           },
-          "description": "Request body.",
-          "required": true
+          "description": "No body is read; send none or an empty object.",
+          "required": false
         },
         "responses": {
-          "200": {
+          "202": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Document"
+                  "additionalProperties": false,
+                  "properties": {
+                    "dataset": {
+                      "type": "string"
+                    },
+                    "documents": {
+                      "description": "Published documents of the type the rebuild will visit.",
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "jobId": {
+                      "description": "The first run; see schema hook-runs.",
+                      "type": "integer"
+                    },
+                    "type": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "dataset",
+                    "jobId",
+                    "documents"
+                  ],
+                  "type": "object"
                 }
               }
             },
-            "description": "Mutation applied."
+            "description": "Accepted: the rebuild runs in background pages. Follow jobId with schema hook-runs."
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
@@ -16459,14 +16649,15 @@
           "404": {
             "$ref": "#/components/responses/NotFound"
           },
-          "409": {
-            "$ref": "#/components/responses/Conflict"
-          },
-          "412": {
-            "$ref": "#/components/responses/PreconditionFailed"
-          },
           "422": {
-            "$ref": "#/components/responses/ValidationFailed"
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "validation_failed: no field of the schema declares a derived rule."
           },
           "429": {
             "$ref": "#/components/responses/RateLimited"
