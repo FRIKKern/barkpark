@@ -152,14 +152,18 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Tags do
         end
       end
 
-    {collapse(posted, Enum.drop(key_path, -1), rows, form), off(key_path)}
+    {posted, top} = collapse(posted, Enum.drop(key_path, -1), key_path, rows, form)
+    {posted, off(top)}
   end
 
-  # The key, taken off by the save after its rebase (`Forms`,
-  # `:params_under_lock`): posted unset in an object that stays, it was
-  # kept as B's when B changed it since (B's Remove of the other tag).
-  defp off([_, _ | _] = key_path),
-    do: if(Enum.any?(key_path, &is_integer/1), do: [], else: [key_path])
+  # The key, or the outermost object unset with it, taken off by the save
+  # after its rebase (`Forms`, `:params_under_lock`): posted unset in an
+  # object that stays, it was kept as B's when B changed it since (B's
+  # Remove of the other tag). Only the key taken off left outer.seo stored
+  # with A's cleared title back (#26958 r5 review). A key at the top is
+  # posted "" and written as such.
+  defp off([_, _ | _] = path),
+    do: if(Enum.any?(path, &is_integer/1), do: [], else: [path])
 
   defp off(_key_path), do: []
 
@@ -170,7 +174,8 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Tags do
   # The object at `parent`, blank in the params and in the row under the
   # lock with A's clears over it, is unset, and so on outward: as
   # `Fields.unset_at/2`, which reads the form only. Not inside an array row.
-  defp collapse(posted, parent, {base_doc, row} = rows, form) do
+  # With it, the outermost path unset (`top`, the key when none is).
+  defp collapse(posted, parent, top, {base_doc, row} = rows, form) do
     with [_ | _] <- parent,
          false <- Enum.any?(parent, &is_integer/1),
          %{} = object <- FormPath.get(posted, parent),
@@ -179,11 +184,12 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Tags do
       collapse(
         StudioLive.put_value_at(posted, parent, none(parent)),
         Enum.drop(parent, -1),
+        parent,
         rows,
         form
       )
     else
-      _ -> posted
+      _ -> {posted, top}
     end
   end
 

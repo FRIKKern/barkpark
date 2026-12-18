@@ -110,6 +110,28 @@ defmodule BarkparkWeb.Studio.DeskTagsFieldTest do
                   "of" => %{"type" => "string"}
                 }
               ]
+            },
+            # The same object one level down, beside a sibling that stays.
+            %{
+              "name" => "outer",
+              "title" => "Outer",
+              "type" => "composite",
+              "fields" => [
+                %{"name" => "keep", "type" => "string"},
+                %{
+                  "name" => "seo",
+                  "type" => "composite",
+                  "fields" => [
+                    %{"name" => "metaTitle", "type" => "string"},
+                    %{
+                      "name" => "keywords",
+                      "type" => "arrayOf",
+                      "options" => %{"layout" => "tags"},
+                      "of" => %{"type" => "string"}
+                    }
+                  ]
+                }
+              ]
             }
           ]
         },
@@ -266,7 +288,7 @@ defmodule BarkparkWeb.Studio.DeskTagsFieldTest do
   test "inside an object, a tags field adds, and its last tag removed drops the key", c do
     view = desk(c)
     assert has_element?(view, ~s(#{@form} .tags-box input.tags-input[id="seo.keywords"]))
-    add = element(view, ~s(#{@form} [data-tags-add][phx-value-field="keywords"]))
+    add = element(view, ~s(#{@form} [data-tags-add][phx-value-path="doc[seo].keywords"]))
     render_click(add, Map.merge(EditorPost.mark(view), %{"value" => "k2"}))
     assert stored(c)["seo"] == %{"metaTitle" => "Meta", "keywords" => ["k1", "k2"]}
 
@@ -580,6 +602,59 @@ defmodule BarkparkWeb.Studio.DeskTagsFieldTest do
       refute Map.has_key?(stored(c), "seo")
     end
 
+    # R5 review: the same race one level down. outer.seo, blank, was unset
+    # in the params, but the rebase kept B's changed outer.seo and only its
+    # keywords were taken off: outer.seo was stored with A's cleared title
+    # back ("Old").
+    test "the same race in a nested object: outer.seo unset, outer.keep stays", c do
+      theirs(c, %{
+        "seo" => %{"metaTitle" => "Meta"},
+        "outer" => %{"keep" => "K", "seo" => %{"keywords" => ["k1", "k2"], "metaTitle" => "Old"}}
+      })
+
+      view = desk(c)
+      unsaved(view, "Mine")
+      clear_title(view, ["outer", "seo", "metaTitle"])
+
+      between_read_and_lock(
+        view,
+        fn ->
+          theirs(c, %{
+            "outer" => %{"keep" => "K", "seo" => %{"keywords" => ["k1"], "metaTitle" => "Old"}}
+          })
+        end,
+        fn ->
+          remove(view, "k1")
+        end
+      )
+
+      assert stored(c)["outer"] == %{"keep" => "K"}
+    end
+
+    # With no sibling beside it, outer is left blank too and is unset at the top.
+    test "the same race in a nested object with nothing beside it: outer unset", c do
+      theirs(c, %{
+        "seo" => %{"metaTitle" => "Meta"},
+        "outer" => %{"seo" => %{"keywords" => ["k1", "k2"], "metaTitle" => "Old"}}
+      })
+
+      view = desk(c)
+      unsaved(view, "Mine")
+      clear_title(view, ["outer", "seo", "metaTitle"])
+
+      between_read_and_lock(
+        view,
+        fn ->
+          theirs(c, %{"outer" => %{"seo" => %{"keywords" => ["k1"], "metaTitle" => "Old"}}})
+        end,
+        fn ->
+          remove(view, "k1")
+        end
+      )
+
+      refute Map.has_key?(stored(c), "outer")
+    end
+
     test "A's Remove of a tag B removed, B puts it back, A adds: both tags stored", c do
       view = desk(c)
       unsaved(view, "Mine")
@@ -628,10 +703,10 @@ defmodule BarkparkWeb.Studio.DeskTagsFieldTest do
   end
 
   # A has cleared seo.metaTitle in the form and not saved it.
-  defp clear_title(view) do
+  defp clear_title(view, path \\ ["seo", "metaTitle"]) do
     :sys.replace_state(view.pid, fn state ->
       socket = state.socket
-      form = put_in(socket.assigns.editor_form, ["seo", "metaTitle"], "")
+      form = put_in(socket.assigns.editor_form, path, "")
       %{state | socket: %{socket | assigns: Map.put(socket.assigns, :editor_form, form)}}
     end)
   end
