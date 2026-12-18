@@ -5,7 +5,9 @@
 // THE ITEM MENU. Each item's "…" is an HTML popover menu. Opened, it is
 // placed by its button, the button says it is expanded, and the first item
 // takes the focus; the arrows, Home and End move between the items, and Tab
-// closes it. Escape and a click outside are the popover's own.
+// closes it. A typed array's add opens a type menu nested in it: ArrowRight
+// opens it, ArrowLeft closes it back to its add, and Tab closes both.
+// Escape and a click outside are the popover's own.
 //
 // THE ITEM DIALOG. The preview opens the item's <dialog> with showModal().
 // Its fields are the form's own inputs (they sit inside the form wherever the
@@ -79,10 +81,44 @@
     true
   );
 
+  // The item's menu a menu is nested in (itself, for the item's menu).
+  function outermost(menu) {
+    var up = menu.parentElement && menu.parentElement.closest(MENU);
+    return up ? outermost(up) : menu;
+  }
+
+  // The type menu an add item opens (#26961), or null.
+  function submenuOf(item) {
+    if (!item || item.getAttribute("aria-haspopup") !== "menu") return null;
+    var sub = doc.getElementById(item.getAttribute("popovertarget") || "");
+    return sub && sub.matches(SUBMENU) ? sub : null;
+  }
+
   doc.addEventListener("keydown", function (e) {
     var menu = e.target && e.target.closest ? e.target.closest(MENU) : null;
     if (!menu || e.metaKey || e.ctrlKey || e.altKey) return;
-    if (e.key === "Tab") return menu.hidePopover();
+    // Tab leaves the whole menu: the item's menu and any type menu in it.
+    if (e.key === "Tab") return outermost(menu).hidePopover();
+    // ArrowRight on an add that asks for the type opens its type menu (the
+    // toggle above focuses its first type); ArrowLeft in a type menu closes
+    // it and gives the focus back to its add.
+    if (e.key === "ArrowRight") {
+      var sub = submenuOf(e.target);
+      if (!sub) return;
+      e.preventDefault();
+      if (!isOpen(sub)) return sub.showPopover();
+      var head = itemsOf(sub)[0];
+      if (head) head.focus();
+      return;
+    }
+    if (e.key === "ArrowLeft") {
+      if (!menu.matches(SUBMENU)) return;
+      e.preventDefault();
+      var back = buttonOf(menu);
+      menu.hidePopover();
+      if (back) back.focus();
+      return;
+    }
     var step = { ArrowDown: 1, ArrowUp: -1, Home: -Infinity, End: Infinity }[e.key];
     if (step === undefined) return;
     var items = itemsOf(menu);

@@ -20,11 +20,13 @@ defmodule BarkparkWeb.Components.Fields.ArrayItemMenu do
   string row's input takes the caret instead; a string's Duplicate opens
   nothing, `opens_copy`).
 
-  A TYPED ARRAY (`types`, `ArrayField.member_typing/1`, #26961): Add item
-  before and Add item after open a menu of the item types, nested in the
-  item's menu, as the array's Add item does (`add_menu/1`); the type chosen
-  sends the same `insert_row` with its `kind`, so the new item is of that
-  type, at that place, and opens.
+  A TYPED ARRAY (`types`, `ArrayField.member_typing/1`, #26961): with two
+  or more item types, Add item before and Add item after open a menu of the
+  types, nested in the item's menu, as the array's Add item does
+  (`add_menu/1`); the type chosen sends the same `insert_row` with its
+  `kind`, so the new item is of that type, at that place, and opens. With
+  one type there is nothing to choose: the add stays a direct press and
+  sends that type's `kind`.
 
   Copy writes nothing: it sends `desk-item-copy`, naming the item by its
   `_key` too (a peer's insert above it moves its index), and the server answers
@@ -191,13 +193,23 @@ defmodule BarkparkWeb.Components.Fields.ArrayItemMenu do
   attr :on_reorder, :string, required: true
   attr :target, :any, default: nil
 
-  # Add item before or after. In a typed array (#26961) it opens a menu of
-  # the types, as the array's own Add item does, and the item added is of
-  # the type chosen; a type's press closes both menus. Otherwise it adds an
-  # empty item at once.
+  # Add item before or after. In a typed array of two or more types
+  # (#26961) it opens a menu of the types, as the array's own Add item does,
+  # and the item added is of the type chosen; a type's press closes both
+  # menus. Otherwise it adds an item at once: of the one type, if the array
+  # has one (`kind`), or an empty item.
   defp add(assigns) do
+    {kind, submenu} =
+      case assigns.types do
+        [%{value: value}] -> {value, false}
+        [_, _ | _] -> {nil, true}
+        _ -> {nil, false}
+      end
+
     assigns =
       assign(assigns,
+        kind: kind,
+        submenu: submenu,
         opener_id: "#{assigns.stem}-add-#{assigns.place}",
         types_id: "#{assigns.stem}-add-#{assigns.place}-menu",
         icon: if(assigns.place == "before", do: "insert-above", else: "insert-below"),
@@ -210,7 +222,7 @@ defmodule BarkparkWeb.Components.Fields.ArrayItemMenu do
 
     ~H"""
     <Menu.item
-      :if={@types == [] or is_nil(@types)}
+      :if={!@submenu}
       role="menuitem"
       tabindex="-1"
       icon={@icon}
@@ -224,11 +236,12 @@ defmodule BarkparkWeb.Components.Fields.ArrayItemMenu do
       phx-value-index={@index}
       phx-value-key={@key}
       phx-value-place={@place == "after" && "after"}
+      phx-value-kind={@kind}
       phx-value-open="item"
       data-desk-item-action={"add-" <> @place}
     >{@label}</Menu.item>
     <Menu.item
-      :if={@types not in [nil, []]}
+      :if={@submenu}
       id={@opener_id}
       role="menuitem"
       tabindex="-1"
@@ -240,7 +253,7 @@ defmodule BarkparkWeb.Components.Fields.ArrayItemMenu do
       data-desk-item-action={"add-" <> @place}
     >{@label}</Menu.item>
     <div
-      :if={@types not in [nil, []]}
+      :if={@submenu}
       id={@types_id}
       popover
       role="menu"
