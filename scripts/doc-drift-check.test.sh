@@ -30,19 +30,19 @@ harness_tmpdir doc-drift-check || exit 1
 plant() {
   # A minimal repo: one real doc tree, one real route target, one real file.
   local r="$1"
-  mkdir -p "$r/docs/ops" "$r/scripts" "$r/tooling/doc-truth/fixtures" "$r/_attic"
-  cat > "$r/docs/ops/live.md" <<'F'
+  mkdir -p "$r/docs/ops" "$r/scripts" "$r/tooling/doc-truth/fixtures" "$r/_attic" || return 1
+  cat > "$r/docs/ops/live.md" <<'F' || return 1
 <!-- doc-tier: agent | canonical-for: fixture-live | budget: 100tok -->
 # Live doc
 
 A link that resolves: [the other doc](other.md).
 F
-  cat > "$r/docs/ops/other.md" <<'F'
+  cat > "$r/docs/ops/other.md" <<'F' || return 1
 <!-- doc-tier: agent | canonical-for: fixture-other | budget: 100tok -->
 # Other
 F
-  echo 'echo hi' > "$r/scripts/real.sh"
-  ( cd "$r" && git init -q . && git add -A && git -c user.email=t@t -c user.name=t commit -qm base )
+  echo 'echo hi' > "$r/scripts/real.sh" || return 1
+  ( cd "$r" && git init -q . && git add -A && git -c user.email=t@t -c user.name=t commit -qm base ) || return 1
 }
 
 run_gate() { # $1=root  $2...=scoped files ("" = report-only)
@@ -142,8 +142,8 @@ quiet_ "an UNMARKED fence is never run and never judged" "docs/ops/live.md" '
   "^FAIL:"
 
 quiet_ "history / fixture / attic trees are excluded" "tooling/doc-truth/fixtures/broken.md _attic/old.md" '
-  printf "%s\n" "<!-- doc-tier: agent | canonical-for: fixture-broken | budget: 10tok -->" "TBD [gone](nope.md)" > "$FIX/tooling/doc-truth/fixtures/broken.md"
-  printf "%s\n" "<!-- doc-tier: agent | canonical-for: fixture-attic | budget: 10tok -->" "TBD [gone](nope.md)" > "$FIX/_attic/old.md"' \
+  printf "%s\n" "<!-- doc-tier: agent | canonical-for: fixture-broken | budget: 10tok -->" "TBD [gone](nope.md)" > "$FIX/tooling/doc-truth/fixtures/broken.md" \
+    && printf "%s\n" "<!-- doc-tier: agent | canonical-for: fixture-attic | budget: 10tok -->" "TBD [gone](nope.md)" > "$FIX/_attic/old.md"' \
   "^FAIL:"
 
 quiet_ "a cold-tier doc is retired text, not drift" "docs/ops/cold.md" '
@@ -163,17 +163,21 @@ case_ "the same drift IS owned once the diff touches that doc" 1 \
 echo "== VACUITY CONTROL =="
 # A checker that answers "clean" for every input passes vacuously. Empty the
 # corpus and the gate must REFUSE, not pass.
-VFIX="$TMP/vacuity"; mkdir -p "$VFIX/docs"
-printf 'not markdown\n' > "$VFIX/docs/x.txt"
-( cd "$VFIX" && git init -q . && git add -A && git -c user.email=t@t -c user.name=t commit -qm base ) >/dev/null 2>&1 \
-  || bad "empty corpus — could not plant the fixture repo"
-vout=$(DOC_DRIFT_ROOT="$VFIX" DOC_DRIFT_BASE= bash "$GATE" 2>&1); vrc=$?
-rm -rf "$VFIX"
-if [ "$vrc" = 2 ] && printf '%s\n' "$vout" | grep -q 'REFUSED'; then
-  ok "an empty corpus REFUSES (exit 2) rather than passing vacuously"
+VFIX="$TMP/vacuity"
+if mkdir -p "$VFIX/docs" \
+  && printf 'not markdown\n' > "$VFIX/docs/x.txt" \
+  && ( cd "$VFIX" && git init -q . && git add -A && git -c user.email=t@t -c user.name=t commit -qm base ) >/dev/null 2>&1; then
+  vout=$(DOC_DRIFT_ROOT="$VFIX" DOC_DRIFT_BASE= bash "$GATE" 2>&1); vrc=$?
+  rm -rf "$VFIX"
+  if [ "$vrc" = 2 ] && printf '%s\n' "$vout" | grep -q 'REFUSED'; then
+    ok "an empty corpus REFUSES (exit 2) rather than passing vacuously"
+  else
+    bad "empty corpus — expected exit 2 + REFUSED, got $vrc"
+    printf '%s\n' "$vout" | sed 's/^/    | /' >&2
+  fi
 else
-  bad "empty corpus — expected exit 2 + REFUSED, got $vrc"
-  printf '%s\n' "$vout" | sed 's/^/    | /' >&2
+  rm -rf "$VFIX"
+  bad "empty corpus — could not plant the fixture repo"
 fi
 
 echo

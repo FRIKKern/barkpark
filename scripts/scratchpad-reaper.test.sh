@@ -309,7 +309,7 @@ verd_off=$(printf '%s\n' "$out_c" | grep -E 'WOULD-REAP|SKIP-' | sed "s/ — .*/
 if [ "$verd_on" = "$verd_off" ]; then
 	ok "the per-candidate verdicts are identical with and without the census"
 else
-	bad "the census flag CHANGED the verdicts" "with:
+	bad_out "the census flag CHANGED the verdicts" "with:
 $verd_on
 without:
 $verd_off"

@@ -137,5 +137,5 @@ out="$(cd "$TMP" && SHELL_HARNESS_LEGS="$TMP/legs.json" bash "$ROOT/$BRUN" one n
 if [ "$rc" -eq 2 ] && grep -q "nope" <<<"$out"; then ok "D unknown leg: refused (exit 2), named"
 else bad "D unknown leg: exit $rc: $out"; fi
 
-harness_finish "shell-harness-batches.test.sh"
 [ "$PASS" -ge 15 ] || { echo "only $PASS assertions ran — the harness shrank" >&2; exit 2; }
+harness_finish "shell-harness-batches.test.sh"
