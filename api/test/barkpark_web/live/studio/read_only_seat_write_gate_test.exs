@@ -117,6 +117,21 @@ defmodule BarkparkWeb.Studio.ReadOnlySeatWriteGateTest do
     BarkparkWeb.EditorPost.press(view, confirm)
   end
 
+  # The Studio asks before an unpublish only when another document refers to
+  # this one; without a referrer its Unpublish writes at once and the confirm
+  # is never reached. Seed one, so the confirm is what writes.
+  defp referred!(id) do
+    referrer = new_doc!(true)
+
+    {:ok, _} =
+      Content.add_edge(referrer, id, "references", dataset: @dataset, plugin_source: nil)
+
+    id
+  end
+
+  defp target!("confirm-unpublish", published?), do: published? |> new_doc!() |> referred!()
+  defp target!(_event, published?), do: new_doc!(published?)
+
   # Every write event, fired by a read-only custom role (refused, nothing
   # changes) and by a `member` (the change lands). The member half is what
   # makes each negative non-vacuous: the same click DOES write for a writer.
@@ -133,7 +148,7 @@ defmodule BarkparkWeb.Studio.ReadOnlySeatWriteGateTest do
   for {event, published?} <- @cases do
     test "read-only custom role: #{event} is refused and writes nothing",
          %{conn: conn, ws_id: ws_id, reader_role: role} do
-      id = new_doc!(unquote(published?))
+      id = target!(unquote(event), unquote(published?))
       before = snapshot(id)
       {:ok, view, _} = open(user_conn(conn, ws_id, role), id)
 
@@ -143,9 +158,15 @@ defmodule BarkparkWeb.Studio.ReadOnlySeatWriteGateTest do
     end
 
     test "member (control): #{event} writes", %{conn: conn, ws_id: ws_id} do
-      id = new_doc!(unquote(published?))
+      id = target!(unquote(event), unquote(published?))
       before = snapshot(id)
       {:ok, view, _} = open(user_conn(conn, ws_id, "member"), id)
+
+      if unquote(event) == "confirm-unpublish" do
+        html = BarkparkWeb.EditorPost.press(view, "unpublish")
+        assert html =~ ~s(data-test-id="unpublish-guard-modal")
+        assert snapshot(id) == before, "the dialog alone must not unpublish"
+      end
 
       fire(view, unquote(event))
 
