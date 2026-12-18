@@ -67,11 +67,11 @@ open(p,"w").write(s.replace(a,r,1))
 
   local out rc
   out="$(bash "$dir/scripts/landed-open-report.sh" --selftest 2>&1)"; rc=$?
-  if [ "$rc" -eq 0 ]; then
-    printf '%s\n' "$out" | sed 's/^/      /' >&2
-    bad "[$label]: the selftest stayed GREEN with this arm broken — the assertion is not load-bearing"
-  else
+  if [ "$rc" -eq 1 ] && printf '%s\n' "$out" | grep -qF "landed-open-report --selftest: FAILED"; then
     ok "[$label] selftest went red (exit $rc)"
+  else
+    printf '%s\n' "$out" | sed 's/^/      /' >&2
+    bad "[$label]: expected selftest exit 1 with 'landed-open-report --selftest: FAILED', got exit $rc"
   fi
 }
 

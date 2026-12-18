@@ -84,7 +84,7 @@ plugins_run() { # plugins_run <fresh:1|""> <initial .env> [VAR=value ...] -> pri
   d="$(mktemp -d "$TMP/pl.XXXXXX")" && [ -d "$d" ] && printf '%s' "$initial" > "$d/.env" \
     || { echo "deploy-env-file.test.sh: could not build a plugins fixture" >&2; return 1; }
   env -u BARKPARK_PLUGINS -u BARKPARK_SEED_PROFILE "$@" APP_DIR="$d" FRESH_ENV="$fresh" \
-    bash -c 'set -euo pipefail; . "$1"' _ "$TMP/plugins.sh" >/dev/null
+    bash -c 'set -euo pipefail; . "$1"' _ "$TMP/plugins.sh" >/dev/null || return $?
   cat "$d/.env"
 }
 fresh_env="$(plugins_run 1 $'PHX_HOST=a.example.com\n')" || exit 1

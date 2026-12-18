@@ -54,8 +54,26 @@ cd "$TMP/work" || exit 2
   git add scripts/local-update.sh scripts/lib/bp-staleness.sh && git commit -qm harness; } \
   || fixture_failed "subject commit"
 
+# Isolate early scenarios (cases 1-4b) from the host's real bp/make binaries.
+EARLY_BIN="$TMP/early-bin"
+mkdir -p "$EARLY_BIN" || fixture_failed "early bin"
+cat > "$EARLY_BIN/bp" <<'EOF' || fixture_failed "early fake bp"
+#!/bin/sh
+[ "$1" = version ] && { printf '{"cli_version":"fixture","commit":"early-stub"}\n'; exit 0; }
+exit 0
+EOF
+cat > "$EARLY_BIN/make" <<'EOF' || fixture_failed "early fake make"
+#!/bin/sh
+exit 0
+EOF
+chmod +x "$EARLY_BIN/bp" "$EARLY_BIN/make" || fixture_failed "chmod early stubs"
+for _t in bp make; do
+  [ -x "$EARLY_BIN/$_t" ] && [ "$(PATH="$EARLY_BIN:$PATH" command -v "$_t")" = "$EARLY_BIN/$_t" ] \
+    || { echo "local-update.test.sh: early $_t stub is not executable or not first on PATH" >&2; exit 1; }
+done
+
 run() { # run [env...] -> prints "rc=<n>"; stdout+stderr captured
-  ( cd "$TMP/work" && "$@" bash scripts/local-update.sh >"$TMP/out.txt" 2>&1 )
+  ( cd "$TMP/work" && PATH="$EARLY_BIN:$PATH" BP_INSTALL="$EARLY_BIN/bp" "$@" bash scripts/local-update.sh >"$TMP/out.txt" 2>&1 )
   printf 'rc=%s' "$?"
 }
 
