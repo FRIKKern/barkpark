@@ -604,16 +604,25 @@ defmodule BarkparkWeb.Studio.ConnectorsLive do
         )
 
       cfg ->
-        {:ok, ws, _principal} = authorize(socket)
+        # The dataset-bound admin write rule, as on the Slack card: in `:enforce`
+        # a bound admin token signs no ticket and gets the rule's refusal.
+        if BoundAdminWrite.refused?(socket.assigns[:api_token]),
+          do: oauth_gate(provider, BoundAdminWrite.message()),
+          else: sign_linear_oauth(socket, provider, cfg)
+    end
+  end
 
-        case ConnectTicket.sign(ws.id, "linear") do
-          {:ok, ticket} ->
-            oauth_link(provider, Catalog.linear_authorize_url(ticket, cfg))
+  defp sign_linear_oauth(socket, provider, cfg) do
+    {:ok, ws, _principal} = authorize(socket)
 
-          {:error, reason} ->
-            Logger.warning("connectors: could not prepare Connect Linear: #{inspect(reason)}")
-            oauth_gate(provider, gettext("Could not prepare Connect Linear."))
-        end
+    case ConnectTicket.sign(ws.id, "linear") do
+      {:ok, ticket} ->
+        observe(socket, "linear_oauth_link", ws)
+        oauth_link(provider, Catalog.linear_authorize_url(ticket, cfg))
+
+      {:error, reason} ->
+        Logger.warning("connectors: could not prepare Connect Linear: #{inspect(reason)}")
+        oauth_gate(provider, gettext("Could not prepare Connect Linear."))
     end
   end
 
@@ -655,7 +664,7 @@ defmodule BarkparkWeb.Studio.ConnectorsLive do
 
   # The dataset-bound admin write rule (`BoundAdminWrite`): a bound admin token
   # mints and revokes no connector token in `:enforce`, and each connect,
-  # disconnect and Slack staging it does in `:observe` is recorded.
+  # disconnect, Slack staging and Linear link it does in `:observe` is recorded.
   defp bound_admin_gate(socket) do
     if BoundAdminWrite.refused?(socket.assigns[:api_token]),
       do: {:error, :dataset_bound},

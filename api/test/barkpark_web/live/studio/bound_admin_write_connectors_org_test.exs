@@ -2,8 +2,8 @@ defmodule BarkparkWeb.Studio.BoundAdminWriteConnectorsOrgTest do
   @moduledoc """
   The dataset-bound admin write rule (`BarkparkWeb.Studio.BoundAdminWrite`) on
   the Connectors page (connect and disconnect mint and revoke `connector:*`
-  chat tokens; Add to Slack stages one) and on the org-admin page (SCIM token
-  mint, MFA, session and sign-in policy).
+  chat tokens; Add to Slack stages one; Connect Linear signs a ticket) and on
+  the org-admin page (SCIM token mint, MFA, session and sign-in policy).
 
   A bound admin session: `:enforce` refuses with the rule's flash and writes
   nothing; `:observe` writes as before plus one audit row each, with no token
@@ -27,6 +27,7 @@ defmodule BarkparkWeb.Studio.BoundAdminWriteConnectorsOrgTest do
   alias Barkpark.Tenancy.Auth, as: TenancyAuth
   alias Barkpark.Test.ConnectorsBridgeStub, as: Stub
   alias BarkparkWeb.Plugs.DatasetBoundAdminWrites
+  alias BarkparkWeb.Studio.BoundAdminWrite
 
   @admin ["read", "write", "admin"]
   @refusal "this token is bound to one dataset and cannot change workspace members, access, tokens or secrets"
@@ -238,6 +239,42 @@ defmodule BarkparkWeb.Studio.BoundAdminWriteConnectorsOrgTest do
 
       assert [_] = oauth_tokens(ws)
       one_row!(bound, ws.id, "live ConnectorsLive.slack_oauth_stage", "tokens_write", log, [])
+    end
+
+    test "Connect Linear: enforce refuses and signs no ticket; observe links and records one row",
+         %{conn: conn} do
+      ws = connectors_ws!()
+
+      linear = [
+        linear_client_id: "lin-client-1",
+        linear_redirect_uri: "https://example.test/connectors/oauth/linear/callback"
+      ]
+
+      script!(ws, linear)
+      bound = admin!(ws, dataset_bound: true)
+
+      # The card's refusal is the plug's gettext sentence, not a copy of it.
+      assert BoundAdminWrite.message() == DatasetBoundAdminWrites.message()
+
+      mode!(:enforce)
+      {:ok, view, _} = connectors(conn, ws, as_token(bound))
+      html = render(view)
+      assert html =~ DatasetBoundAdminWrites.message()
+      refute html =~ "linear.app/oauth/authorize"
+      refute html =~ "state="
+      assert records() == []
+
+      mode!(:observe)
+
+      log =
+        capture_log(fn ->
+          {:ok, view, _} = connectors(conn, ws, as_token(bound))
+          html = render(view)
+          assert html =~ "linear.app/oauth/authorize"
+          refute html =~ DatasetBoundAdminWrites.message()
+        end)
+
+      one_row!(bound, ws.id, "live ConnectorsLive.linear_oauth_link", "tokens_write", log, [])
     end
 
     test "controls in enforce: an unbound admin token and an account admin connect and disconnect, no row",
