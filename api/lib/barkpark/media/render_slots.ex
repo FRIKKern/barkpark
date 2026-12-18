@@ -94,7 +94,7 @@ defmodule Barkpark.Media.RenderSlots do
   @doc "The slot limit in effect (see the moduledoc)."
   @spec limit() :: integer()
   def limit do
-    case setting(:max_concurrent, "BARKPARK_MEDIA_RENDER_CONCURRENCY") do
+    case setting(:max_concurrent, System.get_env("BARKPARK_MEDIA_RENDER_CONCURRENCY")) do
       n when is_integer(n) -> n
       _ -> System.schedulers_online()
     end
@@ -110,7 +110,7 @@ defmodule Barkpark.Media.RenderSlots do
   end
 
   defp wait_ms do
-    case setting(:wait_ms, "BARKPARK_MEDIA_RENDER_WAIT_MS") do
+    case setting(:wait_ms, System.get_env("BARKPARK_MEDIA_RENDER_WAIT_MS")) do
       n when is_integer(n) and n >= 0 -> n
       _ -> @default_wait_ms
     end
@@ -118,10 +118,11 @@ defmodule Barkpark.Media.RenderSlots do
 
   defp config, do: Application.get_env(:barkpark, __MODULE__, [])
 
-  # App config first; else an integer environment variable; else nil.
-  defp setting(key, var) do
+  # App config first; else the environment variable's integer value (read at
+  # the call site, so the env census sees the literal name); else nil.
+  defp setting(key, raw) do
     with nil <- config()[key],
-         raw when is_binary(raw) <- System.get_env(var),
+         raw when is_binary(raw) <- raw,
          {n, ""} <- Integer.parse(String.trim(raw)) do
       n
     else
