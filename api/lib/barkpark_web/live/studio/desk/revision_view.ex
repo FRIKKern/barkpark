@@ -34,9 +34,8 @@ defmodule BarkparkWeb.Studio.Desk.RevisionView do
     editor shows it the draft (`ViewerClamp`).
   - Only a document the form edits shows one. A sheet's grid and a paper's
     canvas are their own editors (LiveComponents, whose events never pass
-    the page's guard): for those the revision is not shown, the pane's note
-    says so over the live editor, and the old Studio's history dialog
-    restores one.
+    the page's guard): for those the revision is not shown, and the pane's
+    note says so over the live editor: Classic Studio's History restores one.
 
   The deleted document's "Restore most recent revision" (J32) is here too:
   `latest/1` reads the newest revision that is the document itself, and
@@ -69,9 +68,24 @@ defmodule BarkparkWeb.Studio.Desk.RevisionView do
   """
   def load(socket) do
     was_shown? = shown?(socket.assigns)
+    was_read? = socket.assigns[:desk_revision] != nil
     socket = read_named(socket)
-    if was_shown? and not shown?(socket.assigns), do: left(socket), else: socket
+
+    cond do
+      was_shown? and not shown?(socket.assigns) -> left(socket)
+      not was_read? and socket.assigns[:desk_revision] != nil -> close_dialogs(socket)
+      true -> socket
+    end
   end
+
+  @doc """
+  The live form's dialogs (an item's, Discard, a schema action's), closed as
+  a read-only view is entered. Same-document navigation keeps the socket, so
+  a dialog only hidden while the view is drawn would open again over the
+  live form on the way back (#26980).
+  """
+  def close_dialogs(socket),
+    do: assign(socket, object_dialog: nil, show_discard: false, confirm_modal: nil)
 
   # The live form is drawn again where the revision's was (#26994). While
   # the revision was shown, another editor's save was told to the page, but
@@ -85,7 +99,7 @@ defmodule BarkparkWeb.Studio.Desk.RevisionView do
   defp read_named(%{assigns: %{editing: {dataset, type, id}, chain: [_ | _] = chain}} = socket) do
     rev = List.last(chain)[:rev]
     found? = is_map(socket.assigns[:editor_doc])
-    form? = socket.assigns[:editor_view] in [nil, :form]
+    form? = form_editor?(socket.assigns)
 
     cond do
       # No revision named, no document found, or a sheet/paper whose own editor
@@ -138,6 +152,9 @@ defmodule BarkparkWeb.Studio.Desk.RevisionView do
       _ -> %{key: key, id: rev_id, missing: true}
     end
   end
+
+  @doc "Whether the open document's editor is the form (not a sheet, a paper or a graph)."
+  def form_editor?(assigns), do: assigns[:editor_view] in [nil, :form]
 
   @doc "Whether the pane shows an old revision in the form's place."
   def shown?(assigns), do: match?(%{form: _}, assigns[:desk_revision])
@@ -198,6 +215,7 @@ defmodule BarkparkWeb.Studio.Desk.RevisionView do
       cross_violations: [],
       show_delete: false,
       show_unpublish_guard: false,
+      object_dialog: nil,
       desk_changes: nil
     )
     |> HistoryPanel.waiting()

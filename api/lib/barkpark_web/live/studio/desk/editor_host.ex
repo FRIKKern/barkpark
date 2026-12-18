@@ -1367,8 +1367,19 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
         do: Map.delete(pane, :rev),
         else: pane
 
-    PaneComponent.left_out(pane)
+    # A sheet, a paper or a graph keeps its own editor: a picked History row
+    # cannot be shown over it (`RevisionView`), so the note says where one is
+    # restored instead of naming the revision's id.
+    if pane[:rev] && not RevisionView.form_editor?(assigns),
+      do: [own_editor_note() | PaneComponent.left_out(Map.delete(pane, :rev))],
+      else: PaneComponent.left_out(pane)
   end
+
+  defp own_editor_note,
+    do:
+      gettext(
+        "This editor shows the current document only. To restore an earlier revision, open this document in Classic Studio (in the Help and resources menu) and use its History."
+      )
 
   # The footer follows the page's perspective (`Panes.perspective/1`):
   # Unpublish in Publish's place at `?perspective=published`. A singleton is
@@ -1695,9 +1706,13 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
               their place when a History row is picked, so the row keeps the
               focus. Inside it, the form's box is keyed by what it draws
               (`form_key/1`). --%>
+        <%!-- `role="none"`: the holder is never disabled itself (the
+              read-only fields are, inside it), so it is no group a screen
+              reader should name. --%>
         <fieldset
           id={"#{@view.id}-form-holder"}
           class="dk-revision-form"
+          role="none"
           data-desk-revision-form={RevisionView.shown?(assigns)}
           data-desk-published-form={PublishedView.shown?(assigns)}
         >

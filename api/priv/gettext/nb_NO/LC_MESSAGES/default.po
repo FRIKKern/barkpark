@@ -13524,6 +13524,11 @@ msgstr "Utkastet ble forkastet et annet sted, så det du skrev i det, ble ikke l
 msgid "This is the current document. Revision “%{rev}” is not shown here."
 msgstr "Dette er dokumentet slik det er nå. Revisjon «%{rev}» vises ikke her."
 
+#: lib/barkpark_web/live/studio/desk/editor_host.ex:1381
+#, elixir-autogen, elixir-format
+msgid "This editor shows the current document only. To restore an earlier revision, open this document in Classic Studio (in the Help and resources menu) and use its History."
+msgstr "Denne editoren viser bare dokumentet slik det er nå. For å gjenopprette en tidligere revisjon, åpne dokumentet i Klassisk Studio (i menyen Hjelp og ressurser) og bruk Historikk der."
+
 #: lib/barkpark_web/live/studio/desk/pane_component.ex:872
 #, elixir-autogen, elixir-format
 msgid "This list is not on the desk."
