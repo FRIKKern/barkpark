@@ -36,12 +36,23 @@ defmodule Mix.Tasks.Barkpark.PortableDoc.GenGoldenEmail do
 
   @doc "The golden's bytes, rendered from the shared parity fixture."
   def render do
+    fixture = load_fixture()
+    Render.render_html(apply(fixture, :tree, []), apply(fixture, :render_opts, [:email]))
+  end
+
+  @doc "Render the public email without app-only nodes or their resolution maps."
+  def render_public(groups) do
+    tree = apply(load_fixture(), :public_email_tree, [groups])
+    Render.render_html(tree, %{style: :email, doctype: false})
+  end
+
+  defp load_fixture do
     # The module is test-only, so it is called through a variable: a literal
     # remote call fails `mix compile --warnings-as-errors` in prod, where the
     # module does not exist at compile time.
     fixture = @fixture
     unless Code.ensure_loaded?(fixture), do: Code.require_file(@fixture_path)
-    Render.render_html(apply(fixture, :tree, []), apply(fixture, :render_opts, [:email]))
+    fixture
   end
 
   @impl Mix.Task

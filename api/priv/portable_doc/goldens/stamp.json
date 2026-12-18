@@ -50,7 +50,7 @@
     "css/code-tokens.css": "c2228bc03e6b4a8184341ea54249fb715507a6b9886c209b470bf3c5d910689c",
     "css/paper-surface.css": "b16a97c03e69b17b90ef624ec87d983d6a77e5634803c7d0a652607b31557421",
     "css/place.css": "18c60b6525845a1b5605456c6caf4b1ee15545035526eb611423385e732dbb59",
-    "email.html": "2126efd24a5533d1dbf4de5a22536e0134f89ea7b7c42da2438318c2f278c67c",
+    "email.html": "1c71d38b87eff99eb4f6caf669b330d31ecea3f1735571b33968a87294e41279",
     "fragments.json": "816c69667db213dd1bd1ed37ef865f45a4d0d3670fa045ca07e641b0fc83d981",
     "from-markdown/diagram-caption.json": "46b100c61c1247460535c89d08caa0ba6a55a77e649d7b95362dc143867ab0ca",
     "from-markdown/entities.json": "e571ade7653d56345c27b3db98fcd31e008e261cf0f008bd8d4906c8ed0eb7a6",
@@ -171,7 +171,7 @@
     "test/support/fixtures/nested-list-carriers.json",
     "test/support/fixtures/portable-doc-limits.json"
   ],
-  "inputs_sha256": "92343ffc58a63821055fac8671b5277616ec86162a8088a3e844244a007c9ea6",
+  "inputs_sha256": "9b746bbac1ff747d19e77babfc9aac4a325739a0fb7bff81991931a43f6a0d09",
   "render_version": "422f94794277da6525ec7be8a0cf76f1f41d0dafba59a87c0e9c2a9127423554",
   "stylesheet_sha256": "c69495379132067d89088d86e9a94c56c6a3635b51cd931b50a98a813f2e48ff"
 }
