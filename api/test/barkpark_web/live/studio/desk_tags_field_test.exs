@@ -442,9 +442,13 @@ defmodule BarkparkWeb.Studio.DeskTagsFieldTest do
       view = desk(c)
       unsaved(view, "Mine")
 
-      between_read_and_lock(fn -> theirs(c, %{"tags" => ["fixture", "t0", "theirs"]}) end, fn ->
-        enter(view, "mine")
-      end)
+      between_read_and_lock(
+        view,
+        fn -> theirs(c, %{"tags" => ["fixture", "t0", "theirs"]}) end,
+        fn ->
+          enter(view, "mine")
+        end
+      )
 
       assert stored(c)["tags"] == ["fixture", "t0", "theirs", "mine"]
       assert form(view)["tags"] == ["fixture", "t0", "theirs", "mine"]
@@ -455,9 +459,13 @@ defmodule BarkparkWeb.Studio.DeskTagsFieldTest do
       view = desk(c)
       unsaved(view, "Mine")
 
-      between_read_and_lock(fn -> theirs(c, %{"tags" => ["fixture", "t0", "theirs"]}) end, fn ->
-        remove(view, "fixture")
-      end)
+      between_read_and_lock(
+        view,
+        fn -> theirs(c, %{"tags" => ["fixture", "t0", "theirs"]}) end,
+        fn ->
+          remove(view, "fixture")
+        end
+      )
 
       assert stored(c)["tags"] == ["t0", "theirs"]
       assert form(view)["tags"] == ["t0", "theirs"]
@@ -475,6 +483,42 @@ defmodule BarkparkWeb.Studio.DeskTagsFieldTest do
       assert stored(c)["tags"] == ["t0"]
       assert form(view)["tags"] == ["t0"]
       assert chips(view) == ["t0"]
+      assert form(view)["title"] == "Mine"
+    end
+
+    test "A removes an object's last tag while B adds one: B's tag and the object stay", c do
+      theirs(c, %{"seo" => %{"keywords" => ["k1"]}})
+      view = desk(c)
+      unsaved(view, "Mine")
+
+      between_read_and_lock(
+        view,
+        fn -> theirs(c, %{"seo" => %{"keywords" => ["k1", "k2"]}}) end,
+        fn ->
+          remove(view, "k1")
+        end
+      )
+
+      assert stored(c)["seo"]["keywords"] == ["k2"]
+      assert form(view)["seo"]["keywords"] == ["k2"]
+    end
+
+    test "A's Remove of a tag B removed, B puts it back, A adds: both tags stored", c do
+      view = desk(c)
+      unsaved(view, "Mine")
+      theirs(c, %{"tags" => ["t0"]})
+      _ = render(view)
+
+      remove(view, "fixture")
+      assert form(view)["tags"] == ["t0"]
+
+      theirs(c, %{"tags" => ["t0", "fixture"]})
+      _ = render(view)
+      enter(view, "mine")
+
+      assert stored(c)["tags"] == ["t0", "fixture", "mine"]
+      assert form(view)["tags"] == ["t0", "fixture", "mine"]
+      assert chips(view) == ["t0", "fixture", "mine"]
       assert form(view)["title"] == "Mine"
     end
 
@@ -524,15 +568,20 @@ defmodule BarkparkWeb.Studio.DeskTagsFieldTest do
   defp form(view), do: :sys.get_state(view.pid).socket.assigns.editor_form
 
   # Runs `write` once in the view's process at the save's log line: after
-  # the press has read the store, before the save takes its lock.
-  defp between_read_and_lock(write, press) do
+  # the press has read the store, before the save takes its lock. Only the
+  # view's own line counts: another test's save does not use it up.
+  defp between_read_and_lock(view, write, press) do
     id = :"tags_between_#{System.unique_integer([:positive])}"
     once = :atomics.new(1, [])
     level = Logger.level()
     Logger.configure(level: :info)
-    :ok = :logger.add_handler(id, __MODULE__.Between, %{config: %{write: write, once: once}})
 
     try do
+      :ok =
+        :logger.add_handler(id, __MODULE__.Between, %{
+          config: %{write: write, once: once, pid: view.pid}
+        })
+
       ExUnit.CaptureLog.capture_log(press)
     after
       :logger.remove_handler(id)
@@ -544,8 +593,9 @@ defmodule BarkparkWeb.Studio.DeskTagsFieldTest do
 
   defmodule Between do
     @moduledoc false
-    def log(%{msg: msg}, %{config: %{write: write, once: once}}) do
-      if line(msg) =~ "studio.autosave" and line(msg) =~ "trigger=array_op" and
+    def log(%{msg: msg, meta: meta}, %{config: %{write: write, once: once, pid: pid}}) do
+      if meta[:pid] == pid and line(msg) =~ "studio.autosave" and
+           line(msg) =~ "trigger=array_op" and
            :atomics.compare_exchange(once, 1, 0, 1) == :ok,
          do: write.()
 

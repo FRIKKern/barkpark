@@ -26,6 +26,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Tags do
   alias BarkparkWeb.Studio.StudioLive
   alias BarkparkWeb.Studio.StudioLive.Handlers.Fields
   alias BarkparkWeb.Studio.StudioLive.Handlers.HeldFields
+  alias BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote.FormPath
   alias BarkparkWeb.Studio.StudioLive.RefusedSave
   alias BarkparkWeb.Studio.StudioLive.Shared
 
@@ -34,14 +35,14 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Tags do
     with {field, key_path} when not is_nil(field) and key_path != [] <- target(params, socket),
          true <- TagsField.tags_field?(field) do
       form = socket.assigns[:editor_form] || %{}
-      current = rebase(socket, form, key_path)
+      {current, theirs} = rebase(socket, form, key_path)
 
       case TagsField.apply_op(action, current, params) do
         ^current ->
-          {:noreply, show(socket, form, key_path, current)}
+          {:noreply, show(socket, form, key_path, current, theirs)}
 
         next ->
-          save(socket, form, key_path, next, under_lock(socket, form, key_path, next, params))
+          save(socket, form, key_path, next, params)
       end
     else
       _ -> {:noreply, socket}
@@ -69,7 +70,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Tags do
   # (`Lifecycle.doc_updated/2`), its tags as it last saw them, and the press
   # wrote that list back over B's newer tags (#26958). As the TanStack
   # Studio rebases a pending edit on theirs: B's adds and removes stand, and
-  # so do A's.
+  # so do A's. With it, the stored list read (nil where none was read).
   defp rebase(socket, form, key_path) do
     mine = StudioLive.list_value_at(form, key_path)
 
@@ -77,16 +78,29 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Tags do
          {:ok, theirs} <- HeldFields.stored_at(HeldFields.store_row(socket), form, key_path),
          {:ok, base} <- list(base),
          {:ok, theirs} <- list(theirs) do
-      merge(base, mine, theirs)
+      {merge(base, mine, theirs), theirs}
     else
-      _ -> mine
+      _ -> {mine, nil}
     end
   end
 
   # A press that changes nothing still shows the merged list: another
   # editor's Remove of the tag this tab pressed takes the chip away here
-  # too, and the tab's other unsaved values stay.
-  defp show(socket, form, key_path, current) do
+  # too, and the tab's other unsaved values stay. The row the form is built
+  # on takes the stored list at this path too, and nothing else: left on
+  # the old list, a later press read the chip gone as this tab's Remove,
+  # and took away the tag B put back in between (#26958 r2 review).
+  defp show(socket, form, key_path, current, theirs) do
+    socket =
+      if is_list(theirs),
+        do:
+          assign(
+            socket,
+            :editor_doc,
+            HeldFields.put_stored_at(socket.assigns[:editor_doc], form, key_path, theirs)
+          ),
+        else: socket
+
     if current == StudioLive.list_value_at(form, key_path),
       do: socket,
       else: assign(socket, :editor_form, StudioLive.put_value_at(form, key_path, current))
@@ -96,7 +110,8 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Tags do
   # (`Forms.upsert_draft/6`, `:params_under_lock`): a write by another
   # editor after `rebase/3` read the store, or on a retry, is merged as
   # theirs, not written over with the list computed before the lock.
-  defp under_lock(socket, form, key_path, next, %{"action" => action} = params) do
+  # `kept` is the form before the last tag's unset (`unset_empty/3`).
+  defp under_lock(socket, form, key_path, next, kept, %{"action" => action} = params) do
     base_doc = socket.assigns[:editor_doc]
     mine = StudioLive.list_value_at(form, key_path)
 
@@ -105,13 +120,62 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Tags do
            {:ok, theirs} <- HeldFields.stored_at(row, form, key_path),
            {:ok, base} <- list(base),
            {:ok, theirs} <- list(theirs),
-           now when now != next <- TagsField.apply_op(action, merge(base, mine, theirs), params),
-           true <- posted?(posted, key_path) do
-        StudioLive.put_value_at(posted, key_path, posted_value(key_path, now))
+           now when now != next <- TagsField.apply_op(action, merge(base, mine, theirs), params) do
+        put_now(posted, key_path, now, kept)
       else
         _ -> posted
       end
     end
+  end
+
+  # The list recomputed under the lock, in the params posted. A's last tag
+  # removed unset the object holding it, left blank, before the lock
+  # (`unset_empty/3`); with B's tag added since, the object is not blank:
+  # it is posted again as A's form had it, with the list, and not unset
+  # over B's tag (#26958 r2 review).
+  defp put_now(posted, key_path, now, kept) do
+    cond do
+      posted?(posted, key_path) ->
+        StudioLive.put_value_at(posted, key_path, posted_value(key_path, now))
+
+      now == [] ->
+        posted
+
+      true ->
+        case unset_parent(posted, key_path, []) do
+          {:ok, at} ->
+            object = StudioLive.put_value_at(kept, key_path, now)
+            StudioLive.put_value_at(posted, at, FormPath.get(object, at))
+
+          :error ->
+            posted
+        end
+    end
+  end
+
+  # The object on the path the params post unset ("", nil, the unset
+  # marker), its path; `:error` where none is.
+  defp unset_parent(posted, [seg | [_ | _] = rest], at) when is_map(posted) and is_binary(seg) do
+    case Map.fetch(posted, seg) do
+      {:ok, value} -> unset_or_on(value, rest, at ++ [seg])
+      :error -> :error
+    end
+  end
+
+  defp unset_parent(posted, [idx | [_ | _] = rest], at)
+       when is_list(posted) and is_integer(idx) do
+    case Enum.fetch(posted, idx) do
+      {:ok, value} -> unset_or_on(value, rest, at ++ [idx])
+      :error -> :error
+    end
+  end
+
+  defp unset_parent(_posted, _path, _at), do: :error
+
+  defp unset_or_on(value, rest, at) do
+    if value in [nil, "", Forms.unset()],
+      do: {:ok, at},
+      else: unset_parent(value, rest, at)
   end
 
   defp posted?(posted, [key]), do: is_map(posted) and Map.has_key?(posted, key)
@@ -147,11 +211,12 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Tags do
   # The held values go in before the last tag's unset: an object left blank
   # by A's held subfield is not blank with B's stored one, and an object
   # unset to "" first had no key left to put B's value back into.
-  defp save(socket, form, key_path, next, under_lock) do
+  defp save(socket, form, key_path, next, params) do
     keys = Enum.take(key_path, 1)
     new_form = StudioLive.put_value_at(form, key_path, next)
-    {new_form, held} = HeldFields.stored(socket, new_form, keys)
-    new_form = unset_empty(new_form, key_path, next)
+    {kept, held} = HeldFields.stored(socket, new_form, keys)
+    under_lock = under_lock(socket, form, key_path, next, kept, params)
+    new_form = unset_empty(kept, key_path, next)
 
     saved =
       socket

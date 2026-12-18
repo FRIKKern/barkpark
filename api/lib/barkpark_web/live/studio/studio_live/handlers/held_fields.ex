@@ -222,6 +222,19 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.HeldFields do
     with {:ok, at} <- find(store, keyed(form, path)), do: {:ok, FormPath.get(store, at)}
   end
 
+  @doc """
+  The row `doc` with `value` at the form's `path` in its content, each row
+  on the path found by its `_key` in `form`; as it was where a row is gone.
+  """
+  def put_stored_at(%{content: %{} = content} = doc, form, path, value) do
+    case find(content, keyed(form, path)) do
+      {:ok, at} -> %{doc | content: put_making(content, at, value)}
+      :error -> doc
+    end
+  end
+
+  def put_stored_at(doc, _form, _path, _value), do: doc
+
   defp store_at(form, kp, doc) do
     store = stored_map(doc)
 
