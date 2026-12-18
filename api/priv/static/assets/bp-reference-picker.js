@@ -84,7 +84,10 @@ class BpReferencePicker extends HTMLElement {
   connectedCallback() {
     if (this._mounted) {
       // Moved in the page: listen again (disconnectedCallback stopped).
-      if (this._onTargets) window.addEventListener("phx:desk:ref-targets", this._onTargets);
+      if (this._onTargets) {
+        this._readPaneTargets();
+        window.addEventListener("phx:desk:ref-targets", this._onTargets);
+      }
       if (this._onEscape) window.addEventListener("keydown", this._onEscape);
       return;
     }
@@ -119,7 +122,8 @@ class BpReferencePicker extends HTMLElement {
     // The desk's edit pane draws the picked value as TanStack's card.
     this._box = !!(this.closest && this.closest(".dk-edit"));
     this._render();
-    if (this._value) this._loadSelectedTitle();
+    if (this._box) this._readPaneTargets();
+    if (this._value && this._served !== this._value) this._loadSelectedTitle();
     // The desk sends the targets it reads for the open document, at once and
     // again when one of them changes: the card follows (a rename elsewhere).
     if (this._box) {
@@ -134,6 +138,12 @@ class BpReferencePicker extends HTMLElement {
       };
       window.addEventListener("keydown", this._onEscape);
     }
+  }
+
+  // A card can mount after the last push, for example when switching tabs.
+  _readPaneTargets() {
+    const targets = this.closest(".dk-edit")?.dataset.deskRefTargets;
+    if (targets) this._followTargets(JSON.parse(targets));
   }
 
   // Only the target this field holds now: an answer for a value replaced or
