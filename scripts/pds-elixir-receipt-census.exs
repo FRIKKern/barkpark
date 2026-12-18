@@ -1424,6 +1424,7 @@ defmodule PDS.Census do
     {:post, "/w/:workspace_slug/v1/chat-hosts/enrollments", "BarkparkWeb.ChatHostController", :create_enrollment, :status_only_receipt},
     {:post, "/w/:workspace_slug/v1/chat-hosts/:id/enrollment", "BarkparkWeb.ChatHostController", :replace_enrollment, :status_only_receipt},
     {:put, "/api/workspaces/:workspace_slug/media/blob/*path", "BarkparkWeb.MediaController", :put_blob, :status_only_receipt},
+    {:put, "/w/:workspace_slug/p/:project_slug/v1/data/search/:dataset/settings", "BarkparkWeb.SearchController", :update_search_settings, :status_only_receipt},
     {:put, "/v1/data/search/:dataset/settings", "BarkparkWeb.SearchController", :update_search_settings, :status_only_receipt},
     {:put, "/v1/media/:dataset/search/settings", "BarkparkWeb.V1.MediaController", :update_search_settings, :status_only_receipt},
     # THE THREE WAVE-39-RESIDUE ARRIVALS, 2026-09-02 (pds-w39-literal-receipt-residue).
@@ -1660,6 +1661,7 @@ defmodule PDS.Census do
     {:post, "/w/:workspace_slug/p/:project_slug/v1/webhooks/:dataset/:id/test-send", "BarkparkWeb.WebhookController", :test_send} => {"BarkparkWeb.WebhookController.test_send/2", 1, "64939389"},
     {:post, "/w/:workspace_slug/v1/chat-hosts/enrollments", "BarkparkWeb.ChatHostController", :create_enrollment} => {"BarkparkWeb.ChatHostController.create_enrollment/2", 1, "23480578"},
     {:put, "/api/workspaces/:workspace_slug/media/blob/*path", "BarkparkWeb.MediaController", :put_blob} => {"BarkparkWeb.MediaController.put_blob/2", 1, "79434187"},
+    {:put, "/w/:workspace_slug/p/:project_slug/v1/data/search/:dataset/settings", "BarkparkWeb.SearchController", :update_search_settings} => {"BarkparkWeb.SearchController.update_search_settings/2", 1, "109888946"},
     {:put, "/v1/data/search/:dataset/settings", "BarkparkWeb.SearchController", :update_search_settings} => {"BarkparkWeb.SearchController.update_search_settings/2", 1, "27744156"},
     {:put, "/v1/media/:dataset/search/settings", "BarkparkWeb.V1.MediaController", :update_search_settings} => {"BarkparkWeb.V1.MediaController.update_search_settings/2", 1, "91283761"},
     {:put, "/v1/plugins/settings/:plugin_name", "BarkparkWeb.PluginSettingsController", :update} => {"BarkparkWeb.PluginSettingsController.update/2", 2, "131262955"},
@@ -1819,17 +1821,18 @@ defmodule PDS.Census do
     %{
       key: {"api/lib/barkpark_web/controllers/search_controller.ex",
             "BarkparkWeb.SearchController.delete_search_synonym/2", "57054890", "120063507"},
-      basis_spans: [{703, 728}],
+      basis_spans: [{713, 738}],
       basis_token: "no failure reaches this receipt",
       class: "CATCH-ALL-TO-SUCCESS",
       confirmation: "declared",
       basis:
-        "the in-code ruling at :703-728, added by #18899 — three stated grounds, of which " <>
-          "the token anchors the third: `NO FAILURE REACHES THIS RECEIPT` on :720. " <>
+        "the in-code ruling at :713-738, added by #18899 — three stated grounds, of which " <>
+          "the token anchors the third: `NO FAILURE REACHES THIS RECEIPT` on :730. " <>
           "RE-ANCHORED off :440-465 on task-3623955d22974d71 by +160 lines of search " <>
           "parameter parsing (match, suggest, facet, filter) above it, and off :600-625 " <>
           "on task-5ddc3e08684f0d48 by +41 lines (order), and off :641-666 on " <>
-          "task-3bbf99d2bce8ee51 by +44 (collapse), and off :685-710 by +18 (insights).",
+          "task-3bbf99d2bce8ee51 by +44 (collapse), and off :685-710 by +18 (insights), " <>
+          "and off :703-728 by +10 (workspace-scoped settings, #23081).",
       why:
         "the arm fires and this row withholds the finding. The `_ws_id` head is NOT a " <>
           "failure sink: it is the non-nil half of the two-way split on token_workspace_id/1 " <>
@@ -12099,7 +12102,7 @@ defmodule PDS.Census do
   # its own register row (UNJUDGED, added above). Pin read from this census's
   # ROUTED-DERIVED-ARRIVALS-PINNED line: count 87 -> 88, fp 21248959 -> 127668751.
   # #36313 moved the SAML success receipt from ACS to the finish GET
-  @derived_disposition_pin %{count: 87, fp: "19787575"}
+  @derived_disposition_pin %{count: 88, fp: "59175383"}
 
   # ONE DERIVATION, READ TWICE — the printed pair and the compared pair are this function,
   # so the value a maintainer copies out of the report cannot differ from the value the arm
