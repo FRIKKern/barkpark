@@ -29,6 +29,13 @@ defmodule BarkparkWeb.EndpointDrainTest do
   Both arms hold the request inside the Plug before starting shutdown. The
   first releases the response when the listener starts shutting down. The
   second holds the request open until the shutdown timeout cuts it off.
+
+  READINESS IS A HANDSHAKE, NEVER A FIXED SLEEP (#28070). The stop starts only
+  after the Plug reports `{:request_in_flight, pid}`. The row used to sleep a
+  fixed 300ms after launching curl and then stop; on a busy runner the stop
+  won (curl exit 7, `connection refused`). A plant that delays either the
+  server's acceptors or the client's start by 1.5s turns that version red and
+  leaves this one green.
   """
   use ExUnit.Case, async: true
 
@@ -59,6 +66,7 @@ defmodule BarkparkWeb.EndpointDrainTest do
           {Bandit,
            plug: {HeldPlug, self()},
            port: 0,
+           ip: :loopback,
            startup_log: false,
            thousand_island_options: [shutdown_timeout: shutdown_timeout]}
         ],
@@ -74,7 +82,10 @@ defmodule BarkparkWeb.EndpointDrainTest do
   end
 
   # Curl's exit code distinguishes a complete response from an empty reply
-  # (52) or a connection reset (56).
+  # (52) or a connection reset (56). The address is 127.0.0.1, matching the
+  # `ip: :loopback` bind: `localhost` can resolve to ::1 first, where this
+  # IPv4-only listener is not, and on a shared runner another process may own
+  # that port number on ::1.
   defp curl_get(port) do
     System.cmd("curl", [
       "-s",
@@ -84,10 +95,12 @@ defmodule BarkparkWeb.EndpointDrainTest do
       "%{http_code}",
       "--max-time",
       "20",
-      "http://localhost:#{port}/"
+      "http://127.0.0.1:#{port}/"
     ])
   end
 
+  # Returns only once the Plug holds the request, however late the server
+  # starts accepting or curl starts connecting.
   defp start_request(port) do
     response = Task.async(fn -> curl_get(port) end)
     assert_receive {:request_in_flight, request}, 10_000
