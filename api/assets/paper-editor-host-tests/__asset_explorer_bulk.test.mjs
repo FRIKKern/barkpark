@@ -33,6 +33,8 @@ window.fetch = async (url, init = {}) => {
   return json(200, { result: { hits, total: hits.length, facets: {} } });
 };
 window.requestAnimationFrame = (fn) => setTimeout(fn, 0);
+// jsdom has no layout; the inspector scrolls a picked card into view.
+window.Element.prototype.scrollIntoView = () => {};
 for (const file of ["bp-search-intel.js", "bp-modal-focus.js", "bp-asset-explorer-bulk.js", "bp-asset-explorer.js"]) {
   window.eval(readFileSync(new URL(`../../priv/static/assets/${file}`, import.meta.url), "utf8"));
 }
@@ -184,6 +186,64 @@ confirmDelete.before = 0;
   assert.ok(uploads.every((c) => c.method === "POST" && c.headers["x-requested-with"] === "bp-asset-explorer"));
 }
 
+// 5. task-5dee1f8c0a00e6fb: a double click on the confirm. The browser sends
+//    click, click, dblclick to whatever is under the pointer; once the dialog
+//    is gone that is a file card, whose dblclick opens the file and leaves the
+//    page mid-delete. The dialog stays, its confirm off, until the grid reloads.
+{
+  const el = await mount(3);
+  const opened = [];
+  el._openDoc = (doc) => opened.push(doc._id);
+  tickBox(el, 0);
+  tickBox(el, 1);
+  el.querySelector(".bp-ae-bulk-delete").click();
+  const dialog = el.querySelector(".bp-ae-bulk-confirm");
+  const ok = dialog.querySelector(".bp-ae-bulk-confirm-ok");
+  // No layout in jsdom: the top element at the pointer is the confirm while
+  // the dialog is in the page, else the card under it.
+  const under = () => (dialog.isConnected ? ok : el.querySelector('.bp-ae-card[data-id="asset-2"]'));
+  const mouse = (type, detail) => new window.MouseEvent(type, { bubbles: true, cancelable: true, detail });
+  ok.dispatchEvent(mouse("click", 1));
+  for (const [type, detail] of [["click", 2], ["dblclick", 2]]) {
+    const target = under();
+    // A browser sends no mouse events to a disabled button.
+    if (!target.disabled) target.dispatchEvent(mouse(type, detail));
+  }
+  assert.equal(dialog.isConnected, true, "the confirm stays up while the delete runs");
+  assert.equal(ok.disabled, true, "and cannot be pressed again");
+  await tick(80);
+  assert.deepEqual(deletes(), [{ ids: ["blob-0", "blob-1"] }], "a double click sends one delete");
+  assert.deepEqual(opened, [], "a double click on the confirm does not open a file and leave the page");
+  assert.equal(el._selected, null, "nor open one in the inspector");
+  assert.equal(dialog.isConnected, false, "the confirm closes when the grid reloads");
+  assert.equal(el.querySelectorAll(".bp-ae-tick").length, 1, "the grid reloaded without the deleted files");
+}
+
+// 6. A later chunk fails: the first 100 are gone, and the message says so.
+{
+  const el = await mount(150);
+  const toasts = [];
+  const toast = el._toast.bind(el);
+  el._toast = (msg) => {
+    toasts.push(msg);
+    toast(msg);
+  };
+  let n = 0;
+  answer = (ids) =>
+    ++n === 1
+      ? { status: 200, body: { result: { deleted: ids, gone: [], refused: [] } } }
+      : { status: 500, body: { error: { code: "internal", details: { deleted: [] } } } };
+  box(el, 0).focus();
+  window.document.dispatchEvent(new window.KeyboardEvent("keydown", { key: "a", ctrlKey: true, bubbles: true, cancelable: true }));
+  await confirmDelete(el);
+  assert.deepEqual(deletes().map((b) => b.ids.length), [100, 50]);
+  assert.equal(toasts.length, 1);
+  assert.match(toasts[0], /Delete failed \(500\)/, "the failure is named");
+  assert.match(toasts[0], /100 files deleted/, "and how many were deleted before it");
+  assert.equal(ticked(el).length, 50, "the 50 not deleted stay ticked");
+  answer = (ids) => ({ status: 200, body: { result: { deleted: ids, gone: [], refused: [] } } });
+}
+
 dom.window.close();
-console.log("ok asset explorer bulk: one delete-many call, refusals kept and named, chunks of 100, drop uploads");
+console.log("ok asset explorer bulk: one delete-many call, refusals kept and named, chunks of 100, drop uploads, double-click confirm, partial failure count");
 process.exit(0);

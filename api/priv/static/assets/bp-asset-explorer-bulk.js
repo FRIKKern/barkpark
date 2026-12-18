@@ -183,6 +183,11 @@
     });
 
     // A real confirm step: this Studio does nothing with data-confirm.
+    // Resolves null on Cancel, or with close() on yes. On yes the dialog stays
+    // up, its buttons off, until the caller closes it after the grid reloads:
+    // the second click of a double click then lands on the disabled confirm,
+    // not on a file card under it, whose dblclick opens the file and leaves
+    // the page in the middle of the delete.
     function ask(title, hint, okLabel) {
       return new Promise(function (resolve) {
         var modal = h("div", "bp-ae-modal bp-ae-bulk-confirm", null, {
@@ -203,11 +208,24 @@
         );
         modal.append(backdrop, card);
         var release = null;
-        var done = function (answer) {
+        var answered = false;
+        var close = function () {
           if (!modal.isConnected) return;
           modal.remove();
           if (release) release();
-          resolve(answer);
+        };
+        var done = function (answer) {
+          if (answered) return;
+          answered = true;
+          if (!answer) {
+            close();
+            resolve(null);
+            return;
+          }
+          ok.disabled = true;
+          cancel.disabled = true;
+          modal.setAttribute("aria-busy", "true");
+          resolve(close);
         };
         var mf = window.BarkparkModalFocus;
         if (mf && typeof mf.trap === "function") {
@@ -263,8 +281,8 @@
               : _t("Delete %{count} files that documents use?", { count: docs.length }),
             _t("Documents that use these files will show a broken file. This cannot be undone."),
             _t("Delete anyway")
-          ).then(function (yes) {
-            if (yes) runDelete(docs, true);
+          ).then(function (close) {
+            if (close) runDelete(docs, true, close);
           });
         });
         actions.appendChild(anyway);
@@ -289,7 +307,17 @@
 
     // `force` is sent only from the refusal panel's second confirm. The call
     // may take minutes: no timeout, one request at a time, bar disabled.
-    async function runDelete(docs, force) {
+    // `closeConfirm` closes the confirm once the grid has reloaded.
+    async function runDelete(docs, force, closeConfirm) {
+      try {
+        await deleteAndReload(docs, force);
+      } finally {
+        closeConfirm();
+      }
+      if (refused.length) panel.focus();
+    }
+
+    async function deleteAndReload(docs, force) {
       docs = docs.filter(function (d) { return d && d._blobId; });
       if (busy || !docs.length) return;
       busy = true;
@@ -341,14 +369,15 @@
       gone.forEach(function (id) { ticked.delete(id); });
       paint();
       dropInspected(gone);
-      if (failure) ex._toast(failure);
-      else if (gone.size === 1) ex._toast(_t("1 file deleted"));
-      else if (gone.size) ex._toast(_t("%{count} files deleted", { count: gone.size }));
+      // A later chunk can fail after earlier ones deleted files: say both.
+      var deleted =
+        gone.size === 1 ? _t("1 file deleted") : gone.size ? _t("%{count} files deleted", { count: gone.size }) : "";
+      if (failure) ex._toast(deleted ? failure.replace(/\.?$/, ". ") + deleted : failure);
+      else if (deleted) ex._toast(deleted);
       renderPanel();
       // Refreshes the grid, the counts and the facets; decorate() then drops
       // the ticks of files that are gone and keeps the refused ones.
       await ex._loadAssets();
-      if (refused.length) panel.focus();
     }
 
     // Add to (POST) or take out of (DELETE) a folder, one file per request:
@@ -406,8 +435,8 @@
         docs.length === 1 ? _t("Delete 1 file?") : _t("Delete %{count} files?", { count: docs.length }),
         _t("This cannot be undone. Files that documents use are kept."),
         _t("Delete")
-      ).then(function (yes) {
-        if (yes) runDelete(docs, false);
+      ).then(function (close) {
+        if (close) runDelete(docs, false, close);
       });
     });
 
