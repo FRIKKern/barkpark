@@ -29,17 +29,7 @@ HERE="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 SCRIPT="$HERE/workflow-portability-check.sh"
 REAL_ROOT="$(cd -- "$HERE/.." && pwd)"
 
-pass=0
-fail=0
-
-ok() {
-  pass=$((pass + 1))
-  echo "  ok   — $1"
-}
-no() {
-  fail=$((fail + 1))
-  echo "  FAIL — $1" >&2
-}
+. "$HERE/lib/harness.sh"
 
 # ── honest-gates D37: never `printf … | grep -q` ───────────────────────────
 # Under `set -o pipefail`, BSD grep (macOS) exits 0 the instant it matches, the
@@ -49,25 +39,27 @@ no() {
 has() { grep -q -- "$2" <<<"$1"; }
 count() { grep -c -- "$2" <<<"$1" || true; }
 
-TMPROOT="$(mktemp -d "${TMPDIR:-/tmp}/workflow-portability-test.XXXXXX")"
-cleanup() { rm -rf "$TMPROOT"; }
-trap cleanup EXIT
+harness_tmpdir workflow-portability-test || exit 1
+TMPROOT="$TMP"
 
 # A fresh hermetic fixture repo, printed on stdout. `mktemp -d`, never a counter:
 # every caller is a command substitution, which runs in a SUBSHELL, so a counter
 # incremented here never survives — every fixture would silently reuse ONE
 # directory and the second `git commit` would fail INTO the captured path.
+# Every step is chained: the subshell does not inherit `set -e`, so without the
+# chain a failed step would still print a path to a half-built fixture.
 newrepo() {
   local root
-  root="$(mktemp -d "$TMPROOT/case.XXXXXX")"
-  mkdir -p "$root/.claude/workflows"
-  git -C "$root" init -q >/dev/null
-  git -C "$root" config user.email harness@example.invalid
-  git -C "$root" config user.name "portability harness"
-  printf 'fixture\n' >"$root/README.md"
-  git -C "$root" add README.md
-  git -C "$root" commit -qm 'fixture seed' >/dev/null
-  printf '%s' "$root"
+  root="$(mktemp -d "$TMPROOT/case.XXXXXX")" &&
+    mkdir -p "$root/.claude/workflows" &&
+    git -C "$root" init -q >/dev/null &&
+    git -C "$root" config user.email harness@example.invalid &&
+    git -C "$root" config user.name "portability harness" &&
+    printf 'fixture\n' >"$root/README.md" &&
+    git -C "$root" add README.md &&
+    git -C "$root" commit -qm 'fixture seed' >/dev/null &&
+    printf '%s' "$root" ||
+    { echo "newrepo: could not build a fixture repo under $TMPROOT" >&2; return 1; }
 }
 
 # A VALID engine in the real dialect: `export const meta` first, a pure meta
@@ -107,12 +99,12 @@ echo "case 1: a clean engine in a clean fixture repo passes"
 root="$(newrepo)"
 write_engine "$root/.claude/workflows/fixture.workflow.js"
 run_on "$root"
-if [ "$rc" -eq 0 ]; then ok "exit 0 on a clean corpus"; else no "expected 0, got $rc: $out"; fi
-if has "$out" "OK: every engine parses"; then ok "prints the OK verdict"; else no "no OK verdict: $out"; fi
+if [ "$rc" -eq 0 ]; then ok "exit 0 on a clean corpus"; else bad "expected 0, got $rc: $out"; fi
+if has "$out" "OK: every engine parses"; then ok "prints the OK verdict"; else bad "no OK verdict: $out"; fi
 if has "$out" "1 engine(s) checked, 0 failure(s)"; then
   ok "reports the corpus size it actually walked"
 else
-  no "no corpus-size line: $out"
+  bad "no corpus-size line: $out"
 fi
 echo
 
@@ -122,8 +114,8 @@ root="$(newrepo)"
 write_engine "$root/.claude/workflows/fixture.workflow.js"
 printf 'const broken = ;\n' >>"$root/.claude/workflows/fixture.workflow.js"
 run_on "$root"
-if [ "$rc" -eq 1 ]; then ok "exit 1 on a file that does not compile"; else no "expected 1, got $rc: $out"; fi
-if has "$out" "workflow-portability-check\[P\]"; then ok "names clause P"; else no "clause P not named: $out"; fi
+if [ "$rc" -eq 1 ]; then ok "exit 1 on a file that does not compile"; else bad "expected 1, got $rc: $out"; fi
+if has "$out" "workflow-portability-check\[P\]"; then ok "names clause P"; else bad "clause P not named: $out"; fi
 # The same bytes, through the clause this one replaces. `node --check` must give
 # the clean engine and the mutant the SAME answer, or it could replace clause P.
 # Node before 24.21.0 calls both green.  Node 24.21.0 and later parse the file
@@ -136,7 +128,7 @@ if node --check "$root/.claude/workflows/fixture.workflow.js" >/dev/null 2>&1; t
 if [ "$rc_clean" -eq "$rc_mut" ]; then
   ok "and \`node --check\` gives the clean engine and those same bytes one answer (rc $rc_mut on $(node --version)), which is why clause P is an async-body compile"
 else
-  no "node --check told the clean engine (rc $rc_clean) from the mutant (rc $rc_mut) on $(node --version): the header's clause-P rationale needs re-deriving on this node"
+  bad "node --check told the clean engine (rc $rc_clean) from the mutant (rc $rc_mut) on $(node --version): the header's clause-P rationale needs re-deriving on this node"
 fi
 echo
 
@@ -146,8 +138,8 @@ root="$(newrepo)"
 write_engine "$root/.claude/workflows/fixture.workflow.js"
 printf "const home = '/Users/someone/notes.md';\n" >>"$root/.claude/workflows/fixture.workflow.js"
 run_on "$root"
-if [ "$rc" -eq 1 ]; then ok "exit 1"; else no "expected 1, got $rc: $out"; fi
-if has "$out" "machine-local absolute path"; then ok "names the failure in the reader's terms"; else no "no [A] message: $out"; fi
+if [ "$rc" -eq 1 ]; then ok "exit 1"; else bad "expected 1, got $rc: $out"; fi
+if has "$out" "machine-local absolute path"; then ok "names the failure in the reader's terms"; else bad "no [A] message: $out"; fi
 echo
 
 # ── case 4: TWO /Volumes literals — BOTH reported ──────────────────────────
@@ -161,13 +153,13 @@ write_engine "$root/.claude/workflows/fixture.workflow.js"
   printf "const b = '/Volumes/SATECHI/dev-caches/tmp';\n"
 } >>"$root/.claude/workflows/fixture.workflow.js"
 run_on "$root"
-if [ "$rc" -eq 1 ]; then ok "exit 1"; else no "expected 1, got $rc: $out"; fi
+if [ "$rc" -eq 1 ]; then ok "exit 1"; else bad "expected 1, got $rc: $out"; fi
 n="$(count "$out" "machine-local absolute path")"
-if [ "$n" -eq 2 ]; then ok "both offending lines reported (n=$n)"; else no "expected 2 [A] lines, got $n: $out"; fi
+if [ "$n" -eq 2 ]; then ok "both offending lines reported (n=$n)"; else bad "expected 2 [A] lines, got $n: $out"; fi
 if has "$out" "SATECHI/dev-caches" && has "$out" "SATECHI/github"; then
   ok "each report carries its own line's text"
 else
-  no "the two reports are not distinguishable: $out"
+  bad "the two reports are not distinguishable: $out"
 fi
 echo
 
@@ -177,8 +169,8 @@ root="$(newrepo)"
 write_engine "$root/.claude/workflows/fixture.workflow.js"
 printf "// see .claude/workflows/absent-charter.md\n" >>"$root/.claude/workflows/fixture.workflow.js"
 run_on "$root"
-if [ "$rc" -eq 1 ]; then ok "exit 1"; else no "expected 1, got $rc: $out"; fi
-if has "$out" "a dangling reference"; then ok "reported as dangling"; else no "no dangling message: $out"; fi
+if [ "$rc" -eq 1 ]; then ok "exit 1"; else bad "expected 1, got $rc: $out"; fi
+if has "$out" "a dangling reference"; then ok "reported as dangling"; else bad "no dangling message: $out"; fi
 echo
 
 # ── case 6: on disk, UNTRACKED — the working-tree oracle's false pass ──────
@@ -192,17 +184,17 @@ write_engine "$root/.claude/workflows/fixture.workflow.js"
 printf "// see .claude/workflows/local-only-charter.md\n" >>"$root/.claude/workflows/fixture.workflow.js"
 printf 'never committed\n' >"$root/.claude/workflows/local-only-charter.md"
 if [ ! -e "$root/.claude/workflows/local-only-charter.md" ]; then
-  no "fixture broken: the untracked file was not created"
+  bad "fixture broken: the untracked file was not created"
 fi
 run_on "$root"
-if [ "$rc" -eq 1 ]; then ok "exit 1 even though the file EXISTS on disk"; else no "expected 1, got $rc: $out"; fi
+if [ "$rc" -eq 1 ]; then ok "exit 1 even though the file EXISTS on disk"; else bad "expected 1, got $rc: $out"; fi
 if has "$out" "UNTRACKED in HEAD"; then
   ok "distinct message: the fix is \`git add\`, not \"create the file\""
 else
-  no "untracked case not distinguished from dangling: $out"
+  bad "untracked case not distinguished from dangling: $out"
 fi
 if has "$out" "a dangling reference"; then
-  no "the untracked case was misreported as dangling"
+  bad "the untracked case was misreported as dangling"
 else
   ok "not conflated with the dangling case"
 fi
@@ -211,15 +203,15 @@ fi
 git -C "$root" add .claude/workflows/local-only-charter.md
 git -C "$root" commit -qm 'track the charter'
 run_on "$root"
-if [ "$rc" -eq 0 ]; then ok "and GREEN once the same file is tracked in HEAD"; else no "still red after git add: $out"; fi
+if [ "$rc" -eq 0 ]; then ok "and GREEN once the same file is tracked in HEAD"; else bad "still red after git add: $out"; fi
 echo
 
 # ── case 7: an empty corpus is RED, never "all 0 engines pass" ─────────────
 echo "case 7 [N]: an empty corpus is RED"
 root="$(newrepo)"
 run_on "$root"
-if [ "$rc" -eq 1 ]; then ok "exit 1 on 0 engines"; else no "expected 1, got $rc: $out"; fi
-if has "$out" "corpus is EMPTY"; then ok "says so out loud"; else no "no empty-corpus message: $out"; fi
+if [ "$rc" -eq 1 ]; then ok "exit 1 on 0 engines"; else bad "expected 1, got $rc: $out"; fi
+if has "$out" "corpus is EMPTY"; then ok "says so out loud"; else bad "no empty-corpus message: $out"; fi
 echo
 
 # ── case 8: meta must be the FIRST STATEMENT ───────────────────────────────
@@ -231,8 +223,8 @@ root="$(newrepo)"
   cat "$TMPROOT/engine-body.js"
 } >"$root/.claude/workflows/fixture.workflow.js"
 run_on "$root"
-if [ "$rc" -eq 1 ]; then ok "exit 1"; else no "expected 1, got $rc: $out"; fi
-if has "$out" "first statement is not"; then ok "names the body[0] rule"; else no "no [M1] message: $out"; fi
+if [ "$rc" -eq 1 ]; then ok "exit 1"; else bad "expected 1, got $rc: $out"; fi
+if has "$out" "first statement is not"; then ok "names the body[0] rule"; else bad "no [M1] message: $out"; fi
 echo
 
 # ── case 9: leading COMMENTS are allowed (the M1 control) ──────────────────
@@ -247,7 +239,7 @@ root="$(newrepo)"
   cat "$TMPROOT/engine-body.js"
 } >"$root/.claude/workflows/fixture.workflow.js"
 run_on "$root"
-if [ "$rc" -eq 0 ]; then ok "exit 0 — comments are not statements"; else no "expected 0, got $rc: $out"; fi
+if [ "$rc" -eq 0 ]; then ok "exit 0 — comments are not statements"; else bad "expected 0, got $rc: $out"; fi
 echo
 
 # ── case 10: an impure meta is RED ─────────────────────────────────────────
@@ -262,8 +254,8 @@ root="$(newrepo)"
   printf '};\n'
 } >"$root/.claude/workflows/fixture.workflow.js"
 run_on "$root"
-if [ "$rc" -eq 1 ]; then ok "exit 1"; else no "expected 1, got $rc: $out"; fi
-if has "$out" "not a pure literal"; then ok "names the purity rule"; else no "no [M2] purity message: $out"; fi
+if [ "$rc" -eq 1 ]; then ok "exit 1"; else bad "expected 1, got $rc: $out"; fi
+if has "$out" "not a pure literal"; then ok "names the purity rule"; else bad "no [M2] purity message: $out"; fi
 echo
 
 # ── case 11: an oversize engine is RED ─────────────────────────────────────
@@ -277,8 +269,8 @@ write_engine "$root/.claude/workflows/fixture.workflow.js"
   printf '\n'
 } >>"$root/.claude/workflows/fixture.workflow.js"
 run_on "$root"
-if [ "$rc" -eq 1 ]; then ok "exit 1"; else no "expected 1, got $rc: $out"; fi
-if has "$out" "over the harness cap of 524288"; then ok "names the cap"; else no "no [S] message: $out"; fi
+if [ "$rc" -eq 1 ]; then ok "exit 1"; else bad "expected 1, got $rc: $out"; fi
+if has "$out" "over the harness cap of 524288"; then ok "names the cap"; else bad "no [S] message: $out"; fi
 echo
 
 # ── case 12: node --check's blindness, RE-DERIVED (never quoted) ───────────
@@ -296,22 +288,22 @@ printf 'export const x = 1;\nawait Promise.resolve(x);\nconst broken = ;\nreturn
 if node --check "$probe/plain.js" >/dev/null 2>&1; then rc_plain=0; else rc_plain=1; fi
 if node --check "$probe/dialect.js" >/dev/null 2>&1; then rc_dialect=0; else rc_dialect=1; fi
 if node --check "$probe/exported.js" >/dev/null 2>&1; then rc_export=0; else rc_export=1; fi
-if [ "$rc_plain" -eq 1 ]; then ok "node --check REJECTS the plain CJS syntax error"; else no "node --check accepted a real syntax error"; fi
+if [ "$rc_plain" -eq 1 ]; then ok "node --check REJECTS the plain CJS syntax error"; else bad "node --check accepted a real syntax error"; fi
 if [ "$rc_dialect" -eq "$rc_export" ]; then
   ok "node --check gives the valid dialect file and the broken one the same answer (rc $rc_export on $(node --version)), exactly as the header states"
 else
-  no "node --check told the valid dialect file (rc $rc_dialect) from the broken one (rc $rc_export) on $(node --version): re-derive the header's clause-P rationale"
+  bad "node --check told the valid dialect file (rc $rc_dialect) from the broken one (rc $rc_export) on $(node --version): re-derive the header's clause-P rationale"
 fi
 # The async-body mirror accepts the valid dialect file, so its red below is a
 # verdict on the syntax error and not on the dialect:
 if node -e 'const fs=require("fs");new (Object.getPrototypeOf(async function(){}).constructor)(fs.readFileSync(process.argv[1],"utf8").replace(/^export\s+/m,""))' "$probe/dialect.js" >/dev/null 2>&1; then
   ok "the async-body mirror accepts the valid dialect file"
 else
-  no "the async-body mirror REJECTED the valid dialect file: clause P would red every engine"
+  bad "the async-body mirror REJECTED the valid dialect file: clause P would red every engine"
 fi
 # And the mirror this script actually uses tells the two apart:
 if node -e 'const fs=require("fs");new (Object.getPrototypeOf(async function(){}).constructor)(fs.readFileSync(process.argv[1],"utf8").replace(/^export\s+/m,""))' "$probe/exported.js" >/dev/null 2>&1; then
-  no "the async-body mirror ALSO passed the mutant — clause P would be vacuous too"
+  bad "the async-body mirror ALSO passed the mutant — clause P would be vacuous too"
 else
   ok "the async-body mirror rejects it — the clause can lose"
 fi
@@ -339,9 +331,9 @@ phase('Undeclared');
 return { ok: true };
 DRIFT
 run_on "$root"
-if [ "$rc" -eq 1 ]; then ok "exit 1"; else no "expected 1, got $rc: $out"; fi
-if has "$out" "phantom progress group"; then ok "reports the declared-never-announced direction"; else no "missing declared>announced: $out"; fi
-if has "$out" "does not declare it"; then ok "reports the announced-never-declared direction"; else no "missing announced>declared: $out"; fi
+if [ "$rc" -eq 1 ]; then ok "exit 1"; else bad "expected 1, got $rc: $out"; fi
+if has "$out" "phantom progress group"; then ok "reports the declared-never-announced direction"; else bad "missing declared>announced: $out"; fi
+if has "$out" "does not declare it"; then ok "reports the announced-never-declared direction"; else bad "missing announced>declared: $out"; fi
 echo
 
 # ── case 14: a commented-out phase() is not an announcement ────────────────
@@ -353,7 +345,7 @@ root="$(newrepo)"
 write_engine "$root/.claude/workflows/fixture.workflow.js"
 printf "// phase('Three');\n" >>"$root/.claude/workflows/fixture.workflow.js"
 run_on "$root"
-if [ "$rc" -eq 0 ]; then ok "exit 0 — the comment is not an announcement"; else no "expected 0, got $rc: $out"; fi
+if [ "$rc" -eq 0 ]; then ok "exit 0 — the comment is not an announcement"; else bad "expected 0, got $rc: $out"; fi
 echo
 
 # ── case 15: meta without a description is RED ─────────────────────────────
@@ -367,8 +359,8 @@ root="$(newrepo)"
   printf '};\n'
 } >"$root/.claude/workflows/fixture.workflow.js"
 run_on "$root"
-if [ "$rc" -eq 1 ]; then ok "exit 1"; else no "expected 1, got $rc: $out"; fi
-if has "$out" "must be a non-empty string"; then ok "names the missing field"; else no "no [M2] field message: $out"; fi
+if [ "$rc" -eq 1 ]; then ok "exit 1"; else bad "expected 1, got $rc: $out"; fi
+if has "$out" "must be a non-empty string"; then ok "names the missing field"; else bad "no [M2] field message: $out"; fi
 echo
 
 # ── case 16: home-relative paths are RED ───────────────────────────────────
@@ -381,7 +373,7 @@ for probe_line in 'const p = process.env.HOME + "/x";' 'const p = os.homedir();'
   if [ "$rc" -eq 1 ] && has "$out" "home-relative path"; then
     ok "RED: $probe_line"
   else
-    no "expected a [H] red for: $probe_line (rc=$rc) $out"
+    bad "expected a [H] red for: $probe_line (rc=$rc) $out"
   fi
 done
 echo
@@ -391,15 +383,15 @@ echo
 echo "case 17: the real .claude/workflows corpus passes"
 if [ -d "$REAL_ROOT/.claude/workflows" ]; then
   out="$("$SCRIPT" "$REAL_ROOT/.claude/workflows" 2>&1)" && rc=0 || rc=$?
-  if [ "$rc" -eq 0 ]; then ok "exit 0 on the real corpus"; else no "the real corpus is RED: $out"; fi
+  if [ "$rc" -eq 0 ]; then ok "exit 0 on the real corpus"; else bad "the real corpus is RED: $out"; fi
   n="$(sed -n 's/^workflow-portability-check: \([0-9]*\) engine(s) checked.*/\1/p' <<<"$out")"
   if [ "${n:-0}" -ge 4 ]; then
     ok "walked $n real engines (a corpus that shrinks to 0 would be caught by clause N)"
   else
-    no "only walked ${n:-0} real engines — the enumeration is under-matching"
+    bad "only walked ${n:-0} real engines — the enumeration is under-matching"
   fi
 else
-  no "no real corpus at $REAL_ROOT/.claude/workflows"
+  bad "no real corpus at $REAL_ROOT/.claude/workflows"
 fi
 echo
 
@@ -426,10 +418,10 @@ write_engine "$root/.claude/workflows/fixture.workflow.js"
 # correct. A fresh bash starts with an empty hash table.
 if [ -x "$fakebin/git" ] && ! PATH="$fakebin" bash -c 'command -v node' >/dev/null 2>&1; then
   out="$(PATH="$fakebin" bash "$SCRIPT" "$root/.claude/workflows" 2>&1)" && rc=0 || rc=$?
-  if [ "$rc" -eq 1 ]; then ok "exit 1 with no node on PATH"; else no "expected 1, got $rc: $out"; fi
-  if has "$out" "node is not on PATH"; then ok "fails BY NAME"; else no "no clause-N message: $out"; fi
+  if [ "$rc" -eq 1 ]; then ok "exit 1 with no node on PATH"; else bad "expected 1, got $rc: $out"; fi
+  if has "$out" "node is not on PATH"; then ok "fails BY NAME"; else bad "no clause-N message: $out"; fi
 else
-  no "could not build a node-free PATH fixture (git symlink missing, or node is not resolved via PATH here)"
+  bad "could not build a node-free PATH fixture (git symlink missing, or node is not resolved via PATH here)"
 fi
 echo
 
@@ -456,23 +448,20 @@ for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do tail_markers="${
   printf '};\n'
 } >"$root/.claude/workflows/fixture.workflow.js"
 run_on "$root"
-if [ "$rc" -eq 0 ]; then ok "exit 0 — W is advisory, not a gate"; else no "expected 0, got $rc: $out"; fi
-if has "$out" "::warning::"; then ok "emits a warning annotation"; else no "no warning emitted: $out"; fi
+if [ "$rc" -eq 0 ]; then ok "exit 0 — W is advisory, not a gate"; else bad "expected 0, got $rc: $out"; fi
+if has "$out" "::warning::"; then ok "emits a warning annotation"; else bad "no warning emitted: $out"; fi
 if has "$out" "it is cut at char 1535"; then
   ok "names the cut point (1536 - 1, the harness's own slice)"
 else
-  no "the cut point is not named: $out"
+  bad "the cut point is not named: $out"
 fi
 if has "$out" "CUTMARKER"; then
   ok "quotes the text that stops being visible"
 else
-  no "the dropped tail is not shown: $out"
+  bad "the dropped tail is not shown: $out"
 fi
 echo
 
 # ── verdict ────────────────────────────────────────────────────────────────
 echo "----------------------------------------"
-echo "$pass passed, $fail failed"
-if [ "$fail" -gt 0 ]; then
-  exit 1
-fi
+harness_finish "workflow-portability-check.test.sh"

@@ -20,11 +20,11 @@ PY="$ROOT/scripts/clean-profile-schemas.py"
 command -v python3 >/dev/null || { echo "HARNESS-UNAVAILABLE: python3 missing" >&2; exit 2; }
 [ -r "$SH" ] && [ -r "$PY" ] || { echo "HARNESS-UNAVAILABLE: checker missing" >&2; exit 2; }
 
-TMP="$(mktemp -d -t clean-profile-schemas-test.XXXXXX)" || exit 2
-trap 'rm -rf "$TMP"' EXIT
-pass=0 fail=0
-ok() { pass=$((pass + 1)); echo "ok   $*"; }
-no() { fail=$((fail + 1)); echo "FAIL $*"; }
+. "$ROOT/scripts/lib/harness.sh"
+# Exit 2 = cannot measure (see the header), so a scratch dir that cannot be made is a 2.
+harness_tmpdir clean-profile-schemas-test || exit 2
+# bad_out <label> <captured>: a FAIL, then the captured output, indented.
+bad_out() { bad "$1"; printf '%s\n' "$2" | sed 's/^/       /' >&2; }
 
 # census <plugin:schema,schema> ...  -> a Census.report_json/0 envelope
 census() {
@@ -57,22 +57,25 @@ CLEAN_SERVED=(form_response paper paper_master session mediaAsset mediaCollectio
 # expect <label> <want-rc> <want-substring> <dir>
 expect() {
   local label="$1" want="$2" needle="$3" dir="$4" out rc
+  # evidence() prints no dir when a write failed; never judge half a fixture.
+  [ -n "$dir" ] || { bad "$label: could not write the evidence fixture"; return; }
   out="$(bash "$SH" --evidence "$dir" 2>&1)"; rc=$?
   if [ "$rc" -eq "$want" ] && grep -qF -- "$needle" <<<"$out"; then
     ok "$label (rc=$rc): $(grep -m1 -F -- "$needle" <<<"$out")"
   else
-    no "$label: want rc=$want and '$needle', got rc=$rc:"
-    printf '%s\n' "$out" | sed 's/^/       /'
+    bad_out "$label: want rc=$want and '$needle', got rc=$rc:" "$out"
   fi
 }
 
-# evidence <name> <profile> <census-json> <schemas-json> -> dir
+# evidence <name> <profile> <census-json> <schemas-json> -> dir, or nothing if a
+# write failed (it runs in a command substitution, so it cannot count a FAIL).
 evidence() {
-  local d="$TMP/$1"; mkdir -p "$d"
-  printf '%s\n' "$2" >"$d/profile.txt"
-  printf '%s\n' "$3" >"$d/census.json"
-  printf '%s\n' "$4" >"$d/schemas.json"
-  echo "$d"
+  local d="$TMP/$1"
+  mkdir -p "$d" &&
+    printf '%s\n' "$2" >"$d/profile.txt" &&
+    printf '%s\n' "$3" >"$d/census.json" &&
+    printf '%s\n' "$4" >"$d/schemas.json" &&
+    echo "$d"
 }
 
 echo "== clean profile schema check =="
@@ -83,7 +86,7 @@ if [ "$rc" -eq 0 ] && grep -qx 'paper -> bulldocs' <<<"$out" && grep -qx 'media 
    && grep -qx 'tasks -> tasks' <<<"$out" && [ "$(wc -l <<<"$out" | tr -d ' ')" = 3 ]; then
   ok "0) docs/setup/SETUP.md's clean row resolves: $(tr '\n' ' ' <<<"$out")"
 else
-  no "0) docs/setup/SETUP.md's clean row did not resolve to paper -> bulldocs, media -> media, tasks -> tasks (rc=$rc): $out"
+  bad "0) docs/setup/SETUP.md's clean row did not resolve to paper -> bulldocs, media -> media, tasks -> tasks (rc=$rc): $out"
 fi
 
 # 1. Clean: only the documented plugins' schemas.
@@ -121,27 +124,29 @@ d="$(evidence empty clean "$(census)" "$(served)")"
 expect "8) zero schemas is not a pass" 2 "registered ZERO schemas" "$d"
 
 # 9. Missing evidence file.
-d="$(evidence no-census clean "{}" "$(served paper)")"; rm -f "$d/census.json"
+d="$(evidence no-census clean "{}" "$(served paper)")" && rm -f "$d/census.json" || d=""
 expect "9) a missing census is not a pass" 2 "cannot read the plugin census" "$d"
 
 # 10. The doc is the source: a doc row naming a name no plugin has is a refusal,
 #     and a doc that drops the row is a refusal.
 mkdir -p "$TMP/doc"
 sed 's/plugin schemas only (paper, media and tasks)/plugin schemas only (paper, nosuch and tasks)/' "$ROOT/docs/setup/SETUP.md" >"$TMP/doc/bad-name.md"
-grep -qF '(paper, nosuch and tasks)' "$TMP/doc/bad-name.md" || no "10) anchor drifted: SETUP.md has no '(paper, media and tasks)' row to mutate"
+grep -qF '(paper, nosuch and tasks)' "$TMP/doc/bad-name.md" || bad "10) anchor drifted: SETUP.md has no '(paper, media and tasks)' row to mutate"
 d="$TMP/clean"
 out="$(python3 "$PY" --evidence "$d" --setup-doc "$TMP/doc/bad-name.md" 2>&1)"; rc=$?
 if [ "$rc" -eq 2 ] && grep -qF "names 'nosuch' for \`clean\`, which matches 0 plugins" <<<"$out"; then
   ok "10) a doc name no plugin has is a refusal"
 else
-  no "10) a doc name no plugin has: want rc=2, got rc=$rc: $out"
+  bad "10) a doc name no plugin has: want rc=2, got rc=$rc: $out"
 fi
-grep -v '^| Schemas |' "$ROOT/docs/setup/SETUP.md" >"$TMP/doc/no-row.md"
+# An empty doc would earn the same refusal, so a failed write must red here.
+grep -v '^| Schemas |' "$ROOT/docs/setup/SETUP.md" >"$TMP/doc/no-row.md" ||
+  bad "10) could not write SETUP.md without its Schemas row"
 out="$(python3 "$PY" --evidence "$d" --setup-doc "$TMP/doc/no-row.md" 2>&1)"; rc=$?
 if [ "$rc" -eq 2 ] && grep -qF 'no table with a `clean` column and a `| Schemas |` row' <<<"$out"; then
   ok "10) a doc without the Schemas row is a refusal"
 else
-  no "10) a doc without the Schemas row: want rc=2, got rc=$rc: $out"
+  bad "10) a doc without the Schemas row: want rc=2, got rc=$rc: $out"
 fi
 # Widening the doc widens the check: add frt to the row and case 2 passes.
 sed 's/plugin schemas only (paper, media and tasks)/plugin schemas only (paper, media, tasks and frt)/' "$ROOT/docs/setup/SETUP.md" >"$TMP/doc/with-frt.md"
@@ -149,7 +154,7 @@ out="$(python3 "$PY" --evidence "$TMP/one-stray" --setup-doc "$TMP/doc/with-frt.
 if [ "$rc" -eq 0 ]; then
   ok "10) the check follows the doc: listing frt there makes weapon allowed"
 else
-  no "10) listing frt in the doc did not allow weapon (rc=$rc): $out"
+  bad "10) listing frt in the doc did not allow weapon (rc=$rc): $out"
 fi
 
 # 11. The before number: the census main printed on 2026-12-12 (compose-smoke
@@ -194,7 +199,7 @@ expect "11) after, with indx always on (#36668): still 0 stray" 0 "0 stray" "$d"
 #     row names `tag` as core, and the check has no core list of its own.
 out="$(python3 "$PY" --evidence "$TMP/clean" 2>&1)"
 grep -qF 'tag -> core' <<<"$out" && ok "14) the real SETUP.md row names tag as core" \
-  || no "14) the real SETUP.md row does not name tag as core: $out"
+  || bad "14) the real SETUP.md row does not name tag as core: $out"
 # The first real s8 run (49136222118): the three plugins plus tag. Green now.
 d="$(evidence ci-first clean "$(census "$BULLDOCS" "$MEDIA" "$TASKS")" "$(served "${CLEAN_SERVED[@]}")")"
 expect "14) tag and the three plugins pass" 0 "PASS  every schema" "$d"
@@ -209,12 +214,12 @@ d="$(evidence core-by-plugin clean "$(census "$BULLDOCS" "$MEDIA" "$TASKS" frt:t
 expect "14) tag registered by another plugin is that plugin's stray" 1 "tag from frt" "$d"
 # The check follows the doc: drop the core group and tag is a stray again.
 sed 's/ and core schemas (tag)//' "$ROOT/docs/setup/SETUP.md" >"$TMP/doc/no-core.md"
-grep -qF 'core schemas (tag)' "$TMP/doc/no-core.md" && no "14) anchor drifted: could not drop the core group from SETUP.md"
+grep -qF 'core schemas (tag)' "$TMP/doc/no-core.md" && bad "14) anchor drifted: could not drop the core group from SETUP.md"
 out="$(python3 "$PY" --evidence "$TMP/ci-first" --setup-doc "$TMP/doc/no-core.md" 2>&1)"; rc=$?
 if [ "$rc" -eq 1 ] && grep -qF 'tag from (no plugin)' <<<"$out"; then
   ok "14) without the core group in the doc, tag is a stray again"
 else
-  no "14) without the core group: want rc=1 and 'tag from (no plugin)', got rc=$rc: $out"
+  bad "14) without the core group: want rc=1 and 'tag from (no plugin)', got rc=$rc: $out"
 fi
 
 # 12. The --ci path, end to end against a FAKE docker (no daemon): the boot,
@@ -244,18 +249,18 @@ fake_ci() { # fake_ci <label> <want-rc> <needle> <census-json> <schemas-json>
   if [ "$rc" -eq "$2" ] && grep -qF -- "$3" <<<"$out"; then
     ok "$1 (rc=$rc): $(grep -m1 -F -- "$3" <<<"$out")"
   else
-    no "$1: want rc=$2 and '$3', got rc=$rc:"; printf '%s\n' "$out" | sed 's/^/       /'
+    bad_out "$1: want rc=$2 and '$3', got rc=$rc:" "$out"
   fi
 }
 fake_ci "12) --ci on a fake clean box passes" 0 "PASS  every schema" \
   "$(census "$BULLDOCS" "$MEDIA" "$TASKS")" "$(served "${CLEAN_SERVED[@]}")"
 grep -qx 'UP-ENV BARKPARK_PLUGINS=bulldocs,media,tasks BARKPARK_SEED_PROFILE=clean' "$TMP/argv.log" \
   && ok "12) --ci boots the box a clean install gets (BARKPARK_PLUGINS=bulldocs,media,tasks, profile clean)" \
-  || no "12) --ci did not boot with the clean install's env: $(grep UP-ENV "$TMP/argv.log")"
-grep -q -- '-p bp-smoke-clean down -v' "$TMP/argv.log" && ok "12) --ci tears its stack down" || no "12) --ci never ran compose down"
+  || bad "12) --ci did not boot with the clean install's env: $(grep UP-ENV "$TMP/argv.log")"
+grep -q -- '-p bp-smoke-clean down -v' "$TMP/argv.log" && ok "12) --ci tears its stack down" || bad "12) --ci never ran compose down"
 grep -q -- 'up -d' "$TMP/argv.log" && grep -q 'v1/schemas/\$DATASET' "$TMP/argv.log" \
-  && ok "12) --ci booted and read the schema list in-container" || no "12) --ci did not boot or read the schema list"
-if grep -q 'bp_admin_' "$TMP/argv.log"; then no "12) a token value reached docker's argv"; else ok "12) no token value in any docker argv"; fi
+  && ok "12) --ci booted and read the schema list in-container" || bad "12) --ci did not boot or read the schema list"
+if grep -q 'bp_admin_' "$TMP/argv.log"; then bad "12) a token value reached docker's argv"; else ok "12) no token value in any docker argv"; fi
 fake_ci "12) --ci on a fake box with a stray fails" 1 "weapon from frt" \
   "$(census "$BULLDOCS" "$MEDIA" "$TASKS" frt:weapon)" "$(served "${CLEAN_SERVED[@]}")"
 
@@ -275,10 +280,9 @@ for pair in "deploy.sh:$deploy_list" "internal/cli/setup/assets/deploy.sh:$embed
   if [ -n "$list" ] && [ "$(sorted "$list")" = "$doc_set" ]; then
     ok "13) $where writes $list, the plugins SETUP.md's clean row names"
   else
-    no "13) $where writes '${list:-<nothing found>}', but SETUP.md's clean row resolves to $doc_set"
+    bad "13) $where writes '${list:-<nothing found>}', but SETUP.md's clean row resolves to $doc_set"
   fi
 done
 
 echo
-echo "clean profile schema check: $pass passed, $fail failed"
-[ "$fail" -eq 0 ]
+harness_finish "clean-profile-schemas.test.sh"

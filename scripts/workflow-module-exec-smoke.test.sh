@@ -27,22 +27,17 @@ PARSE_GATE="$HERE/workflow-module-smoke.sh"
 REAL_ROOT="$(cd -- "$HERE/.." && pwd)"
 REAL_ENGINE="$REAL_ROOT/.claude/workflows/bp-epic-cycle.workflow.js"
 
-pass=0
-fail=0
-ok()  { pass=$((pass + 1)); echo "  ok   — $1"; }
-no()  { fail=$((fail + 1)); echo "  FAIL — $1"; }
-
-TMP="$(mktemp -d)"
-trap 'rm -rf "$TMP"' EXIT
+. "$HERE/lib/harness.sh"
+harness_tmpdir workflow-module-exec-smoke || exit 1
 
 # ── case 1 — control: the live corpus loads ─────────────────────────────────
 echo "case 1: the real corpus executes module scope cleanly"
 if out=$(bash "$EXEC_GATE" 2>&1); then
   n=$(printf '%s\n' "$out" | grep -c 'MODULE-EXEC-OK' || true)
   if [ "$n" -ge 3 ]; then ok "live corpus green ($n engines)"
-  else no "expected >=3 engines, saw $n"; fi
+  else bad "expected >=3 engines, saw $n"; fi
 else
-  no "the real corpus RED — $out"
+  bad "the real corpus RED — $out"
 fi
 
 # ── case 2 — THE TDZ MUTANT, against both gates ─────────────────────────────
@@ -55,15 +50,15 @@ EOF
 if bash "$PARSE_GATE" "$TMP/tdz.workflow.js" >/dev/null 2>&1; then
   ok "parse-only gate reports it GREEN (the gap this task fixes)"
 else
-  no "parse-only gate red — the premise of this task no longer holds"
+  bad "parse-only gate red — the premise of this task no longer holds"
 fi
 if out=$(bash "$EXEC_GATE" "$TMP/tdz.workflow.js" 2>&1); then
-  no "exec gate GREEN on a real TDZ — the gate cannot lose"
+  bad "exec gate GREEN on a real TDZ — the gate cannot lose"
 else
   case "$out" in
     *"Cannot access 'LATER_CONST' before initialization"*)
       ok "exec gate RED, naming the actual cause" ;;
-    *) no "exec gate red but did not name the TDZ — $out" ;;
+    *) bad "exec gate red but did not name the TDZ — $out" ;;
   esac
 fi
 
@@ -87,15 +82,15 @@ PY
 if bash "$PARSE_GATE" "$TMP/schema.workflow.js" >/dev/null 2>&1; then
   ok "parse-only gate reports the broken contract GREEN"
 else
-  no "parse-only gate red on a parseable file"
+  bad "parse-only gate red on a parseable file"
 fi
 if out=$(bash "$EXEC_GATE" "$TMP/schema.workflow.js" 2>&1); then
-  no "exec gate GREEN on a schema whose required key is undefined"
+  bad "exec gate GREEN on a schema whose required key is undefined"
 else
   case "$out" in
     *"__ghost_key__"*|*"does not define it in properties"*)
       ok "exec gate RED, firing the engine's own module-scope tripwire" ;;
-    *) no "exec gate red for the wrong reason — $out" ;;
+    *) bad "exec gate red for the wrong reason — $out" ;;
   esac
 fi
 
@@ -105,7 +100,7 @@ printf 'export const meta = { name: %s, description: %s, phases: [] }\nconst x =
 bash "$PARSE_GATE" "$TMP/syntax.workflow.js" >/dev/null 2>&1 && p=green || p=red
 bash "$EXEC_GATE"  "$TMP/syntax.workflow.js" >/dev/null 2>&1 && e=green || e=red
 if [ "$p" = red ] && [ "$e" = red ]; then ok "both gates red (parse coverage retained)"
-else no "parse=$p exec=$e — expected red/red"; fi
+else bad "parse=$p exec=$e — expected red/red"; fi
 
 # ── case 5 — an unknown runner global REDS, never skips ─────────────────────
 echo "case 5: an unstubbed runner global is an actionable red, not a skip"
@@ -114,19 +109,19 @@ export const meta = { name: 'unknown-global', description: 'x', phases: [] }
 const V = someBrandNewRunnerGlobal()
 EOF
 if out=$(bash "$EXEC_GATE" "$TMP/unknown.workflow.js" 2>&1); then
-  no "an unknown global passed — the gate looked away"
+  bad "an unknown global passed — the gate looked away"
 else
   case "$out" in
     *"someBrandNewRunnerGlobal"*"add"*STUBS*|*"someBrandNewRunnerGlobal"*STUBS*)
       ok "red, and the message says how to fix it" ;;
-    *) no "red but not actionable — $out" ;;
+    *) bad "red but not actionable — $out" ;;
   esac
 fi
 
 # ── case 6 — a missing file is red, not skipped ─────────────────────────────
 echo "case 6: a named file that does not exist is red"
 if bash "$EXEC_GATE" "$TMP/nope.workflow.js" >/dev/null 2>&1; then
-  no "a missing file passed"
+  bad "a missing file passed"
 else ok "missing file red"; fi
 
 # ── case 7 — an engine that never spends still passes ──────────────────────
@@ -138,8 +133,7 @@ log('nothing to spend here')
 EOF
 if bash "$EXEC_GATE" "$TMP/nospend.workflow.js" >/dev/null 2>&1; then
   ok "clean completion counts as a pass"
-else no "a spendless engine was falsely red"; fi
+else bad "a spendless engine was falsely red"; fi
 
 echo
-echo "workflow-module-exec-smoke.test.sh: $pass passed, $fail failed"
-[ "$fail" -eq 0 ]
+harness_finish "workflow-module-exec-smoke.test.sh"
