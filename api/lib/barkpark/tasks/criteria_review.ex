@@ -34,7 +34,8 @@ defmodule Barkpark.Tasks.CriteriaReview do
   reap). A historical amender whose words were later overwritten is not the
   writer. A caller with no token cannot be told apart from an authenticated
   writer, so it never confirms one. Words repeated in the list are judged as a
-  group: no writer of any copy since the baseline confirms any copy.
+  group: no writer of any copy since the baseline confirms any copy; one who
+  wrote a copy before the baseline was read is a reader of the new copy.
 
   WHICH CONFIRMATION COUNTS (`confirmed?/3`). A record with a non-blank worker,
   the digest of exactly the current words, the current amendment count and
@@ -184,7 +185,8 @@ defmodule Barkpark.Tasks.CriteriaReview do
   the digest of the words), every other criterion keeps what the row had for its
   words, and a caller-supplied `rewritten_by` never survives. The row's words
   are matched one for one, as a multiset: `[A, B] -> [B, B]` keeps the old B's
-  record on one copy and stamps the caller on the other. Every claimed row is
+  record on one copy and stamps the caller on the other; a copy that kept its
+  amendment and confirmation records keeps its own stamp first. Every claimed row is
   stamped, legacy or not (a write with no caller still records the digest and
   time, and its writer falls back to the holder); a row nobody has claimed yet
   has no change to attribute.
@@ -199,31 +201,57 @@ defmodule Barkpark.Tasks.CriteriaReview do
 
     pool =
       for %{"criterion" => words} = entry <- was,
-          do: {words, Map.get(entry, "rewritten_by")}
+          do: {words, provenance(entry), Map.get(entry, "rewritten_by")}
 
     claimed? = match?(%{"claim" => %{} = claim} when map_size(claim) > 0, was_content)
     by = by |> Enum.reject(fn {_k, v} -> v in [nil, ""] end) |> Map.new()
 
+    # A copy that kept its amendment and confirmation records keeps its own
+    # writer stamp first, so a new copy of the same words never takes it.
+    {slots, pool} = Enum.map_reduce(list, pool, &take_slot(&2, &1, true))
+
     list
+    |> Enum.zip(slots)
     |> Enum.map_reduce(pool, fn
-      %{} = entry, pool ->
+      {%{} = entry, slot}, pool ->
         words = Map.get(entry, "criterion")
         entry = entry |> Map.delete("rewritten_by") |> Map.delete(:rewritten_by)
 
-        case List.keytake(pool, words, 0) do
-          {{_words, %{} = record}, rest} -> {Map.put(entry, "rewritten_by", record), rest}
-          {_unattributed, rest} -> {entry, rest}
-          nil when claimed? -> {Map.put(entry, "rewritten_by", rewrite_record(by, words)), pool}
-          nil -> {entry, pool}
+        case if(slot == :open, do: take_slot(pool, entry, false), else: {slot, pool}) do
+          {{:kept, %{} = record}, rest} ->
+            {Map.put(entry, "rewritten_by", record), rest}
+
+          {{:kept, _unattributed}, rest} ->
+            {entry, rest}
+
+          {:open, _} when claimed? ->
+            {Map.put(entry, "rewritten_by", rewrite_record(by, words)), pool}
+
+          {:open, _} ->
+            {entry, pool}
         end
 
-      other, pool ->
+      {other, _slot}, pool ->
         {other, pool}
     end)
     |> elem(0)
   end
 
   def stamp_rewriters(list, _was_content, _by), do: list
+
+  defp take_slot(pool, %{} = entry, exact?) do
+    words = Map.get(entry, "criterion")
+    prov = provenance(entry)
+
+    case Enum.find_index(pool, fn {w, p, _} -> w == words and (p == prov or not exact?) end) do
+      nil -> {:open, pool}
+      i -> {{:kept, elem(Enum.at(pool, i), 2)}, List.delete_at(pool, i)}
+    end
+  end
+
+  defp take_slot(pool, _other, _exact?), do: {:open, pool}
+
+  defp provenance(entry), do: Map.take(entry, ["amendments", "confirmations"])
 
   # ── matching ────────────────────────────────────────────────────────────────
 
@@ -267,15 +295,19 @@ defmodule Barkpark.Tasks.CriteriaReview do
     |> Enum.sort()
   end
 
-  # Every writer of a copy since the baseline. When fewer copies carry a
-  # writer than the group grew by, the rest were written unattributed, so the
-  # holders are writers too.
+  # Every writer of a copy since the baseline; whoever wrote a copy before it
+  # was read is a reader of the new copy. When fewer copies carry a writer
+  # than the group grew by, the rest were written unattributed, so the holders
+  # are writers too.
   defp group_writers(members, grew_by, claim) do
-    authored = Enum.map(members, fn {_i, e} -> authored(e, claim) end)
-    writers = for {w, _fresh?} <- authored, not match?({:holder, _}, w), uniq: true, do: w
-    fresh = Enum.count(authored, fn {w, fresh?} -> fresh? and not match?({:holder, _}, w) end)
+    fresh =
+      for {_i, e} <- members,
+          {w, true} <- [authored(e, claim)],
+          not match?({:holder, _}, w),
+          do: w
 
-    if fresh < grew_by, do: writers ++ [{:holder, holders(claim)}], else: writers
+    writers = Enum.uniq(fresh)
+    if length(fresh) < grew_by, do: writers ++ [{:holder, holders(claim)}], else: writers
   end
 
   # `nil` when every baseline wording is still present (nothing was rewritten,

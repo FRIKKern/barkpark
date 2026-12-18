@@ -830,15 +830,7 @@ defmodule Barkpark.Tasks.Internal do
           # a reader of the new words, not their writer (task-f029755fe1bf75c2).
           # The same authenticated caller under another worker name is the
           # amender too (`AmendmentConfirmation.same_caller?/2`).
-          confirms?(update) and
-              (AmendmentConfirmation.same_worker?(
-                 AmendmentConfirmation.current_amender(entry),
-                 get_in(update, ["confirmation", "worker"])
-               ) or
-                 AmendmentConfirmation.same_caller?(
-                   AmendmentConfirmation.current_amendment(entry),
-                   Map.get(update, "confirmation")
-                 )) ->
+          confirms?(update) and self_confirmation?(entry, update) ->
             {:error, :self_confirmation}
 
           true ->
@@ -893,6 +885,22 @@ defmodule Barkpark.Tasks.Internal do
   # amendment, it is a malformed one.
   defp amends?(%{"amendment" => %{}}), do: true
   defp amends?(_update), do: false
+
+  # An amendment made before the claim read the criteria did not write words
+  # changed since then: `Stamp` has already held the confirmer to the writer
+  # of those words (`CriteriaReview.confirmable/4`), and the amender of the
+  # words the claim read is a reader of the new ones (task-f029755fe1bf75c2).
+  defp self_confirmation?(entry, update) do
+    amendment = AmendmentConfirmation.current_amendment(entry)
+    record = Map.get(update, "confirmation")
+
+    not (Map.get(update, "changed_since_claim") == true and
+           AmendmentConfirmation.before?(amendment, Map.get(record, "read_at"))) and
+      (AmendmentConfirmation.same_worker?(
+         Map.get(amendment || %{}, "worker"),
+         Map.get(record, "worker")
+       ) or AmendmentConfirmation.same_caller?(amendment, record))
+  end
 
   defp confirms?(%{"confirmation" => %{}}), do: true
   defp confirms?(_update), do: false

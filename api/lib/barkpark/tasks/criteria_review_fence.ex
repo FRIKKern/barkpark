@@ -14,8 +14,12 @@ defmodule Barkpark.Tasks.CriteriaReviewFence do
   mutate door's create/replace/patch that reach them) is REFUSED when it:
 
     * carries a `confirmations` or `amendments` record the row before it did
-      not carry (moving, keeping or dropping existing records is fine — only
-      `bp task stamp --amend` / `--confirm-amendment` mint them), or
+      not carry (only `bp task stamp --amend` / `--confirm-amendment` mint
+      them), or
+    * drops one the row carried: an amendment signs who wrote the words, so a
+      write that keeps the words and drops it would hand them to nobody, and
+      the amender could then confirm them under another name. Moving an
+      existing record with its criterion is fine, or
     * changes the claim's `criterion_digests`, `criteria_read_at`,
       `claimed_at` or `baseline_holders` (only `bp task claim`, its renewals
       and `bp task release` write them). On the
@@ -64,8 +68,11 @@ defmodule Barkpark.Tasks.CriteriaReviewFence do
 
   defp verdict(was, now, same_row?) do
     cond do
-      (minted = minted_records(was, now)) != [] ->
+      (minted = changed_records(was, now, :minted)) != [] ->
         {:error, {:invalid_task_content, %{"acceptance_criteria" => [minted_message(minted)]}}}
+
+      (dropped = changed_records(was, now, :dropped)) != [] ->
+        {:error, {:invalid_task_content, %{"acceptance_criteria" => [dropped_message(dropped)]}}}
 
       (moved = moved_claim_keys(was, now, same_row?)) != [] ->
         {:error, {:invalid_task_content, %{"claim" => [moved_message(moved)]}}}
@@ -75,19 +82,21 @@ defmodule Barkpark.Tasks.CriteriaReviewFence do
     end
   end
 
-  # The record keys under which `now` carries a record `was` did not, counted
-  # as a multiset across the whole list (an existing record may move with its
+  # The record keys under which `now` carries a record `was` did not
+  # (`:minted`), or `was` carries one `now` does not (`:dropped`), counted as a
+  # multiset across the whole list (an existing record may move with its
   # criterion; a copy of one is a new record).
-  defp minted_records(was, now) do
+  defp changed_records(was, now, direction) do
     case Map.get(now, "acceptance_criteria") do
       list when is_list(list) ->
         Enum.filter(@record_keys, fn key ->
           before = records(Map.get(was, "acceptance_criteria"), key) |> Enum.frequencies()
+          after_write = list |> records(key) |> Enum.frequencies()
 
-          list
-          |> records(key)
-          |> Enum.frequencies()
-          |> Enum.any?(fn {record, n} -> n > Map.get(before, record, 0) end)
+          {more, fewer} =
+            if direction == :minted, do: {after_write, before}, else: {before, after_write}
+
+          Enum.any?(more, fn {record, n} -> n > Map.get(fewer, record, 0) end)
         end)
 
       _ ->
@@ -168,7 +177,14 @@ defmodule Barkpark.Tasks.CriteriaReviewFence do
       "records say who rewrote a criterion and who read the new words, and a done close " <>
       "trusts them, so only the task verbs write them: `bp task stamp --amend` and, from " <>
       "a different worker, `bp task stamp --confirm-amendment`. Carry the existing records " <>
-      "verbatim (or drop them) and send the criteria again."
+      "verbatim and send the criteria again."
+  end
+
+  defp dropped_message(keys) do
+    "this write drops #{Enum.join(keys, " and ")} record(s) the row carried. Those " <>
+      "records say who rewrote a criterion and who read the new words, and a done close " <>
+      "trusts them, so a write cannot remove them. Carry the existing records verbatim " <>
+      "and send the criteria again."
   end
 
   defp moved_message(keys) do

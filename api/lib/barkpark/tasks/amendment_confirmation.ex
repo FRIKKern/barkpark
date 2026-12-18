@@ -105,8 +105,10 @@ defmodule Barkpark.Tasks.AmendmentConfirmation do
   The last amendment record when it wrote the criterion's CURRENT words, else
   `nil`. A record carrying `criterion_digest` must match the words; an older
   record without one counts unless a later write replaced its words — the
-  words went back to the ones it superseded, or a document rewrite stamped
-  them since (`rewritten_by`, `Tasks.CriteriaReview`).
+  words went back to the ones it superseded. Either way a document rewrite
+  that stamped these words at or after the amendment (`rewritten_by`,
+  `Tasks.CriteriaReview`) wrote them last, so it is their writer, even when
+  the words are the ones the amendment wrote.
   """
   @spec current_amendment(term()) :: map() | nil
   def current_amendment(%{} = entry) do
@@ -114,7 +116,9 @@ defmodule Barkpark.Tasks.AmendmentConfirmation do
 
     case List.last(list(entry, "amendments")) do
       %{"worker" => amender, "criterion_digest" => digest} = last when is_binary(amender) ->
-        if digest == current, do: last, else: nil
+        if digest == current and not rewritten_since?(entry, last, current),
+          do: last,
+          else: nil
 
       %{"worker" => amender} = last when is_binary(amender) ->
         if overwritten?(entry, last, current), do: nil, else: last
@@ -152,11 +156,31 @@ defmodule Barkpark.Tasks.AmendmentConfirmation do
 
   defp overwritten?(entry, amendment, current) do
     Map.get(amendment, "superseded_criterion") == Map.get(entry, "criterion") or
-      case Map.get(entry, "rewritten_by") do
-        %{"digest" => ^current, "at" => at} -> later?(at, Map.get(amendment, "ts"))
-        _ -> false
-      end
+      rewritten_since?(entry, amendment, current)
   end
+
+  defp rewritten_since?(entry, amendment, current) do
+    case Map.get(entry, "rewritten_by") do
+      %{"digest" => ^current, "at" => at} -> later?(at, Map.get(amendment, "ts"))
+      _ -> false
+    end
+  end
+
+  @doc """
+  Whether `amendment` was made before `read_at`, the time a claim read the
+  criteria. Unparseable or missing times are never before.
+  """
+  @spec before?(term(), term()) :: boolean()
+  def before?(%{"ts" => ts}, read_at) when is_binary(ts) and is_binary(read_at) do
+    with {:ok, t, _} <- DateTime.from_iso8601(ts),
+         {:ok, r, _} <- DateTime.from_iso8601(read_at) do
+      DateTime.compare(t, r) == :lt
+    else
+      _ -> false
+    end
+  end
+
+  def before?(_amendment, _read_at), do: false
 
   defp later?(at, ts) when is_binary(at) and is_binary(ts) do
     with {:ok, a, _} <- DateTime.from_iso8601(at),

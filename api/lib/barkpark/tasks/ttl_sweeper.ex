@@ -172,6 +172,7 @@ defmodule Barkpark.Tasks.TtlSweeper do
   alias Barkpark.Tasks.LockKey
   alias Barkpark.Content.{Document, MutationEvent}
   alias Barkpark.Repo
+  alias Barkpark.Tasks.CriteriaReview
   alias Barkpark.Tasks.Internal
 
   # The mutation_events.mutation kind for a TTL-expired claim. Routed
@@ -505,7 +506,12 @@ defmodule Barkpark.Tasks.TtlSweeper do
     # was set), but bump epoch, clear worker, and stamp the reap time.
     new_claim =
       old_claim
-      |> Map.put("worker", nil)
+      # The lease start outlives the reap: a legacy claim's start is the
+      # `ts_iso` overwritten below. With it, and the reaped holder kept while
+      # a change is unconfirmed, a reclaim still measures the change against
+      # the old baseline, as after a release (task-f029755fe1bf75c2).
+      |> Map.put_new("claimed_at", Map.get(old_claim, "ts_iso"))
+      |> CriteriaReview.release_claim(Map.get(doc.content, "acceptance_criteria"))
       |> Map.put("epoch", new_epoch)
       |> Map.put("ts_iso", ts_iso)
       |> Map.put("expired_at", ts_iso)

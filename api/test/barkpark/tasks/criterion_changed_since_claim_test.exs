@@ -1271,4 +1271,202 @@ defmodule Barkpark.Tasks.CriterionChangedSinceClaimTest do
       assert CriteriaReview.unconfirmed_since_claim(list, claim) == [0]
     end
   end
+
+  # ── R3 review: five more ways round the second reader (task-f029755fe1bf75c2) ──
+
+  @old_c1 "docs touched"
+
+  # [A, B] where B was written by `lead`'s signed --amend BEFORE the claim.
+  defp signed_b_before_claim!(scope, lead_token) do
+    task = new_task!(scope, [@c0, @old_c1])
+
+    {:ok, _} =
+      Stamp.stamp(task.id, "lead",
+        observed_epoch: 0,
+        criterion: 1,
+        criterion_text: @old_c1,
+        observed_rev: reload(task).rev,
+        outcome: {:amend, {@c1, "docs must be updated, not touched"}},
+        caller_token_id: lead_token
+      )
+
+    task
+  end
+
+  # Bob turns A into B through the document door: [B, B].
+  defp bob_writes_b_b!(task, scope, bob) do
+    criteria =
+      List.update_at(
+        reload(task).content["acceptance_criteria"],
+        0,
+        &Map.put(&1, "criterion", @c1)
+      )
+
+    {:ok, _} = doc_door_write(task, scope, criteria, token_caller(bob, nil))
+  end
+
+  describe "R3 P1-1: an older amendment never shadows a later rewrite of the same words" do
+    test "[A, B(signed before the claim)] -> [B, B] by Bob: Bob confirms neither copy",
+         %{scope: scope} do
+      {bob, carol} = {Ecto.UUID.generate(), Ecto.UUID.generate()}
+      task = signed_b_before_claim!(scope, Ecto.UUID.generate())
+      epoch = claim!(task, scope, "alice")
+      bob_writes_b_b!(task, scope, bob)
+
+      for i <- [0, 1] do
+        assert {:error, :self_confirmation} =
+                 confirm(task, "dave", @c1, index: i, caller_token_id: bob)
+      end
+
+      met_as!(task, "alice", epoch, [{@c1, 0}, {@c1, 1}])
+      assert {:error, {:amendment_unconfirmed, [_]}} = close_done(task, epoch, "alice")
+      assert {:ok, _} = confirm(task, "carol", @c1, index: 0, caller_token_id: carol)
+      assert {:ok, _} = close_done(task, epoch, "alice")
+    end
+
+    test "the rewrite stamped on the amended copy is its writer, not the amender" do
+      claim = %{
+        "worker" => "alice",
+        "criterion_digests" => [CriteriaReview.digest(@c0), CriteriaReview.digest(@c1)],
+        "criteria_read_at" => "2026-11-22T10:00:00Z"
+      }
+
+      amended =
+        met_entry(@c1)
+        |> Map.put("amendments", [
+          %{
+            "worker" => "lead",
+            "ts" => "2026-11-22T09:00:00Z",
+            "criterion_digest" => CriteriaReview.digest(@c1),
+            "authenticated_token_id" => "lead-token"
+          }
+        ])
+        |> Map.put("rewritten_by", %{
+          "token" => "bob",
+          "digest" => CriteriaReview.digest(@c1),
+          "at" => "2026-11-22T11:00:00Z"
+        })
+
+      list = [met_entry(@c1), amended]
+      bob = %{"worker" => "dave", "token" => "bob", "user" => nil}
+      assert Barkpark.Tasks.AmendmentConfirmation.current_amendment(amended) == nil
+      assert CriteriaReview.confirmable(list, 0, claim, bob) == :self
+      assert CriteriaReview.confirmable(list, 1, claim, bob) == :self
+    end
+  end
+
+  describe "R3 P1-2: a document write cannot drop a signed record" do
+    test "the amender's token cannot confirm after a write that drops the amendment",
+         %{scope: scope} do
+      token = Ecto.UUID.generate()
+      task = new_task!(scope)
+      epoch = claim!(task, scope)
+      amend!(task, "builder", epoch, caller_token_id: token)
+
+      for key <- ["amendments", "confirmations"] do
+        entry0 = entry(task, 0) |> Map.put_new("confirmations", [])
+        entry0 = if key == "confirmations", do: entry0, else: Map.delete(entry0, key)
+
+        criteria =
+          reload(task).content["acceptance_criteria"]
+          |> List.replace_at(0, entry0)
+
+        if key == "confirmations" do
+          assert {:ok, _} =
+                   confirm(task, "reviewer", @new_c0, caller_token_id: Ecto.UUID.generate())
+
+          stripped = List.update_at(criteria, 0, &Map.delete(&1, "confirmations"))
+
+          assert {:error, {:invalid_task_content, %{"acceptance_criteria" => [message]}}} =
+                   doc_door_write(task, scope, stripped)
+
+          assert message =~ "drops confirmations"
+        else
+          assert {:error, {:invalid_task_content, %{"acceptance_criteria" => [message]}}} =
+                   doc_door_write(task, scope, criteria)
+
+          assert message =~ "drops amendments"
+
+          assert {:error, :self_confirmation} =
+                   confirm(task, "reviewer", @new_c0, caller_token_id: token)
+        end
+      end
+    end
+  end
+
+  describe "R3 P1-3: a TTL reap keeps the legacy claim's start and holder" do
+    test "legacy claim, Bob rewrites, the lease is reaped, Alice reclaims: close needs a reader",
+         %{scope: scope} do
+      bob = Ecto.UUID.generate()
+      task = new_task!(scope)
+      epoch = claim!(task, scope, "alice")
+      make_legacy!(task)
+      doc = reload(task)
+      start = DateTime.utc_now() |> DateTime.add(-600, :second) |> DateTime.to_iso8601()
+
+      {1, _} =
+        from(d in Document, where: d.id == ^doc.id)
+        |> Repo.update_all(set: [content: put_in(doc.content, ["claim", "ts_iso"], start)])
+
+      doc_door_rewrite!(task, scope, @new_c0, token_caller(bob, nil))
+      met_as!(task, "alice", epoch, [{@new_c0, 0}, {@c1, 1}])
+
+      Barkpark.Tasks.TtlSweeper.sweep(300)
+      reaped = reload(task).content["claim"]
+
+      assert {nil, "alice", ^start} =
+               {reaped["worker"], reaped["previous_worker"], reaped["claimed_at"]}
+
+      assert reaped["baseline_holders"] == ["alice"]
+
+      epoch = claim!(task, scope, "alice")
+      assert {:error, {:amendment_unconfirmed, [0]}} = close_done(task, epoch, "alice")
+      assert {:error, :self_confirmation} = confirm(task, "dave", @new_c0, caller_token_id: bob)
+      assert {:ok, _} = confirm(task, "carol", @new_c0, caller_token_id: Ecto.UUID.generate())
+      assert {:ok, _} = close_done(task, epoch, "alice")
+    end
+  end
+
+  describe "R3 P2-4: a pre-claim digestless amender reads a raw rewrite" do
+    test "lead amended before the claim, a raw write rewords it after: lead confirms",
+         %{scope: scope} do
+      task = new_task!(scope)
+      amended = DateTime.utc_now() |> DateTime.add(-60, :second) |> DateTime.to_iso8601()
+
+      raw_criteria!(task, [
+        %{
+          "criterion" => @new_c0,
+          "met" => false,
+          "evidence" => "",
+          "amendments" => [%{"worker" => "lead", "ts" => amended, "superseded_criterion" => @c0}]
+        },
+        %{"criterion" => @c1, "met" => false, "evidence" => ""}
+      ])
+
+      epoch = claim!(task, scope, "alice")
+      later = @new_c0 <> " and every list"
+      raw_rewrite!(task, later)
+      met_as!(task, "alice", epoch, [{later, 0}, {@c1, 1}])
+
+      assert {:error, {:amendment_unconfirmed, [0]}} = close_done(task, epoch, "alice")
+      assert {:error, :self_confirmation} = confirm(task, "alice", later)
+      assert {:ok, _} = confirm(task, "lead", later)
+      assert {:ok, _} = close_done(task, epoch, "alice")
+    end
+  end
+
+  describe "R3 P2-5: who wrote a copy before the claim reads the new copy" do
+    test "[A, B(signed by lead before the claim)] -> [B, B] by Bob: lead confirms Bob's B",
+         %{scope: scope} do
+      lead = Ecto.UUID.generate()
+      task = signed_b_before_claim!(scope, lead)
+      epoch = claim!(task, scope, "alice")
+      bob_writes_b_b!(task, scope, Ecto.UUID.generate())
+      met_as!(task, "alice", epoch, [{@c1, 0}, {@c1, 1}])
+
+      assert {:error, {:amendment_unconfirmed, [_]}} = close_done(task, epoch, "alice")
+      assert {:ok, _} = confirm(task, "lead", @c1, index: 0, caller_token_id: lead)
+      assert {:ok, _} = close_done(task, epoch, "alice")
+    end
+  end
 end

@@ -211,7 +211,9 @@ defmodule Barkpark.Tasks.HeldPredicateTest do
   #                                    earlier hand enumeration of "the released
   #                                    claim" listed `now` as always-present
   #                                    because it happened to read a pulsed row.
-  #   Tasks.TtlSweeper.apply_reap/1    expired_at previous_worker
+  #   Tasks.TtlSweeper.apply_reap/1    expired_at previous_worker, keeps
+  #                                    claimed_at, + baseline_holders while a
+  #                                    change is unconfirmed (as release)
   #   Tasks.Release.apply_release_update/2  +released_by +released_at,
   #                                    -resources -expired_at
   #
