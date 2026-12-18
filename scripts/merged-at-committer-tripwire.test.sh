@@ -30,14 +30,8 @@ DEPLOY_YML="${here}/../.github/workflows/deploy.yml"
 [ -r "$DEPLOY_YML" ] || { echo "harness: ${DEPLOY_YML} is missing — measuring nothing" >&2; exit 2; }
 
 BLESSED="noreply@github.com"
-tmp="$(mktemp -d)"
-trap 'rm -rf "$tmp"' EXIT
-
-pass=0
-fail=0
-
-ok() { pass=$((pass + 1)); echo "  PASS  $1"; }
-bad() { fail=$((fail + 1)); echo "  FAIL  $1"; }
+. "$(dirname "${BASH_SOURCE[0]}")/lib/harness.sh"
+harness_tmpdir
 
 # expect_rc <label> <expected-rc> <script> [args...]
 expect_rc() {
@@ -65,28 +59,28 @@ expect_says() {
 row() { printf '%s %s %s\n' "$1" "2026-09-10T10:00:00Z" "$2"; }
 
 # ── FIXTURES ────────────────────────────────────────────────────────────────
-all_blessed="${tmp}/all-blessed.txt"
+all_blessed="$TMP/all-blessed.txt"
 : > "$all_blessed"
 for n in 1 2 3 4 5; do row "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa${n}" "$BLESSED" >> "$all_blessed"; done
 
-mixed="${tmp}/mixed.txt"
+mixed="$TMP/mixed.txt"
 : > "$mixed"
 for n in 1 2 3; do row "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb${n}" "$BLESSED" >> "$mixed"; done
 for n in 4 5; do row "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb${n}" "dev@example.com" >> "$mixed"; done
 
-all_foreign="${tmp}/all-foreign.txt"
+all_foreign="$TMP/all-foreign.txt"
 : > "$all_foreign"
 for n in 1 2 3 4 5; do row "ccccccccccccccccccccccccccccccccccccccc${n}" "merge-queue@bot.invalid" >> "$all_foreign"; done
 
-two_foreign="${tmp}/two-foreign.txt"
+two_foreign="$TMP/two-foreign.txt"
 : > "$two_foreign"
 for n in 1 2; do row "ddddddddddddddddddddddddddddddddddddddd${n}" "dev@example.com" >> "$two_foreign"; done
 
-no_email="${tmp}/no-email.txt"
+no_email="$TMP/no-email.txt"
 : > "$no_email"
 for n in 1 2 3 4; do printf '%s %s\n' "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee${n}" "2026-09-10T10:00:00Z" >> "$no_email"; done
 
-empty="${tmp}/empty.txt"
+empty="$TMP/empty.txt"
 : > "$empty"
 
 echo "── A. the arm each row lands on ────────────────────────────────────────"
@@ -111,10 +105,10 @@ expect_says "and that arm is not silent either"              "::warning::merged_
 
 echo "── D. inputs it refuses rather than guesses ────────────────────────────"
 expect_rc "no rows anywhere -> green, said out loud"         0 bash "$SUBJECT" "$empty"
-expect_rc "a leg that never deployed (missing file) -> green" 0 bash "$SUBJECT" "${tmp}/absent.txt"
+expect_rc "a leg that never deployed (missing file) -> green" 0 bash "$SUBJECT" "$TMP/absent.txt"
 expect_rc "no arguments -> refusal"                          2 bash "$SUBJECT"
 expect_rc "a non-numeric floor -> refusal, never a guess"     2 env TRIPWIRE_MIN_ROWS=lots bash "$SUBJECT" "$all_foreign"
-unreadable="${tmp}/unreadable.txt"
+unreadable="$TMP/unreadable.txt"
 row "fffffffffffffffffffffffffffffffffffffff1" "$BLESSED" > "$unreadable"
 chmod 000 "$unreadable"
 if [ -r "$unreadable" ]; then
@@ -135,7 +129,7 @@ fi
 expect_rc "--print-committer with extra args -> refusal"     2 bash "$SUBJECT" --print-committer "$all_blessed"
 
 echo "── F. THE MUTATION: move the literal, the check must RED ───────────────"
-mutant="${tmp}/mutant.sh"
+mutant="$TMP/mutant.sh"
 sed 's|^BLESSED_MERGE_COMMITTER=.*|BLESSED_MERGE_COMMITTER="merge-bot@elsewhere.invalid"|' "$SUBJECT" > "$mutant"
 if grep -q 'BLESSED_MERGE_COMMITTER="merge-bot@elsewhere.invalid"' "$mutant"; then
   ok "the mutant was actually produced (the sed matched)"
@@ -151,7 +145,7 @@ expect_says "and it names the literal it is now keyed on"     "merge-bot@elsewhe
 expect_says "the mutant's --print-committer moves with it"    "merge-bot@elsewhere.invalid" bash "$mutant" --print-committer
 # The other direction, so the arm above is not just "any change reds": the
 # mutant is GREEN on the batch its new literal actually matches.
-mutant_native="${tmp}/mutant-native.txt"
+mutant_native="$TMP/mutant-native.txt"
 : > "$mutant_native"
 for n in 1 2 3 4 5; do row "9999999999999999999999999999999999999${n}aa" "merge-bot@elsewhere.invalid" >> "$mutant_native"; done
 expect_rc "and the mutant is GREEN on ITS committer (control)" 0 bash "$mutant" "$mutant_native"
@@ -173,7 +167,7 @@ else
   grep -n 'MERGE_COMMITTER\|merged-at-committer-tripwire' "$DEPLOY_YML" | sed 's/^/        /'
 fi
 # CONTROL for the arm above: delete the call, the arm must red.
-unwired="${tmp}/deploy-unwired.yml"
+unwired="$TMP/deploy-unwired.yml"
 grep -v 'merged-at-committer-tripwire.sh" /tmp/pd-range' "$DEPLOY_YML" > "$unwired"
 if wiring_check "$unwired"; then
   bad "the wiring arm passed a deploy.yml with the tripwire call REMOVED — it measures nothing"
@@ -181,7 +175,7 @@ else
   ok "the wiring arm reds when the tripwire call is removed (control)"
 fi
 # And the second control: a hardcoded literal back in deploy.yml.
-relittered="${tmp}/deploy-relittered.yml"
+relittered="$TMP/deploy-relittered.yml"
 { cat "$DEPLOY_YML"; printf '          GITHUB_MERGE_COMMITTER="noreply@github.com"\n'; } > "$relittered"
 if wiring_check "$relittered"; then
   bad "the wiring arm passed a deploy.yml that re-hardcodes the literal — it measures nothing"
@@ -190,11 +184,8 @@ else
 fi
 
 echo
-total=$((pass + fail))
-if [ "$total" -eq 0 ]; then
+if [ $((PASS + FAIL)) -eq 0 ]; then
   echo "harness ran ZERO cases — that is a refusal, not a pass" >&2
   exit 2
 fi
-echo "merged-at-committer-tripwire: ${pass} passed, ${fail} FAILED, ${total} cases"
-[ "$fail" -eq 0 ] || exit 1
-exit 0
+harness_finish "merged-at-committer-tripwire.test.sh"

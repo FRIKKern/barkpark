@@ -18,20 +18,8 @@ HERE="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd -- "$HERE/.." && pwd)"
 ATTR="$HERE/elixir-main-red-attribution.sh"
 
-PASS=0
-FAIL=0
-ok() {
-  PASS=$((PASS + 1))
-  echo "  ok   — $1"
-}
-bad() {
-  FAIL=$((FAIL + 1))
-  echo "  FAIL — $1"
-  [ -n "${2:-}" ] && echo "         $2"
-}
-
-tmp="$(mktemp -d)"
-trap 'rm -rf -- "$tmp"' EXIT
+. "$(dirname "${BASH_SOURCE[0]}")/lib/harness.sh"
+harness_tmpdir
 
 # run: <log file> <diff file> -> sets RC and OUT
 run() {
@@ -87,21 +75,21 @@ if [ -z "$lib" ]; then
 fi
 ok "harness setup: $lib / $lib_test"
 
-printf '%s\n' "$lib" >"$tmp/diff.narrow"
-printf 'api/mix.lock\n' >"$tmp/diff.all"
+printf '%s\n' "$lib" >"$TMP/diff.narrow"
+printf 'api/mix.lock\n' >"$TMP/diff.all"
 
 # The selection for the narrow diff, so §2 can pick a file that is NOT in it.
-BP_IMPACTED_NO_XREF=1 bash "$HERE/elixir-impacted-tests.sh" --select <"$tmp/diff.narrow" >"$tmp/sel" 2>/dev/null
-if grep -qxF 'ALL' "$tmp/sel"; then
+BP_IMPACTED_NO_XREF=1 bash "$HERE/elixir-impacted-tests.sh" --select <"$TMP/diff.narrow" >"$TMP/sel" 2>/dev/null
+if grep -qxF 'ALL' "$TMP/sel"; then
   bad "harness setup: the narrow diff actually NARROWS" \
       "$lib selected ALL — §1 and §2 would report verdicts about a narrowed selection having measured an unnarrowed one"
 else
-  ok "harness setup: the narrow diff selects $(grep -c . "$tmp/sel") test files, not ALL"
+  ok "harness setup: the narrow diff selects $(grep -c . "$TMP/sel") test files, not ALL"
 fi
 outsider=""
 while IFS= read -r t; do
   [ -n "$t" ] || continue
-  grep -qxF -- "$t" "$tmp/sel" || { outsider="$t"; break; }
+  grep -qxF -- "$t" "$TMP/sel" || { outsider="$t"; break; }
 done <<<"$(cd "$ROOT/api" && find test -name '*_test.exs' | LC_ALL=C sort)"
 [ -n "$outsider" ] && ok "harness setup: $outsider is OUTSIDE the selection (the miss fixture)" \
   || bad "harness setup: a test outside the selection exists" "the selection covers the entire suite — §2 cannot run"
@@ -125,8 +113,8 @@ LOG
 
 echo
 echo "=== §1  COVERED — main red on a test the selection DID contain"
-mklog "$tmp/log.covered" "$lib_test"
-run "$tmp/log.covered" "$tmp/diff.narrow"
+mklog "$TMP/log.covered" "$lib_test"
+run "$TMP/log.covered" "$TMP/diff.narrow"
 expect "a failure inside the selection reports COVERED (rc 0)" 0 COVERED
 
 echo
@@ -134,8 +122,8 @@ echo "=== §2  THE MUTATION — a FORCED failure in a test the selection did NOT
 # This is the condition the reporter exists to detect. If this case ever passes
 # with rc=0, the instrument is dead and every future selector miss is silent.
 if [ -n "$outsider" ]; then
-  mklog "$tmp/log.missed" "$outsider"
-  run "$tmp/log.missed" "$tmp/diff.narrow"
+  mklog "$TMP/log.missed" "$outsider"
+  run "$TMP/log.missed" "$TMP/diff.narrow"
   expect "a failure OUTSIDE the selection reports SKIPPED (rc 3)" 3 SKIPPED
   grep -qF "$outsider" <<<"$OUT" && ok "the report NAMES the skipped file" || bad "the report NAMES the skipped file"
   grep -qF "candidate, not a proof" <<<"$OUT" && ok "the report states its own limit (mapper-only reconstruction)" || bad "the report states its own limit"
@@ -143,7 +131,7 @@ if [ -n "$outsider" ]; then
   # …and the SAME log against a diff that selects ALL must NOT report a skip.
   # Without this arm the reporter could be keyed on the log alone and would
   # blame the selector for every red on main.
-  run "$tmp/log.missed" "$tmp/diff.all"
+  run "$TMP/log.missed" "$TMP/diff.all"
   expect "the same failure on an ALL diff reports SELECTION_ALL, not a skip" 0 SELECTION_ALL
 fi
 
@@ -160,15 +148,15 @@ enumf="lib/enum.ex"
 {
   echo "== Compilation error in file ${libf} =="
   echo "** (CompileError) ${libf}:12: undefined function foo/0"
-} >"$tmp/log.compile"
-run "$tmp/log.compile" "$tmp/diff.narrow"
+} >"$TMP/log.compile"
+run "$TMP/log.compile" "$TMP/diff.narrow"
 expect "a compile error is NOT_A_TEST_FAILURE (rc 0)" 0 NOT_A_TEST_FAILURE
 
-cat >"$tmp/log.drift" <<'LOG'
+cat >"$TMP/log.drift" <<'LOG'
 docs/openapi.json is STALE.
 ::error file=docs/openapi.json,title=OpenAPI descriptor is stale::Run it.
 LOG
-run "$tmp/log.drift" "$tmp/diff.narrow"
+run "$TMP/log.drift" "$TMP/diff.narrow"
 expect "a drift-gate red is NOT_A_TEST_FAILURE (rc 0)" 0 NOT_A_TEST_FAILURE
 
 # A stack frame into lib/ must not be mistaken for a failing TEST file.
@@ -176,26 +164,24 @@ expect "a drift-gate red is NOT_A_TEST_FAILURE (rc 0)" 0 NOT_A_TEST_FAILURE
   echo "     stacktrace:"
   echo "       ${libf}:41: Barkpark.Thing.go/1"
   echo "       (elixir 1.18.4) ${enumf}:1: Enum.map/2"
-} >"$tmp/log.libframe"
-run "$tmp/log.libframe" "$tmp/diff.narrow"
+} >"$TMP/log.libframe"
+run "$TMP/log.libframe" "$TMP/diff.narrow"
 expect "a lib/ stack frame is not read as a failing test file" 0 NOT_A_TEST_FAILURE
 
 echo
 echo "=== §4  UNUSABLE INPUT IS LOUD, NEVER A QUIET PASS"
-: >"$tmp/log.empty"
-run "$tmp/log.empty" "$tmp/diff.narrow"
+: >"$TMP/log.empty"
+run "$TMP/log.empty" "$TMP/diff.narrow"
 expect "an EMPTY log is UNUSABLE (rc 1), not a clean pass" 1 UNUSABLE
 
-run "$tmp/nope.log" "$tmp/diff.narrow"
+run "$TMP/nope.log" "$TMP/diff.narrow"
 expect "a MISSING log is UNUSABLE (rc 1)" 1 UNUSABLE
 
-run "$tmp/log.covered" "$tmp/nope.diff"
+run "$TMP/log.covered" "$TMP/nope.diff"
 expect "a MISSING diff is UNUSABLE (rc 1)" 1 UNUSABLE
 
 OUT="$(bash "$ATTR" --nope 2>&1)"; RC=$?
 [ "$RC" -eq 2 ] && ok "an unknown flag is refused with exit 2" || bad "an unknown flag is refused with exit 2" "got rc=$RC"
 
 echo
-echo "=== $PASS passed, $FAIL failed"
-[ "$FAIL" -eq 0 ] || exit 1
-exit 0
+harness_finish "elixir-main-red-attribution.test.sh"

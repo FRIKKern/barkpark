@@ -18,12 +18,8 @@ set -uo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 CHECK="$ROOT/scripts/merge-gate-autostamp-liveness.sh"
-TMP="$(mktemp -d)"
-trap 'rm -rf "$TMP"' EXIT
-
-PASS=0; FAIL=0
-ok()  { PASS=$((PASS+1)); echo "  ok   $*"; }
-bad() { FAIL=$((FAIL+1)); echo "  FAIL $*"; }
+. "$(dirname "${BASH_SOURCE[0]}")/lib/harness.sh"
+harness_tmpdir
 
 # A mergedAt inside any sane --days window.
 NOW="$(python3 -c 'import datetime;print((datetime.datetime.now(datetime.timezone.utc)-datetime.timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%SZ"))')"
@@ -119,5 +115,4 @@ if [ "$rc" = "1" ]; then ok "5.1 a merge_event record NOT sourced github_merge_e
 else bad "5.1 expected exit 1, got $rc"; cat "$TMP/out"; fi
 
 echo
-echo "passed: $PASS   failed: $FAIL"
-[ "$FAIL" -eq 0 ] || exit 1
+harness_finish "merge-gate-autostamp-liveness.test.sh"
