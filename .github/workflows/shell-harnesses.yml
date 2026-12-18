@@ -512,6 +512,9 @@ on:
       - "scripts/shell-harness-batches.py"
       - "scripts/shell-harness-batches.test.sh"
       - "scripts/shell-harness-batch-run.sh"
+      # The local fast-gate runner and its selftest (run by this leg).
+      - "scripts/pr-preflight.sh"
+      - "scripts/pr-preflight.test.sh"
       # ── MERGE-GATE AUTOSTAMP BRIDGE (task-8fb6aa7b6d57f737) ─────────────────
       # Per file, never a directory glob — D26. The controller and the App
       # manifest are INPUTS to the parity tripwire, not merely neighbours: the
@@ -1355,6 +1358,9 @@ on:
       - "scripts/shell-harness-batches.py"
       - "scripts/shell-harness-batches.test.sh"
       - "scripts/shell-harness-batch-run.sh"
+      # The local fast-gate runner and its selftest (run by this leg).
+      - "scripts/pr-preflight.sh"
+      - "scripts/pr-preflight.test.sh"
       # ── ORPHAN SWEEP II (cgsiw-s3) — mirrors the pull_request list above,
       # globs included. A lane wired on PRs only goes dark the moment a merge
       # lands, and these two lists staying set-equal is itself now guarded (by

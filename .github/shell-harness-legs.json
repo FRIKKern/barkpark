@@ -1366,7 +1366,7 @@
       },
       {
         "name": "harness + dispatcher syntax check",
-        "run": "bash -n scripts/shell-harnesses-dispatch.test.sh\nbash -n scripts/shell-harness-dispatch.sh\n",
+        "run": "bash -n scripts/shell-harnesses-dispatch.test.sh\nbash -n scripts/shell-harness-dispatch.sh\nbash -n scripts/pr-preflight.sh\nbash -n scripts/pr-preflight.test.sh\n",
         "env": {}
       },
       {
@@ -1387,6 +1387,11 @@
       {
         "name": "batched shape: every leg in exactly one batch, the matrix shapes, and the batch runner names every red leg",
         "run": "# THE BATCHED SHAPE'S SAFETY NET (PENDING-shell-harness-batched). Main runs\n# the legs in the static batches of .github/shell-harness-batches.json; a leg\n# missing there would never run on main. This arm proves every leg is in\n# exactly one batch, that the file equals a regeneration, and that dropped,\n# doubled, unknown and moved legs each red by name.\nbash scripts/shell-harness-batches.test.sh\n",
+        "env": {}
+      },
+      {
+        "name": "pr-preflight: the local fast-gate runner's hermetic selftest",
+        "run": "bash scripts/pr-preflight.test.sh",
         "env": {}
       }
     ]
