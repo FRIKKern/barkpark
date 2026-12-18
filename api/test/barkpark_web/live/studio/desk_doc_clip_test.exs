@@ -157,6 +157,18 @@ defmodule BarkparkWeb.Studio.DeskDocClipTest do
     Map.put(doc.content, "title", doc.title)
   end
 
+  # The document's revisions, as History lists them.
+  defp revisions(c, id) do
+    import Ecto.Query
+
+    Barkpark.Repo.aggregate(
+      from(r in Barkpark.Content.Revision,
+        where: r.doc_id == ^DraftId.published_id(id) and r.type == ^c.type
+      ),
+      :count
+    )
+  end
+
   # What a paste changed: `{field => {before, after}}`.
   defp changes(c, view, clip) do
     before = stored(c, c.to)
@@ -279,6 +291,17 @@ defmodule BarkparkWeb.Studio.DeskDocClipTest do
       assert changed["choice"] == {"b", "a"}
       refute Map.has_key?(changed, "fixed")
       refute Map.has_key?(changed, "hidden")
+    end
+
+    test "a paste of several fields saves once: History gains exactly one revision", c do
+      %{json: json} = copy(c, c.from)
+      view = open(c, c.to)
+      before = revisions(c, c.to)
+
+      changed = changes(c, view, json)
+
+      assert map_size(changed) >= 5
+      assert revisions(c, c.to) == before + 1
     end
 
     test "writes only the schema's own fields: no system key, nothing it does not declare", c do
