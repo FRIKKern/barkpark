@@ -1469,4 +1469,142 @@ defmodule Barkpark.Tasks.CriterionChangedSinceClaimTest do
       assert {:ok, _} = close_done(task, epoch, "alice")
     end
   end
+
+  # ── R4 review: three more ways round the second reader (task-f029755fe1bf75c2) ──
+
+  # The holder amends A -> C under token `t`: [C(amendment by t), B].
+  defp amended_by!(scope, t) do
+    task = new_task!(scope)
+    epoch = claim!(task, scope)
+    amend!(task, "builder", epoch, caller_token_id: t)
+    {task, epoch}
+  end
+
+  defp refused(result) do
+    assert {:error, {:invalid_task_content, %{"acceptance_criteria" => [message]}}} = result
+    message
+  end
+
+  describe "R4 P1-1: a signed record stays with its criterion" do
+    test "C's amendment moved onto B, both words kept: refused, and t still cannot confirm C",
+         %{scope: scope} do
+      t = Ecto.UUID.generate()
+      {task, _epoch} = amended_by!(scope, t)
+      [c, b] = reload(task).content["acceptance_criteria"]
+      moved = [Map.delete(c, "amendments"), Map.put(b, "amendments", c["amendments"])]
+
+      assert refused(doc_door_write(task, scope, moved)) =~ "off the criterion they belong to"
+      assert entry(task, 0)["amendments"] == c["amendments"]
+      assert {:error, :self_confirmation} = confirm(task, "reviewer", @new_c0, caller_token_id: t)
+    end
+
+    test "a confirmation split from its amendment is refused", %{scope: scope} do
+      {task, _epoch} = amended_by!(scope, Ecto.UUID.generate())
+      assert {:ok, _} = confirm(task, "reviewer", @new_c0, caller_token_id: Ecto.UUID.generate())
+      [c, b] = reload(task).content["acceptance_criteria"]
+      split = [Map.delete(c, "confirmations"), Map.put(b, "confirmations", c["confirmations"])]
+
+      assert refused(doc_door_write(task, scope, split)) =~ "off the criterion they belong to"
+    end
+
+    test "whole criteria may move, and a reworded one keeps its records", %{scope: scope} do
+      {task, _epoch} = amended_by!(scope, Ecto.UUID.generate())
+      [c, b] = reload(task).content["acceptance_criteria"]
+
+      assert {:ok, _} = doc_door_write(task, scope, [b, c])
+      assert {:ok, _} = doc_door_write(task, scope, [b, Map.put(c, "criterion", @new_c0 <> "!")])
+    end
+  end
+
+  describe "R4 P1-2: records cannot be hidden by reshaping or leaving out the list" do
+    test "[record] rewritten as a bare record is refused", %{scope: scope} do
+      {task, _epoch} = amended_by!(scope, Ecto.UUID.generate())
+      assert {:ok, _} = confirm(task, "reviewer", @new_c0, caller_token_id: Ecto.UUID.generate())
+
+      for key <- ["amendments", "confirmations"] do
+        criteria =
+          List.update_at(reload(task).content["acceptance_criteria"], 0, fn e ->
+            Map.update!(e, key, &List.last/1)
+          end)
+
+        assert refused(doc_door_write(task, scope, criteria)) =~ "#{key} to something other"
+      end
+    end
+
+    test "criteria left out or null drop the records they carried", %{scope: scope} do
+      {task, _epoch} = amended_by!(scope, Ecto.UUID.generate())
+      doc = reload(task)
+
+      omitted =
+        Content.upsert_document(
+          "task",
+          %{
+            "doc_id" => doc.doc_id,
+            "title" => doc.title,
+            "content" => Map.delete(doc.content, "acceptance_criteria")
+          },
+          @dataset,
+          scope
+        )
+
+      assert refused(omitted) =~ "drops amendments"
+      assert refused(doc_door_write(task, scope, nil)) =~ "drops amendments"
+
+      assert entry(task, 0)["amendments"] ==
+               doc.content["acceptance_criteria"] |> hd() |> Map.get("amendments")
+    end
+  end
+
+  describe "R4 P2-3: a legacy claim with claimed_at set to null keeps its start" do
+    defp null_start!(task, start) do
+      doc = reload(task)
+
+      claim =
+        doc.content["claim"]
+        |> Map.drop(["criterion_digests", "criteria_read_at"])
+        |> Map.merge(%{"claimed_at" => nil, "ts_iso" => start})
+
+      {1, _} =
+        from(d in Document, where: d.id == ^doc.id)
+        |> Repo.update_all(set: [content: Map.put(doc.content, "claim", claim)])
+    end
+
+    test "renewal and pulse record the start the claim had", %{scope: scope} do
+      task = new_task!(scope)
+      claim!(task, scope)
+
+      for renew <- [:claim, :pulse] do
+        start = DateTime.utc_now() |> DateTime.add(-600, :second) |> DateTime.to_iso8601()
+        null_start!(task, start)
+
+        if renew == :claim,
+          do: claim!(task, scope),
+          else: {:ok, _} = Pulse.pulse(task.id, "builder", text: "still on it")
+
+        assert {renew, reload(task).content["claim"]["claimed_at"]} == {renew, start}
+      end
+    end
+
+    test "Bob rewrites, the lease is reaped, Alice reclaims: close needs a reader",
+         %{scope: scope} do
+      bob = Ecto.UUID.generate()
+      task = new_task!(scope)
+      epoch = claim!(task, scope, "alice")
+      start = DateTime.utc_now() |> DateTime.add(-600, :second) |> DateTime.to_iso8601()
+      null_start!(task, start)
+
+      doc_door_rewrite!(task, scope, @new_c0, token_caller(bob, nil))
+      met_as!(task, "alice", epoch, [{@new_c0, 0}, {@c1, 1}])
+
+      Barkpark.Tasks.TtlSweeper.sweep(300)
+      reaped = reload(task).content["claim"]
+      assert {nil, ^start} = {reaped["worker"], reaped["claimed_at"]}
+
+      epoch = claim!(task, scope, "alice")
+      assert {:error, {:amendment_unconfirmed, [0]}} = close_done(task, epoch, "alice")
+      assert {:error, :self_confirmation} = confirm(task, "dave", @new_c0, caller_token_id: bob)
+      assert {:ok, _} = confirm(task, "carol", @new_c0, caller_token_id: Ecto.UUID.generate())
+      assert {:ok, _} = close_done(task, epoch, "alice")
+    end
+  end
 end

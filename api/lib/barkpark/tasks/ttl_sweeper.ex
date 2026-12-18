@@ -510,7 +510,7 @@ defmodule Barkpark.Tasks.TtlSweeper do
       # `ts_iso` overwritten below. With it, and the reaped holder kept while
       # a change is unconfirmed, a reclaim still measures the change against
       # the old baseline, as after a release (task-f029755fe1bf75c2).
-      |> Map.put_new("claimed_at", Map.get(old_claim, "ts_iso"))
+      |> Map.put("claimed_at", Map.get(old_claim, "claimed_at") || Map.get(old_claim, "ts_iso"))
       |> CriteriaReview.release_claim(Map.get(doc.content, "acceptance_criteria"))
       |> Map.put("epoch", new_epoch)
       |> Map.put("ts_iso", ts_iso)

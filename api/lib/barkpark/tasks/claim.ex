@@ -674,7 +674,7 @@ defmodule Barkpark.Tasks.Claim do
       |> Map.put("epoch", next_epoch)
       # The lease start survives the renewal (task-f029755fe1bf75c2); a claim
       # older than the key keeps the start it had until now.
-      |> Map.put_new("claimed_at", Map.get(claim, "ts_iso"))
+      |> Map.put("claimed_at", Map.get(claim, "claimed_at") || Map.get(claim, "ts_iso"))
       |> Map.put("ts_iso", ts_iso)
       # The renewing SESSION overwrites `claim.session`; `session_origin` is
       # left exactly as the original claim wrote it. `session != session_origin`

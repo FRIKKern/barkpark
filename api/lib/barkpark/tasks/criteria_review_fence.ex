@@ -18,8 +18,13 @@ defmodule Barkpark.Tasks.CriteriaReviewFence do
       them), or
     * drops one the row carried: an amendment signs who wrote the words, so a
       write that keeps the words and drops it would hand them to nobody, and
-      the amender could then confirm them under another name. Moving an
-      existing record with its criterion is fine, or
+      the amender could then confirm them under another name. Leaving out
+      the criteria (or sending `null`) drops every record they carried, or
+    * reshapes a `confirmations` or `amendments` list into anything else (a
+      bare record reads as none), or
+    * moves a record off its criterion: the records of a criterion travel
+      with it, so a criterion still worded as before keeps them. Moving or
+      rewording a whole criterion, records and all, is fine, or
     * changes the claim's `criterion_digests`, `criteria_read_at`,
       `claimed_at` or `baseline_holders` (only `bp task claim`, its renewals
       and `bp task release` write them). On the
@@ -38,6 +43,7 @@ defmodule Barkpark.Tasks.CriteriaReviewFence do
 
   alias Barkpark.Content
   alias Barkpark.Content.{Document, DraftId}
+  alias Barkpark.Tasks.CriteriaReview
 
   @record_keys ~w(confirmations amendments)
   @claim_keys ~w(criterion_digests criteria_read_at claimed_at baseline_holders)
@@ -67,12 +73,21 @@ defmodule Barkpark.Tasks.CriteriaReviewFence do
   def check(_type, _attrs, _dataset, _doc_id, _prev_doc, _opts), do: :ok
 
   defp verdict(was, now, same_row?) do
+    {before, after_write} = {criteria(was), criteria(now)}
+
     cond do
-      (minted = changed_records(was, now, :minted)) != [] ->
+      (malformed = malformed_records(now)) != [] ->
+        {:error,
+         {:invalid_task_content, %{"acceptance_criteria" => [malformed_message(malformed)]}}}
+
+      (minted = changed_records(after_write, before)) != [] ->
         {:error, {:invalid_task_content, %{"acceptance_criteria" => [minted_message(minted)]}}}
 
-      (dropped = changed_records(was, now, :dropped)) != [] ->
+      (dropped = changed_records(before, after_write)) != [] ->
         {:error, {:invalid_task_content, %{"acceptance_criteria" => [dropped_message(dropped)]}}}
+
+      detached?(before, after_write) ->
+        {:error, {:invalid_task_content, %{"acceptance_criteria" => [detached_message()]}}}
 
       (moved = moved_claim_keys(was, now, same_row?)) != [] ->
         {:error, {:invalid_task_content, %{"claim" => [moved_message(moved)]}}}
@@ -82,43 +97,71 @@ defmodule Barkpark.Tasks.CriteriaReviewFence do
     end
   end
 
-  # The record keys under which `now` carries a record `was` did not
-  # (`:minted`), or `was` carries one `now` does not (`:dropped`), counted as a
-  # multiset across the whole list (an existing record may move with its
-  # criterion; a copy of one is a new record).
-  defp changed_records(was, now, direction) do
-    case Map.get(now, "acceptance_criteria") do
-      list when is_list(list) ->
-        Enum.filter(@record_keys, fn key ->
-          before = records(Map.get(was, "acceptance_criteria"), key) |> Enum.frequencies()
-          after_write = list |> records(key) |> Enum.frequencies()
-
-          {more, fewer} =
-            if direction == :minted, do: {after_write, before}, else: {before, after_write}
-
-          Enum.any?(more, fn {record, n} -> n > Map.get(fewer, record, 0) end)
-        end)
-
-      _ ->
-        []
+  # The criteria entries a write leaves. A body with no list (the key left
+  # out, `null`, anything else) leaves none, so every record the row carried
+  # counts as dropped.
+  defp criteria(content) do
+    case Map.get(content, "acceptance_criteria") do
+      list when is_list(list) -> Enum.filter(list, &is_map/1)
+      _ -> []
     end
   end
 
-  defp records(list, key) when is_list(list) do
-    Enum.flat_map(list, fn
-      %{} = entry ->
-        case Map.get(entry, key) do
-          l when is_list(l) -> Enum.map(l, &stringify/1)
-          nil -> []
-          other -> [other]
-        end
+  # A record container that is not a list: `AmendmentConfirmation` reads it as
+  # no records at all, so `[record]` rewritten as a bare `record` would hide it.
+  defp malformed_records(now) do
+    entries = criteria(now)
 
-      _ ->
-        []
+    Enum.filter(@record_keys, fn key ->
+      Enum.any?(entries, fn entry -> not (is_list(entry[key]) or is_nil(entry[key])) end)
     end)
   end
 
-  defp records(_list, _key), do: []
+  # The record keys under which `more` carries a record `fewer` does not,
+  # counted as a multiset across the whole list (a copy of a record is a new
+  # record). Where each record sits is `detached?/2`'s business.
+  defp changed_records(more, fewer) do
+    Enum.filter(@record_keys, fn key ->
+      fewer_n = fewer |> Enum.flat_map(&records(&1, key)) |> Enum.frequencies()
+
+      more
+      |> Enum.flat_map(&records(&1, key))
+      |> Enum.frequencies()
+      |> Enum.any?(fn {record, n} -> n > Map.get(fewer_n, record, 0) end)
+    end)
+  end
+
+  defp records(entry, key) do
+    case Map.get(entry, key) do
+      l when is_list(l) -> Enum.map(l, &stringify/1)
+      _ -> []
+    end
+  end
+
+  # A criterion's records travel as one bundle with it. A bundle kept under
+  # the same words is in place; one now under other words means its criterion
+  # was reworded, and then its old words cannot all still be there: moving C's
+  # amendment onto B while C and B both keep their words would sign B's words
+  # with C's writer and leave C unsigned. Whole criteria may move in the list.
+  defp detached?(before, after_write) do
+    {was, now} = {signed(before), signed(after_write)}
+    {was_left, now_left} = {was -- now, now -- was}
+    {words_was, words_now} = {words(before), words(after_write)}
+
+    Enum.sort(Enum.map(was_left, &elem(&1, 1))) != Enum.sort(Enum.map(now_left, &elem(&1, 1))) or
+      was_left
+      |> Enum.frequencies_by(&elem(&1, 0))
+      |> Enum.any?(fn {w, n} -> n + Map.get(words_now, w, 0) > Map.get(words_was, w, 0) end)
+  end
+
+  defp signed(entries) do
+    for entry <- entries,
+        bundle = {records(entry, "amendments"), records(entry, "confirmations")},
+        bundle != {[], []},
+        do: {CriteriaReview.digest(entry["criterion"]), bundle}
+  end
+
+  defp words(entries), do: Enum.frequencies_by(entries, &CriteriaReview.digest(&1["criterion"]))
 
   # On the row itself the keys must survive the write. A draft beside a
   # claimed published row may carry no claim at all (the publish door judges
@@ -185,6 +228,20 @@ defmodule Barkpark.Tasks.CriteriaReviewFence do
       "records say who rewrote a criterion and who read the new words, and a done close " <>
       "trusts them, so a write cannot remove them. Carry the existing records verbatim " <>
       "and send the criteria again."
+  end
+
+  defp malformed_message(keys) do
+    "this write sets #{Enum.join(keys, " and ")} to something other than a list. A " <>
+      "criterion's records are a list, and anything else reads as no records at all, so " <>
+      "a write cannot reshape them. Carry the existing records verbatim and send the " <>
+      "criteria again."
+  end
+
+  defp detached_message do
+    "this write moves amendments or confirmations off the criterion they belong to. " <>
+      "Those records say who rewrote that criterion and who read its words, so they " <>
+      "stay with it: move or reword the whole criterion, records and all, and send the " <>
+      "criteria again."
   end
 
   defp moved_message(keys) do
