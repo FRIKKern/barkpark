@@ -1187,7 +1187,7 @@ defmodule BarkparkWeb.Studio.DeskLive do
       <LeaveGuard.dialog :if={@desk_leave} id="dk-leave-dialog" leave={@desk_leave} message={LeaveGuard.message(assigns)} />
     </div>
     <%!-- The navbar's Create new (J37): its button is the layout's. --%>
-    <NewDocMenu.picker picks={NewDocMenu.picks(@desk.new)} />
+    <NewDocMenu.picker picks={NewDocMenu.picks(@desk.new, assigns)} />
     <%!-- The presence profile (the display name and colour others see):
           the navbar's own pill and the drawer's "Your profile" open it, with
           a document open or not. The hosted editor's shell leaves its own

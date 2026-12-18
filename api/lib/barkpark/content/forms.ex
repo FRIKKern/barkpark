@@ -1630,6 +1630,10 @@ defmodule Barkpark.Content.Forms do
     end
   end
 
+  # `:admit_new_row` rides in `write_opts` to the writer, which runs it on
+  # the insert itself: `current` above can be a draft a publish (which takes
+  # no `PatchLock`) removes before the writer reads the row and inserts.
+
   # `:saved_over` (task-2f3af2d2f7f56811): the named top-level fields as the
   # row this attempt merged onto, and so the write landed over, held them.
   defp saved_over(doc, _current, []), do: doc
