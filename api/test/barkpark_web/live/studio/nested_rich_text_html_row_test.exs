@@ -15,6 +15,7 @@ defmodule BarkparkWeb.Studio.NestedRichTextHtmlRowTest do
   alias Barkpark.Content
   alias Barkpark.Tenancy
   alias Barkpark.Tenancy.Auth, as: TenancyAuth
+  alias BarkparkWeb.EditorPost
 
   @dataset "production"
 
@@ -122,7 +123,8 @@ defmodule BarkparkWeb.Studio.NestedRichTextHtmlRowTest do
 
   test "a save of the row's own richText leaves the row and its editor in place", %{
     conn: conn,
-    path: path
+    path: path,
+    scope: scope
   } do
     {:ok, view, html} = live(conn, path)
     row = one(html, "details.bp-array-item")
@@ -148,6 +150,11 @@ defmodule BarkparkWeb.Studio.NestedRichTextHtmlRowTest do
     assert attr(one(saved, @wrap), "id") == attr(wrap, "id")
     assert has_element?(view, "#{@wrap} bp-rich-text-editor")
     refute has_element?(view, ~s(#{@body} input[type="text"]))
+
+    # The edit was saved, not turned away.
+    {:ok, draft} = Content.get_document("drafts.page-1", "htmlRowPage", @dataset, scope)
+    assert [%{"_key" => "row0c0de0001", "body" => body}] = draft.content["sections"]
+    assert words(body) == ["Synthetic words, then strong ones. More."]
   end
 
   test "an untouched HTML string saves as stored when another field of the row is edited", %{
@@ -167,5 +174,135 @@ defmodule BarkparkWeb.Studio.NestedRichTextHtmlRowTest do
 
     {:ok, draft} = Content.get_document("drafts.page-1", "htmlRowPage", @dataset, scope)
     assert [%{"heading" => "Renamed", "body" => @stored_html}] = draft.content["sections"]
+  end
+
+  # Another writer (a `/v1` write, an import) replaces the row's body.
+  defp written(scope, body) do
+    rows_written(scope, [
+      %{
+        "_key" => "row0c0de0001",
+        "_type" => "htmlRowSection",
+        "heading" => "First",
+        "body" => body
+      }
+    ])
+  end
+
+  defp rows_written(scope, rows) do
+    content = %{"title" => "Page", "sections" => rows}
+
+    {:ok, _} =
+      Content.upsert_document(
+        "htmlRowPage",
+        %{"doc_id" => "drafts.page-1", "title" => "Page", "content" => content},
+        @dataset,
+        Keyword.put(scope, :source, :api)
+      )
+  end
+
+  defp words(blocks) when is_list(blocks),
+    do: for(%{"children" => cs} <- blocks, do: Enum.map_join(cs, & &1["text"]))
+
+  defp words(html) when is_binary(html),
+    do: html |> Barkpark.Content.PortableText.from_html() |> words()
+
+  # The value the page is sent for the row's body: the page puts it into
+  # the editor and its hidden input (`bp-rt-remote.js`).
+  defp pushed(view) do
+    assert_push_event(view, "bp:rt-remote", %{values: %{@name => %{html: html}}}, 3_000)
+    html
+  end
+
+  defp drain(view) do
+    {ref, _, _} = view.proxy
+
+    receive do
+      {^ref, {:push_event, _, _}} -> drain(view)
+    after
+      300 -> :ok
+    end
+  end
+
+  @replaced ~s(<p class="lead">Replaced by <em>another writer</em>.</p>)
+  @blocks [
+    %{
+      "_key" => "blk0c0de0001",
+      "_type" => "block",
+      "style" => "normal",
+      "markDefs" => [],
+      "children" => [
+        %{"_key" => "spn0c0de0001", "_type" => "span", "marks" => [], "text" => "Now blocks."}
+      ]
+    }
+  ]
+
+  test "another writer's HTML string over the row's HTML string reaches its open editor", %{
+    conn: conn,
+    path: path,
+    scope: scope
+  } do
+    {:ok, view, html} = live(conn, path)
+    wrap = attr(one(html, @wrap), "id")
+    drain(view)
+
+    written(scope, @replaced)
+
+    assert pushed(view) =~ "<em>another writer</em>"
+    # Sent in place: the editor A may be typing in is not remounted.
+    assert attr(one(render(view), @wrap), "id") == wrap
+  end
+
+  test "another writer's blocks over the row's HTML string reach its open editor", %{
+    conn: conn,
+    path: path,
+    scope: scope
+  } do
+    {:ok, view, html} = live(conn, path)
+    wrap = attr(one(html, @wrap), "id")
+    drain(view)
+
+    written(scope, @blocks)
+
+    assert pushed(view) =~ "Now blocks."
+    assert attr(one(render(view), @wrap), "id") == wrap
+  end
+
+  # Two keyless rows: a keyless row's editor id names its index, so only the
+  # row mount count (`RowMounts`) tells the page another row sits there now.
+  for {label, body, shown} <- [
+        {"an HTML string", @replaced, "another writer"},
+        {"blocks", @blocks, "Now blocks."}
+      ] do
+    test "A removes a keyless HTML-string row; the row moved up with #{label} is drawn anew", %{
+      conn: conn,
+      path: path,
+      scope: scope
+    } do
+      rows_written(scope, [
+        %{"_type" => "htmlRowSection", "heading" => "First", "body" => @stored_html},
+        %{
+          "_type" => "htmlRowSection",
+          "heading" => "Second",
+          "body" => unquote(Macro.escape(body))
+        }
+      ])
+
+      {:ok, view, html} = live(conn, path)
+      wrap = attr(one(html, @wrap), "id")
+
+      later =
+        EditorPost.press(view, "array_op", %{
+          "action" => "remove_row",
+          "field" => "sections",
+          "path" => "doc[sections]",
+          "index" => "0"
+        })
+
+      # A new wrapper id: the page mounts a new editor at index 0, with the
+      # row now there in it and in its hidden input, not the removed one's.
+      refute attr(one(later, @wrap), "id") == wrap
+      assert attr(one(later, "#{@wrap} bp-rich-text-editor"), "value") =~ unquote(shown)
+      assert attr(one(later, ~s(#{@wrap} input[name="#{@name}"])), "value") =~ unquote(shown)
+    end
   end
 end

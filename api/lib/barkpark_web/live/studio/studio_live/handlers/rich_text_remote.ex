@@ -41,6 +41,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote do
   import Phoenix.LiveView, only: [push_event: 3]
 
   alias Barkpark.Content.Forms.HtmlBody
+  alias Barkpark.Content.LegacyRichHtml
   alias Barkpark.Content.PortableText
   alias Barkpark.Content.PortableTextMerge
   alias BarkparkWeb.Studio.StudioLive.Handlers.HeldFields
@@ -639,7 +640,12 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote do
   differ only in keys (A's post, rebuilt with new keys) draw the same.
   """
   def drawn(value) do
-    if PortableText.value?(value), do: value |> canon() |> PortableText.to_html(), else: ""
+    cond do
+      PortableText.value?(value) -> value |> canon() |> PortableText.to_html()
+      # A stored HTML string, as its editor draws it (`CompositeField`, #26099).
+      is_binary(value) -> LegacyRichHtml.for_editor(value)
+      true -> ""
+    end
   end
 
   @doc "Each rich text path inside an object or a row whose drawn value changed."
@@ -667,7 +673,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote do
 
   # `inside?`: a top-level rich text is not this module's.
   defp walk(%{"type" => "richText"}, path, old, new, {true, mode}) do
-    if drawable?(old) and drawable?(new) and (mode == :all or drawn(old) != drawn(new)),
+    if drawable?(old) and drawable?(new) and (mode == :all or changed?(old, new)),
       do: [{path, old, new}],
       else: []
   end
@@ -702,6 +708,14 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote do
 
   defp walk(_field, _path, _old, _new, _inside?), do: []
 
+  # A stored HTML string is posted as stored (`CompositeField`), so any change
+  # of its bytes is one, even markup its editor does not draw (a class): the
+  # page's hidden input must not keep the old string (#26099).
+  defp changed?(old, new) when is_binary(old) or is_binary(new),
+    do: old !== new and not (old in [nil, "", []] and new in [nil, "", []])
+
+  defp changed?(old, new), do: drawn(old) != drawn(new)
+
   defp fields(fields, path, old, new, mode) do
     Enum.flat_map(fields, fn
       %{"name" => sub} = field when is_binary(sub) ->
@@ -717,7 +731,8 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote do
     Enum.find(of, &(is_map(&1) and (&1["name"] == type or (is_nil(type) and length(of) == 1))))
   end
 
-  defp drawable?(value), do: value in [nil, "", []] or PortableText.value?(value)
+  # An HTML string opens in the editor too (`CompositeField`, #26099).
+  defp drawable?(value), do: value in [nil, []] or is_binary(value) or PortableText.value?(value)
 
   # Keys by position: block `b0`, its spans `b0s0` and defs `b0m0`, each
   # mark that names a def renamed with it.
@@ -772,11 +787,18 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote do
   defp rekey(%{"_key" => _} = map, k), do: Map.put(map, "_key", k)
   defp rekey(map, _k), do: map
 
+  # As the first paint draws it (`CompositeField.drawn_html/1`).
   defp html(value) do
-    if PortableText.value?(value), do: PortableText.to_html(value), else: ""
+    cond do
+      PortableText.value?(value) -> PortableText.to_html(value)
+      is_binary(value) -> LegacyRichHtml.for_editor(value)
+      true -> ""
+    end
   end
 
   defp list(value) when is_list(value), do: value
+  # A stored HTML string merges as the blocks its editor reads it as.
+  defp list(value) when is_binary(value), do: HtmlBody.blocks(value)
   defp list(_value), do: []
 
   # From the clock, as `RemoteValues` numbers its values: a page that rejoins
