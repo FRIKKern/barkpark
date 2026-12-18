@@ -16,62 +16,71 @@
 #   bash scripts/landed-open-report.test.sh
 
 set -uo pipefail
+. "$(dirname "${BASH_SOURCE[0]}")/lib/harness.sh"
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SH="$ROOT/scripts/landed-open-report.sh"
 PY="$ROOT/scripts/lib/landed_open_report.py"
 
-WORK="$(mktemp -d -t landed-open-report-test.XXXXXX)"
-trap 'rm -rf "$WORK"' EXIT
-FAIL=0
-PASS=0
+harness_tmpdir landed-open-report-test || exit 1
+WORK="$TMP"
 
 # $1 label · $2 file-under-scratch (sh|py) · $3 anchor · $4 replacement
 mutate_must_red() {
   local label="$1" which="$2" anchor="$3" repl="$4"
-  local dir="$WORK/m$$RANDOM"
-  mkdir -p "$dir/scripts/lib"
-  cp "$SH" "$dir/scripts/landed-open-report.sh"
-  cp "$PY" "$dir/scripts/lib/landed_open_report.py"
+  local dir orig="$SH"
+  # A scratch copy that cannot be built is a harness defect, never a catch.
+  dir="$(mktemp -d "$WORK/m.XXXXXX")" && [ -d "$dir" ] &&
+    mkdir -p "$dir/scripts/lib" &&
+    cp "$SH" "$dir/scripts/landed-open-report.sh" &&
+    cp "$PY" "$dir/scripts/lib/landed_open_report.py" \
+    || { bad "HARNESS [$label]: could not build the scratch copy"; return; }
   local target="$dir/scripts/landed-open-report.sh"
-  [ "$which" = "py" ] && target="$dir/scripts/lib/landed_open_report.py"
+  if [ "$which" = "py" ]; then target="$dir/scripts/lib/landed_open_report.py"; orig="$PY"; fi
 
   # THE MUTATION MUST HAVE APPLIED. Count the anchor and diff the result;
   # a zero-hit or multi-hit anchor is a harness defect, not a caught bug.
   local hits
   hits="$(python3 -c 'import sys;print(open(sys.argv[1]).read().count(sys.argv[2]))' "$target" "$anchor")"
   if [ "$hits" != "1" ]; then
-    echo "HARNESS FAIL [$label]: anchor matched $hits times, want exactly 1"
-    FAIL=$((FAIL + 1)); return
+    bad "HARNESS [$label]: anchor matched $hits times, want exactly 1"
+    return
   fi
-  python3 -c '
+  if ! python3 -c '
 import sys
 p,a,r=sys.argv[1],sys.argv[2],sys.argv[3]
 s=open(p).read()
 open(p,"w").write(s.replace(a,r,1))
-' "$target" "$anchor" "$repl"
-  if cmp -s "$target" "${SH}" && [ "$which" = "sh" ]; then
-    echo "HARNESS FAIL [$label]: mutation left the file byte-identical"
-    FAIL=$((FAIL + 1)); return
+' "$target" "$anchor" "$repl"; then
+    bad "HARNESS [$label]: could not write the mutation"
+    return
+  fi
+  # cmp: 0 = identical (the mutation did nothing), 1 = differs, >1 = cmp failed.
+  local cmp_rc=0
+  cmp -s "$target" "$orig" || cmp_rc=$?
+  if [ "$cmp_rc" -eq 0 ]; then
+    bad "HARNESS [$label]: mutation left the file byte-identical"
+    return
+  elif [ "$cmp_rc" -gt 1 ]; then
+    bad "HARNESS [$label]: cmp could not compare the mutation (rc $cmp_rc)"
+    return
   fi
 
   local out rc
   out="$(bash "$dir/scripts/landed-open-report.sh" --selftest 2>&1)"; rc=$?
   if [ "$rc" -eq 0 ]; then
-    echo "FAIL [$label]: the selftest stayed GREEN with this arm broken — the assertion is not load-bearing"
-    FAIL=$((FAIL + 1))
+    printf '%s\n' "$out" | sed 's/^/      /' >&2
+    bad "[$label]: the selftest stayed GREEN with this arm broken — the assertion is not load-bearing"
   else
-    PASS=$((PASS + 1))
-    echo "ok   [$label] selftest went red (exit $rc)"
+    ok "[$label] selftest went red (exit $rc)"
   fi
 }
 
 # 0. The unmutated pair must be GREEN, or every red below is meaningless.
 if ! bash "$SH" --selftest >/dev/null 2>&1; then
-  echo "HARNESS FAIL: the UNMUTATED selftest is already red. Nothing below proves anything."
-  exit 1
+  bad "HARNESS: the UNMUTATED selftest is already red. Nothing below proves anything."
+  harness_finish "landed-open-report.test.sh"
 fi
-echo "ok   [baseline] unmutated selftest is green"
-PASS=$((PASS + 1))
+ok "[baseline] unmutated selftest is green"
 
 # 1. THE LIVE FILTER. If every landed row counts as live, done rows leak into
 #    the debt list and the report becomes a changelog.
@@ -147,9 +156,4 @@ mutate_must_red "no-overlap-absent-verdict" py \
         return "none"'
 
 echo
-if [ "$FAIL" -eq 0 ]; then
-  echo "landed-open-report.test.sh: $PASS/$PASS mutations caught — every assertion is load-bearing"
-  exit 0
-fi
-echo "landed-open-report.test.sh: $FAIL of $((PASS + FAIL)) arms are NOT load-bearing"
-exit 1
+harness_finish "landed-open-report.test.sh"

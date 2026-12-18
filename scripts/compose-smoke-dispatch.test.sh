@@ -25,16 +25,16 @@
 # env-census has its own proof. It says only that a change to a file the census
 # reads can reach the census.
 set -uo pipefail
+. "$(dirname "${BASH_SOURCE[0]}")/lib/harness.sh"
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/.." && pwd)"
 WF="${COMPOSE_SMOKE_WF:-$ROOT/.github/workflows/lane-gates.yml}"  # Compose smoke's host since PR F
 CENSUS="${COMPOSE_SMOKE_CENSUS:-$ROOT/scripts/env-census.py}"
 
-pass=0; fail=0
 check() { # check <label> <expected> <actual>
-  if [ "$2" = "$3" ]; then pass=$((pass+1)); printf 'ok   %-58s (%s)\n' "$1" "$3"
-  else fail=$((fail+1)); printf 'FAIL %-58s want %s got %s\n' "$1" "$2" "$3"; fi
+  if [ "$2" = "$3" ]; then ok "$(printf '%-58s (%s)' "$1" "$3")"
+  else bad "$(printf '%-58s want %s got %s' "$1" "$2" "$3")"; fi
 }
 
 [ -r "$WF" ] || { echo "FAIL: cannot read $WF" >&2; exit 2; }
@@ -178,5 +178,4 @@ else
 fi
 echo ""
 echo "---"
-echo "compose-smoke dispatcher: $pass passed, $fail failed"
-[ "$fail" = 0 ]
+harness_finish "compose-smoke dispatcher"
