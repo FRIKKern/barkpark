@@ -57,9 +57,10 @@ cd "$TMP/work" || exit 2
 # Isolate early scenarios (cases 1-4b) from the host's real bp/make binaries.
 EARLY_BIN="$TMP/early-bin"
 mkdir -p "$EARLY_BIN" || fixture_failed "early bin"
-cat > "$EARLY_BIN/bp" <<'EOF' || fixture_failed "early fake bp"
+EARLY_SHA="$(git -C "$TMP/work" rev-parse HEAD)" || fixture_failed "early head"
+cat > "$EARLY_BIN/bp" <<EOF || fixture_failed "early fake bp"
 #!/bin/sh
-[ "$1" = version ] && { printf '{"cli_version":"fixture","commit":"early-stub"}\n'; exit 0; }
+[ "\$1" = version ] && { printf '{"cli_version":"fixture","commit":"$EARLY_SHA"}\n'; exit 0; }
 exit 0
 EOF
 cat > "$EARLY_BIN/make" <<'EOF' || fixture_failed "early fake make"
@@ -84,7 +85,7 @@ check "  ...and names both branches"            1 "$(grep -c "not the expected '
 check "  ...and says nothing was changed"       1 "$(grep -c 'Nothing has been changed' "$TMP/out.txt" | awk '{print ($1>0)?1:0}')"
 # NON-VACUITY: the SAME env var, set correctly, must NOT refuse.
 got="$(run env BP_EXPECT_BRANCH=main)"
-check "matching expected-branch does NOT refuse" 1 "$([ "$got" != "rc=2" ] && echo 1 || echo 0)"
+check "matching expected-branch does NOT refuse" "rc=0" "$got"
 
 echo ""
 echo "== 2. the dirty-tree refusal — never autostash into a shared stack =="
@@ -111,7 +112,7 @@ echo ""
 echo "== 4. NON-VACUITY — a clean, correctly-bound tree still pulls =="
 # Without this, a script that refused unconditionally would pass every case above.
 got="$(run env BP_EXPECT_BRANCH=main)"
-check "clean tree does NOT refuse"              1 "$([ "$got" != "rc=2" ] && echo 1 || echo 0)"
+check "clean tree does NOT refuse"              "rc=0" "$got"
 check "  ...and announces branch AND upstream"  1 "$(grep -cE '>> Pulling main from ' "$TMP/out.txt" | awk '{print ($1>0)?1:0}')"
 
 echo ""
@@ -121,7 +122,7 @@ echo "== 4b. an UNTRACKED file must NOT block the pull =="
 # ?? file can appear in your tree unbidden.
 printf 'scratch\n' > "$TMP/work/untracked.txt" || fixture_failed "untracked file"
 got="$(run env BP_EXPECT_BRANCH=main)"
-check "untracked file does NOT refuse"          1 "$([ "$got" != "rc=2" ] && echo 1 || echo 0)"
+check "untracked file does NOT refuse"          "rc=0" "$got"
 check "  ...and the untracked file survives"    1 "$([ -f "$TMP/work/untracked.txt" ] && echo 1 || echo 0)"
 rm -f "$TMP/work/untracked.txt" || fixture_failed "untracked cleanup"
 
