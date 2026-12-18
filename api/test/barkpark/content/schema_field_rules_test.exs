@@ -375,5 +375,36 @@ defmodule Barkpark.Content.SchemaFieldRulesTest do
       assert Fieldsets.folds?(hd(fieldsets)["options"])
       refute Fieldsets.open?(hd(fieldsets)["options"])
     end
+
+    test "changing kind from object to document revalidates existing top-level parent-scoped hidden and readOnly" do
+      for key <- ["hidden", "readOnly"] do
+        existing = %SchemaDefinition{
+          name: "card_#{key}",
+          title: "Card",
+          kind: "object",
+          fields: [
+            %{"name" => "kind", "type" => "string"},
+            %{
+              "name" => "detail",
+              "type" => "string",
+              key => %{"field" => "kind", "operator" => "eq", "value" => "x", "scope" => "parent"}
+            }
+          ]
+        }
+
+        cs = SchemaDefinition.changeset(existing, %{"kind" => "document"})
+        refute cs.valid?
+
+        assert Enum.any?(Keyword.get_values(cs.errors, :fields), fn {msg, _} ->
+                 msg =~ "parent"
+               end)
+      end
+    end
+
+    test "atom-keyed invalid pattern is refused by FieldRulesCheck" do
+      fields = [%{name: "code", type: "string", validation: %{pattern: "["}}]
+      problems = Barkpark.Content.SchemaDefinition.FieldRulesCheck.problems(fields, false)
+      assert Enum.any?(problems, &(&1 =~ ~s("code": validation "pattern")))
+    end
   end
 end

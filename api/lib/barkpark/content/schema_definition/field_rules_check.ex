@@ -79,7 +79,13 @@ defmodule Barkpark.Content.SchemaDefinition.FieldRulesCheck do
     do: Enum.flat_map(rules, &pattern_problems(&1, path))
 
   defp pattern_problems(%{} = rules, path) do
-    case Map.fetch(rules, "pattern") do
+    pattern_entry =
+      case Map.fetch(rules, "pattern") do
+        {:ok, _} = hit -> hit
+        :error -> Map.fetch(rules, :pattern)
+      end
+
+    case pattern_entry do
       {:ok, nil} ->
         []
 

@@ -356,8 +356,11 @@ defmodule Barkpark.Content.SchemaDefinition do
   # CHANGED `fields` list is checked, so an unrelated update to an old row is
   # never blocked.
   defp validate_field_rules(changeset) do
-    case get_change(changeset, :fields) do
-      fields when is_list(fields) ->
+    fields_changed? = is_list(get_change(changeset, :fields))
+    kind_to_document? = get_change(changeset, :kind) == "document"
+
+    case {fields_changed? or kind_to_document?, get_field(changeset, :fields)} do
+      {true, fields} when is_list(fields) ->
         nested? = get_field(changeset, :kind) == "object"
 
         fields
