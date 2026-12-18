@@ -33,7 +33,7 @@ defmodule Barkpark.Groq do
   half of it document tags collapse into their type tags.
   """
 
-  alias Barkpark.Groq.{DocumentSource, LimitError, Parser, Slots, SyncTag}
+  alias Barkpark.Groq.{DocumentSource, LimitError, Parser, ResultCache, Slots, SyncTag}
 
   @type query_error ::
           {:parse, %{description: String.t(), start: non_neg_integer(), end: non_neg_integer()}}
@@ -53,7 +53,8 @@ defmodule Barkpark.Groq do
 
   Returns `{:ok, %{result_json: iodata, sync_tags: [String.t()]}}`, plus
   `:source_map` when asked; the result is already JSON-encoded because its
-  size is checked on the encoded form.
+  size is checked on the encoded form. A repeated query may be answered from
+  `Barkpark.Groq.ResultCache` until a document its sync tags name is written.
   """
   @spec query(String.t(), map(), keyword()) ::
           {:ok,
@@ -70,10 +71,42 @@ defmodule Barkpark.Groq do
       {:error, {:limit, "the query is #{byte_size(query)} bytes; the limit is #{max_query}"}}
     else
       with {:ok, tree} <- parse(query, params) do
-        run(tree, opts)
+        cached_run(tree, ResultCache.key(query, params, opts), opts)
       end
     end
   end
+
+  # gh-23088: a repeated query is answered from `Barkpark.Groq.ResultCache`
+  # until a document its sync tags name is written.
+  defp cached_run(tree, nil, opts) do
+    ResultCache.emit(:bypass)
+    tree |> run(opts) |> drop_volatile()
+  end
+
+  defp cached_run(tree, key, opts) do
+    case ResultCache.get(key) do
+      {:ok, out} ->
+        ResultCache.emit(:hit)
+        {:ok, out}
+
+      :miss ->
+        ResultCache.emit(:miss)
+        generation = ResultCache.begin(key)
+
+        case run(tree, opts) do
+          {:ok, %{volatile: false, sync_tags: tags} = out} ->
+            out = Map.delete(out, :volatile)
+            ResultCache.put(key, generation, out, tags)
+            {:ok, out}
+
+          outcome ->
+            drop_volatile(outcome)
+        end
+    end
+  end
+
+  defp drop_volatile({:ok, out}), do: {:ok, Map.delete(out, :volatile)}
+  defp drop_volatile(outcome), do: outcome
 
   defp parse(query, params) do
     case Parser.parse(query, params) do
@@ -204,7 +237,12 @@ defmodule Barkpark.Groq do
        {:limit,
         "the result is #{size} bytes; the limit is #{max_result}. Project fewer fields or slice the result."}}
     else
-      {:ok, %{result_json: json, sync_tags: sync_tags(dataset, touched, project)}}
+      {:ok,
+       %{
+         result_json: json,
+         sync_tags: sync_tags(dataset, touched, project),
+         volatile: Map.get(touched, :volatile, false)
+       }}
     end
   end
 

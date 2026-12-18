@@ -409,6 +409,10 @@ config :barkpark, studio_connect_handoff: false
 # turns it on.
 config :barkpark, type_census_cache: false
 
+# OFF in test for the same reason: a GROQ result kept across tests would
+# outlive its sandbox. `groq_result_cache_test.exs` turns it on.
+config :barkpark, groq_result_cache: false
+
 # Dedup candidate-fetch EXIT SEAM (Barkpark.Dedup.ScanSeam). Compiles a
 # one-verb (`exit/1`) fault injector into the candidate fetch of BOTH dedup
 # surfaces so the `catch :exit` arm — pool-checkout death, which arrives as an

@@ -139,15 +139,25 @@ defmodule Barkpark.Groq.DocumentSource do
   """
   @spec run(tuple(), map(), keyword()) ::
           {{:ok, term()} | {:error, String.t()},
-           %{ids: MapSet.t(), types: MapSet.t(), id_types: %{String.t() => String.t()}}}
+           %{
+             ids: MapSet.t(),
+             types: MapSet.t(),
+             id_types: %{String.t() => String.t()},
+             untyped: boolean(),
+             volatile: boolean()
+           }}
   def run(tree, state, eval_opts) do
     Process.put(:groq_src_loaded, 0)
 
+    # `volatile`: the result read something a document announcement does not
+    # cover (media files, view counts), so `Barkpark.Groq.ResultCache` must
+    # not keep it.
     Process.put(:groq_src_touched, %{
       ids: MapSet.new(),
       types: MapSet.new(),
       id_types: %{},
-      untyped: false
+      untyped: false,
+      volatile: state.views
     })
 
     result = run_rounds(tree, state, eval_opts, 1)
@@ -462,6 +472,8 @@ defmodule Barkpark.Groq.DocumentSource do
   # stored document wins as it is.
   defp with_asset(state, id, doc) do
     if asset_target?(id, doc) do
+      touch_volatile()
+
       case Process.get({:groq_src_asset, id}) do
         nil ->
           if Process.get(:groq_src_mode) == :direct do
@@ -1924,6 +1936,7 @@ defmodule Barkpark.Groq.DocumentSource do
     else
       stored = MapSet.new(docs, & &1["_id"])
       touch_type("mediaAsset")
+      touch_volatile()
 
       state
       |> virtual_asset_list(wanted)
@@ -1993,6 +2006,13 @@ defmodule Barkpark.Groq.DocumentSource do
 
   defp touch_scope(nil, nil), do: touch_untyped()
   defp touch_scope(types, nil), do: Enum.each(types, &touch_type/1)
+
+  defp touch_volatile do
+    case Process.get(:groq_src_touched) do
+      %{} = touched -> Process.put(:groq_src_touched, Map.put(touched, :volatile, true))
+      _ -> :ok
+    end
+  end
 
   defp touch_untyped do
     Process.put(:groq_src_touched, %{Process.get(:groq_src_touched) | untyped: true})
