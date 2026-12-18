@@ -88,20 +88,6 @@ defmodule Barkpark.Tasks.AmendmentConfirmation do
   def self_amended_met(_list, _worker), do: []
 
   @doc """
-  The last amender when their amendment wrote the criterion's CURRENT words,
-  else `nil` (`current_amendment/1`). A worker whose wording was later
-  overwritten is not the writer of the words a confirmation reads
-  (task-f029755fe1bf75c2).
-  """
-  @spec current_amender(term()) :: String.t() | nil
-  def current_amender(entry) do
-    case current_amendment(entry) do
-      %{"worker" => amender} -> amender
-      _ -> nil
-    end
-  end
-
-  @doc """
   The last amendment record when it wrote the criterion's CURRENT words, else
   `nil`. A record carrying `criterion_digest` must match the words; an older
   record without one counts unless a later write replaced its words — the
