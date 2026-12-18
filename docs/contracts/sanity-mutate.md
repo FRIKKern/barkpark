@@ -11,7 +11,7 @@
 | `patch` | patches published `x`; 404 if missing | 409 |
 | `delete` | deletes `x`; a missing id (bare or `drafts.`) is a noop, no result row | unpublishes `x`, the draft stays |
 
-On `/v1` a `delete` with `ifExists: true` gets the same noop for a missing id; without it the 404 rolls the batch back. Sanity would write past a draft twin; here the write is refused with a 409 naming it, so no write discards a draft the client did not name. `patch` and `delete` may omit `type`. `autoGenerateArrayKeys=true` gives keyless array objects in writes a random `_key`. A `patch` takes Sanity's `diffMatchPatch` (`{path: patch_toText}` on a string; UTF-8 offsets, each a hint the context corrects, fuzzy match as @sanity/diff-match-patch, a hunk that no longer matches skipped), so concurrent typing in one span merges (`Barkpark.Content.DiffMatchPatch`). Per patch: 32 KiB of patch text, 100 hunks, 20,000 UTF-16 units of text; past them, or an unparsable patch, 422. Under `fence: "fields"` its paths are not fenced: they merge. The response is Sanity's `{transactionId, results: [{id, operation, document}]}`, no `document` under `returnDocuments=false`; a client `transactionId` is ignored.
+On `/v1`, `delete` with `ifExists: true` is a noop when missing; otherwise 404 rolls back. Sanity would write past a draft twin; here the write is refused with a 409 naming it, so no write discards a draft the client did not name. `patch` and `delete` may omit `type`. `autoGenerateArrayKeys=true` gives keyless array objects in writes a random `_key`. A `patch` takes Sanity's `diffMatchPatch` (`{path: patch_toText}` on a string; UTF-8 offsets, each a hint the context corrects, fuzzy match as @sanity/diff-match-patch, a hunk that no longer matches skipped), so concurrent typing in one span merges (`Barkpark.Content.DiffMatchPatch`). Per patch: 32 KiB of patch text, 100 hunks, 20,000 UTF-16 units of text; past them, or an unparsable patch, 422. Under `fence: "fields"` its paths are not fenced: they merge. Response: `{transactionId, results: [{id, operation, document}]}` (no `document` if `returnDocuments=false`; client `transactionId` ignored).
 
 ## Actions API
 
@@ -27,4 +27,4 @@ On `/v1` a `delete` with `ifExists: true` gets the same noop for a missing id; w
 | `replaceDraft` (`attributes`) | `createOrReplace` of `drafts.<publishedId>`: the draft holds exactly `attributes`, made when missing |
 | `edit` (`patch`) | `patch` of the draft, made from the published document when missing |
 
-Any other `actionType` (version and release actions too) is 400 `malformed` with Sanity's `statusCode`, `message` and `error.description`. The revision fences are read just before the batch runs.
+Other `actionType` values (including version/release) return 400 `malformed` (`statusCode`, `message`, `error.description`). Revision fences are read right before the batch.
