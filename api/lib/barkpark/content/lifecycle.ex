@@ -345,6 +345,7 @@ defmodule Barkpark.Content.Lifecycle do
       content = AuthoringWall.stamp_main_tag(candidate.content, draft.type)
       attrs = %{"content" => content}
       attrs = if base, do: merge_published_content(attrs, base, draft.type, opts), else: attrs
+      attrs = Barkpark.Content.Envelope.drop_reserved_from_content(attrs)
       {:ok, %{candidate | content: attrs["content"]}}
     end
   end

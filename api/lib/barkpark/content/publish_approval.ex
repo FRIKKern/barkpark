@@ -297,6 +297,7 @@ defmodule Barkpark.Content.PublishApproval do
       do: Repo.rollback(:publish_approval_required)
 
     if signed = opts[:reviewed] do
+      attrs = Barkpark.Content.Envelope.drop_reserved_from_content(attrs)
       result = %{draft | title: attrs["title"], content: attrs["content"]}
       if signed != claims(draft, base, result, opts), do: Repo.rollback(:publish_review_stale)
     end
