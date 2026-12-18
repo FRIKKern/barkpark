@@ -49,6 +49,7 @@ defmodule BarkparkWeb.Studio.DeskBulkDatasetSwitchTest do
     note = "bds_note_#{n}"
     other = "bdsother#{n}"
     a = "bds-#{n}-a"
+    a2 = "bds-#{n}-a2"
     b = "bds-#{n}-b"
 
     for dataset <- [@dataset, other] do
@@ -66,6 +67,7 @@ defmodule BarkparkWeb.Studio.DeskBulkDatasetSwitchTest do
 
     # A draft to publish here, and a document in the other dataset.
     {:ok, _} = Content.create_document(note, %{"doc_id" => a, "title" => "Here"}, @dataset)
+    {:ok, _} = Content.create_document(note, %{"doc_id" => a2, "title" => "Also"}, @dataset)
     {:ok, _} = Content.create_document(note, %{"doc_id" => b, "title" => "There"}, other)
 
     previous = Barkpark.PluginEnv.capture()
@@ -94,7 +96,7 @@ defmodule BarkparkWeb.Studio.DeskBulkDatasetSwitchTest do
     {:ok, view, _html} = live(conn, "#{base}/#{note}")
     render_async(view, 5_000)
 
-    {:ok, view: view, note: note, other: other, a: a, b: b, base: base}
+    {:ok, view: view, note: note, other: other, a: a, a2: a2, b: b, base: base}
   end
 
   defp pane_id(view) do
@@ -112,31 +114,38 @@ defmodule BarkparkWeb.Studio.DeskBulkDatasetSwitchTest do
     render(view)
   end
 
-  test "a run that ends after a dataset switch leaves the new dataset's selection alone", c do
-    view = c.view
+  # Publish `a`, held mid-run, in the first dataset's list.
+  defp start_held_run(view, a) do
     pane = pane_id(view)
-
     render_click(view, "bulk-select", %{"pane" => pane, "on" => "true"})
-    tick(view, c.a)
+    tick(view, a)
     view |> element(~s(#{@bar} button.publish), "Publish selected") |> render_click()
     assert_receive {:held, run}, 5_000
+    {pane, run}
+  end
 
-    # Mid-run: to the other dataset, the same list, and a row ticked there.
+  # To `dataset`'s list, the same pane, once it shows `row`.
+  # (`render_async/2` would wait on the held run too.)
+  defp go_to(c, dataset, pane, row) do
     render_patch(
-      view,
-      String.replace(c.base, "/d/#{@dataset}/", "/d/#{c.other}/") <> "/#{c.note}"
+      c.view,
+      String.replace(c.base, "/d/#{@dataset}/", "/d/#{dataset}/") <> "/#{c.note}"
     )
 
-    # `render_async/2` would wait on the held run too: wait for the rows.
-    assert eventually(fn -> has_element?(view, ~s(#{@list} input[phx-value-id="#{c.b}"])) end)
-    assert pane_id(view) == pane
+    assert eventually(fn -> has_element?(c.view, ~s(#{@list} input[phx-value-id="#{row}"])) end)
+    assert pane_id(c.view) == pane
+  end
+
+  # A fresh selection: `row` ticked, and nothing else.
+  defp tick_fresh(view, pane, row) do
     refute has_element?(view, @bar)
-
     render_click(view, "bulk-select", %{"pane" => pane, "on" => "true"})
-    tick(view, c.b)
+    tick(view, row)
     assert has_element?(view, ~s(#{@bar} [role="status"]), "1 selected")
+  end
 
-    # The old run ends.
+  # The held run ends; the fresh selection is still there, and no word of it.
+  defp end_run_and_keep(view, run, row) do
     send(run, :go)
     render_async(view, 5_000)
 
@@ -144,12 +153,32 @@ defmodule BarkparkWeb.Studio.DeskBulkDatasetSwitchTest do
 
     assert has_element?(
              view,
-             ~s(#{@list} .bulk-row[data-picked] input[phx-value-id="#{c.b}"][checked])
+             ~s(#{@list} .bulk-row[data-picked] input[phx-value-id="#{row}"][checked])
            )
 
     refute_push_event(view, "desk:bulk-toast", %{title: "Published 1 of 1"}, 300)
+  end
+
+  test "a run that ends after a dataset switch leaves the new dataset's selection alone", c do
+    {pane, run} = start_held_run(c.view, c.a)
+
+    go_to(c, c.other, pane, c.b)
+    tick_fresh(c.view, pane, c.b)
+    end_run_and_keep(c.view, run, c.b)
 
     # It did its work in its own dataset.
+    assert {_doc, false, true} = Content.fetch_doc_with_draft(c.note, c.a, @dataset)
+  end
+
+  test "a run that ends after a switch away and back leaves the fresh selection alone", c do
+    {pane, run} = start_held_run(c.view, c.a)
+
+    # Away and back: the old selection ended; a fresh one in the same dataset.
+    go_to(c, c.other, pane, c.b)
+    go_to(c, @dataset, pane, c.a2)
+    tick_fresh(c.view, pane, c.a2)
+    end_run_and_keep(c.view, run, c.a2)
+
     assert {_doc, false, true} = Content.fetch_doc_with_draft(c.note, c.a, @dataset)
   end
 end

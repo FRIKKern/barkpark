@@ -47,8 +47,9 @@ defmodule BarkparkWeb.Studio.Desk.Bulk do
 
   The work runs in a task (`start_async`), so the page stays live; the task
   tells the pane how far it is. One summary says what happened
-  (`summary/2`), and the selection ends. A run that ends after a patch to
-  another dataset says nothing there and ends nothing there.
+  (`summary/2`), and the selection ends. A run whose selection ended
+  meanwhile (a patch to another dataset, and maybe back) says nothing and
+  ends nothing.
   """
 
   use Gettext, backend: BarkparkWeb.Gettext
@@ -420,10 +421,11 @@ defmodule BarkparkWeb.Studio.Desk.Bulk do
   # The run is a task, so the page stays live; the bar says it is running.
   defp run(socket, pane, state, action, plan, cut) do
     work = BulkRun.work(socket, pane, state, action, plan, cut)
+    ref = make_ref()
 
     socket
-    |> put(pane, %{state | running: %{action: action, n: length(plan)}})
-    |> start_async({:desk_bulk, {:run, pane, state.scope}}, work)
+    |> put(pane, %{state | running: %{action: action, n: length(plan), ref: ref}})
+    |> start_async({:desk_bulk, {:run, pane, ref}}, work)
   end
 
   @doc "The summary of an action (`BulkRun.summary/2`)."
@@ -458,12 +460,15 @@ defmodule BarkparkWeb.Studio.Desk.Bulk do
     end
   end
 
-  # A run whose selection ended with its dataset (`follow/2`) says nothing in
-  # the one the page holds now, and leaves the selection ticked there alone.
-  def handle_async({:run, pane, scope}, result, socket) do
-    if scope == scope_key(socket),
-      do: ended(pane, result, socket),
-      else: {:noreply, socket}
+  # Only the run the pane's selection is waiting on speaks. One whose
+  # selection ended with its dataset (`follow/2`), even when the page came
+  # back to that dataset since, says nothing and leaves the selection ticked
+  # there alone.
+  def handle_async({:run, pane, ref}, result, socket) do
+    case of(socket.assigns, pane) do
+      %{running: %{ref: ^ref}} -> ended(pane, result, socket)
+      _other -> {:noreply, socket}
+    end
   end
 
   # One summary, and the selection ends.
