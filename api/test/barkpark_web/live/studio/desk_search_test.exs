@@ -19,6 +19,7 @@ defmodule BarkparkWeb.Studio.DeskSearchTest do
   alias Barkpark.Tenancy.Auth, as: TenancyAuth
 
   @dataset "production"
+  @root Path.expand("../../../../lib/barkpark_web/layouts/root.html.heex", __DIR__)
 
   setup %{conn: conn} do
     default_ws = Tenancy.get_default_workspace()
@@ -298,5 +299,66 @@ defmodule BarkparkWeb.Studio.DeskSearchTest do
     # The root pane's own rows are back — the same section headers it opened with.
     assert cleared =~ ~s(data-test-id="desk-search-input")
     assert before =~ ~s(data-test-id="desk-search-input")
+  end
+
+  # task-8fb536c13c1beb0f: a hit shows a title line and a type line. Pressing
+  # it is an anchor press, so the press answer (`PressAnswer` in
+  # root.html.heex) says "Opening “<name>”…", and the name fell through to the
+  # link's whole text: "Opening “Crime from the North Publication”…". The hit
+  # hands its title over with `data-press-name`, as a desk list row does.
+  test "pressing a hit opens a notice that names its document by title alone", %{
+    conn: conn,
+    ws: ws,
+    proj: proj
+  } do
+    hook = File.read!(@root)
+
+    # The hook's name lookup, read from its source, so the notice below is
+    # the hook's and not a guess at it.
+    assert hook =~
+             ~s|var n = el.getAttribute("data-press-name") \|\| el.getAttribute("aria-label") \|\| el.getAttribute("title") \|\| el.textContent \|\| "";|
+
+    assert hook =~ ~s|this._paT("Opening “%{name}”…", { name })|
+
+    {view, _} = desk(conn, ws, proj)
+    html = type_in(view, "crime")
+
+    [hit] =
+      html
+      |> LazyHTML.from_document()
+      |> LazyHTML.query(~s([data-test-id="desk-search-hit"]))
+      |> Enum.to_list()
+
+    # Both lines are on screen.
+    assert LazyHTML.text(LazyHTML.query(hit, ".pane-doc-title")) == "Crime from the North"
+    assert LazyHTML.text(LazyHTML.query(hit, ".pane-doc-sub")) == "Publication"
+
+    assert opening_notice(hit) == "Opening “Crime from the North”…"
+
+    # The press itself: a live navigation to the document the notice names.
+    assert {:error, {:live_redirect, %{to: to}}} =
+             view |> element(~s([data-test-id="desk-search-hit"])) |> render_click()
+
+    assert to =~ "/publication/pub-nord"
+  end
+
+  # The words `_paOnChromeAnchor` writes for this press: `_paName` (the first
+  # of data-press-name, aria-label, title, then the text, with whitespace
+  # folded and cut at 60), inside "Opening “…”…".
+  defp opening_notice(hit) do
+    name =
+      ["data-press-name", "aria-label", "title"]
+      |> Enum.find_value(fn attr ->
+        case LazyHTML.attribute(hit, attr) do
+          [value | _] when value != "" -> value
+          _ -> nil
+        end
+      end)
+      |> Kernel.||(LazyHTML.text(hit))
+      |> String.replace(~r/\s+/u, " ")
+      |> String.trim()
+
+    name = if String.length(name) > 60, do: String.slice(name, 0, 59) <> "…", else: name
+    if name == "", do: "Opening…", else: "Opening “#{name}”…"
   end
 end

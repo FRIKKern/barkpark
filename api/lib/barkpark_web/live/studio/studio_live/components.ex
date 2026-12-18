@@ -1637,12 +1637,16 @@ defmodule BarkparkWeb.Studio.StudioLive.Components do
                 <%!-- A live navigation, not a page load: `navigate` keeps the
                       real href (middle-click, new tab), and `focus: :doc`
                       lands focus on the opened document's header, where a
-                      desk row open puts it (task-4e10550394f87112). --%>
+                      desk row open puts it (task-4e10550394f87112).
+                      `data-press-name` is the title alone: the press answer
+                      otherwise names the hit by its whole text, title and
+                      type line run together (task-8fb536c13c1beb0f). --%>
                 <.link
                   :for={hit <- @desk_search_hits}
                   class="pane-doc-item bp-desk-search-hit"
                   data-test-id="desk-search-hit"
                   data-hit-type={hit.type}
+                  data-press-name={hit.title}
                   navigate={Paths.studio_path(@scope_prefix, [hit.type, hit.id], @dataset, focus: :doc)}
                 >
                   <span :if={hit[:type_icon]} class="pane-doc-media pane-doc-media-icon" aria-hidden="true" data-type-icon={hit[:type_icon]}><Icons.desk_icon name={hit[:type_icon]} size={16} /></span>
