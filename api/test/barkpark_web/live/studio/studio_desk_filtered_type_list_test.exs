@@ -110,15 +110,14 @@ defmodule BarkparkWeb.Studio.StudioDeskFilteredTypeListTest do
 
     {:ok,
      conn: init_test_session(conn, %{"api_token" => raw}),
+     ids: Map.new(~w(a b c d), &{&1, "dftl-#{&1}-#{n}"}),
      base: "/w/#{ws.slug}/p/#{proj.slug}/d/#{@dataset}/studio"}
   end
 
-  @titles ["Featured news", "Featured sport", "Plain news", "Unset sport"]
-
-  # {desk id, the titles its filter keeps}
+  # {desk id, the documents (by setup key) its filter keeps}
   @lists [
-    {"desk-2-#{@type_name}", ["Featured news", "Featured sport"]},
-    {"desk-3-#{@type_name}", ["Featured news", "Plain news"]}
+    {"desk-2-#{@type_name}", ~w(a b)},
+    {"desk-3-#{@type_name}", ~w(a c)}
   ]
 
   for {id, want} <- @lists do
@@ -127,26 +126,49 @@ defmodule BarkparkWeb.Studio.StudioDeskFilteredTypeListTest do
 
     test "#{id}: clicking the row opens the list with only its documents", %{
       conn: conn,
-      base: base
+      base: base,
+      ids: ids
     } do
       {:ok, view, html} = live(conn, base)
       assert html =~ ~s(id="item-#{@id}"), "the filtered list's row must render"
 
       html = view |> element(~s(button#item-#{@id})) |> render_click()
-
-      refute html =~ ~s(data-test-id="studio-nav-error"),
-             "the click named a failure instead of opening the list"
-
-      refute html =~ "Couldn&#39;t open"
+      refute_nav_error(html)
       assert_patch(view, base <> "/" <> @id)
-      assert listed(render(view)) == @want
+
+      html = render(view)
+      refute_nav_error(html)
+      assert listed(html) == want_ids(ids, @want)
     end
 
-    test "#{id}: a deep link opens the list with only its documents", %{conn: conn, base: base} do
+    test "#{id}: a deep link opens the list with only its documents", %{
+      conn: conn,
+      base: base,
+      ids: ids
+    } do
       {:ok, _view, html} = live(conn, base <> "/" <> @id)
-      assert listed(html) == @want
+      refute_nav_error(html)
+      assert listed(html) == want_ids(ids, @want)
     end
   end
 
-  defp listed(html), do: Enum.filter(@titles, &(html =~ &1))
+  defp refute_nav_error(html) do
+    refute html =~ ~s(data-test-id="studio-nav-error"),
+           "the Studio named a failure instead of opening the list"
+
+    refute html =~ "Couldn&#39;t open"
+  end
+
+  # Every document row the page renders, by the id it selects — sorted, but
+  # not de-duplicated, so a doubled row, a stray document or a missing one
+  # all change the list.
+  defp listed(html) do
+    html
+    |> LazyHTML.from_document()
+    |> LazyHTML.query(".pane-doc-item .bp-doc-row-body")
+    |> LazyHTML.attribute("phx-value-id")
+    |> Enum.sort()
+  end
+
+  defp want_ids(ids, keys), do: keys |> Enum.map(&Map.fetch!(ids, &1)) |> Enum.sort()
 end
