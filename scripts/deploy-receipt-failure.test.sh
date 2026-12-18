@@ -65,7 +65,7 @@ assert_lacks(){ if grep -qF -- "$3" "$2"; then bad "$1 (present but must not be:
 assert_rc()   { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1 (rc=$2, want $3)"; fi; }
 assert_rc_ne(){ if [ "$2" != "$3" ]; then ok "$1"; else bad "$1 (rc=$2, must not be $3)"; fi; }
 
-harness_tmpdir deploy-receipt
+harness_tmpdir deploy-receipt || exit 1
 [ -n "${TMP:-}" ] && [ -d "$TMP" ] || { echo "FAIL: tmpdir creation failed" >&2; exit 1; }
 ROOT="$TMP"
 

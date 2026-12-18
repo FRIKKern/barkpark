@@ -120,7 +120,7 @@ else
   else fail "6.5 control: plain rm -rf removed the fixture, so 6.6 would prove nothing"; fi
   chmod -R u+w "$WORK/twin"; rm -rf "$WORK/twin"; unset TMP
 fi
-probe tmp_ro 'harness_tmpdir ro' "$RO_FIXTURE" '[ -f "$TMP/locked/deep/f" ] && echo "$TMP" >&3'
+probe tmp_ro 'harness_tmpdir ro || exit 1' "$RO_FIXTURE" '[ -f "$TMP/locked/deep/f" ] && echo "$TMP" >&3'
 TP="$(cat "$WORK/tmp_ro.fd3")"
 if [ -n "$TP" ] && [ ! -e "$TP" ]; then pass "6.6 TMP is removed on EXIT even with a chmod 444 file in chmod 555 dirs"
 else fail "6.6 read-only TMP '${TP:-<fixture not built>}' survived the script (rc $RC)"; fi
@@ -138,8 +138,8 @@ if [ -n "$TP" ] && [ ! -e "$TP" ] && grep -qx "own cleanup ran" "$WORK/tmp_own_t
   pass "6.9 a caller's own EXIT trap can call harness_cleanup and TMP is still removed"
 else fail "6.9 own-trap cleanup: TMP '$TP' exists=$([ -e "$TP" ] && echo yes || echo no)"; fi
 
-probe tmp_fail 'TMPDIR="$WORK/no/such/dir" harness_tmpdir p; echo "rc=$? tmp=${TMP:-} trap=$(trap -p EXIT)" >&3'
-same "6.11 harness_tmpdir returns 1 when mktemp fails: TMP unset, no EXIT trap" "$WORK/tmp_fail.fd3" 'rc=1 tmp= trap=\n'
+probe tmp_fail 'TMPDIR="$TMPDIR/no/such/dir" harness_tmpdir p; echo "rc=$? tmp=${TMP+set} trap=$(trap -p EXIT)" >&3'
+same "6.11 harness_tmpdir returns 1 when mktemp fails: TMP stays unset, no EXIT trap" "$WORK/tmp_fail.fd3" 'rc=1 tmp= trap=\n'
 if grep -q "harness_tmpdir: mktemp -d failed" "$WORK/tmp_fail.err"; then pass "6.12 that failure is loud on stderr"
 else fail "6.12 no stderr from failed harness_tmpdir: $(cat "$WORK/tmp_fail.err")"; fi
 
@@ -159,7 +159,7 @@ rc_is "7.6 zero cases exits 0" 0
 
 echo "── 8. bash 3.2 (macOS /bin/bash) ──"
 if [ -x /bin/bash ] && /bin/bash -c '[ "${BASH_VERSINFO[0]}" -eq 3 ]' 2>/dev/null; then
-  PROBE_BASH=/bin/bash probe b32 'section s' 'ok a' 'bad b' 'harness_tmpdir p' \
+  PROBE_BASH=/bin/bash probe b32 'section s' 'ok a' 'bad b' 'harness_tmpdir p || exit 1' \
     "$RO_FIXTURE" 'echo "$TMP" >&3' 'harness_finish "b32"'
   TP="$(cat "$WORK/b32.fd3")"
   if [ "$RC" -eq 1 ] && [ -n "$TP" ] && [ ! -e "$TP" ] &&
