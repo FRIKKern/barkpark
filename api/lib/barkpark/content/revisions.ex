@@ -232,7 +232,7 @@ defmodule Barkpark.Content.Revisions do
 
   @doc """
   Each distinct value the document's newest #{@revision_values_max}
-  revisions held at the top-level content field `key`, in the scope of
+  revisions held in the title or top-level content field `key`, in the scope of
   `revision_holds?/6`: a rejoin's rich text is matched by its drawing,
   which SQL cannot compare (task-07fd5760c3512580). Bounded, as it runs on
   a Save (#29392 review).
@@ -248,15 +248,22 @@ defmodule Barkpark.Content.Revisions do
       # global-read: same clauses as revision_holds?/6; the values of one field of one document the caller has open
       |> scope_to_workspace_or_global(workspace_id, project_id)
       |> maybe_scope_to_grants(opts)
-      |> where([r], fragment("(? -> ?) IS NOT NULL", r.content, ^key))
+      |> select_values(key)
       |> order_by([r], desc: r.inserted_at, desc: r.id)
       |> limit(@revision_values_max)
-      |> select([r], fragment("? -> ?", r.content, ^key))
       |> Repo.all()
       |> Enum.uniq()
     else
       []
     end
+  end
+
+  defp select_values(query, "title"), do: select(query, [r], r.title)
+
+  defp select_values(query, key) do
+    query
+    |> where([r], fragment("(? -> ?) IS NOT NULL", r.content, ^key))
+    |> select([r], fragment("? -> ?", r.content, ^key))
   end
 
   defp holds(query, ["title"], value), do: where(query, [r], r.title == ^value)

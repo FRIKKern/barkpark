@@ -827,19 +827,19 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
         units = units ++ rows ++ plain
         sent = doc
 
-        {doc, typed} =
-          TextRejoin.split(
+        {doc, typed, rejoined} =
+          TextRejoin.autosave(
             socket,
             units,
             params["_bp_seen"],
             doc,
-            targets ++ TextRejoin.row_targets(rows, path),
-            :autosave
+            targets ++ TextRejoin.row_targets(rows, path)
           )
 
         based =
           socket
           |> RemoteValues.put_bases(keys, params["_bp_seen"], path)
+          |> RemoteValues.add_bases(rejoined)
           |> RemoteValues.add_bases(built_bases)
 
         # So is a free-text field (`TextUnderLock`, task-5b8f13c40a052514),
