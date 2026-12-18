@@ -13,7 +13,8 @@
 // next-sanity's `parseTags`). Checked, on a post of its own that it removes after:
 //
 //   1. the token path with drafts: a welcome within 30 s; a draft edit and then
-//      a publish (the Actions API, as Studio publishes) each send a message whose
+//      a publish (the Actions API, as Studio publishes, with the signed review
+//      from publish-review confirmed) each send a message whose
 //      tags hit the post page's cache tags and not an unrelated page's; after
 //      each, the refetch the `refresh` action triggers shows the new title;
 //   2. the anonymous published path, which Barkpark refuses for now (#24138):
@@ -213,8 +214,25 @@ try {
       )
     }
 
+    // Publishing promotes the whole draft, so Barkpark asks the publisher to
+    // review it first (docs/contracts/publish-approval.md): the signed review
+    // goes back on the action with an explicit confirmation.
+    const reviewRes = await fetch(`${apiHost}/v1/data/publish-review/${dataset}`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${writeToken}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ id: publishedId, type: 'post' }),
+      signal: AbortSignal.timeout(15_000),
+    })
+    const review = reviewRes.ok ? (await reviewRes.json()).review : null
+    if (!reviewRes.ok) await reviewRes.body?.cancel()
+    check(typeof review === 'string', `a publish review is signed (HTTP ${reviewRes.status})`)
     await writer.action(
-      { actionType: 'sanity.action.document.publish', draftId, publishedId },
+      {
+        actionType: 'sanity.action.document.publish',
+        draftId,
+        publishedId,
+        publishApproval: { review, confirm: true },
+      },
       { visibility: 'sync' },
     )
     const pub = await live.nextOf(['message', 'restart', 'error', 'goaway'], 15_000)
