@@ -219,6 +219,10 @@ defmodule Barkpark.Search.TextConfigReindexBenchTest do
     assert found == div(@n, 10)
     assert romans == div(@n, 7)
     assert length(reads) > 0 and length(writes) > 0
+
+    assert Enum.all?(reads, fn {_us, count} -> count == div(@n, 10) end),
+           "concurrent 'bok' searches dropped hits during reindex: #{inspect(Enum.reject(reads, fn {_, c} -> c == div(@n, 10) end) |> Enum.take(5))}"
+
     assert length(samples) > 10
     assert strong_after == 0
 

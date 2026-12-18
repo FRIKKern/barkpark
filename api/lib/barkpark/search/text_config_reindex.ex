@@ -86,6 +86,7 @@ defmodule Barkpark.Search.TextConfigReindex do
                 ELSE public.bp_public_search_vector(d.type, d.dataset, d.dataset_id, d.title, d.content) END
           FROM cfg
           WHERE d.id IN (SELECT id FROM batch)
+            AND d.dataset_id = $1::text::uuid
             AND NOT (cfg.c IS NULL AND d.search_vector_lang IS NULL
                      AND d.public_search_vector IS NULL)
           RETURNING 1

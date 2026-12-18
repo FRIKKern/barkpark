@@ -114,6 +114,17 @@ defmodule Barkpark.Repo.Migrations.AddDatasetSearchConfig do
     $$
     """)
 
+    # Rebuild public_search_vector with the restored English function for any
+    # dataset that had switched away from English before dropping search_config.
+    execute("""
+    UPDATE documents d
+    SET public_search_vector = public.bp_public_search_vector(d.type, d.dataset, d.dataset_id, d.title, d.content)
+    FROM datasets ds
+    WHERE d.dataset_id = ds.id
+      AND ds.search_config <> 'english'
+      AND d.public_search_vector IS NOT NULL
+    """)
+
     execute("DROP FUNCTION IF EXISTS bp_dataset_search_config(uuid)")
     execute("DROP FUNCTION IF EXISTS bp_search_vector_lang(regconfig, text, jsonb)")
     execute("DROP FUNCTION IF EXISTS bp_search_fold_strings(jsonb)")
