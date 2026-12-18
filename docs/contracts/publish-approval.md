@@ -23,7 +23,7 @@ Only on explicit confirmation, send the displayed review back under the same ide
 {"mutations":[{"publish":{"id":"havlys","type":"event","publishApproval":{"review":"<signed review>","confirm":true}}}]}
 ```
 
-For the Sanity document publish action, put `publishApproval` on the action. For `POST /w/:workspace_slug/p/:project_slug/v1/data/proposals/:dataset/:type/:id/publish`, send `{"publishApproval":{"review":"<signed review>","confirm":true}}` in the signed-in publisher's request. The proposal ID identifies the applied proposal. Request its review using the document ID.
+For the Sanity document publish action, put `publishApproval` on the action. For the proposal publish endpoint (`ProposalController.publish` under `api/lib/barkpark_web/router/proposals.ex`), send `{"publishApproval":{"review":"<signed review>","confirm":true}}` in the signed-in publisher's request. The proposal ID identifies the applied proposal. Request its review using the document ID.
 
 Missing confirmation returns 428. A mismatched or expired review returns 409. Existing revision preconditions can still return 412. Show a fresh review and wait for a new confirmation. Never refresh the token and retry automatically. Reviews expire after 30 minutes. The publication transaction records the actual published revision, principal, draft and base revisions, diff digest, result hash and any proposal ID in `publish_approvals`.
 

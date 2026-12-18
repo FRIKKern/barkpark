@@ -109,7 +109,7 @@ defmodule BarkparkWeb.Studio.PublishReview do
     assigns = assign(assigns, :context, (assigns.review && assigns.review[:context]) || %{})
 
     ~H"""
-    <div :if={@review} id={"publish-review-#{@review.nonce}"} style="position:fixed;inset:0;z-index:10000;background:#10172480;display:grid;place-items:center">
+    <div :if={@review} id={"publish-review-#{@review.nonce}"} style="position:fixed;inset:0;z-index:10000;background:hsl(var(--primary-hsl) / 0.25);display:grid;place-items:center">
       <section id="publish-review" role="dialog" aria-modal="true" aria-labelledby="publish-heading"
         phx-hook="ModalFocus" phx-target={@target} phx-window-keydown="close-publish-review" phx-key="escape"
         style="box-sizing:border-box;width:min(48rem,94vw);max-height:90vh;overflow:auto;background:var(--bark-base-background,Canvas);color:var(--bark-base-foreground,CanvasText);padding:1.5rem;border-radius:10px;overflow-wrap:anywhere">
