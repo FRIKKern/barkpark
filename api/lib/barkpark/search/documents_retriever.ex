@@ -16,6 +16,7 @@ defmodule Barkpark.Search.DocumentsRetriever do
   alias Barkpark.Content.{BoundValues, Document}
   alias Barkpark.Repo
   alias Barkpark.Search.{Fold, IdOnlyHits, SearchRefresh, TypoPolicy}
+  alias Barkpark.Search.DocumentsRetriever.ReferenceTitles
 
   # Default ranking-pool size (Barkpark Cloud P4 / Move B). The expensive
   # per-row ranking computation (`ts_rank` + `similarity`) runs only on this
@@ -136,6 +137,14 @@ defmodule Barkpark.Search.DocumentsRetriever do
     match = match_mode(opts)
     suggest? = Keyword.get(opts, :suggest, false) == true
     groups = if browse?, do: [], else: term_groups(parsed)
+
+    # The documents whose reference fields point at a document with the words
+    # in its title (#26374), read over this caller's scoped base before the
+    # type filter. The type-ahead fast path keeps its index-only arms.
+    ref_arm =
+      unless suggest?,
+        do: ReferenceTitles.arm(perspective_filter(base, perspective), groups, match, scope, opts)
+
     # The ranking pool also weighs a 1-letter last word (`pool_hint/2`).
     pool_groups = groups ++ pool_hint(parsed, groups)
 
@@ -200,7 +209,7 @@ defmodule Barkpark.Search.DocumentsRetriever do
       text_probe = text_probe(filtered? and not suggest? and not relaxed, opts)
 
       match_on = fn q, arms ->
-        where_match(q, parsed, groups, config, relaxed, index, match, arms)
+        where_match(q, parsed, groups, config, relaxed, index, {match, ref_arm}, arms)
       end
 
       {base, count, facets, near_miss?, text_count, arms, ids_only?} =
@@ -1501,7 +1510,7 @@ defmodule Barkpark.Search.DocumentsRetriever do
   #     (words of 3 or more letters)           -> the trigram GIN indexes
   #   * a near-miss of the search title, whole (`%`) or word (`<%`), for
   #     words `TypoPolicy` admits             -> the trigram GIN index
-  defp where_match(queryable, parsed, groups, config, relaxed, index, match, arms) do
+  defp where_match(queryable, parsed, groups, config, relaxed, index, {match, ref_arm}, arms) do
     include_dyn =
       case arms do
         :words -> words_dynamic(groups, index, match)
@@ -1509,6 +1518,12 @@ defmodule Barkpark.Search.DocumentsRetriever do
         :broad -> include_dynamic(groups, config, index, match)
         :names_typo -> names_typo_dynamic(groups, config, index, match)
       end
+
+    # A referring document (`ReferenceTitles`) matches beside the words.
+    include_dyn =
+      if ref_arm && include_dyn && arms != :names_typo,
+        do: dynamic([d], ^include_dyn or ^ref_arm),
+        else: include_dyn
 
     exclude_dyn = exclude_dynamic(Map.get(parsed, :excludes, []), relaxed, index)
 
