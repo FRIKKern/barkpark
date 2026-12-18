@@ -305,6 +305,14 @@ defmodule Barkpark.Tasks.Criteria do
 
   def at(_, _), do: nil
 
+  @doc """
+  The document door's writer stamp on a task's criteria (task-f029755fe1bf75c2).
+  The body is `Tasks.CriteriaReview.stamp_rewriters/3`; it is reached through
+  this module because `Content.Writer` already calls it.
+  """
+  @spec stamp_rewriters(list(), term(), map()) :: list()
+  defdelegate stamp_rewriters(list, was_content, by), to: Barkpark.Tasks.CriteriaReview
+
   # String key first (the persisted shape), atom fallback — via Map.fetch so a
   # present-but-false value is not masked (the Validation.fetch precedent).
   defp fetch(map, key) when is_atom(key) do

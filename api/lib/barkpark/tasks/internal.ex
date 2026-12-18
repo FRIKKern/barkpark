@@ -12,6 +12,7 @@ defmodule Barkpark.Tasks.Internal do
   alias Barkpark.Repo
   alias Barkpark.Tasks.AmendmentConfirmation
   alias Barkpark.Tasks.BriefMirror
+  alias Barkpark.Tasks.CriteriaReview
   alias Barkpark.ManagedRuntime.WriteAdmission.Door
 
   # New rev token, same shape as `Content.generate_rev/0`. Kept here so the task
@@ -824,10 +825,12 @@ defmodule Barkpark.Tasks.Internal do
             {:error, :nothing_to_confirm}
 
           # The amender confirming their own wording is the one pair of eyes
-          # this verb exists to add a second to.
+          # this verb exists to add a second to. Only while that wording is
+          # the current one: an amender whose words were overwritten since is
+          # a reader of the new words, not their writer (task-f029755fe1bf75c2).
           confirms?(update) and
               AmendmentConfirmation.same_worker?(
-                AmendmentConfirmation.last_amender(entry),
+                AmendmentConfirmation.current_amender(entry),
                 get_in(update, ["confirmation", "worker"])
               ) ->
             {:error, :self_confirmation}
@@ -966,7 +969,7 @@ defmodule Barkpark.Tasks.Internal do
     record =
       record
       |> Map.put("superseded_criterion", to_string(Map.get(entry, "criterion") || ""))
-      |> Map.put("criterion_digest", AmendmentConfirmation.digest(new_text))
+      |> Map.put("criterion_digest", CriteriaReview.digest(new_text))
 
     {:ok,
      entry
@@ -988,7 +991,7 @@ defmodule Barkpark.Tasks.Internal do
     record =
       record
       |> Map.put("amendment", AmendmentConfirmation.amendment_count(entry))
-      |> Map.put("criterion_digest", AmendmentConfirmation.digest(Map.get(entry, "criterion")))
+      |> Map.put("criterion_digest", CriteriaReview.digest(Map.get(entry, "criterion")))
 
     {:ok,
      entry

@@ -31,7 +31,7 @@ defmodule Barkpark.Tasks.Claim do
   alias Barkpark.Tasks.TwinResolver
 
   alias Barkpark.Tasks.{
-    AmendmentConfirmation,
+    CriteriaReview,
     ExecutionPolicy,
     Queue,
     QueueGate,
@@ -549,12 +549,20 @@ defmodule Barkpark.Tasks.Claim do
         "epoch" => next_epoch,
         "work_digest" => work_digest,
         "work_field_digests" => field_digests,
-        # The words of each criterion as this claim read them, so close can
-        # tell a criterion reworded after the claim (task-f029755fe1bf75c2,
-        # `Tasks.AmendmentConfirmation.unconfirmed_since_claim/2`).
-        "criterion_digests" =>
-          AmendmentConfirmation.claim_digests(Map.get(doc.content || %{}, "acceptance_criteria"))
+        # When this lease chain started; renewal and pulse keep it.
+        "claimed_at" => ts_iso
       }
+      # The words of each criterion as read (`criterion_digests`, when:
+      # `criteria_read_at`), kept from the previous claim while a change
+      # against it is unconfirmed; a legacy one keeps its `claimed_at`
+      # instead (task-f029755fe1bf75c2, `Tasks.CriteriaReview.baseline/3`).
+      |> Map.merge(
+        CriteriaReview.baseline(
+          Map.get(doc.content || %{}, "acceptance_criteria"),
+          Map.get(doc.content || %{}, "claim"),
+          ts_iso
+        )
+      )
       |> then(fn claim ->
         if resources == [], do: claim, else: Map.put(claim, "resources", resources)
       end)
@@ -664,6 +672,9 @@ defmodule Barkpark.Tasks.Claim do
     new_claim =
       claim
       |> Map.put("epoch", next_epoch)
+      # The lease start survives the renewal (task-f029755fe1bf75c2); a claim
+      # older than the key keeps the start it had until now.
+      |> Map.put_new("claimed_at", Map.get(claim, "ts_iso"))
       |> Map.put("ts_iso", ts_iso)
       # The renewing SESSION overwrites `claim.session`; `session_origin` is
       # left exactly as the original claim wrote it. `session != session_origin`

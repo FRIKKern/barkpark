@@ -1,20 +1,21 @@
 defmodule Barkpark.Plugins.PreWriteFencesTest do
   @moduledoc """
   The plugin pre-write fence seam (task-e5baaaa14ddf2e1c, task-2978357a0701cd10,
-  task-d91ccf54d43b9800): the Tasks plugin's nine write fences, formerly named
+  task-d91ccf54d43b9800): the Tasks plugin's ten write fences (nine formerly named
   directly in `Barkpark.Content.Writer` (the writer's own birth guards,
   `ensure_task_born_adjudicated/5` and `ensure_task_surface_declared/5`, now
   `Barkpark.Tasks.BirthGuards`; its change guards,
   `ensure_task_transition_legal/6` and `ensure_close_reason_lands_with_a_close/6`,
-  now `Barkpark.Tasks.ChangeGuards`), declared by
+  now `Barkpark.Tasks.ChangeGuards`; plus `Barkpark.Tasks.CriteriaReviewFence`,
+  task-f029755fe1bf75c2), declared by
   `Barkpark.Plugins.Tasks.pre_write_fences/0` and resolved by
   `Barkpark.Plugins.Registry.collect_pre_write_fences/0`.
 
   Pins the two properties the move could silently break:
 
-    * ORDER — the nine resolve as ONE list in exactly the order the
+    * ORDER — the ten resolve as ONE list in exactly the order the
       writer's `with` chain ran them: transition-legal, close-reason-with-a-close,
-      the four early fences, born-adjudicated, surface-declared, then dedup.
+      the five early fences, born-adjudicated, surface-declared, then dedup.
       No phases remain.
     * THE EMPTY PATH — with the Tasks plugin out of the load order the list is
       `[]`, and a write the draft-terminal fence refuses with Tasks loaded
@@ -36,6 +37,7 @@ defmodule Barkpark.Plugins.PreWriteFencesTest do
     {Barkpark.Tasks.DraftTerminalFence, :check},
     {Barkpark.Tasks.DatasetTwinFence, :check},
     {Barkpark.Tasks.TerminalCriteriaFence, :check},
+    {Barkpark.Tasks.CriteriaReviewFence, :check},
     {Barkpark.Tasks.CriteriaRequiredFence, :check},
     {Barkpark.Tasks.BirthGuards, :born_adjudicated},
     {Barkpark.Tasks.BirthGuards, :surface_declared},
@@ -43,16 +45,16 @@ defmodule Barkpark.Plugins.PreWriteFencesTest do
   ]
 
   describe "order" do
-    test "the Tasks plugin declares the nine fences in the writer's order" do
+    test "the Tasks plugin declares the ten fences in the writer's order" do
       assert Barkpark.Plugins.Tasks.pre_write_fences() == @writer_order
     end
 
     # Plugins-off: exercises the write/publish fences that enabled plugins register
     @tag :requires_plugins
-    test "the Registry resolves exactly those nine, in that order, under the default load order" do
+    test "the Registry resolves exactly those ten, in that order, under the default load order" do
       # The GitHub plugin loads before Tasks and declares ONE fence of its own
       # (`content.github` is server-owned — r4a async authz sweep). The Tasks
-      # nine follow it, in the writer's order, unchanged.
+      # ten follow it, in the writer's order, unchanged.
       assert Registry.collect_pre_write_fences() ==
                [{Barkpark.Plugins.Github.LinkFence, :check} | @writer_order]
     end

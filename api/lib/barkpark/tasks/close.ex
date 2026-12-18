@@ -99,7 +99,7 @@ defmodule Barkpark.Tasks.Close do
   alias Barkpark.Content.{Document, Scope}
   alias Barkpark.Plugins.Github.Acknowledgement
   alias Barkpark.Repo
-  alias Barkpark.Tasks.AmendmentConfirmation
+  alias Barkpark.Tasks.CriteriaReview
   alias Barkpark.Tasks.Blockers
   alias Barkpark.Tasks.Criteria
   alias Barkpark.Tasks.Edges
@@ -1011,7 +1011,7 @@ defmodule Barkpark.Tasks.Close do
         {:error, _reason} -> content || %{}
       end
 
-    case AmendmentConfirmation.unconfirmed_at_close(merged, worker_id) do
+    case CriteriaReview.unconfirmed_at_close(merged, worker_id) do
       [] -> :ok
       indices -> {:error, {:amendment_unconfirmed, indices}}
     end

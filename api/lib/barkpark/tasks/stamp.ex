@@ -204,6 +204,7 @@ defmodule Barkpark.Tasks.Stamp do
   alias Barkpark.Content.Document
   alias Barkpark.Repo
   alias Barkpark.Tasks.Criteria
+  alias Barkpark.Tasks.CriteriaReview
   alias Barkpark.Tasks.EvidenceDurability
 
   @event_task_criterion "task.criterion"
@@ -272,6 +273,8 @@ defmodule Barkpark.Tasks.Stamp do
         `reason` sits beside the actor and the ts. The flag on a row that is NOT
         a gate lifts nothing and records nothing.
       * `:caller_token_id` (optional) — audit stamp on the event row.
+      * `:caller_user_id` (optional) — the token's owner, recorded on a
+        confirmation so its writer cannot confirm under another token.
 
   THE MERGE-GATE REFUSAL. A criterion the LEAD closes on merge is not the
   builder's to flip — flipping it fabricates a done before the PR exists (the
@@ -308,7 +311,7 @@ defmodule Barkpark.Tasks.Stamp do
     ack_gate = Keyword.get(opts, :ack_gate) == true
 
     with {:ok, update, result_tag} <- build_update(index, outcome, worker_id, criterion_text),
-         update = put_ack_gate(update, ack_gate) do
+         update = update |> put_ack_gate(ack_gate) |> put_confirmer(opts) do
       do_stamp_txn(
         task_id,
         worker_id,
@@ -748,27 +751,61 @@ defmodule Barkpark.Tasks.Stamp do
 
   # A CONFIRMATION OF WORDS CHANGED AFTER THE CLAIM (task-f029755fe1bf75c2).
   # Close refuses a met criterion reworded after the claim until someone other
-  # than its writer confirms it, whichever command reworded it. A rewrite that
-  # left no amendment record names no writer, so the holder stands in for one
-  # (`AmendmentConfirmation.changed_since_claim/3`) and cannot confirm it. The
-  # update is marked so `merge_criteria` does not answer `:nothing_to_confirm`.
+  # than the writer of its current words confirms them, whichever door wrote
+  # them (`Tasks.CriteriaReview`). The writer is refused here; the update is
+  # marked so `merge_criteria` does not answer `:nothing_to_confirm`, and the
+  # record is bound to the baseline it confirms against (`read_at`).
   defp mark_changed_since_claim(%Document{content: content}, update, "confirmed", worker_id) do
-    index = Map.get(update, "index")
     content = content || %{}
-    entry = content |> Map.get("acceptance_criteria") |> Criteria.at(index)
+    claim = Map.get(content, "claim") || %{}
+    record = Map.get(update, "confirmation") || %{}
 
-    case AmendmentConfirmation.changed_since_claim(entry, index, Map.get(content, "claim")) do
-      nil ->
-        {:ok, update}
+    confirmer = %{
+      "worker" => worker_id,
+      "token" => Map.get(record, "authenticated_token_id"),
+      "user" => Map.get(record, "authenticated_user_id")
+    }
 
-      writer ->
-        if AmendmentConfirmation.same_worker?(writer, worker_id),
-          do: {:error, :self_confirmation},
-          else: {:ok, Map.put(update, "changed_since_claim", true)}
+    update =
+      case Map.get(claim, "criteria_read_at") do
+        at when is_binary(at) -> put_in(update, ["confirmation", "read_at"], at)
+        _ -> update
+      end
+
+    case CriteriaReview.confirmable(
+           Map.get(content, "acceptance_criteria"),
+           Map.get(update, "index"),
+           claim,
+           confirmer
+         ) do
+      :self -> {:error, :self_confirmation}
+      :ok -> {:ok, Map.put(update, "changed_since_claim", true)}
+      :unchanged -> {:ok, update}
     end
   end
 
   defp mark_changed_since_claim(_doc, update, _tag, _worker_id), do: {:ok, update}
+
+  # Who confirms, as the server knows them: the caller's token and its owner.
+  # A writer is compared on these as well as on the worker name.
+  defp put_confirmer(%{"confirmation" => %{} = record} = update, opts) do
+    record =
+      Enum.reduce(
+        [
+          {"authenticated_token_id", Keyword.get(opts, :caller_token_id)},
+          {"authenticated_user_id", Keyword.get(opts, :caller_user_id)}
+        ],
+        record,
+        fn
+          {key, value}, acc when is_binary(value) and value != "" -> Map.put(acc, key, value)
+          _none, acc -> acc
+        end
+      )
+
+    Map.put(update, "confirmation", record)
+  end
+
+  defp put_confirmer(update, _opts), do: update
 
   # THE READ-BEFORE-WRITE FENCE, shared by the sealed-row withdrawal (D745) and
   # the post-close attempt (task-d68754135a6a9f66): you cannot annotate a row
