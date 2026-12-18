@@ -119,14 +119,78 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Tags do
       with {:ok, base} <- HeldFields.stored_at(base_doc, form, key_path),
            {:ok, theirs} <- HeldFields.stored_at(row, form, key_path),
            {:ok, base} <- list(base),
-           {:ok, theirs} <- list(theirs),
-           now when now != next <- TagsField.apply_op(action, merge(base, mine, theirs), params) do
-        put_now(posted, key_path, now, kept)
+           {:ok, theirs} <- list(theirs) do
+        case TagsField.apply_op(action, merge(base, mine, theirs), params) do
+          [] -> put_none(posted, key_path, row, form)
+          ^next -> posted
+          now -> put_now(posted, key_path, now, kept)
+        end
       else
         _ -> posted
       end
     end
   end
+
+  # No tags left under the lock: the key is unset, and each object holding
+  # it left blank is unset in turn, read against the row under the lock and
+  # not the form. An object A's form had blank, unset before the lock, is
+  # posted again with only the key's unset: B's value stored beside it
+  # since (seo.metaTitle) is not posted over and stays. An object A's form
+  # still had, B's Remove of its other tag since, is unset with it, not
+  # stored as `{}` (#26958 r3 review).
+  defp put_none(posted, key_path, row, form) do
+    posted =
+      if posted?(posted, key_path) do
+        StudioLive.put_value_at(posted, key_path, none(key_path))
+      else
+        case unset_parent(posted, key_path, []) do
+          {:ok, at} ->
+            StudioLive.put_value_at(posted, at, only_unset(Enum.drop(key_path, length(at))))
+
+          :error ->
+            posted
+        end
+      end
+
+    collapse(posted, Enum.drop(key_path, -1), row, form)
+  end
+
+  # `%{"keywords" => unset}`, nested down to the key.
+  defp only_unset([key]), do: %{key => Forms.unset()}
+  defp only_unset([seg | rest]), do: %{seg => only_unset(rest)}
+
+  # The object at `parent`, blank in the params and in the row under the
+  # lock with the params over it, is unset, and so on outward: as
+  # `Fields.unset_at/2`, which reads the form only. Not inside an array row.
+  defp collapse(posted, parent, row, form) do
+    with [_ | _] <- parent,
+         false <- Enum.any?(parent, &is_integer/1),
+         %{} = object <- FormPath.get(posted, parent),
+         true <- blank?(object),
+         true <- blank?(Map.merge(stored_object(row, form, parent), object)) do
+      collapse(
+        StudioLive.put_value_at(posted, parent, none(parent)),
+        Enum.drop(parent, -1),
+        row,
+        form
+      )
+    else
+      _ -> posted
+    end
+  end
+
+  # The row's object at `parent`; none stored is an empty one.
+  defp stored_object(row, form, parent) do
+    case HeldFields.stored_at(row, form, parent) do
+      {:ok, %{} = map} when not is_struct(map) -> map
+      _ -> %{}
+    end
+  end
+
+  defp blank?(map) when is_struct(map), do: false
+
+  defp blank?(map),
+    do: Enum.all?(map, fn {key, value} -> key == "_type" or value in [nil, "", Forms.unset()] end)
 
   # The list recomputed under the lock, in the params posted. A's last tag
   # removed unset the object holding it, left blank, before the lock
@@ -134,22 +198,17 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Tags do
   # it is posted again as A's form had it, with the list, and not unset
   # over B's tag (#26958 r2 review).
   defp put_now(posted, key_path, now, kept) do
-    cond do
-      posted?(posted, key_path) ->
-        StudioLive.put_value_at(posted, key_path, posted_value(key_path, now))
+    if posted?(posted, key_path) do
+      StudioLive.put_value_at(posted, key_path, now)
+    else
+      case unset_parent(posted, key_path, []) do
+        {:ok, at} ->
+          object = StudioLive.put_value_at(kept, key_path, now)
+          StudioLive.put_value_at(posted, at, FormPath.get(object, at))
 
-      now == [] ->
-        posted
-
-      true ->
-        case unset_parent(posted, key_path, []) do
-          {:ok, at} ->
-            object = StudioLive.put_value_at(kept, key_path, now)
-            StudioLive.put_value_at(posted, at, FormPath.get(object, at))
-
-          :error ->
-            posted
-        end
+        :error ->
+          posted
+      end
     end
   end
 
@@ -188,10 +247,10 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Tags do
 
   defp posted?(_posted, _path), do: false
 
-  # No tags left is posted as `unset_empty/3` posts it.
-  defp posted_value([_key], []), do: ""
-  defp posted_value(_key_path, []), do: Forms.unset()
-  defp posted_value(_key_path, list), do: list
+  # Unset, posted as `unset_empty/3` posts it: "" at the top, the unset
+  # marker in an object.
+  defp none([_key]), do: ""
+  defp none(_path), do: Forms.unset()
 
   # A stored list; no key is no tags. Anything else is not merged.
   defp list(value) when value in [nil, ""], do: {:ok, []}

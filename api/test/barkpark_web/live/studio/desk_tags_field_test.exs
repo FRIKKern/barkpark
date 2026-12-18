@@ -503,6 +503,44 @@ defmodule BarkparkWeb.Studio.DeskTagsFieldTest do
       assert form(view)["seo"]["keywords"] == ["k2"]
     end
 
+    # R3 review: A's last tag unset seo, blank in A's form, before the lock;
+    # B's title stored beside the tags since. The list under the lock is
+    # the same `[]`, and seo went out as "" over B's title.
+    test "A removes an object's last tag while B sets its title: B's title stays", c do
+      theirs(c, %{"seo" => %{"keywords" => ["k1"]}})
+      view = desk(c)
+      unsaved(view, "Mine")
+
+      between_read_and_lock(
+        view,
+        fn -> theirs(c, %{"seo" => %{"keywords" => ["k1"], "metaTitle" => "Theirs"}}) end,
+        fn ->
+          remove(view, "k1")
+        end
+      )
+
+      assert stored(c)["seo"] == %{"metaTitle" => "Theirs"}
+    end
+
+    # R3 review, the other way round: A removes k1 and B k2. The list under
+    # the lock is empty, and only the key was unset: seo was stored `{}`.
+    test "A and B remove an object's two tags: the object is unset, not left empty", c do
+      theirs(c, %{"seo" => %{"keywords" => ["k1", "k2"]}})
+      view = desk(c)
+      unsaved(view, "Mine")
+
+      between_read_and_lock(
+        view,
+        fn -> theirs(c, %{"seo" => %{"keywords" => ["k1"]}}) end,
+        fn ->
+          remove(view, "k1")
+        end
+      )
+
+      refute Map.has_key?(stored(c), "seo")
+      assert stored(c)["kicker"] == "K"
+    end
+
     test "A's Remove of a tag B removed, B puts it back, A adds: both tags stored", c do
       view = desk(c)
       unsaved(view, "Mine")
