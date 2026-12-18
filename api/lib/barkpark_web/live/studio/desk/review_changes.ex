@@ -407,7 +407,7 @@ defmodule BarkparkWeb.Studio.Desk.ReviewChanges do
     assigns = socket.assigns
     revisions = if assigns[:editor_is_draft] == true, do: [], else: read_revisions(socket)
     published = if published_key(assigns), do: read_published(socket)
-    form = assigns[:editor_form] || %{}
+    form = FieldLock.values(assigns[:editor_form], assigns[:editor_doc])
 
     assigns
     |> compare(published, revisions)

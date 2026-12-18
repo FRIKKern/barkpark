@@ -28,6 +28,7 @@ defmodule BarkparkWeb.Studio.Desk.FieldLock do
   The marker is the render-time key `"lockedByRule"`. It is never stored.
   """
 
+  alias Barkpark.Content.Envelope
   alias Barkpark.Content.ReadOnlyFields
 
   @text_types ~w(string text url email slug number)
@@ -54,6 +55,19 @@ defmodule BarkparkWeb.Studio.Desk.FieldLock do
   end
 
   def resolve(field, form, _desk?), do: ReadOnlyFields.resolve_for(field, form)
+
+  @doc """
+  What a condition reads: `form` with the saved row's envelope keys over it
+  (`_id`, `_type`, `_createdAt`, `_updatedAt`, …, `Envelope.system_keys/1`), as
+  the server's write check reads the row (`ReadOnlyFields.check/5`). A new
+  document that is not saved yet has no envelope keys, so `{"field":
+  "_createdAt", "operator": "non_empty"}` holds once it is saved and not before.
+  """
+  @spec values(map() | nil, map() | nil) :: map()
+  def values(form, %{inserted_at: at} = doc) when not is_nil(at),
+    do: Map.merge(form || %{}, Envelope.system_keys(doc))
+
+  def values(form, _doc), do: form || %{}
 
   @doc "Whether `field` is locked by its condition (set by `resolve/3`)."
   @spec locked?(map()) :: boolean()

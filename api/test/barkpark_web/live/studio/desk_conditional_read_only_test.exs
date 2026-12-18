@@ -244,6 +244,50 @@ defmodule BarkparkWeb.Studio.DeskConditionalReadOnlyTest do
     refute has_element?(view, "#editor-form [data-schema-readonly]")
   end
 
+  # The server reads a condition on the row with its envelope keys over the
+  # content (`ReadOnlyFields.check/5`); the desk reads the same keys
+  # (`FieldLock.values/2`). A new document is not saved yet: no `_createdAt`.
+  test "a readOnly condition on _createdAt shows the field locked on a saved document and open on a new one",
+       c do
+    type = "stamp_#{c.n}"
+    saved = %{"field" => "_createdAt", "operator" => "non_empty"}
+
+    {:ok, _} =
+      Content.upsert_schema(
+        %{
+          "name" => type,
+          "title" => "Stamp #{c.n}",
+          "visibility" => "public",
+          "fields" => [
+            %{"name" => "title", "title" => "Title", "type" => "string"},
+            %{"name" => "code", "title" => "Code", "type" => "string", "readOnly" => saved}
+          ]
+        },
+        @dataset
+      )
+
+    conn = sign_in(c.conn, ~w(read write admin))
+    id = "stamp-#{c.n}"
+
+    {:ok, _} =
+      Content.create_document(
+        type,
+        %{"doc_id" => id, "title" => "Kept", "code" => "A1"},
+        @dataset
+      )
+
+    view = open(conn, "#{c.scope}/_desk/#{type};#{id}", @form)
+    assert has_element?(view, ~s(#{@form} input[id="code"][readonly][value="A1"]))
+
+    {:ok, list, _html} = live(conn, "#{c.scope}/_desk/#{type}")
+    render_async(list, 5_000)
+    render_click(list, "new-document", %{"type" => type, "template" => type, "desk-pane" => "1"})
+    assert_patch(list, 2_000)
+    render_async(list, 5_000)
+    assert eventually(fn -> has_element?(list, input("code")) end), "no new document open"
+    refute has_element?(list, ~s(#{@form} input[id="code"][readonly]))
+  end
+
   test "FieldLock.resolve/3" do
     form = %{"stage" => "done"}
     text = %{"name" => "a", "type" => "text", "readOnly" => @done}
