@@ -304,34 +304,42 @@ defmodule Barkpark.Content.Derived.Engine do
   # Walks `via` from the referenced document up. Reaching the document
   # itself again, or walking past @max_hops, is a cycle: the values would grow
   # on every pass. A document is its `{type, doc_id}`: a `book` "x" naming a
-  # `category` "x" is not a loop.
+  # `category` "x" is not a loop. Each hop reads the types its own document's
+  # `via` declares, so `a.parent -> b`, `b.parent -> a` is followed too.
   defp no_cycle(_scope, _self, nil, _rule), do: :ok
 
   defp no_cycle(scope, {_type, doc_id} = self, ref, rule),
-    do: walk(scope, doc_id, ref, rule, [self], 0)
+    do: walk(scope, doc_id, {ref, rule.targets}, rule, [self], 0)
 
-  defp walk(_scope, _doc_id, nil, _rule, _seen, _hops), do: :ok
+  defp walk(_scope, _doc_id, {nil, _targets}, _rule, _seen, _hops), do: :ok
 
-  defp walk(_scope, doc_id, ref, rule, seen, hops) when hops >= @max_hops,
+  defp walk(_scope, doc_id, {ref, _targets}, rule, seen, hops) when hops >= @max_hops,
     do: cycle(doc_id, rule, [ref | Enum.map(seen, &elem(&1, 1))], "longer than #{@max_hops} hops")
 
-  defp walk(scope, doc_id, ref, rule, seen, hops) do
-    case published(scope, ref, rule.targets) do
+  defp walk(scope, doc_id, {ref, targets}, rule, seen, hops) do
+    case published(scope, ref, targets) do
       %Document{type: type, content: content} ->
         if {type, ref} in seen do
           cycle(doc_id, rule, [ref | Enum.map(seen, &elem(&1, 1))], "loops")
         else
           next = if is_map(content), do: ref_id(content[rule.via])
-          walk(scope, doc_id, next, rule, [{type, ref} | seen], hops + 1)
+          hop = {next, next && via_targets(scope, type, rule.via)}
+          walk(scope, doc_id, hop, rule, [{type, ref} | seen], hops + 1)
         end
 
       # Not published (yet): only the document itself, being published now,
       # can still close the loop.
       nil ->
-        if Enum.any?(seen, fn {type, id} -> id == ref and reads_type?(rule.targets, type) end),
+        if Enum.any?(seen, fn {type, id} -> id == ref and reads_type?(targets, type) end),
           do: cycle(doc_id, rule, [ref | Enum.map(seen, &elem(&1, 1))], "loops"),
           else: :ok
     end
+  end
+
+  # The types `via` on a `type` document may name, by its own schema; [] = any.
+  defp via_targets(scope, type, via) do
+    fields = List.wrap(Map.get(schema(scope, type) || %{}, :fields))
+    fields |> Enum.find(&match?(%{"name" => ^via}, &1)) |> Rules.ref_types()
   end
 
   # `chain` is newest first.

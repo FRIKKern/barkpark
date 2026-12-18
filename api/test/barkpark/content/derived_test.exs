@@ -26,7 +26,7 @@ defmodule Barkpark.Content.DerivedTest do
 
   alias Barkpark.{Content, Repo, TenancyFixtures}
   alias Barkpark.Content.{Broadcast, Derived, Document, MutationEvent}
-  alias Barkpark.Content.Derived.{Runs, Worker}
+  alias Barkpark.Content.Derived.{Disclosure, Runs, Worker}
 
   @ds "derived_fields_test"
   @long_slug String.duplicate("z", 1_000)
@@ -761,6 +761,108 @@ defmodule Barkpark.Content.DerivedTest do
       book = content!("dv_book", "x", scope)
       assert book["urlPath"] == "/kategori/ny/bok"
       assert book["brand"] == "Nytt"
+    end
+  end
+
+  describe "R3 review regressions" do
+    @sealed %{"_bpenc" => 1, "k" => 1, "v" => "c2VhbGVk"}
+
+    defp public_scrub(value, field),
+      do:
+        Disclosure.scrub(
+          value,
+          field,
+          %{"visibility" => "public"},
+          Disclosure.audience(%{}, nil),
+          false
+        )
+
+    test "ciphertext nested in an undeclared object subtree never reaches a public field" do
+      field = %{"name" => "info", "type" => "object", "fields" => [%{"name" => "label"}]}
+
+      value = %{
+        "label" => "hei",
+        "extra" => %{"deep" => %{"pin" => @sealed, "ok" => 1}, "list" => [@sealed, "x"]}
+      }
+
+      assert public_scrub(value, field) == %{
+               "label" => "hei",
+               "extra" => %{"deep" => %{"ok" => 1}, "list" => ["x"]}
+             }
+
+      # No declaration at all walks the same way.
+      assert public_scrub(value, nil)["extra"] == %{"deep" => %{"ok" => 1}, "list" => ["x"]}
+    end
+
+    test "ciphertext nested in an untyped array never reaches a public field" do
+      field = %{"name" => "notes", "type" => "array"}
+      value = [@sealed, %{"a" => @sealed, "b" => [%{"c" => @sealed, "d" => 2}]}, "x"]
+
+      assert public_scrub(value, field) == [%{"b" => [%{"d" => 2}]}, "x"]
+    end
+
+    test "ciphertext nested in unrestricted rich text never reaches a public field" do
+      field = %{"name" => "body", "type" => "richText"}
+
+      value = [
+        %{
+          "_type" => "block",
+          "children" => [
+            %{"_type" => "span", "text" => "hei"},
+            %{"_type" => "span", "text" => @sealed}
+          ],
+          "markDefs" => [%{"_key" => "m", "secret" => @sealed}]
+        }
+      ]
+
+      scrubbed = public_scrub(value, field)
+      refute inspect(scrubbed) =~ "_bpenc"
+      assert [%{"children" => [%{"text" => "hei"}, %{"_type" => "span"}]}] = scrubbed
+    end
+
+    test "a cycle across two types, each ref restricted to the other, is caught",
+         %{scope: scope} do
+      for {name, other} <- [{"dv_ping", "dv_pong"}, {"dv_pong", "dv_ping"}] do
+        {:ok, _} =
+          Content.upsert_schema(
+            %{
+              "name" => name,
+              "title" => name,
+              "visibility" => "public",
+              "fields" => [
+                %{"name" => "slug", "type" => "string"},
+                %{"name" => "parent", "type" => "reference", "refType" => other},
+                %{
+                  "name" => "urlPath",
+                  "type" => "string",
+                  "derived" => %{"kind" => "path", "from" => "slug", "via" => "parent"}
+                }
+              ]
+            },
+            @ds,
+            scope
+          )
+      end
+
+      publish!("dv_ping", "x", %{"slug" => "a"}, scope)
+      publish!("dv_pong", "y", %{"slug" => "b", "parent" => ref("x")}, scope)
+      drain()
+      assert content!("dv_pong", "y", scope)["urlPath"] == "/a/b"
+
+      log =
+        capture_log(fn ->
+          republish!("dv_ping", "x", %{"parent" => ref("y")}, scope)
+          drain()
+        end)
+
+      assert log =~ "the parent chain loops"
+      assert log =~ "x -> y -> x"
+
+      # The publish wrote no grown path, and the cascade left the other side
+      # as it was.
+      refute Map.has_key?(content!("dv_ping", "x", scope), "urlPath")
+      assert content!("dv_pong", "y", scope)["urlPath"] == "/a/b"
+      assert all_enqueued(worker: Worker) == []
     end
   end
 

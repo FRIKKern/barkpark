@@ -75,8 +75,11 @@ defmodule Barkpark.Content.Derived.Disclosure do
   declared shape (`fields` of an object, `of` of an array), as
   `Barkpark.Content.Envelope` does on a read: the source field passing as a
   whole says nothing about a `private` child inside it. Ciphertext is never
-  copied. A rich-text value with any narrower declared object is not copied
-  at all (nil), and nothing below #{@max_depth} declared levels is.
+  copied, at any depth: a subtree no declaration describes (an undeclared
+  key, an untyped array, unrestricted rich text) still loses every
+  ciphertext envelope inside it. A rich-text value with any narrower
+  declared object is not copied at all (nil), and nothing below
+  #{@max_depth} levels is.
   """
   @spec scrub(term(), map() | nil, map() | nil, audience(), boolean()) :: term()
   def scrub(value, field, schema, target, same_row?),
@@ -87,13 +90,33 @@ defmodule Barkpark.Content.Derived.Disclosure do
   defp scrub(value, field, ctx, depth) do
     cond do
       FieldCipher.encrypted?(value) -> nil
-      not is_map(field) -> value
-      attr(field, "type") == "richText" -> if narrower_inside?(field, ctx), do: nil, else: value
+      not is_map(field) -> strip_cipher(value, depth)
+      attr(field, "type") == "richText" -> rich_text(value, field, ctx, depth)
       is_map(value) -> scrub_children(value, list(attr(field, "fields")), ctx, depth)
       is_list(value) -> scrub_items(value, members(field), ctx, depth)
       true -> value
     end
   end
+
+  defp rich_text(value, field, ctx, depth),
+    do: if(narrower_inside?(field, ctx), do: nil, else: strip_cipher(value, depth))
+
+  # Every ciphertext envelope anywhere below, whatever the schema declares.
+  # A map key or list item holding one is dropped; past @max_depth, nothing
+  # is copied.
+  defp strip_cipher(_value, depth) when depth > @max_depth, do: nil
+
+  defp strip_cipher(value, depth) when is_map(value) do
+    for {key, child} <- value, not FieldCipher.encrypted?(child), into: %{} do
+      {key, strip_cipher(child, depth + 1)}
+    end
+  end
+
+  defp strip_cipher(value, depth) when is_list(value) do
+    for item <- value, not FieldCipher.encrypted?(item), do: strip_cipher(item, depth + 1)
+  end
+
+  defp strip_cipher(value, _depth), do: value
 
   defp scrub_children(value, kids, ctx, depth) do
     Enum.reduce(value, %{}, fn {key, child}, acc ->
@@ -107,8 +130,7 @@ defmodule Barkpark.Content.Derived.Disclosure do
     end)
   end
 
-  defp scrub_items(value, [], _ctx, _depth),
-    do: Enum.reject(value, &FieldCipher.encrypted?/1)
+  defp scrub_items(value, [], _ctx, depth), do: strip_cipher(value, depth)
 
   defp scrub_items(value, members, ctx, depth) do
     value
