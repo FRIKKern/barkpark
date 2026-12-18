@@ -1186,7 +1186,18 @@ defmodule Barkpark.Content.Forms do
   # `whole` is the posted fields written exactly as posted, nulls and empty
   # subfields included: an undo or redo's whole value (`field_bases` marks
   # them `:whole`), which the store held before and must hold again.
-  defp classic_save_content(base_doc, current_doc, whole, params, schema, dataset, {scope, seen}) do
+  #
+  # `off` is the object keys a caller found gone under the lock
+  # (`:params_under_lock`): taken off after the rebase.
+  defp classic_save_content(
+         base_doc,
+         current_doc,
+         whole,
+         params,
+         schema,
+         dataset,
+         {scope, seen, off}
+       ) do
     snapshot = Map.get(base_doc, :content) || %{}
     base_content = Map.get(current_doc, :content) || %{}
 
@@ -1196,6 +1207,7 @@ defmodule Barkpark.Content.Forms do
       params
       |> edits(snapshot, schema)
       |> ObjectRebase.onto(snapshot, base_content, schema, seen)
+      |> take_off(off)
       |> Map.merge(whole)
 
     blocks = Map.get(base_content, "blocks")
@@ -1263,6 +1275,28 @@ defmodule Barkpark.Content.Forms do
 
   def unset_as_nil(list) when is_list(list), do: Enum.map(list, &unset_as_nil/1)
   def unset_as_nil(value), do: value
+
+  # Each key in an object at `path` taken off; a path through no object, or
+  # through an array row, takes nothing off.
+  defp take_off(params, paths) do
+    Enum.reduce(paths, params, fn
+      [_, _ | _] = path, acc -> take_off_at(acc, path)
+      _path, acc -> acc
+    end)
+  end
+
+  defp take_off_at(%{} = map, [key]) when not is_struct(map) and is_binary(key),
+    do: Map.delete(map, key)
+
+  defp take_off_at(%{} = map, [seg | [_ | _] = rest])
+       when not is_struct(map) and is_binary(seg) do
+    case Map.fetch(map, seg) do
+      {:ok, %{} = inner} when not is_struct(inner) -> Map.put(map, seg, take_off_at(inner, rest))
+      _ -> map
+    end
+  end
+
+  defp take_off_at(value, _path), do: value
 
   # A marker the composite restore did not take (the object was gone from
   # storage) is taken off here, so it is never written.
@@ -1600,8 +1634,9 @@ defmodule Barkpark.Content.Forms do
     {row, write_opts} = Keyword.pop(write_opts, :if_row)
     {under_lock, write_opts} = Keyword.pop(write_opts, :params_under_lock)
     params_now = TextRebase.rebase(params, bases, text_values(current), seen)
-    params_now = params_under_lock(under_lock, params_now, current)
+    {params_now, off} = params_under_lock(under_lock, params_now, current)
     write_opts = Keyword.put(write_opts, :whole_fields, for({key, :whole} <- bases, do: key))
+    write_opts = Keyword.put(write_opts, :taken_off, off)
 
     case same_row(row, current, write_opts) || expected(expect, current) ||
            upsert_draft_once(base_doc, current, type, schema, params_now, dataset, write_opts) do
@@ -1635,8 +1670,17 @@ defmodule Barkpark.Content.Forms do
   # `:params_under_lock` (#26958): a caller's change recomputed on the row
   # this attempt read under the lock, as a tag press is, so a writer that
   # landed after the caller read the row is changed, not written over.
-  defp params_under_lock(fun, params, current) when is_function(fun, 2), do: fun.(params, current)
-  defp params_under_lock(_fun, params, _current), do: params
+  # The fun may return `{params, off}`: `off` the object keys it found gone
+  # under the lock, taken off after `ObjectRebase`, which keeps a key
+  # another editor changed since the form was drawn (#26958 r4 review).
+  defp params_under_lock(fun, params, current) when is_function(fun, 2) do
+    case fun.(params, current) do
+      {%{} = params, off} when is_list(off) -> {params, off}
+      params -> {params, []}
+    end
+  end
+
+  defp params_under_lock(_fun, params, _current), do: {params, []}
 
   # `:admit_new_row` rides in `write_opts` to the writer, which runs it on
   # the insert itself: `current` above can be a draft a publish (which takes
@@ -1745,6 +1789,7 @@ defmodule Barkpark.Content.Forms do
 
   defp upsert_draft_once(base_doc, current, type, schema, params, dataset, opts) do
     {whole, opts} = Keyword.pop(opts, :whole_fields, [])
+    {off, opts} = Keyword.pop(opts, :taken_off, [])
     {seen, opts} = Keyword.pop(opts, :rich_text_seen, %{})
     params = drop_undeclared_status(params, schema)
 
@@ -1756,7 +1801,7 @@ defmodule Barkpark.Content.Forms do
              params,
              CanonicalShapes.for_type(schema, type),
              dataset,
-             {Keyword.take(opts, [:workspace_id, :project_id]), seen}
+             {Keyword.take(opts, [:workspace_id, :project_id]), seen, off}
            ) do
       new_title = title_for_save(params, base_doc, current)
 

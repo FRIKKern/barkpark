@@ -541,6 +541,45 @@ defmodule BarkparkWeb.Studio.DeskTagsFieldTest do
       assert stored(c)["kicker"] == "K"
     end
 
+    # R4 review: both races at once. A's form holds seo.metaTitle blank, as
+    # drawn; A removes k1, B removes k2 and sets the title. A's untouched
+    # blank was read over B's title, seo read blank, and stored "".
+    test "A and B remove an object's two tags, B sets its title: B's title stays", c do
+      theirs(c, %{"seo" => %{"keywords" => ["k1", "k2"], "metaTitle" => ""}})
+      view = desk(c)
+      unsaved(view, "Mine")
+      assert form(view)["seo"]["metaTitle"] == ""
+
+      between_read_and_lock(
+        view,
+        fn -> theirs(c, %{"seo" => %{"keywords" => ["k1"], "metaTitle" => "Theirs"}}) end,
+        fn ->
+          remove(view, "k1")
+        end
+      )
+
+      assert stored(c)["seo"] == %{"metaTitle" => "Theirs"}
+    end
+
+    # The same race, A having cleared the title B left as it was: A's clear
+    # stands, and seo, blank, is unset.
+    test "A clears an object's title and removes a tag, B removes the other: seo unset", c do
+      theirs(c, %{"seo" => %{"keywords" => ["k1", "k2"], "metaTitle" => "Old"}})
+      view = desk(c)
+      unsaved(view, "Mine")
+      clear_title(view)
+
+      between_read_and_lock(
+        view,
+        fn -> theirs(c, %{"seo" => %{"keywords" => ["k1"], "metaTitle" => "Old"}}) end,
+        fn ->
+          remove(view, "k1")
+        end
+      )
+
+      refute Map.has_key?(stored(c), "seo")
+    end
+
     test "A's Remove of a tag B removed, B puts it back, A adds: both tags stored", c do
       view = desk(c)
       unsaved(view, "Mine")
@@ -585,6 +624,15 @@ defmodule BarkparkWeb.Studio.DeskTagsFieldTest do
         })
 
       %{state | socket: %{socket | assigns: assigns}}
+    end)
+  end
+
+  # A has cleared seo.metaTitle in the form and not saved it.
+  defp clear_title(view) do
+    :sys.replace_state(view.pid, fn state ->
+      socket = state.socket
+      form = put_in(socket.assigns.editor_form, ["seo", "metaTitle"], "")
+      %{state | socket: %{socket | assigns: Map.put(socket.assigns, :editor_form, form)}}
     end)
   end
 

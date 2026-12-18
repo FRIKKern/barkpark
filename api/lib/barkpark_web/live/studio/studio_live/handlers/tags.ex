@@ -121,7 +121,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Tags do
            {:ok, base} <- list(base),
            {:ok, theirs} <- list(theirs) do
         case TagsField.apply_op(action, merge(base, mine, theirs), params) do
-          [] -> put_none(posted, key_path, row, form)
+          [] -> put_none(posted, key_path, {base_doc, row}, form)
           ^next -> posted
           now -> put_now(posted, key_path, now, kept)
         end
@@ -138,7 +138,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Tags do
   # since (seo.metaTitle) is not posted over and stays. An object A's form
   # still had, B's Remove of its other tag since, is unset with it, not
   # stored as `{}` (#26958 r3 review).
-  defp put_none(posted, key_path, row, form) do
+  defp put_none(posted, key_path, rows, form) do
     posted =
       if posted?(posted, key_path) do
         StudioLive.put_value_at(posted, key_path, none(key_path))
@@ -152,31 +152,52 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Tags do
         end
       end
 
-    collapse(posted, Enum.drop(key_path, -1), row, form)
+    {collapse(posted, Enum.drop(key_path, -1), rows, form), off(key_path)}
   end
+
+  # The key, taken off by the save after its rebase (`Forms`,
+  # `:params_under_lock`): posted unset in an object that stays, it was
+  # kept as B's when B changed it since (B's Remove of the other tag).
+  defp off([_, _ | _] = key_path),
+    do: if(Enum.any?(key_path, &is_integer/1), do: [], else: [key_path])
+
+  defp off(_key_path), do: []
 
   # `%{"keywords" => unset}`, nested down to the key.
   defp only_unset([key]), do: %{key => Forms.unset()}
   defp only_unset([seg | rest]), do: %{seg => only_unset(rest)}
 
   # The object at `parent`, blank in the params and in the row under the
-  # lock with the params over it, is unset, and so on outward: as
+  # lock with A's clears over it, is unset, and so on outward: as
   # `Fields.unset_at/2`, which reads the form only. Not inside an array row.
-  defp collapse(posted, parent, row, form) do
+  defp collapse(posted, parent, {base_doc, row} = rows, form) do
     with [_ | _] <- parent,
          false <- Enum.any?(parent, &is_integer/1),
          %{} = object <- FormPath.get(posted, parent),
          true <- blank?(object),
-         true <- blank?(Map.merge(stored_object(row, form, parent), object)) do
+         true <- blank?(cleared(stored_object(row, form, parent), object, base_doc, form, parent)) do
       collapse(
         StudioLive.put_value_at(posted, parent, none(parent)),
         Enum.drop(parent, -1),
-        row,
+        rows,
         form
       )
     else
       _ -> posted
     end
+  end
+
+  # The row's object under the lock with each subfield A cleared over it:
+  # one A's form holds blank, the row the form was drawn from did not. A
+  # blank A left as drawn is not A's: read over the row, it took B's
+  # seo.metaTitle stored since, and seo, blank, was stored "" (#26958 r4
+  # review). As `ObjectRebase.onto/5` writes the object.
+  defp cleared(stored, object, base_doc, form, parent) do
+    drawn = stored_object(base_doc, form, parent)
+
+    Enum.reduce(object, stored, fn {key, value}, acc ->
+      if blank?(%{key => Map.get(drawn, key)}), do: acc, else: Map.put(acc, key, value)
+    end)
   end
 
   # The row's object at `parent`; none stored is an empty one.
