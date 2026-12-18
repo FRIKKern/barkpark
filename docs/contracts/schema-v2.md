@@ -36,7 +36,7 @@ Language slots are `languages` (e.g. `["nob", "eng"]`; unknown or empty is rejec
 `Barkpark.Content.Validation.validate/3` dispatches on `SchemaDefinition.flat?/1`:
 
 - **`flat_mode` branch** — `flat?/1` returns `true`: original v1 validator, byte-for-byte. Legacy schemas stay here forever.
-- **v2 branch** — `flat?/1` returns `false`: schema declares any of `composite | arrayOf | codelist | localizedText`, an `image` with `fields` or `options.hotspot`, OR any non-empty `validations: [...]`.
+- **v2 branch** — `flat?/1` returns `false`: schema declares any of `composite | arrayOf | codelist | localizedText`, an `image` with `fields` or `options.hotspot`, a number rule, OR any non-empty `validations: [...]`.
 
 Not a deprecation gate.
 
@@ -72,7 +72,7 @@ Only the 8 seed schemas (`seeds/demo.ex`) and `paper.json` are stamped.
 
 ## `visibleWhen` scope
 
-`visibleWhen.scope`: `"document"` (default, from the root) or `"parent"` (the enclosing object/array item); top-level `"parent"` or another value is refused at write. Used by Studio and `readOnly`. **Hidden is not skipped:** validation still checks hidden fields.
+`visibleWhen.scope`: `"document"` (default, from the root) or `"parent"` (the enclosing object/array item); top-level `"parent"` or another value is refused at write. Used by Studio, `hidden` and `readOnly`. Validation still checks hidden fields.
 
 ## TUI constraint (D12)
 

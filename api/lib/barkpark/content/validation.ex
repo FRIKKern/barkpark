@@ -17,7 +17,8 @@ defmodule Barkpark.Content.Validation do
       follow-up, not part of Phase 0.
 
     * **v2 path** — `flat?` returns false when the schema declares any
-      `composite | arrayOf | codelist | localizedText` field OR a non-empty
+      `composite | arrayOf | codelist | localizedText` field, a number field
+      with a numeric rule (`min`, `max`, …), OR a non-empty
       top-level `validations` slot. v2 mode parses the schema via
       `SchemaDefinition.parse/1` and recursively walks the resulting `%Field{}`
       tree. Errors carry a JSON-Pointer-ish path (`/contributors/2/role`) folded
@@ -127,6 +128,7 @@ defmodule Barkpark.Content.Validation do
   alias Barkpark.Content.{Edges, PortableTextValidation, RichTextFormat}
   alias Barkpark.Content.SchemaDefinition
   alias Barkpark.Content.SchemaDefinition.{Field, Parsed}
+  alias Barkpark.Content.Validation.SafeRegex
   alias Barkpark.PortableDoc.{FieldVocabulary, Validate}
 
   @typedoc "One finding, ready for a caller that renders its own sentence per code."
@@ -1915,18 +1917,16 @@ defmodule Barkpark.Content.Validation do
 
   # Sanity's `regex(re, {invert: true})`: a match is the finding and a
   # non-match passes. `invert` is read beside `pattern` or under `options`.
+  # `SafeRegex` bounds the match; a value past its step limit fails the rule.
+  # A pattern that does not compile (stored before the save check) is skipped.
   defp check_pattern(errors, value, %{"pattern" => pattern} = rules)
        when is_binary(value) and byte_size(value) > 0 and is_binary(pattern) do
-    case Regex.compile(pattern) do
-      {:ok, regex} ->
-        if Regex.match?(regex, value) != invert?(rules) do
-          errors
-        else
-          [f("Does not match required format", :pattern_mismatch) | errors]
-        end
+    inverted = invert?(rules)
 
-      _ ->
-        errors
+    case SafeRegex.match(pattern, value) do
+      {:ok, matched} when matched != inverted -> errors
+      :invalid -> errors
+      _ -> [f("Does not match required format", :pattern_mismatch) | errors]
     end
   end
 
