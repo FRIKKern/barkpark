@@ -47,7 +47,8 @@ defmodule BarkparkWeb.Studio.Desk.Bulk do
 
   The work runs in a task (`start_async`), so the page stays live; the task
   tells the pane how far it is. One summary says what happened
-  (`summary/2`), and the selection ends.
+  (`summary/2`), and the selection ends. A run that ends after a patch to
+  another dataset says nothing there and ends nothing there.
   """
 
   use Gettext, backend: BarkparkWeb.Gettext
@@ -422,7 +423,7 @@ defmodule BarkparkWeb.Studio.Desk.Bulk do
 
     socket
     |> put(pane, %{state | running: %{action: action, n: length(plan)}})
-    |> start_async({:desk_bulk, {:run, pane}}, work)
+    |> start_async({:desk_bulk, {:run, pane, state.scope}}, work)
   end
 
   @doc "The summary of an action (`BulkRun.summary/2`)."
@@ -457,18 +458,26 @@ defmodule BarkparkWeb.Studio.Desk.Bulk do
     end
   end
 
+  # A run whose selection ended with its dataset (`follow/2`) says nothing in
+  # the one the page holds now, and leaves the selection ticked there alone.
+  def handle_async({:run, pane, scope}, result, socket) do
+    if scope == scope_key(socket),
+      do: ended(pane, result, socket),
+      else: {:noreply, socket}
+  end
+
   # One summary, and the selection ends.
-  def handle_async({:run, pane}, {:ok, {action, outcomes, written}}, socket)
-      when is_list(outcomes) do
+  defp ended(pane, {:ok, {action, outcomes, written}}, socket)
+       when is_list(outcomes) do
     {:noreply,
      socket |> toast(BulkRun.summary(action, outcomes)) |> stop(pane) |> reread(written)}
   end
 
   # Refused before anything was unpublished: the ticks stay.
-  def handle_async({:run, pane}, {:ok, {:refused, why}}, socket),
+  defp ended(pane, {:ok, {:refused, why}}, socket),
     do: {:noreply, socket |> toast("critical", why) |> unbusy(pane) |> idle(pane)}
 
-  def handle_async({:run, pane}, _crashed, socket) do
+  defp ended(pane, _crashed, socket) do
     {:noreply,
      socket
      |> toast("critical", gettext("The bulk action stopped before it finished"))
