@@ -485,7 +485,15 @@ defmodule BarkparkWeb.Contract.MutateTest do
   end
 
   defp publish_paper_mutation(id) do
-    %{"mutations" => [%{"publish" => %{"id" => id, "type" => "paper"}}]}
+    op =
+      BarkparkWeb.PublishReviewTestHelpers.approve_token(
+        "barkpark-dev-token",
+        "test",
+        id,
+        "paper"
+      )
+
+    %{"mutations" => [%{"publish" => op}]}
   end
 
   describe "paper hollow-body quality gate" do

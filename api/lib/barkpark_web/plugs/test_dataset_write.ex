@@ -92,6 +92,9 @@ defmodule BarkparkWeb.Plugs.TestDatasetWrite do
       %{plug: BarkparkWeb.ProposalController, plug_opts: :propose} ->
         :propose
 
+      %{plug: MutateController, plug_opts: :review} ->
+        :publish
+
       %{plug: MutateController} ->
         batch_action(conn.params["mutations"], fn
           %{"publish" => %{}} = op when map_size(op) == 1 -> true

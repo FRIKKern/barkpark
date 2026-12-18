@@ -119,7 +119,10 @@ defmodule Barkpark.SheetsM3M5ProofTest do
     scoped_conn()
     |> write_authed()
     |> put_req_header("content-type", "application/json")
-    |> post("/v1/data/mutate/#{@dataset}", Jason.encode!(%{"mutations" => mutations}))
+    |> BarkparkWeb.PublishReviewTestHelpers.reviewed_post(
+      "/v1/data/mutate/#{@dataset}",
+      Jason.encode!(%{"mutations" => mutations})
+    )
   end
 
   defp ingest_paper(body) do

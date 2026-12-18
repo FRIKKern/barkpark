@@ -102,6 +102,7 @@ defmodule BarkparkWeb.Studio.DeskBulkPublishSlugTakenTest do
     end
 
     render_click(view, "bulk-publish", %{"pane" => pane})
+    BarkparkWeb.PublishReviewTestHelpers.confirm(view)
 
     assert_push_event(view, "desk:bulk-toast", %{title: title, description: said}, 5_000)
     assert title == "Published 1 of 2"

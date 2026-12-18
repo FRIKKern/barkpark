@@ -20,6 +20,7 @@ defmodule Barkpark.Content.ScheduledPublish do
     field :doc_id, :string
     field :publish_at, :utc_datetime_usec
     field :draft_rev, :string
+    field :approval_digest, :string
     field :principal_type, :string
     field :principal_id, :binary_id
     field :acting_user_id, :binary_id
@@ -44,6 +45,7 @@ defmodule Barkpark.Content.ScheduledPublish do
       :doc_id,
       :publish_at,
       :draft_rev,
+      :approval_digest,
       :principal_type,
       :principal_id,
       :acting_user_id

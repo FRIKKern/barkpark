@@ -39,7 +39,16 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Bulk do
   end
 
   def bulk_publish(socket) do
-    {:noreply, Shared.bulk_action(socket, :publish)}
+    if socket.assigns[:confirming_publish] do
+      {:noreply, Shared.bulk_action(socket, :publish)}
+    else
+      BarkparkWeb.Studio.PublishReview.ask(
+        socket,
+        "bulk-publish",
+        Shared.list_pane_type(socket),
+        MapSet.to_list(socket.assigns.selected_doc_ids)
+      )
+    end
   end
 
   def bulk_unpublish(socket) do

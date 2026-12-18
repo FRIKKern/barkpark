@@ -35,7 +35,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
-	"sync"
+
 	"testing"
 
 	"github.com/FRIKKern/barkpark/internal/manifest"
@@ -192,75 +192,6 @@ func TestWallRefusalGoesToStdout_CreatePublishLabelSpine(t *testing.T) {
 
 // ── the server-refused publish leg of `task create --publish` ────────────────
 
-// createPublishRefusalLedger accepts the create, refuses the PUBLISH with a real
-// 4xx wall body, and records whether the follow-up discardDraft arrived. The
-// discard is the load-bearing side effect: the machine path must still clean up
-// the draft it created, or -o json would leave the phantom the human path does
-// not.
-type createPublishRefusalLedger struct {
-	mu            sync.Mutex
-	discarded     []string
-	refuseDiscard bool
-	// discardStatus/discardBody override the refusal refuseDiscard sends; the
-	// zero values keep the server's own already-gone answer (404 not_found).
-	discardStatus  int
-	discardBody    string
-	publishStatus  int
-	publishBody    string
-	createdDraftID string
-}
-
-func (l *createPublishRefusalLedger) serve(t *testing.T) *httptest.Server {
-	t.Helper()
-	srv := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, req *http.Request) {
-		if strings.Contains(req.URL.Path, "/v1/data/query/") {
-			_, _ = rw.Write([]byte(`{"result":{"documents":[{"_id":"cli"}],"hasMore":false}}`))
-			return
-		}
-		var body struct {
-			Mutations []map[string]map[string]any `json:"mutations"`
-		}
-		if err := json.NewDecoder(req.Body).Decode(&body); err != nil || len(body.Mutations) == 0 {
-			rw.WriteHeader(http.StatusBadRequest)
-			return
-		}
-		op := body.Mutations[0]
-		rw.Header().Set("Content-Type", "application/json")
-
-		if _, ok := op["create"]; ok {
-			doc := map[string]any{"_id": l.createdDraftID, "_draft": true}
-			_ = json.NewEncoder(rw).Encode(map[string]any{"results": []any{map[string]any{"id": l.createdDraftID, "document": doc}}})
-			return
-		}
-		if _, ok := op["publish"]; ok {
-			rw.WriteHeader(l.publishStatus)
-			_, _ = rw.Write([]byte(l.publishBody))
-			return
-		}
-		if d, ok := op["discardDraft"]; ok {
-			id, _ := d["id"].(string)
-			l.mu.Lock()
-			l.discarded = append(l.discarded, id)
-			refuse, status, rbody := l.refuseDiscard, l.discardStatus, l.discardBody
-			l.mu.Unlock()
-			if refuse {
-				if status == 0 {
-					status = http.StatusNotFound
-					rbody = `{"error":{"code":"not_found","message":"document not found"}}`
-				}
-				rw.WriteHeader(status)
-				_, _ = rw.Write([]byte(rbody))
-				return
-			}
-			_, _ = rw.Write([]byte(`{"results":[]}`))
-			return
-		}
-		rw.WriteHeader(http.StatusBadRequest)
-	}))
-	t.Cleanup(srv.Close)
-	return srv
-}
-
 const wallUnknownTagPublishBody = `{"error":{"code":"unknown_tag","message":"publish references unregistered tag(s): no-such-tag-zz",` +
 	`"hint":"Every tags[].tag must be a registered tag.","request_id":"REQ-1",` +
 	`"details":{"unknown":["no-such-tag-zz"],"suggestions":{"no-such-tag-zz":["cli"]}}}}`
@@ -271,108 +202,13 @@ const wallUnknownTagPublishBody = `{"error":{"code":"unknown_tag","message":"pub
 // duplicate, a registry that moved). Measured on main this arm printed 2013
 // bytes of stderr and ZERO bytes of stdout.
 func TestWallRefusalGoesToStdout_CreatePublishServerRefusal(t *testing.T) {
-	led := &createPublishRefusalLedger{
-		createdDraftID: "drafts.task-701",
-		publishStatus:  http.StatusUnprocessableEntity,
-		publishBody:    wallUnknownTagPublishBody,
+	code, so, se, kinds := runScriptedPublish(t, [2]string{"422", wallUnknownTagPublishBody})
+	if code != exitGeneric || len(kinds) != 1 {
+		t.Fatalf("expected one refused transaction: %d %v %s", code, kinds, se)
 	}
-	srv := led.serve(t)
-
-	code, stdout, stderr := runCreateJSON(t, srv.URL,
-		"a row the server refuses to publish",
-		"--description", "the client wall clears this row and the server refuses it anyway",
-		"--set", `tags:=[{"tag":"cli","strength":80,"rationale":"a registered tag, so the client wall lets this through"}]`,
-		"--publish")
-
-	t.Logf("exit=%d stdout=%q stderr=%q discarded=%v", code, stdout, stderr, led.discarded)
-	if code != exitGeneric {
-		t.Fatalf("exit = %d, want exitGeneric (%d) — the exit code must NOT change", code, exitGeneric)
-	}
-	env := decodeWallEnvelope(t, "task create --publish (server refusal)", []byte(stdout))
-	if env.Error.Code != "unknown_tag" {
-		t.Errorf("error.code = %q, want the SERVER's code %q", env.Error.Code, "unknown_tag")
-	}
-	if env.Error.RequestID != "REQ-1" {
-		t.Errorf("request_id = %q, want REQ-1 — the support handle must survive", env.Error.RequestID)
-	}
-	var d struct {
-		DraftID   string          `json:"draft_id"`
-		TaskID    string          `json:"task_id"`
-		Discarded bool            `json:"draft_discarded"`
-		Server    json.RawMessage `json:"server_details"`
-	}
-	if err := json.Unmarshal(env.Error.Details, &d); err != nil {
-		t.Fatalf("details does not parse: %v (%s)", err, env.Error.Details)
-	}
-	if d.DraftID != "drafts.task-701" || d.TaskID != "task-701" {
-		t.Errorf("details draft_id/task_id = %q/%q, want drafts.task-701/task-701", d.DraftID, d.TaskID)
-	}
-	if !d.Discarded {
-		t.Errorf("details.draft_discarded = false, but the discard was accepted")
-	}
-	if !strings.Contains(string(d.Server), "no-such-tag-zz") {
-		t.Errorf("details.server_details lost the server's own payload: %s", d.Server)
-	}
-	// The cleanup still happened — the machine shape is not a shortcut past it.
-	if len(led.discarded) != 1 || led.discarded[0] != "task-701" {
-		t.Errorf("discardDraft calls = %v, want exactly [task-701] — the machine path must clean up its own draft", led.discarded)
-	}
-	// ONE document on stdout: json.Unmarshal above reads the whole buffer, so a
-	// second envelope would already have failed it. Assert the count explicitly
-	// anyway, because the discard arm is where a second one would come from.
-	if n := strings.Count(stdout, `"ok":false`); n != 1 {
-		t.Errorf("stdout carries %d envelopes, want exactly 1 — json.load reads the first value and stops:\n%s", n, stdout)
-	}
-}
-
-// TestWallRefusalGoesToStdout_CreatePublishServerRefusalDiscardFailed — the
-// residue case. The draft could NOT be cleaned up, and a caller that reads only
-// stdout must still learn there is a phantom to dispose of.
-func TestWallRefusalGoesToStdout_CreatePublishServerRefusalDiscardFailed(t *testing.T) {
-	led := &createPublishRefusalLedger{
-		createdDraftID: "drafts.task-702",
-		publishStatus:  http.StatusConflict,
-		publishBody:    `{"error":{"code":"duplicate_of","message":"near-duplicate","details":{"duplicate_of":"task-999"}}}`,
-		refuseDiscard:  true,
-		// A GENUINE refusal. A 404 not_found here would be the server's own
-		// "already discarded" answer to a duplicate_of refusal, which is NOT
-		// residue (task-9a97e96c35fba472); this test is about a draft that
-		// really survives, so the discard is refused for a reason that says so.
-		discardStatus: http.StatusForbidden,
-		discardBody:   `{"error":{"code":"forbidden","message":"token lacks write"}}`,
-	}
-	srv := led.serve(t)
-
-	code, stdout, _ := runCreateJSON(t, srv.URL,
-		"a row the server refuses and whose draft survives",
-		"--description", "the publish is refused and the follow-up discard is refused too",
-		"--set", `tags:=[{"tag":"cli","strength":80,"rationale":"a registered tag, so the client wall lets this through"}]`,
-		"--publish")
-
-	if code != exitGeneric {
-		t.Fatalf("exit = %d, want exitGeneric (%d)", code, exitGeneric)
-	}
-	env := decodeWallEnvelope(t, "task create --publish (discard failed)", []byte(stdout))
-	var d struct {
-		Discarded    bool   `json:"draft_discarded"`
-		DiscardError string `json:"discard_error"`
-		Residue      string `json:"residue"`
-		DuplicateOf  string `json:"duplicate_of"`
-	}
-	if err := json.Unmarshal(env.Error.Details, &d); err != nil {
-		t.Fatalf("details does not parse: %v (%s)", err, env.Error.Details)
-	}
-	if d.Discarded {
-		t.Errorf("details.draft_discarded = true, but the discard was REFUSED — a caller would leave a phantom behind")
-	}
-	if d.DiscardError == "" {
-		t.Errorf("details.discard_error is empty: %s", env.Error.Details)
-	}
-	if d.Residue != residueDiscardFailed {
-		t.Errorf("details.residue = %q, want %q", d.Residue, residueDiscardFailed)
-	}
-	if d.DuplicateOf != "task-999" {
-		t.Errorf("details.duplicate_of = %q, want task-999 — the incumbent id is the whole remedy", d.DuplicateOf)
+	env := decodeWallEnvelope(t, "task create --publish", []byte(so))
+	if env.Error.Code != "unknown_tag" || env.Error.RequestID != "REQ-1" || !strings.Contains(string(env.Error.Details), "no-such-tag-zz") || !strings.Contains(env.Error.Hint, "registered tag") || strings.Contains(so, "draft_id") {
+		t.Fatalf("lost server refusal or reported a stray draft: %s", so)
 	}
 }
 

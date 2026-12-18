@@ -23,7 +23,9 @@ defmodule BarkparkWeb.Studio.StudioNewTagPublishesByNameTest do
   end
 
   defp new_tag(conn, title) do
-    {:ok, view, _html} = live(conn, scoped_studio("/d/#{@dataset}/studio"))
+    {:ok, view, _html} =
+      live(with_default_workspace_admin(conn, @dataset), scoped_studio("/d/#{@dataset}/studio"))
+
     render_click(view, "new-document", %{"type" => "tag"})
 
     draft =
@@ -34,7 +36,12 @@ defmodule BarkparkWeb.Studio.StudioNewTagPublishesByNameTest do
     assert draft, "Studio's new-document should birth a drafts.tag-<hex> row"
     pub_id = Content.published_id(draft.doc_id)
 
-    {:ok, view, _html} = live(conn, scoped_studio("/d/#{@dataset}/studio/tag/#{pub_id}"))
+    {:ok, view, _html} =
+      live(
+        with_default_workspace_admin(conn, @dataset),
+        scoped_studio("/d/#{@dataset}/studio/tag/#{pub_id}")
+      )
+
     BarkparkWeb.EditorPost.change(view, %{"doc" => %{"title" => title}})
     {view, pub_id}
   end
@@ -50,11 +57,15 @@ defmodule BarkparkWeb.Studio.StudioNewTagPublishesByNameTest do
   } do
     {view, generated} = new_tag(conn, "Editorial Process")
 
-    html = BarkparkWeb.EditorPost.press(view, "publish")
+    BarkparkWeb.EditorPost.press(view, "publish")
+    assert has_element?(view, "#publish-review", "editorial-process")
+    html = BarkparkWeb.PublishReviewTestHelpers.confirm(view)
     assert html =~ "Published tag “editorial-process”"
 
     assert {:ok, tag} = Content.get_document("editorial-process", "tag", @dataset)
     assert tag.title == "Editorial Process"
+    approval = Barkpark.Repo.get_by!(Content.PublishApproval, published_rev: tag.rev)
+    assert approval.doc_id == "editorial-process"
     assert tag_rows(generated) == []
 
     weighted = %Barkpark.Content.Document{
@@ -73,14 +84,15 @@ defmodule BarkparkWeb.Studio.StudioNewTagPublishesByNameTest do
     generated_draft = Content.draft_id(generated)
     assert {:ok, original} = Content.get_document(generated_draft, "tag", @dataset)
 
-    html = Barkpark.RefusePublish.run(fn -> BarkparkWeb.EditorPost.press(view, "publish") end)
+    html =
+      Barkpark.RefusePublish.run(fn -> BarkparkWeb.PublishReviewTestHelpers.publish(view) end)
 
     assert html =~ "test publish refusal"
     assert tag_rows("retry-tag") == []
     assert Content.list_revisions("retry-tag", "tag", @dataset) == []
     assert {:ok, ^original} = Content.get_document(generated_draft, "tag", @dataset)
 
-    html = BarkparkWeb.EditorPost.press(view, "publish")
+    html = BarkparkWeb.PublishReviewTestHelpers.publish(view)
     assert html =~ "Published tag “retry-tag”"
     assert tag_rows("retry-tag") == ["retry-tag"]
     assert tag_rows(generated) == []
@@ -90,7 +102,7 @@ defmodule BarkparkWeb.Studio.StudioNewTagPublishesByNameTest do
        %{conn: conn} do
     {view, generated} = new_tag(conn, "Untitled")
 
-    html = BarkparkWeb.EditorPost.press(view, "publish")
+    html = BarkparkWeb.PublishReviewTestHelpers.publish(view)
     assert html =~ "Name the tag before publishing"
     assert tag_rows(generated) == [Content.draft_id(generated)]
     assert {:error, _} = Content.get_document(generated, "tag", @dataset)
@@ -104,7 +116,7 @@ defmodule BarkparkWeb.Studio.StudioNewTagPublishesByNameTest do
 
     {view, generated} = new_tag(conn, "Editorial")
 
-    html = BarkparkWeb.EditorPost.press(view, "publish")
+    html = BarkparkWeb.PublishReviewTestHelpers.publish(view)
     assert html =~ "A tag named “editorial” already exists"
     assert tag_rows(generated) == [Content.draft_id(generated)]
   end
@@ -115,7 +127,7 @@ defmodule BarkparkWeb.Studio.StudioNewTagPublishesByNameTest do
     assert {:ok, original} = Content.get_document(draft_id, "tag", @dataset)
     Barkpark.PublishConflict.inject!("conflicting-tag")
 
-    html = BarkparkWeb.EditorPost.press(view, "publish")
+    html = BarkparkWeb.PublishReviewTestHelpers.publish(view)
 
     assert html =~ "A tag named “conflicting-tag” already exists"
     assert {:ok, ^original} = Content.get_document(draft_id, "tag", @dataset)
@@ -144,7 +156,7 @@ defmodule BarkparkWeb.Studio.StudioNewTagPublishesByNameTest do
 
     html =
       try do
-        BarkparkWeb.EditorPost.press(view, "publish")
+        BarkparkWeb.PublishReviewTestHelpers.publish(view)
       after
         :telemetry.detach(handler_id)
       end

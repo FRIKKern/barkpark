@@ -59,14 +59,16 @@ func newWallStub(t *testing.T, refusal string, registered []string) *wallStub {
 				rw.WriteHeader(http.StatusBadRequest)
 				return
 			}
-			if _, isPublish := body.Mutations[0]["publish"]; isPublish {
+			if len(body.Mutations) == 2 {
+				assertTaskBatch(t, body.Mutations, "task-77")
 				s.mu.Lock()
 				s.publishes++
+				s.creates++
 				s.mu.Unlock()
 				if refusal == "" {
 					// An empty refusal means "this server's wall accepts the row".
 					_ = json.NewEncoder(rw).Encode(map[string]any{"results": []any{
-						map[string]any{"id": "task-77", "document": map[string]any{"_id": "task-77", "_draft": false, "lifecycle_status": "open"}},
+						map[string]any{"id": "drafts.task-77"}, map[string]any{"id": "task-77", "document": map[string]any{"_id": "task-77", "_draft": false, "lifecycle_status": "open"}},
 					}})
 					return
 				}
@@ -188,6 +190,7 @@ func TestTaskCreatePublishLeavesNoDraftForUnregisteredTags(t *testing.T) {
 // A row that DOES clear the wall still publishes in one call — the pre-flight
 // must not have turned `--publish` into a refusal machine.
 func TestTaskCreatePublishStillPublishesAWallPassingRow(t *testing.T) {
+	fixedTaskBirthID(t, "task-77")
 	stub := newWallStub(t, "", []string{"cli", "tasks"})
 	ctx := manifest.Context{Server: stub.URL, Dataset: "production", Token: "tok"}
 

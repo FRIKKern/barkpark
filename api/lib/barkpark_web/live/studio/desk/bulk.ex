@@ -244,29 +244,8 @@ defmodule BarkparkWeb.Studio.Desk.Bulk do
   def handle_event("bulk-clear", %{"pane" => pane}, socket) when is_binary(pane),
     do: {:noreply, stop(socket, pane)}
 
-  def handle_event("bulk-publish", %{"pane" => pane}, socket) do
-    case ready(socket, pane) do
-      nil ->
-        {:noreply, socket}
-
-      state ->
-        case fetch_stored(socket, state) do
-          {:ok, stored} ->
-            plan =
-              for id <- state.ids do
-                case stored[id] do
-                  {true, _published?} -> {id, :write}
-                  {false, true} -> {id, :skipped}
-                  _gone -> {id, :gone}
-                end
-              end
-
-            {:noreply, run(socket, pane, state, :publish, plan, [])}
-
-          :error ->
-            {:noreply, publish_failed(socket)}
-        end
-    end
+  def handle_event("bulk-publish", %{"pane" => pane} = params, socket) do
+    BarkparkWeb.Studio.PublishReview.press(params, socket, "bulk-publish", &publish(&1, pane))
   end
 
   # The dialog's own button, while the dialog is open for this pane.
@@ -347,6 +326,36 @@ defmodule BarkparkWeb.Studio.Desk.Bulk do
   end
 
   def handle_event(_event, _params, socket), do: {:noreply, socket}
+
+  defp publish(socket, pane) do
+    case ready(socket, pane) do
+      nil ->
+        {:noreply, socket}
+
+      state ->
+        case fetch_stored(socket, state) do
+          {:ok, stored} ->
+            plan =
+              for id <- state.ids do
+                case stored[id] do
+                  {true, _published?} -> {id, :write}
+                  {false, true} -> {id, :skipped}
+                  _gone -> {id, :gone}
+                end
+              end
+
+            if socket.assigns[:confirming_publish] do
+              {:noreply, run(socket, pane, state, :publish, plan, [])}
+            else
+              ids = for {id, :write} <- plan, do: id
+              BarkparkWeb.Studio.PublishReview.ask(socket, "bulk-publish", state.type, ids, pane)
+            end
+
+          :error ->
+            {:noreply, publish_failed(socket)}
+        end
+    end
+  end
 
   # The dialog: which of the ticked documents are published (one read), then
   # who refers to each, read in a task while the dialog says it is looking

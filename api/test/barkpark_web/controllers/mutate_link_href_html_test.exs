@@ -82,7 +82,10 @@ defmodule BarkparkWeb.MutateLinkHrefHtmlTest do
   defp mutate_all(conn, mutations) do
     conn
     |> put_req_header("content-type", "application/json")
-    |> post("/v1/data/mutate/#{@dataset}", Jason.encode!(%{"mutations" => mutations}))
+    |> BarkparkWeb.PublishReviewTestHelpers.reviewed_post(
+      "/v1/data/mutate/#{@dataset}",
+      Jason.encode!(%{"mutations" => mutations})
+    )
   end
 
   defp create(conn, id, content),

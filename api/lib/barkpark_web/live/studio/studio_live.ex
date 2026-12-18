@@ -724,8 +724,18 @@ defmodule BarkparkWeb.Studio.StudioLive do
   def handle_event("confirm-discard", params, socket),
     do: PostIdentity.pressed_in(params, socket, &Discard.confirm_discard/1)
 
+  def handle_event("close-publish-review", _, socket),
+    do: {:noreply, BarkparkWeb.Studio.PublishReview.close(socket)}
+
   def handle_event("publish", params, socket),
-    do: PostIdentity.pressed_in(params, socket, fn socket -> Doc.publish(socket) end)
+    do:
+      PostIdentity.pressed_in(
+        params,
+        socket,
+        &BarkparkWeb.Studio.PublishReview.press(params, &1, "publish", fn socket ->
+          Doc.publish(socket)
+        end)
+      )
 
   def handle_event("unpublish", params, socket) do
     run = offered("unpublish", fn socket -> Doc.unpublish(socket) end)
@@ -799,7 +809,11 @@ defmodule BarkparkWeb.Studio.StudioLive do
     do: Bulk.toggle_doc_checkbox(params, socket)
 
   def handle_event("bulk-clear", _params, socket), do: Bulk.bulk_clear(socket)
-  def handle_event("bulk-publish", _params, socket), do: Bulk.bulk_publish(socket)
+
+  def handle_event("bulk-publish", params, socket),
+    do:
+      BarkparkWeb.Studio.PublishReview.press(params, socket, "bulk-publish", &Bulk.bulk_publish/1)
+
   def handle_event("bulk-unpublish", _params, socket), do: Bulk.bulk_unpublish(socket)
 
   # A schema's own action, and the steps of the dialog it opens, are run for
@@ -842,7 +856,14 @@ defmodule BarkparkWeb.Studio.StudioLive do
     do: Paper.sidebar_label_add(params, socket)
 
   def handle_event("paper-publish", params, socket),
-    do: PostIdentity.pressed_in(params, socket, fn socket -> Paper.paper_publish(socket) end)
+    do:
+      PostIdentity.pressed_in(
+        params,
+        socket,
+        &BarkparkWeb.Studio.PublishReview.press(params, &1, "paper-publish", fn socket ->
+          Paper.paper_publish(socket)
+        end)
+      )
 
   def handle_event("backlinks-refresh", _params, socket), do: Paper.backlinks_refresh(socket)
   def handle_event("open-backlink", params, socket), do: Paper.open_backlink(params, socket)

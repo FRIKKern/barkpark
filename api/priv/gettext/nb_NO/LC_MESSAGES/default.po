@@ -17057,3 +17057,33 @@ msgstr "Ja, gjenopprett"
 #, elixir-autogen, elixir-format
 msgid "Remove made no changes. Check the current code and try again."
 msgstr "Ingen endringer ble gjort. Sjekk koden som vises, og prøv å fjerne den igjen."
+
+msgid "The document changed. Review it again before scheduling."
+msgstr "Dokumentet er endret. Gå gjennom det på nytt før du planlegger publisering."
+
+msgid "Approve and schedule for %{time}"
+msgstr "Godkjenn og planlegg publisering til %{time}"
+
+msgid "Review changes before publishing"
+msgstr "Gå gjennom endringene før publisering"
+
+msgid "Review the current version before publishing."
+msgstr "Gå gjennom den nåværende versjonen før publisering."
+
+msgid "Could not review the whole document. Check your access and try again."
+msgstr "Kunne ikke vise hele dokumentet. Sjekk tilgangene dine og prøv igjen."
+
+msgid "Changes since last publication"
+msgstr "Endringer siden forrige publisering"
+
+msgid "First publication"
+msgstr "Første publisering"
+
+msgid "Full public version"
+msgstr "Hele den offentlige versjonen"
+
+msgid "No drafts to publish."
+msgstr "Ingen utkast å publisere."
+
+msgid "Approve and publish"
+msgstr "Godkjenn og publiser"

@@ -79,7 +79,12 @@ defmodule BarkparkWeb.Integration.MutationsTest do
   end
 
   defp mutate(conn, body) do
-    conn |> authed() |> post(~p"/v1/data/mutate/test", Jason.encode!(body))
+    conn
+    |> authed()
+    |> BarkparkWeb.PublishReviewTestHelpers.reviewed_post(
+      ~p"/v1/data/mutate/test",
+      Jason.encode!(body)
+    )
   end
 
   defp create_draft!(id) do

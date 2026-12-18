@@ -120,7 +120,7 @@ defmodule BarkparkWeb.Studio.TopRichTextRedrawPointsTest do
 
     test "#{surface}: Publish draws B's body; after a rejoin A is not held", c do
       a = open_tab(c, @surface)
-      redrawn_then_rejoin(c, @surface, a, &EditorPost.press(&1, "publish"))
+      redrawn_then_rejoin(c, @surface, a, &BarkparkWeb.PublishReviewTestHelpers.publish/1)
     end
 
     test "#{surface}: Unpublish draws B's body; after a rejoin A is not held", c do

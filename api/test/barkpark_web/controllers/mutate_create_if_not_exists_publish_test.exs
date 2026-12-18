@@ -32,6 +32,21 @@ defmodule BarkparkWeb.MutateCreateIfNotExistsPublishTest do
     |> post("/v1/data/mutate/#{@dataset}", Jason.encode!(%{"mutations" => mutations}))
   end
 
+  defp first_pair(token, id, title) do
+    [%{"createIfNotExists" => create} = first, %{"publish" => publish}] = pair(id, title)
+    conn = scoped_conn() |> put_req_header("authorization", "Bearer " <> token)
+
+    op =
+      BarkparkWeb.PublishReviewTestHelpers.approve(
+        conn,
+        "/v1/data/mutate/#{@dataset}",
+        publish,
+        create
+      )
+
+    [first, %{"publish" => op}]
+  end
+
   defp pair(id, title) do
     [
       %{"createIfNotExists" => %{"_id" => id, "_type" => "post", "title" => title}},
@@ -64,7 +79,7 @@ defmodule BarkparkWeb.MutateCreateIfNotExistsPublishTest do
 
   test "the pair creates and publishes a new document, then is a no-op once it is published",
        %{token: token, id: id} do
-    assert ops(mutate(token, pair(id, "First"))) == ["create", "publish"]
+    assert ops(mutate(token, first_pair(token, id, "First"))) == ["create", "publish"]
 
     results = mutate(token, pair(id, "Second")) |> json_response(200) |> Map.fetch!("results")
     assert Enum.map(results, & &1["operation"]) == ["noop", "noop"]
@@ -77,14 +92,14 @@ defmodule BarkparkWeb.MutateCreateIfNotExistsPublishTest do
   end
 
   test "a publish with no draft on its own is still not_found", %{token: token, id: id} do
-    assert ops(mutate(token, pair(id, "First"))) == ["create", "publish"]
+    assert ops(mutate(token, first_pair(token, id, "First"))) == ["create", "publish"]
 
     conn = mutate(token, [%{"publish" => %{"id" => id, "type" => "post"}}])
     assert conn.status == 404
   end
 
   test "a pending draft is still published by the pair", %{token: token, id: id} do
-    assert ops(mutate(token, pair(id, "First"))) == ["create", "publish"]
+    assert ops(mutate(token, first_pair(token, id, "First"))) == ["create", "publish"]
 
     conn =
       mutate(token, [
@@ -94,12 +109,20 @@ defmodule BarkparkWeb.MutateCreateIfNotExistsPublishTest do
       ])
 
     assert conn.status == 200
-    assert ops(mutate(token, pair(id, "Ignored"))) == ["noop", "publish"]
+    before = rows(token, id)
+
+    assert json_response(mutate(token, pair(id, "Ignored")), 428)["error"]["code"] ==
+             "publish_approval_required"
+
+    assert rows(token, id) == before
+    [create, _] = pair(id, "Ignored")
+    op = BarkparkWeb.PublishReviewTestHelpers.approve_token(token, @dataset, id, "post")
+    assert ops(mutate(token, [create, %{"publish" => op}])) == ["noop", "publish"]
   end
 
   test "a real first create plus publish is unchanged: one published row, no draft",
        %{token: token, id: id} do
-    assert ops(mutate(token, pair(id, "First"))) == ["create", "publish"]
+    assert ops(mutate(token, first_pair(token, id, "First"))) == ["create", "publish"]
     assert [{^id, _rev, "First"}] = rows(token, id)
   end
 
@@ -112,14 +135,14 @@ defmodule BarkparkWeb.MutateCreateIfNotExistsPublishTest do
     assert rows(token, id) == []
 
     # Already published: still 404, and the published row keeps its rev.
-    assert ops(mutate(token, pair(id, "First"))) == ["create", "publish"]
+    assert ops(mutate(token, first_pair(token, id, "First"))) == ["create", "publish"]
     before = rows(token, id)
     assert mutate(token, reversed.("Second")).status == 404
     assert rows(token, id) == before
   end
 
   test "ifRevisionID still holds on the createIfNotExists of the pair", %{token: token, id: id} do
-    assert ops(mutate(token, pair(id, "First"))) == ["create", "publish"]
+    assert ops(mutate(token, first_pair(token, id, "First"))) == ["create", "publish"]
     [{^id, rev, "First"}] = before = rows(token, id)
 
     [cine, publish] = pair(id, "Second")
@@ -136,8 +159,8 @@ defmodule BarkparkWeb.MutateCreateIfNotExistsPublishTest do
 
   test "the no-op covers only the id its createIfNotExists named", %{token: token, id: id} do
     other = id <> "-other"
-    assert ops(mutate(token, pair(id, "First"))) == ["create", "publish"]
-    assert ops(mutate(token, pair(other, "Other"))) == ["create", "publish"]
+    assert ops(mutate(token, first_pair(token, id, "First"))) == ["create", "publish"]
+    assert ops(mutate(token, first_pair(token, other, "Other"))) == ["create", "publish"]
 
     [cine, _] = pair(id, "Second")
     conn = mutate(token, [cine, %{"publish" => %{"id" => other, "type" => "post"}}])

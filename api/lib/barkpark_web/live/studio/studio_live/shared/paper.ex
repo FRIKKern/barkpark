@@ -1213,14 +1213,17 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.Paper do
 
   @doc false
   # The paper pane's Publish action renders lifecycle refusals in the flash.
-  def paper_publish(socket) do
+  def paper_publish(%{assigns: %{confirming_publish: approvals}} = socket)
+      when is_map(approvals) do
     paper_meta_write(socket, fn socket, paper ->
       type = doc_field(paper, :type) || Content.paper_type()
       pid = Content.published_id(paper.doc_id)
 
       Barkpark.Content.Warnings.reset()
 
-      case Content.publish_document(pid, type, socket.assigns.dataset, Shared.hook_opts(socket)) do
+      opts = BarkparkWeb.Studio.PublishReview.opts(socket, pid, Shared.hook_opts(socket))
+
+      case Content.publish_document(pid, type, socket.assigns.dataset, opts) do
         {:ok, _published} ->
           # The draft row is gone; re-open the pane on the PUBLISHED identity
           # via the reserved ["open", type, id] path (the open_backlink route —
@@ -1280,73 +1283,36 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.Paper do
         {:error, {:schema_validation_failed, errors}} ->
           put_flash(socket, :error, Shared.format_field_errors(errors))
 
+        {:error, :publish_review_stale} ->
+          socket
+          |> put_flash(
+            :error,
+            gettext(
+              "The draft or published version changed. Review changes again before publishing."
+            )
+          )
+          |> paper_review(paper)
+
         {:error, _} ->
           put_flash(socket, :error, gettext("Publish failed"))
       end
     end)
   end
 
-  # The wall's tag refusals in the sidebar's own words (task-3a5b9cda74564d1c):
-  # the UI calls them Labels and has no `{tag, strength, rationale}` anywhere.
-  # Every other refusal keeps the shared plain-language formatter.
-  @doc false
-  def paper_wall_copy(details) when is_list(details),
-    do: details |> Enum.map(&paper_wall_copy/1) |> Enum.join(" · ")
+  def paper_publish(socket), do: paper_meta_write(socket, &paper_review/2)
 
-  def paper_wall_copy(%{} = detail) do
-    field = Map.get(detail, :field) || Map.get(detail, "field")
-    rule = to_string(Map.get(detail, :rule) || Map.get(detail, "rule") || "")
+  defp paper_review(socket, paper) do
+    type = doc_field(paper, :type) || Content.paper_type()
 
-    cond do
-      field != "tags" ->
-        Shared.format_wall_details(detail)
+    {:noreply, socket} =
+      BarkparkWeb.Studio.PublishReview.ask(socket, "paper-publish", type, [paper.doc_id])
 
-      rule =~ ~r/requires a `tags` array|at least \d+ tag/ ->
-        "a paper needs at least one label. Add one in the Labels section: a registered label, a strength from 1 to 100 and a short reason."
-
-      rule =~ "at most" ->
-        "Labels — " <> labels_words(rule) <> " Remove the weakest in the Labels section."
-
-      true ->
-        "Labels — " <> labels_words(rule)
-    end
+    socket
   end
 
-  def paper_wall_copy(other), do: Shared.format_wall_details(other)
-
-  defp labels_words(text) do
-    text
-    |> String.replace("`", "")
-    |> String.replace("{tag, strength, rationale}", "label with a strength and a reason")
-    |> String.replace("rationale", "reason")
-    |> String.replace(~r/\btags\b/, "labels")
-    |> String.replace(~r/\btag\b/, "label")
-  end
-
-  @doc false
-  def unknown_label_copy(%{unknown: unknown} = payload, socket) when is_list(unknown) do
-    suggestions = Map.get(payload, :suggestions, %{})
-
-    remedy =
-      if BarkparkWeb.Studio.Caps.admin_affordance?(socket.assigns[:caps]),
-        do: "register it from the Labels section, or pick a registered one",
-        else: "pick a registered one from the Labels suggestions, or ask an admin to add it"
-
-    names =
-      Enum.map_join(unknown, " · ", fn name ->
-        case Map.get(suggestions, name, []) do
-          [] ->
-            "“#{name}” is not a registered label"
-
-          near ->
-            "“#{name}” is not a registered label (did you mean #{Enum.map_join(near, ", ", &"“#{&1}”")}?)"
-        end
-      end)
-
-    names <> " — " <> remedy <> "."
-  end
-
-  def unknown_label_copy(payload, _socket), do: Shared.format_wall_details(payload)
+  alias BarkparkWeb.Studio.StudioLive.Shared.Paper.LabelErrors
+  defdelegate paper_wall_copy(details), to: LabelErrors
+  defdelegate unknown_label_copy(payload, socket), to: LabelErrors
 
   # One writer for both sidebar metadata fields: whole-content upsert on the
   # draft row, rev-fenced against a concurrent canvas save (the fence surfaces

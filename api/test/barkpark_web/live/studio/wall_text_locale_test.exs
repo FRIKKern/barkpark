@@ -196,6 +196,7 @@ defmodule BarkparkWeb.Studio.WallTextLocaleTest do
       |> render_click(%{"id" => c.id})
 
       render_click(view, "bulk-publish", %{"pane" => pane})
+      BarkparkWeb.PublishReviewTestHelpers.confirm(view)
 
       assert_push_event(view, "desk:bulk-toast", %{title: title, description: said}, 5_000)
       assert title == "Publiserte 0 av 1"

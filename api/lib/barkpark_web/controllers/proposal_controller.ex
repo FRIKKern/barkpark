@@ -7,8 +7,8 @@ defmodule BarkparkWeb.ProposalController do
   These routes require propose permission. Tokens see only their own proposals.
 
   POST /:id/apply and /:id/undo require Idempotency-Key. POST /:id/reject
-  accepts an optional reason. POST /:id/publish uses only the draft revision
-  returned by apply (result.rev_after), even if the client supplies another.
+  accepts an optional reason. POST /:id/publish requires separate publishApproval
+  for the whole reviewed draft and its published base.
   Retries return the original published revision. All four actions require a
   signed-in browser account, x-requested-with and write permission. Publishing
   also requires publish permission.
@@ -60,8 +60,12 @@ defmodule BarkparkWeb.ProposalController do
     end
   end
 
-  def publish(conn, %{"id" => id}),
-    do: respond(conn, ProposalService.publish(conn.assigns.proposal_scope, id))
+  def publish(conn, %{"id" => id} = params),
+    do:
+      respond(
+        conn,
+        ProposalService.publish(conn.assigns.proposal_scope, id, params["publishApproval"])
+      )
 
   defp key(conn) do
     case get_req_header(conn, "idempotency-key") do
@@ -123,7 +127,7 @@ defmodule BarkparkWeb.ProposalController do
     proposal_already_applied: "This proposal was already applied.",
     proposal_not_applied: "Apply this proposal before publishing or undoing it.",
     proposal_undone: "This approval was undone.",
-    proposal_stale: "The document changed. Review a new proposal.",
+    proposal_stale: "The review no longer matches. Review the current version again.",
     proposal_expired: "This proposal expired. Create a new proposal.",
     undo_conflict: "The approved fields have changed.",
     invalid_reason: "Provide a text reason of at most 4096 bytes.",

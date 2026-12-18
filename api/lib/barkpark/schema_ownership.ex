@@ -51,7 +51,7 @@ defmodule Barkpark.SchemaOwnership do
     media_object_reservations_v1 mutation_events oban_jobs oban_peers
     oidc_connections operator_token_ids org_domains organizations paper_access_log paper_events
     plugin_doc_state plugin_settings plugin_settings_audit preview_links preview_token_jti projects
-    proposal_changesets proposal_rejections pulse_counters pulse_events pulse_meters release_proof_uses revisions role_permissions roles
+    proposal_changesets proposal_rejections publish_approvals pulse_counters pulse_events pulse_meters release_proof_uses revisions role_permissions roles
     saml_assertion_replays saml_connections scheduled_publishes schema_definitions schema_migrations
     scim_groups scim_tokens search_intel_crystals search_intel_events
     search_intel_merge_patterns search_refresh_pending search_surface_config search_synonyms secrets

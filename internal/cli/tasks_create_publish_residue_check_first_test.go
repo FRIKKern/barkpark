@@ -8,7 +8,7 @@ package cli
 
 import (
 	"bytes"
-	"errors"
+
 	"strings"
 	"testing"
 )
@@ -38,7 +38,7 @@ func TestMaybePublishedResidueChecksBeforeOfferingDelete(t *testing.T) {
 		residuePublishResendRefused,
 	} {
 		var so, se bytes.Buffer
-		renderTaskCreateResidue(&writer{stdout: &so, stderr: &se}, class, "drafts.task-970", "task-970")
+		renderAmbiguousWrite(&writer{stdout: &so, stderr: &se}, ambiguousWrite{class: class, docID: "task-970"})
 		checkFirst(t, class, se.String(), "task-970")
 	}
 }
@@ -46,27 +46,6 @@ func TestMaybePublishedResidueChecksBeforeOfferingDelete(t *testing.T) {
 func TestMaybePublishedResidueEndToEnd(t *testing.T) {
 	_, _, stderr, _ := runScriptedPublish(t, [2]string{"500", fault500}, [2]string{"422", keyReused422})
 	checkFirst(t, "publish 500 then 422", stderr, "task-950")
-}
-
-// A publish the server definitively refused, whose discard then failed, IS a
-// draft only: that residue keeps its words.
-func TestDiscardFailedResidueStillSaysDraftOnly(t *testing.T) {
-	var so, se bytes.Buffer
-	renderTaskCreateResidue(&writer{stdout: &so, stderr: &se}, residueDiscardFailed, "drafts.task-971", "task-971")
-	if !strings.Contains(se.String(), "DRAFT ONLY") {
-		t.Fatalf("the discard_failed residue lost its DRAFT ONLY line:\n%s", se.String())
-	}
-}
-
-// The MCP task_create tool shares the remedy: a publish that errored in
-// transport or answered 5xx may have landed; a 4xx did not.
-func TestMCPPublishFailureRemedyChecksFirstWhenItMayHaveLanded(t *testing.T) {
-	checkFirst(t, "mcp transport", mcpPublishFailureRemedy(0, errors.New("eof"), "drafts.task-972", "task-972"), "task-972")
-	checkFirst(t, "mcp 500", mcpPublishFailureRemedy(500, nil, "drafts.task-972", "task-972"), "task-972")
-
-	if got := mcpPublishFailureRemedy(422, nil, "drafts.task-972", "task-972"); !strings.Contains(got, "DRAFT ONLY") {
-		t.Fatalf("a refused (4xx) MCP publish lost its DRAFT ONLY remedy:\n%s", got)
-	}
 }
 
 const notFound404 = `{"error":{"code":"not_found","message":"document not found"}}`
@@ -88,18 +67,9 @@ func TestTaskCreatePublishNotFoundOnAResendKeepsTheDraftAndChecksFirst(t *testin
 	checkFirst(t, "publish 500 then 404", se, "task-950")
 }
 
-// Pin: a 4xx on the FIRST publish send is still a definite refusal, and the
-// draft this run created is discarded as before.
-func TestTaskCreatePublishNotFoundOnTheFirstSendStillDiscards(t *testing.T) {
+func TestTaskCreatePublishNotFoundOnFirstSendRollsBack(t *testing.T) {
 	code, _, _, kinds := runScriptedPublish(t, [2]string{"404", notFound404})
-	if code == exitAmbiguous {
-		t.Fatalf("a first-send 4xx was called ambiguous")
-	}
-	discarded := false
-	for _, k := range kinds {
-		discarded = discarded || k == "discardDraft"
-	}
-	if !discarded {
-		t.Fatalf("a first-send 4xx no longer discards the draft: %v", kinds)
+	if code != exitGeneric || len(kinds) != 1 {
+		t.Fatalf("expected one refused batch, got %d %v", code, kinds)
 	}
 }

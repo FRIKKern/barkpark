@@ -270,7 +270,7 @@ defmodule BarkparkWeb.Studio.StudioLive.SharedPublishWallBulkTest do
 
     _ = render_click(view, "toggle-doc-checkbox", %{"id" => "wall-bulk-a"})
     _ = render_click(view, "toggle-doc-checkbox", %{"id" => "wall-bulk-b"})
-    html = render_click(view, "bulk-publish", %{})
+    html = BarkparkWeb.PublishReviewTestHelpers.bulk(view)
 
     # Both were routed to the WALL accumulator with a concrete fix line — not the
     # content-free failure tally.

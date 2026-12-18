@@ -97,7 +97,13 @@ defmodule Barkpark.Content.EdgesUntypedArmParityTest do
         [instance_wide: true] ++ owner_opts
       )
 
-    {:ok, target} = Content.publish_document(target_id, owned_type, @dataset, owner_opts)
+    {:ok, target} =
+      BarkparkWeb.PublishReviewTestHelpers.publish_document(
+        target_id,
+        owned_type,
+        @dataset,
+        owner_opts
+      )
 
     # Assert the PRECONDITION rather than trusting the write: the published row
     # must exist, carry no `drafts.` prefix, and be owned by user_b. Without
@@ -248,7 +254,12 @@ defmodule Barkpark.Content.EdgesUntypedArmParityTest do
         )
 
       {:ok, open_doc} =
-        Content.publish_document(open_id, open_type, @dataset, user_opts(ctx.user_b))
+        BarkparkWeb.PublishReviewTestHelpers.publish_document(
+          open_id,
+          open_type,
+          @dataset,
+          user_opts(ctx.user_b)
+        )
 
       %{typed: typed, untyped: untyped} =
         batched_arms(open_doc.doc_id, open_type, user_opts(ctx.user_a))

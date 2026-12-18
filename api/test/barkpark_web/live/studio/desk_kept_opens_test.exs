@@ -191,7 +191,7 @@ defmodule BarkparkWeb.Studio.DeskKeptOpensTest do
   } do
     view = open_list(conn, base)
     click(view, base, a)
-    press(view, "publish")
+    BarkparkWeb.PublishReviewTestHelpers.publish(view)
     assert assigns(view).editor_has_published
     click(view, base, b)
 

@@ -60,7 +60,7 @@ defmodule BarkparkWeb.DocumentReadBackKeysTest do
     resp =
       conn
       |> authed(raw)
-      |> post(
+      |> BarkparkWeb.PublishReviewTestHelpers.reviewed_post(
         "/w/#{slug}/p/default/v1/data/mutate/#{@dataset}",
         Jason.encode!(%{"mutations" => mutations})
       )

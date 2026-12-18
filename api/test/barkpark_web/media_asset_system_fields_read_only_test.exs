@@ -185,7 +185,7 @@ defmodule BarkparkWeb.MediaAssetSystemFieldsReadOnlyTest do
       scoped_conn()
       |> put_req_header("authorization", "Bearer #{publisher}")
       |> put_req_header("content-type", "application/json")
-      |> post(
+      |> BarkparkWeb.PublishReviewTestHelpers.reviewed_post(
         "/v1/data/mutate/#{@dataset}",
         Jason.encode!(%{
           "mutations" => [%{"publish" => %{"id" => ctx.id, "type" => "mediaAsset"}}]

@@ -121,16 +121,13 @@ defmodule BarkparkWeb.DocumentContractTest do
   test "stamps follow each batch result, projection and field visibility, never public reads" do
     patch = %{"patch" => %{"type" => "stampPost", "id" => "sample", "set" => %{"note" => "B"}}}
 
-    body = %{
-      "mutations" => [
-        %{"create" => @attrs},
-        patch,
-        %{"publish" => %{"type" => "stampPost", "id" => "sample"}}
-      ]
-    }
-
+    body = %{"mutations" => [%{"create" => @attrs}, patch]}
     conn = mutate(request("0.2"), body)
-    [a, b, pub] = Enum.map(json_response(conn, 200)["results"], & &1["document"])
+    [a, b] = Enum.map(json_response(conn, 200)["results"], & &1["document"])
+    op = %{"type" => "stampPost", "id" => "sample"}
+    reviewed = BarkparkWeb.PublishReviewTestHelpers.approve(request("0.2"), @write, op)
+    published = mutate(request("0.2"), %{"mutations" => [%{"publish" => reviewed}]})
+    [%{"document" => pub}] = json_response(published, 200)["results"]
     assert b["_fieldRevs"]["title"] == a["_rev"]
     assert b["_fieldRevs"]["note"] == b["_rev"]
 

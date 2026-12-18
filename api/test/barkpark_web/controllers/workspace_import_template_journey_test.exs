@@ -213,7 +213,10 @@ defmodule BarkparkWeb.WorkspaceImportTemplateJourneyTest do
       conn
       |> authed(raw_admin)
       |> put_req_header("content-type", "application/json")
-      |> post("#{scoped}/data/mutate/production", publish_body)
+      |> BarkparkWeb.PublishReviewTestHelpers.reviewed_post(
+        "#{scoped}/data/mutate/production",
+        publish_body
+      )
 
     assert resp.status in 200..299, "publish pass answered #{resp.status}: #{resp.resp_body}"
 

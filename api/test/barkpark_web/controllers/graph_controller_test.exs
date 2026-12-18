@@ -124,7 +124,14 @@ defmodule BarkparkWeb.GraphControllerTest do
         owner_scope
       )
 
-    {:ok, doc} = Content.publish_document(slug, "owned_graph_root", @dataset, owner_scope)
+    {:ok, doc} =
+      BarkparkWeb.PublishReviewTestHelpers.publish_document(
+        slug,
+        "owned_graph_root",
+        @dataset,
+        owner_scope
+      )
+
     assert doc.owner_id == owner.id
     reader_conn = put_req_header(scoped_conn(), "authorization", "Bearer " <> token)
 
