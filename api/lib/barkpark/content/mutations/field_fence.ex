@@ -111,10 +111,11 @@ defmodule Barkpark.Content.Mutations.FieldFence do
   defp changed_fields_since(_existing, _paths, _expected, _dataset, _opts), do: :no_snapshot
 
   # The top-level fields a patch reads or writes: the roots of its paths (the keys of
-  # set/setIfMissing/inc/dec/append/prepend, the paths it unsets or inserts at), and on a
-  # document with a block list, `blocks` too (a bound field writes through it). A
-  # `diffMatchPatch` path is not one: it merges into whatever the text is now, so a
-  # change to it since `ifRevisionID` is what it is for.
+  # set/setIfMissing/inc/dec/append/prepend/diffMatchPatch, the paths it unsets or inserts
+  # at), and on a document with a block list, `blocks` too (a bound field writes through
+  # it). A `diffMatchPatch` path counts (task-7eaa54459d6c72a5): its hunks were cut from
+  # the text at `ifRevisionID`, and fuzzy context can land them inside a later rewrite of
+  # that span. A caller who wants the merge sends it without the fence.
   defp patch_fields(paths, content) do
     blocks = if Map.has_key?(content, "blocks"), do: ["blocks"], else: []
     Enum.uniq(Enum.map(paths, &PatchPath.root/1) ++ blocks)
