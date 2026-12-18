@@ -1812,7 +1812,7 @@ defmodule Barkpark.Content.Writer do
   defp resolved_created_by(nil = _prev_doc, doc_id, dataset, opts) do
     case published_counterpart(doc_id, dataset, opts) do
       %Document{content: content} -> Map.get(content || %{}, "created_by")
-      nil -> caller_creator_stamp(opts)
+      nil -> caller_creator_stamp(doc_id, opts)
     end
   end
 
@@ -1831,13 +1831,15 @@ defmodule Barkpark.Content.Writer do
     end
   end
 
-  defp caller_creator_stamp(opts) do
+  defp caller_creator_stamp(doc_id, opts) do
     case Barkpark.Content.CallerContext.actor_stamp_from_opts(opts) do
       %{actor_id: id, actor_kind: kind, actor_label: label} when is_binary(id) ->
         base = %{
           "kind" => kind,
           "id" => id,
-          "at" => DateTime.utc_now() |> DateTime.truncate(:second) |> DateTime.to_iso8601()
+          "at" =>
+            opts[:task_births][doc_id] ||
+              DateTime.utc_now() |> DateTime.truncate(:second) |> DateTime.to_iso8601()
         }
 
         if is_binary(label), do: Map.put(base, "label", label), else: base

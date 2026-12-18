@@ -148,7 +148,10 @@ defmodule BarkparkWeb.TaskCreatePublishDuplicateLeavesNoRowTest do
     |> put_req_header("authorization", "Bearer barkpark-dev-token")
     |> put_req_header("content-type", "application/json")
     |> put_req_header("idempotency-key", "#{idem_base()}-#{leg}")
-    |> post("/v1/data/mutate/#{@dataset}", Jason.encode!(%{"mutations" => [mutation]}))
+    |> BarkparkWeb.PublishReviewTestHelpers.reviewed_post(
+      "/v1/data/mutate/#{@dataset}",
+      Jason.encode!(%{"mutations" => [mutation]})
+    )
   end
 
   # ONE key base per bp invocation, split per leg (`newIdempotencyKey` +

@@ -289,14 +289,27 @@ defmodule Barkpark.Content.ProposalService do
     with {:ok, receipt_id} <- approval_id(scope, id), do: undo(scope, receipt_id, key)
   end
 
-  def publish(scope, id) do
+  def publish(scope, id, approval \\ nil) do
     with {:ok, receipt_id} <- approval_id(scope, id) do
       locked(scope, Receipt, receipt_id, fn receipt, doc, _view ->
         cond do
-          receipt.published_rev -> %{_rev: receipt.published_rev}
-          receipt.undo_rev -> abort(409, :proposal_undone)
-          is_nil(doc) or doc.rev != receipt.rev_after -> abort(409, :proposal_stale)
-          true -> publish_approved(scope, receipt)
+          receipt.published_rev ->
+            if Barkpark.Content.PublishApproval.replay?(
+                 receipt.published_rev,
+                 approval,
+                 opts(scope, [])
+               ),
+               do: %{_rev: receipt.published_rev},
+               else: abort(409, :proposal_stale)
+
+          receipt.undo_rev ->
+            abort(409, :proposal_undone)
+
+          is_nil(doc) ->
+            abort(409, :proposal_stale)
+
+          true ->
+            publish_approved(scope, receipt, approval)
         end
       end)
     end
@@ -319,17 +332,17 @@ defmodule Barkpark.Content.ProposalService do
     end
   end
 
-  defp publish_approved(scope, receipt) do
+  defp publish_approved(scope, receipt, approval) do
     publish = %{
       "id" => DraftId.published_id(receipt.doc_id),
       "type" => scope.type,
-      "ifRevisionID" => receipt.rev_after
+      "publishApproval" => approval
     }
 
     case Content.apply_mutations(
            [%{"publish" => publish}],
            scope.dataset,
-           opts(scope, source: :api)
+           opts(scope, source: :api, proposal_id: receipt.proposal_id)
          ) do
       {:ok, {_, [%{document: %{"_rev" => rev}}]}} ->
         receipt
@@ -341,6 +354,9 @@ defmodule Barkpark.Content.ProposalService do
         |> Repo.update!()
 
         %{_rev: rev}
+
+      {:error, :publish_review_stale} ->
+        abort(409, :proposal_stale)
 
       {:error, {:rev_mismatch, _}} ->
         abort(409, :proposal_stale)

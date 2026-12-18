@@ -52,7 +52,12 @@ defmodule BarkparkWeb.Studio.StudioNewDocumentUntitledTest do
   end
 
   defp create!(conn, type) do
-    {:ok, view, _html} = live(conn, scoped_studio("/d/#{@dataset}/studio/#{type}"))
+    {:ok, view, _html} =
+      live(
+        with_default_workspace_admin(conn, @dataset),
+        scoped_studio("/d/#{@dataset}/studio/#{type}")
+      )
+
     render_click(view, "new-document", %{"type" => type})
 
     [draft] =
@@ -70,7 +75,7 @@ defmodule BarkparkWeb.Studio.StudioNewDocumentUntitledTest do
     assert draft.title == nil
     refute render(view) =~ ~s(value="Untitled")
 
-    html = BarkparkWeb.EditorPost.press(view, "publish", %{})
+    html = BarkparkWeb.PublishReviewTestHelpers.publish(view)
     assert html =~ "Fix validation errors before publishing"
 
     pub_id = Content.published_id(draft.doc_id)
@@ -80,7 +85,7 @@ defmodule BarkparkWeb.Studio.StudioNewDocumentUntitledTest do
     |> form("#editor-form", %{"doc" => %{"title" => "Fjellet"}})
     |> render_change()
 
-    BarkparkWeb.EditorPost.press(view, "publish", %{})
+    BarkparkWeb.PublishReviewTestHelpers.publish(view)
     assert {:ok, %{title: "Fjellet"}} = Content.get_document(pub_id, "publication", @dataset)
   end
 

@@ -97,6 +97,7 @@ defmodule BarkparkWeb.Studio.Desk.TasksPanel do
        lists: %{},
        refusal: nil,
        create_form: nil,
+       task_review: nil,
        create_error: nil,
        tag_names: []
      )}
@@ -201,7 +202,15 @@ defmodule BarkparkWeb.Studio.Desk.TasksPanel do
       )
 
     form = {scope_key(socket.assigns), Ecto.UUID.generate()}
-    {:noreply, assign(socket, create_form: form, create_error: nil, tag_names: tags, task: nil)}
+
+    {:noreply,
+     assign(socket,
+       create_form: form,
+       task_review: nil,
+       create_error: nil,
+       tag_names: tags,
+       task: nil
+     )}
   end
 
   def handle_event("discard", _params, socket) do
@@ -213,13 +222,45 @@ defmodule BarkparkWeb.Studio.Desk.TasksPanel do
     %{assigns: assigns} = socket
 
     if assigns.create_form == {scope_key(assigns), token} do
-      create_task(socket, params)
+      result = TaskCreate.review(params, assigns.dataset, assigns[:write_authz])
+
+      case result do
+        {:ok, pending} ->
+          dialog = %{
+            nonce: Ecto.UUID.generate(),
+            reviews: [pending.review],
+            event: "approve-task",
+            pane: nil,
+            identity: nil
+          }
+
+          {:noreply,
+           assign(socket, task_review: %{pending: pending, dialog: dialog}, create_error: nil)}
+
+        error ->
+          created(socket, error)
+      end
     else
       {:noreply, socket}
     end
   end
 
   def handle_event("create", _params, socket), do: {:noreply, socket}
+
+  def handle_event("close-publish-review", _, socket),
+    do: {:noreply, assign(socket, task_review: nil)}
+
+  def handle_event("approve-task", %{"confirm_review" => nonce}, socket) do
+    assigns = socket.assigns
+
+    case assigns.task_review do
+      %{pending: pending, dialog: %{nonce: ^nonce}} ->
+        created(socket, TaskCreate.file(pending, assigns.dataset, assigns[:write_authz]))
+
+      _ ->
+        {:noreply, socket}
+    end
+  end
 
   def handle_event("open", %{"id" => id}, socket) when is_binary(id) do
     %{todo: todo, done: done} = socket.assigns.lists
@@ -244,8 +285,10 @@ defmodule BarkparkWeb.Studio.Desk.TasksPanel do
 
   def handle_event(_event, _params, socket), do: {:noreply, socket}
 
-  defp create_task(%{assigns: assigns} = socket, params) do
-    case TaskCreate.file(params, assigns.dataset, assigns[:write_authz]) do
+  defp created(socket, result) do
+    socket = assign(socket, task_review: nil)
+
+    case result do
       {:ok, id} ->
         {:noreply, socket |> close_create() |> assign(tab: "all", back_to: id) |> load()}
 
@@ -258,7 +301,7 @@ defmodule BarkparkWeb.Studio.Desk.TasksPanel do
   end
 
   defp close_create(socket),
-    do: assign(socket, create_form: nil, create_error: nil, tag_names: [])
+    do: assign(socket, create_form: nil, task_review: nil, create_error: nil, tag_names: [])
 
   defp show(socket, id, walk) do
     case read_task(socket, id) do
@@ -341,6 +384,7 @@ defmodule BarkparkWeb.Studio.Desk.TasksPanel do
     <aside id={@id} class="tasks-panel" data-bp-theme={@skin} aria-label={gettext("Tasks")}>
       <%= cond do %>
         <% @create_form -> %>
+          <BarkparkWeb.Studio.PublishReview.dialog :if={@task_review} review={@task_review.dialog} target={@myself} />
           <TaskCreateForm.form
             token={elem(@create_form, 1)}
             tags={@tag_names}

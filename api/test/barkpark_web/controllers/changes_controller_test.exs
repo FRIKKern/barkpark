@@ -459,7 +459,14 @@ defmodule BarkparkWeb.ChangesControllerTest do
       end
 
       {:ok, _} = Content.delete_document("drafts.secret-del", "note", @dataset, owner)
-      {:ok, _} = Content.publish_document("secret-pub", "note", @dataset, owner)
+
+      {:ok, _} =
+        BarkparkWeb.PublishReviewTestHelpers.publish_document(
+          "secret-pub",
+          "note",
+          @dataset,
+          owner
+        )
 
       %{session_a: session_a, session_b: session_b, user_b: user_b}
     end

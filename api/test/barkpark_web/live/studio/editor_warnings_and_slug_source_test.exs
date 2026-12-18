@@ -124,7 +124,7 @@ defmodule BarkparkWeb.Studio.EditorWarningsAndSlugSourceTest do
       {view, html} = open!(conn, ws, proj, doc)
       assert html =~ ~s(data-slug-source="name")
 
-      BarkparkWeb.EditorPost.press_on(
+      BarkparkWeb.PublishReviewTestHelpers.publish_on(
         view,
         element(view, ~s(button[phx-click="slug-generate"][phx-value-field="slug"]))
       )
@@ -160,7 +160,7 @@ defmodule BarkparkWeb.Studio.EditorWarningsAndSlugSourceTest do
 
       {view, _html} = open!(conn, ws, proj, doc)
 
-      BarkparkWeb.EditorPost.press_on(
+      BarkparkWeb.PublishReviewTestHelpers.publish_on(
         view,
         element(view, ~s(button[phx-click="slug-generate"][phx-value-field="slug"]))
       )
@@ -210,7 +210,11 @@ defmodule BarkparkWeb.Studio.EditorWarningsAndSlugSourceTest do
       # The draft was saved with the long bio — a warning never blocks a save.
       assert stored(scope).content["bio"] == "far longer than twelve characters"
 
-      BarkparkWeb.EditorPost.press_on(view, element(view, ~s(button[phx-click="publish"])))
+      BarkparkWeb.PublishReviewTestHelpers.publish_on(
+        view,
+        element(view, ~s(button[phx-click="publish"]))
+      )
+
       html = render(view)
       refute html =~ "Fix validation errors before publishing"
 
@@ -237,7 +241,11 @@ defmodule BarkparkWeb.Studio.EditorWarningsAndSlugSourceTest do
       assert html =~ ~s(class="field-errors")
       assert html =~ "Does not match required format"
 
-      BarkparkWeb.EditorPost.press_on(view, element(view, ~s(button[phx-click="publish"])))
+      BarkparkWeb.PublishReviewTestHelpers.publish_on(
+        view,
+        element(view, ~s(button[phx-click="publish"]))
+      )
+
       assert render(view) =~ "Fix validation errors before publishing"
 
       {:ok, published} = Content.get_document("author-1", "author", @dataset, scope)

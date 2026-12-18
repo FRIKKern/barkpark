@@ -74,6 +74,7 @@ defmodule BarkparkWeb.Studio.StudioQuotaGateTest do
 
   defp fire(view, "new-document"), do: render_click(view, "new-document", %{"type" => @type_name})
 
+  defp fire(view, "publish"), do: BarkparkWeb.PublishReviewTestHelpers.publish(view)
   defp fire(view, event), do: BarkparkWeb.EditorPost.press(view, event)
 
   defp suspend!(ws_id), do: {:ok, _} = Quota.suspend(Tenancy.get_workspace_by_id(ws_id), "test")

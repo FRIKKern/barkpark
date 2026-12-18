@@ -118,7 +118,7 @@ defmodule BarkparkWeb.Studio.BulkFlashLocaleTest do
       live(c.conn, "/w/#{c.ws.slug}/p/#{c.p.slug}/d/#{c.ds}/studio/paper")
 
     for id <- [ok, walled, failed], do: render_click(view, "toggle-doc-checkbox", %{"id" => id})
-    flash = view |> render_click("bulk-publish", %{}) |> info_flash()
+    flash = BarkparkWeb.PublishReviewTestHelpers.bulk(view) |> info_flash()
 
     assert flash =~ "Publiserte 1 av 3. 1 stoppet av publiseringsveggen — "
     assert flash =~ ~r/ \(1 mislyktes\)$/

@@ -74,7 +74,10 @@ defmodule BarkparkWeb.TaskAdjudicationTripleRoundTripTest do
   defp mutate(conn, ops) do
     conn
     |> Plug.Conn.put_req_header("content-type", "application/json")
-    |> post("/v1/data/mutate/#{@dataset}", Jason.encode!(%{"mutations" => ops}))
+    |> BarkparkWeb.PublishReviewTestHelpers.reviewed_post(
+      "/v1/data/mutate/#{@dataset}",
+      Jason.encode!(%{"mutations" => ops})
+    )
   end
 
   test "the declared triple survives create → patch → publish and reads back published",

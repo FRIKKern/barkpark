@@ -110,6 +110,7 @@ defmodule BarkparkWeb.Studio.ReadOnlySeatWriteGateTest do
   # A confirm counts only from its open dialog (#26387): open it first.
   defp fire(view, "confirm-delete"), do: fire_from(view, "delete-doc", "confirm-delete")
   defp fire(view, "confirm-unpublish"), do: fire_from(view, "unpublish", "confirm-unpublish")
+  defp fire(view, "publish"), do: BarkparkWeb.PublishReviewTestHelpers.publish(view)
   defp fire(view, event), do: BarkparkWeb.EditorPost.press(view, event)
 
   defp fire_from(view, opener, confirm) do

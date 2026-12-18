@@ -199,11 +199,17 @@ defmodule BarkparkWeb.Studio.DeskEditorFieldsTest do
   defp stored(c), do: Content.fetch_doc_with_draft(c.type, c.id, @dataset, c.scope)
 
   defp publish(view, :studio) do
-    EditorPost.press_on(view, element(view, ~s(button[phx-click="publish"])))
+    BarkparkWeb.PublishReviewTestHelpers.publish_on(
+      view,
+      element(view, ~s(button[phx-click="publish"]))
+    )
   end
 
   defp publish(view, :desk) do
-    EditorPost.press_on(view, element(view, "[data-pane-editing] button[data-desk-publish]"))
+    BarkparkWeb.PublishReviewTestHelpers.publish_on(
+      view,
+      element(view, "[data-pane-editing] button[data-desk-publish]")
+    )
   end
 
   test "registered field journeys have no skip tags" do

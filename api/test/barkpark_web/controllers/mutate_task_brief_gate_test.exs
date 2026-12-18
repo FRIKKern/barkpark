@@ -91,7 +91,11 @@ defmodule BarkparkWeb.MutateTaskBriefGateTest do
   end
 
   defp mutate(mutations) do
-    post(authed(), "/v1/data/mutate/#{@dataset}", Jason.encode!(%{"mutations" => mutations}))
+    BarkparkWeb.PublishReviewTestHelpers.reviewed_post(
+      authed(),
+      "/v1/data/mutate/#{@dataset}",
+      Jason.encode!(%{"mutations" => mutations})
+    )
   end
 
   defp uniq(prefix), do: "#{prefix}-#{System.unique_integer([:positive])}"
@@ -140,17 +144,22 @@ defmodule BarkparkWeb.MutateTaskBriefGateTest do
   # write is a plain content edit (only the PUBLISH may refuse), so this is the
   # re-publish an operator issues after editing a live task.
   defp replace_draft_and_publish(id, brief) do
-    mutate([
-      %{
-        "createOrReplace" => %{
-          "_id" => "drafts.#{id}",
-          "_type" => "task",
-          "title" => "brief gate #{id}",
-          "content" => task_content(brief)
-        }
-      },
-      %{"publish" => %{"id" => id, "type" => "task"}}
-    ])
+    assert mutate([
+             %{
+               "createOrReplace" => %{
+                 "_id" => "drafts.#{id}",
+                 "_type" => "task",
+                 "title" => "brief gate #{id}",
+                 "content" => task_content(brief)
+               }
+             }
+           ]).status == 200
+
+    BarkparkWeb.PublishReviewTestHelpers.reviewed_post(
+      authed(),
+      "/v1/data/mutate/#{@dataset}",
+      Jason.encode!(%{"mutations" => [%{"publish" => %{"id" => id, "type" => "task"}}]})
+    )
   end
 
   defp well_formed_brief do

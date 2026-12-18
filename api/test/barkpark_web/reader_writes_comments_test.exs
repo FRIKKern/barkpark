@@ -226,12 +226,12 @@ defmodule BarkparkWeb.ReaderWritesCommentsTest do
       |> assert_refused()
 
       assert json_response(
-               mutate(w, [
-                 %{"create" => %{"_id" => post_id, "_type" => "post", "title" => "x"}},
-                 %{"publish" => %{"id" => post_id, "type" => "post"}}
-               ]),
+               mutate(w, [%{"create" => %{"_id" => post_id, "_type" => "post", "title" => "x"}}]),
                200
              )
+
+      op = BarkparkWeb.PublishReviewTestHelpers.approve_token(w, @dataset, post_id, "post")
+      assert json_response(mutate(w, [%{"publish" => op}]), 200)
 
       mutate(v1, [%{"patch" => %{"id" => post_id, "type" => "post", "set" => %{"title" => "y"}}}])
       |> assert_refused()
@@ -322,7 +322,7 @@ defmodule BarkparkWeb.ReaderWritesCommentsTest do
       assert d.content["state"] == "resolved"
       assert d.content["message"] == "original"
 
-      BarkparkWeb.EditorPost.press(view, "publish")
+      BarkparkWeb.PublishReviewTestHelpers.publish(view)
       assert published(id).content["state"] == "resolved"
       assert published(id).content["message"] == "original"
     end

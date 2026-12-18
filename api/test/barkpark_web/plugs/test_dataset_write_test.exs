@@ -82,7 +82,7 @@ defmodule BarkparkWeb.Plugs.TestDatasetWriteTest do
 
     browser |> send_json(ctx.path, %{mutations: [@create]}) |> json_response(200)
     assert {:ok, _} = Content.get_document("drafts.gate-post", "post", "trial", ctx.scope)
-    browser |> send_json(ctx.path, %{mutations: [@publish]}) |> json_response(200)
+    browser |> reviewed_publish(ctx.path) |> json_response(200)
     assert {:ok, _} = Content.get_document("gate-post", "post", "trial", ctx.scope)
   end
 
@@ -100,7 +100,7 @@ defmodule BarkparkWeb.Plugs.TestDatasetWriteTest do
     configure_approver(%{token_id: token.id, user_id: user.id})
 
     create_draft(ctx.scope)
-    bearer(raw) |> send_json(ctx.path, %{mutations: [@publish]}) |> json_response(200)
+    bearer(raw) |> reviewed_publish(ctx.path) |> json_response(200)
 
     other = create_workspace!()
     other_scope = trial_scope(other)
@@ -137,11 +137,20 @@ defmodule BarkparkWeb.Plugs.TestDatasetWriteTest do
     bearer(ctx.raw) |> send_json(actions_path, %{actions: [publish]}) |> assert_forbidden()
     bearer(raw) |> send_json(actions_path, %{actions: [publish, edit]}) |> assert_forbidden()
 
+    approval =
+      BarkparkWeb.PublishReviewTestHelpers.approve(bearer(raw), ctx.path, %{
+        "id" => "gate-post",
+        "type" => "post"
+      })
+
     bearer(raw)
-    |> send_json(actions_path, %{actions: [publish], dryRun: true})
+    |> send_json(actions_path, %{
+      actions: [Map.put(publish, :publishApproval, approval["publishApproval"])],
+      dryRun: true
+    })
     |> json_response(200)
 
-    bearer(raw) |> send_json(ctx.path, %{mutations: [@publish]}) |> json_response(200)
+    bearer(raw) |> reviewed_publish(ctx.path) |> json_response(200)
     assert {:ok, _} = Content.get_document("gate-post", "post", "trial", ctx.scope)
   end
 
@@ -213,6 +222,15 @@ defmodule BarkparkWeb.Plugs.TestDatasetWriteTest do
   end
 
   defp bearer(raw), do: put_req_header(scoped_conn(), "authorization", "Bearer " <> raw)
+
+  defp reviewed_publish(conn, path) do
+    conn
+    |> put_req_header("content-type", "application/json")
+    |> BarkparkWeb.PublishReviewTestHelpers.reviewed_post(
+      path,
+      Jason.encode!(%{mutations: [@publish]})
+    )
+  end
 
   defp send_json(conn, path, body) do
     conn |> put_req_header("content-type", "application/json") |> post(path, Jason.encode!(body))

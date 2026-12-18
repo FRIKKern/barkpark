@@ -69,7 +69,10 @@ defmodule Barkpark.SheetsM3ProofTest do
     conn
     |> put_req_header("authorization", "Bearer " <> @write_token)
     |> put_req_header("content-type", "application/json")
-    |> post("/v1/data/mutate/#{@dataset}", Jason.encode!(%{"mutations" => mutations}))
+    |> BarkparkWeb.PublishReviewTestHelpers.reviewed_post(
+      "/v1/data/mutate/#{@dataset}",
+      Jason.encode!(%{"mutations" => mutations})
+    )
   end
 
   defp ingest_paper(conn, body) do

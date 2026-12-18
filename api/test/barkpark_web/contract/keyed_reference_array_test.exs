@@ -74,7 +74,10 @@ defmodule BarkparkWeb.Contract.KeyedReferenceArrayTest do
 
     assert conn
            |> authed()
-           |> post("/v1/data/mutate/#{@ds}", Jason.encode!(body))
+           |> BarkparkWeb.PublishReviewTestHelpers.reviewed_post(
+             "/v1/data/mutate/#{@ds}",
+             Jason.encode!(body)
+           )
            |> Map.get(:status) ==
              200
 

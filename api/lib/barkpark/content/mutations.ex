@@ -388,6 +388,8 @@ defmodule Barkpark.Content.Mutations do
   # A run starts after preceding mutations have landed, so their writes are
   # visible. Documents removed together in that run do not block each other.
   defp apply_all(mutations, dataset, opts, caller) do
+    opts = Content.PublishApproval.bind_births(mutations, dataset, opts)
+
     {chunks_results, _cache} =
       mutations
       |> Enum.with_index()
@@ -409,11 +411,7 @@ defmodule Barkpark.Content.Mutations do
 
   defp reference_removal_group(_mutation), do: nil
 
-  # task-a093bebe46ea3dbb: `createIfNotExists` + `publish` in one request on a
-  # document that is already published with no draft. The create is a no-op, so
-  # the publish finds no draft; Sanity answers the pair as a no-op, and so do we.
-  # Scoped to the batch: a publish with no draft on its own is still a 404.
-  # The ids ride in the echo-schema cache under a key no type name can take.
+  # A createIfNotExists noop on a published row makes its trailing publish a noop.
   @noop_creates_key :create_if_not_exists_noops
 
   defp note_create_if_not_exists_noop(%{"createIfNotExists" => _}, "noop", doc, cache) do
@@ -431,6 +429,8 @@ defmodule Barkpark.Content.Mutations do
   defp note_create_if_not_exists_noop(_, _, _, cache), do: cache
 
   defp publish_opts(%{"publish" => %{"id" => id}}, opts, cache) when is_binary(id) do
+    opts = Keyword.put(opts, :inline_writes, Map.get(cache, :inline_writes, MapSet.new()))
+
     if MapSet.member?(Map.get(cache, @noop_creates_key, MapSet.new()), DraftId.published_id(id)),
       do: Keyword.put(opts, :after_create_if_not_exists_noop, true),
       else: opts
@@ -464,6 +464,7 @@ defmodule Barkpark.Content.Mutations do
         {:ok, doc, op} ->
           :ok = between_mutations_barrier()
           cache = note_create_if_not_exists_noop(m, op, doc, cache)
+          {op, cache} = Content.PublishApproval.track(cache, doc, op)
           {schema, cache} = echo_schema(doc.type, dataset, opts, cache)
 
           {%{
@@ -1065,6 +1066,7 @@ defmodule Barkpark.Content.Mutations do
            dataset,
            opts
            |> Keyword.put(:defer_duplicate_discard, true)
+           |> Keyword.put(:publish_approval, op["publishApproval"])
            |> Keyword.put(:expected_draft_rev, expected)
          ) do
       {:ok, doc} ->
@@ -1305,7 +1307,7 @@ defmodule Barkpark.Content.Mutations do
                patch_write_opts(opts, fence_rev, existing)
              ),
            {:ok, doc} <- land_patch(existing, type, doc, dataset, opts),
-           do: {:ok, doc, "update"}
+           do: {:ok, doc, Content.PublishApproval.patch_op(existing)}
     end
   end
 
@@ -1354,7 +1356,7 @@ defmodule Barkpark.Content.Mutations do
                patch_write_opts(opts, fence_rev, existing)
              ),
            {:ok, doc} <- land_patch(existing, type, doc, dataset, opts),
-           do: {:ok, doc, "update"}
+           do: {:ok, doc, Content.PublishApproval.patch_op(existing)}
     end
   end
 

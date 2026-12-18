@@ -41,7 +41,7 @@ defmodule BarkparkWeb.MutatePatchByIdTest do
     conn
     |> put_req_header("authorization", "Bearer " <> raw)
     |> put_req_header("content-type", "application/json")
-    |> post(
+    |> BarkparkWeb.PublishReviewTestHelpers.reviewed_post(
       "/w/#{slug}/p/default/v1/data/mutate/#{@dataset}",
       Jason.encode!(%{"mutations" => mutations})
     )

@@ -225,7 +225,7 @@ defmodule BarkparkWeb.Studio.DeskRemoteTitleHeaderTest do
   # draft frame.
   defp b_renamed_draft(c) do
     a = open(c)
-    press(a, "publish")
+    BarkparkWeb.PublishReviewTestHelpers.publish(a)
 
     assert eventually(fn ->
              match?({:ok, _}, Content.get_document(c.id, c.type, @dataset))
@@ -285,7 +285,7 @@ defmodule BarkparkWeb.Studio.DeskRemoteTitleHeaderTest do
 
   test "publish after B renamed the draft names the published title", c do
     a = b_renamed_draft(c)
-    press(a, "publish")
+    BarkparkWeb.PublishReviewTestHelpers.publish(a)
 
     assert eventually(fn ->
              {:error, :not_found} == Content.get_document("drafts." <> c.id, c.type, @dataset)

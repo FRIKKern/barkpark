@@ -315,7 +315,20 @@ defmodule BarkparkWeb.PublishPermissionTest do
         draft!(id)
 
         body =
-          json_response(mutate(raw, [%{"publish" => %{"id" => id, "type" => @type_name}}]), 200)
+          json_response(
+            mutate(raw, [
+              %{
+                "publish" =>
+                  BarkparkWeb.PublishReviewTestHelpers.approve_token(
+                    raw,
+                    @dataset,
+                    id,
+                    @type_name
+                  )
+              }
+            ]),
+            200
+          )
 
         assert published?(id), "#{inspect(perms)} could not publish"
         refute @warning in warning_codes(body), "#{inspect(perms)} got the deprecation warning"
@@ -473,6 +486,10 @@ defmodule BarkparkWeb.PublishPermissionTest do
   @ingest "RequireIngestToken admits the ingest secret or an `admin` token only"
 
   @classified %{
+    {:post, "/v1/data/publish-review/:dataset"} =>
+      {:not_publish, "reads the full publish candidate"},
+    {:post, "/w/:workspace_slug/p/:project_slug/v1/data/publish-review/:dataset"} =>
+      {:not_publish, "reads the full publish candidate"},
     {:post, "/v1/data/mutate/:dataset"} => {:gated, @lifecycle},
     {:post, "/w/:workspace_slug/p/:project_slug/v1/data/mutate/:dataset"} => {:gated, @lifecycle},
     {:post, "/w/:workspace_slug/p/:project_slug/v:api_version/data/mutate/:dataset"} =>

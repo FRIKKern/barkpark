@@ -117,7 +117,18 @@ defmodule BarkparkWeb.PublishKeepsTaskClaimHttpTest do
   defp mutate(conn, mutations) do
     conn
     |> authed()
-    |> post("/v1/data/mutate/#{@dataset}", Jason.encode!(%{"mutations" => mutations}))
+    |> then(fn conn ->
+      path = "/v1/data/mutate/#{@dataset}"
+      body = Jason.encode!(%{"mutations" => mutations})
+
+      case mutations do
+        [%{"create" => _}, %{"publish" => _}] ->
+          BarkparkWeb.PublishReviewTestHelpers.reviewed_post(conn, path, body)
+
+        _ ->
+          post(conn, path, body)
+      end
+    end)
   end
 
   # The 4-item list the lead's `--set 'acceptance_criteria:=<json>'` carried.

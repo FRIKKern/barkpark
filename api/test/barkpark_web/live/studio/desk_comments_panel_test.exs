@@ -792,7 +792,7 @@ defmodule BarkparkWeb.Studio.DeskCommentsPanelTest do
     refute resolved_draft.rev == draft.rev
     assert {:ok, ^original_reply} = Content.get_document(reply, "studioComment", "production")
 
-    BarkparkWeb.EditorPost.press(editor, "publish")
+    BarkparkWeb.PublishReviewTestHelpers.publish(editor)
 
     assert {:ok, edited} = Content.get_document(root, "studioComment", "production")
     assert edited.content == resolved_draft.content

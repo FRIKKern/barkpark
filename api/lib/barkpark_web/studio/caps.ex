@@ -194,7 +194,7 @@ defmodule BarkparkWeb.Studio.Caps do
     vision-saved-current vision-saved-search vision-saved-load vision-saved-loaded
     vision-saved-load-unavailable vision-saved-rename vision-saved-rename-cancel
     show-history close-history cancel-restore-revision close-delete close-discard
-    close-unpublish-guard close-confirm-modal object-dialog-close
+    close-publish-review close-unpublish-guard close-confirm-modal object-dialog-close
     open-secondary-picker close-secondary-picker secondary-search
     select-secondary close-secondary view-graph node-clicked
     sidebar-toggle-panel sidebar-toggle-section

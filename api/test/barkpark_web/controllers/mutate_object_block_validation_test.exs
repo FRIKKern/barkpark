@@ -178,14 +178,14 @@ defmodule BarkparkWeb.MutateObjectBlockValidationTest do
       assert %{status: 200} =
                conn
                |> put_req_header("content-type", "application/json")
-               |> post(
+               |> BarkparkWeb.PublishReviewTestHelpers.reviewed_post(
                  "/v1/data/mutate/#{dataset}",
                  Jason.encode!(%{
                    "mutations" => [
                      %{
                        "create" => %{
                          "_type" => "mobvpost",
-                         "doc_id" => doc_id,
+                         "_id" => doc_id,
                          "title" => "T",
                          "content" => %{"body" => [%{"type" => "paragraph", "content" => []}]}
                        }

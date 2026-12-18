@@ -2228,6 +2228,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Components do
             — the arrayOf-aware inbound-edge query) by title + via_field. Mirrors
             the delete modal: a confirm proceeds with the real unpublish, with an
             optional "disconnect references first" branch. --%>
+      <BarkparkWeb.Studio.PublishReview.dialog :if={!assigns[:desk_base]} review={assigns[:publish_review]} schema={assigns[:editor_schema]} />
       <%= if @show_unpublish_guard do %>
         <div class="image-picker-overlay" phx-click="close-unpublish-guard"></div>
         <div

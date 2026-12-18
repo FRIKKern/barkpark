@@ -38,7 +38,7 @@ defmodule BarkparkWeb.Studio.StudioPublishButtonSwapTest do
         @dataset
       )
 
-    :ok
+    {:ok, conn: with_default_workspace_admin(scoped_conn(), @dataset)}
   end
 
   test "Classic: Publish and the Unpublish that replaces it are different elements", %{
@@ -50,6 +50,7 @@ defmodule BarkparkWeb.Studio.StudioPublishButtonSwapTest do
     refute has_element?(view, "#doc-action-unpublish")
 
     BarkparkWeb.EditorPost.press_on(view, element(view, "#doc-action-publish"))
+    BarkparkWeb.PublishReviewTestHelpers.confirm(view)
 
     assert {:ok, _published} = Content.get_document("pubswap-1", "pubswap", @dataset)
     assert has_element?(view, ~s(button#doc-action-unpublish[phx-click="unpublish"]))
@@ -63,6 +64,7 @@ defmodule BarkparkWeb.Studio.StudioPublishButtonSwapTest do
     {:ok, view, _html} = live(conn, scoped_studio("/d/#{@dataset}/studio/pubswap/pubswap-1"))
 
     BarkparkWeb.EditorPost.press_on(view, element(view, "#doc-action-publish"))
+    BarkparkWeb.PublishReviewTestHelpers.confirm(view)
 
     assert_push_event(view, "bp:focus-doc-header", %{})
     assert has_element?(view, ~s(.pane-header.editor-header[tabindex="-1"]))
@@ -107,6 +109,7 @@ defmodule BarkparkWeb.Studio.StudioPublishButtonSwapTest do
            )
 
     BarkparkWeb.EditorPost.press_on(view, element(view, "#doc-action-publish"))
+    BarkparkWeb.PublishReviewTestHelpers.confirm(view)
 
     assert has_element?(
              view,

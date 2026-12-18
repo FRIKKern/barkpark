@@ -133,7 +133,21 @@ defmodule BarkparkWeb.ContributorSeatPublishDoorsTest do
       refute published?(id)
       assert {:ok, _} = Content.get_document("drafts." <> id, @type_name, @dataset)
 
-      assert json_response(mutate(member, op), 200)
+      assert json_response(
+               mutate(member, [
+                 %{
+                   "publish" =>
+                     BarkparkWeb.PublishReviewTestHelpers.approve_token(
+                       member,
+                       @dataset,
+                       id,
+                       @type_name
+                     )
+                 }
+               ]),
+               200
+             )
+
       assert published?(id)
     end
 
@@ -445,7 +459,7 @@ defmodule BarkparkWeb.ContributorSeatPublishDoorsTest do
         {:ok, view, _} = live(conn, scoped_studio("/d/#{@dataset}/studio/#{@type_name}/#{id}"))
 
         assert has_element?(view, ~s(button[phx-click="publish"]))
-        BarkparkWeb.EditorPost.press(view, "publish")
+        BarkparkWeb.PublishReviewTestHelpers.publish(view)
         assert published?(id)
       end
     end

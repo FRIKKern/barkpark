@@ -111,7 +111,10 @@ defmodule Barkpark.Content.RawRepoSeatScopeDoorTest do
       raw_row!("drafts.rrsd-nil-ws", "draft", %{})
 
       assert {:ok, %Document{} = published} =
-               Content.publish_document("rrsd-nil-ws", @type_name, @dataset,
+               BarkparkWeb.PublishReviewTestHelpers.publish_document(
+                 "rrsd-nil-ws",
+                 @type_name,
+                 @dataset,
                  caller_context: ctx_for(user)
                )
 
@@ -134,7 +137,10 @@ defmodule Barkpark.Content.RawRepoSeatScopeDoorTest do
       raw_row!("drafts.rrsd-scoped", "draft", %{"workspace_id" => source_ws.id})
 
       assert {:ok, %Document{} = published} =
-               Content.publish_document("rrsd-scoped", @type_name, @dataset,
+               BarkparkWeb.PublishReviewTestHelpers.publish_document(
+                 "rrsd-scoped",
+                 @type_name,
+                 @dataset,
                  caller_context: ctx_for(publisher)
                )
 
@@ -150,7 +156,10 @@ defmodule Barkpark.Content.RawRepoSeatScopeDoorTest do
       raw_row!("drafts.rrsd-ambiguous", "draft", %{})
 
       assert {:error, :workspace_scope_required} =
-               Content.publish_document("rrsd-ambiguous", @type_name, @dataset,
+               BarkparkWeb.PublishReviewTestHelpers.publish_document(
+                 "rrsd-ambiguous",
+                 @type_name,
+                 @dataset,
                  caller_context: ctx_for(user)
                )
 

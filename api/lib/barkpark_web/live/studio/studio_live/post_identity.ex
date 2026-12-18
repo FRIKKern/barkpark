@@ -195,6 +195,7 @@ defmodule BarkparkWeb.Studio.StudioLive.PostIdentity do
   @doc "Those dialogs, closed."
   def close_dialogs(socket) do
     Phoenix.Component.assign(socket,
+      publish_review: nil,
       show_delete: false,
       delete_refs: [],
       show_discard: false,

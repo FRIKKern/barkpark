@@ -19,7 +19,7 @@ On `/v1` a `delete` with `ifExists: true` gets the same noop for a missing id; w
 
 | `actionType` (`sanity.action.document.…`) | Runs as |
 |---|---|
-| `publish` (`ifDraftRevisionId`, `ifPublishedRevisionId`: 412 when stale) | `publish` |
+| `publish` with [`publishApproval`](publish-approval.md) (`ifDraftRevisionId`, `ifPublishedRevisionId` return 412 when stale) | `publish` |
 | `unpublish` | `unpublish`; a draft stays |
 | `discard` | `discardDraft` |
 | `delete` (`includeDrafts`) | `delete` of both rows when `includeDrafts` names the draft, else `unpublish` when a draft exists |

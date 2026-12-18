@@ -13,6 +13,24 @@ defmodule BarkparkWeb.MutateController do
   action_fallback BarkparkWeb.FallbackController
   plug BarkparkWeb.Plugs.DocumentContract
 
+  def review(conn, %{"dataset" => dataset, "type" => type, "id" => id} = params)
+      when is_binary(id) and is_binary(type) do
+    with {:ok, opts, _} <- resolve_write_scope(conn),
+         {:ok, review} <-
+           Content.PublishApproval.review(
+             id,
+             type,
+             dataset,
+             [review_create: params["create"], source: :api] ++ opts
+           ) do
+      conn |> put_resp_header("cache-control", "no-store") |> json(review)
+    else
+      {:error, reason} -> respond_with_error(conn, reason)
+    end
+  end
+
+  def review(conn, _params), do: respond_with_error(conn, :malformed)
+
   def mutate(conn, %{"dataset" => dataset, "mutations" => mutations}) when is_list(mutations) do
     with {:ok, dry_run} <- dry_run_flag(conn.params["dryRun"]),
          {:ok, visibility} <- visibility_flag(conn.params["visibility"]),

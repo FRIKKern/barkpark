@@ -336,7 +336,8 @@ defmodule BarkparkWeb.MemberSessionScopedReadsTest do
       caller_context: Barkpark.Content.CallerContext.from_token(c.admin)
     ]
 
-    {:ok, published} = Content.publish_document("private", "post", @dataset, scope)
+    {:ok, published} =
+      BarkparkWeb.PublishReviewTestHelpers.publish_document("private", "post", @dataset, scope)
 
     {:ok, replacement_draft} =
       Content.create_document(
