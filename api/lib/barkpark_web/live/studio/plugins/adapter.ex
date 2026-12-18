@@ -110,7 +110,9 @@ defmodule BarkparkWeb.Studio.Plugins.Adapter do
           root: Map.get(assigns, :editor_form),
           # Remounts a row's rich text editor when another row came under it (`RowMounts`).
           row_mounts: RowMounts.drawn(assigns),
-          id_base: id_base
+          id_base: id_base,
+          # The titles for the item previews of an array inside this object (`Desk.ItemRefs`).
+          ref_titles: visible_ref_titles(assigns)
         })
 
       "arrayOf" ->
