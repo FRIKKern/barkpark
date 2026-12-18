@@ -304,7 +304,7 @@ defmodule BarkparkWeb.Studio.StudioPortableTextSubfieldTest do
          %{conn: conn, ws: ws, proj: proj, scope: scope, essay_body: stored} do
       {:ok, view, _html} = live(conn, doc_path(ws, proj, "ptEssay", "essay-1"))
 
-      render_hook(view, "pt-block-open", %{"field" => "body", "key" => "ee04"})
+      BarkparkWeb.EditorPost.push(view, "pt-block-open", %{"field" => "body", "key" => "ee04"})
 
       assert has_element?(
                view,

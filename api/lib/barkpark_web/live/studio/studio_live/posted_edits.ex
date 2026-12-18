@@ -71,7 +71,7 @@ defmodule BarkparkWeb.Studio.StudioLive.PostedEdits do
 
     socket
     |> merge(PostPath.into_buffer(params, socket), kept)
-    |> keep_reference_rows(saved_doc.content || %{}, socket.assigns[:editor_schema])
+    |> keep_references(saved_doc.content || %{}, socket.assigns[:editor_schema])
   end
 
   @doc """
@@ -86,15 +86,20 @@ defmodule BarkparkWeb.Studio.StudioLive.PostedEdits do
 
     assign(socket,
       save_status: "Saved",
-      editor_form: keep_reference_rows(posted_form, form, socket.assigns[:editor_schema]),
+      editor_form: keep_references(posted_form, form, socket.assigns[:editor_schema]),
       editor_remote_waiting: {base(socket), values}
     )
   end
 
   # The picker posts each target id. When the buffer shows the same references
   # in the same order, keep their store shape, including the key on a blank row.
-  defp keep_reference_rows(form, stored, %{fields: fields}) when is_list(fields) do
+  defp keep_references(form, stored, %{fields: fields}) when is_list(fields) do
     Enum.reduce(fields, form, fn
+      %{"name" => name, "type" => "reference"}, acc when is_map_key(acc, name) ->
+        if FieldInputs.reference_id(acc[name]) == FieldInputs.reference_id(stored[name]),
+          do: Map.put(acc, name, stored[name]),
+          else: acc
+
       %{"name" => name, "type" => "arrayOf", "of" => %{"type" => "reference"}}, acc ->
         with rows when is_list(rows) <- acc[name],
              saved when is_list(saved) <- stored[name],
@@ -111,7 +116,7 @@ defmodule BarkparkWeb.Studio.StudioLive.PostedEdits do
     end)
   end
 
-  defp keep_reference_rows(form, _stored, _schema), do: form
+  defp keep_references(form, _stored, _schema), do: form
 
   @doc """
   `values` (coerced posted fields) put into the form buffer. Every path
@@ -120,6 +125,26 @@ defmodule BarkparkWeb.Studio.StudioLive.PostedEdits do
   marker never reaches a render or the next post.
   """
   def put(socket, values), do: assign(socket, editor_form: buffer(socket, values))
+
+  @doc "New values from a refused submit, excluding stale echoes of a remote save."
+  def submit_changes(socket, raw) do
+    form = socket.assigns[:editor_form] || %{}
+    schema = socket.assigns[:editor_schema]
+
+    # A fresh form holds input values (slug text, HTML, image JSON). Compare
+    # those before parsing HTML can give unchanged blocks new keys. A previous
+    # post may already have put storage values in the buffer.
+    raw = Map.reject(raw, fn {key, value} -> value == form[key] end)
+    params = Forms.coerce_params(raw, schema)
+    buffered = form |> Map.take(Map.keys(raw)) |> Forms.coerce_params(schema)
+    stale = old_values(socket, params, raw, waiting(socket, form))
+
+    params
+    |> Map.drop(stale)
+    |> Forms.unset_as_nil()
+    |> keep_references(buffered, schema)
+    |> Map.reject(fn {key, value} -> value == buffered[key] end)
+  end
 
   defp merge(socket, params, kept), do: buffer(socket, Map.drop(params, kept))
 

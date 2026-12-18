@@ -192,11 +192,14 @@ check("every event the server holds to its document's mark is one this script ma
   // Events whose markup carries the mark itself, so the page needs no line
   // for them. Each must still show that markup beside its event name.
   const selfMarked = {
-    "desk-comment-post": ["desk/field_comments.ex", /name=\{@key\}[^>]*data-desk-comment-identity/],
-    "desk-comment-state": ["desk/comments_panel.ex", /phx-click="desk-comment-state"[\s\S]{0,200}phx-value-_bp_doc=/],
+    "desk-comment-post": [STUDIO, "desk/field_comments.ex", /name=\{@key\}[^>]*data-desk-comment-identity/],
+    "desk-comment-state": [STUDIO, "desk/comments_panel.ex", /phx-click="desk-comment-state"[\s\S]{0,200}phx-value-_bp_doc=/],
+    // The object dialog's form carries the mark of the document it was
+    // opened in; LiveView sends a form's phx-value-* with its change.
+    "object-dialog-change": [COMPONENTS, "fields/object_form.ex", /phx-change="object-dialog-change"[\s\S]{0,200}phx-value-_bp_doc=/],
   };
-  for (const [name, [file, markup]] of Object.entries(selfMarked)) {
-    const source = readFileSync(join(STUDIO, file), "utf8");
+  for (const [name, [root, file, markup]] of Object.entries(selfMarked)) {
+    const source = readFileSync(join(root, file), "utf8");
     assert.match(source, markup, `${name} no longer carries its own mark in ${file}: add it to WRITES`);
     events.delete(name);
   }

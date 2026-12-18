@@ -402,7 +402,7 @@ defmodule BarkparkWeb.Studio.NestedCodelistValueTest do
       {:ok, view, _} = live(c.conn, path)
       if unquote(surface) == :desk, do: render_async(view, 5_000)
 
-      render_hook(view, "pt-block-open", %{"field" => "body", "key" => "k1"})
+      BarkparkWeb.EditorPost.push(view, "pt-block-open", %{"field" => "body", "key" => "k1"})
       assert has_element?(view, "#bp-object-dialog-form-k1")
 
       view
