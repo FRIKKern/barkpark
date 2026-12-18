@@ -648,9 +648,29 @@ defmodule BarkparkWeb.Components.FieldInputsTest do
           editor_form: %{"priority" => "2"}
         })
 
-      assert html =~ ~s(inputmode="numeric")
+      assert html =~ ~s(inputmode="decimal")
       assert html =~ ~s(class="form-input bp-input-numeric")
       assert html =~ ~s(value="2")
+    end
+
+    # #33599: a whole number asks for digits, any other number for a decimal point.
+    test "a whole-number field is inputmode=numeric, any other number decimal" do
+      mode = fn field ->
+        field = Map.put_new(field, "name", "n")
+        html = render_input(%{field: field, editor_form: %{field["name"] => "1"}})
+        [_, m] = Regex.run(~r/inputmode="([a-z]+)"/, html)
+        m
+      end
+
+      assert mode.(%{"type" => "integer"}) == "numeric"
+      assert mode.(%{"type" => "number", "validation" => %{"precision" => 0}}) == "numeric"
+
+      assert mode.(%{"type" => "number", "validation" => [%{"min" => 0}, %{"precision" => 0}]}) ==
+               "numeric"
+
+      assert mode.(%{"type" => "number", "validation" => %{"precision" => 2}}) == "decimal"
+      assert mode.(%{"type" => "float"}) == "decimal"
+      assert mode.(%{"type" => "string", "name" => "pageCount"}) == "numeric"
     end
 
     test "unknown types hit the text fallback" do

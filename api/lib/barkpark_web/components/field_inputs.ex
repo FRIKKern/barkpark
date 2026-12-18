@@ -54,6 +54,7 @@ defmodule BarkparkWeb.Components.FieldInputs do
   use Gettext, backend: BarkparkWeb.Gettext
 
   alias BarkparkWeb.Components.Fields.DomId
+  alias BarkparkWeb.Components.Fields.NumberMode
   alias BarkparkWeb.Studio.Desk.FieldLock
   alias BarkparkWeb.Studio.Desk.ImageParts
   alias BarkparkWeb.Studio.StudioLive.PostIdentity
@@ -567,13 +568,14 @@ defmodule BarkparkWeb.Components.FieldInputs do
     # name heuristic below only exists for ONIX's string-typed numerics
     # (priceAmount etc.); task.priority is type:number with no matching
     # suffix and rendered as a plain text input (found by the 2026-06-12
-    # field-QA sweep).
-    numeric = numeric_name?(name) or assigns.field["type"] == "number"
-    assigns = assign(assigns, n: name, v: val, numeric: numeric)
+    # field-QA sweep). A whole number asks for digits, any other number for
+    # digits and a decimal point (#33599); a name-matched string stays numeric.
+    mode = NumberMode.inputmode(assigns.field) || (numeric_name?(name) && "numeric")
+    assigns = assign(assigns, n: name, v: val, mode: mode)
 
     ~H"""
-    <%= if @numeric do %>
-      <input id={field_id(@id_prefix, @n)} type="text" inputmode="numeric" pattern="-?[0-9]+(\.[0-9]+)?" name={"doc[#{@n}]"} value={@v} class="form-input bp-input-numeric" aria-required={aria_required(@field)} readonly={FieldLock.locked?(@field)} phx-debounce="500" />
+    <%= if @mode do %>
+      <input id={field_id(@id_prefix, @n)} type="text" inputmode={@mode} pattern="-?[0-9]+(\.[0-9]+)?" name={"doc[#{@n}]"} value={@v} class="form-input bp-input-numeric" aria-required={aria_required(@field)} readonly={FieldLock.locked?(@field)} phx-debounce="500" />
     <% else %>
       <input id={field_id(@id_prefix, @n)} type="text" name={"doc[#{@n}]"} value={@v} class="form-input" phx-debounce="500" aria-required={aria_required(@field)} readonly={FieldLock.locked?(@field)} />
     <% end %>

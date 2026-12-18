@@ -25,6 +25,7 @@ defmodule BarkparkWeb.Components.Fields.CompositeField do
 
   alias BarkparkWeb.Components.Fields.{ArrayField, CodelistField, LocalizedTextField, Visibility}
   alias BarkparkWeb.Components.Fields.DomId
+  alias BarkparkWeb.Components.Fields.NumberMode
   alias BarkparkWeb.Studio.Desk.Fieldsets
   alias BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote.FormPath
   alias BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote.RowDraws
@@ -711,6 +712,26 @@ defmodule BarkparkWeb.Components.Fields.CompositeField do
       name={@input_name}
       value={@day}
       aria-label={title_for(@field)}
+      phx-change={@on_change}
+      disabled={@readonly}
+    />
+    """
+  end
+
+  # A number subfield: the digit keyboard for a whole number, the one with a
+  # decimal point otherwise (#33599).
+  defp leaf_input(%{field: %{type: t}} = assigns) when t in ~w(number integer float) do
+    assigns = Map.put(assigns, :mode, NumberMode.inputmode(assigns.field))
+
+    ~H"""
+    <input
+      type="text"
+      inputmode={@mode}
+      pattern="-?[0-9]+(\.[0-9]+)?"
+      class="bp-input bp-input-numeric"
+      id={@input_id}
+      name={@input_name}
+      value={to_string(@value || "")}
       phx-change={@on_change}
       disabled={@readonly}
     />

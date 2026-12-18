@@ -40,6 +40,7 @@ defmodule BarkparkWeb.Components.Fields.ArrayField do
     CompositeField,
     DomId,
     LocalizedTextField,
+    NumberMode,
     ObjectForm,
     TagsField
   }
@@ -743,6 +744,7 @@ defmodule BarkparkWeb.Components.Fields.ArrayField do
           input_name: row_path,
           row_value: row_value,
           row_label: row_label(assigns, idx),
+          inputmode: NumberMode.inputmode(item),
           on_change: assigns.on_change,
           readonly: assigns.readonly
         }
@@ -1438,6 +1440,7 @@ defmodule BarkparkWeb.Components.Fields.ArrayField do
       class="bp-input"
       id={@input_id}
       name={@input_name}
+      inputmode={@inputmode}
       value={leaf_display(@row_value)}
       aria-label={@row_label}
       phx-change={@on_change}

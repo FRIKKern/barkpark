@@ -62,7 +62,7 @@ defmodule BarkparkWeb.Studio.DeskEditorFieldsTest do
               "title" => "Count",
               "type" => "number",
               "group" => "main",
-              "validation" => [%{"min" => 1}, %{"max" => 10}]
+              "validation" => [%{"min" => 1}, %{"max" => 10}, %{"precision" => 0}]
             },
             %{
               "name" => "price",
@@ -380,7 +380,7 @@ defmodule BarkparkWeb.Studio.DeskEditorFieldsTest do
 
         assert has_element?(
                  view,
-                 ~s(#{@form} input[name="doc[price]"][inputmode="numeric"][value="9.5"])
+                 ~s(#{@form} input[name="doc[price]"][inputmode="decimal"][value="9.5"])
                )
 
         generate = ~s(#{@form} button[phx-click="slug-generate"][phx-value-field="slug"])
