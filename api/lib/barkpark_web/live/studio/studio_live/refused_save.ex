@@ -162,25 +162,65 @@ defmodule BarkparkWeb.Studio.StudioLive.RefusedSave do
   # post loses it too (#26161).
   #
   # A write of several fields at once (Paste document, #27096) first tries
-  # without the ones the refusal names: the rest land in one save, and each
-  # named one is held with the refusal's words.
+  # without the ones the refusal names. Left out, one refusal can uncover
+  # another (the schema check's field, then a title over its column), so
+  # each try leaves out every field named so far, until the rest land in one
+  # save or nothing is left. Each named field is held with its own refusal's
+  # words.
   defp fall_back(socket, out, params, trigger, keys, writer) do
     held_keys = Map.keys(live(socket.assigns)) -- keys
-    refused = refused_targets(out, keys)
+    try = &writer.(socket, &1, trigger)
 
+    case without_refused(out, params, held_keys, keys, try, []) do
+      {:landed, landed, named} -> hold_named(landed, params, named)
+      {:all_named, failed, named} -> hold_named(failed, params, named)
+      {:none, last} -> fall_back_whole(last, out, params, held_keys, keys, try)
+    end
+  end
+
+  # `named` is `[{refusal, fields}]`, newest first. Each try names at least
+  # one more of `keys`, so this ends within `length(keys)` tries.
+  defp without_refused(out, params, held_keys, keys, try, named) do
+    done = Enum.flat_map(named, &elem(&1, 1))
+    new = refused_targets(out, keys) -- done
+    left = keys -- (done ++ new)
+
+    cond do
+      new == [] or raced?(out) -> {:none, out}
+      # Every field the first refusal names: a smaller post is tried as before.
+      left == [] and done == [] -> {:none, out}
+      left == [] -> {:all_named, out, [{out, new} | named]}
+      true -> try_without(params, held_keys, keys, try, [{out, new} | named], done ++ new)
+    end
+  end
+
+  defp try_without(params, held_keys, keys, try, named, refused) do
+    post = Map.drop(params, held_keys ++ refused)
+    tried = try.(post)
+
+    cond do
+      not failed?(tried) -> {:landed, release(tried, post), named}
+      raced?(tried) -> {:none, tried}
+      true -> without_refused(tried, params, held_keys, keys, try, named)
+    end
+  end
+
+  defp hold_named(socket, params, named),
+    do:
+      Enum.reduce(named, socket, fn {refusal, keys}, acc -> hold(acc, params, keys, refusal) end)
+
+  # No field left out saved the rest: the post without the held fields, then
+  # the changed field alone.
+  defp fall_back_whole(last, out, params, held_keys, keys, try) do
     attempts =
-      [
-        Map.drop(params, held_keys ++ refused),
-        Map.drop(params, held_keys),
-        Map.take(params, keys)
-      ]
+      [Map.drop(params, held_keys), Map.take(params, keys)]
       |> Enum.reject(&(&1 == params or &1 == %{}))
       |> Enum.uniq()
-      |> then(&if(raced?(out), do: [], else: &1))
+      |> then(&if(raced?(last), do: [], else: &1))
 
-    last =
-      Enum.reduce_while(attempts, {out, nil}, fn post, _last ->
-        tried = writer.(socket, post, trigger)
+    result =
+      Enum.reduce_while(attempts, {last, nil}, fn post, _last ->
+        tried = try.(post)
 
         cond do
           not failed?(tried) -> {:halt, {release(tried, post), post}}
@@ -189,7 +229,7 @@ defmodule BarkparkWeb.Studio.StudioLive.RefusedSave do
         end
       end)
 
-    case last do
+    case result do
       {landed, %{} = post} -> hold(landed, params, keys -- Map.keys(post), out)
       {failed, nil} -> if failed?(failed), do: hold(failed, params, keys), else: failed
     end
@@ -201,8 +241,7 @@ defmodule BarkparkWeb.Studio.StudioLive.RefusedSave do
 
   defp refused_targets(out, keys) do
     named = out.assigns[:editor_save_refused] || []
-    refused = Enum.filter(keys, &(&1 in named))
-    if refused == keys, do: [], else: refused
+    Enum.filter(keys, &(&1 in named))
   end
 
   # The top-level fields a refusal names: the schema check's, or a

@@ -40,32 +40,34 @@ defmodule BarkparkWeb.Studio.DeskDocClipTest do
         @dataset
       )
 
+    fields = [
+      f.("title", "string", %{}),
+      f.("excerpt", "text", %{}),
+      f.("count", "number", %{}),
+      f.("choice", "select", %{"options" => ["a", "b", "c"]}),
+      f.("reviewer", "reference", %{"refType" => author}),
+      f.("seo", "composite", %{
+        "fields" => [
+          %{"name" => "metaTitle", "type" => "string"},
+          %{"name" => "metaDescription", "type" => "text"}
+        ]
+      }),
+      f.("tags", "arrayOf", %{"of" => [%{"type" => "string"}]}),
+      f.("fixed", "string", %{
+        "readOnly" => %{"field" => "choice", "operator" => "eq", "value" => "b"}
+      }),
+      f.("hidden", "string", %{
+        "visibleWhen" => %{"field" => "excerpt", "operator" => "eq", "value" => "show it"}
+      })
+    ]
+
     {:ok, _} =
       Content.upsert_schema(
         %{
           "name" => type,
           "title" => "Clip #{type}",
           "visibility" => "public",
-          "fields" => [
-            f.("title", "string", %{}),
-            f.("excerpt", "text", %{}),
-            f.("count", "number", %{}),
-            f.("choice", "select", %{"options" => ["a", "b", "c"]}),
-            f.("reviewer", "reference", %{"refType" => author}),
-            f.("seo", "composite", %{
-              "fields" => [
-                %{"name" => "metaTitle", "type" => "string"},
-                %{"name" => "metaDescription", "type" => "text"}
-              ]
-            }),
-            f.("tags", "arrayOf", %{"of" => [%{"type" => "string"}]}),
-            f.("fixed", "string", %{
-              "readOnly" => %{"field" => "choice", "operator" => "eq", "value" => "b"}
-            }),
-            f.("hidden", "string", %{
-              "visibleWhen" => %{"field" => "excerpt", "operator" => "eq", "value" => "show it"}
-            })
-          ]
+          "fields" => fields
         },
         @dataset
       )
@@ -119,6 +121,7 @@ defmodule BarkparkWeb.Studio.DeskDocClipTest do
     {:ok,
      conn: conn,
      type: type,
+     fields: fields,
      from: from,
      to: to,
      author: "dca-#{n}",
@@ -336,6 +339,59 @@ defmodule BarkparkWeb.Studio.DeskDocClipTest do
       field = ~s|#{@form} .editor-field:has(input[name="doc[title]"]) .field-errors|
       assert eventually(fn -> has_element?(view, field) end)
       assert view |> element(field) |> render() =~ "should be at most 255 character(s)"
+      assert has_element?(view, ~s([data-pane-editing][data-desk-save="Save failed"]))
+    end
+
+    test "refusals at both checks hold each field with its own words; the rest saves once", c do
+      # The dataset enforces its rules, and `count` may be at most 50.
+      fields =
+        Enum.map(c.fields, fn
+          %{"name" => "count"} = f -> Map.put(f, "validation", %{"max" => 50})
+          %{"name" => "tags"} = f -> Map.put(f, "of", [%{"name" => "tag", "type" => "string"}])
+          f -> f
+        end)
+
+      {:ok, _} =
+        Content.upsert_schema(
+          %{"name" => c.type, "title" => "Clip", "visibility" => "public", "fields" => fields},
+          @dataset
+        )
+
+      previous = Application.get_env(:barkpark, Barkpark.Content.Validation)
+      Application.put_env(:barkpark, Barkpark.Content.Validation, enforce_datasets: [@dataset])
+
+      on_exit(fn ->
+        if previous,
+          do: Application.put_env(:barkpark, Barkpark.Content.Validation, previous),
+          else: Application.delete_env(:barkpark, Barkpark.Content.Validation)
+      end)
+
+      view = open(c, c.to)
+      before = revisions(c, c.to)
+
+      # `count` fails the schema check; with it left out, the title fails the
+      # store's column. Only the excerpt is valid.
+      clip =
+        doc_clip([
+          %{"name" => "title", "sig" => "string", "value" => String.duplicate("x", 300)},
+          %{"name" => "excerpt", "sig" => "string", "value" => "Pasted excerpt"},
+          %{"name" => "count", "sig" => "number", "value" => 99}
+        ])
+
+      assert changes(c, view, clip) == %{"excerpt" => {"Target excerpt", "Pasted excerpt"}}
+      assert revisions(c, c.to) == before + 1
+
+      errors = fn name ->
+        field = ~s|#{@form} .editor-field:has(input[name="doc[#{name}]"]) .field-errors|
+        assert eventually(fn -> has_element?(view, field) end)
+        view |> element(field) |> render()
+      end
+
+      assert errors.("title") =~ "should be at most 255 character(s)"
+      refute errors.("title") =~ "50"
+      assert errors.("count") =~ "Not saved: "
+      assert errors.("count") =~ "50"
+      refute errors.("count") =~ "255"
       assert has_element?(view, ~s([data-pane-editing][data-desk-save="Save failed"]))
     end
 
