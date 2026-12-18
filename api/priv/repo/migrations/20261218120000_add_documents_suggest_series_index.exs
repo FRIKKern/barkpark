@@ -11,9 +11,13 @@ defmodule Barkpark.Repo.Migrations.AddDocumentsSuggestSeriesIndex do
   `bp_suggest_series(content)` is the series text of one document: the
   string values of the content keys `series`, `Series`, `seriesTitle`,
   `SeriesTitle`, `seriesName` and `SeriesName` (a string, an object's
-  `title`, `name` or `TitleText`, or an array of those), lower-cased, folded
-  with `bp_fold/1`, joined by spaces, with one leading space so that
-  `LIKE '% <word>%'` finds a word start anywhere. NULL when there is none.
+  first non-empty `name`, `title`, `displayName`, `PersonName` or
+  `TitleText`, or an array of those), lower-cased, folded with `bp_fold/1`,
+  each punctuation mark a space, joined by spaces, with one leading
+  space so that `LIKE '% <word>%'` finds a word start anywhere: `Nord-Krim`
+  is ` nord krim`, and `krim` finds it. NULL when there is none. The keys,
+  the object names and their order are `PrefixSuggest.Series.series_keys/0`
+  and `name_keys/0`, which the application reads the values with.
 
   The index is a partial GIN trigram index on that expression over the rows
   that have one, so a document with no series costs no entry.
@@ -34,6 +38,15 @@ defmodule Barkpark.Repo.Migrations.AddDocumentsSuggestSeriesIndex do
 
   @index "documents_suggest_series_trgm_idx"
 
+  # Punctuation and white space that become a space, so a word after `-`,
+  # `.`, `(` or `«` starts a word too. `translate/3`, not a regexp: it runs on
+  # every row the index hands back for a recheck.
+  @punct "!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~" <>
+           "\t\n\r\u00a0\u00ab\u00bb\u2010\u2011\u2012\u2013\u2014\u2015" <>
+           "\u2018\u2019\u201a\u201b\u201c\u201d\u201e\u201f\u2026"
+  @punct_sql String.replace(@punct, "'", "''")
+  @punct_spaces String.duplicate(" ", String.length(@punct))
+
   def up do
     execute("""
     CREATE OR REPLACE FUNCTION bp_suggest_series_text(v jsonb) RETURNS text
@@ -41,9 +54,14 @@ defmodule Barkpark.Repo.Migrations.AddDocumentsSuggestSeriesIndex do
       SELECT CASE jsonb_typeof(v)
         WHEN 'string' THEN nullif(btrim(v #>> '{}'), '')
         WHEN 'object' THEN nullif(btrim(coalesce(
-          CASE WHEN jsonb_typeof(v -> 'title') = 'string' THEN v ->> 'title' END,
-          CASE WHEN jsonb_typeof(v -> 'name') = 'string' THEN v ->> 'name' END,
-          CASE WHEN jsonb_typeof(v -> 'TitleText') = 'string' THEN v ->> 'TitleText' END,
+          CASE WHEN jsonb_typeof(v -> 'name') = 'string' THEN nullif(v ->> 'name', '') END,
+          CASE WHEN jsonb_typeof(v -> 'title') = 'string' THEN nullif(v ->> 'title', '') END,
+          CASE WHEN jsonb_typeof(v -> 'displayName') = 'string'
+            THEN nullif(v ->> 'displayName', '') END,
+          CASE WHEN jsonb_typeof(v -> 'PersonName') = 'string'
+            THEN nullif(v ->> 'PersonName', '') END,
+          CASE WHEN jsonb_typeof(v -> 'TitleText') = 'string'
+            THEN nullif(v ->> 'TitleText', '') END,
           '')), '')
         ELSE NULL
       END
@@ -53,7 +71,9 @@ defmodule Barkpark.Repo.Migrations.AddDocumentsSuggestSeriesIndex do
     execute("""
     CREATE OR REPLACE FUNCTION bp_suggest_series(content jsonb) RETURNS text
     LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
-      SELECT ' ' || public.bp_fold(lower(string_agg(t, ' ' ORDER BY o1, o2)))
+      SELECT nullif(' ' || btrim(translate(
+        public.bp_fold(lower(string_agg(t, ' ' ORDER BY o1, o2))),
+        '#{@punct_sql}', '#{@punct_spaces}')), ' ')
       FROM (
         SELECT public.bp_suggest_series_text(e) AS t, k.o1, x.o2
         FROM unnest(ARRAY['series', 'Series', 'seriesTitle', 'SeriesTitle',

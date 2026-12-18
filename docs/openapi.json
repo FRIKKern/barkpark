@@ -16641,10 +16641,10 @@
             }
           },
           {
-            "description": "The typed prefix; under two letters answers [].",
+            "description": "The typed prefix; missing, blank or no word of two letters answers [].",
             "in": "query",
             "name": "q",
-            "required": true,
+            "required": false,
             "schema": {
               "type": "string"
             }
@@ -16691,7 +16691,76 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Document"
+                  "additionalProperties": false,
+                  "properties": {
+                    "fields": {
+                      "items": {
+                        "enum": [
+                          "title",
+                          "contributor",
+                          "series"
+                        ],
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "query": {
+                      "description": "The words read from q, lower case, space-joined; \"\" when none.",
+                      "type": "string"
+                    },
+                    "result": {
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "field": {
+                            "enum": [
+                              "title",
+                              "contributor",
+                              "series"
+                            ],
+                            "type": "string"
+                          },
+                          "id": {
+                            "description": "The document's id.",
+                            "type": "string"
+                          },
+                          "score": {
+                            "type": "number"
+                          },
+                          "text": {
+                            "type": "string"
+                          },
+                          "type": {
+                            "description": "The document's type.",
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "text",
+                          "field",
+                          "type",
+                          "id",
+                          "score"
+                        ],
+                        "type": "object"
+                      },
+                      "maxItems": 20,
+                      "type": "array"
+                    },
+                    "syncTags": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "query",
+                    "fields",
+                    "result",
+                    "syncTags"
+                  ],
+                  "type": "object"
                 }
               }
             },

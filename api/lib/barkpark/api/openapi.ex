@@ -734,6 +734,39 @@ defmodule Barkpark.Api.OpenApi do
         "tokens_revoked" => %{"type" => "integer", "minimum" => 0}
       }
     },
+    # `PrefixSuggestController`: the suggestion envelope, not a document.
+    "search.suggest" => %{
+      "type" => "object",
+      "required" => ["query", "fields", "result", "syncTags"],
+      "properties" => %{
+        "query" => %{
+          "type" => "string",
+          "description" => "The words read from q, lower case, space-joined; \"\" when none."
+        },
+        "fields" => %{
+          "type" => "array",
+          "items" => %{"type" => "string", "enum" => ["title", "contributor", "series"]}
+        },
+        "result" => %{
+          "type" => "array",
+          "maxItems" => 20,
+          "items" => %{
+            "type" => "object",
+            "required" => ["text", "field", "type", "id", "score"],
+            "properties" => %{
+              "text" => %{"type" => "string"},
+              "field" => %{"type" => "string", "enum" => ["title", "contributor", "series"]},
+              "type" => %{"type" => "string", "description" => "The document's type."},
+              "id" => %{"type" => "string", "description" => "The document's id."},
+              "score" => %{"type" => "number"}
+            },
+            "additionalProperties" => false
+          }
+        },
+        "syncTags" => %{"type" => "array", "items" => %{"type" => "string"}}
+      },
+      "additionalProperties" => false
+    },
     "auth.reset" => %{
       "type" => "object",
       "required" => ["ok", "sessionsRevoked"],

@@ -40,7 +40,14 @@ defmodule Barkpark.Plugins.Capabilities.SearchSuggestCommands do
       "GET",
       "/w/:workspace_slug/p/:project_slug/v1/data/suggest/:dataset",
       "none",
-      args: [arg("q", true, "string", "The typed prefix; under two letters answers [].")],
+      args: [
+        arg(
+          "q",
+          false,
+          "string",
+          "The typed prefix; missing, blank or no word of two letters answers []."
+        )
+      ],
       flags: [
         flag("fields", "string", "Comma list of title, contributor, series (default all)."),
         flag("limit", "int", "Max suggestions (default 8, max 20)."),

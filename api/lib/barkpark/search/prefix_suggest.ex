@@ -42,7 +42,8 @@ defmodule Barkpark.Search.PrefixSuggest do
   field that matched keeps its best three (by score) before the rest fill the
   list by score, so a run of titles does not hide the series the reader is
   typing. The score is the field's weight, plus one when the value starts
-  with the whole query, plus the document's place among the documents found.
+  with the whole query, plus the document's place among the documents found
+  that have a matching value the caller may read.
   """
 
   alias Barkpark.Search.PrefixSuggest.Series
@@ -52,13 +53,15 @@ defmodule Barkpark.Search.PrefixSuggest do
   @default_keys %{
     "title" => ~w(title displayName name label heading headline),
     "contributor" => ~w(contributors Contributors Authors authors author),
-    "series" => ~w(series Series seriesTitle SeriesTitle seriesName SeriesName)
+    # The keys the series index reads (`Series.series_keys/0`): one list.
+    "series" => Series.series_keys()
   }
 
   # The schema marker (`"search": <marker>`) that names a field for each kind.
   @markers %{"title" => "title", "contributor" => "author"}
 
-  @name_keys ~w(name title displayName PersonName TitleText)
+  # The names inside an object value, in the series index's order.
+  @name_keys Series.name_keys()
 
   @field_weight %{"title" => 3.0, "contributor" => 2.0, "series" => 1.5}
 
@@ -66,6 +69,8 @@ defmodule Barkpark.Search.PrefixSuggest do
   @reserved_per_field 3
 
   @max_query_chars 100
+  # The longest word must be this long: a one-letter `LIKE '% a%'` names no
+  # trigram the index can narrow by, so `a b` reads nothing.
   @min_chars 2
   @max_words 6
 
@@ -97,8 +102,9 @@ defmodule Barkpark.Search.PrefixSuggest do
   The words of `q`, lower case: split on every character that is not a letter
   or a digit, so search syntax (`"`, `-`, `*`, `:`), SQL wildcards (`%`, `_`)
   and punctuation are never sent anywhere. At most #{@max_words} words from
-  the first #{@max_query_chars} characters. Fewer than #{@min_chars} letters
-  and digits in all is no words: one letter says too little to suggest from.
+  the first #{@max_query_chars} characters. No word of #{@min_chars} letters
+  or digits is no words: one-letter words (`h`, `a b`) say too little to
+  suggest from, and the series index cannot narrow by them.
   """
   @spec words(term()) :: [String.t()]
   def words(q) when is_binary(q) do
@@ -109,7 +115,8 @@ defmodule Barkpark.Search.PrefixSuggest do
       |> String.split(~r/[^\p{L}\p{N}]+/u, trim: true)
       |> Enum.take(@max_words)
 
-    if words |> Enum.map(&String.length/1) |> Enum.sum() < @min_chars, do: [], else: words
+    # Measured as the index stores it: `aa` folds to `a`.
+    if Enum.any?(words, &(String.length(sql_fold(&1)) >= @min_chars)), do: words, else: []
   end
 
   def words(_), do: []
@@ -156,6 +163,10 @@ defmodule Barkpark.Search.PrefixSuggest do
   The suggestions from ranked, visibility-filtered documents (the hit
   envelope's `documents`). `schema_for` maps a type to its schema (or nil).
   Returns at most `limit` maps: `text`, `field`, `type`, `id`, `score`.
+
+  A document's place in the score counts only the documents that have a
+  matching value here, so a document that matched through a field the
+  caller cannot read (and so carries no value) moves no score.
   """
   @spec from_hits([map()], [String.t()], [String.t()], (String.t() -> term()), pos_integer()) ::
           [map()]
@@ -164,7 +175,6 @@ defmodule Barkpark.Search.PrefixSuggest do
   def from_hits(docs, words, fields, schema_for, limit) do
     tokens = Enum.map(words, &fold/1)
     whole = Enum.join(tokens, " ")
-    n = max(length(docs), 1)
 
     keys_by_type =
       docs
@@ -172,20 +182,32 @@ defmodule Barkpark.Search.PrefixSuggest do
       |> Enum.uniq()
       |> Map.new(fn type -> {type, keys_for(fields, schema_fields(schema_for.(type)))} end)
 
-    docs
-    |> Enum.with_index()
-    |> Enum.flat_map(fn {doc, rank} ->
-      type = Map.get(doc, "_type")
-      keys = Map.fetch!(keys_by_type, type)
+    matched =
+      docs
+      |> Enum.map(fn doc ->
+        keys = Map.fetch!(keys_by_type, Map.get(doc, "_type"))
 
-      for field <- fields,
-          text <- field_texts(doc, Map.get(keys, field, [])),
-          folded = fold(text),
-          matches?(folded, tokens) do
+        values =
+          for field <- fields,
+              text <- field_texts(doc, Map.get(keys, field, [])),
+              folded = fold(text),
+              matches?(folded, tokens),
+              do: {field, text, folded}
+
+        {doc, values}
+      end)
+      |> Enum.reject(fn {_doc, values} -> values == [] end)
+
+    n = max(length(matched), 1)
+
+    matched
+    |> Enum.with_index()
+    |> Enum.flat_map(fn {{doc, values}, rank} ->
+      for {field, text, folded} <- values do
         %{
           text: text,
           field: field,
-          type: type,
+          type: Map.get(doc, "_type"),
           id: Map.get(doc, "_id"),
           score: score(field, folded, whole, rank, n),
           key: {field, folded}

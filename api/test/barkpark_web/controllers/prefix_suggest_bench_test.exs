@@ -5,8 +5,8 @@ defmodule BarkparkWeb.PrefixSuggestBenchTest do
 
   The books are synthetic: a title of two words from small Norwegian word
   lists and a number, one or two contributors from 60 first and 70 last
-  names, a series from 40 names (one book in four has none), and a 2,600
-  character description that does not compress, so each row's content is
+  names, a series from 40 names, some hyphenated as `Harry-Hole` (one book
+  in four has none), and a 2,600 character description that does not compress, so each row's content is
   stored out of line (TOAST) as a real product's is. Each request goes through the router, the
   pipeline, the controller and the database, as a site's public-read token
   on the scoped URL sends it, without `if-none-match` (no 304 short cut).
@@ -14,8 +14,10 @@ defmodule BarkparkWeb.PrefixSuggestBenchTest do
   a series, a few two-letter openings and a miss.
 
   Prints p50/p95/p99 of the request time and of the `server-timing` the
-  controller reports, and asserts the request p95 is under 50 ms. Excluded
-  by default. Run:
+  controller reports, and asserts the request p95 is under 50 ms. A fast
+  answer that is empty proves nothing, so it also asserts that every field
+  (title, contributor, series) suggests on many keystrokes, and names known
+  hits the corpus must give. Excluded by default. Run:
 
       mix test --include suggest_bench test/barkpark_web/controllers/prefix_suggest_bench_test.exs
   """
@@ -173,8 +175,8 @@ defmodule BarkparkWeb.PrefixSuggestBenchTest do
                  FROM generate_series(1, 80) AS i)
              )
              || CASE WHEN g % 4 = 0 THEN '{}'::jsonb
-                     ELSE jsonb_build_object('Series', replace(
-                       ($7::text[])[1 + (g / 5) % cardinality($7::text[])], '-', ' ')) END,
+                     ELSE jsonb_build_object('Series',
+                       ($7::text[])[1 + (g / 5) % cardinality($7::text[])]) END,
              now(), now(), md5(g::text),
              t.workspace_id, t.project_id, t.dataset_id, t.scope_source
       FROM documents t, generate_series(1, $1::int) AS g
@@ -210,12 +212,22 @@ defmodule BarkparkWeb.PrefixSuggestBenchTest do
 
     total = Enum.map(samples, fn {_, _, us, _, _} -> us / 1000 end)
     server = Enum.map(samples, fn {_, _, _, ms, _} -> ms end)
-    hits = Enum.count(samples, fn {_, _, _, _, n} -> n > 0 end)
+    hits = Enum.count(samples, fn {_, _, _, _, result} -> result != [] end)
+
+    # Requests with at least one suggestion of each field.
+    field_hits =
+      Map.new(~w(title contributor series), fn field ->
+        {field,
+         Enum.count(samples, fn {_, _, _, _, result} ->
+           Enum.any?(result, &(&1["field"] == field))
+         end)}
+      end)
 
     IO.puts("""
 
     suggest over #{published} published books (seeded in #{seed_ms} ms);
     #{length(samples)} requests (#{length(@keystrokes)} keystrokes x #{@rounds}), #{hits} with suggestions
+    requests with a suggestion per field: #{inspect(field_hits)}
     | measure | p50 | p95 | p99 | max |
     |---|---|---|---|---|
     | request (router + pipeline + controller), ms | #{pct(total, 50)} | #{pct(total, 95)} | #{pct(total, 99)} | #{Float.round(Enum.max(total), 1)} |
@@ -231,24 +243,34 @@ defmodule BarkparkWeb.PrefixSuggestBenchTest do
 
     IO.puts("slowest keystrokes (median ms): " <> inspect(slowest))
 
-    empty = for {q, _, _, _, 0} <- samples, uniq: true, do: q
+    empty = for {q, _, _, _, []} <- samples, uniq: true, do: q
     IO.puts("keystrokes with no suggestion: " <> inspect(empty))
 
+    answers = Map.new(samples, fn {q, _, _, _, result} -> {q, result} end)
+
     for q <- ["harry", "jo nes", "varg ve", "isfolk", "krims", "ingrid b"] do
-      {_, _, _, _, _, body} = request(token, q, :body)
-      IO.puts("#{q} -> " <> inspect(Enum.map(body, &{&1["field"], &1["text"], &1["id"]})))
+      IO.puts("#{q} -> " <> inspect(Enum.map(answers[q], &{&1["field"], &1["text"], &1["id"]})))
     end
 
+    # Every field suggests, on a good share of the keystrokes.
+    for {field, n} <- field_hits, do: assert(n >= 5 * @rounds, "#{field}: #{n}")
+
+    # Known hits of the seeded corpus, one or more per field.
+    has = fn q, field, pred ->
+      Enum.any?(answers[q], &(&1["field"] == field and pred.(&1["text"])))
+    end
+
+    assert has.("harry", "title", &String.starts_with?(&1, "Harry "))
+    assert has.("harry", "series", &(&1 == "Harry-Hole"))
+    assert has.("varg ve", "series", &(&1 == "Varg-Veum"))
+    assert has.("isfolk", "series", &(&1 == "Isfolket"))
+    assert has.("krims", "series", &(&1 == "Krimserien"))
+    assert has.("jo nes", "contributor", &(&1 == "Jo Nesbø"))
+    assert has.("ingrid b", "contributor", &String.starts_with?(&1, "Ingrid B"))
+    assert has.("mørk", "title", &String.starts_with?(&1, "Mørkets "))
+    assert answers["zzqx"] == []
+
     assert pct(total, 95) < 50.0
-  end
-
-  defp request(token, q, :body) do
-    conn =
-      scoped_conn()
-      |> put_req_header("authorization", "Bearer " <> token)
-      |> get("/w/suggest-bench/p/site/v1/data/suggest/#{@dataset}", q: q)
-
-    {q, conn.status, 0, 0, 0, Jason.decode!(conn.resp_body)["result"]}
   end
 
   defp request(token, q) do
@@ -265,8 +287,7 @@ defmodule BarkparkWeb.PrefixSuggestBenchTest do
         _ -> -1.0
       end
 
-    n = conn.resp_body |> Jason.decode!() |> Map.fetch!("result") |> length()
-    {q, conn.status, us, ms, n}
+    {q, conn.status, us, ms, conn.resp_body |> Jason.decode!() |> Map.fetch!("result")}
   end
 
   defp pct(values, p) do

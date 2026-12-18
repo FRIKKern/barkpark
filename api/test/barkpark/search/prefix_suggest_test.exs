@@ -21,7 +21,17 @@ defmodule Barkpark.Search.PrefixSuggestTest do
         assert PrefixSuggest.words(q) == [], inspect(q)
       end
 
-      assert PrefixSuggest.words("h j") == ["h", "j"]
+      assert PrefixSuggest.words("h jo") == ["h", "jo"]
+    end
+
+    test "needs one word of two letters or more, as the index folds it" do
+      # Two one-letter words name no trigram the series index can narrow by.
+      for q <- ["a b", "h j", "a b c d e f", "aa", "a-b", "Å Ø"] do
+        assert PrefixSuggest.words(q) == [], inspect(q)
+      end
+
+      assert PrefixSuggest.words("a bc") == ["a", "bc"]
+      assert PrefixSuggest.words("æ") == ["æ"]
     end
 
     test "keeps six words of the first 100 characters" do
@@ -110,6 +120,29 @@ defmodule Barkpark.Search.PrefixSuggestTest do
              ]
     end
 
+    test "a document with no readable match moves no score" do
+      harbour = %{"_id" => "1", "_type" => "book", "Series" => "Harbour"}
+      # What the hit envelope leaves of a document whose only match was private.
+      redacted = %{"_id" => "2", "_type" => "book"}
+
+      alone = PrefixSuggest.from_hits([harbour], ["har"], ~w(series), &schema/1, 8)
+
+      assert PrefixSuggest.from_hits([redacted, harbour], ["har"], ~w(series), &schema/1, 8) ==
+               alone
+
+      assert [%{text: "Harbour", score: 3.5}] = alone
+    end
+
+    test "series values are read with the index's keys and names" do
+      docs = [
+        %{"_id" => "1", "_type" => "book", "SeriesName" => %{"displayName" => "Nord-Krim"}},
+        %{"_id" => "2", "_type" => "book", "series" => [%{"PersonName" => "Krimkongen"}]}
+      ]
+
+      assert PrefixSuggest.from_hits(docs, ["krim"], ~w(series), &schema/1, 8)
+             |> Enum.map(& &1.text) == ["Krimkongen", "Nord-Krim"]
+    end
+
     test "no words, no suggestions; the limit holds" do
       assert PrefixSuggest.from_hits(@docs, [], ~w(title), &schema/1, 8) == []
 
@@ -130,6 +163,36 @@ defmodule Barkpark.Search.PrefixSuggestTest do
       assert series(%{"series" => %{"title" => "Kongesagaer"}}) == " kongesagaer"
       assert series(%{"seriesName" => [%{"name" => "Ærlige"}, "Ånd", 7]}) == " aerlige and"
       assert series(%{"SeriesTitle" => %{"TitleText" => "Øya"}, "seriesTitle" => "X"}) == " x oya"
+    end
+
+    test "punctuation is a space, so every word after it has a start" do
+      assert series(%{"Series" => "Nord-Krim"}) == " nord krim"
+
+      text = series(%{"Series" => "  «Harry»  Hole: (bok 1) — St. Olav's\t“Ny”…  "})
+      assert String.starts_with?(text, " h")
+      assert String.split(text) == ~w(harry hole bok 1 st olav s ny)
+      assert series(%{"Series" => "---"}) == nil
+      assert series(%{"Series" => "«…»"}) == nil
+    end
+
+    test "an object's text is its first non-empty name, title, displayName, PersonName, TitleText" do
+      assert series(%{"Series" => %{"title" => "T", "name" => "N"}}) == " n"
+      assert series(%{"Series" => %{"name" => "", "title" => "T"}}) == " t"
+      assert series(%{"Series" => %{"displayName" => "D", "TitleText" => "X"}}) == " d"
+      assert series(%{"Series" => %{"PersonName" => "P", "TitleText" => "X"}}) == " p"
+    end
+
+    test "reads the keys the application reads, in the same order" do
+      keys = Barkpark.Search.PrefixSuggest.Series.series_keys()
+      content = keys |> Enum.with_index() |> Map.new(fn {k, i} -> {k, "w#{i}"} end)
+      assert series(content) == " " <> Enum.map_join(0..(length(keys) - 1), " ", &"w#{&1}")
+
+      names = Barkpark.Search.PrefixSuggest.Series.name_keys()
+
+      for {name, i} <- Enum.with_index(names) do
+        object = names |> Enum.drop(i) |> Map.new(&{&1, &1 <> "x"})
+        assert series(%{"Series" => object}) == " " <> String.downcase(name) <> "x"
+      end
     end
 
     test "is NULL without a series" do

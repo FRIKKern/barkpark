@@ -12,8 +12,20 @@ defmodule Barkpark.Search.PrefixSuggest.Series do
   search, through the same functions, in the same order: plugin-managed rows
   out, the dataset and the tenant, the owner, the grant, the public types for
   a caller who does not bypass the visibility gate, and the published
-  perspective (no `drafts.` row, whoever asks). A field the caller may not
-  read is dropped later, by the hit envelope, before a value can suggest.
+  perspective (no `drafts.` row, whoever asks).
+
+  ## Fields the caller may not read
+
+  A series key the caller may not read never selects, merges or orders a
+  document. `hidden_keys/2` names, per schema type, each series key that is
+  not readable for the caller (the key, or a name inside it, is `private`,
+  `visibility: private` or `owner_only`, or has a `readable_by` the caller
+  is not on); `owner_only` counts as unreadable here, since one shared query
+  cannot know each row's owner. The index reads every key, so for those types
+  the match is checked again on the content without those keys, and the
+  series text that merges and orders documents is that same text. The hit
+  envelope then drops those fields from the documents as well, so their
+  values never suggest.
   """
 
   import Ecto.Query
@@ -21,7 +33,7 @@ defmodule Barkpark.Search.PrefixSuggest.Series do
   import Barkpark.Content.Scope,
     only: [scope_to_workspace_or_global: 3, scope_to_owner: 2, maybe_scope_to_grants: 2]
 
-  alias Barkpark.Content.{Document, DocumentAccess, Schema}
+  alias Barkpark.Content.{CallerContext, Document, DocumentAccess, Envelope, Schema}
   alias Barkpark.Repo
   alias Barkpark.Search.DocumentsRetriever
 
@@ -33,6 +45,18 @@ defmodule Barkpark.Search.PrefixSuggest.Series do
   # Matching documents read per request at most (see `documents/4`).
   @candidates 300
 
+  # The keys the index reads, in its order, and the names inside an object.
+  @series_keys ~w(series Series seriesTitle SeriesTitle seriesName SeriesName)
+  @name_keys ~w(name title displayName PersonName TitleText)
+
+  @doc "The content keys a series is read from, in order."
+  @spec series_keys() :: [String.t()]
+  def series_keys, do: @series_keys
+
+  @doc "The keys inside an object value that hold its text, in order."
+  @spec name_keys() :: [String.t()]
+  def name_keys, do: @name_keys
+
   @doc """
   Up to `limit` documents, one per distinct series text, shortest series
   first, from the first #{@candidates} matching documents. `words` are folded
@@ -42,10 +66,33 @@ defmodule Barkpark.Search.PrefixSuggest.Series do
   def documents([], _dataset, _opts, _limit), do: []
 
   def documents(words, dataset, opts, limit) do
+    caller = Keyword.get(opts, :caller_context)
+    schemas = catalog(dataset, caller, opts)
+    hidden = hidden_keys(schemas, caller)
+    hidden_types = Map.keys(hidden)
+    patterns = Enum.map(words, &("% " <> escape_like(&1) <> "%"))
+
+    # The indexed expression narrows; for a type with an unreadable series key
+    # the match is checked again without those keys (see the moduledoc).
     matching =
-      Enum.reduce(words, base(dataset, opts), fn word, q ->
-        pattern = "% " <> escape_like(word) <> "%"
-        where(q, [d], fragment("bp_suggest_series(?) LIKE ?", d.content, ^pattern))
+      Enum.reduce(patterns, base(dataset, opts, schemas), fn pattern, q ->
+        q = where(q, [d], fragment("bp_suggest_series(?) LIKE ?", d.content, ^pattern))
+
+        if hidden == %{},
+          do: q,
+          else:
+            where(
+              q,
+              [d],
+              d.type not in ^hidden_types or
+                fragment(
+                  "bp_suggest_series(? - ARRAY(SELECT jsonb_array_elements_text(coalesce(?::jsonb -> ?, '[]'::jsonb)))) LIKE ?",
+                  d.content,
+                  type(^hidden, :map),
+                  d.type,
+                  ^pattern
+                )
+            )
       end)
 
     # A short prefix matches thousands of documents that share a few series,
@@ -56,12 +103,9 @@ defmodule Barkpark.Search.PrefixSuggest.Series do
       from(d in matching,
         where: fragment("bp_suggest_series(?) IS NOT NULL", d.content),
         limit: ^@candidates,
-        select: %{
-          id: d.id,
-          updated_at: d.updated_at,
-          series: fragment("bp_suggest_series(?)", d.content)
-        }
+        select: %{id: d.id, updated_at: d.updated_at}
       )
+      |> select_merge(^%{series: series_text(hidden)})
 
     # One row per series text, the most recently updated document carrying it.
     distinct_series =
@@ -84,7 +128,67 @@ defmodule Barkpark.Search.PrefixSuggest.Series do
     |> Repo.all(@planned_per_call)
   end
 
-  defp base(dataset, opts) do
+  # The series text a document is merged and ordered by: only readable keys.
+  defp series_text(hidden) when hidden == %{},
+    do: dynamic([d], fragment("bp_suggest_series(?)", d.content))
+
+  defp series_text(hidden),
+    do:
+      dynamic(
+        [d],
+        fragment(
+          "bp_suggest_series(? - ARRAY(SELECT jsonb_array_elements_text(coalesce(?::jsonb -> ?, '[]'::jsonb))))",
+          d.content,
+          type(^hidden, :map),
+          d.type
+        )
+      )
+
+  # One catalog read serves the type gate and `hidden_keys/2`: the read the
+  # search's gate makes. A caller who passes the gate reads every type, so
+  # its catalog takes in the shared global layer too (`get_schema_for_redaction/3`
+  # falls back to it); that answer is never stored by a shared cache.
+  defp catalog(dataset, caller, opts) do
+    base = [
+      workspace_id: Keyword.get(opts, :workspace_id),
+      project_id: Keyword.get(opts, :project_id),
+      memoize: Keyword.get(opts, :memoize, false)
+    ]
+
+    if Schema.bypasses_visibility_gate?(caller),
+      do: Schema.list_schemas(dataset, [include_global: true] ++ base),
+      else: Schema.list_schemas(dataset, base)
+  end
+
+  @doc """
+  `%{type => keys}`: the series keys `caller` may not read, for each schema
+  of `schemas` that has one. Empty for an admin, or when no schema restricts
+  a series key.
+  """
+  @spec hidden_keys([term()], term()) :: %{String.t() => [String.t()]}
+  def hidden_keys(schemas, caller) do
+    caller = caller || CallerContext.anonymous()
+
+    schemas
+    |> Enum.reduce(%{}, fn schema, acc ->
+      case Enum.reject(@series_keys, &readable_key?(schema, &1, caller)) do
+        [] -> acc
+        keys -> Map.update(acc, schema_name(schema), keys, &Enum.uniq(&1 ++ keys))
+      end
+    end)
+    |> Map.delete(nil)
+  end
+
+  defp readable_key?(schema, key, caller) do
+    Envelope.content_field_readable?(schema, key, caller) and
+      Enum.all?(@name_keys, &Envelope.content_field_readable?(schema, key <> "." <> &1, caller))
+  end
+
+  defp schema_name(%{name: name}) when is_binary(name), do: name
+  defp schema_name(%{"name" => name}) when is_binary(name), do: name
+  defp schema_name(_), do: nil
+
+  defp base(dataset, opts, schemas) do
     workspace_id = Keyword.get(opts, :workspace_id)
     project_id = Keyword.get(opts, :project_id)
     caller = Keyword.get(opts, :caller_context)
@@ -95,7 +199,7 @@ defmodule Barkpark.Search.PrefixSuggest.Series do
     |> scope_to_workspace_or_global(workspace_id, project_id)
     |> scope_to_owner(caller)
     |> maybe_scope_to_grants(opts)
-    |> visible_types(dataset, caller, opts)
+    |> visible_types(caller, schemas)
     |> DocumentsRetriever.perspective_filter(:published)
     |> types(Keyword.get(opts, :type), Keyword.get(opts, :types))
   end
@@ -116,17 +220,11 @@ defmodule Barkpark.Search.PrefixSuggest.Series do
 
   # `DocumentsRetriever.restrict_anonymous_to_public_types/3`'s rule: an
   # allowlist of public schema types unless the caller has earned more.
-  defp visible_types(query, dataset, caller, opts) do
+  defp visible_types(query, caller, schemas) do
     if Schema.bypasses_visibility_gate?(caller) do
       query
     else
-      names =
-        Schema.public_type_names(dataset,
-          workspace_id: Keyword.get(opts, :workspace_id),
-          project_id: Keyword.get(opts, :project_id),
-          memoize: Keyword.get(opts, :memoize, false)
-        )
-
+      names = Schema.public_type_names(schemas)
       where(query, [d], d.type in ^names)
     end
   end

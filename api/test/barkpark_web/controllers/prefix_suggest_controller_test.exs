@@ -208,6 +208,71 @@ defmodule BarkparkWeb.PrefixSuggestControllerTest do
     test "fields=series alone reads no title", ctx do
       assert texts(result(ctx.path_a, q: "harry", fields: "series")) == [{"series", "Harry Hole"}]
     end
+
+    test "a word after punctuation starts a word: Nord-Krim for krim", ctx do
+      publish!(ctx.scope_a, "book", "k1", %{
+        "displayName" => "Mørkets bok",
+        "Series" => "Nord-Krim"
+      })
+
+      assert [%{"field" => "series", "text" => "Nord-Krim", "id" => "k1"}] =
+               result(ctx.path_a, q: "krim", fields: "series")
+    end
+  end
+
+  describe "a private series key" do
+    # `seriesTitle` is a key the series index reads; here it is private.
+    @edition_fields [
+      %{"name" => "Series", "type" => "string"},
+      %{"name" => "seriesTitle", "type" => "string", "private" => true}
+    ]
+
+    defp edition_scope!(docs) do
+      ws = create_workspace!()
+      project = create_project!(ws)
+      scope = [workspace_id: ws.id, project_id: project.id]
+
+      {:ok, _} =
+        Content.upsert_schema(
+          %{
+            "name" => "edition",
+            "title" => "Edition",
+            "visibility" => "public",
+            "fields" => @edition_fields
+          },
+          @ds,
+          scope
+        )
+
+      for {id, content} <- docs, do: publish!(scope, "edition", id, content)
+      {"/w/#{ws.slug}/p/#{project.slug}/v1/data/suggest/#{@ds}", site_token!(ws)}
+    end
+
+    test "never selects, merges, orders or scores the public answer" do
+      alone = edition_scope!([{"e1", %{"Series" => "Harbour"}}])
+
+      with_private =
+        edition_scope!([
+          {"e1", %{"Series" => "Harbour"}},
+          # Shorter than `Harbour`: were they read, they would take the series
+          # read's places (twice the limit, shortest first) at limit=1.
+          {"e2", %{"seriesTitle" => "Harry"}},
+          {"e3", %{"seriesTitle" => "Harps"}}
+        ])
+
+      for params <- [[q: "har", fields: "series"], [q: "har"], [q: "har", limit: "1"]] do
+        a = suggest(alone, params)
+        b = suggest(with_private, params)
+        assert a.status == 200 and b.status == 200
+        assert a.resp_body == b.resp_body, inspect(params)
+      end
+
+      assert [%{"text" => "Harbour", "id" => "e1", "score" => 3.5}] =
+               result(alone, q: "har", fields: "series")
+
+      # Control: the private value is in the corpus and matches the index.
+      assert result(with_private, q: "harry", fields: "series") == []
+    end
   end
 
   describe "what never suggests" do
@@ -307,6 +372,31 @@ defmodule BarkparkWeb.PrefixSuggestControllerTest do
     end
   end
 
+  describe "contract" do
+    test "the OpenAPI answer is the suggestion envelope, and q is optional", ctx do
+      op =
+        Barkpark.Api.OpenApi.spec()
+        |> get_in(["paths", "/w/{workspace_slug}/p/{project_slug}/v1/data/suggest/{dataset}"])
+        |> Map.fetch!("get")
+
+      schema = get_in(op, ["responses", "200", "content", "application/json", "schema"])
+      item = get_in(schema, ["properties", "result", "items"])
+      body = suggest(ctx.path_a, q: "har") |> json_response(200)
+
+      assert Enum.sort(Map.keys(body)) == Enum.sort(schema["required"])
+      assert Enum.sort(Map.keys(schema["properties"])) == Enum.sort(schema["required"])
+      assert body["result"] != []
+
+      for s <- body["result"] do
+        assert Enum.sort(Map.keys(s)) == Enum.sort(item["required"])
+        assert s["field"] in item["properties"]["field"]["enum"]
+      end
+
+      assert %{"required" => false} = Enum.find(op["parameters"], &(&1["name"] == "q"))
+      assert suggest(ctx.path_a, []) |> json_response(200) |> Map.fetch!("result") == []
+    end
+  end
+
   describe "routes" do
     # The flat `/v1` tree is deprecated in favour of the scoped one
     # (`Plugs.FlatTreeDeprecation`), and a site reads the scoped URL with its
@@ -329,6 +419,17 @@ defmodule BarkparkWeb.PrefixSuggestControllerTest do
     test "one letter is too short to suggest", ctx do
       assert suggest(ctx.path_a, q: "h") |> json_response(200) |> Map.fetch!("result") == []
       assert result(ctx.path_a, q: "h%") == []
+    end
+
+    test "one-letter words alone suggest nothing: q=a b", ctx do
+      for q <- ["a b", "h h", "j n"] do
+        body = suggest(ctx.path_a, q: q) |> json_response(200)
+        assert body["result"] == [], q
+        assert body["query"] == ""
+      end
+
+      # Control: one longer word lets the short ones narrow.
+      assert texts(result(ctx.path_a, q: "jo n")) == [{"contributor", "Jo Nesbø"}]
     end
 
     test "SQL wildcards are not wildcards", ctx do
