@@ -1,3 +1,4 @@
+<!-- doc-tier: agent | canonical-for: publish-approval | budget: 1300tok -->
 # Reviewing a publication
 
 Applying a proposal saves an edit in the draft. Its receipt records who accepted that edit. Publishing promotes the **whole document**, including other people's changes and deletions. The publisher must review and confirm it separately.
