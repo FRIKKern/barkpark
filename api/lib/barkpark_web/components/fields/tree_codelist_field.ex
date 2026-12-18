@@ -84,6 +84,7 @@ defmodule BarkparkWeb.Components.Fields.TreeCodelistField do
   def mount(socket) do
     {:ok,
      socket
+     |> BarkparkWeb.Studio.ComponentReadMemo.attach()
      |> assign(
        loaded?: false,
        nodes_by_code: %{},

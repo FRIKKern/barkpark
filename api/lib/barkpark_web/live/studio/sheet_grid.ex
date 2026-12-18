@@ -254,8 +254,7 @@ defmodule BarkparkWeb.Studio.SheetGrid do
   alias Barkpark.Plugins.Sheets.Structure
   alias BarkparkWeb.Studio.SheetGrid.{Cells, Charts, FileIO, Filter, Geometry, GridData, Ops}
   alias BarkparkWeb.Studio.SheetGrid.{TabActions, TabDelete}
-  alias BarkparkWeb.Studio.StudioLive.DocActions
-  alias BarkparkWeb.Studio.StudioLive.Shared
+  alias BarkparkWeb.Studio.StudioLive.{DocActions, Shared}
   alias BarkparkWeb.Studio.TokensGen
 
   # The tokenized Studio control kit (studio-ui-premium): every popover/toolbar
@@ -290,6 +289,7 @@ defmodule BarkparkWeb.Studio.SheetGrid do
   def mount(socket) do
     {:ok,
      socket
+     |> BarkparkWeb.Studio.ComponentReadMemo.attach()
      # The header's File panel (task-da387f54432114d8): download the sheet,
      # and for write-capable hosts import a CSV as a new tab. See FileIO.
      |> allow_upload(:csv_import,

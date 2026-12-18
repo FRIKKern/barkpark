@@ -45,6 +45,9 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
 
   @page 100
 
+  @impl true
+  def mount(socket), do: {:ok, BarkparkWeb.Studio.ComponentReadMemo.attach(socket)}
+
   # The page says this pane's data changed under it (someone saved): read
   # again, keeping what is on screen until the new read lands. A read still
   # out is let land (a storm of saves would otherwise restart it for ever,
