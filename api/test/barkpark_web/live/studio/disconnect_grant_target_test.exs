@@ -124,9 +124,10 @@ defmodule BarkparkWeb.Studio.DisconnectGrantTargetTest do
     conn = grantee_conn(conn, ws, proj, %{type: @type_name, doc_id: "q8-target"})
     view = open!(conn, ws, proj, "q8-target")
 
-    # Sent directly: the event needs only the open document, and a client can
-    # send it without the guard modal (whose edge-based preview may be empty
-    # before the projector runs).
+    # The confirm counts only from the open guard dialog (#26387).
+    html = BarkparkWeb.EditorPost.press(view, "unpublish", %{})
+    assert html =~ ~s(data-test-id="unpublish-guard-modal")
+
     html = BarkparkWeb.EditorPost.press(view, "confirm-unpublish", %{"disconnect" => "true"})
 
     assert stored("q8-ref", scope).content["related"] == "q8-target"
