@@ -110,6 +110,28 @@ defmodule BarkparkWeb.Studio.DeskTagsFieldTest do
                   "of" => %{"type" => "string"}
                 }
               ]
+            },
+            # The same object one level down, beside a sibling that stays.
+            %{
+              "name" => "outer",
+              "title" => "Outer",
+              "type" => "composite",
+              "fields" => [
+                %{"name" => "keep", "type" => "string"},
+                %{
+                  "name" => "seo",
+                  "type" => "composite",
+                  "fields" => [
+                    %{"name" => "metaTitle", "type" => "string"},
+                    %{
+                      "name" => "keywords",
+                      "type" => "arrayOf",
+                      "options" => %{"layout" => "tags"},
+                      "of" => %{"type" => "string"}
+                    }
+                  ]
+                }
+              ]
             }
           ]
         },
@@ -266,7 +288,7 @@ defmodule BarkparkWeb.Studio.DeskTagsFieldTest do
   test "inside an object, a tags field adds, and its last tag removed drops the key", c do
     view = desk(c)
     assert has_element?(view, ~s(#{@form} .tags-box input.tags-input[id="seo.keywords"]))
-    add = element(view, ~s(#{@form} [data-tags-add][phx-value-field="keywords"]))
+    add = element(view, ~s(#{@form} [data-tags-add][phx-value-path="doc[seo].keywords"]))
     render_click(add, Map.merge(EditorPost.mark(view), %{"value" => "k2"}))
     assert stored(c)["seo"] == %{"metaTitle" => "Meta", "keywords" => ["k1", "k2"]}
 
@@ -378,6 +400,371 @@ defmodule BarkparkWeb.Studio.DeskTagsFieldTest do
 
       %{state | socket: %{socket | assigns: assigns}}
     end)
+  end
+
+  # #26958: A has an unsaved edit, so a write by B does not redraw A's
+  # form, and A's tags are the ones A last saw. A tag press saved A's list
+  # with the one change over the store's: B's newer tags were lost.
+  describe "a tag press while another editor has changed the tags" do
+    test "B adds a tag, A removes another: both changes are stored", c do
+      view = desk(c)
+      unsaved(view, "Mine")
+      theirs(c, %{"tags" => ["fixture", "t0", "theirs"]})
+      _ = render(view)
+
+      remove(view, "fixture")
+
+      assert stored(c)["tags"] == ["t0", "theirs"]
+      assert form(view)["tags"] == ["t0", "theirs"]
+      assert form(view)["title"] == "Mine"
+    end
+
+    test "B removes a tag, A adds one: both changes are stored", c do
+      view = desk(c)
+      unsaved(view, "Mine")
+      theirs(c, %{"tags" => ["t0"]})
+      _ = render(view)
+
+      enter(view, "mine")
+
+      assert stored(c)["tags"] == ["t0", "mine"]
+      assert form(view)["tags"] == ["t0", "mine"]
+      assert form(view)["title"] == "Mine"
+    end
+
+    test "inside an object: B adds a keyword, A removes another", c do
+      view = desk(c)
+      unsaved(view, "Mine")
+      theirs(c, %{"seo" => %{"metaTitle" => "Meta", "keywords" => ["k1", "k2"]}})
+      _ = render(view)
+
+      EditorPost.press_on(view, element(view, ~s(#{@form} button[aria-label="Remove k1"])))
+
+      assert stored(c)["seo"] == %{"metaTitle" => "Meta", "keywords" => ["k2"]}
+      assert form(view)["seo"]["keywords"] == ["k2"]
+      assert form(view)["title"] == "Mine"
+    end
+
+    test "the merge keeps each side's adds and removes, once each" do
+      alias BarkparkWeb.Studio.StudioLive.Handlers.Tags
+
+      # Nobody else wrote: A's list as it is.
+      assert Tags.merge(~w(a b), ~w(b c), ~w(a b)) == ~w(b c)
+      # Only B wrote: B's list.
+      assert Tags.merge(~w(a b), ~w(a b), ~w(a b x)) == ~w(a b x)
+      # Both: B's list, less A's removes, then A's adds not already there.
+      assert Tags.merge(~w(a b), ~w(b c), ~w(a b x)) == ~w(b x c)
+      assert Tags.merge(~w(a b), ~w(a b c), ~w(a c)) == ~w(a c)
+      assert Tags.merge([], ~w(m), ~w(t)) == ~w(t m)
+    end
+
+    # The press read the store, then B wrote before the save took its lock:
+    # the save changes the row it reads under the lock, B's tag in it.
+    test "B's write after the press read the store: both tags are stored", c do
+      view = desk(c)
+      unsaved(view, "Mine")
+
+      between_read_and_lock(
+        view,
+        fn -> theirs(c, %{"tags" => ["fixture", "t0", "theirs"]}) end,
+        fn ->
+          enter(view, "mine")
+        end
+      )
+
+      assert stored(c)["tags"] == ["fixture", "t0", "theirs", "mine"]
+      assert form(view)["tags"] == ["fixture", "t0", "theirs", "mine"]
+      assert form(view)["title"] == "Mine"
+    end
+
+    test "B's write after the press read the store, A's Remove: both changes stored", c do
+      view = desk(c)
+      unsaved(view, "Mine")
+
+      between_read_and_lock(
+        view,
+        fn -> theirs(c, %{"tags" => ["fixture", "t0", "theirs"]}) end,
+        fn ->
+          remove(view, "fixture")
+        end
+      )
+
+      assert stored(c)["tags"] == ["t0", "theirs"]
+      assert form(view)["tags"] == ["t0", "theirs"]
+    end
+
+    test "B removed the tag A presses Remove on: the chip goes, A's title stays", c do
+      view = desk(c)
+      unsaved(view, "Mine")
+      theirs(c, %{"tags" => ["t0"]})
+      _ = render(view)
+      assert chips(view) == ["fixture", "t0"]
+
+      remove(view, "fixture")
+
+      assert stored(c)["tags"] == ["t0"]
+      assert form(view)["tags"] == ["t0"]
+      assert chips(view) == ["t0"]
+      assert form(view)["title"] == "Mine"
+    end
+
+    test "A removes an object's last tag while B adds one: B's tag and the object stay", c do
+      theirs(c, %{"seo" => %{"keywords" => ["k1"]}})
+      view = desk(c)
+      unsaved(view, "Mine")
+
+      between_read_and_lock(
+        view,
+        fn -> theirs(c, %{"seo" => %{"keywords" => ["k1", "k2"]}}) end,
+        fn ->
+          remove(view, "k1")
+        end
+      )
+
+      assert stored(c)["seo"]["keywords"] == ["k2"]
+      assert form(view)["seo"]["keywords"] == ["k2"]
+    end
+
+    # R3 review: A's last tag unset seo, blank in A's form, before the lock;
+    # B's title stored beside the tags since. The list under the lock is
+    # the same `[]`, and seo went out as "" over B's title.
+    test "A removes an object's last tag while B sets its title: B's title stays", c do
+      theirs(c, %{"seo" => %{"keywords" => ["k1"]}})
+      view = desk(c)
+      unsaved(view, "Mine")
+
+      between_read_and_lock(
+        view,
+        fn -> theirs(c, %{"seo" => %{"keywords" => ["k1"], "metaTitle" => "Theirs"}}) end,
+        fn ->
+          remove(view, "k1")
+        end
+      )
+
+      assert stored(c)["seo"] == %{"metaTitle" => "Theirs"}
+    end
+
+    # R3 review, the other way round: A removes k1 and B k2. The list under
+    # the lock is empty, and only the key was unset: seo was stored `{}`.
+    test "A and B remove an object's two tags: the object is unset, not left empty", c do
+      theirs(c, %{"seo" => %{"keywords" => ["k1", "k2"]}})
+      view = desk(c)
+      unsaved(view, "Mine")
+
+      between_read_and_lock(
+        view,
+        fn -> theirs(c, %{"seo" => %{"keywords" => ["k1"]}}) end,
+        fn ->
+          remove(view, "k1")
+        end
+      )
+
+      refute Map.has_key?(stored(c), "seo")
+      assert stored(c)["kicker"] == "K"
+    end
+
+    # R4 review: both races at once. A's form holds seo.metaTitle blank, as
+    # drawn; A removes k1, B removes k2 and sets the title. A's untouched
+    # blank was read over B's title, seo read blank, and stored "".
+    test "A and B remove an object's two tags, B sets its title: B's title stays", c do
+      theirs(c, %{"seo" => %{"keywords" => ["k1", "k2"], "metaTitle" => ""}})
+      view = desk(c)
+      unsaved(view, "Mine")
+      assert form(view)["seo"]["metaTitle"] == ""
+
+      between_read_and_lock(
+        view,
+        fn -> theirs(c, %{"seo" => %{"keywords" => ["k1"], "metaTitle" => "Theirs"}}) end,
+        fn ->
+          remove(view, "k1")
+        end
+      )
+
+      assert stored(c)["seo"] == %{"metaTitle" => "Theirs"}
+    end
+
+    # The same race, A having cleared the title B left as it was: A's clear
+    # stands, and seo, blank, is unset.
+    test "A clears an object's title and removes a tag, B removes the other: seo unset", c do
+      theirs(c, %{"seo" => %{"keywords" => ["k1", "k2"], "metaTitle" => "Old"}})
+      view = desk(c)
+      unsaved(view, "Mine")
+      clear_title(view)
+
+      between_read_and_lock(
+        view,
+        fn -> theirs(c, %{"seo" => %{"keywords" => ["k1"], "metaTitle" => "Old"}}) end,
+        fn ->
+          remove(view, "k1")
+        end
+      )
+
+      refute Map.has_key?(stored(c), "seo")
+    end
+
+    # R5 review: the same race one level down. outer.seo, blank, was unset
+    # in the params, but the rebase kept B's changed outer.seo and only its
+    # keywords were taken off: outer.seo was stored with A's cleared title
+    # back ("Old").
+    test "the same race in a nested object: outer.seo unset, outer.keep stays", c do
+      theirs(c, %{
+        "seo" => %{"metaTitle" => "Meta"},
+        "outer" => %{"keep" => "K", "seo" => %{"keywords" => ["k1", "k2"], "metaTitle" => "Old"}}
+      })
+
+      view = desk(c)
+      unsaved(view, "Mine")
+      clear_title(view, ["outer", "seo", "metaTitle"])
+
+      between_read_and_lock(
+        view,
+        fn ->
+          theirs(c, %{
+            "outer" => %{"keep" => "K", "seo" => %{"keywords" => ["k1"], "metaTitle" => "Old"}}
+          })
+        end,
+        fn ->
+          remove(view, "k1")
+        end
+      )
+
+      assert stored(c)["outer"] == %{"keep" => "K"}
+    end
+
+    # With no sibling beside it, outer is left blank too and is unset at the top.
+    test "the same race in a nested object with nothing beside it: outer unset", c do
+      theirs(c, %{
+        "seo" => %{"metaTitle" => "Meta"},
+        "outer" => %{"seo" => %{"keywords" => ["k1", "k2"], "metaTitle" => "Old"}}
+      })
+
+      view = desk(c)
+      unsaved(view, "Mine")
+      clear_title(view, ["outer", "seo", "metaTitle"])
+
+      between_read_and_lock(
+        view,
+        fn ->
+          theirs(c, %{"outer" => %{"seo" => %{"keywords" => ["k1"], "metaTitle" => "Old"}}})
+        end,
+        fn ->
+          remove(view, "k1")
+        end
+      )
+
+      refute Map.has_key?(stored(c), "outer")
+    end
+
+    test "A's Remove of a tag B removed, B puts it back, A adds: both tags stored", c do
+      view = desk(c)
+      unsaved(view, "Mine")
+      theirs(c, %{"tags" => ["t0"]})
+      _ = render(view)
+
+      remove(view, "fixture")
+      assert form(view)["tags"] == ["t0"]
+
+      theirs(c, %{"tags" => ["t0", "fixture"]})
+      _ = render(view)
+      enter(view, "mine")
+
+      assert stored(c)["tags"] == ["t0", "fixture", "mine"]
+      assert form(view)["tags"] == ["t0", "fixture", "mine"]
+      assert chips(view) == ["t0", "fixture", "mine"]
+      assert form(view)["title"] == "Mine"
+    end
+
+    test "B's write in the form already: the press still lands once", c do
+      view = desk(c)
+      theirs(c, %{"tags" => ["fixture", "t0", "theirs"]})
+      _ = render(view)
+      remove(view, "t0")
+      assert stored(c)["tags"] == ["fixture", "theirs"]
+    end
+  end
+
+  # A has typed `title` and not saved it, and the tab does not name the
+  # field: B's save then keeps A's whole buffer under the banner
+  # (`Lifecycle.doc_updated/2`), its tags as A last saw them.
+  defp unsaved(view, title) do
+    :sys.replace_state(view.pid, fn state ->
+      socket = state.socket
+      form = Map.put(socket.assigns.editor_form, "title", title)
+
+      assigns =
+        Map.merge(socket.assigns, %{
+          editor_form: form,
+          editor_dirty: true,
+          editor_unsaved_keys: MapSet.new()
+        })
+
+      %{state | socket: %{socket | assigns: assigns}}
+    end)
+  end
+
+  # A has cleared seo.metaTitle in the form and not saved it.
+  defp clear_title(view, path \\ ["seo", "metaTitle"]) do
+    :sys.replace_state(view.pid, fn state ->
+      socket = state.socket
+      form = put_in(socket.assigns.editor_form, path, "")
+      %{state | socket: %{socket | assigns: Map.put(socket.assigns, :editor_form, form)}}
+    end)
+  end
+
+  # B's save: the draft with `changes` over the fixture.
+  defp theirs(c, changes) do
+    base = Map.drop(stored(c), ["title"])
+
+    {:ok, _} =
+      Content.upsert_document(
+        c.type,
+        Map.merge(
+          base,
+          Map.merge(%{"doc_id" => "drafts." <> c.id, "title" => "Tagged"}, changes)
+        ),
+        @dataset
+      )
+  end
+
+  defp form(view), do: :sys.get_state(view.pid).socket.assigns.editor_form
+
+  # Runs `write` once in the view's process at the save's log line: after
+  # the press has read the store, before the save takes its lock. Only the
+  # view's own line counts: another test's save does not use it up.
+  defp between_read_and_lock(view, write, press) do
+    id = :"tags_between_#{System.unique_integer([:positive])}"
+    once = :atomics.new(1, [])
+    level = Logger.level()
+    Logger.configure(level: :info)
+
+    try do
+      :ok =
+        :logger.add_handler(id, __MODULE__.Between, %{
+          config: %{write: write, once: once, pid: view.pid}
+        })
+
+      ExUnit.CaptureLog.capture_log(press)
+    after
+      :logger.remove_handler(id)
+      Logger.configure(level: level)
+    end
+
+    assert :atomics.get(once, 1) == 1, "B's write never ran between the read and the lock"
+  end
+
+  defmodule Between do
+    @moduledoc false
+    def log(%{msg: msg, meta: meta}, %{config: %{write: write, once: once, pid: pid}}) do
+      if meta[:pid] == pid and line(msg) =~ "studio.autosave" and
+           line(msg) =~ "trigger=array_op" and
+           :atomics.compare_exchange(once, 1, 0, 1) == :ok,
+         do: write.()
+
+      :ok
+    end
+
+    defp line({:string, chardata}), do: IO.chardata_to_string(chardata)
+    defp line(_msg), do: ""
   end
 
   test "an array of texts with the tags layout draws and saves as tags, a member list of one too",
