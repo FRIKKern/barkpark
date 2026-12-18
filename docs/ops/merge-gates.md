@@ -43,7 +43,8 @@ A PR targeting `main` must clear:
    required `Elixir gate`.
 4. **`validation-perf` CI job** — same workflow, independent of `mix-test`.
    Runs the synthetic 200-field / 100-rule bench, fails on a relative alarm
-   (p95 over 60 runs vs a same-runner baseline, `api/bench/validation_perf.exs`). A hard gate, and mechanically
+   (p95 over 60 runs vs a same-runner baseline) or an absolute p95 above 100 ms
+   (`api/bench/validation_perf.exs`). A hard gate, and mechanically
    enforced: it too is an upstream `needs:` of the required `Elixir gate`, so a
    red bench reds the required context and the merge button stays grey.
 5. **`plugin-node` CI job** — `.github/workflows/plugin-node.yml`. Discovers
