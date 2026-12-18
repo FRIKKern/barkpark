@@ -73,6 +73,9 @@ defmodule BarkparkWeb.Studio.PaperFieldBlock do
   @max_array_index 10_000
 
   @impl true
+  def mount(socket), do: {:ok, BarkparkWeb.Studio.ComponentReadMemo.attach(socket)}
+
+  @impl true
   def update(%{block: block} = assigns, socket) do
     field_type = Map.get(block, "type")
     persisted_value = derive_value(block)

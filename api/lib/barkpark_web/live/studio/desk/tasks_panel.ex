@@ -89,7 +89,9 @@ defmodule BarkparkWeb.Studio.Desk.TasksPanel do
   @impl true
   def mount(socket) do
     {:ok,
-     assign(socket,
+     socket
+     |> BarkparkWeb.Studio.ComponentReadMemo.attach()
+     |> assign(
        tab: "all",
        task: nil,
        walk: [],
