@@ -339,9 +339,7 @@ defmodule BarkparkWeb.Studio.DeskFieldPasteTest do
                }
     end
 
-    # The save path's own rule for an edited object: a stored subfield the
-    # post does not carry is kept. A paste is such a post.
-    test "an object that lacks a subfield leaves that subfield's stored value", c do
+    test "pasting an object removes stored subfields missing from the copy", c do
       view = desk(c)
       only = clip("object:label=string,url=string", %{"url" => "https://only.test"})
 
@@ -349,7 +347,7 @@ defmodule BarkparkWeb.Studio.DeskFieldPasteTest do
                %{
                  "cta" =>
                    {%{"url" => "https://old.test", "label" => "Old"},
-                    %{"url" => "https://only.test", "label" => "Old"}}
+                    %{"url" => "https://only.test"}}
                }
     end
 
