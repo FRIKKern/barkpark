@@ -13,7 +13,6 @@ defmodule BarkparkWeb.Studio.DeskReviewRevertClassicBodyTest do
   alias Barkpark.Content
   alias Barkpark.Tenancy
   alias BarkparkWeb.EditorPost
-  alias BarkparkWeb.Studio.Desk.FieldDiff
   alias BarkparkWeb.Studio.StudioLive.PostIdentity
 
   @dataset "production"
@@ -147,7 +146,7 @@ defmodule BarkparkWeb.Studio.DeskReviewRevertClassicBodyTest do
       expected = expected_body(c.published_body)
 
       refute match?(%{"blocks" => [_ | _]}, body), "draft kept its blocks: #{inspect(body)}"
-      assert FieldDiff.same?(body, expected), "draft body is #{inspect(body)}"
+      assert body == expected, "draft body is #{inspect(body)}, expected #{inspect(expected)}"
 
       refute has_element?(view, ~s(#{@panel} li[data-field="body"]))
       assert has_element?(view, @panel, "There are no changes")
