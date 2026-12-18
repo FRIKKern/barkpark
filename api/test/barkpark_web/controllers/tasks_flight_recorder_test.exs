@@ -179,18 +179,19 @@ defmodule BarkparkWeb.TasksFlightRecorderTest do
 
       # THE KEY SET, not `refute Map.has_key?` alone. The claim map a
       # manifest-less claim writes must carry EXACTLY the pre-feature keys —
-      # enumerated here, the same five `claim_override_persisted_test.exs`
-      # measured on a live row — so a stray key added anywhere else in the map
-      # reds this too, which a single-key assertion would not.
+      # enumerated here, the five `claim_override_persisted_test.exs`
+      # measured on a live row plus `criterion_digests` (task-f029755fe1bf75c2)
+      # — so a stray key added anywhere else in the map reds this too, which a
+      # single-key assertion would not.
       #
       # The VALUES cannot be compared across two rows (ts_iso and the
       # title-derived work digests differ by construction); the shape is what
       # byte-identity means here, and the shape is what is asserted.
       assert Enum.sort(Map.keys(bare)) ==
-               ~w(epoch ts_iso work_digest work_field_digests worker)
+               ~w(criterion_digests epoch ts_iso work_digest work_field_digests worker)
 
       assert Enum.sort(Map.keys(primed)) ==
-               ~w(epoch priming_start ts_iso work_digest work_field_digests worker)
+               ~w(criterion_digests epoch priming_start ts_iso work_digest work_field_digests worker)
 
       refute Map.has_key?(bare, "priming_start"),
              "absent means the KEY is absent — not null, not %{}"

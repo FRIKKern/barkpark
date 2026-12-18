@@ -88,6 +88,164 @@ defmodule Barkpark.Tasks.AmendmentConfirmation do
 
   def self_amended_met(_list, _worker), do: []
 
+  # ── CHANGED AFTER THE CLAIM, WHICHEVER COMMAND CHANGED IT (task-f029755fe1bf75c2)
+  #
+  # The rule above keys on the AMENDER, so it only ever stopped the worker who
+  # ran `--amend` from sealing their own wording. Two shapes walked past it. On
+  # 2026-11-22 (task-84eaacf53c52c88e) a criterion's words changed after the
+  # claim, the criterion was stamped met and the task closed `done` — the close
+  # asked only for the observed revision, and no second reader confirmed the new
+  # words. The words can change by `--amend` (signed) or by a document write
+  # (unsigned); the close must hold to the same bar for both.
+  #
+  # So a claim records the digest of every criterion's words as it read them
+  # (`claim.criterion_digests`, see `claim_digests/1`), and at a `done` close a
+  # met criterion whose words are not among them needs a confirmation from
+  # someone other than its writer — whoever closes. The writer is the last
+  # amender when that amendment wrote the current words, and otherwise the
+  # claim holder: an unsigned rewrite names no writer, and the holder must not
+  # be the only one who has read the words the task is judged against.
+  #
+  # A criterion seeded past the end of the claim-time list is new, not changed,
+  # and stays out of this rule (a seed is born unmet and has its own fences).
+  # A claim from before this field existed falls back to the signed record:
+  # an amendment stamped at or after the claim's `ts_iso`.
+
+  @doc "The short digest a claim and a confirmation record for a criterion's words."
+  @spec digest(term()) :: String.t()
+  def digest(text) when is_binary(text) do
+    :crypto.hash(:sha256, text) |> Base.encode16(case: :lower) |> binary_part(0, 16)
+  end
+
+  def digest(_text), do: digest("")
+
+  @doc "The per-criterion wording digests a claim stamps, in list order."
+  @spec claim_digests(term()) :: [String.t()]
+  def claim_digests(list) when is_list(list) do
+    Enum.map(list, fn
+      %{} = entry -> digest(Map.get(entry, "criterion"))
+      _other -> digest(nil)
+    end)
+  end
+
+  def claim_digests(_list), do: []
+
+  @doc """
+  The writer of a criterion whose words changed after `claim` was taken, or
+  `nil` when its words are the ones the claim read. See the block above.
+  """
+  @spec changed_since_claim(term(), non_neg_integer(), term()) :: String.t() | nil
+  def changed_since_claim(%{} = entry, index, %{} = claim) do
+    if changed?(entry, index, claim), do: writer(entry, claim), else: nil
+  end
+
+  def changed_since_claim(_entry, _index, _claim), do: nil
+
+  @doc """
+  Indices of the met criteria in `list` whose words changed after `claim` was
+  taken and that no one but their writer has confirmed. The close gate reads
+  this from the criteria as the close would leave them, whoever closes.
+  """
+  @spec unconfirmed_since_claim(term(), term()) :: [non_neg_integer()]
+  def unconfirmed_since_claim(list, %{} = claim) when is_list(list) do
+    list
+    |> Enum.with_index()
+    |> Enum.filter(fn {entry, index} ->
+      is_map(entry) and Map.get(entry, "met") == true and
+        case changed_since_claim(entry, index, claim) do
+          nil -> false
+          writer -> not confirmed_wording?(entry, writer)
+        end
+    end)
+    |> Enum.map(fn {_entry, index} -> index end)
+  end
+
+  def unconfirmed_since_claim(_list, _claim), do: []
+
+  @doc """
+  The close gate's refusal set over `content` as the close would leave it: the
+  met criteria `closer` amended and nobody else confirmed (`self_amended_met/2`)
+  plus, whoever closes, those reworded after the claim (`unconfirmed_since_claim/2`).
+  """
+  @spec unconfirmed_at_close(map(), String.t()) :: [non_neg_integer()]
+  def unconfirmed_at_close(%{} = content, closer) do
+    list = Map.get(content, "acceptance_criteria")
+
+    (self_amended_met(list, closer) ++ unconfirmed_since_claim(list, Map.get(content, "claim")))
+    |> Enum.uniq()
+    |> Enum.sort()
+  end
+
+  defp changed?(entry, index, claim) do
+    case Map.get(claim, "criterion_digests") do
+      digests when is_list(digests) ->
+        index < length(digests) and digest(Map.get(entry, "criterion")) not in digests
+
+      _legacy ->
+        case List.last(list(entry, "amendments")) do
+          %{} = last -> stamped_since?(last, claim)
+          _ -> false
+        end
+    end
+  end
+
+  # The last amender wrote the current words when its record says so (new
+  # records carry `criterion_digest`), or — for an older record that does not —
+  # when it was stamped under this claim.
+  defp writer(entry, claim) do
+    current = digest(Map.get(entry, "criterion"))
+
+    case List.last(list(entry, "amendments")) do
+      %{"worker" => amender, "criterion_digest" => ^current} when is_binary(amender) ->
+        amender
+
+      %{"worker" => amender} = last when is_binary(amender) ->
+        if not Map.has_key?(last, "criterion_digest") and stamped_since?(last, claim),
+          do: amender,
+          else: holder(claim)
+
+      _ ->
+        holder(claim)
+    end
+  end
+
+  defp holder(claim) do
+    case Map.get(claim, "worker") do
+      worker when is_binary(worker) -> worker
+      _ -> ""
+    end
+  end
+
+  defp stamped_since?(record, claim) do
+    with ts when is_binary(ts) <- Map.get(record, "ts"),
+         claimed when is_binary(claimed) <- Map.get(claim, "ts_iso"),
+         {:ok, at, _} <- DateTime.from_iso8601(ts),
+         {:ok, from, _} <- DateTime.from_iso8601(claimed) do
+      DateTime.compare(at, from) != :lt
+    else
+      _ -> false
+    end
+  end
+
+  # A confirmation of the CURRENT words: bound to the current amendment count
+  # (so `--amend` A → B → A needs a new one) and, when it carries one, to the
+  # digest of the words it read (so an unsigned rewrite after it needs a new one).
+  defp confirmed_wording?(entry, writer) do
+    count = amendment_count(entry)
+    current = digest(Map.get(entry, "criterion"))
+
+    entry
+    |> list("confirmations")
+    |> Enum.any?(fn
+      %{"amendment" => ^count, "worker" => worker} = record ->
+        not same_worker?(worker, writer) and
+          Map.get(record, "criterion_digest", current) == current
+
+      _ ->
+        false
+    end)
+  end
+
   defp confirmed?(entry, count, amender) do
     entry
     |> list("confirmations")

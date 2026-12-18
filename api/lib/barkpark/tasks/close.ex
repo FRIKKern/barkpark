@@ -994,7 +994,7 @@ defmodule Barkpark.Tasks.Close do
   # the criteria AS THIS CLOSE LEAVES THEM — payload and merge-gate autostamp
   # both merged in — so neither can route around it. No override: the fix is
   # another worker's `--confirm-amendment`, and an escape would make the second
-  # pair of eyes optional again.
+  # pair of eyes optional again. Any post-claim rewording counts (task-f029755fe1bf75c2).
   defp check_amendments_confirmed(
          %Document{content: content} = doc,
          "done",
@@ -1011,7 +1011,7 @@ defmodule Barkpark.Tasks.Close do
         {:error, _reason} -> content || %{}
       end
 
-    case AmendmentConfirmation.self_amended_met(Map.get(merged, "acceptance_criteria"), worker_id) do
+    case AmendmentConfirmation.unconfirmed_at_close(merged, worker_id) do
       [] -> :ok
       indices -> {:error, {:amendment_unconfirmed, indices}}
     end

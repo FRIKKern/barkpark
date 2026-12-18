@@ -193,8 +193,9 @@ defmodule Barkpark.Tasks.HeldPredicateTest do
   # place its keys are minted:
   #
   #   Tasks.Claim.do_claim_resolved/7  worker ts_iso epoch work_digest
-  #                                    work_field_digests  (a map LITERAL —
-  #                                    unconditional, every claim has all five)
+  #                                    work_field_digests criterion_digests
+  #                                    (a map LITERAL — unconditional, every
+  #                                    claim has all six)
   #                                    + resources / execution_policy /
   #                                      criteria_unstated_override / session +
   #                                      session_origin, each behind an `if`
@@ -233,7 +234,8 @@ defmodule Barkpark.Tasks.HeldPredicateTest do
   #                                                          this row exists to
   #                                                          carry
   #                        carried       now ts_iso work_digest
-  #                                      work_field_digests — required because
+  #                                      work_field_digests criterion_digests
+  #                                      — required because
   #                                      the claim writes them unconditionally
   #                                      and release's contract is "preserve the
   #                                      claim OBJECT"; a silent drop here IS a
@@ -251,7 +253,7 @@ defmodule Barkpark.Tasks.HeldPredicateTest do
 
   @load_bearing_claim_keys ~w(worker epoch)
   @audit_claim_keys ~w(released_by released_at)
-  @carried_claim_keys ~w(ts_iso work_digest work_field_digests)
+  @carried_claim_keys ~w(ts_iso work_digest work_field_digests criterion_digests)
   @forbidden_claim_keys ~w(resources expired_at)
 
   # Minted behind a condition by claim/pulse/reap — legal to be absent, and

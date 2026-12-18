@@ -815,7 +815,12 @@ defmodule Barkpark.Tasks.Internal do
           confirms?(update) and not guarded?(guard) ->
             {:error, :criterion_text_required}
 
-          confirms?(update) and AmendmentConfirmation.last_amender(entry) == nil ->
+          # A criterion reworded after the claim by a write that left no
+          # amendment record still has words to confirm (task-f029755fe1bf75c2):
+          # `Stamp` reads the claim and marks the update, because this merge
+          # sees only the list.
+          confirms?(update) and AmendmentConfirmation.last_amender(entry) == nil and
+              Map.get(update, "changed_since_claim") != true ->
             {:error, :nothing_to_confirm}
 
           # The amender confirming their own wording is the one pair of eyes
@@ -959,7 +964,9 @@ defmodule Barkpark.Tasks.Internal do
       end
 
     record =
-      Map.put(record, "superseded_criterion", to_string(Map.get(entry, "criterion") || ""))
+      record
+      |> Map.put("superseded_criterion", to_string(Map.get(entry, "criterion") || ""))
+      |> Map.put("criterion_digest", AmendmentConfirmation.digest(new_text))
 
     {:ok,
      entry
@@ -978,7 +985,10 @@ defmodule Barkpark.Tasks.Internal do
         _ -> []
       end
 
-    record = Map.put(record, "amendment", AmendmentConfirmation.amendment_count(entry))
+    record =
+      record
+      |> Map.put("amendment", AmendmentConfirmation.amendment_count(entry))
+      |> Map.put("criterion_digest", AmendmentConfirmation.digest(Map.get(entry, "criterion")))
 
     {:ok,
      entry

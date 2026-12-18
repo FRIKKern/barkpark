@@ -29,7 +29,15 @@ defmodule Barkpark.Tasks.Claim do
   alias Barkpark.Tasks.Release
   alias Barkpark.Tasks.SessionId
   alias Barkpark.Tasks.TwinResolver
-  alias Barkpark.Tasks.{ExecutionPolicy, Queue, QueueGate, Validation, WorkDigest}
+
+  alias Barkpark.Tasks.{
+    AmendmentConfirmation,
+    ExecutionPolicy,
+    Queue,
+    QueueGate,
+    Validation,
+    WorkDigest
+  }
 
   @event_task_claimed "task.claimed"
   # Derived at compile time from the ONE claimability source of truth
@@ -540,7 +548,12 @@ defmodule Barkpark.Tasks.Claim do
         "ts_iso" => ts_iso,
         "epoch" => next_epoch,
         "work_digest" => work_digest,
-        "work_field_digests" => field_digests
+        "work_field_digests" => field_digests,
+        # The words of each criterion as this claim read them, so close can
+        # tell a criterion reworded after the claim (task-f029755fe1bf75c2,
+        # `Tasks.AmendmentConfirmation.unconfirmed_since_claim/2`).
+        "criterion_digests" =>
+          AmendmentConfirmation.claim_digests(Map.get(doc.content || %{}, "acceptance_criteria"))
       }
       |> then(fn claim ->
         if resources == [], do: claim, else: Map.put(claim, "resources", resources)

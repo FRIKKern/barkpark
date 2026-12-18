@@ -506,6 +506,7 @@ defmodule Barkpark.Tasks.Stamp do
           %Document{} = doc ->
             with :ok <- authorize(doc, worker_id, observed_epoch, observed_rev, result_tag),
                  :ok <- check_amendment_confirmed(doc, update, result_tag, worker_id),
+                 {:ok, update} <- mark_changed_since_claim(doc, update, result_tag, worker_id),
                  {:ok, override} <-
                    check_merge_gate(doc, update, result_tag, merge_gated, worker_id,
                      caller_token_id: caller_token_id
@@ -744,6 +745,30 @@ defmodule Barkpark.Tasks.Stamp do
   end
 
   defp check_amendment_confirmed(_doc, _update, _tag, _worker_id), do: :ok
+
+  # A CONFIRMATION OF WORDS CHANGED AFTER THE CLAIM (task-f029755fe1bf75c2).
+  # Close refuses a met criterion reworded after the claim until someone other
+  # than its writer confirms it, whichever command reworded it. A rewrite that
+  # left no amendment record names no writer, so the holder stands in for one
+  # (`AmendmentConfirmation.changed_since_claim/3`) and cannot confirm it. The
+  # update is marked so `merge_criteria` does not answer `:nothing_to_confirm`.
+  defp mark_changed_since_claim(%Document{content: content}, update, "confirmed", worker_id) do
+    index = Map.get(update, "index")
+    content = content || %{}
+    entry = content |> Map.get("acceptance_criteria") |> Criteria.at(index)
+
+    case AmendmentConfirmation.changed_since_claim(entry, index, Map.get(content, "claim")) do
+      nil ->
+        {:ok, update}
+
+      writer ->
+        if AmendmentConfirmation.same_worker?(writer, worker_id),
+          do: {:error, :self_confirmation},
+          else: {:ok, Map.put(update, "changed_since_claim", true)}
+    end
+  end
+
+  defp mark_changed_since_claim(_doc, update, _tag, _worker_id), do: {:ok, update}
 
   # THE READ-BEFORE-WRITE FENCE, shared by the sealed-row withdrawal (D745) and
   # the post-close attempt (task-d68754135a6a9f66): you cannot annotate a row
