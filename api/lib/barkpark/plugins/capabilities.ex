@@ -348,7 +348,7 @@ defmodule Barkpark.Plugins.Capabilities do
       end)
 
     core_nouns = core_nouns()
-    core_commands = core_commands()
+    core_commands = core_commands() ++ __MODULE__.DerivedCommands.commands()
 
     plugin_nouns = plugin_nouns(plugins, plugin_commands)
 

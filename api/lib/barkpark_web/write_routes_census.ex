@@ -158,6 +158,7 @@ defmodule BarkparkWeb.WriteRoutesCensus do
      :membership, :workspace_admin, :write},
     {Web.DatasetController, [:delete, :empty], :dataset_removal, :workspace_admin, :write},
     {Web.SchemaController, [:upsert, :delete], :schema, :admin, :write},
+    {Web.DerivedController, [:recompute], :derived_recompute, :admin, :write},
     {Web.WebhookController, ~w(create rotate reenable update delete)a, :webhook, :admin, :write},
     {Web.WebhookController, [:replay, :test_send], :webhook_delivery, :admin, :write},
     {Web.PluginSettingsController, [:update, :delete], :plugin_settings, :platform_operator,

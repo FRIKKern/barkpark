@@ -347,7 +347,10 @@ config :barkpark, :search_query_exclude_patterns, [
 config :barkpark, :after_write_listeners, [
   # E5 findability self-test (authoring-excellence D9/D29): self-gated to
   # `:after_publish` on walled types (paper/task); a no-op for every other event.
-  {Barkpark.Workers.FindabilityPosttest, :enqueue_after}
+  {Barkpark.Workers.FindabilityPosttest, :enqueue_after},
+  # Derived-field publish hooks (gh-23013): a no-op unless a schema in the
+  # written document's dataset declares a `derived` field rule.
+  {Barkpark.Content.Derived, :enqueue_after}
 ]
 
 config :barkpark, Oban,

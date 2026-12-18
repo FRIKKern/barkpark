@@ -4101,12 +4101,13 @@ defmodule BarkparkWeb.Router do
     )
   end
 
-  # Scoped schema management (admin).
+  # Scoped schema management (admin), with its derived-field runs and recompute.
   scope "/w/:workspace_slug/p/:project_slug", BarkparkWeb do
     pipe_through([:scoped_api, :scoped_seat_admin])
-
     post("/v1/schemas/:dataset", SchemaController, :upsert)
     delete("/v1/schemas/:dataset/:name", SchemaController, :delete)
+    get("/v1/schemas/:dataset/:name/hook-runs", DerivedController, :runs)
+    post("/v1/schemas/:dataset/:name/recompute", DerivedController, :recompute)
   end
 
   # Scoped token mint (admin) — mints a READ-ONLY, workspace-bound token. Same
