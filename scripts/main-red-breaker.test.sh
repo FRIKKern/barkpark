@@ -561,7 +561,7 @@ out="$(run "$out_s2" pull_request "$main_notreached")";    has "$out" "::warning
 #      STEP; until main has run the new script, the ';'-shredded recovery is
 #      treated as AMBIGUOUS and can never license a blame verdict.
 SEMI_STEP='Sobelow (--skip reads api/.sobelow-skips baseline; --exit Low reds on any NEW finding)'
-semi_names="$(python3 -c 'import json,sys; print(json.dumps({"s1":"Fetch deps","s2":sys.argv[1]}))' "$SEMI_STEP")"
+semi_names="$(python3 -c 'import json,sys; print(json.dumps({"s1":"Fetch deps","s2":sys.argv[1]}))' "$SEMI_STEP")" || exit 1
 semi_out='{"s1":{"outcome":"success"},"s2":{"outcome":"failure"}}'
 # main's REAL API shape: every gate step "success" (continue-on-error), Decide red.
 semi_jobs="$TMP/semi-jobs.json"; python3 - "$SEMI_STEP" > "$semi_jobs" <<'J' || exit 1
@@ -591,7 +591,7 @@ case "$out" in *"a step main does not"*) bad "18h1) M4: a ';' in the step name s
 has "$out" "OWNERSHIP-UNDETERMINED" "18h1) and the shredded legacy recovery is reported as undetermined"
 has "$out" "RC=1" "18h1) rc 1"
 # main's log once main has RUN the new script: one unambiguous line per step.
-semi_log_marked="$TMP/semi-marked.log"; cp "$semi_log_legacy" "$semi_log_marked"
+semi_log_marked="$TMP/semi-marked.log"; cp "$semi_log_legacy" "$semi_log_marked" || exit 1
 printf "2026-09-05T13:31:00.2Z main-red-breaker: MAIN-FAILED-STEP in 'Sobelow static analysis (regression gate, baseline .sobelow-skips)': Fetch deps\n" >> "$semi_log_marked" || exit 1
 printf "2026-09-05T13:31:00.3Z main-red-breaker: MAIN-FAILED-STEP in 'Sobelow static analysis (regression gate, baseline .sobelow-skips)': %s\n" "$SEMI_STEP" >> "$semi_log_marked" || exit 1
 semi_cap="$TMP/semi-ours.txt"; printf 'FAIL: DOS.StringToAtom api/lib/barkpark/validation.ex:190\n' > "$semi_cap" || exit 1
@@ -617,7 +617,7 @@ has "$out" "RC=1" "18h3) rc 1"
 #       ed PASSED and the fourth step — which main ran and passed — was reported
 #       as "main's state is UNKNOWN" instead of "a step main does not fail".
 DOC_D='New file:line citations in comments (fails this job)'
-doc_names="$(python3 -c 'import json; print(json.dumps({"s1":"Code-comment citation guard (fails this job)","s2":"Doc byte budgets (fails this job)","s3":"Tenant fail-open read baseline gate (fails this job)","s4":"New file:line citations in comments (fails this job)"}))')"
+doc_names="$(python3 -c 'import json; print(json.dumps({"s1":"Code-comment citation guard (fails this job)","s2":"Doc byte budgets (fails this job)","s3":"Tenant fail-open read baseline gate (fails this job)","s4":"New file:line citations in comments (fails this job)"}))')" || exit 1
 doc_out='{"s1":{"outcome":"failure"},"s2":{"outcome":"failure"},"s3":{"outcome":"failure"},"s4":{"outcome":"failure"}}'
 # main's REAL jobs shape for run 34046086072: every gate step reads "success"
 # (continue-on-error masks them), only Decide carries the failure.
@@ -1608,7 +1608,7 @@ has "$out" "RC=1" "25b) …rc 1 — the proof is alive, and only its preconditio
 # 16450B -> 16532B against a 16000B cap.
 SPEC_BUDGET='check-doc-budgets --selftest: FAILED — the full gate did not pass with DOC_BUDGETS_SPAN_ONLY set'
 SPEC_ANCHOR='FAIL: docs/evidence/spd-b2-subxs-type-scale/README.md missing G1 doc-tier header'
-spec_names="$(python3 -c 'import json; print(json.dumps({"s1":"Doc byte budgets (fails this job)","s2":"Doc anchors + headers (fails this job)"}))')"
+spec_names="$(python3 -c 'import json; print(json.dumps({"s1":"Doc byte budgets (fails this job)","s2":"Doc anchors + headers (fails this job)"}))')" || exit 1
 spec_out='{"s1":{"outcome":"failure"},"s2":{"outcome":"failure"}}'
 spec_jobs="$TMP/spec-jobs.json"; cat > "$spec_jobs" <<'J' || exit 1
 {"jobs":[{"id":103555717072,"name":"Doc budgets + anchors","conclusion":"failure","steps":[
@@ -1784,7 +1784,7 @@ SPEC_PDP_TYPES='in-scope types: action api-endpoint bar-chart blockquote callout
 SPEC_PDP_FAIL='FAIL: no golden fixture for in-scope type(s): delta num spark'
 SPEC_PDP_HINT='  → add it to @inputs and run `MIX_ENV=test mix barkpark.portable_doc.gen_pd_parity`'
 SPEC_ANCH_DUP='FAIL: @canonical capability:field-encryption claimed by >1 impl (a copy-paste that kept the marker?)'
-mix_names="$(python3 -c 'import json; print(json.dumps({"s1":"Doc byte budgets (fails this job)","s2":"PortableDoc render-parity completeness (fails this job)","s3":"Doc anchors + headers (fails this job)"}))')"
+mix_names="$(python3 -c 'import json; print(json.dumps({"s1":"Doc byte budgets (fails this job)","s2":"PortableDoc render-parity completeness (fails this job)","s3":"Doc anchors + headers (fails this job)"}))')" || exit 1
 mix_out='{"s1":{"outcome":"failure"},"s2":{"outcome":"failure"},"s3":{"outcome":"failure"}}'
 mix_jobs="$TMP/mix-jobs.json"; cat > "$mix_jobs" <<'J' || exit 1
 {"jobs":[{"id":103555717072,"name":"Doc budgets + anchors","conclusion":"failure","steps":[
