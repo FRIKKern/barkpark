@@ -1141,7 +1141,7 @@ defmodule Barkpark.Content.Writer do
     case schema_for_create(type, dataset, attrs) do
       {:ok, %SchemaDefinition{layout: layout} = schema}
       when is_list(layout) and layout != [] ->
-        if declares_blocks?(schema),
+        if declares_ordinary_blocks_array?(schema),
           do: apply_initial_values(attrs, type, dataset, opts),
           else: scaffold_expectation(attrs, schema, dataset, opts)
 
@@ -1958,20 +1958,21 @@ defmodule Barkpark.Content.Writer do
          type when is_binary(type) <- Map.get(attrs, "type"),
          dataset when is_binary(dataset) <- Map.get(attrs, "dataset"),
          {:ok, schema} <- Content.resolve_schema(type, dataset, opts) do
-      declares_blocks?(schema)
+      declares_ordinary_blocks_array?(schema)
     else
       _ -> false
     end
   end
 
-  defp declares_blocks?(%{fields: fields}) when is_list(fields) do
+  @doc "Whether the schema owns blocks as an ordinary array instead of a PortableDoc body."
+  def declares_ordinary_blocks_array?(%{fields: fields}) when is_list(fields) do
     Enum.any?(fields, fn field ->
       field = field_map(field)
       field["name"] == "blocks" and ordinary_array?(field)
     end)
   end
 
-  defp declares_blocks?(_schema), do: false
+  def declares_ordinary_blocks_array?(_schema), do: false
 
   @portable_doc_members ~w(portableDocument paper richText)
 

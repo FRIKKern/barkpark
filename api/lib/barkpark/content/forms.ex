@@ -33,7 +33,8 @@ defmodule Barkpark.Content.Forms do
     PortableText,
     SchemaDefinition,
     SlugValue,
-    TextRebase
+    TextRebase,
+    Writer
   }
 
   alias Barkpark.PortableDoc.{Projection, Synthesis}
@@ -1197,16 +1198,17 @@ defmodule Barkpark.Content.Forms do
       |> ObjectRebase.onto(snapshot, base_content, schema, seen)
       |> Map.merge(whole)
 
-    case Map.get(base_content, "blocks") do
-      blocks when is_list(blocks) ->
-        if block_maps?(blocks) do
-          classic_save_top_level_blocks(base_content, blocks, params, schema, dataset, scope)
-        else
-          classic_save_preserving_ambiguous_body(base_content, params, schema)
-        end
+    blocks = Map.get(base_content, "blocks")
 
-      _ ->
+    cond do
+      not is_list(blocks) or Writer.declares_ordinary_blocks_array?(schema) ->
         classic_save_without_top_level_blocks(base_content, params, schema, dataset, scope)
+
+      block_maps?(blocks) ->
+        classic_save_top_level_blocks(base_content, blocks, params, schema, dataset, scope)
+
+      true ->
+        classic_save_preserving_ambiguous_body(base_content, params, schema)
     end
   end
 
