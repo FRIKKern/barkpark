@@ -176,6 +176,106 @@ defmodule BarkparkWeb.GroqLargeDatasetTest do
     assert Enum.any?(plans, &(&1 =~ "documents_content_refs_idx")), Enum.join(plans, "\n---\n")
   end
 
+  # Issue #23087: references() with a constant or a ^ value is SQL over the
+  # `_ref` GIN index, so it narrows a type larger than one fetch may load.
+  describe "references() over the _ref index (#23087)" do
+    test "a string constant", %{token: token} do
+      with_groq_config(max_documents_per_fetch: 250)
+      q = ~s'*[_type == "product" && references("series-3")]._id'
+
+      plans =
+        explain_reads("jsonb_path_query_array", fn ->
+          send(self(), {:r, result!(token, q, %{})})
+        end)
+
+      assert_received {:r, ids}
+
+      # g mod 50 == 3 for g in 1..10,500.
+      assert length(ids) == 210
+      assert "p3" in ids and "p10453" in ids
+      assert Enum.any?(plans, &(&1 =~ "documents_content_refs_idx")), Enum.join(plans, "\n---\n")
+    end
+
+    test "a ^ value from the enclosing document", %{token: token} do
+      with_groq_config(max_documents_per_fetch: 400)
+
+      q = """
+      *[_type == "department" && _id == "dept-small"][0]{
+        "ids": *[_type == "product" && references(^._id)]._id
+      }
+      """
+
+      plans =
+        explain_reads("jsonb_path_query_array", fn ->
+          send(self(), {:r, result!(token, q, %{})})
+        end)
+
+      assert_received {:r, %{"ids" => ids}}
+
+      # dept-small holds g in 10,201..10,500.
+      assert Enum.sort(ids) == Enum.sort(for g <- 10_201..10_500, do: "p#{g}")
+      assert Enum.any?(plans, &(&1 =~ "documents_content_refs_idx")), Enum.join(plans, "\n---\n")
+    end
+
+    test "the indexed read keeps tenant scope and the perspective",
+         %{token: token, scope: scope} do
+      # Another workspace's document in a dataset of the same name, and a draft
+      # with no published twin, both referencing series-3.
+      {:ok, ws} = Barkpark.Tenancy.create_workspace(%{slug: "groq-big-other", name: "Other"})
+      {:ok, proj} = Barkpark.Tenancy.create_project(ws, %{slug: "site", name: "Site"})
+      other = [workspace_id: ws.id, project_id: proj.id]
+
+      {:ok, _} =
+        Content.upsert_schema(
+          %{"name" => "product", "title" => "product", "visibility" => "public", "fields" => []},
+          @dataset,
+          other
+        )
+
+      ref = %{"_type" => "reference", "_ref" => "series-3"}
+
+      {:ok, _} =
+        Content.create_document(
+          "product",
+          %{"_id" => "x-other", "series" => ref},
+          @dataset,
+          other
+        )
+
+      {:ok, _} = Content.publish_document("x-other", "product", @dataset, other)
+
+      {:ok, _} =
+        Content.create_document(
+          "product",
+          %{"_id" => "p-draft", "series" => ref},
+          @dataset,
+          scope
+        )
+
+      q = ~s'*[_type == "product" && references("series-3")]._id'
+
+      plans =
+        explain_reads("jsonb_path_query_array", fn ->
+          send(
+            self(),
+            {:r, result!(token, q, %{}), result!(token, q, %{}, %{"perspective" => "drafts"})}
+          )
+        end)
+
+      assert_received {:r, published, drafts}
+
+      assert length(published) == 210
+      refute "x-other" in published
+      refute "p-draft" in published
+
+      assert length(drafts) == 211
+      assert "p-draft" in drafts
+      refute "x-other" in drafts
+
+      assert Enum.any?(plans, &(&1 =~ "documents_content_refs_idx")), Enum.join(plans, "\n---\n")
+    end
+  end
+
   test "the drafts perspective tests references() against the draft, not its published twin",
        %{token: token, scope: scope} do
     # p8 references series-8 when published; its draft moves it to series-99.
