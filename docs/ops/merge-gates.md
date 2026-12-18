@@ -42,8 +42,8 @@ A PR targeting `main` must clear:
    gate** — and it stops a merge transitively, as an upstream `needs:` of the
    required `Elixir gate`.
 4. **`validation-perf` CI job** — same workflow, independent of `mix-test`.
-   Runs the synthetic 200-field / 100-rule bench, takes the median of 5 timed
-   runs, fails if the median exceeds 100ms. A hard gate, and mechanically
+   Runs the synthetic 200-field / 100-rule bench, fails on a relative alarm
+   (p95 over 60 runs vs a same-runner baseline, `api/bench/validation_perf.exs`). A hard gate, and mechanically
    enforced: it too is an upstream `needs:` of the required `Elixir gate`, so a
    red bench reds the required context and the merge button stays grey.
 5. **`plugin-node` CI job** — `.github/workflows/plugin-node.yml`. Discovers

@@ -15,7 +15,7 @@ pnpm install
 pnpm build
 ```
 
-Requires Node 20+ and pnpm 9+.
+Requires Node 22+ and pnpm 9+.
 
 ## Changesets
 
@@ -52,7 +52,7 @@ There is no percentage budget and no regression comparison — nothing in this r
 
 ## ADR amendment rule
 
-Architecture Decision Records live in `docs/adr/` (backend ADRs: `api/docs/adr/`). Any change touching the **Decision** section of a locked ADR requires a follow-up amendment ADR — not an in-place edit.
+Architecture Decision Records live in the repo-root `docs/decisions/` (`docs/adr/` and `api/docs/adr/` hold only redirect stubs). Any change touching the **Decision** section of a locked ADR requires a follow-up amendment ADR — not an in-place edit.
 
 ## No `node:` imports
 

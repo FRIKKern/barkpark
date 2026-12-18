@@ -11,7 +11,7 @@ Frozen `/v1`: breaking changes need `/v2`; additive stay in v1.
 
 A **Workspace** is the token-bound tenant of **Projects**, **Datasets**, **Documents** (§3). Canonical paths: `/w/:workspace_slug/p/:project_slug/v1/data/...`.
 
-**Flat alias.** Unprefixed `/v1/*` resolves to `Default`/`Default`. Scoped twins answer `Deprecation: true` + `rel="successor-version"` `Link`; no `Sunset`.
+**Flat alias.** Unprefixed `/v1/*` resolves to `Default`/`Default`. Those with twins answer `Deprecation: true` + `rel="successor-version"` `Link`; no `Sunset`.
 
 ## 2. Base URL & Authentication
 
