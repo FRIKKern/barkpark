@@ -39,21 +39,21 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.KeylessRowDraw do
   entries (`_bp_rt_owner[]`) and the socket's form: each with the paths in
   the row of its rich text (`[["rt"]]`).
   """
-  def over_other(socket, owners, drew \\ nil) do
+  def over_other(socket, owners, drew \\ nil, lengths \\ %{}) do
     # Held rich text as the store holds it (#29414, T4as).
     form = unheld(socket)
 
     socket
     |> by_rich_text(form, owners)
-    |> by_row(form, owners, drew)
+    |> by_row(form, owners, {drew, lengths})
   end
 
   # A row the page drew as another row by its whole value (`RowDrew`):
   # the rows of one rich text, or rows with none, that the owner entries
   # cannot tell apart (task-0a49ab89a2f9b949). Its rich text keeps the
   # held path.
-  defp by_row(over, form, owners, drew) do
-    rows = RowDrew.over(form, RowDrew.posted(drew))
+  defp by_row(over, form, owners, {drew, lengths}) do
+    rows = RowDrew.over(form, RowDrew.posted(drew), lengths)
 
     rich =
       for entry <- List.wrap(owners),

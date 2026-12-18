@@ -38,7 +38,7 @@ defmodule BarkparkWeb.Studio.RowDrewTest do
     end
 
     assert RowDrew.posted(["doc[rows][0]|#{d}", "doc[rows][0]|#{d}"]) == %{}
-    assert RowDrew.posted(for(i <- 0..500, do: "doc[rows][#{i}]|#{d}")) == %{}
+    assert RowDrew.posted(for(i <- 0..500, do: "doc[rows][#{i}]|#{d}")) == :over_cap
     assert map_size(RowDrew.posted(for(i <- 0..499, do: "doc[rows][#{i}]|#{d}"))) == 500
     assert RowDrew.posted(nil) == %{}
     assert RowDrew.posted("doc[rows][0]|#{d}") == %{}
@@ -105,5 +105,46 @@ defmodule BarkparkWeb.Studio.RowDrewTest do
     # over it (`KeylessRowPost`), and the rows after it are drawn as held.
     assert RowDrew.over(%{"rows" => [@p, Map.put(n, "_key", "k9"), @q, @q]}, draws) ==
              MapSet.new()
+  end
+
+  test "the rows a post gives each list, its dotted and its bracket inputs alike" do
+    params = %{
+      "doc[rows][0].note" => "a",
+      "doc[rows][3]._key" => "k",
+      "doc[s][1].items[2].note" => "x",
+      "doc" => %{"title" => "T", "more" => %{"0" => %{"note" => "m"}, "4" => %{"note" => "m"}}},
+      "_bp_row_drew" => ["doc[rows][9]|0000000000000000"]
+    }
+
+    assert RowDrew.lengths(params) == %{
+             ["rows"] => 4,
+             ["s"] => 2,
+             ["s", 1, "items"] => 3,
+             ["more"] => 5
+           }
+
+    assert RowDrew.lengths(nil) == %{}
+  end
+
+  test "a list that grew by a keyed row, keyless rows alike: the rows after it are over" do
+    {dp, dq} = {RowDrew.digest(@p), RowDrew.digest(@q)}
+    k = %{"_key" => "k9", "note" => "k"}
+
+    # The page drew [P, P, Q, Q]; B put keyed K in front (R1 review, P1 #1).
+    draws = %{["rows", 0] => dp, ["rows", 1] => dp, ["rows", 2] => dq, ["rows", 3] => dq}
+    form = %{"rows" => [k, @p, @p, @q, @q]}
+
+    assert RowDrew.over(form, draws, %{["rows"] => 4}) == MapSet.new([["rows", 2]])
+    # Posted at the form's length: nothing grew.
+    assert RowDrew.over(form, draws, %{["rows"] => 5}) == MapSet.new()
+  end
+
+  test "draws over the bound: a grown list's posted keyless rows are over by index" do
+    form = %{"rows" => [@p, @q, @q, @q], "more" => [@p, @p]}
+
+    assert RowDrew.over(form, :over_cap, %{["rows"] => 3, ["more"] => 2}) ==
+             MapSet.new([["rows", 0], ["rows", 1], ["rows", 2]])
+
+    assert RowDrew.over(form, :over_cap, %{["rows"] => 4}) == MapSet.new()
   end
 end

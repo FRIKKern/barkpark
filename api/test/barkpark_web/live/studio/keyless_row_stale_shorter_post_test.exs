@@ -12,6 +12,12 @@ defmodule BarkparkWeb.Studio.KeylessRowStaleShorterPostTest do
   page: a posted row whose draw is not the form's row there is not written
   into it (`RowDrew.over/2`). A row with a `_key` goes to the row of its key,
   and no key is ever stored twice.
+
+  The list grew when it holds more rows than the page posted, keyed rows
+  counted: B's keyed row put in front of keyless rows alike (R1 review,
+  P1 #1). A post with more draws than `RowDrew`'s bound still tells a grown
+  list (P1 #2). Each test reads A's title too, so a save that wrote nothing
+  cannot pass (P2 #1).
   """
   use BarkparkWeb.ConnCase, async: false
   import Phoenix.LiveViewTest
@@ -32,7 +38,8 @@ defmodule BarkparkWeb.Studio.KeylessRowStaleShorterPostTest do
   defp schema(c) do
     fields = [
       %{"name" => "title", "title" => "Title", "type" => "string"},
-      %{"name" => "rows", "title" => "Rows", "type" => "arrayOf", "of" => @row}
+      %{"name" => "rows", "title" => "Rows", "type" => "arrayOf", "of" => @row},
+      %{"name" => "more", "title" => "More", "type" => "arrayOf", "of" => @row}
     ]
 
     {:ok, _} =
@@ -42,11 +49,13 @@ defmodule BarkparkWeb.Studio.KeylessRowStaleShorterPostTest do
       )
   end
 
-  defp store(c, rows) do
+  defp store(c, rows, more \\ []) do
+    content = if more == [], do: %{"rows" => rows}, else: %{"rows" => rows, "more" => more}
+
     {:ok, _} =
       Content.upsert_document(
         c.type,
-        %{"doc_id" => "drafts." <> c.id, "title" => "T0", "content" => %{"rows" => rows}},
+        %{"doc_id" => "drafts." <> c.id, "title" => "T0", "content" => content},
         "production"
       )
   end
@@ -93,6 +102,14 @@ defmodule BarkparkWeb.Studio.KeylessRowStaleShorterPostTest do
 
   defp notes(c), do: Enum.map(stored(c)["rows"] || [], & &1["note"])
 
+  defp title(c) do
+    {doc, _, _} = Content.fetch_doc_with_draft(c.type, c.id, "production")
+    doc.title
+  end
+
+  # The stored notes are `want` and A's title edit was written with them.
+  defp saved?(c, want), do: notes(c) == want and title(c) == "T1"
+
   defp a_posts(view, "autosave", params), do: BarkparkWeb.EditorPost.change(view, params)
   defp a_posts(view, "save", params), do: BarkparkWeb.EditorPost.submit(view, params)
 
@@ -122,8 +139,8 @@ defmodule BarkparkWeb.Studio.KeylessRowStaleShorterPostTest do
       stale_post(c, @surface, @how, false, @pos, {"doc[title]", "T1"})
       want = List.insert_at(~w(a b b), @pos, "n")
 
-      assert eventually(fn -> notes(c) == want end),
-             "stored #{inspect(notes(c))}"
+      assert eventually(fn -> saved?(c, want) end),
+             "stored #{inspect({title(c), notes(c)})}"
     end
 
     test "#{surface} #{how}: a keyed list after B's insert at #{pos} holds each key once", c do
@@ -133,9 +150,79 @@ defmodule BarkparkWeb.Studio.KeylessRowStaleShorterPostTest do
 
       assert eventually(fn ->
                Enum.map(stored(c)["rows"] || [], & &1["_key"]) == keys and
-                 notes(c) == List.insert_at(~w(a b b), @pos, "n")
+                 saved?(c, List.insert_at(~w(a b b), @pos, "n"))
              end),
-             "stored #{inspect(stored(c)["rows"])}"
+             "stored #{inspect({title(c), stored(c)["rows"]})}"
+    end
+  end
+
+  # Keyless [a, a, b, b]: B puts keyed K in front. The keyless rows are as
+  # many as A's page drew, but the list grew by one row.
+  for surface <- [:studio, :desk], how <- ["autosave", "save"] do
+    @surface surface
+    @how how
+
+    test "#{surface} #{how}: a stale post after B's keyed row in front of keyless rows alike stores no row twice",
+         c do
+      schema(c)
+      store(c, rows(~w(a a b b), false))
+      a = tab(c, @surface)
+      params = page_post(a, {"doc[title]", "T1"})
+
+      store(c, [%{"_type" => "row", "_key" => "K", "note" => "K"} | rows(~w(a a b b), false)])
+      assert eventually(fn -> length(form(a)["rows"] || []) == 5 end), "A did not take B's save"
+
+      a_posts(a, @how, params)
+
+      assert eventually(fn ->
+               saved?(c, ~w(K a a b b)) and
+                 Enum.map(stored(c)["rows"], & &1["_key"]) == ["K", nil, nil, nil, nil]
+             end),
+             "stored #{inspect({title(c), stored(c)["rows"]})}"
+    end
+  end
+
+  # A sibling list of 498 rows: the post carries 501 draws, over the bound,
+  # and none of them is read.
+  test "a stale shorter post with more draws than the bound stores no row twice", c do
+    schema(c)
+    more = rows(List.duplicate("m", 498), false)
+    store(c, rows(~w(a b b), false), more)
+    a = tab(c, :studio)
+    params = page_post(a, {"doc[title]", "T1"})
+    assert length(params["_bp_row_drew"]) == 501
+
+    store(c, rows(~w(a n b b), false), more)
+    assert eventually(fn -> length(form(a)["rows"] || []) == 4 end), "A did not take B's save"
+
+    a_posts(a, "autosave", params)
+
+    assert eventually(fn -> saved?(c, ~w(a n b b)) end),
+           "stored #{inspect({title(c), notes(c)})}"
+
+    assert length(stored(c)["more"]) == 498
+  end
+
+  # A post whose list gives two rows one `_key`, past the page's own
+  # inputs (acceptance 1): the stored list holds the key once.
+  for how <- ["autosave", "save"] do
+    @how how
+
+    test "#{how}: a post that gives two rows one _key stores the key once", c do
+      schema(c)
+      store(c, rows(~w(a b), true))
+      a = tab(c, :studio)
+
+      row = fn note -> %{"_key" => "k0", "_type" => "row", "note" => note} end
+
+      a_posts(a, @how, %{
+        "_target" => ["doc", "title"],
+        "doc" => %{"title" => "T1", "rows" => %{"0" => row.("x"), "1" => row.("y")}}
+      })
+
+      assert eventually(fn -> title(c) == "T1" end), "stored #{inspect(title(c))}"
+      keys = Enum.map(stored(c)["rows"] || [], & &1["_key"])
+      assert Enum.count(keys, &(&1 == "k0")) == 1, "stored #{inspect(stored(c)["rows"])}"
     end
   end
 
