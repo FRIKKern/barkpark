@@ -289,8 +289,15 @@ defmodule Barkpark.Search.RulesImport do
 
   defp decompound_rule(compound, parts) do
     case Decompounds.normalize(compound, parts) do
-      {:ok, compound, parts} -> {:ok, {"decompound", compound, Enum.join(parts, " ")}}
-      error -> error
+      {:ok, compound, parts} ->
+        joined = Enum.join(parts, " ")
+
+        if String.length(joined) > @max_field,
+          do: {:error, "to is longer than #{@max_field} characters"},
+          else: {:ok, {"decompound", compound, joined}}
+
+      error ->
+        error
     end
   end
 

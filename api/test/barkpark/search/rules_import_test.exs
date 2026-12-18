@@ -284,6 +284,37 @@ defmodule Barkpark.Search.RulesImportTest do
     assert Synonyms.list("documents", @ds, nil) == []
   end
 
+  test "JSON decompound rejects joined parts exceeding 256 characters atomically", %{ws: ws} do
+    p1 = String.duplicate("a", 128)
+    p2 = String.duplicate("b", 129)
+
+    json =
+      Jason.encode!(%{
+        "synonyms" => [%{"kind" => "one_way", "from" => "valid", "to" => "ok"}],
+        "decompounds" => [%{"compound" => "longword", "parts" => [p1, p2]}]
+      })
+
+    assert {:error, problems} =
+             RulesImport.run("documents", @ds, "json", json, ws.id)
+
+    assert Enum.any?(problems, &(&1.message =~ "256"))
+    assert Synonyms.list("documents", @ds, ws.id) == []
+  end
+
+  test "JSON decompound with separator inside a part canonicalizes and reimports idempotently",
+       %{ws: ws} do
+    json =
+      Jason.encode!(%{
+        "decompounds" => [%{"compound" => "barnebokhandel", "parts" => ["barne+bok", "handel"]}]
+      })
+
+    assert {:ok, %{decompounds: 1, created: 1, unchanged: 0}} =
+             RulesImport.run("documents", @ds, "json", json, ws.id)
+
+    assert {:ok, %{decompounds: 1, created: 0, unchanged: 1}} =
+             RulesImport.run("documents", @ds, "json", json, ws.id)
+  end
+
   describe "the 77 + 26 list (synthetic fixture)" do
     setup %{scope: scope} do
       {:ok, _} =

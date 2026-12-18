@@ -59,7 +59,8 @@ defmodule Barkpark.Search.Decompounds do
     end
   end
 
-  defp split_parts(parts) when is_list(parts), do: parts
+  defp split_parts(parts) when is_list(parts),
+    do: Enum.flat_map(parts, &String.split(&1, ~r/[+,\s]+/u, trim: true))
 
   defp split_parts(parts) when is_binary(parts), do: String.split(parts, ~r/[+,\s]+/u, trim: true)
   defp split_parts(_), do: []
