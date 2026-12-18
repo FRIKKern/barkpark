@@ -60,18 +60,14 @@ SELF_ENTRY=".github/workflows/shell-harnesses.yml"
 # entries are exempt from clause B for the same reason.
 SELF_SCRIPT="scripts/shell-harness-dispatch.sh"
 
-PASS=0
-FAIL=0
-ok()  { PASS=$((PASS + 1)); echo "ok   - $*"; }
-bad() { FAIL=$((FAIL + 1)); echo "FAIL - $*"; }
+. "$(dirname "${BASH_SOURCE[0]}")/lib/harness.sh"
 unavailable() { echo "HARNESS-UNAVAILABLE: $*" >&2; exit 2; }
 
 command -v python3 >/dev/null 2>&1 || unavailable "python3 is required (the workflow is yaml-parsed)"
 python3 -c 'import yaml' 2>/dev/null || unavailable "PyYAML is required (pip3 install pyyaml)"
 [ -f "$WORKFLOW" ] || unavailable "workflow not found: $WORKFLOW"
 
-TMP="$(mktemp -d "${TMPDIR:-/tmp}/shd.XXXXXX")"
-trap 'rm -rf "$TMP"' EXIT
+harness_tmpdir shd || unavailable "could not make a scratch dir"
 
 # ── extraction (one python pass, several plain-text products) ───────────────
 # Products: paths.txt (on.pull_request.paths, one per line), jobs.txt (job id,
@@ -430,18 +426,18 @@ else bad "D: roster rows for jobs that do not exist:$extra_rows"; fi
 # A throwaway repo: base commit A holds one file from every relevant area; each
 # case branches from A, changes one path, and the dispatcher runs at that head.
 FIX="$TMP/repo"
-mkdir -p "$FIX"
+mkdir -p "$FIX" || unavailable "could not make $FIX"
 G() { git -C "$FIX" -c user.name=t -c user.email=t@t -c commit.gpgsign=false -c init.defaultBranch=main "$@"; }
 G init -q >/dev/null 2>&1 || unavailable "git init failed"
-seed() { mkdir -p "$FIX/$(dirname "$1")"; printf '%s\n' "$2" >"$FIX/$1"; }
-seed cloud/lib/barkpark_cloud/web/router.ex "a"
-seed cloud/lib/barkpark_cloud/other.ex "a"
-seed scripts/doctor.sh "a"
-seed .github/workflows/shell-harnesses.yml "a"
-seed .github/workflows/elixir.yml "a"
-seed README.md "a"
+seed() { mkdir -p "$FIX/$(dirname "$1")" && printf '%s\n' "$2" >"$FIX/$1"; }
+seed cloud/lib/barkpark_cloud/web/router.ex "a" &&
+  seed cloud/lib/barkpark_cloud/other.ex "a" &&
+  seed scripts/doctor.sh "a" &&
+  seed .github/workflows/shell-harnesses.yml "a" &&
+  seed .github/workflows/elixir.yml "a" &&
+  seed README.md "a" || unavailable "seeding the fixture repo failed"
 G add -A >/dev/null && G commit -qm A >/dev/null || unavailable "seed commit failed"
-BASE_A="$(G rev-parse HEAD)"
+BASE_A="$(G rev-parse HEAD)" && [ -n "$BASE_A" ] || unavailable "could not read the seed commit"
 
 # run_dispatcher <event> <base> <outfile> ; prints rc
 run_dispatcher() {
@@ -450,11 +446,14 @@ run_dispatcher() {
   echo $?
 }
 # make_case <name> <path> <content> → checks out a branch from A with one change
+# A case that cannot be built stops the run: the dispatcher would judge the
+# wrong head.
 make_case() {
-  G checkout -q "$BASE_A" 2>/dev/null
-  G checkout -qB "case-$1" 2>/dev/null
-  seed "$2" "$3"
-  G add -A >/dev/null && G commit -qm "$1" >/dev/null
+  G checkout -q "$BASE_A" 2>/dev/null &&
+    G checkout -qB "case-$1" 2>/dev/null &&
+    seed "$2" "$3" &&
+    G add -A >/dev/null && G commit -qm "$1" >/dev/null ||
+    unavailable "could not build fixture case $1"
 }
 count_true()  { grep -c '=true$'  "$1" | tr -d ' '; }
 count_false() { grep -c '=false$' "$1" | tr -d ' '; }
@@ -543,12 +542,13 @@ if [ "$rc" -eq 1 ] && grep -q 'no base sha' "$TMP/e9.out.log" && [ ! -s "$TMP/e9
 else bad "E9 empty base sha: rc=$rc"; fi
 
 # E10 no common ancestor → exit 1, named refusal
-ORPH="$TMP/orphan"; mkdir -p "$ORPH"
-git -C "$ORPH" -c init.defaultBranch=main init -q >/dev/null 2>&1
-printf 'x\n' >"$ORPH/x"
-git -C "$ORPH" -c user.name=t -c user.email=t@t -c commit.gpgsign=false add -A >/dev/null
-git -C "$ORPH" -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -qm orphan >/dev/null
-ORPH_SHA="$(git -C "$ORPH" rev-parse HEAD)"
+ORPH="$TMP/orphan"
+mkdir -p "$ORPH" &&
+  git -C "$ORPH" -c init.defaultBranch=main init -q >/dev/null 2>&1 &&
+  printf 'x\n' >"$ORPH/x" &&
+  git -C "$ORPH" -c user.name=t -c user.email=t@t -c commit.gpgsign=false add -A >/dev/null &&
+  git -C "$ORPH" -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -qm orphan >/dev/null &&
+  ORPH_SHA="$(git -C "$ORPH" rev-parse HEAD)" || unavailable "could not build the orphan repo"
 G fetch -q "$ORPH" "$ORPH_SHA" 2>/dev/null || unavailable "could not fetch the orphan commit into the fixture"
 rc=$(run_dispatcher pull_request "$ORPH_SHA" "$TMP/e10.out")
 if [ "$rc" -eq 1 ] && grep -q 'NO common ancestor' "$TMP/e10.out.log" && [ ! -s "$TMP/e10.out" ]; then
@@ -726,25 +726,26 @@ then
 
   _stage_repo() { # $1 = dir, $2 = "absent" | "present"
     local r="$1" mode="$2"
-    mkdir -p "$r/scripts"
-    git -C "$r" init -q -b main
-    git -C "$r" config user.email t@t; git -C "$r" config user.name t
-    printf 'echo "RAN=base"\n' >"$r/scripts/shell-harness-dispatch.sh"
-    git -C "$r" add -A >/dev/null; git -C "$r" commit -qm base
-    # `origin/main` WITHOUT a network: the ref is what `git show` reads.
-    git -C "$r" update-ref refs/remotes/origin/main refs/heads/main
+    mkdir -p "$r/scripts" &&
+      git -C "$r" init -q -b main &&
+      git -C "$r" config user.email t@t && git -C "$r" config user.name t &&
+      printf 'echo "RAN=base"\n' >"$r/scripts/shell-harness-dispatch.sh" &&
+      git -C "$r" add -A >/dev/null && git -C "$r" commit -qm base &&
+      # `origin/main` WITHOUT a network: the ref is what `git show` reads.
+      git -C "$r" update-ref refs/remotes/origin/main refs/heads/main || return 1
     if [ "$mode" = absent ]; then
-      git -C "$r" rm -q scripts/shell-harness-dispatch.sh
-      git -C "$r" commit -qm "a head that predates the dispatcher"
+      git -C "$r" rm -q scripts/shell-harness-dispatch.sh &&
+        git -C "$r" commit -qm "a head that predates the dispatcher"
     else
-      printf 'echo "RAN=head"\n' >"$r/scripts/shell-harness-dispatch.sh"
-      git -C "$r" commit -qam "a head that edits the dispatcher"
+      printf 'echo "RAN=head"\n' >"$r/scripts/shell-harness-dispatch.sh" &&
+        git -C "$r" commit -qam "a head that edits the dispatcher"
     fi
   }
 
   for mode in absent present; do
-    R="$TMP/fallback-$mode"; rm -rf "$R"; mkdir -p "$R"
-    _stage_repo "$R" "$mode" >/dev/null 2>&1
+    R="$TMP/fallback-$mode"; rm -rf "$R"
+    mkdir -p "$R" && _stage_repo "$R" "$mode" >/dev/null 2>&1 ||
+      unavailable "H($mode): could not stage the fixture repo"
     # PRECONDITION, both directions — never inferred from the exit code.
     if [ "$mode" = absent ] && [ -f "$R/scripts/shell-harness-dispatch.sh" ]; then
       bad "H($mode) the staged head still HAS the dispatcher — the case is vacuous"
@@ -759,7 +760,7 @@ then
     else
       ok "H(present) precondition: the staged head carries its OWN dispatcher"
     fi
-    rt="$TMP/rt-$mode"; mkdir -p "$rt"
+    rt="$TMP/rt-$mode"; mkdir -p "$rt" || unavailable "H($mode): could not make $rt"
     hrc=0
     ( cd "$R" && RUNNER_TEMP="$rt" GITHUB_BASE_REF=main GITHUB_OUTPUT="$TMP/out-$mode.txt" \
         bash "$SETS_BODY" ) >"$TMP/h-$mode.out" 2>&1 || hrc=$?
@@ -780,7 +781,5 @@ else
 fi
 
 echo ""
-echo "shell-harnesses-dispatch: $PASS passed, $FAIL failed"
-[ "$FAIL" -eq 0 ] || exit 1
 [ "$PASS" -ge 25 ] || { echo "only $PASS assertions ran — the harness shrank" >&2; exit 2; }
-exit 0
+harness_finish "shell-harnesses-dispatch"

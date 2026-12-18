@@ -64,17 +64,7 @@ console-harness.yml:console-gate
 security.yml:security-gate
 ci.yml:web-gate'
 
-pass=0
-fail=0
-
-ok() {
-  pass=$((pass + 1))
-  echo "  ok   — $1"
-}
-no() {
-  fail=$((fail + 1))
-  echo "  FAIL — $1" >&2
-}
+. "$(dirname "${BASH_SOURCE[0]}")/lib/harness.sh"
 
 # ── charter D37: never `printf … | grep -q` ────────────────────────────────
 # Under `set -o pipefail` on BSD grep (macOS), grep exits 0 the instant it
@@ -83,18 +73,18 @@ no() {
 # A here-string has no writer process to kill.
 has() { grep -q -F -- "$2" <<<"$1"; }
 
-TMPROOT="$(mktemp -d "${TMPDIR:-/tmp}/gate-announces-skips.XXXXXX")"
+harness_tmpdir gate-announces-skips || exit 1
+TMPROOT="$TMP"
 # elixir-gate's Decide body folds the Test partitions' records first
 # (task-8345bf4c2ca2b989) and is red without them, so every elixir run below
 # gets the complete clean set a green mix-test matrix uploads (other gates
 # ignore the variable). elixir-path-escape-check.test.sh proves the fold.
 CELLS_OK="$TMPROOT/mix-test-cells"
 for part in 1 2; do
-  mkdir -p "$CELLS_OK/mix-test-cell-p$part"
-  printf 'partition=%s\nof=2\nverdict=\n' "$part" >"$CELLS_OK/mix-test-cell-p$part/cell.txt"
+  mkdir -p "$CELLS_OK/mix-test-cell-p$part" &&
+    printf 'partition=%s\nof=2\nverdict=\n' "$part" >"$CELLS_OK/mix-test-cell-p$part/cell.txt" ||
+    { echo "gate-announces-skips.test.sh: could not write the partition $part cell record" >&2; exit 1; }
 done
-cleanup() { rm -rf "$TMPROOT"; }
-trap cleanup EXIT
 
 echo "gate-announces-skips.test.sh"
 echo
@@ -266,62 +256,62 @@ for spec in $GATES; do
   sentinel="$(fact sentinel)"
 
   [ "$(fact agg_present)" = "True" ] && ok "$file: job '$job' exists" ||
-    no "$file: job '$job' is missing"
+    bad "$file: job '$job' is missing"
   [ "$(fact step_present)" = "True" ] && ok "$file: the decide step exists" ||
-    no "$file: the decide step is missing"
+    bad "$file: the decide step is missing"
   [ -n "$sentinel" ] && ok "$file: sentinel derived from name '$want_name' -> '$sentinel'" ||
-    no "$file: could not derive a sentinel from name '$want_name' (expected '<X> gate')"
+    bad "$file: could not derive a sentinel from name '$want_name' (expected '<X> gate')"
   # ONE, never N. Both directions are wrong: zero is the defect this slice
   # exists to fix, and >1 is the annotation cap truncating silently.
   [ "$(fact notice_count)" = "1" ] && ok "$file: exactly one ::notice:: in the step" ||
-    no "$file: notice_count = '$(fact notice_count)', wanted exactly 1"
+    bad "$file: notice_count = '$(fact notice_count)', wanted exactly 1"
   # ── THE ANTI-VACUITY ASSERTIONS (D378) ──────────────────────────────────
   # Text, never a count: a count is satisfied by the runner's incidental
   # actions/checkout Node-20 warning, which discloses nothing about this gate.
   [ "$(fact notice_has_sentinel)" = "True" ] && ok "$file: notice says '$sentinel'" ||
-    no "$file: notice does not carry the derived sentence '$sentinel'"
+    bad "$file: notice does not carry the derived sentence '$sentinel'"
   [ "$(fact notice_has_name)" = "True" ] && ok "$file: notice names '$want_name'" ||
-    no "$file: notice never names the gate '$want_name'"
+    bad "$file: notice never names the gate '$want_name'"
   [ "$(fact notice_says_not_tested)" = "True" ] && ok "$file: notice says green != tested" ||
-    no "$file: notice never says green does not mean tested"
+    bad "$file: notice never says green does not mean tested"
   [ "$(fact notice_says_not_applicable)" = "True" ] && ok "$file: notice says NOT APPLICABLE" ||
-    no "$file: notice never says green here means 'not applicable'"
+    bad "$file: notice never says green here means 'not applicable'"
   [ "$(fact notice_names_skipped)" = "True" ] && ok "$file: notice names the skipped upstreams" ||
-    no "$file: notice does not interpolate \${not_dispatched}"
+    bad "$file: notice does not interpolate \${not_dispatched}"
   [ "$(fact notice_multiline)" = "True" ] && ok "$file: notice is multi-line (%0A)" ||
-    no "$file: notice is single-line — %0A is the only newline an annotation body takes"
+    bad "$file: notice is single-line — %0A is the only newline an annotation body takes"
   # ── THE HEADLINE, AS DELIVERED ──────────────────────────────────────────
   # The body above can be perfect while the title — the one field a person
   # skims in the Checks list — says the flat opposite. Every assertion here is
   # on the title GitHub will actually publish, after its own comma-splitting.
   [ "$(fact notice_title_present)" = "True" ] && ok "$file: notice carries a title= property" ||
-    no "$file: the notice has NO title= property — the Checks list headline is empty"
+    bad "$file: the notice has NO title= property — the Checks list headline is empty"
   [ "$(fact notice_title_comma_free)" = "True" ] && ok "$file: the notice property section is comma-free, so the title survives delivery" ||
-    no "$file: the notice properties contain a ',' — GitHub reads it as a property separator and TRUNCATES the title"
+    bad "$file: the notice properties contain a ',' — GitHub reads it as a property separator and TRUNCATES the title"
   [ "$(fact notice_title_discloses)" = "True" ] && ok "$file: the delivered title still says 'nothing ran'" ||
-    no "$file: the DELIVERED title does not say 'nothing ran' — the headline reads as a plain green pass"
+    bad "$file: the DELIVERED title does not say 'nothing ran' — the headline reads as a plain green pass"
   # ── the guard's own wiring ───────────────────────────────────────────────
   [ "$(fact tally_declared)" = "True" ] && ok "$file: the dispatched tally is declared" ||
-    no "$file: no 'dispatched=0' — the notice is gated on an unset variable"
+    bad "$file: no 'dispatched=0' — the notice is gated on an unset variable"
   [ "$(fact tally_excludes_never)" = "True" ] && ok "$file: the tally excludes NEVER-gated jobs" ||
-    no "$file: the tally counts NEVER-gated jobs, so the notice can never fire"
+    bad "$file: the tally counts NEVER-gated jobs, so the notice can never fire"
   [ "$(fact notice_guarded)" = "True" ] && ok "$file: notice fires only when nothing was dispatched" ||
-    no "$file: the notice is not guarded by 'if [ \"\$dispatched\" -eq 0 ]'"
+    bad "$file: the notice is not guarded by 'if [ \"\$dispatched\" -eq 0 ]'"
   [ "$(fact notice_after_exit)" = "True" ] && ok "$file: notice sits after the fail-closed exit" ||
-    no "$file: the notice can be reached on a RED run"
+    bad "$file: the notice can be reached on a RED run"
   # Populated-parser floor AND the coverage equality. 0 means the reader stopped
   # matching; anything less than the needs set means an upstream nothing judges.
   # DERIVED from the YAML, never a constant: a constant of 4 would have barred
   # an honest three-upstream aggregator while saying nothing about a seven-job
   # one that judges six.
   case "$(fact decide_consumes_count)" in
-    '' | *[!0-9]*) no "$file: decide_consumes_count = '$(fact decide_consumes_count)' — the emitter is broken" ;;
+    '' | *[!0-9]*) bad "$file: decide_consumes_count = '$(fact decide_consumes_count)' — the emitter is broken" ;;
     *) if [ "$(fact decide_consumes_count)" -lt 3 ]; then
-         no "$file: decide calls read = $(fact decide_consumes_count), under the parser floor of 3 — the reader is neutered, not the workflow clean"
+         bad "$file: decide calls read = $(fact decide_consumes_count), under the parser floor of 3 — the reader is neutered, not the workflow clean"
        elif [ "$(fact decide_consumes_count)" = "$(fact needs_count)" ]; then
          ok "$file: decide calls read = $(fact decide_consumes_count), one per job in needs ($(fact needs_count))"
        else
-         no "$file: decide calls read = $(fact decide_consumes_count) but needs holds $(fact needs_count) job(s) — every upstream in needs must be judged, or the aggregator greens while one of them reds"
+         bad "$file: decide calls read = $(fact decide_consumes_count) but needs holds $(fact needs_count) job(s) — every upstream in needs must be judged, or the aggregator greens while one of them reds"
        fi ;;
   esac
 done
@@ -434,7 +424,7 @@ mutant() {
   if [ "$got" = "$want" ]; then
     ok "mutation[$file/$mode]: $key = '${got}'"
   else
-    no "mutation[$file/$mode]: $key = '${got}', wanted '${want}'"
+    bad "mutation[$file/$mode]: $key = '${got}', wanted '${want}'"
   fi
 }
 
@@ -519,17 +509,17 @@ run_gate() {
   # reds on any other pair, and elixir-path-escape-check.test.sh proves that.
   env -i PATH="$PATH" HOME="$HOME" V_SOBELOW=MEASURED-CLEAN MIX_TEST_CELLS="$CELLS_OK" O_DEFERRED=false R_ESCAPE_TWIN=skipped "$@" bash --noprofile --norc "$script" >"$OUT" 2>&1 && rc=0 || rc=$?
   if [ "$rc" -ne "$want" ]; then
-    no "$label -> exit $rc, wanted $want"
+    bad "$label -> exit $rc, wanted $want"
     sed 's/^/        /' "$OUT" >&2
     return 0
   fi
   if has "$(cat "$OUT")" "::notice"; then
     if [ "$expect" = yes ]; then ok "$label -> exit $rc, notice emitted"; else
-      no "$label -> emitted a ::notice:: it must not: $(cat "$OUT")"
+      bad "$label -> emitted a ::notice:: it must not: $(cat "$OUT")"
     fi
   else
     if [ "$expect" = no ]; then ok "$label -> exit $rc, no notice (correct)"; else
-      no "$label -> emitted NO ::notice:: on the nothing-ran path: $(cat "$OUT")"
+      bad "$label -> emitted NO ::notice:: on the nothing-ran path: $(cat "$OUT")"
     fi
   fi
 }
@@ -641,7 +631,7 @@ echo
 echo "case 5: the emitted body carries the derived sentence and names the skips"
 body_says() { # body_says <label> <sentinel> <needle>
   if has "$(cat "$OUT")" "$3"; then ok "$1 …says '$3'"; else
-    no "$1 …never said '$3': $(cat "$OUT")"
+    bad "$1 …never said '$3': $(cat "$OUT")"
   fi
 }
 run_gate "Elixir gate: docs-only" "$elixir_step" yes 0 \
@@ -654,7 +644,7 @@ body_says "Elixir gate" - "NOT APPLICABLE"
 body_says "Elixir gate" - "mix-test"
 body_says "Elixir gate" - "mix-prod-compile"
 if has "$(cat "$OUT")" '${not_dispatched}'; then
-  no "Elixir gate: the notice printed the literal \${not_dispatched}, unexpanded"
+  bad "Elixir gate: the notice printed the literal \${not_dispatched}, unexpanded"
 else
   ok "Elixir gate …the skip list is expanded, not literal"
 fi
@@ -679,7 +669,7 @@ echo
 echo "case 6: security.yml does not claim to be a required context"
 SEC="$REAL_ROOT/.github/workflows/security.yml"
 if grep -n 'Security gate:.*This is the required context' "$SEC" >/dev/null 2>&1; then
-  no "security.yml still calls Security gate 'the required context' — it is advisory"
+  bad "security.yml still calls Security gate 'the required context' — it is advisory"
 else
   ok "security.yml no longer claims Security gate is the required context"
 fi
@@ -691,7 +681,7 @@ for spec in elixir.yml:Elixir cloud.yml:Cloud console-harness.yml:Console; do
   if grep -q "$g gate:.*This is the required context" "$REAL_ROOT/.github/workflows/$f"; then
     ok "$f still states (truthfully) that $g gate is a required context"
   else
-    no "$f no longer states that $g gate is a required context"
+    bad "$f no longer states that $g gate is a required context"
   fi
 done
 echo
@@ -733,19 +723,19 @@ red_names() {
   # job really publishes).
   env -i PATH="$PATH" HOME="$HOME" V_SOBELOW=MEASURED-CLEAN MIX_TEST_CELLS="$CELLS_OK" O_DEFERRED=false R_ESCAPE_TWIN=skipped "$@" bash --noprofile --norc "$script" >"$OUT" 2>&1 && rc=0 || rc=$?
   if [ "$rc" -ne 1 ]; then
-    no "$label -> exit $rc, wanted 1 (this input must be RED)"
+    bad "$label -> exit $rc, wanted 1 (this input must be RED)"
     sed 's/^/        /' "$OUT" >&2
     return 0
   fi
   local ann
   ann="$(grep '^::error' "$OUT" | tr '\n' ' ')"
   if [ -z "$ann" ]; then
-    no "$label -> RED but emitted NO ::error:: annotation at all"
+    bad "$label -> RED but emitted NO ::error:: annotation at all"
     return 0
   fi
   local named="${ann#*NOT IN THE ALLOW-SET: }"
   if [ "$named" = "$ann" ]; then
-    no "$label -> the annotation carries no 'NOT IN THE ALLOW-SET:' clause — it names nothing: $ann"
+    bad "$label -> the annotation carries no 'NOT IN THE ALLOW-SET:' clause — it names nothing: $ann"
     return 0
   fi
   # Everything after the first `%0A` belongs to a LATER clause (console appends
@@ -755,10 +745,10 @@ red_names() {
   if has "$named" "$want_in"; then
     ok "$label -> the annotation names '$want_in'"
   else
-    no "$label -> the annotation never named the failing job '$want_in': $ann"
+    bad "$label -> the annotation never named the failing job '$want_in': $ann"
   fi
   if has "$named" "$want_out"; then
-    no "$label -> the annotation names '$want_out', which PASSED in this run: $ann"
+    bad "$label -> the annotation names '$want_out', which PASSED in this run: $ann"
   else
     ok "$label -> …and does not name the passing '$want_out'"
   fi
@@ -839,10 +829,10 @@ SEC_ANN="$(grep '^::error' "$OUT" | tr '\n' ' ')"
 if has "$SEC_ANN" "advisory context on main"; then
   ok "Security gate …still says it is advisory on main"
 else
-  no "Security gate …lost the advisory-context clause: $SEC_ANN"
+  bad "Security gate …lost the advisory-context clause: $SEC_ANN"
 fi
 if has "$SEC_ANN" "This is the required context"; then
-  no "Security gate …now claims to be the required context: $SEC_ANN"
+  bad "Security gate …now claims to be the required context: $SEC_ANN"
 else
   ok "Security gate …still does not claim to be the required context"
 fi
@@ -856,10 +846,9 @@ CON_ANN="$(grep '^::error' "$OUT" | tr '\n' ' ')"
 if has "$CON_ANN" "Measured defects (exit 1) in this run: cssom-parity"; then
   ok "Console gate …the plain red arm names the measured defect"
 else
-  no "Console gate …the plain red arm still discards \${measured}: $CON_ANN"
+  bad "Console gate …the plain red arm still discards \${measured}: $CON_ANN"
 fi
 echo
 
 echo "----"
-echo "$pass passed, $fail failed"
-[ "$fail" -eq 0 ] || exit 1
+harness_finish "gate-announces-skips.test.sh"
