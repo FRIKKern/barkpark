@@ -86,4 +86,24 @@ defmodule BarkparkWeb.Studio.RowDrewTest do
     assert RowDrew.over(%{"rows" => [@q, @q]}, %{["rows", 0] => dp, ["rows", 1] => dq}) ==
              MapSet.new()
   end
+
+  test "a list grown under the page: a row whose draw is not the form's there is over" do
+    {dp, dq} = {RowDrew.digest(@p), RowDrew.digest(@q)}
+    n = Map.put(@p, "note", "n")
+
+    # The page drew [P, Q, Q]; B put N in at 1 (task-31d1e52f7d9ad65c): the
+    # page's rows 1 and 2 are not the form's there, though Q is drawn twice.
+    draws = %{["rows", 0] => dp, ["rows", 1] => dq, ["rows", 2] => dq}
+
+    assert RowDrew.over(%{"rows" => [@p, n, @q, @q]}, draws) ==
+             MapSet.new([["rows", 1]])
+
+    # The same rows, B's edit of row 0 and no row put in: not over (F5).
+    assert RowDrew.over(%{"rows" => [n, @q, @q]}, draws) == MapSet.new()
+
+    # A keyed row B put in is not counted: the fold drops a keyless post
+    # over it (`KeylessRowPost`), and the rows after it are drawn as held.
+    assert RowDrew.over(%{"rows" => [@p, Map.put(n, "_key", "k9"), @q, @q]}, draws) ==
+             MapSet.new()
+  end
 end

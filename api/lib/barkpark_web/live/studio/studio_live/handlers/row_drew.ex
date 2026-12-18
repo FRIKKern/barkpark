@@ -19,6 +19,14 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RowDrew do
   another keyless index (`over/3`). A row only edited by another editor is
   neither, and is written (#29386 review, F5).
 
+  A list that holds more keyless rows than the page drew there grew under
+  A's page: another editor put a row in (task-31d1e52f7d9ad65c). A post's
+  row i whose draw is not the form's row i then names an older row. Two
+  rows alike prove no move above, so A's old rows were written by index
+  over the rows from i on, and the row the post did not reach kept its
+  copy: B's row was written over, and the list's last row was stored
+  twice. Such a row is over too.
+
   A post without the input reads as before.
   """
 
@@ -99,7 +107,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RowDrew do
         is_binary(now),
         keyless?(FormPath.get(form, path)),
         now != d,
-        moved_here?(form, draws, path, {now, d}),
+        moved_here?(form, draws, path, {now, d}) or grew?(form, draws, path),
         into: MapSet.new(),
         do: path
   end
@@ -119,6 +127,13 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RowDrew do
        Enum.any?(drew, fn {j, other} -> j != i and other == now end)) or
       (once?(drew, d) and once?(holds, d) and
          Enum.any?(holds, fn {j, other} -> j != i and other == d end))
+  end
+
+  # The form holds more keyless rows in the row's list than the page drew.
+  defp grew?(form, draws, path) do
+    list = Enum.drop(path, -1)
+    drew = Enum.count(draws, fn {at, _d} -> Enum.drop(at, -1) == list end)
+    length(keyless_at(form, list)) > drew
   end
 
   defp once?(pairs, digest), do: Enum.count(pairs, fn {_j, d} -> d == digest end) == 1
