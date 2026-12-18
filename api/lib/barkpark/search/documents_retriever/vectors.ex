@@ -3,6 +3,80 @@ defmodule Barkpark.Search.DocumentsRetriever.Vectors do
 
   import Ecto.Query, only: [dynamic: 2]
 
+  # The dataset's full-text language (gh-23003, `Barkpark.Search.TextConfig`).
+  # In `english` every clause is the one below, byte for byte. In another
+  # language the stored vector of a document is `search_vector_lang` (filled
+  # for every document of the dataset by the reindex and the trigger of
+  # migration 20261218100000), and a document the reindex has not reached yet
+  # still matches through `search_vector`.
+  def vec_match(index, text, "english"), do: vec_match(index, text)
+
+  def vec_match(:public_content, text, lang) do
+    indexed = vec_match(:public, text, lang)
+
+    dynamic(
+      [d],
+      ^indexed and
+        fragment(
+          "ts_filter(coalesce(?.public_search_vector, ?.search_vector_lang, ?.search_vector), '{B,C,D}') @@ (?::text)::tsquery",
+          d,
+          d,
+          d,
+          ^text
+        )
+    )
+  end
+
+  def vec_match(:full, text, _lang),
+    do:
+      dynamic(
+        [d],
+        fragment(
+          "((?.search_vector_lang IS NULL AND ?.search_vector @@ (?::text)::tsquery) OR ?.search_vector_lang @@ (?::text)::tsquery OR bp_search_names_vector(?.search_names_tsv, ?.title) @@ (?::text)::tsquery)",
+          d,
+          d,
+          ^text,
+          d,
+          ^text,
+          d,
+          d,
+          ^text
+        )
+      )
+
+  def vec_match(:public, text, lang),
+    do:
+      dynamic(
+        [d],
+        fragment(
+          "((?.public_search_vector IS NULL AND ?) OR (?.public_search_vector IS NOT NULL AND ?.public_search_vector @@ (?::text)::tsquery))",
+          d,
+          ^vec_match(:full, text, lang),
+          d,
+          d,
+          ^text
+        )
+      )
+
+  def rank_vector(index, "english"), do: rank_vector(index)
+
+  def rank_vector(:full, _lang),
+    do:
+      dynamic(
+        [d],
+        fragment(
+          "(bp_search_names_vector(?.search_names_tsv, ?.title) || coalesce(?.search_vector_lang, ?.search_vector))",
+          d,
+          d,
+          d,
+          d
+        )
+      )
+
+  def rank_vector(:public, lang),
+    do:
+      dynamic([d], fragment("coalesce(?.public_search_vector, ?)", d, ^rank_vector(:full, lang)))
+
   # Both stored vectors include the title column at weight A, even when
   # its source field was removed from the public content. Keep the indexed
   # probe and check the remaining weights before counting or paging hits.

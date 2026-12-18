@@ -102,6 +102,12 @@ ExUnit.start(
     #
     #     mix test --include groq_bench test/barkpark_web/controllers/groq_bench_test.exs
     :groq_bench,
+    # gh-23003: switches a 30,000-document dataset to `norwegian` with a
+    # reader, a writer and a lock sampler running, and prints the timings.
+    # It commits rows to the shared test database. Run it on purpose:
+    #
+    #     mix test --include text_config_bench test/barkpark/search/text_config_reindex_bench_test.exs
+    :text_config_bench,
     # Plugin tests 3 and 4 (decision 0020). Each has its own CI step: the
     # core-boundary ratchet in elixir.yml, the per-plugin removal boot in
     # elixir-nightly.yml. The boot restarts the app once per plugin, which no

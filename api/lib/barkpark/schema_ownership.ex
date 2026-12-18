@@ -135,6 +135,14 @@ defmodule Barkpark.SchemaOwnership do
     "bp_document_has_portable_doc_bindings(jsonb)",
     "bp_strip_portable_doc_bindings(jsonb)",
     "bp_public_search_vector_before_binding_redaction(text,text,uuid,text,jsonb)",
+    # The full-text language of a dataset (gh-23003, migration 20261218100000):
+    # the folded vector in that language, its trigger, and the wrapped
+    # predecessor of bp_public_search_vector.
+    "bp_search_fold_strings(jsonb)",
+    "bp_search_vector_lang(regconfig,text,jsonb)",
+    "bp_dataset_search_config(uuid)",
+    "bp_documents_search_vector_lang_trg()",
+    "bp_public_search_vector_before_text_config(text,text,uuid,text,jsonb)",
     "immutable_document_proposal()",
     "media_object_address_v1(text)",
     "prepare_media_delete_v1(jsonb)",

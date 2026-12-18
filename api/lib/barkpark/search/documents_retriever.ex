@@ -4,7 +4,7 @@ defmodule Barkpark.Search.DocumentsRetriever do
   @behaviour Barkpark.Search.Retriever
 
   import Ecto.Query
-  import Barkpark.Search.DocumentsRetriever.Vectors, only: [vec_match: 2, rank_vector: 1]
+  import Barkpark.Search.DocumentsRetriever.Vectors, only: [vec_match: 3, rank_vector: 2]
 
   import Barkpark.Content.Scope,
     only: [
@@ -15,7 +15,7 @@ defmodule Barkpark.Search.DocumentsRetriever do
 
   alias Barkpark.Content.{BoundValues, Document}
   alias Barkpark.Repo
-  alias Barkpark.Search.{Fold, IdOnlyHits, SearchRefresh, TypoPolicy}
+  alias Barkpark.Search.{Fold, IdOnlyHits, SearchRefresh, TextConfig, TypoPolicy}
 
   # Default ranking-pool size (Barkpark Cloud P4 / Move B). The expensive
   # per-row ranking computation (`ts_rank` + `similarity`) runs only on this
@@ -135,7 +135,11 @@ defmodule Barkpark.Search.DocumentsRetriever do
     base = exclude_pending_refresh(base, Keyword.get(opts, :caller_context), browse?, opts)
     match = match_mode(opts)
     suggest? = Keyword.get(opts, :suggest, false) == true
-    groups = if browse?, do: [], else: term_groups(parsed)
+    # The dataset's full-text language (gh-23003). It rides on `config` to the
+    # arms that build a text query; `english` changes nothing.
+    lang = if browse?, do: TextConfig.default(), else: text_config(scope, opts)
+    config = Map.put(config, :text_config, lang)
+    groups = if browse?, do: [], else: term_groups(parsed, lang)
     # The ranking pool also weighs a 1-letter last word (`pool_hint/2`).
     pool_groups = groups ++ pool_hint(parsed, groups)
 
@@ -292,7 +296,7 @@ defmodule Barkpark.Search.DocumentsRetriever do
                     near_miss?,
                     collapse_lead,
                     Keyword.get(opts, :boost),
-                    held_key(near_miss? and not suggest?, groups, index, match)
+                    held_key(near_miss? and not suggest?, groups, index, match, lang)
                   )
               end
 
@@ -323,7 +327,7 @@ defmodule Barkpark.Search.DocumentsRetriever do
               near_miss?,
               lead,
               Keyword.get(opts, :boost),
-              held_key(near_miss? and not suggest?, groups, index, match)
+              held_key(near_miss? and not suggest?, groups, index, match, lang)
             )
             |> limit(^limit)
             |> offset(^offset)
@@ -1136,6 +1140,20 @@ defmodule Barkpark.Search.DocumentsRetriever do
     end
   end
 
+  # The dataset `scope_to_dataset/5` resolves, with the same options.
+  defp text_config(scope, opts) do
+    {ws, memoize} = {opts[:workspace_id], Keyword.get(opts, :memoize, false)}
+    ws_opt = if is_binary(ws), do: [workspace_id: ws], else: []
+
+    TextConfig.for_scope(
+      scope,
+      [project_id: opts[:project_id]] ++ ws_opt ++ [memoize: memoize],
+      opts
+    )
+  end
+
+  defp lang(config), do: Map.get(config, :text_config, TextConfig.default())
+
   defp search_terms(parsed) do
     (Map.get(parsed, :terms, []) ++
        Map.get(parsed, :phrases, []) ++ Map.get(parsed, :prefixes, []))
@@ -1276,7 +1294,7 @@ defmodule Barkpark.Search.DocumentsRetriever do
   # it would empty the result.
   @min_prefix_chars 2
 
-  defp term_groups(parsed) do
+  defp term_groups(parsed, lang) do
     alternatives = Map.get(parsed, :alternatives, %{})
     words = typed_words(parsed)
     last = List.last(words)
@@ -1305,7 +1323,7 @@ defmodule Barkpark.Search.DocumentsRetriever do
 
     groups
     |> drop_short_last_word(last)
-    |> resolve_group_queries()
+    |> resolve_group_queries(lang)
     |> drop_stop_words()
   end
 
@@ -1369,9 +1387,9 @@ defmodule Barkpark.Search.DocumentsRetriever do
   # a `to_tsquery(...)` call in the query hides both, and the planner then
   # filtered every vector of the type instead (272 ms against 13 ms for
   # `lydbok` over 10,592 products).
-  defp resolve_group_queries([]), do: []
+  defp resolve_group_queries([], _lang), do: []
 
-  defp resolve_group_queries(groups) do
+  defp resolve_group_queries(groups, lang) do
     items =
       for {group, gi} <- Enum.with_index(groups),
           member <- group.members,
@@ -1379,7 +1397,8 @@ defmodule Barkpark.Search.DocumentsRetriever do
           source != nil,
           do: {gi, group.kind, source}
 
-    resolved = resolve_tsqueries(Enum.map(items, fn {_gi, kind, source} -> {kind, source} end))
+    resolved =
+      resolve_tsqueries(Enum.map(items, fn {_gi, kind, source} -> {kind, source} end), lang)
 
     by_group =
       items
@@ -1394,7 +1413,7 @@ defmodule Barkpark.Search.DocumentsRetriever do
       Map.merge(group, %{
         exact_q: or_texts(Enum.map(texts, & &1.exact)),
         prefix_q: or_texts(Enum.map(texts, & &1.prefix)),
-        stop?: texts == [] or Enum.all?(texts, &(&1.english_nodes == 0))
+        stop?: texts == [] or Enum.all?(texts, &(&1.nodes == 0))
       })
     end)
   end
@@ -1433,9 +1452,9 @@ defmodule Barkpark.Search.DocumentsRetriever do
     end
   end
 
-  defp resolve_tsqueries([]), do: []
+  defp resolve_tsqueries([], _lang), do: []
 
-  defp resolve_tsqueries(items) do
+  defp resolve_tsqueries(items, lang) do
     cols =
       Enum.map(items, fn
         {:phrase, phrase} -> ["phrase", phrase, "", "", ""]
@@ -1444,25 +1463,12 @@ defmodule Barkpark.Search.DocumentsRetriever do
 
     [kinds, es, ss, eps, sps] = Enum.zip_with(cols, & &1)
 
-    %{rows: rows} =
-      Repo.query!(
-        """
-        SELECT
-          CASE WHEN k = 'phrase' THEN phraseto_tsquery('english', e)::text
-               ELSE (to_tsquery('english', e) || to_tsquery('simple', s))::text END,
-          CASE WHEN k = 'phrase' THEN phraseto_tsquery('english', e)::text
-               ELSE (to_tsquery('english', ep) || to_tsquery('simple', sp))::text END,
-          CASE WHEN k = 'phrase' THEN numnode(phraseto_tsquery('english', e))
-               ELSE numnode(to_tsquery('english', e)) END
-        FROM unnest($1::text[], $2::text[], $3::text[], $4::text[], $5::text[])
-          WITH ORDINALITY AS t(k, e, s, ep, sp, o)
-        ORDER BY o
-        """,
-        [kinds, es, ss, eps, sps]
-      )
+    # `english` is the statement this always ran (TextConfig.tsquery_select/1).
+    {sql, params} = TextConfig.tsquery_select(lang)
+    %{rows: rows} = Repo.query!(sql, [kinds, es, ss, eps, sps] ++ params)
 
     Enum.map(rows, fn [exact, prefix, nodes] ->
-      %{exact: exact, prefix: prefix, english_nodes: nodes}
+      %{exact: exact, prefix: prefix, nodes: nodes}
     end)
   end
 
@@ -1504,13 +1510,13 @@ defmodule Barkpark.Search.DocumentsRetriever do
   defp where_match(queryable, parsed, groups, config, relaxed, index, match, arms) do
     include_dyn =
       case arms do
-        :words -> words_dynamic(groups, index, match)
-        :text -> words_dynamic(groups, index, match, false)
+        :words -> words_dynamic(groups, index, match, lang(config))
+        :text -> words_dynamic(groups, index, match, lang(config), false)
         :broad -> include_dynamic(groups, config, index, match)
         :names_typo -> names_typo_dynamic(groups, config, index, match)
       end
 
-    exclude_dyn = exclude_dynamic(Map.get(parsed, :excludes, []), relaxed, index)
+    exclude_dyn = exclude_dynamic(Map.get(parsed, :excludes, []), relaxed, index, lang(config))
 
     queryable =
       if include_dyn,
@@ -1539,7 +1545,7 @@ defmodule Barkpark.Search.DocumentsRetriever do
   # step: a `:*` query against the full vector costs the planner a scan of the
   # vectors of the whole table (measured 609 ms for `lydbok:*` over 47,361
   # documents, against 13 ms for the whole word).
-  defp words_dynamic(groups, index, match, ids? \\ true) do
+  defp words_dynamic(groups, index, match, lang, ids? \\ true) do
     {prefix_groups, word_groups} = Enum.split_with(groups, & &1.prefix?)
 
     # Under `:all` each word is its own arm (a BitmapAnd of the words), so a
@@ -1551,13 +1557,13 @@ defmodule Barkpark.Search.DocumentsRetriever do
           word_groups
           |> Enum.map(&group_text/1)
           |> Enum.reject(&(&1 in [nil, ""]))
-          |> Enum.map(&vec_match(index, &1))
+          |> Enum.map(&vec_match(index, &1, lang))
           |> combine_clauses(:all)
 
         :any ->
           case word_groups |> Enum.map(&group_text/1) |> join_texts(" | ") do
             nil -> nil
-            word_query -> vec_match(index, word_query)
+            word_query -> vec_match(index, word_query, lang)
           end
       end
 
@@ -1566,7 +1572,7 @@ defmodule Barkpark.Search.DocumentsRetriever do
         exact =
           case group.exact_q do
             nil -> nil
-            q -> vec_match(index, q)
+            q -> vec_match(index, q, lang)
           end
 
         names = slot_gate(index, names_prefix_dynamic(group))
@@ -1589,7 +1595,7 @@ defmodule Barkpark.Search.DocumentsRetriever do
   defp names_typo_dynamic(groups, config, index, match) do
     groups
     |> Enum.map(fn group ->
-      exact = words_dynamic([group], index, :all)
+      exact = words_dynamic([group], index, :all, lang(config))
 
       typo =
         group.members
@@ -1642,7 +1648,7 @@ defmodule Barkpark.Search.DocumentsRetriever do
     text_arm =
       case group_text(group) do
         nil -> nil
-        text -> vec_match(index, text)
+        text -> vec_match(index, text, lang(config))
       end
 
     group.members
@@ -1697,7 +1703,7 @@ defmodule Barkpark.Search.DocumentsRetriever do
     end
   end
 
-  defp exclude_dynamic(excludes, relaxed, index) do
+  defp exclude_dynamic(excludes, relaxed, index, lang) do
     # NOTE the empty config: the exclude arm has never read the surface config's
     # thresholds, so it keeps the code defaults here. Routed through the shared
     # reader anyway so the defaults cannot drift from the include arm's.
@@ -1709,8 +1715,11 @@ defmodule Barkpark.Search.DocumentsRetriever do
       folded = like_pattern(Fold.fold(term))
 
       text_arm =
-        case resolve_tsqueries(List.wrap(if src = tsquery_source(:word, term), do: {:word, src})) do
-          [%{exact: text}] when text not in [nil, ""] -> vec_match(index, text)
+        case resolve_tsqueries(
+               List.wrap(if src = tsquery_source(:word, term), do: {:word, src}),
+               lang
+             ) do
+          [%{exact: text}] when text not in [nil, ""] -> vec_match(index, text, lang)
           _ -> dynamic([d], false)
         end
 
@@ -1927,10 +1936,10 @@ defmodule Barkpark.Search.DocumentsRetriever do
   # ranked above the one book whose description says "helseøkonomi", and a
   # caller reading the first 10 never saw it. A widened pass adds near misses
   # after the documents that hold the words, never above them.
-  defp held_key(false, _groups, _index, _match), do: []
+  defp held_key(false, _groups, _index, _match, _lang), do: []
 
-  defp held_key(true, groups, index, match) do
-    case words_dynamic(groups, index, match) do
+  defp held_key(true, groups, index, match, lang) do
+    case words_dynamic(groups, index, match, lang) do
       nil -> []
       held -> [{:desc, dynamic([_d], fragment("CASE WHEN ? THEN 1 ELSE 0 END", ^held))}]
     end
@@ -1972,7 +1981,7 @@ defmodule Barkpark.Search.DocumentsRetriever do
       |> Enum.map(&group_text/1)
       |> or_texts()
       |> case do
-        nil -> dynamic([_d], fragment("plainto_tsquery('english', ?)", ^positive_query))
+        nil -> TextConfig.plain_query(lang(config), positive_query)
         text -> dynamic([_d], fragment("(?::text)::tsquery", ^text))
       end
 
@@ -1984,7 +1993,7 @@ defmodule Barkpark.Search.DocumentsRetriever do
           dynamic([_d], fragment("0.0::real"))
 
         index ->
-          dynamic([_d], fragment("ts_rank(?, ?)", ^rank_vector(index), ^rank_query))
+          dynamic([_d], fragment("ts_rank(?, ?)", ^rank_vector(index, lang(config)), ^rank_query))
       end
 
     folded_query = Fold.fold(positive_query)
@@ -2016,16 +2025,7 @@ defmodule Barkpark.Search.DocumentsRetriever do
           dynamic([_d], fragment("0.0"))
 
         {_, [_, _ | _]} ->
-          vector = rank_vector(index)
-
-          dynamic(
-            [_d],
-            fragment(
-              "(CASE WHEN ? @@ phraseto_tsquery('english', ?) THEN 0.3 ELSE 0.0 END)",
-              ^vector,
-              ^positive_query
-            )
-          )
+          TextConfig.phrase_bonus(lang(config), rank_vector(index, lang(config)), positive_query)
 
         _ ->
           dynamic([_d], fragment("0.0"))
