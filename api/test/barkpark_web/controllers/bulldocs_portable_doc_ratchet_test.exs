@@ -222,8 +222,12 @@ defmodule BarkparkWeb.BulldocsPortableDocRatchetTest do
 
       assert body["valid"] == false
 
-      assert %{"path" => "/blocks/1/level", "message" => "value_not_allowed at /blocks/1/level"} =
+      assert %{"path" => "/blocks/1/level", "message" => message} =
                Enum.find(body["violations"], &(&1["code"] == "portable_doc-value_not_allowed"))
+
+      assert message ==
+               "value_not_allowed at /blocks/1/level (heading.level allows an integer from 1 to 6" <>
+                 ~s| or one of "1", "2", "3", "4", "5", "6")|
     end
   end
 

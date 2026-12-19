@@ -483,7 +483,9 @@
             "type": "number"
           },
           "mode": {
-            "type": "string"
+            "enum": [
+              "calendar"
+            ]
           },
           "role": {
             "type": "string"
@@ -782,7 +784,10 @@
             ]
           },
           "verdict": {
-            "type": "string"
+            "enum": [
+              "loss",
+              "peace"
+            ]
           }
         },
         "type": "object",
@@ -876,6 +881,50 @@
           },
           "items": {
             "items": {
+              "properties": {
+                "body": {
+                  "type": "string"
+                },
+                "denom": {
+                  "type": [
+                    "string",
+                    "number"
+                  ]
+                },
+                "dots": {
+                  "type": "object"
+                },
+                "label": {
+                  "type": "string"
+                },
+                "max": {
+                  "type": "number"
+                },
+                "source": {
+                  "type": "string"
+                },
+                "spark": {
+                  "items": {
+                    "type": "number"
+                  },
+                  "type": "array"
+                },
+                "unit": {
+                  "type": "string"
+                },
+                "value": {
+                  "type": [
+                    "string",
+                    "number"
+                  ]
+                },
+                "verdict": {
+                  "enum": [
+                    "loss",
+                    "peace"
+                  ]
+                }
+              },
               "type": "object"
             },
             "type": "array"
