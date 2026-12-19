@@ -25,7 +25,9 @@ defmodule BarkparkWeb.Studio.StudioLive.KeptRows do
      buffer at once (`Handlers.Fields.array_op/2`), so the page's next
      post is not shorter.
   2. The buffer holds a row with the same `_key` and other content: the
-     buffer's row is posted in its place.
+     buffer's row is posted in its place, the one at the kept row's own
+     index first, so a row another editor changed is not lost to an older
+     copy of it beside it.
   3. Neither, and the buffer holds a row at that index: the buffer's row is
      posted there (a string row stays the string).
   4. Neither, and the buffer has no row there (another editor removed it):
@@ -60,6 +62,8 @@ defmodule BarkparkWeb.Studio.StudioLive.KeptRows do
       end
 
     cond do
+      row != nil and row == stored -> %{"_json" => json}
+      here_key?(stored, row) -> %{"_json" => Jason.encode!(stored)}
       row != nil and row in siblings -> %{"_json" => json}
       same = row != nil && same_key(siblings, row) -> %{"_json" => Jason.encode!(same)}
       is_map(stored) or is_list(stored) -> %{"_json" => Jason.encode!(stored)}
@@ -238,6 +242,11 @@ defmodule BarkparkWeb.Studio.StudioLive.KeptRows do
     do: Enum.find(siblings, &match?(%{"_key" => ^key}, &1))
 
   defp same_key(_siblings, _row), do: nil
+
+  # The buffer's row at the kept row's own index has its `_key`: that row,
+  # not another sibling with the same key (#26260 R4).
+  defp here_key?(%{"_key" => key}, %{"_key" => key}) when is_binary(key), do: true
+  defp here_key?(_stored, _row), do: false
 
   defp child(%{} = stored, key), do: Map.get(stored, key)
   defp child(stored, index) when is_list(stored) and is_integer(index), do: Enum.at(stored, index)

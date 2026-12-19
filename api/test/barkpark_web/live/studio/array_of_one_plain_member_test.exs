@@ -417,5 +417,23 @@ defmodule BarkparkWeb.Studio.ArrayOfOnePlainMemberTest do
 
       assert stored(c, c.junk) == {"Here", [@junk, @junk, "bee"]}
     end
+
+    # #26260 R4: two kept rows share a `_key`, and B changed the second.
+    # Neither moved, so each is read at its own index: A's edit of the
+    # plain row is saved, and B's second row stands, not A's old copy.
+    test "two kept rows share a _key and B changed the second: B's row kept", c do
+      remote(c, [@junk, @junk, "b"])
+      view = studio(c, c.junk)
+      json = Jason.encode!(@junk)
+      theirs = Map.put(@junk, "note", "remote")
+      remote(c, [@junk, theirs, "b"])
+
+      change(view, ["doc", "tags", "2"], %{
+        "title" => "Here",
+        "tags" => %{"0" => %{"_json" => json}, "1" => %{"_json" => json}, "2" => "bee"}
+      })
+
+      assert stored(c, c.junk) == {"Here", [@junk, theirs, "bee"]}
+    end
   end
 end
