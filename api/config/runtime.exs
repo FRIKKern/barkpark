@@ -333,13 +333,53 @@ cloak_key =
       val
   end
 
+# Cloak key rotation (docs/setup/SELF-HOST-OPERATIONS.md#cloak-key). Each
+# ciphertext carries its cipher's tag, "AES.GCM.V<version>". While
+# BARKPARK_CLOAK_KEY_PREVIOUS holds the old key, a retired cipher tagged one
+# version lower opens the rows sealed under it, and
+# Barkpark.Release.recloak/0 re-encrypts them under the current key.
+cloak_key_version =
+  case Integer.parse(System.get_env("BARKPARK_CLOAK_KEY_VERSION", "1")) do
+    {version, ""} when version >= 1 ->
+      version
+
+    _ ->
+      raise """
+      BARKPARK_CLOAK_KEY_VERSION must be a whole number of 1 or more.
+
+      Leave it unset (1) until the first rotation, then raise it by one with
+      each new BARKPARK_CLOAK_KEY. #{Barkpark.SetupDocs.see(:keys)}
+      """
+  end
+
+cloak_key_previous =
+  case System.get_env("BARKPARK_CLOAK_KEY_PREVIOUS") do
+    nil -> nil
+    val -> if String.trim(val) == "", do: nil, else: val
+  end
+
+if cloak_key_previous && cloak_key_version < 2 do
+  raise """
+  BARKPARK_CLOAK_KEY_PREVIOUS is set, but BARKPARK_CLOAK_KEY_VERSION is #{cloak_key_version}.
+
+  Raise BARKPARK_CLOAK_KEY_VERSION by one together with the new
+  BARKPARK_CLOAK_KEY, so rows sealed under the previous key can still be read.
+  #{Barkpark.SetupDocs.see(:keys)}
+  """
+end
+
+cloak_cipher = fn key, version ->
+  {Cloak.Ciphers.AES.GCM,
+   tag: "AES.GCM.V#{version}", key: :crypto.hash(:sha256, key), iv_length: 12}
+end
+
 config :barkpark, Barkpark.Vault,
-  ciphers: [
-    default: {
-      Cloak.Ciphers.AES.GCM,
-      tag: "AES.GCM.V1", key: :crypto.hash(:sha256, cloak_key), iv_length: 12
-    }
-  ]
+  ciphers:
+    [default: cloak_cipher.(cloak_key, cloak_key_version)] ++
+      if(cloak_key_previous,
+        do: [retired: cloak_cipher.(cloak_key_previous, cloak_key_version - 1)],
+        else: []
+      )
 
 # ── Connectors: the connect seam (connectors D50) ──────────────────────────
 #

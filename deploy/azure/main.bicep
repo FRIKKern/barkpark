@@ -142,6 +142,10 @@ param releaseCaptureHmacSecret string
 param kekPrevious string = ''
 
 @secure()
+@description('Optional. The previous BARKPARK_CLOAK_KEY during a Cloak key rotation, until Barkpark.Release.recloak() has run. Raise BARKPARK_CLOAK_KEY_VERSION in settings with it.')
+param cloakKeyPrevious string = ''
+
+@secure()
 @description('Optional. BARKPARK_INGEST_TOKEN of a moved instance.')
 param ingestToken string = ''
 
@@ -368,6 +372,7 @@ var secretTable = [
   { env: 'BARKPARK_CLOAK_KEY', name: 'cloak-key', value: cloakKey }
   { env: 'BARKPARK_KEK', name: 'kek', value: kek }
   { env: 'BARKPARK_KEK_PREVIOUS', name: 'kek-previous', value: kekPrevious }
+  { env: 'BARKPARK_CLOAK_KEY_PREVIOUS', name: 'cloak-key-previous', value: cloakKeyPrevious }
   { env: 'PREVIEW_JWT_SECRET', name: 'preview-jwt-secret', value: previewJwtSecret }
   { env: 'BARKPARK_SEED_ADMIN_TOKEN', name: 'seed-admin-token', value: seedAdminToken }
   { env: 'BARKPARK_RELEASE_CAPTURE_HMAC_SECRET', name: 'release-capture-hmac-secret', value: releaseCaptureHmacSecret }
