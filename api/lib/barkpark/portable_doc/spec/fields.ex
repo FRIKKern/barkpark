@@ -89,6 +89,8 @@ defmodule Barkpark.PortableDoc.Spec.Fields do
     "verdict" => {:enum, ~w(loss peace)}
   }
 
+  @stats_item %{@stat | "dots" => {:object, %{"of" => :integer, "on" => :integer}}}
+
   # A text leaf's marks: a mark name, or an object with its type and attrs
   # (`Render.Inline.apply_marks/3`).
   @marks {:array,
@@ -368,7 +370,7 @@ defmodule Barkpark.PortableDoc.Spec.Fields do
     },
     "stat" => Map.put(@stat, "query", @task_query),
     "stat-grid" => %{"items" => {:array, :object}, "sourceDefault" => :string},
-    "stats" => %{"items" => {:array, {:object, @stat}}, "sourceDefault" => :string},
+    "stats" => %{"items" => {:array, {:object, @stats_item}}, "sourceDefault" => :string},
     "status-legend" => %{},
     "steps" => %{
       "steps" =>

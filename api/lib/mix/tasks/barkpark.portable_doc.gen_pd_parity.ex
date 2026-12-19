@@ -469,6 +469,7 @@ defmodule Mix.Tasks.Barkpark.PortableDoc.GenPdParity do
         %{
           "value" => "3",
           "label" => "Renderers",
+          "verdict" => "peace",
           "dots" => %{"on" => 3, "of" => 5},
           "source" => "task:jdf-bl-historiene"
         }

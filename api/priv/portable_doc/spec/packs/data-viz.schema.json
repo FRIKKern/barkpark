@@ -892,6 +892,14 @@
                   ]
                 },
                 "dots": {
+                  "properties": {
+                    "of": {
+                      "type": "integer"
+                    },
+                    "on": {
+                      "type": "integer"
+                    }
+                  },
                   "type": "object"
                 },
                 "label": {
