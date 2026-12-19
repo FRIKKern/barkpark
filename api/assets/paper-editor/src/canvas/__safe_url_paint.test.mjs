@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { JSDOM } from "jsdom";
 
 // The canvas paints a stored href/src through the reader's URL allowlist
@@ -26,14 +27,21 @@ const { safeUrl } = await import("../safe-url.js");
 await import("../index.js");
 
 // ── the allowlist: every row of the pack's safe-url cases ───────────────────
-// The rows live once, in spec/safe-url.cases.json; Render.Util.safe_url/1's test reads
-// the same file. `out: null` is refused, which the canvas writes as "#"; DOM
-// setAttribute escapes, so a kept URL is compared unescaped.
-const CASES = new URL("../../../../priv/portable_doc/spec/safe-url.cases.json", import.meta.url);
+// The rows live once, in the pack's spec/safe-url.cases.json; Render.Util.safe_url/1's
+// test reads the same file. `out: null` is refused, which the canvas writes as "#";
+// DOM setAttribute escapes, so a kept URL is compared unescaped. This file runs in two
+// layouts: in Barkpark (api/assets/paper-editor/, the pack under api/priv/portable_doc/)
+// and synced into portable-doc (packages/editor/, the pack at the repo root).
+const LAYOUTS = [
+  ["Barkpark", "../../../../priv/portable_doc/spec/safe-url.cases.json"],
+  ["portable-doc", "../../../../spec/safe-url.cases.json"],
+].map(([repo, rel]) => [repo, fileURLToPath(new URL(rel, import.meta.url))]);
+const CASES = LAYOUTS.find(([, file]) => existsSync(file))?.[1];
+assert.ok(CASES, `the pack's safe-url cases are in neither layout: ${LAYOUTS.map(([repo, file]) => `${file} (${repo})`).join(", ")}`);
 const { cases } = JSON.parse(readFileSync(CASES, "utf8"));
 // A file that lost its rows, or its kept or refused half, would pass every row and prove nothing.
-assert.ok(cases.some((row) => typeof row.out === "string"), `no kept row in ${CASES.pathname}`);
-assert.ok(cases.some((row) => row.out === null), `no refused row in ${CASES.pathname}`);
+assert.ok(cases.some((row) => typeof row.out === "string"), `no kept row in ${CASES}`);
+assert.ok(cases.some((row) => row.out === null), `no refused row in ${CASES}`);
 for (const { group, href, out } of cases) {
   assert.equal(safeUrl(href), out === null ? "#" : out, `safeUrl(${JSON.stringify(href)}) (${group})`);
 }

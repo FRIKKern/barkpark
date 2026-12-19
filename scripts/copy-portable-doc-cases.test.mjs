@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { SETS, blobId, checkSet, writeSet } from "./copy-portable-doc-cases.mjs";
+import { CHECKOUT_ENV, SETS, blobId, checkSet, readSource, sourceText, unsafePath, writeSet } from "./copy-portable-doc-cases.mjs";
 
 const SCRIPT = fileURLToPath(new URL("./copy-portable-doc-cases.mjs", import.meta.url));
 const SET = { dir: "copies", from: ["fixtures/broken", "fixtures/valid"] };
@@ -40,7 +40,9 @@ function portableDoc(files) {
 test("this repo's copies are the blobs their SOURCE lists, and every set has files", () => {
   assert.ok(SETS.length > 0, "no shared sets: a check with nothing to check fails");
   for (const set of SETS) assert.deepEqual(checkSet(set), [], set.dir);
-  const run = spawnSync(process.execPath, [SCRIPT, "check"], { encoding: "utf8" });
+  const env = { ...process.env };
+  delete env[CHECKOUT_ENV];
+  const run = spawnSync(process.execPath, [SCRIPT, "check"], { encoding: "utf8", env });
   assert.equal(run.status, 0, run.stderr);
 });
 
@@ -66,16 +68,110 @@ test("write copies a commit byte for byte and check passes; any hand edit fails 
   fs.rmSync(path.join(root, "copies/valid/b.json"));
   assert.match(checkSet(SET, { root }).join("\n"), /copies\/valid\/b\.json is missing/);
   writeSet(SET, pd.dir, sha, { root });
-
-  // A SOURCE edited by hand to match a hand edit of a copy is still caught.
-  const source = path.join(root, "copies/SOURCE");
-  const text = fs.readFileSync(source, "utf8");
-  fs.writeFileSync(a, '{"a":3}\n');
-  fs.writeFileSync(source, text.replace(blobId(Buffer.from('{"a":1}\n')), blobId(Buffer.from('{"a":3}\n'))));
-  assert.deepEqual(checkSet(SET, { root }), [], "offline, a consistent hand edit of copy and SOURCE matches itself");
-  assert.match(checkSet(SET, { root, portableDoc: pd.dir }).join("\n"), /SOURCE does not list what [0-9a-f]{40} holds/);
-  writeSet(SET, pd.dir, sha, { root });
   assert.deepEqual(checkSet(SET, { root, portableDoc: pd.dir }), []);
+});
+
+test("a copy and its SOURCE forged together pass offline and fail against the checkout", () => {
+  const pd = portableDoc();
+  const sha = pd.commit({ "fixtures/broken/a.json": '{"a":1}\n', "fixtures/valid/b.json": "[]\n" });
+  const root = tmp();
+  writeSet(SET, pd.dir, sha, { root });
+  const a = path.join(root, "copies/broken/a.json");
+  const source = path.join(root, "copies/SOURCE");
+  fs.writeFileSync(a, '{"a":3}\n');
+  fs.writeFileSync(source, fs.readFileSync(source, "utf8").replace(blobId(Buffer.from('{"a":1}\n')), blobId(Buffer.from('{"a":3}\n'))));
+  // Offline, the forgery agrees with itself: that is the limit of a check with no checkout.
+  assert.deepEqual(checkSet(SET, { root }), []);
+  assert.match(checkSet(SET, { root, portableDoc: pd.dir }).join("\n"), /SOURCE does not list what [0-9a-f]{40} holds/);
+  // A forged file added to both the folder and the SOURCE is caught the same way.
+  writeSet(SET, pd.dir, sha, { root });
+  fs.writeFileSync(path.join(root, "copies/valid/z.json"), "{}\n");
+  const { lines } = readSource(SET, root);
+  fs.writeFileSync(source, sourceText(SET, sha, [...lines, `100644 blob ${blobId(Buffer.from("{}\n"))}\tfixtures/valid/z.json`]));
+  assert.deepEqual(checkSet(SET, { root }), []);
+  assert.match(checkSet(SET, { root, portableDoc: pd.dir }).join("\n"), /SOURCE does not list what [0-9a-f]{40} holds/);
+});
+
+test("a SOURCE path that climbs out, or is spelled to, fails before anything is read", () => {
+  for (const [file, why] of [
+    ["fixtures/broken/../../../outside.json", /"\." or "\.\." segment/],
+    ["fixtures/broken/./a.json", /"\." or "\.\." segment/],
+    ["fixtures/broken//a.json", /empty/],
+    ["fixtures/broken/..\\..\\outside.json", /backslash/],
+    ["fixtures/broken/a\0.json", /NUL/],
+  ]) {
+    assert.match(unsafePath(file) ?? "", why, file);
+    const root = tmp();
+    fs.mkdirSync(path.join(root, "copies"));
+    fs.writeFileSync(path.join(root, "outside.json"), "1\n");
+    const line = `100644 blob ${blobId(Buffer.from("1\n"))}\t${file}`;
+    fs.writeFileSync(path.join(root, "copies/SOURCE"), sourceText(SET, "a".repeat(40), [line]));
+    assert.match(checkSet(SET, { root }).join("\n"), why, file);
+  }
+  assert.equal(unsafePath("/fixtures/broken/a.json"), "is absolute");
+  assert.equal(unsafePath("fixtures/broken/a.json"), null);
+});
+
+test("a symlink under the set's folder fails the check, and write will not go through one", () => {
+  const pd = portableDoc();
+  const sha = pd.commit({ "fixtures/broken/a.json": "1\n", "fixtures/valid/b.json": "2\n" });
+  const root = tmp();
+  writeSet(SET, pd.dir, sha, { root });
+  const away = tmp();
+
+  // A copy replaced by a link to a file outside with the same bytes.
+  const a = path.join(root, "copies/broken/a.json");
+  fs.writeFileSync(path.join(away, "a.json"), "1\n");
+  fs.rmSync(a);
+  fs.symlinkSync(path.join(away, "a.json"), a);
+  assert.match(checkSet(SET, { root }).join("\n"), /copies\/broken\/a\.json goes through the symlink copies\/broken\/a\.json/);
+  writeSet(SET, pd.dir, sha, { root });
+  assert.deepEqual(checkSet(SET, { root }), []);
+
+  // A folder replaced by a link to a folder outside holding the same files.
+  fs.cpSync(path.join(root, "copies/valid"), path.join(away, "valid"), { recursive: true });
+  fs.rmSync(path.join(root, "copies/valid"), { recursive: true });
+  fs.symlinkSync(path.join(away, "valid"), path.join(root, "copies/valid"));
+  assert.match(checkSet(SET, { root }).join("\n"), /goes through the symlink copies\/valid/);
+  writeSet(SET, pd.dir, sha, { root });
+
+  // A link the SOURCE does not list, and a SOURCE that is itself a link.
+  fs.symlinkSync("/etc/hosts", path.join(root, "copies/valid/hosts.json"));
+  assert.match(checkSet(SET, { root }).join("\n"), /copies\/valid\/hosts\.json is a symlink/);
+  fs.rmSync(path.join(root, "copies/valid/hosts.json"));
+  const source = path.join(root, "copies/SOURCE");
+  fs.renameSync(source, path.join(away, "SOURCE"));
+  fs.symlinkSync(path.join(away, "SOURCE"), source);
+  assert.match(checkSet(SET, { root }).join("\n"), /copies\/SOURCE goes through the symlink/);
+
+  // write refuses a set folder that is a link, and leaves the place it points at alone.
+  const root2 = tmp();
+  const target = tmp();
+  fs.symlinkSync(target, path.join(root2, "copies"));
+  assert.throws(() => writeSet(SET, pd.dir, sha, { root: root2 }), /copies goes through the symlink copies/);
+  assert.deepEqual(fs.readdirSync(target), []);
+});
+
+test(`check with ${CHECKOUT_ENV} requires that checkout and never falls back to offline`, () => {
+  const env = (value) => ({ ...process.env, [CHECKOUT_ENV]: value });
+  const run = (value) => spawnSync(process.execPath, [SCRIPT, "check"], { encoding: "utf8", env: env(value) });
+  const missing = run(path.join(tmp(), "nope"));
+  assert.equal(missing.status, 1, missing.stdout);
+  assert.match(missing.stderr, /is not a git checkout of FRIKKern\/portable-doc/);
+  const empty = run("");
+  assert.equal(empty.status, 1, empty.stdout);
+  assert.match(empty.stderr, new RegExp(`${CHECKOUT_ENV} is set but empty`));
+  // A checkout that lacks the recorded commit fails too: fetch it, then check.
+  const other = portableDoc();
+  other.commit({ "fixtures/broken/a.json": "1\n" });
+  const lacking = run(other.dir);
+  assert.equal(lacking.status, 1, lacking.stdout);
+  assert.match(lacking.stderr, /is not a commit in/);
+  const unset = { ...process.env };
+  delete unset[CHECKOUT_ENV];
+  const offline = spawnSync(process.execPath, [SCRIPT, "check"], { encoding: "utf8", env: unset });
+  assert.equal(offline.status, 0, offline.stderr);
+  assert.match(offline.stdout, /offline: blob ids only/);
 });
 
 test("cases that change in portable-doc fail the check until write copies the new commit", () => {
