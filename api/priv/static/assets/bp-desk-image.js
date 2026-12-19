@@ -13,8 +13,9 @@
 // (`setHotspotCrop`) and its hidden input saves them as any other edit of the
 // field, so the form's own guards hold (the revision view's refusal, the
 // document's mark). A read-only picker (`isReadOnly`: a locked field, a
-// disabled fieldset) opens no dialog, and an open one closes, writing
-// nothing, once its picker is gone or read-only. The dialog covers
+// disabled fieldset) opens no dialog, and an open one closes at once,
+// writing nothing, when its picker leaves the page or becomes read-only (the
+// picker calls `release`). The dialog covers
 // the form only, as Sanity's: the footer stays as it is. Tab stays inside;
 // Escape, the close button or a click beside it closes it, and the focus goes
 // back to the button that opened it.
@@ -220,7 +221,7 @@
     }
 
     // Written only when something moved, and only while the picker can take
-    // it: one that left the page or became read-only closes the dialog.
+    // it (`release` has closed the dialog by then; this is the backstop).
     var write = function (from) {
       if (!picker.isConnected || readOnly(picker)) return close(false);
       if (same(from.h, s.h) && same(from.c, s.c)) return;
@@ -350,6 +351,8 @@
   window.BarkparkDeskImage = {
     open: openDialog,
     close: function () { close(true); },
+    // The picker left the page or became read-only: its dialog goes, now.
+    release: function (picker) { if (open && open.picker === picker) close(false); },
     geometry: { moveHotspot: moveHotspot, resizeHotspot: resizeHotspot, fitHotspot: fitHotspot, moveCrop: moveCrop, dragCrop: dragCrop, frame: frame, step: step, keyed: keyed }
   };
 })();

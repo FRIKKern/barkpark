@@ -183,8 +183,9 @@ function bpApplyImageParts(o, m, src) {
   const s = src && typeof src === "object" ? src : {};
   const h = bpImagePart(m && m.hotspot, BP_HOTSPOT_KEYS);
   const c = bpImagePart(m && m.crop, BP_CROP_KEYS);
-  if (h) o.hotspot = Object.assign({ _type: "sanity.imageHotspot" }, s.hotspot && typeof s.hotspot === "object" ? s.hotspot : {}, BP_HOTSPOT_KEYS.reduce((a, k) => ((a[k] = h[k]), a), {}));
-  if (c) o.crop = Object.assign({ _type: "sanity.imageCrop" }, s.crop && typeof s.crop === "object" ? s.crop : {}, BP_CROP_KEYS.reduce((a, k) => ((a[k] = c[k]), a), {}));
+  // The `_type` goes last: a stored wrong or null one never survives an edit.
+  if (h) o.hotspot = Object.assign({}, s.hotspot && typeof s.hotspot === "object" ? s.hotspot : {}, BP_HOTSPOT_KEYS.reduce((a, k) => ((a[k] = h[k]), a), {}), { _type: "sanity.imageHotspot" });
+  if (c) o.crop = Object.assign({}, s.crop && typeof s.crop === "object" ? s.crop : {}, BP_CROP_KEYS.reduce((a, k) => ((a[k] = c[k]), a), {}), { _type: "sanity.imageCrop" });
   return o;
 }
 
@@ -374,10 +375,21 @@ class BpMediaPicker extends HTMLElement {
     this._assetRefShape = false;
   }
 
+  static get observedAttributes() {
+    return ["readonly"];
+  }
+
+  // `readonly` set or taken away without a render: the dialog's button
+  // follows, and an open dialog closes at once.
+  attributeChangedCallback(name) {
+    if (name === "readonly" && this._mounted) this._syncReadOnly();
+  }
+
   connectedCallback() {
     this._strings = bpMediaPickerStrings(this);
     if (this._mounted) return;
     this._mounted = true;
+    this._watchFieldsets();
 
     const raw = this.getAttribute("value") || "";
     // A move in the page (a patch that re-inserts the field) connects it
@@ -508,6 +520,9 @@ class BpMediaPicker extends HTMLElement {
 
   disconnectedCallback() {
     this._mounted = false;
+    if (this._lockObserver) this._lockObserver.disconnect();
+    this._lockObserver = null;
+    this._releaseDialog();
     const hadFocus = this._menuHasFocus();
     this._closeContextMenu();
     // A remote save re-mounts the field (its wrapper's id changes), so the
@@ -631,6 +646,34 @@ class BpMediaPicker extends HTMLElement {
   // is disabled and the image's fields and the dialog write nothing.
   isReadOnly() {
     return this.hasAttribute("readonly") || !!this.closest("fieldset[disabled]");
+  }
+
+  // A fieldset around the picker disabled or enabled (the revision view
+  // locking the form in place) is the same change as `readonly`.
+  _watchFieldsets() {
+    if (typeof MutationObserver !== "function") return;
+    const sets = [];
+    for (let n = this.parentElement && this.parentElement.closest("fieldset"); n; n = n.parentElement && n.parentElement.closest("fieldset")) sets.push(n);
+    if (!sets.length) return;
+    this._lockObserver = new MutationObserver(() => this._syncReadOnly());
+    for (const f of sets) this._lockObserver.observe(f, { attributes: true, attributeFilter: ["disabled"] });
+  }
+
+  _syncReadOnly() {
+    const locked = this.isReadOnly();
+    const crop = this.querySelector(".bp-mp-crop");
+    if (crop) {
+      crop.disabled = locked;
+      if (locked) crop.setAttribute("aria-disabled", "true");
+      else crop.removeAttribute("aria-disabled");
+    }
+    if (locked) this._releaseDialog();
+  }
+
+  // The hotspot and crop dialog, if open on this picker, closes writing nothing.
+  _releaseDialog() {
+    const dialog = window.BarkparkDeskImage;
+    if (dialog && typeof dialog.release === "function") dialog.release(this);
   }
 
   _dataset() {

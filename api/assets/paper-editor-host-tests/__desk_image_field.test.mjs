@@ -34,7 +34,7 @@ const dom = new JSDOM("<!doctype html><html><head></head><body></body></html>", 
   url: "http://localhost/w/acme/p/web/d/production/studio/_desk/post;post-05",
 });
 const { window } = dom;
-for (const name of ["customElements", "CustomEvent", "document", "Element", "Event", "HTMLElement", "KeyboardEvent", "MouseEvent", "Node", "Image"]) {
+for (const name of ["customElements", "CustomEvent", "document", "Element", "Event", "HTMLElement", "KeyboardEvent", "MouseEvent", "MutationObserver", "Node", "Image"]) {
   globalThis[name] = window[name];
 }
 globalThis.window = window;
@@ -74,6 +74,12 @@ assert.deepEqual(first.hotspot, { _type: "sanity.imageHotspot", ...hotspot }, "a
 assert.deepEqual(first.crop, { _type: "sanity.imageCrop", ...crop }, "a first crop is stored with Sanity's _type");
 assert.equal(out.caption, "kept", "a key the picker does not edit stays");
 assert.equal(out.alt, "A sun");
+
+// A stored hotspot or crop with a wrong or null `_type`: an edit writes Sanity's.
+const malformed = { ...stored, hotspot: { ...stored.hotspot, _type: null }, crop: { ...stored.crop, _type: "image" } };
+const fixed = JSON.parse(hook.serializeAssetRefValue({ assetRef: REF, source: malformed, focalX: 0.4, focalY: 0.45, hotspot, crop }));
+assert.deepEqual(fixed.hotspot, { _type: "sanity.imageHotspot", ...hotspot }, "a null stored hotspot _type is normalized on edit");
+assert.deepEqual(fixed.crop, { _type: "sanity.imageCrop", ...crop }, "a wrong stored crop _type is normalized on edit");
 
 const swapped = JSON.parse(hook.serializeAssetRefValue({ assetRef: "asset-new", source: stored, alt: "A sun", hotspot, crop }));
 assert.equal(swapped.hotspot, undefined, "a new image drops the old hotspot");
@@ -191,21 +197,74 @@ document.querySelector(".dk-crop-dialog").dispatchEvent(new window.MouseEvent("m
 assert.ok(document.querySelector('[role="dialog"]'), "a press inside the dialog keeps it open");
 desk.close();
 
-// The revision view replaces the form under an open dialog: the dialog
-// closes and its keys write nothing.
+// The revision view locks or replaces the form under an open dialog: the
+// dialog closes AT ONCE, before any key or release, so nothing stale is left
+// on the page and Tab is no longer held in it; the button follows the lock.
+const tick = () => new Promise((r) => setTimeout(r, 0));
+const cropBtn = () => picker.querySelector(".bp-mp-crop");
+// Tab from outside the dialog: an open one pulls the focus back in.
+const tabTrapped = () => {
+  if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+  const tab = new window.KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true });
+  document.body.dispatchEvent(tab);
+  return tab.defaultPrevented;
+};
 btn.click();
+assert.equal(tabTrapped(), true, "an open dialog holds Tab");
 const moving = document.querySelector('[data-handle="hotspot"]');
 const held = changes.length;
 fieldset.disabled = true;
+await tick();
+assert.equal(document.querySelector('[role="dialog"]'), null, "a disabled fieldset closes the dialog at once");
+assert.equal(tabTrapped(), false, "and Tab is free again");
+assert.ok(cropBtn().disabled, "the button is disabled without a render");
+assert.equal(cropBtn().getAttribute("aria-disabled"), "true", "and says so");
 key(moving, "ArrowLeft");
-assert.equal(changes.length, held, "a key pressed once its picker is read-only writes nothing");
-assert.equal(document.querySelector('[role="dialog"]'), null, "and the dialog is closed");
+assert.equal(changes.length, held, "a key pressed on the gone dialog writes nothing");
 fieldset.disabled = false;
+await tick();
+assert.equal(cropBtn().disabled, false, "the fieldset enabled again: the button is enabled");
+assert.equal(cropBtn().hasAttribute("aria-disabled"), false, "and no longer says it is disabled");
+
+btn.click();
+assert.ok(document.querySelector('[role="dialog"]'), "the dialog opens again");
+picker.setAttribute("readonly", "");
+assert.equal(document.querySelector('[role="dialog"]'), null, "`readonly` closes the dialog at once");
+assert.equal(tabTrapped(), false, "and Tab is free again");
+assert.ok(cropBtn().disabled && cropBtn().getAttribute("aria-disabled") === "true", "the button is disabled without a render");
+picker.removeAttribute("readonly");
+assert.ok(!cropBtn().disabled && !cropBtn().hasAttribute("aria-disabled"), "`readonly` taken away: the button is enabled");
+
 btn.click();
 fieldset.removeChild(picker);
-key(document.querySelector('[data-handle="hotspot"]'), "ArrowLeft");
-assert.equal(document.querySelector('[role="dialog"]'), null, "a dialog whose picker is gone closes too");
+assert.equal(document.querySelector('[role="dialog"]'), null, "a dialog whose picker leaves the page closes at once");
+assert.equal(document.querySelector(".dk-crop-layer"), null, "its layer is gone");
+assert.equal(tabTrapped(), false, "and Tab is free again");
+assert.equal(changes.length, held, "nothing is written");
 fieldset.appendChild(picker);
+// Reconnected, the picker watches its fieldset again.
+fieldset.disabled = true;
+await tick();
+assert.ok(cropBtn().disabled, "a reconnected picker follows its fieldset");
+fieldset.disabled = false;
+await tick();
+
+// A field stored with a wrong or null `_type` on its hotspot and crop: the
+// dialog's edit writes Sanity's.
+{
+  const p = document.createElement("bp-media-picker");
+  p.setAttribute("chrome", "bar");
+  p.setAttribute("hotspot", "");
+  p.setAttribute("value-shape", "asset-ref");
+  p.setAttribute("value", JSON.stringify({ ...stored, hotspot: { ...stored.hotspot, _type: null }, crop: { ...stored.crop, _type: "sanity.imageHotspot" } }));
+  document.body.appendChild(p);
+  const writes = [];
+  p.addEventListener("bp-change", (e) => writes.push(JSON.parse(e.detail.value)));
+  p.setHotspotCrop(small, { top: 0, bottom: 0, left: 0, right: 0.18 });
+  assert.equal(writes.at(-1).hotspot._type, "sanity.imageHotspot", "an edit replaces a null stored hotspot _type");
+  assert.equal(writes.at(-1).crop._type, "sanity.imageCrop", "and a wrong stored crop _type");
+  p.remove();
+}
 
 // ── A read-only field ───────────────────────────────────────────────────────
 // A locked field (`readonly`) and a form drawn in a disabled fieldset (the
