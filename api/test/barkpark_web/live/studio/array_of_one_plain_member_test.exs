@@ -278,5 +278,26 @@ defmodule BarkparkWeb.Studio.ArrayOfOnePlainMemberTest do
 
       assert old_form(view, c) == {"Typed", [newer, "b"]}
     end
+
+    # #26260: B put a row in front of the kept row, or between it and "b".
+    # The page's old form held one row fewer, and the save wrote the kept
+    # row, or "b", twice, and lost B's row. B's rows now stand, and A's
+    # title is saved.
+    for {label, theirs} <- [
+          {"a kept row in front", [%{"_key" => "kx", "_type" => "string"}, @junk, "b"]},
+          {"a string in front", ["z", @junk, "b"]},
+          {"rows moved and inserted", [%{"_key" => "kx", "_type" => "string"}, "b", @junk]}
+        ] do
+      @theirs theirs
+
+      test "B inserted #{label}: no row twice, B's rows kept", c do
+        view = studio(c, c.junk)
+        remote(c, @theirs)
+
+        assert {"Typed", tags} = old_form(view, c)
+        assert tags == @theirs
+        assert Enum.uniq(tags) == tags
+      end
+    end
   end
 end
