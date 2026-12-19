@@ -1,5 +1,5 @@
 FRIKKern/portable-doc 1238586bd033e0af65e2fba2d59761b44823431d
-fixtures/broken and fixtures/valid, copied byte for byte. The lines below are
+fixtures/broken and fixtures/valid, copied byte for byte by scripts/copy-portable-doc-cases.mjs; never edit them by hand. The lines below are
 git -C portable-doc ls-tree -r 1238586bd033e0af65e2fba2d59761b44823431d fixtures/broken fixtures/valid
 
 100644 blob 57b8ccb26fb147705ca409b6478f8bedbcc3492b	fixtures/broken/block_not_object-bare-array.json

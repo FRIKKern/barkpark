@@ -2084,26 +2084,6 @@ defmodule Barkpark.PortableDoc.RenderTest do
     end
   end
 
-  describe "safe_url/1 — scheme allowlist" do
-    test "allows http/https/mailto/tel case-insensitively" do
-      assert Render.safe_url("http://a.test") == "http://a.test"
-      assert Render.safe_url("HTTPS://a.test") == "HTTPS://a.test"
-      assert Render.safe_url("mailto:x@y.test") == "mailto:x@y.test"
-      assert Render.safe_url("TEL:+123") == "TEL:+123"
-    end
-
-    test "collapses a non-allowlisted scheme to #" do
-      assert Render.safe_url("javascript:alert(1)") == "#"
-      assert Render.safe_url("data:text/html,<script>") == "#"
-      assert Render.safe_url("\tjavascript:alert(1)") == "#"
-    end
-
-    test "allows same-origin root-relative paths" do
-      assert Render.safe_url("/media/files/2026/05/hero.jpg") ==
-               "/media/files/2026/05/hero.jpg"
-    end
-  end
-
   # Every style emits semantic <ul>/<ol>/<li> via PdList/PdListItem so rendered
   # papers and email retain list structure for assistive technology and
   # copy-paste. Article structure stays bare for the paper stylesheet; email

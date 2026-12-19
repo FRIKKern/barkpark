@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { JSDOM } from "jsdom";
 
 // The canvas paints a stored href/src through the reader's URL allowlist
@@ -24,24 +25,18 @@ window.fetch = fetchMock;
 const { safeUrl } = await import("../safe-url.js");
 await import("../index.js");
 
-// ── the allowlist, row for row with safe_url/1 ─────────────────────────────
-for (const [input, want] of [
-  ["https://example.com/a", "https://example.com/a"],
-  ["mailto:a@b.c", "mailto:a@b.c"],
-  ["/media/files/x.png", "/media/files/x.png"],
-  ["#anchor", "#anchor"],
-  ["./rel", "./rel"],
-  ["javascript:alert(1)", "#"],
-  [" JaVaScRiPt:alert(1)", "#"],
-  ["java\tscript:alert(1)", "#"],
-  ["data:text/html,<script>alert(1)</script>", "#"],
-  ["vbscript:msgbox(1)", "#"],
-  ["//evil.example/x", "#"],
-  ["/\\evil.example/x", "#"],
-  ["/\t/evil.example/x", "#"],
-  [null, "#"],
-  [42, "#"],
-]) assert.equal(safeUrl(input), want, `safeUrl(${JSON.stringify(input)})`);
+// ── the allowlist: every row of the pack's safe-url cases ───────────────────
+// The rows live once, in spec/safe-url.cases.json; Render.Util.safe_url/1's test reads
+// the same file. `out: null` is refused, which the canvas writes as "#"; DOM
+// setAttribute escapes, so a kept URL is compared unescaped.
+const CASES = new URL("../../../../priv/portable_doc/spec/safe-url.cases.json", import.meta.url);
+const { cases } = JSON.parse(readFileSync(CASES, "utf8"));
+// A file that lost its rows, or its kept or refused half, would pass every row and prove nothing.
+assert.ok(cases.some((row) => typeof row.out === "string"), `no kept row in ${CASES.pathname}`);
+assert.ok(cases.some((row) => row.out === null), `no refused row in ${CASES.pathname}`);
+for (const { group, href, out } of cases) {
+  assert.equal(safeUrl(href), out === null ? "#" : out, `safeUrl(${JSON.stringify(href)}) (${group})`);
+}
 
 // ── the painted canvas ─────────────────────────────────────────────────────
 const JS = "javascript:alert(1)";
@@ -71,4 +66,4 @@ for (const editable of [true, false]) {
   }
 }
 window.close();
-console.log("safe-url paint: the canvas paints stored URLs through the reader's allowlist");
+console.log(`safe-url paint: ${cases.length} pack cases pass, and the canvas paints stored URLs through the reader's allowlist`);
