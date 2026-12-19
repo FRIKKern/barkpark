@@ -10,7 +10,8 @@ function judge(golden) {
   if (structural) return structural;
   const expected = goldenWords(golden.shape);
   if (golden.type === "duel") return [...diffWordsUnordered(text, expected), ...duelAssociationDiff(text, golden.input)];
-  if (golden.type === "stat-grid" || golden.type === "stats") return diffFigureWords(columnMajorText(text), expected);
+  // A cell's value and denom draw as one run ("3/5"); split on punctuation, as for stat.
+  if (golden.type === "stat-grid" || golden.type === "stats") return diffWordsSplitPunctuation(columnMajorText(text), expected);
   if (golden.type === "columns") return diffWords(columnWiseText(text), expected);
   if (golden.type === "code-tabs" || golden.type === "tabs") {
     return diffTabSections(text, (golden.input.tabs || []).map((tab) => String(tab.label || "").trim()), tabPanelWords(golden.shape));

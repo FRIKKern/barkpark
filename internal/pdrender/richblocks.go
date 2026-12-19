@@ -699,11 +699,13 @@ func (inr ingressRenderer) Render(b Block, ctx RenderCtx) []string {
 // terminal can't kern, so letter-spacing is faked by joining the chars with a
 // space — an honest approximation of 0.08em tracking. Like the web render it
 // reads `content` (the canvas's inline array, marks flattened) first and only
-// then the flat `text`, so an eyebrow stored as content is not blank.
+// then the flat `text`, so an eyebrow stored as content is not blank. A block
+// wrapper in that array (`{"type":"paragraph","content":[…]}`) is spliced in
+// first, as the web render's compose_inline_children/1 does, so its words show.
 type eyebrowRenderer struct{}
 
 func (eyebrowRenderer) Render(b Block, ctx RenderCtx) []string {
-	raw := inlineNodesText(attrSlice(b.Attrs, "content"))
+	raw := inlineNodesText(unwrapBlockWrappers(attrSlice(b.Attrs, "content")))
 	if raw == "" {
 		raw = attrStr(b.Attrs, "text")
 	}

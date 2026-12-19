@@ -231,8 +231,45 @@ defmodule Mix.Tasks.Barkpark.PortableDoc.GenPdParity do
           " end"
     },
     # ── prose / typographic roles ──────────────────────────────────────────────
-    "heading" => %{"type" => "heading", "level" => 2, "text" => "The render path"},
-    "eyebrow" => %{"type" => "eyebrow", "text" => "Dispatches"},
+    # The fence-type inputs below (heading, eyebrow, paragraph, pullquote, list,
+    # callout, code, table, stat, stats, heatmap, chart) fill every key the
+    # PortableDoc HTML, Markdown and text renderers read on them (portable-doc's
+    # golden-reads test). Each inline run carries a marked leaf and a
+    # `paragraph` wrapper (Inline.unwrap_block_wrappers/1). One level down, in
+    # link children and table cells, a leaf holds `"content" => []`: no
+    # renderer unwraps an empty list, so the read key is filled without a new
+    # node level whose own keys would then be read. A link child's `marks` is
+    # empty too: the TUI styles a link rune by rune, so a styled mark inside one
+    # leaves a raw escape in the pdrender-wasm HTML. Marks are MAPS keyed by
+    # "type" (Inline.apply_mark/3), not bare strings. The paragraph keeps both
+    # link shapes, a link MARK (href under attrs) and an inline link NODE, so
+    # the Elixir and JS link output stay equal (task-10ca9c3597695db7).
+    "heading" => %{
+      "type" => "heading",
+      "level" => 2,
+      "content" => [
+        %{"type" => "text", "value" => "The "},
+        %{"type" => "text", "marks" => [%{"type" => "bold"}], "value" => "render"},
+        %{
+          "type" => "paragraph",
+          "content" => [
+            %{"type" => "text", "marks" => [%{"type" => "em"}], "value" => " path"}
+          ]
+        }
+      ]
+    },
+    "eyebrow" => %{
+      "type" => "eyebrow",
+      "content" => [
+        %{"type" => "text", "marks" => [%{"type" => "em"}], "value" => "Dispatches"},
+        %{
+          "type" => "paragraph",
+          "content" => [
+            %{"type" => "text", "marks" => [%{"type" => "bold"}], "value" => " weekly"}
+          ]
+        }
+      ]
+    },
     "byline" => %{"type" => "byline", "items" => ["Jane Rae", "2026-07-16"]},
     # The reader-synthesised pre-gate badge (#17199). NEVER stored: it is minted
     # by `Content.Papers.PreGateRegister.badge_block/1` on the way into the reader
@@ -259,44 +296,89 @@ defmodule Mix.Tasks.Barkpark.PortableDoc.GenPdParity do
       "type" => "paragraph",
       "content" => [
         %{"type" => "text", "value" => "A body paragraph with "},
-        # Marks are MAPS keyed by "type" (Inline.apply_mark/3) — NOT bare strings.
-        # A string mark hits the unknown-mark passthrough and emits no <span>, so
-        # this fixture would silently NOT exercise D4 inline marks.
-        %{"type" => "text", "value" => "bold emphasis", "marks" => [%{"type" => "bold"}]},
+        %{"type" => "text", "marks" => [%{"type" => "bold"}], "value" => "bold emphasis"},
         %{"type" => "text", "value" => " inside it, "},
-        # Both link shapes (a link MARK and an inline link NODE): pins that the
-        # Elixir and JS link output stay byte-equal (task-10ca9c3597695db7).
         %{
           "type" => "text",
-          "value" => "a marked link",
-          "marks" => [%{"type" => "link", "href" => "https://example.com/mark"}]
+          "marks" => [
+            %{
+              "type" => "link",
+              "attrs" => %{"href" => "https://example.com/mark", "title" => "A marked link"}
+            }
+          ],
+          "value" => "a marked link"
         },
         %{"type" => "text", "value" => " and "},
         %{
           "type" => "link",
-          "href" => "https://example.com/node",
-          "children" => [%{"type" => "text", "value" => "a link node"}]
+          "children" => [
+            %{"type" => "text", "value" => "a link node", "marks" => []},
+            %{"type" => "text", "value" => " here", "content" => []}
+          ],
+          "href" => "https://example.com/node"
+        },
+        %{
+          "type" => "paragraph",
+          "content" => [
+            %{
+              "type" => "text",
+              "marks" => [%{"type" => "em"}],
+              "value" => ", then a wrapped run"
+            }
+          ]
         },
         %{"type" => "text", "value" => "."}
       ]
     },
     "pullquote" => %{
       "type" => "pullquote",
-      "content" => [%{"type" => "text", "value" => "The best interface is no interface."}]
+      "content" => [
+        %{"type" => "text", "value" => "The best interface is "},
+        %{"type" => "text", "marks" => [%{"type" => "em"}], "value" => "no"},
+        %{
+          "type" => "paragraph",
+          "content" => [
+            %{"type" => "text", "marks" => [%{"type" => "bold"}], "value" => " interface."}
+          ]
+        }
+      ]
     },
     "list" => %{
       "type" => "list",
-      "ordered" => false,
+      "ordered" => true,
+      "start" => 3,
+      "task" => false,
       "items" => [
-        [%{"type" => "text", "value" => "First point"}],
-        [%{"type" => "text", "value" => "Second point"}]
+        [
+          %{"type" => "text", "value" => "First "},
+          %{"type" => "text", "marks" => [%{"type" => "bold"}], "value" => "point"}
+        ],
+        [
+          %{
+            "type" => "paragraph",
+            "content" => [
+              %{"type" => "text", "marks" => [%{"type" => "em"}], "value" => "Second point"}
+            ]
+          }
+        ]
       ]
     },
     "callout" => %{
       "type" => "callout",
       "tone" => "warn",
       "title" => "Heads up",
-      "content" => [%{"type" => "text", "value" => "This is a warning callout body."}]
+      "collapsible" => true,
+      "collapsed" => false,
+      "content" => [
+        %{"type" => "text", "value" => "This is a "},
+        %{"type" => "text", "marks" => [%{"type" => "bold"}], "value" => "warning"},
+        %{
+          "type" => "paragraph",
+          "content" => [
+            %{"type" => "text", "marks" => [%{"type" => "em"}], "value" => " callout body."}
+          ]
+        }
+      ]
     },
     "action" => %{
       "type" => "action",
@@ -330,7 +412,12 @@ defmodule Mix.Tasks.Barkpark.PortableDoc.GenPdParity do
         "content" => [%{"type" => "text", "value" => "The figure body."}]
       }
     },
-    "code" => %{"type" => "code", "value" => "def hello do\n  :world\nend"},
+    "code" => %{
+      "type" => "code",
+      "lang" => "elixir",
+      "emphasis" => [%{"from" => 2, "to" => 2, "tone" => "fixed"}],
+      "value" => "def hello do\n  :world\nend"
+    },
     "image" => %{
       "type" => "image",
       "src" => "https://cdn.example.com/cover.png",
@@ -342,17 +429,19 @@ defmodule Mix.Tasks.Barkpark.PortableDoc.GenPdParity do
     # ── tables / sheet ─────────────────────────────────────────────────────────
     "table" => %{
       "type" => "table",
+      "columns" => ["Surface", "Renderer"],
+      "spans" => [],
       "head" => [
-        [%{"type" => "text", "value" => "Surface"}],
-        [%{"type" => "text", "value" => "Renderer"}]
+        [%{"type" => "text", "marks" => [%{"type" => "bold"}], "value" => "Surface"}],
+        [%{"type" => "text", "value" => "Renderer", "content" => []}]
       ],
       "rows" => [
         [
           [%{"type" => "text", "value" => "Phoenix"}],
-          [%{"type" => "text", "value" => "Elixir"}]
+          [%{"type" => "text", "marks" => [%{"type" => "em"}], "value" => "Elixir"}]
         ],
         [
-          [%{"type" => "text", "value" => "Next"}],
+          [%{"type" => "text", "value" => "Next", "content" => []}],
           [%{"type" => "text", "value" => "React"}]
         ]
       ]
@@ -451,26 +540,32 @@ defmodule Mix.Tasks.Barkpark.PortableDoc.GenPdParity do
     # ── data-viz slate (alias pair: stat-grid + stats) ─────────────────────────
     "stat" => %{
       "type" => "stat",
-      "value" => "71",
-      "denom" => "118",
-      "unit" => "blokker",
-      "label" => "Blocks covered",
       "body" => "Hver blokk består sine egne mekaniske porter.",
+      "denom" => "118",
+      "dots" => %{"of" => 10, "on" => 2},
+      "label" => "Blocks covered",
       "max" => 118,
+      "source" => "commit:591fdcd53",
       "spark" => [3, 5, 8, 13, 21],
-      "dots" => %{"on" => 2, "of" => 10},
-      "source" => "commit:591fdcd53"
+      "unit" => "blokker",
+      "value" => "71",
+      "verdict" => "peace"
     },
     "stats" => %{
       "type" => "stats",
       "sourceDefault" => "paper:scaffy-benchmark",
       "items" => [
-        %{"value" => "42", "label" => "In-scope types"},
+        %{"label" => "In-scope types", "value" => "42"},
         %{
-          "value" => "3",
+          "dots" => %{"of" => 5, "on" => 3},
           "label" => "Renderers",
-          "dots" => %{"on" => 3, "of" => 5},
-          "source" => "task:jdf-bl-historiene"
+          "source" => "task:jdf-bl-historiene",
+          "value" => "3",
+          "denom" => "5",
+          "max" => 5,
+          "unit" => "live",
+          "body" => "Each one proves itself on the pack.",
+          "spark" => [1, 2, 2, 3]
         }
       ]
     },
@@ -483,19 +578,20 @@ defmodule Mix.Tasks.Barkpark.PortableDoc.GenPdParity do
     },
     "heatmap" => %{
       "type" => "heatmap",
-      "cells" => [
-        [0.1, 0.4, 0.9],
-        [0.6, 0.2, 0.5]
-      ]
+      "mode" => "matrix",
+      "max" => 1,
+      "marginals" => true,
+      "values" => true,
+      "rowLabels" => ["Mon", "Tue"],
+      "colLabels" => ["AM", "Noon", "PM"],
+      "cells" => [[0.1, 0.4, 0.9], [0.6, 0.2, 0.5]]
     },
     "chart" => %{
       "type" => "chart",
       "kind" => "line",
       "caption" => "Coverage over time",
-      "series" => [
-        %{"label" => "Covered", "points" => [10, 20, 35, 42]}
-      ],
-      "axes" => %{"xLabels" => ["W1", "W2", "W3", "W4"]}
+      "axes" => %{"xLabels" => ["W1", "W2", "W3", "W4"], "min" => 0, "max" => 50},
+      "series" => [%{"label" => "Covered", "points" => [10, 20, 35, 42]}]
     },
     # route (sport track): a small fixed loop — encoded polyline is DATA, so the
     # golden freezes the projection + marker geometry alongside the meta row.

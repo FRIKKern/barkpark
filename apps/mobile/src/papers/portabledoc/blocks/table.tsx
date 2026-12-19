@@ -89,8 +89,10 @@ function rowCells(row: unknown): unknown[] {
 function asInlineCell(cell: unknown): unknown[] {
   if (isMap(cell) && typeof cell.text === 'string') return [cell.text]
   const content = Array.isArray(cell) ? cell : isMap(cell) && Array.isArray(cell.content) ? cell.content : [cell]
+  // A block wrapper is a node with a NON-EMPTY `content` list, as the Elixir,
+  // web and TUI readers have it; a leaf holding `content: []` keeps its words.
   return content.flatMap((node) =>
-    isMap(node) && Array.isArray(node.content) ? node.content : [node],
+    isMap(node) && Array.isArray(node.content) && node.content.length > 0 ? node.content : [node],
   )
 }
 

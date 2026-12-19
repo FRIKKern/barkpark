@@ -27,10 +27,10 @@
 export const PROSE_GOLDEN: Record<string, string> = {
   // headings / roles
   heading: 'The render path',
-  eyebrow: 'Dispatches',
+  eyebrow: 'Dispatches weekly',
   byline: 'Jane Rae · 2026-07-16',
   // prose runs (marks contribute no text)
-  paragraph: 'A body paragraph with bold emphasis inside it, a marked link and a link node.',
+  paragraph: 'A body paragraph with bold emphasis inside it, a marked link and a link node here, then a wrapped run.',
   ingress: 'A lead paragraph that opens the article.',
   pullquote: 'The best interface is no interface.',
   blockquote: 'The best way to predict the future is to invent it.\n\nAlan Kay',

@@ -297,5 +297,13 @@ export function renderInlineNodes(nodes: unknown, ctx: InlineCtx, depth = 0): Re
   if (typeof nodes === 'string') return nodes
   if (typeof nodes === 'number') return String(nodes)
   if (!Array.isArray(nodes)) return null
-  return nodes.map((n, i) => renderInlineNode(n as Inline, ctx, i, depth))
+  return unwrapBlockWrappers(nodes).map((n, i) => renderInlineNode(n as Inline, ctx, i, depth))
+}
+
+/** A BLOCK wrapper in an inline run (`{type:"paragraph", content:[…]}`, a node
+ * with a NON-EMPTY `content` list) is spliced in as its content, one level, as
+ * `unwrapBlockWrappers` in @barkpark/react's inline.tsx and
+ * `Render.Inline.unwrap_block_wrappers/1` do, so its words are drawn. */
+function unwrapBlockWrappers(nodes: unknown[]): unknown[] {
+  return nodes.flatMap((n) => (isMap(n) && Array.isArray(n.content) && n.content.length > 0 ? n.content : [n]))
 }

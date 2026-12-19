@@ -28,6 +28,17 @@ func TestEyebrowReadsContentFirst(t *testing.T) {
 		t.Fatalf("marks should flatten to plain text, got:\n%q", out)
 	}
 
+	// A block wrapper in the run is spliced in, as the web render does.
+	wrapped := Block{Type: "eyebrow", Attrs: map[string]any{
+		"content": []any{
+			map[string]any{"type": "text", "value": "Dispatches"},
+			map[string]any{"type": "paragraph", "content": []any{map[string]any{"type": "text", "value": " weekly"}}},
+		},
+	}}
+	if out := strings.Join(reg.Render(wrapped, ctx), "\n"); !strings.Contains(out, "D I S P A T C H E S   W E E K L Y") {
+		t.Fatalf("a paragraph wrapper's words should draw, got:\n%q", out)
+	}
+
 	flat := Block{Type: "eyebrow", Attrs: map[string]any{"text": "Dispatches"}}
 	if out := strings.Join(reg.Render(flat, ctx), "\n"); !strings.Contains(out, "D I S P A T C H E S") {
 		t.Fatalf("text-only eyebrow should draw as before, got:\n%q", out)

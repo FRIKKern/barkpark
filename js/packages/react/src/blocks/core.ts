@@ -606,10 +606,15 @@ const MONO = 'ui-monospace,Menlo,monospace'
 // body stopped painting the fill token as the page. The slab's ground and ink
 // ride the `bp-codeblock` class paper-surface.css paints; layout and type stay
 // inline (task-2c5d3da1b7f7db25).
-function codeBlockHtml(value: string, emphasis: EmphasisRange[] = []): string {
+//
+// `lang` rides as `data-lang` only when it is a non-blank string, as
+// Figures.code_lang_attr/1 has it, so a lang-less block stays byte-identical.
+function codeBlockHtml(value: string, emphasis: EmphasisRange[] = [], lang?: unknown): string {
   const escaped = codeBodyHtml(value, emphasis)
+  const trimmed = typeof lang === 'string' ? lang.trim() : ''
+  const langAttr = trimmed === '' ? '' : ` data-lang="${escapeAttr(trimmed)}"`
   return (
-    `<pre class="bp-codeblock" style="border:0;border-radius:var(--bp-codeblock-radius, 0);padding:var(--bp-codeblock-pad, 0.9rem 1.1rem);` +
+    `<pre class="bp-codeblock"${langAttr} style="border:0;border-radius:var(--bp-codeblock-radius, 0);padding:var(--bp-codeblock-pad, 0.9rem 1.1rem);` +
     `margin:var(--bp-codeblock-margin, 1.2rem 0);font-family:var(--paper-font-mono, ${MONO});font-size:var(--bp-codeblock-size, 0.9rem);line-height:var(--bp-codeblock-lh, 1.5);` +
     `overflow-x:auto;white-space:pre">${escaped}</pre>`
   )
@@ -675,7 +680,7 @@ function codeBodyHtml(value: string, emphasis: EmphasisRange[]): string {
 // below takes the same "sourceless block is editor scaffolding" exit.
 const code: Emit = (b) => {
   const source = codeSource(b)
-  return source.trim() === '' ? '' : codeBlockHtml(source, codeEmphasis(b))
+  return source.trim() === '' ? '' : codeBlockHtml(source, codeEmphasis(b), b.lang)
 }
 
 // The `bp-section-divider` classes are the handle the reader shell needs to say

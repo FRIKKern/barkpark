@@ -1,8 +1,8 @@
 {
   "renderer": "editor-canvas",
   "compare": "dom",
-  "pack_stamp": "60b59e526b3caa7738b0e13c3fbe7da61eb25ffbe2d061a815e65e0de3125be8",
-  "ran_at_sha": "d16d73209b67a0c1fa645a4fd9c07de004976861",
+  "pack_stamp": "195edf1c87925eefd3ec70a54a0f115c84e239d0968795b2bf6616bc9642f038",
+  "ran_at_sha": "470cc19d87eb7093ae311bdf41743b291bcc2254",
   "rows": [
     {
       "type": "action",
@@ -33,7 +33,12 @@
     },
     {
       "type": "callout",
-      "status": "pass"
+      "status": "fail",
+      "diff": [
+        "root > details.bp-callout.bp-callout--info[0] > summary.bp-callout__summary[0] > #text[0]: <span> != \"Heads up\"",
+        "root > details.bp-callout.bp-callout--info[0] > div.bp-callout__body[1]: 3 children [#text,strong,span.bp-inline-opaque] != 1 [span]",
+        "root > details.bp-callout.bp-callout--info[0] > div.bp-callout__body[1] > span[0]: \"This is a \" != <span>"
+      ]
     },
     {
       "type": "card",
@@ -54,7 +59,11 @@
     },
     {
       "type": "code",
-      "status": "pass"
+      "status": "fail",
+      "diff": [
+        "root > pre.bp-codeblock[0]: 1 children [#text] != 3 [#text,span.bp-code-em.bp-code-em--fixed,#text]",
+        "root > pre.bp-codeblock[0] > #text[0]: \"def hello do\n  :world\nend\" != \"def hello do\n\""
+      ]
     },
     {
       "type": "columns",
@@ -86,7 +95,12 @@
     },
     {
       "type": "eyebrow",
-      "status": "pass"
+      "status": "fail",
+      "diff": [
+        "root > p.bp-role-eyebrow[0]: class {bp-role-eyebrow is-editor-empty is-empty} != {bp-role-eyebrow}",
+        "root > p.bp-role-eyebrow[0]: attr data-placeholder=\"Add a kicker…\" extra",
+        "root > p.bp-role-eyebrow[0]: 0 children [] != 2 [span,span]"
+      ]
     },
     {
       "type": "figure",
@@ -108,7 +122,18 @@
     },
     {
       "type": "heading",
-      "status": "pass"
+      "status": "fail",
+      "diff": [
+        "root > h2[0] > span[1]: <strong> != <span>",
+        "root > h2[0] > span[2]: class {bp-inline-opaque} != {}",
+        "root > h2[0] > span[2]: attr aria-label=\"paragraph: [paragraph]\" extra",
+        "root > h2[0] > span[2]: attr data-bp-inline-opaque=\"{\"content\":[{\"marks\":[{\"type\":\"em\"}],\"type\":\"text\",\"value\":\" path\"}],\"type\":\"paragraph\"}\" extra",
+        "root > h2[0] > span[2]: attr data-bp-inline-type=\"paragraph\" extra",
+        "root > h2[0] > span[2]: attr data-inline-editable=\"false\" extra",
+        "root > h2[0] > span[2]: attr role=\"img\" extra",
+        "root > h2[0] > span[2]: style font-style=\"italic\" missing",
+        "root > h2[0] > span[2] > #text[0]: \"[paragraph]\" != \"path\""
+      ]
     },
     {
       "type": "heatmap",
@@ -128,7 +153,18 @@
     },
     {
       "type": "list",
-      "status": "pass"
+      "status": "fail",
+      "diff": [
+        "root > ol[0] > li[0] > span[0] > span[1]: <strong> != <span>",
+        "root > ol[0] > li[1] > span[0] > span[0]: class {bp-inline-opaque} != {}",
+        "root > ol[0] > li[1] > span[0] > span[0]: attr aria-label=\"paragraph: [paragraph]\" extra",
+        "root > ol[0] > li[1] > span[0] > span[0]: attr data-bp-inline-opaque=\"{\"content\":[{\"marks\":[{\"type\":\"em\"}],\"type\":\"text\",\"value\":\"Second point\"}],\"type\":\"paragraph\"}\" extra",
+        "root > ol[0] > li[1] > span[0] > span[0]: attr data-bp-inline-type=\"paragraph\" extra",
+        "root > ol[0] > li[1] > span[0] > span[0]: attr data-inline-editable=\"false\" extra",
+        "root > ol[0] > li[1] > span[0] > span[0]: attr role=\"img\" extra",
+        "root > ol[0] > li[1] > span[0] > span[0]: style font-style=\"italic\" missing",
+        "root > ol[0] > li[1] > span[0] > span[0] > #text[0]: \"[paragraph]\" != \"Second point\""
+      ]
     },
     {
       "type": "note",
@@ -140,7 +176,17 @@
     },
     {
       "type": "paragraph",
-      "status": "pass"
+      "status": "fail",
+      "diff": [
+        "root > p[0] > span[6]: class {bp-inline-opaque} != {}",
+        "root > p[0] > span[6]: attr aria-label=\"paragraph: [paragraph]\" extra",
+        "root > p[0] > span[6]: attr data-bp-inline-opaque=\"{\"content\":[{\"marks\":[{\"type\":\"em\"}],\"type\":\"text\",\"value\":\", then a wrapped run\"}],\"type\":\"paragraph\"}\" extra",
+        "root > p[0] > span[6]: attr data-bp-inline-type=\"paragraph\" extra",
+        "root > p[0] > span[6]: attr data-inline-editable=\"false\" extra",
+        "root > p[0] > span[6]: attr role=\"img\" extra",
+        "root > p[0] > span[6]: style font-style=\"italic\" missing",
+        "root > p[0] > span[6] > #text[0]: \"[paragraph]\" != \", then a wrapped run\""
+      ]
     },
     {
       "type": "pipeline",
@@ -148,7 +194,18 @@
     },
     {
       "type": "pullquote",
-      "status": "pass"
+      "status": "fail",
+      "diff": [
+        "root > p.bp-role-pullquote[0] > span[1]: <em> != <span>",
+        "root > p.bp-role-pullquote[0] > span[2]: class {bp-inline-opaque} != {}",
+        "root > p.bp-role-pullquote[0] > span[2]: attr aria-label=\"paragraph: [paragraph]\" extra",
+        "root > p.bp-role-pullquote[0] > span[2]: attr data-bp-inline-opaque=\"{\"content\":[{\"marks\":[{\"type\":\"bold\"}],\"type\":\"text\",\"value\":\" interface.\"}],\"type\":\"paragraph\"}\" extra",
+        "root > p.bp-role-pullquote[0] > span[2]: attr data-bp-inline-type=\"paragraph\" extra",
+        "root > p.bp-role-pullquote[0] > span[2]: attr data-inline-editable=\"false\" extra",
+        "root > p.bp-role-pullquote[0] > span[2]: attr role=\"img\" extra",
+        "root > p.bp-role-pullquote[0] > span[2]: style font-weight=\"bold\" missing",
+        "root > p.bp-role-pullquote[0] > span[2] > #text[0]: \"[paragraph]\" != \"interface.\""
+      ]
     },
     {
       "type": "section",
@@ -176,7 +233,7 @@
     },
     {
       "type": "table",
-      "status": "pass"
+      "status": "missing"
     },
     {
       "type": "tabs",

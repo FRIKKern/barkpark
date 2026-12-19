@@ -162,9 +162,12 @@ func diffWordsUnordered(actual string, expected []string) []string {
 
 func columnMajorText(actual string) string {
 	lines := strings.Split(actual, "\n")
+	// A column starts on the first line after a gap of three or more spaces; a
+	// cell's own runs (a stat bar, then its "3/5 live") sit closer than that.
 	var starts []int
 	for _, line := range lines {
 		runes := []rune(line)
+		end := 0
 		for i := 0; i < len(runes); {
 			for i < len(runes) && unicode.IsSpace(runes[i]) {
 				i++
@@ -176,9 +179,10 @@ func columnMajorText(actual string) string {
 			for i < len(runes) && !unicode.IsSpace(runes[i]) {
 				i++
 			}
-			if len(starts) == 0 || start-starts[len(starts)-1] >= 3 {
+			if len(starts) == 0 || start-end >= 3 {
 				starts = append(starts, start)
 			}
+			end = i
 		}
 		break
 	}
@@ -291,17 +295,25 @@ func diffFigureWords(actual string, expected []string) []string {
 	return diffWordsFrom(normalizeFigureWords(conformanceWords(actual)), expected)
 }
 
+// diffTrackedEyebrow reads a letter-spaced kicker back as words: letterSpace
+// joins a word's runes with one space and widens a space between words to
+// three, so each run between two-or-more spaces that is all single runes is
+// one word.
 func diffTrackedEyebrow(actual string, expected []string) []string {
-	seen := conformanceWords(actual)
-	allSingle := len(seen) > 1
-	for _, word := range seen {
-		if len([]rune(word)) != 1 {
-			allSingle = false
-			break
+	var seen []string
+	for _, group := range strings.Split(actual, "  ") {
+		words := conformanceWords(group)
+		allSingle := len(words) > 1
+		for _, word := range words {
+			if len([]rune(word)) != 1 {
+				allSingle = false
+				break
+			}
 		}
-	}
-	if allSingle {
-		seen = []string{strings.Join(seen, "")}
+		if allSingle {
+			words = []string{strings.Join(words, "")}
+		}
+		seen = append(seen, words...)
 	}
 	return diffWordsFrom(seen, expected)
 }
@@ -458,7 +470,8 @@ func conformanceRowFor(reg *Registry, c goldenCase) conformanceRow {
 		return conformanceVerdict(c.Type, diff)
 	}
 	if c.Type == "stat-grid" || c.Type == "stats" {
-		return conformanceVerdict(c.Type, diffFigureWords(columnMajorText(text), expected))
+		// A cell's value and denom draw as one run ("3/5"); split on punctuation, as for stat.
+		return conformanceVerdict(c.Type, diffWordsSplitPunctuation(columnMajorText(text), expected))
 	}
 	if c.Type == "columns" {
 		return conformanceVerdict(c.Type, diffWords(columnWiseText(text), expected))
@@ -591,10 +604,16 @@ func TestConformanceWordsSplitPunctuationAndLayoutComparisonCountsDuplicates(t *
 	if diff := diffTrackedEyebrow("D I S P A T C H E S", []string{"dispatches"}); diff != nil {
 		t.Fatalf("tracked eyebrow should remain one semantic word: %v", diff)
 	}
+	if diff := diffTrackedEyebrow("D I S P A T C H E S   W E E K L Y", []string{"dispatches", "weekly"}); diff != nil {
+		t.Fatalf("tracked eyebrow should read each spaced word as one word: %v", diff)
+	}
 	if diff := diffFigureWords("Kilder: task:one", []string{"sources", "task:one"}); diff != nil {
 		t.Fatalf("localized provenance label should match the canonical word: %v", diff)
 	}
 	gridExpected := []string{"5", "today", "3", "target"}
+	if diff := diffWordsSplitPunctuation(columnMajorText("42     ▓▓░░  3/5 live\ntypes  ●●○ 3/5\n       Renderers"), []string{"42", "types", "3", "/5", "live", "renderers"}); diff != nil {
+		t.Fatalf("a cell's bar and value should stay one column: %v", diff)
+	}
 	if diff := diffFigureWords(columnMajorText("5     3\ntoday target"), gridExpected); diff != nil {
 		t.Fatalf("column-major grid should preserve each value/label pair: %v", diff)
 	}

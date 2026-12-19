@@ -2,7 +2,7 @@
 // Copyright 2026 Barkpark contributors
 
 import type { PortableTextBlock, PortableTextNode } from './PortableText'
-import { type Block, str, isMap, asList, codeSource, inlineText, paragraphInline } from './inline'
+import { type Block, str, isMap, asList, codeSource, inlineText, paragraphInline, unwrapBlockWrappers } from './inline'
 import { listChildren, normalizeListItem } from './list-children'
 
 /**
@@ -100,11 +100,18 @@ function joinBlocks(parts: string[], separator = '\n\n'): string {
  * shared fixture api/test/support/fixtures/inline-code-source.json by
  * tests/inline-code-source.parity.test.ts. */
 
+/** An inline run's text with its block wrappers spliced in first
+ * (`{type:"paragraph", content:[…]}` inside the run), as the renderer's
+ * `renderInlineChildren` does, so a wrapped run's words are not dropped. */
+function runText(nodes: unknown): string {
+  return inlineText(Array.isArray(nodes) ? unwrapBlockWrappers(nodes) : nodes)
+}
+
 /** Prose block body: the `content` inline run, or the legacy flat `text`
  * fallback (mirrors the renderer's `paragraphInline`). */
 function proseContent(b: Block): string {
   const content = paragraphInline(b)
-  return typeof content === 'string' ? content : inlineText(content)
+  return typeof content === 'string' ? content : runText(content)
 }
 
 /** A table/list cell: an inline run, a nested block, an UNTYPED authored map
@@ -112,7 +119,7 @@ function proseContent(b: Block): string {
  * renderer reads via `itemInlines`/`cellContent` but this extractor silently
  * dropped: `str(map)` is `''`), or a bare scalar. */
 function cellText(cell: unknown): string {
-  if (Array.isArray(cell)) return inlineText(cell)
+  if (Array.isArray(cell)) return runText(cell)
   if (isMap(cell))
     return typeof cell.type === 'string' ? blockText(cell as Block) : proseContent(cell as Block)
   return str(cell)

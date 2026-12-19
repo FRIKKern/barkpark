@@ -203,9 +203,14 @@ export function diffFigureWords(actualText, expected) {
   return diffWordsFrom(normalizeFigureWords(words(actualText)), expected);
 }
 
+// A letter-spaced kicker joins a word's letters with one space and widens a
+// space between words to three, so each run between two or more spaces that is
+// all single letters is one word.
 export function diffTrackedEyebrow(actualText, expected) {
-  let seen = words(actualText);
-  if (seen.length > 1 && seen.every((word) => [...word].length === 1)) seen = [seen.join("")];
+  const seen = actualText.split(/ {2,}/).flatMap((group) => {
+    const groupWords = words(group);
+    return groupWords.length > 1 && groupWords.every((word) => [...word].length === 1) ? [groupWords.join("")] : groupWords;
+  });
   return diffWordsFrom(seen, expected);
 }
 
@@ -281,10 +286,14 @@ export function pdrenderStructuralVerdict(golden, actualText, renderedInput = go
 
 export function columnMajorText(actualText) {
   const lines = actualText.split("\n");
+  // A column starts on the first line after a gap of three or more spaces; a
+  // cell's own runs (a stat bar, then its "3/5 live") sit closer than that.
   const starts = [];
   for (const line of lines) {
+    let end = 0;
     for (const match of line.matchAll(/\S+/g)) {
-      if (starts.length === 0 || match.index - starts.at(-1) >= 3) starts.push(match.index);
+      if (starts.length === 0 || match.index - end >= 3) starts.push(match.index);
+      end = match.index + match[0].length;
     }
     break;
   }

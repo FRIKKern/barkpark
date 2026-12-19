@@ -10,16 +10,17 @@
 //           tested by internal/pdrender/code_block_lang_parity_test.go
 //   Elixir  api/lib/barkpark/portable_doc/render/compose.ex   code composer (value only)
 //           tested by api/test/barkpark/portable_doc/render/code_block_lang_parity_test.exs
-//   JS      js/packages/react/src/blocks/core.ts  `code` emitter (value only)
+//   JS      js/packages/react/src/blocks/core.ts  `code` emitter (value, lang as data-lang)
 //           tested HERE
 //
-// The language field is `lang`. `language` is a RETIRED alias. Only the Go TUI
-// engine consumes a code-block language at render (naming the chroma lexer), and
-// it reads `lang` alone. The JS `code` emitter renders `str(b.value)` and is
-// language-AGNOSTIC: it reads NEITHER `lang` nor `language`. This leg proves it —
-// a block carrying `lang`, one carrying the retired `language`, and one carrying
-// neither render to IDENTICAL html (every fixture case shares one value). So the
-// SDK can never drift to preferring `language`: there is no branch to drift.
+// The language field is `lang`. `language` is a RETIRED alias. The Go TUI engine
+// reads `lang` to name the chroma lexer. The Elixir `:article` composer and this
+// JS `code` emitter read `lang` for ONE thing (Barkdown plan #27): it rides as a
+// `data-lang` attribute on the <pre>, for the reader's client highlighter. The
+// source is the same either way. This leg proves it: a block carrying `lang`,
+// one carrying the retired `language`, and one carrying neither render to
+// IDENTICAL html once `data-lang` is taken out, and only the `lang` case carries
+// the attribute. So the SDK can never drift to preferring `language`.
 //
 // (`b.language` IS read for the `code-tabs` block — a different block type — in
 // `codeTabEntries`; that is not the standalone `code` block this fixture pins.)
@@ -64,19 +65,25 @@ describe('code-block language-field contract (shared fixture)', () => {
     })
   }
 
-  it('the JS code emitter is language-agnostic: lang / language / neither render identically', () => {
+  it('the JS code emitter reads `lang` only as data-lang; `language` and none render identically', () => {
     // Every case shares one `value`, differing only in the language key (`lang`,
-    // the retired `language`, or none). If the emitter read either key its output
-    // would differ across cases; it does not.
+    // the retired `language`, or none). Beyond data-lang the output is one html.
     const htmls = fixture.cases.map((c) => renderPortableDocument([c.block]))
+    const bare = htmls.map((html) => html.replace(/ data-lang="[^"]*"/g, ''))
     for (const [i, html] of htmls.entries()) {
       const c = fixture.cases[i]
       if (!c) throw new Error(`missing language fixture case ${i}`)
       expect(
-        html,
-        `case ${i} (${c.name}): differs from the lang-bearing case; ` +
-          'the JS code emitter must branch on NEITHER `lang` nor `language`',
-      ).toBe(htmls[0])
+        bare[i],
+        `case ${i} (${c.name}): differs (beyond data-lang) from the first case; ` +
+          'the JS code emitter must branch on NEITHER `lang` nor `language` for its source',
+      ).toBe(bare[0])
+      const lang = (c.block as Record<string, unknown>).lang
+      if (typeof lang === 'string' && lang.trim() !== '') {
+        expect(html, `case ${i} (${c.name}): data-lang expected`).toContain(` data-lang="${lang.trim()}"`)
+      } else {
+        expect(html, `case ${i} (${c.name}): data-lang must not appear`).not.toContain('data-lang')
+      }
     }
   })
 })
