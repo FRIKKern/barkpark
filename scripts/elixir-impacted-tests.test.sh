@@ -16,7 +16,7 @@
 # writer to kill, so every membership test below uses one.
 #
 # §1  fail-safe: which inputs must select ALL
-# §2  narrowing actually happens, and picks the right tests
+# §2  narrowing actually happens, and picks the right tests (§2b-§2d: RULES 3-5)
 # §3  the ALWAYS set: non-empty, derived, and pinned entries exist
 # §4  PAST-DEFECT REPLAY — real merged fixes, replayed through the selector
 # §5  refusals: unknown flags, empty ALWAYS set
@@ -583,6 +583,53 @@ elif [ "$doors_n" -lt $((lib_n / 7)) ]; then
   ok "the door census is $doors_n of $lib_n lib modules (< 15%, so narrowing still buys something)"
 else
   bad "the door census is under 15% of lib" "$doors_n of $lib_n — RULE 4 has eaten the selection"
+fi
+
+echo
+echo "=== §2d  RULE 5 — a test's own @impacted-by marker (the #28450 blind spot)"
+#
+# THE PIN, on the real tree and with no skip: a diff touching only the BPML
+# write wall selects both push-revision tests. Under the rule as it was on
+# 2026-11-23 both lines below fail (a 481-file selection holding neither). If
+# a file here is renamed, these fail rather than skip — move the pin with it.
+bpml_wall="api/lib/barkpark/portable_doc/bpml/write_wall.ex"
+for t in test/barkpark_web/controllers/bulldocs_bpml_push_revision_test.exs \
+         test/barkpark_web/controllers/bulldocs_bpml_push_rev_fence_test.exs; do
+  assert_selects "#28450: a change to only ${bpml_wall#api/} selects $t" "$bpml_wall" "$t"
+done
+assert_selects "#28450: a change to only BpmlView (the push path) selects the push-revision test" \
+  "api/lib/barkpark/content/papers/bpml_view.ex" "test/barkpark_web/controllers/bulldocs_bpml_push_revision_test.exs"
+
+# THE RULE'S SHAPE, on a synthetic tree: a target ending in / is a tree, any
+# other target is one exact file, and a sibling sharing a prefix is not in it.
+mkdir -p "$tmp/api6/lib/widgets/b" "$tmp/api6/test"
+printf 'defmodule Widgets.B.X do\nend\n' >"$tmp/api6/lib/widgets/b/x.ex"
+printf 'defmodule Widgets.Bb do\nend\n' >"$tmp/api6/lib/widgets/bb.ex"
+printf 'defmodule TreeTest do\n  # @impacted-by lib/widgets/b/\nend\n' >"$tmp/api6/test/tree_test.exs"
+printf 'defmodule FileTest do\n  # @impacted-by lib/widgets/bb.ex\nend\n' >"$tmp/api6/test/file_test.exs"
+printf 'defmodule NoneTest do\nend\n' >"$tmp/api6/test/none_test.exs"
+r5() { printf '%s\n' "$1" | BP_IMPACTED_XREF_DIR="$tmp/api6" bash "$SEL" --select 2>/dev/null; }
+r5_tree="$(r5 api/lib/widgets/b/x.ex)"
+r5_file="$(r5 api/lib/widgets/bb.ex)"
+if ! is_all "$r5_tree" && grep -qxF test/tree_test.exs <<<"$r5_tree" \
+   && ! grep -qxF test/file_test.exs <<<"$r5_tree" && ! grep -qxF test/none_test.exs <<<"$r5_tree"; then
+  ok "a tree marker (lib/widgets/b/) selects its test for a file under it, and only that test"
+else
+  bad "a tree marker selects exactly its test" "got: $(printf '%s' "$r5_tree" | tr '\n' ' ')"
+fi
+if ! is_all "$r5_file" && grep -qxF test/file_test.exs <<<"$r5_file" && ! grep -qxF test/tree_test.exs <<<"$r5_file"; then
+  ok "an exact-file marker selects its test, and lib/widgets/bb.ex is not under lib/widgets/b/"
+else
+  bad "an exact-file marker selects exactly its test" "got: $(printf '%s' "$r5_file" | tr '\n' ' ')"
+fi
+# A marker pointing at nothing is a hole; --check-pins names it.
+mkdir -p "$tmp/api7/test"
+printf 'defmodule StaleTest do\n  # @impacted-by lib/gone/\nend\n' >"$tmp/api7/test/stale_test.exs"
+stale_err="$(BP_IMPACTED_XREF_DIR="$tmp/api7" bash "$SEL" --check-pins 2>&1 >/dev/null)"
+if grep -qF "@impacted-by 'lib/gone/'" <<<"$stale_err"; then
+  ok "--check-pins REFUSES an @impacted-by marker whose target is gone"
+else
+  bad "--check-pins REFUSES a stale @impacted-by marker" "stderr did not name it"
 fi
 
 echo

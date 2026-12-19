@@ -11,6 +11,11 @@ defmodule BarkparkWeb.BulldocsBpmlPushRevFenceTest do
   one that only a push wrote. The field-batch rows give the Paper schema a
   block-editor field, `aside`; the shipped Bulldocs schema has none.
   """
+  # The BPML push this file drives over the sync route; see RULE 5 in
+  # scripts/elixir-impacted-tests.sh.
+  # @impacted-by lib/barkpark/portable_doc/bpml/
+  # @impacted-by lib/barkpark/content/papers/bpml_view.ex
+  # @impacted-by lib/barkpark/content/papers/push_revision.ex
   use BarkparkWeb.ConnCase, async: false
 
   import Ecto.Query

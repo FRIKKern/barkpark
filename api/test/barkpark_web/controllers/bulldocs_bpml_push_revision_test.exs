@@ -7,6 +7,10 @@ defmodule BarkparkWeb.BulldocsBpmlPushRevisionTest do
   takes the write back with it; the sync route answers that server fault 500
   `internal_error`.
   """
+  # The BPML push this file drives over the sync route; see RULE 5 in
+  # scripts/elixir-impacted-tests.sh.
+  # @impacted-by lib/barkpark/portable_doc/bpml/
+  # @impacted-by lib/barkpark/content/papers/bpml_view.ex
   use BarkparkWeb.ConnCase, async: false
 
   import Ecto.Query
