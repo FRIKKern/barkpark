@@ -16,7 +16,8 @@ defmodule Barkpark.Content.Mutations.FieldFence do
   import Ecto.Query, only: [from: 2]
 
   alias Barkpark.Content
-  alias Barkpark.Content.{Document, DraftId, PatchPath}
+  alias Barkpark.Content.{Document, DraftId, PatchPath, Writer}
+  alias Barkpark.PortableDoc.Projection
   alias Barkpark.Repo
 
   @doc """
@@ -89,16 +90,15 @@ defmodule Barkpark.Content.Mutations.FieldFence do
            Content.get_revision_by_rev(expected, dataset, opts),
          true <- DraftId.published_id(snap_id) == DraftId.published_id(existing.doc_id) do
       now = existing.content || %{}
+      fields = patch_fields(patch, paths)
+      projects? = projects?(existing, fields, now, dataset, opts)
 
       changed =
-        patch_fields(patch, paths, now)
-        |> Enum.reject(fn
-          # The title is a row column as well as a content key.
-          "title" ->
-            same?(snap, now, "title") and revision.title === existing.title
-
-          field ->
-            same?(snap, now, field)
+        fields
+        |> projected_fields(projects?, patch, snap, now)
+        |> Enum.reject(fn field ->
+          same_field?(snap, now, field, revision, existing) and
+            (not projects? or same_binding?(snap, now, field))
         end)
         |> Enum.sort()
 
@@ -111,13 +111,85 @@ defmodule Barkpark.Content.Mutations.FieldFence do
   defp changed_fields_since(_existing, _patch, _paths, _expected, _dataset, _opts),
     do: :no_snapshot
 
+  # The title is a row column as well as a content key.
+  defp same_field?(snap, now, "title", revision, existing),
+    do: same?(snap, now, "title") and revision.title === existing.title
+
+  defp same_field?(snap, now, field, _revision, _existing), do: same?(snap, now, field)
+
   # A field missing at one rev is not the same as a `null` one, and `1` is not `1.0`.
   defp same?(snap, now, field), do: Map.fetch(snap, field) === Map.fetch(now, field)
 
+  # Whether the write projects: it carries a top-level block list (the document's, or one
+  # the patch writes) and the schema does not own `blocks` as an ordinary array, the rule
+  # `Writer` re-derives the bound fields by. The schema is only read when there is a list.
+  defp projects?(existing, fields, now, dataset, opts) do
+    (is_list(Map.get(now, "blocks")) or "blocks" in fields) and
+      case Content.resolve_schema(existing.type, dataset, opts) do
+        {:ok, schema} -> not Writer.declares_ordinary_blocks_array?(schema)
+        _no_schema -> true
+      end
+  end
+
+  # A projecting write of `blocks` writes every field a block in it binds, and drops or
+  # rewrites every field a block binds now or did at the snapshot: those fields count as
+  # touched. A bound block is found in the patch at any depth, and so is a `fieldName`
+  # set by path.
+  defp projected_fields(fields, true, patch, snap, now) do
+    if "blocks" in fields do
+      bound = bound_names(snap) ++ bound_names(now) ++ patch_bound_names(patch)
+      Enum.uniq(fields ++ bound)
+    else
+      fields
+    end
+  end
+
+  defp projected_fields(fields, false, _patch, _snap, _now), do: fields
+
+  # A touched field writes through the block bound to it (`BoundFieldSync`), so it reads
+  # that block, and which blocks bind it; the free blocks and other fields' blocks it
+  # does not read. `blocks` itself is compared whole.
+  defp same_binding?(_snap, _now, "blocks"), do: true
+  defp same_binding?(snap, now, field), do: bound_to(snap, field) === bound_to(now, field)
+
+  defp bound_to(content, field),
+    do: for(block <- top_blocks(content), block["fieldName"] == field, do: block)
+
+  defp bound_names(content), do: for(block <- top_blocks(content), do: block["fieldName"])
+
+  defp top_blocks(%{"blocks" => blocks}) when is_list(blocks),
+    do: Enum.filter(blocks, &(is_map(&1) and Projection.bound?(&1)))
+
+  defp top_blocks(_content), do: []
+
+  defp patch_bound_names(patch) do
+    ~w(set setIfMissing insert append prepend)
+    |> Enum.flat_map(&carried_bound_names(Map.get(patch, &1)))
+    |> Enum.uniq()
+  end
+
+  defp carried_bound_names(%{} = map) do
+    own = if Projection.bound?(map), do: [map["fieldName"]], else: []
+
+    by_path =
+      for {key, name} <- map,
+          is_binary(key) and is_binary(name) and name != "",
+          String.ends_with?(key, "fieldName"),
+          do: name
+
+    own ++ by_path ++ Enum.flat_map(Map.values(map), &carried_bound_names/1)
+  end
+
+  defp carried_bound_names(list) when is_list(list),
+    do: Enum.flat_map(list, &carried_bound_names/1)
+
+  defp carried_bound_names(_value), do: []
+
   # The top-level fields a patch reads or writes: the roots of its paths (the keys of
   # set/setIfMissing/inc/dec/append/prepend/diffMatchPatch, the paths it unsets or inserts
-  # at), and on a document with a block list, `blocks` too (a bound field writes through
-  # it). A `diffMatchPatch` path counts (task-7eaa54459d6c72a5): its hunks were cut from
+  # at). On a document whose block list projects, a touched field also reads the block
+  # bound to it, and a write of `blocks` the fields its blocks bind (`projected_fields/5`,
+  # `same_binding?/3`). A `diffMatchPatch` path counts (task-7eaa54459d6c72a5): its hunks were cut from
   # the text at `ifRevisionID`, and fuzzy context can land them inside a later rewrite of
   # that span. A caller who wants the merge sends it without the fence. `append` and
   # `prepend` write their key as it is spelled, dots and all (`"meta.tags"` is a key, not a
@@ -125,10 +197,9 @@ defmodule Barkpark.Content.Mutations.FieldFence do
   # `meta.lang` does not touch it. `paths` lists each op's keys once, so taking the
   # literal keys out once each leaves a path op on the same spelling (a `set` of
   # `"meta.tags"`, which does write into `meta`) rooted as before.
-  defp patch_fields(patch, paths, content) do
-    blocks = if Map.has_key?(content, "blocks"), do: ["blocks"], else: []
+  defp patch_fields(patch, paths) do
     literal = Enum.flat_map(["append", "prepend"], &literal_keys(patch[&1]))
-    Enum.uniq(Enum.map(paths -- literal, &PatchPath.root/1) ++ literal ++ blocks)
+    Enum.uniq(Enum.map(paths -- literal, &PatchPath.root/1) ++ literal)
   end
 
   defp literal_keys(%{} = fields), do: fields |> Map.keys() |> Enum.filter(&is_binary/1)

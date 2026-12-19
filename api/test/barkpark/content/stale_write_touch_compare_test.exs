@@ -506,6 +506,108 @@ defmodule Barkpark.Content.StaleWriteTouchCompareTest do
       assert hd(block(after_write, "p1")["content"])["value"] == "one by me"
       assert bytes(block(after_write, "p2")) == bytes(block(concurrent, "p2"))
     end
+
+    # A remove and a patch that writes the removed block back as a container's child is a
+    # move too. Another editor moved p2 to the front since r0; the stale pair would take
+    # it from there and put it in s1, undoing their move.
+    test "a remove-block and a patch-block writing that block into a container is refused when another editor moved it",
+         %{scope: scope, id: id, r0: r0} do
+      to_front = %{"op" => "move-block", "id" => "p2", "after" => nil}
+      {:ok, _} = block_ops(id, [to_front], scope, [])
+      concurrent = doc!(id, scope)
+
+      nest = %{
+        "op" => "patch-block",
+        "id" => "s1",
+        "patch" => %{"blocks" => [para("a", "a"), para("b", "b"), para("p2", "two")]}
+      }
+
+      assert {:error, {:rev_mismatch, _}} =
+               block_ops(id, [op({:remove, "p2"}), nest], scope, if_rev: r0, fence: :blocks)
+
+      assert_unwritten(id, scope, concurrent)
+    end
+
+    # The cell a block sits in is part of what a move reads. Another editor swapped the two
+    # columns; a stale remove of x and insert after b would put x back in the first column.
+    test "a remove-block and insert-after is refused when another editor swapped the columns",
+         %{scope: scope, id: id} do
+      left = [para("ga", "a"), para("gx", "x")]
+      right = [para("gb", "b"), para("gy", "y")]
+      with_grid = fn cells -> blocks_of(doc!(id, scope)) ++ [grid(cells)] end
+
+      mutate!(set_patch(id, %{"description" => %{"blocks" => with_grid.([left, right])}}), scope)
+      r1 = doc!(id, scope).rev
+
+      swapped =
+        Enum.map(
+          blocks_of(doc!(id, scope)),
+          &if(&1["id"] == "grid", do: grid([right, left]), else: &1)
+        )
+
+      mutate!(set_patch(id, %{"description" => %{"blocks" => swapped}}), scope)
+      concurrent = doc!(id, scope)
+
+      assert block(concurrent, "grid")["columns"] |> Enum.map(&Enum.map(&1, fn b -> b["id"] end)) ==
+               [["gb", "gy"], ["ga", "gx"]]
+
+      ops = [
+        op({:remove, "gx"}),
+        %{"op" => "insert-after", "afterId" => "gb", "block" => para("gx", "x")}
+      ]
+
+      assert {:error, {:rev_mismatch, _}} = block_ops(id, ops, scope, if_rev: r1, fence: :blocks)
+
+      assert_unwritten(id, scope, concurrent)
+    end
+  end
+
+  describe "Mutations, fence: fields — a document whose block list projects into fields" do
+    # `blocks` at the top of a document projects: a bound block writes its field. A stale
+    # `set.blocks` that binds a block to `excerpt` writes `excerpt`, so it reads it.
+    test "a set of blocks binding a block to a field is refused when another editor wrote that field",
+         %{scope: scope} do
+      {pid, r0} = projected_doc!(scope, [free("f1", "one")])
+      mutate!(set_patch(pid, %{"excerpt" => "theirs"}), scope)
+      concurrent = doc!(pid, scope)
+      assert concurrent.content["excerpt"] == "theirs"
+
+      blocks = [free("f1", "one"), bound("bx", "excerpt", "mine")]
+
+      assert {:error, {:field_conflict, %{fields: fields}}} =
+               Content.apply_mutations(
+                 stale(pid, %{"set" => %{"blocks" => blocks}}, r0),
+                 @dataset,
+                 scope
+               )
+
+      assert "excerpt" in fields
+      assert_unwritten(pid, scope, concurrent)
+    end
+
+    # No block binds `note`, so a write to `note` does not read the free paragraphs.
+    test "a set of a field no block binds applies over another editor's free paragraph edit",
+         %{scope: scope} do
+      {pid, r0} = projected_doc!(scope, [free("f1", "one"), free("f2", "two")])
+
+      mutate!(
+        set_patch(pid, %{"blocks" => [free("f1", "one by them"), free("f2", "two")]}),
+        scope
+      )
+
+      concurrent = doc!(pid, scope)
+
+      assert {:ok, _} =
+               Content.apply_mutations(
+                 stale(pid, %{"set" => %{"note" => "mine"}}, r0),
+                 @dataset,
+                 scope
+               )
+
+      after_write = doc!(pid, scope)
+      assert after_write.content["note"] == "mine"
+      assert bytes(after_write.content["blocks"]) == bytes(concurrent.content["blocks"])
+    end
   end
 
   describe "Mutations, fence: fields — what counts as a changed field" do
@@ -619,4 +721,28 @@ defmodule Barkpark.Content.StaleWriteTouchCompareTest do
     do: assert(top_ids(doc) == ["p1", "p3", "p2", "cols", "fig", "s1"])
 
   defp top_ids(doc), do: Enum.map(blocks_of(doc), & &1["id"])
+
+  # A document of this type with a block list at its top, which projects into fields.
+  defp projected_doc!(scope, blocks) do
+    pid = "swp-#{System.unique_integer([:positive])}"
+
+    doc = %{
+      "_id" => "drafts." <> pid,
+      "_type" => @type_name,
+      "title" => "T",
+      "excerpt" => "E",
+      "note" => "N",
+      "blocks" => blocks
+    }
+
+    mutate!([%{"createOrReplace" => doc}], scope)
+    {pid, doc!(pid, scope).rev}
+  end
+
+  defp free(id, text), do: para(id, text)
+
+  defp grid(cells), do: %{"id" => "grid", "type" => "columns", "columns" => cells}
+
+  defp bound(id, field, value),
+    do: %{"id" => id, "type" => "field-string", "fieldName" => field, "value" => value}
 end
