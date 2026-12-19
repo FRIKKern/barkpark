@@ -18,6 +18,7 @@ defmodule BarkparkWeb.Studio.DeskBulkSelectTest do
   alias Barkpark.Content
   alias Barkpark.Tenancy
   alias BarkparkWeb.Studio.Desk.Bulk
+  alias BarkparkWeb.Studio.Desk.DocDialog
 
   @dataset "production"
   @list ~s([data-pane-index="1"])
@@ -127,16 +128,6 @@ defmodule BarkparkWeb.Studio.DeskBulkSelectTest do
     render(c.view)
   end
 
-  # Calls waiting in `pid`'s mailbox, not yet handled, whose request matches.
-  defp waiting(pid, request?) do
-    {:messages, queue} = Process.info(pid, :messages)
-
-    Enum.count(queue, fn
-      {:"$gen_call", _from, request} -> request?.(request)
-      _other -> false
-    end)
-  end
-
   defp eventually(fun), do: Enum.any?(1..300, fn _ -> fun.() or (Process.sleep(10) && false) end)
 
   test "List options offers Select documents; the ticks are out of reach until it is picked", c do
@@ -225,28 +216,30 @@ defmodule BarkparkWeb.Studio.DeskBulkSelectTest do
     for id <- [a, b], do: tick(c, id)
 
     # Who refers is read in a task; a confirm sent before it lands does nothing.
-    # Sent after the click returned, the confirm raced that task, and lost
-    # wherever the read is quick (every plugin off). So the page is held while
-    # the click waits on it and the confirm queues behind the click: on release
-    # the test client sends both back to back, before the task's first read.
-    :ok = :sys.suspend(c.view.pid)
+    # The test holds that read until the early confirm is answered, so the
+    # dialog is still looking when it comes.
+    test = self()
 
-    ask =
-      Task.async(fn ->
-        c.view |> element(~s(#{@bar} button), "Unpublish selected") |> render_click()
-      end)
+    Application.put_env(:barkpark, :desk_bulk_refs_fun, fn ids, reader ->
+      send(test, {:refs_held, self()})
+      receive do: (:release -> :ok)
+      DocDialog.rows_for(ids, reader)
+    end)
 
-    assert eventually(fn -> waiting(c.view.pid, &match?({_, :ping}, &1)) == 1 end)
+    on_exit(fn -> Application.delete_env(:barkpark, :desk_bulk_refs_fun) end)
 
-    early =
-      Task.async(fn ->
-        render_click(c.view, "bulk-unpublish", %{"pane" => c.pane, "confirm" => "true"})
-      end)
-
-    {_ref, _topic, client} = c.view.proxy
-    assert eventually(fn -> waiting(client, &match?({:render_event, _, _, _}, &1)) == 1 end)
-    :ok = :sys.resume(c.view.pid)
-    Task.await_many([ask, early])
+    c.view |> element(~s(#{@bar} button), "Unpublish selected") |> render_click()
+    assert_receive {:refs_held, first}, 5_000
+    assert has_element?(c.view, ~s(#{@dialog} button[disabled]))
+    # The early confirm only asks again (a second read, held too).
+    render_click(c.view, "bulk-unpublish", %{"pane" => c.pane, "confirm" => "true"})
+    assert_receive {:refs_held, second}, 5_000
+    assert has_element?(c.view, ~s(#{@dialog} button[disabled]))
+    assert state(c, a) == {false, true}
+    assert state(c, b) == {true, true}
+    # Released, and not held again: the next ask reads straight away.
+    Application.delete_env(:barkpark, :desk_bulk_refs_fun)
+    for read <- [first, second], do: send(read, :release)
 
     assert has_element?(c.view, ~s(#{@dialog} h2), "Unpublish 2 documents?")
     assert has_element?(c.view, ~s(#{@dialog} button[data-modal-focus]), "Cancel")
