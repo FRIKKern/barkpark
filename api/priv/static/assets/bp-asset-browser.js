@@ -216,8 +216,11 @@
       }
     }
 
+    // The picker's preview needs the bytes' sha1 and the size the asset
+    // document knows (the dataset's own image route names both).
     _hitToDoc(hit) {
       const asset = (hit && hit.asset) || {};
+      const info = asset.fileInfo || {};
       const url = hit.originalUrl || hit.url || "";
       return {
         _id: hit.assetDocId || asset._id || hit.id,
@@ -227,8 +230,11 @@
           url: url,
           thumbUrl: hit.thumbnailUrl || hit.previewUrl || url,
           mimeType: hit.mimeType || "",
-          originalName: hit.originalName || hit.filename || ""
+          originalName: hit.originalName || hit.filename || "",
+          width: info.width,
+          height: info.height
         },
+        sha1: hit.sha1 || null,
         _blobId: hit.id
       };
     }

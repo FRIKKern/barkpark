@@ -2,20 +2,25 @@
 // (bp-media-picker.js chrome="bar", bp-desk-image.js), as the TanStack
 // Studio's ImageInput (J12).
 //
-// THE STORED SHAPE. Sanity's hotspot {x, y, width, height} and crop {top,
-// bottom, left, right} sit on the image object, in the reference shape and
-// in the legacy one; keys the picker does not edit stay; a new image drops
-// both. The image's own fields (alt) are written by `setPart`.
+// THE STORED SHAPE. Sanity's hotspot {_type: "sanity.imageHotspot", x, y,
+// width, height} and crop {_type: "sanity.imageCrop", top, bottom, left,
+// right} sit on the image object, in the reference shape and in the legacy
+// one; keys the picker does not edit stay; a new image drops both. The
+// image's own fields (alt) are written by `setPart`.
 //
 // THE FIELD. A set image shows "Open image edit dialog" beside its "…" when
 // the schema asks for `hotspot`. A move in the page that connects the picker
 // again keeps the image picked since (it used to go back to the empty value
-// it was drawn with).
+// it was drawn with). A library pick previews through the dataset's own
+// image route, as an upload does. A read-only picker (`readonly`, or in a
+// disabled fieldset, as the revision and published views draw their forms)
+// has its button disabled, opens no dialog and writes nothing.
 //
 // THE DIALOG. "Edit hotspot and crop": the hotspot and the crop are sliders;
-// arrows move them by 0.5% of the image, Shift+arrows by 2.5%, and every key
-// press is written. Escape or a press on the backdrop closes it and the focus
-// goes back to its button.
+// arrows move them by 0.5% of the image, Shift+arrows by 2.5%, and a key
+// press or a release is written only when it moved something. Escape or a
+// press on the backdrop closes it and the focus goes back to its button. It
+// closes, writing nothing, once its picker is gone or read-only.
 // An input marked `data-desk-image-part` writes its picker's field.
 //
 // Runs the TRACKED static assets under jsdom.
@@ -37,6 +42,7 @@ globalThis.fetch = async () => ({ ok: false, json: async () => ({}) });
 
 await import("../../priv/static/assets/bp-media-picker.js");
 await import("../../priv/static/assets/bp-desk-image.js");
+await import("../../priv/static/assets/bp-asset-browser.js");
 const hook = window.__bpMediaPickerTestHook;
 const desk = window.BarkparkDeskImage;
 assert.ok(hook && desk, "both scripts define their globals");
@@ -61,6 +67,11 @@ const crop = { top: 0.1, bottom: 0, left: 0.02, right: 0.18 };
 const out = JSON.parse(hook.serializeAssetRefValue({ assetRef: REF, source: stored, alt: "A sun", focalX: 0.4, focalY: 0.45, hotspot, crop }));
 assert.deepEqual(out.hotspot, { _type: "sanity.imageHotspot", ...hotspot }, "the hotspot is written as Sanity stores it, its _type kept");
 assert.deepEqual(out.crop, { _type: "sanity.imageCrop", ...crop }, "and the crop");
+// An image with no hotspot or crop yet: the first ones carry their _type too.
+const bare = { _type: "image", asset: { _type: "reference", _ref: REF } };
+const first = JSON.parse(hook.serializeAssetRefValue({ assetRef: REF, source: bare, focalX: 0.4, focalY: 0.45, hotspot, crop }));
+assert.deepEqual(first.hotspot, { _type: "sanity.imageHotspot", ...hotspot }, "a first hotspot is stored with Sanity's _type");
+assert.deepEqual(first.crop, { _type: "sanity.imageCrop", ...crop }, "a first crop is stored with Sanity's _type");
 assert.equal(out.caption, "kept", "a key the picker does not edit stays");
 assert.equal(out.alt, "A sun");
 
@@ -71,7 +82,7 @@ assert.equal(swapped.alt, "A sun", "its alt text stays");
 
 const legacy = JSON.parse(hook.serializeValue("/media/a.png", "a", { alt: "x", hotspot, crop }));
 assert.deepEqual([legacy.url, legacy.assetId, legacy.alt], ["/media/a.png", "a", "x"], "the legacy shape stays legacy");
-assert.deepEqual([legacy.hotspot, legacy.crop], [hotspot, crop], "with the hotspot and crop on it");
+assert.deepEqual([legacy.hotspot, legacy.crop], [{ _type: "sanity.imageHotspot", ...hotspot }, { _type: "sanity.imageCrop", ...crop }], "with the hotspot and crop on it, as Sanity stores them");
 assert.equal(hook.serializeValue("/media/a.png", "", {}), "/media/a.png", "a bare URL still round-trips as a bare URL");
 assert.equal(hook.parseValue(JSON.stringify({ assetId: "a", hotspot: { x: "no" } })).hotspot, undefined, "a malformed hotspot reads as unset");
 
@@ -131,6 +142,17 @@ assert.ok(spot.compareDocumentPosition(rect) & window.Node.DOCUMENT_POSITION_FOL
 assert.ok(dialog.querySelector('[data-handle="hotspotHandle"]') && dialog.querySelector('[data-handle="crop-right"]'), "with the hotspot's handle and the crop's sides");
 
 const key = (el, k, shift = false) => el.dispatchEvent(new window.KeyboardEvent("keydown", { key: k, shiftKey: shift, bubbles: true }));
+// The image has no hotspot or crop: the hotspot is the whole image and the
+// crop is none. An arrow that cannot move either, or a press released where
+// it began, writes nothing.
+const unmoved = changes.length;
+key(spot, "ArrowLeft");
+key(spot, "ArrowUp", true);
+key(rect, "ArrowRight");
+spot.dispatchEvent(new window.MouseEvent("pointerdown", { button: 0, bubbles: true, cancelable: true }));
+window.dispatchEvent(new window.MouseEvent("pointerup", { bubbles: true }));
+assert.equal(changes.length, unmoved, "an arrow or a press that moves nothing writes nothing");
+assert.equal(JSON.parse(picker.value).hotspot, undefined, "so the image keeps no hotspot");
 // The default hotspot covers the whole image: shrink it first, as the mouse does.
 const small = { x: 0.43, y: 0.56, width: 0.36, height: 0.37 };
 picker.setHotspotCrop(small, { top: 0, bottom: 0, left: 0, right: 0.18 });
@@ -146,6 +168,8 @@ assert.ok(Math.abs(keyed.hotspot.x - (small.x - 0.025)) < 1e-6, `left ×5 moves 
 assert.ok(Math.abs(keyed.hotspot.y - (small.y - 0.075)) < 1e-6, `Shift+up ×3 moves 7.5% (${keyed.hotspot.y})`);
 assert.ok(Math.abs(keyed.crop.left - 0.02) < 1e-6 && Math.abs(keyed.crop.right - 0.16) < 1e-6, "right ×4 moves the crop 2%");
 assert.equal(keyed.hotspot.width, small.width, "the keys move, never resize");
+assert.equal(keyed.hotspot._type, "sanity.imageHotspot", "the dialog's hotspot is stored with Sanity's _type");
+assert.equal(keyed.crop._type, "sanity.imageCrop", "and its crop");
 
 document.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
 assert.equal(document.querySelector('[role="dialog"]'), null, "Escape closes it");
@@ -166,6 +190,96 @@ btn.click();
 document.querySelector(".dk-crop-dialog").dispatchEvent(new window.MouseEvent("mousedown", { bubbles: true, cancelable: true }));
 assert.ok(document.querySelector('[role="dialog"]'), "a press inside the dialog keeps it open");
 desk.close();
+
+// The revision view replaces the form under an open dialog: the dialog
+// closes and its keys write nothing.
+btn.click();
+const moving = document.querySelector('[data-handle="hotspot"]');
+const held = changes.length;
+fieldset.disabled = true;
+key(moving, "ArrowLeft");
+assert.equal(changes.length, held, "a key pressed once its picker is read-only writes nothing");
+assert.equal(document.querySelector('[role="dialog"]'), null, "and the dialog is closed");
+fieldset.disabled = false;
+btn.click();
+fieldset.removeChild(picker);
+key(document.querySelector('[data-handle="hotspot"]'), "ArrowLeft");
+assert.equal(document.querySelector('[role="dialog"]'), null, "a dialog whose picker is gone closes too");
+fieldset.appendChild(picker);
+
+// ── A read-only field ───────────────────────────────────────────────────────
+// A locked field (`readonly`) and a form drawn in a disabled fieldset (the
+// revision and published views): the button is disabled, the dialog does not
+// open when asked, and nothing is written.
+for (const [label, lock] of [
+  ["a locked field", (p) => p.setAttribute("readonly", "")],
+  ["a disabled fieldset", (_p, holder) => (holder.disabled = true)],
+]) {
+  const holder = document.createElement("fieldset");
+  holder.className = "field";
+  const p = document.createElement("bp-media-picker");
+  p.id = "lockedImage";
+  p.setAttribute("chrome", "bar");
+  p.setAttribute("hotspot", "");
+  p.setAttribute("value-shape", "asset-ref");
+  p.setAttribute("value", JSON.stringify({ _type: "image", asset: { _type: "reference", _ref: REF } }));
+  lock(p, holder);
+  holder.appendChild(p);
+  document.body.appendChild(holder);
+  const writes = [];
+  p.addEventListener("bp-change", (e) => writes.push(e.detail.value));
+  const b = p.querySelector(".bp-mp-crop");
+  assert.ok(b && b.disabled, `${label}: the dialog's button is disabled`);
+  assert.equal(b.getAttribute("aria-disabled"), "true", `${label}: and says so`);
+  desk.open(p, b);
+  assert.equal(document.querySelector('[role="dialog"]'), null, `${label}: the dialog does not open when asked anyway`);
+  p.setHotspotCrop(small, { top: 0, bottom: 0, left: 0, right: 0.18 });
+  p.setPart("alt", "Typed");
+  assert.deepEqual(writes, [], `${label}: nothing is written`);
+  holder.remove();
+}
+
+// ── A library pick ──────────────────────────────────────────────────────────
+// A pick from "Select" previews through the dataset's own image route (the
+// id the save writes), as an upload does: never the media file's path.
+const sha1 = "b99ad4d7210c7ff5716cd5e9fc4ec61f2f3bb1e4";
+const browser = document.createElement("bp-asset-browser");
+const libraryDetail = (hit) => {
+  const asset = browser._hitToDoc(hit);
+  return { id: asset._id, url: asset.fileInfo.url, title: asset.title, mime: asset.fileInfo.mimeType, asset };
+};
+const hit = (fileInfo) => ({
+  id: "blob-1",
+  assetDocId: "asset-blob-1",
+  url: "/w/acme/p/web/media/files/d/blob-1/sun.png",
+  mimeType: "image/png",
+  sha1,
+  asset: { _id: "asset-blob-1", title: "Sun", fileInfo },
+});
+const pickFrom = async (h, docFileInfo) => {
+  const p = document.createElement("bp-media-picker");
+  p.setAttribute("chrome", "bar");
+  p.setAttribute("value-shape", "asset-ref");
+  p.setAttribute("dataset", "staging");
+  p.setAttribute("scope-prefix", "/w/acme/p/web");
+  document.body.appendChild(p);
+  let opened = null;
+  window.BpAssetBrowser = { ensure: () => ({ open: (o) => (opened = o) }) };
+  const was = globalThis.fetch;
+  globalThis.fetch = async () => ({ ok: true, json: async () => ({ result: { _id: "asset-blob-1", fileInfo: docFileInfo || {} } }) });
+  p.querySelector(".bp-mp-bar-select").click();
+  assert.ok(opened, "Select opens the library");
+  opened.onSelect(libraryDetail(h));
+  for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 0));
+  globalThis.fetch = was;
+  delete window.BpAssetBrowser;
+  const src = p.querySelector("img.bp-mp-preview-img").getAttribute("src");
+  p.remove();
+  return src;
+};
+const scopedSrc = new RegExp("^/w/acme/p/web/images/barkpark/staging/" + sha1 + "-640x400\\.png\\?w=800");
+assert.match(await pickFrom(hit({ url: "/w/acme/p/web/media/files/d/blob-1/sun.png", mimeType: "image/png", width: 640, height: 400 })), scopedSrc, "a library pick previews through the dataset-scoped route");
+assert.match(await pickFrom(hit({ url: "/w/acme/p/web/media/files/d/blob-1/sun.png", mimeType: "image/png" }), { width: 640, height: 400 }), scopedSrc, "and so does one whose size the asset document gives later");
 
 // The geometry keeps the hotspot inside the crop.
 const g = desk.geometry;

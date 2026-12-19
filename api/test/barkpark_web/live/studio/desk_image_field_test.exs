@@ -324,6 +324,86 @@ defmodule BarkparkWeb.Studio.DeskImageFieldTest do
     assert image(c) in [nil, ""]
   end
 
+  describe "an image locked by its readOnly condition" do
+    # Locked while `stage` is "done". A non-admin editor, as the server's
+    # write rule refuses theirs (`ReadOnlyFields`).
+    setup %{conn: conn} do
+      n = System.unique_integer([:positive])
+      type = "imglock_#{n}"
+
+      {:ok, _} =
+        Content.upsert_schema(
+          %{
+            "name" => type,
+            "title" => "Locked image #{n}",
+            "visibility" => "public",
+            "fields" => [
+              %{"name" => "title", "title" => "Title", "type" => "string"},
+              %{"name" => "stage", "title" => "Stage", "type" => "string"},
+              %{
+                "name" => "mainImage",
+                "title" => "Main image",
+                "type" => "image",
+                "options" => %{"hotspot" => true},
+                "readOnly" => %{"field" => "stage", "operator" => "eq", "value" => "done"},
+                "fields" => [
+                  %{"name" => "alt", "title" => "Alternative text", "type" => "string"}
+                ]
+              }
+            ]
+          },
+          @dataset
+        )
+
+      image = %{"_type" => "image", "alt" => "Kept"}
+      id = "imglock-#{n}"
+
+      {:ok, _} =
+        Content.create_document(
+          type,
+          %{"doc_id" => id, "title" => "Here", "stage" => "done", "mainImage" => image},
+          @dataset
+        )
+
+      raw = "desk-imglock-" <> Ecto.UUID.generate()
+
+      {:ok, _} =
+        Auth.create_token(
+          raw,
+          "desk-imglock",
+          @dataset,
+          ~w(read write),
+          Tenancy.get_default_workspace().id
+        )
+
+      {:ok,
+       conn: Plug.Test.init_test_session(conn, %{"api_token" => raw}),
+       type: type,
+       id: id,
+       image: image}
+    end
+
+    test "draws no picker, so no dialog opener, and a hotspot posted anyway is refused", c do
+      {:ok, view, _html} = live(c.conn, "#{c.scope}/_desk/#{c.type};#{c.id}")
+      render_async(view, 5_000)
+      assert eventually(fn -> has_element?(view, ~s([data-readonly-field="mainImage"])) end)
+      refute has_element?(view, "bp-media-picker")
+      refute has_element?(view, "[data-desk-image-part]")
+
+      framed =
+        Map.put(c.image, "hotspot", %{
+          "_type" => "sanity.imageHotspot",
+          "x" => 0.2,
+          "y" => 0.3,
+          "width" => 0.4,
+          "height" => 0.4
+        })
+
+      save(view, c, %{"mainImage" => Jason.encode!(framed)})
+      assert image(c) == c.image
+    end
+  end
+
   defp strings(html) do
     [_, raw] = Regex.run(~r/data-strings="([^"]*)"/, html)
 

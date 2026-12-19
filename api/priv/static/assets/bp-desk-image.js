@@ -7,10 +7,14 @@
 // either, resizes the hotspot by its handle and pulls the crop's sides; the
 // ellipse and the rectangle are focusable sliders (the hotspot first) whose
 // arrows move them by 0.5% of the image, with Shift by 2.5%. The hotspot is
-// kept inside the crop. Each release and each key press is written: the
-// picker puts both on the image object (`setHotspotCrop`) and its hidden
-// input saves them as any other edit of the field, so the form's own guards
-// hold (the revision view's refusal, the document's mark). The dialog covers
+// kept inside the crop. A release or a key press that moved either is
+// written; one that moved nothing (an arrow against the image's edge, a press
+// released where it began) is not: the picker puts both on the image object
+// (`setHotspotCrop`) and its hidden input saves them as any other edit of the
+// field, so the form's own guards hold (the revision view's refusal, the
+// document's mark). A read-only picker (`isReadOnly`: a locked field, a
+// disabled fieldset) opens no dialog, and an open one closes, writing
+// nothing, once its picker is gone or read-only. The dialog covers
 // the form only, as Sanity's: the footer stays as it is. Tab stays inside;
 // Escape, the close button or a click beside it closes it, and the focus goes
 // back to the button that opened it.
@@ -103,8 +107,15 @@
   var pct = function (v) { return Math.round(v * 100) + "%"; };
   var fill = function (text, vars) { return String(text).replace(/%\{(\w+)\}/g, function (m, k) { return k in vars ? vars[k] : m; }); };
 
+  var readOnly = function (picker) { return typeof picker.isReadOnly === "function" && picker.isReadOnly(); };
+  var same = function (a, b) {
+    for (var k in a) if (a[k] !== b[k]) return false;
+    return true;
+  };
+
   function openDialog(picker, opener) {
     if (open) close(false);
+    if (readOnly(picker)) return;
     var t = function (k, fallback) { return typeof picker._t === "function" ? picker._t(k, fallback) : fallback; };
     var start = picker.hotspotCrop();
     var s = { picker: picker, opener: opener, h: start.hotspot, c: start.crop, natural: null, dragging: null, unit: 1 };
@@ -208,7 +219,13 @@
       });
     }
 
-    var write = function () { picker.setHotspotCrop(s.h, s.c); };
+    // Written only when something moved, and only while the picker can take
+    // it: one that left the page or became read-only closes the dialog.
+    var write = function (from) {
+      if (!picker.isConnected || readOnly(picker)) return close(false);
+      if (same(from.h, s.h) && same(from.c, s.c)) return;
+      picker.setHotspotCrop(s.h, s.c);
+    };
     var pointAt = function (e) {
       var r = svg.getBoundingClientRect();
       return { x: (e.clientX - r.left) / r.width, y: (e.clientY - r.top) / r.height };
@@ -233,7 +250,7 @@
           window.removeEventListener("pointerup", up);
           s.dragging = null;
           draw();
-          write();
+          write(from);
         };
         window.addEventListener("pointermove", move);
         window.addEventListener("pointerup", up);
@@ -250,11 +267,12 @@
         var d = step(e.key, e.shiftKey);
         if (!d) return;
         e.preventDefault();
+        var from = { h: s.h, c: s.c };
         var next = keyed(pair[1], s.h, s.c, d);
         s.h = next.h;
         s.c = next.c;
         draw();
-        write();
+        write(from);
       });
     });
 

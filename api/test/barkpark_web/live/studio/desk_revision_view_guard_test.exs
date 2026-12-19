@@ -299,6 +299,13 @@ defmodule BarkparkWeb.Studio.DeskRevisionViewGuardTest do
 
       view = open(c, d, @history <> ",rev=#{d.rev}")
 
+      # The revision draws the image with no picker: no dialog opener, no
+      # field of the image's to type in.
+      revision = "[data-pane-editing] fieldset[data-desk-revision-form]"
+      assert has_element?(view, ~s(#{revision} [data-readonly-field="mainImage"]))
+      refute has_element?(view, "#{revision} bp-media-picker")
+      refute has_element?(view, "#{revision} [data-desk-image-part]")
+
       assert BarkparkWeb.Studio.Desk.RevisionView.refuses?("autosave", %{
                desk_revision: %{form: %{}}
              })

@@ -162,8 +162,8 @@ function bpLqip(v) {
 
 // Sanity's hotspot {x, y, width, height} and crop {top, bottom, left, right}
 // on the image object, fractions of the image (the desk's "Edit hotspot and
-// crop" dialog, bp-desk-image.js). Anything else reads as unset and is never
-// written.
+// crop" dialog, bp-desk-image.js), each with its Sanity `_type`. Anything
+// else reads as unset and is never written.
 const BP_HOTSPOT_KEYS = ["x", "y", "width", "height"];
 const BP_CROP_KEYS = ["top", "bottom", "left", "right"];
 function bpImagePart(v, keys) {
@@ -183,8 +183,8 @@ function bpApplyImageParts(o, m, src) {
   const s = src && typeof src === "object" ? src : {};
   const h = bpImagePart(m && m.hotspot, BP_HOTSPOT_KEYS);
   const c = bpImagePart(m && m.crop, BP_CROP_KEYS);
-  if (h) o.hotspot = Object.assign({}, s.hotspot && typeof s.hotspot === "object" ? s.hotspot : {}, BP_HOTSPOT_KEYS.reduce((a, k) => ((a[k] = h[k]), a), {}));
-  if (c) o.crop = Object.assign({}, s.crop && typeof s.crop === "object" ? s.crop : {}, BP_CROP_KEYS.reduce((a, k) => ((a[k] = c[k]), a), {}));
+  if (h) o.hotspot = Object.assign({ _type: "sanity.imageHotspot" }, s.hotspot && typeof s.hotspot === "object" ? s.hotspot : {}, BP_HOTSPOT_KEYS.reduce((a, k) => ((a[k] = h[k]), a), {}));
+  if (c) o.crop = Object.assign({ _type: "sanity.imageCrop" }, s.crop && typeof s.crop === "object" ? s.crop : {}, BP_CROP_KEYS.reduce((a, k) => ((a[k] = c[k]), a), {}));
   return o;
 }
 
@@ -585,7 +585,7 @@ class BpMediaPicker extends HTMLElement {
   // ── the desk's image parts (bp-desk-image.js) ─────────────────────────────
   // A field of the image object (`alt`, a caption) as typed in its input.
   setPart(name, value) {
-    if (typeof name !== "string" || name === "") return;
+    if (typeof name !== "string" || name === "" || this.isReadOnly()) return;
     const v = typeof value === "string" ? value : "";
     if (name === "alt") this._meta.alt = v;
     else this._meta.parts = Object.assign({}, this._meta.parts, { [name]: v });
@@ -610,6 +610,7 @@ class BpMediaPicker extends HTMLElement {
 
   // The dialog's write: both, as Sanity stores them on the image object.
   setHotspotCrop(hotspot, crop) {
+    if (this.isReadOnly()) return;
     if (!bpImagePart(hotspot, BP_HOTSPOT_KEYS) || !bpImagePart(crop, BP_CROP_KEYS)) return;
     this._meta.hotspot = hotspot;
     this._meta.crop = crop;
@@ -623,6 +624,13 @@ class BpMediaPicker extends HTMLElement {
   dialogImageUrl() {
     const url = this._meta.url || "";
     return url.replace(/\?w=800&fit=max$/, "?w=1600&fit=max");
+  }
+
+  // A field this editor may not change: `readonly`, or drawn in a disabled
+  // fieldset (the desk's revision and published views). Its dialog's button
+  // is disabled and the image's fields and the dialog write nothing.
+  isReadOnly() {
+    return this.hasAttribute("readonly") || !!this.closest("fieldset[disabled]");
   }
 
   _dataset() {
@@ -776,6 +784,7 @@ class BpMediaPicker extends HTMLElement {
       }
       const crop = e.target.closest(".bp-mp-crop");
       if (crop) {
+        if (this.isReadOnly()) return;
         const dialog = window.BarkparkDeskImage;
         if (dialog && typeof dialog.open === "function") dialog.open(this, crop);
         return;
@@ -1231,7 +1240,8 @@ class BpMediaPicker extends HTMLElement {
           // `hotspot`: TanStack's "Edit hotspot and crop" button (its dialog: bp-desk-image.js).
           (this.hasAttribute("hotspot")
             ? '<button type="button" class="bp-mp-crop" aria-label="' + this._attr(this._t("crop_open", "Open image edit dialog")) +
-              '" title="' + this._attr(this._t("crop_title", "Edit hotspot and crop")) + '">' + BP_MP_ICONS.crop + "</button>"
+              '" title="' + this._attr(this._t("crop_title", "Edit hotspot and crop")) + '"' +
+              (this.isReadOnly() ? ' disabled aria-disabled="true"' : "") + ">" + BP_MP_ICONS.crop + "</button>"
             : "") +
           '<button type="button" class="bp-mp-options" aria-haspopup="menu" aria-expanded="false" aria-label="' +
           this._attr(this._t("options_menu", "Open image options menu")) + '">' + BP_MP_ICONS.ellipsis + "</button></div></div>"
@@ -1315,14 +1325,7 @@ class BpMediaPicker extends HTMLElement {
     const keptSource = this._meta.source;
     const keptParts = this._meta.parts || {};
     const refShape = this._isAssetRefShape() && blobId;
-    // The desk's preview of a new upload: the dataset's own Sanity-shaped
-    // image route (the id the save writes), not the media file's path.
-    const ext = bpSanityExt(file.mime || file.mimeType);
-    const w = bpDimension(file.width);
-    const h = bpDimension(file.height);
-    const scoped = this._bar && refShape && /^[0-9a-f]{40}$/.test(file.sha1 || "") && ext && w && h
-      ? bpSanityImageUrl("image-" + file.sha1 + "-" + w + "x" + h + "-" + ext, this._scopePrefix(), this._dataset(), 800)
-      : null;
+    const scoped = refShape ? this._scopedPreview(file, file.width, file.height) : null;
     this._meta = {
       assetRef: refShape ? "asset-" + blobId : "",
       source: keptSource,
@@ -1347,15 +1350,29 @@ class BpMediaPicker extends HTMLElement {
     if (this._altInput) this._altInput.value = this._meta.alt || "";
     this._emit();
     if (this._meta.assetId && (this._meta.width == null || this._meta.height == null)) {
-      this._resolveDimensions(this._meta.assetId);
+      this._resolveDimensions(this._meta.assetId, refShape ? file : null);
     }
+  }
+
+  // The desk's preview of a new upload or library pick: the dataset's own
+  // Sanity-shaped image route (the id the save writes), not the media file's
+  // path. Null until the sha1, the type and the size are known.
+  _scopedPreview(file, width, height) {
+    const ext = bpSanityExt(file.mime || file.mimeType);
+    const w = bpDimension(width);
+    const h = bpDimension(height);
+    return this._bar && /^[0-9a-f]{40}$/.test(file.sha1 || "") && ext && w && h
+      ? bpSanityImageUrl("image-" + file.sha1 + "-" + w + "x" + h + "-" + ext, this._scopePrefix(), this._dataset(), 800)
+      : null;
   }
 
   // Width / height from the asset document's fileInfo when the pick source
   // (library hit, upload receipt) did not carry them. Re-commits and re-emits
-  // so the hidden input — and the draft — hold the dimensions. Silent on any
-  // failure: the server back-fills on save anyway (ImageMetadata).
-  async _resolveDimensions(assetId) {
+  // so the hidden input — and the draft — hold the dimensions, and a pick in
+  // the reference shape (`file`) previews through the scoped route once they
+  // are known. Silent on any failure: the server back-fills on save anyway
+  // (ImageMetadata).
+  async _resolveDimensions(assetId, file) {
     const docId = assetId.startsWith("asset-") ? assetId : "asset-" + assetId;
     const headers = { Accept: "application/json" };
     const tok = this._token();
@@ -1381,6 +1398,11 @@ class BpMediaPicker extends HTMLElement {
       if (w == null || h == null) return;
       this._meta.width = w;
       this._meta.height = h;
+      const scoped = file && this._scopedPreview(file, w, h);
+      if (scoped) {
+        this._meta.url = scoped;
+        this._renderPreview();
+      }
       this._commitValue();
       this._emit();
     } catch (_e) {
@@ -1397,7 +1419,8 @@ class BpMediaPicker extends HTMLElement {
       mime: detail.mime,
       alt: detail.title || "",
       width: fi.width,
-      height: fi.height
+      height: fi.height,
+      sha1: detail.asset && detail.asset.sha1
     });
   }
 
