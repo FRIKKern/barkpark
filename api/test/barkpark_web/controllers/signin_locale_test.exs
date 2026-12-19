@@ -69,11 +69,18 @@ defmodule BarkparkWeb.SigninLocaleTest do
              ~s(<html lang="nb-NO")
   end
 
-  # The slug is echoed back in the form's return_to; the CSRF token and the
-  # script nonce are per request. Neither says whether the workspace exists.
+  # The slug is echoed back only in the return_to field and links; the CSRF
+  # token and the script nonce are per request. Neither says whether the
+  # workspace exists. The slug is masked there and nowhere else, so a slug
+  # leaking into any other part of the page still fails the comparison.
   defp normalize(html, slug) do
+    s = Regex.escape(slug)
+
     html
-    |> String.replace(slug, "SLUG")
+    |> String.replace(~r/(name="return_to"[^>]*value="\/w\/)#{s}(\/)/, "\\1SLUG\\2")
+    |> String.replace(~r/(value="\/w\/)#{s}(\/[^"]*"[^>]*name="return_to")/, "\\1SLUG\\2")
+    |> String.replace(~r/(return_to=%2Fw%2F)#{s}(%2F)/, "\\1SLUG\\2")
+    |> String.replace(~r/(return_to=\/w\/)#{s}(\/)/, "\\1SLUG\\2")
     |> String.replace(~r/(<meta\b[^>]*name="csrf-token"[^>]*content=)"[^"]*"/, "\\1\"X\"")
     |> String.replace(~r/(<meta\b[^>]*content=)"[^"]*"([^>]*name="csrf-token")/, "\\1\"X\"\\2")
     |> String.replace(~r/(name="_csrf_token"[^>]*value=)"[^"]*"/, "\\1\"X\"")
