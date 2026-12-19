@@ -80,6 +80,21 @@ defmodule Barkpark.PortableDoc.BpmlDiffTest do
       new = [block("x"), block("y"), block("z")]
       assert_derives!(old, new)
     end
+
+    # #28401: the insert of a block lifted out of a section waits for the
+    # replace that takes it out, so it never meets its own id still nested.
+    test "a block lifted out of a section in a section to the head replaces that section first" do
+      section = fn id, blocks -> %{"id" => id, "type" => "section", "blocks" => blocks} end
+      old = [block("a"), section.("s1", [section.("s2", [block("s2p"), block("c")])])]
+      new = [block("c"), block("a"), section.("s1", [section.("s2", [block("s2p")])])]
+      {_minted, ops} = assert_derives!(old, new)
+
+      assert [
+               %{"op" => "replace-block", "id" => "s1"},
+               %{"op" => "append-block"},
+               %{"op" => "move-block", "id" => "c", "after" => nil}
+             ] = ops
+    end
   end
 
   describe "mutation storm" do

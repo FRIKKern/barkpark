@@ -14,7 +14,9 @@ defmodule Barkpark.PortableDoc.Bpml.Diff do
   exactly is refused (`{:error, :diff_verification_failed}`), never applied.
   Top-level granularity on purpose: a change inside a section replaces the
   section block wholesale (`replace-block` is total), which keeps the derivation
-  obviously correct at the cost of coarser ops.
+  obviously correct at the cost of coarser ops. A block that leaves a section
+  for the top level is inserted only after the block it left is replaced, so
+  the insert never finds its id still nested (#28401).
   """
 
   alias Barkpark.PortableDoc.BlockIds
@@ -64,8 +66,8 @@ defmodule Barkpark.PortableDoc.Bpml.Diff do
     if old == new do
       {:ok, new, []}
     else
-      ops = removes(old, new) ++ walk(old, new)
-      verify(old, new, ops)
+      {lifts, old_after} = lifts(old, new)
+      verify(old, new, removes(old, new) ++ lifts ++ walk(old_after, new))
     end
   end
 
@@ -111,6 +113,53 @@ defmodule Barkpark.PortableDoc.Bpml.Diff do
     old
     |> Enum.reject(&MapSet.member?(keep, &1[@match_key]))
     |> Enum.map(&%{"op" => "remove-block", "id" => &1[@match_key]})
+  end
+
+  # A kept top-level block that holds, below it, the id of a block the push
+  # puts at the top level is replaced first: Patch refuses an insert whose id
+  # still sits anywhere in the blocks. The walk then reads it as replaced.
+  defp lifts(old, new) do
+    old_top = MapSet.new(old, & &1[@match_key])
+
+    lifted =
+      new
+      |> Enum.map(& &1[@match_key])
+      |> Enum.reject(&MapSet.member?(old_top, &1))
+      |> MapSet.new()
+
+    new_by_id = Map.new(new, &{&1[@match_key], &1})
+
+    lifts? = fn block ->
+      wanted = Map.get(new_by_id, block[@match_key])
+      wanted not in [nil, block] and not MapSet.disjoint?(nested_ids(block), lifted)
+    end
+
+    ops =
+      for block <- old,
+          lifts?.(block),
+          do: %{
+            "op" => "replace-block",
+            "id" => block[@match_key],
+            "block" => new_by_id[block[@match_key]]
+          }
+
+    {ops, Enum.map(old, &if(lifts?.(&1), do: new_by_id[&1[@match_key]], else: &1))}
+  end
+
+  defp nested_ids(%{} = block) do
+    block
+    |> Map.delete(@match_key)
+    |> Map.values()
+    |> nested_ids()
+    |> MapSet.new()
+  end
+
+  defp nested_ids(values) when is_list(values) do
+    Enum.flat_map(values, fn
+      %{} = map -> [map[@match_key] | MapSet.to_list(nested_ids(map))]
+      list when is_list(list) -> nested_ids(list)
+      _ -> []
+    end)
   end
 
   # One pass over the DESIRED list, simulating the working order as ops land:
