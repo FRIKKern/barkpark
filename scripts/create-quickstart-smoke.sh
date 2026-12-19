@@ -84,6 +84,26 @@ print("" if v is None else v)
 ' "$2"
 }
 
+# resp_err <file> → a short, sanitized error code from a JSON response file
+# (.error.code, else .error.message, else a bare string .error; '' otherwise).
+# NEVER print raw response bodies: a review response carries a signed review.
+resp_err() {
+  python3 -c '
+import json,re,sys
+try:
+    d=json.load(open(sys.argv[1]))
+except Exception:
+    print(""); sys.exit(0)
+e=d.get("error") if isinstance(d,dict) else None
+v=""
+if isinstance(e,dict):
+    v=e.get("code") or e.get("message") or ""
+elif isinstance(e,str):
+    v=e
+print(re.sub(r"[^A-Za-z0-9_.:-]+","_",str(v))[:80])
+' "$1" 2>/dev/null
+}
+
 # =================================================================================
 # 1. Ephemeral identity: a throwaway port (NEVER 4000 — concurrent worktrees hold
 #    it), a uniquely-named dev database (dropped on exit — a developer's real
@@ -207,13 +227,15 @@ unset BARKPARK_SERVER 2>/dev/null || true
 # used for next-sanity-site's live-check.mjs). Prints the final publish status.
 publish_reviewed() {
   local type="$1" id="${2#drafts.}" code review
+  python3 -c 'import json,sys; print(json.dumps({"id":sys.argv[1],"type":sys.argv[2]}))' \
+    "$id" "$type" >"$WORK/review_req_${id}.json" || return 1
   code="$(bp_curl_code -sS -m 20 -o "$WORK/review_${id}.json" -X POST \
     "$API_URL/v1/data/publish-review/production" \
     -H "Authorization: Bearer $ADMIN_TOKEN" -H 'Content-Type: application/json' \
-    --data "{\"id\":\"$id\",\"type\":\"$type\"}" 2>/dev/null || echo 000)"
+    --data-binary "@$WORK/review_req_${id}.json" 2>/dev/null || echo 000)"
   review="$(jval "$(cat "$WORK/review_${id}.json" 2>/dev/null)" review)"
   if [ "$code" != "200" ] || [ -z "$review" ]; then
-    echo "review:$code $(head -c 400 "$WORK/review_${id}.json" 2>/dev/null)"
+    echo "review:$code error=$(resp_err "$WORK/review_${id}.json")"
     return 1
   fi
   printf '%s' "$review" | python3 -c '
@@ -225,7 +247,11 @@ print(json.dumps({"mutations":[{"publish":{"id":sys.argv[1],"type":sys.argv[2],
     "$API_URL/v1/data/mutate/production" \
     -H "Authorization: Bearer $ADMIN_TOKEN" -H 'Content-Type: application/json' \
     --data-binary "@$WORK/publish_${id}.json" 2>/dev/null || echo 000)"
-  echo "publish:$code $(head -c 400 "$WORK/published_${id}.json" 2>/dev/null)"
+  if [ "$code" = "200" ]; then
+    echo "publish:$code"
+  else
+    echo "publish:$code error=$(resp_err "$WORK/published_${id}.json")"
+  fi
   [ "$code" = "200" ]
 }
 
@@ -272,14 +298,35 @@ fi
 # perspective. (`bp seed --publish` sends a bare publish and gets 428 since #37156.
 # The doc's `--perspective raw` draft view depends on CLI perspective-forwarding,
 # a separate concern — this persistence check is perspective-independent.)
-publish_reviewed note "$SEED_ID" >"$WORK/seedpub.log" 2>&1 || true
-if "$BP" doc ls note -o json >"$WORK/docls.json" 2>"$WORK/docls.err" \
-   && [ "$(jval "$(cat "$WORK/docls.json")" count)" != "0" ] \
-   && [ -n "$(jval "$(cat "$WORK/docls.json")" count)" ]; then
-  ok "seeded note round-trips: reviewed publish then bp doc ls note shows it (count $(jval "$(cat "$WORK/docls.json")" count))"
+# has_doc_id <file> <id> → true when the JSON listing holds a doc whose _id/id is
+# exactly <id> (the published id, no drafts. prefix).
+has_doc_id() {
+  python3 -c '
+import json,sys
+try:
+    d=json.load(open(sys.argv[1]))
+except Exception:
+    sys.exit(1)
+want=sys.argv[2]
+def walk(v):
+    if isinstance(v,dict):
+        if v.get("_id")==want or v.get("id")==want:
+            return True
+        return any(walk(x) for x in v.values())
+    if isinstance(v,list):
+        return any(walk(x) for x in v)
+    return False
+sys.exit(0 if walk(d) else 1)
+' "$1" "$2" 2>/dev/null
+}
+SEED_PUB_ID="${SEED_ID#drafts.}"
+if publish_reviewed note "$SEED_ID" >"$WORK/seedpub.log" 2>&1 \
+   && "$BP" doc ls note -o json >"$WORK/docls.json" 2>"$WORK/docls.err" \
+   && has_doc_id "$WORK/docls.json" "$SEED_PUB_ID"; then
+  ok "seeded note round-trips: reviewed publish then bp doc ls note shows $SEED_PUB_ID"
 else
-  cat "$WORK/seedpub.log" "$WORK/docls.err" >&2 2>/dev/null
-  echo "  doc ls: $(head -c 400 "$WORK/docls.json" 2>/dev/null)" >&2
+  cat "$WORK/seedpub.log" >&2 2>/dev/null
+  echo "  doc ls: count=$(jval "$(cat "$WORK/docls.json" 2>/dev/null)" count) error=$(resp_err "$WORK/docls.json")" >&2
   bad "seeded note did not round-trip (publish + bp doc ls note)"
 fi
 
