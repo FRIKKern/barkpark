@@ -69,6 +69,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Doc do
 
       errs = TypeShape.add_number_type_errors(errs, content, socket.assigns[:editor_schema])
       errs = empty_row_errors(errs, socket.assigns[:editor_schema], content)
+      errs = shape_errors(errs, socket.assigns[:editor_schema], content)
 
       # The workspace's language, once, before any render site (E7, #87).
       errs = BarkparkWeb.StudioLocale.localize_findings(errs)
@@ -119,6 +120,40 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Doc do
   end
 
   defp empty_row_errors(errs, _schema, _content), do: errs
+
+  # A value of the wrong shape (a url field holding no http(s) address,
+  # `TypeShape.findings/2`) refuses Publish here too, not only greys out
+  # the desk's button: a forged press meets the same list the panel shows.
+  # Each finding lands at its path in the tree (`links` → 0 → `url`).
+  defp shape_errors(errs, schema, content) when is_map(schema) and is_map(content) do
+    content
+    |> TypeShape.findings(schema)
+    |> Enum.reduce(errs, fn %{path: path, message: msg}, acc ->
+      put_at(acc, path |> String.trim_leading("/") |> String.split("/") |> Enum.map(&step/1), msg)
+    end)
+  end
+
+  defp shape_errors(errs, _schema, _content), do: errs
+
+  defp step(seg) do
+    case Integer.parse(seg) do
+      {i, ""} -> i
+      _ -> seg
+    end
+  end
+
+  defp put_at(node, [key], msg), do: Map.update(node, key, [msg], &row_append(&1, msg))
+
+  defp put_at(node, [key | rest], msg) do
+    child =
+      case Map.get(node, key) do
+        nil -> %{}
+        list when is_list(list) -> %{__self__: list}
+        map when is_map(map) -> map
+      end
+
+    Map.put(node, key, put_at(child, rest, msg))
+  end
 
   defp row_append(list, msg) when is_list(list), do: list ++ [msg]
   defp row_append(%{} = map, msg), do: Map.update(map, :__self__, [msg], &(&1 ++ [msg]))
