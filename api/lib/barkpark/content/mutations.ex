@@ -1276,7 +1276,7 @@ defmodule Barkpark.Content.Mutations do
                type,
                attrs,
                dataset,
-               patch_write_opts(opts, fence_rev, existing)
+               patch_write_opts(opts, fence_rev, existing, type)
              ),
            {:ok, doc} <- land_patch(existing, type, doc, dataset, opts),
            do: {:ok, doc, "update"}
@@ -1325,7 +1325,7 @@ defmodule Barkpark.Content.Mutations do
                type,
                attrs,
                dataset,
-               patch_write_opts(opts, fence_rev, existing)
+               patch_write_opts(opts, fence_rev, existing, type)
              ),
            {:ok, doc} <- land_patch(existing, type, doc, dataset, opts),
            do: {:ok, doc, "update"}
@@ -2365,8 +2365,11 @@ defmodule Barkpark.Content.Mutations do
 
   # A patch whose base is the published row writes the first `drafts.<id>`: an
   # INSERT, announced as an `update` from the published rev (task-1bbff112e31873ff).
-  defp patch_write_opts(opts, fence_rev, %{doc_id: base_id} = base) do
-    opts = with_if_rev(opts, fence_rev)
+  # A patch that `land_patch/5` publishes is checked by the writer as the
+  # published row it becomes (`:lands_published`, the slug rule, #23893).
+  defp patch_write_opts(opts, fence_rev, %{doc_id: base_id} = base, type) do
+    lands? = published_first_patch?(base_id, type, opts)
+    opts = opts |> with_if_rev(fence_rev) |> Keyword.put(:lands_published, lands?)
 
     if DraftId.draft?(base_id),
       do: opts,
