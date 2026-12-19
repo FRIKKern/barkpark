@@ -9,7 +9,7 @@ defmodule Barkpark.PortableDoc.Spec.Fields do
   `:identifier`, `:json_pointer`, `:number`, `:boolean`, `:object`, `:array`, `:any`,
   `:scalar` (string or number), `:inline` (inline nodes), `:block`, `:blocks`, `{:array, shape}`,
   `{:object, %{field => shape}}`, `{:object, %{field => shape}, [required]}`,
-  `{:any_of, [shape]}`, `{:integer, min, max}`, `{:enum, [value]}`,
+  `{:any_of, [shape]}`, `{:integer, min}`, `{:integer, min, max}`, `{:enum, [value]}`,
   `{:if_const, field, value, shape}` (an object that must also match `shape`
   when its `field` is `value`; any other object passes), and
   `{:typeless, type}` (that type's fields on a map with no `"type"`, which the
@@ -21,6 +21,11 @@ defmodule Barkpark.PortableDoc.Spec.Fields do
 
   Rendered blocks share `common/0`. Set `bleed: true` for full width.
   A `field-ref` stores only its stable identity and target, in block or inline position.
+
+  Every field a renderer reads has a shape the schema checks (#27350): an
+  item list names its item fields, and a field read against a fixed vocabulary
+  is an enum of exactly the values a renderer draws. `inline/0` holds the fields
+  of an inline node, which are not a block's: `marks` on a text leaf.
 
   `aliases/0` maps each spelling the reader rewrites to `{type, set}`: the
   canonical type and the fields the rewrite forces, overriding what is stored.
@@ -36,6 +41,62 @@ defmodule Barkpark.PortableDoc.Spec.Fields do
                   "places" => :object,
                   "ref" => :boolean
                 }, ["cols"]}
+
+  # One name or a list of names: a filter's labels or statuses.
+  @str_or_strs {:any_of, [:string, {:array, :string}]}
+
+  # A column head's words: text, or an array or object holding them (portable-doc
+  # reads `text ?? label` as text or as the words of an array).
+  @head_text {:any_of, [:string, :array, :object]}
+
+  # The task aggregate a data-viz block resolves (`Barkpark.Tasks.Query.agg_for_query/3`).
+  # A time dimension or window needs its `bucket` (`Tasks.Query.norm_dim/1`,
+  # `normalize_over/1`); `on` defaults to `inserted_at`.
+  @group_dim {:object, %{"bucket" => :string, "on" => :string}, ["bucket"]}
+  @task_query {:object,
+               %{
+                 "agg" => {:object, %{"field" => :string, "op" => :string}},
+                 "filter" =>
+                   {:object,
+                    %{
+                      "dataset" => :string,
+                      "kind" => :string,
+                      "label" => @str_or_strs,
+                      "labels" => @str_or_strs,
+                      "parent_id" => :string,
+                      "status" => @str_or_strs
+                    }},
+                 "groupBy" =>
+                   {:any_of, [:string, @group_dim, {:array, {:any_of, [:string, @group_dim]}}]},
+                 "over" =>
+                   {:object, %{"bucket" => :string, "last" => {:integer, 1}, "on" => :string},
+                    ["bucket"]},
+                 "source" => :string
+               }}
+
+  # One KPI tile: a `stat` and each item of `stats` (`Render.DataViz.stat_html/1`).
+  # `verdict` paints the digits only for the two words the renderers know.
+  @stat %{
+    "body" => :string,
+    "denom" => :scalar,
+    "dots" => :object,
+    "label" => :string,
+    "max" => :number,
+    "source" => :string,
+    "spark" => {:array, :number},
+    "unit" => :string,
+    "value" => :scalar,
+    "verdict" => {:enum, ~w(loss peace)}
+  }
+
+  # A text leaf's marks: a mark name, or an object with its type and attrs
+  # (`Render.Inline.apply_marks/3`).
+  @marks {:array,
+          {:any_of,
+           [
+             :string,
+             {:object, %{"attrs" => :object, "href" => :string, "type" => :string}, ["type"]}
+           ]}}
 
   # A field target starts with a slash. Each tilde must escape a tilde or slash.
   def json_pointer, do: ~r{^/[^~]*(?:~[01][^~]*)*$}
@@ -123,7 +184,15 @@ defmodule Barkpark.PortableDoc.Spec.Fields do
     "code" => %{
       "code" => {:any_of, [:string, :inline]},
       "content" => {:any_of, [:string, :inline]},
-      "emphasis" => {:array, :object},
+      # Ranges `Render.Compose.code_emphasis/1` draws; anything else is dropped.
+      "emphasis" =>
+        {:array,
+         {:object,
+          %{
+            "from" => {:integer, 1},
+            "to" => {:integer, 1},
+            "tone" => {:enum, ~w(comment offending fixed)}
+          }, ["from", "tone"]}},
       "lang" => :string,
       "text" => {:any_of, [:string, :inline]},
       "value" => {:any_of, [:string, :inline]}
@@ -199,7 +268,7 @@ defmodule Barkpark.PortableDoc.Spec.Fields do
       "colLabels" => {:array, :string},
       "marginals" => :boolean,
       "max" => :number,
-      "mode" => :string,
+      "mode" => {:enum, ["calendar"]},
       "query" => :object,
       "rowLabels" => {:array, :string},
       "values" => :boolean
@@ -297,34 +366,42 @@ defmodule Barkpark.PortableDoc.Spec.Fields do
       "source" => {:any_of, [:boolean, :string]},
       "title" => :string
     },
-    "stat" => %{
-      "body" => :string,
-      "denom" => :scalar,
-      "dots" => :object,
-      "label" => :string,
-      "max" => :number,
-      "query" => :object,
-      "source" => :string,
-      "spark" => {:array, :number},
-      "unit" => :string,
-      "value" => :scalar,
-      "verdict" => :string
-    },
+    "stat" => Map.put(@stat, "query", @task_query),
     "stat-grid" => %{"items" => {:array, :object}, "sourceDefault" => :string},
-    "stats" => %{"items" => {:array, :object}, "sourceDefault" => :string},
+    "stats" => %{"items" => {:array, {:object, @stat}}, "sourceDefault" => :string},
     "status-legend" => %{},
     "steps" => %{
       "steps" =>
         {:array, {:object, %{"blocks" => :blocks, "children" => :blocks, "title" => :string}}}
     },
+    # `Render.Compose` reads `cols` for column types and widths, `columns` as a
+    # head (strings, `{text}` or `{key, label}` records) and `spans` as merges.
     "table" => %{
-      "cols" => {:array, :object},
-      "columns" => :array,
+      "cols" =>
+        {:array,
+         {:object, %{"type" => {:enum, ~w(text num delta spark)}, "width" => {:integer, 1}}}},
+      "columns" =>
+        {:array,
+         {:any_of,
+          [
+            :string,
+            :number,
+            :boolean,
+            {:object, %{"key" => :string, "label" => @head_text, "text" => @head_text}}
+          ]}},
       "head" => :array,
       "headCol" => :boolean,
       "header" => {:any_of, [:boolean, :array]},
       "rows" => :array,
-      "spans" => {:array, :object}
+      "spans" =>
+        {:array,
+         {:object,
+          %{
+            "col" => {:integer, 0},
+            "colspan" => {:integer, 1},
+            "row" => {:integer, 0},
+            "rowspan" => {:integer, 1}
+          }, ["row", "col"]}}
     },
     "tabs" => %{"tabs" => {:array, {:object, %{"blocks" => :blocks, "label" => :string}}}},
     "task-board" => %{"query" => :object, "snapshot" => {:array, :object}},
@@ -371,6 +448,9 @@ defmodule Barkpark.PortableDoc.Spec.Fields do
   }
 
   def all, do: @fields
+
+  @doc "The fields of an inline node, beside its `type` and `children`."
+  def inline, do: %{"marks" => @marks}
 
   def aliases, do: @aliases
 end

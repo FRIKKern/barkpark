@@ -46,9 +46,14 @@ defmodule Barkpark.PortableDoc.Spec do
     |> pack_fields(name)
   end
 
-  # Query is a tasks extension of three otherwise literal visualizations.
+  # Query is a tasks extension of three otherwise literal visualizations,
+  # in the shape each type declares.
   defp pack_fields(schema, "tasks") do
-    extensions = Map.new(@query_types, fn type -> {type, %{"query" => %{"type" => "object"}}} end)
+    extensions =
+      Map.new(@query_types, fn type ->
+        {type, %{"query" => expand(Fields.all()[type]["query"], Fields.all())}}
+      end)
+
     Map.put(schema, "x-extensions", extensions)
   end
 
@@ -116,10 +121,12 @@ defmodule Barkpark.PortableDoc.Spec do
   end
 
   defp inline_node(rules) do
+    own = Map.new(Fields.inline(), fn {key, shape} -> {key, expand(shape, %{})} end)
+
     %{
       "type" => "object",
       "required" => ["type"],
-      "properties" => %{"type" => %{"type" => "string"}},
+      "properties" => Map.put(own, "type", %{"type" => "string"}),
       "allOf" => rules
     }
   end
@@ -224,6 +231,8 @@ defmodule Barkpark.PortableDoc.Spec do
     }
 
   defp expand({:any_of, shapes}, fields), do: %{"anyOf" => Enum.map(shapes, &expand(&1, fields))}
+
+  defp expand({:integer, min}, _fields), do: %{"type" => "integer", "minimum" => min}
 
   defp expand({:integer, min, max}, _fields),
     do: %{"type" => "integer", "minimum" => min, "maximum" => max}

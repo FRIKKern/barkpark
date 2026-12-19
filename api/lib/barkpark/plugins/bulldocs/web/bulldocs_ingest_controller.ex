@@ -114,7 +114,7 @@ defmodule BarkparkWeb.BulldocsIngestController do
   alias Barkpark.Content.Papers.{BlockOps, MixedWriteGuard}
   alias Barkpark.Plugins.Bulldocs.Web.{OpChange, SyncFault, WriteGate}
   alias Barkpark.PortableDoc.{Render, Validate}
-  alias Barkpark.PortableDoc.Validate.NewErrors
+  alias Barkpark.PortableDoc.Validate.{Allowed, NewErrors}
   alias Barkpark.Tenancy
   alias BarkparkWeb.{ErrorResponse, StudioLocale}
 
@@ -779,7 +779,7 @@ defmodule BarkparkWeb.BulldocsIngestController do
             &%{
               code: "portable_doc-#{&1.code}",
               path: &1.path,
-              message: "#{&1.code} at #{&1.path}"
+              message: Allowed.describe(&1)
             }
           )
 
