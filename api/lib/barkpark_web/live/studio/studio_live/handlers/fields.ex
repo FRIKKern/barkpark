@@ -303,8 +303,8 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
 
     case params
          |> fold_dot_paths(socket)
-         |> KeyOnce.only_once(base_form(socket))
          |> KeptRows.only_stored(base_form(socket))
+         |> KeyOnce.only_once(base_form(socket))
          |> KeptCodes.only_touched(base_form(socket), socket.assigns[:editor_schema]) do
       %{"doc" => posted} = folded ->
         # As an autosave: a rich text in an object written over another
@@ -822,8 +822,8 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
 
     case params
          |> fold_dot_paths(socket)
-         |> KeyOnce.only_once(base_form(socket))
          |> KeptRows.only_stored(base_form(socket))
+         |> KeyOnce.only_once(base_form(socket))
          |> KeptCodes.only_touched(base_form(socket), socket.assigns[:editor_schema]) do
       %{"doc" => posted} = folded ->
         # A rich text in an object written over another editor's change is

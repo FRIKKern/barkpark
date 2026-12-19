@@ -60,6 +60,76 @@ defmodule BarkparkWeb.Studio.KeyOnceTest do
            }
   end
 
+  test "one list's shared key allows no repeat in another list" do
+    form = %{"rows" => [row("k", "a"), row("k", "b")], "more" => [row("k", "m")]}
+
+    params = %{
+      "doc" => %{
+        "rows" => %{"0" => row("k", "a"), "1" => row("k", "b")},
+        "more" => %{"0" => row("k", "m"), "1" => row("k", "made up")}
+      }
+    }
+
+    doc = KeyOnce.only_once(params, form)["doc"]
+    assert doc["rows"] == %{"0" => row("k", "a"), "1" => row("k", "b")}
+    assert doc["more"] == %{"0" => row("k", "m")}
+  end
+
+  test "a nested list is read against its own parent row, moved or not" do
+    form = %{
+      "sections" => [
+        %{"_key" => "a", "items" => [row("i", "a1"), row("i", "a2")]},
+        %{"_key" => "b", "items" => [row("i", "b1")]}
+      ]
+    }
+
+    params = %{
+      "doc" => %{
+        "sections" => %{
+          "0" => %{"_key" => "b", "items" => %{"0" => row("i", "b1"), "1" => row("i", "b2")}},
+          "1" => %{"_key" => "a", "items" => %{"0" => row("i", "a1"), "1" => row("i", "a2")}}
+        }
+      }
+    }
+
+    sections = KeyOnce.only_once(params, form)["doc"]["sections"]
+    assert sections["0"]["items"] == %{"0" => row("i", "b1")}
+    assert sections["1"]["items"] == %{"0" => row("i", "a1"), "1" => row("i", "a2")}
+  end
+
+  test "LiveView's _unused_ keys do not hide a repeated key" do
+    form = %{"rows" => [row("k", "a")]}
+
+    params = %{
+      "doc" => %{
+        "rows" => %{"0" => row("k", "first"), "1" => row("k", "second"), "_unused_0" => ""}
+      }
+    }
+
+    assert KeyOnce.only_once(params, form)["doc"]["rows"] == %{
+             "0" => row("k", "first"),
+             "_unused_0" => ""
+           }
+  end
+
+  test "two kept rows with one stored row's _json are stored once" do
+    stored = row("k", "a")
+    json = %{"_json" => Jason.encode!(stored)}
+    form = %{"tags" => ["x", stored]}
+    params = %{"doc" => %{"tags" => %{"0" => "x", "1" => json, "2" => json}}}
+
+    assert KeyOnce.only_once(params, form)["doc"]["tags"] == %{"0" => "x", "1" => json}
+  end
+
+  test "a _json row the buffer holds twice is kept twice" do
+    stored = row("k", "a")
+    json = %{"_json" => Jason.encode!(stored)}
+    form = %{"tags" => [stored, stored]}
+    params = %{"doc" => %{"tags" => [json, json, json]}}
+
+    assert KeyOnce.only_once(params, form)["doc"]["tags"] == [json, json]
+  end
+
   test "params with no doc pass through" do
     assert KeyOnce.only_once(%{"_target" => ["x"]}, %{}) == %{"_target" => ["x"]}
   end
