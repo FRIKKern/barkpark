@@ -1719,6 +1719,8 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
           <div id={"#{@view.id}-form-box#{form_key(assigns)}"} class="dk-form-box" data-desk-form-box>
           <%= cond do %>
             <% @edit_failed or gone?(assigns) -> %>
+              <%!-- No form, so no form heading: the page's one h1 (#33641). --%>
+              <h1 class="sr-only">{assigns[:page_title] || gettext("Document")}</h1>
             <% RevisionView.shown?(assigns) -> %>
               {shell(RevisionView.shell_assigns(assigns))}
             <% PublishedCanvas.shown?(assigns) -> %>
@@ -1731,6 +1733,7 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
             <% PublishedView.shown?(assigns) -> %>
               {shell(PublishedView.shell_assigns(assigns))}
             <% RevisionView.missing?(assigns) -> %>
+              <h1 class="sr-only">{assigns[:page_title] || gettext("Document")}</h1>
               <p class="dk-note" role="alert" data-desk-revision-missing>
                 {gettext("This revision can't be found. Pick another entry in the history.")}
               </p>

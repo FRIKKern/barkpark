@@ -47,6 +47,16 @@ defmodule BarkparkWeb.Studio.DeskAxeLandmarksTest do
 
   defp h1s(html), do: html |> LazyHTML.from_document() |> LazyHTML.query("h1") |> Enum.count()
 
+  # `#dk-tasks-btn`'s `aria-controls`, nil when the attribute is absent.
+  defp tasks_controls(html) do
+    [btn] = html |> LazyHTML.from_document() |> LazyHTML.query("#dk-tasks-btn") |> Enum.to_list()
+
+    case LazyHTML.attribute(btn, "aria-controls") do
+      [] -> nil
+      [value] -> value
+    end
+  end
+
   # The ids `#dk-tasks-btn` names that are not in the page.
   defp dangling_idrefs(html) do
     doc = LazyHTML.from_document(html)
@@ -72,11 +82,28 @@ defmodule BarkparkWeb.Studio.DeskAxeLandmarksTest do
     {:ok, view, _} = live(c.conn, c.base)
     assert h1s(render(view)) == 1
     assert dangling_idrefs(render(view)) == []
+    assert tasks_controls(render(view)) == nil
 
     view |> element("#dk-tasks-btn") |> render_click()
     assert has_element?(view, "aside#dk-tasks")
     assert h1s(render(view)) == 1
     assert dangling_idrefs(render(view)) == []
+    assert tasks_controls(render(view)) == "dk-tasks"
+
+    view |> element("#dk-tasks-btn") |> render_click()
+    refute has_element?(view, "aside#dk-tasks")
+    assert tasks_controls(render(view)) == nil
+  end
+
+  test "a revision that is not found: still one h1", c do
+    id = "axe-h1-#{System.unique_integer([:positive])}"
+    {:ok, _} = Content.create_document(c.type, %{"doc_id" => id, "title" => "Book"}, @dataset)
+
+    {:ok, view, _} = live(c.conn, "#{c.base}/#{c.type};#{id},rev=abc123")
+    render_async(view, 5_000)
+    assert has_element?(view, "[data-pane-editing] [data-desk-revision-missing]")
+    refute has_element?(view, "[data-pane-editing] #editor-form")
+    assert h1s(render(view)) == 1
   end
 
   test "a document open: still one h1", c do
