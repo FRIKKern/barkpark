@@ -519,7 +519,7 @@ defmodule BarkparkWeb.PresenceController do
             next_or_gone(tag, ref, wait, deadline, MapSet.intersection(wait.expected, still))
 
           _ ->
-            :gone
+            acked_or_gone(tag, ref)
         end
 
       %Phoenix.Socket.Broadcast{event: "presence_diff", payload: payload} when room ->
@@ -538,12 +538,14 @@ defmodule BarkparkWeb.PresenceController do
 
   defp next_or_gone(tag, ref, wait, deadline, expected) do
     if MapSet.size(expected) == 0,
-      do: :gone,
+      do: acked_or_gone(tag, ref),
       else: await_ack(tag, ref, %{wait | expected: expected}, deadline)
   end
 
-  # The diff comes from the tracker, not the stream, so it can overtake an
-  # ack the stream sent just before it left: one already here still counts.
+  # Every way the wait ends empty-handed checks the mailbox first: the diff
+  # comes from the tracker, not the stream, so it can overtake an ack the
+  # stream sent just before it left, and a reread or a gone notice can land
+  # behind one already queued. An ack already here still counts.
   defp acked_or_gone(tag, ref) do
     receive do
       {^tag, ^ref} -> :ok

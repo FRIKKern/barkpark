@@ -356,6 +356,15 @@ defmodule BarkparkWeb.Integration.PresenceApiTest do
       Task.async(fn -> timed(fn -> leave(ctx.conn, ctx.base, %{"sessionId" => sid}) end) end)
     end
 
+    # The request process is already in the room, so it keeps its own
+    # subscription and waits on the session topic alone: no room diff ends it.
+    defp leave_task_in_room(ctx, sid) do
+      Task.async(fn ->
+        Phoenix.PubSub.subscribe(Barkpark.PubSub, ctx.topic)
+        timed(fn -> leave(ctx.conn, ctx.base, %{"sessionId" => sid}) end)
+      end)
+    end
+
     defp release(holder, ctx) do
       send(holder, :release)
       wait_for(fn -> keys(ctx.topic) == [] end)
@@ -419,7 +428,7 @@ defmodule BarkparkWeb.Integration.PresenceApiTest do
       old = hold_untagged(ctx, "ann-gone-7")
       {holder, stream} = hold_entry(ctx, "ann-gone-7", :elsewhere@nohost)
       st = ctx.topic <> ":session:ann-gone-7"
-      req = leave_task(ctx, "ann-gone-7")
+      req = leave_task_in_room(ctx, "ann-gone-7")
       await_subscribed(req, st)
 
       # The older stream leaves the room, then says so without an identity.
