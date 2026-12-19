@@ -1,0 +1,21 @@
+{
+  "blocks": [
+    {
+      "head": [
+        [
+          {
+            "type": "text",
+            "value": "a"
+          }
+        ]
+      ],
+      "rows": [
+        [
+          []
+        ]
+      ],
+      "type": "table"
+    }
+  ],
+  "markdown": "| a |\n|---|\n| ![](javascript:x) |"
+}

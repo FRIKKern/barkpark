@@ -1,0 +1,23 @@
+{
+  "blocks": [
+    {
+      "content": [
+        {
+          "type": "text",
+          "value": "visible"
+        }
+      ],
+      "type": "paragraph"
+    },
+    {
+      "content": [
+        {
+          "type": "text",
+          "value": "shown"
+        }
+      ],
+      "type": "paragraph"
+    }
+  ],
+  "markdown": "<style>p{}</style>visible\n\n<script>run()</script>shown"
+}

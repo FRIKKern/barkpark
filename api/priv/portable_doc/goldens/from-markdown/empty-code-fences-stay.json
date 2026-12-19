@@ -1,0 +1,14 @@
+{
+  "blocks": [
+    {
+      "type": "code",
+      "value": ""
+    },
+    {
+      "lang": "js",
+      "type": "code",
+      "value": ""
+    }
+  ],
+  "markdown": "```\n```\n\n```js\n```"
+}

@@ -1,0 +1,10 @@
+{
+  "blocks": [
+    {
+      "caption": "A caption",
+      "source": "",
+      "type": "diagram"
+    }
+  ],
+  "markdown": "```mermaid\n```\n\n*A caption*"
+}

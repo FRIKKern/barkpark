@@ -1,0 +1,9 @@
+{
+  "blocks": [
+    {
+      "type": "code",
+      "value": "[{\"type\":\"callout\",\"tone\":\"info\",\"content\":[{\"type\":\"text\",\"value\":\"a\"}],\"slots\":{\"body\":[{\"type\":\"paragraph\",\"content\":[{\"type\":\"text\",\"value\":\"b\"}],\"poster\":\"javascript:alert(1)\"}]}}]"
+    }
+  ],
+  "markdown": "```portabledoc\n[{\"type\":\"callout\",\"tone\":\"info\",\"content\":[{\"type\":\"text\",\"value\":\"a\"}],\"slots\":{\"body\":[{\"type\":\"paragraph\",\"content\":[{\"type\":\"text\",\"value\":\"b\"}],\"poster\":\"javascript:alert(1)\"}]}}]\n```"
+}

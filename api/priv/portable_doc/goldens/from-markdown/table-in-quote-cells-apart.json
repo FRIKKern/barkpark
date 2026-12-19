@@ -1,0 +1,14 @@
+{
+  "blocks": [
+    {
+      "content": [
+        {
+          "type": "text",
+          "value": "a b 1 2"
+        }
+      ],
+      "type": "blockquote"
+    }
+  ],
+  "markdown": "> | a | b |\n> |---|---|\n> | 1 | 2 |"
+}

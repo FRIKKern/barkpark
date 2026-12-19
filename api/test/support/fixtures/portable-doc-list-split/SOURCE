@@ -1,0 +1,11 @@
+FRIKKern/portable-doc 801de8e1734a22adc3a7f2c35802c107349bee05
+fixtures/list-split, copied byte for byte by scripts/copy-portable-doc-cases.mjs; never edit them by hand. The lines below are
+git -C portable-doc ls-tree -r 801de8e1734a22adc3a7f2c35802c107349bee05 fixtures/list-split
+
+100644 blob cedc2b4f98ffb616b4d39168fb1fe94c7080da5d	fixtures/list-split/README.md
+100644 blob 75226012572561212417e9028fed5c757d8f2506	fixtures/list-split/cases.mjs
+100644 blob 99162cf05c8802f151e1680ffba219b93b376773	fixtures/list-split/list-item-split-inside-then-outside-nested-list.json
+100644 blob a2192fd35dd7df202cc7e5b51e994080c9dcf73f	fixtures/list-split/list-item-text-after-nested-list-numbered.json
+100644 blob 816b4f4e7a70f9d53469a180eba5d1777b1a25b5	fixtures/list-split/list-item-text-after-nested-list.json
+100644 blob 790af683e8b2f4e6756329090456e8c2821b10f1	fixtures/list-split/list-item-text-after-two-nested-lists.json
+100644 blob 6b671b6ec712fab3ec295520fbbcc4cbb0ab3c75	fixtures/list-split/list-item-text-around-nested-list.json
