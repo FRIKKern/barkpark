@@ -286,6 +286,9 @@ await tick();
   const spot2 = d2.querySelector('[data-handle="hotspot"]');
   ptr("pointerdown", 40, 40, spot2);
   ptr("pointermove", 70, 70);
+  // Arrow keys during an active drag are ignored so transient drag geometry cannot be persisted.
+  spot2.dispatchEvent(new window.KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }));
+  assert.equal(changes.length, before + 1, "arrow key during an active drag writes nothing");
   ptr("pointercancel", 70, 70);
   assert.equal(changes.length, before + 1, "pointercancel writes nothing");
   assert.equal(d2.querySelector("[data-dragging]"), null, "and clears dragging state");

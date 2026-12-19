@@ -285,6 +285,7 @@
         var d = step(e.key, e.shiftKey);
         if (!d) return;
         e.preventDefault();
+        if (s.dragging) return;
         var from = { h: s.h, c: s.c };
         var next = keyed(pair[1], s.h, s.c, d);
         s.h = next.h;
