@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { CHECKOUT_ENV, GENERATOR, SETS, blobId, checkSet, readSource, sourceText, unsafePath, writeSet } from "./copy-portable-doc-cases.mjs";
+import { CHECKOUT_ENV, GENERATOR, SETS, blobId, checkSet, generatedFile, readSource, selectSets, sourceText, unsafePath, writeSet, writeSets } from "./copy-portable-doc-cases.mjs";
 
 const SCRIPT = fileURLToPath(new URL("./copy-portable-doc-cases.mjs", import.meta.url));
 const SET = { dir: "copies", from: ["fixtures/broken", "fixtures/valid"] };
@@ -350,6 +350,85 @@ test("a generated set whose writer makes no such file, or fails, is refused and 
   const failing = pd.commit({ [GENERATOR]: "process.exit(3);\n" });
   assert.throws(() => writeSet(GEN, pd.dir, failing, { root }));
   assert.ok(!fs.existsSync(path.join(root, "made/SOURCE")));
+});
+
+// Writers that leave a symlink where the case file is read: the file, a folder on the
+// way, or the output folder itself. Each target holds bytes of its own, never copied.
+const LINKED = {
+  "a symlinked file pointing outside the output": [
+    'fs.writeFileSync(path.join(out, "..", "outside.json"), "SECRET\\n");',
+    'fs.mkdirSync(path.join(out, "text-work"), { recursive: true });',
+    'fs.symlinkSync(path.join(out, "..", "outside.json"), path.join(out, "text-work/work-cases.json"));',
+  ],
+  "a symlinked file pointing inside the output": [
+    'fs.mkdirSync(path.join(out, "text-work"), { recursive: true });',
+    'fs.writeFileSync(path.join(out, "text-work/real.json"), "SECRET\\n");',
+    'fs.symlinkSync("real.json", path.join(out, "text-work/work-cases.json"));',
+  ],
+  "a symlinked folder on the way": [
+    'fs.mkdirSync(path.join(out, "..", "elsewhere"), { recursive: true });',
+    'fs.writeFileSync(path.join(out, "..", "elsewhere/work-cases.json"), "SECRET\\n");',
+    'fs.mkdirSync(out, { recursive: true });',
+    'fs.symlinkSync(path.join(out, "..", "elsewhere"), path.join(out, "text-work"));',
+  ],
+  "a symlinked output folder": [
+    'fs.mkdirSync(path.join(out, "..", "elsewhere/text-work"), { recursive: true });',
+    'fs.writeFileSync(path.join(out, "..", "elsewhere/text-work/work-cases.json"), "SECRET\\n");',
+    'fs.symlinkSync(path.join(out, "..", "elsewhere"), out);',
+  ],
+};
+
+test("a generated file read through a symlink (the file, a folder on the way, the output folder) is refused before it is read", () => {
+  const pd = portableDoc();
+  for (const [shape, body] of Object.entries(LINKED)) {
+    const sha = pd.commit({ ...WORKSPACE, "fixtures/text-work/input.txt": "> a", [GENERATOR]: ['import fs from "node:fs";', 'import path from "node:path";', "const out = process.argv[2];", ...body].join("\n") });
+    const root = tmp();
+    assert.throws(() => writeSet(GEN, pd.dir, sha, { root }), /wrote fixtures\/text-work\/work-cases\.json, which goes through the symlink (its output folder|text-work|text-work\/work-cases\.json)/, shape);
+    assert.ok(!fs.existsSync(path.join(root, "made")), `${shape}: nothing is written`);
+  }
+
+  // The same refusal, read directly: every link is named, and a plain file is let through.
+  const scratch = tmp();
+  const out = path.join(scratch, "out");
+  fs.mkdirSync(path.join(out, "text-work"), { recursive: true });
+  fs.writeFileSync(path.join(out, "text-work/plain.json"), "{}\n");
+  fs.writeFileSync(path.join(scratch, "outside.json"), "SECRET\n");
+  fs.symlinkSync(path.join(scratch, "outside.json"), path.join(out, "text-work/link.json"));
+  fs.symlinkSync(path.join(out, "text-work"), path.join(out, "linked"));
+  assert.equal(generatedFile(scratch, out, "text-work/plain.json"), fs.realpathSync(path.join(out, "text-work/plain.json")));
+  assert.deepEqual(generatedFile(scratch, out, "text-work/link.json"), { why: "goes through the symlink text-work/link.json" });
+  assert.deepEqual(generatedFile(scratch, out, "linked/plain.json"), { why: "goes through the symlink linked" });
+  assert.deepEqual(generatedFile(scratch, out, "text-work/none.json"), { why: "missing" });
+  assert.deepEqual(generatedFile(scratch, out, "text-work"), { why: "holds text-work as something other than a plain file" });
+  assert.deepEqual(generatedFile(scratch, out, "text-work/../outside.json"), { why: 'has an empty, "." or ".." segment' });
+  assert.deepEqual(generatedFile(tmp(), out, "text-work/plain.json"), { why: "has an output folder outside the scratch folder" });
+});
+
+test("write --set copies only that set: the other set's files and SOURCE stay byte for byte as they were", () => {
+  const pd = portableDoc();
+  const first = pd.commit({ "fixtures/broken/a.json": '{"a":1}\n', "fixtures/valid/b.json": "[]\n", "fixtures/other/c.json": "{}\n" });
+  const OTHER = { dir: "others", from: ["fixtures/other"] };
+  const sets = [SET, OTHER];
+  const root = tmp();
+  assert.deepEqual(writeSets(selectSets(undefined, sets), pd.dir, first, { root }), [["copies", 2], ["others", 1]]);
+
+  const snapshot = (dir) => Object.fromEntries(fs.readdirSync(path.join(root, dir), { recursive: true }).filter((f) => fs.statSync(path.join(root, dir, f)).isFile()).sort().map((f) => [f, fs.readFileSync(path.join(root, dir, f))]));
+  const before = snapshot("others");
+  assert.deepEqual(Object.keys(before), ["SOURCE", "other/c.json"]);
+
+  const second = pd.commit({ "fixtures/broken/a.json": '{"a":2}\n', "fixtures/other/c.json": '{"c":2}\n' });
+  const only = selectSets("copies/", sets);
+  assert.deepEqual(only, [SET]);
+  assert.deepEqual(writeSets(only, pd.dir, second, { root }), [["copies", 2]]);
+
+  assert.equal(fs.readFileSync(path.join(root, "copies/broken/a.json"), "utf8"), '{"a":2}\n');
+  assert.equal(readSource(SET, root).sha, second);
+  const afterwards = snapshot("others");
+  assert.deepEqual(Object.keys(afterwards), Object.keys(before));
+  for (const [f, bytes] of Object.entries(before)) assert.ok(afterwards[f].equals(bytes), `others/${f} changed`);
+  assert.equal(readSource(OTHER, root).sha, first);
+  assert.deepEqual(checkSet(SET, { root, portableDoc: pd.dir }), []);
+  assert.deepEqual(checkSet(OTHER, { root, portableDoc: pd.dir }), []);
 });
 
 test("the repo's generated set copies portable-doc's text-work cases, and write --set touches only that set", () => {

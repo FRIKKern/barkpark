@@ -27,6 +27,9 @@
 // copy whose real path leaves it. write checks the set's folder, its SOURCE and the
 // folders it replaces before it changes anything on disk. The recorded commit must be
 // a commit: a tree id lists the same files but says nothing about where they came from.
+// What a generated set's writer made is read the same way: no symlink at its output
+// folder, on the way or as the file, and a real path inside that folder, before a byte
+// of it is read.
 //
 // A generated set holds files portable-doc does not keep (fixtures/README.md: a generated
 // case file over 64 kB is written only on request). write exports the recorded commit into
@@ -258,8 +261,8 @@ export function generate(set, portableDoc, sha) {
     const lines = set.generated.map((file) => {
       const unsafe = unsafePath(file);
       if (unsafe) throw new Error(`${JSON.stringify(file)} ${unsafe}`);
-      const at = path.join(out, file.slice("fixtures/".length));
-      if (!fs.existsSync(at)) throw new Error(`${GENERATOR} at ${sha} wrote no ${file}`);
+      const at = generatedFile(scratch, out, file.slice("fixtures/".length));
+      if (typeof at !== "string") throw new Error(`${GENERATOR} at ${sha} ${at.why === "missing" ? `wrote no ${file}` : `wrote ${file}, which ${at.why}`}`);
       const b = fs.readFileSync(at);
       bytes.set(file, b);
       return `100644 blob ${blobId(b)}\t${file}`;
@@ -268,6 +271,37 @@ export function generate(set, portableDoc, sha) {
   } finally {
     fs.rmSync(scratch, { recursive: true, force: true });
   }
+}
+
+/**
+ * Where the writer's `rel` (a path under its output folder `out`, which must sit in
+ * `scratch`) may be read from, or { why }: "missing", or why it may not be read. Nothing
+ * is read through a link: `out`, every folder on the way and the file itself must be
+ * plain (lstat, never followed), the file a regular file, and its real path inside the
+ * real `out`. Checked before a single byte of the file is read.
+ */
+export function generatedFile(scratch, out, rel) {
+  const unsafe = unsafePath(rel);
+  if (unsafe) return { why: unsafe };
+  const segs = rel.split("/");
+  for (let i = 0; i <= segs.length; i++) {
+    const at = path.join(out, ...segs.slice(0, i));
+    const shown = i === 0 ? "its output folder" : segs.slice(0, i).join("/");
+    let stat;
+    try {
+      stat = fs.lstatSync(at);
+    } catch {
+      return { why: "missing" };
+    }
+    if (stat.isSymbolicLink()) return { why: `goes through the symlink ${shown}` };
+    const last = i === segs.length;
+    if (last ? !stat.isFile() : !stat.isDirectory()) return { why: `holds ${shown} as something other than a plain ${last ? "file" : "folder"}` };
+  }
+  const home = fs.realpathSync(out);
+  if (!home.startsWith(fs.realpathSync(scratch) + path.sep)) return { why: "has an output folder outside the scratch folder" };
+  const real = fs.realpathSync(path.join(out, rel));
+  if (!real.startsWith(home + path.sep)) return { why: "resolves outside the writer's output folder" };
+  return real;
 }
 
 const generatedLines = (set, portableDoc, sha) => generate(set, portableDoc, sha).lines;
@@ -313,6 +347,12 @@ export function writeSet(set, portableDoc, sha, { root = ROOT } = {}) {
   return lines.length;
 }
 
+/** The sets `write` copies: every set, or with `--set <dir>` (`only`) the one held in that folder. */
+export const selectSets = (only, sets = SETS) => (only === undefined ? sets : sets.filter((set) => set.dir === only.replace(/\/+$/, "")));
+
+/** Copy each of `sets` from `sha`: [set folder, files copied] per set. A set left out is never touched. */
+export const writeSets = (sets, portableDoc, sha, { root = ROOT } = {}) => sets.map((set) => [set.dir, writeSet(set, portableDoc, sha, { root })]);
+
 const USAGE = `usage:
   node scripts/copy-portable-doc-cases.mjs write <portable-doc checkout> [<commit>] [--set <dir>]
   node scripts/copy-portable-doc-cases.mjs check [<portable-doc checkout>]`;
@@ -327,7 +367,7 @@ if (process.argv[1] && fs.realpathSync(process.argv[1]) === fs.realpathSync(file
     console.error(USAGE);
     process.exit(2);
   }
-  const chosen = only === undefined ? SETS : SETS.filter((set) => set.dir === only.replace(/\/+$/, ""));
+  const chosen = selectSets(only);
   if (!chosen.length) {
     console.error(`no set holds ${only}; the sets are ${SETS.map((set) => set.dir).join(", ")}`);
     process.exit(2);
@@ -353,7 +393,7 @@ if (process.argv[1] && fs.realpathSync(process.argv[1]) === fs.realpathSync(file
   const portableDoc = (checkout ?? fromEnv) && path.resolve(checkout ?? fromEnv);
   if (verb === "write") {
     const sha = git(portableDoc, ["rev-parse", "--verify", `${commit ?? "HEAD"}^{commit}`], { encoding: "utf8" }).trim();
-    for (const set of chosen) console.log(`${set.dir}: ${writeSet(set, portableDoc, sha)} file(s) from ${REPO} ${sha}`);
+    for (const [dir, n] of writeSets(chosen, portableDoc, sha)) console.log(`${dir}: ${n} file(s) from ${REPO} ${sha}`);
   } else {
     const errors = SETS.length ? SETS.flatMap((set) => checkSet(set, { portableDoc })) : ["no shared sets: a check with nothing to check fails"];
     for (const e of errors) console.error(e);
