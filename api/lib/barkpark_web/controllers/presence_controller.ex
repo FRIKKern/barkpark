@@ -155,24 +155,36 @@ defmodule BarkparkWeb.PresenceController do
         |> put_resp_header("connection", "keep-alive")
         |> send_chunked(200)
 
-      with {:ok, conn} <- chunk(conn, frame("session", %{sessionId: sid})),
-           {:ok, conn, last} <- send_snapshot(conn, topic, doc_filter, nil) do
-        schedule_keepalive()
-        # task-2bcada0faa01ebb2 — see Barkpark.Realtime.DrainSignal.
-        DrainSignal.subscribe()
+      conn =
+        with {:ok, conn} <- chunk(conn, frame("session", %{sessionId: sid})),
+             {:ok, conn, last} <- send_snapshot(conn, topic, doc_filter, nil) do
+          schedule_keepalive()
+          # task-2bcada0faa01ebb2 — see Barkpark.Realtime.DrainSignal.
+          DrainSignal.subscribe()
 
-        loop(conn, %{
-          topic: topic,
-          key: key,
-          doc_filter: doc_filter,
-          last: last,
-          stale_ms: stale_ms,
-          heard: now_ms(),
-          focus: nil
-        })
-      else
-        _ -> conn
-      end
+          loop(conn, %{
+            topic: topic,
+            key: key,
+            doc_filter: doc_filter,
+            last: last,
+            stale_ms: stale_ms,
+            heard: now_ms(),
+            focus: nil
+          })
+        else
+          _ -> conn
+        end
+
+      # #23880 — however the stream ended, it leaves the room now. Bandit
+      # keeps a keep-alive connection's process for its next request, so an
+      # entry left tracked (a `:retire`, a failed write) outlived the stream:
+      # leave/focus found it "live", nobody was left to ack, and they
+      # answered 404 only after the full ack wait. Untrack is a no-op after
+      # a leave or a stale exit, which already untracked.
+      Presence.untrack(self(), topic, key)
+      Phoenix.PubSub.unsubscribe(Barkpark.PubSub, session_topic(topic, sid))
+      Phoenix.PubSub.unsubscribe(Barkpark.PubSub, topic)
+      conn
     else
       {:error, status, code, message} ->
         ErrorResponse.emit_custom(conn, status, code, message, %{})

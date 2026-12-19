@@ -218,6 +218,48 @@ defmodule BarkparkWeb.Integration.PresenceApiTest do
     end
   end
 
+  # #23880 — a stream that ended without a leave (here a deploy's `:retire`)
+  # used to stay in the room while its process lived on, as Bandit keeps a
+  # keep-alive connection's process for the next request. The ownership check
+  # passed, nobody was left to ack, and leave/focus answered 404 only after
+  # the full 2 s ack wait. The ended stream now leaves the room itself.
+  describe "a session whose stream ended" do
+    defp open_kept_alive(conn, base, params) do
+      parent = self()
+
+      Task.async(fn ->
+        send(parent, {:stream_done, get(conn, base, params)})
+        receive do: (:close -> :ok)
+      end)
+    end
+
+    defp timed(fun) do
+      {us, resp} = :timer.tc(fun)
+      {div(us, 1000), resp}
+    end
+
+    test "is out of the room, and leave and focus answer 404 at once", ctx do
+      a = open_kept_alive(ctx.conn, ctx.base, %{"sessionId" => "ann-gone-1"})
+      wait_for(fn -> keys(ctx.topic) == ["api:ann-gone-1"] end)
+
+      send(a.pid, :retire)
+      assert_receive {:stream_done, %{status: 200}}, 1_000
+      assert Process.alive?(a.pid)
+      wait_for(fn -> keys(ctx.topic) == [] end)
+
+      {ms, resp} = timed(fn -> leave(ctx.conn, ctx.base, %{"sessionId" => "ann-gone-1"}) end)
+      assert resp.status == 404
+      assert ms < 500, "leave took #{ms} ms"
+
+      {ms, resp} = timed(fn -> focus(ctx.conn, ctx.base, %{"sessionId" => "ann-gone-1"}) end)
+      assert resp.status == 404
+      assert ms < 500, "focus took #{ms} ms"
+
+      send(a.pid, :close)
+      Task.await(a, 1_000)
+    end
+  end
+
   test "a read token can stream (and is seen) but moving focus needs write", ctx do
     v = open(ctx.viewer_conn, ctx.base, %{"sessionId" => "vic-1", "documentId" => "p1"})
     wait_for(fn -> keys(ctx.topic) == ["api:vic-1"] end)
