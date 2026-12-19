@@ -779,23 +779,33 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
   """
   def autosave_built(params, socket) when is_map(params) do
     {bases, params} = Map.pop(params, :bases, %{})
+    {keys, params} = built_keys(params, socket.assigns[:editor_schema])
     # A field held under the banner keeps its hold through the write, as
     # it does through a write of the whole form (`HeldFields`,
     # task-25de1fd76bf1f6d8): the save's "Saved" cleared the banner.
-    {doc, held} =
-      HeldFields.stored(
-        socket,
-        params["doc"] || %{},
-        target_key(params, socket.assigns[:editor_schema])
-      )
+    {doc, held} = HeldFields.stored(socket, params["doc"] || %{}, keys)
 
     params = if Map.has_key?(params, "doc"), do: Map.put(params, "doc", doc), else: params
-    {:noreply, saved} = autosave_open(params, socket, {:built, bases})
+    {:noreply, saved} = autosave_open(params, socket, {:built, bases, keys})
     {:noreply, HeldFields.restore(saved, held)}
   end
 
-  # `origin` is `:page` for a browser post, `{:built, bases}` for a change the
-  # server built. Only a browser post is read for codelist shape
+  @doc """
+  The top-level fields a built write (`autosave_built/2`) is a change of,
+  and its params without `:targets`. Several written as one save (Paste
+  document) are named by `:targets`, each once; none named there (no
+  `:targets`, or an empty list) and its `_target` names the one. The hold
+  and the save read the same keys.
+  """
+  def built_keys(params, schema) when is_map(params) do
+    case Map.pop(params, :targets) do
+      {[_ | _] = targets, params} -> {Enum.uniq(targets), params}
+      {_none, params} -> {target_key(params, schema), params}
+    end
+  end
+
+  # `origin` is `:page` for a browser post, `{:built, bases, keys}` for a
+  # change the server built. Only a browser post is read for codelist shape
   # (`CodelistShape`): a built one writes a stored value back as it is.
   # One parse per distinct rich text post for the whole post: the desk's
   # read of the page's value (`UnderLock.posted/4`) and the save's parse the
@@ -838,7 +848,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
 
         # A free-text field's post is merged onto the stored value from the
         # base the page reports (`RemoteValues`, task-35956a566dd2c862).
-        keys = target_key(params, socket.assigns[:editor_schema])
+        keys = target_keys(params, socket.assigns[:editor_schema], origin)
         path = target_path(params, keys)
         {doc, not_codes, built_bases} = page_codes(doc, socket, origin)
         # A page that rejoined a new socket, typed on a value it never took
@@ -884,10 +894,13 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
 
         text_held = TextUnderLock.held(written, text, doc)
 
+        # A field held refused while the rest of a write of several landed
+        # (`RefusedSave`, #27096) keeps its value in the form: the store
+        # did not move under it.
         saved =
           written
           |> assign(editor_text_held: text_held)
-          |> RemoteValues.settle(socket, keys, doc, path)
+          |> RemoteValues.settle(socket, keys -- RefusedSave.keys(written), doc, path)
 
         bases = based.assigns[:editor_field_bases] || %{}
 
@@ -949,7 +962,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
     {doc, not_codes, %{}}
   end
 
-  defp page_codes(doc, _socket, {:built, bases}), do: {doc, [], bases}
+  defp page_codes(doc, _socket, {:built, bases, _keys}), do: {doc, [], bases}
 
   # ── The dot-path fold (S9 crit 3, task-6d80c6cc7d97b1d1) ────────────────────
   #
@@ -1720,6 +1733,9 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
   # A checkbox list in an object or a row names its whole path in one
   # bracket, dotted (`doc[obj.tags][]`): its field is the first part, unless
   # the key is a top-level field's own name (`Path.target_field/2`).
+  defp target_keys(_params, _schema, {:built, _bases, keys}), do: keys
+  defp target_keys(params, schema, _origin), do: target_key(params, schema)
+
   defp target_key(%{"_target" => ["doc", key | _]}, schema) when is_binary(key),
     do: [StudioLive.Path.target_field(key, StudioLive.Path.field_names(schema))]
 

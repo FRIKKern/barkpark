@@ -117,6 +117,7 @@ defmodule BarkparkWeb.Studio.StudioLive.RefusedSave do
       save_status: token,
       editor_save_error: reason_text(reason),
       editor_save_error_fields: by_field(reason),
+      editor_save_refused: refused_fields(reason),
       editor_save_race: match?({:rev_mismatch, _}, reason)
     )
   end
@@ -140,6 +141,7 @@ defmodule BarkparkWeb.Studio.StudioLive.RefusedSave do
         editor_post_path: socket.assigns[:editor_save_path],
         editor_save_error: nil,
         editor_save_error_fields: nil,
+        editor_save_refused: nil,
         editor_save_race: false
       )
 
@@ -158,27 +160,104 @@ defmodule BarkparkWeb.Studio.StudioLive.RefusedSave do
   # attempt, so a landed one carries no flash from the refusal. A post that
   # lost the rev race through all its retries ends the fall-back: a smaller
   # post loses it too (#26161).
+  #
+  # A write of several fields at once (Paste document, #27096) first tries
+  # without the ones the refusal names. Left out, one refusal can uncover
+  # another (the schema check's field, then a title over its column), so
+  # each try leaves out every field named so far, until the rest land in one
+  # save or nothing is left. Each named field is held with its own refusal's
+  # words.
   defp fall_back(socket, out, params, trigger, keys, writer) do
     held_keys = Map.keys(live(socket.assigns)) -- keys
+    try = &writer.(socket, &1, trigger)
 
+    case without_refused(out, params, held_keys, keys, try, []) do
+      {:landed, landed, named} -> hold_named(landed, params, named)
+      {:all_named, failed, named} -> hold_named(failed, params, named)
+      {:none, last} -> fall_back_whole(last, out, params, held_keys, keys, try)
+    end
+  end
+
+  # `named` is `[{refusal, fields}]`, newest first. Each try names at least
+  # one more of `keys`, so this ends within `length(keys)` tries.
+  defp without_refused(out, params, held_keys, keys, try, named) do
+    done = Enum.flat_map(named, &elem(&1, 1))
+    new = refused_targets(out, keys) -- done
+    left = keys -- (done ++ new)
+
+    cond do
+      new == [] or raced?(out) -> {:none, out}
+      # Every field the first refusal names: a smaller post is tried as before.
+      left == [] and done == [] -> {:none, out}
+      left == [] -> {:all_named, out, [{out, new} | named]}
+      true -> try_without(params, held_keys, keys, try, [{out, new} | named], done ++ new)
+    end
+  end
+
+  defp try_without(params, held_keys, keys, try, named, refused) do
+    post = Map.drop(params, held_keys ++ refused)
+    tried = try.(post)
+
+    cond do
+      not failed?(tried) -> {:landed, release(tried, post), named}
+      raced?(tried) -> {:none, tried}
+      true -> without_refused(tried, params, held_keys, keys, try, named)
+    end
+  end
+
+  defp hold_named(socket, params, named),
+    do:
+      Enum.reduce(named, socket, fn {refusal, keys}, acc -> hold(acc, params, keys, refusal) end)
+
+  # No field left out saved the rest: the post without the held fields, then
+  # the changed field alone.
+  defp fall_back_whole(last, out, params, held_keys, keys, try) do
     attempts =
       [Map.drop(params, held_keys), Map.take(params, keys)]
       |> Enum.reject(&(&1 == params or &1 == %{}))
-      |> Enum.dedup()
-      |> then(&if(raced?(out), do: [], else: &1))
+      |> Enum.uniq()
+      |> then(&if(raced?(last), do: [], else: &1))
 
-    last =
-      Enum.reduce_while(attempts, out, fn post, _last ->
-        tried = writer.(socket, post, trigger)
+    result =
+      Enum.reduce_while(attempts, {last, nil}, fn post, _last ->
+        tried = try.(post)
 
         cond do
-          not failed?(tried) -> {:halt, release(tried, post)}
-          raced?(tried) -> {:halt, tried}
-          true -> {:cont, tried}
+          not failed?(tried) -> {:halt, {release(tried, post), post}}
+          raced?(tried) -> {:halt, {tried, nil}}
+          true -> {:cont, {tried, nil}}
         end
       end)
 
-    if failed?(last), do: hold(last, params, keys), else: last
+    case result do
+      {landed, %{} = post} -> hold(landed, params, keys -- Map.keys(post), out)
+      {failed, nil} -> if failed?(failed), do: hold(failed, params, keys), else: failed
+    end
+  end
+
+  # The fields of a write of several that the refusal names as its own: the
+  # schema check's fields, or a changeset's (a title over its column).
+  defp refused_targets(_out, keys) when length(keys) < 2, do: []
+
+  defp refused_targets(out, keys) do
+    named = out.assigns[:editor_save_refused] || []
+    Enum.filter(keys, &(&1 in named))
+  end
+
+  # The top-level fields a refusal names: the schema check's, or a
+  # changeset's (a title over its column).
+  defp refused_fields(%Ecto.Changeset{} = changeset) do
+    changeset
+    |> Ecto.Changeset.traverse_errors(& &1)
+    |> Map.keys()
+    |> Enum.map(&to_string/1)
+  end
+
+  defp refused_fields(reason) do
+    case by_field(reason) do
+      %{} = fields -> Map.keys(fields)
+      _ -> []
+    end
   end
 
   defp target_keys(socket, params) do
@@ -218,11 +297,16 @@ defmodule BarkparkWeb.Studio.StudioLive.RefusedSave do
   # names another field (the stored document already breaks a rule), nothing
   # is held: the save region says which field, and the typed value stays in
   # the form (`Fields.keep_unsaved_values/3`).
-  defp hold(socket, _params, []), do: socket
+  #
+  # `refusal` is the socket the refusal's words are read from: the refused
+  # write itself, when a smaller post then landed.
+  defp hold(socket, params, keys, refusal \\ nil)
+  defp hold(socket, _params, [], _refusal), do: socket
 
-  defp hold(socket, params, keys) do
-    named = socket.assigns[:editor_save_error_fields]
-    reason = fn key -> (is_map(named) && named[key]) || socket.assigns[:editor_save_error] end
+  defp hold(socket, params, keys, refusal) do
+    said = (refusal || socket).assigns
+    named = said[:editor_save_error_fields]
+    reason = fn key -> (is_map(named) && named[key]) || said[:editor_save_error] end
     stored = stored_form(socket.assigns)
 
     # A clear is never held, whichever field the refusal names.
