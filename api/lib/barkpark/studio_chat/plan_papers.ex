@@ -151,16 +151,17 @@ defmodule Barkpark.StudioChat.PlanPapers do
       when is_binary(session_id) and is_binary(request_id) and is_binary(plan_markdown) do
     slug = slug_for(session_id, request_id)
     {blocks, kept_back} = KeptBack.read(plan_markdown)
+    stored = stored_blocks(slug, kept_back)
 
     # FromMarkdown keeps back a portabledoc fence whose blocks would not
     # validate, so the upsert's own ratchet sees no error; the fence's errors
     # are judged here instead (report-only or refused, as on every paper door).
-    with :ok <- KeptBack.check(stored_blocks(slug, kept_back), kept_back),
+    with :ok <- KeptBack.check(stored, kept_back),
          {:ok, _doc} <-
            Content.upsert_paper(
              %{
                "slug" => slug,
-               "blocks" => blocks,
+               "blocks" => KeptBack.preserve_unchanged(stored, blocks, kept_back),
                # The packs the import validated under, so the write's own
                # ratchet accepts a fence's chart, stat or heatmap.
                "packs" => FromMarkdown.packs(),

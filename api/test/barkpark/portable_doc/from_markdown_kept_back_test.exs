@@ -84,6 +84,25 @@ defmodule Barkpark.PortableDoc.FromMarkdownKeptBackTest do
       assert KeptBack.check(legacy_stored(true), fences) == :ok
     end
 
+    test "unchanged mixed fences keep a multi-block run and a literal code block" do
+      run = Jason.decode!(@legacy) ++ [%{"type" => "divider"}]
+      source = Jason.encode!(run)
+      markdown = "```portabledoc\n#{source}\n```\n\n```portabledoc\n#{@bad}\n```\n"
+      {blocks, fences} = KeptBack.read(markdown)
+      stored = run ++ [List.last(blocks)]
+
+      assert KeptBack.preserve_unchanged(stored, blocks, fences) == stored
+      assert KeptBack.preserve_unchanged(tl(stored), blocks, fences) == blocks
+      assert KeptBack.preserve_unchanged(stored ++ run, blocks, fences) == blocks
+    end
+
+    test "a plain code fence with identical JSON stays literal" do
+      markdown = "```\n#{@legacy}\n```\n\n```portabledoc\n#{@bad}\n```\n"
+      {blocks, fences} = KeptBack.read(markdown)
+      stored = Jason.decode!(@legacy) ++ [List.last(blocks)]
+      assert KeptBack.preserve_unchanged(stored, blocks, fences) == blocks
+    end
+
     test "an unrelated edit adds no error" do
       {_, fences} = KeptBack.read(legacy_markdown("Other text.\n\nAnd a new paragraph."))
       assert [%{path: "/blocks/3/emphasis/0/from"}] = KeptBack.errors(fences)
