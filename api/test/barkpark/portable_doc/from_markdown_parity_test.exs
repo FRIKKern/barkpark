@@ -117,6 +117,26 @@ defmodule Barkpark.PortableDoc.FromMarkdownParityTest do
       assert tail == t(" /y")
     end
 
+    test "no input runs out of marks: both former mark ranges, encoded, and escapes still read" do
+      assert FromMarkdown.blocks(~S(%EF%B7%90 %EF%B7%9D a\/b)) ==
+               para([t("%EF%B7%90 %EF%B7%9D a/b")])
+
+      assert FromMarkdown.blocks("\u{FDD0} \u{FDDD} \u{FDEF} %EF%B7%AF a\\/b") ==
+               para([t("\u{FDD0} \u{FDDD} \u{FDEF} %EF%B7%AF a/b")])
+
+      assert FromMarkdown.blocks("\u{FDEF}\u{FDD3} %EF%B7%AF%EF%B7%93 a\\/b") ==
+               para([t("\u{FDEF}\u{FDD3} %EF%B7%AF%EF%B7%93 a/b")])
+
+      assert FromMarkdown.blocks("\u{FDEF}\u{FDEF}\\/b %EF%B7%AF\\/c") ==
+               para([t("\u{FDEF}\u{FDEF}/b %EF%B7%AF/c")])
+
+      [%{"content" => [%{"type" => "link", "href" => href}, tail]}] =
+        FromMarkdown.blocks(~S|[x](https://e.example/%EF%B7%AF%EF%B7%92/a\/b) \/y|)
+
+      assert href == "https://e.example/%EF%B7%AF%EF%B7%92/a/b"
+      assert tail == t(" /y")
+    end
+
     test "a literal noncharacter in the input is kept as typed, escapes still read" do
       assert FromMarkdown.blocks("a \u{FDD0} b \\/c") == para([t("a \u{FDD0} b /c")])
     end

@@ -9,8 +9,8 @@ defmodule Barkpark.PortableDoc.FromMarkdown.Prepare do
       `@portable-doc/text` `toMarkdown` writes text that would read as an
       address) came back as `/\\/host`, not `//host`, and `\\~~x~~` struck
       `x` through. Before the parse each such escape (`@escaped`) becomes a
-      noncharacter of its own, which EarmarkParser reads as plain text; after
-      it, the noncharacter is its character again where CommonMark reads
+      mark of its own (below), which EarmarkParser reads as plain text; after
+      it, the mark is its character again where CommonMark reads
       escapes (text, link and image addresses, alt text, fence info) and the
       escape as typed where it reads none (code spans, code blocks, raw HTML,
       autolinks, which are left alone). An escaped `<` comes back as `&lt;`,
@@ -28,41 +28,39 @@ defmodule Barkpark.PortableDoc.FromMarkdown.Prepare do
       line number can be given back (`line/2`). The line is read by a linear
       scan, not a backtracking pattern.
 
-  Only what this import put in is taken back out: the noncharacters come from
-  one of two sets (`@bases`), the first whose characters and percent-encoded
-  forms (EarmarkParser percent-encodes a link address's non-ASCII bytes) the
-  Markdown does not already hold, and `restore/2` runs only when an escape was
-  marked. A literal noncharacter, or its encoding, in the input (prose, a code
-  span, a fence) is never decoded. If the Markdown holds both sets, escapes
-  are left alone.
+  Only what this import put in is taken back out. Each mark is a run of `k`
+  U+FDEF then a noncharacter of its own (U+FDD0 on), `k` the least number of
+  U+FDEF, and of its percent-encoded form (EarmarkParser percent-encodes a
+  link address's non-ASCII bytes), that the Markdown does not already hold in
+  a row; so no finite input holds a mark, in either form, and every input
+  gets one. `restore/2` takes back only marks of that `k`, and runs only when
+  an escape was marked. A literal noncharacter, or its encoding, in the input
+  (prose, a code span, a fence) is never decoded.
   """
 
   # CommonMark-escapable ASCII punctuation that EarmarkParser leaves escaped.
   @escaped ~c("%',/:;=?@^<~)
 
-  # Each set's first noncharacter (U+FDD0..U+FDEF); a set takes one per @escaped.
-  @bases [0xFDD0, 0xFDDD]
+  # A mark is @prefix k times, then the noncharacter for its character.
+  @prefix <<0xFDEF::utf8>>
+  @prefix_encoded "%EF%B7%AF"
+  @first 0xFDD0
 
-  @sets (for base <- @bases do
-           marks =
-             @escaped
-             |> Enum.with_index()
-             |> Map.new(fn {c, i} -> {<<c>>, <<base + i::utf8>>} end)
+  @marks @escaped |> Enum.with_index() |> Map.new(fn {c, i} -> {<<c>>, <<@first + i::utf8>>} end)
+  @chars Map.new(@marks, fn {c, m} -> {m, c} end)
+  @encoded Map.new(@marks, fn {c, m} -> {m |> URI.encode() |> String.upcase(), c} end)
+  @mark_alt Enum.map_join(Map.values(@marks), "|", &Regex.escape/1)
+  @encoded_alt Enum.map_join(Map.keys(@encoded), "|", &Regex.escape/1)
 
-           encoded = Map.new(marks, fn {c, m} -> {m |> URI.encode() |> String.upcase(), c} end)
-
-           %{
-             marks: marks,
-             chars: Map.new(marks, fn {c, m} -> {m, c} end),
-             encoded: encoded,
-             mark_list: Map.values(marks),
-             encoded_list: Map.keys(encoded),
-             any_mark:
-               Regex.compile!(Enum.map_join(Map.values(marks), "|", &Regex.escape/1), "u"),
-             any_encoded:
-               Regex.compile!(Enum.map_join(Map.keys(encoded), "|", &Regex.escape/1), "i")
-           }
-         end)
+  # A whole run of @prefix (its encoded form) and what follows it, when that is
+  # a mark's last noncharacter. The lookbehind and possessive run keep it linear.
+  @any_mark Regex.compile!("(?<!#{@prefix})((?:#{@prefix})++)(#{@mark_alt})", "u")
+  @any_encoded Regex.compile!(
+                 "(?<!#{@prefix_encoded})((?:#{@prefix_encoded})++)(#{@encoded_alt})",
+                 "i"
+               )
+  @prefix_run Regex.compile!("(?:#{@prefix})++", "u")
+  @prefix_encoded_run Regex.compile!("(?:#{@prefix_encoded})++", "i")
 
   # An autolink (`<scheme:…>`), kept as typed, or an odd run of backslashes
   # before an @escaped character, whose last backslash escapes it.
@@ -74,8 +72,8 @@ defmodule Barkpark.PortableDoc.FromMarkdown.Prepare do
   @wrap_open "<div>"
   @wrap_close "</div>"
 
-  @typedoc "What `restore/2` takes back out: the set of marks used, or nil when none was."
-  @opaque marks :: map() | nil
+  @typedoc "What `restore/2` takes back out: the marks' run of @prefix, or nil when none was used."
+  @opaque marks :: pos_integer() | nil
 
   @doc """
   The Markdown to parse, the (1-based) numbers of the lines this added, in
@@ -133,43 +131,62 @@ defmodule Barkpark.PortableDoc.FromMarkdown.Prepare do
   defp raw?(tag, %{verbatim: true}) when is_binary(tag), do: true
   defp raw?(tag, _meta), do: tag in [:comment, "pre", "code"]
 
-  defp put_back(value, mode, marks) when is_binary(value) do
+  # A run of at least k @prefix before a mark's noncharacter ends in a mark (the
+  # input holds no k in a row); any @prefix before those k is the input's own.
+  defp put_back(value, mode, k) when is_binary(value) do
     value
-    |> String.replace(marks.any_encoded, &char(marks.encoded[String.upcase(&1)], mode))
-    |> String.replace(marks.any_mark, &char(marks.chars[&1], mode))
+    |> then(
+      &Regex.replace(@any_encoded, &1, fn whole, run, e ->
+        take_back(whole, run, k * byte_size(@prefix_encoded), @encoded[String.upcase(e)], mode)
+      end)
+    )
+    |> then(
+      &Regex.replace(@any_mark, &1, fn whole, run, m ->
+        take_back(whole, run, k * byte_size(@prefix), @chars[m], mode)
+      end)
+    )
   end
 
   defp put_back(value, _mode, _marks), do: value
+
+  defp take_back(whole, run, lead, _c, _mode) when byte_size(run) < lead, do: whole
+
+  defp take_back(_whole, run, lead, c, mode),
+    do: binary_part(run, 0, byte_size(run) - lead) <> char(c, mode)
 
   defp char("<", :text), do: "&lt;"
   defp char(c, :text), do: c
   defp char(c, :raw), do: "\\" <> c
 
-  # The Markdown with each escape marked by the first set the input does not
-  # already hold, and that set; or the Markdown as it is and nil when no set is
-  # free or nothing was marked.
+  # The Markdown with each escape marked, and the marks' run of @prefix; or the
+  # Markdown as it is and nil when nothing was marked.
   defp mark_escapes(markdown) do
-    upper = String.upcase(markdown)
+    k = free_run(markdown)
+    lead = String.duplicate(@prefix, k)
 
-    case Enum.find(@sets, &free?(&1, markdown, upper)) do
-      nil ->
-        {markdown, nil}
+    marked =
+      Regex.replace(@escape, markdown, fn
+        autolink, autolink, _pairs, _char when autolink != "" -> autolink
+        _, _, pairs, c -> pairs <> lead <> @marks[c]
+      end)
 
-      marks ->
-        marked =
-          Regex.replace(@escape, markdown, fn
-            autolink, autolink, _pairs, _char when autolink != "" -> autolink
-            _, _, pairs, c -> pairs <> marks.marks[c]
-          end)
-
-        if marked == markdown, do: {markdown, nil}, else: {marked, marks}
-    end
+    if marked == markdown, do: {markdown, nil}, else: {marked, k}
   end
 
-  defp free?(marks, markdown, upper),
-    do:
-      not String.contains?(markdown, marks.mark_list) and
-        not String.contains?(upper, marks.encoded_list)
+  # One more @prefix than the input's longest run of it, or of its encoded form:
+  # so no run of k in a row, in either form, is the input's own.
+  defp free_run(markdown) do
+    longest = fn pattern, size ->
+      pattern
+      |> Regex.scan(markdown)
+      |> Enum.reduce(0, fn [run], acc -> max(acc, div(byte_size(run), size)) end)
+    end
+
+    max(
+      longest.(@prefix_run, byte_size(@prefix)),
+      longest.(@prefix_encoded_run, byte_size(@prefix_encoded))
+    ) + 1
+  end
 
   # ── one-line HTML blocks ──────────────────────────────────────────────────
 
