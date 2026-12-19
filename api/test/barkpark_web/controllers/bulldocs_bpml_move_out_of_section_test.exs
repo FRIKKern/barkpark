@@ -204,6 +204,36 @@ defmodule BarkparkWeb.BulldocsBpmlMoveOutOfSectionTest do
     end
   end
 
+  # The store holds `"marks" => []` on a text node; the parser drops the
+  # empty key. An unedited callout lifted out keeps its stored bytes.
+  describe "a callout lifted unedited keeps its stored bytes" do
+    test "an empty marks list inside the callout survives the move" do
+      marked = fn value -> [%{"type" => "text", "value" => value, "marks" => []}] end
+
+      stored_callout =
+        callout()
+        |> Map.put("content", marked.("Read this first."))
+        |> put_in(["slots", "body"], [
+          %{"id" => "c1-a", "type" => "paragraph", "content" => marked.("The body paragraph.")}
+        ])
+
+      slug =
+        with_blocks!([
+          p("p1", "Open."),
+          section("s1", [
+            p("s1p", "In one."),
+            section("s2", [p("s2p", "In two."), stored_callout])
+          ])
+        ])
+
+      {bpml, _rev} = pull!(slug)
+      landed!(slug, lift(bpml, ~s(<callout id="c1"), :head))
+      assert top_ids(slug) == ["c1", "p1", "s1"]
+      assert hd(stored(slug)) == stored_callout
+      assert Jason.encode!(hd(stored(slug))) == Jason.encode!(stored_callout)
+    end
+  end
+
   describe "a refused move writes nothing" do
     test "the callout copied to the top and kept in its section is refused (an id twice)" do
       slug = with_blocks!(two_deep())

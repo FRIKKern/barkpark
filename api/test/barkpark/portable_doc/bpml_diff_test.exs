@@ -18,6 +18,15 @@ defmodule Barkpark.PortableDoc.BpmlDiffTest do
     }
   end
 
+  defp section(id, blocks), do: %{"id" => id, "type" => "section", "blocks" => blocks}
+
+  defp marked(id),
+    do: %{
+      "id" => id,
+      "type" => "paragraph",
+      "content" => [%{"type" => "text", "value" => id, "marks" => []}]
+    }
+
   defp assert_derives!(old, new) do
     assert {:ok, minted, ops} = Diff.derive(old, new, old)
     assert {:ok, replayed} = Patch.apply_patches(old, ops)
@@ -94,6 +103,31 @@ defmodule Barkpark.PortableDoc.BpmlDiffTest do
                %{"op" => "append-block"},
                %{"op" => "move-block", "id" => "c", "after" => nil}
              ] = ops
+    end
+  end
+
+  describe "a block lifted unedited out of a section keeps its stored bytes" do
+    test "a uniquely matched nested id takes the stored block" do
+      old = [block("a"), section("s1", [block("s1p"), marked("c")])]
+      shown = [block("a"), section("s1", [block("s1p"), block("c")])]
+      new = [block("c"), block("a"), section("s1", [block("s1p")])]
+      assert {:ok, minted, _ops} = Diff.derive(old, new, shown)
+      assert hd(minted) == marked("c")
+    end
+
+    test "an edited lifted block keeps the pushed block" do
+      old = [block("a"), section("s1", [marked("c")])]
+      shown = [block("a"), section("s1", [block("c")])]
+      new = [block("c", "edited"), block("a"), section("s1", [])]
+      assert {:ok, [lifted | _], _ops} = Diff.derive(old, new, shown)
+      assert lifted == block("c", "edited")
+    end
+
+    test "an id held twice below stays the pushed block" do
+      old = [section("s1", [marked("c")]), section("s2", [marked("c")])]
+      shown = [section("s1", [block("c")]), section("s2", [block("c")])]
+      new = [block("c"), section("s1", []), section("s2", [])]
+      assert Diff.target(old, new, shown) |> hd() == block("c")
     end
   end
 

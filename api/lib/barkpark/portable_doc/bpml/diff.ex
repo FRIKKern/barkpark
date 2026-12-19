@@ -84,20 +84,65 @@ defmodule Barkpark.PortableDoc.Bpml.Diff do
   # pull SHOWED was not edited: the author can only change what the pull
   # printed. So it is replaced by the stored block before the diff, and derives
   # no op. A block the printer cannot spell is compared by map equality.
+  #
+  # A block lifted out of a section to the top level (#28401) is matched to
+  # its stored and shown block below the top by id — only when that id sits
+  # exactly once in the stored blocks, in the shown blocks and in the push.
+  # An id held twice keeps the pushed block.
   defp keep_unedited(new, old, shown) do
     old_by_id = Map.new(old, &{&1[@match_key], &1})
     shown_by_id = Map.new(shown, &{&1[@match_key], &1})
+    old_below = unique_below(old)
+    shown_below = unique_below(shown)
+    pushed_counts = new |> all_blocks() |> Enum.frequencies_by(& &1[@match_key])
 
     Enum.map(new, fn block ->
-      case Map.fetch(old_by_id, block[@match_key]) do
+      id = block[@match_key]
+
+      case Map.fetch(old_by_id, id) do
         {:ok, stored} when stored != block ->
-          if same_spelling?(Map.get(shown_by_id, block[@match_key], stored), block),
+          if same_spelling?(Map.get(shown_by_id, id, stored), block),
             do: stored,
             else: block
 
-        _ ->
+        {:ok, _same} ->
           block
+
+        :error ->
+          with 1 <- Map.get(pushed_counts, id),
+               {:ok, stored} <- Map.fetch(old_below, id),
+               {:ok, shown_block} <- Map.fetch(shown_below, id),
+               true <- same_spelling?(shown_block, block) do
+            stored
+          else
+            _ -> block
+          end
       end
+    end)
+  end
+
+  # Every block held below the top level whose id sits exactly once in all of
+  # `blocks`, by id.
+  defp unique_below(blocks) do
+    counts = blocks |> all_blocks() |> Enum.frequencies_by(& &1[@match_key])
+
+    blocks
+    |> Enum.flat_map(&blocks_below/1)
+    |> Enum.filter(&(is_binary(&1[@match_key]) and counts[&1[@match_key]] == 1))
+    |> Map.new(&{&1[@match_key], &1})
+  end
+
+  defp all_blocks(blocks), do: Enum.flat_map(blocks, &[&1 | blocks_below(&1)])
+
+  defp blocks_below(%{} = block),
+    do: block |> Map.delete(@match_key) |> Map.values() |> maps_in()
+
+  defp maps_in(values) when is_list(values) do
+    Enum.flat_map(values, fn
+      %{@match_key => _} = map -> [map | blocks_below(map)]
+      %{} = map -> blocks_below(map)
+      list when is_list(list) -> maps_in(list)
+      _ -> []
     end)
   end
 
