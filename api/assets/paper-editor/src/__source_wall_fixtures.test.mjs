@@ -26,6 +26,7 @@ const view = { toDoc: runToTiptap, toOps: runToOps };
 
 const REFUSED = [
   "blocks/paragraph paragraph content.marks",
+  "from-markdown/emptied-item-with-nested-list-stays list items[0]",
   "from-markdown/nested-list-children list items[0]",
   "limit-docs docs/many marks paragraph content.marks",
   "limits/em-at-the-depth-limit paragraph content[0].children[0].children",
