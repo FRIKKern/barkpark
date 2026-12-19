@@ -77,10 +77,15 @@ defmodule BarkparkWeb.SigninLocaleTest do
     s = Regex.escape(slug)
 
     html
-    |> String.replace(~r/(name="return_to"[^>]*value="\/w\/)#{s}(\/)/, "\\1SLUG\\2")
-    |> String.replace(~r/(value="\/w\/)#{s}(\/[^"]*"[^>]*name="return_to")/, "\\1SLUG\\2")
-    |> String.replace(~r/(return_to=%2Fw%2F)#{s}(%2F)/, "\\1SLUG\\2")
-    |> String.replace(~r/(return_to=\/w\/)#{s}(\/)/, "\\1SLUG\\2")
+    |> String.replace(~r/(<input\b[^>]*name="return_to"[^>]*value="\/w\/)#{s}(\/)/, "\\1SLUG\\2")
+    |> String.replace(
+      ~r/(<input\b[^>]*value="\/w\/)#{s}(\/[^"]*"[^>]*name="return_to")/,
+      "\\1SLUG\\2"
+    )
+    |> String.replace(
+      ~r/(\shref="[^"]*[?&;]return_to=(?:%2Fw%2F|\/w\/))#{s}(%2F|\/)/,
+      "\\1SLUG\\2"
+    )
     |> String.replace(~r/(<meta\b[^>]*name="csrf-token"[^>]*content=)"[^"]*"/, "\\1\"X\"")
     |> String.replace(~r/(<meta\b[^>]*content=)"[^"]*"([^>]*name="csrf-token")/, "\\1\"X\"\\2")
     |> String.replace(~r/(name="_csrf_token"[^>]*value=)"[^"]*"/, "\\1\"X\"")
