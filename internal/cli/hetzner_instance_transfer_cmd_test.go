@@ -307,3 +307,27 @@ func TestInstanceImportKeepsCloakRotation(t *testing.T) {
 		}
 	})
 }
+
+// TestInstanceImportMergeStopsOnGrepFailure: grep exit 2+ is a read failure,
+// not "no lines kept". The merge must stop there and leave no target env and
+// no .new file behind, instead of moving an empty file over the target.
+func TestInstanceImportMergeStopsOnGrepFailure(t *testing.T) {
+	dir := t.TempDir()
+	srcPath, dstPath := filepath.Join(dir, "export.env"), filepath.Join(dir, "target.env")
+	if err := os.WriteFile(srcPath, []byte("BARKPARK_CLOAK_KEY=synthetic-new\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// dstPath is missing, so grep exits 2.
+	out, err := exec.Command("sh", "-c", "set -e\n"+instIdentityMergeScript(srcPath, dstPath)+"\necho MERGE_DONE").CombinedOutput()
+	if err == nil || strings.Contains(string(out), "MERGE_DONE") {
+		t.Fatalf("merge went on after grep failed to read the target env: err=%v\n%s", err, out)
+	}
+	if !strings.Contains(string(out), "could not read or write") {
+		t.Errorf("merge failed without saying why:\n%s", out)
+	}
+	for _, p := range []string{dstPath, dstPath + ".new"} {
+		if _, statErr := os.Stat(p); !os.IsNotExist(statErr) {
+			t.Errorf("%s exists after a failed merge (stat err %v)", filepath.Base(p), statErr)
+		}
+	}
+}

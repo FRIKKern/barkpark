@@ -149,13 +149,27 @@ var instIdentityRotationKeys = []string{"BARKPARK_CLOAK_KEY_VERSION", "BARKPARK_
 // (src) into the target's env (dst). Identity secrets travel WITH the data
 // (the DB is Cloak-encrypted); the target keeps its own DATABASE_URL, PHX_HOST,
 // PHX_SCHEME, PORT and MIX_ENV. PURE, so a test runs it on two temp files.
+// grep -v exits 1 when it keeps no line, which is fine; 2 or more is a read or
+// write failure, so the merge stops before mv can replace dst with a partial
+// file.
 func instIdentityMergeScript(src, dst string) string {
-	return `# Identity secrets travel WITH the data (the DB is Cloak-encrypted); the
+	return `# Drop $1 from the target env into a .new copy. grep exit 1 (no line kept)
+# is fine; 2+ is a read/write failure, so stop before mv replaces the target.
+bp_env_drop() {
+  rc=0
+  grep -v "^$1=" "` + dst + `" > "` + dst + `.new" || rc=$?
+  if [ "$rc" -gt 1 ]; then
+    rm -f "` + dst + `.new"
+    echo "could not read or write ` + dst + ` (grep exit $rc)" >&2
+    exit "$rc"
+  fi
+}
+# Identity secrets travel WITH the data (the DB is Cloak-encrypted); the
 # target keeps its own DATABASE_URL/PHX_HOST/PHX_SCHEME/PORT/MIX_ENV.
 for key in SECRET_KEY_BASE BARKPARK_CLOAK_KEY PREVIEW_JWT_SECRET BARKPARK_INGEST_TOKEN; do
   v=$(grep "^$key=" "` + src + `" | head -1 || true)
   if [ -n "$v" ]; then
-    grep -v "^$key=" "` + dst + `" > "` + dst + `.new" || true
+    bp_env_drop "$key"
     printf '%s\n' "$v" >> "` + dst + `.new"
     mv "` + dst + `.new" "` + dst + `"
   fi
@@ -164,7 +178,7 @@ done
 # them, removed from the target when it does not.
 for key in ` + strings.Join(instIdentityRotationKeys, " ") + `; do
   v=$(grep "^$key=" "` + src + `" | head -1 || true)
-  grep -v "^$key=" "` + dst + `" > "` + dst + `.new" || true
+  bp_env_drop "$key"
   if [ -n "${v#*=}" ]; then printf '%s\n' "$v" >> "` + dst + `.new"; fi
   mv "` + dst + `.new" "` + dst + `"
 done`
