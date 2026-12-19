@@ -303,6 +303,37 @@ defmodule BarkparkWeb.Studio.StudioLiveStripTopologyTest do
   end
 
   describe "D180 on the reserved [\"open\", \"paper\", id] head, reached through the backlinks panel" do
+    # task-8fb536c13c1beb0f: a backlink row shows the referrer's title and a
+    # type / field line. The press answer (run for real by
+    # `BarkparkWeb.PressAnswer`) named the press by both lines run together;
+    # the row hands over its title alone.
+    test "pressing a backlink row names its referrer by title alone", %{conn: conn} do
+      {:ok, _edge} =
+        Content.add_edge(@referrer_slug, @target_slug, "references",
+          dataset: @dataset,
+          plugin_source: nil
+        )
+
+      path = scoped_studio("/d/#{@dataset}/studio/paper/#{@target_slug}")
+      {:ok, view, _html} = live(conn, path)
+      html = bucket(view, "standard")
+
+      [row] =
+        html
+        |> LazyHTML.from_fragment()
+        |> LazyHTML.query(~s(button[data-test-id="backlink-row"]))
+        |> Enum.to_list()
+
+      title = LazyHTML.text(LazyHTML.query(row, ".bp-doc-backlink__title"))
+      assert title != ""
+      assert LazyHTML.text(LazyHTML.query(row, ".bp-doc-backlink__meta")) != ""
+
+      assert BarkparkWeb.PressAnswer.notice(html, "http://localhost" <> path, [
+               ~s(button[data-test-id="backlink-row"]),
+               ".bp-doc-backlink__title"
+             ]) == %{"before" => "", "after" => "Working on “#{title}”…"}
+    end
+
     test "a backlink click lands the reserved head, and its strip exits to the desk root",
          %{conn: conn} do
       # A materialised inbound edge is what puts a row in the Relations panel:

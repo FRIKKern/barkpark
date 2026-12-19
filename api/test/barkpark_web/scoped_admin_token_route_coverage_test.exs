@@ -9,6 +9,8 @@ defmodule BarkparkWeb.ScopedAdminTokenRouteCoverageTest do
   @allowed MapSet.new([
              {:post, "/v1/schemas/:dataset"},
              {:delete, "/v1/schemas/:dataset/:name"},
+             {:get, "/v1/schemas/:dataset/:name/hook-runs"},
+             {:post, "/v1/schemas/:dataset/:name/recompute"},
              {:delete, "/v1/datasets/:dataset"},
              {:post, "/v1/datasets/:dataset/empty"},
              {:get, "/v1/data/search/:dataset/settings"},

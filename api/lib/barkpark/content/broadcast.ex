@@ -214,6 +214,10 @@ defmodule Barkpark.Content.Broadcast do
         ev = save_event(doc, type, dataset, action, prev_rev, source)
         emit_audit(doc, type, dataset, action, audit_actor(actor_user_id, opts), source)
 
+        # Derived-field runs (gh-23013) are inserted beside the event row, so a
+        # publish, unpublish or delete commits with its run or not at all.
+        :ok = Barkpark.Content.Derived.enqueue!(doc, dataset, action, source)
+
         msg = %{
           event_id: ev.id,
           type: type,

@@ -26,12 +26,14 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
   alias BarkparkWeb.Studio.StudioLive.Handlers.RowConfirmed
   alias BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote
   alias BarkparkWeb.Studio.StudioLive.Handlers.RowAt
+  alias BarkparkWeb.Studio.StudioLive.Handlers.RowDrew
   alias BarkparkWeb.Studio.StudioLive.Handlers.RowMounts
   alias BarkparkWeb.Studio.StudioLive.Handlers.SaveTells
   alias BarkparkWeb.Studio.StudioLive.Handlers.TextConfirmed
   alias BarkparkWeb.Studio.StudioLive.Handlers.TextRejoin
   alias BarkparkWeb.Studio.StudioLive.Handlers.TextUnderLock
   alias BarkparkWeb.Studio.StudioLive.Handlers.UnsavedBases
+  alias BarkparkWeb.Studio.StudioLive.KeyOnce
   alias BarkparkWeb.Studio.StudioLive.KeptCodes
   alias BarkparkWeb.Studio.StudioLive.KeptPicks
   alias BarkparkWeb.Studio.StudioLive.KeptRows
@@ -302,6 +304,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
     case params
          |> fold_dot_paths(socket)
          |> KeptRows.only_stored(base_form(socket), params, socket.assigns[:editor_schema])
+         |> KeyOnce.only_once(base_form(socket))
          |> KeptCodes.only_touched(base_form(socket), socket.assigns[:editor_schema]) do
       %{"doc" => posted} = folded ->
         # As an autosave: a rich text in an object written over another
@@ -820,6 +823,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
     case params
          |> fold_dot_paths(socket)
          |> KeptRows.only_stored(base_form(socket), params, socket.assigns[:editor_schema])
+         |> KeyOnce.only_once(base_form(socket))
          |> KeptCodes.only_touched(base_form(socket), socket.assigns[:editor_schema]) do
       %{"doc" => posted} = folded ->
         # A rich text in an object written over another editor's change is
@@ -1028,7 +1032,14 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
     targets = params |> Map.get("_target") |> List.wrap()
     row_keys = PostedRows.keys(params)
     # Keyless rows the page drew as another row than the form's there.
-    over = KeylessRowDraw.over_other(socket, params["_bp_rt_owner"], params["_bp_row_drew"])
+    over =
+      KeylessRowDraw.over_other(
+        socket,
+        params["_bp_rt_owner"],
+        params["_bp_row_drew"],
+        RowDrew.lengths(params),
+        row_keys
+      )
 
     {dotted, rest} =
       Enum.split_with(params, fn {k, v} ->

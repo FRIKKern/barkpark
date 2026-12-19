@@ -152,12 +152,19 @@ defmodule Barkpark.Content.SchemaRedactionCallSiteTripwireTest do
       "presence check: a workspace without a sanityImageAsset schema gets no asset " <>
         "documents; the schema is never rendered",
     "barkpark/content.ex:get_schema" => "the facade delegate — this IS the raw lookup",
-    "barkpark/content.ex:owner_scoped?" => "reads the owner_scoped flag, not field visibility"
+    "barkpark/content.ex:owner_scoped?" => "reads the owner_scoped flag, not field visibility",
+    "barkpark/content/derived/engine.ex:schema" =>
+      "derived-field rules: accepts only the row stored for exactly the document's " <>
+        "workspace, project and dataset (a fallback row is refused); never rendered"
   }
 
   # ── Census 2: the redaction resolvers. Every Envelope render/redact site
   #    resolves its schema HERE, through the one two-step helper.
   @redaction_resolver_sites MapSet.new([
+                              # gh-23013: who may read a referenced document's
+                              # field, so a derived copy never reaches more
+                              # readers than Envelope would show it to
+                              "barkpark/content/derived/engine.ex:disclosed",
                               # the five pre-existing two-step sites, now delegating
                               # a bound value's target schema (the live-value
                               # resolve and the reader's binding redaction)

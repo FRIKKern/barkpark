@@ -27,7 +27,7 @@ defmodule BarkparkWeb.Integration.PresenceApiTest do
     proj = create_project!(ws, "presence-p-#{System.unique_integer([:positive])}")
 
     raw = "presence-" <> Ecto.UUID.generate()
-    {:ok, _} = Auth.create_token(raw, "parity-proxy", @ds, ["read", "write"], ws.id)
+    {:ok, token} = Auth.create_token(raw, "parity-proxy", @ds, ["read", "write"], ws.id)
     other = "presence-other-" <> Ecto.UUID.generate()
     {:ok, _} = Auth.create_token(other, "someone-else", @ds, ["read", "write"], ws.id)
     viewer = "presence-viewer-" <> Ecto.UUID.generate()
@@ -38,7 +38,8 @@ defmodule BarkparkWeb.Integration.PresenceApiTest do
      other_conn: put_req_header(scoped_conn(), "authorization", "Bearer " <> other),
      viewer_conn: put_req_header(scoped_conn(), "authorization", "Bearer " <> viewer),
      base: "/w/#{ws.slug}/p/#{proj.slug}/v1/data/presence/#{@ds}",
-     topic: PresenceState.topic(ws.id, proj.id, @ds)}
+     topic: PresenceState.topic(ws.id, proj.id, @ds),
+     token: token}
   end
 
   defp open(conn, base, params), do: Task.async(fn -> get(conn, base, params) end)
@@ -215,6 +216,233 @@ defmodule BarkparkWeb.Integration.PresenceApiTest do
       # "never existed" — the no-existence-oracle shape `focus` already uses,
       # not a crash and not a distinguishable error.
       assert leave(ctx.conn, ctx.base, %{"sessionId" => "ann-leave-3"}).status == 404
+    end
+  end
+
+  # #23880 — a stream that ended without a leave (here a deploy's `:retire`)
+  # used to stay in the room while its process lived on, as Bandit keeps a
+  # keep-alive connection's process for the next request. The ownership check
+  # passed, nobody was left to ack, and leave/focus answered 404 only after
+  # the full 2 s ack wait. The ended stream now leaves the room itself.
+  describe "a session whose stream ended" do
+    defp open_kept_alive(conn, base, params) do
+      parent = self()
+
+      Task.async(fn ->
+        send(parent, {:stream_done, get(conn, base, params)})
+        receive do: (:close -> :ok)
+      end)
+    end
+
+    defp timed(fun) do
+      {us, resp} = :timer.tc(fun)
+      {div(us, 1000), resp}
+    end
+
+    # The stream's pid, once it is suspended with a leave or focus request
+    # waiting on it (the request monitors it after its ownership check).
+    defp await_waiting(stream) do
+      wait_for(fn ->
+        {:monitored_by, by} = Process.info(stream, :monitored_by)
+        Enum.any?(by, &(is_pid(&1) and &1 != self()))
+      end)
+    end
+
+    test "leave and focus answer 404 at once, and it is out of the room", ctx do
+      a = open_kept_alive(ctx.conn, ctx.base, %{"sessionId" => "ann-gone-1"})
+      wait_for(fn -> keys(ctx.topic) == ["api:ann-gone-1"] end)
+
+      send(a.pid, :retire)
+      assert_receive {:stream_done, %{status: 200}}, 1_000
+      assert Process.alive?(a.pid)
+
+      # Measured straight after the stream ended, before looking at the room:
+      # the requests themselves must not wait out the 2 s ack timeout.
+      {ms, resp} = timed(fn -> leave(ctx.conn, ctx.base, %{"sessionId" => "ann-gone-1"}) end)
+      assert resp.status == 404
+      assert ms < 500, "leave took #{ms} ms"
+
+      {ms, resp} = timed(fn -> focus(ctx.conn, ctx.base, %{"sessionId" => "ann-gone-1"}) end)
+      assert resp.status == 404
+      assert ms < 500, "focus took #{ms} ms"
+
+      assert keys(ctx.topic) == []
+      send(a.pid, :close)
+      Task.await(a, 1_000)
+    end
+
+    test "a leave already waiting answers 404 at once when the stream ends", ctx do
+      a = open_kept_alive(ctx.conn, ctx.base, %{"sessionId" => "ann-gone-2"})
+      wait_for(fn -> keys(ctx.topic) == ["api:ann-gone-2"] end)
+
+      # `:retire` sits ahead of the leave in the frozen stream's mailbox, so
+      # the stream ends without ever acking it.
+      :erlang.suspend_process(a.pid)
+      send(a.pid, :retire)
+
+      req =
+        Task.async(fn ->
+          timed(fn -> leave(ctx.conn, ctx.base, %{"sessionId" => "ann-gone-2"}) end)
+        end)
+
+      await_waiting(a.pid)
+      :erlang.resume_process(a.pid)
+
+      {ms, resp} = Task.await(req, 3_000)
+      assert resp.status == 404
+      assert ms < 1_000, "leave took #{ms} ms"
+      assert_receive {:stream_done, %{status: 200}}, 1_000
+      assert keys(ctx.topic) == []
+
+      send(a.pid, :close)
+      Task.await(a, 1_000)
+    end
+
+    test "a focus already waiting answers 404 at once when the stream dies", ctx do
+      a = open_kept_alive(ctx.conn, ctx.base, %{"sessionId" => "ann-gone-3"})
+      wait_for(fn -> keys(ctx.topic) == ["api:ann-gone-3"] end)
+
+      # Killed: no `after` runs and the room entry lingers until the tracker
+      # sees the exit; the request's monitor sees it at once.
+      :erlang.suspend_process(a.pid)
+
+      req =
+        Task.async(fn ->
+          timed(fn -> focus(ctx.conn, ctx.base, %{"sessionId" => "ann-gone-3"}) end)
+        end)
+
+      await_waiting(a.pid)
+      Process.unlink(a.pid)
+      Process.exit(a.pid, :kill)
+
+      {ms, resp} = Task.await(req, 3_000)
+      assert resp.status == 404
+      assert ms < 1_000, "focus took #{ms} ms"
+      wait_for(fn -> keys(ctx.topic) == [] end)
+    end
+
+    # A room entry no stream answers for, as the tracker holds it before it
+    # catches up: `node` says whose it is. The holder subscribes to nothing.
+    defp hold_entry(ctx, sid, node) do
+      stream = make_ref()
+      {hold_meta(ctx, sid, %{stream: stream, node: node}), stream}
+    end
+
+    # An entry as a node on an older build tracks it: no `stream`, no `node`.
+    defp hold_untagged(ctx, sid), do: hold_meta(ctx, sid, %{})
+
+    defp hold_meta(ctx, sid, extra) do
+      parent = self()
+      meta = Map.merge(%{session_id: sid, owner: :erlang.phash2(ctx.token.id)}, extra)
+
+      holder =
+        spawn(fn ->
+          {:ok, _} = Presence.track(self(), ctx.topic, "api:" <> sid, meta)
+          send(parent, :held)
+          receive do: (:release -> :ok)
+        end)
+
+      assert_receive :held, 1_000
+      holder
+    end
+
+    defp await_subscribed(req, st) do
+      wait_for(fn ->
+        Enum.any?(Registry.lookup(Barkpark.PubSub, st), &(elem(&1, 0) == req.pid))
+      end)
+    end
+
+    defp leave_task(ctx, sid) do
+      Task.async(fn -> timed(fn -> leave(ctx.conn, ctx.base, %{"sessionId" => sid}) end) end)
+    end
+
+    # The request process is already in the room, so it keeps its own
+    # subscription and waits on the session topic alone: no room diff ends it.
+    defp leave_task_in_room(ctx, sid) do
+      Task.async(fn ->
+        Phoenix.PubSub.subscribe(Barkpark.PubSub, ctx.topic)
+        timed(fn -> leave(ctx.conn, ctx.base, %{"sessionId" => sid}) end)
+      end)
+    end
+
+    defp release(holder, ctx) do
+      send(holder, :release)
+      wait_for(fn -> keys(ctx.topic) == [] end)
+    end
+
+    test "a stream of this node gone from the Registry but still in the room is gone", ctx do
+      # Killed: the Registry has dropped it, the tracker not yet.
+      {holder, _} = hold_entry(ctx, "ann-gone-4", node())
+
+      {ms, resp} = timed(fn -> leave(ctx.conn, ctx.base, %{"sessionId" => "ann-gone-4"}) end)
+      assert resp.status == 404
+      assert ms < 500, "leave took #{ms} ms"
+
+      {ms, resp} = timed(fn -> focus(ctx.conn, ctx.base, %{"sessionId" => "ann-gone-4"}) end)
+      assert resp.status == 404
+      assert ms < 500, "focus took #{ms} ms"
+
+      release(holder, ctx)
+    end
+
+    test "another node's stream ending answers 404 before its untrack reaches here", ctx do
+      {holder, stream} = hold_entry(ctx, "ann-gone-5", :elsewhere@nohost)
+      st = ctx.topic <> ":session:ann-gone-5"
+
+      req =
+        Task.async(fn ->
+          timed(fn -> leave(ctx.conn, ctx.base, %{"sessionId" => "ann-gone-5"}) end)
+        end)
+
+      wait_for(fn ->
+        Enum.any?(Registry.lookup(Barkpark.PubSub, st), &(elem(&1, 0) == req.pid))
+      end)
+
+      # The other node's `after` broadcast; its entry is still in this room.
+      Phoenix.PubSub.broadcast(Barkpark.PubSub, st, {:presence_stream_gone, stream})
+
+      {ms, resp} = Task.await(req, 3_000)
+      assert resp.status == 404
+      assert ms < 1_000, "leave took #{ms} ms"
+      assert keys(ctx.topic) == ["api:ann-gone-5"]
+
+      release(holder, ctx)
+    end
+
+    test "another node's stream whose gone broadcast came too early answers 404 when the room hears it",
+         ctx do
+      {holder, _} = hold_entry(ctx, "ann-gone-6", :elsewhere@nohost)
+      req = leave_task(ctx, "ann-gone-6")
+      await_subscribed(req, ctx.topic <> ":session:ann-gone-6")
+
+      # No gone broadcast reaches the request: only the room's diff does.
+      send(holder, :release)
+
+      {ms, resp} = Task.await(req, 3_000)
+      assert resp.status == 404
+      assert ms < 1_000, "leave took #{ms} ms"
+      wait_for(fn -> keys(ctx.topic) == [] end)
+    end
+
+    test "an older build's stream ending first, then a tagged one, answers 404 at once", ctx do
+      old = hold_untagged(ctx, "ann-gone-7")
+      {holder, stream} = hold_entry(ctx, "ann-gone-7", :elsewhere@nohost)
+      st = ctx.topic <> ":session:ann-gone-7"
+      req = leave_task_in_room(ctx, "ann-gone-7")
+      await_subscribed(req, st)
+
+      # The older stream leaves the room, then says so without an identity.
+      send(old, :release)
+      wait_for(fn -> length(Presence.get_by_key(ctx.topic, "api:ann-gone-7").metas) == 1 end)
+      Phoenix.PubSub.broadcast(Barkpark.PubSub, st, :presence_stream_gone)
+      Phoenix.PubSub.broadcast(Barkpark.PubSub, st, {:presence_stream_gone, stream})
+
+      {ms, resp} = Task.await(req, 3_000)
+      assert resp.status == 404
+      assert ms < 1_000, "leave took #{ms} ms"
+      assert keys(ctx.topic) == ["api:ann-gone-7"]
+
+      release(holder, ctx)
     end
   end
 

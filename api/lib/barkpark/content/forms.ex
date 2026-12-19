@@ -845,6 +845,9 @@ defmodule Barkpark.Content.Forms do
        when is_list(l),
        do: coerce_field_value(Map.put(field, "of", of), val)
 
+  # Do not deduplicate `_key` rows here: `Forms` does not see the stored form
+  # buffer and would drop pre-existing shared `_key` rows. Studio enforces
+  # per-list `_key` deduplication in `StudioLive.KeyOnce.only_once/2`.
   defp coerce_field_value(%{"type" => "arrayOf", "of" => members}, val) when is_list(members) do
     case indexed_map_to_list(val) do
       list when is_list(list) -> Enum.map(list, &coerce_member_row(members, &1))

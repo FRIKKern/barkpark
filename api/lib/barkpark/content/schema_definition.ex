@@ -155,6 +155,7 @@ defmodule Barkpark.Content.SchemaDefinition do
     |> validate_desk_sort_orderings()
     |> validate_desk_editor()
     |> validate_reader_writes()
+    |> Barkpark.Content.Derived.Rules.validate_changeset()
     |> Barkpark.Content.FixedDocuments.validate()
     |> Barkpark.Content.LiveEdit.validate_deprecated()
     # W2 uniqueness flip: schema identity is now (name, dataset_id) — a project
