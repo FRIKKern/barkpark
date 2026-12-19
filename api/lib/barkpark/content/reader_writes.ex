@@ -240,7 +240,7 @@ defmodule Barkpark.Content.ReaderWrites do
       creator?(ctx, published.doc_id, type, dataset, opts)
   end
 
-  # Top-level fields whose stored value differs between two rows (the title
+  # Top-level fields whose presence or value differs between two rows (the title
   # column counts as the field "title").
   defp changed_fields(a, b) do
     ca = Map.put(a.content || %{}, "title", a.title)
@@ -248,7 +248,7 @@ defmodule Barkpark.Content.ReaderWrites do
 
     (Map.keys(ca) ++ Map.keys(cb))
     |> Enum.uniq()
-    |> Enum.reject(&(Map.get(ca, &1) == Map.get(cb, &1)))
+    |> Enum.reject(&(Map.fetch(ca, &1) == Map.fetch(cb, &1)))
   end
 
   @doc "The type's scoped readerWrites policy, or a refusal for an unflagged type."
