@@ -620,6 +620,9 @@
                     "type": "string"
                   }
                 },
+                "required": [
+                  "bucket"
+                ],
                 "type": "object"
               },
               {
@@ -637,6 +640,9 @@
                           "type": "string"
                         }
                       },
+                      "required": [
+                        "bucket"
+                      ],
                       "type": "object"
                     }
                   ]
@@ -658,6 +664,9 @@
                 "type": "string"
               }
             },
+            "required": [
+              "bucket"
+            ],
             "type": "object"
           },
           "source": {

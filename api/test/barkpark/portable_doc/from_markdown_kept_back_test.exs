@@ -51,4 +51,65 @@ defmodule Barkpark.PortableDoc.FromMarkdownKeptBackTest do
     assert KeptBack.check(blocks, fences) == :ok
     assert Warnings.drain() == []
   end
+
+  # A fence an earlier import spliced, before #27350 refused `from: 0`, is
+  # stored as its own blocks. The same fence is now kept back: its errors are
+  # the stored blocks' own, so they stay old.
+  describe "a fence the stored blocks hold spliced" do
+    setup do
+      previous = Application.get_env(:barkpark, :portable_doc_refuse_new_errors)
+      Application.put_env(:barkpark, :portable_doc_refuse_new_errors, true)
+      on_exit(fn -> Application.put_env(:barkpark, :portable_doc_refuse_new_errors, previous) end)
+      :ok
+    end
+
+    @legacy ~s([{"type": "code", "value": "x = 1", "emphasis": [{"from": 0, "tone": "comment"}]}])
+
+    defp legacy_markdown(text), do: "# Plan\n\n#{text}\n\n```portabledoc\n#{@legacy}\n```\n"
+
+    # What the import stored before: the heading, the paragraph, then the
+    # fence's blocks in place of a code block (a write may mint an id).
+    defp legacy_stored(ids?) do
+      {blocks, [%{path: "/blocks/2"}]} = KeptBack.read(legacy_markdown("Text."))
+      spliced = Jason.decode!(@legacy)
+      spliced = if ids?, do: Enum.map(spliced, &Map.put(&1, "id", "b-2")), else: spliced
+      Enum.take(blocks, 2) ++ spliced
+    end
+
+    test "re-publishing the same Markdown adds no error" do
+      {_, fences} = KeptBack.read(legacy_markdown("Text."))
+      assert [%{code: :value_not_allowed}] = KeptBack.errors(fences)
+
+      assert KeptBack.check(legacy_stored(false), fences) == :ok
+      assert KeptBack.check(legacy_stored(true), fences) == :ok
+    end
+
+    test "an unrelated edit adds no error" do
+      {_, fences} = KeptBack.read(legacy_markdown("Other text.\n\nAnd a new paragraph."))
+      assert [%{path: "/blocks/3/emphasis/0/from"}] = KeptBack.errors(fences)
+
+      assert KeptBack.check(legacy_stored(false), fences) == :ok
+      assert KeptBack.check(legacy_stored(true), fences) == :ok
+    end
+
+    test "a fresh invalid fence beside it is still refused" do
+      fresh = ~s([{"type": "heading", "level": 9, "text": "Nine"}])
+      {_, fences} = KeptBack.read(legacy_markdown("Text.") <> "\n```portabledoc\n#{fresh}\n```\n")
+      assert length(fences) == 2
+
+      assert {:error, {:halted, message}} = KeptBack.check(legacy_stored(false), fences)
+      assert message =~ "adds 1 PortableDoc error(s): value_not_allowed at /blocks/3/level"
+      refute message =~ "emphasis"
+    end
+
+    test "an edited fence is new, and so is one over blocks that only partly match" do
+      edited = String.replace(@legacy, "x = 1", "x = 2")
+      {_, fences} = KeptBack.read("# Plan\n\nText.\n\n```portabledoc\n#{edited}\n```\n")
+      assert {:error, {:halted, _}} = KeptBack.check(legacy_stored(false), fences)
+
+      {_, fences} = KeptBack.read(legacy_markdown("Text."))
+      other = Enum.map(legacy_stored(false), &Map.put(&1, "lang", "py"))
+      assert {:error, {:halted, _}} = KeptBack.check(other, fences)
+    end
+  end
 end

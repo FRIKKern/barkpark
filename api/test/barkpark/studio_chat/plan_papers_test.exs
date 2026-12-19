@@ -150,6 +150,78 @@ defmodule Barkpark.StudioChat.PlanPapersTest do
     end
   end
 
+  # A plan paper an earlier import wrote before #27350 holds a fence's blocks
+  # spliced, `code.emphasis.from = 0` included. The tightened schema keeps the
+  # same fence back now; its error is the stored paper's own, so publishing the
+  # same plan again, or with an unrelated edit, still writes.
+  describe "publish/3 over a legacy spliced fence" do
+    @legacy ~s([{"type":"code","value":"x = 1","emphasis":[{"from":0,"tone":"comment"}]}])
+
+    defp legacy_plan(text), do: "# Legacy plan\n\n#{text}\n\n```portabledoc\n#{@legacy}\n```\n"
+
+    defp refuse_new_errors(on) do
+      previous = Application.get_env(:barkpark, :portable_doc_refuse_new_errors)
+      on_exit(fn -> Application.put_env(:barkpark, :portable_doc_refuse_new_errors, previous) end)
+      Application.put_env(:barkpark, :portable_doc_refuse_new_errors, on)
+    end
+
+    # Writes the paper as the old import did: heading, paragraph, then the
+    # fence's blocks, report-only so the seed itself is not refused.
+    defp seed_legacy!(session) do
+      refuse_new_errors(false)
+      slug = PlanPapers.slug_for(session, "req-1")
+
+      blocks = [
+        %{"type" => "heading", "level" => 1, "text" => "Legacy plan"},
+        %{"type" => "paragraph", "content" => [%{"type" => "text", "value" => "Text."}]}
+        | Jason.decode!(@legacy)
+      ]
+
+      {:ok, _} =
+        Content.upsert_paper(
+          %{
+            "slug" => slug,
+            "blocks" => blocks,
+            "packs" => ["data-viz"],
+            "style" => "article",
+            "dataset" => @dataset
+          },
+          bypass_wall: true
+        )
+
+      stored = Content.get_paper(slug, @dataset).content["blocks"]
+      assert %{"emphasis" => [%{"from" => 0}]} = List.last(stored)
+      refuse_new_errors(true)
+      slug
+    end
+
+    test "re-publishing the same plan writes" do
+      slug = seed_legacy!("sess-legacy-same")
+
+      assert {:ok, %{paper_id: ^slug}} =
+               PlanPapers.publish("sess-legacy-same", "req-1", legacy_plan("Text."))
+
+      assert %{"type" => "code", "value" => @legacy} =
+               List.last(Content.get_paper(slug, @dataset).content["blocks"])
+    end
+
+    test "publishing it with an unrelated edit writes" do
+      slug = seed_legacy!("sess-legacy-edit")
+      plan = legacy_plan("Text, reworded.\n\nA new step.")
+      assert {:ok, %{paper_id: ^slug}} = PlanPapers.publish("sess-legacy-edit", "req-1", plan)
+      assert Content.get_paper(slug, @dataset).content["body_html"] =~ "A new step."
+    end
+
+    test "a fresh invalid fence beside it is refused" do
+      seed_legacy!("sess-legacy-fresh")
+      fresh = ~s([{"type":"heading","level":9,"text":"Nine"}])
+      plan = legacy_plan("Text.") <> "\n```portabledoc\n#{fresh}\n```\n"
+
+      assert {:error, {:halted, message}} = PlanPapers.publish("sess-legacy-fresh", "req-1", plan)
+      assert message =~ "adds 1 PortableDoc error(s): value_not_allowed at /blocks/3/level"
+    end
+  end
+
   # ── publish_approved_plan/3 — the ONE owner of the D49 side effect ──────────
   #
   # `ct-bl-plan-paper-parity`: this used to be a Studio-LiveView-only `defp`

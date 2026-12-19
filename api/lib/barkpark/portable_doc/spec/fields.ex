@@ -50,7 +50,9 @@ defmodule Barkpark.PortableDoc.Spec.Fields do
   @head_text {:any_of, [:string, :array, :object]}
 
   # The task aggregate a data-viz block resolves (`Barkpark.Tasks.Query.agg_for_query/3`).
-  @group_dim {:object, %{"bucket" => :string, "on" => :string}}
+  # A time dimension or window needs its `bucket` (`Tasks.Query.norm_dim/1`,
+  # `normalize_over/1`); `on` defaults to `inserted_at`.
+  @group_dim {:object, %{"bucket" => :string, "on" => :string}, ["bucket"]}
   @task_query {:object,
                %{
                  "agg" => {:object, %{"field" => :string, "op" => :string}},
@@ -67,7 +69,8 @@ defmodule Barkpark.PortableDoc.Spec.Fields do
                  "groupBy" =>
                    {:any_of, [:string, @group_dim, {:array, {:any_of, [:string, @group_dim]}}]},
                  "over" =>
-                   {:object, %{"bucket" => :string, "last" => {:integer, 1}, "on" => :string}},
+                   {:object, %{"bucket" => :string, "last" => {:integer, 1}, "on" => :string},
+                    ["bucket"]},
                  "source" => :string
                }}
 

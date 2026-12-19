@@ -76,8 +76,25 @@ defmodule Barkpark.PortableDoc.SpecRendererFieldsTest do
     {"stat.query", ["data-viz", "tasks"],
      %{"id" => "b", "type" => "stat", "value" => "3", "query" => %{"groupBy" => 5}},
      :wrong_field_type, "/blocks/1/query/groupBy",
-     "stat.query.groupBy allows a string or an object with bucket, on or a list, each a " <>
-       "string or an object with bucket, on"}
+     "stat.query.groupBy allows a string or an object with bucket, on (requires bucket) or a " <>
+       "list, each a string or an object with bucket, on (requires bucket)"},
+    # `Tasks.Query` refuses a time window or dimension with no `bucket`.
+    {"stat.query.over", ["data-viz", "tasks"],
+     %{"id" => "b", "type" => "stat", "value" => "3", "query" => %{"over" => %{}}},
+     :missing_required_field, "/blocks/1/query/over/bucket",
+     "stat.query.over.bucket allows a string"},
+    {"stat.query.groupBy object", ["data-viz", "tasks"],
+     %{"id" => "b", "type" => "stat", "value" => "3", "query" => %{"groupBy" => %{}}},
+     :missing_required_field, "/blocks/1/query/groupBy/bucket",
+     "stat.query.groupBy.bucket allows a string"},
+    {"stat.query.groupBy list", ["data-viz", "tasks"],
+     %{
+       "id" => "b",
+       "type" => "stat",
+       "value" => "3",
+       "query" => %{"groupBy" => ["status", %{"on" => "inserted_at"}]}
+     }, :missing_required_field, "/blocks/1/query/groupBy/1/bucket",
+     "stat.query.groupBy[1].bucket allows a string"}
   ]
 
   defp doc([], blocks), do: blocks
@@ -150,7 +167,10 @@ defmodule Barkpark.PortableDoc.SpecRendererFieldsTest do
     assert viz["stats"]["properties"]["items"]["items"]["type"] == "object"
 
     tasks = Jason.decode!(Spec.json(Spec.pack("tasks")))
-    assert tasks["x-extensions"]["stat"]["query"]["properties"]["groupBy"]["anyOf"] != nil
+    query = tasks["x-extensions"]["stat"]["query"]["properties"]
+    assert query["groupBy"]["anyOf"] != nil
+    assert query["over"]["required"] == ["bucket"]
+    assert Enum.any?(query["groupBy"]["anyOf"], &(&1["required"] == ["bucket"]))
     assert tasks["x-extensions"]["chart"]["query"] == %{"type" => "object"}
   end
 

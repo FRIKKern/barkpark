@@ -12,8 +12,12 @@ defmodule Barkpark.PortableDoc.FromMarkdown.KeptBack do
   blocks would have taken instead of its code block. A fence whose code block is
   at `/blocks/2` with a bad `level` in its first block reports `/blocks/2/level`.
   A fence that is not a JSON list gives no error, as before. A fence the stored
-  blocks already hold, as a code block with the same source, keeps its errors
-  as old ones, so re-publishing the same Markdown adds none.
+  blocks already hold keeps its errors as old ones, so re-publishing the same
+  Markdown, or editing it elsewhere, adds none. The stored blocks hold a fence
+  as a code block with the same source, or, when an earlier import spliced it
+  before the schema refused it (#27350), as its own blocks in a row at the top
+  level (a stored block may carry an id the fence's block lacks, which a write
+  minted).
   """
 
   alias Barkpark.PortableDoc.FromMarkdown
@@ -40,7 +44,7 @@ defmodule Barkpark.PortableDoc.FromMarkdown.KeptBack do
 
   def check(stored, fences) do
     held = code_values(stored)
-    {old, new} = Enum.split_with(fences, &MapSet.member?(held, &1.source))
+    {old, new} = Enum.split_with(fences, &held?(&1, held, stored))
     NewErrors.judge(errors(new), errors(old))
   end
 
@@ -70,6 +74,36 @@ defmodule Barkpark.PortableDoc.FromMarkdown.KeptBack do
         code_path
     end
   end
+
+  defp held?(%{source: source}, held, stored) do
+    MapSet.member?(held, source) or spliced?(source, stored)
+  end
+
+  # The fence's blocks sit in `stored` as a run of top-level blocks.
+  defp spliced?(source, stored) when is_list(stored) do
+    case Jason.decode(source) do
+      {:ok, [_ | _] = blocks} -> run?(stored, blocks, length(blocks))
+      _ -> false
+    end
+  end
+
+  defp spliced?(_source, _stored), do: false
+
+  defp run?(stored, blocks, n) when length(stored) >= n do
+    {head, _} = Enum.split(stored, n)
+
+    Enum.all?(Enum.zip(head, blocks), fn {kept, block} -> same?(kept, block) end) or
+      run?(tl(stored), blocks, n)
+  end
+
+  defp run?(_stored, _blocks, _n), do: false
+
+  defp same?(block, block), do: true
+
+  defp same?(%{"id" => _} = kept, %{} = block) when not is_map_key(block, "id"),
+    do: Map.delete(kept, "id") == block
+
+  defp same?(_kept, _block), do: false
 
   # The sources of the stored top-level code blocks: a kept-back fence is one.
   defp code_values(stored) when is_list(stored),
