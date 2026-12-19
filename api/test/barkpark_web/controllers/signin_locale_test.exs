@@ -74,7 +74,11 @@ defmodule BarkparkWeb.SigninLocaleTest do
   defp normalize(html, slug) do
     html
     |> String.replace(slug, "SLUG")
-    |> String.replace(~r/(name="_csrf_token"[^>]*value=|content=|nonce=)"[^"]*"/, "\\1\"X\"")
+    |> String.replace(~r/(<meta\b[^>]*name="csrf-token"[^>]*content=)"[^"]*"/, "\\1\"X\"")
+    |> String.replace(~r/(<meta\b[^>]*content=)"[^"]*"([^>]*name="csrf-token")/, "\\1\"X\"\\2")
+    |> String.replace(~r/(name="_csrf_token"[^>]*value=)"[^"]*"/, "\\1\"X\"")
+    |> String.replace(~r/(value=)"[^"]*"([^>]*name="_csrf_token")/, "\\1\"X\"\\2")
+    |> String.replace(~r/(\snonce=)"[^"]*"/, "\\1\"X\"")
   end
 
   test "the other sign-in pages follow the browser too", %{conn: conn} do
