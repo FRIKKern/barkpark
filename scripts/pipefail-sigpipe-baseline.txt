@@ -531,4 +531,26 @@
 # So the 85 is origin/main's own number, not this checkout's.
 #
 # Filed under task-2f62b64c32be3780.
-85
+#
+# ── RE-MEASURED 2026-12-19 (task-62ea91143fad652b): 85 → 47, BANKED DOWN ───────
+# MEASURED on origin/main fd48ef1080497b1b3a2bce461e6d95d1613723dd by exactly:
+#
+#     bash scripts/pipefail-sigpipe-scan.sh --min-confidence high --count-only
+#     -> pipefail-sigpipe-scan: 47 finding(s) — high 47 · medium 0 · low 0 — over 556 file(s)
+#
+# WHAT MOVED: #37217 (fd48ef108) split scripts/required-checks.test.sh into 26
+# modules and did not bank the number. The same command on its parent
+# fd48ef108~1 reads 85 (over 529 files), so that one commit is the whole -38.
+# Slack 38 against a bound of 2 — SLACK EXCEEDED, red on main.
+#
+# PROVENANCE CHECK RUN FIRST (a LOOSE ratchet and a STALE CHECKOUT look the same):
+#
+#     bash scripts/pipefail-sigpipe-scan.sh --verify-against-origin-main
+#     -> sha fd48ef1080497b1b3a2bce461e6d95d1613723dd, scan 47, baseline 85,
+#        "RATCHET LOOSE ON origin/main — 47 finding(s), baseline still says 85
+#         (slack 38, bound 2)"
+#
+# So the 47 is origin/main's own number, not this checkout's.
+#
+# Filed under task-62ea91143fad652b.
+47
