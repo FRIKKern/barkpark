@@ -200,16 +200,36 @@ defmodule Barkpark.Content.Papers.BpmlView do
          :ok <- WriteWall.check_fields(paper.content || %{}, fields, copy),
          pulled = BlockIds.ensure_block_ids(pulled),
          {:ok, pushed, notes} <- CalloutBody.resolve(stored, shown, pulled, copy),
+         {:ok, pushed, view_notes} <-
+           older_view(paper, {stored, shown, fields}, pulled, pushed, copy),
          :ok <- ListItems.check_ids(pushed, stored),
          pushed = ListItems.carry(pushed, stored),
          {:ok, target} <- wall(paper, {stored, shown, fields}, pulled, pushed, copy),
          :ok <- SectionLayout.check(stored, target),
          {:ok, _blocks, ops} <- Diff.derive_target(stored, target) do
-      {:ok, ops, notes}
+      {:ok, ops, notes ++ view_notes}
     else
       {:error, :diff_verification_failed} = failed -> failed
       {:refused, _body} = refused -> refused
       view -> {:refused, refusal(view)}
+    end
+  end
+
+  # A copy without its pull's fingerprint, read against a view that may have
+  # printed it (`WriteWall.older_view/3`), as far as its print mark is
+  # believed. What the view hid at the pull cannot be known from what is
+  # stored now: a schema row keeps no history and is deleted outright (a
+  # workspace's own row gives way to an older shared one), and a named type
+  # it inlines changes without touching it. So every copy without the
+  # fingerprint is read so, whatever the schema rows say.
+  defp older_view(paper, {stored, shown, fields}, pulled, pushed, copy) do
+    if is_nil(copy["bpmlView"]) do
+      with {:ok, _bpml, before} <-
+             printed(paper, PrintMark.before(shown, PrintMark.believed(copy)), fields) do
+        WriteWall.older_view(stored, {pulled, BlockIds.ensure_block_ids(before)}, pushed)
+      end
+    else
+      {:ok, pushed, []}
     end
   end
 
