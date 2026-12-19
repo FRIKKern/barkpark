@@ -26,6 +26,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
   alias BarkparkWeb.Studio.StudioLive.Handlers.RowConfirmed
   alias BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote
   alias BarkparkWeb.Studio.StudioLive.Handlers.RowAt
+  alias BarkparkWeb.Studio.StudioLive.Handlers.RowDrew
   alias BarkparkWeb.Studio.StudioLive.Handlers.RowMounts
   alias BarkparkWeb.Studio.StudioLive.Handlers.SaveTells
   alias BarkparkWeb.Studio.StudioLive.Handlers.TextConfirmed
@@ -1028,7 +1029,14 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
     targets = params |> Map.get("_target") |> List.wrap()
     row_keys = PostedRows.keys(params)
     # Keyless rows the page drew as another row than the form's there.
-    over = KeylessRowDraw.over_other(socket, params["_bp_rt_owner"], params["_bp_row_drew"])
+    over =
+      KeylessRowDraw.over_other(
+        socket,
+        params["_bp_rt_owner"],
+        params["_bp_row_drew"],
+        RowDrew.lengths(params),
+        row_keys
+      )
 
     {dotted, rest} =
       Enum.split_with(params, fn {k, v} ->
