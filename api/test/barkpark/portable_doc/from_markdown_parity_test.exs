@@ -151,9 +151,9 @@ defmodule Barkpark.PortableDoc.FromMarkdownParityTest do
             {"https://e.example/\u{FDEF}0\u{FDD0}", "https://e.example/%EF%B7%AF0%EF%B7%90"},
             {"https://e.example/%EF%B7\\%AF", "https://e.example/%EF%B7%AF"}
           ] do
-        assert [%{"content" => [%{"type" => "link", "href" => ^href}, tail]}] =
-                 FromMarkdown.blocks(md <> " a\\/b"),
-               md
+        blocks = FromMarkdown.blocks(md <> " a\\/b")
+        assert match?([%{"content" => [%{"type" => "link", "href" => ^href}, _]}], blocks), md
+        [%{"content" => [_, tail]}] = blocks
 
         assert tail == t(" a/b"), md
       end
@@ -170,7 +170,9 @@ defmodule Barkpark.PortableDoc.FromMarkdownParityTest do
 
       for md <- ["```\n#{u} \\/\n```\n\na\\/b", "    #{u} \\/\n\na\\/b"] do
         code = "#{u} \\/"
-        assert [%{"type" => "code", "value" => ^code} | rest] = FromMarkdown.blocks(md), md
+        blocks = FromMarkdown.blocks(md)
+        assert match?([%{"type" => "code", "value" => ^code} | _], blocks), md
+        [_ | rest] = blocks
         assert rest == para([t("a/b")]), md
       end
     end

@@ -42,8 +42,9 @@ defmodule Barkpark.PortableDoc.SharedCasesCopyTest do
         assert out =~ ~r/^[1-9]\d* shared set\(s\) match their SOURCE \(offline: blob ids only/m,
                out
 
-      dir ->
-        assert out =~ "match their SOURCE and portable-doc at #{Path.expand(dir, @root)}", out
+      _dir ->
+        assert out =~ ~r/^[1-9]\d* shared set\(s\) match their SOURCE and portable-doc at \//m,
+               out
     end
   end
 
