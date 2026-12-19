@@ -35,6 +35,7 @@ defmodule Barkpark.Content.StaleWriteTouchCompareTest do
             %{"name" => "title", "type" => "string"},
             %{"name" => "excerpt", "type" => "string"},
             %{"name" => "note", "type" => "string"},
+            %{"name" => "subtitle", "type" => "string"},
             %{"name" => "count", "type" => "number"},
             %{"name" => "tags", "type" => "array", "of" => [%{"type" => "string"}]},
             %{"name" => "meta", "type" => "object"},
@@ -267,7 +268,7 @@ defmodule Barkpark.Content.StaleWriteTouchCompareTest do
       {"insert-after", [{:insert_after, "p2", "p9"}]},
       {"replace-block", [{:replace, "p3", "three replaced"}]},
       {"remove-block", [{:remove, "p3"}]},
-      {"move-block", [{:move, "p3", "p2"}]},
+      {"move-block", [{:move, "p2", "p3"}]},
       {"patch-block in a columns cell", [{:patch, "c2", "right by me"}]},
       {"patch-block of a figure child", [{:patch, "fc", "caption by me"}]},
       {"unrelate", [{:unrelate, "s1", 0}]}
@@ -343,6 +344,146 @@ defmodule Barkpark.Content.StaleWriteTouchCompareTest do
     assert_unwritten(id, scope, concurrent)
   end
 
+  describe "BlockOps, fence: blocks — what a batch reads besides its blocks" do
+    # Removing a section child also drops its places in the section's layout. Another
+    # editor's `place` of that child since r0 would go with it: the batch reads the layout.
+    test "a remove-block of a section child is refused when another editor moved its place",
+         %{scope: scope, id: id, r0: r0} do
+      place = %{
+        "op" => "place",
+        "section" => "s1",
+        "frame" => "wide",
+        "id" => "a",
+        "area" => [2, 1, 3, 7]
+      }
+
+      {:ok, _} = block_ops(id, [place], scope, [])
+      concurrent = doc!(id, scope)
+
+      assert block(concurrent, "s1")["layout"]["frames"]["wide"]["places"]["a"]["area"] == [
+               2,
+               1,
+               3,
+               7
+             ]
+
+      assert {:error, {:rev_mismatch, _}} =
+               block_ops(id, [op({:remove, "a"})], scope, if_rev: r0, fence: :blocks)
+
+      assert_unwritten(id, scope, concurrent)
+    end
+
+    test "a remove-block of a section child applies when its section's layout is unchanged",
+         %{scope: scope, id: id, r0: r0} do
+      concurrent = concurrent_elsewhere!(id, scope)
+
+      assert {:ok, _} = block_ops(id, [op({:remove, "a"})], scope, if_rev: r0, fence: :blocks)
+
+      after_write = doc!(id, scope)
+      assert_concurrent_kept(after_write, concurrent)
+      assert block(after_write, "a") == nil
+      refute Map.has_key?(block(after_write, "s1")["layout"]["frames"]["wide"]["places"], "a")
+    end
+
+    # A move rewrites the top-level order. Another editor moved p3 to the front since r0;
+    # a stale move of p2 after p3 would put their order back to one neither of them saw.
+    test "a top-level move-block is refused when another editor reordered the blocks",
+         %{scope: scope, id: id, r0: r0} do
+      to_front = %{"op" => "move-block", "id" => "p3", "after" => nil}
+      {:ok, _} = block_ops(id, [to_front], scope, [])
+      concurrent = doc!(id, scope)
+      assert top_ids(concurrent) == ["p3", "p1", "p2", "cols", "fig", "s1"]
+
+      assert {:error, {:rev_mismatch, _}} =
+               block_ops(id, [op({:move, "p2", "p3"})], scope, if_rev: r0, fence: :blocks)
+
+      assert_unwritten(id, scope, concurrent)
+    end
+
+    # An op naming its block by anything but a string cannot be compared: the batch is
+    # refused rather than read as depending on nothing.
+    for {name, bad} <- [
+          {"a remove-block whose id is null", %{"op" => "remove-block", "id" => nil}},
+          {"a remove-block whose id is a number", %{"op" => "remove-block", "id" => 7}},
+          {"an append-block whose block has no id",
+           %{"op" => "append-block", "block" => %{"type" => "paragraph", "content" => []}}}
+        ] do
+      @bad bad
+
+      test "#{name} is refused under fence: blocks", %{scope: scope, id: id, r0: r0} do
+        concurrent = concurrent_elsewhere!(id, scope)
+        ops = [text_patch("p2", "two by me"), @bad]
+
+        assert {:error, {:rev_mismatch, _}} =
+                 block_ops(id, ops, scope, if_rev: r0, fence: :blocks)
+
+        assert_unwritten(id, scope, concurrent)
+      end
+    end
+
+    # The write rebuilds `blocks` and `html`; another key another editor set on the field
+    # body since r0 would be dropped by it, so a changed body around the blocks refuses.
+    test "a batch is refused when another editor set a key on the field body",
+         %{scope: scope, id: id, r0: r0} do
+      mutate!(set_patch(id, %{"description.lead" => "theirs"}), scope)
+      concurrent = doc!(id, scope)
+      assert concurrent.content["description"]["lead"] == "theirs"
+
+      assert {:error, {:rev_mismatch, _}} =
+               block_ops(id, [text_patch("p2", "two by me")], scope, if_rev: r0, fence: :blocks)
+
+      assert_unwritten(id, scope, concurrent)
+      assert doc!(id, scope).content["description"]["lead"] == "theirs"
+    end
+
+    # A map that is not a block (here a reference on p2) can carry an `"id"` too. It is not
+    # p1, so another editor's change to it does not refuse a stale write to p1.
+    test "a map under a non-block key sharing a block's id is not that block",
+         %{scope: scope, id: id, r0: r0} do
+      ref = %{"op" => "patch-block", "id" => "p2", "patch" => %{"ref" => %{"id" => "p1"}}}
+      {:ok, _} = block_ops(id, [ref], scope, [])
+      concurrent = doc!(id, scope)
+
+      assert {:ok, _} =
+               block_ops(id, [text_patch("p1", "one by me")], scope, if_rev: r0, fence: :blocks)
+
+      after_write = doc!(id, scope)
+      assert hd(block(after_write, "p1")["content"])["value"] == "one by me"
+      assert bytes(block(after_write, "p2")) == bytes(block(concurrent, "p2"))
+    end
+  end
+
+  describe "Mutations, fence: fields — what counts as a changed field" do
+    test "a field another editor wrote as null is not the missing field it read",
+         %{scope: scope, id: id, r0: r0} do
+      mutate!(set_patch(id, %{"subtitle" => nil}), scope)
+      concurrent = doc!(id, scope)
+      assert Map.fetch(concurrent.content, "subtitle") == {:ok, nil}
+      actual = concurrent.rev
+      body = %{"setIfMissing" => %{"subtitle" => "mine"}}
+
+      assert {:error, {:field_conflict, %{expected: ^r0, actual: ^actual, fields: ["subtitle"]}}} =
+               Content.apply_mutations(stale(id, body, r0), @dataset, scope)
+
+      assert_unwritten(id, scope, concurrent)
+    end
+
+    # `append` writes `"meta.tags"` as the key it is spelled as, not a path into `meta`.
+    test "an append to a dotted key is refused when another editor appended to that key",
+         %{scope: scope, id: id, r0: r0} do
+      mutate!(patch(id, %{"append" => %{"meta.tags" => ["theirs"]}}), scope)
+      concurrent = doc!(id, scope)
+      assert concurrent.content["meta.tags"] == ["theirs"]
+      actual = concurrent.rev
+      body = %{"append" => %{"meta.tags" => ["mine"]}}
+
+      assert {:error, {:field_conflict, %{expected: ^r0, actual: ^actual, fields: ["meta.tags"]}}} =
+               Content.apply_mutations(stale(id, body, r0), @dataset, scope)
+
+      assert_unwritten(id, scope, concurrent)
+    end
+  end
+
   describe "BlockOps, fence: fields" do
     test "a batch from r0 applies over another field's write, keeping it byte-equal",
          %{scope: scope, id: id, r0: r0} do
@@ -402,8 +543,8 @@ defmodule Barkpark.Content.StaleWriteTouchCompareTest do
 
   defp assert_applied_op(doc, {:remove, id}), do: assert(block(doc, id) == nil)
 
-  defp assert_applied_op(doc, {:move, id, after_id}) do
-    ids = Enum.map(blocks_of(doc), & &1["id"])
-    assert Enum.at(ids, Enum.find_index(ids, &(&1 == after_id)) + 1) == id
-  end
+  defp assert_applied_op(doc, {:move, "p2", "p3"}),
+    do: assert(top_ids(doc) == ["p1", "p3", "p2", "cols", "fig", "s1"])
+
+  defp top_ids(doc), do: Enum.map(blocks_of(doc), & &1["id"])
 end

@@ -1121,6 +1121,12 @@ defmodule Barkpark.PortableDoc.Patch do
   defp transform_columns([opaque | rest], id, fun, acc),
     do: transform_columns(rest, id, fun, [opaque | acc])
 
+  @doc false
+  # The block lists `block` holds that an op can address, as `Patch` walks them: a
+  # section's or expandable's blocks, `columns` cells, a `figure` child, `steps` and
+  # `tabs` rows and a terminal's children. `BlockOps.BlockFence` reads blocks through it.
+  def child_lists(block), do: visible_child_lists(block)
+
   defp visible_child_lists(block) do
     case visible_child_container(block) do
       {:blocks, _key, children} ->

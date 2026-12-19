@@ -3376,7 +3376,8 @@ defmodule Barkpark.Content.Papers.BlockOps do
   # The rev fence of a field batch. `fence: :blocks` (the caller's opt-in, `"fence":
   # "blocks"` on the route) narrows a stale `ifRev` to the blocks the batch depends on:
   # when every block it patches, replaces, removes or moves, and every anchor it inserts
-  # or moves after, reads the same at `ifRev` (its revision snapshot) as now, the batch
+  # or moves after, reads the same at `ifRev` (its revision snapshot) as now (what else it
+  # reads is listed in `BlockOps.BlockFence`), the batch
   # applies to the current field and the write is fenced on the current rev. Ops are
   # id-keyed, so another writer's blocks and every other field stay as they are.
   # Five editors on one document (studio task-86f75846c256e3b4): two writing in
@@ -3442,7 +3443,8 @@ defmodule Barkpark.Content.Papers.BlockOps do
     with {:ok, %{doc_id: snap_id, content: %{} = snap}} <-
            Content.get_revision_by_rev(if_rev, dataset, opts),
          true <- DraftId.published_id(snap_id) == DraftId.published_id(doc.doc_id) do
-      Map.get(snap, field) == Map.get(doc.content || %{}, field)
+      # A missing field is not a `null` one, and `1` is not `1.0`.
+      Map.fetch(snap, field) === Map.fetch(doc.content || %{}, field)
     else
       _ -> :no_snapshot
     end
@@ -3453,56 +3455,19 @@ defmodule Barkpark.Content.Papers.BlockOps do
     with {:ok, %{doc_id: snap_id, content: %{} = snap}} <-
            Content.get_revision_by_rev(if_rev, dataset, opts),
          true <- DraftId.published_id(snap_id) == DraftId.published_id(doc.doc_id) do
-      before = field_blocks(Map.get(snap, field))
-      now = field_blocks(Map.get(doc.content || %{}, field))
+      now = doc.content || %{}
 
-      Enum.all?(
-        dependent_block_ids(ops),
-        &(blocks_with_id(before, &1) == blocks_with_id(now, &1))
+      __MODULE__.BlockFence.unchanged?(
+        Map.fetch(snap, field),
+        Map.fetch(now, field),
+        field_blocks(Map.get(snap, field)),
+        field_blocks(Map.get(now, field)),
+        ops
       )
     else
       _ -> false
     end
   end
-
-  # Every block id a batch reads: the targets of patch/replace/remove/move/turn-into, the
-  # anchors of insert-after and move-block, the section a move or a layout verb works in
-  # (`unrelate` names a relation by its index in that section's list), and the ids it
-  # appends or inserts (which must still be free).
-  defp dependent_block_ids(ops) do
-    ops
-    |> Enum.flat_map(fn op ->
-      [
-        op["id"],
-        op["afterId"],
-        op["after"],
-        op["section"],
-        op["section_id"],
-        is_map(op["block"]) && Map.get(op["block"], "id")
-      ]
-    end)
-    |> Enum.filter(&is_binary/1)
-    |> Enum.uniq()
-  end
-
-  # Every map in the tree carrying `id`, at any depth and under any key. `Patch` reaches a
-  # block in a section, an expandable, a `columns` cell, a `figure` child, a `steps` or
-  # `tabs` row and a terminal; a block under a key not looked at read `nil` at both revs,
-  # so another editor's change to it since `ifRev` passed the fence and was overwritten.
-  defp blocks_with_id(value, id), do: value |> collect_with_id(id, []) |> Enum.reverse()
-
-  defp collect_with_id(list, id, acc) when is_list(list),
-    do: Enum.reduce(list, acc, &collect_with_id(&1, id, &2))
-
-  defp collect_with_id(%{} = map, id, acc) do
-    acc = if Map.get(map, "id") == id, do: [map | acc], else: acc
-
-    map
-    |> Enum.sort()
-    |> Enum.reduce(acc, fn {_key, value}, acc -> collect_with_id(value, id, acc) end)
-  end
-
-  defp collect_with_id(_value, _id, acc), do: acc
 
   # The subset of `new_blocks` the vocabulary check actually needs to look at
   # (task-bbd13e5a46240cc1): the blocks `ops` inserted or modified, per

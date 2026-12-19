@@ -36,7 +36,7 @@ defmodule Barkpark.Content.Mutations.FieldFence do
         opts
       ) do
     if fenced?(patch, expected) do
-      case changed_fields_since(existing, paths, expected, dataset, opts) do
+      case changed_fields_since(existing, patch, paths, expected, dataset, opts) do
         {:ok, []} -> {:ok, existing.rev}
         {:ok, changed} -> {:error, {:field_conflict, Map.put(details, :fields, changed)}}
         :no_snapshot -> mismatch
@@ -82,7 +82,7 @@ defmodule Barkpark.Content.Mutations.FieldFence do
   # `{:ok, changed}` lists the fields the patch touches that read differently now than at
   # `expected` (its revision snapshot), sorted; `[]` means none did. `:no_snapshot` when no
   # snapshot of `expected` exists for this document.
-  defp changed_fields_since(%{rev: rev} = existing, paths, expected, dataset, opts)
+  defp changed_fields_since(%{rev: rev} = existing, patch, paths, expected, dataset, opts)
        when is_binary(rev) do
     # The snapshot is read with the caller's own opts: the owner rule on history applies.
     with {:ok, %{doc_id: snap_id, content: %{} = snap} = revision} <-
@@ -91,14 +91,14 @@ defmodule Barkpark.Content.Mutations.FieldFence do
       now = existing.content || %{}
 
       changed =
-        patch_fields(paths, now)
+        patch_fields(patch, paths, now)
         |> Enum.reject(fn
           # The title is a row column as well as a content key.
           "title" ->
-            Map.get(snap, "title") == Map.get(now, "title") and revision.title == existing.title
+            same?(snap, now, "title") and revision.title === existing.title
 
           field ->
-            Map.get(snap, field) == Map.get(now, field)
+            same?(snap, now, field)
         end)
         |> Enum.sort()
 
@@ -108,16 +108,26 @@ defmodule Barkpark.Content.Mutations.FieldFence do
     end
   end
 
-  defp changed_fields_since(_existing, _paths, _expected, _dataset, _opts), do: :no_snapshot
+  defp changed_fields_since(_existing, _patch, _paths, _expected, _dataset, _opts),
+    do: :no_snapshot
+
+  # A field missing at one rev is not the same as a `null` one, and `1` is not `1.0`.
+  defp same?(snap, now, field), do: Map.fetch(snap, field) === Map.fetch(now, field)
 
   # The top-level fields a patch reads or writes: the roots of its paths (the keys of
   # set/setIfMissing/inc/dec/append/prepend/diffMatchPatch, the paths it unsets or inserts
   # at), and on a document with a block list, `blocks` too (a bound field writes through
   # it). A `diffMatchPatch` path counts (task-7eaa54459d6c72a5): its hunks were cut from
   # the text at `ifRevisionID`, and fuzzy context can land them inside a later rewrite of
-  # that span. A caller who wants the merge sends it without the fence.
-  defp patch_fields(paths, content) do
+  # that span. A caller who wants the merge sends it without the fence. `append` and
+  # `prepend` write their key as it is spelled, dots and all (`"meta.tags"` is a key, not a
+  # path into `meta`), so that key counts as well as its root.
+  defp patch_fields(patch, paths, content) do
     blocks = if Map.has_key?(content, "blocks"), do: ["blocks"], else: []
-    Enum.uniq(Enum.map(paths, &PatchPath.root/1) ++ blocks)
+    literal = Enum.flat_map(["append", "prepend"], &literal_keys(patch[&1]))
+    Enum.uniq(Enum.map(paths, &PatchPath.root/1) ++ literal ++ blocks)
   end
+
+  defp literal_keys(%{} = fields), do: fields |> Map.keys() |> Enum.filter(&is_binary/1)
+  defp literal_keys(_fields), do: []
 end
