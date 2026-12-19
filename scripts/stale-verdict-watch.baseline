@@ -64,3 +64,4 @@
 # bound, or both — and it heals only when NEITHER arm reports it. A pinned PR
 # that stops being stale but still sits CONFLICTING past the bound has not
 # healed, and the watch does not ask you to delete its line.
+24047 a15fbfd4c 2026-12-19 owner HOLD in its title (breaking for v1+perspective clients); conflicted since 2026-12-09 and not O2s to rebase or close. Delete this line when the owner lifts the hold or closes #24047.
