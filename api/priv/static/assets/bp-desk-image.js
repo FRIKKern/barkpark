@@ -240,9 +240,9 @@
         e.preventDefault();
         e.stopPropagation();
         if (before) before();
+        if (s.stopDrag) s.stopDrag();
         var from = { h: s.h, c: s.c }, p0 = pointAt(e);
         s.dragging = what;
-        if (s.stopDrag) s.stopDrag();
         var move = function (ev) {
           if (s.closed) return;
           var next = apply(pointAt(ev), p0, from);
@@ -250,23 +250,28 @@
           s.c = next.c;
           draw();
         };
-        // Ends the drag; `close` calls it too, so no release outlives the dialog.
+        // Ends the drag; `close` calls `cancel` too, so no release outlives the dialog.
         var stop = function () {
           window.removeEventListener("pointermove", move);
           window.removeEventListener("pointerup", up);
-          window.removeEventListener("pointercancel", stop);
-          if (s.stopDrag === stop) s.stopDrag = null;
+          window.removeEventListener("pointercancel", cancel);
+          if (s.stopDrag === cancel) s.stopDrag = null;
           s.dragging = null;
           if (!s.closed) draw();
+        };
+        var cancel = function () {
+          s.h = from.h;
+          s.c = from.c;
+          stop();
         };
         var up = function () {
           stop();
           write(from);
         };
-        s.stopDrag = stop;
+        s.stopDrag = cancel;
         window.addEventListener("pointermove", move);
         window.addEventListener("pointerup", up);
-        window.addEventListener("pointercancel", stop);
+        window.addEventListener("pointercancel", cancel);
       });
     };
     drag(area, "crop", function (p, p0, f) { return { h: f.h, c: moveCrop(f.c, p.x - p0.x, p.y - p0.y) }; }, function () { rect.focus(); });

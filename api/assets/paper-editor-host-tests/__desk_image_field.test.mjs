@@ -280,6 +280,26 @@ await tick();
   ptr("pointermove", 40, 40);
   ptr("pointerup", 40, 40);
   assert.equal(changes.length, before + 1, "a drag in an open dialog writes once");
+  // A cancelled drag restores pre-drag geometry so a later arrow key does not
+  // persist the cancelled move.
+  const preCancel = changes.at(-1);
+  const spot2 = d2.querySelector('[data-handle="hotspot"]');
+  ptr("pointerdown", 40, 40, spot2);
+  ptr("pointermove", 70, 70);
+  ptr("pointercancel", 70, 70);
+  assert.equal(changes.length, before + 1, "pointercancel writes nothing");
+  assert.equal(d2.querySelector("[data-dragging]"), null, "and clears dragging state");
+  spot2.dispatchEvent(new window.KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }));
+  assert.equal(changes.length, before + 2, "a following arrow key writes");
+  const afterKey = changes.at(-1);
+  assert.ok(
+    Math.abs(afterKey.hotspot.x - (preCancel.hotspot.x + 0.005)) < 0.001,
+    `arrow after cancel moves from pre-drag x (${preCancel.hotspot.x}), got ${afterKey.hotspot.x}`
+  );
+  assert.ok(
+    Math.abs(afterKey.hotspot.y - preCancel.hotspot.y) < 0.001,
+    `arrow after cancel keeps pre-drag y (${preCancel.hotspot.y}), got ${afterKey.hotspot.y}`
+  );
   desk.close();
 }
 
