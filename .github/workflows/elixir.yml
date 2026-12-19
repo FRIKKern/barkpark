@@ -360,7 +360,8 @@ jobs:
       # sha, plus elixir-nightly.yml. On a pull request this step may narrow
       # the Test matrix to ONE cell that runs the PR's own test files, the
       # test mirroring each changed api/lib file (api/lib/x/y.ex ->
-      # api/test/x/y_test.exs) and the selector's whole ALWAYS set
+      # api/test/x/y_test.exs), tests marked @impacted-by those lib files,
+      # and the selector's whole ALWAYS set
       # (`--print-always`: the pinned runtime-edge tests AND every derived
       # source-scanning census — tenancy, token, authz, secrets). The compile-
       # closure selection that used to run in three cells on every PR runs on
@@ -430,6 +431,7 @@ jobs:
           export BP_IMPACTED_ROOT="$PWD" ELIXIR_PATH_ESCAPE_ROOT="$PWD"
           : >"$others_z"
           direct=""
+          libs=""
           own=""
           while IFS= read -r -d '' f; do
             case "$f" in
@@ -448,6 +450,7 @@ jobs:
                 esac
                 t="api/test/${f#api/lib/}"; t="${t%.ex}_test.exs"
                 [ -f "$t" ] || full "$f has no mirror test at $t"
+                libs="${libs}${f#api/}"$'\n'
                 ;;
               *)
                 printf '%s\0' "$f" >>"$others_z"
@@ -456,6 +459,12 @@ jobs:
             own=1
             [ -f "$t" ] && direct="${direct}${t#api/}"$'\n'
           done <"$changed_z"
+          # A mirror test does not cover every runtime caller. Keep RULE 5 in direct mode.
+          if [ -n "$libs" ]; then
+            marked="$(printf '%s' "$libs" | bash "$door_sh" --marked)" \
+              || full "the @impacted-by scan failed"
+            direct="${direct}${marked}"$'\n'
+          fi
           if [ -s "$others_z" ]; then
             reach="$(bash "$match_sh" --match test --null <"$others_z")" \
               || full "the TEST path-set classifier failed"

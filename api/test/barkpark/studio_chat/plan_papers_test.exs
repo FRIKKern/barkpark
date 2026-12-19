@@ -13,6 +13,8 @@ defmodule Barkpark.StudioChat.PlanPapersTest do
     * the plan markdown lands as blocks in the paper body (it is a projection of
       the markdown, D7).
   """
+  # @impacted-by lib/barkpark/portable_doc/from_markdown/kept_back.ex
+  # @impacted-by lib/barkpark/portable_doc/spec/fields.ex
   use Barkpark.DataCase, async: false
 
   import Ecto.Query

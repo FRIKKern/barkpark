@@ -4,6 +4,7 @@ defmodule BarkparkWeb.BulldocsBpmlWriteWallTest do
   Paper through the public source route, pushes the bytes back (edited or
   not) and reads the stored row.
   """
+  # @impacted-by lib/barkpark/portable_doc/bpml/write_wall.ex
   use BarkparkWeb.ConnCase, async: false
 
   alias Barkpark.{Content, LabelFixtures, Repo, Tenancy}
