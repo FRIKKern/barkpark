@@ -3,7 +3,8 @@ defmodule Barkpark.Test.GroqSyntheticProducts do
   Synthetic products for GROQ tests and the GROQ benchmark at scale. `seed!/2`
   copies the tenant columns of a published `product` row with `_id`
   `template` in `dataset`, which the caller creates first, into `n` products
-  with one INSERT ... SELECT, then runs ANALYZE so the planner sees them.
+  with one INSERT ... SELECT, then runs an ANALYZE that reads every row so the
+  planner sees them the same way on every run.
 
   Product `p<g>` for g in 1..n:
 
@@ -88,8 +89,25 @@ defmodule Barkpark.Test.GroqSyntheticProducts do
       [n, dataset]
     )
 
-    Repo.query!("ANALYZE documents")
+    analyze_every_row!()
     :ok
+  end
+
+  # ANALYZE reads at most 300 x the statistics target blocks (30,000 at the
+  # default 100) and picks them at random. A reused test database's documents
+  # table outgrows that: every rolled-back seed leaves its rows behind as dead
+  # pages until autovacuum gets the table, and it cannot while a module holds
+  # its sandbox. Past that size the sample, and with it reltuples and the
+  # jsonpath estimates, changed from run to run (1 to 527 rows for one series
+  # that holds 210), and a test that asserts a plan saw another plan. A target
+  # of 1,000 reads up to 300,000 blocks, so ANALYZE reads every block and every
+  # live row and gives the same statistics for the same rows. The target is
+  # set for this transaction and put back after, so no other ANALYZE changes.
+  defp analyze_every_row! do
+    %{rows: [[target]]} = Repo.query!("SELECT current_setting('default_statistics_target')")
+    Repo.query!("SELECT set_config('default_statistics_target', '1000', true)")
+    Repo.query!("ANALYZE documents")
+    Repo.query!("SELECT set_config('default_statistics_target', $1, true)", [target])
   end
 
   @doc """
