@@ -75,10 +75,10 @@ defmodule Barkpark.PortableDoc.Bpml.WriteWall do
   pull answers the fingerprint of its bytes (`x-bpml-view`); bp keeps it with
   the anchor and sends it back as `bpmlView`; a push whose fingerprint is not
   the row's current one is refused with 412, and an applied push answers the
-  new one. A copy that carries no fingerprint, of a row whose schema changed
-  since the row was written (the schema keeps no history, so any field may
-  have been hidden when it was pulled), is read by what its blocks lack
-  (`older_view/3`): a block that lacks anything the view shows now, nested
+  new one. A copy that carries no fingerprint is read by what its blocks lack
+  (`older_view/3`), since nothing stored says what its view hid (a schema row
+  keeps no history and is deleted outright, and a named type it inlines
+  changes on its own row): a block that lacks anything the view shows now, nested
   blocks matched by id, may have been pulled where the view hid it, so it
   keeps its stored bytes when it spells as the view without it (the answer
   says so in a note), and is refused with 412, naming the block and the
@@ -126,9 +126,11 @@ defmodule Barkpark.PortableDoc.Bpml.WriteWall do
 
   @doc """
   A copy without its pull's fingerprint, read against a view that may have
-  printed it. The caller asks only when the view may have changed since the
-  row was written (`Papers.BpmlView.push/3`); this answers which blocks the
-  copy may have been pulled where the view hid part of them. `pulled` is the
+  printed it (`Papers.BpmlView.push/3` asks for every such copy); this
+  answers which blocks the copy may have been pulled where the view hid part
+  of them. So a copy without the fingerprint cannot empty a field the view
+  shows now: the block keeps it, and a note says to pull with a bp that sends
+  `bpmlView`. `pulled` is the
   blocks the current view's bytes read back as, `before` the same print as
   far as the copy's print mark is believed (`Bpml.PrintMark.believed/1`), and
   `pushed` the copy's blocks.

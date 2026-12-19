@@ -201,7 +201,7 @@ defmodule Barkpark.Content.Papers.BpmlView do
          pulled = BlockIds.ensure_block_ids(pulled),
          {:ok, pushed, notes} <- CalloutBody.resolve(stored, shown, pulled, copy),
          {:ok, pushed, view_notes} <-
-           older_view(paper, {stored, shown, fields}, pulled, pushed, copy, dataset),
+           older_view(paper, {stored, shown, fields}, pulled, pushed, copy),
          :ok <- ListItems.check_ids(pushed, stored),
          pushed = ListItems.carry(pushed, stored),
          {:ok, target} <- wall(paper, {stored, shown, fields}, pulled, pushed, copy),
@@ -217,14 +217,13 @@ defmodule Barkpark.Content.Papers.BpmlView do
 
   # A copy without its pull's fingerprint, read against a view that may have
   # printed it (`WriteWall.older_view/3`), as far as its print mark is
-  # believed. Only the schema and the printer (`PrintMark`) change what the
-  # view hides between writes, and the schema keeps no history: a schema
-  # unchanged since the row was inserted printed every pull of it as it prints
-  # now, so the copy is read as it stands; one changed since may have hidden
-  # any field, so no name in it (current, removed or in another branch)
-  # decides which.
-  defp older_view(paper, {stored, shown, fields}, pulled, pushed, copy, dataset) do
-    if is_nil(copy["bpmlView"]) and schema_changed_since_insert?(paper, dataset) do
+  # believed. What the view hid at the pull cannot be known from what is
+  # stored now: a schema row keeps no history and is deleted outright (a
+  # workspace's own row gives way to an older shared one), and a named type
+  # it inlines changes without touching it. So every copy without the
+  # fingerprint is read so, whatever the schema rows say.
+  defp older_view(paper, {stored, shown, fields}, pulled, pushed, copy) do
+    if is_nil(copy["bpmlView"]) do
       with {:ok, _bpml, before} <-
              printed(paper, PrintMark.before(shown, PrintMark.believed(copy)), fields) do
         WriteWall.older_view(stored, {pulled, BlockIds.ensure_block_ids(before)}, pushed)
@@ -233,15 +232,6 @@ defmodule Barkpark.Content.Papers.BpmlView do
       {:ok, pushed, []}
     end
   end
-
-  defp schema_changed_since_insert?(%Document{inserted_at: %DateTime{} = inserted} = paper, ds) do
-    case Content.Papers.reader_schema(paper, "paper", ds, []) do
-      %{updated_at: %DateTime{} = changed} -> DateTime.compare(changed, inserted) != :lt
-      _unknown -> true
-    end
-  end
-
-  defp schema_changed_since_insert?(_paper, _dataset), do: true
 
   # The write wall's target. A push without its pull's fingerprint is believed
   # up to `PrintMark.believed/1`; a form the view holds past that is unshown to
