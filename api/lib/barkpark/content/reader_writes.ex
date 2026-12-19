@@ -20,7 +20,7 @@ defmodule Barkpark.Content.ReaderWrites do
       SAME BATCH (create+publish, the atomic first version);
     * `publish` with a signed `publishApproval` a stored draft it may publish
       (`studio_publish_allowed?/5`), and ask the publish-review door to sign
-      that draft (`check_review/4`). Under Option B a patch + publish needs
+      that draft (`check_review/5`). Under Option B a patch + publish needs
       this review (task-1226ac306d786211).
 
   Everything else is refused before any write: any op on an unflagged type,
@@ -132,15 +132,25 @@ defmodule Barkpark.Content.ReaderWrites do
   end
 
   @doc """
-  May this read seat ask the publish-review door to sign `id`'s draft? Only
-  when it may publish that draft (`studio_publish_allowed?/5`), so a review
-  never signs a write the reader could not make. `:ok`, else
-  `{:error, {:reader_write_refused, message}}`.
+  May this read seat ask the publish-review door to sign `draft` over
+  `published` (`nil` when never published)? Judged on the EXACT rows the
+  review loaded and will sign, never on a second read, so a concurrent edit
+  cannot slip between the judgment and the signature. Only a draft it may
+  publish (`studio_publish_allowed?/5`); a missing or unsaved draft is
+  refused. `:ok`, else `{:error, {:reader_write_refused, message}}`.
   """
-  @spec check_review(term(), term(), String.t(), keyword()) :: :ok | {:error, term()}
-  def check_review(id, type, dataset, opts) do
-    case reviewable(Keyword.get(opts, :caller_context), type, id, dataset, opts) do
-      :ok -> :ok
+  @spec check_review(term(), struct() | nil, struct() | nil, String.t(), keyword()) ::
+          :ok | {:error, term()}
+  def check_review(type, draft, published, dataset, opts) do
+    ctx = Keyword.get(opts, :caller_context)
+
+    with {:ok, rw} <- reader_writes(type, dataset, opts),
+         true <-
+           (match?(%{id: id, doc_id: _} when is_binary(id), draft) and
+              publish_allowed?(ctx, rw, type, draft, published, dataset, opts)) ||
+             {:error, refused_publish(type)} do
+      :ok
+    else
       {:error, message} -> {:error, {:reader_write_refused, message}}
     end
   end
@@ -149,12 +159,14 @@ defmodule Barkpark.Content.ReaderWrites do
     with {:ok, _rw} <- reader_writes(type, dataset, opts) do
       if studio_publish_allowed?(ctx, type, id, dataset, opts),
         do: :ok,
-        else:
-          {:error,
-           "a read seat may publish only its own #{type}, or a draft of someone else's " <>
-             "that changes the fields readers may change"}
+        else: {:error, refused_publish(type)}
     end
   end
+
+  defp refused_publish(type),
+    do:
+      "a read seat may publish only its own #{type}, or a draft of someone else's " <>
+        "that changes the fields readers may change"
 
   # ── The LiveView twin ──────────────────────────────────────────────────────
   #
@@ -205,22 +217,28 @@ defmodule Barkpark.Content.ReaderWrites do
 
     with {:ok, rw} <- reader_writes(type, dataset, opts),
          {:ok, draft} <- Content.get_document(DraftId.draft_id(pid), type, dataset, scope) do
-      case Content.get_document(pid, type, dataset, scope) do
-        {:ok, published} ->
-          changed = changed_fields(published, draft)
+      published =
+        case Content.get_document(pid, type, dataset, scope) do
+          {:ok, published} -> published
+          _ -> nil
+        end
 
-          changed -- (rw["patchFields"] || []) == [] or
-            creator?(ctx, pid, type, dataset, opts)
-
-        _ ->
-          rw["create"] == true and creator?(ctx, pid, type, dataset, opts)
-      end
+      publish_allowed?(ctx, rw, type, draft, published, dataset, opts)
     else
       _ -> false
     end
   end
 
   def studio_publish_allowed?(_ctx, _type, _doc_id, _dataset, _opts), do: false
+
+  # The one publish judgment, on rows already in hand.
+  defp publish_allowed?(ctx, rw, type, draft, nil, dataset, opts),
+    do: rw["create"] == true and creator?(ctx, draft.doc_id, type, dataset, opts)
+
+  defp publish_allowed?(ctx, rw, type, draft, published, dataset, opts) do
+    changed_fields(published, draft) -- (rw["patchFields"] || []) == [] or
+      creator?(ctx, published.doc_id, type, dataset, opts)
+  end
 
   # Top-level fields whose stored value differs between two rows (the title
   # column counts as the field "title").
