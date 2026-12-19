@@ -61,6 +61,7 @@ defmodule Barkpark.PortableDoc.Render.StoredWordsRenderTest do
   # Paths skipped in one block kind only (the top-level block's type, then the keys
   # down to the string, list indexes left out), with why. Same rule as above.
   @skip_in %{
+    {"stats", "items.verdict"} => "a style that sets the color of a stat's digits",
     {"field-select", "options.value"} => "a key: an option's stored value, not its label",
     {"field-datetime", "value"} => "a number: a timestamp, drawn formatted",
     {"field-image", "value"} => "an address: the image file"

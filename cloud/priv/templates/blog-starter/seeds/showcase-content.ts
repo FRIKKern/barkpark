@@ -811,7 +811,8 @@ export const showcaseContent: Block[] = [
         },
         "label": "Renderers",
         "source": "task:jdf-bl-historiene",
-        "value": "3"
+        "value": "3",
+        "verdict": "peace"
       }
     ],
     "sourceDefault": "paper:scaffy-benchmark",
