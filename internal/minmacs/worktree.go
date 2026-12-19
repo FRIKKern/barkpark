@@ -1,0 +1,294 @@
+package minmacs
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"time"
+)
+
+var (
+	ErrLocked   = errors.New("an active worktree lock vetoes release or reuse")
+	ErrReserved = errors.New("worktree reserved by an unexpired release")
+	ErrExpired  = errors.New("worktree release expired")
+)
+
+// Worktree binds all operations to one enrolled host, checkout and shared
+// Git directory. The host and decimal GitHub database ID come from the
+// caller's trusted configuration, never from a release being verified.
+type Worktree struct {
+	root, commonDir                string
+	host, treeID, commonID, repoID string
+	now                            func() time.Time
+}
+
+func NewWorktree(host, checkout, commonDir, repoID string) (*Worktree, error) {
+	if !id.MatchString(host) || !repoNumber.MatchString(repoID) ||
+		!filepath.IsAbs(checkout) || !filepath.IsAbs(commonDir) {
+		return nil, ErrEvidence
+	}
+	root := os.Getenv("MINMACS_HOME")
+	if root == "" {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return nil, err
+		}
+		root = filepath.Join(home, "Library", "Application Support", "MinMacs")
+	}
+	root = filepath.Clean(root)
+	if !filepath.IsAbs(root) || root == "/" {
+		return nil, ErrEvidence
+	}
+	return &Worktree{
+		root: root, commonDir: cleanPath(commonDir), host: host, repoID: repoID,
+		treeID: pathDigest(checkout)[:32], commonID: pathDigest(commonDir), now: time.Now,
+	}, nil
+}
+
+func (w *Worktree) TreeID() string { return w.treeID }
+
+type records struct {
+	owners, releases directory
+	json, lock       string
+}
+
+func (w *Worktree) owner(f records) (Owner, error) {
+	data, err := f.owners.read(f.json)
+	if err != nil {
+		return Owner{}, err
+	}
+	var o Owner
+	if decodeRecord(data, &o, "repoId", "commonId", "repository", "session", "generation",
+		"pid", "startTime", "targetBranch", "targetOid", "confirmedAt", "pr") != nil || !w.validOwner(o) {
+		return Owner{}, ErrEvidence
+	}
+	return o, nil
+}
+
+func (w *Worktree) release(f records, o Owner) (ReleaseRecord, error) {
+	data, err := f.releases.read(f.json)
+	if err != nil {
+		return ReleaseRecord{}, err
+	}
+	var r ReleaseRecord
+	if decodeRecord(data, &r, "host", "treeId", "repoId", "head", "session", "generation", "expiresAt") != nil ||
+		!w.matches(r, o) {
+		return ReleaseRecord{}, ErrEvidence
+	}
+	return r, nil
+}
+
+func (f records) unlocked() error {
+	_, err := f.releases.read(f.lock)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return ErrLocked
+}
+
+func (w *Worktree) expired(r ReleaseRecord) bool {
+	now := w.now().Unix()
+	return now < 0 || r.ExpiresAt <= uint64(now)
+}
+
+// available checks the reservation inside the same critical section used
+// to acquire it. A release without its matching owner fails closed.
+func (w *Worktree) available(f records, reopen uint64) (Owner, bool, error) {
+	if err := f.unlocked(); err != nil {
+		return Owner{}, false, err
+	}
+	old, err := w.owner(f)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return Owner{}, false, err
+	}
+	if reopen != 0 && reopen != old.Generation {
+		return Owner{}, false, ErrEvidence
+	}
+	r, err := w.release(f, old)
+	if errors.Is(err, os.ErrNotExist) {
+		return old, false, nil
+	}
+	if err != nil {
+		return Owner{}, false, err
+	}
+	if reopen == 0 && !w.expired(r) {
+		return Owner{}, false, ErrReserved
+	}
+	return old, true, nil
+}
+
+// CheckReservation returns nil if the queue can attempt Acquire. Only
+// Acquire claims the tree, so callers must still handle contention there.
+func (w *Worktree) CheckReservation() error {
+	return w.withFiles(func(f records) error {
+		_, _, err := w.available(f, 0)
+		return err
+	})
+}
+
+// Acquire assigns RepoID, CommonID and Generation. Supply the session's
+// PID and kernel start time (ProcessStart on macOS). Defer Unlock with the
+// returned owner on every exit path.
+func (w *Worktree) Acquire(session Owner) (Owner, error) {
+	return w.acquire(session, 0)
+}
+
+// Reopen explicitly supersedes the observed generation, even during a
+// reservation. It can never override a session lock.
+func (w *Worktree) Reopen(session Owner, generation uint64) (Owner, error) {
+	if generation == 0 {
+		return Owner{}, ErrEvidence
+	}
+	return w.acquire(session, generation)
+}
+
+func (w *Worktree) acquire(o Owner, reopen uint64) (Owner, error) {
+	err := w.withFiles(func(f records) error {
+		old, released, err := w.available(f, reopen)
+		if err != nil {
+			return err
+		}
+		o.RepoID, o.CommonID, o.Generation = w.repoID, w.commonID, old.Generation+1
+		if !w.validOwner(o) {
+			return ErrEvidence
+		}
+		// Publish the veto first. An interrupted transition must leave
+		// the tree protected even for readers outside the queue.
+		if err := f.releases.write(f.lock, sessionLock{o.PID, o.StartTime}); err != nil {
+			return err
+		}
+		if released {
+			if err := f.releases.remove(f.json); err != nil {
+				return err
+			}
+		}
+		return f.owners.write(f.json, o)
+	})
+	if err != nil {
+		return Owner{}, err
+	}
+	return o, nil
+}
+
+// Unlock retains the owner evidence and refuses stale exit callbacks.
+func (w *Worktree) Unlock(session Owner) error {
+	return w.withFiles(func(f records) error {
+		o, err := w.owner(f)
+		if err != nil {
+			return err
+		}
+		data, err := f.releases.read(f.lock)
+		if err != nil {
+			return err
+		}
+		var lock sessionLock
+		if o != session || decodeRecord(data, &lock, "pid", "startTime") != nil ||
+			lock != (sessionLock{o.PID, o.StartTime}) {
+			return ErrEvidence
+		}
+		return f.releases.remove(f.lock)
+	})
+}
+
+// Release reserves the tree until expiry or explicit reconciliation.
+func (w *Worktree) Release(r ReleaseRecord) error {
+	return w.withFiles(func(f records) error {
+		if err := f.unlocked(); err != nil {
+			return err
+		}
+		o, err := w.owner(f)
+		if err != nil {
+			return err
+		}
+		if !w.matches(r, o) {
+			return ErrEvidence
+		}
+		if w.expired(r) {
+			return ErrExpired
+		}
+		current, err := w.release(f, o)
+		if err == nil && !w.expired(current) {
+			if current == r {
+				return nil
+			}
+			return ErrReserved
+		}
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		return f.releases.write(f.json, r)
+	})
+}
+
+// Reconcile drops only the exact reservation observed by the queue.
+func (w *Worktree) Reconcile(observed ReleaseRecord) error {
+	return w.withFiles(func(f records) error {
+		if err := f.unlocked(); err != nil {
+			return err
+		}
+		o, err := w.owner(f)
+		if err != nil {
+			return err
+		}
+		r, err := w.release(f, o)
+		if err != nil {
+			return err
+		}
+		if r != observed {
+			return ErrEvidence
+		}
+		return f.releases.remove(f.json)
+	})
+}
+
+func (w *Worktree) ReadOwner() (o Owner, err error) {
+	err = w.withFiles(func(f records) error {
+		o, err = w.owner(f)
+		return err
+	})
+	return
+}
+
+// ReadRelease includes expired or vetoed evidence for diagnostics.
+func (w *Worktree) ReadRelease() (ReleaseRecord, error) {
+	return w.readRelease("", false)
+}
+
+// VerifyRelease checks current HEAD, identity, generation, lock and expiry.
+// The MinMacs probe separately checks process exit and merge proof.
+func (w *Worktree) VerifyRelease(head string) (ReleaseRecord, error) {
+	return w.readRelease(head, true)
+}
+
+func (w *Worktree) readRelease(head string, verify bool) (ReleaseRecord, error) {
+	var r ReleaseRecord
+	err := w.withFiles(func(f records) error {
+		if verify {
+			if err := f.unlocked(); err != nil {
+				return err
+			}
+		}
+		o, err := w.owner(f)
+		if err != nil {
+			return err
+		}
+		r, err = w.release(f, o)
+		if err != nil || !verify {
+			return err
+		}
+		if r.Head != head {
+			return ErrEvidence
+		}
+		if w.expired(r) {
+			return ErrExpired
+		}
+		return nil
+	})
+	if err != nil {
+		return ReleaseRecord{}, err
+	}
+	return r, nil
+}
