@@ -5,6 +5,7 @@ defmodule BarkparkWeb.Studio.StudioLive.PostedRows do
   leaf there, and `KeptPicks` reads a nested pick against the same row.
   """
 
+  alias BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote.FormPath
   alias BarkparkWeb.Studio.StudioLive.Path
 
   @doc """
@@ -47,6 +48,32 @@ defmodule BarkparkWeb.Studio.StudioLive.PostedRows do
       at -> if at == posted_at(posted, key), do: i
     end
   end
+
+  @doc """
+  The path in `form` of `path`, as the post names it: each row the post
+  gives a `_key` at the index that row has now (`index/5`), as the save's
+  fold writes it. nil when the form holds no one row of that key.
+  """
+  def form_path(form, keys, path), do: form_walk(path, [], [], {form, keys})
+
+  defp form_walk([], _posted, now, _ctx), do: Enum.reverse(now)
+
+  defp form_walk([i | rest], posted, now, {form, keys} = ctx) when is_integer(i) do
+    posted = [i | posted]
+
+    with {:ok, key} <- Map.fetch(keys, Enum.reverse(posted)),
+         rows when is_list(rows) <- FormPath.get(form, Enum.reverse(now)) do
+      case index(rows, key, i, keys, Enum.reverse(tl(posted))) do
+        nil -> nil
+        j -> form_walk(rest, posted, [j | now], ctx)
+      end
+    else
+      _ -> form_walk(rest, posted, [i | now], ctx)
+    end
+  end
+
+  defp form_walk([seg | rest], posted, now, ctx),
+    do: form_walk(rest, [seg | posted], [seg | now], ctx)
 
   # The keys the post gives the rows of the array at `prefix`, by index,
   # and those it gives more than one row.

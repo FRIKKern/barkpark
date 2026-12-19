@@ -217,6 +217,140 @@ defmodule Barkpark.Plugins.Sheets.ChartsTest do
              charts(history(other, "undo"))
   end
 
+  test "undo of a row or column edit leaves another editor's chart changes in place" do
+    state = state() |> run(set("A1:C4", %{"title" => "mine"})) |> run(set("A1:B2"))
+    as_u2 = fn st, op -> elem(Ops.apply_one(Map.put(op, "user", "u2"), st), 1) end
+
+    inserted = run(state, %{"op" => "insert_rows", "tab" => 0, "at" => 2, "count" => 1})
+    assert [%{"range" => "A1:C5"}, %{"range" => "A1:B3"}] = charts(inserted)
+
+    # Another editor retitles the first chart and deletes the second.
+    other =
+      inserted
+      |> as_u2.(set("A1:C5", %{"id" => "ch-1", "title" => "theirs"}))
+      |> as_u2.(%{"op" => "delete_chart", "tab" => 0, "id" => "ch-2"})
+
+    # My undo takes the row out again and moves their chart with it; it does
+    # not put back the title or the chart they deleted.
+    undone = history(other, "undo")
+    assert tab_cells(undone) == tab_cells(state)
+    assert [%{"id" => "ch-1", "range" => "A1:C4", "title" => "theirs"}] = charts(undone)
+
+    # The same for a column edit.
+    cols = run(state, %{"op" => "delete_cols", "tab" => 0, "at" => 3, "count" => 1})
+    theirs = as_u2.(cols, set("A1:B2", %{"id" => "ch-2", "type" => "bar"}))
+
+    assert [%{"range" => "A1:C4"}, %{"id" => "ch-2", "type" => "bar"}] =
+             charts(history(theirs, "undo"))
+  end
+
+  test "undo of a trimming row insert leaves another editor's shorter range in place" do
+    state = run(tall_state(1001), set("A1:B1000"))
+    as_u2 = fn st, op -> elem(Ops.apply_one(Map.put(op, "user", "u2"), st), 1) end
+
+    # The insert would grow the range past the cell cap: its end is trimmed.
+    inserted = run(state, %{"op" => "insert_rows", "tab" => 0, "at" => 1000, "count" => 1})
+    assert [%{"range" => "A1:B1000"}] = charts(inserted)
+
+    # Another editor shortens the trimmed chart. Moving the row back out leaves
+    # their range as it is, so undo must not mistake it for mine.
+    other = as_u2.(inserted, set("A1:B999", %{"id" => "ch-1"}))
+    undone = history(other, "undo")
+    assert tab_cells(undone) == tab_cells(state)
+    assert [%{"id" => "ch-1", "range" => "A1:B999"}] = charts(undone)
+
+    redone = history(undone, "redo")
+    assert [%{"range" => "A1:B999"}] = charts(redone)
+    assert [%{"range" => "A1:B999"}] = charts(history(redone, "undo"))
+
+    # Left alone, the chart comes back exactly, through undo and redo again.
+    mine = history(inserted, "undo")
+    assert charts(mine) == charts(state)
+    again = history(mine, "redo")
+    assert charts(again) == charts(inserted)
+    assert charts(history(again, "undo")) == charts(state)
+
+    # And their edit after my redo holds through my next undo too.
+    theirs = as_u2.(again, set("A1:B999", %{"id" => "ch-1"}))
+    assert [%{"range" => "A1:B999"}] = charts(history(theirs, "undo"))
+  end
+
+  test "undo of a trimming row insert keeps another editor's chart order" do
+    state = tall_state(1001) |> run(set("A1:B1000")) |> run(set("A1:B2"))
+    inserted = run(state, %{"op" => "insert_rows", "tab" => 0, "at" => 1000, "count" => 1})
+
+    assert [%{"id" => "ch-1", "range" => "A1:B1000"} = trimmed, %{"id" => "ch-2"}] =
+             charts(inserted)
+
+    # Another editor moves my trimmed chart to the end without changing it.
+    {:ok, other, _} =
+      Ops.apply_one(
+        %{"op" => "set_chart", "tab" => 0, "chart" => trimmed, "at" => 1, "user" => "u2"},
+        inserted
+      )
+
+    assert [%{"id" => "ch-2"}, %{"id" => "ch-1"}] = charts(other)
+
+    # Undo restores the range where the chart now stands.
+    assert [%{"id" => "ch-2"}, %{"id" => "ch-1", "range" => "A1:B1000"}] =
+             charts(history(other, "undo"))
+  end
+
+  test "undo of a row delete brings back a chart the delete removed, not one deleted since" do
+    state = state() |> run(set("A3:C3")) |> run(set("A1:B2"))
+    deleted = run(state, %{"op" => "delete_rows", "tab" => 0, "at" => 3, "count" => 1})
+    assert [%{"id" => "ch-2"}] = charts(deleted)
+
+    {:ok, other, _} =
+      Ops.apply_one(
+        %{"op" => "delete_chart", "tab" => 0, "id" => "ch-2", "user" => "u2"},
+        deleted
+      )
+
+    undone = history(other, "undo")
+    assert [%{"id" => "ch-1", "range" => "A3:C3"}] = charts(undone)
+    assert [] = charts(history(undone, "redo"))
+  end
+
+  # How many `{:charts, …}` wrappers sit on top of each other in an entry.
+  defp chart_depth({:charts, _tab, _items, inverse}), do: 1 + chart_depth(inverse)
+  defp chart_depth(_entry), do: 0
+
+  defp top(state, kind), do: state |> Map.fetch!(kind) |> Map.fetch!(@user) |> hd()
+
+  test "undo and redo of a chart-removing row delete stay one chart entry deep" do
+    state = run(state(), set("A3:C3"))
+    deleted = run(state, %{"op" => "delete_rows", "tab" => 0, "at" => 3, "count" => 1})
+    assert charts(deleted) == []
+
+    final =
+      Enum.reduce(1..4, deleted, fn _, st ->
+        undone = history(st, "undo")
+        assert [%{"id" => "ch-1", "range" => "A3:C3"}] = charts(undone)
+        assert chart_depth(top(undone, :redo)) == 1
+
+        redone = history(undone, "redo")
+        assert charts(redone) == []
+        assert chart_depth(top(redone, :undo)) == 1
+        redone
+      end)
+
+    assert [%{"id" => "ch-1", "range" => "A3:C3"}] = charts(history(final, "undo"))
+  end
+
+  test "put_back takes an item with the restore form's fourth field" do
+    [chart] =
+      Charts.list(%{"charts" => [%{"id" => "ch-1", "range" => "A1:B2", "type" => "line"}]})
+
+    tab = %{"cells" => cells()}
+
+    assert {%{"charts" => [^chart]}, [{"ch-1", nil, 0}]} =
+             Charts.put_back(tab, [{"ch-1", chart, 0, nil}])
+
+    assert {%{"charts" => []}, [{"ch-1", ^chart, 0}]} =
+             Charts.put_back(Map.put(tab, "charts", [chart]), [{"ch-1", nil, 0, chart}])
+  end
+
   test "reading stored charts is total: junk is dropped, never raised on" do
     good = %{"id" => "a", "range" => "A1:B2", "type" => "line"}
 

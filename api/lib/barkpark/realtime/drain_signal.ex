@@ -37,6 +37,10 @@ defmodule Barkpark.Realtime.DrainSignal do
   @spec subscribe() :: :ok | {:error, term()}
   def subscribe, do: Phoenix.PubSub.subscribe(Barkpark.PubSub, @topic)
 
+  @doc "Undoes `subscribe/0`, for a loop whose process outlives its stream (a kept-alive connection)."
+  @spec unsubscribe() :: :ok
+  def unsubscribe, do: Phoenix.PubSub.unsubscribe(Barkpark.PubSub, @topic)
+
   @doc "Broadcast to every subscriber on THIS node — called by the retire endpoint."
   @spec broadcast_retire() :: :ok
   def broadcast_retire, do: Phoenix.PubSub.local_broadcast(Barkpark.PubSub, @topic, :retire)

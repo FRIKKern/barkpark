@@ -26,6 +26,7 @@ defmodule Barkpark.Plugins.Sheets.Session.Ops do
   alias Barkpark.Plugins.Sheets.Engine
   alias Barkpark.Plugins.Sheets.Fmt
   alias Barkpark.Plugins.Sheets.Session
+  alias Barkpark.Plugins.Sheets.Session.ChartUndo
   alias Barkpark.Plugins.Sheets.Structure
 
   # Excel's grid bounds — column XFD, row 1_048_576. Deliberately duplicated
@@ -152,8 +153,7 @@ defmodule Barkpark.Plugins.Sheets.Session.Ops do
       # (own tab and every other tab holding a cross-tab ref), which is what
       # makes the undo lossless. See `shift_inverse/6`.
       inverse = shift_inverse(op, tab_idx, old_tab, state, axis, change)
-      # On a tab with charts, undo also puts each chart back as it was.
-      inverse = Charts.wrap_shift_inverse(inverse, old_tab, tab_idx)
+      inverse = ChartUndo.wrap(inverse, op, old_tab, new_tab, at, count, tab_idx)
 
       state =
         apply_structural(state, tab_idx, new_tab, true, %{
@@ -648,6 +648,7 @@ defmodule Barkpark.Plugins.Sheets.Session.Ops do
   #   * {:merges, tab_idx, merges}             — LEGACY whole-list snapshot,
   #     tolerated on read for any in-flight stack entry but no longer PRODUCED
   #     (it clobbered other users' merges and resurrected pre-shift coords)
+  #   * {:charts, tab_idx, items, inverse}     — row/column inverse + charts (`ChartUndo`)
   #   * {:group, entries}                       — per-gesture compound undo
   #     (QL-D4): the same-user inverses produced across ONE `apply_ops` batch
   #     (in application order), pushed as ONE stack entry so a >100-cell paste
@@ -838,6 +839,10 @@ defmodule Barkpark.Plugins.Sheets.Session.Ops do
   # do not shift under a tab permutation.
   defp remap_entry({:permute, tab, rect, perm}, fun), do: {:permute, fun.(tab), rect, perm}
   defp remap_entry({:charts, tab, items}, fun), do: {:charts, fun.(tab), items}
+
+  defp remap_entry({:charts, tab, items, inverse}, fun),
+    do: {:charts, fun.(tab), items, remap_entry(inverse, fun)}
+
   # A group's absolute tab indices live inside its member entries — a tab
   # move/delete permutes each one (the #843 all-inverse-shapes remap contract;
   # a missing clause would crash undo after a reorder with a pending group).
@@ -935,8 +940,21 @@ defmodule Barkpark.Plugins.Sheets.Session.Ops do
 
   defp apply_entry({:structural, op_map}, state), do: apply_one(op_map, state)
 
-  # Charts put back beside a row/column undo. `Charts.put_back/2` cannot fail,
-  # so this member never stops the group that restores the rows.
+  # A row/column undo/redo that also puts charts back (`ChartUndo`; cannot fail).
+  defp apply_entry({:charts, tab, items, inverse}, state) do
+    with {:ok, tab_idx} <- fetch_tab(state.content, tab),
+         pre_tab = Sheets.get_tab(state.content, tab_idx),
+         {:ok, state, inverse_counter} <- apply_entry(inverse, state),
+         {:ok, tab_idx} <- fetch_tab(state.content, tab_idx) do
+      {new_tab, counter} = ChartUndo.restore(pre_tab, state, tab_idx, items, inverse_counter)
+      structure = %{op: "set_chart", at: nil, count: nil, tab: tab_idx}
+      {:ok, apply_structural(state, tab_idx, new_tab, false, structure), counter}
+    end
+  end
+
+  # Charts put back after a row/column undo, from history recorded before the
+  # entry above existed. `Charts.put_back/2` cannot fail, so this member never
+  # stops the group that restores the rows.
   defp apply_entry({:charts, tab, items}, state) do
     with {:ok, tab_idx} <- fetch_tab(state.content, tab) do
       {new_tab, counter} = Charts.put_back(Sheets.get_tab(state.content, tab_idx), items)

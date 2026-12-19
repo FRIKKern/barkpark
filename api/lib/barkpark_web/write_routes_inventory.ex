@@ -40,6 +40,7 @@ defmodule BarkparkWeb.WriteRoutesInventory do
     "Barkpark.Auth.RotationRetireWorker",
     "Barkpark.Auth.TokenExpiryWarningWorker",
     "Barkpark.Auth.TokenSessionSweeper",
+    "Barkpark.Content.Derived.Worker",
     "Barkpark.Content.Papers.ChangeEvents.SettleWorker",
     "Barkpark.Content.Workers.CancelledScheduleSweeper",
     "Barkpark.Content.Workers.DeletedPayloadSweeper",

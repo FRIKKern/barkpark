@@ -299,4 +299,45 @@ defmodule BarkparkWeb.Studio.DeskSearchTest do
     assert cleared =~ ~s(data-test-id="desk-search-input")
     assert before =~ ~s(data-test-id="desk-search-input")
   end
+
+  # task-8fb536c13c1beb0f: a hit shows a title line and a type line. Pressing
+  # it is an anchor press, so the press answer (`PressAnswer` in
+  # root.html.heex) says "Opening “<name>”…", and the name fell through to the
+  # link's whole text: "Opening “Crime from the NorthPublication”…". The hit
+  # hands its title over with `data-press-name`, as a desk list row does.
+  #
+  # The notice is the hook's own, run in node over the rendered desk
+  # (`BarkparkWeb.PressAnswer`), with the click landing on the hit's title line.
+  test "pressing a hit opens a notice that names its document by title alone", %{
+    conn: conn,
+    ws: ws,
+    proj: proj
+  } do
+    {view, _} = desk(conn, ws, proj)
+    html = type_in(view, "crime")
+
+    [hit] =
+      html
+      |> LazyHTML.from_fragment()
+      |> LazyHTML.query(~s([data-test-id="desk-search-hit"]))
+      |> Enum.to_list()
+
+    # Both lines are on screen.
+    assert LazyHTML.text(LazyHTML.query(hit, ".pane-doc-title")) == "Crime from the North"
+    assert LazyHTML.text(LazyHTML.query(hit, ".pane-doc-sub")) == "Publication"
+
+    desk_url = "http://localhost/w/#{ws.slug}/p/#{proj.slug}/d/#{@dataset}/studio"
+
+    assert BarkparkWeb.PressAnswer.notice(html, desk_url, [
+             ~s([data-test-id="desk-search-hit"]),
+             ".pane-doc-title"
+           ]) ==
+             %{"before" => "", "after" => "Opening “Crime from the North”…"}
+
+    # The press itself: a live navigation to the document the notice names.
+    assert {:error, {:live_redirect, %{to: to}}} =
+             view |> element(~s([data-test-id="desk-search-hit"])) |> render_click()
+
+    assert to =~ "/publication/pub-nord"
+  end
 end

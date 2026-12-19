@@ -890,10 +890,73 @@ door_census() {
 }
 
 # ---------------------------------------------------------------------------
+# RULE 5 — A TEST NAMES THE LIB CODE IT REACHES OVER THE WIRE (#28450).
+# ---------------------------------------------------------------------------
+# THE MISS. bulldocs_bpml_push_revision_test.exs and bulldocs_bpml_push_rev_fence_test.exs
+# POST to the Bulldocs sync route, which runs a BPML push through
+# Bpml.WriteWall. A diff touching only lib/barkpark/portable_doc/bpml/write_wall.ex
+# selected neither (481 files on 2026-12-19, rule as on 2026-11-23):
+#   * the tests name neither WriteWall nor any module that names it;
+#   * the path is two runtime hops from a web surface (WriteWall -> BpmlView ->
+#     the ingest controller), and RULE 3 takes one;
+#   * even at the controller, its family is `bulldocs_ingest_*`, which shares
+#     no stem with `bulldocs_bpml_push_*`.
+# A rule that guessed by directory name (every `*bpml*` test for a change under
+# bpml/) was measured and rejected: the same rule over every lib directory adds
+# up to 254 tests to one change (studio/desk).
+#
+# THE FIX IS A MARKER THE TEST OWNS, in the same shape as a door's
+# `# @impact door`: a test file may carry lines
+#
+#     # @impacted-by lib/barkpark/portable_doc/bpml/
+#     # @impacted-by lib/barkpark/content/papers/bpml_view.ex
+#
+# and a changed lib file under that tree (a target ending in `/`) or at that
+# exact path selects the test. A test added tomorrow joins by writing the line;
+# nothing here lists it. `--check-pins` fails on a marker whose target no longer
+# exists, so a rename cannot leave a marker silently pointing at nothing.
+IMPACTED_BY_ERE='^[[:space:]]*#[[:space:]]*@impacted-by[[:space:]]+lib/'
+
+# api-relative `<test><TAB><target>` for every marker in the test tree.
+#
+# grep's exit status is read, not swallowed: 0 is matches, 1 is no marker
+# anywhere, and 2 or more is a scan that could not read the tree (an unreadable
+# file or directory, an I/O error). A `|| true` here made that third case look
+# like the second, so a failed scan narrowed the selection as if no test had a
+# marker and let `--check-pins` pass without checking one. On rc >= 2 this
+# returns 2 with the reason on stderr; `--select` widens to ALL and
+# `--check-pins` goes red. A tree with no `test/` directory has no markers.
+impacted_by_rows() {
+  local raw rc=0
+  [ -d "$API_DIR/test" ] || return 0
+  raw="$(cd -- "$API_DIR" || exit 2; grep -rHE "$IMPACTED_BY_ERE" test --include='*_test.exs')" || rc=$?
+  if [ "$rc" -ge 2 ]; then
+    echo "elixir-impacted-tests: the @impacted-by scan of $API_DIR/test FAILED (grep exit $rc) — RULE 5's markers are unknown." >&2
+    return 2
+  fi
+  [ -n "$raw" ] || return 0
+  printf '%s\n' "$raw" \
+    | awk '{ i = index($0, ":"); f = substr($0, 1, i - 1); n = split(substr($0, i + 1), w, /[[:space:]]+/)
+             for (k = 1; k <= n; k++) if (w[k] == "@impacted-by" && k < n) { print f "\t" w[k + 1]; break } }'
+}
+
+marked_tests() {
+  # api-relative lib paths on stdin; api-relative test paths on stdout
+  local libs rows
+  libs="$(sed '/^$/d')"
+  [ -n "$libs" ] || return 0
+  rows="$(impacted_by_rows)" || return 2
+  [ -n "$rows" ] || return 0
+  awk -F'\t' 'NR == FNR { lib[$0] = 1; next }
+              { for (l in lib) if (l == $2 || ($2 ~ /\/$/ && index(l, $2) == 1)) { print $1; break } }' \
+    <(printf '%s\n' "$libs") <(printf '%s\n' "$rows")
+}
+
+# ---------------------------------------------------------------------------
 # --select
 # ---------------------------------------------------------------------------
 select_tests() {
-  local changed p sel="" closure f rel
+  local changed p sel="" closure f rel marked
   changed="$(cat)"
   changed="$(printf '%s\n' "$changed" | sed '/^$/d')"
 
@@ -1111,6 +1174,15 @@ EOF
     # contract-test family. See web_surface_tests above for the incident.
     sel="${sel}$(printf '%s\n' "$closure_all" | modules_of | web_surface_tests)
 "
+    # RULE 5: tests that declare `# @impacted-by` a changed lib path (#28450).
+    # A failed marker scan is an unknown, never an empty answer: widen.
+    if ! marked="$(printf '%s\n' "$closure_all" | marked_tests)"; then
+      echo "elixir-impacted-tests: RULE 5's @impacted-by scan failed — selecting ALL." >&2
+      echo "ALL"
+      return 0
+    fi
+    sel="${sel}${marked}
+"
   fi
 
   local net
@@ -1197,6 +1269,22 @@ EOF
         rc=1
       fi
     done
+    # RULE 5's markers: one whose target is gone selects nothing, quietly.
+    # A scan that could not read the tree has checked nothing: red.
+    if ! marker_rows="$(impacted_by_rows)"; then
+      echo "elixir-impacted-tests: the @impacted-by markers could not be scanned, so none was checked." >&2
+      rc=1
+      marker_rows=""
+    fi
+    while IFS="$(printf '\t')" read -r t p; do
+      [ -n "$p" ] || continue
+      if [ ! -e "$API_DIR/$p" ] || { case "$p" in */) false ;; *) true ;; esac && [ -d "$API_DIR/$p" ]; }; then
+        echo "elixir-impacted-tests: '$t' says @impacted-by '$p', which is not a file (or, ending in /, a directory) — update the marker." >&2
+        rc=1
+      fi
+    done <<EOF
+$marker_rows
+EOF
     if [ "$rc" -eq 0 ]; then
       # `grep -c` prints a count AND exits 1 on zero, so it is not usable bare
       # under `set -e`; count with awk, which cannot.
