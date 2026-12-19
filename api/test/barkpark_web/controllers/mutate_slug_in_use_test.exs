@@ -131,14 +131,37 @@ defmodule BarkparkWeb.MutateSlugInUseTest do
   end
 
   describe "slug visibility across write responses" do
+    # These API tokens have no user owner. Owner grants and nested fields are outside this matrix.
     @describetag :slug_contract
     @describetag timeout: 10_000
     @seed 20_261_220
 
+    # Keep the smallest import failure independent of the generator and its seed.
+    @tag role: :writer
+    test "a rejected import hides an owner-only slug from a non-owner writer", ctx do
+      ds = enforced_dataset!()
+      type = schema!(ds, %{}, %{"visibility" => "owner_only"})
+      content = %{"slug" => "taken-by-owner"}
+      ok!(ctx, ds, [publish(type, "holder", content)])
+
+      writer = %{ctx | token: caller_token(ctx, ds)}
+      body = mutate(writer, ds, [publish(type, "target", content)]) |> json_response(422)
+
+      refute Jason.encode!(body) =~ "taken-by-owner"
+      assert_collision(body["error"]["findings"], "taken-by-owner", false)
+    end
+
     # Each cell has its own sandbox and seed, independent of ExUnit's run order.
-    for role <- [:anon, :viewer, :writer, :admin],
-        visibility <- ~w(public private owner_only),
-        op <- [:create, :patch, :publish, :import] do
+    cases =
+      for role <- [:anon, :viewer, :writer, :admin],
+          visibility <- ~w(public private owner_only),
+          op <- [:create, :patch, :publish, :import],
+          do: {role, visibility, op}
+
+    assert length(cases) == 48
+    IO.puts("Slug visibility matrix seed #{@seed} (#{length(cases)} cases)")
+
+    for {role, visibility, op} <- cases do
       @tag role: role, visibility: visibility, op: op
       test "#{role} / #{visibility} / #{op} (seed #{@seed})", ctx do
         ds = if ctx.op == :import, do: enforced_dataset!(), else: @ds

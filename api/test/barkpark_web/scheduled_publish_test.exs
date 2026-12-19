@@ -543,6 +543,7 @@ defmodule BarkparkWeb.ScheduledPublishTest do
   end
 
   describe "only the reviewed revision can replace a published row" do
+    # The job runs inline. Queue timing, retries and concurrent database sessions are out of scope.
     @describetag :revision_contract
     @describetag timeout: 10_000
     @describetag extra_fields: [%{"name" => "body", "type" => "string"}]
@@ -587,6 +588,19 @@ defmodule BarkparkWeb.ScheduledPublishTest do
       assert_stale_schedule(ctx, ctx.request, edited)
     end
 
+    @tag :edit_and_restore
+    test "restoring the reviewed content still requires a new review", ctx do
+      edited = save!(ctx.id, "Edited")
+      refute edited.content == ctx.draft.content
+      restored = save!(ctx.id, "Reviewed")
+
+      assert {restored.id, restored.title, restored.content} ==
+               {ctx.draft.id, ctx.draft.title, ctx.draft.content}
+
+      refute restored.rev in [ctx.draft.rev, edited.rev]
+      assert_stale_schedule(ctx, ctx.request, restored)
+    end
+
     test "a review for the same document in another dataset is stale", ctx do
       save!(ctx.id, "Reviewed", "staging")
 
@@ -599,14 +613,18 @@ defmodule BarkparkWeb.ScheduledPublishTest do
     @changed "the draft changed after it was scheduled"
     @stale "the review is missing or stale. Review the document and schedule it again."
 
-    for {state, reason} <- [
-          unchanged: nil,
-          edit_before_worker: @changed,
-          edit_between_reads: @changed,
-          missing_digest: @stale,
-          mismatched_digest: @stale,
-          other_actor: @stale
-        ] do
+    worker_states = [
+      unchanged: nil,
+      edit_before_worker: @changed,
+      edit_between_reads: @changed,
+      missing_digest: @stale,
+      mismatched_digest: @stale,
+      other_actor: @stale
+    ]
+
+    assert length(worker_states) == 6
+
+    for {state, reason} <- worker_states do
       @tag state: state, reason: reason
       test "worker with #{state}", ctx do
         %{"schedule" => %{"_id" => job, "ifRevisionID" => pin}} =
