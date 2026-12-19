@@ -7,6 +7,8 @@ Date: 2026-11-18 · Status: accepted
 |---|---|
 | ![Primary and secondary buttons focused by Tab, light](../images/focus-light.png) | ![Primary and secondary buttons focused by Tab, dark](../images/focus-dark.png) |
 
+<sub>The showroom pictures are pending a retake (task-41b444792fe23be9).</sub>
+
 ## Context
 
 When each part draws its own focus ring, rings differ from part to part and a part that forgets one is unusable by keyboard.

@@ -19,7 +19,8 @@
 //            depth steps below it still fit. The well is marked by an inset
 //            1px rim in every skin and mode, the mirror of raised's shadow: its
 //            own rim role, the hairline walked until it stands 1.25:1 off the
-//            base ground (the hairline alone is 1.01:1 there on two dark
+//            base ground and the raised ground, either of which a well can be
+//            cut into (the hairline alone is 1.01:1 off base on two dark
 //            skins). Its muted and selected fills start at base's lightness
 //            offsets from the ground.
 //   inverse  the other mode's base, role for role: a dark band on a light page
@@ -386,18 +387,19 @@ export function surfaceValues(base, raisedGround) {
       ? atL(b.background, L(b.background) - SUNKEN_LIGHT)
       : stepOff(b.background, -1, DARK_SUNKEN_STEP, -DEPTHS[0] * DEPTH_STEP.dark.down);
     const sunkMuted = atL(b.muted, L(sunkGround) + offset("muted"));
+    const rg = raisedGround[mode];
     const sunken = {
       ...b,
       background: sunkGround,
       muted: sunkMuted,
       "muted-foreground": walkTo(b["muted-foreground"], sunkMuted, 4.5),
-      // The inset rim that marks the well: the hairline, walked off the base
-      // ground the well is cut into until it stands EDGE_STEP:1 there.
-      rim: walkTo(b.border, b.background, EDGE_STEP, textSide(b.background)),
+      // The inset rim that marks the well: the hairline, walked off the grounds
+      // a well is cut into, base and raised, until it stands EDGE_STEP:1 off
+      // both (with room for 8-bit rounding, as raised's edge).
+      rim: walkTo(b.border, [b.background, rg], EDGE_STEP + 0.01, textSide(b.background)),
       selected: atL(b.selected, L(sunkGround) + offset("selected")),
       ...tonesOn(b, sunkGround),
     };
-    const rg = raisedGround[mode];
     // Raised keeps base's muted offset from its own ground, as sunken does.
     const rMuted = atL(b.muted, L(rg) + offset("muted"));
     const raised = {

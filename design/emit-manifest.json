@@ -12,7 +12,7 @@
     "api/lib/barkpark_web/layouts/sheets.html.heex#/sheets reader": "66430a38aaf0022c96fb82e74d5c71362a567151e266dc512193fb0d5879b357",
     "api/lib/barkpark_web/plugs/studio_refusal_html.ex#studio refusal page (studio_refusal_html)": "273bab84282aa408b38a0bd7cedd244a37766e23df3c0d8f094ec3c1258fbd07",
     "api/lib/barkpark_web/studio/tokens_gen.ex#Elixir Studio categorical tokens": "6e0823043f4b24abb043e8434f23aafa56cf1e60c11a54d16050a3e3428039c0",
-    "api/priv/barkui/tokens.css#BarkUI sheet": "2ea82c7118482ac0c2b3e5604bf892317f0efa0722fc967b40b9a80ed36be115",
+    "api/priv/barkui/tokens.css#BarkUI sheet": "fbdc627dcc75cebeacdeeaffe0709c64f7721e5a18e55834787d8239afd0adc4",
     "api/priv/static/assets/bp-graph.js#bp-graph palette": "50af139633f57cbf0ec9670f0dc2d37ca7e681d46764974f1014a042ba168a22",
     "apps/mobile/src/papers/portabledoc/blocks/status-vocab.gen.ts#mobile status vocabulary": "55b5be377acdae12c6ada4b2cc925c0cb261cb7992398803637cfd4b7c90f64a",
     "cloud/priv/static/app.css#cloud SPA": "68ff206b014f9605f39912e141edef614ee23157b136f60f9efb696ebe4d5aba",

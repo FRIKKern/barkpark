@@ -715,7 +715,8 @@ test("BarkUI sheet: the muted fill reads as inactive on every surface", () => {
 
 // A sunken well stands SUNKEN_STEP off base in both modes and is marked by an
 // inset 1px rim on every skin. The rim stands EDGE_STEP off the base ground
-// it is cut into. Raised's fill stands DARK_RAISED_STEP off base in dark.
+// it is cut into (a raised ground too: the next test). Raised's fill stands
+// DARK_RAISED_STEP off base in dark.
 const DARK_RAISED_STEP = 1.1, SUNKEN_STEP = 1.05, EDGE_STEP = 1.25;
 test("BarkUI sheet: raised and sunken stand off base; a sunken well has a rim, with or without a depth", () => {
   const css = ARTIFACTS.find((a) => a.path === BARKUI_PATH).build(barkuiSkins());
@@ -737,6 +738,23 @@ test("BarkUI sheet: raised and sunken stand off base; a sunken well has a rim, w
     const step = paintedContrast(get("background"), base);
     assert.ok(step >= floor, `${at}: ground is ${step.toFixed(3)}:1 from base, under ${floor}`);
   });
+});
+
+// A well cut into a raised panel takes the same --bark-sunken-rim, so the rim
+// stands EDGE_STEP off the raised ground as well as off the base ground.
+test("BarkUI sheet: a sunken well's rim stands off a raised ground as well as the base ground", () => {
+  let checked = 0;
+  eachSurface((at, _mode, s, get) => {
+    if (s !== "sunken") return;
+    for (const ground of ["base", "raised"]) {
+      const ratio = paintedContrast(get("rim"), get("background", ground));
+      assert.ok(ratio >= EDGE_STEP, `${at}: rim is ${ratio.toFixed(3)}:1 off the ${ground} ground, under ${EDGE_STEP}`);
+      checked++;
+    }
+  });
+  const skins = barkuiSkins().length;
+  assert.ok(skins >= 6, `only ${skins} BarkUI skins`);
+  assert.equal(checked, skins * 2 * 2, "one reading per skin, mode, and ground (base and raised)");
 });
 
 test("BarkUI sheet: a raised panel without depth has a visible edge in every skin and mode", () => {
