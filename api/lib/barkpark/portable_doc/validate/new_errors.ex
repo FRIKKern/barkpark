@@ -37,7 +37,10 @@ defmodule Barkpark.PortableDoc.Validate.NewErrors do
   its error read as added, and so does re-ingesting id-less blocks with one
   inserted above a broken one (ingest mints positional ids).
 
-  Paths read as in `POST /v1/plugins/bulldocs/render`: `/blocks/2/level`. A
+  Paths read as in `POST /v1/plugins/bulldocs/render`: `/blocks/2/level`. An
+  added error whose field has a declared shape also carries `allowed`, which
+  the message shows after it: `value_not_allowed at /blocks/2/level
+  (heading.level allows …)` (`Barkpark.PortableDoc.Validate.Allowed`). A
   block list that is not a list (an HTML-only paper write) is never checked.
   """
 
@@ -45,6 +48,7 @@ defmodule Barkpark.PortableDoc.Validate.NewErrors do
 
   alias Barkpark.Content.Warnings
   alias Barkpark.PortableDoc.Validate
+  alias Barkpark.PortableDoc.Validate.Allowed
 
   @warning_code "portable_doc_invalid"
   @named 5
@@ -215,7 +219,7 @@ defmodule Barkpark.PortableDoc.Validate.NewErrors do
         end
       end)
 
-    {Enum.reverse(added), Enum.reverse(existing)}
+    {added |> Enum.reverse() |> Enum.map(&Allowed.put(&1, written)), Enum.reverse(existing)}
   end
 
   @doc "`:ok`, or the refusal when `refuse?/0` is on and `written` adds errors; reports them otherwise."
@@ -243,7 +247,7 @@ defmodule Barkpark.PortableDoc.Validate.NewErrors do
   @doc "The refusal and warning text for `added` errors, with `existing` counted."
   @spec message([Validate.error()], [Validate.error()]) :: String.t()
   def message(added, existing) do
-    named = added |> Enum.take(@named) |> Enum.map_join("; ", &"#{&1.code} at #{&1.path}")
+    named = added |> Enum.take(@named) |> Enum.map_join("; ", &Allowed.describe/1)
     more = if length(added) > @named, do: " and #{length(added) - @named} more", else: ""
 
     "this write adds #{length(added)} PortableDoc error(s): #{named}#{more}" <>
