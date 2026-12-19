@@ -18,10 +18,12 @@ import { describe, expect, it } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { renderPortableDocument } from '../src'
 
-type Outcome = 'shows' | 'missing'
+type Outcome = 'shows' | 'missing' | 'head' | 'body' | 'kept' | 'dropped' | 'crash'
+type Check = 'head' | 'items'
 
 interface Case {
   name: string
+  check?: Check
   sentinel: string
   raw: Record<'elixir' | 'react' | 'go' | 'mobile', Outcome>
   blocks: unknown[]
@@ -35,30 +37,58 @@ const FIXTURE_URL = new URL(
 const fixture = JSON.parse(readFileSync(FIXTURE_URL, 'utf8')) as { cases: Case[] }
 
 /** The visible text of the HTML, compared case-insensitively like every leg. */
-const visible = (blocks: unknown[]) =>
-  renderPortableDocument(blocks as never)
+const strip = (html: string) =>
+  html
     .replace(/<[^>]*>/g, '')
     .replace(/&quot;/g, '"')
     .replace(/&#x27;|&#39;/g, "'")
     .replace(/&amp;/g, '&')
 
-const outcome = (blocks: unknown[], sentinel: string): Outcome =>
-  visible(blocks).toLowerCase().includes(sentinel.toLowerCase()) ? 'shows' : 'missing'
+const shows = (html: string, sentinel: string) =>
+  strip(html).toLowerCase().includes(sentinel.toLowerCase())
+
+/** What this reader does with a case, measured by its `check` (see the fixture's `contract`). */
+function outcome(c: Case, blocks: unknown[]): Outcome | string {
+  if (c.check === 'items') {
+    let html: string
+    try {
+      html = renderPortableDocument(blocks as never)
+    } catch {
+      return 'crash'
+    }
+    const stored = (c.blocks[0] as { items: unknown[] }).items.length
+    const drawn = (html.match(/<li[\s>]/g) ?? []).length
+    if (drawn === stored) return 'kept'
+    if (drawn === stored - 1) return 'dropped'
+    return `${drawn} items`
+  }
+  const html = renderPortableDocument(blocks as never)
+  if (c.check === 'head') {
+    const heads = (html.match(/<th[\s>][\s\S]*?<\/th>/g) ?? []).join('')
+    if (shows(heads, c.sentinel)) return 'head'
+    return shows(html, c.sentinel) ? 'body' : 'missing'
+  }
+  return shows(html, c.sentinel) ? 'shows' : 'missing'
+}
+
+const canonicalWant = (c: Case): Outcome =>
+  c.check === 'head' ? 'head' : c.check === 'items' ? 'kept' : 'shows'
 
 describe('raw render shapes rewritten by normalize_render_shapes (shared fixture)', () => {
-  it('carries every recorded case and both outcomes (no skip-pass)', () => {
-    expect(fixture.cases.length).toBeGreaterThanOrEqual(40)
-    const outcomes = new Set(fixture.cases.map((c) => c.raw.react))
+  it('carries every recorded case and every outcome kind (no skip-pass)', () => {
+    expect(fixture.cases.length).toBeGreaterThanOrEqual(51)
+    const outcomes = new Set(fixture.cases.filter((c) => !c.check).map((c) => c.raw.react))
     expect(outcomes).toEqual(new Set(['shows', 'missing']))
+    expect(new Set(fixture.cases.map((c) => c.check).filter(Boolean))).toEqual(new Set(['head', 'items']))
   })
 
   for (const c of fixture.cases) {
     it(`raw: ${c.name} → ${c.raw.react}`, () => {
-      expect(outcome(c.blocks, c.sentinel)).toBe(c.raw.react)
+      expect(outcome(c, c.blocks)).toBe(c.raw.react)
     })
 
-    it(`canonical: ${c.name} → shows`, () => {
-      expect(outcome(c.canonical, c.sentinel)).toBe('shows')
+    it(`canonical: ${c.name} → ${canonicalWant(c)}`, () => {
+      expect(outcome(c, c.canonical)).toBe(canonicalWant(c))
     })
   }
 })

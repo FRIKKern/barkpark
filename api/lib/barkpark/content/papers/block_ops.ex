@@ -4353,24 +4353,33 @@ defmodule Barkpark.Content.Papers.BlockOps do
   What each reader — Elixir `Render.render_blocks/1`, React
   `renderPortableDocument`, Go `RenderDoc`, mobile `renderBlockNative` — does
   with the RAW shape today. "Shows" = its text is in the output, "misses" = it
-  is not. Every rewritten shape shows in all four. Each line is a case in
+  is not, "as head" = in a table header cell. Every rewritten shape shows (a
+  head as head) in all four. Each line is a case in
   `test/support/fixtures/raw-render-shapes.json`, rendered in all four readers
   (`raw_render_shapes_test.exs` also checks each case is this rewrite).
 
     * List items that are not inline arrays (bare string, JSON-encoded inline
-      array, number, `nil`, `{content}`/`{text}` wrapper, also in a section)
-      become inline arrays: all four show them.
+      array, number, `{content}`/`{text}` wrapper, also in a section) become
+      inline arrays: all four show them. A `nil` item becomes `[]`: all four
+      already draw it as an empty item (the case counts items).
     * A `paragraph` node inside a list item's inline array is unwrapped:
       Elixir, React and Go show it; mobile misses it.
-    * `bulletList`/`orderedList` (TipTap) and a `list` with `content` become
-      `list` + `items`: all four miss them. `bullet_list` with string items:
-      all four show it.
-    * A table with TipTap `content` rows, and a `headers` (plural) head,
-      become `head` + `rows`: all four miss them.
+    * The nine legacy list types, and a `list` with `content`, become `list` +
+      `items` from `items`, `content` or `children`. String items in
+      `bullet_list`, `bulleted_list`, `bulleted-list`, `ordered-list`: all
+      four show them; in `bullet-list`, `bulletedList`, `ordered_list`: all
+      four miss them. TipTap `bulletList`/`orderedList` + `content`,
+      `bulletList` + `children`, `list` + `content`: all four miss them.
+    * A table with `content` (TipTap rows, where a `header: true` row or
+      all-header cells become the head, or a `{head|header, rows}` map) and a
+      `headers` (plural) head become `head` + `rows`: all four miss them.
     * A table head from `columns` given as strings: Elixir shows it; React, Go
       and mobile miss it. Record rows keyed by `columns`, `{text}` columns,
-      `header: true`, `{cells}` rows, a header-cells row, bare string cells
-      and `{content: [paragraph]}` cells: all four show them.
+      `{cells}` rows, bare string cells and `{content: [paragraph]}` cells:
+      all four show them. A first `{cells}` row marked `header: true`, or
+      with every cell marked: all four show it as head. Table `header: true`
+      lifts the first row: Elixir and Go show it as head; React and mobile
+      show it as a body row.
     * A `callout` with only `text` gets `content`: all four show it.
     * `notes` items given as a string or inline array become `text` maps: Go
       shows them; Elixir, React and mobile miss them (live:

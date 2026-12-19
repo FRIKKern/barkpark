@@ -30,36 +30,72 @@ defmodule Barkpark.PortableDoc.Render.RawRenderShapesTest do
     {:ok, cases: cases}
   end
 
-  # The visible text of the HTML: tags stripped, the entities the renderer
-  # emits decoded. Case-folded by the caller (the Go reader uppercases table
-  # heads, and all four legs compare the same way).
-  defp visible(blocks) do
-    blocks
-    |> Render.render_blocks()
+  defp shows?(html, sentinel),
+    do: String.contains?(String.downcase(strip(html)), String.downcase(sentinel))
+
+  defp strip(html) do
+    html
     |> String.replace(~r/<[^>]*>/, "")
     |> String.replace("&quot;", "\"")
     |> String.replace("&#39;", "'")
     |> String.replace("&amp;", "&")
   end
 
-  defp outcome(blocks, sentinel) do
-    if String.contains?(String.downcase(visible(blocks)), String.downcase(sentinel)),
-      do: "shows",
-      else: "missing"
+  # What the reader does with a case, measured by its `check` (the fixture's
+  # `contract` defines each outcome).
+  defp outcome(%{"check" => "head"}, blocks, sentinel) do
+    html = Render.render_blocks(blocks)
+    heads = Regex.scan(~r/<th[\s>].*?<\/th>/s, html) |> Enum.map_join(&hd/1)
+
+    cond do
+      shows?(heads, sentinel) -> "head"
+      shows?(html, sentinel) -> "body"
+      true -> "missing"
+    end
   end
 
+  defp outcome(%{"check" => "items", "blocks" => [%{"items" => stored}]}, blocks, _sentinel) do
+    drawn = length(Regex.scan(~r/<li[\s>]/, Render.render_blocks(blocks)))
+
+    cond do
+      drawn == length(stored) -> "kept"
+      drawn == length(stored) - 1 -> "dropped"
+      true -> "#{drawn} items"
+    end
+  rescue
+    _ -> "crash"
+  end
+
+  defp outcome(_case, blocks, sentinel),
+    do: if(shows?(Render.render_blocks(blocks), sentinel), do: "shows", else: "missing")
+
+  defp canonical_want(%{"check" => "head"}), do: "head"
+  defp canonical_want(%{"check" => "items"}), do: "kept"
+  defp canonical_want(_case), do: "shows"
+
   test "the fixture carries every recorded case and both outcomes", %{cases: cases} do
-    assert length(cases) >= 40
+    assert length(cases) >= 51
 
     for c <- cases do
       assert Enum.sort(Map.keys(c["raw"])) == Enum.sort(@readers), c["name"]
-      assert Enum.all?(Map.values(c["raw"]), &(&1 in ["shows", "missing"])), c["name"]
+
+      allowed =
+        case c["check"] do
+          "head" -> ["head", "body", "missing"]
+          "items" -> ["kept", "dropped", "crash"]
+          nil -> ["shows", "missing"]
+        end
+
+      assert Enum.all?(Map.values(c["raw"]), &(&1 in allowed)), c["name"]
     end
 
-    # No skip-pass: this leg must check both kinds of sentence.
-    outcomes = Enum.map(cases, & &1["raw"]["elixir"])
+    # No skip-pass: this leg must check both kinds of text sentence, and the
+    # head and item checks must each have a case.
+    outcomes = for c <- cases, c["check"] == nil, do: c["raw"]["elixir"]
     assert "shows" in outcomes
     assert "missing" in outcomes
+    assert Enum.any?(cases, &(&1["check"] == "head"))
+    assert Enum.any?(cases, &(&1["check"] == "items"))
   end
 
   test "every case is a shape normalize_render_shapes/1 rewrites, to `canonical`",
@@ -72,16 +108,21 @@ defmodule Barkpark.PortableDoc.Render.RawRenderShapesTest do
   end
 
   test "the Elixir reader does with each RAW shape what the fixture records", %{cases: cases} do
-    for %{"name" => name, "blocks" => blocks, "sentinel" => s, "raw" => %{"elixir" => want}} <-
-          cases do
-      assert outcome(blocks, s) == want,
-             "#{name}: raw shape #{outcome(blocks, s)} in Elixir, fixture says #{want}"
-    end
+    wrong =
+      for %{"name" => name, "blocks" => blocks, "sentinel" => s, "raw" => %{"elixir" => want}} =
+            c <- cases,
+          (got = outcome(c, blocks, s)) != want,
+          do: "#{name}: raw shape #{got} in Elixir, fixture says #{want}"
+
+    assert wrong == [], Enum.join(wrong, "\n")
   end
 
   test "the Elixir reader shows every CANONICAL shape", %{cases: cases} do
-    for %{"name" => name, "canonical" => canonical, "sentinel" => s} <- cases do
-      assert outcome(canonical, s) == "shows", "#{name}: canonical shape missing in Elixir"
-    end
+    wrong =
+      for %{"name" => name, "canonical" => canonical, "sentinel" => s} = c <- cases,
+          (got = outcome(c, canonical, s)) != canonical_want(c),
+          do: "#{name}: canonical shape #{got} in Elixir"
+
+    assert wrong == [], Enum.join(wrong, "\n")
   end
 end

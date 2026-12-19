@@ -22,10 +22,11 @@ import { light } from '../src/ui/theme'
 // through the registry barrel, which jest cannot resolve natively.
 jest.mock('react-native-webview', () => ({ WebView: () => null }))
 
-type Outcome = 'shows' | 'missing'
+type Outcome = 'shows' | 'missing' | 'head' | 'body' | 'kept' | 'dropped' | 'crash'
 
 interface Case {
   name: string
+  check?: 'head' | 'items'
   sentinel: string
   raw: Record<'elixir' | 'react' | 'go' | 'mobile', Outcome>
   blocks: unknown[]
@@ -40,38 +41,71 @@ function isElement(node: unknown): node is ReactElement {
   return !!node && typeof node === 'object' && 'props' in (node as object) && '$$typeof' in (node as object)
 }
 
-function text(node: ReactNode): string {
-  if (node === null || node === undefined || typeof node === 'boolean') return ''
-  if (typeof node === 'string' || typeof node === 'number') return String(node)
-  if (Array.isArray(node)) return node.map((child) => text(child as ReactNode)).join('')
+function isBold(style: unknown): boolean {
+  if (Array.isArray(style)) return style.some(isBold)
+  return !!style && typeof style === 'object' && (style as { fontWeight?: unknown }).fontWeight === '700'
+}
+
+/** Every string the tree draws, and whether it sits in a bold (fontWeight 700) element. */
+function strings(node: ReactNode, bold = false): { text: string; bold: boolean }[] {
+  if (node === null || node === undefined || typeof node === 'boolean') return []
+  if (typeof node === 'string' || typeof node === 'number') return [{ text: String(node), bold }]
+  if (Array.isArray(node)) return node.flatMap((child) => strings(child as ReactNode, bold))
   if (isElement(node)) {
     const type = node.type as unknown
+    const props = node.props as { children?: ReactNode; style?: unknown }
     const isClass = !!(type as { prototype?: { isReactComponent?: unknown } } | null)?.prototype?.isReactComponent
-    if (typeof type === 'function' && !isClass) return text((type as (props: unknown) => ReactNode)(node.props))
-    return text((node.props as { children?: ReactNode }).children)
+    if (typeof type === 'function' && !isClass) return strings((type as (p: unknown) => ReactNode)(props), bold)
+    return strings(props.children, bold || isBold(props.style))
   }
-  return ''
+  return []
 }
 
-/** Case-insensitive like every leg: the Go reader uppercases table heads. */
-function outcome(blocks: unknown[], sentinel: string): Outcome {
-  const visible = blocks.map((block, index) => text(renderBlockNative(block, ctx, index))).join('\n')
-  return visible.toLowerCase().includes(sentinel.toLowerCase()) ? 'shows' : 'missing'
+const has = (parts: { text: string }[], sentinel: string) =>
+  parts.map((p) => p.text).join('').toLowerCase().includes(sentinel.toLowerCase())
+
+/** What this reader does with a case, measured by its `check` (see the fixture's `contract`). */
+function outcome(c: Case, blocks: unknown[]): string {
+  let parts: { text: string; bold: boolean }[]
+  try {
+    parts = blocks.flatMap((block, index) => strings(renderBlockNative(block, ctx, index)))
+  } catch (error) {
+    if (c.check === 'items') return 'crash'
+    throw error
+  }
+  if (c.check === 'items') {
+    const stored = (c.blocks[0] as { items: unknown[] }).items.length
+    const drawn = parts.filter((p) => p.text === '•').length
+    if (drawn === stored) return 'kept'
+    if (drawn === stored - 1) return 'dropped'
+    return `${drawn} items`
+  }
+  if (c.check === 'head') {
+    if (has(parts.filter((p) => p.bold), c.sentinel)) return 'head'
+    return has(parts, c.sentinel) ? 'body' : 'missing'
+  }
+  return has(parts, c.sentinel) ? 'shows' : 'missing'
 }
+
+const canonicalWant = (c: Case): Outcome =>
+  c.check === 'head' ? 'head' : c.check === 'items' ? 'kept' : 'shows'
 
 describe('raw render shapes rewritten by normalize_render_shapes (shared fixture)', () => {
-  it('carries every recorded case and both outcomes (no skip-pass)', () => {
-    expect(fixture.cases.length).toBeGreaterThanOrEqual(40)
-    expect(new Set(fixture.cases.map((c) => c.raw.mobile))).toEqual(new Set(['shows', 'missing']))
+  it('carries every recorded case and every outcome kind (no skip-pass)', () => {
+    expect(fixture.cases.length).toBeGreaterThanOrEqual(51)
+    expect(new Set(fixture.cases.filter((c) => !c.check).map((c) => c.raw.mobile))).toEqual(
+      new Set(['shows', 'missing']),
+    )
+    expect(new Set(fixture.cases.map((c) => c.check).filter(Boolean))).toEqual(new Set(['head', 'items']))
   })
 
   for (const c of fixture.cases) {
     it(`raw: ${c.name} → ${c.raw.mobile}`, () => {
-      expect(outcome(c.blocks, c.sentinel)).toBe(c.raw.mobile)
+      expect(outcome(c, c.blocks)).toBe(c.raw.mobile)
     })
 
-    it(`canonical: ${c.name} → shows`, () => {
-      expect(outcome(c.canonical, c.sentinel)).toBe('shows')
+    it(`canonical: ${c.name} → ${canonicalWant(c)}`, () => {
+      expect(outcome(c, c.canonical)).toBe(canonicalWant(c))
     })
   }
 })

@@ -1,5 +1,5 @@
 {
-  "contract": "Each case is ONE block shape that BlockOps.normalize_render_shapes/1 rewrites. `blocks` is the raw shape as stored before the rewrite; `canonical` is exactly what normalize_render_shapes/1 returns for it. `raw` records what each reader does with the RAW shape today: `shows` = the sentinel text is in the rendered output (compared case-insensitively, because the Go reader uppercases table heads), `missing` = it is not. Every reader shows the sentinel for `canonical`. The doc of normalize_render_shapes/1 is written from this file; change a reader and its leg reds until the row and the doc are updated together.",
+  "contract": "Each case is ONE block shape that BlockOps.normalize_render_shapes/1 rewrites. `blocks` is the raw shape as stored before the rewrite; `canonical` is exactly what normalize_render_shapes/1 returns for it. `raw` records what each reader does with the RAW shape today, measured by the case's `check` (default `text`). `text`: `shows` = the sentinel text is in the rendered output (compared case-insensitively, because the Go reader uppercases table heads), `missing` = it is not; every reader shows the sentinel for `canonical`. `head`: `head` = the sentinel is in a table header cell (Elixir and React: inside <th>; Go: uppercased, the only text that reader uppercases; mobile: a bold (fontWeight 700) table cell), `body` = it is only in a body cell, `missing` = it is not shown; every reader puts it in the head for `canonical`. `items`: the number of list items the reader draws (Elixir and React: <li>; Go: lines that start with the bullet; mobile: bullets), `kept` = one per stored item, so a null item draws as an empty item, `dropped` = the null item is not drawn, `crash` = the reader raises; every reader keeps every item of `canonical`. The doc of normalize_render_shapes/1 is written from this file; change a reader and its leg reds until the row and the doc are updated together.",
   "readers": {
     "elixir": "Barkpark.PortableDoc.Render.render_blocks/1, tested by api/test/barkpark/portable_doc/render/raw_render_shapes_test.exs",
     "react": "renderPortableDocument (@barkpark/react), tested by js/packages/react/tests/raw-render-shapes.parity.test.ts",
@@ -104,14 +104,15 @@
       ]
     },
     {
-      "name": "list item: null beside a real item",
+      "name": "list item: null",
       "rewrite": "list-item-scalar",
+      "check": "items",
       "sentinel": "Quokka",
       "raw": {
-        "elixir": "shows",
-        "react": "shows",
-        "go": "shows",
-        "mobile": "shows"
+        "elixir": "kept",
+        "react": "kept",
+        "go": "kept",
+        "mobile": "kept"
       },
       "blocks": [
         {
@@ -471,6 +472,250 @@
       ]
     },
     {
+      "name": "bullet-list alias",
+      "rewrite": "legacy-list",
+      "sentinel": "Quokka",
+      "raw": {
+        "elixir": "missing",
+        "react": "missing",
+        "go": "missing",
+        "mobile": "missing"
+      },
+      "blocks": [
+        {
+          "items": [
+            "Quokka"
+          ],
+          "type": "bullet-list"
+        }
+      ],
+      "canonical": [
+        {
+          "items": [
+            [
+              {
+                "type": "text",
+                "value": "Quokka"
+              }
+            ]
+          ],
+          "ordered": false,
+          "type": "list"
+        }
+      ]
+    },
+    {
+      "name": "bulletedList alias",
+      "rewrite": "legacy-list",
+      "sentinel": "Quokka",
+      "raw": {
+        "elixir": "missing",
+        "react": "missing",
+        "go": "missing",
+        "mobile": "missing"
+      },
+      "blocks": [
+        {
+          "items": [
+            "Quokka"
+          ],
+          "type": "bulletedList"
+        }
+      ],
+      "canonical": [
+        {
+          "items": [
+            [
+              {
+                "type": "text",
+                "value": "Quokka"
+              }
+            ]
+          ],
+          "ordered": false,
+          "type": "list"
+        }
+      ]
+    },
+    {
+      "name": "bulleted_list alias",
+      "rewrite": "legacy-list",
+      "sentinel": "Quokka",
+      "raw": {
+        "elixir": "shows",
+        "react": "shows",
+        "go": "shows",
+        "mobile": "shows"
+      },
+      "blocks": [
+        {
+          "items": [
+            "Quokka"
+          ],
+          "type": "bulleted_list"
+        }
+      ],
+      "canonical": [
+        {
+          "items": [
+            [
+              {
+                "type": "text",
+                "value": "Quokka"
+              }
+            ]
+          ],
+          "ordered": false,
+          "type": "list"
+        }
+      ]
+    },
+    {
+      "name": "bulleted-list alias",
+      "rewrite": "legacy-list",
+      "sentinel": "Quokka",
+      "raw": {
+        "elixir": "shows",
+        "react": "shows",
+        "go": "shows",
+        "mobile": "shows"
+      },
+      "blocks": [
+        {
+          "items": [
+            "Quokka"
+          ],
+          "type": "bulleted-list"
+        }
+      ],
+      "canonical": [
+        {
+          "items": [
+            [
+              {
+                "type": "text",
+                "value": "Quokka"
+              }
+            ]
+          ],
+          "ordered": false,
+          "type": "list"
+        }
+      ]
+    },
+    {
+      "name": "ordered_list alias",
+      "rewrite": "legacy-list",
+      "sentinel": "Quokka",
+      "raw": {
+        "elixir": "missing",
+        "react": "missing",
+        "go": "missing",
+        "mobile": "missing"
+      },
+      "blocks": [
+        {
+          "items": [
+            "Quokka"
+          ],
+          "type": "ordered_list"
+        }
+      ],
+      "canonical": [
+        {
+          "items": [
+            [
+              {
+                "type": "text",
+                "value": "Quokka"
+              }
+            ]
+          ],
+          "ordered": true,
+          "type": "list"
+        }
+      ]
+    },
+    {
+      "name": "ordered-list alias",
+      "rewrite": "legacy-list",
+      "sentinel": "Quokka",
+      "raw": {
+        "elixir": "shows",
+        "react": "shows",
+        "go": "shows",
+        "mobile": "shows"
+      },
+      "blocks": [
+        {
+          "items": [
+            "Quokka"
+          ],
+          "type": "ordered-list"
+        }
+      ],
+      "canonical": [
+        {
+          "items": [
+            [
+              {
+                "type": "text",
+                "value": "Quokka"
+              }
+            ]
+          ],
+          "ordered": true,
+          "type": "list"
+        }
+      ]
+    },
+    {
+      "name": "legacy list with children instead of items",
+      "rewrite": "legacy-list",
+      "sentinel": "Quokka",
+      "raw": {
+        "elixir": "missing",
+        "react": "missing",
+        "go": "missing",
+        "mobile": "missing"
+      },
+      "blocks": [
+        {
+          "children": [
+            {
+              "content": [
+                {
+                  "content": [
+                    {
+                      "type": "text",
+                      "value": "Quokka"
+                    }
+                  ],
+                  "type": "paragraph"
+                }
+              ],
+              "type": "listItem"
+            }
+          ],
+          "type": "bulletList"
+        }
+      ],
+      "canonical": [
+        {
+          "items": [
+            [
+              {
+                "type": "text",
+                "value": "Quokka"
+              }
+            ]
+          ],
+          "ordered": false,
+          "type": "list"
+        }
+      ]
+    },
+    {
       "name": "table: TipTap content rows (header row)",
       "rewrite": "legacy-table",
       "sentinel": "Quokka",
@@ -593,6 +838,190 @@
                 {
                   "type": "text",
                   "value": "Quokka"
+                }
+              ]
+            ]
+          ],
+          "type": "table"
+        }
+      ]
+    },
+    {
+      "name": "table: map content with head",
+      "rewrite": "legacy-table",
+      "check": "head",
+      "sentinel": "Quokka",
+      "raw": {
+        "elixir": "missing",
+        "react": "missing",
+        "go": "missing",
+        "mobile": "missing"
+      },
+      "blocks": [
+        {
+          "content": {
+            "head": [
+              [
+                {
+                  "type": "text",
+                  "value": "Quokka"
+                }
+              ]
+            ],
+            "rows": [
+              [
+                [
+                  {
+                    "type": "text",
+                    "value": "cell"
+                  }
+                ]
+              ]
+            ]
+          },
+          "type": "table"
+        }
+      ],
+      "canonical": [
+        {
+          "head": [
+            [
+              {
+                "type": "text",
+                "value": "Quokka"
+              }
+            ]
+          ],
+          "rows": [
+            [
+              [
+                {
+                  "type": "text",
+                  "value": "cell"
+                }
+              ]
+            ]
+          ],
+          "type": "table"
+        }
+      ]
+    },
+    {
+      "name": "table: map content body row",
+      "rewrite": "legacy-table",
+      "sentinel": "Quokka",
+      "raw": {
+        "elixir": "missing",
+        "react": "missing",
+        "go": "missing",
+        "mobile": "missing"
+      },
+      "blocks": [
+        {
+          "content": {
+            "rows": [
+              [
+                [
+                  {
+                    "type": "text",
+                    "value": "Quokka"
+                  }
+                ]
+              ]
+            ]
+          },
+          "type": "table"
+        }
+      ],
+      "canonical": [
+        {
+          "rows": [
+            [
+              [
+                {
+                  "type": "text",
+                  "value": "Quokka"
+                }
+              ]
+            ]
+          ],
+          "type": "table"
+        }
+      ]
+    },
+    {
+      "name": "table: row-level header true in TipTap content",
+      "rewrite": "legacy-table",
+      "check": "head",
+      "sentinel": "Quokka",
+      "raw": {
+        "elixir": "missing",
+        "react": "missing",
+        "go": "missing",
+        "mobile": "missing"
+      },
+      "blocks": [
+        {
+          "content": [
+            {
+              "content": [
+                {
+                  "content": [
+                    {
+                      "content": [
+                        {
+                          "type": "text",
+                          "value": "Quokka"
+                        }
+                      ],
+                      "type": "paragraph"
+                    }
+                  ],
+                  "type": "tableCell"
+                }
+              ],
+              "header": true,
+              "type": "tableRow"
+            },
+            {
+              "content": [
+                {
+                  "content": [
+                    {
+                      "content": [
+                        {
+                          "type": "text",
+                          "value": "cell"
+                        }
+                      ],
+                      "type": "paragraph"
+                    }
+                  ],
+                  "type": "tableCell"
+                }
+              ],
+              "type": "tableRow"
+            }
+          ],
+          "type": "table"
+        }
+      ],
+      "canonical": [
+        {
+          "head": [
+            [
+              {
+                "type": "text",
+                "value": "Quokka"
+              }
+            ]
+          ],
+          "rows": [
+            [
+              [
+                {
+                  "type": "text",
+                  "value": "cell"
                 }
               ]
             ]
@@ -867,12 +1296,13 @@
     {
       "name": "table: header true promotes the first row",
       "rewrite": "table-header-row",
+      "check": "head",
       "sentinel": "Quokka",
       "raw": {
-        "elixir": "shows",
-        "react": "shows",
-        "go": "shows",
-        "mobile": "shows"
+        "elixir": "head",
+        "react": "body",
+        "go": "head",
+        "mobile": "body"
       },
       "blocks": [
         {
@@ -965,12 +1395,13 @@
     {
       "name": "table: header cells row",
       "rewrite": "table-header-row",
+      "check": "head",
       "sentinel": "Quokka",
       "raw": {
-        "elixir": "shows",
-        "react": "shows",
-        "go": "shows",
-        "mobile": "shows"
+        "elixir": "head",
+        "react": "head",
+        "go": "head",
+        "mobile": "head"
       },
       "blocks": [
         {
@@ -982,6 +1413,63 @@
                   "text": "Quokka"
                 }
               ]
+            },
+            {
+              "cells": [
+                {
+                  "text": "cell"
+                }
+              ]
+            }
+          ],
+          "type": "table"
+        }
+      ],
+      "canonical": [
+        {
+          "head": [
+            [
+              {
+                "type": "text",
+                "value": "Quokka"
+              }
+            ]
+          ],
+          "rows": [
+            [
+              [
+                {
+                  "type": "text",
+                  "value": "cell"
+                }
+              ]
+            ]
+          ],
+          "type": "table"
+        }
+      ]
+    },
+    {
+      "name": "table: row-level header true in rows",
+      "rewrite": "table-header-row",
+      "check": "head",
+      "sentinel": "Quokka",
+      "raw": {
+        "elixir": "head",
+        "react": "head",
+        "go": "head",
+        "mobile": "head"
+      },
+      "blocks": [
+        {
+          "rows": [
+            {
+              "cells": [
+                {
+                  "text": "Quokka"
+                }
+              ],
+              "header": true
             },
             {
               "cells": [
