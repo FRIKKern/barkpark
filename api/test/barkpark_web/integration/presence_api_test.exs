@@ -27,7 +27,7 @@ defmodule BarkparkWeb.Integration.PresenceApiTest do
     proj = create_project!(ws, "presence-p-#{System.unique_integer([:positive])}")
 
     raw = "presence-" <> Ecto.UUID.generate()
-    {:ok, _} = Auth.create_token(raw, "parity-proxy", @ds, ["read", "write"], ws.id)
+    {:ok, token} = Auth.create_token(raw, "parity-proxy", @ds, ["read", "write"], ws.id)
     other = "presence-other-" <> Ecto.UUID.generate()
     {:ok, _} = Auth.create_token(other, "someone-else", @ds, ["read", "write"], ws.id)
     viewer = "presence-viewer-" <> Ecto.UUID.generate()
@@ -38,7 +38,8 @@ defmodule BarkparkWeb.Integration.PresenceApiTest do
      other_conn: put_req_header(scoped_conn(), "authorization", "Bearer " <> other),
      viewer_conn: put_req_header(scoped_conn(), "authorization", "Bearer " <> viewer),
      base: "/w/#{ws.slug}/p/#{proj.slug}/v1/data/presence/#{@ds}",
-     topic: PresenceState.topic(ws.id, proj.id, @ds)}
+     topic: PresenceState.topic(ws.id, proj.id, @ds),
+     token: token}
   end
 
   defp open(conn, base, params), do: Task.async(fn -> get(conn, base, params) end)
@@ -318,6 +319,68 @@ defmodule BarkparkWeb.Integration.PresenceApiTest do
       assert resp.status == 404
       assert ms < 1_000, "focus took #{ms} ms"
       wait_for(fn -> keys(ctx.topic) == [] end)
+    end
+
+    # A room entry no stream answers for, as the tracker holds it before it
+    # catches up: `node` says whose it is. The holder subscribes to nothing.
+    defp hold_entry(ctx, sid, node) do
+      parent = self()
+      stream = make_ref()
+      meta = %{session_id: sid, owner: :erlang.phash2(ctx.token.id), stream: stream, node: node}
+
+      holder =
+        spawn(fn ->
+          {:ok, _} = Presence.track(self(), ctx.topic, "api:" <> sid, meta)
+          send(parent, :held)
+          receive do: (:release -> :ok)
+        end)
+
+      assert_receive :held, 1_000
+      {holder, stream}
+    end
+
+    defp release(holder, ctx) do
+      send(holder, :release)
+      wait_for(fn -> keys(ctx.topic) == [] end)
+    end
+
+    test "a stream of this node gone from the Registry but still in the room is gone", ctx do
+      # Killed: the Registry has dropped it, the tracker not yet.
+      {holder, _} = hold_entry(ctx, "ann-gone-4", node())
+
+      {ms, resp} = timed(fn -> leave(ctx.conn, ctx.base, %{"sessionId" => "ann-gone-4"}) end)
+      assert resp.status == 404
+      assert ms < 500, "leave took #{ms} ms"
+
+      {ms, resp} = timed(fn -> focus(ctx.conn, ctx.base, %{"sessionId" => "ann-gone-4"}) end)
+      assert resp.status == 404
+      assert ms < 500, "focus took #{ms} ms"
+
+      release(holder, ctx)
+    end
+
+    test "another node's stream ending answers 404 before its untrack reaches here", ctx do
+      {holder, stream} = hold_entry(ctx, "ann-gone-5", :elsewhere@nohost)
+      st = ctx.topic <> ":session:ann-gone-5"
+
+      req =
+        Task.async(fn ->
+          timed(fn -> leave(ctx.conn, ctx.base, %{"sessionId" => "ann-gone-5"}) end)
+        end)
+
+      wait_for(fn ->
+        Enum.any?(Registry.lookup(Barkpark.PubSub, st), &(elem(&1, 0) == req.pid))
+      end)
+
+      # The other node's `after` broadcast; its entry is still in this room.
+      Phoenix.PubSub.broadcast(Barkpark.PubSub, st, {:presence_stream_gone, stream})
+
+      {ms, resp} = Task.await(req, 3_000)
+      assert resp.status == 404
+      assert ms < 1_000, "leave took #{ms} ms"
+      assert keys(ctx.topic) == ["api:ann-gone-5"]
+
+      release(holder, ctx)
     end
   end
 
