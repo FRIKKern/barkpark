@@ -220,6 +220,16 @@ defmodule Barkpark.StudioChat.PlanPapersTest do
       assert {:error, {:halted, message}} = PlanPapers.publish("sess-legacy-fresh", "req-1", plan)
       assert message =~ "adds 1 PortableDoc error(s): value_not_allowed at /blocks/3/level"
     end
+
+    test "a duplicate of the legacy fence is refused as a new error" do
+      seed_legacy!("sess-legacy-dup")
+      plan = legacy_plan("Text.") <> "\n```portabledoc\n#{@legacy}\n```\n"
+
+      assert {:error, {:halted, message}} = PlanPapers.publish("sess-legacy-dup", "req-1", plan)
+
+      assert message =~
+               "adds 1 PortableDoc error(s): value_not_allowed at /blocks/3/emphasis/0/from"
+    end
   end
 
   # ── publish_approved_plan/3 — the ONE owner of the D49 side effect ──────────

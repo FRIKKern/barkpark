@@ -17,7 +17,8 @@ defmodule Barkpark.PortableDoc.FromMarkdown.KeptBack do
   as a code block with the same source, or, when an earlier import spliced it
   before the schema refused it (#27350), as its own blocks in a row at the top
   level (a stored block may carry an id the fence's block lacks, which a write
-  minted).
+  minted). Each stored code block or spliced run holds one fence only: a fence
+  the Markdown repeats is old once per stored copy, and new after that.
   """
 
   alias Barkpark.PortableDoc.FromMarkdown
@@ -43,9 +44,9 @@ defmodule Barkpark.PortableDoc.FromMarkdown.KeptBack do
   def check(_stored, []), do: :ok
 
   def check(stored, fences) do
-    held = code_values(stored)
-    {old, new} = Enum.split_with(fences, &held?(&1, held, stored))
-    NewErrors.judge(errors(new), errors(old))
+    {marked, _left} = Enum.map_reduce(fences, top_level(stored), &consume/2)
+    {old, new} = Enum.split_with(marked, &elem(&1, 0))
+    NewErrors.judge(errors(Enum.map(new, &elem(&1, 1))), errors(Enum.map(old, &elem(&1, 1))))
   end
 
   defp fence_errors(%{source: source, path: path}) do
@@ -75,39 +76,58 @@ defmodule Barkpark.PortableDoc.FromMarkdown.KeptBack do
     end
   end
 
-  defp held?(%{source: source}, held, stored) do
-    MapSet.member?(held, source) or spliced?(source, stored)
-  end
+  # A fence is old when a stored code block with its source, or a run of
+  # stored top-level blocks equal to its own, is still unused; the match is
+  # then used up (`:used`, so neighbours never join into a new run).
+  defp consume(%{source: source} = fence, left) do
+    case take_code(left, source) do
+      {:ok, left} ->
+        {{true, fence}, left}
 
-  # The fence's blocks sit in `stored` as a run of top-level blocks.
-  defp spliced?(source, stored) when is_list(stored) do
-    case Jason.decode(source) do
-      {:ok, [_ | _] = blocks} -> run?(stored, blocks, length(blocks))
-      _ -> false
+      :error ->
+        case take_run(left, source) do
+          {:ok, left} -> {{true, fence}, left}
+          :error -> {{false, fence}, left}
+        end
     end
   end
 
-  defp spliced?(_source, _stored), do: false
-
-  defp run?(stored, blocks, n) when length(stored) >= n do
-    {head, _} = Enum.split(stored, n)
-
-    Enum.all?(Enum.zip(head, blocks), fn {kept, block} -> same?(kept, block) end) or
-      run?(tl(stored), blocks, n)
+  defp take_code(left, source) do
+    case Enum.find_index(left, &match?(%{"type" => "code", "value" => ^source}, &1)) do
+      nil -> :error
+      i -> {:ok, List.replace_at(left, i, :used)}
+    end
   end
 
-  defp run?(_stored, _blocks, _n), do: false
+  defp take_run(left, source) do
+    case Jason.decode(source) do
+      {:ok, [_ | _] = blocks} -> find_run(left, blocks, length(blocks), 0)
+      _ -> :error
+    end
+  rescue
+    _ -> :error
+  end
 
-  defp same?(block, block), do: true
+  defp find_run(left, blocks, n, i) when length(left) - i >= n do
+    slice = Enum.slice(left, i, n)
+
+    if Enum.all?(Enum.zip(slice, blocks), fn {kept, block} -> same?(kept, block) end) do
+      {head, rest} = Enum.split(left, i)
+      {:ok, head ++ List.duplicate(:used, n) ++ Enum.drop(rest, n)}
+    else
+      find_run(left, blocks, n, i + 1)
+    end
+  end
+
+  defp find_run(_left, _blocks, _n, _i), do: :error
+
+  defp same?(block, block) when is_map(block), do: true
 
   defp same?(%{"id" => _} = kept, %{} = block) when not is_map_key(block, "id"),
     do: Map.delete(kept, "id") == block
 
   defp same?(_kept, _block), do: false
 
-  # The sources of the stored top-level code blocks: a kept-back fence is one.
-  defp code_values(stored) when is_list(stored),
-    do: MapSet.new(for(%{"type" => "code", "value" => value} <- stored, do: value))
-
-  defp code_values(_stored), do: MapSet.new()
+  defp top_level(stored) when is_list(stored), do: stored
+  defp top_level(_stored), do: []
 end

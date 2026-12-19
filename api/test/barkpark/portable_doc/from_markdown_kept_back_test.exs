@@ -102,6 +102,34 @@ defmodule Barkpark.PortableDoc.FromMarkdownKeptBackTest do
       refute message =~ "emphasis"
     end
 
+    test "one stored run exempts one fence: a duplicate of it is new" do
+      md = legacy_markdown("Text.") <> "\n```portabledoc\n#{@legacy}\n```\n"
+      {_, fences} = KeptBack.read(md)
+      assert [%{path: "/blocks/2"}, %{path: "/blocks/3"}] = fences
+
+      for ids? <- [false, true] do
+        assert {:error, {:halted, message}} = KeptBack.check(legacy_stored(ids?), fences)
+
+        assert message =~
+                 "adds 1 PortableDoc error(s): value_not_allowed at /blocks/3/emphasis/0/from"
+      end
+
+      assert KeptBack.check(legacy_stored(false) ++ Jason.decode!(@legacy), fences) == :ok
+    end
+
+    test "one stored code block exempts one fence: a duplicate of it is new" do
+      md = legacy_markdown("Text.") <> "\n```portabledoc\n#{@legacy}\n```\n"
+      {blocks, fences} = KeptBack.read(legacy_markdown("Text."))
+      assert [_] = fences
+      {_, two} = KeptBack.read(md)
+
+      assert KeptBack.check(blocks, fences) == :ok
+      assert {:error, {:halted, message}} = KeptBack.check(blocks, two)
+
+      assert message =~
+               "adds 1 PortableDoc error(s): value_not_allowed at /blocks/3/emphasis/0/from"
+    end
+
     test "an edited fence is new, and so is one over blocks that only partly match" do
       edited = String.replace(@legacy, "x = 1", "x = 2")
       {_, fences} = KeptBack.read("# Plan\n\nText.\n\n```portabledoc\n#{edited}\n```\n")
