@@ -221,8 +221,10 @@
     }
 
     // Written only when something moved, and only while the picker can take
-    // it (`release` has closed the dialog by then; this is the backstop).
+    // it (`release` has closed the dialog by then; this is the backstop). A
+    // closed dialog never writes, even once its picker is back and writable.
     var write = function (from) {
+      if (s.closed) return;
       if (!picker.isConnected || readOnly(picker)) return close(false);
       if (same(from.h, s.h) && same(from.c, s.c)) return;
       picker.setHotspotCrop(s.h, s.c);
@@ -240,21 +242,31 @@
         if (before) before();
         var from = { h: s.h, c: s.c }, p0 = pointAt(e);
         s.dragging = what;
+        if (s.stopDrag) s.stopDrag();
         var move = function (ev) {
+          if (s.closed) return;
           var next = apply(pointAt(ev), p0, from);
           s.h = fitHotspot(next.h, next.c);
           s.c = next.c;
           draw();
         };
-        var up = function () {
+        // Ends the drag; `close` calls it too, so no release outlives the dialog.
+        var stop = function () {
           window.removeEventListener("pointermove", move);
           window.removeEventListener("pointerup", up);
+          window.removeEventListener("pointercancel", stop);
+          if (s.stopDrag === stop) s.stopDrag = null;
           s.dragging = null;
-          draw();
+          if (!s.closed) draw();
+        };
+        var up = function () {
+          stop();
           write(from);
         };
+        s.stopDrag = stop;
         window.addEventListener("pointermove", move);
         window.addEventListener("pointerup", up);
+        window.addEventListener("pointercancel", stop);
       });
     };
     drag(area, "crop", function (p, p0, f) { return { h: f.h, c: moveCrop(f.c, p.x - p0.x, p.y - p0.y) }; }, function () { rect.focus(); });
@@ -320,6 +332,8 @@
     img.src = url;
     s.layer = layer;
     s.cleanup = function () {
+      s.closed = true;
+      if (s.stopDrag) s.stopDrag();
       doc.removeEventListener("keydown", onKey, true);
       window.removeEventListener("resize", place);
     };

@@ -236,6 +236,8 @@ picker.removeAttribute("readonly");
 assert.ok(!cropBtn().disabled && !cropBtn().hasAttribute("aria-disabled"), "`readonly` taken away: the button is enabled");
 
 btn.click();
+assert.ok(document.querySelector('[role="dialog"]') && document.querySelector(".dk-crop-layer"), "the dialog is open before its picker leaves");
+assert.equal(tabTrapped(), true, "and holds Tab");
 fieldset.removeChild(picker);
 assert.equal(document.querySelector('[role="dialog"]'), null, "a dialog whose picker leaves the page closes at once");
 assert.equal(document.querySelector(".dk-crop-layer"), null, "its layer is gone");
@@ -248,6 +250,38 @@ await tick();
 assert.ok(cropBtn().disabled, "a reconnected picker follows its fieldset");
 fieldset.disabled = false;
 await tick();
+
+// A drag under way when the picker leaves: the dialog closes, and the release
+// that comes after the picker is back and writable writes nothing.
+{
+  btn.click();
+  const d = document.querySelector('[role="dialog"]');
+  assert.ok(d, "the dialog is open for the drag");
+  d.querySelector('svg[style*="touch-action"]').getBoundingClientRect = () => ({ left: 0, top: 0, width: 100, height: 100, right: 100, bottom: 100 });
+  const before = changes.length;
+  const ptr = (type, x, y, target = window) =>
+    target.dispatchEvent(new window.MouseEvent(type, { button: 0, clientX: x, clientY: y, bubbles: true, cancelable: true }));
+  ptr("pointerdown", 50, 50, d.querySelector('[data-handle="hotspot"]'));
+  ptr("pointermove", 40, 40);
+  assert.ok(d.querySelector("[data-dragging]"), "the hotspot is being dragged");
+  fieldset.removeChild(picker);
+  assert.equal(document.querySelector('[role="dialog"]'), null, "its picker gone, the dialog closes mid-drag");
+  fieldset.appendChild(picker);
+  assert.ok(picker.isConnected && !cropBtn().disabled, "the picker is back and writable");
+  ptr("pointermove", 30, 30);
+  ptr("pointerup", 30, 30);
+  assert.equal(changes.length, before, "the release after the close writes nothing");
+  assert.equal(document.querySelector('[role="dialog"]'), null, "and opens nothing");
+  // The same drag in an open dialog does write: the test's drags are real.
+  btn.click();
+  const d2 = document.querySelector('[role="dialog"]');
+  d2.querySelector('svg[style*="touch-action"]').getBoundingClientRect = () => ({ left: 0, top: 0, width: 100, height: 100, right: 100, bottom: 100 });
+  ptr("pointerdown", 50, 50, d2.querySelector('[data-handle="hotspot"]'));
+  ptr("pointermove", 40, 40);
+  ptr("pointerup", 40, 40);
+  assert.equal(changes.length, before + 1, "a drag in an open dialog writes once");
+  desk.close();
+}
 
 // A field stored with a wrong or null `_type` on its hotspot and crop: the
 // dialog's edit writes Sanity's.
