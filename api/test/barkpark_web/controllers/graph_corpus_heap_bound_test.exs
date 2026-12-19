@@ -16,10 +16,24 @@ defmodule BarkparkWeb.GraphCorpusHeapBoundTest do
   shot beam.smp itself. #10016's `dangling: :skip` deleted the per-reference
   existence round trips — the POOL-TIMEOUT story — and changed none of this.
 
-  THE ASSERTION IS ON THE REQUEST PROCESS'S PEAK HEAP, not on RSS: RSS is the
-  whole VM and is not attributable to one call inside a test. `Phoenix.ConnTest`
-  dispatches the endpoint IN THE CALLER, so the test process's heap IS the
-  derivation's heap, and a sampler process polls it while the request runs.
+  THE ASSERTION IS ON THE REQUEST PROCESS'S RETAINED HEAP, not on RSS: RSS is
+  the whole VM and is not attributable to one call inside a test.
+  `Phoenix.ConnTest` dispatches the endpoint IN THE CALLER, so the test
+  process's heap IS the derivation's heap. A garbage-collection trace on it
+  reports the live data left after EVERY major collection during the request —
+  what the derivation actually holds, read at every point the VM itself sized
+  the heap, so no collection can be missed.
+
+  WHY NOT THE ALLOCATED PEAK (#22946). This test used to poll
+  `process_info(:memory)` from a 1 ms sampler and assert on the largest
+  reading. That reading is the size of the heap BLOCKS the VM has allocated,
+  not what is live in them, and block sizes come off a growth table in ~1.6x
+  steps: one major collection landing a step higher moves it by 60% with the
+  retained data unchanged. Over 51 runs on the fixture below (one type =
+  1,570,192 B) the sampled growth read 1.62x-3.33x one type idle and
+  2.31x-3.77x under 3x scheduler contention, the allocator's true top read
+  3.38x-3.78x, and the live set never read above 1.05x. The old 5x
+  ceiling sat one table step above that top, and on main it failed once.
 
   THE DISCRIMINATOR IS SHAPE, NOT SIZE. The corpus below is @types types of
   @docs_per_type documents each. Holding every type at once costs
@@ -27,10 +41,11 @@ defmodule BarkparkWeb.GraphCorpusHeapBoundTest do
   documents plus the projected nodes. The ceiling asserted here sits between
   those two, so it cannot pass by accident on a fast machine or a small heap.
 
-  RED-WITHOUT PROOF (rerun it before trusting this file): restore the
-  `{doc_lists, per_type_capped} = Enum.map_reduce(...)` phase in
-  `BarkparkWeb.GraphController.derive_graph_corpus/2` and this test fails with a
-  peak several times the ceiling. The measured numbers are in the PR body.
+  RED-WITHOUT PROOF (rerun it before trusting this file): keep each page's
+  `docs` live in the accumulator of `fold_corpus_type/8` in
+  `BarkparkWeb.GraphController.Corpus` (the shape the old `doc_lists` phase
+  had) and this test fails with a retained set several times the ceiling. The
+  measured numbers are in the PR body.
   """
 
   use BarkparkWeb.ConnCase, async: false
@@ -105,50 +120,52 @@ defmodule BarkparkWeb.GraphCorpusHeapBoundTest do
     %{scope: scope, types: types}
   end
 
-  # Poll the target's :memory (heap + stack + unreclaimed garbage) until told to
-  # stop, and report the maximum seen.
-  defp sample_peak(target, fun) do
+  # Run `fun` with a garbage-collection trace on the calling process and report
+  # the largest live set (heap + old heap, in bytes) seen at the end of any
+  # major collection, plus the largest allocated block total seen at the start
+  # of any collection. Only the first is asserted on; see the moduledoc.
+  defp trace_heap(fun) do
     parent = self()
 
-    sampler =
+    tracer =
       spawn(fn ->
-        loop = fn loop, peak ->
+        loop = fn loop, live, alloc ->
           receive do
-            {:stop, from} -> send(from, {:peak, peak})
-          after
-            0 ->
-              peak =
-                case :erlang.process_info(target, :memory) do
-                  {:memory, m} -> max(peak, m)
-                  _ -> peak
-                end
+            {:trace, _, :gc_major_end, info} ->
+              loop.(loop, max(live, info[:heap_size] + info[:old_heap_size]), alloc)
 
-              Process.sleep(1)
-              loop.(loop, peak)
+            {:trace, _, event, info} when event in [:gc_minor_start, :gc_major_start] ->
+              blocks = info[:heap_block_size] + info[:old_heap_block_size] + info[:mbuf_size]
+              loop.(loop, live, max(alloc, blocks))
+
+            {:trace, _, _, _} ->
+              loop.(loop, live, alloc)
+
+            :stop ->
+              words = :erlang.system_info(:wordsize)
+              send(parent, {:heap, live * words, alloc * words})
           end
         end
 
-        send(parent, :sampling)
-        loop.(loop, 0)
+        loop.(loop, 0, 0)
       end)
 
-    receive do
-      :sampling -> :ok
-    after
-      1_000 -> flunk("sampler never started")
-    end
+    :erlang.trace(self(), true, [:garbage_collection, {:tracer, tracer}])
 
-    result = fun.()
-    send(sampler, {:stop, self()})
-
-    peak =
-      receive do
-        {:peak, p} -> p
+    result =
+      try do
+        fun.()
       after
-        5_000 -> flunk("sampler never reported")
+        :erlang.trace(self(), false, [:garbage_collection])
       end
 
-    {result, peak}
+    send(tracer, :stop)
+
+    receive do
+      {:heap, live, alloc} -> {result, live, alloc}
+    after
+      5_000 -> flunk("the garbage-collection tracer never reported")
+    end
   end
 
   defp bearer(conn, token), do: put_req_header(conn, "authorization", "Bearer " <> token)
@@ -189,8 +206,8 @@ defmodule BarkparkWeb.GraphCorpusHeapBoundTest do
     :erlang.garbage_collect()
     {:memory, baseline} = :erlang.process_info(self(), :memory)
 
-    {resp, peak} =
-      sample_peak(self(), fn -> conn |> bearer(@admin_token) |> get("/v1/graph") end)
+    {resp, live, alloc} =
+      trace_heap(fn -> conn |> bearer(@admin_token) |> get("/v1/graph") end)
 
     assert resp.status == 200
     body = Jason.decode!(resp.resp_body)
@@ -201,28 +218,33 @@ defmodule BarkparkWeb.GraphCorpusHeapBoundTest do
     assert length(nodes) >= @types * @docs_per_type,
            "the response is missing nodes — a cheap derivation that lost documents is not a fix"
 
-    growth = peak - baseline
+    assert live > 0, "no major collection ran during the request — the trace measured nothing"
+
+    growth = live - baseline
 
     IO.puts(
-      "graph-heap-bound: one_type_cost=#{one_type_cost} baseline=#{baseline} peak=#{peak} " <>
-        "growth=#{growth} nodes=#{length(nodes)} ratio=#{Float.round(growth / one_type_cost, 2)}"
+      "graph-heap-bound: one_type_cost=#{one_type_cost} baseline=#{baseline} live=#{live} " <>
+        "growth=#{growth} nodes=#{length(nodes)} ratio=#{Float.round(growth / one_type_cost, 2)} " <>
+        "alloc_ratio=#{Float.round((alloc - baseline) / one_type_cost, 2)}"
     )
 
-    # The ceiling: FIVE times one type's retained documents. CALIBRATED, not
-    # picked — on this fixture, with `one_type_cost` reading an identical
-    # 969,280 B on both sides, origin/main grows 11,188,584 B (11.54x) and this
-    # branch grows 2,547,816 B (2.63x). 5x sits between them with ~2x margin in
-    # each direction for scheduler and allocator churn. If you widen the
-    # fixture, RE-CALIBRATE: a ceiling that both sides satisfy is not a test.
-    ceiling = one_type_cost * 5
+    # The ceiling: THREE times one type's retained documents. MEASURED, not
+    # picked — over 51 runs, idle and under 3x scheduler contention, the live
+    # set read 0.63x-1.05x one type on this code (p50 1.01x-1.03x); with each page's `docs` kept
+    # live (the old shape) it reads 8.71x. A major collection can run before
+    # the last pages arrive, so the red reading is a lower bound on what was
+    # held, not 12x. If you widen the fixture, RE-MEASURE: a ceiling that both
+    # sides satisfy is not a test.
+    ceiling = one_type_cost * 3
 
     assert growth < ceiling,
            """
-           /v1/graph's peak process heap grew #{growth} bytes over a #{baseline}-byte baseline.
-           One type's documents cost #{one_type_cost} bytes; the ceiling is #{ceiling}
-           (#{@types} types, so materialising all of them costs at least #{@types * one_type_cost}).
-           A growth at or above the ceiling means the derivation is holding more than one
-           type's documents at a time — the corpus is materialised in the request heap again.
+           /v1/graph's request process retained #{growth} bytes over a #{baseline}-byte baseline
+           after a major collection. One type's documents cost #{one_type_cost} bytes; the ceiling
+           is #{ceiling} (#{@types} types, so materialising all of them costs up to
+           #{@types * one_type_cost}). A retained set at or above the ceiling means the derivation
+           is holding more than one type's documents at a time — the corpus is materialised in the
+           request heap again.
            """
   end
 end
