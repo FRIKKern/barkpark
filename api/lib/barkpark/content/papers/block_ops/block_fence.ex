@@ -6,21 +6,24 @@ defmodule Barkpark.Content.Papers.BlockOps.BlockFence do
   everything it reads is the same at that rev as now:
 
   - every block it names (target, anchor, section, the id it inserts) and every
-    block its payload carries below that (the children a `patch-block` writes, a
-    replacement's or an insert's subtree, at any depth), found where `Patch` can
-    address it, compared exactly;
+    block its payload puts in a block slot below that, compared exactly. A slot is
+    where `Patch` reads child blocks (`Patch.visible_slots/1`: a section's or
+    expandable's blocks, a `columns` cell, a `steps` or `tabs` row, a `figure`
+    child, a terminal's children), in a `block` it inserts or replaces with and in
+    the `patch` or `set` of a `patch-block`, at any depth. A map under any other key
+    (a reference, a mark, a layout entry) is not a block and is not read;
   - for `remove-block`, the block's parent and that section's `layout`, since
     removing a section child also drops its places there;
-  - for a `move-block` outside a section, the order of the top-level blocks,
-    since the move rewrites that order;
-  - for a batch that removes a block and also inserts one (`append-block`,
-    `insert-after`, any op carrying a removed id back in, or any op whose payload
-    carries nested blocks), the order of the top-level blocks and the path down to
-    each removed block and each place the batch inserts at: at every container on
-    the way, its id, the slot the path takes (a `columns` cell by its index, a
-    `steps` or `tabs` row by its index) and the ids in every one of its slots.
-    Together they are a move, and a concurrent move of that block, or of the cells
-    and rows around it, would be undone;
+  - for a batch that changes the shape of the tree, the skeleton of the whole
+    field: every block's id and, under each of its slots, the ids in it, at every
+    depth. A batch changes the shape when it removes, inserts, appends, moves or
+    turns a block into another type, replaces a block with one of another id or
+    one that holds blocks, or patches a block's slots (`patch` or `set`). However
+    the batch spells it (a remove and an insert, three replacements that swap two
+    blocks through a spare id, a patch writing a block back into a container, a
+    lone remove), it was cut against an order and cells another editor may have
+    rearranged since. Text written into a block does not change the skeleton, so
+    a concurrent edit of another block's text does not refuse it;
   - the field body around the block list (every key but `blocks` and `html`,
     which the write rebuilds), so a key another editor set there is not dropped.
     A body with no block list (an `html`-only body, say) is compared whole: the
@@ -33,6 +36,13 @@ defmodule Barkpark.Content.Papers.BlockOps.BlockFence do
   alias Barkpark.PortableDoc.Patch
 
   @id_keys ["id", "afterId", "after", "section", "section_id"]
+
+  # Ops that change the tree's shape whatever they carry.
+  @reshaping ["append-block", "insert-after", "remove-block", "move-block", "turn-into"]
+
+  # The keys a `patch-block` writes child blocks under, on one container type or another.
+  @slot_keys ["blocks", "children", "steps", "tabs", "columns", "child"]
+  @container_types ["section", "expandable", "steps", "tabs", "columns", "figure", "terminal"]
 
   @doc """
   True when `ops` reads the same in the field as it was (`before_body`, a
@@ -52,74 +62,37 @@ defmodule Barkpark.Content.Papers.BlockOps.BlockFence do
   end
 
   defp dependencies(ops) do
-    Enum.reduce_while(ops, {:ok, []}, fn op, {:ok, acc} ->
+    ops
+    |> Enum.reduce_while({:ok, []}, fn op, {:ok, acc} ->
       case op_dependencies(op) do
         {:ok, deps} -> {:cont, {:ok, acc ++ deps}}
         :error -> {:halt, :error}
       end
     end)
     |> case do
-      {:ok, deps} -> {:ok, Enum.uniq(deps ++ reinsertion(ops))}
-      :error -> :error
+      {:ok, deps} ->
+        shape = if Enum.any?(ops, &reshapes?/1), do: [:skeleton], else: []
+        {:ok, Enum.uniq(shape ++ deps)}
+
+      :error ->
+        :error
     end
   end
 
-  # A batch that removes a block and inserts one is a move however it is spelled
-  # (`remove-block p2` then `insert-after p3` carrying p2, or a `patch-block` writing p2
-  # into a container's blocks, or a replacement subtree carrying it: an op whose payload
-  # carries nested blocks inserts). It reads the top-level order a `move-block` reads,
-  # and the path down to each removed block and each block it inserts at or into.
-  defp reinsertion(ops) do
-    removed = for %{"op" => "remove-block", "id" => id} <- ops, is_binary(id), do: id
-    inserting = Enum.filter(ops, &inserts?(&1, removed))
+  defp reshapes?(%{"op" => kind}) when kind in @reshaping, do: true
 
-    if removed != [] and inserting != [] do
-      at = for op <- inserting, id <- [op["afterId"], op["id"]], is_binary(id), do: id
-      [:top_order | Enum.map(Enum.uniq(removed ++ at), &{:path, &1})]
-    else
-      []
-    end
-  end
+  defp reshapes?(%{"op" => "replace-block", "id" => id, "block" => block}),
+    do: not match?(%{"id" => ^id}, block) or slot_blocks(block) != []
 
-  defp inserts?(op, removed) do
-    op["op"] in ["append-block", "insert-after"] or inserted_id(op) in removed or
-      nested_ids(op) != []
-  end
+  defp reshapes?(%{"op" => "patch-block"} = op),
+    do:
+      Enum.any?(payloads(op), fn payload -> Enum.any?(@slot_keys, &Map.has_key?(payload, &1)) end)
 
-  defp inserted_id(%{"block" => %{"id" => id}}) when is_binary(id), do: id
-  defp inserted_id(_op), do: nil
-
-  # The ids of the blocks an op's payload carries below the block it names: under its
-  # `patch` and inside its `block`, at any depth. A block is a map with a string `id`
-  # and `type`; reading one more map as a block only compares more.
-  defp nested_ids(op) do
-    below = fn
-      %{} = map -> Map.values(map)
-      _other -> []
-    end
-
-    (below.(Map.get(op, "patch")) ++ below.(Map.get(op, "block")))
-    |> Enum.flat_map(&carried_ids/1)
-    |> Enum.uniq()
-  end
-
-  defp carried_ids(list) when is_list(list), do: Enum.flat_map(list, &carried_ids/1)
-
-  defp carried_ids(%{} = map) do
-    own =
-      case map do
-        %{"id" => id, "type" => type} when is_binary(id) and is_binary(type) -> [id]
-        _not_a_block -> []
-      end
-
-    own ++ Enum.flat_map(Map.values(map), &carried_ids/1)
-  end
-
-  defp carried_ids(_value), do: []
+  defp reshapes?(_op), do: false
 
   defp op_dependencies(%{"op" => kind} = op) when is_binary(kind) do
     with {:ok, ids} <- named_ids(op, kind) do
-      {:ok, Enum.map(Enum.uniq(ids ++ nested_ids(op)), &{:block, &1}) ++ structure(op, kind)}
+      {:ok, Enum.map(Enum.uniq(ids ++ carried_ids(op)), &{:block, &1}) ++ structure(op, kind)}
     end
   end
 
@@ -148,23 +121,47 @@ defmodule Barkpark.Content.Papers.BlockOps.BlockFence do
     if :error in ids, do: :error, else: {:ok, ids}
   end
 
+  # The ids of the blocks an op's payload puts in a block slot, at any depth: below the
+  # `block` it carries, and in the slots its `patch` or `set` writes, read the way `Patch`
+  # reads that slot on whichever container type holds the key.
+  defp carried_ids(op) do
+    below_block =
+      case Map.get(op, "block") do
+        %{} = block -> slot_blocks(block)
+        _none -> []
+      end
+
+    written =
+      for payload <- payloads(op),
+          type <- @container_types,
+          child <- slot_blocks(Map.put(payload, "type", type)),
+          do: child
+
+    (below_block ++ written) |> Enum.flat_map(&subtree_ids/1) |> Enum.uniq()
+  end
+
+  defp payloads(op), do: for(key <- ["patch", "set"], %{} = p <- [Map.get(op, key)], do: p)
+
+  defp subtree_ids(%{} = block) do
+    own = if is_binary(block_id(block)), do: [block_id(block)], else: []
+    own ++ Enum.flat_map(slot_blocks(block), &subtree_ids/1)
+  end
+
+  defp subtree_ids(_not_a_block), do: []
+
+  defp slot_blocks(block),
+    do: for({_slot, children} <- Patch.visible_slots(block), child <- children, do: child)
+
   defp structure(%{"id" => id}, "remove-block"), do: [{:owner, id}]
-
-  defp structure(op, "move-block"),
-    do: if(Map.has_key?(op, "section_id"), do: [], else: [:top_order])
-
   defp structure(_op, _kind), do: []
 
   defp read(blocks, {:block, id}),
-    do: for({block, _parent, _path} <- located(blocks, id), do: block)
+    do: for({block, _parent} <- located(blocks, id), do: block)
 
   defp read(blocks, {:owner, id}),
-    do: for({_block, parent, _path} <- located(blocks, id), do: owner(parent))
+    do: for({_block, parent} <- located(blocks, id), do: owner(parent))
 
-  defp read(blocks, :top_order), do: Enum.map(blocks, &block_id/1)
-
-  defp read(blocks, {:path, id}),
-    do: for({_block, _parent, path} <- located(blocks, id), do: path)
+  defp read(blocks, :skeleton), do: skeleton(blocks)
 
   defp owner(nil), do: :top
 
@@ -173,27 +170,28 @@ defmodule Barkpark.Content.Papers.BlockOps.BlockFence do
 
   defp owner(parent), do: {block_id(parent), :not_a_section}
 
+  # Each block's id, and under each of its slots (as `Patch.visible_slots/1` names it) the
+  # skeleton of the blocks there.
+  defp skeleton(blocks) do
+    for block <- blocks do
+      {block_id(block),
+       for({slot, children} <- Patch.visible_slots(block), do: {slot, skeleton(children)})}
+    end
+  end
+
   # Every block carrying `id` where `Patch` can reach it, in document order, with the
-  # block holding it (`nil` at the top level) and its path from the top: one step per
-  # container above it, `{container id, the slot it is in, every slot of the container
-  # with the ids in it}`. A cell swap changes the slot; a cell's or row's blocks moving
-  # changes the ids. A map under another key (a mark, a reference, a layout entry) is not
-  # a block and is not read.
-  defp located(blocks, id), do: blocks |> locate(id, nil, [], []) |> Enum.reverse()
+  # block holding it (`nil` at the top level).
+  defp located(blocks, id), do: blocks |> locate(id, nil, []) |> Enum.reverse()
 
-  defp locate(blocks, id, parent, path, acc) when is_list(blocks) do
+  defp locate(blocks, id, parent, acc) do
     Enum.reduce(blocks, acc, fn block, acc ->
-      acc = if block_id(block) == id, do: [{block, parent, path} | acc], else: acc
-      slots = Patch.visible_slots(block)
-      shape = for {slot, children} <- slots, do: {slot, Enum.map(children, &block_id/1)}
+      acc = if block_id(block) == id, do: [{block, parent} | acc], else: acc
 
-      Enum.reduce(slots, acc, fn {slot, children}, acc ->
-        locate(children, id, block, path ++ [{block_id(block), slot, shape}], acc)
+      Enum.reduce(Patch.visible_slots(block), acc, fn {_slot, children}, acc ->
+        locate(children, id, block, acc)
       end)
     end)
   end
-
-  defp locate(_not_a_list, _id, _parent, _path, acc), do: acc
 
   defp envelope(:error), do: :absent
   # `html` is the projection of a block list and is rebuilt with it; without a list

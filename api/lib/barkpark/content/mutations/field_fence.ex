@@ -22,10 +22,12 @@ defmodule Barkpark.Content.Mutations.FieldFence do
 
   @doc """
   Resolves a patch's `{:error, {:rev_mismatch, details}}` against `expected` (its
-  `ifRevisionID`). A field-fenced patch whose touched fields (roots of `paths`) are
-  unchanged since `expected` answers `{:ok, existing.rev}`; one with changed fields
-  answers `{:error, {:field_conflict, details}}` naming them. Anything else answers
-  the mismatch as it came.
+  `ifRevisionID`). A field-fenced patch whose touched fields (roots of `paths`, and
+  on a document whose block list projects the fields its write of `blocks` projects
+  into) are unchanged since `expected` answers `{:ok, existing.rev}`; one with changed
+  fields answers `{:error, {:field_conflict, details}}` naming them. Anything else
+  answers the mismatch as it came. `written` applies the patch to a content map, as
+  the write will (`{:ok, content}` or an error), and is only called under the fence.
   """
   def resolve(
         {:error, {:rev_mismatch, details}} = mismatch,
@@ -33,11 +35,12 @@ defmodule Barkpark.Content.Mutations.FieldFence do
         patch,
         expected,
         paths,
+        written,
         dataset,
         opts
       ) do
     if fenced?(patch, expected) do
-      case changed_fields_since(existing, patch, paths, expected, dataset, opts) do
+      case changed_fields_since(existing, patch, paths, written, expected, dataset, opts) do
         {:ok, []} -> {:ok, existing.rev}
         {:ok, changed} -> {:error, {:field_conflict, Map.put(details, :fields, changed)}}
         :no_snapshot -> mismatch
@@ -83,7 +86,15 @@ defmodule Barkpark.Content.Mutations.FieldFence do
   # `{:ok, changed}` lists the fields the patch touches that read differently now than at
   # `expected` (its revision snapshot), sorted; `[]` means none did. `:no_snapshot` when no
   # snapshot of `expected` exists for this document.
-  defp changed_fields_since(%{rev: rev} = existing, patch, paths, expected, dataset, opts)
+  defp changed_fields_since(
+         %{rev: rev} = existing,
+         patch,
+         paths,
+         written,
+         expected,
+         dataset,
+         opts
+       )
        when is_binary(rev) do
     # The snapshot is read with the caller's own opts: the owner rule on history applies.
     with {:ok, %{doc_id: snap_id, content: %{} = snap} = revision} <-
@@ -91,25 +102,37 @@ defmodule Barkpark.Content.Mutations.FieldFence do
          true <- DraftId.published_id(snap_id) == DraftId.published_id(existing.doc_id) do
       now = existing.content || %{}
       fields = patch_fields(patch, paths)
-      projects? = projects?(existing, fields, now, dataset, opts)
+      result = written_blocks(written.(now))
+      projects? = result != :none and Writer.projects_blocks?(existing.type, dataset, opts)
 
-      changed =
-        fields
-        |> projected_fields(projects?, patch, snap, now)
-        |> Enum.reject(fn field ->
+      touched =
+        Enum.reject(fields, fn field ->
           same_field?(snap, now, field, revision, existing) and
             (not projects? or same_binding?(snap, now, field))
         end)
-        |> Enum.sort()
 
-      {:ok, changed}
+      projected =
+        if projects? and "blocks" in fields,
+          do: projected_fields(snap, now, result) -- fields,
+          else: []
+
+      projected = Enum.reject(projected, &same_projected?(snap, now, &1, revision, existing))
+
+      {:ok, Enum.sort(Enum.uniq(touched ++ projected))}
     else
       _ -> :no_snapshot
     end
   end
 
-  defp changed_fields_since(_existing, _patch, _paths, _expected, _dataset, _opts),
+  defp changed_fields_since(_existing, _patch, _paths, _written, _expected, _dataset, _opts),
     do: :no_snapshot
+
+  # The block list the write carries: `{:ok, blocks}`, `:none` when it carries none (it
+  # does not project then), or `:error` when the patch does not apply (the write fails
+  # on it too; until then every field a block binds is read).
+  defp written_blocks({:ok, %{"blocks" => blocks}}) when is_list(blocks), do: {:ok, blocks}
+  defp written_blocks({:ok, _no_list}), do: :none
+  defp written_blocks(_error), do: :error
 
   # The title is a row column as well as a content key.
   defp same_field?(snap, now, "title", revision, existing),
@@ -117,34 +140,36 @@ defmodule Barkpark.Content.Mutations.FieldFence do
 
   defp same_field?(snap, now, field, _revision, _existing), do: same?(snap, now, field)
 
-  # A field missing at one rev is not the same as a `null` one, and `1` is not `1.0`.
+  # A missing field is not the same as a `null` one, and `1` is not `1.0`.
   defp same?(snap, now, field), do: Map.fetch(snap, field) === Map.fetch(now, field)
 
-  # Whether the write projects: it carries a top-level block list (the document's, or one
-  # the patch writes) and the schema does not own `blocks` as an ordinary array, the rule
-  # `Writer` re-derives the bound fields by. The schema is only read when there is a list.
-  defp projects?(existing, fields, now, dataset, opts) do
-    (is_list(Map.get(now, "blocks")) or "blocks" in fields) and
-      case Content.resolve_schema(existing.type, dataset, opts) do
-        {:ok, schema} -> not Writer.declares_ordinary_blocks_array?(schema)
-        _no_schema -> true
+  # A projecting write of `blocks` is the sole writer of `body` and of every field a block
+  # in the list it writes binds (the patch applied to the current content, so a
+  # `fieldName` rewritten by any op, at any path, is the one read). The fields a block
+  # binds now or did at the snapshot count too. Nothing else in the patch is read for it.
+  defp projected_fields(snap, now, result) do
+    written =
+      case result do
+        {:ok, blocks} -> bound_names(%{"blocks" => blocks})
+        :error -> []
       end
+
+    Enum.uniq(["body" | bound_names(snap) ++ bound_names(now) ++ written])
   end
 
-  # A projecting write of `blocks` writes every field a block in it binds, and drops or
-  # rewrites every field a block binds now or did at the snapshot: those fields count as
-  # touched. A bound block is found in the patch at any depth, and so is a `fieldName`
-  # set by path.
-  defp projected_fields(fields, true, patch, snap, now) do
-    if "blocks" in fields do
-      bound = bound_names(snap) ++ bound_names(now) ++ patch_bound_names(patch)
-      Enum.uniq(fields ++ bound)
-    else
-      fields
-    end
-  end
+  # Over a document's own block list the write rebuilds `body.blocks` and `body.html` and
+  # keeps every other key of a body map. Without one (the write introduces `blocks`) the
+  # body is the document's own value, and the write replaces it: compared whole.
+  defp same_projected?(snap, now, "body", _revision, _existing),
+    do: own_body(snap) === own_body(now)
 
-  defp projected_fields(fields, false, _patch, _snap, _now), do: fields
+  defp same_projected?(snap, now, field, revision, existing),
+    do: same_field?(snap, now, field, revision, existing)
+
+  defp own_body(%{"blocks" => blocks, "body" => %{} = body}) when is_list(blocks),
+    do: {:around_blocks, Map.drop(body, ["blocks", "html"])}
+
+  defp own_body(content), do: Map.fetch(content, "body")
 
   # A touched field writes through the block bound to it (`BoundFieldSync`), so it reads
   # that block, and which blocks bind it; the free blocks and other fields' blocks it
@@ -162,33 +187,10 @@ defmodule Barkpark.Content.Mutations.FieldFence do
 
   defp top_blocks(_content), do: []
 
-  defp patch_bound_names(patch) do
-    ~w(set setIfMissing insert append prepend)
-    |> Enum.flat_map(&carried_bound_names(Map.get(patch, &1)))
-    |> Enum.uniq()
-  end
-
-  defp carried_bound_names(%{} = map) do
-    own = if Projection.bound?(map), do: [map["fieldName"]], else: []
-
-    by_path =
-      for {key, name} <- map,
-          is_binary(key) and is_binary(name) and name != "",
-          String.ends_with?(key, "fieldName"),
-          do: name
-
-    own ++ by_path ++ Enum.flat_map(Map.values(map), &carried_bound_names/1)
-  end
-
-  defp carried_bound_names(list) when is_list(list),
-    do: Enum.flat_map(list, &carried_bound_names/1)
-
-  defp carried_bound_names(_value), do: []
-
   # The top-level fields a patch reads or writes: the roots of its paths (the keys of
   # set/setIfMissing/inc/dec/append/prepend/diffMatchPatch, the paths it unsets or inserts
   # at). On a document whose block list projects, a touched field also reads the block
-  # bound to it, and a write of `blocks` the fields its blocks bind (`projected_fields/5`,
+  # bound to it, and a write of `blocks` the fields its blocks bind (`projected_fields/3`,
   # `same_binding?/3`). A `diffMatchPatch` path counts (task-7eaa54459d6c72a5): its hunks were cut from
   # the text at `ifRevisionID`, and fuzzy context can land them inside a later rewrite of
   # that span. A caller who wants the merge sends it without the fence. `append` and

@@ -2030,6 +2030,19 @@ defmodule Barkpark.Content.Writer do
     end
   end
 
+  @doc """
+  Whether a top-level block list on a document of `type` projects into its fields
+  (`Projection.project/3`) and takes the write-through of a patched field
+  (`BoundFieldSync`): on every type but one whose schema owns `blocks` as an ordinary
+  array, and on a type with no schema.
+  """
+  def projects_blocks?(type, dataset, opts) do
+    case Content.resolve_schema(type, dataset, opts) do
+      {:ok, schema} -> not declares_ordinary_blocks_array?(schema)
+      _no_schema -> true
+    end
+  end
+
   @doc "Whether the schema owns blocks as an ordinary array instead of a PortableDoc body."
   def declares_ordinary_blocks_array?(%{fields: fields}) when is_list(fields) do
     Enum.any?(fields, fn field ->
