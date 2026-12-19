@@ -35,6 +35,7 @@ export class WikilinkMenu {
     this._resultsSet = false; // false → still "Searching…"; true → render results
     this._settled = false;  // the latest open() has its results (Enter may close on none)
     this._query = "";       // live query (display only in the eyebrow)
+    this._searched = null;  // the last search sent while open (searchChanged)
     this._el = null;        // popup root element
     this._rowEls = [];      // parallel to this._results, for active styling
     this._owner = null;     // the editable focus stays in; points at the active row
@@ -54,8 +55,10 @@ export class WikilinkMenu {
   // "Searching…" placeholder row is shown; call setResults() to replace it.
   open(rect, query = "") {
     if (!this._el) this._build();
+    // A refresh with the same query keeps its answer (the alias words after `|` do not change
+    // the search, so nothing new is coming).
+    if (!this._open || this._query !== (query || "")) this._settled = false;
     this._query = query || "";
-    this._settled = false;
     if (!this._open) {
       // FIRST open: start in the "Searching…" state until setResults() fires.
       // On a refresh-while-open (the query growing keystroke-by-keystroke) we
@@ -84,6 +87,16 @@ export class WikilinkMenu {
     this._syncActive();
   }
 
+  // Whether `key` (the search the caller is about to send) differs from the last one sent while
+  // this menu stayed open. Records it. A null key (nothing to search for) always counts as changed.
+  // A changed key starts a fresh search, so the last answer no longer counts until it lands.
+  searchChanged(key) {
+    const changed = key == null || key !== this._searched;
+    this._searched = key;
+    if (changed) this._settled = false;
+    return changed;
+  }
+
   // Replace the candidate list with a fresh batch from the async wikilinkSource.
   // Resets the active row to index 0 and re-renders in place. The WC calls this
   // once its wikilinkSource promise resolves (zero or more times per open session).
@@ -99,6 +112,7 @@ export class WikilinkMenu {
   close() {
     if (!this._open) return;
     this._open = false;
+    this._searched = null;
     if (this._el) this._el.style.display = "none";
     if (this._owner) {
       this._owner.removeAttribute("aria-activedescendant");

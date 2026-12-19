@@ -94,6 +94,23 @@ await check("one-block [[ menu: no title before the | searches nothing; [[plan a
   }
 });
 
+await check("one-block [[ menu asks once for a title: typing the alias words after [[plan| searches nothing more until the title changes", async () => {
+  const { host, ed, asked } = mount();
+  type(ed, "[[pla");
+  await tick(10);
+  type(ed, "n");
+  await tick(10);
+  assert.deepEqual(asked, ["", "p", "pl", "pla", "plan"], "each new title is asked");
+  asked.length = 0;
+  type(ed, "|the plan");
+  await tick(10);
+  assert.deepEqual(asked, [], "the alias words ask nothing");
+  enter(ed);
+  await tick(10);
+  assert.deepEqual(links(ed), [{ words: "the plan", target: "Plan", docId: "n-plan", alias: "the plan" }]);
+  host.remove();
+});
+
 dom.window.close();
 if (failures > 0) {
   console.log(`\n${failures} failing check(s)`);
