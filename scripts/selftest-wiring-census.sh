@@ -211,20 +211,35 @@ LEGS
   # modules (scripts/required-checks-test-*.sh); the `FLOOR=` bind sits in the
   # entry file and `bash "$FLOOR" --selftest` in an arm, so a file-only read
   # turned scripts/required-checks-floor.sh ORPHAN although every run of the
-  # suite runs its arms. The parent says which files are part of it, on a
-  # comment line of its own:
-  #     # selftest-wiring-census: sources scripts/<glob>
-  # and only files under scripts/ that the glob matches are read with it. A
-  # parent without the line is read exactly as before. The selftest proves both
-  # directions: with the line the floor is RUN through its parent, without it
-  # the floor is ORPHAN.
+  # suite runs its arms. The parent says which files are part of it, one
+  # comment line each, in one of two forms:
+  #     # selftest-wiring-census: sources scripts/<path>
+  #     # selftest-wiring-census: sources scripts/<prefix><ARRAY><suffix>
+  # The first names one file, and counts only if the parent's own code names
+  # that file's basename. The second expands over the words of the parent's
+  # own `ARRAY=( … )` assignment — the list the parent actually runs. NO GLOB:
+  # a glob credited every file that matched the naming, so a module nothing
+  # sources, calling an otherwise unwired harness, made that harness RUN. The
+  # selftest proves all three: with the line the floor is RUN, without it the
+  # floor is ORPHAN, and a matching file outside the array stays ORPHAN.
   parent_text() { # <file>
-    local g m
+    local d m w
     grep -v '^[[:space:]]*#' "$1" 2>/dev/null
-    for g in $(sed -n 's/^# selftest-wiring-census: sources \(scripts\/[A-Za-z0-9_.*-]*\)$/\1/p' "$1"); do
-      for m in "$root"/$g; do
-        [ -f "$m" ] && grep -v '^[[:space:]]*#' "$m" 2>/dev/null
-      done
+    for d in $(sed -n 's/^# selftest-wiring-census: sources \(scripts\/[A-Za-z0-9_.<>-]*\)$/\1/p' "$1"); do
+      case "$d" in
+        *'<'[A-Za-z_]*'>'*)
+          for w in $(awk -v v="${d#*<}" 'BEGIN { sub(/>.*/, "", v) }
+              !on && $0 ~ "^" v "=\\(" { on = 1; sub("^" v "=\\(", "") }
+              on { c = sub(/\).*/, ""); print; if (c) exit }' "$1"); do
+            m="$root/${d%%<*}$w${d#*>}"
+            [ -f "$m" ] && grep -v '^[[:space:]]*#' "$m" 2>/dev/null
+          done ;;
+        *'<'*|*'>'*) ;;
+        *)
+          m="$root/$d"
+          [ -f "$m" ] && grep -qF "$(basename "$d")" < <(grep -v '^[[:space:]]*#' "$1" 2>/dev/null) \
+            && grep -v '^[[:space:]]*#' "$m" 2>/dev/null ;;
+      esac
     done
     return 0
   }
@@ -760,6 +775,33 @@ CANARY
     && ok "…and WITHOUT the declaration line the same floor reads ORPHAN (rc=1) — the modules count only when declared" \
     || bad "removing the declaration did not orphan the floor (rc=$rc)"
   cp "$tmp/rc-entry.keep" "$tmp/scripts/required-checks.test.sh"
+
+  echo "== A FILE THAT ONLY MATCHES THE MODULE NAMING IS NOT PART OF THE PARENT =="
+  # An arm-shaped file the suite's RC_ARMS never names, the only caller of an
+  # otherwise unwired harness. A glob declaration credited both; neither may be.
+  cat > "$tmp/scripts/__census-zed.sh" <<'ZED'
+#!/usr/bin/env bash
+case "${1:-}" in --selftest) exit 0 ;; esac
+ZED
+  # The bind is written through a placeholder: spelled out here, THIS file's
+  # own text would bind and run the harness, and the census would credit it.
+  sed 's/@ZED@/__census-zed.sh/' > "$tmp/scripts/required-checks-test-orphan.sh" <<'ORPHAN'
+# shellcheck shell=bash
+case "${1:-}" in --selftest) exit 0 ;; esac
+ZED="$ROOT/scripts/@ZED@"
+bash "$ZED" --selftest
+ORPHAN
+  out="$(CENSUS_ROOT="$tmp" census "$tmp" 2>&1)"; rc=$?
+  [ "$rc" -eq 1 ] && has 'ORPHAN .*scripts/required-checks-test-orphan.sh' && has 'ORPHAN .*scripts/__census-zed.sh' \
+    && ok "an unregistered scripts/required-checks-test-orphan.sh reads ORPHAN, and so does the harness only it calls (rc=1)" \
+    || bad "a file outside RC_ARMS was credited as part of scripts/required-checks.test.sh (rc=$rc)"
+  sed 's/^RC_ARMS=(/RC_ARMS=(orphan /' "$tmp/rc-entry.keep" > "$tmp/scripts/required-checks.test.sh"
+  out="$(CENSUS_ROOT="$tmp" CENSUS_VERBOSE=1 census "$tmp" 2>&1)"; rc=$?
+  has 'RUN .*scripts/__census-zed.sh  (R3-parent:required-checks.test.sh)' \
+    && ok "…and once RC_ARMS names it, the harness it calls is RUN through the parent — the array is the list" \
+    || bad "naming the module in RC_ARMS did not credit the harness it calls"
+  cp "$tmp/rc-entry.keep" "$tmp/scripts/required-checks.test.sh"
+  rm -f "$tmp/scripts/__census-zed.sh" "$tmp/scripts/required-checks-test-orphan.sh"
 
   echo "== REFUSAL, not a clean report, when the corpus vanishes =="
   mkdir -p "$tmp/empty/scripts" "$tmp/empty/.github/workflows"

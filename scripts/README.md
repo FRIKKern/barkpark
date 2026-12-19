@@ -35,7 +35,7 @@ A file nothing runs is a candidate for deletion; git history keeps it.
 | Family | What it covers | Run by |
 |---|---|---|
 | `pds-*` (51) | The PDS ledger censuses, receipt census, pull proof, door census and their tests | `shell-harnesses.yml`, `pds-scratch-round-trip.yml`, `elixir-nightly.yml`, API tests under `api/test/barkpark/pds_*` |
-| `required-checks*` (28) | Generate, verify and apply the required-check list; `required-checks.test.sh` is its mutation suite and `required-checks-test-*` are that suite's arm modules | `required-checks-drift.yml`, `ci.yml` and others |
+| `required-checks*` (34) | Generate, verify and apply the required-check list; `required-checks.test.sh` is its mutation suite and `required-checks-test-*` are that suite's arm modules | `required-checks-drift.yml`, `ci.yml` and others |
 | `studio-*` (25) | Studio desk measurement (`studio-desk-measure.mjs`), browser probes, literal and link lint | `studio-instrument-selftests.yml`, `studio-browser.yml`, `studio-journey-smoke.yml`, `doc-gates.yml` |
 | `main-*` (18) | The main-red breaker (is a red inherited from main?), main gate watch, run-window checks | `main-gate-watch.yml` and most CI workflows' red-attribution steps |
 | `deploy-*` (15) | Deploy rebuild (`make rebuild`), convergence, concurrency and supersede checks | `deploy.yml`, `main-gate-watch.yml`, `.githooks/post-merge` |

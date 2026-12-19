@@ -20,7 +20,8 @@
 # THE LAYOUT: THIS FILE IS THE ENTRY, THE CLAUSES LIVE IN ARMS
 #
 # Until 2026-12-19 every clause lived in this one file, 8,733 lines long. They
-# now live in twenty ARM modules, scripts/required-checks-test-<arm>.sh, plus
+# now live in twenty-six ARM modules, scripts/required-checks-test-<arm>.sh
+# (an arm too long for one file continues in <arm>-2, next in its chain), plus
 # the shared helpers and fixtures in scripts/required-checks-test-lib.sh. This
 # file keeps the flags, the preconditions, the EXIT trap, the ACK arrays (three
 # readers parse ACK_EX out of THIS file: scripts/required-checks-ack-derive.sh,
@@ -30,8 +31,11 @@
 # (required-checks-drift.yml `on.push.paths`, pr-meta.yml's RCD_TOUCHED
 # predicate, scripts/required-checks-proof-dispatch.sh), and none of them
 # reaches into a subdirectory. scripts/selftest-wiring-census.sh reads the
-# modules as part of this file because of the next line:
-# selftest-wiring-census: sources scripts/required-checks-test-*.sh
+# modules as part of this file because of the next two lines, and only the
+# modules RC_ARMS below names: a file that merely matches the naming is not
+# part of the suite, so it is not credited with what it calls.
+# selftest-wiring-census: sources scripts/required-checks-test-lib.sh
+# selftest-wiring-census: sources scripts/required-checks-test-<RC_ARMS>.sh
 #
 #   RC_JOBS=4 (default)  up to four LANES run the arms at once, each lane in its
 #                        own subshell with its own $TMP. Arms that share state
@@ -905,9 +909,10 @@ ACK=("${ACK_REQUIRED[@]}" "${ACK_EX[@]}")
 # lanes their held output is printed in it. A module that is missing is a
 # precondition (exit 3), never a skipped arm: a suite that quietly runs fewer
 # arms is a green nothing earned.
-RC_ARMS=(generator apply selftest-c selftest-utf8 verify floor loss demotion census
-         docs-transitive docs-nonblocking docs-nothing-ran merge-truth contracts
-         authority index deadlock s2 api live)
+RC_ARMS=(generator generator-2 apply selftest-c selftest-utf8 verify floor loss loss-2
+         demotion census docs-transitive docs-transitive-2 docs-nonblocking
+         docs-nonblocking-2 docs-nothing-ran docs-nothing-ran-2 merge-truth contracts
+         authority index index-2 deadlock s2 api live)
 # Every file the suite is made of, for clauses that read the suite's own source
 # (§25's call-site ratchet). §26 reads `cleanup` from RC_ENTRY alone.
 RC_SUITE_FILES=("$RC_ENTRY" "$RC_DIR/required-checks-test-lib.sh")
@@ -924,14 +929,14 @@ done
 # measured seconds on Studio, 2026-12-19, RC_JOBS=4; it only decides the
 # packing (longest chain first, into the least-loaded lane), never what runs.
 RC_CHAINS=(
-  "239 loss demotion"
+  "239 loss loss-2 demotion"
   "112 selftest-c"
   "112 selftest-utf8"
   "93 merge-truth"
   "50 apply verify api"
-  "40 generator"
-  "37 docs-transitive docs-nonblocking docs-nothing-ran"
-  "20 index"
+  "40 generator generator-2"
+  "37 docs-transitive docs-transitive-2 docs-nonblocking docs-nonblocking-2 docs-nothing-ran docs-nothing-ran-2"
+  "20 index index-2"
   "8 deadlock"
   "5 census"
   "4 floor"
@@ -965,6 +970,9 @@ rc_arm_stop() {
   printf '%s %s %s %s\n' "$((PASS - RC_P0))" "$((FAIL - RC_F0))" "$((BLOCKED - RC_B0))" \
     "$((SECONDS - RC_T0))" > "$RC_RUN/$RC_ARM.result"
 }
+# An <arm>-2 module reads what <arm> left in its shell, so it refuses to start
+# unless that arm reached its end first, in this shell or lane.
+rc_after_arm() { [ -f "$RC_RUN/$1.result" ] || die "arm $RC_ARM must run after arm $1, in one RC_CHAINS chain, and $1 has not reached its end"; }
 # A held log goes back out with each FAIL / BLOCKED line on stderr, where the
 # arm printed it, and everything else on stdout, in the order it was written.
 rc_replay() {
@@ -1032,6 +1040,16 @@ else
     if [ -n "${RC_LANE_PIDS[rc_i]:-}" ]; then
       wait "${RC_LANE_PIDS[rc_i]}" || RC_LANE_RC[rc_i]=$?
     fi
+    rc_i=$((rc_i + 1))
+  done
+  # A LANE THAT EXITS NONZERO IS A FAIL ON ITS OWN, even when every arm in it
+  # wrote its result file: a nonzero exit after the last result (a trap, a
+  # stray `exit`, a crash in the lane's own code) is still a lane that did not
+  # end cleanly, and its arms' green results must not hide it.
+  rc_i=0
+  while [ "$rc_i" -lt "$RC_JOBS" ]; do
+    [ "${RC_LANE_RC[rc_i]}" -eq 0 ] \
+      || bad "lane $((rc_i + 1)) (arms:${RC_LANE_ARMS[rc_i]}) exited ${RC_LANE_RC[rc_i]} — a lane that does not exit 0 is a FAIL even when its arms reported"
     rc_i=$((rc_i + 1))
   done
 
