@@ -15,6 +15,7 @@ defmodule BarkparkWeb.MutateSlugInUseTest do
       slug and blocks its Publish.
   """
   # @impacted-by lib/barkpark/content/slug_in_use.ex
+  # @impacted-by lib/barkpark/content/envelope.ex
   use BarkparkWeb.ConnCase, async: false
 
   alias Barkpark.Auth
@@ -37,7 +38,7 @@ defmodule BarkparkWeb.MutateSlugInUseTest do
     %{token: token, n: System.unique_integer([:positive])}
   end
 
-  defp schema!(dataset, extra \\ %{}) do
+  defp schema!(dataset, extra \\ %{}, slug_attrs \\ %{}) do
     type = "sluguse_#{System.unique_integer([:positive])}"
 
     {:ok, _} =
@@ -47,7 +48,7 @@ defmodule BarkparkWeb.MutateSlugInUseTest do
           "title" => "SlugUse",
           "fields" => [
             %{"name" => "title", "type" => "string"},
-            %{"name" => "slug", "type" => "slug"},
+            Map.merge(%{"name" => "slug", "type" => "slug"}, slug_attrs),
             %{
               "name" => "seo",
               "type" => "object",
@@ -80,9 +81,11 @@ defmodule BarkparkWeb.MutateSlugInUseTest do
 
   defp set_patch(type, id, set), do: %{"patch" => %{"id" => id, "type" => type, "set" => set}}
 
+  defp caller_conn(%{token: nil, conn: conn}), do: conn
+  defp caller_conn(ctx), do: put_req_header(ctx.conn, "authorization", "Bearer " <> ctx.token)
+
   defp mutate(ctx, dataset, mutations) do
-    ctx.conn
-    |> put_req_header("authorization", "Bearer " <> ctx.token)
+    caller_conn(ctx)
     |> put_req_header("content-type", "application/json")
     |> post("/v1/data/mutate/#{dataset}", Jason.encode!(%{"mutations" => mutations}))
   end
@@ -125,6 +128,125 @@ defmodule BarkparkWeb.MutateSlugInUseTest do
     assert [%{"path" => "/slug", "params" => params}] = slug_findings(body)
     assert params == %{}
     refute Jason.encode!(body) =~ slug
+  end
+
+  describe "slug visibility across write responses" do
+    @describetag :slug_contract
+    @describetag timeout: 10_000
+    @seed 20_261_220
+
+    # Each cell has its own sandbox and seed, independent of ExUnit's run order.
+    for role <- [:anon, :viewer, :writer, :admin],
+        visibility <- ~w(public private owner_only),
+        op <- [:create, :patch, :publish, :import] do
+      @tag role: role, visibility: visibility, op: op
+      test "#{role} / #{visibility} / #{op} (seed #{@seed})", ctx do
+        ds = if ctx.op == :import, do: enforced_dataset!(), else: @ds
+        type = schema!(ds, %{"visibility" => "public"}, %{"visibility" => ctx.visibility})
+        caller = %{ctx | token: caller_token(ctx, ds)}
+        readable = ctx.role == :admin or ctx.visibility == "public"
+        {slug, held, written} = collision(ctx)
+        holder = "holder-#{ctx.n}"
+        id = "target-#{ctx.n}"
+        ok!(ctx, ds, [publish(type, holder, held)])
+
+        # Check the read policy independently before comparing the whole write response.
+        read =
+          caller_conn(caller) |> get("/v1/data/doc/#{ds}/#{type}/#{holder}") |> json_response(200)
+
+        if readable do
+          assert read["result"]["slug"] == held["slug"]
+        else
+          refute Jason.encode!(read) =~ slug
+        end
+
+        mutation =
+          case ctx.op do
+            :create ->
+              %{"create" => doc(type, id, written)}
+
+            :import ->
+              publish(type, id, written)
+
+            :patch ->
+              ok!(ctx, ds, [publish(type, id, written)])
+              set_patch(type, id, %{"title" => "Edited"})
+
+            :publish ->
+              ok!(ctx, ds, [draft(type, id, written)])
+
+              publish_attempt(caller, ds, type, id, readable, slug)
+          end
+
+        response = mutate(caller, ds, [mutation])
+        body = Jason.decode!(response.resp_body)
+        unless readable, do: refute(Jason.encode!(body) =~ slug)
+
+        cond do
+          ctx.role == :anon ->
+            assert json_response(response, 401)["error"]["code"] == "unauthorized"
+
+          ctx.role == :viewer ->
+            assert json_response(response, 403)["error"]["code"] == "forbidden"
+
+          ctx.op == :publish and not readable ->
+            assert json_response(response, 428)["error"]["code"] == "publish_approval_required"
+
+          ctx.op == :import ->
+            assert %{"code" => "validation_failed", "findings" => findings} =
+                     json_response(response, 422)["error"]
+
+            assert_collision(findings, slug, readable)
+
+          true ->
+            assert [%{"document" => doc}] = json_response(response, 200)["results"]
+            if readable, do: assert(doc["slug"] == written["slug"])
+            assert_collision(slug_findings(body), slug, readable)
+        end
+      end
+    end
+  end
+
+  defp publish_attempt(%{role: role} = caller, ds, type, id, true, _slug)
+       when role in [:writer, :admin],
+       do: publish_verb(caller, ds, type, id)
+
+  defp publish_attempt(caller, ds, type, id, _readable, slug) do
+    op = %{"id" => id, "type" => type}
+
+    # A writer cannot approve a draft containing a field they cannot see.
+    if caller.role == :writer do
+      review = caller_conn(caller) |> post("/v1/data/publish-review/#{ds}", op)
+      assert json_response(review, 403)["error"]["code"] == "forbidden"
+      refute review.resp_body =~ slug
+    end
+
+    %{"publish" => op}
+  end
+
+  defp caller_token(%{role: :anon}, _), do: nil
+  defp caller_token(%{role: :admin, token: token}, _), do: token
+
+  defp caller_token(%{role: role, n: n}, ds) do
+    raw = "#{role}-#{n}"
+    perms = if role == :viewer, do: ~w(read), else: ~w(read write publish)
+    ws = Barkpark.TenancyFixtures.default_workspace_id!()
+    {:ok, _} = Auth.create_token(raw, to_string(role), ds, perms, ws)
+    raw
+  end
+
+  defp collision(ctx) do
+    seed = {@seed, :erlang.phash2({ctx.role, ctx.visibility, ctx.op}), 1}
+    {n, _} = :rand.uniform_s(1_000_000, :rand.seed_s(:exsss, seed))
+    slug = "collision-#{n}"
+    plain = %{"slug" => slug}
+    sanity = %{"slug" => %{"_type" => "slug", "current" => slug}}
+    if rem(n, 2) == 0, do: {slug, plain, sanity}, else: {slug, sanity, plain}
+  end
+
+  defp assert_collision(findings, slug, readable) do
+    assert [%{"code" => "slug_in_use", "path" => "/slug", "params" => params}] = findings
+    assert params == if(readable, do: %{"slug" => slug}, else: %{})
   end
 
   @sanity %{"_type" => "slug", "current" => "held"}
@@ -196,13 +318,17 @@ defmodule BarkparkWeb.MutateSlugInUseTest do
     end
   end
 
+  defp enforced_dataset! do
+    dataset = "sluguse_enf_#{System.unique_integer([:positive])}"
+    previous = Application.get_env(:barkpark, Validation, [])
+    Application.put_env(:barkpark, Validation, enforce_datasets: [dataset])
+    on_exit(fn -> Application.put_env(:barkpark, Validation, previous) end)
+    dataset
+  end
+
   describe "a dataset that enforces its schema" do
     setup do
-      dataset = "sluguse_enf_#{System.unique_integer([:positive])}"
-      previous = Application.get_env(:barkpark, Validation, [])
-      Application.put_env(:barkpark, Validation, enforce_datasets: [dataset])
-      on_exit(fn -> Application.put_env(:barkpark, Validation, previous) end)
-      %{dataset: dataset}
+      %{dataset: enforced_dataset!()}
     end
 
     test "a private parent hides a nested slug in a published import refusal",
