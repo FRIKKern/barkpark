@@ -54,19 +54,14 @@ defmodule BarkparkWeb.ReaderReviewSnapshotTest do
   defp set(raw, id, fields),
     do: mutate(raw, [%{"patch" => %{"id" => id, "type" => @comment, "set" => fields}}])
 
-  defp new_comment(raw) do
+  defp new_comment(raw, fields \\ %{}) do
     id = "rws-#{System.unique_integer([:positive])}"
+
+    comment = %{"_id" => id, "_type" => @comment, "message" => "hello", "state" => "open"}
 
     assert json_response(
              mutate(raw, [
-               %{
-                 "create" => %{
-                   "_id" => id,
-                   "_type" => @comment,
-                   "message" => "hello",
-                   "state" => "open"
-                 }
-               },
+               %{"create" => Map.merge(comment, fields)},
                %{"publish" => %{"id" => id, "type" => @comment}}
              ]),
              200
@@ -95,6 +90,54 @@ defmodule BarkparkWeb.ReaderReviewSnapshotTest do
   defp published_message(id) do
     {:ok, doc} = Content.get_document(id, @comment, @dataset)
     doc.content["message"]
+  end
+
+  test "a state-only reader cannot publish another author's added null", %{
+    viewer1: author,
+    viewer2: reader
+  } do
+    id = new_comment(author)
+    {:ok, original} = Content.get_document(id, @comment, @dataset)
+    refute Map.has_key?(original.content, "extra")
+    assert json_response(set(author, id, %{"state" => "resolved", "extra" => nil}), 200)
+
+    assert {:ok, %{content: %{"extra" => nil}}} =
+             Content.get_document("drafts." <> id, @comment, @dataset)
+
+    review =
+      scoped_conn()
+      |> put_req_header("authorization", "Bearer " <> reader)
+      |> post("/v1/data/publish-review/#{@dataset}", %{"id" => id, "type" => @comment})
+
+    if review.status == 200 do
+      approval = %{"confirm" => true, "review" => json_response(review, 200)["review"]}
+      op = %{"id" => id, "type" => @comment, "publishApproval" => approval}
+      assert json_response(mutate(reader, [%{"publish" => op}]), 200)
+    end
+
+    {:ok, live} = Content.get_document(id, @comment, @dataset)
+    assert {review.status, Map.fetch(live.content, "extra")} == {403, :error}
+  end
+
+  test "a state-only reader cannot publish removal of another author's null", %{
+    ws_id: ws,
+    viewer1: author,
+    viewer2: reader
+  } do
+    id = new_comment(author, %{"extra" => nil})
+    assert {:ok, %{content: %{"extra" => nil}}} = Content.get_document(id, @comment, @dataset)
+
+    patch = %{
+      "id" => id,
+      "type" => @comment,
+      "unset" => ["extra"],
+      "set" => %{"state" => "resolved"}
+    }
+
+    assert json_response(mutate(author, [%{"patch" => patch}]), 200)
+    assert {:ok, draft} = Content.get_document("drafts." <> id, @comment, @dataset)
+    refute Map.has_key?(draft.content, "extra")
+    assert {:error, {:reader_write_refused, _}} = review(reader, ws, id)
   end
 
   test "an edit after the judgment never enters the diff or the signed review", %{
