@@ -62,7 +62,7 @@ defmodule Barkpark.PortableDoc.FromMarkdown.Prepare do
   # An autolink (`<scheme:…>`), its escapes kept as typed; the input's
   # @prefix, raw or encoded; or an odd run of backslashes before an @escaped
   # character, whose last backslash escapes it.
-  @autolink "<[A-Za-z][A-Za-z0-9+.-]{1,31}:[^<>\\s]*>"
+  @autolink "<[A-Za-z][A-Za-z0-9+.-]{1,31}:[^<>\\x00-\\x20\\x7F]*>"
   @prefix_any "\\x{FDEF}|%[eE][fF]%[bB]7%[aA][fF]"
   @escape Regex.compile!(
             "(#{@autolink})|(#{@prefix_any})|(?<!\\\\)((?:\\\\\\\\)*)\\\\([" <>

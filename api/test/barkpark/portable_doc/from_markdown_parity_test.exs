@@ -219,6 +219,17 @@ defmodule Barkpark.PortableDoc.FromMarkdownParityTest do
 
       assert children == [t(~S(https://x.example/a\/b))]
     end
+
+    test "an autolink with a non-ASCII space keeps its escapes as typed" do
+      assert FromMarkdown.blocks("<https://e.example/a\u00A0b\\/c>") ==
+               para([
+                 %{
+                   "type" => "link",
+                   "href" => "https://e.example/a%C2%A0b%5C/c",
+                   "children" => [t("https://e.example/a\u00A0b\\/c")]
+                 }
+               ])
+    end
   end
 
   describe "a one-line HTML block" do
