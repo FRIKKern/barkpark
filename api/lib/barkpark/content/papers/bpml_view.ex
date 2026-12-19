@@ -200,18 +200,51 @@ defmodule Barkpark.Content.Papers.BpmlView do
          :ok <- WriteWall.check_fields(paper.content || %{}, fields, copy),
          pulled = BlockIds.ensure_block_ids(pulled),
          {:ok, pushed, notes} <- CalloutBody.resolve(stored, shown, pulled, copy),
+         {:ok, pushed, view_notes} <-
+           older_view(paper, {stored, shown, fields}, pulled, pushed, copy, dataset),
          :ok <- ListItems.check_ids(pushed, stored),
          pushed = ListItems.carry(pushed, stored),
          {:ok, target} <- wall(paper, {stored, shown, fields}, pulled, pushed, copy),
          :ok <- SectionLayout.check(stored, target),
          {:ok, _blocks, ops} <- Diff.derive_target(stored, target) do
-      {:ok, ops, notes}
+      {:ok, ops, notes ++ view_notes}
     else
       {:error, :diff_verification_failed} = failed -> failed
       {:refused, _body} = refused -> refused
       view -> {:refused, refusal(view)}
     end
   end
+
+  # A copy without its pull's fingerprint, read against the view that printed
+  # it (`WriteWall.older_view/3`), as far as its print mark is believed.
+  defp older_view(paper, {stored, shown, fields}, pulled, pushed, copy, dataset) do
+    if is_nil(copy["bpmlView"]) do
+      with {:ok, _bpml, before} <-
+             printed(paper, PrintMark.before(shown, PrintMark.believed(copy)), fields) do
+        before = BlockIds.ensure_block_ids(before)
+        hideable = block_field_names(Content.Papers.reader_schema(paper, "paper", dataset, []))
+        WriteWall.older_view(stored, {pulled, before, hideable}, pushed)
+      end
+    else
+      {:ok, pushed, []}
+    end
+  end
+
+  # The names a schema can hide inside a block: every field declared below a
+  # top-level field, at any depth. A view hides block content only by these.
+  defp block_field_names(%{fields: fields}) when is_list(fields),
+    do: fields |> Enum.flat_map(&nested_names/1) |> MapSet.new()
+
+  defp block_field_names(_schema), do: MapSet.new()
+
+  defp nested_names(%{} = field) do
+    for key <- ~w(of fields), child <- List.wrap(field[key]), is_map(child), reduce: [] do
+      acc ->
+        acc ++ List.wrap(if is_binary(child["name"]), do: child["name"]) ++ nested_names(child)
+    end
+  end
+
+  defp nested_names(_field), do: []
 
   # The write wall's target. A push without its pull's fingerprint is believed
   # up to `PrintMark.believed/1`; a form the view holds past that is unshown to

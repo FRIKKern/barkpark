@@ -390,19 +390,44 @@ defmodule BarkparkWeb.BulldocsBpmlWriteWallTest do
     assert [%{"content" => [%{"value" => "Two."}]}] = stored_blocks(slug)
   end
 
-  # KNOWN GAP, kept on purpose: a copy without the fingerprint (a bp from
-  # before it) gets the block rules alone. When the view changed at the same
-  # rev, the rules see the field as shown, and the push writes over it.
-  test "without a fingerprint, a field made public between pull and push is written over (known gap)" do
+  # A copy without the fingerprint (a bp from before it) is read against the
+  # view it may have been pulled under: a block that lacks what the view shows
+  # now is untouched when it spells as the view without it, and kept.
+  test "without a fingerprint, editing a block the view began to show between pull and push is refused by name" do
+    nested_private!(true)
+    slug = slug("no-fingerprint-edit")
+    paper!(slug, [heading(), plain()])
+    {bpml, rev} = pull(slug)
+    assert bpml =~ ~s(<h2 id="h"></h2>)
+    before = Repo.get!(Barkpark.Content.Document, Content.get_paper(slug).id).content
+
+    nested_private!(false)
+    edited = String.replace(bpml, ~s(<h2 id="h"></h2>), ~s(<h3 id="h"></h3>))
+    body = json_response(sync(slug, edited, rev), 412)
+
+    assert body["error"]["code"] == "precondition_failed"
+    assert body["error"]["message"] =~ ~s(block "h")
+    assert body["error"]["message"] =~ "blocks[0].text"
+    assert body["error"]["hint"] =~ "bp paper pull"
+    assert Repo.get!(Barkpark.Content.Document, Content.get_paper(slug).id).content == before
+  end
+
+  test "without a fingerprint, a block the view began to show keeps its stored bytes when another block is edited" do
     nested_private!(true)
     slug = slug("no-fingerprint")
     paper!(slug, [heading(), plain()])
     {bpml, rev} = pull(slug)
 
     nested_private!(false)
-    json_response(sync(slug, bpml, rev), 200)
 
-    assert [%{"id" => "h", "text" => ""}, _] = stored_blocks(slug)
+    answer =
+      sync(slug, String.replace(bpml, "Plain.", "Plain, edited."), rev) |> json_response(200)
+
+    assert [kept, %{"id" => "p1", "content" => [%{"value" => "Plain, edited."}]}] =
+             stored_blocks(slug)
+
+    assert kept == heading()
+    assert Enum.any?(answer["notes"] || [], &(&1 =~ ~s(block "h")))
   end
 
   # ── what an answer may carry, and what the write keeps ─────────────────────
