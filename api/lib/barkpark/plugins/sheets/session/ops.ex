@@ -26,6 +26,7 @@ defmodule Barkpark.Plugins.Sheets.Session.Ops do
   alias Barkpark.Plugins.Sheets.Engine
   alias Barkpark.Plugins.Sheets.Fmt
   alias Barkpark.Plugins.Sheets.Session
+  alias Barkpark.Plugins.Sheets.Session.ChartUndo
   alias Barkpark.Plugins.Sheets.Structure
 
   # Excel's grid bounds — column XFD, row 1_048_576. Deliberately duplicated
@@ -152,16 +153,7 @@ defmodule Barkpark.Plugins.Sheets.Session.Ops do
       # (own tab and every other tab holding a cross-tab ref), which is what
       # makes the undo lossless. See `shift_inverse/6`.
       inverse = shift_inverse(op, tab_idx, old_tab, state, axis, change)
-      # On a tab with charts, undo also puts back a chart the edit trimmed,
-      # shrank or removed — one the inverse alone would not restore.
-      inverse =
-        Charts.wrap_shift_inverse(
-          inverse,
-          old_tab,
-          new_tab,
-          undone_charts(op, new_tab, at, count),
-          tab_idx
-        )
+      inverse = ChartUndo.wrap(inverse, op, old_tab, new_tab, at, count, tab_idx)
 
       state =
         apply_structural(state, tab_idx, new_tab, true, %{
@@ -656,11 +648,7 @@ defmodule Barkpark.Plugins.Sheets.Session.Ops do
   #   * {:merges, tab_idx, merges}             — LEGACY whole-list snapshot,
   #     tolerated on read for any in-flight stack entry but no longer PRODUCED
   #     (it clobbered other users' merges and resurrected pre-shift coords)
-  #   * {:charts, tab_idx, items, inverse}     — a row/column edit's inverse
-  #     plus the charts it trimmed, shrank or removed; each is put back only
-  #     while still as the edit left it, checked before the inverse runs
-  #     (`Charts.restore/3`). Applying it yields the same shape for redo. The
-  #     older `{:charts, tab_idx, items}` group member is tolerated on read.
+  #   * {:charts, tab_idx, items, inverse}     — row/column inverse + charts (`ChartUndo`)
   #   * {:group, entries}                       — per-gesture compound undo
   #     (QL-D4): the same-user inverses produced across ONE `apply_ops` batch
   #     (in application order), pushed as ONE stack entry so a >100-cell paste
@@ -943,17 +931,6 @@ defmodule Barkpark.Plugins.Sheets.Session.Ops do
     end
   end
 
-  # Redoing a row/column edit that trims or removes a chart yields its own
-  # `{:charts, …}` inverse. Both halves restore against the same tab before the
-  # rows move, so they fold into one entry instead of nesting deeper on every
-  # undo/redo cycle; this call's items go last, as they would have run last.
-  defp charts_counter(tab_idx, counter, {:charts, tab_idx, inner, inverse}) do
-    ids = MapSet.new(counter, &elem(&1, 0))
-    {:charts, tab_idx, Enum.reject(inner, &MapSet.member?(ids, elem(&1, 0))) ++ counter, inverse}
-  end
-
-  defp charts_counter(tab_idx, counter, inverse), do: {:charts, tab_idx, counter, inverse}
-
   defp apply_entry({:cell, tab, ref, cell}, state) do
     with {:ok, tab_idx} <- fetch_tab(state.content, tab) do
       counter = {:cell, tab_idx, ref, cell_before(state, tab_idx, ref)}
@@ -963,21 +940,15 @@ defmodule Barkpark.Plugins.Sheets.Session.Ops do
 
   defp apply_entry({:structural, op_map}, state), do: apply_one(op_map, state)
 
-  # A row/column undo or redo that also puts charts back. Which charts to put
-  # back is decided on the tab BEFORE the rows or columns move, since moving
-  # them can make another editor's chart look like the one the edit left
-  # (`Charts.restore/3`). The chart half cannot fail.
+  # A row/column undo/redo that also puts charts back (`ChartUndo`; cannot fail).
   defp apply_entry({:charts, tab, items, inverse}, state) do
     with {:ok, tab_idx} <- fetch_tab(state.content, tab),
          pre_tab = Sheets.get_tab(state.content, tab_idx),
          {:ok, state, inverse_counter} <- apply_entry(inverse, state),
          {:ok, tab_idx} <- fetch_tab(state.content, tab_idx) do
-      post_tab = Sheets.get_tab(state.content, tab_idx)
-      {new_tab, counter} = Charts.restore(pre_tab, post_tab, items)
+      {new_tab, counter} = ChartUndo.restore(pre_tab, state, tab_idx, items, inverse_counter)
       structure = %{op: "set_chart", at: nil, count: nil, tab: tab_idx}
-
-      {:ok, apply_structural(state, tab_idx, new_tab, false, structure),
-       charts_counter(tab_idx, counter, inverse_counter)}
+      {:ok, apply_structural(state, tab_idx, new_tab, false, structure), counter}
     end
   end
 
@@ -1274,23 +1245,6 @@ defmodule Barkpark.Plugins.Sheets.Session.Ops do
 
     {:structural_restore, %{"op" => insert_op, "tab" => tab_idx, "at" => at, "count" => count},
      captured, cross}
-  end
-
-  # The edit's charts as the inverse row/column edit leaves them — what undo
-  # gets before it puts any chart back.
-  defp undone_charts(op, new_tab, at, count) do
-    inverse_op =
-      case op do
-        "insert_rows" -> "delete_rows"
-        "insert_cols" -> "delete_cols"
-        "delete_rows" -> "insert_rows"
-        "delete_cols" -> "insert_cols"
-      end
-
-    case structural_shift(inverse_op, Map.take(new_tab, ["charts"]), at, count) do
-      {:ok, tab} -> tab
-      {:error, _code, _message} -> %{}
-    end
   end
 
   defp delete_op_for("insert_rows"), do: "delete_rows"
