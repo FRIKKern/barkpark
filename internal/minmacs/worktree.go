@@ -1,6 +1,8 @@
 package minmacs
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
 	"math"
 	"os"
@@ -166,16 +168,34 @@ func (w *Worktree) acquire(o Owner, reopen uint64) (Owner, error) {
 	return o, nil
 }
 
-// Publish the veto first. Roll back only our own lock on failure while
-// both directory locks still exclude other producers.
+// Keep the reservation until the replacement owner is durable. Both
+// directory locks exclude other producers while we publish or roll back.
 func (f records) publish(o Owner, released bool) error {
+	var owner, release json.RawMessage
+	if released {
+		var err error
+		if owner, err = f.owners.read(f.json); err != nil {
+			return err
+		}
+		if release, err = f.releases.read(f.json); err != nil {
+			return err
+		}
+	}
+
 	lock := sessionLock{o.PID, o.StartTime}
 	err := f.releases.write(f.lock, lock)
-	if err == nil && released {
-		err = f.releases.remove(f.json)
-	}
 	if err == nil {
 		err = f.owners.write(f.json, o)
+		if err == nil && released {
+			err = f.releases.remove(f.json)
+		}
+		if err != nil && released {
+			// Directory sync can fail after rename or unlink. Keep the
+			// veto if we cannot restore the previous pair.
+			if rollback := f.restore(owner, release); rollback != nil {
+				return errors.Join(err, rollback)
+			}
+		}
 	}
 	if err != nil {
 		// Even the lock write can fail after rename, during directory sync.
@@ -184,6 +204,22 @@ func (f records) publish(o Owner, released bool) error {
 		}
 	}
 	return err
+}
+
+func (f records) restore(owner, release json.RawMessage) error {
+	if _, err := f.releases.read(f.json); errors.Is(err, os.ErrNotExist) {
+		if err := f.releases.write(f.json, release); err != nil {
+			return err
+		}
+	} else if err != nil {
+		return err
+	}
+	// A failed rename may have left an immutable owner in place.
+	current, err := f.owners.read(f.json)
+	if err != nil || bytes.Equal(current, owner) {
+		return err
+	}
+	return f.owners.write(f.json, owner)
 }
 
 func (f records) removeLock(want sessionLock) error {
