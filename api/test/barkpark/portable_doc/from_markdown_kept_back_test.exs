@@ -141,6 +141,52 @@ defmodule Barkpark.PortableDoc.FromMarkdownKeptBackTest do
       assert {:error, {:halted, _}} = KeptBack.check([a, b], [first, second])
     end
 
+    test "a fence matched to a run it shares with a later fence keeps the later one new" do
+      a = hd(Jason.decode!(@legacy))
+      b = %{"type" => "code", "value" => @legacy}
+
+      fences = [
+        %{source: @legacy, path: "/blocks/0"},
+        %{source: Jason.encode!([b, a]), path: "/blocks/1"}
+      ]
+
+      assert {:error, {:halted, message}} = KeptBack.check([b, a], fences)
+
+      assert message =~
+               "adds 1 PortableDoc error(s): value_not_allowed at /blocks/2/emphasis/0/from"
+    end
+
+    test "on a tie in count, the earlier fence is the one matched" do
+      a = hd(Jason.decode!(@legacy))
+      b = %{"type" => "code", "value" => @legacy, "emphasis" => a["emphasis"]}
+
+      fences = [
+        %{source: @legacy, path: "/blocks/0"},
+        %{source: Jason.encode!([b]), path: "/blocks/1"},
+        %{source: Jason.encode!([a]), path: "/blocks/2"}
+      ]
+
+      assert {:error, {:halted, message}} = KeptBack.check([b, a], fences)
+
+      assert message =~
+               "adds 1 PortableDoc error(s): value_not_allowed at /blocks/2/emphasis/0/from"
+
+      refute message =~ "/blocks/1/"
+    end
+
+    test "11 copies of a fence over 10 stored copies: only the 11th is new, at once" do
+      stored = List.duplicate(%{"type" => "code", "value" => @legacy}, 10)
+      fences = for i <- 0..10, do: %{source: @legacy, path: "/blocks/#{i}"}
+
+      {micros, result} = :timer.tc(fn -> KeptBack.check(stored, fences) end)
+      assert {:error, {:halted, message}} = result
+
+      assert message =~
+               "adds 1 PortableDoc error(s): value_not_allowed at /blocks/10/emphasis/0/from"
+
+      assert micros < 500_000
+    end
+
     test "an edited fence is new, and so is one over blocks that only partly match" do
       edited = String.replace(@legacy, "x = 1", "x = 2")
       {_, fences} = KeptBack.read("# Plan\n\nText.\n\n```portabledoc\n#{edited}\n```\n")

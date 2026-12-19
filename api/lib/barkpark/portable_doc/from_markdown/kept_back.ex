@@ -22,6 +22,8 @@ defmodule Barkpark.PortableDoc.FromMarkdown.KeptBack do
   two fences share a stored block, and as many fences are old as can be.
   """
 
+  import Bitwise
+
   alias Barkpark.PortableDoc.FromMarkdown
   alias Barkpark.PortableDoc.Validate
   alias Barkpark.PortableDoc.Validate.{Allowed, NewErrors}
@@ -80,45 +82,111 @@ defmodule Barkpark.PortableDoc.FromMarkdown.KeptBack do
   # A fence is old when a stored code block with its source, or a run of
   # stored top-level blocks equal to its own, is matched to it. Matches never
   # share a stored block, and the fences matched are as many as can be: a
-  # greedy pick could take the one block another fence needed.
+  # greedy pick could take the one block another fence needed. On a tie the
+  # earlier fences are matched, so only a repeat beyond the stored copies is
+  # new. A search past @budget steps falls back to the greedy pick.
+  @budget 20_000
+
   defp mark(fences, stored) do
-    {_count, olds} = best(Enum.map(fences, &candidates(&1, stored)), MapSet.new())
-    Enum.zip(olds, fences)
+    lists = Enum.map(fences, &candidates(&1, stored))
+
+    olds =
+      try do
+        best(lists)
+      catch
+        :budget -> greedy(lists)
+      end
+
+    Enum.zip(Enum.map(olds, &(&1 == 1)), fences)
   end
 
-  defp best([], _used), do: {0, []}
+  # Each fence's candidates are bitmasks of stored indices. The best answer is
+  # the largest `{count, [1 | 0, ...]}`: most fences, then earliest ones.
+  defp best(lists) do
+    n = length(lists)
+    union = fn cands, acc -> Enum.reduce(cands, acc, &bor/2) end
+    futures = lists |> Enum.reverse() |> Enum.scan(0, union) |> Enum.reverse()
+    same = Enum.zip_with(lists, tl(lists) ++ [nil], &(&1 == &2))
 
-  # Earlier fences win a tie: a fence is matched when it can be without
-  # matching fewer in all, and only a repeat beyond the stored copies is new.
-  defp best([cands | rest] = all, used) do
-    goal = length(all)
+    ctx = %{
+      n: n,
+      cands: List.to_tuple(lists),
+      futures: List.to_tuple(futures ++ [0]),
+      same: List.to_tuple(same)
+    }
 
-    picked =
-      Enum.reduce_while(cands, nil, fn cand, acc ->
-        if MapSet.disjoint?(cand, used) do
-          {m, olds} = best(rest, MapSet.union(used, cand))
-          pick = if acc == nil or m + 1 > elem(acc, 0), do: {m + 1, [true | olds]}, else: acc
-          if elem(pick, 0) == goal, do: {:halt, pick}, else: {:cont, pick}
-        else
-          {:cont, acc}
-        end
-      end)
+    {{_count, olds}, _acc} = go(ctx, 0, 0, 0, {%{}, 0})
+    olds
+  end
 
-    case picked do
-      {^goal, _} -> picked
-      _ -> better(picked, rest, used)
+  # Only the used blocks a later fence could want matter, so they key the memo.
+  defp go(%{n: n}, n, _used, _floor, acc), do: {{0, []}, acc}
+
+  defp go(ctx, idx, used, floor, {memo, steps}) do
+    key = {idx, band(used, elem(ctx.futures, idx)), floor}
+
+    case memo do
+      %{^key => result} ->
+        {result, {memo, steps}}
+
+      _ ->
+        if steps >= @budget, do: throw(:budget)
+        {result, {memo, steps}} = solve(ctx, key, {memo, steps + 1})
+        {result, {Map.put(memo, key, result), steps}}
     end
   end
 
-  defp better(picked, rest, used) do
-    {n, olds} = best(rest, used)
-    if picked == nil or n > elem(picked, 0), do: {n, [false | olds]}, else: picked
+  # A fence with the same candidates as the next one picks a lower candidate
+  # than it, and a skip skips it too: swapping two such picks changes nothing.
+  # The search stops once a pick reaches the best a fence could do.
+  defp solve(ctx, {idx, used, floor}, acc) do
+    left = ctx.n - idx
+    reach = min(left, popcount(band(elem(ctx.futures, idx), bnot(used))))
+    ideal = {reach, List.duplicate(1, reach) ++ List.duplicate(0, left - reach)}
+    same? = elem(ctx.same, idx)
+
+    picks =
+      for {cand, p} <- Enum.with_index(elem(ctx.cands, idx)),
+          floor != :stop and p >= floor and band(cand, used) == 0,
+          do: {cand, p}
+
+    {picked, acc} =
+      Enum.reduce_while(picks, {nil, acc}, fn {cand, p}, {picked, acc} ->
+        {{m, olds}, acc} = go(ctx, idx + 1, bor(used, cand), if(same?, do: p + 1, else: 0), acc)
+        picked = top(picked, {m + 1, [1 | olds]})
+        {if(picked == ideal, do: :halt, else: :cont), {picked, acc}}
+      end)
+
+    if picked == ideal do
+      {picked, acc}
+    else
+      {{m, olds}, acc} = go(ctx, idx + 1, used, if(same?, do: :stop, else: 0), acc)
+      {top(picked, {m, [0 | olds]}), acc}
+    end
+  end
+
+  defp top(nil, result), do: result
+  defp top(a, b), do: max(a, b)
+
+  defp popcount(mask),
+    do: for(<<bit::1 <- :binary.encode_unsigned(mask)>>, reduce: 0, do: (acc -> acc + bit))
+
+  defp greedy(lists) do
+    {olds, _used} =
+      Enum.map_reduce(lists, 0, fn cands, used ->
+        case Enum.find(cands, &(band(&1, used) == 0)) do
+          nil -> {0, used}
+          cand -> {1, bor(used, cand)}
+        end
+      end)
+
+    olds
   end
 
   defp candidates(%{source: source}, stored) do
     codes =
       for {%{"type" => "code", "value" => ^source}, i} <- Enum.with_index(stored),
-          do: MapSet.new([i])
+          do: bsl(1, i)
 
     codes ++ runs(stored, source)
   end
@@ -130,7 +198,7 @@ defmodule Barkpark.PortableDoc.FromMarkdown.KeptBack do
 
         for i <- 0..(length(stored) - n)//1,
             Enum.all?(Enum.zip(Enum.slice(stored, i, n), blocks), fn {k, b} -> same?(k, b) end),
-            do: MapSet.new(i..(i + n - 1))
+            do: bsl(bsl(1, n) - 1, i)
 
       _ ->
         []
