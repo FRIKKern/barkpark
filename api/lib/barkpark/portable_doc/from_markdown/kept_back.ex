@@ -18,7 +18,8 @@ defmodule Barkpark.PortableDoc.FromMarkdown.KeptBack do
   before the schema refused it (#27350), as its own blocks in a row at the top
   level (a stored block may carry an id the fence's block lacks, which a write
   minted). Each stored code block or spliced run holds one fence only: a fence
-  the Markdown repeats is old once per stored copy, and new after that.
+  the Markdown repeats is old once per stored copy, and new after that. No
+  two fences share a stored block, and as many fences are old as can be.
   """
 
   alias Barkpark.PortableDoc.FromMarkdown
@@ -44,7 +45,7 @@ defmodule Barkpark.PortableDoc.FromMarkdown.KeptBack do
   def check(_stored, []), do: :ok
 
   def check(stored, fences) do
-    {marked, _left} = Enum.map_reduce(fences, top_level(stored), &consume/2)
+    marked = mark(fences, top_level(stored))
     {old, new} = Enum.split_with(marked, &elem(&1, 0))
     NewErrors.judge(errors(Enum.map(new, &elem(&1, 1))), errors(Enum.map(old, &elem(&1, 1))))
   end
@@ -77,49 +78,66 @@ defmodule Barkpark.PortableDoc.FromMarkdown.KeptBack do
   end
 
   # A fence is old when a stored code block with its source, or a run of
-  # stored top-level blocks equal to its own, is still unused; the match is
-  # then used up (`:used`, so neighbours never join into a new run).
-  defp consume(%{source: source} = fence, left) do
-    case take_code(left, source) do
-      {:ok, left} ->
-        {{true, fence}, left}
+  # stored top-level blocks equal to its own, is matched to it. Matches never
+  # share a stored block, and the fences matched are as many as can be: a
+  # greedy pick could take the one block another fence needed.
+  defp mark(fences, stored) do
+    {_count, olds} = best(Enum.map(fences, &candidates(&1, stored)), MapSet.new())
+    Enum.zip(olds, fences)
+  end
 
-      :error ->
-        case take_run(left, source) do
-          {:ok, left} -> {{true, fence}, left}
-          :error -> {{false, fence}, left}
+  defp best([], _used), do: {0, []}
+
+  # Earlier fences win a tie: a fence is matched when it can be without
+  # matching fewer in all, and only a repeat beyond the stored copies is new.
+  defp best([cands | rest] = all, used) do
+    goal = length(all)
+
+    picked =
+      Enum.reduce_while(cands, nil, fn cand, acc ->
+        if MapSet.disjoint?(cand, used) do
+          {m, olds} = best(rest, MapSet.union(used, cand))
+          pick = if acc == nil or m + 1 > elem(acc, 0), do: {m + 1, [true | olds]}, else: acc
+          if elem(pick, 0) == goal, do: {:halt, pick}, else: {:cont, pick}
+        else
+          {:cont, acc}
         end
+      end)
+
+    case picked do
+      {^goal, _} -> picked
+      _ -> better(picked, rest, used)
     end
   end
 
-  defp take_code(left, source) do
-    case Enum.find_index(left, &match?(%{"type" => "code", "value" => ^source}, &1)) do
-      nil -> :error
-      i -> {:ok, List.replace_at(left, i, :used)}
-    end
+  defp better(picked, rest, used) do
+    {n, olds} = best(rest, used)
+    if picked == nil or n > elem(picked, 0), do: {n, [false | olds]}, else: picked
   end
 
-  defp take_run(left, source) do
+  defp candidates(%{source: source}, stored) do
+    codes =
+      for {%{"type" => "code", "value" => ^source}, i} <- Enum.with_index(stored),
+          do: MapSet.new([i])
+
+    codes ++ runs(stored, source)
+  end
+
+  defp runs(stored, source) do
     case Jason.decode(source) do
-      {:ok, [_ | _] = blocks} -> find_run(left, blocks, length(blocks), 0)
-      _ -> :error
+      {:ok, [_ | _] = blocks} ->
+        n = length(blocks)
+
+        for i <- 0..(length(stored) - n)//1,
+            Enum.all?(Enum.zip(Enum.slice(stored, i, n), blocks), fn {k, b} -> same?(k, b) end),
+            do: MapSet.new(i..(i + n - 1))
+
+      _ ->
+        []
     end
   rescue
-    _ -> :error
+    _ -> []
   end
-
-  defp find_run(left, blocks, n, i) when length(left) - i >= n do
-    slice = Enum.slice(left, i, n)
-
-    if Enum.all?(Enum.zip(slice, blocks), fn {kept, block} -> same?(kept, block) end) do
-      {head, rest} = Enum.split(left, i)
-      {:ok, head ++ List.duplicate(:used, n) ++ Enum.drop(rest, n)}
-    else
-      find_run(left, blocks, n, i + 1)
-    end
-  end
-
-  defp find_run(_left, _blocks, _n, _i), do: :error
 
   defp same?(block, block) when is_map(block), do: true
 

@@ -130,6 +130,17 @@ defmodule Barkpark.PortableDoc.FromMarkdownKeptBackTest do
                "adds 1 PortableDoc error(s): value_not_allowed at /blocks/3/emphasis/0/from"
     end
 
+    test "matches never share a stored block, and every fence that can be matched is" do
+      a = hd(Jason.decode!(@legacy))
+      b = %{"type" => "code", "value" => @legacy}
+      first = %{source: @legacy, path: "/blocks/0"}
+      second = %{source: Jason.encode!([b, a]), path: "/blocks/1"}
+      assert [_] = KeptBack.errors([second])
+
+      assert KeptBack.check([a, b, a], [first, second]) == :ok
+      assert {:error, {:halted, _}} = KeptBack.check([a, b], [first, second])
+    end
+
     test "an edited fence is new, and so is one over blocks that only partly match" do
       edited = String.replace(@legacy, "x = 1", "x = 2")
       {_, fences} = KeptBack.read("# Plan\n\nText.\n\n```portabledoc\n#{edited}\n```\n")
