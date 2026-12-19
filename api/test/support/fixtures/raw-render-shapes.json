@@ -1,0 +1,1716 @@
+{
+  "contract": "Each case is ONE block shape that BlockOps.normalize_render_shapes/1 rewrites. `blocks` is the raw shape as stored before the rewrite; `canonical` is exactly what normalize_render_shapes/1 returns for it. `raw` records what each reader does with the RAW shape today: `shows` = the sentinel text is in the rendered output (compared case-insensitively, because the Go reader uppercases table heads), `missing` = it is not. Every reader shows the sentinel for `canonical`. The doc of normalize_render_shapes/1 is written from this file; change a reader and its leg reds until the row and the doc are updated together.",
+  "readers": {
+    "elixir": "Barkpark.PortableDoc.Render.render_blocks/1, tested by api/test/barkpark/portable_doc/render/raw_render_shapes_test.exs",
+    "react": "renderPortableDocument (@barkpark/react), tested by js/packages/react/tests/raw-render-shapes.parity.test.ts",
+    "go": "pdrender DefaultRegistry.RenderDoc, tested by internal/pdrender/raw_render_shapes_test.go",
+    "mobile": "renderBlockNative (apps/mobile), tested by apps/mobile/__tests__/rawRenderShapes.test.tsx"
+  },
+  "cases": [
+    {
+      "name": "list item: bare string",
+      "rewrite": "list-item-scalar",
+      "sentinel": "Quokka",
+      "raw": {
+        "elixir": "shows",
+        "react": "shows",
+        "go": "shows",
+        "mobile": "shows"
+      },
+      "blocks": [
+        {
+          "items": [
+            "Quokka"
+          ],
+          "type": "list"
+        }
+      ],
+      "canonical": [
+        {
+          "items": [
+            [
+              {
+                "type": "text",
+                "value": "Quokka"
+              }
+            ]
+          ],
+          "type": "list"
+        }
+      ]
+    },
+    {
+      "name": "list item: JSON-encoded inline array string",
+      "rewrite": "list-item-scalar",
+      "sentinel": "Quokka",
+      "raw": {
+        "elixir": "shows",
+        "react": "shows",
+        "go": "shows",
+        "mobile": "shows"
+      },
+      "blocks": [
+        {
+          "items": [
+            "[{\"type\": \"text\", \"value\": \"Quokka\"}]"
+          ],
+          "type": "list"
+        }
+      ],
+      "canonical": [
+        {
+          "items": [
+            [
+              {
+                "type": "text",
+                "value": "Quokka"
+              }
+            ]
+          ],
+          "type": "list"
+        }
+      ]
+    },
+    {
+      "name": "list item: number",
+      "rewrite": "list-item-scalar",
+      "sentinel": "4711",
+      "raw": {
+        "elixir": "shows",
+        "react": "shows",
+        "go": "shows",
+        "mobile": "shows"
+      },
+      "blocks": [
+        {
+          "items": [
+            4711
+          ],
+          "type": "list"
+        }
+      ],
+      "canonical": [
+        {
+          "items": [
+            [
+              {
+                "type": "text",
+                "value": "4711"
+              }
+            ]
+          ],
+          "type": "list"
+        }
+      ]
+    },
+    {
+      "name": "list item: null beside a real item",
+      "rewrite": "list-item-scalar",
+      "sentinel": "Quokka",
+      "raw": {
+        "elixir": "shows",
+        "react": "shows",
+        "go": "shows",
+        "mobile": "shows"
+      },
+      "blocks": [
+        {
+          "items": [
+            null,
+            [
+              {
+                "type": "text",
+                "value": "Quokka"
+              }
+            ]
+          ],
+          "type": "list"
+        }
+      ],
+      "canonical": [
+        {
+          "items": [
+            [],
+            [
+              {
+                "type": "text",
+                "value": "Quokka"
+              }
+            ]
+          ],
+          "type": "list"
+        }
+      ]
+    },
+    {
+      "name": "list item: {content: [...]} wrapper",
+      "rewrite": "list-item-wrapper",
+      "sentinel": "Quokka",
+      "raw": {
+        "elixir": "shows",
+        "react": "shows",
+        "go": "shows",
+        "mobile": "shows"
+      },
+      "blocks": [
+        {
+          "items": [
+            {
+              "content": [
+                {
+                  "type": "text",
+                  "value": "Quokka"
+                }
+              ]
+            }
+          ],
+          "type": "list"
+        }
+      ],
+      "canonical": [
+        {
+          "items": [
+            [
+              {
+                "type": "text",
+                "value": "Quokka"
+              }
+            ]
+          ],
+          "type": "list"
+        }
+      ]
+    },
+    {
+      "name": "list item: {text: ...} wrapper",
+      "rewrite": "list-item-wrapper",
+      "sentinel": "Quokka",
+      "raw": {
+        "elixir": "shows",
+        "react": "shows",
+        "go": "shows",
+        "mobile": "shows"
+      },
+      "blocks": [
+        {
+          "items": [
+            {
+              "text": "Quokka"
+            }
+          ],
+          "type": "list"
+        }
+      ],
+      "canonical": [
+        {
+          "items": [
+            [
+              {
+                "type": "text",
+                "value": "Quokka"
+              }
+            ]
+          ],
+          "type": "list"
+        }
+      ]
+    },
+    {
+      "name": "list item: paragraph node inside the inline array",
+      "rewrite": "list-item-wrapper",
+      "sentinel": "Quokka",
+      "raw": {
+        "elixir": "shows",
+        "react": "shows",
+        "go": "shows",
+        "mobile": "missing"
+      },
+      "blocks": [
+        {
+          "items": [
+            [
+              {
+                "content": [
+                  {
+                    "type": "text",
+                    "value": "Quokka"
+                  }
+                ],
+                "type": "paragraph"
+              }
+            ]
+          ],
+          "type": "list"
+        }
+      ],
+      "canonical": [
+        {
+          "items": [
+            [
+              {
+                "type": "text",
+                "value": "Quokka"
+              }
+            ]
+          ],
+          "type": "list"
+        }
+      ]
+    },
+    {
+      "name": "list nested in a section: bare string item",
+      "rewrite": "list-item-scalar",
+      "sentinel": "Quokka",
+      "raw": {
+        "elixir": "shows",
+        "react": "shows",
+        "go": "shows",
+        "mobile": "shows"
+      },
+      "blocks": [
+        {
+          "blocks": [
+            {
+              "items": [
+                "Quokka"
+              ],
+              "type": "list"
+            }
+          ],
+          "type": "section"
+        }
+      ],
+      "canonical": [
+        {
+          "blocks": [
+            {
+              "items": [
+                [
+                  {
+                    "type": "text",
+                    "value": "Quokka"
+                  }
+                ]
+              ],
+              "type": "list"
+            }
+          ],
+          "type": "section"
+        }
+      ]
+    },
+    {
+      "name": "bulletList (TipTap)",
+      "rewrite": "legacy-list",
+      "sentinel": "Quokka",
+      "raw": {
+        "elixir": "missing",
+        "react": "missing",
+        "go": "missing",
+        "mobile": "missing"
+      },
+      "blocks": [
+        {
+          "content": [
+            {
+              "content": [
+                {
+                  "content": [
+                    {
+                      "text": "Quokka",
+                      "type": "text"
+                    }
+                  ],
+                  "type": "paragraph"
+                }
+              ],
+              "type": "listItem"
+            }
+          ],
+          "type": "bulletList"
+        }
+      ],
+      "canonical": [
+        {
+          "items": [
+            [
+              {
+                "type": "text",
+                "value": "Quokka"
+              }
+            ]
+          ],
+          "ordered": false,
+          "type": "list"
+        }
+      ]
+    },
+    {
+      "name": "orderedList (TipTap)",
+      "rewrite": "legacy-list",
+      "sentinel": "Quokka",
+      "raw": {
+        "elixir": "missing",
+        "react": "missing",
+        "go": "missing",
+        "mobile": "missing"
+      },
+      "blocks": [
+        {
+          "content": [
+            {
+              "content": [
+                {
+                  "content": [
+                    {
+                      "text": "Quokka",
+                      "type": "text"
+                    }
+                  ],
+                  "type": "paragraph"
+                }
+              ],
+              "type": "listItem"
+            }
+          ],
+          "type": "orderedList"
+        }
+      ],
+      "canonical": [
+        {
+          "items": [
+            [
+              {
+                "type": "text",
+                "value": "Quokka"
+              }
+            ]
+          ],
+          "ordered": true,
+          "type": "list"
+        }
+      ]
+    },
+    {
+      "name": "bullet_list with string items",
+      "rewrite": "legacy-list",
+      "sentinel": "Quokka",
+      "raw": {
+        "elixir": "shows",
+        "react": "shows",
+        "go": "shows",
+        "mobile": "shows"
+      },
+      "blocks": [
+        {
+          "items": [
+            "Quokka"
+          ],
+          "type": "bullet_list"
+        }
+      ],
+      "canonical": [
+        {
+          "items": [
+            [
+              {
+                "type": "text",
+                "value": "Quokka"
+              }
+            ]
+          ],
+          "ordered": false,
+          "type": "list"
+        }
+      ]
+    },
+    {
+      "name": "list with content instead of items",
+      "rewrite": "legacy-list",
+      "sentinel": "Quokka",
+      "raw": {
+        "elixir": "missing",
+        "react": "missing",
+        "go": "missing",
+        "mobile": "missing"
+      },
+      "blocks": [
+        {
+          "content": [
+            {
+              "content": [
+                {
+                  "content": [
+                    {
+                      "type": "text",
+                      "value": "Quokka"
+                    }
+                  ],
+                  "type": "paragraph"
+                }
+              ],
+              "type": "listItem"
+            }
+          ],
+          "type": "list"
+        }
+      ],
+      "canonical": [
+        {
+          "items": [
+            [
+              {
+                "type": "text",
+                "value": "Quokka"
+              }
+            ]
+          ],
+          "ordered": false,
+          "type": "list"
+        }
+      ]
+    },
+    {
+      "name": "table: TipTap content rows (header row)",
+      "rewrite": "legacy-table",
+      "sentinel": "Quokka",
+      "raw": {
+        "elixir": "missing",
+        "react": "missing",
+        "go": "missing",
+        "mobile": "missing"
+      },
+      "blocks": [
+        {
+          "content": [
+            {
+              "content": [
+                {
+                  "content": [
+                    {
+                      "content": [
+                        {
+                          "text": "Quokka",
+                          "type": "text"
+                        }
+                      ],
+                      "type": "paragraph"
+                    }
+                  ],
+                  "type": "tableHeader"
+                }
+              ],
+              "type": "tableRow"
+            },
+            {
+              "content": [
+                {
+                  "content": [
+                    {
+                      "content": [
+                        {
+                          "text": "cell",
+                          "type": "text"
+                        }
+                      ],
+                      "type": "paragraph"
+                    }
+                  ],
+                  "type": "tableCell"
+                }
+              ],
+              "type": "tableRow"
+            }
+          ],
+          "type": "table"
+        }
+      ],
+      "canonical": [
+        {
+          "head": [
+            [
+              {
+                "type": "text",
+                "value": "Quokka"
+              }
+            ]
+          ],
+          "rows": [
+            [
+              [
+                {
+                  "type": "text",
+                  "value": "cell"
+                }
+              ]
+            ]
+          ],
+          "type": "table"
+        }
+      ]
+    },
+    {
+      "name": "table: TipTap content rows (body cell)",
+      "rewrite": "legacy-table",
+      "sentinel": "Quokka",
+      "raw": {
+        "elixir": "missing",
+        "react": "missing",
+        "go": "missing",
+        "mobile": "missing"
+      },
+      "blocks": [
+        {
+          "content": [
+            {
+              "content": [
+                {
+                  "content": [
+                    {
+                      "content": [
+                        {
+                          "text": "Quokka",
+                          "type": "text"
+                        }
+                      ],
+                      "type": "paragraph"
+                    }
+                  ],
+                  "type": "tableCell"
+                }
+              ],
+              "type": "tableRow"
+            }
+          ],
+          "type": "table"
+        }
+      ],
+      "canonical": [
+        {
+          "rows": [
+            [
+              [
+                {
+                  "type": "text",
+                  "value": "Quokka"
+                }
+              ]
+            ]
+          ],
+          "type": "table"
+        }
+      ]
+    },
+    {
+      "name": "table: headers (plural) key",
+      "rewrite": "table-headers-key",
+      "sentinel": "Quokka",
+      "raw": {
+        "elixir": "missing",
+        "react": "missing",
+        "go": "missing",
+        "mobile": "missing"
+      },
+      "blocks": [
+        {
+          "headers": [
+            [
+              {
+                "type": "text",
+                "value": "Quokka"
+              }
+            ]
+          ],
+          "rows": [
+            [
+              [
+                {
+                  "type": "text",
+                  "value": "cell"
+                }
+              ]
+            ]
+          ],
+          "type": "table"
+        }
+      ],
+      "canonical": [
+        {
+          "head": [
+            [
+              {
+                "type": "text",
+                "value": "Quokka"
+              }
+            ]
+          ],
+          "rows": [
+            [
+              [
+                {
+                  "type": "text",
+                  "value": "cell"
+                }
+              ]
+            ]
+          ],
+          "type": "table"
+        }
+      ]
+    },
+    {
+      "name": "table: record rows keyed by columns",
+      "rewrite": "record-table",
+      "sentinel": "Quokka",
+      "raw": {
+        "elixir": "shows",
+        "react": "shows",
+        "go": "shows",
+        "mobile": "shows"
+      },
+      "blocks": [
+        {
+          "columns": [
+            {
+              "key": "name",
+              "label": "Name"
+            }
+          ],
+          "rows": [
+            {
+              "name": "Quokka"
+            }
+          ],
+          "type": "table"
+        }
+      ],
+      "canonical": [
+        {
+          "head": [
+            [
+              {
+                "type": "text",
+                "value": "Name"
+              }
+            ]
+          ],
+          "rows": [
+            [
+              [
+                {
+                  "type": "text",
+                  "value": "Quokka"
+                }
+              ]
+            ]
+          ],
+          "type": "table"
+        }
+      ]
+    },
+    {
+      "name": "table: record columns label",
+      "rewrite": "record-table",
+      "sentinel": "Quokka",
+      "raw": {
+        "elixir": "shows",
+        "react": "shows",
+        "go": "shows",
+        "mobile": "shows"
+      },
+      "blocks": [
+        {
+          "columns": [
+            {
+              "key": "name",
+              "label": "Quokka"
+            }
+          ],
+          "rows": [
+            {
+              "name": "cell"
+            }
+          ],
+          "type": "table"
+        }
+      ],
+      "canonical": [
+        {
+          "head": [
+            [
+              {
+                "type": "text",
+                "value": "Quokka"
+              }
+            ]
+          ],
+          "rows": [
+            [
+              [
+                {
+                  "type": "text",
+                  "value": "cell"
+                }
+              ]
+            ]
+          ],
+          "type": "table"
+        }
+      ]
+    },
+    {
+      "name": "table: columns as {text} maps",
+      "rewrite": "table-columns-head",
+      "sentinel": "Quokka",
+      "raw": {
+        "elixir": "shows",
+        "react": "shows",
+        "go": "shows",
+        "mobile": "shows"
+      },
+      "blocks": [
+        {
+          "columns": [
+            {
+              "text": "Quokka"
+            }
+          ],
+          "rows": [
+            [
+              [
+                {
+                  "type": "text",
+                  "value": "cell"
+                }
+              ]
+            ]
+          ],
+          "type": "table"
+        }
+      ],
+      "canonical": [
+        {
+          "head": [
+            [
+              {
+                "type": "text",
+                "value": "Quokka"
+              }
+            ]
+          ],
+          "rows": [
+            [
+              [
+                {
+                  "type": "text",
+                  "value": "cell"
+                }
+              ]
+            ]
+          ],
+          "type": "table"
+        }
+      ]
+    },
+    {
+      "name": "table: columns as strings",
+      "rewrite": "table-columns-head",
+      "sentinel": "Quokka",
+      "raw": {
+        "elixir": "shows",
+        "react": "missing",
+        "go": "missing",
+        "mobile": "missing"
+      },
+      "blocks": [
+        {
+          "columns": [
+            "Quokka"
+          ],
+          "rows": [
+            [
+              [
+                {
+                  "type": "text",
+                  "value": "cell"
+                }
+              ]
+            ]
+          ],
+          "type": "table"
+        }
+      ],
+      "canonical": [
+        {
+          "head": [
+            [
+              {
+                "type": "text",
+                "value": "Quokka"
+              }
+            ]
+          ],
+          "rows": [
+            [
+              [
+                {
+                  "type": "text",
+                  "value": "cell"
+                }
+              ]
+            ]
+          ],
+          "type": "table"
+        }
+      ]
+    },
+    {
+      "name": "table: header true promotes the first row",
+      "rewrite": "table-header-row",
+      "sentinel": "Quokka",
+      "raw": {
+        "elixir": "shows",
+        "react": "shows",
+        "go": "shows",
+        "mobile": "shows"
+      },
+      "blocks": [
+        {
+          "header": true,
+          "rows": [
+            [
+              [
+                {
+                  "type": "text",
+                  "value": "Quokka"
+                }
+              ]
+            ],
+            [
+              [
+                {
+                  "type": "text",
+                  "value": "cell"
+                }
+              ]
+            ]
+          ],
+          "type": "table"
+        }
+      ],
+      "canonical": [
+        {
+          "head": [
+            [
+              {
+                "type": "text",
+                "value": "Quokka"
+              }
+            ]
+          ],
+          "rows": [
+            [
+              [
+                {
+                  "type": "text",
+                  "value": "cell"
+                }
+              ]
+            ]
+          ],
+          "type": "table"
+        }
+      ]
+    },
+    {
+      "name": "table: {cells} row wrapper with {text} cells",
+      "rewrite": "table-cell-wrapper",
+      "sentinel": "Quokka",
+      "raw": {
+        "elixir": "shows",
+        "react": "shows",
+        "go": "shows",
+        "mobile": "shows"
+      },
+      "blocks": [
+        {
+          "rows": [
+            {
+              "cells": [
+                {
+                  "text": "Quokka"
+                }
+              ]
+            }
+          ],
+          "type": "table"
+        }
+      ],
+      "canonical": [
+        {
+          "rows": [
+            [
+              [
+                {
+                  "type": "text",
+                  "value": "Quokka"
+                }
+              ]
+            ]
+          ],
+          "type": "table"
+        }
+      ]
+    },
+    {
+      "name": "table: header cells row",
+      "rewrite": "table-header-row",
+      "sentinel": "Quokka",
+      "raw": {
+        "elixir": "shows",
+        "react": "shows",
+        "go": "shows",
+        "mobile": "shows"
+      },
+      "blocks": [
+        {
+          "rows": [
+            {
+              "cells": [
+                {
+                  "header": true,
+                  "text": "Quokka"
+                }
+              ]
+            },
+            {
+              "cells": [
+                {
+                  "text": "cell"
+                }
+              ]
+            }
+          ],
+          "type": "table"
+        }
+      ],
+      "canonical": [
+        {
+          "head": [
+            [
+              {
+                "type": "text",
+                "value": "Quokka"
+              }
+            ]
+          ],
+          "rows": [
+            [
+              [
+                {
+                  "type": "text",
+                  "value": "cell"
+                }
+              ]
+            ]
+          ],
+          "type": "table"
+        }
+      ]
+    },
+    {
+      "name": "table: bare string cell",
+      "rewrite": "table-cell-wrapper",
+      "sentinel": "Quokka",
+      "raw": {
+        "elixir": "shows",
+        "react": "shows",
+        "go": "shows",
+        "mobile": "shows"
+      },
+      "blocks": [
+        {
+          "rows": [
+            [
+              "Quokka"
+            ]
+          ],
+          "type": "table"
+        }
+      ],
+      "canonical": [
+        {
+          "rows": [
+            [
+              [
+                {
+                  "type": "text",
+                  "value": "Quokka"
+                }
+              ]
+            ]
+          ],
+          "type": "table"
+        }
+      ]
+    },
+    {
+      "name": "table: bare string head cell",
+      "rewrite": "table-cell-wrapper",
+      "sentinel": "Quokka",
+      "raw": {
+        "elixir": "shows",
+        "react": "shows",
+        "go": "shows",
+        "mobile": "shows"
+      },
+      "blocks": [
+        {
+          "head": [
+            "Quokka"
+          ],
+          "rows": [
+            [
+              [
+                {
+                  "type": "text",
+                  "value": "cell"
+                }
+              ]
+            ]
+          ],
+          "type": "table"
+        }
+      ],
+      "canonical": [
+        {
+          "head": [
+            [
+              {
+                "type": "text",
+                "value": "Quokka"
+              }
+            ]
+          ],
+          "rows": [
+            [
+              [
+                {
+                  "type": "text",
+                  "value": "cell"
+                }
+              ]
+            ]
+          ],
+          "type": "table"
+        }
+      ]
+    },
+    {
+      "name": "table: {content: [paragraph]} cell",
+      "rewrite": "table-cell-wrapper",
+      "sentinel": "Quokka",
+      "raw": {
+        "elixir": "shows",
+        "react": "shows",
+        "go": "shows",
+        "mobile": "shows"
+      },
+      "blocks": [
+        {
+          "rows": [
+            [
+              {
+                "content": [
+                  {
+                    "content": [
+                      {
+                        "type": "text",
+                        "value": "Quokka"
+                      }
+                    ],
+                    "type": "paragraph"
+                  }
+                ]
+              }
+            ]
+          ],
+          "type": "table"
+        }
+      ],
+      "canonical": [
+        {
+          "rows": [
+            [
+              [
+                {
+                  "type": "text",
+                  "value": "Quokka"
+                }
+              ]
+            ]
+          ],
+          "type": "table"
+        }
+      ]
+    },
+    {
+      "name": "callout: text with no content",
+      "rewrite": "callout-text",
+      "sentinel": "Quokka",
+      "raw": {
+        "elixir": "shows",
+        "react": "shows",
+        "go": "shows",
+        "mobile": "shows"
+      },
+      "blocks": [
+        {
+          "text": "Quokka",
+          "type": "callout"
+        }
+      ],
+      "canonical": [
+        {
+          "content": [
+            {
+              "type": "text",
+              "value": "Quokka"
+            }
+          ],
+          "type": "callout"
+        }
+      ]
+    },
+    {
+      "name": "notes item: bare string",
+      "rewrite": "widget-item",
+      "sentinel": "Quokka",
+      "raw": {
+        "elixir": "missing",
+        "react": "missing",
+        "go": "shows",
+        "mobile": "missing"
+      },
+      "blocks": [
+        {
+          "items": [
+            "Quokka"
+          ],
+          "type": "notes"
+        }
+      ],
+      "canonical": [
+        {
+          "items": [
+            {
+              "text": "Quokka"
+            }
+          ],
+          "type": "notes"
+        }
+      ]
+    },
+    {
+      "name": "notes item: inline array",
+      "rewrite": "widget-item",
+      "sentinel": "Quokka",
+      "raw": {
+        "elixir": "missing",
+        "react": "missing",
+        "go": "shows",
+        "mobile": "missing"
+      },
+      "blocks": [
+        {
+          "items": [
+            [
+              {
+                "type": "text",
+                "value": "Quokka"
+              }
+            ]
+          ],
+          "type": "notes"
+        }
+      ],
+      "canonical": [
+        {
+          "items": [
+            {
+              "inline": [
+                {
+                  "type": "text",
+                  "value": "Quokka"
+                }
+              ],
+              "text": "Quokka"
+            }
+          ],
+          "type": "notes"
+        }
+      ]
+    },
+    {
+      "name": "cards item: bare string",
+      "rewrite": "widget-item",
+      "sentinel": "Quokka",
+      "raw": {
+        "elixir": "missing",
+        "react": "missing",
+        "go": "missing",
+        "mobile": "missing"
+      },
+      "blocks": [
+        {
+          "items": [
+            "Quokka"
+          ],
+          "type": "cards"
+        }
+      ],
+      "canonical": [
+        {
+          "items": [
+            {
+              "text": "Quokka"
+            }
+          ],
+          "type": "cards"
+        }
+      ]
+    },
+    {
+      "name": "cards item: inline array",
+      "rewrite": "widget-item",
+      "sentinel": "Quokka",
+      "raw": {
+        "elixir": "missing",
+        "react": "missing",
+        "go": "missing",
+        "mobile": "missing"
+      },
+      "blocks": [
+        {
+          "items": [
+            [
+              {
+                "type": "text",
+                "value": "Quokka"
+              }
+            ]
+          ],
+          "type": "cards"
+        }
+      ],
+      "canonical": [
+        {
+          "items": [
+            {
+              "inline": [
+                {
+                  "type": "text",
+                  "value": "Quokka"
+                }
+              ],
+              "text": "Quokka"
+            }
+          ],
+          "type": "cards"
+        }
+      ]
+    },
+    {
+      "name": "pipeline node: bare string",
+      "rewrite": "pipeline-node",
+      "sentinel": "Quokka",
+      "raw": {
+        "elixir": "missing",
+        "react": "missing",
+        "go": "missing",
+        "mobile": "missing"
+      },
+      "blocks": [
+        {
+          "nodes": [
+            "Quokka"
+          ],
+          "type": "pipeline"
+        }
+      ],
+      "canonical": [
+        {
+          "nodes": [
+            {
+              "title": "Quokka"
+            }
+          ],
+          "type": "pipeline"
+        }
+      ]
+    },
+    {
+      "name": "pipeline node: inline array",
+      "rewrite": "pipeline-node",
+      "sentinel": "Quokka",
+      "raw": {
+        "elixir": "missing",
+        "react": "missing",
+        "go": "missing",
+        "mobile": "missing"
+      },
+      "blocks": [
+        {
+          "nodes": [
+            [
+              {
+                "type": "text",
+                "value": "Quokka"
+              }
+            ]
+          ],
+          "type": "pipeline"
+        }
+      ],
+      "canonical": [
+        {
+          "nodes": [
+            {
+              "inline": [
+                {
+                  "type": "text",
+                  "value": "Quokka"
+                }
+              ],
+              "title": "Quokka"
+            }
+          ],
+          "type": "pipeline"
+        }
+      ]
+    },
+    {
+      "name": "paragraph: text-keyed leaf",
+      "rewrite": "leaf-dialect",
+      "sentinel": "Quokka",
+      "raw": {
+        "elixir": "shows",
+        "react": "shows",
+        "go": "shows",
+        "mobile": "missing"
+      },
+      "blocks": [
+        {
+          "content": [
+            {
+              "text": "Quokka",
+              "type": "text"
+            }
+          ],
+          "type": "paragraph"
+        }
+      ],
+      "canonical": [
+        {
+          "content": [
+            {
+              "type": "text",
+              "value": "Quokka"
+            }
+          ],
+          "type": "paragraph"
+        }
+      ]
+    },
+    {
+      "name": "paragraph: value null leaf with text",
+      "rewrite": "leaf-dialect",
+      "sentinel": "Quokka",
+      "raw": {
+        "elixir": "shows",
+        "react": "shows",
+        "go": "shows",
+        "mobile": "missing"
+      },
+      "blocks": [
+        {
+          "content": [
+            {
+              "text": "Quokka",
+              "type": "text",
+              "value": null
+            }
+          ],
+          "type": "paragraph"
+        }
+      ],
+      "canonical": [
+        {
+          "content": [
+            {
+              "type": "text",
+              "value": "Quokka"
+            }
+          ],
+          "type": "paragraph"
+        }
+      ]
+    },
+    {
+      "name": "heading: text-keyed leaf",
+      "rewrite": "leaf-dialect",
+      "sentinel": "Quokka",
+      "raw": {
+        "elixir": "shows",
+        "react": "shows",
+        "go": "shows",
+        "mobile": "missing"
+      },
+      "blocks": [
+        {
+          "content": [
+            {
+              "text": "Quokka",
+              "type": "text"
+            }
+          ],
+          "level": 2,
+          "type": "heading"
+        }
+      ],
+      "canonical": [
+        {
+          "content": [
+            {
+              "type": "text",
+              "value": "Quokka"
+            }
+          ],
+          "level": 2,
+          "type": "heading"
+        }
+      ]
+    },
+    {
+      "name": "list item: text-keyed leaf",
+      "rewrite": "leaf-dialect",
+      "sentinel": "Quokka",
+      "raw": {
+        "elixir": "shows",
+        "react": "shows",
+        "go": "shows",
+        "mobile": "missing"
+      },
+      "blocks": [
+        {
+          "items": [
+            [
+              {
+                "text": "Quokka",
+                "type": "text"
+              }
+            ]
+          ],
+          "type": "list"
+        }
+      ],
+      "canonical": [
+        {
+          "items": [
+            [
+              {
+                "type": "text",
+                "value": "Quokka"
+              }
+            ]
+          ],
+          "type": "list"
+        }
+      ]
+    },
+    {
+      "name": "table cell: text-keyed leaf",
+      "rewrite": "leaf-dialect",
+      "sentinel": "Quokka",
+      "raw": {
+        "elixir": "shows",
+        "react": "shows",
+        "go": "shows",
+        "mobile": "missing"
+      },
+      "blocks": [
+        {
+          "rows": [
+            [
+              [
+                {
+                  "text": "Quokka",
+                  "type": "text"
+                }
+              ]
+            ]
+          ],
+          "type": "table"
+        }
+      ],
+      "canonical": [
+        {
+          "rows": [
+            [
+              [
+                {
+                  "type": "text",
+                  "value": "Quokka"
+                }
+              ]
+            ]
+          ],
+          "type": "table"
+        }
+      ]
+    },
+    {
+      "name": "table header cell: text-keyed leaf",
+      "rewrite": "leaf-dialect",
+      "sentinel": "Quokka",
+      "raw": {
+        "elixir": "shows",
+        "react": "shows",
+        "go": "shows",
+        "mobile": "missing"
+      },
+      "blocks": [
+        {
+          "header": [
+            [
+              {
+                "text": "Quokka",
+                "type": "text"
+              }
+            ]
+          ],
+          "rows": [
+            [
+              [
+                {
+                  "type": "text",
+                  "value": "cell"
+                }
+              ]
+            ]
+          ],
+          "type": "table"
+        }
+      ],
+      "canonical": [
+        {
+          "header": [
+            [
+              {
+                "type": "text",
+                "value": "Quokka"
+              }
+            ]
+          ],
+          "rows": [
+            [
+              [
+                {
+                  "type": "text",
+                  "value": "cell"
+                }
+              ]
+            ]
+          ],
+          "type": "table"
+        }
+      ]
+    },
+    {
+      "name": "section child paragraph: text-keyed leaf",
+      "rewrite": "leaf-dialect",
+      "sentinel": "Quokka",
+      "raw": {
+        "elixir": "shows",
+        "react": "shows",
+        "go": "shows",
+        "mobile": "missing"
+      },
+      "blocks": [
+        {
+          "blocks": [
+            {
+              "content": [
+                {
+                  "text": "Quokka",
+                  "type": "text"
+                }
+              ],
+              "type": "paragraph"
+            }
+          ],
+          "type": "section"
+        }
+      ],
+      "canonical": [
+        {
+          "blocks": [
+            {
+              "content": [
+                {
+                  "type": "text",
+                  "value": "Quokka"
+                }
+              ],
+              "type": "paragraph"
+            }
+          ],
+          "type": "section"
+        }
+      ]
+    },
+    {
+      "name": "marked leaf: text-keyed inside strong",
+      "rewrite": "leaf-dialect",
+      "sentinel": "Quokka",
+      "raw": {
+        "elixir": "shows",
+        "react": "shows",
+        "go": "shows",
+        "mobile": "missing"
+      },
+      "blocks": [
+        {
+          "content": [
+            {
+              "children": [
+                {
+                  "text": "Quokka",
+                  "type": "text"
+                }
+              ],
+              "type": "strong"
+            }
+          ],
+          "type": "paragraph"
+        }
+      ],
+      "canonical": [
+        {
+          "content": [
+            {
+              "children": [
+                {
+                  "type": "text",
+                  "value": "Quokka"
+                }
+              ],
+              "type": "strong"
+            }
+          ],
+          "type": "paragraph"
+        }
+      ]
+    }
+  ]
+}
