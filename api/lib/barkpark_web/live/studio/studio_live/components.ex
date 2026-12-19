@@ -1189,7 +1189,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Components do
   # only when it has rows, so an ordinary paper with no dependents shows nothing.
   # Each ref carries a resolved :title (from reverse_referencers) — a row is a
   # <button> when the referencer is navigable (`from_doc_id`), else a static div;
-  # both paths show the title, never the raw id. `open-backlink` jumps to it.
+  # both show the title (`data-press-name` too), never the raw id. `open-backlink` jumps to it.
   attr(:title, :string, required: true)
   attr(:refs, :list, required: true)
   attr(:test_id, :string, required: true)
@@ -1208,6 +1208,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Components do
             phx-value-slug={ref.from_doc_id}
             phx-value-type={ref.type}
             data-test-id="backlink-row"
+            data-press-name={BarkparkWeb.Studio.DocTitle.shown(ref.title) || gettext("Untitled")}
           >
             <span class="bp-doc-backlink__title">{BarkparkWeb.Studio.DocTitle.shown(ref.title) || gettext("Untitled")}</span>
             <span class="bp-doc-backlink__meta">{ref.type} / {ref.via_field}</span>
@@ -1637,12 +1638,14 @@ defmodule BarkparkWeb.Studio.StudioLive.Components do
                 <%!-- A live navigation, not a page load: `navigate` keeps the
                       real href (middle-click, new tab), and `focus: :doc`
                       lands focus on the opened document's header, where a
-                      desk row open puts it (task-4e10550394f87112). --%>
+                      desk row open puts it (task-4e10550394f87112);
+                      `data-press-name` is the title alone. --%>
                 <.link
                   :for={hit <- @desk_search_hits}
                   class="pane-doc-item bp-desk-search-hit"
                   data-test-id="desk-search-hit"
                   data-hit-type={hit.type}
+                  data-press-name={hit.title}
                   navigate={Paths.studio_path(@scope_prefix, [hit.type, hit.id], @dataset, focus: :doc)}
                 >
                   <span :if={hit[:type_icon]} class="pane-doc-media pane-doc-media-icon" aria-hidden="true" data-type-icon={hit[:type_icon]}><Icons.desk_icon name={hit[:type_icon]} size={16} /></span>
