@@ -171,7 +171,7 @@ defmodule BarkparkWeb.Studio.StudioLiveDocActionsTest do
 
       _ = render_click(view, "toggle-doc-checkbox", %{"id" => "p1"})
       _ = render_click(view, "toggle-doc-checkbox", %{"id" => "p2"})
-      _ = render_click(view, "bulk-publish", %{})
+      _ = BarkparkWeb.PublishReviewTestHelpers.bulk(view)
 
       # Both p1 and p2 should now have a published row (drafts deleted).
       assert {:ok, %{doc_id: "p1", status: "published"}} =
@@ -192,7 +192,7 @@ defmodule BarkparkWeb.Studio.StudioLiveDocActionsTest do
 
       _ = render_click(view, "toggle-doc-checkbox", %{"id" => "p1"})
       _ = render_click(view, "toggle-doc-checkbox", %{"id" => "p2"})
-      html = render_click(view, "bulk-publish", %{})
+      html = BarkparkWeb.PublishReviewTestHelpers.bulk(view)
 
       assert html =~ "Published 1 of 2. 1 had no draft changes to publish."
       refute html =~ "failed"

@@ -514,17 +514,15 @@ defmodule BarkparkWeb.MutateControllerTest do
 
       restored = %{exported | "_id" => "restored-order"}
 
-      assert %{
-               "results" => [_, %{"document" => %{"status" => "backordered", "_draft" => false}}]
-             } =
-               mutate_with_documents(
-                 conn,
-                 [
-                   %{"createOrReplace" => restored},
-                   %{"publish" => %{"id" => restored["_id"], "type" => restored["_type"]}}
-                 ],
-                 %{"restore" => true}
-               )
+      assert %{"results" => [%{"document" => %{"status" => "backordered", "_draft" => true}}]} =
+               mutate_with_documents(conn, [%{"createOrReplace" => restored}], %{
+                 "restore" => true
+               })
+
+      assert %{"results" => [%{"document" => %{"status" => "backordered", "_draft" => false}}]} =
+               mutate_with_documents(conn, [
+                 %{"publish" => %{"id" => restored["_id"], "type" => restored["_type"]}}
+               ])
 
       assert {:ok, %{status: "published", content: %{"status" => "backordered"}}} =
                Content.get_document("restored-order", "order", "test")
@@ -535,7 +533,10 @@ defmodule BarkparkWeb.MutateControllerTest do
 
       conn
       |> authed()
-      |> post("/v1/data/mutate/test", Jason.encode!(body))
+      |> BarkparkWeb.PublishReviewTestHelpers.reviewed_post(
+        "/v1/data/mutate/test",
+        Jason.encode!(body)
+      )
       |> json_response(200)
     end
 
@@ -945,7 +946,10 @@ defmodule BarkparkWeb.MutateControllerTest do
     defp mutate(conn, mutations) do
       conn
       |> authed()
-      |> post("/v1/data/mutate/test", Jason.encode!(%{"mutations" => mutations}))
+      |> BarkparkWeb.PublishReviewTestHelpers.reviewed_post(
+        "/v1/data/mutate/test",
+        Jason.encode!(%{"mutations" => mutations})
+      )
     end
   end
 
@@ -1926,7 +1930,7 @@ defmodule BarkparkWeb.MutateControllerTest do
   defp publish_paper(conn, id) do
     conn
     |> authed()
-    |> post(
+    |> BarkparkWeb.PublishReviewTestHelpers.reviewed_post(
       "/v1/data/mutate/test",
       Jason.encode!(%{"mutations" => [%{"publish" => %{"id" => id, "type" => "paper"}}]})
     )

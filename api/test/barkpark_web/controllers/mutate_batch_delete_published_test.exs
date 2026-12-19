@@ -16,7 +16,7 @@ defmodule BarkparkWeb.MutateBatchDeletePublishedTest do
 
   @dataset "production"
 
-  setup do
+  setup %{conn: conn} do
     suffix = System.unique_integer([:positive])
     {:ok, ws} = Tenancy.create_workspace(%{slug: "mbdp-ws-#{suffix}", name: "Batch delete"})
     {:ok, proj} = Tenancy.create_project(ws, %{slug: "default", name: "Default"})
@@ -46,7 +46,10 @@ defmodule BarkparkWeb.MutateBatchDeletePublishedTest do
     {:ok, token} = Auth.create_token(raw, "mbdp writer", @dataset, ~w(read write publish))
     {:ok, _} = TenancyAuth.create_membership(ws.id, token.id)
 
-    {:ok, slug: ws.slug, raw: raw, scope: scope, token: token}
+    opts = [caller_context: Content.CallerContext.from_token(token)] ++ scope
+
+    {:ok,
+     conn: assign(conn, :seed_opts, opts), slug: ws.slug, raw: raw, scope: scope, token: token}
   end
 
   defp mutate(conn, slug, raw, mutations) do
@@ -63,7 +66,7 @@ defmodule BarkparkWeb.MutateBatchDeletePublishedTest do
   # row, the state the gyl import left its tags in.
   defp put_tag(id, attrs \\ %{}) do
     [
-      %{"createOrReplace" => Map.merge(%{"_type" => "tag", "_id" => id, "title" => id}, attrs)},
+      %{"create" => Map.merge(%{"_type" => "tag", "_id" => id, "title" => id}, attrs)},
       %{"publish" => %{"id" => id, "type" => "tag"}}
     ]
   end
@@ -72,7 +75,14 @@ defmodule BarkparkWeb.MutateBatchDeletePublishedTest do
 
   defp seed!(conn, slug, raw, tags) do
     tags
-    |> Enum.concat()
+    # 500 individual HTTP previews would exhaust the token's request budget.
+    # Review as the same publishing principal directly through Core.
+    |> Enum.flat_map(fn [%{"create" => attrs} = create, %{"publish" => op}] ->
+      opts = [review_create: attrs] ++ conn.assigns.seed_opts
+      {:ok, review} = Content.PublishApproval.review(op["id"], op["type"], @dataset, opts)
+      approval = %{"review" => review.review, "confirm" => true}
+      [create, %{"publish" => Map.put(op, "publishApproval", approval)}]
+    end)
     |> Enum.chunk_every(500)
     |> Enum.each(fn chunk ->
       resp = mutate(conn, slug, raw, chunk)

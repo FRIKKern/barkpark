@@ -28,6 +28,7 @@ defmodule BarkparkWeb.Studio.Desk.CommentsPanel do
   alias BarkparkWeb.Studio.Desk.FieldGroups
   alias BarkparkWeb.Studio.Desk.Panes
   alias BarkparkWeb.Studio.Desk.ValidationPanel
+  alias BarkparkWeb.Studio.PublishReview
   alias BarkparkWeb.Studio.StudioLive.PostIdentity
   alias BarkparkWeb.Studio.StudioLive.Shared
   alias Phoenix.LiveView.JS
@@ -273,7 +274,10 @@ defmodule BarkparkWeb.Studio.Desk.CommentsPanel do
        Phoenix.Component.assign(socket, desk_comment_field: field, desk_comments_status: "open")}
 
   def handle_event("desk-comment-state", params, socket),
-    do: PostIdentity.pressed(params, socket, &state/2)
+    do:
+      PostIdentity.pressed(params, socket, fn args, socket ->
+        PublishReview.press(args, socket, "desk-comment-state", &state(args, &1))
+      end)
 
   def handle_event(_event, _params, socket), do: {:noreply, socket}
 
@@ -287,8 +291,15 @@ defmodule BarkparkWeb.Studio.Desk.CommentsPanel do
              id,
              state,
              target,
-             Shared.hook_opts(socket)
+             PublishReview.opts(socket, id, Shared.hook_opts(socket))
            ) do
+        :review ->
+          PublishReview.ask(socket, "desk-comment-state", FieldComments.type_name(), [id], nil, %{
+            id: id,
+            state: state,
+            scope: scope
+          })
+
         {:ok, _} ->
           {:noreply, FieldComments.refresh(socket)}
 
@@ -302,25 +313,43 @@ defmodule BarkparkWeb.Studio.Desk.CommentsPanel do
 
   defp state(_params, socket), do: {:noreply, socket}
 
-  defp update_state(:write, id, state, {dataset, document_type, document_id}, opts) do
+  defp update_state(:write, id, state, {dataset, document_type, document_id} = target, opts) do
     type = FieldComments.type_name()
     document_id = DraftId.published_id(document_id)
 
-    # Match the patch's draft-first read and fence the patch and publish batch
-    # against changes to the root after this check.
-    with {:ok,
-          %{
-            content: %{"documentType" => ^document_type, "documentId" => ^document_id} = content,
-            rev: rev
-          }} <-
-           current_comment(id, type, dataset, opts),
-         true <- content["parentCommentId"] in [nil, ""],
-         true <- is_binary(rev) and rev != "" do
-      patch = %{"id" => id, "type" => type, "set" => %{"state" => state}, "ifRevisionID" => rev}
-      batch = [%{"patch" => patch}, %{"publish" => %{"id" => id, "type" => type}}]
-      Content.apply_mutations(batch, dataset, opts)
-    else
-      _ -> :error
+    case Content.get_document(DraftId.draft_id(id), type, dataset, opts) do
+      {:ok,
+       %{
+         content: %{"documentType" => ^document_type, "documentId" => ^document_id} = content,
+         rev: rev
+       }} ->
+        cond do
+          content["parentCommentId"] not in [nil, ""] ->
+            :error
+
+          is_nil(opts[:publish_approval]) ->
+            :review
+
+          true ->
+            Content.publish_document(
+              id,
+              type,
+              dataset,
+              [comment_state: state, expected_draft_rev: rev] ++ opts
+            )
+        end
+
+      {:error, :not_found} ->
+        # A stale confirmation must not fall through to the live-only action.
+        with nil <- opts[:publish_approval],
+             {:ok, live} <- Content.get_document(id, type, dataset, opts) do
+          CommentState.publish(id, state, target, [comment_rev: live.rev] ++ opts)
+        else
+          _ -> :error
+        end
+
+      _ ->
+        :error
     end
   rescue
     _error in [DBConnection.ConnectionError, Postgrex.Error, Ecto.QueryError] -> :error
@@ -330,13 +359,6 @@ defmodule BarkparkWeb.Studio.Desk.CommentsPanel do
     do: CommentState.publish(id, state, target, opts)
 
   defp update_state(_, _, _, _, _), do: :error
-
-  defp current_comment(id, type, dataset, opts) do
-    case Content.get_document(DraftId.draft_id(id), type, dataset, opts) do
-      {:error, :not_found} -> Content.get_document(id, type, dataset, opts)
-      result -> result
-    end
-  end
 
   # ── Helpers ────────────────────────────────────────────────────────────────
 

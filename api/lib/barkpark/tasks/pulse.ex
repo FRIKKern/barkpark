@@ -197,6 +197,8 @@ defmodule Barkpark.Tasks.Pulse do
     new_claim =
       claim
       |> Map.put("epoch", next_epoch)
+      # The lease start survives the pulse, as in `Claim.do_renew`.
+      |> Map.put("claimed_at", Map.get(claim, "claimed_at") || Map.get(claim, "ts_iso"))
       |> Map.put("ts_iso", ts_iso)
       |> Map.put("now", now)
       # WHO wrote this now-line (task-f79e39f4992749a5). A now-line's own

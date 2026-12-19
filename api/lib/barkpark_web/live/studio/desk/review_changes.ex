@@ -312,6 +312,25 @@ defmodule BarkparkWeb.Studio.Desk.ReviewChanges do
     %{from: from, to: to, changes: changes}
   end
 
+  @doc "The same field order, with exact comparisons including empty values and undeclared keys."
+  def publish_fields(before, result, schema) do
+    fields = FieldDiff.fields(schema) |> Enum.map(& &1["name"])
+    old = (before && before.content) || %{}
+    new = result.content || %{}
+    keys = Enum.uniq(fields ++ Enum.sort(Map.keys(old) ++ Map.keys(new)))
+
+    title = if before, do: {:ok, before.title}, else: :error
+
+    rows =
+      for key <- keys, a = Map.fetch(old, key), b = Map.fetch(new, key), a !== b do
+        %{name: if(key == "title", do: "content.title", else: key), before: a, after: b}
+      end
+
+    if title === {:ok, result.title},
+      do: rows,
+      else: [%{name: "title", before: title, after: {:ok, result.title}} | rows]
+  end
+
   defp since_last_publish(revisions) do
     case Enum.split_while(revisions, &(&1.action != "publish")) do
       {drafts, [publish | _]} -> {drafts, publish}
@@ -388,7 +407,7 @@ defmodule BarkparkWeb.Studio.Desk.ReviewChanges do
     assigns = socket.assigns
     revisions = if assigns[:editor_is_draft] == true, do: [], else: read_revisions(socket)
     published = if published_key(assigns), do: read_published(socket)
-    form = assigns[:editor_form] || %{}
+    form = FieldLock.values(assigns[:editor_form], assigns[:editor_doc])
 
     assigns
     |> compare(published, revisions)

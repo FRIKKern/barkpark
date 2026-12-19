@@ -244,29 +244,8 @@ defmodule BarkparkWeb.Studio.Desk.Bulk do
   def handle_event("bulk-clear", %{"pane" => pane}, socket) when is_binary(pane),
     do: {:noreply, stop(socket, pane)}
 
-  def handle_event("bulk-publish", %{"pane" => pane}, socket) do
-    case ready(socket, pane) do
-      nil ->
-        {:noreply, socket}
-
-      state ->
-        case fetch_stored(socket, state) do
-          {:ok, stored} ->
-            plan =
-              for id <- state.ids do
-                case stored[id] do
-                  {true, _published?} -> {id, :write}
-                  {false, true} -> {id, :skipped}
-                  _gone -> {id, :gone}
-                end
-              end
-
-            {:noreply, run(socket, pane, state, :publish, plan, [])}
-
-          :error ->
-            {:noreply, publish_failed(socket)}
-        end
-    end
+  def handle_event("bulk-publish", %{"pane" => pane} = params, socket) do
+    BarkparkWeb.Studio.PublishReview.press(params, socket, "bulk-publish", &publish(&1, pane))
   end
 
   # The dialog's own button, while the dialog is open for this pane.
@@ -348,6 +327,36 @@ defmodule BarkparkWeb.Studio.Desk.Bulk do
 
   def handle_event(_event, _params, socket), do: {:noreply, socket}
 
+  defp publish(socket, pane) do
+    case ready(socket, pane) do
+      nil ->
+        {:noreply, socket}
+
+      state ->
+        case fetch_stored(socket, state) do
+          {:ok, stored} ->
+            plan =
+              for id <- state.ids do
+                case stored[id] do
+                  {true, _published?} -> {id, :write}
+                  {false, true} -> {id, :skipped}
+                  _gone -> {id, :gone}
+                end
+              end
+
+            if socket.assigns[:confirming_publish] do
+              {:noreply, run(socket, pane, state, :publish, plan, [])}
+            else
+              ids = for {id, :write} <- plan, do: id
+              BarkparkWeb.Studio.PublishReview.ask(socket, "bulk-publish", state.type, ids, pane)
+            end
+
+          :error ->
+            {:noreply, publish_failed(socket)}
+        end
+    end
+  end
+
   # The dialog: which of the ticked documents are published (one read), then
   # who refers to each, read in a task while the dialog says it is looking
   # (its buttons wait). None published: nothing to ask and nothing to write.
@@ -368,14 +377,21 @@ defmodule BarkparkWeb.Studio.Desk.Bulk do
         titles = if writer?, do: socket.assigns.doc_titles, else: %{}
         docs = for id <- ids, do: %{id: id, title: titles[id] || id, rows: []}
         reader = %{dataset: dataset, scope: scope}
+        rows_for = refs_fun()
 
         socket
         |> assign(:desk_bulk_confirm, %{pane: pane, docs: docs, checking: true, busy: false})
-        |> start_async({:desk_bulk, {:refs, pane}}, fn -> DocDialog.rows_for(ids, reader) end)
+        |> start_async({:desk_bulk, {:refs, pane}}, fn -> rows_for.(ids, reader) end)
       end
     else
       :error -> ask_failed(socket)
     end
+  end
+
+  # Who refers is `DocDialog.rows_for/2`; a test may hold it through app env
+  # (`:desk_bulk_refs_fun`) to see the dialog before the read lands.
+  defp refs_fun do
+    Application.get_env(:barkpark, :desk_bulk_refs_fun) || (&DocDialog.rows_for/2)
   end
 
   @doc """

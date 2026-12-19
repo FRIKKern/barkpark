@@ -27,9 +27,10 @@ defmodule BarkparkWeb.Studio.Desk.DocClip do
   a top-level field of its schema (never `_id`, `_type`, `_rev` or another
   system key, which no schema field is called), that the form shows and lets
   this editor change (`FieldActions.target/2`: not hidden, not locked by its
-  rule, not read-only for a non-admin). Each is one write through the
-  Studio's own autosave (`EditorHost.write_built/2`), as Review changes'
-  Revert all writes, so the schema's coercion and the save's rules apply.
+  rule, not read-only for a non-admin). They are written together, as one
+  save through the Studio's own autosave (`EditorHost.write_built/2`), so
+  the schema's coercion and the save's rules apply and History gains one
+  revision for the paste (#27096).
 
   The paste names the document of the form it was pressed in
   (`PostIdentity`): one pressed in another document writes nothing. While an
@@ -255,15 +256,14 @@ defmodule BarkparkWeb.Studio.Desk.DocClip do
     if skipped == [], do: {:noreply, socket}, else: skipped(socket, "default", skipped)
   end
 
+  # Every field in one save, so History gains one revision, not one per
+  # field (#27096); each still a step of the document's undo, as TanStack's
+  # paste keeps each edit (`DocUndo.write_built_all/3`).
   defp save(writes, socket) do
-    saved =
-      Enum.reduce(writes, socket, fn {name, _field, value}, acc ->
-        params = %{"doc" => %{name => value}, "_target" => ["doc", name]}
-        # Each field a step of the document's undo, as TanStack's paste
-        # writes each with its own edit (`DocUndo.write_built/2`).
-        {:noreply, acc} = DocUndo.write_built(params, acc)
-        acc
-      end)
+    {:noreply, saved} =
+      writes
+      |> Enum.map(fn {name, _field, value} -> {name, value} end)
+      |> DocUndo.write_built_all(%{}, socket)
 
     if Enum.any?(writes, fn {_name, field, _value} -> field["type"] in @widget_types end),
       do:

@@ -176,4 +176,44 @@ defmodule BarkparkWeb.Studio.DeskPasteUndoTest do
     assert stored(c, to)["name"] == "N2"
     assert stored(c, to)["kind"] == "a"
   end
+
+  # Another editor's save the open desk has not heard of yet: the store
+  # moves, no broadcast reaches the socket, so its copy stays behind.
+  defp moved_unheard!(c, id, changes) do
+    import Ecto.Query
+
+    for doc <- Barkpark.Repo.all(from(d in Barkpark.Content.Document, where: d.type == ^c.type)),
+        Content.published_id(doc.doc_id) == id do
+      doc
+      |> Ecto.Changeset.change(content: Map.merge(doc.content || %{}, changes))
+      |> Barkpark.Repo.update!()
+    end
+  end
+
+  test "Paste document over another editor's text it left as it was: undo keeps theirs", c do
+    from = doc!(c, %{"name" => "B", "count" => 9})
+    source = desk(c, from)
+    render_hook(source, "desk-doc-copy", %{})
+    assert_push_event(source, "desk:doc-copied", %{json: json})
+
+    to = doc!(c, %{"name" => "A", "count" => 1})
+    view = desk(c, to)
+
+    # Another editor wrote "B" into the name; this desk still shows "A".
+    moved_unheard!(c, to, %{"name" => "B"})
+    assert stored(c, to)["name"] == "B"
+
+    render_hook(view, "desk-doc-paste", pressed(view, %{"clip" => json}))
+    assert %{"name" => "B", "count" => 9} = stored(c, to)
+
+    # The paste changed the count only: that is the one step to take back.
+    undo(view)
+    assert stored(c, to)["count"] == 1
+    assert stored(c, to)["name"] == "B"
+
+    # The name was B before the paste and after it: no undo puts back "A".
+    undo(view)
+    undo(view)
+    assert stored(c, to)["name"] == "B"
+  end
 end

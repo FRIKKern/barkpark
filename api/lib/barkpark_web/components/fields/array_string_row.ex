@@ -37,6 +37,11 @@ defmodule BarkparkWeb.Components.Fields.ArrayStringRow do
   attr :readonly, :boolean, default: false
   attr :on_reorder, :string, default: "array_op"
   attr :target, :any, default: nil
+
+  attr :read_doc, :boolean,
+    default: false,
+    doc: "a read-only document's (#26963): the item's menu offers Copy only"
+
   attr :help_id, :string, required: true, doc: "the array's keyboard help, for the handle"
   attr :body, :any, required: true, doc: "the value's input"
   attr :errors, :list, default: []
@@ -45,7 +50,7 @@ defmodule BarkparkWeb.Components.Fields.ArrayStringRow do
   @doc "One string row: handle, input and menu."
   def row(assigns) do
     # `ArrayField` calls this with a plain map, as it calls its own rows.
-    assigns = Map.put_new(assigns, :__changed__, nil)
+    assigns = assigns |> Map.put_new(:__changed__, nil) |> Map.put_new(:read_doc, false)
 
     ~H"""
     <li class="bp-array-row dk-array-row dk-string-row" data-row-index={@idx} data-item-path={@stem}>
@@ -64,7 +69,7 @@ defmodule BarkparkWeb.Components.Fields.ArrayStringRow do
         field={@field}
         path={@path}
         index={@idx}
-        readonly={@readonly}
+        readonly={@readonly or @read_doc}
         on_reorder={@on_reorder}
         target={@target}
         opens_copy={false}

@@ -59,6 +59,11 @@ defmodule BarkparkWeb.Components.Fields.ArrayField do
   attr :plugin_name, :string, default: "core"
   attr :path, :string, default: ""
   attr :readonly, :boolean, default: false
+
+  attr :read_doc, :boolean,
+    default: false,
+    doc: "a read-only document's array (#26963): each item's menu offers Copy only"
+
   # Picker context (tsk-dossier-ref-picker): reference rows mount the same
   # bp-reference-picker / bp-media-picker Web Components the top-level
   # FieldInputs use, so they need the dataset, the scoped-surface URL
@@ -678,9 +683,11 @@ defmodule BarkparkWeb.Components.Fields.ArrayField do
           plugin_name: assigns.plugin_name,
           path: row_path,
           readonly: assigns.readonly,
+          read_doc: Map.get(assigns, :read_doc, false),
           switch_doc: assigns[:switch_doc],
           id_segments: row_id_segments(assigns, row_value, idx, Map.get(assigns, :dup_keys, %{})),
-          target: Map.get(assigns, :target)
+          target: Map.get(assigns, :target),
+          ref_titles: assigns[:ref_titles] || %{}
         })
 
       "codelist" ->
@@ -810,6 +817,7 @@ defmodule BarkparkWeb.Components.Fields.ArrayField do
       plugin_name: assigns.plugin_name,
       path: "#{assigns.path}[#{idx}]",
       readonly: assigns.readonly,
+      read_doc: Map.get(assigns, :read_doc, false),
       bare: true,
       # Picker context for reference / image subfields inside the row
       # (Gyldendal parity E1.6) — a scoped workspace's picker must
@@ -822,7 +830,8 @@ defmodule BarkparkWeb.Components.Fields.ArrayField do
       id_segments: row_id_segments(assigns, row_value, idx, Map.get(assigns, :dup_keys, %{})),
       row_mounts: assigns[:row_mounts] || %{},
       on_reorder: assigns[:on_reorder] || "array_op",
-      target: assigns[:target]
+      target: assigns[:target],
+      ref_titles: assigns[:ref_titles] || %{}
     })
   end
 
@@ -844,6 +853,8 @@ defmodule BarkparkWeb.Components.Fields.ArrayField do
       preview: item_preview(item, row_value, preview_ctx(assigns)),
       finding: row_findings?(assigns, idx),
       readonly: assigns.readonly,
+      read_doc: Map.get(assigns, :read_doc, false),
+      types: (assigns[:typing] || %{})[:types],
       on_reorder: assigns.on_reorder,
       target: assigns.target,
       help_id: help_id(assigns),
@@ -863,6 +874,7 @@ defmodule BarkparkWeb.Components.Fields.ArrayField do
       field: assigns.field.name,
       path: assigns.path,
       readonly: assigns.readonly,
+      read_doc: Map.get(assigns, :read_doc, false),
       on_reorder: assigns.on_reorder,
       target: assigns.target,
       help_id: help_id(assigns),
@@ -898,6 +910,7 @@ defmodule BarkparkWeb.Components.Fields.ArrayField do
       types: ref_types(item),
       search: if(value == "", do: render_element(assigns, row_value, idx)),
       readonly: assigns.readonly,
+      read_doc: Map.get(assigns, :read_doc, false),
       on_reorder: assigns.on_reorder,
       phx_target: assigns.target,
       help_id: help_id(assigns),

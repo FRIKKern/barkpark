@@ -472,7 +472,13 @@ defmodule BarkparkWeb.BulldocsLiveTest do
           owner_ctx
         )
 
-      {:ok, _} = Content.publish_document(@ub_hidden, "hidden_value_user", dataset, owner_ctx)
+      {:ok, _} =
+        BarkparkWeb.PublishReviewTestHelpers.publish_document(
+          @ub_hidden,
+          "hidden_value_user",
+          dataset,
+          owner_ctx
+        )
 
       Content.add_edges(
         [

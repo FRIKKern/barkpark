@@ -106,7 +106,9 @@ async function lifecycleMutation(
  * Copies `drafts.{id}` → `{id}` and deletes the draft in one Phoenix transaction.
  * Returns the resulting {@link MutateResult} with `operation: 'publish'`, plus
  * any publish-wall `warnings` the write raised (see {@link onlyResult}).
- * Prefer `client.publish(id, type)`. `opts` forwards retry / idempotencyKey /
+ * This identity-only helper receives HTTP 428 for stored drafts on servers
+ * requiring approval. Use Studio or the review and confirmation requests in
+ * docs/contracts/publish-approval.md. `opts` forwards retry / idempotencyKey /
  * timeoutMs to the write request, just like the transaction commit path.
  */
 export async function publishDoc(

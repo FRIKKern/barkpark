@@ -49,7 +49,11 @@ defmodule BarkparkWeb.Studio.DeskBulkRunSlugInUseTest do
     draft!(c.type, free, "brsu-free-#{c.n}")
 
     plan = for id <- [ours, free], do: {id, :write}
-    work = BulkRun.work(c.socket, "desk-pane-1-test", %{type: c.type}, :publish, plan, [])
+
+    socket =
+      BarkparkWeb.PublishReviewTestHelpers.approved_bulk_socket(c.socket, c.type, [ours, free])
+
+    work = BulkRun.work(socket, "desk-pane-1-test", %{type: c.type}, :publish, plan, [])
 
     assert {:publish, outcomes, written} = work.()
     assert outcomes == [{:failed, "Slug: Slug is already in use"}, :done]
@@ -76,6 +80,8 @@ defmodule BarkparkWeb.Studio.DeskBulkRunSlugInUseTest do
     draft!(c.type, ours, "brsu-free-#{c.n}")
 
     # Another tab saves the taken slug right after the slug check answers.
+    socket = BarkparkWeb.PublishReviewTestHelpers.approved_bulk_socket(c.socket, c.type, [ours])
+
     race_after_slug_check(fn ->
       {:ok, _} =
         Content.upsert_document(
@@ -86,7 +92,7 @@ defmodule BarkparkWeb.Studio.DeskBulkRunSlugInUseTest do
     end)
 
     work =
-      BulkRun.work(c.socket, "desk-pane-1-test", %{type: c.type}, :publish, [{ours, :write}], [])
+      BulkRun.work(socket, "desk-pane-1-test", %{type: c.type}, :publish, [{ours, :write}], [])
 
     assert {:publish, [outcome], []} = work.()
     assert outcome == {:failed, "The document changed since you loaded it — reload and retry."}

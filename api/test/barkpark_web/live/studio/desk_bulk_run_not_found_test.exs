@@ -39,7 +39,13 @@ defmodule BarkparkWeb.Studio.DeskBulkRunNotFoundTest do
   # The run as the desk starts it: every planned row is to be written.
   defp prepare(c, action, ids) do
     plan = for id <- ids, do: {id, :write}
-    BulkRun.work(c.socket, "desk-pane-1-test", %{type: c.type}, action, plan, [])
+
+    socket =
+      if action == :publish,
+        do: BarkparkWeb.PublishReviewTestHelpers.approved_bulk_socket(c.socket, c.type, ids),
+        else: c.socket
+
+    BulkRun.work(socket, "desk-pane-1-test", %{type: c.type}, action, plan, [])
   end
 
   test "another writer publishes a ticked draft after planning and it counts as no changes", c do

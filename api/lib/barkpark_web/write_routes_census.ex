@@ -22,6 +22,7 @@ defmodule BarkparkWeb.WriteRoutesCensus do
 
   # Handler, operations, effect, caller, mode. Every entry needs an explicit rule.
   @rules [
+    {Web.MutateController, [:review], :review_publication, :writer, :read},
     {Web.MutateController, [:mutate], :document_mutation_batch, :writer, :write},
     {Web.SanityActionsController, [:create], :document_action_batch, :writer, :write},
     {Web.DocumentOpsController, [:apply_op], :document_block_batch, :writer, :revision},

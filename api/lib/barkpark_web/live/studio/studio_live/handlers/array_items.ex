@@ -319,7 +319,13 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.ArrayItems do
       answer =
         field
         |> Map.put("name", name)
-        |> FieldClip.item_copy(Enum.at(list, idx), idx, id, socket.assigns[:editor_type])
+        |> FieldClip.item_copy(
+          Enum.at(list, idx),
+          idx,
+          id,
+          socket.assigns[:editor_type],
+          segments(form, path)
+        )
         |> Map.put(:field, echo)
 
       {:noreply, push_event(socket, @copied, answer)}
@@ -329,6 +335,28 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.ArrayItems do
   end
 
   def copy_for_viewer(_params, socket, _viewer), do: {:noreply, socket}
+
+  # The array's path as Sanity's segments (#26963): `["seo", "links"]`, not
+  # `"seo.links"`; a parent item named by its `_key` where it has one, as
+  # Sanity names it, else by its place.
+  defp segments(form, path), do: segments(form, path, [])
+
+  defp segments(_at, [], acc), do: Enum.reverse(acc)
+
+  defp segments(at, [i | rest], acc) when is_integer(i) do
+    row = if is_list(at), do: Enum.at(at, i)
+
+    step =
+      case row do
+        %{"_key" => key} when is_binary(key) and key != "" -> %{"_key" => key}
+        _ -> i
+      end
+
+    segments(row, rest, [step | acc])
+  end
+
+  defp segments(at, [name | rest], acc),
+    do: segments(if(is_map(at), do: Map.get(at, name)), rest, [name | acc])
 
   # The item Copy names: by its `_key` in a keyed list, as Remove and
   # Duplicate name theirs (`Fields.press_idx/5`), so a peer's insert above it

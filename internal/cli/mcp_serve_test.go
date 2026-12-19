@@ -559,15 +559,15 @@ func TestMCPTaskCreateWeightedTags(t *testing.T) {
 // the receipt carries {id, status:"published", warnings:[…]} with the advisory
 // intact — the publish body's warnings preferred over the create body's.
 func TestMCPTaskCreateSurfacesWarnings(t *testing.T) {
+	fixedTaskBirthID(t, "task-1")
 	ts := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, req *http.Request) {
 		if strings.Contains(req.URL.Path, "/v1/data/mutate") {
-			b, _ := io.ReadAll(req.Body)
-			if strings.Contains(string(b), `"publish"`) {
-				io.WriteString(rw, `{"results":[{"id":"task-1"}],"warnings":[`+
-					`{"code":"label_norm","severity":"advisory","message":"tags: advisory norm is 2–4"}]}`)
-				return
+			var body struct{ Mutations []map[string]json.RawMessage }
+			if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
+				t.Error(err)
 			}
-			io.WriteString(rw, `{"results":[{"id":"drafts.task-1"}]}`)
+			assertTaskBatch(t, body.Mutations, "task-1")
+			io.WriteString(rw, `{"results":[{"id":"drafts.task-1"},{"id":"task-1","document":{"_draft":false,"lifecycle_status":"open"}}],"warnings":[{"code":"label_norm","severity":"advisory","message":"tags: advisory norm is 2–4"}]}`)
 			return
 		}
 		rw.WriteHeader(http.StatusNotFound)

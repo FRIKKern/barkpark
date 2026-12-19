@@ -150,6 +150,14 @@ defmodule BarkparkWeb.Contract.RouterManifestDriftTest do
     # that only that server holds. `bp login` signs in through Cloud already.
     {"POST", "/v1/auth/login-tickets/exchange"} =>
       "external Studio's server-side ticket exchange — needs the Studio's PKCE verifier, not a CLI verb",
+    # ── Studio publish-review ceremony (task-dfacab92c5ceadbf) ─────────────
+    # Interactive two-step publish approval: Studio posts here to compute the
+    # full-document diff and mint a short-lived, publisher-bound approval token
+    # that is immediately echoed back to /v1/data/mutate/:dataset after the
+    # human confirms the diff in the UI. It is a UI confirmation handshake,
+    # not a standalone CLI verb.
+    {"POST", "/v1/data/publish-review/:*"} =>
+      "interactive Studio publish-review handshake — mints a short-lived approval token for /v1/data/mutate, not a CLI verb",
     # ── Deploy-flip SSE retire hook (task-2bcada0faa01ebb2) ─────────────────
     # deploy/instance-deploy.sh POSTs here, on the RETIRING slot's own port
     # (never through Caddy), right after a blue/green Caddy flip lands — so

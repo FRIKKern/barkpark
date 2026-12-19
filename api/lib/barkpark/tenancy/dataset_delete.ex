@@ -90,7 +90,7 @@ defmodule Barkpark.Tenancy.DatasetDelete do
   @protected_slug "production"
   @contended_attempts 5
 
-  @project_keyed ~w(access_grants document_proposals preview_links scheduled_publishes share_links)
+  @project_keyed ~w(access_grants document_proposals publish_approvals preview_links scheduled_publishes share_links)
   @workspace_keyed ~w(github_sync_conflicts sync_cursors sync_dead_letters
                       sync_push_conflicts sync_push_cursors sync_push_doc_revs user_prefs)
   @scope_keyed %{"data_keys" => "dataset:", "search_surface_config" => ""}

@@ -30,6 +30,9 @@ defmodule Barkpark.Content.Errors do
     "cors_forbidden" =>
       "Add this origin to the dataset's allowed origins, or call from a server-side token instead.",
     "csrf_required" => "Add the x-requested-with header to cookie-authenticated mutations.",
+    "publish_approval_required" =>
+      "Show the full publish review and ask the publisher to confirm.",
+    "publish_review_stale" => "Request a fresh review and confirm the current changes.",
     "rev_mismatch" => "Re-fetch the document, then retry with its current _rev in ifRevisionID.",
     "precondition_failed" =>
       "Re-fetch the document and retry with the current revision — it changed under you.",
@@ -859,6 +862,12 @@ defmodule Barkpark.Content.Errors do
       message: "cookie-authenticated mutation requires the x-requested-with header",
       status: 403
     }
+
+  defp build({:error, :publish_approval_required}),
+    do: Barkpark.Content.PublishApproval.error(:publish_approval_required)
+
+  defp build({:error, :publish_review_stale}),
+    do: Barkpark.Content.PublishApproval.error(:publish_review_stale)
 
   defp build({:error, :rev_mismatch}),
     do: %{code: "rev_mismatch", message: "document was modified by another writer", status: 409}
@@ -1932,12 +1941,10 @@ defmodule Barkpark.Content.Errors do
   # `:forbidden_membership`) — so the arm's hint wins.
   defp put_hint(%{hint: hint} = env) when is_binary(hint) and hint != "", do: env
 
-  defp put_hint(env) do
-    case @hints[env.code] do
-      nil -> env
-      hint -> Map.put(env, :hint, hint)
-    end
-  end
+  defp put_hint(%{code: code} = env) when is_map_key(@hints, code),
+    do: Map.put(env, :hint, @hints[code])
+
+  defp put_hint(env), do: env
 
   defp put_request_id(env, conn) do
     case request_id(conn) do
@@ -1948,22 +1955,19 @@ defmodule Barkpark.Content.Errors do
 
   defp request_id(conn) do
     case Logger.metadata()[:request_id] do
-      id when is_binary(id) and id != "" ->
-        id
-
-      _ ->
-        case conn do
-          %Plug.Conn{} ->
-            case Plug.Conn.get_resp_header(conn, "x-request-id") do
-              [id | _] when is_binary(id) and id != "" -> id
-              _ -> nil
-            end
-
-          _ ->
-            nil
-        end
+      id when is_binary(id) and id != "" -> id
+      _ -> response_id(conn)
     end
   end
+
+  defp response_id(%Plug.Conn{} = conn) do
+    case Plug.Conn.get_resp_header(conn, "x-request-id") do
+      [id | _] when is_binary(id) and id != "" -> id
+      _ -> nil
+    end
+  end
+
+  defp response_id(_), do: nil
 
   # Owner ruling #39: one document over the configured size cap. 413 (the
   # request is too large for this door), named so a client can tell it from

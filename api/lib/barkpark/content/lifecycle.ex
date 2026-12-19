@@ -47,6 +47,7 @@ defmodule Barkpark.Content.Lifecycle do
     EmptyListMembers,
     InsertOnly,
     PrePublishFences,
+    PublishApproval,
     ReferenceIntegrity,
     Sheets,
     StrengthenOnPublish,
@@ -88,6 +89,7 @@ defmodule Barkpark.Content.Lifecycle do
   `opts` accepts `:source` and `:user_id` for lifecycle-hook context.
   `:implicit_patch` uses the patch writer's schema verdict, including dataset enforcement.
   `:api_shape_checks` also checks URL and legacy flat number fields on explicit API publishes.
+  `:publish_approval` confirms the full signed review for a caller publishing a stored draft.
   `:expected_draft_rev` publishes only a draft at that rev; any other rev is a
   `{:rev_mismatch, _}` (412) and nothing is written. `nil` or `""` checks nothing.
   Fires `:before_publish` (halt-capable) and `:after_publish` (async).
@@ -99,6 +101,37 @@ defmodule Barkpark.Content.Lifecycle do
         do_publish_document(published_doc_id, type, dataset, opts)
       end)
     end
+  end
+
+  # Studio names an initially generated tag on first publication. Lock both
+  # identities and retire the approved source only if its destination commits.
+  def publish_named_tag(id, name, dataset, opts) do
+    publish_atomically(fn ->
+      with {:ok, {ws, _}} <- WriteScope.resolve_write_scope(opts),
+           :ok <- InsertOnly.lock!(id, dataset, ws),
+           :ok <- InsertOnly.lock!(name, dataset, ws),
+           {:ok, draft} <-
+             Content.get_document(
+               DraftId.draft_id(id),
+               "tag",
+               dataset,
+               [for_update: true] ++ opts
+             ),
+           true <- is_nil(read_incumbent(id, "tag", dataset, opts)),
+           {:ok, checked} <- PublishApproval.check(draft, nil, [name_tag: true] ++ opts),
+           true <- match?(%{public_id: ^name}, checked[:reviewed]),
+           attrs = %{"doc_id" => name, "title" => draft.title, "content" => draft.content},
+           insert = [insert_only: true, implicit_patch: true] ++ opts,
+           {:ok, built} <- Writer.build_document("tag", attrs, dataset, insert),
+           {:ok, published} <- publish_built_draft(%{built | id: nil}, "tag", dataset, insert),
+           {:ok, _} <- discard_draft(id, "tag", dataset, [expected_rev: draft.rev] ++ opts) do
+        PublishApproval.record!(draft, nil, published, checked)
+        {:ok, published}
+      else
+        false -> {:error, :publish_review_stale}
+        other -> other
+      end
+    end)
   end
 
   @doc false
@@ -289,13 +322,32 @@ defmodule Barkpark.Content.Lifecycle do
     # `_weak` + `_strengthenOnPublish`; it turns strong here when the target
     # now has a published version, so the gates and the published row see the
     # strong form (task-3fa8b7a435a9ed83).
-    with {:ok, draft} <- prepare_paper_render_shapes(draft, type),
+    with {:ok, opts} <- review_stored(draft, published, opts),
+         {:ok, draft} <- Content.CommentState.project(draft, opts),
+         {:ok, draft} <- prepare_paper_render_shapes(draft, type),
          original = draft,
          draft = StrengthenOnPublish.strengthen(draft, dataset, opts),
          :ok <- ensure_bound_title_agrees(draft),
          {:ok, schema} <- check_publish_list_members(draft, type, dataset, opts),
          :ok <- PrePublishFences.run(fences, :door, [type, draft, published, opts]) do
       publish_after_gate(draft, pid, type, dataset, opts, published, fences, schema, original)
+    end
+  end
+
+  defp review_stored(draft, published, opts) do
+    if opts[:built_draft], do: {:ok, opts}, else: PublishApproval.check(draft, published, opts)
+  end
+
+  @doc "The candidate values, including the same derived fields as the publish write."
+  def public_result(draft, base, opts) do
+    with {:ok, draft} <- Content.CommentState.project(draft, opts),
+         {:ok, normalized} <- prepare_paper_render_shapes(draft, draft.type) do
+      candidate = StrengthenOnPublish.strengthen(normalized, draft.dataset, opts)
+      content = AuthoringWall.stamp_main_tag(candidate.content, draft.type)
+      attrs = %{"content" => content}
+      attrs = if base, do: merge_published_content(attrs, base, draft.type, opts), else: attrs
+      attrs = Barkpark.Content.Envelope.drop_reserved_from_content(attrs)
+      {:ok, %{candidate | content: attrs["content"]}}
     end
   end
 
@@ -691,13 +743,17 @@ defmodule Barkpark.Content.Lifecycle do
                       {insert_published_if_missing(pid, type, dataset, pub_attrs, opts), nil}
                     else
                       # Keep the two-row lock order used by unpublish.
-                      :ok = lock_draft_row(draft, opts)
+                      locked = lock_draft_row(draft, opts)
 
-                      case Content.get_document(pid, type, dataset, opts) do
+                      read_opts = if opts[:reviewed], do: [for_update: true] ++ opts, else: opts
+
+                      case Content.get_document(pid, type, dataset, read_opts) do
                         {:ok, existing} ->
                           existing = lock_published_row(existing, type)
                           :ok = run_in_transaction_fences(fences, type, existing, pub_attrs, opts)
                           pub_attrs = merge_published_content(pub_attrs, existing, type, opts)
+
+                          PublishApproval.verify_locked!(locked, existing, pub_attrs, opts)
 
                           {existing |> Document.changeset(pub_attrs) |> Repo.update(),
                            existing.rev}
@@ -707,6 +763,7 @@ defmodule Barkpark.Content.Lifecycle do
                                Keyword.has_key?(opts, :share_link_update_rev),
                              do: Repo.rollback(:not_found)
 
+                          PublishApproval.verify_locked!(locked, nil, pub_attrs, opts)
                           {%Document{} |> Document.changeset(pub_attrs) |> Repo.insert(), nil}
                       end
                     end
@@ -719,6 +776,7 @@ defmodule Barkpark.Content.Lifecycle do
                       Repo.rollback(reason)
 
                     {:ok, published} ->
+                      PublishApproval.record!(draft, prev_pub_rev, published, opts)
                       # Rev-fenced: if a concurrent write bumped the draft since
                       # the read above, delete nothing and surface a rev_mismatch
                       # (412) instead of destroying the newer edit. A vanished
@@ -987,8 +1045,8 @@ defmodule Barkpark.Content.Lifecycle do
     expected = Keyword.get(opts, :expected_draft_rev)
 
     cond do
-      lock_row(draft) ->
-        :ok
+      locked = lock_row(draft) ->
+        locked
 
       Keyword.get(opts, :built_draft, false) ->
         :ok

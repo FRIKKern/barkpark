@@ -8,10 +8,12 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Doc do
   use Gettext, backend: BarkparkWeb.Gettext
 
   alias Barkpark.Content
-  alias Barkpark.Content.{TypeShape, Validation, Writer}
+  alias Barkpark.Content.{TypeShape, Validation}
   alias Barkpark.Plugins.Sheets.Session
+  alias BarkparkWeb.Studio.PublishReview
   alias BarkparkWeb.ScopeHelpers
   alias BarkparkWeb.Studio.SheetGrid.GridData
+  alias BarkparkWeb.Studio.StudioLive.RefusedSave
   alias BarkparkWeb.Studio.StudioLive.Shared
   alias BarkparkWeb.Studio.StudioLive.Shared.Paper
 
@@ -74,6 +76,8 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Doc do
 
       socket = assign(socket, validation_warnings: warns)
 
+      confirming = socket.assigns[:confirming_publish]
+
       case errs do
         errs when errs != %{} ->
           {:noreply,
@@ -81,9 +85,9 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Doc do
            |> assign(validation_errors: errs)
            |> put_flash(:error, gettext("Fix validation errors before publishing"))}
 
-        _ when type == "tag" ->
+        _ when type == "tag" and is_map(confirming) ->
           if generated_unpublished_tag?(doc, socket),
-            do: publish_tag_under_name(socket, doc, title, content),
+            do: publish_tag_under_name(socket, doc, title),
             else: publish_open_doc(socket)
 
         _ ->
@@ -119,9 +123,11 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Doc do
   defp row_append(list, msg) when is_list(list), do: list ++ [msg]
   defp row_append(%{} = map, msg), do: Map.update(map, :__self__, [msg], &(&1 ++ [msg]))
 
-  defp publish_open_doc(socket) do
-    opts = Shared.hook_opts(socket)
+  defp publish_open_doc(%{assigns: %{confirming_publish: approvals}} = socket)
+       when is_map(approvals) do
+    opts = PublishReview.opts(socket, socket.assigns.editor_doc.doc_id, Shared.hook_opts(socket))
     previous_rev = socket.assigns[:editor_doc] && socket.assigns.editor_doc.rev
+    held = held(socket)
 
     {:noreply, socket} =
       Shared.do_action(
@@ -145,8 +151,55 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Doc do
     # open editors, or their next edit pauses for review.
     {:noreply,
      socket
+     |> keep_held(held)
      |> Paper.push_document_revision(previous_rev)
      |> focus_header_after_publish(previous_rev)}
+  end
+
+  defp publish_open_doc(socket) do
+    PublishReview.ask(socket, "publish", socket.assigns.editor_type, [
+      socket.assigns.editor_doc.doc_id
+    ])
+  end
+
+  # Publish takes the stored value and draws the form again from the store. A
+  # held field (refused by the store, `RefusedSave`, or typing held over
+  # another editor's save, `editor_unsaved_keys`) keeps the text typed there,
+  # still not saved, as when publish was pressed (#26163).
+  defp held(socket) do
+    unsaved = socket.assigns[:editor_unsaved_keys] || MapSet.new()
+    keys = Enum.uniq(MapSet.to_list(unsaved) ++ RefusedSave.keys(socket))
+
+    {socket.assigns.editor_doc.doc_id, unsaved,
+     Map.take(socket.assigns[:editor_form] || %{}, keys)}
+  end
+
+  defp keep_held(socket, {_id, _unsaved, values}) when values == %{}, do: socket
+
+  defp keep_held(socket, {id, unsaved, values}) do
+    case socket.assigns[:editor_doc] do
+      %{doc_id: now} when is_binary(now) ->
+        if Content.published_id(now) == Content.published_id(id),
+          do:
+            assign(socket,
+              editor_form: Map.merge(socket.assigns[:editor_form] || %{}, values),
+              editor_unsaved_keys:
+                MapSet.union(socket.assigns[:editor_unsaved_keys] || MapSet.new(), unsaved),
+              editor_dirty: true
+            ),
+          else: socket
+
+      _ ->
+        socket
+    end
+  end
+
+  # Unpublish draws the form again from the store too; a held field keeps its
+  # typed text there as well (#26163).
+  defp unpublish_keeping_held(socket, force?) do
+    held = held(socket)
+    {:noreply, socket} = Shared.do_unpublish(socket, force?)
+    {:noreply, keep_held(socket, held)}
   end
 
   # The patch after a publish swaps Publish for Unpublish, and the focus left
@@ -218,7 +271,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Doc do
       )
   end
 
-  defp publish_tag_under_name(socket, doc, title, content) do
+  defp publish_tag_under_name(socket, doc, title) do
     dataset = socket.assigns.dataset
     opts = Shared.hook_opts(socket)
     pub_id = Content.published_id(doc.doc_id)
@@ -240,16 +293,10 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Doc do
         tag_name_taken(socket, name)
 
       true ->
-        attrs = %{"doc_id" => name, "title" => title, "content" => content}
-        publish_opts = [insert_only: true] ++ opts
-
-        result =
-          Content.write_and_publish(name, "tag", dataset, publish_opts, fn ->
-            Writer.build_document("tag", attrs, dataset, publish_opts)
-          end)
+        opts = PublishReview.opts(socket, pub_id, opts)
+        result = Content.Lifecycle.publish_named_tag(pub_id, name, dataset, opts)
 
         with {:ok, _published} <- result do
-          _ = Content.discard_draft(pub_id, "tag", dataset, opts)
           path = rekeyed_path(socket.assigns.nav_path, pub_id, name)
 
           {:noreply,
@@ -262,6 +309,16 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Doc do
            )
            |> push_patch(to: Shared.studio_path(socket, path, dataset))}
         else
+          {:error, :publish_review_stale} ->
+            socket
+            |> put_flash(
+              :error,
+              gettext(
+                "The draft or published version changed. Review changes again before publishing."
+              )
+            )
+            |> PublishReview.ask("publish", "tag", [pub_id])
+
           {:error, {:draft_twin_exists, _}} ->
             tag_name_taken(socket, name)
 
@@ -327,7 +384,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Doc do
       # dialog, `Desk.UnpublishDialog`). The Studio asks only when another
       # document refers to this one.
       if refs == [] and not desk?(socket) do
-        Shared.do_unpublish(socket)
+        unpublish_keeping_held(socket, false)
       else
         {:noreply, assign(socket, show_unpublish_guard: true, unpublish_refs: refs)}
       end
@@ -383,7 +440,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Doc do
 
           socket
           |> assign(show_unpublish_guard: false, unpublish_refs: [])
-          |> Shared.do_unpublish(force?)
+          |> unpublish_keeping_held(force?)
       end
     else
       {:noreply, assign(socket, show_unpublish_guard: false, unpublish_refs: [])}

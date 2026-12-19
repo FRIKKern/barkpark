@@ -57,6 +57,7 @@ defmodule Barkpark.Content.LifecycleDoorCensusTest do
     {"Content", :delete_document} => 3,
     {"Content", :apply_mutations} => 2,
     {"Lifecycle", :publish_document} => 3,
+    {"Lifecycle", :publish_named_tag} => 3,
     {"Lifecycle", :write_and_publish} => 3,
     {"Lifecycle", :publish_built_draft} => 3,
     {"Lifecycle", :unpublish_document} => 3,
@@ -79,7 +80,7 @@ defmodule Barkpark.Content.LifecycleDoorCensusTest do
     "barkpark/content/papers/value_writeback.ex writeback/6 → apply_mutations" => :caller,
     "barkpark/content/papers/value_writeback.ex writeback/6 → publish_with_patch" => :caller,
     "barkpark/content/proposal_service.ex patch/6 → apply_mutations" => :caller,
-    "barkpark/content/proposal_service.ex publish_approved/2 → apply_mutations" => :caller,
+    "barkpark/content/proposal_service.ex publish_approved/3 → apply_mutations" => :caller,
     "barkpark/content/scheduled_publishes.ex execute/1 → publish_document" => :caller,
     "barkpark/media/storage/collections.ex create_folder/3 → apply_mutations" => :caller,
     "barkpark/plugins/media/assets.ex delete_for_blob/3 → delete_document" => :caller,
@@ -108,14 +109,15 @@ defmodule Barkpark.Content.LifecycleDoorCensusTest do
     "barkpark_web/live/studio/desk/comment_actions.ex update/4 → update" => :caller,
     "barkpark_web/live/studio/desk/comment_actions.ex delete/3 → apply_mutations" => :caller,
     "barkpark_web/live/studio/desk/comments_panel.ex state/2 → update_state" => :caller,
-    "barkpark_web/live/studio/desk/comments_panel.ex update_state/5 → apply_mutations" => :caller,
+    "barkpark_web/live/studio/desk/comments_panel.ex update_state/5 → publish_document" =>
+      :caller,
     "barkpark_web/live/studio/desk/comments_panel.ex update_state/5 → publish" => :caller,
     "barkpark_web/live/studio/desk/field_comments.ex post/2 → apply_mutations" => :caller,
     "barkpark_web/live/studio/desk/task_create.ex file/3 → write" => :caller,
     "barkpark_web/live/studio/desk/task_create.ex write/4 → apply_mutations" => :caller,
     "barkpark_web/live/studio/studio_live/handlers/doc.ex publish_open_doc/1 → publish_document" =>
       :caller,
-    "barkpark_web/live/studio/studio_live/handlers/doc.ex publish_tag_under_name/4 → write_and_publish" =>
+    "barkpark_web/live/studio/studio_live/handlers/doc.ex publish_tag_under_name/3 → publish_named_tag" =>
       :caller,
     "barkpark_web/live/studio/studio_live/handlers/paper.ex valueref_writeback/2 → writeback" =>
       :caller,
@@ -192,8 +194,7 @@ defmodule Barkpark.Content.LifecycleDoorCensusTest do
       {:system,
        "type:session conversation registry: whitelisted, server-stamped fields; no " <>
          "draft layer, and it never rewrites what a seat published"},
-    "barkpark/cycle_fleet.ex materialize_release_paper/1" => {:system, "cycle fleet ledger"},
-    "barkpark/cycle_fleet.ex insert_candidate_revision/2" => {:system, "cycle fleet ledger"},
+    "barkpark/cycle_fleet.ex materialize_paper_locked/1" => {:system, "cycle fleet ledger"},
     "barkpark/cycle_fleet.ex restore_release_document_in_scope/4" =>
       {:system, "cycle fleet ledger"},
     "barkpark/tasks/internal.ex admitted_fenced_content_write/4" =>

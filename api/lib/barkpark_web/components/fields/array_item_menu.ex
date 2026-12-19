@@ -20,6 +20,14 @@ defmodule BarkparkWeb.Components.Fields.ArrayItemMenu do
   string row's input takes the caret instead; a string's Duplicate opens
   nothing, `opens_copy`).
 
+  A TYPED ARRAY (`types`, `ArrayField.member_typing/1`, #26961): with two
+  or more item types, Add item before and Add item after open a menu of the
+  types, nested in the item's menu, as the array's Add item does
+  (`add_menu/1`); the type chosen sends the same `insert_row` with its
+  `kind`, so the new item is of that type, at that place, and opens. With
+  one type there is nothing to choose: the add stays a direct press and
+  sends that type's `kind`.
+
   Copy writes nothing: it sends `desk-item-copy`, naming the item by its
   `_key` too (a peer's insert above it moves its index), and the server answers
   with the item as a clipboard item, as a field's Copy field is answered
@@ -27,6 +35,13 @@ defmodule BarkparkWeb.Components.Fields.ArrayItemMenu do
   reads for that (`data-desk-field`, `data-desk-copy-failed`), and the item
   carries `data-desk-field-copy`, so the clipboard write starts in the click
   as it does for a field.
+
+  A READ-ONLY DOCUMENT (`readonly`, or the desk's published version, an old
+  revision or a viewer, `Desk.ReadonlyFields`) keeps the menu with Copy only:
+  a read stays reachable, and no write is drawn. Those fields sit in a
+  disabled fieldset, where no button can be pressed, so the "…" there is a
+  `role="button"` span and Copy a `role="menuitem"` div; `bp-desk-array-menu.js`
+  opens and closes that menu (`data-desk-item-menu-opener`).
   """
   use Phoenix.Component
   use Gettext, backend: BarkparkWeb.Gettext
@@ -56,6 +71,11 @@ defmodule BarkparkWeb.Components.Fields.ArrayItemMenu do
     default: true,
     doc: "whether Duplicate opens the copy (an object item's dialog); a string's copy does not"
 
+  attr :types, :list,
+    default: nil,
+    doc:
+      "`%{value, title}` of each item type of a typed array (`ArrayField.member_typing/1`): the two adds then ask for the type (#26961)"
+
   @doc "The item's \"…\" button and its menu."
   def menu(assigns) do
     assigns =
@@ -65,7 +85,16 @@ defmodule BarkparkWeb.Components.Fields.ArrayItemMenu do
       )
 
     ~H"""
-    <div class="dk-item-actions">
+    <.read_menu
+      :if={@readonly}
+      button_id={@button_id}
+      menu_id={@menu_id}
+      field={@field}
+      path={@path}
+      index={@index}
+      key={@key}
+    />
+    <div :if={!@readonly} class="dk-item-actions">
       <button
         type="button"
         id={@button_id}
@@ -76,7 +105,6 @@ defmodule BarkparkWeb.Components.Fields.ArrayItemMenu do
         aria-label={gettext("Item actions")}
         data-tip={gettext("Show more")}
         data-tip-side="right"
-        disabled={@readonly}
         phx-mounted={JS.ignore_attributes(["aria-expanded", "style"])}
       ><BarkparkWeb.Icons.desk_icon name="ellipsis-horizontal" size={21} /></button>
       <div
@@ -136,39 +164,174 @@ defmodule BarkparkWeb.Components.Fields.ArrayItemMenu do
           disabled={!@duplicable}
           data-desk-item-action="duplicate"
         >{gettext("Duplicate")}</Menu.item>
-        <Menu.item
+        <.add
+          :for={{at, place} <- [{@index, "before"}, {@index + 1, "after"}]}
+          stem={@stem}
+          menu_id={@menu_id}
+          place={place}
+          types={@types}
+          field={@field}
+          path={@path}
+          index={at}
+          key={@key}
+          on_reorder={@on_reorder}
+          target={@target}
+        />
+      </div>
+    </div>
+    """
+  end
+
+  attr :stem, :string, required: true
+  attr :menu_id, :string, required: true
+  attr :place, :string, required: true, doc: ~s("before" or "after")
+  attr :types, :list, default: nil
+  attr :field, :string, required: true
+  attr :path, :string, required: true
+  attr :index, :integer, required: true, doc: "where the new item goes"
+  attr :key, :string, default: nil
+  attr :on_reorder, :string, required: true
+  attr :target, :any, default: nil
+
+  # Add item before or after. In a typed array of two or more types
+  # (#26961) it opens a menu of the types, as the array's own Add item does,
+  # and the item added is of the type chosen; a type's press closes both
+  # menus. Otherwise it adds an item at once: of the one type, if the array
+  # has one (`kind`), or an empty item.
+  defp add(assigns) do
+    {kind, submenu} =
+      case assigns.types do
+        [%{value: value}] -> {value, false}
+        [_, _ | _] -> {nil, true}
+        _ -> {nil, false}
+      end
+
+    assigns =
+      assign(assigns,
+        kind: kind,
+        submenu: submenu,
+        opener_id: "#{assigns.stem}-add-#{assigns.place}",
+        types_id: "#{assigns.stem}-add-#{assigns.place}-menu",
+        icon: if(assigns.place == "before", do: "insert-above", else: "insert-below"),
+        label:
+          if(assigns.place == "before",
+            do: gettext("Add item before"),
+            else: gettext("Add item after")
+          )
+      )
+
+    ~H"""
+    <Menu.item
+      :if={!@submenu}
+      role="menuitem"
+      tabindex="-1"
+      icon={@icon}
+      popovertarget={@menu_id}
+      popovertargetaction="hide"
+      phx-click={@on_reorder}
+      phx-target={@target}
+      phx-value-action="insert_row"
+      phx-value-field={@field}
+      phx-value-path={@path}
+      phx-value-index={@index}
+      phx-value-key={@key}
+      phx-value-place={@place == "after" && "after"}
+      phx-value-kind={@kind}
+      phx-value-open="item"
+      data-desk-item-action={"add-" <> @place}
+    >{@label}</Menu.item>
+    <Menu.item
+      :if={@submenu}
+      id={@opener_id}
+      role="menuitem"
+      tabindex="-1"
+      icon={@icon}
+      popovertarget={@types_id}
+      aria-haspopup="menu"
+      aria-expanded="false"
+      phx-mounted={JS.ignore_attributes(["aria-expanded", "style"])}
+      data-desk-item-action={"add-" <> @place}
+    >{@label}</Menu.item>
+    <div
+      :if={@submenu}
+      id={@types_id}
+      popover
+      role="menu"
+      aria-labelledby={@opener_id}
+      class="dk-item-menu dk-menu"
+      data-desk-item-menu
+      data-desk-item-submenu
+    >
+      <Menu.item
+        :for={type <- @types}
+        role="menuitem"
+        tabindex="-1"
+        popovertarget={@menu_id}
+        popovertargetaction="hide"
+        phx-click={@on_reorder}
+        phx-target={@target}
+        phx-value-action="insert_row"
+        phx-value-field={@field}
+        phx-value-path={@path}
+        phx-value-index={@index}
+        phx-value-key={@key}
+        phx-value-place={@place == "after" && "after"}
+        phx-value-kind={type.value}
+        phx-value-open="item"
+        data-desk-item-action={"add-" <> @place <> "-type"}
+      >{type.title}</Menu.item>
+    </div>
+    """
+  end
+
+  attr :button_id, :string, required: true
+  attr :menu_id, :string, required: true
+  attr :field, :string, required: true
+  attr :path, :string, required: true
+  attr :index, :integer, required: true
+  attr :key, :string, default: nil
+
+  # A read-only document's menu: Copy only, drawn of elements a disabled
+  # fieldset leaves pressable (`bp-desk-array-menu.js` opens it).
+  defp read_menu(assigns) do
+    ~H"""
+    <div class="dk-item-actions">
+      <span
+        role="button"
+        tabindex="0"
+        id={@button_id}
+        class="icon-btn dk-item-menu-button"
+        aria-haspopup="menu"
+        aria-expanded="false"
+        aria-controls={@menu_id}
+        aria-label={gettext("Item actions")}
+        data-tip={gettext("Show more")}
+        data-tip-side="right"
+        data-desk-item-menu-opener={@menu_id}
+        phx-mounted={JS.ignore_attributes(["aria-expanded", "style"])}
+      ><BarkparkWeb.Icons.desk_icon name="ellipsis-horizontal" size={21} /></span>
+      <div
+        id={@menu_id}
+        popover
+        role="menu"
+        aria-labelledby={@button_id}
+        class="dk-item-menu dk-menu"
+        data-desk-item-menu
+        data-desk-field={@field}
+        data-desk-copy-failed={gettext("Could not copy to the clipboard")}
+        data-desk-unavailable={gettext("Copy and paste did not load. Reload the page.")}
+      >
+        <div
           role="menuitem"
           tabindex="-1"
-          icon="insert-above"
-          popovertarget={@menu_id}
-          popovertargetaction="hide"
-          phx-click={@on_reorder}
-          phx-target={@target}
-          phx-value-action="insert_row"
-          phx-value-field={@field}
+          class="dk-menu-item"
+          phx-click="desk-item-copy"
           phx-value-path={@path}
           phx-value-index={@index}
           phx-value-key={@key}
-          phx-value-open="item"
-          data-desk-item-action="add-before"
-        >{gettext("Add item before")}</Menu.item>
-        <Menu.item
-          role="menuitem"
-          tabindex="-1"
-          icon="insert-below"
-          popovertarget={@menu_id}
-          popovertargetaction="hide"
-          phx-click={@on_reorder}
-          phx-target={@target}
-          phx-value-action="insert_row"
-          phx-value-field={@field}
-          phx-value-path={@path}
-          phx-value-index={@index + 1}
-          phx-value-key={@key}
-          phx-value-place="after"
-          phx-value-open="item"
-          data-desk-item-action="add-after"
-        >{gettext("Add item after")}</Menu.item>
+          data-desk-field-copy
+          data-desk-item-action="copy"
+        >{gettext("Copy")}<span class="dk-menu-icon" aria-hidden="true"><BarkparkWeb.Icons.desk_icon name="copy" size={21} /></span></div>
       </div>
     </div>
     """

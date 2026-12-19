@@ -86,7 +86,10 @@ defmodule BarkparkWeb.Studio.StudioPaperPublishAffordanceTest do
   end
 
   defp open_paper(conn, slug) do
-    live(conn, scoped_studio("/d/#{@dataset}/studio/paper/#{slug}"))
+    live(
+      with_default_workspace_admin(conn, @dataset),
+      scoped_studio("/d/#{@dataset}/studio/paper/#{slug}")
+    )
   end
 
   defp flash(view, kind) do
@@ -233,7 +236,7 @@ defmodule BarkparkWeb.Studio.StudioPaperPublishAffordanceTest do
       # STEP 1 — publish a bare skeleton: the wall's FIRST refusal is the
       # description (metadata, not content), in the validator's own
       # documentation-grade wording — never a raw error atom.
-      BarkparkWeb.EditorPost.press_on(
+      BarkparkWeb.PublishReviewTestHelpers.publish_on(
         view,
         element(view, ~s(button[data-test-id="paper-publish"]))
       )
@@ -259,7 +262,7 @@ defmodule BarkparkWeb.Studio.StudioPaperPublishAffordanceTest do
         "rationale" => "This tag names the walk's subject precisely."
       })
 
-      BarkparkWeb.EditorPost.press_on(
+      BarkparkWeb.PublishReviewTestHelpers.publish_on(
         view,
         element(view, ~s(button[data-test-id="paper-publish"]))
       )
@@ -282,7 +285,7 @@ defmodule BarkparkWeb.Studio.StudioPaperPublishAffordanceTest do
         "ops" => [%{"op" => "insert-after", "afterId" => "b0", "block" => content_paragraph()}]
       })
 
-      BarkparkWeb.EditorPost.press_on(
+      BarkparkWeb.PublishReviewTestHelpers.publish_on(
         view,
         element(view, ~s(button[data-test-id="paper-publish"]))
       )

@@ -3027,6 +3027,7 @@ defmodule BarkparkWeb.Router do
   scope "/v1/data", BarkparkWeb do
     pipe_through([:api, :require_token, :flat_within_quota, :require_write, :idempotent])
 
+    post("/publish-review/:dataset", MutateController, :review)
     post("/mutate/:dataset", MutateController, :mutate)
     # One PortableDoc block op on any document type: the HTTP twin of the call
     # Studio's block editor makes in-process (docs/contracts/product-era.md).
@@ -4018,6 +4019,7 @@ defmodule BarkparkWeb.Router do
   scope "/w/:workspace_slug/p/:project_slug", BarkparkWeb do
     pipe_through(:scoped_mutate)
 
+    post("/v1/data/publish-review/:dataset", MutateController, :review)
     post("/v1/data/mutate/:dataset", MutateController, :mutate)
     # @sanity/client's writes and client.action() (task-c6cbf346a07ff01e, sanity-mutate.md):
     # Sanity's exact-id semantics; no CORS here (an owner decision, task-5e59bca0170d8eda).
@@ -4296,19 +4298,13 @@ defmodule BarkparkWeb.Router do
     post("/v1/media/:dataset/:id/undo-checkout", V1.MediaController, :undo_checkout)
   end
 
-  # The Media library's "New folder" (task-c09196a99fad3d3a), on the
-  # cookie-aware :scoped_media_mutate rather than :scoped_mutate, which stays
-  # token-only. Its own block, separate from the upload block below.
+  # The Media library's "New folder" (task-c09196a99fad3d3a) uses the
+  # cookie-aware :scoped_media_mutate. Asset upload/update/delete also serve
+  # a :media-edit-token holder (P5). New folder requires member write access.
   scope "/w/:workspace_slug/p/:project_slug", BarkparkWeb do
     pipe_through(:scoped_media_mutate)
 
     post("/v1/media/:dataset/collections", V1.MediaCollectionsController, :create)
-  end
-
-  # Scoped v1 media — asset upload/update/delete. The :scoped_media_mutate
-  # pipeline serves a member (membership) AND a :media-edit-token holder (P5).
-  scope "/w/:workspace_slug/p/:project_slug", BarkparkWeb do
-    pipe_through(:scoped_media_mutate)
 
     post("/v1/media/:dataset/upload", V1.MediaController, :upload)
     post("/v1/media/:dataset/delete-many", V1.MediaController, :delete_many)

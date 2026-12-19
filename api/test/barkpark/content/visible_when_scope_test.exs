@@ -83,24 +83,28 @@ defmodule Barkpark.Content.VisibleWhenScopeTest do
     test "the readOnly write door refuses a change under a non-string condition" do
       ws_id = TenancyFixtures.default_workspace_id!()
       type = "nonstrcond#{System.unique_integer([:positive])}"
+      broken = %{"field" => 1, "operator" => "eq", "value" => "x"}
 
-      {:ok, _} =
-        Content.upsert_schema(
-          %{
-            "name" => type,
-            "title" => "Non-string condition",
-            "fields" => [
-              %{"name" => "title", "type" => "string"},
-              %{
-                "name" => "note",
-                "type" => "string",
-                "readOnly" => %{"field" => 1, "operator" => "eq", "value" => "x"}
-              }
-            ]
-          },
-          "test",
-          workspace_id: ws_id
-        )
+      fields = fn read_only ->
+        [
+          %{"name" => "title", "type" => "string"},
+          %{"name" => "note", "type" => "string", "readOnly" => read_only}
+        ]
+      end
+
+      attrs = %{"name" => type, "title" => "Non-string condition", "fields" => fields.(broken)}
+
+      # A schema save refuses this condition (task-3e869c5cf35966c0), so the
+      # row a save from before that check could have stored is written directly.
+      assert {:error, _} = Content.upsert_schema(attrs, "test", workspace_id: ws_id)
+
+      {:ok, row} =
+        Content.upsert_schema(%{attrs | "fields" => fields.(true)}, "test", workspace_id: ws_id)
+
+      {:ok, _} = row |> Ecto.Changeset.change(fields: fields.(broken)) |> Barkpark.Repo.update()
+
+      assert {:ok, %{fields: [_, %{"readOnly" => ^broken}]}} =
+               Content.resolve_schema(type, "test", workspace_id: ws_id)
 
       opts = [caller_context: %CallerContext{is_admin: false}, workspace_id: ws_id]
 

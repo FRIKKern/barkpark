@@ -267,7 +267,11 @@ defmodule BarkparkWeb.Studio.EditorPanelContainmentTest do
     # window's bottom right. DeskLive draws it at the top of its own markup,
     # never under an `.editor-panel`, and it is a manual popover, so it sits
     # in the top layer, which no containing block reaches.
-    "live/studio/desk/toasts.ex" => 1
+    "live/studio/desk/toasts.ex" => 1,
+    # The explicit publish-review confirmation modal (`PublishReview.modal/1`):
+    # full-viewport scrim (position: fixed; inset: 0) rendered as a top-level
+    # overlay sibling outside `.editor-panel`, like ConfirmModal / DocDialog.
+    "live/studio/publish_review.ex" => 1
   }
 
   # Shipped studio JS that emits `position: fixed` from script. Each MUST portal

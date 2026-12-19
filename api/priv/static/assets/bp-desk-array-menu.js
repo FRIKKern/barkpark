@@ -5,7 +5,9 @@
 // THE ITEM MENU. Each item's "…" is an HTML popover menu. Opened, it is
 // placed by its button, the button says it is expanded, and the first item
 // takes the focus; the arrows, Home and End move between the items, and Tab
-// closes it. Escape and a click outside are the popover's own.
+// closes it. A typed array's add opens a type menu nested in it: ArrowRight
+// opens it, ArrowLeft closes it back to its add, and Tab closes both.
+// Escape and a click outside are the popover's own.
 //
 // THE ITEM DIALOG. The preview opens the item's <dialog> with showModal().
 // Its fields are the form's own inputs (they sit inside the form wherever the
@@ -30,6 +32,7 @@
   var doc = window.document;
   var MENU = "[data-desk-item-menu]";
   var ITEM = '[role="menuitem"]:not([disabled])';
+  var SUBMENU = "[data-desk-item-submenu]";
   var DIALOG = "dialog[data-desk-item-dialog]";
   var FOCUSABLE =
     'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), ' +
@@ -37,6 +40,13 @@
   var opener = null;
 
   // ── The menu ──────────────────────────────────────────────────────────
+
+  // A menu's own items, not those of a menu nested in it.
+  function itemsOf(menu) {
+    return Array.prototype.filter.call(menu.querySelectorAll(ITEM), function (el) {
+      return el.closest(MENU) === menu;
+    });
+  }
 
   function buttonOf(menu) {
     return doc.getElementById(menu.getAttribute("aria-labelledby") || "");
@@ -50,28 +60,138 @@
       var button = buttonOf(menu);
       var open = e.newState === "open";
       if (button) button.setAttribute("aria-expanded", open ? "true" : "false");
+      // A typed array's add asks for the type in a menu nested in the
+      // item's (#26961): it is placed by its own item, under its own anchor
+      // name, so the item's menu stays where it is.
+      if (menu.matches(SUBMENU)) {
+        if (!button) return;
+        if (!open) return button.style.removeProperty("anchor-name");
+        button.style.setProperty("anchor-name", "--dk-item-submenu");
+        var head = itemsOf(menu)[0];
+        if (head) head.focus();
+        return;
+      }
       if (!open) return;
       if (opener && opener !== button) opener.style.removeProperty("anchor-name");
       opener = button;
       if (button) button.style.setProperty("anchor-name", "--dk-item-menu");
-      var first = menu.querySelector(ITEM);
+      var first = itemsOf(menu)[0];
       if (first) first.focus();
     },
     true
   );
 
+  // The item's menu a menu is nested in (itself, for the item's menu).
+  function outermost(menu) {
+    var up = menu.parentElement && menu.parentElement.closest(MENU);
+    return up ? outermost(up) : menu;
+  }
+
+  // The type menu an add item opens (#26961), or null.
+  function submenuOf(item) {
+    if (!item || item.getAttribute("aria-haspopup") !== "menu") return null;
+    var sub = doc.getElementById(item.getAttribute("popovertarget") || "");
+    return sub && sub.matches(SUBMENU) ? sub : null;
+  }
+
   doc.addEventListener("keydown", function (e) {
     var menu = e.target && e.target.closest ? e.target.closest(MENU) : null;
     if (!menu || e.metaKey || e.ctrlKey || e.altKey) return;
-    if (e.key === "Tab") return menu.hidePopover();
+    // Tab leaves the whole menu: the item's menu and any type menu in it.
+    if (e.key === "Tab") return outermost(menu).hidePopover();
+    // ArrowRight on an add that asks for the type opens its type menu (the
+    // toggle above focuses its first type); ArrowLeft in a type menu closes
+    // it and gives the focus back to its add.
+    if (e.key === "ArrowRight") {
+      var sub = submenuOf(e.target);
+      if (!sub) return;
+      e.preventDefault();
+      if (!isOpen(sub)) return sub.showPopover();
+      var head = itemsOf(sub)[0];
+      if (head) head.focus();
+      return;
+    }
+    if (e.key === "ArrowLeft") {
+      if (!menu.matches(SUBMENU)) return;
+      e.preventDefault();
+      var back = buttonOf(menu);
+      menu.hidePopover();
+      if (back) back.focus();
+      return;
+    }
     var step = { ArrowDown: 1, ArrowUp: -1, Home: -Infinity, End: Infinity }[e.key];
     if (step === undefined) return;
-    var items = Array.prototype.slice.call(menu.querySelectorAll(ITEM));
+    var items = itemsOf(menu);
     if (!items.length) return;
     e.preventDefault();
     var at = items.indexOf(doc.activeElement);
     var to = Math.abs(step) === Infinity ? (step < 0 ? 0 : items.length - 1) : (at + step + items.length) % items.length;
     items[to].focus();
+  });
+
+  // A read-only document's menu (`ArrayItemMenu`, #26963): its fields sit in
+  // a disabled fieldset, where no button can be pressed, so its "…" is a
+  // `role="button"` span (`data-desk-item-menu-opener`, the menu's id) and its
+  // Copy a `role="menuitem"` div. A click, Enter or Space opens and closes
+  // it; an item's own click (Copy's phx-click) runs, then the menu closes.
+  var OPENER = "[data-desk-item-menu-opener]";
+  var shutBy = null;
+
+  function menuOf(el) {
+    return doc.getElementById(el.getAttribute("data-desk-item-menu-opener") || "");
+  }
+
+  function isOpen(menu) {
+    try {
+      return menu.matches(":popover-open");
+    } catch (_e) {
+      return false;
+    }
+  }
+
+  // The press that light-dismisses an open menu is on its opener: that
+  // press's click must not open it again.
+  doc.addEventListener(
+    "pointerdown",
+    function (e) {
+      var o = e.target && e.target.closest ? e.target.closest(OPENER) : null;
+      var menu = o && menuOf(o);
+      shutBy = menu && isOpen(menu) ? o : null;
+    },
+    true
+  );
+
+  doc.addEventListener("click", function (e) {
+    var t = e.target && e.target.closest ? e.target : null;
+    if (!t) return;
+    var o = t.closest(OPENER);
+    if (o) {
+      var menu = menuOf(o);
+      var shut = shutBy === o;
+      shutBy = null;
+      if (!menu || !menu.showPopover) return;
+      if (isOpen(menu)) menu.hidePopover();
+      else if (!shut) menu.showPopover();
+      return;
+    }
+    var item = t.closest('[role="menuitem"]');
+    var owner = item && !item.matches("button, a") ? item.closest(MENU) : null;
+    if (owner && isOpen(owner)) {
+      setTimeout(function () {
+        owner.hidePopover();
+        var back = buttonOf(owner);
+        if (back && back.isConnected) back.focus();
+      }, 0);
+    }
+  });
+
+  doc.addEventListener("keydown", function (e) {
+    if (e.key !== "Enter" && e.key !== " ") return;
+    var t = e.target;
+    if (!t || !t.matches || !(t.matches(OPENER) || (t.matches('[role="menuitem"]') && !t.matches("button, a"))))
+      return;
+    e.preventDefault();
+    t.click();
   });
 
   // ── The dialog ────────────────────────────────────────────────────────
@@ -175,6 +295,16 @@
     true
   );
 
+  // Where the last press began: the dialog itself is its dimmed page.
+  var downOn = null;
+  doc.addEventListener(
+    "pointerdown",
+    function (e) {
+      downOn = e.target;
+    },
+    true
+  );
+
   doc.addEventListener("click", function (e) {
     var t = e.target && e.target.closest ? e.target : null;
     if (!t) return;
@@ -182,8 +312,11 @@
     if (opens) return open(doc.getElementById(opens.getAttribute("data-desk-item-open")));
     var closes = t.closest("[data-desk-item-close]");
     if (closes) return close(closes.closest(DIALOG));
-    // A press on the dimmed page round the dialog closes it.
-    if (t.matches(DIALOG) && t.open) {
+    // A press on the dimmed page round the dialog closes it: one that began
+    // there too, not a text selection begun inside that ended outside.
+    var began = downOn;
+    downOn = null;
+    if (t.matches(DIALOG) && t.open && began === t) {
       var r = t.getBoundingClientRect();
       if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) close(t);
     }

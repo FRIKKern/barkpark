@@ -110,7 +110,9 @@ defmodule BarkparkWeb.SanityActionsController do
          {:ok, type} <- type_of(pid, dataset, opts, ts),
          :ok <- fence(DraftId.draft_id(pid), type, a["ifDraftRevisionId"], dataset, opts),
          :ok <- fence(pid, type, a["ifPublishedRevisionId"], dataset, opts) do
-      {:ok, %{"publish" => %{"id" => pid, "type" => type}}, ts}
+      {:ok,
+       %{"publish" => %{"id" => pid, "type" => type, "publishApproval" => a["publishApproval"]}},
+       ts}
     end
   end
 

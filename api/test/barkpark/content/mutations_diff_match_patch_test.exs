@@ -321,16 +321,22 @@ defmodule Barkpark.Content.MutationsDiffMatchPatchTest do
                mutate(%{"diffMatchPatch" => %{@span => "not a patch"}}, scope)
     end
 
-    test "with fence: fields a stale ifRevisionID still merges a diffMatchPatch-only patch",
+    # task-7eaa54459d6c72a5: a later write of the span is another editor's text.
+    # Under fence: fields the patch's path is fenced like any other: 422, text kept.
+    test "with fence: fields a stale ifRevisionID refuses a diffMatchPatch whose span changed",
          %{scope: scope, rev: rev} do
       assert {:ok, _} = mutate(%{"set" => %{@span => "The very quick brown fox"}}, scope)
       patch = %{"diffMatchPatch" => %{@span => "@@ -12,8 +12,14 @@\n rown fox\n+ jumps\n"}}
 
       assert {:error, {:rev_mismatch, _}} = mutate(Map.put(patch, "ifRevisionID", rev), scope)
 
-      assert {:ok, _} =
+      assert {:error, {:field_conflict, %{fields: ["body"], expected: ^rev}}} =
                mutate(patch |> Map.put("ifRevisionID", rev) |> Map.put("fence", "fields"), scope)
 
+      assert span_text(scope) == "The very quick brown fox"
+
+      # Unfenced, the same patch still merges into the text as it is now.
+      assert {:ok, _} = mutate(patch, scope)
       assert span_text(scope) == "The very quick brown fox jumps"
     end
 

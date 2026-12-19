@@ -721,7 +721,7 @@ defmodule Barkpark.Content.Papers.BlockOps do
           # the row and its history together (`SavedCheck`).
           with {:ok, %Document{} = doc} <-
                  write_blocks_doc_row(type, content, row, dataset, slug, scope_attrs, title),
-               _ = save_upsert_revision(doc, type, dataset, row, opts),
+               :ok <- save_upsert_revision(doc, type, dataset, row, opts),
                doc =
                  if(type == @paper_type,
                    do: ChangeEvents.record_ingest(doc, existing, opts),
@@ -912,18 +912,22 @@ defmodule Barkpark.Content.Papers.BlockOps do
   # count-0 case). `attrs` is deliberately NOT consulted for the action — the
   # row's prior existence is the ground truth for which happened.
   #
-  # BEST-EFFORT, matching `ChangeEvents.save_opted_revision/2` and
-  # `maybe_append_paper_event/3`: the paper save is the source of truth, and
-  # `save_revision/5` is the non-bang variant that already logs its own failures
-  # ([revision-loss-silent] in broadcast.ex). Failing an otherwise-valid content
-  # write because history could not be persisted would be worse than the write
-  # landing with a logged gap.
+  # REQUIRED FOR A PAPER (#28410, `Papers.Writers`): a Paper write never
+  # commits without its revision. A failed insert rolls back the transaction
+  # around the row write (`write_atomically/1`, or a caller's own one it joined)
+  # with `Repo.rollback/1`, and that boundary answers `{:error, changeset}`.
+  # Other blocks-doc types keep the logged gap of [revision-loss-silent] in
+  # broadcast.ex (`Broadcast.revision_required?/1` is the one rule for both).
   defp save_upsert_revision(%Document{} = doc, type, dataset, existing, opts) do
     action = if existing, do: "update", else: "create"
 
-    Broadcast.save_revision(doc, type, dataset, action, Keyword.get(opts, :user_id))
+    case Broadcast.save_revision(doc, type, dataset, action, Keyword.get(opts, :user_id)) do
+      {:ok, _row} ->
+        :ok
 
-    :ok
+      {:error, changeset} ->
+        if Broadcast.revision_required?(type), do: Repo.rollback(changeset), else: :ok
+    end
   end
 
   # Append a `paper_events` row when this upsert carries a non-empty

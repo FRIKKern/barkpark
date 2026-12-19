@@ -12,6 +12,7 @@ defmodule Barkpark.Tasks.Internal do
   alias Barkpark.Repo
   alias Barkpark.Tasks.AmendmentConfirmation
   alias Barkpark.Tasks.BriefMirror
+  alias Barkpark.Tasks.CriteriaReview
   alias Barkpark.ManagedRuntime.WriteAdmission.Door
 
   # New rev token, same shape as `Content.generate_rev/0`. Kept here so the task
@@ -815,16 +816,21 @@ defmodule Barkpark.Tasks.Internal do
           confirms?(update) and not guarded?(guard) ->
             {:error, :criterion_text_required}
 
-          confirms?(update) and AmendmentConfirmation.last_amender(entry) == nil ->
+          # A criterion reworded after the claim by a write that left no
+          # amendment record still has words to confirm (task-f029755fe1bf75c2):
+          # `Stamp` reads the claim and marks the update, because this merge
+          # sees only the list.
+          confirms?(update) and AmendmentConfirmation.last_amender(entry) == nil and
+              Map.get(update, "changed_since_claim") != true ->
             {:error, :nothing_to_confirm}
 
           # The amender confirming their own wording is the one pair of eyes
-          # this verb exists to add a second to.
-          confirms?(update) and
-              AmendmentConfirmation.same_worker?(
-                AmendmentConfirmation.last_amender(entry),
-                get_in(update, ["confirmation", "worker"])
-              ) ->
+          # this verb exists to add a second to. Only while that wording is
+          # the current one: an amender whose words were overwritten since is
+          # a reader of the new words, not their writer (task-f029755fe1bf75c2).
+          # The same authenticated caller under another worker name is the
+          # amender too (`AmendmentConfirmation.same_caller?/2`).
+          confirms?(update) and self_confirmation?(entry, update) ->
             {:error, :self_confirmation}
 
           true ->
@@ -879,6 +885,22 @@ defmodule Barkpark.Tasks.Internal do
   # amendment, it is a malformed one.
   defp amends?(%{"amendment" => %{}}), do: true
   defp amends?(_update), do: false
+
+  # An amendment made before the claim read the criteria did not write words
+  # changed since then: `Stamp` has already held the confirmer to the writer
+  # of those words (`CriteriaReview.confirmable/4`), and the amender of the
+  # words the claim read is a reader of the new ones (task-f029755fe1bf75c2).
+  defp self_confirmation?(entry, update) do
+    amendment = AmendmentConfirmation.current_amendment(entry)
+    record = Map.get(update, "confirmation")
+
+    not (Map.get(update, "changed_since_claim") == true and
+           AmendmentConfirmation.before?(amendment, Map.get(record, "read_at"))) and
+      (AmendmentConfirmation.same_worker?(
+         Map.get(amendment || %{}, "worker"),
+         Map.get(record, "worker")
+       ) or AmendmentConfirmation.same_caller?(amendment, record))
+  end
 
   defp confirms?(%{"confirmation" => %{}}), do: true
   defp confirms?(_update), do: false
@@ -959,7 +981,9 @@ defmodule Barkpark.Tasks.Internal do
       end
 
     record =
-      Map.put(record, "superseded_criterion", to_string(Map.get(entry, "criterion") || ""))
+      record
+      |> Map.put("superseded_criterion", to_string(Map.get(entry, "criterion") || ""))
+      |> Map.put("criterion_digest", CriteriaReview.digest(new_text))
 
     {:ok,
      entry
@@ -978,7 +1002,10 @@ defmodule Barkpark.Tasks.Internal do
         _ -> []
       end
 
-    record = Map.put(record, "amendment", AmendmentConfirmation.amendment_count(entry))
+    record =
+      record
+      |> Map.put("amendment", AmendmentConfirmation.amendment_count(entry))
+      |> Map.put("criterion_digest", CriteriaReview.digest(Map.get(entry, "criterion")))
 
     {:ok,
      entry

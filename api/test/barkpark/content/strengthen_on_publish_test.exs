@@ -105,11 +105,13 @@ defmodule Barkpark.Content.StrengthenOnPublishTest do
       ctx = CallerContext.from_token(token, workspace_id: ws.id)
       at = DateTime.add(DateTime.utc_now(), 3600)
 
-      {:ok, row} =
-        ScheduledPublishes.schedule(@post, "sop-sched", @ds, at,
+      approved =
+        BarkparkWeb.PublishReviewTestHelpers.approved_opts("sop-sched", @post, @ds,
           caller_context: ctx,
           workspace_id: ws.id
         )
+
+      {:ok, row} = ScheduledPublishes.schedule(@post, "sop-sched", @ds, at, approved)
 
       assert {:ok, %{status: "published"}} = ScheduledPublishes.run(row.id)
       assert published_content("sop-sched", opts)["editor"] == strong("ann")
@@ -294,7 +296,14 @@ defmodule Barkpark.Content.StrengthenOnPublishTest do
       assert {:error, :not_found} = Content.get_document("own-b", @owned, @ds, as_a)
 
       draft!("sop-unreadable", %{"secret" => waiting_owned("own-b")}, opts)
-      {:ok, _} = Content.publish_document("sop-unreadable", @post, @ds, as_a)
+
+      {:ok, _} =
+        Content.publish_document(
+          "sop-unreadable",
+          @post,
+          @ds,
+          BarkparkWeb.PublishReviewTestHelpers.approved_opts("sop-unreadable", @post, @ds, as_a)
+        )
 
       # The same answer as for a target with no published version at all.
       assert published_content("sop-unreadable", opts)["secret"] == waiting_owned("own-b")
@@ -304,7 +313,14 @@ defmodule Barkpark.Content.StrengthenOnPublishTest do
       assert {:ok, _} = Content.get_document("own-b", @owned, @ds, as_b)
 
       draft!("sop-readable", %{"secret" => waiting_owned("own-b")}, opts)
-      {:ok, _} = Content.publish_document("sop-readable", @post, @ds, as_b)
+
+      {:ok, _} =
+        Content.publish_document(
+          "sop-readable",
+          @post,
+          @ds,
+          BarkparkWeb.PublishReviewTestHelpers.approved_opts("sop-readable", @post, @ds, as_b)
+        )
 
       assert published_content("sop-readable", opts)["secret"] == strong("own-b")
     end

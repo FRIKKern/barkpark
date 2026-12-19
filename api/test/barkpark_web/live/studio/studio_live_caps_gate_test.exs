@@ -453,8 +453,9 @@ defmodule BarkparkWeb.Studio.StudioLiveCapsGateTest do
   # `attach_hook(_, :handle_event, _)` armed by `BarkparkWeb.Studio.Caps.attach/1`.
   # A hook attached in ONE LiveView's mount sees exactly that LiveView's own
   # `handle_event/3` dispatch — so the corpus is "every file under the studio
-  # LiveView root that calls `Caps.attach(`", COMPUTED by `caps_gate_hosts/0` at
-  # test time, not a hand-maintained `File.read!`. Heads are read out of the AST
+  # LiveView root that calls `Caps.attach(`", plus DeskLive. DeskLive calls
+  # EditorHost.mount, which calls StudioLive.mount and inherits the same gate.
+  # EditorHost also handles DeskLive's fallback. Heads are read out of the AST
   # (`Code.string_to_quoted!` + `Macro.prewalk`), so a `when`-guarded or
   # non-literal head is SEEN rather than silently missed by a
   # `def handle_event("` regex.
@@ -490,6 +491,7 @@ defmodule BarkparkWeb.Studio.StudioLiveCapsGateTest do
 
   @studio_live_root "lib/barkpark_web/live/studio"
   @studio_live_file "lib/barkpark_web/live/studio/studio_live.ex"
+  @desk_live_file "lib/barkpark_web/live/studio/desk_live.ex"
   @chrome_file "lib/barkpark_web/studio_chrome.ex"
 
   describe "gate comprehensiveness (default-deny by construction)" do
@@ -508,6 +510,8 @@ defmodule BarkparkWeb.Studio.StudioLiveCapsGateTest do
       assert @studio_live_file in hosts,
              "derived gate hosts #{inspect(hosts)} do not include #{@studio_live_file}"
 
+      assert @desk_live_file in hosts
+
       scans = Enum.map(hosts, &scan_handle_event_heads/1)
       chrome = chrome_per_view_events()
 
@@ -519,12 +523,23 @@ defmodule BarkparkWeb.Studio.StudioLiveCapsGateTest do
 
       literal = scans |> Enum.flat_map(& &1.literal) |> Enum.uniq()
 
+      assert "desk-focus" in literal
+      assert "desk-field-revert" in literal
+      assert "desk-field-paste" in literal
+
       # NON-VACUITY FLOOR, derived across the whole corpus (was `> 50` against
       # one file). 113 literal heads live in studio_live.ex alone at the time of
       # writing; a corpus that parses to fewer than 100 means the AST walk broke.
       assert length(literal) > 100,
              "corpus parsed only #{length(literal)} literal event heads — the AST " <>
                "walk is broken or the corpus shrank.\n#{scanned}"
+
+      unclassified = Enum.filter(literal ++ chrome, &(Caps.classify(&1) == :deny))
+
+      assert unclassified == [],
+             "these Studio events fall to the default-DENY tier — classify them in " <>
+               "BarkparkWeb.Studio.Caps (safe/read/write/admin): #{inspect(unclassified)}" <>
+               "\n#{scanned}"
 
       # A non-literal head (e.g. the trailing logging catch-all) carries no event
       # name, so `classify/1` can never see it. That is only safe when it is the
@@ -536,13 +551,6 @@ defmodule BarkparkWeb.Studio.StudioLiveCapsGateTest do
              "NON-LITERAL handle_event head that is NOT the file's final clause — " <>
                "it can match privileged event names that `Caps.classify/1` will " <>
                "never see: #{inspect(early)}\n#{scanned}"
-
-      unclassified = Enum.filter(literal ++ chrome, &(Caps.classify(&1) == :deny))
-
-      assert unclassified == [],
-             "these Studio events fall to the default-DENY tier — classify them in " <>
-               "BarkparkWeb.Studio.Caps (safe/read/write/admin): #{inspect(unclassified)}" <>
-               "\n#{scanned}"
     end
 
     test "the default (an unknown event) is DENY, and admin/write tiers are non-empty" do
@@ -555,13 +563,14 @@ defmodule BarkparkWeb.Studio.StudioLiveCapsGateTest do
 
   # ── corpus derivation helpers (the rule is stated above the describe) ───────
 
-  # THE RULE. Every file under the studio LiveView root whose source arms the
-  # gate. Returns cwd-relative paths (cwd is `api/` under `mix test`).
+  # Include both direct and inherited gate hosts.
   defp caps_gate_hosts do
     Path.join([File.cwd!(), @studio_live_root, "**/*.ex"])
     |> Path.wildcard()
     |> Enum.filter(&String.contains?(File.read!(&1), "Caps.attach("))
     |> Enum.map(&Path.relative_to(&1, File.cwd!()))
+    |> Enum.concat([@desk_live_file, "#{@studio_live_root}/desk/editor_host.ex"])
+    |> Enum.uniq()
     |> Enum.sort()
   end
 
@@ -588,7 +597,7 @@ defmodule BarkparkWeb.Studio.StudioLiveCapsGateTest do
         for(
           {line, head} <- clauses,
           not is_binary(head),
-          line != last_line,
+          line != last_line or not match?({name, _, nil} when is_atom(name), head),
           do: "#{rel}:#{line}"
         )
     }
@@ -597,14 +606,47 @@ defmodule BarkparkWeb.Studio.StudioLiveCapsGateTest do
   defp handle_event_clauses(ast) do
     {_ast, acc} =
       Macro.prewalk(ast, [], fn
-        {:def, meta, [call | _body]} = node, acc -> {node, collect_clause(meta, call, acc)}
-        node, acc -> {node, acc}
+        # DeskLive routes a prefix to a module whose heads name the individual events.
+        {:def, meta,
+         [
+           {:handle_event, _, [{:=, _, [{:<>, _, [prefix, _]}, _]}, _, _]},
+           [do: {{:., _, [{:__aliases__, _, [module]}, :handle_event]}, _, _}]
+         ]} = node,
+        acc ->
+          file = "#{@studio_live_root}/desk/#{Macro.underscore(Atom.to_string(module))}.ex"
+          scan = scan_handle_event_heads(file)
+          assert scan.early_non_literal == [], inspect(scan)
+          names = Enum.filter(scan.literal, &String.starts_with?(&1, prefix))
+          assert names != [], "No #{prefix} events found in #{file}"
+          {node, Enum.map(names, &{meta[:line], &1}) ++ acc}
+
+        {:def, meta, [call | _body]} = node, acc ->
+          {node, collect_clause(meta, call, acc)}
+
+        node, acc ->
+          {node, acc}
       end)
 
     acc
   end
 
+  defp collect_clause(
+         meta,
+         {:when, _,
+          [
+            {:handle_event, _, [{:event, _, _}, _, _]},
+            {:in, _, [{:event, _, _}, {:sigil_w, _, [{:<<>>, _, [raw]}, []]}]}
+          ]},
+         acc
+       ) do
+    Enum.map(String.split(raw), &{meta[:line], &1}) ++ acc
+  end
+
   defp collect_clause(meta, {:when, _, [call | _guard]}, acc), do: collect_clause(meta, call, acc)
+
+  defp collect_clause(meta, {:handle_event, _, [{:=, _, [name, _]}, _, _]}, acc)
+       when is_binary(name),
+       do: [{meta[:line], name} | acc]
 
   defp collect_clause(meta, {:handle_event, _, [head, _params, _socket]}, acc),
     do: [{Keyword.get(meta, :line), head} | acc]
@@ -641,7 +683,7 @@ defmodule BarkparkWeb.Studio.StudioLiveCapsGateTest do
       end)
 
     "SCANNED CORPUS (derived: every file under #{@studio_live_root} calling " <>
-      "`Caps.attach(`, plus the chrome hook pass-through set):\n" <>
+      "`Caps.attach(`, DeskLive and its delegates, plus the chrome hook pass-through set):\n" <>
       files <> "\n  * #{@chrome_file} — @per_view_events: #{inspect(chrome)}"
   end
 end

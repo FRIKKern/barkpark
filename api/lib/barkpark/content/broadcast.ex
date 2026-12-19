@@ -157,6 +157,16 @@ defmodule Barkpark.Content.Broadcast do
     :ok
   end
 
+  # A Paper write never commits without its revision (#28410,
+  # `Papers.Writers`): every `tap_broadcast` caller runs inside the write's
+  # transaction (`write_atomically/1`, `apply_mutations`, the edges rewrite
+  # transaction), so the raise rolls the document write back with it. Other
+  # types keep the logged gap of [revision-loss-silent] unless the caller passes
+  # `require_revision: true` (the delete paths).
+  @doc false
+  @spec revision_required?(String.t() | nil) :: boolean()
+  def revision_required?(type), do: type == Barkpark.Content.Papers.paper_type()
+
   @doc """
   Tap a `{:ok, doc}` write result to persist a revision + mutation event and
   fan out the broadcast/webhook. Passes errors through untouched. Called by the
@@ -197,7 +207,7 @@ defmodule Barkpark.Content.Broadcast do
             :ok
 
           {:error, changeset} ->
-            if Keyword.get(opts, :require_revision, false),
+            if Keyword.get(opts, :require_revision, revision_required?(type)),
               do: raise(Ecto.InvalidChangesetError, action: :insert, changeset: changeset)
         end
 

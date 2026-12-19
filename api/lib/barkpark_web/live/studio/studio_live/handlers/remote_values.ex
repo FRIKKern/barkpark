@@ -388,7 +388,8 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RemoteValues do
   the fields whose value the write lands over the saved document reports
   (`:saved_over`, set by `Desk.DocUndo` for the step it keeps), and each
   rich text's value the socket believed stored (`:rich_text_seen`,
-  `RichTextRemote.UnderLock`).
+  `RichTextRemote.UnderLock`), and a change to recompute on the row read
+  under the save's lock (`:params_under_lock`, set by a tag press).
   """
   def write_opts(socket) do
     rich =
@@ -411,7 +412,8 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RemoteValues do
             (rich[:saved_over] || []) ++ (text[:saved_over] || [])
         ),
       rich_text_seen: rich[:rich_text_seen] || %{},
-      text_seen: text[:text_seen] || %{}
+      text_seen: text[:text_seen] || %{},
+      params_under_lock: socket.assigns[:editor_params_under_lock]
     ]
   end
 

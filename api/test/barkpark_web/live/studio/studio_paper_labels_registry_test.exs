@@ -103,7 +103,7 @@ defmodule BarkparkWeb.Studio.StudioPaperLabelsRegistryTest do
 
   defp publish(view),
     do:
-      BarkparkWeb.EditorPost.press_on(
+      BarkparkWeb.PublishReviewTestHelpers.publish_on(
         view,
         element(view, ~s(button[data-test-id="paper-publish"]))
       )

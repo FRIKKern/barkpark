@@ -30,6 +30,7 @@ defmodule BarkparkWeb.Studio.Desk.NewDoc do
 
   alias Barkpark.Content
   alias Barkpark.Content.Document
+  alias Barkpark.Content.Envelope
   alias Barkpark.Content.Forms
   alias Barkpark.Content.Today
   alias Barkpark.Content.Writer
@@ -59,11 +60,28 @@ defmodule BarkparkWeb.Studio.Desk.NewDoc do
     [own | templates(schema)]
   end
 
+  # A template id names one way to start: the first template with it wins,
+  # as the type's own id wins over a template that takes it. Its value keeps
+  # only the type's declared fields: an `_id`, `_rev` or a key no field
+  # declares would be stored in the new document's content.
   defp templates(%{name: type} = schema) do
-    for %{"id" => id, "title" => title} = t <- List.wrap((schema.desk || %{})["templates"]),
-        is_binary(id) and id != "" and id != type and is_binary(title) and title != "",
-        is_map(t["value"] || %{}) and t["parameters"] in [nil, []],
-        do: %{id: id, title: title, type: type, value: t["value"] || %{}}
+    fields = declared(schema)
+
+    templates =
+      for %{"id" => id, "title" => title} = t <- List.wrap((schema.desk || %{})["templates"]),
+          is_binary(id) and id != "" and id != type and is_binary(title) and title != "",
+          is_map(t["value"] || %{}) and t["parameters"] in [nil, []],
+          do: %{id: id, title: title, type: type, value: Map.take(t["value"] || %{}, fields)}
+
+    Enum.uniq_by(templates, & &1.id)
+  end
+
+  defp declared(schema) do
+    reserved = Envelope.reserved_keys()
+
+    for %{"name" => name} <- schema.fields || [],
+        is_binary(name) and not String.starts_with?(name, "_") and name not in reserved,
+        do: name
   end
 
   @doc "The choice `id` names for `schema`'s type, or nil."
@@ -210,16 +228,48 @@ defmodule BarkparkWeb.Studio.Desk.NewDoc do
 
   @doc """
   Before a write the page builds itself (Paste field): the new document's
-  first write stores it, so it needs room for one more document.
+  first write stores it, so it needs room for one more document. Once
+  another tab has stored it, a write adds none and needs no room.
   """
   def room(socket) do
     with true <- unborn?(socket.assigns),
-         {:error, message} <- QuotaGate.check(workspace_id(socket.assigns), 1) do
+         {:error, message} <- QuotaGate.check(workspace_id(socket.assigns), 1),
+         false <- stored?(socket) do
       {:halt, put_flash(socket, :error, message)}
     else
       _ -> :cont
     end
   end
+
+  # Another tab stored the new document's draft since this one opened it:
+  # this write updates that row, so it needs no room (a stale form is the
+  # save's to refuse). A published row with no draft is not enough: the
+  # write inserts a draft row, and the quota counts it.
+  defp stored?(%{assigns: %{desk_new: %{id: id, type: type}, dataset: dataset}} = socket) do
+    case Content.fetch_doc_with_draft(type, id, dataset, Shared.hook_opts(socket)) do
+      {%Document{}, true, _published?} -> true
+      _ -> false
+    end
+  end
+
+  @doc """
+  The new document's write options for `Content.upsert_draft/6`: when the
+  write inserts its draft row, the quota is asked again in the write's
+  transaction (`QuotaGate.check_after_create/1`), so a row another tab
+  published or deleted since `room/1` cannot slip past it. A suspended
+  workspace is refused with its own words.
+  """
+  def write_opts(socket) do
+    if unborn?(socket.assigns) do
+      ws = workspace_id(socket.assigns)
+      [admit_new_row: fn -> admit(QuotaGate.check_after_create(ws)) end]
+    else
+      []
+    end
+  end
+
+  defp admit(:ok), do: :ok
+  defp admit({:error, message}), do: {:error, {:halted, message}}
 
   @doc "The document's menu items: none of its actions before it is stored."
   def offered(items, assigns) do

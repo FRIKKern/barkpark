@@ -58,6 +58,11 @@ defmodule BarkparkWeb.Components.Fields.ArrayRefRow do
   attr :types, :list, default: [], doc: "the types the reference may point at"
   attr :search, :any, default: nil, doc: "the reference search, for an empty row"
   attr :readonly, :boolean, default: false
+
+  attr :read_doc, :boolean,
+    default: false,
+    doc: "a read-only document's (#26963): the item's menu offers Copy only"
+
   attr :on_reorder, :string, default: "array_op"
   attr :phx_target, :any, default: nil
   attr :help_id, :string, required: true, doc: "the array's keyboard help, for the handle"
@@ -70,6 +75,7 @@ defmodule BarkparkWeb.Components.Fields.ArrayRefRow do
     assigns =
       assigns
       |> Map.put_new(:__changed__, nil)
+      |> Map.put_new(:read_doc, false)
       |> Map.put(:state, state(assigns.value, assigns[:target]))
 
     ~H"""
@@ -116,7 +122,7 @@ defmodule BarkparkWeb.Components.Fields.ArrayRefRow do
         path={@path}
         index={@idx}
         key={@key}
-        readonly={@readonly}
+        readonly={@readonly or @read_doc}
         on_reorder={@on_reorder}
         target={@phx_target}
         opens_copy={false}

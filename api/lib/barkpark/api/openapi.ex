@@ -271,6 +271,7 @@ defmodule Barkpark.Api.OpenApi do
   # also documents a flat spelling of them, and no route serves it.
   @scoped "/w/:workspace_slug/p/:project_slug"
   @idempotent_templates [
+    "/v1/data/publish-review/:dataset",
     "/v1/data/mutate/:dataset",
     # @sanity/client's spelling of the scoped mutate (no flat route serves it).
     "/v:api_version/data/mutate/:dataset",

@@ -147,6 +147,7 @@ defmodule Barkpark.Content.SchemaDefinition do
     |> validate_rich_text_formats()
     |> validate_inline_field_names()
     |> validate_visible_when_scopes()
+    |> validate_field_rules()
     |> validate_reference_filters()
     |> validate_desk_group_filters()
     |> validate_desk_block()
@@ -344,6 +345,27 @@ defmodule Barkpark.Content.SchemaDefinition do
       fields when is_list(fields) ->
         fields
         |> Barkpark.Content.ReferenceFilter.problems()
+        |> Enum.reduce(changeset, fn msg, cs -> add_error(cs, :fields, msg) end)
+
+      _ ->
+        changeset
+    end
+  end
+
+  # A `pattern` that does not compile, and a `hidden` or `readOnly` condition
+  # that cannot be read (`FieldRulesCheck`, task-3e869c5cf35966c0). Only a
+  # CHANGED `fields` list is checked, so an unrelated update to an old row is
+  # never blocked.
+  defp validate_field_rules(changeset) do
+    fields_changed? = is_list(get_change(changeset, :fields))
+    kind_to_document? = get_change(changeset, :kind) == "document"
+
+    case {fields_changed? or kind_to_document?, get_field(changeset, :fields)} do
+      {true, fields} when is_list(fields) ->
+        nested? = get_field(changeset, :kind) == "object"
+
+        fields
+        |> Barkpark.Content.SchemaDefinition.FieldRulesCheck.problems(nested?)
         |> Enum.reduce(changeset, fn msg, cs -> add_error(cs, :fields, msg) end)
 
       _ ->
@@ -816,6 +838,7 @@ defmodule Barkpark.Content.SchemaDefinition do
   @plugin_custom_prefix "bp_"
 
   @v2_field_types ~w(composite arrayOf codelist localizedText)
+  @number_types ~w(number integer float)
   @valid_localized_formats ~w(plain rich)
 
   @doc "Reserved field-name prefix for plugin-private fields."
@@ -1466,7 +1489,29 @@ defmodule Barkpark.Content.SchemaDefinition do
   end
 
   defp v2_shape?(%Field{type: "image", raw: %{"options" => %{"hotspot" => true}}}), do: true
+
+  # A number field with a numeric rule (`min`, `max`, `positive`, …): only the
+  # v2 walker range-checks a number, so on a flat schema the rule was stored
+  # and never run (task-3e869c5cf35966c0).
+  defp v2_shape?(%Field{type: t, raw: raw}) when t in @number_types and is_map(raw),
+    do: raw |> Map.get("validation", Map.get(raw, :validation)) |> numeric_rule?()
+
   defp v2_shape?(_), do: false
+
+  defp numeric_rule?(rules) when is_list(rules), do: Enum.any?(rules, &numeric_rule?/1)
+
+  defp numeric_rule?(%{} = rules) do
+    Enum.any?(rules, fn {key, value} ->
+      case {to_string(key), value} do
+        {k, n} when k in ~w(min max greaterThan lessThan) and is_number(n) -> true
+        {k, true} when k in ~w(positive negative) -> true
+        {"precision", n} when is_integer(n) -> true
+        _ -> false
+      end
+    end)
+  end
+
+  defp numeric_rule?(_), do: false
 
   defp localized_format_atom("plain"), do: :plain
   defp localized_format_atom("rich"), do: :rich

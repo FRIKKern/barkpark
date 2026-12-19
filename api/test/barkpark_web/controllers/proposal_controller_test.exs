@@ -22,7 +22,12 @@ defmodule BarkparkWeb.ProposalControllerTest do
           "title" => "Proposal HTTP article",
           "fields" => [
             %{"name" => "title", "type" => "string"},
-            %{"name" => "note", "type" => "string"}
+            %{"name" => "note", "type" => "string"},
+            %{"name" => "caption", "type" => "string"},
+            %{"name" => "venue", "type" => "string"},
+            %{"name" => "city", "type" => "string"},
+            %{"name" => "removed", "type" => "string"},
+            %{"name" => "reserved", "type" => "string", "private" => true}
           ]
         },
         @dataset,
@@ -84,7 +89,8 @@ defmodule BarkparkWeb.ProposalControllerTest do
     refute Map.has_key?(receipt, "apply_key")
     refute Map.has_key?(receipt, "undo_key")
 
-    published = action(ctx, proposal["id"], "publish")
+    approval = approval(ctx, published_id(doc))
+    published = action(ctx, proposal["id"], "publish", approval)
     assert is_binary(published["_rev"])
 
     assert {:ok, stored} = read(ctx, published_id(doc))
@@ -99,7 +105,7 @@ defmodule BarkparkWeb.ProposalControllerTest do
 
     assert approved_rev == applied["rev_after"]
 
-    replay = action(ctx, proposal["id"], "publish")
+    replay = action(ctx, proposal["id"], "publish", %{})
     assert replay["_rev"] == published["_rev"]
   end
 
@@ -141,6 +147,7 @@ defmodule BarkparkWeb.ProposalControllerTest do
     {:ok, published_before} = Content.publish_document(id, @type_name, @dataset, ctx.opts)
     proposal = propose(ctx, published_before, "Approved title")
     applied = action(ctx, proposal["id"], "apply", %{}, idempotency_key: "approve-stale")
+    approval = approval(ctx, id)
     draft_id = "drafts." <> id
 
     {:ok, {_, [%{document: %{"_rev" => later_rev}}]}} =
@@ -160,7 +167,15 @@ defmodule BarkparkWeb.ProposalControllerTest do
       )
 
     refute later_rev == applied["rev_after"]
-    response = action_response(ctx, proposal["id"], "publish", %{"ifRevisionID" => later_rev})
+
+    response =
+      action_response(
+        ctx,
+        proposal["id"],
+        "publish",
+        Map.put(approval, "ifRevisionID", later_rev)
+      )
+
     assert json_response(response, 409)["error"]["code"] == "proposal_stale"
     assert {:ok, published_after} = read(ctx, id)
     assert published_after.rev == published_before.rev
@@ -295,6 +310,352 @@ defmodule BarkparkWeb.ProposalControllerTest do
     assert {:error, :not_found} = read(ctx, published_id(doc))
   end
 
+  import Phoenix.LiveViewTest
+
+  defp editor_b(ctx) do
+    user = Barkpark.AccountsFixtures.register_user("#{Ecto.UUID.generate()}@example.com")
+    {:ok, _} = Tenancy.Auth.create_membership(ctx.workspace.id, user.id, "member", "user")
+    {:ok, session} = Accounts.create_user_session_token(user)
+    %{ctx | reviewer: user, reviewer_session: session}
+  end
+
+  defp mutate_as(ctx, mutation) do
+    path = "/w/#{ctx.workspace.slug}/p/#{ctx.project.slug}/v1/data/mutate/#{@dataset}"
+    post(browser_request(ctx), path, Jason.encode!(%{"mutations" => [mutation]}))
+  end
+
+  defp ordinary(ctx, id, approval) do
+    mutate_as(ctx, %{"publish" => Map.merge(%{"id" => id, "type" => @type_name}, approval)})
+  end
+
+  defp edit_as(ctx, doc, fields, unset \\ []) do
+    patch = %{
+      "id" => doc.doc_id,
+      "type" => @type_name,
+      "ifRevisionID" => doc.rev,
+      "set" => fields,
+      "unset" => unset
+    }
+
+    assert %{"results" => [%{"document" => %{"_rev" => rev}}]} =
+             mutate_as(ctx, %{"patch" => patch}) |> json_response(200)
+
+    {:ok, %{rev: ^rev} = draft} = read(ctx, Content.draft_id(doc.doc_id))
+    draft
+  end
+
+  defp desk(ctx, id) do
+    conn = Plug.Test.init_test_session(scoped_conn(), %{"user_session" => ctx.reviewer_session})
+
+    path =
+      "/w/#{ctx.workspace.slug}/p/#{ctx.project.slug}/d/#{@dataset}/studio/_desk/#{@type_name};#{id}"
+
+    {:ok, view, _} = live(conn, path)
+    render_async(view)
+    view
+  end
+
+  defp diff_digest(base, draft) do
+    pair = {Map.take(base, [:title, :content]), Map.take(draft, [:title, :content])}
+    Base.encode16(:crypto.hash(:sha256, :erlang.term_to_binary(pair, [:deterministic])))
+  end
+
+  defp review_as(ctx, id) do
+    path = "/w/#{ctx.workspace.slug}/p/#{ctx.project.slug}/v1/data/publish-review/#{@dataset}"
+
+    post(browser_request(ctx), path, Jason.encode!(%{"id" => id, "type" => @type_name}))
+    |> json_response(200)
+  end
+
+  test "a contributor's apply receipt is draft-only and the publisher must personally review the full diff",
+       ctx do
+    b = editor_b(ctx)
+    seat = Tenancy.Auth.membership(b.reviewer, b.workspace.id)
+    seat |> Ecto.Changeset.change(role: "contributor") |> Repo.update!()
+    draft = create_draft(ctx, "handoff")
+    id = published_id(draft)
+    assert json_response(ordinary(ctx, id, approval(ctx, id)), 200)
+    {:ok, base} = read(ctx, id)
+    draft = edit_as(b, base, %{"venue" => "Sal C"})
+    proposal = propose(ctx, draft, "Accepted by contributor")
+    applied = action(b, proposal["id"], "apply", %{}, idempotency_key: "apply-only")
+    {:ok, accepted} = read(ctx, draft.doc_id)
+    assert accepted.rev == applied["_rev"]
+    assert is_nil(Repo.get_by(Content.PublishApproval, draft_rev: accepted.rev))
+    assert json_response(ordinary(b, id, %{}), 403)
+    assert json_response(ordinary(ctx, id, %{"publishApproval" => applied}), 428)
+    assert json_response(action_response(ctx, proposal["id"], "publish"), 428)
+    view = desk(ctx, id)
+    BarkparkWeb.EditorPost.press(view, "publish")
+
+    assert has_element?(
+             view,
+             "[data-publish-diff] [data-field=title] ins",
+             "Accepted by contributor"
+           )
+
+    assert has_element?(view, "[data-publish-diff] [data-field=venue] ins", "Sal C")
+    assert {:ok, ^base} = read(ctx, id)
+    BarkparkWeb.PublishReviewTestHelpers.confirm(view)
+    {:ok, published} = read(ctx, id)
+    audit = Repo.get_by!(Content.PublishApproval, published_rev: published.rev)
+    assert audit.actor_id == ctx.reviewer.id
+    assert audit.draft_rev == accepted.rev
+    assert audit.diff_digest == diff_digest(base, accepted)
+  end
+
+  test "a scheduled Havlys review cannot publish another editor's later Sal D edit", ctx do
+    {b, base, draft, _proposal} = havlys(ctx)
+    assert draft.content["venue"] == "Sal C"
+    caller = Content.CallerContext.from_user(ctx.reviewer.id, load_grants: false)
+
+    opts =
+      [caller_context: caller, publish_approval: approval(ctx, base.doc_id)["publishApproval"]] ++
+        ctx.opts
+
+    {:ok, row} =
+      Content.ScheduledPublishes.schedule(
+        @type_name,
+        base.doc_id,
+        @dataset,
+        DateTime.add(DateTime.utc_now(), 3600),
+        opts
+      )
+
+    assert row.draft_rev == draft.rev
+    edited = edit_as(b, draft, %{"venue" => "Sal D"})
+    assert {:ok, %{status: "failed", reason: reason}} = Content.ScheduledPublishes.run(row.id)
+    assert reason =~ "draft changed"
+    assert {:ok, ^base} = read(ctx, base.doc_id)
+    assert {:ok, ^edited} = read(ctx, draft.doc_id)
+    assert_public(ctx, base.doc_id, base)
+    refute Repo.get_by(Content.PublishApproval, draft_id: draft.id)
+  end
+
+  test "only the exact exclusive create can publish without a stored-draft review", ctx do
+    draft = create_draft(ctx, "prior")
+    id = published_id(draft)
+    path = "/w/#{ctx.workspace.slug}/p/#{ctx.project.slug}/v1/data/mutate/#{@dataset}"
+
+    send_batch = fn ops ->
+      post(browser_request(ctx), path, Jason.encode!(%{"mutations" => ops}))
+    end
+
+    create = fn id -> %{"create" => %{"_type" => @type_name, "_id" => id, "title" => "New"}} end
+    publish = fn id -> %{"publish" => %{"id" => id, "type" => @type_name}} end
+    fresh = "new-" <> Ecto.UUID.generate()
+    assert json_response(send_batch.([create.(fresh), publish.(id)]), 428)
+    assert json_response(send_batch.([create.(id), publish.(id)]), 409)
+    assert {:ok, ^draft} = read(ctx, draft.doc_id)
+    patch = %{"patch" => %{"id" => fresh, "type" => @type_name, "set" => %{"venue" => "Changed"}}}
+    assert json_response(send_batch.([create.(fresh), patch, publish.(fresh)]), 428)
+    assert {:error, :not_found} = read(ctx, Content.draft_id(fresh))
+    assert json_response(send_batch.([create.(fresh), publish.(fresh)]), 200)
+    {:ok, initial} = read(ctx, fresh)
+    assert json_response(send_batch.([create.(fresh), publish.(fresh)]), 428)
+    assert {:ok, ^initial} = read(ctx, fresh)
+    assert {:error, :not_found} = read(ctx, Content.draft_id(fresh))
+  end
+
+  test "an optional signed first review still rejects substituted content", ctx do
+    id = "first-" <> Ecto.UUID.generate()
+    attrs = %{"_type" => @type_name, "_id" => id, "title" => "Havlys", "venue" => "Sal C"}
+    op = %{"type" => @type_name, "id" => id}
+    path = "/w/#{ctx.workspace.slug}/p/#{ctx.project.slug}/v1/data/mutate/#{@dataset}"
+
+    send_pair = fn create, publish ->
+      post(
+        browser_request(ctx),
+        path,
+        Jason.encode!(%{"mutations" => [%{"create" => create}, %{"publish" => publish}]})
+      )
+    end
+
+    approved = BarkparkWeb.PublishReviewTestHelpers.approve(browser_request(ctx), path, op, attrs)
+    assert json_response(send_pair.(Map.put(attrs, "venue", "Sal D"), approved), 409)
+    assert {:error, :not_found} = read(ctx, id)
+    assert {:error, :not_found} = read(ctx, Content.draft_id(id))
+    assert json_response(send_pair.(attrs, approved), 200)
+    {:ok, published} = read(ctx, id)
+    assert published.content["venue"] == "Sal C"
+
+    assert Repo.get_by!(Content.PublishApproval, published_rev: published.rev).actor_id ==
+             ctx.reviewer.id
+  end
+
+  test "a partial reader cannot review a private deletion or receive its old value", ctx do
+    b = editor_b(ctx)
+    draft = create_draft(ctx, "private")
+    id = published_id(draft)
+    edit_as(ctx, draft, %{"reserved" => "Private booking note"})
+    assert json_response(ordinary(ctx, id, approval(ctx, id)), 200)
+    {:ok, base} = read(ctx, id)
+    pending = edit_as(ctx, base, %{"venue" => "Sal C"}, ["reserved"])
+    path = "/w/#{ctx.workspace.slug}/p/#{ctx.project.slug}/v1/data/publish-review/#{@dataset}"
+    denied = post(browser_request(b), path, Jason.encode!(%{"id" => id, "type" => @type_name}))
+    assert json_response(denied, 403)
+    refute denied.resp_body =~ "Private booking note"
+    refute Map.has_key?(Jason.decode!(denied.resp_body), "review")
+    assert {:ok, ^base} = read(ctx, id)
+    assert {:ok, ^pending} = read(ctx, pending.doc_id)
+    assert get_in(review_as(ctx, id), ["before", "content", "reserved"]) == "Private booking note"
+  end
+
+  defp havlys(ctx) do
+    b = editor_b(ctx)
+    draft = create_draft(ctx, "havlys")
+    id = published_id(draft)
+
+    draft =
+      edit_as(b, draft, %{
+        "venue" => "Sal A",
+        "caption" => "19:00",
+        "removed" => "Old poster",
+        "city" => "Bergen"
+      })
+
+    assert json_response(ordinary(ctx, id, approval(ctx, id)), 200)
+    {:ok, base} = read(ctx, id)
+    assert base.content == draft.content
+    draft = edit_as(b, base, %{"title" => "Havlys live", "venue" => "Sal C"}, ["removed"])
+    proposal = propose(ctx, draft, "20:00", "caption")
+    applied = action(ctx, proposal["id"], "apply", %{}, idempotency_key: "apply-caption")
+    {:ok, draft} = read(ctx, draft.doc_id)
+    assert draft.rev == applied["rev_after"]
+    assert draft.content["caption"] == "20:00"
+    {b, base, draft, proposal["id"]}
+  end
+
+  defp assert_public(ctx, id, expected) do
+    for {surface, fields} <- [
+          home: ~w(title caption),
+          calendar: ~w(title venue caption),
+          event: ~w(title venue caption city removed)
+        ] do
+      query = ~s(*[_id == "#{id}" && _type == "#{@type_name}"]{#{Enum.join(fields, ", ")}})
+      path = "/w/#{ctx.workspace.slug}/p/#{ctx.project.slug}/v2025-02-19/data/query/#{@dataset}"
+      params = URI.encode_query(%{"query" => query, "perspective" => "published"})
+
+      assert %{"result" => [doc]} =
+               token_request(ctx, ctx.publisher_raw)
+               |> get(path <> "?" <> params)
+               |> json_response(200)
+
+      values = Map.put(expected.content, "title", expected.title)
+
+      for key <- fields,
+          do: assert(doc[key] == values[key], "#{surface} projection differs for #{key}")
+    end
+  end
+
+  test "two editors must confirm the entire public version again after a venue edit", ctx do
+    {b, base, draft, proposal} = havlys(ctx)
+    id = base.doc_id
+    view = desk(ctx, id)
+    BarkparkWeb.EditorPost.press(view, "publish")
+    assert has_element?(view, "[data-publish-diff] [data-field=title] ins", "Havlys live")
+    assert has_element?(view, "[data-publish-diff] [data-field=venue] ins", "Sal C")
+    assert has_element?(view, "[data-publish-diff] [data-field=caption] ins", "20:00")
+    assert has_element?(view, "[data-publish-diff] [data-field=removed] del", "Old poster")
+    assert has_element?(view, "[data-publish-result]", "Bergen")
+    refute has_element?(view, "[data-publish-result]", "Old poster")
+    assert {:ok, ^base} = read(ctx, id)
+    assert json_response(ordinary(ctx, id, %{"ifRevisionID" => draft.rev}), 428)
+    assert json_response(action_response(ctx, proposal, "publish"), 428)
+    approved = approval(ctx, id)
+    assert json_response(ordinary(b, id, approved), 409)
+
+    assert json_response(action_response(b, proposal, "publish", approved), 409)["error"]["code"] ==
+             "proposal_stale"
+
+    assert json_response(
+             ordinary(ctx, id, put_in(approved, ["publishApproval", "confirm"], false)),
+             428
+           )
+
+    assert {:ok, ^base} = read(ctx, id)
+    newer = edit_as(b, draft, %{"venue" => "Sal D"})
+
+    assert json_response(ordinary(ctx, id, approved), 409)["error"]["code"] ==
+             "publish_review_stale"
+
+    assert json_response(action_response(ctx, proposal, "publish", approved), 409)["error"][
+             "code"
+           ] == "proposal_stale"
+
+    BarkparkWeb.PublishReviewTestHelpers.confirm(view)
+    assert {:ok, ^base} = read(ctx, id)
+    assert {:ok, ^newer} = read(ctx, draft.doc_id)
+    assert_public(ctx, id, base)
+    digest = diff_digest(base, newer)
+    assert has_element?(view, "#publish-review article[data-diff-digest='#{digest}']")
+    assert has_element?(view, "[data-publish-diff] [data-field=venue] ins", "Sal D")
+    BarkparkWeb.PublishReviewTestHelpers.confirm(view)
+    {:ok, published} = read(ctx, id)
+    assert published.content === newer.content
+    assert published.title == newer.title
+    assert {:error, :not_found} = read(ctx, draft.doc_id)
+    assert_public(ctx, id, newer)
+    audit = Repo.get_by!(Content.PublishApproval, published_rev: published.rev)
+    assert audit.actor_id == ctx.reviewer.id
+    assert audit.base_rev == base.rev
+    assert audit.draft_rev == newer.rev
+    assert audit.diff_digest == digest
+    assert audit.draft_id == newer.id
+    assert is_nil(audit.proposal_id)
+  end
+
+  test "a changed public base alone invalidates both routes and fresh proposal approval publishes the reviewed draft",
+       ctx do
+    {b, base, draft, proposal} = havlys(ctx)
+    draft = edit_as(b, draft, %{"venue" => "Sal D"})
+    old = approval(ctx, base.doc_id)
+    # A separate writer advances just the public row.
+    changed =
+      Repo.update!(
+        Ecto.Changeset.change(base, rev: Content.Writer.generate_rev(), title: "New baseline")
+      )
+
+    assert json_response(ordinary(ctx, base.doc_id, old), 409)
+    assert json_response(action_response(ctx, proposal, "publish", old), 409)
+    assert {:ok, ^changed} = read(ctx, base.doc_id)
+    assert {:ok, ^draft} = read(ctx, draft.doc_id)
+    review = review_as(ctx, base.doc_id)
+    assert review["diffDigest"] == diff_digest(changed, draft)
+    assert review["draftRevision"] == draft.rev
+    assert review["publishedRevision"] == changed.rev
+    approved = %{"publishApproval" => %{"review" => review["review"], "confirm" => true}}
+    result = action(ctx, proposal, "publish", approved)
+    assert json_response(action_response(b, proposal, "publish", approved), 409)
+    assert {:ok, published} = read(ctx, base.doc_id)
+    assert result["_rev"] == published.rev
+    assert published.content === draft.content
+    assert published.title == draft.title
+    audit = Repo.get_by!(Content.PublishApproval, published_rev: result["_rev"])
+    assert audit.proposal_id == proposal
+    assert audit.diff_digest == review["diffDigest"]
+    assert audit.draft_id == draft.id
+    assert audit.base_rev == changed.rev
+    assert audit.draft_rev == draft.rev
+    assert audit.actor_id == ctx.reviewer.id
+    assert_public(ctx, base.doc_id, draft)
+  end
+
+  test "first publication shows the entire draft and cancel invalidates the displayed confirmation",
+       ctx do
+    draft = create_draft(ctx, "first")
+    view = desk(ctx, published_id(draft))
+    BarkparkWeb.EditorPost.press(view, "publish")
+    assert has_element?(view, "#publish-review", "First publication")
+    assert has_element?(view, "[data-publish-result]", "Original")
+    assert has_element?(view, "[data-publish-result]", "Untouched")
+    assert {:error, :not_found} = read(ctx, published_id(draft))
+    render_click(view, "close-publish-review", %{})
+    BarkparkWeb.EditorPost.press(view, "publish", %{"confirm_review" => "forged"})
+    refute has_element?(view, "#approve-publication")
+    assert {:error, :not_found} = read(ctx, published_id(draft))
+  end
+
   defp create_draft(ctx, suffix) do
     id = "drafts.proposal-http-#{suffix}-#{Ecto.UUID.generate()}"
 
@@ -319,7 +680,7 @@ defmodule BarkparkWeb.ProposalControllerTest do
     doc
   end
 
-  defp propose(ctx, doc, title) do
+  defp propose(ctx, doc, title, field \\ "title") do
     response =
       token_request(ctx)
       |> post(
@@ -327,7 +688,7 @@ defmodule BarkparkWeb.ProposalControllerTest do
         Jason.encode!(%{
           "doc_id" => doc.doc_id,
           "ifRevisionID" => doc.rev,
-          "selection" => ["title"],
+          "selection" => [field],
           "instruction" => title
         })
       )
@@ -349,7 +710,7 @@ defmodule BarkparkWeb.ProposalControllerTest do
     |> Map.fetch!("result")
   end
 
-  defp action(ctx, proposal_id, operation, body \\ %{}, opts \\ []) do
+  defp action(ctx, proposal_id, operation, body, opts \\ []) do
     ctx
     |> action_response(proposal_id, operation, body, opts)
     |> json_response(200)
@@ -404,6 +765,18 @@ defmodule BarkparkWeb.ProposalControllerTest do
   end
 
   defp proposal_path(ctx, proposal_id), do: collection_path(ctx) <> "/" <> proposal_id
+
+  defp approval(ctx, id) do
+    path = "/w/#{ctx.workspace.slug}/p/#{ctx.project.slug}/v1/data/mutate/#{@dataset}"
+
+    op =
+      BarkparkWeb.PublishReviewTestHelpers.approve(browser_request(ctx), path, %{
+        "id" => id,
+        "type" => @type_name
+      })
+
+    Map.take(op, ["publishApproval"])
+  end
 
   defp published_id(doc), do: String.replace_prefix(doc.doc_id, "drafts.", "")
 

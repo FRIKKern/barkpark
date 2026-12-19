@@ -639,7 +639,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
              schema,
              Map.drop(posted, untouched),
              socket.assigns.dataset,
-             RemoteValues.write_opts(socket) ++ hook_opts(socket)
+             RemoteValues.write_opts(socket) ++ hook_opts(socket) ++ NewDoc.write_opts(socket)
            ) do
         {:ok, saved_doc, errs} ->
           ensure_sanity_image_assets(socket, schema, saved_doc)
@@ -1061,6 +1061,16 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
              )
            )}
 
+        {:error, :publish_review_stale} ->
+          socket
+          |> put_flash(
+            :error,
+            gettext(
+              "The draft or published version changed. Review changes again before publishing."
+            )
+          )
+          |> BarkparkWeb.Studio.PublishReview.ask("publish", type, [doc.doc_id])
+
         # 1. TOCTOU. `Content.get_document` found no draft
         # (`lifecycle.ex:96-97`) — another tab discarded it, or published it out
         # from under this one.
@@ -1228,8 +1238,16 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
         Enum.reduce(ids_to_run, %BulkTally{}, fn id, tally ->
           result =
             case kind do
-              :publish -> Content.publish_document(id, type, dataset, opts)
-              :unpublish -> Content.unpublish_document(id, type, dataset, opts)
+              :publish ->
+                Content.publish_document(
+                  id,
+                  type,
+                  dataset,
+                  BarkparkWeb.Studio.PublishReview.opts(socket, id, opts)
+                )
+
+              :unpublish ->
+                Content.unpublish_document(id, type, dataset, opts)
             end
 
           BulkTally.add(tally, result)

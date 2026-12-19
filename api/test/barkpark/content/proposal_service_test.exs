@@ -659,18 +659,56 @@ defmodule Barkpark.Content.ProposalServiceTest do
     end
   end
 
+  defp approval(c) do
+    opts = Keyword.put(c.opts, :caller_context, c.scope.caller_context)
+    {:ok, review} = Content.PublishApproval.review(c.id, @type_name, c.dataset, opts)
+    %{"confirm" => true, "review" => review.review}
+  end
+
+  defmodule EditBeforeLock do
+    def lifecycle_hooks, do: %{before_publish: [&__MODULE__.run/1]}
+
+    def run(_) do
+      if edit = Process.delete(:edit_during_publish), do: Task.await(Task.async(edit))
+      :ok
+    end
+  end
+
+  test "a concurrent edit committed between approval verification and the row lock stops publication",
+       c do
+    previous = Barkpark.PluginEnv.capture()
+    on_exit(fn -> Barkpark.PluginEnv.restore(previous) end)
+
+    Barkpark.PluginEnv.put!(
+      Enum.map(Barkpark.Plugins.Registry.all(), & &1.module) ++ [EditBeforeLock]
+    )
+
+    opts = [caller_context: c.scope.caller_context, publish_approval: approval(c)] ++ c.opts
+    Process.put(:edit_during_publish, fn -> edit(c, %{"note" => "Concurrent edit"}) end)
+    id = Content.published_id(c.id)
+
+    assert {:error, :publish_review_stale} =
+             Content.publish_document(id, @type_name, c.dataset, opts)
+
+    assert read(c).content["note"] == "Concurrent edit"
+    assert {:error, :not_found} = Content.get_document(id, @type_name, c.dataset, c.opts)
+    assert is_nil(Repo.get_by(Content.PublishApproval, draft_id: read(c).id))
+  end
+
   test "publication records the live revision once, even on concurrent requests", c do
     p = proposal(c)
     assert {:ok, receipt} = ProposalService.apply(c.scope, p.id, "approval")
     assert {:error, %{code: :proposal_already_applied}} = ProposalService.reject(c.scope, p.id)
     assert read(c).rev == receipt.rev_after
-    runs = run_concurrently(2, fn _ -> ProposalService.publish(c.scope, p.id) end)
+    approval = approval(c)
+    runs = run_concurrently(2, fn _ -> ProposalService.publish(c.scope, p.id, approval) end)
     assert_genuinely_concurrent!(runs)
     assert [{:ok, %{_rev: rev}}] = Enum.uniq(Enum.map(runs, & &1.result))
     id = String.replace_prefix(c.id, "drafts.", "")
     assert read(%{c | id: id}).rev == rev
     assert {:ok, %{status: :published, receipt: saved}} = ProposalService.show(c.scope, p.id)
     assert saved.rev_after == receipt.rev_after
+    assert {:ok, %{_rev: ^rev}} = ProposalService.publish(c.scope, p.id)
     assert saved.published_rev == rev
     assert saved.published_by == c.scope.caller_context.user_id
     refute Map.has_key?(saved, :apply_key)
@@ -680,12 +718,13 @@ defmodule Barkpark.Content.ProposalServiceTest do
   test "a newer revision with identical text still invalidates approval", c do
     p = proposal(c)
     assert {:ok, receipt} = ProposalService.apply(c.scope, p.id, "approval")
+    approval = approval(c)
     edit(c, %{"note" => "Temporary"})
     newer = edit(c, %{"note" => "Untouched"})
     refute receipt.rev_after == newer.rev
 
     assert {:error, %{status: 409, code: :proposal_stale}} =
-             ProposalService.publish(c.scope, p.id)
+             ProposalService.publish(c.scope, p.id, approval)
 
     assert read(c).rev == newer.rev
     assert Repo.get!(Receipt, receipt.id).published_rev == nil
