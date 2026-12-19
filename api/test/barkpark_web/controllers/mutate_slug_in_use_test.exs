@@ -99,6 +99,33 @@ defmodule BarkparkWeb.MutateSlugInUseTest do
         do: f
   end
 
+  test "a title patch keeps a private slug out of warnings", ctx do
+    type = "private_slug_#{ctx.n}"
+
+    fields = [
+      %{"name" => "title", "type" => "string"},
+      %{"name" => "slug", "type" => "slug", "private" => true}
+    ]
+
+    {:ok, _} =
+      Content.upsert_schema(%{"name" => type, "title" => "Post", "fields" => fields}, @ds)
+
+    slug = "hidden-#{ctx.n}"
+    id = "b-#{ctx.n}"
+    ok!(ctx, @ds, [publish(type, "a-#{ctx.n}", %{"slug" => slug})])
+    ok!(ctx, @ds, [publish(type, id, %{"slug" => slug})])
+
+    writer = "writer-#{ctx.n}"
+    ws = Barkpark.TenancyFixtures.default_workspace_id!()
+    {:ok, _} = Auth.create_token(writer, "writer", @ds, ["read", "write"], ws)
+    body = ok!(%{ctx | token: writer}, @ds, [set_patch(type, id, %{"title" => "Edited"})])
+    assert [%{"document" => %{"title" => "Edited"} = doc}] = body["results"]
+    refute Map.has_key?(doc, "slug")
+    assert [%{"path" => "/slug", "params" => params}] = slug_findings(body)
+    assert params == %{}
+    refute Jason.encode!(body) =~ slug
+  end
+
   @sanity %{"_type" => "slug", "current" => "held"}
 
   # {held by the first document, written by the second}: each shape against each.
@@ -175,6 +202,41 @@ defmodule BarkparkWeb.MutateSlugInUseTest do
       Application.put_env(:barkpark, Validation, enforce_datasets: [dataset])
       on_exit(fn -> Application.put_env(:barkpark, Validation, previous) end)
       %{dataset: dataset}
+    end
+
+    test "a private parent hides a nested slug in a published import refusal",
+         %{dataset: ds} = ctx do
+      type = "hidden_seo_#{ctx.n}"
+
+      fields = [
+        %{"name" => "title", "type" => "string"},
+        %{
+          "name" => "seo",
+          "type" => "object",
+          "private" => true,
+          "fields" => [%{"name" => "slug", "type" => "slug"}]
+        }
+      ]
+
+      {:ok, _} =
+        Content.upsert_schema(%{"name" => type, "title" => "Post", "fields" => fields}, ds)
+
+      id = "b-#{ctx.n}"
+      slug = "hidden-#{ctx.n}"
+      ok!(ctx, ds, [publish(type, "a-#{ctx.n}", %{"seo" => %{"slug" => slug}})])
+
+      writer = "writer-#{ctx.n}"
+      ws = Barkpark.TenancyFixtures.default_workspace_id!()
+      {:ok, _} = Auth.create_token(writer, "writer", ds, ["read", "write", "publish"], ws)
+      row = publish(type, id, %{"seo" => %{"slug" => %{"_type" => "slug", "current" => slug}}})
+      resp = mutate(%{ctx | token: writer}, ds, [row])
+      error = json_response(resp, 422)["error"]
+
+      assert [%{"code" => "slug_in_use", "path" => "/seo/slug", "params" => params}] =
+               error["findings"]
+
+      assert params == %{}
+      refute resp.resp_body =~ slug
     end
 
     for {name, held, written} <- @shapes do

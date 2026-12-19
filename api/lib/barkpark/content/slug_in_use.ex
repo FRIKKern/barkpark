@@ -25,6 +25,7 @@ defmodule Barkpark.Content.SlugInUse do
 
   alias Barkpark.Content.Document
   alias Barkpark.Content.DraftId
+  alias Barkpark.Content.Envelope
   alias Barkpark.Content.Query
   alias Barkpark.Repo
 
@@ -110,12 +111,20 @@ defmodule Barkpark.Content.SlugInUse do
     if asks != [] and is_binary(type) and is_binary(dataset) and Repo.in_transaction?(),
       do: lock!(type, asks, dataset)
 
-    for {names, value} <- asks, taken?(type, names, value, id, dataset, opts) do
+    taken =
+      Enum.filter(asks, fn {names, value} -> taken?(type, names, value, id, dataset, opts) end)
+
+    # Patches and publishes can carry stored fields the caller never saw.
+    # Both advisories and refusals may echo only what survives redaction.
+    visible =
+      if taken != [], do: Envelope.redact(content, %{"fields" => fields}, opts[:caller_context])
+
+    for {names, value} <- taken do
       %{
         path: "/" <> Enum.join(names, "/"),
         message: "Slug is already in use",
         code: :slug_in_use,
-        params: %{slug: value}
+        params: if(text(get_in(visible, names)) == value, do: %{slug: value}, else: %{})
       }
     end
   end
