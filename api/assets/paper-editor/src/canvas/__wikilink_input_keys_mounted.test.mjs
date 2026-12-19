@@ -749,6 +749,31 @@ await check("the [[ menu asks once for a title: typing the alias words after [[p
   canvas.remove();
 });
 
+await check("a fresh search after an empty [[| answer is still pending: Enter waits for it and then picks", async () => {
+  let release = null;
+  const { canvas, editor, asked } = await mount({ source: (q) => new Promise((resolve) => { release = () => resolve(ROWS.filter((r) => r.title.toLowerCase().includes(q.toLowerCase()))); }) });
+  caret(editor, endOf(editor, 0));
+  type(editor, "[[|");
+  await tick(10);
+  const blocks = editor.state.doc.childCount;
+  asked.length = 0;
+  release = null;
+  const at = editor.state.selection.from;
+  editor.view.dispatch(editor.state.tr.delete(at - 1, at));
+  await tick(10);
+  assert.deepEqual(asked, [""], "deleting the | asks for the empty title");
+  key(editor, { key: "Enter" });
+  await tick(10);
+  assert.ok(canvas._wikilink.isOpen(), "the menu stays open while its search is pending");
+  assert.equal(editor.state.doc.childCount, blocks, "Enter breaks no line before the answer lands");
+  release();
+  await tick(10);
+  key(editor, { key: "Enter" });
+  await tick(10);
+  assert.deepEqual(links(editor).filter((l) => l.docId === "n-plan"), [{ words: "Plan", target: "Plan", docId: "n-plan" }]);
+  canvas.remove();
+});
+
 await check("a pasted HTML [[plan|words]] whose words span several marked runs keeps each run's marks on the alias pick", async () => {
   const { canvas, editor, asked } = await mount();
   caret(editor, endOf(editor, 0));

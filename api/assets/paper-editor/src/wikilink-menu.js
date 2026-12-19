@@ -89,9 +89,11 @@ export class WikilinkMenu {
 
   // Whether `key` (the search the caller is about to send) differs from the last one sent while
   // this menu stayed open. Records it. A null key (nothing to search for) always counts as changed.
+  // A changed key starts a fresh search, so the last answer no longer counts until it lands.
   searchChanged(key) {
     const changed = key == null || key !== this._searched;
     this._searched = key;
+    if (changed) this._settled = false;
     return changed;
   }
 
