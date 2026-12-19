@@ -12,7 +12,7 @@ const CONTROLS = /[\u0000-\u001f\u007f-\u009f]/g;
 
 export function safeUrl(href) {
   if (typeof href !== "string") return "#";
-  const trimmed = href.replace(CONTROLS, "").replace(/^\s+/, "");
+  const trimmed = href.replace(CONTROLS, "").replace(/^ +/, "");
   if (trimmed.startsWith("/")) return /^\/[/\\]/.test(trimmed) ? "#" : trimmed;
   if (ALLOWED_SCHEME.test(trimmed) || IN_DOC.test(trimmed)) return trimmed;
   return "#";

@@ -152,6 +152,52 @@ test("a symlink under the set's folder fails the check, and write will not go th
   assert.deepEqual(fs.readdirSync(target), []);
 });
 
+test("write refuses a SOURCE that is a symlink before it changes anything", () => {
+  const pd = portableDoc();
+  const sha = pd.commit({ "fixtures/broken/a.json": "1\n", "fixtures/valid/b.json": "2\n" });
+  const root = tmp();
+  writeSet(SET, pd.dir, sha, { root });
+  const away = tmp();
+  const elsewhere = path.join(away, "SOURCE");
+  fs.writeFileSync(elsewhere, "not yours\n");
+  const source = path.join(root, "copies/SOURCE");
+  fs.rmSync(source);
+  fs.symlinkSync(elsewhere, source);
+  fs.writeFileSync(path.join(root, "copies/broken/a.json"), "edited\n");
+
+  assert.throws(() => writeSet(SET, pd.dir, sha, { root }), /copies\/SOURCE goes through the symlink copies\/SOURCE/);
+  // The file the link points at is untouched, and so is every copy: nothing ran first.
+  assert.equal(fs.readFileSync(elsewhere, "utf8"), "not yours\n");
+  assert.equal(fs.readFileSync(path.join(root, "copies/broken/a.json"), "utf8"), "edited\n");
+  assert.ok(fs.lstatSync(source).isSymbolicLink());
+
+  // A link above the set's folder is refused the same way, and nothing is made through it.
+  const root2 = tmp();
+  const target = tmp();
+  fs.symlinkSync(target, path.join(root2, "api"));
+  const deep = { dir: "api/copies", from: SET.from };
+  assert.throws(() => writeSet(deep, pd.dir, sha, { root: root2 }), /api\/copies goes through the symlink api/);
+  assert.deepEqual(fs.readdirSync(target), []);
+});
+
+test("a SOURCE that records a tree id, not a commit, fails against the checkout, and write refuses one", () => {
+  const pd = portableDoc();
+  const sha = pd.commit({ "fixtures/broken/a.json": "1\n", "fixtures/valid/b.json": "2\n" });
+  const tree = git(pd.dir, "rev-parse", `${sha}^{tree}`);
+  // git ls-tree prints the same listing for the tree as for its commit.
+  assert.equal(git(pd.dir, "ls-tree", "-r", tree, ...SET.from), git(pd.dir, "ls-tree", "-r", sha, ...SET.from));
+  const root = tmp();
+  writeSet(SET, pd.dir, sha, { root });
+  const source = path.join(root, "copies/SOURCE");
+  fs.writeFileSync(source, fs.readFileSync(source, "utf8").replaceAll(sha, tree));
+  assert.deepEqual(checkSet(SET, { root }), [], "offline, a tree id reads like any other 40-hex id");
+  assert.match(checkSet(SET, { root, portableDoc: pd.dir }).join("\n"), new RegExp(`records ${tree}, which is a tree in .*, not a commit`));
+
+  const before = fs.readFileSync(source, "utf8");
+  assert.throws(() => writeSet(SET, pd.dir, tree, { root }), new RegExp(`portable-doc ${tree} is a tree, not a commit`));
+  assert.equal(fs.readFileSync(source, "utf8"), before);
+});
+
 test(`check with ${CHECKOUT_ENV} requires that checkout and never falls back to offline`, () => {
   const env = (value) => ({ ...process.env, [CHECKOUT_ENV]: value });
   const run = (value) => spawnSync(process.execPath, [SCRIPT, "check"], { encoding: "utf8", env: env(value) });
@@ -206,6 +252,17 @@ test("a SOURCE that lists nothing, or a commit the checkout lacks, fails rather 
   writeSet(SET, pd.dir, sha, { root });
   fs.writeFileSync(source, text.replaceAll(sha, "0".repeat(40)));
   assert.match(checkSet(SET, { root, portableDoc: pd.dir }).join("\n"), /is not a commit in/);
+});
+
+test("an argument given but empty is refused, exit 2, never read as left out", () => {
+  const env = { ...process.env };
+  delete env[CHECKOUT_ENV];
+  for (const args of [["check", ""], ["check", "   "], ["write", ""], ["write", "x", ""], ["write", "x", " "]]) {
+    const run = spawnSync(process.execPath, [SCRIPT, ...args], { encoding: "utf8", env });
+    assert.equal(run.status, 2, JSON.stringify(args));
+    assert.match(run.stderr, /an argument is empty/, JSON.stringify(args));
+    assert.doesNotMatch(run.stdout, /offline/, JSON.stringify(args));
+  }
 });
 
 test("the command refuses a flag or a missing checkout with its usage, exit 2", () => {

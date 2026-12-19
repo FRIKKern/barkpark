@@ -23,7 +23,9 @@
 //
 // Paths are refused, not resolved: a SOURCE path with a "..", "." or empty segment, a
 // backslash or a NUL fails, and so does a symlink anywhere under a set's folder or a
-// copy whose real path leaves it.
+// copy whose real path leaves it. write checks the set's folder, its SOURCE and the
+// folders it replaces before it changes anything on disk. The recorded commit must be
+// a commit: a tree id lists the same files but says nothing about where they came from.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
@@ -57,6 +59,15 @@ export function unsafePath(file) {
 }
 
 const git = (cwd, args, opts = {}) => execFileSync("git", ["-C", cwd, ...args], { maxBuffer: 64 * 1024 * 1024, ...opts });
+
+/** What kind of object `sha` is in the checkout ("commit", "tree", ...), or null when it lacks it. */
+function objectType(portableDoc, sha) {
+  try {
+    return git(portableDoc, ["cat-file", "-t", sha], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+  } catch {
+    return null;
+  }
+}
 
 /** The SOURCE text for a set copied at `sha`, given `git ls-tree -r` lines for it. */
 export function sourceText(set, sha, lines) {
@@ -166,6 +177,9 @@ export function checkSet(set, { root = ROOT, portableDoc } = {}) {
   }
   if (portableDoc) {
     if (!isCheckout(portableDoc)) return [...errors, `${portableDoc} is not a git checkout of ${REPO}`];
+    const type = objectType(portableDoc, source.sha);
+    if (type === null) return [...errors, `${source.sha} is not a commit in ${portableDoc}; fetch it, then check again`];
+    if (type !== "commit") return [...errors, `${set.dir}/SOURCE records ${source.sha}, which is a ${type} in ${portableDoc}, not a commit; rerun write`];
     let listed;
     try {
       listed = git(portableDoc, ["ls-tree", "-r", source.sha, ...set.from], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
@@ -188,6 +202,8 @@ function isCheckout(dir) {
 
 /** Copy one set from `sha` of a portable-doc checkout and write its SOURCE. */
 export function writeSet(set, portableDoc, sha, { root = ROOT } = {}) {
+  const type = objectType(portableDoc, sha);
+  if (type !== "commit") throw new Error(`portable-doc ${sha} is ${type ? `a ${type}` : "missing"}, not a commit`);
   const listed = git(portableDoc, ["ls-tree", "-r", sha, ...set.from], { encoding: "utf8" }).split("\n").filter(Boolean);
   const lines = [];
   for (const l of listed) {
@@ -198,9 +214,16 @@ export function writeSet(set, portableDoc, sha, { root = ROOT } = {}) {
     lines.push(l);
   }
   if (!lines.length) throw new Error(`portable-doc ${sha} has nothing under ${set.from.join(", ")}`);
+  // Before anything changes on disk: the set's folder, its SOURCE, and the folders that
+  // hold the folders write replaces. A replaced folder may itself be a link: rmSync
+  // removes the link, never what it points at.
+  const sourceFile = path.join(root, set.dir, "SOURCE");
+  const before = [path.join(root, set.dir), sourceFile, ...set.from.map((from) => path.dirname(path.join(root, local(set, from))))];
+  for (const p of before) {
+    const escape = outside(set, root, p);
+    if (escape) throw new Error(`${path.relative(root, p).split(path.sep).join("/")} ${escape}`);
+  }
   fs.mkdirSync(path.join(root, set.dir), { recursive: true });
-  const escape = outside(set, root, path.join(root, set.dir));
-  if (escape) throw new Error(`${set.dir} ${escape}`);
   for (const from of set.from) fs.rmSync(path.join(root, local(set, from)), { recursive: true, force: true });
   for (const l of lines) {
     const [, id, file] = LINE.exec(l);
@@ -211,7 +234,9 @@ export function writeSet(set, portableDoc, sha, { root = ROOT } = {}) {
     if (escape) throw new Error(`${local(set, file)} ${escape}`);
     fs.writeFileSync(target, bytes);
   }
-  fs.writeFileSync(path.join(root, set.dir, "SOURCE"), sourceText(set, sha, lines));
+  const escape = outside(set, root, sourceFile);
+  if (escape) throw new Error(`${set.dir}/SOURCE ${escape}`);
+  fs.writeFileSync(sourceFile, sourceText(set, sha, lines));
   return lines.length;
 }
 
@@ -220,7 +245,15 @@ const USAGE = `usage:
   node scripts/copy-portable-doc-cases.mjs check [<portable-doc checkout>]`;
 
 if (process.argv[1] && fs.realpathSync(process.argv[1]) === fs.realpathSync(fileURLToPath(import.meta.url))) {
-  const [verb, checkout, commit, ...rest] = process.argv.slice(2);
+  const args = process.argv.slice(2);
+  const [verb, checkout, commit, ...rest] = args;
+  // An argument given but empty is refused, never read as left out: `check ""` is not
+  // the offline check, and `write <checkout> ""` is not HEAD.
+  if (args.slice(1).some((a) => a.trim() === "")) {
+    console.error("an argument is empty: name a portable-doc checkout (and commit), or leave it out");
+    console.error(USAGE);
+    process.exit(2);
+  }
   const bad = rest.length || (verb === "write" ? !checkout : verb !== "check" || commit) || [checkout, commit].some((a) => a?.startsWith("-"));
   if (bad) {
     console.error(USAGE);
