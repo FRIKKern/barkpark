@@ -15,48 +15,74 @@ import { repoRoot } from "./source.mjs";
 // mobile, Go, and the paper editor's next) builds from what it returns, so no
 // emitter parses Elixir on its own.
 //
-// The reader is strict on purpose. It reads the three attributes the module
-// keeps its list in, and it refuses a module that grew any other attribute: a
-// mark kept somewhere this reader cannot see would be in the spec and in no
-// client. It also refuses a name listed twice, and an alias whose target is not
-// a mark.
+// The reader is strict on purpose. It reads EVERY module attribute declaration
+// (a line that starts with `@name`), not the first of each:
+//   • an attribute it does not know is refused (a mark kept somewhere this
+//     reader cannot see would be in the spec and in no client);
+//   • @style, @link_like and @aliases may each be declared ONCE, as a plain
+//     literal on one line (`~w(...)` or `%{"a" => "b", ...}`). A second
+//     declaration (`@style @style ++ ~w(x)`) or any other right-hand side
+//     (`Map.put(@aliases, ...)`) is refused, because reading only the literal
+//     would silently drop the mark it adds;
+//   • Module.put_attribute / register_attribute are refused for the same reason;
+//   • a name listed twice, or an alias whose target is not a mark, is refused.
+// Text inside a """heredoc""" (the @moduledoc) is not read for declarations.
 export const MARKS_SPEC_PATH = "api/lib/barkpark/portable_doc/spec/marks.ex";
 
 const KIND_ATTRS = { style: "style", link_like: "link-like" };
-const KNOWN_ATTRS = new Set([...Object.keys(KIND_ATTRS), "aliases", "moduledoc", "doc"]);
+const LIST_ATTRS = new Set([...Object.keys(KIND_ATTRS), "aliases"]);
+const DOC_ATTRS = new Set(["moduledoc", "doc"]);
 const NAME_RE = /^[a-z][a-z0-9_]*$/;
+const LITERAL = {
+  style: /^~w\(([^)]*)\)$/,
+  link_like: /^~w\(([^)]*)\)$/,
+  aliases: /^%\{([^}]*)\}$/,
+};
 
-let cache = null;
+/** Parse Spec.Marks source text. Pure (no file access), so a test can feed it
+ *  any text. Returns `{ marks: [{ name, kind }], aliases: [[spelling, target]] }`
+ *  in the order the module lists them, or throws naming what it refused. */
+export function parseSpecMarks(src, label = MARKS_SPEC_PATH) {
+  const refuse = (why) => { throw new Error(`design/emit.mjs: ${label} — ${why}`); };
+  const code = src.replace(/"""[\s\S]*?"""/g, '""');
 
-/** The marks Spec.Marks declares, in the order it lists them:
- *  `{ marks: [{ name, kind }], aliases: [[spelling, target]] }`. */
-export function specMarks() {
-  if (cache) return cache;
-  let src;
-  try { src = readFileSync(join(repoRoot, MARKS_SPEC_PATH), "utf8"); }
-  catch (e) { throw new Error(`${MARKS_SPEC_PATH} is unreadable: ${e.message}`); }
-  const refuse = (why) => { throw new Error(`design/emit.mjs: ${MARKS_SPEC_PATH} — ${why}`); };
+  if (/\bModule\.(put_attribute|register_attribute)\b/.test(code)) {
+    refuse("sets an attribute through Module.put_attribute/register_attribute; this reader only reads `@name literal` lines.");
+  }
 
-  for (const [, attr] of src.matchAll(/^\s*@([a-z_]+)\b/gm)) {
-    if (!KNOWN_ATTRS.has(attr)) {
+  const rhs = {};
+  for (const [, attr, rest] of code.matchAll(/^[ \t]*@([a-z][a-z0-9_]*)\b(.*)$/gm)) {
+    if (DOC_ATTRS.has(attr)) continue;
+    if (!LIST_ATTRS.has(attr)) {
       refuse(`@${attr} is an attribute this reader does not know. The marks live in ` +
         `@style, @link_like and @aliases only; teach design/emit/marks.mjs the new one before adding it.`);
     }
+    if (attr in rhs) {
+      refuse(`@${attr} is declared more than once. Keep one literal declaration; a second one ` +
+        `(\`@${attr} @${attr} ++ ...\`, \`Map.put(@${attr}, ...)\`) would be dropped by this reader.`);
+    }
+    rhs[attr] = rest.trim();
   }
+
+  const literal = (attr) => {
+    if (!(attr in rhs)) refuse(`no @${attr} declaration.`);
+    const m = rhs[attr].match(LITERAL[attr]);
+    if (!m) {
+      refuse(`@${attr} is ${JSON.stringify(rhs[attr])}, not a one-line literal ` +
+        `(${attr === "aliases" ? '%{"spelling" => "mark", ...}' : "~w(...)"}).`);
+    }
+    return m[1].trim();
+  };
 
   const marks = [];
   for (const [attr, kind] of Object.entries(KIND_ATTRS)) {
-    const m = src.match(new RegExp(`^\\s*@${attr}\\s+~w\\(([^)]*)\\)\\s*$`, "m"));
-    if (!m) refuse(`no \`@${attr} ~w(...)\` line.`);
-    const names = m[1].trim().split(/\s+/).filter(Boolean);
+    const names = literal(attr).split(/\s+/).filter(Boolean);
     if (names.length === 0) refuse(`@${attr} lists no mark.`);
     for (const name of names) marks.push({ name, kind });
   }
 
-  const am = src.match(/^\s*@aliases\s+%\{([^}]*)\}\s*$/m);
-  if (!am) refuse("no `@aliases %{...}` line.");
   const aliases = [];
-  const body = am[1].trim();
+  const body = literal("aliases");
   if (body !== "") {
     for (const pair of body.split(",")) {
       const p = pair.trim().match(/^"([^"]+)"\s*=>\s*"([^"]+)"$/);
@@ -75,8 +101,18 @@ export function specMarks() {
   for (const [spelling, target] of aliases) {
     if (!markNames.has(target)) refuse(`the alias ${JSON.stringify(spelling)} points at ${JSON.stringify(target)}, which is not a mark.`);
   }
+  return { marks, aliases };
+}
 
-  cache = { marks, aliases };
+let cache = null;
+
+/** The marks Spec.Marks declares, read from MARKS_SPEC_PATH (see parseSpecMarks). */
+export function specMarks() {
+  if (cache) return cache;
+  let src;
+  try { src = readFileSync(join(repoRoot, MARKS_SPEC_PATH), "utf8"); }
+  catch (e) { throw new Error(`${MARKS_SPEC_PATH} is unreadable: ${e.message}`); }
+  cache = parseSpecMarks(src);
   return cache;
 }
 

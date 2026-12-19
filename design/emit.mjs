@@ -85,7 +85,7 @@ export { TEMPLATE_TOKENS_MARKER_BEGIN, TEMPLATE_TOKENS_MARKER_END } from "./emit
 export { MOBILE_OVERRIDE_SURFACE, mobileGlyphFor, mobileStatusOverrides, mobileStatusVocabTs, reactStatusVocabTs, webStatusLadderTs } from "./emit/status-vocab.mjs";
 export { bpThemesList, graphPaletteBlock } from "./emit/graph.mjs";
 export { AUDIT_ACTIONS_PATH, auditActionLabels, auditActions } from "./emit/audit.mjs";
-export { MARKS_SPEC_PATH, marksTs, pdrenderMarksGo, specMarks } from "./emit/marks.mjs";
+export { MARKS_SPEC_PATH, marksTs, parseSpecMarks, pdrenderMarksGo, specMarks } from "./emit/marks.mjs";
 export { attribute, lostLines, MANIFEST_PATH, readManifest, regionDigest, regionKey, writeManifest } from "./emit/fence.mjs";
 
 // The raw surface sink sync-barkpark owns. Named here because a bare design tree may not hold that script.

@@ -21,7 +21,7 @@ import {
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
-import { ARTIFACTS, AUDIT_ACTIONS_PATH } from "./emit.mjs";
+import { ARTIFACTS, AUDIT_ACTIONS_PATH, MARKS_SPEC_PATH, parseSpecMarks } from "./emit.mjs";
 import { evaluateMirror, SURFACE_PATH, BUNDLE_PATH, MIRROR_NAME } from "./paper-editor-mirror.mjs";
 import { assembledText } from "../api/assets/paper-editor/scripts/source-assets.mjs";
 
@@ -693,3 +693,38 @@ test("a failed sync with no error line still shows what it printed, and a loud s
   assert.equal(loud.status, 0, loud.stderr.slice(-300));
 });
 
+// ── the mark table reader refuses what it cannot read, never skips it ───────
+// parseSpecMarks reads every `@name` declaration in Spec.Marks. A second
+// declaration of a list, a right-hand side that is not a plain literal, or an
+// attribute it does not know would otherwise drop a mark from every client
+// without a word, so each one must throw.
+const realMarksSpec = readFileSync(join(repoRoot, MARKS_SPEC_PATH), "utf8");
+const plantInSpec = (line) => realMarksSpec.replace(/^(\s*)(@aliases .*)$/m, `$1$2\n$1${line}`);
+
+test("mark reader CONTROL: the real Spec.Marks parses (13 marks, 4 aliases)", () => {
+  const { marks, aliases } = parseSpecMarks(realMarksSpec);
+  assert.equal(marks.length, 13);
+  assert.equal(aliases.length, 4);
+});
+
+test("mark reader REFUSES a repeated @style (`@style @style ++ ~w(newmark)`)", () => {
+  assert.throws(() => parseSpecMarks(plantInSpec("@style @style ++ ~w(newmark)")), /@style is declared more than once/);
+});
+
+test("mark reader REFUSES a repeated @aliases (`@aliases Map.put(...)`)", () => {
+  assert.throws(() => parseSpecMarks(plantInSpec('@aliases Map.put(@aliases, "b", "strong")')), /@aliases is declared more than once/);
+});
+
+test("mark reader REFUSES an unknown attribute whose name has digits (`@style2 ~w(foo)`)", () => {
+  assert.throws(() => parseSpecMarks(plantInSpec("@style2 ~w(foo)")), /@style2 is an attribute this reader does not know/);
+});
+
+test("mark reader REFUSES a single declaration that is not a plain literal", () => {
+  const src = realMarksSpec.replace(/^(\s*)@link_like .*$/m, "$1@link_like ~w(link) ++ ~w(wikilink)");
+  assert.throws(() => parseSpecMarks(src), /@link_like is .* not a one-line literal/);
+});
+
+test("mark reader REFUSES Module.put_attribute", () => {
+  const src = realMarksSpec.replace(/^(\s*)(@aliases .*)$/m, '$1$2\n$1Module.put_attribute(__MODULE__, :style, ~w(x))');
+  assert.throws(() => parseSpecMarks(src), /Module\.put_attribute/);
+});
