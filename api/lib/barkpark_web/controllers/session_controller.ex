@@ -47,28 +47,17 @@ defmodule BarkparkWeb.SessionController do
 
   # The sign-in pages have no workspace of their own. Their language, in order
   # (lead ruling, run 8):
-  #   1. a `return_to` into `/w/<slug>/…` names a workspace: its locale
-  #      (Gyldendal parity E7, nb-NO for the twin);
-  #   2. otherwise the browser's Accept-Language (nb, no, nn → nb-NO);
-  #   3. otherwise English. Never the Default workspace's locale.
+  #   1. the browser's Accept-Language (nb, no, nn → nb-NO);
+  #   2. otherwise English. Never the Default workspace's locale.
+  # A `return_to` into `/w/<slug>/…` does NOT pick the language (#22942): the
+  # caller is anonymous, and answering in that workspace's locale told them
+  # whether the slug exists. The workspace speaks its locale after sign-in.
   # Every action here renders or flashes, so the plug runs for all of them.
   defp put_signin_locale(conn, _opts) do
-    return_to = sanitize_return_to(conn.params["return_to"])
-
-    (return_to_locale(return_to) || BarkparkWeb.AcceptLanguage.locale(conn) ||
-       Barkpark.Tenancy.default_locale())
+    (BarkparkWeb.AcceptLanguage.locale(conn) || Barkpark.Tenancy.default_locale())
     |> BarkparkWeb.StudioLocale.put_named()
 
     conn
-  end
-
-  defp return_to_locale(return_to) do
-    with [_, slug] <- Regex.run(~r{^/w/([^/]+)/}, return_to),
-         %Barkpark.Tenancy.Workspace{} = ws <- Barkpark.Tenancy.get_workspace_by_slug(slug) do
-      Barkpark.Tenancy.workspace_locale(ws)
-    else
-      _ -> nil
-    end
   end
 
   def create(conn, %{"token" => raw_token} = params) when is_binary(raw_token) do
