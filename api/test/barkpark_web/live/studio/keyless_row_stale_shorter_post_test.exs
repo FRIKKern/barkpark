@@ -17,7 +17,8 @@ defmodule BarkparkWeb.Studio.KeylessRowStaleShorterPostTest do
   counted: B's keyed row put in front of keyless rows alike (R1 review,
   P1 #1). A post with more draws than `RowDrew`'s bound still tells a grown
   list (P1 #2). Each test reads A's title too, so a save that wrote nothing
-  cannot pass (P2 #1).
+  cannot pass (P2 #1). Keyless rows under a keyed row B moved are read
+  against that row's rows now (R2 review, P1).
   """
   use BarkparkWeb.ConnCase, async: false
   import Phoenix.LiveViewTest
@@ -35,11 +36,22 @@ defmodule BarkparkWeb.Studio.KeylessRowStaleShorterPostTest do
     "fields" => [%{"name" => "note", "title" => "Note", "type" => "string"}]
   }
 
+  @section %{
+    "type" => "composite",
+    "name" => "section",
+    "title" => "Section",
+    "fields" => [
+      %{"name" => "name", "title" => "Name", "type" => "string"},
+      %{"name" => "items", "title" => "Items", "type" => "arrayOf", "of" => @row}
+    ]
+  }
+
   defp schema(c) do
     fields = [
       %{"name" => "title", "title" => "Title", "type" => "string"},
       %{"name" => "rows", "title" => "Rows", "type" => "arrayOf", "of" => @row},
-      %{"name" => "more", "title" => "More", "type" => "arrayOf", "of" => @row}
+      %{"name" => "more", "title" => "More", "type" => "arrayOf", "of" => @row},
+      %{"name" => "sections", "title" => "Sections", "type" => "arrayOf", "of" => @section}
     ]
 
     {:ok, _} =
@@ -49,8 +61,11 @@ defmodule BarkparkWeb.Studio.KeylessRowStaleShorterPostTest do
       )
   end
 
-  defp store(c, rows, more \\ []) do
-    content = if more == [], do: %{"rows" => rows}, else: %{"rows" => rows, "more" => more}
+  defp store(c, rows, more \\ [], sections \\ []) do
+    content =
+      [{"rows", rows}, {"more", more}, {"sections", sections}]
+      |> Enum.reject(fn {name, v} -> name != "rows" and v == [] end)
+      |> Map.new()
 
     {:ok, _} =
       Content.upsert_document(
@@ -81,9 +96,11 @@ defmodule BarkparkWeb.Studio.KeylessRowStaleShorterPostTest do
     view
   end
 
-  # The page's post as drawn, with `edit` put in: every `doc[…]` input and
-  # each keyless row's draw (`_bp_row_drew[]`).
-  defp page_post(view, {name, value}) do
+  # The page's post as drawn, with `edits` put in: every `doc[…]` input and
+  # each keyless row's draw (`_bp_row_drew[]`). The first edit is the target.
+  defp page_post(view, {_name, _value} = edit), do: page_post(view, [edit])
+
+  defp page_post(view, [{name, _value} | _] = edits) do
     doc = view |> render() |> LazyHTML.from_fragment()
     attr = fn node, a -> List.first(LazyHTML.attribute(node, a)) || "" end
 
@@ -94,7 +111,7 @@ defmodule BarkparkWeb.Studio.KeylessRowStaleShorterPostTest do
       )
       |> Enum.map(&{attr.(&1, "name"), attr.(&1, "value")})
 
-    (inputs ++ [{name, value}])
+    (inputs ++ edits)
     |> Enum.map_join("&", fn {k, v} -> URI.encode_www_form(k) <> "=" <> URI.encode_www_form(v) end)
     |> Plug.Conn.Query.decode()
     |> Map.put("_target", name)
@@ -217,33 +234,88 @@ defmodule BarkparkWeb.Studio.KeylessRowStaleShorterPostTest do
 
       a_posts(a, @how, %{
         "_target" => ["doc", "title"],
-        "doc" => %{"title" => "T1", "rows" => %{"0" => row.("x"), "1" => row.("y")}}
+        "doc" => %{"title" => "T1", "rows" => %{"0" => row.("first"), "1" => row.("second")}}
       })
 
       assert eventually(fn -> title(c) == "T1" end), "stored #{inspect(title(c))}"
-      keys = Enum.map(stored(c)["rows"] || [], & &1["_key"])
-      assert Enum.count(keys, &(&1 == "k0")) == 1, "stored #{inspect(stored(c)["rows"])}"
+      k0 = for %{"_key" => "k0"} = r <- stored(c)["rows"] || [], do: r["note"]
+      assert k0 == ["first"], "stored #{inspect(stored(c)["rows"])}"
     end
   end
 
   test "A's note in a row before B's insert is written there", c do
-    stale_post(c, :studio, "autosave", false, 2, {"doc[rows][0].note", "E"})
+    stale_post(c, :studio, "autosave", false, 2, [
+      {"doc[rows][0].note", "E"},
+      {"doc[title]", "T1"}
+    ])
 
-    assert eventually(fn -> notes(c) == ~w(E b n b) end), "stored #{inspect(notes(c))}"
+    assert eventually(fn -> saved?(c, ~w(E b n b)) end),
+           "stored #{inspect({title(c), notes(c)})}"
   end
 
   test "A's note in a row B's insert moved is not written over B's row: it is shown", c do
-    a = stale_post(c, :studio, "autosave", false, 1, {"doc[rows][1].note", "E1"})
+    a =
+      stale_post(c, :studio, "autosave", false, 1, [
+        {"doc[rows][1].note", "E1"},
+        {"doc[title]", "T1"}
+      ])
 
-    assert eventually(fn -> notes(c) == ~w(a n b b) end), "stored #{inspect(notes(c))}"
+    assert eventually(fn -> saved?(c, ~w(a n b b)) end),
+           "stored #{inspect({title(c), notes(c)})}"
+
     assert eventually(fn -> render(a) =~ "E1" and render(a) =~ "moved or removed" end)
   end
 
   # Two rows alike: the post can't tell them apart, and A's words go to the
   # form's row of that draw. B's row stands, and no row is stored twice.
   test "A's note in one of two rows alike after B's insert goes into one of them", c do
-    stale_post(c, :studio, "autosave", false, 1, {"doc[rows][2].note", "E2"})
+    stale_post(c, :studio, "autosave", false, 1, [
+      {"doc[rows][2].note", "E2"},
+      {"doc[title]", "T1"}
+    ])
 
-    assert eventually(fn -> notes(c) == ~w(a n E2 b) end), "stored #{inspect(notes(c))}"
+    assert eventually(fn -> saved?(c, ~w(a n E2 b)) end),
+           "stored #{inspect({title(c), notes(c)})}"
+  end
+
+  # Keyed section P1 holds keyless items [a, b, b]. B puts keyed P0 in front
+  # of it and n into its items. A's post names P1 at 0: its items go to P1
+  # at 1, and are read against P1's items there, not P0's (R2 review, P1).
+  defp section(key, items),
+    do: %{"_type" => "section", "_key" => key, "name" => key, "items" => rows(items, false)}
+
+  defp items(c, key) do
+    stored(c)["sections"]
+    |> List.wrap()
+    |> Enum.find(%{}, &(&1["_key"] == key))
+    |> Map.get("items", [])
+    |> Enum.map(& &1["note"])
+  end
+
+  for over_cap? <- [false, true], how <- ["autosave", "save"] do
+    @over_cap over_cap?
+    @how how
+
+    test "#{how}#{if over_cap?, do: " over the bound", else: ""}: a stale post after B moved the keyed section and grew its items stores no item twice",
+         c do
+      schema(c)
+      more = if @over_cap, do: rows(List.duplicate("m", 498), false), else: []
+      store(c, rows([], false), more, [section("P1", ~w(a b b))])
+      a = tab(c, :studio)
+      params = page_post(a, {"doc[title]", "T1"})
+      assert length(params["_bp_row_drew"]) == if(@over_cap, do: 501, else: 3)
+
+      store(c, rows([], false), more, [section("P0", []), section("P1", ~w(a n b b))])
+
+      assert eventually(fn -> length(form(a)["sections"] || []) == 2 end),
+             "A did not take B's save"
+
+      a_posts(a, @how, params)
+
+      assert eventually(fn -> items(c, "P1") == ~w(a n b b) and title(c) == "T1" end),
+             "stored #{inspect({title(c), stored(c)["sections"]})}"
+
+      assert Enum.map(stored(c)["sections"], & &1["_key"]) == ~w(P0 P1)
+    end
   end
 end

@@ -1021,7 +1021,8 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
         socket,
         params["_bp_rt_owner"],
         params["_bp_row_drew"],
-        RowDrew.lengths(params)
+        RowDrew.lengths(params),
+        row_keys
       )
 
     {dotted, rest} =

@@ -147,4 +147,29 @@ defmodule BarkparkWeb.Studio.RowDrewTest do
 
     assert RowDrew.over(form, :over_cap, %{["rows"] => 4}) == MapSet.new()
   end
+
+  test "rows under a keyed row B moved are read against that row's rows now" do
+    {dp, dq} = {RowDrew.digest(@p), RowDrew.digest(@q)}
+    n = Map.put(@p, "note", "n")
+
+    # The page drew S1 at 0 with [P, Q, Q]; B put S0 in front and N into
+    # S1's rows (R2 review, P1). The post names S1 at 0.
+    form = %{
+      "s" => [%{"_key" => "s0", "items" => []}, %{"_key" => "s1", "items" => [@p, n, @q, @q]}]
+    }
+
+    keys = %{["s", 0] => "s1"}
+    draws = %{["s", 0, "items", 0] => dp, ["s", 0, "items", 1] => dq, ["s", 0, "items", 2] => dq}
+    lengths = %{["s"] => 1, ["s", 0, "items"] => 3}
+
+    assert RowDrew.over(form, draws, lengths, keys) == MapSet.new([["s", 0, "items", 1]])
+
+    assert RowDrew.over(form, :over_cap, lengths, keys) ==
+             MapSet.new([["s", 0, "items", 0], ["s", 0, "items", 1], ["s", 0, "items", 2]])
+
+    # S1's key gone from the form: its rows go nowhere, and none is over.
+    gone = %{"s" => [%{"_key" => "s0", "items" => [@p, n, @q, @q]}]}
+    assert RowDrew.over(gone, draws, lengths, keys) == MapSet.new()
+    assert RowDrew.over(gone, :over_cap, lengths, keys) == MapSet.new()
+  end
 end

@@ -35,11 +35,18 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RowDrew do
   a list that grew under that page is then over by its index alone, as no
   draw can show it is the form's row there (R1 review, P1 #2).
 
+  A keyless row under a keyed row goes by the keyed row's index now, as
+  the fold writes it (`PostedRows.form_path/3`): B put a keyed row in front
+  of A's, and A's post names the rows under it by the old index. They are
+  read against the rows under A's keyed row, not those of the row now at
+  its old index (R2 review, P1).
+
   A post without the input reads as before.
   """
 
   alias BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote.FormPath
   alias BarkparkWeb.Studio.StudioLive.Path
+  alias BarkparkWeb.Studio.StudioLive.PostedRows
 
   @max_entries 500
   @max_bytes 600
@@ -152,41 +159,51 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RowDrew do
 
   @doc """
   The posted keyless rows (row paths) the page drew as another row than
-  `form`'s row there, by the post's draws (`posted/1`) and the rows it
-  gives each list (`lengths/1`).
+  `form`'s row there, by the post's draws (`posted/1`), the rows it gives
+  each list (`lengths/1`) and the `_key`s it gives rows (`PostedRows.keys/1`):
+  a list under a keyed row is the form's list under that row now.
   """
-  def over(form, draws, lengths \\ %{})
+  def over(form, draws, lengths \\ %{}, keys \\ %{})
 
-  def over(form, :over_cap, lengths) when is_map(form) and is_map(lengths) do
+  def over(form, :over_cap, lengths, keys)
+      when is_map(form) and is_map(lengths) and is_map(keys) do
     for {list, n} <- lengths,
-        form_length(form, list) > n,
-        j <- keyless_at(form, list),
+        at = PostedRows.form_path(form, keys, list),
+        is_list(at),
+        form_length(form, at) > n,
+        j <- keyless_at(form, at),
         j < n,
         into: MapSet.new(),
         do: list ++ [j]
   end
 
-  def over(form, draws, lengths) when is_map(form) and is_map(draws) and is_map(lengths) do
+  def over(form, draws, lengths, keys)
+      when is_map(form) and is_map(draws) and is_map(lengths) and is_map(keys) do
     for {path, d} <- draws,
-        now = digest(FormPath.get(form, path)),
+        list = Enum.drop(path, -1),
+        at = PostedRows.form_path(form, keys, list),
+        is_list(at),
+        row = FormPath.get(form, at ++ [List.last(path)]),
+        keyless?(row),
+        now = digest(row),
         is_binary(now),
-        keyless?(FormPath.get(form, path)),
         now != d,
-        moved_here?(form, draws, path, {now, d}) or grew?(form, draws, path, lengths),
+        moved_here?(form, draws, {list, at, List.last(path)}, {now, d}) or
+          grew?(form, draws, {list, at}, lengths),
         into: MapSet.new(),
         do: path
   end
 
-  def over(_form, _draws, _lengths), do: MapSet.new()
+  def over(_form, _draws, _lengths, _keys), do: MapSet.new()
 
   # A digest proves a move only when it names one row on each side: the
   # page drew it at one index of the list, and the form holds it at one.
   # Two rows alike (blank rows nobody wrote in), or A's edit that made row
-  # i equal row j, prove nothing (#29425 review, R1: Z1, Z2).
-  defp moved_here?(form, draws, path, {now, d}) do
-    {list, i} = {Enum.drop(path, -1), List.last(path)}
-    drew = for {at, other} <- draws, Enum.drop(at, -1) == list, do: {List.last(at), other}
-    holds = for j <- keyless_at(form, list), do: {j, digest(FormPath.get(form, list ++ [j]))}
+  # i equal row j, prove nothing (#29425 review, R1: Z1, Z2). `list` is the
+  # posted list, `at` the form's.
+  defp moved_here?(form, draws, {list, at, i}, {now, d}) do
+    drew = for {p, other} <- draws, Enum.drop(p, -1) == list, do: {List.last(p), other}
+    holds = for j <- keyless_at(form, at), do: {j, digest(FormPath.get(form, at ++ [j]))}
 
     (once?(drew, now) and once?(holds, now) and
        Enum.any?(drew, fn {j, other} -> j != i and other == now end)) or
@@ -196,12 +213,11 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RowDrew do
 
   # The form holds more rows in the row's list than the page posted, or
   # more keyless rows than it drew.
-  defp grew?(form, draws, path, lengths) do
-    list = Enum.drop(path, -1)
-    drew = Enum.count(draws, fn {at, _d} -> Enum.drop(at, -1) == list end)
+  defp grew?(form, draws, {list, at}, lengths) do
+    drew = Enum.count(draws, fn {p, _d} -> Enum.drop(p, -1) == list end)
 
-    form_length(form, list) > Map.get(lengths, list, form_length(form, list)) or
-      length(keyless_at(form, list)) > drew
+    form_length(form, at) > Map.get(lengths, list, form_length(form, at)) or
+      length(keyless_at(form, at)) > drew
   end
 
   defp form_length(form, list) do
