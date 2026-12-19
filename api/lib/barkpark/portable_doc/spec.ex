@@ -11,7 +11,7 @@ defmodule Barkpark.PortableDoc.Spec do
   """
 
   alias Barkpark.PortableDoc.{Constraints, Tiers}
-  alias Barkpark.PortableDoc.Spec.{Fields, Packs}
+  alias Barkpark.PortableDoc.Spec.{Fields, Marks, Packs}
 
   @path Path.expand("../../../priv/portable_doc/spec/core.schema.json", __DIR__)
 
@@ -95,6 +95,7 @@ defmodule Barkpark.PortableDoc.Spec do
         "blocks" => blocks,
         "references" => references,
         "inline" => inline(references, fields),
+        "marks" => Marks.definitions(),
         "constraints" => constraints()
       }
     }
