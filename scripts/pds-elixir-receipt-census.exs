@@ -1418,6 +1418,8 @@ defmodule PDS.Census do
     {:post, "/w/:workspace_slug/p/:project_slug/v1/plugins/tickets/keys/:id/rotate", "BarkparkWeb.TicketKeysController", :rotate, :status_only_receipt},
     {:post, "/w/:workspace_slug/p/:project_slug/v1/plugins/tickets/keys/:id/unpause", "BarkparkWeb.TicketKeysController", :unpause, :status_only_receipt},
     {:post, "/w/:workspace_slug/p/:project_slug/v1/schemas/:dataset", "BarkparkWeb.SchemaController", :upsert, :status_only_receipt},
+    # task-0d9c36191d73a9bb: receipt is `jobId` from the inserted Oban job and `documents` from a store count; no `ok: true` literal.
+    {:post, "/w/:workspace_slug/p/:project_slug/v1/schemas/:dataset/:name/recompute", "BarkparkWeb.DerivedController", :recompute, :status_only_receipt},
     {:post, "/w/:workspace_slug/p/:project_slug/v1/tokens", "BarkparkWeb.TokenController", :create, :status_only_receipt},
     {:post, "/w/:workspace_slug/p/:project_slug/v1/tokens/elevated", "BarkparkWeb.ElevatedTokenController", :create, :status_only_receipt},
     {:post, "/w/:workspace_slug/p/:project_slug/v1/webhooks/:dataset", "BarkparkWeb.WebhookController", :create, :status_only_receipt},
@@ -8912,7 +8914,6 @@ defmodule PDS.Census do
     # unmarked emission INSIDE an `{:ok, _}` gate can be credited as a success receipt.
     outcome = clause_outcome(body, scopes)
 
-
     local =
       cond do
         emits == [] ->
@@ -9756,7 +9757,6 @@ defmodule PDS.Census do
     p("")
     :no_router
   end
-
 
   defp report_routed_population(d, classified, parsed, index, opts) do
     disp = dispose_routed(d.population, classified, parsed, index)

@@ -15097,6 +15097,262 @@
         "x-barkpark-scope": "none"
       }
     },
+    "/w/{workspace_slug}/p/{project_slug}/v1/schemas/{dataset}/{name}/hook-runs": {
+      "get": {
+        "operationId": "schema.hook-runs.scoped",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "workspace_slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "project_slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "dataset",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "failed (retryable, discarded or cancelled) or one state: available, scheduled, executing, retryable, completed, discarded, cancelled.",
+            "in": "query",
+            "name": "state",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Max runs to return (max 200).",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "count": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "dataset": {
+                      "type": "string"
+                    },
+                    "runs": {
+                      "items": {
+                        "properties": {
+                          "attempt": {
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          "attemptedAt": {
+                            "format": "date-time",
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "cancelledAt": {
+                            "format": "date-time",
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "completedAt": {
+                            "format": "date-time",
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "depth": {
+                            "type": [
+                              "integer",
+                              "null"
+                            ]
+                          },
+                          "discardedAt": {
+                            "format": "date-time",
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "docId": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "errors": {
+                            "items": {
+                              "properties": {
+                                "at": {
+                                  "type": "string"
+                                },
+                                "attempt": {
+                                  "type": "integer"
+                                },
+                                "error": {
+                                  "type": "string"
+                                }
+                              },
+                              "type": "object"
+                            },
+                            "type": "array"
+                          },
+                          "failed": {
+                            "type": "boolean"
+                          },
+                          "id": {
+                            "type": "integer"
+                          },
+                          "insertedAt": {
+                            "format": "date-time",
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "maxAttempts": {
+                            "minimum": 1,
+                            "type": "integer"
+                          },
+                          "mode": {
+                            "enum": [
+                              "doc",
+                              "type"
+                            ],
+                            "type": "string"
+                          },
+                          "scheduledAt": {
+                            "format": "date-time",
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "sourceId": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "state": {
+                            "enum": [
+                              "available",
+                              "scheduled",
+                              "executing",
+                              "retryable",
+                              "completed",
+                              "discarded",
+                              "cancelled"
+                            ],
+                            "type": "string"
+                          },
+                          "trigger": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "type": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "mode",
+                          "type",
+                          "state",
+                          "failed",
+                          "attempt",
+                          "errors"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "type": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "dataset",
+                    "count",
+                    "runs"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "validation_failed: state is not a run state."
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "List the newest derived-field runs for a schema: state, attempts and every error. Failed runs are retried, then kept as discarded or cancelled.",
+        "tags": [
+          "schema"
+        ],
+        "x-barkpark-scope": "scoped_admin"
+      }
+    },
     "/v1/graph/{id}/tasks": {
       "get": {
         "operationId": "graph.tasks",
@@ -16300,6 +16556,125 @@
           "workspace"
         ],
         "x-barkpark-scope": "admin"
+      }
+    },
+    "/w/{workspace_slug}/p/{project_slug}/v1/schemas/{dataset}/{name}/recompute": {
+      "post": {
+        "operationId": "schema.recompute.scoped",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "workspace_slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "project_slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "dataset",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "maxProperties": 0,
+                "type": "object"
+              }
+            }
+          },
+          "description": "No body is read; send none or an empty object.",
+          "required": false
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "dataset": {
+                      "type": "string"
+                    },
+                    "documents": {
+                      "description": "Published documents of the type the rebuild will visit.",
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "jobId": {
+                      "description": "The first run; see schema hook-runs.",
+                      "type": "integer"
+                    },
+                    "type": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "dataset",
+                    "jobId",
+                    "documents"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Accepted: the rebuild runs in background pages. Follow jobId with schema hook-runs."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "validation_failed: no field of the schema declares a derived rule."
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Rebuild the derived fields of every published document of a schema, in background pages. Answers with the job id; follow it with schema hook-runs.",
+        "tags": [
+          "schema"
+        ],
+        "x-barkpark-scope": "scoped_admin"
       }
     },
     "/v1/data/schedules/{dataset}/{schedule_id}/pause": {

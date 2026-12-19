@@ -441,6 +441,19 @@ defmodule Barkpark.Api.OpenApi do
     }
   end
 
+  # The recompute names its type in the path and reads no body.
+  defp request_body(%{"id" => "schema.recompute"}, _template) do
+    %{
+      "required" => false,
+      "description" => "No body is read; send none or an empty object.",
+      "content" => %{
+        "application/json" => %{
+          "schema" => %{"type" => "object", "maxProperties" => 0}
+        }
+      }
+    }
+  end
+
   defp request_body(cmd, template) do
     placeholders = path_placeholders(template)
     flags = Map.get(cmd, "flags", []) || []
@@ -583,6 +596,26 @@ defmodule Barkpark.Api.OpenApi do
         "malformed: ?limit is not a whole number, or ?since is not a cursor this server issued for this dataset at this URL."
       )
     )
+  end
+
+  defp responses_for(%{"id" => "schema.recompute"} = cmd, template) do
+    cmd
+    |> default_responses(template, "202")
+    |> Map.drop(["409", "412"])
+    |> put_in(
+      ["202", "description"],
+      "Accepted: the rebuild runs in background pages. Follow jobId with schema hook-runs."
+    )
+    |> Map.put(
+      "422",
+      err_resp("validation_failed: no field of the schema declares a derived rule.")
+    )
+  end
+
+  defp responses_for(%{"id" => "schema.hook-runs"} = cmd, template) do
+    cmd
+    |> default_responses(template)
+    |> Map.put("422", err_resp("validation_failed: state is not a run state."))
   end
 
   defp responses_for(cmd, template), do: default_responses(cmd, template)
@@ -734,6 +767,72 @@ defmodule Barkpark.Api.OpenApi do
         "detached" => %{"type" => "object", "additionalProperties" => %{"type" => "integer"}},
         "tokens_revoked" => %{"type" => "integer", "minimum" => 0}
       }
+    },
+    "schema.recompute" => %{
+      "type" => "object",
+      "required" => ["type", "dataset", "jobId", "documents"],
+      "properties" => %{
+        "type" => %{"type" => "string"},
+        "dataset" => %{"type" => "string"},
+        "jobId" => %{"type" => "integer", "description" => "The first run; see schema hook-runs."},
+        "documents" => %{
+          "type" => "integer",
+          "minimum" => 0,
+          "description" => "Published documents of the type the rebuild will visit."
+        }
+      },
+      "additionalProperties" => false
+    },
+    "schema.hook-runs" => %{
+      "type" => "object",
+      "required" => ["type", "dataset", "count", "runs"],
+      "properties" => %{
+        "type" => %{"type" => "string"},
+        "dataset" => %{"type" => "string"},
+        "count" => %{"type" => "integer", "minimum" => 0},
+        "runs" => %{
+          "type" => "array",
+          "items" => %{
+            "type" => "object",
+            "required" => ["id", "mode", "type", "state", "failed", "attempt", "errors"],
+            "properties" => %{
+              "id" => %{"type" => "integer"},
+              "mode" => %{"type" => "string", "enum" => ["doc", "type"]},
+              "type" => %{"type" => "string"},
+              "docId" => %{"type" => ["string", "null"]},
+              "trigger" => %{"type" => ["string", "null"]},
+              "sourceId" => %{"type" => ["string", "null"]},
+              "depth" => %{"type" => ["integer", "null"]},
+              "state" => %{
+                "type" => "string",
+                "enum" =>
+                  ~w(available scheduled executing retryable completed discarded cancelled)
+              },
+              "failed" => %{"type" => "boolean"},
+              "attempt" => %{"type" => "integer", "minimum" => 0},
+              "maxAttempts" => %{"type" => "integer", "minimum" => 1},
+              "errors" => %{
+                "type" => "array",
+                "items" => %{
+                  "type" => "object",
+                  "properties" => %{
+                    "attempt" => %{"type" => "integer"},
+                    "at" => %{"type" => "string"},
+                    "error" => %{"type" => "string"}
+                  }
+                }
+              },
+              "insertedAt" => %{"type" => ["string", "null"], "format" => "date-time"},
+              "scheduledAt" => %{"type" => ["string", "null"], "format" => "date-time"},
+              "attemptedAt" => %{"type" => ["string", "null"], "format" => "date-time"},
+              "completedAt" => %{"type" => ["string", "null"], "format" => "date-time"},
+              "discardedAt" => %{"type" => ["string", "null"], "format" => "date-time"},
+              "cancelledAt" => %{"type" => ["string", "null"], "format" => "date-time"}
+            }
+          }
+        }
+      },
+      "additionalProperties" => false
     },
     "auth.reset" => %{
       "type" => "object",

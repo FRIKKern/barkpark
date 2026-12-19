@@ -42,6 +42,9 @@ defmodule Barkpark.Content.LiveWriteGateCensusTest do
     "barkpark/content/sheets.ex" =>
       {:derived,
        "a published embedder's sheet snapshot changes only when the sheet itself is published"},
+    "barkpark/content/derived/engine.ex" =>
+      {:derived,
+       "schema-declared derived fields, recomputed from published rows after a gated publish or an admin recompute"},
     # Operator pipelines behind the `ops` permission, not a content seat.
     "barkpark/plugins/onixedit/bokbasen/status.ex" =>
       {:operator, "Bokbasen delivery status, written by the ops publish pipeline"},
