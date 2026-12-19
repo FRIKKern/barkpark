@@ -684,20 +684,7 @@ defmodule Barkpark.PortableDoc.Patch do
 
   # Every child list of `block`: the visible ones the ops walk, and a widget's
   # slots (a callout body, a card's slots), which hold element blocks.
-  defp child_slots(block) when is_map(block) do
-    visible =
-      case visible_child_container(block) do
-        {:blocks, key, children} -> [{key, children}]
-        {:figure, child} -> [{"child", [child]}]
-        {:steps, rows} -> indexed_slots("steps", rows, &step_row_children/1)
-        {:tabs, rows} -> indexed_slots("tabs", rows, &tab_row_children/1)
-        {:columns, columns} -> indexed_slots("columns", columns, &column_children/1)
-        nil -> []
-      end
-
-    visible ++ widget_slots(block)
-  end
-
+  defp child_slots(block) when is_map(block), do: visible_slots(block) ++ widget_slots(block)
   defp child_slots(_block), do: []
 
   defp widget_slots(%{"slots" => slots}) when is_map(slots) do
@@ -1120,6 +1107,24 @@ defmodule Barkpark.PortableDoc.Patch do
 
   defp transform_columns([opaque | rest], id, fun, acc),
     do: transform_columns(rest, id, fun, [opaque | acc])
+
+  @doc false
+  # The block lists `block` holds that an op can address, as `Patch` walks them, each
+  # under the slot it sits in (`"blocks"`, `{"columns", 1, "column"}`, `"child"`): a
+  # section's or expandable's blocks, `columns` cells, a `figure` child, `steps` and
+  # `tabs` rows and a terminal's children. `BlockOps.BlockFence` reads blocks through it.
+  def visible_slots(block) when is_map(block) do
+    case visible_child_container(block) do
+      {:blocks, key, children} -> [{key, children}]
+      {:figure, child} -> [{"child", [child]}]
+      {:steps, rows} -> indexed_slots("steps", rows, &step_row_children/1)
+      {:tabs, rows} -> indexed_slots("tabs", rows, &tab_row_children/1)
+      {:columns, columns} -> indexed_slots("columns", columns, &column_children/1)
+      nil -> []
+    end
+  end
+
+  def visible_slots(_block), do: []
 
   defp visible_child_lists(block) do
     case visible_child_container(block) do

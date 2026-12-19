@@ -1257,7 +1257,7 @@ defmodule Barkpark.Content.Mutations do
         # overwritten back to the stale block value on the way to the row. Update
         # the block projection reads FROM; projection stays its sole writer. A
         # document with no block list is byte-identical. See BoundFieldSync.
-        |> BoundFieldSync.sync(prior, title)
+        |> sync_bound_fields(prior, title, type, dataset, opts)
 
       attrs = %{
         "doc_id" => id,
@@ -1306,7 +1306,7 @@ defmodule Barkpark.Content.Mutations do
         applied
         # Bound-block write-through — see the ops clause above and
         # `Barkpark.Content.BoundFieldSync`.
-        |> BoundFieldSync.sync(prior, fields["title"])
+        |> sync_bound_fields(prior, fields["title"], type, dataset, opts)
 
       attrs = %{
         "doc_id" => id,
@@ -2391,8 +2391,28 @@ defmodule Barkpark.Content.Mutations do
         {:ok, expected}
 
       {:error, {:rev_mismatch, _}} = mismatch ->
-        FieldFence.resolve(mismatch, existing, patch, expected, patch_paths(patch), dataset, opts)
+        written = &dry_run_patch(&1, patch, existing.type, dataset, opts)
+        paths = patch_paths(patch)
+        FieldFence.resolve(mismatch, existing, patch, expected, paths, written, dataset, opts)
     end
+  end
+
+  # The content `patch` writes over `content`, as both patch clauses apply it, for the
+  # field fence to read; the advisories it raises are the write's to raise.
+  defp dry_run_patch(content, patch, type, dataset, opts) do
+    warnings = Warnings.snapshot()
+    protected = patch_protected_keys(patch, content, type, dataset, opts)
+    result = apply_patch_ops(content, patch, protected)
+    Warnings.restore(warnings)
+    result
+  end
+
+  # Bound-block write-through (`BoundFieldSync`) where the block list projects: never
+  # into a `blocks` array the schema owns, which `Writer` stores as sent.
+  defp sync_bound_fields(merged, prior, title, type, dataset, opts) do
+    if is_list(Map.get(merged, "blocks")) and Writer.projects_blocks?(type, dataset, opts),
+      do: BoundFieldSync.sync(merged, prior, title),
+      else: merged
   end
 
   defp hold_fields_fenced_base(existing, patch, id, type, dataset, opts) do
