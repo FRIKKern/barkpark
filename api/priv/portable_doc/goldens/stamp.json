@@ -54,6 +54,8 @@
     "fragments.json": "816c69667db213dd1bd1ed37ef865f45a4d0d3670fa045ca07e641b0fc83d981",
     "from-markdown/diagram-caption.json": "46b100c61c1247460535c89d08caa0ba6a55a77e649d7b95362dc143867ab0ca",
     "from-markdown/entities.json": "e571ade7653d56345c27b3db98fcd31e008e261cf0f008bd8d4906c8ed0eb7a6",
+    "from-markdown/fence-byline.json": "3b5f37273bb6b90d99dd007612afd9ca656208084fa45f7a6d1a2d551547c279",
+    "from-markdown/fence-ingress.json": "4e8ccf04ee43c9c3f5f2b3b5c6af38c855d03b4040342f18fba64049b49d32a0",
     "from-markdown/fence-must-validate.json": "8a8902c62cf1d2aafd1b240d9dd1af4b7edeb6015df75b39c3ad86ec8af54e9e",
     "from-markdown/fence-nested-block-type.json": "4b6cbde0f16da0245795e697ef0a74db7c692f6b00bcaf610c7fab577a116138",
     "from-markdown/fence-repeated-id.json": "f0011364adcd767e267737cd8cf740993a879cdd1bc8f67744057222a7bd11ee",
@@ -171,7 +173,7 @@
     "test/support/fixtures/nested-list-carriers.json",
     "test/support/fixtures/portable-doc-limits.json"
   ],
-  "inputs_sha256": "9b746bbac1ff747d19e77babfc9aac4a325739a0fb7bff81991931a43f6a0d09",
+  "inputs_sha256": "6500a557cca4ec8bad47f2dfbd69d3583733ca74195959158c3a36099dbcd07a",
   "render_version": "422f94794277da6525ec7be8a0cf76f1f41d0dafba59a87c0e9c2a9127423554",
   "stylesheet_sha256": "c69495379132067d89088d86e9a94c56c6a3635b51cd931b50a98a813f2e48ff"
 }

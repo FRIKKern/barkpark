@@ -11,7 +11,10 @@ defmodule Barkpark.PortableDoc.FromMarkdown.Fence do
     * valid by `Barkpark.PortableDoc.Validate` as the blocks of a doc, which
       also caps how deep any value nests (`Validate.max_value_depth/0`, counted
       inside the doc's `%{"blocks" => ...}` envelope),
-    * linking only to URLs the renderer allows (`Render.Util.safe_url/1`), and
+    * linking only to URLs the renderer allows (`Render.Util.safe_url/1`),
+    * for a `byline` or an `ingress`, holding only plain text: no `binding` or
+      other live address, no child block and no key beyond its display keys
+      (`plain_text_block?/1`), and
     * reusing no block id from an earlier fence in the same import.
 
   Anything else stays a plain code block. `@portable-doc/text` `fromMarkdown`
@@ -26,8 +29,20 @@ defmodule Barkpark.PortableDoc.FromMarkdown.Fence do
 
   @allowed_types ~w(
     heading paragraph list code table callout divider diagram
-    chart stat stats heatmap pullquote eyebrow
+    chart stat stats heatmap pullquote eyebrow byline ingress
   )
+
+  # A byline or an ingress is masthead text and may hold nothing else: these
+  # keys only, a byline's `items` only strings, an ingress's `content` only
+  # text, code, links and style marks. So no `binding`, no field-ref, valueref,
+  # blockref, wikilink or tag, and no block or object where text goes.
+  @plain_keys %{
+    "byline" => ~w(type id text items role bleed locked),
+    "ingress" => ~w(type id text content role bleed locked)
+  }
+
+  @style_marks for {name, %{"x-kind" => "style"}} <- Barkpark.PortableDoc.Spec.Marks.definitions(),
+                   do: name
 
   # Fences may hold literal charts and stats, so an import validates under the
   # data-viz pack, never an app pack. A writer stores these packs beside the
@@ -64,7 +79,7 @@ defmodule Barkpark.PortableDoc.FromMarkdown.Fence do
 
   # A block of an allowed type whose nested blocks are all allowed too.
   defp allowed_block?(%{"type" => type} = block) when type in @allowed_types,
-    do: Enum.all?(nested_blocks(block), &allowed_block?/1)
+    do: plain_text_block?(block) and Enum.all?(nested_blocks(block), &allowed_block?/1)
 
   defp allowed_block?(_), do: false
 
@@ -80,6 +95,57 @@ defmodule Barkpark.PortableDoc.FromMarkdown.Fence do
 
     item_children ++ slot_blocks
   end
+
+  @doc """
+  Whether a block passes the plain-text rule a fenced `byline` or `ingress`
+  must meet: only its own display keys, a byline's `items` only strings, an
+  ingress's `content` only `text` and `code` nodes, `link` nodes and style
+  wrappers around such nodes, with style and `link` marks only. Every other
+  type passes; the rest of `splice/2` checks it.
+  """
+  def plain_text_block?(%{"type" => type} = block) when is_map_key(@plain_keys, type) do
+    Enum.all?(Map.keys(block), &(&1 in @plain_keys[type])) and plain_text_body?(block)
+  end
+
+  def plain_text_block?(_block), do: true
+
+  defp plain_text_body?(%{"type" => "byline"} = block) do
+    items = Map.get(block, "items", [])
+    is_list(items) and Enum.all?(items, &is_binary/1)
+  end
+
+  defp plain_text_body?(%{"type" => "ingress"} = block),
+    do: plain_inline?(Map.get(block, "content", []))
+
+  defp plain_inline?(nodes) when is_list(nodes), do: Enum.all?(nodes, &plain_node?/1)
+  defp plain_inline?(_nodes), do: false
+
+  defp plain_node?(%{"type" => "text", "value" => value} = node) when is_binary(value),
+    do: only_keys?(node, ~w(type value marks)) and plain_marks?(Map.get(node, "marks", []))
+
+  defp plain_node?(%{"type" => "code", "value" => value} = node) when is_binary(value),
+    do: only_keys?(node, ~w(type value))
+
+  defp plain_node?(%{"type" => "link", "href" => href} = node) when is_binary(href),
+    do: only_keys?(node, ~w(type href children)) and plain_inline?(Map.get(node, "children", []))
+
+  defp plain_node?(%{"type" => type} = node) when type in @style_marks,
+    do: only_keys?(node, ~w(type children)) and plain_inline?(Map.get(node, "children", []))
+
+  defp plain_node?(_node), do: false
+
+  defp plain_marks?(marks) when is_list(marks), do: Enum.all?(marks, &plain_mark?/1)
+  defp plain_marks?(_marks), do: false
+
+  defp plain_mark?(%{"type" => type} = mark) when type in @style_marks,
+    do: only_keys?(mark, ~w(type))
+
+  defp plain_mark?(%{"type" => "link", "href" => href} = mark) when is_binary(href),
+    do: only_keys?(mark, ~w(type href))
+
+  defp plain_mark?(_mark), do: false
+
+  defp only_keys?(map, keys), do: Enum.all?(Map.keys(map), &(&1 in keys))
 
   defp list_of(value) when is_list(value), do: value
   defp list_of(_), do: []

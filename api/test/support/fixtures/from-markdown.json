@@ -27,6 +27,85 @@
       }
     ]
   },
+  "fence-byline": {
+    "markdown": "```portabledoc\n[{\"type\":\"byline\",\"id\":\"byline-1\",\"items\":[\"Jane Rae\",\"2026-07-16\"]}]\n```\n\n```portabledoc\n[{\"type\":\"byline\",\"items\":[\"Jane Rae\"],\"binding\":{\"field\":\"author\"}}]\n```\n\n```portabledoc\n[{\"type\":\"byline\",\"items\":[{\"type\":\"paragraph\",\"content\":[{\"type\":\"text\",\"value\":\"Jane Rae\"}]}]}]\n```\n\n```portabledoc\n[{\"type\":\"byline\",\"text\":\"Jane Rae\",\"slots\":{\"body\":[{\"type\":\"paragraph\",\"content\":[{\"type\":\"text\",\"value\":\"x\"}]}]}}]\n```",
+    "blocks": [
+      {
+        "type": "byline",
+        "id": "byline-1",
+        "items": [
+          "Jane Rae",
+          "2026-07-16"
+        ]
+      },
+      {
+        "type": "code",
+        "value": "[{\"type\":\"byline\",\"items\":[\"Jane Rae\"],\"binding\":{\"field\":\"author\"}}]"
+      },
+      {
+        "type": "code",
+        "value": "[{\"type\":\"byline\",\"items\":[{\"type\":\"paragraph\",\"content\":[{\"type\":\"text\",\"value\":\"Jane Rae\"}]}]}]"
+      },
+      {
+        "type": "code",
+        "value": "[{\"type\":\"byline\",\"text\":\"Jane Rae\",\"slots\":{\"body\":[{\"type\":\"paragraph\",\"content\":[{\"type\":\"text\",\"value\":\"x\"}]}]}}]"
+      }
+    ]
+  },
+  "fence-ingress": {
+    "markdown": "```portabledoc\n[{\"type\":\"ingress\",\"id\":\"ingress-1\",\"content\":[{\"type\":\"text\",\"value\":\"A lead with \"},{\"type\":\"text\",\"value\":\"weight\",\"marks\":[{\"type\":\"strong\"}]},{\"type\":\"text\",\"value\":\" and \"},{\"type\":\"link\",\"href\":\"https://example.com\",\"children\":[{\"type\":\"text\",\"value\":\"a link\"}]}]}]\n```\n\n```portabledoc\n[{\"type\":\"ingress\",\"content\":[{\"type\":\"text\",\"value\":\"Lead\"}],\"binding\":{\"field\":\"summary\"}}]\n```\n\n```portabledoc\n[{\"type\":\"ingress\",\"content\":[{\"type\":\"field-ref\",\"doc_id\":\"d1\",\"doc_type\":\"article\",\"id\":\"r1\",\"path\":\"/summary\"}]}]\n```\n\n```portabledoc\n[{\"type\":\"ingress\",\"content\":[{\"type\":\"text\",\"value\":\"Lead\",\"marks\":[{\"type\":\"valueref\",\"ref\":\"price\"}]}]}]\n```\n\n```portabledoc\n[{\"type\":\"ingress\",\"content\":[{\"type\":\"text\",\"value\":\"Lead\"}],\"slots\":{\"body\":[{\"type\":\"paragraph\",\"content\":[{\"type\":\"text\",\"value\":\"x\"}]}]}}]\n```",
+    "blocks": [
+      {
+        "type": "ingress",
+        "id": "ingress-1",
+        "content": [
+          {
+            "type": "text",
+            "value": "A lead with "
+          },
+          {
+            "type": "text",
+            "value": "weight",
+            "marks": [
+              {
+                "type": "strong"
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "value": " and "
+          },
+          {
+            "type": "link",
+            "href": "https://example.com",
+            "children": [
+              {
+                "type": "text",
+                "value": "a link"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "type": "code",
+        "value": "[{\"type\":\"ingress\",\"content\":[{\"type\":\"text\",\"value\":\"Lead\"}],\"binding\":{\"field\":\"summary\"}}]"
+      },
+      {
+        "type": "code",
+        "value": "[{\"type\":\"ingress\",\"content\":[{\"type\":\"field-ref\",\"doc_id\":\"d1\",\"doc_type\":\"article\",\"id\":\"r1\",\"path\":\"/summary\"}]}]"
+      },
+      {
+        "type": "code",
+        "value": "[{\"type\":\"ingress\",\"content\":[{\"type\":\"text\",\"value\":\"Lead\",\"marks\":[{\"type\":\"valueref\",\"ref\":\"price\"}]}]}]"
+      },
+      {
+        "type": "code",
+        "value": "[{\"type\":\"ingress\",\"content\":[{\"type\":\"text\",\"value\":\"Lead\"}],\"slots\":{\"body\":[{\"type\":\"paragraph\",\"content\":[{\"type\":\"text\",\"value\":\"x\"}]}]}}]"
+      }
+    ]
+  },
   "fence-must-validate": {
     "markdown": "```portabledoc\n[{\"type\":\"table\",\"rows\":\"nope\"}]\n```",
     "blocks": [

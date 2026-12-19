@@ -1,0 +1,54 @@
+{
+  "blocks": [
+    {
+      "content": [
+        {
+          "type": "text",
+          "value": "A lead with "
+        },
+        {
+          "marks": [
+            {
+              "type": "strong"
+            }
+          ],
+          "type": "text",
+          "value": "weight"
+        },
+        {
+          "type": "text",
+          "value": " and "
+        },
+        {
+          "children": [
+            {
+              "type": "text",
+              "value": "a link"
+            }
+          ],
+          "href": "https://example.com",
+          "type": "link"
+        }
+      ],
+      "id": "ingress-1",
+      "type": "ingress"
+    },
+    {
+      "type": "code",
+      "value": "[{\"type\":\"ingress\",\"content\":[{\"type\":\"text\",\"value\":\"Lead\"}],\"binding\":{\"field\":\"summary\"}}]"
+    },
+    {
+      "type": "code",
+      "value": "[{\"type\":\"ingress\",\"content\":[{\"type\":\"field-ref\",\"doc_id\":\"d1\",\"doc_type\":\"article\",\"id\":\"r1\",\"path\":\"/summary\"}]}]"
+    },
+    {
+      "type": "code",
+      "value": "[{\"type\":\"ingress\",\"content\":[{\"type\":\"text\",\"value\":\"Lead\",\"marks\":[{\"type\":\"valueref\",\"ref\":\"price\"}]}]}]"
+    },
+    {
+      "type": "code",
+      "value": "[{\"type\":\"ingress\",\"content\":[{\"type\":\"text\",\"value\":\"Lead\"}],\"slots\":{\"body\":[{\"type\":\"paragraph\",\"content\":[{\"type\":\"text\",\"value\":\"x\"}]}]}}]"
+    }
+  ],
+  "markdown": "```portabledoc\n[{\"type\":\"ingress\",\"id\":\"ingress-1\",\"content\":[{\"type\":\"text\",\"value\":\"A lead with \"},{\"type\":\"text\",\"value\":\"weight\",\"marks\":[{\"type\":\"strong\"}]},{\"type\":\"text\",\"value\":\" and \"},{\"type\":\"link\",\"href\":\"https://example.com\",\"children\":[{\"type\":\"text\",\"value\":\"a link\"}]}]}]\n```\n\n```portabledoc\n[{\"type\":\"ingress\",\"content\":[{\"type\":\"text\",\"value\":\"Lead\"}],\"binding\":{\"field\":\"summary\"}}]\n```\n\n```portabledoc\n[{\"type\":\"ingress\",\"content\":[{\"type\":\"field-ref\",\"doc_id\":\"d1\",\"doc_type\":\"article\",\"id\":\"r1\",\"path\":\"/summary\"}]}]\n```\n\n```portabledoc\n[{\"type\":\"ingress\",\"content\":[{\"type\":\"text\",\"value\":\"Lead\",\"marks\":[{\"type\":\"valueref\",\"ref\":\"price\"}]}]}]\n```\n\n```portabledoc\n[{\"type\":\"ingress\",\"content\":[{\"type\":\"text\",\"value\":\"Lead\"}],\"slots\":{\"body\":[{\"type\":\"paragraph\",\"content\":[{\"type\":\"text\",\"value\":\"x\"}]}]}}]\n```"
+}

@@ -1,0 +1,25 @@
+{
+  "blocks": [
+    {
+      "id": "byline-1",
+      "items": [
+        "Jane Rae",
+        "2026-07-16"
+      ],
+      "type": "byline"
+    },
+    {
+      "type": "code",
+      "value": "[{\"type\":\"byline\",\"items\":[\"Jane Rae\"],\"binding\":{\"field\":\"author\"}}]"
+    },
+    {
+      "type": "code",
+      "value": "[{\"type\":\"byline\",\"items\":[{\"type\":\"paragraph\",\"content\":[{\"type\":\"text\",\"value\":\"Jane Rae\"}]}]}]"
+    },
+    {
+      "type": "code",
+      "value": "[{\"type\":\"byline\",\"text\":\"Jane Rae\",\"slots\":{\"body\":[{\"type\":\"paragraph\",\"content\":[{\"type\":\"text\",\"value\":\"x\"}]}]}}]"
+    }
+  ],
+  "markdown": "```portabledoc\n[{\"type\":\"byline\",\"id\":\"byline-1\",\"items\":[\"Jane Rae\",\"2026-07-16\"]}]\n```\n\n```portabledoc\n[{\"type\":\"byline\",\"items\":[\"Jane Rae\"],\"binding\":{\"field\":\"author\"}}]\n```\n\n```portabledoc\n[{\"type\":\"byline\",\"items\":[{\"type\":\"paragraph\",\"content\":[{\"type\":\"text\",\"value\":\"Jane Rae\"}]}]}]\n```\n\n```portabledoc\n[{\"type\":\"byline\",\"text\":\"Jane Rae\",\"slots\":{\"body\":[{\"type\":\"paragraph\",\"content\":[{\"type\":\"text\",\"value\":\"x\"}]}]}}]\n```"
+}
