@@ -11,8 +11,14 @@ defmodule Barkpark.Content.Papers.BlockOps.BlockFence do
     removing a section child also drops its places there;
   - for a `move-block` outside a section, the order of the top-level blocks,
     since the move rewrites that order;
+  - for a batch that removes a block and also inserts one (`append-block`,
+    `insert-after`, or any op carrying a removed id back in), the order of the
+    top-level blocks and of the list each removed block sat in, since together
+    they are a move, and a concurrent move of that block would be undone;
   - the field body around the block list (every key but `blocks` and `html`,
     which the write rebuilds), so a key another editor set there is not dropped.
+    A body with no block list (an `html`-only body, say) is compared whole: the
+    write replaces it, so another editor's `html` there is not dropped either.
 
   An op naming a block by anything but a string cannot be compared, so the batch
   is refused.
@@ -47,10 +53,29 @@ defmodule Barkpark.Content.Papers.BlockOps.BlockFence do
       end
     end)
     |> case do
-      {:ok, deps} -> {:ok, Enum.uniq(deps)}
+      {:ok, deps} -> {:ok, Enum.uniq(deps ++ reinsertion(ops))}
       :error -> :error
     end
   end
+
+  # A batch that removes a block and inserts one is a move however it is spelled
+  # (`remove-block p2` then `insert-after p3` carrying p2): it reads the orders a
+  # `move-block` reads, and the list each removed block sat in.
+  defp reinsertion(ops) do
+    removed = for %{"op" => "remove-block", "id" => id} <- ops, is_binary(id), do: id
+
+    inserts? =
+      Enum.any?(ops, fn op ->
+        op["op"] in ["append-block", "insert-after"] or inserted_id(op) in removed
+      end)
+
+    if removed != [] and inserts?,
+      do: [:top_order | Enum.map(removed, &{:siblings, &1})],
+      else: []
+  end
+
+  defp inserted_id(%{"block" => %{"id" => id}}) when is_binary(id), do: id
+  defp inserted_id(_op), do: nil
 
   defp op_dependencies(%{"op" => kind} = op) when is_binary(kind) do
     with {:ok, ids} <- named_ids(op, kind) do
@@ -97,6 +122,13 @@ defmodule Barkpark.Content.Papers.BlockOps.BlockFence do
 
   defp read(blocks, :top_order), do: Enum.map(blocks, &block_id/1)
 
+  defp read(blocks, {:siblings, id}) do
+    for {_block, parent} <- located(blocks, id) do
+      list = if parent, do: Enum.find(Patch.child_lists(parent), &holds?(&1, id)), else: blocks
+      Enum.map(list || [], &block_id/1)
+    end
+  end
+
   defp owner(nil), do: :top
 
   defp owner(%{"type" => "section"} = section),
@@ -122,9 +154,17 @@ defmodule Barkpark.Content.Papers.BlockOps.BlockFence do
   defp locate(_not_a_list, _id, _parent, acc), do: acc
 
   defp envelope(:error), do: :absent
-  defp envelope({:ok, %{} = body}), do: {:map, Map.drop(body, ["blocks", "html"])}
+  # `html` is the projection of a block list and is rebuilt with it; without a list
+  # under `blocks` it is the body itself.
+  defp envelope({:ok, %{"blocks" => blocks} = body}) when is_list(blocks),
+    do: {:blocks, Map.drop(body, ["blocks", "html"])}
+
+  defp envelope({:ok, %{} = body}), do: {:map, body}
   defp envelope({:ok, body}) when is_list(body), do: :list
   defp envelope({:ok, body}), do: {:value, body}
+
+  defp holds?(list, id) when is_list(list), do: Enum.any?(list, &(block_id(&1) == id))
+  defp holds?(_not_a_list, _id), do: false
 
   defp block_id(%{} = block), do: Map.get(block, "id")
   defp block_id(_block), do: nil

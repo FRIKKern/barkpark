@@ -121,11 +121,14 @@ defmodule Barkpark.Content.Mutations.FieldFence do
   # the text at `ifRevisionID`, and fuzzy context can land them inside a later rewrite of
   # that span. A caller who wants the merge sends it without the fence. `append` and
   # `prepend` write their key as it is spelled, dots and all (`"meta.tags"` is a key, not a
-  # path into `meta`), so that key counts as well as its root.
+  # path into `meta`), so that key counts as it is and not its root: another editor's
+  # `meta.lang` does not touch it. `paths` lists each op's keys once, so taking the
+  # literal keys out once each leaves a path op on the same spelling (a `set` of
+  # `"meta.tags"`, which does write into `meta`) rooted as before.
   defp patch_fields(patch, paths, content) do
     blocks = if Map.has_key?(content, "blocks"), do: ["blocks"], else: []
     literal = Enum.flat_map(["append", "prepend"], &literal_keys(patch[&1]))
-    Enum.uniq(Enum.map(paths, &PatchPath.root/1) ++ literal ++ blocks)
+    Enum.uniq(Enum.map(paths -- literal, &PatchPath.root/1) ++ literal ++ blocks)
   end
 
   defp literal_keys(%{} = fields), do: fields |> Map.keys() |> Enum.filter(&is_binary/1)

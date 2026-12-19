@@ -176,7 +176,7 @@ defmodule Barkpark.Content.StaleWriteTouchCompareTest do
   describe "Mutations, fence: fields — accepted when nothing it touches changed" do
     @accept_rows [
       {"set", %{"set" => %{"excerpt" => "mine"}}, "excerpt", "mine"},
-      {"unset", %{"unset" => ["excerpt"]}, "excerpt", nil},
+      {"unset", %{"unset" => ["excerpt"]}, "excerpt", :absent},
       {"inc", %{"inc" => %{"count" => 2}}, "count", 3},
       {"insert", %{"insert" => %{"after" => "tags[-1]", "items" => ["c"]}}, "tags",
        ["a", "b", "c"]},
@@ -207,7 +207,11 @@ defmodule Barkpark.Content.StaleWriteTouchCompareTest do
 
         after_write = doc!(id, scope)
         refute after_write.rev == concurrent.rev
-        assert Map.get(after_write.content, @field) == @expected
+        # An unset field is gone, not a `null` one.
+        if @expected == :absent,
+          do: assert(Map.fetch(after_write.content, @field) == :error),
+          else: assert(Map.fetch(after_write.content, @field) == {:ok, @expected})
+
         assert_concurrent_kept(after_write, concurrent)
       end
     end
@@ -400,6 +404,57 @@ defmodule Barkpark.Content.StaleWriteTouchCompareTest do
       assert_unwritten(id, scope, concurrent)
     end
 
+    # A remove and an insert of the same block is a move. Another editor moved p2 to the
+    # front since r0; the stale pair would put p2 after p3 and undo their move.
+    test "a remove-block and insert-after of that block is refused when another editor moved it",
+         %{scope: scope, id: id, r0: r0} do
+      to_front = %{"op" => "move-block", "id" => "p2", "after" => nil}
+      {:ok, _} = block_ops(id, [to_front], scope, [])
+      concurrent = doc!(id, scope)
+      assert top_ids(concurrent) == ["p2", "p1", "p3", "cols", "fig", "s1"]
+
+      ops = [
+        op({:remove, "p2"}),
+        %{"op" => "insert-after", "afterId" => "p3", "block" => para("p2", "two")}
+      ]
+
+      assert {:error, {:rev_mismatch, _}} = block_ops(id, ops, scope, if_rev: r0, fence: :blocks)
+
+      assert_unwritten(id, scope, concurrent)
+    end
+
+    test "a remove-block and insert-after of that block applies when the order is unchanged",
+         %{scope: scope, id: id, r0: r0} do
+      concurrent = concurrent_elsewhere!(id, scope)
+
+      ops = [
+        op({:remove, "p2"}),
+        %{"op" => "insert-after", "afterId" => "p3", "block" => para("p2", "two")}
+      ]
+
+      assert {:ok, _} = block_ops(id, ops, scope, if_rev: r0, fence: :blocks)
+
+      after_write = doc!(id, scope)
+      assert_concurrent_kept(after_write, concurrent)
+      assert top_ids(after_write) == ["p1", "p3", "p2", "cols", "fig", "s1"]
+    end
+
+    # Another editor replaced the field's blocks with a body of `html` alone. The write
+    # would rebuild the body from the blocks it read and drop their `html`.
+    test "a batch is refused when another editor replaced the body with html alone",
+         %{scope: scope, id: id, r0: r0} do
+      mutate!(set_patch(id, %{"description" => %{"html" => "<p>theirs</p>"}}), scope)
+      concurrent = doc!(id, scope)
+      assert concurrent.content["description"] == %{"html" => "<p>theirs</p>"}
+
+      append = %{"op" => "append-block", "block" => para("p9", "new")}
+
+      assert {:error, {:rev_mismatch, _}} =
+               block_ops(id, [append], scope, if_rev: r0, fence: :blocks)
+
+      assert_unwritten(id, scope, concurrent)
+    end
+
     # An op naming its block by anything but a string cannot be compared: the batch is
     # refused rather than read as depending on nothing.
     for {name, bad} <- [
@@ -481,6 +536,23 @@ defmodule Barkpark.Content.StaleWriteTouchCompareTest do
                Content.apply_mutations(stale(id, body, r0), @dataset, scope)
 
       assert_unwritten(id, scope, concurrent)
+    end
+
+    # `"meta.tags"` under `append` is its own key, so another editor's `meta.lang` is a
+    # different field: the stale append applies and both writes stay.
+    test "an append to a dotted key applies over another editor's write into its root",
+         %{scope: scope, id: id, r0: r0} do
+      mutate!(set_patch(id, %{"meta.lang" => "en"}), scope)
+      concurrent = doc!(id, scope)
+      assert concurrent.content["meta"] == %{"author" => "A", "lang" => "en"}
+      body = %{"append" => %{"meta.tags" => ["mine"]}}
+
+      assert {:ok, _} = Content.apply_mutations(stale(id, body, r0), @dataset, scope)
+
+      after_write = doc!(id, scope)
+      refute after_write.rev == concurrent.rev
+      assert bytes(after_write.content["meta"]) == bytes(concurrent.content["meta"])
+      assert after_write.content["meta.tags"] == ["mine"]
     end
   end
 
