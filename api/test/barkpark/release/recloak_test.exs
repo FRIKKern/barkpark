@@ -348,19 +348,6 @@ defmodule Barkpark.Release.RecloakTest do
   end
 
   test "Barkpark.Release.recloak/0 runs over Barkpark.Vault and Barkpark.Repo" do
-    # recloak/0 boots the one-shot tree, which only sets :boot_mode on a running
-    # node; it is put back so no later test sees it.
-    boot_mode = Application.fetch_env(:barkpark, :boot_mode)
-
-    put_back = fn ->
-      case boot_mode do
-        {:ok, mode} -> Application.put_env(:barkpark, :boot_mode, mode, persistent: true)
-        :error -> Application.delete_env(:barkpark, :boot_mode, persistent: true)
-      end
-    end
-
-    on_exit(put_back)
-
     {:ok, _} =
       %Barkpark.Plugins.SettingsRecord{plugin_name: "recloak_release"}
       |> Ecto.Changeset.change(
@@ -370,9 +357,11 @@ defmodule Barkpark.Release.RecloakTest do
       |> Repo.insert()
 
     capture =
-      ExUnit.CaptureIO.capture_io(fn -> send(self(), {:result, Barkpark.Release.recloak()}) end)
-
-    put_back.()
+      ExUnit.CaptureIO.capture_io(fn ->
+        Barkpark.BootModeSandbox.protecting(fn ->
+          send(self(), {:result, Barkpark.Release.recloak()})
+        end)
+      end)
 
     assert_received {:result, {:ok, counts}}
     assert capture =~ "cloak re-encrypt: {:ok,"
