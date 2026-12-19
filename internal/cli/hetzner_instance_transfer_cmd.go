@@ -22,7 +22,8 @@ package cli
 //
 // import is deliberately asymmetric about env: the IDENTITY secrets
 // (BARKPARK_CLOAK_KEY, SECRET_KEY_BASE, PREVIEW_JWT_SECRET,
-// BARKPARK_INGEST_TOKEN) come from the export — they must match the data —
+// BARKPARK_INGEST_TOKEN, and BARKPARK_CLOAK_KEY_VERSION and
+// BARKPARK_CLOAK_KEY_PREVIOUS when set) come from the export — they must match the data —
 // while the HOST identity (DATABASE_URL, PHX_HOST, PHX_SCHEME, PORT, MIX_ENV)
 // stays the target's own. It then drops + restores the database (hence the
 // mandatory --yes), restores media, replays the target's migrations
@@ -122,16 +123,7 @@ test -f "$STAGE/db.dump" || { echo "no db.dump in the archive" >&2; exit 1; }
 test -f "$STAGE/env" || { echo "no env in the archive" >&2; exit 1; }
 grep -q '` + instExportFormat + `' "$STAGE/manifest.json" || { echo "not a ` + instExportFormat + ` archive" >&2; exit 1; }
 systemctl stop barkpark
-# Identity secrets travel WITH the data (the DB is Cloak-encrypted); the
-# target keeps its own DATABASE_URL/PHX_HOST/PHX_SCHEME/PORT/MIX_ENV.
-for key in SECRET_KEY_BASE BARKPARK_CLOAK_KEY PREVIEW_JWT_SECRET BARKPARK_INGEST_TOKEN; do
-  v=$(grep "^$key=" "$STAGE/env" | head -1 || true)
-  if [ -n "$v" ]; then
-    grep -v "^$key=" /opt/barkpark/.env > /opt/barkpark/.env.new || true
-    printf '%s\n' "$v" >> /opt/barkpark/.env.new
-    mv /opt/barkpark/.env.new /opt/barkpark/.env
-  fi
-done
+` + instIdentityMergeScript("$STAGE/env", "/opt/barkpark/.env") + `
 DBUSER=$(grep '^DATABASE_URL=' /opt/barkpark/.env | sed -E 's|.*//([^:@/]+)[:@].*|\1|')
 sudo -u postgres psql -v ON_ERROR_STOP=1 -c 'DROP DATABASE IF EXISTS barkpark_prod'
 sudo -u postgres createdb -O "${DBUSER:-postgres}" barkpark_prod
@@ -144,6 +136,38 @@ systemctl start barkpark
 PORT=$(grep '^PORT=' /opt/barkpark/.env | cut -d= -f2)
 curl -sf -m 60 --retry 30 --retry-delay 3 --retry-connrefused "http://localhost:${PORT:-4000}/status.json" > /dev/null
 echo BP_IMPORT_HEALTH_OK`
+}
+
+// instIdentityRotationKeys are the Cloak rotation settings. They describe the
+// DATA (which tag the current ciphertext carries, and the key that still opens
+// rows written before the rotation), so they follow the export: set on the
+// target when the source sets them, removed from the target when it does not.
+// Without them a rotated (V2) instance's fields stay unreadable after import.
+var instIdentityRotationKeys = []string{"BARKPARK_CLOAK_KEY_VERSION", "BARKPARK_CLOAK_KEY_PREVIOUS"}
+
+// instIdentityMergeScript merges the identity secrets from the exported env
+// (src) into the target's env (dst). Identity secrets travel WITH the data
+// (the DB is Cloak-encrypted); the target keeps its own DATABASE_URL, PHX_HOST,
+// PHX_SCHEME, PORT and MIX_ENV. PURE, so a test runs it on two temp files.
+func instIdentityMergeScript(src, dst string) string {
+	return `# Identity secrets travel WITH the data (the DB is Cloak-encrypted); the
+# target keeps its own DATABASE_URL/PHX_HOST/PHX_SCHEME/PORT/MIX_ENV.
+for key in SECRET_KEY_BASE BARKPARK_CLOAK_KEY PREVIEW_JWT_SECRET BARKPARK_INGEST_TOKEN; do
+  v=$(grep "^$key=" "` + src + `" | head -1 || true)
+  if [ -n "$v" ]; then
+    grep -v "^$key=" "` + dst + `" > "` + dst + `.new" || true
+    printf '%s\n' "$v" >> "` + dst + `.new"
+    mv "` + dst + `.new" "` + dst + `"
+  fi
+done
+# Cloak rotation settings describe the data too: carried when the source sets
+# them, removed from the target when it does not.
+for key in ` + strings.Join(instIdentityRotationKeys, " ") + `; do
+  v=$(grep "^$key=" "` + src + `" | head -1 || true)
+  grep -v "^$key=" "` + dst + `" > "` + dst + `.new" || true
+  if [ -n "${v#*=}" ]; then printf '%s\n' "$v" >> "` + dst + `.new"; fi
+  mv "` + dst + `.new" "` + dst + `"
+done`
 }
 
 // instTransferHost resolves an export/import endpoint to an SSH-able address:
