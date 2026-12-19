@@ -145,14 +145,17 @@ defmodule BarkparkWeb.BulldocsBpmlCalloutBodyPushTest do
     assert note =~ ~s(take <slot name="body"> out of the structured form)
   end
 
-  test "an old copy that edits another block applies it and keeps the callout's body" do
+  test "an old copy cannot replace a neighbouring block without proof" do
     slug = with_blocks!(new_slug(), blocks())
     {bpml, rev} = pull!(slug)
 
     edited = bpml |> old_copy() |> String.replace("Closing paragraph.", "Closing words.")
-    assert %{"ok" => true} = push_copy(slug, edited, rev) |> json_response(200)
-    assert stored_callout(slug)["slots"]["body"] == [p("c1-a", "The body paragraph.")]
-    assert Enum.at(stored(slug), 2)["content"] == text("Closing words.")
+    before = stored(slug)
+
+    assert json_response(push_copy(slug, edited, rev), 412)["error"]["code"] ==
+             "precondition_failed"
+
+    assert stored(slug) == before
   end
 
   # P2
@@ -342,7 +345,7 @@ defmodule BarkparkWeb.BulldocsBpmlCalloutBodyPushTest do
       assert stored(ctx.slug) == ctx.before
     end
 
-    test "an old copy, pulled before <kept> lines, lands untouched or edited elsewhere; each body keeps its bytes",
+    test "an old copy, pulled before <kept> lines, lands untouched and refuses a replacement elsewhere",
          ctx do
       old =
         ctx.bpml
@@ -359,18 +362,25 @@ defmodule BarkparkWeb.BulldocsBpmlCalloutBodyPushTest do
       refute old =~ "<kept"
       edited = String.replace(old, "Opening paragraph.", "Opening words.")
 
-      for copy <- [old, edited] do
-        assert %{"ok" => true} = push_copy(ctx.slug, copy, ctx.rev) |> json_response(200)
-        assert tl(stored(ctx.slug)) == tl(ctx.before)
-      end
-
-      assert hd(stored(ctx.slug))["content"] == text("Opening words.")
+      assert %{"ok" => true} = push_copy(ctx.slug, old, ctx.rev) |> json_response(200)
+      assert stored(ctx.slug) == ctx.before
+      assert push_copy(ctx.slug, edited, ctx.rev).status == 412
+      assert stored(ctx.slug) == ctx.before
     end
 
     test "a copy of this pull that edits elsewhere lands the same push; each body keeps its bytes",
          ctx do
       fresh = String.replace(ctx.bpml, "Opening paragraph.", "Opening words.")
-      assert %{"ok" => true} = push_copy(ctx.slug, fresh, ctx.rev) |> json_response(200)
+
+      assert %{"ok" => true} =
+               push_view(
+                 ctx.slug,
+                 fresh,
+                 ctx.rev,
+                 Barkpark.Content.Papers.BpmlView.hash(ctx.bpml)
+               )
+               |> json_response(200)
+
       assert tl(stored(ctx.slug)) == tl(ctx.before)
       assert hd(stored(ctx.slug))["content"] == text("Opening words.")
     end

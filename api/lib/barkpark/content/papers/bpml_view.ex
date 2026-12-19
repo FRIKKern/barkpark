@@ -206,6 +206,7 @@ defmodule Barkpark.Content.Papers.BpmlView do
          pushed = ListItems.carry(pushed, stored),
          {:ok, target} <- wall(paper, {stored, shown, fields}, pulled, pushed, copy),
          :ok <- SectionLayout.check(stored, target),
+         :ok <- WriteWall.check_target_view(stored, target, copy["bpmlView"]),
          {:ok, _blocks, ops} <- Diff.derive_target(stored, target) do
       {:ok, ops, notes ++ view_notes}
     else

@@ -241,7 +241,11 @@ defmodule BarkparkWeb.BulldocsBpmlSavedWriteTest do
     # topic, the Paper's own with its block frame.
     edited = String.replace(bpml, "Visible.", "Edited.")
     refute edited == bpml
-    answer = sync(slug, edited, rev) |> json_response(200)
+
+    answer =
+      sync(slug, edited, rev, @token, %{"bpmlView" => Barkpark.Content.Papers.BpmlView.hash(bpml)})
+      |> json_response(200)
+
     paper_topic = hd(topics)
     assert_receive {:heard, ^paper_topic, {:paper_block, _frame}}, 1_000
     drain_jobs!()
@@ -254,7 +258,7 @@ defmodule BarkparkWeb.BulldocsBpmlSavedWriteTest do
     emptied = String.replace(pulled, ~r/\s*<p id="p">Edited\.<\/p>/, "")
     refute emptied == pulled
 
-    resp = sync(slug, emptied, next_rev)
+    resp = sync(slug, emptied, next_rev, @token, %{"bpmlView" => answer["bpmlView"]})
     assert json_response(resp, 422)["error"]["code"] == "semantic_empty"
     assert trace(slug) == before
     drain_jobs!()

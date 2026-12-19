@@ -43,14 +43,19 @@ defmodule BarkparkWeb.BulldocsBpmlPushRevisionTest do
   defp pull(slug) do
     resp = get(scoped_conn(), "/papers/#{slug}/source", %{"format" => "bpml"})
     [rev] = get_resp_header(resp, "x-paper-rev")
-    {response(resp, 200), rev}
+    [view] = get_resp_header(resp, "x-bpml-view")
+    {response(resp, 200), rev, view}
   end
 
-  defp sync(slug, bpml, rev) do
+  defp sync(slug, bpml, rev, view) do
     scoped_conn()
     |> put_req_header("authorization", "Bearer #{@token}")
     |> put_req_header("content-type", "application/json")
-    |> post("#{@ingest_path}/#{slug}/sync", %{"bpml" => bpml, "baseRev" => rev})
+    |> post("#{@ingest_path}/#{slug}/sync", %{
+      "bpml" => bpml,
+      "baseRev" => rev,
+      "bpmlView" => view
+    })
   end
 
   defp row(slug),
@@ -70,9 +75,13 @@ defmodule BarkparkWeb.BulldocsBpmlPushRevisionTest do
   test "an applied push records the Paper as it stood before and as the push left it" do
     slug = paper!(blocks())
     before = row(slug)
-    {bpml, rev} = pull(slug)
+    {bpml, rev, view} = pull(slug)
 
-    assert json_response(sync(slug, String.replace(bpml, "Plain.", "Plain, edited."), rev), 200)
+    assert json_response(
+             sync(slug, String.replace(bpml, "Plain.", "Plain, edited."), rev, view),
+             200
+           )
+
     now = row(slug)
 
     assert [pushed, left] = push_revisions(slug)
@@ -95,13 +104,13 @@ defmodule BarkparkWeb.BulldocsBpmlPushRevisionTest do
   test "an unchanged push, a stale push (412) and a refused push (422) record none" do
     slug = paper!(blocks())
     count = length(revisions(slug))
-    {bpml, rev} = pull(slug)
+    {bpml, rev, view} = pull(slug)
 
-    assert json_response(sync(slug, bpml, rev), 200)
-    assert sync(slug, String.replace(bpml, "Plain.", "Stale."), "0").status == 412
+    assert json_response(sync(slug, bpml, rev, view), 200)
+    assert sync(slug, String.replace(bpml, "Plain.", "Stale."), "0", view).status == 412
 
     refused = String.replace(bpml, "Lede.", "Lede, edited.")
-    assert json_response(sync(slug, refused, rev), 422)["error"]["code"] == "bpml_unshown"
+    assert json_response(sync(slug, refused, rev, view), 422)["error"]["code"] == "bpml_unshown"
 
     assert length(revisions(slug)) == count
   end
@@ -162,10 +171,10 @@ defmodule BarkparkWeb.BulldocsBpmlPushRevisionTest do
       slug = paper!(blocks())
       count = length(revisions(slug))
       before = row(slug)
-      {bpml, rev} = pull(slug)
+      {bpml, rev, view} = pull(slug)
       fail_insert!(@action)
 
-      resp = sync(slug, String.replace(bpml, "Plain.", "Plain, edited."), rev)
+      resp = sync(slug, String.replace(bpml, "Plain.", "Plain, edited."), rev, view)
 
       # A server fault, in the repo's server-error shape.
       assert json_response(resp, 500)["error"]["code"] == "internal_error"
@@ -177,8 +186,13 @@ defmodule BarkparkWeb.BulldocsBpmlPushRevisionTest do
   test "history reads find it under its Paper's dataset only, and a restore restores the state before" do
     slug = paper!(blocks())
     before = row(slug)
-    {bpml, rev} = pull(slug)
-    assert json_response(sync(slug, String.replace(bpml, "Plain.", "Plain, edited."), rev), 200)
+    {bpml, rev, view} = pull(slug)
+
+    assert json_response(
+             sync(slug, String.replace(bpml, "Plain.", "Plain, edited."), rev, view),
+             200
+           )
+
     [pushed, left] = push_revisions(slug)
 
     assert pushed.id in Enum.map(Content.list_revisions(slug, "paper", @ds), & &1.id)
