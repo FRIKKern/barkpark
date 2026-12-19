@@ -28,20 +28,22 @@ defmodule Barkpark.PortableDoc.FromMarkdown.Prepare do
       line number can be given back (`line/2`). The line is read by a linear
       scan, not a backtracking pattern.
 
-  Only what this import put in is taken back out. Each mark is a run of `k`
-  U+FDEF then a noncharacter of its own (U+FDD0 on), `k` the least number of
-  U+FDEF, and of its percent-encoded form (EarmarkParser percent-encodes a
-  link address's non-ASCII bytes), that the Markdown does not already hold in
-  a row; so no finite input holds a mark, in either form, and every input
-  gets one. `restore/2` takes back only marks of that `k`, and runs only when
-  an escape was marked. A literal noncharacter, or its encoding, in the input
-  (prose, a code span, a fence) is never decoded.
+  Only what this import put in is taken back out. Each mark is U+FDEF, a tag,
+  then a noncharacter of its own (U+FDD0 on). The tag is the least number,
+  in decimal digits, that never stands as the whole digit run after a U+FDEF,
+  or after its percent-encoded form in any case (EarmarkParser percent-encodes
+  a link address's non-ASCII bytes, and leaves digits as they are), anywhere
+  in the Markdown. So no input holds a mark, raw, encoded or the two mixed,
+  and every input gets one; a mark stays a few bytes long, so marking is
+  linear in time and space. `restore/2` takes back only marks with that tag,
+  and runs only when an escape was marked. A literal noncharacter, or its
+  encoding, in the input (prose, a code span, a fence) is never decoded.
   """
 
   # CommonMark-escapable ASCII punctuation that EarmarkParser leaves escaped.
   @escaped ~c("%',/:;=?@^<~)
 
-  # A mark is @prefix k times, then the noncharacter for its character.
+  # A mark is @prefix, the tag, then the noncharacter for its character.
   @prefix <<0xFDEF::utf8>>
   @prefix_encoded "%EF%B7%AF"
   @first 0xFDD0
@@ -52,15 +54,11 @@ defmodule Barkpark.PortableDoc.FromMarkdown.Prepare do
   @mark_alt Enum.map_join(Map.values(@marks), "|", &Regex.escape/1)
   @encoded_alt Enum.map_join(Map.keys(@encoded), "|", &Regex.escape/1)
 
-  # A whole run of @prefix (its encoded form) and what follows it, when that is
-  # a mark's last noncharacter. The lookbehind and possessive run keep it linear.
-  @any_mark Regex.compile!("(?<!#{@prefix})((?:#{@prefix})++)(#{@mark_alt})", "u")
-  @any_encoded Regex.compile!(
-                 "(?<!#{@prefix_encoded})((?:#{@prefix_encoded})++)(#{@encoded_alt})",
-                 "i"
-               )
-  @prefix_run Regex.compile!("(?:#{@prefix})++", "u")
-  @prefix_encoded_run Regex.compile!("(?:#{@prefix_encoded})++", "i")
+  # @prefix, raw or encoded in any case, and the whole digit run after it.
+  @tagged "(?:#{@prefix}|#{@prefix_encoded})([0-9]*+)"
+  @tag_after_prefix Regex.compile!(@tagged, "iu")
+  # That, then a mark's noncharacter, raw or encoded in any case.
+  @any_mark Regex.compile!("#{@tagged}(#{@mark_alt}|#{@encoded_alt})", "iu")
 
   # An autolink (`<scheme:…>`), kept as typed, or an odd run of backslashes
   # before an @escaped character, whose last backslash escapes it.
@@ -72,8 +70,8 @@ defmodule Barkpark.PortableDoc.FromMarkdown.Prepare do
   @wrap_open "<div>"
   @wrap_close "</div>"
 
-  @typedoc "What `restore/2` takes back out: the marks' run of @prefix, or nil when none was used."
-  @opaque marks :: pos_integer() | nil
+  @typedoc "What `restore/2` takes back out: the marks' tag, or nil when none was used."
+  @opaque marks :: String.t() | nil
 
   @doc """
   The Markdown to parse, the (1-based) numbers of the lines this added, in
@@ -131,38 +129,25 @@ defmodule Barkpark.PortableDoc.FromMarkdown.Prepare do
   defp raw?(tag, %{verbatim: true}) when is_binary(tag), do: true
   defp raw?(tag, _meta), do: tag in [:comment, "pre", "code"]
 
-  # A run of at least k @prefix before a mark's noncharacter ends in a mark (the
-  # input holds no k in a row); any @prefix before those k is the input's own.
-  defp put_back(value, mode, k) when is_binary(value) do
-    value
-    |> then(
-      &Regex.replace(@any_encoded, &1, fn whole, run, e ->
-        take_back(whole, run, k * byte_size(@prefix_encoded), @encoded[String.upcase(e)], mode)
-      end)
-    )
-    |> then(
-      &Regex.replace(@any_mark, &1, fn whole, run, m ->
-        take_back(whole, run, k * byte_size(@prefix), @chars[m], mode)
-      end)
-    )
+  # Only a mark with this import's tag is taken back; the input holds none.
+  defp put_back(value, mode, tag) when is_binary(value) do
+    Regex.replace(@any_mark, value, fn
+      _whole, ^tag, m -> char(@chars[m] || @encoded[String.upcase(m)], mode)
+      whole, _tag, _m -> whole
+    end)
   end
 
   defp put_back(value, _mode, _marks), do: value
-
-  defp take_back(whole, run, lead, _c, _mode) when byte_size(run) < lead, do: whole
-
-  defp take_back(_whole, run, lead, c, mode),
-    do: binary_part(run, 0, byte_size(run) - lead) <> char(c, mode)
 
   defp char("<", :text), do: "&lt;"
   defp char(c, :text), do: c
   defp char(c, :raw), do: "\\" <> c
 
-  # The Markdown with each escape marked, and the marks' run of @prefix; or the
-  # Markdown as it is and nil when nothing was marked.
+  # The Markdown with each escape marked, and the marks' tag; or the Markdown
+  # as it is and nil when nothing was marked.
   defp mark_escapes(markdown) do
-    k = free_run(markdown)
-    lead = String.duplicate(@prefix, k)
+    tag = free_tag(markdown)
+    lead = @prefix <> tag
 
     marked =
       Regex.replace(@escape, markdown, fn
@@ -170,22 +155,21 @@ defmodule Barkpark.PortableDoc.FromMarkdown.Prepare do
         _, _, pairs, c -> pairs <> lead <> @marks[c]
       end)
 
-    if marked == markdown, do: {markdown, nil}, else: {marked, k}
+    if marked == markdown, do: {markdown, nil}, else: {marked, tag}
   end
 
-  # One more @prefix than the input's longest run of it, or of its encoded form:
-  # so no run of k in a row, in either form, is the input's own.
-  defp free_run(markdown) do
-    longest = fn pattern, size ->
-      pattern
-      |> Regex.scan(markdown)
-      |> Enum.reduce(0, fn [run], acc -> max(acc, div(byte_size(run), size)) end)
-    end
+  # The least number whose digits are never the whole digit run after a
+  # @prefix, raw or encoded in any case, in the input. At most as many runs as
+  # bytes are taken, so the search ends within that many steps.
+  defp free_tag(markdown) do
+    taken =
+      @tag_after_prefix
+      |> Regex.scan(markdown, capture: :all_but_first)
+      |> MapSet.new(fn [digits] -> digits end)
 
-    max(
-      longest.(@prefix_run, byte_size(@prefix)),
-      longest.(@prefix_encoded_run, byte_size(@prefix_encoded))
-    ) + 1
+    Stream.iterate(0, &(&1 + 1))
+    |> Stream.map(&Integer.to_string/1)
+    |> Enum.find(&(not MapSet.member?(taken, &1)))
   end
 
   # ── one-line HTML blocks ──────────────────────────────────────────────────

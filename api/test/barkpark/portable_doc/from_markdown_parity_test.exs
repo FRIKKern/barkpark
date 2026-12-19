@@ -137,6 +137,55 @@ defmodule Barkpark.PortableDoc.FromMarkdownParityTest do
       assert tail == t(" /y")
     end
 
+    test "raw, encoded and mixed-case marks in one address never read as an escape" do
+      for addr <- [
+            "https://e.example/\u{FDEF}%EF%B7%AF%EF%B7%90",
+            "https://e.example/\u{FDEF}%ef%b7%af%ef%b7%90",
+            "https://e.example/%Ef%b7%aF0%eF%B7%90",
+            "https://e.example/\u{FDEF}0%EF%B7%90"
+          ] do
+        [%{"content" => [%{"type" => "link", "href" => href}, tail]}] =
+          FromMarkdown.blocks("[x](#{addr}) a\\/b")
+
+        refute href =~ "\"", addr
+        assert href =~ ~r/%EF%B7%90$/i, addr
+        assert tail == t(" a/b"), addr
+      end
+
+      # A bare address is percent-encoded by EarmarkParser: raw and encoded
+      # U+FDEF meet there as one encoded run.
+      for {addr, href} <- [
+            {"https://e.example/\u{FDEF}%EF%B7%AF%EF%B7%90",
+             "https://e.example/%EF%B7%AF%EF%B7%AF%EF%B7%90"},
+            {"https://e.example/\u{FDEF}%ef%b7%af%ef%b7%90",
+             "https://e.example/%EF%B7%AF%ef%b7%af%ef%b7%90"},
+            {"https://e.example/\u{FDEF}0\u{FDD0}", "https://e.example/%EF%B7%AF0%EF%B7%90"}
+          ] do
+        assert [%{"content" => [%{"type" => "link", "href" => ^href}, tail]}] =
+                 FromMarkdown.blocks(addr <> " a\\/b")
+
+        assert tail == t(" a/b"), addr
+      end
+
+      assert FromMarkdown.blocks("\u{FDEF}0\u{FDD0} %ef%b7%af1%EF%B7%90 a\\/b") ==
+               para([t("\u{FDEF}0\u{FDD0} %ef%b7%af1%EF%B7%90 a/b")])
+    end
+
+    test "marks stay short: a long run of U+FDEF and many escapes mark in linear space" do
+      md = String.duplicate("\u{FDEF}", 10_000) <> " " <> String.duplicate("a\\/b ", 10_000)
+      {source, _added, _marks} = FromMarkdown.Prepare.source(md)
+
+      assert byte_size(source) < 200_000
+
+      [%{"content" => [%{"value" => value}]}] = FromMarkdown.blocks(md)
+
+      # Compared apart from the assertion, so a failure does not print 70 KB.
+      same? =
+        value == String.duplicate("\u{FDEF}", 10_000) <> " " <> String.duplicate("a/b ", 10_000)
+
+      assert same?
+    end
+
     test "a literal noncharacter in the input is kept as typed, escapes still read" do
       assert FromMarkdown.blocks("a \u{FDD0} b \\/c") == para([t("a \u{FDD0} b /c")])
     end
