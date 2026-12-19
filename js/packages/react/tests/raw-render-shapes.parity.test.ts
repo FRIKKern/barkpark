@@ -6,7 +6,7 @@
 // `BlockOps.normalize_render_shapes/1` (api/lib/barkpark/content/papers/block_ops.ex)
 // rewrites a set of stored block shapes, and its doc says what each reader does
 // with every one of them BEFORE the rewrite. Four readers check those sentences
-// against ONE fixture file, `api/test/support/fixtures/raw-render-shapes.json`:
+// against ONE fixture file, `api/priv/portable_doc/spec/raw-render-shapes.json`:
 //
 //   Elixir  Render.render_blocks/1   api/test/barkpark/portable_doc/render/raw_render_shapes_test.exs
 //   React   renderPortableDocument   tested HERE
@@ -31,7 +31,7 @@ interface Case {
 }
 
 const FIXTURE_URL = new URL(
-  '../../../../api/test/support/fixtures/raw-render-shapes.json',
+  '../../../../api/priv/portable_doc/spec/raw-render-shapes.json',
   import.meta.url,
 )
 const fixture = JSON.parse(readFileSync(FIXTURE_URL, 'utf8')) as { cases: Case[] }

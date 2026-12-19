@@ -5,7 +5,7 @@ package pdrender
 // BlockOps.normalize_render_shapes/1 (api/lib/barkpark/content/papers/block_ops.ex)
 // rewrites a set of stored block shapes, and its doc says what each reader does
 // with every one of them BEFORE the rewrite. Four readers check those sentences
-// against ONE fixture file, api/test/support/fixtures/raw-render-shapes.json:
+// against ONE fixture file, api/priv/portable_doc/spec/raw-render-shapes.json:
 //
 //	Elixir  Render.render_blocks/1   api/test/barkpark/portable_doc/render/raw_render_shapes_test.exs
 //	React   renderPortableDocument   js/packages/react/tests/raw-render-shapes.parity.test.ts
@@ -35,7 +35,7 @@ type rawRenderShapeCase struct {
 
 func loadRawRenderShapes(t *testing.T) []rawRenderShapeCase {
 	t.Helper()
-	path := filepath.Join("..", "..", "api", "test", "support", "fixtures", "raw-render-shapes.json")
+	path := filepath.Join("..", "..", "api", "priv", "portable_doc", "spec", "raw-render-shapes.json")
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatalf("read shared fixture %s: %v", path, err)

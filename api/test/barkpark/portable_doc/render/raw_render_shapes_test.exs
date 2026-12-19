@@ -5,7 +5,7 @@ defmodule Barkpark.PortableDoc.Render.RawRenderShapesTest do
   `BlockOps.normalize_render_shapes/1` rewrites a set of stored block shapes,
   and its doc says what each reader does with every one of them BEFORE the
   rewrite. Four readers check those sentences against ONE fixture file,
-  `api/test/support/fixtures/raw-render-shapes.json`:
+  `api/priv/portable_doc/spec/raw-render-shapes.json`:
 
     Elixir  `Barkpark.PortableDoc.Render.render_blocks/1`   tested HERE
     React   `renderPortableDocument`                         js/packages/react/tests/raw-render-shapes.parity.test.ts
@@ -22,7 +22,7 @@ defmodule Barkpark.PortableDoc.Render.RawRenderShapesTest do
   alias Barkpark.Content.Papers.BlockOps
   alias Barkpark.PortableDoc.Render
 
-  @fixture Path.expand("../../../support/fixtures/raw-render-shapes.json", __DIR__)
+  @fixture Path.expand("../../../../priv/portable_doc/spec/raw-render-shapes.json", __DIR__)
   @readers ~w(elixir react go mobile)
 
   setup_all do
