@@ -185,7 +185,7 @@ export function maxChroma(L, h) {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// 5. WCAG contrast (frick :331-340, verbatim).
+// 5. WCAG contrast (frick :331-340), with luminance and ratio available separately.
 // ─────────────────────────────────────────────────────────────────────────────
 /** WCAG relative luminance of sRGB channels in 0..1. */
 export function relativeLuminance(r, g, b) {

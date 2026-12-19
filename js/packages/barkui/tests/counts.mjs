@@ -56,8 +56,6 @@ function copyWith(scratch, n) {
   const at = join(root, below)
   cpSync(pkg, at, { recursive: true, filter: (src) => ![join(pkg, 'node_modules'), join(pkg, 'parts')].includes(src) })
   mirror(join(pkg, 'node_modules'), join(at, 'node_modules'))
-  // Contrast tests for named controls still read their shipped CSS in a copy made of buttons.
-  symlinkSync(join(pkg, 'parts'), join(at, 'tests', 'source-parts'))
   cpSync(join(pkg, 'parts', 'button'), join(at, 'parts', 'button'), { recursive: true })
   for (let i = 2; i <= n; i++) copyAs(join(at, 'parts', 'button'), `grown${String(i).padStart(2, '0')}-button`)
   return root
@@ -76,7 +74,12 @@ export function walk(most = MOST_PARTS, { plant } = {}) {
     writeFileSync(config, `export default { test: { environment: 'node', include: ${JSON.stringify(walkInclude())} } }\n`)
     const out = join(scratch, 'results.json')
     // BARKUI_IN_WALK tells a copy's tests they run inside a walk, so the walk's own plant rows do not walk again.
-    const env = { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('VITEST'))), BARKUI_IN_WALK: '1' }
+    // Named input controls still read their shipped CSS when the copy contains only buttons.
+    const env = {
+      ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('VITEST'))),
+      BARKUI_IN_WALK: '1',
+      BARKUI_SOURCE_PARTS: join(pkg, 'parts'),
+    }
     const run = spawnSync(process.execPath, [join(pkg, 'node_modules', 'vitest', 'vitest.mjs'), 'run', '--root', scratch, '--config', config, '--reporter=json', `--outputFile=${out}`], { env, encoding: 'utf8', timeout: WALK_SECONDS * 1000 })
     if (run.error?.code === 'ETIMEDOUT') return [`the walk ran past its bound of ${WALK_SECONDS} s`]
     if (!existsSync(out)) return [`the child vitest wrote no results: ${run.stderr.slice(-1000)}`]
