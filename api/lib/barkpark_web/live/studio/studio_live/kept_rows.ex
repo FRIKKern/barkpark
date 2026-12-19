@@ -35,7 +35,7 @@ defmodule BarkparkWeb.Studio.StudioLive.KeptRows do
   never one it holds at another index.
   """
 
-  alias BarkparkWeb.Studio.StudioLive.Path
+  alias BarkparkWeb.Studio.StudioLive.{Path, PostedRows}
 
   @doc """
   `params` (the event's params, `doc` folded) checked against `form`, the
@@ -45,8 +45,9 @@ defmodule BarkparkWeb.Studio.StudioLive.KeptRows do
   def only_stored(params, form, raw \\ nil, schema \\ nil)
 
   def only_stored(%{"doc" => %{} = doc} = params, form, raw, schema) do
-    posted = posted_rows(raw || params, schema)
-    Map.put(params, "doc", rows(doc, if(is_map(form), do: form, else: %{}), {[], posted}))
+    form = if is_map(form), do: form, else: %{}
+    posted = posted_rows(raw || params, schema, form)
+    Map.put(params, "doc", rows(doc, form, {[], posted}))
   end
 
   def only_stored(params, _form, _raw, _schema), do: params
@@ -129,22 +130,30 @@ defmodule BarkparkWeb.Studio.StudioLive.KeptRows do
   defp kept_row(_value), do: nil
 
   # By its `_key` if it has one, its content changed or not; else by content.
+  # A row with that `_key` at its own index has not moved, though another
+  # row shares the key.
   defp moved?(%{"_key" => key}, index, stored) when is_binary(key) do
-    case Enum.find_index(stored, &match?(%{"_key" => ^key}, &1)) do
-      nil -> false
-      at -> at != index
+    case Enum.at(stored, index) do
+      %{"_key" => ^key} -> false
+      _ -> Enum.any?(stored, &match?(%{"_key" => ^key}, &1))
     end
   end
 
   defp moved?(row, index, stored), do: row in stored and Enum.at(stored, index) != row
 
   # The row indexes the page posted, by list path (`["box", "notes"]`):
-  # from the post's `doc` tree and its dotted names, before the fold.
-  defp posted_rows(raw, schema) do
+  # from the post's `doc` tree and its dotted names, before the fold. A
+  # keyed row's path is the one the fold writes it at (`PostedRows.index/5`):
+  # another editor put a row in front of it, and its rows are counted there.
+  defp posted_rows(raw, schema, form) do
     raw = Path.unmangle_params(raw, Path.field_names(schema))
+    keys = PostedRows.keys(raw)
 
     dotted =
-      for {"doc[" <> _ = name, _value} <- raw, path = Path.parse_path(name), do: path
+      for {"doc[" <> _ = name, _value} <- raw,
+          path = Path.parse_path(name),
+          path = now_path(path, keys, form),
+          do: path
 
     tree = leaf_paths(Map.get(raw, "doc"), [])
 
@@ -155,6 +164,37 @@ defmodule BarkparkWeb.Studio.StudioLive.KeptRows do
       acc -> Map.update(acc, Enum.take(path, at), MapSet.new([index]), &MapSet.put(&1, index))
     end
   end
+
+  # The posted path with each keyed row at its index in the form now; nil
+  # for a row the form no longer holds (the fold drops its leaves).
+  defp now_path(path, keys, form), do: now_path(path, [], [], {keys, form})
+
+  defp now_path([], _posted, now, _ctx), do: Enum.reverse(now)
+
+  defp now_path([i | rest], posted, now, {keys, form} = ctx) when is_integer(i) do
+    prefix = Enum.reverse(posted)
+
+    with {:ok, key} <- Map.fetch(keys, prefix ++ [i]),
+         rows when is_list(rows) <- at(form, Enum.reverse(now)) do
+      case PostedRows.index(rows, key, i, keys, prefix) do
+        nil -> nil
+        j -> now_path(rest, [i | posted], [j | now], ctx)
+      end
+    else
+      _ -> now_path(rest, [i | posted], [i | now], ctx)
+    end
+  end
+
+  defp now_path([seg | rest], posted, now, ctx),
+    do: now_path(rest, [seg | posted], [seg | now], ctx)
+
+  defp at(value, []), do: value
+  defp at(%{} = map, [key | rest]) when is_binary(key), do: at(Map.get(map, key), rest)
+
+  defp at(list, [i | rest]) when is_list(list) and is_integer(i),
+    do: at(Enum.at(list, i), rest)
+
+  defp at(_value, _path), do: nil
 
   defp leaf_paths(%{} = tree, path) when not is_struct(tree),
     do: Enum.flat_map(tree, fn {key, value} -> leaf_paths(value, path ++ [segment(key)]) end)
