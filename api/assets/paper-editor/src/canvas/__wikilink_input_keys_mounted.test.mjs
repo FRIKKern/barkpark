@@ -731,6 +731,45 @@ await check("the [[ menu with no title before the | searches nothing, [[plan| pi
   empty.canvas.remove();
 });
 
+await check("the [[ menu asks once for a title: typing the alias words after [[plan| searches nothing more until the title changes", async () => {
+  const { canvas, editor, asked } = await mount();
+  caret(editor, endOf(editor, 0));
+  type(editor, "[[pla");
+  await tick(10);
+  type(editor, "n");
+  await tick(10);
+  assert.deepEqual(asked, ["", "p", "pl", "pla", "plan"], "each new title is asked");
+  asked.length = 0;
+  type(editor, "|the plan");
+  await tick(10);
+  assert.deepEqual(asked, [], "the alias words ask nothing");
+  key(editor, { key: "Enter" });
+  await tick(10);
+  assert.deepEqual(aliasLinks(editor), PICKED);
+  canvas.remove();
+});
+
+await check("a pasted HTML [[plan|words]] whose words span several marked runs keeps each run's marks on the alias pick", async () => {
+  const { canvas, editor, asked } = await mount();
+  caret(editor, endOf(editor, 0));
+  asked.length = 0;
+  paste(editor, "[[plan|the big plan]]", "<p><b>[[plan|the</b> <i>big</i> <s>plan]]</s></p>");
+  await tick(20);
+  assert.deepEqual(asked, ["plan"]);
+  const runs = [];
+  editor.state.doc.child(0).forEach((n) => runs.push({ text: n.text, marks: n.marks.map((m) => m.type.name === "wikilink" ? `wikilink:${m.attrs.alias}` : m.type.name).sort() }));
+  const link = "wikilink:the big plan";
+  assert.deepEqual(runs.filter((r) => r.marks.includes(link)).map((r) => ({ text: r.text, marks: r.marks.filter((m) => m !== link) })), [
+    { text: "the", marks: ["bold"] },
+    { text: " ", marks: [] },
+    { text: "big", marks: ["italic"] },
+    { text: " ", marks: [] },
+    { text: "plan", marks: ["strike"] },
+  ], JSON.stringify(runs));
+  assert.equal(textOf(editor, "p1"), "Start the big plan");
+  canvas.remove();
+});
+
 await check("a linked [[Plan]] paints its live title", async () => {
   const { canvas, editor } = await mount();
   canvas.wikilinkResolve = (id) => (id === "n-plan" ? { title: "Roadmap" } : null);
