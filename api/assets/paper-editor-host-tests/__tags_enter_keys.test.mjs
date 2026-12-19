@@ -132,6 +132,16 @@ function checks(source) {
   }
 
   {
+    // Standard composing Enter (isComposing: true with normal Enter keyCode 13).
+    const p = page(source);
+    const ev = p.key("かな", { isComposing: true, keyCode: 13 });
+    assert.deepEqual(p.pushes, [], "a composing Enter (isComposing: true, keyCode 13) adds nothing");
+    assert.deepEqual(p.clicks, [], "a composing Enter presses nothing");
+    assert.equal(p.input.value, "かな", "the composing word stays in the input");
+    assert.equal(ev.prevented, false, "a composing Enter is left to the IME");
+  }
+
+  {
     // Safari says keyCode 229 with isComposing already false.
     const p = page(source);
     p.key("中文", { isComposing: false, keyCode: 229 });
@@ -177,14 +187,18 @@ function checks(source) {
 
 checks(SOURCE);
 
-// CONTROLS: the checks can fail. With the IME guard gone, an IME Enter adds;
-// with the Enter handler gone, Enter adds nothing. Both must red.
-const noIme = SOURCE.replace(" || e.isComposing || e.keyCode === 229", "");
-assert.notEqual(noIme, SOURCE, "control: the IME guard was found in bp-desk-tags.js");
-assert.throws(() => checks(noIme), /IME/, "control: without the IME guard the checks red");
+// CONTROLS: the checks can fail. Dropping either IME guard independently or
+// dropping the Enter handler must make the checks red.
+const noIsComposing = SOURCE.replace(" || e.isComposing", "");
+assert.notEqual(noIsComposing, SOURCE, "control: e.isComposing guard was found in bp-desk-tags.js");
+assert.throws(() => checks(noIsComposing), /isComposing/, "control: without e.isComposing the checks red");
+
+const noKeyCode229 = SOURCE.replace(" || e.keyCode === 229", "");
+assert.notEqual(noKeyCode229, SOURCE, "control: e.keyCode === 229 guard was found in bp-desk-tags.js");
+assert.throws(() => checks(noKeyCode229), /keyCode 229/, "control: without keyCode 229 the checks red");
 
 const noEnter = SOURCE.replace('document.addEventListener("keydown", onKey, true);', "");
 assert.notEqual(noEnter, SOURCE, "control: the keydown listener was found in bp-desk-tags.js");
 assert.throws(() => checks(noEnter), assert.AssertionError, "control: without the Enter handler the checks red");
 
-console.log("desk tags Enter: all checks passed (Enter adds; IME Enter does not; 2 controls red)");
+console.log("desk tags Enter: all checks passed (Enter adds; IME Enter does not; 3 controls red)");
