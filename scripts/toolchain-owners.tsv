@@ -69,7 +69,7 @@ tools/format.tool-versions  scripts/format-check.sh
 data  scripts/elixir-main-red-attribution.test.sh  a stack-trace fixture names (elixir 1.18.4)
 data  scripts/fetch-prebuilt.test.sh  a fake box prints Elixir 1.18.3 so the guard sees a mismatch
 data  scripts/release-scan.test.sh  check-run fixtures carry past check names (Elixir 1.18.1 / OTP 27.0)
-data  scripts/required-checks.test.sh  a matrix fixture and the exclusion rows of past check names
+data  scripts/required-checks.test.sh  the ACK_EX rows of past check names (its matrix fixture moved to scripts/required-checks-test-lib.sh, by line rows)
 data  scripts/ci-test-watchdog.test.sh  `sleep 0.5` on an `elixir -e` line is a poll interval
 data  scripts/cloud-console-gate-shape.test.sh  a planted aggregator matrix (otp 27.0) the gate must refuse
 data  scripts/security-gate-shape.test.sh  a planted aggregator matrix (otp 27.0) the gate must refuse
@@ -115,3 +115,5 @@ line  deploy/site-spawner-node-live-proof.sh  9cc7bb572e78  E_CREATE_NOT_NODE=42
 line  scripts/check-vendor-blocks.mjs  85675bd57cbb  declares NO engines.node :: a note naming a Node-20 install, not this repo's Node
 line  scripts/studio-journey-smoke.sh  b2e3a1e3700f  node 22+ required :: the smoke's Node floor for a global WebSocket, not a pin
 line  scripts/pds-blind-spot.sh  9d3a72e891b4  PDS_BLIND_SPOT= :: CPU-second figures in prose about :erlang.statistics, not versions
+line  scripts/required-checks-test-lib.sh  8c52cc21c3f8  otp: ["27.0"] :: the suite's miniature matrixed job: a past check-name tuple the generator must resolve, not a toolchain
+line  scripts/required-checks-test-lib.sh  5fe31599c592  elixir: ["1.18.1"] :: the same fixture's second matrix axis, test data, not a toolchain

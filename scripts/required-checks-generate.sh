@@ -779,6 +779,26 @@ job_for_name() {
   local file job tmpl matrixed coe pf needs re
   while IFS=$'\t' read -r file job tmpl matrixed coe pf _launder needs; do
     [ -n "$job" ] || continue
+    # A STATIC NAME IS COMPARED IN THE SHELL. With no `${{` hole (and no
+    # literal `@@MX@@`) tmpl_to_regex only escapes metacharacters, so `^re$`
+    # matches the template itself and nothing else, and `^re \(.+\)$` matches
+    # "<template> (<anything>)". The regex path costs four processes per index
+    # row per name; MEASURED 2026-12-19 on a full generator run over the frozen
+    # pair: 41,214 row visits, 490 of its 499 seconds. Only templates with a
+    # hole still take the regex path below, unchanged.
+    case "$tmpl" in
+      *'${{'*|*@@MX@@*) ;;
+      *)
+        if [ "$target" = "$tmpl" ]; then
+          printf '%s\t%s\t%s\t%s\t%s\n' "$file" "$job" "$coe" "$pf" "$needs"; return 0
+        fi
+        if [ "$matrixed" = "1" ]; then
+          case "$target" in
+            "$tmpl ("?*")") printf '%s\t%s\t%s\t%s\t%s\n' "$file" "$job" "$coe" "$pf" "$needs"; return 0 ;;
+          esac
+        fi
+        continue ;;
+    esac
     re="$(tmpl_to_regex "$tmpl")"
     if grep -qE "^${re}$" <<<"$target"; then
       printf '%s\t%s\t%s\t%s\t%s\n' "$file" "$job" "$coe" "$pf" "$needs"; return 0

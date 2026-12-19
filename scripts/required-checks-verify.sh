@@ -1575,6 +1575,14 @@ wf_tmpl_to_regex() {
   printf '%s' "$t"
 }
 
+# Template == context, or (matrixed) "<template> (<any>)"; no `${{`/@@MX@@ hole, no regex forks.
+wf_name_matches() { # <template> <matrixed> <context>
+  case "$1" in *'${{'*|*@@MX@@*) ;; *) [ "$3" = "$1" ] && return 0; [ "$2" = "1" ] || return 1
+    case "$3" in "$1 ("?*")") return 0 ;; *) return 1 ;; esac ;; esac
+  local re; re="$(wf_tmpl_to_regex "$1")"
+  grep -qE "^${re}$" <<<"$3" || { [ "$2" = "1" ] && ! grep -q '\${{' <<<"$1" && grep -qE "^${re} \(.+\)$" <<<"$3"; }
+}
+
 # ── a whole-expression job name that DECLARES its finite leg set ─────────────
 #
 # A `name:` that is entirely `${{ … }}` renders a string no static reader can
@@ -1875,18 +1883,14 @@ blocking_authority_check() {
   unparsed="$(awk -F'\t' '$1 == "PARSE" { print $2 }' "$idx")"
 
   # ── the blocking closure: required contexts + everything they need ─────────
-  local closure="$tmp/closure" snap="$tmp/snap" unresolved_ctx="" ctx row re
+  local closure="$tmp/closure" snap="$tmp/snap" unresolved_ctx="" ctx row
   : > "$closure"
   while IFS= read -r ctx; do
     [ -n "$ctx" ] || continue
     row=""
     while IFS=$'\t' read -r tag f j _ln nm mx _nd _n _s _p _m; do
       [ "$tag" = "JOB" ] || continue
-      re="$(wf_tmpl_to_regex "$nm")"
-      if grep -qE "^${re}$" <<<"$ctx"; then row="$f	$j"; break; fi
-      if [ "$mx" = "1" ] && ! grep -q '\${{' <<<"$nm" && grep -qE "^${re} \(.+\)$" <<<"$ctx"; then
-        row="$f	$j"; break
-      fi
+      if wf_name_matches "$nm" "$mx" "$ctx"; then row="$f	$j"; break; fi
     done < "$idx"
     if [ -n "$row" ]; then
       grep -qxF "$row" "$closure" || printf '%s\n' "$row" >> "$closure"
@@ -2085,7 +2089,7 @@ s2_premise_check() {
   idx="$tmp/index.tsv"
   wf_job_index "$idx" "$files" "S2-premise scan"
 
-  local ctx reason f j hits re n_checked=0 n_intent=0 mismatch="" unresolved=""
+  local ctx reason f j hits n_checked=0 n_intent=0 mismatch="" unresolved=""
   local named_re='([A-Za-z0-9_.-]+\.ya?ml)[[:space:]]+job[[:space:]]+[`'"'"'"]?([A-Za-z0-9_.-]+)'
   while IFS=$'\t' read -r ctx reason; do
     [ -n "$ctx" ] || continue
@@ -2108,12 +2112,8 @@ s2_premise_check() {
       hits=""
       while IFS=$'\t' read -r tag rf rj _ln nm mx _rest; do
         [ "$tag" = "JOB" ] || continue
-        re="$(wf_tmpl_to_regex "$nm")"
-        if grep -qE "^${re}$" <<<"$ctx" \
-           || { [ "$mx" = "1" ] && ! grep -q '\${{' <<<"$nm" && grep -qE "^${re} \(.+\)$" <<<"$ctx"; }; then
-          grep -qxF "$rf	$rj" <<<"$hits" || hits="$hits$rf	$rj
-"
-        fi
+        wf_name_matches "$nm" "$mx" "$ctx" || continue
+        grep -qxF "$rf	$rj" <<<"$hits" || hits="$hits$rf	$rj"$'\n'
       done < "$idx"
       if [ "$(printf '%s' "$hits" | grep -c .)" -ne 1 ]; then
         unresolved="$unresolved  \"$ctx\": the reason names no <file>.yml job, and the context resolves to $(printf '%s' "$hits" | grep -c .) job(s), not exactly one
