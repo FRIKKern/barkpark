@@ -60,6 +60,9 @@ defmodule Barkpark.Content.Papers.Writers do
     {"Barkpark.CycleFleet", :materialize_paper_locked, :revision,
      "a release Paper; insert_candidate_revision writes one new row with its rev on every " <>
        "accepted write, a re-promotion included (\"publish\")"},
+    {"Barkpark.Content.Derived.Engine", :write, :revision,
+     "a derived-field recompute of a published row; tap_broadcast with " <>
+       "require_revision: true in the row-lock transaction (\"update\")"},
 
     # ── Exempt ──────────────────────────────────────────────────────────────
     {"Barkpark.Content.Papers.BlockOps", :fenced_or_plain_paper_update, :exempt,

@@ -490,6 +490,79 @@ defmodule Barkpark.Content.Papers.WritersRevisionTest do
     end
   end
 
+  describe "Derived.Engine.write (a derived-field recompute)" do
+    @derived "writers_revision_derived"
+
+    defp derived_scope! do
+      ws = Barkpark.TenancyFixtures.create_workspace!()
+      project = Barkpark.TenancyFixtures.create_project!(ws)
+      scope = [workspace_id: ws.id, project_id: project.id]
+
+      {:ok, _} =
+        Content.upsert_schema(
+          %{
+            "name" => "wr_derived",
+            "title" => "Derived",
+            "visibility" => "public",
+            "fields" => [
+              %{"name" => "slug", "type" => "string"},
+              %{"name" => "parent", "type" => "reference", "refType" => "wr_derived"},
+              %{
+                "name" => "urlPath",
+                "type" => "string",
+                "derived" => %{"kind" => "path", "from" => "slug", "via" => "parent"}
+              }
+            ]
+          },
+          @derived,
+          scope
+        )
+
+      {scope, %{"workspace_id" => ws.id, "project_id" => project.id, "dataset" => @derived}}
+    end
+
+    @covers {Barkpark.Content.Derived.Engine, :write}
+    test "a recompute that changes the row leaves one update row with its rev; a no-op leaves none" do
+      {scope, scope_map} = derived_scope!()
+      id = slug("writers-derived")
+
+      {:ok, _} =
+        Content.create_document(
+          "wr_derived",
+          %{"_id" => id, "title" => id, "slug" => "a"},
+          @derived,
+          scope
+        )
+
+      {:ok, doc} = Content.publish_document(id, "wr_derived", @derived, scope)
+
+      # Clear the derived value so the recompute has something to write.
+      {1, _} =
+        Repo.update_all(from(d in Document, where: d.id == ^doc.id),
+          set: [content: Map.delete(Repo.get!(Document, doc.id).content, "urlPath")]
+        )
+
+      assert [row] =
+               added(id, "wr_derived", fn ->
+                 assert {:ok, :changed} =
+                          Barkpark.Content.Derived.Engine.recompute(scope_map, id, "wr_derived")
+               end)
+
+      stored = Repo.get!(Document, doc.id)
+      assert stored.content["urlPath"] == "/a"
+      assert row.action == "update"
+      assert row.rev == stored.rev
+
+      assert [] =
+               added(id, "wr_derived", fn ->
+                 assert {:ok, :unchanged} =
+                          Barkpark.Content.Derived.Engine.recompute(scope_map, id, "wr_derived")
+               end)
+
+      assert Repo.get!(Document, doc.id).rev == stored.rev
+    end
+  end
+
   test "every recording writer in Papers.Writers has a test here, and only those" do
     recording = MapSet.new(Writers.recording(), &{&1.module, &1.function})
     covered = MapSet.new(@covers)

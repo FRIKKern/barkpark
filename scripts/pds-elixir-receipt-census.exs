@@ -8914,7 +8914,6 @@ defmodule PDS.Census do
     # unmarked emission INSIDE an `{:ok, _}` gate can be credited as a success receipt.
     outcome = clause_outcome(body, scopes)
 
-
     local =
       cond do
         emits == [] ->
@@ -9758,7 +9757,6 @@ defmodule PDS.Census do
     p("")
     :no_router
   end
-
 
   defp report_routed_population(d, classified, parsed, index, opts) do
     disp = dispose_routed(d.population, classified, parsed, index)
