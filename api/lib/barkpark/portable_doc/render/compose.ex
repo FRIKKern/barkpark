@@ -3022,8 +3022,8 @@ defmodule Barkpark.PortableDoc.Render.Compose do
   # section clause above), since Outlook strips the stylesheet this markup needs.
   # The Go TUI (pdrender) renders a REAL adaptive grid (PR #1410: tracks/span/order
   # honored, degrading to the stack only below the per-cell width floor) — it does
-  # NOT unconditionally collapse grid→stack. Web (portable-doc.tsx) still ignores
-  # section layout entirely — a filed follow-on (cd-11), not this step.
+  # NOT unconditionally collapse grid→stack. Web (`@barkpark/react`,
+  # js/packages/react/src/blocks/core.ts) mirrors this grid leg.
   defp section_grid_html(b, layout, style) do
     title_html =
       case Map.get(b, "title") do
