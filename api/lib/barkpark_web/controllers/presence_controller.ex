@@ -145,46 +145,48 @@ defmodule BarkparkWeb.PresenceController do
       }
 
       Phoenix.PubSub.subscribe(Barkpark.PubSub, topic)
-      Phoenix.PubSub.subscribe(Barkpark.PubSub, session_topic(topic, sid))
-      {:ok, _} = Presence.track(self(), topic, key, meta)
+      # Tagged, so a waiting leave/focus can tell this stream from another
+      # request subscribed to the same topic (see `ask_stream/3`).
+      Phoenix.PubSub.subscribe(Barkpark.PubSub, session_topic(topic, sid),
+        metadata: :presence_stream
+      )
 
-      conn =
-        conn
-        |> put_resp_content_type("text/event-stream")
-        |> put_resp_header("cache-control", "no-cache")
-        |> put_resp_header("connection", "keep-alive")
-        |> send_chunked(200)
+      # #23880 — however the stream ends, a raise included, it leaves the
+      # room and drops all three subscriptions. Bandit keeps a keep-alive
+      # connection's process for its next request, so an entry left tracked
+      # (a `:retire`, a failed write) outlived the stream: leave/focus found
+      # it "live", nobody was left to ack, and they answered 404 only after
+      # the full ack wait. Untrack is a no-op after a leave or a stale exit,
+      # which already untracked; a leave's ack was sent before this runs.
+      try do
+        {:ok, _} = Presence.track(self(), topic, key, meta)
 
-      conn =
-        with {:ok, conn} <- chunk(conn, frame("session", %{sessionId: sid})),
-             {:ok, conn, last} <- send_snapshot(conn, topic, doc_filter, nil) do
-          schedule_keepalive()
-          # task-2bcada0faa01ebb2 — see Barkpark.Realtime.DrainSignal.
-          DrainSignal.subscribe()
+        run_stream(conn, sid, %{
+          topic: topic,
+          key: key,
+          doc_filter: doc_filter,
+          last: nil,
+          stale_ms: stale_ms,
+          heard: nil,
+          focus: nil
+        })
+      after
+        Presence.untrack(self(), topic, key)
+        DrainSignal.unsubscribe()
+        # Tells a leave/focus waiting on this stream that nobody will ack.
+        # Sent after the untrack, so a request that subscribed too late for
+        # it already finds the session gone; and after any leave ack, so a
+        # leave that worked never reads it as a 404.
+        Phoenix.PubSub.broadcast_from(
+          Barkpark.PubSub,
+          self(),
+          session_topic(topic, sid),
+          :presence_stream_gone
+        )
 
-          loop(conn, %{
-            topic: topic,
-            key: key,
-            doc_filter: doc_filter,
-            last: last,
-            stale_ms: stale_ms,
-            heard: now_ms(),
-            focus: nil
-          })
-        else
-          _ -> conn
-        end
-
-      # #23880 — however the stream ended, it leaves the room now. Bandit
-      # keeps a keep-alive connection's process for its next request, so an
-      # entry left tracked (a `:retire`, a failed write) outlived the stream:
-      # leave/focus found it "live", nobody was left to ack, and they
-      # answered 404 only after the full ack wait. Untrack is a no-op after
-      # a leave or a stale exit, which already untracked.
-      Presence.untrack(self(), topic, key)
-      Phoenix.PubSub.unsubscribe(Barkpark.PubSub, session_topic(topic, sid))
-      Phoenix.PubSub.unsubscribe(Barkpark.PubSub, topic)
-      conn
+        Phoenix.PubSub.unsubscribe(Barkpark.PubSub, session_topic(topic, sid))
+        Phoenix.PubSub.unsubscribe(Barkpark.PubSub, topic)
+      end
     else
       {:error, status, code, message} ->
         ErrorResponse.emit_custom(conn, status, code, message, %{})
@@ -194,23 +196,21 @@ defmodule BarkparkWeb.PresenceController do
   def focus(conn, %{"dataset" => dataset} = params) do
     with {:ok, topic, token} <- room(conn, dataset),
          {:ok, sid} <- required_session(params["sessionId"]),
-         {:ok, selection} <- selection(params["selection"]),
-         :ok <- owns_live_session(topic, sid, token) do
+         {:ok, selection} <- selection(params["selection"]) do
       doc_id = blank_to_nil(params["documentId"])
       field = blank_to_nil(params["field"])
 
       want = doc_id && DraftId.published_id(doc_id)
-      ref = make_ref()
-
-      Phoenix.PubSub.broadcast(
-        Barkpark.PubSub,
-        session_topic(topic, sid),
-        {:presence_focus, %{doc_id: want, field: field, selection: selection}, {self(), ref}}
-      )
+      focus = %{doc_id: want, field: field, selection: selection}
 
       # The answer is the room entry READ BACK after the stream applied it,
       # never the request echoed: a 200 means the room now says this.
-      with :ok <- await_applied(ref),
+      with :ok <-
+             ask_stream(
+               {topic, sid, token},
+               &{:presence_focus, focus, &1},
+               :presence_focus_applied
+             ),
            %{} = entry <- read_entry(topic, sid, want, field, selection) do
         json(conn, %{result: entry})
       else
@@ -235,23 +235,8 @@ defmodule BarkparkWeb.PresenceController do
   def leave(conn, %{"dataset" => dataset} = params) do
     with {:ok, topic, token} <- room(conn, dataset),
          {:ok, sid} <- required_session(params["sessionId"]),
-         :ok <- owns_live_session(topic, sid, token) do
-      ref = make_ref()
-
-      Phoenix.PubSub.broadcast(
-        Barkpark.PubSub,
-        session_topic(topic, sid),
-        {:presence_leave, {self(), ref}}
-      )
-
-      case await_left(ref) do
-        :ok ->
-          json(conn, %{left: true, sessionId: sid})
-
-        :timeout ->
-          {:error, status, code, message} = not_live()
-          ErrorResponse.emit_custom(conn, status, code, message, %{})
-      end
+         :ok <- ask_stream({topic, sid, token}, &{:presence_leave, &1}, :presence_left) do
+      json(conn, %{left: true, sessionId: sid})
     else
       {:error, status, code, message} ->
         ErrorResponse.emit_custom(conn, status, code, message, %{})
@@ -259,6 +244,26 @@ defmodule BarkparkWeb.PresenceController do
   end
 
   # ── The stream loop ──────────────────────────────────────────────────────
+
+  defp run_stream(conn, sid, state) do
+    conn =
+      conn
+      |> put_resp_content_type("text/event-stream")
+      |> put_resp_header("cache-control", "no-cache")
+      |> put_resp_header("connection", "keep-alive")
+      |> send_chunked(200)
+
+    with {:ok, conn} <- chunk(conn, frame("session", %{sessionId: sid})),
+         {:ok, conn, last} <- send_snapshot(conn, state.topic, state.doc_filter, nil) do
+      schedule_keepalive()
+      # task-2bcada0faa01ebb2 — see Barkpark.Realtime.DrainSignal.
+      DrainSignal.subscribe()
+
+      loop(conn, %{state | last: last, heard: now_ms()})
+    else
+      _ -> conn
+    end
+  end
 
   defp loop(conn, state) do
     receive do
@@ -407,19 +412,64 @@ defmodule BarkparkWeb.PresenceController do
 
   @focus_apply_ms 2_000
 
-  defp await_applied(ref) do
-    receive do
-      {:presence_focus_applied, ^ref} -> :ok
+  # Hands `msg` (built around `{self(), ref}`) to the session's stream(s)
+  # and waits for the `tag` ack: `:ok`, else the 404 tuple. The ownership
+  # check runs AFTER subscribing to the session topic, so a stream that ends
+  # from here on is heard ending (#23880): its `:presence_stream_gone`, or
+  # a monitor's `:DOWN` for a stream on this node killed before its `after`
+  # could run, answers 404 at once instead of when the ack wait runs out.
+  # Only a stream on ANOTHER node killed outright still costs the full wait.
+  defp ask_stream({topic, sid, _token} = session, build_msg, tag) do
+    st = session_topic(topic, sid)
+    Phoenix.PubSub.subscribe(Barkpark.PubSub, st)
+
+    try do
+      with {:ok, tracked} <- live_session(session) do
+        local = for {pid, :presence_stream} <- Registry.lookup(Barkpark.PubSub, st), do: pid
+        mons = Map.new(local, &{Process.monitor(&1), &1})
+        ref = make_ref()
+        Phoenix.PubSub.broadcast_from(Barkpark.PubSub, self(), st, build_msg.({self(), ref}))
+
+        wait = %{session: session, mons: mons, remote: tracked - length(local)}
+        result = await_ack(tag, ref, wait, now_ms() + @focus_apply_ms)
+        Enum.each(Map.keys(mons), &Process.demonitor(&1, [:flush]))
+        if result == :ok, do: :ok, else: not_live()
+      end
     after
-      @focus_apply_ms -> :timeout
+      Phoenix.PubSub.unsubscribe(Barkpark.PubSub, st)
+      flush_stream_gone()
     end
   end
 
-  defp await_left(ref) do
+  defp await_ack(tag, ref, wait, deadline) do
+    mons = wait.mons
+
     receive do
-      {:presence_left, ^ref} -> :ok
+      {^tag, ^ref} ->
+        :ok
+
+      # One of the session's streams ended. Its ack, had it acked, came first.
+      :presence_stream_gone ->
+        if match?({:ok, _}, live_session(wait.session)),
+          do: await_ack(tag, ref, wait, deadline),
+          else: :gone
+
+      {:DOWN, mon, :process, _pid, _reason} when is_map_key(mons, mon) ->
+        wait = %{wait | mons: Map.delete(mons, mon)}
+
+        if map_size(wait.mons) == 0 and wait.remote <= 0,
+          do: :gone,
+          else: await_ack(tag, ref, wait, deadline)
     after
-      @focus_apply_ms -> :timeout
+      max(deadline - now_ms(), 0) -> :timeout
+    end
+  end
+
+  defp flush_stream_gone do
+    receive do
+      :presence_stream_gone -> flush_stream_gone()
+    after
+      0 -> :ok
     end
   end
 
@@ -498,11 +548,13 @@ defmodule BarkparkWeb.PresenceController do
     end
   end
 
-  defp owns_live_session(topic, sid, token) do
+  # `{:ok, n}`, n the streams tracked under the session id, when one of them
+  # was opened by this token; else the 404 tuple.
+  defp live_session({topic, sid, token}) do
     case Presence.get_by_key(topic, presence_key(sid)) do
       %{metas: metas} when is_list(metas) ->
         if Enum.any?(metas, &(Map.get(&1, :owner) == owner_ref(token))),
-          do: :ok,
+          do: {:ok, length(metas)},
           else: not_live()
 
       _ ->

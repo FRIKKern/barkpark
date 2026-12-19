@@ -238,15 +238,25 @@ defmodule BarkparkWeb.Integration.PresenceApiTest do
       {div(us, 1000), resp}
     end
 
-    test "is out of the room, and leave and focus answer 404 at once", ctx do
+    # The stream's pid, once it is suspended with a leave or focus request
+    # waiting on it (the request monitors it after its ownership check).
+    defp await_waiting(stream) do
+      wait_for(fn ->
+        {:monitored_by, by} = Process.info(stream, :monitored_by)
+        Enum.any?(by, &(is_pid(&1) and &1 != self()))
+      end)
+    end
+
+    test "leave and focus answer 404 at once, and it is out of the room", ctx do
       a = open_kept_alive(ctx.conn, ctx.base, %{"sessionId" => "ann-gone-1"})
       wait_for(fn -> keys(ctx.topic) == ["api:ann-gone-1"] end)
 
       send(a.pid, :retire)
       assert_receive {:stream_done, %{status: 200}}, 1_000
       assert Process.alive?(a.pid)
-      wait_for(fn -> keys(ctx.topic) == [] end)
 
+      # Measured straight after the stream ended, before looking at the room:
+      # the requests themselves must not wait out the 2 s ack timeout.
       {ms, resp} = timed(fn -> leave(ctx.conn, ctx.base, %{"sessionId" => "ann-gone-1"}) end)
       assert resp.status == 404
       assert ms < 500, "leave took #{ms} ms"
@@ -255,8 +265,59 @@ defmodule BarkparkWeb.Integration.PresenceApiTest do
       assert resp.status == 404
       assert ms < 500, "focus took #{ms} ms"
 
+      assert keys(ctx.topic) == []
       send(a.pid, :close)
       Task.await(a, 1_000)
+    end
+
+    test "a leave already waiting answers 404 at once when the stream ends", ctx do
+      a = open_kept_alive(ctx.conn, ctx.base, %{"sessionId" => "ann-gone-2"})
+      wait_for(fn -> keys(ctx.topic) == ["api:ann-gone-2"] end)
+
+      # `:retire` sits ahead of the leave in the frozen stream's mailbox, so
+      # the stream ends without ever acking it.
+      :erlang.suspend_process(a.pid)
+      send(a.pid, :retire)
+
+      req =
+        Task.async(fn ->
+          timed(fn -> leave(ctx.conn, ctx.base, %{"sessionId" => "ann-gone-2"}) end)
+        end)
+
+      await_waiting(a.pid)
+      :erlang.resume_process(a.pid)
+
+      {ms, resp} = Task.await(req, 3_000)
+      assert resp.status == 404
+      assert ms < 1_000, "leave took #{ms} ms"
+      assert_receive {:stream_done, %{status: 200}}, 1_000
+      assert keys(ctx.topic) == []
+
+      send(a.pid, :close)
+      Task.await(a, 1_000)
+    end
+
+    test "a focus already waiting answers 404 at once when the stream dies", ctx do
+      a = open_kept_alive(ctx.conn, ctx.base, %{"sessionId" => "ann-gone-3"})
+      wait_for(fn -> keys(ctx.topic) == ["api:ann-gone-3"] end)
+
+      # Killed: no `after` runs and the room entry lingers until the tracker
+      # sees the exit; the request's monitor sees it at once.
+      :erlang.suspend_process(a.pid)
+
+      req =
+        Task.async(fn ->
+          timed(fn -> focus(ctx.conn, ctx.base, %{"sessionId" => "ann-gone-3"}) end)
+        end)
+
+      await_waiting(a.pid)
+      Process.unlink(a.pid)
+      Process.exit(a.pid, :kill)
+
+      {ms, resp} = Task.await(req, 3_000)
+      assert resp.status == 404
+      assert ms < 1_000, "focus took #{ms} ms"
+      wait_for(fn -> keys(ctx.topic) == [] end)
     end
   end
 
