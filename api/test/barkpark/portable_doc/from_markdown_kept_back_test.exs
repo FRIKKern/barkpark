@@ -3,7 +3,7 @@ defmodule Barkpark.PortableDoc.FromMarkdownKeptBackTest do
   `FromMarkdown.KeptBack`: the portabledoc fences an import keeps back, and the
   errors of their own blocks, at the place the blocks would have taken.
   """
-  use ExUnit.Case, async: true
+  use ExUnit.Case, async: false
 
   alias Barkpark.Content.Warnings
   alias Barkpark.PortableDoc.FromMarkdown
