@@ -167,7 +167,8 @@ defmodule BarkparkWeb.Studio.BoundAdminWriteConnectorsOrgTest do
       bound = admin!(ws, dataset_bound: true)
       {:ok, view, _} = connectors(conn, ws, as_token(bound))
 
-      assert connect(view) =~ @refusal
+      html = view |> element(~s([data-test-id="connector-connect-telegram"])) |> render_click()
+      assert html =~ @refusal
       assert live_tokens(ws) == []
       assert Catalog.installs_for_workspace(ws) == []
 
@@ -239,6 +240,66 @@ defmodule BarkparkWeb.Studio.BoundAdminWriteConnectorsOrgTest do
 
       assert [_] = oauth_tokens(ws)
       one_row!(bound, ws.id, "live ConnectorsLive.slack_oauth_stage", "tokens_write", log, [])
+    end
+
+    test "enforce: a bound admin session is refused at open, before the dialog or the bridge validate",
+         %{conn: conn} do
+      ws = connectors_ws!()
+      script!(ws)
+      bound = admin!(ws, dataset_bound: true)
+
+      mode!(:enforce)
+      {:ok, view, _} = connectors(conn, ws, as_token(bound))
+      html = view |> element(~s([data-test-id="connector-connect-telegram"])) |> render_click()
+      assert html =~ @refusal
+      refute has_element?(view, "#connectors-connect-modal")
+
+      # The switch flips between events: a dialog opened in observe is still
+      # refused at validate once the rule enforces, and the bridge hears nothing.
+      mode!(:observe)
+      view |> element(~s([data-test-id="connector-connect-telegram"])) |> render_click()
+      assert has_element?(view, "#connectors-connect-modal")
+
+      mode!(:enforce)
+
+      html =
+        view
+        |> form(~s(#connectors-connect-modal form), %{"credential" => "123:abc"})
+        |> render_submit()
+
+      assert html =~ @refusal
+      refute has_element?(view, "#connectors-connect-modal")
+      refute Enum.any?(Stub.calls(), &match?({:validate, _, _}, &1))
+      assert live_tokens(ws) == []
+      assert records() == []
+    end
+
+    test "observe: Add to Slack records one row per token mint, not one per reload",
+         %{conn: conn} do
+      ws = connectors_ws!()
+
+      script!(ws,
+        slack_client_id: "123.456",
+        slack_redirect_uri: "https://example.test/connectors/oauth/slack/callback"
+      )
+
+      mode!(:observe)
+      bound = admin!(ws, dataset_bound: true)
+      path = "/w/#{ws.slug}/p/default/studio/connectors"
+      {:ok, view, _} = connectors(conn, ws, as_token(bound))
+      assert [%{id: staged}] = oauth_tokens(ws)
+
+      # Two reloads in the same view: a connect of another provider, and a patch.
+      assert connect(view) =~ "Telegram connected"
+      assert render_patch(view, path) =~ "slack.com/oauth/v2/authorize"
+
+      stage_rows =
+        Enum.filter(records(), &(&1.metadata["route"] == "live ConnectorsLive.slack_oauth_stage"))
+
+      stages = Enum.count(Stub.calls(), &match?({:stage_pending, _, _}, &1))
+      assert [%{id: ^staged}] = oauth_tokens(ws)
+      assert stages == 1
+      assert length(stage_rows) == stages
     end
 
     test "Connect Linear: enforce refuses and signs no ticket; observe links and records one row",

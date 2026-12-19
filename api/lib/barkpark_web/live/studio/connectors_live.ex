@@ -75,6 +75,11 @@ defmodule BarkparkWeb.Studio.ConnectorsLive do
   # install has not landed, so it stops on its own once the card is Connected.
   @oauth_poll_ms 3_000
 
+  # How long a staged Add-to-Slack link is reused across reloads of one view: the
+  # connect ticket's life less a minute, so a reused link never carries a ticket
+  # about to expire.
+  @slack_stage_reuse_ms ConnectTicket.ttl_ms() - 60_000
+
   @impl true
   def mount(_params, _session, socket) do
     {:ok,
@@ -118,9 +123,9 @@ defmodule BarkparkWeb.Studio.ConnectorsLive do
   # install, but THIS view — the one that launched the flow — never re-reads, so
   # its card sits on the Add-to-Slack link while the connection is already live. A
   # bounded server poll closes that. It re-reads ONLY the installs (load_installs,
-  # never reload): reload re-runs prepare_oauth, and Slack's oauth entry REVOKES +
-  # re-mints its staged chat token on every build — doing that mid-flight would
-  # kill the very token the pending callback is about to join. The install read is
+  # never reload): reload re-runs prepare_oauth, and once the staged link is stale
+  # Slack's oauth entry REVOKES + re-mints its chat token — doing that mid-flight
+  # would kill the very token the pending callback is about to join. The install read is
   # all the card needs: once installs is non-empty the status chip flips to
   # Connected and the add-to-slack link's `@installs == []` guard hides it.
   @impl true
@@ -160,7 +165,8 @@ defmodule BarkparkWeb.Studio.ConnectorsLive do
 
   @impl true
   def handle_event("open_connect", %{"provider" => provider}, socket) do
-    with {:ok, _ws, _principal} <- authorize(socket),
+    with :ok <- bound_admin_gate(socket),
+         {:ok, _ws, _principal} <- authorize(socket),
          true <- socket.assigns.connect_configured?,
          %{connectable?: true} = card <- Catalog.provider(provider) do
       {:noreply,
@@ -172,6 +178,9 @@ defmodule BarkparkWeb.Studio.ConnectorsLive do
          error: nil
        })}
     else
+      {:error, :dataset_bound} ->
+        {:noreply, bound_admin_refusal(socket)}
+
       {:error, :forbidden} ->
         {:noreply, deny(socket)}
 
@@ -190,7 +199,8 @@ defmodule BarkparkWeb.Studio.ConnectorsLive do
   def handle_event("validate_credential", %{"credential" => credential}, socket) do
     credential = String.trim(credential || "")
 
-    with {:ok, ws, _principal} <- authorize(socket),
+    with :ok <- bound_admin_gate(socket),
+         {:ok, ws, _principal} <- authorize(socket),
          %{provider: provider} <- socket.assigns.dialog,
          :ok <- present(credential),
          {:ok, ticket} <- ticket(ws, provider) do
@@ -209,6 +219,9 @@ defmodule BarkparkWeb.Studio.ConnectorsLive do
           {:noreply, dialog_error(socket, bridge_message(reason))}
       end
     else
+      {:error, :dataset_bound} ->
+        {:noreply, bound_admin_refusal(socket)}
+
       {:error, :forbidden} ->
         {:noreply, deny(socket)}
 
@@ -626,10 +639,32 @@ defmodule BarkparkWeb.Studio.ConnectorsLive do
     end
   end
 
-  # The mint+stage+revoke ladder of the Slack entry above, unchanged.
+  # The mint+stage+revoke ladder of the Slack entry above. A reload in the same
+  # view (after a connect, a disconnect, a patch) keeps the link it already
+  # staged while that token is live and its ticket has time left: no new mint,
+  # no new audit row, and no revoke of the token a pending callback may join.
   defp stage_slack_oauth(socket, provider, cfg) do
     {:ok, ws, principal} = authorize(socket)
 
+    case staged_slack_entry(socket, ws) do
+      %{} = entry -> entry
+      nil -> mint_slack_oauth(socket, provider, cfg, ws, principal)
+    end
+  end
+
+  defp staged_slack_entry(socket, ws) do
+    with %{staged: %{workspace_id: ws_id, token_id: token_id, until: until}} = entry <-
+           Map.get(socket.assigns.oauth, "slack"),
+         true <- ws_id == ws.id and System.monotonic_time(:millisecond) < until,
+         true <-
+           Enum.any?(Auth.live_tokens_by_label(ws.id, slack_oauth_label()), &(&1.id == token_id)) do
+      entry
+    else
+      _ -> nil
+    end
+  end
+
+  defp mint_slack_oauth(socket, provider, cfg, ws, principal) do
     # Any prior unclicked OAuth token for this workspace is stale on this path
     # (no Slack install exists), so revoke it before minting a fresh one — at
     # most one unattached credential at a time, never a growing pile.
@@ -641,7 +676,14 @@ defmodule BarkparkWeb.Studio.ConnectorsLive do
       case Connectors.bridge().stage_pending(ticket, raw) do
         {:ok, _} ->
           observe(socket, "slack_oauth_stage", ws)
-          oauth_link(provider, Catalog.slack_authorize_url(ticket, cfg))
+
+          provider
+          |> oauth_link(Catalog.slack_authorize_url(ticket, cfg))
+          |> Map.put(:staged, %{
+            workspace_id: ws.id,
+            token_id: token.id,
+            until: System.monotonic_time(:millisecond) + @slack_stage_reuse_ms
+          })
 
         {:error, reason} ->
           # Never leave a minted-but-unstaged token live — a chat token with no
