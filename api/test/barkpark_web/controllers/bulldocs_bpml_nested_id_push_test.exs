@@ -6,6 +6,11 @@ defmodule BarkparkWeb.BulldocsBpmlNestedIdPushTest do
   refused by name with the id and both paths, and writes nothing. It holds for
   a copy that showed the callout body and for an old copy pulled before
   callout bodies printed.
+
+  An old paper that already repeats an id in two callout bodies stays
+  pushable while the push keeps those holders; a push that renames one away
+  and adds a new holder of the same id is refused, though the count is the
+  same, and the refusal names every holder.
   """
   use BarkparkWeb.ConnCase, async: true
 
@@ -34,13 +39,32 @@ defmodule BarkparkWeb.BulldocsBpmlNestedIdPushTest do
     ]
   end
 
-  defp paper! do
+  defp callout(id, body_id, value) do
+    %{
+      "id" => id,
+      "type" => "callout",
+      "tone" => "info",
+      "content" => text("Note #{id}."),
+      "slots" => %{"body" => [p(body_id, value)]}
+    }
+  end
+
+  defp legacy_blocks do
+    [
+      p("p1", "Opening."),
+      callout("ca", "x", "First body."),
+      callout("cb", "x", "Second body."),
+      p("p2", "Closing.")
+    ]
+  end
+
+  defp paper!(blocks \\ stored_blocks()) do
     slug = "nested-id-push-#{System.unique_integer([:positive])}"
 
     {:ok, paper} =
       Content.upsert_paper(LabelFixtures.paper_attrs(%{slug: slug, blocks: [p("seed", "Seed.")]}))
 
-    content = paper.content |> Map.put("blocks", stored_blocks()) |> Map.delete("body_html")
+    content = paper.content |> Map.put("blocks", blocks) |> Map.delete("body_html")
     paper |> Ecto.Changeset.change(content: content) |> Repo.update!()
     slug
   end
@@ -100,5 +124,51 @@ defmodule BarkparkWeb.BulldocsBpmlNestedIdPushTest do
     slug = paper!()
     {bpml, rev} = pull!(slug)
     assert %{"ok" => true} = sync_copy(slug, add_top(bpml, "p9"), rev) |> json_response(200)
+  end
+
+  describe "a paper that already repeats an id in two callout bodies" do
+    test "keeps landing while the push keeps both holders" do
+      slug = paper!(legacy_blocks())
+      {bpml, rev} = pull!(slug)
+      assert length(Regex.scan(~r{ id="x"}, bpml)) == 2
+      pushed = bpml |> add_top("p9") |> String.replace("Second body.", "Second body, edited.")
+
+      assert %{"ok" => true} = sync_copy(slug, pushed, rev) |> json_response(200)
+      blocks = Content.get_paper(slug).content["blocks"]
+      assert Enum.map(blocks, & &1["id"]) == ~w(p1 ca cb p9 p2)
+    end
+
+    test "refuses renaming one holder away and adding a new one, writing nothing" do
+      slug = paper!(legacy_blocks())
+      before = stored_raw(slug)
+      {bpml, rev} = pull!(slug)
+      [head, tail] = String.split(bpml, ~s(id="cb"), parts: 2)
+      renamed = head <> ~s(id="cb") <> String.replace(tail, ~s(id="x"), ~s(id="y"), global: false)
+      pushed = add_top(renamed, "x")
+      assert length(Regex.scan(~r{ id="x"}, pushed)) == 2
+
+      error = sync_copy(slug, pushed, rev) |> json_response(422) |> Map.fetch!("error")
+      assert error["code"] == "bpml"
+      assert error["message"] =~ ~s(block id "x")
+      assert error["message"] =~ "blocks[1].slots.body[0]"
+      assert error["message"] =~ "blocks[3]"
+      assert Enum.sort(error["paths"]) == ["blocks[1].slots.body[0]", "blocks[3]"]
+      assert stored_raw(slug) == before
+    end
+
+    test "refuses a third holder and names every one, the new one too" do
+      slug = paper!(legacy_blocks())
+      before = stored_raw(slug)
+      {bpml, rev} = pull!(slug)
+
+      error =
+        sync_copy(slug, add_top(bpml, "x"), rev) |> json_response(422) |> Map.fetch!("error")
+
+      assert error["code"] == "bpml"
+      held = ["blocks[1].slots.body[0]", "blocks[2].slots.body[0]", "blocks[3]"]
+      assert Enum.sort(error["paths"]) == held
+      for path <- held, do: assert(error["message"] =~ path)
+      assert stored_raw(slug) == before
+    end
   end
 end
