@@ -298,8 +298,9 @@ fi
 # perspective. (`bp seed --publish` sends a bare publish and gets 428 since #37156.
 # The doc's `--perspective raw` draft view depends on CLI perspective-forwarding,
 # a separate concern — this persistence check is perspective-independent.)
-# has_doc_id <file> <id> → true when the JSON listing holds a doc whose _id/id is
-# exactly <id> (the published id, no drafts. prefix).
+# has_doc_id <file> <id> → true when the `bp doc ls -o json` envelope's top-level
+# documents[] holds a row whose _id is exactly <id> (the published id, no drafts.
+# prefix). Only top-level rows count: nested objects and metadata are ignored.
 has_doc_id() {
   python3 -c '
 import json,sys
@@ -308,15 +309,10 @@ try:
 except Exception:
     sys.exit(1)
 want=sys.argv[2]
-def walk(v):
-    if isinstance(v,dict):
-        if v.get("_id")==want or v.get("id")==want:
-            return True
-        return any(walk(x) for x in v.values())
-    if isinstance(v,list):
-        return any(walk(x) for x in v)
-    return False
-sys.exit(0 if walk(d) else 1)
+docs=d.get("documents") if isinstance(d,dict) else None
+if not isinstance(docs,list):
+    sys.exit(1)
+sys.exit(0 if any(isinstance(x,dict) and x.get("_id")==want for x in docs) else 1)
 ' "$1" "$2" 2>/dev/null
 }
 SEED_PUB_ID="${SEED_ID#drafts.}"
