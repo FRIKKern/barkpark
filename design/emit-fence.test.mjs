@@ -728,3 +728,25 @@ test("mark reader REFUSES Module.put_attribute", () => {
   const src = realMarksSpec.replace(/^(\s*)(@aliases .*)$/m, '$1$2\n$1Module.put_attribute(__MODULE__, :style, ~w(x))');
   assert.throws(() => parseSpecMarks(src), /Module\.put_attribute/);
 });
+
+test("mark reader REFUSES an unknown attribute with a leading underscore (`@_extra ~w(foo)`)", () => {
+  assert.throws(() => parseSpecMarks(plantInSpec("@_extra ~w(foo)")), /@_extra is an attribute this reader does not know/);
+});
+
+test("mark reader REFUSES an unknown attribute with a capital (`@newMark ~w(foo)`)", () => {
+  assert.throws(() => parseSpecMarks(plantInSpec("@newMark ~w(foo)")), /@newMark is an attribute this reader does not know/);
+});
+
+test("mark reader REFUSES a repeated @link_like", () => {
+  assert.throws(() => parseSpecMarks(plantInSpec("@link_like @link_like ++ ~w(newlink)")), /@link_like is declared more than once/);
+});
+
+test("mark reader REFUSES Module.register_attribute", () => {
+  const src = realMarksSpec.replace(/^(\s*)(@aliases .*)$/m, "$1Module.register_attribute(__MODULE__, :style, accumulate: true)\n$1$2");
+  assert.throws(() => parseSpecMarks(src), /Module\.put_attribute\/register_attribute/);
+});
+
+test("mark reader REFUSES a single @aliases that is not a literal (`Map.new(...)`)", () => {
+  const src = realMarksSpec.replace(/^(\s*)@aliases .*$/m, '$1@aliases Map.new([{"b", "strong"}])');
+  assert.throws(() => parseSpecMarks(src), /@aliases is .* not a one-line literal/);
+});

@@ -16,7 +16,8 @@ import { repoRoot } from "./source.mjs";
 // emitter parses Elixir on its own.
 //
 // The reader is strict on purpose. It reads EVERY module attribute declaration
-// (a line that starts with `@name`), not the first of each:
+// (a line that starts with `@name`, any valid attribute name: a leading `_` or
+// a capital inside counts), not the first of each:
 //   • an attribute it does not know is refused (a mark kept somewhere this
 //     reader cannot see would be in the spec and in no client);
 //   • @style, @link_like and @aliases may each be declared ONCE, as a plain
@@ -51,7 +52,7 @@ export function parseSpecMarks(src, label = MARKS_SPEC_PATH) {
   }
 
   const rhs = {};
-  for (const [, attr, rest] of code.matchAll(/^[ \t]*@([a-z][a-z0-9_]*)\b(.*)$/gm)) {
+  for (const [, attr, rest] of code.matchAll(/^[ \t]*@([a-z_][a-zA-Z0-9_]*)\b(.*)$/gm)) {
     if (DOC_ATTRS.has(attr)) continue;
     if (!LIST_ATTRS.has(attr)) {
       refuse(`@${attr} is an attribute this reader does not know. The marks live in ` +
