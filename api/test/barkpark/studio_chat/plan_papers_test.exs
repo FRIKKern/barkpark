@@ -195,14 +195,25 @@ defmodule Barkpark.StudioChat.PlanPapersTest do
       slug
     end
 
-    test "re-publishing the same plan writes" do
+    test "unchanged republish preserves structured code and emphasis" do
+      session = "sess-legacy-preserve"
+      slug = seed_legacy!(session)
+
+      assert {:ok, %{paper_id: ^slug}} =
+               PlanPapers.publish(session, "req-1", legacy_plan("Text."))
+
+      block = List.last(Content.get_paper(slug, @dataset).content["blocks"])
+      assert Map.take(block, ["type", "value", "emphasis"]) == hd(Jason.decode!(@legacy))
+    end
+
+    test "re-publishing the same plan preserves all stored blocks and their ids" do
       slug = seed_legacy!("sess-legacy-same")
+      stored = Content.get_paper(slug, @dataset).content["blocks"]
 
       assert {:ok, %{paper_id: ^slug}} =
                PlanPapers.publish("sess-legacy-same", "req-1", legacy_plan("Text."))
 
-      assert %{"type" => "code", "value" => @legacy} =
-               List.last(Content.get_paper(slug, @dataset).content["blocks"])
+      assert Content.get_paper(slug, @dataset).content["blocks"] == stored
     end
 
     test "publishing it with an unrelated edit writes" do

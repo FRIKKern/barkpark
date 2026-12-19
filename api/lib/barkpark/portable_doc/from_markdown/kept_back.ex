@@ -57,6 +57,38 @@ defmodule Barkpark.PortableDoc.FromMarkdown.KeptBack do
     NewErrors.judge(errors(Enum.map(new, &elem(&1, 1))), errors(Enum.map(old, &elem(&1, 1))))
   end
 
+  @doc """
+  Reuse the stored blocks when the entire import matches in order, including
+  fences that earlier imports spliced. Decoded JSON is only for comparison.
+  """
+  @spec preserve_unchanged([map()], [map()], [fence()]) :: [map()]
+  def preserve_unchanged(_stored, blocks, []), do: blocks
+
+  def preserve_unchanged(stored, blocks, fences) do
+    sources = Map.new(fences, &{&1.path, &1.source})
+
+    if unchanged?(stored, blocks, sources, 0), do: stored, else: blocks
+  end
+
+  defp unchanged?([], [], _sources, _index), do: true
+
+  defp unchanged?([kept | rest] = stored, [block | blocks], sources, index) do
+    if same?(kept, block) do
+      unchanged?(rest, blocks, sources, index + 1)
+    else
+      with %{"type" => "code", "value" => source} <- block,
+           {:ok, ^source} <- Map.fetch(sources, "/blocks/#{index}"),
+           {:ok, [_ | _] = run} <- Jason.decode(source),
+           {:ok, tail} <- after_run(stored, run) do
+        unchanged?(tail, blocks, sources, index + 1)
+      else
+        _ -> false
+      end
+    end
+  end
+
+  defp unchanged?(_stored, _blocks, _sources, _index), do: false
+
   defp fence_errors(%{source: source, path: path}) do
     with {:ok, blocks} when is_list(blocks) <- Jason.decode(source),
          doc = FromMarkdown.Fence.document(blocks),
@@ -237,7 +269,7 @@ defmodule Barkpark.PortableDoc.FromMarkdown.KeptBack do
         n = length(blocks)
 
         for i <- 0..(length(stored) - n)//1,
-            Enum.all?(Enum.zip(Enum.slice(stored, i, n), blocks), fn {k, b} -> same?(k, b) end),
+            match?({:ok, _}, after_run(Enum.drop(stored, i), blocks)),
             do: bsl(bsl(1, n) - 1, i)
 
       _ ->
@@ -245,6 +277,13 @@ defmodule Barkpark.PortableDoc.FromMarkdown.KeptBack do
     end
   rescue
     _ -> []
+  end
+
+  defp after_run(stored, []), do: {:ok, stored}
+  defp after_run([], [_ | _]), do: :error
+
+  defp after_run([kept | rest], [block | blocks]) do
+    if same?(kept, block), do: after_run(rest, blocks), else: :error
   end
 
   defp same?(block, block) when is_map(block), do: true
