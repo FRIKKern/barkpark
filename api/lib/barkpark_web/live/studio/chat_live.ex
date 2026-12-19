@@ -7154,24 +7154,22 @@ defmodule BarkparkWeb.Studio.ChatLive do
   defp plan_markdown(_), do: ""
 
   # The card title: the first heading's text (charter D34), off the same
-  # FromMarkdown blocks the body renders through. Fallback "Proposed plan" when
-  # the plan opens with prose, an empty heading, or no markdown at all.
+  # FromMarkdown blocks the body renders through (a portabledoc fence can still
+  # splice a legacy `text` heading). Fallback "Proposed plan" when the plan
+  # opens with prose, an empty heading, or no markdown at all.
   defp plan_title(markdown) when is_binary(markdown) do
     markdown
     |> FromMarkdown.blocks()
     |> Enum.find_value("Proposed plan", fn
-      %{"type" => "heading", "content" => content} ->
-        case String.trim(FromMarkdown.plain_text(content)) do
-          "" -> nil
-          trimmed -> trimmed
-        end
-
-      _ ->
-        nil
+      %{"type" => "heading", "content" => c} -> nonblank(FromMarkdown.plain_text(c))
+      %{"type" => "heading", "text" => t} when is_binary(t) -> nonblank(t)
+      _ -> nil
     end)
   end
 
   defp plan_title(_), do: "Proposed plan"
+
+  defp nonblank(s), do: if((t = String.trim(s)) != "", do: t)
 
   defp plan_outcome_label(:allowed), do: "✓ " <> gettext("plan approved")
   defp plan_outcome_label(:canceled), do: "✗ " <> gettext("canceled")

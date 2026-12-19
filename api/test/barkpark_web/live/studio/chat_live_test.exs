@@ -3254,6 +3254,18 @@ defmodule BarkparkWeb.Studio.ChatLiveTest do
       assert html =~ "Just some prose, no heading at all."
     end
 
+    test "the title reads a legacy text-only heading spliced by a portabledoc fence",
+         %{view: view} do
+      plan =
+        ~s(```portabledoc\n[{"type":"heading","level":1,"text":"Legacy plan title"},) <>
+          ~s({"type":"heading","level":2,"text":"Later heading"}]\n```)
+
+      html = drive_plan(view, "plan-legacy", plan)
+      # the title is the first heading, not the fallback
+      assert html =~ "Legacy plan title"
+      refute html =~ "Proposed plan"
+    end
+
     test "Approve resolves the card to '✓ plan approved' and drops the buttons",
          %{view: view} do
       # a silent session so no echo loop races the resolve; the card flip is the

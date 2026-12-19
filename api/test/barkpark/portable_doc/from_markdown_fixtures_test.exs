@@ -50,6 +50,14 @@ defmodule Barkpark.PortableDoc.FromMarkdownFixturesTest do
     cases = heading_cases()
     assert cases != [], "no heading cases under #{@headings}: a check with nothing to check fails"
 
+    for {name, data} <- cases do
+      assert %{"markdown" => md, "blocks" => blocks} = data, "#{name}: needs markdown and blocks"
+      assert is_binary(md) and String.trim(md) != "", "#{name}: empty markdown"
+
+      assert is_list(blocks) and Enum.any?(blocks, &match?(%{"type" => "heading"}, &1)),
+             "#{name}: no expected heading block"
+    end
+
     for {name, %{"blocks" => want}} <- cases,
         %{"type" => "heading"} = heading <- want,
         do: assert(is_list(heading["content"]) and not is_map_key(heading, "text"), name)
