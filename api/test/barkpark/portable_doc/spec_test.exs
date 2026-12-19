@@ -524,6 +524,56 @@ defmodule Barkpark.PortableDoc.SpecTest do
     end
   end
 
+  describe "the mark vocabulary" do
+    test "definitions.marks names every mark, its kind and its other spellings", %{
+      schema: schema
+    } do
+      marks = schema["definitions"]["marks"]
+      assert is_map(marks), "the schema has no definitions.marks"
+
+      kind = fn wanted ->
+        for {name, %{"x-kind" => ^wanted} = m} <- marks, !m["x-alias-of"], do: name
+      end
+
+      assert Enum.sort(kind.("style")) ==
+               Enum.sort(~w(strong em underline strike code highlight sub sup))
+
+      assert Enum.sort(kind.("link-like")) == Enum.sort(~w(link wikilink blockref tag valueref))
+
+      aliases = for {name, %{"x-alias-of" => target}} <- marks, into: %{}, do: {name, target}
+
+      assert aliases == %{
+               "bold" => "strong",
+               "italic" => "em",
+               "s" => "strike",
+               "strikethrough" => "strike"
+             }
+
+      for {spelling, target} <- aliases,
+          do: assert(marks[spelling]["x-kind"] == marks[target]["x-kind"])
+    end
+
+    test "Spec.Marks is a leaf: it aliases no Render or other Spec module" do
+      {:defmodule, _, [_name, [do: body]]} =
+        Code.string_to_quoted!(File.read!(Path.join(@portable_doc, "spec/marks.ex")))
+
+      {_, named} =
+        Macro.prewalk(body, [], fn
+          {directive, _, _} = node, acc when directive in [:alias, :import, :require, :use] ->
+            {node, [directive | acc]}
+
+          {:__aliases__, _, [head | _] = parts} = node, acc
+          when head in [:Barkpark, :Render, :Spec] ->
+            {node, [Module.concat(parts) | acc]}
+
+          node, acc ->
+            {node, acc}
+        end)
+
+      assert named == []
+    end
+  end
+
   describe "the constraint vocabulary" do
     test "the paper template's declarations validate", %{schema: schema} do
       root = declaration_root(schema)

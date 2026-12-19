@@ -3763,6 +3763,63 @@
       ],
       "type": "object"
     },
+    "marks": {
+      "blockref": {
+        "x-kind": "link-like"
+      },
+      "bold": {
+        "x-alias-of": "strong",
+        "x-kind": "style"
+      },
+      "code": {
+        "x-kind": "style"
+      },
+      "em": {
+        "x-kind": "style"
+      },
+      "highlight": {
+        "x-kind": "style"
+      },
+      "italic": {
+        "x-alias-of": "em",
+        "x-kind": "style"
+      },
+      "link": {
+        "x-kind": "link-like"
+      },
+      "s": {
+        "x-alias-of": "strike",
+        "x-kind": "style"
+      },
+      "strike": {
+        "x-kind": "style"
+      },
+      "strikethrough": {
+        "x-alias-of": "strike",
+        "x-kind": "style"
+      },
+      "strong": {
+        "x-kind": "style"
+      },
+      "sub": {
+        "x-kind": "style"
+      },
+      "sup": {
+        "x-kind": "style"
+      },
+      "tag": {
+        "x-kind": "link-like"
+      },
+      "underline": {
+        "x-kind": "style"
+      },
+      "valueref": {
+        "x-kind": "link-like"
+      },
+      "wikilink": {
+        "x-kind": "link-like"
+      }
+    },
     "references": {
       "field-ref": {
         "additionalProperties": false,
