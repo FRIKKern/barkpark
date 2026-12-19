@@ -199,6 +199,7 @@ import {
 import type { RenderCtx } from './blocks/chrome'
 import { inlineObjectText } from './inline-object'
 import { MAX_WORD_DEPTH } from './inline-depth'
+import { canonicalMark, type MarkName } from './marks.gen'
 export { inlineObjectText } from './inline-object'
 
 /** The fail-open sentinel (D11): an UNRECOGNIZED non-empty status renders here —
@@ -299,84 +300,81 @@ function markAttr(m: unknown, key: string): string {
   return typeof v === 'string' ? v : ''
 }
 
+// The inline style each style mark draws with. markStyle serves both a mark and
+// a mark NODE (`{type: 'strong', children}`); an alias draws as its mark.
+const MARK_CSS = {
+  strong: 'font-weight:bold',
+  em: 'font-style:italic',
+  underline: 'text-decoration:underline',
+  strike: 'text-decoration:line-through',
+} as const satisfies Partial<Record<MarkName, string>>
+
 function markStyle(name: string): string | undefined {
-  switch (name) {
-    case 'bold':
-    case 'strong':
-      return 'font-weight:bold'
-    case 'italic':
-    case 'em':
-      return 'font-style:italic'
-    case 'underline':
-      return 'text-decoration:underline'
-    case 'strike':
-    case 's':
-    case 'strikethrough':
-      return 'text-decoration:line-through'
-  }
+  const mark = canonicalMark(name)
+  return mark !== undefined && mark in MARK_CSS
+    ? MARK_CSS[mark as keyof typeof MARK_CSS]
+    : undefined
 }
 
 function styledSpan(style: string, html: string): string {
   return `<span style="${style}">${html}</span>`
 }
 
+/** How one mark draws around the html built so far (`bare`: still un-wrapped
+ * text). It returns the wrapped html, or null to leave the html as it is. */
+type MarkArm = (acc: string, m: unknown, bare: boolean) => string | null
+
+const css =
+  (mark: keyof typeof MARK_CSS): MarkArm =>
+  (acc) =>
+    styledSpan(MARK_CSS[mark], acc)
+
+// Draws nothing: the text shows as it is (the server draws these; this renderer
+// does not yet).
+const asIs: MarkArm = () => null
+
+/** One arm per mark in the generated table (./marks.gen, from the block spec).
+ * A mark added to the spec and not drawn here fails the type check. */
+const MARK_ARMS = {
+  strong: css('strong'),
+  em: css('em'),
+  underline: css('underline'),
+  strike: css('strike'),
+  // Leaf-only: only wraps when acc is still bare text (apply_mark code/2).
+  code: (acc, _m, bare) => (bare ? `<code>${acc}</code>` : null),
+  highlight: asIs,
+  sub: asIs,
+  sup: asIs,
+  link: (acc, m) => {
+    // The server also accepts a top-level href on legacy link marks.
+    const attrs = isMap(m) && isMap(m.attrs) ? m.attrs : undefined
+    const href = attrs?.href ?? (isMap(m) ? m.href : undefined)
+    return `<a href="${safeUrl(href)}">${acc}</a>`
+  },
+  wikilink: (acc, m) => wikilinkHtml(markAttr(m, 'target'), markAttr(m, 'alias'), acc),
+  blockref: (_acc, m) => blockrefHtml(markAttr(m, 'target'), markAttr(m, 'anchor')),
+  tag: (_acc, m) => tagHtml(markAttr(m, 'name')),
+  valueref: (_acc, m) =>
+    valuerefHtml({
+      target: markAttr(m, 'target'),
+      field: markAttr(m, 'field'),
+      fallback: markAttr(m, 'fallback'),
+    }),
+} satisfies Record<MarkName, MarkArm>
+
 /** Fold a mark list around an already-escaped text value, right-to-left so the
- * first mark ends up OUTERMOST. Mirrors Inline.apply_marks/3 + Walk emission. */
+ * first mark ends up OUTERMOST. Mirrors Inline.apply_marks/3 + Walk emission.
+ * An unknown mark passes through with no wrapper (apply_mark catch-all). */
 function applyMarks(escaped: string, marks: unknown[]): string {
   let acc = escaped
   let bare = true // acc is still un-wrapped text (code is leaf-only, per apply_mark)
   for (let i = marks.length - 1; i >= 0; i--) {
     const m = marks[i]
-    const name = markName(m)
-    const style = markStyle(name)
-    if (style) {
-      acc = styledSpan(style, acc)
+    const mark = canonicalMark(markName(m))
+    const drawn = mark === undefined ? null : MARK_ARMS[mark](acc, m, bare)
+    if (drawn !== null) {
+      acc = drawn
       bare = false
-      continue
-    }
-    switch (name) {
-      case 'code':
-        // Leaf-only: only wraps when acc is still bare text (apply_mark code/2).
-        if (bare) {
-          acc = `<code>${acc}</code>`
-          bare = false
-        }
-        break
-      case 'link': {
-        // The server also accepts a top-level href on legacy link marks.
-        const attrs = isMap(m) && isMap(m.attrs) ? m.attrs : undefined
-        const href = attrs?.href ?? (isMap(m) ? m.href : undefined)
-        acc = `<a href="${safeUrl(href)}">${acc}</a>`
-        bare = false
-        break
-      }
-      case 'wikilink': {
-        acc = wikilinkHtml(markAttr(m, 'target'), markAttr(m, 'alias'), acc)
-        bare = false
-        break
-      }
-      case 'blockref': {
-        acc = blockrefHtml(markAttr(m, 'target'), markAttr(m, 'anchor'))
-        bare = false
-        break
-      }
-      case 'tag': {
-        acc = tagHtml(markAttr(m, 'name'))
-        bare = false
-        break
-      }
-      case 'valueref': {
-        acc = valuerefHtml({
-          target: markAttr(m, 'target'),
-          field: markAttr(m, 'field'),
-          fallback: markAttr(m, 'fallback'),
-        })
-        bare = false
-        break
-      }
-      default:
-        // Unknown mark passes through with no wrapper (apply_mark catch-all).
-        break
     }
   }
   return acc

@@ -56,7 +56,7 @@ for (const r of evaluateAll()) {
   if (!attributed) {
     reportUnattributed(r);
   } else if (r.drift ?? r.current !== r.expected) {
-    const source = r.kind === "graph-mirror" ? CANONICAL_REL : "design/tokens.json";
+    const source = r.kind === "graph-mirror" ? CANONICAL_REL : r.source ?? "design/tokens.json";
     fail(`  DRIFT ${r.name} (${r.path}) — committed output is STALE vs ${source}`);
     console.error(firstDiff(r.current, r.expected));
   } else {

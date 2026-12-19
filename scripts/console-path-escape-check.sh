@@ -321,6 +321,7 @@ api/lib/barkpark/portable_doc/render/tokens_gen.ex
 api/lib/barkpark_web/studio/tokens_gen.ex
 internal/taskboard/tokens_gen.go
 internal/pdrender/tokens_gen.go
+internal/pdrender/marks_gen.go
 internal/semrole/tokens_gen.go
 internal/semrole/chrome_gen.go
 web/app/globals.css
@@ -330,8 +331,10 @@ web/public/bp-graph.js
 templates/search-starter/public/bp-graph.js
 templates/astro-search-starter/public/bp-graph.js
 js/packages/react/src/status-vocab.gen.ts
+js/packages/react/src/marks.gen.ts
 web/lib/status-ladder.gen.ts
 apps/mobile/src/papers/portabledoc/blocks/status-vocab.gen.ts
+apps/mobile/src/papers/portabledoc/marks.gen.ts
 templates/search-starter/app/globals.css
 templates/astro-search-starter/src/styles/globals.css
 api/priv/barkui/tokens.css

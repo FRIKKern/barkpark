@@ -16,13 +16,14 @@
 //
 // Everything here is a PURE function returning ReactNodes — no hooks — so the
 // jest suite can walk rendered trees without a native host.
-import type { ReactNode } from 'react'
+import type { ReactElement, ReactNode } from 'react'
 import { Linking, Text, type StyleProp, type TextStyle } from 'react-native'
 
 import type { Theme } from '../../ui/theme'
 import { scale } from '../../ui/typography'
 import { chromeWord } from './chrome'
 import { cutInline, isInlineWrapper } from './inline-depth'
+import { canonicalMark, type MarkName } from './marks.gen'
 import { MAX_DEPTH, asList, isMap, markAttr, markName, openableUrl, str, type Inline } from './model'
 
 /** Which typographic voice the same tree speaks in. `paper` is the reader's
@@ -73,7 +74,7 @@ function openLink(url: string): void {
   })
 }
 
-function linkText(key: number | string, href: string, label: ReactNode, theme: Theme): ReactNode {
+function linkText(key: number | string, href: string, label: ReactNode, theme: Theme): ReactElement {
   const url = openableUrl(href)
   const style: StyleProp<TextStyle> = { color: theme.accent, textDecorationLine: 'underline' }
   if (url === undefined) {
@@ -91,68 +92,65 @@ function linkText(key: number | string, href: string, label: ReactNode, theme: T
   )
 }
 
+/** How one mark draws around the run built so far (`bare`: still the un-wrapped
+ * leaf). It returns the wrapped run, or null to leave the run as it is. */
+type MarkArm = (
+  acc: ReactNode,
+  m: unknown,
+  key: number,
+  ctx: InlineCtx,
+  bare: boolean,
+) => ReactElement | null
+
+function textRun(key: number, style: TextStyle, acc: ReactNode): ReactElement {
+  return (
+    <Text key={key} style={style}>
+      {acc}
+    </Text>
+  )
+}
+
+const styled =
+  (style: TextStyle): MarkArm =>
+  (acc, _m, key) =>
+    textRun(key, style, acc)
+
+// Draws nothing: the text shows as it is. This renderer does not draw these
+// marks yet (the web reference and the server do).
+const asIs: MarkArm = () => null
+
+/** One arm per mark in the generated table (./marks.gen, from the block spec).
+ * A mark added to the spec and not drawn here fails the type check. */
+const MARK_ARMS = {
+  strong: styled({ fontWeight: 'bold' }),
+  em: styled({ fontStyle: 'italic' }),
+  underline: styled({ textDecorationLine: 'underline' }),
+  strike: styled({ textDecorationLine: 'line-through' }),
+  // Leaf-only: only wraps still-bare text, per the reference apply_mark.
+  code: (acc, _m, key, ctx, bare) => (bare ? textRun(key, inlineCodeStyle(ctx), acc) : null),
+  highlight: asIs,
+  sub: asIs,
+  sup: asIs,
+  link: (acc, m, key, ctx) => linkText(key, markAttr(m, 'href'), acc, ctx.theme),
+  wikilink: asIs,
+  blockref: asIs,
+  tag: asIs,
+  valueref: asIs,
+} satisfies Record<MarkName, MarkArm>
+
 /** Fold a mark list around a rendered leaf, right-to-left so the FIRST mark
- * ends up outermost — mirrors inline.tsx applyMarks. */
+ * ends up outermost — mirrors inline.tsx applyMarks. An unknown mark passes
+ * through with no wrapper (apply_mark catch-all). */
 function applyMarks(key: number, leaf: ReactNode, marks: unknown[], ctx: InlineCtx): ReactNode {
-  const theme = ctx.theme
   let acc = leaf
   let bare = true // code is leaf-only, per the reference apply_mark
   for (let i = marks.length - 1; i >= 0; i--) {
     const m = marks[i]
-    switch (markName(m)) {
-      case 'bold':
-      case 'strong':
-        acc = (
-          <Text key={key} style={{ fontWeight: 'bold' }}>
-            {acc}
-          </Text>
-        )
-        bare = false
-        break
-      case 'italic':
-      case 'em':
-        acc = (
-          <Text key={key} style={{ fontStyle: 'italic' }}>
-            {acc}
-          </Text>
-        )
-        bare = false
-        break
-      case 'underline':
-        acc = (
-          <Text key={key} style={{ textDecorationLine: 'underline' }}>
-            {acc}
-          </Text>
-        )
-        bare = false
-        break
-      case 'strike':
-      case 's':
-      case 'strikethrough':
-        acc = (
-          <Text key={key} style={{ textDecorationLine: 'line-through' }}>
-            {acc}
-          </Text>
-        )
-        bare = false
-        break
-      case 'code':
-        if (bare) {
-          acc = (
-            <Text key={key} style={inlineCodeStyle(ctx)}>
-              {acc}
-            </Text>
-          )
-          bare = false
-        }
-        break
-      case 'link':
-        acc = linkText(key, markAttr(m, 'href'), acc, theme)
-        bare = false
-        break
-      default:
-        // Unknown mark passes through with no wrapper (apply_mark catch-all).
-        break
+    const mark = canonicalMark(markName(m))
+    const drawn = mark === undefined ? null : MARK_ARMS[mark](acc, m, key, ctx, bare)
+    if (drawn !== null) {
+      acc = drawn
+      bare = false
     }
   }
   return acc

@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+
+	"github.com/charmbracelet/lipgloss"
 )
 
 // Inline renders a run of inline nodes to ONE styled ANSI string (no wrapping).
@@ -420,51 +422,101 @@ func taskStatusGlyph(status string) string {
 // a dim suffix), and it is non-recursive, so once a link mark is seen the
 // remaining (outer) marks still style the visible text but cannot re-link it.
 func (ir InlineRenderer) applyMarks(value string, marks []any, ctx RenderCtx, insideLink bool) string {
-	style := ir.theme.Body
-	codeChip := false
-	var linkHref string
-	hasLink := false
+	d := markDraw{style: ir.theme.Body, insideLink: insideLink}
 
 	// Walk marks right-to-left so the first mark wins on conflicts and lands
 	// as the conceptual outermost wrapper. For flat lipgloss styling the order
 	// only matters for the link decision, which we resolve below.
 	for i := len(marks) - 1; i >= 0; i-- {
-		mt := markType(marks[i])
-		switch mt {
-		case "bold", "strong":
-			style = style.Bold(true)
-		case "italic", "em":
-			style = style.Italic(true)
-		case "underline":
-			style = style.Underline(true)
-		case "strike", "s", "strikethrough":
-			style = style.Strikethrough(true)
-		case "highlight":
-			style = style.Reverse(true)
-		case "code":
-			// code is leaf-only in render.ex; if it is the innermost mark we
-			// switch to the InlineCode chip. Outer marks still apply on top.
-			codeChip = true
-		case "link":
-			if !insideLink {
-				hasLink = true
-				linkHref = markHref(marks[i])
-			}
+		if arm := markArms[canonicalMark(markType(marks[i]))]; arm.fold != nil {
+			arm.fold(&d, marks[i])
 		}
 	}
 
-	if codeChip {
+	style := d.style
+	if d.codeChip {
 		style = ir.theme.inlineCodeWith(style)
 	}
-	if hasLink {
+	if d.hasLink {
 		style = style.Foreground(ir.theme.Link.GetForeground()).Underline(true)
 	}
 	rendered := style.Render(value)
 
-	if hasLink {
-		return ir.wrapLink(linkHref, rendered, ctx)
+	if d.hasLink {
+		return ir.wrapLink(d.linkHref, rendered, ctx)
 	}
 	return rendered
+}
+
+// markDraw is what applyMarks gathers from a text leaf's marks before it draws
+// the leaf once.
+type markDraw struct {
+	style      lipgloss.Style
+	codeChip   bool
+	hasLink    bool
+	linkHref   string
+	insideLink bool
+}
+
+// markArm is how one mark draws. fold adds the mark to a text leaf's style in
+// applyMarks; node turns the leaf into the inline node the mark stands for, in
+// markedLeafNode. An arm with neither draws the text unchanged, on purpose.
+type markArm struct {
+	fold func(d *markDraw, m any)
+	node func(raw string, marks []any, i int) map[string]any
+}
+
+// markArms holds one arm per mark in the generated table (marks_gen.go), keyed
+// by the mark's own name; an alias draws as its mark (canonicalMark).
+// TestEveryMarkHasADrawArm reds when a mark has no entry here.
+var markArms = map[string]markArm{
+	"strong":    {fold: func(d *markDraw, _ any) { d.style = d.style.Bold(true) }},
+	"em":        {fold: func(d *markDraw, _ any) { d.style = d.style.Italic(true) }},
+	"underline": {fold: func(d *markDraw, _ any) { d.style = d.style.Underline(true) }},
+	"strike":    {fold: func(d *markDraw, _ any) { d.style = d.style.Strikethrough(true) }},
+	"highlight": {fold: func(d *markDraw, _ any) { d.style = d.style.Reverse(true) }},
+	// code is leaf-only in render.ex; if it is the innermost mark we switch to
+	// the InlineCode chip. Outer marks still apply on top.
+	"code": {fold: func(d *markDraw, _ any) { d.codeChip = true }},
+	// A terminal has no sub- or superscript: the text is drawn as it is.
+	"sub": {},
+	"sup": {},
+	"link": {fold: func(d *markDraw, m any) {
+		if !d.insideLink {
+			d.hasLink = true
+			d.linkHref = markHref(m)
+		}
+	}},
+	// valueref, tag and blockref read their fields from the mark and drop the
+	// stored text (it is only the pinned display token); a wikilink keeps the
+	// text, with the leaf's other marks, as its label.
+	"valueref": {node: func(_ string, marks []any, i int) map[string]any {
+		m := marks[i]
+		return map[string]any{"type": "valueref", "target": markAttr(m, "target"),
+			"field": markAttr(m, "field"), "fallback": markAttr(m, "fallback")}
+	}},
+	"tag": {node: func(_ string, marks []any, i int) map[string]any {
+		return map[string]any{"type": "tag", "name": markAttr(marks[i], "name")}
+	}},
+	"blockref": {node: func(_ string, marks []any, i int) map[string]any {
+		m := marks[i]
+		return map[string]any{"type": "blockref", "target": markAttr(m, "target"),
+			"anchor": markAttr(m, "anchor")}
+	}},
+	"wikilink": {node: func(raw string, marks []any, i int) map[string]any {
+		m := marks[i]
+		rest := make([]any, 0, len(marks)-1)
+		rest = append(rest, marks[:i]...)
+		rest = append(rest, marks[i+1:]...)
+		node := map[string]any{"type": "wikilink", "target": markAttr(m, "target"),
+			"children": []any{map[string]any{"type": "text", "value": raw, "marks": rest}}}
+		for _, k := range []string{"alias", "docId", "doc_id"} {
+			if v := markAttr(m, k); v != "" {
+				node[k] = v
+			}
+		}
+		return node
+	}},
 }
 
 func (ir InlineRenderer) renderLink(href, text string, ctx RenderCtx) string {
@@ -642,35 +694,14 @@ func markType(m any) string {
 }
 
 // markedLeafNode turns a text leaf that carries a valueref, wikilink, tag or
-// blockref mark into the inline node that mark stands for, or nil when it
-// carries none. The first (outermost) such mark wins, as in the Elixir twin
-// (apply_mark/3 in render/inline.ex), where the outer one is applied last.
-// valueref, tag and blockref read their fields from the mark and drop the
-// stored text (it is only the pinned display token); a wikilink keeps the text,
-// with the leaf's other marks, as its label.
+// blockref mark into the inline node that mark stands for (its arm's node in
+// markArms), or nil when it carries none. The first (outermost) such mark wins,
+// as in the Elixir twin (apply_mark/3 in render/inline.ex), where the outer one
+// is applied last.
 func markedLeafNode(raw string, marks []any) map[string]any {
 	for i, m := range marks {
-		switch t := markType(m); t {
-		case "valueref":
-			return map[string]any{"type": t, "target": markAttr(m, "target"),
-				"field": markAttr(m, "field"), "fallback": markAttr(m, "fallback")}
-		case "tag":
-			return map[string]any{"type": t, "name": markAttr(m, "name")}
-		case "blockref":
-			return map[string]any{"type": t, "target": markAttr(m, "target"),
-				"anchor": markAttr(m, "anchor")}
-		case "wikilink":
-			rest := make([]any, 0, len(marks)-1)
-			rest = append(rest, marks[:i]...)
-			rest = append(rest, marks[i+1:]...)
-			node := map[string]any{"type": t, "target": markAttr(m, "target"),
-				"children": []any{map[string]any{"type": "text", "value": raw, "marks": rest}}}
-			for _, k := range []string{"alias", "docId", "doc_id"} {
-				if v := markAttr(m, k); v != "" {
-					node[k] = v
-				}
-			}
-			return node
+		if arm := markArms[canonicalMark(markType(m))]; arm.node != nil {
+			return arm.node(raw, marks, i)
 		}
 	}
 	return nil

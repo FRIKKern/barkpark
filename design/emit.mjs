@@ -70,6 +70,7 @@ import { errorPageBlock, sessionAuthBlock, sheetsBlock, statusChromeBlock } from
 import { bulldocsBlock } from "./emit/bulldocs.mjs";
 import { bpThemesList, graphPaletteBlock } from "./emit/graph.mjs";
 import { auditActionLabels } from "./emit/audit.mjs";
+import { MARKS_SPEC_PATH, marksTs, pdrenderMarksGo } from "./emit/marks.mjs";
 import { barkuiSheet } from "./emit/barkui.mjs";
 import { attribute, lostLines, MANIFEST_PATH, readManifest, regionDigest, regionKey, writeManifest } from "./emit/fence.mjs";
 
@@ -84,6 +85,7 @@ export { TEMPLATE_TOKENS_MARKER_BEGIN, TEMPLATE_TOKENS_MARKER_END } from "./emit
 export { MOBILE_OVERRIDE_SURFACE, mobileGlyphFor, mobileStatusOverrides, mobileStatusVocabTs, reactStatusVocabTs, webStatusLadderTs } from "./emit/status-vocab.mjs";
 export { bpThemesList, graphPaletteBlock } from "./emit/graph.mjs";
 export { AUDIT_ACTIONS_PATH, auditActionLabels, auditActions } from "./emit/audit.mjs";
+export { MARKS_SPEC_PATH, marksTs, pdrenderMarksGo, specMarks } from "./emit/marks.mjs";
 export { attribute, lostLines, MANIFEST_PATH, readManifest, regionDigest, regionKey, writeManifest } from "./emit/fence.mjs";
 
 // The raw surface sink sync-barkpark owns. Named here because a bare design tree may not hold that script.
@@ -117,6 +119,10 @@ export const ARTIFACTS = [
   { name: "web status ladder", path: "web/lib/status-ladder.gen.ts", kind: "ts", build: webStatusLadderTs },
   { name: "mobile status vocabulary", path: "apps/mobile/src/papers/portabledoc/blocks/status-vocab.gen.ts",
     kind: "ts", build: mobileStatusVocabTs },
+  // The mark table: built from the block spec, not tokens.json (`source` names it for Part A).
+  { name: "react mark table", path: "js/packages/react/src/marks.gen.ts", kind: "ts", build: marksTs, source: MARKS_SPEC_PATH },
+  { name: "mobile mark table", path: "apps/mobile/src/papers/portabledoc/marks.gen.ts", kind: "ts", build: marksTs, source: MARKS_SPEC_PATH },
+  { name: "Go pdrender mark table", path: "internal/pdrender/marks_gen.go", kind: "go", build: pdrenderMarksGo, source: MARKS_SPEC_PATH },
   { name: "Go board", path: "internal/taskboard/tokens_gen.go", kind: "go", build: taskboardGo },
   { name: "Go pdrender", path: "internal/pdrender/tokens_gen.go", kind: "go", build: pdrenderGo },
   { name: "Go semrole", path: "internal/semrole/tokens_gen.go", kind: "go", build: semroleGo },

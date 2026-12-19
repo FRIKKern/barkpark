@@ -53,6 +53,8 @@ function makeTree() {
   cpSync(join(repoRoot, "design"), join(root, "design"), { recursive: true });
   const files = new Set([
     ...ARTIFACTS.map((a) => a.path), SURFACE_PATH, BUNDLE_PATH, AUDIT_ACTIONS_PATH,
+    // An artifact built from a file outside design/ (the mark table: the block spec) names it.
+    ...ARTIFACTS.flatMap((a) => (a.source ? [a.source] : [])),
     "api/assets/paper-editor/src/paper-surface/00-foundation-type.css",
     "api/assets/paper-editor/src/paper-surface/02-chat-code-story-layout.css",
     "api/assets/paper-editor/src/paper-surface/03-data-viz-forms-media.css",

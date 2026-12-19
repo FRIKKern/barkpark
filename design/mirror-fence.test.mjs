@@ -83,6 +83,8 @@ function makeTree() {
   for (const dir of [SURFACE_FRAGMENTS, SHELL_FRAGMENTS]) cpSync(join(repoRoot, dir), join(root, dir), { recursive: true });
   const files = new Set([
     ...ARTIFACTS.map((a) => a.path), SURFACE_PATH, BUNDLE_PATH, AUDIT_ACTIONS_PATH,
+    // An artifact built from a file outside design/ (the mark table: the block spec) names it.
+    ...ARTIFACTS.flatMap((a) => (a.source ? [a.source] : [])),
     SHELL, HEEX, SHELL_CSS, CSS_ENTRY, CSS_GRAPH, CSS_SHARED, SOURCE_ASSETS, SYNC, RAW_SURFACE,
     "api/assets/paper-editor/src/code-tokens.css",
     "api/assets/paper-editor/src/code-tokens.provenance.mjs",
