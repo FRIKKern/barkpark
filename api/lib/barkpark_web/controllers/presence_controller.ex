@@ -427,10 +427,16 @@ defmodule BarkparkWeb.PresenceController do
   # `{:presence_stream_gone, stream}`, or a local monitor's `:DOWN`, crosses
   # one off. When none is left it answers 404 at once, without asking the
   # room again: another node's untrack reaches this node's Presence later
-  # than its broadcast. Only a stream on ANOTHER node killed outright still
-  # costs the full wait.
+  # than its broadcast. The room itself is heard too: another node's entry
+  # leaving in a `presence_diff` crosses it off, so a stream that ended
+  # there before this request subscribed (its gone broadcast missed, the
+  # tracker not yet caught up) still answers 404 the moment the room learns.
+  # A process already in the room keeps its own subscription and diffs
+  # untouched; it only waits on the session topic.
   defp ask_stream({topic, sid, _token} = session, build_msg, tag) do
     st = session_topic(topic, sid)
+    room = topic not in Registry.keys(Barkpark.PubSub, self())
+    if room, do: Phoenix.PubSub.subscribe(Barkpark.PubSub, topic)
     Phoenix.PubSub.subscribe(Barkpark.PubSub, st)
 
     try do
@@ -448,11 +454,18 @@ defmodule BarkparkWeb.PresenceController do
         if MapSet.size(expected) == 0,
           do: not_live(),
           else:
-            broadcast_and_wait(st, build_msg, tag, %{session: session, expected: expected}, local)
+            broadcast_and_wait(
+              st,
+              build_msg,
+              tag,
+              %{session: session, expected: expected, room: room},
+              local
+            )
       end
     after
       Phoenix.PubSub.unsubscribe(Barkpark.PubSub, st)
-      flush_stream_gone()
+      if room, do: Phoenix.PubSub.unsubscribe(Barkpark.PubSub, topic)
+      flush_stream_gone(room && topic)
     end
   end
 
@@ -477,12 +490,14 @@ defmodule BarkparkWeb.PresenceController do
   end
 
   # An entry from a node still running an older build has no `stream`; only
-  # the room (`:presence_stream_gone` without one) or the timeout ends it.
+  # the room (a `presence_diff`, or `:presence_stream_gone` without one and
+  # a fresh read) or the timeout ends it.
   defp stream_identity(%{stream: s}), do: s
   defp stream_identity(meta), do: {:untagged, Map.get(meta, :phx_ref)}
 
   defp await_ack(tag, ref, wait, deadline) do
     mons = wait.mons
+    room = wait.room
 
     receive do
       {^tag, ^ref} ->
@@ -495,28 +510,91 @@ defmodule BarkparkWeb.PresenceController do
       {:DOWN, mon, :process, _pid, _reason} when is_map_key(mons, mon) ->
         stream_ended(tag, ref, %{wait | mons: Map.delete(mons, mon)}, deadline, mons[mon])
 
-      # From a node on an older build: no identity, so ask the room.
+      # From a node on an older build: no identity, so ask the room, and
+      # keep only the streams it still lists (the one that ended among them).
       :presence_stream_gone ->
-        if match?({:ok, _}, live_session(wait.session)),
-          do: await_ack(tag, ref, wait, deadline),
-          else: :gone
+        case live_session(wait.session) do
+          {:ok, metas} ->
+            still = MapSet.new(metas, &stream_identity/1)
+            next_or_gone(tag, ref, wait, deadline, MapSet.intersection(wait.expected, still))
+
+          _ ->
+            :gone
+        end
+
+      %Phoenix.Socket.Broadcast{event: "presence_diff", payload: payload} when room ->
+        expected = room_left(wait.expected, payload, wait.session)
+
+        if MapSet.size(expected) == 0,
+          do: acked_or_gone(tag, ref),
+          else: await_ack(tag, ref, %{wait | expected: expected}, deadline)
     after
       max(deadline - now_ms(), 0) -> :timeout
     end
   end
 
-  defp stream_ended(tag, ref, wait, deadline, s) do
-    expected = MapSet.delete(wait.expected, s)
+  defp stream_ended(tag, ref, wait, deadline, s),
+    do: next_or_gone(tag, ref, wait, deadline, MapSet.delete(wait.expected, s))
 
+  defp next_or_gone(tag, ref, wait, deadline, expected) do
     if MapSet.size(expected) == 0,
       do: :gone,
       else: await_ack(tag, ref, %{wait | expected: expected}, deadline)
   end
 
-  defp flush_stream_gone do
+  # The diff comes from the tracker, not the stream, so it can overtake an
+  # ack the stream sent just before it left: one already here still counts.
+  defp acked_or_gone(tag, ref) do
     receive do
-      {:presence_stream_gone, _} -> flush_stream_gone()
-      :presence_stream_gone -> flush_stream_gone()
+      {^tag, ^ref} -> :ok
+    after
+      0 -> :gone
+    end
+  end
+
+  # `expected` less the session's entries this diff removed. Only another
+  # node's (or an older build's, which has no `node`): this node's streams
+  # are crossed off by their own gone broadcast or `:DOWN`, which follow
+  # their ack. A meta update leaves and joins in the same diff, so a stream
+  # that also joined stays; an untagged one is followed to its new `phx_ref`.
+  defp room_left(expected, payload, {_topic, sid, _token}) do
+    key = presence_key(sid)
+    joins = diff_metas(payload, :joins, key)
+    leaves = diff_metas(payload, :leaves, key)
+
+    moved =
+      for %{phx_ref_prev: prev} = meta <- joins,
+          not is_map_key(meta, :stream),
+          MapSet.member?(expected, {:untagged, prev}),
+          do: {{:untagged, prev}, stream_identity(meta)}
+
+    expected =
+      Enum.reduce(moved, expected, fn {from, to}, acc ->
+        acc |> MapSet.delete(from) |> MapSet.put(to)
+      end)
+
+    stayed = MapSet.new(joins, &stream_identity/1)
+    moved_from = MapSet.new(moved, &elem(&1, 0))
+
+    leaves
+    |> Enum.reject(&(Map.get(&1, :node) == node()))
+    |> Enum.map(&stream_identity/1)
+    |> Enum.reject(&(MapSet.member?(stayed, &1) or MapSet.member?(moved_from, &1)))
+    |> Enum.reduce(expected, &MapSet.delete(&2, &1))
+  end
+
+  defp diff_metas(payload, side, key) do
+    case payload |> Map.get(side, %{}) |> Map.get(key) do
+      %{metas: metas} when is_list(metas) -> metas
+      _ -> []
+    end
+  end
+
+  defp flush_stream_gone(topic) do
+    receive do
+      {:presence_stream_gone, _} -> flush_stream_gone(topic)
+      :presence_stream_gone -> flush_stream_gone(topic)
+      %Phoenix.Socket.Broadcast{topic: ^topic} when is_binary(topic) -> flush_stream_gone(topic)
     after
       0 -> :ok
     end

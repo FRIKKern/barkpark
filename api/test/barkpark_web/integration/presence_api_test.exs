@@ -324,9 +324,16 @@ defmodule BarkparkWeb.Integration.PresenceApiTest do
     # A room entry no stream answers for, as the tracker holds it before it
     # catches up: `node` says whose it is. The holder subscribes to nothing.
     defp hold_entry(ctx, sid, node) do
-      parent = self()
       stream = make_ref()
-      meta = %{session_id: sid, owner: :erlang.phash2(ctx.token.id), stream: stream, node: node}
+      {hold_meta(ctx, sid, %{stream: stream, node: node}), stream}
+    end
+
+    # An entry as a node on an older build tracks it: no `stream`, no `node`.
+    defp hold_untagged(ctx, sid), do: hold_meta(ctx, sid, %{})
+
+    defp hold_meta(ctx, sid, extra) do
+      parent = self()
+      meta = Map.merge(%{session_id: sid, owner: :erlang.phash2(ctx.token.id)}, extra)
 
       holder =
         spawn(fn ->
@@ -336,7 +343,17 @@ defmodule BarkparkWeb.Integration.PresenceApiTest do
         end)
 
       assert_receive :held, 1_000
-      {holder, stream}
+      holder
+    end
+
+    defp await_subscribed(req, st) do
+      wait_for(fn ->
+        Enum.any?(Registry.lookup(Barkpark.PubSub, st), &(elem(&1, 0) == req.pid))
+      end)
+    end
+
+    defp leave_task(ctx, sid) do
+      Task.async(fn -> timed(fn -> leave(ctx.conn, ctx.base, %{"sessionId" => sid}) end) end)
     end
 
     defp release(holder, ctx) do
@@ -379,6 +396,42 @@ defmodule BarkparkWeb.Integration.PresenceApiTest do
       assert resp.status == 404
       assert ms < 1_000, "leave took #{ms} ms"
       assert keys(ctx.topic) == ["api:ann-gone-5"]
+
+      release(holder, ctx)
+    end
+
+    test "another node's stream whose gone broadcast came too early answers 404 when the room hears it",
+         ctx do
+      {holder, _} = hold_entry(ctx, "ann-gone-6", :elsewhere@nohost)
+      req = leave_task(ctx, "ann-gone-6")
+      await_subscribed(req, ctx.topic <> ":session:ann-gone-6")
+
+      # No gone broadcast reaches the request: only the room's diff does.
+      send(holder, :release)
+
+      {ms, resp} = Task.await(req, 3_000)
+      assert resp.status == 404
+      assert ms < 1_000, "leave took #{ms} ms"
+      wait_for(fn -> keys(ctx.topic) == [] end)
+    end
+
+    test "an older build's stream ending first, then a tagged one, answers 404 at once", ctx do
+      old = hold_untagged(ctx, "ann-gone-7")
+      {holder, stream} = hold_entry(ctx, "ann-gone-7", :elsewhere@nohost)
+      st = ctx.topic <> ":session:ann-gone-7"
+      req = leave_task(ctx, "ann-gone-7")
+      await_subscribed(req, st)
+
+      # The older stream leaves the room, then says so without an identity.
+      send(old, :release)
+      wait_for(fn -> length(Presence.get_by_key(ctx.topic, "api:ann-gone-7").metas) == 1 end)
+      Phoenix.PubSub.broadcast(Barkpark.PubSub, st, :presence_stream_gone)
+      Phoenix.PubSub.broadcast(Barkpark.PubSub, st, {:presence_stream_gone, stream})
+
+      {ms, resp} = Task.await(req, 3_000)
+      assert resp.status == 404
+      assert ms < 1_000, "leave took #{ms} ms"
+      assert keys(ctx.topic) == ["api:ann-gone-7"]
 
       release(holder, ctx)
     end
