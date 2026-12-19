@@ -27,6 +27,27 @@
       }
     ]
   },
+  "fence-byline-ingress": {
+    "markdown": "```portabledoc\n[{\"type\":\"byline\",\"items\":[\"Jane Rae\",\"2026-07-16\"]},{\"type\":\"ingress\",\"content\":[{\"type\":\"text\",\"value\":\"A lead paragraph that opens the article.\"}]}]\n```",
+    "blocks": [
+      {
+        "type": "byline",
+        "items": [
+          "Jane Rae",
+          "2026-07-16"
+        ]
+      },
+      {
+        "type": "ingress",
+        "content": [
+          {
+            "type": "text",
+            "value": "A lead paragraph that opens the article."
+          }
+        ]
+      }
+    ]
+  },
   "fence-must-validate": {
     "markdown": "```portabledoc\n[{\"type\":\"table\",\"rows\":\"nope\"}]\n```",
     "blocks": [

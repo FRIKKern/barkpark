@@ -30,7 +30,8 @@ defmodule Barkpark.PortableDoc.EveryFixtureWordsTest do
   # new documents; the op goldens' other sides repeat a place golden, read once).
   # The public and app locale inputs now form two distinct documents.
   # The nested fence refusal covers both a public video and a private embed.
-  @documents 203
+  # The byline-and-ingress fence case adds one more.
+  @documents 204
 
   @callout_documents [
     "blocks/callout",

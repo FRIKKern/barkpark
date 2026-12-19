@@ -200,6 +200,12 @@ defmodule Barkpark.PortableDoc.FromMarkdownTest do
       assert [%{"type" => "code"}] = FromMarkdown.blocks("```portabledoc\n#{fence}\n```")
     end
 
+    test "the render-only pre-gate badge is never spliced" do
+      refute "pre-gate-badge" in FromMarkdown.Fence.allowed_types()
+      fence = ~s([{"type":"byline","items":["a"]},{"type":"pre-gate-badge"}])
+      assert [%{"type" => "code"}] = FromMarkdown.blocks("```portabledoc\n#{fence}\n```")
+    end
+
     test "allowed blocks nested in a list item or a callout slot are spliced in" do
       fence =
         ~s([{"type":"list","ordered":false,"items":[{"content":[],"children":[{"type":"divider"}]}]},) <>

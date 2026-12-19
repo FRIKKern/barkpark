@@ -26,7 +26,7 @@ defmodule Barkpark.PortableDoc.FromMarkdown.Fence do
 
   @allowed_types ~w(
     heading paragraph list code table callout divider diagram
-    chart stat stats heatmap pullquote eyebrow
+    chart stat stats heatmap pullquote eyebrow byline ingress
   )
 
   # Fences may hold literal charts and stats, so an import validates under the
