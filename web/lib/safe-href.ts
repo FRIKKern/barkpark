@@ -14,7 +14,9 @@
  * before it parses, so `/<TAB>/host` is the protocol-relative `//host` by the
  * time a browser sees it. A leading-only strip followed by a position-1 test
  * looks right and lets that straight through. The cleaned string is what is
- * returned, so the value that was CHECKED is the value that RESOLVES.
+ * returned, so the value that was CHECKED is the value that RESOLVES. After
+ * that only leading ASCII spaces go: not trailing ones, and not U+00A0 or other
+ * Unicode spaces, which `.trim()` would also take.
  *
  * `tel:` is permitted for parity with the Elixir
  * (`api/lib/barkpark/portable_doc/render/util.ex` `safe_url`) and Go
@@ -34,7 +36,7 @@ const URL_STRIPPED = /[\u0000-\u001f\u007f-\u009f]/g;
 
 export function safeHref(raw: unknown): string | undefined {
   if (typeof raw !== "string") return undefined;
-  const trimmed = raw.replace(URL_STRIPPED, "").trim();
+  const trimmed = raw.replace(URL_STRIPPED, "").replace(/^ +/, "");
   if (!trimmed) return undefined;
 
   const match = trimmed.match(SCHEME);
