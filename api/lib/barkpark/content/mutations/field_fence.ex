@@ -154,7 +154,7 @@ defmodule Barkpark.Content.Mutations.FieldFence do
         :error -> []
       end
 
-    Enum.uniq(["body" | bound_names(snap) ++ bound_names(now) ++ written])
+    Enum.uniq(["body", "preview" | bound_names(snap) ++ bound_names(now) ++ written])
   end
 
   # Over a document's own block list the write rebuilds `body.blocks` and `body.html` and
@@ -163,6 +163,9 @@ defmodule Barkpark.Content.Mutations.FieldFence do
   defp same_projected?(snap, now, "body", _revision, _existing),
     do: own_body(snap) === own_body(now)
 
+  defp same_projected?(snap, now, "preview", _revision, _existing),
+    do: own_preview(snap) === own_preview(now)
+
   defp same_projected?(snap, now, field, revision, existing),
     do: same_field?(snap, now, field, revision, existing)
 
@@ -170,6 +173,9 @@ defmodule Barkpark.Content.Mutations.FieldFence do
     do: {:around_blocks, Map.drop(body, ["blocks", "html"])}
 
   defp own_body(content), do: Map.fetch(content, "body")
+
+  defp own_preview(%{"blocks" => l}) when is_list(l), do: :projected
+  defp own_preview(content), do: Map.fetch(content, "preview")
 
   # A touched field writes through the block bound to it (`BoundFieldSync`), so it reads
   # that block, and which blocks bind it; the free blocks and other fields' blocks it

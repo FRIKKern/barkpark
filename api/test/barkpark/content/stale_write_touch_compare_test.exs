@@ -858,6 +858,141 @@ defmodule Barkpark.Content.StaleWriteTouchCompareTest do
     end
   end
 
+  describe "R6 — replace of a container, preview, legacy string, patch-block set" do
+    # Replacing s1 with a paragraph of the same id drops s1's children: the batch was cut
+    # against a tree another editor may have rearranged since.
+    test "a same-id replace of a section with a paragraph is refused when another editor reordered the blocks",
+         %{scope: scope, id: id, r0: r0} do
+      {:ok, _} = block_ops(id, [%{"op" => "move-block", "id" => "p3", "after" => nil}], scope, [])
+      concurrent = doc!(id, scope)
+
+      assert {:error, {:rev_mismatch, _}} =
+               block_ops(id, [op({:replace, "s1", "flat"})], scope, if_rev: r0, fence: :blocks)
+
+      assert_unwritten(id, scope, concurrent)
+    end
+
+    test "a same-id replace of a section with a paragraph applies over another block's text edit",
+         %{scope: scope, id: id, r0: r0} do
+      concurrent = concurrent_elsewhere!(id, scope)
+
+      assert {:ok, _} =
+               block_ops(id, [op({:replace, "s1", "flat"})], scope, if_rev: r0, fence: :blocks)
+
+      after_write = doc!(id, scope)
+      assert_concurrent_kept(after_write, concurrent)
+      assert hd(block(after_write, "s1")["content"])["value"] == "flat"
+      assert block(after_write, "a") == nil
+    end
+
+    # A write introducing `blocks` projects `preview` and replaces another editor's.
+    test "a set introducing blocks is refused when another editor set preview",
+         %{scope: scope} do
+      pid = "swv-#{System.unique_integer([:positive])}"
+      doc = %{"_id" => "drafts." <> pid, "_type" => @type_name, "title" => "T"}
+      mutate!([%{"createOrReplace" => doc}], scope)
+      r0 = doc!(pid, scope).rev
+      mutate!(set_patch(pid, %{"preview" => %{"title" => "theirs"}}), scope)
+      concurrent = doc!(pid, scope)
+      assert concurrent.content["preview"] == %{"title" => "theirs"}
+
+      assert {:error, {:field_conflict, %{fields: fields}}} =
+               Content.apply_mutations(
+                 stale(pid, %{"set" => %{"blocks" => [free("f1", "one")]}}, r0),
+                 @dataset,
+                 scope
+               )
+
+      assert "preview" in fields
+      assert_unwritten(pid, scope, concurrent)
+    end
+
+    test "a set of blocks over another editor's block edit names no preview conflict",
+         %{scope: scope} do
+      {pid, r0} = projected_doc!(scope, [free("f1", "one"), free("f2", "two")])
+
+      mutate!(
+        set_patch(pid, %{"blocks" => [free("f1", "one by them"), free("f2", "two")]}),
+        scope
+      )
+
+      concurrent = doc!(pid, scope)
+      blocks = [free("f1", "one"), free("f2", "two by me")]
+
+      assert {:error, {:field_conflict, %{fields: fields}}} =
+               Content.apply_mutations(
+                 stale(pid, %{"set" => %{"blocks" => blocks}}, r0),
+                 @dataset,
+                 scope
+               )
+
+      assert "blocks" in fields
+      refute "preview" in fields
+      assert_unwritten(pid, scope, concurrent)
+    end
+
+    # A legacy string body reads as blocks the field rebuilds on each read; the same
+    # string at both revs is the same field.
+    test "an append-block to a legacy string field applies over another field's write",
+         %{scope: scope, id: id} do
+      mutate!(set_patch(id, %{"description" => "legacy text"}), scope)
+      r1 = doc!(id, scope).rev
+      mutate!(set_patch(id, %{"note" => "theirs"}), scope)
+      concurrent = doc!(id, scope)
+      append = %{"op" => "append-block", "block" => para("p9", "new")}
+
+      assert {:ok, _} = block_ops(id, [append], scope, if_rev: r1, fence: :blocks)
+
+      after_write = doc!(id, scope)
+      assert after_write.content["note"] == concurrent.content["note"]
+      assert List.last(blocks_of(after_write))["id"] == "p9"
+    end
+
+    test "an append-block to a legacy string field is refused when another editor changed the string",
+         %{scope: scope, id: id} do
+      mutate!(set_patch(id, %{"description" => "legacy text"}), scope)
+      r1 = doc!(id, scope).rev
+      mutate!(set_patch(id, %{"description" => "legacy text, theirs"}), scope)
+      concurrent = doc!(id, scope)
+      append = %{"op" => "append-block", "block" => para("p9", "new")}
+
+      assert {:error, {:rev_mismatch, _}} =
+               block_ops(id, [append], scope, if_rev: r1, fence: :blocks)
+
+      assert_unwritten(id, scope, concurrent)
+    end
+
+    # A lone `patch-block` whose `set` writes a container's blocks reads the skeleton.
+    test "a patch-block set of a container's blocks is refused when another editor reordered the blocks",
+         %{scope: scope, id: id, r0: r0} do
+      {:ok, _} = block_ops(id, [%{"op" => "move-block", "id" => "p3", "after" => nil}], scope, [])
+      concurrent = doc!(id, scope)
+
+      assert {:error, {:rev_mismatch, _}} =
+               block_ops(id, [set_section_blocks()], scope, if_rev: r0, fence: :blocks)
+
+      assert_unwritten(id, scope, concurrent)
+    end
+
+    test "a patch-block set of a container's blocks applies over another block's text edit",
+         %{scope: scope, id: id, r0: r0} do
+      concurrent = concurrent_elsewhere!(id, scope)
+
+      assert {:ok, _} = block_ops(id, [set_section_blocks()], scope, if_rev: r0, fence: :blocks)
+
+      after_write = doc!(id, scope)
+      assert_concurrent_kept(after_write, concurrent)
+      assert Enum.map(block(after_write, "s1")["blocks"], & &1["id"]) == ["b", "a"]
+    end
+  end
+
+  defp set_section_blocks,
+    do: %{
+      "op" => "patch-block",
+      "id" => "s1",
+      "set" => %{"blocks" => [para("b", "b"), para("a", "a")]}
+    }
+
   defp op({:patch, id, text}), do: text_patch(id, text)
 
   defp op({:patch_meta, id}),

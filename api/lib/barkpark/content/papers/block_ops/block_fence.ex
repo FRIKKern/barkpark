@@ -50,8 +50,11 @@ defmodule Barkpark.Content.Papers.BlockOps.BlockFence do
   """
   @spec unchanged?(:error | {:ok, term()}, :error | {:ok, term()}, list(), list(), list()) ::
           boolean()
+  def unchanged?(before_body, now_body, _before, _now, _ops) when before_body === now_body,
+    do: true
+
   def unchanged?(before_body, now_body, before, now, ops) do
-    case dependencies(ops) do
+    case dependencies(ops, before) do
       {:ok, deps} ->
         envelope(before_body) === envelope(now_body) and
           Enum.all?(deps, &(read(before, &1) === read(now, &1)))
@@ -61,7 +64,7 @@ defmodule Barkpark.Content.Papers.BlockOps.BlockFence do
     end
   end
 
-  defp dependencies(ops) do
+  defp dependencies(ops, before) do
     ops
     |> Enum.reduce_while({:ok, []}, fn op, {:ok, acc} ->
       case op_dependencies(op) do
@@ -71,7 +74,7 @@ defmodule Barkpark.Content.Papers.BlockOps.BlockFence do
     end)
     |> case do
       {:ok, deps} ->
-        shape = if Enum.any?(ops, &reshapes?/1), do: [:skeleton], else: []
+        shape = if Enum.any?(ops, &reshapes?(&1, before)), do: [:skeleton], else: []
         {:ok, Enum.uniq(shape ++ deps)}
 
       :error ->
@@ -79,16 +82,18 @@ defmodule Barkpark.Content.Papers.BlockOps.BlockFence do
     end
   end
 
-  defp reshapes?(%{"op" => kind}) when kind in @reshaping, do: true
+  defp reshapes?(%{"op" => kind}, _before) when kind in @reshaping, do: true
 
-  defp reshapes?(%{"op" => "replace-block", "id" => id, "block" => block}),
-    do: not match?(%{"id" => ^id}, block) or slot_blocks(block) != []
+  defp reshapes?(%{"op" => "replace-block", "id" => id, "block" => block}, before),
+    do:
+      not match?(%{"id" => ^id}, block) or slot_blocks(block) != [] or
+        Enum.any?(located(before, id), fn {target, _parent} -> slot_blocks(target) != [] end)
 
-  defp reshapes?(%{"op" => "patch-block"} = op),
+  defp reshapes?(%{"op" => "patch-block"} = op, _before),
     do:
       Enum.any?(payloads(op), fn payload -> Enum.any?(@slot_keys, &Map.has_key?(payload, &1)) end)
 
-  defp reshapes?(_op), do: false
+  defp reshapes?(_op, _before), do: false
 
   defp op_dependencies(%{"op" => kind} = op) when is_binary(kind) do
     with {:ok, ids} <- named_ids(op, kind) do
