@@ -20,6 +20,11 @@ defmodule Barkpark.PortableDoc.FromMarkdown.KeptBack do
   minted). Each stored code block or spliced run holds one fence only: a fence
   the Markdown repeats is old once per stored copy, and new after that. No
   two fences share a stored block, and as many fences are old as can be.
+  Matching is solved per connected component: fences whose candidate stored
+  blocks overlap, directly or through other fences, are matched together, and
+  each component apart from the rest. A fence with no candidate is new and
+  joins none. Only a component whose search passes 20 000 states falls back to
+  a greedy pick, and only for its own fences.
   """
 
   import Bitwise
@@ -84,11 +89,46 @@ defmodule Barkpark.PortableDoc.FromMarkdown.KeptBack do
   # share a stored block, and the fences matched are as many as can be: a
   # greedy pick could take the one block another fence needed. On a tie the
   # earlier fences are matched, so only a repeat beyond the stored copies is
-  # new. A search past @budget steps falls back to the greedy pick.
+  # new. Matching is solved per connected component: a fence with no
+  # candidate is new and dropped first, and the rest are grouped by
+  # overlapping candidates, each group in document order. Each component gets
+  # its own search of up to @budget (20_000) states, and only a component past
+  # it falls back to the greedy pick.
   @budget 20_000
 
   defp mark(fences, stored) do
-    lists = Enum.map(fences, &candidates(&1, stored))
+    olds =
+      fences
+      |> Enum.map(&candidates(&1, stored))
+      |> Enum.with_index()
+      |> Enum.reject(&match?({[], _}, &1))
+      |> components()
+      |> Enum.flat_map(&match_component/1)
+      |> Map.new()
+
+    Enum.with_index(fences, fn fence, i -> {Map.get(olds, i, 0) == 1, fence} end)
+  end
+
+  # Two fences share a component when their candidates' unions overlap, or
+  # through a chain of such fences.
+  defp components(indexed) do
+    indexed
+    |> Enum.reduce([], fn {cands, _i} = fence, groups ->
+      mask = Enum.reduce(cands, 0, &bor/2)
+      {joined, apart} = Enum.split_with(groups, fn {m, _} -> band(m, mask) != 0 end)
+
+      merged =
+        Enum.reduce(joined, {mask, [fence]}, fn {m, members}, {acc_mask, acc} ->
+          {bor(m, acc_mask), members ++ acc}
+        end)
+
+      [merged | apart]
+    end)
+    |> Enum.map(fn {_mask, members} -> Enum.sort_by(members, &elem(&1, 1)) end)
+  end
+
+  defp match_component(component) do
+    {lists, indices} = Enum.unzip(component)
 
     olds =
       try do
@@ -97,7 +137,7 @@ defmodule Barkpark.PortableDoc.FromMarkdown.KeptBack do
         :budget -> greedy(lists)
       end
 
-    Enum.zip(Enum.map(olds, &(&1 == 1)), fences)
+    Enum.zip(indices, olds)
   end
 
   # Each fence's candidates are bitmasks of stored indices. The best answer is

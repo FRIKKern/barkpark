@@ -187,6 +187,64 @@ defmodule Barkpark.PortableDoc.FromMarkdownKeptBackTest do
       assert micros < 500_000
     end
 
+    # Three groups that want no stored block in common: 15 copies of a fence
+    # over 15 stored copies, a fence nothing holds, and the [A, B, A] case a
+    # greedy pick gets wrong. Each is matched apart from the others.
+    defp three_groups(order) do
+      dup = String.replace(@legacy, "x = 1", "y = 2")
+      fresh = ~s([{"type": "heading", "level": 9, "text": "Nine"}])
+      a = hd(Jason.decode!(@legacy))
+      b = %{"type" => "code", "value" => @legacy}
+
+      groups = %{
+        dups: {List.duplicate(dup, 15), List.duplicate(%{"type" => "code", "value" => dup}, 15)},
+        unmatched: {[fresh], []},
+        aba: {[@legacy, Jason.encode!([b, a])], [a, b, a]}
+      }
+
+      {sources, stored} =
+        Enum.reduce(order, {[], []}, fn name, {sources, stored} ->
+          {more_sources, more_stored} = Map.fetch!(groups, name)
+          {sources ++ more_sources, stored ++ more_stored}
+        end)
+
+      fences = Enum.with_index(sources, &%{source: &1, path: "/blocks/#{&2}"})
+      {stored, fences}
+    end
+
+    test "15 copies, an unmatched fence and [A, B, A]: only the unmatched one is new" do
+      {stored, fences} = three_groups([:dups, :unmatched, :aba])
+
+      {micros, result} = :timer.tc(fn -> KeptBack.check(stored, fences) end)
+      assert {:error, {:halted, message}} = result
+
+      assert message =~ "adds 1 PortableDoc error(s): value_not_allowed at /blocks/15/level"
+      assert message =~ "(it keeps 17 old error(s)"
+      assert micros < 500_000
+    end
+
+    test "the same three groups in another order: still only the unmatched one is new" do
+      {stored, fences} = three_groups([:aba, :unmatched, :dups])
+
+      assert {:error, {:halted, message}} = KeptBack.check(stored, fences)
+
+      assert message =~ "adds 1 PortableDoc error(s): value_not_allowed at /blocks/2/level"
+      assert message =~ "(it keeps 17 old error(s)"
+    end
+
+    test "a fence with no candidate inside a run of repeats: each stored copy is matched once" do
+      fresh = ~s([{"type": "heading", "level": 9, "text": "Nine"}])
+      stored = List.duplicate(%{"type" => "code", "value" => @legacy}, 4)
+      sources = List.duplicate(@legacy, 3) ++ [fresh] ++ List.duplicate(@legacy, 2)
+      fences = Enum.with_index(sources, &%{source: &1, path: "/blocks/#{&2}"})
+
+      assert {:error, {:halted, message}} = KeptBack.check(stored, fences)
+      assert message =~ "adds 2 PortableDoc error(s)"
+      assert message =~ "value_not_allowed at /blocks/3/level"
+      assert message =~ "value_not_allowed at /blocks/5/emphasis/0/from"
+      assert message =~ "(it keeps 4 old error(s)"
+    end
+
     test "an edited fence is new, and so is one over blocks that only partly match" do
       edited = String.replace(@legacy, "x = 1", "x = 2")
       {_, fences} = KeptBack.read("# Plan\n\nText.\n\n```portabledoc\n#{edited}\n```\n")
