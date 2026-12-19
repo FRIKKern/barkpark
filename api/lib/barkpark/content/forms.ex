@@ -847,7 +847,7 @@ defmodule Barkpark.Content.Forms do
 
   defp coerce_field_value(%{"type" => "arrayOf", "of" => members}, val) when is_list(members) do
     case indexed_map_to_list(val) do
-      list when is_list(list) -> list |> Enum.map(&coerce_member_row(members, &1)) |> key_once()
+      list when is_list(list) -> Enum.map(list, &coerce_member_row(members, &1))
       other -> other
     end
   end
@@ -872,7 +872,6 @@ defmodule Barkpark.Content.Forms do
       other ->
         other
     end
-    |> key_once()
   end
 
   defp coerce_field_value(%{"type" => "composite", "fields" => subs}, %{} = val)
@@ -940,27 +939,6 @@ defmodule Barkpark.Content.Forms do
   end
 
   defp kept_row(_of, row), do: row
-
-  # A Studio save stores a `_key` once in a list (task-31d1e52f7d9ad65c,
-  # acceptance 1): a post that gives two rows one key (a malformed or stale
-  # whole-list post) keeps the first of them. Rows with no key, or a blank
-  # one, are left as they are.
-  defp key_once(rows) when is_list(rows) do
-    {kept, _seen} =
-      Enum.reduce(rows, {[], MapSet.new()}, fn
-        %{"_key" => k} = row, {acc, seen} when is_binary(k) and k != "" ->
-          if MapSet.member?(seen, k),
-            do: {acc, seen},
-            else: {[row | acc], MapSet.put(seen, k)}
-
-        row, {acc, seen} ->
-          {[row | acc], seen}
-      end)
-
-    Enum.reverse(kept)
-  end
-
-  defp key_once(other), do: other
 
   defp coerce_member_row(members, %{} = row) do
     row = drop_unused(row)
