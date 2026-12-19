@@ -75,13 +75,14 @@ defmodule Barkpark.PortableDoc.Bpml.WriteWall do
   pull answers the fingerprint of its bytes (`x-bpml-view`); bp keeps it with
   the anchor and sends it back as `bpmlView`; a push whose fingerprint is not
   the row's current one is refused with 412, and an applied push answers the
-  new one. A copy that carries no fingerprint is read against the view that
-  printed it by what its blocks lack (`older_view/3`): a block that lacks a
-  field the schema can hide and the view shows now, with every list its
-  length, was pulled where the view hid that field, so it keeps its stored
-  bytes when it spells as the view without it (the answer says so in a
-  note), and is refused with 412, naming the block and the first such path,
-  when it changed anything else. A form
+  new one. A copy that carries no fingerprint, of a row whose schema changed
+  since the row was written (the schema keeps no history, so any field may
+  have been hidden when it was pulled), is read by what its blocks lack
+  (`older_view/3`): a block that lacks anything the view shows now, nested
+  blocks matched by id, may have been pulled where the view hid it, so it
+  keeps its stored bytes when it spells as the view without it (the answer
+  says so in a note), and is refused with 412, naming the block and the
+  first such path, when it changed anything else. A form
   the printer began to show at a print number (`Bpml.PrintMark`) is read from
   the copy's print mark too, as far as the mark is believed: a block that
   holds content the copy did not show comes home unchanged or the push is
@@ -98,6 +99,7 @@ defmodule Barkpark.PortableDoc.Bpml.WriteWall do
   alias Barkpark.PortableDoc.Bpml.WriteWall.Items
 
   @code "bpml_unshown"
+  @match_key hd(Diff.match_keys())
 
   @doc "The error code a refused push answers."
   @spec code() :: String.t()
@@ -123,21 +125,30 @@ defmodule Barkpark.PortableDoc.Bpml.WriteWall do
   end
 
   @doc """
-  A copy without its pull's fingerprint, read against the view that printed
-  it. `pulled` is the blocks the current view's bytes read back as, `before`
-  the same print as far as the copy's print mark is believed
-  (`Bpml.PrintMark.believed/1`), `hideable` the field names the schema can
-  hide inside a block, and `pushed` the copy's blocks. A pushed block with an
-  id that `stored`, `pulled` and `pushed` each hold once, and that lacks a
-  hideable field `before` shows (absent or empty, every list on the way its
-  length), was pulled where the view hid that field: it is the `pulled`
-  block when it spells as `before` without those fields, so the push keeps it
-  as stored and a note says so; any other change to it is refused (412), with
-  the paths it lacks. `{:ok, pushed, notes}`.
+  A copy without its pull's fingerprint, read against a view that may have
+  printed it. The caller asks only when the view may have changed since the
+  row was written (`Papers.BpmlView.push/3`); this answers which blocks the
+  copy may have been pulled where the view hid part of them. `pulled` is the
+  blocks the current view's bytes read back as, `before` the same print as
+  far as the copy's print mark is believed (`Bpml.PrintMark.believed/1`), and
+  `pushed` the copy's blocks.
+
+  A view hides by dropping keys, and keeps every list's length, so no schema
+  name decides it: a pushed block with an id that `stored`, `pulled` and
+  `pushed` each hold once lacks a path when `before` holds something there
+  and the block holds nothing (absent or empty), at any key and depth but the
+  match key. Lists pair up by their items' ids where `before`'s items each
+  carry a distinct one (so a sibling added, moved or deleted beside a block
+  is seen), by position where they keep their length, and otherwise a key
+  `before`'s items hold that none of the block's items holds is lacked. A
+  block that lacks a path is the `pulled` block when it spells as `before`
+  without those paths, so the push keeps it as stored and a note says so;
+  any other change to it is refused (412), with the paths it lacks.
+  `{:ok, pushed, notes}`.
   """
-  @spec older_view([map()], {[map()], [map()], MapSet.t()}, [map()]) ::
+  @spec older_view([map()], {[map()], [map()]}, [map()]) ::
           {:ok, [map()], [String.t()]} | {:refused, map()}
-  def older_view(stored, {pulled, before, hideable}, pushed) do
+  def older_view(stored, {pulled, before}, pushed) do
     once = fn blocks ->
       for(%{"id" => id} = b <- blocks, is_binary(id), do: {id, b}) |> single()
     end
@@ -155,12 +166,12 @@ defmodule Barkpark.PortableDoc.Bpml.WriteWall do
            {:ok, shown} <- reprint(w),
            {:ok, back} <- reprint(b),
            true <- shown != back,
-           {[_ | _] = paths, hidden} <- hide(shown, back, {hideable, ""}) do
+           {[_ | _] = paths, hidden} <- hide(shown, back, "") do
         where = Enum.map(paths, &("blocks[#{index(stored, id)}]" <> &1))
 
         if reprint(hidden) == {:ok, back} do
           note =
-            ~s(block "#{id}" was kept as stored: your copy lacks #{hd(where)}, which the view shows now; pull again to change it)
+            ~s(block "#{id}" was kept as stored: your copy lacks #{hd(where)}, which the view shows now; pull again to change it, with a bp that sends bpmlView)
 
           {:cont, {[v | acc], [note | notes]}}
         else
@@ -201,40 +212,83 @@ defmodule Barkpark.PortableDoc.Bpml.WriteWall do
 
   @empty [nil, "", [], %{}]
 
-  # `shown` with every hideable field taken out that `back` lacks (absent or
-  # empty where `shown` holds something), and those paths; lists pair up only at
-  # equal length, since a view hides keys and keeps every list's length.
-  defp hide(%{} = shown, %{} = back, {hideable, path}) do
+  # `shown` with every path taken out that `back` lacks (absent or empty where
+  # `shown` holds something), and those paths. A view never hides the match
+  # key, so a lacked id is a change, not a hide.
+  defp hide(%{} = shown, %{} = back, path) do
     Enum.reduce(Enum.sort(shown), {[], %{}}, fn {k, sv}, {paths, acc} ->
       p = "#{path}.#{k}"
 
       cond do
-        sv in @empty ->
+        sv in @empty or k in Diff.match_keys() ->
           {paths, Map.put(acc, k, sv)}
 
-        Map.get(back, k) in @empty and MapSet.member?(hideable, k) ->
+        Map.get(back, k) in @empty ->
           {paths ++ [p], acc}
 
         true ->
-          {sub, hidden} = hide(sv, Map.get(back, k), {hideable, p})
+          {sub, hidden} = hide(sv, Map.get(back, k), p)
           {paths ++ sub, Map.put(acc, k, hidden)}
       end
     end)
   end
 
-  defp hide(shown, back, {hideable, path})
-       when is_list(shown) and is_list(back) and length(shown) == length(back) do
-    {paths, hidden} =
-      shown
-      |> Enum.zip(back)
-      |> Enum.with_index()
-      |> Enum.map(fn {{s, b}, i} -> hide(s, b, {hideable, "#{path}[#{i}]"}) end)
-      |> Enum.unzip()
-
-    {List.flatten(paths), hidden}
+  defp hide(shown, back, path) when is_list(shown) and is_list(back) do
+    cond do
+      keyed?(shown) -> hide_by_id(shown, back, path)
+      length(shown) == length(back) -> hide_by_position(shown, back, path)
+      true -> {unpaired(shown, back, path), shown}
+    end
   end
 
   defp hide(shown, _back, _path), do: {[], shown}
+
+  # Items each carrying a distinct id: a block list. Its items pair up by id,
+  # whatever was added, moved or deleted around them; an item `back` drops
+  # lacks nothing (a view keeps every item), and is left as shown.
+  defp keyed?([_ | _] = items) do
+    ids = Enum.map(items, &(is_map(&1) && &1[@match_key]))
+    Enum.all?(ids, &(is_binary(&1) and &1 != "")) and Enum.uniq(ids) == ids
+  end
+
+  defp keyed?(_items), do: false
+
+  defp hide_by_id(shown, back, path) do
+    back_by_id =
+      for(%{} = b <- back, id = b[@match_key], is_binary(id), do: {id, b}) |> single()
+
+    shown
+    |> Enum.with_index()
+    |> Enum.map(fn {s, i} ->
+      case Map.fetch(back_by_id, s[@match_key]) do
+        {:ok, b} -> hide(s, b, "#{path}[#{i}]")
+        :error -> {[], s}
+      end
+    end)
+    |> Enum.unzip()
+    |> then(fn {paths, hidden} -> {List.flatten(paths), hidden} end)
+  end
+
+  defp hide_by_position(shown, back, path) do
+    shown
+    |> Enum.zip(back)
+    |> Enum.with_index()
+    |> Enum.map(fn {{s, b}, i} -> hide(s, b, "#{path}[#{i}]") end)
+    |> Enum.unzip()
+    |> then(fn {paths, hidden} -> {List.flatten(paths), hidden} end)
+  end
+
+  # Items with no ids at another length: they cannot pair up, so a key the
+  # shown items hold that no pushed item holds is lacked, and the list cannot
+  # spell as the view without it (it stays as shown).
+  defp unpaired(shown, back, path) do
+    held = for %{} = b <- back, {k, v} <- b, v not in @empty, into: MapSet.new(), do: k
+
+    for {%{} = s, i} <- Enum.with_index(shown),
+        {k, v} <- Enum.sort(s),
+        v not in @empty and k not in Diff.match_keys() and not MapSet.member?(held, k),
+        do: "#{path}[#{i}].#{k}"
+  end
 
   @doc """
   The blocks a push of `pushed` writes over `stored` (`Diff.target/3`, against

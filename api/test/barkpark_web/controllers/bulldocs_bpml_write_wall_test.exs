@@ -346,6 +346,42 @@ defmodule BarkparkWeb.BulldocsBpmlWriteWallTest do
 
   defp heading, do: %{"id" => "h", "type" => "heading", "level" => 2, "text" => "PRIVATE_HEADING"}
 
+  defp private_field!(name) do
+    paper_schema!([
+      %{"name" => "title", "type" => "string"},
+      %{
+        "name" => "blocks",
+        "type" => "array",
+        "of" => [
+          %{
+            "type" => "object",
+            "fields" => [%{"name" => name, "type" => "string", "private" => true}]
+          }
+        ]
+      }
+    ])
+  end
+
+  # A private text field on top-level blocks and on a section's blocks.
+  defp section_private!(private?) do
+    text = %{"name" => "text", "type" => "string", "private" => private?}
+    inner = %{"type" => "object", "fields" => [text]}
+
+    paper_schema!([
+      %{"name" => "title", "type" => "string"},
+      %{
+        "name" => "blocks",
+        "type" => "array",
+        "of" => [
+          %{
+            "type" => "object",
+            "fields" => [text, %{"name" => "blocks", "type" => "array", "of" => [inner]}]
+          }
+        ]
+      }
+    ])
+  end
+
   test "a push whose pull no longer matches the row's view answers 412 (a field made public at the same rev)" do
     nested_private!(true)
     slug = slug("view-changed")
@@ -428,6 +464,112 @@ defmodule BarkparkWeb.BulldocsBpmlWriteWallTest do
 
     assert kept == heading()
     assert Enum.any?(answer["notes"] || [], &(&1 =~ ~s(block "h")))
+  end
+
+  # The schema keeps no history, so no name in the current one says what a
+  # fingerprint-less copy's view hid: a declaration removed since the pull
+  # still hid its field, and a stored key the print spells under another name
+  # is hidden by its stored name.
+  test "without a fingerprint, a private block field whose declaration is removed between pull and push keeps its stored text" do
+    nested_private!(true)
+    slug = slug("no-fingerprint-removed")
+    paper!(slug, [heading(), plain()])
+    {bpml, rev} = pull(slug)
+    assert bpml =~ ~s(<h2 id="h"></h2>)
+
+    paper_schema!([
+      %{"name" => "title", "type" => "string"},
+      %{"name" => "blocks", "type" => "array"}
+    ])
+
+    answer =
+      sync(slug, String.replace(bpml, "Plain.", "Plain, edited."), rev) |> json_response(200)
+
+    assert [kept, %{"id" => "p1", "content" => [%{"value" => "Plain, edited."}]}] =
+             stored_blocks(slug)
+
+    assert kept == heading()
+    assert Enum.any?(answer["notes"] || [], &(&1 =~ ~s(block "h")))
+
+    edited = String.replace(answer["bpml"], "Plain, edited.", "Plain, again.")
+    stale = String.replace(edited, ~s(<h2 id="h">PRIVATE_HEADING</h2>), ~s(<h3 id="h"></h3>))
+
+    assert json_response(sync(slug, stale, answer["rev"]), 412)["error"]["message"] =~
+             ~s(block "h")
+
+    assert [^kept, %{"content" => [%{"value" => "Plain, edited."}]}] = stored_blocks(slug)
+  end
+
+  test "without a fingerprint, a private stored key the print spells under another name keeps its stored bytes" do
+    private_field!("content")
+    slug = slug("no-fingerprint-respelled")
+    held = %{"id" => "h", "type" => "heading", "level" => 2, "content" => [t("PRIVATE_HEADING")]}
+    paper!(slug, [held, %{"id" => "q", "type" => "quote", "text" => "Quoted."}])
+    {bpml, rev} = pull(slug)
+    assert bpml =~ ~s(<h2 id="h"></h2>)
+
+    private_field!("unrelated")
+    json_response(sync(slug, String.replace(bpml, "Quoted.", "Quoted, edited."), rev), 200)
+
+    assert [^held, %{"id" => "q", "content" => [%{"value" => "Quoted, edited."}]}] =
+             stored_blocks(slug)
+  end
+
+  test "without a fingerprint, a sibling added beside a nested block the view hid part of is refused, and the block keeps its text" do
+    section_private!(true)
+    slug = slug("no-fingerprint-sibling")
+
+    section = %{
+      "id" => "s",
+      "type" => "section",
+      "blocks" => [heading(), %{"id" => "sp", "type" => "paragraph", "content" => [t("Inside.")]}]
+    }
+
+    paper!(slug, [section, plain()])
+    {bpml, rev} = pull(slug)
+    assert bpml =~ ~s(<h2 id="h"></h2>)
+    before = Repo.get!(Barkpark.Content.Document, Content.get_paper(slug).id).content
+
+    section_private!(false)
+
+    added =
+      String.replace(
+        bpml,
+        ~s(<p id="sp">Inside.</p>),
+        ~s(<p id="sp">Inside.</p>\n<p id="sn">Added.</p>)
+      )
+
+    assert added != bpml
+    body = json_response(sync(slug, added, rev), 412)
+
+    assert body["error"]["code"] == "precondition_failed"
+    assert body["error"]["message"] =~ ~s(block "s")
+    assert body["error"]["message"] =~ "blocks[0].blocks[0].text"
+    assert Repo.get!(Barkpark.Content.Document, Content.get_paper(slug).id).content == before
+  end
+
+  test "without a fingerprint, deleting a block field another schema branch declares by the same name is written" do
+    paper_schema!([
+      %{"name" => "title", "type" => "string"},
+      %{
+        "name" => "meta",
+        "type" => "object",
+        "fields" => [%{"name" => "text", "type" => "string", "private" => true}]
+      },
+      %{"name" => "blocks", "type" => "array"}
+    ])
+
+    slug = slug("no-fingerprint-delete")
+    paper!(slug, [heading(), plain()])
+    {bpml, rev} = pull(slug)
+    assert bpml =~ ~s(<h2 id="h">PRIVATE_HEADING</h2>)
+
+    deleted = String.replace(bpml, ~s(<h2 id="h">PRIVATE_HEADING</h2>), ~s(<h2 id="h"></h2>))
+    answer = sync(slug, deleted, rev) |> json_response(200)
+
+    assert [%{"id" => "h"} = h, _] = stored_blocks(slug)
+    assert h["text"] in [nil, ""]
+    refute Enum.any?(answer["notes"] || [], &(&1 =~ ~s(block "h")))
   end
 
   # ── what an answer may carry, and what the write keeps ─────────────────────
