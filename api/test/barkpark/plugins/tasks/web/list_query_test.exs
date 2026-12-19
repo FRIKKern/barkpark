@@ -155,9 +155,26 @@ defmodule Barkpark.Plugins.Tasks.Web.ListQueryTest do
       assert %{capped?: true, page: 4, pages: 4, rows: rows} = search.("4")
       assert length(rows) == 50
 
-      # A page past the last row is clamped to the last one.
-      assert %{capped?: true, page: 4, pages: 4, rows: rows} = search.("40")
-      assert hd(rows).doc_id == "lq-task-500"
+      # A page past the last row is clamped to the page holding row 121, the
+      # last row the count saw, and still counts nothing past the cap.
+      {deep, statements} = capture(fn -> search.("40") end)
+      counts = Enum.filter(statements, fn {sql, _} -> sql =~ "count(" end)
+      assert counts != []
+
+      for {sql, params} <- counts do
+        assert sql =~ "LIMIT" and 121 in params, "uncapped count: " <> sql
+      end
+
+      assert %{capped?: true, total: 120, page: 3, pages: 4, rows: rows} = deep
+      assert rows == search.("3").rows
+    end
+
+    test "the cap is a bound, not a threshold: exactly cap rows count exactly" do
+      assert %{total: 200, capped?: false, page: 1, pages: 4} =
+               ListQuery.page(filters(%{"q" => "quokka"}), opts(count_cap: 200))
+
+      assert %{total: 199, capped?: true, page: 1, pages: 2} =
+               ListQuery.page(filters(%{"q" => "quokka"}), opts(count_cap: 199))
     end
 
     test "under the cap the count is exact, and the default cap is 1,000" do

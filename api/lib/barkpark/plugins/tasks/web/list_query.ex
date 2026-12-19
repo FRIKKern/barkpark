@@ -9,8 +9,9 @@ defmodule Barkpark.Plugins.Tasks.Web.ListQuery do
 
   The count stops at `count_cap/0` rows. Past that the page reports
   `capped?: true`, the total is shown as "1,000+", and paging reads one row
-  past the page to know whether a next page exists. Only a page asked for past
-  the last row pays for a full count, to find the last page.
+  past the page to know whether a next page exists. No read counts past the
+  cap: a page asked for past the last row is clamped to the page that holds
+  row `cap + 1`, the last row the count saw.
 
   ## Scope
 
@@ -153,7 +154,9 @@ defmodule Barkpark.Plugins.Tasks.Web.ListQuery do
 
   Returns `%{rows, total, page, pages, capped?}`; a page past the end is
   clamped to the last one. With `capped?: true` the total is the cap, and
-  `pages` is the page after this one when more rows follow, else this one.
+  `pages` is the page after this one when more rows follow, else this one. A
+  capped page past the end is clamped to the page holding row `cap + 1`
+  instead, since the last page is not known without a full count.
   """
   @spec page(filters(), keyword()) :: %{
           rows: [map()],
@@ -229,15 +232,15 @@ defmodule Barkpark.Plugins.Tasks.Web.ListQuery do
   end
 
   # One row past the page says whether a next page exists. A page past the
-  # last row (a hand-typed URL) is the one case that counts every match.
+  # last row (a hand-typed URL) is clamped to the page holding row `cap + 1`:
+  # the count saw that row, so the page has rows, and nothing counts every match.
   defp capped_page(matched, filters, cap) do
     rows = page_rows(matched, filters, filters.page, @page_size + 1)
+    seen_page = ceil((cap + 1) / @page_size)
 
     cond do
-      rows == [] and filters.page > 1 ->
-        total = Repo.aggregate(matched, :count)
-        {docs, _total, page, pages, _capped?} = exact_page(matched, filters, total)
-        {docs, cap, page, pages, true}
+      rows == [] and filters.page > seen_page ->
+        capped_page(matched, %{filters | page: seen_page}, cap)
 
       length(rows) > @page_size ->
         {Enum.take(rows, @page_size), cap, filters.page, filters.page + 1, true}
