@@ -253,6 +253,16 @@ defmodule BarkparkWeb.Studio.ArrayOfOnePlainMemberTest do
       stored(c, c.junk)
     end
 
+    # The old form as the page posts it, with no row of the form drawn
+    # since (`render_change/2` on the form adds those).
+    defp stale(view, c, id, params) do
+      render(view)
+      mark = BarkparkWeb.Studio.StudioLive.PostIdentity.value(@dataset, c.type, id)
+
+      params = Map.merge(params, %{"_target" => ["doc", "title"], "_bp_doc" => mark})
+      render_change(view, "autosave", params)
+    end
+
     test "the kept row moved: it is still in the list", c do
       view = studio(c, c.junk)
       remote(c, ["b", @junk])
@@ -298,6 +308,56 @@ defmodule BarkparkWeb.Studio.ArrayOfOnePlainMemberTest do
         assert tags == @theirs
         assert Enum.uniq(tags) == tags
       end
+    end
+
+    # #26260 R2: B put "z" after the kept row, so it stayed at index 0 and
+    # only the page's shorter list told the post was old. Read by index it
+    # lost "z", or (folded into an object's list) wrote "b" twice.
+    test "B inserted a string after the kept row: B's rows kept", c do
+      view = studio(c, c.junk)
+      remote(c, [@junk, "z", "b"])
+
+      stale(view, c, c.junk, %{
+        "doc" => %{
+          "title" => "Typed",
+          "tags" => %{"0" => %{"_json" => Jason.encode!(@junk)}, "1" => "b"}
+        }
+      })
+
+      assert stored(c, c.junk) == {"Typed", [@junk, "z", "b"]}
+    end
+
+    test "in an object's list, B inserted a string after the kept row: B's rows kept", c do
+      kept = %{"_key" => "in1", "_type" => "text"}
+      id = "aop-box-#{System.unique_integer([:positive])}"
+
+      notes = fn rows ->
+        %{"doc_id" => id, "title" => "Here", "content" => %{"box" => %{"notes" => rows}}}
+      end
+
+      {:ok, _} = Content.create_document(c.type, notes.([kept, "b"]), @dataset)
+      view = studio(c, id)
+      {:ok, _} = Content.upsert_document(c.type, notes.([kept, "z", "b"]), @dataset)
+
+      stale(view, c, id, %{
+        "doc" => %{"title" => "Typed"},
+        "doc[box].notes[0][_json]" => Jason.encode!(kept),
+        "doc[box].notes[1]" => "b"
+      })
+
+      {doc, _draft?, _published?} = Content.fetch_doc_with_draft(c.type, id, @dataset)
+      assert doc.title == "Typed"
+      assert doc.content["box"]["notes"] == [kept, "z", "b"]
+    end
+
+    # #26260 R2: B moved the kept row and changed it. Matched by its `_key`,
+    # the post is still an old one: no row twice.
+    test "B moved the kept row and changed it: B's rows kept", c do
+      view = studio(c, c.junk)
+      theirs = [%{"_key" => "kx", "_type" => "string"}, "b", Map.put(@junk, "note", "remote")]
+      remote(c, theirs)
+
+      assert old_form(view, c) == {"Typed", theirs}
     end
   end
 end
