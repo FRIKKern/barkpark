@@ -1,31 +1,55 @@
 package pdrender
 
 import (
+	"encoding/json"
 	"fmt"
+	"os"
 	"strings"
 	"testing"
 
 	"github.com/charmbracelet/lipgloss"
 )
 
-func TestSanitizeURLC1Controls(t *testing.T) {
-	for r := rune(0x80); r <= 0x9f; r++ {
-		t.Run(fmt.Sprintf("U+%04X", r), func(t *testing.T) {
-			c := string(r)
-			for raw, want := range map[string]string{
-				"https://example.com/a" + c + "b\u00a0世界☕": "https://example.com/ab\u00a0世界☕",
-				"/docs/a" + c + "b":            "/docs/ab",
-				"/" + c + "/evil.example":      "",
-				"/" + c + "\\evil.example":     "",
-				"jav" + c + "ascript:alert(1)": "",
-				"da" + c + "ta:text/html,bad":  "",
-				c:                              "",
-			} {
-				if got := sanitizeURL(raw); got != want {
-					t.Errorf("sanitizeURL(%q) = %q, want %q", raw, got, want)
-				}
-			}
-		})
+// safeURLCases is the pack's URL allowlist, one row per href: out is the URL a
+// renderer writes, or null when it refuses (sanitizeURL returns ""). The rows
+// live once, there; Render.Util.safe_url/1's test and the editor's read them too.
+const safeURLCases = "../../api/priv/portable_doc/spec/safe-url.cases.json"
+
+// TestSanitizeURLPackCases checks sanitizeURL against every row of the pack's
+// safe-url cases. A non-string href reaches sanitizeURL through attrStr, the way
+// every caller reads one, so those rows run through it as well.
+func TestSanitizeURLPackCases(t *testing.T) {
+	raw, err := os.ReadFile(safeURLCases)
+	if err != nil {
+		t.Fatalf("read the pack's safe-url cases: %v", err)
+	}
+	var pack struct {
+		Cases []struct {
+			Group string  `json:"group"`
+			Href  any     `json:"href"`
+			Out   *string `json:"out"`
+		} `json:"cases"`
+	}
+	if err := json.Unmarshal(raw, &pack); err != nil {
+		t.Fatalf("parse %s: %v", safeURLCases, err)
+	}
+	kept, refused := 0, 0
+	for i, c := range pack.Cases {
+		want := ""
+		if c.Out != nil {
+			want = *c.Out
+			kept++
+		} else {
+			refused++
+		}
+		in := attrStr(map[string]any{"href": c.Href}, "href")
+		if got := sanitizeURL(in); got != want {
+			t.Errorf("row %d (%s): sanitizeURL(%q) = %q, want %q", i+1, c.Group, in, got, want)
+		}
+	}
+	// A file that lost its rows, or its kept or refused half, would pass every row and prove nothing.
+	if kept == 0 || refused == 0 {
+		t.Fatalf("%s holds %d kept and %d refused rows; it needs both", safeURLCases, kept, refused)
 	}
 }
 
@@ -45,82 +69,6 @@ func TestLinkC1ControlsCannotEscapeOSC8Framing(t *testing.T) {
 			want := "\x1b]8;;https://example.com/ab\x1b\\go世界\x1b]8;;\x1b\\"
 			if out != want {
 				t.Errorf("OSC 8 framing or sanitized content differs: got %q, want %q", out, want)
-			}
-		})
-	}
-}
-
-// TestSanitizeURL checks control runes (C0, DEL, and C1) are dropped while all valid
-// printable/UTF-8 runes pass through unchanged.
-func TestSanitizeURL(t *testing.T) {
-	cases := []struct {
-		name string
-		in   string
-		want string
-	}{
-		{"clean untouched", "https://example.com/a?b=1#c", "https://example.com/a?b=1#c"},
-		{"esc stripped", "https://x\x1bevil.com", "https://xevil.com"},
-		{"st stripped", "https://x\x1b\\evil.com", "https://x\\evil.com"},
-		{"bel stripped", "https://x\x07evil.com", "https://xevil.com"},
-		{"newline stripped", "https://x\nevil.com", "https://xevil.com"},
-		{"del stripped", "https://x\x7fevil.com", "https://xevil.com"},
-		{"csi stripped", "https://x\x1b[31mevil.com", "https://x[31mevil.com"},
-		{"tab stripped", "a\tb", "ab"},
-		{"unicode kept", "https://exämple.com/☕", "https://exämple.com/☕"},
-		{"C1 upper boundary excluded", "/a\u00a0世界", "/a\u00a0世界"},
-		{"empty", "", ""},
-	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			if got := sanitizeURL(c.in); got != c.want {
-				t.Errorf("sanitizeURL(%q) = %q, want %q", c.in, got, c.want)
-			}
-		})
-	}
-}
-
-// TestSanitizeURLScheme checks the scheme allowlist ported from the Elixir twin
-// (portable_doc/render/util.ex safe_url): dangerous schemes a terminal would
-// hand to the OS open handler are dropped, while http/https/mailto/tel and
-// schemeless relative URLs survive byte-for-byte.
-func TestSanitizeURLScheme(t *testing.T) {
-	dropped := []struct {
-		name string
-		in   string
-	}{
-		{"javascript", "javascript:alert(1)"},
-		{"file", "file:///etc/passwd"},
-		{"data", "data:text/html,<script>"},
-		{"tab-javascript bypass", "\tjavascript:alert(1)"},
-		{"protocol-relative", "//evil.com"},
-		{"protocol-relative backslash", "/\\evil.com"},
-		{"custom scheme", "vscode://x"},
-	}
-	for _, c := range dropped {
-		t.Run("drop/"+c.name, func(t *testing.T) {
-			if got := sanitizeURL(c.in); got != "" {
-				t.Errorf("sanitizeURL(%q) = %q, want \"\" (dropped)", c.in, got)
-			}
-		})
-	}
-
-	kept := []struct {
-		name string
-		in   string
-		want string
-	}{
-		{"https", "https://x", "https://x"},
-		{"http", "http://x", "http://x"},
-		{"mailto", "mailto:a@b", "mailto:a@b"},
-		{"tel", "tel:+1", "tel:+1"},
-		{"relative path", "/papers/x", "/papers/x"},
-		{"anchor", "#anchor", "#anchor"},
-		{"uppercase scheme", "HTTPS://x", "HTTPS://x"},
-	}
-	for _, c := range kept {
-		t.Run("keep/"+c.name, func(t *testing.T) {
-			if got := sanitizeURL(c.in); got != c.want {
-				t.Errorf("sanitizeURL(%q) = %q, want %q", c.in, got, c.want)
 			}
 		})
 	}

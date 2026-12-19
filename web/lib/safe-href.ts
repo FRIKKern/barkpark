@@ -8,8 +8,9 @@
  * protocol-relative `//host` and its backslash form `/\host`, which browsers
  * normalize to `//host`) is dropped.
  *
- * ASCII tab / LF / CR are removed from the WHOLE string first, not just its
- * head: the WHATWG URL parser deletes exactly those three bytes — anywhere —
+ * Every C0 control, DEL and C1 control (U+0000-U+001F, U+007F-U+009F) is
+ * removed from the WHOLE string first, not just its head, as the pack's
+ * spec/safe-url.cases.json says. That covers ASCII tab / LF / CR: the WHATWG URL parser deletes exactly those three bytes — anywhere —
  * before it parses, so `/<TAB>/host` is the protocol-relative `//host` by the
  * time a browser sees it. A leading-only strip followed by a position-1 test
  * looks right and lets that straight through. The cleaned string is what is
@@ -25,10 +26,11 @@
 const SCHEME = /^[a-z][a-z0-9+.-]*:/i;
 const SAFE_SCHEMES = new Set(["http:", "https:", "mailto:", "tel:"]);
 
-/** The three bytes the WHATWG URL parser deletes from a URL, anywhere in it,
- * before parsing — measured across 0x00-0x20, only these collapse. Twin of
- * `URL_STRIPPED` in `js/packages/react/src/inline.tsx`. */
-const URL_STRIPPED = /[\t\n\r]/g;
+/** C0, DEL and C1 controls, the set `Render.Util.safe_url/1` removes. It holds
+ * tab / LF / CR, the three bytes the WHATWG URL parser deletes from a URL,
+ * anywhere in it, before parsing. Twin of `URL_STRIPPED` in
+ * `js/packages/react/src/inline.tsx`. */
+const URL_STRIPPED = /[\u0000-\u001f\u007f-\u009f]/g;
 
 export function safeHref(raw: unknown): string | undefined {
   if (typeof raw !== "string") return undefined;

@@ -46,13 +46,13 @@ export const escapeAttr = escapeHtml
 const ALLOWED_SCHEME = /^(?:https?|mailto|tel):/i
 const IN_DOC = /^(#|\?|\.\/|\.\.\/)/
 
-/** ASCII tab (0x09), LF (0x0A) and CR (0x0D): the three bytes the WHATWG URL
- * parser DELETES from a URL — anywhere in the string — BEFORE it parses it.
- * Probed across 0x00-0x20 with `new URL(raw, base)`: exactly these three
- * collapse; every other C0 byte is percent-encoded into the path instead. They
- * must therefore be removed GLOBALLY before any structural test, or the string
- * the guard inspects is not the string the browser resolves. */
-const URL_STRIPPED = /[\t\n\r]/g
+/** Every C0 control, DEL and C1 control (U+0000-U+001F, U+007F-U+009F): the set
+ * Render.Util.safe_url/1 removes, per the pack's spec/safe-url.cases.json. It
+ * covers tab (0x09), LF (0x0A) and CR (0x0D), the three bytes the WHATWG URL
+ * parser DELETES from a URL — anywhere in the string — BEFORE it parses it, so
+ * they must be removed GLOBALLY before any structural test, or the string the
+ * guard inspects is not the string the browser resolves. */
+const URL_STRIPPED = /[\u0000-\u001f\u007f-\u009f]/g
 
 /** Return the URL attribute-escaped if safe to emit, else `#` — a faithful port
  * of `Render.Util.safe_url/1` (twin of web/lib/safe-href.ts & pdrender sanitizeURL).
@@ -63,10 +63,10 @@ export function safeUrl(href: unknown): string {
   // Remove the URL parser's own deletions FIRST and everywhere, not just at the
   // head: `/<TAB>/evil.example` is not a path segment named "<TAB>", it is the
   // protocol-relative `//evil.example` — a leading-only strip plus a position-1
-  // test never sees it. Then strip leading ASCII control/whitespace (browser
-  // tolerance for `\tjavascript:`). The cleaned string is what gets emitted, so
+  // test never sees it. Then strip leading spaces (browser tolerance for
+  // ` javascript:`). The cleaned string is what gets emitted, so
   // what was CHECKED is what RESOLVES.
-  const trimmed = href.replace(URL_STRIPPED, '').replace(/^[\x00-\x20]+/, '')
+  const trimmed = href.replace(URL_STRIPPED, '').replace(/^ +/, '')
   if (trimmed.startsWith('/')) {
     // Reject protocol-relative `//host` (and `/\host`).
     return /^\/[/\\]/.test(trimmed) ? '#' : escapeAttr(trimmed)

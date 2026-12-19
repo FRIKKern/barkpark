@@ -518,9 +518,12 @@ var allowedURLScheme = map[string]bool{
 // control would otherwise emit raw escapes into the reader's terminal), then
 // (b) enforces a scheme allowlist so a `javascript:`, `file:`, `data:` or other
 // custom-scheme URI can't become a clickable link the OS open handler follows.
-// A URL whose scheme is not http/https/mailto/tel (case-insensitive), or which
-// is protocol-relative (`//host`), is dropped (returns ""). Schemeless URLs
-// (relative paths like `/papers/x`, anchors like `#foo`) pass through unchanged.
+// After the strip and leading spaces, a URL is kept only when it starts with `/`
+// (but not the protocol-relative `//host` or `/\host`), with http:, https:,
+// mailto: or tel: (any case), or with #, ?, ./ or ../; anything else, a bare
+// word like `other-page` included, is dropped (returns ""). That is
+// Render.Util.safe_url/1's rule, and sanitize_url_test.go checks every row of
+// api/priv/portable_doc/spec/safe-url.cases.json against it.
 // Stripping control bytes first also defeats the `\tjavascript:` bypass, since
 // the leading tab is removed before the scheme is read. The OSC 8 spec forbids
 // control chars in the URI, so well-formed allowed URLs are byte-unaffected.
@@ -535,13 +538,22 @@ func sanitizeURL(s string) string {
 	}
 	// Protocol-relative (`//host`, or browser-normalized `/\host`) escapes the
 	// scheme allowlist into an off-site navigation — drop it, per util.ex.
-	if len(s) >= 2 && s[0] == '/' && (s[1] == '/' || s[1] == '\\') {
-		return ""
+	s = strings.TrimLeft(s, " ")
+	if strings.HasPrefix(s, "/") {
+		if len(s) >= 2 && (s[1] == '/' || s[1] == '\\') {
+			return ""
+		}
+		return s
 	}
-	if scheme := urlScheme(s); scheme != "" && !allowedURLScheme[strings.ToLower(scheme)] {
-		return ""
+	if scheme := urlScheme(s); scheme != "" && allowedURLScheme[strings.ToLower(scheme)] {
+		return s
 	}
-	return s
+	for _, p := range []string{"#", "?", "./", "../"} {
+		if strings.HasPrefix(s, p) {
+			return s
+		}
+	}
+	return ""
 }
 
 // urlScheme returns the leading URI scheme — the run before the first ':',

@@ -75,9 +75,10 @@ defmodule Barkpark.PortableDoc.Render.Util do
   forms; `safe_url/1` returned every one of them unchanged.
 
   The strip set is `internal/pdrender/inline.go`'s `isCtrlRune`
-  (`r < 0x20 || (r >= 0x7f && r <= 0x9f)`) exactly — wider than the JS twins'
-  `[\\t\\n\\r]`. C1 removal follows the Go terminal-safety boundary; it does not
-  imply that browsers interpret C1 controls as terminal escapes.
+  (`r < 0x20 || (r >= 0x7f && r <= 0x9f)`) exactly, and the JS twins strip the
+  same set. C1 removal follows the Go terminal-safety boundary; it does not
+  imply that browsers interpret C1 controls as terminal escapes. Every twin's
+  test reads the rows in `priv/portable_doc/spec/safe-url.cases.json`.
   """
   def safe_url(href) when is_binary(href) do
     trimmed =
