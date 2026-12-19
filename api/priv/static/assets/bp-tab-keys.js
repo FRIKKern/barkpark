@@ -51,7 +51,13 @@
   // listbox stays. Back, a pane closed, a save, a presence change, a revision
   // or an inspector of the same document open nothing, so move nothing.
   // A key or a press ends it, and so do OPEN_FOCUS_MS. Until then a patch
-  // that re-draws the form and drops the focus gets it placed again.
+  // that re-draws the form and drops the focus gets it placed again, and the
+  // control the open started from (the desk hands a followed row its focus
+  // back) gives it to the form again. A focus a script puts anywhere else
+  // ends it: that script wanted it there.
+  //
+  // A focus moved away after the Enter or the click, before the server
+  // answered with the new URL, is the user's: the open moves nothing.
   var OPEN_FOCUS_MS = 5000;
   var CONTROL = 'button, a[href], input:not([type="hidden"]), select, textarea, [tabindex]:not([tabindex="-1"])';
   var KEEPS = '[role="dialog"], [role="menu"], [role="listbox"], dialog';
@@ -74,11 +80,13 @@
 
   // `id`: the document the desk opened (its pane's `data-pane` is doc:<id>);
   // none for a page load, which takes the first edit pane's.
-  function openFocus(doc, win, id) {
+  // `from`: the control the open started from (none: the focus it found).
+  function openFocus(doc, win, id, from) {
     var observer = null;
     var timer = null;
     var live = true;
     var opened = id !== undefined && id !== null;
+    if (from === undefined || from === null) from = doc.activeElement;
 
     function pane() {
       var all = doc.querySelectorAll("[data-pane-editing]");
@@ -113,14 +121,14 @@
       doc.removeEventListener("pointerdown", stop, true);
       doc.removeEventListener("focusin", elsewhere, true);
     }
-    // A focus placed elsewhere ends it, when it is one that stays. Inside the
-    // desk a followed row can take the focus back (bp-desk.js) before the
-    // form is in: that one does not stay.
+    // A focus placed elsewhere ends it. Inside the desk a followed row can
+    // take the focus back (bp-desk.js, a re-drawn row with the same href)
+    // before the form is in: that one does not stay.
     function elsewhere(e) {
       var at = pane();
       if (e.target === formStart(at)) return;
-      if (!opened || keeps(e.target, at)) stop();
-      else win.setTimeout(place, 0);
+      if (opened && !keeps(e.target, at) && same(e.target, from)) win.setTimeout(place, 0);
+      else stop();
     }
 
     doc.addEventListener("keydown", stop, true);
@@ -135,34 +143,72 @@
     return stop;
   }
 
+  // The control the focus left from is the same one when it is that element,
+  // or a link re-drawn with its href.
+  function same(a, b) {
+    if (!a || !b) return false;
+    if (a === b) return true;
+    var href = a.getAttribute && a.getAttribute("href");
+    return href !== null && href !== undefined && !!b.getAttribute && href === b.getAttribute("href");
+  }
+
+  function segId(seg) {
+    var raw = seg.split("|")[0].split(",")[0];
+    try {
+      return decodeURIComponent(raw);
+    } catch (_e) {
+      return raw;
+    }
+  }
+
   // The document a desk URL change opened: the id its last pane names, when
-  // the URL before named another (or nothing) there. A shorter URL (a pane
-  // closed), the same document with other parameters (a revision, an
-  // inspector) or a list open nothing.
+  // the URL before named another (or nothing) there, or the same one with one
+  // more split pane (`|`, Split pane right: the editor moves to the new pane).
+  // A shorter URL (a pane closed), a split pane closed, the same document with
+  // other parameters (a revision, an inspector) or a list open nothing.
   function openedBy(was, now) {
-    var id = function (seg) {
-      if (seg === undefined) return null;
-      try {
-        return decodeURIComponent(seg.split(",")[0]);
-      } catch (_e) {
-        return seg.split(",")[0];
-      }
-    };
     var before = String(was || "").split("/").pop().split(";");
     var after = String(now || "").split("/").pop().split(";");
     if (after.length < 2) return null;
-    var last = id(after[after.length - 1]);
-    return last && last !== id(before[after.length - 1]) ? last : null;
+    var seg = after[after.length - 1];
+    var prev = before[after.length - 1];
+    var last = segId(seg);
+    if (!last) return null;
+    if (prev === undefined || last !== segId(prev)) return last;
+    return seg.split("|").length > prev.split("|").length ? last : null;
   }
+
+  // A singleton on the root opens as a one-part URL (`/_desk/settings`), as a
+  // list does: the part, when it changed. Only a doc pane it draws with that
+  // id takes the focus, so a list opened this way moves nothing.
+  function soleOpened(was, now) {
+    var before = String(was || "").split("/").pop().split(";");
+    var after = String(now || "").split("/").pop().split(";");
+    if (after.length !== 1 || !after[0]) return null;
+    var sole = segId(after[0]);
+    return sole && sole !== segId(before[0]) ? sole : null;
+  }
+
+  // What held the focus at the user's last Enter or click: the open that
+  // follows starts from it.
+  var acted = null;
+  document.addEventListener("keydown", function (e) {
+    if (e.key === "Enter") acted = document.activeElement;
+  }, true);
+  document.addEventListener("click", function () {
+    acted = document.activeElement;
+  }, true);
 
   var current = null;
   var path = window.location.pathname;
-  function arm(id) {
+  function arm(id, from) {
     if (current) current();
-    current = openFocus(document, window, id);
+    current = openFocus(document, window, id, from);
   }
   window.addEventListener("phx:navigate", function (e) {
     var d = (e && e.detail) || {};
+    var from = acted;
+    acted = null;
     var was = path;
     try {
       path = new URL(d.href || window.location.href, window.location.href).pathname;
@@ -171,8 +217,17 @@
     }
     // Back moves nothing (its own focus rule); Forward opens as a click does.
     if (d.pop && d.direction !== "forward") return;
-    var id = openedBy(was, path);
-    if (id) arm(id);
+    var id = openedBy(was, path) || soleOpened(was, path);
+    if (!id) return;
+    var a = document.activeElement;
+    var free = !a || a === document.body || a === document.documentElement;
+    // The user moved the focus on before the server answered: it stays.
+    if (from && !free && !same(a, from)) {
+      if (current) current();
+      current = null;
+      return;
+    }
+    arm(id, from);
   });
 
   if (document.readyState === "loading") {
@@ -181,5 +236,5 @@
     arm();
   }
 
-  window.BarkparkTabKeys = { target: target, openFocus: openFocus, openedBy: openedBy, formStart: formStart };
+  window.BarkparkTabKeys = { target: target, openFocus: openFocus, openedBy: openedBy, soleOpened: soleOpened, formStart: formStart };
 })();

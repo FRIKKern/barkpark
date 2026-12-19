@@ -15,7 +15,7 @@ import { JSDOM } from "./jsdom.mjs";
 const BASE = "http://localhost/w/default/p/default/d/e2e/studio/_desk";
 const dom = new JSDOM("<!doctype html><html><body></body></html>", { url: `${BASE}/post` });
 const { window } = dom;
-for (const name of ["document", "Element", "Event", "CustomEvent", "KeyboardEvent", "HTMLElement", "Node"]) {
+for (const name of ["document", "Element", "Event", "CustomEvent", "KeyboardEvent", "MouseEvent", "HTMLElement", "Node"]) {
   globalThis[name] = window[name];
 }
 globalThis.window = window;
@@ -259,6 +259,115 @@ await check("a press before the editor is in ends it", async () => {
   slot().innerHTML = groups("post-02");
   await tick();
   assert.equal(active(), "row-02");
+});
+
+// task-c514d01cffb2de98 (#27021): the user and scripts keep a focus they moved.
+const enter = (el) => el.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+// LiveView takes a patch link's click; jsdom would try to load its href.
+document.addEventListener("click", (e) => e.preventDefault());
+const click = (el) => el.dispatchEvent(new window.MouseEvent("click", { bubbles: true, cancelable: true }));
+
+await check("a focus moved away after the Enter, before the server answered, is not pulled back", async () => {
+  start("post");
+  document.getElementById("row-02").focus();
+  enter(document.getElementById("row-02"));
+  document.getElementById("row-03").focus(); // a Tab on while the patch is out
+  navigate("post;post-02");
+  slot().innerHTML = groups("post-02");
+  await tick();
+  assert.equal(active(), "row-03");
+});
+
+await check("a focus moved away after the click, before the server answered, is not pulled back", async () => {
+  start("post");
+  slot().innerHTML = groups("post-02");
+  document.getElementById("row-02").focus();
+  click(document.getElementById("row-02"));
+  document.getElementById("row-03").focus();
+  navigate("post;post-02");
+  await tick();
+  assert.equal(active(), "row-03");
+});
+
+await check("the row Entered, re-drawn before the answer, still opens", async () => {
+  start("post");
+  document.getElementById("row-02").focus();
+  enter(document.getElementById("row-02"));
+  document.body.innerHTML = list();
+  document.getElementById("row-02").focus(); // the same href, a new element
+  navigate("post;post-02");
+  slot().innerHTML = groups("post-02");
+  await tick();
+  assert.equal(active(), "all-post-02");
+});
+
+await check("a script that moves the focus before the editor is in ends the attempt", async () => {
+  start("post");
+  document.getElementById("row-02").focus();
+  click(document.getElementById("row-02"));
+  navigate("post;post-02");
+  document.getElementById("row-03").focus(); // no key, no press: a script
+  await tick();
+  slot().innerHTML = groups("post-02");
+  await tick();
+  await tick();
+  assert.equal(active(), "row-03");
+});
+
+await check("a script that moves the focus off the form inside the window keeps it there", async () => {
+  start("post");
+  document.getElementById("row-02").focus();
+  navigate("post;post-02");
+  slot().innerHTML = groups("post-02");
+  await tick();
+  assert.equal(active(), "all-post-02");
+  document.getElementById("row-03").focus();
+  await tick();
+  await tick();
+  assert.equal(active(), "row-03");
+});
+
+await check("Split pane right: the new pane's form takes the focus", async () => {
+  start("post;post-02");
+  slot().innerHTML =
+    `<section data-pane-index="2" data-pane-kind="doc" data-pane="doc:post-02">` +
+    `<a id="split" href="/post;post-02|">Split pane right</a></section>`;
+  document.getElementById("split").focus();
+  click(document.getElementById("split"));
+  navigate("post;post-02|,view=editor");
+  slot().insertAdjacentHTML("beforeend", groups("post-02"));
+  await tick();
+  assert.equal(active(), "all-post-02");
+});
+
+await check("a singleton on the root (a one-part URL) takes the focus into its form", async () => {
+  start("post");
+  document.getElementById("row-02").focus();
+  navigate("settings");
+  slot().innerHTML = plain("settings");
+  await tick();
+  assert.equal(active(), "actions-name-settings");
+});
+
+await check("a list opened by a one-part URL moves nothing", async () => {
+  start("post");
+  document.getElementById("row-02").focus();
+  navigate("author");
+  slot().innerHTML = groups("post-02");
+  await tick();
+  assert.equal(active(), "row-02");
+});
+
+await check("openedBy and soleOpened: a split pane added opens, one closed does not; a one-part URL", () => {
+  assert.equal(openedBy("/_desk/post;post-02", "/_desk/post;post-02|,view=editor"), "post-02", "Split pane right");
+  assert.equal(openedBy("/_desk/post;post-02|,view=editor", "/_desk/post;post-02"), null, "Close split pane");
+  assert.equal(openedBy("/_desk/post;post-02|", "/_desk/post;post-02|,inspect=on"), null, "an inspector in the split");
+  const { soleOpened } = window.BarkparkTabKeys;
+  assert.equal(typeof soleOpened, "function", "bp-tab-keys.js exports soleOpened");
+  assert.equal(soleOpened("/_desk", "/_desk/settings"), "settings");
+  assert.equal(soleOpened("/_desk/post;post-02", "/_desk/settings"), "settings");
+  assert.equal(soleOpened("/_desk/post;post-02", "/_desk/post"), null, "a pane closed");
+  assert.equal(soleOpened("/_desk/post", "/_desk/post;post-02"), null, "two parts: openedBy's");
 });
 
 await check("openedBy: the last pane's document when the URL before named another there", () => {
