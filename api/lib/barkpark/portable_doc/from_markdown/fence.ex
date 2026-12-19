@@ -33,13 +33,16 @@ defmodule Barkpark.PortableDoc.FromMarkdown.Fence do
   )
 
   # A byline or an ingress is masthead text and may hold nothing else: these
-  # keys only, a byline's `items` only strings, an ingress's `content` only
-  # text, code, links and style marks. So no `binding`, no field-ref, valueref,
-  # blockref, wikilink or tag, and no block or object where text goes.
+  # keys only, `id`, `text` and `role` strings, `bleed` and `locked` booleans,
+  # a byline's `items` only strings, an ingress's `content` only text, code,
+  # links and style marks. So no `binding`, no field-ref, valueref, blockref,
+  # wikilink or tag, and no block or object where text goes.
   @plain_keys %{
     "byline" => ~w(type id text items role bleed locked),
     "ingress" => ~w(type id text content role bleed locked)
   }
+  @string_keys ~w(id text role)
+  @boolean_keys ~w(bleed locked)
 
   @style_marks for {name, %{"x-kind" => "style"}} <- Barkpark.PortableDoc.Spec.Marks.definitions(),
                    do: name
@@ -79,7 +82,7 @@ defmodule Barkpark.PortableDoc.FromMarkdown.Fence do
 
   # A block of an allowed type whose nested blocks are all allowed too.
   defp allowed_block?(%{"type" => type} = block) when type in @allowed_types,
-    do: plain_text_block?(block) and Enum.all?(nested_blocks(block), &allowed_block?/1)
+    do: Enum.all?(nested_blocks(block), &allowed_block?/1)
 
   defp allowed_block?(_), do: false
 
@@ -98,16 +101,21 @@ defmodule Barkpark.PortableDoc.FromMarkdown.Fence do
 
   @doc """
   Whether a block passes the plain-text rule a fenced `byline` or `ingress`
-  must meet: only its own display keys, a byline's `items` only strings, an
+  must meet: only its own display keys, `id`, `text` and `role` strings,
+  `bleed` and `locked` booleans, a byline's `items` only strings, an
   ingress's `content` only `text` and `code` nodes, `link` nodes and style
   wrappers around such nodes, with style and `link` marks only. Every other
   type passes; the rest of `splice/2` checks it.
   """
   def plain_text_block?(%{"type" => type} = block) when is_map_key(@plain_keys, type) do
-    Enum.all?(Map.keys(block), &(&1 in @plain_keys[type])) and plain_text_body?(block)
+    Enum.all?(block, &plain_field?(&1, @plain_keys[type])) and plain_text_body?(block)
   end
 
   def plain_text_block?(_block), do: true
+
+  defp plain_field?({key, value}, _keys) when key in @string_keys, do: is_binary(value)
+  defp plain_field?({key, value}, _keys) when key in @boolean_keys, do: is_boolean(value)
+  defp plain_field?({key, _value}, keys), do: key in keys
 
   defp plain_text_body?(%{"type" => "byline"} = block) do
     items = Map.get(block, "items", [])
@@ -154,12 +162,16 @@ defmodule Barkpark.PortableDoc.FromMarkdown.Fence do
   defp map_of(_), do: %{}
 
   # Every non-blank block id in the fence, or :error when an `href` in it is
-  # unsafe. Iterative; Validate has already capped the depth.
+  # unsafe or a byline or ingress in it fails the plain-text rule. It walks
+  # every map value and list element, so a byline or ingress anywhere in the
+  # payload is checked, not only where the schema puts blocks. Iterative;
+  # Validate has already capped the depth.
   defp scan([], ids), do: {:ok, ids}
 
   defp scan([value | rest], ids) when is_map(value) or is_list(value) do
-    if is_map(value) and Map.has_key?(value, "href") and
-         Url.safe(value["href"]) != value["href"] do
+    if is_map(value) and
+         ((Map.has_key?(value, "href") and Url.safe(value["href"]) != value["href"]) or
+            not plain_text_block?(value)) do
       :error
     else
       children = if is_map(value), do: Map.values(value), else: value

@@ -233,4 +233,87 @@ defmodule Barkpark.PortableDoc.FromMarkdownFenceMastheadTest do
       end
     end
   end
+
+  # A scalar field of the wrong kind: the rule refuses it on its own, without
+  # leaning on Validate.
+  @wrong_scalars [
+    {"byline text a field-ref", %{"type" => "byline", "text" => @field_ref}},
+    {"byline text a block list", %{"type" => "byline", "text" => [para("x")]}},
+    {"byline text a number", %{"type" => "byline", "text" => 1}},
+    {"byline text nil", %{"type" => "byline", "text" => nil}},
+    {"byline role a map", %{"type" => "byline", "text" => "J", "role" => %{"field" => "a"}}},
+    {"byline id a list", %{"type" => "byline", "text" => "J", "id" => ["b1"]}},
+    {"byline bleed a string", %{"type" => "byline", "text" => "J", "bleed" => "true"}},
+    {"byline locked nil", %{"type" => "byline", "text" => "J", "locked" => nil}},
+    {"ingress text a field-ref", %{"type" => "ingress", "text" => @field_ref}},
+    {"ingress text a block", %{"type" => "ingress", "text" => para("x")}},
+    {"ingress role true", %{"type" => "ingress", "content" => [t("x")], "role" => true}},
+    {"ingress id a number", %{"type" => "ingress", "content" => [t("x")], "id" => 7}},
+    {"ingress bleed a map", %{"type" => "ingress", "content" => [t("x")], "bleed" => %{}}},
+    {"ingress locked a number", %{"type" => "ingress", "content" => [t("x")], "locked" => 1}}
+  ]
+
+  describe "a fenced byline or ingress with a field of the wrong kind" do
+    for {name, block} <- @wrong_scalars do
+      @block block
+      test "#{name} fails the plain-text rule and stays a code block" do
+        refute Fence.plain_text_block?(@block)
+
+        for wrapped <- [@block, in_callout(@block), in_list(@block)] do
+          source = Jason.encode!([wrapped])
+          assert Fence.splice(source, MapSet.new()) == :error, source
+          assert FromMarkdown.blocks(fence([wrapped])) == [%{"type" => "code", "value" => source}]
+        end
+      end
+    end
+  end
+
+  # Where the schema puts no blocks: an undeclared key on a block or a list
+  # item, a nested map or list in it. The fence walks the whole payload.
+  @bad_byline %{"type" => "byline", "items" => ["J"], "binding" => %{"field" => "author"}}
+  @bad_ingress %{"type" => "ingress", "content" => [para("x")]}
+
+  defp hiding_places(block) do
+    [
+      %{"type" => "paragraph", "content" => [t("a")], "extra" => [block]},
+      %{
+        "type" => "paragraph",
+        "content" => [t("a")],
+        "extra" => %{"deep" => [[%{"x" => block}]]}
+      },
+      %{"type" => "divider", "meta" => block},
+      %{
+        "type" => "list",
+        "ordered" => false,
+        "items" => [%{"content" => [t("a")], "aside" => [block]}]
+      },
+      in_callout(%{"type" => "paragraph", "content" => [t("b")], "extra" => [block]})
+    ]
+  end
+
+  describe "a byline or ingress outside the schema's block places" do
+    test "carrying a live address or a child block, it keeps the whole fence a code block" do
+      for bad <- [@bad_byline, @bad_ingress], container <- hiding_places(bad) do
+        source = Jason.encode!([container])
+        assert Validate.validate(Fence.document([container])) == :ok, source
+        assert Fence.splice(source, MapSet.new()) == :error, source
+        assert FromMarkdown.blocks(fence([container])) == [%{"type" => "code", "value" => source}]
+      end
+    end
+
+    test "with a wrong-kind field, it keeps the whole fence a code block" do
+      for {name, bad} <- @wrong_scalars, container <- hiding_places(bad) do
+        source = Jason.encode!([container])
+        assert Fence.splice(source, MapSet.new()) == :error, "#{name}: #{source}"
+      end
+    end
+
+    test "as plain text, the container still splices" do
+      good = %{"type" => "byline", "items" => ["J"]}
+
+      for container <- hiding_places(good) do
+        assert {:ok, [^container], _} = Fence.splice(Jason.encode!([container]), MapSet.new())
+      end
+    end
+  end
 end
