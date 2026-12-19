@@ -1189,9 +1189,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Components do
   # only when it has rows, so an ordinary paper with no dependents shows nothing.
   # Each ref carries a resolved :title (from reverse_referencers) — a row is a
   # <button> when the referencer is navigable (`from_doc_id`), else a static div;
-  # both paths show the title, never the raw id. `open-backlink` jumps to it.
-  # The button hands the press answer its title alone with `data-press-name`;
-  # its text runs the title and the type line together (task-8fb536c13c1beb0f).
+  # both show the title (`data-press-name` too), never the raw id. `open-backlink` jumps to it.
   attr(:title, :string, required: true)
   attr(:refs, :list, required: true)
   attr(:test_id, :string, required: true)
@@ -1640,10 +1638,8 @@ defmodule BarkparkWeb.Studio.StudioLive.Components do
                 <%!-- A live navigation, not a page load: `navigate` keeps the
                       real href (middle-click, new tab), and `focus: :doc`
                       lands focus on the opened document's header, where a
-                      desk row open puts it (task-4e10550394f87112).
-                      `data-press-name` is the title alone: the press answer
-                      otherwise names the hit by its whole text, title and
-                      type line run together (task-8fb536c13c1beb0f). --%>
+                      desk row open puts it (task-4e10550394f87112);
+                      `data-press-name` is the title alone. --%>
                 <.link
                   :for={hit <- @desk_search_hits}
                   class="pane-doc-item bp-desk-search-hit"
