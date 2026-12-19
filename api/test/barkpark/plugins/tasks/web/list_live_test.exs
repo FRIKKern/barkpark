@@ -112,6 +112,57 @@ defmodule Barkpark.Plugins.Tasks.Web.ListLiveTest do
     assert has_element?(view, ~s([data-role="match-count"][data-total="56"]))
   end
 
+  test "a NUL in q does not crash the page", %{conn: conn} do
+    task("nul-1", "Quokka importer", lifecycle: "open")
+
+    {:ok, view, _html} = live(conn, "/admin/projects/list?q=quo%00kka")
+    assert has_element?(view, ~s([data-role="match-count"][data-total="1"]))
+    assert ids(view) == ["nul-1"]
+  end
+
+  test "past 1,000 matches the count says so, and paging still works", %{conn: conn} do
+    now = DateTime.utc_now() |> DateTime.truncate(:microsecond)
+
+    rows =
+      for n <- 1..1_001 do
+        %{
+          id: Ecto.UUID.generate(),
+          doc_id: "bulk-#{n}",
+          type: "task",
+          dataset: "production",
+          status: "published",
+          title: "Bulk chore #{n}",
+          rev: "rev-bulk-#{n}",
+          content: %{"lifecycle_status" => "open"},
+          inserted_at: now,
+          updated_at: DateTime.add(now, n, :second)
+        }
+      end
+
+    {1_001, nil} = Repo.insert_all(Document, rows)
+    # Fresh planner statistics, as autovacuum keeps them on a live box. Without
+    # them the planner takes the table for empty and joins it to itself row by row.
+    Repo.query!("ANALYZE documents")
+
+    {:ok, view, _html} = live(conn, "/admin/projects/list?q=chore")
+
+    assert has_element?(
+             view,
+             ~s([data-role="match-count"][data-capped="true"]),
+             "1,000+ tasks match"
+           )
+
+    assert has_element?(view, ~s([data-role="page-now"]), "Page 1")
+    refute render(view) =~ "Page 1 of"
+    assert has_element?(view, ~s([data-role="page-next"]))
+
+    # The last page: one row, no next page.
+    {:ok, view, _html} = live(conn, "/admin/projects/list?q=chore&page=21")
+    assert ids(view) == ["bulk-1"]
+    refute has_element?(view, ~s([data-role="page-next"]))
+    assert has_element?(view, ~s([data-role="page-prev"]))
+  end
+
   describe "scope and field visibility" do
     setup do
       n = System.unique_integer([:positive])

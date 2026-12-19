@@ -342,8 +342,13 @@ defmodule Barkpark.Plugins.Tasks.Web.ListLive do
         >
           Clear filters
         </button>
-        <span class="tl-count" data-role="match-count" data-total={@result.total}>
-          <%= count_text(@result.total, @filtered?) %>
+        <span
+          class="tl-count"
+          data-role="match-count"
+          data-total={@result.total}
+          data-capped={to_string(@result.capped?)}
+        >
+          <%= count_text(@result.total, @result.capped?, @filtered?) %>
         </span>
       </div>
 
@@ -437,7 +442,10 @@ defmodule Barkpark.Plugins.Tasks.Web.ListLive do
           class="bp-chip"
           data-role="page-prev"
         >Previous</.link>
-        <span data-role="page-now">Page <%= @result.page %> of <%= @result.pages %></span>
+        <span :if={not @result.capped?} data-role="page-now">
+          Page <%= @result.page %> of <%= @result.pages %>
+        </span>
+        <span :if={@result.capped?} data-role="page-now">Page <%= @result.page %></span>
         <.link
           :if={@result.page < @result.pages}
           patch={page_href(@path, @filters, @result.page + 1)}
@@ -470,10 +478,13 @@ defmodule Barkpark.Plugins.Tasks.Web.ListLive do
 
   # ── small presentation helpers ──────────────────────────────────────────────
 
-  defp count_text(1, true), do: "1 task matches"
-  defp count_text(n, true), do: "#{delimit(n)} tasks match"
-  defp count_text(1, false), do: "1 task"
-  defp count_text(n, false), do: "#{delimit(n)} tasks"
+  # A capped count stopped at `ListQuery.count_cap/0`; more rows match.
+  defp count_text(n, true, true), do: "#{delimit(n)}+ tasks match"
+  defp count_text(n, true, false), do: "#{delimit(n)}+ tasks"
+  defp count_text(1, false, true), do: "1 task matches"
+  defp count_text(n, false, true), do: "#{delimit(n)} tasks match"
+  defp count_text(1, false, false), do: "1 task"
+  defp count_text(n, false, false), do: "#{delimit(n)} tasks"
 
   defp delimit(n) do
     n |> Integer.to_string() |> String.replace(~r/\B(?=(\d{3})+$)/, ",")

@@ -7,6 +7,11 @@ defmodule Barkpark.Plugins.Tasks.Web.ListQuery do
   SQL instead: one count, one page of rows, and one lookup for the parent
   titles of that page. It never loads the whole task ledger.
 
+  The count stops at `count_cap/0` rows. Past that the page reports
+  `capped?: true`, the total is shown as "1,000+", and paging reads one row
+  past the page to know whether a next page exists. Only a page asked for past
+  the last row pays for a full count, to find the last page.
+
   ## Scope
 
   The same rows the board reads: `type == "task"` in the board's dataset,
@@ -26,12 +31,18 @@ defmodule Barkpark.Plugins.Tasks.Web.ListQuery do
 
   ## Search
 
-  `q` is a case-insensitive substring match on the title and the doc id. The
-  description is not searched: it has no index, and a scan of every task body
-  per keystroke is the cost this page exists to avoid.
+  `q` is a case-insensitive substring match on the title and the doc id
+  without its `drafts.` prefix. The title arm rides the title trigram indexes;
+  the doc id arm rides `documents_task_search_trgm_idx` (migration
+  20261219120000), whose expression must stay the one `filter_text/3` sends.
+  The description is not searched: it has no index, and a scan of every task
+  body per keystroke is the cost this page exists to avoid.
+
+  Every text param drops NUL bytes and is ignored if it is not valid UTF-8:
+  Postgres refuses both in a text parameter, and the page would crash.
   """
 
-  import Ecto.Query, only: [from: 2, dynamic: 2]
+  import Ecto.Query, only: [from: 2, dynamic: 2, subquery: 1]
 
   alias Barkpark.Content
   alias Barkpark.Content.CallerContext
@@ -45,6 +56,7 @@ defmodule Barkpark.Plugins.Tasks.Web.ListQuery do
   @page_size 50
   @sorts ~w(updated priority title)
   @label_cap 3
+  @count_cap 1_000
 
   @type filters :: %{
           q: String.t(),
@@ -61,6 +73,9 @@ defmodule Barkpark.Plugins.Tasks.Web.ListQuery do
 
   @doc "Rows per page."
   def page_size, do: @page_size
+
+  @doc "The most matches `page/2` counts before it reports `capped?: true`."
+  def count_cap, do: @count_cap
 
   @doc "The lifecycle statuses a task can hold, in the schema's own order."
   def statuses, do: Tasks.lifecycle_statuses()
@@ -133,48 +148,112 @@ defmodule Barkpark.Plugins.Tasks.Web.ListQuery do
   as the plugin's own list page reads.
   A `:caller_context` applies the task schema's ownership rules. An absent
   context permits only unowned rows on an owner-scoped schema.
-  Returns `%{rows, total, page, pages}`; a page past the end is clamped to the
-  last one.
+  `:count_cap` (default `count_cap/0`, `nil` for an exact count) bounds the
+  count.
+
+  Returns `%{rows, total, page, pages, capped?}`; a page past the end is
+  clamped to the last one. With `capped?: true` the total is the cap, and
+  `pages` is the page after this one when more rows follow, else this one.
   """
   @spec page(filters(), keyword()) :: %{
           rows: [map()],
           total: non_neg_integer(),
           page: pos_integer(),
-          pages: pos_integer()
+          pages: pos_integer(),
+          capped?: boolean()
         }
   def page(filters, opts) do
     dataset = Keyword.fetch!(opts, :dataset)
     readable? = Keyword.fetch!(opts, :readable?)
     base = scoped_rows(dataset, opts)
     title_readable? = readable?.("title")
+    filters = drop_hidden_sort(filters, title_readable?)
+    matched = matched(filters, opts)
+    cap = Keyword.get(opts, :count_cap, @count_cap)
 
-    filters =
-      if not title_readable? and Map.get(filters, :sort) == "title",
-        do: %{filters | sort: "updated"},
-        else: filters
-
-    matched =
-      base
-      |> Query.collapse_twins(base)
-      |> apply_filters(filters, title_readable?)
-      |> filter_target(Map.get(filters, :target), readable?)
-
-    total = Repo.aggregate(matched, :count)
-    pages = max(1, ceil(total / @page_size))
-    page = min(filters.page, pages)
-
-    docs =
-      from(d in matched,
-        order_by: ^order(filters),
-        limit: ^@page_size,
-        offset: ^((page - 1) * @page_size)
-      )
-      |> Repo.all()
+    {docs, total, page, pages, capped?} =
+      case count(matched, cap) do
+        {:capped, total} -> capped_page(matched, filters, total)
+        {:exact, total} -> exact_page(matched, filters, total)
+      end
 
     parent_ids = if title_readable? and readable?.("parent_id"), do: parent_ids(docs), else: []
     titles = parent_titles(parent_ids, base)
 
-    %{rows: Enum.map(docs, &row(&1, titles, readable?)), total: total, page: page, pages: pages}
+    %{
+      rows: Enum.map(docs, &row(&1, titles, readable?)),
+      total: total,
+      page: page,
+      pages: pages,
+      capped?: capped?
+    }
+  end
+
+  @doc """
+  The query for every row the filters match, before order and paging: what
+  `page/2` counts and pages. Takes the same `opts` as `page/2`.
+  """
+  @spec matched(filters(), keyword()) :: Ecto.Query.t()
+  def matched(filters, opts) do
+    readable? = Keyword.fetch!(opts, :readable?)
+    base = scoped_rows(Keyword.fetch!(opts, :dataset), opts)
+    title_readable? = readable?.("title")
+
+    base
+    |> Query.collapse_twins(base)
+    |> apply_filters(filters, title_readable?)
+    |> filter_target(Map.get(filters, :target), readable?)
+  end
+
+  defp drop_hidden_sort(%{sort: "title"} = filters, false = _title_readable?),
+    do: %{filters | sort: "updated"}
+
+  defp drop_hidden_sort(filters, _title_readable?), do: filters
+
+  # The count reads at most `cap + 1` rows, so a broad search stops early.
+  defp count(matched, nil), do: {:exact, Repo.aggregate(matched, :count)}
+
+  defp count(matched, cap) do
+    seen =
+      from(d in matched, select: d.id, limit: ^(cap + 1))
+      |> subquery()
+      |> Repo.aggregate(:count)
+
+    if seen > cap, do: {:capped, cap}, else: {:exact, seen}
+  end
+
+  defp exact_page(matched, filters, total) do
+    pages = max(1, ceil(total / @page_size))
+    page = min(filters.page, pages)
+    {page_rows(matched, filters, page, @page_size), total, page, pages, false}
+  end
+
+  # One row past the page says whether a next page exists. A page past the
+  # last row (a hand-typed URL) is the one case that counts every match.
+  defp capped_page(matched, filters, cap) do
+    rows = page_rows(matched, filters, filters.page, @page_size + 1)
+
+    cond do
+      rows == [] and filters.page > 1 ->
+        total = Repo.aggregate(matched, :count)
+        {docs, _total, page, pages, _capped?} = exact_page(matched, filters, total)
+        {docs, cap, page, pages, true}
+
+      length(rows) > @page_size ->
+        {Enum.take(rows, @page_size), cap, filters.page, filters.page + 1, true}
+
+      true ->
+        {rows, cap, filters.page, filters.page, true}
+    end
+  end
+
+  defp page_rows(matched, filters, page, limit) do
+    from(d in matched,
+      order_by: ^order(filters),
+      limit: ^limit,
+      offset: ^((page - 1) * @page_size)
+    )
+    |> Repo.all()
   end
 
   # ── scope ───────────────────────────────────────────────────────────────────
@@ -226,14 +305,21 @@ defmodule Barkpark.Plugins.Tasks.Web.ListQuery do
 
   defp filter_text(query, "", _title_readable?), do: query
 
+  # Each arm has a trigram index, so the `OR` can be a `BitmapOr`; the doc id
+  # expression is `documents_task_search_trgm_idx`'s. A hidden title leaves its
+  # arm out of the SQL, not behind a bound boolean the plan cannot see through.
   defp filter_text(query, q, title_readable?) do
     pattern = "%" <> escape_like(q) <> "%"
 
-    from(d in query,
-      where:
-        (^title_readable? and ilike(d.title, ^pattern)) or
-          fragment("regexp_replace(?, '^drafts\\.', '') ILIKE ?", d.doc_id, ^pattern)
-    )
+    id_arm =
+      dynamic([d], fragment("regexp_replace(?, '^drafts\\.', '') ILIKE ?", d.doc_id, ^pattern))
+
+    match =
+      if title_readable?,
+        do: dynamic([d], ilike(d.title, ^pattern) or ^id_arm),
+        else: id_arm
+
+    from(d in query, where: ^match)
   end
 
   defp filter_statuses(query, []), do: query
@@ -414,7 +500,12 @@ defmodule Barkpark.Plugins.Tasks.Web.ListQuery do
 
   # ── param parsing ───────────────────────────────────────────────────────────
 
-  defp text(raw) when is_binary(raw), do: raw |> String.trim() |> String.slice(0, 200)
+  defp text(raw) when is_binary(raw) do
+    if String.valid?(raw),
+      do: raw |> String.replace(<<0>>, "") |> String.trim() |> String.slice(0, 200),
+      else: ""
+  end
+
   defp text(_), do: ""
 
   defp csv(raw) when is_binary(raw) do

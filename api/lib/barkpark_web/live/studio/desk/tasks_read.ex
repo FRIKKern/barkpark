@@ -73,7 +73,8 @@ defmodule BarkparkWeb.Studio.Desk.TasksRead do
     scope = scope(opts)
 
     readable? = Board.field_visibility_gate(dataset, scope)
-    page_opts = [dataset: dataset, readable?: readable?] ++ scope
+    # `more` names an exact number, so this read keeps the uncapped count.
+    page_opts = [dataset: dataset, readable?: readable?, count_cap: nil] ++ scope
 
     if readable?.("lifecycle_status") do
       todo =
