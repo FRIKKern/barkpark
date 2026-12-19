@@ -30,13 +30,20 @@ defmodule Barkpark.PortableDoc.FromMarkdown do
     * a list item's blocks join with one space, and a nested list stays a
       list in the item's `children`.
 
+  Before parsing, the import counts its work from the text alone
+  (`FromMarkdown.TextWork`, the rules and budget in
+  `priv/portable_doc/spec/text-work.rules.json`). Where the count passes the
+  budget, the lines before that line are read as a document and every line
+  from it is one plain paragraph, whitespace collapsed: the same line
+  `@portable-doc/text` cuts at.
+
   The converter is fail-soft end to end: unknown AST nodes flatten to text,
   and a parser crash or an invalid result degrades the whole reply to one
   code block. Output blocks contain only data — all HTML escaping happens
   downstream in the render walk, exactly as for persisted paper blocks.
   """
 
-  alias Barkpark.PortableDoc.FromMarkdown.{Entities, Fence, Html, Url}
+  alias Barkpark.PortableDoc.FromMarkdown.{Entities, Fence, Html, TextWork, Url}
   alias Barkpark.PortableDoc.Validate
 
   # A list nested deeper than this is kept as its item's plain text.
@@ -71,6 +78,30 @@ defmodule Barkpark.PortableDoc.FromMarkdown do
   """
   @spec read(term()) :: {[map()], [%{source: String.t(), path: String.t()}]}
   def read(markdown) when is_binary(markdown) do
+    case TextWork.cut(markdown) do
+      nil -> parse(markdown)
+      line -> read_cut(markdown, line)
+    end
+  end
+
+  def read(_markdown), do: {[], []}
+
+  # Past the work budget (TextWork): the lines before the cut line are read as
+  # a document, and that line and every line after it are one top-level
+  # paragraph, whitespace collapsed, as `@portable-doc/text` keeps them.
+  defp read_cut(markdown, line) do
+    {head, tail} = markdown |> TextWork.lines() |> Enum.split(line)
+    {blocks, kept} = head |> Enum.join("\n") |> parse()
+
+    blocks =
+      blocks ++ (tail |> Enum.join(" ") |> String.split() |> Enum.join(" ") |> text_paragraph())
+
+    if Validate.validate(Fence.document(blocks)) == :ok,
+      do: {blocks, kept},
+      else: {fallback(markdown), []}
+  end
+
+  defp parse(markdown) do
     converted =
       case EarmarkParser.as_ast(markdown, gfm: true, smartypants: false) do
         {:ok, ast, _messages} -> convert(ast)
@@ -90,8 +121,6 @@ defmodule Barkpark.PortableDoc.FromMarkdown do
   rescue
     _ -> {fallback(markdown), []}
   end
-
-  def read(_markdown), do: {[], []}
 
   defp fallback(markdown),
     do: if(String.trim(markdown) == "", do: [], else: [code_block(markdown)])

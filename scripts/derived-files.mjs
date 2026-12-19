@@ -151,6 +151,8 @@ export const STEPS = [
       "api/lib/barkpark/portable_doc/text_diff.ex",
       "api/lib/barkpark/portable_doc/from_markdown.ex",
       "api/lib/barkpark/portable_doc/from_markdown/**",
+      // FromMarkdown.TextWork reads its budget and rules from here at compile time.
+      "api/priv/portable_doc/spec/text-work.rules.json",
       "api/lib/barkpark/studio_chat/**",
       "api/lib/mix/tasks/barkpark.chat.gen_golden_*.ex",
     ],

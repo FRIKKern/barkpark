@@ -1,0 +1,5 @@
+FRIKKern/portable-doc 8d460a13d81310edbf1846115d7d1ea9b48aecb7
+fixtures/text-work/work-cases.json, written by node scripts/write-shared-cases.mjs <dir> at that commit and copied byte for byte by scripts/copy-portable-doc-cases.mjs; never edit them by hand. The lines below are
+each file's git blob id, as git hash-object prints it
+
+100644 blob 7ed77e817754051cbd3cc053f19b835f328fb57a	fixtures/text-work/work-cases.json
