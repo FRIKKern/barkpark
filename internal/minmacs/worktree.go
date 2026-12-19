@@ -2,12 +2,15 @@ package minmacs
 
 import (
 	"errors"
+	"math"
 	"os"
 	"path/filepath"
 	"time"
 )
 
 var (
+	// ErrBusy means a directory lock was contended. Retry the operation later.
+	ErrBusy     = errors.New("MinMacs repository or release directory is busy")
 	ErrLocked   = errors.New("an active worktree lock vetoes release or reuse")
 	ErrReserved = errors.New("worktree reserved by an unexpired release")
 	ErrExpired  = errors.New("worktree release expired")
@@ -155,17 +158,7 @@ func (w *Worktree) acquire(o Owner, reopen uint64) (Owner, error) {
 		if !w.validOwner(o) {
 			return ErrEvidence
 		}
-		// Publish the veto first. An interrupted transition must leave
-		// the tree protected even for readers outside the queue.
-		if err := f.releases.write(f.lock, sessionLock{o.PID, o.StartTime}); err != nil {
-			return err
-		}
-		if released {
-			if err := f.releases.remove(f.json); err != nil {
-				return err
-			}
-		}
-		return f.owners.write(f.json, o)
+		return f.publish(o, released)
 	})
 	if err != nil {
 		return Owner{}, err
@@ -173,23 +166,53 @@ func (w *Worktree) acquire(o Owner, reopen uint64) (Owner, error) {
 	return o, nil
 }
 
-// Unlock retains the owner evidence and refuses stale exit callbacks.
+// Publish the veto first. Roll back only our own lock on failure while
+// both directory locks still exclude other producers.
+func (f records) publish(o Owner, released bool) error {
+	lock := sessionLock{o.PID, o.StartTime}
+	err := f.releases.write(f.lock, lock)
+	if err == nil && released {
+		err = f.releases.remove(f.json)
+	}
+	if err == nil {
+		err = f.owners.write(f.json, o)
+	}
+	if err != nil {
+		// Even the lock write can fail after rename, during directory sync.
+		if cleanup := f.removeLock(lock); cleanup != nil && !errors.Is(cleanup, os.ErrNotExist) {
+			return errors.Join(err, cleanup)
+		}
+	}
+	return err
+}
+
+func (f records) removeLock(want sessionLock) error {
+	data, err := f.releases.read(f.lock)
+	if err != nil {
+		return err
+	}
+	var lock sessionLock
+	if decodeRecord(data, &lock, "pid", "startTime") != nil || lock != want ||
+		lock.PID <= 1 || lock.PID > math.MaxInt32 || lock.StartTime == 0 {
+		return ErrEvidence
+	}
+	return f.releases.remove(f.lock)
+}
+
+// Unlock retains the owner evidence. If acquisition stopped before publishing
+// the owner, the matching PID and kernel start time can recover the lock.
 func (w *Worktree) Unlock(session Owner) error {
 	return w.withFiles(func(f records) error {
 		o, err := w.owner(f)
-		if err != nil {
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
-		data, err := f.releases.read(f.lock)
-		if err != nil {
-			return err
-		}
-		var lock sessionLock
-		if o != session || decodeRecord(data, &lock, "pid", "startTime") != nil ||
-			lock != (sessionLock{o.PID, o.StartTime}) {
+		// A process can reopen the same tree. Never let an exit callback
+		// for its previous generation remove the current session's lock.
+		if o.PID == session.PID && o.StartTime == session.StartTime && o != session {
 			return ErrEvidence
 		}
-		return f.releases.remove(f.lock)
+		return f.removeLock(sessionLock{session.PID, session.StartTime})
 	})
 }
 

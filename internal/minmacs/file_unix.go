@@ -27,13 +27,19 @@ func readAt(parent int, path string, private bool) ([]byte, error) {
 	}
 	f := os.NewFile(uintptr(fd), path)
 	defer f.Close()
+	return readOpened(f, private)
+}
+
+func readOpened(f *os.File, private bool) ([]byte, error) {
 	info, err := f.Stat()
 	if err != nil {
 		return nil, err
 	}
 	st := info.Sys().(*syscall.Stat_t)
-	if !info.Mode().IsRegular() || info.Size() > limit || st.Nlink != 1 ||
-		(private && (info.Mode().Perm() != 0600 || int(st.Uid) != os.Geteuid())) {
+	// A pulse may have been atomically replaced since open. Its pinned
+	// descriptor still holds a complete sample even with no directory link.
+	if !info.Mode().IsRegular() || info.Size() > limit || st.Nlink > 1 ||
+		(private && (st.Nlink != 1 || info.Mode().Perm() != 0600 || int(st.Uid) != os.Geteuid())) {
 		return nil, ErrEvidence
 	}
 	data, err := io.ReadAll(io.LimitReader(f, limit+1))
@@ -83,6 +89,16 @@ func openDir(parent int, name string, private bool) (directory, error) {
 	return d, nil
 }
 
+// An actor may keep the repository locked while waiting for Git or a
+// journal repair. Let the queue retry later without blocking its worker.
+func (d directory) tryLock() error {
+	err := unix.Flock(d.fd(), unix.LOCK_EX|unix.LOCK_NB)
+	if errors.Is(err, unix.EWOULDBLOCK) {
+		return ErrBusy
+	}
+	return err
+}
+
 // Serialize with the MinMacs actor on the shared Git directory, then
 // serialize producers on releases even if they disagree on commonId.
 // The per-tree .lock is a durable session veto, not this short-lived mutex.
@@ -92,7 +108,7 @@ func (w *Worktree) withFiles(fn func(records) error) error {
 		return err
 	}
 	defer repo.Close()
-	if err := unix.Flock(repo.fd(), unix.LOCK_EX); err != nil {
+	if err := repo.tryLock(); err != nil {
 		return err
 	}
 	if err := os.MkdirAll(filepath.Dir(w.root), 0700); err != nil {
@@ -118,7 +134,7 @@ func (w *Worktree) withFiles(fn func(records) error) error {
 		return err
 	}
 	defer releases.Close()
-	if err := unix.Flock(releases.fd(), unix.LOCK_EX); err != nil {
+	if err := releases.tryLock(); err != nil {
 		return err
 	}
 	return fn(records{owners, releases, w.treeID + ".json", w.treeID + ".lock"})

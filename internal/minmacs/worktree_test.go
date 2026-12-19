@@ -6,11 +6,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 const fixtureNow = 1797281900
@@ -71,6 +74,12 @@ func TestWorktreeIdentity(t *testing.T) {
 		_, err := NewWorktree("aa", "/tree", "/common", bad)
 		checkErr(t, err, ErrEvidence)
 	}
+	for _, root := range []string{"relative", "/"} {
+		t.Setenv("MINMACS_HOME", root)
+		_, err := NewWorktree("aa", "/tree", "/common", "12")
+		checkErr(t, err, ErrEvidence)
+	}
+	t.Setenv("MINMACS_HOME", "")
 	_, err = NewWorktree("aa", "relative", "/common", "12")
 	checkErr(t, err, ErrEvidence)
 	_, err = NewWorktree("aa", "/tree", "relative", "12")
@@ -151,8 +160,14 @@ func TestReservationLifecycle(t *testing.T) {
 	_, err = wrong.VerifyRelease(r.Head)
 	checkErr(t, err, ErrEvidence)
 	checkErr(t, wrong.CheckReservation(), ErrEvidence)
+	session.PID++
+	session.StartTime++
 	next, err := w.Reopen(session, 1)
 	checkErr(t, err, nil)
+	lock := filepath.Join(w.root, "v2", "releases", w.treeID+".lock")
+	if got := readBytes(t, lock); got != `{"pid":12346,"startTime":1797281900000001}` {
+		t.Fatal("reopened lock", got)
+	}
 	if next.Generation != 2 {
 		t.Fatal(next)
 	}
@@ -194,6 +209,8 @@ func TestRejectInvalidEvidence(t *testing.T) {
 	w, session := fixtureTree(t)
 	for _, change := range []func(*Owner){
 		func(o *Owner) { o.PID = 1 }, func(o *Owner) { o.StartTime = 0 },
+		func(o *Owner) { o.Repository = "a/" + strings.Repeat("b", 126) },
+		func(o *Owner) { o.TargetBranch = strings.Repeat("b", 128) },
 		func(o *Owner) { o.Repository = "invalid" }, func(o *Owner) { o.TargetBranch = "" },
 		func(o *Owner) { o.TargetOID = "abcd" }, func(o *Owner) { o.Session = "Bad" },
 		func(o *Owner) { o.Session = "x" }, func(o *Owner) { o.Session = strings.Repeat("x", 33) },
@@ -251,7 +268,7 @@ func TestConcurrentAcquire(t *testing.T) {
 	for range cap(results) {
 		if err := <-results; err == nil {
 			wins++
-		} else {
+		} else if !errors.Is(err, ErrBusy) {
 			checkErr(t, err, ErrLocked)
 		}
 	}
@@ -382,4 +399,175 @@ func TestReleaseCannotReplaceLiveReservation(t *testing.T) {
 	if got != r {
 		t.Fatal("changed reservation", got)
 	}
+}
+
+func TestOwnerBounds(t *testing.T) {
+	w, session := fixtureTree(t)
+	if math.MaxInt > math.MaxInt32 {
+		session.PID = math.MaxInt32
+		session.PID++
+		_, err := w.Acquire(session)
+		checkErr(t, err, ErrEvidence)
+	}
+	session.PID = math.MaxInt32
+	session.Repository = "a/" + strings.Repeat("b", 125)
+	session.TargetBranch = strings.Repeat("b", 127)
+	session.TargetOID = strings.Repeat("af", 32)
+	o, _ := acquireTree(t, w, session)
+	got, err := w.ReadOwner()
+	checkErr(t, err, nil)
+	if got != o || got.TargetOID != session.TargetOID {
+		t.Fatal(got)
+	}
+}
+
+func TestInsecureEvidenceModes(t *testing.T) {
+	w, session := fixtureTree(t)
+	o, r := acquireTree(t, w, session)
+	checkErr(t, w.Unlock(o), nil)
+	checkErr(t, w.Release(r), nil)
+	for _, kind := range []string{"owners", "releases"} {
+		dir := filepath.Join(w.root, "v2", kind)
+		path := filepath.Join(dir, w.treeID+".json")
+		checkErr(t, os.Chmod(path, 0644), nil)
+		_, err := w.VerifyRelease(r.Head)
+		checkErr(t, err, ErrEvidence)
+		checkErr(t, os.Chmod(path, 0600), nil)
+		checkErr(t, os.Chmod(dir, 0720), nil)
+		checkErr(t, w.CheckReservation(), ErrEvidence)
+		checkErr(t, os.Chmod(dir, 0700), nil)
+	}
+	checkErr(t, w.CheckReservation(), ErrReserved)
+}
+
+func TestAcquireRollback(t *testing.T) {
+	for _, fail := range []string{"remove release", "write owner"} {
+		t.Run(fail, func(t *testing.T) {
+			w, session := fixtureTree(t)
+			o, r := acquireTree(t, w, session)
+			checkErr(t, w.Unlock(o), nil)
+			if fail == "remove release" {
+				checkErr(t, w.Release(r), nil)
+			}
+			// Change permissions after preflight so the next operation
+			// after lock publication fails, even when testing as root.
+			err := w.withFiles(func(f records) error {
+				old, released, err := w.available(f, o.Generation)
+				if err != nil {
+					return err
+				}
+				dir := "owners"
+				if released {
+					dir = "releases"
+				}
+				path := filepath.Join(w.root, "v2", dir, f.json)
+				checkErr(t, os.Chmod(path, 0644), nil)
+				old.Generation++
+				err = f.publish(old, released)
+				checkErr(t, os.Chmod(path, 0600), nil)
+				return err
+			})
+			checkErr(t, err, ErrEvidence)
+			_, err = os.Lstat(filepath.Join(w.root, "v2", "releases", w.treeID+".lock"))
+			checkErr(t, err, os.ErrNotExist)
+			next, err := w.Reopen(session, o.Generation)
+			checkErr(t, err, nil)
+			checkErr(t, w.Unlock(next), nil)
+		})
+	}
+}
+
+func TestUnlockInterruptedAcquire(t *testing.T) {
+	for _, state := range []string{"missing owner", "previous owner"} {
+		t.Run(state, func(t *testing.T) {
+			w, session := fixtureTree(t)
+			var previous Owner
+			if state == "previous owner" {
+				o, r := acquireTree(t, w, session)
+				checkErr(t, w.Unlock(o), nil)
+				checkErr(t, w.Release(r), nil)
+				previous = o
+			}
+			session.Session = "session-2"
+			session.StartTime++ // PID reused by a new process.
+			checkErr(t, w.withFiles(func(f records) error {
+				return f.releases.write(f.lock, sessionLock{session.PID, session.StartTime})
+			}), nil)
+			wrong := session
+			wrong.PID++
+			checkErr(t, w.Unlock(wrong), ErrEvidence)
+			wrong = session
+			wrong.StartTime--
+			checkErr(t, w.Unlock(wrong), ErrEvidence)
+			checkErr(t, w.CheckReservation(), ErrLocked)
+			checkErr(t, w.Unlock(session), nil)
+			if previous.Generation != 0 {
+				checkErr(t, w.CheckReservation(), ErrReserved)
+				got, err := w.ReadOwner()
+				checkErr(t, err, nil)
+				if got != previous {
+					t.Fatal("recovery changed owner", got)
+				}
+			} else {
+				checkErr(t, w.CheckReservation(), nil)
+			}
+		})
+	}
+}
+
+func TestStaleUnlockSameProcess(t *testing.T) {
+	w, session := fixtureTree(t)
+	o, _ := acquireTree(t, w, session)
+	checkErr(t, w.Unlock(o), nil)
+	next, err := w.Reopen(session, o.Generation)
+	checkErr(t, err, nil)
+	checkErr(t, w.Unlock(o), ErrEvidence)
+	checkErr(t, w.CheckReservation(), ErrLocked)
+	checkErr(t, w.Unlock(next), nil)
+}
+
+func TestDirectoryLockContention(t *testing.T) {
+	w, _ := fixtureTree(t)
+	checkErr(t, w.CheckReservation(), nil)
+	for _, path := range []string{w.commonDir, filepath.Join(w.root, "v2", "releases")} {
+		t.Run(filepath.Base(path), func(t *testing.T) {
+			dir, err := os.Open(path)
+			checkErr(t, err, nil)
+			defer dir.Close()
+			checkErr(t, unix.Flock(int(dir.Fd()), unix.LOCK_EX|unix.LOCK_NB), nil)
+			done := make(chan error, 1)
+			go func() { done <- w.CheckReservation() }()
+			select {
+			case err := <-done:
+				checkErr(t, err, ErrBusy)
+			case <-time.After(2 * time.Second):
+				t.Fatal("queue blocked on directory lock")
+			}
+		})
+	}
+}
+
+func TestPulseReplacedAfterOpen(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "pulse")
+	sample := golden(t)
+	checkErr(t, os.WriteFile(path, []byte(sample), 0600), nil)
+	f, err := os.Open(path)
+	checkErr(t, err, nil)
+	defer f.Close()
+	next := filepath.Join(dir, "next")
+	checkErr(t, os.WriteFile(next, []byte("next"), 0600), nil)
+	checkErr(t, os.Rename(next, path), nil)
+	got, err := readOpened(f, false)
+	checkErr(t, err, nil)
+	if string(got) != sample {
+		t.Fatal("lost sample on atomic replacement")
+	}
+	_, err = f.Seek(0, 0)
+	checkErr(t, err, nil)
+	_, err = readOpened(f, true)
+	checkErr(t, err, ErrEvidence)
+	checkErr(t, os.Link(path, next), nil)
+	_, err = readLocal(path)
+	checkErr(t, err, ErrEvidence)
 }
