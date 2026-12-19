@@ -14,6 +14,11 @@ defmodule Barkpark.Content.SlugInUse do
   project, owner rows, grants, visible types). It answers yes or no and
   nothing about the other document, so a caller learns no more than that the
   slug is taken, and only from rows it may read.
+
+  The write door asks it too (`findings/6`, from
+  `Writer.check_document_schema/5`), so an API write or an import that
+  stores a slug another document holds is flagged, or refused on a dataset
+  that enforces its schema. See that function for which writes refuse.
   """
 
   import Ecto.Query
@@ -62,6 +67,64 @@ defmodule Barkpark.Content.SlugInUse do
   end
 
   def taken?(_type, _field, _value, _id, _dataset, _opts), do: false
+
+  @doc """
+  The slugs `content` holds under the schema's `fields`, each as
+  `{chain, text}`: `chain` is the fields from the top-level one down to the
+  slug field (one long for a top-level slug, longer for `seo.slug`), `text`
+  the slug's text in either shape. A slug inside an object is walked; one in
+  an array's row is not, as Sanity asks it. Empty slugs are left out.
+  """
+  @spec slugs(term(), term()) :: [{[map(), ...], String.t()}]
+  def slugs(fields, content) when is_list(fields) and is_map(content) do
+    for field <- fields, named?(field), slug <- walk(field, content, []), do: slug
+  end
+
+  def slugs(_fields, _content), do: []
+
+  @doc """
+  The write door's ask: one finding (code `:slug_in_use`, path `/slug` or
+  `/seo/slug`) per slug in `content` that another document of `type` holds,
+  draft or published, in either shape, in `dataset` under `opts`'s read
+  scope. `id` is the written document's id, whose own versions never count.
+  """
+  @spec findings(String.t(), term(), term(), String.t(), String.t(), keyword()) :: [map()]
+  def findings(type, fields, content, id, dataset, opts) when is_binary(id) do
+    for {chain, value} <- slugs(fields, content),
+        names = Enum.map(chain, & &1["name"]),
+        taken?(type, names, value, id, dataset, opts) do
+      %{
+        path: "/" <> Enum.join(names, "/"),
+        message: "Slug is already in use",
+        code: :slug_in_use,
+        params: %{slug: value}
+      }
+    end
+  end
+
+  def findings(_type, _fields, _content, _id, _dataset, _opts), do: []
+
+  defp walk(%{"type" => "slug", "name" => name} = field, content, chain) do
+    case text(Map.get(content, name)) do
+      nil -> []
+      value -> [{Enum.reverse([field | chain]), value}]
+    end
+  end
+
+  defp walk(%{"name" => name, "fields" => subfields} = field, content, chain)
+       when is_list(subfields) do
+    case Map.get(content, name) do
+      %{} = inner ->
+        for sub <- subfields, named?(sub), slug <- walk(sub, inner, [field | chain]), do: slug
+
+      _ ->
+        []
+    end
+  end
+
+  defp walk(_field, _content, _chain), do: []
+
+  defp named?(field), do: is_map(field) and is_binary(field["name"]) and field["name"] != ""
 
   # The containment probe for `value` at `path`: %{"seo" => %{"slug" => value}}.
   defp nest(path, value), do: List.foldr(path, value, &%{&1 => &2})
