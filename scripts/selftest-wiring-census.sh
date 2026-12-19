@@ -91,6 +91,10 @@
 #
 # bash 3.2 compatible (macOS system bash): no associative arrays, no mapfile.
 
+# Interpreter guard (process substitution below); enforced by scripts/posix-vacuous-green-census.sh.
+if [ -z "${BASH_VERSION:-}" ]; then echo "selftest-wiring-census.sh: needs bash; run: bash scripts/selftest-wiring-census.sh" >&2; exit 2; fi
+case ":${SHELLOPTS:-}:" in *:posix:*) echo "selftest-wiring-census.sh: bash in POSIX mode (invoked as sh?); run: bash scripts/selftest-wiring-census.sh" >&2; exit 2 ;; esac
+
 set -uo pipefail
 
 ROOT="${CENSUS_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
