@@ -199,6 +199,36 @@ export BARKPARK_API_URL="$API_URL"
 export BARKPARK_API_TOKEN="$ADMIN_TOKEN"
 unset BARKPARK_SERVER 2>/dev/null || true
 
+# publish_reviewed <type> <id> — publish a STORED draft the way main requires
+# since #37156 (docs/contracts/publish-approval.md): `bp doc publish` and
+# `bp seed --publish` send only the identity and get 428
+# publish_approval_required. Ask publish-review for the signed review as the same
+# token, then send it back confirmed on the publish mutation (the shape #37170
+# used for next-sanity-site's live-check.mjs). Prints the final publish status.
+publish_reviewed() {
+  local type="$1" id="${2#drafts.}" code review
+  code="$(bp_curl_code -sS -m 20 -o "$WORK/review_${id}.json" -X POST \
+    "$API_URL/v1/data/publish-review/production" \
+    -H "Authorization: Bearer $ADMIN_TOKEN" -H 'Content-Type: application/json' \
+    --data "{\"id\":\"$id\",\"type\":\"$type\"}" 2>/dev/null || echo 000)"
+  review="$(jval "$(cat "$WORK/review_${id}.json" 2>/dev/null)" review)"
+  if [ "$code" != "200" ] || [ -z "$review" ]; then
+    echo "review:$code $(head -c 400 "$WORK/review_${id}.json" 2>/dev/null)"
+    return 1
+  fi
+  printf '%s' "$review" | python3 -c '
+import json,sys
+print(json.dumps({"mutations":[{"publish":{"id":sys.argv[1],"type":sys.argv[2],
+  "publishApproval":{"review":sys.stdin.read(),"confirm":True}}}]}))
+' "$id" "$type" >"$WORK/publish_${id}.json"
+  code="$(bp_curl_code -sS -m 20 -o "$WORK/published_${id}.json" -X POST \
+    "$API_URL/v1/data/mutate/production" \
+    -H "Authorization: Bearer $ADMIN_TOKEN" -H 'Content-Type: application/json' \
+    --data-binary "@$WORK/publish_${id}.json" 2>/dev/null || echo 000)"
+  echo "publish:$code $(head -c 400 "$WORK/published_${id}.json" 2>/dev/null)"
+  [ "$code" = "200" ]
+}
+
 echo ""
 echo "--- CREATE arc: capabilities -> schema -> seed -> tags -> task -> paper ---"
 
@@ -237,15 +267,16 @@ else
   echo "  seed stdout: $SEED_OUT" >&2
   bad "bp seed note failed"
 fi
-# Prove the seeded doc PERSISTED and round-trips through a read: publish one seed
-# (same deterministic id) and confirm it on the default published perspective.
-# (The doc's `--perspective raw` draft view depends on CLI perspective-forwarding,
+# Prove the seeded doc PERSISTED and round-trips through a read: publish the
+# seeded draft through the confirmed review and find it on the default published
+# perspective. (`bp seed --publish` sends a bare publish and gets 428 since #37156.
+# The doc's `--perspective raw` draft view depends on CLI perspective-forwarding,
 # a separate concern — this persistence check is perspective-independent.)
-"$BP" seed note --count 1 --publish >"$WORK/seedpub.log" 2>&1 || true
+publish_reviewed note "$SEED_ID" >"$WORK/seedpub.log" 2>&1 || true
 if "$BP" doc ls note -o json >"$WORK/docls.json" 2>"$WORK/docls.err" \
    && [ "$(jval "$(cat "$WORK/docls.json")" count)" != "0" ] \
    && [ -n "$(jval "$(cat "$WORK/docls.json")" count)" ]; then
-  ok "seeded note round-trips: bp seed note --publish then bp doc ls note shows it (count $(jval "$(cat "$WORK/docls.json")" count))"
+  ok "seeded note round-trips: reviewed publish then bp doc ls note shows it (count $(jval "$(cat "$WORK/docls.json")" count))"
 else
   cat "$WORK/seedpub.log" "$WORK/docls.err" >&2 2>/dev/null
   echo "  doc ls: $(head -c 400 "$WORK/docls.json" 2>/dev/null)" >&2
@@ -254,11 +285,12 @@ fi
 
 # TAG REGISTRATION — a fresh instance registers NO tags; the walled task+paper
 # publishes below 422 unknown_tag without these. Registering a tag = publishing a
-# type:tag doc whose id is the tag string (tag docs are not walled).
+# type:tag doc whose id is the tag string (tag docs are not walled). The stored
+# draft is published through the confirmed review (publish_reviewed, above).
 tag_ok=1
 for tag in docs search; do
   "$BP" doc create tag --yes --set _id="$tag" --set title="${tag}" >"$WORK/tag_${tag}.log" 2>&1 || tag_ok=0
-  "$BP" doc publish tag "$tag" --yes >>"$WORK/tag_${tag}.log" 2>&1 || tag_ok=0
+  publish_reviewed tag "$tag" >>"$WORK/tag_${tag}.log" 2>&1 || tag_ok=0
 done
 if [ "$tag_ok" = "1" ] && "$BP" doc ls tag -o json >"$WORK/tagls.json" 2>/dev/null \
    && grep -q '"docs"' "$WORK/tagls.json" && grep -q '"search"' "$WORK/tagls.json"; then
