@@ -1256,6 +1256,14 @@ defmodule BarkparkWeb.Studio.DeskLive do
         saved={@vision_saved}
         skin={Barkpark.Tenancy.workspace_theme(@current_workspace)}
       />
+      <%!-- The page's one heading (axe `page-has-heading-one`, #33641) while
+            neither Vision nor an open editor brings its own. --%>
+      <h1
+        :if={@desk_tool != :vision and not Enum.any?(@desk_panes, &(&1.index == @active))}
+        class="sr-only"
+      >
+        {gettext("Structure")}
+      </h1>
       <%!-- One loop, so the panes are in the page in chain order: the layout
             and the keys read that order. --%>
       <%= for view <- @desk_panes, @desk_tool != :vision do %>
