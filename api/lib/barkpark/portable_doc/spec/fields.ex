@@ -24,6 +24,8 @@ defmodule Barkpark.PortableDoc.Spec.Fields do
 
   `aliases/0` maps each spelling the reader rewrites to `{type, set}`: the
   canonical type and the fields the rewrite forces, overriding what is stored.
+  The list aliases come from `unordered_list_aliases/0` and
+  `ordered_list_aliases/0`, the one table every list reader reads.
   """
 
   # One frame of a `layout.mode: "place"` section. Its `places` are keyed by
@@ -356,21 +358,36 @@ defmodule Barkpark.PortableDoc.Spec.Fields do
     }
   }
 
-  @aliases %{
-    "tasks" => {"task-list", %{}},
-    "bulletList" => {"list", %{}},
-    "bullet_list" => {"list", %{}},
-    "bulleted-list" => {"list", %{}},
-    "bulleted_list" => {"list", %{}},
-    "h1" => {"heading", %{"level" => 1}},
-    "h2" => {"heading", %{"level" => 2}},
-    "h3" => {"heading", %{"level" => 3}},
-    "numbered_list" => {"list", %{"ordered" => true}},
-    "ordered-list" => {"list", %{"ordered" => true}},
-    "quote" => {"blockquote", %{}}
-  }
+  # The list alias names, here and nowhere else: the reader, the BPML parser
+  # (`Bpml.ListItems`), the render slots and the GROQ text reader read them
+  # from these two lists.
+  @unordered_list_aliases ~w(bulletList bullet_list bulleted-list bulleted_list)
+  @ordered_list_aliases ~w(numbered_list ordered-list)
+
+  @aliases Map.merge(
+             %{
+               "tasks" => {"task-list", %{}},
+               "h1" => {"heading", %{"level" => 1}},
+               "h2" => {"heading", %{"level" => 2}},
+               "h3" => {"heading", %{"level" => 3}},
+               "quote" => {"blockquote", %{}}
+             },
+             Map.merge(
+               Map.new(@unordered_list_aliases, &{&1, {"list", %{}}}),
+               Map.new(@ordered_list_aliases, &{&1, {"list", %{"ordered" => true}}})
+             )
+           )
 
   def all, do: @fields
 
   def aliases, do: @aliases
+
+  @doc "The names the reader draws as an unordered `list`."
+  def unordered_list_aliases, do: @unordered_list_aliases
+
+  @doc "The names the reader draws as a `list` with `ordered: true`."
+  def ordered_list_aliases, do: @ordered_list_aliases
+
+  @doc "`list` and every alias of it."
+  def list_types, do: ["list" | @unordered_list_aliases ++ @ordered_list_aliases]
 end

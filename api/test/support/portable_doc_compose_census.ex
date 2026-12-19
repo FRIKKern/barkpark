@@ -7,7 +7,8 @@ defmodule Barkpark.PortableDoc.ComposeCensus do
   guard over the variable that pattern binds. Nothing outside a clause head can
   move the set (#17811: a column-type guard in a private helper once did).
 
-  An alias is a variable-guard clause (`t == "x"` or `t in @attr`) whose body
+  An alias is a variable-guard clause (`t == "x"` or `t in @attr`, the
+  attribute a literal list or a zero-arity call into another module) whose body
   rewrites `"type"` with `Map.put/3` before composing again. It has no tier of
   its own; it borrows its target's. `aliases/1` gives `{target, forced}`, where
   `forced` names every other key the body `Map.put`s over the stored block. A variable-guard clause that does not rewrite
@@ -151,6 +152,19 @@ defmodule Barkpark.PortableDoc.ComposeCensus do
 
   defp string_list(list) when is_list(list),
     do: if(Enum.all?(list, &is_binary/1), do: list, else: nil)
+
+  # An attribute read from another module's zero-arity function (the list
+  # alias names come from `Spec.Fields`, #28460) is that function's value.
+  defp string_list({{:., _, [{:__aliases__, _, parts}, fun]}, _, []}) do
+    module = Module.concat(parts)
+
+    with true <- Code.ensure_loaded?(module) and function_exported?(module, fun, 0),
+         list when is_list(list) <- apply(module, fun, []) do
+      string_list(list)
+    else
+      _ -> nil
+    end
+  end
 
   defp string_list(_value), do: nil
 

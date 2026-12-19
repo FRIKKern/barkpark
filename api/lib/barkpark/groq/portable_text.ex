@@ -78,7 +78,7 @@ defmodule Barkpark.Groq.PortableText do
   # A list item reads as the reader draws it: its `content`, else its `text`
   # when `content` is missing or empty, then the items of each nested list
   # under `children`, at any depth, each item its own block.
-  @list_types ~w(list ordered-list numbered_list bulletList bullet_list bulleted-list bulleted_list)
+  @list_types Barkpark.PortableDoc.Spec.Fields.list_types()
 
   defp list_texts(items), do: Enum.flat_map(items, &list_item_texts/1)
 

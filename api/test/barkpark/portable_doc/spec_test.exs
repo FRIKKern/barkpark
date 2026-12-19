@@ -35,7 +35,7 @@ defmodule Barkpark.PortableDoc.SpecTest do
   @compose_source File.read!(Path.join(@portable_doc, "render/compose.ex"))
   @reader_sources Path.wildcard(Path.join(@portable_doc, "render/*.ex")) ++
                     Enum.map(
-                      ~w(render.ex slots.ex master_ref.ex task_resolver.ex ../content/sheets.ex),
+                      ~w(render.ex slots.ex master_ref.ex task_resolver.ex spec/fields.ex ../content/sheets.ex),
                       &Path.join(@portable_doc, &1)
                     )
 

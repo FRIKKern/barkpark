@@ -44,10 +44,12 @@ defmodule Barkpark.PortableDoc.Bpml.ListItems do
   `checked` or nested lists is a map of `content` and those keys.
   """
 
+  alias Barkpark.PortableDoc.Spec.Fields
   alias Barkpark.PortableDoc.Validate
 
-  @unordered_aliases ~w(bulletList bullet_list bulleted-list bulleted_list)
-  @ordered_aliases ~w(ordered-list numbered_list)
+  # The alias names are the spec's (`Spec.Fields`), read here, never retyped.
+  @unordered_aliases Fields.unordered_list_aliases()
+  @ordered_aliases Fields.ordered_list_aliases()
   @list_types ["list" | @unordered_aliases ++ @ordered_aliases]
 
   # Keys the printer spells, one way or another. Any other key on an item
@@ -167,6 +169,10 @@ defmodule Barkpark.PortableDoc.Bpml.ListItems do
   @spec list?(term()) :: boolean()
   def list?(%{"type" => type, "items" => items}) when type in @list_types, do: is_list(items)
   def list?(_other), do: false
+
+  @doc false
+  # The list types this parser accepts, for the test that pins them to the spec.
+  def list_types, do: @list_types
 
   @doc """
   `:unordered` or `:ordered` for a list type the reader draws as a `list`

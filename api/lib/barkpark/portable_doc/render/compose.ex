@@ -350,14 +350,13 @@ defmodule Barkpark.PortableDoc.Render.Compose do
   # string type heads), because an alias has no tier or golden of its own — it
   # borrows its target's. The list-variant `items` carry the same shape the
   # `list` clause already reads; `quote` becomes `blockquote` (born below).
-  @unordered_list_aliases ~w(bulletList bullet_list bulleted-list bulleted_list)
+  # The names are the spec's one table (`Spec.Fields`).
+  @unordered_list_aliases Barkpark.PortableDoc.Spec.Fields.unordered_list_aliases()
+  @ordered_list_aliases Barkpark.PortableDoc.Spec.Fields.ordered_list_aliases()
   def compose_block(%{"type" => t} = b, style) when t in @unordered_list_aliases,
     do: compose_block(Map.put(b, "type", "list"), style)
 
-  def compose_block(%{"type" => t} = b, style) when t == "numbered_list",
-    do: compose_block(b |> Map.put("type", "list") |> Map.put("ordered", true), style)
-
-  def compose_block(%{"type" => t} = b, style) when t == "ordered-list",
+  def compose_block(%{"type" => t} = b, style) when t in @ordered_list_aliases,
     do: compose_block(b |> Map.put("type", "list") |> Map.put("ordered", true), style)
 
   # h-tag spellings → heading at the level the TYPE names (charter D57): 18 live
@@ -2420,7 +2419,7 @@ defmodule Barkpark.PortableDoc.Render.Compose do
   defp compose_list_children(%{"children" => children}, style) when is_list(children) do
     Enum.flat_map(children, fn
       %{"type" => type, "items" => items} = child
-      when type in ["list", "ordered-list", "numbered_list"] or type in @unordered_list_aliases ->
+      when type == "list" or type in @unordered_list_aliases or type in @ordered_list_aliases ->
         if is_list(items), do: [compose_block(child, style)], else: []
 
       child ->

@@ -363,7 +363,7 @@ defmodule Barkpark.PortableDoc.Render do
                    ]
                  },
                  Map.new(
-                   ~w(list ordered-list numbered_list bulletList bullet_list bulleted-list bulleted_list),
+                   Barkpark.PortableDoc.Spec.Fields.list_types(),
                    &{&1, [["items", :each, "children", :each]]}
                  )
                )
