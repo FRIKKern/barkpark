@@ -4370,16 +4370,16 @@ defmodule Barkpark.Content.Papers.BlockOps do
       four show them; in `bullet-list`, `bulletedList`, `ordered_list`: all
       four miss them. TipTap `bulletList`/`orderedList` + `content`,
       `bulletList` + `children`, `list` + `content`: all four miss them.
-    * A table with `content` (TipTap rows, where a `header: true` row or
-      all-header cells become the head, or a `{head|header, rows}` map) and a
-      `headers` (plural) head become `head` + `rows`: all four miss them.
-    * A table head from `columns` given as strings: Elixir shows it; React, Go
-      and mobile miss it. Record rows keyed by `columns`, `{text}` columns,
-      `{cells}` rows, bare string cells and `{content: [paragraph]}` cells:
-      all four show them. A first `{cells}` row marked `header: true`, or
-      with every cell marked: all four show it as head. Table `header: true`
-      lifts the first row: Elixir and Go show it as head; React and mobile
-      show it as a body row.
+    * A table with `content` (TipTap rows, where only the FIRST row becomes
+      the head, if marked `header: true` or all header cells; or a
+      `{head|header, rows}` map) or a `headers` head: all four miss them.
+    * A head from string `columns`: Elixir shows it as head; React, Go and
+      mobile miss it. `columns` labels, `{text}` columns, bare string head
+      cells: all four show them as head; record rows, `{cells}` rows, bare
+      string and `{content: [paragraph]}` cells: all four show them. A first
+      `{cells}` row marked `header: true`, or with every cell marked: all
+      four show it as head. Table `header: true` lifts the first row: Elixir
+      and Go show it as head; React and mobile show it as a body row.
     * A `callout` with only `text` gets `content`: all four show it.
     * `notes` items given as a string or inline array become `text` maps: Go
       shows them; Elixir, React and mobile miss them (live:
@@ -4389,8 +4389,8 @@ defmodule Barkpark.Content.Papers.BlockOps do
       string items are the designed shape and pass through byte-identical.
     * text-keyed leaves (`%{"type" => "text", "text" => …}`, or `value: nil`
       beside `text`) become value-keyed, in paragraphs, headings, list items,
-      table cells and heads, sections and marks: Elixir, React and Go show
-      them; mobile misses them. A STRING `value` leaf is left byte-identical.
+      table cells and heads (as head), sections and marks: Elixir, React and
+      Go show them; mobile misses them. A STRING `value` leaf is left byte-identical.
   """
   @spec normalize_render_shapes(list()) :: list()
   def normalize_render_shapes(blocks) when is_list(blocks) do

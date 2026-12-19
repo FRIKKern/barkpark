@@ -74,7 +74,7 @@ defmodule Barkpark.PortableDoc.Render.RawRenderShapesTest do
   defp canonical_want(_case), do: "shows"
 
   test "the fixture carries every recorded case and both outcomes", %{cases: cases} do
-    assert length(cases) >= 51
+    assert length(cases) >= 52
 
     for c <- cases do
       assert Enum.sort(Map.keys(c["raw"])) == Enum.sort(@readers), c["name"]

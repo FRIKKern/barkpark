@@ -718,6 +718,7 @@
     {
       "name": "table: TipTap content rows (header row)",
       "rewrite": "legacy-table",
+      "check": "head",
       "sentinel": "Quokka",
       "raw": {
         "elixir": "missing",
@@ -907,6 +908,66 @@
       ]
     },
     {
+      "name": "table: map content with header",
+      "rewrite": "legacy-table",
+      "check": "head",
+      "sentinel": "Quokka",
+      "raw": {
+        "elixir": "missing",
+        "react": "missing",
+        "go": "missing",
+        "mobile": "missing"
+      },
+      "blocks": [
+        {
+          "content": {
+            "header": [
+              [
+                {
+                  "type": "text",
+                  "value": "Quokka"
+                }
+              ]
+            ],
+            "rows": [
+              [
+                [
+                  {
+                    "type": "text",
+                    "value": "cell"
+                  }
+                ]
+              ]
+            ]
+          },
+          "type": "table"
+        }
+      ],
+      "canonical": [
+        {
+          "head": [
+            [
+              {
+                "type": "text",
+                "value": "Quokka"
+              }
+            ]
+          ],
+          "rows": [
+            [
+              [
+                {
+                  "type": "text",
+                  "value": "cell"
+                }
+              ]
+            ]
+          ],
+          "type": "table"
+        }
+      ]
+    },
+    {
       "name": "table: map content body row",
       "rewrite": "legacy-table",
       "sentinel": "Quokka",
@@ -1033,6 +1094,7 @@
     {
       "name": "table: headers (plural) key",
       "rewrite": "table-headers-key",
+      "check": "head",
       "sentinel": "Quokka",
       "raw": {
         "elixir": "missing",
@@ -1140,12 +1202,13 @@
     {
       "name": "table: record columns label",
       "rewrite": "record-table",
+      "check": "head",
       "sentinel": "Quokka",
       "raw": {
-        "elixir": "shows",
-        "react": "shows",
-        "go": "shows",
-        "mobile": "shows"
+        "elixir": "head",
+        "react": "head",
+        "go": "head",
+        "mobile": "head"
       },
       "blocks": [
         {
@@ -1190,12 +1253,13 @@
     {
       "name": "table: columns as {text} maps",
       "rewrite": "table-columns-head",
+      "check": "head",
       "sentinel": "Quokka",
       "raw": {
-        "elixir": "shows",
-        "react": "shows",
-        "go": "shows",
-        "mobile": "shows"
+        "elixir": "head",
+        "react": "head",
+        "go": "head",
+        "mobile": "head"
       },
       "blocks": [
         {
@@ -1244,9 +1308,10 @@
     {
       "name": "table: columns as strings",
       "rewrite": "table-columns-head",
+      "check": "head",
       "sentinel": "Quokka",
       "raw": {
-        "elixir": "shows",
+        "elixir": "head",
         "react": "missing",
         "go": "missing",
         "mobile": "missing"
@@ -1545,12 +1610,13 @@
     {
       "name": "table: bare string head cell",
       "rewrite": "table-cell-wrapper",
+      "check": "head",
       "sentinel": "Quokka",
       "raw": {
-        "elixir": "shows",
-        "react": "shows",
-        "go": "shows",
-        "mobile": "shows"
+        "elixir": "head",
+        "react": "head",
+        "go": "head",
+        "mobile": "head"
       },
       "blocks": [
         {
@@ -2060,11 +2126,12 @@
     {
       "name": "table header cell: text-keyed leaf",
       "rewrite": "leaf-dialect",
+      "check": "head",
       "sentinel": "Quokka",
       "raw": {
-        "elixir": "shows",
-        "react": "shows",
-        "go": "shows",
+        "elixir": "head",
+        "react": "head",
+        "go": "head",
         "mobile": "missing"
       },
       "blocks": [
