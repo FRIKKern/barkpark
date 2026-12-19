@@ -1,0 +1,1 @@
+{"expectedHtml":"<p><a href=\"/tags/x\" data-tag=\"x\" class=\"bp-tag\">#x</a></p>","input":{"content":[{"marks":[{"name":"x","type":"tag"}],"type":"text","value":"leaf"}],"type":"paragraph"},"name":"tag with top level name","shape":[{"children":[{"children":[{"text":"#x"}],"classes":["bp-tag"],"data":{"data-tag":"x"},"tag":"a"}],"classes":[],"data":{},"tag":"p"}]}

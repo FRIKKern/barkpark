@@ -1,5 +1,5 @@
 {
-  "_comment": "PortableDoc render limits. `docs`: worst-case docs every reader renders under its time bound. `edges`: small docs at and past each limit; gen_pd_parity renders each into goldens/limits/. Macros: {\"$repeat\": n, \"of\": x} is a list of n copies; {\"$text\": s, \"times\": n} is s repeated; {\"$concat\": [...]} joins lists or strings; {\"$nest\": n, \"wrap\": w, \"leaf\": x} puts x in w's \"$hole\" n times.",
+  "_comment": "PortableDoc render limits. `docs`: worst-case docs every reader renders under its time bound. `edges`: small docs at and past each limit; gen_pd_parity renders each into goldens/limits/. Macros: {\"$repeat\": n, \"of\": x} is a list of n copies (indexed: true fills $hole with each zero-based index); {\"$text\": s, \"times\": n} is s repeated; {\"$concat\": [...]} joins lists or strings; {\"$nest\": n, \"wrap\": w, \"leaf\": x} puts x in w's \"$hole\" n times.",
   "docs": [
     {
       "doc": {
@@ -178,6 +178,28 @@
         "type": "table"
       },
       "name": "many spans"
+    },
+    {
+      "doc": {
+        "content": [
+          {
+            "marks": {
+              "$repeat": 40000,
+              "indexed": true,
+              "of": {
+                "attrs": {
+                  "id": "$hole"
+                },
+                "type": "annotation"
+              }
+            },
+            "type": "text",
+            "value": "leaf"
+          }
+        ],
+        "type": "paragraph"
+      },
+      "name": "40000 distinct annotations"
     },
     {
       "doc": {
@@ -1278,6 +1300,92 @@
         "type": "paragraph"
       },
       "name": "link at the depth limit"
+    },
+    {
+      "doc": {
+        "content": [
+          {
+            "children": [
+              {
+                "marks": {
+                  "$repeat": 100,
+                  "indexed": true,
+                  "of": {
+                    "attrs": {
+                      "id": "$hole"
+                    },
+                    "type": "annotation"
+                  }
+                },
+                "type": "text",
+                "value": "leaf"
+              }
+            ],
+            "type": "em"
+          }
+        ],
+        "type": "paragraph"
+      },
+      "name": "100 distinct annotations"
+    },
+    {
+      "doc": {
+        "content": [
+          {
+            "marks": {
+              "$repeat": 100,
+              "indexed": true,
+              "of": {
+                "attrs": {
+                  "id": "$hole"
+                },
+                "type": "strong"
+              }
+            },
+            "type": "text",
+            "value": "leaf"
+          }
+        ],
+        "type": "paragraph"
+      },
+      "name": "100 strong with distinct attrs"
+    },
+    {
+      "doc": {
+        "content": [
+          {
+            "marks": [
+              {
+                "attrs": {},
+                "type": "strong"
+              },
+              "strong"
+            ],
+            "type": "text",
+            "value": "leaf"
+          }
+        ],
+        "type": "paragraph"
+      },
+      "name": "strong with and without empty attrs"
+    },
+    {
+      "doc": {
+        "content": [
+          {
+            "marks": [
+              {
+                "name": "x",
+                "type": "tag"
+              }
+            ],
+            "type": "text",
+            "value": "leaf"
+          }
+        ],
+        "type": "paragraph"
+      },
+      "name": "tag with top level name"
     },
     {
       "doc": {

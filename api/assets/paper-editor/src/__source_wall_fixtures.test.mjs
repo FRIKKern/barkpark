@@ -27,7 +27,10 @@ const view = { toDoc: runToTiptap, toOps: runToOps };
 const REFUSED = [
   "blocks/paragraph paragraph content.marks",
   "from-markdown/nested-list-children list items[0]",
+  "limit-docs docs/40000 distinct annotations paragraph content.marks",
   "limit-docs docs/many marks paragraph content.marks",
+  "limits/100-distinct-annotations paragraph content[0].children.marks",
+  "limits/100-strong-with-distinct-attrs paragraph content.marks",
   "limits/em-at-the-depth-limit paragraph content[0].children[0].children",
   "limits/em-one-level-above-the-depth-limit paragraph content[0].children[0].children",
   "limits/list-at-the-depth-limit list items[0]",
@@ -36,6 +39,8 @@ const REFUSED = [
   "limits/marks-one-level-above-the-depth-limit paragraph content.marks",
   "limits/strong-at-the-depth-limit paragraph content[0].children[0].children",
   "limits/strong-one-level-above-the-depth-limit paragraph content[0].children[0].children",
+  "limits/strong-with-and-without-empty-attrs paragraph content.marks",
+  "limits/tag-with-top-level-name paragraph content.marks",
   "locales/en.locale-golden callout text",
   "nested-list-carriers list items[0]",
 ];

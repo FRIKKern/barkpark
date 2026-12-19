@@ -115,7 +115,7 @@ defmodule Barkpark.PortableDoc.Render.Inline do
        when depth >= @max_inline_depth and (is_list(node) or is_map_key(node, "children")),
        do: InlineDepth.cut(node, depth)
 
-  defp compose_inline(%{"type" => "text"} = n, inside_link, depth) do
+  defp compose_inline(%{"type" => "text"} = n, inside_link, _depth) do
     # Coerce a non-string `value` — a raw API/SDK/CLI mutate can persist a number
     # (or, worse, a map/list) where a text leaf's string was expected. Binaries
     # pass through, numbers stringify, anything else (map/list/bool/nil) → "" so
@@ -139,24 +139,8 @@ defmodule Barkpark.PortableDoc.Render.Inline do
       end
 
     case Map.get(n, "marks") do
-      nil ->
-        value
-
-      [] ->
-        value
-
-      # The marks that fit under the depth limit are drawn; past them the word is
-      # kept and the notice follows (Render.InlineDepth).
-      marks when is_list(marks) and depth + length(marks) > @max_inline_depth ->
-        fit = max(@max_inline_depth - depth, 0)
-        kept = apply_marks(value, marks |> Enum.take(fit) |> Enum.map(&mark_map/1), inside_link)
-        %{"kind" => "PdText", "children" => [kept, " " <> InlineDepth.notice()]}
-
-      marks when is_list(marks) ->
-        apply_marks(value, Enum.map(marks, &mark_map/1), inside_link)
-
-      _ ->
-        value
+      [_ | _] = marks -> apply_marks(value, marks, inside_link)
+      _ -> value
     end
   end
 
@@ -489,19 +473,36 @@ defmodule Barkpark.PortableDoc.Render.Inline do
   defp coerce_text_value(v) when is_number(v), do: to_string(v)
   defp coerce_text_value(_), do: ""
 
-  # Fold a ProseMirror-style mark list right-to-left around a text leaf,
-  # so the first mark in the list ends up as the OUTERMOST wrapper (matches
-  # ProseMirror's serializer order). `code` is leaf-only — it produces a
-  # PdInlineCode and any remaining marks wrap that node via PdText.
-  # BPML (`bp paper push`) stores a mark as a bare string (`"code"`); the editor
-  # stores `%{"type" => "code"}`. Both spellings paint the same.
-  defp mark_map(name) when is_binary(name), do: %{"type" => name}
-  defp mark_map(mark), do: mark
+  # Only the first mark in each slot draws. A flat list can wrap a leaf
+  # once per style, once for a link and once for a reference, at any depth.
+  @mark_slots Map.new(Barkpark.PortableDoc.Spec.Marks.definitions(), fn {name, spec} ->
+                slot =
+                  case spec["x-kind"] do
+                    "style" -> spec["x-alias-of"] || name
+                    "link-like" when name == "link" -> "link"
+                    "link-like" -> :reference
+                  end
+
+                {name, slot}
+              end)
+
+  defp mark_slot(%{"type" => name}), do: Map.get(@mark_slots, name)
+  defp mark_slot(name), do: Map.get(@mark_slots, name)
+
+  defp mark_attr(mark, key) do
+    attrs = mark["attrs"]
+    value = (is_map(attrs) && attrs[key]) || mark[key]
+    if is_binary(value), do: value
+  end
 
   defp apply_marks(value, marks, inside_link) do
     marks
+    |> Enum.uniq_by(&mark_slot/1)
     |> Enum.reverse()
-    |> Enum.reduce(value, fn mark, acc -> apply_mark(mark, acc, inside_link) end)
+    |> Enum.reduce(value, fn mark, acc ->
+      mark = if is_binary(mark), do: %{"type" => mark}, else: mark
+      apply_mark(mark, acc, inside_link)
+    end)
   end
 
   defp apply_mark(%{"type" => t}, acc, _il) when t in ["bold", "strong"] do
@@ -542,7 +543,7 @@ defmodule Barkpark.PortableDoc.Render.Inline do
   end
 
   defp apply_mark(%{"type" => "link"} = mark, acc, inside_link) do
-    href = get_in(mark, ["attrs", "href"]) || Map.get(mark, "href", "")
+    href = mark_attr(mark, "href") || ""
     children = wrap_children(acc) |> Enum.map(&link_child(&1, true))
 
     if inside_link do
@@ -556,49 +557,49 @@ defmodule Barkpark.PortableDoc.Render.Inline do
   defp apply_mark(%{"type" => "wikilink"} = mark, acc, _il) do
     base = %{
       "kind" => "PdWikilink",
-      "target" => get_in(mark, ["attrs", "target"]) || "",
+      "target" => mark_attr(mark, "target") || "",
       "children" => wrap_children(acc)
     }
 
     base =
-      case get_in(mark, ["attrs", "alias"]) do
+      case mark_attr(mark, "alias") do
         nil -> base
         alias_val -> Map.put(base, "alias", alias_val)
       end
 
     # Carry the id-pinned doc_id off the mark attrs (TipTap stamps "docId";
     # accept "doc_id" too), only when present — mirrors the node clause above.
-    case get_in(mark, ["attrs", "doc_id"]) || get_in(mark, ["attrs", "docId"]) do
+    case mark_attr(mark, "doc_id") || mark_attr(mark, "docId") do
       nil -> base
       doc_id -> Map.put(base, "doc_id", doc_id)
     end
   end
 
   defp apply_mark(%{"type" => "blockref"} = mark, _acc, _il) do
-    # Read target/anchor from attrs ONLY — the text leaf carries the "^anchor"
+    # Read target/anchor from the mark — the text leaf carries the "^anchor"
     # DISPLAY token, never the bare anchor (must NOT fall back to acc).
     %{
       "kind" => "PdBlockref",
-      "target" => get_in(mark, ["attrs", "target"]) || "",
-      "anchor" => get_in(mark, ["attrs", "anchor"]) || ""
+      "target" => mark_attr(mark, "target") || "",
+      "anchor" => mark_attr(mark, "anchor") || ""
     }
   end
 
   defp apply_mark(%{"type" => "tag"} = mark, _acc, _il) do
-    %{"kind" => "PdTag", "name" => get_in(mark, ["attrs", "name"]) || ""}
+    %{"kind" => "PdTag", "name" => mark_attr(mark, "name") || ""}
   end
 
   # valueref MARK form — the paper editor round-trips the node through a text
   # leaf carrying a `valueref` mark (convert.js `LEAF_KINDS`); read the wire
-  # fields from attrs ONLY and DISCARD the display text (`acc` is the D6
+  # fields from the mark and DISCARD the display text (`acc` is the D6
   # fallback display token — resolver/fallback own the render, mirroring the
   # node clause above and the blockref mark rule).
   defp apply_mark(%{"type" => "valueref"} = mark, _acc, _il) do
     %{
       "kind" => "PdValueref",
-      "target" => get_in(mark, ["attrs", "target"]) || "",
-      "field" => get_in(mark, ["attrs", "field"]) || "",
-      "fallback" => get_in(mark, ["attrs", "fallback"]) || ""
+      "target" => mark_attr(mark, "target") || "",
+      "field" => mark_attr(mark, "field") || "",
+      "fallback" => mark_attr(mark, "fallback") || ""
     }
   end
 

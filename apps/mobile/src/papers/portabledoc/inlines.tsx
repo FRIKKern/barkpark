@@ -91,6 +91,24 @@ function linkText(key: number | string, href: string, label: ReactNode, theme: T
   )
 }
 
+// Keep the first occurrence of each style, one link and one reference.
+// No amount of metadata on a leaf can grow the native Text stack.
+const markSlots = new Map([
+  ['strong', 'strong'], ['bold', 'strong'], ['em', 'em'], ['italic', 'em'],
+  ['strike', 'strike'], ['s', 'strike'], ['strikethrough', 'strike'],
+  ['underline', 'underline'], ['code', 'code'], ['link', 'link'],
+  ['wikilink', 'reference'], ['blockref', 'reference'], ['tag', 'reference'], ['valueref', 'reference'],
+])
+
+function drawnMarks(marks: unknown[]): unknown[] {
+  const first = new Map<string, unknown>()
+  for (const mark of marks) {
+    const slot = markSlots.get(markName(mark))
+    if (slot && !first.has(slot)) first.set(slot, mark)
+  }
+  return [...first.values()]
+}
+
 /** Fold a mark list around a rendered leaf, right-to-left so the FIRST mark
  * ends up outermost — mirrors inline.tsx applyMarks. */
 function applyMarks(key: number, leaf: ReactNode, marks: unknown[], ctx: InlineCtx): ReactNode {
@@ -150,6 +168,25 @@ function applyMarks(key: number, leaf: ReactNode, marks: unknown[], ctx: InlineC
         acc = linkText(key, markAttr(m, 'href'), acc, theme)
         bare = false
         break
+      case 'wikilink':
+        acc = wikiText(key, markAttr(m, 'alias') || acc || markAttr(m, 'target'), theme)
+        bare = false
+        break
+      case 'tag':
+      case 'blockref':
+      case 'valueref':
+        acc = renderInlineNode(
+          {
+            type: markName(m),
+            name: markAttr(m, 'name'),
+            anchor: markAttr(m, 'anchor'),
+            fallback: markAttr(m, 'fallback'),
+          },
+          ctx,
+          key,
+        )
+        bare = false
+        break
       default:
         // Unknown mark passes through with no wrapper (apply_mark catch-all).
         break
@@ -177,6 +214,14 @@ function inlineText(nodes: unknown): string {
   return text
 }
 
+function wikiText(key: number, label: ReactNode, theme: Theme) {
+  return (
+    <Text key={key} style={{ color: theme.accent, textDecorationLine: 'underline' }}>
+      {label}
+    </Text>
+  )
+}
+
 /** Render one inline node. Mirrors inline.tsx renderInline's dispatch. */
 export function renderInlineNode(node: Inline, ctx: InlineCtx, key: number, depth = 0): ReactNode {
   // A wrapper at the depth limit or past it keeps its words, then the notice
@@ -201,17 +246,7 @@ export function renderInlineNode(node: Inline, ctx: InlineCtx, key: number, dept
     case 'text': {
       const value = str(node.value)
       const marks = asList(node.marks)
-      // The marks that fit under the depth limit are drawn; past them the word is
-      // kept and the notice follows (inline-depth.ts).
-      const fit = Math.max(MAX_DEPTH - depth, 0)
-      if (marks.length > fit)
-        return (
-          <Text key={key}>
-            {applyMarks(key, value, marks.slice(0, fit), ctx)}
-            {' ' + chromeWord(ctx.locale, 'Nested too deep to show')}
-          </Text>
-        )
-      return marks.length ? applyMarks(key, value, marks, ctx) : value
+      return marks.length ? applyMarks(key, value, drawnMarks(marks), ctx) : value
     }
     case 'strong':
     case 'bold':
@@ -260,11 +295,7 @@ export function renderInlineNode(node: Inline, ctx: InlineCtx, key: number, dept
       const kids = asList(node.children)
       const label: ReactNode =
         alias !== '' ? alias : kids.length ? renderInlineNodes(kids, ctx, depth + 1) : str(node.target)
-      return (
-        <Text key={key} style={{ color: theme.accent, textDecorationLine: 'underline' }}>
-          {label}
-        </Text>
-      )
+      return wikiText(key, label, theme)
     }
     case 'blockref':
       return (

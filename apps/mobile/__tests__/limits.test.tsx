@@ -228,16 +228,44 @@ describe('inline nesting', () => {
     expect(text).not.toContain('leaf')
   })
 
-  it('counts marks into the depth', () => {
-    const marked = (n: number) => ({ type: 'text', value: 'leaf', marks: Array.from({ length: n }, () => 'em') })
-    const deep = (marks: number) => {
-      let inline: unknown = marked(marks)
-      for (let i = 0; i < 50; i++) inline = { type: 'em', children: [inline] }
-      return inline
-    }
-    expect(paragraph(deep(50))).toContain('leaf')
-    expect(paragraph(deep(50))).not.toContain(NOTICE)
-    expect(paragraph(deep(51)).replace(/\s+/g, ' ')).toContain('leaf ' + NOTICE)
+  const leaf = (marks: unknown[]) => ({ type: 'text', value: 'leaf', marks })
+
+  it('100 distinct annotations', () => {
+    const marks = Array.from({ length: 100 }, (_, id) => ({ type: 'annotation', attrs: { id } }))
+    expect(paragraph({ type: 'em', children: [leaf(marks)] })).toBe('leaf')
+    expect(paragraph(leaf(marks))).toBe('leaf')
+  })
+
+  function wrappers(marks: unknown[]) {
+    const { tree } = mount({ type: 'paragraph', content: [leaf(marks)] })
+    const styles = tree.root.findAll((n) => typeof n.type === 'string' && n.props.style).map((n) => n.props.style)
+    act(() => tree.unmount())
+    return styles
+  }
+
+  it('draws strong once across attributes and spellings', () => {
+    const bold = wrappers(['strong'])
+    expect(bold.filter((s) => s.fontWeight === 'bold')).toHaveLength(1)
+    expect(wrappers(Array.from({ length: 100 }, (_, id) => ({ type: 'strong', attrs: { id } })))).toEqual(bold)
+    expect(wrappers([{ type: 'strong', attrs: {} }, 'strong'])).toEqual(bold)
+    expect(wrappers(['bold', 'em', 'strong'])).toEqual(wrappers(['strong', 'em']))
+  })
+
+  it('reads a tag’s top-level name', () => {
+    expect(paragraph(leaf([{ type: 'tag', name: 'x' }]))).toBe('#x')
+  })
+
+  it('bounds wrappers by the styles drawn, one link and one reference', () => {
+    const styles = ['strong', 'em', 'underline', 'strike', 'code']
+    const marks = [{ type: 'link', href: 'https://x.test' }, { type: 'wikilink', target: 'x' }, ...styles]
+    const once = wrappers(marks)
+    expect(once.length - wrappers([]).length).toBe(styles.length + 2)
+    const more = Array.from({ length: 100 }, (_, id) => [
+      { type: 'link', href: `https://x.test/${id}` },
+      { type: 'wikilink', target: `t${id}` },
+      ...styles,
+    ])
+    expect(wrappers([...marks, ...more.flat()])).toEqual(once)
   })
 
   it('says it in the workspace language', () => {

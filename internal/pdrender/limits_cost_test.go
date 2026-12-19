@@ -100,6 +100,8 @@ var limitDocCostBase = map[string]float64{
 	"many marks":     0,
 	"flat line":      0,
 	"flat line high": 0,
+
+	"40000 distinct annotations": 0,
 }
 
 const (

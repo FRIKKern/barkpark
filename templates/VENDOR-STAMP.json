@@ -18,10 +18,10 @@
       "source": "js/packages/react",
       "tarball": "barkpark-react.tgz",
       "version": "1.0.0-preview.1",
-      "source_digest": "sha256:36b46182acf5b507d7b1deb8b850fda29fc3d3bd2e666ca5cb89cb5b6b9bd44a",
-      "tarball_digest": "sha256:28310a3c9e0c89ffc24d9f7a6b2ee3aea1b0e31447efd17791beacbc68702d40",
-      "cut_at": "2026-12-18",
-      "cut_from_commit": "f216f49d2bef67f99de1aa2f228275eb88e01469"
+      "source_digest": "sha256:9f8189ee7556a0aa2b8a90fd2aa1f8912c29eaa2b5c89980931273eebf6faa93",
+      "tarball_digest": "sha256:1d8983d83e47ef30e245d451ca26adb004b1761d7c3d77bb25702199c78bf217",
+      "cut_at": "2026-12-19",
+      "cut_from_commit": "fd48ef1080497b1b3a2bce461e6d95d1613723dd"
     }
   }
 }

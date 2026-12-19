@@ -37,7 +37,7 @@
     "email.html": "d1bbb210a0004a821e7351f207c6e93ddf71fc12d72c090de5d8fe2fa8a291d7",
     "fragments.json": "9c0d3914b970b5653ce813cee364e32eb872f74002b9b7f39f052f28492929cc",
     "from-markdown/fence-nested-embed.json": "c3b2c3677e1cdcf3be68946ce1d9c015dbbd88e8e41cf86c0ec9158fb2e96a9d",
-    "limit-docs.json": "184b8e26e74905d1883c25aff86767b477948897e0b5a058888f31f234896289",
+    "limit-docs.json": "f9bf84885c167019a5e9a89d30ad73c3120d5c5e5bce6260b29e6dc0da6166c4",
     "limits/route-value-of-seven-groups.golden.json": "22b135ae1e31ba65d95792e1ad61b710cc1e4e1630ba2f7f5f7b005b78e1b458",
     "limits/route-value-past-seven-groups.golden.json": "30b9fca956d3120fc068926b044da379cbd5423e34b948b9a11fdd950879f476",
     "limits/sheet-merge-down-empty-rows.golden.json": "ce44a83adb26ab84f8bff4c3363c98fc2e284fe1f3cbf1def70231bb316bc4af",
@@ -73,7 +73,7 @@
     "test/support/fixtures/nested-list-carriers.json",
     "test/support/fixtures/portable-doc-limits.json"
   ],
-  "inputs_sha256": "9b746bbac1ff747d19e77babfc9aac4a325739a0fb7bff81991931a43f6a0d09",
-  "render_version": "422f94794277da6525ec7be8a0cf76f1f41d0dafba59a87c0e9c2a9127423554",
+  "inputs_sha256": "2acda132d5d4b0b307232b41baf5515810c2a6f416ac76de07ba13d637b3e1ac",
+  "render_version": "75d478454f287c4e716ca5d5d27ab51f2ce7b589fe623eea83ba07d7797a098b",
   "stylesheet_sha256": "c69495379132067d89088d86e9a94c56c6a3635b51cd931b50a98a813f2e48ff"
 }

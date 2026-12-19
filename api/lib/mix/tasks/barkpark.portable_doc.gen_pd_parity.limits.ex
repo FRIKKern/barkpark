@@ -98,6 +98,11 @@ defmodule Mix.Tasks.Barkpark.PortableDoc.GenPdParity.Limits do
     }
   end
 
+  def expand(%{"$repeat" => n, "of" => x, "indexed" => true}) do
+    item = expand(x)
+    for i <- 0..(n - 1)//1, do: fill(item, i)
+  end
+
   def expand(%{"$repeat" => n, "of" => x}), do: List.duplicate(expand(x), n)
   def expand(%{"$text" => s, "times" => n}), do: String.duplicate(s, n)
 

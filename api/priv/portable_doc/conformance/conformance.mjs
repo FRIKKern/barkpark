@@ -48,7 +48,7 @@ export function expandLimitDoc(v) {
   if (!v || typeof v !== "object") return v;
   if ("$repeat" in v) {
     const x = expandLimitDoc(v.of);
-    return Array.from({ length: v.$repeat }, () => x);
+    return Array.from({ length: v.$repeat }, (_, i) => v.indexed === true ? fill(x, i) : x);
   }
   if ("$text" in v) return v.$text.repeat(v.times);
   if ("$concat" in v) {

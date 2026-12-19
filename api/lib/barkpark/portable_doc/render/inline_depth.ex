@@ -7,11 +7,9 @@ defmodule Barkpark.PortableDoc.Render.InlineDepth do
   canvas/inline-depth.js):
 
     * A wrapper (a node holding `children`, or a bare list) is drawn while its
-      inline depth is under `Validate.max_depth/0` (100). A text at depth `d`
-      with `k` marks draws all of them when `d + k <= 100`.
+      inline depth is under `Validate.max_depth/0` (100). Flat marks on a leaf do not add depth.
     * A wrapper at depth 100 or deeper is not drawn. The words under it are,
-      flat and in order, then one space and the notice. A text with more marks
-      than fit draws the marks that fit, then the notice.
+      flat and in order, then one space and the notice.
     * The words are read by a loop, never by recursion, down to inline depth
       `max_word_depth/0` (1000). Words deeper than that are not read; the
       notice still follows, so a document of any depth draws without a crash.
@@ -25,7 +23,7 @@ defmodule Barkpark.PortableDoc.Render.InlineDepth do
   @spec max_word_depth() :: pos_integer()
   def max_word_depth, do: @max_word_depth
 
-  @doc "The notice a cut wrapper, or a text with too many marks, ends with."
+  @doc "The notice a cut wrapper ends with."
   @spec notice() :: String.t()
   def notice, do: Chrome.t("Nested too deep to show")
 

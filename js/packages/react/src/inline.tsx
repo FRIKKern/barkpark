@@ -294,8 +294,8 @@ function markName(m: unknown): string {
 }
 
 function markAttr(m: unknown, key: string): string {
-  if (!isMap(m) || !isMap(m.attrs)) return ''
-  const v = m.attrs[key]
+  if (!isMap(m)) return ''
+  const v = (isMap(m.attrs) ? m.attrs[key] : undefined) ?? m[key]
   return typeof v === 'string' ? v : ''
 }
 
@@ -343,10 +343,7 @@ function applyMarks(escaped: string, marks: unknown[]): string {
         }
         break
       case 'link': {
-        // The server also accepts a top-level href on legacy link marks.
-        const attrs = isMap(m) && isMap(m.attrs) ? m.attrs : undefined
-        const href = attrs?.href ?? (isMap(m) ? m.href : undefined)
-        acc = `<a href="${safeUrl(href)}">${acc}</a>`
+        acc = `<a href="${safeUrl(markAttr(m, 'href'))}">${acc}</a>`
         bare = false
         break
       }
@@ -547,7 +544,7 @@ export function renderInline(node: Inline, depth = 0, insideLink = false): strin
 
   switch (type) {
     case 'text':
-      return renderTextLeaf(node, depth)
+      return renderTextLeaf(node)
     case 'code':
       // Swept sibling of the block-level content[] defect, at inline level: an
       // inline code node authored with `children` inline nodes (rather than a
@@ -616,17 +613,33 @@ export const MAX_DEPTH = 100
 
 let tooDeepNotice = 'Nested too deep to show'
 
-// A text with more marks than fit (`fit`, under the depth limit): the marks that
-// fit around the word, then the notice. '' when every mark fits.
-const cutMarks = (value: string, marks: unknown[], fit: number): string =>
-  marks.length > fit
-    ? `<span>${applyMarks(value, marks.slice(0, Math.max(fit, 0)))} ${escapeHtml(tooDeepNotice)}</span>`
-    : ''
+function markSlot(name: string): string | undefined {
+  switch (name) {
+    case 'link':
+    case 'code':
+      return name
+    case 'wikilink':
+    case 'blockref':
+    case 'tag':
+    case 'valueref':
+      return 'reference'
+    default:
+      return markStyle(name)
+  }
+}
 
-function renderTextLeaf(node: Record<string, unknown>, depth: number): string {
+// Each style (including its aliases), link and reference can wrap the leaf
+// once. Unknown marks add no wrappers and consume no nesting depth.
+function renderTextLeaf(node: Record<string, unknown>): string {
   const value = escapeHtml(textLeafValue(node))
   const marks = asList(node.marks)
-  return cutMarks(value, marks, MAX_DEPTH - depth) || applyMarks(value, marks)
+  if (!marks.length) return value
+  const first = new Map<string, unknown>()
+  for (const mark of marks) {
+    const slot = markSlot(markName(mark))
+    if (slot && !first.has(slot)) first.set(slot, mark)
+  }
+  return applyMarks(value, [...first.values()])
 }
 
 // A wrapper's children: a bare list itself, a node's `children` list (none when it
@@ -705,7 +718,7 @@ export function renderCell(cell: unknown): string {
       if (typeof n === 'string' || typeof n === 'number') return `<span>${escapeHtml(n)}</span>`
       if (!isMap(n)) return ''
       if (str(n.type) === 'text') {
-        const inner = renderTextLeaf(n, 0)
+        const inner = renderTextLeaf(n)
         // A mark that produced a wrapper element (bold/italic/code/link/…) is the
         // PdText span itself; only genuinely-bare text needs the base `<span>`.
         return inner.startsWith('<') ? inner : `<span>${inner}</span>`

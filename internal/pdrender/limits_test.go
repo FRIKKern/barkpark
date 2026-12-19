@@ -107,6 +107,9 @@ func expandLimitDoc(v any) any {
 			out := make([]any, limitCount(n))
 			for i := range out {
 				out[i] = item
+				if x["indexed"] == true {
+					out[i] = fillLimitHole(item, i)
+				}
 			}
 			return out
 		}
@@ -585,8 +588,6 @@ func TestCapDepthWalksEverySlotAndStopsAtOneHundred(t *testing.T) {
 	}
 }
 
-// A wrapper is drawn under depth 100 and a text's marks while depth + marks <= 100;
-// past that the word is kept and the notice follows it (task-11bbe4b4ae8c85f4).
 func TestInlineDepthKeepsTheWordAndWritesTheNoticeAfterIt(t *testing.T) {
 	ir := InlineRenderer{theme: LightTheme()}
 	nest := func(levels int, wrap func(any) any) any {
@@ -614,28 +615,54 @@ func TestInlineDepthKeepsTheWordAndWritesTheNoticeAfterIt(t *testing.T) {
 			t.Errorf("%s past maxWordDepth: %q", name, got)
 		}
 	}
-	marks := func(n int) []any {
-		m := make([]any, n)
-		for i := range m {
-			m[i] = "strong"
+}
+
+func TestLeafMarks(t *testing.T) {
+	ir := InlineRenderer{theme: LightTheme()}
+	leaf := func(marks []any) any { return map[string]any{"type": "text", "value": "leaf", "marks": marks} }
+	draw := func(marks []any) string { return ir.Inline([]any{leaf(marks)}, RenderCtx{}) }
+	distinct := func(name string) []any {
+		marks := make([]any, 100)
+		for i := range marks {
+			marks[i] = map[string]any{"type": name, "attrs": map[string]any{"id": i}}
 		}
-		return m
+		return marks
 	}
-	text := func(n int) map[string]any { return map[string]any{"type": "text", "value": "leaf", "marks": marks(n)} }
-	for _, k := range []int{maxNestDepth - 1, maxNestDepth} {
-		if got := draw(text(k)); got != "leaf" {
-			t.Errorf("%d marks: %q", k, got)
+	t.Run("100 distinct annotations", func(t *testing.T) {
+		marks := distinct("annotation")
+		for _, n := range []any{leaf(marks), map[string]any{"type": "em", "children": []any{leaf(marks)}}} {
+			if got := ansi.Strip(ir.Inline([]any{n}, RenderCtx{})); got != "leaf" {
+				t.Errorf("got %q, want leaf", got)
+			}
 		}
-	}
-	if got := draw(text(maxNestDepth + 1)); got != after {
-		t.Errorf("%d marks: %q", maxNestDepth+1, got)
-	}
-	if got := draw(strong(text(maxNestDepth - 1))); got != "leaf" {
-		t.Errorf("99 marks under a strong: %q", got)
-	}
-	if got := draw(strong(text(maxNestDepth))); got != after {
-		t.Errorf("100 marks under a strong: %q", got)
-	}
+	})
+	t.Run("one bold run across attributes and spellings", func(t *testing.T) {
+		for _, marks := range [][]any{distinct("strong"), {map[string]any{"type": "strong", "attrs": map[string]any{}}, "strong"}, {"bold", "strong"}} {
+			if got, want := draw(marks), ir.theme.Body.Bold(true).Render("leaf"); got != want {
+				t.Errorf("got %q, want %q", got, want)
+			}
+		}
+	})
+	t.Run("top-level tag name", func(t *testing.T) {
+		if got := ansi.Strip(draw([]any{map[string]any{"type": "tag", "name": "x"}})); got != "#x" {
+			t.Errorf("got %q, want #x", got)
+		}
+	})
+	t.Run("one style run, one link and one reference", func(t *testing.T) {
+		styles := []any{"strong", "em", "underline", "strike", "highlight", "code"}
+		marks := append([]any{map[string]any{"type": "link", "href": "https://x.test"}, map[string]any{"type": "wikilink", "target": "x"}}, styles...)
+		many := slices.Concat(marks, distinct("link"), distinct("wikilink"), styles)
+		if got := len(drawnMarks(many)); got != len(styles)+2 {
+			t.Fatalf("got %d marks, want one per style plus link and reference", got)
+		}
+		once := draw(marks)
+		if got := ansi.Strip(once); got != "leaf (https://x.test)" {
+			t.Fatalf("got %q", got)
+		}
+		if got := draw(many); got != once {
+			t.Errorf("got %.200q, want %q", got, once)
+		}
+	})
 }
 
 func TestNestingKeepsItsIndentAtTwentyColumns(t *testing.T) {

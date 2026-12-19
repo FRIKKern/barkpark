@@ -80,9 +80,9 @@ defmodule Barkpark.PortableDoc.GoldenPackTest do
           do: type
 
     assert Enum.sort(public) == Pack.types(:public)
-    # Inline nodes, a mark and the api-endpoint parameter are not blocks.
+    # Inline nodes, marks and the api-endpoint parameter are not blocks.
     names = Enum.flat_map(schemas, & &1["properties"]["type"]["enum"])
-    allowed = MapSet.new(names ++ ~w(text strong em link bold string))
+    allowed = MapSet.new(names ++ ~w(text strong em link bold annotation tag string))
 
     for {path, bytes} <- c, String.ends_with?(path, ".json") do
       unknown = unknown_types(Jason.decode!(bytes), allowed)

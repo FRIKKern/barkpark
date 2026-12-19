@@ -18,7 +18,7 @@ defmodule Barkpark.PortableDoc.RenderFieldLimitsTest do
     for name <-
           ["toc", "sheet", "table", "heatmap", "route", "record table", "nested columns"] ++
             ["nested section", "big number", "nested strong", "many merges", "many spans"] ++
-            ["many marks", "flat line", "flat line high"],
+            ["many marks", "40000 distinct annotations", "flat line", "flat line high"],
         style <- [:article, :email] do
       @name name
       @style style
@@ -457,22 +457,59 @@ defmodule Barkpark.PortableDoc.RenderFieldLimitsTest do
       end
     end
 
-    test "a text's marks count toward the same depth" do
-      marked = fn depth, marks ->
-        text = %{"type" => "text", "value" => "leaf", "marks" => List.duplicate("strong", marks)}
+    defp marked(marks, depth \\ 0) do
+      text = %{"type" => "text", "value" => "leaf", "marks" => marks}
 
-        node =
-          Enum.reduce(List.duplicate("em", depth), text, &%{"type" => &1, "children" => [&2]})
+      node =
+        Enum.reduce(1..depth//1, text, fn _, child -> %{"type" => "em", "children" => [child]} end)
 
-        article(%{"type" => "paragraph", "content" => [node]})
+      article(%{"type" => "paragraph", "content" => [node]})
+    end
+
+    test "100 distinct annotations" do
+      marks = for id <- 1..100, do: %{"type" => "annotation", "attrs" => %{"id" => id}}
+
+      for depth <- [0, 1, Validate.max_depth()] do
+        html = marked(marks, depth)
+        assert html =~ "leaf"
+        refute html =~ @too_deep
       end
+    end
 
-      max = Validate.max_depth()
-      assert marked.(0, max) =~ "leaf"
-      refute marked.(0, max) =~ "Nested too deep to show"
-      assert marked.(0, max + 1) =~ ~r/leaf(<\/span>)+ Nested too deep to show/
-      refute marked.(10, max - 10) =~ "Nested too deep to show"
-      assert marked.(10, max - 9) =~ ~r/leaf(<\/span>)+ Nested too deep to show/
+    test "strong draws once across attributes and spellings" do
+      bold = ~s(<p><span style="font-weight:bold">leaf</span></p>)
+      assert marked(for id <- 1..100, do: %{"type" => "strong", "attrs" => %{"id" => id}}) == bold
+      assert marked([%{"type" => "strong", "attrs" => %{}}, "strong"]) == bold
+      assert marked(~w(bold em strong)) == marked(~w(strong em))
+    end
+
+    test "a tag reads its top-level name" do
+      assert marked([%{"type" => "tag", "name" => "x"}]) =~ ">#x</a>"
+      assert marked([%{"type" => "tag", "name" => "y", "attrs" => %{"name" => "x"}}]) =~ ">#x</a>"
+      assert marked([%{"type" => "tag", "name" => %{}}]) =~ ">#</a>"
+    end
+
+    test "a leaf draws at most one wrapper per style, one link and one reference" do
+      styles =
+        for {name, %{"x-kind" => "style"} = mark} <- Spec.Marks.definitions(),
+            not Map.has_key?(mark, "x-alias-of"),
+            name != "code",
+            do: name
+
+      marks =
+        [%{"type" => "link", "href" => "/a"}, %{"type" => "wikilink", "target" => "x"}] ++
+          styles ++ ["code"]
+
+      html = marked(marks)
+      # Count the style and link elements, excluding plain PdText containers.
+      assert length(Regex.scan(~r/<(?:span |a |mark |sub>|sup>|code>)/, html)) == length(marks)
+
+      more =
+        for id <- 1..100,
+            type <- ~w(link wikilink),
+            do: %{"type" => type, "href" => "/#{id}", "target" => "t#{id}"}
+
+      assert marked(marks ++ more ++ styles) == html
     end
 
     test "a chain of bare lists counts toward the same depth" do

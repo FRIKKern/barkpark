@@ -7,11 +7,9 @@ import "strings"
 // apps/mobile inlines.tsx, the editor's inline-depth.js):
 //
 //   - A wrapper (a node holding children, or a bare list) is drawn while its
-//     inline depth is under maxNestDepth (100). A text leaf at depth d with k
-//     marks draws all of them when d + k <= maxNestDepth.
+//     inline depth is under maxNestDepth (100). Flat marks on a leaf do not add depth.
 //   - A wrapper at depth maxNestDepth or deeper is not drawn. The words under it
-//     are, flat and in order, then one space and the notice. A text leaf with
-//     more marks than fit draws the marks that fit, then the notice.
+//     are, flat and in order, then one space and the notice.
 //   - The words are read by a loop, never by recursion, down to inline depth
 //     maxWordDepth (1000). Words deeper than that are not read; the notice still
 //     follows, so a document of any depth draws without a crash.

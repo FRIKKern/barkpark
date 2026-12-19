@@ -4,8 +4,8 @@
  *
  * A wrapper (a node holding `children`, or a bare list) at inline depth
  * MAX_DEPTH (100) or deeper is not drawn: its words are, read by a loop down to
- * MAX_WORD_DEPTH (1000), then one space and the notice. A text draws the marks
- * that fit (depth + marks <= 100), then the notice. */
+ * MAX_WORD_DEPTH (1000), then one space and the notice. Flat marks on a
+ * leaf do not add depth. */
 
 import { isMap, str } from './model'
 

@@ -109,23 +109,48 @@ describe('@barkpark/react render limits at their boundaries', () => {
     expect(html).toContain('Nested too deep to show')
   })
 
-  it('counts marks toward the inline depth', () => {
-    const marked = (n: number) => ({
-      type: 'paragraph',
-      content: [{ type: 'text', value: 'leaf', marks: Array.from({ length: n }, () => 'strong') }],
-    })
-    expect(render(marked(100))).toContain('leaf')
-    expect(render(marked(100))).not.toContain('Nested too deep to show')
-    expect(render(marked(101))).toContain('leaf</span>')
-    expect(render(marked(101))).toContain('</span> Nested too deep to show')
-    const cell = (n: number) =>
-      render({
-        type: 'table',
-        rows: [[{ type: 'text', value: 'leaf', marks: Array.from({ length: n }, () => 'strong') }]],
-      })
-    expect(cell(100)).not.toContain('Nested too deep to show')
-    expect(cell(101)).toContain('leaf</span>')
-    expect(cell(101)).toContain('</span> Nested too deep to show')
+  const leaf = (marks: unknown[]) => ({ type: 'text', value: 'leaf', marks })
+  const marked = (marks: unknown[]) => render({ type: 'paragraph', content: [leaf(marks)] })
+
+  it('100 distinct annotations', () => {
+    const marks = Array.from({ length: 100 }, (_, id) => ({ type: 'annotation', attrs: { id } }))
+    const html = render({ type: 'paragraph', content: [{ type: 'em', children: [leaf(marks)] }] })
+    expect(html).toContain('leaf')
+    expect(html).not.toContain('Nested too deep to show')
+    expect(marked(marks)).toBe(marked([]))
+  })
+
+  it('draws strong once across attributes and spellings', () => {
+    const bold = marked(['strong'])
+    expect(bold.match(/font-weight:bold/g)).toHaveLength(1)
+    expect(marked(Array.from({ length: 100 }, (_, id) => ({ type: 'strong', attrs: { id } })))).toBe(bold)
+    expect(marked([{ type: 'strong', attrs: {} }, 'strong'])).toBe(bold)
+    expect(marked(['bold', 'em', 'strong'])).toBe(marked(['strong', 'em']))
+  })
+
+  it('reads a tag’s top-level name', () => {
+    expect(marked([{ type: 'tag', name: 'x' }])).toContain('>#x</a>')
+  })
+
+  it('renderCell draws one bold span and no depth notice', () => {
+    const marks = Array.from({ length: 101 }, () => 'strong')
+    const html = render({ type: 'table', rows: [[leaf(marks)]] })
+    expect(html.match(/font-weight:bold/g)).toHaveLength(1)
+    expect(html).toContain('leaf')
+    expect(html).not.toContain('Nested too deep to show')
+  })
+
+  it('bounds wrappers by the styles drawn, one link and one reference', () => {
+    const styles = ['strong', 'em', 'underline', 'strike', 'code']
+    const marks = [{ type: 'link', href: '/a' }, { type: 'wikilink', target: 'x' }, ...styles]
+    const html = marked(marks)
+    expect(html.match(/<(?:span|code|a)[ >]/g)).toHaveLength(styles.length + 2)
+    const more = Array.from({ length: 100 }, (_, id) => [
+      { type: 'link', href: `https://x.test/${id}` },
+      { type: 'wikilink', target: `t${id}` },
+      ...styles,
+    ])
+    expect(marked([...marks, ...more.flat()])).toBe(html)
   })
 
   it('never puts a link inside a link', () => {

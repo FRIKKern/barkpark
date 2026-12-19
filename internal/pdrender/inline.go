@@ -129,7 +129,7 @@ func (ir InlineRenderer) node(n any, ctx RenderCtx, insideLink bool, depth int) 
 func (ir InlineRenderer) typed(n map[string]any, ctx RenderCtx, insideLink bool, depth int) string {
 	switch attrStr(n, "type") {
 	case "text":
-		marks := attrSlice(n, "marks")
+		marks := drawnMarks(attrSlice(n, "marks"))
 		// Dual-read "value" || legacy "text": raw mutate writers persisted text
 		// leaves keyed {"type":"text","text":…}; the Hollow predicate counts both
 		// spellings as content, so the renderers must agree or such a paper reads
@@ -146,14 +146,6 @@ func (ir InlineRenderer) typed(n map[string]any, ctx RenderCtx, insideLink bool,
 		}
 		if len(marks) == 0 {
 			return value
-		}
-		// The marks that fit under the depth limit are drawn; past them, the word
-		// is kept and the notice follows (inline_depth.go).
-		if fit := max(maxNestDepth-depth, 0); len(marks) > fit {
-			if fit == 0 {
-				return value + " " + nestedTooDeep
-			}
-			return ir.applyMarks(value, marks[:fit], ctx, insideLink) + " " + nestedTooDeep
 		}
 		return ir.applyMarks(value, marks, ctx, insideLink)
 
@@ -639,6 +631,37 @@ func markType(m any) string {
 	default:
 		return ""
 	}
+}
+
+// A leaf contributes at most one of each style, one link and one reference.
+// In particular a wikilink label cannot recursively wrap another wikilink.
+func drawnMarks(marks []any) []any {
+	if len(marks) < 2 {
+		return marks
+	}
+	var drawn []any
+	seen := make(map[string]bool)
+	for _, m := range marks {
+		slot := markType(m)
+		switch slot {
+		case "bold":
+			slot = "strong"
+		case "italic":
+			slot = "em"
+		case "s", "strikethrough":
+			slot = "strike"
+		case "strong", "em", "underline", "strike", "highlight", "code", "link":
+		case "wikilink", "blockref", "tag", "valueref":
+			slot = "reference"
+		default:
+			continue
+		}
+		if !seen[slot] {
+			seen[slot] = true
+			drawn = append(drawn, m)
+		}
+	}
+	return drawn
 }
 
 // markedLeafNode turns a text leaf that carries a valueref, wikilink, tag or

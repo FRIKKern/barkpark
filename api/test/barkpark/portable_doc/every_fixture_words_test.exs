@@ -30,7 +30,8 @@ defmodule Barkpark.PortableDoc.EveryFixtureWordsTest do
   # new documents; the op goldens' other sides repeat a place golden, read once).
   # The public and app locale inputs now form two distinct documents.
   # The nested fence refusal covers both a public video and a private embed.
-  @documents 203
+  # Four leaf-mark edges and the 40,000-annotation stress document add five.
+  @documents 208
 
   @callout_documents [
     "blocks/callout",
@@ -111,6 +112,7 @@ defmodule Barkpark.PortableDoc.EveryFixtureWordsTest do
     "place/05-plate" => "block:image",
     "place/06-pinned" => "block:image",
     "place/09-focal" => "block:image",
+    "limit-docs docs/40000 distinct annotations" => "mark:annotation",
     "limit-docs docs/big number" => "block:heatmap",
     "limit-docs docs/heatmap" => "block:heatmap",
     "limit-docs docs/many merges" => "block:sheet",
@@ -118,6 +120,8 @@ defmodule Barkpark.PortableDoc.EveryFixtureWordsTest do
     "limit-docs docs/record table" => "head_cell:",
     "limit-docs docs/sheet" => "block:sheet",
     "limit-docs docs/tool diff" => "block:chat-tool-diff",
+    "limits/100-distinct-annotations" => "mark:annotation",
+    "limits/100-strong-with-distinct-attrs" => "mark:strong",
     "limits/bare-lists-at-the-depth-limit" => "inline:",
     "limits/heatmap-calendar-padding-past-the-stored-cells" => "block:heatmap",
     "limits/heatmap-matrix-padding-past-the-stored-cells" => "block:heatmap",
@@ -130,8 +134,10 @@ defmodule Barkpark.PortableDoc.EveryFixtureWordsTest do
     "limits/sheet-merge-with-no-stored-origin" => "block:sheet",
     "limits/sheet-merges-on-a-ragged-sheet" => "block:sheet",
     "limits/sheet-merges-sharing-an-origin" => "block:sheet",
+    "limits/strong-with-and-without-empty-attrs" => "mark:strong",
     "limits/tabs-at-the-depth-limit" => "block:tabs",
     "limits/tabs-one-level-above-the-depth-limit" => "block:tabs",
+    "limits/tag-with-top-level-name" => "mark:tag",
     "locales/en.locale-golden" => "block:heatmap",
     "app/locales/en.locale-golden" => "block:form",
     "ops/patch-card-body after" => "block:heading",
