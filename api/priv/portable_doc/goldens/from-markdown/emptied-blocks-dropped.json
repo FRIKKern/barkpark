@@ -1,0 +1,26 @@
+{
+  "blocks": [
+    {
+      "items": [
+        [
+          {
+            "type": "text",
+            "value": "b"
+          }
+        ]
+      ],
+      "ordered": false,
+      "type": "list"
+    },
+    {
+      "content": [
+        {
+          "type": "text",
+          "value": "kept"
+        }
+      ],
+      "type": "paragraph"
+    }
+  ],
+  "markdown": "# ![](javascript:x)\n\n![](javascript:x)\n\n- ![](javascript:x)\n- b\n\n- [ ] ![](javascript:x)\n\n> ![](javascript:x)\n\n&nbsp;\n\n` `\n\n[ ](https://example.com)\n\n1. ![](javascript:x)\n   - ![](javascript:x)\n\nkept"
+}

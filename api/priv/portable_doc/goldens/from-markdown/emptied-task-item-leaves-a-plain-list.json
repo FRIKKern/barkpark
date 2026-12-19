@@ -1,0 +1,17 @@
+{
+  "blocks": [
+    {
+      "items": [
+        [
+          {
+            "type": "text",
+            "value": "b"
+          }
+        ]
+      ],
+      "ordered": false,
+      "type": "list"
+    }
+  ],
+  "markdown": "- [x] ![](javascript:x)\n- b"
+}

@@ -1,0 +1,9 @@
+{
+  "blocks": [
+    {
+      "source": "",
+      "type": "diagram"
+    }
+  ],
+  "markdown": "```mermaid\n```"
+}

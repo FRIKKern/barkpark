@@ -1,0 +1,14 @@
+{
+  "blocks": [
+    {
+      "content": [
+        {
+          "type": "text",
+          "value": "see //evil.example/x"
+        }
+      ],
+      "type": "paragraph"
+    }
+  ],
+  "markdown": "see /\\/evil.example/x"
+}
