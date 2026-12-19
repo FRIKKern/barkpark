@@ -627,10 +627,11 @@ fi
 # the ONLY thing that can turn it red — and a control run with a live marker
 # must pass, or the refusal proves nothing.
 mkdir -p "$tmp/api7/test" "$tmp/api7/lib/kept"
+pins7_list="$(bash "$SEL" --print-pins | cut -f1)"
 while IFS= read -r pin; do
   [ -n "$pin" ] || continue
   mkdir -p "$tmp/api7/$(dirname -- "$pin")" && : >"$tmp/api7/$pin"
-done < <(bash "$SEL" --print-pins | cut -f1)
+done <<<"$pins7_list"
 for ctl in lib/barkpark/plugin.ex lib/barkpark/tasks/landed.ex; do
   mkdir -p "$tmp/api7/$(dirname -- "$ctl")" && : >"$tmp/api7/$ctl"
 done
