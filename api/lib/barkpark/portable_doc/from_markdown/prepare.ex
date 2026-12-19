@@ -28,55 +28,66 @@ defmodule Barkpark.PortableDoc.FromMarkdown.Prepare do
       line number can be given back (`line/2`). The line is read by a linear
       scan, not a backtracking pattern.
 
-  Only what this import put in is taken back out. Each mark is U+FDEF, a tag,
-  then a noncharacter of its own (U+FDD0 on). The tag is the least number,
-  in decimal digits, that never stands as the whole digit run after a U+FDEF,
-  or after its percent-encoded form in any case (EarmarkParser percent-encodes
-  a link address's non-ASCII bytes, and leaves digits as they are), anywhere
-  in the Markdown. So no input holds a mark, raw, encoded or the two mixed,
-  and every input gets one; a mark stays a few bytes long, so marking is
-  linear in time and space. `restore/2` takes back only marks with that tag,
-  and runs only when an escape was marked. A literal noncharacter, or its
-  encoding, in the input (prose, a code span, a fence) is never decoded.
+  Only what this import put in is taken back out, by byte stuffing. A mark
+  is U+FDEF then a noncharacter of its own (U+FDD0 on). Each U+FDEF the
+  input already holds gets U+FDDF after it, and so does each percent-encoded
+  U+FDEF (`%EF%B7%AF`, in any case) its encoded form (`%EF%B7%9F`), the input's
+  case kept: EarmarkParser percent-encodes a bare or `<…>` address's non-ASCII
+  bytes, so either form can meet a mark there. Every U+FDEF in the parsed
+  text, raw or encoded, is so followed by U+FDDF (the input's) or a mark's
+  noncharacter (this import's), and `restore/2` reads each pair in one pass
+  left to right: no input holds a mark, and each byte at most triples, so
+  preparing and restoring are linear in time and space. Stuffing and
+  restoring both cover the whole text (prose, addresses, code spans, fences,
+  raw HTML), so a literal U+FDEF, noncharacter or encoding comes back as
+  typed. `restore/2` runs only when the Markdown was changed.
   """
 
   # CommonMark-escapable ASCII punctuation that EarmarkParser leaves escaped.
   @escaped ~c("%',/:;=?@^<~)
 
-  # A mark is @prefix, the tag, then the noncharacter for its character.
+  # A mark is @prefix then the noncharacter for its character; @stuff after
+  # @prefix is the input's own @prefix.
   @prefix <<0xFDEF::utf8>>
-  @prefix_encoded "%EF%B7%AF"
+  @stuff <<0xFDDF::utf8>>
   @first 0xFDD0
 
   @marks @escaped |> Enum.with_index() |> Map.new(fn {c, i} -> {<<c>>, <<@first + i::utf8>>} end)
   @chars Map.new(@marks, fn {c, m} -> {m, c} end)
-  @encoded Map.new(@marks, fn {c, m} -> {m |> URI.encode() |> String.upcase(), c} end)
-  @mark_alt Enum.map_join(Map.values(@marks), "|", &Regex.escape/1)
-  @encoded_alt Enum.map_join(Map.keys(@encoded), "|", &Regex.escape/1)
+  # A mark's noncharacter, percent-encoded, ends in `%EF%B7%9` and one hex
+  # digit (U+FDD0 on is `%EF%B7%90` on); @stuff's is `F`.
+  @hex_chars Map.new(@marks, fn {c, m} -> {m |> URI.encode() |> String.last(), c} end)
+  @mark_range "\\x{#{Integer.to_string(@first, 16)}}-\\x{#{Integer.to_string(@first + length(@escaped) - 1, 16)}}"
 
-  # @prefix, raw or encoded in any case, and the whole digit run after it.
-  @tagged "(?:#{@prefix}|#{@prefix_encoded})([0-9]*+)"
-  @tag_after_prefix Regex.compile!(@tagged, "iu")
-  # That, then a mark's noncharacter, raw or encoded in any case.
-  @any_mark Regex.compile!("#{@tagged}(#{@mark_alt}|#{@encoded_alt})", "iu")
-
-  # An autolink (`<scheme:…>`), kept as typed, or an odd run of backslashes
-  # before an @escaped character, whose last backslash escapes it.
+  # An autolink (`<scheme:…>`), its escapes kept as typed; the input's
+  # @prefix, raw or encoded; or an odd run of backslashes before an @escaped
+  # character, whose last backslash escapes it.
+  @autolink "<[A-Za-z][A-Za-z0-9+.-]{1,31}:[^<>\\s]*>"
+  @prefix_any "\\x{FDEF}|%[eE][fF]%[bB]7%[aA][fF]"
   @escape Regex.compile!(
-            "(<[A-Za-z][A-Za-z0-9+.-]{1,31}:[^<>\\s]*>)|(?<!\\\\)((?:\\\\\\\\)*)\\\\([" <>
-              Regex.escape(to_string(@escaped)) <> "])"
+            "(#{@autolink})|(#{@prefix_any})|(?<!\\\\)((?:\\\\\\\\)*)\\\\([" <>
+              Regex.escape(to_string(@escaped)) <> "])",
+            "u"
           )
+  @prefix_in Regex.compile!(@prefix_any, "u")
+
+  # A pair in the parsed text: @prefix then @stuff or a mark, raw; or the same
+  # percent-encoded, in any case.
+  @pair Regex.compile!(
+          "\\x{FDEF}([\\x{FDDF}#{@mark_range}])|(%[eE][fF]%[bB]7%[aA][fF])%[eE][fF]%[bB]7%9([0-9a-cA-CfF])",
+          "u"
+        )
 
   @wrap_open "<div>"
   @wrap_close "</div>"
 
-  @typedoc "What `restore/2` takes back out: the marks' tag, or nil when none was used."
-  @opaque marks :: String.t() | nil
+  @typedoc "Whether `restore/2` has anything to take back out: true, or nil when the Markdown is unchanged."
+  @opaque marks :: true | nil
 
   @doc """
   The Markdown to parse, the (1-based) numbers of the lines this added, in
-  order, and the marks `restore/2` takes back out (nil when no escape was
-  marked).
+  order, and whether `restore/2` has marks to take back out (nil when the
+  Markdown was not changed).
   """
   @spec source(String.t()) :: {String.t(), [pos_integer()], marks()}
   def source(markdown) do
@@ -108,8 +119,9 @@ defmodule Barkpark.PortableDoc.FromMarkdown.Prepare do
 
   @doc """
   The AST with each escape's noncharacter its character again where CommonMark
-  reads escapes and the escape as typed where it does not. With no marks (no
-  escape was marked) the AST is returned as it is.
+  reads escapes and the escape as typed where it does not, and each stuffed
+  U+FDEF as typed. With no marks (the Markdown was not changed) the AST is
+  returned as it is.
   """
   @spec restore(list(), marks()) :: list()
   def restore(ast, nil) when is_list(ast), do: ast
@@ -129,11 +141,14 @@ defmodule Barkpark.PortableDoc.FromMarkdown.Prepare do
   defp raw?(tag, %{verbatim: true}) when is_binary(tag), do: true
   defp raw?(tag, _meta), do: tag in [:comment, "pre", "code"]
 
-  # Only a mark with this import's tag is taken back; the input holds none.
-  defp put_back(value, mode, tag) when is_binary(value) do
-    Regex.replace(@any_mark, value, fn
-      _whole, ^tag, m -> char(@chars[m] || @encoded[String.upcase(m)], mode)
-      whole, _tag, _m -> whole
+  # Each pair read once, left to right: @stuff gives back the input's own
+  # @prefix (in its own case, when encoded), a mark its character.
+  defp put_back(value, mode, true) when is_binary(value) do
+    Regex.replace(@pair, value, fn
+      _whole, @stuff, "", "" -> @prefix
+      _whole, m, "", "" -> char(@chars[m], mode)
+      _whole, "", encoded, h when h in ["f", "F"] -> encoded
+      _whole, "", _encoded, h -> char(@hex_chars[String.upcase(h)], mode)
     end)
   end
 
@@ -143,34 +158,23 @@ defmodule Barkpark.PortableDoc.FromMarkdown.Prepare do
   defp char(c, :text), do: c
   defp char(c, :raw), do: "\\" <> c
 
-  # The Markdown with each escape marked, and the marks' tag; or the Markdown
-  # as it is and nil when nothing was marked.
+  # The Markdown with each escape marked and each @prefix stuffed, in one
+  # pass, and true; or the Markdown as it is and nil when nothing changed.
   defp mark_escapes(markdown) do
-    tag = free_tag(markdown)
-    lead = @prefix <> tag
-
     marked =
       Regex.replace(@escape, markdown, fn
-        autolink, autolink, _pairs, _char when autolink != "" -> autolink
-        _, _, pairs, c -> pairs <> lead <> @marks[c]
+        autolink, autolink, _, _, _ when autolink != "" -> stuff(autolink)
+        prefix, "", prefix, _, _ -> prefix <> stuff_for(prefix)
+        _, _, _, pairs, c -> pairs <> @prefix <> @marks[c]
       end)
 
-    if marked == markdown, do: {markdown, nil}, else: {marked, tag}
+    if marked == markdown, do: {markdown, nil}, else: {marked, true}
   end
 
-  # The least number whose digits are never the whole digit run after a
-  # @prefix, raw or encoded in any case, in the input. At most as many runs as
-  # bytes are taken, so the search ends within that many steps.
-  defp free_tag(markdown) do
-    taken =
-      @tag_after_prefix
-      |> Regex.scan(markdown, capture: :all_but_first)
-      |> MapSet.new(fn [digits] -> digits end)
+  defp stuff(text), do: Regex.replace(@prefix_in, text, &(&1 <> stuff_for(&1)))
 
-    Stream.iterate(0, &(&1 + 1))
-    |> Stream.map(&Integer.to_string/1)
-    |> Enum.find(&(not MapSet.member?(taken, &1)))
-  end
+  defp stuff_for(@prefix), do: @stuff
+  defp stuff_for(_encoded), do: "%EF%B7%9F"
 
   # ── one-line HTML blocks ──────────────────────────────────────────────────
 

@@ -137,45 +137,63 @@ defmodule Barkpark.PortableDoc.FromMarkdownParityTest do
       assert tail == t(" /y")
     end
 
-    test "raw, encoded and mixed-case marks in one address never read as an escape" do
-      for addr <- [
-            "https://e.example/\u{FDEF}%EF%B7%AF%EF%B7%90",
-            "https://e.example/\u{FDEF}%ef%b7%af%ef%b7%90",
-            "https://e.example/%Ef%b7%aF0%eF%B7%90",
-            "https://e.example/\u{FDEF}0%EF%B7%90"
-          ] do
-        [%{"content" => [%{"type" => "link", "href" => href}, tail]}] =
-          FromMarkdown.blocks("[x](#{addr}) a\\/b")
+    test "raw, encoded and mixed-case U+FDEF in every address form never read as an escape" do
+      u = "\u{FDEF}%ef%b7%af%EF%B7%9F\u{FDDF}\u{FDD0}"
+      # EarmarkParser percent-encodes a bare or `<…>` address, not `[x](…)`.
+      encoded = "%EF%B7%AF%ef%b7%af%EF%B7%9F%EF%B7%9F%EF%B7%90"
 
-        refute href =~ "\"", addr
-        assert href =~ ~r/%EF%B7%90$/i, addr
-        assert tail == t(" a/b"), addr
-      end
-
-      # A bare address is percent-encoded by EarmarkParser: raw and encoded
-      # U+FDEF meet there as one encoded run.
-      for {addr, href} <- [
+      for {md, href} <- [
+            {"[x](https://e.example/#{u}/c\\/d)", "https://e.example/#{u}/c/d"},
+            {"https://e.example/#{u}/c\\/d", "https://e.example/#{encoded}/c/d"},
+            {"<https://e.example/#{u}>", "https://e.example/#{encoded}"},
             {"https://e.example/\u{FDEF}%EF%B7%AF%EF%B7%90",
              "https://e.example/%EF%B7%AF%EF%B7%AF%EF%B7%90"},
-            {"https://e.example/\u{FDEF}%ef%b7%af%ef%b7%90",
-             "https://e.example/%EF%B7%AF%ef%b7%af%ef%b7%90"},
-            {"https://e.example/\u{FDEF}0\u{FDD0}", "https://e.example/%EF%B7%AF0%EF%B7%90"}
+            {"https://e.example/\u{FDEF}0\u{FDD0}", "https://e.example/%EF%B7%AF0%EF%B7%90"},
+            {"https://e.example/%EF%B7\\%AF", "https://e.example/%EF%B7%AF"}
           ] do
         assert [%{"content" => [%{"type" => "link", "href" => ^href}, tail]}] =
-                 FromMarkdown.blocks(addr <> " a\\/b")
+                 FromMarkdown.blocks(md <> " a\\/b"),
+               md
 
-        assert tail == t(" a/b"), addr
+        assert tail == t(" a/b"), md
       end
 
-      assert FromMarkdown.blocks("\u{FDEF}0\u{FDD0} %ef%b7%af1%EF%B7%90 a\\/b") ==
-               para([t("\u{FDEF}0\u{FDD0} %ef%b7%af1%EF%B7%90 a/b")])
+      assert FromMarkdown.blocks("#{u} %ef%b7%af1%EF%B7%90 a\\/b") ==
+               para([t("#{u} %ef%b7%af1%EF%B7%90 a/b")])
     end
 
-    test "marks stay short: a long run of U+FDEF and many escapes mark in linear space" do
+    test "a literal U+FDEF or its encoding in code comes back as typed" do
+      u = "\u{FDEF}%ef%b7%af%EF%B7%9F\u{FDDF}\u{FDD0}"
+
+      assert FromMarkdown.blocks("`#{u} \\/` a\\/b") ==
+               para([%{"type" => "code", "value" => "#{u} \\/"}, t(" a/b")])
+
+      for md <- ["```\n#{u} \\/\n```\n\na\\/b", "    #{u} \\/\n\na\\/b"] do
+        code = "#{u} \\/"
+        assert [%{"type" => "code", "value" => ^code} | rest] = FromMarkdown.blocks(md), md
+        assert rest == para([t("a/b")]), md
+      end
+    end
+
+    test "marks stay short: a long run of U+FDEF and many escapes at most triple in size" do
       md = String.duplicate("\u{FDEF}", 10_000) <> " " <> String.duplicate("a\\/b ", 10_000)
       {source, _added, _marks} = FromMarkdown.Prepare.source(md)
 
-      assert byte_size(source) < 200_000
+      assert byte_size(source) <= 3 * byte_size(md)
+
+      # A mark's size does not grow with what the input already holds.
+      md_taken =
+        Enum.map_join(0..999, &"\u{FDEF}#{&1} ") <> String.duplicate("\\/", 100_000)
+
+      {source_taken, _added, _marks} = FromMarkdown.Prepare.source(md_taken)
+      assert byte_size(source_taken) <= 3 * byte_size(md_taken)
+
+      md_encoded = String.duplicate("%ef%b7%af", 10_000) <> String.duplicate("\\/", 10_000)
+      {source_encoded, _added, _marks} = FromMarkdown.Prepare.source(md_encoded)
+      assert byte_size(source_encoded) <= 3 * byte_size(md_encoded)
+
+      assert FromMarkdown.blocks(md_encoded) ==
+               para([t(String.duplicate("%ef%b7%af", 10_000) <> String.duplicate("/", 10_000))])
 
       [%{"content" => [%{"value" => value}]}] = FromMarkdown.blocks(md)
 
