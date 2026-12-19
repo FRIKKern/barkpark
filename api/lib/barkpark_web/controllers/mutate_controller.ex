@@ -21,7 +21,8 @@ defmodule BarkparkWeb.MutateController do
              id,
              type,
              dataset,
-             [review_create: params["create"], source: :api] ++ opts
+             [review_create: params["create"], source: :api] ++
+               reader_review_gate(conn, type, dataset, opts) ++ opts
            ) do
       conn |> put_resp_header("cache-control", "no-store") |> json(review)
     else
@@ -139,6 +140,21 @@ defmodule BarkparkWeb.MutateController do
            do: Content.apply_mutations(mutations, dataset, opts)
     else
       Content.apply_mutations(mutations, dataset, opts)
+    end
+  end
+
+  # A READ seat may ask for a review only of a draft it may publish
+  # (task-1226ac306d786211): the same judgment the Studio's publish makes,
+  # passed into the review so it judges the very rows the review signs.
+  defp reader_review_gate(conn, type, dataset, opts) do
+    if conn.assigns[BarkparkWeb.Plugs.RequireWritePermission.reader_assign()] == true do
+      [
+        authorize_review: fn draft, published ->
+          Barkpark.Content.ReaderWrites.check_review(type, draft, published, dataset, opts)
+        end
+      ]
+    else
+      []
     end
   end
 

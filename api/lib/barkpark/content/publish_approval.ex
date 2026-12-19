@@ -60,8 +60,7 @@ defmodule Barkpark.Content.PublishApproval do
     with :ok <- DocumentAccess.check_generic_write(type),
          :ok <- LiveWriteGate.check_seat(opts),
          %{actor_id: actor} when is_binary(actor) and actor != "" <- publisher(opts),
-         {:ok, draft} <- candidate(pid, type, dataset, opts),
-         base = incumbent(pid, type, dataset, opts),
+         {:ok, draft, base} <- snapshots(pid, type, dataset, opts),
          true <- is_nil(opts[:review_create]) or is_nil(base),
          {:ok, result} <- Lifecycle.public_result(draft, base, opts),
          :ok <- visible([draft, base, result], opts) do
@@ -86,6 +85,24 @@ defmodule Barkpark.Content.PublishApproval do
       error -> error
     end
   end
+
+  # Load the draft and the published row ONCE. `:authorize_review` (a read
+  # seat's gate) judges these exact rows before any diff is built or token
+  # signed, so an edit landing after the judgment can never ride this review
+  # (task-1226ac306d786211). It sees a missing draft as `nil` and refuses it
+  # first, so a refusal never says whether the document exists.
+  defp snapshots(pid, type, dataset, opts) do
+    loaded = candidate(pid, type, dataset, opts)
+    base = incumbent(pid, type, dataset, opts)
+
+    with :ok <- authorize(opts[:authorize_review], loaded, base),
+         {:ok, draft} <- loaded,
+         do: {:ok, draft, base}
+  end
+
+  defp authorize(nil, _loaded, _base), do: :ok
+  defp authorize(check, {:ok, draft}, base), do: check.(draft, base)
+  defp authorize(check, _missing, base), do: check.(nil, base)
 
   # For an atomic create + publish there is no stored revision yet.
   # Build the proposed first version without saving it. Only a successful
