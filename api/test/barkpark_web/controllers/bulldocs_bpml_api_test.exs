@@ -230,7 +230,11 @@ defmodule BarkparkWeb.BulldocsBpmlApiTest do
 
       conn =
         authed(conn)
-        |> post("#{@ingest_path}/#{slug}/sync", %{"bpml" => edited, "baseRev" => rev})
+        |> post("#{@ingest_path}/#{slug}/sync", %{
+          "bpml" => edited,
+          "baseRev" => rev,
+          "bpmlView" => Barkpark.Content.Papers.BpmlView.hash(bpml)
+        })
 
       assert %{"ok" => true, "op_count" => 1, "rev" => new_rev, "bpml" => canonical} =
                json_response(conn, 200)

@@ -97,8 +97,8 @@ defmodule BarkparkWeb.BulldocsBpmlWriteWallTest do
   defp plain, do: %{"id" => "p1", "type" => "paragraph", "content" => [t("Plain.")]}
 
   defp pushed(slug, edit) do
-    {bpml, rev} = pull(slug)
-    sync(slug, edit.(bpml), rev)
+    {bpml, rev, view} = pull_view(slug)
+    sync_view(slug, edit.(bpml), rev, view)
   end
 
   defp refused!(resp, block) do
@@ -430,6 +430,30 @@ defmodule BarkparkWeb.BulldocsBpmlWriteWallTest do
     assert [%{"content" => [%{"value" => "Two."}]}] = stored_blocks(slug)
   end
 
+  test "filling a redacted heading without a fingerprint preserves the original" do
+    nested_private!(true)
+    slug = slug("filled-heading")
+    paper!(slug, [heading(), plain()])
+    {bpml, rev} = pull(slug)
+    empty = ~s(<h2 id="h"></h2>)
+    assert bpml =~ empty
+    edited = String.replace(bpml, empty, ~s(<h2 id="h">Replacement</h2>))
+
+    nested_private!(false)
+    {visible, ^rev, view} = pull_view(slug)
+    assert visible =~ ~s(<h2 id="h">PRIVATE_HEADING</h2>)
+    resp = sync(slug, edited, rev)
+    assert {resp.status, hd(stored_blocks(slug))["text"]} == {412, heading()["text"]}
+    assert json_response(resp, 412)["error"]["code"] == "precondition_failed"
+    refute resp.resp_body =~ heading()["text"]
+    assert {^visible, ^rev, ^view} = pull_view(slug)
+
+    # The same edit made from the newly visible view has proof.
+    fresh = String.replace(visible, heading()["text"], "Replacement")
+    assert %{"ok" => true} = json_response(sync_view(slug, fresh, rev, view), 200)
+    assert hd(stored_blocks(slug))["text"] == "Replacement"
+  end
+
   # A copy without the fingerprint (a bp from before it) is read against the
   # view it may have been pulled under: a block that lacks what the view shows
   # now is untouched when it spells as the view without it, and kept.
@@ -452,7 +476,19 @@ defmodule BarkparkWeb.BulldocsBpmlWriteWallTest do
     assert Repo.get!(Barkpark.Content.Document, Content.get_paper(slug).id).content == before
   end
 
-  test "without a fingerprint, a block the view began to show keeps its stored bytes when another block is edited" do
+  defp added, do: %{"id" => "new", "type" => "paragraph", "content" => [t("Added.")]}
+
+  defp add_paragraph(bpml),
+    do: String.replace(bpml, "</paper>", ~s(<p id="new">Added.</p></paper>))
+
+  defp assert_safe_addition(slug, bpml, rev) do
+    answer = json_response(sync(slug, add_paragraph(bpml), rev), 200)
+    assert [heading(), plain(), added()] == stored_blocks(slug)
+    assert Enum.any?(answer["notes"] || [], &(&1 =~ ~s(block "h")))
+    answer
+  end
+
+  test "without a fingerprint, a block the view began to show keeps its stored bytes when another block is added" do
     nested_private!(true)
     slug = slug("no-fingerprint")
     paper!(slug, [heading(), plain()])
@@ -460,14 +496,7 @@ defmodule BarkparkWeb.BulldocsBpmlWriteWallTest do
 
     nested_private!(false)
 
-    answer =
-      sync(slug, String.replace(bpml, "Plain.", "Plain, edited."), rev) |> json_response(200)
-
-    assert [kept, %{"id" => "p1", "content" => [%{"value" => "Plain, edited."}]}] =
-             stored_blocks(slug)
-
-    assert kept == heading()
-    assert Enum.any?(answer["notes"] || [], &(&1 =~ ~s(block "h")))
+    assert_safe_addition(slug, bpml, rev)
   end
 
   # The schema keeps no history, so no name in the current one says what a
@@ -486,22 +515,15 @@ defmodule BarkparkWeb.BulldocsBpmlWriteWallTest do
       %{"name" => "blocks", "type" => "array"}
     ])
 
-    answer =
-      sync(slug, String.replace(bpml, "Plain.", "Plain, edited."), rev) |> json_response(200)
+    answer = assert_safe_addition(slug, bpml, rev)
 
-    assert [kept, %{"id" => "p1", "content" => [%{"value" => "Plain, edited."}]}] =
-             stored_blocks(slug)
-
-    assert kept == heading()
-    assert Enum.any?(answer["notes"] || [], &(&1 =~ ~s(block "h")))
-
-    edited = String.replace(answer["bpml"], "Plain, edited.", "Plain, again.")
+    edited = String.replace(answer["bpml"], "Plain.", "Plain, again.")
     stale = String.replace(edited, ~s(<h2 id="h">PRIVATE_HEADING</h2>), ~s(<h3 id="h"></h3>))
 
     assert json_response(sync(slug, stale, answer["rev"]), 412)["error"]["message"] =~
              ~s(block "h")
 
-    assert [^kept, %{"content" => [%{"value" => "Plain, edited."}]}] = stored_blocks(slug)
+    assert [heading(), plain(), added()] == stored_blocks(slug)
   end
 
   test "without a fingerprint, a private stored key the print spells under another name keeps its stored bytes" do
@@ -513,9 +535,9 @@ defmodule BarkparkWeb.BulldocsBpmlWriteWallTest do
     assert bpml =~ ~s(<h2 id="h"></h2>)
 
     private_field!("unrelated")
-    json_response(sync(slug, String.replace(bpml, "Quoted.", "Quoted, edited."), rev), 200)
+    json_response(sync(slug, add_paragraph(bpml), rev), 200)
 
-    assert [^held, %{"id" => "q", "content" => [%{"value" => "Quoted, edited."}]}] =
+    assert [held, %{"id" => "q", "type" => "quote", "text" => "Quoted."}, added()] ==
              stored_blocks(slug)
   end
 
@@ -636,14 +658,7 @@ defmodule BarkparkWeb.BulldocsBpmlWriteWallTest do
     assert body["error"]["message"] =~ "blocks[0].text"
     assert Repo.get!(Barkpark.Content.Document, Content.get_paper(slug).id).content == before
 
-    answer =
-      sync(slug, String.replace(bpml, "Plain.", "Plain, edited."), rev) |> json_response(200)
-
-    assert [kept, %{"id" => "p1", "content" => [%{"value" => "Plain, edited."}]}] =
-             stored_blocks(slug)
-
-    assert kept == heading()
-    assert Enum.any?(answer["notes"] || [], &(&1 =~ ~s(block "h")))
+    assert_safe_addition(slug, bpml, rev)
   end
 
   defp named_text!(private?) do
@@ -685,14 +700,7 @@ defmodule BarkparkWeb.BulldocsBpmlWriteWallTest do
     assert body["error"]["message"] =~ "blocks[0].text"
     assert Repo.get!(Barkpark.Content.Document, Content.get_paper(slug).id).content == before
 
-    answer =
-      sync(slug, String.replace(bpml, "Plain.", "Plain, edited."), rev) |> json_response(200)
-
-    assert [kept, %{"id" => "p1", "content" => [%{"value" => "Plain, edited."}]}] =
-             stored_blocks(slug)
-
-    assert kept == heading()
-    assert Enum.any?(answer["notes"] || [], &(&1 =~ ~s(block "h")))
+    assert_safe_addition(slug, bpml, rev)
   end
 
   # ── what an answer may carry, and what the write keeps ─────────────────────
@@ -779,8 +787,12 @@ defmodule BarkparkWeb.BulldocsBpmlWriteWallTest do
     slug = slug("reshape")
     paper!(slug, [list, plain()])
 
-    {bpml, rev} = pull(slug)
-    json_response(sync(slug, String.replace(bpml, "Plain.", "Plain, edited."), rev), 200)
+    {bpml, rev, view} = pull_view(slug)
+
+    json_response(
+      sync_view(slug, String.replace(bpml, "Plain.", "Plain, edited."), rev, view),
+      200
+    )
 
     assert [^list, %{"id" => "p1", "content" => [%{"value" => "Plain, edited."}]}] =
              stored_blocks(slug)
@@ -814,13 +826,13 @@ defmodule BarkparkWeb.BulldocsBpmlWriteWallTest do
     slug = slug("layout-text")
     paper!(slug, blocks)
 
-    {bpml, rev} = pull(slug)
+    {bpml, rev, view} = pull_view(slug)
     assert bpml =~ ~s(<relation rel="align" blocks="pebble-light,pebble-dark" edge="top"/>)
 
     edited =
       String.replace(bpml, "Pale stones have dotted bands.", "Pale stones have ringed bands.")
 
-    json_response(sync(slug, edited, rev), 200)
+    json_response(sync_view(slug, edited, rev, view), 200)
 
     assert [stored] = stored_blocks(slug)
     assert stored["layout"] == layout
@@ -835,7 +847,7 @@ defmodule BarkparkWeb.BulldocsBpmlWriteWallTest do
     slug = slug("layout-edit")
     paper!(slug, blocks)
 
-    {bpml, rev} = pull(slug)
+    {bpml, rev, view} = pull_view(slug)
     from = ~s(<frame name="compact" cols="4"/>)
     assert bpml =~ from
 
@@ -849,7 +861,10 @@ defmodule BarkparkWeb.BulldocsBpmlWriteWallTest do
         </frame>
     """
 
-    json_response(sync(slug, String.replace(bpml, from, String.trim_trailing(pinned)), rev), 200)
+    json_response(
+      sync_view(slug, String.replace(bpml, from, String.trim_trailing(pinned)), rev, view),
+      200
+    )
 
     assert [%{"layout" => %{"frames" => %{"compact" => compact}}}] = stored_blocks(slug)
 
@@ -868,7 +883,7 @@ defmodule BarkparkWeb.BulldocsBpmlWriteWallTest do
     slug = slug("layout-two-areas")
     paper!(slug, blocks)
 
-    {bpml, rev} = pull(slug)
+    {bpml, rev, view} = pull_view(slug)
 
     edited =
       bpml
@@ -877,14 +892,14 @@ defmodule BarkparkWeb.BulldocsBpmlWriteWallTest do
 
     assert edited =~ "Three clay tiles"
     assert edited =~ ~s(area="2,1,4,14")
-    error = json_response(sync(slug, edited, rev), 422)["error"]
+    error = json_response(sync_view(slug, edited, rev, view), 422)["error"]
     assert error["code"] == "bpml"
     assert [%{"code" => "layout", "hint" => hint}] = error["errors"]
     assert hint =~ "area"
     assert stored_blocks(slug) == blocks
 
     corrected = String.replace(edited, ~s(area="2,1,4,13" area="2,1,4,14"), ~s(area="2,1,5,13"))
-    json_response(sync(slug, corrected, rev), 200)
+    json_response(sync_view(slug, corrected, rev, view), 200)
     assert {^corrected, _new_rev} = pull(slug)
   end
 

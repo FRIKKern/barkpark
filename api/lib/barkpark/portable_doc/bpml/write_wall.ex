@@ -75,7 +75,11 @@ defmodule Barkpark.PortableDoc.Bpml.WriteWall do
   pull answers the fingerprint of its bytes (`x-bpml-view`); bp keeps it with
   the anchor and sends it back as `bpmlView`; a push whose fingerprint is not
   the row's current one is refused with 412, and an applied push answers the
-  new one. A copy that carries no fingerprint is read by what its blocks lack
+  new one. Without a fingerprint, a replacement is indistinguishable from
+  filling a field that was hidden at pull time. The final target must keep
+  every stored block intact. A copy can still add or reorder whole blocks.
+
+  A copy that carries no fingerprint is read by what its blocks lack
   (`older_view/3`), since nothing stored says what its view hid (a schema row
   keeps no history and is deleted outright, and a named type it inlines
   changes on its own row): a block that lacks anything the view shows now, nested
@@ -123,6 +127,30 @@ defmodule Barkpark.PortableDoc.Bpml.WriteWall do
        hint: "bp paper pull to get the current text, re-apply your edit, push again"
      }}
   end
+
+  @doc """
+  After restoring omitted content, a copy without a verified view may only
+  add or reorder blocks. Compare the final blocks including nested content
+  and ids so changing an id cannot turn a replacement into a safe insertion.
+  """
+  @spec check_target_view([map()], [map()], String.t() | nil) :: :ok | {:refused, map()}
+  def check_target_view(stored, target, nil) do
+    case stored -- target do
+      [] ->
+        :ok
+
+      [_ | _] ->
+        {:refused,
+         %{
+           code: "precondition_failed",
+           message:
+             "changing or removing an existing block requires the view fingerprint from your pull",
+           hint: "update bp, then run bp paper pull and re-apply your edit with bpmlView"
+         }}
+    end
+  end
+
+  def check_target_view(_stored, _target, view) when is_binary(view), do: :ok
 
   @doc """
   A copy without its pull's fingerprint, read against a view that may have
