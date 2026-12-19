@@ -329,6 +329,7 @@ defmodule Barkpark.Content.Lifecycle do
          draft = StrengthenOnPublish.strengthen(draft, dataset, opts),
          :ok <- ensure_bound_title_agrees(draft),
          {:ok, schema} <- check_publish_list_members(draft, type, dataset, opts),
+         :ok <- check_publish_slugs(draft, type, pid, schema, opts),
          :ok <- PrePublishFences.run(fences, :door, [type, draft, published, opts]) do
       publish_after_gate(draft, pid, type, dataset, opts, published, fences, schema, original)
     end
@@ -365,6 +366,16 @@ defmodule Barkpark.Content.Lifecycle do
       :error -> {:ok, nil}
       findings -> {:error, {:empty_list_members, EmptyListMembers.error_map(findings)}}
     end
+  end
+
+  # A slug another document holds (#23893). A direct publish (`built_draft`)
+  # and an implicit republish (`implicit_patch`) were asked at published
+  # severity by the writer moments ago; the publish verb on a stored draft is
+  # asked here, since that draft was only flagged when it was written.
+  defp check_publish_slugs(draft, type, pid, schema, opts) do
+    if Keyword.get(opts, :built_draft, false) or Keyword.get(opts, :implicit_patch, false),
+      do: :ok,
+      else: Writer.check_publish_slugs(type, draft, pid, schema, opts)
   end
 
   # Implicit republishes already use the writer's schema verdict.

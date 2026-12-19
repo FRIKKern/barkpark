@@ -359,11 +359,55 @@ defmodule Barkpark.Content.Writer do
         outcome
 
       taken ->
-        if Keyword.get(opts, :build_only, false) or not DraftId.draft?(id),
+        if lands_published?(id, opts),
           do: add_errors(outcome, taken),
           else: add_warnings(outcome, taken)
     end
   end
+
+  # A direct publish (`build_only`), a published id, or a patch the mutate door
+  # publishes right after this write (`lands_published`: a published-first or
+  # live-edit patch, `Mutations.land_patch/5`, whose publish skips the schema
+  # gates as an implicit republish).
+  defp lands_published?(id, opts),
+    do:
+      Keyword.get(opts, :build_only, false) or Keyword.get(opts, :lands_published, false) or
+        not DraftId.draft?(id)
+
+  @doc """
+  The publish verb's slug check (#23893): a draft that holds a slug another
+  document of `type` holds, draft or published, is about to become a
+  published row, so it is an error. On a dataset that enforces its schema the
+  publish is refused (`{:schema_validation_failed, errors, findings}`, 422);
+  otherwise it is flagged as a `schema_validation` advisory and lands, as a
+  direct publish is. `pid` is the published id; `opts` the publish's opts,
+  merged with the draft's own workspace and project as the read scope.
+  """
+  @spec check_publish_slugs(String.t(), Document.t(), String.t(), map() | nil, keyword()) ::
+          :ok
+          | {:error, {:schema_validation_failed, map(), [Barkpark.Content.Validation.finding()]}}
+  def check_publish_slugs(type, %Document{} = draft, pid, %{fields: fields}, opts)
+      when is_binary(type) and type not in @system_types and is_binary(pid) do
+    enforce? = Barkpark.Content.Validation.enforce?(draft.dataset)
+
+    if enforce? or Barkpark.Content.Warnings.listening?() do
+      scope = stamped_scope(%{workspace_id: draft.workspace_id, project_id: draft.project_id})
+      read = Keyword.merge(opts, scope)
+
+      case SlugInUse.findings(type, fields, draft.content, pid, draft.dataset, read) do
+        [] ->
+          :ok
+
+        taken ->
+          errors = Barkpark.Content.FieldErrors.add_findings(%{}, taken)
+          dispatch_schema_outcome(type, %{"doc_id" => pid}, {:error, errors, taken, []}, enforce?)
+      end
+    else
+      :ok
+    end
+  end
+
+  def check_publish_slugs(_type, _draft, _pid, _schema, _opts), do: :ok
 
   defp add_errors({:ok, _content, warnings}, more),
     do: {:error, Barkpark.Content.FieldErrors.add_findings(%{}, more), more, warnings}

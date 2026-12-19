@@ -28,11 +28,16 @@ defmodule Barkpark.Content.SlugInUse do
   alias Barkpark.Content.Query
   alias Barkpark.Repo
 
-  @doc "The text of a slug value in either shape, or nil for none."
+  @doc """
+  The text of a slug value in either shape, or nil for none. A slug of only
+  whitespace is none: nothing is asked for it and it never conflicts.
+  """
   @spec text(term()) :: String.t() | nil
-  def text(value) when is_binary(value) and value != "", do: value
-  def text(%{"current" => value}) when is_binary(value) and value != "", do: value
+  def text(value) when is_binary(value), do: unless(blank?(value), do: value)
+  def text(%{"current" => value}) when is_binary(value), do: text(value)
   def text(_value), do: nil
+
+  defp blank?(value), do: String.trim(value) == ""
 
   @doc """
   Whether a document of `type` other than `id` (its draft or published
@@ -52,8 +57,14 @@ defmodule Barkpark.Content.SlugInUse do
     do: taken?(type, [field], value, id, dataset, opts)
 
   def taken?(type, [_ | _] = path, value, id, dataset, opts)
-      when is_binary(type) and is_binary(value) and value != "" and
+      when is_binary(type) and is_binary(value) and
              is_binary(id) and is_binary(dataset) do
+    if blank?(value), do: false, else: ask(type, path, value, id, dataset, opts)
+  end
+
+  def taken?(_type, _field, _value, _id, _dataset, _opts), do: false
+
+  defp ask(type, path, value, id, dataset, opts) do
     pub = DraftId.published_id(id)
     plain = nest(path, value)
     sanity = nest(path, %{"current" => value})
@@ -65,8 +76,6 @@ defmodule Barkpark.Content.SlugInUse do
     |> Query.scope_as_id_read(dataset, opts)
     |> Repo.exists?()
   end
-
-  def taken?(_type, _field, _value, _id, _dataset, _opts), do: false
 
   @doc """
   The slugs `content` holds under the schema's `fields`, each as
@@ -87,12 +96,21 @@ defmodule Barkpark.Content.SlugInUse do
   `/seo/slug`) per slug in `content` that another document of `type` holds,
   draft or published, in either shape, in `dataset` under `opts`'s read
   scope. `id` is the written document's id, whose own versions never count.
+
+  Inside a transaction (the mutate batch's) it first takes one advisory lock
+  per slug (`lock!/4`), so two writes of different documents that hold the
+  same slug cannot both find it free: the second waits for the first to
+  commit or roll back, then asks.
   """
   @spec findings(String.t(), term(), term(), String.t(), String.t(), keyword()) :: [map()]
   def findings(type, fields, content, id, dataset, opts) when is_binary(id) do
-    for {chain, value} <- slugs(fields, content),
-        names = Enum.map(chain, & &1["name"]),
-        taken?(type, names, value, id, dataset, opts) do
+    asks =
+      for {chain, value} <- slugs(fields, content), do: {Enum.map(chain, & &1["name"]), value}
+
+    if asks != [] and is_binary(type) and is_binary(dataset) and Repo.in_transaction?(),
+      do: lock!(type, asks, dataset)
+
+    for {names, value} <- asks, taken?(type, names, value, id, dataset, opts) do
       %{
         path: "/" <> Enum.join(names, "/"),
         message: "Slug is already in use",
@@ -103,6 +121,22 @@ defmodule Barkpark.Content.SlugInUse do
   end
 
   def findings(_type, _fields, _content, _id, _dataset, _opts), do: []
+
+  # One transaction-scoped lock per {dataset, type, path, slug}, taken in
+  # sorted order so a document with two slug fields and another with the same
+  # two never wait on each other in a cycle. Keyed on the slug's text, so both
+  # stored shapes take the same lock; the key and hash follow
+  # `InsertOnly.lock!/3`. A batch that still deadlocks against another batch's
+  # locks in a different order is retried (`Mutations.DeadlockRetry`).
+  defp lock!(type, asks, dataset) do
+    asks
+    |> Enum.map(fn {names, value} ->
+      Jason.encode!(["slug-in-use", dataset, type, names, value])
+    end)
+    |> Enum.uniq()
+    |> Enum.sort()
+    |> Enum.each(&Repo.query!("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [&1]))
+  end
 
   defp walk(%{"type" => "slug", "name" => name} = field, content, chain) do
     case text(Map.get(content, name)) do
