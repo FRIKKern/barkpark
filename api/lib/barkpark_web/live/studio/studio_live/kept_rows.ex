@@ -62,7 +62,7 @@ defmodule BarkparkWeb.Studio.StudioLive.KeptRows do
       end
 
     cond do
-      row != nil and row == stored -> %{"_json" => json}
+      row != nil and row === stored -> %{"_json" => json}
       here_key?(stored, row) -> %{"_json" => Jason.encode!(stored)}
       row != nil and row in siblings -> %{"_json" => json}
       same = row != nil && same_key(siblings, row) -> %{"_json" => Jason.encode!(same)}
