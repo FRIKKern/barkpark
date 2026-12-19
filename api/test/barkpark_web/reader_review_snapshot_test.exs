@@ -9,6 +9,7 @@ defmodule BarkparkWeb.ReaderReviewSnapshotTest do
   judgment and prove it never reaches the review, and that a refused or
   missing draft returns the refusal alone.
   """
+  # @impacted-by lib/barkpark/content/reader_writes.ex
   use BarkparkWeb.ConnCase, async: false
 
   alias Barkpark.{Auth, Content, TenancyFixtures}

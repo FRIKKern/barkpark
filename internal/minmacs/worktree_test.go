@@ -440,6 +440,33 @@ func TestInsecureEvidenceModes(t *testing.T) {
 	checkErr(t, w.CheckReservation(), ErrReserved)
 }
 
+func TestFailedReopenPreservesReservation(t *testing.T) {
+	w, session := fixtureTree(t)
+	// Fill the owner record to its byte limit. Reopening on a longer branch
+	// can still write the small session lock, but cannot write the new owner.
+	session.RepoID, session.Generation = w.repoID, 1
+	data, err := json.Marshal(session)
+	checkErr(t, err, nil)
+	w.commonID = strings.Repeat("a", limit-len(data))
+	owner, release := acquireTree(t, w, session)
+	checkErr(t, w.Unlock(owner), nil)
+	checkErr(t, w.Release(release), nil)
+	checkErr(t, w.CheckReservation(), ErrReserved)
+
+	session.TargetBranch += "-longer"
+	_, err = w.Reopen(session, owner.Generation)
+	checkErr(t, err, ErrEvidence)
+
+	session.TargetBranch = owner.TargetBranch
+	session.Session = "session-2"
+	session.PID++
+	session.StartTime++
+	next, err := w.Acquire(session)
+	if err != ErrReserved {
+		t.Fatalf("after failed Reopen, Acquire returned generation %d, error %v; want ErrReserved", next.Generation, err)
+	}
+}
+
 func TestAcquireRollback(t *testing.T) {
 	for _, fail := range []string{"remove release", "write owner"} {
 		t.Run(fail, func(t *testing.T) {

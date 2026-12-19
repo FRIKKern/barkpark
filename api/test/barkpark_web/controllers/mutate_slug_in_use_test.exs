@@ -14,6 +14,7 @@ defmodule BarkparkWeb.MutateSlugInUseTest do
     * a draft is only ever flagged, as Sanity lets a draft hold a taken
       slug and blocks its Publish.
   """
+  # @impacted-by lib/barkpark/content/slug_in_use.ex
   use BarkparkWeb.ConnCase, async: false
 
   alias Barkpark.Auth
