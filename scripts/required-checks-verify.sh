@@ -1575,6 +1575,19 @@ wf_tmpl_to_regex() {
   printf '%s' "$t"
 }
 
+# A STATIC NAME IS COMPARED IN THE SHELL. A template with no `${{` hole (and no
+# literal `@@MX@@`) is only escaped by wf_tmpl_to_regex, so `^re$` matches the
+# template itself and nothing else, and `^re \(.+\)$` matches
+# "<template> (<anything>)". The regex path costs four processes per job row per
+# context; the two closure loops below take it only for a template with a hole.
+wf_static_name() { case "$1" in *'${{'*|*@@MX@@*) return 1 ;; esac; return 0; }
+wf_static_match() { # <template> <matrixed> <context>
+  [ "$3" = "$1" ] && return 0
+  [ "$2" = "1" ] || return 1
+  case "$3" in "$1 ("?*")") return 0 ;; esac
+  return 1
+}
+
 # ── a whole-expression job name that DECLARES its finite leg set ─────────────
 #
 # A `name:` that is entirely `${{ … }}` renders a string no static reader can
@@ -1882,6 +1895,10 @@ blocking_authority_check() {
     row=""
     while IFS=$'\t' read -r tag f j _ln nm mx _nd _n _s _p _m; do
       [ "$tag" = "JOB" ] || continue
+      if wf_static_name "$nm"; then
+        if wf_static_match "$nm" "$mx" "$ctx"; then row="$f	$j"; break; fi
+        continue
+      fi
       re="$(wf_tmpl_to_regex "$nm")"
       if grep -qE "^${re}$" <<<"$ctx"; then row="$f	$j"; break; fi
       if [ "$mx" = "1" ] && ! grep -q '\${{' <<<"$nm" && grep -qE "^${re} \(.+\)$" <<<"$ctx"; then
@@ -2108,6 +2125,12 @@ s2_premise_check() {
       hits=""
       while IFS=$'\t' read -r tag rf rj _ln nm mx _rest; do
         [ "$tag" = "JOB" ] || continue
+        if wf_static_name "$nm"; then
+          wf_static_match "$nm" "$mx" "$ctx" || continue
+          grep -qxF "$rf	$rj" <<<"$hits" || hits="$hits$rf	$rj
+"
+          continue
+        fi
         re="$(wf_tmpl_to_regex "$nm")"
         if grep -qE "^${re}$" <<<"$ctx" \
            || { [ "$mx" = "1" ] && ! grep -q '\${{' <<<"$nm" && grep -qE "^${re} \(.+\)$" <<<"$ctx"; }; then

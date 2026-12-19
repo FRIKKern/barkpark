@@ -206,17 +206,39 @@ LEGS
   # and the parent must be named on a workflow EXECUTION line (wf_exec), not
   # merely appear somewhere in the workflow text.
   selfdispatch="$(mktemp "${TMPDIR:-/tmp}/selfd.XXXXXX")"
+  # A PARENT IS ITS FILE PLUS THE MODULES IT DECLARES IT SOURCES. Since
+  # 2026-12-19 scripts/required-checks.test.sh keeps its clauses in sourced arm
+  # modules (scripts/required-checks-test-*.sh); the `FLOOR=` bind sits in the
+  # entry file and `bash "$FLOOR" --selftest` in an arm, so a file-only read
+  # turned scripts/required-checks-floor.sh ORPHAN although every run of the
+  # suite runs its arms. The parent says which files are part of it, on a
+  # comment line of its own:
+  #     # selftest-wiring-census: sources scripts/<glob>
+  # and only files under scripts/ that the glob matches are read with it. A
+  # parent without the line is read exactly as before. The selftest proves both
+  # directions: with the line the floor is RUN through its parent, without it
+  # the floor is ORPHAN.
+  parent_text() { # <file>
+    local g m
+    grep -v '^[[:space:]]*#' "$1" 2>/dev/null
+    for g in $(sed -n 's/^# selftest-wiring-census: sources \(scripts\/[A-Za-z0-9_.*-]*\)$/\1/p' "$1"); do
+      for m in "$root"/$g; do
+        [ -f "$m" ] && grep -v '^[[:space:]]*#' "$m" 2>/dev/null
+      done
+    done
+    return 0
+  }
   local p pbase
   for p in $(find -H "$root/scripts" "$root/.claude/skills/orchestrate-tasks/helpers" -type f \( -name '*.sh' -o -name '*.mjs' \) 2>/dev/null); do
     pbase="$(basename "$p")"
     grep -qF "$pbase" "$wf_nc" || continue
-    grep -v '^[[:space:]]*#' "$p" 2>/dev/null \
+    parent_text "$p" \
       | grep -E '(^|[[:space:]]|[(;&|])(exec|bash|sh|node|source)[[:space:]]' \
       | sed "s|^|$pbase |" >> "$invocations"
 
     # The C half of the index: only for a parent a workflow actually EXECUTES.
     grep -qF "$pbase" "$wf_exec" || continue
-    grep -v '^[[:space:]]*#' "$p" 2>/dev/null | awk -v pb="$pbase" -v me="$pbase" '
+    parent_text "$p" | awk -v pb="$pbase" -v me="$pbase" '
         # pass 1 is impossible on a stream, so collect then decide at END.
         { line[NR] = $0 }
         match($0, /^[[:space:]]*[A-Za-z_][A-Za-z0-9_]*=/) {
@@ -725,6 +747,19 @@ CANARY
   rm -f "$tmp/scripts/__census-canary.test.sh"
   CENSUS_ROOT="$tmp" census "$tmp" >/dev/null 2>&1; rc=$?
   [ "$rc" -eq 0 ] && ok "removing the planted file makes it green again (rc=0)" || bad "removal did not restore green (rc=$rc)"
+
+  echo "== A PARENT'S DECLARED MODULES ARE PART OF IT, and only when declared =="
+  out="$(CENSUS_ROOT="$tmp" CENSUS_VERBOSE=1 census "$tmp" 2>&1)"; rc=$?
+  has 'RUN .*scripts/required-checks-floor.sh  (R3-parent:required-checks.test.sh)' \
+    && ok "the floor's --selftest, called from an arm module, is RUN through scripts/required-checks.test.sh" \
+    || bad "the floor is not RUN through its parent's declared modules"
+  cp "$tmp/scripts/required-checks.test.sh" "$tmp/rc-entry.keep"
+  grep -v '^# selftest-wiring-census: sources ' "$tmp/rc-entry.keep" > "$tmp/scripts/required-checks.test.sh"
+  out="$(CENSUS_ROOT="$tmp" census "$tmp" 2>&1)"; rc=$?
+  [ "$rc" -eq 1 ] && has 'ORPHAN .*scripts/required-checks-floor.sh' \
+    && ok "…and WITHOUT the declaration line the same floor reads ORPHAN (rc=1) — the modules count only when declared" \
+    || bad "removing the declaration did not orphan the floor (rc=$rc)"
+  cp "$tmp/rc-entry.keep" "$tmp/scripts/required-checks.test.sh"
 
   echo "== REFUSAL, not a clean report, when the corpus vanishes =="
   mkdir -p "$tmp/empty/scripts" "$tmp/empty/.github/workflows"

@@ -35,6 +35,7 @@ A file nothing runs is a candidate for deletion; git history keeps it.
 | Family | What it covers | Run by |
 |---|---|---|
 | `pds-*` (51) | The PDS ledger censuses, receipt census, pull proof, door census and their tests | `shell-harnesses.yml`, `pds-scratch-round-trip.yml`, `elixir-nightly.yml`, API tests under `api/test/barkpark/pds_*` |
+| `required-checks*` (28) | Generate, verify and apply the required-check list; `required-checks.test.sh` is its mutation suite and `required-checks-test-*` are that suite's arm modules | `required-checks-drift.yml`, `ci.yml` and others |
 | `studio-*` (25) | Studio desk measurement (`studio-desk-measure.mjs`), browser probes, literal and link lint | `studio-instrument-selftests.yml`, `studio-browser.yml`, `studio-journey-smoke.yml`, `doc-gates.yml` |
 | `main-*` (18) | The main-red breaker (is a red inherited from main?), main gate watch, run-window checks | `main-gate-watch.yml` and most CI workflows' red-attribution steps |
 | `deploy-*` (15) | Deploy rebuild (`make rebuild`), convergence, concurrency and supersede checks | `deploy.yml`, `main-gate-watch.yml`, `.githooks/post-merge` |
@@ -42,7 +43,6 @@ A file nothing runs is a candidate for deletion; git history keeps it.
 | `console-*` (12) | Cloud console harness, pins, path-escape and export checks | `console-harness.yml` |
 | `ci-*` (10) | CI plumbing: apt fallbacks, test watchdog, job measurement (`ci-measure.sh`) | `elixir.yml`, `cloud.yml`, `security.yml`, `pr-meta.yml` |
 | `elixir-*` (9) | Test partitioning and weights, impacted tests, path-escape check | `elixir.yml`, `elixir-main-red-attribution.yml` |
-| `required-checks*` (7) | Generate, verify and apply the required-check list | `required-checks-drift.yml`, `ci.yml` and others |
 | `landed-*` (6) | Landed marks on tasks and the open-landed report | `landed-mark.yml`, `landed-open-report.yml`, `pr-meta.yml` |
 | `release-*` (5) | Release scan, migrations and curator draft | `release-curator-draft.yml`, `shell-harnesses.yml` |
 | `cp-*` (7) | Control-plane operator commands (`cp-ops.sh`) | `cp-ops.yml`, `shell-harnesses.yml` |

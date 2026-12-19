@@ -52,7 +52,7 @@
 # match into a miss; required-checks.test.sh §28 has the measured case).
 set -uo pipefail
 
-PROOF_INPUTS='^(\.github/required-checks[^/]*|scripts/required-checks[^/]*|scripts/lib/check-runs\.sh|scripts/main-red-breaker\.sh|scripts/breaker-capture\.sh|scripts/mutant\.sh|scripts/registration-deadlock-sweep\.sh|scripts/fixtures/registration-flip/.*|\.github/workflows/required-checks-drift\.ya?ml)$'
+PROOF_INPUTS='^(\.github/required-checks[^/]*|scripts/required-checks[^/]*|scripts/lib/check-runs\.sh|scripts/lib/harness\.sh|scripts/main-red-breaker\.sh|scripts/breaker-capture\.sh|scripts/mutant\.sh|scripts/registration-deadlock-sweep\.sh|scripts/fixtures/registration-flip/.*|\.github/workflows/required-checks-drift\.ya?ml)$'
 
 # shellcheck disable=SC2016 # awk program, not shell
 SHAPE_AWK='
@@ -237,6 +237,10 @@ YML
   X "scripts/required-checks.test.sh" true "$s"
   s="$(commit_from "$base" lib edit scripts/lib/check-runs.sh 's/lib/lib2/')" || no "fixture lib"
   X "scripts/lib/check-runs.sh" true "$s"
+  s="$(commit_from "$base" arm sh -c 'echo arm >scripts/required-checks-test-loss.sh')" || no "fixture arm"
+  X "a suite arm module (scripts/required-checks-test-loss.sh)" true "$s"
+  s="$(commit_from "$base" harness sh -c 'echo harness >scripts/lib/harness.sh')" || no "fixture harness"
+  X "scripts/lib/harness.sh (the suite's ok/bad/section and counters)" true "$s"
   s="$(commit_from "$base" allow sh -c 'echo x >.github/required-checks-growth.allow')" || no "fixture allow"
   X "a new .github/required-checks-growth.allow" true "$s"
   s="$(commit_from "$base" self sh -c 'cp .github/workflows/ci.yml .github/workflows/required-checks-drift.yml')" || no "fixture self0"
