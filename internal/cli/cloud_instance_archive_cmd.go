@@ -82,14 +82,14 @@ var bundleRemoteStream = instSSHStream
 
 // bundleArchiveScript is the remote collection pipeline: dump the DB, tar the
 // media, stage ONLY the identity secrets (the D36 set from
-// cloud.IdentitySecretKeys plus BARKPARK_KEK_PREVIOUS-when-set — NOT the whole
+// cloud.IdentitySecretKeys plus cloud.IdentitySecretWhenSet — NOT the whole
 // .env), and stream db.dump + media.tar.gz + secrets.env as one gzipped tar to
 // stdout. The staged secrets are PLAINTEXT env lines; the CLI seals them via
 // cloud.WriteBundle before they touch object storage. PURE (string in, string
 // out) so a test asserts the load-bearing pieces without a box. fqdn is
 // charset-fenced by the caller (instFqdnSafe).
 func bundleArchiveScript(fqdn string) string {
-	keys := append(append([]string{}, cloud.IdentitySecretKeys...), "BARKPARK_KEK_PREVIOUS")
+	keys := append(append([]string{}, cloud.IdentitySecretKeys...), cloud.IdentitySecretWhenSet...)
 	return `set -e
 STAGE=$(mktemp -d /tmp/bp-bundle.XXXXXX)
 trap 'rm -rf "$STAGE"' EXIT
@@ -155,7 +155,8 @@ func untarBundle(r io.Reader) (bundlePayload, error) {
 
 // parseEnvSecrets turns collected KEY=VALUE lines into the identity map,
 // filtered through cloud.SelectIdentitySecrets so the bundle carries EXACTLY
-// the D36 set (BARKPARK_KEK always; BARKPARK_KEK_PREVIOUS only when non-empty)
+// the D36 set (BARKPARK_KEK always; the IdentitySecretWhenSet rotation keys only
+// when non-empty)
 // — a stray line the script version drift might collect never rides along.
 func parseEnvSecrets(raw []byte) map[string]string {
 	env := map[string]string{}

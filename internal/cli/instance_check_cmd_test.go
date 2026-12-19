@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -400,6 +401,37 @@ func TestInstanceCheckReadsEnvironment(t *testing.T) {
 	t.Setenv("BARKPARK_KEK", "")
 	if _, _, code := runInstanceVerb(t, "check"); code != exitGeneric {
 		t.Fatalf("missing KEK exit %d, want 1", code)
+	}
+}
+
+// TestInstanceCheckMasksPreviousCloakKey: during a Cloak key rotation the
+// retired key is as secret as the current one, so neither the human listing nor
+// the structured output may print it.
+func TestInstanceCheckMasksPreviousCloakKey(t *testing.T) {
+	stubInstanceProbes(t, allExtensions, nil)
+	for k, v := range completeEnv(t) {
+		t.Setenv(k, v)
+	}
+	const previous = "c3ludGhldGljLXJldGlyZWQtY2xvYWsta2V5LTAwMDE="
+	t.Setenv("BARKPARK_CLOAK_KEY_PREVIOUS", previous)
+	t.Setenv("BARKPARK_CLOAK_KEY_VERSION", "2")
+
+	for _, output := range []string{"table", "json"} {
+		var stdout, stderr bytes.Buffer
+		w := newWriter(&stdout, &stderr)
+		g := globals{output: output, outputSet: true}
+		w.applyGlobals(g)
+		runInstance(w, g, []string{"check"})
+		got := stdout.String() + stderr.String()
+		if strings.Contains(got, previous) {
+			t.Fatalf("%s output printed BARKPARK_CLOAK_KEY_PREVIOUS:\n%s", output, got)
+		}
+		if !strings.Contains(got, "BARKPARK_CLOAK_KEY_PREVIOUS") || !strings.Contains(got, fmt.Sprintf("<set, %d characters>", len(previous))) {
+			t.Errorf("%s output does not list BARKPARK_CLOAK_KEY_PREVIOUS as masked:\n%s", output, got)
+		}
+		if !strings.Contains(got, "BARKPARK_CLOAK_KEY_VERSION") || !strings.Contains(got, "2") {
+			t.Errorf("%s output lacks BARKPARK_CLOAK_KEY_VERSION:\n%s", output, got)
+		}
 	}
 }
 

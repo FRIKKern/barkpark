@@ -412,11 +412,11 @@ func instanceRestore(ctx context.Context, dir, dbURL, mediaDir string) (instance
 }
 
 func instanceBackupSecretsNote() instanceBackupSecrets {
-	keys := append(append([]string{}, cloud.IdentitySecretKeys...), "BARKPARK_KEK_PREVIOUS")
+	keys := append(append([]string{}, cloud.IdentitySecretKeys...), cloud.IdentitySecretWhenSet...)
 	return instanceBackupSecrets{
 		Included: false,
 		Keys:     keys,
-		Note:     "No key material is in this backup. Load these keys from the secret store the source instance used; BARKPARK_KEK_PREVIOUS only if it was set. Without the source's BARKPARK_CLOAK_KEY and BARKPARK_KEK the encrypted fields stay unreadable.",
+		Note:     "No key material is in this backup. Load these keys from the secret store the source instance used; BARKPARK_KEK_PREVIOUS, BARKPARK_CLOAK_KEY_VERSION and BARKPARK_CLOAK_KEY_PREVIOUS only if they were set. Without the source's BARKPARK_CLOAK_KEY and BARKPARK_KEK the encrypted fields stay unreadable.",
 	}
 }
 

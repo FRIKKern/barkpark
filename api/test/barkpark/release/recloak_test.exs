@@ -4,6 +4,69 @@ defmodule Barkpark.Release.RecloakTest.Vault do
   use Cloak.Vault, otp_app: :barkpark
 end
 
+defmodule Barkpark.Release.RecloakTest.Binary do
+  # Barkpark.EncryptedBinary's Ecto type, over the private vault.
+  use Cloak.Ecto.Binary, vault: Barkpark.Release.RecloakTest.Vault
+end
+
+defmodule Barkpark.Release.RecloakTest.Map do
+  # Barkpark.EncryptedMap's Ecto type, over the private vault.
+  use Cloak.Ecto.Map, vault: Barkpark.Release.RecloakTest.Vault
+end
+
+defmodule Barkpark.Release.RecloakTest.User do
+  # The Cloak column of Barkpark.User, loaded the way the app loads it.
+  use Ecto.Schema
+  @primary_key {:id, :binary_id, autogenerate: false}
+  schema "users" do
+    field :totp_secret, Barkpark.Release.RecloakTest.Binary
+  end
+end
+
+defmodule Barkpark.Release.RecloakTest.Settings do
+  # The Cloak column of Barkpark.Plugins.SettingsRecord, loaded the same way.
+  use Ecto.Schema
+  @primary_key {:plugin_name, :string, autogenerate: false}
+  schema "plugin_settings" do
+    field :settings, Barkpark.Release.RecloakTest.Map
+  end
+end
+
+defmodule Barkpark.Release.RecloakTest.RacingVault do
+  # The private vault, except that before it seals a value it runs the hook the
+  # test left in the process dictionary: a write landing between recloak's read
+  # and its compare-and-swap. The probe of an empty value (the header) is left
+  # alone.
+  alias Barkpark.Release.RecloakTest.Vault
+
+  def decrypt(ciphertext), do: Vault.decrypt(ciphertext)
+
+  def encrypt!(""), do: Vault.encrypt!("")
+
+  def encrypt!(plaintext) do
+    case Process.get(:recloak_race) do
+      nil -> :ok
+      hook -> hook.()
+    end
+
+    Vault.encrypt!(plaintext)
+  end
+end
+
+defmodule Barkpark.Release.RecloakTest.CountingRepo do
+  # Barkpark.Repo, reporting the size of every list read to the test process.
+  alias Barkpark.Repo
+
+  def all(query) do
+    rows = Repo.all(query)
+    send(self(), {:recloak_batch, length(rows)})
+    rows
+  end
+
+  def one(query), do: Repo.one(query)
+  def update_all(query, updates), do: Repo.update_all(query, updates)
+end
+
 defmodule Barkpark.Release.RecloakTest do
   # NOT async: mutates the process-global env vars config/runtime.exs reads at
   # eval time (same pattern as RuntimeKekPreviousTest).
@@ -265,6 +328,168 @@ defmodule Barkpark.Release.RecloakTest do
     assert cloak_fields -- Recloak.fields() == []
   end
 
+  test "rotated rows load through real Ecto fields before and after the re-encrypt" do
+    alias Barkpark.Release.RecloakTest.{Settings, User}
+
+    use_vault(before_rotation())
+    sealed = seal_one_row_per_field!()
+    {raw_id, _} = sealed[{"users", :totp_secret}]
+    user_id = Ecto.UUID.load!(raw_id)
+
+    use_vault(during_rotation())
+    assert Repo.get!(User, user_id).totp_secret == "TOTPSECRETBASE32"
+    assert Repo.get!(Settings, "recloak_test").settings == %{"api_key" => "plugin-secret"}
+
+    assert {:ok, _} = Recloak.run(vault: Vault)
+
+    use_vault(after_rotation())
+    assert Repo.get!(User, user_id).totp_secret == "TOTPSECRETBASE32"
+    assert Repo.get!(Settings, "recloak_test").settings == %{"api_key" => "plugin-secret"}
+  end
+
+  test "Barkpark.Release.recloak/0 runs over Barkpark.Vault and Barkpark.Repo" do
+    # recloak/0 boots the one-shot tree, which only sets :boot_mode on a running
+    # node; it is put back so no later test sees it.
+    boot_mode = Application.fetch_env(:barkpark, :boot_mode)
+
+    put_back = fn ->
+      case boot_mode do
+        {:ok, mode} -> Application.put_env(:barkpark, :boot_mode, mode, persistent: true)
+        :error -> Application.delete_env(:barkpark, :boot_mode, persistent: true)
+      end
+    end
+
+    on_exit(put_back)
+
+    {:ok, _} =
+      %Barkpark.Plugins.SettingsRecord{plugin_name: "recloak_release"}
+      |> Ecto.Changeset.change(
+        settings: %{"token" => "release-entry"},
+        updated_at: DateTime.utc_now()
+      )
+      |> Repo.insert()
+
+    capture =
+      ExUnit.CaptureIO.capture_io(fn -> send(self(), {:result, Barkpark.Release.recloak()}) end)
+
+    put_back.()
+
+    assert_received {:result, {:ok, counts}}
+    assert capture =~ "cloak re-encrypt: {:ok,"
+    assert counts["plugin_settings.settings"].current >= 1
+    assert counts["plugin_settings.settings"].failed == 0
+
+    assert Repo.get!(Barkpark.Plugins.SettingsRecord, "recloak_release").settings ==
+             %{"token" => "release-entry"}
+  end
+
+  test "rows are read in bounded batches and every batch is re-encrypted" do
+    use_vault(before_rotation())
+
+    names = for n <- 1..5, do: "recloak_batch_#{n}"
+
+    {5, _} =
+      Repo.insert_all(
+        "plugin_settings",
+        Enum.map(names, &%{plugin_name: &1, updated_at: now(), settings: Vault.encrypt!(&1)})
+      )
+
+    use_vault(during_rotation())
+
+    assert {:ok, counts} =
+             Recloak.run(
+               vault: Vault,
+               repo: Barkpark.Release.RecloakTest.CountingRepo,
+               batch_size: 2
+             )
+
+    assert counts["plugin_settings.settings"].recloaked == 5
+
+    batches = collect_batches([])
+    assert Enum.max(batches) <= 2
+    assert Enum.sum(batches) == 5
+
+    use_vault(after_rotation())
+
+    for name <- names,
+        do: assert(Vault.decrypt!(stored("plugin_settings", :settings, name)) == name)
+  end
+
+  defp collect_batches(acc) do
+    receive do
+      {:recloak_batch, n} -> collect_batches([n | acc])
+    after
+      0 -> acc
+    end
+  end
+
+  describe "a write between the read and the compare-and-swap" do
+    alias Barkpark.Release.RecloakTest.RacingVault
+
+    setup do
+      use_vault(before_rotation())
+      first = Vault.encrypt!("first")
+      second = Vault.encrypt!("second")
+
+      {1, _} =
+        Repo.insert_all("plugin_settings", [
+          %{plugin_name: "recloak_race", updated_at: now(), settings: first}
+        ])
+
+      use_vault(during_rotation())
+      on_exit(fn -> Process.delete(:recloak_race) end)
+      %{first: first, second: second}
+    end
+
+    defp overwrite(ciphertext) do
+      from(r in "plugin_settings", where: r.plugin_name == "recloak_race")
+      |> Repo.update_all(set: [settings: ciphertext])
+    end
+
+    test "a fresh value under the current key counts as changed and is kept" do
+      fresh = Vault.encrypt!("theirs")
+
+      Process.put(:recloak_race, fn ->
+        Process.delete(:recloak_race)
+        overwrite(fresh)
+      end)
+
+      assert {:ok, counts} = Recloak.run(vault: RacingVault)
+      assert %{changed: 1, recloaked: 0, failed: 0} = counts["plugin_settings.settings"]
+      assert stored("plugin_settings", :settings, "recloak_race") == fresh
+    end
+
+    test "a value still under the previous key is re-encrypted again", %{second: second} do
+      Process.put(:recloak_race, fn ->
+        Process.delete(:recloak_race)
+        overwrite(second)
+      end)
+
+      assert {:ok, counts} = Recloak.run(vault: RacingVault)
+      assert %{recloaked: 1, changed: 0, failed: 0} = counts["plugin_settings.settings"]
+
+      use_vault(after_rotation())
+      assert Vault.decrypt!(stored("plugin_settings", :settings, "recloak_race")) == "second"
+    end
+
+    test "a row that never settles under the current key fails the run", %{
+      first: first,
+      second: second
+    } do
+      # Each attempt finds a different old-key value than the one it read.
+      Process.put(:recloak_turn, 0)
+
+      Process.put(:recloak_race, fn ->
+        turn = Process.put(:recloak_turn, Process.get(:recloak_turn) + 1)
+        overwrite(if rem(turn, 2) == 0, do: second, else: first)
+      end)
+
+      assert {:error, counts} = Recloak.run(vault: RacingVault)
+      assert %{failed: 1, recloaked: 0} = counts["plugin_settings.settings"]
+      assert stored("plugin_settings", :settings, "recloak_race") == second
+    end
+  end
+
   describe "runtime.exs" do
     test "an unset version and no previous key keep the single V1 cipher" do
       assert [default: {Cloak.Ciphers.AES.GCM, opts}] = before_rotation()
@@ -290,6 +515,64 @@ defmodule Barkpark.Release.RecloakTest do
           ciphers(%{"BARKPARK_CLOAK_KEY" => @new_key, "BARKPARK_CLOAK_KEY_VERSION" => bad})
         end
       end
+    end
+
+    test "a rotation with no current key refuses to boot" do
+      for blank <- [nil, "", "  "] do
+        env = %{"BARKPARK_CLOAK_KEY_PREVIOUS" => @old_key, "BARKPARK_CLOAK_KEY_VERSION" => "2"}
+        env = if blank, do: Map.put(env, "BARKPARK_CLOAK_KEY", blank), else: env
+
+        assert_raise RuntimeError, ~r/BARKPARK_CLOAK_KEY is not set/, fn -> ciphers(env) end
+      end
+    end
+
+    test "the previous key again as the current key refuses to boot" do
+      assert_raise RuntimeError,
+                   ~r/BARKPARK_CLOAK_KEY_PREVIOUS is the same as BARKPARK_CLOAK_KEY/,
+                   fn ->
+                     ciphers(%{
+                       "BARKPARK_CLOAK_KEY" => @old_key,
+                       "BARKPARK_CLOAK_KEY_PREVIOUS" => @old_key,
+                       "BARKPARK_CLOAK_KEY_VERSION" => "2"
+                     })
+                   end
+    end
+
+    test "a current key that is not base64 of 32 bytes refuses to boot once a rotation started" do
+      for bad <- [
+            "not base64 at all!!",
+            Base.encode64(String.duplicate("n", 16)),
+            String.duplicate("n", 43)
+          ] do
+        for env <- [
+              %{"BARKPARK_CLOAK_KEY" => bad, "BARKPARK_CLOAK_KEY_VERSION" => "2"},
+              %{
+                "BARKPARK_CLOAK_KEY" => bad,
+                "BARKPARK_CLOAK_KEY_PREVIOUS" => @old_key,
+                "BARKPARK_CLOAK_KEY_VERSION" => "2"
+              }
+            ] do
+          assert_raise RuntimeError, ~r/base64 encoding of at least 32 random bytes/, fn ->
+            ciphers(env)
+          end
+        end
+      end
+    end
+
+    test "a cut-off previous key refuses to boot" do
+      assert_raise RuntimeError, ~r/BARKPARK_CLOAK_KEY_PREVIOUS is shorter than 32/, fn ->
+        ciphers(%{
+          "BARKPARK_CLOAK_KEY" => @new_key,
+          "BARKPARK_CLOAK_KEY_PREVIOUS" => String.slice(@old_key, 0, 20),
+          "BARKPARK_CLOAK_KEY_VERSION" => "2"
+        })
+      end
+    end
+
+    test "with neither rotation setting, a key of any shape keeps the single V1 cipher" do
+      assert [default: {_, opts}] = ciphers(%{"BARKPARK_CLOAK_KEY" => "legacy hand-set key"})
+      assert opts[:tag] == "AES.GCM.V1"
+      assert opts[:key] == :crypto.hash(:sha256, "legacy hand-set key")
     end
 
     test "a blank previous key is the same as none" do

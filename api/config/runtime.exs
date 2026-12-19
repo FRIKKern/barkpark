@@ -368,6 +368,55 @@ if cloak_key_previous && cloak_key_version < 2 do
   """
 end
 
+# Once a rotation has started (BARKPARK_CLOAK_KEY_PREVIOUS or
+# BARKPARK_CLOAK_KEY_VERSION set) the new key must be a real one: set, the
+# base64 of at least 32 random bytes (openssl rand -base64 32), and not the
+# previous key again, which would quietly keep the key being retired. The
+# previous key is the old one as it was, so it is only held to the 32-character
+# floor bp instance check sets. Neither setting set: the key is used as before,
+# whatever its shape, so an existing instance boots unchanged.
+if cloak_key_previous || System.get_env("BARKPARK_CLOAK_KEY_VERSION") do
+  current = System.get_env("BARKPARK_CLOAK_KEY")
+
+  cond do
+    current == nil or String.trim(current) == "" ->
+      raise """
+      BARKPARK_CLOAK_KEY is not set, but BARKPARK_CLOAK_KEY_VERSION or
+      BARKPARK_CLOAK_KEY_PREVIOUS is.
+
+      A rotation needs the new key: generate one with openssl rand -base64 32.
+      #{Barkpark.SetupDocs.see(:keys)}
+      """
+
+    not match?({:ok, <<_::binary-size(32), _::binary>>}, Base.decode64(current)) ->
+      raise """
+      BARKPARK_CLOAK_KEY must be the base64 encoding of at least 32 random bytes
+      once BARKPARK_CLOAK_KEY_VERSION or BARKPARK_CLOAK_KEY_PREVIOUS is set.
+
+      Generate one with openssl rand -base64 32. #{Barkpark.SetupDocs.see(:keys)}
+      """
+
+    cloak_key_previous && String.length(cloak_key_previous) < 32 ->
+      raise """
+      BARKPARK_CLOAK_KEY_PREVIOUS is shorter than 32 characters.
+
+      It must be the old BARKPARK_CLOAK_KEY exactly as it was; check it was not
+      cut off when it was copied. #{Barkpark.SetupDocs.see(:keys)}
+      """
+
+    cloak_key_previous && cloak_key_previous == current ->
+      raise """
+      BARKPARK_CLOAK_KEY_PREVIOUS is the same as BARKPARK_CLOAK_KEY.
+
+      A rotation needs a new BARKPARK_CLOAK_KEY (openssl rand -base64 32); the
+      old key goes in BARKPARK_CLOAK_KEY_PREVIOUS. #{Barkpark.SetupDocs.see(:keys)}
+      """
+
+    true ->
+      :ok
+  end
+end
+
 cloak_cipher = fn key, version ->
   {Cloak.Ciphers.AES.GCM,
    tag: "AES.GCM.V#{version}", key: :crypto.hash(:sha256, key), iv_length: 12}
