@@ -4330,31 +4330,51 @@ defmodule Barkpark.Content.Papers.BlockOps do
   def normalize_list_items(other), do: other
 
   @doc """
-  Canonicalize the lossless persisted block dialects that otherwise render
-  differently across Paper readers.
+  Rewrite stored block dialects into the canonical wire shape at the write
+  chokepoint (pe-w1-write-path-normalizer). Conservative (wrappers carrying
+  metadata are kept byte-for-byte), recursive and idempotent.
 
-  The transform is deliberately conservative: wrappers carrying metadata are
-  retained byte-for-byte for the tolerant readers, while unambiguous wrappers
-  are reduced to the canonical wire shape. It is recursive and idempotent.
+  What each reader — Elixir `Render.render_blocks/1`, React
+  `renderPortableDocument`, Go `RenderDoc`, mobile `renderBlockNative` — does
+  with the RAW shape today. "Shows" = its text is in the output, "misses" = it
+  is not, "as head" = in a table header cell. Every rewritten shape shows (a
+  head as head) in all four. Each line is a case in
+  `test/support/fixtures/raw-render-shapes.json`, rendered in all four readers
+  (`raw_render_shapes_test.exs` also checks each case is this rewrite).
 
-  Beyond the wrapper reductions, two rescue arms run here (the ONE write
-  chokepoint every producer path routes through — pe-w1-write-path-normalizer):
-
-    * `notes`/`cards` ITEMS that arrive as bare strings (or inline arrays)
-      become text maps, and `pipeline` NODES become TITLE maps (the key its
-      readers render; an inline array also keeps its structure under `inline`) — the readers address item FIELDS
-      through `get/2`, which is nil on a binary, so the raw shape renders an
-      EMPTY row while the paper answers 200 (live: `heggemsnes-act`). The arm
-      is TYPE-KEYED, never generic over `items` — `byline` string items are
-      the canonical designed shape (compose.ex joins stringish items; 215
-      live papers) and pass through byte-identical.
-    * text-KEYED inline leaves (`%{"type" => "text", "text" => …}`, the
-      TipTap dialect) become value-keyed — the renderer reads ONLY `value`
-      (render/inline.ex), so a text-keyed leaf renders as the empty string
-      and a paragraph whose only leaf carries it VANISHES (live:
-      `deploy-reliability-wave-4-2026-08-06`). Leaves already carrying a
-      STRING `value` are left byte-identical; a `value: null` leaf with real
-      `text` is rescued like a text-keyed one.
+    * List items that are not inline arrays (bare string, JSON-encoded inline
+      array, number, `{content}`/`{text}` wrapper, also in a section) become
+      inline arrays: all four show them. A `nil` item becomes `[]`: all four
+      already draw it as an empty item (the case counts items).
+    * A `paragraph` node inside a list item's inline array is unwrapped:
+      Elixir, React and Go show it; mobile misses it.
+    * The nine legacy list types, and a `list` with `content`, become `list` +
+      `items` from `items`, `content` or `children`. String items in
+      `bullet_list`, `bulleted_list`, `bulleted-list`, `ordered-list`: all
+      four show them; in `bullet-list`, `bulletedList`, `ordered_list`: all
+      four miss them. TipTap `bulletList`/`orderedList` + `content`,
+      `bulletList` + `children`, `list` + `content`: all four miss them.
+    * A table with `content` (TipTap rows, where only the FIRST row becomes
+      the head, if marked `header: true` or all header cells; or a
+      `{head|header, rows}` map) or a `headers` head: all four miss them.
+    * A head from string `columns`: Elixir shows it as head; React, Go and
+      mobile miss it. `columns` labels, `{text}` columns, bare string head
+      cells: all four show them as head; record rows, `{cells}` rows, bare
+      string and `{content: [paragraph]}` cells: all four show them. A first
+      `{cells}` row marked `header: true`, or with every cell marked: all
+      four show it as head. Table `header: true` lifts the first row: Elixir
+      and Go show it as head; React and mobile show it as a body row.
+    * A `callout` with only `text` gets `content`: all four show it.
+    * `notes` items given as a string or inline array become `text` maps: Go
+      shows them; Elixir, React and mobile miss them (live:
+      `heggemsnes-act`). `cards` items, same rewrite: all four miss them.
+      `pipeline` nodes become `title` maps: all four miss them. An inline
+      array also keeps its structure under `inline`. TYPE-KEYED: `byline`
+      string items are the designed shape and pass through byte-identical.
+    * text-keyed leaves (`%{"type" => "text", "text" => …}`, or `value: nil`
+      beside `text`) become value-keyed, in paragraphs, headings, list items,
+      table cells and heads (as head), sections and marks: Elixir, React and
+      Go show them; mobile misses them. A STRING `value` leaf is left byte-identical.
   """
   @spec normalize_render_shapes(list()) :: list()
   def normalize_render_shapes(blocks) when is_list(blocks) do
@@ -4832,10 +4852,11 @@ defmodule Barkpark.Content.Papers.BlockOps do
     end
   end
 
-  # `notes`/`cards` items are addressed as MAPS by every reader
-  # (`components.ex` reads `label`/`title`/`text` through `get/2`, which is
-  # nil on a binary) — an agent raised on prose blocks hands them bare strings
-  # (or inline arrays) and the row renders EMPTY behind a 200. Rescue the two
+  # `notes`/`cards` items are addressed as MAPS (`components.ex` reads
+  # `label`/`title`/`text` through `get/2`, which is nil on a binary) — an
+  # agent raised on prose blocks hands them bare strings (or inline arrays)
+  # and the row's text is missing behind a 200 in every reader except Go's
+  # `notes` (raw-render-shapes.json has the per-reader rows). Rescue the two
   # derivable shapes into the text-map dialect; canonical map items pass
   # byte-identical (idempotent).
   # TYPE-KEYED on purpose: `byline` string items are the DESIGNED shape
