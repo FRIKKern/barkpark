@@ -45,11 +45,12 @@
   //
   // Opened by its URL (a page load): only a focus nobody holds (the page's)
   // is taken. Opened inside the desk (a list row clicked or Entered, a
-  // reference followed, Forward): the pane the new URL ends on takes it from
-  // a row or a link too, but a focus in that pane, in a box being typed in
-  // (an input, a textarea, a select, an editable), or in a dialog, menu or
-  // listbox stays. Back, a pane closed, a save, a presence change, a revision
-  // or an inspector of the same document open nothing, so move nothing.
+  // reference followed, Back to another document, Forward): the pane the new
+  // URL ends on takes it from a row or a link too, but a focus in that pane,
+  // in a box being typed in (an input, a textarea, a select, an editable), or
+  // in a dialog, menu or listbox stays. A pane closed (including Back closing
+  // a split), a save, a presence change, a revision or an inspector of the
+  // same document open nothing, so move nothing (and cancel any pending open).
   // A key or a press ends it, and so do OPEN_FOCUS_MS. Until then a patch
   // that re-draws the form and drops the focus gets it placed again, and the
   // control the open started from (the desk hands a followed row its focus
@@ -227,7 +228,11 @@
     // singleton) takes the focus into its form; a Back that closes a pane
     // opens nothing.
     var id = openedBy(was, path) || soleOpened(was, path);
-    if (!id) return;
+    if (!id) {
+      if (current) current();
+      current = null;
+      return;
+    }
     var a = document.activeElement;
     var free = !a || a === document.body || a === document.documentElement;
     // The user moved the focus on before the server answered: it stays.

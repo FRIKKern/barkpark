@@ -381,6 +381,22 @@ await check("Split pane right on a root singleton: its new pane's form takes the
   assert.equal(active(), "actions-name-settings");
 });
 
+await check("Back closing a split cancels the pending open observer without a keydown", async () => {
+  start("settings");
+  slot().innerHTML =
+    `<section data-pane-index="1" data-pane-kind="doc" data-pane="doc:settings">` +
+    `<a id="split" href="/settings|">Split pane right</a></section>`;
+  document.getElementById("split").focus();
+  click(document.getElementById("split"));
+  navigate("settings|,view=editor");
+  // Browser Back closes the split before the 5s window expires, with no keydown.
+  document.getElementById("row-02").focus();
+  navigate("settings", { pop: true, direction: "back" });
+  slot().innerHTML = plain("settings");
+  await tick();
+  assert.equal(active(), "row-02");
+});
+
 await check("a list opened by a one-part URL moves nothing", async () => {
   start("post");
   document.getElementById("row-02").focus();
