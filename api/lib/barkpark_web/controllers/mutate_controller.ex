@@ -16,6 +16,7 @@ defmodule BarkparkWeb.MutateController do
   def review(conn, %{"dataset" => dataset, "type" => type, "id" => id} = params)
       when is_binary(id) and is_binary(type) do
     with {:ok, opts, _} <- resolve_write_scope(conn),
+         :ok <- reader_review_checked(conn, id, type, dataset, opts),
          {:ok, review} <-
            Content.PublishApproval.review(
              id,
@@ -140,6 +141,14 @@ defmodule BarkparkWeb.MutateController do
     else
       Content.apply_mutations(mutations, dataset, opts)
     end
+  end
+
+  # A READ seat may ask for a review only of a draft it may publish
+  # (task-1226ac306d786211): the same judgment the Studio's publish makes.
+  defp reader_review_checked(conn, id, type, dataset, opts) do
+    if conn.assigns[BarkparkWeb.Plugs.RequireWritePermission.reader_assign()] == true,
+      do: Barkpark.Content.ReaderWrites.check_review(id, type, dataset, opts),
+      else: :ok
   end
 
   # `dryRun` — body field or query param (Phoenix merges both into params).

@@ -17,12 +17,17 @@ defmodule Barkpark.Content.ReaderWrites do
       server's record, the actor on the document's first revision, never a
       field in the content such as `authorEmail`;
     * `publish` a document an allowed create or patch touched EARLIER IN THE
-      SAME BATCH (the Studio sends create+publish and patch+publish).
+      SAME BATCH (create+publish, the atomic first version);
+    * `publish` with a signed `publishApproval` a stored draft it may publish
+      (`studio_publish_allowed?/5`), and ask the publish-review door to sign
+      that draft (`check_review/4`). Under Option B a patch + publish needs
+      this review (task-1226ac306d786211).
 
   Everything else is refused before any write: any op on an unflagged type,
-  `delete`, `unpublish`, `discardDraft`, `createOrReplace`, `replace`, a
-  publish on its own, and a patch on someone else's document that touches a
-  field outside `patchFields`.
+  `delete`, `unpublish`, `discardDraft`, `createOrReplace`, `replace`, an
+  unreviewed publish on its own, a reviewed publish of a draft that changes a
+  field outside `patchFields` on someone else's document, and a patch on
+  someone else's document that touches such a field.
 
   The mutate door reaches this only through `RequireWritePermission`'s
   reader arm, which admits a caller that can read the workspace but not
@@ -96,13 +101,20 @@ defmodule Barkpark.Content.ReaderWrites do
     end
   end
 
-  defp check_kind("publish", %{"id" => id, "type" => type}, _dataset, _opts, _ctx, touched)
+  defp check_kind("publish", %{"id" => id, "type" => type} = body, dataset, opts, ctx, touched)
        when is_binary(id) do
-    if MapSet.member?(touched, {type, DraftId.published_id(id)}),
-      do: {:ok, touched},
-      else:
+    cond do
+      MapSet.member?(touched, {type, DraftId.published_id(id)}) ->
+        {:ok, touched}
+
+      is_map(body["publishApproval"]) ->
+        with :ok <- reviewable(ctx, type, id, dataset, opts), do: {:ok, touched}
+
+      true ->
         {:error,
-         "a read seat may publish only a document it created or patched in the same batch"}
+         "a read seat may publish only a document it created in the same batch, " <>
+           "or a reviewed draft it may publish"}
+    end
   end
 
   defp check_kind(kind, _body, _dataset, _opts, _ctx, _touched),
@@ -116,6 +128,31 @@ defmodule Barkpark.Content.ReaderWrites do
     case Barkpark.Content.Query.document_type(id, dataset, opts) do
       {:ok, _type} -> {:error, "a read seat may create only a new document; #{id} exists"}
       :error -> :ok
+    end
+  end
+
+  @doc """
+  May this read seat ask the publish-review door to sign `id`'s draft? Only
+  when it may publish that draft (`studio_publish_allowed?/5`), so a review
+  never signs a write the reader could not make. `:ok`, else
+  `{:error, {:reader_write_refused, message}}`.
+  """
+  @spec check_review(term(), term(), String.t(), keyword()) :: :ok | {:error, term()}
+  def check_review(id, type, dataset, opts) do
+    case reviewable(Keyword.get(opts, :caller_context), type, id, dataset, opts) do
+      :ok -> :ok
+      {:error, message} -> {:error, {:reader_write_refused, message}}
+    end
+  end
+
+  defp reviewable(ctx, type, id, dataset, opts) do
+    with {:ok, _rw} <- reader_writes(type, dataset, opts) do
+      if studio_publish_allowed?(ctx, type, id, dataset, opts),
+        do: :ok,
+        else:
+          {:error,
+           "a read seat may publish only its own #{type}, or a draft of someone else's " <>
+             "that changes the fields readers may change"}
     end
   end
 
