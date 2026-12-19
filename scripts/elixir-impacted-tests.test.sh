@@ -622,14 +622,53 @@ if ! is_all "$r5_file" && grep -qxF test/file_test.exs <<<"$r5_file" && ! grep -
 else
   bad "an exact-file marker selects exactly its test" "got: $(printf '%s' "$r5_file" | tr '\n' ' ')"
 fi
-# A marker pointing at nothing is a hole; --check-pins names it.
-mkdir -p "$tmp/api7/test"
-printf 'defmodule StaleTest do\n  # @impacted-by lib/gone/\nend\n' >"$tmp/api7/test/stale_test.exs"
-stale_err="$(BP_IMPACTED_XREF_DIR="$tmp/api7" bash "$SEL" --check-pins 2>&1 >/dev/null)"
-if grep -qF "@impacted-by 'lib/gone/'" <<<"$stale_err"; then
-  ok "--check-pins REFUSES an @impacted-by marker whose target is gone"
+# A marker pointing at nothing is a hole; --check-pins names it. The fixture
+# holds every ALWAYS pin and both compile-closure controls, so the marker is
+# the ONLY thing that can turn it red — and a control run with a live marker
+# must pass, or the refusal proves nothing.
+mkdir -p "$tmp/api7/test" "$tmp/api7/lib/kept"
+while IFS= read -r pin; do
+  [ -n "$pin" ] || continue
+  mkdir -p "$tmp/api7/$(dirname -- "$pin")" && : >"$tmp/api7/$pin"
+done < <(bash "$SEL" --print-pins | cut -f1)
+for ctl in lib/barkpark/plugin.ex lib/barkpark/tasks/landed.ex; do
+  mkdir -p "$tmp/api7/$(dirname -- "$ctl")" && : >"$tmp/api7/$ctl"
+done
+pins7() { BP_IMPACTED_XREF_DIR="$tmp/api7" bash "$SEL" --check-pins; }
+printf 'defmodule StaleTest do\n  # @impacted-by lib/kept/\nend\n' >"$tmp/api7/test/stale_test.exs"
+live_rc=0; live_err="$(pins7 2>&1 >/dev/null)" || live_rc=$?
+if [ "$live_rc" -eq 0 ] && [ -z "$live_err" ]; then
+  ok "control: the isolated --check-pins fixture passes with a live @impacted-by marker"
 else
-  bad "--check-pins REFUSES a stale @impacted-by marker" "stderr did not name it"
+  bad "control: the isolated --check-pins fixture passes" "exit $live_rc, stderr: $live_err"
+fi
+printf 'defmodule StaleTest do\n  # @impacted-by lib/gone/\nend\n' >"$tmp/api7/test/stale_test.exs"
+stale_rc=0; stale_err="$(pins7 2>&1 >/dev/null)" || stale_rc=$?
+stale_want="elixir-impacted-tests: 'test/stale_test.exs' says @impacted-by 'lib/gone/', which is not a file (or, ending in /, a directory) — update the marker."
+if [ "$stale_rc" -ne 0 ] && [ "$stale_err" = "$stale_want" ]; then
+  ok "--check-pins REFUSES (exit $stale_rc) an @impacted-by marker whose target is gone, and says exactly that"
+else
+  bad "--check-pins REFUSES a stale @impacted-by marker with its diagnostic" "exit $stale_rc, stderr: $stale_err"
+fi
+# A marker scan that cannot read the tree (grep exit >= 2) is an unknown, not
+# "no markers": --select widens to ALL and --check-pins goes red. A grep shim
+# fails only the marker scan, so the fault is the same as root or not.
+real_grep="$(command -v grep)"
+mkdir -p "$tmp/grep2"
+printf '#!/bin/sh\ncase "$*" in *@impacted-by*) echo "grep: test: Input/output error" >&2; exit 2 ;; esac\nexec %s "$@"\n' "$real_grep" >"$tmp/grep2/grep"
+chmod +x "$tmp/grep2/grep"
+printf 'defmodule StaleTest do\n  # @impacted-by lib/kept/\nend\n' >"$tmp/api7/test/stale_test.exs"
+g2_rc=0; g2_err="$(PATH="$tmp/grep2:$PATH" BP_IMPACTED_XREF_DIR="$tmp/api7" bash "$SEL" --check-pins 2>&1 >/dev/null)" || g2_rc=$?
+if [ "$g2_rc" -ne 0 ] && grep -qF "the @impacted-by markers could not be scanned" <<<"$g2_err"; then
+  ok "--check-pins goes red (exit $g2_rc) when the @impacted-by scan fails with grep exit >= 2"
+else
+  bad "--check-pins goes red on a failed @impacted-by scan" "exit $g2_rc, stderr: $g2_err"
+fi
+g2_sel="$(printf '%s\n' api/lib/widgets/b/x.ex | PATH="$tmp/grep2:$PATH" BP_IMPACTED_XREF_DIR="$tmp/api6" bash "$SEL" --select 2>/dev/null)"
+if is_all "$g2_sel"; then
+  ok "--select widens to ALL when the @impacted-by scan fails with grep exit >= 2"
+else
+  bad "--select widens to ALL on a failed @impacted-by scan" "got: $(printf '%s' "$g2_sel" | tr '\n' ' ')"
 fi
 
 echo
