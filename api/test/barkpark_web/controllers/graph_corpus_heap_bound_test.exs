@@ -32,8 +32,13 @@ defmodule BarkparkWeb.GraphCorpusHeapBoundTest do
   retained data unchanged. Over 51 runs on the fixture below (one type =
   1,570,192 B) the sampled growth read 1.62x-3.33x one type idle and
   2.31x-3.77x under 3x scheduler contention, the allocator's true top read
-  3.38x-3.78x, and the live set never read above 1.05x. The old 5x
-  ceiling sat one table step above that top, and on main it failed once.
+  3.38x-3.78x. The old 5x ceiling sat one table step above that top, and on
+  main it failed once.
+
+  ONE UNIT FOR EVERY NUMBER. The baseline, the one-type control and the request
+  are all read the same way: the live words a `gc_major_end` trace event
+  reports (heap + old heap, times the word size). Mixing a live reading with an
+  allocated `process_info(:memory)` one would fold block slack into the ratio.
 
   THE DISCRIMINATOR IS SHAPE, NOT SIZE. The corpus below is @types types of
   @docs_per_type documents each. Holding every type at once costs
@@ -42,10 +47,11 @@ defmodule BarkparkWeb.GraphCorpusHeapBoundTest do
   those two, so it cannot pass by accident on a fast machine or a small heap.
 
   RED-WITHOUT PROOF (rerun it before trusting this file): keep each page's
-  `docs` live in the accumulator of `fold_corpus_type/8` in
+  `docs` live in the request process inside `fold_corpus_type/8` in
   `BarkparkWeb.GraphController.Corpus` (the shape the old `doc_lists` phase
-  had) and this test fails with a retained set several times the ceiling. The
-  measured numbers are in the PR body.
+  had; `Process.put({:held, type, offset}, docs)` after the page read does
+  it) and this test fails with a retained set several times the ceiling
+  (12.56x one type with every page held, against the 3x ceiling).
   """
 
   use BarkparkWeb.ConnCase, async: false
@@ -71,7 +77,7 @@ defmodule BarkparkWeb.GraphCorpusHeapBoundTest do
 
   # Each document's content is a map of many SMALL values. Small binaries live
   # ON the process heap; a single large binary would be refcounted OFF it and
-  # `process_info(:memory)` would not see the corpus at all — which is exactly
+  # the heap trace would not see the corpus at all — which is exactly
   # how this test could have been vacuous.
   @fields_per_doc 120
 
@@ -120,52 +126,87 @@ defmodule BarkparkWeb.GraphCorpusHeapBoundTest do
     %{scope: scope, types: types}
   end
 
-  # Run `fun` with a garbage-collection trace on the calling process and report
-  # the largest live set (heap + old heap, in bytes) seen at the end of any
-  # major collection, plus the largest allocated block total seen at the start
-  # of any collection. Only the first is asserted on; see the moduledoc.
+  # Run `fun` with a garbage-collection trace on the calling process and report,
+  # in bytes, the live set (heap + old heap) at the end of the LARGEST and of the
+  # LAST major collection during `fun`, plus the largest allocated block total
+  # seen at the start of any collection. Every number this test compares comes
+  # from here, so all of them are the same unit: post-major-GC live words.
+  # Only the live numbers are asserted on; see the moduledoc.
   defp trace_heap(fun) do
     parent = self()
 
     tracer =
       spawn(fn ->
-        loop = fn loop, live, alloc ->
-          receive do
-            {:trace, _, :gc_major_end, info} ->
-              loop.(loop, max(live, info[:heap_size] + info[:old_heap_size]), alloc)
+        # A tracer that outlives its test would sit in the VM forever: watch the
+        # parent and leave with it.
+        mon = Process.monitor(parent)
 
-            {:trace, _, event, info} when event in [:gc_minor_start, :gc_major_start] ->
+        loop = fn loop, max_live, last_live, alloc ->
+          receive do
+            {:trace, ^parent, :gc_major_end, info} ->
+              live = info[:heap_size] + info[:old_heap_size]
+              loop.(loop, max(max_live, live), live, alloc)
+
+            {:trace, ^parent, event, info} when event in [:gc_minor_start, :gc_major_start] ->
               blocks = info[:heap_block_size] + info[:old_heap_block_size] + info[:mbuf_size]
-              loop.(loop, live, max(alloc, blocks))
+              loop.(loop, max_live, last_live, max(alloc, blocks))
 
             {:trace, _, _, _} ->
-              loop.(loop, live, alloc)
+              loop.(loop, max_live, last_live, alloc)
 
-            :stop ->
-              words = :erlang.system_info(:wordsize)
-              send(parent, {:heap, live * words, alloc * words})
+            {:stop, ^parent} ->
+              w = :erlang.system_info(:wordsize)
+              send(parent, {:heap, self(), max_live * w, last_live * w, alloc * w})
+
+            {:DOWN, ^mon, :process, ^parent, _} ->
+              :ok
           end
         end
 
-        loop.(loop, 0, 0)
+        loop.(loop, 0, 0, 0)
       end)
 
-    :erlang.trace(self(), true, [:garbage_collection, {:tracer, tracer}])
+    try do
+      :erlang.trace(self(), true, [:garbage_collection, {:tracer, tracer}])
+      result = fun.()
+      :erlang.trace(self(), false, [:garbage_collection])
 
-    result =
-      try do
-        fun.()
+      # Every GC event emitted before the trace was switched off is in the
+      # tracer's mailbox once this acknowledgement arrives — only then is
+      # `:stop` guaranteed to land behind the last of them.
+      ref = :erlang.trace_delivered(self())
+
+      receive do
+        {:trace_delivered, _, ^ref} -> :ok
       after
-        :erlang.trace(self(), false, [:garbage_collection])
+        5_000 -> flunk("the garbage-collection trace was never delivered")
       end
 
-    send(tracer, :stop)
+      send(tracer, {:stop, self()})
 
-    receive do
-      {:heap, live, alloc} -> {result, live, alloc}
+      receive do
+        {:heap, ^tracer, max_live, last_live, alloc} -> {result, max_live, last_live, alloc}
+      after
+        5_000 -> flunk("the garbage-collection tracer never reported")
+      end
     after
-      5_000 -> flunk("the garbage-collection tracer never reported")
+      # Normal return, flunk or exception alike: no trace and no tracer left.
+      :erlang.trace(self(), false, [:garbage_collection])
+      Process.exit(tracer, :kill)
     end
+  end
+
+  # The live set of the calling process right now, in bytes, read off the
+  # trace of one forced major collection — the same instrument as the request.
+  defp live_bytes_after(fun) do
+    {result, _max, last, _alloc} =
+      trace_heap(fn ->
+        r = fun.()
+        :erlang.garbage_collect()
+        r
+      end)
+
+    {result, last}
   end
 
   defp bearer(conn, token), do: put_req_header(conn, "authorization", "Bearer " <> token)
@@ -176,25 +217,23 @@ defmodule BarkparkWeb.GraphCorpusHeapBoundTest do
   } do
     # The control: one type's documents, decoded, as the fold sees them. This is
     # measured, not guessed, so the ceiling below is derived from the machine
-    # this test runs on rather than from a constant someone tuned once.
-    :erlang.garbage_collect()
-    {:memory, before_mem} = :erlang.process_info(self(), :memory)
+    # this test runs on rather than from a constant someone tuned once. Both
+    # readings are post-major-GC live words off the same trace as the request.
+    {:ok, before_live} = live_bytes_after(fn -> :ok end)
 
-    one_type_docs =
-      Content.list_documents(
-        "heapt1",
-        @dataset,
-        [limit: 1000, perspective: :published] ++ scope
-      )
+    # `live_bytes_after/1` collects while the returned documents are still LIVE,
+    # so this is the RETAINED cost of one type's documents and not decode
+    # garbage a GC would drop. The > 100_000 guard catches a reading of ZERO.
+    {one_type_docs, with_one_type} =
+      live_bytes_after(fn ->
+        Content.list_documents(
+          "heapt1",
+          @dataset,
+          [limit: 1000, perspective: :published] ++ scope
+        )
+      end)
 
-    # Collect while `one_type_docs` is still LIVE — the assert BELOW is what
-    # keeps it live across the collect, so this is the RETAINED cost of one
-    # type's documents and not decode garbage a GC would drop. Reorder those two
-    # lines and the compiler drops the binding at the collect and the cost reads
-    # ZERO; the > 100_000 guard is what caught exactly that.
-    :erlang.garbage_collect()
-    {:memory, with_one_type} = :erlang.process_info(self(), :memory)
-    one_type_cost = with_one_type - before_mem
+    one_type_cost = with_one_type - before_live
 
     assert length(one_type_docs) == @docs_per_type,
            "fixture did not publish #{@docs_per_type} documents — the ceiling would be nonsense"
@@ -203,10 +242,9 @@ defmodule BarkparkWeb.GraphCorpusHeapBoundTest do
            "one type's documents cost only #{one_type_cost} bytes of heap — the fixture is too " <>
              "small for this test to discriminate anything"
 
-    :erlang.garbage_collect()
-    {:memory, baseline} = :erlang.process_info(self(), :memory)
+    {:ok, baseline} = live_bytes_after(fn -> :ok end)
 
-    {resp, live, alloc} =
+    {resp, live, _last, alloc} =
       trace_heap(fn -> conn |> bearer(@admin_token) |> get("/v1/graph") end)
 
     assert resp.status == 200
@@ -228,13 +266,12 @@ defmodule BarkparkWeb.GraphCorpusHeapBoundTest do
         "alloc_ratio=#{Float.round((alloc - baseline) / one_type_cost, 2)}"
     )
 
-    # The ceiling: THREE times one type's retained documents. MEASURED, not
-    # picked — over 51 runs, idle and under 3x scheduler contention, the live
-    # set read 0.63x-1.05x one type on this code (p50 1.01x-1.03x); with each page's `docs` kept
-    # live (the old shape) it reads 8.71x. A major collection can run before
-    # the last pages arrive, so the red reading is a lower bound on what was
-    # held, not 12x. If you widen the fixture, RE-MEASURE: a ceiling that both
-    # sides satisfy is not a test.
+    # The ceiling: THREE times one type's retained documents, every number in
+    # post-major-GC live bytes. MEASURED, not picked — over 50 runs on this code
+    # (one type = ~1,089,000 B live) the request's live set read 0.60x-1.52x one
+    # type (p50 1.47x, p95 1.51x); with every page's `docs` kept live in the
+    # request process it reads 12.56x. If you widen the fixture, RE-MEASURE: a
+    # ceiling that both sides satisfy is not a test.
     ceiling = one_type_cost * 3
 
     assert growth < ceiling,
