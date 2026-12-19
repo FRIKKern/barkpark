@@ -5,8 +5,13 @@
     {
       "blocks": [
         {
+          "content": [
+            {
+              "type": "text",
+              "value": "One Chat, Two Surfaces"
+            }
+          ],
           "level": 1,
-          "text": "One Chat, Two Surfaces",
           "type": "heading"
         },
         {
@@ -27,8 +32,13 @@
           "type": "paragraph"
         },
         {
+          "content": [
+            {
+              "type": "text",
+              "value": "Rendering pipeline"
+            }
+          ],
           "level": 2,
-          "text": "Rendering pipeline",
           "type": "heading"
         },
         {
@@ -41,8 +51,13 @@
           "type": "paragraph"
         },
         {
+          "content": [
+            {
+              "type": "text",
+              "value": "Block coverage"
+            }
+          ],
           "level": 3,
-          "text": "Block coverage",
           "type": "heading"
         },
         {
@@ -173,8 +188,13 @@
     {
       "blocks": [
         {
+          "content": [
+            {
+              "type": "text",
+              "value": "Streaming diagram"
+            }
+          ],
           "level": 2,
-          "text": "Streaming diagram",
           "type": "heading"
         },
         {
@@ -212,8 +232,13 @@
     {
       "blocks": [
         {
+          "content": [
+            {
+              "type": "text",
+              "value": "Native blocks"
+            }
+          ],
           "level": 2,
-          "text": "Native blocks",
           "type": "heading"
         },
         {

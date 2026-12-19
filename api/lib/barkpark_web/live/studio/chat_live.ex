@@ -7160,8 +7160,8 @@ defmodule BarkparkWeb.Studio.ChatLive do
     markdown
     |> FromMarkdown.blocks()
     |> Enum.find_value("Proposed plan", fn
-      %{"type" => "heading", "text" => t} when is_binary(t) ->
-        case String.trim(t) do
+      %{"type" => "heading", "content" => content} ->
+        case String.trim(FromMarkdown.plain_text(content)) do
           "" -> nil
           trimmed -> trimmed
         end

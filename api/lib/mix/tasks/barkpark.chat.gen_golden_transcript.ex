@@ -195,6 +195,12 @@ defmodule Mix.Tasks.Barkpark.Chat.GenGoldenTranscript do
   # tag / ANSI run) so the Go leg asserts realization by stripped-ANSI presence,
   # not a byte-diff.
 
+  # FromMarkdown gives a heading inline `content`; a spliced native one may
+  # still carry `text`.
+  defp project_block(%{"type" => "heading", "level" => level, "content" => content}) do
+    %{"type" => "heading", "level" => level, "text" => inline_text(content)}
+  end
+
   defp project_block(%{"type" => "heading", "level" => level, "text" => text}) do
     %{"type" => "heading", "level" => level, "text" => text}
   end

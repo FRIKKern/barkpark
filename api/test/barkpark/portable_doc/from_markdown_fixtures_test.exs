@@ -34,6 +34,37 @@ defmodule Barkpark.PortableDoc.FromMarkdownFixturesTest do
     assert failures == [], "from-markdown cases that differ:\n" <> Enum.join(failures, "\n")
   end
 
+  # The heading cases portable-doc writes under fixtures/headings, copied by
+  # scripts/copy-portable-doc-cases.mjs (SOURCE records the commit). Its
+  # `fromMarkdown` gives these blocks; so must FromMarkdown.
+  @headings Path.expand("../../support/fixtures/portable-doc-headings/headings", __DIR__)
+
+  defp heading_cases do
+    Path.join(@headings, "*.json")
+    |> Path.wildcard()
+    |> Enum.sort()
+    |> Enum.map(&{Path.basename(&1, ".json"), Jason.decode!(File.read!(&1))})
+  end
+
+  test "FromMarkdown gives each shared heading case's blocks, as inline content" do
+    cases = heading_cases()
+    assert cases != [], "no heading cases under #{@headings}: a check with nothing to check fails"
+
+    for {name, %{"blocks" => want}} <- cases,
+        %{"type" => "heading"} = heading <- want,
+        do: assert(is_list(heading["content"]) and not is_map_key(heading, "text"), name)
+
+    failures =
+      for {name, %{"markdown" => md, "blocks" => want}} <- cases,
+          (got = FromMarkdown.blocks(md)) != want,
+          do: "#{name}:\n  got  #{Jason.encode!(got)}\n  want #{Jason.encode!(want)}"
+
+    assert failures == [], "heading cases that differ:\n" <> Enum.join(failures, "\n")
+
+    for {name, %{"blocks" => want}} <- cases,
+        do: assert(Validate.validate(want) == :ok, "#{name}: the case's own blocks")
+  end
+
   test "every case's blocks validate" do
     for {name, %{"markdown" => md, "blocks" => want}} <- cases() do
       assert Validate.validate(want) == :ok, "#{name}: the case's own blocks"

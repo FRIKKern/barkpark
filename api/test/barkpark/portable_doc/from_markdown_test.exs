@@ -11,13 +11,38 @@ defmodule Barkpark.PortableDoc.FromMarkdownTest do
 
   describe "block mapping" do
     test "headings keep their level, 1 through 6" do
-      assert [%{"type" => "heading", "level" => 2, "text" => "Title"}] =
-               FromMarkdown.blocks("## Title")
+      assert [
+               %{
+                 "type" => "heading",
+                 "level" => 2,
+                 "content" => [%{"type" => "text", "value" => "Title"}]
+               }
+             ] = FromMarkdown.blocks("## Title")
 
       # Six levels since owner ruling 2026-10-03 (#63); this used to clamp to 3.
       assert [%{"type" => "heading", "level" => 4}] = FromMarkdown.blocks("#### Deeper")
       assert [%{"type" => "heading", "level" => 5}] = FromMarkdown.blocks("##### Deep")
       assert [%{"type" => "heading", "level" => 6}] = FromMarkdown.blocks("###### Deepest")
+    end
+
+    # A heading used to be flattened to plain `text`, losing its bold and its link.
+    test "a heading keeps its bold and its link as inline content" do
+      assert FromMarkdown.blocks("## Hello **world** and [a link](https://example.com)") == [
+               %{
+                 "type" => "heading",
+                 "level" => 2,
+                 "content" => [
+                   %{"type" => "text", "value" => "Hello "},
+                   %{"type" => "strong", "children" => [%{"type" => "text", "value" => "world"}]},
+                   %{"type" => "text", "value" => " and "},
+                   %{
+                     "type" => "link",
+                     "href" => "https://example.com",
+                     "children" => [%{"type" => "text", "value" => "a link"}]
+                   }
+                 ]
+               }
+             ]
     end
 
     test "paragraph with bold, italic, inline code, and link" do

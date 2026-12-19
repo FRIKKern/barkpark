@@ -28,7 +28,10 @@ defmodule Barkpark.PortableDoc.FromMarkdown do
     * a quote whose last paragraph is `— Name` gets `cite`, and an emphasised
       paragraph right after a mermaid fence is the diagram's `caption`;
     * a list item's blocks join with one space, and a nested list stays a
-      list in the item's `children`.
+      list in the item's `children`;
+    * a heading's text is inline `content`, marks and links kept, as a
+      paragraph's (portable-doc `fixtures/headings`, copied into
+      `test/support/fixtures/portable-doc-headings/headings`).
 
   The converter is fail-soft end to end: unknown AST nodes flatten to text,
   and a parser crash or an invalid result degrades the whole reply to one
@@ -177,10 +180,13 @@ defmodule Barkpark.PortableDoc.FromMarkdown do
     end
   end
 
+  # A heading's text is inline content, as a paragraph's: its marks and links are
+  # kept (portable-doc fixtures/headings). It used to be flattened to `text`.
   defp block({"h" <> n, _attrs, children, _meta}) when n in ~w(1 2 3 4 5 6) do
-    level = String.to_integer(n)
-    text = children |> inline() |> plain_text() |> String.trim()
-    [%{"type" => "heading", "level" => level, "text" => text}]
+    case inline(children) do
+      [] -> []
+      content -> [%{"type" => "heading", "level" => String.to_integer(n), "content" => content}]
+    end
   end
 
   defp block({"p", _attrs, children, _meta}) do
@@ -546,11 +552,12 @@ defmodule Barkpark.PortableDoc.FromMarkdown do
     |> Enum.reverse()
   end
 
-  # The plain text of inline content.
-  defp plain_text(nodes) when is_list(nodes), do: Enum.map_join(nodes, "", &plain_text/1)
-  defp plain_text(%{"value" => value}) when is_binary(value), do: value
-  defp plain_text(%{"children" => children}), do: plain_text(children)
-  defp plain_text(_), do: ""
+  @doc "The plain text of inline content, such as a heading's `content`."
+  @spec plain_text(term()) :: String.t()
+  def plain_text(nodes) when is_list(nodes), do: Enum.map_join(nodes, "", &plain_text/1)
+  def plain_text(%{"value" => value}) when is_binary(value), do: value
+  def plain_text(%{"children" => children}), do: plain_text(children)
+  def plain_text(_), do: ""
 
   # ── table helpers ────────────────────────────────────────────────────────
 

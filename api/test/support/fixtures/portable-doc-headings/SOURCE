@@ -1,0 +1,7 @@
+FRIKKern/portable-doc c6384767a5435b818d664dbc7b1d6fe2b1896dfc
+fixtures/headings, copied byte for byte by scripts/copy-portable-doc-cases.mjs; never edit them by hand. The lines below are
+git -C portable-doc ls-tree -r c6384767a5435b818d664dbc7b1d6fe2b1896dfc fixtures/headings
+
+100644 blob 955de03060fd34d94c68aeebd54d0dc4a5b2abc1	fixtures/headings/README.md
+100644 blob fd10912db045e4dfce9f9e7016ad1f960724c6d8	fixtures/headings/cases.mjs
+100644 blob 4d87fe8caf70f97fe616fab66650babf5c637ac3	fixtures/headings/heading-inline-marks-and-link.json

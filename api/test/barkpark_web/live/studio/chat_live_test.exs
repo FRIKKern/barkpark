@@ -3266,6 +3266,8 @@ defmodule BarkparkWeb.Studio.ChatLiveTest do
         render_click(element(view, ~s(button[phx-click=plan-approve][phx-value-rid=plan-ok])))
 
       assert html =~ "✓ plan approved"
+      # the card keeps its title, the plan's first heading
+      assert html =~ "plan approved — Migrate the widgets"
       refute html =~ "Approve plan"
       refute html =~ "Keep planning"
     end
