@@ -67,9 +67,11 @@ const plain = (id) =>
 const slot = () => document.getElementById("slot");
 const active = () => document.activeElement && document.activeElement.id;
 
-// Where a check starts: the URL it is on (a Back to it opens nothing) and the list.
+// Where a check starts: the URL it is on and the list. Whatever getting there
+// armed ends, as a key ends it.
 function start(path) {
   navigate(path, { pop: true, direction: "backward" });
+  document.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Shift", bubbles: true }));
   document.body.innerHTML = list();
 }
 
@@ -159,7 +161,7 @@ await check("no groups: the first field's actions, not a hidden input or the sha
   assert.equal(active(), "actions-name-author-alan");
 });
 
-await check("Back moves nothing", async () => {
+await check("a Back that closes a pane moves nothing", async () => {
   start("post;post-02;author-alan");
   slot().innerHTML = groups("post-02");
   document.getElementById("row-03").focus();
@@ -169,13 +171,16 @@ await check("Back moves nothing", async () => {
   assert.equal(active(), "row-03");
 });
 
-await check("Back to a document that was not the last one moves nothing either", async () => {
+// #27021: "split/singleton/Back-to-other-doc opens" — a Back to another
+// document opens it, as a click does.
+await check("Back to another document takes the focus into its form", async () => {
   start("post;post-03");
-  slot().innerHTML = groups("post-02");
   document.getElementById("row-03").focus();
   navigate("post;post-02", { pop: true, direction: "backward" });
+  assert.equal(active(), "row-03", "nothing moves before the editor is drawn");
+  slot().innerHTML = groups("post-02");
   await tick();
-  assert.equal(active(), "row-03");
+  assert.equal(active(), "all-post-02");
 });
 
 await check("Forward opens as a click does", async () => {
@@ -301,6 +306,20 @@ await check("the row Entered, re-drawn before the answer, still opens", async ()
   assert.equal(active(), "all-post-02");
 });
 
+await check("a button clicked after the row, before the server answered, keeps the focus", async () => {
+  start("post");
+  document.getElementById("slot").insertAdjacentHTML("beforebegin", `<button type="button" id="other">Other</button>`);
+  document.getElementById("row-02").focus();
+  click(document.getElementById("row-02"));
+  document.getElementById("other").focus();
+  click(document.getElementById("other")); // not a link: the open still starts from the row
+  navigate("post;post-02");
+  slot().innerHTML = groups("post-02");
+  await tick();
+  await tick();
+  assert.equal(active(), "other");
+});
+
 await check("a script that moves the focus before the editor is in ends the attempt", async () => {
   start("post");
   document.getElementById("row-02").focus();
@@ -349,6 +368,19 @@ await check("a singleton on the root (a one-part URL) takes the focus into its f
   assert.equal(active(), "actions-name-settings");
 });
 
+await check("Split pane right on a root singleton: its new pane's form takes the focus", async () => {
+  start("settings");
+  slot().innerHTML =
+    `<section data-pane-index="1" data-pane-kind="doc" data-pane="doc:settings">` +
+    `<a id="split" href="/settings|">Split pane right</a></section>`;
+  document.getElementById("split").focus();
+  click(document.getElementById("split"));
+  navigate("settings|,view=editor");
+  slot().insertAdjacentHTML("beforeend", plain("settings"));
+  await tick();
+  assert.equal(active(), "actions-name-settings");
+});
+
 await check("a list opened by a one-part URL moves nothing", async () => {
   start("post");
   document.getElementById("row-02").focus();
@@ -362,6 +394,9 @@ await check("openedBy and soleOpened: a split pane added opens, one closed does 
   assert.equal(openedBy("/_desk/post;post-02", "/_desk/post;post-02|,view=editor"), "post-02", "Split pane right");
   assert.equal(openedBy("/_desk/post;post-02|,view=editor", "/_desk/post;post-02"), null, "Close split pane");
   assert.equal(openedBy("/_desk/post;post-02|", "/_desk/post;post-02|,inspect=on"), null, "an inspector in the split");
+  assert.equal(openedBy("/_desk/settings", "/_desk/settings|,view=editor"), "settings", "a root singleton split");
+  assert.equal(openedBy("/_desk/settings|,view=editor", "/_desk/settings"), null, "a root singleton's split closed");
+  assert.equal(openedBy("/_desk/post", "/_desk/settings"), null, "a new one-part URL: soleOpened's");
   const { soleOpened } = window.BarkparkTabKeys;
   assert.equal(typeof soleOpened, "function", "bp-tab-keys.js exports soleOpened");
   assert.equal(soleOpened("/_desk", "/_desk/settings"), "settings");

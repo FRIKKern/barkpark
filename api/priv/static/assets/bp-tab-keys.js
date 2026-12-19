@@ -169,13 +169,15 @@
   function openedBy(was, now) {
     var before = String(was || "").split("/").pop().split(";");
     var after = String(now || "").split("/").pop().split(";");
-    if (after.length < 2) return null;
     var seg = after[after.length - 1];
     var prev = before[after.length - 1];
     var last = segId(seg);
     if (!last) return null;
-    if (prev === undefined || last !== segId(prev)) return last;
-    return seg.split("|").length > prev.split("|").length ? last : null;
+    var split = prev !== undefined && last === segId(prev) && seg.split("|").length > prev.split("|").length;
+    // A one-part URL is a list or a root singleton: only its split opens here
+    // (`settings` → `settings|,view=editor`); a new one is soleOpened's.
+    if (after.length < 2) return split ? last : null;
+    return prev === undefined || last !== segId(prev) || split ? last : null;
   }
 
   // A singleton on the root opens as a one-part URL (`/_desk/settings`), as a
@@ -189,14 +191,20 @@
     return sole && sole !== segId(before[0]) ? sole : null;
   }
 
-  // What held the focus at the user's last Enter or click: the open that
-  // follows starts from it.
+  // What held the focus at the user's last Enter or click on a link (a row,
+  // a reference, Split pane right): the open that follows starts from it.
+  // An Enter or a click on anything else (a button, a box) leaves it be, so a
+  // control the user turned to before the server answered keeps the focus.
   var acted = null;
+  function opener(e) {
+    var t = e && e.target;
+    return !!(t && t.closest && t.closest("a[href], [data-phx-link]"));
+  }
   document.addEventListener("keydown", function (e) {
-    if (e.key === "Enter") acted = document.activeElement;
+    if (e.key === "Enter" && opener(e)) acted = document.activeElement;
   }, true);
-  document.addEventListener("click", function () {
-    acted = document.activeElement;
+  document.addEventListener("click", function (e) {
+    if (opener(e)) acted = document.activeElement;
   }, true);
 
   var current = null;
@@ -215,8 +223,9 @@
     } catch (_e) {
       path = window.location.pathname;
     }
-    // Back moves nothing (its own focus rule); Forward opens as a click does.
-    if (d.pop && d.direction !== "forward") return;
+    // Back and Forward open as a click does: Back to another document (or a
+    // singleton) takes the focus into its form; a Back that closes a pane
+    // opens nothing.
     var id = openedBy(was, path) || soleOpened(was, path);
     if (!id) return;
     var a = document.activeElement;
