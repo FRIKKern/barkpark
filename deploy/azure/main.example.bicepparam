@@ -50,6 +50,8 @@ param releaseCaptureHmacSecret = env.BARKPARK_RELEASE_CAPTURE_HMAC_SECRET
 // BARKPARK_KEK_VERSION and BARKPARK_OPERATOR_TOKEN_IDS.
 param kekPrevious = env.?BARKPARK_KEK_PREVIOUS ?? ''
 param ingestToken = env.?BARKPARK_INGEST_TOKEN ?? ''
+// Only during a Cloak key rotation (SELF-HOST-OPERATIONS.md#cloak-key).
+param cloakKeyPrevious = env.?BARKPARK_CLOAK_KEY_PREVIOUS ?? ''
 
 // true also creates the Entra app, the owners group and the client secret,
 // and connects entraOrg at the first boot. See docs/setup/ENTRA.md.
@@ -73,5 +75,6 @@ var secretNames = [
   'BARKPARK_RELEASE_CAPTURE_HMAC_SECRET'
   'BARKPARK_KEK_PREVIOUS'
   'BARKPARK_INGEST_TOKEN'
+  'BARKPARK_CLOAK_KEY_PREVIOUS'
 ]
 param settings = toObject(filter(items(env), kv => !contains(secretNames, kv.key)), kv => kv.key, kv => kv.value)

@@ -333,13 +333,9 @@ cloak_key =
       val
   end
 
-config :barkpark, Barkpark.Vault,
-  ciphers: [
-    default: {
-      Cloak.Ciphers.AES.GCM,
-      tag: "AES.GCM.V1", key: :crypto.hash(:sha256, cloak_key), iv_length: 12
-    }
-  ]
+# Cloak key rotation (BARKPARK_CLOAK_KEY_VERSION, BARKPARK_CLOAK_KEY_PREVIOUS):
+# see Barkpark.Vault.RuntimeConfig and docs/setup/SELF-HOST-OPERATIONS.md#cloak-key.
+config :barkpark, Barkpark.Vault, ciphers: Barkpark.Vault.RuntimeConfig.ciphers(cloak_key)
 
 # ── Connectors: the connect seam (connectors D50) ──────────────────────────
 #

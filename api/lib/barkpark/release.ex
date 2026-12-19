@@ -354,6 +354,29 @@ defmodule Barkpark.Release do
   end
 
   @doc """
+  Re-encrypt every Cloak field under the current `BARKPARK_CLOAK_KEY`, after a
+  rotation that set `BARKPARK_CLOAK_KEY_PREVIOUS` and raised
+  `BARKPARK_CLOAK_KEY_VERSION`
+  (docs/setup/SELF-HOST-OPERATIONS.md#cloak-key):
+
+      bin/barkpark eval 'Barkpark.Release.recloak()'
+
+  Boots the narrowed one-shot tree like `backfill_media_sha1/1`, then runs
+  `Barkpark.Release.Recloak.run/1` over the tables `Recloak.fields/0` lists.
+  Prints and returns `{:ok, counts}` when every row opened, else
+  `{:error, counts}`; remove the previous key only after `{:ok, _}`.
+  """
+  @spec recloak(keyword()) :: {:ok | :error, map()}
+  def recloak(opts \\ []) do
+    {boot, opts} = Keyword.pop(opts, :boot, &Barkpark.OneShot.boot!/0)
+    boot.()
+
+    result = Barkpark.Release.Recloak.run(opts)
+    IO.puts("cloak re-encrypt: #{inspect(result)}")
+    result
+  end
+
+  @doc """
   Store the title search folds of rows written before migration 20261016190000
   (`Barkpark.Search.SearchSlots.fill_title_folds/1`). An operator step: a dry
   run (the default) counts, `apply: true` writes in batches.

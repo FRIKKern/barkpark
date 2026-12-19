@@ -301,6 +301,38 @@ func TestSelectIdentitySecrets_D36(t *testing.T) {
 	if _, ok := SelectIdentitySecrets(env)["BARKPARK_KEK_PREVIOUS"]; ok {
 		t.Error("an empty KEK_PREVIOUS must be dropped, not shipped blank")
 	}
+
+	// A rotated Cloak key: the version and the previous key ride along when set.
+	for _, k := range []string{"BARKPARK_CLOAK_KEY_VERSION", "BARKPARK_CLOAK_KEY_PREVIOUS"} {
+		if _, ok := SelectIdentitySecrets(env)[k]; ok {
+			t.Errorf("%s must be absent when unset", k)
+		}
+	}
+	env["BARKPARK_CLOAK_KEY_VERSION"] = "2"
+	env["BARKPARK_CLOAK_KEY_PREVIOUS"] = "old-cloak"
+	got = SelectIdentitySecrets(env)
+	if got["BARKPARK_CLOAK_KEY_VERSION"] != "2" || got["BARKPARK_CLOAK_KEY_PREVIOUS"] != "old-cloak" {
+		t.Errorf("Cloak rotation settings must be carried when set: %v", got)
+	}
+}
+
+// TestRestoreInstallsCloakRotation: the carried Cloak version and previous key
+// land in the restored .env, so a V2 instance does not come back as V1.
+func TestRestoreInstallsCloakRotation(t *testing.T) {
+	step, err := restoreSecretsEnvStep(map[string]string{
+		"BARKPARK_CLOAK_KEY":          "bmV3",
+		"BARKPARK_CLOAK_KEY_VERSION":  "2",
+		"BARKPARK_CLOAK_KEY_PREVIOUS": "b2xk",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	script := step.Argv[2]
+	for _, want := range []string{"-e '^BARKPARK_CLOAK_KEY_VERSION='", "-e '^BARKPARK_CLOAK_KEY_PREVIOUS='", "printf 'BARKPARK_CLOAK_KEY_VERSION=%s", "printf 'BARKPARK_CLOAK_KEY_PREVIOUS=%s", "='2'", "='b2xk'"} {
+		if !strings.Contains(script, want) {
+			t.Errorf("restore step lacks %q:\n%s", want, script)
+		}
+	}
 }
 
 // TestFakeProviderArchiveRecordsAndResurrects: the stateful fake records an

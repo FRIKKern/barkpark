@@ -697,7 +697,7 @@ func instanceEffectiveSettings(env map[string]string) map[string]string {
 }
 
 func isSecretSetting(name string) bool {
-	if name == "SECRET_KEY_BASE" || name == "BARKPARK_KEK" || name == "BARKPARK_KEK_PREVIOUS" {
+	if name == "SECRET_KEY_BASE" || name == "BARKPARK_KEK" || name == "BARKPARK_KEK_PREVIOUS" || name == "BARKPARK_CLOAK_KEY_PREVIOUS" {
 		return true
 	}
 	for _, suffix := range []string{"_SECRET", "_KEY", "_TOKEN", "_PASSWORD", "_CREDENTIALS"} {

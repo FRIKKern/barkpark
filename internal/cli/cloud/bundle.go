@@ -74,7 +74,9 @@ const bundleKEKEnv = "BARKPARK_BUNDLE_KEK"
 // meaningless without the source's key material). This set INTENTIONALLY differs
 // from bp-export-v1's (hetzner_instance_transfer_cmd.go): it adds BARKPARK_KEK —
 // the run-secret key-encryption key the export path omits (charter D36). A box
-// that has rotated its KEK also carries BARKPARK_KEK_PREVIOUS, but only WHEN SET
+// that has rotated its KEK or Cloak key also carries the rotation keys
+// (IdentitySecretWhenSet: BARKPARK_KEK_PREVIOUS, BARKPARK_CLOAK_KEY_VERSION,
+// BARKPARK_CLOAK_KEY_PREVIOUS), but only WHEN SET
 // (SelectIdentitySecrets adds it conditionally) so an un-rotated box does not
 // ship an empty slot.
 var IdentitySecretKeys = []string{
@@ -85,23 +87,25 @@ var IdentitySecretKeys = []string{
 	"BARKPARK_KEK",
 }
 
-// identitySecretWhenSet are identity keys carried ONLY when present and non-empty
-// in the source env — a rotated box ships its previous KEK so ciphertext written
-// before the rotation still decrypts; an un-rotated box ships nothing extra.
-var identitySecretWhenSet = []string{"BARKPARK_KEK_PREVIOUS"}
+// IdentitySecretWhenSet are identity keys carried ONLY when present and non-empty
+// in the source env — a rotated box ships its previous KEK, and a box whose Cloak
+// key rotated ships BARKPARK_CLOAK_KEY_VERSION (the tag its current ciphertext
+// carries) and BARKPARK_CLOAK_KEY_PREVIOUS, so ciphertext written before the
+// rotation still decrypts; an un-rotated box ships nothing extra.
+var IdentitySecretWhenSet = []string{"BARKPARK_KEK_PREVIOUS", "BARKPARK_CLOAK_KEY_VERSION", "BARKPARK_CLOAK_KEY_PREVIOUS"}
 
 // SelectIdentitySecrets projects a box's env down to the bundle's identity set:
-// every IdentitySecretKeys entry that is present, plus each identitySecretWhenSet
+// every IdentitySecretKeys entry that is present, plus each IdentitySecretWhenSet
 // entry that is present AND non-empty. Absent keys are simply omitted — the
 // resurrect path merges what it finds, never faking a blank secret.
 func SelectIdentitySecrets(env map[string]string) map[string]string {
-	out := make(map[string]string, len(IdentitySecretKeys)+len(identitySecretWhenSet))
+	out := make(map[string]string, len(IdentitySecretKeys)+len(IdentitySecretWhenSet))
 	for _, k := range IdentitySecretKeys {
 		if v, ok := env[k]; ok {
 			out[k] = v
 		}
 	}
-	for _, k := range identitySecretWhenSet {
+	for _, k := range IdentitySecretWhenSet {
 		if v, ok := env[k]; ok && v != "" {
 			out[k] = v
 		}

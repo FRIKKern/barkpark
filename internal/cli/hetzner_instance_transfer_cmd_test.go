@@ -12,6 +12,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -174,6 +175,7 @@ func TestInstanceImportFeedsFileAndChecksSentinel(t *testing.T) {
 	for _, piece := range []string{
 		"tar -C \"$STAGE\" -xzf -",
 		"SECRET_KEY_BASE BARKPARK_CLOAK_KEY PREVIEW_JWT_SECRET BARKPARK_INGEST_TOKEN",
+		"BARKPARK_CLOAK_KEY_VERSION BARKPARK_CLOAK_KEY_PREVIOUS",
 		"DROP DATABASE IF EXISTS barkpark_prod",
 		`pg_restore --no-owner --role="${DBUSER:-postgres}"`,
 		"systemctl stop barkpark",
@@ -254,5 +256,78 @@ func TestInstanceAuditExternalAllowlist(t *testing.T) {
 	}
 	if !strings.Contains(stdout, `"external_dns":2`) {
 		t.Errorf("external count missing from the summary: %s", stdout)
+	}
+}
+
+// TestInstanceImportKeepsCloakRotation runs the import's env merge on two temp
+// files. A rotated source (V2 + previous key) must hand both settings to the
+// target, or its V2 fields stay unreadable; an un-rotated source must clear a
+// stale rotation the target carried, and the host identity stays the target's.
+func TestInstanceImportKeepsCloakRotation(t *testing.T) {
+	merge := func(t *testing.T, src, dst string) string {
+		t.Helper()
+		dir := t.TempDir()
+		srcPath, dstPath := filepath.Join(dir, "export.env"), filepath.Join(dir, "target.env")
+		if err := os.WriteFile(srcPath, []byte(src), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(dstPath, []byte(dst), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if out, err := exec.Command("sh", "-c", "set -e\n"+instIdentityMergeScript(srcPath, dstPath)).CombinedOutput(); err != nil {
+			t.Fatalf("merge failed: %v\n%s", err, out)
+		}
+		b, err := os.ReadFile(dstPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	target := "DATABASE_URL=postgres://target@localhost/barkpark_prod\nPHX_HOST=target.example.test\nBARKPARK_CLOAK_KEY=target-cloak\n"
+
+	t.Run("rotated source", func(t *testing.T) {
+		got := merge(t, "DATABASE_URL=postgres://source@localhost/barkpark_prod\nBARKPARK_CLOAK_KEY=synthetic-new\nBARKPARK_CLOAK_KEY_VERSION=2\nBARKPARK_CLOAK_KEY_PREVIOUS=synthetic-old\n", target)
+		for _, want := range []string{"BARKPARK_CLOAK_KEY=synthetic-new\n", "BARKPARK_CLOAK_KEY_VERSION=2\n", "BARKPARK_CLOAK_KEY_PREVIOUS=synthetic-old\n", "DATABASE_URL=postgres://target@", "PHX_HOST=target.example.test\n"} {
+			if !strings.Contains(got, want) {
+				t.Errorf("target env lacks %q:\n%s", want, got)
+			}
+		}
+		if strings.Contains(got, "target-cloak") || strings.Contains(got, "source@") {
+			t.Errorf("target env kept the wrong cloak key or took the source's host identity:\n%s", got)
+		}
+	})
+
+	t.Run("un-rotated source clears a stale rotation", func(t *testing.T) {
+		got := merge(t, "BARKPARK_CLOAK_KEY=synthetic-only\nBARKPARK_CLOAK_KEY_VERSION=\n", target+"BARKPARK_CLOAK_KEY_VERSION=3\nBARKPARK_CLOAK_KEY_PREVIOUS=stale\n")
+		if strings.Contains(got, "BARKPARK_CLOAK_KEY_VERSION") || strings.Contains(got, "BARKPARK_CLOAK_KEY_PREVIOUS") {
+			t.Errorf("stale rotation settings survived an un-rotated import:\n%s", got)
+		}
+		if !strings.Contains(got, "BARKPARK_CLOAK_KEY=synthetic-only\n") {
+			t.Errorf("target env lacks the source cloak key:\n%s", got)
+		}
+	})
+}
+
+// TestInstanceImportMergeStopsOnGrepFailure: grep exit 2+ is a read failure,
+// not "no lines kept". The merge must stop there and leave no target env and
+// no .new file behind, instead of moving an empty file over the target.
+func TestInstanceImportMergeStopsOnGrepFailure(t *testing.T) {
+	dir := t.TempDir()
+	srcPath, dstPath := filepath.Join(dir, "export.env"), filepath.Join(dir, "target.env")
+	if err := os.WriteFile(srcPath, []byte("BARKPARK_CLOAK_KEY=synthetic-new\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// dstPath is missing, so grep exits 2.
+	out, err := exec.Command("sh", "-c", "set -e\n"+instIdentityMergeScript(srcPath, dstPath)+"\necho MERGE_DONE").CombinedOutput()
+	if err == nil || strings.Contains(string(out), "MERGE_DONE") {
+		t.Fatalf("merge went on after grep failed to read the target env: err=%v\n%s", err, out)
+	}
+	if !strings.Contains(string(out), "could not read or write") {
+		t.Errorf("merge failed without saying why:\n%s", out)
+	}
+	for _, p := range []string{dstPath, dstPath + ".new"} {
+		if _, statErr := os.Stat(p); !os.IsNotExist(statErr) {
+			t.Errorf("%s exists after a failed merge (stat err %v)", filepath.Base(p), statErr)
+		}
 	}
 }
