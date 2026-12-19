@@ -243,13 +243,16 @@ defmodule BarkparkWeb.BulldocsPortableDocRatchetTest do
       assert %{"ok" => true} = json_response(batch(s, [append(para("c"))]), 200)
 
       assert %{"ok" => true} =
-               json_response(ingest(s, [para("z"), para("a"), bad_heading("old")]), 200)
+               json_response(
+                 ingest(s, [para("z"), para("a"), bad_heading("old"), para("b"), para("c")]),
+                 200
+               )
 
       assert %{"ok" => true} = json_response(propose(s, para("p")), 200)
 
       body = json_response(dry_run(s, [para("y"), para("a"), bad_heading("old")]), 200)
       refute Enum.any?(body["violations"], &String.starts_with?(&1["code"], "portable_doc"))
-      assert stored(s) == ["z", "a", "old"]
+      assert stored(s) == ["z", "a", "old", "b", "c"]
     end
 
     test "the dry run normalizes as ingest does: an id-less broken block keeps its minted place" do
@@ -263,7 +266,8 @@ defmodule BarkparkWeb.BulldocsPortableDocRatchetTest do
 
     test "an item added above a broken list item is not refused (patch-block)" do
       item = fn text -> %{"content" => [%{"type" => "text", "value" => text}]} end
-      broken = Map.put(item.("b"), "checked", "yes")
+      # The id lets the wall verify the unprintable value survives the move.
+      broken = Map.merge(item.("b"), %{"id" => "broken", "checked" => "yes"})
 
       list = fn items ->
         %{"id" => "l", "type" => "list", "ordered" => false, "items" => items}
@@ -272,7 +276,11 @@ defmodule BarkparkWeb.BulldocsPortableDocRatchetTest do
       s = seed!(slug("ratchet-list"), [para("a"), list.([item.("a"), broken])])
       refusing!()
 
+      pull = get(scoped_conn(), "/papers/#{s}/source", %{"format" => "bpml"})
+      [view] = get_resp_header(pull, "x-bpml-view")
+
       patch = %{
+        "bpmlView" => view,
         "op" => "patch-block",
         "id" => "l",
         "patch" => %{"items" => [item.("new"), item.("a"), broken]}

@@ -6,6 +6,8 @@ package cli
 
 import (
 	"bytes"
+	"encoding/json"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -60,5 +62,53 @@ func TestPaperPushFromAPullWithoutAViewSendsNone(t *testing.T) {
 
 	if fake.sentView {
 		t.Fatalf("push sent bpmlView=%q from a copy pulled without one", fake.lastView)
+	}
+}
+
+func TestPaperPushCheckUsesPulledViewAndLeavesAnchorAlone(t *testing.T) {
+	for _, tc := range []struct {
+		name, view, verdict string
+		want                int
+	}{
+		{"current", "v1", `{"valid":true,"violations":[]}`, exitOK},
+		{"missing", "", `{"valid":false,"violations":[{"code":"precondition_failed","message":"pull again"}]}`, exitGeneric},
+		{"stale", "old", `{"valid":false,"violations":[{"code":"precondition_failed","message":"pull again"}]}`, exitGeneric},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			paper := &fakePaperServer{rev: "7", view: tc.view, bpml: viewTestBpml}
+			check := &fakeValidateServer{verdict: tc.verdict}
+			mux := http.NewServeMux()
+			mux.Handle("/papers/", paper.handler())
+			mux.Handle("/v1/plugins/bulldocs/papers/", check.handler())
+			srv := httptest.NewServer(mux)
+			defer srv.Close()
+			dir, g := paperTestEnv(t, srv.URL)
+			var so, se bytes.Buffer
+			out := newWriter(&so, &se)
+			if code := runPaper(out, g, []string{"pull", "p1"}); code != exitOK {
+				t.Fatal(se.String())
+			}
+			anchor := readAnchor(t, dir, "p1")
+			edited := strings.Replace(viewTestBpml, "hello", "replacement", 1)
+			if err := os.WriteFile(paperWCFile(dir, "p1"), []byte(edited), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if code := runPaper(out, g, []string{"push", "p1", "--check"}); code != tc.want {
+				t.Fatalf("exit = %d, want %d: %s", code, tc.want, se.String())
+			}
+			var body map[string]string
+			if err := json.Unmarshal([]byte(check.lastBody), &body); err != nil {
+				t.Fatal(err)
+			}
+			if v, sent := body["bpmlView"]; v != tc.view || sent != (tc.view != "") || body["bpml"] != edited {
+				t.Fatalf("validate sent %v, want edited copy with pulled view %q", body, tc.view)
+			}
+			if tc.want != exitOK && !strings.Contains(se.String(), "precondition_failed") {
+				t.Fatalf("missing refusal: %s", se.String())
+			}
+			if check.syncCalls != 0 || readAnchor(t, dir, "p1") != anchor {
+				t.Fatal("--check wrote to sync or changed the anchor")
+			}
+		})
 	}
 }

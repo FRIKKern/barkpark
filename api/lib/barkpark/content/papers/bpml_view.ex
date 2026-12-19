@@ -191,6 +191,14 @@ defmodule Barkpark.Content.Papers.BpmlView do
           | {:refused, map()}
           | {:error, :diff_verification_failed}
   def push(%Document{} = paper, %{} = copy, dataset) do
+    with {:ok, stored, target, notes} <- push_target(paper, copy, dataset),
+         {:ok, _blocks, ops} <- Diff.derive_target(stored, target) do
+      {:ok, ops, notes}
+    end
+  end
+
+  # Push and validate resolve the same stored omissions and check the same final target.
+  defp push_target(paper, copy, dataset) do
     stored = Projection.read_blocks(paper.content || %{}) || []
     copy = Map.update(copy, "blocks", [], &BlockIds.ensure_block_ids(&1 || []))
 
@@ -206,13 +214,35 @@ defmodule Barkpark.Content.Papers.BpmlView do
          pushed = ListItems.carry(pushed, stored),
          {:ok, target} <- wall(paper, {stored, shown, fields}, pulled, pushed, copy),
          :ok <- SectionLayout.check(stored, target),
-         :ok <- WriteWall.check_target_view(stored, target, copy["bpmlView"]),
-         {:ok, _blocks, ops} <- Diff.derive_target(stored, target) do
-      {:ok, ops, notes ++ view_notes}
+         :ok <- WriteWall.check_target_view(stored, target, copy["bpmlView"]) do
+      {:ok, stored, target, notes ++ view_notes}
     else
-      {:error, :diff_verification_failed} = failed -> failed
       {:refused, _body} = refused -> refused
       view -> {:refused, refusal(view)}
+    end
+  end
+
+  @doc """
+  Check the actual blocks an op or whole-document ingest is about to store.
+  A supplied fingerprint must match this row's readable view. Even a matching
+  fingerprint cannot authorize edits to content hidden in that view.
+  """
+  @spec check_target(Document.t(), [map()], term()) :: :ok | {:refused, map()}
+  def check_target(%Document{} = paper, target, view) do
+    stored = Projection.read_blocks(paper.content || %{}) || []
+
+    if is_nil(view) do
+      WriteWall.check_target_view(stored, target, nil)
+    else
+      with {:blocks, shown, fields} <- of(paper, paper.dataset, [], :published),
+           {:ok, bpml, pulled} <- printed(paper, shown, fields),
+           :ok <- WriteWall.same_view(hash(bpml), view),
+           :ok <- WriteWall.check(stored, pulled, target) do
+        WriteWall.check_target_view(stored, target, view)
+      else
+        {:refused, _body} = refused -> refused
+        other -> {:refused, refusal(other)}
+      end
     end
   end
 
@@ -309,20 +339,8 @@ defmodule Barkpark.Content.Papers.BpmlView do
 
     case found do
       %Document{} = paper ->
-        stored = Projection.read_blocks(paper.content || %{}) || []
-        copy = Map.update(copy, "blocks", [], &BlockIds.ensure_block_ids(&1 || []))
-
-        with {:blocks, shown, fields} <- of(paper, dataset, [], :published),
-             {:ok, _bpml, pulled} <- printed(paper, shown, fields),
-             pulled = BlockIds.ensure_block_ids(pulled),
-             {:ok, blocks, _notes} <- CalloutBody.resolve(stored, shown, pulled, copy),
-             :ok <- ListItems.check_ids(blocks, stored),
-             blocks = ListItems.carry(blocks, stored),
-             :ok <- SectionLayout.check(stored, blocks) do
-          {:ok, copy |> Map.delete("print") |> Map.put("blocks", blocks)}
-        else
-          {:refused, _body} = refused -> refused
-          view -> {:refused, refusal(view)}
+        with {:ok, _stored, target, _notes} <- push_target(paper, copy, dataset) do
+          {:ok, copy |> Map.drop(["print", "bpmlView"]) |> Map.put("blocks", target)}
         end
 
       _none ->

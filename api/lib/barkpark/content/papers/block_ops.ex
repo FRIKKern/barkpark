@@ -63,8 +63,8 @@ defmodule Barkpark.Content.Papers.BlockOps do
   # concurrent write: `fenced_or_plain_paper_update/3` compare-and-sets on the row
   # rev the attempt read, and a lost race re-runs the whole op on the fresh row
   # (bounded, `serialize_revless/2`). No lock is taken, so no lock order is added
-  # beside the audit-chain locks. The last attempt falls back to the legacy plain
-  # write: a pathologically hot paper degrades to last-writer-wins, never to an error.
+  # beside the audit-chain locks on a normal retry. On the final plain write,
+  # HTTP ops that carry the view check lock the revision before updating.
   @revless_cas :__revless_cas
   @revless_attempts 8
   @html_conversion_message "HTML-only papers are read-only until an explicit revision-fenced conversion preserves the authored HTML preimage."
@@ -719,7 +719,8 @@ defmodule Barkpark.Content.Papers.BlockOps do
           # written; `save_revision` takes the savepoint path in a transaction.
           # A caller's check of the saved row runs last, so a refusal rolls back
           # the row and its history together (`SavedCheck`).
-          with {:ok, %Document{} = doc} <-
+          with :ok <- check_paper_view(row, content, opts, :lock),
+               {:ok, %Document{} = doc} <-
                  write_blocks_doc_row(type, content, row, dataset, slug, scope_attrs, title),
                :ok <- save_upsert_revision(doc, type, dataset, row, opts),
                doc =
@@ -744,6 +745,33 @@ defmodule Barkpark.Content.Papers.BlockOps do
 
       other ->
         other
+    end
+  end
+
+  # The HTTP routes pass :bpml_view even when the client sent no fingerprint.
+  # Sync already checked its copy, and internal writers omit the option.
+  defp check_paper_view(nil, _content, _opts, _fence), do: :ok
+
+  defp check_paper_view(row, content, opts, fence) do
+    with {:ok, view} <- Keyword.fetch(opts, :bpml_view),
+         :ok <- fence_view(row, fence),
+         :ok <- Papers.BpmlView.check_target(row, content["blocks"] || [], view) do
+      :ok
+    else
+      :error -> :ok
+      {:refused, body} -> {:error, {:view_refused, body}}
+      {:error, _} = error -> error
+    end
+  end
+
+  # Ingest and plain op updates prepared their content outside the transaction.
+  # Hold the same row through the write. A compare-and-set already fences it.
+  defp fence_view(_row, :cas), do: :ok
+
+  defp fence_view(row, :lock) do
+    case Repo.one(from d in Document, where: d.id == ^row.id, select: {d.rev}, lock: "FOR UPDATE") do
+      {rev} when rev == row.rev -> :ok
+      _ -> {:error, :precondition_failed}
     end
   end
 
@@ -1039,7 +1067,7 @@ defmodule Barkpark.Content.Papers.BlockOps do
          normalized =
            patched
            |> restore_optional_tab_id_omissions(authored_blocks)
-           |> normalize_render_shapes(),
+           |> Papers.KeepUntouched.shapes(authored_blocks, opts),
          # PortableDoc RATCHET (R4.5): the op may not ADD a validation error;
          # report-only until :portable_doc_refuse_new_errors is on (NewErrors).
          # Only the blocks the op touched are validated, and before sheet
@@ -2357,31 +2385,27 @@ defmodule Barkpark.Content.Papers.BlockOps do
     ChangeEvents.write(doc, opts, fn ->
       attrs = Map.new(changeset.changes, fn {key, value} -> {Atom.to_string(key), value} end)
 
+      fence =
+        if is_binary(rev) and rev != "" and (opts[:if_rev] != nil or opts[@revless_cas] == true),
+          do: :cas,
+          else: :lock
+
       with :ok <- Barkpark.Content.LiveWriteGate.check(doc.doc_id, opts),
            :ok <-
-             Barkpark.Content.ReadOnlyFields.check_desk(doc.type, doc, attrs, doc.dataset, opts) do
-        case Keyword.get(opts, :if_rev) do
-          # A rev-LESS write inside `serialize_revless/2`: compare-and-set on the rev
-          # this op read, so a concurrent writer that committed in between makes this
-          # attempt retry on the fresh row instead of clobbering it.
-          nil when is_binary(rev) and rev != "" ->
-            if Keyword.get(opts, @revless_cas) do
-              case fenced_paper_update(changeset, doc, rev, opts) do
-                {:error, :precondition_failed} -> {:error, :revless_conflict}
-                other -> other
-              end
-            else
-              Repo.update(changeset)
+             Barkpark.Content.ReadOnlyFields.check_desk(doc.type, doc, attrs, doc.dataset, opts),
+           :ok <- check_paper_view(doc, attrs["content"] || doc.content, opts, fence) do
+        case {fence, opts[:if_rev]} do
+          # Let serialize_revless retry a lost race against the fresh row.
+          {:cas, nil} ->
+            case fenced_paper_update(changeset, doc, rev, opts) do
+              {:error, :precondition_failed} -> {:error, :revless_conflict}
+              other -> other
             end
 
-          nil ->
-            Repo.update(changeset)
-
-          _present when is_binary(rev) and rev != "" ->
+          {:cas, _present} ->
             fenced_paper_update(changeset, doc, rev, opts)
 
-          # No opaque rev to fence on (legacy row) — fall back to the plain write.
-          _present ->
+          {:lock, _} ->
             Repo.update(changeset)
         end
       end

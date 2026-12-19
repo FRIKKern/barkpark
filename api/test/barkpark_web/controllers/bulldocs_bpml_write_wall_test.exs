@@ -10,6 +10,7 @@ defmodule BarkparkWeb.BulldocsBpmlWriteWallTest do
   alias Barkpark.{Content, LabelFixtures, Repo, Tenancy}
   alias Barkpark.Content.Papers.BpmlView
   alias Barkpark.Content.SchemaDefinition
+  alias Barkpark.PortableDoc.Bpml
 
   import Ecto.Query, only: [from: 2]
 
@@ -453,6 +454,191 @@ defmodule BarkparkWeb.BulldocsBpmlWriteWallTest do
     fresh = String.replace(visible, heading()["text"], "Replacement")
     assert %{"ok" => true} = json_response(sync_view(slug, fresh, rev, view), 200)
     assert hd(stored_blocks(slug))["text"] == "Replacement"
+  end
+
+  defp post_paper(path, body) do
+    scoped_conn()
+    |> put_req_header("authorization", "Bearer #{@token}")
+    |> put_req_header("content-type", "application/json")
+    |> post(@ingest_path <> path, body)
+  end
+
+  defp assert_wall_response(:check, resp, :ok) do
+    assert %{"valid" => true, "violations" => []} = json_response(resp, 200)
+  end
+
+  defp assert_wall_response(:check, resp, {:refused, %{code: code}}) do
+    assert %{"valid" => false, "violations" => [%{"code" => ^code}]} = json_response(resp, 200)
+  end
+
+  defp assert_wall_response(_write, resp, :ok), do: assert(json_response(resp, 200)["ok"])
+
+  defp assert_wall_response(_write, resp, {:refused, %{code: code} = reason}) do
+    assert json_response(resp, BpmlView.status(reason))["error"]["code"] == code
+  end
+
+  for route <- [:ops, :single_op, :ingest, :json_ingest, :check] do
+    @tag :wall_routes
+    @tag route: route
+    test "#{route} preserves a heading filled in after a blank pull without a fingerprint", %{
+      route: route
+    } do
+      nested_private!(true)
+      slug = slug(to_string(route))
+      paper!(slug, [heading(), plain()])
+      {bpml, rev, old_view} = pull_view(slug)
+      assert bpml =~ ~s(<h2 id="h"></h2>)
+      fragment = ~s(<h2 id="h">Replacement</h2>)
+      edited = String.replace(bpml, ~s(<h2 id="h"></h2>), fragment)
+      assert {:ok, %{"blocks" => [replacement, _]} = parsed} = Bpml.parse_paper(edited)
+      op = %{"op" => "replace-block", "id" => "h"}
+
+      {path, body} =
+        case route do
+          :ops -> {"/#{slug}/ops", %{"ops" => [Map.put(op, "bpml", fragment)]}}
+          :single_op -> {"/#{slug}/ops", Map.put(op, "block", replacement)}
+          :ingest -> {"", %{"bpml" => edited}}
+          :json_ingest -> {"", parsed}
+          :check -> {"/validate", %{"bpml" => edited}}
+        end
+
+      nested_private!(false)
+      {visible, ^rev, current_view} = pull_view(slug)
+      assert visible =~ heading()["text"]
+      refute current_view == old_view
+      before = Content.get_paper(slug)
+
+      if route == :check do
+        assert json_response(sync(slug, edited, rev), 412)["error"]["code"] ==
+                 "precondition_failed"
+      end
+
+      for request <- [body, Map.put(body, "bpmlView", old_view)] do
+        resp = post_paper(path, request)
+        assert hd(stored_blocks(slug))["text"] == heading()["text"]
+        assert Content.get_paper(slug) == before
+        refute resp.resp_body =~ heading()["text"]
+        assert_wall_response(route, resp, {:refused, %{code: "precondition_failed"}})
+      end
+    end
+  end
+
+  @tag :wall_routes
+  test "a matching fingerprint does not grant access to a heading the pull still hides" do
+    nested_private!(true)
+    slug = slug("still-hidden")
+    paper!(slug, [heading(), plain()])
+    {bpml, rev, view} = pull_view(slug)
+    fragment = ~s(<h2 id="h">Replacement</h2>)
+    edited = String.replace(bpml, ~s(<h2 id="h"></h2>), fragment)
+    assert edited != bpml
+    copy = %{"bpml" => edited, "bpmlView" => view}
+    op = %{"op" => "replace-block", "id" => "h", "bpml" => fragment}
+    before = Content.get_paper(slug)
+
+    for {route, path, body} <- [
+          {:push, "/#{slug}/sync", Map.put(copy, "baseRev", rev)},
+          {:ops, "/#{slug}/ops", %{"ops" => [op], "bpmlView" => view}},
+          {:ingest, "", copy},
+          {:check, "/validate", copy}
+        ] do
+      resp = post_paper(path, body)
+      assert_wall_response(route, resp, {:refused, %{code: "bpml_unshown"}})
+      refute resp.resp_body =~ heading()["text"]
+      assert Content.get_paper(slug) == before
+    end
+  end
+
+  @tag :wall_routes
+  test "one paragraph replacement without a fingerprint fails check and push" do
+    slug = slug("minimal")
+    paper!(slug, [plain()])
+    {bpml, rev} = pull(slug)
+    edited = String.replace(bpml, "Plain.", "Edited.")
+    assert edited != bpml
+    before = Content.get_paper(slug)
+
+    assert json_response(sync(slug, edited, rev), 412)["error"]["code"] == "precondition_failed"
+    check = post_paper("/validate", %{"bpml" => edited})
+    assert_wall_response(:check, check, {:refused, %{code: "precondition_failed"}})
+    assert Content.get_paper(slug) == before
+  end
+
+  # The table covers printable blocks with stable ids and a current revision.
+  # It excludes stale views and field visibility changes (tested above), creates,
+  # concurrent writes, malformed BPML and blocks that cannot be printed.
+  @tag :wall_routes
+  @tag :wall_matrix
+  test "push, ops, ingest and check agree with the write wall for all 40 edits" do
+    seed = {37, 249, 283}
+    IO.puts("BPML route matrix seed: exsss #{inspect(seed)}")
+    :rand.seed(:exsss, seed)
+    section = %{"id" => "s", "type" => "section", "blocks" => [heading()]}
+    paragraph = plain()
+    stored = [paragraph, section]
+
+    edits = [
+      add: stored ++ [%{paragraph | "id" => "new"}],
+      reorder: [section, paragraph],
+      replace: [%{paragraph | "content" => [t("Replacement")]}, section],
+      remove: [section],
+      nested: [paragraph, put_in(section, ["blocks", Access.at(0), "text"], "Changed")]
+    ]
+
+    cases =
+      for fingerprint? <- [false, true],
+          {edit, target} <- edits,
+          route <- [:push, :ops, :ingest, :check],
+          do: {fingerprint?, edit, target, route}
+
+    exercised =
+      for {fingerprint?, edit, target, route} <- Enum.shuffle(cases) do
+        slug = slug("matrix-#{route}-#{edit}")
+        paper!(slug, stored)
+        {bpml, rev, view} = pull_view(slug)
+        {:ok, parsed} = Bpml.parse_paper(bpml)
+        edited = Bpml.print_paper(Map.put(parsed, "blocks", target))
+        proof = if fingerprint?, do: %{"bpmlView" => view}, else: %{}
+        verdict = Bpml.WriteWall.check_target_view(stored, target, proof["bpmlView"])
+        # Anchor the oracle independently so a constant wall cannot agree with itself.
+        allowed? = fingerprint? or edit in [:add, :reorder]
+
+        if allowed? do
+          assert verdict == :ok
+        else
+          assert {:refused, %{code: "precondition_failed"}} = verdict
+        end
+
+        before = Content.get_paper(slug)
+
+        resp =
+          case route do
+            :push ->
+              post_paper("/#{slug}/sync", Map.merge(proof, %{"bpml" => edited, "baseRev" => rev}))
+
+            :ops ->
+              {:ok, ^target, ops} = Bpml.Diff.derive_target(stored, target)
+              post_paper("/#{slug}/ops", Map.put(proof, "ops", ops))
+
+            :ingest ->
+              post_paper("", Map.put(proof, "bpml", edited))
+
+            :check ->
+              post_paper("/validate", Map.put(proof, "bpml", edited))
+          end
+
+        assert_wall_response(route, resp, verdict)
+
+        if route == :check or not allowed? do
+          assert Content.get_paper(slug) == before
+        else
+          assert stored_blocks(slug) == target
+        end
+
+        {fingerprint?, edit, route}
+      end
+
+    assert MapSet.size(MapSet.new(exercised)) == 40
   end
 
   # A copy without the fingerprint (a bp from before it) is read against the

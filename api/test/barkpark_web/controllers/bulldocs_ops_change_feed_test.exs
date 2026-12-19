@@ -92,8 +92,10 @@ defmodule BarkparkWeb.BulldocsOpsChangeFeedTest do
       c0 = cursor(ctx)
       before = paper(ctx)
       revisions_before = length(history(ctx))
+      {:ok, bpml} = Content.Papers.BpmlView.print(before, @dataset)
 
       ops(ctx, %{
+        "bpmlView" => Content.Papers.BpmlView.hash(bpml),
         "ops" => [
           %{"op" => "append-block", "block" => para("b1", "one")},
           %{"op" => "append-block", "block" => para("b2", "two")},

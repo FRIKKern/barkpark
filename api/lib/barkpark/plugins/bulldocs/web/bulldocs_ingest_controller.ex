@@ -51,6 +51,12 @@ defmodule BarkparkWeb.BulldocsIngestController do
   (`{ok, slug, op_count, rev, block_ids}`, `fragment_html` suppressed). The
   single-op path (the body IS the op) is unchanged.
 
+  For both whole-paper block ingest and ops, send the pull's `x-bpml-view`
+  as `bpmlView` at the top level when editing or removing existing blocks.
+  Without it, the final list must keep every stored block intact. A stale
+  fingerprint or a missing one on a destructive edit returns 412.
+  A matching `ifRev` alone does not establish which fields the pull showed.
+
   lvw-t4 adds the AI-proposes loop, `propose/2`:
 
       POST /v1/plugins/bulldocs/papers/:slug/proposals
@@ -726,6 +732,7 @@ defmodule BarkparkWeb.BulldocsIngestController do
     scope = resolve_write_scope(conn, params)
 
     with {:ok, copy} <- Barkpark.PortableDoc.Bpml.parse_copy(bpml),
+         copy = Map.put(copy, "bpmlView", params["bpmlView"]),
          {:ok, parsed} <- Content.Papers.BpmlView.check_copy(copy, dataset, scope) do
       {:ok, parsed["slug"] || "unvalidated-paper", parsed["blocks"], parsed}
     end
@@ -998,6 +1005,8 @@ defmodule BarkparkWeb.BulldocsIngestController do
     # reused test process can never leak advisories in.
     Warnings.reset()
 
+    opts = Keyword.put(opts, :bpml_view, params["bpmlView"])
+
     case Content.upsert_paper(attrs, opts) do
       {:ok, paper} ->
         conn = BarkparkWeb.SessionAutolog.mark(conn, "paper-published", %{"ref" => paper.doc_id})
@@ -1022,6 +1031,15 @@ defmodule BarkparkWeb.BulldocsIngestController do
         conn
         |> put_status(if(Keyword.get(opts, :create_only, false), do: :created, else: :ok))
         |> json(with_warnings(body))
+
+      {:error, {:view_refused, body}} ->
+        ErrorResponse.emit_fields(conn, Content.Papers.BpmlView.status(body), body)
+
+      {:error, :precondition_failed} ->
+        ErrorResponse.emit_fields(conn, :precondition_failed, %{
+          code: "precondition_failed",
+          message: "the paper changed during this write, pull again"
+        })
 
       {:error, :paper_exists} ->
         paper_exists(conn)
@@ -1583,7 +1601,7 @@ defmodule BarkparkWeb.BulldocsIngestController do
   end
 
   def apply_op(conn, %{"slug" => slug} = params) do
-    op = Map.delete(params, "slug")
+    op = Map.drop(params, ["slug", "bpmlView"])
 
     cond do
       not valid_op_shape?(op) ->
@@ -1601,7 +1619,7 @@ defmodule BarkparkWeb.BulldocsIngestController do
                slug,
                op,
                dataset,
-               write_scope_opts(conn) ++ OpChange.opts(conn)
+               paper_op_opts(conn, params["bpmlView"], nil)
              ) do
           {:ok, result} ->
             conn
@@ -1617,6 +1635,15 @@ defmodule BarkparkWeb.BulldocsIngestController do
                 position: result.position
               })
             )
+
+          {:error, {:view_refused, body}} ->
+            ErrorResponse.emit_fields(conn, Content.Papers.BpmlView.status(body), body)
+
+          {:error, :precondition_failed} ->
+            ErrorResponse.emit_fields(conn, :precondition_failed, %{
+              code: "precondition_failed",
+              message: "the paper changed during this write, pull again"
+            })
 
           {:error, :not_found} ->
             conn
@@ -1668,6 +1695,11 @@ defmodule BarkparkWeb.BulldocsIngestController do
     end
   end
 
+  defp paper_op_opts(conn, view, if_rev) do
+    [bpml_view: view, keep_untouched: true] ++
+      write_scope_opts(conn) ++ OpChange.opts(conn, if_rev)
+  end
+
   defp apply_op_batch(conn, slug, ops, params) do
     cond do
       not Enum.all?(ops, &valid_op_shape?/1) ->
@@ -1678,7 +1710,7 @@ defmodule BarkparkWeb.BulldocsIngestController do
         })
 
       true ->
-        op_opts = write_scope_opts(conn) ++ OpChange.opts(conn, Map.get(params, "ifRev"))
+        op_opts = paper_op_opts(conn, params["bpmlView"], params["ifRev"])
 
         dataset = params["dataset"] || Content.paper_default_dataset()
 
@@ -1701,6 +1733,9 @@ defmodule BarkparkWeb.BulldocsIngestController do
                 block_ids: result.block_ids
               })
             )
+
+          {:error, {:view_refused, body}} ->
+            ErrorResponse.emit_fields(conn, Content.Papers.BpmlView.status(body), body)
 
           {:error, :precondition_failed} ->
             conn

@@ -87,6 +87,33 @@ defmodule BarkparkWeb.PaperSeam2VerbsOpsTest do
     |> put_req_header("content-type", "application/json")
   end
 
+  # BPML cannot print the pin-frame golden's image. Use its caption as a
+  # paragraph in both snapshots so the editor can pull a view. The member
+  # route below still exercises the original image golden.
+  defp ingest_golden("pin-frame" = verb) do
+    %{before: [section], expected: expected} = fixture = golden(verb)
+
+    caption = fn %{"id" => id, "alt" => alt} ->
+      %{"id" => id, "type" => "paragraph", "content" => [%{"type" => "text", "value" => alt}]}
+    end
+
+    path = ["blocks", Access.at(-1)]
+
+    %{
+      fixture
+      | before: [update_in(section, path, caption)],
+        expected: update_in(expected, path, caption)
+    }
+  end
+
+  defp ingest_golden(verb), do: golden(verb)
+
+  defp pulled_view(slug) do
+    pull = get(scoped_conn(), "/papers/#{slug}/source", %{"format" => "bpml"})
+    [view] = get_resp_header(pull, "x-bpml-view")
+    view
+  end
+
   defp ingest_path(slug), do: "/v1/plugins/bulldocs/papers/#{slug}/ops"
 
   defp events(slug) do
@@ -107,14 +134,18 @@ defmodule BarkparkWeb.PaperSeam2VerbsOpsTest do
       @verb verb
 
       test "a batch #{verb} saves the paper, bumps the rev and writes one change event" do
-        %{before: before, op: op, expected: expected, target: target} = golden(@verb)
+        %{before: before, op: op, expected: expected, target: target} = ingest_golden(@verb)
         slug = "seam2-batch-#{@verb}-#{System.unique_integer([:positive])}"
         rev = seed!(slug, before).content["rev"]
         [%{mutation: "create"}] = events(slug)
 
         body =
           ingest_conn()
-          |> post(ingest_path(slug), %{"ops" => [op], "ifRev" => rev})
+          |> post(ingest_path(slug), %{
+            "ops" => [op],
+            "ifRev" => rev,
+            "bpmlView" => pulled_view(slug)
+          })
           |> json_response(200)
 
         assert body["ok"] == true
@@ -134,11 +165,14 @@ defmodule BarkparkWeb.PaperSeam2VerbsOpsTest do
       end
 
       test "a single #{verb} saves the paper and its receipt names the block" do
-        %{before: before, op: op, expected: expected, target: target} = golden(@verb)
+        %{before: before, op: op, expected: expected, target: target} = ingest_golden(@verb)
         slug = "seam2-single-#{@verb}-#{System.unique_integer([:positive])}"
         rev = seed!(slug, before).content["rev"]
 
-        body = ingest_conn() |> post(ingest_path(slug), op) |> json_response(200)
+        body =
+          ingest_conn()
+          |> post(ingest_path(slug), Map.put(op, "bpmlView", pulled_view(slug)))
+          |> json_response(200)
 
         assert body["op"] == @verb
         assert body["block_id"] == target

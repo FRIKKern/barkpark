@@ -395,26 +395,25 @@ func runPaperPush(out *writer, g globals, ctx manifest.Context, args []string) i
 		return exitGeneric
 	}
 
-	// --check: the validate-all dry-run (POST /v1/plugins/bulldocs/papers/
-	// validate). Every violation in one reply, NOTHING written, no anchor
-	// touched — see the wall before the wall sees you.
-	if check {
-		return runPaperPushCheck(out, ctx, slug, string(local))
-	}
-
 	st, err := loadPaperWCState(dir)
 	if err != nil {
 		out.userErr("paper push %s: %v", slug, err)
 		return exitGeneric
 	}
 	anchor, ok := st.Papers[slug]
-	if !ok || anchor.Rev == "" {
-		out.userErr("paper push %s: no rev anchor — bp paper pull %s first", slug, slug)
-		return exitGeneric
-	}
 	if anchor.Server != "" && anchor.Server != ctx.Server {
 		out.userErr("paper push %s: pulled from %s but the active server is %s — switch servers or re-pull",
 			slug, anchor.Server, ctx.Server)
+		return exitGeneric
+	}
+
+	// Validate a fresh file even without an anchor. For a pulled copy, send
+	// exactly the view that sync would use, without advancing the anchor.
+	if check {
+		return runPaperPushCheck(out, ctx, slug, string(local), anchor.View)
+	}
+	if !ok || anchor.Rev == "" {
+		out.userErr("paper push %s: no rev anchor — bp paper pull %s first", slug, slug)
 		return exitGeneric
 	}
 
@@ -496,8 +495,12 @@ func paperPushNotes(out *writer, slug string, notes []string) {
 // persists nothing and the local anchor/pristine are never touched. Exit 0
 // when the wall would accept the document; exit 1 with the violation list when
 // it would refuse.
-func runPaperPushCheck(out *writer, ctx manifest.Context, slug, bpml string) int {
-	payload, err := json.Marshal(map[string]string{"bpml": bpml})
+func runPaperPushCheck(out *writer, ctx manifest.Context, slug, bpml, view string) int {
+	fields := map[string]string{"bpml": bpml}
+	if view != "" {
+		fields["bpmlView"] = view
+	}
+	payload, err := json.Marshal(fields)
 	if err != nil {
 		out.userErr("paper push %s --check: %v", slug, err)
 		return exitGeneric
