@@ -389,12 +389,12 @@ await check("Back closing a split cancels the pending open observer without a ke
   document.getElementById("split").focus();
   click(document.getElementById("split"));
   navigate("settings|,view=editor");
-  // Browser Back closes the split before the 5s window expires, with no keydown.
-  document.getElementById("row-02").focus();
+  // Keep focus on the opener (`split`) so the 5s observer stays armed until Back.
+  assert.equal(active(), "split");
   navigate("settings", { pop: true, direction: "back" });
   slot().innerHTML = plain("settings");
   await tick();
-  assert.equal(active(), "row-02");
+  assert.notEqual(active(), "actions-name-settings");
 });
 
 await check("a list opened by a one-part URL moves nothing", async () => {
