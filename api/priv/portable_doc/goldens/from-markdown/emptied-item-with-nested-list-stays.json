@@ -1,0 +1,28 @@
+{
+  "blocks": [
+    {
+      "items": [
+        {
+          "children": [
+            {
+              "items": [
+                [
+                  {
+                    "type": "text",
+                    "value": "a"
+                  }
+                ]
+              ],
+              "ordered": false,
+              "type": "list"
+            }
+          ],
+          "content": []
+        }
+      ],
+      "ordered": false,
+      "type": "list"
+    }
+  ],
+  "markdown": "- ![](javascript:x)\n  - a"
+}

@@ -11,7 +11,8 @@ defmodule Barkpark.PortableDoc.FromMarkdown.Fence do
     * valid by `Barkpark.PortableDoc.Validate` as the blocks of a doc, which
       also caps how deep any value nests (`Validate.max_value_depth/0`, counted
       inside the doc's `%{"blocks" => ...}` envelope),
-    * linking only to URLs the renderer allows (`Render.Util.safe_url/1`), and
+    * holding only addresses the renderer allows (`Render.Util.safe_url/1`) in
+      every address field (`Url.address_keys/0`: href, src, poster, url), and
     * reusing no block id from an earlier fence in the same import.
 
   Anything else stays a plain code block. `@portable-doc/text` `fromMarkdown`
@@ -87,13 +88,13 @@ defmodule Barkpark.PortableDoc.FromMarkdown.Fence do
   defp map_of(value) when is_map(value), do: value
   defp map_of(_), do: %{}
 
-  # Every non-blank block id in the fence, or :error when an `href` in it is
-  # unsafe. Iterative; Validate has already capped the depth.
+  # Every non-blank block id in the fence, or :error when an address in it
+  # (`Url.address_keys/0`: href, src, poster, url) is unsafe. Iterative;
+  # Validate has already capped the depth.
   defp scan([], ids), do: {:ok, ids}
 
   defp scan([value | rest], ids) when is_map(value) or is_list(value) do
-    if is_map(value) and Map.has_key?(value, "href") and
-         Url.safe(value["href"]) != value["href"] do
+    if is_map(value) and unsafe_address?(value) do
       :error
     else
       children = if is_map(value), do: Map.values(value), else: value
@@ -102,6 +103,9 @@ defmodule Barkpark.PortableDoc.FromMarkdown.Fence do
   end
 
   defp scan([_leaf | rest], ids), do: scan(rest, ids)
+
+  defp unsafe_address?(map),
+    do: Enum.any?(Url.address_keys(), &(Map.has_key?(map, &1) and Url.safe(map[&1]) != map[&1]))
 
   defp add_id(%{"id" => id, "type" => type}, ids) when is_binary(id) and is_binary(type) do
     if String.trim(id) == "", do: ids, else: [id | ids]

@@ -1,0 +1,16 @@
+{
+  "blocks": [
+    {
+      "content": [
+        {
+          "type": "text",
+          "value": "This is a warning callout body."
+        }
+      ],
+      "title": "Heads up",
+      "tone": "warn",
+      "type": "callout"
+    }
+  ],
+  "markdown": "```portabledoc\n[{\"content\":[{\"type\":\"text\",\"value\":\"This is a warning callout body.\"}],\"title\":\"Heads up\",\"tone\":\"warn\",\"type\":\"callout\"}]\n```\n"
+}
