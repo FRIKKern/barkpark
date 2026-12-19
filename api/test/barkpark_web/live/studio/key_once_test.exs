@@ -130,6 +130,25 @@ defmodule BarkparkWeb.Studio.KeyOnceTest do
     assert KeyOnce.only_once(params, form)["doc"]["tags"] == [json, json]
   end
 
+  test "a new keyed parent at an existing index does not inherit the old parent's shared children" do
+    form = %{
+      "sections" => [
+        %{"_key" => "a", "items" => [row("i", "a1"), row("i", "a2")]}
+      ]
+    }
+
+    params = %{
+      "doc" => %{
+        "sections" => %{
+          "0" => %{"_key" => "b", "items" => %{"0" => row("i", "b1"), "1" => row("i", "b2")}}
+        }
+      }
+    }
+
+    sections = KeyOnce.only_once(params, form)["doc"]["sections"]
+    assert sections["0"]["items"] == %{"0" => row("i", "b1")}
+  end
+
   test "params with no doc pass through" do
     assert KeyOnce.only_once(%{"_target" => ["x"]}, %{}) == %{"_target" => ["x"]}
   end

@@ -79,13 +79,20 @@ defmodule BarkparkWeb.Studio.StudioLive.KeyOnce do
   end
 
   # The buffer row a posted row is read against: the one with its `_key`,
-  # or the one at its index when the key is missing or shared.
+  # `nil` when a nonblank key is new (not in the buffer), or the one at its
+  # index when the key is missing or shared.
   defp stored_row(stored, row, index, allowed) do
-    key = key(row)
+    case key(row) do
+      nil ->
+        Enum.at(stored, index)
 
-    if key != nil and Map.get(allowed, key) == 1,
-      do: Enum.find(stored, &(key(&1) == key)),
-      else: Enum.at(stored, index)
+      key ->
+        case Map.get(allowed, key, 0) do
+          0 -> nil
+          1 -> Enum.find(stored, &(key(&1) == key))
+          _ -> Enum.at(stored, index)
+        end
+    end
   end
 
   defp field(%{} = stored, k) when not is_struct(stored), do: Map.get(stored, k)
