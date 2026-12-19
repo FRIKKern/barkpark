@@ -88,7 +88,7 @@ defmodule Barkpark.PortableDoc.Bpml.WriteWall do
 
   alias Barkpark.PortableDoc.Bpml
   alias Barkpark.PortableDoc.Bpml.{Canonical, Diff}
-  alias Barkpark.PortableDoc.Bpml.WriteWall.Items
+  alias Barkpark.PortableDoc.Bpml.WriteWall.{Items, TreeIds}
 
   @code "bpml_unshown"
 
@@ -118,7 +118,8 @@ defmodule Barkpark.PortableDoc.Bpml.WriteWall do
   @doc """
   The blocks a push of `pushed` writes over `stored` (`Diff.target/3`, against
   `pulled`, the blocks the pull's bytes read back as), or the refusal when
-  they change what the pull did not show, or repeat a top-level id.
+  they change what the pull did not show, or repeat an id: at the top level,
+  or at any depth (`WriteWall.TreeIds`).
   `items: false` reads blocks whole, without the per-item rule
   (`WriteWall.Items`), as the read of an old copy does.
   """
@@ -126,6 +127,7 @@ defmodule Barkpark.PortableDoc.Bpml.WriteWall do
   def target(stored, pulled, pushed, opts \\ []) do
     with :ok <- unique_ids(pushed, stored),
          result = Diff.target(stored, pushed, pulled),
+         :ok <- TreeIds.check(result, stored),
          :ok <- check(stored, pulled, result, opts),
          do: {:ok, result}
   end
