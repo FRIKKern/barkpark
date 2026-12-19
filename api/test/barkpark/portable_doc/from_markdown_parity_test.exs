@@ -91,6 +91,36 @@ defmodule Barkpark.PortableDoc.FromMarkdownParityTest do
       assert FromMarkdown.blocks(~S(a\\/b)) == para([t(~S(a\/b))])
     end
 
+    test "a backslash before a space is no escape and stays" do
+      assert FromMarkdown.blocks(~S(a\ b)) == para([t(~S(a\ b))])
+      assert FromMarkdown.blocks(~S(a\ b \/c)) == para([t(~S(a\ b /c))])
+    end
+
+    test "a literal percent-encoded noncharacter in the input is never decoded" do
+      for md <- [~S(a %EF%B7%90 b), ~S(a %ef%b7%90 b \/c)] do
+        [%{"content" => [%{"value" => value}]}] = FromMarkdown.blocks(md)
+        assert value =~ ~r/%EF%B7%90/i, md
+      end
+
+      for md <- ["```\na %EF%B7%90 b\n```", "```\na %EF%B7%90 b \\/c\n```\n\n\\/d"] do
+        [%{"type" => "code", "value" => value} | _] = FromMarkdown.blocks(md)
+        assert value =~ "a %EF%B7%90 b", md
+      end
+
+      assert FromMarkdown.blocks("`%EF%B7%90` \\/x") ==
+               para([%{"type" => "code", "value" => "%EF%B7%90"}, t(" /x")])
+
+      [%{"content" => [%{"type" => "link", "href" => href}, tail]}] =
+        FromMarkdown.blocks(~S|[x](https://e.example/%EF%B7%90) \/y|)
+
+      assert href =~ "%EF%B7%90"
+      assert tail == t(" /y")
+    end
+
+    test "a literal noncharacter in the input is kept as typed, escapes still read" do
+      assert FromMarkdown.blocks("a \u{FDD0} b \\/c") == para([t("a \u{FDD0} b /c")])
+    end
+
     test "a link address reads its escapes; an autolink keeps them" do
       assert FromMarkdown.blocks(~S|[x](https://e.example/a\/b)|) ==
                para([
@@ -118,6 +148,30 @@ defmodule Barkpark.PortableDoc.FromMarkdownParityTest do
 
     test "a multi-line script or style block still shows only the text after it" do
       assert FromMarkdown.blocks("<style>\np{}\n</style>visible") == para([t("visible")])
+    end
+  end
+
+  describe "a large input" do
+    @tag timeout: 30_000
+    test "imports in time that grows with its length" do
+      tags = "<a " <> String.duplicate("> <a ", 40_000) <> "</b> tail"
+      {micros, [_ | _]} = :timer.tc(fn -> FromMarkdown.blocks(tags) end)
+      assert micros < 5_000_000
+
+      html = Enum.map_join(1..4_000, "\n\n", &"<b>#{&1}</b> t")
+      {micros, blocks} = :timer.tc(fn -> FromMarkdown.blocks(html) end)
+      assert length(blocks) == 4_000
+      assert micros < 5_000_000
+
+      splits = "- a\n" <> Enum.map_join(1..2_000, "\n\n", &"  - n#{&1}\n\n  t#{&1}")
+
+      {micros, %{blocks: [%{"items" => items}], notices: notices}} =
+        :timer.tc(fn -> FromMarkdown.read_markdown(splits) end)
+
+      assert length(items) == 2_001
+      assert length(notices) == 2_000
+      assert List.last(notices)["line"] == 8_000
+      assert micros < 10_000_000
     end
   end
 

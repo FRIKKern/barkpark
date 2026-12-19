@@ -92,12 +92,12 @@ defmodule Barkpark.PortableDoc.FromMarkdown do
   """
   @spec read_markdown(term()) :: %{blocks: [map()], kept: [map()], notices: [map()]}
   def read_markdown(markdown) when is_binary(markdown) do
-    {source, added} = Prepare.source(markdown)
+    {source, added, marks} = Prepare.source(markdown)
 
     converted =
       case EarmarkParser.as_ast(source, gfm: true, smartypants: false) do
-        {:ok, ast, _messages} -> convert(prepare(ast))
-        {:error, ast, _messages} when is_list(ast) -> convert(prepare(ast))
+        {:ok, ast, _messages} -> convert(prepare(ast, marks))
+        {:error, ast, _messages} when is_list(ast) -> convert(prepare(ast, marks))
         _ -> :error
       end
 
@@ -114,7 +114,7 @@ defmodule Barkpark.PortableDoc.FromMarkdown do
 
   def read_markdown(_markdown), do: %{blocks: [], kept: [], notices: []}
 
-  defp prepare(ast), do: ast |> Prepare.restore() |> ListSplit.number()
+  defp prepare(ast, marks), do: ast |> Prepare.restore(marks) |> ListSplit.number()
 
   defp fallback(markdown) do
     blocks = if String.trim(markdown) == "", do: [], else: [code_block(markdown)]
@@ -459,34 +459,49 @@ defmodule Barkpark.PortableDoc.FromMarkdown do
   defp with_split(item, split), do: Map.put(item, :split, split)
 
   # One list item as [{inline content, nested list blocks, split}]: the item,
-  # then one more for each run of text after a nested list, `split` being
-  # {item number, split number} for those (ListSplit) and nil for the first.
+  # then one more for each run of text after a kept nested list, `split` being
+  # nil for the first and for the others {item number, the ordinal (from 1) of
+  # the nested list its text follows, the ordinal of the next kept nested list
+  # or nil} (ListSplit), counting every nested list in the source, kept,
+  # emptied or flattened, so the lines are found for exactly that text.
   defp list_item(children, depth, li) do
-    children
-    |> item_runs()
-    |> Enum.reduce([{[], [], nil}], fn
-      {:block, {tag, _, _, meta} = sub}, [{runs, nested, split} | done]
-      when tag in ["ul", "ol"] and not is_map_key(meta, :verbatim) ->
-        cond do
-          depth >= @max_nest ->
-            [{[[text_node(String.trim(child_text(sub)))] | runs], nested, split} | done]
+    {entries, _lists} =
+      children
+      |> item_runs()
+      |> Enum.reduce({[{[], [], nil}], 0}, fn
+        {:block, {tag, _, _, meta} = sub}, {[{runs, nested, split} | done], lists}
+        when tag in ["ul", "ol"] and not is_map_key(meta, :verbatim) ->
+          lists = lists + 1
 
-          list = list(sub, depth + 1) ->
-            [{runs, [list | nested], split} | done]
+          entry =
+            cond do
+              depth >= @max_nest ->
+                {[[text_node(String.trim(child_text(sub)))] | runs], nested, split}
 
-          true ->
-            [{runs, nested, split} | done]
-        end
+              list = list(sub, depth + 1) ->
+                {runs, [list | nested], until(split, lists)}
 
-      run, [{runs, [_ | _] = nested, split} | done] ->
-        [{[run_inline(run)], [], {li, length(done) + 1}}, {runs, nested, split} | done]
+              true ->
+                {runs, nested, split}
+            end
 
-      run, [{runs, nested, split} | done] ->
-        [{[run_inline(run) | runs], nested, split} | done]
-    end)
+          {[entry | done], lists}
+
+        run, {[{_runs, [_ | _], _split} | _] = done, lists} ->
+          {[{[run_inline(run)], [], {li, lists, nil}} | done], lists}
+
+        run, {[{runs, nested, split} | done], lists} ->
+          {[{[run_inline(run) | runs], nested, split} | done], lists}
+      end)
+
+    entries
     |> Enum.reverse()
     |> Enum.map(fn {runs, nested, split} -> {join_runs(runs), Enum.reverse(nested), split} end)
   end
+
+  # A split's text ends before the first kept nested list after it.
+  defp until({li, from, nil}, lists), do: {li, from, lists}
+  defp until(split, _lists), do: split
 
   defp join_runs(runs) do
     runs

@@ -124,6 +124,7 @@ export function readSource(set, root = ROOT) {
     const unsafe = unsafePath(m[2]);
     if (unsafe) throw new Error(`${set.dir}/SOURCE lists ${JSON.stringify(m[2])}, which ${unsafe}`);
     if (!set.from.some((from) => m[2].startsWith(`${from}/`))) throw new Error(`${set.dir}/SOURCE lists ${m[2]}, outside ${set.from.join(", ")}`);
+    if (files.has(m[2])) throw new Error(`${set.dir}/SOURCE lists ${m[2]} twice`);
     files.set(m[2], m[1]);
   }
   if (text !== sourceText(set, sha, lines)) throw new Error(`${set.dir}/SOURCE is not what the script writes; rerun write, never edit it by hand`);

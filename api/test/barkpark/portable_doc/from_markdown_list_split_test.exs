@@ -60,6 +60,70 @@ defmodule Barkpark.PortableDoc.FromMarkdownListSplitTest do
            ]
   end
 
+  test "a content-only item spliced from a portabledoc fence is kept as it is" do
+    list = %{
+      "type" => "list",
+      "ordered" => false,
+      "items" => [
+        %{"content" => [%{"type" => "text", "value" => "a"}]},
+        %{
+          "content" => [%{"type" => "text", "value" => "b"}],
+          "children" => [
+            %{
+              "type" => "list",
+              "ordered" => false,
+              "items" => [%{"content" => [%{"type" => "text", "value" => "c"}]}]
+            }
+          ]
+        }
+      ]
+    }
+
+    md = "```portabledoc\n" <> Jason.encode!([list]) <> "\n```"
+    assert FromMarkdown.read_markdown(md) == %{blocks: [list], kept: [], notices: []}
+  end
+
+  test "an emptied nested list moves no text: the split names the text after the kept list" do
+    md = "- a\n  - ![](javascript:x)\n\n  b\n\n  - c\n\n  d"
+    %{blocks: [%{"items" => [first, second]}], notices: notices} = FromMarkdown.read_markdown(md)
+
+    assert first["content"] == [%{"type" => "text", "value" => "a b"}]
+    assert [%{"items" => [[%{"value" => "c"}]]}] = first["children"]
+    assert second == [%{"type" => "text", "value" => "d"}]
+
+    assert notices == [
+             %{
+               "code" => "list_item_split",
+               "path" => "/blocks/0/items/1",
+               "line" => 8,
+               "lines" => 1
+             }
+           ]
+  end
+
+  test "a split's text runs past an emptied nested list to the next kept one" do
+    md = "- a\n  - c\n\n  d\n\n  - ![](javascript:x)\n\n  e\n\n  - f\n\n  g"
+    %{blocks: [%{"items" => [_a, d_e, g]}], notices: notices} = FromMarkdown.read_markdown(md)
+
+    assert d_e["content"] == [%{"type" => "text", "value" => "d e"}]
+    assert g == [%{"type" => "text", "value" => "g"}]
+
+    assert notices == [
+             %{
+               "code" => "list_item_split",
+               "path" => "/blocks/0/items/1",
+               "line" => 4,
+               "lines" => 5
+             },
+             %{
+               "code" => "list_item_split",
+               "path" => "/blocks/0/items/2",
+               "line" => 12,
+               "lines" => 1
+             }
+           ]
+  end
+
   test "read/1 keeps its shape and gives no notices" do
     assert {[%{"type" => "list"}], []} = FromMarkdown.read("- a\n  - b\n\n  c")
   end

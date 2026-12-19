@@ -12,10 +12,15 @@ defmodule Barkpark.PortableDoc.FromMarkdown.ListSplit do
   `fixtures/list-split/` (copied to `test/support/fixtures/portable-doc-list-split`).
 
   The AST has no line numbers, so `number/1` numbers its list items in document
-  order, a new item carries `{item number, split number}` under the key
-  `:split` until `take/1` strips it and records its path, and `notices/3` finds
-  the lines from EarmarkParser's own blocks, whose list items come in the same
-  order. Only an import with a split parses for lines.
+  order, and a new item carries `{item number, from, until}` under the atom key
+  `:split` (no decoded JSON has one, so a list item spliced from a
+  ` ```portabledoc ` fence is never taken for one) until `take/1` strips it and
+  records its path. `from` is the ordinal (from 1) of the item's nested list its
+  text follows and `until` that of the next nested list kept as a list (nil: to
+  the item's end), counting every nested list in the source, so an emptied list
+  moves nothing. `notices/3` finds the lines from EarmarkParser's own blocks,
+  whose list items and nested lists come in the same order. Only an import with
+  a split parses for lines.
   """
 
   alias Barkpark.PortableDoc.FromMarkdown.Prepare
@@ -40,11 +45,15 @@ defmodule Barkpark.PortableDoc.FromMarkdown.ListSplit do
     end)
   end
 
+  @typep split :: {non_neg_integer(), pos_integer(), pos_integer() | nil}
+
   @doc """
   The blocks with every split marker taken out, and `{path, marker}` for each,
-  in document order. An item left as only its content is its bare content.
+  in document order. An item the import split off that is left as only its
+  content is its bare content; any other item (one spliced from a fence
+  included) is kept as it is.
   """
-  @spec take([map()]) :: {[map()], [{String.t(), {non_neg_integer(), pos_integer()}}]}
+  @spec take([map()]) :: {[map()], [{String.t(), split()}]}
   def take(blocks) do
     {blocks, found} =
       blocks
@@ -69,8 +78,8 @@ defmodule Barkpark.PortableDoc.FromMarkdown.ListSplit do
   defp take_block(block, _path, found), do: {block, found}
 
   defp take_item(%{} = item, path, found) do
-    found = if Map.has_key?(item, :split), do: [{path, item.split} | found], else: found
-    item = Map.delete(item, :split)
+    {split, item} = Map.pop(item, :split)
+    found = if split, do: [{path, split} | found], else: found
 
     {item, found} =
       case item do
@@ -89,7 +98,7 @@ defmodule Barkpark.PortableDoc.FromMarkdown.ListSplit do
       end
 
     case item do
-      %{"content" => content} when map_size(item) == 1 -> {content, found}
+      %{"content" => content} when split != nil and map_size(item) == 1 -> {content, found}
       _ -> {item, found}
     end
   end
@@ -104,13 +113,12 @@ defmodule Barkpark.PortableDoc.FromMarkdown.ListSplit do
   def notices([], _source, _added), do: []
 
   def notices(splits, source, added) do
-    spans = source |> list_items() |> Enum.map(&split_spans/1) |> List.to_tuple()
+    items = source |> list_items() |> Enum.map(&item_index/1) |> List.to_tuple()
+    added = List.to_tuple(added)
 
-    for {path, {li, k}} <- splits do
+    for {path, {li, from, until}} <- splits do
       {first, last} =
-        if li < tuple_size(spans),
-          do: Enum.at(elem(spans, li), k - 1, {nil, nil}),
-          else: {nil, nil}
+        if li < tuple_size(items), do: span(elem(items, li), from, until), else: {nil, nil}
 
       line = first && Prepare.line(first, added)
       lines = last && line && Prepare.line(last, added) - line + 1
@@ -136,14 +144,43 @@ defmodule Barkpark.PortableDoc.FromMarkdown.ListSplit do
 
   defp items_in(_block, acc), do: acc
 
-  # {first line, last line} of each run of blocks after one of the item's nested
-  # lists, in order: the text each split moves.
-  defp split_spans(blocks) do
-    blocks
-    |> Enum.chunk_by(&match?(%Block.List{}, &1))
-    |> Enum.drop_while(&(not match?([%Block.List{} | _], &1)))
-    |> Enum.reject(&match?([%Block.List{} | _], &1))
-    |> Enum.map(fn run -> {run |> hd() |> Map.get(:lnb), run |> List.last() |> last_line()} end)
+  # An item's blocks as a tuple, and the position of each nested list in it by
+  # ordinal (from 1), as a tuple: one pass, then each lookup is constant time.
+  defp item_index(blocks) do
+    {lists, _i} =
+      Enum.reduce(blocks, {[], 0}, fn
+        %Block.List{}, {lists, i} -> {[i | lists], i + 1}
+        _block, {lists, i} -> {lists, i + 1}
+      end)
+
+    {List.to_tuple(blocks), lists |> Enum.reverse() |> List.to_tuple()}
+  end
+
+  # {first line, last line} of the text between nested list `from` and nested
+  # list `until` (or the item's end): its first and last block not a list.
+  defp span({blocks, lists}, from, until) do
+    with true <- from >= 1 and from <= tuple_size(lists),
+         start = elem(lists, from - 1) + 1,
+         stop =
+           if(until && until <= tuple_size(lists),
+             do: elem(lists, until - 1),
+             else: tuple_size(blocks)
+           ) - 1,
+         first when first != nil <- find_text(blocks, start, stop, 1),
+         last when last != nil <- find_text(blocks, stop, start, -1) do
+      {blocks |> elem(first) |> Map.get(:lnb), last_line(elem(blocks, last))}
+    else
+      _ -> {nil, nil}
+    end
+  end
+
+  # The position of the first block not a list from `at` towards `stop`, or nil.
+  defp find_text(blocks, at, stop, step) do
+    cond do
+      (step > 0 and at > stop) or (step < 0 and at < stop) -> nil
+      match?(%Block.List{}, elem(blocks, at)) -> find_text(blocks, at + step, stop, step)
+      true -> at
+    end
   end
 
   defp last_line(%{lnb: lnb} = block) do

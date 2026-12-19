@@ -112,6 +112,19 @@ test("a SOURCE path that climbs out, or is spelled to, fails before anything is 
   assert.equal(unsafePath("fixtures/broken/a.json"), null);
 });
 
+test("a SOURCE that lists one path twice is refused, never read as the last blob", () => {
+  const root = tmp();
+  fs.mkdirSync(path.join(root, "copies/broken"), { recursive: true });
+  fs.writeFileSync(path.join(root, "copies/broken/a.json"), "1\n");
+  const lines = [
+    `100644 blob ${blobId(Buffer.from("0\n"))}\tfixtures/broken/a.json`,
+    `100644 blob ${blobId(Buffer.from("1\n"))}\tfixtures/broken/a.json`,
+  ];
+  fs.writeFileSync(path.join(root, "copies/SOURCE"), sourceText(SET, "a".repeat(40), lines));
+  assert.throws(() => readSource(SET, root), /lists fixtures\/broken\/a\.json twice/);
+  assert.match(checkSet(SET, { root }).join("\n"), /lists fixtures\/broken\/a\.json twice/);
+});
+
 test("a symlink under the set's folder fails the check, and write will not go through one", () => {
   const pd = portableDoc();
   const sha = pd.commit({ "fixtures/broken/a.json": "1\n", "fixtures/valid/b.json": "2\n" });
