@@ -47,6 +47,20 @@ defmodule BarkparkWeb.Studio.ArrayOfOnePlainMemberTest do
               "fields" => [
                 %{"name" => "notes", "type" => "arrayOf", "of" => [%{"type" => "text"}]}
               ]
+            },
+            %{
+              "name" => "items",
+              "title" => "Items",
+              "type" => "arrayOf",
+              "of" => [
+                %{
+                  "type" => "composite",
+                  "name" => "item",
+                  "fields" => [
+                    %{"name" => "notes", "type" => "arrayOf", "of" => [%{"type" => "string"}]}
+                  ]
+                }
+              ]
             }
           ]
         },
@@ -253,6 +267,16 @@ defmodule BarkparkWeb.Studio.ArrayOfOnePlainMemberTest do
       stored(c, c.junk)
     end
 
+    # The old form as the page posts it, with no row of the form drawn
+    # since (`render_change/2` on the form adds those).
+    defp stale(view, c, id, params) do
+      render(view)
+      mark = BarkparkWeb.Studio.StudioLive.PostIdentity.value(@dataset, c.type, id)
+
+      params = Map.merge(params, %{"_target" => ["doc", "title"], "_bp_doc" => mark})
+      render_change(view, "autosave", params)
+    end
+
     test "the kept row moved: it is still in the list", c do
       view = studio(c, c.junk)
       remote(c, ["b", @junk])
@@ -277,6 +301,139 @@ defmodule BarkparkWeb.Studio.ArrayOfOnePlainMemberTest do
       remote(c, [newer, "b"])
 
       assert old_form(view, c) == {"Typed", [newer, "b"]}
+    end
+
+    # #26260: B put a row in front of the kept row, or between it and "b".
+    # The page's old form held one row fewer, and the save wrote the kept
+    # row, or "b", twice, and lost B's row. B's rows now stand, and A's
+    # title is saved.
+    for {label, theirs} <- [
+          {"a kept row in front", [%{"_key" => "kx", "_type" => "string"}, @junk, "b"]},
+          {"a string in front", ["z", @junk, "b"]},
+          {"rows moved and inserted", [%{"_key" => "kx", "_type" => "string"}, "b", @junk]}
+        ] do
+      @theirs theirs
+
+      test "B inserted #{label}: no row twice, B's rows kept", c do
+        view = studio(c, c.junk)
+        remote(c, @theirs)
+
+        assert {"Typed", tags} = old_form(view, c)
+        assert tags == @theirs
+        assert Enum.uniq(tags) == tags
+      end
+    end
+
+    # #26260 R2: B put "z" after the kept row, so it stayed at index 0 and
+    # only the page's shorter list told the post was old. Read by index it
+    # lost "z", or (folded into an object's list) wrote "b" twice.
+    test "B inserted a string after the kept row: B's rows kept", c do
+      view = studio(c, c.junk)
+      remote(c, [@junk, "z", "b"])
+
+      stale(view, c, c.junk, %{
+        "doc" => %{
+          "title" => "Typed",
+          "tags" => %{"0" => %{"_json" => Jason.encode!(@junk)}, "1" => "b"}
+        }
+      })
+
+      assert stored(c, c.junk) == {"Typed", [@junk, "z", "b"]}
+    end
+
+    test "in an object's list, B inserted a string after the kept row: B's rows kept", c do
+      kept = %{"_key" => "in1", "_type" => "text"}
+      id = "aop-box-#{System.unique_integer([:positive])}"
+
+      notes = fn rows ->
+        %{"doc_id" => id, "title" => "Here", "content" => %{"box" => %{"notes" => rows}}}
+      end
+
+      {:ok, _} = Content.create_document(c.type, notes.([kept, "b"]), @dataset)
+      view = studio(c, id)
+      {:ok, _} = Content.upsert_document(c.type, notes.([kept, "z", "b"]), @dataset)
+
+      stale(view, c, id, %{
+        "doc" => %{"title" => "Typed"},
+        "doc[box].notes[0][_json]" => Jason.encode!(kept),
+        "doc[box].notes[1]" => "b"
+      })
+
+      {doc, _draft?, _published?} = Content.fetch_doc_with_draft(c.type, id, @dataset)
+      assert doc.title == "Typed"
+      assert doc.content["box"]["notes"] == [kept, "z", "b"]
+    end
+
+    # #26260 R2: B moved the kept row and changed it. Matched by its `_key`,
+    # the post is still an old one: no row twice.
+    test "B moved the kept row and changed it: B's rows kept", c do
+      view = studio(c, c.junk)
+      theirs = [%{"_key" => "kx", "_type" => "string"}, "b", Map.put(@junk, "note", "remote")]
+      remote(c, theirs)
+
+      assert old_form(view, c) == {"Typed", theirs}
+    end
+
+    # #26260 R3: B put an item in front of A's item and "z" into its notes.
+    # The fold writes A's item at its index now, 1; the page's rows are
+    # counted there too, so the post is an old one: no "b" twice.
+    test "B moved the kept row's keyed parent and inserted a note: B's rows kept", c do
+      id = "aop-items-#{System.unique_integer([:positive])}"
+      item = fn key, notes -> %{"_key" => key, "_type" => "item", "notes" => notes} end
+
+      items = fn rows ->
+        %{"doc_id" => id, "title" => "Here", "content" => %{"items" => rows}}
+      end
+
+      {:ok, _} = Content.create_document(c.type, items.([item.("pa", [@junk, "b"])]), @dataset)
+      view = studio(c, id)
+      theirs = [item.("pb", []), item.("pa", [@junk, "z", "b"])]
+      {:ok, _} = Content.upsert_document(c.type, items.(theirs), @dataset)
+
+      stale(view, c, id, %{
+        "doc" => %{"title" => "Typed"},
+        "doc[items][0]._key" => "pa",
+        "doc[items][0]._type" => "item",
+        "doc[items][0].notes[0][_json]" => Jason.encode!(@junk),
+        "doc[items][0].notes[1]" => "b"
+      })
+
+      {doc, _draft?, _published?} = Content.fetch_doc_with_draft(c.type, id, @dataset)
+      assert doc.title == "Typed"
+      assert doc.content["items"] == theirs
+    end
+
+    # #26260 R3: two kept rows share a `_key`, neither moved. The second is
+    # at its own index, so A's edit of the plain row after them is saved.
+    test "two unchanged kept rows share a _key: the plain row's edit is saved", c do
+      remote(c, [@junk, @junk, "b"])
+      view = studio(c, c.junk)
+      json = Jason.encode!(@junk)
+
+      change(view, ["doc", "tags", "2"], %{
+        "title" => "Here",
+        "tags" => %{"0" => %{"_json" => json}, "1" => %{"_json" => json}, "2" => "bee"}
+      })
+
+      assert stored(c, c.junk) == {"Here", [@junk, @junk, "bee"]}
+    end
+
+    # #26260 R4: two kept rows share a `_key`, and B changed the second.
+    # Neither moved, so each is read at its own index: A's edit of the
+    # plain row is saved, and B's second row stands, not A's old copy.
+    test "two kept rows share a _key and B changed the second: B's row kept", c do
+      remote(c, [@junk, @junk, "b"])
+      view = studio(c, c.junk)
+      json = Jason.encode!(@junk)
+      theirs = Map.put(@junk, "note", "remote")
+      remote(c, [@junk, theirs, "b"])
+
+      change(view, ["doc", "tags", "2"], %{
+        "title" => "Here",
+        "tags" => %{"0" => %{"_json" => json}, "1" => %{"_json" => json}, "2" => "bee"}
+      })
+
+      assert stored(c, c.junk) == {"Here", [@junk, theirs, "bee"]}
     end
   end
 end
