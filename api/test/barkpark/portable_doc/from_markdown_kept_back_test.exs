@@ -96,6 +96,21 @@ defmodule Barkpark.PortableDoc.FromMarkdownKeptBackTest do
       assert KeptBack.preserve_unchanged(stored ++ run, blocks, fences) == blocks
     end
 
+    test "an edited callout returns the original import for the normal write path" do
+      callout = ~s([{"type":"callout","text":"Edited"}])
+      markdown = legacy_markdown("```portabledoc\n#{callout}\n```")
+      {blocks, fences} = KeptBack.read(markdown)
+
+      stored_callout = %{
+        "type" => "callout",
+        "content" => [%{"type" => "text", "value" => "Note"}]
+      }
+
+      stored = List.replace_at(legacy_stored(true), 1, stored_callout)
+
+      assert KeptBack.preserve_unchanged(stored, blocks, fences) == blocks
+    end
+
     test "a plain code fence with identical JSON stays literal" do
       markdown = "```\n#{@legacy}\n```\n\n```portabledoc\n#{@bad}\n```\n"
       {blocks, fences} = KeptBack.read(markdown)
