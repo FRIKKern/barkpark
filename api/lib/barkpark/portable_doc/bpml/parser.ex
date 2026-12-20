@@ -8,7 +8,7 @@ defmodule Barkpark.PortableDoc.Bpml.Parser do
   (validate-all spirit), not just the first one hit. Pure; no Repo, no I/O.
   """
 
-  alias Barkpark.PortableDoc.Bpml.{ListItems, SectionLayout}
+  alias Barkpark.PortableDoc.Bpml.{ListItems, MasterRef, SectionLayout}
   alias Barkpark.PortableDoc.Validate
 
   # A section's `<layout>` and its child elements bring their own rows
@@ -792,20 +792,7 @@ defmodule Barkpark.PortableDoc.Bpml.Parser do
       |> put_attr("master", attrs)
       |> put_attr("version", attrs)
 
-    if block["master"] in [nil, ""] do
-      error =
-        err(
-          "missing-attr",
-          "<master-ref> needs a master id",
-          line(cur),
-          ~s(add master="…" to the reference)
-        )
-
-      {:skip, [error], cur}
-    else
-      block = if block["version"] == "", do: Map.put(block, "version", nil), else: block
-      {:ok, block, cur}
-    end
+    MasterRef.parse(block, cur)
   end
 
   # `asciicast` — a terminal recording; the `action` leaf shape (attributes

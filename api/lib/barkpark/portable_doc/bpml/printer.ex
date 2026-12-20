@@ -11,7 +11,7 @@ defmodule Barkpark.PortableDoc.Bpml.Printer do
   lossy `""`. Callers turn that into an honest 422.
   """
 
-  alias Barkpark.PortableDoc.Bpml.{ListItems, PrintMark, SectionLayout, Unwritable}
+  alias Barkpark.PortableDoc.Bpml.{ListItems, MasterRef, PrintMark, SectionLayout, Unwritable}
   alias Barkpark.PortableDoc.Bpml.UnprintableError
 
   @indent "  "
@@ -608,14 +608,7 @@ defmodule Barkpark.PortableDoc.Bpml.Printer do
   # an omitted field, which may have been hidden by the reader schema.
   defp block(%{"type" => "master-ref", "master" => master} = b, d)
        when is_binary(master) and master != "" do
-    attrs =
-      case Map.fetch(b, "version") do
-        :error -> b
-        {:ok, nil} -> Map.put(b, "version", "")
-        {:ok, v} when is_binary(v) and v != "" -> b
-        _ -> raise UnprintableError.new(:block, "master-ref")
-      end
-
+    attrs = MasterRef.print_attrs(b)
     pad(d) <> "<master-ref#{attr_str(attrs, ~w(id master version))}/>"
   end
 

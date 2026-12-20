@@ -2471,22 +2471,15 @@ defmodule PDS.Census do
       verdict: "UNJUDGED", basis: :unjudged_other,
       note:
         "DEMOTED ON THE ADVISORY LINE. side_effect_existence_only claims a Repo read that asserts EXISTENCE; the cited positive control (bulldocs_ingest_controller_test.exs `a valid block paper (locked title at index 0) still saves — positive control`) reads nothing back at all, so it cannot even assert that."},
-    # barkpark/plugins/bulldocs/web/bulldocs_ingest_controller.ex, ingest_html_write/2 — the
-    # html receipt. Cited by DEF, not by line: this row exists BECAUSE a def moved and
-    # a line-keyed reference went stale, so citing a line here would reproduce the bug.
-    # Mixed-write wave (pe-w2-verbatim-html-overwrite-hazard): ingest_html/4 grew
-    # a refusal in front of the write and the writing tail split out as
-    # ingest_html_write/2 — the SAME receipt at a new def, so this row re-keys
-    # exactly as apply_op_batch/4 did below; verdict, basis and evidence carry
-    # over unchanged. The receipt hash is IDENTICAL (124223564) because the
-    # emitted body did not change; only the site key did (19560303 -> 78800622).
-    # The cited upsert test still reaches it end-to-end: it POSTs body_html twice
-    # on one slug, an HTML-only row both times, so the new guard returns :ok and
-    # the write emits as before. One site in, one site out — this is a re-key,
-    # NOT a split into two emitting sites: ingest_html/4 now emits no receipt of
-    # its own, it either delegates or returns the 422 refusal envelope.
+    # ingest_html/4 delegates the successful HTML write to ingest_html_write/3.
+    # Passing the view fingerprint as the third argument changes the emitted
+    # site key (78800622 -> 79667406). The response still carries the same
+    # scoped_liveview_path read and has the same receipt hash (124223564).
+    # The cited test posts body_html twice to one slug. Both writes are
+    # HTML-only and reach this receipt. The mixed-write refusal emits no
+    # success receipt of its own.
     %{key: {"api/lib/barkpark/plugins/bulldocs/web/bulldocs_ingest_controller.ex",
-            "BarkparkWeb.BulldocsIngestController.ingest_html_write/2", "78800622", "124223564"},
+            "BarkparkWeb.BulldocsIngestController.ingest_html_write/3", "79667406", "124223564"},
       verdict: "PROVEN", basis: :end_to_end_unmutated, evidence:
         {"api/test/barkpark_web/controllers/bulldocs_ingest_controller_test.exs",
          ~S|test "a second POST with the same slug updates in place (upsert)", %{conn: conn} do|}},
@@ -7405,7 +7398,7 @@ defmodule PDS.Census do
     {"barkpark/plugins/bulldocs/web/bulldocs_ingest_controller.ex",
      "BarkparkWeb.BulldocsIngestController.ingest_blocks/5", "scoped_liveview_path"},
     {"barkpark/plugins/bulldocs/web/bulldocs_ingest_controller.ex",
-     "BarkparkWeb.BulldocsIngestController.ingest_html_write/2", "scoped_liveview_path"},
+     "BarkparkWeb.BulldocsIngestController.ingest_html_write/3", "scoped_liveview_path"},
     {"barkpark_web/controllers/query_controller.ex", "BarkparkWeb.QueryController.counts/2",
      "counts"},
     {"barkpark_web/controllers/tasks_controller.ex", "BarkparkWeb.TasksController.fleet_roster/2",

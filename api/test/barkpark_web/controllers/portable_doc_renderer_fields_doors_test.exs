@@ -137,7 +137,7 @@ defmodule BarkparkWeb.PortableDocRendererFieldsDoorsTest do
       assert draft == nil or not Enum.any?(draft.content["blocks"], &(&1["id"] == "c"))
     end
 
-    test "the validate dry run (BulldocsIngestController.with_portable_doc_check)" do
+    test "the validate dry run (PaperValidation.result)" do
       refusing!()
 
       body =
@@ -373,7 +373,7 @@ defmodule BarkparkWeb.PortableDocRendererFieldsDoorsTest do
     {"barkpark/content/papers/block_ops.ex", "admitted_apply_field_block_ops"},
     {"barkpark/content/papers/proposals.ex", "write_proposed_blocks"},
     {"barkpark/plugins/bulldocs.ex", "reject_new_portable_doc_errors"},
-    {"barkpark/plugins/bulldocs/web/bulldocs_ingest_controller.ex", "with_portable_doc_check"},
+    {"barkpark/plugins/bulldocs/web/paper_validation.ex", "result"},
     {"barkpark/studio_chat/plan_papers.ex", "publish"}
   ]
 
