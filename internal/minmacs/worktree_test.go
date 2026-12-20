@@ -467,6 +467,85 @@ func TestFailedReopenPreservesReservation(t *testing.T) {
 	}
 }
 
+func TestInterruptedReopenRecoversAtExpiry(t *testing.T) {
+	w, session := fixtureTree(t)
+	owner, release := acquireTree(t, w, session)
+	checkErr(t, w.Unlock(owner), nil)
+	checkErr(t, w.Release(release), nil)
+
+	// Stop publish after the new owner is durable, before the release unlink.
+	next := owner
+	next.Session = "session-2"
+	next.PID++
+	next.StartTime++
+	next.Generation++
+	checkErr(t, w.withFiles(func(f records) error {
+		if err := f.releases.write(f.lock, sessionLock{next.PID, next.StartTime}); err != nil {
+			return err
+		}
+		return f.owners.write(f.json, next)
+	}), nil)
+	checkErr(t, w.CheckReservation(), ErrLocked)
+	checkErr(t, w.Unlock(next), nil)
+	checkErr(t, w.CheckReservation(), ErrReserved)
+
+	if _, err := w.Acquire(session); !errors.Is(err, ErrReserved) {
+		t.Errorf("before expiry, Acquire returned %v, want ErrReserved", err)
+	}
+	if _, err := w.Reopen(session, next.Generation); !errors.Is(err, ErrReserved) {
+		t.Errorf("before expiry, Reopen returned %v, want ErrReserved", err)
+	}
+	// The predecessor still reserves the tree but cannot prove a release
+	// for the new owner.
+	_, err := w.VerifyRelease(release.Head)
+	checkErr(t, err, ErrEvidence)
+	w.now = func() time.Time { return time.Unix(int64(release.ExpiresAt), 0) }
+	if err := w.CheckReservation(); err != nil {
+		t.Errorf("at expiry, CheckReservation returned %v", err)
+	}
+	got, err := w.Acquire(session)
+	if err != nil || got.Generation != next.Generation+1 {
+		t.Fatalf("at expiry, Acquire returned generation %d, error %v, want generation %d", got.Generation, err, next.Generation+1)
+	}
+	_, err = w.ReadRelease()
+	checkErr(t, err, os.ErrNotExist)
+	checkErr(t, w.Unlock(got), nil)
+	checkErr(t, w.CheckReservation(), nil)
+}
+
+func TestInterruptedReopenRejectsUnrelatedEvidence(t *testing.T) {
+	w, session := fixtureTree(t)
+	owner, release := acquireTree(t, w, session)
+	checkErr(t, w.Unlock(owner), nil)
+	owner.Generation = 3
+	owner.Session = "session-2"
+	checkErr(t, w.withFiles(func(f records) error {
+		return f.owners.write(f.json, owner)
+	}), nil)
+	release.Generation = 2
+	w.now = func() time.Time { return time.Unix(int64(release.ExpiresAt), 0) }
+	for _, change := range []func(*ReleaseRecord){
+		func(r *ReleaseRecord) { r.Generation-- },
+		func(r *ReleaseRecord) { r.Generation++ }, // Same generation, different session.
+		func(r *ReleaseRecord) { r.Generation = 4 },
+		func(r *ReleaseRecord) { r.Host = "host_air" },
+		func(r *ReleaseRecord) { r.TreeID = "other" },
+		func(r *ReleaseRecord) { r.RepoID = "5678" },
+		func(r *ReleaseRecord) { r.Session = "Bad" },
+		func(r *ReleaseRecord) { r.Head = "abcd" },
+		func(r *ReleaseRecord) { r.ExpiresAt = 0 },
+	} {
+		bad := release
+		change(&bad)
+		checkErr(t, w.withFiles(func(f records) error {
+			return f.releases.write(f.json, bad)
+		}), nil)
+		if _, err := w.Acquire(session); !errors.Is(err, ErrEvidence) {
+			t.Fatalf("Acquire with %+v returned %v, want ErrEvidence", bad, err)
+		}
+	}
+}
+
 func TestAcquireRollback(t *testing.T) {
 	for _, fail := range []string{"remove release", "write owner"} {
 		t.Run(fail, func(t *testing.T) {
@@ -479,18 +558,18 @@ func TestAcquireRollback(t *testing.T) {
 			// Change permissions after preflight so the next operation
 			// after lock publication fails, even when testing as root.
 			err := w.withFiles(func(f records) error {
-				old, released, err := w.available(f, o.Generation)
+				old, release, err := w.available(f, o.Generation)
 				if err != nil {
 					return err
 				}
 				dir := "owners"
-				if released {
+				if release != nil {
 					dir = "releases"
 				}
 				path := filepath.Join(w.root, "v2", dir, f.json)
 				checkErr(t, os.Chmod(path, 0644), nil)
 				old.Generation++
-				err = f.publish(old, released)
+				err = f.publish(old, release != nil)
 				checkErr(t, os.Chmod(path, 0600), nil)
 				return err
 			})

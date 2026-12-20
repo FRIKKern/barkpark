@@ -49,7 +49,8 @@ defmodule BarkparkWeb.BulldocsIngestController do
   `Content.apply_paper_block_ops/2` — all-or-nothing, one rev bump, one
   broadcast. A successful batch returns `{ok, slug, op_count, rev, block_ids,
   bpmlView}`. Use its integer `rev` and saved fingerprint for the next batch.
-  Only a batch with a verified `ifRev` and `bpmlView` returns a fingerprint.
+  A fingerprint requires a verified `ifRev` and `bpmlView` and an input view
+  that still matches when the receipt is printed.
   Otherwise `bpmlView` is null. Pull the paper before editing existing blocks.
 
   Ingest, ops and sync allow additions and reordering of intact blocks without
@@ -1660,8 +1661,7 @@ defmodule BarkparkWeb.BulldocsIngestController do
       true ->
         ref = make_ref()
         opts = paper_op_opts(conn, params)
-        check = Content.Papers.BpmlView.batch_check(ref, opts)
-        op_opts = [before_commit: check, may_write: write_check(conn)] ++ opts
+        op_opts = [bpml_receipt: ref, may_write: write_check(conn)] ++ opts
 
         dataset = params["dataset"] || Content.paper_default_dataset()
 

@@ -33,7 +33,8 @@ defmodule BarkparkWeb.Contract.SaveContractTest do
   test "save requests and receipts match Core" do
     {ws, project} = TenancyFixtures.ensure_default_scope!()
     scope = [workspace_id: ws.id, project_id: project.id]
-    prefix = "/w/#{ws.slug}/p/#{project.slug}/v1"
+    root = "/w/#{ws.slug}/p/#{project.slug}"
+    prefix = root <> "/v1"
     conn = writer(ws)
     article_schema(scope)
 
@@ -47,14 +48,21 @@ defmodule BarkparkWeb.Contract.SaveContractTest do
         |> Map.drop(["summary"])
         |> Map.update!("flags", strip_help)
         |> Map.update!("args", strip_help),
-      "cli" => working_copy(conn, scope),
-      "cliOps" => paper_ops(conn, scope, "cli-ops", @plugin <> "/cli-ops/ops", "7"),
+      "cli" => working_copy(conn, scope, root),
+      "cliOps" => paper_ops(conn, scope, "cli-ops", @plugin <> "/cli-ops/ops", "7", root),
       "barkdown" =>
         paper_ops(conn, scope, "direct", @plugin <> "/direct/ops", 7)
         |> Map.put("status", "pending barkdown#347, O3"),
       "proof" => proof(conn, scope),
       "studioPaper" =>
-        paper_ops(conn, scope, "member", prefix <> "/papers/member/ops?dataset=production", 7)
+        paper_ops(
+          conn,
+          scope,
+          "member",
+          prefix <> "/papers/member/ops?dataset=production",
+          7,
+          root
+        )
         |> Map.put("status", "pending barkpark-studio#1821"),
       "document" => document(conn, scope, prefix, "article"),
       "studioField" => document(conn, scope, prefix, "field"),
@@ -116,8 +124,8 @@ defmodule BarkparkWeb.Contract.SaveContractTest do
     paper |> Ecto.Changeset.change(content: content) |> Repo.update!()
   end
 
-  defp pull(conn, slug, expected_rev \\ "7") do
-    source = "/papers/#{slug}/source?format=bpml"
+  defp pull(conn, root, slug, expected_rev \\ "7") do
+    source = root <> "/papers/#{slug}/source?format=bpml"
     pull = get(conn, source)
     bpml = response(pull, 200)
     [rev] = get_resp_header(pull, "x-paper-rev")
@@ -127,9 +135,9 @@ defmodule BarkparkWeb.Contract.SaveContractTest do
     %{"path" => source, "bpml" => bpml, "rev" => rev, "view" => view}
   end
 
-  defp working_copy(conn, scope) do
+  defp working_copy(conn, scope, root) do
     before = paper(scope, "copy")
-    %{"bpml" => bpml, "rev" => rev, "view" => view} = read = pull(conn, "copy")
+    %{"bpml" => bpml, "rev" => rev, "view" => view} = read = pull(conn, root, "copy")
     edit = String.replace(bpml, "Before", "After")
     refute edit == bpml
     sync = @plugin <> "/copy/sync"
@@ -145,7 +153,7 @@ defmodule BarkparkWeb.Contract.SaveContractTest do
     assert Repo.reload!(before).rev == before.rev
     push = capture(conn, sync, body, 200)
     assert push["response"]["body"]["rev"] == "8"
-    assert push["response"]["body"]["bpmlView"] == pull(conn, "copy", "8")["view"]
+    assert push["response"]["body"]["bpmlView"] == pull(conn, root, "copy", "8")["view"]
     assert hd(Repo.reload!(before).content["blocks"])["content"] == @after_text
 
     %{
@@ -168,9 +176,9 @@ defmodule BarkparkWeb.Contract.SaveContractTest do
   }
   @remove %{"op" => "remove-block", "id" => "p2"}
 
-  defp paper_ops(conn, scope, slug, path, rev) do
+  defp paper_ops(conn, scope, slug, path, rev, root \\ "") do
     before = paper(scope, slug, [@block, @second])
-    read = pull(conn, slug)
+    read = pull(conn, root, slug)
     body = %{"ops" => [@replace, @remove], "ifRev" => rev, "bpmlView" => read["view"]}
     missing = capture(conn, path, Map.delete(body, "bpmlView"), 412)
     previous = if is_binary(rev), do: "6", else: 6
@@ -178,7 +186,7 @@ defmodule BarkparkWeb.Contract.SaveContractTest do
     assert Repo.reload!(before).content == before.content
     save = capture(conn, path, body, 200)
     assert save["response"]["body"]["rev"] == 8
-    next = pull(conn, slug, "8")
+    next = pull(conn, root, slug, "8")
     refute next["view"] == read["view"]
     assert [%{"id" => "p1", "content" => @after_text}] = Repo.reload!(before).content["blocks"]
     assert save["response"]["body"]["bpmlView"] == next["view"]
@@ -256,7 +264,7 @@ defmodule BarkparkWeb.Contract.SaveContractTest do
       )
 
     path = @plugin <> "/hidden/ops"
-    read = pull(conn, "hidden")
+    read = pull(conn, "", "hidden")
     assert read["bpml"] =~ ~s(<h2 id="h"></h2>)
     refused = capture(conn, path, Map.put(body, "bpmlView", read["view"]), 422)
     assert Repo.reload!(before).content == before.content

@@ -26,7 +26,7 @@ defmodule Barkpark.Content.Papers.BpmlView do
   """
 
   alias Barkpark.Content
-  alias Barkpark.Content.{CallerContext, Document, Envelope}
+  alias Barkpark.Content.{BoundValues, CallerContext, Document, Envelope}
   alias Barkpark.Content.Papers.Hollow
   alias Barkpark.PortableDoc.{BlockIds, Bpml, Projection}
   alias Barkpark.PortableDoc.Bpml.{CalloutBody, Diff, ListItems, PrintMark, SectionLayout}
@@ -68,11 +68,28 @@ defmodule Barkpark.Content.Papers.BpmlView do
     end
   end
 
-  defp of_schema(paper, schema, dataset, scope, perspective) do
+  defp of_schema(paper, schema, dataset, scope, perspective, opts \\ []) do
+    rendered = Envelope.render(paper, schema, CallerContext.anonymous(), :published, opts)
+
+    case projected_view(paper, rendered, dataset, perspective) do
+      :no_blocks ->
+        case Content.Papers.reader_source(paper, dataset, scope) do
+          {:blocks, _blocks} -> {:error, :redacted_source}
+          other -> other
+        end
+
+      view ->
+        view
+    end
+  end
+
+  # The source route and an opted-in JSON read use the same block checks
+  # and task resolution. The envelope has already applied field visibility.
+  defp projected_view(paper, rendered, dataset, perspective) do
     content = paper.content || %{}
     stored = Projection.read_blocks(content)
 
-    case Map.get(Envelope.render(paper, schema, CallerContext.anonymous()), "blocks") do
+    case rendered["blocks"] do
       blocks when is_list(blocks) and is_list(stored) ->
         cond do
           not Enum.all?(blocks, &typed?/1) ->
@@ -99,14 +116,11 @@ defmodule Barkpark.Content.Papers.BpmlView do
                 dataset
               )
 
-            {:blocks, resolved, Content.Papers.anonymous_content(paper, schema)}
+            {:blocks, resolved, Map.take(rendered, Map.keys(content))}
         end
 
-      _no_blocks_shown ->
-        case Content.Papers.reader_source(paper, dataset, scope) do
-          {:blocks, _blocks} -> {:error, :redacted_source}
-          other -> other
-        end
+      _ ->
+        :no_blocks
     end
   end
 
@@ -134,7 +148,11 @@ defmodule Barkpark.Content.Papers.BpmlView do
   """
   @spec print(Document.t(), String.t()) :: {:ok, String.t()} | {:refused, map()}
   def print(%Document{} = paper, dataset) do
-    case of(paper, dataset, [], :published) do
+    print_view(paper, of(paper, dataset, [], :published))
+  end
+
+  defp print_view(paper, view) do
+    case view do
       {:blocks, blocks, fields} ->
         with {:ok, bpml, _pulled} <- printed(paper, blocks, fields), do: {:ok, bpml}
 
@@ -144,11 +162,54 @@ defmodule Barkpark.Content.Papers.BpmlView do
   end
 
   @doc """
+  Fingerprint the JSON read's already redacted envelope. Return the exact
+  resolved blocks, title and op revision used for the proof alongside it.
+  No schema, caller or bound value is looked up again for the fingerprint.
+  """
+  def json_anchor(%Document{} = paper, rendered, perspective, mode) do
+    with {:ok, rev} <- Content.Papers.op_rev(paper),
+         true <- rendered["rev"] === paper.content["rev"],
+         {:blocks, blocks, fields} <- projected_view(paper, rendered, paper.dataset, perspective),
+         title = title(paper, blocks, fields),
+         true <- Map.has_key?(rendered, "title") or is_nil(title),
+         {:ok, bytes} <- view_bytes(paper, {:blocks, blocks, fields}, mode) do
+      result = Map.merge(rendered, %{"blocks" => blocks, "rev" => rev, "title" => title})
+      {:ok, result, hash(bytes)}
+    else
+      _ -> :no_anchor
+    end
+  end
+
+  # A native editor reads the JSON blocks themselves, including forms that
+  # have no BPML spelling. Bind only what that response shows, with a distinct
+  # encoding from BPML, and include the tenant, document and op revision.
+  defp view_bytes(paper, {:blocks, blocks, fields}, :blocks) do
+    labels = Map.take(fields, ~w(description tags))
+
+    identity =
+      {paper.workspace_id, paper.project_id, paper.dataset, paper.doc_id, paper.content["rev"]}
+
+    data = {:paper_blocks_v1, identity, title(paper, blocks, fields), labels, blocks}
+    {:ok, :erlang.term_to_binary(data, [:deterministic])}
+  end
+
+  defp view_bytes(_paper, other, :blocks), do: {:refused, refusal(other)}
+  defp view_bytes(paper, projection, :bpml), do: print_view(paper, projection)
+
+  defp block_view?(paper, projection, view) do
+    with {:ok, bytes} <- view_bytes(paper, projection, :blocks) do
+      hash(bytes) == view
+    else
+      _ -> false
+    end
+  end
+
+  @doc """
   The fingerprint of a pull's bytes (sha256, lowercase hex). The pull answers
   it in `x-bpml-view`; a push that carries it back is refused (412) when the
   row's view prints differently now, at any rev.
   """
-  @spec hash(String.t()) :: String.t()
+  @spec hash(binary()) :: String.t()
   def hash(bytes) when is_binary(bytes),
     do: :crypto.hash(:sha256, bytes) |> Base.encode16(case: :lower)
 
@@ -277,6 +338,10 @@ defmodule Barkpark.Content.Papers.BpmlView do
 
   defp native_target(_stored, target, nil), do: {:ok, target}
 
+  defp native_target(stored, target, {:blocks, shown}) do
+    with :ok <- WriteWall.check(stored, shown, target, format: :blocks), do: {:ok, target}
+  end
+
   defp native_target(stored, target, pulled) do
     with :ok <- WriteWall.check(stored, pulled, target), do: {:ok, target}
   end
@@ -301,13 +366,28 @@ defmodule Barkpark.Content.Papers.BpmlView do
     end
   end
 
-  defp target_view(paper, view, _copy, _reader) do
-    with {:ok, _, fields, pulled} <- verified_view(paper, paper.dataset, view),
-         do: {:ok, fields, pulled}
+  defp target_view(paper, view, copy, _reader) do
+    projection = of(paper, paper.dataset, [], :published)
+
+    # This anchor is for revision-fenced native block operations only.
+    if not is_nil(copy["ifRev"]) and Map.drop(copy, ~w(ifRev bpmlView blocks)) == %{} and
+         block_view?(paper, projection, view) do
+      {:blocks, shown, fields} = projection
+      {:ok, fields, {:blocks, shown}}
+    else
+      case verify_print(paper, projection, view) do
+        {:ok, _, fields, pulled} -> {:ok, fields, pulled}
+        {:refused, %{code: "bpml_unprintable"}} -> WriteWall.stale_view()
+        other -> other
+      end
+    end
   end
 
-  defp verified_view(paper, dataset, view) do
-    with {:blocks, shown, fields} <- of(paper, dataset, [], :published),
+  defp verified_view(paper, dataset, view),
+    do: verify_print(paper, of(paper, dataset, [], :published), view)
+
+  defp verify_print(paper, projection, view) do
+    with {:blocks, shown, fields} <- projection,
          {:ok, bpml, pulled} <- printed(paper, shown, fields),
          :ok <- WriteWall.same_view(hash(bpml), view) do
       {:ok, shown, fields, pulled}
@@ -458,14 +538,16 @@ defmodule Barkpark.Content.Papers.BpmlView do
   @doc """
   A batch receipt carries no content. Only extend a read whose fingerprint
   and revision the write wall verified before applying the ops. A batch
-  with no fingerprint may preserve unprintable blocks. A supplied view
-  still requires a printable result even when the revision was omitted.
+  with no fingerprint may preserve unprintable blocks. A BPML view
+  requires a printable result. A native block read keeps its own format.
+  If the input view changes before the receipt is printed, the batch
+  commits without a fingerprint and the caller must pull again.
   """
-  def batch_check(ref, opts) do
+  def batch_check(ref, opts, original) do
     cond do
       is_nil(opts[:bpml_view]) -> saved_check(ref, :row_only)
       is_nil(opts[:if_rev]) -> saved_check(ref, :validate_only)
-      true -> saved_check(ref)
+      true -> saved_check(ref, {:batch, original, opts[:bpml_view]})
     end
   end
 
@@ -490,20 +572,58 @@ defmodule Barkpark.Content.Papers.BpmlView do
         )
 
       case Content.get_paper(row.doc_id, row.dataset, scope) do
-        %Document{rev: rev} when rev == row.rev and mode == :row_only ->
-          :ok
-
         %Document{rev: rev} = saved when rev == row.rev ->
-          case print(saved, saved.dataset) do
-            {:ok, _} when mode == :validate_only -> :ok
-            result -> answer(ref, result)
-          end
+          saved_answer(ref, saved, mode)
 
         %Document{} ->
           {:error, :precondition_failed}
 
         nil ->
           {:error, {:view_refused, refusal({:error, :not_found})}}
+      end
+    end
+  end
+
+  defp saved_answer(_ref, _saved, :row_only), do: :ok
+
+  defp saved_answer(ref, saved, mode) when mode in [:return_view, :validate_only] do
+    case print(saved, saved.dataset) do
+      {:ok, _} when mode == :validate_only -> :ok
+      result -> answer(ref, result)
+    end
+  end
+
+  # A schema or referenced field can change without a paper revision.
+  # Recheck the verified input and print the result with ONE resolution of
+  # both policies. Drift means a fresh pull, not a failed save. A genuinely
+  # unprintable edit under the verified policy still rolls back.
+  defp saved_answer(ref, saved, {:batch, original, view}) do
+    with schema when not is_nil(schema) <-
+           Content.Papers.reader_schema(saved, "paper", saved.dataset),
+         visible =
+           BoundValues.visible_for_versions(
+             [saved, original],
+             CallerContext.anonymous(),
+             :published
+           ),
+         project = fn row ->
+           of_schema(row, schema, row.dataset, [], :published, visible: visible)
+         end,
+         before = project.(original),
+         {:ok, mode} <- verified_mode(original, before, view) do
+      answer(ref, view_bytes(saved, project.(saved), mode))
+    else
+      _ -> :ok
+    end
+  end
+
+  defp verified_mode(original, projection, view) do
+    if block_view?(original, projection, view) do
+      {:ok, :blocks}
+    else
+      with {:ok, bpml} <- print_view(original, projection),
+           :ok <- WriteWall.same_view(hash(bpml), view) do
+        {:ok, :bpml}
       end
     end
   end

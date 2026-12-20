@@ -48,10 +48,10 @@ defmodule BarkparkWeb.PaperOpsController do
   that already depends on the bare atom.
 
   Success returns `slug`, `opCount`, `rev`, `blockIds` and `bpmlView`. Send the
-  returned `rev` as `ifRev` and `bpmlView` unchanged on the next edit. A
-  batch without a verified fingerprint returns a null view. Pull again
-  before editing stored blocks. Retries must repeat the original proof to
-  receive the original fingerprint.
+  returned `rev` as `ifRev` and `bpmlView` unchanged on the next edit.
+  Missing proof or a change to the input view during the batch returns
+  a null view. Pull again before editing stored blocks. Retries must repeat
+  the original proof to receive the original fingerprint.
   A replacement or removal without a current fingerprint returns 412
   `precondition_failed`. Editing hidden content with a current fingerprint
   returns 422 `bpml_unshown`.

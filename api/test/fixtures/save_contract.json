@@ -205,7 +205,7 @@
     },
     "pull": {
       "bpml": "<paper slug=\"copy\" title=\"copy\">\n  <meta>\n    <description>A synthetic paper for the copy save contract.</description>\n    <tag tag=\"copy-first\" strength=\"99\">Named fixture tag 'copy-first' — exercises the dual-shape tag readers.</tag>\n    <tag tag=\"copy-second\" strength=\"98\">Named fixture tag 'copy-second' — exercises the dual-shape tag readers.</tag>\n  </meta>\n  <p id=\"p1\">Before</p>\n</paper>\n",
-      "path": "/papers/copy/source?format=bpml",
+      "path": "/w/default/p/default/papers/copy/source?format=bpml",
       "rev": "7",
       "view": "a08ce1901c0c651062990cc7cadb8eb696a66e3cd1d210ddb3b6590f210c0869"
     },
@@ -341,7 +341,7 @@
     },
     "pull": {
       "bpml": "<paper slug=\"cli-ops\" title=\"cli-ops\">\n  <meta>\n    <description>A synthetic paper for the cli-ops save contract.</description>\n    <tag tag=\"cli-ops-first\" strength=\"99\">Named fixture tag 'cli-ops-first' — exercises the dual-shape tag readers.</tag>\n    <tag tag=\"cli-ops-second\" strength=\"98\">Named fixture tag 'cli-ops-second' — exercises the dual-shape tag readers.</tag>\n  </meta>\n  <p id=\"p1\">Before</p>\n  <p id=\"p2\">Before</p>\n</paper>\n",
-      "path": "/papers/cli-ops/source?format=bpml",
+      "path": "/w/default/p/default/papers/cli-ops/source?format=bpml",
       "rev": "7",
       "view": "08e7afc96f2a6cbf5adebfcd10d4867c2299ac7149476b5ff84815c8928f67e2"
     },
@@ -1067,7 +1067,7 @@
     },
     "pull": {
       "bpml": "<paper slug=\"member\" title=\"member\">\n  <meta>\n    <description>A synthetic paper for the member save contract.</description>\n    <tag tag=\"member-first\" strength=\"99\">Named fixture tag 'member-first' — exercises the dual-shape tag readers.</tag>\n    <tag tag=\"member-second\" strength=\"98\">Named fixture tag 'member-second' — exercises the dual-shape tag readers.</tag>\n  </meta>\n  <p id=\"p1\">Before</p>\n  <p id=\"p2\">Before</p>\n</paper>\n",
-      "path": "/papers/member/source?format=bpml",
+      "path": "/w/default/p/default/papers/member/source?format=bpml",
       "rev": "7",
       "view": "5762691e0c59bec372f61e9fd543c0e3fe495c16fb9c7fdf5d6deec02e3fd52f"
     },

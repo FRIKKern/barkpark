@@ -26,7 +26,9 @@ defmodule Barkpark.Content.Papers.SavedCheck do
   @doc """
   A block-op batch's persist (`{:ok, receipt, effects}` or `{:error, _}`) of
   the row `doc`, run with the check before it commits. The check is handed
-  the saved row, or `doc` itself when the batch wrote nothing. The
+  the saved row, or `doc` itself when the batch wrote nothing. A batch
+  with `bpml_receipt:` builds its check here so it can compare the original
+  row and the saved row under the same visibility rules. The
   transaction owns the deferred broadcast queue
   (`Broadcast.with_deferred_queue/1`), so anything the persist queues is sent
   on commit and dropped on a refusal.
@@ -34,7 +36,13 @@ defmodule Barkpark.Content.Papers.SavedCheck do
   @spec batch(keyword(), Document.t(), (-> {:ok, term(), term()} | {:error, term()})) ::
           {:ok, term(), term()} | {:error, term()}
   def batch(opts, %Document{} = doc, persist) when is_function(persist, 0) do
-    case Keyword.get(opts, :before_commit) do
+    check =
+      case opts[:bpml_receipt] do
+        nil -> opts[:before_commit]
+        ref -> BpmlView.batch_check(ref, opts, doc)
+      end
+
+    case check do
       nil ->
         persist.()
 
@@ -71,7 +79,7 @@ defmodule Barkpark.Content.Papers.SavedCheck do
 
       {:ok, view} ->
         ref = make_ref()
-        check = BpmlView.batch_check(ref, opts)
+        check = BpmlView.batch_check(ref, opts, doc)
 
         with :ok <- run([before_commit: check], saved_row(effects, doc)) do
           case BpmlView.checked_hash(ref) do

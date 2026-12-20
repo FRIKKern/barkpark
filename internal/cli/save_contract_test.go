@@ -19,7 +19,7 @@ import (
 )
 
 // Captured by BarkparkWeb.Contract.SaveContractTest. Review the wire diff before repinning.
-const saveContractSHA = "aa9ebba038ea2da78fe81275eafe365e16a71005da711a68425a54f8f92ee16e"
+const saveContractSHA = "c3e8462e95a8b35a477e7b3b118d3b238bd56385fd3ecb653f24900f1c81206c"
 
 type savePull struct{ Path, BPML, Rev, View string }
 
@@ -98,6 +98,7 @@ func TestSaveContract(t *testing.T) {
 	}))
 	defer server.Close()
 	dir, g := paperTestEnv(t, server.URL)
+	g.workspace, g.project = "default", "default"
 	g.token = "synthetic"
 	var stderr bytes.Buffer
 	out := newWriter(io.Discard, &stderr)

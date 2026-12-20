@@ -1704,6 +1704,7 @@ func usagePaper(out *writer, toStdout bool) {
 	p("verbs:")
 	p("  view <slug>      render a paper to the terminal (the CLI counterpart")
 	p("                   to opening it in the browser)")
+	p("  pull <slug> --blocks  read JSON and its ops fingerprint without changing files")
 	p("  capture <url>    capture immutable CLI, task-board, and TUI readers")
 	p("  export <slug>    print the paper as a publish-ready JSON payload on")
 	p("                   stdout (--out <path> to a file) — the retrieval half")
