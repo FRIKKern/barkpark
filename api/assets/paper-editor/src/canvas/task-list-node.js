@@ -47,6 +47,7 @@
 // So __tasklist.test.mjs imports run-convert.js (which names only the "bpTaskList"
 // TYPE, never this NodeView) without a browser.
 
+import { trackNodeInput } from "./node-input.js";
 import { Node, mergeAttributes } from "@tiptap/core";
 import { DEBOUNCE_MS, configControlHidden } from "../contract.js";
 import { wireAtomAccessibility, readerPaintClass } from "./embed-node.js";
@@ -414,6 +415,7 @@ export const TaskList = Node.create({
       queryInput.addEventListener("input", syncChrome);
       titleInput.addEventListener("input", scheduleTitleWrite);
       titleInput.addEventListener("input", syncChrome);
+      trackNodeInput(dom, () => queryTimer != null || titleTimer != null);
       dom.addEventListener("bp-flush-node", flushWrites);
 
       return {

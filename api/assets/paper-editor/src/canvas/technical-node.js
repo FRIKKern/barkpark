@@ -47,6 +47,7 @@
 // lazily inside addNodeView, which never runs in the pure-Node smoke harness. So
 // __smoke.mjs can import run-convert.js (which references the TYPES only) headless.
 
+import { trackNodeInput } from "./node-input.js";
 import { Node, mergeAttributes } from "@tiptap/core";
 import { DEBOUNCE_MS } from "../contract.js";
 import { wireAtomAccessibility, readerPaintClass } from "./embed-node.js";
@@ -409,6 +410,7 @@ function createTechnicalNode(bpType) {
         area.addEventListener("focus", fitArea);
         for (const { input } of metaInputs)
           input.addEventListener("input", scheduleWrite);
+        trackNodeInput(dom, () => writeTimer != null || nativeInline?.pending());
         dom.addEventListener("bp-flush-node", flushPending);
 
         return {

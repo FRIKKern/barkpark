@@ -81,6 +81,7 @@
 // So __smoke.mjs can import run-convert.js (which references the callout TYPE
 // only, never the NodeView) without a browser.
 
+import { trackNodeInput } from "./node-input.js";
 import { Node, mergeAttributes } from "@tiptap/core";
 import { t } from "../i18n.js";
 
@@ -384,6 +385,7 @@ export const Callout = Node.create({
       titleEl.addEventListener("keydown", onKeydown);
       titleEl.addEventListener("compositionstart", onCompositionStart);
       titleEl.addEventListener("compositionend", onCompositionEnd);
+      trackNodeInput(dom, () => dirty);
       dom.addEventListener("bp-flush-node", commitTitle);
 
       // Paint the chrome from the node's current attrs. Re-run on every update()

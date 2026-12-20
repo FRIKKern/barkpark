@@ -1,5 +1,6 @@
 // embed-node.js — stable public facade plus the Fleet node view.
 
+import { trackNodeInput } from "./node-input.js";
 import { Node, mergeAttributes } from "@tiptap/core";
 import { isStatsType, wireStatsInline } from "./stats-inline.js";
 import { wireCardsInline } from "./cards-inline.js";
@@ -209,6 +210,7 @@ export const Fleet = Node.create({
         if (nativeInline) nativeInline.flush();
         if (fleetEditor) fleetEditor.flush();
       };
+      trackNodeInput(dom, () => nativeInline?.pending() || fleetEditor?.pending());
       dom.addEventListener("bp-flush-node", flushFleetEditor);
 
       // pdd-t12c: keyboard + screen-reader parity — a tab stop with the fleet block's

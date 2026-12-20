@@ -275,6 +275,7 @@ function buildDatumGrid(initialBlock, { onEdit, isEditable }) {
       }
       paint(block || {}, true);
     },
+    pending: () => pendingCommit != null,
     flush: () => {
       flushPending();
     },
@@ -374,6 +375,7 @@ export function buildFleetEditor(initialBlock, { onEdit, isEditable }) {
       paint(block || {});
       if (datumGrid) datumGrid.refresh(block || {});
     },
+    pending: () => textTimer != null || datumGrid?.pending(),
     flush: () => {
       if (datumGrid) datumGrid.flush();
       if (!textTimer) return;

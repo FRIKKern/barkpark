@@ -25,7 +25,7 @@ const DEFINITIONS = [
   {"key":"instance:method:_cancelResumeFocus","owner":"canvas-focus.js","exportSymbol":"_cancelResumeFocus","static":false,"kind":"method","name":"_cancelResumeFocus","async":false,"runtimeLength":0,"header":"_cancelResumeFocus() ","bodySha256":"cbb1a9f509c8e7b5e8d385363e88d64cd33e0a95cb3d929cf6d5989cfb2fa26e","wrapper":"  _cancelResumeFocus() { return focusMethods._cancelResumeFocus.call(this, ...arguments); }","wrapperSha256":"a52c045dfd9d5baf9e73d5b0c63b83a9fa73dfb0428eacbb0842ad598b3425a5"},
   {"key":"instance:method:_clearResumeFocusIntent","owner":"canvas-focus.js","exportSymbol":"_clearResumeFocusIntent","static":false,"kind":"method","name":"_clearResumeFocusIntent","async":false,"runtimeLength":0,"header":"_clearResumeFocusIntent() ","bodySha256":"aecd510a052e1320055ac62fe25da3d267b9b230764b74202aeaa2dfca54233e","wrapper":"  _clearResumeFocusIntent() { return focusMethods._clearResumeFocusIntent.call(this, ...arguments); }","wrapperSha256":"423ae30ecdc96cae086a4f18204bea8821daa535e3ae9cb949b946f391997374"},
   {"key":"instance:method:_teardownDisconnected","owner":"canvas-lifecycle.js","exportSymbol":"_teardownDisconnected","static":false,"kind":"method","name":"_teardownDisconnected","async":false,"runtimeLength":0,"header":"_teardownDisconnected() ","bodySha256":"1fd6beccb446936d6dcab159c5dc22d88afbb18bbdd3f694510e4ced986199be","wrapper":"  _teardownDisconnected() { return lifecycleMethods._teardownDisconnected.call(this, ...arguments); }","wrapperSha256":"74e085c3f069c6598ba3b51b8a0bebcdea134c0b6a8b8ce5f1606e45f1c58f23"},
-  {"key":"instance:method:flushPendingChanges","owner":"canvas-ops.js","exportSymbol":"flushPendingChanges","static":false,"kind":"method","name":"flushPendingChanges","async":false,"runtimeLength":0,"header":"flushPendingChanges() ","bodySha256":"0b2ff0feebd0d8cdd10b7ff34c602d44435c363efe81916ddec8661bc0fddb48","wrapper":"  flushPendingChanges() { return opsMethods.flushPendingChanges.call(this, ...arguments); }","wrapperSha256":"21ab1291fc9f34dc4f0302cda6064ab07e5a5ae39c505ee6fa61cfe05ca055b9"},
+  {"key":"instance:method:flushPendingChanges","owner":"canvas-ops.js","exportSymbol":"flushPendingChanges","static":false,"kind":"method","name":"flushPendingChanges","async":false,"runtimeLength":0,"header":"flushPendingChanges() ","bodySha256":"019069da083ea26441f30073bea060d03bfe8277d90b10a2cdb74da1a613b756","wrapper":"  flushPendingChanges() { return opsMethods.flushPendingChanges.call(this, ...arguments); }","wrapperSha256":"21ab1291fc9f34dc4f0302cda6064ab07e5a5ae39c505ee6fa61cfe05ca055b9"},
   {"key":"instance:method:setRemoteSelections","owner":"index.js","exportSymbol":null,"static":false,"kind":"method","name":"setRemoteSelections","async":false,"runtimeLength":1,"header":"setRemoteSelections(list) ","bodySha256":"e8c78a82fa4711130cef006e93599d67b8516dda46c79c81366a2757ed0cfc06","wrapper":null,"wrapperSha256":null},
   {"key":"instance:method:setCommentRanges","owner":"index.js","exportSymbol":null,"static":false,"kind":"method","name":"setCommentRanges","async":false,"runtimeLength":1,"header":"setCommentRanges(list) ","bodySha256":"1999727af5121a4b75644a6c9d4949e13bd706a6427e8ff7c70ae3022ec71b53","wrapper":null,"wrapperSha256":null},
   {"key":"instance:method:commentRanges","owner":"index.js","exportSymbol":null,"static":false,"kind":"method","name":"commentRanges","async":false,"runtimeLength":0,"header":"commentRanges() ","bodySha256":"8cc58433df1ca0de7b6f389b6bd6aacf1efaba0de864c983aa2a08079fda2e9a","wrapper":null,"wrapperSha256":null},
@@ -175,11 +175,11 @@ const DEFINITIONS = [
   {"key":"instance:get:sourceMode","owner":"index.js","exportSymbol":null,"static":false,"kind":"get","name":"sourceMode","async":false,"runtimeLength":0,"header":"get sourceMode() ","bodySha256":"82883b78df8b222cb51a589e13409797fd8f113275d0981e5540f0c18e43ba85","wrapper":null,"wrapperSha256":null},
   {"key":"instance:method:_sizeSourceTextarea","owner":"index.js","exportSymbol":null,"static":false,"kind":"method","name":"_sizeSourceTextarea","async":false,"runtimeLength":0,"header":"_sizeSourceTextarea() ","bodySha256":"6f4699af44cae54f1cbb63b881b5db22f1bcdfe0baaa94ae04fe403f269e881a","wrapper":null,"wrapperSha256":null},
   {"key":"instance:method:_teardownSourceEl","owner":"index.js","exportSymbol":null,"static":false,"kind":"method","name":"_teardownSourceEl","async":false,"runtimeLength":0,"header":"_teardownSourceEl() ","bodySha256":"c56c77f4664fae69330ff65ff79c789f0ac9fdc70a6867fd4dbfb8da156aa41b","wrapper":null,"wrapperSha256":null},
-  {"key":"instance:method:applyServerBlocksIfIdle","owner":"canvas-server.js","exportSymbol":"applyServerBlocksIfIdle","static":false,"kind":"method","name":"applyServerBlocksIfIdle","async":false,"runtimeLength":1,"header":"applyServerBlocksIfIdle(blocks) ","bodySha256":"d198d10e33180172c67a7727279bd1332349035a9363b14b4633007901a8680f","wrapper":"  applyServerBlocksIfIdle(blocks) { return serverMethods.applyServerBlocksIfIdle.call(this, ...arguments); }","wrapperSha256":"f7ebe29c451573d509e111fa9a2630d19ff388bea335e7955b7fa0ea05c37b93"},
+  {"key":"instance:method:applyServerBlocksIfIdle","owner":"canvas-server.js","exportSymbol":"applyServerBlocksIfIdle","static":false,"kind":"method","name":"applyServerBlocksIfIdle","async":false,"runtimeLength":1,"header":"applyServerBlocksIfIdle(blocks) ","bodySha256":"83f2ee3716c72abc1fb9c2cc7b29f25ce61b8bf7ac7873531e61290d5151f36c","wrapper":"  applyServerBlocksIfIdle(blocks) { return serverMethods.applyServerBlocksIfIdle.call(this, ...arguments); }","wrapperSha256":"f7ebe29c451573d509e111fa9a2630d19ff388bea335e7955b7fa0ea05c37b93"},
   {"key":"instance:method:applyServerBlocks","owner":"canvas-server.js","exportSymbol":"applyServerBlocks","static":false,"kind":"method","name":"applyServerBlocks","async":false,"runtimeLength":1,"header":"applyServerBlocks(blocks, echoMeta = null) ","bodySha256":"0f97d3857cd754bce507c72f9c3ea2f862d3678faa6ee2c537211cb1859fdcfc","wrapper":"  applyServerBlocks(blocks, echoMeta = null) { return serverMethods.applyServerBlocks.call(this, ...arguments); }","wrapperSha256":"bb33b08625189229a8e1b548d92004b93ce2dd2035fe88418a95a4158027101d"},
   {"key":"instance:method:_stampOwnEchoIds","owner":"canvas-server.js","exportSymbol":"_stampOwnEchoIds","static":false,"kind":"method","name":"_stampOwnEchoIds","async":false,"runtimeLength":2,"header":"_stampOwnEchoIds(idWrites, serverBlocks) ","bodySha256":"fb366a96e4dd8197997c94ca1e85f8093c9d1d8a1b55503798712d265194a4f4","wrapper":"  _stampOwnEchoIds(idWrites, serverBlocks) { return serverMethods._stampOwnEchoIds.call(this, ...arguments); }","wrapperSha256":"af328dd3ee6303ae6d7bf264c37929bb622357f0f6fb333f8b6df142fd82d779"},
   {"key":"instance:method:_stampMaterializedIds","owner":"canvas-server.js","exportSymbol":"_stampMaterializedIds","static":false,"kind":"method","name":"_stampMaterializedIds","async":false,"runtimeLength":2,"header":"_stampMaterializedIds(stableDoc, nextDoc, { dryRun = false } = {}) ","bodySha256":"b8436805fd32bb4fe9c0f6089c41d994b07c768882e939aa180d088b0eaf5e46","wrapper":"  _stampMaterializedIds(stableDoc, nextDoc, { dryRun = false } = {}) {\n    return serverMethods._stampMaterializedIds.call(this, ...arguments);\n  }","wrapperSha256":"10333542a6661252c3abfea99bc2c74443030e9633ea675a9d7813c33c1140c5"},
-  {"key":"instance:method:_isEditingNow","owner":"canvas-server.js","exportSymbol":"_isEditingNow","static":false,"kind":"method","name":"_isEditingNow","async":false,"runtimeLength":0,"header":"_isEditingNow() ","bodySha256":"e909d692d10442a5c611cd6fb24045157aa01dbbdbdea9353bb1ce8ebfde52d3","wrapper":"  _isEditingNow() { return serverMethods._isEditingNow.call(this, ...arguments); }","wrapperSha256":"d3510dd4747afc6e30edcef86fa734fd4ed74bb4264bb6a0df58c79f5d3e0779"},
+  {"key":"instance:method:_isEditingNow","owner":"canvas-server.js","exportSymbol":"_isEditingNow","static":false,"kind":"method","name":"_isEditingNow","async":false,"runtimeLength":0,"header":"_isEditingNow() ","bodySha256":"f0925d38d829131640691ab138d684c5fbc3ca4383b2ca78b1a02d1e6ffceff4","wrapper":"  _isEditingNow() { return serverMethods._isEditingNow.call(this, ...arguments); }","wrapperSha256":"d3510dd4747afc6e30edcef86fa734fd4ed74bb4264bb6a0df58c79f5d3e0779"},
   {"key":"instance:method:_applyExternalContent","owner":"canvas-server.js","exportSymbol":"_applyExternalContent","static":false,"kind":"method","name":"_applyExternalContent","async":false,"runtimeLength":1,"header":"_applyExternalContent(blocks) ","bodySha256":"24e00914b4c67c4ae98af6eccafa1c04dd29b29722e9f48ebe00213ec67f9438","wrapper":"  _applyExternalContent(blocks) { return serverMethods._applyExternalContent.call(this, ...arguments); }","wrapperSha256":"a02ef9acc359db9b6f2cd35229e60e7d4893ba375711a33306274c407230a712"},
   {"key":"instance:method:_captureCaret","owner":"canvas-focus.js","exportSymbol":"_captureCaret","static":false,"kind":"method","name":"_captureCaret","async":false,"runtimeLength":0,"header":"_captureCaret() ","bodySha256":"8dbbc21eed8abe28c8c25445664e2fc8877a3542c66e1e2b4e879f4b64e4b417","wrapper":"  _captureCaret() { return focusMethods._captureCaret.call(this, ...arguments); }","wrapperSha256":"e5ceeeba30eb13adec9dc16396c4f5768dc8214d4e075f12f90642e8e4418125"},
   {"key":"instance:method:_restoreCaret","owner":"canvas-focus.js","exportSymbol":"_restoreCaret","static":false,"kind":"method","name":"_restoreCaret","async":false,"runtimeLength":1,"header":"_restoreCaret(caret) ","bodySha256":"a110b677a2e2a551f8a4e6315b102823e89f4d26c48d0b077fd35f6cf0a5750f","wrapper":"  _restoreCaret(caret) { return focusMethods._restoreCaret.call(this, ...arguments); }","wrapperSha256":"e47cc8c70782a6786ac30f6a268c9d4e4d782f731e326bc8de5b46213ff880f0"},
@@ -201,7 +201,7 @@ const DEFINITIONS = [
   {"key":"instance:method:_caretBlockIndexes","owner":"canvas-server.js","exportSymbol":"_caretBlockIndexes","static":false,"kind":"method","name":"_caretBlockIndexes","async":false,"runtimeLength":0,"header":"_caretBlockIndexes() ","bodySha256":"2239aa41aa1ca6a75b7ac185e0fdcec046a25f4bbf021962a1decaff8d0191ad","wrapper":"  _caretBlockIndexes() { return serverMethods._caretBlockIndexes.call(this, ...arguments); }","wrapperSha256":"859dad9bcc95a420e3a47562517620ee445e1061ee61e6a510f5b3c100e0363c"},
   {"key":"instance:method:_reportHeld","owner":"canvas-server.js","exportSymbol":"_reportHeld","static":false,"kind":"method","name":"_reportHeld","async":false,"runtimeLength":1,"header":"_reportHeld(held) ","bodySha256":"de9c71b1020ebb97edee36bf8ab875c6ef9b8e1a9bc9ffa90116c63a181aad5d","wrapper":"  _reportHeld(held) { return serverMethods._reportHeld.call(this, ...arguments); }","wrapperSha256":"d0c1234cd6d91bb45a63bc30f676be3506b48284dc8179a7d5646660f58c07c7"},
   {"key":"instance:method:_queueServerBlocks","owner":"canvas-server.js","exportSymbol":"_queueServerBlocks","static":false,"kind":"method","name":"_queueServerBlocks","async":false,"runtimeLength":1,"header":"_queueServerBlocks(blocks) ","bodySha256":"4b718298158a020bad844f28b5b5cb9d1e9a7a201fe2811105161583819406a8","wrapper":"  _queueServerBlocks(blocks) { return serverMethods._queueServerBlocks.call(this, ...arguments); }","wrapperSha256":"824c2e8fe1d3b81ee7644041fcd05b94d2fd6ebd21256a611a16bb33a17c812e"},
-  {"key":"instance:method:_flushPendingServerBlocks","owner":"canvas-server.js","exportSymbol":"_flushPendingServerBlocks","static":false,"kind":"method","name":"_flushPendingServerBlocks","async":false,"runtimeLength":0,"header":"_flushPendingServerBlocks() ","bodySha256":"54d77091032ef332ec1c7f330b3d0c2e90c2c1e3a2908cccd6cf39d4816ff64b","wrapper":"  _flushPendingServerBlocks() { return serverMethods._flushPendingServerBlocks.call(this, ...arguments); }","wrapperSha256":"7adbb8f696d8c93d06c9992c1f9d2d471ef45d0c60022cfaceabe764a26e1b9d"},
+  {"key":"instance:method:_flushPendingServerBlocks","owner":"canvas-server.js","exportSymbol":"_flushPendingServerBlocks","static":false,"kind":"method","name":"_flushPendingServerBlocks","async":false,"runtimeLength":0,"header":"_flushPendingServerBlocks() ","bodySha256":"843478636aa2c470fd9433ee3cc78047e53ef99c7e46df011afb96ca7e5f669a","wrapper":"  _flushPendingServerBlocks() { return serverMethods._flushPendingServerBlocks.call(this, ...arguments); }","wrapperSha256":"7adbb8f696d8c93d06c9992c1f9d2d471ef45d0c60022cfaceabe764a26e1b9d"},
   {"key":"instance:method:_clearPendingServerBlocks","owner":"canvas-server.js","exportSymbol":"_clearPendingServerBlocks","static":false,"kind":"method","name":"_clearPendingServerBlocks","async":false,"runtimeLength":0,"header":"_clearPendingServerBlocks() ","bodySha256":"2a03c4e9a38090431fc24c046afa02c2cfb824aaaab308b59726b5a92ae3d092","wrapper":"  _clearPendingServerBlocks() { return serverMethods._clearPendingServerBlocks.call(this, ...arguments); }","wrapperSha256":"b51d6ead407d47ce11f639438d02dcb7368c00e490ebc0c641e1eb815a466023"},
   {"key":"instance:method:_upgradeProperty","owner":"canvas-lifecycle.js","exportSymbol":"_upgradeProperty","static":false,"kind":"method","name":"_upgradeProperty","async":false,"runtimeLength":1,"header":"_upgradeProperty(name) ","bodySha256":"53f95797fd38ffb28545ed62c83b0ee7cb9bafa0399117610c15e4faad606aa6","wrapper":"  _upgradeProperty(name) { return lifecycleMethods._upgradeProperty.call(this, ...arguments); }","wrapperSha256":"1879576a8add395c62754685e726910b5b877efb406ee71bb22fcd6aa8610c61"},
   {"key":"instance:set:blocks","owner":"canvas-lifecycle.js","exportSymbol":"setBlocks","static":false,"kind":"set","name":"blocks","async":false,"runtimeLength":1,"header":"set blocks(value) ","bodySha256":"66156814631626289d27b46e61491d19277b98b3103e9617d766d0ec28ccb494","wrapper":"  set blocks(value) { return lifecycleMethods.setBlocks.call(this, ...arguments); }","wrapperSha256":"80e756ed004ad133872b9721d9dbb03b646945ccaa0fff6bf6a910c54b5c8702"},
@@ -350,6 +350,7 @@ const IMPORTS = [
   {"consumer":"canvas-mount.js","source":"./wikilink-titles.js","kind":"named","imported":"wikilinkInfo","local":"wikilinkInfo"},
   {"consumer":"canvas-ops.js","source":"../contract.js","kind":"named","imported":"DEBOUNCE_MS","local":"DEBOUNCE_MS"},
   {"consumer":"canvas-ops.js","source":"./canvas-document.js","kind":"named","imported":"normalizeCanvasDoc","local":"normalizeCanvasDoc"},
+  {"consumer":"canvas-ops.js","source":"./node-input.js","kind":"named","imported":"flushNodeInputs","local":"flushNodeInputs"},
   {"consumer":"canvas-ops.js","source":"./run-convert.js","kind":"named","imported":"docToBlocks","local":"docToBlocks"},
   {"consumer":"canvas-ops.js","source":"./run-convert.js","kind":"named","imported":"hasOverlappingOps","local":"hasOverlappingOps"},
   {"consumer":"canvas-ops.js","source":"./run-convert.js","kind":"named","imported":"opsRebaseSafe","local":"opsRebaseSafe"},
@@ -357,6 +358,7 @@ const IMPORTS = [
   {"consumer":"canvas-ops.js","source":"./source-realign.js","kind":"named","imported":"deepCloneBlocks","local":"deepCloneBlocks"},
   {"consumer":"canvas-server.js","source":"./canvas-document.js","kind":"named","imported":"normalizeCanvasDoc","local":"normalizeCanvasDoc"},
   {"consumer":"canvas-server.js","source":"./canvas-document.js","kind":"named","imported":"replaceTopNode","local":"replaceTopNode"},
+  {"consumer":"canvas-server.js","source":"./node-input.js","kind":"named","imported":"flushNodeInputs","local":"flushNodeInputs"},
   {"consumer":"canvas-server.js","source":"./run-convert.js","kind":"named","imported":"nodeContentEqual","local":"nodeContentEqual"},
   {"consumer":"canvas-server.js","source":"./run-convert.js","kind":"named","imported":"withObjectOverrides","local":"withObjectOverrides"},
   {"consumer":"canvas-server.js","source":"./source-realign.js","kind":"named","imported":"deepCloneBlocks","local":"deepCloneBlocks"},
@@ -510,16 +512,16 @@ const FILES = {
     "6f259c1e4410ec208a3c8190e9092a517fa1fe975d933da49ba8c0cd6c65d994"
   ],
   "canvas-ops.js": [
-    473,
-    "e65892d03148afe4b243e9d6113f290966dfb708fae1ad481e83268fe8476df9"
+    475,
+    "66787f6f2b9c76d8dce19ef127be3f1d6bf0d51324f13296891ea4292eac8cc6"
   ],
   "canvas-document.js": [
     325,
     "5848d528e3eef157db0bbaa5079af8fb35592755ef2de1144089ab06c8d1307a"
   ],
   "canvas-server.js": [
-    658,
-    "a4ca655d062938ae084307d78c844661fb5575a18ad4e19cc01e84126effacaa"
+    661,
+    "aaabb29572c2aadb3129d0c0e69ac1a3600621515041aeaefa39be3aca402f54"
   ],
   "index.js": [
     724,
@@ -569,7 +571,7 @@ const COMMENT_OWNERS = {
 assert.equal(DEFINITIONS.length, 203, "all class definitions are specified");
 assert.equal(DEFINITIONS.filter((row) => row.exportSymbol).length, 77, "all newly moved definitions are specified");
 assert.equal(DEFINITIONS.filter((row) => row.bodySha256).length, 200, "every non-field body is hash-locked");
-assert.equal(IMPORTS.length, 170, "complete lexical import closure is specified");
+assert.equal(IMPORTS.length, 172, "complete lexical import closure is specified");
 assert.equal(EXPORTS.length, 85, "complete leaf export surface is specified");
 assert.deepEqual(COMMENTS, { count: 1168, multisetSha256: "549101f48981bcc48cc0b725bb705bf5f44713d1a7469b9cb4e0fa1d847ca236" });
 
@@ -675,7 +677,7 @@ const parseImports = (owner, text) => {
 const importKey = (row) => [row.consumer, row.source, row.kind, row.imported, row.local].join("\0");
 const actualImports = [...texts].flatMap(([name, text]) => parseImports(name, text)).sort((a, b) => importKey(a).localeCompare(importKey(b)));
 const expectedImports = [...IMPORTS].sort((a, b) => importKey(a).localeCompare(importKey(b)));
-assert.deepEqual(actualImports, expectedImports, "all 170 exact imports/reexports and aliases match");
+assert.deepEqual(actualImports, expectedImports, "all 172 exact imports/reexports and aliases match");
 
 const internalNames = new Set(Object.keys(FILES));
 const actualEdges = actualImports.flatMap((row) => {
@@ -773,4 +775,4 @@ const memberNames = [...new Set(sourceMembers([elementClassBody(texts.get("index
 assert.equal(memberNames.length, 206, "final canvas source-member census");
 assert.equal(sha(memberNames.join("\n") + "\n"), "805f20b09124db41e8cc38c3920042ee6247548ca827b353a23989794996b764");
 dom.window.close();
-console.log("canvas endstate boundary: 203 definitions, 170 imports, 85 exports, 1168 comments and 12 source leaves passed");
+console.log("canvas endstate boundary: 203 definitions, 172 imports, 85 exports, 1168 comments and 12 source leaves passed");

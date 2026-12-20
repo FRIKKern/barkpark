@@ -56,6 +56,7 @@
 // run-convert.js (which references the bpSection TYPE only, never the NodeView)
 // without a browser.
 
+import { trackNodeInput } from "./node-input.js";
 import { Node, mergeAttributes } from "@tiptap/core";
 import { Plugin } from "@tiptap/pm/state";
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
@@ -509,6 +510,7 @@ export const Section = Node.create({
         commitTitleWrite();
       };
       titleEl.addEventListener("input", scheduleWrite);
+      trackNodeInput(dom, () => writeTimer != null);
       dom.addEventListener("bp-flush-node", flushTitleWrite);
 
       // ── STEP-2: write node.attrs.layout via the SAME re-entrancy-guarded

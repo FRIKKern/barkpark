@@ -17,6 +17,7 @@
 // DOM-aware (the NodeView builds real DOM) but the Node SCHEMA object loads in plain Node
 // (`document` is touched only inside addNodeView).
 
+import { trackNodeInput } from "./node-input.js";
 import { Node, mergeAttributes } from "@tiptap/core";
 import { BP_SECTION_CONTENT } from "./section-node.js";
 import { t } from "../i18n.js";
@@ -195,6 +196,7 @@ export const Expandable = Node.create({
       summaryEl.addEventListener("blur", onBlur);
       summaryEl.addEventListener("keydown", onKeydown);
       summaryEl.addEventListener("input", onInput);
+      trackNodeInput(dom, () => dirty);
       dom.addEventListener("bp-flush-node", flushWrite);
 
       paint(node);

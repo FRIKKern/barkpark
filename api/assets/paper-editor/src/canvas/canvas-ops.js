@@ -1,3 +1,4 @@
+import { flushNodeInputs } from "./node-input.js";
 import { DEBOUNCE_MS } from "../contract.js";
 import { normalizeCanvasDoc } from "./canvas-document.js";
 
@@ -71,6 +72,7 @@ function flushPendingChanges() {
     return md === this._sourceOriginalMd ? false : this._commitSource(md);
   }
 
+  flushNodeInputs(this);
   this._readDomTyping();
 
   // Mid-composition, the text committed around the composing run (see _committedDoc).

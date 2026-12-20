@@ -1,5 +1,6 @@
 // Shared field reader, label, scope and native-control node-view implementation.
 
+import { trackNodeInput } from "./node-input.js";
 import { mountFieldBinding } from "./field-binding.js";
 import { DEBOUNCE_MS } from "../contract.js";
 import { FIELD_SETTINGS_TYPES, buildFieldSettings } from "./field-settings.js";
@@ -372,6 +373,7 @@ export function buildNativeFieldNodeView({ node, editor, getPos, fieldType }) {
   // so an external attr change (an echo, an undo) reflects. Guard against
   // clobbering the field the user is actively editing (don't reset mid-edit) by
   // only writing when the incoming value differs.
+  let writeTimer = null;
   const paint = (n) => {
     const value = n.attrs && n.attrs.value;
     const editable = editor.isEditable;
@@ -386,7 +388,7 @@ export function buildNativeFieldNodeView({ node, editor, getPos, fieldType }) {
         paintUnit(n.attrs.unit);
       }
       const str = value == null ? "" : String(value);
-      if (control.value !== str) control.value = str;
+      if (writeTimer == null && control.value !== str) control.value = str;
       // select / color / datetime / text / string controls: lock when read-only.
       if (control.tagName === "SELECT") {
         control.disabled = !editable;
@@ -440,7 +442,6 @@ export function buildNativeFieldNodeView({ node, editor, getPos, fieldType }) {
   // node stays the same atom in the same place), so onUpdate → run-convert emits
   // a single patch-block carrying the new value. The debounce mirrors the
   // editor's DEBOUNCE_MS so a burst of keystrokes coalesces into one attr write.
-  let writeTimer = null;
   const commitNow = () => {
     if (typeof getPos !== "function") return;
     const pos = getPos();
@@ -491,6 +492,7 @@ export function buildNativeFieldNodeView({ node, editor, getPos, fieldType }) {
   // `input` (debounced); boolean/select/datetime/color/number on `change`.
   const eventName = DEBOUNCED_FIELD_TYPES.has(fieldType) ? "input" : "change";
   control.addEventListener(eventName, scheduleWrite);
+  trackNodeInput(dom, () => label.pending() || writeTimer != null);
   dom.addEventListener("bp-flush-node", flushPending);
 
   return {
@@ -572,7 +574,9 @@ export function mountFieldLabel(labelEl, { editor, getPos, onName }) {
     }
   };
   const commit = () => {
-    if (timer) { clearTimeout(timer); timer = null; }
+    if (timer == null) return;
+    clearTimeout(timer);
+    timer = null;
     if (!editable() || typeof getPos !== "function") return;
     const pos = getPos();
     if (pos == null) return;
@@ -604,11 +608,12 @@ export function mountFieldLabel(labelEl, { editor, getPos, onName }) {
     paint(n) {
       sync();
       const next = (n.attrs && n.attrs.label) || "";
-      if (labelEl.ownerDocument.activeElement !== labelEl && labelEl.textContent !== next) {
+      if (timer == null && labelEl.textContent !== next) {
         labelEl.textContent = next;
       }
       name();
     },
+    pending: () => timer != null,
     flush: commit,
     destroy() {
       if (timer) clearTimeout(timer);

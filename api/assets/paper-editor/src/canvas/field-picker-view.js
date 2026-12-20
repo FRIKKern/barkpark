@@ -1,5 +1,6 @@
 // Picker Web Component node-view implementation for field-image and field-reference.
 
+import { trackNodeInput } from "./node-input.js";
 import { mountFieldBinding } from "./field-binding.js";
 import { t } from "../i18n.js";
 import { coercePickerValue } from "./field-values.js";
@@ -290,6 +291,7 @@ function buildPickerNodeView({ node, editor, getPos, fieldType }) {
     commit(nextValue);
   };
   picker.addEventListener("bp-change", onChange);
+  trackNodeInput(dom, () => label.pending());
   dom.addEventListener("bp-flush-node", label.flush);
 
   // Keep the seeded picker in sync with an EXTERNAL attr change (an echo, an undo) — the

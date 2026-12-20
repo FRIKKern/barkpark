@@ -32,6 +32,7 @@
 // factory, which never runs in the pure-Node smoke harness), so run-convert.js can be
 // imported by __smoke.mjs without a browser.
 
+import { trackNodeInput } from "./node-input.js";
 import { Node, mergeAttributes } from "@tiptap/core";
 import { DEBOUNCE_MS } from "../contract.js";
 import { t } from "../i18n.js";
@@ -297,6 +298,7 @@ export const Stage = Node.create({
       detailInput.addEventListener("input", scheduleWrite);
       filesInput.addEventListener("input", scheduleWrite);
       srcCheckbox.addEventListener("change", commitNow);
+      trackNodeInput(dom, () => writeTimer != null);
       dom.addEventListener("bp-flush-node", flushPending);
 
       return {

@@ -19,6 +19,7 @@
 // plain Node: `document` is touched only inside addNodeView, which the pure-Node
 // harness never runs (__image.test.mjs imports run-convert.js and this NAME only).
 
+import { trackNodeInput } from "./node-input.js";
 import { Node, mergeAttributes } from "@tiptap/core";
 import { DEBOUNCE_MS, configControlHidden } from "../contract.js";
 import { selectAtomNode, wireAtomAccessibility } from "./embed-node.js";
@@ -386,6 +387,7 @@ export const Image = Node.create({
       srcInput.addEventListener("keydown", onKey);
       altInput.addEventListener("keydown", onKey);
       widthInput.addEventListener("keydown", onKey);
+      trackNodeInput(dom, () => writeTimer != null);
       dom.addEventListener("bp-flush-node", flushWrite);
 
       return {

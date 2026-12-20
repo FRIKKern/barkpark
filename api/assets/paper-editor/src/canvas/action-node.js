@@ -35,6 +35,7 @@
 // factory, which never runs in the pure-Node smoke harness), so run-convert.js can be
 // imported by __smoke.mjs without a browser.
 
+import { trackNodeInput } from "./node-input.js";
 import { Node, mergeAttributes } from "@tiptap/core";
 import { DEBOUNCE_MS } from "../contract.js";
 import { safeUrl } from "../safe-url.js";
@@ -405,6 +406,7 @@ export const Action = Node.create({
         if (cur && cur.type.name === BP_ACTION_NODE_NAME) paint(cur);
       };
 
+      trackNodeInput(dom, () => writeTimer != null || labelDirty || hrefDirty);
       const listeners = [
         [labelHost, "input", onLabelInput],
         [labelHost, "keydown", onLabelKeydown],

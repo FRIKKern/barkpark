@@ -6,6 +6,7 @@
 // decorations. Thus the resting row has the reader's exact element/text shape
 // without wrapping the body or dropping continuous PM selection.
 
+import { trackNodeInput } from "./node-input.js";
 import { Node, mergeAttributes } from "@tiptap/core";
 import { Plugin, PluginKey, Selection } from "@tiptap/pm/state";
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
@@ -354,6 +355,7 @@ export const Note = Node.create({
       fallbackLead.addEventListener("compositionend", onFallbackEnd);
       fallbackLead.addEventListener("keydown", onFallbackKey);
       body.addEventListener("bp-fleet-paint", onPaint);
+      trackNodeInput(dom, () => dom.hasAttribute("data-note-pending"));
       dom.addEventListener("bp-flush-node", flushPending);
       sync();
 

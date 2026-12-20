@@ -66,6 +66,7 @@
 // So __smoke.mjs imports run-convert.js (which references the code TYPE only,
 // never the NodeView) without a browser.
 
+import { trackNodeInput } from "./node-input.js";
 import { Node, mergeAttributes } from "@tiptap/core";
 import { TextSelection } from "@tiptap/pm/state";
 import { DEBOUNCE_MS, configControlHidden } from "../contract.js";
@@ -464,6 +465,7 @@ export const Code = Node.create({
       area.addEventListener("keydown", onAreaKey);
       area.addEventListener("input", onAreaInput);
       langInput.addEventListener("input", scheduleWrite);
+      trackNodeInput(dom, () => writeTimer != null);
       dom.addEventListener("bp-flush-node", flushPending);
       // Keep the resting-chrome gate in step as the user types a lang (empty→set
       // must not snap back to hidden while they are focused, and clearing it while

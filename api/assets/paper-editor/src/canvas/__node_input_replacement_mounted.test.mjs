@@ -41,6 +41,7 @@ test("hasPendingChanges sees the code node timer before the canvas debounce star
   assert.equal(canvas.hasPendingChanges(), false);
   type();
   assert.equal(canvas.hasPendingChanges(), true);
+  assert.equal(canvas._editor.state.doc.firstChild.attrs.value, "before", "checking leaves the timer private");
   assert.equal(batches.length, 0, "checking for edits does not send a batch");
 });
 
@@ -68,4 +69,86 @@ test("a reverted code edit lets the queued removal through without a save", asyn
   assert.deepEqual(liveTexts(canvas), ["Keep me"]);
   assert.equal(canvas.hasPendingChanges(), false);
   assert.equal(batches.length, 0);
+});
+
+const toc = { id: "contents", type: "toc", items: [{ text: "Research | Development", level: 1 }] };
+
+test("checking an untouched TOC never parses its literal pipe as an anchor", async (t) => {
+  const { canvas, batches } = await mount([toc, sibling]);
+  t.after(() => canvas.remove());
+  const doc = canvas._editor.state.doc;
+  let flushes = 0;
+  const entries = canvas.querySelector('[data-test-id="paper-toc-items"]');
+  entries.closest("[data-bp-type]").addEventListener("bp-flush-node", () => flushes++);
+  entries.focus();
+  assert.equal(canvas.hasPendingChanges(), false);
+  entries.blur();
+  assert.equal(canvas.flushPendingChanges(), false);
+  assert.equal(flushes, 0, "clean nodes receive no flush event");
+  assert.equal(canvas._editor.state.doc, doc);
+  assert.deepEqual(canvas.blocks[0].items, toc.items);
+  assert.deepEqual(batches, []);
+});
+
+test("a focused but untouched field label never overwrites the remote label", async (t) => {
+  const field = { id: "name", type: "field-string", label: "Previous", value: "value" };
+  const { canvas, batches } = await mount([field, sibling]);
+  t.after(() => canvas.remove());
+  const label = canvas.querySelector(".bp-canvas-field-label");
+  label.focus();
+  assert.equal(document.activeElement, label);
+  canvas.applyServerBlocks([{ ...field, label: "Remote" }, sibling]);
+  assert.equal(canvas._editor.state.doc.firstChild.attrs.label, "Remote");
+  assert.equal(canvas.hasPendingChanges(), false);
+  assert.equal(canvas.flushPendingChanges(), false);
+  label.blur();
+  assert.equal(label.textContent, "Remote");
+  assert.equal(canvas._editor.state.doc.firstChild.attrs.label, "Remote");
+  assert.equal(canvas.hasPendingChanges(), false);
+  assert.deepEqual(batches, []);
+});
+
+test("changing TOC numbering leaves untouched entry text alone", async (t) => {
+  const { canvas, batches } = await mount([toc, sibling]);
+  t.after(() => canvas.remove());
+  const numbered = canvas.querySelector('[data-test-id="paper-toc-numbered"]');
+  numbered.checked = true;
+  numbered.dispatchEvent(new window.Event("change", { bubbles: true }));
+  assert.equal(canvas.flushPendingChanges(), true);
+  assert.deepEqual(batches, [[{ op: "patch-block", id: toc.id, patch: { numbered: true, items: toc.items } }]]);
+  assert.deepEqual(canvas.blocks[0].items, toc.items);
+});
+
+test("a field label and value buffered together survive a replacement and flush once", async (t) => {
+  const field = { id: "name", type: "field-string", label: "Previous", value: "value" };
+  const { canvas, batches } = await mount([field, sibling]);
+  t.after(() => canvas.remove());
+  const label = canvas.querySelector(".bp-canvas-field-label");
+  const value = canvas.querySelector(".bp-canvas-field-control");
+  label.textContent = "Edited";
+  label.dispatchEvent(new window.Event("input", { bubbles: true }));
+  assert.equal(canvas.hasPendingChanges(), true);
+  assert.equal(canvas._editor.state.doc.firstChild.attrs.label, "Previous");
+  value.value = "latest";
+  value.dispatchEvent(new window.Event("input", { bubbles: true }));
+  canvas.applyServerBlocks([sibling]);
+  assert.equal(canvas.flushPendingChanges(), true);
+  assert.equal(canvas.flushPendingChanges(), false);
+  assert.deepEqual(batches, [[{ op: "patch-block", id: field.id, patch: { label: "Edited", value: "latest" } }]]);
+});
+
+test("reverting an outline edit before flush preserves literal pipes", async (t) => {
+  const { canvas, batches } = await mount([toc, sibling]);
+  t.after(() => canvas.remove());
+  const entries = canvas.querySelector('[data-test-id="paper-toc-items"]');
+  const original = entries.value;
+  entries.value += "!";
+  entries.dispatchEvent(new window.Event("input", { bubbles: true }));
+  assert.equal(canvas.hasPendingChanges(), true);
+  entries.value = original;
+  entries.dispatchEvent(new window.Event("input", { bubbles: true }));
+  assert.equal(canvas.flushPendingChanges(), false);
+  assert.equal(canvas.hasPendingChanges(), false);
+  assert.deepEqual(canvas.blocks[0].items, toc.items);
+  assert.deepEqual(batches, []);
 });

@@ -1,3 +1,4 @@
+import { flushNodeInputs } from "./node-input.js";
 import { normalizeCanvasDoc, replaceTopNode } from "./canvas-document.js";
 import { nodeContentEqual, withObjectOverrides } from "./run-convert.js";
 import { deepCloneBlocks } from "./source-realign.js";
@@ -44,7 +45,7 @@ function applyServerBlocksIfIdle(blocks) {
       this._bubble?.hasFocus()) return false;
   const active = this.ownerDocument.activeElement;
   if (active && this.contains(active) && active !== this._editor.view.dom) return false;
-  if (this.hasPendingChanges()) return false;
+  if (flushNodeInputs(this) || this.hasPendingChanges()) return false;
   if (!Array.isArray(blocks)) throw new TypeError("Expected confirmed Paper blocks");
   this._programmaticApply = true;
   try {
@@ -288,7 +289,8 @@ function _isEditingNow() {
   if (this._mode === "source") return !this._flushKeepsSource || this._sourceEl?.value !== this._sourceOriginalMd;
   const composing = !!(this._editor.view && this._editor.view.composing);
   const noteIslandFocused = this.querySelector('.bp-canvas-note [role="textbox"]:focus, .bp-canvas-note[data-note-pending]');
-  return this._editor.isFocused || noteIslandFocused || this._bubble?.hasFocus() || composing || this._debounceTimer != null;
+  if (this._editor.isFocused || noteIslandFocused || this._bubble?.hasFocus() || composing) return true;
+  return flushNodeInputs(this) || this._debounceTimer != null;
 }
 
 // Apply the confirmed external content to the editor WITHOUT entering the undo
@@ -612,6 +614,7 @@ function _flushPendingServerBlocks() {
   if (!this._pendingServerBlocks) return;
   // More input can arrive after the snapshot was queued. Read it before
   // either the live merge or the whole-document replacement decides what to keep.
+  if (flushNodeInputs(this)) return;
   this._readDomTyping();
   if (this._liveRemote && this._mergePendingServerBlocks()) return;
   // Still mid-composition/source mode, or still holding an un-emitted local

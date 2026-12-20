@@ -193,6 +193,7 @@ export function wirePaintedTextInline(body, { getBlock, isEditable, commit, undo
   for (const [type, listener] of Object.entries(events)) body.addEventListener(type, listener);
   return {
     refresh,
+    pending: () => dirty.has(document.activeElement),
     flush: () => { if (!composing && fields.has(document.activeElement)) onInput({ target: document.activeElement }); },
     destroy: () => { for (const [type, listener] of Object.entries(events)) body.removeEventListener(type, listener); },
   };

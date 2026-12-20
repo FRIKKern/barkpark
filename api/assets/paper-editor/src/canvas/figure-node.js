@@ -50,6 +50,7 @@
 // So __figure.test.mjs imports run-convert.js (which names only the "bpFigure" TYPE,
 // never this NodeView) without a browser.
 
+import { trackNodeInput } from "./node-input.js";
 import { Node, mergeAttributes } from "@tiptap/core";
 import { DEBOUNCE_MS, configControlHidden } from "../contract.js";
 import { wireAtomAccessibility, readerPaintClass } from "./embed-node.js";
@@ -342,6 +343,7 @@ export const Figure = Node.create({
       captionInput.addEventListener("input", scheduleWrite);
       // Keep the resting-chrome gate in step as the caption is typed / cleared.
       captionInput.addEventListener("input", syncChrome);
+      trackNodeInput(dom, () => writeTimer != null);
       dom.addEventListener("bp-flush-node", flushCaptionWrite);
 
       return {

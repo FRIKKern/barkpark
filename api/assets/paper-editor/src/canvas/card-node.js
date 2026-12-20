@@ -53,6 +53,7 @@
 // bpCard TYPE only (a string constant), never this NodeView, so __cards.test.mjs runs
 // headless.
 
+import { trackNodeInput } from "./node-input.js";
 import { Node, mergeAttributes } from "@tiptap/core";
 // The card's media/action slot editors REUSE the field node's canvasScope seam (the
 // exact bp-media-picker MOUNT PATTERN: seed dataset/scope/token). The picker's
@@ -630,6 +631,7 @@ export const Card = Node.create({
         commitTitleWrite();
         commitActionLabelWrite();
       };
+      trackNodeInput(dom, () => titleDirty || actionLabelDirty);
       dom.addEventListener("bp-flush-node", flushIslandWrites);
 
       // ── media control: read the picker's PARSED accessor (e.target.meta.url), with a

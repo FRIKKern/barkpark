@@ -1,3 +1,4 @@
+import { hasPendingNodeInput } from "./node-input.js";
 import { markdownToBlocks } from "../markdown.js";
 import { CANVAS_SLASH_ITEMS } from "./canvas-menu-catalog.js";
 import { insertSlashTypeAtSelection } from "./command-palette.js";
@@ -117,13 +118,6 @@ export function _wantsBubble() {
   // gap would miss it (task-8c2aa053f0259a05). Read it now. Never mid-composition.
   export function _readDomTyping() {
     const view = this._editor && !this._editor.isDestroyed ? this._editor.view : null;
-    // Node views hold input outside ProseMirror. Read it before checking for
-    // pending edits or replacing nodes, while the old baseline still applies.
-    if (view && this._mode !== "source") {
-      this.querySelectorAll("[data-bp-type]").forEach(node => {
-        node.dispatchEvent(new CustomEvent("bp-flush-node"));
-      });
-    }
     const observer = view && view.domObserver;
     if (!observer || view.composing) return;
     try {
@@ -355,7 +349,7 @@ export function hasPendingChanges() {
       this._mode === "source" && this._sourceEl &&
       this._sourceEl.value !== this._sourceOriginalMd;
     return Boolean(
-      sourceChanged || this.querySelector(".bp-canvas-note[data-note-pending]") ||
+      sourceChanged || hasPendingNodeInput(this) ||
       this._debounceTimer || this._inflightOps ||
       this._dirtyWhileInflight || this._compEndTimer ||
       // An open composition is text the writer sees and Barkpark does not have yet.

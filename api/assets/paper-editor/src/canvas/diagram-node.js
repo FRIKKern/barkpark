@@ -76,6 +76,7 @@
 // So __smoke.mjs imports run-convert.js (which references the diagram TYPE only,
 // never the NodeView) without a browser.
 
+import { trackNodeInput } from "./node-input.js";
 import { Node, mergeAttributes } from "@tiptap/core";
 import { DEBOUNCE_MS } from "../contract.js";
 import { t } from "../i18n.js";
@@ -455,6 +456,7 @@ export const Diagram = Node.create({
       area.addEventListener("input", fitArea); // grow as the source is typed
       area.addEventListener("focus", fitArea); // re-fit once definitely attached
       captionInput.addEventListener("input", scheduleWrite);
+      trackNodeInput(dom, () => writeTimer != null);
       dom.addEventListener("bp-flush-node", flushPending);
       const syncCaptionFromInput = () => paintCaption(captionInput.value);
       captionInput.addEventListener("input", syncCaptionFromInput);

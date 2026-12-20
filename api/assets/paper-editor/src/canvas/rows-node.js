@@ -22,6 +22,7 @@
 //
 // DOM-aware node views; the schema objects load in plain Node.
 
+import { trackNodeInput } from "./node-input.js";
 import { Node, mergeAttributes } from "@tiptap/core";
 import { BP_SECTION_CONTENT } from "./section-node.js";
 
@@ -261,6 +262,7 @@ function makeRow(spec) {
         readerTitle?.addEventListener("click", onReaderTitleClick);
         readerTitle?.addEventListener("keydown", onReaderTitleKeydown);
         removeBtn.addEventListener("click", onRemove);
+        trackNodeInput(dom, () => dirty);
         dom.addEventListener("bp-flush-node", flushWrite);
 
         paint(node);
