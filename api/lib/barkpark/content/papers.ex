@@ -40,7 +40,7 @@ defmodule Barkpark.Content.Papers do
     ValueRefs
   }
 
-  alias Barkpark.Content.Papers.{BlockOps, CacheRefresh, Hollow}
+  alias Barkpark.Content.Papers.{AnonymousView, BlockOps, CacheRefresh, Hollow}
   alias Barkpark.PortableDoc.{BodyWalk, HtmlSanitizer, Projection, Render, Synthesis}
   alias Barkpark.ManagedRuntime.WriteAdmission.Door
 
@@ -170,31 +170,12 @@ defmodule Barkpark.Content.Papers do
 
   def reader_schema(_paper, _type, _dataset, _scope_opts), do: nil
 
-  @doc """
-  `paper.content` as the ANONYMOUS caller may see it: the content keys that
-  survive `Envelope.render/3` under `schema` (the `paper` schema
-  `reader_source_with_schema/3` or `reader_schema/4` resolved), with the values
-  the envelope gives them. Same shape as raw content (no envelope `_` keys, no
-  promoted `title`/`blocks` the raw map did not carry), so a consumer that read
-  raw content reads this unchanged; only what the schema hides is gone. `%{}`
-  for a non-document.
-
-  Every copy the public reader derives from a paper's own fields (the
-  og/twitter/JSON-LD head, the BPML source's description and tags, the goal
-  rail's `goal_id`) reads from this map, never from raw `content`, so a field
-  the tenant's schema declares private, owner_only or readable_by stays out of
-  it (task-11acb383532d6169). Valuerefs use the paper's tenant scope.
-  """
+  @doc "The paper content visible to the anonymous reader, limited to the original keys."
   @spec anonymous_content(term(), term()) :: map()
-  def anonymous_content(paper, schema), do: elem(anonymous_view(paper, schema), 0)
+  defdelegate anonymous_content(paper, schema), to: AnonymousView, as: :content
 
   @doc "The reader's content and visible title fallback for a share card."
-  def anonymous_view(%Document{} = paper, schema) do
-    fields = Envelope.render(paper, schema, CallerContext.anonymous())
-    {Map.take(fields, Map.keys(paper.content || %{})), fields["title"]}
-  end
-
-  def anonymous_view(_paper, _schema), do: {%{}, nil}
+  defdelegate anonymous_view(paper, schema), to: AnonymousView, as: :render
 
   # `reader_source/3`'s body. A `:blocks` verdict also carries the render
   # `cache_provenance/4` already paid for (or nil when it rendered nothing),
