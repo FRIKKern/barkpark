@@ -518,8 +518,8 @@ const FILES = {
     "6f259c1e4410ec208a3c8190e9092a517fa1fe975d933da49ba8c0cd6c65d994"
   ],
   "canvas-ops.js": [
-    534,
-    "70c84b3028e79b149ef2718d5d071400ab072e74a98ce138f1e5fef39c1eb13a"
+    539,
+    "1f6ffeeda925e9979669c6413ac8bd816706401f0e3fccd09753ba887ae655be"
   ],
   "canvas-document.js": [
     338,
@@ -534,7 +534,7 @@ const FILES = {
     "7d3d7f2e0cf406bdbc40583a141a15f919339009a91aa6495f001b70dce351fe"
   ]
 };
-const COMMENTS = {"count":1180,"multisetSha256":"26ae23fd7f597bbea0b74d56282cf59de179aa9e398090452625ee5a3266e014"};
+const COMMENTS = {"count":1184,"multisetSha256":"6560b3023bdbdb100cb59f701a9796c68564a5bca363741f6198f6215f47bb8f"};
 const COMMENT_OWNERS = {
   "canvas-editor-schema.js": {
     "count": 436,
@@ -557,8 +557,8 @@ const COMMENT_OWNERS = {
     "sequenceSha256": "d26b40173ded3f2efa960043f68a0cbf80cc084d86fb1ff0eab9e29bb2c16504"
   },
   "canvas-ops.js": {
-    "count": 166,
-    "sequenceSha256": "f7f56005a7852c9ce54dac2507f17f98f655fdd053d52def74f78b3339b0d06c"
+    "count": 170,
+    "sequenceSha256": "dbf0a48e6fdc6f1831b1655a83bd68c93ceaab525ff82873e9d9282f678851a0"
   },
   "canvas-document.js": {
     "count": 84,
@@ -579,7 +579,7 @@ assert.equal(DEFINITIONS.filter((row) => row.exportSymbol).length, 77, "all newl
 assert.equal(DEFINITIONS.filter((row) => row.bodySha256).length, 202, "every non-field body is hash-locked");
 assert.equal(IMPORTS.length, 175, "complete lexical import closure is specified");
 assert.equal(EXPORTS.length, 86, "complete leaf export surface is specified");
-assert.deepEqual(COMMENTS, { count: 1180, multisetSha256: "26ae23fd7f597bbea0b74d56282cf59de179aa9e398090452625ee5a3266e014" });
+assert.deepEqual(COMMENTS, { count: 1184, multisetSha256: "6560b3023bdbdb100cb59f701a9796c68564a5bca363741f6198f6215f47bb8f" });
 
 // The predecessor's complete historical source/runtime locks pass before the
 // first final-topology requirement. The test-first commit then fails only here.

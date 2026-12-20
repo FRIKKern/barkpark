@@ -143,6 +143,11 @@ function _emitOps() {
 }
 
 function emitProjectedOps() {
+  // Native input can follow the transaction that already read its text.
+  // Drain any outstanding DOM change before capturing the batch, as an
+  // explicit flush does. Waiting for the echo leaves the host seeing dirty
+  // input at ack, and clearing it at ack could hide newer typing.
+  if (this._pendingInput.unread) this._readDomTyping();
   if (this._pendingInput.ambiguous || this._pendingInput.project() === false) return false;
   // Never the half-composed run (see _scheduleEmit): mid-composition the doc holds the IME's
   // candidate text, so the run goes without the composing range (_committedDoc), or waits

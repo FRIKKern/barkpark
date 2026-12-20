@@ -195,6 +195,53 @@ test("a late upload result stays with its original seed", async t => {
   assert.deepEqual(sent, []);
 });
 
+for (const observedFirst of [true, false]) {
+  test("Barkdown can show Saved before the echo / observer first: " + observedFirst, t => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const { canvas, sent } = mount(t, [paragraph(id, "base")]);
+    const view = canvas._editor.view;
+    view.focus();
+    const leaf = view.domAtPos(2).node;
+    leaf.data = "first";
+    // Native input can arrive after ProseMirror already read the mutation.
+    if (observedFirst) view.domObserver.flush();
+    event(view.dom, "input");
+    if (!observedFirst) view.domObserver.flush();
+    t.mock.timers.tick(300);
+    assert.equal(sent.length, 1);
+    assert.deepEqual(sent[0].ops, [{ op: "patch-block", id, patch: { content: paragraph(id, "first").content } }]);
+    assert.equal(canvas.hasPendingChanges(), true);
+    assert.equal(canvas.acknowledgeOps(sent[0].seq, true), true);
+    // The host checks this synchronously, before fetching the saved blocks.
+    assert.equal(canvas.hasPendingChanges(), false);
+    assert.equal(canvas.flushPendingChanges(), false);
+    assert.equal(sent.length, 1);
+  });
+}
+
+test("an earlier receipt cannot settle unread typing behind the batch", t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { canvas, sent } = mount(t, [paragraph(id, "base")]);
+  const view = canvas._editor.view;
+  view.focus();
+  view.dispatch(view.state.tr.insertText("one ", 1));
+  t.mock.timers.tick(300);
+  assert.equal(sent.length, 1);
+  const state = view.state;
+  view.domAtPos(2).node.data = "two";
+  event(view.dom, "input");
+  assert.equal(canvas.acknowledgeOps(sent[0].seq, true), true);
+  assert.equal(canvas.hasPendingChanges(), true);
+  assert.equal(view.state, state, "neither the receipt nor the probe reads the new mutation");
+  assert.equal(canvas.flushPendingChanges(), true);
+  assert.equal(sent.length, 2);
+  assert.deepEqual(sent[1].ops, [{ op: "patch-block", id, patch: { content: paragraph(id, "two").content } }]);
+  assert.equal(canvas.acknowledgeOps(sent[1].seq, true), true);
+  t.mock.timers.tick(700);
+  assert.equal(canvas.hasPendingChanges(), false);
+  assert.equal(sent.length, 2);
+});
+
 for (const kind of ["paragraph", "note"]) {
   test("same-task text mutation, pure probes, blur and remote apply / " + kind, t => {
     t.mock.timers.enable({ apis: ["setTimeout"] });
