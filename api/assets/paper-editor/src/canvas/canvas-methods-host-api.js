@@ -405,9 +405,9 @@ export function hasPendingChanges() {
     }
   }
 
-  // Explicit conflict resolution seam. Normal echoes never erase newer local
-  // edits; this path is reserved for the user's deliberate "Use latest" action.
-  export function resolveConflictWithServerBlocks(blocks) {
+  // Studio resyncs all runs on "Use latest". Only the chosen run supplies
+  // the ids whose private code input the author explicitly discarded.
+  export function resolveConflictWithServerBlocks(blocks, options = {}) {
     if (this._debounceTimer) clearTimeout(this._debounceTimer);
     this._debounceTimer = null;
     this._debounceBaselineBlocks = null;
@@ -418,13 +418,12 @@ export function hasPendingChanges() {
     const next = Array.isArray(blocks) ? blocks : [];
     this._blocks = deepCloneBlocks(next);
     if (!this._editor) return;
-    const code = this._editor.storage.bpCode;
+    const pending = this._editor.storage.bpCode.pending;
+    for (const id of options.discardIds || []) pending.get(id)?.();
     this._programmaticApply = true;
-    code.resolvingConflict = true;
     try {
       this._applyExternalContent(next);
     } finally {
-      code.resolvingConflict = false;
       this._programmaticApply = false;
     }
   }

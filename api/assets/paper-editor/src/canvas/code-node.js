@@ -72,6 +72,7 @@ import { DEBOUNCE_MS, configControlHidden } from "../contract.js";
 // THE tokenizer, shared with the reader (plan #27): the highlight layer under the textarea.
 import { highlightHtml } from "../code-highlight.js";
 import { t } from "../i18n.js";
+import { codeNodeChanged, codeNodeToPatch } from "./run-scalar-codecs.js";
 
 // The TipTap node NAME is `bpCode`, NOT `code` — `code` is already the StarterKit
 // INLINE code MARK (extension-code: name:'code', parses <code>), which the canvas
@@ -89,6 +90,10 @@ export const BP_CODE_NODE_NAME = "bpCode";
 
 export const Code = Node.create({
   name: BP_CODE_NODE_NAME,
+
+  addStorage() {
+    return { pending: new Map() };
+  },
 
   // A top-level block sibling (paragraph|heading|list|divider|callout|bpCode)
   // inside the one canvas document. group:"block" lets it sit in the doc's
@@ -307,20 +312,27 @@ export const Code = Node.create({
         langInput.style.display = hide ? "none" : "";
       };
 
+      const pending = editor.storage?.bpCode?.pending;
       let pendingWrite = null;
       const cancelWrite = () => {
         if (!pendingWrite) return;
         clearTimeout(pendingWrite.timer);
+        if (pending?.get(pendingWrite.blockId) === discardWrite) pending.delete(pendingWrite.blockId);
         pendingWrite = null;
+      };
+      const discardWrite = () => {
+        cancelWrite();
+        // The accepted attrs may already be in the document, so PM might skip update().
+        paint(node);
       };
       const paint = (n) => {
         const value = (n.attrs && n.attrs.value) || "";
         const lang = (n.attrs && n.attrs.lang) || "";
         // While a local edit is still inside its debounce, an incoming repaint (own-echo,
         // sibling save, node re-render) must not clobber the textarea with the stale attr.
-        if (area.value !== value && !pendingWrite) area.value = value;
+        if (area.value !== value && !pendingWrite?.valueEdited) area.value = value;
         syncRows();
-        if (langInput.value !== lang) langInput.value = lang;
+        if (langInput.value !== lang && !pendingWrite?.langEdited) langInput.value = lang;
         const readerLang = lang.trim();
         if (readerLang) dom.setAttribute("data-lang", readerLang);
         else dom.removeAttribute("data-lang");
@@ -401,15 +413,51 @@ export const Code = Node.create({
         cancelWrite();
         commitNow(blockId);
       };
-      const scheduleWrite = () => {
+      const scheduleWrite = (event) => {
         if (!editor.isEditable) return;
-        cancelWrite();
-        pendingWrite = { blockId: node.attrs.bpId, timer: setTimeout(flushPending, DEBOUNCE_MS) };
+        const write = pendingWrite || { blockId: node.attrs.bpId };
+        if (event.target === langInput) write.langEdited = true;
+        else write.valueEdited = true;
+        if (write.timer) clearTimeout(write.timer);
+        write.timer = setTimeout(flushPending, DEBOUNCE_MS);
+        pendingWrite = write;
+        pending?.set(write.blockId, discardWrite);
       };
-      const onAreaInput = () => {
+      // During update(), getPos() can already point to the replacement. Send
+      // the old id's patch before painting over either of its controls.
+      const saveBeforeReuse = () => {
+        const id = pendingWrite.blockId;
+        const canvas = dom.closest("bp-paper-canvas");
+        const edit = { attrs: { value: area.value, lang: langInput.value || null } };
+        cancelWrite();
+        if (!canvas || id == null || !codeNodeChanged(node, edit)) return;
+        const patch = codeNodeToPatch(edit, node);
+        // A previous reuse in this transaction can already own the save slot.
+        // Its acknowledgement will diff the restored document for the next batch.
+        if (canvas._inflightOps) {
+          canvas._dirtyWhileInflight = true;
+        } else {
+          const after = canvas.blocks.map(block => block.id === id ? { ...block, ...patch } : block);
+          canvas._dispatchOps([{ op: "patch-block", id, patch }], after);
+        }
+
+        // The new document is installed, but PM is still reconciling its views.
+        // Mirror the sent edit on its surviving id as soon as that finishes,
+        // synchronously, without creating another save or an undo step.
+        editor.once("transaction", () => {
+          const pos = canvas._topLevelPos(id);
+          if (pos == null) return;
+          const current = editor.state.doc.nodeAt(pos);
+          if (current?.type.name !== BP_CODE_NODE_NAME || !codeNodeChanged(current, edit)) return;
+          editor.view.dispatch(editor.state.tr
+            .setNodeMarkup(pos, undefined, { ...current.attrs, ...edit.attrs })
+            .setMeta("preventUpdate", true).setMeta("addToHistory", false));
+        });
+      };
+      const onAreaInput = (event) => {
         syncRows();
         paintHighlight();
-        scheduleWrite();
+        scheduleWrite(event);
       };
 
       // Keyboard exits (Notion parity): ArrowDown on the last line / ArrowUp on the first line
@@ -482,14 +530,7 @@ export const Code = Node.create({
         // false for a different node type so PM rebuilds the view.
         update: (updated) => {
           if (updated.type.name !== BP_CODE_NODE_NAME) return false;
-          // ProseMirror can reuse this control for a different block. On "Use latest"
-          // only a change to this block's code or language supersedes its input.
-          if (pendingWrite) {
-            const changed = node.attrs.value !== updated.attrs.value || node.attrs.lang !== updated.attrs.lang;
-            if (pendingWrite.blockId !== updated.attrs.bpId || (changed && editor.storage.bpCode.resolvingConflict)) {
-              cancelWrite();
-            }
-          }
+          if (pendingWrite && pendingWrite.blockId !== updated.attrs.bpId) saveBeforeReuse();
           node = updated;
           paint(updated);
           return true;

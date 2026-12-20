@@ -26,7 +26,7 @@ after(() => window.close());
 test("Use latest keeps the accepted code and sends no patch", async (t) => {
   const { canvas, batches, settle } = await setup(t, [code("a", "original")]);
   type(canvas, "a", "local");
-  canvas.resolveConflictWithServerBlocks([code("a", "server")]);
+  canvas.resolveConflictWithServerBlocks([code("a", "server")], { discardIds: ["a"] });
   const painted = area(canvas, "a").value;
   settle();
   assert.deepEqual(batches.flat(), []);
@@ -42,7 +42,8 @@ test("Use latest preserves another block and the same id in another canvas", asy
   type(canvas, "a", "local");
   type(canvas, "b", "sibling edit");
   type(other.canvas, "a", "other edit");
-  canvas.resolveConflictWithServerBlocks([code("a", "server"), sibling]);
+  canvas.resolveConflictWithServerBlocks([code("a", "server"), sibling], { discardIds: ["a"] });
+  other.canvas.resolveConflictWithServerBlocks([code("a", "resynced")]);
   settle();
   assert.deepEqual(other.batches.flat(), [patch("a", "other edit")]);
   assert.deepEqual(batches.flat(), [patch("b", "sibling edit")]);
@@ -53,7 +54,7 @@ test("inserting code before a changed block cannot send its buffer to the new id
   const { canvas, batches, settle } = await setup(t, [code("a", "original")]);
   const original = area(canvas, "a");
   type(canvas, "a", "local");
-  canvas.resolveConflictWithServerBlocks([code("new", "inserted"), code("a", "server")]);
+  canvas.resolveConflictWithServerBlocks([code("new", "inserted"), code("a", "server")], { discardIds: ["a"] });
   assert.equal(area(canvas, "new"), original, "ProseMirror reused the original control");
   settle();
   assert.deepEqual(batches.flat(), []);
@@ -71,16 +72,30 @@ test("a normal server repaint keeps input for the same id", async (t) => {
   assert.deepEqual(batches.flat(), [patch("a", "local")]);
 });
 
-test("reuse outside conflict resolution also drops the old write and allows new input", async (t) => {
+test("reuse outside conflict resolution sends the old write before accepting new input", async (t) => {
   const { canvas, batches, settle } = await setup(t, [code("a", "original")]);
   const original = area(canvas, "a");
   type(canvas, "a", "local");
   canvas.applyServerBlocks([code("new", "original"), code("a", "remote")]);
   assert.equal(area(canvas, "new"), original, "the control changed id without changing its stored value");
   assert.equal(original.value, "original");
+  assert.deepEqual(batches.flat(), [patch("a", "local")]);
+  assert.deepEqual(liveTexts(canvas), ["original", "local"]);
   settle();
-  assert.deepEqual(batches.flat(), []);
+  assert.equal(batches.length, 1);
   type(canvas, "new", "fresh");
   settle();
-  assert.deepEqual(batches.flat(), [patch("new", "fresh")]);
+  assert.deepEqual(batches.flat(), [patch("a", "local"), patch("new", "fresh")]);
+});
+
+test("a resync keeps the edited control and updates the untouched one", async (t) => {
+  const { canvas, batches, settle } = await setup(t, [code("a", "before"), code("b", "before")]);
+  type(canvas, "a", "local code");
+  watchValueWrites(area(canvas, "b").parentElement.querySelector("input")).type("js");
+  canvas.resolveConflictWithServerBlocks([{ ...code("a", "before"), lang: "css" }, code("b", "remote code")]);
+  settle();
+  assert.deepEqual(batches.flat(), [
+    { op: "patch-block", id: "a", patch: { value: "local code", lang: "css" } },
+    { op: "patch-block", id: "b", patch: { value: "remote code", lang: "js" } },
+  ]);
 });

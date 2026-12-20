@@ -379,6 +379,7 @@ jobs:
           node ../paper-editor-host-tests/block-handle-gutter.test.mjs
           node ../paper-editor-host-tests/resting-scaffolds.test.mjs
           node ../paper-editor-host-tests/save-ack-mounted.test.mjs
+          node ../paper-editor-host-tests/__code_use_latest_mounted.test.mjs
           node ../paper-editor-host-tests/sheet-embed-retarget-audit.test.mjs
           node ../paper-editor-host-tests/canvas-shell-parity.test.mjs
           node ../paper-editor-host-tests/testing-ground-traps-goldens.test.mjs

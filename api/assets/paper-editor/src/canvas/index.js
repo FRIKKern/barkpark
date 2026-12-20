@@ -230,8 +230,8 @@ class BpPaperCanvas extends HTMLElement {
     return canvasToMarkdown(this, options);
   }
 
-  resolveConflictWithServerBlocks(blocks) {
-    return hostApiMethods.resolveConflictWithServerBlocks.call(this, blocks);
+  resolveConflictWithServerBlocks(blocks, options = {}) {
+    return hostApiMethods.resolveConflictWithServerBlocks.call(this, blocks, options);
   }
 
   _scheduleEmit() { return opsMethods._scheduleEmit.call(this, ...arguments); }

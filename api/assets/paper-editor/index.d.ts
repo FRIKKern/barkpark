@@ -642,7 +642,7 @@ export interface BpPaperCanvasElement extends HTMLElement {
   applyServerBlocks(blocks: PortableDocBlock[], echoMeta?: ServerEchoMeta | null): void;
   /** true when applied now; false when the canvas is not idle. */
   applyServerBlocksIfIdle(blocks: PortableDocBlock[]): boolean;
-  resolveConflictWithServerBlocks(blocks: PortableDocBlock[]): void;
+  resolveConflictWithServerBlocks(blocks: PortableDocBlock[], options?: { discardIds?: string[] }): void;
   recoverySnapshot(): RecoverySnapshot;
   /** 1.23.0. Markdown for export: the run as it is on screen (unsaved typing included), or `blocks` when given (no mount needed). One way: what Markdown cannot say becomes text or a one-line placeholder. */
   toMarkdown(options?: MarkdownExportOptions): string;

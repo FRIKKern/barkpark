@@ -67,7 +67,7 @@ const DEFINITIONS = [
   {"key":"instance:method:hasPendingChanges","owner":"index.js","exportSymbol":null,"static":false,"kind":"method","name":"hasPendingChanges","async":false,"runtimeLength":0,"header":"hasPendingChanges() ","bodySha256":"858a896f341fae2142eb18dfda2585ef7c04a43e43639dbb2993796960625dab","wrapper":null,"wrapperSha256":null},
   {"key":"instance:method:recoverySnapshot","owner":"index.js","exportSymbol":null,"static":false,"kind":"method","name":"recoverySnapshot","async":false,"runtimeLength":0,"header":"recoverySnapshot() ","bodySha256":"096e6d87294b8ebb0bc9cf6a155c53b95b4af9a182bffd85202216decefb2846","wrapper":null,"wrapperSha256":null},
   {"key":"instance:method:toMarkdown","owner":"index.js","exportSymbol":null,"static":false,"kind":"method","name":"toMarkdown","async":false,"runtimeLength":1,"header":"toMarkdown(options) ","bodySha256":"ccb0f60f401de74220de1c3b53ff9cbb64a0697c85ec64c8c0ee7f0bb534cf1a","wrapper":null,"wrapperSha256":null},
-  {"key":"instance:method:resolveConflictWithServerBlocks","owner":"index.js","exportSymbol":null,"static":false,"kind":"method","name":"resolveConflictWithServerBlocks","async":false,"runtimeLength":1,"header":"resolveConflictWithServerBlocks(blocks) ","bodySha256":"634124da83cd5e3446f39dcd06a979551a65e1790be8c77f465612b893b27867","wrapper":null,"wrapperSha256":null},
+  {"key":"instance:method:resolveConflictWithServerBlocks","owner":"index.js","exportSymbol":null,"static":false,"kind":"method","name":"resolveConflictWithServerBlocks","async":false,"runtimeLength":1,"header":"resolveConflictWithServerBlocks(blocks, options = {}) ","bodySha256":"21f2be0209f67d57fce81b217ac763fde4fe1f5f471803f319d5fefd4b86d745","wrapper":null,"wrapperSha256":null},
   {"key":"instance:method:_scheduleEmit","owner":"canvas-ops.js","exportSymbol":"_scheduleEmit","static":false,"kind":"method","name":"_scheduleEmit","async":false,"runtimeLength":0,"header":"_scheduleEmit() ","bodySha256":"993083bff8f884e5ef465bbcc60e19646ee7d68a79083c40c780ccd78de2483f","wrapper":"  _scheduleEmit() { return opsMethods._scheduleEmit.call(this, ...arguments); }","wrapperSha256":"c1c83c03a187de84c1b20ca629983d0cc5ec6cfa50da03f3cb3332fa56d38821"},
   {"key":"instance:method:_armComposeEndEmit","owner":"canvas-ops.js","exportSymbol":"_armComposeEndEmit","static":false,"kind":"method","name":"_armComposeEndEmit","async":false,"runtimeLength":0,"header":"_armComposeEndEmit() ","bodySha256":"078a1e48aceb8cd61a5a2913a7d3a9d3108d4087c33f2a609cbf8a56c6dcfff1","wrapper":"  _armComposeEndEmit() { return opsMethods._armComposeEndEmit.call(this, ...arguments); }","wrapperSha256":"5f497de7855b940e685e77d8673a97193fe61c9ec78379ac94912a3d8ec12f4f"},
   {"key":"instance:method:_normalizedDoc","owner":"canvas-document.js","exportSymbol":"_normalizedDoc","static":false,"kind":"method","name":"_normalizedDoc","async":false,"runtimeLength":1,"header":"_normalizedDoc(doc) ","bodySha256":"d2dfa4f3f6cd745d4bdeec3df327e3651c3aa0a56777628923a3f357aafca09a","wrapper":"  _normalizedDoc(doc) { return documentMethods._normalizedDoc.call(this, ...arguments); }","wrapperSha256":"452267403e543a7f99f38239c911fcf7b477bbd24e78f550f15fe7d3f1ae7743"},
@@ -523,7 +523,7 @@ const FILES = {
   ],
   "index.js": [
     724,
-    "f4ba12879471a1107a7fa2bfa4d952ed0cea5b531ec6816004a0d27d40429afc"
+    "2c72cc93bbdcbbe317ad5761f2abd46e68b6069f36ba65244536db7ab3cef12e"
   ]
 };
 const COMMENTS = {"count":1171,"multisetSha256":"45d7399273427002f3e736807183441cf5b051e84d9787ef59f6c957ff4ff448"};

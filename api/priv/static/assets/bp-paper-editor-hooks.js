@@ -2513,6 +2513,12 @@
         const chosenSource = conflict?.source;
         if (coordinator._conflictDetachedReferenceDraft()) return false;
         const chosenRecord = sources.get(chosenSource);
+        // Only the reviewed mutation identifies edits the author chose to drop.
+        // The other runs receive this same revision as a resync.
+        const chosenOps = conflict?.entry?.source === chosenSource ? conflict?.entry?.payload?.ops : null;
+        const discardIds = Array.isArray(chosenOps)
+          ? chosenOps.filter(op => op.op === "patch-block" && op.id != null).map(op => op.id)
+          : [];
         const chosenBlock = blockRevisions.has(chosenSource);
         const reloadBoundary = conflict?.reloadOnLatest
           ? chosenSource?.closest?.("[data-paper-terminal-boundary]")
@@ -2537,7 +2543,7 @@
           if (entry.source !== chosenSource) continue;
           mutationQueue.splice(index, 1);
           mutationById.delete(entry.requestId);
-          coordinator._notifyResult(entry, false, { discarded: true });
+          coordinator._notifyResult(entry, false, { discarded: true, discardIds });
           coordinator._resolveWaiters(entry, false);
         }
         if (reloadBoundary) bpPaperDiscardPendingSource(chosenSource);
@@ -2586,7 +2592,8 @@
           confirmedOrder = latestOrder ?? confirmedOrder;
           if (!chosenBlock && !reloadBoundary) latest.forEach((echo) => {
             if (typeof echo.apply !== "function") return;
-            if (echo.apply("external-resync") !== false && echo.source === chosenSource) {
+            const options = echo.source === chosenSource ? { discardIds } : undefined;
+            if (echo.apply("external-resync", options) !== false && echo.source === chosenSource) {
               replacedChosenSource = true;
             }
           });
@@ -4117,7 +4124,7 @@
                   refreshLeasePending();
                   if (entry.conflictBlocks) {
                     this.el.querySelector("bp-paper-canvas")
-                      ?.resolveConflictWithServerBlocks?.(entry.conflictBlocks);
+                      ?.resolveConflictWithServerBlocks?.(entry.conflictBlocks, { discardIds: result.discardIds });
                   }
                   return;
                 }
@@ -4360,7 +4367,7 @@
             if (payload.rev != null && Array.isArray(run.blocks)) {
               this._latestServerRun = { rev: payload.rev, blocks: run.blocks };
             }
-            const apply = (mode) => {
+            const apply = (mode, options) => {
               const active = this._opsQueue.find((entry) =>
                 entry.mutationEntry?.requestId === payload.request_id);
               if (active?.seq != null && payload.request_id) {
@@ -4370,7 +4377,7 @@
               }
               if (mode === "external-resync" &&
                   typeof wc.resolveConflictWithServerBlocks === "function") {
-                wc.resolveConflictWithServerBlocks(run.blocks);
+                wc.resolveConflictWithServerBlocks(run.blocks, options);
               } else {
                 wc.applyServerBlocks(run.blocks, {
                   mode,
