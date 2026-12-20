@@ -1,3 +1,4 @@
+import { captureAttrs, draftNode, projectInput } from "./pending-control.js";
 // stage-node.js — the `stage` WIDGET as a canvas CONTROL-ATOM node-view.
 //
 // The editable per-node twin of ONE legacy `pipeline` node. Byte-modelled on
@@ -33,7 +34,6 @@
 // imported by __smoke.mjs without a browser.
 
 import { Node, mergeAttributes } from "@tiptap/core";
-import { DEBOUNCE_MS } from "../contract.js";
 import { t } from "../i18n.js";
 
 // The TipTap node NAME is `bpStage` (its portable-doc bpType stays "stage"). No
@@ -146,9 +146,8 @@ export const Stage = Node.create({
   //     <label class="bp-canvas-stage__src-toggle"><input type=checkbox> source</label>
   //
   // The controls are the edit surface PM DOES NOT MANAGE (stopEvent/ignoreMutation).
-  // Text fields commit DEBOUNCED on `input`; the source checkbox commits IMMEDIATELY on
-  // `change`. Each handler builds nextAttrs and setNodeMarkup → onUpdate → run-convert
-  // emits the patch. A commit is skipped when the canonical stage key is unchanged.
+  // Text inputs capture one path at a time. Changing the source checkbox
+  // also projects the captured values immediately.
   addNodeView() {
     return ({ node, editor, getPos }) => {
       const dom = document.createElement("div");
@@ -204,6 +203,7 @@ export const Stage = Node.create({
       // external attr change (an echo, an undo) reflects. Guard "only write when differs"
       // so an echo/undo never clobbers a field mid-edit.
       const paint = (n) => {
+        n = draftNode(editor, n);
         const a = (n && n.attrs) || {};
         const editable = editor.isEditable;
         const src = stageTruthy(a.source);
@@ -242,54 +242,12 @@ export const Stage = Node.create({
 
       paint(node);
 
-      // Build the next attrs bag from the controls. Text fields ride PRESENT-ONLY
-      // (empty → null → the removal lands as an absent/empty cell); source rides
-      // true when checked, null when not (present-only chrome flag).
-      const buildNextAttrs = (cur) => {
-        const norm = (v) => (v === "" ? null : v);
-        return {
-          ...cur.attrs,
-          kind: norm(kindInput.value),
-          title: norm(titleInput.value),
-          detail: norm(detailInput.value),
-          files: norm(filesInput.value),
-          source: srcCheckbox.checked ? true : null,
-        };
-      };
-
+      const fields = new Map([[kindInput, "kind"], [titleInput, "title"], [detailInput, "detail"], [filesInput, "files"]]);
+      const scheduleWrite = ({ target }) => captureAttrs(editor, getPos, { [fields.get(target)]: target.value || null });
+      const flushPending = () => projectInput(editor);
       const commitNow = () => {
-        if (!editor.isEditable) return;
-        if (typeof getPos !== "function") return;
-        const pos = getPos();
-        if (pos == null) return;
-        const cur = editor.state.doc.nodeAt(pos);
-        if (!cur || cur.type.name !== BP_STAGE_NODE_NAME) return;
-        const nextAttrs = buildNextAttrs(cur);
-        if (stageKey(cur.attrs) === stageKey(nextAttrs)) return; // no-op
-        editor
-          .chain()
-          .command(({ tr }) => {
-            tr.setNodeMarkup(pos, undefined, nextAttrs);
-            return true;
-          })
-          .run();
-      };
-
-      // Text fields commit DEBOUNCED on `input`; the source checkbox IMMEDIATELY.
-      let writeTimer = null;
-      const scheduleWrite = () => {
-        if (!editor.isEditable) return;
-        if (writeTimer) clearTimeout(writeTimer);
-        writeTimer = setTimeout(() => {
-          writeTimer = null;
-          commitNow();
-        }, DEBOUNCE_MS);
-      };
-      const flushPending = () => {
-        if (!writeTimer) return;
-        clearTimeout(writeTimer);
-        writeTimer = null;
-        commitNow();
+        captureAttrs(editor, getPos, { source: srcCheckbox.checked || null });
+        flushPending();
       };
 
       kindInput.addEventListener("input", scheduleWrite);
@@ -312,7 +270,6 @@ export const Stage = Node.create({
         stopEvent: () => true,
         ignoreMutation: () => true,
         destroy: () => {
-          if (writeTimer) clearTimeout(writeTimer);
           kindInput.removeEventListener("input", scheduleWrite);
           titleInput.removeEventListener("input", scheduleWrite);
           detailInput.removeEventListener("input", scheduleWrite);
@@ -324,18 +281,3 @@ export const Stage = Node.create({
     };
   },
 });
-
-// The canonical (order/absence-insensitive) key of a stage node's diff-relevant attrs
-// — text fields as their display strings ("" when absent), source collapsed to its
-// truthy boolean. Two nodes with the SAME key render-identically, so a no-op re-edit
-// emits nothing. Mirrors run-convert.js:stableStageKey (kept in lockstep).
-function stageKey(attrs) {
-  const a = attrs || {};
-  return JSON.stringify({
-    kind: stageStr(a.kind),
-    title: stageStr(a.title),
-    detail: stageStr(a.detail),
-    files: stageStr(a.files),
-    source: stageTruthy(a.source),
-  });
-}

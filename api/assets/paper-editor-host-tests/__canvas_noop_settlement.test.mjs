@@ -119,6 +119,7 @@ try {
   // ── 3. a cancelled edit while a save is in flight cannot clear the guard ──
   typeText("!");
   undo();
+  assert.equal(editor().getText(), "Alpha kept", "the edit behind the receipt undoes separately");
   canvas.flushPendingChanges();
   assert.equal(guarded(), true, "a no-op during an in-flight save does not settle the run");
 

@@ -1,6 +1,5 @@
 // fleet-editor.js — the native Fleet edit-island DOM.
 
-import { DEBOUNCE_MS } from "../contract.js";
 import {
   FLEET_ITEM_EDITORS,
   FLEET_CONFIG_EDITORS,
@@ -13,7 +12,7 @@ import {
 } from "./fleet-model.js";
 
 // Build the fleet edit island DOM for a block. Returns { el, refresh, destroy }.
-//   onEdit(nextBlock) — called (debounced) with a fresh mutated block clone; the
+//   onEdit(nextBlock) — called with a fresh mutated block clone; the
 //     node-view writes it to attrs.bpBlock via setNodeMarkup, which the diff turns
 //     into ONE patch-block{items|nodes|query} → server repaint.
 //   isEditable() — gates the control (view mode leaves it read-only + hidden).
@@ -24,7 +23,7 @@ import {
 // island shape (stopEvent/ignoreMutation come from the node-view, so PM never sees a
 // keystroke). Editing text IS add / remove / reorder / edit: a new line adds an item,
 // a deleted line removes one, moving lines reorders, typing edits — no edit-only
-// <button> chrome. On `input` (debounced) the text is PARSED back to the block; a
+// <button> chrome. On `input` the text is PARSED back to the block; a
 // parse that fails (a half-typed JSON) simply doesn't commit, so the last valid state
 // stands. Item kinds (cards/pipeline) edit the array as pretty JSON; notes edit as
 // newline-separated lines; task-* kinds edit `query.label` + `query.id` as one small
@@ -71,9 +70,6 @@ function buildDatumGrid(initialBlock, { onEdit, isEditable }) {
   list.style.gap = "0.35rem";
   el.appendChild(list);
 
-  let timer = null;
-  let pendingCommit = null;
-
   // Optimistic local advance: each commit recomputes from the block the LAST commit
   // produced, never from a stale echo, so two quick edits in two fields both land.
   const applyEdit = (next) => {
@@ -81,17 +77,6 @@ function buildDatumGrid(initialBlock, { onEdit, isEditable }) {
     currentBlock = next;
     onEdit(next);
     return true;
-  };
-
-  const flushPending = () => {
-    if (timer) {
-      clearTimeout(timer);
-      timer = null;
-    }
-    if (!pendingCommit) return false;
-    const run = pendingCommit;
-    pendingCommit = null;
-    return run();
   };
 
   const focusKey = () => {
@@ -123,32 +108,21 @@ function buildDatumGrid(initialBlock, { onEdit, isEditable }) {
     const index = Number(input.getAttribute("data-bp-datum-index"));
     const key = input.getAttribute("data-bp-datum-field");
     const value = input.value;
-    if (timer) clearTimeout(timer);
-    pendingCommit = () => {
-      const before = datumEditorRows(currentBlock);
-      const next = datumEditorSet(currentBlock, index, key, value);
-      if (!applyEdit(next)) return false;
-      const after = datumEditorRows(currentBlock);
-      // A structural change (append / remove) changes the row count, so the grid
-      // must be rebuilt; a plain field edit leaves the DOM alone (and the caret).
-      if (!before || !after || before.length !== after.length) {
-        const want = focusKey();
-        paint(currentBlock, true);
-        restoreFocus(want);
-      }
-      return true;
-    };
-    timer = setTimeout(() => {
-      timer = null;
-      const run = pendingCommit;
-      pendingCommit = null;
-      if (run) run();
-    }, DEBOUNCE_MS);
+    const before = datumEditorRows(currentBlock);
+    const next = datumEditorSet(currentBlock, index, key, value);
+    if (!applyEdit(next)) return false;
+    const after = datumEditorRows(currentBlock);
+    // A structural change (append / remove) changes the row count, so the grid
+    // must be rebuilt; a plain field edit leaves the DOM alone (and the caret).
+    if (!before || !after || before.length !== after.length) {
+      const want = focusKey();
+      paint(currentBlock, true);
+      restoreFocus(want);
+    }
   };
 
   const onPositionChange = (e) => {
     if (!isEditable()) return;
-    flushPending();
     const select = e.target;
     const from = Number(select.getAttribute("data-bp-datum-index"));
     const to = Number(select.value);
@@ -275,18 +249,10 @@ function buildDatumGrid(initialBlock, { onEdit, isEditable }) {
       }
       paint(block || {}, true);
     },
-    flush: () => {
-      flushPending();
-    },
-    destroy: () => {
-      if (timer) clearTimeout(timer);
-      timer = null;
-      pendingCommit = null;
-    },
   };
 }
 
-export function buildFleetEditor(initialBlock, { onEdit, isEditable }) {
+export function buildFleetEditor(initialBlock, { onEdit, isEditable, hold = () => {} }) {
   let currentBlock = initialBlock;
   const type = (initialBlock && initialBlock.type) || "";
   const itemEditor = FLEET_ITEM_EDITORS[type];
@@ -338,19 +304,12 @@ export function buildFleetEditor(initialBlock, { onEdit, isEditable }) {
     return fleetEditorParse(currentBlock || { type }, text);
   }
 
-  let textTimer = null;
-  const commitText = (text = area.value) => {
-    const next = toBlock(text);
-    if (next != null) onEdit(next);
-  };
   const onInput = () => {
     if (!isEditable()) return;
-    if (textTimer) clearTimeout(textTimer);
-    const text = area.value;
-    textTimer = setTimeout(() => {
-      textTimer = null;
-      commitText(text);
-    }, DEBOUNCE_MS);
+    const next = toBlock(area.value);
+    area.toggleAttribute("aria-invalid", next == null);
+    hold(next == null ? area.value : null);
+    if (next != null) onEdit(next);
   };
   area.addEventListener("input", onInput);
 
@@ -358,7 +317,7 @@ export function buildFleetEditor(initialBlock, { onEdit, isEditable }) {
     currentBlock = block;
     area.readOnly = !isEditable();
     // Never clobber the field while the user is actively typing in it.
-    if (document.activeElement !== area) {
+    if (!area.hasAttribute("aria-invalid") && (document.activeElement !== area || block.id !== initialBlock.id)) {
       const text = toText(block || {});
       if (area.value !== text) area.value = text;
     }
@@ -374,16 +333,7 @@ export function buildFleetEditor(initialBlock, { onEdit, isEditable }) {
       paint(block || {});
       if (datumGrid) datumGrid.refresh(block || {});
     },
-    flush: () => {
-      if (datumGrid) datumGrid.flush();
-      if (!textTimer) return;
-      clearTimeout(textTimer);
-      textTimer = null;
-      commitText();
-    },
     destroy: () => {
-      if (datumGrid) datumGrid.destroy();
-      if (textTimer) clearTimeout(textTimer);
       area.removeEventListener("input", onInput);
     },
   };

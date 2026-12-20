@@ -1,3 +1,4 @@
+import { captureAttrs, draftNode, projectInput } from "./pending-control.js";
 // rows-node.js — `steps` and `tabs` as canvas containers of titled rows.
 //
 //   steps { id, type:"steps", steps:[ { id?, title?, blocks|children:[…] }, … ] }
@@ -170,7 +171,6 @@ function makeRow(spec) {
         dom.append(head, body);
 
         let syncing = false;
-        let dirty = false;
         let editingTitle = !readerTitle;
         const showTitleEditor = () => {
           if (!readerTitle || !editor.isEditable) return;
@@ -189,6 +189,7 @@ function makeRow(spec) {
           head.classList.remove("bp-canvas-row__head--editing");
         };
         const paint = (n) => {
+          n = draftNode(editor, n);
           const t = n.attrs && n.attrs.title;
           const shown = t != null && t !== "" ? t : "";
           if (readerTitle) {
@@ -205,26 +206,10 @@ function makeRow(spec) {
           if (readerTitle && (!editor.isEditable || !editingTitle)) showReaderTitle();
         };
 
-        const commitWrite = () => {
-          if (typeof getPos !== "function") return;
-          const pos = getPos();
-          if (pos == null) return;
-          const cur = editor.state.doc.nodeAt(pos);
-          if (!cur || cur.type.name !== spec.rowName) return;
-          const raw = titleEl.value || "";
-          const next = raw === "" ? null : raw;
-          dirty = false;
-          if ((cur.attrs.title || null) === next) return;
-          editor
-            .chain()
-            .command(({ tr }) => {
-              tr.setNodeMarkup(pos, undefined, { ...cur.attrs, title: next });
-              return true;
-            })
-            .run();
+        const onInput = () => {
+          if (!syncing) captureAttrs(editor, getPos, { title: titleEl.value || null });
         };
-        const onInput = () => { if (!syncing && editor.isEditable) dirty = true; };
-        const flushWrite = () => { if (dirty) commitWrite(); };
+        const flushWrite = () => projectInput(editor);
         const onBlur = () => {
           flushWrite();
           showReaderTitle();

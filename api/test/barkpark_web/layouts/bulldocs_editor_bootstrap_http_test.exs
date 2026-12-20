@@ -53,6 +53,7 @@ defmodule BarkparkWeb.Layouts.BulldocsEditorBootstrapHttpTest do
           "/assets/bp-media-picker.js",
           "/assets/bp-reference-picker.js",
           "/assets/bp-rich-text-editor.js",
+          "/assets/bp-paper-canvas-review.js",
           "/assets/bp-paper-editor-hooks.js"
         ] do
       assert html =~ asset

@@ -661,7 +661,8 @@ defmodule BarkparkWeb.TasksScopeTokenTest do
       # socket. Each must CALL the clamp (checked on the parsed code, so a
       # comment that names it does not count) and be one of the doors the
       # "each token door clamps on its own" table drives, or refuse a `tasks`
-      # token outright at mount (the Studio sockets: `tasks_scope_studio_test`).
+      # token outright at mount (`tasks_scope_studio_test`) and again if the
+      # credential is refreshed before writing (`bulldocs_bpml_write_wall_test`).
       clamped = %{
         "barkpark_web/plugs/require_token.ex" => RequireToken,
         "barkpark_web/plugs/optional_token.ex" => OptionalToken,
@@ -671,14 +672,18 @@ defmodule BarkparkWeb.TasksScopeTokenTest do
 
       refuses_at_mount = ["barkpark_web/live_auth.ex", "barkpark_web/paper_viewer.ex"]
 
+      # A token can narrow to tasks while the editor is open. Both refresh
+      # paths must repeat their mount's refusal even with a member session.
+      refuses_on_refresh = %{
+        "barkpark_web/live/bulldocs_live/edit.ex" => "barkpark_web/paper_viewer.ex",
+        "barkpark_web/live/studio/studio_live/shared/paper.ex" => "barkpark_web/live_auth.ex"
+      }
+
       exempt = %{
         # Its token arm admits only an `admin` token, which `scoped?/1` never is.
         "barkpark_web/plugs/require_ingest_token.ex" => :admin_only,
         # Serves `search:*` only: queries, no writes (one `channel` line).
-        "barkpark_web/channels/user_socket.ex" => :read_only_channels,
-        # Re-verifies the token LiveAuth already admitted on this socket. A
-        # token that became a tasks token since gets no write from Caps.
-        "barkpark_web/live/studio/studio_live/shared/paper.ex" => :refresh_behind_live_auth
+        "barkpark_web/channels/user_socket.ex" => :read_only_channels
       }
 
       doors =
@@ -701,6 +706,12 @@ defmodule BarkparkWeb.TasksScopeTokenTest do
                      calls?(ast, :LiveAuth, :refuse_tasks_token),
                    "#{door} mounts a socket with :api_token and never refuses a tasks token"
 
+          Map.has_key?(refuses_on_refresh, door) ->
+            assert refuses_on_refresh[door] in refuses_at_mount
+
+            assert calls?(ast, :TasksScope, :scoped?),
+                   "#{door} refreshes :api_token without checking tasks scope before writing"
+
           true ->
             flunk(
               "#{door} assigns :api_token and is no known door. Call TasksScope.clamp/1 " <>
@@ -717,7 +728,10 @@ defmodule BarkparkWeb.TasksScopeTokenTest do
              ) == [["search:*"]],
              "UserSocket routes a new channel; check it writes nothing for a tasks token"
 
-      for door <- Map.keys(clamped) ++ refuses_at_mount ++ Map.keys(exempt) do
+      known =
+        Map.keys(clamped) ++ refuses_at_mount ++ Map.keys(refuses_on_refresh) ++ Map.keys(exempt)
+
+      for door <- known do
         assert door in doors, "#{door} is listed but no longer a door; drop it from the list"
       end
     end

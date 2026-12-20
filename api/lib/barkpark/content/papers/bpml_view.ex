@@ -150,11 +150,7 @@ defmodule Barkpark.Content.Papers.BpmlView do
   """
   @spec print(Document.t(), String.t()) :: {:ok, String.t()} | {:refused, map()}
   def print(%Document{} = paper, dataset) do
-    print_view(paper, of(paper, dataset, [], :published))
-  end
-
-  defp print_view(paper, view) do
-    case view do
+    case of(paper, dataset, [], :published) do
       {:blocks, blocks, fields} ->
         with {:ok, bpml, _pulled} <- printed(paper, blocks, fields), do: {:ok, bpml}
 
@@ -174,7 +170,7 @@ defmodule Barkpark.Content.Papers.BpmlView do
          {:blocks, blocks, fields} <- projected_view(paper, rendered, paper.dataset, perspective),
          title = title(paper, blocks, fields),
          true <- Map.has_key?(rendered, "title") or is_nil(title),
-         {:ok, bytes} <- json_view_bytes(paper, {:blocks, blocks, fields}, mode) do
+         {:ok, bytes} <- view_bytes(paper, {:blocks, blocks, fields}, mode) do
       result = Map.merge(rendered, %{"blocks" => blocks, "rev" => rev, "title" => title})
       {:ok, result, hash(bytes)}
     else
@@ -182,12 +178,10 @@ defmodule Barkpark.Content.Papers.BpmlView do
     end
   end
 
-  # Only the optional JSON proof can be dropped. Keep failures on the write
-  # path strict and keep stored values out of the log.
-  defp json_view_bytes(paper, projection, :blocks), do: view_bytes(paper, projection, :blocks)
-
-  defp json_view_bytes(paper, projection, :bpml) do
-    view_bytes(paper, projection, :bpml)
+  # A printer crash leaves a JSON read or receipt without proof. A write
+  # relying on that proof must refuse it. Never log stored values.
+  defp printed_for_proof(paper, blocks, fields) do
+    printed(paper, blocks, fields)
   rescue
     error -> no_json_proof(error.__struct__)
   catch
@@ -197,6 +191,10 @@ defmodule Barkpark.Content.Papers.BpmlView do
   defp no_json_proof(reason) do
     Logger.error("BPML JSON proof omitted after printer failure (#{inspect(reason)})")
     :no_anchor
+  end
+
+  defp view_bytes(paper, {:blocks, blocks, fields}, :bpml) do
+    with {:ok, bpml, _pulled} <- printed_for_proof(paper, blocks, fields), do: {:ok, bpml}
   end
 
   # A native editor reads the JSON blocks themselves, including forms that
@@ -212,8 +210,7 @@ defmodule Barkpark.Content.Papers.BpmlView do
     {:ok, :erlang.term_to_binary(data, [:deterministic])}
   end
 
-  defp view_bytes(_paper, other, :blocks), do: {:refused, refusal(other)}
-  defp view_bytes(paper, projection, :bpml), do: print_view(paper, projection)
+  defp view_bytes(_paper, other, _mode), do: {:refused, refusal(other)}
 
   defp block_view?(paper, projection, view) do
     with {:ok, bytes} <- view_bytes(paper, projection, :blocks) do
@@ -316,12 +313,13 @@ defmodule Barkpark.Content.Papers.BpmlView do
     blocks = copy["blocks"]
 
     with :ok <- Content.Papers.check_op_rev(paper, copy["ifRev"]),
+         :ok <- check_editor_labels(content, fields, copy),
          :ok <- WriteWall.check_fields(content, fields, copy),
          :ok <- WriteWall.unique_ids(blocks, stored),
          :ok <- ListItems.check_ids(blocks, stored),
          {:ok, target} <- resolve.(stored, blocks),
          :ok <- SectionLayout.check(stored, target),
-         :ok <- WriteWall.check_target_view(stored, target, copy["bpmlView"]) do
+         :ok <- check_view(stored, target, copy["bpmlView"], fields) do
       {:ok, target}
     else
       {:error, :precondition_failed} ->
@@ -331,6 +329,81 @@ defmodule Barkpark.Content.Papers.BpmlView do
       other ->
         other
     end
+  end
+
+  # A sidebar edit, including an empty description, requires the entire
+  # stored value to be visible both when the editor opened and at save.
+  defp check_editor_labels(content, fields, %{"bpmlView" => {:editor, {_, opened}}} = copy) do
+    changes = Map.drop(copy, ~w(blocks bpmlView ifRev))
+
+    if Enum.all?(changes, fn {key, _} ->
+         stored = {:ok, content[key]}
+
+         key in ~w(description tags) and Map.fetch(opened, key) === stored and
+           Map.fetch(fields, key) === stored
+       end) do
+      :ok
+    else
+      WriteWall.stale_view()
+    end
+  end
+
+  defp check_editor_labels(_content, _fields, _copy), do: :ok
+
+  # The server retains the reader projection loaded by the socket. Each
+  # changed or removed block must occur intact in that snapshot and still
+  # be readable. Keeping a redacted block permits edits to its neighbours.
+  defp check_view(stored, target, {:editor, {_, opened}}, fields) do
+    changed = stored -- target
+
+    with :ok <- WriteWall.check_target_view(changed, opened["blocks"] || [], nil),
+         do: WriteWall.check_target_view(changed, fields["blocks"] || [], nil)
+  end
+
+  # ContextualHistory verified the receipt's exact field value. Only its
+  # guarded result is authorized, and the affected block must be visible.
+  defp check_view(stored, target, {:history, {_, authorized}}, fields) do
+    if target === authorized,
+      do: WriteWall.check_target_view(stored -- target, fields["blocks"] || [], nil),
+      else: WriteWall.missing_view()
+  end
+
+  defp check_view(stored, target, view, _fields),
+    do: WriteWall.check_target_view(stored, target, view)
+
+  @doc "Capture the editor's readable blocks, labels and row revision when its buffer loads."
+  def editor_view(%Document{type: "paper"} = paper, %CallerContext{} = caller) do
+    content = paper.content || %{}
+
+    cond do
+      is_list(Projection.read_blocks(content)) ->
+        {paper.rev, editor_fields(paper, caller)}
+
+      paper.status == "draft" and is_nil(content["blocks"]) and is_nil(content["body"]) and
+          is_nil(content["body_html"]) ->
+        # A first paragraph can start an empty draft, never replace an HTML source.
+        empty = %{paper | content: Map.put(content, "blocks", [])}
+        fields = editor_fields(empty, caller)
+        if fields["blocks"] == [], do: {paper.rev, fields}
+
+      true ->
+        nil
+    end
+  end
+
+  def editor_view(_, _), do: nil
+
+  # An empty sidebar input can be readable or private. Project its empty
+  # value too, so a missing key in the result always means it was hidden.
+  defp editor_fields(paper, caller) do
+    content = Map.merge(%{"description" => nil, "tags" => nil}, paper.content || %{})
+    fields = reader_fields(%{paper | content: content}, caller)
+    Map.take(fields, ~w(blocks description tags))
+  end
+
+  @doc "Carry the server-held view through the same final check as a native edit."
+  def editor_opts(opts, opened) do
+    [bpml_view: {:editor, opened}, keep_untouched: true] ++ opts
   end
 
   @doc """
@@ -365,21 +438,38 @@ defmodule Barkpark.Content.Papers.BpmlView do
     with :ok <- WriteWall.check(stored, pulled, target), do: {:ok, target}
   end
 
+  # Only server code supplies these tuples. Bind the loaded fields to the
+  # opaque row revision and require an explicit integer revision as well.
+  defp target_view(
+         %Document{rev: rev} = paper,
+         {:editor, {rev, opened}},
+         %{"ifRev" => expected},
+         %CallerContext{} = reader
+       )
+       when is_binary(rev) and rev != "" and is_map(opened) and not is_nil(expected),
+       do: {:ok, editor_fields(paper, reader), nil}
+
+  # A history receipt only authorizes blocks at the original row revision.
+  defp target_view(
+         %Document{rev: rev} = paper,
+         {:history, {rev, _}},
+         %{"ifRev" => expected} = copy,
+         reader
+       )
+       when is_binary(rev) and not is_nil(expected) and map_size(copy) == 3,
+       do: {:ok, reader_fields(paper, reader), nil}
+
+  defp target_view(_, {kind, _}, _, _) when kind in [:editor, :history],
+    do: WriteWall.missing_view()
+
   defp target_view(nil, _view, _copy, _reader), do: {:ok, %{}, nil}
 
   # The server supplies the native reader. A JSON body cannot choose it.
   # A BPML copy always uses its own public print, even for a privileged editor.
   defp target_view(paper, nil, copy, reader) do
     if copy["tags"] || copy["description"] || not is_nil(copy["ifRev"]) do
-      schema = Content.Papers.reader_schema(paper, "paper", paper.dataset)
       context = if is_nil(copy["ifRev"]), do: CallerContext.anonymous(), else: reader
-
-      fields =
-        if schema,
-          do: Envelope.render(paper, schema, context || CallerContext.anonymous()),
-          else: %{}
-
-      {:ok, fields, nil}
+      {:ok, reader_fields(paper, context), nil}
     else
       {:ok, %{}, nil}
     end
@@ -402,15 +492,23 @@ defmodule Barkpark.Content.Papers.BpmlView do
     end
   end
 
+  defp reader_fields(paper, caller) do
+    case Content.Papers.reader_schema(paper, "paper", paper.dataset) do
+      nil -> %{}
+      schema -> Envelope.render(paper, schema, caller || CallerContext.anonymous())
+    end
+  end
+
   defp verified_view(paper, dataset, view),
     do: verify_print(paper, of(paper, dataset, [], :published), view)
 
   defp verify_print(paper, projection, view) do
     with {:blocks, shown, fields} <- projection,
-         {:ok, bpml, pulled} <- printed(paper, shown, fields),
+         {:ok, bpml, pulled} <- printed_for_proof(paper, shown, fields),
          :ok <- WriteWall.same_view(hash(bpml), view) do
       {:ok, shown, fields, pulled}
     else
+      :no_anchor -> WriteWall.stale_view()
       {:refused, _body} = refused -> refused
       other -> {:refused, refusal(other)}
     end
@@ -559,12 +657,13 @@ defmodule Barkpark.Content.Papers.BpmlView do
   and revision the write wall verified before applying the ops. A batch
   with no fingerprint may preserve unprintable blocks. A BPML view
   requires a printable result. A native block read keeps its own format.
-  If the input view changes before the receipt is printed, the batch
-  commits without a fingerprint and the caller must pull again.
+  If the input view changes or the printer crashes during the receipt
+  check, the batch commits without a fingerprint and the caller must pull again.
   """
   def batch_check(ref, opts, original) do
     cond do
-      is_nil(opts[:bpml_view]) -> saved_check(ref, :row_only)
+      # Server-held editor and history views cannot extend a client fingerprint.
+      not is_binary(opts[:bpml_view]) -> saved_check(ref, :row_only)
       is_nil(opts[:if_rev]) -> saved_check(ref, :validate_only)
       true -> saved_check(ref, {:batch, original, opts[:bpml_view]})
     end
@@ -605,9 +704,13 @@ defmodule Barkpark.Content.Papers.BpmlView do
 
   defp saved_answer(_ref, _saved, :row_only), do: :ok
 
-  defp saved_answer(ref, saved, mode) when mode in [:return_view, :validate_only] do
-    case print(saved, saved.dataset) do
-      {:ok, _} when mode == :validate_only -> :ok
+  defp saved_answer(ref, saved, :return_view), do: answer(ref, print(saved, saved.dataset))
+
+  defp saved_answer(ref, saved, :validate_only) do
+    projection = of(saved, saved.dataset, [], :published)
+
+    case view_bytes(saved, projection, :bpml) do
+      {:ok, _} -> :ok
       result -> answer(ref, result)
     end
   end
@@ -640,12 +743,14 @@ defmodule Barkpark.Content.Papers.BpmlView do
     if block_view?(original, projection, view) do
       {:ok, :blocks}
     else
-      with {:ok, bpml} <- print_view(original, projection),
+      with {:ok, bpml} <- view_bytes(original, projection, :bpml),
            :ok <- WriteWall.same_view(hash(bpml), view) do
         {:ok, :bpml}
       end
     end
   end
+
+  defp answer(_ref, :no_anchor), do: :ok
 
   defp answer(ref, {:ok, bpml}) do
     send(self(), {ref, bpml})

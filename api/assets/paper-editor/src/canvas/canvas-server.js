@@ -1,3 +1,4 @@
+import { installInput, reconcileInput } from "./pending-resolution.js";
 import { normalizeCanvasDoc, replaceTopNode } from "./canvas-document.js";
 import { nodeContentEqual, withObjectOverrides } from "./run-convert.js";
 import { deepCloneBlocks } from "./source-realign.js";
@@ -44,12 +45,9 @@ function applyServerBlocksIfIdle(blocks) {
       this._bubble?.hasFocus()) return false;
   const active = this.ownerDocument.activeElement;
   if (active && this.contains(active) && active !== this._editor.view.dom) return false;
-  // Some node views buffer fields outside ProseMirror. Flush their real input
-  // first so a recently blurred field cannot masquerade as an idle canvas.
-  this.querySelectorAll("[data-bp-type]").forEach(node => {
-    node.dispatchEvent(new CustomEvent("bp-flush-node"));
-  });
-  if (this.hasPendingChanges()) return false;
+  this._readDomTyping();
+  this._pendingInput.project();
+  if (this.hasPendingChanges() || this._pendingInput.retained) return false;
   if (!Array.isArray(blocks)) throw new TypeError("Expected confirmed Paper blocks");
   this._programmaticApply = true;
   try {
@@ -68,6 +66,7 @@ function applyServerBlocksIfIdle(blocks) {
 function applyServerBlocks(blocks, echoMeta = null) {
   if (!this._editor) return;
   this._readDomTyping();
+  this._pendingInput.project();
   const next = Array.isArray(blocks) ? blocks : [];
   const echoMode = echoMeta && typeof echoMeta === "object" ? echoMeta.mode : null;
   const echoRequestId = echoMeta && typeof echoMeta === "object"
@@ -152,6 +151,10 @@ function applyServerBlocks(blocks, echoMeta = null) {
     return;
   }
 
+  if (this._pendingInput.retained || this._pendingInput.held) {
+    this._queueServerBlocks(next);
+    return;
+  }
   if (ownEcho) {
     this._blocks = next;
     // OWN ECHO: stamp the server-confirmed ids onto any just-minted live nodes
@@ -293,7 +296,9 @@ function _isEditingNow() {
   if (this._mode === "source") return !this._flushKeepsSource || this._sourceEl?.value !== this._sourceOriginalMd;
   const composing = !!(this._editor.view && this._editor.view.composing);
   const noteIslandFocused = this.querySelector('.bp-canvas-note [role="textbox"]:focus, .bp-canvas-note[data-note-pending]');
-  return this._editor.isFocused || noteIslandFocused || this._bubble?.hasFocus() || composing || this._debounceTimer != null;
+  const active = this.ownerDocument.activeElement;
+  const editingControl = active && this._editor.view.dom.contains(active) && active.matches("input, textarea, select");
+  return editingControl || this._editor.isFocused || noteIslandFocused || this._bubble?.hasFocus() || composing || this._pendingInput.dirty || this._debounceTimer != null;
 }
 
 // Apply the confirmed external content to the editor WITHOUT entering the undo
@@ -382,6 +387,17 @@ function _takeServerBlocks(remote) {
 // release path then waits, as without liveRemote.
 function _mergePendingServerBlocks() {
   if (!this._canMergeRemote()) return false;
+  const pending = this._pendingInput;
+  if (pending.entries.size && !pending.held) {
+    const remote = this._pendingServerBlocks;
+    const deleted = [...pending.entries.values()].some(entry =>
+      entry.node && entry.base && !remote.some(block => block.id === entry.id));
+    if (deleted || (!this._awaitingOwnEchoes.length && !this._editor.isFocused)) {
+      if (this._awaitingOwnEchoes.length) return false;
+      const plan = reconcileInput(this, remote);
+      return plan != null && installInput(this, remote, plan);
+    }
+  }
   const held = this._mergeRemote(this._pendingServerBlocks);
   if (held === null) return false;
   if (held.length) this._reportHeld(held);
@@ -438,7 +454,7 @@ function _mergeRemote(remote) {
         ? b !== -1
         : !same(remoteNodes[r], json) && (b === -1 || !same(remoteNodes[r], baseNodes[b]));
       if (remoteChanged) held.push({ id, remote: r === -1 ? null : remote[r], unsaved });
-      const baseline = unsaved ? (b !== -1 && r !== -1 ? base[b] : null) : base[b];
+      const baseline = b === -1 ? null : base[b];
       return { kind: "keep", i, r, baseline };
     }
     if (r === -1) {
@@ -592,7 +608,10 @@ function _queueServerBlocks(blocks) {
 
   // TipTap's blur notification can run before `editor.isFocused` flips false.
   // Release on the next task so the focus guard observes the settled state.
-  const flush = () => setTimeout(() => this._flushPendingServerBlocks(), 0);
+  const seed = this._pendingInput.seed;
+  const flush = () => setTimeout(() => {
+    if (this._pendingInput.seed === seed) this._flushPendingServerBlocks();
+  }, 0);
 
   this._onBlurFlush = flush;
   this._onComposeEnd = flush;
@@ -614,7 +633,15 @@ function _queueServerBlocks(blocks) {
 // Idempotent + guarded: focus/composition waits for blur/release, source mode
 // waits for exit, a live debounce waits for its callback, and an empty queue no-ops.
 function _flushPendingServerBlocks() {
-  if (!this._pendingServerBlocks) return;
+  if (!this._pendingServerBlocks || this._pendingInput.installing) return;
+  this._readDomTyping();
+  this._pendingInput.project();
+  if (this._pendingInput.held || this._pendingInput.retained) return;
+  // A true revert can leave its no-op timer armed. Settle that window
+  // against the old baseline before installing a removal or an empty run.
+  if (this._debounceTimer && !this._pendingInput.dirty && !this._inflightOps) {
+    this.flushPendingChanges();
+  }
   if (this._liveRemote && this._mergePendingServerBlocks()) return;
   // Still mid-composition/source mode, or still holding an un-emitted local
   // transaction in the debounce window? Wait for the real release. A blur can
@@ -625,7 +652,7 @@ function _flushPendingServerBlocks() {
   if (this._editor && this._editor.isFocused) return;
   if (this._bubble?.hasFocus()) return;
   if (this.querySelector('.bp-canvas-note [role="textbox"]:focus, .bp-canvas-note[data-note-pending]')) return;
-  if (this._debounceTimer) return;
+  if (this._pendingInput.dirty) return;
   if (this._inflightOps || this._dirtyWhileInflight || this._awaitingOwnEchoes.length > 0) return;
   const pending = this._pendingServerBlocks;
   this._clearPendingServerBlocks();

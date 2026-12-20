@@ -1,7 +1,7 @@
+import { captureAttrs, draftNode, holdInput, projectInput } from "./pending-control.js";
 // Shared field reader, label, scope and native-control node-view implementation.
 
 import { mountFieldBinding } from "./field-binding.js";
-import { DEBOUNCE_MS } from "../contract.js";
 import { FIELD_SETTINGS_TYPES, buildFieldSettings } from "./field-settings.js";
 import { t } from "../i18n.js";
 import { safeUrl } from "../safe-url.js";
@@ -140,7 +140,7 @@ export function buildFieldReader(node, fieldType) {
 // Reader-at-rest interaction: the canonical row is the only visible surface
 // until an author clicks it or presses Enter/Space. Escape or leaving the field
 // restores the reader row. The editor island remains mounted throughout, so
-// existing controls, picker state, debounce and persistence semantics are kept.
+// existing controls, picker state and persistence semantics are kept.
 export function mountFieldEditorState({ dom, readerParts, editorDom, editor, focusTarget }) {
   let active = false;
   if (editor.isEditable) dom.tabIndex = 0;
@@ -274,7 +274,7 @@ export function imagePlaceholderModel(fieldType, value, label) {
 // wired by the caller so click / Enter / Space / right-click all open the media picker.
 // The `.bp-canvas-field-image-empty*` classes are styled in BOTH style mirrors
 
-const DEBOUNCED_FIELD_TYPES = new Set([
+const TEXT_INPUT_TYPES = new Set([
   "field-string",
   "field-slug",
   "field-text",
@@ -373,6 +373,7 @@ export function buildNativeFieldNodeView({ node, editor, getPos, fieldType }) {
   // clobbering the field the user is actively editing (don't reset mid-edit) by
   // only writing when the incoming value differs.
   const paint = (n) => {
+    n = draftNode(editor, n);
     const value = n.attrs && n.attrs.value;
     const editable = editor.isEditable;
     if (fieldType === "field-boolean") {
@@ -405,6 +406,7 @@ export function buildNativeFieldNodeView({ node, editor, getPos, fieldType }) {
     ? buildFieldSettings({
         fieldType,
         editor,
+        getPos,
         current: () => {
           const pos = typeof getPos === "function" ? getPos() : null;
           return pos == null ? null : editor.state.doc.nodeAt(pos);
@@ -435,61 +437,25 @@ export function buildNativeFieldNodeView({ node, editor, getPos, fieldType }) {
 
   paint(node);
 
-  // Debounced (string/slug/text) or immediate (change) write-back of the COERCED
-  // value to the node's `value` attr. setNodeMarkup changes ONLY the attr (the
-  // node stays the same atom in the same place), so onUpdate → run-convert emits
-  // a single patch-block carrying the new value. The debounce mirrors the
-  // editor's DEBOUNCE_MS so a burst of keystrokes coalesces into one attr write.
-  let writeTimer = null;
-  const commitNow = () => {
-    if (typeof getPos !== "function") return;
-    const pos = getPos();
-    if (pos == null) return;
-    const cur = editor.state.doc.nodeAt(pos);
-    if (!cur) return;
-    // A number the server would refuse (out of range, unparseable) stays in the
-    // control, marked invalid, and is not saved.
+  const flushPending = () => projectInput(editor);
+  const scheduleWrite = () => {
+    if (!editor.isEditable) return;
     if (fieldType === "field-number") {
-      if (numberInputRefused(control)) {
+      const invalid = numberInputRefused(control);
+      holdInput(editor, getPos, "value", invalid ? control.value : null);
+      if (invalid) {
         control.setAttribute("aria-invalid", "true");
         return;
       }
       control.removeAttribute("aria-invalid");
     }
-    // LIFT the BarkparkFieldBlockBridge coercion: boolean → checked; else value.
-    const nextValue = coerceFieldValue(fieldType, control);
-    if (cur.attrs.value === nextValue) return; // nothing changed — emit nothing
-    editor
-      .chain()
-      .command(({ tr }) => {
-        tr.setNodeMarkup(pos, undefined, { ...cur.attrs, value: nextValue });
-        return true;
-      })
-      .run();
-  };
-  const scheduleWrite = () => {
-    if (!editor.isEditable) return;
-    if (DEBOUNCED_FIELD_TYPES.has(fieldType)) {
-      if (writeTimer) clearTimeout(writeTimer);
-      writeTimer = setTimeout(() => {
-        writeTimer = null;
-        commitNow();
-      }, DEBOUNCE_MS);
-    } else {
-      commitNow();
-    }
-  };
-  const flushPending = () => {
-    label.flush();
-    if (!writeTimer) return;
-    clearTimeout(writeTimer);
-    writeTimer = null;
-    commitNow();
+    captureAttrs(editor, getPos, { value: coerceFieldValue(fieldType, control) }, { value: control.value });
+    if (!TEXT_INPUT_TYPES.has(fieldType)) flushPending();
   };
 
   // Mirror BarkparkFieldBlockBridge's event binding: string/slug/text on
-  // `input` (debounced); boolean/select/datetime/color/number on `change`.
-  const eventName = DEBOUNCED_FIELD_TYPES.has(fieldType) ? "input" : "change";
+  // `input`, boolean/select/datetime/color/number on `change`.
+  const eventName = TEXT_INPUT_TYPES.has(fieldType) ? "input" : "change";
   control.addEventListener(eventName, scheduleWrite);
   dom.addEventListener("bp-flush-node", flushPending);
 
@@ -521,7 +487,6 @@ export function buildNativeFieldNodeView({ node, editor, getPos, fieldType }) {
     ignoreMutation: () => true,
 
     destroy: () => {
-      if (writeTimer) clearTimeout(writeTimer);
       label.destroy();
       editorState.destroy();
       if (settings) settings.destroy();
@@ -550,7 +515,6 @@ export function nameControl(el, text) {
 // until the author types one. The surface is outside ProseMirror (the node view
 // already stops its events), so it never splits or mutates the run.
 export function mountFieldLabel(labelEl, { editor, getPos, onName }) {
-  let timer = null;
   // The value control's accessible name is the visible label (WCAG 4.1.2): the
   // label is an editable caption, not a <label for>, so the node view names its
   // control through onName — on paint and on every keystroke in the label.
@@ -571,26 +535,12 @@ export function mountFieldLabel(labelEl, { editor, getPos, onName }) {
       labelEl.removeAttribute("role");
     }
   };
-  const commit = () => {
-    if (timer) { clearTimeout(timer); timer = null; }
-    if (!editable() || typeof getPos !== "function") return;
-    const pos = getPos();
-    if (pos == null) return;
-    const cur = editor.state.doc.nodeAt(pos);
-    if (!cur) return;
-    const text = (labelEl.textContent || "").replace(/\n+/g, " ");
-    const prev = cur.attrs.label;
-    if ((prev == null ? "" : String(prev)) === text) return;
-    const label = prev == null && text === "" ? null : text;
-    editor.chain().command(({ tr }) => {
-      tr.setNodeMarkup(pos, undefined, { ...cur.attrs, label });
-      return true;
-    }).run();
-  };
+  const commit = () => projectInput(editor);
   const onInput = () => {
     name();
-    if (timer) clearTimeout(timer);
-    timer = setTimeout(commit, DEBOUNCE_MS);
+    const text = (labelEl.textContent || "").replace(/\n+/g, " ");
+    const cur = editor.state.doc.nodeAt(getPos());
+    if (cur) captureAttrs(editor, getPos, { label: cur.attrs.label == null && !text ? null : text });
   };
   const onKey = (e) => {
     if (e.key === "Enter") { e.preventDefault(); commit(); }
@@ -604,14 +554,13 @@ export function mountFieldLabel(labelEl, { editor, getPos, onName }) {
     paint(n) {
       sync();
       const next = (n.attrs && n.attrs.label) || "";
-      if (labelEl.ownerDocument.activeElement !== labelEl && labelEl.textContent !== next) {
+      if (labelEl.textContent !== next) {
         labelEl.textContent = next;
       }
       name();
     },
     flush: commit,
     destroy() {
-      if (timer) clearTimeout(timer);
       labelEl.removeEventListener("input", onInput);
       labelEl.removeEventListener("keydown", onKey);
       labelEl.removeEventListener("blur", commit);

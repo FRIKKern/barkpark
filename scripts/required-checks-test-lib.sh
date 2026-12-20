@@ -230,14 +230,13 @@ for rc9_cand in en_US.UTF-8 C.UTF-8 en_US.utf8 C.utf8; do
   fi
 done
 
-# Count the successful probes. A denominator alone survives an early return.
-# Use byte mode even for diagnostics from a failed locale probe.
+# Count successful probes against the plan even when a partial run claims 1/1.
 rc9_count() {
-  LC_ALL=C awk '
+  LC_ALL=C awk -v total="$1" '
     /^  ok   / {
       if ($2 !~ /^[1-9][0-9]*\/[1-9][0-9]*$/ || NF < 3) { invalid = 1; next }
       split($2, part, "/")
-      if (++count == 1) total = part[2]
+      count++
       if (part[1] != count || part[2] != total) invalid = 1
     }
     END {
@@ -250,13 +249,23 @@ rc9_count() {
 # alone so that LC_ALL is the only locale input the arm has — an inherited
 # LC_CTYPE would make the two arms differ by less than their labels claim.
 rc9_arm() {
-  local label="$1" loc="$2" out rc n
+  local label="$1" loc="$2" out rc n planned
+  # Each verifier clause starts a line with a probe or probe_says call.
+  # Count the calls before running the verifier, independent of their labels.
+  if ! planned="$(LC_ALL=C awk '/^[[:space:]]*probe(_says)?[[:space:]]+/ { n++ } END { print n+0 }' "$VERIFY")"; then
+    blocked "cannot read the selftest plan in $VERIFY under $label"
+    return
+  fi
+  if [ "$planned" -eq 0 ]; then
+    bad "no selftest probes declared in $VERIFY under $label"
+    return
+  fi
   out="$(env -u LANG -u LC_CTYPE -u LC_COLLATE LC_ALL="$loc" bash "$VERIFY" --selftest 2>&1)" && rc=0 || rc=$?
   if [ "$rc" -eq 0 ]; then
-    if n="$(rc9_count <<<"$out")"; then
+    if n="$(rc9_count "$planned" <<<"$out")"; then
       ok "verify --selftest passes under $label ($n mutation clauses)"
     else
-      bad "verify --selftest exited 0 under $label but the sequence 1/N through N/N was incomplete or invalid (numbered passes: ${n:-0})"
+      bad "verify --selftest exited 0 under $label but expected 1/$planned through $planned/$planned (numbered passes: ${n:-0})"
     fi
   else
     bad "verify --selftest is red under $label (exit $rc): $(LC_ALL=C grep -m2 -a 'SELFTEST FAIL\|BLOCKED\|towc\|illegal byte' <<<"$out" | tr -d '\200-\377')"

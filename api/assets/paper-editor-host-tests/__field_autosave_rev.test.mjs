@@ -5,11 +5,10 @@
 // no queued mutation owned, the dirty form read it as "changed elsewhere", the
 // conflict banner paused every later save and View could not leave Edit.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { paperHookSource as hooksSource } from "./paper-hook-source.mjs";
 import vm from "node:vm";
 import { JSDOM } from "./jsdom.mjs";
 
-const hooksSource = readFileSync(new URL("../../priv/static/assets/bp-paper-editor-hooks.js", import.meta.url), "utf8");
 const dom = new JSDOM(`<!doctype html><body><main data-paper-doc-key="production:paper:fields" data-paper-rev="1">
   <div class="bp-paper-editor">
     <div id="canvas" data-canvas-source></div>
