@@ -2008,6 +2008,7 @@ defmodule Barkpark.Content.Query do
 
     query =
       query
+      |> Barkpark.Search.PaperTitles.filter(map, opts[:title_policy])
       |> BoundBodyQuery.scope(type, dataset, Keyword.put(opts, :filter_map, map))
       |> apply_or_groups(groups, type, dataset, opts)
       |> ReferenceHop.filter(hops, type, dataset, opts, &apply_filter_map/5)
@@ -3995,11 +3996,11 @@ defmodule Barkpark.Content.Query do
         Document
         |> where([d], d.type == ^type)
         |> where([d], ilike(d.title, ^like_contains(q)))
-        |> Barkpark.Search.PaperTitles.readable(type, dataset, opts)
         |> scope_to_dataset(dataset, opts)
         |> scope_to_workspace_or_global(workspace_id, project_id)
         |> maybe_scope_to_owner(type, dataset, opts)
         |> maybe_scope_to_grants(opts)
+        |> Barkpark.Search.PaperTitles.readable(type, dataset, opts)
         |> order_by([d], asc: d.title, asc: d.doc_id)
         |> limit(^limit_n)
         |> Repo.all()
@@ -4055,7 +4056,6 @@ defmodule Barkpark.Content.Query do
   defp search_scoped(q, dataset, workspace_id, project_id, opts, limit_n) do
     Document
     |> where([d], ilike(d.title, ^like_contains(q)))
-    |> Barkpark.Search.PaperTitles.readable(nil, dataset, opts)
     |> scope_to_dataset(dataset, opts)
     # The desk's own list read (PaneBuilder -> list_documents -> base_query)
     # uses this same helper, and a search narrower than the list it sits above
@@ -4068,6 +4068,7 @@ defmodule Barkpark.Content.Query do
     |> scope_to_owner(Keyword.get(opts, :caller_context))
     |> maybe_scope_to_grants(opts)
     |> restrict_to_visible_types(dataset, opts)
+    |> Barkpark.Search.PaperTitles.readable(nil, dataset, opts)
     |> order_by([d], asc: d.title, asc: d.type, asc: d.doc_id)
     # A document can match twice (draft + published), so read twice the page
     # and collapse before cutting it to the limit.

@@ -68,7 +68,15 @@ defmodule Barkpark.Search.QueryPipeline do
     {hits, total, recovery, engine_meta, engine_used} =
       case surface do
         "documents" ->
-          search_documents(scope, parsed, config, context, opts)
+          # A channel process serves many searches. Share one title projection
+          # across recovery passes and discard it before the next message.
+          if opts[:engine] == "indx" and opts[:memoize] != true do
+            Barkpark.Content.WriteScope.with_process_memo(fn ->
+              search_documents(scope, parsed, config, context, opts)
+            end)
+          else
+            search_documents(scope, parsed, config, context, opts)
+          end
 
         "media" ->
           {h, t, r} = search_media(scope, parsed, config, context, opts)

@@ -3,6 +3,31 @@ defmodule Barkpark.Search.DocumentsRetriever.Vectors do
 
   import Ecto.Query, only: [dynamic: 2]
 
+  alias Barkpark.Search.PaperTitles, as: ReaderTitle
+
+  # Keep the index probe. A Paper can also carry a copy in preview.title
+  # (weight D), so stripping weight A alone would still match a hidden title.
+  # Recheck affected rows against the public fields without those copies.
+  def vec_match({index, policy}, text) do
+    indexed = vec_match(index, text)
+    clean = paper_content(policy)
+
+    dynamic(
+      [d],
+      ^indexed and
+        (not (^ReaderTitle.hidden(policy)) or
+           fragment(
+             "coalesce(bp_public_search_vector(?, ?, ?, NULL, ?), bp_search_vector_of(NULL, ?)) @@ (?::text)::tsquery",
+             d.type,
+             d.dataset,
+             d.dataset_id,
+             ^clean,
+             ^clean,
+             ^text
+           ))
+    )
+  end
+
   # Both stored vectors include the title column at weight A, even when
   # its source field was removed from the public content. Keep the indexed
   # probe and check the remaining weights before counting or paging hits.
@@ -64,6 +89,38 @@ defmodule Barkpark.Search.DocumentsRetriever.Vectors do
           ^text
         )
       )
+
+  defp paper_content(policy) do
+    # When the block tree itself can change, discard its cached projections.
+    # The public vector still redacts private fields and pinned block values.
+    drop_copies =
+      case policy do
+        {:restricted_blocks, _} -> dynamic([_d], true)
+        _ -> ReaderTitle.bindings()
+      end
+
+    dynamic(
+      [d],
+      fragment(
+        """
+        CASE WHEN NOT ? THEN ? - ARRAY['title','preview']
+             WHEN jsonb_typeof(?->'blocks') = 'array'
+               THEN ? - ARRAY['title','preview','body','body_html']
+             WHEN jsonb_typeof(?->'body') = 'object'
+               THEN (? - ARRAY['title','preview','body_html']) #- '{body,html}'
+             ELSE ? - ARRAY['title','preview','body_html']
+        END
+        """,
+        ^drop_copies,
+        d.content,
+        d.content,
+        d.content,
+        d.content,
+        d.content,
+        d.content
+      )
+    )
+  end
 
   # The vector the ranking reads: the names vector, then the stored vector.
   # Together they hold the same words, weights and positions as one vector

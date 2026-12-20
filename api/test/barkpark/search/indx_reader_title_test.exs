@@ -159,7 +159,7 @@ defmodule Barkpark.Search.IndxReaderTitleTest do
         for opts <- [[], [type: "paper"], [type: "paper", suggest: true]] do
           assert {[], 0, _} = search(ctx.scope, needle, reader, opts)
           {ids, count, marks} = search(ctx.scope, @body, reader, opts)
-          assert Enum.all?(controls, &(&1 in ids))
+          assert Enum.all?([a.doc_id, b.doc_id | controls], &(&1 in ids))
           assert count == length(ids)
           refute Enum.any?(marks, fn {_, fields} -> Map.has_key?(fields, "title") end)
           page = search(ctx.scope, @body, reader, [limit: 1, offset: 1] ++ opts)
@@ -172,6 +172,80 @@ defmodule Barkpark.Search.IndxReaderTitleTest do
       end
 
     assert first == second
+  end
+
+  test "a hidden paragraph value leaves the visible heading and body searchable", ctx do
+    [paper | _] = ctx.papers
+    schema(ctx.scope, [%{"name" => "description", "type" => "string", "private" => true}])
+    [heading, body] = paper.content["blocks"]
+
+    ref = %{
+      "type" => "valueref",
+      "target" => paper.doc_id,
+      "field" => "description",
+      "fallback" => "Secretmooring"
+    }
+
+    title = "Harbour guide"
+    text = %{"type" => "text", "value" => "Quayside"}
+    blocks = [%{heading | "text" => title}, %{body | "content" => [text, ref]}]
+    set_title(paper, title, Map.put(paper.content, "blocks", blocks))
+    reader = CallerContext.anonymous()
+    id = paper.doc_id
+
+    for opts <- [[], [type: "paper"], [type: "paper", suggest: true]] do
+      assert {[^id], 1, marks} = search(ctx.scope, "Harbour", reader, opts)
+      assert marks[id]["title"] =~ "<mark>harbour</mark>"
+      assert {[^id], 1, _} = search(ctx.scope, "Quayside", reader, opts)
+      assert {[], 0, _} = search(ctx.scope, "Secretmooring", reader, opts)
+    end
+
+    assert [%{id: ^id, title: ^title}] = Content.search_papers("Harbour", @ds, ctx.scope)
+    assert [%{doc_id: ^id}] = Content.search_documents_across_types("Harbour", @ds, ctx.scope)
+  end
+
+  test "a matching fallback cannot restore a redacted title source" do
+    title = "Harbour guide"
+    heading = %{"type" => "heading", "text" => title}
+    bound = %{"type" => "field-string", "fieldName" => "title", "value" => title}
+    paper = %{title: title, content: %{"blocks" => [bound, heading]}}
+    fields = %{"title" => title, "blocks" => [%{bound | "value" => ""}, heading]}
+
+    refute Barkpark.Search.PaperTitles.readable?(paper, fields)
+  end
+
+  test "Indx retries share one projection and the next channel search starts fresh", ctx do
+    [paper | _] = ctx.papers
+    binding = %{"type" => "field-string", "fieldName" => "description", "value" => "Pinned"}
+    content = Map.update!(paper.content, "blocks", &(&1 ++ [binding]))
+    set_title(paper, paper.title, content)
+    owner = self()
+    handler = make_ref()
+
+    :telemetry.attach(
+      handler,
+      [:barkpark, :repo, :query],
+      fn _, _, meta, _ ->
+        if self() == owner and meta.query =~ "jsonb_build_object('blocks'," do
+          send(owner, :title_projection)
+        end
+      end,
+      nil
+    )
+
+    try do
+      opts = [engine: "indx", caller_context: CallerContext.anonymous()] ++ ctx.scope
+
+      for _ <- 1..2 do
+        {hits, _, meta} = Content.search_documents("#{@body} zzqxxy", @ds, opts)
+        assert meta.recovery == "match_any"
+        assert Enum.any?(hits, &(&1.doc_id == paper.doc_id))
+        assert_received :title_projection
+        refute_received :title_projection
+      end
+    after
+      :telemetry.detach(handler)
+    end
   end
 
   test "a bound title follows the target policy even without a rebuild", ctx do
@@ -202,6 +276,8 @@ defmodule Barkpark.Search.IndxReaderTitleTest do
     schema(ctx.scope, [@private])
     refute Retriever.ready?(@ds, ctx.scope)
     assert {[], 0, _} = search(ctx.scope, "Zoralpha", CallerContext.anonymous(), type: "paper")
+    {ids, _, _} = search(ctx.scope, @body, CallerContext.anonymous(), type: "paper")
+    assert paper.doc_id in ids
     refute_received {:searched, _}
     assert {[_], 1, _} = search(ctx.scope, "Zoralpha", @admin, type: "paper")
 
