@@ -15,15 +15,18 @@ defmodule BarkparkWeb.Integration.PaperStudioPublishTest do
   # @impacted-by lib/barkpark_web/live/studio/studio_live/shared/paper.ex
   use BarkparkWeb.ConnCase, async: false
 
+  import Ecto.Query, only: [from: 2]
   import Phoenix.LiveViewTest
 
   alias Barkpark.{Auth, Content, LabelFixtures, Repo, TenancyFixtures}
-  alias Barkpark.Content.PublishApproval
+  alias Barkpark.Content.{Document, PublishApproval, Revision, ScheduledPublish}
   alias BarkparkWeb.{EditorPost, PublishReviewTestHelpers}
 
   @dataset "production"
   @slug "harbour-ferry"
   @target %{"id" => @slug, "type" => "paper"}
+  @required {428, "publish_approval_required"}
+  @stale {409, "publish_review_stale"}
   @old "The first ferry leaves at 07:30."
   @new "The first ferry leaves at 07:15."
   @interim "The first ferry leaves at 06:45."
@@ -44,6 +47,7 @@ defmodule BarkparkWeb.Integration.PaperStudioPublishTest do
     end
 
     %{
+      refusals: [],
       root: "/w/#{ws.slug}/p/#{project.slug}",
       scope: scope,
       author: actor(ws, ~w(read write)),
@@ -68,8 +72,23 @@ defmodule BarkparkWeb.Integration.PaperStudioPublishTest do
       &refuse_non_member/1
     ]
 
-    {count, _} = Enum.reduce(steps, {0, ctx}, fn step, {n, state} -> {n + 1, step.(state)} end)
+    {count, final} =
+      Enum.reduce(steps, {0, ctx}, fn step, {n, state} -> {n + 1, step.(state)} end)
+
     assert count == 10
+    assert length(final.refusals) == 9
+
+    assert final.refusals == [
+             :wrong_dataset,
+             :missing_approval,
+             :reader_review,
+             :unconfirmed_review,
+             :other_publisher,
+             :edited_after_review,
+             :stale_studio_dialog,
+             :restored_after_review,
+             :non_member
+           ]
   end
 
   # A first-publication preview binds the values before a row ID exists.
@@ -97,7 +116,11 @@ defmodule BarkparkWeb.Integration.PaperStudioPublishTest do
       mutate(ctx, ctx.publisher, [%{"create" => paper}, %{"publish" => approved}])
     end
 
-    assert json_response(batch.("staging"), 409)["error"]["code"] == "publish_review_stale"
+    ctx =
+      assert_refusal(ctx, :wrong_dataset, fn ->
+        assert json_response(batch.("staging"), 409)["error"]["code"] == "publish_review_stale"
+      end)
+
     assert fetch(ctx, @slug) == {:error, :not_found}
     assert fetch(ctx, "drafts." <> @slug) == {:error, :not_found}
     assert json_response(batch.(@dataset), 200)
@@ -113,6 +136,7 @@ defmodule BarkparkWeb.Integration.PaperStudioPublishTest do
     assert draft.content["blocks"] == blocks(@old)
     assert Map.fetch(draft.content, "event_type") == {:ok, nil}
     assert fetch(ctx, @slug) == {:ok, ctx.base}
+    assert paper_rows(Revision) != []
     Map.put(ctx, :draft, draft)
   end
 
@@ -127,15 +151,18 @@ defmodule BarkparkWeb.Integration.PaperStudioPublishTest do
   end
 
   defp reject_missing_or_foreign_approval(ctx) do
-    assert_refusal(ctx, ctx.publisher, @target, 428, "publish_approval_required")
-    response = post(http(ctx.reader), "#{ctx.root}/v1/data/publish-review/#{@dataset}", @target)
-    assert json_response(response, 403)["error"]["reason"] == "reader_write_not_permitted"
-
     approved = approval(ctx.review)
     unconfirmed = put_in(approved, ["publishApproval", "confirm"], false)
-    assert_refusal(ctx, ctx.publisher, unconfirmed, 428, "publish_approval_required")
-    assert_refusal(ctx, ctx.other, approved, 409, "publish_review_stale")
-    Map.put(ctx, :approved, approved)
+
+    ctx
+    |> refuse_publish(:missing_approval, ctx.publisher, @target, @required)
+    |> assert_refusal(:reader_review, fn ->
+      response = post(http(ctx.reader), "#{ctx.root}/v1/data/publish-review/#{@dataset}", @target)
+      assert json_response(response, 403)["error"]["reason"] == "reader_write_not_permitted"
+    end)
+    |> refuse_publish(:unconfirmed_review, ctx.publisher, unconfirmed, @required)
+    |> refuse_publish(:other_publisher, ctx.other, approved, @stale)
+    |> Map.put(:approved, approved)
   end
 
   # As in the scheduled revision contract, omit ifRevisionID. Restoring the
@@ -143,21 +170,26 @@ defmodule BarkparkWeb.Integration.PaperStudioPublishTest do
   defp reject_stale_review(ctx) do
     edited = edit(ctx, @interim)
 
-    changed = %{ctx | draft: edited}
-    assert_refusal(changed, ctx.publisher, ctx.approved, 409, "publish_review_stale")
+    changed =
+      %{ctx | draft: edited}
+      |> refuse_publish(:edited_after_review, ctx.publisher, ctx.approved, @stale)
+      |> assert_refusal(:stale_studio_dialog, fn ->
+        PublishReviewTestHelpers.confirm(ctx.view)
+        assert has_element?(ctx.view, ~s(#publish-review [data-draft-revision="#{edited.rev}"]))
+      end)
 
-    # The open Studio dialog must not silently approve the new departure either.
-    PublishReviewTestHelpers.confirm(ctx.view)
-    assert_unchanged(changed)
-    assert has_element?(ctx.view, ~s(#publish-review [data-draft-revision="#{edited.rev}"]))
-
-    restored = edit(ctx, @new)
+    restored = edit(changed, @new)
     assert Map.delete(restored.content, "rev") == Map.delete(ctx.draft.content, "rev")
     assert restored.content["rev"] > edited.content["rev"]
     refute restored.rev in [ctx.draft.rev, edited.rev]
-    ctx = %{ctx | draft: restored}
-    assert_refusal(ctx, ctx.publisher, ctx.approved, 409, "publish_review_stale")
-    ctx
+
+    refuse_publish(
+      %{changed | draft: restored},
+      :restored_after_review,
+      ctx.publisher,
+      ctx.approved,
+      @stale
+    )
   end
 
   defp review_in_studio(ctx) do
@@ -215,11 +247,12 @@ defmodule BarkparkWeb.Integration.PaperStudioPublishTest do
   end
 
   defp refuse_non_member(ctx) do
-    response = get(http(ctx.outsider), "#{ctx.root}/papers/#{@slug}")
-    assert response.status == 403
-    refute response.resp_body =~ @new
-    refute response.resp_body =~ ctx.paper["title"]
-    ctx
+    assert_refusal(ctx, :non_member, fn ->
+      response = get(http(ctx.outsider), "#{ctx.root}/papers/#{@slug}")
+      assert response.status == 403
+      refute response.resp_body =~ @new
+      refute response.resp_body =~ ctx.paper["title"]
+    end)
   end
 
   defp actor(ws, permissions) do
@@ -279,10 +312,35 @@ defmodule BarkparkWeb.Integration.PaperStudioPublishTest do
   defp approval(review),
     do: Map.put(@target, "publishApproval", %{"confirm" => true, "review" => review["review"]})
 
-  defp assert_refusal(ctx, actor, op, status, code) do
-    response = mutate(ctx, actor, [%{"publish" => op}])
-    assert json_response(response, status)["error"]["code"] == code
-    assert_unchanged(ctx)
+  defp refuse_publish(ctx, name, actor, op, {status, code}) do
+    assert_refusal(ctx, name, fn ->
+      response = mutate(ctx, actor, [%{"publish" => op}])
+      assert json_response(response, status)["error"]["code"] == code
+      assert_unchanged(ctx)
+    end)
+  end
+
+  defp assert_refusal(ctx, name, request) do
+    before =
+      for schema <- [Document, PublishApproval, ScheduledPublish, Revision],
+          do: {schema, paper_rows(schema)}
+
+    request.()
+
+    for {schema, rows} <- before do
+      current = paper_rows(schema)
+      assert length(current) == length(rows), "#{name} changed the #{inspect(schema)} count"
+      assert current === rows, "#{name} changed #{inspect(schema)} rows"
+    end
+
+    %{ctx | refusals: ctx.refusals ++ [name]}
+  end
+
+  # Check both draft and public history across datasets. A staging approval
+  # submitted to production must leave neither side with a scheduled job.
+  defp paper_rows(schema) do
+    ids = [@slug, "drafts." <> @slug]
+    Repo.all(from row in schema, where: row.doc_id in ^ids, order_by: row.id)
   end
 
   defp assert_unchanged(ctx) do
