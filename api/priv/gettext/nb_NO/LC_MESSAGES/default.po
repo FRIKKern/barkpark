@@ -10685,12 +10685,17 @@ msgstr "Duplisering avbrutt: %{reason}"
 msgid "Edit failed"
 msgstr "Endringen mislyktes"
 
-#: lib/barkpark_web/live/studio/studio_live/shared/paper/locked_fields.ex:32
+#: lib/barkpark_web/live/studio/studio_live/shared/paper/locked_fields.ex:47
 #, elixir-autogen, elixir-format
 msgid "This field is locked: %{fields}."
 msgid_plural "These fields are locked: %{fields}."
 msgstr[0] "Dette feltet er låst: %{fields}."
 msgstr[1] "Disse feltene er låst: %{fields}."
+
+#: lib/barkpark_web/live/studio/studio_live/shared/paper/locked_fields.ex:44
+#, elixir-autogen, elixir-format
+msgid "This edit changes a locked field."
+msgstr "Denne endringen gjelder et låst felt."
 
 #: lib/barkpark_web/live/studio/studio_live/handlers/fields.ex:234
 #, elixir-autogen, elixir-format

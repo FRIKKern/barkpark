@@ -910,6 +910,10 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.Paper do
                }
              )}
 
+          {:error, {:read_only_fields, [_ | _] = fields}} ->
+            socket = history_step_failed(socket, request_id, :read_only_fields)
+            {:error, put_flash(socket, :error, LockedFields.message(socket, fields))}
+
           {:error, reason} ->
             {:error, history_step_failed(socket, request_id, reason)}
         end
@@ -1362,6 +1366,9 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.Paper do
 
       {:error, {:halted, reason}} ->
         put_flash(socket, :error, gettext("Save cancelled: %{reason}", reason: reason))
+
+      {:error, {:read_only_fields, [_ | _] = fields}} ->
+        put_flash(socket, :error, LockedFields.message(socket, fields))
 
       {:error, _} ->
         put_flash(socket, :error, gettext("Save failed"))

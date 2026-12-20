@@ -5,6 +5,9 @@ defmodule BarkparkWeb.Studio.PaperLockedFieldMessageTest do
   by its schema label, instead of a bare "Edit failed". Here the paper's
   title is locked and comes from its first heading, so rewriting that
   heading would move the title and is refused (#37319).
+
+  The lock is checked before the reader's view of the paper, so the message
+  leaves out a field this editor may not read: no label, no key.
   """
   use BarkparkWeb.ConnCase, async: false
 
@@ -15,13 +18,13 @@ defmodule BarkparkWeb.Studio.PaperLockedFieldMessageTest do
 
   @dataset "production"
   @slug "2026-12-20-locked-title-paper"
+  @title %{"name" => "title", "title" => "Title", "type" => "string", "readOnly" => true}
+  @secret_label "Embargoed headline"
 
-  setup %{conn: conn} do
-    title = %{"name" => "title", "title" => "Title", "type" => "string", "readOnly" => true}
-
+  defp mount!(conn, fields) do
     {:ok, _} =
       Content.upsert_schema(
-        %{"name" => "paper", "title" => "Papers", "visibility" => "public", "fields" => [title]},
+        %{"name" => "paper", "title" => "Papers", "visibility" => "public", "fields" => fields},
         @dataset
       )
 
@@ -40,7 +43,7 @@ defmodule BarkparkWeb.Studio.PaperLockedFieldMessageTest do
     {:ok, view, _html} =
       live(conn, scoped_studio("/d/#{@dataset}/studio/paper/#{paper.doc_id}"))
 
-    {:ok, paper: paper, view: view}
+    {paper, view}
   end
 
   defp socket_of(view), do: :sys.get_state(view.pid).socket
@@ -54,13 +57,27 @@ defmodule BarkparkWeb.Studio.PaperLockedFieldMessageTest do
     }
   end
 
+  # The canvas batch, as the page sends it; returns the rendered error flash.
+  defp send_batch!(view) do
+    op = Map.delete(heading_op(socket_of(view)), "if_rev")
+
+    render_hook(view, "paper-ops", %{
+      "request_id" => Ecto.UUID.generate(),
+      "if_rev" => socket_of(view).assigns.paper_rev,
+      "ops" => [op]
+    })
+
+    view |> element("#studio-flash .flash-error") |> render()
+  end
+
   defp unchanged!(paper) do
     stored = Repo.reload!(paper)
     assert stored.rev == paper.rev
     assert stored.title == "Locked title"
   end
 
-  test "a single edit names the locked field", %{paper: paper, view: view} do
+  test "a single edit names the locked field", %{conn: conn} do
+    {paper, view} = mount!(conn, [@title])
     socket = socket_of(view)
 
     assert {:reply, %{saved: false}, socket} =
@@ -72,23 +89,18 @@ defmodule BarkparkWeb.Studio.PaperLockedFieldMessageTest do
     unchanged!(paper)
   end
 
-  test "a canvas batch names the locked field on the page", %{paper: paper, view: view} do
-    op = Map.delete(heading_op(socket_of(view)), "if_rev")
+  test "a canvas batch names the locked field on the page", %{conn: conn} do
+    {paper, view} = mount!(conn, [@title])
 
-    render_hook(view, "paper-ops", %{
-      "request_id" => Ecto.UUID.generate(),
-      "if_rev" => socket_of(view).assigns.paper_rev,
-      "ops" => [op]
-    })
-
-    html = render(view)
-    assert html =~ "This field is locked: Title."
-    refute html =~ "Edit failed"
+    flash = send_batch!(view)
+    assert flash =~ "This field is locked: Title."
+    refute render(view) =~ "Edit failed"
     assert socket_of(view).assigns.save_status == "Save failed"
     unchanged!(paper)
   end
 
-  test "the message reads in Norwegian", %{paper: paper, view: view} do
+  test "the message reads in Norwegian", %{conn: conn} do
+    {paper, view} = mount!(conn, [@title])
     socket = socket_of(view)
     op = Map.put(heading_op(socket), "request_id", Ecto.UUID.generate())
     Gettext.put_locale(BarkparkWeb.Gettext, "nb_NO")
@@ -96,6 +108,29 @@ defmodule BarkparkWeb.Studio.PaperLockedFieldMessageTest do
     assert {:reply, %{saved: false}, socket} = StudioLive.handle_event("paper-op", op, socket)
 
     assert socket.assigns.flash["error"] == "Dette feltet er låst: Title."
+    unchanged!(paper)
+  end
+
+  test "a private locked field is not named, by label or key", %{conn: conn} do
+    private_title = Map.merge(@title, %{"title" => @secret_label, "private" => true})
+    {paper, view} = mount!(conn, [private_title])
+
+    flash = send_batch!(view)
+    assert flash =~ "This edit changes a locked field."
+    refute flash =~ @secret_label
+    refute flash =~ "title"
+    unchanged!(paper)
+  end
+
+  test "a mixed refusal names only the field this editor may read", %{conn: conn} do
+    private_title = Map.merge(@title, %{"title" => @secret_label, "private" => true})
+    body = %{"name" => "body", "title" => "Body text", "type" => "richText", "readOnly" => true}
+    {paper, view} = mount!(conn, [private_title, body])
+
+    flash = send_batch!(view)
+    assert flash =~ "This field is locked: Body text."
+    refute flash =~ @secret_label
+    refute flash =~ "title"
     unchanged!(paper)
   end
 end
