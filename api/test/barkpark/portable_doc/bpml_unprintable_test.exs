@@ -45,6 +45,27 @@ defmodule Barkpark.PortableDoc.BpmlUnprintableTest do
     end
   end
 
+  describe "a legacy paper-links ref" do
+    test "a bare slug string refuses instead of crashing on a map read" do
+      links = %{"id" => "l1", "type" => "paper-links", "refs" => [%{"slug" => "a"}, "legacy"]}
+      e = refusal([links])
+
+      assert e.kind == :block
+      assert e.type == "paper-links"
+    end
+
+    test "a map ref prints as before" do
+      links = %{
+        "id" => "l1",
+        "type" => "paper-links",
+        "refs" => [%{"slug" => "a", "title" => "A"}]
+      }
+
+      assert Bpml.print_blocks([links]) ==
+               ~s(<paper-links id="l1">\n  <ref slug="a" title="A"></ref>\n</paper-links>\n)
+    end
+  end
+
   describe "kind: :inline (the honest-refusal core that STAYS refused)" do
     test "a valueref inline node stays refused — it resolves against live data" do
       e = refusal([p([%{"type" => "valueref", "ref" => "stats.total"}])])
