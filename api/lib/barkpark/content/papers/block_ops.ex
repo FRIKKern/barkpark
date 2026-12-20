@@ -2397,7 +2397,8 @@ defmodule Barkpark.Content.Papers.BlockOps do
   # would. With NO `ifRev` the write is compare-and-set too (inside
   # `serialize_revless/2`, which retries the op on a lost race) and only the
   # last bounded attempt falls back to the plain `Repo.update`.
-  # Single and batch ops persist the same projections to the live row.
+  # Desk locks cover the resulting title in both paths. Otherwise editing a
+  # heading could change a locked title indirectly.
   defp fenced_or_plain_paper_update(changeset, %Document{rev: rev} = doc, opts) do
     ChangeEvents.write(doc, opts, fn ->
       attrs = Map.new(changeset.changes, fn {key, value} -> {Atom.to_string(key), value} end)
@@ -5631,22 +5632,18 @@ defmodule Barkpark.Content.Papers.BlockOps do
 
   defp normalize_list_item(item), do: item
 
-  # `documents.title` is derived, in priority order, from:
-  #   1. the PROJECTED bound title field (`content["title"]`) — Exp-P2: a bound
-  #      title field-block is the explicit, editor-authored title, so it wins
-  #      and the Classic query (Envelope) surfaces it as the row title;
-  #   2. the first heading block's text (legacy heading-driven papers);
-  #   3. the slug (the desk list always needs a title).
+  # Projection gives a bound title precedence over a template or explicit title.
+  # Without one, use the first printable heading, then the slug.
   defp paper_title(content, slug) when is_map(content) do
     blank_to_nil(Map.get(content, "title")) || heading_title(Map.get(content, "blocks")) || slug
   end
 
   defp title_block_text(blocks), do: Papers.Template.derive_title(%{}, blocks)["title"]
 
-  # A mutate rename can leave the heading behind. Only a title edit
-  # authorizes replacing the row title with text from the canvas.
   defp op_title(doc, content, before, after_blocks) do
     text = title_block_text(after_blocks)
+    prior = Map.put(doc.content || %{}, "blocks", before)
+    slug = DraftId.published_id(doc.doc_id)
 
     cond do
       text != nil and text != title_block_text(before) ->
@@ -5657,6 +5654,11 @@ defmodule Barkpark.Content.Papers.BlockOps do
 
       bound_title(before) != bound_title(after_blocks) ->
         {content, blank_to_nil(content["title"]) || doc.title}
+
+      # Follow the first printable heading only while the row still matches
+      # the save rule. A separate rename can leave the old heading in place.
+      doc.title == paper_title(prior, slug) ->
+        {content, paper_title(content, slug)}
 
       true ->
         {content, doc.title}
