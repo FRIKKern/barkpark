@@ -598,10 +598,19 @@ fields (ids such as `synth-body-p-3`), and an op naming any other id answers
 `422 invalid_op`.
 
 The host turns on `acknowledgedSaves`, so one batch is in flight at a time and
-edits made meanwhile wait. The answer's `rev` becomes the next `ifRev`. On a 412
-the batch is still in flight, so the host resends it as is, fenced on
-`details.actual`. Block ops are id-keyed, so the author's blocks land on the
-other writer's state, and everything else that writer did is kept.
+edits made meanwhile wait. The answer's `rev` becomes the next `ifRev`. On each
+412, read the document again and call `canvas.rebaseSafe(seq, readBlocks(doc))`
+while the batch is in flight. Only retry if it returns `true`, up to three times.
+Send the same ops with the `_rev` from that read. Another writer may have saved
+again since the 412, so `details.actual` alone cannot tell you whether the edits
+overlap.
+
+If the check fails, the host calls `onError` with `code: "conflict"` and keeps
+the batch pending. Show the author the conflict. Their draft stays on screen
+and further typing waits behind it. To use the server version, ask the author
+before calling `canvas.resolveConflictWithServerBlocks(error.serverBlocks)`.
+To keep their edits, let them review and merge the draft with the latest blocks
+before saving.
 
 An HTTP answer is not an echo, and the canvas waits for one: a batch
 acknowledged without an echo stays on its awaiting list, and later
@@ -610,18 +619,21 @@ batch is still in flight, the host reads the document and hands its blocks back
 as the canvas's own echo, correlated by request id. That closes the save and
 brings in any other writer's blocks without touching the author's edit. Then it
 acknowledges. If that read fails the save still stands: `result.rev` is the
-fence. Any other refusal discards the batch. The edit stays on screen and goes
-out with the next batch.
+fence. For other errors, including a failed read before a retry, the host drops
+the batch without advancing the baseline. The next diff includes the unsaved edit.
 
 <!-- http-host:begin -->
 ```js
-function connectCanvasOverHttp(canvas, { opsUrl, readUrl, readBlocks, rev, headers = {}, onError = () => {} }) {
+function connectCanvasOverHttp(canvas, {
+  opsUrl, readUrl, readBlocks, rev, headers = {}, onError = (error) => console.error(error.message),
+}) {
   let ifRev = rev;
   let requests = 0;
   canvas.acknowledgedSaves = true;
   const send = (url, init = {}) =>
     fetch(url, { credentials: "same-origin", ...init, headers: { "content-type": "application/json", ...headers } });
-  const post = (ops) => send(opsUrl, { method: "POST", body: JSON.stringify({ ops, ifRev }) });
+  const post = (ops, revision) =>
+    send(opsUrl, { method: "POST", body: JSON.stringify({ ops, ifRev: revision }) });
   const read = async () => {
     const res = await send(readUrl).catch(() => null);
     return res && res.ok ? (await res.json()).result : null;
@@ -632,15 +644,23 @@ function connectCanvasOverHttp(canvas, { opsUrl, readUrl, readBlocks, rev, heade
     const requestId = `http-${++requests}`;
     canvas.identifyOpsRequest(seq, requestId);
     try {
-      let res = await post(ops);
-      for (let tries = 0; res.status === 412 && tries < 3; tries++) {
-        ifRev = (await res.json()).error.details.actual; // another writer moved it: fence on their rev
-        res = await post(ops); // still in flight, so resend the same batch
+      let res = await post(ops, ifRev);
+      for (let retries = 0; res.status === 412; retries++) {
+        const doc = await read();
+        if (doc?._rev == null) throw new Error("Could not read the latest revision");
+        const serverBlocks = readBlocks(doc);
+        if (canvas.rebaseSafe(seq, serverBlocks) !== true) {
+          throw Object.assign(new Error("Conflicting edits. Your draft is unsaved."), {
+            code: "conflict", serverBlocks, rev: doc._rev,
+          });
+        }
+        if (retries === 3) break;
+        res = await post(ops, doc._rev);
       }
       if (!res.ok) throw new Error(`ops refused: ${res.status}`);
       ifRev = (await res.json()).result.rev;
     } catch (error) {
-      canvas.discardInflightOps(seq); // the edit stays on screen and goes out with the next batch
+      if (error.code !== "conflict") canvas.discardInflightOps(seq);
       onError(error);
       return;
     }

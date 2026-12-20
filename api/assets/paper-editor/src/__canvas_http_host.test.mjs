@@ -40,57 +40,99 @@ await import("./canvas/index.js");
 const para = (id, text) => ({ id, type: "paragraph", content: [{ type: "text", value: text }] });
 const textOf = (block) => (block.content || []).map((n) => n.value).join("");
 
-// The scripted server: one document, a rev counter, patch-block applied in place.
-const server = { n: 1, blocks: [para("p-1", "Before"), para("p-2", "Other")] };
-const rev = () => `r${server.n}`;
-const posts = [];
-const reads = [];
-const json = (status, body) => ({ ok: status < 400, status, json: async () => body });
-const fetch = async (url, init = {}) => {
-  if (init.method === "POST") {
-    const body = JSON.parse(init.body);
-    posts.push(body);
-    if (body.ifRev !== rev()) {
-      return json(412, { error: { code: "precondition_failed", details: { expected: body.ifRev, actual: rev() } } });
+async function withHost(firstText, exercise) {
+  // The scripted server: one document, a rev counter, patch-block applied in place.
+  const server = { n: 1, blocks: [para("p-1", firstText), para("p-2", "Other")] };
+  const rev = () => `r${server.n}`;
+  const posts = [];
+  const reads = [];
+  const json = (status, body) => ({ ok: status < 400, status, json: async () => body });
+  const fetch = async (url, init = {}) => {
+    if (init.method === "POST") {
+      const body = JSON.parse(init.body);
+      posts.push(body);
+      if (body.ifRev !== rev()) {
+        return json(412, { error: { code: "precondition_failed", details: { expected: body.ifRev, actual: rev() } } });
+      }
+      for (const op of body.ops) {
+        assert.equal(op.op, "patch-block", "the canvas emits server-shaped ops");
+        server.blocks = server.blocks.map((b) => (b.id === op.id ? { ...b, ...op.patch } : b));
+      }
+      server.n += 1;
+      return json(200, { result: { results: body.ops.map(() => ({})), rev: rev() } });
     }
-    for (const op of body.ops) {
-      assert.equal(op.op, "patch-block", "the canvas emits server-shaped ops");
-      server.blocks = server.blocks.map((b) => (b.id === op.id ? { ...b, ...op.patch } : b));
-    }
-    server.n += 1;
-    return json(200, { result: { results: body.ops.map(() => ({})), rev: rev() } });
+    reads.push(url);
+    return json(200, { result: { _id: "drafts.article-1", _rev: rev(), blocks: server.blocks } });
+  };
+  const connectCanvasOverHttp = new Function("fetch", `${recipe}\nreturn connectCanvasOverHttp;`)(fetch);
+
+  const canvas = document.createElement("bp-paper-canvas");
+  canvas.blocks = structuredClone(server.blocks);
+  document.body.appendChild(canvas);
+  const errors = [];
+  const rebases = [];
+  const rebaseSafe = canvas.rebaseSafe.bind(canvas);
+  canvas.rebaseSafe = (seq, blocks) => {
+    const safe = rebaseSafe(seq, blocks);
+    rebases.push({ seq, safe });
+    return safe;
+  };
+  const disconnect = connectCanvasOverHttp(canvas, {
+    opsUrl: "/w/acme/p/site/v1/data/doc/production/article/article-1/ops",
+    readUrl: "/w/acme/p/site/v1/data/doc/production/article/article-1?perspective=raw",
+    readBlocks: (doc) => doc.blocks,
+    rev: "r1",
+    headers: { authorization: "Bearer test" },
+    onError: (e) => errors.push(e),
+  });
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 30));
+  const typeInFirst = (text) => {
+    const { state } = canvas._editor;
+    // The end of p-1's text: the first node's content size + 1 (its opening).
+    const end = state.doc.firstChild.content.size + 1;
+    canvas._editor.commands.focus();
+    canvas._editor.view.dispatch(state.tr.insertText(text, end));
+  };
+  const liveTexts = () => canvas._editor.getJSON().content.map((n) => (n.content || []).map((c) => c.text).join(""));
+
+  try {
+    await new Promise((resolve) => setTimeout(resolve, 350));
+    assert.equal(canvas.acknowledgedSaves, true, "the host turns on acknowledged saves");
+
+    await exercise({ canvas, server, posts, reads, errors, rebases, typeInFirst, liveTexts, settle });
+  } finally {
+    disconnect();
+    canvas.remove();
   }
-  reads.push(url);
-  return json(200, { result: { _id: "drafts.article-1", _rev: rev(), blocks: server.blocks } });
-};
-const connectCanvasOverHttp = new Function("fetch", `${recipe}\nreturn connectCanvasOverHttp;`)(fetch);
+}
 
-const canvas = document.createElement("bp-paper-canvas");
-canvas.blocks = structuredClone(server.blocks);
-document.body.appendChild(canvas);
-const errors = [];
-const disconnect = connectCanvasOverHttp(canvas, {
-  opsUrl: "/w/acme/p/site/v1/data/doc/production/article/article-1/ops",
-  readUrl: "/w/acme/p/site/v1/data/doc/production/article/article-1?perspective=raw",
-  readBlocks: (doc) => doc.blocks,
-  rev: "r1",
-  headers: { authorization: "Bearer test" },
-  onError: (e) => errors.push(e),
+await withHost("Meet", async ({ canvas, server, posts, reads, errors, rebases, typeInFirst, liveTexts, settle }) => {
+  server.blocks[0] = para("p-1", "Meet at dawn");
+  server.n += 1;
+  typeInFirst(" at noon");
+  canvas.flushPendingChanges();
+  await settle();
+
+  assert.deepEqual([textOf(server.blocks[0]), server.n], ["Meet at dawn", 2]);
+  assert.deepEqual(posts.map((post) => post.ifRev), ["r1"], "no retry on overlap");
+  assert.equal(reads.length, 1);
+  assert.deepEqual(rebases, [{ seq: 1, safe: false }]);
+  assert.equal(errors.length, 1);
+  assert.equal(errors[0].code, "conflict");
+  assert.equal(errors[0].rev, "r2");
+  assert.equal(textOf(errors[0].serverBlocks[0]), "Meet at dawn");
+  assert.equal(liveTexts()[0], "Meet at noon");
+  assert.equal(canvas.hasPendingChanges(), true, "the draft is still unsaved");
+
+  typeInFirst(" instead");
+  canvas.flushPendingChanges();
+  await settle();
+  assert.equal(liveTexts()[0], "Meet at noon instead");
+  assert.equal(posts.length, 1, "typing cannot retry a conflict");
+  console.log("ok canvas http host: conflict kept Meet at dawn at r2 and Meet at noon as a draft");
 });
-const settle = () => new Promise((resolve) => setTimeout(resolve, 30));
-const typeInFirst = (text) => {
-  const { state } = canvas._editor;
-  // The end of p-1's text: the first node's content size + 1 (its opening).
-  const end = state.doc.firstChild.content.size + 1;
-  canvas._editor.commands.focus();
-  canvas._editor.view.dispatch(state.tr.insertText(text, end));
-};
-const liveTexts = () => canvas._editor.getJSON().content.map((n) => (n.content || []).map((c) => c.text).join(""));
 
-try {
-  await new Promise((resolve) => setTimeout(resolve, 350));
-  assert.equal(canvas.acknowledgedSaves, true, "the host turns on acknowledged saves");
-
+await withHost("Before", async ({ canvas, server, posts, reads, errors, rebases, typeInFirst, liveTexts, settle }) => {
   // 1. A batch goes out as {ops, ifRev}, fenced on the rev the host was given.
   typeInFirst(" one");
   assert.equal(canvas.flushPendingChanges(), true);
@@ -108,9 +150,7 @@ try {
   assert.equal(posts[1].ifRev, "r2", "the answer's rev fences the next batch");
   assert.equal(textOf(server.blocks[0]), "Before one two");
 
-  // 3. Another writer edits p-2. The next batch is stale: 412, resend on
-  //    details.actual, re-read, and the foreign change arrives on screen
-  //    without losing the author's edit.
+  // 3. Another writer edits p-2. Check the newer blocks before retrying p-1.
   server.blocks = server.blocks.map((b) => (b.id === "p-2" ? para("p-2", "Other, edited elsewhere") : b));
   server.n += 1; // r4
   typeInFirst(" three");
@@ -118,9 +158,10 @@ try {
   canvas.flushPendingChanges();
   await settle();
   assert.equal(posts[2].ifRev, "r3", "the stale batch went out on the rev the host held");
-  assert.equal(posts[3].ifRev, "r4", "and was resent on error.details.actual");
+  assert.deepEqual(rebases, [{ seq: 3, safe: true }]);
+  assert.equal(posts[3].ifRev, "r4", "the retry uses the checked revision");
   assert.deepEqual(posts[3].ops, posts[2].ops, "the same batch, unchanged");
-  assert.equal(reads.length, 3, "one read-back per saved batch");
+  assert.equal(reads.length, 4, "three save echoes and one rebase check");
   assert.deepEqual(server.blocks.map(textOf), ["Before one two three", "Other, edited elsewhere"]);
   assert.deepEqual(liveTexts(), ["Before one two three", "Other, edited elsewhere"], "both writers' changes are on screen");
   assert.equal(canvas.hasPendingChanges(), false);
@@ -133,19 +174,23 @@ try {
   assert.equal(textOf(server.blocks[0]), "Before one two three four");
   assert.deepEqual(errors, []);
 
-  // 5. A later foreign write shows up through the host's own read-back: no
-  //    acknowledged save is left waiting for an echo that never comes.
-  server.blocks = server.blocks.map((b) => (b.id === "p-2" ? para("p-2", "Third writer") : b));
+  // 5. A third writer saves after the server has answered 412 but before
+  //    the host reads the document. Only the checked revision can be used.
+  server.blocks[1] = para("p-2", "Second writer");
   server.n += 1; // r7
   typeInFirst(" five");
   canvas._editor.commands.blur();
   canvas.flushPendingChanges();
+  assert.equal(posts.at(-1).ifRev, "r6");
+  server.blocks[1] = para("p-2", "Third writer");
+  server.n += 1; // r8
   await settle();
-  assert.equal(posts.at(-1).ifRev, "r7", "a 412 on r6, resent on r7");
+  assert.deepEqual(posts.slice(5).map((post) => post.ifRev), ["r6", "r8"]);
+  assert.deepEqual(rebases.at(-1), { seq: 5, safe: true });
   assert.deepEqual(liveTexts(), ["Before one two three four five", "Third writer"]);
+  assert.deepEqual(server.blocks.map(textOf), liveTexts());
+  assert.equal(canvas.hasPendingChanges(), false);
+  assert.deepEqual(errors, []);
 
-  console.log("ok canvas http host: {ops, ifRev}, rev hand-off, 412 resend + re-read keeps both writers");
-} finally {
-  disconnect();
-  canvas.remove();
-}
+  console.log("ok canvas http host: safe retries used the checked revision and kept both writers' edits");
+});
