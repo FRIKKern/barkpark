@@ -72,6 +72,7 @@ on:
       - "api/test/support/fixtures/portable-doc-validate/valid/**"
       - ".demo-content/papers/**"
       - ".demo-content/repo-papers/**"
+      - "api/test/fixtures/save_contract.json"
       - "api/test/fixtures/portable_doc/old_client_replay/**"
       - "api/priv/portable_doc/**"
       - "api/priv/portable_doc_app_packs/goldens/**"
@@ -116,6 +117,7 @@ on:
       - "api/test/support/fixtures/portable-doc-validate/valid/**"
       - ".demo-content/papers/**"
       - ".demo-content/repo-papers/**"
+      - "api/test/fixtures/save_contract.json"
       - "api/test/fixtures/portable_doc/old_client_replay/**"
       - "api/priv/portable_doc/**"
       - "api/priv/portable_doc_app_packs/goldens/**"
@@ -157,6 +159,9 @@ jobs:
 
       - name: Install (pinned via lockfile)
         run: npm ci
+
+      - name: Check the HTTP save contract against Core
+        run: node ../paper-editor-host-tests/__save_contract.test.mjs
 
       # MAIN, NOT PR (owner rule 2026-12-02: a PR gates on fast,
       # crucial checks; slow suites run on main and are fixed forward). These
