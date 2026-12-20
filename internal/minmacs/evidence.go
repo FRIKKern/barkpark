@@ -69,10 +69,14 @@ func (w *Worktree) validOwner(o Owner) bool {
 		(o.TargetOID == "" || oid.MatchString(o.TargetOID))
 }
 
-func (w *Worktree) matches(r ReleaseRecord, o Owner) bool {
-	return o.Generation > 0 && r.Host == w.host && r.TreeID == w.treeID && r.RepoID == o.RepoID &&
-		r.Session == o.Session && r.Generation == o.Generation &&
+func (w *Worktree) validRelease(r ReleaseRecord) bool {
+	return r.Host == w.host && r.TreeID == w.treeID && r.RepoID == w.repoID &&
+		id.MatchString(r.Session) && r.Generation > 0 &&
 		oid.MatchString(r.Head) && r.ExpiresAt > 0
+}
+
+func (r ReleaseRecord) matches(o Owner) bool {
+	return r.RepoID == o.RepoID && r.Session == o.Session && r.Generation == o.Generation
 }
 
 // value rejects duplicate keys. Check exact spelling, presence and nulls

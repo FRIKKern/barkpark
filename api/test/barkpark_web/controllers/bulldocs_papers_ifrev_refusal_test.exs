@@ -125,9 +125,285 @@ defmodule BarkparkWeb.BulldocsPapersIfRevRefusalTest do
     assert %{"rev" => ^rev, "bpmlView" => ^view, "op_count" => 0} =
              json_response(batch(slug, payload), 200)
 
+    unanchored = batch(slug, Map.delete(payload, "ifRev"))
+    assert %{"bpmlView" => nil} = json_response(unanchored, 200)
+
     stale = batch(slug, %{payload | "bpmlView" => "old"})
     assert json_response(stale, 412)["error"]["message"] =~ "fingerprint"
     assert Content.get_paper(slug) == before
+  end
+
+  for operation <- [:empty, :append, :reorder] do
+    @tag :pull_proof
+    test "#{operation} without proof cannot authorize a later replacement" do
+      slug = "no-proof-#{unquote(operation)}"
+      heading = %{"id" => "h", "type" => "heading", "level" => 2, "text" => "Original"}
+      blocks = [heading, paragraph("Before.")]
+      set_heading_visibility!(true)
+
+      {:ok, _} =
+        Content.upsert_paper(LabelFixtures.paper_attrs(%{"slug" => slug, "blocks" => blocks}))
+
+      pull = get(scoped_conn(), "/papers/#{slug}/source", %{"format" => "bpml"})
+      assert response(pull, 200) =~ ~s(<h2 id="h"></h2>)
+      [rev] = get_resp_header(pull, "x-paper-rev")
+
+      # The same revision now prints the heading the editor never saw.
+      set_heading_visibility!(false)
+
+      target =
+        case unquote(operation) do
+          :empty -> blocks
+          :append -> blocks ++ [%{paragraph("Added.") | "id" => "new"}]
+          :reorder -> Enum.reverse(blocks)
+        end
+
+      {:ok, ^target, ops} = Barkpark.PortableDoc.Bpml.Diff.derive_target(blocks, target)
+      receipt = json_response(batch(slug, %{"ifRev" => rev, "ops" => ops}), 200)
+
+      replace = %{
+        "op" => "replace-block",
+        "id" => "h",
+        "block" => %{heading | "text" => "Edited"}
+      }
+
+      edit = %{"ops" => [replace], "ifRev" => receipt["rev"], "bpmlView" => receipt["bpmlView"]}
+      refused = batch(slug, edit)
+      assert json_response(refused, 412)["error"]["code"] == "precondition_failed"
+      assert %{"bpmlView" => nil} = receipt
+      assert Content.get_paper(slug).content["blocks"] == target
+
+      {current, view} = pull_anchor(slug)
+      assert current == receipt["rev"]
+      saved = json_response(batch(slug, %{edit | "bpmlView" => view}), 200)
+      assert {saved["rev"], saved["bpmlView"]} == pull_anchor(slug)
+    end
+  end
+
+  for route <- [:plugin, :scoped, :scoped_replay, :native] do
+    @tag :receipt_visibility
+    test "#{route} cannot extend a hidden read to a heading revealed during an append" do
+      assert_visibility_change(unquote(route))
+    end
+  end
+
+  defp assert_visibility_change(route) do
+    slug = "batch-visibility-#{route}"
+    heading = %{"id" => "h", "type" => "heading", "level" => 2, "text" => "Original"}
+    blocks = [heading, paragraph("Before.")]
+    set_heading_visibility!(true)
+
+    {:ok, _} =
+      Content.upsert_paper(LabelFixtures.paper_attrs(%{"slug" => slug, "blocks" => blocks}))
+
+    pull = get(scoped_conn(), "/papers/#{slug}/source", %{"format" => "bpml"})
+    assert response(pull, 200) =~ ~s(<h2 id="h"></h2>)
+    [view] = get_resp_header(pull, "x-bpml-view")
+    [rev] = get_resp_header(pull, "x-paper-rev")
+
+    view =
+      if route == :native do
+        ws = Tenancy.get_default_workspace()
+        project = Tenancy.get_default_project()
+        token = "native-#{slug}"
+
+        {:ok, _} =
+          Barkpark.Auth.create_token(token, "editor", "production", ~w(read write), ws.id)
+
+        native =
+          scoped_conn()
+          |> put_req_header("authorization", "Bearer " <> token)
+          |> get(
+            "/w/#{ws.slug}/p/#{project.slug}/v1/data/doc/production/paper/#{slug}?bpmlView=blocks"
+          )
+
+        refute hd(json_response(native, 200)["result"]["blocks"])["text"]
+        assert [^rev] = get_resp_header(native, "x-paper-rev")
+        assert [proof] = get_resp_header(native, "x-bpml-view")
+        refute proof == view
+        proof
+      else
+        view
+      end
+
+    added = %{paragraph("Added.") | "id" => "new"}
+    append = %{"op" => "append-block", "block" => added}
+    body = %{"ops" => [append], "ifRev" => String.to_integer(rev), "bpmlView" => view}
+    submit = batch_sender(route, slug)
+    flip = fn -> set_heading_visibility!(false) end
+
+    receipt =
+      if route == :scoped_replay do
+        request = Ecto.UUID.generate()
+        opts = [if_rev: body["ifRev"], bpml_view: view, before_idempotency_complete: flip]
+
+        apply_once = fn ->
+          Content.apply_paper_block_ops_once(
+            slug,
+            [append],
+            "production",
+            request,
+            "user:flip",
+            opts
+          )
+        end
+
+        assert {:ok, first, :applied} = apply_once.()
+        assert {:ok, ^first, :replayed} = apply_once.()
+        %{"rev" => first.rev, "bpmlView" => first[:bpml_view]}
+      else
+        during_update(flip, fn -> json_response(submit.(body), 200) end)
+      end
+
+    assert receipt["rev"] == body["ifRev"] + 1
+
+    replace = %{
+      "op" => "replace-block",
+      "id" => "h",
+      "block" => %{heading | "text" => "Edited"}
+    }
+
+    edit = %{"ops" => [replace], "ifRev" => receipt["rev"], "bpmlView" => receipt["bpmlView"]}
+    assert json_response(submit.(edit), 412)["error"]["code"] == "precondition_failed"
+    assert %{"bpmlView" => nil} = receipt
+    assert Content.get_paper(slug).content["blocks"] == blocks ++ [added]
+
+    fresh = get(scoped_conn(), "/papers/#{slug}/source", %{"format" => "bpml"})
+    assert response(fresh, 200) =~ "Original"
+    [current] = get_resp_header(fresh, "x-bpml-view")
+    assert json_response(submit.(%{edit | "bpmlView" => current}), 200)["bpmlView"]
+  end
+
+  defp batch_sender(:plugin, slug), do: &batch(slug, &1)
+
+  defp batch_sender(_, slug) do
+    ws = Tenancy.get_default_workspace()
+    project = Tenancy.get_default_project()
+    raw = "member-#{slug}"
+
+    {:ok, _} =
+      Barkpark.Auth.create_token(raw, "member", "production", ~w(read write publish), ws.id)
+
+    fn body ->
+      scoped_conn()
+      |> put_req_header("authorization", "Bearer " <> raw)
+      |> put_req_header("content-type", "application/json")
+      |> post("/w/#{ws.slug}/p/#{project.slug}/v1/papers/#{slug}/ops", body)
+    end
+  end
+
+  # Neither HTTP surface accepts the private before_idempotency_complete hook.
+  # Run at the same boundary via synchronous Repo telemetry on the request process.
+  defp during_update(flip, submit), do: during_query("documents", "UPDATE ", flip, submit)
+
+  defp during_query(source, prefix, flip, submit) do
+    ref = make_ref()
+    owner = self()
+
+    hook = fn
+      _, _, %{source: ^source, query: query}, _ when self() == owner ->
+        if String.starts_with?(query, prefix) and not Process.get(ref, false) do
+          Process.put(ref, true)
+          flip.()
+        end
+
+      _, _, _, _ ->
+        :ok
+    end
+
+    :ok = :telemetry.attach(ref, [:barkpark, :repo, :query], hook, nil)
+
+    try do
+      receipt = submit.()
+      assert Process.get(ref)
+      receipt
+    after
+      :telemetry.detach(ref)
+      Process.delete(ref)
+    end
+  end
+
+  @tag :json_anchor
+  test "scoped JSON proof tracks the returned heading across a same-revision visibility change" do
+    slug = "json-heading"
+    heading = %{"id" => "h", "type" => "heading", "level" => 2, "text" => "Original"}
+    set_heading_visibility!(true)
+
+    attrs =
+      LabelFixtures.paper_attrs(%{
+        "slug" => slug,
+        "title" => "Paper",
+        "blocks" => [heading, paragraph("Visible.")]
+      })
+
+    {:ok, _} = Content.upsert_paper(attrs)
+    ws = Tenancy.get_default_workspace()
+    project = Tenancy.get_default_project()
+    path = "/w/#{ws.slug}/p/#{project.slug}/v1/data/doc/production/paper/#{slug}"
+
+    read = fn token ->
+      scoped_conn()
+      |> put_req_header("authorization", "Bearer " <> token)
+      |> get(path, %{"bpmlView" => "true", "perspective" => "drafts"})
+    end
+
+    {:ok, _} =
+      Barkpark.Auth.create_token("json-member", "member", "production", ~w(read write), ws.id)
+
+    {:ok, _} = Barkpark.Auth.create_token("json-admin", "admin", "production", ~w(admin), ws.id)
+
+    {rev, before} = pull_anchor(slug)
+
+    privileged =
+      scoped_conn() |> put_req_header("authorization", "Bearer json-admin") |> get(path)
+
+    assert hd(json_response(privileged, 200)["result"]["blocks"]) == heading
+    assert get_resp_header(privileged, "x-bpml-view") == []
+
+    editor = read.("json-admin")
+    refute hd(json_response(editor, 200)["result"]["blocks"])["text"]
+    assert get_resp_header(editor, "x-bpml-view") == [before]
+
+    # The schema hash query runs after the JSON projection, before headers.
+    # Flip visibility in that gap using the same synchronous hook as the batch.
+    hidden =
+      during_query(
+        "schema_definitions",
+        "SELECT count(",
+        fn -> set_heading_visibility!(false) end,
+        fn -> read.("json-member") end
+      )
+
+    result = json_response(hidden, 200)["result"]
+    refute hd(result["blocks"])["text"]
+    assert result["rev"] == rev
+    assert get_resp_header(hidden, "x-paper-rev") == [to_string(rev)]
+    assert get_resp_header(hidden, "x-bpml-view") == [before]
+
+    shown = read.("json-member")
+    assert hd(json_response(shown, 200)["result"]["blocks"]) == heading
+    assert [current] = get_resp_header(shown, "x-bpml-view")
+    assert {^rev, ^current} = pull_anchor(slug)
+    refute before == current
+  end
+
+  defp set_heading_visibility!(private?) do
+    text = %{"name" => "text", "type" => "string", "private" => private?}
+
+    blocks = %{
+      "name" => "blocks",
+      "type" => "array",
+      "of" => [%{"type" => "object", "fields" => [text]}]
+    }
+
+    schema = %{
+      "name" => "paper",
+      "title" => "Papers",
+      "visibility" => "public",
+      "fields" => [blocks]
+    }
+
+    {:ok, _} = Content.upsert_schema(schema, "production", default_scope())
   end
 
   defp set_schema!(private?, scope) do

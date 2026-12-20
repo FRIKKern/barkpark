@@ -1,6 +1,6 @@
 export const journeys = [
   { id: "E01", title: "Type paragraph; saves", state: "available", artifact: "gif" },
-  { id: "E02", title: "Enter splits, Backspace merges, across blocks", state: "available", artifact: "gif" },
+  { id: "E02", title: "Enter splits, Backspace merges blocks and deletes text or a selection", state: "available", artifact: "gif" },
   { id: "E03", title: "Paste rich text, Markdown, table; shape survives", state: "available", artifact: "before/after" },
   { id: "E04", title: "Undo/redo across blocks/pastes", state: "available", artifact: "gif" },
   { id: "E05", title: "[[link]] typed/pasted/aliased; title stays live", state: "available", artifact: "gif" },

@@ -20,16 +20,18 @@ defmodule BarkparkWeb.PaperMastersController do
   request-identified op path (`Content.apply_paper_block_ops_once/6`) the
   Studio paper socket uses, so every Patch constraint, ratchet, normalization
   and idempotency fingerprint runs exactly as it does there. An optional
-  body `"requestId"` (a UUID) makes a retried request replay its receipt
-  byte-identical, the same contract the op path already gives the socket;
-  omit it and a fresh id is minted per request (no retry safety, every other
+  body `"requestId"` (a UUID) lets an identical retry replay its receipt.
+  Repeating the original proof is required to recover its saved fingerprint.
+  Omit the id and a fresh id is minted per request (no retry safety, every other
   check still applies). `"principal"` is always the calling token's id — an
   HTTP caller has no socket session to borrow one from.
 
   Responses: list/save answer the master document (`docId`, `rev`, `title`,
   node metadata); insert/pin/detach answer the op receipt (`slug`,
-  `opCount`, `rev`, `blockIds`) — an HTTP host echoes `rev` and the new
-  block id straight off it.
+  `opCount`, `rev`, `blockIds`, `bpmlView`). Use the saved `rev` as `ifRev` and
+  send `bpmlView` unchanged on the next edit. Without a verified `ifRev` and
+  `bpmlView`, or if the input view changes during the batch, the receipt
+  carries a null view. Pull again before the next edit.
   """
   use BarkparkWeb, :controller
 
@@ -38,6 +40,7 @@ defmodule BarkparkWeb.PaperMastersController do
   alias Barkpark.Plugins.Bulldocs.Masters
   alias BarkparkWeb.ErrorResponse
 
+  import BarkparkWeb.PaperOpReceipt, only: [receipt_json: 1]
   import BarkparkWeb.ScopeHelpers, only: [scope_opts: 1]
 
   @doc "List the masters an author may insert into paper `slug`."
@@ -257,9 +260,6 @@ defmodule BarkparkWeb.PaperMastersController do
       sourceBlockId: get_in(master.content, ["source_block_id"])
     }
   end
-
-  defp receipt_json(%{slug: slug, op_count: op_count, rev: rev, block_ids: block_ids}),
-    do: %{slug: slug, opCount: op_count, rev: rev, blockIds: block_ids}
 
   defp emit_error(conn, :precondition_failed),
     do: ErrorResponse.emit_custom(conn, 412, "precondition_failed", "the paper revision changed")

@@ -120,6 +120,17 @@ func writePaperWCCopy(dir, slug, bpml string) error {
 // ── pull ────────────────────────────────────────────────────────────────────
 
 func runPaperPull(out *writer, g globals, ctx manifest.Context, args []string) int {
+	// Native block editors need the complete JSON and its own proof. Never
+	// replace the user's BPML working copy or its anchor with this format.
+	if len(args) == 2 && args[1] == "--blocks" {
+		doc, rev, view, err := paperWCClient(ctx).PaperPullBlocks(args[0])
+		if err != nil {
+			out.userErr("paper pull %s --blocks: %v", args[0], err)
+			return exitGeneric
+		}
+		out.renderJSON(map[string]any{"ok": true, "slug": args[0], "rev": rev, "bpmlView": view, "document": doc})
+		return exitOK
+	}
 	if len(args) != 1 {
 		out.userErr("paper pull: exactly one <slug>")
 		usagePaper(out, false)

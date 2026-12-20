@@ -29,6 +29,7 @@ defmodule Barkpark.Content.Papers.BlockOps do
 
   alias Barkpark.Content.{
     AuthoringWall,
+    BoundFieldSync,
     Broadcast,
     Document,
     DraftId,
@@ -45,6 +46,7 @@ defmodule Barkpark.Content.Papers.BlockOps do
   alias Barkpark.ManagedRuntime.WriteAdmission.Door
 
   alias Barkpark.Content.Papers
+  alias Barkpark.Content.Papers.BlockOps.FieldPatch
   alias Barkpark.Content.Papers.CanvasRunContext
   alias Barkpark.Content.Papers.ChangeEvents
   alias Barkpark.Content.Papers.ContextualHistory
@@ -1249,8 +1251,11 @@ defmodule Barkpark.Content.Papers.BlockOps do
                   {:ok, receipt, effects} ->
                     maybe_before_idempotency_complete(opts)
 
-                    case IdempotencyStore.complete_exact(key_hash, exact_scope, receipt) do
-                      :ok -> {:applied, receipt, effects}
+                    with {:ok, receipt} <-
+                           SavedCheck.scoped_receipt(opts, current_doc, receipt, effects),
+                         :ok <- IdempotencyStore.complete_exact(key_hash, exact_scope, receipt) do
+                      {:applied, receipt, effects}
+                    else
                       {:error, reason} -> Repo.rollback(reason)
                     end
 
@@ -1263,7 +1268,7 @@ defmodule Barkpark.Content.Papers.BlockOps do
             end
 
           {:replay, stored_receipt} ->
-            case normalize_stored_paper_ops_receipt(stored_receipt) do
+            case normalize_stored_paper_ops_receipt(stored_receipt, opts[:bpml_view]) do
               {:ok, receipt} -> {:replayed, receipt}
               {:error, reason} -> Repo.rollback(reason)
             end
@@ -2071,17 +2076,29 @@ defmodule Barkpark.Content.Papers.BlockOps do
     |> Base.encode16(case: :lower)
   end
 
+  defp normalize_stored_paper_ops_receipt(stored, view \\ nil)
+
   defp normalize_stored_paper_ops_receipt(
          %{
            "slug" => slug,
            "op_count" => op_count,
            "rev" => rev,
            "block_ids" => block_ids
-         } = stored
+         } = stored,
+         view
        )
        when is_binary(slug) and is_integer(op_count) and is_integer(rev) and
               is_list(block_ids) do
     receipt = %{slug: slug, op_count: op_count, rev: rev, block_ids: block_ids}
+
+    # The idempotency key already binds the ops and ifRev. A retry without
+    # the original read may recover the write outcome, never its proof.
+    receipt =
+      if is_binary(view) and stored["bpml_read"] == view do
+        Map.merge(receipt, %{bpml_read: view, bpml_view: stored["bpml_view"]})
+      else
+        receipt
+      end
 
     case Map.fetch(stored, "contextual_history") do
       :error ->
@@ -2095,7 +2112,7 @@ defmodule Barkpark.Content.Papers.BlockOps do
     end
   end
 
-  defp normalize_stored_paper_ops_receipt(_),
+  defp normalize_stored_paper_ops_receipt(_, _),
     do: {:error, :idempotency_receipt_invalid}
 
   defp normalize_stored_document_op_receipt(
@@ -3280,11 +3297,10 @@ defmodule Barkpark.Content.Papers.BlockOps do
   legacy plain string is upgraded to one paragraph block on first edit; an
   absent value starts empty.
 
-  Deliberately NOT `apply_document_block_op/5`: that path writes the
-  document-level `content["blocks"]` partition and re-projects every bound
-  field, so routing a field edit through it would collide with the Beta
-  document editor on any doc that has both. This one touches exactly
-  `content[field]` and nothing else.
+  On a document with a PortableDoc block list, `body` edits its free blocks
+  and bound fields write through to their source blocks. The writer regenerates
+  the projections, including the derived preview. Standalone fields keep their
+  own block arrays. A batch with no net change returns the current revision.
 
   The batch is checked against the field's declared vocabulary
   (`FieldVocabulary.validate/2`) BEFORE anything is written — the client
@@ -3324,55 +3340,77 @@ defmodule Barkpark.Content.Papers.BlockOps do
            get_document_op_base(target_doc_id, doc_id, type, dataset, opts),
          {:ok, doc} <- hold_fields_fenced_row(doc, opts),
          {:ok, opts} <- field_ops_fence(doc, field, ops, dataset, opts),
-         {:ok, field_def} <- field_definition(type, dataset, field, opts),
-         body = Map.get(doc.content || %{}, field),
-         blocks = field_blocks(body),
-         {:ok, new_blocks} <- Patch.apply_patches(blocks, ops),
+         {:ok, field_def, schema} <- field_definition(type, dataset, field, opts),
+         content = doc.content || %{},
+         {:ok, blocks, new_blocks, updated_top} <- FieldPatch.apply(content, schema, field, ops),
          :ok <-
            FieldVocabulary.validate(
              FieldVocabulary.from_field(field_def),
              touched_vocabulary_targets(new_blocks, ops)
            ),
-         :ok <- NewErrors.check_touched(blocks, new_blocks, body) do
-      scope = [workspace_id: doc.workspace_id, project_id: doc.project_id]
-
-      content =
-        (doc.content || %{})
-        |> Map.put(
-          field,
-          # task-c46967eb3dc49e77: this field body is read on a SCREEN — the
-          # Studio field editor and the paper/document readers — so it names
-          # `:article` instead of letting `Render.render_block/2`'s
-          # `Map.get(opts, :style, :email)` default stamp mail typography into
-          # a persisted field. Siblings: #15973 (document `content[body][html]`),
-          # #16037 (papers `body_html`).
-          Projection.project_body(
-            new_blocks,
-            Map.put(Labels.render_opts(dataset, scope), :style, :article)
-          )
-          |> Map.merge(NewErrors.document(body, new_blocks))
+         :ok <- NewErrors.check_touched(blocks, new_blocks, content[field]) do
+      if new_blocks == blocks do
+        document_receipt(
+          %{field: field, blocks: blocks, written_doc_id: doc.doc_id, rev: doc.rev, no_op: true},
+          doc,
+          opts
         )
+      else
+        persist_field_blocks(doc, target_doc_id, field, new_blocks, updated_top, dataset, opts)
+      end
+    end
+  end
 
-      attrs = %{
-        "doc_id" => target_doc_id,
-        "title" => doc.title,
-        "status" => doc.status,
-        "content" => content
-      }
+  defp persist_field_blocks(doc, target_doc_id, field, blocks, top, dataset, opts) do
+    scope = [workspace_id: doc.workspace_id, project_id: doc.project_id]
+    render_opts = Map.put(Labels.render_opts(dataset, scope), :style, :article)
 
-      case Content.upsert_document(type, attrs, dataset, Keyword.put(opts, :forked_from, doc)) do
-        {:ok, saved} ->
+    # Projection owns only blocks and html in the body map.
+    prior = doc.content[field]
+
+    base =
+      if field == "body" and is_map(prior), do: prior, else: NewErrors.document(prior, blocks)
+
+    projected = Map.merge(base, Projection.project_body(blocks, render_opts))
+    content = Map.put(doc.content || %{}, field, projected)
+
+    content =
+      if is_list(top) do
+        Map.put(content, "blocks", BoundFieldSync.sync_field(top, field, projected))
+      else
+        content
+      end
+
+    attrs = %{
+      "doc_id" => target_doc_id,
+      "title" => doc.title,
+      "status" => doc.status,
+      "content" => content
+    }
+
+    write_opts = Keyword.put(opts, :forked_from, doc)
+
+    with {:ok, saved} <- Content.upsert_document(doc.type, attrs, dataset, write_opts) do
+      # Check the exact draft inside the write transaction, before releasing its lock.
+      # A writer transform that discarded the field must also lose its revision.
+      rev = saved.rev
+
+      case Repo.reload(saved) do
+        %Document{rev: ^rev, content: %{^field => ^projected}} = stored ->
           document_receipt(
-            %{field: field, blocks: new_blocks, written_doc_id: attrs["doc_id"], rev: saved.rev},
-            saved,
+            %{
+              field: field,
+              blocks: stored.content[field]["blocks"],
+              written_doc_id: stored.doc_id,
+              rev: rev
+            },
+            stored,
             opts
           )
 
-        {:error, _} = err ->
-          err
+        _ ->
+          {:error, :field_not_persisted}
       end
-    else
-      {:error, _reason} = err -> err
     end
   end
 
@@ -3491,7 +3529,7 @@ defmodule Barkpark.Content.Papers.BlockOps do
            Content.resolve_schema(type, dataset, Keyword.take(opts, [:workspace_id, :project_id])),
          %{} = f <- Enum.find(schema.fields || [], &(Map.get(&1, "name") == field)),
          true <- FieldVocabulary.blocks_field?(f) do
-      {:ok, f}
+      {:ok, f, schema}
     else
       :error -> {:error, :not_found}
       nil -> {:error, {:no_such_field, field}}
@@ -3507,30 +3545,11 @@ defmodule Barkpark.Content.Papers.BlockOps do
   patch, or any write that bypasses this field's own op path, can leave the
   field holding a plain array rather than the `%{"blocks", "html"}` wrapper
   this module itself always writes; a block op applied afterward used to read
-  that array as EMPTY via the catch-all below and silently DISCARD it instead
+  that array as EMPTY via the catch-all and silently DISCARD it instead
   of extending it), a legacy plain string (one paragraph), or nothing.
   """
   @spec field_blocks(term()) :: [map()]
-  def field_blocks(%{"blocks" => blocks}) when is_list(blocks), do: blocks
-  def field_blocks(blocks) when is_list(blocks), do: blocks
-
-  def field_blocks(text) when is_binary(text) do
-    case String.trim(text) do
-      "" ->
-        []
-
-      t ->
-        [
-          %{
-            "id" => "b-" <> Base.encode16(:crypto.strong_rand_bytes(6), case: :lower),
-            "type" => "paragraph",
-            "content" => [%{"type" => "text", "value" => t}]
-          }
-        ]
-    end
-  end
-
-  def field_blocks(_), do: []
+  defdelegate field_blocks(value), to: FieldPatch
 
   # ── Papers — internal ──────────────────────────────────────────────────────
 

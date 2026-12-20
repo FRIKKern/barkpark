@@ -161,15 +161,20 @@ defmodule Barkpark.StudioChat.PlanPapersTest do
       Application.put_env(:barkpark, :portable_doc_refuse_new_errors, on)
     end
 
-    # Writes the paper as the old import did: heading, paragraph, then the
-    # fence's blocks, report-only so the seed itself is not refused.
+    # Seed the heading, body and spliced fence as the old import did.
+    # Report-only mode lets the legacy emphasis through.
     defp seed_legacy!(session) do
+      paragraph = %{"type" => "paragraph", "content" => [%{"type" => "text", "value" => "Text."}]}
+      seed_legacy!(session, paragraph)
+    end
+
+    defp seed_legacy!(session, body) do
       refuse_new_errors(false)
       slug = PlanPapers.slug_for(session, "req-1")
 
       blocks = [
         %{"type" => "heading", "level" => 1, "text" => "Legacy plan"},
-        %{"type" => "paragraph", "content" => [%{"type" => "text", "value" => "Text."}]}
+        body
         | Jason.decode!(@legacy)
       ]
 
@@ -200,6 +205,18 @@ defmodule Barkpark.StudioChat.PlanPapersTest do
 
       block = List.last(Content.get_paper(slug, @dataset).content["blocks"])
       assert Map.take(block, ["type", "value", "emphasis"]) == hd(Jason.decode!(@legacy))
+    end
+
+    test "unchanged republish preserves legacy code when a separate callout was normalized" do
+      session = "sess-legacy-callout"
+      callout = ~s([{"type":"callout","text":"Note"}])
+      slug = seed_legacy!(session, hd(Jason.decode!(callout)))
+      stored = Content.get_paper(slug, @dataset).content["blocks"]
+      assert [_, %{"type" => "callout", "content" => [%{"value" => "Note"}]}, _] = stored
+
+      plan = legacy_plan("```portabledoc\n#{callout}\n```")
+      assert {:ok, %{paper_id: ^slug}} = PlanPapers.publish(session, "req-1", plan)
+      assert Content.get_paper(slug, @dataset).content["blocks"] == stored
     end
 
     test "re-publishing the same plan preserves all stored blocks and their ids" do

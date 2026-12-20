@@ -70,17 +70,25 @@ func (w *Worktree) owner(f records) (Owner, error) {
 	return o, nil
 }
 
-func (w *Worktree) release(f records, o Owner) (ReleaseRecord, error) {
+func (w *Worktree) releaseRecord(f records) (ReleaseRecord, error) {
 	data, err := f.releases.read(f.json)
 	if err != nil {
 		return ReleaseRecord{}, err
 	}
 	var r ReleaseRecord
 	if decodeRecord(data, &r, "host", "treeId", "repoId", "head", "session", "generation", "expiresAt") != nil ||
-		!w.matches(r, o) {
+		!w.validRelease(r) {
 		return ReleaseRecord{}, ErrEvidence
 	}
 	return r, nil
+}
+
+func (w *Worktree) release(f records, o Owner) (ReleaseRecord, error) {
+	r, err := w.releaseRecord(f)
+	if err == nil && !r.matches(o) {
+		return ReleaseRecord{}, ErrEvidence
+	}
+	return r, err
 }
 
 func (f records) unlocked() error {
@@ -100,29 +108,35 @@ func (w *Worktree) expired(r ReleaseRecord) bool {
 }
 
 // available checks the reservation inside the same critical section used
-// to acquire it. A release without its matching owner fails closed.
-func (w *Worktree) available(f records, reopen uint64) (Owner, bool, error) {
+// to acquire it. Only acquisition can retire an interrupted reopen.
+func (w *Worktree) available(f records, reopen uint64) (Owner, *ReleaseRecord, error) {
 	if err := f.unlocked(); err != nil {
-		return Owner{}, false, err
+		return Owner{}, nil, err
 	}
 	old, err := w.owner(f)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return Owner{}, false, err
+		return Owner{}, nil, err
 	}
 	if reopen != 0 && reopen != old.Generation {
-		return Owner{}, false, ErrEvidence
+		return Owner{}, nil, ErrEvidence
 	}
-	r, err := w.release(f, old)
+	r, err := w.releaseRecord(f)
 	if errors.Is(err, os.ErrNotExist) {
-		return old, false, nil
+		return old, nil, nil
 	}
 	if err != nil {
-		return Owner{}, false, err
+		return Owner{}, nil, err
 	}
-	if reopen == 0 && !w.expired(r) {
-		return Owner{}, false, ErrReserved
+	// A crash after replacing the owner can leave the previous session's
+	// release. Even an explicit reopen must respect it until expiry.
+	interrupted := !r.matches(old)
+	if interrupted && (old.Generation == 0 || r.Generation != old.Generation-1) {
+		return Owner{}, nil, ErrEvidence
 	}
-	return old, true, nil
+	if (interrupted || reopen == 0) && !w.expired(r) {
+		return Owner{}, nil, ErrReserved
+	}
+	return old, &r, nil
 }
 
 // CheckReservation returns nil if the queue can attempt Acquire. Only
@@ -152,7 +166,7 @@ func (w *Worktree) Reopen(session Owner, generation uint64) (Owner, error) {
 
 func (w *Worktree) acquire(o Owner, reopen uint64) (Owner, error) {
 	err := w.withFiles(func(f records) error {
-		old, released, err := w.available(f, reopen)
+		old, release, err := w.available(f, reopen)
 		if err != nil {
 			return err
 		}
@@ -160,7 +174,15 @@ func (w *Worktree) acquire(o Owner, reopen uint64) (Owner, error) {
 		if !w.validOwner(o) {
 			return ErrEvidence
 		}
-		return f.publish(o, released)
+		// Retire the expired predecessor first so another crash cannot
+		// leave a release two generations behind the owner.
+		if release != nil && !release.matches(old) {
+			if err := f.releases.remove(f.json); err != nil {
+				return err
+			}
+			release = nil
+		}
+		return f.publish(o, release != nil)
 	})
 	if err != nil {
 		return Owner{}, err
@@ -262,7 +284,7 @@ func (w *Worktree) Release(r ReleaseRecord) error {
 		if err != nil {
 			return err
 		}
-		if !w.matches(r, o) {
+		if !w.validRelease(r) || !r.matches(o) {
 			return ErrEvidence
 		}
 		if w.expired(r) {

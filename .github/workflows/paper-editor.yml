@@ -460,6 +460,8 @@ jobs:
   narrow-render:
     name: Narrow-viewport rendered sweep
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     env:
       # Every rig here exits 1 on a SKIP and on zero PASS (src/__rig.mjs), so a
       # lost browser reds even a step whose output checks below miss it.
@@ -468,19 +470,22 @@ jobs:
       run:
         working-directory: api/assets/paper-editor
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
 
       - name: Setup Node
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 20
 
       # The picker and harness rigs build the package into a temp folder.
       - name: Install package dependencies
+        id: install
         run: npm ci
 
       - name: Cache chrome-headless-shell
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ~/.cache/puppeteer
           key: ${{ runner.os }}-puppeteer-chrome-headless-shell-stable
@@ -603,3 +608,23 @@ jobs:
           fi
 
           exit "$status"
+
+      # The hosts harness checks its exact browser version. Keep this separate
+      # from the stable channel used by the rendered sweeps above.
+      - name: E02 Backspace with real keys in Chrome Headless Shell
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        timeout-minutes: 5
+        run: |
+          set -euo pipefail
+          version="$(node --input-type=module -e 'import { CHROME_VERSION } from "./hosts/browser.mjs"; console.log(CHROME_VERSION)')"
+          curl -fsSL --retry 3 "https://storage.googleapis.com/chrome-for-testing-public/$version/linux64/chrome-headless-shell-linux64.zip" \
+            -o "$RUNNER_TEMP/e02-chrome.zip"
+          unzip -q "$RUNNER_TEMP/e02-chrome.zip" -d "$RUNNER_TEMP"
+          # Match the Linux launch used by hosts/chrome-failure.mjs on hosted runners.
+          export CHROME_HEADLESS_SHELL="$RUNNER_TEMP/e02-chrome"
+          cat > "$CHROME_HEADLESS_SHELL" <<'EOF'
+          #!/bin/sh
+          exec "$RUNNER_TEMP/chrome-headless-shell-linux64/chrome-headless-shell" --no-sandbox "$@"
+          EOF
+          chmod +x "$CHROME_HEADLESS_SHELL"
+          node hosts/e02.mjs

@@ -134,7 +134,7 @@ defmodule Barkpark.Content.Envelope do
   def with_field_revs(result, _doc, _version, _visible), do: result
 
   # @canonical capability:visibility-redaction aka:redact,render,private-field,field-visibility,owner_only doc:docs/auth-user-sessions.md
-  def render(doc, schema \\ nil, caller_context \\ nil, perspective \\ :published) do
+  def render(doc, schema \\ nil, caller_context \\ nil, perspective \\ :published, opts \\ []) do
     content = doc.content || %{}
 
     user_fields =
@@ -152,7 +152,8 @@ defmodule Barkpark.Content.Envelope do
         doc,
         caller_context,
         bound_field_redactor(schema, caller_context, owner_id),
-        perspective
+        perspective,
+        opts
       )
 
     if doc.type == "paper" and not is_list(user_fields["blocks"]) do
