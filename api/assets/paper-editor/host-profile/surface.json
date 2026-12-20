@@ -1,7 +1,7 @@
 {
   "contract": "1.23.0",
   "editor": "0.1.0-alpha.2",
-  "build": "63b38a82ea6e",
+  "build": "1590974d7b59",
   "declared": {
     "canvas": {
       "DOM attribute": [
@@ -997,7 +997,6 @@
       "bp-block-menu__group",
       "bp-block-menu__item",
       "bp-block-menu__item--danger",
-      "bp-callout--3",
       "bp-callout--danger",
       "bp-callout--info",
       "bp-callout--loss",
@@ -1226,6 +1225,7 @@
       "bp-link-preview__remove",
       "bp-link-preview__title",
       "bp-note-lead",
+      "bp-paper-3-config",
       "bp-paper-body",
       "bp-paper-cards-config",
       "bp-paper-contextual-controls",

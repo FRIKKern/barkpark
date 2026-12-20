@@ -196,7 +196,10 @@ export const Expandable = Node.create({
       summaryEl.addEventListener("blur", onBlur);
       summaryEl.addEventListener("keydown", onKeydown);
       summaryEl.addEventListener("input", onInput);
-      trackNodeInput(dom, () => dirty);
+      trackNodeInput(dom, () => dirty, () => {
+        dirty = false;
+        paint(currentNode());
+      });
       dom.addEventListener("bp-flush-node", flushWrite);
 
       paint(node);

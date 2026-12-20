@@ -415,7 +415,12 @@ export const TaskList = Node.create({
       queryInput.addEventListener("input", syncChrome);
       titleInput.addEventListener("input", scheduleTitleWrite);
       titleInput.addEventListener("input", syncChrome);
-      trackNodeInput(dom, () => queryTimer != null || titleTimer != null);
+      trackNodeInput(dom, () => queryTimer != null || titleTimer != null, () => {
+        clearTimeout(queryTimer);
+        clearTimeout(titleTimer);
+        queryTimer = titleTimer = null;
+        paint(editor.state.doc.nodeAt(getPos()));
+      });
       dom.addEventListener("bp-flush-node", flushWrites);
 
       return {

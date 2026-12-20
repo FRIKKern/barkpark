@@ -385,7 +385,10 @@ export const Callout = Node.create({
       titleEl.addEventListener("keydown", onKeydown);
       titleEl.addEventListener("compositionstart", onCompositionStart);
       titleEl.addEventListener("compositionend", onCompositionEnd);
-      trackNodeInput(dom, () => dirty);
+      trackNodeInput(dom, () => dirty, () => {
+        dirty = composing = false;
+        paint(current);
+      });
       dom.addEventListener("bp-flush-node", commitTitle);
 
       // Paint the chrome from the node's current attrs. Re-run on every update()

@@ -298,7 +298,11 @@ export const Stage = Node.create({
       detailInput.addEventListener("input", scheduleWrite);
       filesInput.addEventListener("input", scheduleWrite);
       srcCheckbox.addEventListener("change", commitNow);
-      trackNodeInput(dom, () => writeTimer != null);
+      trackNodeInput(dom, () => writeTimer != null, () => {
+        clearTimeout(writeTimer);
+        writeTimer = null;
+        paint(editor.state.doc.nodeAt(getPos()));
+      });
       dom.addEventListener("bp-flush-node", flushPending);
 
       return {

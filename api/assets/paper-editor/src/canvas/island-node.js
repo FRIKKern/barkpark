@@ -450,7 +450,12 @@ export function makeIslandNode(spec) {
         dom.addEventListener("mouseleave", onLeave);
         dom.addEventListener("focusin", onFocusIn);
         dom.addEventListener("focusout", onFocusOut);
-        trackNodeInput(dom, () => dirty.size > 0);
+        trackNodeInput(dom, () => dirty.size > 0, () => {
+          clearTimeout(writeTimer);
+          writeTimer = null;
+          dirty.clear();
+          paint(editor.state.doc.nodeAt(getPos()));
+        });
         dom.addEventListener("bp-flush-node", flush);
 
         wireAtomAccessibility(dom, { block: { type: spec.bpType }, chipText: spec.chip, editor, getPos });

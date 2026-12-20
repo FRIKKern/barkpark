@@ -262,7 +262,10 @@ function makeRow(spec) {
         readerTitle?.addEventListener("click", onReaderTitleClick);
         readerTitle?.addEventListener("keydown", onReaderTitleKeydown);
         removeBtn.addEventListener("click", onRemove);
-        trackNodeInput(dom, () => dirty);
+        trackNodeInput(dom, () => dirty, () => {
+          dirty = false;
+          paint(editor.state.doc.nodeAt(getPos()));
+        });
         dom.addEventListener("bp-flush-node", flushWrite);
 
         paint(node);

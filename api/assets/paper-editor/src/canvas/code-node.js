@@ -465,7 +465,11 @@ export const Code = Node.create({
       area.addEventListener("keydown", onAreaKey);
       area.addEventListener("input", onAreaInput);
       langInput.addEventListener("input", scheduleWrite);
-      trackNodeInput(dom, () => writeTimer != null);
+      trackNodeInput(dom, () => writeTimer != null, () => {
+        clearTimeout(writeTimer);
+        writeTimer = null;
+        paint(editor.state.doc.nodeAt(getPos()));
+      });
       dom.addEventListener("bp-flush-node", flushPending);
       // Keep the resting-chrome gate in step as the user types a lang (empty→set
       // must not snap back to hidden while they are focused, and clearing it while

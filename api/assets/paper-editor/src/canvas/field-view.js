@@ -492,7 +492,12 @@ export function buildNativeFieldNodeView({ node, editor, getPos, fieldType }) {
   // `input` (debounced); boolean/select/datetime/color/number on `change`.
   const eventName = DEBOUNCED_FIELD_TYPES.has(fieldType) ? "input" : "change";
   control.addEventListener(eventName, scheduleWrite);
-  trackNodeInput(dom, () => label.pending() || writeTimer != null);
+  trackNodeInput(dom, () => label.pending() || writeTimer != null, () => {
+    clearTimeout(writeTimer);
+    writeTimer = null;
+    label.discard();
+    paint(editor.state.doc.nodeAt(getPos()));
+  });
   dom.addEventListener("bp-flush-node", flushPending);
 
   return {
@@ -614,6 +619,10 @@ export function mountFieldLabel(labelEl, { editor, getPos, onName }) {
       name();
     },
     pending: () => timer != null,
+    discard() {
+      clearTimeout(timer);
+      timer = null;
+    },
     flush: commit,
     destroy() {
       if (timer) clearTimeout(timer);

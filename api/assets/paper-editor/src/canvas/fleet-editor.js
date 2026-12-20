@@ -83,6 +83,12 @@ function buildDatumGrid(initialBlock, { onEdit, isEditable }) {
     return true;
   };
 
+  function cancelPending() {
+    clearTimeout(timer);
+    timer = null;
+    pendingCommit = null;
+  }
+
   const flushPending = () => {
     if (timer) {
       clearTimeout(timer);
@@ -279,11 +285,8 @@ function buildDatumGrid(initialBlock, { onEdit, isEditable }) {
     flush: () => {
       flushPending();
     },
-    destroy: () => {
-      if (timer) clearTimeout(timer);
-      timer = null;
-      pendingCommit = null;
-    },
+    discard: cancelPending,
+    destroy: cancelPending,
   };
 }
 
@@ -376,6 +379,15 @@ export function buildFleetEditor(initialBlock, { onEdit, isEditable }) {
       if (datumGrid) datumGrid.refresh(block || {});
     },
     pending: () => textTimer != null || datumGrid?.pending(),
+    discard() {
+      clearTimeout(textTimer);
+      textTimer = null;
+      datumGrid?.discard();
+      // Normal paints skip focused controls. Use latest must reset them too.
+      if (el.contains(document.activeElement)) document.activeElement.blur();
+      paint(currentBlock);
+      datumGrid?.refresh(currentBlock);
+    },
     flush: () => {
       if (datumGrid) datumGrid.flush();
       if (!textTimer) return;

@@ -343,7 +343,11 @@ export const Figure = Node.create({
       captionInput.addEventListener("input", scheduleWrite);
       // Keep the resting-chrome gate in step as the caption is typed / cleared.
       captionInput.addEventListener("input", syncChrome);
-      trackNodeInput(dom, () => writeTimer != null);
+      trackNodeInput(dom, () => writeTimer != null, () => {
+        clearTimeout(writeTimer);
+        writeTimer = null;
+        paint(editor.state.doc.nodeAt(getPos()));
+      });
       dom.addEventListener("bp-flush-node", flushCaptionWrite);
 
       return {

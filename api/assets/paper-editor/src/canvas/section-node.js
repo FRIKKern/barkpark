@@ -510,7 +510,11 @@ export const Section = Node.create({
         commitTitleWrite();
       };
       titleEl.addEventListener("input", scheduleWrite);
-      trackNodeInput(dom, () => writeTimer != null);
+      trackNodeInput(dom, () => writeTimer != null, () => {
+        clearTimeout(writeTimer);
+        writeTimer = null;
+        paint(editor.state.doc.nodeAt(getPos()));
+      });
       dom.addEventListener("bp-flush-node", flushTitleWrite);
 
       // ── STEP-2: write node.attrs.layout via the SAME re-entrancy-guarded

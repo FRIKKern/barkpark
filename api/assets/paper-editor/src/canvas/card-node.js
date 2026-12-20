@@ -631,7 +631,11 @@ export const Card = Node.create({
         commitTitleWrite();
         commitActionLabelWrite();
       };
-      trackNodeInput(dom, () => titleDirty || actionLabelDirty);
+      trackNodeInput(dom, () => titleDirty || actionLabelDirty, () => {
+        titleDirty = actionLabelDirty = false;
+        titleComposing = actionComposing = false;
+        paint(currentNode());
+      });
       dom.addEventListener("bp-flush-node", flushIslandWrites);
 
       // ── media control: read the picker's PARSED accessor (e.target.meta.url), with a

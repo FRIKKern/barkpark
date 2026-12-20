@@ -194,6 +194,11 @@ export function wirePaintedTextInline(body, { getBlock, isEditable, commit, undo
   return {
     refresh,
     pending: () => dirty.has(document.activeElement),
+    discard() {
+      dirty.clear();
+      composing = false;
+      refresh();
+    },
     flush: () => { if (!composing && fields.has(document.activeElement)) onInput({ target: document.activeElement }); },
     destroy: () => { for (const [type, listener] of Object.entries(events)) body.removeEventListener(type, listener); },
   };

@@ -355,7 +355,12 @@ export const Note = Node.create({
       fallbackLead.addEventListener("compositionend", onFallbackEnd);
       fallbackLead.addEventListener("keydown", onFallbackKey);
       body.addEventListener("bp-fleet-paint", onPaint);
-      trackNodeInput(dom, () => dom.hasAttribute("data-note-pending"));
+      trackNodeInput(dom, () => dom.hasAttribute("data-note-pending"), () => {
+        labelDirty = labelComposing = fallbackComposing = false;
+        markPending(false);
+        if (document.activeElement === fallbackLead) fallbackLead.blur();
+        sync();
+      });
       dom.addEventListener("bp-flush-node", flushPending);
       sync();
 

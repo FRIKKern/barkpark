@@ -387,7 +387,11 @@ export const Image = Node.create({
       srcInput.addEventListener("keydown", onKey);
       altInput.addEventListener("keydown", onKey);
       widthInput.addEventListener("keydown", onKey);
-      trackNodeInput(dom, () => writeTimer != null);
+      trackNodeInput(dom, () => writeTimer != null, () => {
+        clearTimeout(writeTimer);
+        writeTimer = null;
+        paint(editor.state.doc.nodeAt(getPos()));
+      });
       dom.addEventListener("bp-flush-node", flushWrite);
 
       return {

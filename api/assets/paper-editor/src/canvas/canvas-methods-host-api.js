@@ -1,4 +1,4 @@
-import { hasPendingNodeInput } from "./node-input.js";
+import { discardNodeInputs, hasPendingNodeInput } from "./node-input.js";
 import { markdownToBlocks } from "../markdown.js";
 import { CANVAS_SLASH_ITEMS } from "./canvas-menu-catalog.js";
 import { insertSlashTypeAtSelection } from "./command-palette.js";
@@ -409,6 +409,7 @@ export function hasPendingChanges() {
   // Explicit conflict resolution seam. Normal echoes never erase newer local
   // edits; this path is reserved for the user's deliberate "Use latest" action.
   export function resolveConflictWithServerBlocks(blocks) {
+    if (this._editor) discardNodeInputs(this);
     if (this._debounceTimer) clearTimeout(this._debounceTimer);
     this._debounceTimer = null;
     this._debounceBaselineBlocks = null;

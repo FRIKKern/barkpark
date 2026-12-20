@@ -456,7 +456,14 @@ export const Diagram = Node.create({
       area.addEventListener("input", fitArea); // grow as the source is typed
       area.addEventListener("focus", fitArea); // re-fit once definitely attached
       captionInput.addEventListener("input", scheduleWrite);
-      trackNodeInput(dom, () => writeTimer != null);
+      trackNodeInput(dom, () => writeTimer != null, () => {
+        clearTimeout(writeTimer);
+        writeTimer = null;
+        // Caption paint skips the active editing host. Its blur is safe once
+        // the timer is gone and lets the accepted caption replace the draft.
+        if (figcaption.ownerDocument.activeElement === figcaption) figcaption.blur();
+        paint(editor.state.doc.nodeAt(getPos()));
+      });
       dom.addEventListener("bp-flush-node", flushPending);
       const syncCaptionFromInput = () => paintCaption(captionInput.value);
       captionInput.addEventListener("input", syncCaptionFromInput);

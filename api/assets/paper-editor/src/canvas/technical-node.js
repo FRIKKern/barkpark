@@ -410,7 +410,12 @@ function createTechnicalNode(bpType) {
         area.addEventListener("focus", fitArea);
         for (const { input } of metaInputs)
           input.addEventListener("input", scheduleWrite);
-        trackNodeInput(dom, () => writeTimer != null || nativeInline?.pending());
+        trackNodeInput(dom, () => writeTimer != null || nativeInline?.pending(), () => {
+          clearTimeout(writeTimer);
+          writeTimer = null;
+          nativeInline?.discard();
+          paint(editor.state.doc.nodeAt(getPos()));
+        });
         dom.addEventListener("bp-flush-node", flushPending);
 
         return {

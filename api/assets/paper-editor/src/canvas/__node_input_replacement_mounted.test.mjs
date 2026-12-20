@@ -152,3 +152,138 @@ test("reverting an outline edit before flush preserves literal pipes", async (t)
   assert.deepEqual(canvas.blocks[0].items, toc.items);
   assert.deepEqual(batches, []);
 });
+
+function edit(control, value) {
+  control.focus();
+  if (control.matches("input, textarea")) control.value = value;
+  else control.textContent = value;
+  control.dispatchEvent(new window.Event("input", { bubbles: true }));
+}
+
+test("Use latest discards a blurred field edit before painting the accepted value", async (t) => {
+  const field = { id: "name", type: "field-string", value: "Original" };
+  const { canvas, batches } = await mount([field, sibling]);
+  t.after(() => canvas.remove());
+  const value = canvas.querySelector(".bp-canvas-field-control");
+  edit(value, "Local");
+  value.blur();
+  assert.equal(canvas.hasPendingChanges(), true);
+  canvas.resolveConflictWithServerBlocks([{ ...field, value: "Remote" }, sibling]);
+  assert.equal(canvas.flushPendingChanges(), false);
+  assert.equal(canvas.querySelector(".bp-canvas-field-control").value, "Remote");
+  assert.equal(canvas.hasPendingChanges(), false);
+  await new Promise(resolve => setTimeout(resolve, 350));
+  assert.equal(canvas._editor.state.doc.firstChild.attrs.value, "Remote");
+  assert.deepEqual(batches, []);
+});
+
+test("Use latest clears simultaneous private writes without remounting clean siblings", async (t) => {
+  const field = { id: "name", type: "field-string", label: "Before", value: "Original" };
+  const diagram = { id: "flow", type: "diagram", source: "A-->B", caption: "Before" };
+  const { canvas, batches } = await mount([code, field, diagram, toc, sibling]);
+  t.after(() => canvas.remove());
+  const entries = canvas.querySelector('[data-test-id="paper-toc-items"]');
+  const caption = canvas.querySelector(".bp-canvas-diagram-figure figcaption");
+  edit(canvas.querySelector(".bp-canvas-code-area"), "Local code");
+  edit(canvas.querySelector(".bp-canvas-field-control"), "Local value");
+  edit(caption, "Local caption");
+  assert.equal(canvas.hasPendingChanges(), true);
+  canvas.resolveConflictWithServerBlocks([
+    code, { ...field, value: "Remote" }, { ...diagram, caption: "Remote caption" }, toc, sibling,
+  ]);
+  assert.equal(canvas.querySelector(".bp-canvas-code-area").value, code.value);
+  assert.equal(canvas.querySelector(".bp-canvas-field-control").value, "Remote");
+  assert.equal(caption.textContent, "Remote caption");
+  assert.equal(canvas.querySelector('[data-test-id="paper-toc-items"]'), entries);
+  assert.equal(canvas.hasPendingChanges(), false);
+  assert.equal(canvas.flushPendingChanges(), false);
+  assert.deepEqual(batches, []);
+});
+
+test("blurring an untouched action label preserves a pending URL edit", async (t) => {
+  const block = { id: "link", type: "action", label: "Read", href: "/before" };
+  const { canvas, batches } = await mount([block, sibling]);
+  t.after(() => canvas.remove());
+  edit(canvas.querySelector(".bp-canvas-action-href"), "/latest");
+  const label = canvas.querySelector('[data-test-id="paper-action-label"]');
+  label.focus();
+  label.blur();
+  assert.equal(canvas.hasPendingChanges(), true);
+  assert.equal(canvas.flushPendingChanges(), true);
+  assert.deepEqual(batches, [[{ op: "patch-block", id: block.id, patch: { label: block.label, href: "/latest" } }]]);
+  assert.equal(canvas.hasPendingChanges(), false);
+  assert.equal(canvas.flushPendingChanges(), false);
+});
+
+// Exercise each private-input node view in isolation within one real document.
+// A previous control's debounce must never make a later control look saveable.
+test("every buffered node type reporting a changed input emits an op on flush", async (t) => {
+  const body = id => [paragraph(id, "Body")];
+  const cases = [
+    [code, ".bp-canvas-code-area"],
+    [{ type: "action", label: "Read", href: "/before" }, ".bp-canvas-action-href", "/latest"],
+    [{ type: "callout", title: "First", tone: "info", text: "Body" }, '[aria-label="Callout title"]'],
+    [{ type: "card", slots: { title: [{ type: "heading", text: "First" }], body: body("card-body") } }, '[data-test-id="paper-card-title"]'],
+    [{ type: "diagram", source: "A-->B" }, ".bp-canvas-diagram-area", "A-->C"],
+    [{ type: "expandable", summary: "First", blocks: body("details") }, ".bp-expandable__summary"],
+    [{ type: "figure", caption: "First", child: { type: "image", src: "/figure.png" } }, ".bp-canvas-figure-caption-input"],
+    [{ type: "image", src: "/image.png", alt: "First" }, ".bp-canvas-image-alt"],
+    [{ type: "note", label: "First", text: "Body" }, '[data-test-id="paper-note-label"]'],
+    [{ type: "section", title: "First", blocks: body("section-body") }, '[data-test-id="paper-section-title"]'],
+    [{ type: "stage", title: "First", kind: "release" }, '[data-test-id="paper-stage-title"]'],
+    [{ type: "steps", steps: [{ id: "one", title: "First", blocks: body("step-body") }] }, '[data-test-id="paper-step-title"]'],
+    [{ type: "tabs", tabs: [{ id: "two", label: "First", blocks: body("tab-body") }] }, '[data-test-id="paper-tab-title"]'],
+    [{ type: "task-list", title: "First", query: { label: "team:a" } }, ".bp-canvas-tasklist-title"],
+    [{ type: "diff", diff: "+one" }, '[data-bp-type="diff"] .bp-canvas-technical-area', "+latest"],
+    [{ type: "filetree", text: "one" }, '[data-bp-type="filetree"] .bp-canvas-technical-area'],
+    [{ type: "equation", tex: "x" }, '[data-test-id="paper-equation-tex"]'],
+    [{ type: "footnote", notes: [] }, '[data-test-id="paper-footnote-notes"]'],
+    [toc, '[data-test-id="paper-toc-items"]'],
+    [{ type: "video", src: "/before" }, '[data-test-id="paper-video-src"]', "/latest"],
+    ...["cards", "notes", "pipeline", "stats", "stat-grid"].map(type => [
+      { type }, `[data-bp-type="${type}"] .bp-fleet-edit-area`, '[{"title":"latest"}]',
+    ]),
+    ...["tasks", "task-detail", "task-board", "roadmap"].map(type => [
+      { type }, `[data-bp-type="${type}"] .bp-fleet-edit-area`, '{"label":"latest"}',
+    ]),
+    ...[["stat", "label"], ["heatmap", "mode"], ["chart", "series"]].map(([type, key]) => [
+      { type }, `[data-bp-type="${type}"] .bp-fleet-edit-area`, JSON.stringify({ [key]: type === "chart" ? [] : "latest" }),
+    ]),
+    ...["duel", "lineage"].map(type => [
+      { type }, `[data-bp-type="${type}"] .bp-fleet-datum-field`,
+    ]),
+    ...["string", "slug", "text"].map(kind => [
+      { type: "field-" + kind, value: "before" }, `[data-field-type="field-${kind}"] .bp-canvas-field-control`,
+    ]),
+    ...["reference", "image", "boolean", "number", "select", "color", "datetime"].map(kind => [
+      { type: "field-" + kind, label: "First" }, `[data-field-type="field-${kind}"] .bp-canvas-field-label`,
+    ]),
+  ];
+  const blocks = cases.map(([block]) => ({ ...block, id: block.type }));
+  const { canvas, batches } = await mount([...blocks, sibling]);
+  t.after(() => canvas.remove());
+  for (const [{ type }, selector, value = "latest"] of cases) {
+    await t.test(type, () => {
+      const control = () => canvas.querySelector(selector);
+      const read = () => control().matches("input, textarea") ? control().value : control().textContent;
+      assert.ok(control(), selector);
+      assert.equal(canvas.hasPendingChanges(), false);
+      const original = read();
+      const accepted = canvas.blocks;
+      edit(control(), value);
+      assert.equal(canvas.hasPendingChanges(), true);
+      // The accepted snapshot can equal PM even while the DOM has newer input.
+      canvas.resolveConflictWithServerBlocks(accepted);
+      assert.equal(canvas.hasPendingChanges(), false);
+      assert.equal(canvas.flushPendingChanges(), false);
+      assert.equal(read(), original, "discard repaints even without a PM change");
+      edit(control(), value);
+      assert.equal(canvas.hasPendingChanges(), true);
+      const before = batches.length;
+      assert.equal(canvas.flushPendingChanges(), true);
+      assert.ok(batches.slice(before).flat().some(op => op.id === type || op.block?.id === type), type);
+      assert.equal(canvas.hasPendingChanges(), false);
+      assert.equal(canvas.flushPendingChanges(), false);
+    });
+  }
+});

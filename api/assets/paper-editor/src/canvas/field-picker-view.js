@@ -291,7 +291,10 @@ function buildPickerNodeView({ node, editor, getPos, fieldType }) {
     commit(nextValue);
   };
   picker.addEventListener("bp-change", onChange);
-  trackNodeInput(dom, () => label.pending());
+  trackNodeInput(dom, () => label.pending(), () => {
+    label.discard();
+    paint(editor.state.doc.nodeAt(getPos()));
+  });
   dom.addEventListener("bp-flush-node", label.flush);
 
   // Keep the seeded picker in sync with an EXTERNAL attr change (an echo, an undo) — the

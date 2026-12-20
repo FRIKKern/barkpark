@@ -210,7 +210,10 @@ export const Fleet = Node.create({
         if (nativeInline) nativeInline.flush();
         if (fleetEditor) fleetEditor.flush();
       };
-      trackNodeInput(dom, () => nativeInline?.pending() || fleetEditor?.pending());
+      trackNodeInput(dom, () => nativeInline?.pending() || fleetEditor?.pending(), () => {
+        nativeInline?.discard();
+        fleetEditor?.discard();
+      });
       dom.addEventListener("bp-flush-node", flushFleetEditor);
 
       // pdd-t12c: keyboard + screen-reader parity — a tab stop with the fleet block's
