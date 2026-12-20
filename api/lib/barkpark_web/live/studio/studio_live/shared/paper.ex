@@ -301,7 +301,20 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.Paper do
     BpmlView.editor_opts(Shared.hook_opts(socket), socket.assigns[:paper_editor_view])
   end
 
+  # All paper operations must build their visibility proof from the same
+  # refreshed socket that passed the write gate, even without a request id.
+  defp refresh_paper_writer(socket) do
+    {socket, revoked?} = refresh_replay_token(socket)
+
+    missing? =
+      socket.assigns[:api_token_credential_present?] == true and
+        is_nil(socket.assigns[:api_token]) and is_nil(socket.assigns[:current_user])
+
+    {socket, missing? or revoked? or write_denied?(socket)}
+  end
+
   defp paper_pane_unidentified_op(socket, op) do
+    {socket, denied?} = refresh_paper_writer(socket)
     paper = socket.assigns[:paper_doc]
     slug = paper && paper.doc_id
     dataset = socket.assigns.dataset
@@ -309,7 +322,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.Paper do
     cond do
       # pds-w42 — FIRST, because a denied principal must not learn anything
       # from the pane's own vetoes. See write_denied?/1.
-      write_denied?(socket) ->
+      denied? ->
         refuse_write_denied(socket)
 
       # pds-w44 — SECOND: capable, but is THIS doc inside the grant? See
@@ -426,23 +439,13 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.Paper do
 
   defp paper_ops(socket, ops, request_id, supplied_rev, context_result, form_source) do
     socket = failed_result(socket, %{"request_id" => request_id})
-    {socket, revoked_token?} = refresh_replay_token(socket)
+    {socket, denied?} = refresh_paper_writer(socket)
     paper = socket.assigns[:paper_doc]
     slug = paper && paper.doc_id
     dataset = socket.assigns.dataset
 
-    invalid_credential? =
-      socket.assigns[:api_token_credential_present?] == true and
-        is_nil(socket.assigns[:api_token]) and is_nil(socket.assigns[:current_user])
-
     cond do
-      invalid_credential? ->
-        {:error, refuse_write_denied(socket)}
-
-      revoked_token? and is_nil(socket.assigns[:current_user]) ->
-        {:error, refuse_write_denied(socket)}
-
-      write_denied?(socket) ->
+      denied? ->
         {:error, refuse_write_denied(socket)}
 
       grant_target_denied?(socket, doc_field(paper, :type), slug) ->
@@ -823,29 +826,13 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.Paper do
   def paper_history_step(socket, params) do
     request_id = params["request_id"]
     socket = failed_result(socket, %{"request_id" => request_id})
-    {socket, revoked_token?} = refresh_replay_token(socket)
+    {socket, denied?} = refresh_paper_writer(socket)
     paper = socket.assigns[:paper_doc]
     slug = paper && doc_field(paper, :doc_id)
     dataset = socket.assigns.dataset
 
-    invalid_credential? =
-      socket.assigns[:api_token_credential_present?] == true and
-        is_nil(socket.assigns[:api_token]) and is_nil(socket.assigns[:current_user])
-
     cond do
-      invalid_credential? ->
-        {:error,
-         socket
-         |> refuse_write_denied()
-         |> history_step_refused(request_id, "history_unavailable")}
-
-      revoked_token? and is_nil(socket.assigns[:current_user]) ->
-        {:error,
-         socket
-         |> refuse_write_denied()
-         |> history_step_refused(request_id, "history_unavailable")}
-
-      write_denied?(socket) ->
+      denied? ->
         {:error,
          socket
          |> refuse_write_denied()

@@ -11,6 +11,7 @@ defmodule BarkparkWeb.BulldocsBpmlWriteWallTest do
   alias Barkpark.Content.Papers.BpmlView
   alias Barkpark.Content.SchemaDefinition
   alias Barkpark.PortableDoc.Bpml
+  alias Barkpark.PortableDoc.Bpml.WriteWall
   alias Barkpark.StudioChat.PlanPapers
   alias BarkparkWeb.BulldocsLive.Edit
   alias BarkparkWeb.Studio.StudioLive.Shared.Paper
@@ -913,7 +914,11 @@ defmodule BarkparkWeb.BulldocsBpmlWriteWallTest do
         scope()[:workspace_id]
       )
 
-    conn = Plug.Test.init_test_session(scoped_conn(), %{"api_token" => raw})
+    mount_editor(surface, slug, %{"api_token" => raw})
+  end
+
+  defp mount_editor(surface, slug, session) do
+    conn = Plug.Test.init_test_session(scoped_conn(), session)
 
     path =
       case surface do
@@ -934,6 +939,66 @@ defmodule BarkparkWeb.BulldocsBpmlWriteWallTest do
   defp edit(op, socket, mode) do
     op = Map.put(op, "if_rev", socket.assigns.paper_rev)
     if mode == :identified, do: Map.put(op, "request_id", Ecto.UUID.generate()), else: op
+  end
+
+  defp expired_admin_editor(surface, slug) do
+    user = Barkpark.AccountsFixtures.register_user("#{slug}@example.com")
+    ws = scope()[:workspace_id]
+    {:ok, _} = Tenancy.Auth.create_membership(ws, user.id, "member", "user")
+    {:ok, session} = Barkpark.Accounts.create_user_session_token(user)
+    raw = slug("admin")
+    {:ok, token} = Barkpark.Auth.create_token(raw, "admin", @ds, ~w(read write publish admin), ws)
+    socket = mount_editor(surface, slug, %{"api_token" => raw, "user_session" => session})
+    assert socket.assigns.current_user.id == user.id
+    assert socket.assigns.api_token.id == token.id
+    assert {_, [shown | _]} = socket.assigns.paper_editor_view
+    assert shown == heading()
+
+    past = DateTime.utc_now() |> DateTime.add(-60, :second) |> DateTime.truncate(:second)
+    token |> Ecto.Changeset.change(expires_at: past) |> Repo.update!()
+    refute Barkpark.Auth.token_live?(token)
+    socket
+  end
+
+  defp save_as_member(:reader, :batch, socket, op),
+    do: Edit.apply_ops(socket, [op]).assigns.last_save_ok?
+
+  defp save_as_member(surface, mode, socket, op),
+    do: save(surface, socket, edit(op, socket, mode))
+
+  for {surface, mode} <- [
+        reader: :single,
+        reader: :identified,
+        reader: :batch,
+        studio: :single,
+        studio: :identified
+      ] do
+    @tag :wall_inventory
+    @tag :credential_wall
+    test "#{surface} #{mode} drops expired admin visibility while a member can still edit" do
+      slug = slug("expired")
+      nested_private!(true)
+      paper!(slug, [heading(), plain()])
+      socket = expired_admin_editor(unquote(surface), slug)
+      before = Content.get_paper(slug)
+
+      write = &save_as_member(unquote(surface), unquote(mode), socket, &1)
+
+      # LiveView acknowledges the save. Also verify the wall's 412 refusal
+      # so an unrelated authorization failure cannot satisfy this test.
+      assert {:refused, %{code: "precondition_failed"}} = WriteWall.missing_view()
+
+      for op <- [
+            %{"op" => "remove-block", "id" => "h"},
+            %{"op" => "replace-block", "id" => "h", "block" => %{heading() | "text" => "Changed"}}
+          ] do
+        checked_call({WriteWall, :missing_view, 0}, unquote(surface), fn -> refute write.(op) end)
+        assert Content.get_paper(slug) == before
+      end
+
+      assert write.(replace_plain("Member edit."))
+      assert stored_blocks(slug) == [heading(), replace_plain("Member edit.")["block"]]
+    end
   end
 
   for surface <- [:reader, :studio], mode <- [:single, :identified] do
@@ -1102,12 +1167,14 @@ defmodule BarkparkWeb.BulldocsBpmlWriteWallTest do
     checked_write(path, fn -> post_json(path, body, token) end)
   end
 
-  defp checked_write(writer, write) do
-    Code.ensure_loaded!(BpmlView)
+  defp checked_write(writer, write),
+    do: checked_call({BpmlView, :checked_target, 4}, writer, write)
+
+  defp checked_call({module, _, _} = mfa, writer, write) do
+    Code.ensure_loaded!(module)
     session = :trace.session_create(:paper_routes, self(), [])
 
     try do
-      mfa = {BpmlView, :checked_target, 4}
       assert :trace.function(session, mfa, true, [:call_count]) == 1
 
       result = write.()
