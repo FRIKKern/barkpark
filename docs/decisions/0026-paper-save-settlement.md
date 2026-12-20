@@ -105,17 +105,18 @@ An error outside this transaction carries no decision.
 ### Discard and retention
 
 [Discard](../../api/lib/barkpark/content/lifecycle.ex) must leave decided
-IDs intact. Also cover a peer discarding **before** settlement. In the
-same transaction as a successful discard, close all unused prefixes for
-that document across fields and writers. Take the same lock before row
-locks, including in the outer transaction of a batch discard.
-A closed prefix can only produce retired on first use
-(409 on write, 200 on settle). A failed discard closes nothing. A new prefix
-can still write at published r1. Publishing never erases a decision.
+IDs intact. A peer may discard **before** settlement. Close all unused
+prefixes across fields and writers in the transaction that removes the
+draft. Cover `discardDraft`, `deleteExactDraft` and `delete` of a draft ID.
+Take the document lock first. For [batches](../../api/lib/barkpark/content/mutations.ex),
+acquire all affected document locks up front in stable order. Rollback closes
+nothing. A closed prefix can only produce retired on first use (409 on
+write, 200 on settle). A new prefix can write at published r1. Publishing
+never erases a decision.
 
 The next decision replaces the last receipt. Only a host that received
-that receipt knows the next prefix. Older prefixes
-are permanently unusable. Retain the row for 24 hours after opening or
+that receipt knows the next prefix. Older prefixes stay closed.
+Retain the row for 24 hours after opening or
 the last decision, whichever is later. Replays do not extend it. Check
 expiry under the lock using database time, including after a lock wait.
 Sweep expired rows under the same lock. Missing or expired IDs return
@@ -172,8 +173,8 @@ Allow one recovery action at a time, including on double click.
    even then. A false return alone proves nothing.
 5. **Use server version.** Offer this only after a decision and a valid
    read. For an unsent conflict, mark the blocked batch refused locally.
-   No split or read failure authorizes a discard. Show
-   exactly which IDs, including local split children, will go. At click
+   No split or read failure authorizes a discard. Show exactly which
+   IDs, including local split children, will go. At click
    capture input, take a fresh `pendingInputScope()` token and recheck
    the reviewed destination, source and revision against a fresh read.
    Use `resolveConflictWithServerBlocksV2(blocks, {discardIds, token})`
@@ -254,7 +255,7 @@ text, pending state, requests in order and exact acknowledgements.
 | Host · never delivered | Drop the POST, type “at noon”. Also lose the first settle reply. Main has no way to close that attempt. | Repeat settle, same retired decision. Explicit retry saves “Meet today at noon” once at r1. S1, S4 |
 | Host · failed reads | Fail settle, then fail the GET with 503, bad JSON or missing field. Main can release before checking. | No background traffic. Retry the failed step only. Two clicks share one GET. Test both outcomes. S4–S5 |
 | Host · split then accept | Split while uncertain. Try accepting before delivery, then after retirement. | First choice blocked. Review both IDs, accept, deliver late and drain timers. No restored split or text. Unselected sibling saves. S3–S6 |
-| API · discard then deliver | At r1 delay A. Create draft r2 with B, discard, deliver A. Repeat with A retired before discard and with a committed duplicate. | No draft recreated on either route. A fresh C at r1 succeeds. Repeat across aliases and after restart. S1–S3 |
+| API · discard then deliver | At r1 delay A. Create draft r2 with B, discard, deliver A. Repeat with A retired before discard and with a committed duplicate. | No draft recreated on either route. A fresh C at r1 succeeds. Repeat across discard paths, aliases and restart. Rollback keeps A eligible. S1–S3 |
 | API · failure boundaries | Inject failure after content write, then separately after commit. Race an identical duplicate. | Rollback permits retirement. Post-commit failure yields committed with one event. No-op keeps r1. S1–S2 |
 | API · scope and retention | Change payload, principal, project, dataset, document or field. Fill the cap, expire and sweep. | No foreign receipt or mutation. Existing rows settle at capacity. Old ID never runs, even after a lock wait across expiry. S3, S7 |
 | Host · revision race | 412, disjoint change, retry, overlapping change, 412. Separately switch seed while parsing settlement. | Same ops, different IDs, checked revisions only. No third write or stale callback. S4–S6 |
@@ -268,8 +269,8 @@ routes still refuse paper and session destinations. S2, S5–S7.
 ## Alternatives considered
 
 - **Read until the text matches, or resend.** A peer can write
-  the same text. Replaying an insert risks duplication. An unchanged read cannot rule out
-  late delivery.
+  the same text. Replaying an insert risks duplication. An unchanged
+  read cannot rule out late delivery.
 - **Force a revision with #37298’s boolean `fence`.** An identical save
   normally keeps r1. Forcing r2 creates a draft and history for no edit.
   Discard deletes the only protection. A split can prevent the replacement
