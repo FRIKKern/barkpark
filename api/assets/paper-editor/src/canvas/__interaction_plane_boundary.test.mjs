@@ -182,7 +182,7 @@ const IMPORTS = [
   {"owner":"src/canvas/canvas-methods-slash-palette.js","source":"./slash-insert.js","specifiers":[{"imported":"CANVAS_SLASH_TYPES","local":"CANVAS_SLASH_TYPES"},{"imported":"canvasDefaultBlock","local":"canvasDefaultBlock"},{"imported":"masterInsertAnchor","local":"masterInsertAnchor"},{"imported":"serverBuildsInsert","local":"serverBuildsInsert"},{"imported":"slashTriggerAllowsParent","local":"slashTriggerAllowsParent"}]},
   {"owner":"src/canvas/canvas-methods-slash-palette.js","source":"./vocabulary.js","specifiers":[{"imported":"parseVocabulary","local":"parseVocabulary"},{"imported":"quoteTypeFor","local":"quoteTypeFor"},{"imported":"slashItemsForVocabulary","local":"slashItemsForVocabulary"}]},
   {"owner":"src/canvas/canvas-methods-slash-palette.js","source":"@tiptap/pm/state","specifiers":[{"imported":"TextSelection","local":"TextSelection"}]},
-  {"owner":"src/canvas/canvas-methods-host-api.js","source":"./pending-input.js","specifiers":[{"imported":"resolveInput","local":"resolveInput"}]},
+  {"owner":"src/canvas/canvas-methods-host-api.js","source":"./pending-resolution.js","specifiers":[{"imported":"resolveInput","local":"resolveInput"}]},
 ];
 const EXPORTS = [
   {"owner":"src/canvas/canvas-menu-catalog.js","exports":["CANVAS_SLASH_CHORDS","CANVAS_SLASH_ITEMS"],"ownedLocals":["SHEET_SLASH_ITEM","withSheetAfterVisual","CANVAS_SLASH_CHORDS","CANVAS_SLASH_ITEMS"]},

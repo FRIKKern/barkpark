@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { paperHookSource } from './paper-hook-source.mjs';
 import vm from 'node:vm';
 import { JSDOM } from './jsdom.mjs';
 
@@ -15,7 +15,7 @@ let upgrade;
 const context = vm.createContext({window, document: window.document, CustomEvent: window.CustomEvent,
   FormData: window.FormData, Date: TestDate, setTimeout, clearTimeout,
   customElements: { whenDefined: () => new Promise(resolve => { upgrade = resolve; }) }});
-vm.runInContext(readFileSync(new URL('../../priv/static/assets/bp-paper-editor-hooks.js', import.meta.url), 'utf8'), context);
+vm.runInContext(paperHookSource, context);
 const hooks = window.BarkparkPaperEditorHooks;
 const wrapper = window.document.querySelector('[phx-hook]');
 const canvas = wrapper.querySelector('bp-paper-canvas');

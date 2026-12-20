@@ -444,3 +444,24 @@ test("an image choice invalidates its picker even when accepted attributes are i
   assert.equal(sent.length, 1);
   assert.deepEqual(canvas.recoverySnapshot().blocks, accepted);
 });
+
+test("a discarded parent invalidates a child picker even when the image is unchanged", async t => {
+  const section = { id: "parent", type: "section", title: "original", blocks: [picture("/same.png")] };
+  const { canvas, sent } = mount(t, [section]);
+  const title = canvas.querySelector('[data-test-id="paper-section-title"]');
+  title.textContent = "mine";
+  event(title, "input");
+  assert.equal(canvas.flushPendingChanges(), true);
+  canvas.acknowledgeOps(sent[0].seq, false);
+  let finish;
+  canvas.mediaPicker = () => new Promise(resolve => { finish = resolve; });
+  const pending = canvas._pickImageAt(1);
+  assert.equal(canvas.resolveConflictWithServerBlocksV2([section], {
+    discardIds: ["parent"], token: canvas.pendingInputScope().token,
+  }), true);
+  finish({ src: "/stale.png" });
+  assert.equal(await pending, false);
+  assert.equal(canvas.flushPendingChanges(), false);
+  assert.equal(sent.length, 1);
+  assert.equal(canvas.recoverySnapshot().blocks[0].blocks[0].src, "/same.png");
+});

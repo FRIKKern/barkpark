@@ -4,6 +4,7 @@
   "minContract": "1.24.0",
   "fleet": true,
   "sources": [
+    "api/priv/static/assets/bp-paper-canvas-review.js",
     "api/priv/static/assets/bp-paper-editor-hooks.js",
     "api/priv/static/assets/bp-paper-find-bar.js",
     "api/priv/static/assets/bp-paper-export.js",

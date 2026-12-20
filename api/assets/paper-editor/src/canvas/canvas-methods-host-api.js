@@ -1,4 +1,4 @@
-import { resolveInput } from "./pending-input.js";
+import { resolveInput } from "./pending-resolution.js";
 import { markdownToBlocks } from "../markdown.js";
 import { CANVAS_SLASH_ITEMS } from "./canvas-menu-catalog.js";
 import { insertSlashTypeAtSelection } from "./command-palette.js";

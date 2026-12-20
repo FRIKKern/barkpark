@@ -392,8 +392,8 @@ const IMPORTS = [
   {"consumer":"canvas-lifecycle.js","source":"./pending-input.js","kind":"named","imported":"PendingInput","local":"PendingInput"},
   {"consumer":"canvas-ops.js","source":"@tiptap/pm/history","kind":"named","imported":"closeHistory","local":"closeHistory"},
   {"consumer":"canvas-ops.js","source":"./pending-input.js","kind":"named","imported":"operationIds","local":"operationIds"},
-  {"consumer":"canvas-server.js","source":"./pending-input.js","kind":"named","imported":"installInput","local":"installInput"},
-  {"consumer":"canvas-server.js","source":"./pending-input.js","kind":"named","imported":"reconcileInput","local":"reconcileInput"},
+  {"consumer":"canvas-server.js","source":"./pending-resolution.js","kind":"named","imported":"installInput","local":"installInput"},
+  {"consumer":"canvas-server.js","source":"./pending-resolution.js","kind":"named","imported":"reconcileInput","local":"reconcileInput"},
 ];
 const EXPORTS = [
   {"owner":"canvas-document.js","exported":"_inlineObjectDialog","local":"_inlineObjectDialog"},
@@ -527,7 +527,7 @@ const FILES = {
   ],
   "canvas-server.js": [
     687,
-    "f91771bb28e7615b14d9778f11fdec2ff41ecca43e015ef6c7d802be58a330b9"
+    "c655da285bfaa66d1c235422436f67ae84c1fac47cf5f96f8e40f79ebf283c7f"
   ],
   "index.js": [
     746,

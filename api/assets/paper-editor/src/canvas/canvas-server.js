@@ -1,4 +1,4 @@
-import { installInput, reconcileInput } from "./pending-input.js";
+import { installInput, reconcileInput } from "./pending-resolution.js";
 import { normalizeCanvasDoc, replaceTopNode } from "./canvas-document.js";
 import { nodeContentEqual, withObjectOverrides } from "./run-convert.js";
 import { deepCloneBlocks } from "./source-realign.js";

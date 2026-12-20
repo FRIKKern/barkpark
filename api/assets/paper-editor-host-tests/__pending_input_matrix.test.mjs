@@ -1,14 +1,14 @@
 // Run the Studio conflict coordinator and both canvas hooks. Only the transport
 // is simulated. A refused save opens review while another edit is still private.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { paperHookSource } from "./paper-hook-source.mjs";
 import { after, test } from "node:test";
 import vm from "node:vm";
 import { window, decorateLastUntilRemoval, paragraph, replay, sorted } from "../paper-editor/src/canvas/source-flush-mounted-harness.mjs";
 import { docToBlocks } from "../paper-editor/src/canvas/run-convert.js";
 import { DEBOUNCE_MS } from "../paper-editor/src/contract.js";
 
-vm.runInNewContext(readFileSync(new URL("../../priv/static/assets/bp-paper-editor-hooks.js", import.meta.url), "utf8"),
+vm.runInNewContext(paperHookSource,
   { window, document, customElements, CustomEvent, FormData: window.FormData, setTimeout, clearTimeout });
 after(() => window.close());
 
