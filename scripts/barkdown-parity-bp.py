@@ -2,7 +2,7 @@
 """Pair the parity app's separate pull and raw get with one native block read.
 
 Only installed on the parity runner's PATH. The app uses a private working
-directory and one parent process per session. Never fetch proof on a save.
+directory and one parent process per session. Never fetch proof on an editor save.
 """
 import hashlib
 import json
@@ -14,6 +14,56 @@ import sys
 import tempfile
 
 
+def publish_fixture(bp, routing, command, slug):
+    # The gaps and paper rows share this scratch slug. Only the row 9 setup
+    # resets it. Never acquire proof for an editor save or retry a refusal.
+    data = sys.stdin.buffer.read()
+    body = json.loads(data)
+    if (body.get("slug") != slug or body.get("title") != "Fenced ops round trip"
+            or {"ifRev", "bpmlView"}.intersection(body)):
+        return subprocess.run(command, input=data).returncode
+
+    # The preceding row can leave rich blocks that BPML cannot print.
+    read = subprocess.run([bp, *routing, "paper", "pull", slug, "--blocks", "-o", "json"],
+                          stdin=subprocess.DEVNULL, capture_output=True)
+    if read.returncode:
+        if b": not_found:" in read.stderr:  # Running the paper row alone.
+            return subprocess.run(command, input=data).returncode
+        sys.stderr.buffer.write(read.stderr)
+        return read.returncode
+
+    payload = json.loads(read.stdout)
+    doc = payload["document"]
+    if (doc["_id"] != slug or doc.get("_draft") or str(doc["rev"]) != payload["rev"]
+            or not payload.get("bpmlView")):
+        print("Parity fixture has no matching native block read", file=sys.stderr)
+        return 1
+    ops = [{"op": "remove-block", "id": block["id"]} for block in doc["blocks"]]
+    ops.extend({"op": "append-block", "block": block} for block in body["blocks"])
+    batch = {"ifRev": doc["rev"], "bpmlView": payload["bpmlView"], "ops": ops}
+    update = subprocess.run([bp, *routing, "bulldocs", "patch", slug, "--file", "-", "--yes", "-o", "json"],
+                            input=json.dumps(batch).encode(), stdout=subprocess.PIPE)
+    if update.returncode:
+        sys.stdout.buffer.write(update.stdout)
+        return update.returncode
+
+    # Native proof is block-only. Publish the fixture's title and labels
+    # using the scoped BPML read of exactly the revision we just wrote.
+    rev = json.loads(update.stdout)["rev"]
+    with tempfile.TemporaryDirectory() as directory:
+        result = subprocess.run([bp, *routing, "paper", "pull", slug, "-o", "json"],
+                                env={**os.environ, "BARKPARK_PAPER_DIR": directory},
+                                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE)
+        if result.returncode:
+            return result.returncode
+        anchor = json.loads((Path(directory) / "state.json").read_bytes())["papers"][slug]
+        if int(anchor["rev"]) != rev or not anchor.get("view"):
+            print("Parity fixture changed during reset or has no BPML proof", file=sys.stderr)
+            return 1
+        body.update(ifRev=rev, bpmlView=anchor["view"])
+    return subprocess.run(command, input=json.dumps(body).encode()).returncode
+
+
 def main(args):
     bp = os.environ["BARKDOWN_REAL_BP"]
     routing = []
@@ -21,6 +71,10 @@ def main(args):
         routing.extend(args[:2])
         args = args[2:]
     command = [bp, *routing, *args]
+    if (os.environ.get("BARKDOWN_OWNED_RUNTIME") and
+            args == ["bulldocs", "publish", "barkdown-editor-test", "--file", "-", "--yes", "-o", "json"]):
+        return publish_fixture(bp, routing, command, args[2])
+
     read = (len(args) == 8 and args[:3] == ["doc", "get", "paper"]
             and args[4:] == ["--perspective", "raw", "-o", "json"])
     save = (len(args) == 8 and args[:2] == ["bulldocs", "patch"]

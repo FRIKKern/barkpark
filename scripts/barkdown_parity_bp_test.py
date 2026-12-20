@@ -70,6 +70,70 @@ class ParityPaperReadTest(unittest.TestCase):
             self.assertEqual(cli.call_count, 2)
             self.assertEqual(json.loads(stdout.buffer.write.call_args.args[0]), revealed)
 
+    def test_shared_fixture_resets_with_native_proof_then_publishes_at_same_revision(self):
+        slug = "barkdown-editor-test"
+        routing = ["-w", "default", "-p", "default", "-d", "production"]
+        args = ["bulldocs", "publish", slug, "--file", "-", "--yes", "-o", "json"]
+        body = {"slug": slug, "title": "Fenced ops round trip", "blocks": [{"type": "heading", "text": "Test"}]}
+        doc = {"_id": slug, "rev": 7, "blocks": [{"id": "gaps", "type": "callout"}]}
+        native = {"document": doc, "rev": "7", "bpmlView": "a" * 64}
+
+        for scenario in ("reset", "first", "unverified", "stale", "race", "explicit", "other"):
+            with self.subTest(scenario=scenario):
+                calls = []
+                payload = dict(body)
+                if scenario == "explicit":
+                    payload.update(ifRev=3, bpmlView="c" * 64)
+                if scenario == "other":
+                    payload.update(title="Gap probe, the long tail")
+
+                def cli(command, **kwargs):
+                    self.assertEqual(command[:1 + len(routing)], ["bp", *routing])
+                    cmd = command[1 + len(routing):]
+                    calls.append(cmd[1])
+                    if cmd == ["paper", "pull", slug, "--blocks", "-o", "json"]:
+                        if scenario == "first":
+                            return subprocess.CompletedProcess(command, 1, stderr=b"bp: paper pull: not_found: missing")
+                        read = dict(native, bpmlView=None) if scenario == "unverified" else native
+                        return subprocess.CompletedProcess(command, 0, stdout=json.dumps(read).encode())
+                    if cmd == ["bulldocs", "patch", *args[2:]]:
+                        batch = json.loads(kwargs["input"])
+                        self.assertEqual(batch, {"ifRev": 7, "bpmlView": "a" * 64, "ops": [
+                            {"op": "remove-block", "id": "gaps"},
+                            {"op": "append-block", "block": body["blocks"][0]},
+                        ]})
+                        if scenario == "stale":
+                            return subprocess.CompletedProcess(command, 2, stdout=b'{"error":{"code":"precondition_failed"}}')
+                        return subprocess.CompletedProcess(command, 0, stdout=b'{"rev":8}')
+                    if cmd == ["paper", "pull", slug, "-o", "json"]:
+                        directory = Path(kwargs["env"]["BARKPARK_PAPER_DIR"])
+                        anchor = {"rev": "9" if scenario == "race" else "8", "view": "b" * 64}
+                        (directory / "state.json").write_text(json.dumps({"papers": {slug: anchor}}))
+                        return subprocess.CompletedProcess(command, 0)
+                    self.assertEqual(cmd, args)
+                    expected = dict(body, ifRev=8, bpmlView="b" * 64) if scenario == "reset" else payload
+                    self.assertEqual(json.loads(kwargs["input"]), expected)
+                    return subprocess.CompletedProcess(command, 0)
+
+                with patch.dict(os.environ, BARKDOWN_REAL_BP="bp", BARKDOWN_OWNED_RUNTIME="local"), \
+                     patch("os.execv", side_effect=AssertionError("skipped fixture setup")), \
+                     patch("subprocess.run", side_effect=cli), patch("sys.stdout") as stdout, \
+                     patch("sys.stdin") as stdin, patch("sys.stderr"):
+                    stdin.buffer = io.BytesIO(json.dumps(payload).encode())
+                    result = main([*routing, *args])
+                self.assertEqual(result == 0, scenario not in ("unverified", "stale", "race"))
+                self.assertEqual(calls, {
+                    "reset": ["pull", "patch", "pull", "publish"],
+                    "first": ["pull", "publish"],
+                    "unverified": ["pull"],
+                    "stale": ["pull", "patch"],
+                    "race": ["pull", "patch", "pull"],
+                    "explicit": ["publish"],
+                    "other": ["publish"],
+                }[scenario])
+                if scenario == "stale":
+                    self.assertIn(b"precondition_failed", stdout.buffer.write.call_args.args[0])
+
 
 if __name__ == "__main__":
     unittest.main()
