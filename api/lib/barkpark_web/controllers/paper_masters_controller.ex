@@ -20,17 +20,17 @@ defmodule BarkparkWeb.PaperMastersController do
   request-identified op path (`Content.apply_paper_block_ops_once/6`) the
   Studio paper socket uses, so every Patch constraint, ratchet, normalization
   and idempotency fingerprint runs exactly as it does there. An optional
-  body `"requestId"` (a UUID) makes a retried request replay its receipt
-  byte-identical, the same contract the op path already gives the socket;
-  omit it and a fresh id is minted per request (no retry safety, every other
+  body `"requestId"` (a UUID) lets an identical retry replay its receipt.
+  Repeating the original proof is required to recover its saved fingerprint.
+  Omit the id and a fresh id is minted per request (no retry safety, every other
   check still applies). `"principal"` is always the calling token's id — an
   HTTP caller has no socket session to borrow one from.
 
   Responses: list/save answer the master document (`docId`, `rev`, `title`,
   node metadata); insert/pin/detach answer the op receipt (`slug`,
   `opCount`, `rev`, `blockIds`, `bpmlView`). Use the saved `rev` as `ifRev` and
-  send `bpmlView` unchanged on the next edit. A fingerprint-free insert on
-  an unprintable paper returns a null view.
+  send `bpmlView` unchanged on the next edit. Without a verified `ifRev` and
+  `bpmlView` the receipt carries a null view. Pull again before the next edit.
   """
   use BarkparkWeb, :controller
 

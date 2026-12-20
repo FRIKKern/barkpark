@@ -1266,7 +1266,7 @@ defmodule Barkpark.Content.Papers.BlockOps do
             end
 
           {:replay, stored_receipt} ->
-            case normalize_stored_paper_ops_receipt(stored_receipt) do
+            case normalize_stored_paper_ops_receipt(stored_receipt, opts[:bpml_view]) do
               {:ok, receipt} -> {:replayed, receipt}
               {:error, reason} -> Repo.rollback(reason)
             end
@@ -2068,22 +2068,28 @@ defmodule Barkpark.Content.Papers.BlockOps do
     |> Base.encode16(case: :lower)
   end
 
+  defp normalize_stored_paper_ops_receipt(stored, view \\ nil)
+
   defp normalize_stored_paper_ops_receipt(
          %{
            "slug" => slug,
            "op_count" => op_count,
            "rev" => rev,
            "block_ids" => block_ids
-         } = stored
+         } = stored,
+         view
        )
        when is_binary(slug) and is_integer(op_count) and is_integer(rev) and
               is_list(block_ids) do
     receipt = %{slug: slug, op_count: op_count, rev: rev, block_ids: block_ids}
 
+    # The idempotency key already binds the ops and ifRev. A retry without
+    # the original read may recover the write outcome, never its proof.
     receipt =
-      case Map.fetch(stored, "bpml_view") do
-        {:ok, view} -> Map.put(receipt, :bpml_view, view)
-        :error -> receipt
+      if is_binary(view) and stored["bpml_read"] == view do
+        Map.merge(receipt, %{bpml_read: view, bpml_view: stored["bpml_view"]})
+      else
+        receipt
       end
 
     case Map.fetch(stored, "contextual_history") do
@@ -2098,7 +2104,7 @@ defmodule Barkpark.Content.Papers.BlockOps do
     end
   end
 
-  defp normalize_stored_paper_ops_receipt(_),
+  defp normalize_stored_paper_ops_receipt(_, _),
     do: {:error, :idempotency_receipt_invalid}
 
   defp normalize_stored_document_op_receipt(

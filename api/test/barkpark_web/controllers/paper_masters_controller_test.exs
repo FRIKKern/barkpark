@@ -166,7 +166,20 @@ defmodule BarkparkWeb.PaperMastersControllerTest do
         receipt
       end
 
-      linked = save.("/#{ctx.master_id}/insert", %{"mode" => "linked"})
+      initial = get(req(ctx.member_raw), source, %{"format" => "bpml"})
+      assert [rev] = get_resp_header(initial, "x-paper-rev")
+      assert [view] = get_resp_header(initial, "x-bpml-view")
+
+      insert = "/#{ctx.master_id}/insert"
+      copy = save.(insert, %{"mode" => "detached", "ifRev" => rev, "bpmlView" => view})
+
+      linked =
+        save.(insert, %{
+          "mode" => "linked",
+          "ifRev" => copy["rev"],
+          "bpmlView" => copy["bpmlView"]
+        })
+
       [id] = linked["blockIds"]
 
       pinned =
@@ -197,31 +210,31 @@ defmodule BarkparkWeb.PaperMastersControllerTest do
       assert [new_id] = body["blockIds"]
       assert is_binary(new_id)
       assert is_integer(body["rev"])
-
-      pull =
-        get(req(raw), "/w/#{ws.slug}/p/#{project.slug}/papers/#{slug}/source", %{
-          "format" => "bpml"
-        })
-
-      assert [view] = get_resp_header(pull, "x-bpml-view")
-      assert body["bpmlView"] == view
+      assert %{"bpmlView" => nil} = body
     end
 
-    test "linked insert appends a master-ref block", %{
+    test "an insert with only ifRev cannot supply proof to pin the new link", %{
       ws: ws,
       project: project,
       member_raw: raw,
       slug: slug,
       master_id: master_id
     } do
+      paper = Content.get_paper(slug, @dataset, workspace_id: ws.id, project_id: project.id)
+
       conn =
         post(req(raw), "#{base_path(ws, project)}/#{slug}/masters/#{master_id}/insert", %{
-          "mode" => "linked"
+          "mode" => "linked",
+          "ifRev" => paper.content["rev"]
         })
 
       body = json_response(conn, 200)
       assert body["opCount"] == 1
-      assert [_new_id] = body["blockIds"]
+      assert [id] = body["blockIds"]
+      assert %{"bpmlView" => nil} = body
+      pin = %{"pin" => true, "ifRev" => body["rev"], "bpmlView" => body["bpmlView"]}
+      refused = post(req(raw), "#{base_path(ws, project)}/#{slug}/masters/blocks/#{id}/pin", pin)
+      assert json_response(refused, 412)["error"]["code"] == "precondition_failed"
     end
 
     test "a foreign master id is a 404 :master_not_found", %{
@@ -297,7 +310,7 @@ defmodule BarkparkWeb.PaperMastersControllerTest do
       path = "#{base_path(ws, project)}/#{slug}/masters/blocks/#{block_id}/pin"
 
       pin_conn = post(req(raw), path, %{"pin" => true, "bpmlView" => view(ws, project, slug)})
-      assert %{"opCount" => 1} = json_response(pin_conn, 200)
+      assert %{"opCount" => 1, "bpmlView" => nil} = json_response(pin_conn, 200)
 
       unpin_conn = post(req(raw), path, %{"pin" => false, "bpmlView" => view(ws, project, slug)})
       assert %{"opCount" => 1} = json_response(unpin_conn, 200)
@@ -315,7 +328,7 @@ defmodule BarkparkWeb.PaperMastersControllerTest do
           "bpmlView" => view(ws, project, slug)
         })
 
-      assert %{"opCount" => 1} = json_response(conn, 200)
+      assert %{"opCount" => 1, "bpmlView" => nil} = json_response(conn, 200)
     end
 
     test "pinning a non-linked block is a 422 :not_linked", %{

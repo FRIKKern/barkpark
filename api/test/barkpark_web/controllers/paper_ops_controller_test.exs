@@ -146,10 +146,17 @@ defmodule BarkparkWeb.PaperOpsControllerTest do
       assert is_integer(body["rev"])
       refute body["rev"] == rev
 
+      assert %{"bpmlView" => nil} = body
+      replace = %{"op" => "patch-block", "id" => "lead", "patch" => %{"text" => "Edited"}}
+      edit = %{"ops" => [replace], "ifRev" => body["rev"], "bpmlView" => body["bpmlView"]}
+      refused = post(req(raw), ops_path(ws, project, slug), edit)
+      assert json_response(refused, 412)["error"]["code"] == "precondition_failed"
+
       # The write actually landed — read it back.
       reloaded = Content.get_paper(slug, @dataset, workspace_id: ws.id, project_id: project.id)
       ids = get_in(reloaded.content, ["blocks"]) |> Enum.map(& &1["id"])
       assert "b1" in ids and "b2" in ids
+      assert Enum.find(reloaded.content["blocks"], &(&1["id"] == "lead"))["text"] == "Lead"
     end
 
     test "a scoped receipt chains edits and replays its original view after a later save", %{
@@ -161,18 +168,23 @@ defmodule BarkparkWeb.PaperOpsControllerTest do
     } do
       request_id = Ecto.UUID.generate()
 
+      path = "/w/#{ws.slug}/p/#{project.slug}/papers/#{slug}/source"
+      original = get(req(raw), path, %{"format" => "bpml"})
+      assert [initial_view] = get_resp_header(original, "x-bpml-view")
+
       body = %{
         "ops" => [append_op("r1", "once")],
+        "bpmlView" => initial_view,
         "ifRev" => rev,
         "requestId" => request_id
       }
 
       first = json_response(post(req(raw), ops_path(ws, project, slug), body), 200)
-      path = "/w/#{ws.slug}/p/#{project.slug}/papers/#{slug}/source"
       pull = get(req(raw), path, %{"format" => "bpml"})
       assert pull.status == 200
       assert [view] = get_resp_header(pull, "x-bpml-view")
       assert first["bpmlView"] == view
+      refute Map.has_key?(first, "bpml_read")
       assert get_resp_header(pull, "x-paper-rev") == [to_string(first["rev"])]
 
       edit = %{
@@ -187,6 +199,11 @@ defmodule BarkparkWeb.PaperOpsControllerTest do
       assert second["bpmlView"] == next_view
       refute next_view == view
       assert first == json_response(post(req(raw), ops_path(ws, project, slug), body), 200)
+
+      for retry <- [Map.delete(body, "bpmlView"), %{body | "bpmlView" => "stale"}] do
+        replay = json_response(post(req(raw), ops_path(ws, project, slug), retry), 200)
+        assert replay == %{first | "bpmlView" => nil}
+      end
     end
 
     test "only a fingerprint-free append can return a null view for an unprintable result", ctx do

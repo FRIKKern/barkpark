@@ -21,7 +21,7 @@ defmodule BarkparkWeb.PaperOpsController do
   Studio canvas itself uses in-process (`bulldocs_live/edit.ex`) — so every
   Patch constraint, ratchet, normalization and idempotency fingerprint applies
   exactly as it does there. An optional body `"requestId"` (a UUID) makes a
-  retried request replay its receipt byte-identical; omit it and a fresh id is
+  retry with identical inputs replay its receipt. Omit it and a fresh id is
   minted per request. `"principal"` is always the calling token's id — an
   HTTP caller has no socket session to borrow one from.
 
@@ -48,8 +48,10 @@ defmodule BarkparkWeb.PaperOpsController do
   that already depends on the bare atom.
 
   Success returns `slug`, `opCount`, `rev`, `blockIds` and `bpmlView`. Send the
-  returned `rev` as `ifRev` and `bpmlView` unchanged on the next edit. An
-  unprintable addition or reorder without a fingerprint returns a null view.
+  returned `rev` as `ifRev` and `bpmlView` unchanged on the next edit. A
+  batch without a verified fingerprint returns a null view. Pull again
+  before editing stored blocks. Retries must repeat the original proof to
+  receive the original fingerprint.
   A replacement or removal without a current fingerprint returns 412
   `precondition_failed`. Editing hidden content with a current fingerprint
   returns 422 `bpml_unshown`.

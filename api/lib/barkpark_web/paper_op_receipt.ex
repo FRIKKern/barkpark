@@ -1,8 +1,8 @@
 defmodule BarkparkWeb.PaperOpReceipt do
   @moduledoc "The scoped receipt for paper edits and master insert, pin and detach."
 
-  # A retry may replay a receipt stored before fingerprints were recorded.
-  # Never pair its old revision with the view of a newer row.
+  # Only the saved fingerprint is public. The original read is internal
+  # replay metadata. A null view tells the client to pull again.
   def receipt_json(receipt) do
     %{
       slug: receipt.slug,
