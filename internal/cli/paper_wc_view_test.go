@@ -78,7 +78,7 @@ func TestPaperPushCheckUsesPulledViewAndLeavesAnchorAlone(t *testing.T) {
 			paper := &fakePaperServer{rev: "7", view: tc.view, bpml: viewTestBpml}
 			check := &fakeValidateServer{verdict: tc.verdict}
 			mux := http.NewServeMux()
-			mux.Handle("/papers/", paper.handler())
+			mux.Handle("/w/acme/p/rocket/papers/", paper.handler())
 			mux.Handle("/v1/plugins/bulldocs/papers/", check.handler())
 			srv := httptest.NewServer(mux)
 			defer srv.Close()
@@ -133,5 +133,59 @@ func TestPaperPushCheckSendsTargetForSluglessCopy(t *testing.T) {
 	}
 	if body["slug"] != "p1" || body["bpml"] != copy || check.syncCalls != 0 {
 		t.Fatalf("want validation of slugless copy at p1, got %v and %d sync calls", body, check.syncCalls)
+	}
+}
+
+func TestPaperPullScopedDraftThenReplace(t *testing.T) {
+	const slug = "drafts.plan"
+	const source = `<paper slug="drafts.plan" title="Plan"><p id="a">Before</p></paper>`
+	edited := strings.Replace(source, "Before", "After", 1)
+	view := strings.Repeat("a", 64)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer member" {
+			t.Error("missing member authorization")
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		switch r.Method + " " + r.URL.Path {
+		case "GET /w/acme/p/rocket/papers/drafts.plan/source":
+			if r.URL.Query().Get("format") != "bpml" || r.URL.Query().Get("perspective") != "raw" {
+				t.Errorf("draft source query: %s", r.URL.RawQuery)
+				http.NotFound(w, r)
+				return
+			}
+			w.Header().Set("x-paper-rev", "7")
+			w.Header().Set("x-bpml-view", view)
+			_, _ = w.Write([]byte(source))
+		case "POST /v1/plugins/bulldocs/papers/drafts.plan/sync":
+			var body map[string]string
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body["baseRev"] != "7" || body["bpmlView"] != view || body["bpml"] != edited {
+				t.Errorf("replace did not carry the draft edit and its read: %v, %v", body, err)
+				w.WriteHeader(http.StatusPreconditionFailed)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "slug": slug, "rev": "8", "bpml": edited, "op_count": 1, "bpmlView": "saved"})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	dir, g := paperTestEnv(t, srv.URL)
+	var so, se bytes.Buffer
+	out := newWriter(&so, &se)
+	if code := runPaper(out, g, []string{"pull", slug}); code != exitOK {
+		t.Fatalf("pull exit %d: %s", code, se.String())
+	}
+	if got := readAnchor(t, dir, slug); got.Rev != "7" || got.View != view {
+		t.Fatalf("draft pull anchor = %+v", got)
+	}
+	if err := os.WriteFile(paperWCFile(dir, slug), []byte(edited), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if code := runPaper(out, g, []string{"push", slug}); code != exitOK {
+		t.Fatalf("replace exit %d: %s", code, se.String())
+	}
+	if got := readAnchor(t, dir, slug); got.Rev != "8" || got.View != "saved" {
+		t.Fatalf("draft save anchor = %+v", got)
 	}
 }

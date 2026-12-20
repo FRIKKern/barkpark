@@ -29,7 +29,7 @@ def main(args):
         os.execv(bp, command)
 
     slug = args[3 if read else 2]
-    if not re.fullmatch(r"[a-zA-Z0-9_-]+", slug):
+    if not re.fullmatch(r"(?:drafts\.)?[a-zA-Z0-9_-]+", slug):
         os.execv(bp, command)
 
     # Distinct views of one revision are ambiguous. Keep both and forward
@@ -59,9 +59,10 @@ def main(args):
             remember(doc.get("rev"), doc.get("bpmlView"))
         else:
             doc = doc.get("document", doc)
-            if doc.get("_id") == slug and not doc.get("_draft") and isinstance(doc.get("blocks"), list):
-                # Use the normal pull's server-provided anchor. Discard the
-                # working copy as soon as this read finishes.
+            if (doc.get("_id") == slug and bool(doc.get("_draft")) == slug.startswith("drafts.")
+                    and isinstance(doc.get("blocks"), list)):
+                # Keep the original routing flags. The CLI pulls the exact
+                # draft with perspective=raw under the same workspace/project.
                 with tempfile.TemporaryDirectory() as tmp:
                     pull = subprocess.run(
                         [bp, *routing, "paper", "pull", slug, "-o", "json"],

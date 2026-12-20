@@ -103,6 +103,32 @@ defmodule BarkparkWeb.BulldocsSourceContractTest do
       }
     end
 
+    @tag ops_route: :plugin
+    test "the CLI's scoped raw pull supplies the proof for a draft sync replacement", ctx do
+      path = "#{ctx.base}/papers/#{ctx.draft}/source?format=bpml&perspective=raw"
+      pull = get(ctx.member.(), path)
+      original = response(pull, 200)
+      assert original =~ "Draft text"
+      [view] = get_resp_header(pull, "x-bpml-view")
+      [rev] = get_resp_header(pull, "x-paper-rev")
+
+      saved =
+        ctx.member.()
+        |> put_req_header("content-type", "application/json")
+        |> post("/v1/plugins/bulldocs/papers/#{ctx.draft}/sync", %{
+          "bpml" => String.replace(original, "Draft text", "Replaced draft"),
+          "baseRev" => rev,
+          "bpmlView" => view
+        })
+        |> json_response(200)
+
+      assert saved["rev"] == to_string(ctx.draft_rev + 1)
+      fresh = get(ctx.member.(), path)
+      assert response(fresh, 200) =~ "Replaced draft"
+      assert get_resp_header(fresh, "x-bpml-view") == [saved["bpmlView"]]
+      assert Content.get_paper(ctx.published.doc_id, "production", ctx.scope) == ctx.published
+    end
+
     @tag :json_anchor
     test "a scoped JSON draft read carries proof for the returned blocks only", ctx do
       path = "#{ctx.base}/v1/data/doc/production/paper/#{ctx.draft}"
