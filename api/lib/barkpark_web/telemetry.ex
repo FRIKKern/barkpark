@@ -166,6 +166,10 @@ defmodule BarkparkWeb.Telemetry do
         description:
           "Search read-path (QueryPipeline.search) latency — p95 via histogram_quantile; tag :workspace_id."
       ),
+      counter("barkpark.search.paper_titles_partial.count",
+        tags: [:workspace_id],
+        description: "Searches that reached the reader title projection limit with papers left."
+      ),
       # Q: "what is p95 of a publish?" — the publish/lifecycle hot path had ZERO
       # timing. One span [:barkpark, :content, :lifecycle, :stop] covers all four
       # ops; the :op tag selects publish (or unpublish/discard_draft/delete);

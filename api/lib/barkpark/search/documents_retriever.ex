@@ -353,7 +353,7 @@ defmodule Barkpark.Search.DocumentsRetriever do
             }),
           else: meta
 
-      {docs, count, meta}
+      {docs, count, Map.put(meta, :paper_titles_partial, ReaderTitle.partial?(policy))}
     end)
   end
 

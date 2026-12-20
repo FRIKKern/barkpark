@@ -214,6 +214,159 @@ defmodule Barkpark.Search.IndxReaderTitleTest do
     refute Barkpark.Search.PaperTitles.readable?(paper, fields)
   end
 
+  test "a blank title block cannot stand in for a redacted heading" do
+    title = "Harbour guide"
+    attrs = %{"target" => "t", "field" => "description", "fallback" => title}
+    mark = %{"type" => "valueref", "attrs" => attrs}
+    leaf = %{"type" => "text", "value" => title, "marks" => [mark]}
+
+    blank = %{"type" => "heading", "role" => "title", "text" => ""}
+    source = %{"type" => "heading", "content" => [leaf]}
+    next = %{"type" => "heading", "text" => title}
+
+    hidden_mark = %{mark | "attrs" => %{attrs | "fallback" => ""}}
+    hidden = %{source | "content" => [%{leaf | "value" => "", "marks" => [hidden_mark]}]}
+
+    bound = %{"type" => "field-string", "fieldName" => "title", "value" => ""}
+
+    for empty <- [blank, bound] do
+      paper = %{title: title, content: %{"blocks" => [empty, source, next]}}
+      fields = %{"title" => title, "blocks" => [empty, hidden, next]}
+
+      refute Barkpark.Search.PaperTitles.readable?(paper, fields)
+    end
+  end
+
+  test "matching a visible fallback after a blank title cannot affect Indx queries", ctx do
+    [paper, other] = ctx.papers
+    schema(ctx.scope, [%{"name" => "description", "type" => "string", "private" => true}])
+    [heading, body] = paper.content["blocks"]
+    fallback = "Harbour guide"
+    reader = CallerContext.anonymous()
+    order = [type: "paper", order: {{:field, "title", :asc}, nil}]
+    set_title(other, "Rates", %{"blocks" => [%{heading | "text" => "Rates"}, body]})
+
+    [first, second] =
+      for title <- [fallback, "Zorpetrel"] do
+        attrs = %{"target" => paper.doc_id, "field" => "description", "fallback" => title}
+        mark = %{"type" => "valueref", "attrs" => attrs}
+        leaf = %{"type" => "text", "value" => title, "marks" => [mark]}
+        blank = %{"id" => "blank", "type" => "heading", "role" => "title", "text" => ""}
+        source = %{"id" => "source", "type" => "heading", "content" => [leaf]}
+        blocks = [blank, source, %{heading | "text" => fallback}, body]
+        assert Content.Papers.BlockOps.heading_title(blocks) == title
+        set_title(paper, title, Map.put(paper.content, "blocks", blocks))
+
+        {admin_ids, 2, _} = search(ctx.scope, @body, @admin, order)
+        visible = [paper.doc_id, other.doc_id]
+        assert admin_ids == if(title == fallback, do: visible, else: Enum.reverse(visible))
+
+        assert [] = Content.search_papers("Harbour", @ds, ctx.scope)
+        assert [] = Content.search_documents_across_types("Harbour", @ds, ctx.scope)
+        assert {[], 0, _} = search(ctx.scope, "Zorpetrel", reader, type: "paper")
+        {ids, 2, marks} = search(ctx.scope, @body, reader, order)
+        assert ids == [other.doc_id, paper.doc_id]
+        # The later heading is visible body text in both variants.
+        {[hit], 1, highlights} = search(ctx.scope, "Harbour", reader, type: "paper")
+        assert hit == paper.doc_id
+        {ids, marks, highlights}
+      end
+
+    assert first == second
+  end
+
+  test "a private blocks rule hides a heading stored only under body", ctx do
+    [paper | _] = ctx.papers
+    schema(ctx.scope, [%{"name" => "blocks", "type" => "array", "private" => true}])
+    reader = CallerContext.anonymous()
+    title = "Zoralpha plan"
+    blocks = [%{"type" => "heading", "text" => title}]
+    id = paper.doc_id
+
+    for body <- [%{"blocks" => blocks}, blocks, "# " <> title] do
+      set_title(paper, title, %{"body" => body, "summary" => "Quayside"})
+      assert {[], 0, _} = search(ctx.scope, "Zoralpha", reader, type: "paper")
+      assert {[^id], 1, _} = search(ctx.scope, "Quayside", reader, type: "paper")
+      assert {[^id], 1, _} = search(ctx.scope, "Zoralpha", @admin, type: "paper")
+    end
+  end
+
+  test "a legacy body with a hidden binding still matches its public words", ctx do
+    [paper | _] = ctx.papers
+    schema(ctx.scope, [%{"name" => "description", "type" => "string", "private" => true}])
+    reader = CallerContext.anonymous()
+    id = paper.doc_id
+    binding = %{"type" => "field-string", "fieldName" => "description", "value" => "Zoralpha"}
+    text = %{"type" => "text", "value" => "Quayside"}
+    paragraph = %{"type" => "paragraph", "content" => [text]}
+    blocks = [binding, paragraph]
+
+    for body <- [%{"blocks" => blocks}, blocks] do
+      set_title(paper, "Zoralpha plan", %{"body" => body})
+      assert {[], 0, _} = search(ctx.scope, "Zoralpha", reader, type: "paper")
+      assert {[^id], 1, _} = search(ctx.scope, "Quayside", reader, type: "paper")
+    end
+  end
+
+  test "the projection ceiling masks unchecked titles and reports overflow once", ctx do
+    key = :paper_title_projection_limit
+    previous = Application.fetch_env(:barkpark, key)
+    Application.put_env(:barkpark, key, 1)
+
+    on_exit(fn ->
+      case previous do
+        {:ok, value} -> Application.put_env(:barkpark, key, value)
+        :error -> Application.delete_env(:barkpark, key)
+      end
+    end)
+
+    [checked, unchecked] = Enum.sort_by(ctx.papers, & &1.id)
+    binding = %{"type" => "field-string", "fieldName" => "description", "value" => "Pinned"}
+    [_, paragraph] = checked.content["blocks"]
+    content = %{"blocks" => [paragraph, binding]}
+    set_title(checked, "Moorings", content)
+
+    reader = CallerContext.anonymous()
+    opts = [engine: "indx", type: "paper", caller_context: reader] ++ ctx.scope
+    event = [:barkpark, :search, :paper_titles_partial]
+    handler = make_ref()
+
+    :telemetry.attach(
+      handler,
+      event,
+      fn _, measurements, _, owner -> send(owner, {:partial_titles, measurements}) end,
+      self()
+    )
+
+    try do
+      {[_], 1, exact} = Content.search_documents("Moorings", @ds, opts)
+      refute exact.paper_titles_partial
+      refute_received {:partial_titles, _}
+
+      set_title(unchecked, "Zorpetrel", content)
+      {docs, 2, meta} = Content.search_documents("#{@body} zzqxxy", @ds, opts)
+      assert meta.recovery == "match_any"
+      assert meta.paper_titles_partial
+      assert Enum.any?(docs, &(&1.doc_id == unchecked.doc_id))
+      assert_received {:partial_titles, %{count: 1}}
+      refute_received {:partial_titles, _}
+
+      envelope =
+        Barkpark.Search.HitEnvelope.build(docs, 2, @body, meta,
+          caller_context: reader,
+          schema_resolver: fn _ -> nil end
+        )
+
+      assert envelope.paperTitlesPartial
+      assert Barkpark.Search.HitEnvelope.rekey_federated(envelope).paperTitlesPartial
+      assert {[], 0, _} = search(ctx.scope, "Zorpetrel", reader, type: "paper")
+      assert {[_], 1, _} = search(ctx.scope, "Moorings", reader, type: "paper")
+      assert {[_], 1, _} = search(ctx.scope, "Zorpetrel", @admin, type: "paper")
+    after
+      :telemetry.detach(handler)
+    end
+  end
+
   test "Indx retries share one projection and the next channel search starts fresh", ctx do
     [paper | _] = ctx.papers
     binding = %{"type" => "field-string", "fieldName" => "description", "value" => "Pinned"}

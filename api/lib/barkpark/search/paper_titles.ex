@@ -11,6 +11,7 @@ defmodule Barkpark.Search.PaperTitles do
   alias Barkpark.Repo
 
   @batch_size 100
+  @projection_limit 2_000
 
   # Indx scores one corpus and caps it before type filtering. Even a paper
   # outside the requested type can displace another hit. A schema or target
@@ -49,7 +50,7 @@ defmodule Barkpark.Search.PaperTitles do
     caller = BoundBodyQuery.caller(opts[:caller_context])
 
     if type in [nil, "paper"] and not BoundBodyQuery.privileged?(caller) do
-      policy = scoped_policy(query, dataset, opts, caller)
+      policy = scoped_policy(query, dataset, opts, caller, nil)
       where(query, ^dynamic([d], not (^hidden(policy))))
     else
       query
@@ -74,40 +75,51 @@ defmodule Barkpark.Search.PaperTitles do
 
       true ->
         scope = Keyword.take(opts, [:workspace_id, :project_id, :dataset_id, :grant_scoped])
-        key = {:indx_paper_titles, dataset, scope, caller, opts[:perspective]}
+        limit = projection_limit()
+        key = {:indx_paper_titles, dataset, scope, caller, opts[:perspective], limit}
 
         WriteScope.request_memo(opts, key, fn ->
-          scoped_policy(query, dataset, opts, caller)
+          scoped_policy(query, dataset, opts, caller, limit)
         end)
     end
   end
 
-  defp scoped_policy(query, dataset, opts, caller) do
+  # Only a smaller configured budget may override the ceiling. Never accept
+  # a limit from request parameters.
+  defp projection_limit do
+    case Application.get_env(:barkpark, :paper_title_projection_limit) do
+      n when is_integer(n) and n in 1..@projection_limit -> n
+      _ -> @projection_limit
+    end
+  end
+
+  defp scoped_policy(query, dataset, opts, caller, limit) do
     schema = schema(dataset, opts)
     perspective = Keyword.get(opts, :perspective, :published)
+    blocks? = Envelope.bound_source_readable?(schema, "blocks", caller, nil)
 
     cond do
       not Envelope.content_field_readable?(schema, "title", caller, caller.user_id) ->
-        :private
+        if blocks?, do: :private, else: {:restricted_blocks, {[], false}}
 
       unrestricted?(schema, caller) ->
         bound = where(query, ^bindings())
-        {:bindings, readable_revisions(bound, schema, caller, perspective)}
+        {:bindings, readable_revisions(bound, schema, caller, perspective, limit)}
 
       true ->
-        # Even a reader-specific block rule may leave the title source intact.
-        {:restricted_blocks, readable_revisions(query, schema, caller, perspective)}
+        # An owner-only title or a restriction on body need not hide blocks.
+        mode = if blocks?, do: :projected, else: :restricted_blocks
+        {mode, readable_revisions(query, schema, caller, perspective, limit)}
     end
   end
 
   # Select only the tree the envelope uses. Keep legacy bodies under their
   # own field so promotion applies both the source and destination rules.
-  defp readable_revisions(base, schema, caller, perspective) do
+  defp readable_revisions(base, schema, caller, perspective, limit) do
     query =
       base
       |> where([d], d.type == "paper")
       |> order_by([d], asc: d.id)
-      |> limit(@batch_size)
       |> select([d], %{
         id: d.id,
         rev: d.rev,
@@ -137,12 +149,19 @@ defmodule Barkpark.Search.PaperTitles do
           )
       })
 
-    collect_readable(query, schema, caller, perspective, nil, [])
+    collect_readable(query, schema, caller, perspective, limit, nil, [])
   end
 
-  defp collect_readable(query, schema, caller, perspective, cursor, acc) do
+  # The Indx scan is ordered by ID before any title-dependent predicate.
+  # Fetch one extra row on the last page to distinguish exact fit from
+  # overflow. Never resolve or render that row. Studio has already narrowed
+  # its own lookup by title and must not displace hits based on hidden matches.
+  defp collect_readable(query, schema, caller, perspective, remaining, cursor, acc) do
     page = if cursor, do: where(query, [d], d.id > ^cursor), else: query
-    rows = Repo.all(page)
+    last? = is_integer(remaining) and remaining <= @batch_size
+    size = if last?, do: remaining + 1, else: @batch_size
+    page = Repo.all(limit(page, ^size))
+    {rows, extra} = if last?, do: Enum.split(page, remaining), else: {page, []}
 
     # A target may be public in one project and private in another. Resolve
     # all targets once per tenant and batch, as in the revision reader.
@@ -163,11 +182,12 @@ defmodule Barkpark.Search.PaperTitles do
         end)
       end)
 
-    if length(rows) == @batch_size do
-      last = List.last(rows).id
-      collect_readable(query, schema, caller, perspective, last, acc)
+    if last? or length(rows) < @batch_size do
+      {acc, extra != []}
     else
-      acc
+      last = List.last(rows).id
+      left = if remaining, do: remaining - @batch_size
+      collect_readable(query, schema, caller, perspective, left, last, acc)
     end
   end
 
@@ -183,10 +203,14 @@ defmodule Barkpark.Search.PaperTitles do
 
   def readable?(_, _), do: false
 
+  # An empty bound field or template title does not supply the column.
+  # Always check the first printable heading too, using the writer's rule.
+  # Compare the blocks themselves so a later heading with equal text cannot
+  # stand in for a redacted source.
   defp title_source(blocks) when is_list(blocks) do
-    Enum.find(blocks, &match?(%{"fieldName" => "title"}, &1)) ||
-      Enum.find(blocks, &match?(%{"role" => "title"}, &1)) ||
-      Enum.find(blocks, &BlockOps.heading_title([&1]))
+    {Enum.filter(blocks, &match?(%{"fieldName" => "title"}, &1)),
+     Enum.filter(blocks, &match?(%{"role" => "title"}, &1)),
+     Enum.find(blocks, &BlockOps.heading_title([&1]))}
   end
 
   defp title_source(_), do: nil
@@ -209,8 +233,11 @@ defmodule Barkpark.Search.PaperTitles do
 
   # A new or concurrently edited binding has no permission from an older
   # projection. Match both the row and revision.
-  def allowed({_, keys}), do: keys
+  def allowed({_, {keys, _}}), do: keys
   def allowed(_), do: []
+
+  def partial?({_, {_, partial?}}), do: partial?
+  def partial?(_), do: false
 
   defmacro hidden_row(row, policy) do
     quote do

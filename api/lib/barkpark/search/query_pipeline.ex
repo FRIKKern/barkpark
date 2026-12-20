@@ -86,6 +86,13 @@ defmodule Barkpark.Search.QueryPipeline do
           {[], 0, nil, %{}, nil}
       end
 
+    # Report once for the whole search, even if a recovery pass served it.
+    if engine_meta[:paper_titles_partial] do
+      :telemetry.execute([:barkpark, :search, :paper_titles_partial], %{count: 1}, %{
+        workspace_id: opts[:workspace_id] || "global"
+      })
+    end
+
     highlights = highlight_hits(surface, hits, parsed, config, scope, opts)
     ms = div(System.monotonic_time(:microsecond) - t0, 1000)
 
@@ -113,6 +120,7 @@ defmodule Barkpark.Search.QueryPipeline do
        facets: Map.get(engine_meta, :facets),
        truncation: Map.get(engine_meta, :truncation),
        collapse: Map.get(engine_meta, :collapse),
+       paper_titles_partial: Map.get(engine_meta, :paper_titles_partial, false),
        # "all" when every word had to match, "any" when one word was enough
        # (the caller asked, or `match_any` recovery ran). nil for a browse and
        # for an engine that does not report it.
@@ -330,11 +338,7 @@ defmodule Barkpark.Search.QueryPipeline do
     # regardless of zero-hit recovery — facets describe the whole dataset, so
     # they stay meaningful even when the text matched nothing. `match` names
     # the rule of the pass that SERVED the hits.
-    engine_meta =
-      case Map.fetch(final_meta, :match) do
-        {:ok, m} -> Map.put(engine_meta, :match, m)
-        :error -> engine_meta
-      end
+    engine_meta = Map.merge(engine_meta, Map.take(final_meta, [:match, :paper_titles_partial]))
 
     {final_hits, final_total, recovery, engine_meta, engine_used}
   end

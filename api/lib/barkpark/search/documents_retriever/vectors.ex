@@ -90,12 +90,19 @@ defmodule Barkpark.Search.DocumentsRetriever.Vectors do
         )
       )
 
+  # A legacy body is promoted to blocks, so the destination policy applies
+  # even when the schema declares no body field. The public vector only
+  # redacts by stored field name and cannot enforce this promotion itself.
+  defp paper_content({:restricted_blocks, _}) do
+    dynamic([d], fragment("? - ARRAY['title','preview','body','body_html']", d.content))
+  end
+
   defp paper_content(policy) do
     # When the block tree itself can change, discard its cached projections.
     # The public vector still redacts private fields and pinned block values.
     drop_copies =
       case policy do
-        {:restricted_blocks, _} -> dynamic([_d], true)
+        {:projected, _} -> dynamic([_d], true)
         _ -> ReaderTitle.bindings()
       end
 
