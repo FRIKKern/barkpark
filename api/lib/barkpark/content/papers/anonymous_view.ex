@@ -41,16 +41,27 @@ defmodule Barkpark.Content.Papers.AnonymousView do
 
   # Resolve title matches and pinned labels from the same public fields.
   # Studio supplies no reader schema and keeps its authoring palette.
-  def link_targets(rows, opts) do
+  # A row found only through a stored title its readers do not see (a hidden
+  # heading or a stale column) is dropped: serving another link under its
+  # visible title would show that the stored title matched.
+  def link_targets(rows, opts, targets, pinned) do
     case Keyword.fetch(opts, :paper_schema) do
       {:ok, schema} ->
-        Enum.map(rows, fn row ->
+        Enum.flat_map(rows, fn row ->
           {content, title} = render(row, schema)
-          %{row | title: title, content: content}
+
+          if title === row.title or row.doc_id in pinned or alias_hit?(content, targets),
+            do: [%{row | title: title, content: content}],
+            else: []
         end)
 
       :error ->
         rows
     end
   end
+
+  defp alias_hit?(%{"aliases" => aliases}, targets) when is_list(aliases),
+    do: Enum.any?(targets, &(&1 in aliases))
+
+  defp alias_hit?(_content, _targets), do: false
 end

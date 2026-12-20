@@ -5634,7 +5634,12 @@ defmodule Barkpark.Content.Papers.BlockOps do
 
   # Projection gives a bound title precedence over a template or explicit title.
   # Without one, use the first printable heading, then the slug.
-  defp paper_title(content, slug) when is_map(content) do
+  @doc """
+  The title a Paper write stores: the content title, else the first printable
+  heading, else the slug. The stale-title census compares stored titles with
+  this rule (`Barkpark.Content.Papers.ReaderTitle.save_title/2`).
+  """
+  def paper_title(content, slug) when is_map(content) do
     blank_to_nil(Map.get(content, "title")) || heading_title(Map.get(content, "blocks")) || slug
   end
 

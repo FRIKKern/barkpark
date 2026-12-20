@@ -1591,6 +1591,7 @@ defmodule Barkpark.Content.Graph do
 
       live =
         Content.Query.list_reference_holders(id, dataset, Keyword.put(opts, :schemas, schemas))
+        |> Content.Papers.ReaderTitle.fill_saved_titles("paper", dataset, opts)
         |> Enum.map(fn src ->
           %{
             from_id: src.id,

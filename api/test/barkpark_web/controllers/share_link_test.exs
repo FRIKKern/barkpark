@@ -257,8 +257,11 @@ defmodule BarkparkWeb.ShareLinkTest do
       }
     ]
 
+    # Model a legacy share with only the stale column and the new block.
+    # The reader must use the block even though the column still says Demo Paper.
     stale_content =
       paper.content
+      |> Map.delete("title")
       |> Map.put("blocks", blocks)
       |> Map.put("style", "article-wide")
       |> Map.put("body_html", "<p>STALE STATIC CACHE</p>")

@@ -36,7 +36,7 @@ defmodule Barkpark.Content.Writer do
 
   alias Barkpark.Tasks.Criteria
 
-  alias Barkpark.Content.Papers.BlockOps
+  alias Barkpark.Content.Papers.{BlockOps, TitleIntent}
   alias Barkpark.ManagedRuntime.WriteAdmission.Door
   alias Barkpark.Content.{FixedDocuments, InsertOnly, PreWriteFences, PreWriteTransforms}
   alias Barkpark.Content.{LinkHrefFence, ReadOnlyFields}
@@ -592,6 +592,7 @@ defmodule Barkpark.Content.Writer do
          :ok <- refuse_orphan_top_level_keys(attrs, shape),
          :ok <- refuse_colliding_status(attrs, shape),
          :ok <- FixedDocuments.check_create(type, attrs, dataset, opts) do
+      opts = TitleIntent.capture(opts, type, attrs)
       do_create_document_from_attrs(type, from_envelope(attrs, shape), dataset, opts)
     end
   end
@@ -840,7 +841,7 @@ defmodule Barkpark.Content.Writer do
     # createOrReplace — both the insert and the prev_doc-update branch below run
     # off this attrs). Mirrors the BlockOps chokepoint for the ingest path.
     attrs = maybe_sanitize_paper_body_html(attrs, type)
-    attrs = advance_paper_rev(attrs, type, prev_doc, opts)
+    attrs = prepare_paper(attrs, type, prev_doc, opts)
 
     payload = %{
       event: :before_save,
@@ -879,6 +880,8 @@ defmodule Barkpark.Content.Writer do
               # The schema check (task-41a740fd6701ec28) rides the same `with`,
               # BEFORE encryption, so an enforcing dataset refuses on the
               # PLAINTEXT content the caller actually sent.
+              attrs = paper_preview(attrs, type, dataset, opts)
+
               with :ok <- check_document_schema(type, attrs, dataset, existing, opts),
                    {:ok, enc_attrs} <-
                      maybe_encrypt_marked_fields(attrs, type, dataset, existing.doc_id) do
@@ -925,7 +928,8 @@ defmodule Barkpark.Content.Writer do
                 # forced template on an explicit empty block list, doc.title
                 # derived from the title block, and the article style stamp.
                 # Additive: non-papers and block-less/legacy shapes untouched.
-                |> maybe_apply_paper_template(type)
+                |> maybe_apply_paper_template(type, opts)
+                |> paper_preview(type, dataset, opts)
 
               # Encrypt AFTER scaffold/projection so the final projected field
               # values (the ciphertext-at-rest source of truth) are encrypted.
@@ -1002,7 +1006,7 @@ defmodule Barkpark.Content.Writer do
     with {:ok, opts} <- CreateDestination.resolve_project_scope(opts) do
       {suffix, opts} = Keyword.pop(opts, :title_suffix)
       {new_id, opts} = Keyword.pop_lazy(opts, :doc_id, fn -> generate_id(type) end)
-      {src_title, new_title} = copy_title(Map.get(doc, :title), suffix)
+      {src_title, new_title} = copy_title(TitleIntent.source_title(doc, type), suffix)
       src_content = doc |> clone_content(type, dataset) |> retitle_copy(src_title, new_title)
 
       create_document(
@@ -1158,13 +1162,14 @@ defmodule Barkpark.Content.Writer do
   # pdd-t16 — the Writer half of the paper birth guarantee. Mirrors the
   # upsert_paper chokepoint (block_ops.ex): seed on explicit [], derive title,
   # stamp article. Blocks live under content["blocks"] on this path.
-  defp maybe_apply_paper_template(attrs, "paper") do
+  defp maybe_apply_paper_template(attrs, "paper", opts) do
     alias Barkpark.Content.Papers.Template
 
     content = Map.get(attrs, "content") || %{}
     blocks = Map.get(content, "blocks")
 
-    seeded = Template.maybe_seed(blocks, nil, %{"title" => Map.get(attrs, "title")})
+    seed_title = TitleIntent.seed_title(attrs, opts)
+    seeded = Template.maybe_seed(blocks, nil, %{"title" => seed_title})
 
     if is_list(seeded) do
       derived = Template.derive_title(%{"title" => Map.get(attrs, "title")}, seeded)
@@ -1193,7 +1198,7 @@ defmodule Barkpark.Content.Writer do
     end
   end
 
-  defp maybe_apply_paper_template(attrs, _type), do: attrs
+  defp maybe_apply_paper_template(attrs, _type, _opts), do: attrs
 
   # The schema a CREATE fills defaults and layout from. A scoped write (attrs
   # already stamped by `WriteScope.put_scope_attrs`) resolves the type in its
@@ -1392,6 +1397,7 @@ defmodule Barkpark.Content.Writer do
   end
 
   defp admitted_upsert_document(type, attrs, dataset, opts) do
+    opts = TitleIntent.capture(opts, type, attrs)
     attrs = from_envelope(attrs, type, dataset, opts)
     # Gyldendal parity E1.8 — see create: the autosave/patch door derives the
     # title the same way, so an existing titleless row is back-filled on save.
@@ -1463,8 +1469,10 @@ defmodule Barkpark.Content.Writer do
 
   # Both mutate paths and restore write drafts. Ignore the caller's counter
   # and advance from the row being replaced, or the published fork base.
-  defp advance_paper_rev(attrs, "paper", existing, opts) do
+  defp prepare_paper(attrs, "paper", existing, opts) do
     base = existing || opts[:forked_from] || published_paper(attrs, opts)
+
+    attrs = TitleIntent.record(attrs, base, opts)
 
     if base || opts[:paper_rev_floor] do
       next = max(Content.Papers.next_rev(base), opts[:paper_rev_floor] || 1)
@@ -1475,7 +1483,15 @@ defmodule Barkpark.Content.Writer do
     end
   end
 
-  defp advance_paper_rev(attrs, _, _, _), do: attrs
+  defp prepare_paper(attrs, _, _, _), do: attrs
+
+  defp paper_preview(attrs, "paper", dataset, opts) do
+    if declared_blocks_field?(attrs, opts),
+      do: attrs,
+      else: TitleIntent.preview(attrs, opts, fn -> doc_render_opts(dataset, "paper", attrs) end)
+  end
+
+  defp paper_preview(attrs, _, _, _), do: attrs
 
   defp published_paper(%{"doc_id" => id, "dataset" => dataset} = attrs, opts)
        when is_binary(id) do
@@ -1592,8 +1608,9 @@ defmodule Barkpark.Content.Writer do
       end
 
     attrs = CollectionShare.preserve(attrs, prev_doc, opts)
-    attrs = advance_paper_rev(attrs, type, prev_doc, opts)
     attrs = TitleDerivation.follow_on_upsert(attrs, type, dataset, doc_id, prev_doc, opts)
+    attrs = prepare_paper(attrs, type, prev_doc, opts)
+    attrs = paper_preview(attrs, type, dataset, opts)
     # Transition gate (`Tasks.ChangeGuards.transition_legal/6`, the first
     # pre-write fence) immediately after prev-doc resolution, BEFORE
     # :before_save fires — a refusal is side-effect-free (the pre-write check
@@ -2214,16 +2231,19 @@ defmodule Barkpark.Content.Writer do
       blocks when is_list(blocks) ->
         if declared_blocks_field?(attrs, opts),
           do: attrs,
-          else: project_document_content(attrs, content, blocks, dataset)
+          else: project_document_content(attrs, content, blocks, dataset, opts)
 
       _ ->
         attrs
     end
   end
 
-  defp project_document_content(attrs, content, blocks, dataset) do
-    projected =
-      Projection.project(content, blocks, doc_render_opts(dataset, Map.get(attrs, "type"), attrs))
+  defp project_document_content(attrs, content, blocks, dataset, opts) do
+    render =
+      doc_render_opts(dataset, Map.get(attrs, "type"), attrs)
+      |> TitleIntent.defer_preview(content, opts)
+
+    projected = Projection.project(content, blocks, render)
 
     Map.put(attrs, "content", projected)
   end
