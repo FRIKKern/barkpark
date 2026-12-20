@@ -640,12 +640,16 @@ For `code: "save_unconfirmed"`, a custom host should offer `error.retrySave()`.
 After a definite refusal, Retry save drops the refused batch and immediately
 diffs the current canvas against the saved baseline, including any corrections.
 
-A lost response can hide a committed write. On Retry save, keep that batch
-pending and read the document first. If the revision still matches the POST's
-`ifRev`, retry the current draft. If the revision advanced, check that every
-field of every block patch is present with its requested value. When they all
-match, use the read as the echo and acknowledge the batch so the canvas diffs
-later edits against what was saved. Even a complete undo is then a new edit.
+A timeout, lost response or server error can leave a write in progress. On
+Retry save, keep the batch pending and read the document. If the revision
+still matches the POST's `ifRev`, the write could still commit. Tell the
+author the save is unconfirmed and offer another check. Retry only reads
+while the revision is unchanged, even if the author undid the entire edit.
+
+If the revision advanced, check that every field of every block patch is
+present with its requested value. When they all match and the canvas confirms
+the rebase is safe, use the read as the echo and acknowledge the batch so the
+canvas diffs later edits against what was saved. A complete undo is then a new edit.
 If the read fails, retry only the read. If the result is ambiguous, including
 structural operations, show a conflict and keep the draft for review.
 
@@ -754,12 +758,11 @@ function connectCanvasOverHttp(canvas, {
       }
       if (uncertainRev) {
         if (doc.rev === uncertainRev) {
-          // A previous 412 may have moved the attempted write to a newer base.
-          if (doc.rev !== ifRev) {
-            ifRev = doc.rev;
-            recoveredBlocks = doc.blocks;
-          }
-          return retryDraft();
+          // The original POST may still commit after this read.
+          let retry;
+          return report(Object.assign(new Error("Save still unconfirmed. Your draft is pending."), {
+            code: "save_unconfirmed", retrySave: () => (retry ??= reconcile(true, uncertainRev)),
+          }));
         }
         const landed = ops.every(({ op, id, patch }) => {
           const block = doc.blocks.find((b) => b.id === id);

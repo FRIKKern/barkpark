@@ -47,6 +47,16 @@ async function withHost(firstText, exercise, { defaultPrompts = false } = {}) {
   const posts = [];
   const reads = [];
   const json = (status, body) => ({ ok: status < 400, status, json: async () => body });
+  server.commit = (body) => {
+    if (body.ifRev !== rev()) {
+      return json(412, { error: { code: "precondition_failed", details: { expected: body.ifRev, actual: rev() } } });
+    }
+    for (const op of body.ops) {
+      assert.equal(op.op, "patch-block", "the canvas emits server-shaped ops");
+      server.blocks = server.blocks.map((b) => (b.id === op.id ? { ...b, ...op.patch } : b));
+    }
+    server.n += 1;
+  };
   const fetch = async (url, init = {}) => {
     if (init.method === "POST") {
       const body = JSON.parse(init.body);
@@ -55,14 +65,8 @@ async function withHost(firstText, exercise, { defaultPrompts = false } = {}) {
         const response = server.beforePost(json);
         if (response) return response;
       }
-      if (body.ifRev !== rev()) {
-        return json(412, { error: { code: "precondition_failed", details: { expected: body.ifRev, actual: rev() } } });
-      }
-      for (const op of body.ops) {
-        assert.equal(op.op, "patch-block", "the canvas emits server-shaped ops");
-        server.blocks = server.blocks.map((b) => (b.id === op.id ? { ...b, ...op.patch } : b));
-      }
-      server.n += 1;
+      const refusal = server.commit(body);
+      if (refusal) return refusal;
       if (server.loseFirstResponse && posts.length === 1) throw new TypeError("Response lost after commit");
       return json(200, { result: { results: body.ops.map(() => ({})), rev: rev() } });
     }
@@ -219,6 +223,37 @@ await withHost("Meet", async ({ canvas, server, posts, errors, rebases, typeInFi
   console.log("ok canvas http host: safe queued edit resumed on the recovered revision");
 });
 
+await withHost("Meet", async ({ canvas, server, posts, reads, errors, typeInFirst, liveTexts, settle }) => {
+  // The gateway times out before the server finishes the first POST.
+  server.beforePost = (json) => posts.length === 1 && json(504, {});
+  typeInFirst(" today");
+  canvas.flushPendingChanges();
+  await settle();
+  const { state } = canvas._editor;
+  canvas._editor.view.dispatch(state.tr.delete("Meet".length + 1, state.doc.firstChild.content.size + 1));
+  canvas.flushPendingChanges();
+  assert.equal(liveTexts()[0], "Meet");
+
+  await errors.shift().retrySave();
+  assert.equal(reads.length, 1);
+  assert.equal(server.n, 1);
+  assert.equal(posts.length, 1);
+  server.commit(posts[0]); // Only now does the timed-out POST reach r2.
+  assert.equal(textOf(server.blocks[0]), "Meet today");
+  assert.equal(canvas.hasPendingChanges(), true, "an unchanged read cannot clear a timed-out write");
+  const pending = errors.shift();
+  assert.equal(pending.code, "save_unconfirmed");
+  assert.match(pending.message, /pending/i);
+  await pending.retrySave();
+  await settle();
+  assert.deepEqual(posts.map((post) => post.ifRev), ["r1", "r2"]);
+  assert.equal(textOf(server.blocks[0]), "Meet");
+  assert.equal(server.n, 3);
+  assert.equal(canvas.hasPendingChanges(), false);
+  assert.deepEqual(errors, []);
+  console.log("ok canvas http host: 504 stayed pending at r1, then reconciled r2 and saved the revert at r3");
+});
+
 await withHost("Meet", async ({ canvas, server, posts, typeInFirst, liveTexts, settle }) => {
   const prompts = [];
   const { confirm, alert } = window;
@@ -251,7 +286,13 @@ await withHost("Meet", async ({ canvas, server, posts, typeInFirst, liveTexts, s
     assert.equal(retry?.textContent, "Retry save");
     retry.click();
     await settle();
-    assert.deepEqual(posts.map((post) => post.ifRev), ["r1", "r2", "r3", "r3"]);
+    assert.equal(posts.length, 3, "the unchanged r3 cannot rule out a delayed commit");
+    assert.match(prompts.at(-1), /unconfirmed.*pending/i);
+    assert.equal(canvas.hasPendingChanges(), true);
+    server.commit(posts[2]);
+    canvas.nextElementSibling.click();
+    await settle();
+    assert.deepEqual(posts.map((post) => post.ifRev), ["r1", "r2", "r3", "r4"]);
     assert.equal(textOf(posts[3].ops[0].patch), "Meet today at noon more", "retry the current draft");
     assert.deepEqual(server.blocks.map(textOf), ["Meet today at noon more", "Other at dawn"]);
     assert.equal(canvas.hasPendingChanges(), false);
