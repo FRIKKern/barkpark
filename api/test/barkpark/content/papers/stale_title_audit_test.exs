@@ -5,6 +5,7 @@ defmodule Barkpark.Content.Papers.StaleTitleAuditTest do
   alias Barkpark.{Content, LabelFixtures, Repo}
   alias Barkpark.Content.Document
   alias Barkpark.Content.Papers.StaleTitleAudit
+  alias Barkpark.BootModeSandbox
 
   @hidden "Zorpetrel"
 
@@ -99,5 +100,38 @@ defmodule Barkpark.Content.Papers.StaleTitleAuditTest do
     assert StaleTitleAudit.read_only(fn -> :done end) == :done
     set_title(ctx.plain.id, "Written outside")
     assert Repo.get!(Document, ctx.plain.id).title == "Written outside"
+  end
+
+  # The entry point an operator runs. It must start no application tree:
+  # the one-shot tree's schema bootstrap can rewrite a schema before the
+  # read-only transaction begins. `OneShot.boot!/0` marks the boot mode, so
+  # an unchanged mode shows the task never booted it.
+  test "the mix task starts only the repo and leaves a private schema unchanged" do
+    {:ok, schema} =
+      Content.upsert_schema(
+        %{
+          "name" => "stale_audit_secret",
+          "title" => "Secret",
+          "visibility" => "private",
+          "fields" => [%{"name" => "note", "type" => "string"}]
+        },
+        "production"
+      )
+
+    stored = fn -> schema |> Repo.reload!() |> Map.take([:visibility, :fields, :updated_at]) end
+    before = stored.()
+
+    Mix.shell(Mix.Shell.Process)
+    on_exit(fn -> Mix.shell(Mix.Shell.IO) end)
+
+    BootModeSandbox.protecting(fn ->
+      mode = Application.get_env(:barkpark, :boot_mode)
+      Mix.Tasks.Barkpark.Paper.StaleTitleAudit.run([])
+      assert Application.get_env(:barkpark, :boot_mode) == mode
+    end)
+
+    assert_received {:mix_shell, :info, ["candidates=" <> _]}
+    assert stored.() == before
+    assert before.visibility == "private"
   end
 end

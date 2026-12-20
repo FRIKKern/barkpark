@@ -43,6 +43,24 @@ defmodule Barkpark.Content.Papers.StaleTitleAudit do
   end
 
   @doc """
+  The operator entry point for the mix task and `bin/barkpark eval`. Starts
+  only the repo (`Ecto.Migrator.with_repo/3`, as `Barkpark.Release.migrate/0`
+  does), never the application tree: its schema bootstrap can write before
+  the read-only transaction begins. On a node whose repo already runs, it
+  uses that repo. One connection serves the whole scan. Each statement keeps
+  the repo's timeout, and there is no overall deadline.
+  """
+  def report do
+    if Process.whereis(Repo) do
+      run()
+    else
+      Application.load(:barkpark)
+      {:ok, result, _apps} = Ecto.Migrator.with_repo(Repo, fn _repo -> run() end, pool_size: 1)
+      result
+    end
+  end
+
+  @doc """
   Run `fun` in a transaction that refuses writes and is always rolled back.
   A write inside `fun` raises.
   """

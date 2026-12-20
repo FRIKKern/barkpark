@@ -14,13 +14,17 @@ below measures what they would reach.
 ## 1. Audit (read-only, owner runs it)
 
 ```
-bin/barkpark eval 'Barkpark.OneShot.boot!(); IO.inspect(Barkpark.Content.Papers.StaleTitleAudit.run(), limit: :infinity)'
+bin/barkpark eval 'IO.inspect(Barkpark.Content.Papers.StaleTitleAudit.report(), limit: :infinity)'
 ```
 
 Or `mix barkpark.paper.stale_title_audit` on a host with the source.
 
-- One `READ ONLY` transaction, always rolled back. A write inside it fails. No
-  arguments. It holds read locks for the run, so not during a migration.
+- Starts only the repo, never the application tree, whose schema bootstrap can
+  write. Do not use `OneShot.boot!()` for it.
+- One `READ ONLY` transaction on one connection, always rolled back. A write
+  inside it fails. No arguments. Each statement keeps the repo's timeout; the
+  scan has no overall deadline and holds read locks for the run, so not during a
+  migration.
 - Prints counts and document UUIDs only, never titles, slugs or content.
 - `unbound_mismatched`: unbound Papers with a non-NULL title that differs from
   the save rule. This is everything the proposed rule would change for readers,

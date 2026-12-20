@@ -1,8 +1,9 @@
 defmodule Mix.Tasks.Barkpark.Paper.StaleTitleAudit do
   @moduledoc """
   Read-only census of Paper titles that may hold once-hidden text. Prints
-  counts and row ids only. Nothing is written: the scan runs in a
-  `READ ONLY` transaction that is rolled back. See
+  counts and row ids only. Nothing is written: it starts only the repo, not
+  the application tree (whose schema bootstrap can write), and the scan runs
+  in a `READ ONLY` transaction that is rolled back. See
   `Barkpark.Content.Papers.StaleTitleAudit` and
   `docs/ops/paper-stale-title-repair.md`.
 
@@ -10,7 +11,7 @@ defmodule Mix.Tasks.Barkpark.Paper.StaleTitleAudit do
 
   Release form:
 
-      bin/barkpark eval 'Barkpark.OneShot.boot!(); IO.inspect(Barkpark.Content.Papers.StaleTitleAudit.run(), limit: :infinity)'
+      bin/barkpark eval 'IO.inspect(Barkpark.Content.Papers.StaleTitleAudit.report(), limit: :infinity)'
   """
   @shortdoc "Count Papers whose stored title may hold once-hidden text (read-only)"
 
@@ -22,10 +23,9 @@ defmodule Mix.Tasks.Barkpark.Paper.StaleTitleAudit do
   def run(args) do
     if args != [], do: Mix.raise("This task takes no arguments: #{inspect(args)}")
 
+    # Config only. `StaleTitleAudit.report/0` starts the repo and nothing else.
     Mix.Task.run("app.config")
-    Barkpark.OneShot.boot!()
-
-    result = StaleTitleAudit.run()
+    result = StaleTitleAudit.report()
 
     for key <- ~w(unbound unbound_mismatched bound_mismatched candidates)a do
       Mix.shell().info("#{key}=#{Map.fetch!(result, key)}")
