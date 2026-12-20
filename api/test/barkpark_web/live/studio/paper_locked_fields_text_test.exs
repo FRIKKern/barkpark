@@ -7,8 +7,11 @@ defmodule BarkparkWeb.Studio.PaperLockedFieldsTextTest do
   """
   use ExUnit.Case, async: true
 
+  import Phoenix.LiveViewTest
+
   alias Barkpark.Content.{CallerContext, SchemaDefinition}
   alias BarkparkWeb.Studio.StudioLive.Shared.Paper.LockedFields
+  alias BarkparkWeb.StudioComponents.Nav
 
   @generic "This edit changes a locked field."
 
@@ -68,6 +71,24 @@ defmodule BarkparkWeb.Studio.PaperLockedFieldsTextTest do
 
     assert text(["body.tone", "body.signature"], [body]) ==
              "These fields are locked: Body › Tone, Body › Signature."
+  end
+
+  # Desk locks name array member fields without an index, so `entries.2026`
+  # is the field "2026" of a member, not item 2026 of the array.
+  test "a private member field with a numeric name is not named, in the rendered flash" do
+    secret = field("2026", "Embargo year", %{"private" => true})
+    row = %{"name" => "row", "type" => "object", "fields" => [secret, field("note", "Note")]}
+    entries = %{"name" => "entries", "title" => "Entries", "type" => "arrayOf", "of" => [row]}
+
+    assert text(["entries.2026"], [entries]) == @generic
+
+    message = text(["entries.2026", "entries.note"], [entries])
+    assert message == "This field is locked: Entries › Note."
+
+    html = render_component(&Nav.studio_flash/1, flash: %{"error" => message})
+    assert html =~ "This field is locked: Entries › Note."
+    refute html =~ "Embargo year"
+    refute html =~ "2026"
   end
 
   test "a hidden, private or undeclared path names no field" do

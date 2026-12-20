@@ -10685,14 +10685,14 @@ msgstr ""
 msgid "Edit failed"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/studio_live/shared/paper/locked_fields.ex:47
+#: lib/barkpark_web/live/studio/studio_live/shared/paper/locked_fields.ex:52
 #, elixir-autogen, elixir-format
 msgid "This field is locked: %{fields}."
 msgid_plural "These fields are locked: %{fields}."
 msgstr[0] ""
 msgstr[1] ""
 
-#: lib/barkpark_web/live/studio/studio_live/shared/paper/locked_fields.ex:44
+#: lib/barkpark_web/live/studio/studio_live/shared/paper/locked_fields.ex:49
 #, elixir-autogen, elixir-format
 msgid "This edit changes a locked field."
 msgstr ""

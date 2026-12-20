@@ -5,21 +5,26 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.Paper.LockedFields do
   # each locked field by its schema label instead of a bare "Edit failed".
   #
   # The lock is checked before the reader's view of the paper, so a path can
-  # name a field this editor may not read. A path is named only when this
-  # caller may read it and every field above it
-  # (`Envelope.content_field_readable?/3`), every step is a declared field that
-  # Studio does not hide, and every field the path can mean (array members,
-  # rich-text block and inline types) has the same label. Any other path is
-  # left out; with none left, the message names no field.
+  # name a field this editor may not read. A path is named only when every
+  # step is an exact, declared field name, and every field the path can mean
+  # (array members, rich-text block and inline types) is readable by this
+  # caller on its own, is not hidden in Studio, and has the same label. Any
+  # other path is left out; with none left, the message names no field.
+  #
+  # The caller is graded without admin (`ViewerClamp.context/1`): Desk locks
+  # apply only to a seat that is not a workspace admin (`Shared.hook_opts/1`),
+  # but `CallerContext.from_conn/1` grades a service token by its global
+  # `admin` permission alone.
 
   use Gettext, backend: BarkparkWeb.Gettext
   import Phoenix.Component, only: [assign: 2]
   import Phoenix.LiveView, only: [put_flash: 3]
 
   alias Barkpark.Content
-  alias Barkpark.Content.{CallerContext, Envelope}
+  alias Barkpark.Content.Envelope
   alias Barkpark.PortableDoc.FieldVocabulary
   alias BarkparkWeb.ScopeHelpers
+  alias BarkparkWeb.Studio.StudioLive.ViewerClamp
 
   @doc false
   def refuse(socket, paths) do
@@ -33,7 +38,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.Paper.LockedFields do
     paper = socket.assigns[:paper_doc]
     type = if is_map(paper), do: Map.get(paper, :type)
     schema = schema(type, socket.assigns.dataset, ScopeHelpers.scope_opts(socket))
-    text(paths, schema, CallerContext.from_conn(socket))
+    text(paths, schema, ViewerClamp.context(socket))
   end
 
   @doc false
@@ -83,12 +88,21 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.Paper.LockedFields do
 
     with true <- chains != [],
          true <- Envelope.content_field_readable?(schema, path, caller),
-         false <- Enum.any?(chains, fn chain -> Enum.any?(chain, &hidden?/1) end),
+         true <- Enum.all?(List.flatten(chains), &shown?(&1, caller)),
          [label] <- chains |> Enum.map(&chain_label/1) |> Enum.uniq() do
       label
     else
       _ -> nil
     end
+  end
+
+  # Each field on every chain (ancestors and every matching member included),
+  # checked as a declaration of its own. The path walk above reads a numeric
+  # step as an array index and trims keys, so it cannot vouch for a field
+  # named "2026" or " note".
+  defp shown?(field, caller) do
+    not hidden?(field) and
+      Envelope.content_field_readable?(%{"fields" => [field]}, field_name(field), caller, nil)
   end
 
   # Every run of schema fields the path can name, one field per step.

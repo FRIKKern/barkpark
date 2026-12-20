@@ -46,6 +46,17 @@ defmodule BarkparkWeb.Studio.PaperLockedFieldMessageTest do
     {paper, view}
   end
 
+  # A service token with global `admin` permission on a plain `member` seat in
+  # the Studio's workspace: it writes but is no workspace admin, so Desk locks
+  # apply ("token/foreign-member+perms[admin]" in caps_authorization_parity_test).
+  defp member_seat_admin_token(conn) do
+    {ws, _project} = Barkpark.TenancyFixtures.ensure_default_scope!()
+    raw = "member-seat-admin-" <> Ecto.UUID.generate()
+    {:ok, token} = Barkpark.Auth.create_token(raw, "Member seat", @dataset, ~w(read write admin))
+    {:ok, _} = Barkpark.Tenancy.Auth.create_membership(ws.id, token.id, "member", "api_token")
+    Plug.Test.init_test_session(conn, %{"api_token" => raw})
+  end
+
   defp socket_of(view), do: :sys.get_state(view.pid).socket
 
   defp heading_op(socket) do
@@ -114,6 +125,19 @@ defmodule BarkparkWeb.Studio.PaperLockedFieldMessageTest do
   test "a private locked field is not named, by label or key", %{conn: conn} do
     private_title = Map.merge(@title, %{"title" => @secret_label, "private" => true})
     {paper, view} = mount!(conn, [private_title])
+
+    flash = send_batch!(view)
+    assert flash =~ "This edit changes a locked field."
+    refute flash =~ @secret_label
+    refute flash =~ "title"
+    unchanged!(paper)
+  end
+
+  test "a global-admin token on a member seat does not get a private field named",
+       %{conn: conn} do
+    private_title = Map.merge(@title, %{"title" => @secret_label, "private" => true})
+    {paper, view} = conn |> member_seat_admin_token() |> mount!([private_title])
+    refute BarkparkWeb.Studio.Caps.admin?(socket_of(view))
 
     flash = send_batch!(view)
     assert flash =~ "This edit changes a locked field."
