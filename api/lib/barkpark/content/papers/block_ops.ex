@@ -5631,22 +5631,17 @@ defmodule Barkpark.Content.Papers.BlockOps do
 
   defp normalize_list_item(item), do: item
 
-  # `documents.title` is derived, in priority order, from:
-  #   1. the PROJECTED bound title field (`content["title"]`) — Exp-P2: a bound
-  #      title field-block is the explicit, editor-authored title, so it wins
-  #      and the Classic query (Envelope) surfaces it as the row title;
-  #   2. the first heading block's text (legacy heading-driven papers);
-  #   3. the slug (the desk list always needs a title).
+  # Projection gives a bound title precedence over a template or explicit title.
+  # Without one, use the first printable heading, then the slug.
   defp paper_title(content, slug) when is_map(content) do
     blank_to_nil(Map.get(content, "title")) || heading_title(Map.get(content, "blocks")) || slug
   end
 
   defp title_block_text(blocks), do: Papers.Template.derive_title(%{}, blocks)["title"]
 
-  # A mutate rename can leave the heading behind. Only a title edit
-  # authorizes replacing the row title with text from the canvas.
   defp op_title(doc, content, before, after_blocks) do
     text = title_block_text(after_blocks)
+    prior = Map.put(doc.content || %{}, "blocks", before)
 
     cond do
       text != nil and text != title_block_text(before) ->
@@ -5657,6 +5652,11 @@ defmodule Barkpark.Content.Papers.BlockOps do
 
       bound_title(before) != bound_title(after_blocks) ->
         {content, blank_to_nil(content["title"]) || doc.title}
+
+      # Follow the first printable heading only while the row still matches
+      # the save rule. A separate rename can leave the old heading in place.
+      doc.title == paper_title(prior, doc.doc_id) ->
+        {content, paper_title(content, doc.doc_id)}
 
       true ->
         {content, doc.title}

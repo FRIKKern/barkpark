@@ -327,6 +327,75 @@ defmodule BarkparkWeb.PaperReaderTitleTest do
     refute Papers.ReaderTitle.readable?(paper, fields)
   end
 
+  defp save_hidden_heading(ctx, title, preceding, following) do
+    attrs = %{"target" => @slug, "field" => "description", "fallback" => title}
+    mark = %{"type" => "valueref", "attrs" => attrs}
+    leaf = %{"type" => "text", "value" => title, "marks" => [mark]}
+    source = %{"id" => "source", "type" => "heading", "level" => 2, "content" => [leaf]}
+    [_, body] = ctx.paper.content["blocks"]
+    blocks = preceding ++ [source] ++ following ++ [body]
+    {:ok, paper} = Content.upsert_paper(LabelFixtures.paper_attrs(%{slug: @slug, blocks: blocks}))
+    assert paper.title == title
+    assert ids(ctx.reader, ctx.list <> "&filter[title]=" <> URI.encode(title)) == []
+  end
+
+  for action <- [:insert, :move], hidden <- ["Harbour guide", "Zorpetrel"] do
+    test "#{action} gives readers the visible title with #{hidden} hidden", ctx do
+      schema(ctx.scope, [%{"name" => "description", "type" => "string", "private" => true}])
+      [heading, body] = ctx.paper.content["blocks"]
+      visible = %{heading | "text" => "Harbour guide"}
+      pivot = @slug <> "-pivot"
+      blocks = [%{heading | "text" => "Rates"}, body]
+      {:ok, _} = Content.upsert_paper(LabelFixtures.paper_attrs(%{slug: pivot, blocks: blocks}))
+      note_pair(ctx, pivot)
+      put_heading_first(unquote(action), ctx, unquote(hidden), visible)
+      assert_visible_heading(ctx, pivot)
+    end
+  end
+
+  defp put_heading_first(:insert, ctx, hidden, visible) do
+    save_hidden_heading(ctx, hidden, Papers.Template.template_blocks(""), [])
+    op = %{"op" => "insert-after", "afterId" => "tpl-title", "block" => visible}
+    assert {:ok, _} = Content.apply_paper_block_op(@slug, op)
+  end
+
+  defp put_heading_first(:move, ctx, hidden, visible) do
+    save_hidden_heading(ctx, hidden, [], [visible])
+    op = %{"op" => "move-block", "id" => visible["id"], "after" => nil}
+    assert {:ok, _} = Content.apply_paper_block_ops(@slug, [op])
+  end
+
+  defp assert_visible_heading(ctx, pivot) do
+    paper = Content.get_paper(@slug)
+    assert paper.title == "Harbour guide"
+    result = get(ctx.reader.(), ctx.list <> "&order=title:asc") |> json_response(200)
+    assert [first, second] = result["result"]["documents"]
+    assert first["_id"] == @slug
+    assert second["_id"] == pivot
+    assert first["title"] == "Harbour guide"
+    source = Enum.find(first["blocks"], &(&1["id"] == "source"))
+    assert [%{"value" => ""}] = source["content"]
+    assert Papers.ReaderTitle.readable?(paper, first)
+    assert ids(ctx.reader, ctx.list <> "&filter[title]=Harbour%20guide") == [@slug]
+    assert ids(ctx.reader, ctx.list <> "&order=title:asc&collapse=title") == [@slug, pivot]
+    assert ids(ctx.reader, ctx.notes <> "?order=about->title:asc") == ["n1", "n2"]
+  end
+
+  test "removing a hidden heading gives readers the next heading or the slug", ctx do
+    schema(ctx.scope, [%{"name" => "description", "type" => "string", "private" => true}])
+    [heading, _] = ctx.paper.content["blocks"]
+
+    for {following, expected} <- [{[heading], "Open heading"}, {[], @slug}] do
+      save_hidden_heading(ctx, "Zorpetrel", [], following)
+      op = %{"op" => "remove-block", "id" => "source"}
+      assert {:ok, _} = Content.apply_paper_block_op(@slug, op)
+      assert Content.get_paper(@slug).title == expected
+      result = get(ctx.reader.(), ctx.list) |> json_response(200)
+      assert [%{"title" => ^expected}] = result["result"]["documents"]
+      refute Jason.encode!(result) =~ "Zorpetrel"
+    end
+  end
+
   test "a blank title block cannot stand in for a redacted heading" do
     title = "Harbour guide"
     attrs = %{"target" => "t", "field" => "description", "fallback" => title}

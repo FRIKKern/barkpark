@@ -101,6 +101,38 @@ defmodule Barkpark.Content.Papers.SharedRevisionTest do
     assert Content.get_paper(paper.doc_id).title == "New title"
   end
 
+  test "a rename survives inserting, moving and removing the first heading" do
+    heading = %{"id" => "h", "type" => "heading", "level" => 1, "text" => "Original"}
+    paper = draft(seed([heading]))
+    added = %{heading | "id" => "added", "text" => "Inserted"}
+
+    ops = [
+      %{"op" => "insert-after", "afterId" => "h", "block" => added},
+      %{"op" => "move-block", "id" => "added", "after" => nil},
+      %{"op" => "remove-block", "id" => "added"}
+    ]
+
+    for op <- ops do
+      assert {:ok, _} = Content.apply_paper_block_op(paper.doc_id, op)
+      assert Content.get_paper(paper.doc_id).title == "New title"
+    end
+  end
+
+  test "a bound title wins over heading edits and still follows its own value" do
+    bound = %{"id" => "t", "type" => "field-string", "fieldName" => "title", "value" => "Bound"}
+    heading = %{"id" => "h", "type" => "heading", "level" => 1, "text" => "Original"}
+    paper = seed([bound, heading])
+    assert paper.title == "Bound"
+    assert {:ok, _} = Content.apply_paper_block_op(paper.doc_id, patch("h", "Edited"))
+    assert Content.get_paper(paper.doc_id).title == "Bound"
+
+    op = %{"op" => "patch-block", "id" => "t", "patch" => %{"value" => "Updated"}}
+    assert {:ok, _} = Content.apply_paper_block_ops(paper.doc_id, [op])
+    saved = Content.get_paper(paper.doc_id)
+    assert saved.title == "Updated"
+    assert saved.content["title"] == "Updated"
+  end
+
   test "batch ops only change the renamed title when editing its title block" do
     title = %{
       "id" => "tpl-title",
