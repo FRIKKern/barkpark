@@ -1122,7 +1122,7 @@ defmodule BarkparkWeb.QueryController do
       caller_context = CallerContext.from_conn(conn)
 
       bpml? =
-        params["bpmlView"] == "true" and
+        params["bpmlView"] in ["true", "blocks"] and
           PaperJsonView.eligible?(conn, doc, schema, caller_context)
 
       reader = if bpml?, do: CallerContext.anonymous(), else: caller_context

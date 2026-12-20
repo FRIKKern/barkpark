@@ -25,7 +25,7 @@ Markers: **[public]** = no token (schema visibility) · **[token]** = any · **[
 
 ## 3. Document Envelope
 
-Doc reads/writes echo `X-BP-Contract` (default `0.1`, also if empty). `0.2` adds `_fieldRevs` (visible top-level field → last change revision); unset drops it. Public reads/exports omit it.
+Doc reads/writes echo `X-BP-Contract` (empty/default `0.1`). Only `0.2` adds `_fieldRevs` (visible top-level field → last change revision). Public reads/exports omit it.
 
 Reads return `result`, `schemaHash`, `etag` (doc `_rev` for `ifMatch`), `ms` (int), `syncTags` (ISR, e.g. `bp:ds:production:type:post`). HTTP `ETag` includes `schemaHash`. Anonymous reads without `fields`/`expand`/`resolve`/`count` can 304.
 
@@ -33,7 +33,7 @@ Read `syncTags` (metadata only, unlike webhook `sync_tags`) tag published IDs, l
 
 Query `result` is `{count,offset,limit,perspective,hasMore,documents:[...]}` plus `nextOffset` when more.
 
-Each doc has `_id` (drafts use `drafts.`), `_type` (schema), `_rev` (32 hex per write), `_draft` (bool), `_publishedId` (no prefix), `_createdAt`/`_updatedAt` (ISO 8601 UTC `Z`), content and `title`. Writes drop reserved content keys.
+Doc `result` or `documents[]` entries have `_id` (drafts use `drafts.`), `_type` (schema), `_rev` (32 hex per write), `_draft` (bool), `_publishedId` (no prefix), `_createdAt`/`_updatedAt` (ISO 8601 UTC `Z`), content and `title`. Writes drop reserved keys.
 
 ## 4. `GET /w/:ws/p/:proj/v1/data/query/:dataset/:type` [public]
 
@@ -62,11 +62,11 @@ GROQ as Sanity's query API (client `apiHost`: `/w/…/p/…`): [contract](contra
 
 ## 5. `GET /w/:ws/p/:proj/v1/data/doc/:dataset/:type/:doc_id` [public]
 
-Missing/private → 404. `fields`, `expand`, `perspective` (§4). `drafts` prefers draft, `raw` exact ID, both with twin fallback. `published` and `bp task get` use exact ID.
+Missing/private → 404. `fields`, `expand`, `perspective` (§4). Twin fallback for `drafts` (draft first) and `raw` (ID first). Exact ID for `published` and `bp task get`.
 
-Reads are immediate (`cache-control: max-age=0, private, must-revalidate`, ETags include `_id:_rev`).
+Immediate reads. `cache-control: max-age=0, private, must-revalidate`. ETags include `_id:_rev`.
 
-Only full authenticated `paper` reads with `bpmlView=true` use BPML visibility and return `x-bpml-view` and `x-paper-rev`. Unprintable papers omit both.
+Full member `paper` GETs with `bpmlView=true` (printable) or `bpmlView=blocks` (ops) use BPML visibility and return `x-bpml-view` and `x-paper-rev`. HEAD omits both.
 
 ### 5a. Reference Expansion
 

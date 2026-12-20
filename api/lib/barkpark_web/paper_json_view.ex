@@ -6,8 +6,10 @@ defmodule BarkparkWeb.PaperJsonView do
   both the JSON result and its `x-bpml-view` and `x-paper-rev` headers.
 
   HEAD, ordinary, partial, expanded, anonymous and non-paper reads omit both
-  headers. If the paper cannot be printed, keep the JSON response without
-  either header. Clients must not pair it with proof from a different read.
+  headers. Unprintable papers omit both in BPML mode. For native block
+  operations, `bpmlView=blocks` binds the returned JSON blocks directly,
+  including images that BPML cannot spell. The proof requires the matching
+  `ifRev` and cannot be used for a BPML sync.
   """
 
   import Plug.Conn, only: [put_resp_header: 3]
@@ -26,7 +28,9 @@ defmodule BarkparkWeb.PaperJsonView do
   def eligible?(_conn, _doc, _schema, _caller), do: false
 
   def attach(conn, paper, rendered, perspective) do
-    case BpmlView.json_anchor(paper, rendered, perspective) do
+    mode = if conn.params["bpmlView"] == "blocks", do: :blocks, else: :bpml
+
+    case BpmlView.json_anchor(paper, rendered, perspective, mode) do
       {:ok, result, view} ->
         conn =
           conn

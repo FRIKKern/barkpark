@@ -180,7 +180,7 @@ defmodule BarkparkWeb.BulldocsPapersIfRevRefusalTest do
     end
   end
 
-  for route <- [:plugin, :scoped, :scoped_replay] do
+  for route <- [:plugin, :scoped, :scoped_replay, :native] do
     @tag :receipt_visibility
     test "#{route} cannot extend a hidden read to a heading revealed during an append" do
       assert_visibility_change(unquote(route))
@@ -200,6 +200,32 @@ defmodule BarkparkWeb.BulldocsPapersIfRevRefusalTest do
     assert response(pull, 200) =~ ~s(<h2 id="h"></h2>)
     [view] = get_resp_header(pull, "x-bpml-view")
     [rev] = get_resp_header(pull, "x-paper-rev")
+
+    view =
+      if route == :native do
+        ws = Tenancy.get_default_workspace()
+        project = Tenancy.get_default_project()
+        token = "native-#{slug}"
+
+        {:ok, _} =
+          Barkpark.Auth.create_token(token, "editor", "production", ~w(read write), ws.id)
+
+        native =
+          scoped_conn()
+          |> put_req_header("authorization", "Bearer " <> token)
+          |> get(
+            "/w/#{ws.slug}/p/#{project.slug}/v1/data/doc/production/paper/#{slug}?bpmlView=blocks"
+          )
+
+        refute hd(json_response(native, 200)["result"]["blocks"])["text"]
+        assert [^rev] = get_resp_header(native, "x-paper-rev")
+        assert [proof] = get_resp_header(native, "x-bpml-view")
+        refute proof == view
+        proof
+      else
+        view
+      end
+
     added = %{paragraph("Added.") | "id" => "new"}
     append = %{"op" => "append-block", "block" => added}
     body = %{"ops" => [append], "ifRev" => String.to_integer(rev), "bpmlView" => view}
