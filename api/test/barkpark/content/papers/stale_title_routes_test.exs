@@ -78,6 +78,12 @@ defmodule Barkpark.Content.Papers.StaleTitleRoutesTest do
     assert ReaderTitle.fill_saved_titles(rows, "paper", @ds, admin) == rows
   end
 
+  test "a display refill cannot fetch a title outside the selected dataset" do
+    other = insert!("out-of-scope", @hidden, %{"title" => @hidden}, %{}, dataset: "other-set")
+    rows = [%{id: other.id, title: nil}]
+    assert ReaderTitle.fill_saved_titles(rows, "paper", @ds, []) == rows
+  end
+
   test "backlink cards print the save-rule title", ctx do
     for opts <- [
           [dataset: @ds],

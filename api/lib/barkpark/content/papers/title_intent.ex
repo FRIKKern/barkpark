@@ -34,7 +34,6 @@ defmodule Barkpark.Content.Papers.TitleIntent do
   # null and a missing key would both take the old column via ||.
   def patch(opts, "paper", patch) do
     set = patch["set"] || %{}
-
     unset = patch["unset"]
 
     if is_list(unset) and "title" in unset and not Map.has_key?(set, "title"),
@@ -44,14 +43,12 @@ defmodule Barkpark.Content.Papers.TitleIntent do
 
   def patch(opts, _, _), do: opts
 
+  # A new draft can be a fork. Seed from the content after record/3 so
+  # echoing a stale published column cannot turn it into a locked heading.
   def seed_title(attrs, opts) do
-    title = attrs["title"]
-
-    case opts[:paper_title_intent] do
-      :restore -> title
-      {:set, ^title} -> title
-      _ -> get_in(attrs, ["content", "title"])
-    end
+    if opts[:paper_title_intent] == :restore,
+      do: attrs["title"],
+      else: get_in(attrs, ["content", "title"])
   end
 
   def source_title(%{doc_id: id, content: content} = doc, "paper") do
@@ -89,6 +86,7 @@ defmodule Barkpark.Content.Papers.TitleIntent do
   def record(attrs, _base, _opts), do: attrs
 
   defp authored?(title, %{title: title, content: %{"title" => title}}), do: true
+
   defp authored?(title, %{title: prior}) when is_binary(prior),
     do: String.trim(title) != String.trim(prior)
 

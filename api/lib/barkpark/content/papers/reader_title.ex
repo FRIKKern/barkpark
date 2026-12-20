@@ -174,6 +174,7 @@ defmodule Barkpark.Content.Papers.ReaderTitle do
     if ids != [] and match?({:bindings, _}, policy(type, dataset, opts)) do
       saved =
         Document
+        |> Query.scope_as_id_read(dataset, opts)
         |> where([d], d.id in ^ids and d.type == "paper")
         |> where(^dynamic([d], not (^bindings())))
         |> select([d], {

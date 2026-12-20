@@ -354,6 +354,13 @@ defmodule BarkparkWeb.PaperStaleTitleTest do
     refute (copy.content["title"] || "") =~ @hidden
   end
 
+  test "a fork cannot seed a new heading from an echoed stale column", ctx do
+    attrs = %{"doc_id" => @slug, "title" => @hidden, "content" => %{"blocks" => []}}
+    {:ok, draft} = Content.create_document("paper", attrs, @ds, ctx.scope)
+    assert [%{"role" => "title", "text" => ""} | _] = draft.content["blocks"]
+    refute Jason.encode!(Envelope.render(draft)) =~ @hidden
+  end
+
   test "a create with a locked title block keeps the block as its title", ctx do
     block = %{
       "id" => "tpl-title",
@@ -379,7 +386,8 @@ defmodule BarkparkWeb.PaperStaleTitleTest do
 
   test "clearing a recorded title clears the recorded copy", ctx do
     attrs = %{"doc_id" => "stale-clear", "title" => "Field notes", "content" => labels(%{})}
-    {:ok, _} = Content.create_document("paper", attrs, @ds, ctx.scope)
+    {:ok, first} = Content.create_document("paper", attrs, @ds, ctx.scope)
+    assert first.content["title"] == "Field notes"
     {:ok, _} = Content.publish_document("stale-clear", "paper", @ds, ctx.scope)
 
     clear = %{"id" => "stale-clear", "type" => "paper", "unset" => ["title"]}
