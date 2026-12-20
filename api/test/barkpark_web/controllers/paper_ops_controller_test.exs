@@ -152,7 +152,7 @@ defmodule BarkparkWeb.PaperOpsControllerTest do
       assert "b1" in ids and "b2" in ids
     end
 
-    test "the same requestId replays the same receipt instead of applying twice", %{
+    test "a scoped receipt chains edits and replays its original view after a later save", %{
       ws: ws,
       project: project,
       member_raw: raw,
@@ -168,9 +168,39 @@ defmodule BarkparkWeb.PaperOpsControllerTest do
       }
 
       first = json_response(post(req(raw), ops_path(ws, project, slug), body), 200)
-      second = json_response(post(req(raw), ops_path(ws, project, slug), body), 200)
+      path = "/w/#{ws.slug}/p/#{project.slug}/papers/#{slug}/source"
+      pull = get(req(raw), path, %{"format" => "bpml"})
+      assert pull.status == 200
+      assert [view] = get_resp_header(pull, "x-bpml-view")
+      assert first["bpmlView"] == view
+      assert get_resp_header(pull, "x-paper-rev") == [to_string(first["rev"])]
 
-      assert first == second
+      edit = %{
+        "ops" => [%{"op" => "patch-block", "id" => "r1", "patch" => %{"text" => "again"}}],
+        "ifRev" => first["rev"],
+        "bpmlView" => first["bpmlView"]
+      }
+
+      second = json_response(post(req(raw), ops_path(ws, project, slug), edit), 200)
+      next_pull = get(req(raw), path, %{"format" => "bpml"})
+      assert [next_view] = get_resp_header(next_pull, "x-bpml-view")
+      assert second["bpmlView"] == next_view
+      refute next_view == view
+      assert first == json_response(post(req(raw), ops_path(ws, project, slug), body), 200)
+    end
+
+    test "only a fingerprint-free append can return a null view for an unprintable result", ctx do
+      path = ops_path(ctx.ws, ctx.project, ctx.slug)
+      source = "/w/#{ctx.ws.slug}/p/#{ctx.project.slug}/papers/#{ctx.slug}/source"
+      pull = get(req(ctx.member_raw), source, %{"format" => "bpml"})
+      assert [view] = get_resp_header(pull, "x-bpml-view")
+      block = %{"id" => "h", "type" => "heading", "level" => 9, "text" => "Heading"}
+      body = %{"ifRev" => ctx.rev, "ops" => [%{"op" => "append-block", "block" => block}]}
+      refused = post(req(ctx.member_raw), path, Map.put(body, "bpmlView", view))
+      assert json_response(refused, 422)["error"]["code"] == "bpml_unprintable"
+
+      assert %{"bpmlView" => nil, "blockIds" => ["h"]} =
+               json_response(post(req(ctx.member_raw), path, body), 200)
     end
   end
 

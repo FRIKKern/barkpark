@@ -16,7 +16,7 @@ defmodule Barkpark.Content.Papers.BpmlView do
   text its stored blocks lack, and a view whose print does not read back as
   BPML. A refusal names its reason only; it quotes nothing stored.
 
-  A write's answer is the view of the Paper as saved: `saved_check/3` reads
+  A write's answer is the view of the Paper as saved: `saved_check/2` reads
   the row back inside the write's transaction, and a refusal rolls it back.
 
   The pull also answers the fingerprint of its bytes (`hash/1`, sent as
@@ -184,7 +184,7 @@ defmodule Barkpark.Content.Papers.BpmlView do
   `Bpml.ListItems.check_ids/2`), and a list item with an id gets back what
   BPML cannot spell (`Bpml.ListItems.carry/2`).
   Refused, writing nothing, when the view cannot be built or printed. The
-  Paper the ops leave is checked as saved (`saved_check/3`).
+  Paper the ops leave is checked as saved (`saved_check/2`).
   """
   @spec push(Document.t(), map(), String.t()) ::
           {:ok, [map()], [String.t()]}
@@ -453,6 +453,10 @@ defmodule Barkpark.Content.Papers.BpmlView do
   @spec status(map()) :: :precondition_failed | :unprocessable_entity
   def status(%{code: "precondition_failed"}), do: :precondition_failed
   def status(_refusal), do: :unprocessable_entity
+
+  @doc "A batch that supplied a view must also produce a printable view for its next save."
+  def batch_check(ref, view),
+    do: saved_check(ref, if(is_nil(view), do: :optional, else: :required))
 
   @doc """
   The `before_commit` check a write runs inside its transaction, handed the

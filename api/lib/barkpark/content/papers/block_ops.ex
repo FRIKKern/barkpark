@@ -1249,8 +1249,11 @@ defmodule Barkpark.Content.Papers.BlockOps do
                   {:ok, receipt, effects} ->
                     maybe_before_idempotency_complete(opts)
 
-                    case IdempotencyStore.complete_exact(key_hash, exact_scope, receipt) do
-                      :ok -> {:applied, receipt, effects}
+                    with {:ok, receipt} <-
+                           SavedCheck.scoped_receipt(opts, current_doc, receipt, effects),
+                         :ok <- IdempotencyStore.complete_exact(key_hash, exact_scope, receipt) do
+                      {:applied, receipt, effects}
+                    else
                       {:error, reason} -> Repo.rollback(reason)
                     end
 
@@ -2076,6 +2079,12 @@ defmodule Barkpark.Content.Papers.BlockOps do
        when is_binary(slug) and is_integer(op_count) and is_integer(rev) and
               is_list(block_ids) do
     receipt = %{slug: slug, op_count: op_count, rev: rev, block_ids: block_ids}
+
+    receipt =
+      case Map.fetch(stored, "bpml_view") do
+        {:ok, view} -> Map.put(receipt, :bpml_view, view)
+        :error -> receipt
+      end
 
     case Map.fetch(stored, "contextual_history") do
       :error ->

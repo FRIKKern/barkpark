@@ -152,6 +152,33 @@ defmodule BarkparkWeb.PaperMastersControllerTest do
       %{master_id: json_response(conn, 201)["docId"]}
     end
 
+    test "scoped insert, pin and detach return the next pull's view", ctx do
+      base = "#{base_path(ctx.ws, ctx.project)}/#{ctx.slug}/masters"
+      source = "/w/#{ctx.ws.slug}/p/#{ctx.project.slug}/papers/#{ctx.slug}/source"
+
+      save = fn path, body ->
+        receipt = json_response(post(req(ctx.member_raw), base <> path, body), 200)
+        pull = get(req(ctx.member_raw), source, %{"format" => "bpml"})
+        assert pull.status == 200
+        assert [view] = get_resp_header(pull, "x-bpml-view")
+        assert receipt["bpmlView"] == view
+        assert get_resp_header(pull, "x-paper-rev") == [to_string(receipt["rev"])]
+        receipt
+      end
+
+      linked = save.("/#{ctx.master_id}/insert", %{"mode" => "linked"})
+      [id] = linked["blockIds"]
+
+      pinned =
+        save.("/blocks/#{id}/pin", %{
+          "pin" => true,
+          "ifRev" => linked["rev"],
+          "bpmlView" => linked["bpmlView"]
+        })
+
+      save.("/blocks/#{id}/detach", %{"ifRev" => pinned["rev"], "bpmlView" => pinned["bpmlView"]})
+    end
+
     test "detached insert appends a fresh copy and bumps the paper's rev", %{
       ws: ws,
       project: project,
@@ -170,6 +197,14 @@ defmodule BarkparkWeb.PaperMastersControllerTest do
       assert [new_id] = body["blockIds"]
       assert is_binary(new_id)
       assert is_integer(body["rev"])
+
+      pull =
+        get(req(raw), "/w/#{ws.slug}/p/#{project.slug}/papers/#{slug}/source", %{
+          "format" => "bpml"
+        })
+
+      assert [view] = get_resp_header(pull, "x-bpml-view")
+      assert body["bpmlView"] == view
     end
 
     test "linked insert appends a master-ref block", %{

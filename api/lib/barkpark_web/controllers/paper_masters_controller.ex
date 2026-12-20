@@ -28,8 +28,9 @@ defmodule BarkparkWeb.PaperMastersController do
 
   Responses: list/save answer the master document (`docId`, `rev`, `title`,
   node metadata); insert/pin/detach answer the op receipt (`slug`,
-  `opCount`, `rev`, `blockIds`) — an HTTP host echoes `rev` and the new
-  block id straight off it.
+  `opCount`, `rev`, `blockIds`, `bpmlView`). Use the saved `rev` as `ifRev` and
+  send `bpmlView` unchanged on the next edit. A fingerprint-free insert on
+  an unprintable paper returns a null view.
   """
   use BarkparkWeb, :controller
 
@@ -38,6 +39,7 @@ defmodule BarkparkWeb.PaperMastersController do
   alias Barkpark.Plugins.Bulldocs.Masters
   alias BarkparkWeb.ErrorResponse
 
+  import BarkparkWeb.PaperOpReceipt, only: [receipt_json: 1]
   import BarkparkWeb.ScopeHelpers, only: [scope_opts: 1]
 
   @doc "List the masters an author may insert into paper `slug`."
@@ -257,9 +259,6 @@ defmodule BarkparkWeb.PaperMastersController do
       sourceBlockId: get_in(master.content, ["source_block_id"])
     }
   end
-
-  defp receipt_json(%{slug: slug, op_count: op_count, rev: rev, block_ids: block_ids}),
-    do: %{slug: slug, opCount: op_count, rev: rev, blockIds: block_ids}
 
   defp emit_error(conn, :precondition_failed),
     do: ErrorResponse.emit_custom(conn, 412, "precondition_failed", "the paper revision changed")

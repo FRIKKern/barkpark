@@ -14,10 +14,9 @@ defmodule BarkparkWeb.PaperOpsController do
   no save path at all; `PaperMastersController` (task-2dc7b441443f3aaf) only
   ever covered master insert/pin/detach, not the paper's own block list.
 
-  This route closes that gap with the SAME shape `DocumentOpsController` gives
-  every other document type: `{"ops": [...], "ifRev": "<the paper's current
-  rev>"}` in, the new `rev` out, a stale `ifRev` refused 412 BEFORE any op
-  applies. It runs through `Content.apply_paper_block_ops_once/6` — the exact
+  The caller sends `ops`, the current `ifRev` and the pull's `bpmlView` for
+  edits to existing blocks. A stale `ifRev` returns 412 before any op applies.
+  The route uses `Content.apply_paper_block_ops_once/6`, the same
   request-identified op path `PaperMastersController` already uses and the
   Studio canvas itself uses in-process (`bulldocs_live/edit.ex`) — so every
   Patch constraint, ratchet, normalization and idempotency fingerprint applies
@@ -48,17 +47,19 @@ defmodule BarkparkWeb.PaperOpsController do
   existing caller (the ingest route, `bp bulldocs patch`, the BPML sync door)
   that already depends on the bare atom.
 
-  Responses: success answers the paper's native batch-ops receipt (`slug`,
-  `opCount`, `rev`, `blockIds`) — the SAME shape `PaperMastersController`'s
-  insert/pin/detach and the ingest route's batch leg already answer, so an
-  HTTP host that already understands one paper-ops receipt understands this
-  one too.
+  Success returns `slug`, `opCount`, `rev`, `blockIds` and `bpmlView`. Send the
+  returned `rev` as `ifRev` and `bpmlView` unchanged on the next edit. An
+  unprintable addition or reorder without a fingerprint returns a null view.
+  A replacement or removal without a current fingerprint returns 412
+  `precondition_failed`. Editing hidden content with a current fingerprint
+  returns 422 `bpml_unshown`.
   """
   use BarkparkWeb, :controller
 
   alias Barkpark.Content
   alias BarkparkWeb.ErrorResponse
 
+  import BarkparkWeb.PaperOpReceipt, only: [receipt_json: 1]
   import BarkparkWeb.ScopeHelpers, only: [scope_opts: 1]
 
   # task-1ecebe46ef50e427 — OPT IN to a version-history row, same gate
@@ -72,8 +73,8 @@ defmodule BarkparkWeb.PaperOpsController do
 
   @doc """
   Apply an `ifRev`-fenced batch of block ops to paper `slug`. Body:
-  `{"ops": [...], "ifRev": "<the paper's current rev>", "requestId":
-  "<uuid, optional>"}`.
+  `{"ops": [...], "ifRev": 1, "bpmlView": "<view from the pull or previous save>",
+  "requestId": "<uuid, optional>"}`.
   """
   def apply_op(conn, %{"slug" => slug} = params) do
     dataset = requested_dataset(params)
@@ -219,9 +220,6 @@ defmodule BarkparkWeb.PaperOpsController do
     conn
     |> ErrorResponse.emit({:error, {:rev_mismatch, %{expected: if_rev, actual: actual}}})
   end
-
-  defp receipt_json(%{slug: slug, op_count: op_count, rev: rev, block_ids: block_ids}),
-    do: %{slug: slug, opCount: op_count, rev: rev, blockIds: block_ids}
 
   defp emit_error(conn, {:view_refused, body}),
     do: ErrorResponse.emit_fields(conn, Barkpark.Content.Papers.BpmlView.status(body), body)

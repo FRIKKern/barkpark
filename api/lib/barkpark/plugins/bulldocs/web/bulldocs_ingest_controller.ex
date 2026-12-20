@@ -1658,8 +1658,7 @@ defmodule BarkparkWeb.BulldocsIngestController do
 
       true ->
         ref = make_ref()
-        mode = if is_nil(params["bpmlView"]), do: :optional, else: :required
-        check = Content.Papers.BpmlView.saved_check(ref, mode)
+        check = Content.Papers.BpmlView.batch_check(ref, params["bpmlView"])
 
         op_opts =
           [before_commit: check, may_write: write_check(conn)] ++ paper_op_opts(conn, params)
