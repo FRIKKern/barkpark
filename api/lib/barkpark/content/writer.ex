@@ -1003,7 +1003,10 @@ defmodule Barkpark.Content.Writer do
     with {:ok, opts} <- CreateDestination.resolve_project_scope(opts) do
       {suffix, opts} = Keyword.pop(opts, :title_suffix)
       {new_id, opts} = Keyword.pop_lazy(opts, :doc_id, fn -> generate_id(type) end)
-      {src_title, new_title} = copy_title(Map.get(doc, :title), suffix)
+
+      {src_title, new_title} =
+        copy_title(Content.Papers.RecordedTitle.source_title(doc, type), suffix)
+
       src_content = doc |> clone_content(type, dataset) |> retitle_copy(src_title, new_title)
 
       create_document(
@@ -1487,7 +1490,7 @@ defmodule Barkpark.Content.Writer do
   defp published_paper(_, _), do: nil
 
   defp record_paper_title(attrs, type, doc_id, prev_doc, opts) do
-    Content.Papers.RecordedTitle.record(attrs, type, doc_id, fn ->
+    Content.Papers.RecordedTitle.record(attrs, type, doc_id, opts, fn ->
       prev_doc || opts[:forked_from] || published_paper(attrs, opts)
     end)
   end

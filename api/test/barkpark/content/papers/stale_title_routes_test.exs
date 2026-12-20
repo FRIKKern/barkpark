@@ -6,8 +6,10 @@ defmodule Barkpark.Content.Papers.StaleTitleRoutesTest do
   inserted directly, as in `RelatedTest`, to reproduce a stored state the
   write paths no longer produce.
   """
-  use Barkpark.DataCase, async: true
+  # One test sets the scan cap in the application environment.
+  use Barkpark.DataCase, async: false
 
+  import Ecto.Query
   alias Barkpark.Content
   alias Barkpark.Content.{CallerContext, Document, Envelope, Graph, Related}
   alias Barkpark.Content.Papers.ReaderTitle
@@ -49,11 +51,12 @@ defmodule Barkpark.Content.Papers.StaleTitleRoutesTest do
 
   defp heading(text), do: %{"id" => "h", "type" => "heading", "level" => 1, "text" => text}
 
-  defp insert!(doc_id, title, content, tags) do
+  defp insert!(doc_id, title, content, tags, extra \\ []) do
     Repo.insert!(%Document{
+      id: Keyword.get(extra, :id),
       doc_id: doc_id,
       type: "paper",
-      dataset: @ds,
+      dataset: Keyword.get(extra, :dataset, @ds),
       title: title,
       status: "published",
       content: Map.merge(content, tags),
@@ -104,5 +107,99 @@ defmodule Barkpark.Content.Papers.StaleTitleRoutesTest do
     rendered = Envelope.render(ctx.stale)
     assert rendered["title"] == "Open heading"
     refute inspect(rendered) =~ @hidden
+  end
+
+  test "a card never rebuilds a private title from raw content" do
+    ds = "stale-title-private"
+
+    {:ok, schema} =
+      Content.upsert_schema(
+        %{
+          "name" => "paper",
+          "title" => "Papers",
+          "visibility" => "public",
+          "fields" => [%{"name" => "title", "type" => "string", "private" => true}]
+        },
+        ds
+      )
+
+    content = %{"title" => "Secret plan", "blocks" => [heading("Public heading")]}
+    source = insert!("private-source", "Secret plan", content, %{}, dataset: ds)
+
+    target =
+      insert!("private-target", "Rates", %{"blocks" => [heading("Rates")]}, %{}, dataset: ds)
+
+    [{:ok, _}] =
+      Content.add_edges(
+        [%{from_id: source.doc_id, to_id: target.doc_id, kind: "references"}],
+        dataset: ds
+      )
+
+    for opts <- [
+          [dataset: ds],
+          [dataset: ds, published_only: true, card_schemas: %{"paper" => schema}]
+        ] do
+      cards = Graph.reverse_referencers(target.doc_id, opts)
+      assert [%{title: "private-source"}] = cards
+      refute inspect(cards) =~ "Secret plan"
+    end
+  end
+
+  # Cap the scan at one row. The lowest id is a stale Paper; the next one
+  # follows the save rule through an inline-only heading, which SQL cannot
+  # decide. What a title search returns must not depend on the stale title.
+  test "the capped scan does not depend on a title predicate" do
+    ds = "stale-title-cap"
+
+    {:ok, _} =
+      Content.upsert_schema(
+        %{"name" => "paper", "title" => "Papers", "visibility" => "public", "fields" => []},
+        ds
+      )
+
+    previous = Application.get_env(:barkpark, :paper_title_projection_limit)
+    Application.put_env(:barkpark, :paper_title_projection_limit, 1)
+
+    on_exit(fn ->
+      if previous,
+        do: Application.put_env(:barkpark, :paper_title_projection_limit, previous),
+        else: Application.delete_env(:barkpark, :paper_title_projection_limit)
+    end)
+
+    stale =
+      insert!("cap-stale", "ferry stale", %{"blocks" => [heading("Open")]}, %{},
+        id: "00000000-0000-4000-8000-000000000001",
+        dataset: ds
+      )
+
+    inline = %{
+      "id" => "h",
+      "type" => "heading",
+      "level" => 1,
+      "content" => [%{"type" => "text", "value" => "ferry guide"}]
+    }
+
+    insert!("cap-visible", "ferry guide", %{"blocks" => [inline]}, %{},
+      id: "00000000-0000-4000-8000-000000000002",
+      dataset: ds
+    )
+
+    hits = fn ->
+      from(d in Document, where: d.dataset == ^ds and ilike(d.title, "%ferry%"))
+      |> Barkpark.Search.PaperTitles.readable("paper", ds,
+        caller_context: CallerContext.anonymous()
+      )
+      |> Repo.all()
+      |> Enum.map(& &1.doc_id)
+    end
+
+    first = hits.()
+
+    {1, _} =
+      Repo.update_all(from(d in Document, where: d.id == ^stale.id),
+        set: [title: "harbour stale"]
+      )
+
+    assert hits.() == first
   end
 end

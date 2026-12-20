@@ -79,13 +79,13 @@ defmodule Barkpark.Content.Graph.Visibility do
   end
 
   # A hidden bound title prints the slug. A Paper without bindings prints the
-  # title its envelope shows: the stored title, or the save-rule title when
-  # the stored one does not follow the save rule.
+  # title its reader envelope shows (the save-rule title for a stale column),
+  # never one rebuilt from raw content, which can hold a private title.
   defp card_title(doc, fields) do
     cond do
       ReaderTitle.readable?(doc, fields) -> doc.title
       ReaderTitle.bindings?(doc.content) -> doc.doc_id
-      true -> ReaderTitle.save_title(doc.content, doc.doc_id) || doc.doc_id
+      true -> fields["title"] || doc.doc_id
     end
   end
 

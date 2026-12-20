@@ -4,7 +4,7 @@ defmodule Barkpark.Search.PaperTitles do
   import Ecto.Query
 
   alias Barkpark.Content
-  alias Barkpark.Content.{BoundBodyQuery, BoundValues, CallerContext, Envelope}
+  alias Barkpark.Content.{BoundBodyQuery, BoundValues, CallerContext, Document, Envelope}
   alias Barkpark.Content.Papers.ReaderTitle
   alias Barkpark.Content.WriteScope
   alias Barkpark.Repo
@@ -113,7 +113,9 @@ defmodule Barkpark.Search.PaperTitles do
       Envelope.bound_source_readable?(schema, "title", caller, nil) ->
         bound = where(query, ^ReaderTitle.bindings())
         {keys, partial?} = readable_revisions(bound, schema, caller, perspective, limit)
-        saved = ReaderTitle.saved_titles(query)
+        # Scan the tenant, never a query a title predicate already narrowed:
+        # what the capped scan reaches must not depend on a stored title.
+        saved = ReaderTitle.saved_titles(Content.Query.scope_as_id_read(Document, dataset, opts))
         {{:bindings, keys ++ saved.keys}, partial? or saved.partial}
 
       true ->

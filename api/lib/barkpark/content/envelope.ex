@@ -212,21 +212,41 @@ defmodule Barkpark.Content.Envelope do
   # carry. Bound Papers keep the binding checks above.
   defp saved_title(%{"title" => title} = rendered, content, slug, caller)
        when is_binary(title) do
-    saved = ReaderTitle.save_title(content, slug)
-
-    if BoundBodyQuery.privileged?(caller) or is_nil(saved) or title === saved or
-         ReaderTitle.bindings?(content) do
+    if BoundBodyQuery.privileged?(caller) or ReaderTitle.bindings?(content) do
       rendered
     else
-      # The preview title and image alt can copy the stored title too.
-      rendered
-      |> Map.put("title", saved)
-      |> drop_in(~w(preview title))
-      |> drop_in(~w(preview image))
+      title = ReaderTitle.save_title(content, slug) || title
+      rendered |> Map.put("title", title) |> preview_copies(title, content)
     end
   end
 
   defp saved_title(rendered, _content, _slug, _caller), do: rendered
+
+  # The preview title and image alt can copy a stored title, a stale one
+  # too, even after the column is corrected. Keep each copy only when it is
+  # the title readers get, or the alt text of an image in the blocks.
+  defp preview_copies(%{"preview" => %{} = preview} = rendered, title, content) do
+    preview =
+      case preview do
+        %{"title" => copy} when is_binary(copy) and copy != title -> Map.delete(preview, "title")
+        _ -> preview
+      end
+
+    preview =
+      case preview do
+        %{"image" => %{"alt" => alt} = image} when is_binary(alt) ->
+          if alt == title or alt in ReaderTitle.image_alts(content["blocks"]),
+            do: preview,
+            else: Map.put(preview, "image", Map.delete(image, "alt"))
+
+        _ ->
+          preview
+      end
+
+    Map.put(rendered, "preview", preview)
+  end
+
+  defp preview_copies(rendered, _title, _content), do: rendered
 
   # BoundValues rebuilt the HTML and preview description when only bindings
   # changed. A separate body, title and image alt may still copy pinned text.

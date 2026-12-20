@@ -31,22 +31,25 @@ bin/barkpark eval 'Barkpark.OneShot.boot!(); IO.inspect(Barkpark.Content.Papers.
 
 A reviewed one-off `bin/barkpark eval` with the candidate ids, in one transaction:
 
-1. Back up: `CREATE TABLE stale_title_backup_YYYYMMDD AS SELECT id, rev, title, content->'preview' AS preview FROM documents WHERE id = ANY($ids)`.
-2. Per id, `SELECT … FOR UPDATE`. Skip the id unless it still has no bindings,
-   the backup's `rev`, and a column or preview copy that differs from the save rule.
-3. Set `title` to the save-rule title. Set `preview.title` to it and remove
-   `preview.image.alt` when they differ. Resetting only the column would let the
-   envelope serve the preview copies again. Blocks and rev stay as they are.
+1. Per id, `SELECT … FOR UPDATE`, then re-check the candidate evidence under
+   the lock: still no bindings, and a column or preview copy that differs from
+   the save rule and equals a bound revision's title. Otherwise skip the id.
+2. Set `title` to the save-rule title. Set `preview.title` to it and remove
+   `preview.image.alt` when they differ. Blocks stay as they are.
+3. For changed rows only, insert into `stale_title_repair_YYYYMMDD`: id, the
+   before image (`title`, `content->'preview'`, `rev`) and the after image.
 4. Print counts only: updated and skipped.
 
 ## 3. Verify
 
 - Run the audit again: `candidates` is 0.
-- As a reader, `filter[title]=` one old title (read from the backup table, never
+- As a reader, `filter[title]=` one old title (read from the repair table, never
   from logs) finds no Paper. An admin sees the same title as a reader.
 
 ## 4. Roll back
 
-`UPDATE documents d SET title = b.title, content = CASE WHEN b.preview IS NULL THEN d.content - 'preview' ELSE jsonb_set(d.content, '{preview}', b.preview) END FROM stale_title_backup_YYYYMMDD b WHERE d.id = b.id`.
-Readers still get the save-rule title. Drop the backup table after sign-off: it
-holds the old text.
+One transaction. For each repair row, lock the document and restore the before
+image only if its `title`, `preview` and `rev` still equal the after image. Any
+later edit changes them: leave that row and report its id as a conflict. Readers
+still get the save-rule title. Drop the repair table after sign-off: it holds
+the old text.

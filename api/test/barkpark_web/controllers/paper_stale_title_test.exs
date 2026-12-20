@@ -67,6 +67,7 @@ defmodule BarkparkWeb.PaperStaleTitleTest do
 
     %{
       paper: Repo.get!(Document, paper.id),
+      ws: ws,
       scope: scope,
       reader: client(ws, ~w(read)),
       admin: client(ws, ~w(admin)),
@@ -280,5 +281,135 @@ defmodule BarkparkWeb.PaperStaleTitleTest do
     assert ids(ctx.reader, ctx.list <> "&filter[title]=Open%20heading") == [@slug]
     result = get(ctx.reader.(), ctx.list) |> json_response(200)
     assert [%{"title" => "Open heading"}] = result["result"]["documents"]
+  end
+
+  defp labels(content), do: LabelFixtures.with_named_labels(content, @ds, ["coast", "travel"])
+
+  defp heading_block(text), do: %{"id" => "h", "type" => "heading", "level" => 1, "text" => text}
+
+  test "a corrected column does not reopen the stale preview copies", ctx do
+    stale!(ctx.paper.id, "Open heading")
+    result = get(ctx.reader.(), ctx.list) |> json_response(200)
+    assert [%{"title" => "Open heading"}] = result["result"]["documents"]
+    refute Jason.encode!(result) =~ @hidden
+
+    path = ctx.list <> "&filter[content.preview.title]=" <> @hidden
+    response = get(ctx.reader.(), path)
+
+    if response.status == 200,
+      do: assert(ids(ctx.reader, path) == []),
+      else: assert(response.status in [400, 422])
+  end
+
+  test "a non-admin publish review refuses a stale title instead of printing it", ctx do
+    # A legacy base without preview copies, and a clean draft of it.
+    content = Map.delete(ctx.paper.content, "preview")
+
+    {1, _} =
+      Repo.update_all(from(d in Document, where: d.id == ^ctx.paper.id), set: [content: content])
+
+    ctx.paper
+    |> Map.take([:type, :dataset, :dataset_id, :workspace_id, :project_id, :owner_id, :title])
+    |> then(&struct(Document, &1))
+    |> Map.merge(%{
+      doc_id: "drafts." <> @slug,
+      content: content,
+      rev: Content.Writer.generate_rev(),
+      status: "draft"
+    })
+    |> Repo.insert!()
+
+    publisher = client(ctx.ws, ~w(read write publish))
+
+    response =
+      publisher.()
+      |> put_req_header("content-type", "application/json")
+      |> post(
+        "#{ctx.base}/publish-review/#{@ds}",
+        Jason.encode!(%{"id" => @slug, "type" => "paper"})
+      )
+
+    refute response.resp_body =~ @hidden
+    assert response.status == 403
+  end
+
+  test "a restore does not record an imported column", ctx do
+    attrs = %{
+      "doc_id" => "stale-restore",
+      "title" => @hidden,
+      "content" => labels(%{"blocks" => [heading_block("Open heading")]})
+    }
+
+    {:ok, _} = Content.create_document("paper", attrs, @ds, ctx.scope ++ [restore: true])
+
+    [doc] =
+      Repo.all(from(d in Document, where: d.doc_id in ["stale-restore", "drafts.stale-restore"]))
+
+    refute Map.has_key?(doc.content, "title")
+    assert Content.Envelope.render(doc)["title"] == "Open heading"
+  end
+
+  test "a copy starts from the title readers see", ctx do
+    {:ok, copy} = Content.Writer.clone_document(ctx.paper, "paper", @ds, ctx.scope)
+    assert copy.title == "Open heading (copy)"
+    refute copy.title =~ @hidden
+    refute (copy.content["title"] || "") =~ @hidden
+  end
+
+  test "a create with a locked title block keeps the block as its title", ctx do
+    block = %{
+      "id" => "tpl-title",
+      "type" => "heading",
+      "level" => 1,
+      "role" => "title",
+      "locked" => true,
+      "text" => "Block title"
+    }
+
+    attrs = %{
+      "doc_id" => "stale-template",
+      "title" => "Request title",
+      "content" => labels(%{"blocks" => [block]})
+    }
+
+    {:ok, doc} = Content.create_document("paper", attrs, @ds, ctx.scope)
+    assert doc.title == "Block title"
+    refute Map.has_key?(doc.content, "title")
+    assert Content.Envelope.render(doc)["title"] == "Block title"
+  end
+
+  test "clearing a recorded title clears the recorded copy", ctx do
+    attrs = %{"doc_id" => "stale-clear", "title" => "Field notes", "content" => labels(%{})}
+    {:ok, _} = Content.create_document("paper", attrs, @ds, ctx.scope)
+    {:ok, _} = Content.publish_document("stale-clear", "paper", @ds, ctx.scope)
+
+    clear = %{"id" => "stale-clear", "type" => "paper", "unset" => ["title"]}
+    assert {:ok, _} = Content.apply_mutations([%{"patch" => clear}], @ds)
+    draft = Content.get_paper(Content.draft_id("stale-clear"))
+    refute draft.content["title"] == "Field notes"
+    refute Content.Envelope.render(draft)["title"] == "Field notes"
+  end
+
+  test "a second link cannot show whether a guessed title matched", ctx do
+    opts = [published_only: true] ++ ctx.scope
+
+    for column <- [@hidden, "Zorother"] do
+      stale!(ctx.paper.id, column)
+
+      links =
+        for target <- ["Open heading", column], do: %{"type" => "wikilink", "target" => target}
+
+      blocks = [%{"id" => "q", "type" => "paragraph", "content" => links}]
+      result = Papers.resolve_wikilinks_in_blocks(blocks, @ds, opts)
+      refute result["Open heading"], column
+      refute result[column], column
+    end
+  end
+
+  test "a Studio viewer row shows the save-rule title", ctx do
+    {:ok, schema} = Content.Schema.get_schema_for_redaction("paper", @ds, ctx.scope)
+    viewer = Content.CallerContext.anonymous()
+    row = BarkparkWeb.Studio.StudioLive.ViewerClamp.for_viewer(ctx.paper, schema, viewer)
+    assert row.title == "Open heading"
   end
 end

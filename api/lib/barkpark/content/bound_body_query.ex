@@ -57,10 +57,28 @@ defmodule Barkpark.Content.BoundBodyQuery do
     end
   end
 
-  # `preview.title` and `preview.image.alt` can copy a Paper's stored title.
-  # A row whose title the reader cannot see cannot match or sort on them.
-  defp preview_hidden(type, dataset, opts),
-    do: ReaderTitle.hidden(ReaderTitle.policy(type, dataset, opts))
+  # `preview.title` and `preview.image.alt` can copy a Paper's stored title,
+  # a stale one too, even after the column is corrected. A Paper matches or
+  # sorts on its preview only when the reader sees its title and both copies
+  # equal that title. An image's own alt text is withheld here as well.
+  defp preview_hidden(type, dataset, opts) do
+    hidden = ReaderTitle.hidden(ReaderTitle.policy(type, dataset, opts))
+
+    dynamic(
+      [d],
+      ^hidden or
+        (d.type == "paper" and
+           fragment(
+             "coalesce(?->'preview'->>'title', ?) IS DISTINCT FROM ? OR coalesce(?->'preview'->'image'->>'alt', ?) IS DISTINCT FROM ?",
+             d.content,
+             d.title,
+             d.title,
+             d.content,
+             d.title,
+             d.title
+           ))
+    )
+  end
 
   @doc "Body keys that are out of scope are absent from the sort and aggregate input."
   def masked_content(type, dataset, opts, fields) do

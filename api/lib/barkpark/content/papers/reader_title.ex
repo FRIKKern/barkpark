@@ -285,6 +285,34 @@ defmodule Barkpark.Content.Papers.ReaderTitle do
     end
   end
 
+  @doc """
+  The title a Studio viewer sees for a redacted row. `raw` is the stored
+  content and `content` the viewer's redacted copy. A Paper without
+  bindings whose stored title does not follow the save rule gets the
+  save-rule title, derived from what the viewer may read only.
+  """
+  def viewer_title(%{type: "paper"} = doc, raw, content, title, viewer) when is_binary(title) do
+    doc_id = Map.get(doc, :doc_id)
+
+    if BoundBodyQuery.privileged?(viewer) or bindings?(raw) or
+         saved_title?(%{title: title, content: raw, doc_id: doc_id}),
+       do: title,
+       else: save_title(content, doc_id)
+  end
+
+  def viewer_title(_doc, _raw, _content, title, _viewer), do: title
+
+  @doc "Every image `alt` text in a block tree, at any depth."
+  def image_alts(blocks), do: blocks |> alts([]) |> Enum.uniq()
+
+  defp alts(%{} = node, acc) do
+    acc = if is_binary(node["alt"]), do: [node["alt"] | acc], else: acc
+    Enum.reduce(node, acc, fn {_key, value}, acc -> alts(value, acc) end)
+  end
+
+  defp alts(nodes, acc) when is_list(nodes), do: Enum.reduce(nodes, acc, &alts/2)
+  defp alts(_node, acc), do: acc
+
   @doc "Whether a Paper's stored title is the title its save rule derives."
   def saved_title?(%{title: title, content: content, doc_id: doc_id}) when is_binary(title),
     do: title === save_title(content, doc_id)
