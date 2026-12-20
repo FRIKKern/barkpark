@@ -418,8 +418,16 @@ export function hasPendingChanges() {
     const next = Array.isArray(blocks) ? blocks : [];
     this._blocks = deepCloneBlocks(next);
     if (!this._editor) return;
-    const pending = this._editor.storage.bpCode.pending;
-    for (const id of options.discardIds || []) pending.get(id)?.();
+    if (options.discardIds?.length) {
+      // Resolve ids against the live document before ProseMirror reuses any views.
+      const { state, view, storage } = this._editor;
+      const ids = new Set(options.discardIds);
+      state.doc.forEach((node, pos) => {
+        if (node.type.name === "bpCode" && node.attrs.bpId != null && ids.has(node.attrs.bpId)) {
+          storage.bpCode.discardInput.get(view.nodeDOM(pos))?.(node);
+        }
+      });
+    }
     this._programmaticApply = true;
     try {
       this._applyExternalContent(next);

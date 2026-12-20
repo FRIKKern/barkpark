@@ -71,11 +71,7 @@ async function review(t, initial, latest) {
     t.mock.timers.tick(DEBOUNCE_MS);
     t.mock.timers.tick(DEBOUNCE_MS);
   };
-  const acknowledge = async (request, rev) => {
-    request.resolve({ saved: true, request_id: request.payload.request_id, rev });
-    await new Promise(resolve => setImmediate(resolve));
-  };
-  return { first, second, choose: () => button.click(), settle, requests, acknowledge };
+  return { first, second, choose: () => button.click(), settle, requests };
 }
 
 test("Use latest on A resyncs B without discarding B's code input", async t => {
@@ -90,25 +86,6 @@ test("Use latest on A resyncs B without discarding B's code input", async t => {
   assert.deepEqual(requests.map(r => [r.index, r.payload.ops]), [[1, [patch("b", "other edit")]]]);
 });
 
-test("an insertion that reuses B's control sends B's edit synchronously to B", async t => {
-  const b = code("b", "original");
-  const { first, choose, settle, requests, acknowledge } = await review(t,
-    [[b, code("a", "original")]], [[code("new", "inserted"), b, code("a", "accepted")]]);
-  const old = area(first, "b");
-  type(first, "b", "keep");
-  type(first, "a", "discard");
-  choose();
-  assert.equal(area(first, "new"), old, "ProseMirror took over the old textarea");
-  assert.equal(old.value, "inserted");
-  assert.deepEqual(requests.flatMap(r => r.payload.ops), [patch("b", "keep")]);
-  assert.equal(requests[0].payload.if_rev, 2);
-  assert.deepEqual(liveTexts(first), ["inserted", "keep", "accepted"]);
-  await acknowledge(requests[0], 3);
-  assert.deepEqual(first.blocks, [code("new", "inserted"), code("b", "keep"), code("a", "accepted")]);
-  settle();
-  assert.equal(requests.length, 1);
-});
-
 test("Use latest discards typing on A even when A already has the accepted attrs", async t => {
   const { first, choose, settle, requests } = await review(t,
     [[code("a", "original")]], [[code("a", "review"), code("new", "inserted")]]);
@@ -118,23 +95,4 @@ test("Use latest discards typing on A even when A already has the accepted attrs
   assert.deepEqual(requests.map(r => r.payload.ops), []);
   assert.equal(area(first, "a").value, "review");
   assert.deepEqual(liveTexts(first), ["review", "inserted"]);
-});
-
-test("two reused controls keep both edits in Studio's acknowledged save order", async t => {
-  const b = code("b", "before b");
-  const c = code("c", "before c");
-  const { first, choose, requests, acknowledge, settle } = await review(t,
-    [[b, c, code("a", "original")]], [[code("new", "inserted"), b, c, code("a", "accepted")]]);
-  type(first, "b", "edit b");
-  type(first, "c", "edit c");
-  choose();
-  assert.deepEqual(requests.flatMap(r => r.payload.ops), [patch("b", "edit b")]);
-  assert.deepEqual(liveTexts(first), ["inserted", "edit b", "edit c", "accepted"]);
-  await acknowledge(requests[0], 3);
-  assert.deepEqual(requests[1].payload.ops, [patch("c", "edit c")]);
-  assert.equal(requests[1].payload.if_rev, 3);
-  await acknowledge(requests[1], 4);
-  settle();
-  assert.equal(requests.length, 2);
-  assert.deepEqual(first.blocks.map(block => block.value), liveTexts(first));
 });
