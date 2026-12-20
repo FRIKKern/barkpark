@@ -86,6 +86,7 @@ type apiError struct {
 // exit code from the HTTP status. Source: docs/cli/error-exit-table.md.
 var codeExit = map[string]int{
 	"not_found":     exitNotFound,
+	"request_gone":  exitNotFound,
 	"share_expired": exitNotFound, // 410, bucketed as gone/not-found
 	"unauthorized":  exitAuth,
 	"forbidden":     exitAuth,
@@ -148,6 +149,8 @@ var codeExit = map[string]int{
 	// A changeset's own field errors (invalid key/value shape for the
 	// stored JSON) — a validation bucket, not a credential one.
 	"invalid_pref":              exitValidation,
+	"request_mismatch":          exitConflict,
+	"request_retired":           exitConflict,
 	"rev_mismatch":              exitConflict,
 	"paper_exists":              exitConflict,
 	"slug_taken":                exitConflict, // 409, content/papers/slug_owner.ex: another project owns the public slug
@@ -328,6 +331,7 @@ var codeExit = map[string]int{
 	// and the remedy is to fix the id.
 	"unknown_task":   exitNotFound,
 	"rate_limited":   exitRateLimit,
+	"save_capacity":  exitRateLimit,
 	"internal_error": exitServer,
 
 	// ── The API-parity backfill (task-2a774c5536503306) ───────────────────

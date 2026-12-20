@@ -206,6 +206,8 @@ defmodule Barkpark.Content.SchemaRedactionCallSiteTripwireTest do
                               # Envelope.render redacts fieldRevs by it
                               # (task-f4557fe164b3f42a)
                               "barkpark_web/controllers/document_ops_controller.ex:field_revs_schema",
+                              # Check field visibility before issuing or replaying a receipt.
+                              "barkpark/content/document_saves.ex:readable",
                               "barkpark_web/controllers/listen_controller.ex:fetch_schema",
                               "barkpark_web/controllers/tasks_controller.ex:seal_ctx",
                               "barkpark/content/export.ex:fetch_schema",

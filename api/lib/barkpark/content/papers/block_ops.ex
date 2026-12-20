@@ -2587,16 +2587,14 @@ defmodule Barkpark.Content.Papers.BlockOps do
   # document has committed. The loser reads the winner's row and is refused
   # with `{:rev_mismatch, %{actual: <winner's rev>}}`.
   #
-  # The lock is the transaction's FIRST lock and no other path takes this key,
-  # so a waiter never holds a lock someone else needs. A caller that already
+  # Discard and settlement take this same lock first. A caller that already
   # owns a transaction (`apply_document_block_op_once/7` row-locks the base
   # first) keeps its own atomicity and is not re-locked here.
   #
   # Broadcasts and `:after_save` hooks are deferred to after the commit, as in
   # `apply_document_block_op_once/7`.
-  @document_ops_lock_class 0x626F
-
-  defp with_document_ops_lock(doc_id, type, dataset, opts, fun) do
+  @doc false
+  def with_document_ops_lock(doc_id, type, dataset, opts, fun) do
     if Repo.in_transaction?() do
       fun.(opts)
     else
@@ -2605,7 +2603,7 @@ defmodule Barkpark.Content.Papers.BlockOps do
 
       try do
         Repo.transaction(fn ->
-          lock_document_ops!(doc_id, type, dataset)
+          Barkpark.Content.DocumentOpsLock.lock!(doc_id, type, dataset)
 
           case fun.(Keyword.put(opts, :defer_after_save, true)) do
             {:ok, result} -> {result, Writer.take_deferred_after_save()}
@@ -2641,13 +2639,14 @@ defmodule Barkpark.Content.Papers.BlockOps do
   # field save and its body batch go at once after a reconnect). The document moved under
   # the fence: answer as any stale `ifRev` is answered, with the draft's rev, not the
   # changeset error the controller can only call a 422 `invalid_op`.
-  defp draft_forked_under(
-         %Ecto.Changeset{errors: errors} = changeset,
-         doc_id,
-         type,
-         dataset,
-         opts
-       ) do
+  @doc false
+  def draft_forked_under(
+        %Ecto.Changeset{errors: errors} = changeset,
+        doc_id,
+        type,
+        dataset,
+        opts
+      ) do
     with {_, meta} <- Keyword.get(errors, :doc_id),
          :unique <- Keyword.get(meta, :constraint),
          draft_id = DraftId.draft_id(DraftId.published_id(doc_id)),
@@ -2658,18 +2657,12 @@ defmodule Barkpark.Content.Papers.BlockOps do
     end
   end
 
-  defp draft_forked_under(reason, _doc_id, _type, _dataset, _opts), do: reason
+  def draft_forked_under(reason, _doc_id, _type, _dataset, _opts), do: reason
 
   defp finish_document_ops_after_save(nil), do: :ok
 
   defp finish_document_ops_after_save({saved, payload}) do
     _ = Writer.finish_deferred_after_save(saved, payload)
-    :ok
-  end
-
-  defp lock_document_ops!(doc_id, type, dataset) do
-    key = :erlang.crc32("#{dataset}:#{type}:#{DraftId.published_id(doc_id)}") - 2_147_483_648
-    Repo.query!("SELECT pg_advisory_xact_lock($1::int, $2::int)", [@document_ops_lock_class, key])
     :ok
   end
 

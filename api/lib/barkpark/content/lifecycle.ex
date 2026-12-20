@@ -56,6 +56,7 @@ defmodule Barkpark.Content.Lifecycle do
     WriteScope
   }
 
+  alias Barkpark.Content.{DocumentOpsLock, DocumentSaveRequest}
   alias Barkpark.Content.Papers.{BlockOps, SlugOwner}
   alias Barkpark.Content.Validation.ApiPublish
   alias Barkpark.Content.Writer.{CollectionShare, CreateDestination}
@@ -1552,20 +1553,21 @@ defmodule Barkpark.Content.Lifecycle do
       {:ok, draft} ->
         prev_rev = draft.rev
 
-        # Single row — no transaction needed. Rev-fenced: a concurrent write
-        # that bumped the draft since the read surfaces a rev_mismatch (412)
-        # rather than discarding the newer edit; a vanished row resolves to
-        # {:error, :not_found}.
+        # Recheck the revision under the same lock as a late save.
         # The delete and its `mutation_events` row share one boundary (see the
         # unpublish note): a fault on the event insert no longer leaves a
         # discarded draft that no consumer ever hears about.
         result =
           Broadcast.write_atomically(fn ->
+            DocumentOpsLock.lock!(did, type, dataset)
+
             case fenced_delete(draft) do
               {:error, reason} ->
                 {:error, reason}
 
               :ok ->
+                {:ok, _} = DocumentSaveRequest.block_unused!(draft)
+
                 Broadcast.tap_broadcast(
                   {:ok, draft},
                   dataset,
@@ -1673,6 +1675,7 @@ defmodule Barkpark.Content.Lifecycle do
     result =
       Broadcast.with_deferred_queue(fn ->
         Repo.transaction(fn ->
+          DocumentOpsLock.lock!(doc_id, type, dataset)
           {docs, published?} = resolve.()
 
           with [target | _] <- docs,
@@ -1680,6 +1683,7 @@ defmodule Barkpark.Content.Lifecycle do
                {:ok, payload} <- before_delete(target, dataset, opts),
                :ok <- disconnect_for_delete(doc_id, docs, dataset, opts),
                {:ok, _} <- delete_existing(docs, type, dataset, opts) do
+            {:ok, _} = DocumentSaveRequest.block_unused!(target)
             {:deleted, target, payload}
           else
             # A caller may already be in a transaction and accept this miss.
@@ -1784,6 +1788,8 @@ defmodule Barkpark.Content.Lifecycle do
       when suffix != "" and is_binary(expected_rev) and byte_size(expected_rev) > 0 do
     span_write(:delete_exact_draft, opts, fn ->
       Broadcast.write_atomically(fn ->
+        DocumentOpsLock.lock!(doc_id, type, dataset)
+
         with {:ok, doc} <- Content.get_document(doc_id, type, dataset, opts),
              :ok <- exact_delete_revision(doc, expected_rev) do
           payload = %{
@@ -1802,6 +1808,8 @@ defmodule Barkpark.Content.Lifecycle do
               # Keep the caller's checked snapshot all the way to the SQL fence.
               # Rereading here would authorize removal of a newer human edit.
               with :ok <- fenced_delete(doc) do
+                {:ok, _} = DocumentSaveRequest.block_unused!(doc)
+
                 result =
                   Broadcast.tap_broadcast(
                     {:ok, doc},

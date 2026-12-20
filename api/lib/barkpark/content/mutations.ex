@@ -315,6 +315,7 @@ defmodule Barkpark.Content.Mutations do
           Repo.transaction(fn ->
             Barkpark.Content.BatchFault.before_write!()
 
+            :ok = Barkpark.Content.DocumentOpsLock.lock_batch!(mutations, dataset, opts)
             :ok = CreateDestination.lock_batch_destinations!(mutations, dataset, opts)
 
             :ok = serialize_unscoped_batch(opts)

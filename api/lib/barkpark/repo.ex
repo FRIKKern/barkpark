@@ -107,6 +107,26 @@ defmodule Barkpark.Repo do
     :ok
   end
 
+  @doc """
+  Roll back a refused write and its after-commit callbacks while keeping the
+  outer transaction alive to record the refusal. Exceptions still abort it.
+  """
+  def write_savepoint(fun) do
+    key = {__MODULE__, :after_commit, get_dynamic_repo()}
+    callbacks = Process.get(key)
+    query!("SAVEPOINT document_write")
+
+    result = fun.()
+
+    if match?({:error, _}, result) do
+      query!("ROLLBACK TO SAVEPOINT document_write")
+      Process.put(key, callbacks)
+    end
+
+    query!("RELEASE SAVEPOINT document_write")
+    result
+  end
+
   # Ecto's transaction/2 delegates here, including transactions using Multi.
   # Nested calls join the outer transaction and share its callback queue.
   def transact(fun_or_multi, opts) do
@@ -231,7 +251,7 @@ defmodule Barkpark.Repo do
   `Barkpark.Content.Codelists.register/3` died with
 
       ** (Postgrex.Error) ERROR 57014 (query_canceled) canceling statement due to statement timeout
-        (barkpark 0.1.0) lib/barkpark/repo.ex:160: Barkpark.Repo.set_local_statement_timeout!/1
+        (barkpark 0.1.0) Barkpark.Repo.set_local_statement_timeout!/1
 
   — the raise is at the `SET LOCAL` line, not at the ~3,000-row INSERT the lift
   exists to protect. No SQL path is exempt from `statement_timeout` (a plain

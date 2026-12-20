@@ -4,6 +4,14 @@ defmodule Barkpark.IdempotencyTest do
   alias Barkpark.Idempotency
   alias Barkpark.Repo.IdempotencyStore.Key
 
+  test "save receipts and existing claims use the same canonical bytes" do
+    params = %{"z" => [1, %{"a" => 2}], "a" => nil}
+    bytes = ~s({"m":[["a",null],["z",[1,{"m":[["a",2]]}]]]})
+    expected = "v1:" <> Base.encode16(:crypto.hash(:sha256, bytes), case: :lower)
+    assert Idempotency.bound_scope("v1", params) == expected
+    assert Barkpark.Content.RequestDigest.bound_scope("v1", params) == expected
+  end
+
   describe "hash_key/4" do
     test "is deterministic for same inputs" do
       a = Idempotency.hash_key("k1", "tok", "POST", "/v1/data/mutate/production")

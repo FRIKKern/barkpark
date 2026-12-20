@@ -58,6 +58,9 @@ defmodule BarkparkWeb.DocumentOpsController do
 
   import BarkparkWeb.ScopeHelpers, only: [scope_opts: 1]
 
+  def apply_op(conn, params) when is_map_key(params, "requestId") or is_map_key(params, "save"),
+    do: BarkparkWeb.DocumentSaveController.write(conn)
+
   def apply_op(conn, %{"dataset" => dataset, "type" => type, "doc_id" => doc_id} = params) do
     body = op_body(params)
     if_rev = params["ifRev"]
@@ -107,6 +110,10 @@ defmodule BarkparkWeb.DocumentOpsController do
 
   defp valid_op?(op), do: is_map(op) and is_binary(op["op"])
   defp valid_ops?(ops), do: is_list(ops) and ops != [] and Enum.all?(ops, &valid_op?/1)
+
+  def apply_field_ops(conn, params)
+      when is_map_key(params, "requestId") or is_map_key(params, "save"),
+      do: BarkparkWeb.DocumentSaveController.write(conn)
 
   def apply_field_ops(
         conn,
