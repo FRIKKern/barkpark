@@ -243,6 +243,10 @@ answer becomes the image's `src`, and `alt` / `width` when given; an insert and 
 pick are one undo step. The `src` goes through the reader's URL allowlist (`safeUrl`:
 http(s), mailto, tel, relative, `#`); one it refuses (`javascript:`, `data:`,
 protocol-relative), a blank `src`, `null` or a throw leaves the image as it was.
+The picker follows the image ID, including a verified provisional ID through
+its first stamp. Without a stable ID the canvas shows a message and skips the
+picker. Switching seeds, editing the image, accepting its server value or
+opening another picker for it invalidates the earlier answer.
 
 `wikilinkResolve` (1.17.0) answers `{ title?, missing? }` for a document link's target. It
 is asked once per `docId` in the run (and for each link added later), and the canvas keeps

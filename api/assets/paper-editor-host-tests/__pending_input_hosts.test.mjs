@@ -281,3 +281,166 @@ for (const revert of [false, true]) test("flush behind refusal never retries / r
   assert.equal(canvas.resendPendingOps(), true);
   assert.deepEqual(sent[1].ops, sent[0].ops);
 });
+
+const picture = (src, key = id) => ({ id: key, type: "image", src });
+for (const race of ["reset", "discard", "new edit", "insert before", "unidentified"]) {
+  test("late image picker / " + race, async t => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const { canvas, sent } = mount(t, [picture("/before.png", race === "unidentified" ? null : id)]);
+    const editor = canvas._editor;
+    const insert = () => editor.view.dispatch(editor.state.tr.insert(0, editor.schema.nodes.bpImage.create()));
+    if (race === "insert before") insert();
+    if (race === "discard") type(canvas.querySelector(".bp-canvas-image-alt"), "mine");
+    let finish;
+    canvas.mediaPicker = () => new Promise(resolve => { finish = resolve; });
+    const result = canvas._pickImageAt(0);
+    const remote = [picture("/remote.png")];
+    if (race === "reset") canvas.blocks = remote;
+    if (race === "discard") assert.equal(canvas.resolveConflictWithServerBlocksV2(remote, {
+      discardIds: [id], token: canvas.pendingInputScope().token,
+    }), true);
+    if (race === "new edit") type(canvas.querySelector(".bp-canvas-image-src"), "/new.png");
+    if (race === "insert before") insert();
+    finish?.({ src: "/late.png" });
+    const applied = await result;
+    canvas.flushPendingChanges();
+    t.mock.timers.tick(900);
+    const blocks = canvas.recoverySnapshot().blocks;
+    if (race === "insert before") {
+      assert.notEqual(blocks[0].src, "/late.png");
+      assert.equal(blocks[1].src, "/late.png");
+      assert.equal(sent[0].ops.find(op => op.block?.src === "/late.png")?.block.id, blocks[1].id);
+      return;
+    }
+    assert.equal(applied, false);
+    if (race === "unidentified") {
+      assert.equal(finish, undefined);
+      assert.match(canvas.querySelector('[role="status"]')?.textContent, /image/i);
+    } else {
+      assert.equal(blocks[0].src, race === "new edit" ? "/new.png" : "/remote.png");
+    }
+    assert.ok(!JSON.stringify(sent).includes("/late.png"));
+  });
+}
+
+for (const kind of ["section", "expandable"]) {
+  for (const choice of ["accept", "diverge", "deleted"]) {
+    test("nested replacement / " + kind + " / " + choice, t => {
+      t.mock.timers.enable({ apis: ["setTimeout"] });
+      const key = kind === "section" ? "blocks" : "children";
+      const group = (...children) => ({ type: kind, id: "parent", [key]: children });
+      const b = { ...code("untouched"), id: "b" };
+      const { canvas, sent } = mount(t, [group(code("original"), b)]);
+      const editor = canvas._editor;
+      type(area(canvas), "local");
+      const latest = [choice === "deleted" ? group(b) : group(code("remote"), b)];
+      if (choice !== "diverge") {
+        assert.equal(canvas.flushPendingChanges(), true);
+        assert.equal(sent[0].ops[0].id, id);
+        canvas.acknowledgeOps(sent[0].seq, false);
+      }
+      const child = editor.schema.nodeFromJSON(canvas._rt([{ ...code("inserted"), id: "c" }]).content[0]);
+      editor.view.dispatch(editor.state.tr.insert(editor.state.doc.firstChild.nodeSize - 1, child));
+      if (choice === "diverge") {
+        canvas.applyServerBlocks(latest);
+        assert.equal(canvas.flushPendingChanges(), true);
+        assert.deepEqual(sent[0].conflictBlocks, latest);
+        return;
+      }
+      assert.equal(canvas.resolveConflictWithServerBlocksV2(latest, {
+        discardIds: [id], token: canvas.pendingInputScope().token,
+      }), true);
+      assert.equal(sent.length, 2);
+      const [op] = sent[1].ops;
+      assert.equal(op.op, "replace-block");
+      const values = choice === "deleted" ? ["untouched", "inserted"] : ["remote", "untouched", "inserted"];
+      assert.deepEqual(op.block[key].map(c => c.value), values);
+      assert.deepEqual(canvas.recoverySnapshot().blocks[0][key].map(c => c.value), values);
+      assert.equal(sent[1].conflictBlocks, undefined);
+    });
+  }
+}
+
+test("focused live prose deletion keeps the authored base for review", t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const sibling = paragraph("other", "other");
+  const { canvas, sent } = mount(t, [paragraph(id, "before"), sibling]);
+  canvas.liveRemote = true;
+  const editor = canvas._editor;
+  editor.view.focus();
+  assert.equal(editor.isFocused, true);
+  editor.view.dispatch(editor.state.tr.insertText("draft ", 1));
+  canvas.applyServerBlocks([sibling]);
+  assert.equal(canvas.flushPendingChanges(), true);
+  assert.deepEqual(sent[0].ops.map(op => [op.op, op.id]), [["patch-block", id]]);
+  assert.deepEqual(sent[0].conflictBlocks, [sibling]);
+  assert.equal(canvas.recoverySnapshot().blocks[0].content[0].value, "draft before");
+  assert.equal(canvas.flushPendingChanges(), false);
+  assert.equal(sent.length, 1);
+});
+
+test("revocation during code IME retains the commit until re-enabled", t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { canvas, sent } = mount(t, [code("before")]);
+  const input = area(canvas);
+  event(input, "compositionstart");
+  type(input, "candidate");
+  canvas.setAttribute("editable", "false");
+  event(input, "compositionend");
+  t.mock.timers.tick(900);
+  assert.equal(canvas.hasPendingChanges(), true);
+  assert.equal(canvas.flushPendingChanges(), false);
+  assert.equal(sent.length, 0);
+  const snapshot = canvas.recoverySnapshot();
+  assert.equal(snapshot.raw_input?.[0]?.candidate ?? snapshot.blocks[0].value, "candidate");
+  canvas.setAttribute("editable", "true");
+  assert.deepEqual(sent.map(e => e.ops), [[{ op: "patch-block", id, patch: { value: "candidate" } }]]);
+  assert.equal(canvas.acknowledgeOps(sent[0].seq, true), true);
+  t.mock.timers.tick(900);
+  assert.equal(sent.length, 1);
+  assert.equal(canvas.hasPendingChanges(), false);
+});
+
+test("a provisional picker follows its first stamp and ignores a later picker on the same ID", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { canvas, sent } = mount(t, [paragraph("p", "sibling")]);
+  const editor = canvas._editor;
+  const picks = [];
+  canvas.mediaPicker = () => new Promise(resolve => picks.push(resolve));
+  editor.view.dispatch(editor.state.tr.insert(0, editor.schema.nodes.bpImage.create()));
+  const pending = canvas._pickImageAt(0);
+  assert.equal(canvas.flushPendingChanges(), true);
+  const stamp = editor.state.doc.firstChild.attrs.bpId;
+  assert.ok(stamp);
+  assert.equal(canvas.acknowledgeOps(sent[0].seq, true), true);
+  picks.shift()({ src: "/first.png" });
+  assert.equal(await pending, true);
+  const superseded = canvas._pickImageAt(0);
+  const current = canvas._pickImageAt(0);
+  picks.shift()({ src: "/stale.png" });
+  assert.equal(await superseded, false);
+  picks.shift()({ src: "/latest.png" });
+  assert.equal(await current, true);
+  assert.equal(canvas.flushPendingChanges(), true);
+  assert.deepEqual(sent[1].ops.map(op => [op.id, op.patch.src]), [[stamp, "/latest.png"]]);
+});
+
+test("an image choice invalidates its picker even when accepted attributes are identical", async t => {
+  const original = picture("/same.png");
+  const { canvas, sent } = mount(t, [original]);
+  type(canvas.querySelector(".bp-canvas-image-alt"), "local");
+  canvas.flushPendingChanges();
+  canvas.acknowledgeOps(sent[0].seq, false);
+  const accepted = canvas.recoverySnapshot().blocks;
+  let finish;
+  canvas.mediaPicker = () => new Promise(resolve => { finish = resolve; });
+  const pending = canvas._pickImageAt(0);
+  assert.equal(canvas.resolveConflictWithServerBlocksV2(accepted, {
+    discardIds: [id], token: canvas.pendingInputScope().token,
+  }), true);
+  finish({ src: "/stale.png" });
+  assert.equal(await pending, false);
+  assert.equal(canvas.flushPendingChanges(), false);
+  assert.equal(sent.length, 1);
+  assert.deepEqual(canvas.recoverySnapshot().blocks, accepted);
+});

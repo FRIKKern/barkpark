@@ -98,18 +98,10 @@ function connectedCallback() {
   };
   this._onCompEnd = event => {
     if (input.composing && input.compositionTargets.has(event.target)) {
-      const { id, draft } = input.composing;
       input.compositionTargets.delete(event.target);
-      input.composing = null;
-      if (draft) {
-        const doc = this._editor.state.doc;
-        doc.descendants((node, pos) => {
-          if (node === draft.node || (id != null && node.attrs.bpId === id && node.type === draft.node.type)) {
-            input.capture(node, pos, draft.patch, draft.raw);
-            return false;
-          }
-        });
-      }
+      input.composing.active = false;
+      input.composing.ended = true;
+      input.commitComposition();
     } else if (event.target === this._editor?.view.dom) this._afterComposition();
   };
   this._mount.addEventListener("compositionstart", this._onCompStart, true);

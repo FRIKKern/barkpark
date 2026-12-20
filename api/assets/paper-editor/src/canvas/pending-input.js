@@ -50,6 +50,7 @@ export class PendingInput {
     this.seed = Object.freeze({});
     this.entries = new Map();
     this.provisional = new Map();
+    this.imagePicks = new Map();
     this.version = 0;
     this.tokens = new WeakMap();
     this.retained = null;
@@ -87,6 +88,7 @@ export class PendingInput {
   }
 
   entry(id, node) {
+    this.imagePicks.delete(id);
     let entry = this.entries.get(id);
     if (!entry) {
       const host = this.host;
@@ -114,6 +116,25 @@ export class PendingInput {
     }
   }
 
+  commitComposition() {
+    const composition = this.composing;
+    if (!composition?.ended || !this.host._editable) return;
+    const { id, draft } = composition;
+    if (!draft) {
+      this.composing = null;
+      return;
+    }
+    const doc = this.host._editor.state.doc;
+    let target;
+    doc.descendants((node, pos) => {
+      if (node === draft.node || (id != null && node.attrs.bpId === id && node.type === draft.node.type)) {
+        target = { node, pos };
+        return false;
+      }
+    });
+    if (target && this.capture(target.node, target.pos, draft.patch, draft.raw)) this.composing = null;
+  }
+
   capture(node, pos, patch, raw) {
     const host = this.host;
     const editor = host._editor;
@@ -132,8 +153,9 @@ export class PendingInput {
         const tr = editor.state.tr;
         for (const [key, value] of Object.entries(patch)) tr.setNodeAttribute(pos, key, value);
         editor.view.dispatch(tr);
+        if (!editor.state.doc.eq(tr.doc)) return false;
       }
-      return;
+      return true;
     }
     const entry = this.entry(id, node);
     entry.attrs ||= {};
@@ -149,6 +171,7 @@ export class PendingInput {
     if (!Object.keys(entry.attrs).length) delete entry.attrs;
     this.prune(entry);
     host._scheduleEmit();
+    return true;
   }
 
   // Preserve provisional identities across mapped transactions. Duplicate
@@ -429,6 +452,29 @@ function placeAfterSurvivingSibling(target, order, block) {
   target.unshift(block);
 }
 
+// A structural edit sends the entire container. Apply reviewed child choices
+// to both sides of the local diff before merging so a replacement cannot
+// carry the refused value, or mistake the accepted change for a new conflict.
+function acceptChildren(block, server, discard) {
+  const children = childrenOf(block);
+  if (!children || !discard.size) return block;
+  const remote = childrenOf(server) || [];
+  const latest = byId(remote);
+  const result = [];
+  for (const child of children) {
+    const next = latest.get(child.id);
+    if (!discard.has(child.id)) result.push(acceptChildren(child, next, discard));
+    else if (next) result.push(next);
+  }
+  for (const next of remote) {
+    if (discard.has(next.id) && !result.some(child => child.id === next.id)) {
+      placeAfterSurvivingSibling(result, remote, next);
+    }
+  }
+  const key = block.type === "section" ? "blocks" : expandableBody(block).key;
+  return { ...block, [key]: result };
+}
+
 // Plan both the visible run and its diff baseline. A missing or retyped
 // target remains a patch against the authored block, never an insertion.
 export function reconcileInput(host, remote, discard = new Set()) {
@@ -451,14 +497,12 @@ export function reconcileInput(host, remote, discard = new Set()) {
     roots.add(root ?? id);
   }
   for (const id of roots) {
-    const old = prior.get(id), next = latest.get(id);
-    let mine = edited.get(id);
-    if (childrenOf(mine) && childrenOf(old)) {
-      const children = byId(childrenOf(old));
-      const blocks = childrenOf(mine).map(child => discard.has(child.id) ? children.get(child.id) : child);
-      if (blocks.includes(undefined)) return null;
+    const next = latest.get(id);
+    const old = acceptChildren(prior.get(id), next, discard);
+    let mine = acceptChildren(edited.get(id), next, discard);
+    if (discard.has(id) && childrenOf(mine) && childrenOf(old)) {
       const key = mine.type === "section" ? "blocks" : expandableBody(mine).key;
-      mine = { ...(discard.has(id) ? old : mine), [key]: blocks };
+      mine = { ...old, [key]: childrenOf(mine) };
     }
     const i = baseline.findIndex(block => block.id === id);
     if (!old) {
@@ -492,7 +536,7 @@ export function reconcileInput(host, remote, discard = new Set()) {
     const [moved] = visible.splice(index, 1);
     placeAfterSurvivingSibling(visible, local, moved);
   }
-  return { baseline, visible, held, survivors };
+  return { baseline, visible, held, survivors, discard };
 }
 
 export function installInput(host, remote, plan, choice = false) {
@@ -535,6 +579,9 @@ export function installInput(host, remote, plan, choice = false) {
     pending.failed = pending.unread = false;
     pending.composing = null;
     pending.provisional.clear();
+    if (plan.discard) {
+      for (const id of plan.discard) pending.imagePicks.delete(id);
+    } else pending.imagePicks.clear();
   }
   host._debounceBaselineBlocks = survivors.size ? host._blocks : null;
   host._emitCache = null;

@@ -385,27 +385,40 @@ class BpPaperCanvas extends HTMLElement {
     if (typeof picker !== "function" || !editor || editor.isDestroyed || !this._editable) return false;
     const node = editor.state.doc.nodeAt(pos);
     if (!node || node.type.name !== "bpImage") return false;
-    const id = node.attrs.bpId;
+    const pending = this._pendingInput;
+    const seed = pending.seed;
+    const imageId = n => pending.provisional.get(n)?.id ?? n.attrs.bpId;
+    const id = imageId(node);
+    if (!id || pending.ambiguous) {
+      this._showFigureConstraint("This image has no stable ID yet. Try again after saving.");
+      return false;
+    }
+    const generation = ++pending.version;
+    pending.imagePicks.set(id, generation);
     let picked = null;
     try {
       picked = await picker({ kind: node.attrs.src ? "replace" : "insert", current: node.attrs.src ? { src: node.attrs.src, alt: node.attrs.alt || null } : null });
+      if (this._editor !== editor || editor.isDestroyed || !this._editable ||
+          pending.seed !== seed || pending.imagePicks.get(id) !== generation) return false;
     } catch (_e) {
       return false;
+    } finally {
+      if (pending.seed === seed && pending.imagePicks.get(id) === generation) pending.imagePicks.delete(id);
     }
-    if (this._editor !== editor || editor.isDestroyed || !picked || typeof picked.src !== "string") return false;
+    if (!picked || typeof picked.src !== "string") return false;
     // The image node paints src through the reader's allowlist (safeUrl): a src it would
     // refuse (javascript:, data:, protocol-relative) is not stored at all.
     const src = safeUrl(picked.src.trim());
     if (src === "#" || src.trim() === "") return false;
-    // The image may have moved meanwhile: find it again, by id when it has one.
-    let at = null;
+    // Follow the verified provisional ID through its first stamp or a move.
+    const matches = [];
     editor.state.doc.descendants((n, p) => {
-      if (at != null) return false;
-      if (n.type.name === "bpImage" && (id ? n.attrs.bpId === id : p === pos)) at = p;
-      return true;
+      if (n.type.name === "bpImage" && imageId(n) === id) matches.push(p);
     });
-    const cur = at != null ? editor.state.doc.nodeAt(at) : null;
-    if (!cur) return false;
+    if (pending.ambiguous || matches.length !== 1) return false;
+    const at = matches[0];
+    const cur = editor.state.doc.nodeAt(at);
+    if (cur.attrs.src !== node.attrs.src || cur.attrs.alt !== node.attrs.alt) return false;
     const attrs = { ...cur.attrs, src, uploadError: null };
     if (typeof picked.alt === "string") attrs.alt = picked.alt;
     if (Number.isFinite(picked.width) && picked.width >= 16) attrs.width = Math.round(picked.width);

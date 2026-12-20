@@ -388,11 +388,15 @@ function _takeServerBlocks(remote) {
 function _mergePendingServerBlocks() {
   if (!this._canMergeRemote()) return false;
   const pending = this._pendingInput;
-  if (pending.entries.size && !this._awaitingOwnEchoes.length && !pending.held &&
-      !this._editor.isFocused) {
+  if (pending.entries.size && !pending.held) {
     const remote = this._pendingServerBlocks;
-    const plan = reconcileInput(this, remote);
-    if (plan) return installInput(this, remote, plan);
+    const deleted = [...pending.entries.values()].some(entry =>
+      entry.node && entry.base && !remote.some(block => block.id === entry.id));
+    if (deleted || (!this._awaitingOwnEchoes.length && !this._editor.isFocused)) {
+      if (this._awaitingOwnEchoes.length) return false;
+      const plan = reconcileInput(this, remote);
+      return plan != null && installInput(this, remote, plan);
+    }
   }
   const held = this._mergeRemote(this._pendingServerBlocks);
   if (held === null) return false;
@@ -450,7 +454,7 @@ function _mergeRemote(remote) {
         ? b !== -1
         : !same(remoteNodes[r], json) && (b === -1 || !same(remoteNodes[r], baseNodes[b]));
       if (remoteChanged) held.push({ id, remote: r === -1 ? null : remote[r], unsaved });
-      const baseline = unsaved ? (b !== -1 && r !== -1 ? base[b] : null) : base[b];
+      const baseline = b === -1 ? null : base[b];
       return { kind: "keep", i, r, baseline };
     }
     if (r === -1) {

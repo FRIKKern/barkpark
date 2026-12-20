@@ -6,18 +6,28 @@ import { canonicalJSON } from "./projection-json.js";
 // different remote value or remove a remotely changed block. The host owns review.
 export function hasOverlappingOps(ops, baseline, remote) {
   if (!Array.isArray(remote)) return false;
-  const index = blocks => new Map(blocks.flatMap(block =>
-    block.type === "section" || block.type === "expandable"
-      ? [block, ...(block.children || block.blocks || [])] : [block]
-  ).map(block => [block.id, block]));
+  const index = blocks => {
+    const result = new Map();
+    const visit = block => {
+      result.set(block.id, block);
+      if (block.type === "section" || block.type === "expandable") {
+        (block.children || block.blocks || []).forEach(visit);
+      }
+    };
+    blocks.forEach(visit);
+    return result;
+  };
   const beforeById = index(baseline);
   const remoteById = index(remote);
   return ops.some((op) => {
-    if (op.op !== "patch-block" && op.op !== "remove-block") return false;
+    if (!["patch-block", "remove-block", "replace-block"].includes(op.op)) return false;
     const before = beforeById.get(op.id);
     const latest = remoteById.get(op.id);
     if (!before) return false;
-    if (!latest) return op.op === "patch-block";
+    if (!latest) return op.op !== "remove-block";
+    if (op.op === "replace-block") {
+      return canonicalJSON(before) !== canonicalJSON(latest) && canonicalJSON(op.block) !== canonicalJSON(latest);
+    }
     if (op.op === "remove-block") return canonicalJSON(before) !== canonicalJSON(latest);
     if (before.type !== latest.type) return true;
     return Object.entries(op.patch || {}).some(([key, value]) =>

@@ -185,7 +185,10 @@ function attributeChangedCallback(name, _old, val) {
       this._debounceTimer = this._compEndTimer = null;
     }
     this._editor.setEditable(this._editable, false);
-    if (this._editable && _old === "false") this.flushPendingChanges();
+    if (this._editable && _old === "false") {
+      this._pendingInput.commitComposition();
+      this.flushPendingChanges();
+    }
   }
 }
 

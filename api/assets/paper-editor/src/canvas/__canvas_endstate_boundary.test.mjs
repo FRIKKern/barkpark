@@ -18,7 +18,7 @@ const DEFINITIONS = [
   {"key":"static:get:observedAttributes","owner":"canvas-lifecycle.js","exportSymbol":"getObservedAttributes","static":true,"kind":"get","name":"observedAttributes","async":false,"runtimeLength":0,"header":"static get observedAttributes() ","bodySha256":"b77e5fa141bd13efdc340fb4dc85de84dac68fc55844bb590fa1c8f6c92aadfd","wrapper":"  static get observedAttributes() { return lifecycleMethods.getObservedAttributes.call(this, ...arguments); }","wrapperSha256":"1cfc6eb3f1b2cc79e19dffe227dda20745a468115a2d7196090a1f0b42e7f80f"},
   {"key":"instance:constructor:constructor","owner":"canvas-lifecycle.js","exportSymbol":"initialize","static":false,"kind":"constructor","name":"constructor","async":false,"runtimeLength":0,"header":"constructor() ","bodySha256":"5d3841a9c91e62883215640eeb68ccc767b184fc26d232afd36cc46f70e81af8","wrapper":"  constructor() { super(); lifecycleMethods.initialize.call(this); }","wrapperSha256":"c91b6b54ac8c0b3bcc000a891cb9cc62037b61520b9ce31c2b69c0a8ae332871"},
   {"key":"instance:method:connectedCallback","owner":"canvas-mount.js","exportSymbol":"connectedCallback","static":false,"kind":"method","name":"connectedCallback","async":false,"runtimeLength":0,"header":"connectedCallback() ","bodySha256":"5d078e837c3d62ebbfdb34cb222f63c83471f8032085800037048227f11e02fb","wrapper":"  connectedCallback() { return mountMethods.connectedCallback.call(this, ...arguments); }","wrapperSha256":"698854014c0d1c62e190f62fec92920e9f123f50a7758fb64d63bd2927c65c25"},
-  {"key":"instance:method:attributeChangedCallback","owner":"canvas-lifecycle.js","exportSymbol":"attributeChangedCallback","static":false,"kind":"method","name":"attributeChangedCallback","async":false,"runtimeLength":3,"header":"attributeChangedCallback(name, _old, val) ","bodySha256":"1c141c9495f33721afeed68eb94e811d951c19155906d7694f85e054480bb15c","wrapper":"  attributeChangedCallback(name, _old, val) {\n    return lifecycleMethods.attributeChangedCallback.call(this, ...arguments);\n  }","wrapperSha256":"db7c9288e77a230b8137fb507dc841442063ddaba61fe36928cd9082cfaad19b"},
+  {"key":"instance:method:attributeChangedCallback","owner":"canvas-lifecycle.js","exportSymbol":"attributeChangedCallback","static":false,"kind":"method","name":"attributeChangedCallback","async":false,"runtimeLength":3,"header":"attributeChangedCallback(name, _old, val) ","bodySha256":"922bbe51d1893d33205f674f14edfcb582529b4c722ad1272120a1b7254ffa3b","wrapper":"  attributeChangedCallback(name, _old, val) {\n    return lifecycleMethods.attributeChangedCallback.call(this, ...arguments);\n  }","wrapperSha256":"db7c9288e77a230b8137fb507dc841442063ddaba61fe36928cd9082cfaad19b"},
   {"key":"instance:method:disconnectedCallback","owner":"canvas-lifecycle.js","exportSymbol":"disconnectedCallback","static":false,"kind":"method","name":"disconnectedCallback","async":false,"runtimeLength":0,"header":"disconnectedCallback() ","bodySha256":"234907123ad417d868d93ee9d0109bd7b7e9b38b93f96fabd739c62d343c0b2e","wrapper":"  disconnectedCallback() { return lifecycleMethods.disconnectedCallback.call(this, ...arguments); }","wrapperSha256":"6019c5c71fe15b67c8850eaa63f57d8ae9c4af6fb1ad1be8392a6e7bed1d600c"},
   {"key":"instance:method:captureResumeFocus","owner":"canvas-focus.js","exportSymbol":"captureResumeFocus","static":false,"kind":"method","name":"captureResumeFocus","async":false,"runtimeLength":0,"header":"captureResumeFocus() ","bodySha256":"0fe6b7439898339147e3c1c873246bcd5b360c7f5e0d48d8c4f67e6a7efcf9f1","wrapper":"  captureResumeFocus() { return focusMethods.captureResumeFocus.call(this, ...arguments); }","wrapperSha256":"8caa1de9c209ab83771678f66c4aeabbb0929df99e2a2a56444f4bf59b3b414c"},
   {"key":"instance:method:restoreResumeFocus","owner":"canvas-focus.js","exportSymbol":"restoreResumeFocus","static":false,"kind":"method","name":"restoreResumeFocus","async":false,"runtimeLength":0,"header":"restoreResumeFocus() ","bodySha256":"470c9a84a0043c803c8f93b6a75cb9463ec217c10b343bc19d498f3768c7f0b4","wrapper":"  restoreResumeFocus() { return focusMethods.restoreResumeFocus.call(this, ...arguments); }","wrapperSha256":"8ebbcbf06288bfae4fc453f886a78399f071af3ee98c6f219d1daa062682f3ff"},
@@ -109,7 +109,7 @@ const DEFINITIONS = [
   {"key":"instance:set:mediaUploader","owner":"index.js","exportSymbol":null,"static":false,"kind":"set","name":"mediaUploader","async":false,"runtimeLength":1,"header":"set mediaUploader(fn) ","bodySha256":"a41e58bae4b58151217234a9c5618bc14ce3c5df453989e2a2f31500cb2ca43c","wrapper":null,"wrapperSha256":null},
   {"key":"instance:set:mediaPicker","owner":"index.js","exportSymbol":null,"static":false,"kind":"set","name":"mediaPicker","async":false,"runtimeLength":1,"header":"set mediaPicker(fn) ","bodySha256":"9cf75f3f1b8a9586246f9d1e638da197f3cb67768bc56e5e0e3b042a209be06f","wrapper":null,"wrapperSha256":null},
   {"key":"instance:get:mediaPicker","owner":"index.js","exportSymbol":null,"static":false,"kind":"get","name":"mediaPicker","async":false,"runtimeLength":0,"header":"get mediaPicker() ","bodySha256":"9de7d719adb239cdffdc69aa03e8fd31a480ead5ab3a528bed95ef07e7cd4518","wrapper":null,"wrapperSha256":null},
-  {"key":"instance:method:_pickImageAt","owner":"index.js","exportSymbol":null,"static":false,"kind":"method","name":"_pickImageAt","async":true,"runtimeLength":1,"header":"async _pickImageAt(pos) ","bodySha256":"e54c37484e049ed8c3fdea147cee0f5afb37a60a81c39043fa3624f317a1a458","wrapper":null,"wrapperSha256":null},
+  {"key":"instance:method:_pickImageAt","owner":"index.js","exportSymbol":null,"static":false,"kind":"method","name":"_pickImageAt","async":true,"runtimeLength":1,"header":"async _pickImageAt(pos) ","bodySha256":"d59b34606a85c3ca1e8bb3f50905afd4187961a151378382ca54f670e1528ff8","wrapper":null,"wrapperSha256":null},
   {"key":"instance:method:_pickInsertedImage","owner":"index.js","exportSymbol":null,"static":false,"kind":"method","name":"_pickInsertedImage","async":false,"runtimeLength":0,"header":"_pickInsertedImage() ","bodySha256":"23bb44a81d0405c597f6941aa2d9914e32f86f7ab15da7dda219dd9b2285ae58","wrapper":null,"wrapperSha256":null},
   {"key":"instance:get:mediaUploader","owner":"index.js","exportSymbol":null,"static":false,"kind":"get","name":"mediaUploader","async":false,"runtimeLength":0,"header":"get mediaUploader() ","bodySha256":"d43e3791fef9e4761bea3a6b68b18d54fdbfd7b66a27199bec965971e056bfaa","wrapper":null,"wrapperSha256":null},
   {"key":"instance:method:_pasteHTMLTables","owner":"index.js","exportSymbol":null,"static":false,"kind":"method","name":"_pasteHTMLTables","async":false,"runtimeLength":2,"header":"_pasteHTMLTables(view, event) ","bodySha256":"814867493f96740549feb51535d5cd207328afe45635b80cdee80f1f86542ba1","wrapper":null,"wrapperSha256":null},
@@ -196,9 +196,9 @@ const DEFINITIONS = [
   {"key":"instance:method:_topLevelPos","owner":"canvas-focus.js","exportSymbol":"_topLevelPos","static":false,"kind":"method","name":"_topLevelPos","async":false,"runtimeLength":1,"header":"_topLevelPos(id) ","bodySha256":"07c66e7c1ef86dc54066afca34de070dc827a0b358fe4f962294ff9b3f46ee06","wrapper":"  _topLevelPos(id) { return focusMethods._topLevelPos.call(this, ...arguments); }","wrapperSha256":"a5c465c070f1d2b7210e7070e52f8d7e5d2b677be2023e4eaeeada3eefd93ad6"},
   {"key":"instance:method:_consumePendingFocus","owner":"canvas-focus.js","exportSymbol":"_consumePendingFocus","static":false,"kind":"method","name":"_consumePendingFocus","async":false,"runtimeLength":0,"header":"_consumePendingFocus() ","bodySha256":"c1b84e3ce897ca95bf8d146131e449eb84858169d3095197515824ac2aa8c3a5","wrapper":"  _consumePendingFocus() { return focusMethods._consumePendingFocus.call(this, ...arguments); }","wrapperSha256":"24e7b690b0044057a0826e21105e13975b9262f964e2a4b43b91a7c3a78433d5"},
   {"key":"instance:method:_takeServerBlocks","owner":"canvas-server.js","exportSymbol":"_takeServerBlocks","static":false,"kind":"method","name":"_takeServerBlocks","async":false,"runtimeLength":1,"header":"_takeServerBlocks(remote) ","bodySha256":"14cf59fc32d9e88cc8efcf20bf7263985ad9f53a2a41e2a803dd8cc50d292e6e","wrapper":"  _takeServerBlocks(remote) { return serverMethods._takeServerBlocks.call(this, ...arguments); }","wrapperSha256":"e006943b2ee733382d9561ec0b62061cd0ed149b7ebd18dd1b0aa64525c9e108"},
-  {"key":"instance:method:_mergePendingServerBlocks","owner":"canvas-server.js","exportSymbol":"_mergePendingServerBlocks","static":false,"kind":"method","name":"_mergePendingServerBlocks","async":false,"runtimeLength":0,"header":"_mergePendingServerBlocks() ","bodySha256":"5558e0cb68d6c5372704f8c434b9974362b71f780bc43376dbaa142c1e681b61","wrapper":"  _mergePendingServerBlocks() { return serverMethods._mergePendingServerBlocks.call(this, ...arguments); }","wrapperSha256":"fcdf15130c477873a64adf813f3996251b011db79a1635a201a883290efcfc17"},
+  {"key":"instance:method:_mergePendingServerBlocks","owner":"canvas-server.js","exportSymbol":"_mergePendingServerBlocks","static":false,"kind":"method","name":"_mergePendingServerBlocks","async":false,"runtimeLength":0,"header":"_mergePendingServerBlocks() ","bodySha256":"7f38f2928d79cc65b225b3a98a4b86d4f0de4be9d240feb13e2d439ece528d1b","wrapper":"  _mergePendingServerBlocks() { return serverMethods._mergePendingServerBlocks.call(this, ...arguments); }","wrapperSha256":"fcdf15130c477873a64adf813f3996251b011db79a1635a201a883290efcfc17"},
   {"key":"instance:method:_canMergeRemote","owner":"canvas-server.js","exportSymbol":"_canMergeRemote","static":false,"kind":"method","name":"_canMergeRemote","async":false,"runtimeLength":0,"header":"_canMergeRemote() ","bodySha256":"1083c76499fe221964876de4107cf1b5a0c6cc9cec3f3f83b7e064a3f5b97e5e","wrapper":"  _canMergeRemote() { return serverMethods._canMergeRemote.call(this, ...arguments); }","wrapperSha256":"d496ddb652c19e5e606fc2f101ee7d3f299d666014fa42c8746148a154af3e86"},
-  {"key":"instance:method:_mergeRemote","owner":"canvas-server.js","exportSymbol":"_mergeRemote","static":false,"kind":"method","name":"_mergeRemote","async":false,"runtimeLength":1,"header":"_mergeRemote(remote) ","bodySha256":"e36470dd997545037bb86553212faeadc2597044150a9fa12ae092cf7eb74d9a","wrapper":"  _mergeRemote(remote) { return serverMethods._mergeRemote.call(this, ...arguments); }","wrapperSha256":"94f016df3e8e4506ce8e806ea1948b397826dcb307a9410ef4a0d2b82c144f0f"},
+  {"key":"instance:method:_mergeRemote","owner":"canvas-server.js","exportSymbol":"_mergeRemote","static":false,"kind":"method","name":"_mergeRemote","async":false,"runtimeLength":1,"header":"_mergeRemote(remote) ","bodySha256":"20b4726282c4e5e82272f0b001a0a10d0d6f1cafa8e260171d05f68dce375872","wrapper":"  _mergeRemote(remote) { return serverMethods._mergeRemote.call(this, ...arguments); }","wrapperSha256":"94f016df3e8e4506ce8e806ea1948b397826dcb307a9410ef4a0d2b82c144f0f"},
   {"key":"instance:method:_applyWholeSnapshot","owner":"canvas-server.js","exportSymbol":"_applyWholeSnapshot","static":false,"kind":"method","name":"_applyWholeSnapshot","async":false,"runtimeLength":1,"header":"_applyWholeSnapshot(remote) ","bodySha256":"4fb5aa92472e6da9e80e47f3d6c402dc3fb6badc9c6d68b0829dac236fa551b1","wrapper":"  _applyWholeSnapshot(remote) { return serverMethods._applyWholeSnapshot.call(this, ...arguments); }","wrapperSha256":"01a729aec11dd207309940bbca368dfb570a95717bd4b394147b2202db46cbf0"},
   {"key":"instance:method:_caretBlockIndexes","owner":"canvas-server.js","exportSymbol":"_caretBlockIndexes","static":false,"kind":"method","name":"_caretBlockIndexes","async":false,"runtimeLength":0,"header":"_caretBlockIndexes() ","bodySha256":"2239aa41aa1ca6a75b7ac185e0fdcec046a25f4bbf021962a1decaff8d0191ad","wrapper":"  _caretBlockIndexes() { return serverMethods._caretBlockIndexes.call(this, ...arguments); }","wrapperSha256":"859dad9bcc95a420e3a47562517620ee445e1061ee61e6a510f5b3c100e0363c"},
   {"key":"instance:method:_reportHeld","owner":"canvas-server.js","exportSymbol":"_reportHeld","static":false,"kind":"method","name":"_reportHeld","async":false,"runtimeLength":1,"header":"_reportHeld(held) ","bodySha256":"de9c71b1020ebb97edee36bf8ab875c6ef9b8e1a9bc9ffa90116c63a181aad5d","wrapper":"  _reportHeld(held) { return serverMethods._reportHeld.call(this, ...arguments); }","wrapperSha256":"d0c1234cd6d91bb45a63bc30f676be3506b48284dc8179a7d5646660f58c07c7"},
@@ -506,12 +506,12 @@ const FILES = {
     "82aa5c9aa51b0371cd566639cdf475d95b52c48a9edb6e87e12a4c0ad682b143"
   ],
   "canvas-mount.js": [
-    199,
-    "32dee1e2c7b0e67428c65cafc6b38bc36fa738dd5bdae102ec1be52c0ae2a156"
+    191,
+    "c7b67c21bfe67c8bc6848a3dc5c945f650d49ae2d985ee06327e2065dbbb1bfe"
   ],
   "canvas-lifecycle.js": [
-    520,
-    "b7a5fea1b669ae935cd209aadbf29560c273bc77e1d9ca24218bd543498bc47c"
+    523,
+    "b3a16df22efdb41eca2c9512030ccafcc9c7d8f2951a13cc2804434844cc9a5f"
   ],
   "canvas-focus.js": [
     333,
@@ -526,15 +526,15 @@ const FILES = {
     "bac94eac3cfd93bf895a801a2dbe9361a5f1eb1972e89cfaeab8508e67a901d5"
   ],
   "canvas-server.js": [
-    683,
-    "e8558c68d30d807a6bb0689c9dc9e682410c1ca12fb1464b22685a021bf82b82"
+    687,
+    "f91771bb28e7615b14d9778f11fdec2ff41ecca43e015ef6c7d802be58a330b9"
   ],
   "index.js": [
-    733,
-    "56d201937bc0aaab640b639477d054c5560b8e62d03b885ddfe47e1c7aedd093"
+    746,
+    "7d3d7f2e0cf406bdbc40583a141a15f919339009a91aa6495f001b70dce351fe"
   ]
 };
-const COMMENTS = {"count":1180,"multisetSha256":"6f887943c33e7ff54547bd97980be86f737f591c6b4261c6bfd1c43d2eb0ed5f"};
+const COMMENTS = {"count":1180,"multisetSha256":"26ae23fd7f597bbea0b74d56282cf59de179aa9e398090452625ee5a3266e014"};
 const COMMENT_OWNERS = {
   "canvas-editor-schema.js": {
     "count": 436,
@@ -570,7 +570,7 @@ const COMMENT_OWNERS = {
   },
   "index.js": {
     "count": 69,
-    "sequenceSha256": "4b2e6dee58ddf48e06cebc9072c88a9ad00831893fa9d914bc255bbe5f5dabf9"
+    "sequenceSha256": "f96d64406f0c462240c71afc9a5fa922b3db8e64fab4ae629468c7509efc9d5d"
   }
 };
 
@@ -579,7 +579,7 @@ assert.equal(DEFINITIONS.filter((row) => row.exportSymbol).length, 77, "all newl
 assert.equal(DEFINITIONS.filter((row) => row.bodySha256).length, 202, "every non-field body is hash-locked");
 assert.equal(IMPORTS.length, 175, "complete lexical import closure is specified");
 assert.equal(EXPORTS.length, 86, "complete leaf export surface is specified");
-assert.deepEqual(COMMENTS, { count: 1180, multisetSha256: "6f887943c33e7ff54547bd97980be86f737f591c6b4261c6bfd1c43d2eb0ed5f" });
+assert.deepEqual(COMMENTS, { count: 1180, multisetSha256: "26ae23fd7f597bbea0b74d56282cf59de179aa9e398090452625ee5a3266e014" });
 
 // The predecessor's complete historical source/runtime locks pass before the
 // first final-topology requirement. The test-first commit then fails only here.
