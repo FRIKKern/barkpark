@@ -88,31 +88,52 @@ for n in $flagged; do
 done
 
 # ── 2. RESOLVE every open per-PR issue whose PR has cleared ─────────────────
+# Two issues can exist per PR: `CI failure: <key>` (label ci-failure), and,
+# once the filer has escalated it after 3 repeats, `CI escalation: <key>`
+# (label ci-escalation). Both close when the PR clears. Every page is read:
+# the repository carries more than 100 open ci-failure issues.
 body="$(mktemp)"; trap 'rm -f "$body"' EXIT
-open_keys=""
-page=1
-while [ "$page" -le 10 ]; do
-  status="$(curl -sS -o "$body" -w '%{http_code}' --connect-timeout 10 --max-time 30 \
-    -H "Authorization: Bearer $GITHUB_TOKEN" -H "Accept: application/vnd.github+json" \
-    -H "X-GitHub-Api-Version: 2022-11-28" \
-    "$api_url/repos/$repo/issues?state=open&labels=ci-failure&per_page=100&page=$page" 2>/dev/null || printf '000')"
-  [ "$status" = 200 ] || die "listing open ci-failure issues returned HTTP $status (page $page), so no cleared PR could be resolved: $(head -c 300 "$body")"
-  keys="$(jq -r --arg p "CI failure: $prefix" '
-    if type == "array" then .[] | select(has("pull_request") | not) | (.title // "")
-      | select(startswith($p)) | ltrimstr($p) | capture("^(?<n>[0-9]+)( \\[ESCALATED.*)?$")? | .n
-    else error("expected an issue list") end' "$body" 2>/dev/null)" \
-    || die "could not parse the open ci-failure issue list (page $page)"
-  open_keys="$open_keys $keys"
-  [ "$(jq 'length' "$body")" -lt 100 ] && break
-  page=$((page + 1))
-done
-
-for n in $open_keys; do
-  in_list "$n" "$flagged" && continue
-  if in_list "$n" "$unknown"; then
-    echo "kept: #$n — its mergeability stayed UNKNOWN this run, so it did not clear"
-    continue
+gh_api() { # <method> <path> [json] -> HTTP status; response in $body
+  local args=(-sS -o "$body" -w '%{http_code}' --connect-timeout 10 --max-time 30
+    -X "$1" -H "Authorization: Bearer $GITHUB_TOKEN" -H "Accept: application/vnd.github+json"
+    -H "X-GitHub-Api-Version: 2022-11-28")
+  [ -n "${3:-}" ] && args+=(-H "Content-Type: application/json" -d "$3")
+  curl "${args[@]}" "$api_url$2" 2>/dev/null || printf '000'
+}
+list_open() { # <label> <title prefix> <title suffix regex> -> "<pr> <issue>" lines
+  local page=1 status rows
+  while [ "$page" -le 20 ]; do
+    status="$(gh_api GET "/repos/$repo/issues?state=open&labels=$1&per_page=100&page=$page")"
+    [ "$status" = 200 ] || die "listing open $1 issues returned HTTP $status (page $page), so no cleared PR could be resolved: $(head -c 300 "$body")"
+    rows="$(jq -r --arg p "$2" --arg sfx "$3" '
+      if type == "array" then .[] | select(has("pull_request") | not) | . as $i | (.title // "")
+        | select(startswith($p)) | ltrimstr($p) | capture("^(?<n>[0-9]+)" + $sfx + "$")?
+        | "\(.n) \($i.number)"
+      else error("expected an issue list") end' "$body" 2>/dev/null)" \
+      || die "could not parse the open $1 issue list (page $page)"
+    [ -n "$rows" ] && printf '%s\n' "$rows"
+    [ "$(jq 'length' "$body")" -lt 100 ] && return 0
+    page=$((page + 1))
+  done
+  die "more than 20 pages of open $1 issues — refusing to resolve from a partial list"
+}
+cleared() { # <pr> -> true when this read says the PR has cleared
+  in_list "$1" "$flagged" && return 1
+  if in_list "$1" "$unknown"; then
+    echo "kept: #$1 — its mergeability stayed UNKNOWN this run, so it did not clear"
+    return 1
   fi
+  return 0
+}
+failure_rows="$(list_open ci-failure "CI failure: $prefix" "( \\[ESCALATED.*)?")" || exit 1
+escalation_rows="$(list_open ci-escalation "CI escalation: $prefix" "")" || exit 1
+
+seen=""
+while read -r n _issue; do
+  [ -n "${n:-}" ] || continue
+  in_list "$n" "$seen" && continue
+  seen="$seen $n"
+  cleared "$n" || continue
   detail="$(printf 'Cleared: the main read in workflow run %s no longer reports #%s as a stale green or an aged conflict (rebased, refreshed, closed or pinned). Closing; if #%s goes stale again, a fresh issue opens.' \
     "${GITHUB_RUN_ID:-?}" "$n" "$n")"
   if CI_FAILURE_KEY="$prefix$n" CI_FAILURE_DETAIL="$detail" bash "$filer" --resolve; then
@@ -121,6 +142,19 @@ for n in $open_keys; do
     echo "::error::resolving $prefix$n was NOT delivered (the filer's error is above)" >&2
     fail=1
   fi
-done
+done <<<"$failure_rows"
+
+while read -r n issue; do
+  [ -n "${n:-}" ] || continue
+  cleared "$n" >/dev/null || continue
+  msg="$(jq -n --arg b "Cleared: #$n no longer reports as a stale green or an aged conflict (workflow run ${GITHUB_RUN_ID:-?}). Closing this escalation with its \`CI failure: $prefix$n\` issue." '{body: $b}')"
+  status="$(gh_api POST "/repos/$repo/issues/$issue/comments" "$msg")"
+  if [ "$status" = 201 ] && [ "$(gh_api PATCH "/repos/$repo/issues/$issue" '{"state":"closed","state_reason":"completed"}')" = 200 ]; then
+    echo "closed escalation issue #$issue ($prefix$n)"
+  else
+    echo "::error::closing escalation issue #$issue for $prefix$n was NOT delivered: $(head -c 300 "$body")" >&2
+    fail=1
+  fi
+done <<<"$escalation_rows"
 
 exit "$fail"

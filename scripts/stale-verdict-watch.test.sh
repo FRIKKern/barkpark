@@ -2302,12 +2302,16 @@ class H(BaseHTTPRequestHandler):
         n = int(self.headers.get("Content-Length") or 0)
         return json.loads(self.rfile.read(n) or b"{}")
     def do_GET(self):
+        # Honest paging: newest first (number descending), per_page per page,
+        # filtered on the `labels` parameter, as GitHub answers it.
         path, _, q = self.path.partition("?")
-        page = int((re.search(r"(?:^|&)page=(\d+)", q) or [0, "1"])[1])
+        arg = lambda k, d: (re.search(r"(?:^|&)" + k + r"=([^&]+)", q) or [0, d])[1]
+        page, per, label = int(arg("page", "1")), int(arg("per_page", "30")), arg("labels", "")
         st = load()
-        rows = [i for i in st["issues"] if i["state"] == "open"
-                and "ci-failure" in [l["name"] for l in i["labels"]]]
-        out = [] if page > 1 else [dict(i, assignees=[{"login": "acme"}]) for i in rows]
+        rows = sorted([i for i in st["issues"] if i["state"] == "open"
+                       and (not label or label in [l["name"] for l in i["labels"]])],
+                      key=lambda i: -i["number"])
+        out = [dict(i, assignees=[{"login": "acme"}]) for i in rows[(page - 1) * per: page * per]]
         self.send(200, out)
     def do_POST(self):
         b = self.body(); st = load(); path = self.path.split("?")[0]
@@ -2439,6 +2443,48 @@ else
       && bad "(x7) MUTANT survived: without resolve #100 still got a write ($(cat "$X/log"))" \
       || ok "(x7) MUTANT: without resolve, #100 going stale again hits its old escalated issue and writes NOTHING — the shape (x3) forbids"
   fi
+  # (x8) THE FILER READS EVERY PAGE. #200's issue (700) is OLDER than 150 other
+  # open ci-failure issues, so it sits on page 2 — the live shape: 131 open on
+  # 2026-12-20, and `stale-verdict-watch-main` open twice (#20032, #37291).
+  x_seed_deep() {
+    jq -n '{next: 900, issues: ([range(1000; 1150) | {number: ., title: "CI failure: filler-\(.)", state: "open",
+             comments: 0, created_at: "2026-12-20T00:00:00Z", labels: [{name: "ci-failure"}]}]
+           + [{number: 700, title: "CI failure: stale-verdict-watch-pr-200", state: "open", comments: 1,
+               created_at: "2026-12-19T00:00:00Z", labels: [{name: "ci-failure"}]}])}' > "$X/store.json"
+    : > "$X/log"
+  }
+  x_seed_deep
+  r="$(x_file "$FILE_SH" ok "200" "" "")"
+  [ "$r" = 0 ] && grep -q "^COMMENT 700$" "$X/log" && ! grep -q "^CREATE" "$X/log" \
+    && ok "(x8) the filer finds #200's issue on PAGE 2 (behind 150 newer ci-failure issues) and comments, no duplicate" \
+    || bad "(x8) expected a comment on 700 and no create (exit $r): $(cat "$X/log")"
+  sed 's|^  \[ "\$page_len" -lt 100 \] && break$|  break|' "$FILER_SH" > "$X/filer-page1.sh"
+  if cmp -s "$FILER_SH" "$X/filer-page1.sh"; then
+    bad "(x8) the page-1-only filer mutant was never BUILT"
+  else
+    x_seed_deep
+    env GITHUB_API_URL="$X_API" GITHUB_TOKEN=fake-token-for-the-harness GITHUB_REPOSITORY=acme/repo \
+      GITHUB_RUN_ID=1 SVW_FILER="$X/filer-page1.sh" bash "$FILE_SH" ok "200" "" "" >/dev/null 2>&1
+    grep -q "^CREATE [0-9]* CI failure: stale-verdict-watch-pr-200$" "$X/log" \
+      && ok "(x8) MUTANT: a filer that reads page 1 only opens a DUPLICATE for #200 — the shape (x8) forbids" \
+      || bad "(x8) MUTANT survived: a page-1-only filer still found #200's issue ($(cat "$X/log"))"
+  fi
+
+  # (x9) THE ESCALATION ISSUE CLOSES WITH ITS PR. After 3 repeats the filer
+  # opens `CI escalation: <key>` (label ci-escalation); it must not outlive the
+  # PR's cleared state, and an UNKNOWN row keeps it.
+  x_seed
+  jq '.issues += [{number: 501, title: "CI escalation: stale-verdict-watch-pr-100", state: "open", comments: 0,
+                   created_at: "2026-12-19T09:00:00Z", labels: [{name: "ci-escalation"}]}]' "$X/store.json" > "$X/s2" && mv "$X/s2" "$X/store.json"
+  r="$(x_file "$FILE_SH" ok "" "" "100")"
+  [ "$r" = 0 ] && ! grep -q "^PATCH 50[01]" "$X/log" \
+    && ok "(x9) with #100 UNKNOWN, neither its failure issue nor its escalation issue is closed" \
+    || bad "(x9) an UNKNOWN row's issues were touched (exit $r): $(cat "$X/log")"
+  : > "$X/log"
+  r="$(x_file "$FILE_SH" ok "" "" "")"
+  [ "$r" = 0 ] && grep -q "^PATCH 500 closed$" "$X/log" && grep -q "^COMMENT 501$" "$X/log" && grep -q "^PATCH 501 closed$" "$X/log" \
+    && ok "(x9) when #100 clears, its failure issue (500) AND its escalation issue (501) are both closed, with a comment" \
+    || bad "(x9) expected 500 and 501 closed (exit $r): $(cat "$X/log")"
   kill "$X_PID" 2>/dev/null; wait "$X_PID" 2>/dev/null
 fi
 

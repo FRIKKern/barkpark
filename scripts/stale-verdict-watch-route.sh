@@ -67,9 +67,9 @@
 # main that does not mean "main is broken" teaches the fleet to ignore red
 # main. rc 1 and rc 10 are facts about OPEN PULL REQUESTS, so they now exit 0
 # with a WARNING annotation that names the rc, and the workflow's
-# `Report stale-verdict-watch scream to a human` job files them under
-# CI_FAILURE_KEY stale-verdict-watch-main on the rc itself rather than on this
-# job's failure. The detection is unchanged; only where it is reported moved.
+# `Report stale-verdict-watch scream to a human` job files each such PR under
+# its own CI_FAILURE_KEY stale-verdict-watch-pr-<n> (scripts/stale-verdict-
+# watch-file.sh) on every main read, rather than on this job's failure. The detection is unchanged; only where it is reported moved.
 # rc 8 STILL reds: BASELINE DRIFT is a wrong line in a file committed to main,
 # which is main's own fault. The read faults still red on the sibling job.
 #
@@ -215,7 +215,7 @@ case "$role" in
         ;;
       1)
         headline "rc=1 NOVEL STALE GREEN (an open pull request, not main)"
-        echo "::warning title=stale-verdict-watch rc=1 NOVEL STALE GREEN - an open PR, main is not red::A CONFLICTING pull request is asserting a green required verdict main has moved past. It re-dispatches nothing, so this cannot clear itself: rebase or close the PRs named in the 'Stale verdict watch read fault' job's summary and log. This is a fact about an OPEN PULL REQUEST, not about main, so this check run does not red main's commit; 'Report stale-verdict-watch scream to a human' files it under CI_FAILURE_KEY stale-verdict-watch-main instead, on every run until it clears."
+        echo "::warning title=stale-verdict-watch rc=1 NOVEL STALE GREEN - an open PR, main is not red::A CONFLICTING pull request is asserting a green required verdict main has moved past. It re-dispatches nothing, so this cannot clear itself: rebase or close the PRs named in the 'Stale verdict watch read fault' job's summary and log. This is a fact about an OPEN PULL REQUEST, not about main, so this check run does not red main's commit; 'Report stale-verdict-watch scream to a human' files each such PR under its own issue, CI_FAILURE_KEY stale-verdict-watch-pr-<n>, and closes it when that PR clears."
         exit 0
         ;;
       2)
@@ -230,7 +230,7 @@ case "$role" in
         ;;
       10)
         headline "rc=10 AGED CONFLICT (an open pull request, not main)"
-        echo "::warning title=stale-verdict-watch rc=10 AGED CONFLICT - an open PR, main is not red::AGED CONFLICT — a CONFLICTING pull request that no pin covers has sat unrebased past the age bound, or its age could not be read (which fails closed). The age is measured from the head's own timestamp, so it is an UPPER bound on how long it has conflicted. REMEDY: rebase or close the PR named in the log, or pin it with a written reason. It cannot clear itself: a conflicted PR only gets older. This is a fact about an OPEN PULL REQUEST, not about main, so this check run does not red main's commit; 'Report stale-verdict-watch scream to a human' files it under CI_FAILURE_KEY stale-verdict-watch-main instead."
+        echo "::warning title=stale-verdict-watch rc=10 AGED CONFLICT - an open PR, main is not red::AGED CONFLICT — a CONFLICTING pull request that no pin covers has sat unrebased past the age bound, or its age could not be read (which fails closed). The age is measured from the head's own timestamp, so it is an UPPER bound on how long it has conflicted. REMEDY: rebase or close the PR named in the log, or pin it with a written reason. It cannot clear itself: a conflicted PR only gets older. This is a fact about an OPEN PULL REQUEST, not about main, so this check run does not red main's commit; 'Report stale-verdict-watch scream to a human' files each such PR under its own issue, CI_FAILURE_KEY stale-verdict-watch-pr-<n>, and closes it when that PR clears."
         exit 0
         ;;
       3|4|5|6|7|9)
