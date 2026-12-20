@@ -183,6 +183,113 @@ defmodule BarkparkWeb.PaperReaderTitleTest do
     end)
   end
 
+  @indexed "reader-indexed-target"
+  @tagged "reader-tagged-target"
+
+  describe "cards with a title copied from a bound heading" do
+    setup ctx do
+      [heading, body] = ctx.paper.content["blocks"]
+
+      # Only the indexed target has an edge. The other target has a live
+      # schema reference and shares a tag at equal strength with the source.
+      for {slug, title} <- [{@indexed, "Indexed target"}, {@tagged, "Private Zorb"}] do
+        blocks = [%{heading | "text" => title}, body]
+        {:ok, _} = Content.upsert_paper(LabelFixtures.paper_attrs(%{slug: slug, blocks: blocks}))
+      end
+
+      {:ok, _} = Content.add_edge(@slug, @indexed, "references", [dataset: @ds] ++ ctx.scope)
+      [tag | _] = Content.get_paper(@tagged).content["tags"]
+
+      project = fn content, title ->
+        attrs = %{"target" => @slug, "field" => "description", "fallback" => title}
+        mark = %{"type" => "valueref", "attrs" => attrs}
+        leaf = %{"type" => "text", "value" => title, "marks" => [mark]}
+        bound = heading |> Map.delete("text") |> Map.put("content", [leaf])
+        assert Papers.BlockOps.heading_title([bound]) == title
+
+        Map.merge(content, %{"blocks" => [bound, body], "about" => @tagged, "tags" => [tag]})
+      end
+
+      %{project_title: project, tag_name: tag["tag"]}
+    end
+
+    test "hidden titles leave backlinks, tag order and related rows unchanged", ctx do
+      card_schema(ctx, true)
+
+      variants(ctx, ctx.project_title, fn title ->
+        assert_card_titles(card_results(ctx.admin, ctx.tag_name), title)
+        card = public_card()
+        refute card =~ title
+        assert card =~ ">#{@slug}</strong>"
+
+        results = card_results(ctx.reader, ctx.tag_name)
+        assert_card_titles(results, @slug, nil)
+        assert Enum.map(results.tags["documents"], & &1["doc_id"]) == [@tagged, @slug]
+        {card, results}
+      end)
+    end
+
+    test "anonymous visitors and read tokens keep the title when the binding is visible", ctx do
+      card_schema(ctx, false)
+
+      variants(ctx, ctx.project_title, fn title ->
+        assert public_card() =~ ">#{title}</strong>"
+        results = card_results(ctx.reader, ctx.tag_name)
+        assert_card_titles(results, title)
+        order = if title == hd(@variants), do: [@slug, @tagged], else: [@tagged, @slug]
+        assert Enum.map(results.tags["documents"], & &1["doc_id"]) == order
+        :ok
+      end)
+    end
+  end
+
+  defp card_schema(ctx, private) do
+    schema(ctx.scope, [
+      %{"name" => "description", "type" => "string", "private" => private},
+      %{"name" => "about", "type" => "reference", "refType" => "paper"}
+    ])
+  end
+
+  defp public_card do
+    get(scoped_conn(), "/papers/#{@indexed}")
+    |> html_response(200)
+    |> LazyHTML.from_document()
+    |> LazyHTML.query(~s(a.bp-paper-card[href="/papers/#{@slug}"]))
+    |> LazyHTML.to_html()
+  end
+
+  defp card_results(client, tag) do
+    read = fn route, id ->
+      response = get(client.(), "/v1/data/#{route}/#{@ds}/#{id}")
+      json_response(response, 200)["result"]
+    end
+
+    %{
+      indexed: read.("backlinks", @indexed),
+      live: read.("backlinks", @tagged),
+      tags: read.("tags", tag),
+      by_tag: read.("related", @tagged),
+      by_ref: read.("related", @indexed)
+    }
+  end
+
+  defp assert_card_titles(results, title), do: assert_card_titles(results, title, title)
+
+  defp assert_card_titles(results, backlink, column) do
+    for result <- [results.live, results.indexed] do
+      assert [%{"from_doc_id" => @slug, "title" => ^backlink}] = result["backlinks"]
+    end
+
+    tagged = Enum.find(results.tags["documents"], &(&1["doc_id"] == @slug))
+    assert %{"title" => ^column} = tagged
+
+    assert [%{"doc_id" => @slug, "title" => ^column, "sources" => ["tags"]}] =
+             results.by_tag["related"]
+
+    assert [%{"doc_id" => @slug, "title" => ^backlink, "sources" => ["references"]}] =
+             results.by_ref["related"]
+  end
+
   defp note_pair(ctx, other) do
     about = %{"name" => "about", "type" => "reference", "refType" => "paper"}
 

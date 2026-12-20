@@ -913,6 +913,7 @@ defmodule Barkpark.Content.Query do
     |> link_fields_by_schema(ctx, opts)
     |> Enum.flat_map(fn {schema, fields} ->
       {predicate, via_field} = holder_match(fields, pub_id, draft_id, patterns)
+      title = ReaderTitle.column(schema.name, dataset, opts, ["title"])
 
       schema.name
       |> base_query(dataset, %{}, opts)
@@ -926,14 +927,13 @@ defmodule Barkpark.Content.Query do
       |> select([d], %{
         id: d.id,
         doc_id: d.doc_id,
-        title: d.title,
         type: d.type,
         rev: d.rev,
         updated_at: d.updated_at,
         description: fragment("?->'description'", d.content),
         event_type: fragment("?->'event_type'", d.content)
       })
-      |> select_merge(^%{via_field: via_field})
+      |> select_merge(^%{via_field: via_field, title: title})
       |> Repo.all()
     end)
   end
@@ -3936,25 +3936,25 @@ defmodule Barkpark.Content.Query do
 
     case Keyword.get(opts, :order) do
       :strength ->
+        # Break ties on exactly the title the reader gets, before paging.
+        title = ReaderTitle.column(nil, dataset, Keyword.put(opts, :types, types), ["title"])
+
         base
         |> join(:left_lateral, [d], m in fragment(@strength_match_sql, d, ^tag),
           on: true,
           as: :tag_match
         )
-        |> order_by([d, tag_match: m],
-          desc_nulls_last: m.strength,
-          asc: d.title,
-          asc: d.doc_id
-        )
+        |> order_by([tag_match: m], desc_nulls_last: m.strength)
+        |> order_by(^[asc: title, asc: :doc_id])
         |> select([d, tag_match: m], %{
           doc_id: d.doc_id,
           type: d.type,
-          title: d.title,
           strength: m.strength,
           rationale: m.rationale,
           main_tag_match:
             fragment("lower(COALESCE(?->>'main_tag', '')) = lower(?)", d.content, ^tag)
         })
+        |> select_merge(^%{title: title})
         |> TagDocsPage.all(opts)
 
       _ ->
