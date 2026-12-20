@@ -84,6 +84,7 @@ defmodule Barkpark.Content.Related do
 
   alias Barkpark.Content
   alias Barkpark.Content.{Document, DraftId, Graph, Schema, Scope, WriteScope}
+  alias Barkpark.Content.Papers.ReaderTitle
   alias Barkpark.Repo
 
   @default_limit 10
@@ -231,10 +232,18 @@ defmodule Barkpark.Content.Related do
               sc.tag_score,
               sc.main_tag_hit
             ),
-          shared_tags: sc.shared_tags
+          shared_tags: sc.shared_tags,
+          # Read only to check the title the reader sees. Never returned.
+          content:
+            fragment(
+              "jsonb_build_object('title', ?->'title', 'blocks', ?->'blocks', 'body', ?->'body')",
+              d.content,
+              d.content,
+              d.content
+            )
         })
         |> Repo.all()
-        |> Enum.map(&normalize_tag_hit/1)
+        |> Enum.map(&normalize_tag_hit(&1, Keyword.get(opts, :caller_context)))
     end
   end
 
@@ -271,7 +280,7 @@ defmodule Barkpark.Content.Related do
 
   defp weighted_entry?(_), do: false
 
-  defp normalize_tag_hit(hit) do
+  defp normalize_tag_hit(hit, caller) do
     shared =
       Enum.map(hit.shared_tags || [], fn s ->
         %{
@@ -282,6 +291,8 @@ defmodule Barkpark.Content.Related do
       end)
 
     hit
+    |> Map.put(:title, ReaderTitle.reader_title(hit, caller))
+    |> Map.delete(:content)
     |> Map.put(:shared_tags, shared)
     |> Map.put(:sources, [:tags])
   end

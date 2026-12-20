@@ -59,6 +59,12 @@ defmodule BarkparkWeb.PaperStaleTitleTest do
     assert {:ok, _} = Content.apply_paper_block_op(@slug, op)
     stale!(paper.id, @hidden)
 
+    # A Writer save stamps the preview title and image alt from the column.
+    doc = Repo.get!(Document, paper.id)
+    copy = %{"title" => @hidden, "image" => %{"alt" => @hidden}}
+    content = Map.update(doc.content, "preview", copy, &Map.merge(&1, copy))
+    {1, _} = Repo.update_all(from(d in Document, where: d.id == ^doc.id), set: [content: content])
+
     %{
       paper: Repo.get!(Document, paper.id),
       scope: scope,
@@ -215,6 +221,52 @@ defmodule BarkparkWeb.PaperStaleTitleTest do
     assert [%{"title" => "Harbour almanac"}] = result["result"]["documents"]
     assert ids(ctx.reader, ctx.list <> "&filter[title]=Harbour%20almanac") == [@slug]
     assert ids(ctx.reader, ctx.search <> "?type=paper&q=Harbour") == [@slug]
+  end
+
+  test "preview copies of the stale title are not filterable by readers", ctx do
+    for path <- [
+          ctx.list <> "&filter[content.preview.title]=" <> @hidden,
+          ctx.list <> "&filter[content.preview.image.alt][startsWith]=Zorp"
+        ] do
+      response = get(ctx.reader.(), path)
+
+      if response.status == 200 do
+        assert ids(ctx.reader, path) == [], path
+      else
+        assert response.status in [400, 422], path
+      end
+    end
+  end
+
+  test "a title written through the document API stays the reader's title", ctx do
+    {:ok, _} =
+      Content.create_document(
+        "paper",
+        %{"doc_id" => "stale-writer", "title" => "Field notes", "content" => %{}},
+        @ds,
+        ctx.scope
+      )
+
+    {:ok, _} = Content.publish_document("stale-writer", "paper", @ds, ctx.scope)
+    doc = Repo.one!(from(d in Document, where: d.doc_id == "stale-writer"))
+    assert doc.content["title"] == "Field notes"
+    path = String.replace(ctx.list, "id_prefix=#{@slug}", "id_prefix=stale-writer")
+    result = get(ctx.reader.(), path) |> json_response(200)
+    assert [%{"title" => "Field notes"}] = result["result"]["documents"]
+  end
+
+  test "a rename through a mutate patch is recorded, an untouched stale column is not", ctx do
+    untouched = %{"id" => @slug, "type" => "paper", "set" => %{"description" => "Changed"}}
+    assert {:ok, _} = Content.apply_mutations([%{"patch" => untouched}], @ds)
+    doc = Repo.get!(Document, ctx.paper.id)
+    assert doc.title == @hidden
+    refute doc.content["title"] == @hidden
+
+    renamed = %{"id" => @slug, "type" => "paper", "set" => %{"title" => "Harbour almanac"}}
+    assert {:ok, _} = Content.apply_mutations([%{"patch" => renamed}], @ds)
+    assert Repo.get!(Document, ctx.paper.id).content["title"] == "Harbour almanac"
+    result = get(ctx.reader.(), ctx.list) |> json_response(200)
+    assert [%{"title" => "Harbour almanac"}] = result["result"]["documents"]
   end
 
   test "a paper that follows the save rule keeps its title in SQL and the envelope", ctx do

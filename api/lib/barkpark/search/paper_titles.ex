@@ -25,7 +25,7 @@ defmodule Barkpark.Search.PaperTitles do
         %{visibility: "public"} = schema ->
           unrestricted?(schema, CallerContext.anonymous()) and
             not Repo.exists?(where(papers, ^ReaderTitle.bindings())) and
-            elem(ReaderTitle.saved_titles(papers), 1) == 0
+            match?(%{stale: 0, partial: false}, ReaderTitle.saved_titles(papers))
 
         _ ->
           not Repo.exists?(papers)
@@ -113,8 +113,8 @@ defmodule Barkpark.Search.PaperTitles do
       Envelope.bound_source_readable?(schema, "title", caller, nil) ->
         bound = where(query, ^ReaderTitle.bindings())
         {keys, partial?} = readable_revisions(bound, schema, caller, perspective, limit)
-        {saved, _stale} = ReaderTitle.saved_titles(query)
-        {{:bindings, keys ++ saved}, partial?}
+        saved = ReaderTitle.saved_titles(query)
+        {{:bindings, keys ++ saved.keys}, partial? or saved.partial}
 
       true ->
         {keys, partial?} = readable_revisions(query, schema, caller, perspective, limit)

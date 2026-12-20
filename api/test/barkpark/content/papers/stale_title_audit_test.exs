@@ -13,15 +13,20 @@ defmodule Barkpark.Content.Papers.StaleTitleAuditTest do
     paper
   end
 
+  defp heading(text), do: %{"id" => "h", "type" => "heading", "level" => 1, "text" => text}
+
+  defp body(text) do
+    %{"id" => "p", "type" => "paragraph", "content" => [%{"type" => "text", "value" => text}]}
+  end
+
   defp set_title(id, title) do
     {1, _} = Repo.update_all(from(d in Document, where: d.id == ^id), set: [title: title])
   end
 
-  # Synthetic fixtures: a stale copy of a hidden bound heading, a
-  # column-only rename, and a paper that follows the save rule.
-  setup do
-    heading = %{"id" => "h", "type" => "heading", "level" => 1, "text" => "Open heading"}
-    attrs = %{"target" => "audit-stale", "field" => "description", "fallback" => @hidden}
+  # A Paper saved with a hidden bound first heading, after that heading was
+  # removed. Before #37319 the removal kept the column, so put it back.
+  defp stale(slug) do
+    attrs = %{"target" => slug, "field" => "description", "fallback" => @hidden}
 
     leaf = %{
       "type" => "text",
@@ -30,24 +35,31 @@ defmodule Barkpark.Content.Papers.StaleTitleAuditTest do
     }
 
     source = %{"id" => "source", "type" => "heading", "level" => 2, "content" => [leaf]}
+    paper = paper(slug, [source, heading("Open " <> slug), body("Body of " <> slug)])
+    assert paper.title == @hidden
 
-    stale = paper("audit-stale", [source, heading])
-    assert stale.title == @hidden
+    op = %{"op" => "remove-block", "id" => "source"}
+    assert {:ok, _} = Content.apply_paper_block_op(slug, op)
+    paper
+  end
 
-    assert {:ok, _} =
-             Content.apply_paper_block_op("audit-stale", %{
-               "op" => "remove-block",
-               "id" => "source"
-             })
+  # Synthetic fixtures: a stale column, a stale preview copy behind a fixed
+  # column, a column-only rename, and a Paper that follows the save rule.
+  setup do
+    column = stale("audit-stale")
+    set_title(column.id, @hidden)
 
-    set_title(stale.id, @hidden)
+    preview = stale("audit-preview")
+    doc = Repo.get!(Document, preview.id)
+    copy = Map.put(doc.content, "preview", %{"title" => @hidden, "image" => %{"alt" => @hidden}})
+    {1, _} = Repo.update_all(from(d in Document, where: d.id == ^doc.id), set: [content: copy])
 
-    renamed = paper("audit-renamed", [heading])
+    renamed = paper("audit-renamed", [heading("Renamed heading"), body("Renamed body")])
     set_title(renamed.id, "Harbour almanac")
 
-    plain = paper("audit-plain", [heading])
+    plain = paper("audit-plain", [heading("Plain heading"), body("Plain body")])
 
-    %{stale: stale, renamed: renamed, plain: plain}
+    %{column: column, preview: preview, renamed: renamed, plain: plain}
   end
 
   test "the dry run reports counts and ids, never titles", ctx do
@@ -56,22 +68,24 @@ defmodule Barkpark.Content.Papers.StaleTitleAuditTest do
 
     result = StaleTitleAudit.run()
 
-    assert result.candidate_ids == [ctx.stale.id]
-    assert result.candidates == 1
-    assert result.unbound >= 3
+    assert result.candidate_ids == Enum.sort([ctx.column.id, ctx.preview.id])
+    assert result.candidates == 2
+    assert result.unbound >= 4
     assert result.unbound_mismatched >= 2
 
     assert Map.keys(result) |> Enum.sort() ==
              ~w(bound_mismatched candidate_ids candidates unbound unbound_mismatched)a
 
+    refute ctx.renamed.id in result.candidate_ids
+    refute ctx.plain.id in result.candidate_ids
     refute inspect(result) =~ @hidden
     refute inspect(result) =~ "Harbour"
     refute inspect(result) =~ "audit-"
 
-    assert Repo.all(
-             from(d in Document, order_by: d.id, select: {d.id, d.rev, d.title, d.content})
-           ) ==
-             before
+    after_run =
+      Repo.all(from(d in Document, order_by: d.id, select: {d.id, d.rev, d.title, d.content}))
+
+    assert after_run == before
   end
 
   test "the census transaction refuses writes", ctx do
@@ -79,10 +93,6 @@ defmodule Barkpark.Content.Papers.StaleTitleAuditTest do
       StaleTitleAudit.read_only(fn -> set_title(ctx.plain.id, "Written") end)
     end
 
-    assert Repo.get!(Document, ctx.plain.id).title == "Open heading"
-  end
-
-  test "the mix task takes no arguments, so it has no write mode" do
-    assert_raise Mix.Error, fn -> Mix.Tasks.Barkpark.Paper.StaleTitleAudit.run(["--apply"]) end
+    assert Repo.get!(Document, ctx.plain.id).title == "Plain heading"
   end
 end

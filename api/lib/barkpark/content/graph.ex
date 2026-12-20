@@ -202,8 +202,20 @@ defmodule Barkpark.Content.Graph do
     do: Application.get_env(:barkpark, :graph_materialised_edge_limit, @materialised_edge_limit)
 
   alias Barkpark.{Content, Repo}
-  alias Barkpark.Content.{CallerContext, Document, DocumentAccess, DraftId, Edge, Envelope, Scope}
+
+  alias Barkpark.Content.{
+    BoundBodyQuery,
+    CallerContext,
+    Document,
+    DocumentAccess,
+    DraftId,
+    Edge,
+    Envelope,
+    Scope
+  }
+
   alias Barkpark.Content.Graph.{PluginEdgeVisibility, Visibility}
+  alias Barkpark.Content.Papers.ReaderTitle
 
   @node_budget 1000
   @fan_out 200
@@ -1541,6 +1553,11 @@ defmodule Barkpark.Content.Graph do
     docs_by_id = docs_by_id(from_ids, opts)
     card_fields = referencer_card_fields(opts)
 
+    caller =
+      if Keyword.get(opts, :published_only) == true,
+        do: CallerContext.anonymous(),
+        else: Keyword.get(opts, :caller_context)
+
     # Fail-closed hydration (MEDIUM-5): a source that did NOT hydrate under
     # the caller's scope — owner_scoped + owned by another user (now dropped
     # by `docs_by_id/2`'s `scope_to_owner`), or out-of-tenant — is REJECTED
@@ -1562,7 +1579,7 @@ defmodule Barkpark.Content.Graph do
             %{
               from_id: e.from_id,
               from_doc_id: src.doc_id,
-              title: src.title || e.from_id,
+              title: ReaderTitle.reader_title(src, caller) || e.from_id,
               description: Map.get(fields, "description"),
               event_type: Map.get(fields, "event_type"),
               rev: src.rev,
@@ -1593,6 +1610,7 @@ defmodule Barkpark.Content.Graph do
 
       live =
         Content.Query.list_reference_holders(id, dataset, Keyword.put(opts, :schemas, schemas))
+        |> reader_titles(ctx)
         |> Enum.map(fn src ->
           %{
             from_id: src.id,
@@ -1624,6 +1642,42 @@ defmodule Barkpark.Content.Graph do
       |> Enum.uniq_by(&{&1.type, Content.published_id(&1.from_doc_id)})
     else
       _ -> []
+    end
+  end
+
+  # Holder rows carry the title column. Re-read each Paper's title with the
+  # content it is checked against, so a card shows what the envelope shows.
+  defp reader_titles(rows, ctx) do
+    ids = for %{type: "paper", id: id} <- rows, do: id
+
+    if ids == [] or BoundBodyQuery.privileged?(ctx) do
+      rows
+    else
+      titles =
+        Document
+        |> where([d], d.id in ^ids)
+        |> select([d], %{
+          id: d.id,
+          type: d.type,
+          doc_id: d.doc_id,
+          title: d.title,
+          content:
+            fragment(
+              "jsonb_build_object('title', ?->'title', 'blocks', ?->'blocks', 'body', ?->'body')",
+              d.content,
+              d.content,
+              d.content
+            )
+        })
+        |> Repo.all()
+        |> Map.new(&{&1.id, ReaderTitle.reader_title(&1, ctx)})
+
+      Enum.map(rows, fn row ->
+        case Map.fetch(titles, row.id) do
+          {:ok, title} -> %{row | title: title}
+          :error -> row
+        end
+      end)
     end
   end
 

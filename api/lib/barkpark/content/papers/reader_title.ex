@@ -14,6 +14,55 @@ defmodule Barkpark.Content.Papers.ReaderTitle do
 
   @batch_size 100
   @scan_size 500
+  @scan_limit 2_000
+
+  # The save rule (`BlockOps.paper_title/2`) in SQL, for the rows SQL can
+  # decide exactly: a string content title, the first heading's flat text,
+  # or the slug when there is no heading. Anything else is false here and
+  # left to the Elixir scan. Placeholders: content, content, content, title,
+  # content, title, doc_id, title, content, title, doc_id.
+  @saved_sql """
+  CASE
+    WHEN jsonb_typeof(?->'title') = 'string' AND ?->>'title' <> '' THEN ?->>'title' = ?
+    WHEN jsonb_typeof(?->'blocks') IS DISTINCT FROM 'array'
+      THEN ? = regexp_replace(?, '^drafts[.]', '')
+    ELSE coalesce((
+      SELECT coalesce(jsonb_typeof(h.value->'text') = 'string' AND h.value->>'text' <> ''
+                      AND h.value->>'text' = ?, false)
+      FROM jsonb_array_elements(?->'blocks') WITH ORDINALITY AS h(value, position)
+      WHERE h.value->>'type' = 'heading'
+      ORDER BY h.position
+      LIMIT 1), ? = regexp_replace(?, '^drafts[.]', ''))
+  END
+  """
+
+  @hidden_sql """
+  CASE WHEN ? IS DISTINCT FROM 'paper' OR ? THEN false
+       WHEN ? THEN true
+       WHEN ? AND NOT bp_document_has_portable_doc_bindings(?)
+            AND coalesce(#{@saved_sql}, false) THEN false
+       ELSE NOT coalesce((?::text || ':' || ?) = ANY(?::text[]), false)
+  END
+  """
+
+  defmacrop saved_row(row) do
+    quote do
+      fragment(
+        unquote("coalesce(" <> @saved_sql <> ", false)"),
+        unquote(row).content,
+        unquote(row).content,
+        unquote(row).content,
+        unquote(row).title,
+        unquote(row).content,
+        unquote(row).title,
+        unquote(row).doc_id,
+        unquote(row).title,
+        unquote(row).content,
+        unquote(row).title,
+        unquote(row).doc_id
+      )
+    end
+  end
 
   def policy(type, dataset, opts) do
     caller = BoundBodyQuery.caller(opts[:caller_context])
@@ -53,7 +102,7 @@ defmodule Barkpark.Content.Papers.ReaderTitle do
 
       true ->
         bound = readable_bindings(dataset, opts, schema, caller, perspective)
-        {saved, _stale} = saved_titles(Query.scope_as_id_read(Document, dataset, opts))
+        %{keys: saved} = saved_titles(Query.scope_as_id_read(Document, dataset, opts))
         {:bindings, bound ++ saved}
     end
   end
@@ -114,63 +163,105 @@ defmodule Barkpark.Content.Papers.ReaderTitle do
   def save_title(_content, _doc_id), do: nil
 
   @doc """
+  The title a reader sees for a row read outside the envelope, such as a
+  link card, tag list or related entry. Same rule as the envelope: a Paper
+  without bindings shows its stored title only if it follows the save rule.
+  Bound Papers and other types keep the column.
+  """
+  def reader_title(%{type: "paper", title: title} = row, caller) when is_binary(title) do
+    content = Map.get(row, :content)
+
+    if BoundBodyQuery.privileged?(caller) or bindings?(content),
+      do: title,
+      else: save_title(content, row.doc_id)
+  end
+
+  def reader_title(%{title: title}, _caller), do: title
+
+  @doc """
   Papers saved before #37319 can keep a title copied from a heading that
   was later deleted, including a heading with a hidden bound value. Once
   the last binding is gone, nothing marks that text as hidden.
 
-  Scan Papers without bindings and return `{keys, stale}`: the row and
-  revision keys whose stored title still follows the save rule, and how
-  many rows do not. A row edited after the scan has a new revision, so it
-  stays hidden until the next scan. Rows whose stored title equals their
-  string content title are left to `hidden_row/2`, which allows them in SQL.
+  SQL decides the common shapes exactly (`@saved_sql`). This scans the
+  remaining Papers without bindings, at most `scan_limit/0` of them, and
+  returns `%{keys, stale, partial}`:
+
+    * `keys` - row and revision keys whose stored title follows the save
+      rule. A row edited after the scan has a new revision and stays hidden.
+    * `stale` - scanned rows whose title does not follow it.
+    * `partial` - more rows exist than were scanned. Those stay hidden.
   """
   def saved_titles(base) do
-    base
-    |> exclude(:select)
-    |> exclude(:order_by)
-    |> where([d], d.type == "paper")
-    |> where(^dynamic([d], not (^bindings())))
-    |> where(^dynamic([d], not (^content_title())))
-    |> order_by([d], asc: d.id)
-    |> limit(@scan_size)
-    |> select([d], %{
-      id: d.id,
-      rev: d.rev,
-      doc_id: d.doc_id,
-      title: d.title,
-      # The save rule reads only the content title and heading blocks.
-      content:
-        fragment(
-          """
-          jsonb_build_object('title', ?->'title', 'blocks', CASE
-            WHEN jsonb_typeof(?->'blocks') = 'array' THEN coalesce((
-              SELECT jsonb_agg(block.value ORDER BY block.position)
-              FROM jsonb_array_elements(?->'blocks') WITH ORDINALITY AS block(value, position)
-              WHERE block.value->>'type' = 'heading'), '[]'::jsonb)
-            END)
-          """,
-          d.content,
-          d.content,
-          d.content
-        )
-    })
-    |> collect_saved(nil, {[], 0})
+    limit = scan_limit()
+
+    query =
+      base
+      |> exclude(:select)
+      |> exclude(:order_by)
+      |> where([d], d.type == "paper")
+      |> where(^dynamic([d], not (^bindings())))
+      |> where([d], not saved_row(d))
+      |> order_by([d], asc: d.id)
+      |> select([d], %{
+        id: d.id,
+        rev: d.rev,
+        doc_id: d.doc_id,
+        title: d.title,
+        # The save rule reads only the content title and heading blocks.
+        content:
+          fragment(
+            """
+            jsonb_build_object('title', ?->'title', 'blocks', CASE
+              WHEN jsonb_typeof(?->'blocks') = 'array' THEN coalesce((
+                SELECT jsonb_agg(block.value ORDER BY block.position)
+                FROM jsonb_array_elements(?->'blocks') WITH ORDINALITY AS block(value, position)
+                WHERE block.value->>'type' = 'heading'), '[]'::jsonb)
+              END)
+            """,
+            d.content,
+            d.content,
+            d.content
+          )
+      })
+
+    result = collect_saved(query, limit, nil, %{keys: [], stale: 0, partial: false})
+
+    :telemetry.execute(
+      [:barkpark, :paper_titles, :saved_scan],
+      %{keys: length(result.keys), stale: result.stale},
+      %{partial: result.partial}
+    )
+
+    result
   end
 
-  defp collect_saved(query, cursor, acc) do
+  # Only a smaller configured budget may override the ceiling.
+  defp scan_limit do
+    case Application.get_env(:barkpark, :paper_title_projection_limit) do
+      n when is_integer(n) and n in 1..@scan_limit -> n
+      _ -> @scan_limit
+    end
+  end
+
+  defp collect_saved(query, remaining, cursor, acc) do
     page = if cursor, do: where(query, [d], d.id > ^cursor), else: query
-    rows = Repo.all(page)
+    size = min(@scan_size, remaining)
+    rows = Repo.all(limit(page, ^(size + 1)))
+    {rows, extra} = Enum.split(rows, size)
 
     acc =
-      Enum.reduce(rows, acc, fn row, {keys, stale} ->
+      Enum.reduce(rows, acc, fn row, acc ->
         if is_binary(row.rev) and saved_title?(row),
-          do: {[row.id <> ":" <> row.rev | keys], stale},
-          else: {keys, stale + 1}
+          do: %{acc | keys: [row.id <> ":" <> row.rev | acc.keys]},
+          else: %{acc | stale: acc.stale + 1}
       end)
 
-    if length(rows) == @scan_size,
-      do: collect_saved(query, List.last(rows).id, acc),
-      else: acc
+    cond do
+      extra == [] -> acc
+      remaining - size <= 0 -> %{acc | partial: true}
+      true -> collect_saved(query, remaining - size, List.last(rows).id, acc)
+    end
   end
 
   @doc "Whether a Paper's stored title is the title its save rule derives."
@@ -269,21 +360,13 @@ defmodule Barkpark.Content.Papers.ReaderTitle do
   def allowed({mode, keys}) when mode in [:bindings, :projected], do: keys
   def allowed(_), do: []
 
-  # A Paper without bindings shows its title in SQL only when the column
-  # equals its string content title, which the save rule prefers. Any other
-  # unbound row needs a key from `saved_titles/1`, as bound rows do.
+  # A Paper without bindings shows its title in SQL only when SQL can tell
+  # that the column follows the save rule (`@saved_sql`). Any other unbound
+  # row needs a key from `saved_titles/1`, as bound rows do.
   defmacro hidden_row(row, policy) do
     quote do
       fragment(
-        """
-        CASE WHEN ? IS DISTINCT FROM 'paper' OR ? THEN false
-             WHEN ? THEN true
-             WHEN ? AND NOT bp_document_has_portable_doc_bindings(?)
-                  AND jsonb_typeof(?->'title') = 'string' AND ?->>'title' <> ''
-                  AND ?->>'title' = ? THEN false
-             ELSE NOT coalesce((?::text || ':' || ?) = ANY(?::text[]), false)
-        END
-        """,
+        unquote(@hidden_sql),
         unquote(row).type,
         ^(unquote(policy) == :open),
         ^(unquote(policy) in [:private, :restricted_blocks]),
@@ -293,6 +376,13 @@ defmodule Barkpark.Content.Papers.ReaderTitle do
         unquote(row).content,
         unquote(row).content,
         unquote(row).title,
+        unquote(row).content,
+        unquote(row).title,
+        unquote(row).doc_id,
+        unquote(row).title,
+        unquote(row).content,
+        unquote(row).title,
+        unquote(row).doc_id,
         unquote(row).id,
         unquote(row).rev,
         type(^Barkpark.Content.Papers.ReaderTitle.allowed(unquote(policy)), {:array, :string})
@@ -326,17 +416,4 @@ defmodule Barkpark.Content.Papers.ReaderTitle do
 
   defp binding?(nodes) when is_list(nodes), do: Enum.any?(nodes, &binding?/1)
   defp binding?(_node), do: false
-
-  defp content_title do
-    dynamic(
-      [d],
-      fragment(
-        "coalesce(jsonb_typeof(?->'title') = 'string' AND ?->>'title' <> '' AND ?->>'title' = ?, false)",
-        d.content,
-        d.content,
-        d.content,
-        d.title
-      )
-    )
-  end
 end

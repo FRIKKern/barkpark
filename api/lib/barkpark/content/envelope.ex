@@ -218,9 +218,11 @@ defmodule Barkpark.Content.Envelope do
          ReaderTitle.bindings?(content) do
       rendered
     else
+      # The preview title and image alt can copy the stored title too.
       rendered
       |> Map.put("title", saved)
       |> drop_in(~w(preview title))
+      |> drop_in(~w(preview image))
     end
   end
 

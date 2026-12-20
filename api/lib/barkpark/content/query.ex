@@ -3953,15 +3953,31 @@ defmodule Barkpark.Content.Query do
           strength: m.strength,
           rationale: m.rationale,
           main_tag_match:
-            fragment("lower(COALESCE(?->>'main_tag', '')) = lower(?)", d.content, ^tag)
+            fragment("lower(COALESCE(?->>'main_tag', '')) = lower(?)", d.content, ^tag),
+          content:
+            fragment(
+              "jsonb_build_object('title', ?->'title', 'blocks', ?->'blocks', 'body', ?->'body')",
+              d.content,
+              d.content,
+              d.content
+            )
         })
         |> TagDocsPage.all(opts)
+        |> Enum.map(&reader_title_entry(&1, Keyword.get(opts, :caller_context)))
 
       _ ->
         base
         |> order_by([d], asc: d.title, asc: d.doc_id)
         |> Repo.all()
     end
+  end
+
+  # A tag entry shows the title the reader's envelope would show. The content
+  # projection is only read for that and never returned.
+  defp reader_title_entry(entry, caller) do
+    entry
+    |> Map.put(:title, ReaderTitle.reader_title(entry, caller))
+    |> Map.delete(:content)
   end
 
   # `maybe_scope_to_owner/4` for a type LIST: owner-scope the whole query when

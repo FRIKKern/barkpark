@@ -18,9 +18,11 @@ defmodule Barkpark.Content.Papers.StaleTitleAudit do
       save rule. The reader guard leaves these to the binding checks, so
       this is the residual: renamed bound Papers, and possibly a stale copy
       next to a binding that is still visible.
-    * `candidates` and `candidate_ids` - unbound mismatched rows whose title
+    * `candidates` and `candidate_ids` - unbound rows where the title column,
+      `preview.title` or `preview.image.alt` differs from the save rule and
       equals the title, or the save-rule title, of a revision of the same
-      Paper that had bindings.
+      Paper that had bindings. A lower bound: a stale copy with no such
+      revision on record is not found.
   """
 
   import Ecto.Query
@@ -69,6 +71,8 @@ defmodule Barkpark.Content.Papers.StaleTitleAudit do
           workspace_id: d.workspace_id,
           project_id: d.project_id,
           bound: fragment("bp_document_has_portable_doc_bindings(?)", d.content),
+          preview_title: fragment("?->'preview'->>'title'", d.content),
+          preview_alt: fragment("?->'preview'->'image'->>'alt'", d.content),
           content:
             fragment(
               "jsonb_build_object('title', ?->'title', 'blocks', ?->'blocks')",
@@ -89,13 +93,14 @@ defmodule Barkpark.Content.Papers.StaleTitleAudit do
     rows = Repo.all(page)
     {bound, unbound} = Enum.split_with(rows, & &1.bound)
     mismatched = Enum.filter(unbound, &mismatched?/1)
+    copies = Enum.filter(unbound, &(stale_values(&1) != []))
 
     acc = %{
       acc
       | unbound: acc.unbound + length(unbound),
         unbound_mismatched: acc.unbound_mismatched + length(mismatched),
         bound_mismatched: acc.bound_mismatched + Enum.count(bound, &mismatched?/1),
-        candidate_ids: candidates(mismatched) ++ acc.candidate_ids
+        candidate_ids: candidates(copies) ++ acc.candidate_ids
     }
 
     if length(rows) == @batch_size,
@@ -105,6 +110,17 @@ defmodule Barkpark.Content.Papers.StaleTitleAudit do
 
   defp mismatched?(%{title: title}) when not is_binary(title), do: false
   defp mismatched?(row), do: not ReaderTitle.saved_title?(row)
+
+  # The column and the preview copies that differ from the save-rule title.
+  defp stale_values(row) do
+    saved = ReaderTitle.save_title(row.content, row.doc_id)
+
+    for value <- [row.title, row.preview_title, row.preview_alt],
+        is_binary(value),
+        value != saved,
+        uniq: true,
+        do: value
+  end
 
   defp candidates([]), do: []
 
@@ -142,7 +158,7 @@ defmodule Barkpark.Content.Papers.StaleTitleAudit do
     for row <- rows,
         key =
           {DraftId.published_id(row.doc_id), row.dataset, row.workspace_id, row.project_id},
-        MapSet.member?(titles, {key, row.title}),
+        Enum.any?(stale_values(row), &MapSet.member?(titles, {key, &1})),
         do: row.id
   end
 end

@@ -8,6 +8,7 @@ defmodule Barkpark.Content.BoundBodyQuery do
   import Ecto.Query
 
   alias Barkpark.Content.{CallerContext, Envelope, Schema}
+  alias Barkpark.Content.Papers.ReaderTitle
   alias Barkpark.Groq.DocumentSource.BatchProbe
   alias Barkpark.PortableDoc.FieldVocabulary
 
@@ -48,9 +49,18 @@ defmodule Barkpark.Content.BoundBodyQuery do
       query
     else
       {keys, readable} = policy(type, dataset, opts, caller)
-      if Enum.any?(fields, &path?(&1, keys)), do: where(query, ^readable), else: query
+      query = if Enum.any?(fields, &path?(&1, keys)), do: where(query, ^readable), else: query
+
+      if Enum.any?(fields, &path?(&1, ["preview"])),
+        do: where(query, ^dynamic([d], not (^preview_hidden(type, dataset, opts)))),
+        else: query
     end
   end
+
+  # `preview.title` and `preview.image.alt` can copy a Paper's stored title.
+  # A row whose title the reader cannot see cannot match or sort on them.
+  defp preview_hidden(type, dataset, opts),
+    do: ReaderTitle.hidden(ReaderTitle.policy(type, dataset, opts))
 
   @doc "Body keys that are out of scope are absent from the sort and aggregate input."
   def masked_content(type, dataset, opts, fields) do
@@ -61,19 +71,36 @@ defmodule Barkpark.Content.BoundBodyQuery do
     else
       {keys, readable} = policy(type, dataset, opts, caller)
 
-      if Enum.any?(fields, &path?(&1, keys)) do
+      content =
+        if Enum.any?(fields, &path?(&1, keys)) do
+          dynamic(
+            [d],
+            fragment(
+              "CASE WHEN ? THEN ? ELSE ? - ? END",
+              ^readable,
+              d.content,
+              d.content,
+              type(^keys, {:array, :string})
+            )
+          )
+        else
+          dynamic([d], d.content)
+        end
+
+      if Enum.any?(fields, &path?(&1, ["preview"])) do
+        hidden = preview_hidden(type, dataset, opts)
+
         dynamic(
           [d],
           fragment(
-            "CASE WHEN ? THEN ? ELSE ? - ? END",
-            ^readable,
-            d.content,
-            d.content,
-            type(^keys, {:array, :string})
+            "CASE WHEN ? THEN ?::jsonb - 'preview'::text ELSE ? END",
+            ^hidden,
+            ^content,
+            ^content
           )
         )
       else
-        dynamic([d], d.content)
+        content
       end
     end
   end
