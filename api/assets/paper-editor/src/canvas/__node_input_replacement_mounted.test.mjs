@@ -152,3 +152,64 @@ test("reverting an outline edit before flush preserves literal pipes", async (t)
   assert.deepEqual(canvas.blocks[0].items, toc.items);
   assert.deepEqual(batches, []);
 });
+
+function edit(control, value) {
+  control.focus();
+  control.value = value;
+  control.dispatchEvent(new window.Event("input", { bubbles: true }));
+}
+
+test("blurring an untouched action label preserves a pending URL edit", async (t) => {
+  const block = { id: "link", type: "action", label: "Read", href: "/before" };
+  const { canvas, batches } = await mount([block, sibling]);
+  t.after(() => canvas.remove());
+  edit(canvas.querySelector(".bp-canvas-action-href"), "/latest");
+  const label = canvas.querySelector('[data-test-id="paper-action-label"]');
+  label.focus();
+  label.blur();
+  assert.equal(canvas.hasPendingChanges(), true);
+  assert.equal(canvas.flushPendingChanges(), true);
+  assert.deepEqual(batches, [[{ op: "patch-block", id: block.id, patch: { label: block.label, href: "/latest" } }]]);
+  assert.equal(canvas.hasPendingChanges(), false);
+  assert.equal(canvas.flushPendingChanges(), false);
+});
+
+test("a blurred string field keeps the accepted server value without sending a patch", async (t) => {
+  const field = { id: "field", type: "field-string", value: "Original" };
+  const { canvas, batches } = await mount([field, sibling]);
+  t.after(() => canvas.remove());
+  const control = canvas.querySelector(".bp-canvas-field-control");
+  edit(control, "Local");
+  control.blur();
+  assert.equal(canvas.hasPendingChanges(), true);
+  canvas.resolveConflictWithServerBlocks([{ ...field, value: "Remote" }, sibling]);
+  assert.equal(canvas.flushPendingChanges(), false);
+  assert.equal(canvas.querySelector(".bp-canvas-field-control").value, "Remote");
+  await new Promise(resolve => setTimeout(resolve, 350));
+  assert.equal(canvas._editor.state.doc.firstChild.attrs.value, "Remote");
+  assert.equal(canvas.hasPendingChanges(), false);
+  assert.deepEqual(batches, []);
+});
+
+test("a buffered field edit never patches a new field inserted before it", async (t) => {
+  const field = { id: "field", type: "field-string", value: "Original" };
+  const inserted = { id: "new-field", type: "field-string", value: "Inserted" };
+  const { canvas, batches } = await mount([code, field, sibling]);
+  t.after(() => canvas.remove());
+  const control = canvas.querySelector(".bp-canvas-field-control");
+  edit(control, "Local");
+  control.blur();
+  assert.equal(canvas.hasPendingChanges(), true);
+  canvas.resolveConflictWithServerBlocks([
+    { ...code, value: "Remote" }, inserted, { ...field, label: "Remote label" }, sibling,
+  ]);
+  // Changing the original label prevents a suffix match, so ProseMirror
+  // reuses the buffered control for new-field. Exercise its actual timer.
+  assert.equal(canvas.querySelector(".bp-canvas-field-control"), control);
+  await new Promise(resolve => setTimeout(resolve, 350));
+  canvas.flushPendingChanges();
+  assert.deepEqual(batches.flat().filter(op => op.op === "patch-block" && op.id === inserted.id), []);
+  assert.equal(canvas._editor.state.doc.child(1).attrs.bpId, inserted.id);
+  assert.equal(canvas._editor.state.doc.child(1).attrs.value, inserted.value);
+  assert.equal(canvas.querySelector(".bp-canvas-field-control").value, inserted.value);
+});

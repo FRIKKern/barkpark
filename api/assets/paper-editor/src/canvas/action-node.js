@@ -359,10 +359,9 @@ export const Action = Node.create({
         }, DEBOUNCE_MS);
       };
       const flushPending = () => {
-        if (!writeTimer) return;
-        clearTimeout(writeTimer);
+        if (writeTimer != null) clearTimeout(writeTimer);
         writeTimer = null;
-        commitNow();
+        if (labelDirty || hrefDirty) commitNow();
       };
 
       const onLabelInput = () => { labelDirty = true; if (!composing) scheduleWrite(); };
@@ -399,14 +398,13 @@ export const Action = Node.create({
       const onCompositionEnd = () => { composing = false; labelDirty = true; scheduleWrite(); };
       const onLabelBlur = () => {
         composing = false;
-        if (writeTimer) { clearTimeout(writeTimer); writeTimer = null; }
-        if (labelDirty) commitNow();
+        flushPending();
         const pos = typeof getPos === "function" ? getPos() : null;
         const cur = pos == null ? null : editor.state.doc.nodeAt(pos);
         if (cur && cur.type.name === BP_ACTION_NODE_NAME) paint(cur);
       };
 
-      trackNodeInput(dom, () => writeTimer != null || labelDirty || hrefDirty);
+      trackNodeInput(dom, () => labelDirty || hrefDirty);
       const listeners = [
         [labelHost, "input", onLabelInput],
         [labelHost, "keydown", onLabelKeydown],

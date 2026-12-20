@@ -373,7 +373,6 @@ export function buildNativeFieldNodeView({ node, editor, getPos, fieldType }) {
   // so an external attr change (an echo, an undo) reflects. Guard against
   // clobbering the field the user is actively editing (don't reset mid-edit) by
   // only writing when the incoming value differs.
-  let writeTimer = null;
   const paint = (n) => {
     const value = n.attrs && n.attrs.value;
     const editable = editor.isEditable;
@@ -388,7 +387,7 @@ export function buildNativeFieldNodeView({ node, editor, getPos, fieldType }) {
         paintUnit(n.attrs.unit);
       }
       const str = value == null ? "" : String(value);
-      if (writeTimer == null && control.value !== str) control.value = str;
+      if (control.value !== str) control.value = str;
       // select / color / datetime / text / string controls: lock when read-only.
       if (control.tagName === "SELECT") {
         control.disabled = !editable;
@@ -442,6 +441,7 @@ export function buildNativeFieldNodeView({ node, editor, getPos, fieldType }) {
   // node stays the same atom in the same place), so onUpdate → run-convert emits
   // a single patch-block carrying the new value. The debounce mirrors the
   // editor's DEBOUNCE_MS so a burst of keystrokes coalesces into one attr write.
+  let writeTimer = null;
   const commitNow = () => {
     if (typeof getPos !== "function") return;
     const pos = getPos();
@@ -481,11 +481,14 @@ export function buildNativeFieldNodeView({ node, editor, getPos, fieldType }) {
     }
   };
   const flushPending = () => {
+    // A label transaction repaints the control from the node's value.
+    // Commit the buffered value first so that repaint preserves both edits.
+    if (writeTimer != null) {
+      clearTimeout(writeTimer);
+      writeTimer = null;
+      commitNow();
+    }
     label.flush();
-    if (!writeTimer) return;
-    clearTimeout(writeTimer);
-    writeTimer = null;
-    commitNow();
   };
 
   // Mirror BarkparkFieldBlockBridge's event binding: string/slug/text on
