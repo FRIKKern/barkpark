@@ -22,11 +22,12 @@
 # where that PR no longer reports, so a PR that goes stale again later opens a
 # fresh issue instead of hitting an old escalated latch.
 #
-# KNOWN LIMIT. The FILING goes through scripts/file-ci-failure-issue.sh, which
-# looks for its key in the newest 100 open ci-failure issues only. A per-PR
-# issue that slips past them gets a duplicate. Making that filer read every
-# page is its own task (split out of #37321): it has other callers and a
-# selftest that depends on its exact request.
+# THE FILER READS EVERY PAGE. The FILING goes through
+# scripts/file-ci-failure-issue.sh, which finds a per-PR issue past the newest
+# 100 open ci-failure issues (task-58e95d67f56b86fb), up to its 2000-issue
+# cap. One exception, kept on purpose: a report does not reuse an ESCALATED
+# issue behind the newest 100, it files a fresh one, so an old escalation
+# cannot silence the key. --resolve closes either kind.
 #
 # RESOLVE ONLY WHAT THE READ SAW. A PR whose mergeability stayed UNKNOWN is
 # never resolved: a row the run could not classify did not clear. A PR that
