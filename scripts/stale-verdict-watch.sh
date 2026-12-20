@@ -90,7 +90,8 @@
 # So the standing population is PINNED, in a committed file, and the verdict is
 # a DELTA against the pin:
 #
-#   NOVEL     a reported row that no baseline entry covers      → rc 1, RED
+#   NOVEL     a reported row that no baseline entry covers      → rc 1, filed
+#             per PR to a human; NOT a red on main (task-5d9df81856003c08)
 #   KNOWN     a reported row a baseline entry covers exactly    → WARN, still
 #             printed in full, counted, trended — never failing
 #   HEALED    a baseline entry that is no longer reported       → rc 8, RED
@@ -121,9 +122,9 @@
 # EXIT CODES  0 = no conflicted PR asserts a stale green that the pinned
 #                 baseline does not already cover. A non-empty KNOWN set still
 #                 exits 0 — and prints every row, so the debt is visible.
-#             1 = a NOVEL conflicted PR asserts a stale green — RED, and it
-#                 will red again in 30 minutes until it is rebased, closed, or
-#                 pinned with a reason
+#             1 = a NOVEL conflicted PR asserts a stale green. Filed per PR
+#                 to a human on every run until it is rebased, closed, or
+#                 pinned with a reason; it does not red main
 #             2 = no red, but SOME rows stayed UNKNOWN after re-polling while
 #                 OTHERS were classified (warning). PARTIAL coverage, and only
 #                 that: the loose wording this line used to carry ("rows stayed
@@ -214,8 +215,9 @@
 # PR right now"), which no repository can hold: lanes refill the population by
 # the hour. A bound on AGE is a rule instead of a snapshot. Every CONFLICTING
 # row is printed with its age; a non-draft row past --max-conflict-age-hours
-# (default 6) that no pin covers FAILS the run (rc 10); a younger one is
-# printed and does not fail.
+# (default 6) that no pin covers exits rc 10 and is filed per PR to a human
+# (it does not red main, task-5d9df81856003c08); a younger one is printed and
+# not filed.
 #
 # WHAT THE AGE ACTUALLY MEASURES, because GitHub does not expose the moment a
 # pull request BECAME conflicting — there is no event and no field for it. What
@@ -1215,7 +1217,7 @@ render() { # reads the verdict JSON on stdin
     "RATCHET, against the pinned baseline (\(.ratchet.pinned) entr\(if .ratchet.pinned == 1 then "y" else "ies" end)):",
     "  PIN    \(.ratchet.note)",
     "  NOVEL  \(.ratchet.novel | length)" +
-      (if (.ratchet.novel | length) > 0 then " — \(.ratchet.novel | map(.number) | sort | map("#\(.)") | join(", "))  ← this run FAILS on these" else " — nothing arrived that the pin does not cover" end),
+      (if (.ratchet.novel | length) > 0 then " — \(.ratchet.novel | map(.number) | sort | map("#\(.)") | join(", "))  ← filed to a human, one issue per PR (an open PR, not a red on main)" else " — nothing arrived that the pin does not cover" end),
     "  KNOWN  \(.ratchet.known | length)" +
       (if (.ratchet.known | length) > 0 then " — \(.ratchet.known | map(.number) | sort | map("#\(.)") | join(", "))  (standing debt, printed in full below, NOT failed on)" else " — no pinned row is still reporting" end),
     "  HEALED \(.ratchet.healed | length)" +
@@ -1237,7 +1239,7 @@ render() { # reads the verdict JSON on stdin
     "",
     "CONFLICT AGE, against a \(.max_age_s / 3600 | floor)h bound (age = now \(.now_iso) minus the EARLIER of the head commit date and its first completed check; an UPPER bound on how long THIS head has been conflicting — GitHub exposes no \"became conflicting\" time):",
     "  AGED   \(.ratchet.aged_novel | length)" +
-      (if (.ratchet.aged_novel | length) > 0 then " — \(.ratchet.aged_novel | map(.number) | sort | map("#\(.)") | join(", "))  ← this run FAILS on these" else " — no unpinned CONFLICTING pull request is past the bound" end),
+      (if (.ratchet.aged_novel | length) > 0 then " — \(.ratchet.aged_novel | map(.number) | sort | map("#\(.)") | join(", "))  ← filed to a human, one issue per PR (an open PR, not a red on main)" else " — no unpinned CONFLICTING pull request is past the bound" end),
     "  PINNED \(.ratchet.aged_known | length)" +
       (if (.ratchet.aged_known | length) > 0 then " — \(.ratchet.aged_known | map(.number) | sort | map("#\(.)") | join(", "))  (past the bound, pinned with a reason, NOT failed on)" else " — no pinned row is past the bound" end),
     "  YOUNG  \(.young | length)" +
@@ -1249,14 +1251,14 @@ render() { # reads the verdict JSON on stdin
       (if .isDraft == true then "  [DRAFT — printed, NOT failed on]"
        elif (.aged | not) then "  [YOUNG — under the bound]"
        elif ([$v.ratchet.aged_known[] | select(.number == $row.number)] | length) > 0 then "  [AGED, PINNED]"
-       else "  [AGED — FAILS]" end)),
+       else "  [AGED — FILED]" end)),
     "",
     # THREE WAYS TO SAY "NOT RED", AND THEY ARE NOT THE SAME CLAIM — plus the
     # ratchet adds two more, which come FIRST because they are the only arms that fail.
     # The order here MIRRORS the exit-code order in main(); if the two ever
     # disagree the log and the conclusion describe different runs.
     (if (.ratchet.novel | length) > 0
-     then "RED — \(.ratchet.novel | length) NOVEL CONFLICTING pull request(s) assert a green required verdict main has moved past, and no baseline entry covers them. A conflicted PR re-dispatches NOTHING: this cannot clear itself. Rebase it, close it, or pin it with a written reason."
+     then "STALE — \(.ratchet.novel | length) NOVEL CONFLICTING pull request(s) assert a green required verdict main has moved past, and no baseline entry covers them. A conflicted PR re-dispatches NOTHING: this cannot clear itself. Rebase it, close it, or pin it with a written reason."
      elif .blind
      then "BLIND — classified 0 of \(.open) open pull request(s): the mergeability of every row was still UNKNOWN after re-polling, so this run classified NOTHING. This is NOT a green — a run that could not look cannot report the population clean."
      elif (.ratchet.aged_novel | length) > 0
@@ -1338,6 +1340,34 @@ trend_report() { # <reported> [novel] — how the count moved since the last REA
   fi
 }
 
+# THE MACHINE-READABLE REPORT (task-5d9df81856003c08). The exit code carries
+# ONE arm, and the order above lets rc 1 or rc 10 mask a HEALED pin (rc 8). Once
+# rc 1 and rc 10 stopped failing the run on main, that mask would let BASELINE
+# DRIFT on main conclude green behind an open PR. So every count a later job
+# needs is written here, next to the rc, as GITHUB_OUTPUT lines:
+#   report=ok      the verdict was computed (absent on every read fault)
+#   healed=N       pinned entries no longer reported: the verdict job reds on N > 0
+#   novel=…        PR numbers asserting a stale green no pin covers
+#   aged=…         unpinned CONFLICTING PR numbers past the age bound
+#   unknown=…      PR numbers whose mergeability was never classified
+# The workflow appends this file to GITHUB_OUTPUT; the reporter files one issue
+# per novel/aged PR and closes the issue of every PR that has cleared, but never
+# of an unknown one. Written only when SVW_REPORT_FILE is set.
+report_file() { # <verdict-json> <healed>
+  local dest="${SVW_REPORT_FILE:-}"
+  [ -n "$dest" ] || return 0
+  jq -r --arg healed "$2" '
+    "report=ok",
+    "healed=\($healed)",
+    "novel=\([.ratchet.novel[].number] | unique | map(tostring) | join(" "))",
+    "aged=\([.ratchet.aged_novel[].number] | unique | map(tostring) | join(" "))",
+    "unknown=\([.unknown[].number] | unique | map(tostring) | join(" "))"
+  ' <<<"$1" > "$dest" 2>/dev/null || {
+    rm -f "$dest"
+    echo "::error::could not write the stale-verdict-watch report to $dest — the verdict job and the reporter will read no report and fail closed" >&2
+  }
+}
+
 # The DELTA, restated where a human looks first. $GITHUB_STEP_SUMMARY is set by
 # the runner for every step, so this needs no change to the workflow file.
 step_summary() { # <verdict-json> <reported> <novel> <known> <healed> <rc>
@@ -1362,11 +1392,11 @@ step_summary() { # <verdict-json> <reported> <novel> <known> <healed> <rc>
     echo
     echo "| | count | pull requests |"
     echo "|---|---|---|"
-    printf '| **NOVEL** (fails this run) | %s | %s |\n' "$3" "$(jq -r '.ratchet.novel | if length == 0 then "—" else map("#\(.number)") | join(", ") end' <<<"$1")"
+    printf '| **NOVEL** (filed per PR; not a red on main) | %s | %s |\n' "$3" "$(jq -r '.ratchet.novel | if length == 0 then "—" else map("#\(.number)") | join(", ") end' <<<"$1")"
     printf '| KNOWN (pinned standing debt) | %s | %s |\n' "$4" "$(jq -r '.ratchet.known | if length == 0 then "—" else map("#\(.number)") | join(", ") end' <<<"$1")"
     printf '| **HEALED** (fails this run — shrink the baseline) | %s | %s |\n' "$5" "$(jq -r '.ratchet.healed | if length == 0 then "—" else map("#\(.number)") | join(", ") end' <<<"$1")"
     printf '| UNREAD pinned rows (not classified) | %s | %s |\n' "$(jq '.ratchet.pinned_unread | length' <<<"$1")" "$(jq -r '.ratchet.pinned_unread | if length == 0 then "—" else map("#\(.number)") | join(", ") end' <<<"$1")"
-    printf '| **AGED** past the %sh bound (fails this run) | %s | %s |\n' "$(jq '.max_age_s / 3600 | floor' <<<"$1")" "$(jq '.ratchet.aged_novel | length' <<<"$1")" \
+    printf '| **AGED** past the %sh bound (filed per PR; not a red on main) | %s | %s |\n' "$(jq '.max_age_s / 3600 | floor' <<<"$1")" "$(jq '.ratchet.aged_novel | length' <<<"$1")" \
       "$(jq -r '[.aged[] | . as $r | select([$ratchet_known[] | select(.number == $r.number)] | length == 0) | "#\(.number) \(if .age_s == null then "age UNREADABLE" else "\(.age_s / 3600 | floor)h" end)"] | if length == 0 then "—" else join(", ") end' --argjson ratchet_known "$(jq -c '.ratchet.aged_known' <<<"$1")" <<<"$1")"
     printf '| YOUNG — CONFLICTING, under the bound (reported, not failed) | %s | %s |\n' "$(jq '.young | length' <<<"$1")" \
       "$(jq -r '.young | if length == 0 then "—" else map("#\(.number) \(.age_s / 3600 | floor)h") | join(", ") end' <<<"$1")"
@@ -1863,6 +1893,7 @@ main() {
   else final_rc=0
   fi
   step_summary "$verdict" "$reported" "$novel_n" "$known_n" "$healed_n" "$final_rc"
+  report_file "$verdict" "$healed_n"
   return "$final_rc"
 }
 
