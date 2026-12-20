@@ -29,6 +29,7 @@ defmodule Barkpark.PortableDoc.FromMarkdown.KeptBack do
 
   import Bitwise
 
+  alias Barkpark.Content.Papers.BlockOps
   alias Barkpark.PortableDoc.FromMarkdown
   alias Barkpark.PortableDoc.Validate
   alias Barkpark.PortableDoc.Validate.{Allowed, NewErrors}
@@ -67,7 +68,9 @@ defmodule Barkpark.PortableDoc.FromMarkdown.KeptBack do
   def preserve_unchanged(stored, blocks, fences) do
     sources = Map.new(fences, &{&1.path, &1.source})
 
-    if unchanged?(stored, blocks, sources, 0), do: stored, else: blocks
+    # Compare in the shape the paper writer saved, but pass edits through as imported.
+    normalized = BlockOps.normalize_render_shapes(blocks)
+    if unchanged?(stored, normalized, sources, 0), do: stored, else: blocks
   end
 
   defp unchanged?([], [], _sources, _index), do: true
