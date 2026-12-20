@@ -94,6 +94,9 @@ defmodule Barkpark.PortableDoc.FromMarkdownKeptBackTest do
       assert KeptBack.preserve_unchanged(stored, blocks, fences) == stored
       assert KeptBack.preserve_unchanged(tl(stored), blocks, fences) == blocks
       assert KeptBack.preserve_unchanged(stored ++ run, blocks, fences) == blocks
+
+      appended = blocks ++ [%{"type" => "divider"}]
+      assert KeptBack.preserve_unchanged(stored, appended, fences) == appended
     end
 
     test "an edited callout returns the original import for the normal write path" do

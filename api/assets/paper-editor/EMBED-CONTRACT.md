@@ -631,20 +631,51 @@ fields (ids such as `synth-body-p-3`), and an op naming any other id answers
 `422 invalid_op`.
 
 The host turns on `acknowledgedSaves`, so one batch is in flight at a time and
-edits made meanwhile wait. The answer's `rev` becomes the next `ifRev`. On a 412
-the batch is still in flight, so the host resends it as is, fenced on
-`details.actual`. Block ops are id-keyed, so the author's blocks land on the
-other writer's state, and everything else that writer did is kept.
+edits made meanwhile wait. The echo's `_rev` becomes the next `ifRev`. A queued
+edit can overlap a remote change in the previous save's echo even when
+`ifRev` is current. Before every POST, check for
+`event.detail.conflictBlocks`. If present, only send the batch if
+`canvas.rebaseSafe(seq, conflictBlocks)` returns `true`.
 
-An HTTP answer is not an echo, and the canvas waits for one: a batch
-acknowledged without an echo stays on its awaiting list, and later
-`applyServerBlocks` snapshots queue behind it. So after each save, while the
-batch is still in flight, the host reads the document and hands its blocks back
-as the canvas's own echo, correlated by request id. That closes the save and
-brings in any other writer's blocks without touching the author's edit. Then it
-acknowledges. If that read fails the save still stands: `result.rev` is the
-fence. Any other refusal discards the batch. The edit stays on screen and goes
-out with the next batch.
+On each 412, read the document again and call
+`canvas.rebaseSafe(seq, readBlocks(doc))` while the batch is in flight. Only
+retry if it returns `true`, up to three times. Send the same ops with the
+`_rev` from that read. Another writer may have saved again since the 412,
+so `details.actual` alone cannot tell you whether the edits overlap.
+
+If either check fails, the host calls `onError` with `code: "conflict"` and
+keeps the batch pending. The example displays an alert. A custom `onError` must
+tell the author visibly that saving has paused and their draft is unsaved.
+Their draft stays on screen and further typing waits behind it.
+To use the server version, ask the author
+before calling `canvas.resolveConflictWithServerBlocks(error.serverBlocks)`.
+To keep their edits, let them review and merge the draft with the latest blocks
+before saving.
+
+After a successful POST, read the document while the batch is still in flight.
+Pass its blocks to the canvas as the save's own echo, correlated by request id,
+then acknowledge the batch. The echo lets the canvas detect overlaps with edits
+the author made while waiting.
+
+If that read fails, the server has already saved the batch. Keep it in flight
+without acknowledging or resending it. Show the author that later edits are
+waiting. The example offers to retry the read. A custom `onError` should offer a
+Retry button that calls `error.retryRead()` for `code: "echo_unavailable"`.
+Each failed attempt provides a new retry. Only a successful read releases the
+queue, and the host checks the next batch against the recovered blocks before
+sending it, even if the canvas supplied no `conflictBlocks`.
+
+Keep every unconfirmed batch in flight, including on blur. A refused or
+interrupted POST, a missing save receipt, a failed read after a 412 or an
+exhausted retry limit pauses saving. Dropping the batch would let a deferred
+server snapshot replace the draft. The example shows a Retry save button.
+For `code: "save_unconfirmed"`, a custom host should offer `error.retrySave()`.
+When the author clicks Retry save, drop the refused batch and immediately
+diff the current canvas against the saved baseline. This sends any corrections
+the author made while saving was paused. Read the document again and check
+the new batch with `rebaseSafe` before posting it at the checked revision.
+Acknowledge only after a successful POST, a revision receipt and a valid echo.
+Only the author's explicit choice to use the server version may discard the draft.
 
 Before a document or field switch, flush, await the reply and probe again.
 Drain before disconnecting the listener or assigning the next document.
@@ -654,22 +685,55 @@ to the new destination. Later typing on the same request remains valid.
 
 <!-- http-host:begin -->
 ```js
-function connectCanvasOverHttp(canvas, { opsUrl, readUrl, readBlocks, rev, headers = {}, onError = () => {} }) {
-  let ifRev = rev;
-  let requests = 0;
+function connectCanvasOverHttp(canvas, {
+  opsUrl, readUrl, readBlocks, rev, headers = {}, onError,
+}) {
+  let retryButton;
+  const report = onError ?? ((error) => {
+    if (error.retryRead && window.confirm(error.message + " Retry the read?")) return error.retryRead();
+    if (!error.retryRead) window.alert(error.message);
+    const retry = error.retrySave ?? error.retryRead;
+    if (!retry) return;
+    retryButton = document.createElement("button");
+    retryButton.type = "button";
+    retryButton.textContent = error.retrySave ? "Retry save" : "Retry read";
+    retryButton.onclick = () => { retryButton.remove(); retry(); };
+    canvas.after(retryButton);
+  });
   const { seed } = canvas.pendingInputScope();
   let connected = true;
+  let retryNeedsRead = false;
+  let ifRev = rev;
+  let recoveredBlocks = null;
+  let requests = 0;
   canvas.acknowledgedSaves = true;
   const send = (url, init = {}) =>
     fetch(url, { credentials: "same-origin", ...init, headers: { "content-type": "application/json", ...headers } });
-  const post = (ops) => send(opsUrl, { method: "POST", body: JSON.stringify({ ops, ifRev }) });
+  const post = (ops, revision) =>
+    send(opsUrl, { method: "POST", body: JSON.stringify({ ops, ifRev: revision }) });
   const read = async (current) => {
-    const res = await send(readUrl).catch(() => null);
-    return current() && res?.ok ? (await res.json()).result : null;
+    try {
+      const res = await send(readUrl, { cache: "no-store" });
+      if (!current() || !res.ok) return null;
+      const doc = (await res.json()).result;
+      if (!current() || typeof doc?._rev !== "string" || !doc._rev) return null;
+      const blocks = readBlocks(doc);
+      return Array.isArray(blocks) ? { blocks, rev: doc._rev } : null;
+    } catch {
+      return null;
+    }
   };
 
-  const onOps = async (event) => {
-    const { ops, seq } = event.detail;
+  const requireSafeRebase = (seq, serverBlocks, revision) => {
+    if (canvas.rebaseSafe(seq, serverBlocks) !== true) {
+      throw Object.assign(new Error("Conflicting edits. Saving paused. Your draft is unsaved."), {
+        code: "conflict", serverBlocks, rev: revision,
+      });
+    }
+  };
+
+  const onOps = (event) => {
+    const { ops, seq, conflictBlocks } = event.detail;
     const requestId = `http-${++requests}`;
     if (!connected || canvas.pendingInputScope().seed !== seed ||
         !canvas.identifyOpsRequest(seq, requestId)) return;
@@ -677,39 +741,72 @@ function connectCanvasOverHttp(canvas, { opsUrl, readUrl, readBlocks, rev, heade
       const active = canvas.pendingInputScope();
       return connected && active.seed === seed && active.seq === seq && active.requestId === requestId;
     };
-    try {
-      let res = await post(ops);
+    const save = async () => {
       if (!current()) return;
-      for (let tries = 0; res.status === 412 && tries < 3; tries++) {
-        const actual = (await res.json()).error.details.actual;
+      try {
+        if (recoveredBlocks) requireSafeRebase(seq, recoveredBlocks, ifRev);
+        let revision = ifRev;
+        for (let attempt = 0; ; attempt++) {
+          if (conflictBlocks) requireSafeRebase(seq, conflictBlocks, ifRev);
+          // Each 412 and each explicit Retry needs its own checked snapshot.
+          if (attempt > 0 || retryNeedsRead) {
+            const doc = await read(current);
+            if (!current()) return;
+            if (!doc) throw new Error("Could not read the latest revision");
+            requireSafeRebase(seq, doc.blocks, doc.rev);
+            revision = doc.rev;
+            retryNeedsRead = false;
+          }
+          if (attempt > 3) throw new Error("Too many revision changes");
+          if (!current()) return;
+          const res = await post(ops, revision);
+          if (!current()) return;
+          if (res.status === 412) continue;
+          if (res.status !== 200) throw new Error(`ops unconfirmed: ${res.status}`);
+          const receipt = (await res.json())?.result;
+          if (!current()) return;
+          if (typeof receipt?.rev !== "string" || !receipt.rev) throw new Error("Missing save revision");
+          break;
+        }
+      } catch (error) {
         if (!current()) return;
-        ifRev = actual;
-        res = await post(ops); // still in flight, so resend the same batch
-        if (!current()) return;
+        if (error?.code === "conflict") return report(error);
+        return report(Object.assign(new Error("Save unconfirmed. Your draft is still here.", { cause: error }), {
+          code: "save_unconfirmed",
+          retrySave: () => {
+            if (!current()) return;
+            retryNeedsRead = true;
+            // Discard may synchronously emit edits made behind the refused batch.
+            if (canvas.discardInflightOps(seq) && connected && canvas.pendingInputScope().seed === seed) {
+              canvas.resendPendingOps();
+            }
+          },
+        }));
       }
-      if (!res.ok) throw new Error(`ops refused: ${res.status}`);
-      const savedRev = (await res.json()).result.rev;
+      return reconcile(false);
+    };
+    // The POST committed. Retry only the read, keeping later edits queued.
+    const reconcile = async (retrying) => {
       if (!current()) return;
-      ifRev = savedRev;
-    } catch (error) {
+      const doc = await read(current);
       if (!current()) return;
-      canvas.discardInflightOps(seq); // the edit stays on screen and goes out with the next batch
-      onError(error);
-      return;
-    }
-    // The saved document is the canvas's own echo. Read it before acknowledging,
-    // so no newer edit can race the read.
-    const doc = await read(current);
-    if (!current()) return;
-    if (doc) {
-      ifRev = doc._rev;
-      canvas.applyServerBlocks(readBlocks(doc), { mode: "own", requestId });
-    }
-    if (current()) canvas.acknowledgeOps(seq, true);
+      if (!doc) {
+        let retry;
+        return report(Object.assign(new Error("Saved, but refresh failed. Later edits are waiting."), {
+          code: "echo_unavailable", retryRead: () => (retry ??= reconcile(true)),
+        }));
+      }
+      ifRev = doc.rev;
+      recoveredBlocks = retrying ? doc.blocks : null;
+      canvas.applyServerBlocks(doc.blocks, { mode: "own", requestId });
+      if (current()) canvas.acknowledgeOps(seq, true);
+    };
+    return save();
   };
   canvas.addEventListener("bp-canvas-ops", onOps);
   return () => {
     connected = false;
+    retryButton?.remove();
     canvas.removeEventListener("bp-canvas-ops", onOps);
   };
 }

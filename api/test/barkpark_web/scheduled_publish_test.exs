@@ -588,6 +588,13 @@ defmodule BarkparkWeb.ScheduledPublishTest do
       assert_stale_schedule(ctx, ctx.request, edited)
     end
 
+    test "a new published revision invalidates review even with identical public values", ctx do
+      # Change only the base revision so neither the draft pin nor the diff can detect it.
+      base = Repo.update!(Ecto.Changeset.change(ctx.base, rev: Content.Writer.generate_rev()))
+      refute base.rev == ctx.base.rev
+      assert_stale_schedule(%{ctx | base: base}, ctx.request, ctx.draft)
+    end
+
     @tag :edit_and_restore
     test "restoring the reviewed content still requires a new review", ctx do
       edited = save!(ctx.id, "Edited")
