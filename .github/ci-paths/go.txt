@@ -292,3 +292,5 @@ js/packages/create-barkpark-app/templates/**
 # route declares the Idempotency-Committed response header bp reads. A spec
 # regen with no .go change must dispatch the Go leg.
 docs/openapi.json
+# The CLI replays the Core save contract even on fixture-only changes.
+api/test/fixtures/save_contract.json

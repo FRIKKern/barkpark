@@ -1,0 +1,1169 @@
+{
+  "agility": {
+    "request": {
+      "body": {
+        "ifRev": "r1",
+        "ops": [
+          {
+            "id": "p1",
+            "ifRev": "r1",
+            "op": "patch-block",
+            "patch": {
+              "text": "After"
+            },
+            "section": "s1"
+          }
+        ]
+      },
+      "headers": {
+        "x-bp-contract": "0.2"
+      },
+      "method": "POST",
+      "path": "/w/default/p/default/v1/data/doc/production/article/page/ops"
+    },
+    "response": {
+      "body": {
+        "result": {
+          "_fieldRevs": {
+            "blocks": "r2",
+            "body": "r2",
+            "preview": "r1",
+            "title": "r1"
+          },
+          "results": [
+            {
+              "block": {
+                "id": "p1",
+                "text": "After",
+                "type": "paragraph"
+              },
+              "block_id": "p1",
+              "op_kind": "patch-block",
+              "position": null
+            }
+          ],
+          "rev": "r2",
+          "written_doc_id": "drafts.page",
+          "written_row_id": "row-1"
+        }
+      },
+      "status": 200
+    }
+  },
+  "barkdown": {
+    "missingView": {
+      "request": {
+        "body": {
+          "ifRev": 7,
+          "ops": [
+            {
+              "block": {
+                "content": [
+                  {
+                    "type": "text",
+                    "value": "After"
+                  }
+                ],
+                "id": "p1",
+                "type": "paragraph"
+              },
+              "id": "p1",
+              "op": "replace-block"
+            },
+            {
+              "id": "p2",
+              "op": "remove-block"
+            }
+          ]
+        },
+        "method": "POST",
+        "path": "/v1/plugins/bulldocs/papers/direct/ops"
+      },
+      "response": {
+        "body": {
+          "error": {
+            "code": "precondition_failed",
+            "hint": "update bp, then run bp paper pull and re-apply your edit with bpmlView",
+            "message": "changing or removing an existing block requires the bpmlView fingerprint from your pull",
+            "request_id": "save-contract-request"
+          }
+        },
+        "status": 412
+      }
+    },
+    "pull": {
+      "bpml": "<paper slug=\"direct\" title=\"direct\">\n  <meta>\n    <description>A synthetic paper for the direct save contract.</description>\n    <tag tag=\"direct-first\" strength=\"99\">Named fixture tag 'direct-first' — exercises the dual-shape tag readers.</tag>\n    <tag tag=\"direct-second\" strength=\"98\">Named fixture tag 'direct-second' — exercises the dual-shape tag readers.</tag>\n  </meta>\n  <p id=\"p1\">Before</p>\n  <p id=\"p2\">Before</p>\n</paper>\n",
+      "path": "/papers/direct/source?format=bpml",
+      "rev": "7",
+      "view": "8687b0ceda94ec788b00282b8e4518dcb8603bdb6219b60be3fdfdd12416aeba"
+    },
+    "save": {
+      "request": {
+        "body": {
+          "bpmlView": "8687b0ceda94ec788b00282b8e4518dcb8603bdb6219b60be3fdfdd12416aeba",
+          "ifRev": 7,
+          "ops": [
+            {
+              "block": {
+                "content": [
+                  {
+                    "type": "text",
+                    "value": "After"
+                  }
+                ],
+                "id": "p1",
+                "type": "paragraph"
+              },
+              "id": "p1",
+              "op": "replace-block"
+            },
+            {
+              "id": "p2",
+              "op": "remove-block"
+            }
+          ]
+        },
+        "method": "POST",
+        "path": "/v1/plugins/bulldocs/papers/direct/ops"
+      },
+      "response": {
+        "body": {
+          "block_ids": [
+            "p1",
+            "p2"
+          ],
+          "bpmlView": "01d605453f337cf0ee8c46131e760b9f54988f902dfd5d9f43c6f2e3b5a0e837",
+          "ok": true,
+          "op_count": 2,
+          "rev": 8,
+          "slug": "direct"
+        },
+        "status": 200
+      }
+    },
+    "stale": {
+      "request": {
+        "body": {
+          "bpmlView": "8687b0ceda94ec788b00282b8e4518dcb8603bdb6219b60be3fdfdd12416aeba",
+          "ifRev": 6,
+          "ops": [
+            {
+              "block": {
+                "content": [
+                  {
+                    "type": "text",
+                    "value": "After"
+                  }
+                ],
+                "id": "p1",
+                "type": "paragraph"
+              },
+              "id": "p1",
+              "op": "replace-block"
+            },
+            {
+              "id": "p2",
+              "op": "remove-block"
+            }
+          ]
+        },
+        "method": "POST",
+        "path": "/v1/plugins/bulldocs/papers/direct/ops"
+      },
+      "response": {
+        "body": {
+          "error": {
+            "code": "precondition_failed",
+            "hint": "Re-fetch the document and retry with the current revision — it changed under you.",
+            "message": "ifRev did not match the paper's current rev; no ops applied",
+            "request_id": "save-contract-request"
+          }
+        },
+        "status": 412
+      }
+    },
+    "status": "pending barkdown#347, O3"
+  },
+  "cli": {
+    "check": {
+      "request": {
+        "body": {
+          "bpml": "<paper slug=\"copy\" title=\"copy\">\n  <meta>\n    <description>A synthetic paper for the copy save contract.</description>\n    <tag tag=\"copy-first\" strength=\"99\">Named fixture tag 'copy-first' — exercises the dual-shape tag readers.</tag>\n    <tag tag=\"copy-second\" strength=\"98\">Named fixture tag 'copy-second' — exercises the dual-shape tag readers.</tag>\n  </meta>\n  <p id=\"p1\">After</p>\n</paper>\n",
+          "bpmlView": "a08ce1901c0c651062990cc7cadb8eb696a66e3cd1d210ddb3b6590f210c0869",
+          "slug": "copy"
+        },
+        "method": "POST",
+        "path": "/v1/plugins/bulldocs/papers/validate"
+      },
+      "response": {
+        "body": {
+          "valid": true,
+          "violations": []
+        },
+        "status": 200
+      }
+    },
+    "pull": {
+      "bpml": "<paper slug=\"copy\" title=\"copy\">\n  <meta>\n    <description>A synthetic paper for the copy save contract.</description>\n    <tag tag=\"copy-first\" strength=\"99\">Named fixture tag 'copy-first' — exercises the dual-shape tag readers.</tag>\n    <tag tag=\"copy-second\" strength=\"98\">Named fixture tag 'copy-second' — exercises the dual-shape tag readers.</tag>\n  </meta>\n  <p id=\"p1\">Before</p>\n</paper>\n",
+      "path": "/papers/copy/source?format=bpml",
+      "rev": "7",
+      "view": "a08ce1901c0c651062990cc7cadb8eb696a66e3cd1d210ddb3b6590f210c0869"
+    },
+    "push": {
+      "request": {
+        "body": {
+          "baseRev": "7",
+          "bpml": "<paper slug=\"copy\" title=\"copy\">\n  <meta>\n    <description>A synthetic paper for the copy save contract.</description>\n    <tag tag=\"copy-first\" strength=\"99\">Named fixture tag 'copy-first' — exercises the dual-shape tag readers.</tag>\n    <tag tag=\"copy-second\" strength=\"98\">Named fixture tag 'copy-second' — exercises the dual-shape tag readers.</tag>\n  </meta>\n  <p id=\"p1\">After</p>\n</paper>\n",
+          "bpmlView": "a08ce1901c0c651062990cc7cadb8eb696a66e3cd1d210ddb3b6590f210c0869"
+        },
+        "method": "POST",
+        "path": "/v1/plugins/bulldocs/papers/copy/sync"
+      },
+      "response": {
+        "body": {
+          "bpml": "<paper slug=\"copy\" title=\"copy\">\n  <meta>\n    <description>A synthetic paper for the copy save contract.</description>\n    <tag tag=\"copy-first\" strength=\"99\">Named fixture tag 'copy-first' — exercises the dual-shape tag readers.</tag>\n    <tag tag=\"copy-second\" strength=\"98\">Named fixture tag 'copy-second' — exercises the dual-shape tag readers.</tag>\n  </meta>\n  <p id=\"p1\">After</p>\n</paper>\n",
+          "bpmlView": "ac9c211148fbc62995ba5ee291e1b62f8e4abfa3f542481ab51cf690122778b7",
+          "ok": true,
+          "op_count": 1,
+          "rev": "8",
+          "slug": "copy"
+        },
+        "status": 200
+      }
+    },
+    "stale": {
+      "request": {
+        "body": {
+          "baseRev": "6",
+          "bpml": "<paper slug=\"copy\" title=\"copy\">\n  <meta>\n    <description>A synthetic paper for the copy save contract.</description>\n    <tag tag=\"copy-first\" strength=\"99\">Named fixture tag 'copy-first' — exercises the dual-shape tag readers.</tag>\n    <tag tag=\"copy-second\" strength=\"98\">Named fixture tag 'copy-second' — exercises the dual-shape tag readers.</tag>\n  </meta>\n  <p id=\"p1\">After</p>\n</paper>\n",
+          "bpmlView": "a08ce1901c0c651062990cc7cadb8eb696a66e3cd1d210ddb3b6590f210c0869"
+        },
+        "method": "POST",
+        "path": "/v1/plugins/bulldocs/papers/copy/sync"
+      },
+      "response": {
+        "body": {
+          "error": {
+            "code": "precondition_failed",
+            "hint": "bp paper pull to absorb the drift, re-apply your edit, push again",
+            "message": "paper is at rev 7, your copy anchored on 6",
+            "request_id": "save-contract-request"
+          }
+        },
+        "status": 412
+      }
+    },
+    "wrongScope": {
+      "request": {
+        "body": {
+          "baseRev": "7",
+          "bpml": "<paper slug=\"copy\" title=\"copy\">\n  <meta>\n    <description>A synthetic paper for the copy save contract.</description>\n    <tag tag=\"copy-first\" strength=\"99\">Named fixture tag 'copy-first' — exercises the dual-shape tag readers.</tag>\n    <tag tag=\"copy-second\" strength=\"98\">Named fixture tag 'copy-second' — exercises the dual-shape tag readers.</tag>\n  </meta>\n  <p id=\"p1\">After</p>\n</paper>\n",
+          "bpmlView": "a08ce1901c0c651062990cc7cadb8eb696a66e3cd1d210ddb3b6590f210c0869"
+        },
+        "method": "POST",
+        "path": "/v1/plugins/bulldocs/papers/copy/sync"
+      },
+      "response": {
+        "body": {
+          "error": {
+            "code": "paper_not_in_scope",
+            "hint": "pull it with a token seated in the workspace that holds it, or start a new paper here with bp paper new (it pushes from rev 0)",
+            "message": "no paper copy where this token writes, but your copy anchored on rev 7 — nothing was written",
+            "request_id": "save-contract-request"
+          }
+        },
+        "status": 409
+      }
+    },
+    "wrongView": {
+      "request": {
+        "body": {
+          "baseRev": "7",
+          "bpml": "<paper slug=\"copy\" title=\"copy\">\n  <meta>\n    <description>A synthetic paper for the copy save contract.</description>\n    <tag tag=\"copy-first\" strength=\"99\">Named fixture tag 'copy-first' — exercises the dual-shape tag readers.</tag>\n    <tag tag=\"copy-second\" strength=\"98\">Named fixture tag 'copy-second' — exercises the dual-shape tag readers.</tag>\n  </meta>\n  <p id=\"p1\">After</p>\n</paper>\n",
+          "bpmlView": "wrong-view"
+        },
+        "method": "POST",
+        "path": "/v1/plugins/bulldocs/papers/copy/sync"
+      },
+      "response": {
+        "body": {
+          "error": {
+            "code": "precondition_failed",
+            "hint": "bp paper pull to get the current text, re-apply your edit, push again",
+            "message": "the bpmlView fingerprint does not match the current paper view",
+            "request_id": "save-contract-request"
+          }
+        },
+        "status": 412
+      }
+    }
+  },
+  "cliOps": {
+    "missingView": {
+      "request": {
+        "body": {
+          "ifRev": "7",
+          "ops": [
+            {
+              "block": {
+                "content": [
+                  {
+                    "type": "text",
+                    "value": "After"
+                  }
+                ],
+                "id": "p1",
+                "type": "paragraph"
+              },
+              "id": "p1",
+              "op": "replace-block"
+            },
+            {
+              "id": "p2",
+              "op": "remove-block"
+            }
+          ]
+        },
+        "method": "POST",
+        "path": "/v1/plugins/bulldocs/papers/cli-ops/ops"
+      },
+      "response": {
+        "body": {
+          "error": {
+            "code": "precondition_failed",
+            "hint": "update bp, then run bp paper pull and re-apply your edit with bpmlView",
+            "message": "changing or removing an existing block requires the bpmlView fingerprint from your pull",
+            "request_id": "save-contract-request"
+          }
+        },
+        "status": 412
+      }
+    },
+    "pull": {
+      "bpml": "<paper slug=\"cli-ops\" title=\"cli-ops\">\n  <meta>\n    <description>A synthetic paper for the cli-ops save contract.</description>\n    <tag tag=\"cli-ops-first\" strength=\"99\">Named fixture tag 'cli-ops-first' — exercises the dual-shape tag readers.</tag>\n    <tag tag=\"cli-ops-second\" strength=\"98\">Named fixture tag 'cli-ops-second' — exercises the dual-shape tag readers.</tag>\n  </meta>\n  <p id=\"p1\">Before</p>\n  <p id=\"p2\">Before</p>\n</paper>\n",
+      "path": "/papers/cli-ops/source?format=bpml",
+      "rev": "7",
+      "view": "08e7afc96f2a6cbf5adebfcd10d4867c2299ac7149476b5ff84815c8928f67e2"
+    },
+    "save": {
+      "request": {
+        "body": {
+          "bpmlView": "08e7afc96f2a6cbf5adebfcd10d4867c2299ac7149476b5ff84815c8928f67e2",
+          "ifRev": "7",
+          "ops": [
+            {
+              "block": {
+                "content": [
+                  {
+                    "type": "text",
+                    "value": "After"
+                  }
+                ],
+                "id": "p1",
+                "type": "paragraph"
+              },
+              "id": "p1",
+              "op": "replace-block"
+            },
+            {
+              "id": "p2",
+              "op": "remove-block"
+            }
+          ]
+        },
+        "method": "POST",
+        "path": "/v1/plugins/bulldocs/papers/cli-ops/ops"
+      },
+      "response": {
+        "body": {
+          "block_ids": [
+            "p1",
+            "p2"
+          ],
+          "bpmlView": "3e5b590642e21f2953373597648d594bfe3ec29b40ceb384a6bc90d7ce20895c",
+          "ok": true,
+          "op_count": 2,
+          "rev": 8,
+          "slug": "cli-ops"
+        },
+        "status": 200
+      }
+    },
+    "stale": {
+      "request": {
+        "body": {
+          "bpmlView": "08e7afc96f2a6cbf5adebfcd10d4867c2299ac7149476b5ff84815c8928f67e2",
+          "ifRev": "6",
+          "ops": [
+            {
+              "block": {
+                "content": [
+                  {
+                    "type": "text",
+                    "value": "After"
+                  }
+                ],
+                "id": "p1",
+                "type": "paragraph"
+              },
+              "id": "p1",
+              "op": "replace-block"
+            },
+            {
+              "id": "p2",
+              "op": "remove-block"
+            }
+          ]
+        },
+        "method": "POST",
+        "path": "/v1/plugins/bulldocs/papers/cli-ops/ops"
+      },
+      "response": {
+        "body": {
+          "error": {
+            "code": "precondition_failed",
+            "hint": "Re-fetch the document and retry with the current revision — it changed under you.",
+            "message": "ifRev did not match the paper's current rev; no ops applied",
+            "request_id": "save-contract-request"
+          }
+        },
+        "status": 412
+      }
+    }
+  },
+  "document": {
+    "missingRev": {
+      "request": {
+        "body": {
+          "ops": [
+            {
+              "id": "p1",
+              "op": "patch-block",
+              "patch": {
+                "content": [
+                  {
+                    "type": "text",
+                    "value": "After"
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        "method": "POST",
+        "path": "/w/default/p/default/v1/data/doc/production/article/article/ops"
+      },
+      "response": {
+        "body": {
+          "error": {
+            "code": "malformed_op",
+            "description": "ifRev is required: read the document and send its current _rev",
+            "message": "ifRev is required: read the document and send its current _rev",
+            "request_id": "save-contract-request"
+          },
+          "message": "ifRev is required: read the document and send its current _rev",
+          "statusCode": 422
+        },
+        "status": 422
+      }
+    },
+    "save": {
+      "request": {
+        "body": {
+          "ifRev": "r1",
+          "ops": [
+            {
+              "id": "p1",
+              "op": "patch-block",
+              "patch": {
+                "content": [
+                  {
+                    "type": "text",
+                    "value": "After"
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        "method": "POST",
+        "path": "/w/default/p/default/v1/data/doc/production/article/article/ops"
+      },
+      "response": {
+        "body": {
+          "result": {
+            "results": [
+              {
+                "block": {
+                  "content": [
+                    {
+                      "type": "text",
+                      "value": "After"
+                    }
+                  ],
+                  "id": "p1",
+                  "type": "paragraph"
+                },
+                "block_id": "p1",
+                "op_kind": "patch-block",
+                "position": 0
+              }
+            ],
+            "rev": "r2",
+            "written_doc_id": "drafts.article",
+            "written_row_id": "row-1"
+          }
+        },
+        "status": 200
+      }
+    },
+    "stale": {
+      "request": {
+        "body": {
+          "ifRev": "r0",
+          "ops": [
+            {
+              "id": "p1",
+              "op": "patch-block",
+              "patch": {
+                "content": [
+                  {
+                    "type": "text",
+                    "value": "After"
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        "method": "POST",
+        "path": "/w/default/p/default/v1/data/doc/production/article/article/ops"
+      },
+      "response": {
+        "body": {
+          "error": {
+            "code": "precondition_failed",
+            "description": "document revision mismatch",
+            "details": {
+              "actual": "r1",
+              "expected": "r0"
+            },
+            "hint": "Re-fetch the document and retry with the current revision — it changed under you.",
+            "message": "document revision mismatch",
+            "request_id": "save-contract-request"
+          },
+          "message": "document revision mismatch",
+          "statusCode": 412
+        },
+        "status": 412
+      }
+    }
+  },
+  "patchCommand": {
+    "args": [
+      {
+        "name": "slug",
+        "required": true,
+        "type": "slug"
+      }
+    ],
+    "auth_tier": "ingest",
+    "batch": true,
+    "default_output": "minimal",
+    "dry_run": false,
+    "flags": [
+      {
+        "name": "file",
+        "type": "file"
+      },
+      {
+        "name": "if-rev",
+        "type": "int"
+      }
+    ],
+    "http": {
+      "method": "POST",
+      "path_template": "/v1/plugins/bulldocs/papers/:slug/ops"
+    },
+    "id": "bulldocs.patch",
+    "noun": "bulldocs",
+    "paginated": false,
+    "scoped_prefix": null,
+    "source": "plugin:bulldocs",
+    "verb": "patch",
+    "writes": true
+  },
+  "proof": {
+    "addAndReorder": {
+      "request": {
+        "body": {
+          "ifRev": 7,
+          "ops": [
+            {
+              "after": "p2",
+              "id": "p1",
+              "op": "move-block"
+            },
+            {
+              "block": {
+                "content": [
+                  {
+                    "type": "text",
+                    "value": "Before"
+                  }
+                ],
+                "id": "p3",
+                "type": "paragraph"
+              },
+              "op": "append-block"
+            }
+          ]
+        },
+        "method": "POST",
+        "path": "/v1/plugins/bulldocs/papers/proof/ops"
+      },
+      "response": {
+        "body": {
+          "block_ids": [
+            "p1",
+            "p3"
+          ],
+          "bpmlView": "464afec6e0dc665c079450a516ed9dd33ce3e033716f9875bfce582681ea9a93",
+          "ok": true,
+          "op_count": 2,
+          "rev": 8,
+          "slug": "proof"
+        },
+        "status": 200
+      }
+    },
+    "removeWithoutView": {
+      "request": {
+        "body": {
+          "ifRev": 7,
+          "ops": [
+            {
+              "id": "p2",
+              "op": "remove-block"
+            }
+          ]
+        },
+        "method": "POST",
+        "path": "/v1/plugins/bulldocs/papers/proof/ops"
+      },
+      "response": {
+        "body": {
+          "error": {
+            "code": "precondition_failed",
+            "hint": "update bp, then run bp paper pull and re-apply your edit with bpmlView",
+            "message": "changing or removing an existing block requires the bpmlView fingerprint from your pull",
+            "request_id": "save-contract-request"
+          }
+        },
+        "status": 412
+      }
+    },
+    "replaceWithoutView": {
+      "request": {
+        "body": {
+          "ifRev": 7,
+          "ops": [
+            {
+              "block": {
+                "content": [
+                  {
+                    "type": "text",
+                    "value": "After"
+                  }
+                ],
+                "id": "p1",
+                "type": "paragraph"
+              },
+              "id": "p1",
+              "op": "replace-block"
+            }
+          ]
+        },
+        "method": "POST",
+        "path": "/v1/plugins/bulldocs/papers/proof/ops"
+      },
+      "response": {
+        "body": {
+          "error": {
+            "code": "precondition_failed",
+            "hint": "update bp, then run bp paper pull and re-apply your edit with bpmlView",
+            "message": "changing or removing an existing block requires the bpmlView fingerprint from your pull",
+            "request_id": "save-contract-request"
+          }
+        },
+        "status": 412
+      }
+    },
+    "wrongView": {
+      "request": {
+        "body": {
+          "bpmlView": "wrong-view",
+          "ifRev": 7,
+          "ops": [
+            {
+              "block": {
+                "content": [
+                  {
+                    "type": "text",
+                    "value": "After"
+                  }
+                ],
+                "id": "p1",
+                "type": "paragraph"
+              },
+              "id": "p1",
+              "op": "replace-block"
+            }
+          ]
+        },
+        "method": "POST",
+        "path": "/v1/plugins/bulldocs/papers/proof/ops"
+      },
+      "response": {
+        "body": {
+          "error": {
+            "code": "precondition_failed",
+            "hint": "bp paper pull to get the current text, re-apply your edit, push again",
+            "message": "the bpmlView fingerprint does not match the current paper view",
+            "request_id": "save-contract-request"
+          }
+        },
+        "status": 412
+      }
+    }
+  },
+  "redacted": {
+    "editVisible": {
+      "request": {
+        "body": {
+          "bpmlView": "27d364694439fb2303706cc532c2ceac628d2934430931e95567d12b1140dfdb",
+          "ifRev": 7,
+          "ops": [
+            {
+              "id": "p1",
+              "op": "patch-block",
+              "patch": {
+                "content": [
+                  {
+                    "type": "text",
+                    "value": "After"
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        "method": "POST",
+        "path": "/v1/plugins/bulldocs/papers/hidden/ops"
+      },
+      "response": {
+        "body": {
+          "block_ids": [
+            "p1"
+          ],
+          "bpmlView": "37d0582e55e59f7a51454b6fe6c699a0955714a359f18bf5655a2bda6b8fd789",
+          "ok": true,
+          "op_count": 1,
+          "rev": 8,
+          "slug": "hidden"
+        },
+        "status": 200
+      }
+    },
+    "pull": {
+      "bpml": "<paper slug=\"hidden\" title=\"hidden\">\n  <meta>\n    <description>A synthetic paper for the hidden save contract.</description>\n    <tag tag=\"hidden-first\" strength=\"99\">Named fixture tag 'hidden-first' — exercises the dual-shape tag readers.</tag>\n    <tag tag=\"hidden-second\" strength=\"98\">Named fixture tag 'hidden-second' — exercises the dual-shape tag readers.</tag>\n  </meta>\n  <h2 id=\"h\"></h2>\n  <p id=\"p1\">Before</p>\n</paper>\n",
+      "path": "/papers/hidden/source?format=bpml",
+      "rev": "7",
+      "view": "27d364694439fb2303706cc532c2ceac628d2934430931e95567d12b1140dfdb"
+    },
+    "replaceHidden": {
+      "request": {
+        "body": {
+          "bpmlView": "27d364694439fb2303706cc532c2ceac628d2934430931e95567d12b1140dfdb",
+          "ifRev": 7,
+          "ops": [
+            {
+              "block": {
+                "id": "h",
+                "level": 2,
+                "text": "Changed",
+                "type": "heading"
+              },
+              "id": "h",
+              "op": "replace-block"
+            }
+          ]
+        },
+        "method": "POST",
+        "path": "/v1/plugins/bulldocs/papers/hidden/ops"
+      },
+      "response": {
+        "body": {
+          "error": {
+            "code": "bpml_unshown",
+            "hint": "pull again and leave that block as it is, or change it in the editor",
+            "message": "this text cannot show blocks[0].text, so a push may not change block \"h\": it would lose what the pull left out",
+            "paths": [
+              "blocks[0].text"
+            ],
+            "request_id": "save-contract-request"
+          }
+        },
+        "status": 422
+      }
+    }
+  },
+  "studioAutosave": {
+    "save": {
+      "request": {
+        "body": {
+          "mutations": [
+            {
+              "patch": {
+                "fence": "fields",
+                "id": "autosave",
+                "ifRevisionID": "r1",
+                "set": {
+                  "title": "After"
+                },
+                "type": "article",
+                "unset": []
+              }
+            }
+          ]
+        },
+        "method": "POST",
+        "path": "/w/default/p/default/v1/data/mutate/production"
+      },
+      "response": {
+        "body": {
+          "results": [
+            {
+              "document": {
+                "_draft": true,
+                "_id": "drafts.autosave",
+                "_publishedId": "autosave",
+                "_rev": "r2",
+                "_type": "article",
+                "title": "After"
+              }
+            }
+          ]
+        },
+        "status": 200
+      }
+    },
+    "stale": {
+      "request": {
+        "body": {
+          "mutations": [
+            {
+              "patch": {
+                "fence": "fields",
+                "id": "autosave",
+                "ifRevisionID": "r0",
+                "set": {
+                  "title": "After"
+                },
+                "type": "article",
+                "unset": []
+              }
+            }
+          ]
+        },
+        "method": "POST",
+        "path": "/w/default/p/default/v1/data/mutate/production"
+      },
+      "response": {
+        "body": {
+          "error": {
+            "code": "precondition_failed",
+            "details": {
+              "actual": "r1",
+              "expected": "r0",
+              "id": "drafts.autosave",
+              "index": 0
+            },
+            "hint": "Re-fetch the document and retry with the current revision — it changed under you.",
+            "message": "document revision mismatch",
+            "request_id": "save-contract-request"
+          }
+        },
+        "status": 412
+      }
+    }
+  },
+  "studioField": {
+    "missingRev": {
+      "request": {
+        "body": {
+          "fence": "blocks",
+          "ops": [
+            {
+              "id": "p1",
+              "op": "patch-block",
+              "patch": {
+                "content": [
+                  {
+                    "type": "text",
+                    "value": "After"
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        "method": "POST",
+        "path": "/w/default/p/default/v1/data/doc/production/article/field/fields/body/ops"
+      },
+      "response": {
+        "body": {
+          "error": {
+            "code": "malformed_op",
+            "description": "ifRev is required: read the document and send its current _rev",
+            "message": "ifRev is required: read the document and send its current _rev",
+            "request_id": "save-contract-request"
+          },
+          "message": "ifRev is required: read the document and send its current _rev",
+          "statusCode": 422
+        },
+        "status": 422
+      }
+    },
+    "save": {
+      "request": {
+        "body": {
+          "fence": "blocks",
+          "ifRev": "r1",
+          "ops": [
+            {
+              "id": "p1",
+              "op": "patch-block",
+              "patch": {
+                "content": [
+                  {
+                    "type": "text",
+                    "value": "After"
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        "method": "POST",
+        "path": "/w/default/p/default/v1/data/doc/production/article/field/fields/body/ops"
+      },
+      "response": {
+        "body": {
+          "result": {
+            "blocks": [
+              {
+                "content": [
+                  {
+                    "type": "text",
+                    "value": "After"
+                  }
+                ],
+                "id": "p1",
+                "type": "paragraph"
+              }
+            ],
+            "field": "body",
+            "rev": "r2",
+            "written_doc_id": "drafts.field"
+          }
+        },
+        "status": 200
+      }
+    },
+    "stale": {
+      "request": {
+        "body": {
+          "fence": "blocks",
+          "ifRev": "r0",
+          "ops": [
+            {
+              "id": "p1",
+              "op": "patch-block",
+              "patch": {
+                "content": [
+                  {
+                    "type": "text",
+                    "value": "After"
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        "method": "POST",
+        "path": "/w/default/p/default/v1/data/doc/production/article/field/fields/body/ops"
+      },
+      "response": {
+        "body": {
+          "error": {
+            "code": "precondition_failed",
+            "description": "document revision mismatch",
+            "details": {
+              "actual": "r1",
+              "expected": "r0"
+            },
+            "hint": "Re-fetch the document and retry with the current revision — it changed under you.",
+            "message": "document revision mismatch",
+            "request_id": "save-contract-request"
+          },
+          "message": "document revision mismatch",
+          "statusCode": 412
+        },
+        "status": 412
+      }
+    }
+  },
+  "studioPaper": {
+    "missingView": {
+      "request": {
+        "body": {
+          "ifRev": 7,
+          "ops": [
+            {
+              "block": {
+                "content": [
+                  {
+                    "type": "text",
+                    "value": "After"
+                  }
+                ],
+                "id": "p1",
+                "type": "paragraph"
+              },
+              "id": "p1",
+              "op": "replace-block"
+            },
+            {
+              "id": "p2",
+              "op": "remove-block"
+            }
+          ]
+        },
+        "method": "POST",
+        "path": "/w/default/p/default/v1/papers/member/ops?dataset=production"
+      },
+      "response": {
+        "body": {
+          "error": {
+            "code": "precondition_failed",
+            "hint": "update bp, then run bp paper pull and re-apply your edit with bpmlView",
+            "message": "changing or removing an existing block requires the bpmlView fingerprint from your pull",
+            "request_id": "save-contract-request"
+          }
+        },
+        "status": 412
+      }
+    },
+    "nextPull": {
+      "bpml": "<paper slug=\"member\" title=\"member\">\n  <meta>\n    <description>A synthetic paper for the member save contract.</description>\n    <tag tag=\"member-first\" strength=\"99\">Named fixture tag 'member-first' — exercises the dual-shape tag readers.</tag>\n    <tag tag=\"member-second\" strength=\"98\">Named fixture tag 'member-second' — exercises the dual-shape tag readers.</tag>\n  </meta>\n  <p id=\"p1\">After</p>\n</paper>\n",
+      "path": "/papers/member/source?format=bpml",
+      "rev": "8",
+      "view": "2fa415c9df662e04a914ca62e4402def1599832bca54716ceca3868fe802da57"
+    },
+    "pull": {
+      "bpml": "<paper slug=\"member\" title=\"member\">\n  <meta>\n    <description>A synthetic paper for the member save contract.</description>\n    <tag tag=\"member-first\" strength=\"99\">Named fixture tag 'member-first' — exercises the dual-shape tag readers.</tag>\n    <tag tag=\"member-second\" strength=\"98\">Named fixture tag 'member-second' — exercises the dual-shape tag readers.</tag>\n  </meta>\n  <p id=\"p1\">Before</p>\n  <p id=\"p2\">Before</p>\n</paper>\n",
+      "path": "/papers/member/source?format=bpml",
+      "rev": "7",
+      "view": "5762691e0c59bec372f61e9fd543c0e3fe495c16fb9c7fdf5d6deec02e3fd52f"
+    },
+    "save": {
+      "request": {
+        "body": {
+          "bpmlView": "5762691e0c59bec372f61e9fd543c0e3fe495c16fb9c7fdf5d6deec02e3fd52f",
+          "ifRev": 7,
+          "ops": [
+            {
+              "block": {
+                "content": [
+                  {
+                    "type": "text",
+                    "value": "After"
+                  }
+                ],
+                "id": "p1",
+                "type": "paragraph"
+              },
+              "id": "p1",
+              "op": "replace-block"
+            },
+            {
+              "id": "p2",
+              "op": "remove-block"
+            }
+          ]
+        },
+        "method": "POST",
+        "path": "/w/default/p/default/v1/papers/member/ops?dataset=production"
+      },
+      "response": {
+        "body": {
+          "blockIds": [
+            "p1",
+            "p2"
+          ],
+          "opCount": 2,
+          "rev": 8,
+          "slug": "member"
+        },
+        "status": 200
+      }
+    },
+    "stale": {
+      "request": {
+        "body": {
+          "bpmlView": "5762691e0c59bec372f61e9fd543c0e3fe495c16fb9c7fdf5d6deec02e3fd52f",
+          "ifRev": 6,
+          "ops": [
+            {
+              "block": {
+                "content": [
+                  {
+                    "type": "text",
+                    "value": "After"
+                  }
+                ],
+                "id": "p1",
+                "type": "paragraph"
+              },
+              "id": "p1",
+              "op": "replace-block"
+            },
+            {
+              "id": "p2",
+              "op": "remove-block"
+            }
+          ]
+        },
+        "method": "POST",
+        "path": "/w/default/p/default/v1/papers/member/ops?dataset=production"
+      },
+      "response": {
+        "body": {
+          "error": {
+            "code": "precondition_failed",
+            "details": {
+              "actual": 7,
+              "expected": 6
+            },
+            "hint": "Re-fetch the document and retry with the current revision — it changed under you.",
+            "message": "document revision mismatch",
+            "request_id": "save-contract-request"
+          }
+        },
+        "status": 412
+      }
+    },
+    "status": "pending barkpark-studio#1821"
+  }
+}
