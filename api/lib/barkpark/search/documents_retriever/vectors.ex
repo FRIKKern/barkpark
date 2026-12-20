@@ -90,19 +90,10 @@ defmodule Barkpark.Search.DocumentsRetriever.Vectors do
         )
       )
 
-  # A legacy body is promoted to blocks, so the destination policy applies
-  # even when the schema declares no body field. The public vector only
-  # redacts by stored field name and cannot enforce this promotion itself.
+  # Both engines discard the legacy body if either the source (body) or
+  # its promotion destination (blocks) is restricted. SQL field redaction
+  # alone only checks the stored name.
   defp paper_content({:restricted_blocks, _}), do: paper_content(:restricted_blocks)
-
-  defp paper_content({:owner_blocks, owner_id, _}) do
-    owned = paper_content({:projected, []})
-    hidden = paper_content(:restricted_blocks)
-    dynamic(
-      [d],
-      fragment("CASE WHEN ? THEN ? ELSE ? END", d.owner_id == ^owner_id, ^owned, ^hidden)
-    )
-  end
 
   defp paper_content(:restricted_blocks) do
     dynamic([d], fragment("? - ARRAY['title','preview','body','body_html']", d.content))

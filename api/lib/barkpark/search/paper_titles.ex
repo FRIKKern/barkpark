@@ -40,7 +40,8 @@ defmodule Barkpark.Search.PaperTitles do
   end
 
   defp unrestricted?(schema, caller) do
-    Enum.all?(~w(title blocks body), &Envelope.bound_source_readable?(schema, &1, caller, nil))
+    Envelope.paper_headings_readable?(schema, caller) and
+      Envelope.bound_source_readable?(schema, "title", caller, nil)
   end
 
   # A Studio lookup has already narrowed the candidates by title and access.
@@ -98,32 +99,25 @@ defmodule Barkpark.Search.PaperTitles do
   defp scoped_policy(query, dataset, opts, caller, limit) do
     schema = schema(dataset, opts)
     perspective = Keyword.get(opts, :perspective, :published)
-    blocks? = Envelope.bound_source_readable?(schema, "blocks", caller, nil)
+    headings? = Envelope.paper_headings_readable?(schema, caller)
 
     cond do
       not Envelope.content_field_readable?(schema, "title", caller, caller.user_id) ->
-        policy = if blocks?, do: :private, else: restricted_blocks(schema, caller, [])
+        policy = if headings?, do: :private, else: :restricted_blocks
         {policy, false}
 
-      unrestricted?(schema, caller) ->
+      headings? and Envelope.bound_source_readable?(schema, "title", caller, nil) ->
         bound = where(query, ^ReaderTitle.bindings())
         {keys, partial?} = readable_revisions(bound, schema, caller, perspective, limit)
         {{:bindings, keys}, partial?}
 
       true ->
-        # An owner-only title or a restriction on body need not hide blocks.
+        # Titles are checked per row. The vector recheck follows the same
+        # source and destination field restrictions as the Postgres policy.
         {keys, partial?} = readable_revisions(query, schema, caller, perspective, limit)
-        policy = if blocks?, do: {:projected, keys}, else: restricted_blocks(schema, caller, keys)
-        {policy, partial?}
+        mode = if headings?, do: :projected, else: :restricted_blocks
+        {{mode, keys}, partial?}
     end
-  end
-
-  # The reader may see the promoted body on their own rows but not on
-  # unowned rows in the same result. The vector recheck verifies ownership.
-  defp restricted_blocks(schema, caller, keys) do
-    if Envelope.bound_source_readable?(schema, "blocks", caller, caller.user_id),
-      do: {:owner_blocks, caller.user_id, keys},
-      else: {:restricted_blocks, keys}
   end
 
   # Select only the tree the envelope uses. Keep legacy bodies under their

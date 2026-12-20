@@ -309,26 +309,31 @@ defmodule Barkpark.Search.IndxReaderTitleTest do
     end
   end
 
-  test "only the owner can search a legacy body promoted to owner-only blocks", ctx do
-    [owned, unowned] = ctx.papers
-    field = %{"name" => "blocks", "type" => "array", "visibility" => "owner_only"}
-    schema(ctx.scope, [@private, field])
+  test "both engines drop legacy body and HTML copies under either heading restriction", ctx do
+    [paper | _] = ctx.papers
     owner = %CallerContext{principal_type: :user, user_id: Ecto.UUID.generate()}
-    text = %{"type" => "text", "value" => "Quayside"}
-    blocks = [%{"type" => "paragraph", "content" => [text]}]
-
-    for paper <- [owned, unowned] do
-      set_title(paper, "Zoralpha", %{"body" => %{"blocks" => blocks}})
-    end
-
-    row = from(d in Document, where: d.id == ^owned.id)
+    row = from(d in Document, where: d.id == ^paper.id)
     {1, _} = Repo.update_all(row, set: [owner_id: owner.user_id])
 
-    id = owned.doc_id
-    assert {[^id], 1, _} = search(ctx.scope, "Quayside", owner, type: "paper")
-    assert {[], 0, _} = search(ctx.scope, "Zoralpha", owner, type: "paper")
-    assert {[], 0, _} = search(ctx.scope, "Quayside", CallerContext.anonymous(), type: "paper")
-    assert {_, 2, _} = search(ctx.scope, "Quayside", @admin, type: "paper")
+    content = %{
+      "body" => [%{"type" => "heading", "text" => "Zoralpha"}],
+      "body_html" => "<h1>Zoralpha</h1>",
+      "summary" => "Quayside"
+    }
+
+    for {name, visibility} <- [{"body", "private"}, {"blocks", "owner_only"}] do
+      field = %{"name" => name, "type" => "array", "visibility" => visibility}
+      schema(ctx.scope, [@private, field])
+      set_title(paper, "Zoralpha", content)
+
+      for engine <- ~w(postgres indx) do
+        opts = [engine: engine, type: "paper", caller_context: owner] ++ ctx.scope
+        assert {[], 0, _} = Content.search_documents("Zoralpha", @ds, opts)
+        assert {[_], 1, _} = Content.search_documents("Quayside", @ds, opts)
+      end
+
+      assert {[_], 1, _} = search(ctx.scope, "Zoralpha", @admin, type: "paper")
+    end
   end
 
   test "the projection ceiling masks unchecked titles and reports overflow once", ctx do

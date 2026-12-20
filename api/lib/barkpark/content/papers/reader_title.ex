@@ -186,7 +186,6 @@ defmodule Barkpark.Content.Papers.ReaderTitle do
   # A new or concurrently edited binding has no permission from an older
   # projection. Match both the row and revision.
   def allowed({mode, keys}) when mode in [:bindings, :projected, :restricted_blocks], do: keys
-  def allowed({:owner_blocks, _, keys}), do: keys
   def allowed(_), do: []
 
   defmacro hidden_row(row, policy) do
