@@ -17,7 +17,7 @@ import (
 	"testing"
 )
 
-// fakePaperSourceServer serves the JSON leg of GET /papers/:slug/source in the
+// fakePaperSourceServer serves the JSON leg of GET /w/:ws/p/:project/papers/:slug/source in the
 // REAL envelope shape: {id,title,_rev,source:{kind,blocks|html}}.
 type fakePaperSourceServer struct {
 	envelope string
@@ -34,7 +34,7 @@ type fakePaperSourceServer struct {
 
 func (f *fakePaperSourceServer) handler() http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("/papers/", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/w/acme/p/rocket/papers/", func(w http.ResponseWriter, r *http.Request) {
 		f.lastPath = r.URL.Path
 		f.lastQ = r.URL.RawQuery
 		if !strings.HasSuffix(r.URL.Path, "/source") {
@@ -85,8 +85,8 @@ func TestPaperExportEmitsPublishPayloadOnStdout(t *testing.T) {
 	}
 
 	// It read the JSON leg of the source route, not the BPML one.
-	if fake.lastPath != "/papers/p1/source" || !strings.Contains(fake.lastQ, "format=json") {
-		t.Fatalf("export fetched %s?%s, want /papers/p1/source?format=json", fake.lastPath, fake.lastQ)
+	if fake.lastPath != "/w/acme/p/rocket/papers/p1/source" || !strings.Contains(fake.lastQ, "format=json") {
+		t.Fatalf("export fetched %s?%s, want /w/acme/p/rocket/papers/p1/source?format=json", fake.lastPath, fake.lastQ)
 	}
 
 	var payload map[string]any
@@ -104,7 +104,7 @@ func TestPaperExportEmitsPublishPayloadOnStdout(t *testing.T) {
 	}
 	for _, banned := range []string{"_id", "_rev", "_type", "_createdAt", "_updatedAt", "ifRev", "if_rev"} {
 		if _, ok := payload[banned]; ok {
-			t.Fatalf("payload carries %q — publish is unfenced create-or-replace and refuses ifRev; a stored-row field is not a publish body:\n%s", banned, so.String())
+			t.Fatalf("payload carries %q — an export must not carry a stored-row field or impose a revision on the destination:\n%s", banned, so.String())
 		}
 	}
 

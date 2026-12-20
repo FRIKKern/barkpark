@@ -9,8 +9,9 @@ defmodule BarkparkWeb.BulldocsPortableDocRatchetTest do
       naming the added error, and the paper is unchanged;
     * a paper that is already broken is never blocked by its old errors.
 
-  The added error is a heading at level 9 (`value_not_allowed`), which no other
-  paper gate refuses. Synthetic papers only.
+  The added error is a heading at level 9 (`value_not_allowed`). It cannot
+  print as BPML, so a fingerprinted batch cannot return a saved view for it.
+  Synthetic papers only.
   """
 
   use BarkparkWeb.ConnCase, async: false
@@ -155,8 +156,32 @@ defmodule BarkparkWeb.BulldocsPortableDocRatchetTest do
 
     test "an op batch lands and its reply carries the warning" do
       s = seed!(slug("ratchet-batch"), [para("a")])
-      assert_reported(batch(s, [append(para("b")), append(bad_heading("h"))]), "/blocks/2/level")
+
+      receipt =
+        assert_reported(
+          batch(s, [append(para("b")), append(bad_heading("h"))]),
+          "/blocks/2/level"
+        )
+
+      assert %{"bpmlView" => nil} = receipt
       assert "h" in stored(s)
+    end
+
+    test "a fingerprinted batch rolls back if its new view cannot be printed" do
+      slug = seed!(slug("ratchet-batch-view"), [para("a")])
+      before = Content.get_paper(slug)
+      pull = get(scoped_conn(), "/papers/#{slug}/source", %{"format" => "bpml"})
+      [view] = get_resp_header(pull, "x-bpml-view")
+
+      response =
+        post_json("#{@papers}/#{slug}/ops", %{
+          "ifRev" => before.content["rev"],
+          "bpmlView" => view,
+          "ops" => [append(bad_heading("h"))]
+        })
+
+      assert json_response(response, 422)["error"]["code"] == "bpml_unprintable"
+      assert Content.get_paper(slug) == before
     end
 
     test "an ingest lands and its reply carries the warning" do
@@ -243,13 +268,16 @@ defmodule BarkparkWeb.BulldocsPortableDocRatchetTest do
       assert %{"ok" => true} = json_response(batch(s, [append(para("c"))]), 200)
 
       assert %{"ok" => true} =
-               json_response(ingest(s, [para("z"), para("a"), bad_heading("old")]), 200)
+               json_response(
+                 ingest(s, [para("z"), para("a"), bad_heading("old"), para("b"), para("c")]),
+                 200
+               )
 
       assert %{"ok" => true} = json_response(propose(s, para("p")), 200)
 
       body = json_response(dry_run(s, [para("y"), para("a"), bad_heading("old")]), 200)
       refute Enum.any?(body["violations"], &String.starts_with?(&1["code"], "portable_doc"))
-      assert stored(s) == ["z", "a", "old"]
+      assert stored(s) == ["z", "a", "old", "b", "c"]
     end
 
     test "the dry run normalizes as ingest does: an id-less broken block keeps its minted place" do
@@ -263,7 +291,8 @@ defmodule BarkparkWeb.BulldocsPortableDocRatchetTest do
 
     test "an item added above a broken list item is not refused (patch-block)" do
       item = fn text -> %{"content" => [%{"type" => "text", "value" => text}]} end
-      broken = Map.put(item.("b"), "checked", "yes")
+      # The id lets the wall verify the unprintable value survives the move.
+      broken = Map.merge(item.("b"), %{"id" => "broken", "checked" => "yes"})
 
       list = fn items ->
         %{"id" => "l", "type" => "list", "ordered" => false, "items" => items}
@@ -272,7 +301,11 @@ defmodule BarkparkWeb.BulldocsPortableDocRatchetTest do
       s = seed!(slug("ratchet-list"), [para("a"), list.([item.("a"), broken])])
       refusing!()
 
+      pull = get(scoped_conn(), "/papers/#{s}/source", %{"format" => "bpml"})
+      [view] = get_resp_header(pull, "x-bpml-view")
+
       patch = %{
+        "bpmlView" => view,
         "op" => "patch-block",
         "id" => "l",
         "patch" => %{"items" => [item.("new"), item.("a"), broken]}

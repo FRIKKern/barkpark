@@ -58,29 +58,27 @@ defmodule Barkpark.Content.Papers do
   def paper_type, do: @paper_type
 
   @doc """
-  The paper's OP-ANCHOR rev: the monotonic integer at `content["rev"]` that the
-  block-ops precondition (`opts[:if_rev]`) actually enforces.
-
-  ONE owner, read by BOTH sides of the BPML working-copy handshake — the pull
-  route stamps it into `x-paper-rev`, the push route compares `baseRev` against
-  it. They used to derive it separately and disagree three ways for a paper with
-  no integer `content["rev"]`: pull fell back to the row's opaque `rev` HASH,
-  push coerced the absence to `""` with `to_string(nil)`, and the enforcement
-  layer read it as `0`. A revless paper therefore pulled a hash, was told "paper
-  is at rev , your copy anchored on <hash>" (a 412 naming an EMPTY comparand),
-  and could not have applied ops at that hash anyway.
-
-  A revless paper is a LEGITIMATE shape, so absence resolves to `0` — the same
-  value the enforcement layer uses. It is not a failed read.
-
-  Returns `{:error, {:unreadable_rev, "content.rev"}}` when the field is
-  PRESENT but not an integer (a string, map, list, …). That is a failed READ,
-  and a failed read must never be spelled as a mismatch: callers refuse
-  distinctly instead of comparing against a value they could not derive.
+  Pull, push and block ops share the integer at `content["rev"]`. A missing
+  revision is zero. A present but non-integer revision is unreadable and must
+  never be replaced with zero or the document's opaque revision hash.
   """
   @spec op_rev(term()) :: {:ok, non_neg_integer()} | {:error, {:unreadable_rev, String.t()}}
   def op_rev(%{content: content}), do: op_rev_from_content(content)
   def op_rev(_other), do: {:error, {:unreadable_rev, "content.rev"}}
+
+  @doc "Match a supplied paper revision, including the string form sent by HTTP clients."
+  def check_op_rev(_paper, nil), do: :ok
+
+  def check_op_rev(paper, expected) do
+    with {:ok, current} <- op_rev(paper),
+         true <-
+           expected === current or
+             (is_binary(expected) and Integer.parse(expected) == {current, ""}) do
+      :ok
+    else
+      _ -> {:error, :precondition_failed}
+    end
+  end
 
   @doc false
   def next_rev(%{content: %{"rev" => rev}}) when is_integer(rev) and rev >= 0, do: rev + 1
