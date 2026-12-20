@@ -142,60 +142,91 @@ defmodule Barkpark.Content.Envelope do
       |> drop_reserved()
       |> Map.put("title", emitted_title(doc.title, content))
 
-    owner_id = doc_owner_id(doc)
+    user_fields
+    |> Map.merge(system_keys(doc))
+    |> reader_fields(doc, schema, caller_context, perspective, opts)
+  end
 
-    visible =
-      user_fields
-      |> Map.merge(system_keys(doc))
-      |> redact_by_field_visibility(schema, caller_context, owner_id)
+  # All Paper reads, including lists, snapshots and saved receipts, finish
+  # here before projection or printing. A binding can disappear even when
+  # the Paper schema leaves the whole heading visible.
+  defp reader_fields(fields, doc, schema, caller, perspective, opts) do
+    owner_id = doc_owner_id(doc)
+    visible = redact_by_field_visibility(fields, schema, caller, owner_id)
 
     rendered =
       BoundValues.redact(
         visible,
         doc,
-        caller_context,
-        bound_field_redactor(schema, caller_context, owner_id),
+        caller,
+        bound_field_redactor(schema, caller, owner_id),
         perspective,
         opts
       )
 
-    cond do
-      doc.type != "paper" ->
-        rendered
+    if Map.get(doc, :type) == "paper" do
+      content = doc.content || %{}
 
-      is_list(content["blocks"]) ->
-        # BoundValues has already rebuilt copies of hidden bindings. A field
-        # hidden by the block schema also needs to disappear from every copy.
-        paper_fields(rendered, doc.doc_id, content["blocks"] !== visible["blocks"])
+      rendered =
+        if is_list(content["blocks"]),
+          do: rendered,
+          else: promote_paper_blocks(rendered, schema, caller, owner_id)
 
-      true ->
-        promoted = promote_paper_blocks(rendered, schema, caller_context, owner_id)
-
-        # A legacy body is itself the source. Readers that use the promoted
-        # blocks must also apply the destination policy to the original body.
-        if opts[:paper_view] do
-          stored = Projection.read_blocks(content)
-          paper_fields(promoted, doc.doc_id, is_list(stored) and stored !== promoted["blocks"])
-        else
-          promoted
-        end
+      rendered
+      |> paper_blocks(content, visible, Map.get(doc, :doc_id) || fields["_id"])
+      |> paper_tags(content)
+    else
+      rendered
     end
   end
 
-  # A column title can be a copy of a heading. Comparing the column to a
-  # hidden heading would reveal whether they match. Derive the fallback
-  # from visible blocks alone, and never add back a private title.
-  defp paper_fields(rendered, slug, true) do
-    title = Content.Papers.BlockOps.heading_title(rendered["blocks"]) || slug
+  defp paper_blocks(rendered, content, visible, slug) do
+    stored = Projection.read_blocks(content)
 
-    rendered
-    |> Map.drop(~w(body body_html body_html_sv preview))
-    |> Map.replace("title", title)
+    cond do
+      is_list(stored) and stored !== rendered["blocks"] ->
+        # The column can copy a heading. Never compare it with hidden text or
+        # restore a title that the schema dropped.
+        title = Content.Papers.BlockOps.heading_title(rendered["blocks"]) || slug
+
+        rendered
+        |> Map.replace("title", title)
+        |> paper_copies(content["blocks"], visible["blocks"])
+
+      Map.has_key?(rendered, "title") ->
+        rendered
+
+      true ->
+        Map.delete(rendered, "preview")
+    end
   end
 
-  defp paper_fields(rendered, _slug, false) do
-    # Preview title and image alt can both copy a private title.
-    if Map.has_key?(rendered, "title"), do: rendered, else: Map.delete(rendered, "preview")
+  # BoundValues rebuilt the HTML and preview description when only bindings
+  # changed. A separate body, title and image alt may still copy pinned text.
+  defp paper_copies(rendered, blocks, blocks) when is_list(blocks) do
+    rendered
+    |> Map.delete("body")
+    |> drop_in(~w(preview title))
+    |> drop_in(~w(preview image))
+  end
+
+  # Preserve the legacy shape only with the final, promoted blocks. A cached
+  # HTML fragment can contain text hidden by either field's policy.
+  defp paper_copies(%{"blocks" => blocks, "body" => body} = rendered, original, _)
+       when not is_list(original) and is_list(blocks) and (is_list(body) or is_map(body)) do
+    body = if is_list(body), do: blocks, else: %{"blocks" => blocks}
+    rendered |> Map.drop(~w(body_html body_html_sv preview)) |> Map.put("body", body)
+  end
+
+  defp paper_copies(rendered, _, _),
+    do: Map.drop(rendered, ~w(body body_html body_html_sv preview))
+
+  defp paper_tags(rendered, content) do
+    if Map.fetch(content, "tags") === Map.fetch(rendered, "tags") do
+      rendered
+    else
+      rendered |> Map.delete("main_tag") |> drop_in(~w(preview extensions tags))
+    end
   end
 
   @doc """
@@ -812,20 +843,19 @@ defmodule Barkpark.Content.Envelope do
   """
   def redact_content(doc, schema, caller_context, opts \\ [])
 
-  def redact_content(%{content: content} = doc, schema, caller_context, opts)
+  def redact_content(%{type: "paper", content: content} = doc, schema, caller_context, opts)
       when is_map(content) do
-    owner_id = doc_owner_id(doc)
-
+    # Include the title key for its visibility check. Keep the stored shape
+    # when returning content without envelope columns or promoted fields.
     content
-    |> redact_by_field_visibility(schema, caller_context, owner_id)
-    |> BoundValues.redact(
-      doc,
-      caller_context,
-      bound_field_redactor(schema, caller_context, owner_id),
-      :published,
-      opts
-    )
+    |> Map.put_new("title", Map.get(doc, :title))
+    |> reader_fields(doc, schema, caller_context, :published, opts)
+    |> Map.take(Map.keys(content))
   end
+
+  def redact_content(%{content: content} = doc, schema, caller_context, opts)
+      when is_map(content),
+      do: reader_fields(content, doc, schema, caller_context, :published, opts)
 
   def redact_content(_doc, _schema, _caller_context, _opts), do: %{}
 

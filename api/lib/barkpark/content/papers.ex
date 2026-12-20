@@ -143,10 +143,8 @@ defmodule Barkpark.Content.Papers do
   """
   @spec reader_source_with_schema(term(), String.t(), keyword()) :: {term(), term()}
   def reader_source_with_schema(paper, dataset, scope_opts \\ []) do
-    case classify_reader_source(paper, dataset, scope_opts) do
-      {{:blocks, blocks, _provenance_render}, schema} -> {{:blocks, blocks}, schema}
-      {other, schema} -> {other, schema}
-    end
+    {source, schema} = classify_reader_source(paper, dataset, scope_opts)
+    {without_render(source), schema}
   end
 
   @doc """
@@ -188,15 +186,15 @@ defmodule Barkpark.Content.Papers do
   it (task-11acb383532d6169). Valuerefs use the paper's tenant scope.
   """
   @spec anonymous_content(term(), term()) :: map()
-  def anonymous_content(%Document{} = paper, schema) do
-    raw = paper.content || %{}
+  def anonymous_content(paper, schema), do: elem(anonymous_view(paper, schema), 0)
 
-    paper
-    |> Envelope.render(schema, CallerContext.anonymous())
-    |> Map.take(Map.keys(raw))
+  @doc "The reader's content and visible title fallback for a share card."
+  def anonymous_view(%Document{} = paper, schema) do
+    fields = Envelope.render(paper, schema, CallerContext.anonymous())
+    {Map.take(fields, Map.keys(paper.content || %{})), fields["title"]}
   end
 
-  def anonymous_content(_paper, _schema), do: %{}
+  def anonymous_view(_paper, _schema), do: {%{}, nil}
 
   # `reader_source/3`'s body. A `:blocks` verdict also carries the render
   # `cache_provenance/4` already paid for (or nil when it rendered nothing),
@@ -204,18 +202,25 @@ defmodule Barkpark.Content.Papers do
   # Returns `{verdict, schema}`: the schema rides out for the side cards.
   defp classify_reader_source(%Document{} = paper, dataset, scope_opts) do
     schema = reader_schema(paper, @paper_type, dataset, scope_opts)
-    {classify_with_schema(paper, schema, dataset), schema}
+    fields = Envelope.render(paper, schema, CallerContext.anonymous())
+    {classify_reader_fields(paper, fields, dataset), schema}
   end
 
   defp classify_reader_source(_, _dataset, _scope_opts), do: {{:error, :not_found}, nil}
 
-  defp classify_with_schema(paper, schema, dataset) do
+  @doc "Classify the same anonymous envelope that supplies the source title and labels."
+  def reader_source_from_fields(paper, fields, dataset) do
+    paper |> classify_reader_fields(fields, dataset) |> without_render()
+  end
+
+  defp without_render({:blocks, blocks, _render}), do: {:blocks, blocks}
+  defp without_render(other), do: other
+
+  defp classify_reader_fields(paper, envelope, dataset) do
     had_structured_source? = is_list(Projection.read_blocks(paper.content || %{}))
 
-    envelope = Envelope.render(paper, schema, CallerContext.anonymous())
-
-    # Envelope promotes every historical block shape to the canonical top-level
-    # key *before* redaction. Read only that destination: falling back through a
+    # Envelope applies both source and destination policies during promotion.
+    # Read only the canonical destination. Falling back through a
     # redacted legacy `body` here would bypass a private `blocks` field.
     case Map.get(envelope, "blocks") do
       blocks when is_list(blocks) ->

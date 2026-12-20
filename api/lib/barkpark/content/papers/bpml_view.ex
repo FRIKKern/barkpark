@@ -68,17 +68,16 @@ defmodule Barkpark.Content.Papers.BpmlView do
   def of(%Document{} = paper, dataset, scope, perspective) do
     case Content.Papers.reader_schema(paper, "paper", dataset, scope) do
       nil -> {:error, :scope_unresolved}
-      schema -> of_schema(paper, schema, dataset, scope, perspective)
+      schema -> of_schema(paper, schema, dataset, perspective)
     end
   end
 
-  defp of_schema(paper, schema, dataset, scope, perspective, opts \\ []) do
-    opts = Keyword.put(opts, :paper_view, true)
+  defp of_schema(paper, schema, dataset, perspective, opts \\ []) do
     rendered = Envelope.render(paper, schema, CallerContext.anonymous(), :published, opts)
 
     case projected_view(paper, rendered, dataset, perspective) do
       :no_blocks ->
-        case Content.Papers.reader_source(paper, dataset, scope) do
+        case Content.Papers.reader_source_from_fields(paper, rendered, dataset) do
           {:blocks, _blocks} -> {:error, :redacted_source}
           other -> other
         end
@@ -643,7 +642,7 @@ defmodule Barkpark.Content.Papers.BpmlView do
              :published
            ),
          project = fn row ->
-           of_schema(row, schema, row.dataset, [], :published, visible: visible)
+           of_schema(row, schema, row.dataset, :published, visible: visible)
          end,
          before = project.(original),
          {:ok, mode} <- verified_mode(original, before, view) do

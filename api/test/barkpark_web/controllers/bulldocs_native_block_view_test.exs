@@ -141,18 +141,22 @@ defmodule BarkparkWeb.BulldocsNativeBlockViewTest do
   defp visibility_schema(ctx, hide_title, hide_text) do
     text = %{"name" => "text", "type" => "string", "private" => hide_text}
 
+    paper_schema(ctx, [
+      %{"name" => "title", "type" => "string", "private" => hide_title},
+      %{
+        "name" => "blocks",
+        "type" => "array",
+        "of" => [%{"type" => "object", "fields" => [text]}]
+      }
+    ])
+  end
+
+  defp paper_schema(ctx, fields) do
     schema = %{
       "name" => "paper",
       "title" => "Papers",
       "visibility" => "public",
-      "fields" => [
-        %{"name" => "title", "type" => "string", "private" => hide_title},
-        %{
-          "name" => "blocks",
-          "type" => "array",
-          "of" => [%{"type" => "object", "fields" => [text]}]
-        }
-      ]
+      "fields" => fields
     }
 
     {:ok, _} = Content.upsert_schema(schema, "production", ctx.scope)
@@ -226,6 +230,174 @@ defmodule BarkparkWeb.BulldocsNativeBlockViewTest do
           get(ctx.conn_for.(), source <> "?format=json")
         ] do
       assert_absent(response, "Original")
+    end
+  end
+
+  defp list_path(ctx), do: "#{ctx.base}/v1/data/query/production/paper?id_prefix=#{ctx.slug}"
+
+  test "a heading title and proof use the visible prefix after binding redaction", ctx do
+    paper = hollow(ctx, [@heading])
+    paper_schema(ctx, [%{"name" => "description", "type" => "string", "private" => true}])
+
+    [first, second] =
+      for pinned <- ["Pinned Alpha", "Pinned Beta"] do
+        attrs = %{"target" => ctx.slug, "field" => "description", "fallback" => pinned}
+        mark = %{"type" => "valueref", "attrs" => attrs}
+
+        nodes = [
+          %{"type" => "text", "value" => "Public "},
+          %{"type" => "text", "value" => pinned, "marks" => [mark]}
+        ]
+
+        heading = @heading |> Map.delete("text") |> Map.put("content", nodes)
+        title = Content.Papers.BlockOps.heading_title([heading])
+        assert title == "Public " <> pinned
+        project(paper, [heading], title)
+        {doc, proof} = read(ctx)
+        assert get_in(doc, ["blocks", Access.at(0), "content", Access.at(1), "value"]) == ""
+        assert doc["title"] == "Public"
+        refute Jason.encode!(doc) =~ pinned
+        source = get(ctx.conn_for.(), "#{ctx.base}/papers/#{ctx.slug}/source?format=bpml")
+        assert_absent(source, pinned)
+
+        {Map.delete(doc, "_updatedAt"), proof, source.resp_body,
+         get_resp_header(source, "x-bpml-view")}
+      end
+
+    assert first == second
+  end
+
+  @private_tags %{"name" => "tags", "type" => "array", "private" => true}
+  @private_tag %{
+    "name" => "tags",
+    "type" => "array",
+    "of" => [
+      %{
+        "type" => "object",
+        "fields" => [%{"name" => "tag", "type" => "string", "private" => true}]
+      }
+    ]
+  }
+
+  for {name, field} <- [{"tags", @private_tags}, {"tags[].tag", @private_tag}] do
+    test "private #{name} cannot survive in the main tag or preview", ctx do
+      paper = hollow(ctx, [@heading])
+      tag = hd(paper.content["tags"])["tag"]
+      assert paper.content["main_tag"] == tag
+      assert tag in paper.content["preview"]["extensions"]["tags"]
+      paper_schema(ctx, [unquote(Macro.escape(field))])
+      share_docs()
+
+      for conn <- [get(ctx.conn_for.(), ctx.path), get(scoped_conn(), ctx.path)] do
+        doc = json_response(conn, 200)["result"]
+        refute Map.has_key?(doc, "main_tag")
+        refute get_in(doc, ["preview", "extensions", "tags"])
+        assert_absent(conn, tag)
+      end
+    end
+  end
+
+  test "list projection cannot return a legacy body hidden by the blocks policy", ctx do
+    paper = hollow(ctx, [@heading])
+    paper |> Ecto.Changeset.change(content: Map.delete(paper.content, "blocks")) |> Repo.update!()
+    visibility_schema(ctx, false, true)
+    share_docs()
+    conn = get(scoped_conn(), list_path(ctx) <> "&fields=blocks,body,body_html")
+    assert [doc] = json_response(conn, 200)["result"]["documents"]
+    assert doc["blocks"] == [Map.delete(@heading, "text")]
+    assert doc["body"] == %{"blocks" => doc["blocks"]}
+    refute Map.has_key?(doc, "body_html")
+    assert_absent(conn, "Original")
+  end
+
+  test "hidden-only changes leave every reader response and verified receipt identical", ctx do
+    paper = hollow(ctx, [@heading])
+
+    paper_schema(ctx, [
+      @private_tags,
+      %{"name" => "title", "type" => "string", "private" => true}
+    ])
+
+    share_docs()
+
+    # Each variant starts at the same identity, timestamps and revisions. Roll
+    # back the real edit too, so both receipts refer to the same next revision.
+    [first, second] =
+      for title <- ["Private Alpha", "Private Beta"] do
+        tags = LabelFixtures.with_registered_labels(%{}, "production", 3)["tags"]
+
+        content =
+          paper.content
+          |> Map.put("tags", tags)
+          |> Content.AuthoringWall.stamp_main_tag("paper")
+          |> Projection.project([@heading], %{
+            style: :article,
+            preview: %{doc_type: "paper", title: title}
+          })
+
+        {:error, outputs} =
+          Repo.transaction(fn ->
+            import Ecto.Query
+
+            {1, _} =
+              Repo.update_all(from(d in Content.Document, where: d.id == ^paper.id),
+                set: [title: title, content: content]
+              )
+
+            Repo.rollback(reader_outputs(ctx))
+          end)
+
+        outputs
+      end
+
+    assert first == second
+  end
+
+  defp reader_outputs(ctx) do
+    source = "#{ctx.base}/papers/#{ctx.slug}/source"
+    single = get(scoped_conn(), String.replace(ctx.path, "&bpmlView=blocks", ""))
+    list = get(scoped_conn(), list_path(ctx))
+    native = get(ctx.conn_for.(), ctx.path)
+    json = get(ctx.conn_for.(), String.replace(ctx.path, "=blocks", "=true"))
+    bpml = get(ctx.conn_for.(), source <> "?format=bpml")
+    refused = get(ctx.conn_for.(), source <> "?format=json")
+    assert json_response(refused, 422)["error"]["code"] == "semantic_empty"
+    assert [doc] = json_response(list, 200)["result"]["documents"]
+    assert doc == json_response(single, 200)["result"]
+    assert doc == json_response(native, 200)["result"]
+    assert doc == json_response(json, 200)["result"]
+    assert [view] = get_resp_header(native, "x-bpml-view")
+    assert [proof] = get_resp_header(bpml, "x-bpml-view")
+    assert proof == Content.Papers.BpmlView.hash(response(bpml, 200))
+    assert get_resp_header(json, "x-bpml-view") == [proof]
+    receipt = batch(ctx, doc["rev"], view, replace(%{@heading | "text" => "Edited"}))
+    assert %{"bpmlView" => next} = json_response(receipt, 200)
+    assert is_binary(next)
+    assert {_, ^next} = read(ctx)
+
+    for {route, conn} <- [
+          single: single,
+          list: list,
+          native: native,
+          json: json,
+          bpml: bpml,
+          refused: refused,
+          receipt: receipt
+        ],
+        into: %{} do
+      # Only elapsed time varies independently of the reader's result.
+      body =
+        if route == :bpml,
+          do: conn.resp_body,
+          else: Map.delete(Jason.decode!(conn.resp_body), "ms")
+
+      headers =
+        Map.take(
+          Map.new(conn.resp_headers),
+          ~w(x-bpml-view x-paper-rev x-bpml-carried-count etag)
+        )
+
+      {route, {conn.status, body, headers}}
     end
   end
 

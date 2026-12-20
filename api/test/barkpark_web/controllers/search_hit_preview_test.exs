@@ -275,8 +275,26 @@ defmodule BarkparkWeb.SearchHitPreviewTest do
       case restriction do
         :nested -> %{"body" => %{"blocks" => [public_card]}, "blocks" => [public_card]}
         :body -> %{}
-        :blocks -> %{"body" => %{"blocks" => [public_card]}}
+        :blocks -> %{}
       end
+
+    # A title-only projection still needs the source blocks. The column can
+    # be a copy of content hidden by the source or destination policy.
+    projected =
+      conn
+      |> get("/v1/data/search/#{@ds}",
+        q: "Searchable",
+        type: "paper",
+        view: "full",
+        fields: "title"
+      )
+      |> json_response(200)
+
+    assert [card] = projected["documents"]
+    assert card["title"] == doc["title"]
+    # A highlight can wrap the query word in markup. Check the rest of
+    # the original title across the entire response as well.
+    refute Jason.encode!(projected) =~ "legacy paper"
 
     assert {Map.take(hit, ~w(body blocks)), Map.take(doc, ~w(body blocks))} ==
              {expected, expected}

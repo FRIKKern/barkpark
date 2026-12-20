@@ -74,21 +74,18 @@ defmodule BarkparkWeb.BulldocsSourceController do
   # the mirrors), never pushed back through sync, so the working copy's own
   # refusals do not reach it: the blocks and refusals are the reader source's.
   defp json_source(conn, paper, dataset, scope, perspective) do
-    case Content.Papers.reader_source_with_schema(paper, dataset, scope) do
-      {{:blocks, blocks}, schema} ->
-        resolved =
-          Content.Papers.resolve_tasks_in_blocks(blocks, task_scope(paper, perspective), dataset)
+    schema = Papers.reader_schema(paper, "paper", dataset, scope)
+    fields = Envelope.render(paper, schema, CallerContext.anonymous())
 
-        fields =
-          Envelope.render(paper, schema, CallerContext.anonymous(), :published, paper_view: true)
-
+    case Papers.reader_source_from_fields(paper, fields, dataset) do
+      {:blocks, blocks} ->
+        resolved = Papers.resolve_tasks_in_blocks(blocks, task_scope(paper, perspective), dataset)
         source_json(conn, paper, fields["title"], %{"kind" => "blocks", "blocks" => resolved})
 
-      {{:html, html}, schema} ->
-        fields = Envelope.render(paper, schema, CallerContext.anonymous())
+      {:html, html} ->
         source_json(conn, paper, fields["title"], %{"kind" => "html", "html" => html})
 
-      {{:error, reason}, _schema} ->
+      {:error, reason} ->
         refuse(conn, Content.Papers.BpmlView.read_refusal(reason))
     end
   end
