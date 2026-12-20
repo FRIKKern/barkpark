@@ -202,20 +202,8 @@ defmodule Barkpark.Content.Graph do
     do: Application.get_env(:barkpark, :graph_materialised_edge_limit, @materialised_edge_limit)
 
   alias Barkpark.{Content, Repo}
-
-  alias Barkpark.Content.{
-    BoundBodyQuery,
-    CallerContext,
-    Document,
-    DocumentAccess,
-    DraftId,
-    Edge,
-    Envelope,
-    Scope
-  }
-
+  alias Barkpark.Content.{CallerContext, Document, DocumentAccess, DraftId, Edge, Envelope, Scope}
   alias Barkpark.Content.Graph.{PluginEdgeVisibility, Visibility}
-  alias Barkpark.Content.Papers.ReaderTitle
 
   @node_budget 1000
   @fan_out 200
@@ -1520,13 +1508,11 @@ defmodule Barkpark.Content.Graph do
 
   ## The public reader's card fields (task-e5c77251c2de9c81)
 
-  Under `published_only: true` (the anonymous `/papers/:slug` reader, its only
-  caller) `description` and `event_type` are read off the source rendered by
-  `Envelope.render/3` as the ANONYMOUS caller, under the schema
-  `opts[:card_schemas]` maps the source's type to. A type with no entry in that
-  map gets `nil` for both: the walk resolves no schema of its own (the reader's
-  statement budget), so a type it was not handed a schema for fails CLOSED.
-  Every other caller is unchanged and reads the raw content.
+  Paper titles follow the reader envelope on public and authenticated cards.
+  The anonymous `/papers/:slug` reader sets `published_only: true` and passes
+  its schema in `opts[:card_schemas]` to avoid a second lookup. It gets
+  `description` and `event_type` from that same envelope. Both fields stay
+  nil for types missing from the map. Other callers keep the raw card fields.
   """
   @spec reverse_referencers(binary(), keyword()) :: [map()]
   # @canonical capability:doc-backlinks aka:backlinks,references,referenced_by,who_references
@@ -1551,12 +1537,7 @@ defmodule Barkpark.Content.Graph do
   defp referencer_cards(inbound, opts) do
     from_ids = Enum.map(inbound, & &1.from_id)
     docs_by_id = docs_by_id(from_ids, opts)
-    card_fields = referencer_card_fields(opts)
-
-    caller =
-      if Keyword.get(opts, :published_only) == true,
-        do: CallerContext.anonymous(),
-        else: Keyword.get(opts, :caller_context)
+    card_fields = Visibility.referencer_fields(docs_by_id, opts)
 
     # Fail-closed hydration (MEDIUM-5): a source that did NOT hydrate under
     # the caller's scope — owner_scoped + owned by another user (now dropped
@@ -1573,13 +1554,13 @@ defmodule Barkpark.Content.Graph do
           []
 
         src ->
-          fields = card_fields.(src)
+          {title, fields} = card_fields.(src)
 
           [
             %{
               from_id: e.from_id,
               from_doc_id: src.doc_id,
-              title: ReaderTitle.reader_title(src, caller) || e.from_id,
+              title: title || e.from_id,
               description: Map.get(fields, "description"),
               event_type: Map.get(fields, "event_type"),
               rev: src.rev,
@@ -1610,7 +1591,7 @@ defmodule Barkpark.Content.Graph do
 
       live =
         Content.Query.list_reference_holders(id, dataset, Keyword.put(opts, :schemas, schemas))
-        |> reader_titles(ctx)
+        |> Content.Papers.ReaderTitle.fill_saved_titles("paper", dataset, opts)
         |> Enum.map(fn src ->
           %{
             from_id: src.id,
@@ -1642,61 +1623,6 @@ defmodule Barkpark.Content.Graph do
       |> Enum.uniq_by(&{&1.type, Content.published_id(&1.from_doc_id)})
     else
       _ -> []
-    end
-  end
-
-  # Holder rows carry the title column. Re-read each Paper's title with the
-  # content it is checked against, so a card shows what the envelope shows.
-  defp reader_titles(rows, ctx) do
-    ids = for %{type: "paper", id: id} <- rows, do: id
-
-    if ids == [] or BoundBodyQuery.privileged?(ctx) do
-      rows
-    else
-      titles =
-        Document
-        |> where([d], d.id in ^ids)
-        |> select([d], %{
-          id: d.id,
-          type: d.type,
-          doc_id: d.doc_id,
-          title: d.title,
-          content:
-            fragment(
-              "jsonb_build_object('title', ?->'title', 'blocks', ?->'blocks', 'body', ?->'body')",
-              d.content,
-              d.content,
-              d.content
-            )
-        })
-        |> Repo.all()
-        |> Map.new(&{&1.id, ReaderTitle.reader_title(&1, ctx)})
-
-      Enum.map(rows, fn row ->
-        case Map.fetch(titles, row.id) do
-          {:ok, title} -> %{row | title: title}
-          :error -> row
-        end
-      end)
-    end
-  end
-
-  # The map `reverse_referencers/2` reads a source's card fields from. See its
-  # @doc: the public reader (`published_only: true`) gets the anonymous Envelope
-  # render under the handed schema, or nothing for a type it holds no schema
-  # for; every other caller keeps the raw content.
-  defp referencer_card_fields(opts) do
-    if Keyword.get(opts, :published_only) == true do
-      schemas = Keyword.get(opts, :card_schemas, %{})
-
-      fn src ->
-        case Map.fetch(schemas, src.type) do
-          {:ok, schema} -> Envelope.render(src, schema, CallerContext.anonymous())
-          :error -> %{}
-        end
-      end
-    else
-      fn src -> src.content || %{} end
     end
   end
 

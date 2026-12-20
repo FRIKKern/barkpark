@@ -257,8 +257,11 @@ defmodule BarkparkWeb.ShareLinkTest do
       }
     ]
 
+    # Writing the title block directly bypasses the block op that keeps a
+    # recorded content title in step with it, so set both, as that op does.
     stale_content =
       paper.content
+      |> Map.put("title", "Static Block Authority")
       |> Map.put("blocks", blocks)
       |> Map.put("style", "article-wide")
       |> Map.put("body_html", "<p>STALE STATIC CACHE</p>")

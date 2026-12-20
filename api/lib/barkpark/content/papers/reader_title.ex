@@ -163,20 +163,41 @@ defmodule Barkpark.Content.Papers.ReaderTitle do
   def save_title(_content, _doc_id), do: nil
 
   @doc """
-  The title a reader sees for a row read outside the envelope, such as a
-  link card, tag list or related entry. Same rule as the envelope: a Paper
-  without bindings shows its stored title only if it follows the save rule.
-  Bound Papers and other types keep the column.
+  SQL masks a hidden title as NULL (`column/1`). A Paper without bindings
+  still gets the title its envelope shows: the save-rule title. Rows need
+  `:id` and `:title`. Bound Papers keep NULL, and so does every row when
+  the reader may not see titles or headings at all.
   """
-  def reader_title(%{type: "paper", title: title} = row, caller) when is_binary(title) do
-    content = Map.get(row, :content)
+  def fill_saved_titles(rows, type, dataset, opts) do
+    ids = for %{id: id, title: nil} <- rows, do: id
 
-    if BoundBodyQuery.privileged?(caller) or bindings?(content),
-      do: title,
-      else: save_title(content, row.doc_id)
+    if ids != [] and match?({:bindings, _}, policy(type, dataset, opts)) do
+      saved =
+        Document
+        |> where([d], d.id in ^ids and d.type == "paper" and not is_nil(d.title))
+        |> where(^dynamic([d], not (^bindings())))
+        |> select([d], {
+          d.id,
+          d.doc_id,
+          fragment(
+            "jsonb_build_object('title', ?->'title', 'blocks', ?->'blocks')",
+            d.content,
+            d.content
+          )
+        })
+        |> Repo.all()
+        |> Map.new(fn {id, doc_id, content} -> {id, save_title(content, doc_id)} end)
+
+      Enum.map(rows, fn row ->
+        case Map.fetch(saved, row.id) do
+          {:ok, title} -> %{row | title: title}
+          :error -> row
+        end
+      end)
+    else
+      rows
+    end
   end
-
-  def reader_title(%{title: title}, _caller), do: title
 
   @doc """
   Papers saved before #37319 can keep a title copied from a heading that

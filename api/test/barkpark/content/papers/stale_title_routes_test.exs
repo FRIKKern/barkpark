@@ -61,15 +61,18 @@ defmodule Barkpark.Content.Papers.StaleTitleRoutesTest do
     })
   end
 
-  test "the shared helper gives readers the save-rule title", ctx do
-    assert ReaderTitle.reader_title(ctx.stale, nil) == "Open heading"
-    assert ReaderTitle.reader_title(ctx.stale, CallerContext.anonymous()) == "Open heading"
-    assert ReaderTitle.reader_title(ctx.stale, :internal) == @hidden
-    assert ReaderTitle.reader_title(ctx.target, nil) == "Rates"
+  test "masked SQL titles are filled with the save-rule title only without bindings", ctx do
+    rows = [%{id: ctx.stale.id, title: nil}, %{id: ctx.target.id, title: "Rates"}]
+    filled = ReaderTitle.fill_saved_titles(rows, "paper", @ds, [])
+    assert [%{title: "Open heading"}, %{title: "Rates"}] = filled
 
     valueref = %{"type" => "valueref", "target" => "x", "field" => "y"}
-    bound = %{ctx.stale | content: Map.put(ctx.stale.content, "blocks", [valueref])}
-    assert ReaderTitle.reader_title(bound, nil) == @hidden
+    bound = Map.put(ctx.stale.content, "blocks", [heading("Open heading"), valueref])
+    ctx.stale |> Ecto.Changeset.change(content: bound) |> Repo.update!()
+    assert [%{title: nil}, _] = ReaderTitle.fill_saved_titles(rows, "paper", @ds, [])
+
+    admin = [caller_context: %CallerContext{is_admin: true}]
+    assert ReaderTitle.fill_saved_titles(rows, "paper", @ds, admin) == rows
   end
 
   test "backlink cards print the save-rule title", ctx do
@@ -88,7 +91,7 @@ defmodule Barkpark.Content.Papers.StaleTitleRoutesTest do
     titles = Enum.map(docs, & &1.title)
     assert "Open heading" in titles
     refute @hidden in titles
-    refute Enum.any?(docs, &Map.has_key?(&1, :content))
+    refute Enum.any?(docs, &(Map.has_key?(&1, :content) or Map.has_key?(&1, :id)))
   end
 
   test "related entries print the save-rule title", ctx do

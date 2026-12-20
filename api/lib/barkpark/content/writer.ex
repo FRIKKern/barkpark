@@ -841,6 +841,7 @@ defmodule Barkpark.Content.Writer do
     # off this attrs). Mirrors the BlockOps chokepoint for the ingest path.
     attrs = maybe_sanitize_paper_body_html(attrs, type)
     attrs = advance_paper_rev(attrs, type, prev_doc, opts)
+    attrs = record_paper_title(attrs, type, doc_id, prev_doc, opts)
 
     payload = %{
       event: :before_save,
@@ -879,8 +880,6 @@ defmodule Barkpark.Content.Writer do
               # The schema check (task-41a740fd6701ec28) rides the same `with`,
               # BEFORE encryption, so an enforcing dataset refuses on the
               # PLAINTEXT content the caller actually sent.
-              attrs = record_paper_title(attrs, type, existing.doc_id, existing, opts)
-
               with :ok <- check_document_schema(type, attrs, dataset, existing, opts),
                    {:ok, enc_attrs} <-
                      maybe_encrypt_marked_fields(attrs, type, dataset, existing.doc_id) do
@@ -928,7 +927,6 @@ defmodule Barkpark.Content.Writer do
                 # derived from the title block, and the article style stamp.
                 # Additive: non-papers and block-less/legacy shapes untouched.
                 |> maybe_apply_paper_template(type)
-                |> record_paper_title(type, doc_id, nil, opts)
 
               # Encrypt AFTER scaffold/projection so the final projected field
               # values (the ciphertext-at-rest source of truth) are encrypted.
@@ -1197,43 +1195,6 @@ defmodule Barkpark.Content.Writer do
   end
 
   defp maybe_apply_paper_template(attrs, _type), do: attrs
-
-  # Readers of a Paper without bindings see the save-rule title (content
-  # title, else first heading, else slug) when the stored column differs,
-  # because a stale column can hold once-hidden text. A title this write
-  # sets or changes is the intended title, so keep it as the content title.
-  # An unchanged column is compared with the row it replaces, or the
-  # published Paper for a new draft, and is never recorded again: that
-  # would turn a stale copy into a recorded title.
-  defp record_paper_title(attrs, "paper", doc_id, existing, opts) do
-    title = Map.get(attrs, "title")
-    content = Map.get(attrs, "content") || %{}
-    doc_id = Map.get(attrs, "doc_id") || doc_id
-
-    cond do
-      not is_binary(title) or String.trim(title) == "" or not is_map(content) ->
-        attrs
-
-      Content.Papers.ReaderTitle.save_title(content, doc_id) in [nil, title] ->
-        attrs
-
-      Content.Papers.ReaderTitle.bindings?(content) ->
-        attrs
-
-      intended_title?(title, existing || opts[:forked_from] || published_paper(attrs, opts)) ->
-        Map.put(attrs, "content", Map.put(content, "title", title))
-
-      true ->
-        attrs
-    end
-  end
-
-  defp record_paper_title(attrs, _type, _doc_id, _existing, _opts), do: attrs
-
-  defp intended_title?(_title, nil), do: true
-  defp intended_title?(title, %{title: title, content: %{"title" => title}}), do: true
-  defp intended_title?(title, %{title: previous}), do: previous != title
-  defp intended_title?(_title, _base), do: true
 
   # The schema a CREATE fills defaults and layout from. A scoped write (attrs
   # already stamped by `WriteScope.put_scope_attrs`) resolves the type in its
@@ -1525,6 +1486,12 @@ defmodule Barkpark.Content.Writer do
 
   defp published_paper(_, _), do: nil
 
+  defp record_paper_title(attrs, type, doc_id, prev_doc, opts) do
+    Content.Papers.RecordedTitle.record(attrs, type, doc_id, fn ->
+      prev_doc || opts[:forked_from] || published_paper(attrs, opts)
+    end)
+  end
+
   # A block-backed Paper's PortableDoc blocks are the source of truth. The
   # generic document writer used to sanitize but otherwise preserve a caller's
   # body_html, so a patch could change blocks while retaining stale HTML and a
@@ -1634,6 +1601,7 @@ defmodule Barkpark.Content.Writer do
     attrs = CollectionShare.preserve(attrs, prev_doc, opts)
     attrs = advance_paper_rev(attrs, type, prev_doc, opts)
     attrs = TitleDerivation.follow_on_upsert(attrs, type, dataset, doc_id, prev_doc, opts)
+    attrs = record_paper_title(attrs, type, doc_id, prev_doc, opts)
     # Transition gate (`Tasks.ChangeGuards.transition_legal/6`, the first
     # pre-write fence) immediately after prev-doc resolution, BEFORE
     # :before_save fires — a refusal is side-effect-free (the pre-write check

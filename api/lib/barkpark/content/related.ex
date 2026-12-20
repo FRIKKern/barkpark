@@ -194,6 +194,8 @@ defmodule Barkpark.Content.Related do
         []
 
       src_tags ->
+        title = ReaderTitle.column("paper", dataset, opts, ["title"])
+
         Document
         |> join(
           :inner_lateral,
@@ -223,27 +225,19 @@ defmodule Barkpark.Content.Related do
         |> select([d, score: sc], %{
           doc_id: d.doc_id,
           type: d.type,
-          # The title COLUMN — content->>'title' is empty for 2117/2132
-          # weighted docs (D69 proven trap).
-          title: d.title,
           score:
             fragment(
               "? + CASE WHEN ? THEN 0.5 ELSE 0.0 END",
               sc.tag_score,
               sc.main_tag_hit
             ),
-          shared_tags: sc.shared_tags,
-          # Read only to check the title the reader sees. Never returned.
-          content:
-            fragment(
-              "jsonb_build_object('title', ?->'title', 'blocks', ?->'blocks', 'body', ?->'body')",
-              d.content,
-              d.content,
-              d.content
-            )
+          shared_tags: sc.shared_tags
         })
+        |> select_merge(^%{title: title})
+        |> select_merge([d], %{id: d.id})
         |> Repo.all()
-        |> Enum.map(&normalize_tag_hit(&1, Keyword.get(opts, :caller_context)))
+        |> ReaderTitle.fill_saved_titles("paper", dataset, opts)
+        |> Enum.map(&(&1 |> Map.delete(:id) |> normalize_tag_hit()))
     end
   end
 
@@ -280,7 +274,7 @@ defmodule Barkpark.Content.Related do
 
   defp weighted_entry?(_), do: false
 
-  defp normalize_tag_hit(hit, caller) do
+  defp normalize_tag_hit(hit) do
     shared =
       Enum.map(hit.shared_tags || [], fn s ->
         %{
@@ -291,8 +285,6 @@ defmodule Barkpark.Content.Related do
       end)
 
     hit
-    |> Map.put(:title, ReaderTitle.reader_title(hit, caller))
-    |> Map.delete(:content)
     |> Map.put(:shared_tags, shared)
     |> Map.put(:sources, [:tags])
   end

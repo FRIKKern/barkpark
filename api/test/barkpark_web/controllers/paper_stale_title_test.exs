@@ -242,7 +242,11 @@ defmodule BarkparkWeb.PaperStaleTitleTest do
     {:ok, _} =
       Content.create_document(
         "paper",
-        %{"doc_id" => "stale-writer", "title" => "Field notes", "content" => %{}},
+        %{
+          "doc_id" => "stale-writer",
+          "title" => "Field notes",
+          "content" => LabelFixtures.with_named_labels(%{}, @ds, ["coast", "travel"])
+        },
         @ds,
         ctx.scope
       )
@@ -255,18 +259,20 @@ defmodule BarkparkWeb.PaperStaleTitleTest do
     assert [%{"title" => "Field notes"}] = result["result"]["documents"]
   end
 
-  test "a rename through a mutate patch is recorded, an untouched stale column is not", ctx do
+  # A patch on a published Paper writes its draft.
+  test "a rename through a mutate patch is recorded, an untouched stale column is not", _ctx do
     untouched = %{"id" => @slug, "type" => "paper", "set" => %{"description" => "Changed"}}
     assert {:ok, _} = Content.apply_mutations([%{"patch" => untouched}], @ds)
-    doc = Repo.get!(Document, ctx.paper.id)
-    assert doc.title == @hidden
-    refute doc.content["title"] == @hidden
+    draft = Content.get_paper(Content.draft_id(@slug))
+    assert draft.title == @hidden
+    refute Map.has_key?(draft.content, "title")
 
     renamed = %{"id" => @slug, "type" => "paper", "set" => %{"title" => "Harbour almanac"}}
     assert {:ok, _} = Content.apply_mutations([%{"patch" => renamed}], @ds)
-    assert Repo.get!(Document, ctx.paper.id).content["title"] == "Harbour almanac"
-    result = get(ctx.reader.(), ctx.list) |> json_response(200)
-    assert [%{"title" => "Harbour almanac"}] = result["result"]["documents"]
+    draft = Content.get_paper(Content.draft_id(@slug))
+    assert draft.title == "Harbour almanac"
+    assert draft.content["title"] == "Harbour almanac"
+    assert Content.Envelope.render(draft)["title"] == "Harbour almanac"
   end
 
   test "a paper that follows the save rule keeps its title in SQL and the envelope", ctx do
