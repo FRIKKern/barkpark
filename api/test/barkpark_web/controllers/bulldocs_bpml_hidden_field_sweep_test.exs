@@ -55,7 +55,7 @@ defmodule BarkparkWeb.BulldocsBpmlHiddenFieldSweepTest do
   # that now pulls.
   @kind_limits %{}
 
-  # Printer kinds whose golden is missing (quote) or does not print: the
+  # Printer kinds whose golden is missing (quote, master-ref) or does not print: the
   # paragraph golden carries map marks, and the card and section goldens hold
   # headings with no level.
   @card %{
@@ -70,6 +70,7 @@ defmodule BarkparkWeb.BulldocsBpmlHiddenFieldSweepTest do
   }
 
   @written %{
+    "master-ref" => %{"type" => "master-ref", "master" => "pricing", "version" => "rev-1"},
     "quote" => %{
       "type" => "quote",
       "cite" => "A. Writer",

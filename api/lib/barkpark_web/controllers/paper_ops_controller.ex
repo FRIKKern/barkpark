@@ -108,7 +108,7 @@ defmodule BarkparkWeb.PaperOpsController do
                  dataset,
                  request_id,
                  principal,
-                 scope ++ attribution_opts(scope, if_rev)
+                 [bpml_view: params["bpmlView"]] ++ scope ++ attribution_opts(scope, if_rev)
                ) do
             {:ok, receipt, _replay} ->
               json(conn, receipt_json(receipt))
@@ -221,6 +221,9 @@ defmodule BarkparkWeb.PaperOpsController do
 
   defp receipt_json(%{slug: slug, op_count: op_count, rev: rev, block_ids: block_ids}),
     do: %{slug: slug, opCount: op_count, rev: rev, blockIds: block_ids}
+
+  defp emit_error(conn, {:view_refused, body}),
+    do: ErrorResponse.emit_fields(conn, Barkpark.Content.Papers.BpmlView.status(body), body)
 
   defp emit_error(conn, :not_found),
     do:

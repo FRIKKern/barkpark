@@ -96,6 +96,7 @@ defmodule Barkpark.PortableDoc.Bpml.Parser do
     # positional child of `<columns>` (the `<slot>` precedent, minus the name),
     # so it carries no attributes of its own.
     "figure" => ~w(id caption),
+    "master-ref" => ~w(id master version),
     "asciicast" => ~w(id src caption poster rows),
     "columns" => ~w(id),
     "column" => []
@@ -117,7 +118,7 @@ defmodule Barkpark.PortableDoc.Bpml.Parser do
     "strong" => "<strong>/<b> are inline — valid only inside a text-bearing element like <p>"
   }
 
-  @known_block_tags ~w(section p pullquote ingress eyebrow h1 h2 h3 h4 h5 h6 byline ul table code diagram route stats notes note steps callout hr expandable paper-links cards card slot kept quote terminal action pipeline stat-grid blockquote toc bar-chart lineage chart figure asciicast columns column)
+  @known_block_tags ~w(section p pullquote ingress eyebrow h1 h2 h3 h4 h5 h6 byline ul table code diagram route stats notes note steps callout hr expandable paper-links cards card slot kept quote terminal action pipeline stat-grid blockquote toc bar-chart lineage chart figure master-ref asciicast columns column)
 
   @inline_marks %{
     "b" => "strong",
@@ -781,6 +782,29 @@ defmodule Barkpark.PortableDoc.Bpml.Parser do
         {errors, _} ->
           {:skip, errors, cur}
       end
+    end
+  end
+
+  defp build_block("master-ref", attrs, _sc, cur) do
+    block =
+      %{"type" => "master-ref"}
+      |> put_attr("id", attrs)
+      |> put_attr("master", attrs)
+      |> put_attr("version", attrs)
+
+    if block["master"] in [nil, ""] do
+      error =
+        err(
+          "missing-attr",
+          "<master-ref> needs a master id",
+          line(cur),
+          ~s(add master="…" to the reference)
+        )
+
+      {:skip, [error], cur}
+    else
+      block = if block["version"] == "", do: Map.put(block, "version", nil), else: block
+      {:ok, block, cur}
     end
   end
 

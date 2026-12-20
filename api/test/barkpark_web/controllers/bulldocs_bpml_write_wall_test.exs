@@ -458,9 +458,9 @@ defmodule BarkparkWeb.BulldocsBpmlWriteWallTest do
 
   defp post_paper(path, body), do: post_json(@ingest_path <> path, body)
 
-  defp post_json(path, body) do
+  defp post_json(path, body, token \\ @token) do
     scoped_conn()
-    |> put_req_header("authorization", "Bearer #{@token}")
+    |> put_req_header("authorization", "Bearer #{token}")
     |> put_req_header("content-type", "application/json")
     |> post(path, body)
   end
@@ -659,57 +659,298 @@ defmodule BarkparkWeb.BulldocsBpmlWriteWallTest do
     assert json_response(resp, 409)["error"]["code"] == "paper_exists"
   end
 
-  @tag :wall_entry
-  test "every registered paper write and validation route rejects ambiguous list items" do
-    # Proposals and form responses write other records. Any new paper write
-    # must join this inventory and exercise the same refusal over HTTP.
-    routes =
-      for {method, path, _, action, _} <- Barkpark.Plugins.Bulldocs.register_routes([]),
-          method in [:post, :put, :patch, :delete],
-          String.starts_with?(path, ["/bulldocs/papers", "/paperflow/papers"]),
-          path not in [
-            "/bulldocs/papers/:slug/proposals",
-            "/bulldocs/papers/:slug/form-responses"
-          ],
-          do: {method, path, action}
+  @tag :wall_inventory
+  test "JSON validation and ingest hydrate the same unchanged sheet reference" do
+    slug = slug("sheet")
+    sheet_id = slug("cells")
+    cells = %{"A1" => %{"v" => "Name"}, "A2" => %{"v" => "ready"}}
+    tab = %{"name" => "Tab1", "frozen_rows" => 1, "cells" => cells}
 
-    assert Enum.sort(routes) ==
-             Enum.sort([
-               {:post, "/bulldocs/papers", :ingest},
-               {:post, "/bulldocs/papers/:slug/create", :create},
-               {:post, "/bulldocs/papers/:slug/ops", :apply_op},
-               {:post, "/bulldocs/papers/:slug/sync", :sync},
-               {:post, "/bulldocs/papers/validate", :validate},
-               {:post, "/paperflow/papers", :ingest},
-               {:post, "/paperflow/papers/:slug/ops", :apply_op}
-             ])
+    {:ok, doc} =
+      Content.create_document(
+        "sheet",
+        %{"doc_id" => sheet_id, "content" => %{"locale" => "nb-NO", "tabs" => [tab]}},
+        @ds
+      )
 
-    for {:post, path, action} <- routes do
-      slug = slug("routes-#{action}")
-      if action != :create, do: paper!(slug, [plain()])
-      before = Content.get_paper(slug)
-      body = LabelFixtures.paper_attrs(%{"slug" => slug, "blocks" => [plain(), repeated_items()]})
-      bpml = Bpml.print_paper(body)
-      op = %{"op" => "append-block", "block" => repeated_items()}
+    sheet = %{"type" => "sheet", "id" => "s", "ref" => sheet_id, "tab" => 0}
+    body = LabelFixtures.paper_attrs(%{"slug" => slug, "blocks" => [plain(), sheet]})
+    {:ok, _} = Content.upsert_paper(body)
+    before = Content.get_paper(slug)
+    assert [_, %{"snapshot" => %{"rows" => [["ready"]]}}] = before.content["blocks"]
 
-      payloads =
-        case action do
-          :apply_op -> [op, %{"ops" => [op]}]
-          :sync -> [%{"baseRev" => elem(pull(slug), 1), "bpml" => bpml}]
-          :create -> [body]
-          _ -> [body, %{"bpml" => bpml}]
+    scoped =
+      Map.merge(body, %{"workspace_id" => before.workspace_id, "project_id" => before.project_id})
+
+    checks = for params <- [body, scoped], do: post_paper("/validate", params)
+    assert Content.get_paper(slug) == before
+    assert_wall_response(:ingest, post_paper("", body), :ok)
+    assert stored_blocks(slug) == before.content["blocks"]
+    for check <- checks, do: assert_wall_response(:check, check, :ok)
+
+    # A stale caller-supplied snapshot must not mask a change in the sheet.
+    content = put_in(doc.content, ["tabs", Access.at(0), "cells", "A2", "v"], "changed")
+    doc |> Ecto.Changeset.change(content: content) |> Repo.update!()
+    stale = Map.put(scoped, "blocks", before.content["blocks"])
+    assert_json_pair(slug, stale, {:refused, %{code: "precondition_failed"}})
+  end
+
+  @tag :wall_inventory
+  test "validating a sheet never creates a missing dataset" do
+    dataset = slug("dry")
+    project = Tenancy.get_default_project()
+    sheet = %{"type" => "sheet", "id" => "s", "ref" => "unresolved"}
+    params = %{"dataset" => dataset, "slug" => slug("sheet"), "blocks" => [plain(), sheet]}
+    refute Tenancy.get_dataset(project.id, dataset)
+    assert post_paper("/validate", params).status == 200
+    refute Tenancy.get_dataset(project.id, dataset)
+  end
+
+  # The final draft lookup inside the publish transaction is the last SELECT
+  # before INSERT. A collision here has to come from PostgreSQL's unique index.
+  @tag :wall_inventory
+  test "a unique-index collision on sync create is a paper_exists conflict" do
+    slug = slug("late-insert")
+    body = LabelFixtures.paper_attrs(%{"slug" => slug, "blocks" => [plain()]})
+    winner = LabelFixtures.paper_attrs(%{"slug" => slug, "blocks" => [added()]})
+    owner = self()
+    ref = make_ref()
+    draft = "drafts." <> slug
+
+    handler = fn _, _, meta, _ ->
+      if self() == owner do
+        case meta do
+          %{
+            source: "documents",
+            query: "SELECT " <> _,
+            params: params,
+            result: {:ok, %{num_rows: 0}}
+          } ->
+            if draft in params and Repo.in_transaction?() and not Process.get(ref, false) do
+              Process.put(ref, true)
+              {:ok, _} = Content.upsert_paper(winner)
+            end
+
+          %{
+            result:
+              {:error,
+               %Postgrex.Error{postgres: %{code: :unique_violation, constraint: constraint}}}
+          } ->
+            send(owner, {ref, constraint})
+
+          _ ->
+            :ok
         end
-
-      prefix = if String.starts_with?(path, "/paperflow/"), do: "/v1", else: "/v1/plugins"
-
-      for payload <- payloads do
-        resp = post_json(prefix <> String.replace(path, ":slug", slug), payload)
-        route = if action == :validate, do: :check, else: action
-        assert_wall_response(route, resp, {:refused, %{code: "bpml"}})
-        assert resp.resp_body =~ "list item id"
-        assert Content.get_paper(slug) == before
       end
     end
+
+    :ok = :telemetry.attach(ref, [:barkpark, :repo, :query], handler, nil)
+
+    resp =
+      try do
+        sync(slug, Bpml.print_paper(body), "0")
+      after
+        :telemetry.detach(ref)
+        Process.delete(ref)
+      end
+
+    assert_received {^ref, "documents_doc_id_type_dataset_id_index"}
+    assert json_response(resp, 409)["error"]["code"] == "paper_exists"
+  end
+
+  # Start with every compiled write and check plugin declarations against
+  # their mounts. Include controllers that call the paper API even if their
+  # paths don't say "papers" (e.g. the playground seed). Separate records
+  # such as a saved master, a proposal or a release candidate aren't papers.
+  @writes for r <- BarkparkWeb.Router.__routes__(),
+              r.verb in [:post, :patch, :put, :delete],
+              do: {r.verb, r.path, r.plug, r.plug_opts}
+
+  @plugin_writes for {verb, path, controller, action, _} <-
+                       Barkpark.Plugins.Registry.collect_routes(),
+                     verb in [:post, :patch, :put, :delete],
+                     do: {verb, path, controller, action}
+
+  @writers for controller <- (@writes ++ @plugin_writes) |> Enum.map(&elem(&1, 2)) |> Enum.uniq(),
+               {:ok, {^controller, [imports: imports]}} =
+                 :beam_lib.chunks(:code.which(controller), [:imports]),
+               Enum.any?(imports, fn {mod, fun, _} ->
+                 mod in [BpmlView, Barkpark.Plugins.Bulldocs.Masters] or
+                   fun in [
+                     :upsert_paper,
+                     :upsert_blocks_doc,
+                     :apply_paper_block_op,
+                     :apply_paper_block_ops,
+                     :apply_paper_block_ops_once
+                   ]
+               end),
+               do: controller
+
+  @other_records [
+                   {BarkparkWeb.PaperMastersController, :create},
+                   {BarkparkWeb.TasksController, :papers},
+                   {BarkparkWeb.CycleFleetController, :stage_release_paper},
+                   {BarkparkWeb.BulldocsFormController, :submit}
+                 ] ++
+                   for(
+                     action <- [
+                       :propose,
+                       :render_doc,
+                       :ingest_session,
+                       :apply_session_op,
+                       :append_session_event,
+                       :touch_session_conversation
+                     ],
+                     do: {BarkparkWeb.BulldocsIngestController, action}
+                   )
+
+  @routes for {_, path, controller, action} = route <- @writes,
+              controller in @writers or "papers" in String.split(path, "/"),
+              {controller, action} not in @other_records,
+              do: route
+
+  @tag :wall_inventory
+  test "the compiled inventory includes all declared paper writes" do
+    for {verb, path, controller, action} <- @plugin_writes,
+        controller in @writers or "papers" in String.split(path, "/"),
+        {controller, action} not in @other_records do
+      assert Enum.any?(@routes, fn {method, mount, plug, handler} ->
+               {method, plug, handler} == {verb, controller, action} and
+                 String.ends_with?(mount, path)
+             end),
+             "missing paper route #{verb} #{path}"
+    end
+
+    IO.puts("Paper writes and validation: " <> Enum.map_join(@routes, ", ", &elem(&1, 1)))
+    assert length(@routes) == 12
+  end
+
+  # A successful append or seed alone cannot prove the wall ran. Count the
+  # actual shared check around each request, without tracing its arguments.
+  defp checked_request(path, body, token \\ @token) do
+    Code.ensure_loaded!(BpmlView)
+    session = :trace.session_create(:paper_routes, self(), [])
+
+    try do
+      mfa = {BpmlView, :checked_target, 4}
+      assert :trace.function(session, mfa, true, [:call_count]) == 1
+
+      resp = post_json(path, body, token)
+
+      {:call_count, count} = :trace.info(session, mfa, :call_count)
+      assert count > 0, "#{path} bypassed the paper wall (HTTP #{resp.status})"
+      resp
+    after
+      :trace.session_destroy(session)
+    end
+  end
+
+  for {verb, path, controller, action} <- @routes do
+    @tag :wall_inventory
+    @tag :wall_entry
+    test "#{verb} #{path} reaches the shared paper wall" do
+      assert unquote(verb) == :post
+      exercise_route(unquote(controller), unquote(action), unquote(path))
+    end
+  end
+
+  defp exercise_route(BarkparkWeb.PlaygroundController, :provision, path) do
+    token = slug("admin")
+    {:ok, _} = Barkpark.Auth.create_token(token, "seed", "test", ~w(read write admin))
+    assert checked_request(path, %{}, token).status == 201
+  end
+
+  defp exercise_route(BarkparkWeb.BulldocsIngestController, action, path) do
+    slug = slug("routes-#{action}")
+    if action != :create, do: paper!(slug, [plain()])
+    before = Content.get_paper(slug)
+    body = LabelFixtures.paper_attrs(%{"slug" => slug, "blocks" => [plain(), repeated_items()]})
+    bpml = Bpml.print_paper(body)
+    op = %{"op" => "append-block", "block" => repeated_items()}
+
+    payloads =
+      case action do
+        :apply_op -> [op, %{"ops" => [op]}]
+        :sync -> [%{"baseRev" => elem(pull(slug), 1), "bpml" => bpml}]
+        :create -> [body]
+        kind when kind in [:ingest, :validate] -> [body, %{"bpml" => bpml}]
+      end
+
+    for payload <- payloads do
+      resp = checked_request(String.replace(path, ":slug", slug), payload)
+      route = if action == :validate, do: :check, else: action
+      assert_wall_response(route, resp, {:refused, %{code: "bpml"}})
+      assert resp.resp_body =~ "list item id"
+      assert Content.get_paper(slug) == before
+    end
+  end
+
+  defp exercise_route(controller, action, path)
+       when controller in [BarkparkWeb.PaperOpsController, BarkparkWeb.PaperMastersController] do
+    ws = Tenancy.get_default_workspace()
+    project = Tenancy.get_default_project()
+    token = slug("member")
+    {:ok, member} = Barkpark.Auth.create_token(token, "member", @ds, ~w(read write publish))
+    {:ok, _} = Tenancy.Auth.create_membership(ws.id, member.id, "member", "api_token")
+    slug = slug("core-#{action}")
+    paper!(slug, [plain(), %{"id" => "sec", "type" => "section", "blocks" => [heading()]}])
+
+    path =
+      path
+      |> String.replace(":workspace_slug", ws.slug)
+      |> String.replace(":project_slug", project.slug)
+      |> String.replace(":slug", slug)
+
+    base = "/w/#{ws.slug}/p/#{project.slug}/v1/papers/#{slug}/masters"
+
+    req = &post_json(&1, &2, token)
+
+    if action == :apply_op do
+      op = %{
+        "op" => "replace-block",
+        "id" => "p1",
+        "block" => %{plain() | "content" => [t("Edited.")]}
+      }
+
+      before = Content.get_paper(slug)
+      body = %{"ops" => [op], "ifRev" => before.content["rev"]}
+      assert_view_refused(checked_request(path, body, token), before)
+      {_, _, view} = pull_view(slug)
+      assert checked_request(path, Map.put(body, "bpmlView", view), token).status == 200
+      assert hd(stored_blocks(slug)) == op["block"]
+    else
+      master = json_response(req.(base, %{"blockId" => "sec"}), 201)["docId"]
+
+      if action == :insert do
+        path = String.replace(path, ":master_id", master)
+
+        for mode <- ["detached", "linked"] do
+          before = Content.get_paper(slug)
+          assert_view_refused(req.(path, %{"mode" => mode, "bpmlView" => "stale"}), before)
+          assert checked_request(path, %{"mode" => mode}, token).status == 200
+        end
+      else
+        [id] =
+          json_response(req.("#{base}/#{master}/insert", %{"mode" => "linked"}), 200)["blockIds"]
+
+        path = String.replace(path, ":block_id", id)
+        body = if action == :pin, do: %{"pin" => true}, else: %{}
+        before = Content.get_paper(slug)
+        assert_view_refused(checked_request(path, body, token), before)
+        {_, _, view} = pull_view(slug)
+        assert checked_request(path, Map.put(body, "bpmlView", view), token).status == 200
+        last = List.last(stored_blocks(slug))
+
+        if action == :pin,
+          do: assert(is_binary(last["version"])),
+          else: assert(last["type"] == "section")
+      end
+    end
+  end
+
+  defp assert_view_refused(resp, before) do
+    assert json_response(resp, 412)["error"]["code"] == "precondition_failed"
+    assert Content.get_paper(before.doc_id) == before
   end
 
   @route_variants for edit <- [

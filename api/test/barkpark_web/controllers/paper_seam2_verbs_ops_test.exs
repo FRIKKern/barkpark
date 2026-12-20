@@ -88,9 +88,8 @@ defmodule BarkparkWeb.PaperSeam2VerbsOpsTest do
   end
 
   # BPML cannot print the pin-frame golden's image. Use its caption as a
-  # paragraph in both snapshots so the editor can pull a view. The member
-  # route below still exercises the original image golden.
-  defp ingest_golden("pin-frame" = verb) do
+  # paragraph in both snapshots so both HTTP routes can pull a view.
+  defp printable_golden("pin-frame" = verb) do
     %{before: [section], expected: expected} = fixture = golden(verb)
 
     caption = fn %{"id" => id, "alt" => alt} ->
@@ -106,7 +105,7 @@ defmodule BarkparkWeb.PaperSeam2VerbsOpsTest do
     }
   end
 
-  defp ingest_golden(verb), do: golden(verb)
+  defp printable_golden(verb), do: golden(verb)
 
   defp pulled_view(slug) do
     pull = get(scoped_conn(), "/papers/#{slug}/source", %{"format" => "bpml"})
@@ -134,7 +133,7 @@ defmodule BarkparkWeb.PaperSeam2VerbsOpsTest do
       @verb verb
 
       test "a batch #{verb} saves the paper, bumps the rev and writes one change event" do
-        %{before: before, op: op, expected: expected, target: target} = ingest_golden(@verb)
+        %{before: before, op: op, expected: expected, target: target} = printable_golden(@verb)
         slug = "seam2-batch-#{@verb}-#{System.unique_integer([:positive])}"
         rev = seed!(slug, before).content["rev"]
         [%{mutation: "create"}] = events(slug)
@@ -165,7 +164,7 @@ defmodule BarkparkWeb.PaperSeam2VerbsOpsTest do
       end
 
       test "a single #{verb} saves the paper and its receipt names the block" do
-        %{before: before, op: op, expected: expected, target: target} = ingest_golden(@verb)
+        %{before: before, op: op, expected: expected, target: target} = printable_golden(@verb)
         slug = "seam2-single-#{@verb}-#{System.unique_integer([:positive])}"
         rev = seed!(slug, before).content["rev"]
 
@@ -216,6 +215,30 @@ defmodule BarkparkWeb.PaperSeam2VerbsOpsTest do
       %{ws: ws, project: project, raw: raw}
     end
 
+    test "a revision alone cannot authorize pin-frame on the original image", %{
+      ws: ws,
+      project: project,
+      raw: raw
+    } do
+      %{before: before, op: op} = golden("pin-frame")
+      slug = "seam2-image-#{System.unique_integer([:positive])}"
+      paper = seed!(slug, before, %{"workspace_id" => ws.id, "project_id" => project.id})
+
+      resp =
+        scoped_conn()
+        |> put_req_header("authorization", "Bearer #{raw}")
+        |> put_req_header("content-type", "application/json")
+        |> post("/w/#{ws.slug}/p/#{project.slug}/v1/papers/#{slug}/ops", %{
+          "ops" => [op],
+          "ifRev" => paper.content["rev"]
+        })
+
+      assert json_response(resp, 412)["error"]["code"] == "precondition_failed"
+
+      assert Content.get_paper(slug, @dataset, workspace_id: ws.id, project_id: project.id).content ==
+               paper.content
+    end
+
     for verb <- @verbs do
       @verb verb
 
@@ -224,11 +247,12 @@ defmodule BarkparkWeb.PaperSeam2VerbsOpsTest do
         project: project,
         raw: raw
       } do
-        %{before: before, op: op, expected: expected, target: target} = golden(@verb)
+        %{before: before, op: op, expected: expected, target: target} = printable_golden(@verb)
         slug = "seam2-member-#{@verb}-#{System.unique_integer([:positive])}"
         scope = [workspace_id: ws.id, project_id: project.id]
         paper = seed!(slug, before, %{"workspace_id" => ws.id, "project_id" => project.id})
         rev = paper.content["rev"]
+        {:ok, bytes} = Barkpark.Content.Papers.BpmlView.print(paper, @dataset)
 
         body =
           scoped_conn()
@@ -236,7 +260,8 @@ defmodule BarkparkWeb.PaperSeam2VerbsOpsTest do
           |> put_req_header("content-type", "application/json")
           |> post("/w/#{ws.slug}/p/#{project.slug}/v1/papers/#{slug}/ops", %{
             "ops" => [op],
-            "ifRev" => rev
+            "ifRev" => rev,
+            "bpmlView" => Barkpark.Content.Papers.BpmlView.hash(bytes)
           })
           |> json_response(200)
 

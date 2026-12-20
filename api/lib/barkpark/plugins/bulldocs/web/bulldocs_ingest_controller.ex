@@ -185,7 +185,8 @@ defmodule BarkparkWeb.BulldocsIngestController do
 
       {:ok, format, merged} ->
         dataset = blank_to_nil(params["dataset"]) || Content.paper_default_dataset()
-        paper = validation_paper(conn, params, merged["slug"], dataset)
+        write_scope = resolve_write_scope(conn, params)
+        paper = validation_paper(write_scope, merged["slug"], dataset)
         stored = if paper, do: paper.content || %{}, else: %{}
         blocks = merged["blocks"]
 
@@ -209,7 +210,8 @@ defmodule BarkparkWeb.BulldocsIngestController do
         violations =
           paper_wall_violations(conn, ref, scope, merged) ++ paper_structure_violations(blocks)
 
-        json(conn, with_portable_doc_check(paper, format, params, violations, blocks))
+        written = BlockOps.validation_target(blocks, dataset, merged["slug"], paper, write_scope)
+        json(conn, with_portable_doc_check(paper, format, params, violations, written))
     end
   end
 
@@ -734,7 +736,7 @@ defmodule BarkparkWeb.BulldocsIngestController do
         dedup_unavailable_error(conn, reason)
 
       {:error, %Ecto.Changeset{} = changeset} ->
-        invalid_paper_error(conn, changeset)
+        paper_changeset_error(conn, changeset, opts)
 
       {:error, _reason} = err ->
         render_error(conn, err)
@@ -773,32 +775,16 @@ defmodule BarkparkWeb.BulldocsIngestController do
 
   # Reuse the ingest lookup. A refused scope must never fall back to another
   # tenant's row, and a copy with no slug names no stored paper.
-  defp validation_paper(conn, params, slug, dataset) when is_binary(slug) and slug != "" do
-    case resolve_write_scope(conn, params) do
-      {:ok, {ws_id, project_id}} ->
-        BlockOps.paper_for_write(slug, dataset, %{
-          "workspace_id" => ws_id,
-          "project_id" => project_id
-        })
-
-      {:error, _refused} ->
-        nil
-    end
+  defp validation_paper({:ok, {ws_id, project_id}}, slug, dataset)
+       when is_binary(slug) and slug != "" do
+    BlockOps.paper_for_write(slug, dataset, %{"workspace_id" => ws_id, "project_id" => project_id})
   end
 
-  defp validation_paper(_conn, _params, _slug, _dataset), do: nil
+  defp validation_paper(_scope, _slug, _dataset), do: nil
 
   # Count only new PortableDoc findings. Report-only warnings stay advisory.
-  defp with_portable_doc_check(paper, format, params, violations, blocks) do
+  defp with_portable_doc_check(paper, format, params, violations, written) do
     stored = if paper, do: Map.take(paper.content || %{}, ["blocks", "packs"]), else: %{}
-
-    written =
-      if is_list(blocks),
-        do:
-          blocks
-          |> BlockOps.ensure_persisted_block_ids()
-          |> BlockOps.normalize_render_shapes(),
-        else: blocks
 
     # BPML already passed the wall while resolving the copy. Native JSON
     # checks the normalized blocks against the same row as the ratchet.
@@ -1133,14 +1119,7 @@ defmodule BarkparkWeb.BulldocsIngestController do
         dedup_unavailable_error(conn, reason)
 
       {:error, %Ecto.Changeset{} = changeset} ->
-        if Keyword.get(opts, :create_only, false) and
-             Enum.any?(changeset.errors, fn {_field, {_message, info}} ->
-               info[:constraint] == :unique
-             end) do
-          paper_exists(conn)
-        else
-          invalid_paper_error(conn, changeset)
-        end
+        paper_changeset_error(conn, changeset, opts)
 
       # Any OTHER non-changeset reason goes through the shared envelope rather
       # than the changeset renderer. The 500 this head cured WAS a non-changeset
@@ -1148,6 +1127,18 @@ defmodule BarkparkWeb.BulldocsIngestController do
       # for the next shape the wall learns.
       {:error, _reason} = err ->
         render_error(conn, err)
+    end
+  end
+
+  # Both create paths can lose a race after their final existence check.
+  defp paper_changeset_error(conn, changeset, opts) do
+    if opts[:create_only] == true and
+         Enum.any?(changeset.errors, fn {_field, {_message, info}} ->
+           info[:constraint] == :unique
+         end) do
+      paper_exists(conn)
+    else
+      invalid_paper_error(conn, changeset)
     end
   end
 

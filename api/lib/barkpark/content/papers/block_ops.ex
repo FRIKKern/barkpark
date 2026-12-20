@@ -337,20 +337,54 @@ defmodule Barkpark.Content.Papers.BlockOps do
     end
   end
 
+  # Compare the exact blocks that will be stored. Only a resolved scope
+  # may read sheets. Validation never stamps or creates a dataset.
+  defp prepare_ingest_blocks(blocks, slug, scope) do
+    normalized = blocks |> ensure_persisted_block_ids() |> normalize_render_shapes()
+    if scope, do: Sheets.hydrate_sheet_blocks(normalized, scope, slug), else: normalized
+  end
+
+  defp embed_scope(dataset, existing, attrs) when attrs == %{} and not is_nil(existing) do
+    %{
+      "dataset" => dataset,
+      "dataset_id" => existing.dataset_id,
+      "workspace_id" => existing.workspace_id
+    }
+  end
+
+  defp embed_scope(dataset, _existing, attrs), do: Map.put(attrs, "dataset", dataset)
+
+  @doc "Prepare a dry run with the same normalization and scoped sheet snapshots as ingest."
+  def validation_target(blocks, dataset, slug, paper, scope) when is_list(blocks) do
+    embed_scope =
+      if Enum.any?(blocks, &match?(%{"type" => "sheet"}, &1)),
+        do: validation_embed_scope(scope, dataset, paper)
+
+    prepare_ingest_blocks(blocks, slug, embed_scope)
+  end
+
+  def validation_target(blocks, _, _, _, _), do: blocks
+
+  defp validation_embed_scope({:error, _}, _, _), do: nil
+
+  defp validation_embed_scope({:ok, {nil, nil}}, dataset, %Document{} = paper),
+    do: embed_scope(dataset, paper, %{})
+
+  defp validation_embed_scope({:ok, {ws, project}}, dataset, _paper) do
+    opts = paper_scope_opts(%{"workspace_id" => ws, "project_id" => project})
+
+    with {:ok, {_, project_id}} when is_binary(project_id) <-
+           Content.WriteScope.resolve_write_scope(opts),
+         %{id: id} <- Barkpark.Tenancy.get_dataset(project_id, dataset) do
+      embed_scope(dataset, nil, %{"dataset_id" => id})
+    else
+      _ -> nil
+    end
+  end
+
   # The post-stamp tail of do_upsert_blocks_doc/3 — body unchanged, split out
   # so the fail-closed scope stamp above can error before any content build.
   defp upsert_blocks_doc_stamped(type, attrs, opts, dataset, slug, existing, scope_attrs) do
-    embed_scope =
-      if scope_attrs == %{} and existing do
-        %{
-          "dataset" => dataset,
-          "dataset_id" => existing.dataset_id,
-          "workspace_id" => existing.workspace_id
-        }
-      else
-        Map.put(scope_attrs, "dataset", dataset)
-      end
-
     # R2 fix (Option A): assign a stable per-block id at INGEST so every block
     # has a UNIQUE "id" before storage/render. Id-less blocks otherwise all
     # collapse to the same LiveView stream/DOM id (`blocks-`), so Phoenix's
@@ -395,9 +429,7 @@ defmodule Barkpark.Content.Papers.BlockOps do
           # into sections; both are render-preserving.
           list
           |> maybe_seed_template(type, existing, attrs)
-          |> ensure_persisted_block_ids()
-          |> normalize_render_shapes()
-          |> Sheets.hydrate_sheet_blocks(embed_scope, slug)
+          |> prepare_ingest_blocks(slug, embed_scope(dataset, existing, scope_attrs))
 
         other ->
           other

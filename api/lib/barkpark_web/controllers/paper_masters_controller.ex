@@ -91,7 +91,7 @@ defmodule BarkparkWeb.PaperMastersController do
               dataset,
               request_id,
               principal,
-              scope_opts(conn)
+              write_opts(conn, params)
             )
 
           "linked" ->
@@ -102,7 +102,7 @@ defmodule BarkparkWeb.PaperMastersController do
               dataset,
               request_id,
               principal,
-              scope_opts(conn)
+              write_opts(conn, params)
             )
 
           other ->
@@ -132,7 +132,15 @@ defmodule BarkparkWeb.PaperMastersController do
     with {:ok, request_id} <- request_id(params),
          {:ok, principal} <- principal(conn),
          {:ok, receipt, _replay} <-
-           Masters.pin(slug, block_id, pin?, dataset, request_id, principal, scope_opts(conn)) do
+           Masters.pin(
+             slug,
+             block_id,
+             pin?,
+             dataset,
+             request_id,
+             principal,
+             write_opts(conn, params)
+           ) do
       json(conn, receipt_json(receipt))
     else
       {:error, reason} -> emit_error(conn, reason)
@@ -158,7 +166,14 @@ defmodule BarkparkWeb.PaperMastersController do
     with {:ok, request_id} <- request_id(params),
          {:ok, principal} <- principal(conn),
          {:ok, receipt, _replay} <-
-           Masters.detach(slug, block_id, dataset, request_id, principal, scope_opts(conn)) do
+           Masters.detach(
+             slug,
+             block_id,
+             dataset,
+             request_id,
+             principal,
+             write_opts(conn, params)
+           ) do
       json(conn, receipt_json(receipt))
     else
       {:error, reason} -> emit_error(conn, reason)
@@ -195,6 +210,8 @@ defmodule BarkparkWeb.PaperMastersController do
       true
     end
   end
+
+  defp write_opts(conn, params), do: [bpml_view: params["bpmlView"]] ++ scope_opts(conn)
 
   defp requested_dataset(params) do
     case Map.get(params, "dataset") do
@@ -240,6 +257,9 @@ defmodule BarkparkWeb.PaperMastersController do
 
   defp receipt_json(%{slug: slug, op_count: op_count, rev: rev, block_ids: block_ids}),
     do: %{slug: slug, opCount: op_count, rev: rev, blockIds: block_ids}
+
+  defp emit_error(conn, {:view_refused, body}),
+    do: ErrorResponse.emit_fields(conn, Barkpark.Content.Papers.BpmlView.status(body), body)
 
   defp emit_error(conn, :paper_not_found),
     do:

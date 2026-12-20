@@ -603,6 +603,22 @@ defmodule Barkpark.PortableDoc.Bpml.Printer do
   defp block(%{"type" => "figure", "child" => child} = b, d) when is_map(child),
     do: wrap("figure", attr_str(b, ["id", "caption"]), [block(child, d + 1)], d)
 
+  # Linked instances must have a printable view before a member can pin
+  # or detach one. Keep an explicit nil (follow latest) distinct from
+  # an omitted field, which may have been hidden by the reader schema.
+  defp block(%{"type" => "master-ref", "master" => master} = b, d)
+       when is_binary(master) and master != "" do
+    attrs =
+      case Map.fetch(b, "version") do
+        :error -> b
+        {:ok, nil} -> Map.put(b, "version", "")
+        {:ok, v} when is_binary(v) and v != "" -> b
+        _ -> raise UnprintableError.new(:block, "master-ref")
+      end
+
+    pad(d) <> "<master-ref#{attr_str(attrs, ~w(id master version))}/>"
+  end
+
   # `asciicast` — a terminal recording. A LEAF (the `action`/`hr` shape): the
   # payload is a `.cast` file behind `src`, never inline content, so there is
   # nothing for a body to hold. `poster` and `rows` are player options the

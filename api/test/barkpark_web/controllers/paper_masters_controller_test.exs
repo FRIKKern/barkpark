@@ -65,6 +65,14 @@ defmodule BarkparkWeb.PaperMastersControllerTest do
     |> put_req_header("content-type", "application/json")
   end
 
+  defp view(ws, project, slug) do
+    paper = Content.get_paper(slug, @dataset, workspace_id: ws.id, project_id: project.id)
+    {:ok, bytes} = Barkpark.Content.Papers.BpmlView.print(paper, @dataset)
+    {:ok, parsed} = Barkpark.PortableDoc.Bpml.parse_copy(bytes)
+    assert List.last(parsed["blocks"]) == List.last(paper.content["blocks"])
+    Barkpark.Content.Papers.BpmlView.hash(bytes)
+  end
+
   defp base_path(ws, project), do: "/w/#{ws.slug}/p/#{project.slug}/v1/papers"
 
   describe "GET /v1/papers/:slug/masters" do
@@ -253,10 +261,10 @@ defmodule BarkparkWeb.PaperMastersControllerTest do
     } do
       path = "#{base_path(ws, project)}/#{slug}/masters/blocks/#{block_id}/pin"
 
-      pin_conn = post(req(raw), path, %{"pin" => true})
+      pin_conn = post(req(raw), path, %{"pin" => true, "bpmlView" => view(ws, project, slug)})
       assert %{"opCount" => 1} = json_response(pin_conn, 200)
 
-      unpin_conn = post(req(raw), path, %{"pin" => false})
+      unpin_conn = post(req(raw), path, %{"pin" => false, "bpmlView" => view(ws, project, slug)})
       assert %{"opCount" => 1} = json_response(unpin_conn, 200)
     end
 
@@ -268,7 +276,9 @@ defmodule BarkparkWeb.PaperMastersControllerTest do
       block_id: block_id
     } do
       conn =
-        post(req(raw), "#{base_path(ws, project)}/#{slug}/masters/blocks/#{block_id}/detach", %{})
+        post(req(raw), "#{base_path(ws, project)}/#{slug}/masters/blocks/#{block_id}/detach", %{
+          "bpmlView" => view(ws, project, slug)
+        })
 
       assert %{"opCount" => 1} = json_response(conn, 200)
     end
