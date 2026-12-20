@@ -110,18 +110,26 @@
 set -uo pipefail
 
 usage() {
-  echo "usage: stale-verdict-watch-route.sh <fault|verdict> <rc>" >&2
+  echo "usage: stale-verdict-watch-route.sh <fault|verdict> <rc> [healed]" >&2
   echo "  rc is scripts/stale-verdict-watch.sh's exit code; see its EXIT CODES header" >&2
 }
 
-if [ "$#" -ne 2 ]; then
-  echo "CANNOT READ: stale-verdict-watch-route.sh needs exactly two arguments, got $#" >&2
+if [ "$#" -ne 2 ] && [ "$#" -ne 3 ]; then
+  echo "CANNOT READ: stale-verdict-watch-route.sh needs two or three arguments, got $#" >&2
   usage
   exit 1
 fi
 
 role="$1"
 rc="$2"
+# THE HEALED COUNT (task-5d9df81856003c08). Optional, and the workflow always
+# passes it to the verdict role: scripts/stale-verdict-watch.sh lets rc 1 and
+# rc 10 win the exit code over a HEALED pin (rc 8), and rc 1/10 no longer red.
+# So the verdict role reds on healed > 0 WHATEVER the rc — BASELINE DRIFT is a
+# stale line in a file committed to main, and an open PR must not hide it.
+# Present but empty or not a number is CANNOT READ, never zero.
+healed_given=no healed=""
+if [ "$#" -eq 3 ]; then healed_given=yes healed="$3"; fi
 
 # The job-summary headline. Best effort: a summary that cannot be written
 # changes no exit code — the annotation is the channel the harness asserts.
@@ -179,6 +187,26 @@ case "$role" in
     esac
     ;;
   verdict)
+    if [ "$healed_given" = yes ]; then
+      case "$healed" in
+        ''|*[!0-9]*)
+          echo "::error title=stale-verdict-watch healed count unreadable::CANNOT READ — the healed count did not reach this job (healed='$healed'). Without it a BASELINE DRIFT could hide behind an open PR's rc, so this is not a pass."
+          exit 1
+          ;;
+      esac
+      case "$rc" in
+        0|1|2|10)
+          if [ "$healed" -gt 0 ]; then
+            # The rc's own arm below still prints its one rc-titled annotation,
+            # so the open-PR finding is not lost under this red.
+            bash "$0" verdict "$rc" || true
+            headline "BASELINE DRIFT under rc=$rc (healed $healed)"
+            echo "::error title=stale-verdict-watch BASELINE DRIFT under rc=$rc::BASELINE DRIFT — $healed pinned entr$( [ "$healed" = 1 ] && echo y || echo ies ) in scripts/stale-verdict-watch.baseline no longer reported, and rc=$rc won the exit code. This is a stale line in a file committed to MAIN, so it reds main whatever an open pull request is doing. REMEDY: delete the healed line the log names."
+            exit 1
+          fi
+          ;;
+      esac
+    fi
     case "$rc" in
       0)
         headline "rc=0 CLEAN"

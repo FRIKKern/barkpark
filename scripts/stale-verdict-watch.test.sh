@@ -1400,8 +1400,8 @@ grep -qE "NOVEL +0" <<<"$out" \
 grep -q "DRAFT, not counted: #15631" <<<"$out" \
   && ok "(q1) …and #15631 is PRINTED on its own labelled draft line, not silenced" \
   || bad "(q1) the draft row was not printed on a draft line — a silent exclusion is worse than the red"
-grep -q "RED — " <<<"$out" \
-  && bad "(q1) the run printed a RED verdict on a population of one draft" \
+grep -qE "(RED|STALE) — " <<<"$out" \
+  && bad "(q1) the run printed a RED/STALE verdict on a population of one draft" \
   || ok "(q1) …and no RED sentence was printed"
 
 # (q2) THE SAME ROW, NOT A DRAFT — still NOVEL, still exit 1. Without this the
@@ -1912,7 +1912,7 @@ out="$(t_run "$TMP/t-aged.json")"; rc=$?
 [ "$rc" = "10" ] && ok "(t1) a CONFLICTING row 7h old exits 10 (AGED CONFLICT) with no stale green anywhere" \
   || bad "(t1) expected exit 10 for a 7h-old conflicting row, got $rc: $out"
 grep -q "AGED   1 — #9201" <<<"$out" && ok "(t1) …#9201 is named AGED" || bad "(t1) #9201 not named AGED: $out"
-grep -q "~ #9201  head 777777777  age 7h0m since 2026-09-24T05:00:00Z  \[AGED — FAILS\]" <<<"$out" \
+grep -q "~ #9201  head 777777777  age 7h0m since 2026-09-24T05:00:00Z  \[AGED — FILED\]" <<<"$out" \
   && ok "(t1) …and the red carries its AGE and the timestamp it was measured from" \
   || bad "(t1) the aged row does not print its age and anchor: $out"
 grep -q "^AGED — 1 CONFLICTING" <<<"$out" && ok "(t1) …and the verdict line says AGED" || bad "(t1) no AGED verdict line: $out"
@@ -2137,12 +2137,15 @@ out="$(GITHUB_STEP_SUMMARY="$TMP/u-partial.md" run_watch "$TMP/u-partial.json" -
 # on main, so its check runs land on MAIN'S HEAD COMMIT. Until this change rc 1
 # and rc 10 failed `Stale verdict watch` there: run 50664646797 red main
 # 4c224c500 because #37316 had been conflicting for 21 minutes. Nothing on main
-# was broken. Three halves, and all three are needed:
+# was broken. The halves, and all are needed:
 #   (w1) the router: rc 1 and rc 10 conclude success WITH a warning that names
 #        the rc; rc 8 (a stale line committed to main) still reds.
-#   (w2) the wiring: the scream reporter fires on rc 1 and rc 10 although no
-#        job failed — otherwise moving them off the red silences the page.
-#   (w3) a mutant: drop the rc-1 arm from the reporter and (w2) must catch it.
+#   (w2) the reporter's `if:`s, EVALUATED: the job runs on every main read the
+#        fault job finished, the main-key step only when the verdict job did
+#        not succeed, the per-PR step whenever the run was not cancelled.
+#   (w3) the wiring: the report travels watch → outputs → verdict + reporter.
+#   (w4/w5) mutants: each of (w2) and (w3) can fail.
+# Section (x) then proves the per-PR step WRITES, against a fake GitHub API.
 section "(w) a stale verdict on an open PR does not red main, and still reaches a human"
 
 for r in 1 10; do
@@ -2157,57 +2160,338 @@ done
   && ok "(w1) rc=8 BASELINE DRIFT still reds: it is a wrong line committed to main, which is main's own fault" \
   || bad "(w1) rc=8 BASELINE DRIFT passes — a stale baseline on main must still red"
 
-# The reporter's `if:` is EVALUATED, not grepped: each GitHub expression token
-# is mapped onto a Python value for a modelled run, then the expression is
-# evaluated. A main run where the read succeeded with rc R and the verdict job
-# concluded as the router says.
-reporter_fires() {  # <yaml-file> -> prints "rc:fires" for each verdict rc
-  python3 - "$1" "$ROUTE" <<'PYREP'
-import sys, re, subprocess, yaml
+# Every GitHub expression token the reporter uses is mapped onto a Python
+# value for one modelled run, then the expression is evaluated. A token the
+# model does not know refuses rather than guessing.
+wiring_eval() {  # <yaml-file> -> "OK <facts>" | "BAD <why>"
+  python3 - "$1" <<'PYW'
+import sys, re, yaml
 d = yaml.safe_load(open(sys.argv[1]))
-job = (d.get("jobs") or {}).get("report-stale-verdict-watch-scream") or {}
-expr = str(job.get("if") or "")
-if not expr:
-    print("BAD no if: on report-stale-verdict-watch-scream"); sys.exit(0)
-out = []
-for rc in ["0", "1", "2", "8", "10"]:
-    vfail = subprocess.run(["bash", sys.argv[2], "verdict", rc], capture_output=True).returncode != 0
-    e = expr
-    e = e.replace("needs.stale-verdict-watch-fault.outputs.rc", repr(rc))
-    e = e.replace("needs.stale-verdict-watch-fault.result", repr("success"))
-    e = e.replace("github.ref", repr("refs/heads/main"))
-    e = e.replace("failure()", repr(vfail)).replace("cancelled()", "False").replace("always()", "True")
+jobs = d.get("jobs") or {}
+rep = jobs.get("report-stale-verdict-watch-scream") or {}
+fault = jobs.get("stale-verdict-watch-fault") or {}
+verd = jobs.get("stale-verdict-watch") or {}
+def ev(expr, env):
+    e = str(expr).strip()
+    if e.startswith("${{") and e.endswith("}}"):
+        e = e[3:-2]
+    for k in sorted(env, key=len, reverse=True):
+        e = e.replace(k, repr(env[k]))
     e = e.replace("&&", " and ").replace("||", " or ").replace("!=", "\x00").replace("!", " not ").replace("\x00", " != ")
     if re.search(r"[A-Za-z_][A-Za-z0-9_.-]*\(", e) or "needs." in e or "github." in e:
-        print("BAD unmodelled token left in the reporter's if: %s" % e); sys.exit(0)
-    try:
-        fires = bool(eval(e, {"__builtins__": {}}, {}))
-    except Exception as ex:
-        print("BAD cannot evaluate the reporter's if (%s): %s" % (ex, e)); sys.exit(0)
-    out.append("%s:%s" % (rc, "fires" if fires else "quiet"))
-print("OK " + " ".join(out))
-PYREP
+        raise ValueError("unmodelled token: " + e)
+    return bool(eval(e, {"__builtins__": {}}, {}))
+def job_env(ref, fault_res, verd_res):
+    return {"always()": True, "success()": fault_res == "success" and verd_res == "success",
+            "failure()": "failure" in (fault_res, verd_res), "cancelled()": verd_res == "cancelled",
+            "github.ref": ref, "needs.stale-verdict-watch-fault.result": fault_res,
+            "needs.stale-verdict-watch.result": verd_res}
+problems, facts = [], []
+try:
+    jif = rep.get("if", "")
+    cases = [("main, verdict green", "refs/heads/main", "success", "success", True),
+             ("main, verdict red", "refs/heads/main", "success", "failure", True),
+             ("main, verdict cancelled", "refs/heads/main", "success", "cancelled", True),
+             ("topic branch", "refs/heads/topic", "success", "success", False),
+             ("read fault", "refs/heads/main", "failure", "skipped", False)]
+    for label, ref, fr, vr, want in cases:
+        got = ev(jif, job_env(ref, fr, vr))
+        if got != want:
+            problems.append("job if: %s -> %s, want %s" % (label, got, want))
+    steps = rep.get("steps") or []
+    main_steps = [s for s in steps if "file-ci-failure-issue.sh" in (s.get("run") or "")]
+    pr_steps = [s for s in steps if "stale-verdict-watch-file.sh" in (s.get("run") or "")]
+    if len(main_steps) != 1 or len(pr_steps) != 1:
+        problems.append("expected one main-key step and one per-PR step, found %d and %d" % (len(main_steps), len(pr_steps)))
+    else:
+        ms, ps = main_steps[0], pr_steps[0]
+        if (ms.get("env") or {}).get("CI_FAILURE_KEY") != "stale-verdict-watch-main":
+            problems.append("the main-key step does not file CI_FAILURE_KEY stale-verdict-watch-main")
+        for vr, want in (("success", False), ("failure", True), ("cancelled", True)):
+            env = job_env("refs/heads/main", "success", vr); env["cancelled()"] = False
+            if ev(ms.get("if", "success()"), env) != want:
+                problems.append("main-key step with verdict %s fires=%s, want %s" % (vr, not want, want))
+        for canc, want in ((False, True), (True, False)):
+            env = job_env("refs/heads/main", "success", "success"); env["cancelled()"] = canc
+            if ev(ps.get("if", "success()"), env) != want:
+                problems.append("per-PR step with cancelled()=%s fires=%s, want %s" % (canc, not want, want))
+        args = re.findall(r"needs\.stale-verdict-watch-fault\.outputs\.(\w+)", ps.get("run") or "")
+        if args != ["report", "novel", "aged", "unknown"]:
+            problems.append("the per-PR step passes %s, want report novel aged unknown in that order" % args)
+        if "GITHUB_TOKEN" not in (ps.get("env") or {}):
+            problems.append("the per-PR step carries no GITHUB_TOKEN")
+    if "issues" not in (rep.get("permissions") or {}):
+        problems.append("the reporter lost issues: write")
+    outs = fault.get("outputs") or {}
+    for k in ("rc", "report", "healed", "novel", "aged", "unknown"):
+        if ("steps.watch.outputs.%s" % k) not in str(outs.get(k, "")):
+            problems.append("the fault job does not publish %s from the watch step" % k)
+    wstep = [s for s in (fault.get("steps") or []) if s.get("id") == "watch"]
+    if not wstep or "SVW_REPORT_FILE" not in (wstep[0].get("env") or {}) \
+       or not re.search(r'cat "\$SVW_REPORT_FILE" >> "\$GITHUB_OUTPUT"', wstep[0].get("run") or ""):
+        problems.append("the watch step does not write SVW_REPORT_FILE into GITHUB_OUTPUT")
+    vrun = " ".join((s.get("run") or "") for s in (verd.get("steps") or []))
+    if not re.search(r'route\.sh verdict "\$\{\{ needs\.stale-verdict-watch-fault\.outputs\.rc \}\}" "\$\{\{ needs\.stale-verdict-watch-fault\.outputs\.healed \}\}"', vrun):
+        problems.append("the verdict job does not hand the healed count to the router as its third argument")
+except Exception as ex:
+    problems.append("cannot evaluate: %s" % ex)
+print(("BAD " + "; ".join(problems)) if problems else "OK reporter runs on every main read; main key only on a red/cancelled verdict; per-PR step unless cancelled; report wired")
+PYW
 }
 if command -v python3 >/dev/null 2>&1 && python3 -c "import yaml" >/dev/null 2>&1; then
-  rep="$(reporter_fires "$WF")" || rep="BAD the reporter reader itself failed"
-  if [ "$rep" = "OK 0:quiet 1:fires 2:quiet 8:fires 10:fires" ]; then
-    ok "(w2) the scream reporter files rc 1, 8 and 10 on main and stays quiet on rc 0 and 2 (${rep#OK })"
+  wv="$(wiring_eval "$WF")" || wv="BAD the reader itself failed"
+  case "$wv" in
+    OK\ *) ok "(w2/w3) ${wv#OK }" ;;
+    *)     bad "(w2/w3) ${wv#BAD }" ;;
+  esac
+  # (w4) MUTANT: the healed count dropped from the verdict step.
+  sed 's| "\${{ needs.stale-verdict-watch-fault.outputs.healed }}"$||' "$WF" > "$TMP/wf-no-healed.yml"
+  if cmp -s "$WF" "$TMP/wf-no-healed.yml"; then
+    bad "(w4) the no-healed mutant was never BUILT"
   else
-    bad "(w2) the scream reporter's if: does not page exactly rc 1, 8 and 10: $rep"
+    case "$(wiring_eval "$TMP/wf-no-healed.yml")" in
+      BAD*healed*) ok "(w4) MUTANT: a verdict step without the healed count is CAUGHT" ;;
+      *)           bad "(w4) MUTANT survived: the reader accepted a verdict step without the healed count" ;;
+    esac
   fi
-  grep -v "outputs.rc == '1'$" "$WF" > "$TMP/wf-no-rc1.yml"
-  if cmp -s "$WF" "$TMP/wf-no-rc1.yml"; then
-    bad "(w3) the no-rc-1 mutant was never BUILT — the reporter's rc-1 line did not match"
+  # (w5) MUTANT: the reporter back on `failure() || cancelled()` alone — the
+  # shape that stops filing open PRs once they no longer fail anything.
+  sed "s/^    if: always() && github.ref == 'refs\/heads\/main' && needs.stale-verdict-watch-fault.result == 'success'$/    if: (failure() || cancelled()) \&\& github.ref == 'refs\/heads\/main' \&\& needs.stale-verdict-watch-fault.result == 'success'/" \
+    "$WF" > "$TMP/wf-failure-only.yml"
+  if cmp -s "$WF" "$TMP/wf-failure-only.yml"; then
+    bad "(w5) the failure-only mutant was never BUILT"
   else
-    mrep="$(reporter_fires "$TMP/wf-no-rc1.yml")" || mrep="BAD reader failed"
-    case "$mrep" in
-      *"1:quiet"*) ok "(w3) MUTANT: without the rc-1 arm the reporter goes quiet on rc 1, and (w2) would catch it" ;;
-      *)           bad "(w3) MUTANT survived: without the rc-1 arm the reader still says $mrep" ;;
+    case "$(wiring_eval "$TMP/wf-failure-only.yml")" in
+      BAD*"verdict green"*) ok "(w5) MUTANT: a reporter that only runs on failure() is CAUGHT — it would skip every green read" ;;
+      *)                    bad "(w5) MUTANT survived: a failure()-only reporter passed the evaluation" ;;
     esac
   fi
 else
-  bad "python3+pyyaml unavailable — (w2) CANNOT READ the reporter's wiring, and an unread wiring is not a proven one"
+  bad "python3+pyyaml unavailable — (w2/w3) CANNOT READ the reporter's wiring, and an unread wiring is not a proven one"
 fi
+
+# ═══ (x) the per-PR filing WRITES, even with an escalated issue open ═══════════
+# Fable's block on #37321: file-ci-failure-issue.sh writes NOTHING once its key
+# has escalated, and #37291 `stale-verdict-watch-main [ESCALATED after 3
+# repeats]` was open, so a reporter that only RUNS proved nothing. These rows
+# drive scripts/stale-verdict-watch-file.sh and the REAL filer against a fake,
+# stateful GitHub API on 127.0.0.1 (an ephemeral port) and count the WRITES it
+# received. Two mutants: one shared key, and no resolve.
+section "(x) the per-PR filing writes, even with an escalated issue open"
+
+FILE_SH="$REPO_ROOT/scripts/stale-verdict-watch-file.sh"
+FILER_SH="$REPO_ROOT/scripts/file-ci-failure-issue.sh"
+X="$TMP/x"; mkdir -p "$X"
+cat > "$X/fake.py" <<'PYF'
+import json, sys, time, re
+from http.server import BaseHTTPRequestHandler, HTTPServer
+STORE, LOG, PORT = sys.argv[1], sys.argv[2], sys.argv[3]
+def load():
+    with open(STORE) as f: return json.load(f)
+def save(st):
+    with open(STORE, "w") as f: json.dump(st, f)
+def log(line):
+    with open(LOG, "a") as f: f.write(line + "\n")
+class H(BaseHTTPRequestHandler):
+    def log_message(self, *a): pass
+    def send(self, code, payload):
+        raw = json.dumps(payload).encode()
+        self.send_response(code); self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(raw))); self.end_headers(); self.wfile.write(raw)
+    def body(self):
+        n = int(self.headers.get("Content-Length") or 0)
+        return json.loads(self.rfile.read(n) or b"{}")
+    def do_GET(self):
+        path, _, q = self.path.partition("?")
+        page = int((re.search(r"(?:^|&)page=(\d+)", q) or [0, "1"])[1])
+        st = load()
+        rows = [i for i in st["issues"] if i["state"] == "open"
+                and "ci-failure" in [l["name"] for l in i["labels"]]]
+        out = [] if page > 1 else [dict(i, assignees=[{"login": "acme"}]) for i in rows]
+        self.send(200, out)
+    def do_POST(self):
+        b = self.body(); st = load(); path = self.path.split("?")[0]
+        m = re.match(r".*/issues/(\d+)/comments$", path)
+        if m:
+            for i in st["issues"]:
+                if i["number"] == int(m.group(1)): i["comments"] += 1
+            save(st); log("COMMENT %s" % m.group(1)); return self.send(201, {})
+        n = st["next"]; st["next"] += 1
+        st["issues"].append({"number": n, "title": b.get("title", ""), "state": "open", "comments": 0,
+                             "created_at": "2026-12-20T00:00:00Z",
+                             "labels": [{"name": l} for l in b.get("labels", [])], "body": b.get("body", "")})
+        save(st); log("CREATE %s %s" % (n, b.get("title", ""))); self.send(201, {"number": n, "assignees": [{"login": "acme"}]})
+    def do_PATCH(self):
+        b = self.body(); st = load(); n = int(self.path.split("?")[0].rsplit("/", 1)[1])
+        for i in st["issues"]:
+            if i["number"] == n:
+                if "state" in b: i["state"] = b["state"]
+                if "title" in b: i["title"] = b["title"]
+                if "labels" in b: i["labels"] = [{"name": l} for l in b["labels"]]
+        save(st); log("PATCH %s %s" % (n, b.get("state", ""))); self.send(200, {})
+srv = HTTPServer(("127.0.0.1", 0), H)
+with open(PORT, "w") as f: f.write(str(srv.server_address[1]))
+srv.timeout = 1
+deadline = time.time() + 180
+while time.time() < deadline:
+    srv.handle_request()
+PYF
+x_seed() {  # the live shape on 2026-12-20: the shared key and an old PR key, both ESCALATED
+  cat > "$X/store.json" <<'SEED'
+{"next": 900, "issues": [
+ {"number": 37291, "title": "CI failure: stale-verdict-watch-main [ESCALATED after 3 repeats]", "state": "open", "comments": 4,
+  "created_at": "2026-12-20T08:40:00Z", "labels": [{"name": "ci-failure"}, {"name": "ci-failure-escalated"}]},
+ {"number": 500, "title": "CI failure: stale-verdict-watch-pr-100 [ESCALATED after 3 repeats]", "state": "open", "comments": 4,
+  "created_at": "2026-12-19T08:40:00Z", "labels": [{"name": "ci-failure"}, {"name": "ci-failure-escalated"}]}]}
+SEED
+  : > "$X/log"
+}
+x_seed
+python3 "$X/fake.py" "$X/store.json" "$X/log" "$X/port" >/dev/null 2>&1 &
+X_PID=$!
+for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do [ -s "$X/port" ] && break; sleep 0.2; done
+if [ ! -s "$X/port" ]; then
+  bad "(x) the fake GitHub API did not start — the per-PR filing is UNPROVEN"
+else
+  X_API="http://127.0.0.1:$(cat "$X/port")"
+  x_file() {  # <script> <report> <novel> <aged> <unknown> -> exit code; output in $X/out
+    local r=0
+    env GITHUB_API_URL="$X_API" GITHUB_TOKEN=fake-token-for-the-harness GITHUB_REPOSITORY=acme/repo \
+      GITHUB_RUN_ID=1 GITHUB_WORKFLOW=stale-verdict-watch SVW_FILER="$FILER_SH" \
+      bash "$@" > "$X/out" 2>&1 || r=$?
+    echo "$r"
+  }
+  x_open() { jq -r --arg t "$1" '[.issues[] | select(.state == "open" and ((.title == $t) or (.title | startswith($t + " [ESCALATED"))))] | length' "$X/store.json"; }
+
+  # (x1) a NEW stale PR while the shared key AND an old PR key are escalated.
+  r="$(x_file "$FILE_SH" ok "200" "" "")"
+  if [ "$r" = 0 ] && grep -q "^CREATE [0-9]* CI failure: stale-verdict-watch-pr-200$" "$X/log"; then
+    ok "(x1) a new stale PR (#200) OPENS its own issue while #37291 and pr-100 sit escalated — a write, not a silent notice"
+  else
+    bad "(x1) no issue was opened for #200 (exit $r): $(cat "$X/log") $(tail -3 "$X/out")"
+  fi
+  [ "$(x_open 'CI failure: stale-verdict-watch-pr-100')" = 0 ] && grep -q "^PATCH 500 closed$" "$X/log" \
+    && ok "(x1) …and pr-100, no longer reported and not unknown, is CLOSED, escalated or not" \
+    || bad "(x1) the cleared pr-100 issue was not closed: $(cat "$X/log")"
+  grep -q "PATCH 37291\|COMMENT 37291" "$X/log" \
+    && bad "(x1) the per-PR step touched the shared stale-verdict-watch-main issue" \
+    || ok "(x1) …and the shared main-key issue is not touched by the per-PR step"
+
+  # (x2) the same PR still stale on the next read: a comment on ITS issue.
+  : > "$X/log"
+  r="$(x_file "$FILE_SH" ok "200" "" "")"
+  [ "$r" = 0 ] && grep -q "^COMMENT 900$" "$X/log" && ! grep -q "^CREATE" "$X/log" \
+    && ok "(x2) the next read appends to #200's own issue and opens no duplicate" \
+    || bad "(x2) expected one comment on issue 900 and no create (exit $r): $(cat "$X/log")"
+
+  # (x3) #100 goes stale AGAIN after its issue was closed, and #200 clears.
+  : > "$X/log"
+  r="$(x_file "$FILE_SH" ok "" "100" "")"
+  if [ "$r" = 0 ] && grep -q "^CREATE [0-9]* CI failure: stale-verdict-watch-pr-100$" "$X/log" \
+     && grep -q "^PATCH 900 closed$" "$X/log"; then
+    ok "(x3) an AGED #100 opens a FRESH issue (its escalated one was closed when it cleared) and the cleared #200 is closed"
+  else
+    bad "(x3) expected a fresh pr-100 issue and pr-200 closed (exit $r): $(cat "$X/log")"
+  fi
+  jq -e '[.issues[] | select(.title == "CI failure: stale-verdict-watch-pr-100" and .state == "open") | .body] | first | test("6 h bound")' "$X/store.json" >/dev/null 2>&1 \
+    && ok "(x3) …and the aged issue says it is the age bound, not a stale green" \
+    || bad "(x3) the aged issue body does not name the age bound"
+
+  # (x4) an UNKNOWN row is never resolved.
+  : > "$X/log"
+  r="$(x_file "$FILE_SH" ok "" "" "100")"
+  [ "$r" = 0 ] && [ "$(x_open 'CI failure: stale-verdict-watch-pr-100')" = 1 ] && ! grep -q "^PATCH" "$X/log" \
+    && ok "(x4) a PR whose mergeability stayed UNKNOWN keeps its issue open — a row the read could not classify did not clear" \
+    || bad "(x4) the unknown PR's issue was touched (exit $r): $(cat "$X/log")"
+
+  # (x5) no report → refuse with zero writes.
+  : > "$X/log"
+  r="$(x_file "$FILE_SH" "" "" "" "")"
+  [ "$r" != 0 ] && [ ! -s "$X/log" ] && grep -q "report did not reach" "$X/out" \
+    && ok "(x5) a missing report refuses loudly (exit $r) and writes NOTHING — it never reads as 'every PR cleared'" \
+    || bad "(x5) a missing report exited $r and wrote: $(cat "$X/log")"
+
+  # (x6) MUTANT: one shared key again. Against the live shape it must go silent.
+  sed 's|CI_FAILURE_KEY="\$prefix\$n" CI_FAILURE_DETAIL="\$detail" bash "\$filer";|CI_FAILURE_KEY="stale-verdict-watch-main" CI_FAILURE_DETAIL="$detail" bash "$filer";|' \
+    "$FILE_SH" > "$X/file-shared-key.sh"
+  if cmp -s "$FILE_SH" "$X/file-shared-key.sh"; then
+    bad "(x6) the shared-key mutant was never BUILT"
+  else
+    x_seed
+    r="$(x_file "$X/file-shared-key.sh" ok "200" "" "")"
+    # Only the FILING of #200 is on trial: the resolve of pr-100 writes too.
+    grep -q "^CREATE\|^COMMENT 37291$" "$X/log" \
+      && bad "(x6) MUTANT survived: the shared escalated key still wrote ($(cat "$X/log"))" \
+      || ok "(x6) MUTANT: with one shared key the new PR reaches NOBODY (escalated #37291, no write) — the shape (x1) forbids"
+  fi
+
+  # (x7) MUTANT: no resolve. #100's old escalated issue stays open, and when
+  # #100 goes stale again nothing is written — Fable's exact failure.
+  sed 's|bash "\$filer" --resolve; then|true; then|' "$FILE_SH" > "$X/file-no-resolve.sh"
+  if cmp -s "$FILE_SH" "$X/file-no-resolve.sh"; then
+    bad "(x7) the no-resolve mutant was never BUILT"
+  else
+    x_seed
+    x_file "$X/file-no-resolve.sh" ok "" "" "" >/dev/null
+    : > "$X/log"
+    x_file "$X/file-no-resolve.sh" ok "100" "" "" >/dev/null
+    grep -q "^CREATE\|^COMMENT" "$X/log" \
+      && bad "(x7) MUTANT survived: without resolve #100 still got a write ($(cat "$X/log"))" \
+      || ok "(x7) MUTANT: without resolve, #100 going stale again hits its old escalated issue and writes NOTHING — the shape (x3) forbids"
+  fi
+  kill "$X_PID" 2>/dev/null; wait "$X_PID" 2>/dev/null
+fi
+
+# ═══ (y) BASELINE DRIFT reds main even when rc 1 or rc 10 wins the exit code ═══
+# Fable's second block on #37321: the watch exits 1 or 10 over a HEALED pin
+# (see (u3)), and rc 1/10 no longer red. So the watch writes the healed count
+# into its report and the router reds on it whatever the rc.
+section "(y) BASELINE DRIFT reds main even when rc 1 or rc 10 wins the exit code"
+
+rep_get() { sed -n "s/^$1=//p" "$2"; }
+out="$(SVW_REPORT_FILE="$TMP/y1.txt" SVW_NOW="$T_NOW" run_watch "$TMP/u-mixed.json" --baseline "$NB.t-pin")"; rc=$?
+if [ "$rc" = 1 ] && [ "$(rep_get report "$TMP/y1.txt")" = ok ] && [ "$(rep_get healed "$TMP/y1.txt")" = 1 ] \
+   && [ "$(rep_get novel "$TMP/y1.txt")" = 9001 ]; then
+  ok "(y1) healed + novel: the watch exits 1 and its report says healed=1 novel=9001"
+else
+  bad "(y1) healed + novel: exit $rc, report: $(tr '\n' ' ' < "$TMP/y1.txt" 2>/dev/null)"
+fi
+y1v=0; y1o="$(bash "$ROUTE" verdict 1 "$(rep_get healed "$TMP/y1.txt")" 2>&1)" || y1v=$?
+[ "$y1v" != 0 ] && grep -q "BASELINE DRIFT under rc=1" <<<"$y1o" && grep -q "title=stale-verdict-watch rc=1 " <<<"$y1o" \
+  && ok "(y1) …and the verdict role REDS on it (exit $y1v), still printing the rc=1 warning next to the drift" \
+  || bad "(y1) rc 1 with healed 1 did not red the verdict role (exit $y1v): $y1o"
+
+printf '9301 0123456789 2026-09-24 pinned by the harness; #9301 is not in the population, so this line has healed\n' > "$NB.y-heal"
+out="$(SVW_REPORT_FILE="$TMP/y2.txt" SVW_NOW="$T_NOW" run_watch "$TMP/t-aged.json" --baseline "$NB.y-heal")"; rc=$?
+if [ "$rc" = 10 ] && [ "$(rep_get healed "$TMP/y2.txt")" = 1 ] && [ "$(rep_get aged "$TMP/y2.txt")" = 9201 ]; then
+  ok "(y2) healed + aged: the watch exits 10 and its report says healed=1 aged=9201"
+else
+  bad "(y2) healed + aged: exit $rc, report: $(tr '\n' ' ' < "$TMP/y2.txt" 2>/dev/null)"
+fi
+y2v=0
+bash "$ROUTE" verdict 10 "$(rep_get healed "$TMP/y2.txt")" >/dev/null 2>&1 || y2v=$?
+[ "$y2v" != 0 ] && ok "(y2) …and the verdict role REDS on rc 10 with healed 1 (exit $y2v)" \
+  || bad "(y2) rc 10 with healed 1 concluded green — BASELINE DRIFT hid behind an aged PR"
+
+out="$(SVW_REPORT_FILE="$TMP/y3.txt" SVW_NOW="$T_NOW" run_watch "$TMP/u-mixed.json" --baseline "$NB.empty")"; rc=$?
+y3v=0; bash "$ROUTE" verdict "$rc" "$(rep_get healed "$TMP/y3.txt")" >/dev/null 2>&1 || y3v=$?
+[ "$rc" = 1 ] && [ "$(rep_get healed "$TMP/y3.txt")" = 0 ] && [ "$y3v" = 0 ] \
+  && ok "(y3) novel with nothing healed stays green on the verdict role (healed=0) — the control for (y1)" \
+  || bad "(y3) expected rc 1, healed 0 and a green verdict role, got rc $rc, healed '$(rep_get healed "$TMP/y3.txt")', exit $y3v"
+
+for hv in "" x; do
+  y4v=0; bash "$ROUTE" verdict 1 "$hv" >/dev/null 2>&1 || y4v=$?
+  [ "$y4v" != 0 ] && ok "(y4) a healed count of '$hv' is CANNOT READ (exit $y4v), never zero" \
+    || bad "(y4) a healed count of '$hv' passed the verdict role"
+done
+
+printf 'not json' > "$TMP/y5.json"
+rm -f "$TMP/y5.txt"
+out="$(SVW_REPORT_FILE="$TMP/y5.txt" run_watch "$TMP/y5.json" --baseline "$NB.empty")"; rc=$?
+case "$rc" in 0|1|2|8|10) bad "(y5) an unreadable payload exited verdict rc $rc" ;;
+  *) [ ! -e "$TMP/y5.txt" ] && ok "(y5) a read fault (rc $rc) writes NO report, so report=ok never rides a run that judged nothing" \
+       || bad "(y5) a read fault (rc $rc) still wrote a report: $(cat "$TMP/y5.txt")" ;;
+esac
 
 # ═══ (v) a rollup map over Linux's one-argument cap still reaches a verdict ══
 section "(v) a rollup map over 131072 bytes is merged, not UNREACHABLE"

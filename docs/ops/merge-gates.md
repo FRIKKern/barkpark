@@ -624,10 +624,13 @@ History: [merge-gates-history.md](merge-gates-history.md#the-stale-verdict-popul
 run while any conflicted PR asserts a green whose `completedAt` predates a
 commit on main, and that report cannot clear itself — only a rebase, a push, or
 a close clears it. The report is a warning annotation on `Stale verdict watch`,
-the PR numbers in the run summary, and the `stale-verdict-watch-main` issue. It
-does not red main: the run lands on main's head commit, and an open PR's state
-is not main's (task-5d9df81856003c08). The watch still reds main when it cannot
-read, and on BASELINE DRIFT in the committed `scripts/stale-verdict-watch.baseline`.
+the PR numbers in the run summary, and one issue per PR
+(`CI failure: stale-verdict-watch-pr-<n>`), which closes itself on the first
+main read where that PR has cleared. It does not red main: the run lands on
+main's head commit, and an open PR's state is not main's
+(task-5d9df81856003c08). The watch still reds main when it cannot read, and on
+BASELINE DRIFT in the committed `scripts/stale-verdict-watch.baseline`, even
+when an open PR's rc 1 or rc 10 wins the exit code.
 
 Two counting traps it avoids, both lying in the comforting direction:
 
