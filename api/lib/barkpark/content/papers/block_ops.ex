@@ -29,6 +29,7 @@ defmodule Barkpark.Content.Papers.BlockOps do
 
   alias Barkpark.Content.{
     AuthoringWall,
+    BoundFieldSync,
     Broadcast,
     Document,
     DraftId,
@@ -3277,11 +3278,10 @@ defmodule Barkpark.Content.Papers.BlockOps do
   legacy plain string is upgraded to one paragraph block on first edit; an
   absent value starts empty.
 
-  Deliberately NOT `apply_document_block_op/5`: that path writes the
-  document-level `content["blocks"]` partition and re-projects every bound
-  field, so routing a field edit through it would collide with the Beta
-  document editor on any doc that has both. This one touches exactly
-  `content[field]` and nothing else.
+  On a document with a PortableDoc block list, `body` edits its free blocks
+  and bound fields write through to their source blocks. The writer regenerates
+  the projections, including the derived preview. Standalone fields keep their
+  own block arrays. A batch with no net change returns the current revision.
 
   The batch is checked against the field's declared vocabulary
   (`FieldVocabulary.validate/2`) BEFORE anything is written — the client
@@ -3321,10 +3321,11 @@ defmodule Barkpark.Content.Papers.BlockOps do
            get_document_op_base(target_doc_id, doc_id, type, dataset, opts),
          {:ok, doc} <- hold_fields_fenced_row(doc, opts),
          {:ok, opts} <- field_ops_fence(doc, field, ops, dataset, opts),
-         {:ok, field_def} <- field_definition(type, dataset, field, opts),
-         body = Map.get(doc.content || %{}, field),
-         blocks = field_blocks(body),
-         {:ok, new_blocks} <- Patch.apply_patches(blocks, ops),
+         {:ok, field_def, schema} <- field_definition(type, dataset, field, opts),
+         content = doc.content || %{},
+         body = content[field],
+         top = projecting_blocks(content, schema),
+         {:ok, blocks, new_blocks, updated_top} <- patch_field_blocks(field, body, top, ops),
          :ok <-
            FieldVocabulary.validate(
              FieldVocabulary.from_field(field_def),
@@ -3338,27 +3339,71 @@ defmodule Barkpark.Content.Papers.BlockOps do
           opts
         )
       else
-        persist_field_blocks(doc, target_doc_id, field, new_blocks, dataset, opts)
+        persist_field_blocks(doc, target_doc_id, field, new_blocks, updated_top, dataset, opts)
       end
     end
   end
 
-  defp persist_field_blocks(doc, target_doc_id, field, blocks, dataset, opts) do
+  defp projecting_blocks(%{"blocks" => blocks}, schema) when is_list(blocks) do
+    unless Writer.declares_ordinary_blocks_array?(schema), do: blocks
+  end
+
+  defp projecting_blocks(_, _), do: nil
+
+  # A field operation must have the same effect in the free region and in the
+  # full list. Applying it by id preserves interleaved bindings and catches id
+  # collisions with them. Never let a body batch add, drop or edit a binding.
+  defp patch_field_blocks("body", _body, top, ops) when is_list(top) do
+    {bound, free} = Projection.partition(top)
+
+    with {:ok, edited} <- Patch.apply_patches(free, ops),
+         {:ok, updated} <- if(bound == [], do: {:ok, edited}, else: Patch.apply_patches(top, ops)),
+         {^bound, ^edited} <- Projection.partition(updated) do
+      {:ok, free, edited, updated}
+    else
+      {:error, _} = error -> error
+      _ -> {:error, :invalid_field_binding}
+    end
+  end
+
+  # Neither the source array nor its derived preview is an independent field.
+  defp patch_field_blocks(field, _body, top, _ops)
+       when is_list(top) and field in ["blocks", "preview"],
+       do: {:error, :not_editable_projection}
+
+  defp patch_field_blocks(_field, body, top, ops) do
+    blocks = field_blocks(body)
+    with {:ok, edited} <- Patch.apply_patches(blocks, ops), do: {:ok, blocks, edited, top}
+  end
+
+  defp persist_field_blocks(doc, target_doc_id, field, blocks, top, dataset, opts) do
     scope = [workspace_id: doc.workspace_id, project_id: doc.project_id]
     render_opts = Map.put(Labels.render_opts(dataset, scope), :style, :article)
 
-    projected =
-      Projection.project_body(blocks, render_opts)
-      |> Map.merge(NewErrors.document(doc.content[field], blocks))
+    # Projection owns only blocks and html in the body map.
+    prior = doc.content[field]
+
+    base =
+      if field == "body" and is_map(prior), do: prior, else: NewErrors.document(prior, blocks)
+
+    projected = Map.merge(base, Projection.project_body(blocks, render_opts))
+    content = Map.put(doc.content || %{}, field, projected)
+
+    content =
+      if is_list(top) do
+        BoundFieldSync.sync(Map.put(content, "blocks", top), doc.content, nil)
+      else
+        content
+      end
 
     attrs = %{
       "doc_id" => target_doc_id,
       "title" => doc.title,
       "status" => doc.status,
-      "content" => Map.put(doc.content || %{}, field, projected)
+      "content" => content
     }
 
-    write_opts = Keyword.merge(opts, forked_from: doc, field_block_op: true)
+    write_opts = Keyword.put(opts, :forked_from, doc)
 
     with {:ok, saved} <- Content.upsert_document(doc.type, attrs, dataset, write_opts) do
       # Check the exact draft inside the write transaction, before releasing its lock.
@@ -3499,7 +3544,7 @@ defmodule Barkpark.Content.Papers.BlockOps do
            Content.resolve_schema(type, dataset, Keyword.take(opts, [:workspace_id, :project_id])),
          %{} = f <- Enum.find(schema.fields || [], &(Map.get(&1, "name") == field)),
          true <- FieldVocabulary.blocks_field?(f) do
-      {:ok, f}
+      {:ok, f, schema}
     else
       :error -> {:error, :not_found}
       nil -> {:error, {:no_such_field, field}}

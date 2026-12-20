@@ -1418,7 +1418,18 @@ defmodule Barkpark.Content.Writer do
            attrs
            |> Sheets.maybe_recompute_sheet_formulas(type)
            |> Sheets.hydrate_sheet_embed_snapshots()
-           |> prepare_document_blocks(dataset, opts)
+           # R2 chokepoint (id-less backfill, barkpark-obsidian): the Sanity-shaped
+           # `patch` mutation and the autosave/upsert path can carry id-less
+           # `content["blocks"]`. Fill ids BEFORE projection (projection reads block
+           # ids, it never mints them) so the persisted + projected blocks all carry
+           # a stable id — the canvas-diff prerequisite. Additive, idempotent.
+           |> maybe_ensure_block_ids(opts)
+           # Project-on-write on the DOCUMENT path (Exp-P3.1): a whole-doc write that
+           # carries content["blocks"] re-derives content[fieldName]/content["body"]
+           # from those blocks — the same project-on-write the paper path runs.
+           # Projection stays the SOLE writer of those keys; a write WITHOUT blocks
+           # (legacy field-map save) skips it untouched.
+           |> maybe_project_document_content(dataset, opts)
            # XSS hardening (mirror of create_after_dedup): scrub a verbatim
            # content["body_html"] on the patch/autosave path so poisoned markup
            # never persists as a draft that publish later promotes unchanged.
@@ -1430,19 +1441,6 @@ defmodule Barkpark.Content.Writer do
       CollectionShare.with_draft_save(attrs, fn ->
         do_upsert_document(type, attrs, dataset, doc_id, opts)
       end)
-    end
-  end
-
-  # A field batch carries the existing document blocks as siblings. Reprojecting
-  # them here would replace the edited field or another field (body, preview or
-  # a bound field) with a value derived from that unchanged list.
-  defp prepare_document_blocks(attrs, dataset, opts) do
-    if opts[:field_block_op] do
-      attrs
-    else
-      attrs
-      |> maybe_ensure_block_ids(opts)
-      |> maybe_project_document_content(dataset, opts)
     end
   end
 
