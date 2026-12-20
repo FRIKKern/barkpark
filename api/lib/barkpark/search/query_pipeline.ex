@@ -211,6 +211,7 @@ defmodule Barkpark.Search.QueryPipeline do
         # ranking pool, no stored vector read, and no recovery pass below.
         suggest: Keyword.get(opts, :suggest, false),
         omit_title: Keyword.get(opts, :omit_title, false),
+        shared_index: opts[:engine] == "indx",
         # `?boost=popularity` (task-5feac4e826cff9a5): the Postgres retriever
         # adds the document's view score to relevance. Other engines ignore it.
         boost: Keyword.get(opts, :boost),
@@ -516,7 +517,7 @@ defmodule Barkpark.Search.QueryPipeline do
       memoize: Keyword.get(opts, :memoize, false)
     ]
 
-    case Content.get_schema(type, scope, schema_opts) do
+    case Content.Schema.get_schema_for_redaction(type, scope, schema_opts) do
       {:ok, schema} -> schema
       _ -> nil
     end

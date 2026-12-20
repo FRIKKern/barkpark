@@ -120,8 +120,6 @@ defmodule Barkpark.Content.SchemaRedactionCallSiteTripwireTest do
       {:envelope_adjacent,
        "reference-FIELD detection only (drives ref_fields_for/2); the neighbouring " <>
          "Envelope.render/3 redacts with ref_schema/3's result, which DOES use the helper"},
-    "barkpark/search/query_pipeline.ex:resolve_schema" =>
-      "feeds the fail-CLOSED Highlighter, not Envelope",
     "barkpark_web/controllers/schema_controller.ex:show" =>
       "serves the schema itself; a miss is a 404, not a render",
     "barkpark_web/live/studio/desk/scope_switch.ex:there?" =>
@@ -188,6 +186,8 @@ defmodule Barkpark.Content.SchemaRedactionCallSiteTripwireTest do
                               # one line up: public anonymous read, schema
                               # resolved then Envelope.render'd.
                               "barkpark_web/controllers/preview_link_controller.ex:show",
+                              "barkpark/search/paper_titles.ex:schema",
+                              "barkpark/search/query_pipeline.ex:resolve_schema",
                               "barkpark_web/controllers/search_controller.ex:schema_resolver",
                               "barkpark_web/controllers/federated_search_controller.ex:schema_resolver",
                               "barkpark_web/channels/search_channel.ex:schema_resolver",

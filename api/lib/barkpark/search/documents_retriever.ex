@@ -117,6 +117,7 @@ defmodule Barkpark.Search.DocumentsRetriever do
       # with query_controller.ex's `authed?`, which moved in the same commit
       # (the "filed separately" this comment used to name is now discharged).
       |> restrict_anonymous_to_public_types(scope, opts)
+      |> Barkpark.Search.PaperTitles.scope(scope, opts)
 
     # Which full-text index this caller matches against (owner ruling #20,
     # task-3c68de39a19285c4). Only an admin (or the internal sentinel) may

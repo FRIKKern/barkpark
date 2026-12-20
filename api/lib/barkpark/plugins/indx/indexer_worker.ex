@@ -615,8 +615,26 @@ defmodule Barkpark.Plugins.Indx.IndexerWorker do
   # `body` field folds in every content string, so a private field's words
   # used to match there exactly as they did in Postgres' full vector. The
   # content is cut down by the same `Envelope.redact/4` an anonymous read gets.
-  # A type whose schema could not be resolved indexes its title only (fail
-  # closed) — the next successful rebuild restores its body.
+  # Paper titles can copy a heading. Redact the column and its content copies
+  # together, before the indexer flattens the body or weights the title.
+  defp public_only(%{type: "paper"} = doc, :unknown), do: %{doc | title: nil, content: %{}}
+
+  defp public_only(%{type: "paper"} = doc, schema) do
+    content = doc.content || %{}
+    title = Content.Envelope.emitted_title(doc.title, content)
+    paper = %{doc | content: Map.put(content, "title", title)}
+
+    # A target's policy can change without an edit to this paper. Never
+    # persist pinned values in a shared index, even if public at build time.
+    fields =
+      Content.Envelope.redact_content(paper, schema, Content.CallerContext.anonymous(),
+        visible: MapSet.new()
+      )
+
+    {title, body} = Map.pop(fields, "title")
+    %{doc | title: title, content: Content.BoundValues.for_index(body)}
+  end
+
   defp public_only(%{content: content} = doc, :unknown) when is_map(content),
     do: %{doc | content: %{}}
 

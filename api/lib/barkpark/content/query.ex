@@ -3995,6 +3995,7 @@ defmodule Barkpark.Content.Query do
         Document
         |> where([d], d.type == ^type)
         |> where([d], ilike(d.title, ^like_contains(q)))
+        |> Barkpark.Search.PaperTitles.readable(type, dataset, opts)
         |> scope_to_dataset(dataset, opts)
         |> scope_to_workspace_or_global(workspace_id, project_id)
         |> maybe_scope_to_owner(type, dataset, opts)
@@ -4054,6 +4055,7 @@ defmodule Barkpark.Content.Query do
   defp search_scoped(q, dataset, workspace_id, project_id, opts, limit_n) do
     Document
     |> where([d], ilike(d.title, ^like_contains(q)))
+    |> Barkpark.Search.PaperTitles.readable(nil, dataset, opts)
     |> scope_to_dataset(dataset, opts)
     # The desk's own list read (PaneBuilder -> list_documents -> base_query)
     # uses this same helper, and a search narrower than the list it sits above

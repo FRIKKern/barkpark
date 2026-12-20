@@ -1,0 +1,236 @@
+defmodule Barkpark.Search.IndxReaderTitleTest do
+  use Barkpark.DataCase, async: false
+  use Oban.Testing, repo: Barkpark.Repo
+
+  alias Barkpark.{Content, LabelFixtures, Repo, Tenancy}
+  alias Barkpark.Content.{CallerContext, Document}
+  alias Barkpark.Plugins.Indx.{Indexer, IndexerWorker, Retriever}
+  alias Barkpark.Search.SurfaceConfigs
+
+  @ds "production"
+  @pointer {Indexer, :live_dataset}
+  @admin %CallerContext{principal_type: :api_token, is_admin: true}
+  @private %{"name" => "title", "type" => "string", "private" => true}
+  @body "Lighthousequay"
+
+  defmodule Capture do
+    def upsert_record(_key, doc) do
+      send(self(), {:indexed, [doc]})
+      :ok
+    end
+
+    def rebuild(_key, docs) do
+      send(self(), {:indexed, docs})
+      {:ok, %{new_dataset: "fixture", count: length(docs), key_map: %{}}}
+    end
+
+    def swap(_, _), do: nil
+    def delete_dataset(_, _), do: :ok
+  end
+
+  # Use the real dispatch and retriever with an in-process Indx client.
+  defmodule Engine do
+    defdelegate ready?(scope, opts), to: Retriever
+
+    def search(scope, parsed, config, opts),
+      do: Retriever.search(scope, parsed, config, Keyword.put(opts, :client, __MODULE__))
+
+    def search_full("paper-title-fixture", text, _opts) do
+      send(self(), {:searched, text})
+      {:ok, %{records: [%{"documentKey" => 1}]}}
+    end
+
+    def get_json("paper-title-fixture", [1], _opts) do
+      {:ok, [%{"_id" => "indx-reader-first", "_type" => "paper", "title" => "Open heading"}]}
+    end
+  end
+
+  setup do
+    ws = Tenancy.get_default_workspace()
+    project = Tenancy.get_default_project()
+    scope = [workspace_id: ws.id, project_id: project.id]
+    SurfaceConfigs.seed_defaults!()
+
+    pointers = :persistent_term.get(@pointer, %{})
+    key = Indexer.index_key(@ds, scope)
+    :persistent_term.put(@pointer, Map.put(pointers, key, %{dataset: "paper-title-fixture"}))
+
+    previous = Application.fetch_env(:barkpark, :search_retrievers)
+    engines = Application.get_env(:barkpark, :search_retrievers, %{})
+    Application.put_env(:barkpark, :search_retrievers, Map.put(engines, "indx", Engine))
+
+    on_exit(fn ->
+      :persistent_term.put(@pointer, pointers)
+
+      case previous do
+        {:ok, original} -> Application.put_env(:barkpark, :search_retrievers, original)
+        :error -> Application.delete_env(:barkpark, :search_retrievers)
+      end
+    end)
+
+    blocks = [
+      %{"id" => "h", "type" => "heading", "level" => 1, "text" => "Open heading"},
+      %{
+        "id" => "p",
+        "type" => "paragraph",
+        "content" => [%{"type" => "text", "value" => @body}]
+      }
+    ]
+
+    titles = [{"indx-reader-first", "Open heading"}, {"indx-reader-second", "Pier"}]
+
+    papers =
+      for {slug, heading} <- titles do
+        [h, p] = blocks
+        attrs = LabelFixtures.paper_attrs(%{slug: slug, blocks: [%{h | "text" => heading}, p]})
+        {:ok, paper} = Content.upsert_paper(attrs)
+        paper
+      end
+
+    schema(scope, [])
+    assert Retriever.ready?(@ds, scope)
+    %{papers: papers, scope: scope}
+  end
+
+  defp schema(scope, fields) do
+    {:ok, _} =
+      Content.upsert_schema(
+        %{"name" => "paper", "title" => "Papers", "visibility" => "public", "fields" => fields},
+        @ds,
+        scope
+      )
+  end
+
+  defp set_title(paper, title, content) do
+    content = Map.put(content, "preview", %{"title" => title})
+
+    {1, _} =
+      Repo.update_all(from(d in Document, where: d.id == ^paper.id),
+        set: [title: title, content: content]
+      )
+  end
+
+  defp search(scope, term, caller, extra) do
+    opts = [engine: "indx", caller_context: caller] ++ extra ++ scope
+    {docs, count, meta} = Content.search_documents(term, @ds, opts)
+    assert meta.engine_used == "postgres"
+    {Enum.map(docs, & &1.doc_id), count, meta.highlights}
+  end
+
+  test "ordinary public titles keep native Indx matches and highlights", ctx do
+    [paper | _] = ctx.papers
+    opts = [engine: "indx", type: "paper", caller_context: CallerContext.anonymous()] ++ ctx.scope
+    {[hit], 1, meta} = Content.search_documents("Open", @ds, opts)
+    assert_received {:searched, _}
+    assert meta.engine_used == "indx"
+    assert hit.doc_id == paper.doc_id
+    assert meta.highlights[hit.doc_id]["title"] =~ "<mark>open</mark>"
+  end
+
+  test "swapping hidden titles preserves hits, order, pages, counts and highlights", ctx do
+    [a, b] = ctx.papers
+
+    # Keep two matching public papers in the same result set. A blanket
+    # refusal or an empty index must not satisfy the equality assertion.
+    controls =
+      for {slug, name} <- [{"indx-east", "Beacon"}, {"indx-west", "Seashell"}] do
+        [heading, body] = a.content["blocks"]
+        blocks = [%{heading | "text" => name}, body]
+        {:ok, _} = Content.upsert_paper(LabelFixtures.paper_attrs(%{slug: slug, blocks: blocks}))
+        slug
+      end
+
+    schema(ctx.scope, [%{"name" => "description", "type" => "string", "private" => true}])
+    binding = %{"type" => "field-string", "fieldName" => "description", "value" => "Pinned"}
+    content = Map.update!(a.content, "blocks", &(&1 ++ [binding]))
+    needle = "Zoralpha"
+    reader = CallerContext.anonymous()
+
+    [first, second] =
+      for {winner, other} <- [{a, b}, {b, a}] do
+        set_title(winner, "#{@body} #{needle}", content)
+        set_title(other, "Breakwater", content)
+        refute Retriever.ready?(@ds, ctx.scope)
+
+        {ids, 1, highlights} = search(ctx.scope, needle, @admin, type: "paper")
+        assert ids == [winner.doc_id]
+        assert highlights[winner.doc_id]["title"] =~ "<mark>zoralpha</mark>"
+
+        for opts <- [[], [type: "paper"], [type: "paper", suggest: true]] do
+          assert {[], 0, _} = search(ctx.scope, needle, reader, opts)
+          {ids, count, marks} = search(ctx.scope, @body, reader, opts)
+          assert Enum.all?(controls, &(&1 in ids))
+          assert count == length(ids)
+          refute Enum.any?(marks, fn {_, fields} -> Map.has_key?(fields, "title") end)
+          page = search(ctx.scope, @body, reader, [limit: 1, offset: 1] ++ opts)
+          assert {[second_id], ^count, _} = page
+          assert second_id == Enum.at(ids, 1)
+          excluded = search(ctx.scope, "#{@body} -#{needle}", reader, opts)
+          assert {^ids, ^count, _} = excluded
+          {ids, count, marks, page, excluded}
+        end
+      end
+
+    assert first == second
+  end
+
+  test "a bound title follows the target policy even without a rebuild", ctx do
+    [paper | _] = ctx.papers
+    field = %{"name" => "description", "type" => "string"}
+    schema(ctx.scope, [Map.put(field, "private", true)])
+    ref = %{"type" => "valueref", "target" => paper.doc_id, "field" => "description"}
+    [heading, body] = paper.content["blocks"]
+    para = Map.update!(body, "content", &(&1 ++ [Map.put(ref, "fallback", "Pinned")]))
+    set_title(paper, "Harbourmaster", Map.put(paper.content, "blocks", [heading, para]))
+
+    refute Retriever.ready?(@ds, ctx.scope)
+    reader = CallerContext.anonymous()
+    assert {[], 0, _} = search(ctx.scope, "Harbourmaster", reader, type: "paper")
+    indexed = index(paper, ctx.scope, "upsert")
+    assert indexed.title == "Open heading"
+    refute Jason.encode!(indexed.content) =~ "Harbourmaster"
+    refute Jason.encode!(indexed.content) =~ "Pinned"
+
+    schema(ctx.scope, [field])
+    assert {[id], 1, _} = search(ctx.scope, "Harbourmaster", reader, type: "paper")
+    assert id == paper.doc_id
+  end
+
+  test "rebuild and upsert omit a private title and its preview but retain public text", ctx do
+    [paper | _] = ctx.papers
+    set_title(paper, "Zoralpha", paper.content)
+    schema(ctx.scope, [@private])
+    refute Retriever.ready?(@ds, ctx.scope)
+    assert {[], 0, _} = search(ctx.scope, "Zoralpha", CallerContext.anonymous(), type: "paper")
+    refute_received {:searched, _}
+    assert {[_], 1, _} = search(ctx.scope, "Zoralpha", @admin, type: "paper")
+
+    for finder <- [&Content.search_papers/3, &Content.search_documents_across_types/3] do
+      assert [] = finder.("Zoralpha", @ds, ctx.scope)
+      assert [_] = finder.("Zoralpha", @ds, [caller_context: @admin] ++ ctx.scope)
+    end
+
+    for op <- ["upsert", "rebuild"] do
+      indexed = index(paper, ctx.scope, op)
+      assert indexed.title == nil
+      refute Jason.encode!(indexed.content) =~ "Zoralpha"
+      assert Jason.encode!(indexed.content) =~ @body
+    end
+  end
+
+  defp index(paper, scope, op) do
+    assert :ok =
+             perform_job(IndexerWorker, %{
+               "op" => op,
+               "scope" => @ds,
+               "types" => ["paper"],
+               "_id" => paper.doc_id,
+               "workspace_id" => scope[:workspace_id],
+               "project_id" => scope[:project_id],
+               "indexer" => "Barkpark.Search.IndxReaderTitleTest.Capture"
+             })
+
+    assert_received {:indexed, docs}
+    Enum.find(docs, &(&1.doc_id == paper.doc_id))
+  end
+end
