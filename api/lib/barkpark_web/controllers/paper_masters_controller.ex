@@ -30,7 +30,8 @@ defmodule BarkparkWeb.PaperMastersController do
   node metadata); insert/pin/detach answer the op receipt (`slug`,
   `opCount`, `rev`, `blockIds`, `bpmlView`). Use the saved `rev` as `ifRev` and
   send `bpmlView` unchanged on the next edit. Without a verified `ifRev` and
-  `bpmlView` the receipt carries a null view. Pull again before the next edit.
+  `bpmlView`, or if the input view changes during the batch, the receipt
+  carries a null view. Pull again before the next edit.
   """
   use BarkparkWeb, :controller
 

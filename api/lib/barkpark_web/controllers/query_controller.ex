@@ -1151,6 +1151,19 @@ defmodule BarkparkWeb.QueryController do
       sync_tags = doc_tags(dataset, [doc.doc_id | ref_ids])
       source_map = maybe_source_map(conn, params, doc, base_rendered, expanded)
 
+      conn =
+        with "paper" <- type,
+             %{"workspace_slug" => _, "project_slug" => _} <- conn.path_params,
+             false <- anonymous_principal?(conn),
+             true <- Enum.all?(~w(fields expand resolve), &blank?(params[&1])),
+             {:ok, rev, view} <- Content.Papers.BpmlView.json_anchor(doc, schema, rendered) do
+          conn
+          |> put_resp_header("x-paper-rev", to_string(rev))
+          |> put_resp_header("x-bpml-view", view)
+        else
+          _ -> conn
+        end
+
       respond(
         conn,
         rendered,

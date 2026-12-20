@@ -103,6 +103,39 @@ defmodule BarkparkWeb.BulldocsSourceContractTest do
       }
     end
 
+    @tag :json_anchor
+    test "a scoped JSON draft read carries proof for the returned blocks only", ctx do
+      path = "#{ctx.base}/v1/data/doc/production/paper/#{ctx.draft}"
+      full = get(ctx.member.(), path, %{"perspective" => "raw"})
+      result = json_response(full, 200)["result"]
+      assert [%{"text" => "Draft text"}, %{"text" => "Remove me"}] = result["blocks"]
+      assert [view] = get_resp_header(full, "x-bpml-view")
+      assert get_resp_header(full, "x-paper-rev") == [to_string(ctx.draft_rev)]
+
+      source =
+        get(ctx.member.(), "#{ctx.base}/papers/#{ctx.draft}/source?format=bpml&perspective=raw")
+
+      assert view == Content.Papers.BpmlView.hash(response(source, 200))
+
+      partial = get(ctx.member.(), path, %{"perspective" => "raw", "fields" => "title"})
+      refute Map.has_key?(json_response(partial, 200)["result"], "blocks")
+      assert get_resp_header(partial, "x-bpml-view") == []
+      assert get_resp_header(partial, "x-paper-rev") == []
+
+      edit = %{
+        "ifRev" => ctx.draft_rev,
+        "bpmlView" => view,
+        "ops" => [%{"op" => "remove-block", "id" => "extra"}]
+      }
+
+      saved =
+        ctx.member.()
+        |> put_req_header("content-type", "application/json")
+        |> post("#{ctx.base}/v1/papers/#{ctx.draft}/ops", edit)
+
+      assert json_response(saved, 200)["rev"] == ctx.draft_rev + 1
+    end
+
     for perspective <- ~w(drafts raw), route <- [:scoped, :plugin] do
       @tag ops_route: route
       test "a scoped #{perspective} pull authorizes draft edits via #{route} ops", ctx do
