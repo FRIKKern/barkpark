@@ -39,7 +39,12 @@ const connect = new Function("fetch", recipe + "\nreturn connectCanvasOverHttp;"
 
 // Only the canvas event boundary is stubbed. Start one revision behind and
 // require a fresh read and safe rebase before resending the same edit.
+// pendingInputScope behaves as the real canvas does for one seed: the seed
+// never changes, and the batch's receipt holds from identifyOpsRequest until
+// its acknowledgement.
 let onOps;
+let receipt = null;
+let tokens = 0;
 const acknowledgements = [];
 const rebases = [];
 const canvas = {
@@ -47,14 +52,31 @@ const canvas = {
     assert.equal(name, "bp-canvas-ops");
     onOps = listener;
   },
-  identifyOpsRequest(seq, id) { return seq === 1 && Boolean(id); },
+  pendingInputScope() {
+    return { seed: "seed-1", parkedSeeds: [], ids: receipt ? [block.id] : [],
+      token: `token-${++tokens}`, ...receipt };
+  },
+  identifyOpsRequest(seq, id) {
+    if (seq !== 1 || !id || receipt) return false;
+    receipt = { seq, requestId: id };
+    return true;
+  },
   rebaseSafe(seq, blocks) {
     rebases.push({ seq, blocks, posted: posts.length });
     return true;
   },
-  applyServerBlocks(blocks) { assert.equal(blocks[0].content[0].value, "After"); },
+  applyServerBlocks(blocks, echoMeta) {
+    assert.equal(blocks[0].content[0].value, "After");
+    assert.deepEqual(echoMeta, { mode: "own", requestId: receipt?.requestId });
+  },
   discardInflightOps() { assert.fail("host discarded the save"); },
-  acknowledgeOps(seq, ok) { acknowledgements.push([seq, ok]); },
+  resendPendingOps() { assert.fail("host resent from the baseline"); },
+  after() { assert.fail("host showed a retry button"); },
+  acknowledgeOps(seq, ok) {
+    assert.equal(canvas.acknowledgedSaves, true);
+    acknowledgements.push([seq, ok]);
+    receipt = null;
+  },
 };
 connect(canvas, {
   opsUrl: path + "/ops", readUrl: path + "?perspective=raw",
