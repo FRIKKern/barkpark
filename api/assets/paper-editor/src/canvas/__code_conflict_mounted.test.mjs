@@ -25,7 +25,7 @@ after(() => window.close());
 test("Use latest keeps the accepted code and sends no patch", async (t) => {
   const { canvas, batches, settle } = await setup(t, [code("a", "original")]);
   type(canvas, "a", "local");
-  canvas.resolveConflictWithServerBlocks([code("a", "server")], { discardIds: ["a"] });
+  assert.equal(canvas.resolveConflictWithServerBlocksV2([code("a", "server")], { discardIds: ["a"], token: canvas.pendingInputScope().token }), true);
   const painted = area(canvas, "a").value;
   settle();
   assert.deepEqual(batches.flat(), []);
@@ -42,8 +42,8 @@ test("typing within 100 ms of inserting code survives its first block id", async
   assert.equal(liveIds(canvas)[1], null);
   watchValueWrites(view.nodeDOM(pos).querySelector("textarea")).type("fast edit");
 
-  // The insertion gets an id before the private input timer fires.
-  t.mock.timers.tick(DEBOUNCE_MS - 80);
+  // The identity is stable through the single trailing scheduler.
+  t.mock.timers.tick(DEBOUNCE_MS);
   assert.ok(liveIds(canvas)[1]);
   settle();
   assert.equal(server[1].value, "fast edit");
@@ -56,7 +56,7 @@ test("discarding A leaves B's timer running in the same canvas", async (t) => {
   const { canvas, batches, settle } = await setup(t, [code("a", "original"), b]);
   type(canvas, "a", "discard");
   type(canvas, "b", "keep");
-  canvas.resolveConflictWithServerBlocks([code("a", "server"), b], { discardIds: ["a"] });
+  assert.equal(canvas.resolveConflictWithServerBlocksV2([code("a", "server"), b], { discardIds: ["a"], token: canvas.pendingInputScope().token }), true);
   settle();
   assert.deepEqual(batches.flat(), [{ op: "patch-block", id: "b", patch: { value: "keep" } }]);
 });

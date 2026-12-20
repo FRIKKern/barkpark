@@ -222,8 +222,16 @@ class BpPaperCanvas extends HTMLElement {
     return hostApiMethods.hasPendingChanges.call(this);
   }
 
-  recoverySnapshot() {
-    return hostApiMethods.recoverySnapshot.call(this);
+  pendingInputScope() {
+    return hostApiMethods.pendingInputScope.call(this);
+  }
+
+  resolveConflictWithServerBlocksV2(blocks, options) {
+    return hostApiMethods.resolveConflictWithServerBlocksV2.call(this, blocks, options);
+  }
+
+  recoverySnapshot(options = {}) {
+    return hostApiMethods.recoverySnapshot.call(this, options);
   }
 
   toMarkdown(options) {
@@ -327,11 +335,12 @@ class BpPaperCanvas extends HTMLElement {
   async _uploadImage(key, file, previewUrl) {
     const uploader = this._mediaUploader;
     const editor = this._editor;
+    const seed = this._pendingInput.seed;
     const initialAlt = this._findUploadNode(key)?.node.attrs.alt;
     const release = () => { if (previewUrl) { try { URL.revokeObjectURL(previewUrl); } catch (_) {} } };
     const settle = patch => {
       // A disconnected/remounted canvas must never consume an old callback.
-      if (this._editor !== editor || editor.isDestroyed) return;
+      if (this._editor !== editor || editor.isDestroyed || seed !== this._pendingInput.seed) return;
       const receipt = { editor, initialAlt, patch: { ...patch, uploadKey: null } };
       this._uploadResults.set(key, receipt);
       this._patchUploadNode(key, receipt);

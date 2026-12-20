@@ -1,3 +1,5 @@
+import { closeHistory } from "@tiptap/pm/history";
+import { operationIds } from "./pending-input.js";
 import { DEBOUNCE_MS } from "../contract.js";
 import { normalizeCanvasDoc } from "./canvas-document.js";
 
@@ -71,17 +73,11 @@ function flushPendingChanges() {
     return md === this._sourceOriginalMd ? false : this._commitSource(md);
   }
 
-  // Node-view controls (code, captions, field inputs, and component editors)
-  // debounce their own attributes before they reach ProseMirror. Commit those
-  // islands first; their transactions schedule the canvas batch below.
-  this.querySelectorAll("[data-bp-type]").forEach((node) => {
-    node.dispatchEvent(new CustomEvent("bp-flush-node"));
-  });
   this._readDomTyping();
 
   // Mid-composition, the text committed around the composing run (see _committedDoc).
   const composing = this._compStart != null && !!this._editor.view?.composing;
-  if (!this._debounceTimer && !this._compEndTimer && !composing) return false;
+  if (!this._debounceTimer && !this._compEndTimer && !composing && !this._pendingInput.dirty) return false;
   clearTimeout(this._debounceTimer);
   this._debounceTimer = null;
   clearTimeout(this._compEndTimer);
@@ -90,16 +86,18 @@ function flushPendingChanges() {
 }
 
 function _scheduleEmit() {
-  if (!this._editable) return; // read mode emits no ops
+  if (!this._editable || this._programmaticApply) return;
   if (!this._debounceTimer) {
     // The reference, not a deep clone: `_blocks` is only ever REPLACED (never
     // edited in place), so a later broadcast cannot change what this holds. The
     // clone cost a full copy of the run at the first key of every window
     // (task-fb938eb8be3bce48).
-    this._debounceBaselineBlocks = this._blocks;
+    this._debounceBaselineBlocks = this._pendingInput.baseline;
   }
   if (this._debounceTimer) clearTimeout(this._debounceTimer);
+  const seed = this._pendingInput.seed;
   this._debounceTimer = setTimeout(() => {
+    if (this._pendingInput.seed !== seed || !this._editable) return;
     // An IME composition still open when the debounce fires (a dead key held, a CJK run being
     // picked): ProseMirror has already read the candidate text into the doc, so emitting now would
     // send the half-composed run as a patch, then the committed one as another (Barkdown row 15).
@@ -136,7 +134,16 @@ function _armComposeEndEmit() {
 }
 
 function _emitOps() {
-  if (!this._editor) return false;
+  if (!this._editor || !this._editable || this._pendingInput.installing) return false;
+  try {
+    return emitProjectedOps.call(this);
+  } catch {
+    return this._pendingInput.fail();
+  }
+}
+
+function emitProjectedOps() {
+  if (this._pendingInput.ambiguous || this._pendingInput.project() === false) return false;
   // Never the half-composed run (see _scheduleEmit): mid-composition the doc holds the IME's
   // candidate text, so the run goes without the composing range (_committedDoc), or waits
   // for compositionend when that range cannot be told apart.
@@ -146,7 +153,7 @@ function _emitOps() {
     source = this._committedDoc();
     if (!source) { this._armComposeEndEmit(); return false; }
   }
-  const diffBaseline = this._debounceBaselineBlocks || this._blocks;
+  const diffBaseline = this._debounceBaselineBlocks || this._pendingInput.baseline;
   const nextDoc = this._normalizedDoc(source ? source.toJSON() : this._editor.getJSON());
   // The fast path (task-fb938eb8be3bce48): a top-level node that is the SAME
   // ProseMirror node object it was at the last acknowledged emit is unchanged
@@ -163,13 +170,13 @@ function _emitOps() {
       const hit = reuse.get(node);
       const json = (nextDoc.content || [])[i];
       // A duplicated bpId was nulled by normalizeCanvasDoc: that node is new.
-      if (hit && json && json.attrs && json.attrs.bpId === hit.block.id) {
+      if (hit && json && json.attrs && json.attrs.bpId === hit.block.id && !this._pendingInput.entries.has(hit.block.id)) {
         reusedAt.set(i, hit);
         unchangedIds.add(hit.block.id);
       }
     });
   }
-  const nextBlocks = docToBlocks(nextDoc, reusedAt.size ? { reuse: (i) => reusedAt.get(i)?.block } : {});
+  const nextBlocks = docToBlocks(this._pendingInput.overlay(nextDoc), reusedAt.size ? { reuse: (i) => reusedAt.get(i)?.block } : {});
   const stableDoc = reusedAt.size
     ? { type: "doc", content: nextBlocks.map((block, i) => reusedAt.has(i) ? reusedAt.get(i).node : this._rt([block]).content[0]) }
     : this._rt(nextBlocks);
@@ -179,14 +186,19 @@ function _emitOps() {
   // invents a different id for the same inserted paragraph.
   // An id stamp is a transaction, and one mid-composition can break the IME: wait.
   if (composing && this._stampMaterializedIds(stableDoc, nextDoc, { dryRun: true })) { this._armComposeEndEmit(); return false; }
-  this._stampMaterializedIds(stableDoc, nextDoc);
+  this._programmaticApply = true;
+  try {
+    if (this._stampMaterializedIds(stableDoc, nextDoc)) this._pendingInput.provisional.clear();
+  } finally {
+    this._programmaticApply = false;
+  }
   if (this._debounceTimer) {
     clearTimeout(this._debounceTimer);
     this._debounceTimer = null;
   }
 
   if (this._inflightOps) {
-    this._dirtyWhileInflight = true;
+    this._dirtyWhileInflight = this._pendingInput.hasSuccessor(this._inflightOps, nextBlocks);
     return false;
   }
 
@@ -201,18 +213,26 @@ function _emitOps() {
   const ops = this._ro(diffBaseline, opsDoc, { preserveNewIds: true, unchangedIds });
   // Mid-composition with nothing committed to send: not "nothing to save" (bp-noop would
   // tell the page's exit guard all is saved, with the composing run still unsent).
-  if (composing && (!ops || !ops.length)) return false;
+  if (!ops) return this._pendingInput.fail();
+  const deferred = new Set([...held].map(i => nextBlocks[i]?.id));
+  if (!composing && !this._pendingInput.coverage(ops, diffBaseline, nextBlocks, deferred)) {
+    return this._pendingInput.fail();
+  }
+  this._pendingInput.failed = false;
+  if (composing && !ops.length) return false;
   if (!ops || !ops.length) {
     // Nothing to save: the edits since the last batch cancelled out (typed,
     // then undone inside one debounce). Say so. The page's exit guard marked
     // this run dirty on the native input, and without this signal no save
     // ever arrives to clear it, so leaving the page warned about unsaved
     // changes that were never there.
+    if (this._pendingInput.held) return false;
     this.dispatchEvent(new CustomEvent("bp-noop", { bubbles: true, composed: true }));
     return false;
   }
-  const dispatched = this._dispatchOps(ops, nextBlocks, diffBaseline);
-  if (dispatched) this._rememberEmit(liveTop, nextDoc, nextBlocks, stableDoc);
+  const after = held.size && aligned ? nextBlocks.filter((_, i) => !held.has(i)) : nextBlocks;
+  const dispatched = this._dispatchOps(ops, after, diffBaseline);
+  if (dispatched && !held.size) this._rememberEmit(liveTop, nextDoc, nextBlocks, stableDoc);
   return dispatched;
 }
 
@@ -248,7 +268,9 @@ function _committedDoc() {
 function _afterComposition() {
   this._compStart = null;
   clearTimeout(this._compEndTimer);
+  const seed = this._pendingInput.seed;
   this._compEndTimer = setTimeout(() => {
+    if (seed !== this._pendingInput.seed) return;
     this._compEndTimer = null;
     if (!this._editor || this._editor.isDestroyed || !this._editable || this._mode === "source") return;
     if (this._debounceTimer) {
@@ -296,7 +318,18 @@ function _emitReuse(diffBaseline) {
 // Dispatch one op array for the LiveView hook to fold and retain its after-state
 // until the hook acknowledges the exact sequence. A zero-length array is a no-op.
 function _dispatchOps(ops, nextBlocks = null, diffBaseline = this._blocks) {
-  if (!ops || !ops.length) return false;
+  if (!this._editable || !ops || !ops.length) return false;
+  // A subsequent undo must be able to cancel typing behind this receipt
+  // without also undoing the text the host has just taken responsibility for.
+  if (this._editor && !this._editor.view.composing) {
+    this._editor.view.dispatch(closeHistory(this._editor.state.tr));
+  }
+  const covered = operationIds(ops);
+  for (const { id, parent } of this._pendingInput.entries.values()) {
+    if (parent && covered.has(parent)) covered.add(id);
+  }
+  const generations = this._pendingInput.generations(covered);
+  this._pendingInput.retained = null;
   const conflictBlocks = hasOverlappingOps(ops, diffBaseline, this._pendingServerBlocks)
     ? deepCloneBlocks(this._pendingServerBlocks)
     : null;
@@ -304,11 +337,12 @@ function _dispatchOps(ops, nextBlocks = null, diffBaseline = this._blocks) {
   if (this._acknowledgedSaves) {
     this._inflightOps = {
       seq,
-      ops,
+      generations,
+      ops: structuredClone(ops),
       // A fresh array over this emit's own blocks: nextBlocks was built for this
       // call (its reused entries are shared, never edited in place), so a deep
       // copy of the whole run per keystroke bought nothing (task-fb938eb8be3bce48).
-      afterBlocks: nextBlocks ? nextBlocks.slice() : deepCloneBlocks(this._blocks),
+      afterBlocks: deepCloneBlocks(nextBlocks || this._blocks),
       // The run these ops were diffed against, so the bridge can ask whether
       // they still apply on a newer stored version (rebaseSafe).
       baseline: diffBaseline,
@@ -316,6 +350,10 @@ function _dispatchOps(ops, nextBlocks = null, diffBaseline = this._blocks) {
       echoSeen: false,
       requestId: null,
     };
+  }
+  if (!this._acknowledgedSaves) {
+    this._pendingInput.settle(generations);
+    if (nextBlocks) this._pendingInput.handoff = { confirmed: this._blocks, after: deepCloneBlocks(nextBlocks) };
   }
   this.dispatchEvent(
     new CustomEvent("bp-canvas-ops", {
@@ -340,6 +378,7 @@ function identifyOpsRequest(seq, requestId, previousRequestId = null) {
   // the exact old request before rebinding an already identified snapshot.
   if (current.requestId && current.requestId !== requestId &&
       previousRequestId !== current.requestId) return false;
+  if (current.requestId !== requestId) current.refused = false;
   current.requestId = requestId;
   return true;
 }
@@ -351,7 +390,17 @@ function identifyOpsRequest(seq, requestId, previousRequestId = null) {
 function rebaseSafe(seq, serverBlocks) {
   const current = this._inflightOps;
   if (!current || current.seq !== seq) return false;
-  return opsRebaseSafe(current.ops, current.baseline || this._blocks, serverBlocks);
+  const base = current.baseline || this._blocks;
+  if (opsRebaseSafe(current.ops, base, serverBlocks)) return true;
+  // A queued resync may reorder the same siblings. Only ID-addressed
+  // patches commute with that permutation. Compare the authored values
+  // in server order without advancing either the receipt or its revision.
+  if (!current.pendingServerBlocks || !Array.isArray(serverBlocks) ||
+      base.length !== serverBlocks.length || !current.ops.every(op => op.op === "patch-block")) return false;
+  const previous = new Map(base.map(block => [block.id, block]));
+  const aligned = serverBlocks.map(block => previous.get(block.id));
+  return aligned.every(Boolean) && new Set(aligned).size === base.length &&
+    opsRebaseSafe(current.ops, aligned, serverBlocks);
 }
 
 // Whether the edits this canvas still holds (an in-flight batch and/or a
@@ -364,8 +413,8 @@ function localEditsRebaseSafe(serverBlocks) {
   if (inflight && !opsRebaseSafe(inflight.ops, inflight.baseline || this._blocks, serverBlocks)) {
     return false;
   }
-  const draftBase = inflight ? inflight.afterBlocks : (this._debounceBaselineBlocks || this._blocks);
-  const draft = this._ro(draftBase, normalizeCanvasDoc(this._editor.getJSON(), draftBase), { preserveNewIds: true }) || [];
+  const draftBase = inflight ? inflight.afterBlocks : (this._debounceBaselineBlocks || this._pendingInput.baseline);
+  const draft = this._ro(draftBase, this._pendingInput.overlay(normalizeCanvasDoc(this._editor.getJSON(), draftBase)), { preserveNewIds: true }) || [];
   if (!draft.length) return true;
   // Behind an in-flight batch the run's shape was already checked above; the
   // draft only must not touch what the other writer changed.
@@ -385,7 +434,11 @@ function acknowledgeOps(seq, saved) {
   // batch verbatim, with later edits waiting behind it (__save_ack_mounted). A host
   // that wants the other behaviour — drop the refused batch and fold it into the
   // next edit — calls discardInflightOps(seq) instead.
-  if (saved !== true) return false;
+  if (saved !== true) {
+    current.refused = saved === false;
+    return false;
+  }
+  this._pendingInput.settle(current.generations);
   this._inlineSavePending = null;
 
   // Diff against the local snapshot the author still sees. A canonical reply
@@ -415,7 +468,7 @@ function acknowledgeOps(seq, saved) {
   if (this._debounceBaselineBlocks) {
     // The run just installed holds the same content; share it (it is never
     // edited in place), so the fast path recognises this baseline too.
-    this._debounceBaselineBlocks = this._blocks;
+    this._debounceBaselineBlocks = this._pendingInput.baseline;
   }
   if (!current.echoSeen) {
     this._awaitingOwnEchoes.push({
@@ -427,7 +480,7 @@ function acknowledgeOps(seq, saved) {
   this._inflightOps = null;
   const dirty = this._dirtyWhileInflight;
   this._dirtyWhileInflight = false;
-  if (dirty) this._emitOps();
+  if (dirty && this._editable) this._emitOps();
   else this._flushPendingServerBlocks();
   return true;
 }
@@ -453,10 +506,12 @@ function discardInflightOps(seq, refusal) {
   const current = this._inflightOps;
   if (!current || current.seq !== seq) return false;
   this._inflightOps = null;
+  this._pendingInput.settle(current.generations);
+  this._pendingInput.retained = operationIds(current.ops);
   this._reopenRefusedInlineObject(refusal);
   const dirty = this._dirtyWhileInflight;
   this._dirtyWhileInflight = false;
-  if (dirty) this._emitOps();
+  if (dirty && this._editable) this._emitOps();
   return true;
 }
 

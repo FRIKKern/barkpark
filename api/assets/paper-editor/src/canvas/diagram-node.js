@@ -1,3 +1,4 @@
+import { captureAttrs, draftNode, projectInput } from "./pending-control.js";
 // diagram-node.js — Phase-4 Stage S3.4: the SECOND canvas ATOM-WITH-ATTR node-view,
 // mirroring S3.3 code-node.js ALMOST VERBATIM.
 //
@@ -57,10 +58,8 @@
 //   * ignoreMutation: () => true — PM never reads the textarea's DOM mutations
 //     back into the document (the textarea is OUTSIDE any contentDOM; there is none
 //     on an atom). PM's MutationObserver leaves it alone.
-// On the textarea's `input` (debounced DEBOUNCE_MS), the view writes the new text
-// back to the node's `source` attr via setNodeMarkup (a PM transaction that ONLY
-// changes the attr, not the doc structure) → onUpdate → run-convert emits a
-// patch-block carrying the new source. The same path serves the `caption` input.
+// The canvas captures source and caption independently by block ID.
+// Its trailing timer projects both onto the latest attributes in one transaction.
 //
 // bpId / bpType / source / caption ride the node as attrs, carried through the DOM
 // round-trip on data-* — IDENTICAL id contract to BpAttrs / divider / callout / code.
@@ -77,7 +76,6 @@
 // never the NodeView) without a browser.
 
 import { Node, mergeAttributes } from "@tiptap/core";
-import { DEBOUNCE_MS } from "../contract.js";
 import { t } from "../i18n.js";
 
 // The TipTap node NAME is `bpDiagram`, NOT `diagram`. UNLIKE code (whose name had to
@@ -211,13 +209,11 @@ export const Diagram = Node.create({
   //     transactions (typing Mermaid source never splits/mutates the PM doc).
   //   * ignoreMutation:()=>true — PM never reads its DOM mutations into the
   //     document (the textarea lives OUTSIDE any contentDOM; there is none).
-  // On `input` (debounced), the view writes source/caption back to the node attrs via
-  // setNodeMarkup — a PM transaction changing ONLY the attr — which fires onUpdate →
-  // run-convert emits a patch-block carrying the new source/caption.
+  // Capture the changed path immediately. The canvas owns projection and delivery.
   //
   // The caption input is placed AFTER the source textarea (a caption is a figure
   // label that reads below the figure); the code node's lang input sat above. Purely
-  // cosmetic — both are debounced non-PM controls writing one attr each.
+  // cosmetic — both are non-PM controls writing one attr each.
   addNodeView() {
     return ({ node, editor, getPos }) => {
       const dom = document.createElement("div");
@@ -280,7 +276,7 @@ export const Diagram = Node.create({
       sourceLabel.appendChild(area);
 
       // The OPTIONAL caption input — a small non-PM control. Editing it writes the
-      // `caption` attr (debounced) exactly like the textarea writes `source`.
+      // `caption` attr in the same way that the textarea writes `source`.
       //
       // pdd-t18b (rule 6 / D13): a caption RENDERS as a <figcaption> ONLY when set
       // (Figures.diagram_html emits none for an empty caption), so an empty caption
@@ -379,6 +375,7 @@ export const Diagram = Node.create({
       };
 
       const paint = (n) => {
+        n = draftNode(editor, n);
         const source = (n.attrs && n.attrs.source) || "";
         const caption = (n.attrs && n.attrs.caption) || "";
         if (area.value !== source) area.value = source;
@@ -398,58 +395,12 @@ export const Diagram = Node.create({
 
       paint(node);
 
-      // Debounced write-back of source+caption to the node attrs. setNodeMarkup
-      // changes ONLY the attrs (the node stays the same atom in the same place), so
-      // onUpdate → run-convert emits a single patch-block carrying the changed
-      // field(s). The debounce mirrors the editor's DEBOUNCE_MS so a burst of
-      // keystrokes coalesces into one attr write (and thus one op batch).
-      let writeTimer = null;
-      const commitNow = () => {
-        const nextSource = area.value;
-        const rawCaption = captionInput.value;
-        const nextCaption = rawCaption === "" ? null : rawCaption;
-        paintPreview(nextSource);
-        paintCaption(rawCaption);
-        if (typeof getPos !== "function") return;
-        const pos = getPos();
-        if (pos == null) return;
-        const cur = editor.state.doc.nodeAt(pos);
-        if (!cur) return;
-        // caption: empty string → null so an absent caption round-trips as ABSENT
-        // (mirrors code's lang "" → null; the canonical compare treats ""/null/
-        // absent equal, so a no-op edit emits nothing).
-        if (
-          cur.attrs.source === nextSource &&
-          (cur.attrs.caption || null) === nextCaption
-        ) {
-          return; // nothing changed — emit nothing
-        }
-        editor
-          .chain()
-          .command(({ tr }) => {
-            tr.setNodeMarkup(pos, undefined, {
-              ...cur.attrs,
-              source: nextSource,
-              caption: nextCaption,
-            });
-            return true;
-          })
-          .run();
+      const scheduleWrite = event => {
+        const patch = event?.target === area ? { source: area.value } : { caption: captionInput.value || null };
+        captureAttrs(editor, getPos, patch);
+        if (event?.target === area) paintPreview(area.value);
       };
-      const scheduleWrite = () => {
-        if (!editor.isEditable) return;
-        if (writeTimer) clearTimeout(writeTimer);
-        writeTimer = setTimeout(() => {
-          writeTimer = null;
-          commitNow();
-        }, DEBOUNCE_MS);
-      };
-      const flushPending = () => {
-        if (!writeTimer) return;
-        clearTimeout(writeTimer);
-        writeTimer = null;
-        commitNow();
-      };
+      const flushPending = () => projectInput(editor);
 
       area.addEventListener("input", scheduleWrite);
       area.addEventListener("input", fitArea); // grow as the source is typed
@@ -495,7 +446,6 @@ export const Diagram = Node.create({
         ignoreMutation: () => true,
 
         destroy: () => {
-          if (writeTimer) clearTimeout(writeTimer);
           area.removeEventListener("input", scheduleWrite);
           captionInput.removeEventListener("input", scheduleWrite);
           dom.removeEventListener("bp-flush-node", flushPending);

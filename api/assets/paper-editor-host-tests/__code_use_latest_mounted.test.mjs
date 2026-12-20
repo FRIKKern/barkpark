@@ -78,12 +78,17 @@ test("Use latest on A resyncs B without discarding B's code input", async t => {
   const { first, second, choose, settle, requests } = await review(t,
     [[code("a", "original")], [code("b", "before")]],
     [[code("a", "accepted")], [code("b", "remote")]]);
+  const emitted = [];
+  second.addEventListener("bp-canvas-ops", e => emitted.push(e.detail));
   type(second, "b", "other edit");
   choose();
   assert.deepEqual(liveTexts(first), ["accepted"]);
-  assert.deepEqual(liveTexts(second), ["remote"], "the other run actually resynced");
+  assert.deepEqual(liveTexts(second), ["other edit"], "the survivor stays visible");
+  assert.equal(second._pendingServerBlocks[0].value, "remote", "the divergent remote is held for review");
   settle();
-  assert.deepEqual(requests.map(r => [r.index, r.payload.ops]), [[1, [patch("b", "other edit")]]]);
+  assert.deepEqual(emitted.map(e => e.ops), [[patch("b", "other edit")]]);
+  assert.deepEqual(emitted[0].conflictBlocks, [code("b", "remote")]);
+  assert.deepEqual(requests, [], "review before sending the divergent batch");
 });
 
 test("Use latest discards typing on A even when A already has the accepted attrs", async t => {

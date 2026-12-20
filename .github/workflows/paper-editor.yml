@@ -274,6 +274,9 @@ jobs:
           node ../paper-editor-host-tests/__inline_text.test.mjs
           node ../paper-editor-host-tests/__master_insert_queue.test.mjs
           node ../paper-editor-host-tests/__mutation_concurrency.test.mjs
+          node ../paper-editor-host-tests/__pending_input_matrix.test.mjs
+          node ../paper-editor-host-tests/__pending_input_hosts.test.mjs
+          node ../paper-editor-host-tests/__code_use_latest_mounted.test.mjs
           node ../paper-editor-host-tests/__nested_canvas_context.test.mjs
           node ../paper-editor-host-tests/__paper_hooks_strings.test.mjs
           node ../paper-editor-host-tests/__paper_remote_carets_hook.test.mjs

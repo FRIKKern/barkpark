@@ -1,3 +1,4 @@
+import { holdInput } from "./pending-control.js";
 // field-settings.js — the quiet settings disclosure on a canvas field atom.
 //
 // The field row edits its label and value in place; its CONFIG (a select's
@@ -93,7 +94,7 @@ function settingButton(text, testId) {
 
 // Build the disclosure for a field node view. `write(attrs)` saves attrs onto the
 // node; `current()` reads the node as it stands now.
-export function buildFieldSettings({ fieldType, editor, write, current }) {
+export function buildFieldSettings({ fieldType, editor, getPos, write, current }) {
   const disclosure = document.createElement("details");
   disclosure.className = "bp-canvas-field-settings";
   disclosure.setAttribute("contenteditable", "false");
@@ -129,6 +130,7 @@ export function buildFieldSettings({ fieldType, editor, write, current }) {
       const bad = ["min", "max", "step"].find((k) => inputs[k].validity && inputs[k].validity.badInput);
       const result = bad ? { refused: bad } : numberSettingsFrom(raw, node.attrs.value);
       for (const key in inputs) invalid(inputs[key], false);
+      holdInput(editor, getPos, "settings", result.refused ? raw : null);
       if (result.refused) {
         const at = inputs[result.refused] || (event && event.target) || inputs.min;
         invalid(at, true);
@@ -165,6 +167,7 @@ export function buildFieldSettings({ fieldType, editor, write, current }) {
       const rows = [...list.children];
       for (const row of rows) invalid(row.querySelector("[data-option-part='value']"), false);
       const result = selectOptionsFrom(rowsOf());
+      holdInput(editor, getPos, "options", result.refused != null ? rowsOf() : null);
       if (result.refused != null) {
         invalid(rows[result.refused].querySelector("[data-option-part='value']"), true);
         return;

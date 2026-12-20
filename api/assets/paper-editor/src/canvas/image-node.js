@@ -1,3 +1,4 @@
+import { captureAttrs, draftNode, projectInput } from "./pending-control.js";
 // image-node.js — the `image` block as a canvas ATOM that paints itself.
 //
 // `image` is the element the markdown importer, the BPML parser and agents write
@@ -20,7 +21,7 @@
 // harness never runs (__image.test.mjs imports run-convert.js and this NAME only).
 
 import { Node, mergeAttributes } from "@tiptap/core";
-import { DEBOUNCE_MS, configControlHidden } from "../contract.js";
+import { configControlHidden } from "../contract.js";
 import { selectAtomNode, wireAtomAccessibility } from "./embed-node.js";
 import { cardMoreButton, wireCardMenu } from "./card-menu.js";
 import { safeUrl } from "../safe-url.js";
@@ -234,6 +235,7 @@ export const Image = Node.create({
       };
 
       const paint = (n) => {
+        n = draftNode(editor, n);
         const a = n.attrs || {};
         const src = a.src || "";
         const alt = a.alt || "";
@@ -331,48 +333,20 @@ export const Image = Node.create({
         getPos,
       });
 
-      // Debounced write-back of the two inputs to the node attrs: one setNodeMarkup
-      // per settled edit → onUpdate → run-convert emits one patch-block{src, alt}.
-      let writeTimer = null;
-      const editedUploadFields = new Set();
-      const commitWrite = () => {
-        if (typeof getPos !== "function") return;
-        const pos = getPos();
-        if (pos == null) return;
-        const cur = editor.state.doc.nodeAt(pos);
-        if (!cur) return;
-        const nextSrc = srcInput.value.trim() === "" ? null : srcInput.value.trim();
-        const nextAlt = altInput.value === "" ? null : altInput.value;
-        const parsedWidth = parseInt(widthInput.value, 10);
-        const nextWidth = Number.isFinite(parsedWidth) && parsedWidth >= 16 ? parsedWidth : null;
-        const uploadSrcEdited = cur.attrs.uploadSrcEdited || (cur.attrs.uploadKey && editedUploadFields.has("src")) || null;
-        const uploadAltEdited = cur.attrs.uploadAltEdited || (cur.attrs.uploadKey && editedUploadFields.has("alt")) || null;
-        editedUploadFields.clear();
-        if (cur.attrs.uploadSrcEdited === uploadSrcEdited && cur.attrs.uploadAltEdited === uploadAltEdited && (cur.attrs.src || null) === nextSrc && (cur.attrs.alt || null) === nextAlt && (cur.attrs.width ?? null) === nextWidth) return;
-        editor
-          .chain()
-          .command(({ tr }) => {
-            tr.setNodeMarkup(pos, undefined, { ...cur.attrs, src: nextSrc, alt: nextAlt, width: nextWidth, uploadSrcEdited, uploadAltEdited });
-            return true;
-          })
-          .run();
+      const scheduleWrite = ({ target }) => {
+        const node = editor.state.doc.nodeAt(getPos());
+        if (!node) return;
+        const upload = node.attrs.uploadKey;
+        if (target === srcInput) {
+          captureAttrs(editor, getPos, { src: target.value.trim() || null, ...(upload ? { uploadSrcEdited: true } : {}) });
+        } else if (target === altInput) {
+          captureAttrs(editor, getPos, { alt: target.value || null, ...(upload ? { uploadAltEdited: true } : {}) });
+        } else {
+          const width = parseInt(target.value, 10);
+          captureAttrs(editor, getPos, { width: Number.isFinite(width) && width >= 16 ? width : null });
+        }
       };
-      const scheduleWrite = (event) => {
-        if (!editor.isEditable) return;
-        if (event.target === srcInput) editedUploadFields.add("src");
-        if (event.target === altInput) editedUploadFields.add("alt");
-        if (writeTimer) clearTimeout(writeTimer);
-        writeTimer = setTimeout(() => {
-          writeTimer = null;
-          commitWrite();
-        }, DEBOUNCE_MS);
-      };
-      const flushWrite = () => {
-        if (!writeTimer) return;
-        clearTimeout(writeTimer);
-        writeTimer = null;
-        commitWrite();
-      };
+      const flushWrite = () => projectInput(editor);
       const onKey = (e) => {
         // Enter commits the URL at once so the picture appears without the debounce.
         if (e.key === "Enter") {
@@ -401,7 +375,6 @@ export const Image = Node.create({
         ignoreMutation: () => true,
         destroy: () => {
           closeMenu(false);
-          if (writeTimer) clearTimeout(writeTimer);
           dom.removeEventListener("bp-flush-node", flushWrite);
           altInput.removeEventListener("input", scheduleWrite);
           srcInput.removeEventListener("input", scheduleWrite);

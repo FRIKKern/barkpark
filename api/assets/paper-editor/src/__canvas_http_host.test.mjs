@@ -149,3 +149,94 @@ try {
   disconnect();
   canvas.remove();
 }
+
+// The recipe is the system under test, including each asynchronous fence.
+async function race(scenario) {
+  const run = document.createElement("bp-paper-canvas");
+  const id = "synth-body-p-3";
+  run.blocks = [para(id, "X")];
+  document.body.appendChild(run);
+  const requests = [], errors = [], receipts = [], echoes = [];
+  for (const [method, list] of [["acknowledgeOps", receipts], ["applyServerBlocks", echoes]]) {
+    const original = run[method].bind(run);
+    run[method] = (...args) => { list.push(args); return original(...args); };
+  }
+  let release;
+  const pause = () => new Promise(resolve => { release = resolve; });
+  const remote = para(id, "concurrent change");
+  const server = async (url, init) => {
+    if (init.method !== "POST") {
+      if (scenario === "switch-read" || scenario === "type-read" || scenario === "retire-read") await pause();
+      return json(200, { result: { _rev: "r3", blocks: [remote] } });
+    }
+    const body = JSON.parse(init.body);
+    requests.push(body);
+    if (scenario === "switch-post") await pause();
+    if (scenario === "refuse" || requests.length === 1) {
+      const response = json(412, { error: { details: { actual: "r" + (requests.length + 1) } } });
+      if (scenario === "switch-json") return { ...response, json: async () => { await pause(); return response.json(); } };
+      return response;
+    }
+    assert.equal(body.ifRev, "r2");
+    Object.assign(remote, body.ops[0].patch);
+    return json(200, { result: { rev: "r3" } });
+  };
+  const attach = new Function("fetch", `${recipe}\nreturn connectCanvasOverHttp;`)(server);
+  const disconnect = attach(run, { opsUrl: "/ops", readUrl: "/doc", readBlocks: doc => doc.blocks,
+    rev: "r1", onError: error => errors.push(error) });
+  try {
+    const write = text => run._editor.view.dispatch(run._editor.state.tr.insertText(text, 2));
+    write(" local");
+    assert.equal(run.flushPendingChanges(), true);
+    await new Promise(resolve => setImmediate(resolve));
+    const scope = run.pendingInputScope();
+    if (scenario.startsWith("switch-")) {
+      run.blocks = [para(id, "Y")];
+      release();
+      await new Promise(resolve => setImmediate(resolve));
+      assert.equal(requests.length, scenario === "switch-read" ? 2 : 1);
+      assert.deepEqual(receipts, []);
+      assert.deepEqual(echoes, []);
+      assert.equal(textOf(run.recoverySnapshot().blocks[0]), "Y");
+      assert.equal(textOf(run.recoverySnapshot({ seed: scope.seed }).blocks[0]), "X local");
+      return;
+    }
+    if (scenario === "retire-read") {
+      assert.equal(run.identifyOpsRequest(scope.seq, "replacement", scope.requestId), true);
+      release();
+      await new Promise(resolve => setImmediate(resolve));
+      assert.deepEqual(receipts, []);
+      assert.deepEqual(echoes, []);
+      assert.equal(run.hasPendingChanges(), true);
+      return;
+    }
+    assert.deepEqual(requests.map(item => item.ifRev), scenario === "refuse" ? ["r1", "r2", "r3", "r4"] : ["r1", "r2"]);
+    for (const body of requests) assert.deepEqual(body.ops, requests[0].ops);
+    if (scenario === "refuse") {
+      assert.equal(errors.length, 1);
+      assert.equal(run.hasPendingChanges(), false);
+      assert.equal(run.applyServerBlocksIfIdle([remote]), false);
+      assert.equal(textOf(run.recoverySnapshot().blocks[0]), "X local");
+      return;
+    }
+    if (scenario === "type-read") {
+      assert.equal(run.applyServerBlocksIfIdle([para(id, "deferred live")]), false);
+      write(" newer");
+      release();
+      await new Promise(resolve => setImmediate(resolve));
+      assert.equal(textOf(run.recoverySnapshot().blocks[0]), "X newer local");
+      assert.equal(run.hasPendingChanges(), true);
+    }
+    assert.equal(textOf(remote), "X local");
+    assert.equal(echoes.length, 1);
+    assert.deepEqual(receipts, [[1, true]]);
+    assert.deepEqual(errors, []);
+  } finally {
+    disconnect();
+    run.remove();
+  }
+}
+for (const scenario of ["overlap", "switch-post", "switch-json", "switch-read", "retire-read", "type-read", "refuse"]) {
+  await race(scenario);
+  console.log("ok HTTP 412", scenario);
+}

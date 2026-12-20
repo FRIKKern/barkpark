@@ -27,7 +27,7 @@ test("a queued removal on blur preserves code typed before the node timer fires"
   assert.deepEqual(canvas._pendingServerBlocks, [sibling]);
   type();
   area.blur();
-  // The canvas releases its queue on the next task, ahead of the code debounce.
+  // The canvas releases its queue on the next task, ahead of the canvas debounce.
   await new Promise(resolve => setTimeout(resolve, 0));
   assert.deepEqual(liveTexts(canvas), ["latest", "Keep me"]);
   assert.deepEqual(canvas.blocks, [code, sibling], "the original baseline survives until save");
@@ -36,12 +36,12 @@ test("a queued removal on blur preserves code typed before the node timer fires"
   assert.deepEqual(batches, [[{ op: "patch-block", id: "sample", patch: { value: "latest" } }]]);
 });
 
-test("hasPendingChanges sees the code node timer before the canvas debounce starts", async (t) => {
+test("hasPendingChanges sees the captured code edit before projection", async (t) => {
   const { canvas, batches, type } = await setup(t);
   assert.equal(canvas.hasPendingChanges(), false);
   type();
   assert.equal(canvas.hasPendingChanges(), true);
-  assert.equal(canvas._editor.state.doc.firstChild.attrs.value, "before", "checking leaves the timer private");
+  assert.equal(canvas._editor.state.doc.firstChild.attrs.value, "before", "probing does not project");
   assert.equal(batches.length, 0, "checking for edits does not send a batch");
 });
 
@@ -197,18 +197,20 @@ test("a buffered field edit never patches a new field inserted before it", async
   const { canvas, batches } = await mount([code, field, sibling]);
   t.after(() => canvas.remove());
   const control = canvas.querySelector(".bp-canvas-field-control");
+  edit(canvas.querySelector(".bp-canvas-code-area"), "review");
   edit(control, "Local");
   control.blur();
   assert.equal(canvas.hasPendingChanges(), true);
-  canvas.resolveConflictWithServerBlocks([
+  assert.equal(canvas.resolveConflictWithServerBlocksV2([
     { ...code, value: "Remote" }, inserted, { ...field, label: "Remote label" }, sibling,
-  ]);
+  ], { discardIds: [code.id], token: canvas.pendingInputScope().token }), true);
   // Changing the original label prevents a suffix match, so ProseMirror
   // reuses the buffered control for new-field. Exercise its actual timer.
   assert.equal(canvas.querySelector(".bp-canvas-field-control"), control);
   await new Promise(resolve => setTimeout(resolve, 350));
   canvas.flushPendingChanges();
   assert.deepEqual(batches.flat().filter(op => op.op === "patch-block" && op.id === inserted.id), []);
+  assert.deepEqual(batches.flat(), [{ op: "patch-block", id: field.id, patch: { value: "Local" } }]);
   assert.equal(canvas._editor.state.doc.child(1).attrs.bpId, inserted.id);
   assert.equal(canvas._editor.state.doc.child(1).attrs.value, inserted.value);
   assert.equal(canvas.querySelector(".bp-canvas-field-control").value, inserted.value);

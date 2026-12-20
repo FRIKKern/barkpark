@@ -1,0 +1,283 @@
+// Mounted consumer contracts. Hosts bind a canvas seed to a destination,
+// including their own field key. Only synthetic transports and data are used.
+import assert from "node:assert/strict";
+import { after, test } from "node:test";
+import { paragraph, window } from "../paper-editor/src/canvas/source-flush-mounted-harness.mjs";
+
+after(() => window.close());
+const id = "synth-body-p-3";
+const code = value => ({ id, type: "code", value });
+const area = canvas => canvas.querySelector(".bp-canvas-code-area");
+const event = (element, name) => element.dispatchEvent(new window.Event(name, { bubbles: true }));
+function type(input, text) {
+  input.value = text;
+  event(input, "input");
+}
+function mount(t, blocks) {
+  const canvas = document.createElement("bp-paper-canvas");
+  canvas.blocks = blocks;
+  canvas.acknowledgedSaves = true;
+  document.body.append(canvas);
+  t.after(() => canvas.remove());
+  const sent = [];
+  canvas.addEventListener("bp-canvas-ops", e => sent.push(e.detail));
+  return { canvas, sent };
+}
+
+const destinations = {
+  "LiveView Studio": (doc, field) => ["dataset:paper:" + doc, "document", field, "run"],
+  "Reader edit": (doc, field) => ["dataset:paper:" + doc, "section", field, "run"],
+  HTTP: (doc, field) => ["/scope/v1/data/doc/fixture/paper/" + doc + "/ops", field],
+  Barkdown: (doc, field) => ["connection", "source", "/" + doc + "/" + field],
+  Barkever: (doc, field) => ["replica", doc, field],
+  "React Studio": (doc, field) => ["scope", "editor", "paper", doc, field],
+  anonymous: () => Symbol("anonymous"),
+};
+for (const [host, destination] of Object.entries(destinations)) {
+  for (const count of [1, 2]) {
+    for (const changeField of [false, true]) {
+      test(host + " switches " + (changeField ? "field" : "document") + " / " + count, t => {
+        t.mock.timers.enable({ apis: ["setTimeout"] });
+        const x = destination("X", "body");
+        const y = changeField ? destination("X", "summary") : destination("Y", "body");
+        assert.notDeepEqual(x, y);
+        const { canvas, sent } = mount(t, [code("identical")]);
+        const peer = count === 2 && mount(t, [code("other tab")]);
+        const owner = new Map([[canvas.pendingInputScope().seed, x]]);
+        const routed = [];
+        canvas.addEventListener("bp-canvas-ops", () => routed.push(owner.get(canvas.pendingInputScope().seed)));
+        const input = area(canvas);
+        type(input, "saved under X");
+        canvas.flushPendingChanges();
+        const first = sent[0];
+        type(input, "X recovery");
+        const old = canvas.pendingInputScope();
+        const captured = canvas.recoverySnapshot();
+        assert.equal(captured.blocks[0].value, "X recovery");
+        canvas.blocks = [code("identical")];
+        owner.set(canvas.pendingInputScope().seed, y);
+        event(input, "blur");
+        t.mock.timers.tick(700);
+        assert.equal(canvas.acknowledgeOps(first.seq, true), false);
+        assert.equal(canvas.resolveConflictWithServerBlocksV2([code("late")], {
+          discardIds: old.ids, token: old.token,
+        }), false);
+        assert.equal(canvas.hasPendingChanges(), false);
+        assert.deepEqual(canvas.recoverySnapshot({ seed: old.seed }), captured);
+        assert.equal(area(canvas).value, "identical");
+        assert.deepEqual(routed, [x]);
+        type(area(canvas), "Y only");
+        canvas.flushPendingChanges();
+        assert.deepEqual(routed, [x, y]);
+        assert.equal(sent[1].ops[0].patch.value, "Y only");
+        if (peer) {
+          assert.equal(area(peer.canvas).value, "other tab");
+          assert.deepEqual(peer.sent, []);
+        }
+      });
+    }
+  }
+}
+
+for (const action of ["Load", "Put back"]) {
+  test("React Studio #1822 / " + action + " after 412 and deferred live read", async t => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const initial = [paragraph("p", "before"), code("before")];
+    const { canvas, sent } = mount(t, initial);
+    const offers = new Map();
+    const capture = key => offers.set(key, canvas.recoverySnapshot());
+    const remote = [paragraph("p", "server"), code("server")];
+    type(area(canvas), "paused");
+    canvas.flushPendingChanges();
+    const receipt = sent[0].seq;
+    canvas.identifyOpsRequest(receipt, "refused");
+    const response = await Promise.resolve({ status: 412 });
+    if (response.status === 412) canvas.acknowledgeOps(receipt, false);
+    capture("earlier");
+    assert.equal(canvas.applyServerBlocksIfIdle(remote), false);
+    const read = Promise.resolve(remote);
+    canvas._editor.view.dispatch(canvas._editor.state.tr.insertText("new words ", 1));
+    type(area(canvas), "new code");
+    const loaded = await read;
+    assert.equal(canvas.applyServerBlocksIfIdle(loaded), false);
+    t.mock.timers.tick(600);
+    assert.equal(sent.length, 1, "paper stays paused");
+    capture("during read");
+    canvas.resolveConflictWithServerBlocks(loaded);
+    assert.equal(canvas.hasPendingChanges(), false);
+    assert.equal(area(canvas).value, "server");
+    if (action === "Put back") {
+      const kept = offers.get("during read").blocks;
+      canvas.blocks = kept;
+      assert.equal(area(canvas).value, "new code");
+      assert.equal(canvas._editor.state.doc.firstChild.textContent, "new words before");
+    }
+    assert.equal(offers.get("during read").blocks[1].value, "new code");
+    assert.equal(offers.get("during read").blocks[0].content[0].value, "new words before");
+    capture("later");
+    offers.delete("later");
+    assert.equal(offers.get("earlier").blocks[1].value, "paused");
+    assert.equal(canvas.acknowledgeOps(receipt, true), false);
+    type(area(canvas), "after choice");
+    canvas.flushPendingChanges();
+    const seq = sent.at(-1).seq;
+    canvas.identifyOpsRequest(seq, "exact");
+    const confirmed = canvas.recoverySnapshot().blocks;
+    type(area(canvas), "successor");
+    canvas.applyServerBlocks(confirmed, { mode: "own-stale", requestId: "exact" });
+    canvas.acknowledgeOps(seq, true);
+    assert.deepEqual(canvas.blocks, confirmed);
+    assert.equal(area(canvas).value, "successor");
+    assert.equal(canvas.hasPendingChanges(), true);
+  });
+}
+
+test("an IME candidate is recoverable while a separable committed edit saves", t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { canvas, sent } = mount(t, [code("body"), { type: "field-string", id: "field", value: "old" }]);
+  const input = area(canvas);
+  event(input, "compositionstart");
+  type(input, "candidate");
+  type(canvas.querySelector(".bp-canvas-field-control"), "committed");
+  canvas.applyServerBlocks([code("remote")]);
+  assert.equal(canvas.hasPendingChanges(), true);
+  assert.equal(canvas.flushPendingChanges(), true);
+  assert.deepEqual(sent[0].ops.map(op => op.id), ["field"]);
+  assert.ok(canvas.recoverySnapshot().raw_input.some(v => v.id === id && v.candidate === "candidate"));
+  canvas.acknowledgeOps(sent[0].seq, true);
+  assert.equal(canvas.hasPendingChanges(), true);
+  event(input, "compositionend");
+  canvas.flushPendingChanges();
+  assert.deepEqual(sent[1].ops.map(op => op.id), [id]);
+  assert.equal(sent[1].ops[0].patch.value, "candidate");
+});
+
+test("invalid fleet JSON stays raw through apply and resets on an equal seed", t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const blocks = [code("old"), { id: "cards", type: "cards", items: [] }];
+  const { canvas, sent } = mount(t, blocks);
+  const control = () => canvas.querySelector(".bp-fleet-edit-area");
+  const clean = control().value;
+  type(control(), "[{");
+  type(area(canvas), "committed");
+  canvas.applyServerBlocks([code("remote")]);
+  canvas.flushPendingChanges();
+  assert.deepEqual(sent[0].ops.map(op => op.id), [id]);
+  canvas.acknowledgeOps(sent[0].seq, true);
+  assert.equal(canvas.hasPendingChanges(), true);
+  assert.equal(control().value, "[{");
+  const { seed } = canvas.pendingInputScope();
+  canvas.blocks = blocks;
+  assert.equal(canvas.recoverySnapshot({ seed }).raw_input[0].json, "[{");
+  assert.equal(control().value, clean);
+  assert.equal(canvas.hasPendingChanges(), false);
+});
+
+test("a late upload result stays with its original seed", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { canvas, sent } = mount(t, [paragraph(id, "old")]);
+  let finish;
+  canvas.mediaUploader = () => new Promise(resolve => { finish = resolve; });
+  const file = new window.File(["fixture"], "fixture.png", { type: "image/png" });
+  const paste = new window.Event("paste", { bubbles: true, cancelable: true });
+  Object.defineProperty(paste, "clipboardData", { value: { types: ["Files"], getData: () => "", files: [file] } });
+  canvas._editor.view.dom.dispatchEvent(paste);
+  const { seed } = canvas.pendingInputScope();
+  canvas.applyServerBlocks([paragraph(id, "remote")]);
+  assert.equal(canvas.flushPendingChanges(), false);
+  assert.equal(canvas.hasPendingChanges(), true);
+  canvas.blocks = [paragraph(id, "next")];
+  finish({ url: "/fixture.png" });
+  await new Promise(resolve => setImmediate(resolve));
+  t.mock.timers.tick(900);
+  assert.ok(canvas.recoverySnapshot({ seed }).blocks.some(block => block.type === "image"));
+  assert.deepEqual(canvas.recoverySnapshot().blocks, [paragraph(id, "next")]);
+  assert.deepEqual(sent, []);
+});
+
+for (const kind of ["paragraph", "note"]) {
+  test("same-task text mutation, pure probes, blur and remote apply / " + kind, t => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const before = kind === "paragraph" ? paragraph(id, "base") : { id, type: kind, text: "base", label: "Label" };
+    const { canvas, sent } = mount(t, [before]);
+    const view = canvas._editor.view;
+    const leaf = view.domAtPos(2).node;
+    assert.equal(leaf.nodeType, window.Node.TEXT_NODE);
+    const state = view.state;
+    leaf.data = "same task";
+    assert.equal(canvas.hasPendingChanges(), true);
+    assert.equal(canvas.hasPendingChanges(), true);
+    assert.ok(view.state === state);
+    event(view.dom, "blur");
+    canvas.applyServerBlocks([]);
+    canvas.flushPendingChanges();
+    t.mock.timers.tick(700);
+    assert.equal(sent.length, 1);
+    assert.equal(sent[0].ops[0].id, id);
+    assert.deepEqual(sent[0].conflictBlocks, []);
+    assert.match(JSON.stringify(sent[0].ops[0].patch), /same task/);
+    assert.match(JSON.stringify(canvas.recoverySnapshot().blocks), /same task/);
+  });
+}
+
+test("source exit behind a receipt keeps its own revision and blocks replacement", t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { canvas, sent } = mount(t, [paragraph(id, "before")]);
+  canvas._editor.view.dispatch(canvas._editor.state.tr.insertText("edit ", 1));
+  canvas.toggleSourceMode();
+  assert.equal(sent.length, 1);
+  const source = canvas.querySelector(".bp-canvas-source");
+  type(source, "edit before together");
+  canvas.applyServerBlocks([paragraph(id, "remote")]);
+  assert.equal(canvas.recoverySnapshot().raw_source, source.value);
+  assert.equal(canvas.applyServerBlocksIfIdle([]), false);
+  canvas.toggleSourceMode();
+  assert.equal(sent.length, 1);
+  assert.equal(canvas.hasPendingChanges(), true);
+  canvas.acknowledgeOps(sent[0].seq, true);
+  assert.equal(sent.length, 2);
+  assert.equal(sent[1].ops[0].id, id);
+  assert.equal(sent[1].ops[0].patch.content[0].value, "edit before together");
+  assert.equal(canvas.flushPendingChanges(), false);
+});
+
+test("a composed edit held across a lock and an explicit seed reset cannot bleed into an equal run", t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { canvas, sent } = mount(t, [code("initial")]);
+  const old = area(canvas);
+  const seed = canvas.pendingInputScope().seed;
+  event(old, "compositionstart");
+  type(old, "candidate");
+  canvas.setAttribute("editable", "false");
+  canvas.blocks = [code("initial")];
+  canvas.setAttribute("editable", "true");
+  event(old, "compositionend");
+  event(old, "blur");
+  t.mock.timers.tick(800);
+  assert.equal(canvas.recoverySnapshot({ seed }).raw_input[0].candidate, "candidate");
+  assert.equal(area(canvas).value, "initial");
+  assert.equal(canvas.hasPendingChanges(), false);
+  assert.deepEqual(sent, []);
+});
+
+for (const revert of [false, true]) test("flush behind refusal never retries / revert " + revert, t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { canvas, sent } = mount(t, [code("original")]);
+  type(area(canvas), "refused");
+  assert.equal(canvas.flushPendingChanges(), true);
+  assert.equal(canvas.flushPendingChanges(), false);
+  if (revert) {
+    type(area(canvas), "later typing");
+    assert.equal(canvas.flushPendingChanges(), false);
+    type(area(canvas), "refused");
+    assert.equal(canvas.flushPendingChanges(), false);
+  }
+  assert.equal(canvas.discardInflightOps(sent[0].seq), true);
+  t.mock.timers.tick(600);
+  assert.equal(sent.length, 1);
+  assert.equal(canvas.hasPendingChanges(), false);
+  assert.equal(canvas.applyServerBlocksIfIdle([code("remote")]), false);
+  assert.equal(canvas.recoverySnapshot().blocks[0].value, "refused");
+  assert.equal(canvas.resendPendingOps(), true);
+  assert.deepEqual(sent[1].ops, sent[0].ops);
+});

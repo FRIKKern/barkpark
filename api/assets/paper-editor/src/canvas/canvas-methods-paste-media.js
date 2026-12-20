@@ -120,7 +120,7 @@ export function _patchUploadNode(key, receipt) {
     let hit = this._findUploadNode(key);
     if (!hit) return;
     // Flush the image island before its async repaint can replace draft inputs.
-    editor.view.nodeDOM(hit.pos)?.dispatchEvent(new CustomEvent("bp-flush-node"));
+    this._pendingInput.project();
     hit = this._findUploadNode(key);
     if (!hit) return;
     const patch = { ...receipt.patch };

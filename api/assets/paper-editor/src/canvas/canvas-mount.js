@@ -64,12 +64,54 @@ function connectedCallback() {
   // transaction, so a save during a long composition leaves out only the composing run,
   // and a committed phrase is saved at its compositionend.
   this._compStart = null;
-  this._onCompStart = () => {
+  const input = this._pendingInput;
+  this._mount.addEventListener("input", event => {
+    if (event.target === this._editor?.view.dom) input.unread = true;
+    if (input.composing) {
+      input.composing.active = input.compositionTargets.has(event.target);
+      if (input.composing.active) input.composing.candidate = event.target.value ?? event.target.textContent;
+    }
+  }, true);
+  this._mount.addEventListener("blur", () => {
+    if (!input.installing && !input.projecting && this._editor && !this._editor.view.composing) {
+      this._readDomTyping();
+      input.project();
+    }
+  }, true);
+  this._onCompStart = event => {
+    if (event.target !== this._editor?.view.dom) {
+      const view = this._editor.view;
+      // posAtDOM inside an atom can resolve just after it. Bind the
+      // candidate to the view that actually contains the input instead.
+      let top;
+      view.state.doc.forEach((node, pos) => {
+        if (view.nodeDOM(pos)?.contains(event.target)) top = node;
+      });
+      input.compositionTargets.add(event.target);
+      input.composing = { id: top?.attrs.bpId ?? input.provisional.get(top)?.id,
+        candidate: event.target.value ?? event.target.textContent };
+      return;
+    }
     const sel = this._editor && this._editor.state.selection;
     this._compStart = sel && sel.empty ? sel.from : null;
     this._compBlockSize = sel && sel.empty ? sel.$from.parent.content.size : null;
   };
-  this._onCompEnd = () => this._afterComposition();
+  this._onCompEnd = event => {
+    if (input.composing && input.compositionTargets.has(event.target)) {
+      const { id, draft } = input.composing;
+      input.compositionTargets.delete(event.target);
+      input.composing = null;
+      if (draft) {
+        const doc = this._editor.state.doc;
+        doc.descendants((node, pos) => {
+          if (node === draft.node || (id != null && node.attrs.bpId === id && node.type === draft.node.type)) {
+            input.capture(node, pos, draft.patch, draft.raw);
+            return false;
+          }
+        });
+      }
+    } else if (event.target === this._editor?.view.dom) this._afterComposition();
+  };
   this._mount.addEventListener("compositionstart", this._onCompStart, true);
   this._mount.addEventListener("compositionend", this._onCompEnd, true);
   this._onWikilinkClick = (event) => this._wikilinkClicked(event);

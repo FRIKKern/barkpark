@@ -809,6 +809,7 @@
       send,
       onResult: options.onResult,
       reviewRequired: options.reviewRequired === true,
+      conflictBlocks: options.conflictBlocks,
       kind: options.kind,
       trackDraft: options.trackDraft,
       terminalOnHalt: options.terminalOnHalt === true,
@@ -1513,7 +1514,7 @@
         },
         requestId: bpPaperRequestId,
         mutate(source, {
-          requestId, payload, send, onResult, reviewRequired = false,
+          requestId, payload, send, onResult, reviewRequired = false, conflictBlocks,
           kind = "forward", trackDraft = true, historyDirection = null, historyStep = null,
           terminalOnHalt = false, rebaseSafe = null,
         }) {
@@ -1535,7 +1536,7 @@
             const authoredRev = record?.authoredRev ?? confirmedRevision;
             const block = blockRevisions.get(source);
             entry = {
-              source, requestId, payload, send, onResult, reviewRequired, kind,
+              source, requestId, payload, send, onResult, reviewRequired, conflictBlocks, kind,
               trackDraft, historyDirection, historyStep, terminalOnHalt, rebaseSafe,
               documentKey: record?.documentKey ?? documentKey,
               authoredRev,
@@ -2262,6 +2263,30 @@
           ? ""
           : bpPaperT(main, "This save has an unresolved server outcome and cannot be discarded here.");
       };
+      const canvasDestination = source => {
+        const data = source.dataset;
+        return JSON.stringify([identityFor(source).key, data.paperContainerKind, data.paperContainerId,
+          data.paperContainerRowId, data.paperContainerColumnIndex, data.paperField, data.canvasField]);
+      };
+      const canvasReview = (source, entry) => {
+        const canvas = source?.querySelector?.("bp-paper-canvas");
+        if (!canvas?.pendingInputScope) return null;
+        const { seed, ids, seq } = canvas.pendingInputScope();
+        const reviewed = entry?.source === source && entry.payload?.ops
+          ? entry.payload.ops.map(op => op.id ?? op.block?.id).filter(Boolean) : ids;
+        return { canvas, seed, seq, destination: canvasDestination(source), ids: [...new Set(reviewed)] };
+      };
+      const currentReview = review => {
+        const scope = review.canvas.pendingInputScope();
+        // The timer can publish an unsent head while review is open.
+        // It is still local only if this source and request own that head.
+        const unsent = scope.requestId && mutationQueue.find(entry =>
+          entry.source === conflict.source && !entry.attempted && entry.requestId === scope.requestId);
+        return review.seed === scope.seed && (review.seq === scope.seq || (review.seq == null && unsent)) &&
+          review.destination === canvasDestination(conflict.source) &&
+          conflict.source.querySelector("bp-paper-canvas") === review.canvas &&
+          conflict.documentKey === documentKey && { ...scope, unsent };
+      };
       coordinator._setConflict = (reply, source, sourceDocumentKey, conflictEntry = null) => {
         const dirtyFallbackSource = [...sources].find(([fallbackSource, record]) =>
           record.dirty && fallbackSource.matches?.(".bp-paper-edit-form[phx-change]") &&
@@ -2284,6 +2309,7 @@
             echo.rev === reply?.current_rev && echo.order != null)?.order,
           reply,
           source: conflictSource,
+          canvasReview: canvasReview(conflictSource, entry),
           documentKey: sourceDocumentKey || conflictEntry?.documentKey ||
             mutationQueue[0]?.documentKey || documentKey,
           entry,
@@ -2454,6 +2480,11 @@
             ? conflict.reply.error
             : bpPaperT(main, "This document changed elsewhere. Your edits are still here.");
           const latest = banner.querySelector('[data-action="latest"]');
+          if (conflict.canvasReview) {
+            const ids = conflict.canvasReview.ids.join(", ");
+            banner.querySelector(".bp-conflict-description").textContent += " " +
+              bpPaperT(main, "Use latest discards edits to %{ids} through this click.", { ids });
+          }
           latest.disabled = false;
           latest.setAttribute("aria-disabled", "false");
           latest.title = "";
@@ -2492,15 +2523,21 @@
         if (coordinator._conflictDetachedReferenceDraft()) {
           return false;
         }
-        if (!head || conflict?.currentRev == null || conflict.keepUnavailable) {
+        if (!head || conflict?.currentRev == null || conflict.keepUnavailable ||
+            head !== conflict.entry || head.source !== conflict.source || mutationActive ||
+            bpPaperRevisionIsOlder(conflict.currentRev, conflict.currentOrder, confirmedRevision, confirmedOrder) ||
+            (conflict.canvasReview && !currentReview(conflict.canvasReview))) {
           return false;
         }
         const replacementId = bpPaperRequestId();
         if (!replacementId) return false;
+        const review = conflict.canvasReview;
+        if (review && !review.canvas.identifyOpsRequest(review.seq, replacementId, head.requestId)) return false;
         mutationById.delete(head.requestId);
         head.requestId = replacementId;
         head.ifRev = conflict.currentRev;
         head.reviewRequired = false;
+        head.autoRebases = PAPER_AUTO_REBASE_LIMIT;
         mutationById.set(head.requestId, head);
         confirmedRevision = conflict.currentRev;
         conflict = null;
@@ -2532,16 +2569,40 @@
           !bpPaperRevisionIsOlder(latestRevision, latestOrder, confirmedRevision, confirmedOrder);
         if (chosenBlock && !reloadBoundary && (!latestRevisionIsCurrentOrNewer || !latest.some((echo) =>
           echo.source === chosenSource && echo.apply?.("external-resync") === true))) return false;
+        const review = conflict?.canvasReview;
+        let reviewedEntry = conflict?.entry;
+        let chosenEcho;
+        if (review) {
+          if (!latestRevisionIsCurrentOrNewer || mutationActive || !review.ids.length) return false;
+          const scope = currentReview(review);
+          if (!scope) return false;
+          if (scope.unsent) {
+            reviewedEntry = scope.unsent;
+            // This exact request never reached the transport. Release it
+            // through the same reversible preparation as a refused receipt.
+            review.canvas.acknowledgeOps(scope.seq, false);
+          }
+          const selection = { token: scope.token, discardIds: review.ids };
+          chosenEcho = latest.findLast(echo => echo.source === chosenSource);
+          // Prepare and install before releasing either FIFO. The canvas can
+          // enqueue a new batch synchronously while the refused head is pinned.
+          const installed = reloadBoundary
+            ? bpPaperDiscardPendingSource(chosenSource, selection)
+            : chosenEcho ? chosenEcho.apply("external-resync", selection)
+            : reviewedEntry?.conflictBlocks &&
+              review.canvas.resolveConflictWithServerBlocksV2(reviewedEntry.conflictBlocks, selection);
+          if (!installed) return false;
+        }
         for (let index = mutationQueue.length - 1; index >= 0; index--) {
           const entry = mutationQueue[index];
-          if (entry.source !== chosenSource) continue;
+          if (entry.source !== chosenSource || (review && entry !== reviewedEntry)) continue;
           mutationQueue.splice(index, 1);
           mutationById.delete(entry.requestId);
           coordinator._notifyResult(entry, false, { discarded: true });
           coordinator._resolveWaiters(entry, false);
         }
-        if (reloadBoundary) bpPaperDiscardPendingSource(chosenSource);
-        sources.delete(chosenSource);
+        if (reloadBoundary && !review) bpPaperDiscardPendingSource(chosenSource);
+        if (!review?.canvas.hasPendingChanges()) sources.delete(chosenSource);
         const retainedReloadReply = conflict?.reply;
         const retainedDocumentKey = conflict?.documentKey;
         conflict = null;
@@ -2580,13 +2641,17 @@
           );
           return false;
         }
-        let replacedChosenSource = chosenBlock && !reloadBoundary;
+        let replacedChosenSource = Boolean(review || (chosenBlock && !reloadBoundary));
         if (latestRevision != null && latestRevisionIsCurrentOrNewer) {
           confirmedRevision = latestRevision;
           confirmedOrder = latestOrder ?? confirmedOrder;
           if (!chosenBlock && !reloadBoundary) latest.forEach((echo) => {
-            if (typeof echo.apply !== "function") return;
-            if (echo.apply("external-resync") !== false && echo.source === chosenSource) {
+            if (typeof echo.apply !== "function" || echo === chosenEcho) return;
+            if (echo.source !== chosenSource) {
+              echo.apply("external");
+              return;
+            }
+            if (!review && echo.apply("external-resync") !== false) {
               replacedChosenSource = true;
             }
           });
@@ -2599,7 +2664,10 @@
           }
         }
         if (!chosenBlock) mutationQueue.forEach((entry) => {
-          if (entry.documentKey === documentKey && !blockRevisions.has(entry.source)) entry.ifRev = undefined;
+          if (entry.documentKey !== documentKey || blockRevisions.has(entry.source)) return;
+          if (entry.source !== chosenSource && entry.source?.querySelector?.("bp-paper-canvas")?.pendingInputScope) {
+            entry.ifRev ??= entry.authoredRev;
+          } else entry.ifRev = undefined;
         });
         if (requiresReload) reloadWhenClean = true;
         coordinator._renderConflict();
@@ -3448,7 +3516,7 @@
     toEl.dataset.paperTerminalGuarded = "true";
   }
 
-  function bpPaperDiscardPendingSource(source) {
+  function bpPaperDiscardPendingSource(source, selection) {
     const editor = source?.matches?.("bp-paper-canvas, bp-paper-editor")
       ? source
       : source?.querySelector?.("bp-paper-canvas, bp-paper-editor");
@@ -3456,6 +3524,7 @@
       editor.resolveConflictWithServerBlock(editor.block);
       return true;
     }
+    if (selection) return editor?.resolveConflictWithServerBlocksV2?.(editor.blocks, selection) === true;
     if (typeof editor?.resolveConflictWithServerBlocks === "function") {
       editor.resolveConflictWithServerBlocks(editor.blocks);
       return true;
@@ -3814,11 +3883,12 @@
           wireTagSource(wc);
         }
         customElements.whenDefined("bp-paper-canvas").then(() => {
+          if (this._saveBridgeDestroyed) return;
           const el = this.el.querySelector("bp-paper-canvas");
           if (el) {
             el.acknowledgedSaves = true;
             seedScope(el);
-            seedBlocks(el);
+            if (el !== wc) seedBlocks(el);
             wireWikilinkSource(el);
             wireTagSource(el);
             this._repaintFleet?.();
@@ -4042,12 +4112,14 @@
             });
             entry.mutationEntry = mutation.entry;
           } else {
+            const canvasAtCapture = this.el.querySelector("bp-paper-canvas");
             mutation = bpPaperMutation(this, this.el, "paper-ops", {
               ops: entry.ops,
               ...entry.containerContext,
             }, {
               requestId: entry.requestId,
               reviewRequired: entry.conflictBlocks != null,
+              conflictBlocks: entry.conflictBlocks,
               terminalOnHalt: true,
               // Refused because another session saved first: may this batch
               // ride on the version that session stored? The refusal's echo
@@ -4059,15 +4131,21 @@
                 return wc?.rebaseSafe?.(entry.seq, latest.blocks) === true;
               },
               onResult: (saved, result) => {
-                // The server REFUSED this batch with a lifecycle halt (the
-                // hollow ratchet). It is final, so drop it, and — unless the
-                // author has already typed past it (those edits are on their
-                // way and differ from the refused batch) — put the run back on
-                // the STORED blocks the reply carries, so what the author sees
-                // is what a reload shows. The server's reason rides bp-error;
-                // the halt banner shows it too.
+                const currentCanvas = this.el.querySelector("bp-paper-canvas");
+                if (entry.seed && (entry.seed !== currentCanvas?.pendingInputScope?.().seed ||
+                    currentCanvas !== canvasAtCapture)) {
+                  // Recovery belongs to the detached seed. Never apply a
+                  // late halt, retry or acknowledgment to the replacement.
+                  if (this._opsQueue[0] === entry) this._opsQueue.shift();
+                  this._sendingOps = this._opsFailed = false;
+                  refreshLeasePending();
+                  sendNextOps();
+                  return;
+                }
+                const requestId = entry.mutationEntry?.requestId || entry.requestId;
+                // A halt ends transport only. Retained input still protects the run.
                 if (!saved && result?.rejected === "halted" &&
-                    result?.request_id === entry.requestId) {
+                    result?.request_id === requestId) {
                   this._sendingOps = false;
                   this._opsFailed = false;
                   this._opsReconnectRetryRequested = false;
@@ -4077,9 +4155,8 @@
                   if (entry.seq != null) haltedCanvas?.discardInflightOps?.(entry.seq);
                   const storedRun = (Array.isArray(result.runs) ? result.runs : [])
                     .find((run) => run && this.el.id === `paper-canvas-${run.run_id}`);
-                  if (storedRun && Array.isArray(storedRun.blocks) &&
-                      !this._opsQueue.length && !haltedCanvas?.hasPendingChanges?.()) {
-                    haltedCanvas?.resolveConflictWithServerBlocks?.(storedRun.blocks);
+                  if (storedRun && Array.isArray(storedRun.blocks)) {
+                    haltedCanvas?.applyServerBlocks?.(storedRun.blocks);
                   }
                   this.el.dispatchEvent(new CustomEvent("bp-error", {
                     detail: { code: "paper_ops_halted", error: result.reason || "" },
@@ -4111,14 +4188,18 @@
                 }
                 this._sendingOps = false;
                 if (result?.discarded) {
-                  this._opsQueue = [];
+                  if (this._opsQueue[0] === entry) this._opsQueue.shift();
+                  // Pre-V2 hosts can have multiple unsent batches for the
+                  // reviewed IDs. Fence the click by their queue membership.
+                  if (!canvasAtCapture?.pendingInputScope) {
+                    const reviewed = new Set(entry.ops.map(op => op.id ?? op.block?.id));
+                    this._opsQueue = this._opsQueue.filter(queued =>
+                      !queued.ops?.every(op => reviewed.has(op.id ?? op.block?.id)));
+                  }
                   this._opsFailed = false;
                   this._opsReconnectRetryRequested = false;
                   refreshLeasePending();
-                  if (entry.conflictBlocks) {
-                    this.el.querySelector("bp-paper-canvas")
-                      ?.resolveConflictWithServerBlocks?.(entry.conflictBlocks);
-                  }
+                  sendNextOps();
                   return;
                 }
                 if (saved && this._opsQueue[0] === entry) {
@@ -4135,7 +4216,13 @@
                 if (entry.seq != null &&
                     typeof canvas?.acknowledgeOps === "function") {
                   try {
-                    canvas.acknowledgeOps(entry.seq, saved);
+                    const refused = result?.local_overlap === true ||
+                      (result?.saved === false && result.request_id === requestId);
+                    // A mismatched or absent reply grants no permission to
+                    // discard. Older canvases use false for any failed send.
+                    if (saved || refused || !canvas.pendingInputScope) {
+                      canvas.acknowledgeOps(entry.seq, saved);
+                    }
                   } catch (error) {
                     acknowledgementError = error;
                   }
@@ -4205,6 +4292,7 @@
           const entry = {
             ops: e.detail.ops,
             seq: e.detail.seq,
+            seed: e.target.pendingInputScope?.().seed,
             boundaryLeasePending,
             conflictBlocks: e.detail.conflictBlocks || null,
             containerContext: containerContext.wire,
@@ -4360,7 +4448,10 @@
             if (payload.rev != null && Array.isArray(run.blocks)) {
               this._latestServerRun = { rev: payload.rev, blocks: run.blocks };
             }
-            const apply = (mode) => {
+            const seed = wc.pendingInputScope?.().seed;
+            const apply = (mode, selection) => {
+              if (this._saveBridgeDestroyed || wc !== this.el.querySelector("bp-paper-canvas") ||
+                  wc.pendingInputScope?.().seed !== seed) return false;
               const active = this._opsQueue.find((entry) =>
                 entry.mutationEntry?.requestId === payload.request_id);
               if (active?.seq != null && payload.request_id) {
@@ -4368,7 +4459,9 @@
                   active.requestId = payload.request_id;
                 }
               }
-              if (mode === "external-resync" &&
+              if (selection) {
+                if (!wc.resolveConflictWithServerBlocksV2(run.blocks, selection)) return false;
+              } else if (mode === "external-resync" &&
                   typeof wc.resolveConflictWithServerBlocks === "function") {
                 wc.resolveConflictWithServerBlocks(run.blocks);
               } else {
@@ -4395,6 +4488,7 @@
                   this.el[PAPER_CANVAS_LEASE_OVERFLOW] = true;
                 }
               }
+              return true;
             };
             this._exitCoordinator?.observeRevision({
               rev: payload.rev,

@@ -1,4 +1,4 @@
-# `<bp-paper-editor>` and `<bp-paper-canvas>` — Embed Contract (v1.23.0)
+# `<bp-paper-editor>` and `<bp-paper-canvas>` — Embed Contract (v1.24.0)
 
 The normative spec of the editor's host seam. `<bp-paper-editor>` and
 `<bp-paper-canvas>` are framework-neutral custom elements: any host (the LiveView
@@ -6,7 +6,7 @@ hook, a React `useEffect`, plain JS) drives them through exactly the surfaces
 below. This documents what `src/index.js` and `src/canvas/index.js` implement;
 `src/contract.js` pins the version.
 
-`BpPaperEditor.CONTRACT_VERSION === "1.23.0"` (also exported as `CONTRACT_VERSION`).
+`BpPaperEditor.CONTRACT_VERSION === "1.24.0"` (also exported as `CONTRACT_VERSION`).
 Build identity, the Surface index of every name below, a dated census of what each
 host uses, and the reach-ins hosts still make are at the end.
 
@@ -14,6 +14,8 @@ host uses, and the reach-ins hosts still make are at the end.
 unchanged from 1.0.0. 1.2.0 adds the canvas's toolbar commands, `state()` and
 `bp-selection-change`. 1.3.0 adds the canvas's `format-bubble` attribute and
 `bp-canvas-link-request`. 1.4.0 adds the `mediaPicker` host callback. 1.5.0 adds the `editBlockObject` host callback. 1.6.0 adds the `insertInline` toolbar command. 1.7.0 adds the `wikilink` toolbar mark (a declared `internalLink`) and `state().wikilink`. 1.8.0 adds comment ranges. 1.9.0 adds `subtitle` and `badge` to `linkPreviewSource` and Remove on the link card. 1.10.0 adds the `undo`/`redo` toolbar commands and `bp-canvas-history`. 1.11.0 adds the `block-cards` attribute. 1.12.0 extends it to declared object blocks and adds `selectBlock(id)`. 1.13.0 adds the `data-field-caps` attribute. 1.14.0 makes `block-cards` draw the link card as Sanity's annotation pill. 1.15.0 adds the `liveRemote` property, `bp-canvas-remote-held` and `bp-canvas-wikilink-click`; for every host, a bare Escape is no longer default-prevented, and the flush, pending and apply methods read typing the DOM holds but ProseMirror has not read yet. 1.16.0 adds the `mention-trigger` attribute, closes an unmatched picker on Enter, and themes the picker with `--paper-picker-*`. 1.17.0 adds the `wikilinkResolve` callback and `refreshWikilinks()` (a document link's live title), lets `linkPreviewSource` answer `{ missing: true }` (marked by `data-missing`), links a typed `[[Title]]` that `wikilinkSource` knows, leaves Mod+Enter to the host, and keeps the picker's footer on one line. 1.18.0 links a pasted `[[Title]]` too. 1.19.0 links `[[Title|words]]` as an alias pick, typed, pasted or picked from the `[[` menu. 1.20.0 adds the `flushKeepsSource` property (a source-mode flush commits the Markdown and keeps source mode open; a server apply reaches a source textarea with no unsaved text) and the `sourceMode` getter; for every host, a block whose kind changes into one it cannot be turned into is sent as a remove and an insert. 1.21.0 adds the `CONTRACT_VERSION`, `EDITOR_VERSION` and `BUILD_SHA` statics on both elements (Build identity), and declares what hosts already used: the editor's modes and members, the canvas's host attributes, rebase and resume-focus methods, paint holes, the DOM a host reads, and the pieces a host supplies. 1.22.0 adds `focusSelection()` on both elements, so hosts stop focusing `[contenteditable]` or `.ProseMirror` inside them, and each host's use is checked against its profile (Host profiles). 1.23.0 adds the canvas's `toMarkdown()` (Markdown export).
+
+1.24.0 adds seed-bound recovery and scoped conflict resolution on the canvas.
 
 ## The element
 
@@ -300,6 +302,7 @@ All events are `bubbles: true, composed: true`. Detail shapes:
 |---|---|---|
 | `bp-ready` | once, after a successful mount (not on mount failure). A note's paint hole that mounts later sends its own from inside the canvas (Paint holes) | `{ blockCount }`; `null` from a paint hole |
 | `bp-canvas-ops` | on debounced edit (300ms), at an IME compositionend, or a flush/resend (`pagehide` flushes); while an IME composes, only the composing run is held back | `{ ops, seq?, conflictBlocks? }` |
+| `bp-error` | pending input could not be projected. Recovery keeps the raw values | `{ code: "pending_input_projection", error }` |
 | `bp-noop` | an emit whose edits diff to zero ops | none |
 | `bp-canvas-open-link` | the hover card's Open, **cancelable** | `{ kind: "link"\|"wikilink", href, target, docId, alias }` (each `string \| null`) |
 | `bp-canvas-mount-failed` | the run could not be painted | `{ stage: "create"\|"seed", message, blockIds }` |
@@ -372,10 +375,12 @@ on `applyServerBlocks` echoes to advance its baseline.
 |---|---|---|
 | `applyServerBlocks(blocks, echoMeta?)` | apply confirmed server blocks. Deferred while the author is focused or composing (with `liveRemote`, applied block by block instead: Live remote blocks); with `flushKeepsSource`, in source mode deferred only while the textarea holds unsaved text, otherwise the textarea shows the change: only the blocks it touched are rewritten (the writer's own Markdown stays as typed elsewhere), each end of the selection moves with its block by id (through a change to that block: before it stays, after it moves with the text, inside it goes to the change's end; in a deleted block, to the end of the nearest block a typed letter only lengthens, looking back first; in blank lines above the first block it stays; in blank lines after a block, it stays in them as they travel with that block; never between the halves of a surrogate pair). The writer's blank lines above the first block always stay; those after the last block always travel with it, plus one blank line when a block now follows; those after any other block travel with it when they hold a blank line, when the next block is kept and still its neighbour, or when it ends the text, a selection is kept only while it holds the same text and otherwise collapses where its end went, and the textarea's native undo history is reset (1.20.0); recognised as the canvas's own echo when it matches the in-flight or acknowledged snapshot. Reads unread DOM typing first. `echoMeta`: `{ mode?: "own"\|"own-stale", requestId? }` | nothing |
 | `applyServerBlocksIfIdle(blocks)` | apply now only if nothing is focused, composing, in source mode or pending. Throws `TypeError` on a non-array when it would apply | `true` when applied |
-| `resolveConflictWithServerBlocks(blocks)` | the user's "use latest": drop pending and in-flight state and take `blocks` | nothing |
+| `resolveConflictWithServerBlocks(blocks)` | accept the entire current run, including local-only IDs, and take `blocks` | nothing |
 | `flushPendingChanges()` | commit node-view inputs, unread DOM typing and any debounced edit, or the text committed around an open IME composition, now. In source mode it parses the Markdown, sends the change and leaves source mode; with `flushKeepsSource` source mode stays open with the textarea, its caret, selection and native undo untouched, and a block keeps its id across flushes, including a block first typed in source mode (1.20.0). A block whose kind changes into one it cannot be turned into (a paragraph an open fence makes code) is removed and inserted, not patched | `true` when it emitted a batch |
-| `hasPendingChanges()` | reads unread DOM typing first; then debounced, in-flight, queued, an open IME composition, unsaved source text or a pending note | boolean |
-| `recoverySnapshot()` | the live document for a reconnect halt | `{ mode: "rich"\|"markdown", blocks?, raw_source?, raw_editor_document?, serialization_error? }` |
+| `hasPendingChanges()` | pure probe of the **current seed only**. Reports pending, held, unread or sent input. Parked drafts, a queued remote and released refusals alone are clean | boolean |
+| `pendingInputScope()` | read the current seed, parked seed handles, affected IDs, a fresh choice token and optional active receipt | `{ seed, parkedSeeds, ids, token, seq?, requestId? }` |
+| `resolveConflictWithServerBlocksV2(blocks, { discardIds, token })` | accept only the reviewed IDs through the click, then reproject and flush survivors | boolean |
+| `recoverySnapshot({ seed }?)` | the live document or a parked draft by handle. Unknown handles return null | `{ mode: "rich"\|"markdown", blocks?, raw_input?, raw_source?, raw_editor_document?, serialization_error? }` |
 | `focusBlock(id)` | place the caret in the top-level block `id`; an id not yet in the run is retried on the next external apply within 5s | `true` when placed |
 | `selectBlock(id)` | select the top-level image or object block `id` as a click on its card does (1.12.0); text typed onto a selected card on a `block-cards` canvas is dropped, Backspace/Delete still remove it | `true` when selected |
 | `refreshWikilinks()` | ask `wikilinkResolve` again for every document link, after a rename or a delete (1.17.0) | nothing |
@@ -388,10 +393,34 @@ on `applyServerBlocks` echoes to advance its baseline.
 | `sourceMode` (getter) | whether the Markdown source textarea owns input (1.20.0) | boolean |
 
 Unread DOM typing: when a keystroke and a focus change fall in one task,
-ProseMirror's blur leaves the DOM change unread for 20 ms. `flushPendingChanges`,
-`hasPendingChanges` and `applyServerBlocks` read it first (1.15.0), so a flush
+ProseMirror's blur can leave the DOM change unread for 20 ms. `flushPendingChanges`
+and `applyServerBlocks` capture it first, so a flush
 saves it and a server apply cannot overwrite it. Hosts no longer reach into
 `view.domObserver`.
+
+### Pending input (1.24.0)
+
+Each assignment to `blocks` after mount starts a fresh seed, including when
+IDs repeat. Bind the seed to a single destination. Drain and await saves or
+capture recovery under the old destination before reassigning or unmounting.
+Undrained input is parked on the element. Keep the old seed handle to read it.
+Use `applyServerBlocks` for updates within that session. Halt uses plain apply.
+
+At review, record the destination, source, revision and IDs from the refused
+ops or the scope. Show which IDs will be discarded, including later edits to
+them through the click. At click recheck authority, capture input, then take
+the token from a fresh scope. Use V2 on the chosen canvas and ordinary apply
+elsewhere. Empty or missing IDs, a stale or missing token, unresolved saves
+and failed preparation return false. Renew review on changed authority.
+Keep mine rekeys the refused head once at the reviewed revision.
+
+Flush delivers committed net edits. Coalescing, true revert, explicit discard
+or confirmed recovery transfer ends the obligation. Flush before a planned
+lock. Revocation closes dispatch immediately, retains work and accepts matching
+receipts. Re-enabling automatically flushes. A released refusal remains
+recoverable and blocks replacement until retry or choice. A host owns that
+warning. `bp-flush-node` projects captured values only. It never sends a batch.
+The probe compares unread text without draining observers or touching focus.
 
 ### Markdown export (1.23.0)
 
@@ -613,48 +642,72 @@ acknowledges. If that read fails the save still stands: `result.rev` is the
 fence. Any other refusal discards the batch. The edit stays on screen and goes
 out with the next batch.
 
+Before a document or field switch, flush, await the reply and probe again.
+Drain before disconnecting the listener or assigning the next document.
+An interrupted switch leaves the old seed available for recovery. A listener
+checks the seed and request after each await so a stale response cannot write
+to the new destination. Later typing on the same request remains valid.
+
 <!-- http-host:begin -->
 ```js
 function connectCanvasOverHttp(canvas, { opsUrl, readUrl, readBlocks, rev, headers = {}, onError = () => {} }) {
   let ifRev = rev;
   let requests = 0;
+  const { seed } = canvas.pendingInputScope();
+  let connected = true;
   canvas.acknowledgedSaves = true;
   const send = (url, init = {}) =>
     fetch(url, { credentials: "same-origin", ...init, headers: { "content-type": "application/json", ...headers } });
   const post = (ops) => send(opsUrl, { method: "POST", body: JSON.stringify({ ops, ifRev }) });
-  const read = async () => {
+  const read = async (current) => {
     const res = await send(readUrl).catch(() => null);
-    return res && res.ok ? (await res.json()).result : null;
+    return current() && res?.ok ? (await res.json()).result : null;
   };
 
   const onOps = async (event) => {
     const { ops, seq } = event.detail;
     const requestId = `http-${++requests}`;
-    canvas.identifyOpsRequest(seq, requestId);
+    if (!connected || canvas.pendingInputScope().seed !== seed ||
+        !canvas.identifyOpsRequest(seq, requestId)) return;
+    const current = () => {
+      const active = canvas.pendingInputScope();
+      return connected && active.seed === seed && active.seq === seq && active.requestId === requestId;
+    };
     try {
       let res = await post(ops);
+      if (!current()) return;
       for (let tries = 0; res.status === 412 && tries < 3; tries++) {
-        ifRev = (await res.json()).error.details.actual; // another writer moved it: fence on their rev
+        const actual = (await res.json()).error.details.actual;
+        if (!current()) return;
+        ifRev = actual;
         res = await post(ops); // still in flight, so resend the same batch
+        if (!current()) return;
       }
       if (!res.ok) throw new Error(`ops refused: ${res.status}`);
-      ifRev = (await res.json()).result.rev;
+      const savedRev = (await res.json()).result.rev;
+      if (!current()) return;
+      ifRev = savedRev;
     } catch (error) {
+      if (!current()) return;
       canvas.discardInflightOps(seq); // the edit stays on screen and goes out with the next batch
       onError(error);
       return;
     }
     // The saved document is the canvas's own echo. Read it before acknowledging,
     // so no newer edit can race the read.
-    const doc = await read();
+    const doc = await read(current);
+    if (!current()) return;
     if (doc) {
       ifRev = doc._rev;
       canvas.applyServerBlocks(readBlocks(doc), { mode: "own", requestId });
     }
-    canvas.acknowledgeOps(seq, true);
+    if (current()) canvas.acknowledgeOps(seq, true);
   };
   canvas.addEventListener("bp-canvas-ops", onOps);
-  return () => canvas.removeEventListener("bp-canvas-ops", onOps);
+  return () => {
+    connected = false;
+    canvas.removeEventListener("bp-canvas-ops", onOps);
+  };
 }
 ```
 <!-- http-host:end -->
@@ -724,7 +777,7 @@ Both element classes carry three statics:
 
 | Static | Value |
 |---|---|
-| `CONTRACT_VERSION` | this document's version, `"1.23.0"`. `<bp-paper-editor>` had it before 1.21.0 |
+| `CONTRACT_VERSION` | this document's version, `"1.24.0"`. `<bp-paper-editor>` had it before 1.21.0 |
 | `EDITOR_VERSION` | since 1.21.0: the npm package version, `package.json`'s `version` (today `"0.1.0-alpha.2"`). It is not bumped per contract release |
 | `BUILD_SHA` | since 1.21.0: 12 hex of the sha-256 over esbuild's version and every input file of the bundle. The same source builds the same bytes and sha; a change to a test leaves it alone. Build options are not hashed: `npm run build` and `npm run build:dev` give the same sha and different bytes. `null` where `src/contract.js` runs unbuilt (plain Node, `dist/contract.js`) |
 
@@ -802,7 +855,7 @@ element classes).
 | Kind | On | Names |
 |---|---|---|
 | static | both | `BUILD_SHA`, `CONTRACT_VERSION`, `EDITOR_VERSION` |
-| member | canvas | `acknowledgedSaves`, `acknowledgeOps`, `applyServerBlocks`, `applyServerBlocksIfIdle`, `blocks`, `can`, `captureResumeFocus`, `commentRanges`, `commentsInSelection`, `discardInflightOps`, `editBlockObject`, `findClear`, `findNext`, `findPrev`, `findSet`, `findState`, `flushKeepsSource`, `flushPendingChanges`, `focusBlock`, `focusFirstBodyBlock`, `focusSelection`, `hasPendingChanges`, `identifyOpsRequest`, `insertBlock`, `insertInline`, `linkPreviewSource`, `liveRemote`, `localEditsRebaseSafe`, `mediaPicker`, `mediaUploader`, `rebaseSafe`, `recoverySnapshot`, `redo`, `refreshWikilinks`, `replaceAll`, `replaceCurrent`, `resendPendingOps`, `resolveConflictWithServerBlocks`, `restoreResumeFocus`, `run`, `selectBlock`, `setBlockStyle`, `setCommentRanges`, `setRemoteSelections`, `sourceMode`, `state`, `tagSource`, `toMarkdown`, `toggleList`, `toggleMark`, `toggleSourceMode`, `undo`, `wikilinkResolve`, `wikilinkSource` |
+| member | canvas | `acknowledgedSaves`, `acknowledgeOps`, `applyServerBlocks`, `applyServerBlocksIfIdle`, `blocks`, `can`, `captureResumeFocus`, `commentRanges`, `commentsInSelection`, `discardInflightOps`, `editBlockObject`, `findClear`, `findNext`, `findPrev`, `findSet`, `findState`, `flushKeepsSource`, `flushPendingChanges`, `focusBlock`, `focusFirstBodyBlock`, `focusSelection`, `hasPendingChanges`, `identifyOpsRequest`, `insertBlock`, `insertInline`, `linkPreviewSource`, `liveRemote`, `localEditsRebaseSafe`, `mediaPicker`, `mediaUploader`, `pendingInputScope`, `rebaseSafe`, `recoverySnapshot`, `redo`, `refreshWikilinks`, `replaceAll`, `replaceCurrent`, `resendPendingOps`, `resolveConflictWithServerBlocks`, `resolveConflictWithServerBlocksV2`, `restoreResumeFocus`, `run`, `selectBlock`, `setBlockStyle`, `setCommentRanges`, `setRemoteSelections`, `sourceMode`, `state`, `tagSource`, `toMarkdown`, `toggleList`, `toggleMark`, `toggleSourceMode`, `undo`, `wikilinkResolve`, `wikilinkSource` |
 | tag | canvas | `bp-paper-canvas` |
 | tag | editor | `bp-paper-editor` |
 | tag | picker | `bp-media-picker`, `bp-reference-picker` |
@@ -814,7 +867,7 @@ element classes).
 | attribute | editor | `data-block`, `data-editor-mode`, `editable` |
 | ancestor attribute | canvas | `data-bp-theme`, `data-expected-fields`, `data-field-name`, `data-paper-container-kind`, `data-paper-doc-key`, `data-paper-masters`, `data-paper-palette`, `data-server-insert`, `data-strings`, `data-theme` |
 | DOM attribute | canvas | `alias`, `data-bp-fleet-body`, `data-bp-fleet-id`, `data-bp-id`, `data-bp-role`, `data-comment-id`, `data-media-picker`, `data-missing`, `data-mount-failed`, `data-wikilink`, `docid`, `target` |
-| event | canvas | `bp-canvas-comment-click`, `bp-canvas-comment-ranges`, `bp-canvas-history`, `bp-canvas-link-request`, `bp-canvas-mount-failed`, `bp-canvas-node-failed`, `bp-canvas-open-link`, `bp-canvas-ops`, `bp-canvas-remote-held`, `bp-canvas-selection`, `bp-canvas-wikilink-click`, `bp-master-insert`, `bp-noop`, `bp-ready`, `bp-save-master`, `bp-selection-change`, `bp-server-insert` |
+| event | canvas | `bp-canvas-comment-click`, `bp-canvas-comment-ranges`, `bp-canvas-history`, `bp-canvas-link-request`, `bp-canvas-mount-failed`, `bp-canvas-node-failed`, `bp-canvas-open-link`, `bp-canvas-ops`, `bp-canvas-remote-held`, `bp-canvas-selection`, `bp-canvas-wikilink-click`, `bp-error`, `bp-master-insert`, `bp-noop`, `bp-ready`, `bp-save-master`, `bp-selection-change`, `bp-server-insert` |
 | event | editor | `bp-error`, `bp-local-change`, `bp-noop`, `bp-op`, `bp-ready`, `bp-slash-insert` |
 | inbound event | canvas | `bp-change`, `bp-fleet-paint` |
 | global | window | `BarkparkPaperMermaid`, `BP_PAPER_EDITOR_NO_INJECT` |
@@ -831,7 +884,7 @@ section.
 
 | Host | Members and statics | Attributes | Events | Other |
 |---|---|---|---|---|
-| Studio (`bp-paper-editor-hooks.js`, `paper_editor.ex`, `field_inputs.ex`, `root.html.heex`) | canvas: `blocks`, `acknowledgedSaves`, `mediaUploader`, `wikilinkSource`, `tagSource`, `acknowledgeOps`, `identifyOpsRequest`, `discardInflightOps(seq, {reason})`, `resolveConflictWithServerBlocks`, `hasPendingChanges`, `rebaseSafe`, `localEditsRebaseSafe`, `captureResumeFocus`, `restoreResumeFocus`, `applyServerBlocks`, `focusBlock`, `setRemoteSelections`, `recoverySnapshot`, `flushPendingChanges`; editor: `block`, `flushPendingChanges`, `hasPendingChanges`, `resolveConflictWithServerBlock`, `applyTableProjection`, `trackTableMutation`, `tableMutationResult`, `waitForTableSettlement`, `wikilinkSource`, `tagSource` | canvas: `data-dataset`, `data-token`, `data-scope-prefix`, `data-picker-browse`, `data-media-strings`, `data-reference-strings`, `data-locked-tail`, `data-constraints`, `data-vocabulary`; ancestors: `data-server-insert`, `data-strings`, `data-paper-container-kind`, `data-paper-doc-key`, `data-expected-fields`, `data-paper-masters`, `data-field-name`, `data-theme`, `data-bp-theme`; editor: `data-block`, `data-editor-mode` | listens: `bp-op`, `bp-local-change`, `bp-noop`, `bp-canvas-ops`, `bp-slash-insert`, `bp-save-master`, `bp-master-insert`, `bp-server-insert`, `bp-canvas-selection`, `bp-canvas-open-link`, `bp-ready`, `bp-error`; dispatches `bp-fleet-paint` | `.bp-paper-editor`, `.bp-paper-edit-field`; `BP_PAPER_EDITOR_NO_INJECT`, `BarkparkPaperMermaid`; upstream tokens |
+| Studio (`bp-paper-editor-hooks.js`, `paper_editor.ex`, `field_inputs.ex`, `root.html.heex`) | canvas: `blocks`, `acknowledgedSaves`, `mediaUploader`, `wikilinkSource`, `tagSource`, `acknowledgeOps`, `identifyOpsRequest`, `discardInflightOps(seq, {reason})`, `resolveConflictWithServerBlocks`, `resolveConflictWithServerBlocksV2`, `pendingInputScope`, `hasPendingChanges`, `rebaseSafe`, `localEditsRebaseSafe`, `captureResumeFocus`, `restoreResumeFocus`, `applyServerBlocks`, `focusBlock`, `setRemoteSelections`, `recoverySnapshot`, `flushPendingChanges`; editor: `block`, `flushPendingChanges`, `hasPendingChanges`, `resolveConflictWithServerBlock`, `applyTableProjection`, `trackTableMutation`, `tableMutationResult`, `waitForTableSettlement`, `wikilinkSource`, `tagSource` | canvas: `data-dataset`, `data-token`, `data-scope-prefix`, `data-picker-browse`, `data-media-strings`, `data-reference-strings`, `data-locked-tail`, `data-constraints`, `data-vocabulary`; ancestors: `data-server-insert`, `data-strings`, `data-paper-container-kind`, `data-paper-doc-key`, `data-expected-fields`, `data-paper-masters`, `data-field-name`, `data-theme`, `data-bp-theme`; editor: `data-block`, `data-editor-mode` | listens: `bp-op`, `bp-local-change`, `bp-noop`, `bp-canvas-ops`, `bp-slash-insert`, `bp-save-master`, `bp-master-insert`, `bp-server-insert`, `bp-canvas-selection`, `bp-canvas-open-link`, `bp-ready`, `bp-error`; dispatches `bp-fleet-paint` | `.bp-paper-editor`, `.bp-paper-edit-field`; `BP_PAPER_EDITOR_NO_INJECT`, `BarkparkPaperMermaid`; upstream tokens |
 | Reader edit mode (`bulldocs.html.heex`, `bulldocs_live.ex`) | as Studio (same hooks) | as Studio, plus `data-paper-palette` on `<main>` | as Studio | its own `BarkparkPaperMermaid`; `--tok-reading-font`, `--dur-1` |
 | web/ | editor: `block` | editor: `editable="false"`; `data-theme`, `data-bp-theme` | — | the self-inject path; `--dur-1`, `--font-mono` |
 | Barkdown | canvas: `blocks`, `acknowledgedSaves`, `acknowledgeOps`, `applyServerBlocks`, `applyServerBlocksIfIdle`, `discardInflightOps`, `resendPendingOps`, `resolveConflictWithServerBlocks`, `hasPendingChanges`, `flushPendingChanges`, `recoverySnapshot`, `findSet`, `findNext`, `findPrev`, `findState`, `findClear`, `replaceCurrent`, `replaceAll`, `wikilinkSource`, `tagSource`, `linkPreviewSource`, `mediaUploader` | `editable`; `data-theme` on the canvas | `bp-canvas-ops`, `bp-canvas-open-link` | `BP_PAPER_EDITOR_NO_INJECT`; 23 upstream `--tok-*` |

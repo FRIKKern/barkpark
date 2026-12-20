@@ -122,3 +122,17 @@ export {
   window, undoDepth, markdownToBlocks, paragraph, clone, sorted, replay, mount, liveIds,
   liveTexts, watchValueWrites,
 };
+
+// A range decoration invalidates PM's matching suffix on removal even for
+// blocks whose data did not change. This forces a real view destruction.
+import { Decoration, DecorationSet } from "@tiptap/pm/view";
+export function decorateLastUntilRemoval(canvas) {
+  canvas._editor.view.setProps({
+    decorations({ doc }) {
+      if (doc.childCount !== 3) return null;
+      return DecorationSet.create(doc, [
+        Decoration.node(doc.content.size - doc.lastChild.nodeSize, doc.content.size, { class: "under-review" }),
+      ]);
+    },
+  });
+}

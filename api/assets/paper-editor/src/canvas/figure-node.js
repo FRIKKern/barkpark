@@ -1,3 +1,4 @@
+import { captureAttrs, draftNode, projectInput } from "./pending-control.js";
 // figure-node.js — the SERVER-PAINTED read-only-child + editable-caption ATOM.
 //
 // Brings the generic `figure` block INTO the continuous canvas as a ProseMirror
@@ -34,9 +35,8 @@
 //
 // The caption <input> is INVISIBLE to ProseMirror (stopEvent / ignoreMutation), so a
 // keystroke never becomes a PM transaction (no caret jump, no doc split). On `input`
-// (debounced DEBOUNCE_MS) the view writes the new caption back to the node's
-// `caption` attr via setNodeMarkup → onUpdate → run-convert emits ONE
-// patch-block{caption}. Empty → null (byte-fidelity, mirrors diagram): an empty
+// the canvas captures the caption by ID and later projects it into the same
+// figure. Empty → null (byte-fidelity, mirrors diagram): an empty
 // caption round-trips as ABSENT and the resting-chrome gate hides its ghost input.
 //
 // ACCEPTED divergence (same class as diagram's caption): the editor shows the RAW
@@ -51,7 +51,7 @@
 // never this NodeView) without a browser.
 
 import { Node, mergeAttributes } from "@tiptap/core";
-import { DEBOUNCE_MS, configControlHidden } from "../contract.js";
+import { configControlHidden } from "../contract.js";
 import { wireAtomAccessibility, readerPaintClass } from "./embed-node.js";
 import { t } from "../i18n.js";
 
@@ -256,6 +256,7 @@ export const Figure = Node.create({
       };
 
       const paint = (n) => {
+        n = draftNode(editor, n);
         const caption = (n.attrs && n.attrs.caption) || "";
         if (captionInput.value !== caption) captionInput.value = caption;
         captionInput.readOnly = !editor.isEditable;
@@ -301,43 +302,8 @@ export const Figure = Node.create({
         getPos,
       });
 
-      // Debounced write-back of the caption to the node attr. setNodeMarkup changes
-      // ONLY the attr (the node stays the same atom in the same place), so onUpdate →
-      // run-convert emits ONE patch-block{caption}. The child is NEVER touched.
-      let writeTimer = null;
-      const commitCaptionWrite = () => {
-        if (typeof getPos !== "function") return;
-        const pos = getPos();
-        if (pos == null) return;
-        const cur = editor.state.doc.nodeAt(pos);
-        if (!cur) return;
-        // Empty string → null so an absent caption round-trips as ABSENT (the
-        // canonical compare treats ""/null/absent equal → a no-op edit emits nothing).
-        const raw = captionInput.value;
-        const nextCaption = raw === "" ? null : raw;
-        if ((cur.attrs.caption || null) === nextCaption) return;
-        editor
-          .chain()
-          .command(({ tr }) => {
-            tr.setNodeMarkup(pos, undefined, { ...cur.attrs, caption: nextCaption });
-            return true;
-          })
-          .run();
-      };
-      const scheduleWrite = () => {
-        if (!editor.isEditable) return;
-        if (writeTimer) clearTimeout(writeTimer);
-        writeTimer = setTimeout(() => {
-          writeTimer = null;
-          commitCaptionWrite();
-        }, DEBOUNCE_MS);
-      };
-      const flushCaptionWrite = () => {
-        if (!writeTimer) return;
-        clearTimeout(writeTimer);
-        writeTimer = null;
-        commitCaptionWrite();
-      };
+      const scheduleWrite = () => captureAttrs(editor, getPos, { caption: captionInput.value || null });
+      const flushCaptionWrite = () => projectInput(editor);
 
       captionInput.addEventListener("input", scheduleWrite);
       // Keep the resting-chrome gate in step as the caption is typed / cleared.
@@ -368,7 +334,6 @@ export const Figure = Node.create({
         ignoreMutation: () => true,
 
         destroy: () => {
-          if (writeTimer) clearTimeout(writeTimer);
           dom.removeEventListener("bp-flush-node", flushCaptionWrite);
           captionInput.removeEventListener("input", scheduleWrite);
           captionInput.removeEventListener("input", syncChrome);
