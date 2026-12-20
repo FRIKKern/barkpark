@@ -307,13 +307,18 @@ export const Code = Node.create({
         langInput.style.display = hide ? "none" : "";
       };
 
-      let writeTimer = null; // pending debounced attr write (declared before paint, which guards on it)
+      let pendingWrite = null;
+      const cancelWrite = () => {
+        if (!pendingWrite) return;
+        clearTimeout(pendingWrite.timer);
+        pendingWrite = null;
+      };
       const paint = (n) => {
         const value = (n.attrs && n.attrs.value) || "";
         const lang = (n.attrs && n.attrs.lang) || "";
         // While a local edit is still inside its debounce, an incoming repaint (own-echo,
         // sibling save, node re-render) must not clobber the textarea with the stale attr.
-        if (area.value !== value && !writeTimer) area.value = value;
+        if (area.value !== value && !pendingWrite) area.value = value;
         syncRows();
         if (langInput.value !== lang) langInput.value = lang;
         const readerLang = lang.trim();
@@ -364,12 +369,12 @@ export const Code = Node.create({
       // → run-convert emits a single patch-block carrying the changed field(s). The
       // debounce mirrors the editor's DEBOUNCE_MS so a burst of keystrokes coalesces
       // into one attr write (and thus one op batch).
-      const commitNow = () => {
+      const commitNow = (blockId) => {
         if (typeof getPos !== "function") return;
         const pos = getPos();
         if (pos == null) return;
         const cur = editor.state.doc.nodeAt(pos);
-        if (!cur) return;
+        if (cur?.type.name !== BP_CODE_NODE_NAME || cur.attrs.bpId !== blockId) return;
         const nextValue = area.value;
         // lang: empty string → null so an absent language round-trips as ABSENT
         // (put_if_present drops "" / nil on persist).
@@ -390,24 +395,21 @@ export const Code = Node.create({
           })
           .run();
       };
+      const flushPending = () => {
+        if (!pendingWrite) return;
+        const { blockId } = pendingWrite;
+        cancelWrite();
+        commitNow(blockId);
+      };
       const scheduleWrite = () => {
         if (!editor.isEditable) return;
-        if (writeTimer) clearTimeout(writeTimer);
-        writeTimer = setTimeout(() => {
-          writeTimer = null;
-          commitNow();
-        }, DEBOUNCE_MS);
+        cancelWrite();
+        pendingWrite = { blockId: node.attrs.bpId, timer: setTimeout(flushPending, DEBOUNCE_MS) };
       };
       const onAreaInput = () => {
         syncRows();
         paintHighlight();
         scheduleWrite();
-      };
-      const flushPending = () => {
-        if (!writeTimer) return;
-        clearTimeout(writeTimer);
-        writeTimer = null;
-        commitNow();
       };
 
       // Keyboard exits (Notion parity): ArrowDown on the last line / ArrowUp on the first line
@@ -480,6 +482,15 @@ export const Code = Node.create({
         // false for a different node type so PM rebuilds the view.
         update: (updated) => {
           if (updated.type.name !== BP_CODE_NODE_NAME) return false;
+          // ProseMirror can reuse this control for a different block. On "Use latest"
+          // only a change to this block's code or language supersedes its input.
+          if (pendingWrite) {
+            const changed = node.attrs.value !== updated.attrs.value || node.attrs.lang !== updated.attrs.lang;
+            if (pendingWrite.blockId !== updated.attrs.bpId || (changed && editor.storage.bpCode.resolvingConflict)) {
+              cancelWrite();
+            }
+          }
+          node = updated;
           paint(updated);
           return true;
         },
@@ -496,7 +507,7 @@ export const Code = Node.create({
         ignoreMutation: () => true,
 
         destroy: () => {
-          if (writeTimer) clearTimeout(writeTimer);
+          cancelWrite();
           area.removeEventListener("keydown", onAreaKey);
           area.removeEventListener("input", onAreaInput);
           langInput.removeEventListener("input", scheduleWrite);

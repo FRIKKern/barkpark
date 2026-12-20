@@ -418,10 +418,13 @@ export function hasPendingChanges() {
     const next = Array.isArray(blocks) ? blocks : [];
     this._blocks = deepCloneBlocks(next);
     if (!this._editor) return;
+    const code = this._editor.storage.bpCode;
     this._programmaticApply = true;
+    code.resolvingConflict = true;
     try {
       this._applyExternalContent(next);
     } finally {
+      code.resolvingConflict = false;
       this._programmaticApply = false;
     }
   }
