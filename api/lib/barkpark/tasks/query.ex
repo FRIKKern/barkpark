@@ -843,9 +843,8 @@ defmodule Barkpark.Tasks.Query do
     end
   end
 
-  # Scoped, filtered task Documents for an aggregate — reuses the EXACT same
-  # `Scope.scope_to_workspace/3` + `maybe_filter_*` composables as
-  # `docs_for_query/2` so the tenancy boundary and filter semantics can't drift.
+  # Aggregates must count the same visible tasks as row queries, including
+  # when a paper proof limits both to published tasks.
   defp agg_docs(filter, scope), do: filter |> agg_query(scope) |> Repo.all()
 
   defp agg_query(filter, scope) do
@@ -854,6 +853,7 @@ defmodule Barkpark.Tasks.Query do
 
     from(d in Document, where: d.type == "task", limit: @agg_scan_cap)
     |> collapse_twins()
+    |> maybe_published_only(scope)
     |> Scope.scope_to_workspace(ws_id, project_id)
     |> maybe_filter_dataset(Map.get(filter, "dataset"))
     |> maybe_filter_kind(Map.get(filter, "kind"))

@@ -1,8 +1,8 @@
 defmodule Barkpark.Content.Papers.BpmlView do
   @moduledoc """
   The reader's view of a Paper as BPML: the blocks and label fields an
-  anonymous reader may see, under the Paper's own schema, with task blocks
-  resolved for the perspective.
+  anonymous reader may see, under the Paper's own schema. Working copies
+  resolve published tasks even when the paper itself is a draft.
 
   ONE builder serves the pull (`GET /papers/:slug/source`), the answers to a
   push that updates or creates a Paper, and the comparison a push is diffed
@@ -24,6 +24,8 @@ defmodule Barkpark.Content.Papers.BpmlView do
   `x-bpml-view`), so a push can tell that the view changed since its pull at
   the same rev.
   """
+
+  require Logger
 
   alias Barkpark.Content
   alias Barkpark.Content.{BoundValues, CallerContext, Document, Envelope}
@@ -172,12 +174,27 @@ defmodule Barkpark.Content.Papers.BpmlView do
          {:blocks, blocks, fields} <- projected_view(paper, rendered, paper.dataset, perspective),
          title = title(paper, blocks, fields),
          true <- Map.has_key?(rendered, "title") or is_nil(title),
-         {:ok, bpml, _} <- printed(paper, blocks, fields) do
+         {:ok, bpml, _} <- print_json_anchor(paper, blocks, fields) do
       result = Map.merge(rendered, %{"blocks" => blocks, "rev" => rev, "title" => title})
       {:ok, result, hash(bpml)}
     else
       _ -> :no_anchor
     end
+  end
+
+  # Only the optional JSON proof can be dropped. Keep failures on the write
+  # path strict and keep stored values out of the log.
+  defp print_json_anchor(paper, blocks, fields) do
+    printed(paper, blocks, fields)
+  rescue
+    error -> no_json_proof(error.__struct__)
+  catch
+    kind, _reason -> no_json_proof(kind)
+  end
+
+  defp no_json_proof(reason) do
+    Logger.error("BPML JSON proof omitted after printer failure (#{inspect(reason)})")
+    :no_anchor
   end
 
   @doc """
@@ -664,12 +681,8 @@ defmodule Barkpark.Content.Papers.BpmlView do
     end
   end
 
-  # The task-block scope carries the caller's OWN perspective, resolved by
-  # `BarkparkWeb.AnonPerspective`, the single owner of "who may see drafts". A
-  # plain anonymous caller (no token, no preview JWT, not an `:edit` share) is
-  # pinned to `:published`, so `published_only: true` and a draft-only task
-  # never reaches this view (task-b10e10b944f6f55b); a preview/edit-share
-  # caller keeps `:drafts`/`:raw` and still sees them.
+  # The task perspective is independent of which paper row the caller read.
+  # All proof-bearing reads and writes use the published task view.
   defp task_scope(paper, perspective) do
     ws_id =
       paper.workspace_id ||
