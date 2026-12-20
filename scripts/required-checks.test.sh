@@ -967,6 +967,14 @@ mkdir -p "$RC_RUN"
 # file did not reach its end.
 rc_arm_start() { RC_P0=$PASS; RC_F0=$FAIL; RC_B0=$BLOCKED; RC_T0=$SECONDS; }
 rc_arm_stop() {
+  # A sourced file can return success without ever calling an assertion.
+  # Count a blocked attempt so the tally still returns 4 for a hold.
+  if [ "$PASS" = "$RC_P0" ] && [ "$FAIL" = "$RC_F0" ] && [ "$BLOCKED" = "$RC_B0" ]; then
+    case "$RC_ARM:$HERMETIC:$LIVE" in
+      api:1:*|live:*:0) ;;  # explicitly disabled stages
+      *) bad "arm $RC_ARM ran no checks" ;;
+    esac
+  fi
   printf '%s %s %s %s\n' "$((PASS - RC_P0))" "$((FAIL - RC_F0))" "$((BLOCKED - RC_B0))" \
     "$((SECONDS - RC_T0))" > "$RC_RUN/$RC_ARM.result"
 }
@@ -1026,7 +1034,7 @@ else
           rc_arm_start
           # shellcheck source=/dev/null
           . "$RC_DIR/required-checks-test-$RC_ARM.sh" > "$RC_RUN/$RC_ARM.log" 2>&1
-          rc_arm_stop
+          rc_arm_stop >> "$RC_RUN/$RC_ARM.log" 2>&1
         done
       ) &
       RC_LANE_PIDS[rc_i]=$!

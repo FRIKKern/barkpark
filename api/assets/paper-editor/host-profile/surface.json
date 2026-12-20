@@ -1,7 +1,7 @@
 {
-  "contract": "1.23.0",
+  "contract": "1.24.0",
   "editor": "0.1.0-alpha.2",
-  "build": "9ac76897a22c",
+  "build": "6acea5d6b440",
   "declared": {
     "canvas": {
       "DOM attribute": [
@@ -25,6 +25,7 @@
         "data-paper-container-kind",
         "data-paper-doc-key",
         "data-paper-masters",
+        "data-paper-packs",
         "data-paper-palette",
         "data-server-insert",
         "data-strings",

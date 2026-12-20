@@ -147,6 +147,40 @@ defmodule BarkparkWeb.BulldocsPortableDocRatchetTest do
     assert Content.get_paper(slug, @dataset).content["packs"] == ["developer-docs"]
   end
 
+  test "canvas slash inserts validate and app inserts save with their declared packs" do
+    refusing!()
+
+    # The mounted Node sweep compares the actual insert ops to these documents.
+    fixtures =
+      Path.expand("../../../assets/paper-editor/src/canvas/slash-inserts.json", __DIR__)
+      |> File.read!()
+      |> Jason.decode!()
+
+    public = Barkpark.PortableDoc.Spec.Packs.public_names()
+
+    for {name, %{"packs" => packs, "blocks" => blocks} = doc} <- fixtures do
+      assert :ok = Barkpark.PortableDoc.Validate.validate(doc)
+
+      if Enum.any?(packs, &(&1 not in public)) do
+        assert {:error, _} = Barkpark.PortableDoc.Validate.validate(%{doc | "packs" => public})
+        slug = slug("slash-#{name}")
+
+        payload =
+          LabelFixtures.paper_attrs(%{"slug" => slug, "blocks" => [para("a")], "packs" => packs})
+
+        assert json_response(post_json(@papers, payload), 200)
+
+        ops =
+          Enum.map(blocks, fn block ->
+            %{"op" => "insert-after", "afterId" => "a", "block" => block}
+          end)
+
+        assert %{"ok" => true} = json_response(batch(slug, ops), 200)
+        assert Enum.sort(stored(slug)) == Enum.sort(["a" | Enum.map(blocks, & &1["id"])])
+      end
+    end
+  end
+
   describe "report-only (the default)" do
     test "one op lands and its reply carries the warning" do
       s = seed!(slug("ratchet-op"), [para("a")])

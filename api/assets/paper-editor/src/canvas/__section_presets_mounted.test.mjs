@@ -266,6 +266,7 @@ try {
   {
     const canvas = await freshCanvas();
     const editor = canvas._editor;
+    canvas.setAttribute("data-paper-packs", JSON.stringify(["developer-docs", "data-viz", "tasks"]));
     canvas._openSlash("");
     await tick(0);
     const rows = (canvas._slash?._items || []).filter((it) => it.group === "Presets");

@@ -1,5 +1,5 @@
 import { markdownToBlocks } from "../markdown.js";
-import { CANVAS_SLASH_ITEMS } from "./canvas-menu-catalog.js";
+import { CANVAS_SLASH_ITEMS, insertFilterFor } from "./canvas-menu-catalog.js";
 import { insertSlashTypeAtSelection } from "./command-palette.js";
 import {
   commentRangesState,
@@ -252,7 +252,8 @@ export function _toolbarVocabulary() {
   // canvas (narrowed to the field's vocabulary), one per type.
   export function _toolbarInsertItem(type) {
     if (typeof type !== "string" || type === "") return null;
-    const items = slashItemsForVocabulary(CANVAS_SLASH_ITEMS, this._toolbarVocabulary());
+    const allows = insertFilterFor(this);
+    const items = slashItemsForVocabulary(CANVAS_SLASH_ITEMS.filter((it) => allows(it.type)), this._toolbarVocabulary());
     return items.find((item) => item.type === type && !item.compound && !item.preset && !item.inline && !item.master) || null;
   }
 
