@@ -36,9 +36,9 @@ window.fetch = globalThis.fetch;
 window.BP_PAPER_EDITOR_NO_INJECT = true;
 
 await import("../index.js");
-const { insertSlashTypeAtSelection } = await import("./command-palette.js");
-// The block holds the slash's own "/query", so the pick replaces it.
-const SLASH_PICK = { replaceText: true };
+window.HTMLElement.prototype.scrollIntoView ||= () => {};
+window.Range.prototype.getClientRects ||= () => [];
+window.Range.prototype.getBoundingClientRect ||= () => ({ top: 0, left: 0, right: 0, bottom: 0, width: 0, height: 0 });
 
 const canvas = document.createElement("bp-paper-canvas");
 canvas.blocks = [{ id: "p-1", type: "paragraph", content: [{ type: "text", value: "Intro." }] }];
@@ -51,9 +51,35 @@ try {
   const editor = canvas._editor;
   assert.ok(editor?.view?.dom?.isConnected, "the real TipTap editor is mounted");
 
-  // The caret at the end of the paragraph, as after typing "/sheet".
+  // Studio stamps the document declaration on an ancestor outside the retained canvas.
+  const host = canvas.parentElement;
+  host.setAttribute("data-server-insert", "");
+  for (const [packs, sheet, fields, dashboard] of [
+    [null, false, false, false],
+    ["sheets", false, false, false],
+    ['["schema-fields"]', false, true, false],
+    ['["tasks"]', false, false, false],
+    ['["tasks","data-viz"]', false, false, true],
+    ['["sheets"]', true, false, false],
+  ]) {
+    if (packs !== null) host.setAttribute("data-paper-packs", packs);
+    canvas._openSlash("");
+    const types = canvas._slash._items.map((item) => item.type);
+    canvas._closeSlash();
+    canvas._openPalette();
+    const commands = canvas._palette._items.map((item) => item.id);
+    canvas._closePalette();
+    for (const [type, allowed] of [["sheet", sheet], ["field-number", fields], ["live-dashboard", dashboard]]) {
+      assert.equal(types.includes(type), allowed, `${packs} slash ${type}`);
+      const command = type === "live-dashboard" ? "preset-live-dashboard" : "insert-" + type;
+      assert.equal(commands.includes(command), allowed, `${packs} palette ${type}`);
+      if (type !== "live-dashboard") assert.equal(canvas.can("insertBlock", { type }), allowed);
+    }
+  }
+
   editor.commands.setTextSelection(editor.state.doc.content.size - 1);
-  assert.equal(insertSlashTypeAtSelection(editor, "sheet", undefined, SLASH_PICK), true, "Sheet is insertable");
+  canvas._openSlash("sheet");
+  canvas._chooseSlash(canvas._slash._items.find((item) => item.type === "sheet"));
 
   let sheet = null;
   editor.state.doc.forEach((node) => {
