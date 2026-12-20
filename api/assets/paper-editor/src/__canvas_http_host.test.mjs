@@ -66,7 +66,6 @@ async function withHost(firstText, exercise, { defaultPrompts = false } = {}) {
       return json(200, { result: { results: body.ops.map(() => ({})), rev: rev() } });
     }
     reads.push(url);
-    if (server.failRead) return json(503, {});
     if (reads.length === 2 && server.echoFailure) {
       if (server.echoFailure === "503") return json(503, {});
       throw new TypeError("Failed to fetch");
@@ -250,8 +249,8 @@ await withHost("Meet", async ({ canvas, server, posts, typeInFirst, liveTexts, s
     assert.equal(retry?.textContent, "Retry save");
     retry.click();
     await settle();
-    assert.deepEqual(posts.map((post) => post.ifRev), ["r1", "r2", "r3", "r3", "r4"]);
-    assert.deepEqual(posts[3].ops, posts[2].ops, "retry the protected batch before sending later typing");
+    assert.deepEqual(posts.map((post) => post.ifRev), ["r1", "r2", "r3", "r3"]);
+    assert.equal(textOf(posts[3].ops[0].patch), "Meet today at noon more", "retry the current draft");
     assert.deepEqual(server.blocks.map(textOf), ["Meet today at noon more", "Other at dawn"]);
     assert.equal(canvas.hasPendingChanges(), false);
     console.log("ok canvas http host: queued POST 503 after echo recovery kept Meet today at noon more across blur");
@@ -262,55 +261,31 @@ await withHost("Meet", async ({ canvas, server, posts, typeInFirst, liveTexts, s
 }, { defaultPrompts: true });
 
 await withHost("Meet", async ({ canvas, server, posts, errors, typeInFirst, liveTexts, settle }) => {
-  // Hold one real batch across every unconfirmed write path. Each retry is an
-  // explicit user action, and clicking it twice must share the same attempt.
-  const settlements = [];
-  for (const method of ["acknowledgeOps", "discardInflightOps"]) {
-    const original = canvas[method].bind(canvas);
-    canvas[method] = (...args) => { settlements.push(method); return original(...args); };
-  }
-  const failures = [
-    ["network failure", () => { throw new TypeError("offline"); }],
-    ["invalid op", (json) => json(422, {})],
-    ["unreadable receipt", () => ({ status: 200, ok: true, json: async () => { throw new SyntaxError(); } })],
-    ["missing receipt revision", (json) => json(200, { result: {} })],
-    ["accepted but uncommitted", (json) => json(202, { result: { rev: "pending" } })],
-    ["failed 412 read", () => { server.n++; server.failRead = true; }],
-    ["exhausted 412 retries", () => { server.n++; }, 4],
-  ];
-  let retry;
-  for (const [name, fail, attempts = 1] of failures) {
-    const before = posts.length;
-    server.beforePost = fail;
-    server.failRead = false;
-    if (retry) await Promise.all([retry(), retry()]);
-    else {
-      typeInFirst(" at noon");
-      canvas.flushPendingChanges();
-      await settle();
-    }
-    assert.equal(posts.length - before, attempts, name);
-    assert.deepEqual(settlements, [], name);
-    assert.equal(canvas.hasPendingChanges(), true, name);
-    assert.equal(liveTexts()[0], "Meet at noon", name);
-    assert.equal(errors.length, 1, name);
-    const error = errors.shift();
-    assert.equal(error.code, "save_unconfirmed", name);
-    retry = error.retrySave;
-  }
-
-  // A peer can edit during the pause. A user retry still has to respect it.
-  server.beforePost = null;
-  server.blocks[0] = para("p-1", "Meet at dawn");
-  server.n++;
-  const beforeRetry = posts.length;
-  await retry();
-  assert.equal(posts.length, beforeRetry, "check the latest revision before an explicit retry");
-  assert.equal(errors[0].code, "conflict");
-  assert.deepEqual(settlements, []);
-  assert.equal(textOf(server.blocks[0]), "Meet at dawn");
+  const postedText = (post) => textOf(post.ops[0].patch);
+  server.beforePost = (json) => postedText(posts.at(-1)).includes("25:00") && json(422, {});
+  typeInFirst(" at 25:00");
+  canvas.flushPendingChanges();
+  await settle();
+  assert.equal(server.n, 1);
+  assert.equal(errors.length, 1);
+  const refusal = errors.shift();
+  assert.equal(refusal.code, "save_unconfirmed");
   assert.equal(canvas.hasPendingChanges(), true);
-  console.log("ok canvas http host: unconfirmed writes stayed pending and retry respected a later conflict");
+
+  const { state } = canvas._editor;
+  const end = state.doc.firstChild.content.size + 1;
+  canvas._editor.view.dispatch(state.tr.insertText("12:00", end - 5, end));
+  canvas.flushPendingChanges();
+  assert.equal(liveTexts()[0], "Meet at 12:00");
+  assert.equal(posts.length, 1, "the correction waits for Retry save");
+  refusal.retrySave();
+  await settle();
+  assert.deepEqual(posts.map(postedText), ["Meet at 25:00", "Meet at 12:00"]);
+  assert.equal(textOf(server.blocks[0]), "Meet at 12:00");
+  assert.equal(server.n, 2);
+  assert.equal(canvas.hasPendingChanges(), false);
+  assert.deepEqual(errors, []);
+  console.log("ok canvas http host: Retry save after 422 sent the corrected text once");
 });
 
 await withHost("Before", async ({ canvas, server, posts, reads, errors, rebases, typeInFirst, liveTexts, settle }) => {

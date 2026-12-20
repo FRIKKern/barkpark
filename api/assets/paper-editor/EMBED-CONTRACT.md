@@ -637,11 +637,12 @@ interrupted POST, a missing save receipt, a failed read after a 412 or an
 exhausted retry limit pauses saving. Dropping the batch would let a deferred
 server snapshot replace the draft. The example shows a Retry save button.
 For `code: "save_unconfirmed"`, a custom host should offer `error.retrySave()`.
-This reads the document again and checks for overlap if its revision changed
-before retrying the protected batch. Further typing waits behind it. Only a
-successful POST with a revision receipt and a valid echo can acknowledge the
-batch. Only the author's explicit choice to use the server version may discard
-the draft.
+When the author clicks Retry save, drop the refused batch and immediately
+diff the current canvas against the saved baseline. This sends any corrections
+the author made while saving was paused. The new batch follows the same
+conflict checks as any other save. Only a successful POST with a revision
+receipt and a valid echo can acknowledge the batch. Only the author's explicit
+choice to use the server version may discard the draft.
 
 <!-- http-host:begin -->
 ```js
@@ -694,19 +695,19 @@ function connectCanvasOverHttp(canvas, {
     const { ops, seq, conflictBlocks } = event.detail;
     const requestId = `http-${++requests}`;
     const current = () => connected && canvas.identifyOpsRequest(seq, requestId);
-    const save = async (retrying = false) => {
+    const save = async () => {
       if (!current()) return;
       try {
         const snapshot = conflictBlocks ?? recoveredBlocks;
         if (snapshot) requireSafeRebase(seq, snapshot, ifRev);
         let revision = ifRev;
         for (let attempt = 0; ; attempt++) {
-          // Read again after every 412 and before an explicit Retry save.
-          if (attempt > 0 || retrying) {
+          // Read again after every 412.
+          if (attempt > 0) {
             const doc = await read();
             if (!current()) return;
             if (!doc) throw new Error("Could not read the latest revision");
-            if (attempt > 0 || doc.rev !== ifRev) requireSafeRebase(seq, doc.blocks, doc.rev);
+            requireSafeRebase(seq, doc.blocks, doc.rev);
             revision = doc.rev;
           }
           if (attempt > 3) throw new Error("Too many revision changes");
@@ -720,9 +721,11 @@ function connectCanvasOverHttp(canvas, {
       } catch (error) {
         if (!current()) return;
         if (error?.code === "conflict") return report(error);
-        let retry;
         return report(Object.assign(new Error("Save unconfirmed. Your draft is still here.", { cause: error }), {
-          code: "save_unconfirmed", retrySave: () => (retry ??= save(true)),
+          code: "save_unconfirmed",
+          retrySave: () => {
+            if (canvas.discardInflightOps(seq)) canvas.resendPendingOps();
+          },
         }));
       }
       return reconcile(false);
