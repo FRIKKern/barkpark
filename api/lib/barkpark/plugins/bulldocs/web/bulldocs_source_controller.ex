@@ -10,7 +10,7 @@ defmodule BarkparkWeb.BulldocsSourceController do
   use BarkparkWeb, :controller
 
   alias Barkpark.Content
-  alias Barkpark.Content.{CallerContext, Papers}
+  alias Barkpark.Content.{CallerContext, Envelope, Papers}
   alias Barkpark.PortableDoc.Bpml.ListItems
 
   def show(conn, %{"slug" => slug} = params) do
@@ -80,12 +80,13 @@ defmodule BarkparkWeb.BulldocsSourceController do
         resolved =
           Content.Papers.resolve_tasks_in_blocks(blocks, task_scope(paper, perspective), dataset)
 
-        fields = Content.Papers.anonymous_content(paper, schema)
+        fields = Envelope.render(paper, schema, CallerContext.anonymous())
         title = Content.Papers.BpmlView.title(paper, resolved, fields)
         source_json(conn, paper, title, %{"kind" => "blocks", "blocks" => resolved})
 
-      {{:html, html}, _schema} ->
-        source_json(conn, paper, paper.title, %{"kind" => "html", "html" => html})
+      {{:html, html}, schema} ->
+        fields = Envelope.render(paper, schema, CallerContext.anonymous())
+        source_json(conn, paper, fields["title"], %{"kind" => "html", "html" => html})
 
       {{:error, reason}, _schema} ->
         refuse(conn, Content.Papers.BpmlView.read_refusal(reason))

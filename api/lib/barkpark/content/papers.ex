@@ -609,14 +609,17 @@ defmodule Barkpark.Content.Papers do
   just persisted) — the label spine is the part that must not vary.
   """
   @spec bpml_paper_map(Document.t(), list()) :: map()
-  def bpml_paper_map(%Document{} = paper, blocks) when is_list(blocks),
-    do: bpml_paper_map(paper, blocks, paper.content || %{})
+  def bpml_paper_map(%Document{} = paper, blocks) when is_list(blocks) do
+    content = paper.content || %{}
+    fields = Map.put(content, "title", Envelope.emitted_title(paper.title, content))
+    bpml_paper_map(paper, blocks, fields)
+  end
 
   @doc """
   `bpml_paper_map/2` with the label spine read from `fields` instead of raw
-  `content`. The public source route passes `anonymous_content/2` here, the same
-  redaction its blocks already went through (task-11acb383532d6169); the ingest
-  echo, an authenticated author's own write, keeps `bpml_paper_map/2`.
+  `content`. The source route passes fields from the redacted envelope,
+  including the column title only when it is visible. The authenticated
+  ingest echo keeps `bpml_paper_map/2`.
   """
   @spec bpml_paper_map(Document.t(), list(), map()) :: map()
   def bpml_paper_map(%Document{} = paper, blocks, fields)

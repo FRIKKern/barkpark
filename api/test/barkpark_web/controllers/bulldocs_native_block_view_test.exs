@@ -58,7 +58,12 @@ defmodule BarkparkWeb.BulldocsNativeBlockViewTest do
   # skeleton without leaving the previous body's cached HTML behind.
   defp hollow(ctx, blocks) do
     {:ok, paper} = create(ctx, [@heading, @image])
-    content = paper.content |> Map.put("blocks", blocks) |> Map.delete("body_html")
+
+    content =
+      paper.content
+      |> Map.put("blocks", blocks)
+      |> Map.drop(~w(body body_html body_html_sv preview))
+
     paper |> Ecto.Changeset.change(content: content) |> Repo.update!()
   end
 
@@ -124,6 +129,73 @@ defmodule BarkparkWeb.BulldocsNativeBlockViewTest do
     assert view == Content.Papers.BpmlView.hash(bpml)
     op = replace(%{@heading | "text" => "Edited from BPML"})
     assert batch(ctx, paper.content["rev"], view, op).status == 200
+  end
+
+  defp private_title_schema(ctx, hide_text) do
+    text = %{"name" => "text", "type" => "string", "private" => hide_text}
+
+    schema = %{
+      "name" => "paper",
+      "title" => "Papers",
+      "visibility" => "public",
+      "fields" => [
+        %{"name" => "title", "type" => "string", "private" => true},
+        %{
+          "name" => "blocks",
+          "type" => "array",
+          "of" => [%{"type" => "object", "fields" => [text]}]
+        }
+      ]
+    }
+
+    {:ok, _} = Content.upsert_schema(schema, "production", ctx.scope)
+  end
+
+  test "a private column title affects neither the visible heading nor its proof", ctx do
+    paper = hollow(ctx, [@heading])
+    private_title_schema(ctx, false)
+    path = "#{ctx.base}/papers/#{ctx.slug}/source?format=bpml"
+
+    fingerprints =
+      for private_title <- ["Private column A", "Private column B"] do
+        paper |> Ecto.Changeset.change(title: private_title) |> Repo.update!()
+        pull = get(ctx.conn_for.(), path)
+        bpml = response(pull, 200)
+        assert bpml =~ ~s(<h2 id="h">Original</h2>)
+        refute bpml =~ private_title
+        refute bpml =~ ~s( title=")
+        assert [view] = get_resp_header(pull, "x-bpml-view")
+        assert view == Content.Papers.BpmlView.hash(bpml)
+        {doc, native_view} = read(ctx)
+        assert doc["blocks"] == [@heading]
+        refute Map.has_key?(doc, "title")
+        {bpml, view, doc["rev"], native_view}
+      end
+
+    assert [first, second] = fingerprints
+    assert first == second
+  end
+
+  test "a visible independent column title still prints", ctx do
+    paper = hollow(ctx, [@heading])
+    paper |> Ecto.Changeset.change(title: "Public column") |> Repo.update!()
+    pull = get(ctx.conn_for.(), "#{ctx.base}/papers/#{ctx.slug}/source?format=bpml")
+    assert response(pull, 200) =~ ~s( title="Public column")
+  end
+
+  test "a hidden column title and hidden heading text leave no proof", ctx do
+    paper = hollow(ctx, [@heading])
+    paper |> Ecto.Changeset.change(title: "Private column") |> Repo.update!()
+    private_title_schema(ctx, true)
+    pull = get(ctx.conn_for.(), "#{ctx.base}/papers/#{ctx.slug}/source?format=bpml")
+    assert json_response(pull, 422)["error"]["code"] == "semantic_empty"
+
+    for read <- [pull, get(ctx.conn_for.(), ctx.path)] do
+      refute read.resp_body =~ "Private column"
+      refute read.resp_body =~ "Original"
+      assert get_resp_header(read, "x-paper-rev") == []
+      assert get_resp_header(read, "x-bpml-view") == []
+    end
   end
 
   test "a hollow paper gives no proof to denied, anonymous, HEAD or partial reads", ctx do

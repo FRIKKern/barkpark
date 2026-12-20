@@ -104,7 +104,10 @@ defmodule Barkpark.Content.Papers.BpmlView do
 
           # An empty canvas is editable. Keep refusing a populated body
           # that only looks empty because the reader cannot see its content.
-          Hollow.hollow?(blocks) and not Hollow.hollow?(stored) ->
+          Hollow.hollow?(blocks) and
+              (not Hollow.hollow?(stored) or
+                 (rendered["title"] in [nil, ""] and
+                    is_nil(Content.Papers.BlockOps.heading_title(blocks)))) ->
             {:error, :semantic_empty}
 
           # A cache that holds text its stored blocks lack is refused.
@@ -120,7 +123,9 @@ defmodule Barkpark.Content.Papers.BpmlView do
                 dataset
               )
 
-            {:blocks, resolved, Map.take(rendered, Map.keys(content))}
+            # Envelope also emits the column title for rows without a bound
+            # title field. Retain its presence only if it survived redaction.
+            {:blocks, resolved, Map.take(rendered, ["title" | Map.keys(content)])}
         end
 
       _ ->
@@ -175,9 +180,12 @@ defmodule Barkpark.Content.Papers.BpmlView do
          true <- rendered["rev"] === paper.content["rev"],
          {:blocks, blocks, fields} <- projected_view(paper, rendered, paper.dataset, perspective),
          title = title(paper, blocks, fields),
-         true <- Map.has_key?(rendered, "title") or is_nil(title),
          {:ok, bytes} <- view_bytes(paper, {:blocks, blocks, fields}, mode) do
-      result = Map.merge(rendered, %{"blocks" => blocks, "rev" => rev, "title" => title})
+      result =
+        rendered
+        |> Map.merge(%{"blocks" => blocks, "rev" => rev})
+        |> Map.replace("title", title)
+
       {:ok, result, hash(bytes)}
     else
       _ -> :no_anchor
@@ -708,27 +716,22 @@ defmodule Barkpark.Content.Papers.BpmlView do
   end
 
   @doc """
-  The title the view shows: derived from the view the way the row's title is
-  derived from the row (the bound `title` field, else the first heading's
-  text, else the slug), so a heading the view hides is not printed as the
-  title. A row title that does not come from the row's content is printed as
-  it is.
+  A redacted title stays absent. A visible column title derived from the
+  first heading must follow the shown heading, since its text can itself
+  be private. Independent titles come from the rendered envelope.
   """
   @spec title(Document.t(), [map()], map()) :: String.t() | nil
-  def title(%Document{} = paper, blocks, fields) do
+  def title(%Document{} = paper, blocks, %{"title" => shown}) do
     raw = paper.content || %{}
 
-    if paper.title == derived_title(raw["title"], raw["blocks"], paper.doc_id),
-      do: derived_title(fields["title"], blocks, paper.doc_id),
-      else: paper.title
+    if shown != raw["title"] and shown == heading_or_slug(raw["blocks"], paper.doc_id),
+      do: heading_or_slug(blocks, paper.doc_id),
+      else: shown
   end
 
-  defp derived_title(field, blocks, slug) do
-    case field do
-      s when is_binary(s) and s != "" -> s
-      _ -> Content.Papers.BlockOps.heading_title(blocks) || slug
-    end
-  end
+  def title(%Document{}, _blocks, _fields), do: nil
+
+  defp heading_or_slug(blocks, slug), do: Content.Papers.BlockOps.heading_title(blocks) || slug
 
   # The task-block scope carries the caller's OWN perspective, resolved by
   # `BarkparkWeb.AnonPerspective`, the single owner of "who may see drafts". A
