@@ -496,7 +496,7 @@ func paperPushNotes(out *writer, slug string, notes []string) {
 // when the wall would accept the document; exit 1 with the violation list when
 // it would refuse.
 func runPaperPushCheck(out *writer, ctx manifest.Context, slug, bpml, view string) int {
-	fields := map[string]string{"bpml": bpml}
+	fields := map[string]string{"slug": slug, "bpml": bpml}
 	if view != "" {
 		fields["bpmlView"] = view
 	}

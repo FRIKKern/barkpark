@@ -564,6 +564,10 @@ defmodule BarkparkWeb.BulldocsBpmlWriteWallTest do
     assert Content.get_paper(slug) == before
   end
 
+  @route_variants for edit <- [:clear_html, :duplicate_id, :slugless],
+                      fingerprint? <- [false, true],
+                      do: {edit, fingerprint?}
+
   # The table covers printable blocks with stable ids and a current revision.
   # It excludes stale views and field visibility changes (tested above), creates,
   # concurrent writes, malformed BPML and blocks that cannot be printed.
@@ -603,11 +607,7 @@ defmodule BarkparkWeb.BulldocsBpmlWriteWallTest do
         # Anchor the oracle independently so a constant wall cannot agree with itself.
         allowed? = fingerprint? or edit in [:add, :reorder]
 
-        if allowed? do
-          assert verdict == :ok
-        else
-          assert {:refused, %{code: "precondition_failed"}} = verdict
-        end
+        assert_view_verdict(verdict, allowed?)
 
         before = Content.get_paper(slug)
 
@@ -639,6 +639,137 @@ defmodule BarkparkWeb.BulldocsBpmlWriteWallTest do
       end
 
     assert MapSet.size(MapSet.new(exercised)) == 40
+    assert MapSet.size(MapSet.new(@route_variants)) == 6
+  end
+
+  defp assert_view_verdict(verdict, true), do: assert(verdict == :ok)
+
+  defp assert_view_verdict(verdict, false),
+    do: assert({:refused, %{code: "precondition_failed"}} = verdict)
+
+  # Six additional matrix cases cover input shapes specific to one route.
+  # HTML can only remove all blocks. A second block with the same id is
+  # ambiguous even with a current view. A working copy can omit its slug.
+  for {edit, fingerprint?} <- @route_variants do
+    @tag :wall_routes
+    @tag :wall_matrix
+    @tag :wall_variants
+    @tag edit: edit, fingerprint?: fingerprint?
+    test "route matrix #{edit} with fingerprint=#{fingerprint?}", %{
+      edit: edit,
+      fingerprint?: fingerprint?
+    } do
+      slug = slug("matrix-#{edit}")
+      stored = [plain()]
+      paper!(slug, stored)
+      {bpml, rev, view} = pull_view(slug)
+      before = Content.get_paper(slug)
+      proof = if fingerprint?, do: %{"bpmlView" => view}, else: %{}
+      replacement = %{plain() | "content" => [t("Edited.")]}
+
+      case edit do
+        :clear_html ->
+          html = "<p>HTML only</p>"
+
+          body =
+            LabelFixtures.paper_attrs(%{
+              "slug" => slug,
+              "body_html" => html,
+              "clear_blocks" => true
+            })
+
+          verdict = Bpml.WriteWall.check_target_view(stored, [], proof["bpmlView"])
+          assert_view_verdict(verdict, fingerprint?)
+          assert_wall_response(:ingest, post_paper("", Map.merge(body, proof)), verdict)
+
+          if fingerprint? do
+            paper = Content.get_paper(slug)
+            assert is_nil(Barkpark.PortableDoc.Projection.read_blocks(paper.content))
+            assert paper.content["body_html"] == html
+          else
+            assert Content.get_paper(slug) == before
+          end
+
+        :duplicate_id ->
+          target = stored ++ [replacement]
+
+          verdict = Bpml.WriteWall.target(stored, stored, target)
+          assert {:refused, %{code: "bpml"}} = verdict
+
+          {:ok, parsed} = Bpml.parse_paper(bpml)
+          body = parsed |> Map.put("blocks", target) |> Map.merge(proof)
+          push = %{"bpml" => Bpml.print_paper(body), "baseRev" => rev}
+
+          assert_wall_response(
+            :push,
+            post_paper("/#{slug}/sync", Map.merge(push, proof)),
+            verdict
+          )
+
+          assert_wall_response(:ingest, post_paper("", body), verdict)
+          assert Content.get_paper(slug) == before
+
+        :slugless ->
+          # Give the copy distinct metadata so a mistaken create passes dedup.
+          {:ok, parsed} = Bpml.parse_paper(bpml)
+
+          edited =
+            parsed
+            |> Map.delete("slug")
+            |> Map.put("title", "A revised title for this paragraph")
+            |> Map.put("blocks", [replacement])
+            |> Bpml.print_paper()
+
+          assert {:ok, copy} = Bpml.parse_copy(edited)
+          refute copy["slug"]
+          assert copy["blocks"] == [replacement]
+          verdict = Bpml.WriteWall.check_target_view(stored, [replacement], proof["bpmlView"])
+          assert_view_verdict(verdict, fingerprint?)
+          body = Map.put(proof, "bpml", edited)
+          check = post_paper("/validate", Map.put(body, "slug", slug))
+          assert Content.get_paper(slug) == before
+          push = post_paper("/#{slug}/sync", Map.put(body, "baseRev", rev))
+          assert_wall_response(:push, push, verdict)
+          assert_wall_response(:check, check, verdict)
+
+          if fingerprint?,
+            do: assert(stored_blocks(slug) == [replacement]),
+            else: assert(Content.get_paper(slug) == before)
+      end
+    end
+  end
+
+  test "new papers reject duplicate top-level ids through ingest, push and targeted check" do
+    slug = slug("duplicate-create")
+    body = LabelFixtures.paper_attrs(%{"slug" => slug, "blocks" => [plain(), plain()]})
+    bpml = Bpml.print_paper(body)
+    verdict = {:refused, %{code: "bpml"}}
+    assert_wall_response(:ingest, post_paper("", body), verdict)
+    assert_wall_response(:push, sync(slug, bpml, "0"), verdict)
+    assert_wall_response(:check, post_paper("/validate", %{"bpml" => bpml}), verdict)
+
+    assert_wall_response(
+      :check,
+      post_paper("/validate", %{"slug" => slug, "bpml" => bpml}),
+      verdict
+    )
+
+    refute Content.get_paper(slug)
+  end
+
+  test "a targeted check of a new paper reports a conflicting document slug like push" do
+    slug = slug("create-target")
+    bpml = Bpml.print_paper(%{"slug" => slug("other"), "blocks" => [plain()]})
+    verdict = {:refused, %{code: "slug_mismatch"}}
+    assert_wall_response(:push, sync(slug, bpml, "0"), verdict)
+
+    assert_wall_response(
+      :check,
+      post_paper("/validate", %{"slug" => slug, "bpml" => bpml}),
+      verdict
+    )
+
+    refute Content.get_paper(slug)
   end
 
   # A copy without the fingerprint (a bp from before it) is read against the
@@ -1124,7 +1255,7 @@ defmodule BarkparkWeb.BulldocsBpmlWriteWallTest do
     assert stored_blocks(slug) == blocks
   end
 
-  # The dry run answers what the push would (`BpmlView.check_copy/3`).
+  # The dry run answers what the push would (`BpmlView.check_copy/4`).
   test "the dry run refuses a layout edit that breaks seam 1, as the push does" do
     blocks = place_golden("07-derived")
     slug = slug("layout-check")

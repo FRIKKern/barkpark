@@ -750,8 +750,6 @@ defmodule Barkpark.Content.Papers.BlockOps do
 
   # The HTTP routes pass :bpml_view even when the client sent no fingerprint.
   # Sync already checked its copy, and internal writers omit the option.
-  defp check_paper_view(nil, _content, _opts, _fence), do: :ok
-
   defp check_paper_view(row, content, opts, fence) do
     with {:ok, view} <- Keyword.fetch(opts, :bpml_view),
          :ok <- fence_view(row, fence),
@@ -766,6 +764,7 @@ defmodule Barkpark.Content.Papers.BlockOps do
 
   # Ingest and plain op updates prepared their content outside the transaction.
   # Hold the same row through the write. A compare-and-set already fences it.
+  defp fence_view(nil, _fence), do: :ok
   defp fence_view(_row, :cas), do: :ok
 
   defp fence_view(row, :lock) do

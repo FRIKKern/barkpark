@@ -227,22 +227,28 @@ defmodule Barkpark.Content.Papers.BpmlView do
   A supplied fingerprint must match this row's readable view. Even a matching
   fingerprint cannot authorize edits to content hidden in that view.
   """
-  @spec check_target(Document.t(), [map()], term()) :: :ok | {:refused, map()}
+  @spec check_target(Document.t() | nil, [map()], term()) :: :ok | {:refused, map()}
+  def check_target(nil, target, _view), do: WriteWall.unique_ids(target, [])
+
   def check_target(%Document{} = paper, target, view) do
     stored = Projection.read_blocks(paper.content || %{}) || []
 
-    if is_nil(view) do
-      WriteWall.check_target_view(stored, target, nil)
+    with :ok <- WriteWall.unique_ids(target, stored),
+         :ok <- check_shown(paper, stored, target, view) do
+      WriteWall.check_target_view(stored, target, view)
+    end
+  end
+
+  defp check_shown(_paper, _stored, _target, nil), do: :ok
+
+  defp check_shown(paper, stored, target, view) do
+    with {:blocks, shown, fields} <- of(paper, paper.dataset, [], :published),
+         {:ok, bpml, pulled} <- printed(paper, shown, fields),
+         :ok <- WriteWall.same_view(hash(bpml), view) do
+      WriteWall.check(stored, pulled, target)
     else
-      with {:blocks, shown, fields} <- of(paper, paper.dataset, [], :published),
-           {:ok, bpml, pulled} <- printed(paper, shown, fields),
-           :ok <- WriteWall.same_view(hash(bpml), view),
-           :ok <- WriteWall.check(stored, pulled, target) do
-        WriteWall.check_target_view(stored, target, view)
-      else
-        {:refused, _body} = refused -> refused
-        other -> {:refused, refusal(other)}
-      end
+      {:refused, _body} = refused -> refused
+      other -> {:refused, refusal(other)}
     end
   end
 
@@ -289,10 +295,21 @@ defmodule Barkpark.Content.Papers.BpmlView do
   A pushed copy (`Bpml.parse_copy/1`) for a Paper that does not exist yet, as
   a create reads it: refused when its `<paper slug>` names another Paper, or
   when it holds a `<kept>` line (it stands for no stored block), or a list
-  item id twice.
+  item or top-level block id twice.
   """
   @spec create_copy(map(), String.t()) :: {:ok, map()} | {:refused, map()}
   def create_copy(%{} = copy, slug) do
+    case check_new_copy(copy, slug) do
+      {:error, errors} ->
+        {:refused, %{code: "bpml", message: "the BPML document did not parse", errors: errors}}
+
+      result ->
+        result
+    end
+  end
+
+  # Validation reports individual parser errors with their line numbers.
+  defp check_new_copy(copy, slug) do
     doc_slug = copy["slug"]
 
     if is_binary(doc_slug) and doc_slug != "" and doc_slug != slug do
@@ -307,12 +324,11 @@ defmodule Barkpark.Content.Papers.BpmlView do
              "so they agree"
        }}
     else
-      case Bpml.clean_copy(copy) do
-        {:ok, paper} ->
-          with :ok <- ListItems.check_ids(paper["blocks"] || [], []), do: {:ok, paper}
-
-        {:error, errors} ->
-          {:refused, %{code: "bpml", message: "the BPML document did not parse", errors: errors}}
+      with {:ok, paper} <- Bpml.clean_copy(copy),
+           blocks = paper["blocks"] || [],
+           :ok <- WriteWall.unique_ids(blocks, []),
+           :ok <- ListItems.check_ids(blocks, []) do
+        {:ok, paper}
       end
     end
   end
@@ -320,16 +336,21 @@ defmodule Barkpark.Content.Papers.BpmlView do
   @doc """
   A copy (`Bpml.parse_copy/1`) as the validate dry run reads it, so
   `bp paper push --check` answers what the push would: against the Paper at
-  its `<paper slug>`, resolved as `push/3` resolves it; as a create reads it
-  (`Bpml.clean_copy/1`) when there is no such Paper. Against a Paper, an edited
-  place layout passes the push's seam 1 gate (`Bpml.SectionLayout.check/2`).
+  the command's target slug (falling back to `<paper slug>` for older clients).
+  A target with no stored Paper follows `create_copy/2`. On an existing Paper,
+  an edited layout passes the push's seam 1 gate (`Bpml.SectionLayout.check/2`).
   `scope` is the ingest tenant rule's answer, `{:ok, {workspace_id,
   project_id}}`; a refused scope reads no Paper.
   """
-  @spec check_copy(map(), String.t(), {:ok, {term(), term()}} | {:error, term()}) ::
+  @spec check_copy(
+          map(),
+          String.t(),
+          {:ok, {term(), term()}} | {:error, term()},
+          String.t() | nil
+        ) ::
           {:ok, map()} | {:error, list()} | {:refused, map()}
-  def check_copy(%{} = copy, dataset, scope) do
-    slug = copy["slug"]
+  def check_copy(%{} = copy, dataset, scope, target_slug \\ nil) do
+    slug = target_slug || copy["slug"]
 
     found =
       with {:ok, {ws_id, project_id}} when is_binary(slug) <- scope do
@@ -340,11 +361,15 @@ defmodule Barkpark.Content.Papers.BpmlView do
     case found do
       %Document{} = paper ->
         with {:ok, _stored, target, _notes} <- push_target(paper, copy, dataset) do
-          {:ok, copy |> Map.drop(["print", "bpmlView"]) |> Map.put("blocks", target)}
+          {:ok,
+           copy
+           |> Map.drop(["print", "bpmlView"])
+           |> Map.put("slug", slug)
+           |> Map.put("blocks", target)}
         end
 
       _none ->
-        Bpml.clean_copy(copy)
+        with {:ok, parsed} <- check_new_copy(copy, slug), do: {:ok, Map.put(parsed, "slug", slug)}
     end
   end
 

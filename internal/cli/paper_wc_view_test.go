@@ -112,3 +112,26 @@ func TestPaperPushCheckUsesPulledViewAndLeavesAnchorAlone(t *testing.T) {
 		})
 	}
 }
+
+func TestPaperPushCheckSendsTargetForSluglessCopy(t *testing.T) {
+	check := &fakeValidateServer{verdict: `{"valid":false,"violations":[{"code":"precondition_failed","message":"pull again"}]}`}
+	srv := httptest.NewServer(check.handler())
+	defer srv.Close()
+	dir, g := paperTestEnv(t, srv.URL)
+	var so, se bytes.Buffer
+	out := newWriter(&so, &se)
+	const copy = `<paper title="T"><p id="a">replacement</p></paper>`
+	if err := os.WriteFile(paperWCFile(dir, "p1"), []byte(copy), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if code := runPaper(out, g, []string{"push", "p1", "--check"}); code != exitGeneric {
+		t.Fatalf("exit = %d, want a refusal: %s", code, se.String())
+	}
+	var body map[string]string
+	if err := json.Unmarshal([]byte(check.lastBody), &body); err != nil {
+		t.Fatalf("validate request: %v, stderr: %s", err, se.String())
+	}
+	if body["slug"] != "p1" || body["bpml"] != copy || check.syncCalls != 0 {
+		t.Fatalf("want validation of slugless copy at p1, got %v and %d sync calls", body, check.syncCalls)
+	}
+}

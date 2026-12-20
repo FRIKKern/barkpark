@@ -51,10 +51,12 @@ defmodule BarkparkWeb.BulldocsIngestController do
   (`{ok, slug, op_count, rev, block_ids}`, `fragment_html` suppressed). The
   single-op path (the body IS the op) is unchanged.
 
-  For both whole-paper block ingest and ops, send the pull's `x-bpml-view`
-  as `bpmlView` at the top level when editing or removing existing blocks.
-  Without it, the final list must keep every stored block intact. A stale
-  fingerprint or a missing one on a destructive edit returns 412.
+  For whole-paper ingest (including HTML with `clear_blocks`) and ops, send
+  the pull's `x-bpml-view` as `bpmlView` at the top level when editing or
+  removing existing blocks.
+  Top-level ids must be unique. Without a fingerprint the final list must
+  keep every stored block intact. A stale fingerprint or a missing one on
+  a destructive edit returns 412.
   A matching `ifRev` alone does not establish which fields the pull showed.
 
   lvw-t4 adds the AI-proposes loop, `propose/2`:
@@ -726,14 +728,15 @@ defmodule BarkparkWeb.BulldocsIngestController do
   end
 
   # Normalize the two accepted validate bodies down to {slug, blocks, merged}; a
-  # BPML copy is read as a push to its <paper slug> would read it.
+  # BPML copy targets the command's slug, falling back to <paper slug> for older clients.
   defp validate_normalize(conn, %{"bpml" => bpml} = params) when is_binary(bpml) do
     dataset = blank_to_nil(params["dataset"]) || Content.paper_default_dataset()
     scope = resolve_write_scope(conn, params)
 
     with {:ok, copy} <- Barkpark.PortableDoc.Bpml.parse_copy(bpml),
          copy = Map.put(copy, "bpmlView", params["bpmlView"]),
-         {:ok, parsed} <- Content.Papers.BpmlView.check_copy(copy, dataset, scope) do
+         {:ok, parsed} <-
+           Content.Papers.BpmlView.check_copy(copy, dataset, scope, blank_to_nil(params["slug"])) do
       {:ok, parsed["slug"] || "unvalidated-paper", parsed["blocks"], parsed}
     end
   end
@@ -1032,15 +1035,6 @@ defmodule BarkparkWeb.BulldocsIngestController do
         |> put_status(if(Keyword.get(opts, :create_only, false), do: :created, else: :ok))
         |> json(with_warnings(body))
 
-      {:error, {:view_refused, body}} ->
-        ErrorResponse.emit_fields(conn, Content.Papers.BpmlView.status(body), body)
-
-      {:error, :precondition_failed} ->
-        ErrorResponse.emit_fields(conn, :precondition_failed, %{
-          code: "precondition_failed",
-          message: "the paper changed during this write, pull again"
-        })
-
       {:error, :paper_exists} ->
         paper_exists(conn)
 
@@ -1166,12 +1160,12 @@ defmodule BarkparkWeb.BulldocsIngestController do
     # an error that only declines makes the caller guess, and the guess that
     # appears to work is the destructive one.
     case MixedWriteGuard.check(attrs) do
-      :ok -> ingest_html_write(conn, attrs)
+      :ok -> ingest_html_write(conn, attrs, params["bpmlView"])
       {:refuse, error} -> conn |> put_status(:unprocessable_entity) |> json(%{error: error})
     end
   end
 
-  defp ingest_html_write(conn, attrs) do
+  defp ingest_html_write(conn, attrs, view) do
     # Advisory channel — see the blocks head (authoring-excellence D36/D42).
     Warnings.reset()
 
@@ -1182,7 +1176,7 @@ defmodule BarkparkWeb.BulldocsIngestController do
     # never carries it. Advisory only — never promoted to a 4xx (charter D5).
     Warnings.put(@body_html_learn_code, @body_html_learn_message)
 
-    case Content.upsert_paper(attrs) do
+    case Content.upsert_paper(attrs, bpml_view: view) do
       {:ok, paper} ->
         conn = BarkparkWeb.SessionAutolog.mark(conn, "paper-published", %{"ref" => paper.doc_id})
 
@@ -1971,6 +1965,17 @@ defmodule BarkparkWeb.BulldocsIngestController do
             })
         end
     end
+  end
+
+  defp render_error(conn, {:error, {:view_refused, body}}) do
+    ErrorResponse.emit_fields(conn, Content.Papers.BpmlView.status(body), body)
+  end
+
+  defp render_error(conn, {:error, :precondition_failed}) do
+    ErrorResponse.emit_fields(conn, :precondition_failed, %{
+      code: "precondition_failed",
+      message: "the paper changed during this write, pull again"
+    })
   end
 
   # Route a RAW publish-wall tuple through the shared v1 error envelope

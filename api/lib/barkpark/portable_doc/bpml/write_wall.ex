@@ -335,8 +335,9 @@ defmodule Barkpark.PortableDoc.Bpml.WriteWall do
          do: {:ok, result}
   end
 
-  # Two top-level blocks under one id cannot both be the block the id names.
-  defp unique_ids(pushed, stored) do
+  @doc "Reject ambiguous top-level block ids on both push and direct ingest."
+  @spec unique_ids([map()], [map()]) :: :ok | {:refused, map()}
+  def unique_ids(pushed, stored) do
     case repeated(pushed) do
       [] ->
         :ok

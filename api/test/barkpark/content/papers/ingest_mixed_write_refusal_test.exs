@@ -68,6 +68,12 @@ defmodule Barkpark.Content.Papers.IngestMixedWriteRefusalTest do
     |> Map.merge(extra)
   end
 
+  defp with_view(%{"slug" => slug} = body) do
+    pull = get(scoped_conn(), "/papers/#{slug}/source", %{"format" => "bpml"})
+    [view] = get_resp_header(pull, "x-bpml-view")
+    Map.put(body, "bpmlView", view)
+  end
+
   defp publish_blocks!(slug) do
     assert json_response(post_paper(blocks_body(slug)), 200)["ok"] == true
     Content.get_paper(slug, @dataset)
@@ -113,6 +119,7 @@ defmodule Barkpark.Content.Papers.IngestMixedWriteRefusalTest do
       assert message =~ "`blocks`"
       # Remedy 2 — the explicit demotion, spelled exactly as the API takes it.
       assert message =~ "clear_blocks"
+      assert message =~ "bpmlView"
       # And it says WHY, so the producer can tell this from a validation nit.
       assert message =~ "source of truth"
     end
@@ -130,7 +137,7 @@ defmodule Barkpark.Content.Papers.IngestMixedWriteRefusalTest do
           ]
         })
 
-      assert json_response(post_paper(body), 200)["ok"] == true
+      assert json_response(post_paper(with_view(body)), 200)["ok"] == true
 
       assert get_in(Content.get_paper(slug, @dataset).content, ["body_html"]) =~
                "REMEDY-ONE-PROSE"
@@ -142,7 +149,7 @@ defmodule Barkpark.Content.Papers.IngestMixedWriteRefusalTest do
       assert json_response(post_paper(html_body(slug, @verbatim)), 422)
 
       assert json_response(
-               post_paper(html_body(slug, @verbatim, %{"clear_blocks" => true})),
+               post_paper(with_view(html_body(slug, @verbatim, %{"clear_blocks" => true}))),
                200
              )["ok"] == true
 
@@ -187,7 +194,7 @@ defmodule Barkpark.Content.Papers.IngestMixedWriteRefusalTest do
       assert json_response(post_paper(html_body(slug, @verbatim)), 422)
 
       assert json_response(
-               post_paper(html_body(slug, @verbatim, %{"clear_blocks" => "true"})),
+               post_paper(with_view(html_body(slug, @verbatim, %{"clear_blocks" => "true"}))),
                200
              )["ok"] == true
 
@@ -235,7 +242,7 @@ defmodule Barkpark.Content.Papers.IngestMixedWriteRefusalTest do
           ]
         })
 
-      assert json_response(post_paper(body), 200)["ok"] == true
+      assert json_response(post_paper(with_view(body)), 200)["ok"] == true
 
       assert get_in(Content.get_paper(slug, @dataset).content, ["body_html"]) =~
                "SECOND-BLOCKS-PASS"
