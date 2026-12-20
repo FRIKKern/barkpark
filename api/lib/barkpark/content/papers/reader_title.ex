@@ -1,14 +1,15 @@
 defmodule Barkpark.Content.Papers.ReaderTitle do
   @moduledoc """
-  A Paper title can copy a heading. For a Paper with bindings, check whether
-  Envelope keeps the stored blocks for this reader before using the column in
-  a query. The presence of a binding alone says nothing about visibility.
+  A Paper title can copy a heading or a bound field. Use the column in
+  queries only when the reader sees that title and its source.
   """
 
   import Ecto.Query
 
   alias Barkpark.Content.{BoundBodyQuery, BoundValues, Document, Envelope, Query}
+  alias Barkpark.Content.Papers.BlockOps
   alias Barkpark.Content.WriteScope
+  alias Barkpark.PortableDoc.Projection
   alias Barkpark.Repo
 
   @batch_size 100
@@ -70,6 +71,9 @@ defmodule Barkpark.Content.Papers.ReaderTitle do
         rev: d.rev,
         type: d.type,
         doc_id: d.doc_id,
+        title: d.title,
+        inserted_at: d.inserted_at,
+        updated_at: d.updated_at,
         owner_id: d.owner_id,
         workspace_id: d.workspace_id,
         project_id: d.project_id,
@@ -107,9 +111,9 @@ defmodule Barkpark.Content.Papers.ReaderTitle do
         visible = BoundValues.visible_for_versions(group, caller, perspective)
 
         Enum.reduce(group, keys, fn row, keys ->
-          fields = Envelope.redact_content(row, schema, caller, visible: visible)
+          fields = Envelope.render(row, schema, caller, perspective, visible: visible)
 
-          if is_binary(row.rev) and fields["blocks"] === row.content["blocks"],
+          if is_binary(row.rev) and readable?(row, fields),
             do: [row.id <> ":" <> row.rev | keys],
             else: keys
         end)
@@ -122,6 +126,26 @@ defmodule Barkpark.Content.Papers.ReaderTitle do
       acc
     end
   end
+
+  @doc """
+  Whether a Paper's stored title is usable given its full reader envelope.
+  A hidden paragraph can leave the same heading visible. A redacted title
+  source stays private even if its fallback happens to equal the column.
+  """
+  def readable?(%{title: title, content: content}, %{"title" => title} = fields)
+      when is_binary(title) do
+    title_source(Projection.read_blocks(content)) === title_source(fields["blocks"])
+  end
+
+  def readable?(_, _), do: false
+
+  defp title_source(blocks) when is_list(blocks) do
+    Enum.find(blocks, &match?(%{"fieldName" => "title"}, &1)) ||
+      Enum.find(blocks, &match?(%{"role" => "title"}, &1)) ||
+      Enum.find(blocks, &BlockOps.heading_title([&1]))
+  end
+
+  defp title_source(_), do: nil
 
   def filter(query, %{"title" => _}, type, dataset, opts) do
     case policy(type, dataset, opts) do
@@ -154,7 +178,7 @@ defmodule Barkpark.Content.Papers.ReaderTitle do
     do: dynamic([d], fragment("CASE WHEN NOT ? THEN ? END", ^hidden(policy), d.title))
 
   # A new or concurrently edited binding has no permission from an older
-  # projection. Match both the row and revision. Never compare title text.
+  # projection. Match both the row and revision.
   def allowed({:bindings, keys}), do: keys
   def allowed(_), do: []
 

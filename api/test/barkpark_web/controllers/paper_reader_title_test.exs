@@ -280,6 +280,49 @@ defmodule BarkparkWeb.PaperReaderTitleTest do
     assert ids(ctx.reader, ctx.search <> "?type=paper&q=Pricing") == [@slug]
   end
 
+  test "a private paragraph value leaves the visible heading searchable and sortable", ctx do
+    schema(ctx.scope, [%{"name" => "description", "type" => "string", "private" => true}])
+    [heading, body] = ctx.paper.content["blocks"]
+    title = "Harbour guide"
+
+    ref = %{
+      "type" => "valueref",
+      "target" => @slug,
+      "field" => "description",
+      "fallback" => "Zorpetrel"
+    }
+
+    blocks = [%{heading | "text" => title}, Map.update!(body, "content", &(&1 ++ [ref]))]
+    content = Map.put(ctx.paper.content, "blocks", blocks)
+    ctx.paper |> Ecto.Changeset.change(title: title, content: content) |> Repo.update!()
+
+    other = @slug <> "-sibling"
+    blocks = [%{heading | "text" => "Rates"}, body]
+    {:ok, _} = Content.upsert_paper(LabelFixtures.paper_attrs(%{slug: other, blocks: blocks}))
+
+    assert ids(ctx.reader, ctx.list <> "&filter[title][startsWith]=Harbour") == [@slug]
+    assert ids(ctx.reader, ctx.list <> "&order=title:asc") == [@slug, other]
+    assert ids(ctx.reader, ctx.list <> "&order=title:desc") == [other, @slug]
+
+    path = ctx.search <> "?type=paper&view=full&q="
+    result = get(ctx.reader.(), path <> "Harbour") |> json_response(200)
+    assert [%{"_id" => @slug, "title" => ^title} = hit] = result["documents"]
+    assert [_, paragraph] = hit["blocks"]
+    assert [_, %{"type" => "valueref", "fallback" => ""}] = paragraph["content"]
+    refute Jason.encode!(result) =~ "Zorpetrel"
+    assert ids(ctx.reader, path <> "Zorpetrel") == []
+  end
+
+  test "a matching fallback cannot make a redacted title source readable" do
+    title = "Harbour guide"
+    heading = %{"type" => "heading", "text" => title}
+    bound = %{"type" => "field-string", "fieldName" => "title", "value" => title}
+    paper = %{title: title, content: %{"blocks" => [bound, heading]}}
+    fields = %{"title" => title, "blocks" => [%{bound | "value" => ""}, heading]}
+
+    refute Papers.ReaderTitle.readable?(paper, fields)
+  end
+
   test "a binding can hide a title even when the schema allows title queries", ctx do
     hidden =
       schema(ctx.scope, [%{"name" => "description", "type" => "string", "private" => true}])
