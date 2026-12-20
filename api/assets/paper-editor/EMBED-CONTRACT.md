@@ -632,18 +632,35 @@ Each failed attempt provides a new retry. Only a successful read releases the
 queue, and the host checks the next batch against the recovered blocks before
 sending it, even if the canvas supplied no `conflictBlocks`.
 
-A refused POST or a failed read during a 412 retry drops the unsaved batch
-without advancing the baseline. The next diff includes the unsaved edit.
+Keep every unconfirmed batch in flight, including on blur. A refused or
+interrupted POST, a missing save receipt, a failed read after a 412 or an
+exhausted retry limit pauses saving. Dropping the batch would let a deferred
+server snapshot replace the draft. The example shows a Retry save button.
+For `code: "save_unconfirmed"`, a custom host should offer `error.retrySave()`.
+This reads the document again and checks for overlap if its revision changed
+before retrying the protected batch. Further typing waits behind it. Only a
+successful POST with a revision receipt and a valid echo can acknowledge the
+batch. Only the author's explicit choice to use the server version may discard
+the draft.
 
 <!-- http-host:begin -->
 ```js
 function connectCanvasOverHttp(canvas, {
-  opsUrl, readUrl, readBlocks, rev, headers = {},
-  onError = (error) => {
-    if (!error.retryRead) return window.alert(error.message);
-    if (window.confirm(error.message + " Retry the read?")) return error.retryRead();
-  },
+  opsUrl, readUrl, readBlocks, rev, headers = {}, onError,
 }) {
+  let retryButton;
+  const report = onError ?? ((error) => {
+    if (error.retryRead && window.confirm(error.message + " Retry the read?")) return error.retryRead();
+    if (!error.retryRead) window.alert(error.message);
+    const retry = error.retrySave ?? error.retryRead;
+    if (!retry) return;
+    retryButton = document.createElement("button");
+    retryButton.type = "button";
+    retryButton.textContent = error.retrySave ? "Retry save" : "Retry read";
+    retryButton.onclick = () => { retryButton.remove(); retry(); };
+    canvas.after(retryButton);
+  });
+  let connected = true;
   let ifRev = rev;
   let recoveredBlocks = null;
   let requests = 0;
@@ -657,7 +674,7 @@ function connectCanvasOverHttp(canvas, {
       const res = await send(readUrl, { cache: "no-store" });
       if (!res.ok) return null;
       const doc = (await res.json()).result;
-      if (doc?._rev == null) return null;
+      if (typeof doc?._rev !== "string" || !doc._rev) return null;
       const blocks = readBlocks(doc);
       return Array.isArray(blocks) ? { blocks, rev: doc._rev } : null;
     } catch {
@@ -673,34 +690,50 @@ function connectCanvasOverHttp(canvas, {
     }
   };
 
-  const onOps = async (event) => {
+  const onOps = (event) => {
     const { ops, seq, conflictBlocks } = event.detail;
     const requestId = `http-${++requests}`;
-    canvas.identifyOpsRequest(seq, requestId);
-    try {
-      const snapshot = conflictBlocks ?? recoveredBlocks;
-      if (snapshot) requireSafeRebase(seq, snapshot, ifRev);
-      let res = await post(ops, ifRev);
-      for (let retries = 0; res.status === 412; retries++) {
-        const doc = await read();
-        if (!doc) throw new Error("Could not read the latest revision");
-        requireSafeRebase(seq, doc.blocks, doc.rev);
-        if (retries === 3) break;
-        res = await post(ops, doc.rev);
+    const current = () => connected && canvas.identifyOpsRequest(seq, requestId);
+    const save = async (retrying = false) => {
+      if (!current()) return;
+      try {
+        const snapshot = conflictBlocks ?? recoveredBlocks;
+        if (snapshot) requireSafeRebase(seq, snapshot, ifRev);
+        let revision = ifRev;
+        for (let attempt = 0; ; attempt++) {
+          // Read again after every 412 and before an explicit Retry save.
+          if (attempt > 0 || retrying) {
+            const doc = await read();
+            if (!current()) return;
+            if (!doc) throw new Error("Could not read the latest revision");
+            if (attempt > 0 || doc.rev !== ifRev) requireSafeRebase(seq, doc.blocks, doc.rev);
+            revision = doc.rev;
+          }
+          if (attempt > 3) throw new Error("Too many revision changes");
+          const res = await post(ops, revision);
+          if (res.status === 412) continue;
+          if (res.status !== 200) throw new Error(`ops unconfirmed: ${res.status}`);
+          const receipt = (await res.json())?.result;
+          if (typeof receipt?.rev !== "string" || !receipt.rev) throw new Error("Missing save revision");
+          break;
+        }
+      } catch (error) {
+        if (!current()) return;
+        if (error?.code === "conflict") return report(error);
+        let retry;
+        return report(Object.assign(new Error("Save unconfirmed. Your draft is still here.", { cause: error }), {
+          code: "save_unconfirmed", retrySave: () => (retry ??= save(true)),
+        }));
       }
-      if (!res.ok) throw new Error(`ops refused: ${res.status}`);
-    } catch (error) {
-      if (error.code !== "conflict") canvas.discardInflightOps(seq);
-      onError(error);
-      return;
-    }
+      return reconcile(false);
+    };
     // The POST committed. Retry only the read, keeping later edits queued.
     const reconcile = async (retrying) => {
       const doc = await read();
-      if (!canvas.identifyOpsRequest(seq, requestId)) return;
+      if (!current()) return;
       if (!doc) {
         let retry;
-        return onError(Object.assign(new Error("Saved, but refresh failed. Later edits are waiting."), {
+        return report(Object.assign(new Error("Saved, but refresh failed. Later edits are waiting."), {
           code: "echo_unavailable", retryRead: () => (retry ??= reconcile(true)),
         }));
       }
@@ -709,10 +742,14 @@ function connectCanvasOverHttp(canvas, {
       canvas.applyServerBlocks(doc.blocks, { mode: "own", requestId });
       canvas.acknowledgeOps(seq, true);
     };
-    return reconcile(false);
+    return save();
   };
   canvas.addEventListener("bp-canvas-ops", onOps);
-  return () => canvas.removeEventListener("bp-canvas-ops", onOps);
+  return () => {
+    connected = false;
+    retryButton?.remove();
+    canvas.removeEventListener("bp-canvas-ops", onOps);
+  };
 }
 ```
 <!-- http-host:end -->

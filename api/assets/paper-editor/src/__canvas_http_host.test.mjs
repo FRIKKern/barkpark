@@ -40,7 +40,7 @@ await import("./canvas/index.js");
 const para = (id, text) => ({ id, type: "paragraph", content: [{ type: "text", value: text }] });
 const textOf = (block) => (block.content || []).map((n) => n.value).join("");
 
-async function withHost(firstText, exercise) {
+async function withHost(firstText, exercise, { defaultPrompts = false } = {}) {
   // The scripted server: one document, a rev counter, patch-block applied in place.
   const server = { n: 1, blocks: [para("p-1", firstText), para("p-2", "Other")] };
   const rev = () => `r${server.n}`;
@@ -51,6 +51,10 @@ async function withHost(firstText, exercise) {
     if (init.method === "POST") {
       const body = JSON.parse(init.body);
       posts.push(body);
+      if (server.beforePost) {
+        const response = server.beforePost(json);
+        if (response) return response;
+      }
       if (body.ifRev !== rev()) {
         return json(412, { error: { code: "precondition_failed", details: { expected: body.ifRev, actual: rev() } } });
       }
@@ -62,6 +66,7 @@ async function withHost(firstText, exercise) {
       return json(200, { result: { results: body.ops.map(() => ({})), rev: rev() } });
     }
     reads.push(url);
+    if (server.failRead) return json(503, {});
     if (reads.length === 2 && server.echoFailure) {
       if (server.echoFailure === "503") return json(503, {});
       throw new TypeError("Failed to fetch");
@@ -87,7 +92,7 @@ async function withHost(firstText, exercise) {
     readBlocks: (doc) => doc.blocks,
     rev: "r1",
     headers: { authorization: "Bearer test" },
-    onError: (e) => errors.push(e),
+    onError: defaultPrompts ? undefined : (e) => errors.push(e),
   });
   const settle = () => new Promise((resolve) => setTimeout(resolve, 30));
   const typeInFirst = (text) => {
@@ -211,6 +216,101 @@ await withHost("Meet", async ({ canvas, server, posts, errors, rebases, typeInFi
   assert.equal(canvas.hasPendingChanges(), false);
   assert.deepEqual(errors, []);
   console.log("ok canvas http host: safe queued edit resumed on the recovered revision");
+});
+
+await withHost("Meet", async ({ canvas, server, posts, typeInFirst, liveTexts, settle }) => {
+  const prompts = [];
+  const { confirm, alert } = window;
+  window.confirm = (message) => { prompts.push(message); return true; };
+  window.alert = (message) => prompts.push(message);
+  try {
+    server.blocks[1] = para("p-2", "Other at dawn");
+    server.n += 1;
+    server.echoFailure = "503";
+    server.beforePost = (json) => posts.length === 3 && json(503, {});
+    typeInFirst(" today");
+    canvas.flushPendingChanges();
+    typeInFirst(" at noon");
+    canvas.flushPendingChanges();
+    await settle();
+    assert.deepEqual(posts.map((post) => post.ifRev), ["r1", "r2", "r3"]);
+    assert.equal(server.n, 3);
+    assert.match(prompts[0], /Retry the read/);
+
+    canvas._editor.commands.blur();
+    await settle();
+    assert.equal(liveTexts()[0], "Meet today at noon", "blur must preserve the refused draft");
+    assert.match(prompts[1], /Save unconfirmed/);
+    assert.equal(canvas.hasPendingChanges(), true);
+
+    typeInFirst(" more");
+    canvas.flushPendingChanges();
+    assert.equal(posts.length, 3, "later typing waits for the refused batch");
+    const retry = canvas.nextElementSibling;
+    assert.equal(retry?.textContent, "Retry save");
+    retry.click();
+    await settle();
+    assert.deepEqual(posts.map((post) => post.ifRev), ["r1", "r2", "r3", "r3", "r4"]);
+    assert.deepEqual(posts[3].ops, posts[2].ops, "retry the protected batch before sending later typing");
+    assert.deepEqual(server.blocks.map(textOf), ["Meet today at noon more", "Other at dawn"]);
+    assert.equal(canvas.hasPendingChanges(), false);
+    console.log("ok canvas http host: queued POST 503 after echo recovery kept Meet today at noon more across blur");
+  } finally {
+    window.confirm = confirm;
+    window.alert = alert;
+  }
+}, { defaultPrompts: true });
+
+await withHost("Meet", async ({ canvas, server, posts, errors, typeInFirst, liveTexts, settle }) => {
+  // Hold one real batch across every unconfirmed write path. Each retry is an
+  // explicit user action, and clicking it twice must share the same attempt.
+  const settlements = [];
+  for (const method of ["acknowledgeOps", "discardInflightOps"]) {
+    const original = canvas[method].bind(canvas);
+    canvas[method] = (...args) => { settlements.push(method); return original(...args); };
+  }
+  const failures = [
+    ["network failure", () => { throw new TypeError("offline"); }],
+    ["invalid op", (json) => json(422, {})],
+    ["unreadable receipt", () => ({ status: 200, ok: true, json: async () => { throw new SyntaxError(); } })],
+    ["missing receipt revision", (json) => json(200, { result: {} })],
+    ["accepted but uncommitted", (json) => json(202, { result: { rev: "pending" } })],
+    ["failed 412 read", () => { server.n++; server.failRead = true; }],
+    ["exhausted 412 retries", () => { server.n++; }, 4],
+  ];
+  let retry;
+  for (const [name, fail, attempts = 1] of failures) {
+    const before = posts.length;
+    server.beforePost = fail;
+    server.failRead = false;
+    if (retry) await Promise.all([retry(), retry()]);
+    else {
+      typeInFirst(" at noon");
+      canvas.flushPendingChanges();
+      await settle();
+    }
+    assert.equal(posts.length - before, attempts, name);
+    assert.deepEqual(settlements, [], name);
+    assert.equal(canvas.hasPendingChanges(), true, name);
+    assert.equal(liveTexts()[0], "Meet at noon", name);
+    assert.equal(errors.length, 1, name);
+    const error = errors.shift();
+    assert.equal(error.code, "save_unconfirmed", name);
+    retry = error.retrySave;
+  }
+
+  // A peer can edit during the pause. A user retry still has to respect it.
+  server.beforePost = null;
+  server.blocks[0] = para("p-1", "Meet at dawn");
+  server.n++;
+  const beforeRetry = posts.length;
+  await retry();
+  assert.equal(posts.length, beforeRetry, "check the latest revision before an explicit retry");
+  assert.equal(errors[0].code, "conflict");
+  assert.deepEqual(settlements, []);
+  assert.equal(textOf(server.blocks[0]), "Meet at dawn");
+  assert.equal(canvas.hasPendingChanges(), true);
+  console.log("ok canvas http host: unconfirmed writes stayed pending and retry respected a later conflict");
 });
 
 await withHost("Before", async ({ canvas, server, posts, reads, errors, rebases, typeInFirst, liveTexts, settle }) => {
