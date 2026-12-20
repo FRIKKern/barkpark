@@ -27,6 +27,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.Paper do
   alias Barkpark.Content.Papers.PreGateRegister
   alias Barkpark.PortableDoc.Render.SectionLayout
   alias Barkpark.PortableDoc.{HtmlSanitizer, Projection, Render, TaskResolver}
+  alias BarkparkWeb.Plugs.TasksScope
   alias BarkparkWeb.ScopeHelpers
   alias BarkparkWeb.Studio.Caps
   alias BarkparkWeb.Studio.StudioLive.{Blocks, LeaveScope, PaperCanvas, ViewerClamp}
@@ -135,13 +136,13 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.Paper do
   @doc """
   Is this socket's principal denied `:write`? The negation of
   `Caps.write_capable?/2` — THE single copy of the `:write` tier — fed FRESH
-  caps, so a mid-session grant expiry denies at once; or `LeaveScope.moved?/1`.
+  caps, also enforcing scope changes and LiveAuth's tasks-token refusal.
 
   Shared by every hook-invisible write seam (`paper_pane_op/2`, `paper_ops/2`,
   the block-op branch, and `Shared.do_autosave/2`). Do not re-derive it.
   """
   def write_denied?(socket) do
-    LeaveScope.moved?(socket.assigns) or
+    TasksScope.scoped?(socket.assigns[:api_token]) or LeaveScope.moved?(socket.assigns) or
       not Caps.write_capable?(socket.assigns, Caps.derive(socket))
   end
 

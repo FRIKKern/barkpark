@@ -1116,7 +1116,7 @@ defmodule BarkparkWeb.BulldocsBpmlWriteWallTest do
     if mode == :identified, do: Map.put(op, "request_id", Ecto.UUID.generate()), else: op
   end
 
-  defp expired_admin_editor(surface, slug) do
+  defp member_admin_editor(surface, slug) do
     user = Barkpark.AccountsFixtures.register_user("#{slug}@example.com")
     ws = scope()[:workspace_id]
     {:ok, _} = Tenancy.Auth.create_membership(ws, user.id, "member", "user")
@@ -1126,7 +1126,11 @@ defmodule BarkparkWeb.BulldocsBpmlWriteWallTest do
     socket = mount_editor(surface, slug, %{"api_token" => raw, "user_session" => session})
     assert socket.assigns.current_user.id == user.id
     assert socket.assigns.api_token.id == token.id
+    {socket, token}
+  end
 
+  defp expired_admin_editor(surface, slug) do
+    {socket, token} = member_admin_editor(surface, slug)
     past = DateTime.utc_now() |> DateTime.add(-60, :second) |> DateTime.truncate(:second)
     token |> Ecto.Changeset.change(expires_at: past) |> Repo.update!()
     refute Barkpark.Auth.token_live?(token)
@@ -1193,6 +1197,24 @@ defmodule BarkparkWeb.BulldocsBpmlWriteWallTest do
         studio: :single,
         studio: :identified
       ] do
+    @tag :credential_wall
+    test "#{surface} #{mode} refuses a token narrowed to tasks after mount even with a member session" do
+      slug = slug("tasks-refresh")
+      paper!(slug, [plain()])
+      {socket, token} = member_admin_editor(unquote(surface), slug)
+      before = Content.get_paper(slug)
+      op = replace_plain("Visible edit.")
+      save = fn -> save_as_member(unquote(surface), unquote(mode), socket, op) end
+
+      token = token |> Ecto.Changeset.change(permissions: ~w(read tasks)) |> Repo.update!()
+      refute save.()
+      assert Content.get_paper(slug) == before
+
+      token |> Ecto.Changeset.change(permissions: ~w(read tasks write publish)) |> Repo.update!()
+      assert save.()
+      assert stored_blocks(slug) == [op["block"]]
+    end
+
     @tag :wall_inventory
     @tag :credential_wall
     test "#{surface} #{mode} drops expired admin visibility while a member can still edit" do

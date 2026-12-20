@@ -76,6 +76,7 @@ defmodule BarkparkWeb.BulldocsLive.Edit do
   alias BarkparkWeb.PaperActor
   alias BarkparkWeb.PaperPresence
   alias BarkparkWeb.PaperViewer
+  alias BarkparkWeb.Plugs.TasksScope
   alias BarkparkWeb.Presence
   alias BarkparkWeb.ScopeHelpers
   alias BarkparkWeb.Studio.StudioLive.{Blocks, Shared}
@@ -348,7 +349,7 @@ defmodule BarkparkWeb.BulldocsLive.Edit do
 
     cond do
       not authorized_writer?(socket) ->
-        refuse(socket)
+        refuse_save(socket, nil)
 
       not is_binary(socket.assigns[:slug]) ->
         socket
@@ -382,12 +383,11 @@ defmodule BarkparkWeb.BulldocsLive.Edit do
   defp apply_ops(socket, ops, request_id, supplied_rev, context_result, form_source) do
     socket = refresh_authorization(socket)
     paper = socket.assigns[:paper_doc]
-    workspace_id = doc_field(paper, :workspace_id)
     slug = socket.assigns[:slug]
     assigns = socket.assigns
 
     cond do
-      not PaperViewer.can_edit?(assigns, workspace_id, slug) ->
+      not authorized_writer?(socket) ->
         {:error, refuse_save(socket, request_id)}
 
       not (is_binary(slug) and is_list(ops) and ops != []) ->
@@ -502,10 +502,8 @@ defmodule BarkparkWeb.BulldocsLive.Edit do
 
     with :ok <- validate_history_step_params(params),
          assigns <- socket.assigns,
-         paper <- socket.assigns[:paper_doc],
-         workspace_id <- doc_field(paper, :workspace_id),
          slug when is_binary(slug) <- socket.assigns[:slug],
-         :ok <- authorize_history_step(assigns, workspace_id, slug),
+         :ok <- authorize_history_step(socket),
          {:ok, if_rev} <- revision(params["if_rev"]),
          principal when is_binary(principal) <- replay_principal_key(assigns),
          {:ok, receipt, outcome} <-
@@ -868,8 +866,8 @@ defmodule BarkparkWeb.BulldocsLive.Edit do
 
   defp validate_history_step_params(_params), do: {:error, :invalid_history_step}
 
-  defp authorize_history_step(assigns, workspace_id, slug) do
-    if PaperViewer.can_edit?(assigns, workspace_id, slug),
+  defp authorize_history_step(socket) do
+    if authorized_writer?(socket),
       do: :ok,
       else: {:error, :denied}
   end
@@ -934,16 +932,14 @@ defmodule BarkparkWeb.BulldocsLive.Edit do
   defp history_error_code(_reason), do: :history_step_failed
 
   defp current_history_rev(socket) do
-    assigns = refresh_authorization(socket).assigns
-    paper = socket.assigns[:paper_doc]
-    workspace_id = doc_field(paper, :workspace_id)
+    socket = refresh_authorization(socket)
     slug = socket.assigns[:slug]
 
-    if is_binary(slug) and PaperViewer.can_edit?(assigns, workspace_id, slug) do
+    if is_binary(slug) and authorized_writer?(socket) do
       case Content.get_paper(
              slug,
              socket.assigns[:dataset],
-             ScopeHelpers.scope_opts_from_assigns(assigns)
+             ScopeHelpers.scope_opts_from_assigns(socket.assigns)
            ) do
         %{content: content} when is_map(content) -> Map.get(content, "rev") || 0
         _missing -> socket.assigns[:paper_rev]
@@ -990,7 +986,8 @@ defmodule BarkparkWeb.BulldocsLive.Edit do
   # open socket whose token was revoked (or whose share lapsed) must not keep
   # writing on the strength of it.
   defp authorized_writer?(socket) do
-    writable?(socket) and
+    # Repeat PaperViewer's mount refusal before a user or share can grant write.
+    writable?(socket) and not TasksScope.scoped?(socket.assigns[:api_token]) and
       PaperViewer.can_edit?(
         socket.assigns,
         doc_field(socket.assigns[:paper_doc], :workspace_id),
