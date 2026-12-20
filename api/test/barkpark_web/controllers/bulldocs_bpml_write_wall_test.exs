@@ -456,11 +456,13 @@ defmodule BarkparkWeb.BulldocsBpmlWriteWallTest do
     assert hd(stored_blocks(slug))["text"] == "Replacement"
   end
 
-  defp post_paper(path, body) do
+  defp post_paper(path, body), do: post_json(@ingest_path <> path, body)
+
+  defp post_json(path, body) do
     scoped_conn()
     |> put_req_header("authorization", "Bearer #{@token}")
     |> put_req_header("content-type", "application/json")
-    |> post(@ingest_path <> path, body)
+    |> post(path, body)
   end
 
   defp assert_wall_response(:check, resp, :ok) do
@@ -564,12 +566,166 @@ defmodule BarkparkWeb.BulldocsBpmlWriteWallTest do
     assert Content.get_paper(slug) == before
   end
 
-  @route_variants for edit <- [:clear_html, :duplicate_id, :slugless],
+  defp repeated_items do
+    item = %{"id" => "i", "content" => [t("One.")]}
+    %{"id" => "l", "type" => "list", "items" => [item, %{item | "content" => [t("Two.")]}]}
+  end
+
+  defp assert_json_pair(slug, body, verdict) do
+    before = Content.get_paper(slug)
+    check = post_paper("/validate", body)
+    assert Content.get_paper(slug) == before
+    write = post_paper("", body)
+    assert_wall_response(:ingest, write, verdict)
+    assert_wall_response(:check, check, verdict)
+
+    if verdict == :ok,
+      do: assert(stored_blocks(slug) == body["blocks"]),
+      else: assert(Content.get_paper(slug) == before)
+  end
+
+  @tag :wall_entry
+  test "an addition that omits hidden labels preserves them" do
+    paper_schema!([
+      %{"name" => "title", "type" => "string"},
+      %{"name" => "tags", "type" => "array", "private" => true},
+      %{"name" => "description", "type" => "text", "private" => true}
+    ])
+
+    slug = slug("kept-labels")
+    paper!(slug, [plain()])
+    labels = Map.take(Content.get_paper(slug).content, ~w(description tags))
+    assert map_size(labels) == 2
+    {bpml, _} = pull(slug)
+    check = post_paper("/validate", %{"slug" => slug, "bpml" => add_paragraph(bpml)})
+    assert_wall_response(:check, check, :ok)
+    refute check.resp_body =~ labels["description"]
+    refute check.resp_body =~ hd(labels["tags"])["tag"]
+    assert_json_pair(slug, %{"slug" => slug, "blocks" => [plain(), added()]}, :ok)
+    assert Map.take(Content.get_paper(slug).content, ~w(description tags)) == labels
+  end
+
+  @tag :wall_entry
+  test "validation never echoes an unregistered tag carried from the stored paper" do
+    paper_schema!([%{"name" => "tags", "type" => "array", "private" => true}])
+    slug = slug("removed-tag")
+    paper = paper!(slug, [plain()])
+    tag = "private-retired-tag"
+    content = put_in(paper.content, ["tags", Access.at(0), "tag"], tag)
+    before = paper |> Ecto.Changeset.change(content: content) |> Repo.update!()
+    check = post_paper("/validate", %{"slug" => slug, "blocks" => [plain(), added()]})
+    assert_wall_response(:check, check, {:refused, %{code: "unknown_tag"}})
+    refute check.resp_body =~ tag
+    assert Content.get_paper(slug).content == before.content
+  end
+
+  @tag :wall_entry
+  test "sync create cannot replace a paper inserted just after the missing-row lookup" do
+    slug = slug("create-race")
+    body = LabelFixtures.paper_attrs(%{"slug" => slug, "blocks" => [plain()]})
+    winner = LabelFixtures.paper_attrs(%{"slug" => slug, "blocks" => [added()]})
+    owner = self()
+    ref = make_ref()
+
+    # Repo query telemetry runs synchronously after the SELECT. Insert the
+    # winner once, before sync can act on its already empty result.
+    handler = fn
+      _,
+      _,
+      %{source: "documents", query: "SELECT " <> _, params: params, result: {:ok, %{num_rows: 0}}},
+      _ ->
+        if self() == owner and slug in params and not Process.get(ref, false) do
+          Process.put(ref, true)
+          {:ok, _} = Content.upsert_paper(winner)
+          send(owner, {ref, Content.get_paper(slug)})
+        end
+
+      _, _, _, _ ->
+        :ok
+    end
+
+    :ok = :telemetry.attach(ref, [:barkpark, :repo, :query], handler, nil)
+
+    resp =
+      try do
+        sync(slug, Bpml.print_paper(body), "0")
+      after
+        :telemetry.detach(ref)
+        Process.delete(ref)
+      end
+
+    assert_received {^ref, %{} = inserted}
+    assert {resp.status, Content.get_paper(slug) == inserted} == {409, true}
+    assert json_response(resp, 409)["error"]["code"] == "paper_exists"
+  end
+
+  @tag :wall_entry
+  test "every registered paper write and validation route rejects ambiguous list items" do
+    # Proposals and form responses write other records. Any new paper write
+    # must join this inventory and exercise the same refusal over HTTP.
+    routes =
+      for {method, path, _, action, _} <- Barkpark.Plugins.Bulldocs.register_routes([]),
+          method in [:post, :put, :patch, :delete],
+          String.starts_with?(path, ["/bulldocs/papers", "/paperflow/papers"]),
+          path not in [
+            "/bulldocs/papers/:slug/proposals",
+            "/bulldocs/papers/:slug/form-responses"
+          ],
+          do: {method, path, action}
+
+    assert Enum.sort(routes) ==
+             Enum.sort([
+               {:post, "/bulldocs/papers", :ingest},
+               {:post, "/bulldocs/papers/:slug/create", :create},
+               {:post, "/bulldocs/papers/:slug/ops", :apply_op},
+               {:post, "/bulldocs/papers/:slug/sync", :sync},
+               {:post, "/bulldocs/papers/validate", :validate},
+               {:post, "/paperflow/papers", :ingest},
+               {:post, "/paperflow/papers/:slug/ops", :apply_op}
+             ])
+
+    for {:post, path, action} <- routes do
+      slug = slug("routes-#{action}")
+      if action != :create, do: paper!(slug, [plain()])
+      before = Content.get_paper(slug)
+      body = LabelFixtures.paper_attrs(%{"slug" => slug, "blocks" => [plain(), repeated_items()]})
+      bpml = Bpml.print_paper(body)
+      op = %{"op" => "append-block", "block" => repeated_items()}
+
+      payloads =
+        case action do
+          :apply_op -> [op, %{"ops" => [op]}]
+          :sync -> [%{"baseRev" => elem(pull(slug), 1), "bpml" => bpml}]
+          :create -> [body]
+          _ -> [body, %{"bpml" => bpml}]
+        end
+
+      prefix = if String.starts_with?(path, "/paperflow/"), do: "/v1", else: "/v1/plugins"
+
+      for payload <- payloads do
+        resp = post_json(prefix <> String.replace(path, ":slug", slug), payload)
+        route = if action == :validate, do: :check, else: action
+        assert_wall_response(route, resp, {:refused, %{code: "bpml"}})
+        assert resp.resp_body =~ "list item id"
+        assert Content.get_paper(slug) == before
+      end
+    end
+  end
+
+  @route_variants for edit <- [
+                        :clear_html,
+                        :duplicate_id,
+                        :slugless,
+                        :json_replace,
+                        :repeated_item,
+                        :description,
+                        :tags
+                      ],
                       fingerprint? <- [false, true],
                       do: {edit, fingerprint?}
 
   # The table covers printable blocks with stable ids and a current revision.
-  # It excludes stale views and field visibility changes (tested above), creates,
+  # It excludes stale views and visibility changes (covered separately), creates,
   # concurrent writes, malformed BPML and blocks that cannot be printed.
   @tag :wall_routes
   @tag :wall_matrix
@@ -639,7 +795,7 @@ defmodule BarkparkWeb.BulldocsBpmlWriteWallTest do
       end
 
     assert MapSet.size(MapSet.new(exercised)) == 40
-    assert MapSet.size(MapSet.new(@route_variants)) == 6
+    assert MapSet.size(MapSet.new(@route_variants)) == 14
   end
 
   defp assert_view_verdict(verdict, true), do: assert(verdict == :ok)
@@ -647,7 +803,7 @@ defmodule BarkparkWeb.BulldocsBpmlWriteWallTest do
   defp assert_view_verdict(verdict, false),
     do: assert({:refused, %{code: "precondition_failed"}} = verdict)
 
-  # Six additional matrix cases cover input shapes specific to one route.
+  # These additional cases pair JSON validation and ingest and exercise route-specific inputs.
   # HTML can only remove all blocks. A second block with the same id is
   # ambiguous even with a current view. A working copy can omit its slug.
   for {edit, fingerprint?} <- @route_variants do
@@ -660,6 +816,18 @@ defmodule BarkparkWeb.BulldocsBpmlWriteWallTest do
       fingerprint?: fingerprint?
     } do
       slug = slug("matrix-#{edit}")
+
+      if edit in [:description, :tags] do
+        paper_schema!([
+          %{"name" => "title", "type" => "string"},
+          %{
+            "name" => to_string(edit),
+            "type" => if(edit == :tags, do: "array", else: "text"),
+            "private" => true
+          }
+        ])
+      end
+
       stored = [plain()]
       paper!(slug, stored)
       {bpml, rev, view} = pull_view(slug)
@@ -706,8 +874,50 @@ defmodule BarkparkWeb.BulldocsBpmlWriteWallTest do
             verdict
           )
 
-          assert_wall_response(:ingest, post_paper("", body), verdict)
+          assert_json_pair(slug, body, verdict)
+
+        :json_replace ->
+          {:ok, parsed} = Bpml.parse_paper(bpml)
+          body = parsed |> Map.put("blocks", [replacement]) |> Map.merge(proof)
+          verdict = Bpml.WriteWall.check_target_view(stored, [replacement], proof["bpmlView"])
+          assert_view_verdict(verdict, fingerprint?)
+          assert_json_pair(slug, body, verdict)
+
+        kind when kind in [:repeated_item, :description, :tags] ->
+          {:ok, parsed} = Bpml.parse_paper(bpml)
+
+          {body, code} =
+            if kind == :repeated_item do
+              {Map.put(parsed, "blocks", stored ++ [repeated_items()]), "bpml"}
+            else
+              key = to_string(kind)
+              assert parsed[key] in [nil, []]
+              replacement = LabelFixtures.paper_attrs()[key]
+              refute replacement == before.content[key]
+              {Map.put(parsed, key, replacement), "bpml_unshown"}
+            end
+
+          verdict = {:refused, %{code: code}}
+          push = %{"baseRev" => rev, "bpml" => Bpml.print_paper(body)}
+
+          assert_wall_response(
+            :push,
+            post_paper("/#{slug}/sync", Map.merge(push, proof)),
+            verdict
+          )
+
           assert Content.get_paper(slug) == before
+          assert_json_pair(slug, Map.merge(body, proof), verdict)
+          direct = Map.put(proof, "bpml", push["bpml"])
+          assert_wall_response(:ingest, post_paper("", direct), verdict)
+          assert Content.get_paper(slug) == before
+
+          if kind in [:description, :tags] do
+            html = body |> Map.delete("blocks") |> Map.merge(proof)
+            html = Map.merge(html, %{"body_html" => "<p>Text</p>", "clear_blocks" => true})
+            assert_wall_response(:ingest, post_paper("", html), verdict)
+            assert Content.get_paper(slug) == before
+          end
 
         :slugless ->
           # Give the copy distinct metadata so a mistaken create passes dedup.

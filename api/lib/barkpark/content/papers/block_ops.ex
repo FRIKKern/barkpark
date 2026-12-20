@@ -719,7 +719,7 @@ defmodule Barkpark.Content.Papers.BlockOps do
           # written; `save_revision` takes the savepoint path in a transaction.
           # A caller's check of the saved row runs last, so a refusal rolls back
           # the row and its history together (`SavedCheck`).
-          with :ok <- check_paper_view(row, content, opts, :lock),
+          with :ok <- check_paper_view(row, content, opts, :lock, attrs),
                {:ok, %Document{} = doc} <-
                  write_blocks_doc_row(type, content, row, dataset, slug, scope_attrs, title),
                :ok <- save_upsert_revision(doc, type, dataset, row, opts),
@@ -750,10 +750,10 @@ defmodule Barkpark.Content.Papers.BlockOps do
 
   # The HTTP routes pass :bpml_view even when the client sent no fingerprint.
   # Sync already checked its copy, and internal writers omit the option.
-  defp check_paper_view(row, content, opts, fence) do
+  defp check_paper_view(row, content, opts, fence, attrs \\ %{}) do
     with {:ok, view} <- Keyword.fetch(opts, :bpml_view),
          :ok <- fence_view(row, fence),
-         :ok <- Papers.BpmlView.check_target(row, content["blocks"] || [], view) do
+         :ok <- Papers.BpmlView.check_target(row, content["blocks"] || [], view, attrs) do
       :ok
     else
       :error -> :ok
@@ -3724,9 +3724,13 @@ defmodule Barkpark.Content.Papers.BlockOps do
       "the renderer ignores. Move the prose into the block's content field."
   end
 
-  @doc "The document an ingest would replace, using the write's tenant scope."
+  @doc "The paper an ingest would replace, using the write's tenant scope."
+  def paper_for_write(slug, dataset, scope_attrs) when is_binary(slug),
+    do: get_existing_blocks_doc_for_write(@paper_type, slug, dataset, scope_attrs)
+
+  @doc "The stored blocks and packs used by the PortableDoc ratchet."
   def stored_paper_doc(slug, dataset, scope_attrs) when is_binary(slug) do
-    case get_existing_blocks_doc_for_write(@paper_type, slug, dataset, scope_attrs) do
+    case paper_for_write(slug, dataset, scope_attrs) do
       %Document{content: content} when is_map(content) -> Map.take(content, ["blocks", "packs"])
       _ -> %{}
     end

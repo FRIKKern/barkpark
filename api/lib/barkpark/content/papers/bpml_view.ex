@@ -202,19 +202,16 @@ defmodule Barkpark.Content.Papers.BpmlView do
     stored = Projection.read_blocks(paper.content || %{}) || []
     copy = Map.update(copy, "blocks", [], &BlockIds.ensure_block_ids(&1 || []))
 
-    with {:blocks, shown, fields} <- of(paper, dataset, [], :published),
-         {:ok, bpml, pulled} <- printed(paper, shown, fields),
-         :ok <- WriteWall.same_view(hash(bpml), copy["bpmlView"]),
-         :ok <- WriteWall.check_fields(paper.content || %{}, fields, copy),
+    with {:ok, shown, fields, pulled} <- verified_view(paper, dataset, copy["bpmlView"]),
          pulled = BlockIds.ensure_block_ids(pulled),
          {:ok, pushed, notes} <- CalloutBody.resolve(stored, shown, pulled, copy),
          {:ok, pushed, view_notes} <-
            older_view(paper, {stored, shown, fields}, pulled, pushed, copy),
-         :ok <- ListItems.check_ids(pushed, stored),
-         pushed = ListItems.carry(pushed, stored),
-         {:ok, target} <- wall(paper, {stored, shown, fields}, pulled, pushed, copy),
-         :ok <- SectionLayout.check(stored, target),
-         :ok <- WriteWall.check_target_view(stored, target, copy["bpmlView"]) do
+         {:ok, target} <-
+           checked_target(paper, fields, Map.put(copy, "blocks", pushed), fn stored, blocks ->
+             carried = ListItems.carry(blocks, stored)
+             wall(paper, {stored, shown, fields}, pulled, carried, copy)
+           end) do
       {:ok, stored, target, notes ++ view_notes}
     else
       {:refused, _body} = refused -> refused
@@ -222,30 +219,73 @@ defmodule Barkpark.Content.Papers.BpmlView do
     end
   end
 
-  @doc """
-  Check the actual blocks an op or whole-document ingest is about to store.
-  A supplied fingerprint must match this row's readable view. Even a matching
-  fingerprint cannot authorize edits to content hidden in that view.
-  """
-  @spec check_target(Document.t() | nil, [map()], term()) :: :ok | {:refused, map()}
-  def check_target(nil, target, _view), do: WriteWall.unique_ids(target, [])
+  # Every paper write and dry run checks the authored fields and identities
+  # before resolving omissions, then the resulting layout and stored blocks.
+  # Only a BPML working copy needs to restore content its print omitted.
+  defp checked_target(paper, fields, copy, resolve) do
+    content = if paper, do: paper.content || %{}, else: %{}
+    stored = Projection.read_blocks(content) || []
+    blocks = copy["blocks"]
 
-  def check_target(%Document{} = paper, target, view) do
-    stored = Projection.read_blocks(paper.content || %{}) || []
-
-    with :ok <- WriteWall.unique_ids(target, stored),
-         :ok <- check_shown(paper, stored, target, view) do
-      WriteWall.check_target_view(stored, target, view)
+    with :ok <- WriteWall.check_fields(content, fields, copy),
+         :ok <- WriteWall.unique_ids(blocks, stored),
+         :ok <- ListItems.check_ids(blocks, stored),
+         {:ok, target} <- resolve.(stored, blocks),
+         :ok <- SectionLayout.check(stored, target),
+         :ok <- WriteWall.check_target_view(stored, target, copy["bpmlView"]) do
+      {:ok, target}
     end
   end
 
-  defp check_shown(_paper, _stored, _target, nil), do: :ok
+  @doc """
+  Check a native target before ingest, block ops or JSON validation. Only the
+  caller's supplied labels count as edits. Stored labels carried over by the
+  writer must not turn a block-only change into a hidden-field write.
+  """
+  @spec check_target(Document.t() | nil, [map()], term(), map()) :: :ok | {:refused, map()}
+  def check_target(paper, target, view, attrs) do
+    copy =
+      attrs
+      |> Map.take(~w(description tags))
+      |> Map.put("blocks", target)
+      |> Map.put("bpmlView", if(paper, do: view))
 
-  defp check_shown(paper, stored, target, view) do
-    with {:blocks, shown, fields} <- of(paper, paper.dataset, [], :published),
+    with {:ok, fields, pulled} <- target_view(paper, view, copy),
+         {:ok, _} <- checked_target(paper, fields, copy, &native_target(&1, &2, pulled)) do
+      :ok
+    end
+  end
+
+  defp native_target(_stored, target, nil), do: {:ok, target}
+
+  defp native_target(stored, target, pulled) do
+    with :ok <- WriteWall.check(stored, pulled, target), do: {:ok, target}
+  end
+
+  defp target_view(nil, _view, _copy), do: {:ok, %{}, nil}
+
+  defp target_view(paper, nil, copy) do
+    # Additions without a fingerprint need no printable view. A label edit
+    # still needs the reader's field visibility, including on HTML papers.
+    if copy["tags"] || copy["description"] do
+      schema = Content.Papers.reader_schema(paper, "paper", paper.dataset)
+      fields = if schema, do: Content.Papers.anonymous_content(paper, schema), else: %{}
+      {:ok, fields, nil}
+    else
+      {:ok, %{}, nil}
+    end
+  end
+
+  defp target_view(paper, view, _copy) do
+    with {:ok, _, fields, pulled} <- verified_view(paper, paper.dataset, view),
+         do: {:ok, fields, pulled}
+  end
+
+  defp verified_view(paper, dataset, view) do
+    with {:blocks, shown, fields} <- of(paper, dataset, [], :published),
          {:ok, bpml, pulled} <- printed(paper, shown, fields),
          :ok <- WriteWall.same_view(hash(bpml), view) do
-      WriteWall.check(stored, pulled, target)
+      {:ok, shown, fields, pulled}
     else
       {:refused, _body} = refused -> refused
       other -> {:refused, refusal(other)}
@@ -326,8 +366,7 @@ defmodule Barkpark.Content.Papers.BpmlView do
     else
       with {:ok, paper} <- Bpml.clean_copy(copy),
            blocks = paper["blocks"] || [],
-           :ok <- WriteWall.unique_ids(blocks, []),
-           :ok <- ListItems.check_ids(blocks, []) do
+           :ok <- check_target(nil, blocks, nil, paper) do
         {:ok, paper}
       end
     end

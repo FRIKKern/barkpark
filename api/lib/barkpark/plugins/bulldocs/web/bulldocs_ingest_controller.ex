@@ -183,25 +183,33 @@ defmodule BarkparkWeb.BulldocsIngestController do
       {:refused, body} ->
         json(conn, %{valid: false, violations: [Map.take(body, [:code, :message, :hint])]})
 
-      {:ok, slug, blocks, merged} ->
+      {:ok, format, merged} ->
+        dataset = blank_to_nil(params["dataset"]) || Content.paper_default_dataset()
+        paper = validation_paper(conn, params, merged["slug"], dataset)
+        stored = if paper, do: paper.content || %{}, else: %{}
+        blocks = merged["blocks"]
+
+        # Ingest carries omitted labels. Use them only for publish validation,
+        # never as evidence that the editor supplied a hidden field.
+        supplied =
+          merged |> Map.take(~w(tags description)) |> Map.reject(fn {_, v} -> is_nil(v) end)
+
+        labels = stored |> Map.take(~w(tags description)) |> Map.merge(supplied)
+
         ref = %Barkpark.Content.Document{
-          doc_id: slug,
+          doc_id: merged["slug"] || "unvalidated-paper",
           type: "paper",
-          dataset: blank_to_nil(params["dataset"]) || Content.paper_default_dataset(),
+          dataset: dataset,
           title: merged["title"],
-          content: %{
-            "blocks" => blocks,
-            "tags" => merged["tags"],
-            "description" => merged["description"]
-          }
+          content: Map.put(labels, "blocks", blocks)
         }
 
         scope = session_scope_opts(conn, params)
 
         violations =
-          paper_wall_violations(conn, ref, scope) ++ paper_structure_violations(blocks)
+          paper_wall_violations(conn, ref, scope, merged) ++ paper_structure_violations(blocks)
 
-        json(conn, with_portable_doc_check(conn, params, violations, slug, blocks))
+        json(conn, with_portable_doc_check(paper, format, params, violations, blocks))
     end
   end
 
@@ -287,8 +295,17 @@ defmodule BarkparkWeb.BulldocsIngestController do
   # (status dropped: these are data inside a reply, not the reply's transport).
   # SHARED by the validate dry-run and the create-on-push arm below so the two
   # doors cannot drift: what the dry-run reports IS what a create enforces.
-  defp paper_wall_violations(conn, ref, scope) do
-    ref |> paper_wall_tuples(scope) |> Enum.map(&wall_violation(conn, &1))
+  defp paper_wall_violations(conn, ref, scope, submitted) do
+    # Registry errors normally echo the tag names. Never echo carried tags.
+    supplied_tags = submitted["tags"]
+
+    Enum.map(paper_wall_tuples(ref, scope), fn
+      {:unknown_tag, _} when is_nil(supplied_tags) ->
+        %{code: "unknown_tag", message: "the stored paper references unregistered tags"}
+
+      tuple ->
+        wall_violation(conn, tuple)
+    end)
   end
 
   # The raw tuple list, BEFORE it is flattened into violation maps. The create
@@ -661,7 +678,9 @@ defmodule BarkparkWeb.BulldocsIngestController do
     ref = make_ref()
     check = Content.Papers.BpmlView.saved_check(ref)
 
-    case Content.upsert_paper(attrs, before_commit: check, may_write: write_check(conn)) do
+    opts = [create_only: true, bpml_view: nil, before_commit: check, may_write: write_check(conn)]
+
+    case Content.upsert_paper(attrs, opts) do
       {:ok, paper} ->
         rev = to_string(get_in(paper.content || %{}, ["rev"]))
 
@@ -677,6 +696,12 @@ defmodule BarkparkWeb.BulldocsIngestController do
         conn
         |> put_resp_header("x-paper-rev", rev)
         |> json(with_warnings(Content.Papers.BpmlView.push_answer(payload, [])))
+
+      {:error, :paper_exists} ->
+        paper_exists(conn)
+
+      {:error, :invalid_create_slug} ->
+        invalid_create_slug(conn)
 
       # The Paper as saved has no reader's view that prints: rolled back.
       {:error, {:view_refused, body}} ->
@@ -727,8 +752,11 @@ defmodule BarkparkWeb.BulldocsIngestController do
     Barkpark.Content.Papers.BlockOps.heading_title(blocks) || parsed["title"] || slug
   end
 
-  # Normalize the two accepted validate bodies down to {slug, blocks, merged}; a
-  # BPML copy targets the command's slug, falling back to <paper slug> for older clients.
+  # Give native blocks the same precedence as ingest when both shapes are sent.
+  defp validate_normalize(_conn, %{"blocks" => blocks, "slug" => slug} = params)
+       when is_list(blocks) and is_binary(slug) and slug != "", do: {:ok, :json, params}
+
+  # A BPML copy targets the command's slug, falling back to <paper slug> for older clients.
   defp validate_normalize(conn, %{"bpml" => bpml} = params) when is_binary(bpml) do
     dataset = blank_to_nil(params["dataset"]) || Content.paper_default_dataset()
     scope = resolve_write_scope(conn, params)
@@ -737,35 +765,32 @@ defmodule BarkparkWeb.BulldocsIngestController do
          copy = Map.put(copy, "bpmlView", params["bpmlView"]),
          {:ok, parsed} <-
            Content.Papers.BpmlView.check_copy(copy, dataset, scope, blank_to_nil(params["slug"])) do
-      {:ok, parsed["slug"] || "unvalidated-paper", parsed["blocks"], parsed}
+      {:ok, :bpml, parsed}
     end
   end
 
-  defp validate_normalize(_conn, %{} = params) do
-    {:ok, params["slug"] || "unvalidated-paper", params["blocks"], params}
+  defp validate_normalize(_conn, %{} = params), do: {:ok, :json, params}
+
+  # Reuse the ingest lookup. A refused scope must never fall back to another
+  # tenant's row, and a copy with no slug names no stored paper.
+  defp validation_paper(conn, params, slug, dataset) when is_binary(slug) and slug != "" do
+    case resolve_write_scope(conn, params) do
+      {:ok, {ws_id, project_id}} ->
+        BlockOps.paper_for_write(slug, dataset, %{
+          "workspace_id" => ws_id,
+          "project_id" => project_id
+        })
+
+      {:error, _refused} ->
+        nil
+    end
   end
 
-  # The write's PortableDoc ratchet (R4.5), dry: the errors these blocks would
-  # ADD to the paper ingest would replace at `slug` (found by ingest's own
-  # tenant rule, `BlockOps.stored_paper_doc/3`; none stored: every error). While the
-  # ratchet is report-only they ride `warnings` with the entry the write queues,
-  # and `valid` is unchanged; once it refuses they are violations, so the dry
-  # run and the write agree. A scope the write would refuse reads no paper: an
-  # empty scope means the seeded Default, whose errors are another tenant's.
-  defp with_portable_doc_check(conn, params, violations, slug, blocks) do
-    dataset = blank_to_nil(params["dataset"]) || Content.paper_default_dataset()
+  defp validation_paper(_conn, _params, _slug, _dataset), do: nil
 
-    stored =
-      case resolve_write_scope(conn, params) do
-        {:ok, {ws_id, project_id}} ->
-          BlockOps.stored_paper_doc(slug, dataset, %{
-            "workspace_id" => ws_id,
-            "project_id" => project_id
-          })
-
-        {:error, _refused} ->
-          []
-      end
+  # Count only new PortableDoc findings. Report-only warnings stay advisory.
+  defp with_portable_doc_check(paper, format, params, violations, blocks) do
+    stored = if paper, do: Map.take(paper.content || %{}, ["blocks", "packs"]), else: %{}
 
     written =
       if is_list(blocks),
@@ -774,6 +799,18 @@ defmodule BarkparkWeb.BulldocsIngestController do
           |> BlockOps.ensure_persisted_block_ids()
           |> BlockOps.normalize_render_shapes(),
         else: blocks
+
+    # BPML already passed the wall while resolving the copy. Native JSON
+    # checks the normalized blocks against the same row as the ratchet.
+    violations =
+      if format == :json and is_list(written) do
+        case Content.Papers.BpmlView.check_target(paper, written, params["bpmlView"], params) do
+          :ok -> violations
+          {:refused, body} -> [Map.take(body, [:code, :message, :hint]) | violations]
+        end
+      else
+        violations
+      end
 
     {added, existing} = NewErrors.split(stored, NewErrors.document(params, written))
     message = NewErrors.message(added, existing)
@@ -1039,10 +1076,7 @@ defmodule BarkparkWeb.BulldocsIngestController do
         paper_exists(conn)
 
       {:error, :invalid_create_slug} ->
-        ErrorResponse.emit_fields(conn, :bad_request, %{
-          code: "malformed",
-          message: "create requires a published slug, not a drafts. identifier"
-        })
+        invalid_create_slug(conn)
 
       # A server veto from BlockOps.upsert_paper arrives as {:halted, reason} —
       # the M1 template halt (locked-block / structure) and the hollow-body
@@ -1117,7 +1151,13 @@ defmodule BarkparkWeb.BulldocsIngestController do
     end
   end
 
-  # Raw HTML path (legacy fallback). Stored verbatim — no article projection.
+  defp invalid_create_slug(conn) do
+    ErrorResponse.emit_fields(conn, :bad_request, %{
+      code: "malformed",
+      message: "create requires a published slug, not a drafts. identifier"
+    })
+  end
+
   defp paper_exists(conn) do
     ErrorResponse.emit_fields(conn, :conflict, %{
       code: "paper_exists",
@@ -1125,6 +1165,7 @@ defmodule BarkparkWeb.BulldocsIngestController do
     })
   end
 
+  # Raw HTML path (legacy fallback).
   defp ingest_html(conn, slug, body_html, params) do
     attrs =
       %{
