@@ -222,16 +222,16 @@ class BpPaperCanvas extends HTMLElement {
     return hostApiMethods.hasPendingChanges.call(this);
   }
 
-  recoverySnapshot() {
-    return hostApiMethods.recoverySnapshot.call(this);
+  recoverySnapshot(options = null) {
+    return hostApiMethods.recoverySnapshot.call(this, options);
   }
 
   toMarkdown(options) {
     return canvasToMarkdown(this, options);
   }
 
-  resolveConflictWithServerBlocks(blocks) {
-    return hostApiMethods.resolveConflictWithServerBlocks.call(this, blocks);
+  resolveConflictWithServerBlocks(blocks, options = null) {
+    return hostApiMethods.resolveConflictWithServerBlocks.call(this, blocks, options);
   }
 
   _scheduleEmit() { return opsMethods._scheduleEmit.call(this, ...arguments); }
@@ -694,7 +694,7 @@ class BpPaperCanvas extends HTMLElement {
   _takeServerBlocks(remote) { return serverMethods._takeServerBlocks.call(this, ...arguments); }
   _mergePendingServerBlocks() { return serverMethods._mergePendingServerBlocks.call(this, ...arguments); }
   _canMergeRemote() { return serverMethods._canMergeRemote.call(this, ...arguments); }
-  _mergeRemote(remote) { return serverMethods._mergeRemote.call(this, ...arguments); }
+  _mergeRemote(remote, resolution = null) { return serverMethods._mergeRemote.call(this, ...arguments); }
   _applyWholeSnapshot(remote) { return serverMethods._applyWholeSnapshot.call(this, ...arguments); }
   _caretBlockIndexes() { return serverMethods._caretBlockIndexes.call(this, ...arguments); }
   _reportHeld(held) { return serverMethods._reportHeld.call(this, ...arguments); }

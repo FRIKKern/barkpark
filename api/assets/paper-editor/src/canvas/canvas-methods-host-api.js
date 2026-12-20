@@ -1,4 +1,4 @@
-import { discardNodeInputs, hasPendingNodeInput } from "./node-input.js";
+import { hasPendingNodeInput, pendingBlockInputs } from "./node-input.js";
 import { markdownToBlocks } from "../markdown.js";
 import { CANVAS_SLASH_ITEMS } from "./canvas-menu-catalog.js";
 import { insertSlashTypeAtSelection } from "./command-palette.js";
@@ -361,7 +361,7 @@ export function hasPendingChanges() {
   // instead of the acknowledged `blocks` baseline, so debounced prose is not
   // omitted. Source mode always includes the textarea verbatim; if its markdown
   // cannot be projected, the raw text and an explicit error remain exportable.
-  export function recoverySnapshot() {
+  export function recoverySnapshot(options = null) {
     if (this._mode === "source" && this._sourceEl) {
       const rawSource = this._sourceEl.value;
       try {
@@ -393,10 +393,15 @@ export function hasPendingChanges() {
           serialization_error: "The live rich-text document was unavailable.",
         };
       }
-      return {
-        mode: "rich",
-        blocks: deepCloneBlocks(docToBlocks(this._normalizedDoc(rawEditorDocument))),
-      };
+      const blocks = docToBlocks(this._normalizedDoc(rawEditorDocument));
+      const snapshot = { mode: "rich", blocks: deepCloneBlocks(blocks) };
+      if (options?.includeDraftIds) {
+        const baseline = this._debounceBaselineBlocks || this._blocks;
+        const ops = this._ro(baseline, this._rt(blocks), { preserveNewIds: true });
+        snapshot.draftIds = ops.map(op => op.id ?? op.block?.id);
+        snapshot.bufferedIds = Array.from(pendingBlockInputs(this), ([id]) => id).filter(Boolean);
+      }
+      return snapshot;
     } catch (_error) {
       return {
         mode: "rich",
@@ -408,8 +413,24 @@ export function hasPendingChanges() {
 
   // Explicit conflict resolution seam. Normal echoes never erase newer local
   // edits; this path is reserved for the user's deliberate "Use latest" action.
-  export function resolveConflictWithServerBlocks(blocks) {
-    if (this._editor) discardNodeInputs(this);
+  export function resolveConflictWithServerBlocks(blocks, options = null) {
+    const ids = options?.discardLocal;
+    const selected = new Set(Array.isArray(ids) ? ids.filter(id => typeof id === "string" && id) : []);
+    if (!selected.size) return this.applyServerBlocks(blocks);
+    const next = Array.isArray(blocks) ? blocks : [];
+    this._readDomTyping();
+    const buffered = new Set();
+    if (this._editor) {
+      for (const [id, input] of pendingBlockInputs(this)) {
+        if (selected.has(id)) input.discard();
+        else buffered.add(id);
+      }
+    }
+    const baseline = this._debounceBaselineBlocks || this._blocks;
+    const hasDraft = this._debounceTimer || this._dirtyWhileInflight || this._inflightOps;
+    const keepDraft = hasDraft && this._editor && this._ro(
+      baseline, this._rt(docToBlocks(this._normalizedDoc(this._editor.getJSON()))), { preserveNewIds: true },
+    ).some(op => !selected.has(op.id ?? op.block?.id));
     if (this._debounceTimer) clearTimeout(this._debounceTimer);
     this._debounceTimer = null;
     this._debounceBaselineBlocks = null;
@@ -417,7 +438,15 @@ export function hasPendingChanges() {
     this._dirtyWhileInflight = false;
     this._awaitingOwnEchoes = [];
     this._clearPendingServerBlocks();
-    const next = Array.isArray(blocks) ? blocks : [];
+    if (buffered.size || keepDraft) {
+      // Keep the author’s other blocks on their original diff baseline. A
+      // private timer stays private. A transaction already in PM needs a save.
+      // Reorders across held blocks wait until those edits have settled.
+      const held = this._mergeRemote(next, { selected, buffered });
+      if (held === null || held.length) this._queueServerBlocks(next);
+      if (keepDraft) this._scheduleEmit();
+      return;
+    }
     this._blocks = deepCloneBlocks(next);
     if (!this._editor) return;
     this._programmaticApply = true;

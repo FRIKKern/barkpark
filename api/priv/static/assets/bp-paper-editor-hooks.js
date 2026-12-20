@@ -2284,6 +2284,7 @@
             echo.rev === reply?.current_rev && echo.order != null)?.order,
           reply,
           source: conflictSource,
+          reviewedIds: bpPaperReviewedIds(conflictSource, entry, reply?.reload_on_latest),
           documentKey: sourceDocumentKey || conflictEntry?.documentKey ||
             mutationQueue[0]?.documentKey || documentKey,
           entry,
@@ -2511,6 +2512,7 @@
       };
       coordinator._useLatest = () => {
         const chosenSource = conflict?.source;
+        const reviewedIds = conflict?.reviewedIds;
         if (coordinator._conflictDetachedReferenceDraft()) return false;
         const chosenRecord = sources.get(chosenSource);
         const chosenBlock = blockRevisions.has(chosenSource);
@@ -2537,10 +2539,10 @@
           if (entry.source !== chosenSource) continue;
           mutationQueue.splice(index, 1);
           mutationById.delete(entry.requestId);
-          coordinator._notifyResult(entry, false, { discarded: true });
+          coordinator._notifyResult(entry, false, { discarded: true, reviewedIds });
           coordinator._resolveWaiters(entry, false);
         }
-        if (reloadBoundary) bpPaperDiscardPendingSource(chosenSource);
+        if (reloadBoundary) bpPaperDiscardPendingSource(chosenSource, reviewedIds);
         sources.delete(chosenSource);
         const retainedReloadReply = conflict?.reply;
         const retainedDocumentKey = conflict?.documentKey;
@@ -2586,9 +2588,9 @@
           confirmedOrder = latestOrder ?? confirmedOrder;
           if (!chosenBlock && !reloadBoundary) latest.forEach((echo) => {
             if (typeof echo.apply !== "function") return;
-            if (echo.apply("external-resync") !== false && echo.source === chosenSource) {
-              replacedChosenSource = true;
-            }
+            // The revision covers every run. Only the reviewed source may discard a draft.
+            if (!chosenSource || echo.source !== chosenSource) echo.apply("external");
+            else if (echo.apply("external-resync", reviewedIds) !== false) replacedChosenSource = true;
           });
         }
         for (let index = quarantinedEchoes.length - 1; index >= 0; index--) {
@@ -3448,7 +3450,19 @@
     toEl.dataset.paperTerminalGuarded = "true";
   }
 
-  function bpPaperDiscardPendingSource(source) {
+  // Freeze the decision when the banner opens. Edits made while it is
+  // visible belong to a later review. A Terminal reload also reviews the
+  // buffered controls of the retained draft when no batch exists yet.
+  function bpPaperReviewedIds(source, entry, reload) {
+    if (entry?.source === source && Array.isArray(entry?.payload?.ops)) {
+      return entry.payload.ops.map(op => op.id ?? op.block?.id);
+    }
+    const canvas = source?.querySelector?.("bp-paper-canvas");
+    const draft = canvas?.recoverySnapshot?.({ includeDraftIds: true });
+    return [...(draft?.draftIds || []), ...(reload ? draft?.bufferedIds || [] : [])];
+  }
+
+  function bpPaperDiscardPendingSource(source, reviewedIds) {
     const editor = source?.matches?.("bp-paper-canvas, bp-paper-editor")
       ? source
       : source?.querySelector?.("bp-paper-canvas, bp-paper-editor");
@@ -3457,7 +3471,7 @@
       return true;
     }
     if (typeof editor?.resolveConflictWithServerBlocks === "function") {
-      editor.resolveConflictWithServerBlocks(editor.blocks);
+      editor.resolveConflictWithServerBlocks(editor.blocks, { discardLocal: reviewedIds });
       return true;
     }
     return false;
@@ -4117,7 +4131,9 @@
                   refreshLeasePending();
                   if (entry.conflictBlocks) {
                     this.el.querySelector("bp-paper-canvas")
-                      ?.resolveConflictWithServerBlocks?.(entry.conflictBlocks);
+                      ?.resolveConflictWithServerBlocks?.(entry.conflictBlocks, {
+                        discardLocal: result.reviewedIds,
+                      });
                   }
                   return;
                 }
@@ -4360,7 +4376,7 @@
             if (payload.rev != null && Array.isArray(run.blocks)) {
               this._latestServerRun = { rev: payload.rev, blocks: run.blocks };
             }
-            const apply = (mode) => {
+            const apply = (mode, reviewedIds) => {
               const active = this._opsQueue.find((entry) =>
                 entry.mutationEntry?.requestId === payload.request_id);
               if (active?.seq != null && payload.request_id) {
@@ -4370,7 +4386,7 @@
               }
               if (mode === "external-resync" &&
                   typeof wc.resolveConflictWithServerBlocks === "function") {
-                wc.resolveConflictWithServerBlocks(run.blocks);
+                wc.resolveConflictWithServerBlocks(run.blocks, { discardLocal: reviewedIds });
               } else {
                 wc.applyServerBlocks(run.blocks, {
                   mode,

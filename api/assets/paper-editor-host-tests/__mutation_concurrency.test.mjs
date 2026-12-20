@@ -285,3 +285,115 @@ mounts.forEach(({ hook }) => hook.destroyed());
 nativeHook.destroyed();
 paperBHook.destroyed();
 console.log("PASS shared mutation FIFO: immutable base, exact ack, retry, rebase, quarantine, recovery");
+
+// Mount the actual ProseMirror canvases and Studio bridge. A stubbed WC cannot
+// catch a rejected run's resync cancelling a different control's private timer.
+async function useLatestWithBufferedSibling({ sameRun, beforeBatch = false, terminal = false }) {
+  const { window } = await import("../paper-editor/src/canvas/source-flush-mounted-harness.mjs");
+  const { document, customElements, CustomEvent, FormData } = window;
+  vm.runInNewContext(readFileSync(new URL("../../priv/static/assets/bp-paper-editor-hooks.js", import.meta.url), "utf8"),
+    { window, document, customElements, CustomEvent, FormData, CSS: globalThis.CSS, setTimeout, clearTimeout });
+  const main = document.createElement("main");
+  main.dataset.paperDocKey = "test:paper:two-runs";
+  main.dataset.paperRev = "7";
+  document.body.append(main);
+  const writes = [];
+  const code = { id: "code", type: "code", value: "Start" };
+  const field = { id: "field", type: "field-string", value: "Original" };
+  const runs = sameRun ? [[code, field]] : [[code], [field]];
+  const views = runs.map((blocks, i) => {
+    const el = document.createElement("div");
+    el.id = "paper-canvas-test-run-" + i;
+    el.setAttribute("phx-hook", "BarkparkPaperCanvas");
+    el.dataset.canvasBlocks = JSON.stringify(blocks);
+    const canvas = document.createElement("bp-paper-canvas");
+    el.append(canvas);
+    main.append(el);
+    const handlers = new Map();
+    const hook = {
+      ...window.BarkparkPaperEditorHooks.BarkparkPaperCanvas, el,
+      handleEvent: (name, handler) => handlers.set(name, handler),
+      pushEvent: (name, payload) => name === "paper-ops"
+        ? new Promise(resolve => writes.push({ payload, resolve })) : Promise.resolve({}),
+    };
+    hook.mounted();
+    return { hook, canvas, handlers };
+  });
+  const type = (selector, text) => {
+    const control = main.querySelector(selector);
+    control.focus();
+    control.value = text;
+    control.dispatchEvent(new window.Event("input", { bubbles: true }));
+    control.blur();
+    return control;
+  };
+  try {
+    await tick();
+    const chosen = views[0].canvas;
+    const other = views.at(-1).canvas;
+    const area = type(".bp-canvas-code-area", "Mine");
+    if (terminal) {
+      const { hook } = views[0];
+      main.dataset.paperTerminalBoundary = "true";
+      hook._exitCoordinator._setConflict({ current_rev: 8, reload_on_latest: true }, hook.el, main.dataset.paperDocKey);
+      const input = type(".bp-canvas-field-control", "Unrelated");
+      main.querySelector('[data-bp-paper-conflict] [data-action="latest"]').click();
+      assert.equal(area.value, "Start");
+      assert.equal(input.value, "Unrelated", "a later Terminal draft needs its own decision");
+      assert.equal(chosen.hasPendingChanges(), true);
+      assert.ok(main.querySelector('[data-bp-paper-conflict]'));
+      return;
+    }
+    if (beforeBatch) {
+      area.closest("[data-bp-type]").dispatchEvent(new CustomEvent("bp-flush-node"));
+      assert.equal(writes.length, 0);
+    } else {
+      assert.equal(chosen.flushPendingChanges(), true);
+      assert.equal(writes.length, 1);
+    }
+    const request_id = writes[0]?.payload.request_id;
+    const update = { rev: 8, request_id, runs: runs.map((blocks, i) => ({
+      run_id: "test-run-" + i,
+      blocks: blocks.map(b => b.id === code.id ? { ...b, value: "Remote" }
+        : beforeBatch ? { ...b, label: "Updated label" } : b),
+    })) };
+    for (const { handlers } of views) handlers.get("bp:canvas-update")(update);
+    writes[0]?.resolve({ saved: false, request_id, conflict: true, current_rev: 8 });
+    await tick();
+    const useLatest = main.querySelector('[data-bp-paper-conflict] [data-action="latest"]');
+    assert.ok(useLatest);
+    const input = type(".bp-canvas-field-control", "Unrelated");
+    assert.equal(other.hasPendingChanges(), true);
+    useLatest.click();
+    assert.equal(main.querySelector(".bp-canvas-code-area").value, "Remote");
+    assert.equal(input.value, "Unrelated", sameRun ? "sibling block" : "other run");
+    assert.equal(other.hasPendingChanges(), true);
+    assert.equal(views[0].hook._exitCoordinator.hasUnsaved(), true);
+    assert.equal(other.flushPendingChanges(), true);
+    assert.equal(writes.length, beforeBatch ? 1 : 2);
+    const expected = [{ op: "patch-block", id: field.id, patch: { value: "Unrelated" } }];
+    assert.deepEqual(writes.at(-1).payload.ops, expected);
+    if (!sameRun) {
+      // B retains its authored revision. Its ordinary disjoint retry can now
+      // advance to 8 without an author decision or a dropped write.
+      assert.equal(writes[1].payload.if_rev, 7);
+      writes[1].resolve({ saved: false, request_id: writes[1].payload.request_id, conflict: true, current_rev: 8 });
+      await tick();
+      assert.equal(writes.length, 3);
+    }
+    const last = writes.at(-1);
+    assert.equal(last.payload.if_rev, 8);
+    assert.deepEqual(last.payload.ops, expected);
+    last.resolve({ saved: true, request_id: last.payload.request_id, rev: 9 });
+    await tick();
+    assert.equal(other.hasPendingChanges(), false);
+  } finally {
+    for (const { hook } of views) hook.destroyed();
+    main.remove();
+  }
+}
+await useLatestWithBufferedSibling({ sameRun: false });
+await useLatestWithBufferedSibling({ sameRun: true });
+await useLatestWithBufferedSibling({ sameRun: true, beforeBatch: true });
+await useLatestWithBufferedSibling({ sameRun: true, terminal: true });
+console.log("PASS Use latest preserves private field input across runs and within the chosen run");

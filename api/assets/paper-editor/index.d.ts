@@ -582,7 +582,7 @@ export interface MarkdownExportOptions {
 }
 
 export type RecoverySnapshot =
-  | { mode: "rich"; blocks: PortableDocBlock[] }
+  | { mode: "rich"; blocks: PortableDocBlock[]; draftIds?: string[]; bufferedIds?: string[] }
   | { mode: "rich"; raw_editor_document?: unknown; serialization_error: string }
   | { mode: "markdown"; raw_source: string; blocks: PortableDocBlock[] }
   | { mode: "markdown"; raw_source: string; serialization_error: string };
@@ -642,8 +642,9 @@ export interface BpPaperCanvasElement extends HTMLElement {
   applyServerBlocks(blocks: PortableDocBlock[], echoMeta?: ServerEchoMeta | null): void;
   /** true when applied now; false when the canvas is not idle. */
   applyServerBlocksIfIdle(blocks: PortableDocBlock[]): boolean;
-  resolveConflictWithServerBlocks(blocks: PortableDocBlock[]): void;
-  recoverySnapshot(): RecoverySnapshot;
+  /** Only pass discardLocal for top-level block IDs the author chose to discard. */
+  resolveConflictWithServerBlocks(blocks: PortableDocBlock[], options?: { discardLocal: string[] } | null): void;
+  recoverySnapshot(options?: { includeDraftIds: boolean }): RecoverySnapshot;
   /** 1.23.0. Markdown for export: the run as it is on screen (unsaved typing included), or `blocks` when given (no mount needed). One way: what Markdown cannot say becomes text or a one-line placeholder. */
   toMarkdown(options?: MarkdownExportOptions): string;
   focusBlock(id: string): boolean;

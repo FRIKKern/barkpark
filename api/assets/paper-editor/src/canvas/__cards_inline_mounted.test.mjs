@@ -160,7 +160,7 @@ try {
     assert.equal(title.textContent, "Local draft");
     concurrent.host.flushPendingChanges();
     assert.deepEqual(concurrent.batches.at(-1).conflictBlocks, [remote]);
-    concurrent.host.resolveConflictWithServerBlocks([remote]);
+    concurrent.host.resolveConflictWithServerBlocks([remote], { discardLocal: [remote.id] });
     assert.deepEqual(concurrent.host._editor.state.doc.firstChild.attrs.bpBlock, remote);
   } finally { concurrent.host.remove(); }
   console.log("legacy Cards inline: title/body, native selection/history, paint, fallback and exact conflict preservation passed");

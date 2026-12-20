@@ -160,7 +160,7 @@ try {
     assert.equal(label.textContent, "Local draft", "remote reorder cannot erase the local field");
     concurrent.host.flushPendingChanges();
     assert.deepEqual(concurrent.batches.at(-1).conflictBlocks, [remote], "remote collection reorder requires conflict recovery, never silent stale array replacement");
-    concurrent.host.resolveConflictWithServerBlocks([remote]);
+    concurrent.host.resolveConflictWithServerBlocks([remote], { discardLocal: [remote.id] });
     assert.deepEqual(concurrent.host._editor.state.doc.firstChild.attrs.bpBlock, remote, "Use latest retains the exact remote array, values and metadata");
   } finally { concurrent.host.remove(); }
   console.log("stats inline: authored values/labels, native focus, repaint, undo/redo, exact preservation and locked/query guards passed");

@@ -16,11 +16,20 @@ export function hasPendingNodeInput(canvas) {
   return !pendingNodes(canvas).next().done;
 }
 
-// "Use latest" rejects local input, even when the accepted document is equal
-// to the PM document and no node-view update will run. Each dirty view cancels
-// its own writes and restores the controls from PM before the server paint.
-export function discardNodeInputs(canvas) {
-  for (const node of pendingNodes(canvas)) pending.get(node).discard();
+export function* pendingBlockInputs(canvas) {
+  const { state, view } = canvas._editor;
+  // A row or nested field belongs to the top-level block named by the op.
+  // Use ProseMirror's current mapping, never an index in the incoming run.
+  let pos = 0;
+  for (let i = 0; i < state.doc.childCount; i++) {
+    const block = state.doc.child(i);
+    const dom = view.nodeDOM(pos);
+    pos += block.nodeSize;
+    if (!dom) continue;
+    const id = block.attrs.bpId;
+    if (pending.get(dom)?.isPending()) yield [id, pending.get(dom)];
+    for (const node of pendingNodes(dom)) yield [id, pending.get(node)];
+  }
 }
 
 // A composing control can refuse a flush. Keep its snapshot queued until release.

@@ -404,7 +404,7 @@ function _canMergeRemote() {
 // Merge `remote` into the live document. Returns the held blocks
 // ([{ id, remote, unsaved }]) or null when it cannot merge here: a block
 // without an id or a repeated id, or a reorder across a block the author holds.
-function _mergeRemote(remote) {
+function _mergeRemote(remote, resolution = null) {
   const editor = this._editor;
   const { state, view } = editor;
   const base = this._debounceBaselineBlocks || this._blocks;
@@ -428,7 +428,10 @@ function _mergeRemote(remote) {
     const id = liveIds[i];
     const r = id == null || !remoteAt.has(id) ? -1 : remoteAt.get(id);
     const b = id == null || !baseAt.has(id) ? -1 : baseAt.get(id);
-    const unsaved = b === -1 || !same(baseNodes[b], json);
+    if (resolution?.selected.has(id)) {
+      return r === -1 ? { kind: "drop", i, r } : { kind: "take", i, r, baseline: remote[r] };
+    }
+    const unsaved = resolution?.buffered.has(id) || b === -1 || !same(baseNodes[b], json);
     if (unsaved || awaiting.has(id)) {
       holds = true;
       const remoteChanged = r === -1
@@ -452,7 +455,7 @@ function _mergeRemote(remote) {
   remote.forEach((block, r) => {
     if (liveIdSet.has(block.id) || awaiting.has(block.id)) return;
     const b = baseAt.has(block.id) ? baseAt.get(block.id) : -1;
-    if (b === -1) {
+    if (b === -1 || resolution?.selected.has(block.id)) {
       extras.push({ kind: "insert", r, block });
       return;
     }
@@ -464,11 +467,16 @@ function _mergeRemote(remote) {
   });
 
   const survivors = plan.filter((entry) => entry.kind !== "drop");
+  let deferOrder = false;
   let last = -1;
   for (const entry of survivors) {
     if (entry.r === -1) continue;
     if (entry.r < last) {
       // A reorder. With nothing to keep, the snapshot is the document.
+      if (holds && resolution) {
+        deferOrder = true;
+        break;
+      }
       if (holds) return null;
       this._applyWholeSnapshot(remote);
       return [];
@@ -535,7 +543,7 @@ function _mergeRemote(remote) {
   }
   this._restSelectionOffAtom();
   this._consumePendingFocus();
-  return held;
+  return deferOrder ? null : held;
 }
 
 function _applyWholeSnapshot(remote) {

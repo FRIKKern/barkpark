@@ -168,7 +168,7 @@ test("Use latest discards a blurred field edit before painting the accepted valu
   edit(value, "Local");
   value.blur();
   assert.equal(canvas.hasPendingChanges(), true);
-  canvas.resolveConflictWithServerBlocks([{ ...field, value: "Remote" }, sibling]);
+  canvas.resolveConflictWithServerBlocks([{ ...field, value: "Remote" }, sibling], { discardLocal: [field.id] });
   assert.equal(canvas.flushPendingChanges(), false);
   assert.equal(canvas.querySelector(".bp-canvas-field-control").value, "Remote");
   assert.equal(canvas.hasPendingChanges(), false);
@@ -190,7 +190,7 @@ test("Use latest clears simultaneous private writes without remounting clean sib
   assert.equal(canvas.hasPendingChanges(), true);
   canvas.resolveConflictWithServerBlocks([
     code, { ...field, value: "Remote" }, { ...diagram, caption: "Remote caption" }, toc, sibling,
-  ]);
+  ], { discardLocal: [code.id, field.id, diagram.id] });
   assert.equal(canvas.querySelector(".bp-canvas-code-area").value, code.value);
   assert.equal(canvas.querySelector(".bp-canvas-field-control").value, "Remote");
   assert.equal(caption.textContent, "Remote caption");
@@ -273,7 +273,7 @@ test("every buffered node type reporting a changed input emits an op on flush", 
       edit(control(), value);
       assert.equal(canvas.hasPendingChanges(), true);
       // The accepted snapshot can equal PM even while the DOM has newer input.
-      canvas.resolveConflictWithServerBlocks(accepted);
+      canvas.resolveConflictWithServerBlocks(accepted, { discardLocal: [type] });
       assert.equal(canvas.hasPendingChanges(), false);
       assert.equal(canvas.flushPendingChanges(), false);
       assert.equal(read(), original, "discard repaints even without a PM change");
@@ -287,3 +287,39 @@ test("every buffered node type reporting a changed input emits an op on flush", 
     });
   }
 });
+
+test("a resync without a discard selection leaves buffered edits pending", async (t) => {
+  const field = { id: "name", type: "field-string", value: "Original" };
+  const { canvas, batches } = await mount([code, field]);
+  t.after(() => canvas.remove());
+  edit(canvas.querySelector(".bp-canvas-field-control"), "Unrelated");
+  canvas.resolveConflictWithServerBlocks([code, field]);
+  assert.equal(canvas.hasPendingChanges(), true);
+  assert.equal(canvas.flushPendingChanges(), true);
+  assert.deepEqual(batches, [[{ op: "patch-block", id: field.id, patch: { value: "Unrelated" } }]]);
+});
+
+for (const reordered of [false, true]) {
+  test(`Use latest accepts only the chosen block with sibling drafts, reordered=${reordered}`, async (t) => {
+    const field = { id: "name", type: "field-string", value: "Original" };
+    const { canvas, batches } = await mount([code, field, sibling]);
+    t.after(() => canvas.remove());
+    const area = canvas.querySelector(".bp-canvas-code-area");
+    edit(area, "Rejected");
+    area.closest("[data-bp-type]").dispatchEvent(new window.CustomEvent("bp-flush-node"));
+    assert.equal(canvas._editor.state.doc.firstChild.attrs.value, "Rejected");
+    const end = canvas._editor.state.doc.content.size - 1;
+    canvas._editor.view.dispatch(canvas._editor.state.tr.insertText("!", end));
+    edit(canvas.querySelector(".bp-canvas-field-control"), "Unrelated");
+    const remote = { ...code, value: "Remote" };
+    canvas.resolveConflictWithServerBlocks(reordered ? [field, remote, sibling] : [remote, field, sibling],
+      { discardLocal: [code.id] });
+    assert.equal(canvas.querySelector(".bp-canvas-code-area").value, "Remote");
+    assert.equal(canvas.querySelector(".bp-canvas-field-control").value, "Unrelated");
+    assert.equal(canvas.hasPendingChanges(), true);
+    assert.equal(canvas.flushPendingChanges(), true);
+    assert.deepEqual(batches.flat().map(op => op.id).sort(), [field.id, sibling.id].sort());
+    assert.equal(batches.flat().find(op => op.id === field.id).patch.value, "Unrelated");
+    assert.equal(batches.flat().find(op => op.id === sibling.id).patch.content[0].value, "Keep me!");
+  });
+}
