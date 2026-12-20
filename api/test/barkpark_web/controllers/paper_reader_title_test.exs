@@ -71,8 +71,12 @@ defmodule BarkparkWeb.PaperReaderTitleTest do
 
   # Keep identity, timestamps, body and revision fixed across both observations.
   defp variants(ctx, project \\ &put_in(&1, ["preview", "title"], &2), read) do
+    compare_titles(ctx, @variants, project, read)
+  end
+
+  defp compare_titles(ctx, titles, project, read) do
     [first, second] =
-      for title <- @variants do
+      for title <- titles do
         {:error, result} =
           Repo.transaction(fn ->
             content = project.(ctx.paper.content, title)
@@ -321,6 +325,72 @@ defmodule BarkparkWeb.PaperReaderTitleTest do
     fields = %{"title" => title, "blocks" => [%{bound | "value" => ""}, heading]}
 
     refute Papers.ReaderTitle.readable?(paper, fields)
+  end
+
+  test "a blank title block cannot stand in for a redacted heading" do
+    title = "Harbour guide"
+    attrs = %{"target" => "t", "field" => "description", "fallback" => title}
+    mark = %{"type" => "valueref", "attrs" => attrs}
+    leaf = %{"type" => "text", "value" => title, "marks" => [mark]}
+
+    blank = %{"type" => "heading", "role" => "title", "text" => ""}
+    source = %{"type" => "heading", "content" => [leaf]}
+    next = %{"type" => "heading", "text" => title}
+
+    hidden_mark = %{mark | "attrs" => %{attrs | "fallback" => ""}}
+    hidden = %{source | "content" => [%{leaf | "value" => "", "marks" => [hidden_mark]}]}
+
+    bound = %{"type" => "field-string", "fieldName" => "title", "value" => ""}
+
+    for empty <- [blank, bound] do
+      paper = %{title: title, content: %{"blocks" => [empty, source, next]}}
+      fields = %{"title" => title, "blocks" => [empty, hidden, next]}
+
+      refute Papers.ReaderTitle.readable?(paper, fields)
+    end
+  end
+
+  test "matching a visible fallback after a blank title cannot affect queries", ctx do
+    schema(ctx.scope, [%{"name" => "description", "type" => "string", "private" => true}])
+    [heading, body] = ctx.paper.content["blocks"]
+    fallback = "Harbour guide"
+    other = @slug <> "-visible"
+    pivot = @slug <> "-pivot"
+
+    for {slug, title} <- [{other, fallback}, {pivot, "Rates"}] do
+      blocks = [%{heading | "text" => title}, body]
+      {:ok, _} = Content.upsert_paper(LabelFixtures.paper_attrs(%{slug: slug, blocks: blocks}))
+    end
+
+    note_pair(ctx, pivot)
+
+    project = fn content, title ->
+      attrs = %{"target" => @slug, "field" => "description", "fallback" => title}
+      mark = %{"type" => "valueref", "attrs" => attrs}
+      leaf = %{"type" => "text", "value" => title, "marks" => [mark]}
+      blank = %{"id" => "blank", "type" => "heading", "role" => "title", "text" => ""}
+      source = %{"id" => "source", "type" => "heading", "content" => [leaf]}
+      blocks = [blank, source, %{heading | "text" => fallback}, body]
+      assert Papers.BlockOps.heading_title(blocks) == title
+      Map.put(content, "blocks", blocks)
+    end
+
+    compare_titles(ctx, [fallback, "Zorpetrel"], project, fn title ->
+      order = ctx.notes <> "?order=about->title:asc"
+      expected = if title == fallback, do: ["n1", "n2"], else: ["n2", "n1"]
+      assert ids(ctx.admin, order) == expected
+      assert ids(ctx.reader, order) == ["n2", "n1"]
+      assert ids(ctx.reader, ctx.list <> "&filter[title]=Harbour%20guide") == [other]
+      collapsed = ctx.list <> "&order=title:asc&collapse=title"
+      assert ids(ctx.reader, collapsed) == [other, pivot, @slug]
+
+      result = get(ctx.reader.(), ctx.list <> "&order=title:asc") |> json_response(200)
+      docs = result["result"]["documents"]
+      assert Enum.map(docs, & &1["_id"]) == [other, pivot, @slug]
+      assert %{"title" => ^fallback, "blocks" => [_, source, _, _]} = List.last(docs)
+      assert [%{"value" => ""}] = source["content"]
+      Map.take(List.last(docs), ~w(title blocks))
+    end)
   end
 
   test "a binding can hide a title even when the schema allows title queries", ctx do

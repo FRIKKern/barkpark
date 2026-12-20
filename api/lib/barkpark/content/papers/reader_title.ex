@@ -139,10 +139,14 @@ defmodule Barkpark.Content.Papers.ReaderTitle do
 
   def readable?(_, _), do: false
 
+  # An empty bound field or template title does not supply the column.
+  # Always check the first printable heading too, using the writer's rule.
+  # Compare the blocks themselves so a later heading with equal text cannot
+  # stand in for a redacted source.
   defp title_source(blocks) when is_list(blocks) do
-    Enum.find(blocks, &match?(%{"fieldName" => "title"}, &1)) ||
-      Enum.find(blocks, &match?(%{"role" => "title"}, &1)) ||
-      Enum.find(blocks, &BlockOps.heading_title([&1]))
+    {Enum.filter(blocks, &match?(%{"fieldName" => "title"}, &1)),
+     Enum.filter(blocks, &match?(%{"role" => "title"}, &1)),
+     Enum.find(blocks, &BlockOps.heading_title([&1]))}
   end
 
   defp title_source(_), do: nil
