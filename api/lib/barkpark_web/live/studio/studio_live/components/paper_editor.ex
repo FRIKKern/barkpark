@@ -308,7 +308,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Components.PaperEditor do
       data-test-id="studio-paper-block-editor"
       data-paper-strings={BarkparkWeb.StudioLocale.component_strings(:paper_hooks)}
       phx-hook="BarkparkPaperSortable"
-      data-paper-packs={Jason.encode!(@packs || [])}
+      data-paper-packs={if @canvas_on?, do: Jason.encode!(@packs || [])}
       data-paper-doc-key={@paper_doc_key}
       data-paper-rev={@doc_type == "paper" && @paper_rev}
       data-document-rev={@doc_type != "paper" && @document_rev}

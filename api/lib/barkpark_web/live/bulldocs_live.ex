@@ -1874,12 +1874,10 @@ defmodule BarkparkWeb.BulldocsLive do
 
       <%= cond do %>
         <% @editing? -> %>
-          <%!-- Edit mode: the SAME Studio continuous canvas and block editor,
-                over the same paper surface — one editor, two surfaces. The
-                reader carries the fetched paper as `paper_doc`, then reuses the
-                Studio canvas echo + server-paint protocol after every accepted
-                op. Only reachable when `@can_edit?`; the toggle and every canvas
-                event are gated server-side. --%>
+          <%!-- The reader uses the Studio editor with the fetched paper_doc
+                and reuses its canvas echo and server paint after each accepted
+                op. The server checks @can_edit? for the toggle and every
+                canvas event. --%>
           <.paper_block_editor
             slug={@slug}
             doc_type="paper"

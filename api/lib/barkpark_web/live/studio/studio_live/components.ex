@@ -341,9 +341,8 @@ defmodule BarkparkWeb.Studio.StudioLive.Components do
                   <p id="paper-empty">{gettext("No paper selected.")}</p>
                 </article>
               <% @show_editor -> %>
-                <%!-- Rule 5 — opening a paper IS the editor. On the canvas
-                      default this renders DIRECTLY on open (no toggle); on the
-                      opt-out path it renders once the user toggles into Edit. --%>
+                <%!-- Rule 5 — the canvas opens directly. The opt-out path
+                      renders the editor when the user chooses Edit. --%>
                 <.paper_block_editor
                   slug={@slug}
                   doc_type={@doc_type}
