@@ -637,12 +637,17 @@ interrupted POST, a missing save receipt, a failed read after a 412 or an
 exhausted retry limit pauses saving. Dropping the batch would let a deferred
 server snapshot replace the draft. The example shows a Retry save button.
 For `code: "save_unconfirmed"`, a custom host should offer `error.retrySave()`.
-When the author clicks Retry save, drop the refused batch and immediately
-diff the current canvas against the saved baseline. This sends any corrections
-the author made while saving was paused. The new batch follows the same
-conflict checks as any other save. Only a successful POST with a revision
-receipt and a valid echo can acknowledge the batch. Only the author's explicit
-choice to use the server version may discard the draft.
+After a definite refusal, Retry save drops the refused batch and immediately
+diffs the current canvas against the saved baseline, including any corrections.
+
+A lost response can hide a committed write. On Retry save, keep that batch
+pending and read the document first. If the revision still matches the POST's
+`ifRev`, retry the current draft. If the revision advanced, check that every
+field of every block patch is present with its requested value. When they all
+match, use the read as the echo and acknowledge the batch so the canvas diffs
+later edits against what was saved. Even a complete undo is then a new edit.
+If the read fails, retry only the read. If the result is ambiguous, including
+structural operations, show a conflict and keep the draft for review.
 
 <!-- http-host:begin -->
 ```js
@@ -683,20 +688,24 @@ function connectCanvasOverHttp(canvas, {
     }
   };
 
+  const conflict = (serverBlocks, rev) =>
+    Object.assign(new Error("Conflicting edits. Saving paused. Your draft is unsaved."), {
+      code: "conflict", serverBlocks, rev,
+    });
   const requireSafeRebase = (seq, serverBlocks, revision) => {
-    if (canvas.rebaseSafe(seq, serverBlocks) !== true) {
-      throw Object.assign(new Error("Conflicting edits. Saving paused. Your draft is unsaved."), {
-        code: "conflict", serverBlocks, rev: revision,
-      });
-    }
+    if (canvas.rebaseSafe(seq, serverBlocks) !== true) throw conflict(serverBlocks, revision);
   };
 
   const onOps = (event) => {
     const { ops, seq, conflictBlocks } = event.detail;
     const requestId = `http-${++requests}`;
     const current = () => connected && canvas.identifyOpsRequest(seq, requestId);
+    const retryDraft = () => {
+      if (current() && canvas.discardInflightOps(seq)) canvas.resendPendingOps();
+    };
     const save = async () => {
       if (!current()) return;
+      let uncertainRev;
       try {
         const snapshot = conflictBlocks ?? recoveredBlocks;
         if (snapshot) requireSafeRebase(seq, snapshot, ifRev);
@@ -711,7 +720,9 @@ function connectCanvasOverHttp(canvas, {
             revision = doc.rev;
           }
           if (attempt > 3) throw new Error("Too many revision changes");
+          uncertainRev = revision;
           const res = await post(ops, revision);
+          if (res.status === 412 || res.status === 422) uncertainRev = null;
           if (res.status === 412) continue;
           if (res.status !== 200) throw new Error(`ops unconfirmed: ${res.status}`);
           const receipt = (await res.json())?.result;
@@ -721,24 +732,41 @@ function connectCanvasOverHttp(canvas, {
       } catch (error) {
         if (!current()) return;
         if (error?.code === "conflict") return report(error);
+        let retry;
         return report(Object.assign(new Error("Save unconfirmed. Your draft is still here.", { cause: error }), {
           code: "save_unconfirmed",
-          retrySave: () => {
-            if (canvas.discardInflightOps(seq)) canvas.resendPendingOps();
-          },
+          retrySave: uncertainRev ? () => (retry ??= reconcile(true, uncertainRev)) : retryDraft,
         }));
       }
       return reconcile(false);
     };
-    // The POST committed. Retry only the read, keeping later edits queued.
-    const reconcile = async (retrying) => {
+    const reconcile = async (retrying, uncertainRev) => {
+      if (!current()) return;
       const doc = await read();
       if (!current()) return;
       if (!doc) {
         let retry;
-        return report(Object.assign(new Error("Saved, but refresh failed. Later edits are waiting."), {
-          code: "echo_unavailable", retryRead: () => (retry ??= reconcile(true)),
+        const message = uncertainRev ? "Could not verify the save. Your draft is pending."
+          : "Saved, but refresh failed. Later edits are waiting.";
+        return report(Object.assign(new Error(message), {
+          code: "echo_unavailable", retryRead: () => (retry ??= reconcile(true, uncertainRev)),
         }));
+      }
+      if (uncertainRev) {
+        if (doc.rev === uncertainRev) {
+          // A previous 412 may have moved the attempted write to a newer base.
+          if (doc.rev !== ifRev) {
+            ifRev = doc.rev;
+            recoveredBlocks = doc.blocks;
+          }
+          return retryDraft();
+        }
+        const landed = ops.every(({ op, id, patch }) => {
+          const block = doc.blocks.find((b) => b.id === id);
+          return op === "patch-block" && block && Object.entries(patch).every(([key, value]) =>
+            JSON.stringify(block[key]) === JSON.stringify(value));
+        });
+        if (!landed || !canvas.rebaseSafe(seq, doc.blocks)) return report(conflict(doc.blocks, doc.rev));
       }
       ifRev = doc.rev;
       recoveredBlocks = retrying ? doc.blocks : null;

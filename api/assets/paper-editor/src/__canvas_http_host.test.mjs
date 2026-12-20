@@ -63,9 +63,11 @@ async function withHost(firstText, exercise, { defaultPrompts = false } = {}) {
         server.blocks = server.blocks.map((b) => (b.id === op.id ? { ...b, ...op.patch } : b));
       }
       server.n += 1;
+      if (server.loseFirstResponse && posts.length === 1) throw new TypeError("Response lost after commit");
       return json(200, { result: { results: body.ops.map(() => ({})), rev: rev() } });
     }
     reads.push(url);
+    if (server.failFirstRead && reads.length === 1) return json(503, {});
     if (reads.length === 2 && server.echoFailure) {
       if (server.echoFailure === "503") return json(503, {});
       throw new TypeError("Failed to fetch");
@@ -286,6 +288,56 @@ await withHost("Meet", async ({ canvas, server, posts, errors, typeInFirst, live
   assert.equal(canvas.hasPendingChanges(), false);
   assert.deepEqual(errors, []);
   console.log("ok canvas http host: Retry save after 422 sent the corrected text once");
+});
+
+await withHost("Meet", async ({ canvas, server, posts, reads, errors, typeInFirst, liveTexts, settle }) => {
+  server.loseFirstResponse = true;
+  typeInFirst(" today");
+  canvas.flushPendingChanges();
+  await settle();
+  assert.equal(textOf(server.blocks[0]), "Meet today");
+  assert.equal(server.n, 2);
+  const failure = errors.shift();
+  assert.equal(failure.code, "save_unconfirmed");
+
+  // Undo the whole edit while its outcome is unknown. Against r1 this diff
+  // would be empty, but the server has already accepted "Meet today" at r2.
+  const { state } = canvas._editor;
+  canvas._editor.view.dispatch(state.tr.delete("Meet".length + 1, state.doc.firstChild.content.size + 1));
+  canvas.flushPendingChanges();
+  assert.equal(liveTexts()[0], "Meet");
+  await failure.retrySave();
+  await settle();
+  assert.equal(textOf(server.blocks[0]), "Meet", "Retry must save the revert after a lost response");
+  assert.deepEqual(posts.map((post) => post.ifRev), ["r1", "r2"]);
+  assert.equal(server.n, 3);
+  assert.equal(reads.length, 2, "reconcile the first write and echo the revert");
+  assert.equal(canvas.hasPendingChanges(), false);
+  assert.deepEqual(errors, []);
+  console.log("ok canvas http host: lost response reconciled at r2 and saved the revert at r3");
+});
+
+await withHost("Meet", async ({ canvas, server, posts, errors, typeInFirst, liveTexts, settle }) => {
+  server.loseFirstResponse = true;
+  server.failFirstRead = true;
+  typeInFirst(" today");
+  canvas.flushPendingChanges();
+  await settle();
+  await errors.shift().retrySave();
+  assert.equal(canvas.hasPendingChanges(), true, "failed verification must hold the batch");
+  const failure = errors.shift();
+  assert.equal(failure.code, "echo_unavailable");
+
+  server.blocks[0] = para("p-1", "Meet tomorrow");
+  server.n += 1;
+  await failure.retryRead();
+  assert.equal(errors[0].code, "conflict");
+  assert.equal(errors[0].rev, "r3");
+  assert.equal(posts.length, 1);
+  assert.equal(textOf(server.blocks[0]), "Meet tomorrow");
+  assert.equal(liveTexts()[0], "Meet today");
+  assert.equal(canvas.hasPendingChanges(), true);
+  console.log("ok canvas http host: uncertain write stayed pending through failed read and peer conflict");
 });
 
 await withHost("Before", async ({ canvas, server, posts, reads, errors, rebases, typeInFirst, liveTexts, settle }) => {
