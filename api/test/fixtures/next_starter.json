@@ -1,0 +1,98 @@
+{
+  "listen": {
+    "contentType": "text/event-stream; charset=utf-8",
+    "frame": "id: 7\nevent: mutation\ndata: {\"mutation\":\"publish\",\"documentId\":\"p2\",\"syncTags\":[\"bp:ws:default:p:default:ds:production:doc:p2\",\"bp:ws:default:p:default:ds:production:type:post\",\"bp:ds:production:doc:p2\",\"bp:ds:production:type:post\"],\"eventId\":7,\"result\":{\"_id\":\"p2\",\"_type\":\"post\",\"title\":\"Lighthouse\",\"slug\":\"beacon\"}}\n\n",
+    "path": "/v1/data/listen/production?types=post&perspective=published"
+  },
+  "responses": {
+    "/v1/data/doc/production/paper/p1?perspective=published": {
+      "result": {
+        "_id": "p1",
+        "_type": "paper",
+        "title": "Field notes"
+      }
+    },
+    "/v1/data/query/production/paper?filter[slug][eq]=p1&limit=1&perspective=published": {
+      "result": {
+        "documents": []
+      }
+    },
+    "/v1/data/query/production/post?filter[slug][eq]=beacon&limit=1&perspective=published": {
+      "result": {
+        "documents": [
+          {
+            "_id": "p2",
+            "_type": "post",
+            "slug": "beacon",
+            "title": "Lighthouse"
+          }
+        ]
+      }
+    },
+    "/v1/data/search/production?q=lighthouse&engine=postgres&types=post,paper,sheet,page,author,category,project&perspective=published&limit=100": {
+      "count": 1,
+      "documents": [
+        {
+          "_id": "p2",
+          "_type": "post",
+          "slug": "beacon",
+          "title": "Lighthouse"
+        }
+      ],
+      "facets": {
+        "status": [
+          {
+            "count": 1,
+            "label": "published"
+          }
+        ],
+        "type": [
+          {
+            "count": 1,
+            "label": "post"
+          }
+        ]
+      },
+      "parsedQuery": {
+        "excludes": [],
+        "phrases": [],
+        "prefixes": [],
+        "terms": [
+          "lighthouse"
+        ]
+      }
+    },
+    "/v1/graph?dataset=production": {
+      "edges": [
+        {
+          "from_id": "p2",
+          "kind": "related",
+          "to_id": "p1"
+        }
+      ],
+      "nodes": [
+        {
+          "doc_id": "p1",
+          "id": "p1",
+          "phantom": false,
+          "title": "Field notes",
+          "type": "paper"
+        },
+        {
+          "doc_id": "p2",
+          "id": "p2",
+          "phantom": false,
+          "title": "Lighthouse",
+          "type": "post"
+        }
+      ]
+    }
+  },
+  "webhook": {
+    "body": "{\"event\":\"publish\",\"type\":\"post\",\"doc_id\":\"p2\",\"dataset\":\"production\",\"workspace\":\"default\",\"project\":\"default\",\"sync_tags\":[\"bp:ws:default:p:default:ds:production:doc:p2\",\"bp:ws:default:p:default:ds:production:type:post\",\"bp:ds:production:doc:p2\",\"bp:ds:production:type:post\"],\"document\":{\"_id\":\"p2\",\"_type\":\"post\",\"title\":\"Lighthouse\",\"slug\":\"beacon\"}}",
+    "headers": {
+      "x-barkpark-signature": "t=1800000000,v1=df72ac89519de81540b1832bce0a91a7f3c99f157255d4ca4ede6bb60f6a1ed3",
+      "x-barkpark-timestamp": "1800000000"
+    }
+  }
+}
