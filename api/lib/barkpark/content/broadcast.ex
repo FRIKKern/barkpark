@@ -162,7 +162,7 @@ defmodule Barkpark.Content.Broadcast do
   # transaction (`write_atomically/1`, `apply_mutations`, the edges rewrite
   # transaction), so the raise rolls the document write back with it. Other
   # types keep the logged gap of [revision-loss-silent] unless the caller passes
-  # `require_revision: true` (the delete paths).
+  # `require_revision: true` (the delete paths) or records a recovery fence.
   @doc false
   @spec revision_required?(String.t() | nil) :: boolean()
   def revision_required?(type), do: type == Barkpark.Content.Papers.paper_type()
@@ -202,13 +202,19 @@ defmodule Barkpark.Content.Broadcast do
       ) do
     case result do
       {:ok, doc} ->
-        case save_revision(doc, type, dataset, action, actor_user_id, revision_actor_stamp(opts)) do
+        # A recovery fence labels the history row only. Listeners and webhooks
+        # still receive the ordinary draft create/update event.
+        history_action = if opts[:revision_fence], do: "fence", else: action
+        stamp = revision_actor_stamp(opts)
+
+        case save_revision(doc, type, dataset, history_action, actor_user_id, stamp) do
           {:ok, _} ->
             :ok
 
           {:error, changeset} ->
-            if Keyword.get(opts, :require_revision, revision_required?(type)),
-              do: raise(Ecto.InvalidChangesetError, action: :insert, changeset: changeset)
+            if opts[:revision_fence] ||
+                 Keyword.get(opts, :require_revision, revision_required?(type)),
+               do: raise(Ecto.InvalidChangesetError, action: :insert, changeset: changeset)
         end
 
         ev = save_event(doc, type, dataset, action, prev_rev, source)

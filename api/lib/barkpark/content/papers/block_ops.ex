@@ -2804,7 +2804,8 @@ defmodule Barkpark.Content.Papers.BlockOps do
 
   Returns `{:ok, %{results, written_doc_id, written_row_id, rev}}`, where
   `results` holds one `%{block, block_id, op_kind, position}` per op in order,
-  plus `no_op: true` when a fenced batch changed nothing.
+  plus `no_op: true` when a batch changed nothing, or `fenced: true` when
+  `fence: :revision` advanced the revision of unchanged content.
   """
   @spec apply_document_block_ops(String.t(), String.t(), [map()], String.t(), keyword()) ::
           {:ok, map()} | {:error, term()}
@@ -2822,6 +2823,7 @@ defmodule Barkpark.Content.Papers.BlockOps do
   defp admitted_apply_document_block_ops(doc_id, type, ops, dataset, opts)
        when is_binary(doc_id) and is_binary(type) and is_list(ops) and ops != [] do
     with {:ok, %Document{} = doc} <- Content.get_document(doc_id, type, dataset, opts),
+         {:ok, doc} <- hold_fenced_row(doc, opts),
          :ok <- reject_implicit_html_conversion(doc),
          if_rev = Keyword.get(opts, :if_rev),
          :ok <- require_editor_ops_revision(ops, if_rev),
@@ -2833,17 +2835,7 @@ defmodule Barkpark.Content.Papers.BlockOps do
          no_op? = folded == blocks,
          new_blocks = restore_optional_tab_id_omissions(folded, authored_blocks) do
       if not is_nil(if_rev) and no_op? do
-        document_receipt(
-          %{
-            results: results,
-            written_doc_id: doc.doc_id,
-            written_row_id: doc.id,
-            rev: doc.rev,
-            no_op: true
-          },
-          doc,
-          opts
-        )
+        unchanged_batch(%{results: results}, doc, dataset, opts)
       else
         with {:ok, saved, written_doc_id} <-
                persist_document_blocks(doc, doc_id, type, blocks, new_blocks, dataset, opts) do
@@ -2864,6 +2856,37 @@ defmodule Barkpark.Content.Papers.BlockOps do
 
   defp admitted_apply_document_block_ops(_doc_id, _type, _ops, _dataset, _opts),
     do: {:error, :invalid_op}
+
+  # An explicit recovery must win the same compare-and-set as the delayed POST,
+  # even when the author undid every edit. Keep the stored content as it is,
+  # including legacy fields and blocks that only exist in the edit projection.
+  defp unchanged_batch(result, doc, dataset, opts) do
+    fence? = opts[:fence] == :revision and is_binary(opts[:if_rev])
+
+    with {:ok, saved} <- if(fence?, do: fence_revision(doc, dataset, opts), else: {:ok, doc}) do
+      flag = if fence?, do: :fenced, else: :no_op
+      receipt = Map.merge(result, %{flag => true, written_doc_id: saved.doc_id, rev: saved.rev})
+
+      receipt =
+        if result[:results], do: Map.put(receipt, :written_row_id, saved.id), else: receipt
+
+      document_receipt(receipt, saved, opts)
+    end
+  end
+
+  defp fence_revision(doc, dataset, opts) do
+    attrs = %{
+      "doc_id" => DraftId.draft_id(DraftId.published_id(doc.doc_id)),
+      "title" => doc.title,
+      "status" => doc.status,
+      "content" => doc.content
+    }
+
+    with :ok <- Mutations.ensure_content_write_guards(doc.type, doc, doc.content, dataset, opts) do
+      write_opts = Keyword.merge(opts, forked_from: doc, revision_fence: true)
+      Content.upsert_document(doc.type, attrs, dataset, write_opts)
+    end
+  end
 
   # Ids are minted per op, as in `fold_paper_ops/3`, so each receipt names the
   # id its block was stored with and the next op never meets an id-less block.
@@ -3282,7 +3305,8 @@ defmodule Barkpark.Content.Papers.BlockOps do
   On a document with a PortableDoc block list, `body` edits its free blocks
   and bound fields write through to their source blocks. The writer regenerates
   the projections, including the derived preview. Standalone fields keep their
-  own block arrays. A batch with no net change returns the current revision.
+  own block arrays. A batch with no net change keeps the revision unless
+  the caller explicitly requested a recovery fence (`fence: :revision`).
 
   The batch is checked against the field's declared vocabulary
   (`FieldVocabulary.validate/2`) BEFORE anything is written — the client
@@ -3320,7 +3344,7 @@ defmodule Barkpark.Content.Papers.BlockOps do
 
     with {:ok, %Document{} = doc} <-
            get_document_op_base(target_doc_id, doc_id, type, dataset, opts),
-         {:ok, doc} <- hold_fields_fenced_row(doc, opts),
+         {:ok, doc} <- hold_fenced_row(doc, opts),
          {:ok, opts} <- field_ops_fence(doc, field, ops, dataset, opts),
          {:ok, field_def, schema} <- field_definition(type, dataset, field, opts),
          content = doc.content || %{},
@@ -3332,11 +3356,7 @@ defmodule Barkpark.Content.Papers.BlockOps do
            ),
          :ok <- NewErrors.check_touched(blocks, new_blocks, content[field]) do
       if new_blocks == blocks do
-        document_receipt(
-          %{field: field, blocks: blocks, written_doc_id: doc.doc_id, rev: doc.rev, no_op: true},
-          doc,
-          opts
-        )
+        unchanged_batch(%{field: field, blocks: blocks}, doc, dataset, opts)
       else
         persist_field_blocks(doc, target_doc_id, field, new_blocks, updated_top, dataset, opts)
       end
@@ -3445,13 +3465,14 @@ defmodule Barkpark.Content.Papers.BlockOps do
     end
   end
 
-  # The field fence holds the row it compares from here to COMMIT
+  # Field and recovery fences hold the row they compare until COMMIT.
+  # This also protects a published base while recovery forks its first draft
   # (task-826d977bfd0a6ad8): the document-ops lock orders field batches, but not a writer
   # that skips it, which could otherwise commit between this read and the rev-fenced
   # write and turn a field check into a bare 412. Re-read by primary key, inside the
   # batch transaction, so the scope checks of the first read stand.
-  defp hold_fields_fenced_row(%Document{id: pk} = doc, opts) do
-    if Keyword.get(opts, :fence) == :fields do
+  defp hold_fenced_row(%Document{id: pk} = doc, opts) do
+    if Keyword.get(opts, :fence) in [:fields, :revision] do
       case Repo.one(from(d in Document, where: d.id == ^pk, lock: "FOR UPDATE")) do
         %Document{} = held -> {:ok, held}
         nil -> {:error, :not_found}

@@ -117,9 +117,9 @@ Searchable text > **1 048 575 bytes** → 422 `searchable_text_too_large` (`deta
 
 ### 6a. `POST /w/:ws/p/:proj/v1/data/doc/:dataset/:type/:doc_id/ops` [token]
 
-Draft first. `ifRev` with `op` → `result` or atomic `ops` → `result.results[]`. Stale → 412, papers/sessions → 422 `invalid_op`, unknown type → 404.
+Draft first. `ifRev` + `op` → `result` or atomic `ops` → `result.results[]`. Stale 412, unknown type 404, papers/sessions 422 `invalid_op`.
 
-`…/fields/:field/ops` takes `ops` + `ifRev` for one `editor: blocks` field. `no_op: true` keeps the rev. Stored field mismatch → rollback, 422 `invalid_op`.
+`…/fields/:field/ops` takes batches for `editor: blocks`. Mismatch rolls back (422 `invalid_op`). Both keep the rev on `no_op: true`. Send `fence: true` to force a new rev.
 
 ### 6b. [`/w/:ws/p/:proj/v1/data/proposals/:dataset/:type`](../api/lib/barkpark_web/controllers/proposal_controller.ex)
 

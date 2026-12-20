@@ -284,6 +284,107 @@ defmodule BarkparkWeb.DocumentFieldOpsControllerTest do
     assert Repo.reload!(doc).rev == doc.rev
   end
 
+  for route <- ["/ops", "/fields/body/ops"] do
+    test "a scoped recovery fence on #{route} advances an unchanged draft and rejects a late write",
+         %{scope: scope} do
+      {ws, project} = TenancyFixtures.ensure_default_scope!()
+      attrs = %{"title" => "Article", "blocks" => [para("p1", "Meet")]}
+      {:ok, doc} = Content.create_document("fieldopspub", attrs, @dataset, scope)
+
+      # A revision-only write must not refresh an older document's projections.
+      doc = Repo.update!(Ecto.Changeset.change(doc, content: Map.delete(doc.content, "preview")))
+
+      path =
+        "/w/#{ws.slug}/p/#{project.slug}/v1/data/doc/#{@dataset}/fieldopspub/#{pub_id(doc)}" <>
+          unquote(route)
+
+      submit = fn text, opts ->
+        op = %{
+          "op" => "patch-block",
+          "id" => "p1",
+          "patch" => Map.take(para("p1", text), ["content"])
+        }
+
+        body = Map.merge(%{"ops" => [op], "ifRev" => doc.rev}, opts)
+
+        scoped_conn()
+        |> put_req_header("authorization", "Bearer field-ops-write-token")
+        |> put_req_header("content-type", "application/json")
+        |> post(path, Jason.encode!(body))
+      end
+
+      ordinary = json_response(submit.("Meet", %{}), 200)["result"]
+      assert ordinary["no_op"]
+      assert ordinary["rev"] == doc.rev
+
+      receipt = json_response(submit.("Meet", %{"fence" => true}), 200)["result"]
+      refute receipt["rev"] == doc.rev
+      assert receipt["fenced"]
+      refute receipt["no_op"]
+      assert {:ok, revision} = Content.get_revision_by_rev(receipt["rev"], @dataset, scope)
+      assert revision.action == "fence"
+      assert revision.content == doc.content
+
+      late = json_response(submit.("Meet today", %{}), 412)
+      assert late["error"]["code"] == "precondition_failed"
+      assert late["error"]["details"]["actual"] == receipt["rev"]
+      stored = Repo.reload!(doc)
+      assert stored.rev == receipt["rev"]
+      assert stored.content == doc.content
+      stale = json_response(submit.("Meet", %{"fence" => true}), 412)
+      assert stale["error"]["details"]["actual"] == receipt["rev"]
+
+      changed =
+        submit.("Meet at noon", %{"ifRev" => stored.rev, "fence" => true})
+        |> json_response(200)
+        |> Map.fetch!("result")
+
+      refute changed["fenced"]
+      assert {:ok, update} = Content.get_revision_by_rev(changed["rev"], @dataset, scope)
+      assert update.action == "update"
+      assert update.content["blocks"] == [para("p1", "Meet at noon")]
+    end
+  end
+
+  test "a recovery fence forks the first draft and leaves the published version alone", %{
+    scope: scope
+  } do
+    attrs = %{"title" => "Article", "blocks" => [para("p1", "Meet")]}
+    {:ok, doc} = Content.create_document("fieldopspub", attrs, @dataset, scope)
+    {:ok, published} = Content.publish_document(pub_id(doc), doc.type, @dataset, scope)
+
+    published =
+      Repo.update!(
+        Ecto.Changeset.change(published, content: Map.delete(published.content, "preview"))
+      )
+
+    request = fn text, fence ->
+      op = %{
+        "op" => "patch-block",
+        "id" => "p1",
+        "patch" => Map.take(para("p1", text), ["content"])
+      }
+
+      post_ops("field-ops-write-token", pub_id(doc), "body", %{
+        "ops" => [op],
+        "ifRev" => published.rev,
+        "fence" => fence
+      })
+    end
+
+    receipt = json_response(request.("Meet", true), 200)["result"]
+    assert receipt["written_doc_id"] == doc.doc_id
+    refute receipt["rev"] == published.rev
+    assert {:ok, revision} = Content.get_revision_by_rev(receipt["rev"], @dataset, scope)
+    assert revision.action == "fence"
+    assert revision.content == published.content
+
+    assert json_response(request.("Meet today", false), 412)["error"]["code"] ==
+             "precondition_failed"
+
+    assert Repo.reload!(published).rev == published.rev
+  end
+
   test "a field discarded by the writer rolls back the revision", %{scope: scope} do
     doc = create!(scope)
     # The envelope strips this reserved key even when a schema declares it.

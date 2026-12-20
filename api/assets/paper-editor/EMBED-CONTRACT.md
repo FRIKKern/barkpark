@@ -590,8 +590,15 @@ Both need a write token and `ifRev` (the document's `_rev`). Both apply the batc
 whole or not at all. A stale `ifRev` answers `412 precondition_failed` with
 `error.details.actual`, the current rev. The server compares `ifRev` under a
 per-document lock held until the batch commits, so of two batches fenced on the
-same rev one lands and the other gets that 412, never a 422. Read the starting `blocks` and `_rev`
-with `GET <scope>/v1/data/doc/:ds/:type/:id?perspective=raw`; a document's blocks
+same rev only one can advance it. An ordinary batch with no net change
+returns `no_op: true` and keeps the revision. On either batch route, the
+author's explicit recovery can send `"fence": true`. If the content is
+identical, the server records a `fence` revision and returns `fenced: true`
+with the new rev. A content change still makes just one ordinary write.
+The boolean flag always requires the exact `ifRev`.
+
+Read the starting `blocks` and `_rev` with
+`GET <scope>/v1/data/doc/:ds/:type/:id?perspective=raw`. A document's blocks
 are `result.blocks`, a field's are `result[field]`. Seed `canvas.blocks` from
 that read and nothing else: a non-paper document's blocks are projected from its
 fields (ids such as `synth-body-p-3`), and an op naming any other id answers
@@ -649,9 +656,9 @@ never arrived can save without waiting for somebody else to edit.
 
 Only that explicit choice can start a replacement write. Read again first.
 If the revision is still unchanged, flush local input and build fresh patches
-from the live canvas. Include even reverted fields of the uncertain patches
-to fence the original POST. Check for overlapping remote edits and send with
-the revision just read. The server's lock lets only one of the two writes
+from the live canvas. Include even reverted fields so the batch is nonempty
+after a full undo. Check for overlapping remote edits and send `fence: true`
+with the revision just read. The server's lock lets only one of the two writes
 advance that revision. If the original wins, reconcile it as below, including
 after a 412. If the replacement wins, a late original gets a 412.
 
@@ -700,8 +707,8 @@ function connectCanvasOverHttp(canvas, {
   canvas.acknowledgedSaves = true;
   const send = (url, init = {}) =>
     fetch(url, { credentials: "same-origin", ...init, headers: { "content-type": "application/json", ...headers } });
-  const post = (ops, revision) =>
-    send(opsUrl, { method: "POST", body: JSON.stringify({ ops, ifRev: revision }) });
+  const post = (ops, revision, { fence } = {}) =>
+    send(opsUrl, { method: "POST", body: JSON.stringify({ ops, ifRev: revision, fence }) });
   const read = async () => {
     try {
       const res = await send(readUrl, { cache: "no-store" });
@@ -810,7 +817,7 @@ function connectCanvasOverHttp(canvas, {
       if (!patches || !canvas.rebaseSafe(seq, doc.blocks)) return report(conflict(doc.blocks, doc.rev));
       // Even a lost replacement response needs a read. A 412 means another
       // write won between the check and the POST, so check the prior attempt.
-      const res = await post(patches, doc.rev).catch(() => null);
+      const res = await post(patches, doc.rev, { fence: true }).catch(() => null);
       if (res?.status === 412) return reconcile({ uncertainRev: doc.rev, replacement: previous });
       return reconcile({ uncertainRev: doc.rev, replacement: { blocks, patches } });
     };

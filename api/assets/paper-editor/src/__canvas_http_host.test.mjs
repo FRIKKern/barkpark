@@ -4,6 +4,7 @@
 // what this test proves. A scripted server stands in for the /ops route:
 // it fences on ifRev (412 + details.actual) and applies patch-block ops.
 import assert from "node:assert/strict";
+import { isDeepStrictEqual } from "node:util";
 import { readFileSync } from "node:fs";
 import { JSDOM } from "jsdom";
 
@@ -51,11 +52,16 @@ async function withHost(firstText, exercise, { defaultPrompts = false } = {}) {
     if (body.ifRev !== rev()) {
       return json(412, { error: { code: "precondition_failed", details: { expected: body.ifRev, actual: rev() } } });
     }
+    const before = server.blocks;
     for (const op of body.ops) {
       assert.equal(op.op, "patch-block", "the canvas emits server-shaped ops");
       server.blocks = server.blocks.map((b) => (b.id === op.id ? { ...b, ...op.patch } : b));
     }
-    server.n += 1;
+    const unchanged = isDeepStrictEqual(before, server.blocks);
+    if (!unchanged || body.fence === true) server.n += 1;
+    const result = { results: body.ops.map(() => ({})), rev: rev() };
+    if (unchanged) result[body.fence === true ? "fenced" : "no_op"] = true;
+    return json(200, { result });
   };
   const fetch = async (url, init = {}) => {
     if (init.method === "POST") {
@@ -65,10 +71,10 @@ async function withHost(firstText, exercise, { defaultPrompts = false } = {}) {
         const response = server.beforePost(json);
         if (response) return response;
       }
-      const refusal = server.commit(body);
-      if (refusal) return refusal;
+      const response = server.commit(body);
+      if (!response.ok) return response;
       if (server.loseFirstResponse && posts.length === 1) throw new TypeError("Response lost after commit");
-      return json(200, { result: { results: body.ops.map(() => ({})), rev: rev() } });
+      return response;
     }
     reads.push(url);
     if (reads.length === server.failRead) return json(503, {});
@@ -119,6 +125,16 @@ async function withHost(firstText, exercise, { defaultPrompts = false } = {}) {
     canvas.remove();
   }
 }
+
+await withHost("Meet", async ({ server }) => {
+  const ops = [{ op: "patch-block", id: "p-1", patch: { content: para("p-1", "Meet").content } }];
+  const response = server.commit({ ops, ifRev: "r1" });
+  assert.equal(server.n, 1, "ordinary identical content keeps r1");
+  const { result } = await response.json();
+  assert.equal(result.no_op, true);
+  assert.equal(result.rev, "r1");
+  console.log("ok canvas http host: ordinary identical content returns no_op at r1");
+});
 
 await withHost("Meet", async ({ canvas, server, posts, reads, errors, rebases, typeInFirst, liveTexts, settle }) => {
   server.blocks[0] = para("p-1", "Meet at dawn");
@@ -275,6 +291,7 @@ for (const arrival of ["late", "before recovery", "during recovery"]) {
     await settle();
     if (arrival === "late") {
       assert.deepEqual(posts.map((p) => p.ifRev), ["r1", "r1"]);
+      assert.equal(posts[1].fence, true, "a content-changing recovery explicitly fences the original");
       assert.equal(server.commit(posts[0]).status, 412, "the original can no longer commit");
       assert.equal(server.n, 2);
     } else {
@@ -299,26 +316,34 @@ for (const arrival of ["late", "before recovery", "during recovery"]) {
   });
 }
 
-await withHost("Meet", async ({ canvas, server, posts, reads, errors, typeInFirst, settle }) => {
-  server.beforePost = (json) => posts.length === 1 && json(503, {});
-  typeInFirst(" today");
-  canvas.flushPendingChanges();
-  await settle();
-  await errors.shift().retrySave();
-  const { state } = canvas._editor;
-  canvas._editor.view.dispatch(state.tr.delete("Meet".length + 1, state.doc.firstChild.content.size + 1));
-  server.failRead = 3;
-  await errors.shift().saveCurrent();
-  assert.equal(reads.length, 3, "check the revision again and read the recovery echo");
-  assert.deepEqual([textOf(server.blocks[0]), server.n], ["Meet", 2], "even a full undo fences the original");
-  assert.equal(canvas.hasPendingChanges(), true, "hold until the recovery echo succeeds");
-  await errors.shift().retryRead();
-  assert.equal(posts.length, 2);
-  assert.equal(server.commit(posts[0]).status, 412);
-  assert.equal(canvas.hasPendingChanges(), false);
-  assert.deepEqual(errors, []);
-  console.log("ok canvas http host: explicit undo stayed protected through a failed recovery echo");
-});
+for (const failEcho of [false, true]) {
+  await withHost("Meet", async ({ canvas, server, posts, reads, errors, typeInFirst, settle }) => {
+    server.beforePost = (json) => posts.length === 1 && json(503, {});
+    typeInFirst(" today");
+    canvas.flushPendingChanges();
+    await settle();
+    await errors.shift().retrySave();
+    const { state } = canvas._editor;
+    canvas._editor.view.dispatch(state.tr.delete("Meet".length + 1, state.doc.firstChild.content.size + 1));
+    if (failEcho) server.failRead = 3;
+    await errors.shift().saveCurrent();
+    assert.equal(reads.length, 3, "check the revision again and read the recovery echo");
+    assert.deepEqual([textOf(server.blocks[0]), server.n], ["Meet", 2], "even a full undo fences the original");
+    if (failEcho) {
+      assert.equal(canvas.hasPendingChanges(), true, "hold until the recovery echo succeeds");
+      await errors.shift().retryRead();
+    }
+    assert.equal(posts.length, 2);
+    assert.equal(posts[1].fence, true);
+    assert.equal(server.commit(posts[0]).status, 412);
+    assert.deepEqual([textOf(server.blocks[0]), server.n], ["Meet", 2]);
+    assert.equal(canvas.hasPendingChanges(), false);
+    assert.deepEqual(errors, []);
+    console.log(failEcho
+      ? "ok canvas http host: explicit undo stayed protected through a failed recovery echo"
+      : "ok canvas http host: full undo fenced r1, late POST got 412 and Meet stayed at r2");
+  });
+}
 
 await withHost("Meet", async ({ canvas, server, posts, errors, typeInFirst, liveTexts, settle }) => {
   server.beforePost = (json) => {

@@ -36,6 +36,10 @@ defmodule BarkparkWeb.DocumentOpsController do
   field answers 422 `invalid_op`, as does a block outside the field's
   vocabulary. Success: `{"result": {"field", "blocks", "written_doc_id", "rev"}}`.
 
+  `"fence": true` on either batch route keeps the strict `ifRev` check. If
+  the batch changes nothing, it still advances the draft revision and returns
+  `fenced: true`. This lets an author cancel a pending write at the old rev.
+
   `"fence": "blocks"` on the field route narrows a stale `ifRev` to the blocks
   the batch names (targets and anchors): when each reads the same at `ifRev`
   (its revision snapshot) as now, the ops apply to the current field. Another
@@ -90,7 +94,9 @@ defmodule BarkparkWeb.DocumentOpsController do
         )
 
       opts = document_opts(conn, type, dataset, opts) ->
-        run_op(conn, doc_id, type, body, dataset, opts ++ [if_rev: if_rev])
+        opts = opts ++ [if_rev: if_rev]
+        opts = if params["fence"] == true, do: Keyword.put(opts, :fence, :revision), else: opts
+        run_op(conn, doc_id, type, body, dataset, opts)
 
       true ->
         ErrorResponse.emit(conn, {:error, :not_found}, "no schema for type #{type}")
@@ -147,6 +153,7 @@ defmodule BarkparkWeb.DocumentOpsController do
 
         fence =
           case params["fence"] do
+            true -> [fence: :revision]
             "blocks" -> [fence: :blocks]
             "fields" -> [fence: :fields]
             _ -> []

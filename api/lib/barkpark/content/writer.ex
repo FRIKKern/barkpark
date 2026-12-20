@@ -1647,6 +1647,13 @@ defmodule Barkpark.Content.Writer do
     attrs = flag_merge_gates_at_birth(type, attrs, prev_doc, doc_id, dataset, opts)
     attrs = stamp_criterion_rewriters(type, attrs, prev_doc, doc_id, dataset, opts)
 
+    # A fence can be the first draft. Copy the published content as read,
+    # without regenerating its projections, before validation and encryption.
+    attrs =
+      if opts[:revision_fence] && is_nil(prev_doc),
+        do: Map.put(attrs, "content", opts[:forked_from].content),
+        else: attrs
+
     # Both checks run on the merged document, before the save hooks.
     with :ok <- check_document_schema(type, attrs, dataset, prev_doc, opts),
          :ok <- ReadOnlyFields.check_desk(type, prev_doc, attrs, dataset, opts) do
@@ -1689,8 +1696,13 @@ defmodule Barkpark.Content.Writer do
                 # deliberately narrow — encryption and paper-body rendering stay
                 # OUTSIDE, so the transaction covers two INSERTs and nothing else.
                 Broadcast.write_atomically(fn ->
+                  # Recovery of an unchanged draft must not rewrite stored fields
+                  # through today's projections or transformations.
+                  changes =
+                    if opts[:revision_fence], do: Map.take(enc_attrs, ["rev"]), else: enc_attrs
+
                   existing
-                  |> Document.changeset(enc_attrs)
+                  |> Document.changeset(changes)
                   |> fenced_or_plain_update(existing, opts)
                   |> Broadcast.tap_broadcast(
                     dataset,
@@ -1699,7 +1711,8 @@ defmodule Barkpark.Content.Writer do
                     existing.rev,
                     Keyword.get(opts, :source, :api),
                     Keyword.get(opts, :user_id),
-                    caller_context: Keyword.get(opts, :caller_context)
+                    caller_context: Keyword.get(opts, :caller_context),
+                    revision_fence: opts[:revision_fence]
                   )
                 end)
               end
@@ -1722,7 +1735,8 @@ defmodule Barkpark.Content.Writer do
                     Keyword.get(opts, :forked_from_rev),
                     Keyword.get(opts, :source, :api),
                     Keyword.get(opts, :user_id),
-                    caller_context: Keyword.get(opts, :caller_context)
+                    caller_context: Keyword.get(opts, :caller_context),
+                    revision_fence: opts[:revision_fence]
                   )
                 end)
               end
