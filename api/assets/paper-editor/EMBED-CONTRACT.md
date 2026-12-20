@@ -629,6 +629,7 @@ the revision. A batch with no net change returns `no_op: true` in `result` and
 keeps the current revision.
 
 Use a token with read and write access. Pass the bare document URL as `readUrl`.
+Outside a browser, use absolute URLs and supply `onError` to handle prompts.
 For the seed, every 412 retry and every echo, read
 `GET <scope>/v1/data/doc/:ds/:type/:id?perspective=drafts`. This follows the same
 draft-first lookup as the POST, falling back to the published row before the
@@ -662,9 +663,8 @@ keeps the batch pending. The example displays an alert. A custom `onError` must
 tell the author visibly that saving has paused and their draft is unsaved.
 Their draft stays on screen and further typing waits behind it.
 To use the server version for the entire run, ask the author before calling
-`canvas.resolveConflictWithServerBlocks(error.serverBlocks)`. For a choice
-limited to reviewed IDs, use `resolveConflictWithServerBlocksV2` with those
-IDs and the current scope token. If it returns false, ask for a fresh review.
+`canvas.resolveConflictWithServerBlocks(error.serverBlocks)`. This replaces
+all local edits in the run, including edits made after the conflict appeared.
 To keep their edits, let them review and merge the draft with the latest blocks
 before saving.
 
@@ -704,7 +704,7 @@ to the new destination. Later typing on the same request remains valid.
 async function connectCanvasOverHttp(canvas, {
   opsUrl, readUrl, readBlocks, headers = {}, onError,
 }) {
-  const draftUrl = new URL(readUrl, document.baseURI);
+  const draftUrl = new URL(readUrl, globalThis.document?.baseURI);
   draftUrl.searchParams.set("perspective", "drafts");
   let retryButton;
   const report = onError ?? ((error) => {
