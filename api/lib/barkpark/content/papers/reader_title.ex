@@ -16,25 +16,26 @@ defmodule Barkpark.Content.Papers.ReaderTitle do
   @scan_size 500
   @scan_limit 2_000
 
-  # The save rule (`BlockOps.paper_title/2`) in SQL, for the rows SQL can
-  # decide exactly: a string content title, the first heading's flat text,
-  # or the slug when there is no heading. Anything else is false here and
-  # left to the Elixir scan. Placeholders: content, content, content, title,
-  # content, title, doc_id, title, content, title, doc_id.
+  # Only trusted writes populate this column. The fingerprint binds that
+  # decision to the exact slug, revision and title without storing a title
+  # copy. Recheck legacy rows independently, never skipping an unknown node.
   @saved_sql """
-  CASE
-    WHEN jsonb_typeof(?->'title') = 'string' AND ?->>'title' <> '' THEN ?->>'title' = ?
-    WHEN jsonb_typeof(?->'blocks') IS DISTINCT FROM 'array'
-      THEN ? = regexp_replace(?, '^drafts[.]', '')
-    ELSE coalesce((
-      SELECT coalesce(jsonb_typeof(h.value->'text') = 'string' AND h.value->>'text' <> ''
-                      AND h.value->>'text' = ?, false)
-      FROM jsonb_array_elements(?->'blocks') WITH ORDINALITY AS h(value, position)
-      WHERE h.value->>'type' = 'heading'
-      ORDER BY h.position
-      LIMIT 1), ? = regexp_replace(?, '^drafts[.]', ''))
+  CASE WHEN ? = encode(sha256(convert_to(?, 'UTF8') || decode('00', 'hex') ||
+                               convert_to(?, 'UTF8') || decode('00', 'hex') ||
+                               convert_to(?, 'UTF8')), 'hex')
+       THEN true
+       ELSE bp_paper_legacy_title(?, ?) = ?
   END
   """
+
+  def attestation("paper", doc_id, rev, title, content)
+      when is_binary(doc_id) and is_binary(rev) and is_binary(title) do
+    if not bindings?(content) and title == save_title(content, doc_id) do
+      :crypto.hash(:sha256, [doc_id, 0, rev, 0, title]) |> Base.encode16(case: :lower)
+    end
+  end
+
+  def attestation(_, _, _, _, _), do: nil
 
   @hidden_sql """
   CASE WHEN ? IS DISTINCT FROM 'paper' OR ? THEN false
@@ -49,31 +50,29 @@ defmodule Barkpark.Content.Papers.ReaderTitle do
     quote do
       fragment(
         unquote("coalesce(" <> @saved_sql <> ", false)"),
-        unquote(row).content,
-        unquote(row).content,
-        unquote(row).content,
-        unquote(row).title,
-        unquote(row).content,
-        unquote(row).title,
+        unquote(row).paper_title_attestation,
         unquote(row).doc_id,
+        unquote(row).rev,
         unquote(row).title,
         unquote(row).content,
-        unquote(row).title,
-        unquote(row).doc_id
+        unquote(row).doc_id,
+        unquote(row).title
       )
     end
   end
 
-  def policy(type, dataset, opts) do
+  def policy(type, dataset, opts), do: elem(policy_with_partial(type, dataset, opts), 0)
+
+  def policy_with_partial(type, dataset, opts) do
     caller = BoundBodyQuery.caller(opts[:caller_context])
     types = opts[:types]
 
     cond do
       type not in [nil, "paper"] or BoundBodyQuery.privileged?(caller) ->
-        :open
+        {:open, false}
 
       is_nil(type) and is_list(types) and types != [] and "paper" not in types ->
-        :open
+        {:open, false}
 
       true ->
         scope = Keyword.take(opts, [:workspace_id, :project_id, :dataset_id, :grant_scoped])
@@ -95,15 +94,15 @@ defmodule Barkpark.Content.Papers.ReaderTitle do
 
     cond do
       not Envelope.paper_headings_readable?(schema, caller) ->
-        :restricted_blocks
+        {:restricted_blocks, false}
 
       not Envelope.content_field_readable?(schema, "title", caller) ->
-        :private
+        {:private, false}
 
       true ->
         bound = readable_bindings(dataset, opts, schema, caller, perspective)
-        %{keys: saved} = saved_titles(Query.scope_as_id_read(Document, dataset, opts))
-        {:bindings, bound ++ saved}
+        saved = saved_titles(Query.scope_as_id_read(Document, dataset, opts))
+        {{:bindings, bound ++ saved.keys}, saved.partial}
     end
   end
 
@@ -433,17 +432,13 @@ defmodule Barkpark.Content.Papers.ReaderTitle do
         ^(unquote(policy) in [:private, :restricted_blocks]),
         ^match?({:bindings, _}, unquote(policy)),
         unquote(row).content,
-        unquote(row).content,
-        unquote(row).content,
-        unquote(row).content,
+        unquote(row).paper_title_attestation,
+        unquote(row).doc_id,
+        unquote(row).rev,
         unquote(row).title,
         unquote(row).content,
-        unquote(row).title,
         unquote(row).doc_id,
         unquote(row).title,
-        unquote(row).content,
-        unquote(row).title,
-        unquote(row).doc_id,
         unquote(row).id,
         unquote(row).rev,
         type(^Barkpark.Content.Papers.ReaderTitle.allowed(unquote(policy)), {:array, :string})

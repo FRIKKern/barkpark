@@ -184,7 +184,7 @@ defmodule Barkpark.Content.Papers.StaleTitleRoutesTest do
   end
 
   # Cap the scan at one row. The lowest id is a stale Paper; the next one
-  # follows the save rule through an inline-only heading, which SQL cannot
+  # follows the save rule through a nested inline mark, which SQL cannot
   # decide. What a title search returns must not depend on the stale title.
   test "the capped scan does not depend on a title predicate" do
     ds = "stale-title-cap"
@@ -214,7 +214,9 @@ defmodule Barkpark.Content.Papers.StaleTitleRoutesTest do
       "id" => "h",
       "type" => "heading",
       "level" => 1,
-      "content" => [%{"type" => "text", "value" => "ferry guide"}]
+      "content" => [
+        %{"type" => "strong", "children" => [%{"type" => "text", "value" => "ferry guide"}]}
+      ]
     }
 
     insert!("cap-visible", "ferry guide", %{"blocks" => [inline]}, %{},

@@ -66,7 +66,7 @@ defmodule Barkpark.Search.PaperTitles do
 
     cond do
       opts[:shared_index] != true ->
-        {ReaderTitle.policy(type, dataset, opts), false}
+        ReaderTitle.policy_with_partial(type, dataset, opts)
 
       type not in [nil, "paper"] ->
         {:open, false}
