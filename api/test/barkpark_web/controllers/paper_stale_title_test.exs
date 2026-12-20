@@ -358,7 +358,7 @@ defmodule BarkparkWeb.PaperStaleTitleTest do
     attrs = %{"doc_id" => @slug, "title" => @hidden, "content" => %{"blocks" => []}}
     {:ok, draft} = Content.create_document("paper", attrs, @ds, ctx.scope)
     assert [%{"role" => "title", "text" => ""} | _] = draft.content["blocks"]
-    refute Jason.encode!(Envelope.render(draft)) =~ @hidden
+    refute Jason.encode!(Content.Envelope.render(draft)) =~ @hidden
   end
 
   test "a create with a locked title block keeps the block as its title", ctx do
