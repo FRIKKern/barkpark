@@ -240,7 +240,7 @@ defmodule Barkpark.Content.Papers.BpmlView do
          :ok <- ListItems.check_ids(blocks, stored),
          {:ok, target} <- resolve.(stored, blocks),
          :ok <- SectionLayout.check(stored, target),
-         :ok <- WriteWall.check_target_view(stored, target, copy["bpmlView"]) do
+         :ok <- check_view(stored, target, copy["bpmlView"], fields) do
       {:ok, target}
     else
       {:error, :precondition_failed} ->
@@ -250,6 +250,38 @@ defmodule Barkpark.Content.Papers.BpmlView do
       other ->
         other
     end
+  end
+
+  # The server retains the reader projection loaded by the socket. Each
+  # changed or removed block must occur intact in that snapshot and still
+  # be readable. Keeping a redacted block permits edits to its neighbours.
+  defp check_view(stored, target, {:editor, {_, opened}}, fields) do
+    changed = stored -- target
+
+    with :ok <- WriteWall.check_target_view(changed, opened || [], nil),
+         do: WriteWall.check_target_view(changed, fields["blocks"] || [], nil)
+  end
+
+  # ContextualHistory verified the receipt's exact field value. Only its
+  # guarded result is authorized, and the affected block must be visible.
+  defp check_view(stored, target, {:history, {_, authorized}}, fields) do
+    if target === authorized,
+      do: WriteWall.check_target_view(stored -- target, fields["blocks"] || [], nil),
+      else: WriteWall.missing_view()
+  end
+
+  defp check_view(stored, target, view, _fields),
+    do: WriteWall.check_target_view(stored, target, view)
+
+  @doc "Capture the editor's readable blocks and row revision when its buffer loads."
+  def editor_view(%Document{type: "paper"} = paper, %CallerContext{} = caller),
+    do: {paper.rev, reader_fields(paper, caller)["blocks"]}
+
+  def editor_view(_, _), do: nil
+
+  @doc "Carry the server-held view through the same final check as a native edit."
+  def editor_opts(opts, opened) do
+    [bpml_view: {:editor, opened}, keep_untouched: true] ++ opts
   end
 
   @doc """
@@ -280,21 +312,29 @@ defmodule Barkpark.Content.Papers.BpmlView do
     with :ok <- WriteWall.check(stored, pulled, target), do: {:ok, target}
   end
 
+  # Only server code supplies these tuples. Bind the proof to the opaque
+  # row revision and limit it to blocks, bpmlView and an explicit ifRev.
+  defp target_view(
+         %Document{rev: rev} = paper,
+         {kind, {rev, _}},
+         %{"ifRev" => expected} = copy,
+         reader
+       )
+       when kind in [:editor, :history] and is_binary(rev) and not is_nil(expected) and
+              map_size(copy) == 3,
+       do: {:ok, reader_fields(paper, reader), nil}
+
+  defp target_view(_, {kind, _}, _, _) when kind in [:editor, :history],
+    do: WriteWall.missing_view()
+
   defp target_view(nil, _view, _copy, _reader), do: {:ok, %{}, nil}
 
   # The server supplies the native reader. A JSON body cannot choose it.
   # A BPML copy always uses its own public print, even for a privileged editor.
   defp target_view(paper, nil, copy, reader) do
     if copy["tags"] || copy["description"] || not is_nil(copy["ifRev"]) do
-      schema = Content.Papers.reader_schema(paper, "paper", paper.dataset)
       context = if is_nil(copy["ifRev"]), do: CallerContext.anonymous(), else: reader
-
-      fields =
-        if schema,
-          do: Envelope.render(paper, schema, context || CallerContext.anonymous()),
-          else: %{}
-
-      {:ok, fields, nil}
+      {:ok, reader_fields(paper, context), nil}
     else
       {:ok, %{}, nil}
     end
@@ -303,6 +343,13 @@ defmodule Barkpark.Content.Papers.BpmlView do
   defp target_view(paper, view, _copy, _reader) do
     with {:ok, _, fields, pulled} <- verified_view(paper, paper.dataset, view),
          do: {:ok, fields, pulled}
+  end
+
+  defp reader_fields(paper, caller) do
+    case Content.Papers.reader_schema(paper, "paper", paper.dataset) do
+      nil -> %{}
+      schema -> Envelope.render(paper, schema, caller || CallerContext.anonymous())
+    end
   end
 
   defp verified_view(paper, dataset, view) do

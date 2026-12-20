@@ -1663,6 +1663,12 @@ defmodule Barkpark.Content.Papers.BlockOps do
          :ok <- check_paper_if_rev(doc, if_rev),
          {:ok, blocks} <- resolve_contextual_history_blocks(doc),
          {:ok, folded, next_history} <- ContextualHistory.apply(blocks, history),
+         # Only the server can turn a stored continuation into a verified target.
+         opts =
+           if(opts[:bpml_view] == :history,
+             do: Keyword.put(opts, :bpml_view, {:history, {doc.rev, folded}}),
+             else: opts
+           ),
          block_id = get_in(history, ["target", "id"]),
          {:ok, _new_blocks, rev, effects} <-
            persist_paper_block_result(

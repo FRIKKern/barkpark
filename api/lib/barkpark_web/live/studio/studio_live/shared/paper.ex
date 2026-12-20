@@ -22,6 +22,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.Paper do
   alias Barkpark.Access
   alias Barkpark.Content
   alias Barkpark.Content.BoundFieldGuard
+  alias Barkpark.Content.Papers.BpmlView
   alias Barkpark.Content.Papers.CanvasRunContext
   alias Barkpark.Content.Papers.PreGateRegister
   alias Barkpark.PortableDoc.Render.SectionLayout
@@ -296,6 +297,10 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.Paper do
     end
   end
 
+  defp paper_write_opts(socket) do
+    BpmlView.editor_opts(Shared.hook_opts(socket), socket.assigns[:paper_editor_view])
+  end
+
   defp paper_pane_unidentified_op(socket, op) do
     paper = socket.assigns[:paper_doc]
     slug = paper && paper.doc_id
@@ -328,7 +333,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.Paper do
         |> Content.apply_paper_block_op(
           Map.drop(op, ["if_rev", "request_id", @server_minted_block]),
           dataset,
-          Shared.hook_opts(socket) ++ [if_rev: if_rev]
+          paper_write_opts(socket) ++ [if_rev: if_rev]
         )
         # Owner ruling #21: a private field bound into the body is refused with
         # the same banner as a lifecycle halt.
@@ -460,7 +465,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.Paper do
         {:ok, context} = context_result
 
         opts =
-          Shared.hook_opts(socket) ++
+          paper_write_opts(socket) ++
             [if_rev: if_rev] ++
             if(context, do: [canvas_run_context: context], else: []) ++
             if(is_binary(request_id), do: [contextual_history: true], else: [])
@@ -874,7 +879,8 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.Paper do
                dataset,
                request_id,
                replay_principal_key(socket),
-               Shared.hook_opts(socket) ++ [if_rev: if_rev]
+               # The receipt guards the restored field across unrelated edits.
+               Shared.hook_opts(socket) ++ [if_rev: if_rev, bpml_view: :history]
              ) do
           {:ok, receipt, outcome} ->
             socket =
@@ -2651,6 +2657,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.Paper do
         |> refresh_pane_title(paper, fresh)
         |> assign(
           paper_doc: fresh,
+          paper_editor_view: BpmlView.editor_view(fresh, Content.CallerContext.from_conn(socket)),
           paper_canvas_retained:
             PaperCanvas.refresh_retained(socket.assigns[:paper_canvas_retained], slug, blocks),
           paper_rev: Map.get(content, "rev") || 0,
@@ -2935,6 +2942,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.Paper do
       |> assign(
         editor_view: :paper,
         paper_doc: paper,
+        paper_editor_view: BpmlView.editor_view(paper, Content.CallerContext.from_conn(socket)),
         paper_rev: rev,
         paper_html: html,
         paper_block_mode: true,
@@ -2988,6 +2996,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.Paper do
       |> assign(
         editor_view: :paper,
         paper_doc: paper,
+        paper_editor_view: nil,
         paper_rev: rev,
         paper_html: html,
         paper_block_mode: false,
@@ -3142,6 +3151,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.Paper do
         editor_view: :form,
         paper_canvas_retained: nil,
         paper_doc: nil,
+        paper_editor_view: nil,
         paper_rev: 0,
         paper_html: "",
         paper_block_mode: false,
@@ -3374,6 +3384,10 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.Paper do
               reset: true
             )
             |> assign(:paper_doc, paper)
+            |> assign(
+              :paper_editor_view,
+              BpmlView.editor_view(paper, Content.CallerContext.from_conn(socket))
+            )
             |> assign(:paper_rev, Map.get(content, "rev") || 0)
             |> assign(:paper_link_details, paper_link_details(socket, paper, blocks))
             |> assign(:paper_master_render, PaperMastersSeam.render_map(paper, blocks))
@@ -3382,6 +3396,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.Paper do
           _ ->
             socket
             |> assign(:paper_doc, paper)
+            |> assign(:paper_editor_view, nil)
             |> assign(:paper_html, reader_paper_html(socket, paper))
             |> assign(:paper_rev, Map.get(content, "rev") || 0)
             |> assign(:paper_link_details, %{})
