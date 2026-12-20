@@ -1694,7 +1694,7 @@ while read -r rc want_fault want_verdict note; do
   fi
 done <<'TABLE'
 0 green green clean:-neither-check-run-screams,-and-the-VERDICT-name-publishes-the-green
-1 green RED stale-green:-ONLY-'Stale-verdict-watch'-screams
+1 green green stale-green-on-an-OPEN-PR:-no-check-run-reds-main;-the-scream-reporter-files-it-(task-5d9df81856003c08)
 2 green green PARTIAL-warning:-neither-check-run-screams
 3 RED skipped CONFIGURATION-FAULT:-ONLY-the-fault-name-screams
 4 RED skipped COMPUTE-FAULT:-ONLY-the-fault-name-screams
@@ -1703,22 +1703,26 @@ done <<'TABLE'
 7 RED skipped DISTANCE-UNREADABLE:-ONLY-the-fault-name-screams
 8 green RED BASELINE-DRIFT:-ONLY-'Stale-verdict-watch'-screams
 9 RED skipped ROLLUP-BUDGET:-ONLY-the-fault-name-screams
-10 green RED AGED-CONFLICT:-ONLY-'Stale-verdict-watch'-screams
+10 green green AGED-CONFLICT-on-an-OPEN-PR:-no-check-run-reds-main;-the-scream-reporter-files-it-(task-5d9df81856003c08)
 TABLE
 
-# THE TWO ROWS THAT CARRY THE WHOLE DEFECT, asserted AGAINST EACH OTHER rather
+# THE ROWS THAT CARRY THE WHOLE DEFECT, asserted AGAINST EACH OTHER rather
 # than only against constants: the PAIR of check-run conclusions must DIFFER
-# between a real stale green (rc 1) and the measured transport silence (rc 6),
-# and the name that screams must not be the same name. If a future edit fused
-# the classes again, every row above could still be re-baselined one-by-one
-# while this one could not be satisfied at all without a real split.
+# between a verdict-name red (rc 8 BASELINE DRIFT) and the measured transport
+# silence (rc 6), and the name that screams must not be the same name. If a
+# future edit fused the classes again, every row above could still be
+# re-baselined one-by-one while this one could not be satisfied at all without
+# a real split. rc 1 must stay off the fault name too: a stale green on an
+# open PR is the verdict role's subject (since task-5d9df81856003c08 a green
+# with a warning there, filed by the scream reporter), never a read fault.
 pair1="$(fault_job 1)/$(verdict_job 1)"
+pair8="$(fault_job 8)/$(verdict_job 8)"
 pair6="$(fault_job 6)/$(verdict_job 6)"
-if [ "$pair1" != "$pair6" ] && [ "$(verdict_job 1)" = RED ] && [ "$(fault_job 6)" = RED ] \
-   && [ "$(fault_job 1)" != RED ] && [ "$(verdict_job 6)" != RED ]; then
-  ok "a stale green (fault/verdict = $pair1) and an UNREACHABLE transport silence ($pair6) scream under DIFFERENT names"
+if [ "$pair8" != "$pair6" ] && [ "$pair1" != "$pair6" ] && [ "$(verdict_job 8)" = RED ] && [ "$(fault_job 6)" = RED ] \
+   && [ "$(fault_job 1)" != RED ] && [ "$(fault_job 8)" != RED ] && [ "$(verdict_job 6)" != RED ]; then
+  ok "a baseline drift ($pair8), a stale green on an open PR ($pair1) and an UNREACHABLE transport silence ($pair6) are separated by name"
 else
-  bad "a stale green ($pair1) and an UNREACHABLE transport silence ($pair6) are not separated by name — the classes are fused"
+  bad "a baseline drift ($pair8), a stale green ($pair1) and an UNREACHABLE transport silence ($pair6) are not separated by name — the classes are fused"
 fi
 
 # On a read fault the verdict name must be SKIPPED, never green: "this run read
@@ -1791,8 +1795,8 @@ fi
 # job would red on a transport silence exactly as it reds on a stale green —
 # which is the original defect. Re-run the pair test with the fused fence.
 fused_verdict_6="$( if [ "$(route_rc verdict 6)" = 0 ]; then echo green; else echo RED; fi )"
-if [ "$fused_verdict_6/$(fault_job 6)" = "RED/RED" ] && [ "$fused_verdict_6" = "$(verdict_job 1)" ]; then
-  ok "(m) MUTANT 3: with rc 6 dropped from the fence the verdict name reds on a transport silence (RED), identical to rc=1 — the fence is what separates them"
+if [ "$fused_verdict_6/$(fault_job 6)" = "RED/RED" ] && [ "$fused_verdict_6" = "$(verdict_job 8)" ]; then
+  ok "(m) MUTANT 3: with rc 6 dropped from the fence the verdict name reds on a transport silence (RED), identical to rc=8 — the fence is what separates them"
 else
   bad "(m) MUTANT 3 proves nothing: an unfenced rc=6 renders '$fused_verdict_6' on the verdict role, so the fence is not what carries the split"
 fi
@@ -2127,6 +2131,83 @@ out="$(GITHUB_STEP_SUMMARY="$TMP/u-partial.md" run_watch "$TMP/u-partial.json" -
 [ "$rc" = "2" ] && grep -q "^## stale-verdict-watch rc=2 — PARTIAL" "$TMP/u-partial.md" \
   && ok "(u5) a partial run exits 2 and its summary headline says rc=2 PARTIAL, not a bare green" \
   || bad "(u5) expected exit 2 and an rc=2 headline, got $rc: $(cat "$TMP/u-partial.md")"
+
+# ═══ (w) a stale verdict on an OPEN PR does not red main, and still reaches a human ═══
+# task-5d9df81856003c08. Every run of this workflow is scheduled or dispatched
+# on main, so its check runs land on MAIN'S HEAD COMMIT. Until this change rc 1
+# and rc 10 failed `Stale verdict watch` there: run 50664646797 red main
+# 4c224c500 because #37316 had been conflicting for 21 minutes. Nothing on main
+# was broken. Three halves, and all three are needed:
+#   (w1) the router: rc 1 and rc 10 conclude success WITH a warning that names
+#        the rc; rc 8 (a stale line committed to main) still reds.
+#   (w2) the wiring: the scream reporter fires on rc 1 and rc 10 although no
+#        job failed — otherwise moving them off the red silences the page.
+#   (w3) a mutant: drop the rc-1 arm from the reporter and (w2) must catch it.
+section "(w) a stale verdict on an open PR does not red main, and still reaches a human"
+
+for r in 1 10; do
+  lvl="$(ann "$r" | sed 's/^::\([a-z]*\) .*/\1/')"
+  if [ "$(route_exit verdict "$r")" = 0 ] && [ "$lvl" = warning ] && ann "$r" | grep -q 'main is not red'; then
+    ok "(w1) rc=$r concludes success with a WARNING annotation that says main is not red"
+  else
+    bad "(w1) rc=$r: exit $(route_exit verdict "$r"), annotation level '$lvl' — an open PR's stale verdict must not red main, and must not pass silently"
+  fi
+done
+[ "$(route_exit verdict 8)" != 0 ] \
+  && ok "(w1) rc=8 BASELINE DRIFT still reds: it is a wrong line committed to main, which is main's own fault" \
+  || bad "(w1) rc=8 BASELINE DRIFT passes — a stale baseline on main must still red"
+
+# The reporter's `if:` is EVALUATED, not grepped: each GitHub expression token
+# is mapped onto a Python value for a modelled run, then the expression is
+# evaluated. A main run where the read succeeded with rc R and the verdict job
+# concluded as the router says.
+reporter_fires() {  # <yaml-file> -> prints "rc:fires" for each verdict rc
+  python3 - "$1" "$ROUTE" <<'PYREP'
+import sys, re, subprocess, yaml
+d = yaml.safe_load(open(sys.argv[1]))
+job = (d.get("jobs") or {}).get("report-stale-verdict-watch-scream") or {}
+expr = str(job.get("if") or "")
+if not expr:
+    print("BAD no if: on report-stale-verdict-watch-scream"); sys.exit(0)
+out = []
+for rc in ["0", "1", "2", "8", "10"]:
+    vfail = subprocess.run(["bash", sys.argv[2], "verdict", rc], capture_output=True).returncode != 0
+    e = expr
+    e = e.replace("needs.stale-verdict-watch-fault.outputs.rc", repr(rc))
+    e = e.replace("needs.stale-verdict-watch-fault.result", repr("success"))
+    e = e.replace("github.ref", repr("refs/heads/main"))
+    e = e.replace("failure()", repr(vfail)).replace("cancelled()", "False").replace("always()", "True")
+    e = e.replace("&&", " and ").replace("||", " or ").replace("!=", "\x00").replace("!", " not ").replace("\x00", " != ")
+    if re.search(r"[A-Za-z_][A-Za-z0-9_.-]*\(", e) or "needs." in e or "github." in e:
+        print("BAD unmodelled token left in the reporter's if: %s" % e); sys.exit(0)
+    try:
+        fires = bool(eval(e, {"__builtins__": {}}, {}))
+    except Exception as ex:
+        print("BAD cannot evaluate the reporter's if (%s): %s" % (ex, e)); sys.exit(0)
+    out.append("%s:%s" % (rc, "fires" if fires else "quiet"))
+print("OK " + " ".join(out))
+PYREP
+}
+if command -v python3 >/dev/null 2>&1 && python3 -c "import yaml" >/dev/null 2>&1; then
+  rep="$(reporter_fires "$WF")" || rep="BAD the reporter reader itself failed"
+  if [ "$rep" = "OK 0:quiet 1:fires 2:quiet 8:fires 10:fires" ]; then
+    ok "(w2) the scream reporter files rc 1, 8 and 10 on main and stays quiet on rc 0 and 2 (${rep#OK })"
+  else
+    bad "(w2) the scream reporter's if: does not page exactly rc 1, 8 and 10: $rep"
+  fi
+  grep -v "outputs.rc == '1'$" "$WF" > "$TMP/wf-no-rc1.yml"
+  if cmp -s "$WF" "$TMP/wf-no-rc1.yml"; then
+    bad "(w3) the no-rc-1 mutant was never BUILT — the reporter's rc-1 line did not match"
+  else
+    mrep="$(reporter_fires "$TMP/wf-no-rc1.yml")" || mrep="BAD reader failed"
+    case "$mrep" in
+      *"1:quiet"*) ok "(w3) MUTANT: without the rc-1 arm the reporter goes quiet on rc 1, and (w2) would catch it" ;;
+      *)           bad "(w3) MUTANT survived: without the rc-1 arm the reader still says $mrep" ;;
+    esac
+  fi
+else
+  bad "python3+pyyaml unavailable — (w2) CANNOT READ the reporter's wiring, and an unread wiring is not a proven one"
+fi
 
 # ═══ (v) a rollup map over Linux's one-argument cap still reaches a verdict ══
 section "(v) a rollup map over 131072 bytes is merged, not UNREACHABLE"

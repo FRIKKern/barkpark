@@ -620,9 +620,14 @@ History: [merge-gates-history.md](merge-gates-history.md#the-stale-verdict-popul
 
 `.github/workflows/stale-verdict-watch.yml` is the level check that says so:
 `*/30` cron, no `continue-on-error` anywhere, `if: github.event_name !=
-'pull_request'` so its name can never enter the required set. It reds while any
-conflicted PR asserts a green whose `completedAt` predates a commit on main, and
-that red cannot clear itself — only a rebase, a push, or a close clears it.
+'pull_request'` so its name can never enter the required set. It reports every
+run while any conflicted PR asserts a green whose `completedAt` predates a
+commit on main, and that report cannot clear itself — only a rebase, a push, or
+a close clears it. The report is a warning annotation on `Stale verdict watch`,
+the PR numbers in the run summary, and the `stale-verdict-watch-main` issue. It
+does not red main: the run lands on main's head commit, and an open PR's state
+is not main's (task-5d9df81856003c08). The watch still reds main when it cannot
+read, and on BASELINE DRIFT in the committed `scripts/stale-verdict-watch.baseline`.
 
 Two counting traps it avoids, both lying in the comforting direction:
 

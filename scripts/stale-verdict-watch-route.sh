@@ -51,7 +51,7 @@
 #   could not afford. None of them names a pull request a human must go touch.
 #
 #   THE VERDICT SET is 0 1 2 8 10 — every run that DID look. 0 clean, 1 a
-#   novel stale green (RED), 2 partial coverage (warning, not a green claim
+#   novel stale green on an open PR (WARNING, filed to a human), 2 partial coverage (warning, not a green claim
 #   about the unread rows), 8 BASELINE DRIFT (the pin outlived the debt; the
 #   remedy is to delete a line from scripts/stale-verdict-watch.baseline, which
 #   is the opposite of 1's remedy and so gets its own sentence rather than the
@@ -59,13 +59,27 @@
 #   pull request no pin covers has sat unrebased past the age bound, or its
 #   age could not be read — task-87f845f92d7884c8).
 #
-# A GREEN CHECK RUN IS rc 0 OR rc 2, AND IT SAYS WHICH (task-87f845f92d7884c8).
+# AN OPEN PULL REQUEST'S STALE VERDICT DOES NOT RED MAIN (task-5d9df81856003c08).
+# This job runs on a schedule, so its check run lands on MAIN'S HEAD COMMIT.
+# Until this change rc 1 and rc 10 exited 1 there, and main's head read red
+# because a CONFLICTING pull request had not been rebased yet (run
+# 50664646797: #37316, 21 minutes old). Nothing on main was broken, and a red
+# main that does not mean "main is broken" teaches the fleet to ignore red
+# main. rc 1 and rc 10 are facts about OPEN PULL REQUESTS, so they now exit 0
+# with a WARNING annotation that names the rc, and the workflow's
+# `Report stale-verdict-watch scream to a human` job files them under
+# CI_FAILURE_KEY stale-verdict-watch-main on the rc itself rather than on this
+# job's failure. The detection is unchanged; only where it is reported moved.
+# rc 8 STILL reds: BASELINE DRIFT is a wrong line in a file committed to main,
+# which is main's own fault. The read faults still red on the sibling job.
+#
+# A GREEN CHECK RUN IS rc 0, 1, 2 OR 10, AND IT SAYS WHICH (task-87f845f92d7884c8).
 # Until this, rc 2 exited 0 with an untitled `::warning::` and rc 0 printed a
 # plain line, so a reader holding only the check run's conclusion was holding
 # "0 or 2" — the scheduled run's rc had to be read out of the LOG. Now EVERY
 # verdict-role rc emits exactly ONE annotation whose title carries the rc
-# (`title=stale-verdict-watch rc=N …`) at a level that differs between the two
-# greens: rc 0 is a `notice`, rc 2 a `warning`, 1/8/10 an `error`. Annotations
+# (`title=stale-verdict-watch rc=N …`) at a level that differs between the
+# greens: rc 0 is a `notice`, rc 1/2/10 a `warning`, rc 8 an `error`. Annotations
 # are part of the check run itself — the run page lists them and
 # `gh api repos/<o>/<r>/check-runs/<id>/annotations` returns them — so rc 2 is
 # distinguishable from rc 0 without opening a log. The same rc heads the job
@@ -82,8 +96,10 @@
 #                 a stale green is in it is the sibling job's subject.
 #                 Any other rc -> exit 1: an rc stale-verdict-watch.sh does not
 #                 define is a fault OF THE INSTRUMENT, which is this job's.
-#   role=verdict: 0 -> exit 0 (notice) · 1 -> exit 1 · 2 -> exit 0 (warning) ·
-#                 8 -> exit 1 (BASELINE DRIFT) · 10 -> exit 1 (AGED CONFLICT).
+#   role=verdict: 0 -> exit 0 (notice) · 1 -> exit 0 (warning: NOVEL STALE
+#                 GREEN on an open PR) · 2 -> exit 0 (warning) ·
+#                 8 -> exit 1 (BASELINE DRIFT) · 10 -> exit 0 (warning: AGED
+#                 CONFLICT on an open PR).
 #                 A read-fault rc -> exit 1 as a ROUTING ERROR: the workflow's
 #                 job-level `if:` is supposed to SKIP this job on one, so
 #                 reaching here means the wiring drifted. It reds rather than
@@ -170,9 +186,9 @@ case "$role" in
         exit 0
         ;;
       1)
-        headline "rc=1 NOVEL STALE GREEN"
-        echo "::error title=stale-verdict-watch rc=1 NOVEL STALE GREEN::A CONFLICTING pull request is asserting a green required verdict main has moved past. It re-dispatches nothing, so this cannot clear itself: rebase or close the PRs named above. This run fails, and it will keep failing every 30 minutes."
-        exit 1
+        headline "rc=1 NOVEL STALE GREEN (an open pull request, not main)"
+        echo "::warning title=stale-verdict-watch rc=1 NOVEL STALE GREEN - an open PR, main is not red::A CONFLICTING pull request is asserting a green required verdict main has moved past. It re-dispatches nothing, so this cannot clear itself: rebase or close the PRs named in the 'Stale verdict watch read fault' job's summary and log. This is a fact about an OPEN PULL REQUEST, not about main, so this check run does not red main's commit; 'Report stale-verdict-watch scream to a human' files it under CI_FAILURE_KEY stale-verdict-watch-main instead, on every run until it clears."
+        exit 0
         ;;
       2)
         headline "rc=2 PARTIAL (green, and NOT rc 0)"
@@ -185,9 +201,9 @@ case "$role" in
         exit 1
         ;;
       10)
-        headline "rc=10 AGED CONFLICT"
-        echo "::error title=stale-verdict-watch rc=10 AGED CONFLICT::AGED CONFLICT — a CONFLICTING pull request that no pin covers has sat unrebased past the age bound, or its age could not be read (which fails closed). The age is measured from the head's own timestamp, so it is an UPPER bound on how long it has conflicted. REMEDY: rebase or close the PR named in the log, or pin it with a written reason. It cannot clear itself: a conflicted PR only gets older."
-        exit 1
+        headline "rc=10 AGED CONFLICT (an open pull request, not main)"
+        echo "::warning title=stale-verdict-watch rc=10 AGED CONFLICT - an open PR, main is not red::AGED CONFLICT — a CONFLICTING pull request that no pin covers has sat unrebased past the age bound, or its age could not be read (which fails closed). The age is measured from the head's own timestamp, so it is an UPPER bound on how long it has conflicted. REMEDY: rebase or close the PR named in the log, or pin it with a written reason. It cannot clear itself: a conflicted PR only gets older. This is a fact about an OPEN PULL REQUEST, not about main, so this check run does not red main's commit; 'Report stale-verdict-watch scream to a human' files it under CI_FAILURE_KEY stale-verdict-watch-main instead."
+        exit 0
         ;;
       3|4|5|6|7|9)
         echo "::error title=stale-verdict-watch ROUTING ERROR::ROUTING ERROR — rc=$rc is a READ FAULT and this job's \`if:\` is supposed to SKIP it on one, leaving the scream to the 'Stale verdict watch read fault' check run. Reaching here means .github/workflows/stale-verdict-watch.yml's job wiring drifted from scripts/stale-verdict-watch.test.sh section (m). Reds rather than reporting a verdict it does not have."
