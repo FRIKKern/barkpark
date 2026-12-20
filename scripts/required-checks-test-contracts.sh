@@ -321,31 +321,45 @@ fi
 
 # An exit of zero is insufficient for both the nested verifier and an arm.
 rc25_numbering() {
-  local want="$1" got rc=0
-  shift
-  got="$(printf '  ok   %s probe\n' "$@" | rc9_count)" || rc=$?
+  local planned="$1" want="$2" got rc=0
+  shift 2
+  got="$(printf '  ok   %s probe\n' "$@" | rc9_count "$planned")" || rc=$?
   if [ "$rc:$got" = "$want" ]; then
     ok "selftest numbering $* returned $rc after $got numbered passes"
   else
     bad "selftest numbering $* gave status:count $rc:$got, expected $want"
   fi
 }
-rc25_numbering 0:3 1/3 2/3 3/3
-rc25_numbering 1:2 1/3 3/3
-rc25_numbering 1:3 1/3 1/3 3/3
-rc25_numbering 1:2 1/3 2/2
-rc25_numbering 1:0 0/0
+rc25_numbering 3 0:3 1/3 2/3 3/3
+rc25_numbering 3 1:2 1/3 3/3
+rc25_numbering 3 1:3 1/3 1/3 3/3
+rc25_numbering 2 1:2 1/3 2/2
+rc25_numbering 1 1:0 0/0
 
-# A returning verifier must fail through §9 itself even if it exits zero.
-printf '%s\n' 'echo "  ok   1/42 first probe (exit 0)"' > "$TMP/short-verify.sh"
-if ( PASS=0 FAIL=0
-     VERIFY="$TMP/short-verify.sh" rc9_arm specimen C
-     [ "$PASS $FAIL" = "0 1" ] ) > "$TMP/short-verify.log" 2>&1 &&
-   grep -q 'numbered passes: 1)' "$TMP/short-verify.log"; then
-  ok "§9 rejects a verifier that exits 0 after 1/42"
-else
-  bad "§9 did not diagnose a truncated verifier: $(cat "$TMP/short-verify.log")"
-fi
+# The identical 1/1 result is valid for one planned probe and invalid when
+# a second probe was never reached. Exercise §9 with both kinds of call.
+rc25_verify_case() {
+  local label="$1" counters="$2" message="$3"
+  cat > "$TMP/short-verify.sh" <<'RC25'
+probe() { echo "  ok   $1 (exit 0)"; }
+probe_says() { probe "$1"; }
+RC25
+  printf 'probe "%s first"\nexit 0\n' "$4" >> "$TMP/short-verify.sh"
+  if [ "$5" = two ]; then
+    echo 'probe_says "2/2 second"' >> "$TMP/short-verify.sh"
+  fi
+  if ( PASS=0 FAIL=0
+       VERIFY="$TMP/short-verify.sh" rc9_arm specimen C
+       [ "$PASS $FAIL" = "$counters" ] ) > "$TMP/short-verify.log" 2>&1 &&
+     grep -qF "$message" "$TMP/short-verify.log"; then
+    ok "§9 $label"
+  else
+    bad "§9 $label: $(cat "$TMP/short-verify.log")"
+  fi
+}
+rc25_verify_case "accepts a complete one-probe plan" "1 0" "passes under specimen" 1/1 one
+rc25_verify_case "rejects 1/1 with a second probe still planned" "0 1" "numbered passes: 1" 1/1 two
+rc25_verify_case "rejects an early exit after 1/2" "0 1" "numbered passes: 1" 1/2 two
 
 # Run the real bookkeeping in a subshell so the fixtures cannot change this
 # arm's counters, result file or API settings.
