@@ -2499,15 +2499,14 @@ defmodule PDS.Census do
     %{key: {"api/lib/barkpark/plugins/bulldocs/web/bulldocs_ingest_controller.ex",
             "BarkparkWeb.BulldocsIngestController.touch_session_conversation/2", "104647366", "61088078"},
       verdict: "UNJUDGED", basis: :unexamined},
-    # barkpark/plugins/bulldocs/web/bulldocs_ingest_controller.ex — the batch receipt.
-    # BPML wave: the batch clause of apply_op/2 split into apply_op_batch/4 (clause
-    # grouping under --warnings-as-errors) — the SAME receipt at a new def, so this
-    # row re-keys; verdict and note carry over unchanged.
+    # Batch replies now carry the saved view fingerprint. The cited test
+    # chains three real HTTP receipts, compares the last against a fresh
+    # pull and reads the final revision and blocks directly from the repo.
     %{key: {"api/lib/barkpark/plugins/bulldocs/web/bulldocs_ingest_controller.ex",
-            "BarkparkWeb.BulldocsIngestController.apply_op_batch/4", "93603959", "10224315"},
-      verdict: "UNJUDGED", basis: :unjudged_other,
-      note:
-        "DEMOTED BY THIS WAVE'S OWN FALSIFIER, not by argument. The brief ruled it end_to_end_unmutated; the arm refused the citation (bulldocs_ingest_controller_test.exs `a 3-op batch applies atomically and returns a minimal receipt with the new rev` drives the batch route but never reads the paper back), so the receipt-vs-stored-row question is unjudged."},
+            "BarkparkWeb.BulldocsIngestController.apply_op_batch/4", "93603959", "33501600"},
+      verdict: "PROVEN", basis: :end_to_end_unmutated, evidence:
+        {"api/test/barkpark_web/controllers/bulldocs_papers_ifrev_refusal_test.exs",
+         ~S|test "Barkdown chains a multiblock merge and two queued edits from one pull" do|}},
     # barkpark/plugins/bulldocs/web/bulldocs_ingest_controller.ex:715 (lineref-ok: path re-pointed by the plugin move)
     %{key: {"api/lib/barkpark/plugins/bulldocs/web/bulldocs_ingest_controller.ex",
             "BarkparkWeb.BulldocsIngestController.apply_op/2", "85655901", "15024779"},

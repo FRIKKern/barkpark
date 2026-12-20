@@ -1730,7 +1730,8 @@ defmodule Barkpark.Content.Papers.BlockOps do
         # Trusted block forms and private Table intents still pass through
         # revision/context/Patch fences before sharing the empty-batch receipt:
         # current rev, no write or broadcast. Canonical ops keep their semantics.
-        {:ok, normalized, paper_current_rev(doc), nil}
+        with :ok <- check_paper_view(doc, doc.content, opts, :cas),
+             do: {:ok, normalized, paper_current_rev(doc), nil}
       else
         new_blocks = hydrate_changed_sheet_blocks(new_blocks, blocks, doc, dataset, slug)
         rev = Papers.next_rev(doc)

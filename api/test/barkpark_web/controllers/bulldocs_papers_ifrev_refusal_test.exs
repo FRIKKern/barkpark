@@ -27,7 +27,7 @@ defmodule BarkparkWeb.BulldocsPapersIfRevRefusalTest do
   end
 
   @tag :revision_view
-  test "Barkdown merges visible paragraphs and saves queued edits using only the last receipt" do
+  test "Barkdown chains a multiblock merge and two queued edits from one pull" do
     # Same six blocks and raw read as editor-multiblock.live.mjs. Use the real
     # ingest normalizer so generated IDs and list-item shapes also participate.
     slug = "barkdown-editor-multiblock"
@@ -75,23 +75,59 @@ defmodule BarkparkWeb.BulldocsPapersIfRevRefusalTest do
       [patch.("Queued two.")]
     ]
 
-    # No GET, cache, or fingerprint between saves.
-    final =
-      Enum.reduce(batches, opened["rev"], fn ops, rev ->
-        response =
-          scoped_conn()
-          |> put_req_header("authorization", "Bearer " <> @token)
-          |> put_req_header("content-type", "application/json")
-          |> post("#{@path}/#{slug}/ops", %{"ifRev" => rev, "ops" => ops})
+    {rev, view} = pull_anchor(slug)
+    assert rev == opened["rev"]
 
-        assert %{"rev" => next} = json_response(response, 200)
+    # Each save uses only the preceding receipt. No intervening GET.
+    {final, final_view} =
+      Enum.reduce(batches, {rev, view}, fn ops, {rev, view} ->
+        payload = %{"ifRev" => rev, "bpmlView" => view, "ops" => ops}
+        receipt = batch(slug, payload) |> json_response(200)
+        assert %{"ok" => true, "slug" => ^slug, "rev" => next, "bpmlView" => next_view} = receipt
         assert next == rev + 1
-        next
+        assert receipt["op_count"] == length(ops)
+        assert is_list(receipt["block_ids"])
+        assert is_binary(next_view) and next_view != view
+        {next, next_view}
       end)
 
+    assert {final, final_view} == pull_anchor(slug)
     assert final == opened["rev"] + 3
     edited = %{first | "content" => text.("Queued two.")}
-    assert Content.get_paper(slug).content["blocks"] == [heading, edited, third, list, closing]
+    saved = Repo.get!(Barkpark.Content.Document, paper.id)
+    assert saved.content["rev"] == final
+    assert saved.content["blocks"] == [heading, edited, third, list, closing]
+  end
+
+  defp batch(slug, body) do
+    scoped_conn()
+    |> put_req_header("authorization", "Bearer " <> @token)
+    |> put_req_header("content-type", "application/json")
+    |> post("#{@path}/#{slug}/ops", body)
+  end
+
+  defp pull_anchor(slug) do
+    pull = get(scoped_conn(), "/papers/#{slug}/source", %{"format" => "bpml"})
+    [rev] = get_resp_header(pull, "x-paper-rev")
+    [view] = get_resp_header(pull, "x-bpml-view")
+    assert Barkpark.Content.Papers.BpmlView.hash(response(pull, 200)) == view
+    {String.to_integer(rev), view}
+  end
+
+  @tag :pull_proof
+  test "an empty batch keeps the same revision and view and a stale fingerprint refuses" do
+    slug = "paper-batch-noop"
+    revision_edit(slug)
+    {rev, view} = pull_anchor(slug)
+    payload = %{"ifRev" => rev, "bpmlView" => view, "ops" => []}
+    before = Content.get_paper(slug)
+
+    assert %{"rev" => ^rev, "bpmlView" => ^view, "op_count" => 0} =
+             json_response(batch(slug, payload), 200)
+
+    stale = batch(slug, %{payload | "bpmlView" => "old"})
+    assert json_response(stale, 412)["error"]["message"] =~ "fingerprint"
+    assert Content.get_paper(slug) == before
   end
 
   defp set_schema!(private?, scope) do
@@ -124,16 +160,15 @@ defmodule BarkparkWeb.BulldocsPapersIfRevRefusalTest do
     %{"slug" => slug, "blocks" => [paragraph("After.")], "ifRev" => paper.content["rev"]}
   end
 
-  @tag :visibility_epoch
-  test "a visibility round trip on an untouched label invalidates revision proof until a fresh save" do
-    slug = "epoch-round-trip"
+  @tag :pull_proof
+  test "a visibility round trip on an untouched label does not make ifRev proof of a read" do
+    slug = "pull-round-trip"
     set_schema!(false, default_scope())
     edit = revision_edit(slug)
     set_schema!(true, default_scope())
     set_schema!(false, default_scope())
 
     # Same effective schema and a newer row timestamp are insufficient.
-    # Only changing the integer revision can renew its stored generations.
     paper = Content.get_paper(slug)
     Repo.update!(Ecto.Changeset.change(paper, updated_at: DateTime.utc_now()))
     before = Content.get_paper(slug)
@@ -148,18 +183,21 @@ defmodule BarkparkWeb.BulldocsPapersIfRevRefusalTest do
     [view] = get_resp_header(pull, "x-bpml-view")
     assert json_response(post_paper(scoped_conn(), Map.put(edit, "bpmlView", view)), 200)["ok"]
     next = %{edit | "ifRev" => edit["ifRev"] + 1, "blocks" => [paragraph("Queued.")]}
-    assert json_response(post_paper(scoped_conn(), next), 200)["ok"]
+
+    assert json_response(post_paper(scoped_conn(), next), 412)["error"]["code"] ==
+             "precondition_failed"
+
+    {_, fresh} = pull_anchor(slug)
+    assert json_response(post_paper(scoped_conn(), Map.put(next, "bpmlView", fresh)), 200)["ok"]
     assert Content.get_paper(slug).content["blocks"] == next["blocks"]
   end
 
-  @tag :visibility_epoch
+  @tag :pull_proof
   test "an owner change without a new revision leaves no usable visibility proof" do
-    slug = "epoch-owner"
+    slug = "pull-owner"
     edit = revision_edit(slug)
     paper = Content.get_paper(slug)
 
-    # Going back to the original owner cannot restore a lost stamp. Like a
-    # pre-migration row, this revision has no recorded visibility history.
     paper
     |> Ecto.Changeset.change(owner_id: Ecto.UUID.generate())
     |> Repo.update!()
@@ -175,15 +213,16 @@ defmodule BarkparkWeb.BulldocsPapersIfRevRefusalTest do
     assert Content.get_paper(slug) == before
   end
 
-  @tag :visibility_epoch
-  test "identical registration and another workspace's schema do not invalidate ifRev" do
+  @tag :pull_proof
+  test "an unrelated workspace change leaves the original fingerprint usable" do
     set_schema!(false, default_scope())
-    edit = revision_edit("epoch-isolated")
+    edit = revision_edit("pull-isolated")
+    {_, view} = pull_anchor(edit["slug"])
     set_schema!(false, default_scope())
-    ws = TenancyFixtures.create_workspace!("epoch-#{System.unique_integer([:positive])}")
+    ws = TenancyFixtures.create_workspace!("pull-#{System.unique_integer([:positive])}")
     project = TenancyFixtures.create_project!(ws)
     set_schema!(true, workspace_id: ws.id, project_id: project.id)
-    assert json_response(post_paper(scoped_conn(), edit), 200)["ok"]
+    assert json_response(post_paper(scoped_conn(), Map.put(edit, "bpmlView", view)), 200)["ok"]
   end
 
   describe "a revision-fenced publish" do

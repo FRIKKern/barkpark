@@ -47,14 +47,15 @@ defmodule BarkparkWeb.BulldocsIngestController do
   M2 adds a BATCH shape on the same `/ops` route. When the body carries an
   `"ops"` array (`{"ops": [ <op>, … ]}`) the ops apply ATOMICALLY via
   `Content.apply_paper_block_ops/2` — all-or-nothing, one rev bump, one
-  broadcast. The batch path returns a MINIMAL receipt
-  (`{ok, slug, op_count, rev, block_ids}`, `fragment_html` suppressed). The
-  single-op path (the body IS the op) is unchanged.
+  broadcast. A successful batch returns `{ok, slug, op_count, rev, block_ids,
+  bpmlView}`. Use its integer `rev` and saved fingerprint for the next batch.
+  An unprintable, fingerprint-free append or reorder returns `bpmlView: null`.
 
-  For ingest, ops and sync, a matching `ifRev` permits changes to fully
-  visible blocks while schema generations match. Otherwise send `bpmlView`.
-  Hidden content stays protected. Without either proof, only additions
-  and reordering are allowed. Stale revisions and views return 412.
+  Ingest, ops and sync allow additions and reordering of intact blocks without
+  proof. Replacement or removal needs the pull's `x-bpml-view` as `bpmlView`.
+  A missing or stale fingerprint or stale `ifRev`/`baseRev` returns 412
+  `precondition_failed`. With current proof, changing a hidden block returns
+  422 `bpml_unshown`. A revision alone never establishes what was read.
 
   lvw-t4 adds the AI-proposes loop, `propose/2`:
 
@@ -1506,9 +1507,8 @@ defmodule BarkparkWeb.BulldocsIngestController do
     * **BATCH** — `{"ops": [ <op>, <op>, … ]}` (the `"ops"` key is a list).
       All ops apply ATOMICALLY (all-or-nothing) via
       `Content.apply_paper_block_ops/2`. On any op failure the paper is left
-      UNCHANGED at its original rev and the error is returned. Returns the
-      MINIMAL receipt by default — `{ok, slug, op_count, rev, block_ids}` —
-      with `fragment_html` SUPPRESSED.
+      UNCHANGED. The receipt carries `{ok, slug, op_count, rev, block_ids,
+      bpmlView}` and omits `fragment_html`.
 
     * **SINGLE** (back-compat, unchanged) — the JSON body IS the op
       (`{"op": "append-block", "block": {…}}`). Applies one DocPatchOp via
@@ -1518,9 +1518,6 @@ defmodule BarkparkWeb.BulldocsIngestController do
   Common errors: 404 for an unknown slug; 422 for a malformed op or a patch
   failure (e.g. a block-not-found / type-mismatch on the target block list).
   """
-  # BATCH path — `{"ops": [ … ]}`. Detected by the array-native `"ops"` key,
-  # mirroring the mutate controller's `%{"mutations" => list}` discriminator.
-  #
   # M3: an OPTIONAL `"ifRev"` at the body head is an optimistic-concurrency
   # guard. When present and != the paper's current rev, the batch is REJECTED
   # with 412 precondition_failed BEFORE any op applies (additive — absent ifRev
@@ -1660,7 +1657,12 @@ defmodule BarkparkWeb.BulldocsIngestController do
         })
 
       true ->
-        op_opts = paper_op_opts(conn, params)
+        ref = make_ref()
+        mode = if is_nil(params["bpmlView"]), do: :optional, else: :required
+        check = Content.Papers.BpmlView.saved_check(ref, mode)
+
+        op_opts =
+          [before_commit: check, may_write: write_check(conn)] ++ paper_op_opts(conn, params)
 
         dataset = params["dataset"] || Content.paper_default_dataset()
 
@@ -1670,8 +1672,6 @@ defmodule BarkparkWeb.BulldocsIngestController do
 
         case Content.apply_paper_block_ops(slug, ops, dataset, op_opts) do
           {:ok, result} ->
-            # MINIMAL receipt — slug + op-count + new rev + affected block ids.
-            # fragment_html is deliberately SUPPRESSED on the batch path.
             conn
             |> put_status(:ok)
             |> json(
@@ -1680,7 +1680,8 @@ defmodule BarkparkWeb.BulldocsIngestController do
                 slug: result.slug,
                 op_count: result.op_count,
                 rev: result.rev,
-                block_ids: result.block_ids
+                block_ids: result.block_ids,
+                bpmlView: Content.Papers.BpmlView.checked_hash(ref)
               })
             )
 

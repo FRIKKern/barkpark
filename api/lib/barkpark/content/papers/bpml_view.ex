@@ -210,7 +210,14 @@ defmodule Barkpark.Content.Papers.BpmlView do
          {:ok, target} <-
            checked_target(paper, fields, Map.put(copy, "blocks", pushed), fn stored, blocks ->
              carried = ListItems.carry(blocks, stored)
-             wall(paper, {stored, shown, fields}, pulled, carried, copy)
+             # A hidden-block edit can be refused during resolution, before
+             # the final target check. Match native edits for ifRev-only copies.
+             revision_only? = not is_nil(copy["ifRev"]) and is_nil(copy["bpmlView"])
+
+             case wall(paper, {stored, shown, fields}, pulled, carried, copy) do
+               {:refused, %{code: "bpml_unshown"}} when revision_only? -> WriteWall.missing_view()
+               result -> result
+             end
            end) do
       {:ok, stored, target, notes ++ view_notes}
     else
@@ -226,38 +233,24 @@ defmodule Barkpark.Content.Papers.BpmlView do
     content = if paper, do: paper.content || %{}, else: %{}
     stored = Projection.read_blocks(content) || []
     blocks = copy["blocks"]
-    proof = proof(copy, fields)
 
     with :ok <- Content.Papers.check_op_rev(paper, copy["ifRev"]),
-         :ok <- Content.Papers.VisibilityEpoch.check(paper, proof),
          :ok <- WriteWall.check_fields(content, fields, copy),
          :ok <- WriteWall.unique_ids(blocks, stored),
          :ok <- ListItems.check_ids(blocks, stored),
          {:ok, target} <- resolve.(stored, blocks),
          :ok <- SectionLayout.check(stored, target),
-         :ok <- WriteWall.check_target_view(stored, target, proof) do
+         :ok <- WriteWall.check_target_view(stored, target, copy["bpmlView"]) do
       {:ok, target}
     else
       {:error, :precondition_failed} ->
         {:refused,
          %{code: "precondition_failed", message: "ifRev must match the current paper revision"}}
 
-      {:refused, %{code: "bpml_unshown"}} = refusal ->
-        if match?({:revision, _}, proof),
-          do: WriteWall.view_changed(),
-          else: refusal
-
       other ->
         other
     end
   end
-
-  # Only the explicit ifRev opts into native edits. A BPML baseRev anchors
-  # the diff, but does not establish what the working copy was shown.
-  defp proof(%{"ifRev" => rev} = copy, fields) when not is_nil(rev),
-    do: copy["bpmlView"] || {:revision, fields["blocks"]}
-
-  defp proof(copy, _fields), do: copy["bpmlView"]
 
   @doc """
   Check a native target before ingest, block ops or JSON validation. Only the
@@ -468,10 +461,13 @@ defmodule Barkpark.Content.Papers.BpmlView do
   resolved from the read row's own workspace and project). Nothing comes from
   the request. The bytes go to the calling process as `{ref, bpml}` (the
   write's answer); a refusal is `{:error, {:view_refused, body}}`, and the
-  write rolls back.
+  write rolls back. A native batch without a fingerprint may only preserve
+  the old blocks. In that case an unavailable print is optional, so legacy
+  papers can still receive additions without manufacturing a fingerprint.
   """
-  @spec saved_check(reference()) :: (Document.t() -> :ok | {:error, term()})
-  def saved_check(ref) when is_reference(ref) do
+  @spec saved_check(reference(), :required | :optional) :: (Document.t() ->
+                                                              :ok | {:error, term()})
+  def saved_check(ref, mode \\ :required) when is_reference(ref) do
     fn %Document{} = row ->
       scope =
         Enum.reject(
@@ -480,8 +476,17 @@ defmodule Barkpark.Content.Papers.BpmlView do
         )
 
       case Content.get_paper(row.doc_id, row.dataset, scope) do
-        %Document{} = saved -> answer(ref, print(saved, saved.dataset))
-        nil -> {:error, {:view_refused, refusal({:error, :not_found})}}
+        %Document{rev: rev} = saved when rev == row.rev ->
+          case print(saved, saved.dataset) do
+            {:refused, _} when mode == :optional -> :ok
+            result -> answer(ref, result)
+          end
+
+        %Document{} ->
+          {:error, :precondition_failed}
+
+        nil ->
+          {:error, {:view_refused, refusal({:error, :not_found})}}
       end
     end
   end
@@ -493,7 +498,12 @@ defmodule Barkpark.Content.Papers.BpmlView do
 
   defp answer(_ref, {:refused, body}), do: {:error, {:view_refused, body}}
 
-  @doc "The bytes `saved_check/3` printed for `ref`; nil when no check ran."
+  @doc "The saved fingerprint for a batch, or nil when there is no BPML print."
+  def checked_hash(ref) do
+    with bpml when is_binary(bpml) <- checked(ref), do: hash(bpml)
+  end
+
+  @doc "The bytes `saved_check/2` printed for `ref`, or nil without a print."
   @spec checked(reference()) :: String.t() | nil
   def checked(ref) do
     receive do

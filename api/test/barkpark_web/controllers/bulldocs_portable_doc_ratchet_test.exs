@@ -9,8 +9,9 @@ defmodule BarkparkWeb.BulldocsPortableDocRatchetTest do
       naming the added error, and the paper is unchanged;
     * a paper that is already broken is never blocked by its old errors.
 
-  The added error is a heading at level 9 (`value_not_allowed`), which no other
-  paper gate refuses. Synthetic papers only.
+  The added error is a heading at level 9 (`value_not_allowed`). It cannot
+  print as BPML, so a fingerprinted batch cannot return a saved view for it.
+  Synthetic papers only.
   """
 
   use BarkparkWeb.ConnCase, async: false
@@ -155,8 +156,32 @@ defmodule BarkparkWeb.BulldocsPortableDocRatchetTest do
 
     test "an op batch lands and its reply carries the warning" do
       s = seed!(slug("ratchet-batch"), [para("a")])
-      assert_reported(batch(s, [append(para("b")), append(bad_heading("h"))]), "/blocks/2/level")
+
+      receipt =
+        assert_reported(
+          batch(s, [append(para("b")), append(bad_heading("h"))]),
+          "/blocks/2/level"
+        )
+
+      assert %{"bpmlView" => nil} = receipt
       assert "h" in stored(s)
+    end
+
+    test "a fingerprinted batch rolls back if its new view cannot be printed" do
+      slug = seed!(slug("ratchet-batch-view"), [para("a")])
+      before = Content.get_paper(slug)
+      pull = get(scoped_conn(), "/papers/#{slug}/source", %{"format" => "bpml"})
+      [view] = get_resp_header(pull, "x-bpml-view")
+
+      response =
+        post_json("#{@papers}/#{slug}/ops", %{
+          "ifRev" => before.content["rev"],
+          "bpmlView" => view,
+          "ops" => [append(bad_heading("h"))]
+        })
+
+      assert json_response(response, 422)["error"]["code"] == "bpml_unprintable"
+      assert Content.get_paper(slug) == before
     end
 
     test "an ingest lands and its reply carries the warning" do

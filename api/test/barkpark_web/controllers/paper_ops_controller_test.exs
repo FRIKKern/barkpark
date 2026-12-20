@@ -84,7 +84,8 @@ defmodule BarkparkWeb.PaperOpsControllerTest do
       "block" => %{"id" => id, "type" => "paragraph", "text" => text}
     }
 
-  test "ifRev checks the authenticated member's projection of the touched block", ctx do
+  test "neither a newly authorized member nor a different editor can replace with ifRev alone",
+       ctx do
     other = "po-other-#{System.unique_integer([:positive])}"
     {:ok, token} = Auth.create_token(other, "po-other", @dataset, ~w(read write publish))
     {:ok, _} = TenancyAuth.create_membership(ctx.ws.id, token.id, "member", "api_token")
@@ -120,8 +121,8 @@ defmodule BarkparkWeb.PaperOpsControllerTest do
     assert json_response(post(req(other), path, body), 412)["error"]["code"] ==
              "precondition_failed"
 
-    assert json_response(post(req(ctx.member_raw), path, body), 200)["rev"] ==
-             paper.content["rev"] + 1
+    assert json_response(post(req(ctx.member_raw), path, body), 412)["error"]["code"] ==
+             "precondition_failed"
   end
 
   describe "POST /v1/papers/:slug/ops — member token, happy path" do

@@ -75,9 +75,7 @@ defmodule Barkpark.PortableDoc.Bpml.WriteWall do
   pull answers the fingerprint of its bytes (`x-bpml-view`); bp keeps it with
   the anchor and sends it back as `bpmlView`; a push whose fingerprint is not
   the row's current one is refused with 412, and an applied push answers the
-  new one. An explicit matching `ifRev` also permits changes to blocks fully
-  visible to the reader if the schema generations still match the revision.
-  Without either proof, a replacement is indistinguishable from
+  new one. Without a fingerprint, a replacement is indistinguishable from
   filling a field that was hidden at pull time. The final target must keep
   every stored block intact. A copy can still add or reorder whole blocks.
 
@@ -121,58 +119,37 @@ defmodule Barkpark.PortableDoc.Bpml.WriteWall do
   def same_view(_current, nil), do: :ok
   def same_view(current, current), do: :ok
 
-  def same_view(_current, _pulled), do: view_changed()
-
-  @doc "Refuse an edit that cannot establish a readable view."
-  def view_changed do
+  def same_view(_current, _pulled) do
     {:refused,
      %{
        code: "precondition_failed",
-       message: "the readable view of this paper changed since your pull",
+       message: "the bpmlView fingerprint does not match the current paper view",
        hint: "bp paper pull to get the current text, re-apply your edit, push again"
      }}
   end
 
   @doc """
-  After restoring omitted content, a copy without a fingerprint or ifRev may only
+  After restoring omitted content, a copy without a verified view may only
   add or reorder blocks. Compare the final blocks including nested content
   and ids so changing an id cannot turn a replacement into a safe insertion.
   """
-  @spec check_target_view([map()], [map()], String.t() | nil | {:revision, list() | nil}) ::
-          :ok | {:refused, map()}
-
-  # After checking the revision and its visibility epochs, compare each block
-  # with the current reader projection before allowing it to change. Redaction
-  # drops keys but preserves positions. Keep the entire block protected when
-  # even one nested field is hidden, or when the view cannot be aligned.
-  def check_target_view(stored, target, {:revision, shown}) do
-    protected =
-      if is_list(shown) and length(shown) == length(stored) do
-        for {block, visible} <- Enum.zip(stored, shown), block !== visible, do: block
-      else
-        stored
-      end
-
-    check_target_view(protected, target, nil)
-  end
-
+  @spec check_target_view([map()], [map()], String.t() | nil) :: :ok | {:refused, map()}
   def check_target_view(stored, target, nil) do
-    case stored -- target do
-      [] ->
-        :ok
-
-      [_ | _] ->
-        {:refused,
-         %{
-           code: "precondition_failed",
-           message:
-             "changing or removing an existing block requires the view fingerprint from your pull",
-           hint: "update bp, then run bp paper pull and re-apply your edit with bpmlView"
-         }}
-    end
+    if stored -- target == [], do: :ok, else: missing_view()
   end
 
   def check_target_view(_stored, _target, view) when is_binary(view), do: :ok
+
+  @doc "The same refusal for a missing fingerprint before or after resolving a copy."
+  def missing_view do
+    {:refused,
+     %{
+       code: "precondition_failed",
+       message:
+         "changing or removing an existing block requires the bpmlView fingerprint from your pull",
+       hint: "update bp, then run bp paper pull and re-apply your edit with bpmlView"
+     }}
+  end
 
   @doc """
   A copy without its pull's fingerprint, read against a view that may have
@@ -255,7 +232,7 @@ defmodule Barkpark.PortableDoc.Bpml.WriteWall do
     %{
       code: "precondition_failed",
       message:
-        ~s(the readable view of this paper shows #{first} now, which your copy lacks, so a push may not change block "#{id}"),
+        ~s(the readable view of this paper shows #{first} now, which your copy lacks, so a push may not change block "#{id}" without its view fingerprint),
       hint:
         "bp paper pull to get the current text, re-apply your edit, push again (a bp that sends bpmlView tells the two apart)",
       paths: where
@@ -435,7 +412,7 @@ defmodule Barkpark.PortableDoc.Bpml.WriteWall do
   def check_fields(stored, view_fields, parsed) do
     hidden =
       if not is_nil(parsed["ifRev"]) and is_nil(parsed["bpmlView"]) do
-        # The revision can stand in only for fields the reader saw intact.
+        # A revision fence must not allow changes to hidden metadata.
         # Omitted fields are carried forward, while explicit empty values
         # can clear a label. Compare nested values too (e.g. partial tags).
         for {key, value} <- parsed,

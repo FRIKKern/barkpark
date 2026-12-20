@@ -180,9 +180,7 @@ defmodule Barkpark.Tenancy.WorkspaceBundle.Catalog do
 
   # A spent proof ID stays spent across workspace restores and deletions.
   # Its dataset records what was approved and conveys no workspace ownership.
-  # The destination tracks its own schema changes. Restoring an old counter
-  # could make a previously invalid paper revision appear current again.
-  @global_dataset_tables ~w(release_proof_uses paper_visibility_epochs)
+  @global_dataset_tables ~w(release_proof_uses)
 
   # Every base table that rolls ABOVE or OUTSIDE the workspace grain (charter
   # D5): global codelists, admin/host state, the org tier, job queue, metrics,

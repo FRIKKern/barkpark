@@ -44,9 +44,8 @@ defmodule BarkparkWeb.BulldocsBpmlWriteWallTest do
   end
 
   defp pull(slug) do
-    resp = get(scoped_conn(), "/papers/#{slug}/source", %{"format" => "bpml"})
-    [rev] = get_resp_header(resp, "x-paper-rev")
-    {response(resp, 200), rev}
+    {bpml, rev, _view} = pull_view(slug)
+    {bpml, rev}
   end
 
   defp sync(slug, bpml, rev) do
@@ -359,12 +358,21 @@ defmodule BarkparkWeb.BulldocsBpmlWriteWallTest do
   end
 
   @tag :revision_view
-  test "current ifRev alone replaces a fully visible block over HTTP" do
+  test "even a fully visible replacement needs the fingerprint from its pull" do
     slug = slug("visible")
     paper = paper!(slug, [plain()])
     op = replace_plain("Edited.")
     body = %{"ifRev" => paper.content["rev"], "ops" => [op]}
-    assert json_response(post_paper("/#{slug}/ops", body), 200)["ok"]
+    {_, _, view} = pull_view(slug)
+
+    for request <- [body, Map.put(body, "bpmlView", "stale")] do
+      error = json_response(post_paper("/#{slug}/ops", request), 412)["error"]
+      assert error["code"] == "precondition_failed"
+      assert error["message"] =~ "fingerprint"
+      assert stored_blocks(slug) == [plain()]
+    end
+
+    assert json_response(post_paper("/#{slug}/ops", Map.put(body, "bpmlView", view)), 200)["ok"]
     assert stored_blocks(slug) == [op["block"]]
   end
 
@@ -378,13 +386,12 @@ defmodule BarkparkWeb.BulldocsBpmlWriteWallTest do
     op = %{"op" => "replace-block", "id" => "h", "block" => %{heading() | "text" => "Changed"}}
     body = %{"ifRev" => paper.content["rev"], "ops" => [op]}
 
-    before = Content.get_paper(slug)
-    assert_view_refused(post_paper("/#{slug}/ops", body), before)
+    assert_view_refused(post_paper("/#{slug}/ops", body), Content.get_paper(slug))
     assert stored_blocks(slug) == [heading(), plain()]
   end
 
   @tag :revision_view
-  test "replacing blocks with HTML needs visibility of every removed block" do
+  test "replacing blocks with HTML requires a fingerprint even with full visibility" do
     for visible? <- [true, false] do
       nested_private!(not visible?)
       slug = slug("rev-html")
@@ -398,14 +405,7 @@ defmodule BarkparkWeb.BulldocsBpmlWriteWallTest do
         "ifRev" => before.content["rev"]
       }
 
-      response = post_paper("", body)
-
-      if visible? do
-        assert json_response(response, 200)["ok"]
-        assert is_nil(stored_blocks(slug))
-      else
-        assert_view_refused(response, before)
-      end
+      assert_view_refused(post_paper("", body), before)
     end
   end
 
@@ -515,7 +515,7 @@ defmodule BarkparkWeb.BulldocsBpmlWriteWallTest do
     assert [%{"content" => [%{"value" => "Two."}]}] = stored_blocks(slug)
   end
 
-  @tag :visibility_epoch
+  @tag :pull_proof
   test "filling a redacted heading without a fingerprint preserves the original" do
     nested_private!(true)
     slug = slug("filled-heading")
@@ -530,14 +530,17 @@ defmodule BarkparkWeb.BulldocsBpmlWriteWallTest do
     assert visible =~ ~s(<h2 id="h">PRIVATE_HEADING</h2>)
     # The old revision still matches after the hidden text is revealed (#37225).
     resp = post_paper("/#{slug}/sync", %{"bpml" => edited, "ifRev" => rev})
-    assert {resp.status, hd(stored_blocks(slug))["text"]} == {412, heading()["text"]}
+
+    error = json_response(resp, 412)["error"]
+    assert error["code"] == "precondition_failed"
+    assert error["message"] =~ "fingerprint"
+    assert hd(stored_blocks(slug))["text"] == heading()["text"]
     resp = sync(slug, edited, rev)
     assert {resp.status, hd(stored_blocks(slug))["text"]} == {412, heading()["text"]}
     assert json_response(resp, 412)["error"]["code"] == "precondition_failed"
     refute resp.resp_body =~ heading()["text"]
     assert {^visible, ^rev, ^view} = pull_view(slug)
 
-    # The same edit made from the newly visible view has proof.
     fresh = String.replace(visible, heading()["text"], "Replacement")
     assert %{"ok" => true} = json_response(sync_view(slug, fresh, rev, view), 200)
     assert hd(stored_blocks(slug))["text"] == "Replacement"
@@ -568,7 +571,7 @@ defmodule BarkparkWeb.BulldocsBpmlWriteWallTest do
 
   for route <- [:ops, :single_op, :ingest, :json_ingest, :check] do
     @tag :wall_routes
-    @tag :visibility_epoch
+    @tag :pull_proof
     @tag route: route
     test "#{route} preserves a heading filled in after a blank pull without a fingerprint", %{
       route: route
@@ -631,7 +634,7 @@ defmodule BarkparkWeb.BulldocsBpmlWriteWallTest do
 
     for {route, path, body} <- [
           {:push, "/#{slug}/sync", Map.put(copy, "baseRev", rev)},
-          {:ops, "/#{slug}/ops", %{"ops" => [op], "bpmlView" => view}},
+          {:ops, "/#{slug}/ops", %{"ops" => [op], "bpmlView" => view, "ifRev" => rev}},
           {:ingest, "", copy},
           {:check, "/validate", copy}
         ] do
@@ -696,8 +699,8 @@ defmodule BarkparkWeb.BulldocsBpmlWriteWallTest do
     }
 
     changed = Map.put(body, "source_doc", "other-source")
-    assert_json_pair(slug, changed, {:refused, %{code: "precondition_failed"}})
-    assert_json_pair(slug, body, :ok)
+    assert_json_pair(slug, changed, {:refused, %{code: "bpml_unshown"}})
+    assert_json_pair(slug, body, {:refused, %{code: "precondition_failed"}})
     assert Content.get_paper(slug).content["source_doc"] == "private-source"
   end
 
@@ -1038,12 +1041,10 @@ defmodule BarkparkWeb.BulldocsBpmlWriteWallTest do
       before = Content.get_paper(slug)
       body = %{"ops" => [op], "ifRev" => before.content["rev"]}
 
-      assert_view_refused(
-        req.(path, Map.put(body, "bpmlView", "stale")),
-        before
-      )
-
-      assert checked_request(path, body, token).status == 200
+      assert_view_refused(req.(path, Map.put(body, "bpmlView", "stale")), before)
+      assert_view_refused(checked_request(path, body, token), before)
+      {_, _, view} = pull_view(slug)
+      assert checked_request(path, Map.put(body, "bpmlView", view), token).status == 200
       assert hd(stored_blocks(slug)) == op["block"]
     else
       master = json_response(req.(base, %{"blockId" => "sec"}), 201)["docId"]
@@ -1238,12 +1239,11 @@ defmodule BarkparkWeb.BulldocsBpmlWriteWallTest do
     assert MapSet.size(MapSet.new(@route_variants)) == 14
   end
 
-  # Complement the 40 fingerprint cases with explicit ifRev. The heading is
-  # either fully visible or missing text. The nested edit changes an inline
-  # in a different, visible block. Stale revisions and queued saves are above.
+  # The 40 ifRev-only cases include a visible nested edit and a heading
+  # whose text may be hidden. Neither visibility setting replaces a fingerprint.
   @tag :wall_matrix
   @tag :revision_view
-  test "ifRev protects each redacted block while allowing visible edits across all four paths" do
+  test "ifRev alone permits only intact additions and reorders under both visibility settings" do
     seed = {37, 249, 283}
     IO.puts("BPML revision matrix seed: exsss #{inspect(seed)}")
     :rand.seed(:exsss, seed)
@@ -1284,9 +1284,8 @@ defmodule BarkparkWeb.BulldocsBpmlWriteWallTest do
             :check -> {"/validate", %{"slug" => slug, "blocks" => target}}
           end
 
-        allowed? = visible? or edit not in [:remove, :replace]
-        shown = if visible?, do: stored, else: [Map.delete(heading(), "text"), plain()]
-        verdict = Bpml.WriteWall.check_target_view(stored, target, {:revision, shown})
+        allowed? = edit in [:add, :reorder]
+        verdict = Bpml.WriteWall.check_target_view(stored, target, nil)
         assert_view_verdict(verdict, allowed?)
         assert_wall_response(route, post_paper(path, Map.merge(body, proof)), verdict)
 
@@ -1659,7 +1658,7 @@ defmodule BarkparkWeb.BulldocsBpmlWriteWallTest do
     })
   end
 
-  @tag :visibility_epoch
+  @tag :pull_proof
   test "without a fingerprint, a workspace schema deleted between pull and push, uncovering an older shared one, cannot overwrite the field it hid" do
     shared_paper_schema!(false)
     nested_private!(true)
@@ -1699,7 +1698,7 @@ defmodule BarkparkWeb.BulldocsBpmlWriteWallTest do
       )
   end
 
-  @tag :visibility_epoch
+  @tag :pull_proof
   test "without a fingerprint, a named type made public between pull and push, its paper schema untouched, cannot overwrite the field it hid" do
     named_text!(true)
 
