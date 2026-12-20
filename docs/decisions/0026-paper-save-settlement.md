@@ -4,9 +4,9 @@
 **Status** — Proposed for Core, E07. Design only.
 
 ```text
-                         One document lock
-Write commits first   →  committed at r2  →  settle reports r2 even after discard
-Settle arrives first  →  retired          →  the late write cannot touch r1
+Under one document lock
+Write first  → committed r2 → settle reports r2 even after discard
+Settle first → retired      → late write cannot touch r1
 ```
 
 **Check save sends no edits.** Offer the server version only after
@@ -14,17 +14,17 @@ Core confirms the write or permanently rules it out.
 
 ## Why a read cannot decide
 
-Published r1 says “Meet”. Send “Meet today”, lose the response, undo.
-On [main at 6ed95a51](https://github.com/FRIKKern/barkpark/tree/6ed95a519def6dedcbc2dd0c02dd2adcc9eeaef1)
-the [HTTP recipe](../../api/assets/paper-editor/EMBED-CONTRACT.md) can
-release the batch on Retry save. Against r1 the undo looks empty.
+At r1 (“Meet”), send “Meet today”, lose the reply and undo.
+The [HTTP recipe](../../api/assets/paper-editor/EMBED-CONTRACT.md)
+at [6ed95a51](https://github.com/FRIKKern/barkpark/tree/6ed95a519def6dedcbc2dd0c02dd2adcc9eeaef1)
+can release the batch on Retry save. The undo looks empty at r1.
 
 - A commit at r2 needs an undo based on r2.
-- A late write can restore “today” after the author accepts “Meet”.
-- A missing write can leave the host waiting forever for a new revision.
+- A late write can restore “today” after acceptance.
+- If it never arrives, waiting for a new revision can block saving forever.
 
-A peer can write the same words. No-ops keep their revision. Discard
-can expose r1 again. Keep [#37303’s draft reads](https://github.com/FRIKKern/barkpark/pull/37303)
+Peers can match the text. No-ops keep their revision. Discard can expose r1.
+Keep [#37303’s draft reads](https://github.com/FRIKKern/barkpark/pull/37303)
 and [settle each request separately](https://github.com/FRIKKern/barkpark/pull/37298#issuecomment-7886276559).
 
 ## What the host sends
@@ -38,72 +38,69 @@ See [paper writes](#paper-writes-and-proof).
 | `P/open` | `{}` just before the first save | 200 with `result.next`. Reads and mounts cost no row. |
 | `P` | `{requestId, save: {ifRev, ops}}` | Decide this frozen batch once. |
 | `P/settle` | `{requestId}` | Return the decision or retire the attempt now. |
-| `P/close` | `{requestId}` using the latest `next` on clean unmount | 204. Release the matching row, even after saves. |
+| `P/close` | `{requestId}` with the last unused `next` | 204 even if stale or gone. Remove only a match. |
 
-Core issues a unique lowercase UUIDv4 per attempt. Each canvas opens
-separately. Two tabs can both start at `http-1`. Never share IDs or reuse
-one for changed input.
+Core issues unique lowercase UUIDv4s per attempt. Open per canvas.
+Never share IDs or reuse one for changed input.
 
 Bind each ID to the **caller** from [CallerContext](../../api/lib/barkpark/content/caller_context.ex).
 
-- For a member or a token with an owner, use `(member, user_id)`.
-  The same member can settle after signing in again.
-- Without a user, use `(token, token_id)`. This includes service tokens
-  and [share-edit tokens](../../api/lib/barkpark/auth.ex), issued without an owner.
-  A replacement token cannot settle the old token’s writes.
+- A member or user-owned token uses `(member, user_id)` across logins.
+- Without a user, bind to `(token, token_id)`. Service and
+  [share-edit tokens](../../api/lib/barkpark/auth.ex) have no owner.
+  One token is one caller however many people use it. A replacement
+  token cannot settle its predecessor’s writes.
 
-Require a caller (403 if neither ID exists) and recheck read and write access
-on every call, including the live edit grant for a share. Bind the
-resolved workspace, project, dataset, type, published document ID
-(strip `drafts.`) and destination (document or exact field). Flat and
-scoped aliases share the record.
+Require a caller (403 if absent). Recheck read/write access and any
+live share grant on each call. Bind resolved workspace, project, dataset,
+type, published ID (strip `drafts.`) and destination (document or exact
+field). Flat and scoped aliases share the record.
 
-Send decisions as `{requestId, outcome, next}` in `result` on 200 or
-alongside existing `error.details` fields on refusal. Replays keep `next`.
+Add `{requestId, outcome, next}` to `result` or, on refusal, to
+`error.details`. Replays keep `next`.
 
-- **`committed`** means the whole batch succeeded. Include its `rev` and
-  `no_op` even after later edits. Unchanged batches keep their revision.
-- **`retired`** means it never committed and never can. No document,
-  revision, history, broadcast or local input changes.
+- **`committed`** means full success. Return the original `rev` and
+  `no_op` even after later edits. No-ops keep their revision.
+- **`retired`** means it never committed and never can. No changes
+  to content, revisions, history, events or local input.
 
 ## How Core decides
 
-Keep one Postgres row per open canvas in `document_save_requests`,
-independent of drafts and history. Store the next ID and the last ID
-with its decision. Enforce uniqueness across both. Only open creates a
-row. Never reissue IDs or create one supplied by a client.
+In Postgres, `document_save_requests` holds one row per open canvas,
+independent of drafts and history. Keep the next ID and last decided ID
+with its receipt. Enforce uniqueness across both. Only open creates rows.
+Never reissue IDs or create one supplied by a client.
 
 Take the [document lock](../../api/lib/barkpark/content/papers/block_ops.ex)
-first in the outer transaction for all four calls on both routes.
+first in the outer transaction on both routes for all four calls.
 The helper skips locking inside a transaction. Check the request before
 choosing draft or published content or comparing revisions. Keep admission,
 quota, schema, field and write checks. Settlement returns no content or proof.
 
-Reject extra request keys (including `digest`) or malformed IDs with 422
-`malformed_op` without spending an ID. **Only Core computes the digest**
-using [`Idempotency.bound_scope/2`](../../api/lib/barkpark/idempotency.ex)
-with a fixed version and `save`. Object key order does not matter.
-Op order and `ifRev` count. Store the digest when the write decides. Retirement
-before delivery has no digest and refuses every body.
+Extra keys like `digest` or malformed IDs get 422 `malformed_op` without
+spending an ID. **Only Core computes the digest** with
+[`Idempotency.bound_scope/2`](../../api/lib/barkpark/idempotency.ex),
+a fixed version and `save`. Ignore object key order. Op order and
+`ifRev` count. Store it when the write decides. Retirement before
+delivery has no digest and refuses every body.
 
 | ID under the lock | Write | Settle |
 | --- | --- | --- |
 | Unused | No digest to match. Compute it and run the batch (200, 412 or 422). | Store retired, 200, even if never delivered. |
 | Blocked by discard | Store retired, 409 `request_retired`. | Store retired, 200. |
 | Decided | Stored digest differs → 409 `request_mismatch` without receipt. Else replay only (200 committed or 409 `request_retired`). | 200 with stored decision. |
-| Superseded by the next decision | 410 `request_gone` | 410 `request_gone` |
+| Superseded | 410 `request_gone` | 410 `request_gone` |
 | Expired | 410 `request_gone` | 410 `request_gone` |
 | Missing, including after cleanup | 410 `request_gone` | 410 `request_gone` |
 
 Wrong scope gets 404 without a receipt. Never fall back to legacy ops.
-Read the draft first, falling back to published only on absence. Store
-the committed receipt and content in the **same transaction**. For stale
-`ifRev` or invalid ops, roll back the batch to a savepoint, store retired
-and preserve the original 412 or 422. Reply only after commit.
+Read published only if no draft exists. Commit receipt and content
+in the **same transaction**. For stale `ifRev` or invalid ops, roll back
+to a savepoint, store retired and keep 412 or 422. Reply after commit.
 
-Failure to store a receipt rolls back the write. Drop broadcasts and
-hooks on rollback. Run them once per real change. A crash before
-commit leaves the ID unused. A lost reply cannot undo a commit.
+Failure to store the receipt rolls back the write. Run broadcasts and hooks once
+per real change, never on rollback. A crash before commit leaves the ID
+unused. A lost reply cannot undo a commit.
 
 ### Discard and retention
 
@@ -114,26 +111,35 @@ Cover `discardDraft`, `deleteExactDraft` and `delete` of a draft ID. For
 locks first in stable order. Rollback blocks nothing. A new ID can write
 at published r1. Publishing never erases a decision.
 
-Only a host that received the decision knows the new `next`. Deciding
-that ID replaces the receipt. Older IDs stay unusable.
+Only the decision reveals the new `next`. Deciding it replaces the
+receipt. Old IDs stay unusable.
 
-On clean unmount, send `P/close` only when no edits, writes or
-recovery are pending. Use the unused `next` from the last decision
-received (or from open before any write). Under the lock remove the row
-only if `next` still matches. A stale close preserves newer decisions.
-Late writes after release get 410.
+Unmount is clean only with no pending edits, writes or recovery.
+Include reload and tab close after flushing on `pagehide`. If clean,
+send `P/close` (best effort with `keepalive` on exit) and forget the ID
+even on restore. Under the lock remove the row only if `next` still matches.
+Late writes after removal get 410.
 
-Otherwise expire the row 24 hours after open or the most recent
-decision, whichever is later.
-Replays never extend it. Use database time under the lock. An hourly
-worker scans all documents by expiry and rechecks under the lock before
-removal, even after a lost open reply or missed close.
+Expire 24 hours after open or the last decision, whichever is later.
+Replays never extend expiry. Use database time under the lock. An hourly
+sweep rechecks under that lock even on abandoned documents. Each missed
+close can cost a slot until expiry.
 
-Limit rows to 1 KiB each, no content. Under the lock reclaim expired
-rows, then allow 64 per caller per document and 1,024 per document
-(1 MiB before database overhead). At either limit deny only new opens
-with 429 and `Retry-After` based on the earliest relevant expiry.
-Never evict a live decision. Existing rows can still write and settle.
+### Capacity per document
+
+Limit storage to 1,024 rows of 1 KiB (1 MiB before overhead). No content.
+Allow 64 per member and 512 per ownerless token (128 people editing four
+fields each). Cap ownerless tokens together at 768 to reserve 256 for members.
+
+Reclaim expired rows under the lock. At a limit, among this caller’s
+rows here **without a decision**, replace the oldest. Issue a fresh ID.
+Write and settle on the old ID get 410. Even after 512 opens the next
+holder can open. If no row qualifies, refuse only open (429 with
+`Retry-After` based on earliest relevant expiry). Never evict a receipt.
+
+We accept that repeated opens can displace a first write in transit.
+One holder can still fill 512 slots with writes or settlements. Core
+cannot tell holders apart. Separate tokens get separate caller limits.
 
 ## How the editor recovers
 
@@ -149,44 +155,41 @@ Ignore stale replies. Double clicks share one attempt.
 
 ### Check save and Retry read
 
-On timeout, disconnect, 5xx or missing receipt, show “Save unconfirmed.
+On timeout, disconnect, 5xx or missing receipt show “Save unconfirmed.
 Your edits are here.” Keep the batch in flight. **Check save** calls
-only `P/settle`. On transient failure offer it again with the same ID.
-Accept the first matching decision once, in either reply order.
+only `P/settle`. Offer it again on transient failure with the same ID.
+Accept the first matching decision once, in either order.
 
-Before mounting and after a decision, read authenticated, uncached
-`GET D?perspective=drafts` with the bare ID. Take `_rev` and `blocks`
-or the field’s array or `.blocks` together. Never use raw, HTML or POST
-content. Ignore superseded reads. Missing, hidden, malformed or
-unavailable content pauses saving. **Retry read** repeats only that GET.
-Offer export even after deletion or lost access.
+Before mounting and after a decision, use authenticated, uncached
+`GET D?perspective=drafts` with bare ID. Take `_rev` and `blocks` or
+the field array or its `.blocks` together. Never use raw, HTML or POST
+content. Ignore superseded reads. Missing, hidden, invalid or unavailable
+content pauses saving. **Retry read** repeats only that GET. Offer export.
 
-**Committed.** Set the read’s revision and the receipt’s `next` before
+**Committed.** Set the read’s revision and receipt’s `next` before
 callbacks can emit. Pass the read’s blocks to `applyServerBlocks` with
-`{mode: "own", requestId}`, then `acknowledgeOps(seq, true)` once for
-that receipt. Only the sent generations settle. Use the current read
-even after a later change. Never restore discarded content.
-Check queued edits against this read even without `conflictBlocks`.
+`{mode: "own", requestId}`, then `acknowledgeOps(seq, true)` once.
+Only sent generations settle. Honor later edits and discards. Check
+queued edits against this read even without `conflictBlocks`.
 
 **Retired after uncertainty.** `acknowledgeOps(seq, false)` keeps the
 batch on its saved base. Offer **Retry save** for current edits.
-Before `discardInflightOps(seq)`, require fresh ID, read and rebase
-checks for the next batch. Release can emit synchronously. If it did
-not, call `resendPendingOps()` to compute current changes. On false
-with held input, wait until the canvas releases it. Clear a refusal only on verified
-revert. Reconcile the read even if undo needs no write.
+Before `discardInflightOps(seq)`, require a fresh ID, read and rebase
+check for the next batch. If release emits nothing, `resendPendingOps()`
+recomputes current changes. On false with held input, wait for release.
+Clear a refusal only on verified revert. Reconcile even after an empty undo.
 
 ### When to retry
 
 | Response | Host action |
 | --- | --- |
-| 403 on open | No save sent. Keep edits queued. Show access denied. After access returns, offer Retry save to open, read and check current edits. |
-| 429 on open | Keep edits queued. Show the wait. Offer the same retry after `Retry-After`. No background attempts. |
-| 401, 403 or 404 on write or settle | Pause. Keep the batch. Offer sign-in and export. After restoring the same caller and scope, offer Check save. |
-| 410 on a direct write | Refused. Call `acknowledgeOps(seq, false)`. The author must click Retry save. Open again and save current edits under a fresh ID only if `rebaseSafe` passes on a fresh read. Otherwise show conflict. |
-| 410 on settle or after uncertainty | The write may have committed. No retry, acceptance or acknowledgement. Keep the draft for comparison and export. After export, reload and reapply wanted edits. |
-| 409 `request_mismatch` | Different input. Preserve the draft for comparison and export. Never adopt that receipt or retry automatically. |
-| Direct 412 `precondition_failed` or 409 `request_retired` with retirement | Reread and retry as below. A peer discard can cause this 409. The blocked ID cannot land later. |
+| 403 on open | No write sent. Keep edits queued. Show denial. Once access returns, offer Retry save to open, read and check edits. |
+| 429 on open | Queue edits. Show the wait. Offer the same retry after `Retry-After`. No background attempts. |
+| 401, 403 or 404 on write or settle | Keep edits. Restore the same caller’s access for Check save. If impossible, export and reload to compare. No resend. |
+| 410 on a direct write | Refused. Call `acknowledgeOps(seq, false)`. The author must click Retry save. Reopen and save under a fresh ID only if `rebaseSafe` passes on a fresh read. Else show conflict. |
+| 410 on settle or after uncertainty | Possible commit. No retry, acceptance or acknowledgement. Keep the draft for comparison and export. After export, reload and reapply wanted edits. |
+| 409 `request_mismatch` | Different input. Preserve for comparison and export. Never adopt that receipt or retry automatically. |
+| Direct 412 `precondition_failed` or 409 `request_retired` with retirement | Retry as below. Peer discard can cause this 409. The old ID cannot write. |
 | 422 invalid ops with retirement | Correct the draft, then click Retry save. |
 
 A direct reply answers the sole write with that ID within 24 hours of
@@ -194,34 +197,32 @@ sending, before any uncertainty. A commit would still have its receipt,
 so a direct 410 proves refusal. A bare 412 needs settlement. A retired
 409 arriving during Check save follows **Retired after uncertainty**.
 
-Keep [#37276](https://github.com/FRIKKern/barkpark/pull/37276). Before
-each POST of edits require `ifRev` and check any `conflictBlocks` with
-`rebaseSafe`. On each direct 412 or retired 409 read again. Only
+Follow [#37276](https://github.com/FRIKKern/barkpark/pull/37276).
+Each write needs `ifRev` and a `rebaseSafe` check on any `conflictBlocks`.
+After direct 412 or retired 409 read again. Only
 `rebaseSafe(seq, blocks) === true` allows the same ops at that read’s
-`_rev`. Never use `details.actual` alone. Rebind with
-`identifyOpsRequest(seq, newId, oldId)`. Both statuses share three
-automatic retries per batch. On overlap or exhaustion, pause and show
-the author the unsaved draft for review.
+`_rev`. Never rely on `details.actual` alone. Rebind with
+`identifyOpsRequest(seq, newId, oldId)`. Share three automatic retries
+per batch. On overlap or exhaustion pause and show the unsaved draft.
 
 ### Use server version
 
-Require a decision or proven refusal for every send and a valid read. Mark a
-refused or never-sent conflicting batch with `acknowledgeOps(seq, false)`.
+Require a decision or proven refusal per send and a valid read. Mark
+refused or unsent conflicting batches with `acknowledgeOps(seq, false)`.
 A split or failed read never authorizes discard.
 
-Show the reviewed IDs including local split children. At click capture
-input, take a fresh `pendingInputScope()` token and recheck destination,
-source and revision against a fresh read. If any changed, renew review.
+Show reviewed IDs including local split children. At click capture
+input and a fresh `pendingInputScope()` token. Recheck destination,
+source and revision on a fresh read. If changed, renew review.
 Apply `resolveConflictWithServerBlocksV2(blocks, {discardIds, token})`
-only to those IDs through the click. Include a target of any refused
-pending batch. On held input, stale choice or false return, preserve
-edits and renew review. Only after success flush unselected edits at
-the reviewed revision with new IDs. Never replace the whole run as fallback.
+only to reviewed IDs through the click. Include a refused batch target
+if pending. On held input, stale choice or false return keep edits and
+renew review. After success flush unselected edits at the reviewed
+revision with new IDs. Never fall back to replacing the whole run.
 
-Blur and navigation cannot release an uncertain batch. Drain before
-switching or transfer the recovery snapshot, identity and step under
-the old destination. Show Saved only after a matching acknowledgement
-and a clean probe with no unresolved work.
+Keep uncertain batches through blur and navigation. Drain or transfer
+the snapshot, identity and recovery step under the old destination.
+Show Saved only after acknowledgement and a clean probe with no open work.
 
 ### Paper writes and proof
 
@@ -230,36 +231,35 @@ Both routes reject `paper` and `session` on all four calls.
 keeps its UUID replay rules, integer revision and
 [BPML write wall](../../api/lib/barkpark/portable_doc/bpml/write_wall.ex)
 from [#37256](https://github.com/FRIKKern/barkpark/pull/37256).
-Keep `ifRev` with the `bpmlView` from the author’s read or verified
-receipt. Replacing or removing stored blocks requires current proof.
-Missing required or stale proof gives 412 even at the same revision.
-Pull content and proof together and review again, including on a null
-saved view. Unshown content stays protected (422 `bpml_unshown`).
-Settlement issues no proof.
+Pair `ifRev` with `bpmlView` from the author’s read or verified receipt.
+Replacing or removing stored blocks requires current proof. Missing or
+stale proof gives 412 even at the same revision. Review fresh content
+and proof together, including after a null saved view. Unshown content
+stays protected (422 `bpml_unshown`). Settlement issues no proof.
 
 ## Invariants
 
 | Rule | Observable result |
 | --- | --- |
-| S1 | One decision per scoped ID. At most one content change. |
-| S2 | Save content and receipt together. No-op, retirement and replay create no revisions or events. |
-| S3 | Discard, close and expiry never reopen an ID. Fresh IDs can use the same published revision. |
-| S4 | Unknown outcome blocks write, acknowledgement, release and acceptance. Failed recovery waits for explicit retry. |
-| S5 | Echo and host revision precede acknowledgement. Newer edits survive. Stale callbacks cannot affect another seed. |
-| S6 | Only reviewed edits can be discarded. Each retry passes fresh revision and overlap checks. |
+| S1 | At most one decision and one change per scoped ID. |
+| S2 | Commit and receipt land together. No revision or event on no-op, retirement or replay. |
+| S3 | Discard, close and removal never reopen IDs. Fresh IDs can use the same published revision. |
+| S4 | Uncertainty blocks write, acknowledgement, release and acceptance. Failed recovery needs explicit retry. |
+| S5 | Echo and revision precede acknowledgement. New edits survive. Stale callbacks cannot affect another seed. |
+| S6 | Discard only reviewed edits. Check revision and overlap on every retry. |
 | S7 | IDs cannot cross callers or destinations, grant access or replace proof. |
 
 ## Regression matrix
 
-Planned tests, red on `6ed95a51` and green after implementation.
-Use legacy controls. Check content after late delivery.
+Planned, red on `6ed95a51` and green after implementation. Keep legacy
+controls. Check content after late delivery.
 
 **API** extends [both scoped routes](../../api/test/barkpark_web/controllers/document_field_ops_controller_test.exs)
 with two connections paused at lock and commit. **Host** runs the
 [mounted recipe](../../api/assets/paper-editor/src/__canvas_http_host.test.mjs)
-with controlled delivery, timers, separate published and draft rows,
-no-ops and wrapped fields. Assert storage, visible text, pending input,
-request order and acknowledgements.
+with controlled delivery and timers, distinct draft and published rows,
+no-ops and wrapped fields. Check storage, text, pending edits, request
+order and acknowledgements.
 
 | Test | Arrange | Expect |
 | --- | --- | --- |
@@ -267,18 +267,22 @@ request order and acknowledgements.
 | Host · late reply | Insert, delete behind it. Race 200 and settle both ways. | One acknowledgement for the insert. One deletion. S1, S5 |
 | Both · retire first | 504, undo, settle, deliver late. | Retired, no undo write, late 409. Published r1 only. S2–S4 |
 | Host · never delivered | Drop POST, type more, lose settle reply. | Same retirement on repeat. Retry saves current text once. S1, S4 |
-| Host · read failure | Fail settle, then GET with 503, bad JSON or deletion. | Retry only failed step. Double click shares one GET. Export available. S4 |
-| Host · split then accept | Split while uncertain, accept before and after retirement. | First blocked. Review both IDs. Late delivery and timers restore nothing. Unselected sibling saves. S3–S6 |
-| API · discard | Delay A at r1. B creates draft r2. Discard, deliver A. Repeat after retirement and commit. | No recreated draft. Fresh C at r1 succeeds. Test each deletion path, aliases and restart. Rollback keeps A eligible. S1–S3 |
+| Host · read failure | Fail settle, then GET (503, bad JSON, deletion). | Retry failed step only. Double click shares one GET. Can export. S4 |
+| Host · split then accept | Split, accept before and after retirement. | First blocked. Review both IDs. Late delivery and timers restore nothing. Unselected sibling saves. S3–S6 |
+| API · discard | Delay A at r1. B drafts r2. Discard, deliver A. Repeat after retirement and commit. | No restored draft. C at r1 succeeds. Try each deletion path, aliases and restart. Rollback keeps A eligible. S1–S3 |
 | API · crash | Fail before and after commit. Race duplicate. | Rollback allows retirement. Commit survives with one event. No-op keeps r1. S1–S2 |
 | Both · two tabs | Same member and field, both `http-1`. Settle A. | Distinct IDs. B can commit. A cannot change B’s decision. S1, S7 |
-| API · login | Renew login, then vary member, project, dataset, document or field. | Same member settles. Changed scope gets 404 without a receipt or write. S7 |
-| Both · tokens | Open, save and settle with service and share-edit tokens. Swap token, then revoke access. | Same token settles. Another authorized token gets 404. Lost grant denies access. On open 403, edits wait for access and Retry save. S4, S7 |
-| Both · capacity | Reload four fields 256 times, fill one member’s limit. | Reads cost nothing. 429 pauses only that member’s opens. Hourly sweep reclaims abandoned rows. S3–S4 |
-| Both · unmount | One member mounts, saves, confirms and unmounts 65 times on one document in a day. | Each clean close frees a slot. Save 65 succeeds. Late write gets 410. Stale close preserves the newer receipt. S1–S4 |
+| API · login | Log in again. Vary member, project, dataset, document or field. | Same member settles. Wrong scope gets 404, no receipt or write. S7 |
+| Both · tokens | Save with service and share-edit tokens. Swap token, revoke access. | Same token settles. Other authorized token gets 404. Lost grant denies. Open 403 waits for access and Retry save. S4, S7 |
+| Both · capacity | Reload four fields 256 times. Fill one member’s 64 slots with decisions. | Reads cost nothing. 429 pauses that member’s opens. Sweep reclaims abandoned rows. S3–S4 |
+| Both · shared token | 65 holders of one service token save one field in turn and stay mounted. | Save 65 succeeds. Distinct IDs. A never sees B’s ID and settles only its own. S1, S7 |
+| API · open loop | One share-edit holder opens 512 times. Another opens and writes. | Oldest ID gets 410. Write succeeds. Race a commit with replacement. Never lose a receipt. At 512 decisions only opens get 429. S1–S3, S7 |
+| API · reserve | Two tokens hold 512 and 256 decisions. | New token gets 429. Four members still get 64 slots each. S7 |
+| Both · unmount | One member saves and unmounts 65 times. Repeat on reload and tab close. | Clean closes free slots. Save 65 succeeds. Late write gets 410. Stale close preserves newer receipt. No close while uncertain. S1–S4 |
+| Both · missed close | Drop 64 closes after confirmed saves on reload. | That member’s 65th open gets 429 until expiry. Earlier receipts survive. S3–S4 |
 | Host · idle | Save, wait over 24 h, type, get write 410. | Only Retry save opens, reads and saves with a fresh ID. Overlap pauses. S3, S6 |
-| Both · lost history | Lose reply, expire while waiting for lock, settle before and after sweep. | 410 both times. No close, acknowledgement or resend. Export remains. S3–S4 |
-| Both · mismatch | Supply digest on unused ID. Then write normally, replay with changed ops or revision. | 422 leaves ID usable. Then 409 `request_mismatch`, no retry or acknowledgement. S1, S7 |
+| Both · lost history | Lose reply, expire at lock, settle before and after sweep. | Both 410. No close, acknowledgement or resend. Can export. S3–S4 |
+| Both · mismatch | Supply digest on unused ID. Write, then vary ops or revision. | 422 leaves ID usable. Then 409 `request_mismatch`, no retry or acknowledgement. S1, S7 |
 | Host · peer discard | Tab saves, peer discards, tab edits, gets 409 then 412. | Fresh read per attempt. Stop on overlap or shared limit. Late 409 during Check save waits for author. S4, S6 |
 | Host · stale reply | Switch seed while parsing settlement. | No echo, acknowledgement or write on new seed. S5 |
 | Both · rollout | Nested and mixed bodies on old and new servers. | Old rejects nested (422) but can apply mixed. New rejects mixed (422). Host sends only nested. No fallback. S7 |
@@ -291,23 +295,22 @@ guards green, including visibility changes at unchanged revision.
 
 ## Alternatives considered
 
-Reading cannot rule out late delivery. Resending risks duplicate inserts.
-The HTTP cache cannot retire an unseen request. #37298’s boolean `fence`
-creates history for unchanged text, fails if a split prevents replacement
-and loses protection when the draft disappears.
+Reads miss late writes. Resends risk duplicate inserts. The cache cannot
+retire unseen requests. #37298’s `fence` creates history for unchanged
+text, fails if a split blocks replacement and loses protection on discard.
 
 ## Rollout and compatibility
 
-Ship storage and both routes before the recipe, `__canvas_http_host.test.mjs`
+Ship storage and routes before the recipe, `__canvas_http_host.test.mjs`
 and `__save_contract.test.mjs`. Support service and scoped share-edit
-tokens with read/write access. Settle before rotating an ownerless token.
+tokens with read/write access. After rotation the old token can settle
+during grace while access and receipt last.
 
 Reject `Idempotency-Key` on new calls (422) before [cache replay](../../api/lib/barkpark_web/plugs/idempotency.ex).
 Reject mixed bodies and `save` with `fence` (422). Old servers can apply
-top-level ops alongside `save`. Never send both. If open fails, pause
-with the draft. Shape or header errors issue no decision. Fix the host
-before retrying. Never downgrade. If the recipe rolls back, Core keeps
-settlement until outstanding IDs expire.
+top-level ops alongside `save`. Never send both. On open failure keep
+the draft. Shape or header errors issue no decision. Fix the host.
+Never downgrade. On recipe rollback keep settlement until IDs expire.
 
 Legacy single and batch ops, field fences, LiveView and the canvas API
 stay unchanged. Barkdown keeps whole-run review and its paper transport.
@@ -316,6 +319,6 @@ Barkever keeps local replica acknowledgements and echoes.
 ## Open questions
 
 - **Offline recovery?** Start at 24 hours. Measure expiries and refused opens.
-- **Dedicated paper ops?** Wait for their replay and proof checks to pass these races.
+- **Dedicated paper ops?** Wait until replay and proof pass these races.
 - **Hosts using `fence`?** Keep [field fences](0022-field-conflict-422.md)
   on legacy routes. Opt in only when the host can require exact `ifRev`.
