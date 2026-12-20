@@ -1070,11 +1070,12 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.Paper do
 
   @doc false
   def paper_meta_write(socket, fun) do
+    {socket, denied?} = refresh_paper_writer(socket)
     paper = socket.assigns[:paper_doc]
     slug = paper && paper.doc_id
 
     cond do
-      write_denied?(socket) ->
+      denied? ->
         refuse_write_denied(socket)
 
       grant_target_denied?(socket, doc_field(paper, :type), slug) ->
@@ -1101,8 +1102,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.Paper do
   # concurrent canvas save is surfaced, never silently clobbered.
   def sidebar_description_change(socket, value) when is_binary(value) do
     paper_meta_write(socket, fn socket, paper ->
-      content = Map.put(doc_field(paper, :content) || %{}, "description", value)
-      persist_paper_meta(socket, paper, content)
+      persist_paper_meta(socket, paper, %{"description" => value})
     end)
   end
 
@@ -1145,16 +1145,10 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.Paper do
           )
 
         true ->
-          case ensure_label_registered(socket, tag) do
-            {:ok, socket} ->
-              content = doc_field(paper, :content) || %{}
-              existing = if is_list(content["tags"]), do: content["tags"], else: []
-              entry = %{"tag" => tag, "strength" => strength, "rationale" => rationale}
-              persist_paper_meta(socket, paper, Map.put(content, "tags", existing ++ [entry]))
-
-            {:error, message} ->
-              put_flash(socket, :error, message)
-          end
+          content = doc_field(paper, :content) || %{}
+          existing = if is_list(content["tags"]), do: content["tags"], else: []
+          entry = %{"tag" => tag, "strength" => strength, "rationale" => rationale}
+          persist_paper_meta(socket, paper, %{"tags" => existing ++ [entry]}, tag)
       end
     end)
   end
@@ -1165,6 +1159,8 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.Paper do
   # named by it, the registry's own write); a member is told to pick from the
   # suggestions or ask an admin, and nothing is added.
   @label_name ~r/\A[a-z0-9]+(-[a-z0-9]+)*\z/
+  defp ensure_label_registered(socket, nil), do: {:ok, socket}
+
   defp ensure_label_registered(socket, tag) do
     dataset = socket.assigns.dataset
     opts = Shared.hook_opts(socket)
@@ -1173,7 +1169,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.Paper do
       Barkpark.Content.TagRegistry.registered?(tag, dataset, opts) ->
         {:ok, socket}
 
-      not BarkparkWeb.Studio.Caps.admin_affordance?(socket.assigns[:caps]) ->
+      not Caps.admin_affordance?(Caps.derive(socket)) ->
         {:error,
          gettext(
            "“%{tag}” is not a label in this workspace yet. Pick one from the suggestions, or ask an admin to add it.",
@@ -1307,21 +1303,41 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.Paper do
   defdelegate paper_wall_copy(details), to: LabelErrors
   defdelegate unknown_label_copy(payload, socket), to: LabelErrors
 
-  # One writer for both sidebar metadata fields: whole-content upsert on the
-  # draft row, rev-fenced against a concurrent canvas save (the fence surfaces
-  # the race as a flash instead of silently reverting the newer blocks), then
-  # the standard re-sync so chips/inputs re-render off the persisted truth.
-  defp persist_paper_meta(socket, paper, content) do
+  # Check only the authored field, before even registering a new tag. The
+  # editor's integer revision and the draft row's opaque revision both matter.
+  defp persist_paper_meta(socket, paper, changes, tag \\ nil) do
+    opts = paper_write_opts(socket)
+    blocks = Projection.read_blocks(paper.content || %{}) || []
+    edit = Map.put(changes, "ifRev", socket.assigns[:paper_rev])
+
+    with :ok <-
+           BpmlView.check_target(paper, blocks, opts[:bpml_view], edit, opts[:caller_context]),
+         {:ok, socket} <- ensure_label_registered(socket, tag) do
+      save_paper_meta(socket, paper, changes, opts)
+    else
+      {:refused, _} ->
+        put_flash(
+          socket,
+          :error,
+          gettext("The paper changed. Reload it before editing this field.")
+        )
+
+      {:error, message} ->
+        put_flash(socket, :error, message)
+    end
+  end
+
+  defp save_paper_meta(socket, paper, changes, opts) do
     attrs = %{
-      "doc_id" => doc_field(paper, :doc_id),
-      "title" => doc_field(paper, :title),
-      "content" => content
+      "doc_id" => paper.doc_id,
+      "title" => paper.title,
+      "content" => Map.merge(paper.content || %{}, changes)
     }
 
-    opts = Shared.hook_opts(socket) ++ [if_rev: doc_field(paper, :rev)]
-    type = doc_field(paper, :type) || Content.paper_type()
+    # A draft published or discarded after mount must not be recreated.
+    opts = [if_rev: paper.rev, admit_new_row: fn -> {:error, {:rev_mismatch, nil}} end] ++ opts
 
-    case Content.upsert_document(type, attrs, socket.assigns.dataset, opts) do
+    case Content.upsert_document(paper.type, attrs, socket.assigns.dataset, opts) do
       {:ok, _doc} ->
         sync_paper_edit_doc(socket)
 
@@ -2923,13 +2939,14 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.Paper do
     rev = Map.get(content, "rev") || 0
     html = reader_paper_html(socket, paper)
     {used_by, linked, unlinked} = load_backlinks(socket, paper)
+    editor_view = BpmlView.editor_view(paper, Content.CallerContext.from_conn(socket))
 
     if is_list(blocks) do
       socket
       |> assign(
         editor_view: :paper,
         paper_doc: paper,
-        paper_editor_view: BpmlView.editor_view(paper, Content.CallerContext.from_conn(socket)),
+        paper_editor_view: editor_view,
         paper_rev: rev,
         paper_html: html,
         paper_block_mode: true,
@@ -2983,7 +3000,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.Paper do
       |> assign(
         editor_view: :paper,
         paper_doc: paper,
-        paper_editor_view: nil,
+        paper_editor_view: editor_view,
         paper_rev: rev,
         paper_html: html,
         paper_block_mode: false,
@@ -3357,6 +3374,14 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.Paper do
       paper ->
         content = paper.content || %{}
 
+        socket =
+          assign(socket,
+            paper_doc: paper,
+            paper_editor_view:
+              BpmlView.editor_view(paper, Content.CallerContext.from_conn(socket)),
+            paper_rev: Map.get(content, "rev") || 0
+          )
+
         case reader_paper_blocks(socket, paper) do
           blocks when is_list(blocks) ->
             socket
@@ -3370,22 +3395,13 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.Paper do
               ),
               reset: true
             )
-            |> assign(:paper_doc, paper)
-            |> assign(
-              :paper_editor_view,
-              BpmlView.editor_view(paper, Content.CallerContext.from_conn(socket))
-            )
-            |> assign(:paper_rev, Map.get(content, "rev") || 0)
             |> assign(:paper_link_details, paper_link_details(socket, paper, blocks))
             |> assign(:paper_master_render, PaperMastersSeam.render_map(paper, blocks))
             |> assign(:paper_block_mode, true)
 
           _ ->
             socket
-            |> assign(:paper_doc, paper)
-            |> assign(:paper_editor_view, nil)
             |> assign(:paper_html, reader_paper_html(socket, paper))
-            |> assign(:paper_rev, Map.get(content, "rev") || 0)
             |> assign(:paper_link_details, %{})
             |> assign(:paper_block_mode, false)
         end

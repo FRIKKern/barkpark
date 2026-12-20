@@ -297,6 +297,7 @@ defmodule Barkpark.Content.Papers.BpmlView do
     blocks = copy["blocks"]
 
     with :ok <- Content.Papers.check_op_rev(paper, copy["ifRev"]),
+         :ok <- check_editor_labels(content, fields, copy),
          :ok <- WriteWall.check_fields(content, fields, copy),
          :ok <- WriteWall.unique_ids(blocks, stored),
          :ok <- ListItems.check_ids(blocks, stored),
@@ -314,13 +315,32 @@ defmodule Barkpark.Content.Papers.BpmlView do
     end
   end
 
+  # A sidebar edit, including an empty description, requires the entire
+  # stored value to be visible both when the editor opened and at save.
+  defp check_editor_labels(content, fields, %{"bpmlView" => {:editor, {_, opened}}} = copy) do
+    changes = Map.drop(copy, ~w(blocks bpmlView ifRev))
+
+    if Enum.all?(changes, fn {key, _} ->
+         stored = {:ok, content[key]}
+
+         key in ~w(description tags) and Map.fetch(opened, key) === stored and
+           Map.fetch(fields, key) === stored
+       end) do
+      :ok
+    else
+      WriteWall.stale_view()
+    end
+  end
+
+  defp check_editor_labels(_content, _fields, _copy), do: :ok
+
   # The server retains the reader projection loaded by the socket. Each
   # changed or removed block must occur intact in that snapshot and still
   # be readable. Keeping a redacted block permits edits to its neighbours.
   defp check_view(stored, target, {:editor, {_, opened}}, fields) do
     changed = stored -- target
 
-    with :ok <- WriteWall.check_target_view(changed, opened || [], nil),
+    with :ok <- WriteWall.check_target_view(changed, opened["blocks"] || [], nil),
          do: WriteWall.check_target_view(changed, fields["blocks"] || [], nil)
   end
 
@@ -335,11 +355,35 @@ defmodule Barkpark.Content.Papers.BpmlView do
   defp check_view(stored, target, view, _fields),
     do: WriteWall.check_target_view(stored, target, view)
 
-  @doc "Capture the editor's readable blocks and row revision when its buffer loads."
-  def editor_view(%Document{type: "paper"} = paper, %CallerContext{} = caller),
-    do: {paper.rev, reader_fields(paper, caller)["blocks"]}
+  @doc "Capture the editor's readable blocks, labels and row revision when its buffer loads."
+  def editor_view(%Document{type: "paper"} = paper, %CallerContext{} = caller) do
+    content = paper.content || %{}
+
+    cond do
+      is_list(Projection.read_blocks(content)) ->
+        {paper.rev, editor_fields(paper, caller)}
+
+      paper.status == "draft" and is_nil(content["blocks"]) and is_nil(content["body"]) and
+          is_nil(content["body_html"]) ->
+        # A first paragraph can start an empty draft, never replace an HTML source.
+        empty = %{paper | content: Map.put(content, "blocks", [])}
+        fields = editor_fields(empty, caller)
+        if fields["blocks"] == [], do: {paper.rev, fields}
+
+      true ->
+        nil
+    end
+  end
 
   def editor_view(_, _), do: nil
+
+  # An empty sidebar input can be readable or private. Project its empty
+  # value too, so a missing key in the result always means it was hidden.
+  defp editor_fields(paper, caller) do
+    content = Map.merge(%{"description" => nil, "tags" => nil}, paper.content || %{})
+    fields = reader_fields(%{paper | content: content}, caller)
+    Map.take(fields, ~w(blocks description tags))
+  end
 
   @doc "Carry the server-held view through the same final check as a native edit."
   def editor_opts(opts, opened) do
@@ -378,16 +422,25 @@ defmodule Barkpark.Content.Papers.BpmlView do
     with :ok <- WriteWall.check(stored, pulled, target), do: {:ok, target}
   end
 
-  # Only server code supplies these tuples. Bind the proof to the opaque
-  # row revision and limit it to blocks, bpmlView and an explicit ifRev.
+  # Only server code supplies these tuples. Bind the loaded fields to the
+  # opaque row revision and require an explicit integer revision as well.
   defp target_view(
          %Document{rev: rev} = paper,
-         {kind, {rev, _}},
+         {:editor, {rev, opened}},
+         %{"ifRev" => expected},
+         %CallerContext{} = reader
+       )
+       when is_binary(rev) and rev != "" and is_map(opened) and not is_nil(expected),
+       do: {:ok, editor_fields(paper, reader), nil}
+
+  # A history receipt only authorizes blocks at the original row revision.
+  defp target_view(
+         %Document{rev: rev} = paper,
+         {:history, {rev, _}},
          %{"ifRev" => expected} = copy,
          reader
        )
-       when kind in [:editor, :history] and is_binary(rev) and not is_nil(expected) and
-              map_size(copy) == 3,
+       when is_binary(rev) and not is_nil(expected) and map_size(copy) == 3,
        do: {:ok, reader_fields(paper, reader), nil}
 
   defp target_view(_, {kind, _}, _, _) when kind in [:editor, :history],

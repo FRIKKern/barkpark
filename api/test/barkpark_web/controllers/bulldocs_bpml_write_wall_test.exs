@@ -17,7 +17,9 @@ defmodule BarkparkWeb.BulldocsBpmlWriteWallTest do
   alias BarkparkWeb.Studio.StudioLive.Shared.Paper
 
   import Ecto.Query, only: [from: 2]
-  import Phoenix.LiveViewTest, only: [live: 2, render_click: 3]
+
+  import Phoenix.LiveViewTest,
+    only: [live: 2, render_click: 3, render_change: 3, render_submit: 3]
 
   @ds "production"
   @token "barkpark-test-ingest-token"
@@ -933,6 +935,112 @@ defmodule BarkparkWeb.BulldocsBpmlWriteWallTest do
     socket
   end
 
+  defp sidebar_fields(private) do
+    [
+      %{"name" => "title", "type" => "string"},
+      %{"name" => "description", "type" => "string", "private" => private == "description"},
+      %{
+        "name" => "tags",
+        "type" => "array",
+        "of" => [%{"type" => "object"}],
+        "private" => private == "tags"
+      }
+    ]
+  end
+
+  defp create_sidebar_draft!(private) do
+    paper_schema!(sidebar_fields(private))
+    slug = slug("sidebar")
+    content = LabelFixtures.with_labels(%{"blocks" => [plain()]}, 1)
+    attrs = %{"doc_id" => slug, "title" => "Draft", "content" => content}
+    {:ok, draft} = Content.create_document("paper", attrs, @ds, scope())
+    Content.get_paper(draft.doc_id)
+  end
+
+  defp sidebar_draft!(private) do
+    draft = create_sidebar_draft!(private)
+    slug = Content.published_id(draft.doc_id)
+    {_, _, member} = paper_member!()
+    conn = Plug.Test.init_test_session(scoped_conn(), %{"api_token" => member})
+    {:ok, view, _} = live(conn, scoped_studio("/d/#{@ds}/studio/paper/#{slug}"))
+    assert :sys.get_state(view.pid).socket.assigns.paper_doc.id == draft.id
+    {view, draft}
+  end
+
+  defp change_sidebar_visibility!(private) do
+    admin = slug("schema-admin")
+
+    {:ok, _} =
+      Barkpark.Auth.create_token(
+        admin,
+        "admin",
+        @ds,
+        ~w(read write admin),
+        scope()[:workspace_id]
+      )
+
+    schema = %{
+      "name" => "paper",
+      "title" => "Papers",
+      "visibility" => "public",
+      "fields" => sidebar_fields(private)
+    }
+
+    assert post_json(scoped_studio("/v1/schemas/#{@ds}"), schema, admin).status == 201
+  end
+
+  defp add_sidebar_label(view) do
+    render_submit(view, "sidebar-label-add", %{
+      "tag" => "fixture-tag-2",
+      "strength" => "80",
+      "rationale" => "This label describes the second topic."
+    })
+  end
+
+  @tag :wall_inventory
+  @tag :sidebar_wall
+  test "a pending sidebar description cannot replace a field made private after mount" do
+    {view, before} = sidebar_draft!(nil)
+    change_sidebar_visibility!("description")
+    assert Content.get_paper(before.doc_id) == before
+
+    for value <- ["Pending replacement", ""] do
+      checked_write("sidebar-description-change", fn ->
+        render_change(view, "sidebar-description-change", %{"value" => value})
+        assert Content.get_paper(before.doc_id) == before
+      end)
+
+      assert :sys.get_state(view.pid).socket.assigns.flash["error"]
+    end
+
+    checked_write("sidebar-label-add", fn -> add_sidebar_label(view) end)
+    saved = Content.get_paper(before.doc_id)
+    assert saved.content["description"] == before.content["description"]
+    assert [_, %{"tag" => "fixture-tag-2"}] = saved.content["tags"]
+  end
+
+  @tag :wall_inventory
+  @tag :sidebar_wall
+  test "the sidebar cannot append to tags hidden at mount even after they become visible" do
+    {view, before} = sidebar_draft!("tags")
+    change_sidebar_visibility!(nil)
+
+    checked_write("sidebar-label-add", fn ->
+      add_sidebar_label(view)
+      assert Content.get_paper(before.doc_id) == before
+    end)
+
+    assert :sys.get_state(view.pid).socket.assigns.flash["error"]
+
+    checked_write("sidebar-description-change", fn ->
+      render_change(view, "sidebar-description-change", %{"value" => "Visible edit"})
+    end)
+
+    saved = Content.get_paper(before.doc_id)
+    assert saved.content["description"] == "Visible edit"
+    assert saved.content["tags"] == before.content["tags"]
+  end
+
   defp save(:reader, socket, op), do: Edit.apply_op(socket, op).assigns.last_save_ok?
   defp save(:studio, socket, op), do: Paper.paper_pane_op(socket, op).assigns.last_paper_save_ok?
 
@@ -951,13 +1059,47 @@ defmodule BarkparkWeb.BulldocsBpmlWriteWallTest do
     socket = mount_editor(surface, slug, %{"api_token" => raw, "user_session" => session})
     assert socket.assigns.current_user.id == user.id
     assert socket.assigns.api_token.id == token.id
-    assert {_, [shown | _]} = socket.assigns.paper_editor_view
-    assert shown == heading()
 
     past = DateTime.utc_now() |> DateTime.add(-60, :second) |> DateTime.truncate(:second)
     token |> Ecto.Changeset.change(expires_at: past) |> Repo.update!()
     refute Barkpark.Auth.token_live?(token)
     socket
+  end
+
+  @tag :wall_inventory
+  @tag :sidebar_wall
+  @tag :credential_wall
+  test "an expired admin credential cannot authorize a member's private sidebar edit" do
+    before = create_sidebar_draft!("description")
+    socket = expired_admin_editor(:studio, before.doc_id)
+    assert {_, %{"description" => description}} = socket.assigns.paper_editor_view
+    assert description == before.content["description"]
+
+    refused = Paper.sidebar_description_change(socket, "Pending admin edit")
+    assert is_nil(refused.assigns.api_token)
+    assert refused.assigns.flash["error"]
+    assert Content.get_paper(before.doc_id) == before
+  end
+
+  @tag :wall_inventory
+  @tag :sidebar_wall
+  test "the sidebar requires the loaded view and both revisions" do
+    {view, before} = sidebar_draft!(nil)
+    socket = :sys.get_state(view.pid).socket
+
+    for stale <- [
+          Phoenix.Component.assign(socket, :paper_editor_view, nil),
+          Phoenix.Component.assign(socket, :paper_rev, socket.assigns.paper_rev + 1)
+        ] do
+      assert Paper.sidebar_description_change(stale, "No proof").assigns.flash["error"]
+      assert Content.get_paper(before.doc_id) == before
+    end
+
+    render_change(view, "sidebar-description-change", %{"value" => "Concurrent edit"})
+    winner = Content.get_paper(before.doc_id)
+    assert winner.content["description"] == "Concurrent edit"
+    assert Paper.sidebar_description_change(socket, "Stale edit").assigns.flash["error"]
+    assert Content.get_paper(before.doc_id) == winner
   end
 
   defp save_as_member(:reader, :batch, socket, op),
@@ -980,6 +1122,8 @@ defmodule BarkparkWeb.BulldocsBpmlWriteWallTest do
       nested_private!(true)
       paper!(slug, [heading(), plain()])
       socket = expired_admin_editor(unquote(surface), slug)
+      assert {_, %{"blocks" => [shown | _]}} = socket.assigns.paper_editor_view
+      assert shown == heading()
       before = Content.get_paper(slug)
 
       write = &save_as_member(unquote(surface), unquote(mode), socket, &1)
