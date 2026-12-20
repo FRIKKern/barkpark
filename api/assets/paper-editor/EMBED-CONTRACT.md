@@ -589,14 +589,25 @@ unchanged. The canvas emits ops in the server's DocPatchOp shape (`{ op:
 | `POST <scope>/v1/data/doc/:ds/:type/:id/ops` | `{ ops, ifRev }` | `{ result: { results, rev } }` |
 | `POST <scope>/v1/data/doc/:ds/:type/:id/fields/:field/ops` | `{ ops, ifRev }` | `{ result: { field, blocks, rev } }` |
 
-Both need a write token and `ifRev` (the document's `_rev`). Both apply the batch
+Both require `ifRev` (the document's `_rev`) and apply the batch
 whole or not at all. A stale `ifRev` answers `412 precondition_failed` with
 `error.details.actual`, the current rev. The server compares `ifRev` under a
-per-document lock held until the batch commits, so of two batches fenced on the
-same rev one lands and the other gets that 412, never a 422. Read the starting `blocks` and `_rev`
-with `GET <scope>/v1/data/doc/:ds/:type/:id?perspective=raw`; a document's blocks
-are `result.blocks`, a field's are `result[field]`. Seed `canvas.blocks` from
-that read and nothing else: a non-paper document's blocks are projected from its
+per-document lock held until the batch commits. A content-changing save advances
+the revision. A batch with no net change returns `no_op: true` in `result` and
+keeps the current revision.
+
+Use a token with read and write access. Pass the bare document URL as `readUrl`.
+For the seed, every 412 retry and every echo, read
+`GET <scope>/v1/data/doc/:ds/:type/:id?perspective=drafts`. This follows the same
+draft-first lookup as the POST, falling back to the published row before the
+first edit. With `raw`, a bare ID can still return the published row after a save.
+
+Pass `readBlocks: doc => doc.blocks` for document ops or
+`readBlocks: doc => doc[field]` for field ops. The reader accepts a block array
+or a stored rich-text value such as `{ blocks, html }`. Await
+`connectCanvasOverHttp` before mounting the new canvas. It seeds `canvas.blocks`
+and the first `ifRev` from the same read. If that fails, show the load error
+before allowing edits. A non-paper document's blocks are projected from its
 fields (ids such as `synth-body-p-3`), and an op naming any other id answers
 `422 invalid_op`.
 
@@ -607,8 +618,8 @@ edit can overlap a remote change in the previous save's echo even when
 `event.detail.conflictBlocks`. If present, only send the batch if
 `canvas.rebaseSafe(seq, conflictBlocks)` returns `true`.
 
-On each 412, read the document again and call
-`canvas.rebaseSafe(seq, readBlocks(doc))` while the batch is in flight. Only
+On each 412, read the document again and pass the resulting block array to
+`canvas.rebaseSafe(seq, blocks)` while the batch is in flight. Only
 retry if it returns `true`, up to three times. Send the same ops with the
 `_rev` from that read. Another writer may have saved again since the 412,
 so `details.actual` alone cannot tell you whether the edits overlap.
@@ -649,9 +660,11 @@ choice to use the server version may discard the draft.
 
 <!-- http-host:begin -->
 ```js
-function connectCanvasOverHttp(canvas, {
-  opsUrl, readUrl, readBlocks, rev, headers = {}, onError,
+async function connectCanvasOverHttp(canvas, {
+  opsUrl, readUrl, readBlocks, headers = {}, onError,
 }) {
+  const draftUrl = new URL(readUrl, document.baseURI);
+  draftUrl.searchParams.set("perspective", "drafts");
   let retryButton;
   const report = onError ?? ((error) => {
     if (error.retryRead && window.confirm(error.message + " Retry the read?")) return error.retryRead();
@@ -665,26 +678,31 @@ function connectCanvasOverHttp(canvas, {
     canvas.after(retryButton);
   });
   let connected = true;
-  let ifRev = rev;
   let recoveredBlocks = null;
   let requests = 0;
-  canvas.acknowledgedSaves = true;
   const send = (url, init = {}) =>
     fetch(url, { credentials: "same-origin", ...init, headers: { "content-type": "application/json", ...headers } });
   const post = (ops, revision) =>
     send(opsUrl, { method: "POST", body: JSON.stringify({ ops, ifRev: revision }) });
   const read = async () => {
     try {
-      const res = await send(readUrl, { cache: "no-store" });
+      const res = await send(draftUrl, { cache: "no-store" });
       if (!res.ok) return null;
       const doc = (await res.json()).result;
       if (typeof doc?._rev !== "string" || !doc._rev) return null;
-      const blocks = readBlocks(doc);
+      const value = readBlocks(doc);
+      const blocks = Array.isArray(value) ? value : value?.blocks;
       return Array.isArray(blocks) ? { blocks, rev: doc._rev } : null;
     } catch {
       return null;
     }
   };
+
+  const seed = await read();
+  if (!seed) throw new Error("Could not load the document");
+  let ifRev = seed.rev;
+  canvas.acknowledgedSaves = true;
+  canvas.blocks = seed.blocks;
 
   const requireSafeRebase = (seq, serverBlocks, revision) => {
     if (canvas.rebaseSafe(seq, serverBlocks) !== true) {
