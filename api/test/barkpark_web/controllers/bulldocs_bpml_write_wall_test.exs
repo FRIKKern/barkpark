@@ -11,8 +11,12 @@ defmodule BarkparkWeb.BulldocsBpmlWriteWallTest do
   alias Barkpark.Content.Papers.BpmlView
   alias Barkpark.Content.SchemaDefinition
   alias Barkpark.PortableDoc.Bpml
+  alias Barkpark.StudioChat.PlanPapers
+  alias BarkparkWeb.BulldocsLive.Edit
+  alias BarkparkWeb.Studio.StudioLive.Shared.Paper
 
   import Ecto.Query, only: [from: 2]
+  import Phoenix.LiveViewTest, only: [live: 2, render_click: 3]
 
   @ds "production"
   @token "barkpark-test-ingest-token"
@@ -740,12 +744,27 @@ defmodule BarkparkWeb.BulldocsBpmlWriteWallTest do
   test "sync create cannot replace a paper inserted just after the missing-row lookup" do
     slug = slug("create-race")
     body = LabelFixtures.paper_attrs(%{"slug" => slug, "blocks" => [plain()]})
+    resp = insert_after_miss(slug, fn -> sync(slug, Bpml.print_paper(body), "0") end)
+    assert json_response(resp, 409)["error"]["code"] == "paper_exists"
+  end
+
+  @tag :wall_inventory
+  @tag :editor_wall
+  test "chat cannot replace a paper inserted after its missing-row lookup" do
+    session = slug("chat-race")
+    slug = PlanPapers.slug_for(session, "req")
+
+    assert {:error, :paper_exists} =
+             insert_after_miss(slug, fn -> PlanPapers.publish(session, "req", "# Plan") end)
+  end
+
+  defp insert_after_miss(slug, write) do
     winner = LabelFixtures.paper_attrs(%{"slug" => slug, "blocks" => [added()]})
     owner = self()
     ref = make_ref()
 
     # Repo query telemetry runs synchronously after the SELECT. Insert the
-    # winner once, before sync can act on its already empty result.
+    # winner once, before the writer can act on its already empty result.
     handler = fn
       _,
       _,
@@ -763,17 +782,17 @@ defmodule BarkparkWeb.BulldocsBpmlWriteWallTest do
 
     :ok = :telemetry.attach(ref, [:barkpark, :repo, :query], handler, nil)
 
-    resp =
+    result =
       try do
-        sync(slug, Bpml.print_paper(body), "0")
+        write.()
       after
         :telemetry.detach(ref)
         Process.delete(ref)
       end
 
     assert_received {^ref, %{} = inserted}
-    assert {resp.status, Content.get_paper(slug) == inserted} == {409, true}
-    assert json_response(resp, 409)["error"]["code"] == "paper_exists"
+    assert Content.get_paper(slug) == inserted
+    result
   end
 
   @tag :wall_inventory
@@ -875,14 +894,133 @@ defmodule BarkparkWeb.BulldocsBpmlWriteWallTest do
     assert json_response(resp, 409)["error"]["code"] == "paper_exists"
   end
 
-  # Known first-party writers covered separately: follow-up
-  # The chat controller schedules the plan projection outside the HTTP write.
-  @separate_paper_writers [
-    {BarkparkWeb.BulldocsLive.Edit, :apply_unidentified_op, 2},
-    {BarkparkWeb.BulldocsLive.Edit, :apply_paper_ops_once, 7},
-    {BarkparkWeb.Studio.StudioLive.Shared.Paper, :apply_paper_ops_once, 7},
-    {Barkpark.StudioChat.PlanPapers, :publish, 3}
-  ]
+  # These writers run outside the HTTP handler. Exercise the same operations
+  # the mounted editors and the approval task send to the paper store.
+  defp editor(surface, slug) do
+    raw = slug("writer")
+
+    {:ok, _} =
+      Barkpark.Auth.create_token(
+        raw,
+        "writer",
+        @ds,
+        ~w(read write publish),
+        scope()[:workspace_id]
+      )
+
+    conn = Plug.Test.init_test_session(scoped_conn(), %{"api_token" => raw})
+
+    path =
+      case surface do
+        :reader -> "/papers/#{slug}"
+        :studio -> scoped_studio("/d/#{@ds}/studio/paper/#{slug}")
+      end
+
+    {:ok, view, _} = live(conn, path)
+    if surface == :reader, do: render_click(view, "paper-toggle-edit", %{})
+    socket = :sys.get_state(view.pid).socket
+    assert socket.assigns.paper_doc.doc_id == slug
+    socket
+  end
+
+  defp save(:reader, socket, op), do: Edit.apply_op(socket, op).assigns.last_save_ok?
+  defp save(:studio, socket, op), do: Paper.paper_pane_op(socket, op).assigns.last_paper_save_ok?
+
+  defp edit(op, socket, mode) do
+    op = Map.put(op, "if_rev", socket.assigns.paper_rev)
+    if mode == :identified, do: Map.put(op, "request_id", Ecto.UUID.generate()), else: op
+  end
+
+  for surface <- [:reader, :studio], mode <- [:single, :identified] do
+    @tag :wall_inventory
+    @tag :editor_wall
+    test "#{surface} #{mode} preserves a field hidden at save and accepts a visible edit" do
+      slug = slug("editor")
+      nested_private!(false)
+      paper!(slug, [heading(), plain()])
+      paper = Content.get_paper(slug)
+      socket = editor(unquote(surface), slug)
+      op = edit(%{"op" => "remove-block", "id" => "h"}, socket, unquote(mode))
+
+      nested_private!(true)
+      saved = save(unquote(surface), socket, op)
+      refute saved
+      assert Content.get_paper(slug) == paper
+
+      visible = edit(replace_plain("Edited."), socket, unquote(mode))
+      assert checked_write(unquote(surface), fn -> save(unquote(surface), socket, visible) end)
+      assert stored_blocks(slug) == [heading(), visible["block"]]
+    end
+  end
+
+  for surface <- [:reader, :studio] do
+    @tag :wall_inventory
+    @tag :editor_wall
+    test "#{surface} cannot erase a field revealed after opening at the same revision" do
+      slug = slug("revealed")
+      nested_private!(true)
+      paper!(slug, [heading(), plain()])
+      socket = editor(unquote(surface), slug)
+      before = Content.get_paper(slug)
+      nested_private!(false)
+      op = edit(%{"op" => "remove-block", "id" => "h"}, socket, :identified)
+      saved = save(unquote(surface), socket, op)
+      refute saved
+      assert Content.get_paper(slug) == before
+    end
+
+    @tag :wall_inventory
+    @tag :editor_wall
+    test "#{surface} cannot use a newer revision than the editor opened" do
+      slug = slug("stale-editor")
+      paper = paper!(slug, [heading(), plain()])
+      socket = editor(unquote(surface), slug)
+
+      {:ok, _} =
+        Content.apply_paper_block_op(slug, replace_plain("Concurrent edit"), @ds,
+          if_rev: paper.content["rev"]
+        )
+
+      winner = Content.get_paper(slug)
+      assert winner.content["rev"] > socket.assigns.paper_rev
+
+      op = edit(replace_plain("Stale edit"), socket, :identified)
+
+      for rev <- [socket.assigns.paper_rev, winner.content["rev"]] do
+        saved = save(unquote(surface), socket, Map.put(op, "if_rev", rev))
+        refute saved
+        assert Content.get_paper(slug) == winner
+      end
+    end
+  end
+
+  @tag :wall_inventory
+  @tag :editor_wall
+  test "the reader's legacy batch uses its own buffer revision" do
+    slug = slug("legacy-editor")
+    paper!(slug, [heading(), plain()])
+    socket = editor(:reader, slug)
+    {:ok, _} = Content.apply_paper_block_op(slug, replace_plain("Concurrent edit"))
+    winner = Content.get_paper(slug)
+    result = Edit.apply_ops(socket, [replace_plain("Stale edit")])
+    refute result.assigns.last_save_ok?
+    assert Content.get_paper(slug) == winner
+  end
+
+  @tag :wall_inventory
+  @tag :editor_wall
+  test "a chat approval cannot replace a paper edited after projection" do
+    session = slug("session")
+    plan = "# Plan\n\nDo the work."
+
+    assert {:ok, %{paper_id: slug}} =
+             checked_write(:chat, fn -> PlanPapers.publish(session, "req", plan) end)
+
+    {:ok, _} = Content.apply_paper_block_op(slug, %{"op" => "append-block", "block" => added()})
+    winner = Content.get_paper(slug)
+    assert {:error, :paper_exists} = PlanPapers.publish(session, "req", plan)
+    assert Content.get_paper(slug) == winner
+  end
 
   # Start with every compiled write and check plugin declarations against
   # their mounts. Include controllers that call the paper API even if their
@@ -948,13 +1086,16 @@ defmodule BarkparkWeb.BulldocsBpmlWriteWallTest do
     end
 
     IO.puts("Paper writes and validation: " <> Enum.map_join(@routes, ", ", &elem(&1, 1)))
-    IO.puts("Separate paper writers: #{inspect(@separate_paper_writers)}")
     assert length(@routes) == 12
   end
 
   # A successful append or seed alone cannot prove the wall ran. Count the
   # actual shared check around each request, without tracing its arguments.
   defp checked_request(path, body, token \\ @token) do
+    checked_write(path, fn -> post_json(path, body, token) end)
+  end
+
+  defp checked_write(writer, write) do
     Code.ensure_loaded!(BpmlView)
     session = :trace.session_create(:paper_routes, self(), [])
 
@@ -962,11 +1103,11 @@ defmodule BarkparkWeb.BulldocsBpmlWriteWallTest do
       mfa = {BpmlView, :checked_target, 4}
       assert :trace.function(session, mfa, true, [:call_count]) == 1
 
-      resp = post_json(path, body, token)
+      result = write.()
 
       {:call_count, count} = :trace.info(session, mfa, :call_count)
-      assert count > 0, "#{path} bypassed the paper wall (HTTP #{resp.status})"
-      resp
+      assert count > 0, "#{writer} bypassed the paper wall"
+      result
     after
       :trace.session_destroy(session)
     end

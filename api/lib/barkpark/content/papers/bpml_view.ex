@@ -252,12 +252,28 @@ defmodule Barkpark.Content.Papers.BpmlView do
     end
   end
 
+  # An editor holds the actual projection from open. It can check both
+  # views directly even if the schema generation has since changed.
+  defp proof(%{"bpmlView" => {:editor, {_rev, opened}}}, fields),
+    do: {:editor, opened, fields["blocks"]}
+
   # Only the explicit ifRev opts into native edits. A BPML baseRev anchors
   # the diff, but does not establish what the working copy was shown.
   defp proof(%{"ifRev" => rev} = copy, fields) when not is_nil(rev),
     do: copy["bpmlView"] || {:revision, fields["blocks"]}
 
   defp proof(copy, _fields), do: copy["bpmlView"]
+
+  @doc "Capture the editor's readable blocks and row revision when its buffer loads."
+  def editor_view(%Document{type: "paper"} = paper, %CallerContext{} = caller),
+    do: {paper.rev, reader_fields(paper, caller)["blocks"]}
+
+  def editor_view(_, _), do: nil
+
+  @doc "Carry the server-held view through the same final check as a native edit."
+  def editor_opts(opts, opened) do
+    [bpml_view: {:editor, opened}, keep_untouched: true] ++ opts
+  end
 
   @doc """
   Check a native target before ingest, block ops or JSON validation. Only the
@@ -287,21 +303,27 @@ defmodule Barkpark.Content.Papers.BpmlView do
     with :ok <- WriteWall.check(stored, pulled, target), do: {:ok, target}
   end
 
+  # Only a socket can supply this tuple. Bind its snapshot to the opaque
+  # row revision and limit it to blocks, bpmlView and an explicit ifRev.
+  defp target_view(
+         %Document{rev: rev} = paper,
+         {:editor, {rev, _}},
+         %{"ifRev" => expected} = copy,
+         reader
+       )
+       when is_binary(rev) and not is_nil(expected) and map_size(copy) == 3,
+       do: {:ok, reader_fields(paper, reader), nil}
+
+  defp target_view(_, {:editor, _}, _, _), do: WriteWall.view_changed()
+
   defp target_view(nil, _view, _copy, _reader), do: {:ok, %{}, nil}
 
   # The server supplies the native reader. A JSON body cannot choose it.
   # A BPML copy always uses its own public print, even for a privileged editor.
   defp target_view(paper, nil, copy, reader) do
     if copy["tags"] || copy["description"] || not is_nil(copy["ifRev"]) do
-      schema = Content.Papers.reader_schema(paper, "paper", paper.dataset)
       context = if is_nil(copy["ifRev"]), do: CallerContext.anonymous(), else: reader
-
-      fields =
-        if schema,
-          do: Envelope.render(paper, schema, context || CallerContext.anonymous()),
-          else: %{}
-
-      {:ok, fields, nil}
+      {:ok, reader_fields(paper, context), nil}
     else
       {:ok, %{}, nil}
     end
@@ -310,6 +332,13 @@ defmodule Barkpark.Content.Papers.BpmlView do
   defp target_view(paper, view, _copy, _reader) do
     with {:ok, _, fields, pulled} <- verified_view(paper, paper.dataset, view),
          do: {:ok, fields, pulled}
+  end
+
+  defp reader_fields(paper, caller) do
+    case Content.Papers.reader_schema(paper, "paper", paper.dataset) do
+      nil -> %{}
+      schema -> Envelope.render(paper, schema, caller || CallerContext.anonymous())
+    end
   end
 
   defp verified_view(paper, dataset, view) do

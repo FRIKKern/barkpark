@@ -2074,6 +2074,24 @@ defmodule BarkparkWeb.ChatControllerTest do
       :ok
     end
 
+    @tag :editor_wall
+    test "allow settles but cannot replace another paper at the plan slug", %{admin: a1, sid: sid} do
+      request = "occupied"
+      pending_plan(sid, request)
+      {:ok, _} = Recorder.ensure(%{session_id: sid, mode: "plan", resume: false})
+      Phoenix.PubSub.subscribe(Barkpark.PubSub, Recorder.topic(sid))
+      slug = PlanPapers.slug_for(sid, request)
+      {:ok, _} = PlanPapers.publish(sid, request, "# Another paper\n\nAn existing body.")
+      before = Content.get_paper(slug, @dataset)
+
+      assert answer(a1, sid, request, "allow") |> response(204)
+      assert_receive {:plan_paper_failed, ^request}, 3_000
+      assert Content.get_paper(slug, @dataset) == before
+      message = StudioChat.get_needs_you_message(sid, request)
+      assert message.metadata["approval_status"] == "allowed"
+      refute message.metadata["paper_id"]
+    end
+
     test "a TUI-origin allow publishes the Paper and stamps paper_id/url on the shared row",
          %{admin: a1, sid: sid} do
       pending_plan(sid, "tui-plan")

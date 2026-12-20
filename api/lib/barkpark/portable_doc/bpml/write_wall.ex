@@ -138,8 +138,19 @@ defmodule Barkpark.PortableDoc.Bpml.WriteWall do
   add or reorder blocks. Compare the final blocks including nested content
   and ids so changing an id cannot turn a replacement into a safe insertion.
   """
-  @spec check_target_view([map()], [map()], String.t() | nil | {:revision, list() | nil}) ::
+  @spec check_target_view(
+          [map()],
+          [map()],
+          String.t() | nil | {:revision, list() | nil} | {:editor, list() | nil, list() | nil}
+        ) ::
           :ok | {:refused, map()}
+
+  # A LiveView can prove visibility at both ends of the edit. Protect
+  # anything missing from either projection, including nested fields.
+  def check_target_view(stored, target, {:editor, opened, current}) do
+    with :ok <- check_target_view(stored, target, {:revision, opened}),
+         do: check_target_view(stored, target, {:revision, current})
+  end
 
   # After checking the revision and its visibility epochs, compare each block
   # with the current reader projection before allowing it to change. Redaction

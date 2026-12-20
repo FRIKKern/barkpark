@@ -72,6 +72,7 @@ defmodule BarkparkWeb.BulldocsLive.Edit do
 
   alias Barkpark.{Auth, Content}
   alias Barkpark.Content.PaperAccess
+  alias Barkpark.Content.Papers.BpmlView
   alias BarkparkWeb.PaperActor
   alias BarkparkWeb.PaperPresence
   alias BarkparkWeb.PaperViewer
@@ -191,6 +192,7 @@ defmodule BarkparkWeb.BulldocsLive.Edit do
     |> assign(:paper_canvas_retained, nil)
     |> assign(:edit_blocks, blocks_of(paper))
     |> assign(:paper_doc, paper)
+    |> assign(:paper_editor_view, editor_view(socket, paper))
     |> assign(:paper_rev, rev_of(paper))
     # Empty here on purpose: the SAME mount's `assign_block_mode/4` always
     # assigns this map (the resolved cards in block mode, `%{}` otherwise), so
@@ -352,7 +354,7 @@ defmodule BarkparkWeb.BulldocsLive.Edit do
         |> Content.apply_paper_block_ops(
           ops,
           socket.assigns[:dataset],
-          write_opts(socket)
+          write_opts(socket) ++ [if_rev: socket.assigns[:paper_rev]]
         )
         |> handle_result(socket)
     end
@@ -486,6 +488,8 @@ defmodule BarkparkWeb.BulldocsLive.Edit do
     end
   end
 
+  # ContextualHistory checks the exact field against the saved receipt.
+  # Other fields may have advanced, so check current visibility and if_rev.
   @doc "Apply one opaque, request-identified contextual history step."
   def apply_history_step(socket, params) do
     request_id = is_map(params) && Map.get(params, "request_id")
@@ -506,7 +510,7 @@ defmodule BarkparkWeb.BulldocsLive.Edit do
              socket.assigns[:dataset],
              request_id,
              principal,
-             write_opts_from_assigns(assigns) ++ [if_rev: if_rev]
+             write_opts_from_assigns(assigns) ++ [if_rev: if_rev, bpml_view: nil]
            ) do
       if outcome != :replayed, do: record_edit(socket)
 
@@ -741,6 +745,7 @@ defmodule BarkparkWeb.BulldocsLive.Edit do
     )
     |> assign(:edit_blocks, blocks_of(paper))
     |> assign(:paper_doc, paper)
+    |> assign(:paper_editor_view, editor_view(socket, paper))
     |> assign(:paper_rev, rev_of(paper))
     |> assign(:paper_link_details, paper_link_details(socket, paper))
   end
@@ -809,7 +814,13 @@ defmodule BarkparkWeb.BulldocsLive.Edit do
   Public so a test can assert the shape without driving a whole LiveView.
   """
   def write_opts(socket) do
-    write_opts_from_assigns(socket.assigns)
+    socket.assigns
+    |> write_opts_from_assigns()
+    |> BpmlView.editor_opts(socket.assigns[:paper_editor_view])
+  end
+
+  defp editor_view(socket, paper) do
+    if writable?(socket), do: BpmlView.editor_view(paper, Content.CallerContext.from_conn(socket))
   end
 
   defp write_opts_from_assigns(assigns) do
