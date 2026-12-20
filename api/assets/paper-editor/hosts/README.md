@@ -9,6 +9,13 @@ uses Puppeteer's platform cache. Set `CHROME_HEADLESS_SHELL` to an absolute path
 when the exact binary lives elsewhere. GIF creation uses `ffmpeg` from `PATH` or
 `HOSTS_FFMPEG`.
 
+On a browser-enabled machine, `node hosts/e02.mjs` builds the editor from
+source and runs just E02 in the reader-edit host. It checks the trusted
+keydown sequence and compares the full canvas and saved documents after the
+split, merge, character deletion and selection deletion. This check needs no
+ffmpeg and writes no capture artifacts. The advisory Linux job in
+`paper-editor.yml` runs it on the editor workflow's existing paths.
+
 Artifacts default to `hosts/artifacts/{hosts,journeys}`. Use an explicit output
 root when producing the portable-doc evidence set:
 
