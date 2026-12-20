@@ -107,6 +107,26 @@ defmodule Barkpark.Repo do
     :ok
   end
 
+  @doc """
+  Roll back a refused write and its after-commit callbacks while keeping the
+  outer transaction alive to record the refusal. Exceptions still abort it.
+  """
+  def write_savepoint(fun) do
+    key = {__MODULE__, :after_commit, get_dynamic_repo()}
+    callbacks = Process.get(key)
+    query!("SAVEPOINT document_write")
+
+    result = fun.()
+
+    if match?({:error, _}, result) do
+      query!("ROLLBACK TO SAVEPOINT document_write")
+      Process.put(key, callbacks)
+    end
+
+    query!("RELEASE SAVEPOINT document_write")
+    result
+  end
+
   # Ecto's transaction/2 delegates here, including transactions using Multi.
   # Nested calls join the outer transaction and share its callback queue.
   def transact(fun_or_multi, opts) do

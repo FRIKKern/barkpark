@@ -25,6 +25,7 @@ defmodule BarkparkWeb.WriteRoutesCensus do
     {Web.MutateController, [:review], :review_publication, :writer, :read},
     {Web.MutateController, [:mutate], :document_mutation_batch, :writer, :write},
     {Web.SanityActionsController, [:create], :document_action_batch, :writer, :write},
+    {Web.DocumentSaveController, [:open, :settle, :close], :document_save_request, :writer, :write},
     {Web.DocumentOpsController, [:apply_op], :document_block_batch, :writer, :revision},
     {Web.DocumentOpsController, [:apply_field_ops], :field_block_batch, :writer, :revision},
     {Web.ProposalController, [:propose], :create_proposal, :proposer, :revision},
@@ -277,6 +278,7 @@ defmodule BarkparkWeb.WriteRoutesCensus do
       cond do
         :require_platform_operator in pipes -> :platform_operator
         :scoped_mutate in pipes and role == :writer -> :writer_or_docs_share_edit
+        :scoped_save in pipes and role == :writer -> :writer_or_docs_share_edit
         :scoped_media_mutate in pipes -> :writer_or_media_share_edit
         :require_write in pipes and controller == Web.PreviewTokenController -> :writer
         :scoped_admin in pipes or :scoped_seat_admin in pipes -> :workspace_admin

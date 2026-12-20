@@ -4011,6 +4011,9 @@ defmodule BarkparkWeb.Router do
     post("/v1/data/schedules/:dataset/:schedule_id/resume", ScheduleController, :resume)
   end
 
+  import BarkparkWeb.Router.DocumentSaves
+  document_save_routes()
+
   import BarkparkWeb.Router.Proposals
   proposal_routes()
 
