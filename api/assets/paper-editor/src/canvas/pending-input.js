@@ -98,10 +98,13 @@ export class PendingInput {
   entry(id, node) {
     this.imagePicks.delete(id);
     let entry = this.entries.get(id);
-    if (!entry) {
-      const host = this.host;
-      const base = host._inflightOps?.afterBlocks || host._debounceBaselineBlocks || this.baseline;
-      entry = { id, kind: node.type.name, base: base.find(b => b.id === id), raw: {}, held: {} };
+    const batch = this.host._inflightOps;
+    // The first change behind a sent generation starts from its after-state.
+    // Reusing the old insert flag or original text would cancel a real delete
+    // or edit as a local revert. Held input was never part of the batch.
+    if (!entry || batch?.generations.get(id) === entry.generation) {
+      const base = batch?.afterBlocks || this.host._debounceBaselineBlocks || this.baseline;
+      entry = { id, kind: node.type.name, base: base.find(b => b.id === id), raw: {}, held: entry?.held ?? {} };
       this.entries.set(id, entry);
     }
     entry.generation = ++this.version;

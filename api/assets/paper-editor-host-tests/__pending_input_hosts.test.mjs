@@ -2,7 +2,7 @@
 // including their own field key. Only synthetic transports and data are used.
 import assert from "node:assert/strict";
 import { after, test } from "node:test";
-import { paragraph, window } from "../paper-editor/src/canvas/source-flush-mounted-harness.mjs";
+import { paragraph, replay, window } from "../paper-editor/src/canvas/source-flush-mounted-harness.mjs";
 
 after(() => window.close());
 const id = "synth-body-p-3";
@@ -193,6 +193,146 @@ test("a late upload result stays with its original seed", async t => {
   assert.ok(canvas.recoverySnapshot({ seed }).blocks.some(block => block.type === "image"));
   assert.deepEqual(canvas.recoverySnapshot().blocks, [paragraph(id, "next")]);
   assert.deepEqual(sent, []);
+});
+
+function insertParagraph(view) {
+  const { tr, doc, schema } = view.state;
+  view.dispatch(tr.insert(doc.content.size, schema.nodes.paragraph.create(null, schema.text("B"))));
+}
+
+function removeLast(view) {
+  const { tr, doc } = view.state;
+  view.dispatch(tr.delete(doc.content.size - doc.lastChild.nodeSize, doc.content.size));
+}
+
+for (const order of ["ack first", "timer first", "lock before ack", "lock after ack"]) {
+  test("Barkdown waits for the delete behind a sent insert / " + order, t => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const a = paragraph("a", "A");
+    const { canvas, sent } = mount(t, [a]);
+    const view = canvas._editor.view;
+    const server = [a], saved = [];
+    const confirm = batch => {
+      for (const op of batch.ops) replay(server, op);
+      assert.equal(canvas.acknowledgeOps(batch.seq, true), true);
+      // Barkdown decides whether to show Saved before fetching the echo.
+      if (batch === sent.at(-1) && !canvas.hasPendingChanges()) saved.push(batch.seq);
+    };
+
+    insertParagraph(view);
+    assert.equal(canvas.flushPendingChanges(), true);
+    const b = view.state.doc.lastChild.attrs.bpId;
+    assert.ok(b && b !== a.id);
+    assert.deepEqual(sent[0].ops, [{ op: "insert-after", afterId: a.id, block: paragraph(b, "B") }]);
+    removeLast(view);
+    if (order === "timer first") t.mock.timers.tick(300);
+    if (order === "lock before ack") canvas.setAttribute("editable", "false");
+    assert.equal(sent.length, 1);
+    assert.equal(canvas.acknowledgeOps(sent[0].seq + 1, true), false, "no receipt before dispatch");
+    confirm(sent[0]);
+    assert.deepEqual(server, [a, paragraph(b, "B")]);
+    assert.deepEqual(saved, [], "the insert receipt cannot announce Saved");
+    assert.equal(canvas.hasPendingChanges(), true);
+    assert.deepEqual(canvas.pendingInputScope().ids, [b]);
+    assert.equal(canvas.applyServerBlocksIfIdle(structuredClone(server)), false);
+    canvas.applyServerBlocks(structuredClone(server));
+    assert.deepEqual(canvas.recoverySnapshot().blocks, [a]);
+
+    if (order === "lock after ack") canvas.setAttribute("editable", "false");
+    if (order.startsWith("lock")) {
+      t.mock.timers.tick(600);
+      assert.equal(sent.length, 1);
+      assert.equal(canvas.hasPendingChanges(), true);
+      canvas.setAttribute("editable", "true");
+    } else t.mock.timers.tick(300);
+    assert.equal(sent.length, 2);
+    assert.deepEqual(sent[1].ops, [{ op: "remove-block", id: b }]);
+    assert.equal(canvas.acknowledgeOps(sent[0].seq, true), false, "duplicate insert receipt");
+    assert.equal(canvas.hasPendingChanges(), true);
+    confirm(sent[1]);
+    assert.deepEqual(server, [a]);
+    assert.deepEqual(saved, [sent[1].seq]);
+    assert.equal(canvas.hasPendingChanges(), false);
+    assert.equal(canvas.applyServerBlocksIfIdle(structuredClone(server)), true);
+    assert.deepEqual(canvas.recoverySnapshot().blocks, server);
+    t.mock.timers.tick(600);
+    assert.equal(canvas.flushPendingChanges(), false);
+    assert.equal(sent.length, 2);
+  });
+}
+
+test("an unsent insert and delete still cancel without a write", t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { canvas, sent } = mount(t, [paragraph("a", "A")]);
+  insertParagraph(canvas._editor.view);
+  removeLast(canvas._editor.view);
+  assert.equal(canvas.hasPendingChanges(), false);
+  t.mock.timers.tick(600);
+  assert.deepEqual(sent, []);
+});
+
+test("a later edit of the inserted block survives its receipt and can still be deleted", t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { canvas, sent } = mount(t, [paragraph("a", "A")]);
+  const view = canvas._editor.view;
+  insertParagraph(view);
+  assert.equal(canvas.flushPendingChanges(), true);
+  const b = view.state.doc.lastChild.attrs.bpId;
+  view.dispatch(view.state.tr.insertText("!", view.state.doc.content.size - 1));
+  assert.equal(canvas.acknowledgeOps(sent[0].seq, true), true);
+  assert.equal(canvas.hasPendingChanges(), true);
+  assert.deepEqual(canvas.recoverySnapshot().blocks.at(-1), paragraph(b, "B!"));
+  removeLast(view);
+  assert.equal(canvas.hasPendingChanges(), true);
+  t.mock.timers.tick(300);
+  assert.deepEqual(sent[1].ops, [{ op: "remove-block", id: b }]);
+  assert.equal(canvas.acknowledgeOps(sent[1].seq, true), true);
+  assert.equal(canvas.hasPendingChanges(), false);
+});
+
+test("reinserting the same block behind a sent delete needs its own receipt", t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const a = paragraph("a", "A"), b = paragraph("b", "B");
+  const { canvas, sent } = mount(t, [a, b]);
+  const server = [a, b];
+  const view = canvas._editor.view;
+  const original = view.state.doc.lastChild;
+  removeLast(view);
+  assert.equal(canvas.flushPendingChanges(), true);
+  assert.deepEqual(sent[0].ops, [{ op: "remove-block", id: b.id }]);
+  replay(server, sent[0].ops[0]);
+  view.dispatch(view.state.tr.insert(view.state.doc.content.size, original));
+  assert.equal(canvas.acknowledgeOps(sent[0].seq, true), true);
+  assert.equal(canvas.hasPendingChanges(), true);
+  assert.equal(canvas.applyServerBlocksIfIdle(server), false);
+  t.mock.timers.tick(300);
+  assert.equal(sent.length, 2);
+  assert.deepEqual(sent[1].ops, [{ op: "insert-after", afterId: a.id, block: b }]);
+  replay(server, sent[1].ops[0]);
+  assert.equal(canvas.acknowledgeOps(sent[1].seq, true), true);
+  assert.equal(canvas.hasPendingChanges(), false);
+  assert.deepEqual(server, [a, b]);
+  assert.deepEqual(canvas.recoverySnapshot().blocks, server);
+});
+
+test("the first edit behind a save compares against the sent text after ack", t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const a = paragraph("a", "A");
+  const { canvas, sent } = mount(t, [a]);
+  const view = canvas._editor.view;
+  const replace = text => view.dispatch(view.state.tr.insertText(text, 1, 2));
+  replace("B");
+  assert.equal(canvas.flushPendingChanges(), true);
+  replace("C");
+  assert.equal(canvas.acknowledgeOps(sent[0].seq, true), true);
+  replace("A");
+  assert.equal(canvas.hasPendingChanges(), true, "the server has B, so typing A is a new change");
+  assert.equal(canvas.applyServerBlocksIfIdle([paragraph("a", "B")]), false);
+  t.mock.timers.tick(300);
+  assert.equal(sent.length, 2);
+  assert.deepEqual(sent[1].ops, [{ op: "patch-block", id: a.id, patch: { content: a.content } }]);
+  assert.equal(canvas.acknowledgeOps(sent[1].seq, true), true);
+  assert.equal(canvas.hasPendingChanges(), false);
 });
 
 for (const observedFirst of [true, false]) {
