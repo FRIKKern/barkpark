@@ -260,6 +260,118 @@ defmodule BarkparkWeb.BulldocsSourceContractTest do
     end
 
     @tag :json_anchor
+    test "a printer exception logs once and keeps the scoped JSON without proof", ctx do
+      # A legacy non-string alignment is valid JSON but cannot be printed as an attribute.
+      block = %{
+        "id" => "body",
+        "type" => "paragraph",
+        "text" => "Readable body",
+        "align" => %{"unexpected" => "private fixture value"}
+      }
+
+      slug = "json-printer-crash"
+
+      {:ok, _} =
+        Content.upsert_paper(Barkpark.LabelFixtures.paper_attrs(%{slug: slug, blocks: [block]}))
+
+      path = "#{ctx.base}/v1/data/doc/production/paper/#{slug}"
+
+      log =
+        ExUnit.CaptureLog.capture_log(fn ->
+          read = get(ctx.member.(), path, %{"bpmlView" => "true"})
+          assert [^block] = json_response(read, 200)["result"]["blocks"]
+          assert_no_proof(read)
+        end)
+
+      assert [_] = Regex.scan(~r/BPML JSON proof.*Protocol\.UndefinedError/, log)
+      refute log =~ "private fixture value"
+    end
+
+    @tag :requires_plugins
+    @tag ops_route: :plugin
+    test "a raw draft with a task chart can use its pull proof to edit a paragraph", ctx do
+      parent = "draft-only-#{System.unique_integer([:positive])}"
+
+      {:ok, task} =
+        Content.create_document(
+          "task",
+          %{
+            "doc_id" => "task-#{parent}",
+            "title" => "Draft task",
+            "content" =>
+              Barkpark.LabelFixtures.with_labels(%{
+                "kind" => "task",
+                "brief" => Barkpark.TaskBriefFixtures.brief(),
+                "lifecycle_status" => "open",
+                "parent_id" => parent
+              })
+          },
+          "production",
+          ctx.scope
+        )
+
+      assert task.status == "draft"
+
+      chart = %{
+        "id" => "chart",
+        "type" => "chart",
+        "kind" => "bar",
+        "query" => %{"source" => "tasks", "filter" => %{"parent_id" => parent}}
+      }
+
+      body = %{"id" => "body", "type" => "paragraph", "text" => "Draft text"}
+
+      {:ok, _} =
+        Content.upsert_document(
+          "paper",
+          %{
+            "doc_id" => ctx.draft,
+            "title" => "Draft title",
+            "status" => "draft",
+            "content" => %{"blocks" => [body, chart]}
+          },
+          "production",
+          ctx.scope
+        )
+
+      path = "#{ctx.base}/papers/#{ctx.draft}/source?perspective=raw"
+      raw = get(ctx.member.(), path) |> json_response(200)
+      assert [_, %{"series" => [%{"points" => [1]}]}] = raw["source"]["blocks"]
+
+      pull = get(ctx.member.(), path <> "&format=bpml")
+      original = response(pull, 200)
+      assert original =~ ~s(<series label="count">0</series>)
+      [view] = get_resp_header(pull, "x-bpml-view")
+      [rev] = get_resp_header(pull, "x-paper-rev")
+
+      proof =
+        get(ctx.member.(), "#{ctx.base}/v1/data/doc/production/paper/#{ctx.draft}", %{
+          "perspective" => "raw",
+          "bpmlView" => "true"
+        })
+
+      assert [_, %{"series" => [%{"points" => [0]}]}] =
+               json_response(proof, 200)["result"]["blocks"]
+
+      assert get_resp_header(proof, "x-bpml-view") == [view]
+
+      saved =
+        ctx.member.()
+        |> put_req_header("content-type", "application/json")
+        |> post("/v1/plugins/bulldocs/papers/#{ctx.draft}/sync", %{
+          "bpml" => String.replace(original, "Draft text", "Edited draft"),
+          "baseRev" => rev,
+          "bpmlView" => view
+        })
+        |> json_response(200)
+
+      assert saved["rev"] == to_string(String.to_integer(rev) + 1)
+
+      assert [%{"content" => [%{"value" => "Edited draft"}]}, ^chart] =
+               Content.get_paper(ctx.draft, "production", ctx.scope).content["blocks"]
+    end
+
+    @tag :json_anchor
     test "unprintable paper JSON stays readable without proof", ctx do
       slug = "json-unprintable"
 
