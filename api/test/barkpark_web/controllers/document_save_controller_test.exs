@@ -231,6 +231,54 @@ defmodule BarkparkWeb.DocumentSaveControllerTest do
     assert read(ctx)["_rev"] == ctx.rev
   end
 
+  test "a shared schema admits public saves and still protects private fields", ctx do
+    type = "globalsavepost"
+    rich = %{"type" => "richText", "editor" => "blocks"}
+
+    Repo.insert!(%Content.SchemaDefinition{
+      name: type,
+      title: "Global article",
+      dataset: ctx.dataset,
+      visibility: "public",
+      workspace_id: nil,
+      project_id: nil,
+      dataset_id: nil,
+      fields: [
+        %{"name" => "title", "type" => "string"},
+        Map.put(rich, "name", "blocks"),
+        Map.merge(rich, %{"name" => "notes", "private" => true})
+      ]
+    })
+
+    attrs = %{"title" => "Global", "blocks" => [para("Meet")]}
+    {:ok, draft} = Content.create_document(type, attrs, ctx.dataset, ctx.scope)
+    doc_id = Content.DraftId.published_id(draft.doc_id)
+    base = "/w/#{ctx.ws.slug}/p/#{ctx.project.slug}/v1/data/doc/#{ctx.dataset}/#{type}/#{doc_id}"
+    assert submit(ctx, base <> "/fields/notes/ops/open", %{}).status == 403
+    path = base <> "/ops"
+    id = open_id(ctx, path)
+    saved = result(submit(ctx, path, batch(id, draft.rev)))
+    assert saved["outcome"] == "committed"
+    assert result(settle(ctx, path, id)) == saved
+    assert close_id(ctx, path, saved["next"]).status == 204
+  end
+
+  test "blocking unused IDs reports the number of matching slots", ctx do
+    block = fn ->
+      Repo.transaction(fn ->
+        Content.DocumentOpsLock.lock!(ctx.doc.doc_id, ctx.doc.type, ctx.dataset)
+        DocumentSaveRequest.block_unused!(ctx.doc)
+      end)
+    end
+
+    assert block.() == {:ok, {:ok, 0}}
+    first = open_id(ctx, ctx.base <> "/ops")
+    second = open_id(ctx, ctx.base <> "/fields/body/ops")
+    assert block.() == {:ok, {:ok, 2}}
+    assert Repo.get_by!(DocumentSaveRequest, next_id: first).blocked
+    assert Repo.get_by!(DocumentSaveRequest, next_id: second).blocked
+  end
+
   test "read and write permissions are both required before a slot is issued", ctx do
     for permissions <- [["read"], ["write"]] do
       raw = Ecto.UUID.generate()

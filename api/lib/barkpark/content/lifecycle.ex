@@ -1566,7 +1566,7 @@ defmodule Barkpark.Content.Lifecycle do
                 {:error, reason}
 
               :ok ->
-                DocumentSaveRequest.block_unused!(draft)
+                {:ok, _} = DocumentSaveRequest.block_unused!(draft)
 
                 Broadcast.tap_broadcast(
                   {:ok, draft},
@@ -1683,7 +1683,7 @@ defmodule Barkpark.Content.Lifecycle do
                {:ok, payload} <- before_delete(target, dataset, opts),
                :ok <- disconnect_for_delete(doc_id, docs, dataset, opts),
                {:ok, _} <- delete_existing(docs, type, dataset, opts) do
-            DocumentSaveRequest.block_unused!(target)
+            {:ok, _} = DocumentSaveRequest.block_unused!(target)
             {:deleted, target, payload}
           else
             # A caller may already be in a transaction and accept this miss.
@@ -1808,7 +1808,7 @@ defmodule Barkpark.Content.Lifecycle do
               # Keep the caller's checked snapshot all the way to the SQL fence.
               # Rereading here would authorize removal of a newer human edit.
               with :ok <- fenced_delete(doc) do
-                DocumentSaveRequest.block_unused!(doc)
+                {:ok, _} = DocumentSaveRequest.block_unused!(doc)
 
                 result =
                   Broadcast.tap_broadcast(

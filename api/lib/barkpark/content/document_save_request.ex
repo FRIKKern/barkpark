@@ -132,10 +132,12 @@ defmodule Barkpark.Content.DocumentSaveRequest do
 
   def close(_, _), do: {:ok, :closed}
 
+  @doc "Block the document's next IDs and report the number of matched slots, including zero."
   def block_unused!(doc) do
     key = document(doc.workspace_id, doc.project_id, doc.dataset, doc.type, doc.doc_id)
-    Repo.update_all(from(r in __MODULE__, where: r.document == ^key), set: [blocked: true])
-    :ok
+    rows = where(__MODULE__, [r], r.document == ^key)
+    {count, _} = Repo.update_all(rows, set: [blocked: true])
+    {:ok, count}
   end
 
   def decide(row, digest, result) do

@@ -107,7 +107,7 @@ defmodule Barkpark.Content.DocumentSaves do
   # Recheck row visibility and the exact destination too, even on replay.
   defp readable(%{type: type, dataset: dataset, opts: opts} = target, mode) do
     with :ok <- DocumentAccess.check_generic_write(type),
-         {:ok, schema} <- Content.get_schema(type, dataset, opts),
+         {:ok, schema} <- Content.Schema.get_schema_for_redaction(type, dataset, opts),
          :ok <- check_field(schema, target.field),
          {:ok, doc} <- current(target, mode),
          true <- is_nil(doc) or DocumentAccess.generic?(doc) do

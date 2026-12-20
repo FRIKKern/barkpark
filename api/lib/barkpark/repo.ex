@@ -251,7 +251,7 @@ defmodule Barkpark.Repo do
   `Barkpark.Content.Codelists.register/3` died with
 
       ** (Postgrex.Error) ERROR 57014 (query_canceled) canceling statement due to statement timeout
-        (barkpark 0.1.0) lib/barkpark/repo.ex:160: Barkpark.Repo.set_local_statement_timeout!/1
+        (barkpark 0.1.0) Barkpark.Repo.set_local_statement_timeout!/1
 
   — the raise is at the `SET LOCAL` line, not at the ~3,000-row INSERT the lift
   exists to protect. No SQL path is exempt from `statement_timeout` (a plain

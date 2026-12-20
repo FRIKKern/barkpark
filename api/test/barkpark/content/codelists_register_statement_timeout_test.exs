@@ -27,8 +27,8 @@ defmodule Barkpark.Content.CodelistsRegisterStatementTimeoutTest do
   touch this tree:
 
       ** (DBConnection.ConnectionError) connection is closed because of an error, disconnect or timeout
-        (barkpark 0.1.0) lib/barkpark/repo.ex:216: Barkpark.Repo.retry_on_query_canceled/2
-        (barkpark 0.1.0) lib/barkpark/repo.ex:164: Barkpark.Repo.set_local_statement_timeout!/1
+        (barkpark 0.1.0) Barkpark.Repo.retry_on_query_canceled/2
+        (barkpark 0.1.0) Barkpark.Repo.set_local_statement_timeout!/1
 
   — preceded by `Postgrex.Protocol … disconnected: ** (Postgrex.Error) ERROR
   57014 (query_canceled)`. The cancelled statement was the LIFT, not the

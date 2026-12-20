@@ -104,6 +104,9 @@ defmodule BarkparkWeb.Contract.RouterManifestDriftTest do
   # writer without propose permission.
   @proposal_permission "requires the separate propose permission, outside the CLI auth tiers"
   @proposal_decision "requires a human browser session and rejects CLI bearer tokens"
+  @canvas_open "allocates the mounted editor's save slot before its first pending batch"
+  @canvas_settle "decides an in-flight editor batch and can permanently retire an unused ID"
+  @canvas_close "releases the editor's unused ID only after its pending queue is empty"
   @not_a_cli_surface %{
     {"GET", "/v1/data/proposals/:*/:*"} => @proposal_permission,
     {"GET", "/v1/data/proposals/:*/:*/:*"} => @proposal_permission,
@@ -112,6 +115,15 @@ defmodule BarkparkWeb.Contract.RouterManifestDriftTest do
     {"POST", "/v1/data/proposals/:*/:*/:*/reject"} => @proposal_decision,
     {"POST", "/v1/data/proposals/:*/:*/:*/undo"} => @proposal_decision,
     {"POST", "/v1/data/proposals/:*/:*/:*/publish"} => @proposal_decision,
+    # Decision 0026. Only the mounted host owns the frozen queue, its ID
+    # and the acknowledgement sequence. A standalone invocation cannot
+    # safely retire or release that ID. The writes remain doc.op and doc.field-ops.
+    {"POST", "/v1/data/doc/:*/:*/:*/ops/open"} => @canvas_open,
+    {"POST", "/v1/data/doc/:*/:*/:*/ops/settle"} => @canvas_settle,
+    {"POST", "/v1/data/doc/:*/:*/:*/ops/close"} => @canvas_close,
+    {"POST", "/v1/data/doc/:*/:*/:*/fields/:*/ops/open"} => @canvas_open,
+    {"POST", "/v1/data/doc/:*/:*/:*/fields/:*/ops/settle"} => @canvas_settle,
+    {"POST", "/v1/data/doc/:*/:*/:*/fields/:*/ops/close"} => @canvas_close,
     # ── Editor presence (task-32b73e85f89d4be7) ────────────────────────────
     # A browser editing client holds the stream open while a document is on
     # screen and posts the FIELD its cursor is in. A terminal has no open
