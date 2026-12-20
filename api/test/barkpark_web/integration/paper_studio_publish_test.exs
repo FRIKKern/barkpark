@@ -224,11 +224,7 @@ defmodule BarkparkWeb.Integration.PaperStudioPublishTest do
     assert fields(dialog, "diff", "del") == Map.take(ctx.base.content, ["event_type" | changed])
     assert has_element?(view, ~s(#publish-review [data-field="event_type"] dd), "Removed")
     assert fields(dialog, "diff", "ins") == Map.take(result, ["rev" | changed])
-    # A title written through the document API is recorded as the content
-    # title too, and the dialog lists that key under its own name.
-    {recorded, shown} = Map.pop(result, "title")
-    shown = if recorded, do: Map.put(shown, "content.title", recorded), else: shown
-    assert fields(dialog, "result", "dd") == Map.put(shown, "title", ctx.draft.title)
+    assert fields(dialog, "result", "dd") == Map.put(result, "title", ctx.draft.title)
 
     assert_unchanged(ctx)
     Map.merge(ctx, %{view: view, review: review, nonce: nonce})

@@ -4,25 +4,29 @@ defmodule Barkpark.Content.Papers.StaleTitleAudit do
 
   Before #37319, removing a first heading kept the stored title. If that
   heading held a hidden bound value, the column kept the value after the
-  last binding was gone. Readers now get the save-rule title instead
-  (`Barkpark.Content.Papers.ReaderTitle.save_title/2`). This census finds
-  the rows the repair in `docs/ops/paper-stale-title-repair.md` would reset.
+  last binding was gone. A reader rule is **proposed**, not applied: show
+  readers of a Paper without bindings the save-rule title
+  (`Barkpark.Content.Papers.ReaderTitle.save_title/2`) when the stored title
+  differs. This census measures what that rule and a later repair would
+  reach (`docs/ops/paper-stale-title-repair.md`). It changes nothing.
 
   It reports counts and row ids only, never titles, slugs or content. All
   reads run in one `READ ONLY` transaction that is always rolled back.
 
     * `unbound` - Paper rows without bindings.
-    * `unbound_mismatched` - those whose stored title differs from the save
-      rule. Readers see the save-rule title for all of them.
+    * `unbound_mismatched` - those with a non-NULL stored title that differs
+      from the save rule: everything the proposed rule would change for
+      readers, column-only renames included.
     * `bound_mismatched` - rows with bindings whose title differs from the
-      save rule. The reader guard leaves these to the binding checks, so
-      this is the residual: renamed bound Papers, and possibly a stale copy
-      next to a binding that is still visible.
+      save rule. The proposed rule leaves these to the binding checks:
+      renamed bound Papers, and possibly a stale copy next to a binding
+      that is still visible.
     * `candidates` and `candidate_ids` - unbound rows where the title column,
       `preview.title` or `preview.image.alt` differs from the save rule and
       equals the title, or the save-rule title, of a revision of the same
       Paper that had bindings. A lower bound: a stale copy with no such
-      revision on record is not found.
+      revision on record is not found. A match is evidence, not proof that
+      the text was private, and it does not authorize a repair.
   """
 
   import Ecto.Query

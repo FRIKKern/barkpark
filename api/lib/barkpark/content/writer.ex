@@ -841,7 +841,6 @@ defmodule Barkpark.Content.Writer do
     # off this attrs). Mirrors the BlockOps chokepoint for the ingest path.
     attrs = maybe_sanitize_paper_body_html(attrs, type)
     attrs = advance_paper_rev(attrs, type, prev_doc, opts)
-    attrs = record_paper_title(attrs, type, doc_id, prev_doc, opts)
 
     payload = %{
       event: :before_save,
@@ -1003,10 +1002,7 @@ defmodule Barkpark.Content.Writer do
     with {:ok, opts} <- CreateDestination.resolve_project_scope(opts) do
       {suffix, opts} = Keyword.pop(opts, :title_suffix)
       {new_id, opts} = Keyword.pop_lazy(opts, :doc_id, fn -> generate_id(type) end)
-
-      {src_title, new_title} =
-        copy_title(Content.Papers.RecordedTitle.source_title(doc, type), suffix)
-
+      {src_title, new_title} = copy_title(Map.get(doc, :title), suffix)
       src_content = doc |> clone_content(type, dataset) |> retitle_copy(src_title, new_title)
 
       create_document(
@@ -1489,12 +1485,6 @@ defmodule Barkpark.Content.Writer do
 
   defp published_paper(_, _), do: nil
 
-  defp record_paper_title(attrs, type, doc_id, prev_doc, opts) do
-    Content.Papers.RecordedTitle.record(attrs, type, doc_id, opts, fn ->
-      prev_doc || opts[:forked_from] || published_paper(attrs, opts)
-    end)
-  end
-
   # A block-backed Paper's PortableDoc blocks are the source of truth. The
   # generic document writer used to sanitize but otherwise preserve a caller's
   # body_html, so a patch could change blocks while retaining stale HTML and a
@@ -1604,7 +1594,6 @@ defmodule Barkpark.Content.Writer do
     attrs = CollectionShare.preserve(attrs, prev_doc, opts)
     attrs = advance_paper_rev(attrs, type, prev_doc, opts)
     attrs = TitleDerivation.follow_on_upsert(attrs, type, dataset, doc_id, prev_doc, opts)
-    attrs = record_paper_title(attrs, type, doc_id, prev_doc, opts)
     # Transition gate (`Tasks.ChangeGuards.transition_legal/6`, the first
     # pre-write fence) immediately after prev-doc resolution, BEFORE
     # :before_save fires — a refusal is side-effect-free (the pre-write check

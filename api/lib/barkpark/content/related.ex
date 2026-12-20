@@ -234,10 +234,8 @@ defmodule Barkpark.Content.Related do
           shared_tags: sc.shared_tags
         })
         |> select_merge(^%{title: title})
-        |> select_merge([d], %{id: d.id})
         |> Repo.all()
-        |> ReaderTitle.fill_saved_titles("paper", dataset, opts)
-        |> Enum.map(&(&1 |> Map.delete(:id) |> normalize_tag_hit()))
+        |> Enum.map(&normalize_tag_hit/1)
     end
   end
 

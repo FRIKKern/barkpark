@@ -94,5 +94,10 @@ defmodule Barkpark.Content.Papers.StaleTitleAuditTest do
     end
 
     assert Repo.get!(Document, ctx.plain.id).title == "Plain heading"
+
+    # The census transaction was rolled back: the read-only mode ended with it.
+    assert StaleTitleAudit.read_only(fn -> :done end) == :done
+    set_title(ctx.plain.id, "Written outside")
+    assert Repo.get!(Document, ctx.plain.id).title == "Written outside"
   end
 end

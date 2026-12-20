@@ -38,7 +38,6 @@ defmodule BarkparkWeb.Studio.StudioLive.ViewerClamp do
   require Logger
 
   alias Barkpark.{Content, Sharing}
-  alias Barkpark.Content.Papers.ReaderTitle
   alias Barkpark.Content.TitleDerivation
   alias BarkparkWeb.Studio.Caps
   alias BarkparkWeb.Studio.DeskLive
@@ -270,7 +269,7 @@ defmodule BarkparkWeb.Studio.StudioLive.ViewerClamp do
           _ -> title
         end
 
-      Map.put(doc, :title, ReaderTitle.viewer_title(doc, raw, content, title, viewer))
+      Map.put(doc, :title, title)
     else
       doc
     end
