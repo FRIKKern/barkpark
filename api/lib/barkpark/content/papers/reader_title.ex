@@ -6,7 +6,7 @@ defmodule Barkpark.Content.Papers.ReaderTitle do
 
   import Ecto.Query
 
-  alias Barkpark.Content.{BoundBodyQuery, BoundValues, Document, Envelope, Query}
+  alias Barkpark.Content.{BoundBodyQuery, BoundValues, Document, DraftId, Envelope, Query}
   alias Barkpark.Content.Papers.BlockOps
   alias Barkpark.Content.WriteScope
   alias Barkpark.PortableDoc.Projection
@@ -97,6 +97,24 @@ defmodule Barkpark.Content.Papers.ReaderTitle do
 
     collect_readable(query, schema, caller, perspective, nil, [])
   end
+
+  @doc """
+  The title a write stores for this content and document id
+  (`BlockOps.paper_title/2`). Drafts use the published slug. The stale-title
+  census uses it; a reader rule built on it is proposed, not applied.
+  """
+  def save_title(content, doc_id) when is_binary(doc_id) do
+    content = if is_map(content), do: content, else: %{}
+    BlockOps.paper_title(content, DraftId.published_id(doc_id))
+  end
+
+  def save_title(_content, _doc_id), do: nil
+
+  @doc "Whether a Paper's stored title is the title its save rule derives."
+  def saved_title?(%{title: title, content: content, doc_id: doc_id}) when is_binary(title),
+    do: title === save_title(content, doc_id)
+
+  def saved_title?(_), do: false
 
   defp collect_readable(query, schema, caller, perspective, cursor, acc) do
     page = if cursor, do: where(query, [d], d.id > ^cursor), else: query
