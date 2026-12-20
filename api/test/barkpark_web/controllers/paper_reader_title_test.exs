@@ -44,6 +44,7 @@ defmodule BarkparkWeb.PaperReaderTitleTest do
       reader: client(ws, ~w(read)),
       admin: client(ws, ~w(admin)),
       list: "#{base}/query/#{@ds}/paper?id_prefix=#{@slug}",
+      notes: "#{base}/query/#{@ds}/title_note",
       search: "#{base}/search/#{@ds}",
       history: "#{base}/history/#{@ds}/paper/#{@slug}",
       since: "#{base}/history/#{@ds}/paper/#{@slug}?sinceRev=#{paper.rev}",
@@ -178,6 +179,107 @@ defmodule BarkparkWeb.PaperReaderTitleTest do
     end)
   end
 
+  defp note_pair(ctx, other) do
+    about = %{"name" => "about", "type" => "reference", "refType" => "paper"}
+
+    {:ok, _} =
+      Content.upsert_schema(
+        %{
+          "name" => "title_note",
+          "title" => "Note",
+          "visibility" => "public",
+          "fields" => [about]
+        },
+        @ds,
+        ctx.scope
+      )
+
+    for {id, target} <- [{"n1", @slug}, {"n2", other}] do
+      attrs = %{"_id" => id, "title" => id, "about" => target}
+      {:ok, _} = Content.create_document("title_note", attrs, @ds, ctx.scope)
+      {:ok, _} = Content.publish_document(id, "title_note", @ds, ctx.scope)
+    end
+  end
+
+  defp ids(client, path) do
+    response = get(client.(), path) |> json_response(200)
+    Enum.map((response["result"] || response)["documents"], & &1["_id"])
+  end
+
+  defp pricing(ctx, field) do
+    [heading, body] = ctx.paper.content["blocks"]
+
+    ref = %{
+      "type" => "valueref",
+      "target" => @slug,
+      "field" => field,
+      "fallback" => "Lighthouse"
+    }
+
+    blocks = [heading, Map.update!(body, "content", &(&1 ++ [ref]))]
+    content = Map.put(ctx.paper.content, "blocks", blocks)
+    ctx.paper |> Ecto.Changeset.change(title: "Pricing", content: content) |> Repo.update!()
+  end
+
+  test "a public wikilink can resolve a visible title on a paper with a value reference", ctx do
+    schema(ctx.scope, [%{"name" => "description", "type" => "string"}])
+    pricing(ctx, "description")
+    opts = [published_only: true] ++ ctx.scope
+
+    link = %{"type" => "wikilink", "target" => "Pricing"}
+    blocks = [%{"id" => "p", "type" => "paragraph", "content" => [link]}]
+    resolve = fn -> Papers.resolve_wikilinks_in_blocks(blocks, @ds, opts)["Pricing"] end
+
+    assert %{id: @slug, title: "Pricing"} = resolve.()
+
+    schema(ctx.scope, [%{"name" => "description", "type" => "string", "private" => true}])
+    refute resolve.()
+  end
+
+  test "a readable binding keeps title-only hits, grouping and direct and reference order", ctx do
+    schema(ctx.scope, [
+      %{"name" => "description", "type" => "string"},
+      %{"name" => "unrelated", "type" => "string", "private" => true}
+    ])
+
+    pricing(ctx, "description")
+    other = @slug <> "-sibling"
+    [heading, body] = ctx.paper.content["blocks"]
+    blocks = [%{heading | "text" => "Rates"}, body]
+    {:ok, _} = Content.upsert_paper(LabelFixtures.paper_attrs(%{slug: other, blocks: blocks}))
+    note_pair(ctx, other)
+
+    assert ids(ctx.reader, ctx.list <> "&filter[title]=Pricing") == [@slug]
+    assert ids(ctx.reader, ctx.list <> "&order=title:asc") == [@slug, other]
+    assert ids(ctx.reader, ctx.notes <> "?order=about->title:asc") == ["n1", "n2"]
+    assert ids(ctx.reader, ctx.notes <> "?order=about->title:desc") == ["n2", "n1"]
+    assert ids(ctx.reader, ctx.search <> "?type=paper&q=Pricing") == [@slug]
+    assert ids(ctx.reader, ctx.search <> "?q=Pricing&suggest=true") == [@slug]
+
+    duplicate = @slug <> "-duplicate"
+    blocks = [%{heading | "text" => "Pricing"}, body]
+    {:ok, _} = Content.upsert_paper(LabelFixtures.paper_attrs(%{slug: duplicate, blocks: blocks}))
+
+    for path <- [ctx.list, ctx.search <> "?type=paper&q=Lighthouse"] do
+      assert [first, ^other] = ids(ctx.reader, path <> "&order=title:asc&collapse=title")
+      assert first in [@slug, duplicate]
+    end
+  end
+
+  test "a local field binding keeps its title when only an unrelated field is private", ctx do
+    schema(ctx.scope, [
+      %{"name" => "description", "type" => "string"},
+      %{"name" => "unrelated", "type" => "string", "private" => true}
+    ])
+
+    local = %{"type" => "field-string", "fieldName" => "description", "value" => "Lighthouse"}
+    content = Map.update!(ctx.paper.content, "blocks", &(&1 ++ [local]))
+    ctx.paper |> Ecto.Changeset.change(title: "Pricing", content: content) |> Repo.update!()
+
+    assert ids(ctx.reader, ctx.list <> "&filter[title]=Pricing") == [@slug]
+    assert ids(ctx.reader, ctx.search <> "?type=paper&q=Pricing") == [@slug]
+  end
+
   test "a binding can hide a title even when the schema allows title queries", ctx do
     hidden =
       schema(ctx.scope, [%{"name" => "description", "type" => "string", "private" => true}])
@@ -186,6 +288,13 @@ defmodule BarkparkWeb.PaperReaderTitleTest do
     [heading, body] = ctx.paper.content["blocks"]
     blocks = [%{heading | "text" => hd(@variants)}, body]
     {:ok, _} = Content.upsert_paper(LabelFixtures.paper_attrs(%{slug: other, blocks: blocks}))
+
+    pivot = "title-pivot"
+    pivot_body = %{body | "content" => [%{"type" => "text", "value" => "Pivot content"}]}
+    pivot_blocks = [%{heading | "text" => "Private Zorb"}, pivot_body]
+    attrs = LabelFixtures.paper_attrs(%{slug: pivot, blocks: pivot_blocks})
+    {:ok, _} = Content.upsert_paper(attrs)
+    note_pair(ctx, pivot)
 
     project = fn content, title ->
       attrs = %{"target" => @slug, "field" => "description", "fallback" => title}
@@ -206,7 +315,14 @@ defmodule BarkparkWeb.PaperReaderTitleTest do
       })
     end
 
-    variants(ctx, project, fn _ ->
+    variants(ctx, project, fn title ->
+      asc = ctx.notes <> "?order=about->title:asc"
+      desc = ctx.notes <> "?order=about->title:desc"
+      visible = if title == hd(@variants), do: ["n1", "n2"], else: ["n2", "n1"]
+      assert ids(ctx.admin, asc) == visible
+      assert ids(ctx.admin, desc) == Enum.reverse(visible)
+      assert ids(ctx.reader, asc) == ["n2", "n1"]
+      assert ids(ctx.reader, desc) == ["n1", "n2"]
       assert {"Visible prefix", "Visible prefix", %{id: ^other}} = links(ctx, hidden)
 
       for path <- [ctx.history, ctx.detail] do

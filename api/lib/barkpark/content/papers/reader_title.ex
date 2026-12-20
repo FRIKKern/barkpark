@@ -1,40 +1,125 @@
 defmodule Barkpark.Content.Papers.ReaderTitle do
   @moduledoc """
-  SQL can use the stored title only where it cannot copy a hidden heading.
-  A value reference can depend on another document's policy. Treat titles
-  that may copy restricted bindings as missing before matching or paging.
+  A Paper title can copy a heading. For a Paper with bindings, check whether
+  Envelope keeps the stored blocks for this reader before using the column in
+  a query. The presence of a binding alone says nothing about visibility.
   """
 
   import Ecto.Query
-  alias Barkpark.Content.{BoundBodyQuery, Envelope, Schema}
+
+  alias Barkpark.Content.{BoundBodyQuery, BoundValues, Document, Envelope, Query}
+  alias Barkpark.Content.WriteScope
+  alias Barkpark.Repo
+
+  @batch_size 100
 
   def policy(type, dataset, opts) do
     caller = BoundBodyQuery.caller(opts[:caller_context])
+    types = opts[:types]
 
     cond do
       type not in [nil, "paper"] or BoundBodyQuery.privileged?(caller) ->
         :open
 
-      is_list(opts[:types]) and opts[:types] != [] and "paper" not in opts[:types] ->
+      is_nil(type) and is_list(types) and types != [] and "paper" not in types ->
         :open
 
       true ->
-        schema =
-          case Schema.get_schema_for_redaction("paper", dataset, opts) do
-            {:ok, schema} -> schema
-            :error -> nil
-          end
+        scope = Keyword.take(opts, [:workspace_id, :project_id, :dataset_id, :grant_scoped])
+        perspective = Keyword.get(opts, :perspective, :published)
+        key = {:paper_titles, dataset, scope, caller, perspective}
 
-        policy_for(schema, caller)
+        WriteScope.request_memo(opts, key, fn ->
+          scoped_policy(dataset, opts, caller, perspective)
+        end)
     end
   end
 
-  def policy_for(schema, caller) do
+  defp scoped_policy(dataset, opts, caller, perspective) do
+    schema =
+      case Barkpark.Content.Schema.get_schema_for_redaction("paper", dataset, opts) do
+        {:ok, schema} -> schema
+        :error -> nil
+      end
+
     cond do
-      not Envelope.paper_headings_readable?(schema, caller) -> :restricted_blocks
-      not Envelope.content_field_readable?(schema, "title", caller) -> :private
-      Envelope.body_sources_readable?(schema, caller, nil) -> :external
-      true -> :bound
+      not Envelope.paper_headings_readable?(schema, caller) ->
+        :restricted_blocks
+
+      not Envelope.content_field_readable?(schema, "title", caller) ->
+        :private
+
+      true ->
+        {:bindings, readable_bindings(dataset, opts, schema, caller, perspective)}
+    end
+  end
+
+  # The partial index on (type, id) finds just the bound rows. Read one
+  # block tree per row, without the HTML and preview copies. Legacy bodies
+  # promote to blocks under the same policy (both fields passed above).
+  defp readable_bindings(dataset, opts, schema, caller, perspective) do
+    query =
+      Document
+      |> Query.scope_as_id_read(dataset, opts)
+      |> where([d], d.type == "paper")
+      |> where(^bindings())
+      |> order_by([d], asc: d.id)
+      |> limit(@batch_size)
+      |> select([d], %{
+        id: d.id,
+        rev: d.rev,
+        type: d.type,
+        doc_id: d.doc_id,
+        owner_id: d.owner_id,
+        workspace_id: d.workspace_id,
+        project_id: d.project_id,
+        dataset: d.dataset,
+        dataset_id: d.dataset_id,
+        content:
+          fragment(
+            """
+            jsonb_build_object('blocks', CASE
+              WHEN jsonb_typeof(?->'blocks') = 'array' THEN ?->'blocks'
+              WHEN jsonb_typeof(?->'body') = 'array' THEN ?->'body'
+              ELSE ?->'body'->'blocks' END)
+            """,
+            d.content,
+            d.content,
+            d.content,
+            d.content,
+            d.content
+          )
+      })
+
+    collect_readable(query, schema, caller, perspective, nil, [])
+  end
+
+  defp collect_readable(query, schema, caller, perspective, cursor, acc) do
+    page = if cursor, do: where(query, [d], d.id > ^cursor), else: query
+    rows = Repo.all(page)
+
+    # A target may be public in one project and private in another. Resolve
+    # all targets once per tenant and batch, as in the revision reader.
+    acc =
+      rows
+      |> Enum.group_by(&{&1.workspace_id, &1.project_id, &1.dataset_id, &1.dataset})
+      |> Enum.reduce(acc, fn {_, group}, keys ->
+        visible = BoundValues.visible_for_versions(group, caller, perspective)
+
+        Enum.reduce(group, keys, fn row, keys ->
+          fields = Envelope.redact_content(row, schema, caller, visible: visible)
+
+          if is_binary(row.rev) and fields["blocks"] === row.content["blocks"],
+            do: [row.id <> ":" <> row.rev | keys],
+            else: keys
+        end)
+      end)
+
+    if length(rows) == @batch_size do
+      last = List.last(rows).id
+      collect_readable(query, schema, caller, perspective, last, acc)
+    else
+      acc
     end
   end
 
@@ -68,30 +153,28 @@ defmodule Barkpark.Content.Papers.ReaderTitle do
   def column(policy),
     do: dynamic([d], fragment("CASE WHEN NOT ? THEN ? END", ^hidden(policy), d.title))
 
-  # Search uses the same expression inside count(DISTINCT ...) as list
-  # queries use in WHERE and ORDER BY. Only inspect bindings in the block
-  # tree Envelope reads. Local fields need no guard on an unrestricted schema.
+  # A new or concurrently edited binding has no permission from an older
+  # projection. Match both the row and revision. Never compare title text.
+  def allowed({:bindings, keys}), do: keys
+  def allowed(_), do: []
+
   defmacro hidden_row(row, policy) do
     quote do
       fragment(
-        ~S"""
-        CASE WHEN ? <> 'paper' OR ? THEN false
+        """
+        CASE WHEN ? IS DISTINCT FROM 'paper' OR ? THEN false
              WHEN ? THEN true
              WHEN NOT bp_document_has_portable_doc_bindings(?) THEN false
-             WHEN ? THEN true
-             ELSE coalesce(jsonb_path_exists(
-               CASE WHEN jsonb_typeof(?->'blocks') = 'array' THEN ?->'blocks' ELSE ?->'body' END,
-               '$.** \? (@.type == "valueref")'), false)
+             ELSE NOT coalesce((?::text || ':' || ?) = ANY(?::text[]), false)
         END
         """,
         unquote(row).type,
         ^(unquote(policy) == :open),
         ^(unquote(policy) in [:private, :restricted_blocks]),
         unquote(row).content,
-        ^(unquote(policy) == :bound),
-        unquote(row).content,
-        unquote(row).content,
-        unquote(row).content
+        unquote(row).id,
+        unquote(row).rev,
+        type(^Barkpark.Content.Papers.ReaderTitle.allowed(unquote(policy)), {:array, :string})
       )
     end
   end

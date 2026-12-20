@@ -1644,7 +1644,7 @@ defmodule Barkpark.Content.Query do
 
   defp merge_sort_fields({order, _content}) do
     if order |> List.wrap() |> Enum.any?(&content_order?/1),
-      do: [:content, :type, :owner_id | @merge_sort_base],
+      do: [:content, :type, :rev, :owner_id | @merge_sort_base],
       else: @merge_sort_base
   end
 
@@ -3771,33 +3771,20 @@ defmodule Barkpark.Content.Query do
       project_id = Keyword.get(opts, :project_id)
       lowered = Enum.map(targets, &String.downcase/1)
 
-      # A hidden column must not decide whether a guessed title resolves.
-      # Pins and aliases still fetch the row for its reader-visible label.
-      title =
-        if type == "paper" and Keyword.has_key?(opts, :paper_schema) do
-          opts[:paper_schema]
-          |> ReaderTitle.policy_for(Barkpark.Content.CallerContext.anonymous())
-          |> ReaderTitle.column()
-        else
-          ReaderTitle.column(:open)
-        end
-
-      by_title = dynamic([d], fragment("lower(?) = ANY(?::text[])", ^title, ^lowered))
-
+      # Fetch candidates even when they have bindings. The public palette
+      # compares the target with each candidate's reader-visible label.
       Document
       |> where([d], d.type == ^type)
       |> where(
-        ^dynamic(
-          [d],
-          ^by_title or
-            fragment(
-              "CASE WHEN jsonb_typeof(?->'aliases') = 'array' THEN EXISTS (SELECT 1 FROM jsonb_array_elements_text(?->'aliases') AS a(x) WHERE a.x = ANY(?::text[])) ELSE false END",
-              d.content,
-              d.content,
-              ^targets
-            ) or
-            d.doc_id in ^doc_ids
-        )
+        [d],
+        fragment("lower(?) = ANY(?::text[])", d.title, ^lowered) or
+          fragment(
+            "CASE WHEN jsonb_typeof(?->'aliases') = 'array' THEN EXISTS (SELECT 1 FROM jsonb_array_elements_text(?->'aliases') AS a(x) WHERE a.x = ANY(?::text[])) ELSE false END",
+            d.content,
+            d.content,
+            ^targets
+          ) or
+          d.doc_id in ^doc_ids
       )
       |> scope_to_dataset(dataset, opts)
       |> scope_to_workspace_or_global(workspace_id, project_id)

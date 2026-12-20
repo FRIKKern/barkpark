@@ -180,6 +180,8 @@ defmodule Barkpark.Content.SchemaRedactionCallSiteTripwireTest do
                               # or resolve the task schema here too
                               # (task-e5c77251c2de9c81)
                               "barkpark/content/papers.ex:reader_schema",
+                              "barkpark/content/papers/anonymous_view.ex:link_scope",
+                              "barkpark/content/papers/reader_title.ex:scoped_policy",
                               "barkpark_web/live/sheets_reader_live.ex:seal",
                               "barkpark/media/delivery/asset_response.ex:asset_schema",
                               "barkpark_web/controllers/share_link_controller.ex:serve",
@@ -192,15 +194,10 @@ defmodule Barkpark.Content.SchemaRedactionCallSiteTripwireTest do
                               "barkpark_web/controllers/federated_search_controller.ex:schema_resolver",
                               "barkpark_web/channels/search_channel.ex:schema_resolver",
                               "barkpark_web/live/studio/studio_live/viewer_clamp.ex:list_schema",
-                              "barkpark_web/controllers/history_controller.ex:show",
                               "barkpark_web/controllers/history_controller.ex:restore_with",
-                              # Sanity's history documents call: each snapshot is
-                              # Envelope.render'd for the caller, as show/2 does
-                              "barkpark_web/controllers/history_controller.ex:render_history_document",
-                              # the offline-sync history pull (?sinceRev=): each
-                              # revision's content is Envelope.render'd for the
-                              # caller, as show/2 does
-                              "barkpark_web/controllers/history_controller.ex:revisions_since",
+                              # List, detail, history documents and incremental
+                              # sync share the snapshot redaction schema.
+                              "barkpark_web/controllers/history_controller.ex:revision_schema",
                               # Sanity's transactions call: each revision's snapshot
                               # is Envelope.render'd for the caller, as show/2 does
                               "barkpark_web/controllers/transactions_controller.ex:put_schema",
