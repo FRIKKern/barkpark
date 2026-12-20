@@ -9,12 +9,14 @@ defmodule Barkpark.Content.Papers.BpmlView do
   against (`Bpml.Diff.derive/3`). What it refuses, all four refuse alike, and
   a push it refuses writes nothing.
 
-  It refuses a Paper whose reader is shown no blocks (the reader's own
-  answer: an HTML source, a redacted source, or nothing), a view with an
-  untyped block, a view that hides a key a push matches blocks by
-  (`Bpml.Diff.match_keys/0`, at any depth), an empty view, a cache that holds
-  text its stored blocks lack, and a view whose print does not read back as
-  BPML. A refusal names its reason only; it quotes nothing stored.
+  It refuses a missing or redacted block list, an untyped block, a hidden
+  match key (`Bpml.Diff.match_keys/0`, at any depth), a body emptied by
+  redaction, and a cache that holds text its stored blocks lack. A BPML
+  print must read back as BPML. Refusals never quote stored content.
+
+  An editor can read a new Paper before it has body content. Native proof
+  covers even an empty block list. A BPML pull needs a visible heading if
+  the Paper has no body.
 
   Sync returns the paper as saved. A batch receipt can extend a verified
   read with a new fingerprint. Both check the saved row inside the write's
@@ -66,16 +68,16 @@ defmodule Barkpark.Content.Papers.BpmlView do
   def of(%Document{} = paper, dataset, scope, perspective) do
     case Content.Papers.reader_schema(paper, "paper", dataset, scope) do
       nil -> {:error, :scope_unresolved}
-      schema -> of_schema(paper, schema, dataset, scope, perspective)
+      schema -> of_schema(paper, schema, dataset, perspective)
     end
   end
 
-  defp of_schema(paper, schema, dataset, scope, perspective, opts \\ []) do
+  defp of_schema(paper, schema, dataset, perspective, opts \\ []) do
     rendered = Envelope.render(paper, schema, CallerContext.anonymous(), :published, opts)
 
     case projected_view(paper, rendered, dataset, perspective) do
       :no_blocks ->
-        case Content.Papers.reader_source(paper, dataset, scope) do
+        case Content.Papers.reader_source_from_fields(paper, rendered, dataset) do
           {:blocks, _blocks} -> {:error, :redacted_source}
           other -> other
         end
@@ -102,7 +104,12 @@ defmodule Barkpark.Content.Papers.BpmlView do
           hides_match_key?(stored, blocks) ->
             {:error, :hidden_block_id}
 
-          Hollow.hollow?(blocks) ->
+          # An empty canvas is editable. Keep refusing a populated body
+          # that only looks empty because the reader cannot see its content.
+          Hollow.hollow?(blocks) and
+              (not Hollow.hollow?(stored) or
+                 (rendered["title"] in [nil, ""] and
+                    is_nil(Content.Papers.BlockOps.heading_title(blocks)))) ->
             {:error, :semantic_empty}
 
           # A cache that holds text its stored blocks lack is refused.
@@ -118,7 +125,9 @@ defmodule Barkpark.Content.Papers.BpmlView do
                 dataset
               )
 
-            {:blocks, resolved, Map.take(rendered, Map.keys(content))}
+            # Envelope also emits the column title for rows without a bound
+            # title field. Retain its presence only if it survived redaction.
+            {:blocks, resolved, Map.take(rendered, ["title" | Map.keys(content)])}
         end
 
       _ ->
@@ -168,10 +177,8 @@ defmodule Barkpark.Content.Papers.BpmlView do
     with {:ok, rev} <- Content.Papers.op_rev(paper),
          true <- rendered["rev"] === paper.content["rev"],
          {:blocks, blocks, fields} <- projected_view(paper, rendered, paper.dataset, perspective),
-         title = title(paper, blocks, fields),
-         true <- Map.has_key?(rendered, "title") or is_nil(title),
          {:ok, bytes} <- view_bytes(paper, {:blocks, blocks, fields}, mode) do
-      result = Map.merge(rendered, %{"blocks" => blocks, "rev" => rev, "title" => title})
+      result = Map.merge(rendered, %{"blocks" => blocks, "rev" => rev})
       {:ok, result, hash(bytes)}
     else
       _ -> :no_anchor
@@ -206,7 +213,7 @@ defmodule Barkpark.Content.Papers.BpmlView do
     identity =
       {paper.workspace_id, paper.project_id, paper.dataset, paper.doc_id, paper.content["rev"]}
 
-    data = {:paper_blocks_v1, identity, title(paper, blocks, fields), labels, blocks}
+    data = {:paper_blocks_v1, identity, fields["title"], labels, blocks}
     {:ok, :erlang.term_to_binary(data, [:deterministic])}
   end
 
@@ -236,6 +243,14 @@ defmodule Barkpark.Content.Papers.BpmlView do
   """
   @spec printed(Document.t(), [map()], map()) :: {:ok, String.t(), [map()]} | {:refused, map()}
   def printed(%Document{} = paper, blocks, fields) do
+    if Hollow.hollow?(blocks) and is_nil(Content.Papers.BlockOps.heading_title(blocks)) do
+      {:refused, refusal({:error, :semantic_empty})}
+    else
+      print_blocks(paper, blocks, fields)
+    end
+  end
+
+  defp print_blocks(paper, blocks, fields) do
     bpml = Bpml.print_paper(Content.Papers.bpml_paper_map(paper, blocks, fields))
 
     case Bpml.parse_copy(bpml) do
@@ -729,11 +744,19 @@ defmodule Barkpark.Content.Papers.BpmlView do
              :published
            ),
          project = fn row ->
-           of_schema(row, schema, row.dataset, [], :published, visible: visible)
+           of_schema(row, schema, row.dataset, :published, visible: visible)
          end,
          before = project.(original),
          {:ok, mode} <- verified_mode(original, before, view) do
-      answer(ref, view_bytes(saved, project.(saved), mode))
+      case {mode, project.(saved), saved.content["blocks"]} do
+        # A verified native removal can leave an empty canvas with a private
+        # title. Save the removal without issuing a proof no read could get.
+        {:blocks, {:error, :semantic_empty}, []} ->
+          :ok
+
+        {_, projected, _} ->
+          answer(ref, view_bytes(saved, projected, mode))
+      end
     else
       _ -> :ok
     end
@@ -817,29 +840,6 @@ defmodule Barkpark.Content.Papers.BpmlView do
       message: message <> ", so it cannot be pulled or pushed as text",
       hint: "nothing was written; bp paper pull answers the same until the Paper changes"
     }
-  end
-
-  @doc """
-  The title the view shows: derived from the view the way the row's title is
-  derived from the row (the bound `title` field, else the first heading's
-  text, else the slug), so a heading the view hides is not printed as the
-  title. A row title that does not come from the row's content is printed as
-  it is.
-  """
-  @spec title(Document.t(), [map()], map()) :: String.t() | nil
-  def title(%Document{} = paper, blocks, fields) do
-    raw = paper.content || %{}
-
-    if paper.title == derived_title(raw["title"], raw["blocks"], paper.doc_id),
-      do: derived_title(fields["title"], blocks, paper.doc_id),
-      else: paper.title
-  end
-
-  defp derived_title(field, blocks, slug) do
-    case field do
-      s when is_binary(s) and s != "" -> s
-      _ -> Content.Papers.BlockOps.heading_title(blocks) || slug
-    end
   end
 
   # The task perspective is independent of which paper row the caller read.

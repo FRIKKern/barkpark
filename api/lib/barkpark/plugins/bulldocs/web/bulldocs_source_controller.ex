@@ -10,6 +10,7 @@ defmodule BarkparkWeb.BulldocsSourceController do
   use BarkparkWeb, :controller
 
   alias Barkpark.Content
+  alias Barkpark.Content.{CallerContext, Envelope, Papers}
   alias Barkpark.PortableDoc.Bpml.ListItems
 
   def show(conn, %{"slug" => slug} = params) do
@@ -54,8 +55,17 @@ defmodule BarkparkWeb.BulldocsSourceController do
 
   # BPML is a VIEW of blocks only: an html-source paper has no block truth to
   # print, so the isomorphic format refuses it.
-  defp bpml_source(conn, paper, {:blocks, blocks, fields}, format),
-    do: send_bpml(conn, paper, blocks, fields, format)
+  defp bpml_source(conn, paper, {:blocks, blocks, fields}, format) do
+    # A title-only working copy is for the scoped editor. Keep the public
+    # reader's refusal and do not issue a new proof from a carried-items list.
+    if Papers.Hollow.hollow?(blocks) and
+         (format != "bpml" or
+            not BarkparkWeb.PaperJsonView.scoped_read?(conn, CallerContext.from_conn(conn))) do
+      refuse(conn, Papers.BpmlView.refusal({:error, :semantic_empty}))
+    else
+      send_bpml(conn, paper, blocks, fields, format)
+    end
+  end
 
   defp bpml_source(conn, _paper, view, _format),
     do: refuse(conn, Content.Papers.BpmlView.refusal(view))
@@ -64,19 +74,18 @@ defmodule BarkparkWeb.BulldocsSourceController do
   # the mirrors), never pushed back through sync, so the working copy's own
   # refusals do not reach it: the blocks and refusals are the reader source's.
   defp json_source(conn, paper, dataset, scope, perspective) do
-    case Content.Papers.reader_source_with_schema(paper, dataset, scope) do
-      {{:blocks, blocks}, schema} ->
-        resolved =
-          Content.Papers.resolve_tasks_in_blocks(blocks, task_scope(paper, perspective), dataset)
+    schema = Papers.reader_schema(paper, "paper", dataset, scope)
+    fields = Envelope.render(paper, schema, CallerContext.anonymous())
 
-        fields = Content.Papers.anonymous_content(paper, schema)
-        title = Content.Papers.BpmlView.title(paper, resolved, fields)
-        source_json(conn, paper, title, %{"kind" => "blocks", "blocks" => resolved})
+    case Papers.reader_source_from_fields(paper, fields, dataset) do
+      {:blocks, blocks} ->
+        resolved = Papers.resolve_tasks_in_blocks(blocks, task_scope(paper, perspective), dataset)
+        source_json(conn, paper, fields["title"], %{"kind" => "blocks", "blocks" => resolved})
 
-      {{:html, html}, _schema} ->
-        source_json(conn, paper, paper.title, %{"kind" => "html", "html" => html})
+      {:html, html} ->
+        source_json(conn, paper, fields["title"], %{"kind" => "html", "html" => html})
 
-      {{:error, reason}, _schema} ->
+      {:error, reason} ->
         refuse(conn, Content.Papers.BpmlView.read_refusal(reason))
     end
   end

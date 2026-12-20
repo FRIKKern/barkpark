@@ -668,6 +668,9 @@ defmodule Barkpark.Search.DocumentsRetriever do
 
     if requested != [] and Enum.all?(@heavy_content_keys, &(&1 not in requested)) do
       dropped = @heavy_content_keys -- BoundValues.projection_keys(requested)
+      # A Paper title or highlight may copy a bound heading. Keep both
+      # possible sources until the reader's envelope has filtered them.
+      paper_dropped = dropped -- ~w(blocks body)
 
       select(query, [d], %{
         id: d.id,
@@ -683,7 +686,17 @@ defmodule Barkpark.Search.DocumentsRetriever do
         project_id: d.project_id,
         inserted_at: d.inserted_at,
         updated_at: d.updated_at,
-        content: type(fragment("(? - ?::text[])", d.content, ^dropped), :map)
+        content:
+          type(
+            fragment(
+              "(? - CASE WHEN ? = 'paper' THEN ?::text[] ELSE ?::text[] END)",
+              d.content,
+              d.type,
+              ^paper_dropped,
+              ^dropped
+            ),
+            :map
+          )
       })
     else
       query

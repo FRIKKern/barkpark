@@ -78,7 +78,7 @@ defmodule Barkpark.Search.Highlighter do
       # against THIS doc's schema.
       schema = schema_fun.(doc_type(doc))
       fields = visible_highlight_fields(configured, caller_context, schema)
-      doc = redact_body_html(doc, fields, schema, caller_context)
+      doc = highlight_source(doc, fields, schema, caller_context)
 
       field_highlights =
         Map.new(fields, fn field ->
@@ -126,12 +126,17 @@ defmodule Barkpark.Search.Highlighter do
     Map.new(docs, fn doc ->
       schema = schema_fun.(doc_type(doc))
       fields = visible_highlight_fields(configured, caller_context, schema)
-      doc = redact_body_html(doc, fields, schema, caller_context)
+      doc = highlight_source(doc, fields, schema, caller_context)
       {doc.doc_id, first_snippet(doc, fields, needles)}
     end)
   end
 
-  defp redact_body_html(doc, fields, schema, caller) do
+  defp highlight_source(%{type: "paper"} = doc, _fields, schema, caller) do
+    fields = Envelope.render(doc, schema, caller)
+    %{doc | title: fields["title"], content: Map.take(fields, Map.keys(doc.content || %{}))}
+  end
+
+  defp highlight_source(doc, fields, schema, caller) do
     if "content.body_html" in fields do
       Map.put(doc, :content, Envelope.redact_content(doc, schema, caller))
     else

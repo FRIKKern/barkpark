@@ -18,14 +18,17 @@ defmodule BarkparkWeb.PaperJsonView do
   alias BarkparkWeb.AnonPerspective
 
   def eligible?(conn, %{type: "paper"}, schema, caller) do
-    conn.private[:head_request?] != true and not is_nil(schema) and
-      caller.principal_type != :anonymous and
+    conn.private[:head_request?] != true and not is_nil(schema) and scoped_read?(conn, caller)
+  end
+
+  def eligible?(_conn, _doc, _schema, _caller), do: false
+
+  def scoped_read?(conn, caller) do
+    caller.principal_type != :anonymous and
       not AnonPerspective.anon_pinned?(conn) and
       match?(%{"workspace_slug" => _, "project_slug" => _}, conn.path_params) and
       not Enum.any?(~w(fields expand resolve), &Map.has_key?(conn.params, &1))
   end
-
-  def eligible?(_conn, _doc, _schema, _caller), do: false
 
   def attach(conn, paper, rendered, perspective) do
     mode = if conn.params["bpmlView"] == "blocks", do: :blocks, else: :bpml
