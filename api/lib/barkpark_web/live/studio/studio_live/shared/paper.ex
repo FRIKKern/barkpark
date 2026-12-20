@@ -34,7 +34,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.Paper do
   alias BarkparkWeb.Studio.StudioLive.PaperMastersSeam
   alias BarkparkWeb.Studio.StudioLive.PaperTaskSeam
   alias BarkparkWeb.Studio.StudioLive.Shared
-  alias __MODULE__.LabelRegistration
+  alias __MODULE__.{LabelRegistration, LockedFields}
   alias BarkparkWeb.PaperCanvasLease
 
   @server_minted_block :__server_minted_block__
@@ -398,6 +398,11 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.Paper do
               }
             )
 
+          {:error, {:read_only_fields, [_ | _] = fields}} ->
+            socket
+            |> LockedFields.refuse(fields)
+            |> assign(last_paper_save_result: %{saved: false, request_id: op["request_id"]})
+
           {:error, _reason} ->
             socket
             |> put_flash(:error, gettext("Edit failed"))
@@ -544,6 +549,9 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.Paper do
 
             {:error,
              assign(socket, last_paper_save_result: halted_result(socket, request_id, reason))}
+
+          {:error, {:read_only_fields, [_ | _] = fields}} ->
+            {:error, LockedFields.refuse(socket, fields)}
 
           {:error, _reason} ->
             {:error,
