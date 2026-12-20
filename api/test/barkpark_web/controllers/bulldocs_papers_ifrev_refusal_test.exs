@@ -1,14 +1,7 @@
 defmodule BarkparkWeb.BulldocsPapersIfRevRefusalTest do
   @moduledoc """
-  POST /v1/plugins/bulldocs/papers is an UNFENCED create-or-replace. It used to
-  accept an `ifRev` / `if_rev` key in the body and silently drop it, answering
-  the ordinary 200 `ok` receipt — byte-identical to a write that had no fence
-  requested at all. A caller that assumed symmetry with the sibling
-  `POST /papers/:slug/ops` (which honours `ifRev` and answers 412 on a stale
-  rev) therefore got an unfenced write while believing it was fenced.
-
-  These tests assert on the RESPONSE the caller sees and on the fact that
-  NOTHING was written, so disarming the refusal reds them.
+  A supplied ifRev fences a whole-paper update. A missing row, stale paper
+  revision or unsupported spelling must never become an unfenced write.
   """
   use BarkparkWeb.ConnCase, async: false
 
@@ -33,23 +26,83 @@ defmodule BarkparkWeb.BulldocsPapersIfRevRefusalTest do
     |> Map.merge(extra)
   end
 
-  describe "an ifRev key on the unfenced publish route" do
-    test "camelCase ifRev is REFUSED 400 naming the ops route, and writes nothing", %{conn: conn} do
+  @tag :revision_view
+  test "Barkdown merges visible paragraphs and saves queued edits using only the last receipt" do
+    # Same six blocks and raw read as editor-multiblock.live.mjs. Use the real
+    # ingest normalizer so generated IDs and list-item shapes also participate.
+    slug = "barkdown-editor-multiblock"
+    text = fn value -> [%{"type" => "text", "value" => value}] end
+    paragraph = fn value -> %{"type" => "paragraph", "content" => text.(value)} end
+
+    blocks = [
+      %{"type" => "heading", "level" => 1, "text" => "Multi-block probe"},
+      paragraph.("First paragraph here."),
+      paragraph.("Second paragraph here."),
+      paragraph.("Third paragraph here."),
+      %{
+        "type" => "list",
+        "ordered" => false,
+        "items" => [text.("alpha item"), text.("beta item")]
+      },
+      paragraph.("Closing line.")
+    ]
+
+    attrs = LabelFixtures.paper_attrs(%{"slug" => slug, "blocks" => blocks})
+    assert json_response(post_paper(scoped_conn(), attrs), 200)["ok"]
+    paper = Content.get_paper(slug)
+
+    opened =
+      scoped_conn()
+      |> get("/v1/data/doc/production/paper/#{slug}?perspective=raw")
+      |> json_response(200)
+      |> Map.fetch!("result")
+
+    assert opened["blocks"] == paper.content["blocks"]
+    assert opened["rev"] == paper.content["rev"]
+    [heading, first, second, third, list, closing] = opened["blocks"]
+
+    patch = fn value ->
+      %{"op" => "patch-block", "id" => first["id"], "patch" => %{"content" => text.(value)}}
+    end
+
+    batches = [
+      [
+        %{"op" => "remove-block", "id" => second["id"]},
+        # The parity selection ends five characters into "Second".
+        patch.("First paragraph " <> "joined" <> "d paragraph here.")
+      ],
+      [patch.("Queued one.")],
+      [patch.("Queued two.")]
+    ]
+
+    # No GET, cache, or fingerprint between saves.
+    final =
+      Enum.reduce(batches, opened["rev"], fn ops, rev ->
+        response =
+          scoped_conn()
+          |> put_req_header("authorization", "Bearer " <> @token)
+          |> put_req_header("content-type", "application/json")
+          |> post("#{@path}/#{slug}/ops", %{"ifRev" => rev, "ops" => ops})
+
+        assert %{"rev" => next} = json_response(response, 200)
+        assert next == rev + 1
+        next
+      end)
+
+    assert final == opened["rev"] + 3
+    edited = %{first | "content" => text.("Queued two.")}
+    assert Content.get_paper(slug).content["blocks"] == [heading, edited, third, list, closing]
+  end
+
+  describe "a revision-fenced publish" do
+    test "a revision cannot create a missing paper", %{conn: conn} do
       slug = "ifrev-refusal-camel"
-
-      conn = post_paper(conn, body(slug, %{"ifRev" => 999_999}))
-
-      resp = json_response(conn, 400)
-      assert resp["error"]["code"] == "malformed"
-      assert resp["error"]["parameter"] == "ifRev"
-      assert resp["error"]["fenced_route"] == "/v1/plugins/bulldocs/papers/:slug/ops"
-      assert resp["error"]["message"] =~ "/v1/plugins/bulldocs/papers/:slug/ops"
-
-      # The whole point: the write did NOT happen behind the 400.
+      resp = post_paper(conn, body(slug, %{"ifRev" => 999_999}))
+      assert json_response(resp, 412)["error"]["code"] == "precondition_failed"
       refute Content.get_paper(slug)
     end
 
-    test "snake_case if_rev is refused the same way", %{conn: conn} do
+    test "snake_case if_rev is refused as malformed", %{conn: conn} do
       slug = "ifrev-refusal-snake"
 
       conn = post_paper(conn, body(slug, %{"if_rev" => 3}))
@@ -60,18 +113,23 @@ defmodule BarkparkWeb.BulldocsPapersIfRevRefusalTest do
       refute Content.get_paper(slug)
     end
 
-    test "a matching-looking ifRev is refused too — the route has no fence to match against",
-         %{conn: conn} do
+    test "only the current paper revision can replace HTML", %{conn: conn} do
       slug = "ifrev-refusal-plausible"
-
-      # First publish the paper so it has a real rev, then re-publish quoting
-      # that rev. A caller doing this believes it holds a CAS. It does not.
-      _ = post_paper(conn, body(slug, %{}))
+      assert json_response(post_paper(conn, body(slug, %{})), 200)["ok"]
       paper = Content.get_paper(slug)
-      assert paper
+      changed = %{"body_html" => "<h1>Updated paper</h1>"}
 
-      conn2 = post_paper(scoped_conn(), body(slug, %{"ifRev" => paper.rev}))
-      assert json_response(conn2, 400)["error"]["parameter"] == "ifRev"
+      for stale <- [paper.rev, paper.content["rev"] + 1] do
+        resp = post_paper(scoped_conn(), body(slug, Map.put(changed, "ifRev", stale)))
+        assert json_response(resp, 412)["error"]["code"] == "precondition_failed"
+        assert Content.get_paper(slug) == paper
+      end
+
+      resp =
+        post_paper(scoped_conn(), body(slug, Map.put(changed, "ifRev", paper.content["rev"])))
+
+      assert json_response(resp, 200)["ok"]
+      assert Content.get_paper(slug).content["body_html"] == changed["body_html"]
     end
   end
 

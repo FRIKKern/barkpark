@@ -191,9 +191,9 @@ func trimForErr(body []byte) string {
 // Exactly one of Blocks / HTML is populated, mirroring the source route's
 // `source.kind` — a blocks paper exports blocks, an opaque body_html paper
 // exports body_html, and neither leg is ever synthesised from the other.
-// Rev is the row's `_rev` hash, carried for the caller's receipt only: the
-// publish endpoint is an unfenced create-or-replace and REFUSES a body that
-// carries ifRev/if_rev, so it is deliberately NOT part of the payload.
+// Rev is the row's opaque `_rev` hash, carried for the caller's receipt only.
+// The publish endpoint's ifRev expects the integer paper revision, so the
+// hash must stay out of the payload.
 type PaperExport struct {
 	Slug        string          `json:"slug"`
 	Title       string          `json:"title,omitempty"`

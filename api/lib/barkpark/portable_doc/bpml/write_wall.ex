@@ -75,7 +75,9 @@ defmodule Barkpark.PortableDoc.Bpml.WriteWall do
   pull answers the fingerprint of its bytes (`x-bpml-view`); bp keeps it with
   the anchor and sends it back as `bpmlView`; a push whose fingerprint is not
   the row's current one is refused with 412, and an applied push answers the
-  new one. Without a fingerprint, a replacement is indistinguishable from
+  new one. An explicit matching `ifRev` also permits changes to blocks fully
+  visible at write time. This cannot establish historical schema visibility.
+  Without either proof, a replacement is indistinguishable from
   filling a field that was hidden at pull time. The final target must keep
   every stored block intact. A copy can still add or reorder whole blocks.
 
@@ -121,7 +123,7 @@ defmodule Barkpark.PortableDoc.Bpml.WriteWall do
 
   def same_view(_current, _pulled), do: view_changed()
 
-  @doc "Refuse an editor view which can no longer be verified."
+  @doc "Refuse an edit that cannot establish a readable view."
   def view_changed do
     {:refused,
      %{
@@ -132,11 +134,28 @@ defmodule Barkpark.PortableDoc.Bpml.WriteWall do
   end
 
   @doc """
-  After restoring omitted content, a copy without a verified view may only
+  After restoring omitted content, a copy without a fingerprint or ifRev may only
   add or reorder blocks. Compare the final blocks including nested content
   and ids so changing an id cannot turn a replacement into a safe insertion.
   """
-  @spec check_target_view([map()], [map()], String.t() | nil) :: :ok | {:refused, map()}
+  @spec check_target_view([map()], [map()], String.t() | nil | {:revision, list() | nil}) ::
+          :ok | {:refused, map()}
+
+  # A matching ifRev fences content, not schema history. Compare each block
+  # with the current reader projection before allowing it to change. Redaction
+  # drops keys but preserves positions. Keep the entire block protected when
+  # even one nested field is hidden, or when the view cannot be aligned.
+  def check_target_view(stored, target, {:revision, shown}) do
+    protected =
+      if is_list(shown) and length(shown) == length(stored) do
+        for {block, visible} <- Enum.zip(stored, shown), block !== visible, do: block
+      else
+        stored
+      end
+
+    check_target_view(protected, target, nil)
+  end
+
   def check_target_view(stored, target, nil) do
     case stored -- target do
       [] ->
@@ -415,10 +434,21 @@ defmodule Barkpark.PortableDoc.Bpml.WriteWall do
   @spec check_fields(map(), map(), map()) :: :ok | {:refused, map()}
   def check_fields(stored, view_fields, parsed) do
     hidden =
-      for key <- ~w(description tags),
-          Map.has_key?(stored, key) and not Map.has_key?(view_fields, key),
-          parsed[key] not in [nil, "", []],
-          do: key
+      if not is_nil(parsed["ifRev"]) and is_nil(parsed["bpmlView"]) do
+        # The revision can stand in only for fields the reader saw intact.
+        # Omitted fields are carried forward, while explicit empty values
+        # can clear a label. Compare nested values too (e.g. partial tags).
+        for {key, value} <- parsed,
+            key not in ~w(blocks bpmlView ifRev),
+            not is_nil(value) and Map.has_key?(stored, key),
+            value !== stored[key] and Map.fetch(stored, key) != Map.fetch(view_fields, key),
+            do: key
+      else
+        for key <- ~w(description tags),
+            Map.has_key?(stored, key) and not Map.has_key?(view_fields, key),
+            parsed[key] not in [nil, "", []],
+            do: key
+      end
 
     case hidden do
       [] ->

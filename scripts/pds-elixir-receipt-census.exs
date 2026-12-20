@@ -1552,7 +1552,7 @@ defmodule PDS.Census do
     {:patch, "/v1/media/:dataset/:id", "BarkparkWeb.V1.MediaController", :update} => {"BarkparkWeb.V1.MediaController.update/2", 1, "92180591"},
     {:patch, "/w/:workspace_slug/p/:project_slug/v1/media/:dataset/:id", "BarkparkWeb.V1.MediaController", :update} => {"BarkparkWeb.V1.MediaController.update/2", 1, "92180591"},
     {:post, "/api/documents/:type", "BarkparkWeb.LegacyController", :create} => {"BarkparkWeb.LegacyController.create/2", 1, "48201604"},
-    {:post, "/v1/plugins/bulldocs/papers/validate", "BarkparkWeb.BulldocsIngestController", :validate} => {"BarkparkWeb.BulldocsIngestController.validate/2", 1, "93045567"},
+    {:post, "/v1/plugins/bulldocs/papers/validate", "BarkparkWeb.BulldocsIngestController", :validate} => {"BarkparkWeb.BulldocsIngestController.validate/2", 1, "38267645"},
     {:post, "/api/playground", "BarkparkWeb.PlaygroundController", :provision} => {"BarkparkWeb.PlaygroundController.provision/2", 1, "81349479"},
     {:post, "/api/workspaces", "BarkparkWeb.WorkspaceController", :create} => {"BarkparkWeb.WorkspaceController.create/2", 1, "102261027"},
     {:post, "/api/workspaces/:workspace_slug/import", "BarkparkWeb.WorkspaceController", :import} => {"BarkparkWeb.WorkspaceController.import/2", 1, "44060553"},
@@ -2472,7 +2472,7 @@ defmodule PDS.Census do
       note:
         "DEMOTED ON THE ADVISORY LINE. side_effect_existence_only claims a Repo read that asserts EXISTENCE; the cited positive control (bulldocs_ingest_controller_test.exs `a valid block paper (locked title at index 0) still saves — positive control`) reads nothing back at all, so it cannot even assert that."},
     # ingest_html/4 delegates the successful HTML write to ingest_html_write/3.
-    # Passing the view fingerprint as the third argument changes the emitted
+    # Passing view options as the third argument changes the original emitted
     # site key (78800622 -> 79667406). The response still carries the same
     # scoped_liveview_path read and has the same receipt hash (124223564).
     # The cited test posts body_html twice to one slug. Both writes are

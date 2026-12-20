@@ -352,70 +352,85 @@ defmodule BarkparkWeb.BulldocsBpmlWriteWallTest do
 
   defp heading, do: %{"id" => "h", "type" => "heading", "level" => 2, "text" => "PRIVATE_HEADING"}
 
-  test "Barkdown merges two paragraphs against the exact raw blocks it opened" do
-    slug = slug("multiblock")
-    second = %{plain() | "id" => "p2", "content" => [t("Second.")]}
-    paper = paper!(slug, [plain(), second])
-
-    opened =
-      scoped_conn()
-      |> get("/v1/data/doc/#{@ds}/paper/#{slug}?perspective=raw")
-      |> json_response(200)
-
-    opened = opened["result"]
-
-    assert opened["blocks"] == [plain(), second]
-    view = BpmlView.hash(Jason.encode!(opened["blocks"]))
-    merged = [t("Plain joined Second.")]
-    path = "/#{slug}/ops"
-
-    body = %{
-      "ifRev" => opened["rev"],
-      "ops" => [
-        %{"op" => "remove-block", "id" => "p2"},
-        %{"op" => "patch-block", "id" => "p1", "patch" => %{"content" => merged}}
-      ]
-    }
-
-    assert opened["rev"] == paper.content["rev"]
-    fenced = Map.put(body, "blocksView", view)
-
-    for refused <- [
-          body,
-          Map.delete(fenced, "ifRev"),
-          %{fenced | "ifRev" => opened["rev"] + 1},
-          %{fenced | "blocksView" => BpmlView.hash("another read")},
-          Map.put(fenced, "bpmlView", "stale")
-        ] do
-      assert json_response(post_paper(path, refused), 412)["error"]["code"] ==
-               "precondition_failed"
-
-      assert stored_blocks(slug) == [plain(), second]
-    end
-
-    assert json_response(post_paper(path, fenced), 200)["rev"] == opened["rev"] + 1
-    assert stored_blocks(slug) == [%{plain() | "content" => merged}]
+  defp replace_plain(text) do
+    %{"op" => "replace-block", "id" => "p1", "block" => %{plain() | "content" => [t(text)]}}
   end
 
-  test "a raw block fingerprint cannot replace a hidden field or survive its reveal at the same rev" do
-    slug = slug("multiblock-hidden")
+  @tag :revision_view
+  test "current ifRev alone replaces a fully visible block over HTTP" do
+    slug = slug("visible")
+    paper = paper!(slug, [plain()])
+    op = replace_plain("Edited.")
+    body = %{"ifRev" => paper.content["rev"], "ops" => [op]}
+    assert json_response(post_paper("/#{slug}/ops", body), 200)["ok"]
+    assert stored_blocks(slug) == [op["block"]]
+  end
+
+  @tag :revision_view
+  test "current ifRev cannot replace a heading whose text the reader cannot see" do
     nested_private!(true)
+    slug = slug("redacted-rev")
     paper = paper!(slug, [heading(), plain()])
-    hidden = Map.delete(heading(), "text")
+    {bpml, _} = pull(slug)
+    assert bpml =~ ~s(<h2 id="h"></h2>)
+    op = %{"op" => "replace-block", "id" => "h", "block" => %{heading() | "text" => "Changed"}}
+    body = %{"ifRev" => paper.content["rev"], "ops" => [op]}
 
-    body = %{
-      "ifRev" => paper.content["rev"],
-      "ops" => [
-        %{"op" => "replace-block", "id" => "h", "block" => %{heading() | "text" => "Changed"}}
-      ]
-    }
+    assert json_response(post_paper("/#{slug}/ops", body), 412)["error"]["code"] ==
+             "precondition_failed"
 
-    for {private?, read} <- [{true, hidden}, {true, heading()}, {false, hidden}] do
-      nested_private!(private?)
-      view = BpmlView.hash(Jason.encode!([read, plain()]))
-      resp = post_paper("/#{slug}/ops", Map.put(body, "blocksView", view))
-      assert json_response(resp, 412)["error"]["code"] == "precondition_failed"
-      assert stored_blocks(slug) == [heading(), plain()]
+    assert stored_blocks(slug) == [heading(), plain()]
+  end
+
+  @tag :revision_view
+  test "replacing blocks with HTML needs visibility of every removed block" do
+    for visible? <- [true, false] do
+      nested_private!(not visible?)
+      slug = slug("rev-html")
+      paper!(slug, [heading(), plain()])
+      before = Content.get_paper(slug)
+
+      body = %{
+        "slug" => slug,
+        "body_html" => "<p>Replacement</p>",
+        "clear_blocks" => true,
+        "ifRev" => before.content["rev"]
+      }
+
+      response = post_paper("", body)
+
+      if visible? do
+        assert json_response(response, 200)["ok"]
+        assert is_nil(stored_blocks(slug))
+      else
+        assert_view_refused(response, before)
+      end
+    end
+  end
+
+  @tag :revision_view
+  test "stale ifRev refuses the edit even with a current fingerprint" do
+    slug = slug("stale-rev")
+    paper!(slug, [plain()])
+    {bpml, rev, view} = pull_view(slug)
+    op = replace_plain("Stale.")
+    edited = String.replace(bpml, "Plain.", "Stale.")
+    stale = %{"ifRev" => String.to_integer(rev) + 1}
+    before = Content.get_paper(slug)
+
+    for proof <- [stale, Map.put(stale, "bpmlView", view)],
+        {route, path, body} <- [
+          {:ops, "/#{slug}/ops", %{"ops" => [op]}},
+          {:ops, "/#{slug}/ops", op},
+          {:ingest, "", %{"slug" => slug, "blocks" => [op["block"]]}},
+          {:check, "/validate", %{"slug" => slug, "blocks" => [op["block"]]}},
+          {:ingest, "", %{"bpml" => edited}},
+          {:check, "/validate", %{"bpml" => edited}},
+          {:push, "/#{slug}/sync", %{"bpml" => edited, "baseRev" => rev}}
+        ] do
+      resp = post_paper(path, Map.merge(body, proof))
+      assert_wall_response(route, resp, {:refused, %{code: "precondition_failed"}})
+      assert Content.get_paper(slug) == before
     end
   end
 
@@ -649,6 +664,32 @@ defmodule BarkparkWeb.BulldocsBpmlWriteWallTest do
     if verdict == :ok,
       do: assert(stored_blocks(slug) == body["blocks"]),
       else: assert(Content.get_paper(slug) == before)
+  end
+
+  @tag :revision_view
+  test "a current revision cannot replace redacted metadata, even alongside a visible edit" do
+    paper_schema!([%{"name" => "source_doc", "type" => "string", "private" => true}])
+    slug = slug("hidden-source")
+
+    {:ok, paper} =
+      Content.upsert_paper(
+        LabelFixtures.paper_attrs(%{
+          "slug" => slug,
+          "blocks" => [plain()],
+          "source_doc" => "private-source"
+        })
+      )
+
+    body = %{
+      "slug" => slug,
+      "blocks" => [replace_plain("Visible.")["block"]],
+      "ifRev" => paper.content["rev"]
+    }
+
+    changed = Map.put(body, "source_doc", "other-source")
+    assert_json_pair(slug, changed, {:refused, %{code: "precondition_failed"}})
+    assert_json_pair(slug, body, :ok)
+    assert Content.get_paper(slug).content["source_doc"] == "private-source"
   end
 
   @tag :wall_entry
@@ -987,9 +1028,13 @@ defmodule BarkparkWeb.BulldocsBpmlWriteWallTest do
 
       before = Content.get_paper(slug)
       body = %{"ops" => [op], "ifRev" => before.content["rev"]}
-      assert_view_refused(checked_request(path, body, token), before)
-      {_, _, view} = pull_view(slug)
-      assert checked_request(path, Map.put(body, "bpmlView", view), token).status == 200
+
+      assert_view_refused(
+        req.(path, Map.put(body, "bpmlView", "stale")),
+        before
+      )
+
+      assert checked_request(path, body, token).status == 200
       assert hd(stored_blocks(slug)) == op["block"]
     else
       master = json_response(req.(base, %{"blockId" => "sec"}), 201)["docId"]
@@ -1182,6 +1227,70 @@ defmodule BarkparkWeb.BulldocsBpmlWriteWallTest do
 
     assert MapSet.size(MapSet.new(exercised)) == 40
     assert MapSet.size(MapSet.new(@route_variants)) == 14
+  end
+
+  # Complement the 40 fingerprint cases with explicit ifRev. The heading is
+  # either fully visible or missing text. The nested edit changes an inline
+  # in a different, visible block. Stale revisions and queued saves are above.
+  @tag :wall_matrix
+  @tag :revision_view
+  test "ifRev protects each redacted block while allowing visible edits across all four paths" do
+    seed = {37, 249, 283}
+    IO.puts("BPML revision matrix seed: exsss #{inspect(seed)}")
+    :rand.seed(:exsss, seed)
+    stored = [heading(), plain()]
+
+    edits = [
+      add: stored ++ [%{plain() | "id" => "more"}],
+      reorder: Enum.reverse(stored),
+      replace: [%{heading() | "text" => "Changed"}, plain()],
+      remove: [plain()],
+      nested: [heading(), replace_plain("Nested.")["block"]]
+    ]
+
+    cases =
+      for visible? <- [true, false],
+          {edit, target} <- edits,
+          route <- [:ops, :ingest, :push, :check],
+          do: {visible?, edit, target, route}
+
+    exercised =
+      for {visible?, edit, target, route} <- Enum.shuffle(cases) do
+        nested_private!(not visible?)
+        slug = slug("revision-#{route}-#{edit}")
+        paper!(slug, stored)
+        {bpml, rev, _} = pull_view(slug)
+        assert bpml =~ heading()["text"] == visible?
+        {:ok, parsed} = Bpml.parse_paper(bpml)
+        edited = Bpml.print_paper(Map.put(parsed, "blocks", target))
+        {:ok, ^target, ops} = Bpml.Diff.derive_target(stored, target)
+        proof = %{"ifRev" => rev}
+        before = Content.get_paper(slug)
+
+        {path, body} =
+          case route do
+            :ops -> {"/#{slug}/ops", %{"ops" => ops}}
+            :ingest -> {"", %{"slug" => slug, "blocks" => target}}
+            :push -> {"/#{slug}/sync", %{"bpml" => edited}}
+            :check -> {"/validate", %{"slug" => slug, "blocks" => target}}
+          end
+
+        allowed? = visible? or edit not in [:remove, :replace]
+        shown = if visible?, do: stored, else: [Map.delete(heading(), "text"), plain()]
+        verdict = Bpml.WriteWall.check_target_view(stored, target, {:revision, shown})
+        assert_view_verdict(verdict, allowed?)
+        assert_wall_response(route, post_paper(path, Map.merge(body, proof)), verdict)
+
+        if route == :check or not allowed? do
+          assert Content.get_paper(slug) == before
+        else
+          assert stored_blocks(slug) == target
+        end
+
+        {visible?, edit, route}
+      end
+
+    assert MapSet.size(MapSet.new(exercised)) == 40
   end
 
   defp assert_view_verdict(verdict, true), do: assert(verdict == :ok)

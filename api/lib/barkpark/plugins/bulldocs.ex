@@ -541,10 +541,10 @@ defmodule Barkpark.Plugins.Bulldocs do
             "is refused 422 invalid_epic_paper_quality with details.failures naming " <>
             "top_level_block_overload / top_level_heading_overload and details.limits " <>
             "carrying that cap's max and your actual count. Untagged papers are unaffected. " <>
-            "No if-rev on this verb: it is an unfenced create-or-replace, and a body carrying " <>
-            "ifRev/if_rev is refused 400. The fenced path is " <>
-            "POST /v1/plugins/bulldocs/papers/:slug/ops (bp bulldocs patch --if-rev), " <>
-            "which rejects a stale rev with 412 precondition_failed.",
+            "Send ifRev in the body to update an existing paper at its current revision. " <>
+            "A stale revision returns 412 precondition_failed. The spelling if_rev is refused 400. " <>
+            "For block edits use POST /v1/plugins/bulldocs/papers/:slug/ops " <>
+            "(bp bulldocs patch --if-rev).",
         http: %{method: "POST", path_template: "/v1/plugins/bulldocs/papers"},
         auth_tier: "ingest",
         args: [

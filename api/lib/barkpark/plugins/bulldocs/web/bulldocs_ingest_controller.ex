@@ -51,13 +51,10 @@ defmodule BarkparkWeb.BulldocsIngestController do
   (`{ok, slug, op_count, rev, block_ids}`, `fragment_html` suppressed). The
   single-op path (the body IS the op) is unchanged.
 
-  For whole-paper ingest (including HTML with `clear_blocks`) and ops, send
-  the pull's `x-bpml-view` as `bpmlView` at the top level when editing or
-  removing existing blocks.
-  Top-level ids must be unique. Without a fingerprint the final list must
-  keep every stored block intact. A stale fingerprint or a missing one on
-  a destructive edit returns 412.
-  A matching `ifRev` alone does not establish which fields the pull showed.
+  For ingest, ops and sync, a matching `ifRev` permits changes to fully
+  visible blocks. A redacted block still requires the pull's `bpmlView`,
+  and hidden content remains protected. Without either proof, only additions
+  and reordering are allowed. Stale revisions and views return 412.
 
   lvw-t4 adds the AI-proposes loop, `propose/2`:
 
@@ -118,7 +115,7 @@ defmodule BarkparkWeb.BulldocsIngestController do
   use BarkparkWeb, :controller
 
   alias Barkpark.Content
-  alias Barkpark.Content.{Errors, Warnings}
+  alias Barkpark.Content.{CallerContext, Errors, Warnings}
   alias Barkpark.Content.Papers.{BlockOps, MixedWriteGuard}
   alias Barkpark.Plugins.Bulldocs.Web.{OpChange, PaperValidation, SyncFault, WriteGate}
   alias Barkpark.PortableDoc.{Render, Validate}
@@ -193,7 +190,18 @@ defmodule BarkparkWeb.BulldocsIngestController do
           paper_wall_violations(conn, ref, scope, merged) ++ paper_structure_violations(blocks)
 
         written = BlockOps.validation_target(blocks, dataset, merged["slug"], paper, write_scope)
-        json(conn, PaperValidation.result(paper, format, params, violations, written))
+
+        json(
+          conn,
+          PaperValidation.result(
+            paper,
+            format,
+            params,
+            violations,
+            written,
+            CallerContext.from_conn(conn)
+          )
+        )
     end
   end
 
@@ -380,7 +388,13 @@ defmodule BarkparkWeb.BulldocsIngestController do
   """
   def sync(conn, %{"slug" => slug} = params) do
     bpml = params["bpml"]
-    base_rev = params["baseRev"]
+    # BPML clients anchor with baseRev. An explicit ifRev can also serve
+    # as that anchor, but must never override a conflicting baseRev.
+    rev = params["ifRev"]
+
+    base_rev =
+      Map.get(params, "baseRev", if(is_integer(rev), do: Integer.to_string(rev), else: rev))
+
     dataset = params["dataset"] || Content.paper_default_dataset()
     scope = write_scope_opts(conn)
 
@@ -410,7 +424,7 @@ defmodule BarkparkWeb.BulldocsIngestController do
             })
 
           {:ok, parsed} ->
-            parsed = Map.put(parsed, "bpmlView", params["bpmlView"])
+            parsed = Map.merge(parsed, Map.take(params, ~w(bpmlView ifRev)))
             sync_apply(conn, slug, parsed, base_rev, dataset, scope)
         end
     end
@@ -619,7 +633,8 @@ defmodule BarkparkWeb.BulldocsIngestController do
           sync_create_walled(conn, slug, parsed, blocks, dataset, scope, wall_tuples)
       end
     else
-      {:refused, body} -> ErrorResponse.emit_fields(conn, :unprocessable_entity, body)
+      {:refused, body} ->
+        ErrorResponse.emit_fields(conn, Content.Papers.BpmlView.status(body), body)
     end
   end
 
@@ -770,30 +785,15 @@ defmodule BarkparkWeb.BulldocsIngestController do
   defp structure_violation(other), do: %{code: "structure", message: inspect(other)}
 
   defp refuse_unfenced_if_rev(conn, key) do
-    conn
-    |> ErrorResponse.emit_fields(:bad_request, %{
+    ErrorResponse.emit_fields(conn, :bad_request, %{
       code: "malformed",
       message:
-        "#{key} is not honoured on POST /v1/plugins/bulldocs/papers — this route is an " <>
-          "unfenced create-or-replace. The fenced path is " <>
-          "POST /v1/plugins/bulldocs/papers/:slug/ops (bp bulldocs patch --if-rev), " <>
-          "which rejects a stale rev with 412 precondition_failed. " <>
-          "Remove the key to publish unfenced.",
+        "Use ifRev with the current integer paper revision on an update, or omit it on create.",
       parameter: key,
       fenced_route: "/v1/plugins/bulldocs/papers/:slug/ops"
     })
   end
 
-  # Native portable-doc blocks path (preferred). Renders in article mode so
-  # the doc shows native typography at /papers/:slug. `style` defaults to
-  # "article" since this endpoint only ingests article-grammar docs;
-  # an explicit `style` in the body overrides it.
-  # The `ifRev` / `if_rev` refusal rides two CLAUSE HEADS, not a wrapper that
-  # delegates to a private body. That is not style: `scripts/pds-elixir-receipt-census.exs`
-  # disposes a routed write by reaching its receipts ONE HOP from the routed action, so
-  # moving the 200/4xx renders behind an extra `ingest_body/2` hop made this route an
-  # UNDISPOSED ARRIVAL and reddened the required Elixir gate. Keeping the accepting body
-  # in `ingest/2` itself keeps the receipts where the census can see them.
   # THE INGEST SCOPE RULE's gate (see the moduledoc): every action is gated and judged
   # unless it stores nothing; the `:ingest` quota plug skips what this claims.
   @write_scope :bulldocs_write_scope
@@ -832,23 +832,11 @@ defmodule BarkparkWeb.BulldocsIngestController do
   # receipt body: see `BarkparkWeb.SessionAutolog`'s moduledoc.
   plug(:arm_session_autolog when action in [:ingest])
 
-  def ingest(conn, %{"ifRev" => _}), do: refuse_unfenced_if_rev(conn, "ifRev")
+  # Only an explicit paper revision can fence an existing row. The
+  # create-only verb and the unsupported snake-case spelling stay refused.
+  def ingest(conn, %{"ifRev" => nil}), do: refuse_unfenced_if_rev(conn, "ifRev")
   def ingest(conn, %{"if_rev" => _}), do: refuse_unfenced_if_rev(conn, "if_rev")
 
-  # POST /papers is create-or-replace: it has NO optimistic-concurrency fence,
-  # and it never had one. It used to ACCEPT an `ifRev` / `if_rev` key in the
-  # body and drop it on the floor, answering 200 `ok` — so a hand-rolled curl
-  # or an SDK caller that assumed symmetry with the sibling
-  # `POST /papers/:slug/ops` (which DOES honour `ifRev` and answers 412 on a
-  # mismatch) got an UNFENCED write while believing it was fenced, with a
-  # receipt indistinguishable from the fenced one. The lost-update it was
-  # guarding against then happens silently.
-  #
-  # The honest answer is a refusal that names the route which actually carries
-  # the guard, not a plausible default: honouring the key here would mean
-  # inventing a rev fence on a whole-document replace, and ignoring it is the
-  # defect. Absent key → nil → unchanged behaviour for every existing caller
-  # (no CLI path sends it; `bp bulldocs publish` declares no --if-rev flag).
   def ingest(conn, params) do
     case params do
       %{"slug" => slug, "blocks" => blocks} = accepted
@@ -903,6 +891,9 @@ defmodule BarkparkWeb.BulldocsIngestController do
             })
         end
 
+      %{"ifRev" => _} ->
+        refuse_unfenced_if_rev(conn, "ifRev")
+
       _malformed ->
         conn
         |> ErrorResponse.emit_fields(:bad_request, %{
@@ -955,7 +946,7 @@ defmodule BarkparkWeb.BulldocsIngestController do
     # reused test process can never leak advisories in.
     Warnings.reset()
 
-    opts = Keyword.put(opts, :bpml_view, params["bpmlView"])
+    opts = Keyword.merge(opts, paper_view_opts(conn, params))
 
     case Content.upsert_paper(attrs, opts) do
       {:ok, paper} ->
@@ -1116,7 +1107,7 @@ defmodule BarkparkWeb.BulldocsIngestController do
     # an error that only declines makes the caller guess, and the guess that
     # appears to work is the destructive one.
     case MixedWriteGuard.check(attrs) do
-      :ok -> ingest_html_write(conn, attrs, params["bpmlView"])
+      :ok -> ingest_html_write(conn, attrs, paper_view_opts(conn, params))
       {:refuse, error} -> conn |> put_status(:unprocessable_entity) |> json(%{error: error})
     end
   end
@@ -1132,7 +1123,7 @@ defmodule BarkparkWeb.BulldocsIngestController do
     # never carries it. Advisory only — never promoted to a 4xx (charter D5).
     Warnings.put(@body_html_learn_code, @body_html_learn_message)
 
-    case Content.upsert_paper(attrs, bpml_view: view) do
+    case Content.upsert_paper(attrs, view) do
       {:ok, paper} ->
         conn = BarkparkWeb.SessionAutolog.mark(conn, "paper-published", %{"ref" => paper.doc_id})
 
@@ -1551,7 +1542,7 @@ defmodule BarkparkWeb.BulldocsIngestController do
   end
 
   def apply_op(conn, %{"slug" => slug} = params) do
-    op = Map.drop(params, ["slug", "bpmlView"])
+    op = Map.drop(params, ["slug", "bpmlView", "ifRev"])
 
     cond do
       not valid_op_shape?(op) ->
@@ -1569,7 +1560,7 @@ defmodule BarkparkWeb.BulldocsIngestController do
                slug,
                op,
                dataset,
-               paper_op_opts(conn, params["bpmlView"], nil)
+               paper_op_opts(conn, params)
              ) do
           {:ok, result} ->
             conn
@@ -1645,9 +1636,18 @@ defmodule BarkparkWeb.BulldocsIngestController do
     end
   end
 
-  defp paper_op_opts(conn, view, if_rev) do
-    [bpml_view: view, keep_untouched: true] ++
-      write_scope_opts(conn) ++ OpChange.opts(conn, if_rev)
+  defp paper_view_opts(conn, params) do
+    [
+      bpml_view: params["bpmlView"],
+      if_rev: params["ifRev"],
+      view_reader: CallerContext.from_conn(conn)
+    ]
+  end
+
+  defp paper_op_opts(conn, params) do
+    [keep_untouched: true] ++
+      paper_view_opts(conn, params) ++
+      write_scope_opts(conn) ++ OpChange.opts(conn)
   end
 
   defp apply_op_batch(conn, slug, ops, params) do
@@ -1660,7 +1660,7 @@ defmodule BarkparkWeb.BulldocsIngestController do
         })
 
       true ->
-        op_opts = paper_op_opts(conn, Content.Papers.BpmlView.ops_view(params), params["ifRev"])
+        op_opts = paper_op_opts(conn, params)
 
         dataset = params["dataset"] || Content.paper_default_dataset()
 

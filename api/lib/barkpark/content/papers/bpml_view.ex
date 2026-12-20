@@ -227,47 +227,57 @@ defmodule Barkpark.Content.Papers.BpmlView do
     stored = Projection.read_blocks(content) || []
     blocks = copy["blocks"]
 
-    with :ok <- WriteWall.check_fields(content, fields, copy),
+    with :ok <- Content.Papers.check_op_rev(paper, copy["ifRev"]),
+         :ok <- WriteWall.check_fields(content, fields, copy),
          :ok <- WriteWall.unique_ids(blocks, stored),
          :ok <- ListItems.check_ids(blocks, stored),
          {:ok, target} <- resolve.(stored, blocks),
          :ok <- SectionLayout.check(stored, target),
-         :ok <- WriteWall.check_target_view(stored, target, copy["bpmlView"]) do
+         :ok <- WriteWall.check_target_view(stored, target, proof(copy, fields)) do
       {:ok, target}
+    else
+      {:error, :precondition_failed} ->
+        {:refused,
+         %{code: "precondition_failed", message: "ifRev must match the current paper revision"}}
+
+      {:refused, %{code: "bpml_unshown"}} = refusal ->
+        if match?({:revision, _}, proof(copy, fields)),
+          do: WriteWall.view_changed(),
+          else: refusal
+
+      other ->
+        other
     end
   end
 
-  @doc "A native editor can fence an ops batch with the raw block bytes it read."
-  def ops_view(%{"bpmlView" => view}), do: view
+  # Only the explicit ifRev opts into native edits. A BPML baseRev anchors
+  # the diff, but does not establish what the working copy was shown.
+  defp proof(%{"ifRev" => rev} = copy, fields) when not is_nil(rev),
+    do: copy["bpmlView"] || {:revision, fields["blocks"]}
 
-  def ops_view(%{"ifRev" => rev, "blocksView" => digest})
-      when is_integer(rev) and is_binary(digest),
-      do: {:blocks, digest}
-
-  def ops_view(_), do: nil
+  defp proof(copy, _fields), do: copy["bpmlView"]
 
   @doc """
   Check a native target before ingest, block ops or JSON validation. Only the
   caller's supplied labels count as edits. Stored labels carried over by the
   writer must not turn a block-only change into a hidden-field write.
   """
-  @spec check_target(Document.t() | nil, [map()], term(), map()) :: :ok | {:refused, map()}
-  def check_target(paper, target, view, attrs) do
+  @spec check_target(Document.t() | nil, [map()], term(), map(), CallerContext.t() | nil) ::
+          :ok | {:refused, map()}
+  def check_target(paper, target, view, attrs, reader \\ nil) do
     copy =
       attrs
-      |> Map.take(~w(description tags))
+      |> Map.take(
+        ~w(title description tags style source_doc goal_id event_type dedup_bypass packs body_html ifRev)
+      )
       |> Map.put("blocks", target)
+      |> Map.put("bpmlView", if(paper, do: view))
 
-    with {:ok, fields, pulled} <- target_view(paper, view, copy),
-         fingerprint = if(paper, do: view_digest(view)),
-         copy = Map.put(copy, "bpmlView", fingerprint),
+    with {:ok, fields, pulled} <- target_view(paper, view, copy, reader),
          {:ok, _} <- checked_target(paper, fields, copy, &native_target(&1, &2, pulled)) do
       :ok
     end
   end
-
-  defp view_digest({:blocks, digest}), do: digest
-  defp view_digest(view), do: view
 
   defp native_target(_stored, target, nil), do: {:ok, target}
 
@@ -275,39 +285,27 @@ defmodule Barkpark.Content.Papers.BpmlView do
     with :ok <- WriteWall.check(stored, pulled, target), do: {:ok, target}
   end
 
-  defp target_view(nil, _view, _copy), do: {:ok, %{}, nil}
+  defp target_view(nil, _view, _copy, _reader), do: {:ok, %{}, nil}
 
-  defp target_view(paper, nil, copy) do
-    # Additions without a fingerprint need no printable view. A label edit
-    # still needs the reader's field visibility, including on HTML papers.
-    if copy["tags"] || copy["description"] do
+  # The server supplies the native reader. A JSON body cannot choose it.
+  # A BPML copy always uses its own public print, even for a privileged editor.
+  defp target_view(paper, nil, copy, reader) do
+    if copy["tags"] || copy["description"] || not is_nil(copy["ifRev"]) do
       schema = Content.Papers.reader_schema(paper, "paper", paper.dataset)
-      fields = if schema, do: Content.Papers.anonymous_content(paper, schema), else: %{}
+      context = if is_nil(copy["ifRev"]), do: CallerContext.anonymous(), else: reader
+
+      fields =
+        if schema,
+          do: Envelope.render(paper, schema, context || CallerContext.anonymous()),
+          else: %{}
+
       {:ok, fields, nil}
     else
       {:ok, %{}, nil}
     end
   end
 
-  # A native read carries the JSON blocks themselves, including forms BPML
-  # cannot print. Never verify against private bytes. Even a matching digest
-  # is insufficient when the current reader cannot see every stored field.
-  defp target_view(paper, {:blocks, digest}, _copy) do
-    stored = Projection.read_blocks(paper.content)
-    schema = Content.Papers.reader_schema(paper, "paper", paper.dataset)
-    fields = if schema, do: Content.Papers.anonymous_content(paper, schema), else: %{}
-
-    case fields["blocks"] do
-      ^stored when is_list(stored) ->
-        with :ok <- WriteWall.same_view(hash(Jason.encode!(stored)), digest),
-             do: {:ok, fields, stored}
-
-      _ ->
-        WriteWall.view_changed()
-    end
-  end
-
-  defp target_view(paper, view, _copy) do
+  defp target_view(paper, view, _copy, _reader) do
     with {:ok, _, fields, pulled} <- verified_view(paper, paper.dataset, view),
          do: {:ok, fields, pulled}
   end

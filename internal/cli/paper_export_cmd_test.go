@@ -104,7 +104,7 @@ func TestPaperExportEmitsPublishPayloadOnStdout(t *testing.T) {
 	}
 	for _, banned := range []string{"_id", "_rev", "_type", "_createdAt", "_updatedAt", "ifRev", "if_rev"} {
 		if _, ok := payload[banned]; ok {
-			t.Fatalf("payload carries %q — publish is unfenced create-or-replace and refuses ifRev; a stored-row field is not a publish body:\n%s", banned, so.String())
+			t.Fatalf("payload carries %q — an export must not carry a stored-row field or impose a revision on the destination:\n%s", banned, so.String())
 		}
 	}
 

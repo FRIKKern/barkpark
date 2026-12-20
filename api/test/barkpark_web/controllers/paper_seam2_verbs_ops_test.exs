@@ -215,12 +215,12 @@ defmodule BarkparkWeb.PaperSeam2VerbsOpsTest do
       %{ws: ws, project: project, raw: raw}
     end
 
-    test "a revision alone cannot authorize pin-frame on the original image", %{
+    test "a matching revision permits pin-frame on the fully visible native image", %{
       ws: ws,
       project: project,
       raw: raw
     } do
-      %{before: before, op: op} = golden("pin-frame")
+      %{before: before, op: op, expected: expected, target: target} = golden("pin-frame")
       slug = "seam2-image-#{System.unique_integer([:positive])}"
       paper = seed!(slug, before, %{"workspace_id" => ws.id, "project_id" => project.id})
 
@@ -233,10 +233,9 @@ defmodule BarkparkWeb.PaperSeam2VerbsOpsTest do
           "ifRev" => paper.content["rev"]
         })
 
-      assert json_response(resp, 412)["error"]["code"] == "precondition_failed"
-
-      assert Content.get_paper(slug, @dataset, workspace_id: ws.id, project_id: project.id).content ==
-               paper.content
+      assert json_response(resp, 200)["rev"] == paper.content["rev"] + 1
+      saved = Content.get_paper(slug, @dataset, workspace_id: ws.id, project_id: project.id)
+      assert find(saved.content["blocks"], target) == expected
     end
 
     for verb <- @verbs do

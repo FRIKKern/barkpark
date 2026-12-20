@@ -212,7 +212,9 @@ defmodule BarkparkWeb.PaperMastersController do
   end
 
   defp write_opts(conn, params),
-    do: [bpml_view: params["bpmlView"], keep_untouched: true] ++ scope_opts(conn)
+    do:
+      [bpml_view: params["bpmlView"], if_rev: params["ifRev"], keep_untouched: true] ++
+        scope_opts(conn)
 
   defp requested_dataset(params) do
     case Map.get(params, "dataset") do
@@ -258,6 +260,9 @@ defmodule BarkparkWeb.PaperMastersController do
 
   defp receipt_json(%{slug: slug, op_count: op_count, rev: rev, block_ids: block_ids}),
     do: %{slug: slug, opCount: op_count, rev: rev, blockIds: block_ids}
+
+  defp emit_error(conn, :precondition_failed),
+    do: ErrorResponse.emit_custom(conn, 412, "precondition_failed", "the paper revision changed")
 
   defp emit_error(conn, {:view_refused, body}),
     do: ErrorResponse.emit_fields(conn, Barkpark.Content.Papers.BpmlView.status(body), body)

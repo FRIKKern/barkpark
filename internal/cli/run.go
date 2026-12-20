@@ -809,7 +809,7 @@ func runCommand(out *writer, g globals, ctx manifest.Context, m *manifest.Manife
 		return runPaginatedAll(out, cmd, req.url, req.headers, opts)
 	}
 
-	status, respBody, respCT, err := sendEditorRequest(req, ctx, cmd.ID, out.output, tail)
+	status, respBody, respCT, err := sendManifestRequest(req)
 	status, respBody, respCT, err = awaitDatasetDelete(out, cmd, req, status, respBody, respCT, err)
 	if err != nil {
 		if !renderErrorEnvelope(out, "request_failed", "request failed: "+err.Error(), "", "") {

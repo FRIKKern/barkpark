@@ -83,6 +83,38 @@ defmodule BarkparkWeb.PaperOpsControllerTest do
       "block" => %{"id" => id, "type" => "paragraph", "text" => text}
     }
 
+  test "ifRev checks the authenticated member's projection of the touched block", ctx do
+    other = "po-other-#{System.unique_integer([:positive])}"
+    {:ok, token} = Auth.create_token(other, "po-other", @dataset, ~w(read write publish))
+    {:ok, _} = TenancyAuth.create_membership(ctx.ws.id, token.id, "member", "api_token")
+    text = %{"name" => "text", "type" => "string", "readable_by" => [ctx.member.id]}
+
+    blocks = %{
+      "name" => "blocks",
+      "type" => "array",
+      "of" => [%{"type" => "object", "fields" => [text]}]
+    }
+
+    schema = %{
+      "name" => "paper",
+      "title" => "Papers",
+      "visibility" => "public",
+      "fields" => [blocks]
+    }
+
+    {:ok, _} =
+      Content.upsert_schema(schema, @dataset, workspace_id: ctx.ws.id, project_id: ctx.project.id)
+
+    path = ops_path(ctx.ws, ctx.project, ctx.slug)
+    op = %{"op" => "patch-block", "id" => "lead", "patch" => %{"text" => "Edited"}}
+    body = %{"ops" => [op], "ifRev" => ctx.rev}
+
+    assert json_response(post(req(other), path, body), 412)["error"]["code"] ==
+             "precondition_failed"
+
+    assert json_response(post(req(ctx.member_raw), path, body), 200)["rev"] == ctx.rev + 1
+  end
+
   describe "POST /v1/papers/:slug/ops — member token, happy path" do
     test "applies a batch of ops and answers the new rev", %{
       ws: ws,

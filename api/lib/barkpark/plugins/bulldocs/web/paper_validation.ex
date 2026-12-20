@@ -41,14 +41,20 @@ defmodule Barkpark.Plugins.Bulldocs.Web.PaperValidation do
   defp validation_paper(_scope, _slug, _dataset), do: nil
 
   # Count only new PortableDoc findings. Report-only warnings stay advisory.
-  def result(paper, format, params, violations, written) do
+  def result(paper, format, params, violations, written, reader) do
     stored = if paper, do: Map.take(paper.content || %{}, ["blocks", "packs"]), else: %{}
 
     # BPML already passed the wall while resolving the copy. Native JSON
     # checks the normalized blocks against the same row as the ratchet.
     violations =
       if format == :json and is_list(written) do
-        case Content.Papers.BpmlView.check_target(paper, written, params["bpmlView"], params) do
+        case Content.Papers.BpmlView.check_target(
+               paper,
+               written,
+               params["bpmlView"],
+               params,
+               reader
+             ) do
           :ok -> violations
           {:refused, body} -> [Map.take(body, [:code, :message, :hint]) | violations]
         end
