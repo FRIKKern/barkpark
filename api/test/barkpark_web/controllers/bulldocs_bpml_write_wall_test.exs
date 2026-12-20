@@ -352,6 +352,73 @@ defmodule BarkparkWeb.BulldocsBpmlWriteWallTest do
 
   defp heading, do: %{"id" => "h", "type" => "heading", "level" => 2, "text" => "PRIVATE_HEADING"}
 
+  test "Barkdown merges two paragraphs against the exact raw blocks it opened" do
+    slug = slug("multiblock")
+    second = %{plain() | "id" => "p2", "content" => [t("Second.")]}
+    paper = paper!(slug, [plain(), second])
+
+    opened =
+      scoped_conn()
+      |> get("/v1/data/doc/#{@ds}/paper/#{slug}?perspective=raw")
+      |> json_response(200)
+
+    opened = opened["result"]
+
+    assert opened["blocks"] == [plain(), second]
+    view = BpmlView.hash(Jason.encode!(opened["blocks"]))
+    merged = [t("Plain joined Second.")]
+    path = "/#{slug}/ops"
+
+    body = %{
+      "ifRev" => opened["rev"],
+      "ops" => [
+        %{"op" => "remove-block", "id" => "p2"},
+        %{"op" => "patch-block", "id" => "p1", "patch" => %{"content" => merged}}
+      ]
+    }
+
+    assert opened["rev"] == paper.content["rev"]
+    fenced = Map.put(body, "blocksView", view)
+
+    for refused <- [
+          body,
+          Map.delete(fenced, "ifRev"),
+          %{fenced | "ifRev" => opened["rev"] + 1},
+          %{fenced | "blocksView" => BpmlView.hash("another read")},
+          Map.put(fenced, "bpmlView", "stale")
+        ] do
+      assert json_response(post_paper(path, refused), 412)["error"]["code"] ==
+               "precondition_failed"
+
+      assert stored_blocks(slug) == [plain(), second]
+    end
+
+    assert json_response(post_paper(path, fenced), 200)["rev"] == opened["rev"] + 1
+    assert stored_blocks(slug) == [%{plain() | "content" => merged}]
+  end
+
+  test "a raw block fingerprint cannot replace a hidden field or survive its reveal at the same rev" do
+    slug = slug("multiblock-hidden")
+    nested_private!(true)
+    paper = paper!(slug, [heading(), plain()])
+    hidden = Map.delete(heading(), "text")
+
+    body = %{
+      "ifRev" => paper.content["rev"],
+      "ops" => [
+        %{"op" => "replace-block", "id" => "h", "block" => %{heading() | "text" => "Changed"}}
+      ]
+    }
+
+    for {private?, read} <- [{true, hidden}, {true, heading()}, {false, hidden}] do
+      nested_private!(private?)
+      view = BpmlView.hash(Jason.encode!([read, plain()]))
+      resp = post_paper("/#{slug}/ops", Map.put(body, "blocksView", view))
+      assert json_response(resp, 412)["error"]["code"] == "precondition_failed"
+      assert stored_blocks(slug) == [heading(), plain()]
+    end
+  end
+
   defp private_field!(name) do
     paper_schema!([
       %{"name" => "title", "type" => "string"},

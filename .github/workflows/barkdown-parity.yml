@@ -170,6 +170,8 @@ jobs:
         env:
           PARITY_ROWS: ${{ github.event.inputs.rows }}
           BARKDOWN_PROVIDER: api
+          # Pair the editor's raw reads with its revision-fenced CLI saves.
+          BARKDOWN_PAPER_VIEW_DIR: ${{ runner.temp }}/barkdown-paper-views
           ELECTRON_DISABLE_SANDBOX: '1'
         run: xvfb-run -a --server-args="-screen 0 1600x1000x24" node tests/parity.mjs
       - name: Phoenix log

@@ -119,7 +119,10 @@ defmodule Barkpark.PortableDoc.Bpml.WriteWall do
   def same_view(_current, nil), do: :ok
   def same_view(current, current), do: :ok
 
-  def same_view(_current, _pulled) do
+  def same_view(_current, _pulled), do: view_changed()
+
+  @doc "Refuse an editor view which can no longer be verified."
+  def view_changed do
     {:refused,
      %{
        code: "precondition_failed",

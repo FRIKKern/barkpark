@@ -1660,7 +1660,7 @@ defmodule BarkparkWeb.BulldocsIngestController do
         })
 
       true ->
-        op_opts = paper_op_opts(conn, params["bpmlView"], params["ifRev"])
+        op_opts = paper_op_opts(conn, Content.Papers.BpmlView.ops_view(params), params["ifRev"])
 
         dataset = params["dataset"] || Content.paper_default_dataset()
 

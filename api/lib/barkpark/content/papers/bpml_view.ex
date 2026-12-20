@@ -237,6 +237,15 @@ defmodule Barkpark.Content.Papers.BpmlView do
     end
   end
 
+  @doc "A native editor can fence an ops batch with the raw block bytes it read."
+  def ops_view(%{"bpmlView" => view}), do: view
+
+  def ops_view(%{"ifRev" => rev, "blocksView" => digest})
+      when is_integer(rev) and is_binary(digest),
+      do: {:blocks, digest}
+
+  def ops_view(_), do: nil
+
   @doc """
   Check a native target before ingest, block ops or JSON validation. Only the
   caller's supplied labels count as edits. Stored labels carried over by the
@@ -248,13 +257,17 @@ defmodule Barkpark.Content.Papers.BpmlView do
       attrs
       |> Map.take(~w(description tags))
       |> Map.put("blocks", target)
-      |> Map.put("bpmlView", if(paper, do: view))
 
     with {:ok, fields, pulled} <- target_view(paper, view, copy),
+         fingerprint = if(paper, do: view_digest(view)),
+         copy = Map.put(copy, "bpmlView", fingerprint),
          {:ok, _} <- checked_target(paper, fields, copy, &native_target(&1, &2, pulled)) do
       :ok
     end
   end
+
+  defp view_digest({:blocks, digest}), do: digest
+  defp view_digest(view), do: view
 
   defp native_target(_stored, target, nil), do: {:ok, target}
 
@@ -273,6 +286,24 @@ defmodule Barkpark.Content.Papers.BpmlView do
       {:ok, fields, nil}
     else
       {:ok, %{}, nil}
+    end
+  end
+
+  # A native read carries the JSON blocks themselves, including forms BPML
+  # cannot print. Never verify against private bytes. Even a matching digest
+  # is insufficient when the current reader cannot see every stored field.
+  defp target_view(paper, {:blocks, digest}, _copy) do
+    stored = Projection.read_blocks(paper.content)
+    schema = Content.Papers.reader_schema(paper, "paper", paper.dataset)
+    fields = if schema, do: Content.Papers.anonymous_content(paper, schema), else: %{}
+
+    case fields["blocks"] do
+      ^stored when is_list(stored) ->
+        with :ok <- WriteWall.same_view(hash(Jason.encode!(stored)), digest),
+             do: {:ok, fields, stored}
+
+      _ ->
+        WriteWall.view_changed()
     end
   end
 
