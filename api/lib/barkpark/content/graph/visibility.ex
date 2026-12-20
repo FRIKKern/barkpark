@@ -3,8 +3,9 @@ defmodule Barkpark.Content.Graph.Visibility do
 
   import Ecto.Query
   alias Barkpark.{Content, Repo}
-  alias Barkpark.Content.{CallerContext, DraftId, Envelope}
+  alias Barkpark.Content.{BoundBodyQuery, BoundValues, CallerContext, DraftId, Envelope}
   alias Barkpark.Content.Graph.PluginEdgeVisibility
+  alias Barkpark.Content.Papers.ReaderTitle
 
   # The composition root installs the plugin extractor collector so the
   # content graph can run the same pure extractors as the projector.
@@ -34,6 +35,47 @@ defmodule Barkpark.Content.Graph.Visibility do
       redact_title(doc, source_schema(doc, opts), caller)
     else
       doc.title
+    end
+  end
+
+  # Reuse the public reader's schema and render each citing paper once.
+  # A graph can span datasets, so resolve bound targets per tenant.
+  def referencer_fields(docs, opts) do
+    public = opts[:published_only] == true
+    schemas = Keyword.get(opts, :card_schemas, %{})
+
+    caller =
+      if public, do: CallerContext.anonymous(), else: BoundBodyQuery.caller(opts[:caller_context])
+
+    papers =
+      docs
+      |> Map.values()
+      |> Enum.filter(&(&1.type == "paper" and not BoundBodyQuery.privileged?(caller)))
+      |> Enum.group_by(&{&1.workspace_id, &1.project_id, &1.dataset_id, &1.dataset})
+      |> Enum.flat_map(fn {_, [first | _] = rows} ->
+        schema =
+          Map.get_lazy(schemas, "paper", fn ->
+            Content.Papers.reader_schema(first, "paper", first.dataset)
+          end)
+
+        visible = BoundValues.visible_for_versions(rows, caller, :published)
+
+        for doc <- rows do
+          fields = Envelope.render(doc, schema, caller, :published, visible: visible)
+          title = if ReaderTitle.readable?(doc, fields), do: doc.title, else: doc.doc_id
+          {doc.id, {title, Map.take(fields, ["description", "event_type"])}}
+        end
+      end)
+      |> Map.new()
+
+    fn doc ->
+      {title, fields} = Map.get(papers, doc.id, {doc.title, nil})
+
+      cond do
+        not public -> {title, doc.content || %{}}
+        not Map.has_key?(schemas, doc.type) -> {title, %{}}
+        true -> {title, fields || Envelope.render(doc, schemas[doc.type], caller)}
+      end
     end
   end
 
