@@ -12,6 +12,7 @@ defmodule BarkparkWeb.Contract.SaveContractTest do
   # @impacted-by lib/barkpark/portable_doc/bpml/write_wall.ex
   # @impacted-by lib/barkpark/content/papers/block_ops.ex
   # @impacted-by lib/barkpark_web/controllers/paper_ops_controller.ex
+  # @impacted-by lib/barkpark_web/paper_op_receipt.ex
   # @impacted-by lib/barkpark_web/controllers/document_ops_controller.ex
   # @impacted-by lib/barkpark_web/controllers/mutate_controller.ex
   use BarkparkWeb.ConnCase, async: false
@@ -180,16 +181,8 @@ defmodule BarkparkWeb.Contract.SaveContractTest do
     next = pull(conn, slug, "8")
     refute next["view"] == read["view"]
     assert [%{"id" => "p1", "content" => @after_text}] = Repo.reload!(before).content["blocks"]
-    rows = %{"pull" => read, "save" => save, "stale" => stale, "missingView" => missing}
-
-    if String.starts_with?(path, @plugin) do
-      assert save["response"]["body"]["bpmlView"] == next["view"]
-      rows
-    else
-      # The scoped member receipt has opCount and blockIds but no saved
-      # view. Capture the read needed to pair revision 8 with its proof.
-      Map.put(rows, "nextPull", next)
-    end
+    assert save["response"]["body"]["bpmlView"] == next["view"]
+    %{"pull" => read, "save" => save, "stale" => stale, "missingView" => missing}
   end
 
   defp proof(conn, scope) do
@@ -209,6 +202,8 @@ defmodule BarkparkWeb.Contract.SaveContractTest do
     ]
 
     intact = capture(conn, path, %{body | "ops" => ops}, 200)
+    # Proof-free edits must not issue a fingerprint for the next replacement.
+    assert %{"bpmlView" => nil} = intact["response"]["body"]
     assert Repo.reload!(before).content["blocks"] == [@second, @block, third]
 
     %{

@@ -125,9 +125,78 @@ defmodule BarkparkWeb.BulldocsPapersIfRevRefusalTest do
     assert %{"rev" => ^rev, "bpmlView" => ^view, "op_count" => 0} =
              json_response(batch(slug, payload), 200)
 
+    unanchored = batch(slug, Map.delete(payload, "ifRev"))
+    assert %{"bpmlView" => nil} = json_response(unanchored, 200)
+
     stale = batch(slug, %{payload | "bpmlView" => "old"})
     assert json_response(stale, 412)["error"]["message"] =~ "fingerprint"
     assert Content.get_paper(slug) == before
+  end
+
+  for operation <- [:empty, :append, :reorder] do
+    @tag :pull_proof
+    test "#{operation} without proof cannot authorize a later replacement" do
+      slug = "no-proof-#{unquote(operation)}"
+      heading = %{"id" => "h", "type" => "heading", "level" => 2, "text" => "Original"}
+      blocks = [heading, paragraph("Before.")]
+      set_heading_visibility!(true)
+
+      {:ok, _} =
+        Content.upsert_paper(LabelFixtures.paper_attrs(%{"slug" => slug, "blocks" => blocks}))
+
+      pull = get(scoped_conn(), "/papers/#{slug}/source", %{"format" => "bpml"})
+      assert response(pull, 200) =~ ~s(<h2 id="h"></h2>)
+      [rev] = get_resp_header(pull, "x-paper-rev")
+
+      # The same revision now prints the heading the editor never saw.
+      set_heading_visibility!(false)
+
+      target =
+        case unquote(operation) do
+          :empty -> blocks
+          :append -> blocks ++ [%{paragraph("Added.") | "id" => "new"}]
+          :reorder -> Enum.reverse(blocks)
+        end
+
+      {:ok, ^target, ops} = Barkpark.PortableDoc.Bpml.Diff.derive_target(blocks, target)
+      receipt = json_response(batch(slug, %{"ifRev" => rev, "ops" => ops}), 200)
+
+      replace = %{
+        "op" => "replace-block",
+        "id" => "h",
+        "block" => %{heading | "text" => "Edited"}
+      }
+
+      edit = %{"ops" => [replace], "ifRev" => receipt["rev"], "bpmlView" => receipt["bpmlView"]}
+      refused = batch(slug, edit)
+      assert json_response(refused, 412)["error"]["code"] == "precondition_failed"
+      assert %{"bpmlView" => nil} = receipt
+      assert Content.get_paper(slug).content["blocks"] == target
+
+      {current, view} = pull_anchor(slug)
+      assert current == receipt["rev"]
+      saved = json_response(batch(slug, %{edit | "bpmlView" => view}), 200)
+      assert {saved["rev"], saved["bpmlView"]} == pull_anchor(slug)
+    end
+  end
+
+  defp set_heading_visibility!(private?) do
+    text = %{"name" => "text", "type" => "string", "private" => private?}
+
+    blocks = %{
+      "name" => "blocks",
+      "type" => "array",
+      "of" => [%{"type" => "object", "fields" => [text]}]
+    }
+
+    schema = %{
+      "name" => "paper",
+      "title" => "Papers",
+      "visibility" => "public",
+      "fields" => [blocks]
+    }
+
+    {:ok, _} = Content.upsert_schema(schema, "production", default_scope())
   end
 
   defp set_schema!(private?, scope) do

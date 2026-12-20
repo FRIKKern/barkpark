@@ -16,8 +16,9 @@ defmodule Barkpark.Content.Papers.BpmlView do
   text its stored blocks lack, and a view whose print does not read back as
   BPML. A refusal names its reason only; it quotes nothing stored.
 
-  A write's answer is the view of the Paper as saved: `saved_check/3` reads
-  the row back inside the write's transaction, and a refusal rolls it back.
+  Sync returns the paper as saved. A batch receipt can extend a verified
+  read with a new fingerprint. Both check the saved row inside the write's
+  transaction. A refusal rolls the write back.
 
   The pull also answers the fingerprint of its bytes (`hash/1`, sent as
   `x-bpml-view`), so a push can tell that the view changed since its pull at
@@ -184,7 +185,7 @@ defmodule Barkpark.Content.Papers.BpmlView do
   `Bpml.ListItems.check_ids/2`), and a list item with an id gets back what
   BPML cannot spell (`Bpml.ListItems.carry/2`).
   Refused, writing nothing, when the view cannot be built or printed. The
-  Paper the ops leave is checked as saved (`saved_check/3`).
+  Paper the ops leave is checked as saved (`saved_check/1`).
   """
   @spec push(Document.t(), map(), String.t()) ::
           {:ok, [map()], [String.t()]}
@@ -455,19 +456,32 @@ defmodule Barkpark.Content.Papers.BpmlView do
   def status(_refusal), do: :unprocessable_entity
 
   @doc """
+  A batch receipt carries no content. Only extend a read whose fingerprint
+  and revision the write wall verified before applying the ops. A batch
+  with no fingerprint may preserve unprintable blocks. A supplied view
+  still requires a printable result even when the revision was omitted.
+  """
+  def batch_check(ref, opts) do
+    cond do
+      is_nil(opts[:bpml_view]) -> saved_check(ref, :row_only)
+      is_nil(opts[:if_rev]) -> saved_check(ref, :validate_only)
+      true -> saved_check(ref)
+    end
+  end
+
+  @doc """
   The `before_commit` check a write runs inside its transaction, handed the
   row the write saved. It reads that row back by the row's own slug, dataset,
   workspace and project, and prints its view (`print/2`, whose schema is
   resolved from the read row's own workspace and project). Nothing comes from
   the request. The bytes go to the calling process as `{ref, bpml}` (the
   write's answer); a refusal is `{:error, {:view_refused, body}}`, and the
-  write rolls back. A native batch without a fingerprint may only preserve
-  the old blocks. In that case an unavailable print is optional, so legacy
-  papers can still receive additions without manufacturing a fingerprint.
+  write rolls back. Sync returns the corresponding bytes to the caller.
   """
-  @spec saved_check(reference(), :required | :optional) :: (Document.t() ->
-                                                              :ok | {:error, term()})
-  def saved_check(ref, mode \\ :required) when is_reference(ref) do
+  @spec saved_check(reference()) :: (Document.t() -> :ok | {:error, term()})
+  def saved_check(ref), do: saved_check(ref, :return_view)
+
+  defp saved_check(ref, mode) when is_reference(ref) do
     fn %Document{} = row ->
       scope =
         Enum.reject(
@@ -476,9 +490,12 @@ defmodule Barkpark.Content.Papers.BpmlView do
         )
 
       case Content.get_paper(row.doc_id, row.dataset, scope) do
+        %Document{rev: rev} when rev == row.rev and mode == :row_only ->
+          :ok
+
         %Document{rev: rev} = saved when rev == row.rev ->
           case print(saved, saved.dataset) do
-            {:refused, _} when mode == :optional -> :ok
+            {:ok, _} when mode == :validate_only -> :ok
             result -> answer(ref, result)
           end
 
@@ -498,12 +515,12 @@ defmodule Barkpark.Content.Papers.BpmlView do
 
   defp answer(_ref, {:refused, body}), do: {:error, {:view_refused, body}}
 
-  @doc "The saved fingerprint for a batch, or nil when there is no BPML print."
+  @doc "The saved fingerprint for a verified batch, or nil if the client must pull."
   def checked_hash(ref) do
     with bpml when is_binary(bpml) <- checked(ref), do: hash(bpml)
   end
 
-  @doc "The bytes `saved_check/2` printed for `ref`, or nil without a print."
+  @doc "The bytes `saved_check/1` printed for `ref`, or nil without a print."
   @spec checked(reference()) :: String.t() | nil
   def checked(ref) do
     receive do

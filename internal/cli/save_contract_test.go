@@ -19,7 +19,7 @@ import (
 )
 
 // Captured by BarkparkWeb.Contract.SaveContractTest. Review the wire diff before repinning.
-const saveContractSHA = "7c3500b1d9d0f73f59ffce63cec188f9b144b9ec36635ad4bf3eaf383e197711"
+const saveContractSHA = "aa9ebba038ea2da78fe81275eafe365e16a71005da711a68425a54f8f92ee16e"
 
 type savePull struct{ Path, BPML, Rev, View string }
 

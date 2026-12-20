@@ -7,7 +7,7 @@ import { blockToTiptap, buildPatchBlockOp } from "../paper-editor/src/convert.js
 
 const raw = readFileSync(new URL("../../test/fixtures/save_contract.json", import.meta.url));
 assert.equal(createHash("sha256").update(raw).digest("hex"),
-  "7c3500b1d9d0f73f59ffce63cec188f9b144b9ec36635ad4bf3eaf383e197711",
+  "aa9ebba038ea2da78fe81275eafe365e16a71005da711a68425a54f8f92ee16e",
   "Core save contract changed. Review the capture before repinning.");
 const { stale, save } = JSON.parse(raw).document;
 const doc = readFileSync(new URL("../paper-editor/EMBED-CONTRACT.md", import.meta.url), "utf8");

@@ -19,6 +19,7 @@ defmodule Barkpark.Content.Papers.SavedCheck do
   """
 
   alias Barkpark.Content.{Broadcast, Document}
+  alias Barkpark.Content.Papers.BpmlView
   alias Barkpark.Repo
   alias Barkpark.Tenancy
 
@@ -53,6 +54,30 @@ defmodule Barkpark.Content.Papers.SavedCheck do
         |> case do
           {:ok, {receipt, effects}} -> {:ok, receipt, effects}
           {:error, _reason} = refused -> refused
+        end
+    end
+  end
+
+  @doc """
+  Attach the saved view before the idempotency store records a scoped HTTP
+  receipt. Keep the verified input with its result so only a retry with
+  the same proof can recover that view. Internal callers without the HTTP
+  view option keep their original receipt.
+  """
+  def scoped_receipt(opts, doc, receipt, effects) do
+    case Keyword.fetch(opts, :bpml_view) do
+      :error ->
+        {:ok, receipt}
+
+      {:ok, view} ->
+        ref = make_ref()
+        check = BpmlView.batch_check(ref, opts)
+
+        with :ok <- run([before_commit: check], saved_row(effects, doc)) do
+          case BpmlView.checked_hash(ref) do
+            nil -> {:ok, receipt}
+            saved -> {:ok, Map.merge(receipt, %{bpml_read: view, bpml_view: saved})}
+          end
         end
     end
   end
