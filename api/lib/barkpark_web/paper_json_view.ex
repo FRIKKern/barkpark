@@ -5,7 +5,7 @@ defmodule BarkparkWeb.PaperJsonView do
   the row and its draft perspective. The one rendered document supplies
   both the JSON result and its `x-bpml-view` and `x-paper-rev` headers.
 
-  Ordinary, partial, expanded, anonymous and non-paper reads omit both
+  HEAD, ordinary, partial, expanded, anonymous and non-paper reads omit both
   headers. If the paper cannot be printed, keep the JSON response without
   either header. Clients must not pair it with proof from a different read.
   """
@@ -16,7 +16,8 @@ defmodule BarkparkWeb.PaperJsonView do
   alias BarkparkWeb.AnonPerspective
 
   def eligible?(conn, %{type: "paper"}, schema, caller) do
-    not is_nil(schema) and caller.principal_type != :anonymous and
+    conn.private[:head_request?] != true and not is_nil(schema) and
+      caller.principal_type != :anonymous and
       not AnonPerspective.anon_pinned?(conn) and
       match?(%{"workspace_slug" => _, "project_slug" => _}, conn.path_params) and
       not Enum.any?(~w(fields expand resolve), &Map.has_key?(conn.params, &1))

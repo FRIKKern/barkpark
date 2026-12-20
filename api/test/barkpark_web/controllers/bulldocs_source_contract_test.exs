@@ -129,6 +129,23 @@ defmodule BarkparkWeb.BulldocsSourceContractTest do
       assert Content.get_paper(ctx.published.doc_id, "production", ctx.scope) == ctx.published
     end
 
+    @tag :head_proof
+    test "HEAD cannot claim the opted-in JSON draft proof", ctx do
+      path =
+        "#{ctx.base}/v1/data/doc/production/paper/#{ctx.published.doc_id}?perspective=drafts&bpmlView=true"
+
+      assert_get_only_proof(ctx.member, path)
+    end
+
+    for route <- [:scoped, :flat], format <- ~w(bpml carried) do
+      @tag :head_proof
+      test "HEAD cannot claim the #{route} #{format} source proof", ctx do
+        base = if unquote(route) == :scoped, do: ctx.base, else: ""
+        path = "#{base}/papers/#{ctx.published.doc_id}/source?format=#{unquote(format)}"
+        assert_get_only_proof(ctx.member, path)
+      end
+    end
+
     @tag :json_anchor
     test "Studio opts in to the draft projection and replaces with its exact proof", ctx do
       slug = ctx.published.doc_id
@@ -413,6 +430,18 @@ defmodule BarkparkWeb.BulldocsSourceContractTest do
 
     assert pinned["id"] == slug
     assert get_in(pinned, ["source", "blocks"]) == published_blocks
+  end
+
+  defp assert_get_only_proof(member, path) do
+    read = get(member.(), path)
+    assert response(read, 200) != ""
+    assert [_] = get_resp_header(read, "x-bpml-view")
+    assert [_] = get_resp_header(read, "x-paper-rev")
+
+    headers = head(member.(), path)
+    assert headers.status == 200
+    assert headers.private[:head_request?]
+    assert_no_proof(headers)
   end
 
   defp assert_no_proof(conn) do
