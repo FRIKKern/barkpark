@@ -10887,6 +10887,11 @@ msgstr "Denne brødteksten redigeres i blokkredigeringen. Last inn på nytt for 
 msgid "The paper changed while you were editing — that metadata change was not saved; try again."
 msgstr "Artikkelen ble endret mens du redigerte — den metadataendringen ble ikke lagret; prøv igjen."
 
+#: lib/barkpark_web/live/studio/studio_live/shared/paper.ex:1323
+#, elixir-autogen, elixir-format
+msgid "The paper changed. Reload it before editing this field."
+msgstr "Artikkelen er endret. Last den inn på nytt før du redigerer dette feltet."
+
 #: lib/barkpark_web/live/studio/studio_live/shared.ex:525
 #, elixir-autogen, elixir-format
 msgid "This asset is checked out by another editor, so its metadata is read-only for you."

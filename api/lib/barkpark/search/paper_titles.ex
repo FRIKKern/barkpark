@@ -5,9 +5,8 @@ defmodule Barkpark.Search.PaperTitles do
 
   alias Barkpark.Content
   alias Barkpark.Content.{BoundBodyQuery, BoundValues, CallerContext, Envelope}
-  alias Barkpark.Content.Papers.BlockOps
+  alias Barkpark.Content.Papers.ReaderTitle
   alias Barkpark.Content.WriteScope
-  alias Barkpark.PortableDoc.Projection
   alias Barkpark.Repo
 
   @batch_size 100
@@ -25,7 +24,7 @@ defmodule Barkpark.Search.PaperTitles do
       case schema(dataset, tenant) do
         %{visibility: "public"} = schema ->
           unrestricted?(schema, CallerContext.anonymous()) and
-            not Repo.exists?(where(papers, ^bindings()))
+            not Repo.exists?(where(papers, ^ReaderTitle.bindings()))
 
         _ ->
           not Repo.exists?(papers)
@@ -50,8 +49,8 @@ defmodule Barkpark.Search.PaperTitles do
     caller = BoundBodyQuery.caller(opts[:caller_context])
 
     if type in [nil, "paper"] and not BoundBodyQuery.privileged?(caller) do
-      policy = scoped_policy(query, dataset, opts, caller, nil)
-      where(query, ^dynamic([d], not (^hidden(policy))))
+      {policy, _} = scoped_policy(query, dataset, opts, caller, nil)
+      where(query, ^dynamic([d], not (^ReaderTitle.hidden(policy))))
     else
       query
     end
@@ -64,14 +63,17 @@ defmodule Barkpark.Search.PaperTitles do
     caller = BoundBodyQuery.caller(opts[:caller_context])
 
     cond do
-      opts[:shared_index] != true or type not in [nil, "paper"] ->
-        :open
+      opts[:shared_index] != true ->
+        {ReaderTitle.policy(type, dataset, opts), false}
+
+      type not in [nil, "paper"] ->
+        {:open, false}
 
       BoundBodyQuery.privileged?(caller) ->
-        :open
+        {:open, false}
 
       is_list(types) and types != [] and "paper" not in types ->
-        :open
+        {:open, false}
 
       true ->
         scope = Keyword.take(opts, [:workspace_id, :project_id, :dataset_id, :grant_scoped])
@@ -100,17 +102,28 @@ defmodule Barkpark.Search.PaperTitles do
 
     cond do
       not Envelope.content_field_readable?(schema, "title", caller, caller.user_id) ->
-        if blocks?, do: :private, else: {:restricted_blocks, {[], false}}
+        policy = if blocks?, do: :private, else: restricted_blocks(schema, caller, [])
+        {policy, false}
 
       unrestricted?(schema, caller) ->
-        bound = where(query, ^bindings())
-        {:bindings, readable_revisions(bound, schema, caller, perspective, limit)}
+        bound = where(query, ^ReaderTitle.bindings())
+        {keys, partial?} = readable_revisions(bound, schema, caller, perspective, limit)
+        {{:bindings, keys}, partial?}
 
       true ->
         # An owner-only title or a restriction on body need not hide blocks.
-        mode = if blocks?, do: :projected, else: :restricted_blocks
-        {mode, readable_revisions(query, schema, caller, perspective, limit)}
+        {keys, partial?} = readable_revisions(query, schema, caller, perspective, limit)
+        policy = if blocks?, do: {:projected, keys}, else: restricted_blocks(schema, caller, keys)
+        {policy, partial?}
     end
+  end
+
+  # The reader may see the promoted body on their own rows but not on
+  # unowned rows in the same result. The vector recheck verifies ownership.
+  defp restricted_blocks(schema, caller, keys) do
+    if Envelope.bound_source_readable?(schema, "blocks", caller, caller.user_id),
+      do: {:owner_blocks, caller.user_id, keys},
+      else: {:restricted_blocks, keys}
   end
 
   # Select only the tree the envelope uses. Keep legacy bodies under their
@@ -174,7 +187,7 @@ defmodule Barkpark.Search.PaperTitles do
         Enum.reduce(group, keys, fn row, keys ->
           fields = Envelope.render(row, schema, caller, perspective, visible: visible)
 
-          if is_binary(row.rev) and readable?(row, fields) do
+          if is_binary(row.rev) and ReaderTitle.readable?(row, fields) do
             [row.id <> ":" <> row.rev | keys]
           else
             keys
@@ -190,78 +203,4 @@ defmodule Barkpark.Search.PaperTitles do
       collect_readable(query, schema, caller, perspective, left, last, acc)
     end
   end
-
-  @doc """
-  Whether a Paper's stored title is usable given its full reader envelope.
-  A hidden paragraph can leave the same heading visible. A redacted title
-  source stays private even if its fallback happens to equal the column.
-  """
-  def readable?(%{title: title, content: content}, %{"title" => title} = fields)
-      when is_binary(title) do
-    title_source(Projection.read_blocks(content)) === title_source(fields["blocks"])
-  end
-
-  def readable?(_, _), do: false
-
-  # An empty bound field or template title does not supply the column.
-  # Always check the first printable heading too, using the writer's rule.
-  # Compare the blocks themselves so a later heading with equal text cannot
-  # stand in for a redacted source.
-  defp title_source(blocks) when is_list(blocks) do
-    {Enum.filter(blocks, &match?(%{"fieldName" => "title"}, &1)),
-     Enum.filter(blocks, &match?(%{"role" => "title"}, &1)),
-     Enum.find(blocks, &BlockOps.heading_title([&1]))}
-  end
-
-  defp title_source(_), do: nil
-
-  def filter(query, %{"title" => _}, policy) when policy not in [nil, :open],
-    do: where(query, ^dynamic([d], not (^hidden(policy))))
-
-  def filter(query, _, _), do: query
-
-  def order(order, :open), do: order
-  def order(specs, policy) when is_list(specs), do: Enum.map(specs, &order(&1, policy))
-  def order({:field, "title", dir}, policy), do: {:reader_title, dir, nil, policy}
-  def order({:field, "title", dir, coll}, policy), do: {:reader_title, dir, coll, policy}
-  def order(spec, _), do: spec
-
-  def column(:open), do: dynamic([d], d.title)
-
-  def column(policy),
-    do: dynamic([d], fragment("CASE WHEN NOT ? THEN ? END", ^hidden(policy), d.title))
-
-  # A new or concurrently edited binding has no permission from an older
-  # projection. Match both the row and revision.
-  def allowed({_, {keys, _}}), do: keys
-  def allowed(_), do: []
-
-  def partial?({_, {_, partial?}}), do: partial?
-  def partial?(_), do: false
-
-  defmacro hidden_row(row, policy) do
-    quote do
-      fragment(
-        """
-        CASE WHEN ? IS DISTINCT FROM 'paper' OR ? THEN false
-             WHEN ? THEN true
-             WHEN ? AND NOT bp_document_has_portable_doc_bindings(?) THEN false
-             ELSE NOT coalesce((?::text || ':' || ?) = ANY(?::text[]), false)
-        END
-        """,
-        unquote(row).type,
-        ^(unquote(policy) == :open),
-        ^(unquote(policy) == :private),
-        ^match?({:bindings, _}, unquote(policy)),
-        unquote(row).content,
-        unquote(row).id,
-        unquote(row).rev,
-        type(^Barkpark.Search.PaperTitles.allowed(unquote(policy)), {:array, :string})
-      )
-    end
-  end
-
-  def hidden(policy), do: dynamic([d], hidden_row(d, policy))
-
-  def bindings, do: dynamic([d], fragment("bp_document_has_portable_doc_bindings(?)", d.content))
 end

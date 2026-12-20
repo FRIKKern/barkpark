@@ -4,6 +4,7 @@ defmodule Barkpark.Search.IndxReaderTitleTest do
 
   alias Barkpark.{Content, LabelFixtures, Repo, Tenancy}
   alias Barkpark.Content.{CallerContext, Document}
+  alias Barkpark.Content.Papers.ReaderTitle
   alias Barkpark.Plugins.Indx.{Indexer, IndexerWorker, Retriever}
   alias Barkpark.Search.SurfaceConfigs
 
@@ -211,7 +212,7 @@ defmodule Barkpark.Search.IndxReaderTitleTest do
     paper = %{title: title, content: %{"blocks" => [bound, heading]}}
     fields = %{"title" => title, "blocks" => [%{bound | "value" => ""}, heading]}
 
-    refute Barkpark.Search.PaperTitles.readable?(paper, fields)
+    refute ReaderTitle.readable?(paper, fields)
   end
 
   test "a blank title block cannot stand in for a redacted heading" do
@@ -233,7 +234,7 @@ defmodule Barkpark.Search.IndxReaderTitleTest do
       paper = %{title: title, content: %{"blocks" => [empty, source, next]}}
       fields = %{"title" => title, "blocks" => [empty, hidden, next]}
 
-      refute Barkpark.Search.PaperTitles.readable?(paper, fields)
+      refute ReaderTitle.readable?(paper, fields)
     end
   end
 
@@ -308,6 +309,28 @@ defmodule Barkpark.Search.IndxReaderTitleTest do
     end
   end
 
+  test "only the owner can search a legacy body promoted to owner-only blocks", ctx do
+    [owned, unowned] = ctx.papers
+    field = %{"name" => "blocks", "type" => "array", "visibility" => "owner_only"}
+    schema(ctx.scope, [@private, field])
+    owner = %CallerContext{principal_type: :user, user_id: Ecto.UUID.generate()}
+    text = %{"type" => "text", "value" => "Quayside"}
+    blocks = [%{"type" => "paragraph", "content" => [text]}]
+
+    for paper <- [owned, unowned] do
+      set_title(paper, "Zoralpha", %{"body" => %{"blocks" => blocks}})
+    end
+
+    row = from(d in Document, where: d.id == ^owned.id)
+    {1, _} = Repo.update_all(row, set: [owner_id: owner.user_id])
+
+    id = owned.doc_id
+    assert {[^id], 1, _} = search(ctx.scope, "Quayside", owner, type: "paper")
+    assert {[], 0, _} = search(ctx.scope, "Zoralpha", owner, type: "paper")
+    assert {[], 0, _} = search(ctx.scope, "Quayside", CallerContext.anonymous(), type: "paper")
+    assert {_, 2, _} = search(ctx.scope, "Quayside", @admin, type: "paper")
+  end
+
   test "the projection ceiling masks unchecked titles and reports overflow once", ctx do
     key = :paper_title_projection_limit
     previous = Application.fetch_env(:barkpark, key)
@@ -360,6 +383,9 @@ defmodule Barkpark.Search.IndxReaderTitleTest do
       assert envelope.paperTitlesPartial
       assert Barkpark.Search.HitEnvelope.rekey_federated(envelope).paperTitlesPartial
       assert {[], 0, _} = search(ctx.scope, "Zorpetrel", reader, type: "paper")
+      filter = [type: "paper", filter_map: %{"title" => "Zorpetrel"}]
+      assert {[], 0, _} = search(ctx.scope, @body, reader, filter)
+      assert {[_], 1, _} = search(ctx.scope, @body, @admin, filter)
       assert {[_], 1, _} = search(ctx.scope, "Moorings", reader, type: "paper")
       assert {[_], 1, _} = search(ctx.scope, "Zorpetrel", @admin, type: "paper")
     after

@@ -68,12 +68,7 @@ defmodule BarkparkWeb.HistoryController do
 
     case Content.revisions_since(doc_id, type, dataset, rev, [limit: limit + 1] ++ opts) do
       {:ok, fetched} ->
-        schema =
-          case Content.Schema.get_schema_for_redaction(type, dataset, opts) do
-            {:ok, s} -> s
-            _ -> nil
-          end
-
+        schema = revision_schema(type, dataset, opts)
         caller_context = CallerContext.from_conn(conn)
         page = Enum.take(fetched, limit)
         has_more = length(fetched) > limit
@@ -120,12 +115,22 @@ defmodule BarkparkWeb.HistoryController do
       )
 
     has_more = length(fetched) > limit
+    schema = if type == "paper", do: revision_schema(type, dataset, scope_opts(conn))
+    caller = CallerContext.from_conn(conn)
+
     # An erased user's stamped email is never served (Accounts.Privacy).
     revisions =
       fetched
       |> Enum.take(limit)
       |> Barkpark.Accounts.Privacy.redact_actor_labels()
-      |> Enum.map(&render_revision/1)
+      |> Enum.map(fn rev ->
+        title =
+          if type == "paper",
+            do: elem(Envelope.revision_fields(rev, schema, caller), 0),
+            else: rev.title
+
+        render_revision(rev, title)
+      end)
 
     json(conn, %{
       revisions: revisions,
@@ -148,12 +153,7 @@ defmodule BarkparkWeb.HistoryController do
       # field lives there in the clear. Route it through the Envelope redaction
       # boundary (the same chokepoint the sibling `restore/2` uses) so a
       # non-authorized token receives the redacted snapshot, never the raw dump.
-      schema =
-        case Content.Schema.get_schema_for_redaction(rev.type, dataset, scope_opts(conn)) do
-          {:ok, s} -> s
-          _ -> nil
-        end
-
+      schema = revision_schema(rev.type, dataset, scope_opts(conn))
       caller_context = CallerContext.from_conn(conn)
       [rev] = Barkpark.Accounts.Privacy.redact_actor_labels([rev])
       json(conn, %{revision: render_revision_full(rev, schema, caller_context)})
@@ -248,11 +248,7 @@ defmodule BarkparkWeb.HistoryController do
   # `_draft` / `_publishedId`, and without a `title` the document never had. A
   # revision carries no owner, so an `owner_only` field drops for a non-admin.
   defp render_history_document(id, rev, created_at, dataset, opts, caller_context) do
-    schema =
-      case Content.Schema.get_schema_for_redaction(rev.type, dataset, opts) do
-        {:ok, s} -> s
-        _ -> nil
-      end
+    schema = revision_schema(rev.type, dataset, opts)
 
     doc = %{
       doc_id: id,
@@ -399,7 +395,14 @@ defmodule BarkparkWeb.HistoryController do
     |> json(%{error: Map.delete(env, :status)})
   end
 
-  defp render_revision(rev) do
+  defp revision_schema(type, dataset, opts) do
+    case Content.Schema.get_schema_for_redaction(type, dataset, opts) do
+      {:ok, schema} -> schema
+      :error -> nil
+    end
+  end
+
+  defp render_revision(rev, title) do
     %{
       id: rev.id,
       action: rev.action,
@@ -415,31 +418,21 @@ defmodule BarkparkWeb.HistoryController do
       actor_kind: rev.actor_kind,
       actor_id: rev.actor_id,
       actor_label: rev.actor_label,
-      title: rev.title,
+      title: title,
       status: rev.status,
       timestamp: rev.inserted_at
     }
   end
 
-  defp render_revision_full(rev, schema, caller_context) do
-    %{
-      id: rev.id,
+  defp render_revision_full(rev, schema, caller) do
+    {title, content} = Envelope.revision_fields(rev, schema, caller)
+
+    Map.merge(render_revision(rev, title), %{
       doc_id: rev.doc_id,
       type: rev.type,
       dataset: rev.dataset,
-      action: rev.action,
-      rev: rev.rev,
-      actor_user_id: rev.actor_user_id,
-      actor_kind: rev.actor_kind,
-      actor_id: rev.actor_id,
-      actor_label: rev.actor_label,
-      title: rev.title,
-      status: rev.status,
-      # `owner_id` is unknown for a stored snapshot (revisions carry none), so an
-      # `owner_only` field conservatively drops for non-admins — fail closed.
-      content: Envelope.redact_content(rev, schema, caller_context),
-      timestamp: rev.inserted_at
-    }
+      content: content
+    })
   end
 
   # Offset has no upper clamp (the page it lands on is bounded by `limit`) and

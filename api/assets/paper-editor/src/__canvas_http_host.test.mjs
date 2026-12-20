@@ -5,6 +5,7 @@
 // it fences on ifRev (412 + details.actual) and applies patch-block ops.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { isDeepStrictEqual } from "node:util";
 import { JSDOM } from "jsdom";
 
 const contract = readFileSync(new URL("../EMBED-CONTRACT.md", import.meta.url), "utf8");
@@ -40,9 +41,10 @@ await import("./canvas/index.js");
 const para = (id, text) => ({ id, type: "paragraph", content: [{ type: "text", value: text }] });
 const textOf = (block) => (block.content || []).map((n) => n.value).join("");
 
-async function withHost(firstText, exercise, { defaultPrompts = false } = {}) {
+async function withHost(firstText, exercise, { defaultPrompts = false, field = false } = {}) {
   // The scripted server: one document, a rev counter, patch-block applied in place.
   const server = { n: 1, blocks: [para("p-1", firstText), para("p-2", "Other")] };
+  const published = structuredClone(server.blocks);
   const rev = () => `r${server.n}`;
   const posts = [];
   const reads = [];
@@ -58,25 +60,34 @@ async function withHost(firstText, exercise, { defaultPrompts = false } = {}) {
       if (body.ifRev !== rev()) {
         return json(412, { error: { code: "precondition_failed", details: { expected: body.ifRev, actual: rev() } } });
       }
+      const before = server.blocks;
       for (const op of body.ops) {
         assert.equal(op.op, "patch-block", "the canvas emits server-shaped ops");
         server.blocks = server.blocks.map((b) => (b.id === op.id ? { ...b, ...op.patch } : b));
       }
-      server.n += 1;
-      return json(200, { result: { results: body.ops.map(() => ({})), rev: rev() } });
+      const unchanged = isDeepStrictEqual(before, server.blocks);
+      if (!unchanged) server.n += 1;
+      const result = field ? { field: "body", blocks: server.blocks } : { results: body.ops.map(() => ({})) };
+      if (unchanged) result.no_op = true;
+      return json(200, { result: { ...result, rev: rev() } });
     }
-    reads.push(url);
+    const readUrl = new URL(url, document.baseURI);
+    reads.push(readUrl);
     if (reads.length === 2 && server.echoFailure) {
       if (server.echoFailure === "503") return json(503, {});
       throw new TypeError("Failed to fetch");
     }
-    return json(200, { result: { _id: "drafts.article-1", _rev: rev(), blocks: server.blocks } });
+    // A bare id names the published row even after a draft exists, unless the
+    // reader requests drafts. A stored rich-text field wraps its blocks.
+    const draft = server.n > 1 && readUrl.searchParams.get("perspective") === "drafts";
+    const blocks = structuredClone(draft ? server.blocks : published);
+    const content = field ? { body: { blocks, html: "<p>…</p>" } } : { blocks };
+    const result = { _id: draft ? "drafts.article-1" : "article-1", _rev: draft ? rev() : "r1", ...content };
+    return json(200, { result });
   };
   const connectCanvasOverHttp = new Function("fetch", `${recipe}\nreturn connectCanvasOverHttp;`)(fetch);
 
   const canvas = document.createElement("bp-paper-canvas");
-  canvas.blocks = structuredClone(server.blocks);
-  document.body.appendChild(canvas);
   const errors = [];
   const rebases = [];
   const rebaseSafe = canvas.rebaseSafe.bind(canvas);
@@ -85,14 +96,18 @@ async function withHost(firstText, exercise, { defaultPrompts = false } = {}) {
     rebases.push({ seq, safe });
     return safe;
   };
-  const disconnect = connectCanvasOverHttp(canvas, {
-    opsUrl: "/w/acme/p/site/v1/data/doc/production/article/article-1/ops",
-    readUrl: "/w/acme/p/site/v1/data/doc/production/article/article-1?perspective=raw",
-    readBlocks: (doc) => doc.blocks,
-    rev: "r1",
+  const docUrl = "/w/acme/p/site/v1/data/doc/production/article/article-1";
+  const disconnect = await connectCanvasOverHttp(canvas, {
+    opsUrl: docUrl + (field ? "/fields/body/ops" : "/ops"),
+    readUrl: docUrl,
+    readBlocks: (doc) => field ? doc.body : doc.blocks,
     headers: { authorization: "Bearer test" },
     onError: defaultPrompts ? undefined : (e) => errors.push(e),
   });
+  assert.equal(reads.length, 1, "seed from a single document GET");
+  assert.equal(reads[0].searchParams.get("perspective"), "drafts", "seed prefers a draft");
+  reads.length = 0; // The scenarios count reads after the seed.
+  document.body.appendChild(canvas);
   const settle = () => new Promise((resolve) => setTimeout(resolve, 30));
   const typeInFirst = (text) => {
     const { state } = canvas._editor;
@@ -107,11 +122,39 @@ async function withHost(firstText, exercise, { defaultPrompts = false } = {}) {
     await new Promise((resolve) => setTimeout(resolve, 350));
     assert.equal(canvas.acknowledgedSaves, true, "the host turns on acknowledged saves");
 
-    await exercise({ canvas, server, posts, reads, errors, rebases, typeInFirst, liveTexts, settle });
+    await exercise({ fetch, canvas, server, posts, reads, errors, rebases, typeInFirst, liveTexts, settle });
   } finally {
     disconnect();
     canvas.remove();
   }
+}
+
+await withHost("Meet", async ({ fetch, server }) => {
+  const ops = [{ op: "patch-block", id: "p-1", patch: { content: para("p-1", "Meet").content } }];
+  const response = await fetch("/ops", { method: "POST", body: JSON.stringify({ ops, ifRev: "r1" }) });
+  assert.equal(server.n, 1, "ordinary identical content keeps r1");
+  const { result } = await response.json();
+  assert.equal(result.no_op, true);
+  assert.equal(result.rev, "r1");
+  console.log("ok canvas http host: ordinary identical content returns no_op at r1");
+});
+
+for (const field of [false, true]) {
+  await withHost("Meet", async ({ canvas, posts, errors, liveTexts, typeInFirst, settle }) => {
+    typeInFirst(" today");
+    canvas.flushPendingChanges();
+    await settle();
+    assert.deepEqual(errors, [], "the first draft echo supplies a block array");
+    assert.equal(canvas.hasPendingChanges(), false);
+    assert.equal(liveTexts()[0], "Meet today");
+    typeInFirst(" at noon");
+    canvas.flushPendingChanges();
+    await settle();
+    assert.deepEqual(posts.map((post) => post.ifRev), ["r1", "r2"], "the next save uses the draft receipt revision");
+    assert.deepEqual(errors, []);
+    assert.equal(canvas.hasPendingChanges(), false);
+    console.log("ok canvas http host: first draft echo and next save for " + (field ? "body" : "document"));
+  }, { field });
 }
 
 await withHost("Meet", async ({ canvas, server, posts, reads, errors, rebases, typeInFirst, liveTexts, settle }) => {
@@ -356,8 +399,6 @@ await withHost("Before", async ({ canvas, server, posts, reads, errors, rebases,
 async function race(scenario) {
   const run = document.createElement("bp-paper-canvas");
   const id = "synth-body-p-3";
-  run.blocks = [para(id, "X")];
-  document.body.appendChild(run);
   const requests = [], errors = [], receipts = [], echoes = [], checks = [];
   for (const [method, list] of [["acknowledgeOps", receipts], ["applyServerBlocks", echoes], ["rebaseSafe", checks]]) {
     const original = run[method].bind(run);
@@ -370,6 +411,8 @@ async function race(scenario) {
   let reads = 0;
   const server = async (url, init) => {
     if (init.method !== "POST") {
+      // Keep the seed GET separate from the 412 and echo read counts.
+      if (!requests.length) return json(200, { result: { _rev: "r1", blocks: [para(id, "X")] } });
       reads++;
       if (scenario === "retry-overlap" && reads === 1) return json(503, {});
       const echo = requests.length === 2 && !["late-overlap", "refuse"].includes(scenario);
@@ -390,8 +433,17 @@ async function race(scenario) {
     } };
   };
   const attach = new Function("fetch", `${recipe}\nreturn connectCanvasOverHttp;`)(server);
-  const disconnect = attach(run, { opsUrl: "/ops", readUrl: "/doc", readBlocks: doc => doc.blocks,
-    rev: "r1", onError: error => errors.push(error) });
+  const connecting = attach(run, { opsUrl: "/ops", readUrl: "/doc", readBlocks: doc => doc.blocks,
+    onError: error => errors.push(error) });
+  if (scenario === "switch-seed") {
+    run.blocks = [para(id, "Y")];
+    await assert.rejects(connecting, /Canvas changed while loading/);
+    assert.equal(textOf(run.blocks[0]), "Y");
+    assert.deepEqual(requests, []);
+    return;
+  }
+  const disconnect = await connecting;
+  document.body.appendChild(run);
   try {
     const write = text => run._editor.view.dispatch(run._editor.state.tr.insertText(text, 2));
     write(" local");
@@ -451,7 +503,7 @@ async function race(scenario) {
     run.remove();
   }
 }
-for (const scenario of ["late-overlap", "retry-overlap", "switch-post", "switch-rebase", "switch-json",
+for (const scenario of ["late-overlap", "retry-overlap", "switch-seed", "switch-post", "switch-rebase", "switch-json",
   "switch-read", "retire-read", "type-read", "refuse"]) {
   await race(scenario);
   console.log("ok HTTP 412", scenario);

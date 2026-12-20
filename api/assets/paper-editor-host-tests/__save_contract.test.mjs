@@ -19,6 +19,7 @@ const edited = blockToTiptap(block);
 edited.content[0].content[0].text = "After";
 const ops = [buildPatchBlockOp(edited, block.id, block.type)];
 const path = "/w/default/p/default/v1/data/doc/production/article/article";
+const readUrl = "https://example.test" + path;
 const posts = [];
 const readbacks = [];
 const fetch = async (url, init) => {
@@ -27,7 +28,10 @@ const fetch = async (url, init) => {
     const { status, body } = posts.length === 1 ? stale.response : save.response;
     return Response.json(body, { status });
   }
-  readbacks.push(url);
+  readbacks.push({ url: String(url), posted: posts.length });
+  if (posts.length === 0) {
+    return Response.json({ result: { _rev: stale.request.body.ifRev, blocks: [block] } });
+  }
   if (posts.length === 1) {
     const current = stale.response.body.error.details.actual;
     return Response.json({ result: { _rev: current, blocks: [block] } });
@@ -78,13 +82,19 @@ const canvas = {
     receipt = null;
   },
 };
-connect(canvas, {
-  opsUrl: path + "/ops", readUrl: path + "?perspective=raw",
-  readBlocks: (doc) => doc.blocks, rev: "r0", onError: (error) => { throw error; },
+await connect(canvas, {
+  opsUrl: path + "/ops", readUrl,
+  readBlocks: (doc) => doc.blocks, onError: (error) => { throw error; },
 });
+assert.deepEqual(canvas.blocks, [block]);
 await onOps({ detail: { ops, seq: 1 } });
 assert.deepEqual(posts, [stale.request, save.request]);
 assert.deepEqual(rebases, [{ seq: 1, blocks: [block], posted: 1 }]);
-assert.deepEqual(readbacks, [path + "?perspective=raw", path + "?perspective=raw"]);
+const drafts = readUrl + "?perspective=drafts";
+assert.deepEqual(readbacks, [
+  { url: drafts, posted: 0 }, // seed
+  { url: drafts, posted: 1 }, // fresh snapshot after the 412
+  { url: drafts, posted: 2 }, // successful save's echo
+]);
 assert.deepEqual(acknowledgements, [[1, true]]);
 console.log("ok Core save contract: editor patch, 412 retry and acknowledgement");

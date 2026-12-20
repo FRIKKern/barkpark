@@ -59,10 +59,12 @@ defmodule Barkpark.Content.Query.Order do
   # as a bound parameter in the fragment, so it is injection-safe.
   # `_id` sorts by the `doc_id` column (task-7432da7989196de0): the stable key
   # a caller pages by, as in Sanity's `order(_id asc)`.
-  def sort(q, {{:reader_title, dir, collation, policy}, _content}) do
-    column = Barkpark.Search.PaperTitles.column(policy)
-    order_by(q, ^[{dir, collate(column, collation)}])
-  end
+  def sort(q, {{:reader_title, dir, collation, policy}, _content}),
+    do:
+      order_by(
+        q,
+        ^[{dir, collate(Barkpark.Content.Papers.ReaderTitle.column(policy), collation)}]
+      )
 
   def sort(q, {{:field, "_id", dir}, _content}), do: order_by(q, [d], [{^dir, d.doc_id}])
   def sort(q, {{:field, "title", dir}, _content}), do: order_by(q, [d], [{^dir, d.title}])

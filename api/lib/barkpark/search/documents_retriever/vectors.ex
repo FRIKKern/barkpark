@@ -3,7 +3,7 @@ defmodule Barkpark.Search.DocumentsRetriever.Vectors do
 
   import Ecto.Query, only: [dynamic: 2]
 
-  alias Barkpark.Search.PaperTitles, as: ReaderTitle
+  alias Barkpark.Content.Papers.ReaderTitle
 
   # Keep the index probe. A Paper can also carry a copy in preview.title
   # (weight D), so stripping weight A alone would still match a hidden title.
@@ -93,7 +93,18 @@ defmodule Barkpark.Search.DocumentsRetriever.Vectors do
   # A legacy body is promoted to blocks, so the destination policy applies
   # even when the schema declares no body field. The public vector only
   # redacts by stored field name and cannot enforce this promotion itself.
-  defp paper_content({:restricted_blocks, _}) do
+  defp paper_content({:restricted_blocks, _}), do: paper_content(:restricted_blocks)
+
+  defp paper_content({:owner_blocks, owner_id, _}) do
+    owned = paper_content({:projected, []})
+    hidden = paper_content(:restricted_blocks)
+    dynamic(
+      [d],
+      fragment("CASE WHEN ? THEN ? ELSE ? END", d.owner_id == ^owner_id, ^owned, ^hidden)
+    )
+  end
+
+  defp paper_content(:restricted_blocks) do
     dynamic([d], fragment("? - ARRAY['title','preview','body','body_html']", d.content))
   end
 

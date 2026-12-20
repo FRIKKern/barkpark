@@ -14,9 +14,9 @@ defmodule Barkpark.Search.DocumentsRetriever do
     ]
 
   alias Barkpark.Content.{BoundValues, Document}
-  require Barkpark.Search.PaperTitles, as: ReaderTitle
+  require Barkpark.Content.Papers.ReaderTitle, as: ReaderTitle
   alias Barkpark.Repo
-  alias Barkpark.Search.{Fold, IdOnlyHits, SearchRefresh, TypoPolicy}
+  alias Barkpark.Search.{Fold, IdOnlyHits, PaperTitles, SearchRefresh, TypoPolicy}
 
   # Default ranking-pool size (Barkpark Cloud P4 / Move B). The expensive
   # per-row ranking computation (`ts_rank` + `similarity`) runs only on this
@@ -156,7 +156,7 @@ defmodule Barkpark.Search.DocumentsRetriever do
     types = Keyword.get(opts, :types)
     base = if is_list(types) and types != [], do: where(base, [d], d.type in ^types), else: base
     text_base = perspective_filter(base, perspective)
-    policy = ReaderTitle.policy(text_base, scope, opts)
+    {policy, partial?} = PaperTitles.policy(text_base, scope, opts)
     index = if policy == :open, do: index, else: {index, policy}
     suggest? = opts[:suggest] == true
     rank_index = if suggest?, do: suggestion_index(index), else: index
@@ -353,7 +353,7 @@ defmodule Barkpark.Search.DocumentsRetriever do
             }),
           else: meta
 
-      {docs, count, Map.put(meta, :paper_titles_partial, ReaderTitle.partial?(policy))}
+      {docs, count, Map.put(meta, :paper_titles_partial, partial?)}
     end)
   end
 

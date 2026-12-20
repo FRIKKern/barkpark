@@ -654,7 +654,7 @@ read_sigpipe_check() {
 # scan and turn a naming step into a crash on exactly the PR that removed a bad
 # reader.
 sigpipe_sites_in_changed_files() { # $1 = changed files under a scanned root -> finding lines, or nothing
-  local args=() f out
+  local args=() f out errf="" rc=0
   [ -f "$SIGPIPE_SCRIPT" ] || return 0
   while IFS= read -r f; do
     [ -n "$f" ] || continue
@@ -662,7 +662,27 @@ sigpipe_sites_in_changed_files() { # $1 = changed files under a scanned root -> 
     args+=("$REPO_ROOT/$f")
   done <<<"$1"
   [ "${#args[@]}" -gt 0 ] || return 0
-  out="$(PIPEFAIL_SCAN_ROOT="$REPO_ROOT" bash "$SIGPIPE_SCRIPT" --min-confidence high "${args[@]}" 2>/dev/null || true)"
+  # THE SCANNER'S STDERR IS KEPT, not thrown away. When the scanner cannot read
+  # a file or refuses its input, the site list comes back short or empty, and
+  # the refusal below then says "no site found" without saying why. Harness row
+  # 91 flaked once on febb33ee with no visible cause; the next one should show
+  # it. The pass/fail result does not change: a failed scan still names what it
+  # could, as before. The scanner's message and exit code go to stderr, right
+  # above the refusal. A temp file, not `2>&1`: the finding lines must stay
+  # clean on stdout.
+  errf="$(mktemp "${TMPDIR:-/tmp}/bp-merge-sigpipe.XXXXXX" 2>/dev/null)" || errf=""
+  out="$(PIPEFAIL_SCAN_ROOT="$REPO_ROOT" bash "$SIGPIPE_SCRIPT" --min-confidence high "${args[@]}" 2>"${errf:-/dev/null}")" || rc=$?
+  if [ "$rc" != "0" ] || { [ -n "$errf" ] && [ -s "$errf" ]; }; then
+    {
+      echo "bp-merge: the pipefail scanner exited $rc while naming sites; the site list may be incomplete. Its stderr:"
+      if [ -n "$errf" ] && [ -s "$errf" ]; then
+        sed 's/^/            /' "$errf"
+      else
+        echo "            <nothing on stderr>"
+      fi
+    } >&2
+  fi
+  [ -z "$errf" ] || rm -f "$errf"
   [ -n "$out" ] || return 0
   # Drop the scanner's own summary line and the blank around it; what is left is
   # the finding lines and the offending source line under each.

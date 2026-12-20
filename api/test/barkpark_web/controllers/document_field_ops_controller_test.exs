@@ -284,6 +284,51 @@ defmodule BarkparkWeb.DocumentFieldOpsControllerTest do
     assert Repo.reload!(doc).rev == doc.rev
   end
 
+  for {route, keys} <- [{"/ops", ["blocks"]}, {"/fields/body/ops", ["body", "blocks"]}] do
+    test "a bare-id GET follows the first draft on #{route} and a no-op keeps its rev",
+         %{scope: scope} do
+      {ws, project} = TenancyFixtures.ensure_default_scope!()
+      attrs = %{"title" => "Article", "blocks" => [para("p1", "Meet")]}
+      {:ok, doc} = Content.create_document("fieldopspub", attrs, @dataset, scope)
+      {:ok, _} = Content.publish_document(pub_id(doc), doc.type, @dataset, scope)
+      path = "/w/#{ws.slug}/p/#{project.slug}/v1/data/doc/#{@dataset}/fieldopspub/#{pub_id(doc)}"
+
+      read = fn perspective ->
+        scoped_conn()
+        |> put_req_header("authorization", "Bearer field-ops-write-token")
+        |> get(path <> "?perspective=" <> perspective)
+        |> json_response(200)
+        |> Map.fetch!("result")
+      end
+
+      submit = fn rev ->
+        patch = Map.take(para("p1", "Meet today"), ["content"])
+        op = %{"op" => "patch-block", "id" => "p1", "patch" => patch}
+
+        scoped_conn()
+        |> put_req_header("authorization", "Bearer field-ops-write-token")
+        |> put_req_header("content-type", "application/json")
+        |> post(path <> unquote(route), Jason.encode!(%{"ops" => [op], "ifRev" => rev}))
+        |> json_response(200)
+        |> Map.fetch!("result")
+      end
+
+      seed = read.("drafts")
+      assert get_in(seed, unquote(keys)) == [para("p1", "Meet")]
+      receipt = submit.(seed["_rev"])
+      refute receipt["rev"] == seed["_rev"]
+      assert read.("raw")["_rev"] == seed["_rev"]
+      echo = read.("drafts")
+      assert echo["_rev"] == receipt["rev"]
+      assert get_in(echo, unquote(keys)) == [para("p1", "Meet today")]
+
+      unchanged = submit.(echo["_rev"])
+      assert unchanged["no_op"]
+      assert unchanged["rev"] == receipt["rev"]
+      assert read.("drafts")["_rev"] == receipt["rev"]
+    end
+  end
+
   test "a field discarded by the writer rolls back the revision", %{scope: scope} do
     doc = create!(scope)
     # The envelope strips this reserved key even when a schema declares it.
