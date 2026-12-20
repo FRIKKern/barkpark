@@ -1,0 +1,226 @@
+defmodule BarkparkWeb.PaperStaleTitleTest do
+  use BarkparkWeb.ConnCase, async: false
+
+  import Ecto.Query
+  alias Barkpark.{Auth, Content, LabelFixtures, Repo, Tenancy}
+  alias Barkpark.Content.{Document, Papers}
+
+  @ds "production"
+  @slug "stale-title-fixture"
+  @hidden "Zorpetrel"
+
+  # Papers saved before #37319 kept the title of a deleted first heading.
+  # Rebuild that stored state: a heading with a hidden bound value is saved,
+  # removed, and the old column is put back as the old rule left it.
+  setup do
+    ws = Tenancy.get_default_workspace()
+    project = Tenancy.get_default_project()
+    scope = [workspace_id: ws.id, project_id: project.id]
+    base = "/w/#{ws.slug}/p/#{project.slug}/v1/data"
+
+    {:ok, _} =
+      Content.upsert_schema(
+        %{
+          "name" => "paper",
+          "title" => "Papers",
+          "visibility" => "public",
+          "fields" => [%{"name" => "description", "type" => "string", "private" => true}]
+        },
+        @ds,
+        scope
+      )
+
+    heading = %{"id" => "h", "type" => "heading", "level" => 1, "text" => "Open heading"}
+
+    body = %{
+      "id" => "p",
+      "type" => "paragraph",
+      "content" => [%{"type" => "text", "value" => "Lighthouse"}]
+    }
+
+    attrs = %{"target" => @slug, "field" => "description", "fallback" => @hidden}
+
+    leaf = %{
+      "type" => "text",
+      "value" => @hidden,
+      "marks" => [%{"type" => "valueref", "attrs" => attrs}]
+    }
+
+    source = %{"id" => "source", "type" => "heading", "level" => 2, "content" => [leaf]}
+
+    {:ok, paper} =
+      Content.upsert_paper(
+        LabelFixtures.paper_attrs(%{slug: @slug, blocks: [source, heading, body]})
+      )
+
+    assert paper.title == @hidden
+
+    op = %{"op" => "remove-block", "id" => "source"}
+    assert {:ok, _} = Content.apply_paper_block_op(@slug, op)
+    stale!(paper.id, @hidden)
+
+    %{
+      paper: Repo.get!(Document, paper.id),
+      scope: scope,
+      reader: client(ws, ~w(read)),
+      admin: client(ws, ~w(admin)),
+      list: "#{base}/query/#{@ds}/paper?id_prefix=#{@slug}",
+      search: "#{base}/search/#{@ds}",
+      history: "#{base}/history/#{@ds}/paper/#{@slug}",
+      base: base
+    }
+  end
+
+  defp stale!(id, title) do
+    {1, _} = Repo.update_all(from(d in Document, where: d.id == ^id), set: [title: title])
+  end
+
+  defp client(ws, permissions) do
+    raw = "stale-title-#{System.unique_integer([:positive])}"
+    {:ok, _} = Auth.create_token(raw, "stale title reader", @ds, permissions, ws.id)
+    fn -> put_req_header(scoped_conn(), "authorization", "Bearer " <> raw) end
+  end
+
+  defp ids(client, path) do
+    response = get(client.(), path) |> json_response(200)
+    Enum.map((response["result"] || response)["documents"], & &1["_id"])
+  end
+
+  test "the stale row has no bindings and keeps the old column", ctx do
+    assert ctx.paper.title == @hidden
+    refute Jason.encode!(ctx.paper.content["blocks"]) =~ @hidden
+
+    refute Repo.exists?(
+             where(Document, [d], d.id == ^ctx.paper.id)
+             |> where(^Papers.ReaderTitle.bindings())
+           )
+
+    refute Papers.ReaderTitle.saved_title?(ctx.paper)
+    assert Papers.ReaderTitle.save_title(ctx.paper.content, ctx.paper.doc_id) == "Open heading"
+  end
+
+  test "readers get the save-rule title in lists, filters, sorting and search", ctx do
+    result = get(ctx.reader.(), ctx.list) |> json_response(200)
+    assert [%{"_id" => @slug, "title" => "Open heading"}] = result["result"]["documents"]
+    refute Jason.encode!(result) =~ @hidden
+
+    for path <- [
+          ctx.list <> "&filter[title]=" <> @hidden,
+          ctx.list <> "&filter[title][startsWith]=Zorp",
+          ctx.search <> "?q=" <> @hidden,
+          ctx.search <> "?type=paper&q=" <> @hidden,
+          ctx.search <> "?q=" <> @hidden <> "&suggest=true"
+        ] do
+      assert ids(ctx.reader, path) == [], path
+    end
+
+    for path <- [
+          ctx.list <> "&order=title:asc",
+          ctx.list <> "&order=title:desc",
+          ctx.search <> "?type=paper&q=Lighthouse",
+          ctx.search <> "?type=paper&q=Lighthouse&order=title:asc"
+        ] do
+      response = get(ctx.reader.(), path) |> json_response(200)
+      docs = (response["result"] || response)["documents"]
+      assert Enum.any?(docs, &(&1["_id"] == @slug)), path
+      refute Jason.encode!(docs) =~ @hidden, path
+    end
+  end
+
+  test "history and revision detail print the save-rule title", ctx do
+    [revision | _] = Content.list_revisions(@slug, "paper", @ds, ctx.scope)
+
+    stale =
+      %{
+        revision
+        | id: Ecto.UUID.generate(),
+          rev: Content.Writer.generate_rev(),
+          title: @hidden,
+          content: ctx.paper.content,
+          inserted_at: DateTime.add(revision.inserted_at, 5)
+      }
+      |> Ecto.put_meta(state: :built)
+      |> Repo.insert!()
+
+    history = get(ctx.reader.(), ctx.history) |> json_response(200)
+    titles = Enum.map(history["revisions"], & &1["title"])
+    assert "Open heading" in titles
+    refute @hidden in titles
+
+    detail = get(ctx.reader.(), "#{ctx.base}/revision/#{@ds}/#{stale.id}") |> json_response(200)
+    assert detail["revision"]["title"] == "Open heading"
+    refute Jason.encode!(detail) =~ @hidden
+  end
+
+  test "public link cards and wikilinks do not use the stale title", ctx do
+    blocks = [
+      %{"id" => "h", "type" => "heading", "level" => 1, "text" => "Source paper"},
+      %{
+        "id" => "p",
+        "type" => "paragraph",
+        "content" => [%{"type" => "wikilink", "target" => @hidden, "alias" => "Guess"}]
+      },
+      %{"id" => "l", "type" => "paper-links", "refs" => [%{"slug" => @slug}]}
+    ]
+
+    {:ok, _} =
+      Content.upsert_paper(
+        LabelFixtures.paper_attrs(%{slug: "stale-links-source", blocks: blocks})
+      )
+
+    html = get(scoped_conn(), "/papers/stale-links-source") |> html_response(200)
+    assert html =~ "/papers/#{@slug}"
+    assert html =~ "bp-wikilink--unresolved"
+    refute html =~ ">" <> @hidden <> "<"
+
+    link = [
+      %{
+        "id" => "q",
+        "type" => "paragraph",
+        "content" => [%{"type" => "wikilink", "target" => @hidden}]
+      }
+    ]
+
+    opts = [published_only: true] ++ ctx.scope
+    refute Papers.resolve_wikilinks_in_blocks(link, @ds, opts)[@hidden]
+  end
+
+  test "envelope renders the save-rule title for readers and the column for admins", ctx do
+    assert Content.Envelope.render(ctx.paper)["title"] == "Open heading"
+    assert Content.Envelope.render(ctx.paper, nil, :internal)["title"] == @hidden
+
+    admin = get(ctx.admin.(), ctx.list <> "&filter[title]=" <> @hidden) |> json_response(200)
+    assert [%{"_id" => @slug, "title" => @hidden}] = admin["result"]["documents"]
+  end
+
+  # The documented cost: a rename that only changed the column, with no
+  # content title, cannot be told apart from a stale copy. Readers see the
+  # save-rule title. A rename through the save path stores a content title
+  # and stays visible.
+  test "a column-only rename falls back, a saved rename stays", ctx do
+    stale!(ctx.paper.id, "Harbour almanac")
+    result = get(ctx.reader.(), ctx.list) |> json_response(200)
+    assert [%{"title" => "Open heading"}] = result["result"]["documents"]
+    assert ids(ctx.reader, ctx.list <> "&filter[title]=Harbour%20almanac") == []
+
+    blocks = ctx.paper.content["blocks"]
+
+    {:ok, renamed} =
+      Content.upsert_paper(
+        LabelFixtures.paper_attrs(%{slug: @slug, blocks: blocks, title: "Harbour almanac"})
+      )
+
+    assert renamed.title == "Harbour almanac"
+    result = get(ctx.reader.(), ctx.list) |> json_response(200)
+    assert [%{"title" => "Harbour almanac"}] = result["result"]["documents"]
+    assert ids(ctx.reader, ctx.list <> "&filter[title]=Harbour%20almanac") == [@slug]
+    assert ids(ctx.reader, ctx.search <> "?type=paper&q=Harbour") == [@slug]
+  end
+
+  test "a paper that follows the save rule keeps its title in SQL and the envelope", ctx do
+    stale!(ctx.paper.id, "Open heading")
+    assert ids(ctx.reader, ctx.list <> "&filter[title]=Open%20heading") == [@slug]
+    result = get(ctx.reader.(), ctx.list) |> json_response(200)
+    assert [%{"title" => "Open heading"}] = result["result"]["documents"]
+  end
+end

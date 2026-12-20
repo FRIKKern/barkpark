@@ -1,0 +1,148 @@
+defmodule Barkpark.Content.Papers.StaleTitleAudit do
+  @moduledoc """
+  Read-only census of Paper titles that may hold once-hidden text.
+
+  Before #37319, removing a first heading kept the stored title. If that
+  heading held a hidden bound value, the column kept the value after the
+  last binding was gone. Readers now get the save-rule title instead
+  (`Barkpark.Content.Papers.ReaderTitle.save_title/2`). This census finds
+  the rows the repair in `docs/ops/paper-stale-title-repair.md` would reset.
+
+  It reports counts and row ids only, never titles, slugs or content. All
+  reads run in one `READ ONLY` transaction that is always rolled back.
+
+    * `unbound` - Paper rows without bindings.
+    * `unbound_mismatched` - those whose stored title differs from the save
+      rule. Readers see the save-rule title for all of them.
+    * `bound_mismatched` - rows with bindings whose title differs from the
+      save rule. The reader guard leaves these to the binding checks, so
+      this is the residual: renamed bound Papers, and possibly a stale copy
+      next to a binding that is still visible.
+    * `candidates` and `candidate_ids` - unbound mismatched rows whose title
+      equals the title, or the save-rule title, of a revision of the same
+      Paper that had bindings.
+  """
+
+  import Ecto.Query
+
+  alias Barkpark.Content.{Document, DraftId, Revision}
+  alias Barkpark.Content.Papers.ReaderTitle
+  alias Barkpark.Repo
+
+  @batch_size 200
+
+  @doc "Run the census. Returns counts and candidate row ids."
+  def run do
+    read_only(fn -> census() end)
+  end
+
+  @doc """
+  Run `fun` in a transaction that refuses writes and is always rolled back.
+  A write inside `fun` raises.
+  """
+  def read_only(fun) when is_function(fun, 0) do
+    result =
+      Repo.transaction(
+        fn ->
+          Repo.query!("SET TRANSACTION READ ONLY")
+          Repo.rollback({:read_only, fun.()})
+        end,
+        timeout: :infinity
+      )
+
+    {:error, {:read_only, value}} = result
+    value
+  end
+
+  defp census do
+    query =
+      from(d in Document,
+        where: d.type == "paper",
+        order_by: [asc: d.id],
+        limit: @batch_size,
+        select: %{
+          id: d.id,
+          rev: d.rev,
+          doc_id: d.doc_id,
+          title: d.title,
+          dataset: d.dataset,
+          workspace_id: d.workspace_id,
+          project_id: d.project_id,
+          bound: fragment("bp_document_has_portable_doc_bindings(?)", d.content),
+          content:
+            fragment(
+              "jsonb_build_object('title', ?->'title', 'blocks', ?->'blocks')",
+              d.content,
+              d.content
+            )
+        }
+      )
+
+    acc = %{unbound: 0, unbound_mismatched: 0, bound_mismatched: 0, candidate_ids: []}
+    acc = scan(query, nil, acc)
+    ids = Enum.sort(acc.candidate_ids)
+    Map.merge(acc, %{candidate_ids: ids, candidates: length(ids)})
+  end
+
+  defp scan(query, cursor, acc) do
+    page = if cursor, do: where(query, [d], d.id > ^cursor), else: query
+    rows = Repo.all(page)
+    {bound, unbound} = Enum.split_with(rows, & &1.bound)
+    mismatched = Enum.filter(unbound, &mismatched?/1)
+
+    acc = %{
+      acc
+      | unbound: acc.unbound + length(unbound),
+        unbound_mismatched: acc.unbound_mismatched + length(mismatched),
+        bound_mismatched: acc.bound_mismatched + Enum.count(bound, &mismatched?/1),
+        candidate_ids: candidates(mismatched) ++ acc.candidate_ids
+    }
+
+    if length(rows) == @batch_size,
+      do: scan(query, List.last(rows).id, acc),
+      else: acc
+  end
+
+  defp mismatched?(%{title: title}) when not is_binary(title), do: false
+  defp mismatched?(row), do: not ReaderTitle.saved_title?(row)
+
+  defp candidates([]), do: []
+
+  defp candidates(rows) do
+    slugs = rows |> Enum.map(&DraftId.published_id(&1.doc_id)) |> Enum.uniq()
+
+    titles =
+      from(r in Revision,
+        where: r.type == "paper" and r.doc_id in ^slugs,
+        where: fragment("bp_document_has_portable_doc_bindings(?)", r.content),
+        select: %{
+          doc_id: r.doc_id,
+          dataset: r.dataset,
+          workspace_id: r.workspace_id,
+          project_id: r.project_id,
+          title: r.title,
+          content:
+            fragment(
+              "jsonb_build_object('title', ?->'title', 'blocks', ?->'blocks')",
+              r.content,
+              r.content
+            )
+        }
+      )
+      |> Repo.all()
+      |> Enum.flat_map(fn r ->
+        key = {r.doc_id, r.dataset, r.workspace_id, r.project_id}
+
+        for title <- [r.title, ReaderTitle.save_title(r.content, r.doc_id)],
+            is_binary(title),
+            do: {key, title}
+      end)
+      |> MapSet.new()
+
+    for row <- rows,
+        key =
+          {DraftId.published_id(row.doc_id), row.dataset, row.workspace_id, row.project_id},
+        MapSet.member?(titles, {key, row.title}),
+        do: row.id
+  end
+end

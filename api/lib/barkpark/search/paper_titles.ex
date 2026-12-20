@@ -24,7 +24,8 @@ defmodule Barkpark.Search.PaperTitles do
       case schema(dataset, tenant) do
         %{visibility: "public"} = schema ->
           unrestricted?(schema, CallerContext.anonymous()) and
-            not Repo.exists?(where(papers, ^ReaderTitle.bindings()))
+            not Repo.exists?(where(papers, ^ReaderTitle.bindings())) and
+            elem(ReaderTitle.saved_titles(papers), 1) == 0
 
         _ ->
           not Repo.exists?(papers)
@@ -112,7 +113,8 @@ defmodule Barkpark.Search.PaperTitles do
       Envelope.bound_source_readable?(schema, "title", caller, nil) ->
         bound = where(query, ^ReaderTitle.bindings())
         {keys, partial?} = readable_revisions(bound, schema, caller, perspective, limit)
-        {{:bindings, keys}, partial?}
+        {saved, _stale} = ReaderTitle.saved_titles(query)
+        {{:bindings, keys ++ saved}, partial?}
 
       true ->
         {keys, partial?} = readable_revisions(query, schema, caller, perspective, limit)
@@ -143,11 +145,12 @@ defmodule Barkpark.Search.PaperTitles do
         content:
           fragment(
             """
-            jsonb_build_object('blocks', ?->'blocks', 'body', CASE
+            jsonb_build_object('title', ?->'title', 'blocks', ?->'blocks', 'body', CASE
               WHEN jsonb_typeof(?->'blocks') = 'array' THEN NULL
               WHEN jsonb_typeof(?->'body') IN ('array', 'string') THEN ?->'body'
               ELSE jsonb_build_object('blocks', ?->'body'->'blocks') END)
             """,
+            d.content,
             d.content,
             d.content,
             d.content,

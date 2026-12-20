@@ -85,6 +85,7 @@ defmodule Barkpark.Content.Envelope do
   alias Barkpark.Content
 
   alias Barkpark.Content.{
+    BoundBodyQuery,
     BoundValues,
     CallerContext,
     Forms,
@@ -93,6 +94,7 @@ defmodule Barkpark.Content.Envelope do
     SchemaDefinition
   }
 
+  alias Barkpark.Content.Papers.ReaderTitle
   alias Barkpark.Crypto.FieldCipher
   alias Barkpark.PortableDoc.{FieldVocabulary, Projection}
 
@@ -173,14 +175,14 @@ defmodule Barkpark.Content.Envelope do
           else: promote_paper_blocks(rendered, schema, caller, owner_id)
 
       rendered
-      |> paper_blocks(content, visible, Map.get(doc, :doc_id) || fields["_id"])
+      |> paper_blocks(content, visible, Map.get(doc, :doc_id) || fields["_id"], caller)
       |> paper_tags(content)
     else
       rendered
     end
   end
 
-  defp paper_blocks(rendered, content, visible, slug) do
+  defp paper_blocks(rendered, content, visible, slug, caller) do
     stored = Projection.read_blocks(content)
 
     cond do
@@ -194,12 +196,35 @@ defmodule Barkpark.Content.Envelope do
         |> paper_copies(content["blocks"], visible["blocks"])
 
       Map.has_key?(rendered, "title") ->
-        rendered
+        saved_title(rendered, content, slug, caller)
 
       true ->
         Map.delete(rendered, "preview")
     end
   end
+
+  # A Paper saved before #37319 can keep a title copied from a heading that
+  # was later deleted, including a heading with a hidden bound value. With
+  # the last binding gone, nothing marks that text as hidden. Readers of a
+  # Paper without bindings get the title the save rule derives from the
+  # current content instead. Admins and internal writers keep the stored
+  # column. This also replaces a renamed title that the content does not
+  # carry. Bound Papers keep the binding checks above.
+  defp saved_title(%{"title" => title} = rendered, content, slug, caller)
+       when is_binary(title) do
+    saved = ReaderTitle.save_title(content, slug)
+
+    if BoundBodyQuery.privileged?(caller) or is_nil(saved) or title === saved or
+         ReaderTitle.bindings?(content) do
+      rendered
+    else
+      rendered
+      |> Map.put("title", saved)
+      |> drop_in(~w(preview title))
+    end
+  end
+
+  defp saved_title(rendered, _content, _slug, _caller), do: rendered
 
   # BoundValues rebuilt the HTML and preview description when only bindings
   # changed. A separate body, title and image alt may still copy pinned text.

@@ -6,13 +6,14 @@ defmodule Barkpark.Content.Papers.ReaderTitle do
 
   import Ecto.Query
 
-  alias Barkpark.Content.{BoundBodyQuery, BoundValues, Document, Envelope, Query}
+  alias Barkpark.Content.{BoundBodyQuery, BoundValues, Document, DraftId, Envelope, Query}
   alias Barkpark.Content.Papers.BlockOps
   alias Barkpark.Content.WriteScope
   alias Barkpark.PortableDoc.Projection
   alias Barkpark.Repo
 
   @batch_size 100
+  @scan_size 500
 
   def policy(type, dataset, opts) do
     caller = BoundBodyQuery.caller(opts[:caller_context])
@@ -51,7 +52,9 @@ defmodule Barkpark.Content.Papers.ReaderTitle do
         :private
 
       true ->
-        {:bindings, readable_bindings(dataset, opts, schema, caller, perspective)}
+        bound = readable_bindings(dataset, opts, schema, caller, perspective)
+        {saved, _stale} = saved_titles(Query.scope_as_id_read(Document, dataset, opts))
+        {:bindings, bound ++ saved}
     end
   end
 
@@ -82,11 +85,12 @@ defmodule Barkpark.Content.Papers.ReaderTitle do
         content:
           fragment(
             """
-            jsonb_build_object('blocks', CASE
+            jsonb_build_object('title', ?->'title', 'blocks', CASE
               WHEN jsonb_typeof(?->'blocks') = 'array' THEN ?->'blocks'
               WHEN jsonb_typeof(?->'body') = 'array' THEN ?->'body'
               ELSE ?->'body'->'blocks' END)
             """,
+            d.content,
             d.content,
             d.content,
             d.content,
@@ -97,6 +101,83 @@ defmodule Barkpark.Content.Papers.ReaderTitle do
 
     collect_readable(query, schema, caller, perspective, nil, [])
   end
+
+  @doc """
+  The title a write stores for this content and document id
+  (`BlockOps.paper_title/2`). Drafts use the published slug.
+  """
+  def save_title(content, doc_id) when is_binary(doc_id) do
+    content = if is_map(content), do: content, else: %{}
+    BlockOps.paper_title(content, DraftId.published_id(doc_id))
+  end
+
+  def save_title(_content, _doc_id), do: nil
+
+  @doc """
+  Papers saved before #37319 can keep a title copied from a heading that
+  was later deleted, including a heading with a hidden bound value. Once
+  the last binding is gone, nothing marks that text as hidden.
+
+  Scan Papers without bindings and return `{keys, stale}`: the row and
+  revision keys whose stored title still follows the save rule, and how
+  many rows do not. A row edited after the scan has a new revision, so it
+  stays hidden until the next scan. Rows whose stored title equals their
+  string content title are left to `hidden_row/2`, which allows them in SQL.
+  """
+  def saved_titles(base) do
+    base
+    |> exclude(:select)
+    |> exclude(:order_by)
+    |> where([d], d.type == "paper")
+    |> where(^dynamic([d], not (^bindings())))
+    |> where(^dynamic([d], not (^content_title())))
+    |> order_by([d], asc: d.id)
+    |> limit(@scan_size)
+    |> select([d], %{
+      id: d.id,
+      rev: d.rev,
+      doc_id: d.doc_id,
+      title: d.title,
+      # The save rule reads only the content title and heading blocks.
+      content:
+        fragment(
+          """
+          jsonb_build_object('title', ?->'title', 'blocks', CASE
+            WHEN jsonb_typeof(?->'blocks') = 'array' THEN coalesce((
+              SELECT jsonb_agg(block.value ORDER BY block.position)
+              FROM jsonb_array_elements(?->'blocks') WITH ORDINALITY AS block(value, position)
+              WHERE block.value->>'type' = 'heading'), '[]'::jsonb)
+            END)
+          """,
+          d.content,
+          d.content,
+          d.content
+        )
+    })
+    |> collect_saved(nil, {[], 0})
+  end
+
+  defp collect_saved(query, cursor, acc) do
+    page = if cursor, do: where(query, [d], d.id > ^cursor), else: query
+    rows = Repo.all(page)
+
+    acc =
+      Enum.reduce(rows, acc, fn row, {keys, stale} ->
+        if is_binary(row.rev) and saved_title?(row),
+          do: {[row.id <> ":" <> row.rev | keys], stale},
+          else: {keys, stale + 1}
+      end)
+
+    if length(rows) == @scan_size,
+      do: collect_saved(query, List.last(rows).id, acc),
+      else: acc
+  end
+
+  @doc "Whether a Paper's stored title is the title its save rule derives."
+  def saved_title?(%{title: title, content: content, doc_id: doc_id}) when is_binary(title),
+    do: title === save_title(content, doc_id)
+
+  def saved_title?(_), do: false
 
   defp collect_readable(query, schema, caller, perspective, cursor, acc) do
     page = if cursor, do: where(query, [d], d.id > ^cursor), else: query
@@ -188,13 +269,18 @@ defmodule Barkpark.Content.Papers.ReaderTitle do
   def allowed({mode, keys}) when mode in [:bindings, :projected], do: keys
   def allowed(_), do: []
 
+  # A Paper without bindings shows its title in SQL only when the column
+  # equals its string content title, which the save rule prefers. Any other
+  # unbound row needs a key from `saved_titles/1`, as bound rows do.
   defmacro hidden_row(row, policy) do
     quote do
       fragment(
         """
         CASE WHEN ? IS DISTINCT FROM 'paper' OR ? THEN false
              WHEN ? THEN true
-             WHEN ? AND NOT bp_document_has_portable_doc_bindings(?) THEN false
+             WHEN ? AND NOT bp_document_has_portable_doc_bindings(?)
+                  AND jsonb_typeof(?->'title') = 'string' AND ?->>'title' <> ''
+                  AND ?->>'title' = ? THEN false
              ELSE NOT coalesce((?::text || ':' || ?) = ANY(?::text[]), false)
         END
         """,
@@ -203,6 +289,10 @@ defmodule Barkpark.Content.Papers.ReaderTitle do
         ^(unquote(policy) in [:private, :restricted_blocks]),
         ^match?({:bindings, _}, unquote(policy)),
         unquote(row).content,
+        unquote(row).content,
+        unquote(row).content,
+        unquote(row).content,
+        unquote(row).title,
         unquote(row).id,
         unquote(row).rev,
         type(^Barkpark.Content.Papers.ReaderTitle.allowed(unquote(policy)), {:array, :string})
@@ -213,4 +303,40 @@ defmodule Barkpark.Content.Papers.ReaderTitle do
   def hidden(policy), do: dynamic([d], hidden_row(d, policy))
 
   def bindings, do: dynamic([d], fragment("bp_document_has_portable_doc_bindings(?)", d.content))
+
+  @doc """
+  Whether stored Paper content has a binding. Mirrors the SQL function
+  `bp_document_has_portable_doc_bindings/1`: a `valueref` node or mark, or a
+  block with a non-empty `fieldName`, at any depth of the block tree.
+  """
+  def bindings?(content) when is_map(content) do
+    body = content["body"]
+
+    binding?(content["blocks"]) or (is_map(body) and binding?(body["blocks"])) or
+      (is_list(body) and binding?(body))
+  end
+
+  def bindings?(_content), do: false
+
+  defp binding?(%{} = node) do
+    node["type"] == "valueref" or
+      (is_binary(node["fieldName"]) and node["fieldName"] != "") or
+      Enum.any?(node, fn {_key, value} -> binding?(value) end)
+  end
+
+  defp binding?(nodes) when is_list(nodes), do: Enum.any?(nodes, &binding?/1)
+  defp binding?(_node), do: false
+
+  defp content_title do
+    dynamic(
+      [d],
+      fragment(
+        "coalesce(jsonb_typeof(?->'title') = 'string' AND ?->>'title' <> '' AND ?->>'title' = ?, false)",
+        d.content,
+        d.content,
+        d.content,
+        d.title
+      )
+    )
+  end
 end
