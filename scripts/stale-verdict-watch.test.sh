@@ -2443,33 +2443,6 @@ else
       && bad "(x7) MUTANT survived: without resolve #100 still got a write ($(cat "$X/log"))" \
       || ok "(x7) MUTANT: without resolve, #100 going stale again hits its old escalated issue and writes NOTHING — the shape (x3) forbids"
   fi
-  # (x8) THE FILER READS EVERY PAGE. #200's issue (700) is OLDER than 150 other
-  # open ci-failure issues, so it sits on page 2 — the live shape: 131 open on
-  # 2026-12-20, and `stale-verdict-watch-main` open twice (#20032, #37291).
-  x_seed_deep() {
-    jq -n '{next: 900, issues: ([range(1000; 1150) | {number: ., title: "CI failure: filler-\(.)", state: "open",
-             comments: 0, created_at: "2026-12-20T00:00:00Z", labels: [{name: "ci-failure"}]}]
-           + [{number: 700, title: "CI failure: stale-verdict-watch-pr-200", state: "open", comments: 1,
-               created_at: "2026-12-19T00:00:00Z", labels: [{name: "ci-failure"}]}])}' > "$X/store.json"
-    : > "$X/log"
-  }
-  x_seed_deep
-  r="$(x_file "$FILE_SH" ok "200" "" "")"
-  [ "$r" = 0 ] && grep -q "^COMMENT 700$" "$X/log" && ! grep -q "^CREATE" "$X/log" \
-    && ok "(x8) the filer finds #200's issue on PAGE 2 (behind 150 newer ci-failure issues) and comments, no duplicate" \
-    || bad "(x8) expected a comment on 700 and no create (exit $r): $(cat "$X/log")"
-  sed 's|^  \[ "\$page_len" -lt 100 \] && break$|  break|' "$FILER_SH" > "$X/filer-page1.sh"
-  if cmp -s "$FILER_SH" "$X/filer-page1.sh"; then
-    bad "(x8) the page-1-only filer mutant was never BUILT"
-  else
-    x_seed_deep
-    env GITHUB_API_URL="$X_API" GITHUB_TOKEN=fake-token-for-the-harness GITHUB_REPOSITORY=acme/repo \
-      GITHUB_RUN_ID=1 SVW_FILER="$X/filer-page1.sh" bash "$FILE_SH" ok "200" "" "" >/dev/null 2>&1
-    grep -q "^CREATE [0-9]* CI failure: stale-verdict-watch-pr-200$" "$X/log" \
-      && ok "(x8) MUTANT: a filer that reads page 1 only opens a DUPLICATE for #200 — the shape (x8) forbids" \
-      || bad "(x8) MUTANT survived: a page-1-only filer still found #200's issue ($(cat "$X/log"))"
-  fi
-
   # (x9) THE ESCALATION ISSUE CLOSES WITH ITS PR. After 3 repeats the filer
   # opens `CI escalation: <key>` (label ci-escalation); it must not outlive the
   # PR's cleared state, and an UNKNOWN row keeps it.

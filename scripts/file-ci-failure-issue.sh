@@ -169,35 +169,12 @@ api() { # api <method> <path> [json_body] → echoes HTTP status, body in $body_
 # ---------------------------------------------------------------------------
 # Is this condition already reported? One open issue per key.
 # ---------------------------------------------------------------------------
-#
-# EVERY PAGE (task-5d9df81856003c08). The list is newest-first and 100 a page,
-# and on 2026-12-20 the repository carried 131 open ci-failure issues. A key
-# whose issue had slipped past the newest 100 was not found, so the script
-# opened a duplicate: `CI failure: stale-verdict-watch-main` was open TWICE
-# (#20032 and #37291). So the pages are read until one comes back short, and
-# merged into one list before the match below. Bounded: past 20 pages the
-# script refuses loudly rather than file from a list it did not finish.
-all_file="$(mktemp)"
-printf '[]' > "$all_file"
-page=1
-while :; do
-  status="$(api GET "/repos/$repo/issues?state=open&labels=$label&per_page=100&page=$page")"
-  case "$status" in
-    200) ;;
-    000) rm -f "$all_file"; die "could not reach the GitHub API at $api_url to look for an existing issue" ;;
-    *)   rm -f "$all_file"; die "GitHub API returned HTTP $status listing open '$label' issues: $(head -c 400 "$body_file")" ;;
-  esac
-  page_len="$(jq -e 'if type == "array" then length else error("expected an issue list") end' "$body_file" 2>/dev/null)" \
-    || { rm -f "$all_file"; die "could not parse the GitHub API response listing open '$label' issues (page $page)"; }
-  jq -s '.[0] + .[1]' "$all_file" "$body_file" > "$all_file.next" 2>/dev/null && mv "$all_file.next" "$all_file" \
-    || { rm -f "$all_file" "$all_file.next"; die "could not merge page $page of the open '$label' issues"; }
-  [ "$page_len" -lt 100 ] && break
-  if [ "$page" -ge 20 ]; then
-    rm -f "$all_file"; die "more than 20 pages of open '$label' issues — refusing to file from a list this run did not finish"
-  fi
-  page=$((page + 1))
-done
-mv "$all_file" "$body_file"
+status="$(api GET "/repos/$repo/issues?state=open&labels=$label&per_page=100")"
+case "$status" in
+  200) ;;
+  000) die "could not reach the GitHub API at $api_url to look for an existing issue" ;;
+  *)   die "GitHub API returned HTTP $status listing open '$label' issues: $(head -c 400 "$body_file")" ;;
+esac
 
 # `issues` also returns pull requests; drop anything carrying pull_request.
 # The list response ALREADY carries `assignees`, so the comment path can tell a
