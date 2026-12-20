@@ -3,15 +3,13 @@
 
 **Status** — Proposed for one Core implementation PR.
 
-Store edits by block ID as soon as the author types. Views can come and go without taking drafts with them.
-
-Edit B, accept the server's A and run every timer. Only B's edit may leave the canvas. A and any inserted block must keep their server values.
+Keep one draft per block across view changes. Edit B, accept server A and run all timers. Only B may emit.
 
 ## What happens on main
 
 [barkpark main at dc5a02a379](https://github.com/FRIKKern/barkpark/tree/dc5a02a379fd7d1866e40f0664a199c351186c8f). File names are relative to [the canvas](../../api/assets/paper-editor/src/canvas/). `hooks` means [the LiveView Studio bridge](../../api/priv/static/assets/bp-paper-editor-hooks.js) and `contract` means [EMBED-CONTRACT.md](../../api/assets/paper-editor/EMBED-CONTRACT.md).
 
-### Where the words wait
+### Where input waits
 
 | Owner today | What it holds and how it commits | Main file and lines |
 | --- | --- | --- |
@@ -29,86 +27,104 @@ Dialog input joins autosave only on Save (`inline-object-dialog.js:245–250,283
 
 ### How the boundaries disagree
 
-- **Probe and flush.** `hasPendingChanges()` forces PM observation and checks source, note, timers, IME and outstanding saves. It misses most private drafts, as do recovery and rebase (`canvas-methods-host-api.js:345–405`, `canvas-ops.js:361–376`). `flushPendingChanges()` and `pagehide` broadcast `bp-flush-node`, drain DOM typing and try to emit (`canvas-mount.js:77–80`, `canvas-ops.js:64–90`, contract lines 302, 375–393).
-- **Replacement.** Idle apply flushes nodes before probing. Ordinary apply reads PM typing, matches echoes and applies, queues or merges. Blur and IME end retry next task. No-op debounce, ack and source exit also retry. Guards and live merge miss blurred timers. Stable order still permits view reuse. Reorder may rebuild PM (`canvas-server.js:42–64,68–180,290–362,376–442,589–635`). Assigning `blocks` resets the run. Disconnect destroys PM and timers after a microtask for reparenting (`canvas-lifecycle.js:181–198,242–248,279–306,324–355`).
-- **LiveView Studio.** Input pins a dirty source and revision. Exit checks source versions and probes. Drain sends `bp-flush-pending` and awaits replies. Runs retain ops, promises and retry IDs until settlement or teardown. The coordinator serializes mutations, quarantines echoes and selects a conflict source. Recovery reads the canvas snapshot (hooks lines 1005–1022, 1305–1382, 1465–1500, 1572–1643, 2265–2298, 2813–2834, 3214–3216, 3830–3837, 4199–4236, 4311–4327, 4610–4624). Fallback forms, native fields and inner forms debounce independently (2930–2948, 4757–4779, 5372–5392).
-- **Use latest.** The click removes mutations for the chosen source, but calls `echo.apply("external-resync")` **before** comparing the source in the loop over runs. Each canvas then clears the debounce, baseline, in-flight batch, receipts and queued authority and installs the entire snapshot. Its private timers may still fire (hooks lines 2381, 2512–2544, 2583–2603, 4352–4379, `index.js:233–235`, `canvas-methods-host-api.js:408–426`). The same method handles terminal reload, a lifecycle halt and a retained overlap. The discarded-result callback also clears the entire run queue (hooks lines 3451–3463, 4061–4089, 4112–4122).
-- **HTTP embed.** The recipe retries identical ops on 412 up to three times with the returned revision, releases other failures and reads back before ack (contract lines 590–614, 630–657). Its test covers disjoint paragraphs only (`../__canvas_http_host.test.mjs:111–145`).
+- **Probe and flush.** `hasPendingChanges()` forces PM observation. It checks source, note, canvas timers, IME and saves but misses most private drafts, as do recovery and rebase (`canvas-methods-host-api.js:345–405`, `canvas-ops.js:361–376`). Host flush and `pagehide` broadcast `bp-flush-node`, drain DOM typing and try to emit (`canvas-mount.js:77–80`, `canvas-ops.js:64–90`, contract 302, 375–393).
+- **Replacement.** Idle apply flushes nodes first. Ordinary apply reads PM, then matches echoes, applies, queues or merges. Blur, IME end, no-op, ack and source exit retry. Guards miss blurred timers. Reorder can rebuild PM (`canvas-server.js:42–64,68–180,290–362,376–442,589–635`). Disconnect tears down after a microtask (`canvas-lifecycle.js:181–198,242–248,279–306`).
+- **LiveView Studio.** Input pins source and revision. Exit checks versions and probes, sends `bp-flush-pending` and awaits replies. Runs retain ops, promises and retry IDs. The coordinator serializes writes, quarantines echoes and selects a conflict source. Recovery reads canvas snapshots (hooks 1005–1022,1305–1382,1465–1500,1572–1643,2265–2298,2813–2834,3214–3216,3830–3837,4199–4236,4311–4327,4610–4624). Fallback forms, native fields and inner forms debounce separately (2930–2948,4757–4779,5372–5392).
+- **Conflict.** Keep mine rekeys the queue head at `currentRev`. Use latest removes chosen-source mutations but calls `echo.apply("external-resync")` before checking source. Every canvas resets debounce, baseline, batch, receipts and queued authority. Private timers survive (hooks 2381,2490–2544,2583–2603,4352–4379, `index.js:233–235`, `canvas-methods-host-api.js:408–426`). Terminal reload, halt and retained overlap share this resolver. Discard clears the run FIFO (hooks 3451–3463,4061–4089,4112–4122).
+- **HTTP.** Up to three identical resends on 412, readback before ack, release on refusal (contract 590–614,630–657). Only disjoint paragraphs tested (`../__canvas_http_host.test.mjs:111–145`).
+- **Read-only.** `editable="false"` calls `setEditable` without draining. Host flush returns false and scheduling stops, yet an armed debounce or ack can still emit (`canvas-lifecycle.js:174–178`, `canvas-ops.js:64–65,92–122,138–140,427–431`, contract 163).
 
-### Why the fixes kept moving the loss
+### Failure history
 
-[#37280](https://github.com/FRIKKern/barkpark/pull/37280) addressed queued removal before code committed. Flushing on probe parsed untouched TOCs and saved stale focused labels. A field paint guard let Local overwrite accepted Remote. Blanket cancellation lost another canvas’s draft. Narrow cancellation left a timer targeting a reused `new-field` control. The [R5 split into #37286](https://github.com/FRIKKern/barkpark/pull/37286) kept replacement protection and withdrew conflict changes.
+[#37280](https://github.com/FRIKKern/barkpark/pull/37280) tackled removal before commit. Probing by flushing parsed untouched TOCs and saved stale labels. Guarding field paint replayed Local over accepted Remote. Blanket cancellation lost another canvas’s draft. Narrow cancellation let a timer write to `new-field`. [#37286](https://github.com/FRIKKern/barkpark/pull/37286) split off replacement protection.
 
-[#37287](https://github.com/FRIKKern/barkpark/pull/37287) now cancels only reviewed code IDs. Its earlier reuse fix lost typing when PM assigned the first ID (`canvas-document.js:111–141`, `canvas-server.js:230–274`). Three defects remain on main.
+[#37287](https://github.com/FRIKKern/barkpark/pull/37287) narrowed cancellation to reviewed code IDs after reuse handling lost first-ID typing (`canvas-document.js:111–141`, `canvas-server.js:230–274`). Three defects remain on main.
 
-1. In `[B,A] → [new,B,A′]`, editing B's language arms the shared timer. Paint keeps B's body but replaces the language. The timer writes B's stale text to `new`. Even targeting B requires fresh text because the codec always includes `value` (`run-ops.js:526–558`, `run-scalar-codecs.js:309–330`).
-2. In `[A,C,B] → [A′,B′]`, B survives but its view is destroyed. Cancellation loses B without a reuse callback.
-3. At 301 ms B's text has reached PM. Another run's resync cancels the canvas timer and replaces PM before dispatch.
+1. `[B,A] → [new,B,A′]` reuses B for new. Paint preserves timed text but replaces language. A language-only edit sends stale B text to new. Even targeting B needs fresh text because the codec includes `value` (`run-ops.js:526–558`, `run-scalar-codecs.js:309–330`).
+2. `[A,C,B] → [A′,B′]` destroys B’s view and timer although B survives.
+3. At 301 ms another run’s resync replaces PM and cancels B’s canvas timer before dispatch.
 
 ## Decision
 
-### One owner from input through settlement
+### Scope and reset
 
-Give each canvas session one `pending-input.js` map keyed by **block ID**, scoped to document and field/container. On repartition transfer entries once by verified document and ID before detach, or retain the old session for recovery. Never infer identity from a run ordinal.
+One `pending-input.js` map per canvas session, keyed by **block ID**. Core creates an opaque seed generation even without host identity. Bind each generation to one host destination. Only the host knows that key (contract 584–598,834–839).
 
-Entries hold kind, authored base and revision, raw and normalized dirty paths, generation and held remote values. Record rich edits as immutable PM node references and insert, move or remove intent. Track child ID/path and enclosing wire ID. Pin unkeyed array members to the parent version. Never replay them by index after reorder. A run index orders entries and tracks the generations in flight.
+| Host | Destination for saves and recovery |
+| --- | --- |
+| LiveView Studio and Reader edit | Root `data-paper-doc-key` plus container and field, with source per run (hooks 1021,3202–3214,3735–3745). |
+| HTTP | Scope, dataset, type, ID and optional field from the ops route. |
+| Barkdown | Connection identity, mounted source and path (`paper.js` at `91fbcd64`, 40–41,56,363–371). |
+| Barkever | Replica and `note.id`, body (`BodyCanvas.tsx` at `3b86195a`, 40,77–86). |
+| React Studio | Existing `keptKey` with scope, editor, type, ID and field (see below, 254–257). |
+| Anonymous embed | Fresh generation per seed, no transfer. Web uses only the single-block editor. |
 
-- **Capture.** Views read the map and write changed paths synchronously using ID and binding generation. Compare raw text to the original display before lossy parsing. Record local PM transactions, never paint or ID stamps. One trailing 300 ms scheduler batches edits. Earlier projection for caret or history leaves ownership and deadline intact.
-- **Identity.** Normalize copies first. Give each new block a unique provisional ID in transaction-mapped state at insertion. Atomically transfer its entry, order and generation on the matching wire ID stamp. Never key by null or transfer between real IDs. Hold ambiguous mappings.
-- **Projection.** Overlay entries on the baseline, applying all changed paths together. Reuse converters and `runToOps`, excluding dirty IDs from the unchanged-node cache. Flush, recovery, rebase, paint and replacement share this projection. Frozen requests remain immutable.
-- **Merge.** Compare base, local and remote per path. Combine B's language with the incoming B body before encoding. For divergent paths, deletion or type change, preserve local intent on its authored base. Emit with `conflictBlocks` for host review before posting. Detect missing targets explicitly (`run-diff-utils.js:7–23` skips them). Never reinsert automatically.
+`blocks =` stashes before mount. After mount it **resets**, even for equal IDs (contract 174, `canvas-lifecycle.js:324–355`). Drain or capture recovery under the old destination **before** switching listeners or assigning. Fence old callbacks, detach old entries, drop active transport and seed an empty map and fresh baseline outside history. If undrained, park old entries on the element, list their seed handles via `pendingInputScope()` and expose only by explicit `recoverySnapshot({ seed })`. Never paint or flush them into the new destination. Require recovery handoff before teardown. Keep sequences unique across resets. Use `applyServerBlocks` for same-session updates. Transfer entries on repartition only by verified destination and ID, never run order.
+
+### One owner
+
+Entries hold kind, authored base/revision, raw and normalized dirty paths, generation and held remote values. Track immutable PM nodes, structural intent, child path and wire parent. Bind unkeyed members to parent version. Never replay by index after reorder.
+
+- **Capture.** Views read and synchronously write changed paths by ID and binding generation. Check raw equality before lossy parsing. Record author transactions only. One trailing 300 ms scheduler survives early projection for history or caret.
+- **Identity.** Normalize copies. Assign unique provisional IDs at insertion in transaction-mapped state. Transfer entry, order and generation only on matching first stamp. Hold ambiguous mappings. Never key by null.
+- **Projection.** Overlay dirty paths together. Share converters and `runToOps` across flush, recovery, paint, rebase and replacement. Bypass unchanged-node cache for dirty IDs. Freeze requests.
+- **Merge.** Compare base/local/remote per path. Combine edited language with fresh body. On divergence, deletion or type change emit on authored base with `conflictBlocks` for conflict-aware hosts. HTTP retains its retry policy. Detect missing targets (`run-diff-utils.js:7–23` skips them). Never auto-insert.
 
 ### Invariants
 
-**Pending** means a net, committed, serializable edit due to the host. Invalid input, IME candidates, unresolved IDs and uploads are **held**. **Sent** covers emitted generations. Released refusals are **retained**. New edits compare against the sent after-state when present, otherwise the authored base.
+**Pending** means committed, serializable net input. **Held** covers invalid input, IME candidates, unresolved IDs and uploads. **Sent** generations await settlement. Released refusals are **retained**. Compare new edits against sent after-state or authored base.
 
 | Rule | Observable assertion |
 | --- | --- |
-| I1 · Delivery | For every pending edit at flush, `bp-canvas-ops` contains ≥1 operation covering its ID and latest value. With a batch outstanding, record the obligation and dispatch on release without another keystroke. Coalescing, explicit discard or a proven net revert can supersede it. A host handoff does not guarantee network delivery. |
-| I2 · Identity | Every operation targets its originating ID, the mapped first ID or the verified enclosing block and child path. Check `op.id` or inserted `op.block.id`. A move or insert anchor is never the edit target. |
-| I3 · Scope | Only an explicit author choice can discard input, exactly for the reviewed IDs in that document and source through the choice generation. Every other entry survives. Ack, revert and transfer to recovery require evidence of settlement, equality or successful capture respectively. |
-| I4 · Pure probe | Repeating `hasPendingChanges()` leaves DOM, PM, history, focus, observer records, timers, queues and event counts unchanged. It reports pending, held, unread and sent work. A queued remote alone is clean. |
-| I5 · Accepted value | After acceptance, no older timer, blur, observer, queued diff, retry, acknowledgement or echo can write or repaint over the chosen value. Only a new author action may edit it. |
-| I6 · Fidelity | Clean, focus-only and reverted paths generate no change. Folding emitted ops onto their declared base reconstructs the intended edits without changing untouched data. Repeated flush emits nothing new. |
-| I7 · Settlement | At most one batch awaits acknowledgement per canvas. Only its matching receipt settles its covered generations. Newer edits and held input stay recoverable and block unsafe replacement or exit. |
+| I1 · Delivery | Flush gives ≥1 `bp-canvas-ops` op per pending ID covering its latest edits. While read-only or behind a batch, keep the obligation and dispatch automatically when both gates open. Only coalescing, true revert or explicit discard supersedes it. Delivery ends at host handoff. |
+| I2 · Identity | Within the same seed, `op.id` or `op.block.id` targets only the authored ID, verified first stamp or enclosing block with correct child path. Never target an anchor. |
+| I3 · Scope | Discard only on explicit author choice for exactly the reviewed IDs, source and session through the choice generation. Ack, revert and recovery transfer require matching receipt, equality or confirmed capture. |
+| I4 · Pure probe | `hasPendingChanges()` reports pending, held, unread and sent work. Repetition leaves DOM, PM, history, focus, observers, timers, queues and events unchanged. Queued remote alone is clean. |
+| I5 · Accepted value | No older callback, retry, ack or echo can overwrite or repaint the chosen server value. Conversely a superseded remote cannot replace chosen Local. New author edits remain valid. |
+| I6 · Fidelity | Clean, focus-only and reverted paths emit nothing. Folding ops on their base reconstructs edits, preserving untouched data. Repeat flush adds nothing. |
+| I7 · Settlement | One batch at most awaits ack per canvas. Only its receipt settles covered generations. Newer edits and held input stay recoverable and block unsafe exit or replacement. |
 
 ### Transitions and ordering
 
-**Capture** ingests unread DOM changes and snapshots entries without dispatch. **Flush** also projects, diffs, checks coverage and dispatches.
+**Capture** reads outstanding input without sending. **Flush** adds projection, diff, coverage checks and dispatch.
 
 | Event | Transition, in order |
 | --- | --- |
-| Input, change, undo or redo | Capture by bound ID, increment generation, coalesce paths and arm the scheduler. A true revert removes only that path. Settle the matching dirty token via `bp-noop` only when no work remains. |
-| Rich DOM input, blur, Enter or node flush | Mark unread on native input. At blur capture PM typing outside composition, including same-task DOM mutations without an input event. Project dirty paths together before any queued release. Keep `bp-flush-node` as a projection-only compatibility event. Never parse a clean control. |
-| Probe | Read entries and unread flags. Before observer delivery, compare rich DOM with the last rendered projection without draining the observer. Exclude atom controls and decorations. |
-| Composition or source | Hold the candidate, flush separable committed edits, then capture once after composition settles. Flush before source entry. Keep unparsed Markdown as a held run input in the session, block replacement and realign to IDs on commit. Respect `flushKeepsSource`, locked content and sentinel refusal. |
-| `update()`, same ID | Overlay dirty paths on fresh clean attributes. Preserve caret. A kind mismatch requires revalidation before projection. |
-| First ID / different ID / destroy | Transfer only on a proven stamp. Otherwise detach the old binding, invalidate its callbacks and paint the new ID from its own entry. Destroy detaches only. Neither lifecycle callback dispatches or drops edits. |
-| Timer, host flush or `pagehide` | Capture, project and diff against the pinned base. Validate target coverage before consuming work. Freeze generations and sequence **before** synchronous dispatch. Return true only for a nonempty batch. Queue newer work behind the sent batch. Without acknowledgements, dispatch settles only the emitted generations. Pagehide does not wait. View/navigation waits for all replies and probes again. |
-| Ordinary server apply, queued release or mounted `blocks` assignment | Reject stale authority, capture again, then reconcile. Flush threatened pending edits on their authored base before destructive replacement. Keep overlapping local entries visible and hold the remote. Merge safe siblings under `liveRemote`, otherwise defer while busy. Retry on release, rechecking current entries. Seed directly only at initialization. |
-| `applyServerBlocksIfIdle` | Capture without sending. Return false without queuing or advancing revision if blocked. Otherwise install synchronously and return true. |
-| All-run resync | Validate document and revision. Route by source **before** applying. Give other runs ordinary apply with no discard rights. Preserve each authored revision until a safe rebase or save. |
-| Use latest, including retained overlap and terminal reload | Freeze dispatch, capture, validate the decision, invalidate selected generations, discard only those, install the selected server values and reproject survivors. Repaint even if PM attributes already match. Advance the confirmed base, resume and flush survivors. Hold reload while any sibling still needs a decision. |
-| Echo, ack, retry or halt | Correlate by request and sequence. An exact stale echo can close a receipt only. Advance the host base before `acknowledgeOps` releases newer edits. Failed ack retains the same request. `discardInflightOps` releases transport only. Keep refused content for fresh diff on retry or edit. A halt grants no discard rights. |
-| Actual unmount | Drain before removing listeners or hand off the exact snapshot to recovery. Block voluntary exit if neither succeeds. Reparenting keeps the session. An abrupt browser kill has no delivery guarantee. |
+| Input, change, undo or redo | Capture by bound ID. Increment generation, coalesce paths and schedule. A revert removes only that path. Send matching `bp-noop` only when clean. Keep paint and acceptance outside undo. |
+| DOM input, blur, Enter or node flush | Mark unread on input. Capture even same-task PM mutations on blur outside composition. Project before queued release. `bp-flush-node` projects only, never parses clean controls. |
+| Probe | Read entries and flags. Compare rich DOM to last paint without draining observers. Exclude atom controls and decorations. |
+| Composition or source | Hold candidates, flush separable edits, capture once settled. Flush before source entry. Hold raw Markdown per run until commit, blocking replacement. Realign IDs. Respect `flushKeepsSource`, locks and sentinels. |
+| Same-ID `update()` | Revalidate kind, overlay dirty paths on fresh attributes, preserve caret. |
+| First ID / different ID / destroy | Transfer on proven stamp only. Otherwise detach, invalidate callbacks and paint from the new ID’s entry. Destroy only detaches. Never send or discard. |
+| Timer, host flush or `pagehide` | Capture and diff on pinned base. Freeze generations and sequence before synchronous dispatch. Return true only for emission. Without ack mode, dispatch settles emitted generations. Pagehide cannot wait. Navigation awaits replies and probes again. |
+| `editable` → false → true | For planned locks, flush and await first. On revocation close dispatch immediately, capture, cancel timers, preserve pending and accept existing receipts only. Flush returns false, probe stays true for pending. On re-enable revalidate session and flush automatically (I1). |
+| `blocks =` | Reset generation as above. Reject old callbacks including late acks. |
+| Ordinary apply or queued release | Reject stale authority, recapture, reconcile. Flush threatened edits before replacement. Keep overlaps visible and hold remote. Merge safe siblings under `liveRemote`, else defer while busy. Recheck on release. |
+| `applyServerBlocksIfIdle` | Capture without sending. If blocked return false without queue or revision change. Else install synchronously and return true. |
+| All-run resync | Validate destination and revision, route by source first. Ordinary apply elsewhere, preserving authored revision until safe rebase or save. |
+| Use latest, retained overlap or terminal reload | Freeze, capture, validate choice, invalidate selected generations, discard those only, install and repaint even equal PM attrs. Advance base, reproject and flush survivors. Delay reload for unresolved siblings. |
+| Keep mine | Validate reviewed head and revision. Retire held Remote for chosen paths from paint but keep it for rebase. Promote retained Local to pending or rekey the refused head in place, never both. Retry reviewed intent once at `currentRev` with fresh request ID. Preserve newer edits behind it. Matching success settles only that generation. Renew review on another conflict. |
+| Echo, ack, retry or halt | Match request and sequence. Exact stale echo closes receipt only. Advance host base before ack. Failed ack keeps request. `discardInflightOps` releases transport only. Retain for retry or next edit. Halt grants no discard. |
+| Unmount | Drain before detaching listeners or transfer snapshot to recovery. Otherwise block voluntary exit. Reparenting preserves session. Abrupt kill has no delivery guarantee. |
 
 ### What a choice authorizes
 
-At review opening, record document, source, revision and the affected IDs from the rejected ops or, before a batch exists, from a read-only `pendingInputScope()` snapshot of IDs and generations. Show which blocks will be replaced, including edits to those same IDs through the click. At click, capture a generation token for those IDs. Never expand the set to later siblings. Revalidate after every asynchronous read. An unknown write outcome, changed authority, ambiguous structural dependency or newer selected generation stops replacement for renewed review.
+Record destination, source, revision and reviewed IDs from refused ops or read-only `pendingInputScope()` before emission. Show the scope including edits to listed IDs through click. At click capture and take `pendingInputScope()`’s seed-bound token for those IDs and generations. Never add later siblings. Recheck after awaits. Unknown outcomes, changed authority, ambiguous dependencies or newer selected edits require renewed review.
 
-Pass `resolveConflictWithServerBlocks(blocks, { discardIds, token })` only to the chosen canvas. Missing or empty IDs and stale tokens authorize no discard. Ordinary resync uses `applyServerBlocks`. Return whether the scoped install succeeded. Prepare the entire projection before invalidating any state. If installation fails, restore the captured state and keep review open. Fence stale callbacks by session, binding and generation, including queued server releases. Retire only definitively refused or unsent requests. For a mixed refused batch, rebuild surviving intent from the map under a fresh request ID. Never edit an outstanding request or clear the entire FIFO. Keep the exit guard dirty until survivors settle.
+Add `resolveConflictWithServerBlocksV2(blocks, { discardIds, token })` for the chosen canvas only. Return false without mutation for empty/missing IDs, missing or stale tokens or failed preparation. Roll back failed installs. Return true on success. Fence callbacks by seed, binding and generation. Retire only unsent or definitively refused requests. Rebuild mixed survivors under a new request ID. Never mutate outstanding requests or clear the FIFO. Guard exit until survivors settle.
 
-Retained refusals alone leave the probe false (`__reject_ack_mounted.test.mjs:68–108`). They still appear in recovery and the replacement guard. The host owns the refusal warning and retry. A failed projection keeps raw input and reports a recovery error, never a false no-op.
+Retained refusals alone probe false (`__reject_ack_mounted.test.mjs:68–108`) but guard replacement and remain recoverable. Host owns warning and retry. Projection failure preserves raw input and reports error.
 
 ## Regression matrix
 
-Use mounted PM, real hooks, fake transport and a controlled clock. Prove reuse or detach. Check probes, ops, controls, PM, recovery, folded server state and exit guard. Test timer-first and flush-first, drain late callbacks and flush twice.
+Mount PM with real hooks, fake transport and clock. Prove reuse or detach. Check probes, controls, PM, recovery, folded ops and exit. Run timer-first and flush-first, drain callbacks, flush twice.
 
-**RED** marks failures on the pinned main. D1–D3 come from #37287. Replaying [#37286's fixtures](https://github.com/FRIKKern/barkpark/blob/50d68efdfeccb4a317f97001bc8d0519bc7dbd5f/api/assets/paper-editor/src/canvas/__node_input_replacement_mounted.test.mjs) and #37287's Core and hook fixtures on main with Node 22.23.5 gave 12/13 and 3/5 failures respectively. Some fail at the probe. Specific review regressions are attributed to their commits below. **Guard** covers controls and new cases.
+**RED** on pinned main includes D1–D3 from #37287. Node 22.23.5 replay failed 12/13 [#37286 cases](https://github.com/FRIKKern/barkpark/blob/50d68efdfeccb4a317f97001bc8d0519bc7dbd5f/api/assets/paper-editor/src/canvas/__node_input_replacement_mounted.test.mjs) and 3/5 #37287 Core/hook cases, some at probe. Mounted probes confirmed D1 body and read-only timer writes. **Guard** includes earlier branch regressions and new coverage.
 
 | Main | Sequence | Node | Canvases | Expected result and rule |
 | --- | --- | --- | ---: | --- |
 | RED D1 | Edit B.lang only, accept A, `[B,A] → [new,B,A′]` | Code | 1 | B gets language and current B body. Zero writes to new. I1–2,6 |
+| RED D1 body (#37287 R1) | Edit B body only, same reuse | Code | 1 | B gets draft and fresh language, new untouched. Main writes new. `cb635954` lost B. I1–2,6 |
 | RED D2 | Type B, accept A, `[A,C,B] → [A′,B′]`, destroy old B | Code | 1 | B draft reappears and emits for B. Review divergent B′. I1–3 |
 | RED D3 | Type B, tick 301 ms, A accepts, resync all | Code | 2 | B still emits once, even after projection. Repeat at 299, 300 and 600 ms. I1,3,7 |
 | RED #37280 | Focus, queue removal, type, blur in same task, release, flush | Code | 1 | Pending before 300 ms. One patch to removed ID for review. I1–4 |
@@ -129,27 +145,31 @@ Use mounted PM, real hooks, fake transport and a controlled clock. Prove reuse o
 | Guard | Type, probe twice, same-ID repaint, pagehide or host flush, repeat. Discard, then re-edit | Every control above | 1, 2 | Pure probe, one correct save per net edit, no stale callback. I1–7 |
 | Guard | Same-task DOM blur, IME, invalid JSON, source exit or upload during apply | Prose, note, fleet, source, image | 1 | Hold unsafe input, save committed paths, recover raw draft. I4,6–7 |
 | Guard | Type behind save, reject, retry, accept subset, late ack and stale echo | Mixed + nested | 1, 2 | No duplicate insert, stale write or cleared successor. I2–3,5–7 |
-| Guard | HTTP 412, disjoint vs overlapping peer edit, accept during read | Two paragraphs | 1 | Only disjoint retry allowed. Stale read cannot retry or ack a successor. I5,7 |
+| Guard | 412 with disjoint or overlapping edit, switch seed during retry/read | HTTP prose | 1 | Same ops at actual revision, ≤3 retries. Stale generation cannot resend, echo or ack. I2,5,7 |
+| Guard | Dirty X, assign Y with same `synth-body-p-3`, late blur/timer/ack | Every host | 1 reused, 2 parallel | X saved or recoverable only under X. Y clean. Repeat across fields. I2–3,7 |
+| Guard | Refuse Local, hold Remote, Keep mine, type again, late Remote, ack | Field + code | 1, 2 | Local retries once. New edit survives. No remote repaint. I5,7 |
+| RED | Disable before prose timer, flush, wait, enable. Repeat behind save | Code + prose | 1 | No read-only dispatch. Pending true until automatic delivery and ack. I1,4,7 |
+| Guard | Type, undo before timer, flush, redo, flush twice | Every control and PM | 1, 2 | Undo emits nothing. Redo saves once to original ID. I1–2,6 |
+| Guard | Legacy whole-run choice vs V2 missing token, node flush twice | Code + field | 1 | Legacy resets run. V2 refuses. Compatibility flush projects once without sending. I3,6 |
 | Guard #1822 | 412, deferred live update, type during final read, Load or Put back, discard later offer | Prose + code | 1 per tab | New words retained, earlier offer survives. I3,5,7 |
 
-Expand “every control” from [#37280's 44-type fixture](https://github.com/FRIKKern/barkpark/blob/00714768f42f1b7b79af4dd5f018360cf2a814a4/api/assets/paper-editor/src/canvas/__node_input_replacement_mounted.test.mjs#L220-L289). Exercise each editable path and paired controls, including changed remote companion fields. Run the same IDs in two documents to catch scope leakage.
+Cross [all 44 fixture types](https://github.com/FRIKKern/barkpark/blob/00714768f42f1b7b79af4dd5f018360cf2a814a4/api/assets/paper-editor/src/canvas/__node_input_replacement_mounted.test.mjs#L220-L289) and every editable control above with **both D1 variants, D2, insert-before and choose-only-A**, each with **1 and 2 canvases**. In two, put A’s choice in run one and use a clean stand-in for A in B’s run to reproduce reuse or destruction. Vary dirty paths singly and together against fresh companions. Assert B alone emits, never A or new. Force compatible reuse and separate destruction. Action and islands repaint across IDs (`action-node.js:425–429`, `island-node.js:451–455`), as do diagrams and rows (`diagram-node.js:480–484`, `rows-node.js:271–275`). Match field subtype, card level and callout shape. Include fleet refresh and nested children.
 
 ## One implementation PR
 
-1. Port the red fixtures and controls first. Add pure transition tests, including generation races, and compare folded ops with recovery. Keep the mounted reuse and destruction witnesses.
-2. Add the map and identity transfer in `canvas-document.js`, `canvas-editor-schema.js` and `canvas-lifecycle.js`. Migrate the listed controls together. Remove private write timers and DOM scans as ownership mechanisms. Keep existing codecs, paste rules, locks, caret mapping and native undo. Test history across projection and reparenting.
-3. Route `canvas-ops.js`, `canvas-server.js`, `source-mode.js`, media completion and `canvas-methods-host-api.js` through the shared projection. Forward scope in `index.js`. Update the Studio coordinator and all four resolution paths together. Test real FIFO, retry, terminal, no-op and exit behavior.
-4. Version the changed contract, types and host profiles together. Update the HTTP recipe and `../__canvas_http_host.test.mjs`. On 412 read fresh blocks, retry only a proven disjoint batch with the matching revision, otherwise retain for review. Check the generation after each await. Never retry a superseded request. Preserve the wire format and single-flight protocol.
-5. Run mounted editor and host suites on Node 20/22, boundary and surface checks, test census and bundle freshness. Regenerate tracked outputs in that PR. Highest risks are ID stamping, coupled patch fields, synchronous ack reentry and partial queue cleanup. Reject the change if any matrix row loses input or writes outside its target.
+1. Port RED and guard cases. Test generation races and compare folded ops with recovery.
+2. Add map and ID transfer in `canvas-document.js`, `canvas-editor-schema.js`, `canvas-lifecycle.js`. Migrate controls together. Remove private write timers and DOM ownership. Keep codecs, paste rules, locks, caret and native undo.
+3. Share projection across `canvas-ops.js`, `canvas-server.js`, `source-mode.js`, media and `canvas-methods-host-api.js`. Expose V2 via `index.js`. Migrate all four LiveView paths. Test FIFO, retry, terminal, no-op and exit.
+4. Add contract, types and profiles. In the HTTP recipe and `../__canvas_http_host.test.mjs` keep identical retries at `details.actual` up to three times, readback before ack and refusal handling. Only add generation checks after awaits and before side effects. Check seed and request generation. Later typing keeps both valid. No review UI or wire change.
+5. Run mounted and host suites on Node 20/22, boundary, surface, census and bundle checks. Regenerate tracked outputs. Risks include first stamps, coupled patches, synchronous ack reentry and partial FIFO cleanup.
 
-### React Studio compatibility
+### Additive rollout
 
-[Studio #1822](https://github.com/FRIKKern/barkpark-studio/pull/1822) keeps its recovery state machine. In [PortableDocEditor.tsx at e66fb0fa](https://github.com/FRIKKern/barkpark-studio/blob/e66fb0fa68018b3a6d2139dfa7f7b8c409937a98/app/src/components/PortableDocEditor.tsx#L299-L379), preserve capture before replacement and teardown, independent offer keys, wake deferral, idle-only live apply, exact `own-stale` handling and `base.current` before ack (lines 519–535). Paper 412 still pauses automatic writes.
+Bump the contract minor. Ship Core and LiveView together. Keep `resolveConflictWithServerBlocks(blocks)` as explicit acceptance of the entire current run, including local-only IDs (contract 375) for Barkdown and React Studio. Preserve Barkdown’s `bp-flush-node` recovery projection (contract 854). Barkever uses ordinary apply and flush only for this flow. Existing bundles and callers need no coordinated upgrade.
 
-Line 374 assumes whole-run discard. Before adopting the new contract, update that host's Canvas type, profile and `replaceCanvas` adapter. For explicit Load or Discard, enumerate the reviewed local IDs, including local-only inserts, retain newer words and check the scoped result before advancing revision or finishing an offer. For Restore or Undo, preserve typing during the read and defer unsafe installation. Never infer consent from a fresh read. Pin the old bundle until the adapter is ready. No storage, fingerprint, transport or recovery policy change is required.
+[React Studio #1822](https://github.com/FRIKKern/barkpark-studio/pull/1822) keeps [PortableDocEditor.tsx](https://github.com/FRIKKern/barkpark-studio/blob/e66fb0fa68018b3a6d2139dfa7f7b8c409937a98/app/src/components/PortableDocEditor.tsx#L299-L379) unchanged, including line 374. Preserve capture before replace/teardown, independent offers, wake deferral, idle-only live apply, exact `own-stale`, base before ack (519–535) and paper 412 pause. Later V2 adoption can update types, profile and adapter independently.
 
 ## Open questions for the lead
 
 - Should Use latest include subsequent edits to the same listed ID through the click, as #37287 expects, or require renewed review when its text changes?
-- Can all hosts that use the one-argument method, including Barkdown, upgrade together, or does the new scoped contract need a separate versioned entry point?
 - When the server deleted an edited block, should review offer restoration as a new block or only copy and discard? Until decided, keep the draft and never recreate it automatically.
