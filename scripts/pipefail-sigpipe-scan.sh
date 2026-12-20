@@ -480,6 +480,9 @@ if [ "$verify_origin" -eq 1 ]; then
   exit 0
 fi
 
+# shellcheck source=lib/pipefail-sources.sh
+. "$(dirname -- "${BASH_SOURCE[0]}")/lib/pipefail-sources.sh" || die "cannot load the source resolver"
+
 # ── --selftest ──────────────────────────────────────────────────────────────
 # The FIRST two are the non-vacuity arms: they RUN the defect and require the
 # shell to really hand a FAILURE back for a TRUE assertion, so a future libc or
@@ -631,6 +634,8 @@ set -uo pipefail
   say miss-capture 'v="$(printf "%s" "$x" | grep -q foo)"' MISS
   say miss-or-true 'printf "%s" "$x" | grep -q foo || true' MISS
   say miss-comment '# if printf "%s" "$x" | grep -q foo; then :; fi' MISS
+
+  source_selftest "${BASH_SOURCE[0]}" "$std"
 
   # ── the TRUNCATING-READER arm (task-ab1d5320e09c9e72) ─────────────────────
   # Run at --min-confidence HIGH, because high is the only tier CI enforces and
@@ -1710,7 +1715,14 @@ flat_tmp=""
 cleanup_flat() { [ -n "$flat_tmp" ] && rm -f "$flat_tmp"; }
 trap cleanup_flat EXIT
 
-for f in "${files[@]}"; do
+# Direct . and source calls add local modules to the queue. The two digits
+# carry pipefail and errexit at the call site. Unresolved dynamic paths are
+# outside this static scan. We never execute input or infer a return mode.
+for ((file_i = 0; file_i < ${#files[@]}; file_i++)); do
+  f="${files[file_i]}"
+  mode="${modes[file_i]:-00}"
+  pipefail_on="${mode%?}"
+  errexit="${mode#?}"
   [ -r "$f" ] || {
     cannot_read "$f"
     continue
@@ -1734,16 +1746,11 @@ for f in "${files[@]}"; do
     src="$flat_tmp"
     ;;
   *)
-    # A file with no pipefail anywhere cannot host the defect — condition (a).
-    # Cheap precondition, deliberately loose — `set -u -o pipefail`, `set -euo
-    # pipefail` and `set -o pipefail` must all pass it.  The per-line state
-    # machine below is the real gate; this only skips files that cannot host it.
-    grep -q 'pipefail' "$f" || continue
+    # A sourced module inherits its caller's options even if it never sets them.
+    [ "$pipefail_on" -eq 1 ] || grep -qE 'pipefail|^[[:space:]]*(source|[.])[[:space:]]' "$f" || continue
     ;;
   esac
 
-  pipefail_on=0
-  errexit=0
   lineno=0
   heredoc=""
   QQ=""
@@ -1821,13 +1828,7 @@ for f in "${files[@]}"; do
     # Several scripts here carry paragraphs explaining this very defect.
     case "${line#"${line%%[![:space:]]*}"}" in '#'* | '') continue ;; esac
 
-    # Advance the cross-line quote state for this CODE line. A line with no
-    # quote character at all cannot open one, and can only matter when a `$( … )`
-    # is already open — so it costs one pattern test and nothing else.
-    # MEASURED on scripts/required-checks.test.sh (6k lines, the tree's worst
-    # case): 1.55s before this change, 2.12s after. An earlier cut tried to skip
-    # more by pre-counting quote characters with `${line//[^\"]/}`; that cost
-    # MORE than the tracker it was avoiding (3.03s) and was removed.
+    # Only quotes or an open substitution require the cross-line tracker.
     case "$line" in
     *'"'* | *"'"*) track_quote "$line" ;;
     *) [ -n "$QSTACK" ] && track_quote "$line" ;;
@@ -1846,6 +1847,11 @@ for f in "${files[@]}"; do
     # afterwards — honouring it made every later bare pipeline a false positive.
     case "$line" in
     set\ -e | set\ -e[a-zA-Z]* | set\ -e\ *) errexit=1 ;;
+    set\ +e | set\ +e\ *) errexit=0 ;;
+    esac
+
+    case "${line#"${line%%[![:space:]]*}"}" in
+    .[[:space:]]* | source[[:space:]]*) queue_source "$f" "$line" "$pipefail_on$errexit" ;;
     esac
 
     # a `rc=$?` / `status=$?` immediately after a pipeline CONSUMES its status.
@@ -1856,26 +1862,17 @@ for f in "${files[@]}"; do
     # excludes. Measured: 3 such findings on origin/main 5cd9243e1.
     if [ "$prev_pipe_line" -ne 0 ] && [ "$lineno" -eq $((prev_pipe_line + 1)) ] &&
       [ -z "$only_shape" ] &&
-      [ "$(rank "$prev_pipe_conf")" -ge "$min_rank" ]; then
-      # The rank test is on this branch too (added 2026-09-09).  Without it
-      # `--min-confidence high` printed `17 finding(s) — high 16 · low 1`: this
-      # branch is the ONLY producer of a finding that skips the filter every
-      # other site passes through, so the headline count and the breakdown
-      # disagreed — and a ratchet keyed on the headline would have frozen a
-      # number the flag's own name says it excludes.
-      case "$line" in
-      *=\$\?*)
-        findings=$((findings + 1))
-        case "$prev_pipe_conf" in
-        high) n_high=$((n_high + 1)) ;;
-        medium) n_med=$((n_med + 1)) ;;
-        *) n_low=$((n_low + 1)) ;;
-        esac
-        report="$report$f:$prev_pipe_line: [$prev_pipe_conf] status captured into \$? on the next line
+      [ "$(rank "$prev_pipe_conf")" -ge "$min_rank" ] &&
+      [[ "$line" == *'=$?'* ]] && new_site "$f" "$prev_pipe_line"; then
+      findings=$((findings + 1))
+      case "$prev_pipe_conf" in
+      high) n_high=$((n_high + 1)) ;;
+      medium) n_med=$((n_med + 1)) ;;
+      *) n_low=$((n_low + 1)) ;;
+      esac
+      report="$report$f:$prev_pipe_line: [$prev_pipe_conf] status captured into \$? on the next line
     $prev_pipe_text
 "
-        ;;
-      esac
     fi
     prev_pipe_line=0
     prev_pipe_text=""
@@ -2123,6 +2120,7 @@ for f in "${files[@]}"; do
 
     [ "$(rank "$conf")" -ge "$min_rank" ] || continue
 
+    new_site "$f" "$lineno" || continue
     findings=$((findings + 1))
     case "$conf" in
     high) n_high=$((n_high + 1)) ;;
@@ -2140,8 +2138,9 @@ if [ "$count_only" -eq 0 ] && [ -n "$report" ]; then
   printf '\n'
 fi
 
+inputs="$(printf '%s\n' "${files[@]#./}" | LC_ALL=C sort -u | wc -l)"
 printf '%s: %d finding(s) — high %d · medium %d · low %d — over %d file(s)\n' \
-  "$PROG" "$findings" "$n_high" "$n_med" "$n_low" "${#files[@]}"
+  "$PROG" "$findings" "$n_high" "$n_med" "$n_low" "$inputs"
 
 if [ "$cannot" -gt 0 ]; then
   printf '%s: %d input(s) could not be read — this scan is INCOMPLETE\n' "$PROG" "$cannot" >&2

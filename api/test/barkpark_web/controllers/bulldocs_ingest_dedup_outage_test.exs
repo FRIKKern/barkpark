@@ -22,7 +22,7 @@ defmodule BarkparkWeb.BulldocsIngestDedupOutageTest do
   | leg | controller fn | under the outage |
   |---|---|---|
   | `POST /bulldocs/papers` (blocks) | `ingest_blocks/4` | **503, arm reached** |
-  | `POST /bulldocs/papers` (body_html) | `ingest_html_write/2` | **503, arm reached** |
+  | `POST /bulldocs/papers` (body_html) | `ingest_html_write/3` | **503, arm reached** |
   | `POST /bulldocs/papers/:slug/sync` (create-on-push) | `sync_create/5` | **503, outage lifted out of the wall fold** |
   | `POST /bulldocs/sessions` | `ingest_session/2` | 200 — arm UNREACHABLE (dead code) |
 
@@ -185,7 +185,7 @@ defmodule BarkparkWeb.BulldocsIngestDedupOutageTest do
     end
   end
 
-  describe "the legacy body_html ingest leg (ingest_html_write/2)" do
+  describe "the legacy body_html ingest leg (ingest_html_write/3)" do
     test "a dedup outage answers the SAME 503 envelope on the second head", %{conn: conn} do
       s = slug("dedup-outage-html")
       degrade_dedup!()

@@ -73,3 +73,27 @@ export const CANVAS_SLASH_ITEMS = [
     desc: p.desc,
   })),
 ];
+
+// A plain PortableDoc host accepts core and both public packs. Barkpark checks
+// each write against the stored document's own declaration (ADR 0014).
+export function insertFilterFor(canvas) {
+  const host = canvas.closest("[data-paper-packs]");
+  let packs = ["developer-docs", "data-viz"];
+  if (host) {
+    try {
+      const names = JSON.parse(host.getAttribute("data-paper-packs"));
+      packs = Array.isArray(names) ? names : [];
+    } catch {
+      packs = [];
+    }
+  }
+  return (type) => {
+    if (typeof type !== "string") return false;
+    if (type === "sheet") return packs.includes("sheets");
+    if (type.startsWith("field-")) return packs.includes("schema-fields");
+    if (type === "live-dashboard") return packs.includes("tasks") && packs.includes("data-viz");
+    if (type === "stage" || type === "masthead" || type === "annotated-figure") return packs.includes("data-viz");
+    if (type === "terminal" || type === "runbook-step") return packs.includes("developer-docs");
+    return true;
+  };
+}

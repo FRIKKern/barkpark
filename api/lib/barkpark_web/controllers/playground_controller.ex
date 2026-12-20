@@ -202,7 +202,9 @@ defmodule BarkparkWeb.PlaygroundController do
           # description/tags, so the LabelSpine wall (`check_description`) 422s a
           # naive upsert. Curated host content seeded into a brand-new tenant —
           # explicit, audited exemption (mirrors Seeds.Clean.seed_welcome_paper/1).
-          bypass_wall: true
+          bypass_wall: true,
+          create_only: true,
+          bpml_view: nil
         )
 
       existing ->

@@ -553,4 +553,23 @@
 # So the 47 is origin/main's own number, not this checkout's.
 #
 # Filed under task-62ea91143fad652b.
-47
+#
+# ── RE-MEASURED 2026-12-20 (R24, #37296) — 47 → 87 ─────────────────────────
+# Tree bb134a6aa65149346cd12b078eb879fefb8ee0eb
+#     bash scripts/pipefail-sigpipe-scan.sh --min-confidence high --count-only
+#     -> pipefail-sigpipe-scan: 87 finding(s) — high 87 · medium 0 · low 0 — over 557 file(s)
+#
+# The scanner now follows sourced modules with the caller's pipefail and
+# errexit settings. This restores coverage of existing pipelines. #37222
+# lowered the limit from 85 to 47 after the split in #37217 without removing
+# any of the 38 patterns. All 38 match their pre-split lines. Of these, 37
+# format arguments to bad after a failure and rc20_roster_claim handles the
+# remaining pipeline with || true. None showed a new risk to the verdict.
+#
+# The total is 47 + 38 + 2. The other two sites format diagnostics in
+# scripts/lib/check-runs.sh (before returning 2) and scripts/lib/pds-live-lib.sh
+# (after recording the verdict). Only the first also raises the variable-
+# producer count from 74 to 75. The full list is in the PR description at
+# https://github.com/FRIKKern/barkpark/pull/37296
+# Both limits may only fall from here.
+87

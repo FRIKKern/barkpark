@@ -51,6 +51,7 @@ defmodule Barkpark.Content.Papers.BlockOps do
   alias Barkpark.Content.Papers.ChangeEvents
   alias Barkpark.Content.Papers.ContextualHistory
   alias Barkpark.Content.Papers.Hollow
+  alias Barkpark.Content.Papers.IngestTarget
   alias Barkpark.Content.Papers.SavedCheck
   alias Barkpark.PortableDoc.{FieldVocabulary, HtmlSanitizer, Patch, Projection, Render, Slots}
   alias Barkpark.PortableDoc.TableEditing
@@ -65,8 +66,8 @@ defmodule Barkpark.Content.Papers.BlockOps do
   # concurrent write: `fenced_or_plain_paper_update/3` compare-and-sets on the row
   # rev the attempt read, and a lost race re-runs the whole op on the fresh row
   # (bounded, `serialize_revless/2`). No lock is taken, so no lock order is added
-  # beside the audit-chain locks. The last attempt falls back to the legacy plain
-  # write: a pathologically hot paper degrades to last-writer-wins, never to an error.
+  # beside the audit-chain locks on a normal retry. On the final plain write,
+  # HTTP ops that carry the view check lock the revision before updating.
   @revless_cas :__revless_cas
   @revless_attempts 8
   @html_conversion_message "HTML-only papers are read-only until an explicit revision-fenced conversion preserves the authored HTML preimage."
@@ -306,7 +307,7 @@ defmodule Barkpark.Content.Papers.BlockOps do
     # scope ALWAYS wins; a brand-new row falls back to the seeded Default; an
     # UPDATE without an explicit scope resolves to `%{}` (nothing stamped, the
     # existing row's scope preserved) and hydration scopes by the existing row.
-    scope_opts = paper_scope_opts(attrs)
+    scope_opts = IngestTarget.scope_opts(attrs)
 
     # Fail-closed scope stamp (felix-w26): put_scope_attrs now returns
     # {:ok, attrs} | {:error, reason} — a refused dataset resolution surfaces
@@ -339,20 +340,12 @@ defmodule Barkpark.Content.Papers.BlockOps do
     end
   end
 
+  @doc "Prepare a dry run with the same normalization and scoped sheet snapshots as ingest."
+  defdelegate validation_target(blocks, dataset, slug, paper, scope), to: IngestTarget
+
   # The post-stamp tail of do_upsert_blocks_doc/3 — body unchanged, split out
   # so the fail-closed scope stamp above can error before any content build.
   defp upsert_blocks_doc_stamped(type, attrs, opts, dataset, slug, existing, scope_attrs) do
-    embed_scope =
-      if scope_attrs == %{} and existing do
-        %{
-          "dataset" => dataset,
-          "dataset_id" => existing.dataset_id,
-          "workspace_id" => existing.workspace_id
-        }
-      else
-        Map.put(scope_attrs, "dataset", dataset)
-      end
-
     # R2 fix (Option A): assign a stable per-block id at INGEST so every block
     # has a UNIQUE "id" before storage/render. Id-less blocks otherwise all
     # collapse to the same LiveView stream/DOM id (`blocks-`), so Phoenix's
@@ -397,9 +390,7 @@ defmodule Barkpark.Content.Papers.BlockOps do
           # into sections; both are render-preserving.
           list
           |> maybe_seed_template(type, existing, attrs)
-          |> ensure_persisted_block_ids()
-          |> normalize_render_shapes()
-          |> Sheets.hydrate_sheet_blocks(embed_scope, slug)
+          |> IngestTarget.prepare(slug, dataset, existing, scope_attrs)
 
         other ->
           other
@@ -721,7 +712,8 @@ defmodule Barkpark.Content.Papers.BlockOps do
           # written; `save_revision` takes the savepoint path in a transaction.
           # A caller's check of the saved row runs last, so a refusal rolls back
           # the row and its history together (`SavedCheck`).
-          with {:ok, %Document{} = doc} <-
+          with :ok <- check_paper_view(row, content, opts, :lock, attrs),
+               {:ok, %Document{} = doc} <-
                  write_blocks_doc_row(type, content, row, dataset, slug, scope_attrs, title),
                :ok <- save_upsert_revision(doc, type, dataset, row, opts),
                doc =
@@ -746,6 +738,35 @@ defmodule Barkpark.Content.Papers.BlockOps do
 
       other ->
         other
+    end
+  end
+
+  # The HTTP routes pass :bpml_view even when the client sent no fingerprint.
+  # Sync already checked its copy, and internal writers omit the option.
+  defp check_paper_view(row, content, opts, fence, attrs \\ %{}) do
+    attrs = Map.put(attrs, "ifRev", opts[:if_rev])
+    reader = opts[:view_reader] || opts[:caller_context]
+
+    with {:ok, view} <- Keyword.fetch(opts, :bpml_view),
+         :ok <- fence_view(row, fence),
+         :ok <- Papers.BpmlView.check_target(row, content["blocks"] || [], view, attrs, reader) do
+      :ok
+    else
+      :error -> :ok
+      {:refused, body} -> {:error, {:view_refused, body}}
+      {:error, _} = error -> error
+    end
+  end
+
+  # Ingest and plain op updates prepared their content outside the transaction.
+  # Hold the same row through the write. A compare-and-set already fences it.
+  defp fence_view(nil, _fence), do: :ok
+  defp fence_view(_row, :cas), do: :ok
+
+  defp fence_view(row, :lock) do
+    case Repo.one(from d in Document, where: d.id == ^row.id, select: {d.rev}, lock: "FOR UPDATE") do
+      {rev} when rev == row.rev -> :ok
+      _ -> {:error, :precondition_failed}
     end
   end
 
@@ -1041,7 +1062,7 @@ defmodule Barkpark.Content.Papers.BlockOps do
          normalized =
            patched
            |> restore_optional_tab_id_omissions(authored_blocks)
-           |> normalize_render_shapes(),
+           |> Papers.KeepUntouched.shapes(authored_blocks, opts),
          # PortableDoc RATCHET (R4.5): the op may not ADD a validation error;
          # report-only until :portable_doc_refuse_new_errors is on (NewErrors).
          # Only the blocks the op touched are validated, and before sheet
@@ -1230,8 +1251,11 @@ defmodule Barkpark.Content.Papers.BlockOps do
                   {:ok, receipt, effects} ->
                     maybe_before_idempotency_complete(opts)
 
-                    case IdempotencyStore.complete_exact(key_hash, exact_scope, receipt) do
-                      :ok -> {:applied, receipt, effects}
+                    with {:ok, receipt} <-
+                           SavedCheck.scoped_receipt(opts, current_doc, receipt, effects),
+                         :ok <- IdempotencyStore.complete_exact(key_hash, exact_scope, receipt) do
+                      {:applied, receipt, effects}
+                    else
                       {:error, reason} -> Repo.rollback(reason)
                     end
 
@@ -1244,7 +1268,7 @@ defmodule Barkpark.Content.Papers.BlockOps do
             end
 
           {:replay, stored_receipt} ->
-            case normalize_stored_paper_ops_receipt(stored_receipt) do
+            case normalize_stored_paper_ops_receipt(stored_receipt, opts[:bpml_view]) do
               {:ok, receipt} -> {:replayed, receipt}
               {:error, reason} -> Repo.rollback(reason)
             end
@@ -1711,7 +1735,8 @@ defmodule Barkpark.Content.Papers.BlockOps do
         # Trusted block forms and private Table intents still pass through
         # revision/context/Patch fences before sharing the empty-batch receipt:
         # current rev, no write or broadcast. Canonical ops keep their semantics.
-        {:ok, normalized, paper_current_rev(doc), nil}
+        with :ok <- check_paper_view(doc, doc.content, opts, :cas),
+             do: {:ok, normalized, paper_current_rev(doc), nil}
       else
         new_blocks = hydrate_changed_sheet_blocks(new_blocks, blocks, doc, dataset, slug)
         rev = Papers.next_rev(doc)
@@ -2045,17 +2070,29 @@ defmodule Barkpark.Content.Papers.BlockOps do
     |> Base.encode16(case: :lower)
   end
 
+  defp normalize_stored_paper_ops_receipt(stored, view \\ nil)
+
   defp normalize_stored_paper_ops_receipt(
          %{
            "slug" => slug,
            "op_count" => op_count,
            "rev" => rev,
            "block_ids" => block_ids
-         } = stored
+         } = stored,
+         view
        )
        when is_binary(slug) and is_integer(op_count) and is_integer(rev) and
               is_list(block_ids) do
     receipt = %{slug: slug, op_count: op_count, rev: rev, block_ids: block_ids}
+
+    # The idempotency key already binds the ops and ifRev. A retry without
+    # the original read may recover the write outcome, never its proof.
+    receipt =
+      if is_binary(view) and stored["bpml_read"] == view do
+        Map.merge(receipt, %{bpml_read: view, bpml_view: stored["bpml_view"]})
+      else
+        receipt
+      end
 
     case Map.fetch(stored, "contextual_history") do
       :error ->
@@ -2069,7 +2106,7 @@ defmodule Barkpark.Content.Papers.BlockOps do
     end
   end
 
-  defp normalize_stored_paper_ops_receipt(_),
+  defp normalize_stored_paper_ops_receipt(_, _),
     do: {:error, :idempotency_receipt_invalid}
 
   defp normalize_stored_document_op_receipt(
@@ -2359,31 +2396,27 @@ defmodule Barkpark.Content.Papers.BlockOps do
     ChangeEvents.write(doc, opts, fn ->
       attrs = Map.new(changeset.changes, fn {key, value} -> {Atom.to_string(key), value} end)
 
+      fence =
+        if is_binary(rev) and rev != "" and (opts[:if_rev] != nil or opts[@revless_cas] == true),
+          do: :cas,
+          else: :lock
+
       with :ok <- Barkpark.Content.LiveWriteGate.check(doc.doc_id, opts),
            :ok <-
-             Barkpark.Content.ReadOnlyFields.check_desk(doc.type, doc, attrs, doc.dataset, opts) do
-        case Keyword.get(opts, :if_rev) do
-          # A rev-LESS write inside `serialize_revless/2`: compare-and-set on the rev
-          # this op read, so a concurrent writer that committed in between makes this
-          # attempt retry on the fresh row instead of clobbering it.
-          nil when is_binary(rev) and rev != "" ->
-            if Keyword.get(opts, @revless_cas) do
-              case fenced_paper_update(changeset, doc, rev, opts) do
-                {:error, :precondition_failed} -> {:error, :revless_conflict}
-                other -> other
-              end
-            else
-              Repo.update(changeset)
+             Barkpark.Content.ReadOnlyFields.check_desk(doc.type, doc, attrs, doc.dataset, opts),
+           :ok <- check_paper_view(doc, attrs["content"] || doc.content, opts, fence) do
+        case {fence, opts[:if_rev]} do
+          # Let serialize_revless retry a lost race against the fresh row.
+          {:cas, nil} ->
+            case fenced_paper_update(changeset, doc, rev, opts) do
+              {:error, :precondition_failed} -> {:error, :revless_conflict}
+              other -> other
             end
 
-          nil ->
-            Repo.update(changeset)
-
-          _present when is_binary(rev) and rev != "" ->
+          {:cas, _present} ->
             fenced_paper_update(changeset, doc, rev, opts)
 
-          # No opaque rev to fence on (legacy row) — fall back to the plain write.
-          _present ->
+          {:lock, _} ->
             Repo.update(changeset)
         end
       end
@@ -2459,28 +2492,7 @@ defmodule Barkpark.Content.Papers.BlockOps do
   # Absent `ifRev` (nil) keeps the prior behaviour (always proceed). The expected
   # value may arrive as an integer or a stringified integer (the wire shape);
   # both are compared against the integer `content["rev"]`.
-  defp check_paper_if_rev(_doc, nil), do: :ok
-
-  defp check_paper_if_rev(%Document{} = doc, expected) do
-    current = paper_current_rev(doc)
-
-    case normalize_if_rev(expected) do
-      :invalid -> {:error, :precondition_failed}
-      ^current -> :ok
-      _other -> {:error, :precondition_failed}
-    end
-  end
-
-  defp normalize_if_rev(n) when is_integer(n), do: n
-
-  defp normalize_if_rev(s) when is_binary(s) do
-    case Integer.parse(s) do
-      {n, ""} -> n
-      _ -> :invalid
-    end
-  end
-
-  defp normalize_if_rev(_), do: :invalid
+  defp check_paper_if_rev(doc, expected), do: Papers.check_op_rev(doc, expected)
 
   @doc """
   Apply a single portable-doc `op` to ANY Expectation-bearing document's block
@@ -3705,9 +3717,13 @@ defmodule Barkpark.Content.Papers.BlockOps do
       "the renderer ignores. Move the prose into the block's content field."
   end
 
-  @doc "The document an ingest would replace, using the write's tenant scope."
+  @doc "The paper an ingest would replace, using the write's tenant scope."
+  def paper_for_write(slug, dataset, scope_attrs) when is_binary(slug),
+    do: get_existing_blocks_doc_for_write(@paper_type, slug, dataset, scope_attrs)
+
+  @doc "The stored blocks and packs used by the PortableDoc ratchet."
   def stored_paper_doc(slug, dataset, scope_attrs) when is_binary(slug) do
-    case get_existing_blocks_doc_for_write(@paper_type, slug, dataset, scope_attrs) do
+    case paper_for_write(slug, dataset, scope_attrs) do
       %Document{content: content} when is_map(content) -> Map.take(content, ["blocks", "packs"])
       _ -> %{}
     end
@@ -5909,24 +5925,6 @@ defmodule Barkpark.Content.Papers.BlockOps do
     |> Map.put("body_html_sv", Render.body_html_render_version())
   end
 
-  # W1.5-C: build [workspace_id: …, project_id: …] from an EXPLICIT scope the
-  # caller threaded through paper attrs (string keys, post-normalize). Returns
-  # [] when no workspace_id is present — the Default-fallback path then applies.
-  # project_id is only meaningful alongside a workspace_id (matches the
-  # scope_to_workspace contract).
-  defp paper_scope_opts(attrs) do
-    case attrs["workspace_id"] do
-      ws when is_binary(ws) and ws != "" ->
-        case attrs["project_id"] do
-          proj when is_binary(proj) and proj != "" -> [workspace_id: ws, project_id: proj]
-          _ -> [workspace_id: ws]
-        end
-
-      _ ->
-        []
-    end
-  end
-
   # The pre-write existing-doc lookup, SCOPED to this write's tenant so a
   # same-slug write in workspace B never finds (and clobbers) workspace A's row
   # (barkpark-w9dg). The scope mirrors the write-stamp fallback: an explicit
@@ -5938,7 +5936,7 @@ defmodule Barkpark.Content.Papers.BlockOps do
   # never a same-slug PAPER's — `Papers.get_blocks_doc/4` scopes the lookup by
   # `type` exactly like `get_paper/3` did for the paper-only case.
   defp get_existing_blocks_doc_for_write(type, slug, dataset, attrs) do
-    case paper_scope_opts(attrs) do
+    case IngestTarget.scope_opts(attrs) do
       [_ | _] = opts ->
         Papers.get_blocks_doc(slug, type, dataset, opts)
 

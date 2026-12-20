@@ -42,10 +42,9 @@ defmodule BarkparkWeb.BulldocsSourceController do
         send_resp(conn, 404, "not found")
 
       paper when format in ["bpml", "carried"] ->
-        # The working copy: the reader's view (`Papers.BpmlView`), which the
-        # push and create answers print and refuse alike. `carried` reads the
-        # same view and names its carried items instead of printing it.
-        view = Content.Papers.BpmlView.of(paper, dataset, scope, perspective)
+        # Perspective selects the paper above. Working copies and their
+        # carried items must resolve tasks as the write check does.
+        view = Content.Papers.BpmlView.of(paper, dataset, scope, :published)
         bpml_source(conn, paper, view, format)
 
       paper ->
@@ -118,8 +117,7 @@ defmodule BarkparkWeb.BulldocsSourceController do
             carried = ListItems.carried(blocks)
 
             conn
-            |> put_resp_header("x-paper-rev", to_string(rev))
-            |> put_resp_header("x-bpml-view", Content.Papers.BpmlView.hash(bpml))
+            |> put_view_headers(rev, bpml)
             |> put_resp_header("x-bpml-carried-count", to_string(length(carried)))
             |> send_view(format, bpml, carried)
 
@@ -129,6 +127,15 @@ defmodule BarkparkWeb.BulldocsSourceController do
             |> json(%{"error" => body})
         end
     end
+  end
+
+  # Plug.Head rewrites HEAD to GET. A bodyless response cannot prove a read.
+  defp put_view_headers(%{private: %{head_request?: true}} = conn, _rev, _bpml), do: conn
+
+  defp put_view_headers(conn, rev, bpml) do
+    conn
+    |> put_resp_header("x-paper-rev", to_string(rev))
+    |> put_resp_header("x-bpml-view", Content.Papers.BpmlView.hash(bpml))
   end
 
   # The pull answers the bytes; `carried` answers, for the same bytes (same

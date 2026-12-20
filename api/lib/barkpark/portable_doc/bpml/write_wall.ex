@@ -119,11 +119,14 @@ defmodule Barkpark.PortableDoc.Bpml.WriteWall do
   def same_view(_current, nil), do: :ok
   def same_view(current, current), do: :ok
 
-  def same_view(_current, _pulled) do
+  def same_view(_current, _pulled), do: stale_view()
+
+  @doc "The supplied read no longer matches the paper."
+  def stale_view do
     {:refused,
      %{
        code: "precondition_failed",
-       message: "the readable view of this paper changed since your pull",
+       message: "the bpmlView fingerprint does not match the current paper view",
        hint: "bp paper pull to get the current text, re-apply your edit, push again"
      }}
   end
@@ -135,22 +138,21 @@ defmodule Barkpark.PortableDoc.Bpml.WriteWall do
   """
   @spec check_target_view([map()], [map()], String.t() | nil) :: :ok | {:refused, map()}
   def check_target_view(stored, target, nil) do
-    case stored -- target do
-      [] ->
-        :ok
-
-      [_ | _] ->
-        {:refused,
-         %{
-           code: "precondition_failed",
-           message:
-             "changing or removing an existing block requires the view fingerprint from your pull",
-           hint: "update bp, then run bp paper pull and re-apply your edit with bpmlView"
-         }}
-    end
+    if stored -- target == [], do: :ok, else: missing_view()
   end
 
   def check_target_view(_stored, _target, view) when is_binary(view), do: :ok
+
+  @doc "The same refusal for a missing fingerprint before or after resolving a copy."
+  def missing_view do
+    {:refused,
+     %{
+       code: "precondition_failed",
+       message:
+         "changing or removing an existing block requires the bpmlView fingerprint from your pull",
+       hint: "update bp, then run bp paper pull and re-apply your edit with bpmlView"
+     }}
+  end
 
   @doc """
   A copy without its pull's fingerprint, read against a view that may have
@@ -233,7 +235,7 @@ defmodule Barkpark.PortableDoc.Bpml.WriteWall do
     %{
       code: "precondition_failed",
       message:
-        ~s(the readable view of this paper shows #{first} now, which your copy lacks, so a push may not change block "#{id}"),
+        ~s(the readable view of this paper shows #{first} now, which your copy lacks, so a push may not change block "#{id}" without its view fingerprint),
       hint:
         "bp paper pull to get the current text, re-apply your edit, push again (a bp that sends bpmlView tells the two apart)",
       paths: where
@@ -335,8 +337,9 @@ defmodule Barkpark.PortableDoc.Bpml.WriteWall do
          do: {:ok, result}
   end
 
-  # Two top-level blocks under one id cannot both be the block the id names.
-  defp unique_ids(pushed, stored) do
+  @doc "Reject ambiguous top-level block ids on both push and direct ingest."
+  @spec unique_ids([map()], [map()]) :: :ok | {:refused, map()}
+  def unique_ids(pushed, stored) do
     case repeated(pushed) do
       [] ->
         :ok
@@ -366,19 +369,18 @@ defmodule Barkpark.PortableDoc.Bpml.WriteWall do
   @doc """
   `:ok`, or the 422 refusal for a push whose `result` blocks change content of
   `stored` that `pulled` (the blocks the pull's bytes read back as) does not
-  carry.
+  carry. For a native JSON read (`format: :blocks`), compare the stored
+  values directly because no BPML print or parse changed their spelling.
   """
   @spec check([map()], [map()], [map()], keyword()) :: :ok | {:refused, map()}
   def check(stored, pulled, result, opts \\ [])
       when is_list(stored) and is_list(pulled) and is_list(result) do
-    items? = Keyword.get(opts, :items, true)
-
     if stored == result do
       :ok
     else
       stored
       |> Enum.with_index()
-      |> Enum.find_value(:ok, fn {s, i} -> refusal(s, i, {stored, pulled, result}, items?) end)
+      |> Enum.find_value(:ok, fn {s, i} -> refusal(s, i, {stored, pulled, result}, opts) end)
     end
   end
 
@@ -411,10 +413,21 @@ defmodule Barkpark.PortableDoc.Bpml.WriteWall do
   @spec check_fields(map(), map(), map()) :: :ok | {:refused, map()}
   def check_fields(stored, view_fields, parsed) do
     hidden =
-      for key <- ~w(description tags),
-          Map.has_key?(stored, key) and not Map.has_key?(view_fields, key),
-          parsed[key] not in [nil, "", []],
-          do: key
+      if not is_nil(parsed["ifRev"]) and is_nil(parsed["bpmlView"]) do
+        # A revision fence must not allow changes to hidden metadata.
+        # Omitted fields are carried forward, while explicit empty values
+        # can clear a label. Compare nested values too (e.g. partial tags).
+        for {key, value} <- parsed,
+            key not in ~w(blocks bpmlView ifRev),
+            not is_nil(value) and Map.has_key?(stored, key),
+            value !== stored[key] and Map.fetch(stored, key) != Map.fetch(view_fields, key),
+            do: key
+      else
+        for key <- ~w(description tags),
+            Map.has_key?(stored, key) and not Map.has_key?(view_fields, key),
+            parsed[key] not in [nil, "", []],
+            do: key
+      end
 
     case hidden do
       [] ->
@@ -433,7 +446,7 @@ defmodule Barkpark.PortableDoc.Bpml.WriteWall do
 
   # ── the per-block rule ──────────────────────────────────────────────────────
 
-  defp refusal(s, i, {stored, pulled, result}, items?) do
+  defp refusal(s, i, {stored, pulled, result}, opts) do
     id = if is_map(s), do: s["id"]
     matched? = is_binary(id) and Enum.count(stored, &(is_map(&1) and &1["id"] == id)) == 1
 
@@ -445,8 +458,18 @@ defmodule Barkpark.PortableDoc.Bpml.WriteWall do
     if kept? do
       nil
     else
-      paths = missing_from(s, pulled_block(s, i, matched?, stored, pulled))
-      paths = if matched? and items?, do: Items.uncovered(paths, s, result), else: paths
+      shown = pulled_block(s, i, matched?, stored, pulled)
+
+      paths =
+        case opts[:format] do
+          :blocks -> missing(s, shown, "")
+          _ -> missing_from(s, shown)
+        end
+
+      paths =
+        if matched? and Keyword.get(opts, :items, true),
+          do: Items.uncovered(paths, s, result),
+          else: paths
 
       case paths do
         [] -> nil

@@ -55,6 +55,13 @@ assert.deepEqual(root.runToOps([blocks[0]], editedStage), [{
   patch: { kind: "release", title: "Shipped", detail: "Ready", files: "a", source: 1 },
 }], "stage edits preserve numeric truthy source through the public patch API");
 
+const blankNumber = { id: "legacy-blank", type: "field-number", value: null };
+const blankDoc = root.runToTiptap([blankNumber]);
+assert.deepEqual(root.runToOps([blankNumber], blankDoc), [],
+  "an existing blank number emits no edits");
+assert.deepEqual(root.docToBlocks(blankDoc), [{ id: blankNumber.id, type: blankNumber.type }],
+  "reconstructed blank numbers omit the optional value");
+
 const legacyNumberField = { id: "legacy-number", type: "field-number", value: "12" };
 const normalizedFieldDoc = root.runToTiptap([legacyNumberField]);
 assert.equal(normalizedFieldDoc.content[0].attrs.value, 12, "field-number normalizes legacy numeric text");
@@ -147,7 +154,7 @@ scalar	stableTechnicalKey	1496-1505	f0d30390a0c1ccc59c0855e9c4c7a678fc4a031cd938
 structured	normalizeFieldValue	1527-1535	135bba36e34c061766cf040d51fc6fc813fccb01647433a2977c45861d93c501
 structured	FIELD_NUMBER_CONFIG	1547-1547	86225970bf385c332e48f6648178a9cdbc5d30637c00474edf497da7cddf61dd
 structured	fieldBlockToNode	1549-1575	a8b71ddd4f539b7f7c1ebd2ef0c997df863867e1290902b15c7d2ccddabd523b
-structured	fieldNodeToBlock	1585-1609	86a90cde2664cb68b7c08c5d8680d5c5d2ec4836b1414bb0f26a7b6bc7f8b45b
+structured	fieldNodeToBlock	1585-1609	6713396bacb4140df161c81f7110351eecb14851f162d0087a397e113057e4f4
 structured	fieldNodeToPatch	1620-1638	112e43e84f7168dabff491881b1c577b1cd57fff84ac61ee985575bdab3c2ff3
 structured	FIELD_SETTINGS_CONFIG	1640-1640	e4b56620e51526c283ce969f549fa7ea8a234741e3c6080ca2ac50305ca23182
 structured	fieldNodeChanged	1647-1649	a895c87f8d0eaf346af710642965bd8a70420606545d6f136b71ef94575aa02b
@@ -231,7 +238,7 @@ const regions = {
   },
   structured: {
     start: 1507, lines: 705, marker: "// ── field ⇄ canvas control-atom node (S3.5) ─────────────────────────────────",
-    hash: "663161d45f1d9e6d7f0c5a4cd89644604db5546947ba03aa60eeba686dfd7aa2",
+    hash: "15d61216536c00fc2621146506798ff2f05f133940a68b77447b7e5d6339a060",
   },
 };
 for (const [group, spec] of Object.entries(regions)) {

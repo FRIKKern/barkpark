@@ -4,7 +4,7 @@
 // a side-effect `import "@portable-doc/editor"`) registers two custom
 // elements on `customElements`. These declarations type those elements, their
 // attributes, events, globals, public classes and theme tokens. EMBED-CONTRACT.md
-// (v1.24.0) is the normative spec for both elements; these types follow
+// (v1.25.0) is the normative spec for both elements; these types follow
 // src/index.js and src/canvas/index.js. src/__contract_truth.test.mjs fails when
 // this file, EMBED-CONTRACT.md's surface index and the element classes disagree.
 
@@ -302,6 +302,8 @@ export interface BpPaperAncestorAttributes {
   "data-strings"?: string;
   /** Present: terminal, stage, image and equation picks emit `bp-server-insert`. */
   "data-server-insert"?: "";
+  /** JSON array of the document's pack names. Absent uses both public packs. */
+  "data-paper-packs"?: string;
   /** `"document"` or `"figure"`: the container the run sits in. */
   "data-paper-container-kind"?: string;
   /** On a `.bp-paper-editor` root: the document key resume focus checks. */

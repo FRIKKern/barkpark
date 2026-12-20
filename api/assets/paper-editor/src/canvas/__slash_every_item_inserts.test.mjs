@@ -1,5 +1,5 @@
-// Mounted sweep (task-d170de40027ea448): every slash-menu item inserts a block in a
-// plain embedder.
+// Mounted sweep (task-d170de40027ea448): every slash-menu item inserts blocks
+// that validate under the packs its host declares.
 //
 // Found by the barkpark-studio slash sweep: in a host that saves `bp-canvas-ops`
 // over HTTP (EMBED-CONTRACT "an HTTP host"), Terminal and Stage removed the "/"
@@ -12,6 +12,7 @@
 // nothing reds here too.
 
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { JSDOM } from "jsdom";
 
 const dom = new JSDOM("<!doctype html><html><head></head><body></body></html>", {
@@ -47,8 +48,23 @@ const BLOCKS = [
   { id: "p-b", type: "paragraph", content: [{ type: "text", value: "Beta" }] },
 ];
 
-async function mount() {
+// The server validates these same documents in BulldocsPortableDocRatchetTest.
+// Preserve repeated IDs so the validator can detect accidental duplicates.
+const fixtures = JSON.parse(readFileSync(new URL("./slash-inserts.json", import.meta.url)));
+const key = (row) => row.level ? `${row.type}-${row.level}` : row.type;
+const isPublic = ({ packs }) => packs.every((name) => ["developer-docs", "data-viz"].includes(name));
+function stableIds(blocks) {
+  const ids = new Map();
+  return JSON.parse(JSON.stringify(blocks, (name, value) => {
+    if (name !== "id" || typeof value !== "string" || !value) return value;
+    if (!ids.has(value)) ids.set(value, `b${ids.size + 1}`);
+    return ids.get(value);
+  }));
+}
+
+async function mount(packs) {
   const canvas = document.createElement("bp-paper-canvas");
+  if (packs) canvas.setAttribute("data-paper-packs", JSON.stringify(packs));
   canvas.blocks = JSON.parse(JSON.stringify(BLOCKS));
   document.body.appendChild(canvas);
   await tick(350);
@@ -64,8 +80,11 @@ function openSlash(canvas) {
 }
 
 const probe = await mount();
-const rows = openSlash(probe).map((item) => ({ ...item }));
+const publicRows = openSlash(probe).map(key);
 probe.remove();
+const full = await mount([...new Set(Object.values(fixtures).flatMap((doc) => doc.packs))]);
+const rows = openSlash(full).map((item) => ({ ...item }));
+full.remove();
 
 let failures = 0;
 function check(name, fn) {
@@ -80,17 +99,33 @@ function check(name, fn) {
 }
 
 try {
-  check("the slash menu offers its rows", () => assert.ok(rows.length >= 40, `${rows.length} rows`));
+  check("every slash row has a server validation fixture", () => {
+    assert.deepEqual(rows.map(key).sort(), Object.keys(fixtures).sort());
+  });
+  check("a default host offers only publicly valid inserts", () => {
+    const expected = Object.keys(fixtures).filter((name) => isPublic(fixtures[name]));
+    assert.deepEqual(publicRows.sort(), expected.sort());
+  });
 
-  for (const [i, wanted] of rows.entries()) {
+  for (const packs of [[], ["developer-docs"], ["data-viz"]]) {
+    const canvas = await mount(packs);
+    check(`a paper declaring ${JSON.stringify(packs)} offers only supported inserts`, () => {
+      const expected = Object.keys(fixtures).filter((name) => fixtures[name].packs.every((p) => packs.includes(p)));
+      assert.deepEqual(openSlash(canvas).map(key).sort(), expected.sort());
+    });
+    canvas.remove();
+  }
+
+  for (const wanted of rows) {
     const label = `${wanted.label || wanted.title || wanted.type} (${wanted.type})`;
-    const canvas = await mount();
+    const doc = fixtures[key(wanted)];
+    const canvas = await mount(isPublic(doc) ? undefined : doc.packs);
     const editor = canvas._editor;
     const ops = [];
     const asks = [];
     canvas.addEventListener("bp-canvas-ops", (e) => ops.push(...e.detail.ops));
     canvas.addEventListener("bp-server-insert", (e) => asks.push(e.detail));
-    const row = openSlash(canvas)[i];
+    const row = openSlash(canvas).find((item) => key(item) === key(wanted));
     canvas._chooseSlash(row);
     canvas.flushPendingChanges();
     await tick(350);
@@ -102,6 +137,7 @@ try {
       const known = new Set(BLOCKS.map((block) => block.id));
       const added = ops.filter((op) => op.block && !known.has(op.block.id));
       assert.ok(added.length > 0, `an op carries the new block (ops: ${ops.map((op) => op.op || op.type).join(",") || "none"})`);
+      assert.deepEqual(stableIds(added.map((op) => op.block)), doc.blocks);
       if (wanted.type === "terminal" || wanted.type === "stage") {
         assert.ok(added.some((op) => op.block.type === wanted.type), `the batch carries a ${wanted.type} block`);
       }
@@ -116,5 +152,5 @@ if (failures) {
   console.log(`\n${failures} check(s) failed`);
   process.exit(1);
 }
-console.log(`\nslash_every_item_inserts: all ${rows.length} slash items insert a block in a plain embedder`);
+console.log(`\nslash_every_item_inserts: all ${rows.length} items match server fixtures (${publicRows.length} public)`);
 process.exit(0);

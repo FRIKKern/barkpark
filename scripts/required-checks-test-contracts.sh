@@ -318,3 +318,50 @@ if [ "$RC25_OLD_N" -eq 0 ]; then
 else
   bad "$RC25_OLD_N site(s) still red a generator-written spec with a bare failure, so a generator outage there is reported as spec drift (exit 1): $(rc25_show "$RC25_OLD_NEEDLE" | head -3 | tr '\n' '⏎')"
 fi
+
+# An exit of zero is insufficient for both the nested verifier and an arm.
+rc25_numbering() {
+  local want="$1" got rc=0
+  shift
+  got="$(printf '  ok   %s probe\n' "$@" | rc9_count)" || rc=$?
+  if [ "$rc:$got" = "$want" ]; then
+    ok "selftest numbering $* returned $rc after $got numbered passes"
+  else
+    bad "selftest numbering $* gave status:count $rc:$got, expected $want"
+  fi
+}
+rc25_numbering 0:3 1/3 2/3 3/3
+rc25_numbering 1:2 1/3 3/3
+rc25_numbering 1:3 1/3 1/3 3/3
+rc25_numbering 1:2 1/3 2/2
+rc25_numbering 1:0 0/0
+
+# A returning verifier must fail through §9 itself even if it exits zero.
+printf '%s\n' 'echo "  ok   1/42 first probe (exit 0)"' > "$TMP/short-verify.sh"
+if ( PASS=0 FAIL=0
+     VERIFY="$TMP/short-verify.sh" rc9_arm specimen C
+     [ "$PASS $FAIL" = "0 1" ] ) > "$TMP/short-verify.log" 2>&1 &&
+   grep -q 'numbered passes: 1)' "$TMP/short-verify.log"; then
+  ok "§9 rejects a verifier that exits 0 after 1/42"
+else
+  bad "§9 did not diagnose a truncated verifier: $(cat "$TMP/short-verify.log")"
+fi
+
+# Run the real bookkeeping in a subshell so the fixtures cannot change this
+# arm's counters, result file or API settings.
+rc25_empty_arm() (
+  # shellcheck disable=SC2034  # rc_arm_stop reads the stage switches
+  RC_ARM="$1" HERMETIC="$2" LIVE="$3" RC_RUN="$TMP/empty-arm"
+  mkdir -p "$RC_RUN"
+  rc_arm_start
+  :
+  rc_arm_stop 2>/dev/null
+  read -r rc_p rc_f rc_b _ < "$RC_RUN/$RC_ARM.result"
+  [ "$rc_p $rc_f $rc_b" = "0 $4 0" ]
+)
+if rc25_empty_arm sample 1 0 1 && rc25_empty_arm api 1 0 0 && rc25_empty_arm live 1 0 0 &&
+   rc25_empty_arm api 0 0 1 && rc25_empty_arm live 0 1 1; then
+  ok "only disabled API and live arms may run zero checks"
+else
+  bad "empty arm accounting disagrees with the API or live switch"
+fi
