@@ -210,8 +210,10 @@ defmodule BarkparkWeb.DocumentSaveControllerTest do
       end
 
       fresh = result(submit(ctx, path, batch(open_id(ctx, path), ctx.rev)))
+
       assert {:ok, _} =
                Content.publish_document(ctx.doc.doc_id, ctx.doc.type, ctx.dataset, ctx.scope)
+
       assert result(settle(ctx, path, fresh["requestId"])) == fresh
     end
   end
@@ -232,7 +234,10 @@ defmodule BarkparkWeb.DocumentSaveControllerTest do
   test "read and write permissions are both required before a slot is issued", ctx do
     for permissions <- [["read"], ["write"]] do
       raw = Ecto.UUID.generate()
-      {:ok, _} = Barkpark.Auth.create_token(raw, "Single role", ctx.dataset, permissions, ctx.ws.id)
+
+      {:ok, _} =
+        Barkpark.Auth.create_token(raw, "Single role", ctx.dataset, permissions, ctx.ws.id)
+
       assert submit(%{ctx | raw: raw}, ctx.flat <> "/ops/open", %{}).status == 403
     end
 

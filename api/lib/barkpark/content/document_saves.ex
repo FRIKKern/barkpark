@@ -7,10 +7,10 @@ defmodule Barkpark.Content.DocumentSaves do
 
   import Ecto.Query, only: [from: 2]
 
-  alias Barkpark.{Content, Idempotency, Repo}
+  alias Barkpark.{Content, Repo}
   alias Barkpark.Content.{Document, DocumentAccess, Scope}
   alias Barkpark.Content.{Broadcast, CallerContext, DraftId, Envelope, InsertOnly}
-  alias Barkpark.Content.{Writer, WriteScope}
+  alias Barkpark.Content.{RequestDigest, Writer, WriteScope}
   alias Barkpark.Content.DocumentSaveRequest, as: Request
   alias Barkpark.Content.Papers.BlockOps
   alias Barkpark.ManagedRuntime.WriteAdmission.Door
@@ -34,6 +34,7 @@ defmodule Barkpark.Content.DocumentSaves do
             with {:ok, caller} <- caller(locked[:caller_context]),
                  {:ok, {ws, project}} <- WriteScope.resolve_write_scope(locked) do
               scope = Request.scope(ws, project, dataset, type, id, field, caller)
+
               opts =
                 Keyword.merge(locked, workspace_id: ws, project_id: project, exact_project: true)
 
@@ -77,7 +78,7 @@ defmodule Barkpark.Content.DocumentSaves do
 
   defp dispatch({:write, id, save}, scope, target) do
     with {:ok, row} <- Request.lookup(scope, id) do
-      digest = Idempotency.bound_scope("save-v1", save)
+      digest = RequestDigest.bound_scope("save-v1", save)
       replay? = row.decided_id == id
       mode = if replay? or row.blocked, do: :check, else: :write
 

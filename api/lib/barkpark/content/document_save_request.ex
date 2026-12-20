@@ -7,8 +7,8 @@ defmodule Barkpark.Content.DocumentSaveRequest do
   use Ecto.Schema
   import Ecto.Query
 
-  alias Barkpark.{Idempotency, Repo}
-  alias Barkpark.Content.{DocumentOpsLock, DraftId}
+  alias Barkpark.Content.{DocumentOpsLock, DraftId, RequestDigest}
+  alias Barkpark.Repo
 
   @lifetime 86_400
   @document_limit 1024
@@ -35,14 +35,14 @@ defmodule Barkpark.Content.DocumentSaveRequest do
   # Fixed-size keys keep even long Unicode document and field names out of
   # the receipt. The field route and the document route have distinct keys.
   def document(ws, project, dataset, type, id) do
-    Idempotency.bound_scope("doc", [ws, project, dataset, type, DraftId.published_id(id)])
+    RequestDigest.bound_scope("doc", [ws, project, dataset, type, DraftId.published_id(id)])
   end
 
   def scope(ws, project, dataset, type, id, field, {kind, caller}) do
     %{
       document: document(ws, project, dataset, type, id),
       lock_key: DocumentOpsLock.key(id, type, dataset),
-      destination: Idempotency.bound_scope("destination", field),
+      destination: RequestDigest.bound_scope("destination", field),
       member: kind == :member,
       caller_id: caller
     }

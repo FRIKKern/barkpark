@@ -304,7 +304,7 @@ defmodule BarkparkWeb.WriteRoutesCensusTest do
         row["role"] == @shared or
           row["path"] == @project <> "/v1/data/disconnect/:dataset/:doc_id" do
       if row["effect"] == "document_save_request" do
-        assert row["pipelines"] == ["user_auth", "scoped_save"]
+        assert row["pipelines"] == ["scoped_save"]
       else
         assert "scoped_mutate" in row["pipelines"]
       end

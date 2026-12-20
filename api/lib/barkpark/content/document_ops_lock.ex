@@ -2,6 +2,7 @@ defmodule Barkpark.Content.DocumentOpsLock do
   @moduledoc "Transaction lock shared by block operations, draft removal and save receipts."
 
   alias Barkpark.Content.DraftId
+  alias Barkpark.Content.Writer.CreateDestination
   alias Barkpark.Repo
 
   # Keep the original document ops key during a rolling upgrade. The lock
@@ -25,10 +26,10 @@ defmodule Barkpark.Content.DocumentOpsLock do
     if Enum.any?(mutations, &removes_draft?/1) do
       keys =
         for mutation when is_map(mutation) <- mutations,
-            {_, attrs} when is_map(attrs) <- mutation,
-            id = attrs["id"] || attrs["_id"] || attrs["doc_id"],
+            {verb, attrs} when is_map(attrs) <- mutation,
+            {id, declared} = target(verb, attrs),
             is_binary(id),
-            type = attrs["type"] || attrs["_type"] || stored_type(id, dataset, opts),
+            type = declared || stored_type(id, dataset, opts),
             is_binary(type),
             do: key(id, type, dataset)
 
@@ -37,6 +38,14 @@ defmodule Barkpark.Content.DocumentOpsLock do
 
     :ok
   end
+
+  # A later untyped delete cannot look up a new row yet. Include the
+  # create's destination in the same sorted set, even when the content
+  # itself has fields called "id" or "type".
+  defp target(verb, attrs) when verb in ~w(create createOrReplace createIfNotExists replace),
+    do: {CreateDestination.requested_id(attrs), attrs["_type"] || attrs["type"]}
+
+  defp target(_, attrs), do: {attrs["id"], attrs["type"]}
 
   defp removes_draft?(op) when is_map(op),
     do: Enum.any?(~w(discardDraft deleteExactDraft delete), &Map.has_key?(op, &1))

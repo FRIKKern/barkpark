@@ -73,9 +73,9 @@ defmodule Barkpark.DocumentSaveFixtures do
   def batch(id, rev, text \\ "Meet today"),
     do: %{"requestId" => id, "save" => %{"ifRev" => rev, "ops" => [patch(text)]}}
 
-  def client(%{session: raw}) do
+  def client(%{cookie: cookie}) do
     scoped_conn()
-    |> Plug.Test.init_test_session(%{"user_session" => raw})
+    |> put_req_cookie(@endpoint.session_key(), cookie)
     |> put_req_header("x-requested-with", "bp-studio")
   end
 

@@ -3,12 +3,14 @@ defmodule BarkparkWeb.DocumentSaveCapacityTest do
   use BarkparkWeb.ConnCase, async: false
 
   import Barkpark.DocumentSaveFixtures
+  import Barkpark.RateLimiterSandbox
   import Ecto.Query
 
   alias Barkpark.{Accounts, AccountsFixtures, Auth, Repo, Sharing, Tenancy}
   alias Barkpark.Content.{CallerContext, DocumentSaveRequest, DocumentSaves}
   alias Barkpark.Content.Workers.DocumentSaveSweeper
 
+  setup :reset_rate_limiter!
   setup :setup_save
 
   defp member(ctx) do
@@ -19,7 +21,18 @@ defmodule BarkparkWeb.DocumentSaveCapacityTest do
 
   defp login(user) do
     {:ok, raw} = Accounts.create_user_session_token(user)
-    %{session: raw}
+
+    # Mint the endpoint cookie on a separate conn. A preloaded test session
+    # on the request would hide a limiter running before fetch_session.
+    signed =
+      scoped_conn()
+      |> Map.put(:secret_key_base, @endpoint.config(:secret_key_base))
+      |> Plug.Session.call(Plug.Session.init(@endpoint.session_options()))
+      |> fetch_session()
+      |> put_session("user_session", raw)
+      |> send_resp(200, "")
+
+    %{cookie: signed.resp_cookies[@endpoint.session_key()].value}
   end
 
   defp share(ctx) do
@@ -57,6 +70,7 @@ defmodule BarkparkWeb.DocumentSaveCapacityTest do
 
   defp slots(ctx) do
     doc = ctx.doc
+
     key =
       DocumentSaveRequest.document(ctx.ws.id, ctx.project.id, ctx.dataset, doc.type, doc.doc_id)
 
@@ -66,6 +80,22 @@ defmodule BarkparkWeb.DocumentSaveCapacityTest do
   defp expire(query) do
     time = DateTime.add(DocumentSaveRequest.now(), -1)
     Repo.update_all(query, set: [expires_at: time])
+  end
+
+  test "scoped save calls charge each signed-in member at one address independently", ctx do
+    original = Application.get_env(:barkpark, :rate_limits, [])
+    on_exit(fn -> Application.put_env(:barkpark, :rate_limits, original) end)
+    limits = [write_per_minute: 1, session_write_per_minute: 3]
+    Application.put_env(:barkpark, :rate_limits, limits)
+
+    for path <- [ctx.base <> "/ops", ctx.base <> "/fields/body/ops"] do
+      account = login(member(ctx))
+      id = open_id(account, path)
+      receipt = result(settle(account, path, id))
+      assert close_id(account, path, receipt["next"]).status == 204
+      refused = submit(account, path <> "/open", %{})
+      assert json_response(refused, 429)["error"]["code"] == "rate_limited"
+    end
   end
 
   test "members settle across logins and personal credentials, never across accounts", ctx do

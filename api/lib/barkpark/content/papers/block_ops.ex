@@ -2641,12 +2641,12 @@ defmodule Barkpark.Content.Papers.BlockOps do
   # changeset error the controller can only call a 422 `invalid_op`.
   @doc false
   def draft_forked_under(
-         %Ecto.Changeset{errors: errors} = changeset,
-         doc_id,
-         type,
-         dataset,
-         opts
-       ) do
+        %Ecto.Changeset{errors: errors} = changeset,
+        doc_id,
+        type,
+        dataset,
+        opts
+      ) do
     with {_, meta} <- Keyword.get(errors, :doc_id),
          :unique <- Keyword.get(meta, :constraint),
          draft_id = DraftId.draft_id(DraftId.published_id(doc_id)),

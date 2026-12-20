@@ -16,6 +16,11 @@ defmodule BarkparkWeb.Router.DocumentSaves do
       # The same grants and quota checks as scoped_mutate. These requests
       # have their own replay rules and must never enter the HTTP key cache.
       pipeline :scoped_save do
+        plug(:fetch_session)
+        plug(BarkparkWeb.Plugs.AcceptBarkparkVendor)
+        plug(:accepts, ["json"])
+        plug(BarkparkWeb.Plugs.ErrorEnvelopeNegotiation)
+        plug(BarkparkWeb.Plugs.RateLimit)
         plug(BarkparkWeb.Plugs.OptionalSessionToken, strict_on_presented: true)
         plug(BarkparkWeb.Plugs.RequireShareEditToken, surface: :docs)
         plug(BarkparkWeb.Plugs.ResolveWorkspace)
@@ -33,7 +38,7 @@ defmodule BarkparkWeb.Router.DocumentSaves do
 
       scope "/w/:workspace_slug/p/:project_slug/v1/data/doc/:dataset/:type/:doc_id",
             BarkparkWeb do
-        pipe_through([:user_auth, :scoped_save])
+        pipe_through([:scoped_save])
         unquote(actions)
       end
     end

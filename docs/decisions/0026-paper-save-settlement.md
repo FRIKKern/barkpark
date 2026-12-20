@@ -78,9 +78,9 @@ choosing draft or published content or comparing revisions. Keep admission,
 quota, schema, field and write checks. Settlement returns no content or proof.
 
 Extra keys like `digest` or malformed IDs get 422 `malformed_op` without
-spending an ID. **Only Core computes the digest** with
-[`Idempotency.bound_scope/2`](../../api/lib/barkpark/idempotency.ex),
-a fixed version and `save`. Ignore object key order. Op order and
+spending an ID. **Only Core computes the digest** of `save` with a fixed version.
+[`RequestDigest.bound_scope/2`](../../api/lib/barkpark/content/request_digest.ex) also serves Idempotency.
+Ignore object key order. Op order and
 `ifRev` count. Store it when the write decides. Retirement before
 delivery has no digest and refuses every body.
 
@@ -96,7 +96,9 @@ delivery has no digest and refuses every body.
 Wrong scope gets 404 without a receipt. Never fall back to legacy ops.
 Read published only if no draft exists. Commit receipt and content
 in the **same transaction**. For stale `ifRev` or invalid ops, roll back
-to a savepoint, store retired and keep 412 or 422. Reply after commit.
+to a savepoint and store retired. Keep 412 for stale writes. Vetoes, read-only
+fields, field conflicts and validation share 422 `invalid_op` with the receipt.
+Reply after commit.
 
 Failure to store the receipt rolls back the write. Run broadcasts and hooks once
 per real change, never on rollback. A crash before commit leaves the ID

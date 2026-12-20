@@ -59,7 +59,7 @@ defmodule BarkparkWeb.DocumentSaveRaceTest do
   end
 
   # Hold just the receipt row. The first request can take the document lock
-  # and finish the content write, but cannot rotate the receipt or commit.
+  # and change the draft, but cannot rotate or block the receipt and commit.
   # The next connection must wait on that first request, not on our row.
   defp race(id, first, second) do
     {:ok, {a, b}} =
@@ -71,6 +71,18 @@ defmodule BarkparkWeb.DocumentSaveRaceTest do
         {b, two} = connection(second)
         refute one == two
         blocked_by!(two, one)
+
+        # Waiting on the deleted draft row would also show the first PID.
+        # Verify the two-integer advisory lock before letting it commit.
+        assert %{rows: [[true]]} =
+                 Repo.query!(
+                   """
+                   SELECT EXISTS (SELECT FROM pg_locks WHERE pid = $1 AND NOT granted
+                                  AND locktype = 'advisory' AND objsubid = 2)
+                   """,
+                   [two]
+                 )
+
         {a, b}
       end)
 
@@ -104,6 +116,30 @@ defmodule BarkparkWeb.DocumentSaveRaceTest do
       end)
     end
 
+    test "#{route} waits for discard and cannot recreate the draft", ctx do
+      Unboxed.run(fn ->
+        path = ctx.base <> unquote(route)
+        id = open_id(ctx, path)
+        peer = open_id(ctx, path)
+        saved = result(submit(ctx, path, batch(peer, ctx.rev)))
+        doc = ctx.doc
+
+        discard = fn ->
+          Barkpark.Content.discard_draft(doc.doc_id, doc.type, ctx.dataset, ctx.scope)
+        end
+
+        late = fn -> submit(ctx, path, batch(id, ctx.rev, "Late")) end
+        {removed, response} = race(id, discard, late)
+        assert {:ok, %{rev: rev}} = removed
+        assert rev == saved["rev"]
+        error = json_response(response, 409)["error"]
+        assert error["code"] == "request_retired"
+        assert error["details"] == result(settle(ctx, path, id))
+        assert result(settle(ctx, path, peer)) == saved
+        assert read(ctx)["_rev"] == ctx.rev
+      end)
+    end
+
     test "#{route} retirement at the lock fences the write still in flight", ctx do
       Unboxed.run(fn ->
         path = ctx.base <> unquote(route)
@@ -125,6 +161,30 @@ defmodule BarkparkWeb.DocumentSaveRaceTest do
     end
   end
 
+  test "a create and untyped delete lock the new document before destination locks", ctx do
+    Unboxed.run(fn ->
+      id = Ecto.UUID.generate()
+      attrs = %{"_id" => id, "_type" => ctx.doc.type, "id" => "content", "type" => "note"}
+      ops = [%{"create" => attrs}, %{"delete" => %{"id" => "drafts." <> id}}]
+
+      {:ok, task} =
+        Repo.transaction(fn ->
+          %{rows: [[holder]]} = Repo.query!("SELECT pg_backend_pid()")
+          :ok = DocumentOpsLock.lock_batch!(ops, ctx.dataset, ctx.scope)
+
+          {probe, waiter} =
+            connection(fn ->
+              Repo.transaction(fn -> DocumentOpsLock.lock!(id, ctx.doc.type, ctx.dataset) end)
+            end)
+
+          blocked_by!(waiter, holder)
+          probe
+        end)
+
+      assert Task.await(task, 15_000) == {:ok, :ok}
+    end)
+  end
+
   test "receipt failure rolls back the write, but losing a committed reply cannot", ctx do
     Unboxed.run(fn ->
       path = ctx.base <> "/ops"
@@ -136,6 +196,7 @@ defmodule BarkparkWeb.DocumentSaveRaceTest do
       :ok = Phoenix.PubSub.subscribe(Barkpark.PubSub, topic)
       parent = self()
       listeners = Application.get_env(:barkpark, :after_write_listeners)
+
       Application.put_env(:barkpark, :after_write_listeners, [fn event -> send(parent, event) end])
 
       on_exit(fn ->
@@ -202,8 +263,10 @@ defmodule BarkparkWeb.DocumentSaveRaceTest do
       row = Repo.get_by!(DocumentSaveRequest, next_id: id)
       now = DocumentSaveRequest.now()
       attrs = Map.take(row, ~w(document lock_key destination member caller_id expires_at)a)
+
       rows =
         for _ <- 1..511, do: Map.merge(attrs, %{next_id: Ecto.UUID.generate(), opened_at: now})
+
       {511, _} = Repo.insert_all(DocumentSaveRequest, rows)
 
       {write, new} =
