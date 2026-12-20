@@ -598,16 +598,23 @@ fields (ids such as `synth-body-p-3`), and an op naming any other id answers
 `422 invalid_op`.
 
 The host turns on `acknowledgedSaves`, so one batch is in flight at a time and
-edits made meanwhile wait. The answer's `rev` becomes the next `ifRev`. On each
-412, read the document again and call `canvas.rebaseSafe(seq, readBlocks(doc))`
-while the batch is in flight. Only retry if it returns `true`, up to three times.
-Send the same ops with the `_rev` from that read. Another writer may have saved
-again since the 412, so `details.actual` alone cannot tell you whether the edits
-overlap.
+edits made meanwhile wait. The answer's `rev` becomes the next `ifRev`. A
+queued edit can overlap a remote change in the previous save's echo even when
+`ifRev` is current. Before each batch's first POST, check for
+`event.detail.conflictBlocks`. If present, only send the batch if
+`canvas.rebaseSafe(seq, conflictBlocks)` returns `true`.
 
-If the check fails, the host calls `onError` with `code: "conflict"` and keeps
-the batch pending. Show the author the conflict. Their draft stays on screen
-and further typing waits behind it. To use the server version, ask the author
+On each 412, read the document again and call
+`canvas.rebaseSafe(seq, readBlocks(doc))` while the batch is in flight. Only
+retry if it returns `true`, up to three times. Send the same ops with the
+`_rev` from that read. Another writer may have saved again since the 412,
+so `details.actual` alone cannot tell you whether the edits overlap.
+
+If either check fails, the host calls `onError` with `code: "conflict"` and
+keeps the batch pending. The example displays an alert. A custom `onError` must
+tell the author visibly that saving has paused and their draft is unsaved.
+Their draft stays on screen and further typing waits behind it.
+To use the server version, ask the author
 before calling `canvas.resolveConflictWithServerBlocks(error.serverBlocks)`.
 To keep their edits, let them review and merge the draft with the latest blocks
 before saving.
@@ -625,7 +632,7 @@ the batch without advancing the baseline. The next diff includes the unsaved edi
 <!-- http-host:begin -->
 ```js
 function connectCanvasOverHttp(canvas, {
-  opsUrl, readUrl, readBlocks, rev, headers = {}, onError = (error) => console.error(error.message),
+  opsUrl, readUrl, readBlocks, rev, headers = {}, onError = (error) => window.alert(error.message),
 }) {
   let ifRev = rev;
   let requests = 0;
@@ -639,21 +646,25 @@ function connectCanvasOverHttp(canvas, {
     return res && res.ok ? (await res.json()).result : null;
   };
 
+  const requireSafeRebase = (seq, serverBlocks, revision) => {
+    if (canvas.rebaseSafe(seq, serverBlocks) !== true) {
+      throw Object.assign(new Error("Conflicting edits. Saving paused. Your draft is unsaved."), {
+        code: "conflict", serverBlocks, rev: revision,
+      });
+    }
+  };
+
   const onOps = async (event) => {
-    const { ops, seq } = event.detail;
+    const { ops, seq, conflictBlocks } = event.detail;
     const requestId = `http-${++requests}`;
     canvas.identifyOpsRequest(seq, requestId);
     try {
+      if (conflictBlocks) requireSafeRebase(seq, conflictBlocks, ifRev);
       let res = await post(ops, ifRev);
       for (let retries = 0; res.status === 412; retries++) {
         const doc = await read();
         if (doc?._rev == null) throw new Error("Could not read the latest revision");
-        const serverBlocks = readBlocks(doc);
-        if (canvas.rebaseSafe(seq, serverBlocks) !== true) {
-          throw Object.assign(new Error("Conflicting edits. Your draft is unsaved."), {
-            code: "conflict", serverBlocks, rev: doc._rev,
-          });
-        }
+        requireSafeRebase(seq, readBlocks(doc), doc._rev);
         if (retries === 3) break;
         res = await post(ops, doc._rev);
       }

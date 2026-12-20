@@ -132,6 +132,32 @@ await withHost("Meet", async ({ canvas, server, posts, reads, errors, rebases, t
   console.log("ok canvas http host: conflict kept Meet at dawn at r2 and Meet at noon as a draft");
 });
 
+await withHost("Meet", async ({ canvas, server, posts, errors, rebases, typeInFirst, liveTexts, settle }) => {
+  server.blocks[1] = para("p-2", "Other at dawn");
+  server.n += 1; // r2
+  typeInFirst(" today");
+  canvas.flushPendingChanges();
+
+  // Type in p-2 before the first batch's safe retry and echo settle.
+  const { state } = canvas._editor;
+  const end = state.doc.firstChild.nodeSize + state.doc.child(1).content.size + 1;
+  canvas._editor.view.dispatch(state.tr.insertText(" at noon", end));
+  canvas.flushPendingChanges();
+  await settle();
+
+  assert.deepEqual([textOf(server.blocks[1]), server.n], ["Other at dawn", 3]);
+  assert.equal(textOf(server.blocks[0]), "Meet today", "the first batch saved");
+  assert.deepEqual(posts.map((post) => post.ifRev), ["r1", "r2"], "no POST for the queued conflict");
+  assert.deepEqual(rebases, [{ seq: 1, safe: true }, { seq: 2, safe: false }]);
+  assert.equal(errors.length, 1);
+  assert.equal(errors[0].code, "conflict");
+  assert.equal(errors[0].rev, "r3");
+  assert.equal(textOf(errors[0].serverBlocks[1]), "Other at dawn");
+  assert.deepEqual(liveTexts(), ["Meet today", "Other at noon"]);
+  assert.equal(canvas.hasPendingChanges(), true, "the queued edit remains a draft");
+  console.log("ok canvas http host: queued conflict kept Other at dawn at r3 and Other at noon as a draft");
+});
+
 await withHost("Before", async ({ canvas, server, posts, reads, errors, rebases, typeInFirst, liveTexts, settle }) => {
   // 1. A batch goes out as {ops, ifRev}, fenced on the rev the host was given.
   typeInFirst(" one");
