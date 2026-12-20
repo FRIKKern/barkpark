@@ -119,6 +119,6 @@ function watchValueWrites(textarea) {
 }
 
 export {
-  window, undoDepth, markdownToBlocks, paragraph, clone, sorted, mount, liveIds,
+  window, undoDepth, markdownToBlocks, paragraph, clone, sorted, replay, mount, liveIds,
   liveTexts, watchValueWrites,
 };
