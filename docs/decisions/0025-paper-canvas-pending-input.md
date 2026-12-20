@@ -145,7 +145,7 @@ Mount PM with real hooks, fake transport and clock. Prove reuse or detach. Check
 | Guard | Type, probe twice, same-ID repaint, pagehide or host flush, repeat. Discard, then re-edit | Every control above | 1, 2 | Pure probe, one correct save per net edit, no stale callback. I1–7 |
 | Guard | Same-task DOM blur, IME, invalid JSON, source exit or upload during apply | Prose, note, fleet, source, image | 1 | Hold unsafe input, save committed paths, recover raw draft. I4,6–7 |
 | Guard | Type behind save, reject, retry, accept subset, late ack and stale echo | Mixed + nested | 1, 2 | No duplicate insert, stale write or cleared successor. I2–3,5–7 |
-| Guard | 412 with disjoint or overlapping edit, switch seed during retry/read | HTTP prose | 1 | Same ops at actual revision, ≤3 retries. Stale generation cannot resend, echo or ack. I2,5,7 |
+| Guard | Disjoint or overlapping 412, seed switch during retry/read | HTTP prose | 1 | Retry same ops ≤3 times at freshly read `_rev` only if `rebaseSafe` is true. Overlap raises conflict. Stale generations cannot resend, echo or ack. I2,5,7 |
 | Guard | Dirty X, assign Y with same `synth-body-p-3`, late blur/timer/ack | Every host | 1 reused, 2 parallel | X saved or recoverable only under X. Y clean. Repeat across fields. I2–3,7 |
 | Guard | Refuse Local, hold Remote, Keep mine, type again, late Remote, ack | Field + code | 1, 2 | Local retries once. New edit survives. No remote repaint. I5,7 |
 | RED | Disable before prose timer, flush, wait, enable. Repeat behind save | Code + prose | 1 | No read-only dispatch. Pending true until automatic delivery and ack. I1,4,7 |
@@ -160,7 +160,7 @@ Cross [all 44 fixture types](https://github.com/FRIKKern/barkpark/blob/00714768f
 1. Port RED and guard cases. Test generation races and compare folded ops with recovery.
 2. Add map and ID transfer in `canvas-document.js`, `canvas-editor-schema.js`, `canvas-lifecycle.js`. Migrate controls together. Remove private write timers and DOM ownership. Keep codecs, paste rules, locks, caret and native undo.
 3. Share projection across `canvas-ops.js`, `canvas-server.js`, `source-mode.js`, media and `canvas-methods-host-api.js`. Expose V2 via `index.js`. Migrate all four LiveView paths. Test FIFO, retry, terminal, no-op and exit.
-4. Add contract, types and profiles. In the HTTP recipe and `../__canvas_http_host.test.mjs` keep identical retries at `details.actual` up to three times, readback before ack and refusal handling. Only add generation checks after awaits and before side effects. Check seed and request generation. Later typing keeps both valid. No review UI or wire change.
+4. Add contract, types and profiles. HTTP recipe and `../__canvas_http_host.test.mjs` follow E07 (#37276). Check `conflictBlocks` before each POST. After 412 require a fresh read and `rebaseSafe` at that revision. Overlap pauses saving. Retry save uses current edits. Check seed and request after awaits. Require echo before ack. No UI or wire change.
 5. Run mounted and host suites on Node 20/22, boundary, surface, census and bundle checks. Regenerate tracked outputs. Risks include first stamps, coupled patches, synchronous ack reentry and partial FIFO cleanup.
 
 ### Additive rollout

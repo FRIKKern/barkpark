@@ -1,3 +1,4 @@
+import { captureAttrs, draftNode, projectInput } from "./pending-control.js";
 // code-node.js — Phase-4 Stage S3.3: the FIRST canvas ATOM-WITH-ATTR node-view.
 //
 // Brings the `code` block INTO the continuous canvas as a ProseMirror ATOM whose
@@ -47,10 +48,8 @@
 //   * ignoreMutation: () => true — PM never reads the textarea's DOM mutations
 //     back into the document (the textarea is OUTSIDE any contentDOM; there is no
 //     contentDOM at all on an atom). PM's MutationObserver leaves it alone.
-// On the textarea's `input` (debounced DEBOUNCE_MS), the view writes the new text
-// back to the node's `value` attr via setNodeMarkup (a PM transaction that ONLY
-// changes the attr, not the doc structure) → onUpdate → run-convert emits a
-// patch-block carrying the new value. The same path serves the `lang` input.
+// The canvas captures body and language independently by block ID.
+// Its trailing timer projects both onto the latest attributes in one transaction.
 //
 // bpId / bpType / value / lang ride the node as attrs, carried through the DOM
 // round-trip on data-* — IDENTICAL id contract to BpAttrs / divider / callout.
@@ -68,7 +67,7 @@
 
 import { Node, mergeAttributes } from "@tiptap/core";
 import { TextSelection } from "@tiptap/pm/state";
-import { DEBOUNCE_MS, configControlHidden } from "../contract.js";
+import { configControlHidden } from "../contract.js";
 // THE tokenizer, shared with the reader (plan #27): the highlight layer under the textarea.
 import { highlightHtml } from "../code-highlight.js";
 import { t } from "../i18n.js";
@@ -202,9 +201,7 @@ export const Code = Node.create({
   //     transactions (typing code never splits/mutates the PM doc).
   //   * ignoreMutation:()=>true — PM never reads its DOM mutations into the
   //     document (the textarea lives OUTSIDE any contentDOM; there is none).
-  // On `input` (debounced), the view writes value/lang back to the node attrs via
-  // setNodeMarkup — a PM transaction changing ONLY the attr — which fires onUpdate
-  // → run-convert emits a patch-block carrying the new value/lang.
+  // Capture the changed path immediately. The canvas owns projection and delivery.
   addNodeView() {
     return ({ node, editor, getPos }) => {
       const dom = document.createElement("pre");
@@ -226,7 +223,7 @@ export const Code = Node.create({
       // rule below so its form-control defaults cannot drift from the reader frame.
 
       // The OPTIONAL language input — a small non-PM control. Editing it writes the
-      // `lang` attr (debounced) exactly like the textarea writes `value`.
+      // `lang` attr in the same way that the textarea writes `value`.
       //
       // pdd-t18b (rule 6 / D13): `lang` is edit-only config the reader NEVER paints
       // (Figures.code_block_html/1 ignores it). An empty `lang` input left showing
@@ -307,13 +304,11 @@ export const Code = Node.create({
         langInput.style.display = hide ? "none" : "";
       };
 
-      let writeTimer = null; // pending debounced attr write (declared before paint, which guards on it)
       const paint = (n) => {
+        n = draftNode(editor, n);
         const value = (n.attrs && n.attrs.value) || "";
         const lang = (n.attrs && n.attrs.lang) || "";
-        // While a local edit is still inside its debounce, an incoming repaint (own-echo,
-        // sibling save, node re-render) must not clobber the textarea with the stale attr.
-        if (area.value !== value && !writeTimer) area.value = value;
+        if (area.value !== value) area.value = value;
         syncRows();
         if (langInput.value !== lang) langInput.value = lang;
         const readerLang = lang.trim();
@@ -359,56 +354,13 @@ export const Code = Node.create({
 
       paint(node);
 
-      // Debounced write-back of value+lang to the node attrs. setNodeMarkup changes
-      // ONLY the attrs (the node stays the same atom in the same place), so onUpdate
-      // → run-convert emits a single patch-block carrying the changed field(s). The
-      // debounce mirrors the editor's DEBOUNCE_MS so a burst of keystrokes coalesces
-      // into one attr write (and thus one op batch).
-      const commitNow = () => {
-        if (typeof getPos !== "function") return;
-        const pos = getPos();
-        if (pos == null) return;
-        const cur = editor.state.doc.nodeAt(pos);
-        if (!cur) return;
-        const nextValue = area.value;
-        // lang: empty string → null so an absent language round-trips as ABSENT
-        // (put_if_present drops "" / nil on persist).
-        const rawLang = langInput.value;
-        const nextLang = rawLang === "" ? null : rawLang;
-        if (cur.attrs.value === nextValue && (cur.attrs.lang || null) === nextLang) {
-          return; // nothing changed — emit nothing
-        }
-        editor
-          .chain()
-          .command(({ tr }) => {
-            tr.setNodeMarkup(pos, undefined, {
-              ...cur.attrs,
-              value: nextValue,
-              lang: nextLang,
-            });
-            return true;
-          })
-          .run();
-      };
-      const scheduleWrite = () => {
-        if (!editor.isEditable) return;
-        if (writeTimer) clearTimeout(writeTimer);
-        writeTimer = setTimeout(() => {
-          writeTimer = null;
-          commitNow();
-        }, DEBOUNCE_MS);
-      };
+      const scheduleWrite = () => captureAttrs(editor, getPos, { lang: langInput.value || null });
       const onAreaInput = () => {
         syncRows();
         paintHighlight();
-        scheduleWrite();
+        captureAttrs(editor, getPos, { value: area.value });
       };
-      const flushPending = () => {
-        if (!writeTimer) return;
-        clearTimeout(writeTimer);
-        writeTimer = null;
-        commitNow();
-      };
+      const flushPending = () => projectInput(editor);
 
       // Keyboard exits (Notion parity): ArrowDown on the last line / ArrowUp on the first line
       // leave the island into the neighbouring block (creating a paragraph when there is none),
@@ -496,7 +448,6 @@ export const Code = Node.create({
         ignoreMutation: () => true,
 
         destroy: () => {
-          if (writeTimer) clearTimeout(writeTimer);
           area.removeEventListener("keydown", onAreaKey);
           area.removeEventListener("input", onAreaInput);
           langInput.removeEventListener("input", scheduleWrite);

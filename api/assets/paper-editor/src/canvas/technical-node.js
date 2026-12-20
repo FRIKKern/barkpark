@@ -1,3 +1,4 @@
+import { captureAttrs, draftNode, projectInput } from "./pending-control.js";
 // technical-node.js — the `diff` + `filetree` canvas ATTR-ATOM node-views.
 //
 // scaffy-backlog-blocks-editable-studio. Brings the two TECHNICAL blocks that
@@ -48,7 +49,6 @@
 // __smoke.mjs can import run-convert.js (which references the TYPES only) headless.
 
 import { Node, mergeAttributes } from "@tiptap/core";
-import { DEBOUNCE_MS } from "../contract.js";
 import { wireAtomAccessibility, readerPaintClass } from "./embed-node.js";
 import { wireFiletreeInline } from "./filetree-inline.js";
 import { wireDiffInline } from "./diff-inline.js";
@@ -300,6 +300,7 @@ function createTechnicalNode(bpType) {
         };
 
         const paint = (n) => {
+          n = draftNode(editor, n);
           const attrs = (n && n.attrs) || {};
           const text = attrs[spec.body] || "";
           if (area.value !== text) area.value = text;
@@ -357,52 +358,11 @@ function createTechnicalNode(bpType) {
           getPos,
         });
 
-        // Debounced write-back of body + metadata to the node attrs. setNodeMarkup
-        // changes ONLY the attrs (same atom, same place), so onUpdate → run-convert
-        // emits ONE patch-block carrying the changed field(s); the server then
-        // repaints the preview from the SAVED block on the same bp:block-html channel.
-        let writeTimer = null;
-        const commitNow = () => {
-          if (typeof getPos !== "function") return;
-          const pos = getPos();
-          if (pos == null) return;
-          const cur = editor.state.doc.nodeAt(pos);
-          if (!cur) return;
-
-          const next = { ...cur.attrs, [spec.body]: area.value };
-          let changed = (cur.attrs[spec.body] || "") !== area.value;
-          for (const { key, input } of metaInputs) {
-            // "" → null so an absent value round-trips as ABSENT (the canonical
-            // compare treats ""/null/absent equal → a no-op edit emits nothing).
-            const value = input.value === "" ? null : input.value;
-            if ((cur.attrs[key] || null) !== value) changed = true;
-            next[key] = value;
-          }
-          if (!changed) return; // nothing changed — emit nothing
-
-          editor
-            .chain()
-            .command(({ tr }) => {
-              tr.setNodeMarkup(pos, undefined, next);
-              return true;
-            })
-            .run();
+        const scheduleWrite = ({ target }) => {
+          const key = target === area ? spec.body : metaInputs.find(item => item.input === target).key;
+          captureAttrs(editor, getPos, { [key]: target === area ? target.value : target.value || null });
         };
-        const scheduleWrite = () => {
-          if (!editor.isEditable) return;
-          if (writeTimer) clearTimeout(writeTimer);
-          writeTimer = setTimeout(() => {
-            writeTimer = null;
-            commitNow();
-          }, DEBOUNCE_MS);
-        };
-        const flushPending = () => {
-          if (nativeInline) nativeInline.flush();
-          if (!writeTimer) return;
-          clearTimeout(writeTimer);
-          writeTimer = null;
-          commitNow();
-        };
+        const flushPending = () => projectInput(editor);
 
         area.addEventListener("input", scheduleWrite);
         area.addEventListener("input", fitArea);
@@ -433,7 +393,6 @@ function createTechnicalNode(bpType) {
           ignoreMutation: () => true,
 
           destroy: () => {
-            if (writeTimer) clearTimeout(writeTimer);
             area.removeEventListener("input", scheduleWrite);
             area.removeEventListener("input", fitArea);
             area.removeEventListener("focus", fitArea);

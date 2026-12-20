@@ -10017,6 +10017,11 @@ msgstr "Oppdatert av en annen bruker"
 msgid "Use latest"
 msgstr "Bruk nyeste"
 
+#: lib/barkpark_web/studio_locale.ex:560
+#, elixir-autogen, elixir-format
+msgid "Use latest discards edits to %{ids} through this click."
+msgstr "«Bruk nyeste» forkaster endringene i %{ids} frem til du klikker."
+
 #: lib/barkpark_web/studio_locale.ex:556
 #, elixir-autogen, elixir-format
 msgid "Value must be at least %{min}."

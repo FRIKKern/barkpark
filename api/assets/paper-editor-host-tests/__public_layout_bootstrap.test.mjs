@@ -19,6 +19,7 @@ const editorScripts = [
   "/assets/bp-search-intel.js",
   "/assets/bp-reference-picker.js",
   "/assets/bp-rich-text-editor.js",
+  "/assets/bp-paper-canvas-review.js",
   "/assets/bp-paper-editor-hooks.js",
 ];
 const editorStyles = [
@@ -26,7 +27,7 @@ const editorStyles = [
   "/assets/bp-media-picker.css",
 ];
 
-function installDefinitions(window, { elements = true, assetBrowser = true } = {}) {
+function installDefinitions(window, { elements = true, assetBrowser = true, review = true } = {}) {
   window.BarkparkPaperEditorHooks = Object.fromEntries([
     "BarkparkPaperEditToggle", "BarkparkPaperEditor", "BarkparkPaperCanvas",
     "BarkparkFieldBlockBridge", "BarkparkFieldBridge", "BarkparkFigureImageBridge",
@@ -38,6 +39,7 @@ function installDefinitions(window, { elements = true, assetBrowser = true } = {
       "bp-reference-picker", "bp-rich-text-editor",
     ]) window.customElements.define(name, class extends window.HTMLElement {});
   }
+  if (review) window.BarkparkPaperCanvasReview = () => ({});
   if (assetBrowser) window.BpAssetBrowser = { ensure: () => ({ open() {} }) };
 }
 
@@ -267,8 +269,9 @@ for (const failingAsset of [editorScripts[0], ...editorStyles]) {
   dom.window.close();
 }
 
-for (const missing of ["hooks", "elements", "asset-browser-api"]) {
+for (const missing of ["hooks", "elements", "asset-browser-api", "review"]) {
   const { dom, window, requested, connections } = setup({ editable: true });
+  if (missing === "review") installDefinitions(window, { review: false });
   if (missing === "elements") installDefinitions(window, { elements: false });
   if (missing === "asset-browser-api") installDefinitions(window, { assetBrowser: false });
   for (const asset of editorScripts) {
