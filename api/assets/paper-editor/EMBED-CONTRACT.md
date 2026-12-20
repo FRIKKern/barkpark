@@ -643,13 +643,30 @@ diffs the current canvas against the saved baseline, including any corrections.
 A timeout, lost response or server error can leave a write in progress. On
 Retry save, keep the batch pending and read the document. If the revision
 still matches the POST's `ifRev`, the write could still commit. Tell the
-author the save is unconfirmed and offer another check. Retry only reads
-while the revision is unchanged, even if the author undid the entire edit.
+author the save is unconfirmed. Retry save only checks again. Also offer
+**Save current version** (`error.saveCurrent()`) so an author whose request
+never arrived can save without waiting for somebody else to edit.
 
-If the revision advanced, check that every field of every block patch is
-present with its requested value. When they all match and the canvas confirms
-the rebase is safe, use the read as the echo and acknowledge the batch so the
-canvas diffs later edits against what was saved. A complete undo is then a new edit.
+Only that explicit choice can start a replacement write. Read again first.
+If the revision is still unchanged, flush local input and build fresh patches
+from the live canvas. Include even reverted fields of the uncertain patches
+to fence the original POST. Check for overlapping remote edits and send with
+the revision just read. The server's lock lets only one of the two writes
+advance that revision. If the original wins, reconcile it as below, including
+after a 412. If the replacement wins, a late original gets a 412.
+
+Keep the old batch protected until a fresh echo shows an advanced revision
+and the replacement values. Only install that echo if the live draft still
+matches the version the author chose. If they edited again in the meantime,
+show a conflict and keep their newer draft. This example handles changes to
+fields on existing blocks. Structural changes and fields it cannot represent
+as patches require review.
+
+If the revision advanced before replacement, check that every field of
+every original block patch is present with its requested value. When they
+all match and the canvas confirms the rebase is safe, use the read as the
+echo and acknowledge the batch so the canvas diffs later edits against
+what was saved. A complete undo is then a new edit.
 If the read fails, retry only the read. If the result is ambiguous, including
 structural operations, show a conflict and keep the draft for review.
 
@@ -658,17 +675,23 @@ structural operations, show a conflict and keep the draft for review.
 function connectCanvasOverHttp(canvas, {
   opsUrl, readUrl, readBlocks, rev, headers = {}, onError,
 }) {
-  let retryButton;
+  const buttons = [];
+  const clearButtons = () => buttons.splice(0).forEach((button) => button.remove());
   const report = onError ?? ((error) => {
     if (error.retryRead && window.confirm(error.message + " Retry the read?")) return error.retryRead();
     if (!error.retryRead) window.alert(error.message);
     const retry = error.retrySave ?? error.retryRead;
     if (!retry) return;
-    retryButton = document.createElement("button");
-    retryButton.type = "button";
-    retryButton.textContent = error.retrySave ? "Retry save" : "Retry read";
-    retryButton.onclick = () => { retryButton.remove(); retry(); };
-    canvas.after(retryButton);
+    const action = (label, run) => {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.textContent = label;
+      button.onclick = () => { clearButtons(); run(); };
+      buttons.push(button);
+    };
+    action(error.retrySave ? "Retry save" : "Retry read", retry);
+    if (error.saveCurrent) action("Save current version", error.saveCurrent);
+    canvas.after(...buttons);
   });
   let connected = true;
   let ifRev = rev;
@@ -698,6 +721,43 @@ function connectCanvasOverHttp(canvas, {
     });
   const requireSafeRebase = (seq, serverBlocks, revision) => {
     if (canvas.rebaseSafe(seq, serverBlocks) !== true) throw conflict(serverBlocks, revision);
+  };
+
+  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  const landed = (ops, blocks) => ops.every(({ op, id, patch }) => {
+    const block = blocks.find((b) => b.id === id);
+    return op === "patch-block" && block && Object.entries(patch).every(([key, value]) =>
+      same(block[key], value));
+  });
+  const currentPatches = (ops, blocks, server) => {
+    const base = canvas.blocks;
+    if (blocks?.length !== base.length || server.length !== base.length) return null;
+    // Include reverted keys even when the live diff against the old baseline is empty.
+    const touched = new Map();
+    for (const { op, id, patch } of ops) {
+      if (op !== "patch-block") return null;
+      if (!touched.has(id)) touched.set(id, new Set());
+      for (const key of Object.keys(patch)) touched.get(id).add(key);
+    }
+    const patches = [];
+    for (const [i, before] of base.entries()) {
+      const draft = blocks[i], remote = server[i];
+      if (draft.id !== before.id || draft.type !== before.type || remote?.id !== before.id ||
+          remote.type !== before.type) return null;
+      const keys = touched.get(before.id) ?? new Set();
+      for (const key of Object.keys({ ...before, ...draft })) {
+        if (!same(before[key], draft[key])) keys.add(key);
+      }
+      if (!keys.size) continue;
+      const patch = {};
+      for (const key of keys) {
+        if (draft[key] === undefined ||
+            (!same(remote[key], before[key]) && !same(remote[key], draft[key]))) return null;
+        patch[key] = draft[key];
+      }
+      patches.push({ op: "patch-block", id: before.id, patch });
+    }
+    return patches.length ? patches : null;
   };
 
   const onOps = (event) => {
@@ -739,12 +799,22 @@ function connectCanvasOverHttp(canvas, {
         let retry;
         return report(Object.assign(new Error("Save unconfirmed. Your draft is still here.", { cause: error }), {
           code: "save_unconfirmed",
-          retrySave: uncertainRev ? () => (retry ??= reconcile(true, uncertainRev)) : retryDraft,
+          retrySave: uncertainRev ? () => (retry ??= reconcile({ uncertainRev })) : retryDraft,
         }));
       }
-      return reconcile(false);
+      return reconcile({ retrying: false });
     };
-    const reconcile = async (retrying, uncertainRev) => {
+    const saveCurrent = async (doc, previous) => {
+      const { blocks } = canvas.recoverySnapshot();
+      const patches = currentPatches(previous?.patches ?? ops, blocks, doc.blocks);
+      if (!patches || !canvas.rebaseSafe(seq, doc.blocks)) return report(conflict(doc.blocks, doc.rev));
+      // Even a lost replacement response needs a read. A 412 means another
+      // write won between the check and the POST, so check the prior attempt.
+      const res = await post(patches, doc.rev).catch(() => null);
+      if (res?.status === 412) return reconcile({ uncertainRev: doc.rev, replacement: previous });
+      return reconcile({ uncertainRev: doc.rev, replacement: { blocks, patches } });
+    };
+    const reconcile = async ({ retrying = true, uncertainRev, replacement, replace = false }) => {
       if (!current()) return;
       const doc = await read();
       if (!current()) return;
@@ -753,23 +823,35 @@ function connectCanvasOverHttp(canvas, {
         const message = uncertainRev ? "Could not verify the save. Your draft is pending."
           : "Saved, but refresh failed. Later edits are waiting.";
         return report(Object.assign(new Error(message), {
-          code: "echo_unavailable", retryRead: () => (retry ??= reconcile(true, uncertainRev)),
+          code: "echo_unavailable", retryRead: () => (retry ??= reconcile({ uncertainRev, replacement })),
         }));
       }
       if (uncertainRev) {
+        if (replace || replacement) canvas.flushPendingChanges();
         if (doc.rev === uncertainRev) {
-          // The original POST may still commit after this read.
+          if (replace) return saveCurrent(doc, replacement);
+          // Checking again and replacing are mutually exclusive author choices.
           let retry;
           return report(Object.assign(new Error("Save still unconfirmed. Your draft is pending."), {
-            code: "save_unconfirmed", retrySave: () => (retry ??= reconcile(true, uncertainRev)),
+            code: "save_unconfirmed",
+            retrySave: () => (retry ??= reconcile({ uncertainRev, replacement })),
+            saveCurrent: () => (retry ??= reconcile({ uncertainRev, replacement, replace: true })),
           }));
         }
-        const landed = ops.every(({ op, id, patch }) => {
-          const block = doc.blocks.find((b) => b.id === id);
-          return op === "patch-block" && block && Object.entries(patch).every(([key, value]) =>
-            JSON.stringify(block[key]) === JSON.stringify(value));
-        });
-        if (!landed || !canvas.rebaseSafe(seq, doc.blocks)) return report(conflict(doc.blocks, doc.rev));
+        if (replacement) {
+          if (!landed(replacement.patches, doc.blocks) ||
+              !same(canvas.recoverySnapshot().blocks, replacement.blocks)) {
+            return report(conflict(doc.blocks, doc.rev));
+          }
+          // Acknowledging seq would install the old batch's snapshot instead.
+          ifRev = doc.rev;
+          recoveredBlocks = null;
+          canvas.resolveConflictWithServerBlocks(doc.blocks);
+          return;
+        }
+        if (!landed(ops, doc.blocks) || !canvas.rebaseSafe(seq, doc.blocks)) {
+          return report(conflict(doc.blocks, doc.rev));
+        }
       }
       ifRev = doc.rev;
       recoveredBlocks = retrying ? doc.blocks : null;
@@ -781,7 +863,7 @@ function connectCanvasOverHttp(canvas, {
   canvas.addEventListener("bp-canvas-ops", onOps);
   return () => {
     connected = false;
-    retryButton?.remove();
+    clearButtons();
     canvas.removeEventListener("bp-canvas-ops", onOps);
   };
 }

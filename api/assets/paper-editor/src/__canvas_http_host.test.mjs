@@ -71,7 +71,7 @@ async function withHost(firstText, exercise, { defaultPrompts = false } = {}) {
       return json(200, { result: { results: body.ops.map(() => ({})), rev: rev() } });
     }
     reads.push(url);
-    if (server.failFirstRead && reads.length === 1) return json(503, {});
+    if (reads.length === server.failRead) return json(503, {});
     if (reads.length === 2 && server.echoFailure) {
       if (server.echoFailure === "503") return json(503, {});
       throw new TypeError("Failed to fetch");
@@ -254,6 +254,116 @@ await withHost("Meet", async ({ canvas, server, posts, reads, errors, typeInFirs
   console.log("ok canvas http host: 504 stayed pending at r1, then reconciled r2 and saved the revert at r3");
 });
 
+for (const arrival of ["late", "before recovery", "during recovery"]) {
+  await withHost("Meet", async ({ canvas, server, posts, errors, typeInFirst, liveTexts, settle }) => {
+    server.beforePost = (json) => {
+      if (posts.length === 1) throw new TypeError("POST never reached the server");
+      if (arrival === "during recovery" && posts.length === 2) server.commit(posts[0]);
+    };
+    typeInFirst(" today");
+    canvas.flushPendingChanges();
+    await settle();
+    await errors.shift().retrySave();
+    const pending = errors.shift();
+    assert.equal(canvas.hasPendingChanges(), true);
+    assert.equal(posts.length, 1, "an uncertain POST never retries automatically");
+    assert.equal(typeof pending.saveCurrent, "function", "offer Save current version at unchanged r1");
+
+    typeInFirst(" at noon");
+    if (arrival === "before recovery") server.commit(posts[0]);
+    await Promise.all([pending.saveCurrent(), pending.saveCurrent()]);
+    await settle();
+    if (arrival === "late") {
+      assert.deepEqual(posts.map((p) => p.ifRev), ["r1", "r1"]);
+      assert.equal(server.commit(posts[0]).status, 412, "the original can no longer commit");
+      assert.equal(server.n, 2);
+    } else {
+      const revisions = arrival === "before recovery" ? ["r1", "r2"] : ["r1", "r1", "r2"];
+      assert.deepEqual(posts.map((p) => p.ifRev), revisions, "reconcile the winner before saving later edits");
+      assert.equal(server.n, 3);
+    }
+    assert.equal(textOf(posts[1].ops[0].patch), "Meet today at noon");
+    assert.equal(textOf(server.blocks[0]), "Meet today at noon");
+    assert.equal(liveTexts()[0], "Meet today at noon");
+    assert.equal(canvas.hasPendingChanges(), false);
+    if (arrival === "late") {
+      typeInFirst(" more");
+      canvas.flushPendingChanges();
+      await settle();
+      assert.equal(posts[2].ifRev, "r2", "the replacement echo fences subsequent typing");
+      assert.equal(textOf(server.blocks[0]), "Meet today at noon more");
+      assert.equal(canvas.hasPendingChanges(), false);
+    }
+    assert.deepEqual(errors, []);
+    console.log(`ok canvas http host: Save current version fenced the original POST arriving ${arrival}`);
+  });
+}
+
+await withHost("Meet", async ({ canvas, server, posts, reads, errors, typeInFirst, settle }) => {
+  server.beforePost = (json) => posts.length === 1 && json(503, {});
+  typeInFirst(" today");
+  canvas.flushPendingChanges();
+  await settle();
+  await errors.shift().retrySave();
+  const { state } = canvas._editor;
+  canvas._editor.view.dispatch(state.tr.delete("Meet".length + 1, state.doc.firstChild.content.size + 1));
+  server.failRead = 3;
+  await errors.shift().saveCurrent();
+  assert.equal(reads.length, 3, "check the revision again and read the recovery echo");
+  assert.deepEqual([textOf(server.blocks[0]), server.n], ["Meet", 2], "even a full undo fences the original");
+  assert.equal(canvas.hasPendingChanges(), true, "hold until the recovery echo succeeds");
+  await errors.shift().retryRead();
+  assert.equal(posts.length, 2);
+  assert.equal(server.commit(posts[0]).status, 412);
+  assert.equal(canvas.hasPendingChanges(), false);
+  assert.deepEqual(errors, []);
+  console.log("ok canvas http host: explicit undo stayed protected through a failed recovery echo");
+});
+
+await withHost("Meet", async ({ canvas, server, posts, errors, typeInFirst, liveTexts, settle }) => {
+  server.beforePost = (json) => {
+    if (posts.length === 1) return json(504, {});
+    typeInFirst(" again"); // Already sent the replacement, still waiting for its echo.
+  };
+  typeInFirst(" today");
+  canvas.flushPendingChanges();
+  await settle();
+  await errors.shift().retrySave();
+  typeInFirst(" at noon");
+  await errors.shift().saveCurrent();
+  assert.equal(errors.shift().code, "conflict");
+  assert.equal(textOf(server.blocks[0]), "Meet today at noon");
+  assert.equal(liveTexts()[0], "Meet today at noon again");
+  assert.equal(canvas.hasPendingChanges(), true);
+  assert.equal(posts.length, 2);
+  console.log("ok canvas http host: a replacement echo cannot erase later typing");
+});
+
+await withHost("Meet", async ({ canvas, server, posts, errors, typeInFirst, liveTexts, settle }) => {
+  server.beforePost = (json) => {
+    if (posts.length <= 2) return json(504, {});
+    server.commit(posts[1]); // The first replacement wins just before the second.
+  };
+  typeInFirst(" today");
+  canvas.flushPendingChanges();
+  await settle();
+  await errors.shift().retrySave();
+  const { state } = canvas._editor;
+  const end = state.doc.firstChild.nodeSize + state.doc.child(1).content.size + 1;
+  canvas._editor.view.dispatch(state.tr.insertText(" later", end));
+  await errors.shift().saveCurrent();
+  assert.equal(posts.length, 2);
+  assert.equal(canvas.hasPendingChanges(), true);
+  const next = canvas._editor.state;
+  canvas._editor.view.dispatch(next.tr.delete(end, end + " later".length));
+  await errors.shift().saveCurrent();
+  assert.equal(errors.shift().code, "conflict", "matching the original alone would lose the second edit");
+  assert.deepEqual(server.blocks.map(textOf), ["Meet today", "Other later"]);
+  assert.deepEqual(liveTexts(), ["Meet today", "Other"]);
+  assert.equal(canvas.hasPendingChanges(), true);
+  console.log("ok canvas http host: delayed replacement cannot silently undo a later revert");
+});
+
 await withHost("Meet", async ({ canvas, server, posts, typeInFirst, liveTexts, settle }) => {
   const prompts = [];
   const { confirm, alert } = window;
@@ -289,6 +399,7 @@ await withHost("Meet", async ({ canvas, server, posts, typeInFirst, liveTexts, s
     assert.equal(posts.length, 3, "the unchanged r3 cannot rule out a delayed commit");
     assert.match(prompts.at(-1), /unconfirmed.*pending/i);
     assert.equal(canvas.hasPendingChanges(), true);
+    assert.equal(canvas.nextElementSibling.nextElementSibling?.textContent, "Save current version");
     server.commit(posts[2]);
     canvas.nextElementSibling.click();
     await settle();
@@ -360,7 +471,7 @@ await withHost("Meet", async ({ canvas, server, posts, reads, errors, typeInFirs
 
 await withHost("Meet", async ({ canvas, server, posts, errors, typeInFirst, liveTexts, settle }) => {
   server.loseFirstResponse = true;
-  server.failFirstRead = true;
+  server.failRead = 1;
   typeInFirst(" today");
   canvas.flushPendingChanges();
   await settle();
