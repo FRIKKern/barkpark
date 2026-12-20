@@ -273,6 +273,34 @@ defmodule Barkpark.Content.DeskWriteLocksTest do
     assert Repo.reload!(source).content == source.content
   end
 
+  test "a locked paper title also protects the value derived from a heading", c do
+    slug = "paper-title-lock-#{System.unique_integer([:positive])}"
+    first = %{"id" => "first", "type" => "heading", "level" => 1, "text" => "Original"}
+    second = %{first | "id" => "second", "text" => "Section"}
+    blocks = [first, second, paragraph("body", "Original body")]
+    attrs = Map.merge(Map.new(c.scope), %{slug: slug, blocks: blocks})
+    {:ok, paper} = Content.upsert_paper(Barkpark.LabelFixtures.paper_attrs(attrs))
+    assert paper.title == "Original"
+
+    schema!("paper", [locked("title")], c.scope)
+    opts = [desk_field_locks: true] ++ c.scope
+    op = %{"op" => "patch-block", "id" => "first", "patch" => %{"text" => "Changed"}}
+
+    assert {:error, {:read_only_fields, ["title"]}} =
+             Content.apply_paper_block_op(slug, op, @dataset, opts)
+
+    move = %{"op" => "move-block", "id" => "second", "after" => nil}
+
+    assert {:error, {:read_only_fields, ["title"]}} =
+             Content.apply_paper_block_ops(slug, [move], @dataset, opts)
+
+    assert Repo.reload!(paper).rev == paper.rev
+    assert {:ok, _} = Content.apply_paper_block_op(slug, %{op | "id" => "second"}, @dataset, opts)
+    saved = Repo.reload!(paper)
+    assert saved.title == "Original"
+    assert Enum.at(saved.content["blocks"], 1)["text"] == "Changed"
+  end
+
   test "paper block ops check the protected body projection for single and batch writes", c do
     slug = "paper-lock-#{System.unique_integer([:positive])}"
 

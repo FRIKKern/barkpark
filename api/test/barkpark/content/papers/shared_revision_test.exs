@@ -15,12 +15,14 @@ defmodule Barkpark.Content.Papers.SharedRevisionTest do
     paper
   end
 
-  defp rename(paper, title) do
+  defp rename(paper, title), do: set_fields(paper, %{"title" => title})
+
+  defp set_fields(paper, fields) do
     patch = %{
       "id" => paper.doc_id,
       "type" => "paper",
       "ifRevisionID" => paper.rev,
-      "set" => %{"title" => title}
+      "set" => fields
     }
 
     Content.apply_mutations([%{"patch" => patch}], "production")
@@ -99,6 +101,35 @@ defmodule Barkpark.Content.Papers.SharedRevisionTest do
     assert paper.title == "New title"
     assert {:ok, _} = edit(paper, paper.content["rev"])
     assert Content.get_paper(paper.doc_id).title == "New title"
+  end
+
+  test "removing the only heading on a draft uses the public slug through publish" do
+    heading = %{"id" => "h", "type" => "heading", "level" => 1, "text" => "Intro"}
+    paper = seed([heading])
+    slug = paper.doc_id
+    draft_id = Content.draft_id(slug)
+    assert {:ok, _} = set_fields(paper, %{"description" => "Updated description for this draft."})
+    assert Content.get_paper(draft_id).title == "Intro"
+
+    remove = %{"op" => "remove-block", "id" => "h"}
+    assert {:ok, _} = Content.apply_paper_block_op(draft_id, remove)
+    assert Content.get_paper(draft_id).title == slug
+    assert {:ok, published} = Content.publish_document(slug, "paper", "production")
+    assert published.title == slug
+    assert Content.get_paper(slug).title == slug
+  end
+
+  test "a draft with the slug as its title picks up its first heading" do
+    paper = seed()
+    assert paper.title == paper.doc_id
+    assert {:ok, _} = set_fields(paper, %{"description" => "Updated description for this draft."})
+    draft_id = Content.draft_id(paper.doc_id)
+    heading = %{"id" => "h", "type" => "heading", "level" => 1, "text" => "Intro"}
+    append = %{"op" => "append-block", "block" => heading}
+    assert {:ok, _} = Content.apply_paper_block_ops(draft_id, [append])
+    assert Content.get_paper(draft_id).title == "Intro"
+    assert {:ok, _} = Content.apply_paper_block_op(draft_id, patch("h", ""))
+    assert Content.get_paper(draft_id).title == paper.doc_id
   end
 
   test "a rename survives inserting, moving and removing the first heading" do

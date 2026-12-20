@@ -2397,7 +2397,8 @@ defmodule Barkpark.Content.Papers.BlockOps do
   # would. With NO `ifRev` the write is compare-and-set too (inside
   # `serialize_revless/2`, which retries the op on a lost race) and only the
   # last bounded attempt falls back to the plain `Repo.update`.
-  # Single and batch ops persist the same projections to the live row.
+  # Desk locks cover the resulting title in both paths. Otherwise editing a
+  # heading could change a locked title indirectly.
   defp fenced_or_plain_paper_update(changeset, %Document{rev: rev} = doc, opts) do
     ChangeEvents.write(doc, opts, fn ->
       attrs = Map.new(changeset.changes, fn {key, value} -> {Atom.to_string(key), value} end)
@@ -5642,6 +5643,7 @@ defmodule Barkpark.Content.Papers.BlockOps do
   defp op_title(doc, content, before, after_blocks) do
     text = title_block_text(after_blocks)
     prior = Map.put(doc.content || %{}, "blocks", before)
+    slug = DraftId.published_id(doc.doc_id)
 
     cond do
       text != nil and text != title_block_text(before) ->
@@ -5655,8 +5657,8 @@ defmodule Barkpark.Content.Papers.BlockOps do
 
       # Follow the first printable heading only while the row still matches
       # the save rule. A separate rename can leave the old heading in place.
-      doc.title == paper_title(prior, doc.doc_id) ->
-        {content, paper_title(content, doc.doc_id)}
+      doc.title == paper_title(prior, slug) ->
+        {content, paper_title(content, slug)}
 
       true ->
         {content, doc.title}
