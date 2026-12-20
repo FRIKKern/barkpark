@@ -3,7 +3,7 @@ defmodule Barkpark.Search.IndxReaderTitleTest do
   use Oban.Testing, repo: Barkpark.Repo
 
   alias Barkpark.{Content, LabelFixtures, Repo, Tenancy}
-  alias Barkpark.Content.{CallerContext, Document}
+  alias Barkpark.Content.{CallerContext, Document, Envelope}
   alias Barkpark.Content.Papers.ReaderTitle
   alias Barkpark.Plugins.Indx.{Indexer, IndexerWorker, Retriever}
   alias Barkpark.Search.SurfaceConfigs
@@ -309,6 +309,50 @@ defmodule Barkpark.Search.IndxReaderTitleTest do
     end
   end
 
+  test "a visible heading cannot authorize cached copies of private paragraph text", ctx do
+    [paper | _] = ctx.papers
+    private = %{"name" => "content", "type" => "array", "private" => true}
+    item = %{"type" => "object", "fields" => [private]}
+    schema(ctx.scope, [%{"name" => "blocks", "type" => "array", "of" => item}])
+    {:ok, schema} = Content.Schema.get_schema_for_redaction("paper", @ds, ctx.scope)
+    reader = CallerContext.anonymous()
+    refute Retriever.ready?(@ds, ctx.scope)
+
+    title = "Harbour guide"
+    heading = %{"type" => "heading", "text" => title}
+    text = %{"type" => "text", "value" => "Zorbeta"}
+    blocks = [heading, %{"type" => "paragraph", "content" => [text]}]
+    id = paper.doc_id
+    row = from(d in Document, where: d.id == ^paper.id)
+
+    # Exercise each copy independently, including legacy promotion to blocks.
+    variants = [
+      %{"blocks" => blocks, "body_html" => "<h1>Harbour guide</h1><p>Zorbeta</p>"},
+      %{"blocks" => blocks, "preview" => %{"description" => "Zorbeta"}},
+      %{"body" => %{"blocks" => blocks}}
+    ]
+
+    for variant <- variants do
+      content = Map.put(variant, "summary", "Quayside")
+      {1, _} = Repo.update_all(row, set: [title: title, content: content])
+      stored = Repo.one!(row)
+      fields = Envelope.render(stored, schema, reader)
+      assert ReaderTitle.readable?(stored, fields)
+      refute Jason.encode!(fields) =~ "Zorbeta"
+
+      for engine <- ~w(postgres indx) do
+        opts = [engine: engine, type: "paper", caller_context: reader] ++ ctx.scope
+        assert {[], 0, meta} = Content.search_documents("Zorbeta", @ds, opts)
+        assert meta.engine_used == "postgres"
+        assert meta.highlights == %{}
+        refute meta.paper_titles_partial
+        assert {[%{doc_id: ^id}], 1, _} = Content.search_documents("Quayside", @ds, opts)
+      end
+
+      assert {[^id], 1, _} = search(ctx.scope, "Zorbeta", @admin, type: "paper")
+    end
+  end
+
   test "both engines drop legacy body and HTML copies under either heading restriction", ctx do
     [paper | _] = ctx.papers
     owner = %CallerContext{principal_type: :user, user_id: Ecto.UUID.generate()}
@@ -321,9 +365,11 @@ defmodule Barkpark.Search.IndxReaderTitleTest do
       "summary" => "Quayside"
     }
 
-    for {name, visibility} <- [{"body", "private"}, {"blocks", "owner_only"}] do
-      field = %{"name" => name, "type" => "array", "visibility" => visibility}
-      schema(ctx.scope, [@private, field])
+    private_body = %{"name" => "body", "type" => "array", "visibility" => "private"}
+    owner_blocks = %{"name" => "blocks", "type" => "array", "visibility" => "owner_only"}
+
+    for fields <- [[@private, private_body], [@private, owner_blocks], [owner_blocks]] do
+      schema(ctx.scope, fields)
       set_title(paper, "Zoralpha", content)
 
       for engine <- ~w(postgres indx) do

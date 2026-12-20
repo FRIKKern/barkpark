@@ -93,8 +93,6 @@ defmodule Barkpark.Search.DocumentsRetriever.Vectors do
   # Both engines discard the legacy body if either the source (body) or
   # its promotion destination (blocks) is restricted. SQL field redaction
   # alone only checks the stored name.
-  defp paper_content({:restricted_blocks, _}), do: paper_content(:restricted_blocks)
-
   defp paper_content(:restricted_blocks) do
     dynamic([d], fragment("? - ARRAY['title','preview','body','body_html']", d.content))
   end

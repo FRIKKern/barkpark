@@ -99,24 +99,24 @@ defmodule Barkpark.Search.PaperTitles do
   defp scoped_policy(query, dataset, opts, caller, limit) do
     schema = schema(dataset, opts)
     perspective = Keyword.get(opts, :perspective, :published)
-    headings? = Envelope.paper_headings_readable?(schema, caller)
 
     cond do
-      not Envelope.content_field_readable?(schema, "title", caller, caller.user_id) ->
-        policy = if headings?, do: :private, else: :restricted_blocks
-        {policy, false}
+      # A visible heading can coexist with private text in cached copies.
+      # Recheck every paper without those copies, as ReaderTitle.policy/3 does.
+      not Envelope.paper_headings_readable?(schema, caller) ->
+        {:restricted_blocks, false}
 
-      headings? and Envelope.bound_source_readable?(schema, "title", caller, nil) ->
+      not Envelope.content_field_readable?(schema, "title", caller, caller.user_id) ->
+        {:private, false}
+
+      Envelope.bound_source_readable?(schema, "title", caller, nil) ->
         bound = where(query, ^ReaderTitle.bindings())
         {keys, partial?} = readable_revisions(bound, schema, caller, perspective, limit)
         {{:bindings, keys}, partial?}
 
       true ->
-        # Titles are checked per row. The vector recheck follows the same
-        # source and destination field restrictions as the Postgres policy.
         {keys, partial?} = readable_revisions(query, schema, caller, perspective, limit)
-        mode = if headings?, do: :projected, else: :restricted_blocks
-        {{mode, keys}, partial?}
+        {{:projected, keys}, partial?}
     end
   end
 
