@@ -1,3 +1,4 @@
+import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
@@ -98,8 +99,11 @@ async function viewport(cdp, width, height) {
 }
 
 async function key(cdp, key, { code = key, modifiers = 0 } = {}) {
-  await cdp.send("Input.dispatchKeyEvent", { type: "rawKeyDown", key, code, modifiers });
-  await cdp.send("Input.dispatchKeyEvent", { type: "keyUp", key, code, modifiers });
+  // Chrome needs the virtual key code for native editing inside a text node.
+  const windowsVirtualKeyCode = { Backspace: 8, Enter: 13 }[key];
+  const event = { key, code, modifiers, windowsVirtualKeyCode };
+  await cdp.send("Input.dispatchKeyEvent", { type: "rawKeyDown", ...event });
+  await cdp.send("Input.dispatchKeyEvent", { type: "keyUp", ...event });
 }
 
 async function mod(cdp, shift = false) {
@@ -158,26 +162,73 @@ async function e01(cdp, root, host) {
   return { id: "E01", state: "passed", artifacts: [before, after, output].map((path) => path.slice(root.length + 1)) };
 }
 
+// Only place the selection through the editor. Chrome performs every edit.
+async function selectText(cdp, from, to = from) {
+  await evaluate(cdp, `(() => {
+    const editor = window.testingGround.state.canvases[0]._editor;
+    editor.commands.setTextSelection({ from: ${from}, to: ${to} });
+    editor.view.focus();
+    const selection = editor.state.selection;
+    if (!editor.view.hasFocus() || selection.from !== ${from} || selection.to !== ${to})
+      throw new Error("E02 could not focus selection ${from}..${to}");
+  })()`);
+}
+
+export async function e02Keys(cdp, capture = async () => {}) {
+  const paragraph = (value, id = "p-pack") => ({ id, type: "paragraph", content: [{ type: "text", value }] });
+  async function check(step, expected) {
+    await settle(cdp);
+    const { saved, canvas, refusals } = await evaluate(cdp, `(() => {
+      const { host, canvases } = window.testingGround.state;
+      return { saved: host.saved, canvas: canvases[0].blocks, refusals: host.refusals };
+    })()`);
+    assert.deepEqual(refusals, [], `E02 ${step} save refused`);
+    assert.deepEqual(saved, expected, `E02 ${step} saved document`);
+    assert.deepEqual(canvas, expected, `E02 ${step} canvas document`);
+    console.log(`PASS E02 ${step} ${JSON.stringify(saved)}`);
+  }
+
+  const original = [paragraph("Pack the stove and the tent.")];
+  const left = "Pack the st";
+  await selectText(cdp, 1 + left.length);
+  await check("before", original);
+  await capture("before");
+  await key(cdp, "Enter");
+  await settle(cdp);
+  const splitId = await evaluate(cdp, "window.testingGround.state.host.saved[1]?.id");
+  assert.match(splitId, /\S/, "E02 Enter must create a second paragraph");
+  assert.notEqual(splitId, "p-pack", "E02 Enter must mint a distinct id");
+  await check("Enter split", [paragraph(left), paragraph("ove and the tent.", splitId)]);
+  await capture("split");
+
+  // A paragraph uses two ProseMirror positions in addition to its text.
+  await selectText(cdp, left.length + 2 + 1);
+  await key(cdp, "Backspace");
+  await check("Backspace at block start", original);
+  await capture("merged");
+
+  await selectText(cdp, 1 + "Pack the stove and the tent".length);
+  await key(cdp, "Backspace");
+  await check("Backspace within text", [paragraph("Pack the stove and the ten.")]);
+  await capture("within");
+
+  await selectText(cdp, 1 + "Pack the stove".length, 1 + "Pack the stove and the ten".length);
+  await key(cdp, "Backspace");
+  await check("Backspace over selection", [paragraph("Pack the stove.")]);
+  await capture("selection");
+}
+
 async function e02(cdp, root, host, baseUrl) {
   await navigate(cdp, `${baseUrl}?doc=drill:D04`);
-  await focusText(cdp, "Pack the stove and the tent.");
-  const before = join(root, "journeys", `${host}--E02--before.png`);
-  await screenshot(cdp, before);
-  await key(cdp, "Enter");
-  await cdp.send("Input.insertText", { text: "Split marker" });
-  await settle(cdp);
-  await waitFor(cdp, "window.testingGround.state.host.saved.length === 2");
-  const split = join(root, "journeys", `${host}--E02--split.png`);
-  await screenshot(cdp, split);
-  await focusText(cdp, "Split marker", 0, "start");
-  await key(cdp, "Backspace");
-  await settle(cdp);
-  await waitFor(cdp, "window.testingGround.state.host.saved.length === 1 && JSON.stringify(window.testingGround.state.host.saved).includes('Split marker')");
-  const merged = join(root, "journeys", `${host}--E02--merged.png`);
-  await screenshot(cdp, merged);
+  const frames = [];
+  await e02Keys(cdp, async (step) => {
+    const path = join(root, "journeys", `${host}--E02--${step}.png`);
+    await screenshot(cdp, path);
+    frames.push(path);
+  });
   const output = join(root, "journeys", `${host}--E02.gif`);
-  gif([before, split, merged], output);
-  return { id: "E02", state: "passed", artifacts: [before, split, merged, output].map((path) => path.slice(root.length + 1)) };
+  gif(frames, output);
+  return { id: "E02", state: "passed", artifacts: [...frames, output].map((path) => path.slice(root.length + 1)) };
 }
 
 const markdownTable = "| Left | Center | Right |\n| :--- | :---: | ---: |\n| pipe \\| value | **bold** | [link](https://example.com) |";

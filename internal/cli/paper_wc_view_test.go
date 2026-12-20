@@ -189,3 +189,45 @@ func TestPaperPullScopedDraftThenReplace(t *testing.T) {
 		t.Fatalf("draft save anchor = %+v", got)
 	}
 }
+
+func TestPaperPullBlocksReadsNativeProofWithoutReplacingBPML(t *testing.T) {
+	view := strings.Repeat("a", 64)
+	for _, header := range []string{"7", "", "8"} {
+		t.Run("revision-"+header, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != "GET" || r.URL.Path != "/w/acme/p/rocket/v1/data/doc/production/paper/drafts.plan" ||
+					r.URL.Query().Get("perspective") != "raw" || r.URL.Query().Get("bpmlView") != "blocks" || r.Header.Get("Authorization") != "Bearer member" {
+					t.Errorf("unexpected read: %s %s", r.Method, r.URL)
+					http.NotFound(w, r)
+					return
+				}
+				w.Header().Set("x-paper-rev", header)
+				w.Header().Set("x-bpml-view", view)
+				_, _ = w.Write([]byte(`{"result":{"_id":"drafts.plan","_draft":true,"rev":7,"blocks":[{"type":"image","id":"i"}]}}`))
+			}))
+			defer srv.Close()
+			dir, g := paperTestEnv(t, srv.URL)
+			var so, se bytes.Buffer
+			out := newWriter(&so, &se)
+			out.output = "json"
+			code := runPaper(out, g, []string{"pull", "drafts.plan", "--blocks"})
+			if files, err := os.ReadDir(dir); err != nil || len(files) != 0 {
+				t.Fatalf("touched working copy: %v %v", files, err)
+			}
+			if header != "7" {
+				if code == exitOK {
+					t.Fatal("accepted missing or inconsistent proof")
+				}
+				return
+			}
+			var result struct {
+				Rev      string
+				BpmlView string
+				Document struct{ Blocks []struct{ Type string } }
+			}
+			if code != exitOK || json.Unmarshal(so.Bytes(), &result) != nil || result.Rev != "7" || result.BpmlView != view || len(result.Document.Blocks) != 1 || result.Document.Blocks[0].Type != "image" {
+				t.Fatalf("read failed: %d %s %s", code, so.String(), se.String())
+			}
+		})
+	}
+}

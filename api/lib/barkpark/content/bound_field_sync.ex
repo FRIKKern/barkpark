@@ -54,6 +54,22 @@ defmodule Barkpark.Content.BoundFieldSync do
   @projection_owned ~w(blocks body preview body_html)
 
   @doc """
+  Write one field edit to the last matching block, the value exposed by
+  `Projection.project/3`. Earlier bindings retain their own authored values.
+  """
+  @spec sync_field([map()], String.t(), term()) :: [map()]
+  def sync_field(blocks, field, _value) when field in @projection_owned, do: blocks
+
+  def sync_field(blocks, field, value) do
+    matches? = &(Projection.bound?(&1) and &1["fieldName"] == field)
+
+    case Enum.find_index(Enum.reverse(blocks), matches?) do
+      nil -> blocks
+      offset -> List.update_at(blocks, -1 - offset, &Map.put(&1, "value", value))
+    end
+  end
+
+  @doc """
   Sync the bound blocks of `merged` so re-projection reproduces the patched
   values.
 

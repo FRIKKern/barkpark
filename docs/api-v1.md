@@ -25,7 +25,7 @@ Markers: **[public]** = no token (schema visibility) · **[token]** = any · **[
 
 ## 3. Document Envelope
 
-Doc reads/writes echo `X-BP-Contract` (default `0.1`, also if empty). `0.2` adds `_fieldRevs` (visible top-level field → last change revision); unset drops it. Public reads/exports omit it.
+Doc reads/writes echo `X-BP-Contract` (empty/default `0.1`). Only `0.2` adds `_fieldRevs` (visible top-level field → last change revision). Public reads/exports omit it.
 
 Reads return `result`, `schemaHash`, `etag` (doc `_rev` for `ifMatch`), `ms` (int), `syncTags` (ISR, e.g. `bp:ds:production:type:post`). HTTP `ETag` includes `schemaHash`. Anonymous reads without `fields`/`expand`/`resolve`/`count` can 304.
 
@@ -33,7 +33,7 @@ Read `syncTags` (metadata only, unlike webhook `sync_tags`) tag published IDs, l
 
 Query `result` is `{count,offset,limit,perspective,hasMore,documents:[...]}` plus `nextOffset` when more.
 
-Each doc has `_id` (drafts use `drafts.`), `_type` (schema), `_rev` (32 hex per write), `_draft` (bool), `_publishedId` (no prefix), `_createdAt`/`_updatedAt` (ISO 8601 UTC `Z`), content and `title`. Writes drop reserved content keys.
+Doc `result` or `documents[]` entries have `_id` (drafts use `drafts.`), `_type` (schema), `_rev` (32 hex per write), `_draft` (bool), `_publishedId` (no prefix), `_createdAt`/`_updatedAt` (ISO 8601 UTC `Z`), content and `title`. Writes drop reserved keys.
 
 ## 4. `GET /w/:ws/p/:proj/v1/data/query/:dataset/:type` [public]
 
@@ -62,11 +62,11 @@ GROQ as Sanity's query API (client `apiHost`: `/w/…/p/…`): [contract](contra
 
 ## 5. `GET /w/:ws/p/:proj/v1/data/doc/:dataset/:type/:doc_id` [public]
 
-Missing/private → 404. `fields`, `expand`, `perspective` (§4). `drafts` prefers draft, `raw` exact ID, both with twin fallback. `published` and `bp task get` use exact ID.
+Missing/private → 404. `fields`, `expand`, `perspective` (§4). Twin fallback for `drafts` (draft first) and `raw` (ID first). Exact ID for `published` and `bp task get`.
 
-Reads are immediate (`cache-control: max-age=0, private, must-revalidate`, ETags include `_id:_rev`).
+Immediate reads. `cache-control: max-age=0, private, must-revalidate`. ETags include `_id:_rev`.
 
-Only full authenticated `paper` reads with `bpmlView=true` use BPML visibility and return `x-bpml-view` and `x-paper-rev`. Unprintable papers omit both.
+Full member `paper` GETs with `bpmlView=true` (printable) or `bpmlView=blocks` (ops) use BPML visibility and return `x-bpml-view` and `x-paper-rev`. HEAD omits both.
 
 ### 5a. Reference Expansion
 
@@ -119,9 +119,9 @@ Searchable text > **1 048 575 bytes** → 422 `searchable_text_too_large` (`deta
 
 ### 6a. `POST /w/:ws/p/:proj/v1/data/doc/:dataset/:type/:doc_id/ops` [token]
 
-PortableDoc prefers `drafts.<id>`. `{"op":{…},"ifRev":"<_rev>"}` → `{result}` or atomic `ops` with `ifRev` (`result.results[]`). Stale → 412; papers/sessions → 422 `invalid_op`; unknown type → 404.
+Draft first. `ifRev` with `op` → `result` or atomic `ops` → `result.results[]`. Stale → 412, papers/sessions → 422 `invalid_op`, unknown type → 404.
 
-`…/fields/:field/ops`: `{"ops":[…],"ifRev"}` on one `editor: blocks` field, atomic; `result.rev` = new rev.
+`…/fields/:field/ops` takes `ops` + `ifRev` for one `editor: blocks` field. `no_op: true` keeps the rev. Stored field mismatch → rollback, 422 `invalid_op`.
 
 ### 6b. [`/w/:ws/p/:proj/v1/data/proposals/:dataset/:type`](../api/lib/barkpark_web/controllers/proposal_controller.ex)
 

@@ -334,3 +334,36 @@ func (c *Client) fillPaperExportSpine(out *PaperExport) {
 		out.SpineMissing = append(out.SpineMissing, "tags")
 	}
 }
+
+// PaperPullBlocks reads the exact JSON document and its native operation
+// fingerprint together. A BPML working copy cannot represent every block.
+func (c *Client) PaperPullBlocks(slug string) (json.RawMessage, string, string, error) {
+	if c.Workspace == "" || c.Project == "" {
+		return nil, "", "", fmt.Errorf("block reads require a workspace and project")
+	}
+	path := "/v1/data/doc/" + url.PathEscape(c.Dataset) + "/paper/" + url.PathEscape(slug)
+	resp, err := c.authGet(c.scopedURL(path + "?perspective=raw&bpmlView=blocks"))
+	if err != nil {
+		return nil, "", "", err
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, paperBodyCap+1))
+	if err != nil {
+		return nil, "", "", err
+	}
+	if resp.StatusCode != http.StatusOK {
+		return nil, "", "", decodePaperErr(resp.StatusCode, body)
+	}
+	var envelope struct{ Result json.RawMessage }
+	var doc struct {
+		ID     string `json:"_id"`
+		Rev    *int64
+		Blocks []json.RawMessage
+	}
+	rev, view := resp.Header.Get("x-paper-rev"), resp.Header.Get("x-bpml-view")
+	if len(body) > paperBodyCap || json.Unmarshal(body, &envelope) != nil || json.Unmarshal(envelope.Result, &doc) != nil ||
+		doc.ID != slug || doc.Blocks == nil || doc.Rev == nil || fmt.Sprint(*doc.Rev) != rev || view == "" {
+		return nil, "", "", fmt.Errorf("no matching block read and fingerprint for %s", slug)
+	}
+	return envelope.Result, rev, view, nil
+}
