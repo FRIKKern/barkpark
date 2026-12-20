@@ -4,7 +4,7 @@ defmodule BarkparkWeb.DocumentFieldOpsControllerTest do
   # (handlers/field_blocks.ex → Content.apply_field_block_ops/6).
   use BarkparkWeb.ConnCase, async: true
 
-  alias Barkpark.{Auth, Content, TenancyFixtures}
+  alias Barkpark.{Auth, Content, Repo, TenancyFixtures}
 
   @dataset "test"
 
@@ -33,6 +33,11 @@ defmodule BarkparkWeb.DocumentFieldOpsControllerTest do
               "editor" => "blocks",
               "blocks" => %{"styles" => ["normal", "h2"], "marks" => ["strong"]}
             },
+            blocks_field("body"),
+            blocks_field("intro"),
+            blocks_field("preview"),
+            blocks_field("blocks"),
+            blocks_field("field_revs"),
             %{"name" => "notes", "title" => "Notes", "type" => "richText"}
           ]
         },
@@ -40,6 +45,9 @@ defmodule BarkparkWeb.DocumentFieldOpsControllerTest do
         scope
       )
   end
+
+  defp blocks_field(name),
+    do: %{"name" => name, "title" => name, "type" => "richText", "editor" => "blocks"}
 
   defp create!(scope) do
     {:ok, doc} =
@@ -78,6 +86,93 @@ defmodule BarkparkWeb.DocumentFieldOpsControllerTest do
     {:ok, current} = draft(doc, scope)
     assert current.rev == doc.rev
     refute Map.has_key?(current.content || %{}, "description")
+  end
+
+  for {field, top?} <- [{"body", true}, {"body", false}, {"intro", true}, {"blocks", false}] do
+    test "patching #{field} #{if top?, do: "with", else: "without"} document blocks persists", %{
+      scope: scope
+    } do
+      field = unquote(field)
+      before = [para("p1", "Before")]
+      attrs = %{"title" => "Article", field => %{"blocks" => before}}
+      attrs = if unquote(top?), do: Map.put(attrs, "blocks", before), else: attrs
+      {:ok, doc} = Content.create_document("fieldopspub", attrs, @dataset, scope)
+      assert doc.content[field]["blocks"] == before
+
+      edited = para("p1", "After")
+
+      resp =
+        post_ops("field-ops-write-token", pub_id(doc), field, %{
+          "ops" => [
+            %{"op" => "patch-block", "id" => "p1", "patch" => Map.take(edited, ["content"])}
+          ],
+          "ifRev" => doc.rev
+        })
+
+      result = json_response(resp, 200)["result"]
+      assert result["blocks"] == [edited]
+      refute result["rev"] == doc.rev
+      saved = Repo.reload!(doc)
+      assert saved.rev == result["rev"]
+      assert saved.content[field]["blocks"] == [edited]
+      assert saved.content[field]["html"] =~ "After"
+      assert Map.delete(saved.content, field) == Map.delete(doc.content, field)
+    end
+  end
+
+  test "field edits preserve independent body, preview and bound field values", %{scope: scope} do
+    top = [
+      %{"id" => "bound", "type" => "field-text", "fieldName" => "intro", "value" => "Original"}
+    ]
+
+    attrs = %{"title" => "Article", "blocks" => top, "body" => %{"blocks" => [para("b", "Body")]}}
+    {:ok, doc} = Content.create_document("fieldopspub", attrs, @dataset, scope)
+
+    Enum.reduce(["preview", "intro"], doc, fn field, current ->
+      resp =
+        post_ops("field-ops-write-token", pub_id(doc), field, %{
+          "ops" => [append("added", "New")],
+          "ifRev" => current.rev
+        })
+
+      result = json_response(resp, 200)["result"]
+      saved = Repo.reload!(current)
+      assert saved.rev == result["rev"]
+      assert saved.content[field]["blocks"] == result["blocks"]
+      assert List.last(result["blocks"]) == para("added", "New")
+      assert Map.delete(saved.content, field) == Map.delete(current.content, field)
+      saved
+    end)
+  end
+
+  test "a batch with no net change keeps the current revision", %{scope: scope} do
+    doc = create!(scope)
+
+    resp =
+      post_ops("field-ops-write-token", pub_id(doc), "body", %{
+        "ops" => [append("p1", "Temporary"), %{"op" => "remove-block", "id" => "p1"}],
+        "ifRev" => doc.rev
+      })
+
+    result = json_response(resp, 200)["result"]
+    assert result["no_op"]
+    assert result["rev"] == doc.rev
+    assert Repo.reload!(doc).rev == doc.rev
+  end
+
+  test "a field discarded by the writer rolls back the revision", %{scope: scope} do
+    doc = create!(scope)
+    # The envelope strips this reserved key even when a schema declares it.
+    resp =
+      post_ops("field-ops-write-token", pub_id(doc), "field_revs", %{
+        "ops" => [append("p1", "Discarded")],
+        "ifRev" => doc.rev
+      })
+
+    assert json_response(resp, 422)["error"]["code"] == "invalid_op"
+    saved = Repo.reload!(doc)
+    assert saved.rev == doc.rev
+    assert saved.content == doc.content
   end
 
   test "a batch applies in order to the field and answers the new rev", %{scope: scope} do

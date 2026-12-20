@@ -119,7 +119,7 @@ Searchable text > **1 048 575 bytes** → 422 `searchable_text_too_large` (`deta
 
 PortableDoc prefers `drafts.<id>`. `{"op":{…},"ifRev":"<_rev>"}` → `{result}` or atomic `ops` with `ifRev` (`result.results[]`). Stale → 412; papers/sessions → 422 `invalid_op`; unknown type → 404.
 
-`…/fields/:field/ops`: `{"ops":[…],"ifRev"}` on one `editor: blocks` field, atomic; `result.rev` = new rev.
+`…/fields/:field/ops` takes atomic `ops` + `ifRev` on one `editor: blocks` field. `no_op: true` keeps the rev.
 
 ### 6b. [`/w/:ws/p/:proj/v1/data/proposals/:dataset/:type`](../api/lib/barkpark_web/controllers/proposal_controller.ex)
 

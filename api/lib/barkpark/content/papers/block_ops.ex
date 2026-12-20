@@ -3331,45 +3331,56 @@ defmodule Barkpark.Content.Papers.BlockOps do
              touched_vocabulary_targets(new_blocks, ops)
            ),
          :ok <- NewErrors.check_touched(blocks, new_blocks, body) do
-      scope = [workspace_id: doc.workspace_id, project_id: doc.project_id]
-
-      content =
-        (doc.content || %{})
-        |> Map.put(
-          field,
-          # task-c46967eb3dc49e77: this field body is read on a SCREEN — the
-          # Studio field editor and the paper/document readers — so it names
-          # `:article` instead of letting `Render.render_block/2`'s
-          # `Map.get(opts, :style, :email)` default stamp mail typography into
-          # a persisted field. Siblings: #15973 (document `content[body][html]`),
-          # #16037 (papers `body_html`).
-          Projection.project_body(
-            new_blocks,
-            Map.put(Labels.render_opts(dataset, scope), :style, :article)
-          )
-          |> Map.merge(NewErrors.document(body, new_blocks))
+      if new_blocks == blocks do
+        document_receipt(
+          %{field: field, blocks: blocks, written_doc_id: doc.doc_id, rev: doc.rev, no_op: true},
+          doc,
+          opts
         )
+      else
+        persist_field_blocks(doc, target_doc_id, field, new_blocks, dataset, opts)
+      end
+    end
+  end
 
-      attrs = %{
-        "doc_id" => target_doc_id,
-        "title" => doc.title,
-        "status" => doc.status,
-        "content" => content
-      }
+  defp persist_field_blocks(doc, target_doc_id, field, blocks, dataset, opts) do
+    scope = [workspace_id: doc.workspace_id, project_id: doc.project_id]
+    render_opts = Map.put(Labels.render_opts(dataset, scope), :style, :article)
 
-      case Content.upsert_document(type, attrs, dataset, Keyword.put(opts, :forked_from, doc)) do
-        {:ok, saved} ->
+    projected =
+      Projection.project_body(blocks, render_opts)
+      |> Map.merge(NewErrors.document(doc.content[field], blocks))
+
+    attrs = %{
+      "doc_id" => target_doc_id,
+      "title" => doc.title,
+      "status" => doc.status,
+      "content" => Map.put(doc.content || %{}, field, projected)
+    }
+
+    write_opts = Keyword.merge(opts, forked_from: doc, field_block_op: true)
+
+    with {:ok, saved} <- Content.upsert_document(doc.type, attrs, dataset, write_opts) do
+      # Check the exact draft inside the write transaction, before releasing its lock.
+      # A writer transform that discarded the field must also lose its revision.
+      rev = saved.rev
+
+      case Repo.reload(saved) do
+        %Document{rev: ^rev, content: %{^field => ^projected}} = stored ->
           document_receipt(
-            %{field: field, blocks: new_blocks, written_doc_id: attrs["doc_id"], rev: saved.rev},
-            saved,
+            %{
+              field: field,
+              blocks: stored.content[field]["blocks"],
+              written_doc_id: stored.doc_id,
+              rev: rev
+            },
+            stored,
             opts
           )
 
-        {:error, _} = err ->
-          err
+        _ ->
+          {:error, :field_not_persisted}
       end
-    else
-      {:error, _reason} = err -> err
     end
   end
 
