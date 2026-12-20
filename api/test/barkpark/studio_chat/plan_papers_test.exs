@@ -8,8 +8,8 @@ defmodule Barkpark.StudioChat.PlanPapersTest do
       deterministic slug — the SAME row `/papers/:slug` reads;
     * the slug is a pure function of `session_id <> request_id` (determinism is
       what makes a re-approve idempotent by construction);
-    * re-approving the SAME plan upserts ONE row (never dups) and the second
-      write UPDATES it — the plan body actually changes on the row;
+    * an identical approval returns the same link without another write,
+      and a changed plan cannot replace a paper at the same slug;
     * the plan markdown lands as blocks in the paper body (it is a projection of
       the markdown, D7).
   """
@@ -105,24 +105,18 @@ defmodule Barkpark.StudioChat.PlanPapersTest do
       assert doc.content["body_html"] =~ "Inventory the widgets thoroughly"
     end
 
-    test "re-approving the SAME plan upserts ONE row and UPDATES it (idempotent)" do
-      {:ok, %{paper_id: slug}} =
-        PlanPapers.publish("sess-idem", "req-1", "# First\n\nversion one body.")
+    test "a retry acknowledges the same content and refuses a replacement" do
+      plan = "# First\n\nversion one body."
+      assert {:ok, %{paper_id: slug} = link} = PlanPapers.publish("sess-idem", "req-1", plan)
+      assert [paper] = paper_rows(slug)
 
-      assert length(paper_rows(slug)) == 1
+      assert {:ok, ^link} = PlanPapers.publish("sess-idem", "req-1", plan)
+      assert [^paper] = paper_rows(slug)
 
-      # second approve of the same (session, request) — same slug, so an UPDATE
-      {:ok, %{paper_id: ^slug}} =
-        PlanPapers.publish("sess-idem", "req-1", "# Second\n\nversion two body.")
+      assert {:error, :paper_exists} =
+               PlanPapers.publish("sess-idem", "req-1", "# Second\n\nversion two body.")
 
-      rows = paper_rows(slug)
-      assert length(rows) == 1, "a re-approve must never duplicate the paper"
-
-      doc = Content.get_paper(slug, @dataset)
-      # the row actually moved to the new content — a real update, not a stale keep
-      assert doc.title == "Second"
-      assert doc.content["body_html"] =~ "version two body"
-      refute doc.content["body_html"] =~ "version one body"
+      assert [^paper] = paper_rows(slug)
     end
 
     # The importer validates a fence under the data-viz
@@ -155,7 +149,7 @@ defmodule Barkpark.StudioChat.PlanPapersTest do
   # A plan paper an earlier import wrote before #27350 holds a fence's blocks
   # spliced, `code.emphasis.from = 0` included. The tightened schema keeps the
   # same fence back now; its error is the stored paper's own, so publishing the
-  # same plan again, or with an unrelated edit, still writes.
+  # same plan again can still return its link.
   describe "publish/3 over a legacy spliced fence" do
     @legacy ~s([{"type":"code","value":"x = 1","emphasis":[{"from":0,"tone":"comment"}]}])
 
@@ -235,11 +229,12 @@ defmodule Barkpark.StudioChat.PlanPapersTest do
       assert Content.get_paper(slug, @dataset).content["blocks"] == stored
     end
 
-    test "publishing it with an unrelated edit writes" do
+    test "an unrelated edit cannot replace a legacy projection" do
       slug = seed_legacy!("sess-legacy-edit")
       plan = legacy_plan("Text, reworded.\n\nA new step.")
-      assert {:ok, %{paper_id: ^slug}} = PlanPapers.publish("sess-legacy-edit", "req-1", plan)
-      assert Content.get_paper(slug, @dataset).content["body_html"] =~ "A new step."
+      before = Content.get_paper(slug, @dataset)
+      assert {:error, :paper_exists} = PlanPapers.publish("sess-legacy-edit", "req-1", plan)
+      assert Content.get_paper(slug, @dataset) == before
     end
 
     test "a fresh invalid fence beside it is refused" do
@@ -411,7 +406,7 @@ defmodule Barkpark.StudioChat.PlanPapersTest do
       await(fn -> paper_rows(slug) != [] end)
 
       # a second allow (the double-click, the TUI answering after Studio already
-      # did) hits the SAME deterministic slug — an update, never a second row
+      # did) hits the same deterministic slug and returns the existing link.
       :ok = PlanPapers.publish_approved_plan(sid, "r-twice", :allow)
       settle()
 

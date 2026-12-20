@@ -1,7 +1,7 @@
 {
-  "contract": "1.24.0",
+  "contract": "1.25.0",
   "editor": "0.1.0-alpha.2",
-  "build": "6acea5d6b440",
+  "build": "8731aa3a7511",
   "declared": {
     "canvas": {
       "DOM attribute": [
@@ -67,6 +67,7 @@
         "bp-canvas-remote-held",
         "bp-canvas-selection",
         "bp-canvas-wikilink-click",
+        "bp-error",
         "bp-master-insert",
         "bp-noop",
         "bp-ready",
@@ -114,6 +115,7 @@
         "localEditsRebaseSafe",
         "mediaPicker",
         "mediaUploader",
+        "pendingInputScope",
         "rebaseSafe",
         "recoverySnapshot",
         "redo",
@@ -122,6 +124,7 @@
         "replaceCurrent",
         "resendPendingOps",
         "resolveConflictWithServerBlocks",
+        "resolveConflictWithServerBlocksV2",
         "restoreResumeFocus",
         "run",
         "selectBlock",
@@ -832,6 +835,7 @@
         "_pastePlainText",
         "_patchUploadNode",
         "_pendingFocus",
+        "_pendingInput",
         "_pendingServerBlocks",
         "_pickImageAt",
         "_pickInsertedImage",
@@ -1226,7 +1230,6 @@
       "bp-link-preview__remove",
       "bp-link-preview__title",
       "bp-note-lead",
-      "bp-paper-3-config",
       "bp-paper-body",
       "bp-paper-cards-config",
       "bp-paper-contextual-controls",

@@ -1,3 +1,4 @@
+import { resolveInput } from "./pending-resolution.js";
 import { markdownToBlocks } from "../markdown.js";
 import { CANVAS_SLASH_ITEMS, insertFilterFor } from "./canvas-menu-catalog.js";
 import { insertSlashTypeAtSelection } from "./command-palette.js";
@@ -122,6 +123,7 @@ export function _wantsBubble() {
     try {
       observer.forceFlush();
       observer.flush();
+      this._pendingInput.unread = false;
     } catch (_e) {
       // A view mid-teardown has nothing left to read.
     }
@@ -189,6 +191,7 @@ export function _swallowModEnter(event) {
   }
 
 export function run(command, args = {}) {
+    if (command === "undo" || command === "redo") this._pendingInput.project();
     if (!this.can(command, args)) return false;
     const editor = this._editor;
     const a = args && typeof args === "object" ? args : {};
@@ -344,13 +347,11 @@ export function replaceCurrent(text) { return this._editor && this._editable ? f
 export function replaceAll(text) { return this._editor && this._editable ? frReplaceAll(this._editor, text) : { replaced: 0, ...this.findState() }; }
 
 export function hasPendingChanges() {
-    this._readDomTyping();
     const sourceChanged =
       this._mode === "source" && this._sourceEl &&
       this._sourceEl.value !== this._sourceOriginalMd;
     return Boolean(
-      sourceChanged || this.querySelector(".bp-canvas-note[data-note-pending]") ||
-      this._debounceTimer || this._inflightOps ||
+      sourceChanged || this._pendingInput.dirty || this._inflightOps ||
       this._dirtyWhileInflight || this._compEndTimer ||
       // An open composition is text the writer sees and Barkpark does not have yet.
       (this._compStart != null && !!this._editor?.view?.composing)
@@ -361,7 +362,11 @@ export function hasPendingChanges() {
   // instead of the acknowledged `blocks` baseline, so debounced prose is not
   // omitted. Source mode always includes the textarea verbatim; if its markdown
   // cannot be projected, the raw text and an explicit error remain exportable.
-  export function recoverySnapshot() {
+  export function recoverySnapshot(options = {}) {
+    if (options.seed != null && options.seed !== this._pendingInput.seed) {
+      const snapshot = this._pendingInput.parked.get(options.seed);
+      return snapshot ? structuredClone(snapshot) : null;
+    }
     if (this._mode === "source" && this._sourceEl) {
       const rawSource = this._sourceEl.value;
       try {
@@ -395,12 +400,14 @@ export function hasPendingChanges() {
       }
       return {
         mode: "rich",
-        blocks: deepCloneBlocks(docToBlocks(this._normalizedDoc(rawEditorDocument))),
+        blocks: deepCloneBlocks(docToBlocks(this._pendingInput.overlay(this._normalizedDoc(rawEditorDocument)))),
+        ...(this._pendingInput.raw().length ? { raw_input: this._pendingInput.raw() } : {}),
       };
     } catch (_error) {
       return {
         mode: "rich",
         ...(rawEditorDocument ? { raw_editor_document: rawEditorDocument } : {}),
+        raw_input: this._pendingInput.raw(),
         serialization_error: "The rich-text draft could not be projected to PortableDoc blocks.",
       };
     }
@@ -409,20 +416,13 @@ export function hasPendingChanges() {
   // Explicit conflict resolution seam. Normal echoes never erase newer local
   // edits; this path is reserved for the user's deliberate "Use latest" action.
   export function resolveConflictWithServerBlocks(blocks) {
-    if (this._debounceTimer) clearTimeout(this._debounceTimer);
-    this._debounceTimer = null;
-    this._debounceBaselineBlocks = null;
-    this._inflightOps = null;
-    this._dirtyWhileInflight = false;
-    this._awaitingOwnEchoes = [];
-    this._clearPendingServerBlocks();
-    const next = Array.isArray(blocks) ? blocks : [];
-    this._blocks = deepCloneBlocks(next);
-    if (!this._editor) return;
-    this._programmaticApply = true;
-    try {
-      this._applyExternalContent(next);
-    } finally {
-      this._programmaticApply = false;
-    }
+    resolveInput(this, blocks, null);
   }
+
+export function pendingInputScope() {
+  return this._pendingInput.scope();
+}
+
+export function resolveConflictWithServerBlocksV2(blocks, options) {
+  return resolveInput(this, blocks, options || {});
+}

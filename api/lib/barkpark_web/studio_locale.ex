@@ -556,6 +556,8 @@ defmodule BarkparkWeb.StudioLocale do
       "Unsaved changes — fix invalid fields." => gettext("Unsaved changes — fix invalid fields."),
       "Unsaved draft payload" => gettext("Unsaved draft payload"),
       "Use latest" => gettext("Use latest"),
+      "Use latest discards edits to %{ids} through this click." =>
+        gettext("Use latest discards edits to %{ids} through this click.", ids: "%{ids}"),
       "Value must be at least %{min}." =>
         gettext("Value must be at least %{min}.", min: "%{min}"),
       "Value must be at most %{max}." => gettext("Value must be at most %{max}.", max: "%{max}"),

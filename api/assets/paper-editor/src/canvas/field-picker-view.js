@@ -1,3 +1,4 @@
+import { draftNode } from "./pending-control.js";
 // Picker Web Component node-view implementation for field-image and field-reference.
 
 import { mountFieldBinding } from "./field-binding.js";
@@ -63,8 +64,6 @@ function buildImagePlaceholder(ariaLabel) {
   el.appendChild(hint);
   return el;
 }
-
-// The field types whose control commits on `input` (debounced), mirroring
 
 // ── the PICKER NodeView: a frame wrapping the non-PM client-side PICKER WC ─────
 //
@@ -298,6 +297,7 @@ function buildPickerNodeView({ node, editor, getPos, fieldType }) {
   // re-render the picker the user is mid-interaction with, and never re-fire bp-change
   // (the setter does not emit).
   const paint = (n) => {
+    n = draftNode(editor, n);
     const v = n.attrs && n.attrs.value;
     const str = v == null ? "" : String(v);
     if (str !== paintedValue) {

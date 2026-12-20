@@ -2,7 +2,7 @@
 
 import assert from "node:assert/strict";
 import { JSDOM } from "./jsdom.mjs";
-import { readFileSync } from "node:fs";
+import { paperHookSource as hooksSource } from "./paper-hook-source.mjs";
 import vm from "node:vm";
 import { closeHistory, undoDepth } from "../paper-editor/node_modules/@tiptap/pm/dist/history/index.js";
 
@@ -59,10 +59,6 @@ const { DEBOUNCE_MS } = await import("../paper-editor/src/contract.js");
 const { slashTypeToNode } = await import("../paper-editor/src/canvas/slash-insert.js");
 assert.equal(customElements.get("bp-paper-canvas"), BpPaperCanvas);
 
-const hooksSource = readFileSync(
-  new URL("../../priv/static/assets/bp-paper-editor-hooks.js", import.meta.url),
-  "utf8",
-);
 const seededDom = new JSDOM("<!doctype html>", { url:"http://localhost/studio/papers/seed-41" });
 seededDom.window.history.replaceState(
   {position:41, type:"patch", id:"main"},
