@@ -69,10 +69,25 @@ defmodule Barkpark.Content.Papers.BpmlView do
   end
 
   defp of_schema(paper, schema, dataset, scope, perspective, opts \\ []) do
+    rendered = Envelope.render(paper, schema, CallerContext.anonymous(), :published, opts)
+
+    case projected_view(paper, rendered, dataset, perspective) do
+      :no_blocks ->
+        case Content.Papers.reader_source(paper, dataset, scope) do
+          {:blocks, _blocks} -> {:error, :redacted_source}
+          other -> other
+        end
+
+      view ->
+        view
+    end
+  end
+
+  # The source route and an opted-in JSON read use the same block checks
+  # and task resolution. The envelope has already applied field visibility.
+  defp projected_view(paper, rendered, dataset, perspective) do
     content = paper.content || %{}
     stored = Projection.read_blocks(content)
-
-    rendered = Envelope.render(paper, schema, CallerContext.anonymous(), :published, opts)
 
     case rendered["blocks"] do
       blocks when is_list(blocks) and is_list(stored) ->
@@ -104,11 +119,8 @@ defmodule Barkpark.Content.Papers.BpmlView do
             {:blocks, resolved, Map.take(rendered, Map.keys(content))}
         end
 
-      _no_blocks_shown ->
-        case Content.Papers.reader_source(paper, dataset, scope) do
-          {:blocks, _blocks} -> {:error, :redacted_source}
-          other -> other
-        end
+      _ ->
+        :no_blocks
     end
   end
 
@@ -150,28 +162,23 @@ defmodule Barkpark.Content.Papers.BpmlView do
   end
 
   @doc """
-  Anchor an unprojected JSON paper only when its returned blocks and labels
-  match the public BPML view under the same schema. A privileged or differently
-  resolved JSON projection may differ. In that case the client needs a pull.
+  Print the JSON read's already redacted envelope once. Return the exact
+  resolved blocks, title and op revision used for the proof alongside it.
+  No schema, caller or bound value is looked up again for the fingerprint.
   """
-  def json_anchor(%Document{} = paper, schema, rendered) when not is_nil(schema) do
-    fields = Map.take(rendered, Map.keys(paper.content || %{}))
-    labels = ~w(title description tags)
-
-    with true <- is_list(rendered["blocks"]),
-         {:ok, rev} <- Content.Papers.op_rev(paper),
-         {:blocks, blocks, public} <- of_schema(paper, schema, paper.dataset, [], :published),
-         true <- blocks === rendered["blocks"],
-         true <- Map.take(fields, labels) === Map.take(public, labels),
-         true <- title(paper, blocks, fields) == rendered["title"],
-         {:ok, bpml, _} <- printed(paper, rendered["blocks"], fields) do
-      {:ok, rev, hash(bpml)}
+  def json_anchor(%Document{} = paper, rendered, perspective) do
+    with {:ok, rev} <- Content.Papers.op_rev(paper),
+         true <- rendered["rev"] === paper.content["rev"],
+         {:blocks, blocks, fields} <- projected_view(paper, rendered, paper.dataset, perspective),
+         title = title(paper, blocks, fields),
+         true <- Map.has_key?(rendered, "title") or is_nil(title),
+         {:ok, bpml, _} <- printed(paper, blocks, fields) do
+      result = Map.merge(rendered, %{"blocks" => blocks, "rev" => rev, "title" => title})
+      {:ok, result, hash(bpml)}
     else
       _ -> :no_anchor
     end
   end
-
-  def json_anchor(_paper, nil, _rendered), do: :no_anchor
 
   @doc """
   The fingerprint of a pull's bytes (sha256, lowercase hex). The pull answers

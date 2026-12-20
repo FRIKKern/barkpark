@@ -33,7 +33,7 @@ Read `syncTags` (metadata only, unlike webhook `sync_tags`) tag published IDs, l
 
 Query `result` is `{count,offset,limit,perspective,hasMore,documents:[...]}` plus `nextOffset` when more.
 
-Document `result` or each `documents[]` has `_id` (`drafts.` prefix for drafts), `_type` (schema), `_rev` (32 hex, new per write), `_draft` (bool), `_publishedId` (unprefixed id), `_createdAt`/`_updatedAt` (ISO 8601 UTC `Z`), content and `title`. Writes drop reserved content keys.
+Each doc has `_id` (drafts use `drafts.`), `_type` (schema), `_rev` (32 hex per write), `_draft` (bool), `_publishedId` (no prefix), `_createdAt`/`_updatedAt` (ISO 8601 UTC `Z`), content and `title`. Writes drop reserved content keys.
 
 ## 4. `GET /w/:ws/p/:proj/v1/data/query/:dataset/:type` [public]
 
@@ -62,13 +62,15 @@ GROQ as Sanity's query API (client `apiHost`: `/w/…/p/…`): [contract](contra
 
 ## 5. `GET /w/:ws/p/:proj/v1/data/doc/:dataset/:type/:doc_id` [public]
 
-404 if missing or private. Takes `fields`, `expand` (§5a), `perspective` (§4). `drafts` prefers the draft, `raw` the exact ID; both fall back to twin. `published` and `bp task get` read the exact ID.
+Missing/private → 404. `fields`, `expand`, `perspective` (§4). `drafts` prefers draft, `raw` exact ID, both with twin fallback. `published` and `bp task get` use exact ID.
 
-Reads reflect writes immediately (`cache-control: max-age=0, private, must-revalidate`, ETags include `_id:_rev`).
+Reads are immediate (`cache-control: max-age=0, private, must-revalidate`, ETags include `_id:_rev`).
+
+Only full authenticated `paper` reads with `bpmlView=true` use BPML visibility and return `x-bpml-view` and `x-paper-rev`. Unprintable papers omit both.
 
 ### 5a. Reference Expansion
 
-`?expand=true` (or `?expand=author,category`) inlines reference fields with the referenced doc: single refs and `arrayOf`-of-reference lists, values plain ids or `{_ref: id}`. **Depth 1** only; nested/missing refs stay raw (expanded = map, raw = string). Non-reference field → 400.
+`?expand=true` or `?expand=author,category` inlines docs one level deep for single and `arrayOf` refs (IDs or `{_ref: id}`). Expanded refs are maps, nested/missing refs stay strings. Non-ref field → 400.
 
 ### 5b/5c. Graph reads + history [token]
 

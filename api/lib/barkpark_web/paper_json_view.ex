@@ -1,0 +1,41 @@
+defmodule BarkparkWeb.PaperJsonView do
+  @moduledoc """
+  On a full scoped paper GET, `bpmlView=true` requests the BPML reader's
+  field visibility, even for privileged editors. Authentication still gates
+  the row and its draft perspective. The one rendered document supplies
+  both the JSON result and its `x-bpml-view` and `x-paper-rev` headers.
+
+  Ordinary, partial, expanded, anonymous and non-paper reads omit both
+  headers. If the paper cannot be printed, keep the JSON response without
+  either header. Clients must not pair it with proof from a different read.
+  """
+
+  import Plug.Conn, only: [put_resp_header: 3]
+
+  alias Barkpark.Content.Papers.BpmlView
+  alias BarkparkWeb.AnonPerspective
+
+  def eligible?(conn, %{type: "paper"}, schema, caller) do
+    not is_nil(schema) and caller.principal_type != :anonymous and
+      not AnonPerspective.anon_pinned?(conn) and
+      match?(%{"workspace_slug" => _, "project_slug" => _}, conn.path_params) and
+      not Enum.any?(~w(fields expand resolve), &Map.has_key?(conn.params, &1))
+  end
+
+  def eligible?(_conn, _doc, _schema, _caller), do: false
+
+  def attach(conn, paper, rendered, perspective) do
+    case BpmlView.json_anchor(paper, rendered, perspective) do
+      {:ok, result, view} ->
+        conn =
+          conn
+          |> put_resp_header("x-paper-rev", to_string(result["rev"]))
+          |> put_resp_header("x-bpml-view", view)
+
+        {conn, result}
+
+      :no_anchor ->
+        {conn, rendered}
+    end
+  end
+end

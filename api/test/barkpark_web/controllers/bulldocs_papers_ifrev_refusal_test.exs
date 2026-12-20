@@ -268,13 +268,18 @@ defmodule BarkparkWeb.BulldocsPapersIfRevRefusalTest do
 
   # Neither HTTP surface accepts the private before_idempotency_complete hook.
   # Run at the same boundary via synchronous Repo telemetry on the request process.
-  defp during_update(flip, submit) do
+  defp during_update(flip, submit), do: during_query("documents", "UPDATE ", flip, submit)
+
+  defp during_query(source, prefix, flip, submit) do
     ref = make_ref()
     owner = self()
 
     hook = fn
-      _, _, %{source: "documents", query: "UPDATE " <> _}, _ when self() == owner ->
-        unless Process.put(ref, true), do: flip.()
+      _, _, %{source: ^source, query: query}, _ when self() == owner ->
+        if String.starts_with?(query, prefix) and not Process.get(ref, false) do
+          Process.put(ref, true)
+          flip.()
+        end
 
       _, _, _, _ ->
         :ok
@@ -311,7 +316,9 @@ defmodule BarkparkWeb.BulldocsPapersIfRevRefusalTest do
     path = "/w/#{ws.slug}/p/#{project.slug}/v1/data/doc/production/paper/#{slug}"
 
     read = fn token ->
-      scoped_conn() |> put_req_header("authorization", "Bearer " <> token) |> get(path)
+      scoped_conn()
+      |> put_req_header("authorization", "Bearer " <> token)
+      |> get(path, %{"bpmlView" => "true", "perspective" => "drafts"})
     end
 
     {:ok, _} =
@@ -319,16 +326,34 @@ defmodule BarkparkWeb.BulldocsPapersIfRevRefusalTest do
 
     {:ok, _} = Barkpark.Auth.create_token("json-admin", "admin", "production", ~w(admin), ws.id)
 
-    hidden = read.("json-member")
-    refute hd(json_response(hidden, 200)["result"]["blocks"])["text"]
-    assert [before] = get_resp_header(hidden, "x-bpml-view")
-    assert {rev, ^before} = pull_anchor(slug)
-    privileged = read.("json-admin")
+    {rev, before} = pull_anchor(slug)
+
+    privileged =
+      scoped_conn() |> put_req_header("authorization", "Bearer json-admin") |> get(path)
+
     assert hd(json_response(privileged, 200)["result"]["blocks"]) == heading
     assert get_resp_header(privileged, "x-bpml-view") == []
-    assert get_resp_header(privileged, "x-paper-rev") == []
 
-    set_heading_visibility!(false)
+    editor = read.("json-admin")
+    refute hd(json_response(editor, 200)["result"]["blocks"])["text"]
+    assert get_resp_header(editor, "x-bpml-view") == [before]
+
+    # The schema hash query runs after the JSON projection, before headers.
+    # Flip visibility in that gap using the same synchronous hook as the batch.
+    hidden =
+      during_query(
+        "schema_definitions",
+        "SELECT count(",
+        fn -> set_heading_visibility!(false) end,
+        fn -> read.("json-member") end
+      )
+
+    result = json_response(hidden, 200)["result"]
+    refute hd(result["blocks"])["text"]
+    assert result["rev"] == rev
+    assert get_resp_header(hidden, "x-paper-rev") == [to_string(rev)]
+    assert get_resp_header(hidden, "x-bpml-view") == [before]
+
     shown = read.("json-member")
     assert hd(json_response(shown, 200)["result"]["blocks"]) == heading
     assert [current] = get_resp_header(shown, "x-bpml-view")

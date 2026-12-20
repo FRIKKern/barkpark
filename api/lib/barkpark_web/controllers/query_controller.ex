@@ -16,6 +16,7 @@ defmodule BarkparkWeb.QueryController do
   alias BarkparkWeb.AnonPerspective
   alias BarkparkWeb.ErrorResponse
   alias BarkparkWeb.Http.IfNoneMatch
+  alias BarkparkWeb.PaperJsonView
   alias BarkparkWeb.Plugs.DocumentContract
   alias BarkparkWeb.ReadPerspective
   alias BarkparkWeb.StrictReadParams
@@ -1120,7 +1121,12 @@ defmodule BarkparkWeb.QueryController do
          {:ok, doc} <- get_document_for_perspective(conn, doc_id, type, dataset, perspective) do
       caller_context = CallerContext.from_conn(conn)
 
-      base_rendered = Envelope.render(doc, schema, caller_context, perspective)
+      bpml? =
+        params["bpmlView"] == "true" and
+          PaperJsonView.eligible?(conn, doc, schema, caller_context)
+
+      reader = if bpml?, do: CallerContext.anonymous(), else: caller_context
+      base_rendered = Envelope.render(doc, schema, reader, perspective)
 
       # Captured BETWEEN Expand.expand/4 and project_fields/maybe_resolve_tasks
       # (task-0e0cb2167c6fcdea) — `source_map` needs the post-expand,
@@ -1151,18 +1157,10 @@ defmodule BarkparkWeb.QueryController do
       sync_tags = doc_tags(dataset, [doc.doc_id | ref_ids])
       source_map = maybe_source_map(conn, params, doc, base_rendered, expanded)
 
-      conn =
-        with "paper" <- type,
-             %{"workspace_slug" => _, "project_slug" => _} <- conn.path_params,
-             false <- anonymous_principal?(conn),
-             true <- Enum.all?(~w(fields expand resolve), &blank?(params[&1])),
-             {:ok, rev, view} <- Content.Papers.BpmlView.json_anchor(doc, schema, rendered) do
-          conn
-          |> put_resp_header("x-paper-rev", to_string(rev))
-          |> put_resp_header("x-bpml-view", view)
-        else
-          _ -> conn
-        end
+      {conn, rendered} =
+        if bpml?,
+          do: PaperJsonView.attach(conn, doc, rendered, perspective),
+          else: {conn, rendered}
 
       respond(
         conn,

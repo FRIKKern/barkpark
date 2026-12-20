@@ -130,28 +130,44 @@ defmodule BarkparkWeb.BulldocsSourceContractTest do
     end
 
     @tag :json_anchor
-    test "a scoped JSON draft read carries proof for the returned blocks only", ctx do
-      path = "#{ctx.base}/v1/data/doc/production/paper/#{ctx.draft}"
-      full = get(ctx.member.(), path, %{"perspective" => "raw"})
+    test "Studio opts in to the draft projection and replaces with its exact proof", ctx do
+      slug = ctx.published.doc_id
+      path = "#{ctx.base}/v1/data/doc/production/paper/#{slug}"
+      opts = %{"perspective" => "drafts", "bpmlView" => "true"}
+      session = :trace.session_create(:json_paper_projection, self(), [])
+      render = {Content.Envelope, :render, 5}
+
+      full =
+        try do
+          Code.ensure_loaded!(Content.Envelope)
+          assert :trace.function(session, render, true, [:call_count]) == 1
+          response = get(ctx.member.(), path, opts)
+          assert {:call_count, 1} = :trace.info(session, render, :call_count)
+          response
+        after
+          :trace.session_destroy(session)
+        end
+
       result = json_response(full, 200)["result"]
+      assert result["_id"] == ctx.draft
+      assert result["rev"] == ctx.draft_rev
       assert [%{"text" => "Draft text"}, %{"text" => "Remove me"}] = result["blocks"]
       assert [view] = get_resp_header(full, "x-bpml-view")
-      assert get_resp_header(full, "x-paper-rev") == [to_string(ctx.draft_rev)]
+      assert get_resp_header(full, "x-paper-rev") == [to_string(result["rev"])]
 
       source =
-        get(ctx.member.(), "#{ctx.base}/papers/#{ctx.draft}/source?format=bpml&perspective=raw")
+        get(ctx.member.(), "#{ctx.base}/papers/#{slug}/source?format=bpml&perspective=drafts")
 
       assert view == Content.Papers.BpmlView.hash(response(source, 200))
+      assert get_resp_header(source, "x-bpml-view") == [view]
+      assert get_resp_header(source, "x-paper-rev") == get_resp_header(full, "x-paper-rev")
 
-      partial = get(ctx.member.(), path, %{"perspective" => "raw", "fields" => "title"})
-      refute Map.has_key?(json_response(partial, 200)["result"], "blocks")
-      assert get_resp_header(partial, "x-bpml-view") == []
-      assert get_resp_header(partial, "x-paper-rev") == []
+      replacement = %{hd(result["blocks"]) | "text" => "Replaced from JSON"}
 
       edit = %{
-        "ifRev" => ctx.draft_rev,
+        "ifRev" => result["rev"],
         "bpmlView" => view,
-        "ops" => [%{"op" => "remove-block", "id" => "extra"}]
+        "ops" => [%{"op" => "replace-block", "id" => "body", "block" => replacement}]
       }
 
       saved =
@@ -160,6 +176,89 @@ defmodule BarkparkWeb.BulldocsSourceContractTest do
         |> post("#{ctx.base}/v1/papers/#{ctx.draft}/ops", edit)
 
       assert json_response(saved, 200)["rev"] == ctx.draft_rev + 1
+
+      assert hd(Content.get_paper(ctx.draft, "production", ctx.scope).content["blocks"]) ==
+               replacement
+
+      assert Content.get_paper(slug, "production", ctx.scope) == ctx.published
+    end
+
+    @tag :json_anchor
+    test "ordinary and partial JSON reads skip the BPML printer", ctx do
+      path = "#{ctx.base}/v1/data/doc/production/paper/#{ctx.published.doc_id}"
+      session = :trace.session_create(:json_paper_print, self(), [])
+      mfa = {Content.Papers.BpmlView, :printed, 3}
+      Code.ensure_loaded!(Content.Papers.BpmlView)
+
+      try do
+        assert :trace.function(session, mfa, true, [:call_count]) == 1
+
+        for params <- [
+              %{},
+              %{"bpmlView" => "false"},
+              %{"fields" => "title", "bpmlView" => "true"}
+            ] do
+          read = get(ctx.member.(), path, params)
+          assert json_response(read, 200)["result"]["_id"] == ctx.published.doc_id
+          assert_no_proof(read)
+        end
+
+        assert {:call_count, 0} = :trace.info(session, mfa, :call_count)
+        opted_in = get(ctx.member.(), path, %{"bpmlView" => "true"})
+        assert [_] = get_resp_header(opted_in, "x-bpml-view")
+        assert {:call_count, 1} = :trace.info(session, mfa, :call_count)
+      after
+        :trace.session_destroy(session)
+      end
+    end
+
+    @tag :json_anchor
+    test "anonymous shared reads and denied reads never get proof", ctx do
+      path = "#{ctx.base}/v1/data/doc/production/paper/#{ctx.published.doc_id}?bpmlView=true"
+      denied = get(scoped_conn(), path)
+      assert denied.status in [401, 403, 404]
+      assert_no_proof(denied)
+      ws = Tenancy.get_default_workspace()
+      project = Tenancy.get_default_project()
+      Barkpark.SharingFixtures.plant_shares!("#{ws.slug}/#{project.slug}/production:docs:read")
+      shared = get(scoped_conn(), path)
+      assert json_response(shared, 200)["result"]["_id"] == ctx.published.doc_id
+      assert_no_proof(shared)
+    end
+
+    @tag :json_anchor
+    test "bpmlView has no effect on a non-paper read", ctx do
+      {:ok, _} =
+        Content.create_document(
+          "post",
+          %{"_id" => "other", "title" => "Other"},
+          "production",
+          ctx.scope
+        )
+
+      path = "#{ctx.base}/v1/data/doc/production/post/other?perspective=drafts&bpmlView=true"
+      read = get(ctx.member.(), path)
+      assert json_response(read, 200)["result"]["title"] == "Other"
+      assert_no_proof(read)
+    end
+
+    @tag :json_anchor
+    test "unprintable paper JSON stays readable without proof", ctx do
+      slug = "json-unprintable"
+
+      image = %{
+        "id" => "v",
+        "type" => "image",
+        "src" => "https://cdn.example.com/a.png",
+        "alt" => "A"
+      }
+
+      {:ok, _} =
+        Content.upsert_paper(Barkpark.LabelFixtures.paper_attrs(%{slug: slug, blocks: [image]}))
+
+      read = get(ctx.member.(), "#{ctx.base}/v1/data/doc/production/paper/#{slug}?bpmlView=true")
+      assert [^image] = json_response(read, 200)["result"]["blocks"]
+      assert_no_proof(read)
     end
 
     for perspective <- ~w(drafts raw), route <- [:scoped, :plugin] do
@@ -314,5 +413,10 @@ defmodule BarkparkWeb.BulldocsSourceContractTest do
 
     assert pinned["id"] == slug
     assert get_in(pinned, ["source", "blocks"]) == published_blocks
+  end
+
+  defp assert_no_proof(conn) do
+    assert get_resp_header(conn, "x-bpml-view") == []
+    assert get_resp_header(conn, "x-paper-rev") == []
   end
 end
