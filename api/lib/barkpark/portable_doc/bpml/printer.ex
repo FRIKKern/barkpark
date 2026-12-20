@@ -404,11 +404,17 @@ defmodule Barkpark.PortableDoc.Bpml.Printer do
   # field, so it takes the element BODY. `featured` / `prefer_authored_copy`
   # are booleans: they print as "true"/"false" and the parser coerces them back
   # (`bool_attr`), so a pull/push round trip does not retype the stored ref.
+  # A legacy ref stored as a bare slug string has no `<ref>` spelling that
+  # reads back as a string, so it refuses rather than retype it to a map.
   defp block(%{"type" => "paper-links"} = b, d) do
     refs =
-      Enum.map(aliased(b, "paper-links", "refs") || [], fn r ->
-        "#{pad(d + 1)}<ref#{attr_str(r, ["slug", "title", "eyebrow", "meta", "reason", "featured", "prefer_authored_copy"])}>" <>
-          "#{esc(plain_text(r, "description") || "")}</ref>"
+      Enum.map(aliased(b, "paper-links", "refs") || [], fn
+        r when is_map(r) ->
+          "#{pad(d + 1)}<ref#{attr_str(r, ["slug", "title", "eyebrow", "meta", "reason", "featured", "prefer_authored_copy"])}>" <>
+            "#{esc(plain_text(r, "description") || "")}</ref>"
+
+        _legacy ->
+          raise(UnprintableError.new(:block, "paper-links"))
       end)
 
     wrap("paper-links", attr_str(b, ["id", "title", "description", "layout"]), refs, d)
