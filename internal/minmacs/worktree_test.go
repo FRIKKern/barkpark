@@ -487,6 +487,7 @@ func TestInterruptedReopenRecoversAtExpiry(t *testing.T) {
 	}), nil)
 	checkErr(t, w.CheckReservation(), ErrLocked)
 	checkErr(t, w.Unlock(next), nil)
+	checkErr(t, w.CheckReservation(), ErrReserved)
 
 	if _, err := w.Acquire(session); !errors.Is(err, ErrReserved) {
 		t.Errorf("before expiry, Acquire returned %v, want ErrReserved", err)

@@ -76,7 +76,7 @@ defmodule BarkparkWeb.Integration.PaperStudioPublishTest do
       Enum.reduce(steps, {0, ctx}, fn step, {n, state} -> {n + 1, step.(state)} end)
 
     assert count == 10
-    assert length(final.refusals) == 9
+    assert length(final.refusals) == 10
 
     assert final.refusals == [
              :wrong_dataset,
@@ -86,6 +86,7 @@ defmodule BarkparkWeb.Integration.PaperStudioPublishTest do
              :other_publisher,
              :edited_after_review,
              :stale_studio_dialog,
+             :delayed_confirmation,
              :restored_after_review,
              :non_member
            ]
@@ -177,6 +178,11 @@ defmodule BarkparkWeb.Integration.PaperStudioPublishTest do
         PublishReviewTestHelpers.confirm(ctx.view)
         assert has_element?(ctx.view, ~s(#publish-review [data-draft-revision="#{edited.rev}"]))
       end)
+      |> assert_refusal(:delayed_confirmation, fn ->
+        # A second click from the old dialog must not approve the replacement review.
+        EditorPost.press(ctx.view, "paper-publish", %{"confirm_review" => ctx.nonce})
+        refute has_element?(ctx.view, "#publish-review")
+      end)
 
     restored = edit(changed, @new)
     assert Map.delete(restored.content, "rev") == Map.delete(ctx.draft.content, "rev")
@@ -198,7 +204,14 @@ defmodule BarkparkWeb.Integration.PaperStudioPublishTest do
     {:ok, view, _} = live(session, "#{ctx.root}/d/#{@dataset}/studio/paper/#{@slug}")
     EditorPost.press_on(view, element(view, ~s(button[data-test-id="paper-publish"])))
     assert has_element?(view, "#publish-review #approve-publication")
-    dialog = view |> element("#publish-review article") |> render() |> LazyHTML.from_fragment()
+    dialog = view |> element("#publish-review") |> render() |> LazyHTML.from_fragment()
+
+    [nonce] =
+      LazyHTML.attribute(
+        LazyHTML.query(dialog, "#approve-publication"),
+        "phx-value-confirm_review"
+      )
+
     article = LazyHTML.query(dialog, "article")
     assert LazyHTML.attribute(article, "data-publish-document") == [@slug]
     assert LazyHTML.attribute(article, "data-draft-revision") == [ctx.draft.rev]
@@ -214,7 +227,7 @@ defmodule BarkparkWeb.Integration.PaperStudioPublishTest do
     assert fields(dialog, "result", "dd") == Map.put(result, "title", ctx.draft.title)
 
     assert_unchanged(ctx)
-    Map.merge(ctx, %{view: view, review: review})
+    Map.merge(ctx, %{view: view, review: review, nonce: nonce})
   end
 
   defp confirm_and_check_receipt(ctx) do
