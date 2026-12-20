@@ -176,7 +176,7 @@ function emitProjectedOps() {
       }
     });
   }
-  const nextBlocks = docToBlocks(this._pendingInput.overlay(nextDoc), reusedAt.size ? { reuse: (i) => reusedAt.get(i)?.block } : {});
+  const nextBlocks = docToBlocks(this._pendingInput.overlay(nextDoc, { forStamp: true }), reusedAt.size ? { reuse: (i) => reusedAt.get(i)?.block } : {});
   const stableDoc = reusedAt.size
     ? { type: "doc", content: nextBlocks.map((block, i) => reusedAt.has(i) ? reusedAt.get(i).node : this._rt([block]).content[0]) }
     : this._rt(nextBlocks);

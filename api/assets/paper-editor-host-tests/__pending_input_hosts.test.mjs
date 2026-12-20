@@ -465,3 +465,78 @@ test("a discarded parent invalidates a child picker even when the image is uncha
   assert.equal(sent.length, 1);
   assert.equal(canvas.recoverySnapshot().blocks[0].blocks[0].src, "/same.png");
 });
+
+function pastePicture(canvas, alt = null) {
+  const file = new window.File(["fixture"], "green-square.png", { type: "image/png" });
+  canvas._pasteImageFiles(canvas._editor.view, { clipboardData: { files: [file] } }, alt);
+}
+
+for (const stampFirst of [false, true]) {
+  test("Barkdown row 13 / failed file paste releases quit / stamp first " + stampFirst, async t => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const blocks = [paragraph(id, "Paste a picture"), picture("/saved.png", "saved")];
+    const { canvas, sent } = mount(t, blocks);
+    let reject;
+    canvas.mediaUploader = () => new Promise((_, fail) => { reject = fail; });
+    pastePicture(canvas);
+    if (stampFirst) t.mock.timers.tick(400);
+    assert.equal(canvas.hasPendingChanges(), true);
+    reject(new Error("writes are off"));
+    await new Promise(resolve => setImmediate(resolve));
+
+    // The legacy client flushes once, probes until settled, then verifies the
+    // recovery projection twice. Its quit path has no profile draft store.
+    if (canvas.hasPendingChanges()) canvas.flushPendingChanges();
+    t.mock.timers.tick(6000);
+    assert.match(canvas.querySelector(".bp-canvas-image-badge--error").textContent, /writes are off/);
+    assert.equal(canvas.hasPendingChanges(), false);
+    assert.deepEqual(canvas.pendingInputScope().ids, []);
+    assert.deepEqual(canvas.recoverySnapshot().blocks, blocks);
+    assert.equal(canvas.flushPendingChanges(), false);
+    assert.deepEqual(canvas.recoverySnapshot().blocks, blocks);
+    assert.deepEqual(sent, []);
+
+    // A new URL turns the same visible placeholder into a real insertion.
+    type(canvas.querySelector(".bp-canvas-image-src"), "/retry.png");
+    assert.equal(canvas.flushPendingChanges(), true);
+    assert.equal(sent.length, 1);
+    assert.equal(sent[0].ops[0].block.src, "/retry.png");
+  });
+}
+
+for (const when of ["clipboard", "during", "after"]) {
+  test("failed upload holds authored alt / " + when, async t => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const { canvas, sent } = mount(t, [paragraph(id, "Paste a picture")]);
+    let reject;
+    canvas.mediaUploader = () => new Promise((_, fail) => { reject = fail; });
+    pastePicture(canvas, when === "clipboard" ? "authored" : null);
+    const edit = () => type(canvas.querySelector(".bp-canvas-image-alt"), "authored");
+    if (when === "during") edit();
+    reject(new Error("writes are off"));
+    await new Promise(resolve => setImmediate(resolve));
+    if (when === "after") edit();
+    t.mock.timers.tick(900);
+    assert.equal(canvas.flushPendingChanges(), false);
+    assert.equal(canvas.hasPendingChanges(), true);
+    assert.equal(canvas.recoverySnapshot().blocks[1].alt, "authored");
+    assert.deepEqual(sent, []);
+  });
+}
+
+test("a failed paste does not shift a sibling save or settle its receipt", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { canvas, sent } = mount(t, [paragraph(id, "paste here"), paragraph("q", "sibling")]);
+  canvas.mediaUploader = async () => { throw new Error("writes are off"); };
+  pastePicture(canvas);
+  await new Promise(resolve => setImmediate(resolve));
+  const editor = canvas._editor;
+  const { doc, tr } = editor.state;
+  editor.view.dispatch(tr.insertText("edited ", doc.content.size - doc.lastChild.nodeSize + 1));
+  assert.equal(canvas.flushPendingChanges(), true);
+  assert.deepEqual(sent[0].ops.map(op => [op.op, op.id]), [["patch-block", "q"]]);
+  assert.equal(canvas.hasPendingChanges(), true);
+  assert.equal(canvas.acknowledgeOps(sent[0].seq, true), true);
+  assert.equal(canvas.hasPendingChanges(), false);
+  assert.deepEqual(canvas.recoverySnapshot().blocks, [paragraph(id, "paste here"), paragraph("q", "edited sibling")]);
+});

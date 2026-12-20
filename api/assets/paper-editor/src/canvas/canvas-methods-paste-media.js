@@ -96,7 +96,7 @@ export function _insertImageFiles(view, files, atPos, imageAlt = null) {
       const alt = imageAlt ?? String(file.name || "image").replace(/\.[a-z0-9]+$/i, "");
       let previewUrl = null;
       try { previewUrl = URL.createObjectURL(file); } catch (_) {}
-      return { key, file, node: imageType.create({ bpId: null, bpType: "image", src: null, alt, uploading: true, previewUrl, uploadKey: key }) };
+      return { key, file, node: imageType.create({ bpId: null, bpType: "image", src: null, alt, uploadFileAlt: imageAlt == null ? alt : null, uploading: true, previewUrl, uploadKey: key }) };
     });
     for (const n of nodes) { tr.insert(insertAt, n.node); insertAt += n.node.nodeSize; }
     view.dispatch(tr.scrollIntoView());

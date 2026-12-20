@@ -519,7 +519,7 @@ const FILES = {
   ],
   "canvas-ops.js": [
     534,
-    "b16c398e2ca6e89ed32eedaa38c2b179b3cdb1461a7d63c04544a90aab6261eb"
+    "70c84b3028e79b149ef2718d5d071400ab072e74a98ce138f1e5fef39c1eb13a"
   ],
   "canvas-document.js": [
     338,

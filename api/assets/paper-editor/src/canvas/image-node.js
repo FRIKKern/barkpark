@@ -105,6 +105,7 @@ export const Image = Node.create({
       uploading: { default: null, parseHTML: () => null, renderHTML: () => ({}) },
       previewUrl: { default: null, parseHTML: () => null, renderHTML: () => ({}) },
       uploadError: { default: null, parseHTML: () => null, renderHTML: () => ({}) },
+      uploadFileAlt: { default: null, parseHTML: () => null, renderHTML: () => ({}) },
       uploadKey: { default: null, parseHTML: () => null, renderHTML: () => ({}) },
       // Native history carries deliberate field choices while an upload settles.
       // These flags are transient, like uploadKey, and never enter PortableDoc.
@@ -336,7 +337,7 @@ export const Image = Node.create({
       const scheduleWrite = ({ target }) => {
         const node = editor.state.doc.nodeAt(getPos());
         if (!node) return;
-        const upload = node.attrs.uploadKey;
+        const upload = node.attrs.uploadKey || node.attrs.uploadError;
         if (target === srcInput) {
           captureAttrs(editor, getPos, { src: target.value.trim() || null, ...(upload ? { uploadSrcEdited: true } : {}) });
         } else if (target === altInput) {

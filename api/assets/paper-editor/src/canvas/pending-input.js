@@ -11,6 +11,15 @@ export const childrenOf = block => block?.type === "section" ? block.blocks :
   block?.type === "expandable" ? expandableBody(block).children : undefined;
 export const operationIds = ops => new Set(ops.map(op => op.id ?? op.block?.id).filter(id => id != null));
 
+// A rejected file with only a generated filename is a visible error badge.
+// It has no asset to send or recover. A live request, supplied alt or authored
+// field still belongs to the user and must continue to guard replacement.
+function uploadNotice(attrs) {
+  return attrs?.uploadError && !attrs.uploading && !attrs.src && attrs.width == null &&
+    attrs.uploadFileAlt != null && attrs.alt === attrs.uploadFileAlt &&
+    !attrs.uploadAltEdited && !attrs.uploadSrcEdited;
+}
+
 // The browser can change a text node before delivering input or mutation
 // records. Read the painted text leaves, excluding widgets and atom controls.
 // Never drain PM's observer from a probe.
@@ -214,6 +223,10 @@ export class PendingInput {
       const prev = before.get(id);
       before.delete(id);
       if (prev?.node === node) return;
+      if (node.type.name === "bpImage" && uploadNotice(node.attrs)) {
+        this.entries.delete(id);
+        return;
+      }
       // Sections and expandables with stable child IDs use fine-grained
       // patches on the wire. Track those independently of the container title.
       if (["bpSection", "bpExpandable"].includes(node.type.name) && prev?.node.type === node.type &&
@@ -272,7 +285,7 @@ export class PendingInput {
 
   // Overlay on projection-owned copies only. A stamp is still written back
   // against the unstamped document by _stampMaterializedIds.
-  overlay(doc) {
+  overlay(doc, { forStamp = false } = {}) {
     const content = (doc.content || []).map((node, i) => {
       const live = this.host._editor.state.doc.maybeChild(i);
       const provisional = live && this.provisional.get(live);
@@ -282,7 +295,10 @@ export class PendingInput {
       if (!attrs && !provisional) return node;
       return { ...node, attrs: { ...node.attrs, bpId: id, ...attrs } };
     });
-    return { ...doc, content };
+    // Stamping maps every live node by index. Other projections must not
+    // turn a failed paste into a new empty image during recovery or rebase.
+    return { ...doc, content: forStamp ? content :
+      content.filter(node => node.type !== "bpImage" || !uploadNotice(node.attrs)) };
   }
 
   // A converter can legitimately drop a PM-only change. Before retiring it
@@ -360,9 +376,12 @@ export class PendingInput {
   }
 
   get held() {
-    return !!this.composing || this.failed ||
-      [...this.entries.values()].some(e => Object.keys(e.held).length) ||
-      (this.host._editor && pendingUploadIndexes(this.host._editor.getJSON(), this.host._blocks).size > 0);
+    if (this.composing || this.failed || [...this.entries.values()].some(e => Object.keys(e.held).length)) return true;
+    const doc = this.host._editor?.getJSON();
+    for (const i of pendingUploadIndexes(doc, this.host._blocks)) {
+      if (!uploadNotice(doc.content[i].attrs)) return true;
+    }
+    return false;
   }
 
   get dirty() {
