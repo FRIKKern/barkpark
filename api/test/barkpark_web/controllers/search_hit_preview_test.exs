@@ -237,7 +237,7 @@ defmodule BarkparkWeb.SearchHitPreviewTest do
                  "name" => "paper",
                  "title" => "Papers",
                  "visibility" => "public",
-                 "fields" => fields
+                 "fields" => [%{"name" => "description", "type" => "string"} | fields]
                },
                @ds
              )
@@ -256,14 +256,20 @@ defmodule BarkparkWeb.SearchHitPreviewTest do
       title: "Searchable legacy paper",
       status: "published",
       rev: "legacy-1",
-      content: %{"body" => %{"blocks" => [card]}}
+      content: %{"description" => "Lighthouse", "body" => %{"blocks" => [card]}}
     })
 
     conn = put_req_header(c.conn, "authorization", "Bearer " <> c.token)
 
-    assert %{"documents" => [%{"_id" => "legacy-paper"} = hit]} =
+    # Only the hidden title contains "Searchable". Even a count would disclose it.
+    assert %{"count" => 0, "documents" => []} =
              conn
              |> get("/v1/data/search/#{@ds}", q: "Searchable", type: "paper", view: "full")
+             |> json_response(200)
+
+    assert %{"documents" => [%{"_id" => "legacy-paper"} = hit]} =
+             conn
+             |> get("/v1/data/search/#{@ds}", q: "Lighthouse", type: "paper", view: "full")
              |> json_response(200)
 
     assert %{"result" => %{"_id" => "legacy-paper"} = doc} =
@@ -283,7 +289,7 @@ defmodule BarkparkWeb.SearchHitPreviewTest do
     projected =
       conn
       |> get("/v1/data/search/#{@ds}",
-        q: "Searchable",
+        q: "Lighthouse",
         type: "paper",
         view: "full",
         fields: "title"
@@ -292,8 +298,8 @@ defmodule BarkparkWeb.SearchHitPreviewTest do
 
     assert [card] = projected["documents"]
     assert card["title"] == doc["title"]
-    # A highlight can wrap the query word in markup. Check the rest of
-    # the original title across the entire response as well.
+    # Check the whole response, including highlights.
+    refute Jason.encode!(projected) =~ "Searchable"
     refute Jason.encode!(projected) =~ "legacy paper"
 
     assert {Map.take(hit, ~w(body blocks)), Map.take(doc, ~w(body blocks))} ==
