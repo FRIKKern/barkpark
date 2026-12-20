@@ -46,6 +46,7 @@ defmodule Barkpark.Content.Papers.BlockOps do
   alias Barkpark.ManagedRuntime.WriteAdmission.Door
 
   alias Barkpark.Content.Papers
+  alias Barkpark.Content.Papers.BlockOps.FieldPatch
   alias Barkpark.Content.Papers.CanvasRunContext
   alias Barkpark.Content.Papers.ChangeEvents
   alias Barkpark.Content.Papers.ContextualHistory
@@ -3323,15 +3324,13 @@ defmodule Barkpark.Content.Papers.BlockOps do
          {:ok, opts} <- field_ops_fence(doc, field, ops, dataset, opts),
          {:ok, field_def, schema} <- field_definition(type, dataset, field, opts),
          content = doc.content || %{},
-         body = content[field],
-         top = projecting_blocks(content, schema),
-         {:ok, blocks, new_blocks, updated_top} <- patch_field_blocks(field, body, top, ops),
+         {:ok, blocks, new_blocks, updated_top} <- FieldPatch.apply(content, schema, field, ops),
          :ok <-
            FieldVocabulary.validate(
              FieldVocabulary.from_field(field_def),
              touched_vocabulary_targets(new_blocks, ops)
            ),
-         :ok <- NewErrors.check_touched(blocks, new_blocks, body) do
+         :ok <- NewErrors.check_touched(blocks, new_blocks, content[field]) do
       if new_blocks == blocks do
         document_receipt(
           %{field: field, blocks: blocks, written_doc_id: doc.doc_id, rev: doc.rev, no_op: true},
@@ -3342,38 +3341,6 @@ defmodule Barkpark.Content.Papers.BlockOps do
         persist_field_blocks(doc, target_doc_id, field, new_blocks, updated_top, dataset, opts)
       end
     end
-  end
-
-  defp projecting_blocks(%{"blocks" => blocks}, schema) when is_list(blocks) do
-    unless Writer.declares_ordinary_blocks_array?(schema), do: blocks
-  end
-
-  defp projecting_blocks(_, _), do: nil
-
-  # A field operation must have the same effect in the free region and in the
-  # full list. Applying it by id preserves interleaved bindings and catches id
-  # collisions with them. Never let a body batch add, drop or edit a binding.
-  defp patch_field_blocks("body", _body, top, ops) when is_list(top) do
-    {bound, free} = Projection.partition(top)
-
-    with {:ok, edited} <- Patch.apply_patches(free, ops),
-         {:ok, updated} <- if(bound == [], do: {:ok, edited}, else: Patch.apply_patches(top, ops)),
-         {^bound, ^edited} <- Projection.partition(updated) do
-      {:ok, free, edited, updated}
-    else
-      {:error, _} = error -> error
-      _ -> {:error, :invalid_field_binding}
-    end
-  end
-
-  # Neither the source array nor its derived preview is an independent field.
-  defp patch_field_blocks(field, _body, top, _ops)
-       when is_list(top) and field in ["blocks", "preview"],
-       do: {:error, :not_editable_projection}
-
-  defp patch_field_blocks(_field, body, top, ops) do
-    blocks = field_blocks(body)
-    with {:ok, edited} <- Patch.apply_patches(blocks, ops), do: {:ok, blocks, edited, top}
   end
 
   defp persist_field_blocks(doc, target_doc_id, field, blocks, top, dataset, opts) do
@@ -3560,30 +3527,11 @@ defmodule Barkpark.Content.Papers.BlockOps do
   patch, or any write that bypasses this field's own op path, can leave the
   field holding a plain array rather than the `%{"blocks", "html"}` wrapper
   this module itself always writes; a block op applied afterward used to read
-  that array as EMPTY via the catch-all below and silently DISCARD it instead
+  that array as EMPTY via the catch-all and silently DISCARD it instead
   of extending it), a legacy plain string (one paragraph), or nothing.
   """
   @spec field_blocks(term()) :: [map()]
-  def field_blocks(%{"blocks" => blocks}) when is_list(blocks), do: blocks
-  def field_blocks(blocks) when is_list(blocks), do: blocks
-
-  def field_blocks(text) when is_binary(text) do
-    case String.trim(text) do
-      "" ->
-        []
-
-      t ->
-        [
-          %{
-            "id" => "b-" <> Base.encode16(:crypto.strong_rand_bytes(6), case: :lower),
-            "type" => "paragraph",
-            "content" => [%{"type" => "text", "value" => t}]
-          }
-        ]
-    end
-  end
-
-  def field_blocks(_), do: []
+  defdelegate field_blocks(value), to: FieldPatch
 
   # ── Papers — internal ──────────────────────────────────────────────────────
 
