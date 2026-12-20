@@ -8,6 +8,14 @@ defmodule BarkparkWeb.Studio.NestedRowDupKeyTest do
   are the ones the post names; else A's leaves are dropped and A's words
   shown in the banner (`DroppedRows`).
   """
+  # Studio saves and autosaves reach these row handlers through LiveView (#37195).
+  # @impacted-by lib/barkpark/content/forms.ex
+  # @impacted-by lib/barkpark_web/live/studio/studio_live/handlers/fields.ex
+  # @impacted-by lib/barkpark_web/live/studio/studio_live/handlers/keyless_row_draw.ex
+  # @impacted-by lib/barkpark_web/live/studio/studio_live/handlers/row_drew.ex
+  # @impacted-by lib/barkpark_web/live/studio/studio_live/posted_rows.ex
+  # @impacted-by lib/barkpark_web/live/studio/studio_live/kept_rows.ex
+  # @impacted-by lib/barkpark_web/live/studio/studio_live/key_once.ex
   use BarkparkWeb.ConnCase, async: false
 
   import Phoenix.LiveViewTest

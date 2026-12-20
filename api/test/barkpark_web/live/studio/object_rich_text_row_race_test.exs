@@ -11,6 +11,14 @@ defmodule BarkparkWeb.Studio.ObjectRichTextRowRaceTest do
   still holds what A's page saw, and A's post is written; it moved, and A's
   post is merged onto it; a clash keeps the store and holds A.
   """
+  # Studio saves and autosaves reach these row handlers through LiveView (#37195).
+  # @impacted-by lib/barkpark/content/forms.ex
+  # @impacted-by lib/barkpark_web/live/studio/studio_live/handlers/fields.ex
+  # @impacted-by lib/barkpark_web/live/studio/studio_live/handlers/keyless_row_draw.ex
+  # @impacted-by lib/barkpark_web/live/studio/studio_live/handlers/row_drew.ex
+  # @impacted-by lib/barkpark_web/live/studio/studio_live/posted_rows.ex
+  # @impacted-by lib/barkpark_web/live/studio/studio_live/kept_rows.ex
+  # @impacted-by lib/barkpark_web/live/studio/studio_live/key_once.ex
   use BarkparkWeb.ConnCase, async: false
 
   import Phoenix.LiveViewTest

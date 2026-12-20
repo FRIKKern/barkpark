@@ -600,6 +600,25 @@ done
 assert_selects "#28450: a change to only BpmlView (the push path) selects the push-revision test" \
   "api/lib/barkpark/content/papers/bpml_view.ex" "test/barkpark_web/controllers/bulldocs_bpml_push_revision_test.exs"
 
+# Replay the whole #37195 diff once. The two changed tests passed, but a
+# Studio save dropped rows with shared keys in five other LiveView files.
+studio_diff="api/lib/barkpark/content/forms.ex
+api/lib/barkpark_web/live/studio/studio_live/handlers/fields.ex
+api/lib/barkpark_web/live/studio/studio_live/handlers/keyless_row_draw.ex
+api/lib/barkpark_web/live/studio/studio_live/handlers/row_drew.ex
+api/lib/barkpark_web/live/studio/studio_live/posted_rows.ex
+api/test/barkpark_web/live/studio/keyless_row_stale_shorter_post_test.exs
+api/test/barkpark_web/live/studio/row_drew_test.exs"
+studio_selection="$(sel "$studio_diff")"
+for name in shared_key_editor_left object_rich_text_row_race live_keyless_row nested_switch_save nested_row_dup_key; do
+  t="test/barkpark_web/live/studio/${name}_test.exs"
+  if grep -qxF -- "$t" <<<"$studio_selection" && ! grep -qxF -- "$t" <<<"$always_snapshot"; then
+    ok "#37195 selects $t outside the always-run set"
+  else
+    bad "#37195 must select $t without adding it to every PR"
+  fi
+done
+
 # THE RULE'S SHAPE, on a synthetic tree: a target ending in / is a tree, any
 # other target is one exact file, and a sibling sharing a prefix is not in it.
 mkdir -p "$tmp/api6/lib/widgets/b" "$tmp/api6/test"
