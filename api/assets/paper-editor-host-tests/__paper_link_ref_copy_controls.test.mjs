@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { paperHookSource } from "./paper-hook-source.mjs";
 import vm from "node:vm";
 import { JSDOM, VirtualConsole } from "./jsdom.mjs";
 
@@ -144,7 +145,7 @@ let serial = 0;
 Object.defineProperty(win, "crypto", { configurable: true, value: {
   randomUUID: () => `00000000-0000-4000-8000-${String(++serial).padStart(12, "0")}`,
 } });
-vm.runInContext(readFileSync(new URL("../../priv/static/assets/bp-paper-editor-hooks.js", import.meta.url), "utf8"), vm.createContext({
+vm.runInContext(paperHookSource, vm.createContext({
   window: win, document: win.document, CustomEvent: win.CustomEvent,
   FormData: win.FormData, Date, setTimeout, clearTimeout,
   customElements: { whenDefined: () => Promise.resolve() },
@@ -491,9 +492,7 @@ async function attemptedDetachedRecovery(
   };
   attemptedWindow.URL.revokeObjectURL = () => {};
   attemptedWindow.HTMLAnchorElement.prototype.click = () => {};
-  vm.runInContext(readFileSync(new URL(
-    "../../priv/static/assets/bp-paper-editor-hooks.js", import.meta.url,
-  ), "utf8"), vm.createContext({
+  vm.runInContext(paperHookSource, vm.createContext({
     window: attemptedWindow, document: attemptedWindow.document,
     CustomEvent: attemptedWindow.CustomEvent, FormData: attemptedWindow.FormData,
     Date, setTimeout, clearTimeout,
@@ -712,9 +711,7 @@ async function detachedRecoveryNegative({
   Object.defineProperty(negativeWindow, "crypto", { configurable: true, value: {
     randomUUID: () => `00000000-0000-4000-8003-${String(++negativeSerial).padStart(12, "0")}`,
   } });
-  vm.runInContext(readFileSync(new URL(
-    "../../priv/static/assets/bp-paper-editor-hooks.js", import.meta.url,
-  ), "utf8"), vm.createContext({
+  vm.runInContext(paperHookSource, vm.createContext({
     window: negativeWindow, document: negativeWindow.document,
     CustomEvent: negativeWindow.CustomEvent, FormData: negativeWindow.FormData,
     Date, setTimeout, clearTimeout,
@@ -801,9 +798,7 @@ console.log("related-card recovery ignores connected, malformed, and cross-scope
   Object.defineProperty(fenceWindow, "crypto", { configurable: true, value: {
     randomUUID: () => `00000000-0000-4000-8004-${String(++fenceSerial).padStart(12, "0")}`,
   } });
-  vm.runInContext(readFileSync(new URL(
-    "../../priv/static/assets/bp-paper-editor-hooks.js", import.meta.url,
-  ), "utf8"), vm.createContext({
+  vm.runInContext(paperHookSource, vm.createContext({
     window: fenceWindow, document: fenceWindow.document,
     CustomEvent: fenceWindow.CustomEvent, FormData: fenceWindow.FormData,
     Date, setTimeout, clearTimeout,
@@ -928,9 +923,7 @@ async function focusedSiblingRevision({
   Object.defineProperty(scenarioWindow, "crypto", { configurable: true, value: {
     randomUUID: () => `00000000-0000-4000-8001-${String(++scenarioSerial).padStart(12, "0")}`,
   } });
-  vm.runInContext(readFileSync(new URL(
-    "../../priv/static/assets/bp-paper-editor-hooks.js", import.meta.url,
-  ), "utf8"), vm.createContext({
+  vm.runInContext(paperHookSource, vm.createContext({
     window: scenarioWindow, document: scenarioWindow.document,
     CustomEvent: scenarioWindow.CustomEvent, FormData: scenarioWindow.FormData,
     Date, setTimeout, clearTimeout, customElements: { whenDefined: () => Promise.resolve() },

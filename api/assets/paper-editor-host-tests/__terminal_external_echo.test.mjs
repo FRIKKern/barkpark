@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { paperHookSource } from "./paper-hook-source.mjs";
 import vm from "node:vm";
 import { JSDOM, VirtualConsole } from "./jsdom.mjs";
 
@@ -31,7 +32,7 @@ function environment(html) {
     customElements: window.customElements,
   });
   vm.runInContext(
-    readFileSync(new URL("../../priv/static/assets/bp-paper-editor-hooks.js", import.meta.url), "utf8"),
+    paperHookSource,
     context,
   );
   return { dom, window, hooks: window.BarkparkPaperEditorHooks, navigationErrors };

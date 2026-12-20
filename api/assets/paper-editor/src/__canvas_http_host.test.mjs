@@ -350,3 +350,134 @@ await withHost("Before", async ({ canvas, server, posts, reads, errors, rebases,
 
   console.log("ok canvas http host: safe retries used the checked revision and kept both writers' edits");
 });
+
+// Decision 0025 HTTP matrix. Run the documented recipe through a real 412,
+// including a second writer arriving between two otherwise safe requests.
+async function race(scenario) {
+  const run = document.createElement("bp-paper-canvas");
+  const id = "synth-body-p-3";
+  run.blocks = [para(id, "X")];
+  document.body.appendChild(run);
+  const requests = [], errors = [], receipts = [], echoes = [], checks = [];
+  for (const [method, list] of [["acknowledgeOps", receipts], ["applyServerBlocks", echoes], ["rebaseSafe", checks]]) {
+    const original = run[method].bind(run);
+    run[method] = (...args) => { list.push(args); return original(...args); };
+  }
+  const tick = () => new Promise(resolve => setImmediate(resolve));
+  let release;
+  const pause = () => new Promise(resolve => { release = resolve; });
+  const json = (status, body) => ({ ok: status === 200, status, json: async () => body });
+  let reads = 0;
+  const server = async (url, init) => {
+    if (init.method !== "POST") {
+      reads++;
+      if (scenario === "retry-overlap" && reads === 1) return json(503, {});
+      const echo = requests.length === 2 && !["late-overlap", "refuse"].includes(scenario);
+      if (!echo && scenario === "switch-rebase") await pause();
+      if (echo && ["switch-read", "type-read", "retire-read"].includes(scenario)) await pause();
+      const overlap = reads === 2 && ["late-overlap", "retry-overlap"].includes(scenario);
+      const text = echo ? "X local" : overlap ? "Remote" : "X";
+      return json(200, { result: { _rev: "r" + (reads + 2), blocks: [para(id, text)] } });
+    }
+    requests.push(JSON.parse(init.body));
+    if (scenario === "switch-post") await pause();
+    if (requests.length === 1 || ["late-overlap", "refuse"].includes(scenario)) {
+      return json(412, { error: { details: { actual: "r2" } } });
+    }
+    return { status: 200, json: async () => {
+      if (scenario === "switch-json") await pause();
+      return { result: { rev: "r4" } };
+    } };
+  };
+  const attach = new Function("fetch", `${recipe}\nreturn connectCanvasOverHttp;`)(server);
+  const disconnect = attach(run, { opsUrl: "/ops", readUrl: "/doc", readBlocks: doc => doc.blocks,
+    rev: "r1", onError: error => errors.push(error) });
+  try {
+    const write = text => run._editor.view.dispatch(run._editor.state.tr.insertText(text, 2));
+    write(" local");
+    assert.equal(run.flushPendingChanges(), true);
+    await tick();
+    const scope = run.pendingInputScope();
+    if (scenario.startsWith("switch-") || scenario === "retire-read") {
+      const switched = scenario.startsWith("switch-");
+      if (switched) run.blocks = [para(id, "Y")];
+      else assert.equal(run.identifyOpsRequest(scope.seq, "replacement", scope.requestId), true);
+      const before = [requests.length, reads, checks.length];
+      release();
+      await tick();
+      assert.deepEqual([requests.length, reads, checks.length], before);
+      assert.deepEqual(errors, []);
+      assert.deepEqual(receipts, []);
+      assert.deepEqual(echoes, []);
+      if (switched) {
+        assert.equal(textOf(run.recoverySnapshot().blocks[0]), "Y");
+        assert.equal(textOf(run.recoverySnapshot({ seed: scope.seed }).blocks[0]), "X local");
+      } else assert.equal(run.hasPendingChanges(), true);
+      return;
+    }
+    if (scenario === "retry-overlap") {
+      assert.equal(errors[0].code, "save_unconfirmed");
+      write(" newer");
+      errors.shift().retrySave();
+      await tick();
+    }
+    const expected = scenario === "refuse" ? ["r1", "r3", "r4", "r5"] :
+      scenario === "retry-overlap" ? ["r1"] : ["r1", "r3"];
+    assert.deepEqual(requests.map(item => item.ifRev), expected);
+    for (const body of requests) assert.deepEqual(body.ops, requests[0].ops);
+    if (["late-overlap", "retry-overlap", "refuse"].includes(scenario)) {
+      assert.equal(errors.length, 1);
+      assert.equal(errors[0].code, scenario === "refuse" ? "save_unconfirmed" : "conflict");
+      assert.equal(checks.length, scenario === "refuse" ? 4 : scenario === "retry-overlap" ? 1 : 2);
+      assert.deepEqual(receipts, []);
+      assert.deepEqual(echoes, []);
+      assert.equal(run.hasPendingChanges(), true);
+      assert.equal(textOf(run.recoverySnapshot().blocks[0]), scenario === "retry-overlap" ? "X newer local" : "X local");
+      return;
+    }
+    if (scenario === "type-read") {
+      assert.equal(run.applyServerBlocksIfIdle([para(id, "deferred live")]), false);
+      write(" newer");
+      release();
+      await tick();
+      assert.equal(textOf(run.recoverySnapshot().blocks[0]), "X newer local");
+      assert.equal(run.hasPendingChanges(), true);
+    }
+    assert.equal(echoes.length, 1);
+    assert.deepEqual(receipts, [[1, true]]);
+    assert.deepEqual(errors, []);
+  } finally {
+    disconnect();
+    run.remove();
+  }
+}
+for (const scenario of ["late-overlap", "retry-overlap", "switch-post", "switch-rebase", "switch-json",
+  "switch-read", "retire-read", "type-read", "refuse"]) {
+  await race(scenario);
+  console.log("ok HTTP 412", scenario);
+}
+
+for (const kind of ["retrySave", "retryRead"]) {
+  await withHost("Before", async ({ canvas, server, posts, reads, errors, typeInFirst, settle }) => {
+    if (kind === "retrySave") server.beforePost = json => json(503, {});
+    else {
+      server.n++;
+      server.echoFailure = "503"; // first GET checks the 412, second GET is the echo
+    }
+    typeInFirst(" local");
+    canvas.flushPendingChanges();
+    await settle();
+    assert.equal(errors.length, 1);
+    const retry = errors.shift()[kind];
+    const scope = canvas.pendingInputScope();
+    assert.equal(canvas.identifyOpsRequest(scope.seq, "replacement", scope.requestId), true);
+    const before = [posts.length, reads.length];
+    await retry();
+    await settle();
+    assert.deepEqual([posts.length, reads.length], before);
+    assert.equal(canvas.pendingInputScope().requestId, "replacement");
+    assert.equal(canvas.hasPendingChanges(), true);
+    assert.deepEqual(errors, []);
+    console.log("ok HTTP 412 stale", kind);
+  });
+}

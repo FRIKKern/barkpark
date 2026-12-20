@@ -55,9 +55,11 @@ defmodule BarkparkWeb.RootLayoutSocketConnectTest do
        %{src: src} do
     {gate_at, _} = :binary.match(src, "// bp-paper-bundle-gate:start")
     {canvas_at, _} = :binary.match(src, "    Hooks.BarkparkFieldCanvas = {")
+    {review_at, _} = :binary.match(src, ~S|StaticAssets.path("bp-paper-canvas-review.js")|)
     {hooks_script_at, _} = :binary.match(src, ~S|StaticAssets.path("bp-paper-editor-hooks.js")|)
     {socket_at, _} = :binary.match(src, "new LiveView.LiveSocket(")
 
+    assert review_at < hooks_script_at
     assert hooks_script_at < gate_at
     assert canvas_at < gate_at
     assert gate_at < socket_at

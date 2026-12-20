@@ -225,6 +225,19 @@ function hasOnlyBpKeys(attrs) {
 // the next dispatch is incremental even if its server echo arrives later.
 // The live doc as the emit diffs it: a repeated id stays with the copy the
 // baseline knew (freshenRepeatedIds), so every reader agrees with the next batch.
+// PM positions are short-lived. Follow an unstamped insertion only when the
+// transaction preserves its original boundary and node kind, never by index.
+export function mapProvisionalIds(previous, transaction, doc) {
+  const mapped = new Map();
+  for (const [node, { id, pos }] of previous) {
+    const result = transaction.mapping.mapResult(pos, 1);
+    if (result.deleted || doc.nodeAt(result.pos)?.type !== node.type) continue;
+    if (mapped.has(result.pos)) mapped.set(result.pos, null);
+    else mapped.set(result.pos, id);
+  }
+  return mapped;
+}
+
 function _normalizedDoc(doc) {
   return normalizeCanvasDoc(doc, this._debounceBaselineBlocks || this._blocks);
 }

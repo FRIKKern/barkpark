@@ -4555,18 +4555,17 @@ end</pre></div><div id="code-tabs" data-block-id="code-tabs"><div class="bp-code
           "/assets/bp-search-intel.js",
           "/assets/bp-reference-picker.js",
           "/assets/bp-rich-text-editor.js",
+          "/assets/bp-paper-canvas-review.js",
           "/assets/bp-paper-editor-hooks.js"
         ]) {
           await loadPaperEditorScript(src);
         }
       })();
-
       await Promise.all([styleReady, scriptsReady]);
     }
 
     function installPaperEditorDefinitions() {
-      // A load event can follow an empty or runtime-failing script. Require
-      // usable definitions as well as successful requests before activation.
+      // A successful request can still leave an unusable editor.
       for (const name of paperEditorHookNames) {
         if (typeof window.BarkparkPaperEditorHooks?.[name]?.mounted !== "function") {
           throw new Error(`Editor hook unavailable: ${name}`);
@@ -4577,8 +4576,9 @@ end</pre></div><div id="code-tabs" data-block-id="code-tabs"><div class="bp-code
           throw new Error(`Editor component unavailable: ${name}`);
         }
       }
-      if (typeof window.BpAssetBrowser?.ensure !== "function") {
-        throw new Error("Editor asset browser API unavailable");
+      if (typeof window.BpAssetBrowser?.ensure !== "function" ||
+          typeof window.BarkparkPaperCanvasReview !== "function") {
+        throw new Error("Editor asset browser or conflict review API unavailable");
       }
       Object.assign(PaperHooks, window.BarkparkPaperEditorHooks);
     }

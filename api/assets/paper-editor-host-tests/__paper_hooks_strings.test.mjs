@@ -11,11 +11,10 @@
 //
 // Run: node ../paper-editor-host-tests/__paper_hooks_strings.test.mjs
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { paperHookSource as HOOKS } from './paper-hook-source.mjs';
 import vm from 'node:vm';
 import { JSDOM } from './jsdom.mjs';
 
-const HOOKS = readFileSync(new URL('../../priv/static/assets/bp-paper-editor-hooks.js', import.meta.url), 'utf8');
 
 const NB = {
   'Auto-saved': 'Lagret automatisk',
