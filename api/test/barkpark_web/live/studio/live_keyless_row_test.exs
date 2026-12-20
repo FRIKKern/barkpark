@@ -13,6 +13,14 @@ defmodule BarkparkWeb.Studio.LiveKeylessRowTest do
   remote-values push (`takeFocused` sets a focused input still showing the
   old value; an input showing the pushed value takes its number).
   """
+  # Studio saves and autosaves reach these row handlers through LiveView (#37195).
+  # @impacted-by lib/barkpark/content/forms.ex
+  # @impacted-by lib/barkpark_web/live/studio/studio_live/handlers/fields.ex
+  # @impacted-by lib/barkpark_web/live/studio/studio_live/handlers/keyless_row_draw.ex
+  # @impacted-by lib/barkpark_web/live/studio/studio_live/handlers/row_drew.ex
+  # @impacted-by lib/barkpark_web/live/studio/studio_live/posted_rows.ex
+  # @impacted-by lib/barkpark_web/live/studio/studio_live/kept_rows.ex
+  # @impacted-by lib/barkpark_web/live/studio/studio_live/key_once.ex
   use BarkparkWeb.ConnCase, async: false
   import Phoenix.LiveViewTest
   import BarkparkWeb.ObjectRichText

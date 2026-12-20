@@ -12,6 +12,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strings"
 
 	"github.com/FRIKKern/barkpark/internal/apierr"
 	"github.com/FRIKKern/barkpark/internal/textcut"
@@ -65,13 +66,36 @@ type PaperSyncResult struct {
 
 const paperBodyCap = 32 << 20
 
+// Paper source reads use the resolved workspace and project, including
+// default/default. Only a client without a scope uses the public flat reader,
+// which returns 404 for drafts even with a bearer. Never retry a scoped
+// refusal on the flat route.
+func (c *Client) paperSourceURL(slug, format string) string {
+	query := url.Values{"format": {format}}
+	if perspective := paperSourcePerspective(slug); perspective != "" {
+		query.Set("perspective", perspective)
+	}
+	path := "/papers/" + url.PathEscape(slug) + "/source?" + query.Encode()
+	if c.Workspace == "" || c.Project == "" {
+		return c.flatURL(path)
+	}
+	return c.scopedURL(path)
+}
+
+// An explicit draft ID must never fall back to its published sibling.
+func paperSourcePerspective(slug string) string {
+	if strings.HasPrefix(slug, "drafts.") {
+		return "raw"
+	}
+	return ""
+}
+
 // PaperPullBpml fetches the paper's readable BPML view, the op-rev it anchors
 // on (the x-paper-rev header) and the fingerprint of the bytes (x-bpml-view):
 // a push that sends it back is refused with 412 when the paper's view has
-// changed since, at any rev. The read is the public source route, carried with
-// the token so scoped instances resolve.
+// changed since, at any rev. The scoped source reader accepts a member bearer.
 func (c *Client) PaperPullBpml(slug string) (bpml string, rev string, view string, apiErr *PaperAPIErr, err error) {
-	u := c.flatURL("/papers/" + url.PathEscape(slug) + "/source?format=bpml")
+	u := c.paperSourceURL(slug, "bpml")
 
 	resp, err := c.authGet(u)
 	if err != nil {
@@ -191,9 +215,9 @@ func trimForErr(body []byte) string {
 // Exactly one of Blocks / HTML is populated, mirroring the source route's
 // `source.kind` — a blocks paper exports blocks, an opaque body_html paper
 // exports body_html, and neither leg is ever synthesised from the other.
-// Rev is the row's `_rev` hash, carried for the caller's receipt only: the
-// publish endpoint is an unfenced create-or-replace and REFUSES a body that
-// carries ifRev/if_rev, so it is deliberately NOT part of the payload.
+// Rev is the row's opaque `_rev` hash, carried for the caller's receipt only.
+// The publish endpoint's ifRev expects the integer paper revision, so the
+// hash must stay out of the payload.
 type PaperExport struct {
 	Slug        string          `json:"slug"`
 	Title       string          `json:"title,omitempty"`
@@ -212,14 +236,14 @@ type PaperExport struct {
 	SpineMissing []string `json:"-"`
 }
 
-// PaperExportPayload fetches the paper's block truth from the SAME public
+// PaperExportPayload fetches the paper's block truth from the same
 // source route `PaperPullBpml` reads (`?format=json` instead of `?format=bpml`)
 // and reshapes the reader envelope — {id,title,_rev,source:{kind,…}} — into the
 // publish payload. `format=json` is the block truth and has no BPML kernel to
 // escape, so it answers for papers the isomorphic view refuses with
 // `bpml_unprintable`.
 func (c *Client) PaperExportPayload(slug string) (*PaperExport, *PaperAPIErr, error) {
-	u := c.flatURL("/papers/" + url.PathEscape(slug) + "/source?format=json")
+	u := c.paperSourceURL(slug, "json")
 
 	resp, err := c.authGet(u)
 	if err != nil {
@@ -283,7 +307,7 @@ func (c *Client) PaperExportPayload(slug string) (*PaperExport, *PaperAPIErr, er
 // fillPaperExportSpine adds description + tags from the stored row, recording
 // in SpineMissing anything it could not recover.
 func (c *Client) fillPaperExportSpine(out *PaperExport) {
-	raw, err := c.PaperDoc(c.Dataset, out.Slug, "")
+	raw, err := c.PaperDoc(c.Dataset, out.Slug, paperSourcePerspective(out.Slug))
 	if err != nil {
 		out.SpineMissing = []string{"description", "tags"}
 		return
@@ -309,4 +333,37 @@ func (c *Client) fillPaperExportSpine(out *PaperExport) {
 	if len(out.Tags) == 0 {
 		out.SpineMissing = append(out.SpineMissing, "tags")
 	}
+}
+
+// PaperPullBlocks reads the exact JSON document and its native operation
+// fingerprint together. A BPML working copy cannot represent every block.
+func (c *Client) PaperPullBlocks(slug string) (json.RawMessage, string, string, error) {
+	if c.Workspace == "" || c.Project == "" {
+		return nil, "", "", fmt.Errorf("block reads require a workspace and project")
+	}
+	path := "/v1/data/doc/" + url.PathEscape(c.Dataset) + "/paper/" + url.PathEscape(slug)
+	resp, err := c.authGet(c.scopedURL(path + "?perspective=raw&bpmlView=blocks"))
+	if err != nil {
+		return nil, "", "", err
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, paperBodyCap+1))
+	if err != nil {
+		return nil, "", "", err
+	}
+	if resp.StatusCode != http.StatusOK {
+		return nil, "", "", decodePaperErr(resp.StatusCode, body)
+	}
+	var envelope struct{ Result json.RawMessage }
+	var doc struct {
+		ID     string `json:"_id"`
+		Rev    *int64
+		Blocks []json.RawMessage
+	}
+	rev, view := resp.Header.Get("x-paper-rev"), resp.Header.Get("x-bpml-view")
+	if len(body) > paperBodyCap || json.Unmarshal(body, &envelope) != nil || json.Unmarshal(envelope.Result, &doc) != nil ||
+		doc.ID != slug || doc.Blocks == nil || doc.Rev == nil || fmt.Sprint(*doc.Rev) != rev || view == "" {
+		return nil, "", "", fmt.Errorf("no matching block read and fingerprint for %s", slug)
+	}
+	return envelope.Result, rev, view, nil
 }

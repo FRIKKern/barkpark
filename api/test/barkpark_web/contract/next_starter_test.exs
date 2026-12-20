@@ -44,6 +44,15 @@ defmodule BarkparkWeb.Contract.NextStarterTest do
       assert_sample(expected, actual)
     end
 
+    # A partial slug must miss so the starter can fall back to the by-id read.
+    partial = "/v1/data/query/production/post?filter[slug][eq]=bea&limit=1&perspective=published"
+
+    assert %{"result" => %{"documents" => []}} =
+             conn
+             |> put_req_header("accept", "application/vnd.barkpark+json")
+             |> get(partial)
+             |> json_response(200)
+
     # Retire after replay so the live loop ends without a socket or a sleep.
     listen = sample["listen"]
     send(self(), :retire)

@@ -606,7 +606,9 @@ defmodule BarkparkWeb.BulldocsIngestControllerTest do
         }
       ]
 
-      conn = auth_post_b(conn, slug, %{"ops" => ops})
+      pull = get(scoped_conn(), "/papers/#{slug}/source", %{"format" => "bpml"})
+      [view] = get_resp_header(pull, "x-bpml-view")
+      conn = auth_post_b(conn, slug, %{"ops" => ops, "bpmlView" => view})
 
       resp = json_response(conn, 200)
       # Minimal receipt — slug + op-count + new rev + affected block ids.

@@ -26,6 +26,17 @@ defmodule Barkpark.PortableDoc.BpmlTest do
     {bpml, parsed}
   end
 
+  @tag :wall_inventory
+  test "a master reference distinguishes hidden, following and pinned versions" do
+    ref = %{"type" => "master-ref", "master" => "pricing&tiers", "id" => "instance"}
+
+    for block <- [ref, Map.put(ref, "version", nil), Map.put(ref, "version", "rev-1")] do
+      assert {_, [^block]} = roundtrip!([block])
+    end
+
+    assert {:error, [%{code: "missing-attr"}]} = Bpml.parse_blocks(~s(<master-ref id="i"/>))
+  end
+
   defp p_node(content), do: %{"id" => "p1", "type" => "paragraph", "content" => content}
 
   # ── 1 · isomorphism on real published papers ────────────────────────────────
