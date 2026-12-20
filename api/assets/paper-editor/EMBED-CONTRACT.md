@@ -598,8 +598,8 @@ fields (ids such as `synth-body-p-3`), and an op naming any other id answers
 `422 invalid_op`.
 
 The host turns on `acknowledgedSaves`, so one batch is in flight at a time and
-edits made meanwhile wait. The answer's `rev` becomes the next `ifRev`. A
-queued edit can overlap a remote change in the previous save's echo even when
+edits made meanwhile wait. The echo's `_rev` becomes the next `ifRev`. A queued
+edit can overlap a remote change in the previous save's echo even when
 `ifRev` is current. Before each batch's first POST, check for
 `event.detail.conflictBlocks`. If present, only send the batch if
 `canvas.rebaseSafe(seq, conflictBlocks)` returns `true`.
@@ -619,22 +619,33 @@ before calling `canvas.resolveConflictWithServerBlocks(error.serverBlocks)`.
 To keep their edits, let them review and merge the draft with the latest blocks
 before saving.
 
-An HTTP answer is not an echo, and the canvas waits for one: a batch
-acknowledged without an echo stays on its awaiting list, and later
-`applyServerBlocks` snapshots queue behind it. So after each save, while the
-batch is still in flight, the host reads the document and hands its blocks back
-as the canvas's own echo, correlated by request id. That closes the save and
-brings in any other writer's blocks without touching the author's edit. Then it
-acknowledges. If that read fails the save still stands: `result.rev` is the
-fence. For other errors, including a failed read before a retry, the host drops
-the batch without advancing the baseline. The next diff includes the unsaved edit.
+After a successful POST, read the document while the batch is still in flight.
+Pass its blocks to the canvas as the save's own echo, correlated by request id,
+then acknowledge the batch. The echo lets the canvas detect overlaps with edits
+the author made while waiting.
+
+If that read fails, the server has already saved the batch. Keep it in flight
+without acknowledging or resending it. Show the author that later edits are
+waiting. The example offers to retry the read. A custom `onError` should offer a
+Retry button that calls `error.retryRead()` for `code: "echo_unavailable"`.
+Each failed attempt provides a new retry. Only a successful read releases the
+queue, and the host checks the next batch against the recovered blocks before
+sending it, even if the canvas supplied no `conflictBlocks`.
+
+A refused POST or a failed read during a 412 retry drops the unsaved batch
+without advancing the baseline. The next diff includes the unsaved edit.
 
 <!-- http-host:begin -->
 ```js
 function connectCanvasOverHttp(canvas, {
-  opsUrl, readUrl, readBlocks, rev, headers = {}, onError = (error) => window.alert(error.message),
+  opsUrl, readUrl, readBlocks, rev, headers = {},
+  onError = (error) => {
+    if (!error.retryRead) return window.alert(error.message);
+    if (window.confirm(error.message + " Retry the read?")) return error.retryRead();
+  },
 }) {
   let ifRev = rev;
+  let recoveredBlocks = null;
   let requests = 0;
   canvas.acknowledgedSaves = true;
   const send = (url, init = {}) =>
@@ -642,8 +653,16 @@ function connectCanvasOverHttp(canvas, {
   const post = (ops, revision) =>
     send(opsUrl, { method: "POST", body: JSON.stringify({ ops, ifRev: revision }) });
   const read = async () => {
-    const res = await send(readUrl).catch(() => null);
-    return res && res.ok ? (await res.json()).result : null;
+    try {
+      const res = await send(readUrl, { cache: "no-store" });
+      if (!res.ok) return null;
+      const doc = (await res.json()).result;
+      if (doc?._rev == null) return null;
+      const blocks = readBlocks(doc);
+      return Array.isArray(blocks) ? { blocks, rev: doc._rev } : null;
+    } catch {
+      return null;
+    }
   };
 
   const requireSafeRebase = (seq, serverBlocks, revision) => {
@@ -659,30 +678,38 @@ function connectCanvasOverHttp(canvas, {
     const requestId = `http-${++requests}`;
     canvas.identifyOpsRequest(seq, requestId);
     try {
-      if (conflictBlocks) requireSafeRebase(seq, conflictBlocks, ifRev);
+      const snapshot = conflictBlocks ?? recoveredBlocks;
+      if (snapshot) requireSafeRebase(seq, snapshot, ifRev);
       let res = await post(ops, ifRev);
       for (let retries = 0; res.status === 412; retries++) {
         const doc = await read();
-        if (doc?._rev == null) throw new Error("Could not read the latest revision");
-        requireSafeRebase(seq, readBlocks(doc), doc._rev);
+        if (!doc) throw new Error("Could not read the latest revision");
+        requireSafeRebase(seq, doc.blocks, doc.rev);
         if (retries === 3) break;
-        res = await post(ops, doc._rev);
+        res = await post(ops, doc.rev);
       }
       if (!res.ok) throw new Error(`ops refused: ${res.status}`);
-      ifRev = (await res.json()).result.rev;
     } catch (error) {
       if (error.code !== "conflict") canvas.discardInflightOps(seq);
       onError(error);
       return;
     }
-    // The saved document is the canvas's own echo. Read it before acknowledging,
-    // so no newer edit can race the read.
-    const doc = await read();
-    if (doc) {
-      ifRev = doc._rev;
-      canvas.applyServerBlocks(readBlocks(doc), { mode: "own", requestId });
-    }
-    canvas.acknowledgeOps(seq, true);
+    // The POST committed. Retry only the read, keeping later edits queued.
+    const reconcile = async (retrying) => {
+      const doc = await read();
+      if (!canvas.identifyOpsRequest(seq, requestId)) return;
+      if (!doc) {
+        let retry;
+        return onError(Object.assign(new Error("Saved, but refresh failed. Later edits are waiting."), {
+          code: "echo_unavailable", retryRead: () => (retry ??= reconcile(true)),
+        }));
+      }
+      ifRev = doc.rev;
+      recoveredBlocks = retrying ? doc.blocks : null;
+      canvas.applyServerBlocks(doc.blocks, { mode: "own", requestId });
+      canvas.acknowledgeOps(seq, true);
+    };
+    return reconcile(false);
   };
   canvas.addEventListener("bp-canvas-ops", onOps);
   return () => canvas.removeEventListener("bp-canvas-ops", onOps);

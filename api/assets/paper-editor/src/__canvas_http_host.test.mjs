@@ -62,6 +62,10 @@ async function withHost(firstText, exercise) {
       return json(200, { result: { results: body.ops.map(() => ({})), rev: rev() } });
     }
     reads.push(url);
+    if (reads.length === 2 && server.echoFailure) {
+      if (server.echoFailure === "503") return json(503, {});
+      throw new TypeError("Failed to fetch");
+    }
     return json(200, { result: { _id: "drafts.article-1", _rev: rev(), blocks: server.blocks } });
   };
   const connectCanvasOverHttp = new Function("fetch", `${recipe}\nreturn connectCanvasOverHttp;`)(fetch);
@@ -132,7 +136,14 @@ await withHost("Meet", async ({ canvas, server, posts, reads, errors, rebases, t
   console.log("ok canvas http host: conflict kept Meet at dawn at r2 and Meet at noon as a draft");
 });
 
-await withHost("Meet", async ({ canvas, server, posts, errors, rebases, typeInFirst, liveTexts, settle }) => {
+async function queuedConflict(echoFailure, { canvas, server, posts, reads, errors, rebases, typeInFirst, liveTexts, settle }) {
+  server.echoFailure = echoFailure;
+  const acknowledgements = [];
+  const acknowledge = canvas.acknowledgeOps.bind(canvas);
+  canvas.acknowledgeOps = (seq, saved) => {
+    acknowledgements.push({ seq, saved });
+    return acknowledge(seq, saved);
+  };
   server.blocks[1] = para("p-2", "Other at dawn");
   server.n += 1; // r2
   typeInFirst(" today");
@@ -145,7 +156,20 @@ await withHost("Meet", async ({ canvas, server, posts, errors, rebases, typeInFi
   canvas.flushPendingChanges();
   await settle();
 
-  assert.deepEqual([textOf(server.blocks[1]), server.n], ["Other at dawn", 3]);
+  assert.deepEqual([textOf(server.blocks[1]), server.n], ["Other at dawn", 3], echoFailure);
+  if (echoFailure) {
+    assert.equal(reads.length, 2);
+    assert.deepEqual(acknowledgements, [], "a failed echo cannot release the queue");
+    assert.equal(canvas.hasPendingChanges(), true);
+    assert.deepEqual(liveTexts(), ["Meet today", "Other at noon"]);
+    assert.equal(errors.length, 1);
+    const failure = errors.shift();
+    assert.equal(failure.code, "echo_unavailable");
+    await Promise.all([failure.retryRead(), failure.retryRead()]);
+    assert.equal(reads.length, 3, "retry only the GET");
+    assert.deepEqual([textOf(server.blocks[1]), server.n], ["Other at dawn", 3]);
+  }
+  assert.deepEqual(acknowledgements, [{ seq: 1, saved: true }]);
   assert.equal(textOf(server.blocks[0]), "Meet today", "the first batch saved");
   assert.deepEqual(posts.map((post) => post.ifRev), ["r1", "r2"], "no POST for the queued conflict");
   assert.deepEqual(rebases, [{ seq: 1, safe: true }, { seq: 2, safe: false }]);
@@ -155,7 +179,38 @@ await withHost("Meet", async ({ canvas, server, posts, errors, rebases, typeInFi
   assert.equal(textOf(errors[0].serverBlocks[1]), "Other at dawn");
   assert.deepEqual(liveTexts(), ["Meet today", "Other at noon"]);
   assert.equal(canvas.hasPendingChanges(), true, "the queued edit remains a draft");
-  console.log("ok canvas http host: queued conflict kept Other at dawn at r3 and Other at noon as a draft");
+  const suffix = echoFailure ? ` after ${echoFailure}` : "";
+  console.log("ok canvas http host: queued conflict kept Other at dawn at r3 and Other at noon as a draft" + suffix);
+}
+
+for (const failure of [null, "503", "rejected fetch"]) {
+  await withHost("Meet", (host) => queuedConflict(failure, host));
+}
+
+await withHost("Meet", async ({ canvas, server, posts, errors, rebases, typeInFirst, settle }) => {
+  server.echoFailure = "503";
+  server.blocks[1] = para("p-2", "Other at dawn");
+  server.n += 1;
+  typeInFirst(" today");
+  canvas.flushPendingChanges();
+  typeInFirst(" at noon");
+  canvas.flushPendingChanges();
+  await settle();
+  assert.deepEqual(posts.map((post) => post.ifRev), ["r1", "r2"]);
+  assert.equal(errors[0].code, "echo_unavailable");
+
+  // Another writer saves while the host is paused. The queued edit to p-1
+  // has no conflictBlocks, but still needs checking against the fresh read.
+  server.blocks[1] = para("p-2", "Other at dusk");
+  server.n += 1; // r4
+  await errors.shift().retryRead();
+  await settle();
+  assert.deepEqual(rebases, [{ seq: 1, safe: true }, { seq: 2, safe: true }]);
+  assert.deepEqual(posts.map((post) => post.ifRev), ["r1", "r2", "r4"]);
+  assert.deepEqual(server.blocks.map(textOf), ["Meet today at noon", "Other at dusk"]);
+  assert.equal(canvas.hasPendingChanges(), false);
+  assert.deepEqual(errors, []);
+  console.log("ok canvas http host: safe queued edit resumed on the recovered revision");
 });
 
 await withHost("Before", async ({ canvas, server, posts, reads, errors, rebases, typeInFirst, liveTexts, settle }) => {
@@ -169,11 +224,11 @@ await withHost("Before", async ({ canvas, server, posts, reads, errors, rebases,
   assert.equal(canvas.hasPendingChanges(), false, "the 200 acknowledged the batch");
   assert.equal(reads.length, 1, "the saved document is read back as the canvas's own echo");
 
-  // 2. result.rev becomes the next ifRev.
+  // 2. The echo's _rev becomes the next ifRev.
   typeInFirst(" two");
   canvas.flushPendingChanges();
   await settle();
-  assert.equal(posts[1].ifRev, "r2", "the answer's rev fences the next batch");
+  assert.equal(posts[1].ifRev, "r2", "the echo's rev fences the next batch");
   assert.equal(textOf(server.blocks[0]), "Before one two");
 
   // 3. Another writer edits p-2. Check the newer blocks before retrying p-1.
