@@ -44,11 +44,6 @@ function applyServerBlocksIfIdle(blocks) {
       this._bubble?.hasFocus()) return false;
   const active = this.ownerDocument.activeElement;
   if (active && this.contains(active) && active !== this._editor.view.dom) return false;
-  // Some node views buffer fields outside ProseMirror. Flush their real input
-  // first so a recently blurred field cannot masquerade as an idle canvas.
-  this.querySelectorAll("[data-bp-type]").forEach(node => {
-    node.dispatchEvent(new CustomEvent("bp-flush-node"));
-  });
   if (this.hasPendingChanges()) return false;
   if (!Array.isArray(blocks)) throw new TypeError("Expected confirmed Paper blocks");
   this._programmaticApply = true;
@@ -615,6 +610,9 @@ function _queueServerBlocks(blocks) {
 // waits for exit, a live debounce waits for its callback, and an empty queue no-ops.
 function _flushPendingServerBlocks() {
   if (!this._pendingServerBlocks) return;
+  // More input can arrive after the snapshot was queued. Read it before
+  // either the live merge or the whole-document replacement decides what to keep.
+  this._readDomTyping();
   if (this._liveRemote && this._mergePendingServerBlocks()) return;
   // Still mid-composition/source mode, or still holding an un-emitted local
   // transaction in the debounce window? Wait for the real release. A blur can

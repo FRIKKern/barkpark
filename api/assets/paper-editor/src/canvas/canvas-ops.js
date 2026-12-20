@@ -71,12 +71,6 @@ function flushPendingChanges() {
     return md === this._sourceOriginalMd ? false : this._commitSource(md);
   }
 
-  // Node-view controls (code, captions, field inputs, and component editors)
-  // debounce their own attributes before they reach ProseMirror. Commit those
-  // islands first; their transactions schedule the canvas batch below.
-  this.querySelectorAll("[data-bp-type]").forEach((node) => {
-    node.dispatchEvent(new CustomEvent("bp-flush-node"));
-  });
   this._readDomTyping();
 
   // Mid-composition, the text committed around the composing run (see _committedDoc).

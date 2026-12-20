@@ -117,6 +117,13 @@ export function _wantsBubble() {
   // gap would miss it (task-8c2aa053f0259a05). Read it now. Never mid-composition.
   export function _readDomTyping() {
     const view = this._editor && !this._editor.isDestroyed ? this._editor.view : null;
+    // Node views hold input outside ProseMirror. Read it before checking for
+    // pending edits or replacing nodes, while the old baseline still applies.
+    if (view && this._mode !== "source") {
+      this.querySelectorAll("[data-bp-type]").forEach(node => {
+        node.dispatchEvent(new CustomEvent("bp-flush-node"));
+      });
+    }
     const observer = view && view.domObserver;
     if (!observer || view.composing) return;
     try {
