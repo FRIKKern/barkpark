@@ -7,7 +7,7 @@ defmodule Barkpark.Plugins.Indx.MonitorTenancyTest do
   operator reading one tenant's counters must not see another tenant's
   last error.
   """
-  use ExUnit.Case, async: false
+  use Barkpark.DataCase, async: false
 
   # Plugins-off: Indx's Monitor runs under the Indx plugin's supervisor, which is off.
   @moduletag :requires_plugins

@@ -152,7 +152,9 @@ defmodule Barkpark.Content.Papers.ReaderTitle do
   defp title_source(_), do: nil
 
   def filter(query, %{"title" => _}, type, dataset, opts) do
-    case policy(type, dataset, opts) do
+    # A search has already projected its scoped rows. Reuse that decision
+    # for title filters, including OR branches, so the search limit holds.
+    case Keyword.get_lazy(opts, :title_policy, fn -> policy(type, dataset, opts) end) do
       :open -> query
       policy -> where(query, ^dynamic([d], not (^hidden(policy))))
     end
@@ -183,7 +185,7 @@ defmodule Barkpark.Content.Papers.ReaderTitle do
 
   # A new or concurrently edited binding has no permission from an older
   # projection. Match both the row and revision.
-  def allowed({:bindings, keys}), do: keys
+  def allowed({mode, keys}) when mode in [:bindings, :projected], do: keys
   def allowed(_), do: []
 
   defmacro hidden_row(row, policy) do
@@ -192,13 +194,14 @@ defmodule Barkpark.Content.Papers.ReaderTitle do
         """
         CASE WHEN ? IS DISTINCT FROM 'paper' OR ? THEN false
              WHEN ? THEN true
-             WHEN NOT bp_document_has_portable_doc_bindings(?) THEN false
+             WHEN ? AND NOT bp_document_has_portable_doc_bindings(?) THEN false
              ELSE NOT coalesce((?::text || ':' || ?) = ANY(?::text[]), false)
         END
         """,
         unquote(row).type,
         ^(unquote(policy) == :open),
         ^(unquote(policy) in [:private, :restricted_blocks]),
+        ^match?({:bindings, _}, unquote(policy)),
         unquote(row).content,
         unquote(row).id,
         unquote(row).rev,

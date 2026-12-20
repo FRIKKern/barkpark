@@ -16,7 +16,7 @@ defmodule Barkpark.Search.DocumentsRetriever do
   alias Barkpark.Content.{BoundValues, Document}
   require Barkpark.Content.Papers.ReaderTitle, as: ReaderTitle
   alias Barkpark.Repo
-  alias Barkpark.Search.{Fold, IdOnlyHits, SearchRefresh, TypoPolicy}
+  alias Barkpark.Search.{Fold, IdOnlyHits, PaperTitles, SearchRefresh, TypoPolicy}
 
   # Default ranking-pool size (Barkpark Cloud P4 / Move B). The expensive
   # per-row ranking computation (`ts_rank` + `similarity`) runs only on this
@@ -129,11 +129,6 @@ defmodule Barkpark.Search.DocumentsRetriever do
         do: :public_content,
         else: text_index(Keyword.get(opts, :caller_context), type, Keyword.get(opts, :types))
 
-    policy = ReaderTitle.policy(type, scope, opts)
-    index = if policy == :open, do: index, else: {index, policy}
-    suggest? = opts[:suggest] == true
-    rank_index = if suggest?, do: suggestion_index(index), else: index
-
     # A schema change that made a field restricted on a large type recomputes
     # the public vectors in batches after the write (task-9d83c3e0c3b8fabf).
     # Until that is done, a stale vector may still hold a word the field now
@@ -161,6 +156,10 @@ defmodule Barkpark.Search.DocumentsRetriever do
     types = Keyword.get(opts, :types)
     base = if is_list(types) and types != [], do: where(base, [d], d.type in ^types), else: base
     text_base = perspective_filter(base, perspective)
+    {policy, partial?} = PaperTitles.policy(text_base, scope, opts)
+    index = if policy == :open, do: index, else: {index, policy}
+    suggest? = opts[:suggest] == true
+    rank_index = if suggest?, do: suggestion_index(index), else: index
 
     # The query API's field filters (task-c7395e0d27e1121b). Applied to `base`,
     # so they run before the limit, and the count and every facet describe the
@@ -354,7 +353,7 @@ defmodule Barkpark.Search.DocumentsRetriever do
             }),
           else: meta
 
-      {docs, count, meta}
+      {docs, count, Map.put(meta, :paper_titles_partial, partial?)}
     end)
   end
 
@@ -771,7 +770,7 @@ defmodule Barkpark.Search.DocumentsRetriever do
           count_groups_and_facets_query(stripped, facet_fields, {field, opts[:title_policy]})
 
         _ ->
-          count_and_facets_query(stripped, facet_fields)
+          count_and_facets_query(stripped, facet_fields, opts[:title_policy])
       end
 
     rows = Repo.all(query, @planned_per_call)
@@ -828,7 +827,7 @@ defmodule Barkpark.Search.DocumentsRetriever do
     {acc.count, facets}
   end
 
-  defp count_and_facets_query(base, nil) do
+  defp count_and_facets_query(base, nil, _policy) do
     base
     |> select([d], %{
       g: fragment("grouping(?, ?, ?, ?)", d.type, d.status, d.author_text, d.category_text),
@@ -860,13 +859,17 @@ defmodule Barkpark.Search.DocumentsRetriever do
   # distinct texts the facet counts: a string, number or boolean itself, a
   # reference its `_ref`, each element of an array alike, nothing for any
   # other value (as `Content.Query.facet_counts/3`). `fg` is 0 on those rows.
-  defp count_and_facets_query(base, fields) do
+  defp count_and_facets_query(base, fields, policy) do
     base
     |> join(
       :inner_lateral,
       [d],
       fx in fragment(
-        "SELECT u.k, u.o, ?->u.k AS v FROM unnest(?::text[]) WITH ORDINALITY AS u(k, o) OFFSET 0",
+        """
+        SELECT u.k, u.o, CASE WHEN u.k = 'title' AND ? THEN NULL ELSE ?->u.k END AS v
+        FROM unnest(?::text[]) WITH ORDINALITY AS u(k, o) OFFSET 0
+        """,
+        ReaderTitle.hidden_row(d, policy),
         d.content,
         ^fields
       ),
@@ -906,7 +909,7 @@ defmodule Barkpark.Search.DocumentsRetriever do
     )
   end
 
-  # `count_and_facets_query/2` with `?collapse=` on: every count is of GROUPS,
+  # `count_and_facets_query/3` with `?collapse=` on: every count is of GROUPS,
   # `count(DISTINCT key)` where the plain query counts rows, so the total and
   # each facet say how many groups match, and a group with members on two
   # values of a facet counts once on each.
@@ -934,13 +937,17 @@ defmodule Barkpark.Search.DocumentsRetriever do
     )
   end
 
-  defp count_groups_and_facets_query(base, fields, field) do
+  defp count_groups_and_facets_query(base, fields, {_, policy} = field) do
     base
     |> join(
       :inner_lateral,
       [d],
       fx in fragment(
-        "SELECT u.k, u.o, ?->u.k AS v FROM unnest(?::text[]) WITH ORDINALITY AS u(k, o) OFFSET 0",
+        """
+        SELECT u.k, u.o, CASE WHEN u.k = 'title' AND ? THEN NULL ELSE ?->u.k END AS v
+        FROM unnest(?::text[]) WITH ORDINALITY AS u(k, o) OFFSET 0
+        """,
+        ReaderTitle.hidden_row(d, policy),
         d.content,
         ^fields
       ),

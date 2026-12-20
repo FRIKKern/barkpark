@@ -90,17 +90,39 @@ defmodule Barkpark.Search.DocumentsRetriever.Vectors do
         )
       )
 
+  # Both engines discard the legacy body if either the source (body) or
+  # its promotion destination (blocks) is restricted. SQL field redaction
+  # alone only checks the stored name.
+  defp paper_content(:restricted_blocks) do
+    dynamic([d], fragment("? - ARRAY['title','preview','body','body_html']", d.content))
+  end
+
   defp paper_content(policy) do
     # When the block tree itself can change, discard its cached projections.
     # The public vector still redacts private fields and pinned block values.
     drop_copies =
-      if policy == :restricted_blocks, do: dynamic([_d], true), else: ReaderTitle.bindings()
+      case policy do
+        {:projected, _} -> dynamic([_d], true)
+        _ -> ReaderTitle.bindings()
+      end
 
     dynamic(
       [d],
       fragment(
-        "CASE WHEN ? THEN ? - ARRAY['title','preview','body','body_html'] ELSE ? - ARRAY['title','preview'] END",
+        """
+        CASE WHEN NOT ? THEN ? - ARRAY['title','preview']
+             WHEN jsonb_typeof(?->'blocks') = 'array'
+               THEN ? - ARRAY['title','preview','body','body_html']
+             WHEN jsonb_typeof(?->'body') = 'object'
+               THEN (? - ARRAY['title','preview','body_html']) #- '{body,html}'
+             ELSE ? - ARRAY['title','preview','body_html']
+        END
+        """,
         ^drop_copies,
+        d.content,
+        d.content,
+        d.content,
+        d.content,
         d.content,
         d.content
       )

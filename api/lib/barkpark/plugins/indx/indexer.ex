@@ -208,9 +208,9 @@ defmodule Barkpark.Plugins.Indx.Indexer do
         to_string(Keyword.get(opts, :workspace_id)),
         0,
         to_string(Keyword.get(opts, :project_id)),
-        # Search must stop using indexes that already contain pinned literals.
+        # Old datasets can still score the unredacted paper title and preview.
         0,
-        "portable-doc-binding-redaction"
+        "portable-doc-reader-title"
       ])
       |> binary_part(0, 8)
       |> Base.encode16(case: :lower)

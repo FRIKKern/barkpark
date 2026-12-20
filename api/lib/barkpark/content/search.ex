@@ -27,6 +27,7 @@ defmodule Barkpark.Content.Search do
         :corrected_to,
         :facets,
         :truncation,
+        :paper_titles_partial,
         :engine_used,
         :match,
         :collapse

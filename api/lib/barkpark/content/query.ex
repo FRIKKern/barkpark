@@ -4005,6 +4005,7 @@ defmodule Barkpark.Content.Query do
         |> scope_to_workspace_or_global(workspace_id, project_id)
         |> maybe_scope_to_owner(type, dataset, opts)
         |> maybe_scope_to_grants(opts)
+        |> Barkpark.Search.PaperTitles.readable(type, dataset, opts)
         |> order_by([d], asc: d.title, asc: d.doc_id)
         |> limit(^limit_n)
         |> Repo.all()
@@ -4072,6 +4073,7 @@ defmodule Barkpark.Content.Query do
     |> scope_to_owner(Keyword.get(opts, :caller_context))
     |> maybe_scope_to_grants(opts)
     |> restrict_to_visible_types(dataset, opts)
+    |> Barkpark.Search.PaperTitles.readable(nil, dataset, opts)
     |> order_by([d], asc: d.title, asc: d.type, asc: d.doc_id)
     # A document can match twice (draft + published), so read twice the page
     # and collapse before cutting it to the limit.

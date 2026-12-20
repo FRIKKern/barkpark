@@ -53,6 +53,7 @@ defmodule Barkpark.Plugins.Indx.Retriever do
 
   alias Barkpark.Content
   alias Barkpark.Plugins.Indx.{Client, Indexer, Monitor}
+  alias Barkpark.Search.{DocumentsRetriever, PaperTitles}
 
   @doc "The `reindex` route's rebuild: one debounced `IndexerWorker` job per scope."
   @impl Barkpark.Search.Retriever
@@ -60,15 +61,13 @@ defmodule Barkpark.Plugins.Indx.Retriever do
 
   @impl Barkpark.Search.Retriever
   def ready?(scope, opts) do
-    scope
-    |> Indexer.index_key(opts)
-    |> Indexer.current_dataset()
-    |> is_binary()
+    dataset = scope |> Indexer.index_key(opts) |> Indexer.current_dataset()
+    is_binary(dataset) and PaperTitles.shared?(scope, opts)
   end
 
   @impl Barkpark.Search.Retriever
   @spec search(String.t(), map(), map(), keyword()) :: {[struct()], non_neg_integer(), map()}
-  def search(scope, parsed, _config, opts) when is_binary(scope) do
+  def search(scope, parsed, config, opts) when is_binary(scope) do
     text = query_text(parsed)
     # The live dataset is addressed by the TENANT-PARTITIONED index key, not by
     # the raw dataset string: co-tenants share the string `production`, so
@@ -83,6 +82,10 @@ defmodule Barkpark.Plugins.Indx.Retriever do
     cond do
       is_nil(dataset) ->
         {[], 0, %{}}
+
+      # Direct callers can skip the registry's ready?/2 check.
+      not PaperTitles.shared?(scope, opts) ->
+        DocumentsRetriever.search(scope, parsed, config, Keyword.put(opts, :shared_index, true))
 
       true ->
         do_search(scope, index_key, dataset, text, parsed, opts)
