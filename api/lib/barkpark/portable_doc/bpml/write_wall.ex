@@ -76,7 +76,7 @@ defmodule Barkpark.PortableDoc.Bpml.WriteWall do
   the anchor and sends it back as `bpmlView`; a push whose fingerprint is not
   the row's current one is refused with 412, and an applied push answers the
   new one. An explicit matching `ifRev` also permits changes to blocks fully
-  visible at write time. This cannot establish historical schema visibility.
+  visible to the reader if the schema generations still match the revision.
   Without either proof, a replacement is indistinguishable from
   filling a field that was hidden at pull time. The final target must keep
   every stored block intact. A copy can still add or reorder whole blocks.
@@ -141,7 +141,7 @@ defmodule Barkpark.PortableDoc.Bpml.WriteWall do
   @spec check_target_view([map()], [map()], String.t() | nil | {:revision, list() | nil}) ::
           :ok | {:refused, map()}
 
-  # A matching ifRev fences content, not schema history. Compare each block
+  # After checking the revision and its visibility epochs, compare each block
   # with the current reader projection before allowing it to change. Redaction
   # drops keys but preserves positions. Keep the entire block protected when
   # even one nested field is hidden, or when the view cannot be aligned.

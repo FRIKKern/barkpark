@@ -226,14 +226,16 @@ defmodule Barkpark.Content.Papers.BpmlView do
     content = if paper, do: paper.content || %{}, else: %{}
     stored = Projection.read_blocks(content) || []
     blocks = copy["blocks"]
+    proof = proof(copy, fields)
 
     with :ok <- Content.Papers.check_op_rev(paper, copy["ifRev"]),
+         :ok <- Content.Papers.VisibilityEpoch.check(paper, proof),
          :ok <- WriteWall.check_fields(content, fields, copy),
          :ok <- WriteWall.unique_ids(blocks, stored),
          :ok <- ListItems.check_ids(blocks, stored),
          {:ok, target} <- resolve.(stored, blocks),
          :ok <- SectionLayout.check(stored, target),
-         :ok <- WriteWall.check_target_view(stored, target, proof(copy, fields)) do
+         :ok <- WriteWall.check_target_view(stored, target, proof) do
       {:ok, target}
     else
       {:error, :precondition_failed} ->
@@ -241,7 +243,7 @@ defmodule Barkpark.Content.Papers.BpmlView do
          %{code: "precondition_failed", message: "ifRev must match the current paper revision"}}
 
       {:refused, %{code: "bpml_unshown"}} = refusal ->
-        if match?({:revision, _}, proof(copy, fields)),
+        if match?({:revision, _}, proof),
           do: WriteWall.view_changed(),
           else: refusal
 

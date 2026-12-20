@@ -61,6 +61,7 @@ defmodule BarkparkWeb.PaperOpsControllerTest do
       ws: ws,
       project: project,
       member: member,
+      attrs: attrs,
       member_raw: member_raw,
       reader_raw: reader_raw,
       outsider_raw: outsider_raw,
@@ -107,12 +108,20 @@ defmodule BarkparkWeb.PaperOpsControllerTest do
 
     path = ops_path(ctx.ws, ctx.project, ctx.slug)
     op = %{"op" => "patch-block", "id" => "lead", "patch" => %{"text" => "Edited"}}
-    body = %{"ops" => [op], "ifRev" => ctx.rev}
+    # Even the newly allowed member needs a new anchor after a schema change.
+    old = %{"ops" => [op], "ifRev" => ctx.rev}
+
+    assert json_response(post(req(ctx.member_raw), path, old), 412)["error"]["code"] ==
+             "precondition_failed"
+
+    {:ok, paper} = Content.upsert_paper(ctx.attrs)
+    body = %{"ops" => [op], "ifRev" => paper.content["rev"]}
 
     assert json_response(post(req(other), path, body), 412)["error"]["code"] ==
              "precondition_failed"
 
-    assert json_response(post(req(ctx.member_raw), path, body), 200)["rev"] == ctx.rev + 1
+    assert json_response(post(req(ctx.member_raw), path, body), 200)["rev"] ==
+             paper.content["rev"] + 1
   end
 
   describe "POST /v1/papers/:slug/ops — member token, happy path" do

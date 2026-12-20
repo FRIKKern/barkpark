@@ -97,7 +97,8 @@ defmodule Barkpark.Tenancy.DatasetDelete do
 
   @swept @project_keyed ++
            @workspace_keyed ++ Map.keys(@scope_keyed) ++ ~w(shares authoring_exemptions)
-  @retained ~w(paper_access_log preview_token_jti api_tokens audit_events release_proof_uses)
+  # A reused dataset name must never reset the schema generation to an old value.
+  @retained ~w(paper_access_log preview_token_jti api_tokens audit_events release_proof_uses paper_visibility_epochs)
   @not_tenant ~w(paper_events_dataset_clear_backup paper_events_dataset_rescope_backup search_refresh_pending)
 
   @walked ~w(documents media_files)

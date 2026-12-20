@@ -5,8 +5,8 @@ defmodule BarkparkWeb.BulldocsPapersIfRevRefusalTest do
   """
   use BarkparkWeb.ConnCase, async: false
 
-  alias Barkpark.Content
-  alias Barkpark.LabelFixtures
+  alias Barkpark.{Content, LabelFixtures, Repo, Tenancy}
+  alias Barkpark.TenancyFixtures
 
   @token "barkpark-test-ingest-token"
   @path "/v1/plugins/bulldocs/papers"
@@ -92,6 +92,98 @@ defmodule BarkparkWeb.BulldocsPapersIfRevRefusalTest do
     assert final == opened["rev"] + 3
     edited = %{first | "content" => text.("Queued two.")}
     assert Content.get_paper(slug).content["blocks"] == [heading, edited, third, list, closing]
+  end
+
+  defp set_schema!(private?, scope) do
+    field = %{"name" => "description", "type" => "text", "private" => private?}
+
+    schema = %{
+      "name" => "paper",
+      "title" => "Papers",
+      "visibility" => "public",
+      "fields" => [field]
+    }
+
+    {:ok, _} = Content.upsert_schema(schema, "production", scope)
+  end
+
+  defp default_scope do
+    [
+      workspace_id: Tenancy.get_default_workspace().id,
+      project_id: Tenancy.get_default_project().id
+    ]
+  end
+
+  defp paragraph(value) do
+    %{"type" => "paragraph", "id" => "p", "content" => [%{"type" => "text", "value" => value}]}
+  end
+
+  defp revision_edit(slug) do
+    attrs = LabelFixtures.paper_attrs(%{"slug" => slug, "blocks" => [paragraph("Before.")]})
+    {:ok, paper} = Content.upsert_paper(attrs)
+    %{"slug" => slug, "blocks" => [paragraph("After.")], "ifRev" => paper.content["rev"]}
+  end
+
+  @tag :visibility_epoch
+  test "a visibility round trip on an untouched label invalidates revision proof until a fresh save" do
+    slug = "epoch-round-trip"
+    set_schema!(false, default_scope())
+    edit = revision_edit(slug)
+    set_schema!(true, default_scope())
+    set_schema!(false, default_scope())
+
+    # Same effective schema and a newer row timestamp are insufficient.
+    # Only changing the integer revision can renew its stored generations.
+    paper = Content.get_paper(slug)
+    Repo.update!(Ecto.Changeset.change(paper, updated_at: DateTime.utc_now()))
+    before = Content.get_paper(slug)
+    assert before.content["rev"] == edit["ifRev"]
+
+    assert json_response(post_paper(scoped_conn(), edit), 412)["error"]["code"] ==
+             "precondition_failed"
+
+    assert Content.get_paper(slug) == before
+
+    pull = get(scoped_conn(), "/papers/#{slug}/source", %{"format" => "bpml"})
+    [view] = get_resp_header(pull, "x-bpml-view")
+    assert json_response(post_paper(scoped_conn(), Map.put(edit, "bpmlView", view)), 200)["ok"]
+    next = %{edit | "ifRev" => edit["ifRev"] + 1, "blocks" => [paragraph("Queued.")]}
+    assert json_response(post_paper(scoped_conn(), next), 200)["ok"]
+    assert Content.get_paper(slug).content["blocks"] == next["blocks"]
+  end
+
+  @tag :visibility_epoch
+  test "an owner change without a new revision leaves no usable visibility proof" do
+    slug = "epoch-owner"
+    edit = revision_edit(slug)
+    paper = Content.get_paper(slug)
+
+    # Going back to the original owner cannot restore a lost stamp. Like a
+    # pre-migration row, this revision has no recorded visibility history.
+    paper
+    |> Ecto.Changeset.change(owner_id: Ecto.UUID.generate())
+    |> Repo.update!()
+    |> Ecto.Changeset.change(owner_id: paper.owner_id)
+    |> Repo.update!()
+
+    before = Content.get_paper(slug)
+    assert before.content["rev"] == edit["ifRev"]
+
+    assert json_response(post_paper(scoped_conn(), edit), 412)["error"]["code"] ==
+             "precondition_failed"
+
+    assert Content.get_paper(slug) == before
+  end
+
+  @tag :visibility_epoch
+  test "identical registration and another workspace's schema do not invalidate ifRev" do
+    set_schema!(false, default_scope())
+    edit = revision_edit("epoch-isolated")
+    set_schema!(false, default_scope())
+    ws = TenancyFixtures.create_workspace!("epoch-#{System.unique_integer([:positive])}")
+    project = TenancyFixtures.create_project!(ws)
+    set_schema!(true, workspace_id: ws.id, project_id: project.id)
+    assert json_response(post_paper(scoped_conn(), edit), 200)["ok"]
   end
 
   describe "a revision-fenced publish" do

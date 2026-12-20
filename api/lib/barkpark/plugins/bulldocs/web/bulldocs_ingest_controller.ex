@@ -52,8 +52,8 @@ defmodule BarkparkWeb.BulldocsIngestController do
   single-op path (the body IS the op) is unchanged.
 
   For ingest, ops and sync, a matching `ifRev` permits changes to fully
-  visible blocks. A redacted block still requires the pull's `bpmlView`,
-  and hidden content remains protected. Without either proof, only additions
+  visible blocks while schema generations match. Otherwise send `bpmlView`.
+  Hidden content stays protected. Without either proof, only additions
   and reordering are allowed. Stale revisions and views return 412.
 
   lvw-t4 adds the AI-proposes loop, `propose/2`:

@@ -334,8 +334,10 @@ defmodule BarkparkWeb.BulldocsBpmlWriteWallTest do
     })
   end
 
-  defp nested_private!(private?) do
-    paper_schema!([
+  defp nested_private!(private?), do: paper_schema!(heading_fields(private?))
+
+  defp heading_fields(private?) do
+    [
       %{"name" => "title", "type" => "string"},
       %{
         "name" => "blocks",
@@ -347,7 +349,7 @@ defmodule BarkparkWeb.BulldocsBpmlWriteWallTest do
           }
         ]
       }
-    ])
+    ]
   end
 
   defp heading, do: %{"id" => "h", "type" => "heading", "level" => 2, "text" => "PRIVATE_HEADING"}
@@ -376,9 +378,8 @@ defmodule BarkparkWeb.BulldocsBpmlWriteWallTest do
     op = %{"op" => "replace-block", "id" => "h", "block" => %{heading() | "text" => "Changed"}}
     body = %{"ifRev" => paper.content["rev"], "ops" => [op]}
 
-    assert json_response(post_paper("/#{slug}/ops", body), 412)["error"]["code"] ==
-             "precondition_failed"
-
+    before = Content.get_paper(slug)
+    assert_view_refused(post_paper("/#{slug}/ops", body), before)
     assert stored_blocks(slug) == [heading(), plain()]
   end
 
@@ -514,6 +515,7 @@ defmodule BarkparkWeb.BulldocsBpmlWriteWallTest do
     assert [%{"content" => [%{"value" => "Two."}]}] = stored_blocks(slug)
   end
 
+  @tag :visibility_epoch
   test "filling a redacted heading without a fingerprint preserves the original" do
     nested_private!(true)
     slug = slug("filled-heading")
@@ -526,6 +528,9 @@ defmodule BarkparkWeb.BulldocsBpmlWriteWallTest do
     nested_private!(false)
     {visible, ^rev, view} = pull_view(slug)
     assert visible =~ ~s(<h2 id="h">PRIVATE_HEADING</h2>)
+    # The old revision still matches after the hidden text is revealed (#37225).
+    resp = post_paper("/#{slug}/sync", %{"bpml" => edited, "ifRev" => rev})
+    assert {resp.status, hd(stored_blocks(slug))["text"]} == {412, heading()["text"]}
     resp = sync(slug, edited, rev)
     assert {resp.status, hd(stored_blocks(slug))["text"]} == {412, heading()["text"]}
     assert json_response(resp, 412)["error"]["code"] == "precondition_failed"
@@ -563,6 +568,7 @@ defmodule BarkparkWeb.BulldocsBpmlWriteWallTest do
 
   for route <- [:ops, :single_op, :ingest, :json_ingest, :check] do
     @tag :wall_routes
+    @tag :visibility_epoch
     @tag route: route
     test "#{route} preserves a heading filled in after a blank pull without a fingerprint", %{
       route: route
@@ -595,9 +601,12 @@ defmodule BarkparkWeb.BulldocsBpmlWriteWallTest do
       if route == :check do
         assert json_response(sync(slug, edited, rev), 412)["error"]["code"] ==
                  "precondition_failed"
+
+        check = post_paper("/validate", Map.put(parsed, "ifRev", rev))
+        assert_wall_response(:check, check, {:refused, %{code: "precondition_failed"}})
       end
 
-      for request <- [body, Map.put(body, "bpmlView", old_view)] do
+      for request <- [body, Map.put(body, "bpmlView", old_view), Map.put(body, "ifRev", rev)] do
         resp = post_paper(path, request)
         assert hd(stored_blocks(slug))["text"] == heading()["text"]
         assert Content.get_paper(slug) == before
@@ -1634,17 +1643,6 @@ defmodule BarkparkWeb.BulldocsBpmlWriteWallTest do
   # workspace's own row is deleted outright (the older shared row it gave way
   # to shows the field), and a named type changes on its own row.
   defp shared_paper_schema!(private?) do
-    text = %{"name" => "text", "type" => "string", "private" => private?}
-
-    fields = [
-      %{"name" => "title", "type" => "string"},
-      %{
-        "name" => "blocks",
-        "type" => "array",
-        "of" => [%{"type" => "object", "fields" => [text]}]
-      }
-    ]
-
     shared =
       from(s in SchemaDefinition,
         where: s.name == "paper" and is_nil(s.workspace_id) and s.dataset == @ds
@@ -1657,10 +1655,11 @@ defmodule BarkparkWeb.BulldocsBpmlWriteWallTest do
       title: "Papers",
       visibility: "public",
       dataset: @ds,
-      fields: fields
+      fields: heading_fields(private?)
     })
   end
 
+  @tag :visibility_epoch
   test "without a fingerprint, a workspace schema deleted between pull and push, uncovering an older shared one, cannot overwrite the field it hid" do
     shared_paper_schema!(false)
     nested_private!(true)
@@ -1673,6 +1672,8 @@ defmodule BarkparkWeb.BulldocsBpmlWriteWallTest do
     assert {:ok, _} = Content.delete_schema("paper", @ds, scope() ++ [force: true])
     {now, _rev} = pull(slug)
     assert now =~ ~s(<h2 id="h">PRIVATE_HEADING</h2>)
+    filled = String.replace(bpml, ~s(<h2 id="h"></h2>), ~s(<h2 id="h">Filled</h2>))
+    assert post_paper("/#{slug}/sync", %{"ifRev" => rev, "bpml" => filled}).status == 412
 
     edited = String.replace(bpml, ~s(<h2 id="h"></h2>), ~s(<h3 id="h"></h3>))
     body = json_response(sync(slug, edited, rev), 412)
@@ -1698,6 +1699,7 @@ defmodule BarkparkWeb.BulldocsBpmlWriteWallTest do
       )
   end
 
+  @tag :visibility_epoch
   test "without a fingerprint, a named type made public between pull and push, its paper schema untouched, cannot overwrite the field it hid" do
     named_text!(true)
 
@@ -1715,6 +1717,8 @@ defmodule BarkparkWeb.BulldocsBpmlWriteWallTest do
     named_text!(false)
     {now, _rev} = pull(slug)
     assert now =~ ~s(<h2 id="h">PRIVATE_HEADING</h2>)
+    filled = String.replace(bpml, ~s(<h2 id="h"></h2>), ~s(<h2 id="h">Filled</h2>))
+    assert post_paper("/#{slug}/sync", %{"ifRev" => rev, "bpml" => filled}).status == 412
 
     edited = String.replace(bpml, ~s(<h2 id="h"></h2>), ~s(<h3 id="h"></h3>))
     body = json_response(sync(slug, edited, rev), 412)
