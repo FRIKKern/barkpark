@@ -289,8 +289,7 @@ defmodule Barkpark.Content.Envelope do
   #     title.
   #   * "Content always wins" also manufactures divergence against everything
   #     that addresses the COLUMN: `Content.Query` filters (`apply_field_op/4`)
-  #     and orders (`apply_order/2`) on `d.title`, `field_readable?/3` lists
-  #     `title` in `@system_filterable` so it is filterable for every caller,
+  #     and orders (`apply_order/2`) on `d.title` when it is readable,
   #     `Search.Highlighter.document_field_text/2` highlights `doc.title`, and
   #     `Lifecycle.ensure_bound_title_agrees/1` exists precisely BECAUSE the
   #     column and a bound title block can move independently — it refuses only
@@ -859,6 +858,21 @@ defmodule Barkpark.Content.Envelope do
 
   def redact_content(_doc, _schema, _caller_context, _opts), do: %{}
 
+  @doc "Render a revision's title and stored content together, using the snapshot's own blocks."
+  def revision_fields(%{type: "paper"} = rev, schema, caller) do
+    content = rev.content || %{}
+
+    fields =
+      content
+      |> Map.put("title", emitted_title(rev.title, content))
+      |> reader_fields(rev, schema, caller, :published, [])
+
+    {fields["title"], Map.take(fields, Map.keys(content))}
+  end
+
+  def revision_fields(rev, schema, caller),
+    do: {rev.title, redact_content(rev, schema, caller)}
+
   # ── field-visibility redaction (the single chokepoint) ────────────────────
 
   # No caller context => FAIL CLOSED. A nil caller is the most restrictive
@@ -1097,7 +1111,7 @@ defmodule Barkpark.Content.Envelope do
 
   # System fields that are always filterable / orderable — real columns or
   # reserved keys, never carriers of per-field visibility metadata.
-  @system_filterable ~w(title doc_id)
+  @system_filterable ~w(doc_id)
 
   @doc """
   May this caller reference `field_name` in a FILTER or ORDER clause?
@@ -1113,7 +1127,8 @@ defmodule Barkpark.Content.Envelope do
       their output still rides the `render/3` redaction boundary). A `nil`
       caller FAILS CLOSED — the most restrictive anonymous principal, mirroring
       `render/3`'s nil clause; it is NEVER an "unrestricted" signal.
-    * reserved (`_id`…) and promoted (`title`/`doc_id`) fields are public.
+    * reserved keys and `doc_id` are public. A promoted title still follows
+      its field policy. A Paper can also copy a restricted heading.
     * `status` follows the authored field's visibility. Use
       `rest_field_readable?/3` when bare `status` reads the lifecycle column.
     * a declared `private` / `owner_only` / `readable_by` field ⇒ allowed ONLY
@@ -1157,6 +1172,11 @@ defmodule Barkpark.Content.Envelope do
       top in @system_filterable ->
         true
 
+      top == "title" and
+        (match?(%{name: "paper"}, schema) or match?(%{"name" => "paper"}, schema)) and
+          not paper_headings_readable?(schema, ctx) ->
+        false
+
       true ->
         path_readable?(field_segments(field_name), raw_fields(schema), ctx, 1)
     end
@@ -1165,6 +1185,12 @@ defmodule Barkpark.Content.Envelope do
   # Any other caller shape => FAIL CLOSED (mirrors `render/3`'s redaction default
   # — an unrecognized principal is the most restrictive, never a bypass).
   def field_readable?(_schema, _field_name, _ctx), do: false
+
+  # A Paper title can be a copy of a heading, including a legacy body.
+  # Without a row in hand we cannot know whether redaction replaces it.
+  @doc false
+  def paper_headings_readable?(schema, ctx),
+    do: Enum.all?(~w(blocks body), &bound_source_readable?(schema, &1, ctx, nil))
 
   @doc """
   Check a REST query field when bare `status` selects the public lifecycle column.

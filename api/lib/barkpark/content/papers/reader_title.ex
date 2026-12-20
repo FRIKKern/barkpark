@@ -1,0 +1,213 @@
+defmodule Barkpark.Content.Papers.ReaderTitle do
+  @moduledoc """
+  A Paper title can copy a heading or a bound field. Use the column in
+  queries only when the reader sees that title and its source.
+  """
+
+  import Ecto.Query
+
+  alias Barkpark.Content.{BoundBodyQuery, BoundValues, Document, Envelope, Query}
+  alias Barkpark.Content.Papers.BlockOps
+  alias Barkpark.Content.WriteScope
+  alias Barkpark.PortableDoc.Projection
+  alias Barkpark.Repo
+
+  @batch_size 100
+
+  def policy(type, dataset, opts) do
+    caller = BoundBodyQuery.caller(opts[:caller_context])
+    types = opts[:types]
+
+    cond do
+      type not in [nil, "paper"] or BoundBodyQuery.privileged?(caller) ->
+        :open
+
+      is_nil(type) and is_list(types) and types != [] and "paper" not in types ->
+        :open
+
+      true ->
+        scope = Keyword.take(opts, [:workspace_id, :project_id, :dataset_id, :grant_scoped])
+        perspective = Keyword.get(opts, :perspective, :published)
+        key = {:paper_titles, dataset, scope, caller, perspective}
+
+        WriteScope.request_memo(opts, key, fn ->
+          scoped_policy(dataset, opts, caller, perspective)
+        end)
+    end
+  end
+
+  defp scoped_policy(dataset, opts, caller, perspective) do
+    schema =
+      case Barkpark.Content.Schema.get_schema_for_redaction("paper", dataset, opts) do
+        {:ok, schema} -> schema
+        :error -> nil
+      end
+
+    cond do
+      not Envelope.paper_headings_readable?(schema, caller) ->
+        :restricted_blocks
+
+      not Envelope.content_field_readable?(schema, "title", caller) ->
+        :private
+
+      true ->
+        {:bindings, readable_bindings(dataset, opts, schema, caller, perspective)}
+    end
+  end
+
+  # The partial index on (type, id) finds just the bound rows. Read one
+  # block tree per row, without the HTML and preview copies. Legacy bodies
+  # promote to blocks under the same policy (both fields passed above).
+  defp readable_bindings(dataset, opts, schema, caller, perspective) do
+    query =
+      Document
+      |> Query.scope_as_id_read(dataset, opts)
+      |> where([d], d.type == "paper")
+      |> where(^bindings())
+      |> order_by([d], asc: d.id)
+      |> limit(@batch_size)
+      |> select([d], %{
+        id: d.id,
+        rev: d.rev,
+        type: d.type,
+        doc_id: d.doc_id,
+        title: d.title,
+        inserted_at: d.inserted_at,
+        updated_at: d.updated_at,
+        owner_id: d.owner_id,
+        workspace_id: d.workspace_id,
+        project_id: d.project_id,
+        dataset: d.dataset,
+        dataset_id: d.dataset_id,
+        content:
+          fragment(
+            """
+            jsonb_build_object('blocks', CASE
+              WHEN jsonb_typeof(?->'blocks') = 'array' THEN ?->'blocks'
+              WHEN jsonb_typeof(?->'body') = 'array' THEN ?->'body'
+              ELSE ?->'body'->'blocks' END)
+            """,
+            d.content,
+            d.content,
+            d.content,
+            d.content,
+            d.content
+          )
+      })
+
+    collect_readable(query, schema, caller, perspective, nil, [])
+  end
+
+  defp collect_readable(query, schema, caller, perspective, cursor, acc) do
+    page = if cursor, do: where(query, [d], d.id > ^cursor), else: query
+    rows = Repo.all(page)
+
+    # A target may be public in one project and private in another. Resolve
+    # all targets once per tenant and batch, as in the revision reader.
+    acc =
+      rows
+      |> Enum.group_by(&{&1.workspace_id, &1.project_id, &1.dataset_id, &1.dataset})
+      |> Enum.reduce(acc, fn {_, group}, keys ->
+        visible = BoundValues.visible_for_versions(group, caller, perspective)
+
+        Enum.reduce(group, keys, fn row, keys ->
+          fields = Envelope.render(row, schema, caller, perspective, visible: visible)
+
+          if is_binary(row.rev) and readable?(row, fields),
+            do: [row.id <> ":" <> row.rev | keys],
+            else: keys
+        end)
+      end)
+
+    if length(rows) == @batch_size do
+      last = List.last(rows).id
+      collect_readable(query, schema, caller, perspective, last, acc)
+    else
+      acc
+    end
+  end
+
+  @doc """
+  Whether a Paper's stored title is usable given its full reader envelope.
+  A hidden paragraph can leave the same heading visible. A redacted title
+  source stays private even if its fallback happens to equal the column.
+  """
+  def readable?(%{title: title, content: content}, %{"title" => title} = fields)
+      when is_binary(title) do
+    title_source(Projection.read_blocks(content)) === title_source(fields["blocks"])
+  end
+
+  def readable?(_, _), do: false
+
+  # An empty bound field or template title does not supply the column.
+  # Always check the first printable heading too, using the writer's rule.
+  # Compare the blocks themselves so a later heading with equal text cannot
+  # stand in for a redacted source.
+  defp title_source(blocks) when is_list(blocks) do
+    {Enum.filter(blocks, &match?(%{"fieldName" => "title"}, &1)),
+     Enum.filter(blocks, &match?(%{"role" => "title"}, &1)),
+     Enum.find(blocks, &BlockOps.heading_title([&1]))}
+  end
+
+  defp title_source(_), do: nil
+
+  def filter(query, %{"title" => _}, type, dataset, opts) do
+    case policy(type, dataset, opts) do
+      :open -> query
+      policy -> where(query, ^dynamic([d], not (^hidden(policy))))
+    end
+  end
+
+  def filter(query, _, _, _, _), do: query
+
+  def order(order, type, dataset, opts) do
+    if "title" in BoundBodyQuery.order_fields(order),
+      do: order(order, policy(type, dataset, opts)),
+      else: order
+  end
+
+  def order(order, :open), do: order
+  def order(specs, policy) when is_list(specs), do: Enum.map(specs, &order(&1, policy))
+  def order({:field, "title", dir}, policy), do: {:reader_title, dir, nil, policy}
+  def order({:field, "title", dir, coll}, policy), do: {:reader_title, dir, coll, policy}
+  def order(spec, _), do: spec
+
+  def column(type, dataset, opts, fields) do
+    if "title" in fields, do: column(policy(type, dataset, opts)), else: column(:open)
+  end
+
+  def column(:open), do: dynamic([d], d.title)
+
+  def column(policy),
+    do: dynamic([d], fragment("CASE WHEN NOT ? THEN ? END", ^hidden(policy), d.title))
+
+  # A new or concurrently edited binding has no permission from an older
+  # projection. Match both the row and revision.
+  def allowed({:bindings, keys}), do: keys
+  def allowed(_), do: []
+
+  defmacro hidden_row(row, policy) do
+    quote do
+      fragment(
+        """
+        CASE WHEN ? IS DISTINCT FROM 'paper' OR ? THEN false
+             WHEN ? THEN true
+             WHEN NOT bp_document_has_portable_doc_bindings(?) THEN false
+             ELSE NOT coalesce((?::text || ':' || ?) = ANY(?::text[]), false)
+        END
+        """,
+        unquote(row).type,
+        ^(unquote(policy) == :open),
+        ^(unquote(policy) in [:private, :restricted_blocks]),
+        unquote(row).content,
+        unquote(row).id,
+        unquote(row).rev,
+        type(^Barkpark.Content.Papers.ReaderTitle.allowed(unquote(policy)), {:array, :string})
+      )
+    end
+  end
+
+  def hidden(policy), do: dynamic([d], hidden_row(d, policy))
+
+  def bindings, do: dynamic([d], fragment("bp_document_has_portable_doc_bindings(?)", d.content))
+end
