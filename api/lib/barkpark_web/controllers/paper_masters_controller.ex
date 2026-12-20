@@ -211,7 +211,8 @@ defmodule BarkparkWeb.PaperMastersController do
     end
   end
 
-  defp write_opts(conn, params), do: [bpml_view: params["bpmlView"]] ++ scope_opts(conn)
+  defp write_opts(conn, params),
+    do: [bpml_view: params["bpmlView"], keep_untouched: true] ++ scope_opts(conn)
 
   defp requested_dataset(params) do
     case Map.get(params, "dataset") do

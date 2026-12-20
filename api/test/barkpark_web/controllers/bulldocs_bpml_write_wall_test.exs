@@ -758,6 +758,15 @@ defmodule BarkparkWeb.BulldocsBpmlWriteWallTest do
     assert json_response(resp, 409)["error"]["code"] == "paper_exists"
   end
 
+  # Known first-party writers covered separately: follow-up
+  # The chat controller schedules the plan projection outside the HTTP write.
+  @separate_paper_writers [
+    {BarkparkWeb.BulldocsLive.Edit, :apply_unidentified_op, 2},
+    {BarkparkWeb.BulldocsLive.Edit, :apply_paper_ops_once, 7},
+    {BarkparkWeb.Studio.StudioLive.Shared.Paper, :apply_paper_ops_once, 7},
+    {Barkpark.StudioChat.PlanPapers, :publish, 3}
+  ]
+
   # Start with every compiled write and check plugin declarations against
   # their mounts. Include controllers that call the paper API even if their
   # paths don't say "papers" (e.g. the playground seed). Separate records
@@ -822,6 +831,7 @@ defmodule BarkparkWeb.BulldocsBpmlWriteWallTest do
     end
 
     IO.puts("Paper writes and validation: " <> Enum.map_join(@routes, ", ", &elem(&1, 1)))
+    IO.puts("Separate paper writers: #{inspect(@separate_paper_writers)}")
     assert length(@routes) == 12
   end
 
@@ -887,11 +897,7 @@ defmodule BarkparkWeb.BulldocsBpmlWriteWallTest do
 
   defp exercise_route(controller, action, path)
        when controller in [BarkparkWeb.PaperOpsController, BarkparkWeb.PaperMastersController] do
-    ws = Tenancy.get_default_workspace()
-    project = Tenancy.get_default_project()
-    token = slug("member")
-    {:ok, member} = Barkpark.Auth.create_token(token, "member", @ds, ~w(read write publish))
-    {:ok, _} = Tenancy.Auth.create_membership(ws.id, member.id, "member", "api_token")
+    {ws, project, token} = paper_member!()
     slug = slug("core-#{action}")
     paper!(slug, [plain(), %{"id" => "sec", "type" => "section", "blocks" => [heading()]}])
 
@@ -945,6 +951,78 @@ defmodule BarkparkWeb.BulldocsBpmlWriteWallTest do
           do: assert(is_binary(last["version"])),
           else: assert(last["type"] == "section")
       end
+    end
+  end
+
+  defp paper_member! do
+    ws = Tenancy.get_default_workspace()
+    project = Tenancy.get_default_project()
+    token = slug("member")
+    {:ok, member} = Barkpark.Auth.create_token(token, "member", @ds, ~w(read write publish))
+    {:ok, _} = Tenancy.Auth.create_membership(ws.id, member.id, "member", "api_token")
+    {ws, project, token}
+  end
+
+  for append <- [:member, :detached, :linked] do
+    @tag :wall_preservation
+    test "#{append} append without a view preserves the untouched legacy list" do
+      {ws, project, token} = paper_member!()
+      slug = slug("append-#{unquote(append)}")
+      list = legacy_list()
+      section = %{"id" => "sec", "type" => "section", "blocks" => [heading()]}
+      paper = paper!(slug, [list, section])
+      base = "/w/#{ws.slug}/p/#{project.slug}/v1/papers/#{slug}"
+
+      resp =
+        case unquote(append) do
+          :member ->
+            op = %{"op" => "append-block", "block" => added()}
+            post_json(base <> "/ops", %{"ifRev" => paper.content["rev"], "ops" => [op]}, token)
+
+          mode ->
+            master = post_json(base <> "/masters", %{"blockId" => "sec"}, token)
+            id = json_response(master, 201)["docId"]
+            post_json("#{base}/masters/#{id}/insert", %{"mode" => to_string(mode)}, token)
+        end
+
+      assert %{"blockIds" => [id]} = json_response(resp, 200)
+      assert [^list, ^section, %{"id" => ^id}] = stored_blocks(slug)
+    end
+  end
+
+  for key <- ~w(description tags), proof? <- [false, true] do
+    @tag :wall_preservation
+    test "BPML validation checks the hidden #{key} override with fingerprint=#{proof?}" do
+      key = unquote(key)
+
+      paper_schema!([
+        %{"name" => "title", "type" => "string"},
+        %{
+          "name" => key,
+          "type" => if(key == "tags", do: "array", else: "text"),
+          "private" => true
+        }
+      ])
+
+      slug = slug("override-#{key}")
+      paper!(slug, [plain()])
+      before = Content.get_paper(slug)
+      {bpml, _, view} = pull_view(slug)
+
+      params =
+        if unquote(proof?), do: %{"bpml" => bpml, "bpmlView" => view}, else: %{"bpml" => bpml}
+
+      assert_wall_response(:check, post_paper("/validate", params), :ok)
+
+      replacement = LabelFixtures.paper_attrs()[key]
+      refute replacement == before.content[key]
+      body = Map.put(params, key, replacement)
+      check = post_paper("/validate", body)
+      assert Content.get_paper(slug) == before
+      verdict = {:refused, %{code: "bpml_unshown"}}
+      assert_wall_response(:ingest, post_paper("", body), verdict)
+      assert Content.get_paper(slug) == before
+      assert_wall_response(:check, check, verdict)
     end
   end
 
@@ -1545,14 +1623,17 @@ defmodule BarkparkWeb.BulldocsBpmlWriteWallTest do
     assert stored_blocks(slug) == [code]
   end
 
-  test "a protected block stored in an older shape keeps its bytes when a neighbour is edited" do
-    list = %{
+  defp legacy_list do
+    %{
       "id" => "l",
       "type" => "list",
       "role" => "keep",
       "items" => ["bare a", %{"text" => "text b"}]
     }
+  end
 
+  test "a protected block stored in an older shape keeps its bytes when a neighbour is edited" do
+    list = legacy_list()
     slug = slug("reshape")
     paper!(slug, [list, plain()])
 

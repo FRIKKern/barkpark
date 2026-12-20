@@ -754,6 +754,11 @@ defmodule BarkparkWeb.BulldocsIngestController do
     Barkpark.Content.Papers.BlockOps.heading_title(blocks) || parsed["title"] || slug
   end
 
+  # Request fields override BPML metadata on both routes. The parsed blocks
+  # and print mark always belong to the copy.
+  defp merge_bpml_params(parsed, params),
+    do: Map.merge(parsed, Map.drop(params, ~w(bpml blocks print)))
+
   # Give native blocks the same precedence as ingest when both shapes are sent.
   defp validate_normalize(_conn, %{"blocks" => blocks, "slug" => slug} = params)
        when is_list(blocks) and is_binary(slug) and slug != "", do: {:ok, :json, params}
@@ -764,7 +769,9 @@ defmodule BarkparkWeb.BulldocsIngestController do
     scope = resolve_write_scope(conn, params)
 
     with {:ok, copy} <- Barkpark.PortableDoc.Bpml.parse_copy(bpml),
-         copy = Map.put(copy, "bpmlView", params["bpmlView"]),
+         # Keep the document slug for the create mismatch check. The explicit
+         # target still wins via check_copy's separate slug argument.
+         copy = merge_bpml_params(copy, Map.delete(params, "slug")),
          {:ok, parsed} <-
            Content.Papers.BpmlView.check_copy(copy, dataset, scope, blank_to_nil(params["slug"])) do
       {:ok, :bpml, parsed}
@@ -948,10 +955,7 @@ defmodule BarkparkWeb.BulldocsIngestController do
       %{"bpml" => bpml} = accepted when is_binary(bpml) ->
         case Barkpark.PortableDoc.Bpml.parse_paper(bpml) do
           {:ok, parsed} ->
-            merged =
-              parsed
-              |> Map.delete("blocks")
-              |> Map.merge(Map.delete(accepted, "bpml"))
+            merged = merge_bpml_params(parsed, accepted)
 
             slug = merged["slug"]
 
@@ -963,11 +967,11 @@ defmodule BarkparkWeb.BulldocsIngestController do
                   message: "no slug: pass it on <paper slug=\"…\"> or as a top-level param"
                 })
 
-              not valid_ingest_text?(Map.put(merged, "blocks", parsed["blocks"])) ->
+              not valid_ingest_text?(merged) ->
                 invalid_text(conn)
 
               true ->
-                ingest_blocks(conn, slug, parsed["blocks"], merged)
+                ingest_blocks(conn, slug, merged["blocks"], merged)
             end
 
           {:error, errors} ->

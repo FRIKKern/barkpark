@@ -108,7 +108,8 @@ defmodule BarkparkWeb.PaperOpsController do
                  dataset,
                  request_id,
                  principal,
-                 [bpml_view: params["bpmlView"]] ++ scope ++ attribution_opts(scope, if_rev)
+                 [bpml_view: params["bpmlView"], keep_untouched: true] ++
+                   scope ++ attribution_opts(scope, if_rev)
                ) do
             {:ok, receipt, _replay} ->
               json(conn, receipt_json(receipt))
