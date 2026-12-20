@@ -1884,6 +1884,7 @@ defmodule BarkparkWeb.BulldocsLive do
             slug={@slug}
             doc_type="paper"
             blocks={@edit_blocks}
+            packs={@paper_doc.content["packs"]}
             paper_rev={@paper_rev}
             dataset={@dataset}
             api_token_raw={@api_token_raw || ""}

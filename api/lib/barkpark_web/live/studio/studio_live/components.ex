@@ -348,6 +348,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Components do
                   slug={@slug}
                   doc_type={@doc_type}
                   blocks={@edit_blocks}
+                  packs={@paper_doc.content["packs"]}
                   paper_rev={@paper_rev}
                   dataset={@dataset}
                   api_token_raw={@api_token_raw}

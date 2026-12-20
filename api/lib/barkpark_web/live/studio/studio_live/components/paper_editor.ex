@@ -103,6 +103,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Components.PaperEditor do
   # streamed surface; this editor reads from `paper_doc.content["blocks"]`.
   attr(:slug, :string, required: true)
   attr(:blocks, :list, required: true)
+  attr(:packs, :any, default: nil)
   attr(:table_editor_target_ids, :any, default: nil)
   # spd-w18 — the document's REAL type. This editor is opened by every blocks-doc
   # type (paper today, session too), and the empty-body sentence below used to
@@ -307,6 +308,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Components.PaperEditor do
       data-test-id="studio-paper-block-editor"
       data-paper-strings={BarkparkWeb.StudioLocale.component_strings(:paper_hooks)}
       phx-hook="BarkparkPaperSortable"
+      data-paper-packs={Jason.encode!(@packs || [])}
       data-paper-doc-key={@paper_doc_key}
       data-paper-rev={@doc_type == "paper" && @paper_rev}
       data-document-rev={@doc_type != "paper" && @document_rev}

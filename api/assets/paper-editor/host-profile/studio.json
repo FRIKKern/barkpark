@@ -1,7 +1,7 @@
 {
   "host": "Barkpark Studio and its field canvas",
   "root": "../../../..",
-  "minContract": "1.23.0",
+  "minContract": "1.24.0",
   "fleet": true,
   "sources": [
     "api/priv/static/assets/bp-paper-editor-hooks.js",
@@ -33,6 +33,7 @@
         "data-paper-container-kind",
         "data-paper-doc-key",
         "data-paper-masters",
+        "data-paper-packs",
         "data-paper-palette",
         "data-server-insert",
         "data-strings",
