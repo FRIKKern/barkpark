@@ -3391,7 +3391,7 @@ defmodule Barkpark.Content.Papers.BlockOps do
 
     content =
       if is_list(top) do
-        BoundFieldSync.sync(Map.put(content, "blocks", top), doc.content, nil)
+        Map.put(content, "blocks", BoundFieldSync.sync_field(top, field, projected))
       else
         content
       end

@@ -97,8 +97,8 @@ defmodule BarkparkWeb.DocumentFieldOpsControllerTest do
     saved
   end
 
-  defp patch_field!(doc, field) do
-    edited = para("p1", "After")
+  defp patch_field!(doc, field, text \\ "After") do
+    edited = para("p1", text)
 
     resp =
       post_ops("field-ops-write-token", pub_id(doc), field, %{
@@ -114,7 +114,7 @@ defmodule BarkparkWeb.DocumentFieldOpsControllerTest do
     saved = Repo.reload!(doc)
     assert saved.rev == result["rev"]
     assert saved.content[field]["blocks"] == [edited]
-    assert saved.content[field]["html"] =~ "After"
+    assert saved.content[field]["html"] =~ text
     saved
   end
 
@@ -205,6 +205,36 @@ defmodule BarkparkWeb.DocumentFieldOpsControllerTest do
       assert saved.content["body"] == doc.content["body"]
       assert saved.content["preview"]["description"] == "Body"
     end
+  end
+
+  test "editing duplicate intro bindings changes only the last, even after a title patch", %{
+    scope: scope
+  } do
+    binding = fn id, text ->
+      %{
+        "id" => id,
+        "type" => "field-richText",
+        "fieldName" => "intro",
+        "value" => %{"blocks" => [para("p1", text)]}
+      }
+    end
+
+    first = binding.("first", "A")
+    last = binding.("last", "B")
+    body = para("free", "Body")
+    tail = para("tail", "End")
+    attrs = %{"title" => "Article", "blocks" => [first, body, last, tail]}
+    {:ok, doc} = Content.create_document("fieldopspub", attrs, @dataset, scope)
+    assert doc.content["intro"] == last["value"]
+
+    edited = patch_field!(doc, "intro", "C")
+    assert hd(edited.content["blocks"]) == first
+    expected = [first, body, %{last | "value" => edited.content["intro"]}, tail]
+    assert edited.content["blocks"] == expected
+
+    retitled = retitle!(edited, scope)
+    assert retitled.content["blocks"] == expected
+    assert retitled.content["intro"] == edited.content["intro"]
   end
 
   for {field, top?} <- [{"body", false}, {"intro", true}, {"blocks", false}] do
