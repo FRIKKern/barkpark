@@ -1,7 +1,7 @@
 defmodule BarkparkWeb.BulldocsNativeBlockViewTest do
   use BarkparkWeb.ConnCase, async: false
 
-  alias Barkpark.{Auth, Content, LabelFixtures, Tenancy}
+  alias Barkpark.{Auth, Content, LabelFixtures, Repo, Tenancy}
 
   setup do
     ws = Tenancy.get_default_workspace()
@@ -53,6 +53,105 @@ defmodule BarkparkWeb.BulldocsNativeBlockViewTest do
     "alt" => "An image"
   }
   @heading %{"id" => "h", "type" => "heading", "level" => 2, "text" => "Original"}
+
+  # Whole-paper creation rejects a hollow body. Reproduce an existing canvas
+  # skeleton without leaving the previous body's cached HTML behind.
+  defp hollow(ctx, blocks) do
+    {:ok, paper} = create(ctx, [@heading, @image])
+    content = paper.content |> Map.put("blocks", blocks) |> Map.delete("body_html")
+    paper |> Ecto.Changeset.change(content: content) |> Repo.update!()
+  end
+
+  test "a title-only read proves a heading rename and its next receipt", ctx do
+    hollow(ctx, [@heading])
+    {doc, view} = read(ctx)
+    assert doc["blocks"] == [@heading]
+    renamed = %{@heading | "text" => "Renamed"}
+    receipt = batch(ctx, doc["rev"], view, replace(renamed)) |> json_response(200)
+    {latest, proof} = read(ctx)
+    assert latest["blocks"] == [renamed]
+    assert receipt["rev"] == latest["rev"]
+    assert receipt["bpmlView"] == proof
+    refute proof == view
+    assert batch(ctx, latest["rev"], view, replace(@heading)).status == 412
+  end
+
+  test "the native proof changes with the shown heading even at the same revision", ctx do
+    paper = hollow(ctx, [@heading])
+    {doc, view} = read(ctx)
+    changed = %{@heading | "level" => 1}
+
+    paper
+    |> Ecto.Changeset.change(content: Map.put(paper.content, "blocks", [changed]))
+    |> Repo.update!()
+
+    {latest, proof} = read(ctx)
+    assert latest["rev"] == doc["rev"]
+    assert latest["title"] == doc["title"]
+    assert latest["blocks"] == [changed]
+    refute proof == view
+    assert batch(ctx, latest["rev"], view, replace(@heading)).status == 412
+  end
+
+  test "a title-only revision alone cannot replace or remove the heading", ctx do
+    paper = hollow(ctx, [@heading])
+
+    for op <- [replace(%{@heading | "text" => "Renamed"}), %{"op" => "remove-block", "id" => "h"}] do
+      assert batch(ctx, paper.content["rev"], nil, op).status == 412
+    end
+
+    assert Content.get_paper(ctx.slug).content["blocks"] == [@heading]
+  end
+
+  test "empty blocks have a native proof but an unproved addition has no receipt proof", ctx do
+    hollow(ctx, [])
+    {doc, _view} = read(ctx)
+    assert doc["blocks"] == []
+    op = %{"op" => "append-block", "block" => @heading}
+    assert %{"bpmlView" => nil} = batch(ctx, doc["rev"], nil, op) |> json_response(200)
+    {latest, _proof} = read(ctx)
+    assert latest["blocks"] == [@heading]
+  end
+
+  test "a scoped BPML pull proves the visible title-only source", ctx do
+    paper = hollow(ctx, [@heading])
+    path = "#{ctx.base}/papers/#{ctx.slug}/source?format=bpml"
+    pull = get(ctx.conn_for.(), path)
+    bpml = response(pull, 200)
+    assert bpml =~ ~s(<h2 id="h">Original</h2>)
+    assert get_resp_header(pull, "x-paper-rev") == [to_string(paper.content["rev"])]
+    assert [view] = get_resp_header(pull, "x-bpml-view")
+    assert view == Content.Papers.BpmlView.hash(bpml)
+    op = replace(%{@heading | "text" => "Edited from BPML"})
+    assert batch(ctx, paper.content["rev"], view, op).status == 200
+  end
+
+  test "a hollow paper gives no proof to denied, anonymous, HEAD or partial reads", ctx do
+    hollow(ctx, [@heading])
+    denied = get(scoped_conn(), ctx.path)
+    assert denied.status in [401, 403, 404]
+    ws = Tenancy.get_default_workspace()
+    project = Tenancy.get_default_project()
+    Barkpark.SharingFixtures.plant_shares!("#{ws.slug}/#{project.slug}/production:docs:read")
+    shared = get(scoped_conn(), ctx.path)
+    assert json_response(shared, 200)["result"]["blocks"] == [@heading]
+    source = "#{ctx.base}/papers/#{ctx.slug}/source?format=bpml"
+
+    for response <- [
+          denied,
+          shared,
+          get(scoped_conn(), "/papers/#{ctx.slug}/source?format=bpml"),
+          get(scoped_conn(), source),
+          get(ctx.conn_for.(), source <> "&fields=title"),
+          get(ctx.conn_for.(), "#{ctx.base}/papers/#{ctx.slug}/source?format=carried"),
+          head(ctx.conn_for.(), source),
+          head(ctx.conn_for.(), ctx.path),
+          get(ctx.conn_for.(), ctx.path <> "&fields=title")
+        ] do
+      assert get_resp_header(response, "x-paper-rev") == []
+      assert get_resp_header(response, "x-bpml-view") == []
+    end
+  end
 
   test "opaque row edits image alt and src with the same read and chained receipt", ctx do
     create(ctx, [@heading, @image])

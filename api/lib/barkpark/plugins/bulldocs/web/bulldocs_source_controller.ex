@@ -10,6 +10,7 @@ defmodule BarkparkWeb.BulldocsSourceController do
   use BarkparkWeb, :controller
 
   alias Barkpark.Content
+  alias Barkpark.Content.{CallerContext, Papers}
   alias Barkpark.PortableDoc.Bpml.ListItems
 
   def show(conn, %{"slug" => slug} = params) do
@@ -55,8 +56,17 @@ defmodule BarkparkWeb.BulldocsSourceController do
 
   # BPML is a VIEW of blocks only: an html-source paper has no block truth to
   # print, so the isomorphic format refuses it.
-  defp bpml_source(conn, paper, {:blocks, blocks, fields}, format),
-    do: send_bpml(conn, paper, blocks, fields, format)
+  defp bpml_source(conn, paper, {:blocks, blocks, fields}, format) do
+    # A title-only working copy is for the scoped editor. Keep the public
+    # reader's refusal and do not issue a new proof from a carried-items list.
+    if Papers.Hollow.hollow?(blocks) and
+         (format != "bpml" or
+            not BarkparkWeb.PaperJsonView.scoped_read?(conn, CallerContext.from_conn(conn))) do
+      refuse(conn, Papers.BpmlView.refusal({:error, :semantic_empty}))
+    else
+      send_bpml(conn, paper, blocks, fields, format)
+    end
+  end
 
   defp bpml_source(conn, _paper, view, _format),
     do: refuse(conn, Content.Papers.BpmlView.refusal(view))

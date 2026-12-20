@@ -9,12 +9,14 @@ defmodule Barkpark.Content.Papers.BpmlView do
   against (`Bpml.Diff.derive/3`). What it refuses, all four refuse alike, and
   a push it refuses writes nothing.
 
-  It refuses a Paper whose reader is shown no blocks (the reader's own
-  answer: an HTML source, a redacted source, or nothing), a view with an
-  untyped block, a view that hides a key a push matches blocks by
-  (`Bpml.Diff.match_keys/0`, at any depth), an empty view, a cache that holds
-  text its stored blocks lack, and a view whose print does not read back as
-  BPML. A refusal names its reason only; it quotes nothing stored.
+  It refuses a missing or redacted block list, an untyped block, a hidden
+  match key (`Bpml.Diff.match_keys/0`, at any depth), a body emptied by
+  redaction, and a cache that holds text its stored blocks lack. A BPML
+  print must read back as BPML. Refusals never quote stored content.
+
+  An editor can read a new Paper before it has body content. Native proof
+  covers even an empty block list. A BPML pull needs a visible heading if
+  the Paper has no body.
 
   Sync returns the paper as saved. A batch receipt can extend a verified
   read with a new fingerprint. Both check the saved row inside the write's
@@ -100,7 +102,9 @@ defmodule Barkpark.Content.Papers.BpmlView do
           hides_match_key?(stored, blocks) ->
             {:error, :hidden_block_id}
 
-          Hollow.hollow?(blocks) ->
+          # An empty canvas is editable. Keep refusing a populated body
+          # that only looks empty because the reader cannot see its content.
+          Hollow.hollow?(blocks) and not Hollow.hollow?(stored) ->
             {:error, :semantic_empty}
 
           # A cache that holds text its stored blocks lack is refused.
@@ -220,6 +224,14 @@ defmodule Barkpark.Content.Papers.BpmlView do
   """
   @spec printed(Document.t(), [map()], map()) :: {:ok, String.t(), [map()]} | {:refused, map()}
   def printed(%Document{} = paper, blocks, fields) do
+    if Hollow.hollow?(blocks) and is_nil(Content.Papers.BlockOps.heading_title(blocks)) do
+      {:refused, refusal({:error, :semantic_empty})}
+    else
+      print_blocks(paper, blocks, fields)
+    end
+  end
+
+  defp print_blocks(paper, blocks, fields) do
     bpml = Bpml.print_paper(Content.Papers.bpml_paper_map(paper, blocks, fields))
 
     case Bpml.parse_copy(bpml) do
