@@ -364,6 +364,73 @@ defmodule BarkparkWeb.BulldocsBpmlWriteWallTest do
     %{"op" => "replace-block", "id" => "p1", "block" => %{plain() | "content" => [t(text)]}}
   end
 
+  defp legacy_paragraph do
+    Map.merge(plain(), %{"id" => "legacy", "align" => %{"unexpected" => "private fixture value"}})
+  end
+
+  for fenced? <- [true, false] do
+    test "a saved-row printer crash keeps the edit without issuing proof (ifRev=#{fenced?})" do
+      slug = slug("receipt-print")
+      paper = paper!(slug, [plain()])
+      {_, _, view} = pull_view(slug)
+      insert = %{"op" => "insert-after", "afterId" => "p1", "block" => legacy_paragraph()}
+      body = %{"bpmlView" => view, "ops" => [insert]}
+      body = if unquote(fenced?), do: Map.put(body, "ifRev", paper.content["rev"]), else: body
+
+      log =
+        ExUnit.CaptureLog.capture_log(fn ->
+          assert %{"ok" => true, "bpmlView" => nil, "rev" => rev} =
+                   json_response(post_paper("/#{slug}/ops", body), 200)
+
+          assert rev == paper.content["rev"] + 1
+          assert stored_blocks(slug) == [plain(), legacy_paragraph()]
+
+          for proof <- [nil, view] do
+            retry = %{"ifRev" => rev, "bpmlView" => proof, "ops" => [replace_plain("No proof.")]}
+            assert post_paper("/#{slug}/ops", retry).status == 412
+          end
+
+          assert stored_blocks(slug) == [plain(), legacy_paragraph()]
+        end)
+
+      assert log =~ "Protocol.UndefinedError"
+      refute log =~ "private fixture value"
+    end
+  end
+
+  test "a printer crash rechecking the original view cannot mint a replayable proof" do
+    slug = slug("receipt-recheck")
+    private_align = %{"name" => "align", "type" => "string", "private" => true}
+    child = %{"type" => "object", "fields" => [private_align]}
+    paper_schema!([%{"name" => "blocks", "type" => "array", "of" => [child]}])
+    paper = paper!(slug, [plain(), legacy_paragraph()])
+    {_, _, view} = pull_view(slug)
+
+    opts = [
+      if_rev: paper.content["rev"],
+      bpml_view: view,
+      before_idempotency_complete: fn -> nested_private!(false) end
+    ]
+
+    op = replace_plain("Saved.")
+    request = Ecto.UUID.generate()
+
+    submit = fn ->
+      Content.apply_paper_block_ops_once(slug, [op], @ds, request, "user:receipt", opts)
+    end
+
+    log =
+      ExUnit.CaptureLog.capture_log(fn ->
+        assert {:ok, receipt, :applied} = submit.()
+        assert is_nil(receipt[:bpml_view])
+        assert {:ok, ^receipt, :replayed} = submit.()
+        assert stored_blocks(slug) == [op["block"], legacy_paragraph()]
+      end)
+
+    assert log =~ "Protocol.UndefinedError"
+    refute log =~ "private fixture value"
+  end
+
   @tag :revision_view
   test "even a fully visible replacement needs the fingerprint from its pull" do
     slug = slug("visible")
@@ -1107,6 +1174,17 @@ defmodule BarkparkWeb.BulldocsBpmlWriteWallTest do
 
   defp save_as_member(surface, mode, socket, op),
     do: save(surface, socket, edit(op, socket, mode))
+
+  test "an identified editor save preserves a legacy string ref without printing a receipt" do
+    slug = slug("editor-receipt")
+    links = %{"id" => "links", "type" => "paper-links", "refs" => ["legacy-ref"]}
+    paper!(slug, [plain(), links])
+    socket = editor(:reader, slug)
+    op = replace_plain("Saved.")
+
+    assert save_as_member(:reader, :identified, socket, op)
+    assert stored_blocks(slug) == [op["block"], links]
+  end
 
   for {surface, mode} <- [
         reader: :single,

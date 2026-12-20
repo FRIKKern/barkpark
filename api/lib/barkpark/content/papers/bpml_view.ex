@@ -150,11 +150,7 @@ defmodule Barkpark.Content.Papers.BpmlView do
   """
   @spec print(Document.t(), String.t()) :: {:ok, String.t()} | {:refused, map()}
   def print(%Document{} = paper, dataset) do
-    print_view(paper, of(paper, dataset, [], :published))
-  end
-
-  defp print_view(paper, view) do
-    case view do
+    case of(paper, dataset, [], :published) do
       {:blocks, blocks, fields} ->
         with {:ok, bpml, _pulled} <- printed(paper, blocks, fields), do: {:ok, bpml}
 
@@ -174,7 +170,7 @@ defmodule Barkpark.Content.Papers.BpmlView do
          {:blocks, blocks, fields} <- projected_view(paper, rendered, paper.dataset, perspective),
          title = title(paper, blocks, fields),
          true <- Map.has_key?(rendered, "title") or is_nil(title),
-         {:ok, bytes} <- json_view_bytes(paper, {:blocks, blocks, fields}, mode) do
+         {:ok, bytes} <- view_bytes(paper, {:blocks, blocks, fields}, mode) do
       result = Map.merge(rendered, %{"blocks" => blocks, "rev" => rev, "title" => title})
       {:ok, result, hash(bytes)}
     else
@@ -182,12 +178,10 @@ defmodule Barkpark.Content.Papers.BpmlView do
     end
   end
 
-  # Only the optional JSON proof can be dropped. Keep failures on the write
-  # path strict and keep stored values out of the log.
-  defp json_view_bytes(paper, projection, :blocks), do: view_bytes(paper, projection, :blocks)
-
-  defp json_view_bytes(paper, projection, :bpml) do
-    view_bytes(paper, projection, :bpml)
+  # A printer crash leaves a JSON read or receipt without proof. A write
+  # relying on that proof must refuse it. Never log stored values.
+  defp printed_for_proof(paper, blocks, fields) do
+    printed(paper, blocks, fields)
   rescue
     error -> no_json_proof(error.__struct__)
   catch
@@ -197,6 +191,10 @@ defmodule Barkpark.Content.Papers.BpmlView do
   defp no_json_proof(reason) do
     Logger.error("BPML JSON proof omitted after printer failure (#{inspect(reason)})")
     :no_anchor
+  end
+
+  defp view_bytes(paper, {:blocks, blocks, fields}, :bpml) do
+    with {:ok, bpml, _pulled} <- printed_for_proof(paper, blocks, fields), do: {:ok, bpml}
   end
 
   # A native editor reads the JSON blocks themselves, including forms that
@@ -212,8 +210,7 @@ defmodule Barkpark.Content.Papers.BpmlView do
     {:ok, :erlang.term_to_binary(data, [:deterministic])}
   end
 
-  defp view_bytes(_paper, other, :blocks), do: {:refused, refusal(other)}
-  defp view_bytes(paper, projection, :bpml), do: print_view(paper, projection)
+  defp view_bytes(_paper, other, _mode), do: {:refused, refusal(other)}
 
   defp block_view?(paper, projection, view) do
     with {:ok, bytes} <- view_bytes(paper, projection, :blocks) do
@@ -507,10 +504,11 @@ defmodule Barkpark.Content.Papers.BpmlView do
 
   defp verify_print(paper, projection, view) do
     with {:blocks, shown, fields} <- projection,
-         {:ok, bpml, pulled} <- printed(paper, shown, fields),
+         {:ok, bpml, pulled} <- printed_for_proof(paper, shown, fields),
          :ok <- WriteWall.same_view(hash(bpml), view) do
       {:ok, shown, fields, pulled}
     else
+      :no_anchor -> WriteWall.stale_view()
       {:refused, _body} = refused -> refused
       other -> {:refused, refusal(other)}
     end
@@ -659,12 +657,13 @@ defmodule Barkpark.Content.Papers.BpmlView do
   and revision the write wall verified before applying the ops. A batch
   with no fingerprint may preserve unprintable blocks. A BPML view
   requires a printable result. A native block read keeps its own format.
-  If the input view changes before the receipt is printed, the batch
-  commits without a fingerprint and the caller must pull again.
+  If the input view changes or the printer crashes during the receipt
+  check, the batch commits without a fingerprint and the caller must pull again.
   """
   def batch_check(ref, opts, original) do
     cond do
-      is_nil(opts[:bpml_view]) -> saved_check(ref, :row_only)
+      # Server-held editor and history views cannot extend a client fingerprint.
+      not is_binary(opts[:bpml_view]) -> saved_check(ref, :row_only)
       is_nil(opts[:if_rev]) -> saved_check(ref, :validate_only)
       true -> saved_check(ref, {:batch, original, opts[:bpml_view]})
     end
@@ -705,9 +704,13 @@ defmodule Barkpark.Content.Papers.BpmlView do
 
   defp saved_answer(_ref, _saved, :row_only), do: :ok
 
-  defp saved_answer(ref, saved, mode) when mode in [:return_view, :validate_only] do
-    case print(saved, saved.dataset) do
-      {:ok, _} when mode == :validate_only -> :ok
+  defp saved_answer(ref, saved, :return_view), do: answer(ref, print(saved, saved.dataset))
+
+  defp saved_answer(ref, saved, :validate_only) do
+    projection = of(saved, saved.dataset, [], :published)
+
+    case view_bytes(saved, projection, :bpml) do
+      {:ok, _} -> :ok
       result -> answer(ref, result)
     end
   end
@@ -740,12 +743,14 @@ defmodule Barkpark.Content.Papers.BpmlView do
     if block_view?(original, projection, view) do
       {:ok, :blocks}
     else
-      with {:ok, bpml} <- print_view(original, projection),
+      with {:ok, bpml} <- view_bytes(original, projection, :bpml),
            :ok <- WriteWall.same_view(hash(bpml), view) do
         {:ok, :bpml}
       end
     end
   end
+
+  defp answer(_ref, :no_anchor), do: :ok
 
   defp answer(ref, {:ok, bpml}) do
     send(self(), {ref, bpml})
