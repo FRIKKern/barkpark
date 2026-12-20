@@ -3,7 +3,7 @@ defmodule BarkparkWeb.BulldocsSourceContractTest do
 
   import Barkpark.TenancyFixtures
 
-  alias Barkpark.{Content, Sharing}
+  alias Barkpark.{Auth, Content, Tenancy}
 
   test "dataset-scoped canonical source returns identity, revision, and one source arm", %{
     conn: conn
@@ -47,6 +47,136 @@ defmodule BarkparkWeb.BulldocsSourceContractTest do
     assert response["title"] == paper.title
     assert response["source"] == %{"kind" => "blocks", "blocks" => blocks}
     refute Map.has_key?(response["source"], "html")
+  end
+
+  describe "scoped draft BPML for member editors" do
+    setup ctx do
+      # Use the default tenant so the flat reader can find the published
+      # sibling. Its draft 404 must come from the perspective restriction.
+      ws = Tenancy.get_default_workspace()
+      project = Tenancy.get_default_project()
+      scope = [workspace_id: ws.id, project_id: project.id]
+      slug = "bpml-source-#{System.unique_integer([:positive])}"
+      draft = "drafts." <> slug
+      raw = "source-member-#{System.unique_integer([:positive])}"
+      # Studio uses the member route. The plugin route requires an admin bearer.
+      permissions = if ctx[:ops_route] == :plugin, do: ~w(admin), else: ~w(read write publish)
+      {:ok, _} = Auth.create_token(raw, "source member", "production", permissions, ws.id)
+
+      body = %{"id" => "body", "type" => "paragraph", "text" => "Published text"}
+
+      attrs =
+        Barkpark.LabelFixtures.paper_attrs(%{
+          slug: slug,
+          blocks: [body],
+          workspace_id: ws.id,
+          project_id: project.id
+        })
+
+      {:ok, _} = Content.upsert_paper(attrs)
+
+      blocks = [
+        %{body | "text" => "Draft text"},
+        %{body | "id" => "extra", "text" => "Remove me"}
+      ]
+
+      {:ok, row} =
+        Content.upsert_document(
+          "paper",
+          %{
+            "doc_id" => draft,
+            "title" => "Draft title",
+            "status" => "draft",
+            "content" => %{"blocks" => blocks}
+          },
+          "production",
+          scope
+        )
+
+      %{
+        member: fn -> put_req_header(scoped_conn(), "authorization", "Bearer #{raw}") end,
+        base: "/w/#{ws.slug}/p/#{project.slug}",
+        scope: scope,
+        published: Content.get_paper(slug, "production", scope),
+        draft: draft,
+        draft_rev: row.content["rev"]
+      }
+    end
+
+    for perspective <- ~w(drafts raw), route <- [:scoped, :plugin] do
+      @tag ops_route: route
+      test "a scoped #{perspective} pull authorizes draft edits via #{route} ops", ctx do
+        path = "#{ctx.base}/papers/#{ctx.draft}/source"
+        query = %{"format" => "bpml", "perspective" => unquote(perspective)}
+        pull = get(ctx.member.(), path, query)
+        bpml = response(pull, 200)
+        assert bpml =~ "Draft text"
+        refute bpml =~ "Published text"
+        assert [view] = get_resp_header(pull, "x-bpml-view")
+        assert view == Content.Papers.BpmlView.hash(bpml)
+        assert [rev] = get_resp_header(pull, "x-paper-rev")
+        if_rev = String.to_integer(rev)
+        assert if_rev == ctx.draft_rev
+
+        replacement = %{"id" => "body", "type" => "paragraph", "text" => "Edited draft"}
+
+        ops = [
+          %{"op" => "replace-block", "id" => "body", "block" => replacement},
+          %{"op" => "remove-block", "id" => "extra"}
+        ]
+
+        {ops_path, count_key} =
+          case ctx.ops_route do
+            :scoped -> {"#{ctx.base}/v1/papers/#{ctx.draft}/ops", "opCount"}
+            :plugin -> {"/v1/plugins/bulldocs/papers/#{ctx.draft}/ops", "op_count"}
+          end
+
+        saved =
+          ctx.member.()
+          |> put_req_header("content-type", "application/json")
+          |> post(ops_path, %{
+            "ifRev" => if_rev,
+            "bpmlView" => view,
+            "ops" => ops
+          })
+          |> json_response(200)
+
+        assert %{"rev" => saved_rev, ^count_key => 2, "bpmlView" => next} = saved
+        assert saved_rev == ctx.draft_rev + 1
+
+        stored = Content.get_paper(ctx.draft, "production", ctx.scope)
+        assert stored.content["blocks"] == [replacement]
+
+        assert Content.get_paper(ctx.published.doc_id, "production", ctx.scope) == ctx.published
+        fresh = get(ctx.member.(), path, query)
+        assert response(fresh, 200) =~ "Edited draft"
+        assert [^next] = get_resp_header(fresh, "x-bpml-view")
+        assert get_resp_header(fresh, "x-paper-rev") == [to_string(saved_rev)]
+      end
+    end
+
+    for perspective <- ~w(drafts raw) do
+      test "anonymous scoped and flat Bearer reads hide the draft with perspective=#{perspective}",
+           ctx do
+        path = "/papers/#{ctx.draft}/source"
+        query = %{"format" => "bpml", "perspective" => unquote(perspective)}
+        published = "/papers/#{ctx.published.doc_id}/source"
+        assert response(get(ctx.member.(), published, query), 200) =~ "Published text"
+        assert response(get(scoped_conn(), ctx.base <> published, query), 200) =~ "Published text"
+
+        for denied <- [
+              get(scoped_conn(), ctx.base <> path, query),
+              get(scoped_conn(), path, query),
+              get(ctx.member.(), path, query)
+            ] do
+          body = response(denied, 404)
+          refute body =~ "Draft text"
+          refute body =~ ctx.draft
+          assert get_resp_header(denied, "x-bpml-view") == []
+          assert get_resp_header(denied, "x-paper-rev") == []
+        end
+      end
+    end
   end
 
   test "perspective selects published, draft-overlay, and exact raw sources while read shares stay pinned",
