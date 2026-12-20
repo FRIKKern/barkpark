@@ -1126,7 +1126,7 @@ defmodule BarkparkWeb.QueryController do
           PaperJsonView.eligible?(conn, doc, schema, caller_context)
 
       reader = if bpml?, do: CallerContext.anonymous(), else: caller_context
-      base_rendered = Envelope.render(doc, schema, reader, perspective)
+      base_rendered = Envelope.render(doc, schema, reader, perspective, paper_view: true)
 
       # Captured BETWEEN Expand.expand/4 and project_fields/maybe_resolve_tasks
       # (task-0e0cb2167c6fcdea) — `source_map` needs the post-expand,

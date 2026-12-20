@@ -144,11 +144,14 @@ defmodule Barkpark.Content.Envelope do
 
     owner_id = doc_owner_id(doc)
 
-    rendered =
+    visible =
       user_fields
       |> Map.merge(system_keys(doc))
       |> redact_by_field_visibility(schema, caller_context, owner_id)
-      |> BoundValues.redact(
+
+    rendered =
+      BoundValues.redact(
+        visible,
         doc,
         caller_context,
         bound_field_redactor(schema, caller_context, owner_id),
@@ -156,11 +159,43 @@ defmodule Barkpark.Content.Envelope do
         opts
       )
 
-    if doc.type == "paper" and not is_list(user_fields["blocks"]) do
-      promote_paper_blocks(rendered, schema, caller_context, owner_id)
-    else
-      rendered
+    cond do
+      doc.type != "paper" ->
+        rendered
+
+      is_list(content["blocks"]) ->
+        # BoundValues has already rebuilt copies of hidden bindings. A field
+        # hidden by the block schema also needs to disappear from every copy.
+        paper_fields(rendered, doc.doc_id, content["blocks"] !== visible["blocks"])
+
+      true ->
+        promoted = promote_paper_blocks(rendered, schema, caller_context, owner_id)
+
+        # A legacy body is itself the source. Readers that use the promoted
+        # blocks must also apply the destination policy to the original body.
+        if opts[:paper_view] do
+          stored = Projection.read_blocks(content)
+          paper_fields(promoted, doc.doc_id, is_list(stored) and stored !== promoted["blocks"])
+        else
+          promoted
+        end
     end
+  end
+
+  # A column title can be a copy of a heading. Comparing the column to a
+  # hidden heading would reveal whether they match. Derive the fallback
+  # from visible blocks alone, and never add back a private title.
+  defp paper_fields(rendered, slug, true) do
+    title = Content.Papers.BlockOps.heading_title(rendered["blocks"]) || slug
+
+    rendered
+    |> Map.drop(~w(body body_html body_html_sv preview))
+    |> Map.replace("title", title)
+  end
+
+  defp paper_fields(rendered, _slug, false) do
+    # Preview title and image alt can both copy a private title.
+    if Map.has_key?(rendered, "title"), do: rendered, else: Map.delete(rendered, "preview")
   end
 
   @doc """

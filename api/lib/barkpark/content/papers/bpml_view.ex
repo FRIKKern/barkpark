@@ -71,6 +71,7 @@ defmodule Barkpark.Content.Papers.BpmlView do
   end
 
   defp of_schema(paper, schema, dataset, scope, perspective, opts \\ []) do
+    opts = Keyword.put(opts, :paper_view, true)
     rendered = Envelope.render(paper, schema, CallerContext.anonymous(), :published, opts)
 
     case projected_view(paper, rendered, dataset, perspective) do
@@ -179,12 +180,8 @@ defmodule Barkpark.Content.Papers.BpmlView do
     with {:ok, rev} <- Content.Papers.op_rev(paper),
          true <- rendered["rev"] === paper.content["rev"],
          {:blocks, blocks, fields} <- projected_view(paper, rendered, paper.dataset, perspective),
-         title = title(paper, blocks, fields),
          {:ok, bytes} <- view_bytes(paper, {:blocks, blocks, fields}, mode) do
-      result =
-        rendered
-        |> Map.merge(%{"blocks" => blocks, "rev" => rev})
-        |> Map.replace("title", title)
+      result = Map.merge(rendered, %{"blocks" => blocks, "rev" => rev})
 
       {:ok, result, hash(bytes)}
     else
@@ -201,7 +198,7 @@ defmodule Barkpark.Content.Papers.BpmlView do
     identity =
       {paper.workspace_id, paper.project_id, paper.dataset, paper.doc_id, paper.content["rev"]}
 
-    data = {:paper_blocks_v1, identity, title(paper, blocks, fields), labels, blocks}
+    data = {:paper_blocks_v1, identity, fields["title"], labels, blocks}
     {:ok, :erlang.term_to_binary(data, [:deterministic])}
   end
 
@@ -631,7 +628,15 @@ defmodule Barkpark.Content.Papers.BpmlView do
          end,
          before = project.(original),
          {:ok, mode} <- verified_mode(original, before, view) do
-      answer(ref, view_bytes(saved, project.(saved), mode))
+      case {mode, project.(saved), saved.content["blocks"]} do
+        # A verified native removal can leave an empty canvas with a private
+        # title. Save the removal without issuing a proof no read could get.
+        {:blocks, {:error, :semantic_empty}, []} ->
+          :ok
+
+        {_, projected, _} ->
+          answer(ref, view_bytes(saved, projected, mode))
+      end
     else
       _ -> :ok
     end
@@ -714,24 +719,6 @@ defmodule Barkpark.Content.Papers.BpmlView do
       hint: "nothing was written; bp paper pull answers the same until the Paper changes"
     }
   end
-
-  @doc """
-  A redacted title stays absent. A visible column title derived from the
-  first heading must follow the shown heading, since its text can itself
-  be private. Independent titles come from the rendered envelope.
-  """
-  @spec title(Document.t(), [map()], map()) :: String.t() | nil
-  def title(%Document{} = paper, blocks, %{"title" => shown}) do
-    raw = paper.content || %{}
-
-    if shown != raw["title"] and shown == heading_or_slug(raw["blocks"], paper.doc_id),
-      do: heading_or_slug(blocks, paper.doc_id),
-      else: shown
-  end
-
-  def title(%Document{}, _blocks, _fields), do: nil
-
-  defp heading_or_slug(blocks, slug), do: Content.Papers.BlockOps.heading_title(blocks) || slug
 
   # The task-block scope carries the caller's OWN perspective, resolved by
   # `BarkparkWeb.AnonPerspective`, the single owner of "who may see drafts". A

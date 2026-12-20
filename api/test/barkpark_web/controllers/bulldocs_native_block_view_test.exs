@@ -2,6 +2,7 @@ defmodule BarkparkWeb.BulldocsNativeBlockViewTest do
   use BarkparkWeb.ConnCase, async: false
 
   alias Barkpark.{Auth, Content, LabelFixtures, Repo, Tenancy}
+  alias Barkpark.PortableDoc.{Projection, Render}
 
   setup do
     ws = Tenancy.get_default_workspace()
@@ -54,23 +55,31 @@ defmodule BarkparkWeb.BulldocsNativeBlockViewTest do
   }
   @heading %{"id" => "h", "type" => "heading", "level" => 2, "text" => "Original"}
 
-  # Whole-paper creation rejects a hollow body. Reproduce an existing canvas
-  # skeleton without leaving the previous body's cached HTML behind.
+  # Whole-paper creation rejects a hollow body. Keep the normal projections
+  # and current HTML stamp when seeding an existing canvas skeleton.
   defp hollow(ctx, blocks) do
     {:ok, paper} = create(ctx, [@heading, @image])
+    project(paper, blocks, paper.title)
+  end
 
+  defp project(paper, blocks, title) do
     content =
       paper.content
       |> Map.put("blocks", blocks)
-      |> Map.drop(~w(body body_html body_html_sv preview))
+      |> Projection.project(blocks, %{style: :article, preview: %{doc_type: "paper"}})
+      |> Map.put("body_html", Render.render_blocks(blocks, %{style: :article}))
+      |> Map.put("body_html_sv", Render.body_html_render_version())
 
-    paper |> Ecto.Changeset.change(content: content) |> Repo.update!()
+    paper |> Ecto.Changeset.change(content: content, title: title) |> Repo.update!()
   end
 
   test "a title-only read proves a heading rename and its next receipt", ctx do
     hollow(ctx, [@heading])
     {doc, view} = read(ctx)
     assert doc["blocks"] == [@heading]
+    assert doc["body"]["blocks"] == [@heading]
+    assert doc["body_html"] == doc["body"]["html"]
+    assert doc["body_html"] =~ "Original"
     renamed = %{@heading | "text" => "Renamed"}
     receipt = batch(ctx, doc["rev"], view, replace(renamed)) |> json_response(200)
     {latest, proof} = read(ctx)
@@ -86,9 +95,7 @@ defmodule BarkparkWeb.BulldocsNativeBlockViewTest do
     {doc, view} = read(ctx)
     changed = %{@heading | "level" => 1}
 
-    paper
-    |> Ecto.Changeset.change(content: Map.put(paper.content, "blocks", [changed]))
-    |> Repo.update!()
+    project(paper, [changed], paper.title)
 
     {latest, proof} = read(ctx)
     assert latest["rev"] == doc["rev"]
@@ -131,7 +138,7 @@ defmodule BarkparkWeb.BulldocsNativeBlockViewTest do
     assert batch(ctx, paper.content["rev"], view, op).status == 200
   end
 
-  defp private_title_schema(ctx, hide_text) do
+  defp visibility_schema(ctx, hide_title, hide_text) do
     text = %{"name" => "text", "type" => "string", "private" => hide_text}
 
     schema = %{
@@ -139,7 +146,7 @@ defmodule BarkparkWeb.BulldocsNativeBlockViewTest do
       "title" => "Papers",
       "visibility" => "public",
       "fields" => [
-        %{"name" => "title", "type" => "string", "private" => true},
+        %{"name" => "title", "type" => "string", "private" => hide_title},
         %{
           "name" => "blocks",
           "type" => "array",
@@ -153,7 +160,7 @@ defmodule BarkparkWeb.BulldocsNativeBlockViewTest do
 
   test "a private column title affects neither the visible heading nor its proof", ctx do
     paper = hollow(ctx, [@heading])
-    private_title_schema(ctx, false)
+    visibility_schema(ctx, true, false)
     path = "#{ctx.base}/papers/#{ctx.slug}/source?format=bpml"
 
     fingerprints =
@@ -183,28 +190,118 @@ defmodule BarkparkWeb.BulldocsNativeBlockViewTest do
     assert response(pull, 200) =~ ~s( title="Public column")
   end
 
+  test "hidden heading equality with the column cannot change the native proof", ctx do
+    paper = hollow(ctx, [@heading])
+    refute paper.content["title"]
+    visibility_schema(ctx, false, true)
+
+    [first, second] =
+      for text <- ["Alpha", "Beta"] do
+        project(paper, [%{@heading | "text" => text}], "Alpha")
+        {doc, proof} = read(ctx)
+        assert doc["blocks"] == [Map.delete(@heading, "text")]
+        {proof, Map.drop(doc, ["_updatedAt"])}
+      end
+
+    assert first == second
+  end
+
+  test "a proved read omits hidden heading copies even when BPML cannot print", ctx do
+    paper = hollow(ctx, [@heading])
+    assert paper.content["body"]["blocks"] == [@heading]
+    assert paper.content["body"]["html"] =~ "Original"
+    assert paper.content["body_html"] =~ "Original"
+    visibility_schema(ctx, false, true)
+
+    native = get(ctx.conn_for.(), ctx.path)
+    assert [_] = get_resp_header(native, "x-bpml-view")
+    assert json_response(native, 200)["result"]["title"] == ctx.slug
+
+    source = "#{ctx.base}/papers/#{ctx.slug}/source"
+
+    for response <- [
+          native,
+          get(ctx.conn_for.(), String.replace(ctx.path, "=blocks", "=true")),
+          get(ctx.conn_for.(), source <> "?format=bpml"),
+          get(ctx.conn_for.(), source <> "?format=json")
+        ] do
+      assert_absent(response, "Original")
+    end
+  end
+
+  test "a legacy body cannot bypass the promoted blocks policy", ctx do
+    paper = hollow(ctx, [@heading])
+    paper |> Ecto.Changeset.change(content: Map.delete(paper.content, "blocks")) |> Repo.update!()
+    visibility_schema(ctx, false, true)
+    {doc, _proof} = read(ctx)
+    assert doc["blocks"] == [Map.delete(@heading, "text")]
+    assert doc["title"] == ctx.slug
+    refute Jason.encode!(doc) =~ "Original"
+  end
+
+  test "shared and partial reads cannot recover a hidden heading from projections", ctx do
+    heading = Map.put(@heading, "role", "title")
+    paper = hollow(ctx, [heading])
+    assert paper.content["preview"]["title"] == "Original"
+    visibility_schema(ctx, false, true)
+    share_docs()
+
+    for path <- [
+          ctx.path,
+          String.replace(ctx.path, "&bpmlView=blocks", ""),
+          ctx.path <> "&fields=body,body_html,title,preview"
+        ] do
+      read = get(scoped_conn(), path)
+      assert read.status == 200
+      assert get_resp_header(read, "x-bpml-view") == []
+      assert get_resp_header(read, "x-paper-rev") == []
+      assert_absent(read, "Original")
+    end
+  end
+
+  test "removing the last visible heading with a private title gives no new proof", ctx do
+    hollow(ctx, [@heading])
+    visibility_schema(ctx, true, false)
+    {doc, view} = read(ctx)
+    op = %{"op" => "remove-block", "id" => "h"}
+    assert %{"bpmlView" => nil} = batch(ctx, doc["rev"], view, op) |> json_response(200)
+    latest = get(ctx.conn_for.(), ctx.path)
+    assert json_response(latest, 200)["result"]["blocks"] == []
+    assert get_resp_header(latest, "x-bpml-view") == []
+    assert get_resp_header(latest, "x-paper-rev") == []
+  end
+
   test "a hidden column title and hidden heading text leave no proof", ctx do
     paper = hollow(ctx, [@heading])
     paper |> Ecto.Changeset.change(title: "Private column") |> Repo.update!()
-    private_title_schema(ctx, true)
+    visibility_schema(ctx, true, true)
     pull = get(ctx.conn_for.(), "#{ctx.base}/papers/#{ctx.slug}/source?format=bpml")
     assert json_response(pull, 422)["error"]["code"] == "semantic_empty"
 
     for read <- [pull, get(ctx.conn_for.(), ctx.path)] do
-      refute read.resp_body =~ "Private column"
-      refute read.resp_body =~ "Original"
+      assert_absent(read, "Private column")
+      assert_absent(read, "Original")
       assert get_resp_header(read, "x-paper-rev") == []
       assert get_resp_header(read, "x-bpml-view") == []
     end
+  end
+
+  defp assert_absent(response, text) do
+    refute response.resp_body =~ text
+    refute Enum.any?(response.resp_headers, fn {_, value} -> value =~ text end)
+  end
+
+  defp share_docs do
+    ws = Tenancy.get_default_workspace()
+    project = Tenancy.get_default_project()
+    Barkpark.SharingFixtures.plant_shares!("#{ws.slug}/#{project.slug}/production:docs:read")
   end
 
   test "a hollow paper gives no proof to denied, anonymous, HEAD or partial reads", ctx do
     hollow(ctx, [@heading])
     denied = get(scoped_conn(), ctx.path)
     assert denied.status in [401, 403, 404]
-    ws = Tenancy.get_default_workspace()
-    project = Tenancy.get_default_project()
-    Barkpark.SharingFixtures.plant_shares!("#{ws.slug}/#{project.slug}/production:docs:read")
+    share_docs()
     shared = get(scoped_conn(), ctx.path)
     assert json_response(shared, 200)["result"]["blocks"] == [@heading]
     source = "#{ctx.base}/papers/#{ctx.slug}/source?format=bpml"
@@ -289,26 +386,7 @@ defmodule BarkparkWeb.BulldocsNativeBlockViewTest do
   test "native proof cannot edit hidden fields or survive a change in visibility", ctx do
     create(ctx, [@heading, @image])
 
-    visibility = fn private ->
-      text = %{"name" => "text", "type" => "string", "private" => private}
-
-      blocks = %{
-        "name" => "blocks",
-        "type" => "array",
-        "of" => [%{"type" => "object", "fields" => [text]}]
-      }
-
-      schema = %{
-        "name" => "paper",
-        "title" => "Papers",
-        "visibility" => "public",
-        "fields" => [blocks]
-      }
-
-      {:ok, _} = Content.upsert_schema(schema, "production", ctx.scope)
-    end
-
-    visibility.(true)
+    visibility_schema(ctx, false, true)
     {doc, proof} = read(ctx)
     refute hd(doc["blocks"])["text"]
     op = replace(%{@heading | "text" => "Changed"})
@@ -316,7 +394,7 @@ defmodule BarkparkWeb.BulldocsNativeBlockViewTest do
     assert json_response(batch(ctx, doc["rev"], proof, op), 422)["error"]["code"] ==
              "bpml_unshown"
 
-    visibility.(false)
+    visibility_schema(ctx, false, false)
     assert batch(ctx, doc["rev"], proof, op).status == 412
     assert hd(Content.get_paper(ctx.slug).content["blocks"]) == @heading
   end

@@ -80,9 +80,10 @@ defmodule BarkparkWeb.BulldocsSourceController do
         resolved =
           Content.Papers.resolve_tasks_in_blocks(blocks, task_scope(paper, perspective), dataset)
 
-        fields = Envelope.render(paper, schema, CallerContext.anonymous())
-        title = Content.Papers.BpmlView.title(paper, resolved, fields)
-        source_json(conn, paper, title, %{"kind" => "blocks", "blocks" => resolved})
+        fields =
+          Envelope.render(paper, schema, CallerContext.anonymous(), :published, paper_view: true)
+
+        source_json(conn, paper, fields["title"], %{"kind" => "blocks", "blocks" => resolved})
 
       {{:html, html}, schema} ->
         fields = Envelope.render(paper, schema, CallerContext.anonymous())

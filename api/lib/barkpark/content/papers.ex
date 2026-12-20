@@ -308,13 +308,22 @@ defmodule Barkpark.Content.Papers do
         {:error, :semantic_empty}
 
       true ->
-        case cache_provenance(paper, blocks, envelope["body_html"], dataset) do
+        # A redacted projection omits the HTML copy. Still check the stored
+        # cache for divergence without ever returning those bytes.
+        stored = Projection.read_blocks(paper.content || %{})
+
+        html =
+          if blocks !== stored and not Map.has_key?(envelope, "body_html"),
+            do: paper.content["body_html"],
+            else: envelope["body_html"]
+
+        case cache_provenance(paper, blocks, html, dataset) do
           {:coherent, rendered} ->
             {:blocks, blocks, rendered}
 
           {:stale, rendered} ->
             # A held managed instance serves the derived HTML without persisting it (C083).
-            if blocks == Projection.read_blocks(paper.content || %{}) do
+            if blocks == stored do
               Door.admit_or_skip(fn -> CacheRefresh.refresh(paper, blocks, dataset) end, :skipped)
             end
 
@@ -626,7 +635,7 @@ defmodule Barkpark.Content.Papers do
       when is_list(blocks) and is_map(fields) do
     %{
       "slug" => paper.doc_id,
-      "title" => Content.Papers.BpmlView.title(paper, blocks, fields),
+      "title" => fields["title"],
       "description" => Map.get(fields, "description"),
       "tags" => Map.get(fields, "tags", []),
       "blocks" => blocks
