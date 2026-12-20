@@ -23,4 +23,34 @@ defmodule Barkpark.Content.Papers.AnonymousView do
   end
 
   def render(_paper, _schema), do: {%{}, nil}
+
+  # The public LiveView already supplies the schema. Standalone published
+  # wikilink lookups need the same visibility rules.
+  def link_scope(dataset, opts) do
+    if opts[:published_only] do
+      Keyword.put_new_lazy(opts, :paper_schema, fn ->
+        case Barkpark.Content.Schema.get_schema_for_redaction("paper", dataset, opts) do
+          {:ok, schema} -> schema
+          :error -> nil
+        end
+      end)
+    else
+      opts
+    end
+  end
+
+  # Resolve title matches and pinned labels from the same public fields.
+  # Studio supplies no reader schema and keeps its authoring palette.
+  def link_targets(rows, opts) do
+    case Keyword.fetch(opts, :paper_schema) do
+      {:ok, schema} ->
+        Enum.map(rows, fn row ->
+          {content, title} = render(row, schema)
+          %{row | title: title, content: content}
+        end)
+
+      :error ->
+        rows
+    end
+  end
 end

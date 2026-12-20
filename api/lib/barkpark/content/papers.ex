@@ -814,8 +814,17 @@ defmodule Barkpark.Content.Papers do
       end)
       |> Enum.uniq()
 
+    paper_opts = AnonymousView.link_scope(dataset, opts)
+
     paper_rows =
-      Content.resolve_docs_by_titles_or_aliases(targets, pinned_all, @paper_type, dataset, opts)
+      Content.resolve_docs_by_titles_or_aliases(
+        targets,
+        pinned_all,
+        @paper_type,
+        dataset,
+        paper_opts
+      )
+      |> AnonymousView.link_targets(paper_opts)
 
     # The task fallback query runs ONLY for what papers left unresolved — the
     # common all-paper page keeps its historical single-query cost.
@@ -995,7 +1004,7 @@ defmodule Barkpark.Content.Papers do
 
         {paper.doc_id,
          %{
-           title: paper.title,
+           title: content["title"],
            description: Map.get(content, "description"),
            event_type: Map.get(content, "event_type"),
            rev: Map.get(content, "rev") || paper.rev,
@@ -1007,7 +1016,7 @@ defmodule Barkpark.Content.Papers do
     end
   end
 
-  # Where a paper-links card reads `description` / `event_type` from.
+  # Where a paper-links card reads its title, description and event type.
   #
   # `:paper_schema` in opts (the public reader, task-e5c77251c2de9c81): off the
   # linked paper rendered by `Envelope.render/3` as the ANONYMOUS caller under
@@ -1022,7 +1031,7 @@ defmodule Barkpark.Content.Papers do
         fn paper -> Envelope.render(paper, schema, CallerContext.anonymous()) end
 
       :error ->
-        fn paper -> paper.content || %{} end
+        fn paper -> Map.put(paper.content || %{}, "title", paper.title) end
     end
   end
 

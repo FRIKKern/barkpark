@@ -1299,18 +1299,14 @@ defmodule BarkparkWeb.BulldocsLive do
       scope = [
         workspace_id: workspace_id,
         project_id: paper && paper.project_id,
-        published_only: true
+        published_only: true,
+        paper_schema: paper_schema
       ]
 
       %{
         wikilinks: Content.resolve_wikilinks_in_blocks(blocks, dataset, scope),
         values: Content.resolve_values_in_blocks(blocks, dataset, scope),
-        paper_links:
-          resolve_paper_link_details(
-            blocks,
-            dataset,
-            Keyword.put(scope, :paper_schema, paper_schema)
-          ),
+        paper_links: resolve_paper_link_details(blocks, dataset, scope),
         # Linked master instances (task-59f078a2fd248698): resolved per page
         # load inside the paper's own tenant, PUBLISHED master rows only (the
         # same D5 gate as the rest of this map); a paper with no instance

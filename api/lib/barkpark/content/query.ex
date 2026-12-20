@@ -18,6 +18,7 @@ defmodule Barkpark.Content.Query do
 
   import Ecto.Query
   alias Barkpark.Repo
+  alias Barkpark.Content.Papers.ReaderTitle
   alias Barkpark.Content.{BoundBodyQuery, Document, DraftId, Schema, TagDocsPage, Today}
   alias Barkpark.Content.Query.{BodyLinks, DraftShadow, Order, ReferenceHop, StructuralReferences}
 
@@ -135,7 +136,7 @@ defmodule Barkpark.Content.Query do
     opts = Today.prepare_read(opts)
     offset = opts |> Keyword.get(:offset, 0) |> max(0) |> min(@max_offset)
 
-    order = ReferenceHop.list_order(type, dataset, opts)
+    order = ReferenceHop.list_order(type, dataset, opts) |> ReaderTitle.order(type, dataset, opts)
 
     keys = Keyword.get(opts, :content_keys)
 
@@ -609,6 +610,7 @@ defmodule Barkpark.Content.Query do
     keys = Enum.map(specs, &elem(&1, 0))
 
     content = BoundBodyQuery.masked_content(type, dataset, opts, keys)
+    title = ReaderTitle.column(type, dataset, opts, keys)
 
     facet_content =
       dynamic(
@@ -616,9 +618,9 @@ defmodule Barkpark.Content.Query do
         fragment(
           "(SELECT coalesce(jsonb_object_agg(k, s.c -> k) FILTER (WHERE jsonb_exists(s.c, k)), '{}'::jsonb) FROM (SELECT ? #> '{}' AS c OFFSET 0) AS s, unnest(?::text[]) AS k) || jsonb_strip_nulls(jsonb_build_object('title', CASE WHEN 'title' = ANY(?) THEN ? END, 'status', CASE WHEN 'status' = ANY(?) THEN ? END))",
           ^content,
-          type(^Enum.uniq(keys), {:array, :string}),
+          type(^(Enum.uniq(keys) -- ["title"]), {:array, :string}),
           type(^keys, {:array, :string}),
-          d.title,
+          ^title,
           type(^keys, {:array, :string}),
           d.status
         )
@@ -781,7 +783,7 @@ defmodule Barkpark.Content.Query do
   # DISTINCT ON (key) and prepend the same key, with the same parameter, to the
   # ORDER BY, so the first row of each group by `order` is the one kept.
   defp collapsed_query(type, dataset, opts, field) do
-    order = ReferenceHop.list_order(type, dataset, opts)
+    order = ReferenceHop.list_order(type, dataset, opts) |> ReaderTitle.order(type, dataset, opts)
 
     content =
       BoundBodyQuery.masked_content(type, dataset, opts, BoundBodyQuery.order_fields(order))
@@ -834,7 +836,7 @@ defmodule Barkpark.Content.Query do
       fragment(
         "coalesce('value:' || CASE ? WHEN 'title' THEN ? WHEN 'status' THEN ? ELSE ? ->> ? END, 'id:' || ?::text)",
         ^field,
-        d.title,
+        ^ReaderTitle.column(type, dataset, opts, [field]),
         d.status,
         ^content,
         ^field,
@@ -1642,10 +1644,11 @@ defmodule Barkpark.Content.Query do
 
   defp merge_sort_fields({order, _content}) do
     if order |> List.wrap() |> Enum.any?(&content_order?/1),
-      do: [:content, :owner_id | @merge_sort_base],
+      do: [:content, :type, :owner_id | @merge_sort_base],
       else: @merge_sort_base
   end
 
+  defp content_order?({:reader_title, _, _, _}), do: true
   defp content_order?({:field, field, _dir}), do: field not in ["title", "status"]
   defp content_order?({:field, field, _dir, _collation}), do: field not in ["title", "status"]
   defp content_order?(_), do: false
@@ -2008,6 +2011,7 @@ defmodule Barkpark.Content.Query do
 
     query =
       query
+      |> ReaderTitle.filter(map, type, dataset, opts)
       |> BoundBodyQuery.scope(type, dataset, Keyword.put(opts, :filter_map, map))
       |> apply_or_groups(groups, type, dataset, opts)
       |> ReferenceHop.filter(hops, type, dataset, opts, &apply_filter_map/5)
@@ -3767,18 +3771,33 @@ defmodule Barkpark.Content.Query do
       project_id = Keyword.get(opts, :project_id)
       lowered = Enum.map(targets, &String.downcase/1)
 
+      # A hidden column must not decide whether a guessed title resolves.
+      # Pins and aliases still fetch the row for its reader-visible label.
+      title =
+        if type == "paper" and Keyword.has_key?(opts, :paper_schema) do
+          opts[:paper_schema]
+          |> ReaderTitle.policy_for(Barkpark.Content.CallerContext.anonymous())
+          |> ReaderTitle.column()
+        else
+          ReaderTitle.column(:open)
+        end
+
+      by_title = dynamic([d], fragment("lower(?) = ANY(?::text[])", ^title, ^lowered))
+
       Document
       |> where([d], d.type == ^type)
       |> where(
-        [d],
-        fragment("lower(?) = ANY(?::text[])", d.title, ^lowered) or
-          fragment(
-            "CASE WHEN jsonb_typeof(?->'aliases') = 'array' THEN EXISTS (SELECT 1 FROM jsonb_array_elements_text(?->'aliases') AS a(x) WHERE a.x = ANY(?::text[])) ELSE false END",
-            d.content,
-            d.content,
-            ^targets
-          ) or
-          d.doc_id in ^doc_ids
+        ^dynamic(
+          [d],
+          ^by_title or
+            fragment(
+              "CASE WHEN jsonb_typeof(?->'aliases') = 'array' THEN EXISTS (SELECT 1 FROM jsonb_array_elements_text(?->'aliases') AS a(x) WHERE a.x = ANY(?::text[])) ELSE false END",
+              d.content,
+              d.content,
+              ^targets
+            ) or
+            d.doc_id in ^doc_ids
+        )
       )
       |> scope_to_dataset(dataset, opts)
       |> scope_to_workspace_or_global(workspace_id, project_id)
