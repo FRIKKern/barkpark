@@ -63,6 +63,7 @@ function check(name, fn) {
 
 async function mount(strings) {
   const host = document.createElement("div");
+  host.setAttribute("data-paper-packs", JSON.stringify(["schema-fields", "sheets"]));
   if (strings) host.setAttribute("data-strings", JSON.stringify(strings));
   const canvas = document.createElement("bp-paper-canvas");
   canvas.blocks = JSON.parse(JSON.stringify(BLOCKS));

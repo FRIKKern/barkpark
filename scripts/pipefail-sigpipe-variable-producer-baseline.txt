@@ -194,4 +194,20 @@
 #   date       2026-12-18
 #   tree       origin/main 6659ddbf6f61cf51804296a71fe1a9da6213bf9b plus this change (0 commits behind)
 #
-74
+#
+# ── RE-MEASURED 2026-12-20 (R24, #37296) — 74 → 75 ─────────────────────────
+# Tree bb134a6aa65149346cd12b078eb879fefb8ee0eb
+#     bash scripts/pipefail-sigpipe-scan.sh --only-shape variable-producer --count-only
+#     -> pipefail-sigpipe-scan: 75 finding(s) — high 5 · medium 70 · low 0 — over 557 file(s)
+#
+# Inheriting pipefail and errexit in sourced modules restores coverage.
+# The one extra variable producer formats an error in scripts/lib/check-runs.sh
+# before returning 2. It introduces no new risk to the verdict.
+#
+# #37222 lowered the high limit without removing the 38 required-checks
+# pipelines (37 failure messages and one explicitly handled status). Those
+# 38 and the diagnostics in check-runs.sh and pds-live-lib.sh bring high to
+# 47 + 38 + 2 = 87. Only check-runs.sh also counts here, giving 74 + 1 = 75.
+# See https://github.com/FRIKKern/barkpark/pull/37296 for the reconciliation.
+# Both limits may only fall from here.
+75

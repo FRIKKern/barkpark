@@ -43,10 +43,9 @@ defmodule BarkparkWeb.BulldocsSourceController do
         send_resp(conn, 404, "not found")
 
       paper when format in ["bpml", "carried"] ->
-        # The working copy: the reader's view (`Papers.BpmlView`), which the
-        # push and create answers print and refuse alike. `carried` reads the
-        # same view and names its carried items instead of printing it.
-        view = Content.Papers.BpmlView.of(paper, dataset, scope, perspective)
+        # Perspective selects the paper above. Working copies and their
+        # carried items must resolve tasks as the write check does.
+        view = Content.Papers.BpmlView.of(paper, dataset, scope, :published)
         bpml_source(conn, paper, view, format)
 
       paper ->

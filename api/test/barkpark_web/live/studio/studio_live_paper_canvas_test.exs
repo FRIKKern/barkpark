@@ -436,8 +436,10 @@ defmodule BarkparkWeb.Studio.StudioLivePaperCanvasTest do
         render_component(&PaperEditor.paper_block_editor/1, base ++ [canvas_eligible: true])
 
       refute not_eligible =~ ~s(<bp-paper-canvas)
+      refute not_eligible =~ "data-paper-packs"
       assert not_eligible =~ ~s(id="paper-ed-h-1")
       assert eligible =~ ~s(<bp-paper-canvas)
+      assert eligible =~ ~s(data-paper-packs="[]")
     end
 
     test "the data-expected-fields carrier stays OUTSIDE every phx-update=ignore wrapper",

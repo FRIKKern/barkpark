@@ -435,6 +435,7 @@ export function buildCommandRegistry(editor, opts) {
 
   // INSERT — one per canvas-insertable type; run() reuses the slash insert seam.
   for (const type of INSERT_ORDER) {
+    if (opts?.allowInsert && !opts.declaredObjects?.has(type) && !opts.allowInsert(type)) continue;
     const meta = INSERT_META[type];
     if (!meta) continue;
     cmds.push({
@@ -499,6 +500,7 @@ export function buildCommandRegistry(editor, opts) {
   // one-command-per-compound (both count-pinned in the smoke), and a preset is
   // neither a typed single-node insert nor a single pre-composed block.
   for (const p of CANVAS_SECTION_PRESETS) {
+    if (opts?.allowInsert && !opts.allowInsert(p.kind)) continue;
     cmds.push({
       id: `preset-${p.kind}`,
       label: tr("Insert %{block}", { block: tr(p.label) }),

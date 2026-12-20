@@ -1157,9 +1157,10 @@ defmodule BarkparkWeb.QueryController do
       sync_tags = doc_tags(dataset, [doc.doc_id | ref_ids])
       source_map = maybe_source_map(conn, params, doc, base_rendered, expanded)
 
+      # A draft paper still needs the write check's published task view.
       {conn, rendered} =
         if bpml?,
-          do: PaperJsonView.attach(conn, doc, rendered, perspective),
+          do: PaperJsonView.attach(conn, doc, rendered, :published),
           else: {conn, rendered}
 
       respond(
