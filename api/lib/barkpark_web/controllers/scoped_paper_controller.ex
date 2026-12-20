@@ -43,13 +43,9 @@ defmodule BarkparkWeb.ScopedPaperController do
       # reads `:preview` + `:page_title` (kept in sync with BulldocsLive even
       # though this dead-render controller is currently retired from routing —
       # see the backlinks note below).
-      preview =
-        BarkparkWeb.ShareMeta.manifest(
-          paper.content || %{},
-          "/papers/#{slug}",
-          "paper",
-          paper.title
-        )
+      schema = Content.Papers.reader_schema(paper, "paper", @dataset, scope_opts(conn))
+      {content, title} = Content.Papers.anonymous_view(paper, schema)
+      preview = BarkparkWeb.ShareMeta.manifest(content, "/papers/#{slug}", "paper", title)
 
       conn
       |> put_root_layout(html: {BarkparkWeb.Layouts, :bulldocs})

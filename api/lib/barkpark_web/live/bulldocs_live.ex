@@ -214,8 +214,8 @@ defmodule BarkparkWeb.BulldocsLive do
     # Built from the paper as the ANONYMOUS caller sees it (task-11acb383532d6169):
     # the body's own schema, so a private description / excerpt / tag never
     # reaches the head. The goal rail below keys off the same view.
-    anonymous_content = Content.Papers.anonymous_content(paper, paper_schema)
-    preview = paper_preview(paper, anonymous_content, slug, socket.assigns)
+    {anonymous_content, title} = Content.Papers.anonymous_view(paper, paper_schema)
+    preview = paper_preview(title, anonymous_content, slug, socket.assigns)
 
     socket =
       socket
@@ -1167,9 +1167,8 @@ defmodule BarkparkWeb.BulldocsLive do
   # canonical url is the RELATIVE `/papers/:slug` (ShareMeta absolutizes it at
   # emission, D3). A missing paper still yields a valid degraded manifest, so
   # the not-found reader unfurls as a branded default card rather than blank.
-  # From the anonymous content (`Papers.anonymous_content/2`), never raw
-  # content; the row title stays the last title fallback, as before.
-  defp paper_preview(paper, anonymous_content, slug, assigns),
+  # The fallback title must have passed the same visibility checks as the card.
+  defp paper_preview(title, anonymous_content, slug, assigns),
     do:
       BarkparkWeb.ShareMeta.manifest(
         anonymous_content,
@@ -1179,7 +1178,7 @@ defmodule BarkparkWeb.BulldocsLive do
           slug
         ),
         "paper",
-        Map.get(paper, :title)
+        title
       )
 
   defp source_blocks({:blocks, blocks}), do: blocks
