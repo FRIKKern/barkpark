@@ -11,7 +11,8 @@ PortableDoc; only Mermaid diagrams use a WebView.
 
 The app is a member of the root pnpm workspace and uses the built `dist/` of
 `@barkpark/core` and `@barkpark/react`, so build both first, core before react.
-CI uses Node 22 and pnpm 9. From the repo root:
+CI uses Node 22 and pnpm 9; pnpm 12 ignores the `pnpm.overrides` in the root
+`package.json`. From the repo root:
 
 ```
 pnpm install
@@ -35,10 +36,10 @@ pnpm typecheck && pnpm lint && pnpm test
 
 Jest also reads files outside this folder, so a change there can break a suite here:
 
-- `internal/pdrender/testdata/`: chat frames, tool rows and block goldens
+- `internal/pdrender/`: `testdata/` (chat frames, tool rows, block goldens) and `sheet.go`
 - `api/test/support/fixtures/`: `pd-parity/`, `nested-list-carriers.json`, `chat_context_band_vocabulary.json`
-- `api/priv/portable_doc/`: conformance rules, render shapes and goldens
-- `js/packages/react/src/`: the block registry
+- `api/priv/portable_doc/` and `api/priv/portable_doc_app_packs/`: conformance rules, render shapes and goldens
+- `js/packages/react/src/`: the block registry, the field and embed blocks and `blocks/sheet.ts`
 - `web/__tests__/fixtures/engine-errors.json`: Sheets error names
 - `design/status-manifest.json` and `tooling/webview-spike/assets/capstone.json`
 
@@ -57,5 +58,6 @@ in an Android release build:
 
 `.github/workflows/mobile.yml` runs typecheck, lint and jest when this folder,
 the root `pnpm-workspace.yaml`, the workflow itself or most of the files listed
-above change. It does not watch `chat_context_band_vocabulary.json`,
+above change. It does not watch `internal/pdrender/sheet.go`,
+`api/priv/portable_doc_app_packs/`, `chat_context_band_vocabulary.json`,
 `status-manifest.json` or `capstone.json`. It is not a required check.

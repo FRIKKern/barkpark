@@ -12,8 +12,8 @@ filter by city and category) and `/sted/[slug]` (one place with a small map).
 ## Run
 
 The app is its own pnpm workspace with its own lockfile, so install and run it
-from this folder. Use Node 22 or newer and pnpm 9, as CI does; pnpm 12 stops
-because it no longer reads the overrides in `package.json`.
+from this folder. Use Node 22 or newer and pnpm 9, as CI does; pnpm 12 ignores
+the `pnpm.overrides` in `package.json` that the lockfile was made with.
 
 ```
 cp .env.example .env.local   # then fill in BARKPARK_TOKEN
@@ -28,10 +28,10 @@ pnpm build   # next build
 Places are `place` documents in the Barkpark `hundesteder` workspace; the
 schema and seed data are in `templates/place-directory/`. `lib/places.ts` is
 the only file that reads them. It runs on the server only and caches responses
-for 300 seconds. It never throws: if the API fails, the page shows the places
-read so far, or an empty state. `lib/normalize.ts` turns raw documents into the
-`Place` shape and drops places without a usable coordinate (`geo` arrives as
-strings).
+for 300 seconds. It never throws: if the API fails, the lists show the places
+read so far, or an empty state, and a place that was not read gives a 404.
+`lib/normalize.ts` turns raw documents into the `Place` shape and drops places
+without a usable coordinate (`geo` arrives as strings).
 
 | Env var | Default | Notes |
 |---|---|---|
