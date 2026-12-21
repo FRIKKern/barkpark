@@ -59,19 +59,26 @@ const descendantReads = (sourceText) => {
   const reads = ownOrParentReads(results).parents;
   // The shared matches/closest scan collects attributes only. Include package
   // classes in the query itself and in selectors tested against its result.
+  // Consume an escape as a pair, or one non-backslash character other than
+  // the opening quote. The alternatives never compete, even across lines.
+  const literal = /\(\s*(["'`])((?:\\.|(?!\1)[^\\])*)\1/.source;
   const selectors = [
-    ...text.matchAll(/\.querySelector(?:All)?\(\s*(["'`])(.*?)\1/g),
-    ...results.matchAll(/\.parentElement\.(?:matches|closest)\(\s*(["'`])(.*?)\1/g),
+    ...text.matchAll(new RegExp(/\.querySelector(?:All)?/.source + literal, "gs")),
+    ...results.matchAll(new RegExp(/\.parentElement\.(?:matches|closest)/.source + literal, "gs")),
   ];
   for (const [, , selector] of selectors) {
-    for (const [, name] of selector.replace(/\[[^\]]*\]/g, "").matchAll(/\.(bp-[\w-]+)/g)) reads.add(name);
+    const outsideAttributes = selector.replace(/\[[^\]]*(?:\]|$)/g, " ");
+    for (const [, name] of outsideAttributes.matchAll(/\.(bp-[\w-]+)/g)) {
+      if (!/[-_]$/.test(name)) reads.add(name);
+    }
   }
   return reads;
 };
 
 // A class literal in a selector or contains() is evidence of a read. Only
 // collect literal class values from DOM writes and HTML start tags.
-const writtenClasses = (text) => {
+const writtenClasses = (sourceText) => {
+  const text = chained(sourceText);
   const values = [
     ...text.matchAll(/\.className\s*\+?=\s*(["'`])([^"'`]*)\1/g),
     ...text.matchAll(/\.setAttribute\(\s*["'`]class["'`]\s*,\s*(["'`])([^"'`]*)\1/g),
@@ -81,7 +88,7 @@ const writtenClasses = (text) => {
   for (const [, args] of text.matchAll(/\.classList\.add\(([^()]*)\)/g)) {
     values.push(...args.matchAll(/(?:^|,)\s*(["'`])([\w-]+)\1\s*(?=,|$)/g));
   }
-  return values.flatMap(([, , value]) => value.split(/\s+/));
+  return values.flatMap(([, , value]) => value.split(/\s+/)).filter(Boolean);
 };
 const surface = JSON.parse(read("host-profile/surface.json"));
 const undeclaredReads = (sourceText, reads = descendantReads(sourceText)) => {
@@ -212,17 +219,42 @@ check("every package attribute and class the source reads off a querySelector(â€
   const reads = descendantReads(js);
   const probe = descendantReads('this.querySelector(".x")?.hasAttribute("data-host-q6"); el.querySelectorAll("li")[0].dataset.hostQ7; root.querySelector(".y")?.matches("[*|data-ns-f]")');
   assert.ok(reads.has("text-dim") && ["data-host-q6", "data-host-q7", "data-ns-f"].every((name) => probe.has(name)), "the querySelector(â€¦) result read scan found nothing");
-  const classProbe = `
-    this.querySelector(".x")?.classList.contains("bp-undeclared-host");
-    root.querySelectorAll("li")[0]?.matches(".bp-undeclared-match[title='a.bp-value']");
-    el.querySelector(".bp-undeclared-selector");
+  const classProbe = [
+    'this.querySelector(".x")?.classList.contains("bp-undeclared-host");',
+    'root.querySelectorAll("li")[0]?.matches(".bp-undeclared-match[title=\'a.bp-value\']");',
+    'el.querySelector(".bp-undeclared-selector");',
+    'el.querySelectorAll(`ul >',
+    '  li.bp-undeclared-multiline`);',
+    String.raw`el.querySelector("li[title=\"a.bp-value\"].bp-undeclared-escaped");`,
+    'el.querySelector("li")?.closest(`section >',
+    '  div.bp-undeclared-closest`);',
+    String.raw`el.querySelector("li")?.matches('[title=\'a.bp-value\'].bp-undeclared-quoted');`,
+    'el.querySelector(`.bp-foo-${kind}, .bp-bar_${kind}`);',
+  ].join("\n");
+  assert.deepEqual(undeclaredReads(classProbe), [
+    "bp-undeclared-closest", "bp-undeclared-escaped", "bp-undeclared-host", "bp-undeclared-match",
+    "bp-undeclared-multiline", "bp-undeclared-quoted", "bp-undeclared-selector",
+  ]);
+
+  const writes = `
+    el.className = "bp-w1";
+    el.className += " bp-w2";
+    el.classList.add("a", "bp-w3");
+    el.classList.toggle("bp-w4", true);
+    el.setAttribute("class", "bp-w5");
+    <div class="bp-w6">
   `;
-  assert.deepEqual(undeclaredReads(classProbe), ["bp-undeclared-host", "bp-undeclared-match", "bp-undeclared-selector"]);
-  assert.deepEqual(undeclaredReads(`${classProbe}
-    el.className = "bp-undeclared-host";
-    el.classList.add("active", "bp-undeclared-match");
-    el.setAttribute("class", "bp-undeclared-selector");
-  `), []);
+  const classes = ["bp-w1", "bp-w2", "bp-w3", "bp-w4", "bp-w5", "bp-w6"];
+  assert.deepEqual(writtenClasses(writes).sort(), ["a", ...classes]);
+  assert.deepEqual(writtenClasses(`
+    el?.className = "bp-opt-name";
+    el?.classList.add("a", "bp-opt-add");
+    el?.classList?.toggle("bp-opt-toggle", true);
+    el?.setAttribute("class", "bp-opt-attr");
+  `).sort(), ["a", "bp-opt-add", "bp-opt-attr", "bp-opt-name", "bp-opt-toggle"]);
+  const selectors = `el.querySelector(".${classes.join(".")}");`;
+  assert.deepEqual(undeclaredReads(selectors), classes);
+  assert.deepEqual(undeclaredReads(selectors + writes), []);
   assert.deepEqual(undeclaredReads(js, reads), []);
 });
 
@@ -231,4 +263,4 @@ if (failures) {
   process.exit(1);
 }
 if (checks !== 23) throw new Error(`expected 23 package checks, ran ${checks}`);
-console.log("\nall 23 package contract truth checks (42 assertions) PASS");
+console.log("\nall 23 package contract truth checks (45 assertions) PASS");
