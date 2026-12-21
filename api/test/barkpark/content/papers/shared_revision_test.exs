@@ -41,6 +41,28 @@ defmodule Barkpark.Content.Papers.SharedRevisionTest do
     )
   end
 
+  test "the upsert fence reuses a draft snapshot stored under its published id" do
+    paper = seed()
+    draft = draft(paper)
+    draft = Repo.update!(Ecto.Changeset.change(draft, title: "Column rename"))
+    {:ok, prior} = Content.Broadcast.save_revision(draft, "paper", draft.dataset, "update")
+    assert prior.doc_id == paper.doc_id
+    scope = [workspace_id: draft.workspace_id, project_id: draft.project_id]
+    before = Content.list_revisions(paper.doc_id, "paper", draft.dataset, scope)
+    assert prior in before
+
+    assert :ok =
+             Content.Papers.BlockOps.RevisionFence.prepare_upsert(
+               draft,
+               draft.content,
+               paper.title,
+               %{},
+               []
+             )
+
+    assert Content.list_revisions(paper.doc_id, "paper", draft.dataset, scope) == before
+  end
+
   test "mutate invalidates the previous ops revision on fork and on update" do
     paper = seed()
     first = draft(paper)
@@ -96,7 +118,7 @@ defmodule Barkpark.Content.Papers.SharedRevisionTest do
     assert {:error, :precondition_failed} = edit(recreated, again.content["rev"])
   end
 
-  test "restoring a discarded draft keeps its empty block list and row-only title" do
+  test "restoring a discarded draft keeps empty blocks and leaves a row-only title in history" do
     paper = seed()
     first = draft(paper)
     attrs = %{"doc_id" => first.doc_id, "title" => first.title, "content" => %{"blocks" => []}}
@@ -111,7 +133,10 @@ defmodule Barkpark.Content.Papers.SharedRevisionTest do
     assert snapshot.content["blocks"] == []
     assert {:ok, _} = Content.discard_draft(paper.doc_id, "paper", "production")
     assert {:ok, restored} = Content.restore_revision(snapshot.id, "paper", "production")
-    assert restored.title == "New title"
+    assert snapshot.title == "New title"
+    assert restored.title == paper.doc_id
+    refute Jason.encode!(restored.content) =~ snapshot.title
+    assert Barkpark.Repo.reload!(snapshot).title == snapshot.title
     assert restored.content["blocks"] == []
     assert restored.content["body_html"] == ""
     assert restored.content["rev"] > empty.content["rev"]

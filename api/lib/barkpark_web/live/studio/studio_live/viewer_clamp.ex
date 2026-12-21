@@ -97,6 +97,28 @@ defmodule BarkparkWeb.Studio.StudioLive.ViewerClamp do
     viewer(socket, caps, memberships)
   end
 
+  @doc """
+  Paper history is read-only even for a writer. Only an admin seat can
+  inspect an unverified title. Include this decision in Desk's cache keys.
+  """
+  def revision_viewer(%{assigns: assigns} = socket, "paper") do
+    {caps, memberships} = Caps.derive_with_memberships(assigns)
+
+    unless caps.admin and Caps.write_capable?(assigns, caps),
+      do: context_from_memberships(socket, memberships)
+  end
+
+  def revision_viewer(socket, _type), do: viewer(socket)
+
+  @doc "Apply title provenance before projecting a stored or cached revision."
+  def revision_for_viewer(revision, _schema, nil), do: revision
+
+  def revision_for_viewer(revision, schema, %Content.CallerContext{} = viewer) do
+    revision
+    |> Content.Envelope.revision_source(viewer)
+    |> for_viewer(schema, viewer)
+  end
+
   @doc "Recheck the Desk viewer and update its cached capabilities from the same seat read."
   def recheck_desk_viewer(%{assigns: assigns} = socket, context) do
     {caps, memberships, publish?} = Caps.desk_viewer_seats(assigns)

@@ -121,7 +121,7 @@ defmodule BarkparkWeb.Studio.Desk.HistoryPanel do
   defp read(socket) do
     %{editing: {dataset, type, id}, editor_doc: doc} = socket.assigns
     schema = socket.assigns[:editor_schema]
-    viewer = ViewerClamp.viewer(socket)
+    viewer = ViewerClamp.revision_viewer(socket, type)
     key = {doc.doc_id, Map.get(doc, :updated_at), Map.get(doc, :rev), viewer}
 
     case socket.assigns[:desk_history] do
@@ -139,7 +139,7 @@ defmodule BarkparkWeb.Studio.Desk.HistoryPanel do
           # Each actor by name, as the REST history names them: a user's row
           # stores the id alone.
           |> Barkpark.Accounts.Privacy.redact_actor_labels()
-          |> Enum.map(&ViewerClamp.for_viewer(&1, schema, viewer))
+          |> Enum.map(&ViewerClamp.revision_for_viewer(&1, schema, viewer))
 
         Phoenix.Component.assign(socket, :desk_history, %{
           entries: timeline(revisions),
@@ -161,8 +161,11 @@ defmodule BarkparkWeb.Studio.Desk.HistoryPanel do
       ) do
     revisions =
       case history[:revisions] do
-        list when is_list(list) -> Enum.map(list, &ViewerClamp.for_viewer(&1, schema, viewer))
-        other -> other
+        list when is_list(list) ->
+          Enum.map(list, &ViewerClamp.revision_for_viewer(&1, schema, viewer))
+
+        other ->
+          other
       end
 
     entries =
@@ -189,8 +192,11 @@ defmodule BarkparkWeb.Studio.Desk.HistoryPanel do
   defp clamp_entry(%{} = entry, schema, viewer) do
     entry =
       case entry[:revision] do
-        %{} = rev -> Map.put(entry, :revision, ViewerClamp.for_viewer(rev, schema, viewer))
-        _ -> entry
+        %{} = rev ->
+          Map.put(entry, :revision, ViewerClamp.revision_for_viewer(rev, schema, viewer))
+
+        _ ->
+          entry
       end
 
     case entry[:children] do

@@ -534,9 +534,10 @@ defmodule Barkpark.Content.Revisions do
   @doc """
   Restore a document to a specific revision.
 
-  Restore the saved title and content to the `drafts.`-prefixed row. An
-  existing row keeps its current lifecycle. A new row starts with the
-  default draft lifecycle. Publishing remains a separate action.
+  Restore the saved content to the `drafts.`-prefixed row. Papers derive their
+  title from that snapshot, even for an admin restore. An existing row keeps
+  its current lifecycle. A new row starts as a draft. Publishing remains a
+  separate action.
 
   `opts` is forwarded to `Barkpark.Content.upsert_document/4` so callers can
   supply lifecycle-hook context (`:source`, `:user_id`).
@@ -560,6 +561,9 @@ defmodule Barkpark.Content.Revisions do
   """
   def restore_revision(revision_id, type, dataset, opts \\ []) do
     with {:ok, rev} <- restorable(revision_id, type, dataset, opts) do
+      # A writer can project the column into a preview or a seeded title block.
+      rev = Content.Envelope.revision_source(rev, :restore)
+
       attrs = %{
         "doc_id" => Content.draft_id(rev.doc_id),
         "title" => rev.title,
