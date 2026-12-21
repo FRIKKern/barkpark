@@ -49,7 +49,7 @@ defmodule BarkparkWeb.MutateAgilityPageTest do
     Map.put(ctx, :before, row(ctx))
   end
 
-  defp sections(bound) do
+  defp sections(bound, binding \\ @binding) do
     for {id, area} <- [{"intro", [1, 2, 5, 16]}, {"aside", [2, 14, 6, 25]}] do
       block = %{"type" => "paragraph", "id" => id, "tone" => "lead", "text" => "Local"}
       wide = %{"cols" => 24, "ref" => true, "places" => %{id => %{"area" => area}}}
@@ -63,7 +63,7 @@ defmodule BarkparkWeb.MutateAgilityPageTest do
           "frames" => %{"wide" => wide, "compact" => %{"cols" => 8}},
           "relations" => []
         },
-        "blocks" => [if(id in bound, do: Map.put(block, "binding", @binding), else: block)]
+        "blocks" => [if(id in bound, do: Map.put(block, "binding", binding), else: block)]
       }
     end
   end
@@ -252,6 +252,19 @@ defmodule BarkparkWeb.MutateAgilityPageTest do
           unquote(Macro.escape(binding))
         )
       )
+    end
+  end
+
+  test "a binding can omit its mode for a compatible declared field", ctx do
+    changes = %{bound() | "sections" => sections(["intro"], %{"field" => "ingress"})}
+    save(ctx, ctx.before.rev, changes, changes)
+  end
+
+  for type <- ~w(boolean number) do
+    test "rejects a mode-less binding to a #{type} field without leaving an orphan field", ctx do
+      field = %{@field | "type" => unquote(type)}
+      sections = sections(["intro"], %{"field" => "ingress"})
+      reject(ctx, %{"fields" => [field], "sections" => sections})
     end
   end
 

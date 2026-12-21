@@ -103,7 +103,9 @@ defmodule Barkpark.Content.AgilityPage do
     mode in ~w(rich text media link) and (is_nil(fields) or @modes[fields[name]] == mode)
   end
 
-  defp valid_mode?(_, _), do: true
+  defp valid_mode?(%{"field" => name}, fields) do
+    is_nil(fields) or not is_nil(@modes[fields[name]])
+  end
 
   # Same dotted paths as Agility's fieldPath.
   defp path?(name) when is_binary(name) do
