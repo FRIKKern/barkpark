@@ -74,6 +74,6 @@
     "test/support/fixtures/portable-doc-limits.json"
   ],
   "inputs_sha256": "c2b5fba7e2e0c794cfd7267c61d2a02f2e99d7820a4026c1aaeacc8af2f3c895",
-  "render_version": "422f94794277da6525ec7be8a0cf76f1f41d0dafba59a87c0e9c2a9127423554",
+  "render_version": "6f34fde58382b2290ddc61dcd0c5fd28ef42ee4d76b374d2942492a075f66480",
   "stylesheet_sha256": "c69495379132067d89088d86e9a94c56c6a3635b51cd931b50a98a813f2e48ff"
 }

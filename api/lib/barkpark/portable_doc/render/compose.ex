@@ -834,7 +834,7 @@ defmodule Barkpark.PortableDoc.Render.Compose do
 
     label =
       Map.get(b, "options", [])
-      |> Enum.find(fn opt -> Map.get(opt, "value") == value end)
+      |> Enum.find(fn opt -> is_map(opt) and Map.get(opt, "value") == value end)
       |> case do
         nil -> field_value_text(b)
         opt -> stringish(Map.get(opt, "label", Map.get(opt, "value", "")))
@@ -989,7 +989,11 @@ defmodule Barkpark.PortableDoc.Render.Compose do
           "kind" => "PdBox",
           "style" => %{"flexDirection" => "row"},
           "children" => [
-            %{"kind" => "PdText", "weight" => "bold", "children" => ["#{sub_label}: "]},
+            %{
+              "kind" => "PdText",
+              "weight" => "bold",
+              "children" => ["#{stringish(sub_label)}: "]
+            },
             %{"kind" => "PdText", "children" => [sub_value]}
           ]
         }
@@ -2796,7 +2800,7 @@ defmodule Barkpark.PortableDoc.Render.Compose do
   defp composite_scalar(v), do: to_string(v)
 
   # Read a value out of a possibly-stringy/atomy map by string key.
-  defp get_in_value(map, key) when is_map(map) do
+  defp get_in_value(map, key) when is_map(map) and not is_map(key) and not is_list(key) do
     Map.get(map, to_string(key), Map.get(map, key))
   end
 
