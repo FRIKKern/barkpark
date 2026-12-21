@@ -13,6 +13,7 @@ defmodule BarkparkWeb.EmailLinkAllOrNothingTest do
   use BarkparkWeb.ConnCase, async: false
 
   import Barkpark.AccountsFixtures
+  import Barkpark.TenancyFixtures
   import Barkpark.TotpTestHelper
   import Ecto.Query
 
@@ -79,7 +80,10 @@ defmodule BarkparkWeb.EmailLinkAllOrNothingTest do
     {:ok, session} = Accounts.create_user_session_token(user)
 
     {:ok, {api_token, _row}} =
-      Auth.create_personal_access_token("laptop", ["read"], owner_user_id: user.id)
+      Auth.create_personal_access_token("laptop", ["read"],
+        owner_user_id: user.id,
+        workspace_id: create_workspace!().id
+      )
 
     Repo.insert!(%WebauthnCredential{
       user_id: user.id,

@@ -51,7 +51,10 @@ defmodule BarkparkWeb.EmailLinkSignInTest do
     session = password_login(email, @password) |> json_response(201) |> Map.fetch!("token")
 
     {:ok, {api_token, _row}} =
-      Auth.create_personal_access_token("laptop", ["read"], owner_user_id: user.id)
+      Auth.create_personal_access_token("laptop", ["read"],
+        owner_user_id: user.id,
+        workspace_id: create_workspace!().id
+      )
 
     Repo.insert!(%WebauthnCredential{
       user_id: user.id,
