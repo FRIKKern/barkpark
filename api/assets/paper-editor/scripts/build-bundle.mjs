@@ -10,7 +10,9 @@ export async function buildBundle({ outfile = bundleOptions.outfile, dev = false
     outfile,
     logLevel,
     metafile: true,
-    ...(dev ? { sourcemap: true } : { minify: true }),
+    // Keep Markdown hard breaks and grammar whitespace inside escaped strings
+    // so a change to nearby minified code cannot introduce trailing blanks.
+    ...(dev ? { sourcemap: true } : { minify: true, supported: { "template-literal": false } }),
     define: { __BP_BUILD_SHA__: JSON.stringify(await buildSha()) },
   });
 }

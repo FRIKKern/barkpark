@@ -245,6 +245,8 @@ export function _maybeCalloutShorthand() {
   }
 
 export function _openSlash(query = "") {
+    const mode = this.getAttribute("slash-menu");
+    if (mode === "off") return;
     if (!this._slash) {
       this._slash = new SlashMenu({
         items: [],
@@ -266,7 +268,21 @@ export function _openSlash(query = "") {
     }
     // Anchor the popup to the live caret rectangle. open() handles both the first
     // open and a re-open with a new filter query (as the user types).
-    this._slash.open(this._caretRect(), query, this);
+    const present = mode === "host" ? (offer) => {
+      const editor = this._editor;
+      const { selection } = editor.state;
+      const closeOnMove = () => {
+        if (!selection.eq(editor.state.selection)) offer.dismiss();
+      };
+      editor.on("selectionUpdate", closeOnMove);
+      offer.signal.addEventListener("abort", () => editor.off("selectionUpdate", closeOnMove), { once: true });
+      const event = new CustomEvent("bp-canvas-slash-menu", {
+        detail: { ...offer, input: editor.view.dom, composing: () => editor.view.composing },
+        cancelable: true,
+      });
+      if (this.dispatchEvent(event)) offer.dismiss();
+    } : null;
+    this._slash.open(this._caretRect(), query, this, present);
   }
 
 export function _closeSlash() {

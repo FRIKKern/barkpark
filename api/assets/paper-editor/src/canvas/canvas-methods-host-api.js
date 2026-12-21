@@ -1,3 +1,6 @@
+import { lockedNodeId } from "./locks.js";
+import { moveTopLevel } from "./block-handle.js";
+import { tableAction } from "./table-node.js";
 import { resolveInput } from "./pending-resolution.js";
 import { markdownToBlocks } from "../markdown.js";
 import { CANVAS_SLASH_ITEMS, insertFilterFor } from "./canvas-menu-catalog.js";
@@ -199,6 +202,11 @@ export function run(command, args = {}) {
       case "toggleMark": return hcToggleMark(editor, a.mark, a.href, a.docId, a.target) === true;
       case "setBlockStyle": return hcSetBlockStyle(editor, a.style, this._toolbarVocabulary()) === true;
       case "toggleList": return hcToggleList(editor, a.kind) === true;
+      case "moveBlock": {
+        const before = editor.state.doc;
+        return moveTopLevel(editor, a.from, a.to) && editor.state.doc !== before;
+      }
+      case "table": return tableAction(editor, a.action, true);
       case "insertBlock": return this._insertToolbarBlock(a.type, a.attrs) === true;
       case "insertInline": return this._insertToolbarInline(a.type) === true;
       case "undo": return editor.commands.undo() === true;
@@ -233,6 +241,19 @@ export function can(command, args = {}) {
       case "toggleMark": return canToggleMark(editor, a.mark, a.href, vocab, a.docId);
       case "setBlockStyle": return canSetBlockStyle(editor, a.style, vocab);
       case "toggleList": return canToggleList(editor, a.kind, vocab);
+      case "moveBlock": {
+        const { from, to } = a;
+        const { doc } = editor.state;
+        if (from === to || !Number.isInteger(from) || !Number.isInteger(to)) return false;
+        const first = Math.min(from, to);
+        const last = Math.max(from, to);
+        if (first < 0 || last >= doc.childCount) return false;
+        for (let i = first; i <= last; i++) {
+          if (lockedNodeId(doc.child(i)) != null) return false;
+        }
+        return true;
+      }
+      case "table": return tableAction(editor, a.action, false);
       case "insertBlock": return !!this._toolbarInsertItem(a.type);
       case "insertInline": return this._canInsertInline(a.type, vocab);
       case "undo": return undoDepth(editor.state) > 0;

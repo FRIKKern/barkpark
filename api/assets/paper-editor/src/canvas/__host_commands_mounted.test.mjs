@@ -50,11 +50,11 @@ const BLOCKS = [
   { id: "l-1", type: "list", items: [{ id: "li-0", text: "one" }, { id: "li-1", text: "two" }] },
 ];
 
-async function mount({ vocabulary, editable } = {}) {
+async function mount({ vocabulary, editable, blocks = BLOCKS } = {}) {
   const canvas = document.createElement("bp-paper-canvas");
   if (vocabulary) canvas.setAttribute("data-vocabulary", JSON.stringify(vocabulary));
   if (editable === false) canvas.setAttribute("editable", "false");
-  canvas.blocks = JSON.parse(JSON.stringify(BLOCKS));
+  canvas.blocks = JSON.parse(JSON.stringify(blocks));
   const batches = [];
   const states = [];
   canvas.addEventListener("bp-canvas-ops", (event) => batches.push(event.detail.ops));
@@ -302,19 +302,68 @@ try {
   h.editor.commands.insertContent("#");
   assert.deepEqual(hist.at(-1), { kind: "step", count: 1, undo: 2, redo: 0 }, "a step after an undo is a step, not a redo");
 
+  const locked = await mount({ blocks: [BLOCKS[0], { ...BLOCKS[1], locked: true }, BLOCKS[2]] });
+  mounts.push(locked.canvas);
+  assert.equal(locked.canvas.can("moveBlock", { from: 0, to: 2 }), false, "a move cannot displace a lock");
+  assert.equal(locked.canvas.run("moveBlock", { from: 1, to: 2 }), false, "a locked block cannot move");
+
+  const menu = await mount();
+  mounts.push(menu.canvas);
+  const { canvas: host, editor: prose } = menu;
+  const offers = [];
+  host.addEventListener("bp-canvas-slash-menu", (event) => { event.preventDefault(); offers.push(event.detail); });
+  host.setAttribute("slash-menu", "host");
+  prose.chain().focus().setTextSelection(12).splitBlock().insertContent("/head").run();
+  assert.equal(offers.length, 1, "the host gets the typed slash query");
+  assert.equal(document.querySelector(".bp-slash-menu"), null);
+  const first = offers[0];
+  assert.equal(first.query, "head");
+  assert.equal(first.items[0].label, "Heading 1");
+  prose.commands.insertContent("ing 2");
+  assert.ok(first.signal.aborted);
+  first.items[0].choose();
+  assert.equal(prose.state.doc.child(1).textContent, "/heading 2", "a stale pick does nothing");
+  offers.at(-1).items[0].choose();
+  assert.equal(prose.state.doc.child(1).attrs.level, 2);
+  assert.ok(offers.at(-1).signal.aborted);
+  assert.equal(host.can("moveBlock", { from: 0, to: -1 }), false);
+  assert.equal(host.run("moveBlock", { from: 1, to: 0 }), true);
+  assert.equal(prose.state.doc.firstChild.attrs.level, 2);
+  assert.equal(host.can("table", { action: "addRow" }), false);
+  assert.equal(host.insertBlock("table"), true);
+  const table = () => {
+    let result;
+    prose.state.doc.forEach((node, pos) => {
+      if (node.type.name === "bpTable") result = { node, pos };
+    });
+    return result;
+  };
+  select(prose, table().pos + 3);
+  assert.equal(host.can("table", { action: "removeRow" }), false);
+  assert.equal(host.run("table", { action: "addRow" }), true);
+  assert.equal(table().node.childCount, 3);
+  assert.equal(host.run("table", { action: "addCol" }), true);
+  assert.equal(table().node.firstChild.childCount, 3);
+  assert.equal(host.run("table", { action: "removeCol" }), true);
+  assert.equal(host.run("table", { action: "removeRow" }), true);
+  assert.equal(table().node.childCount, 2);
+  assert.equal(table().node.firstChild.childCount, 2);
+  assert.equal(host.run("table", { action: "unknown" }), false);
+
   // ── read-only and unmounted: false ──────────────────────────────────────────
   const r = await mount({ editable: false });
   mounts.push(r.canvas);
   selectText(r.editor, "Hello");
   assert.equal(r.canvas.can("toggleMark", { mark: "strong" }), false, "read-only: cannot");
   assert.equal(r.canvas.toggleMark("strong"), false, "read-only: does nothing");
+  assert.equal(r.canvas.run("moveBlock", { from: 0, to: 1 }), false);
   assert.equal(r.canvas.can("undo"), false, "read-only: no undo");
   assert.equal(r.canvas.undo(), false, "read-only: undo does nothing");
   const loose = document.createElement("bp-paper-canvas");
   assert.equal(loose.toggleMark("strong"), false, "unmounted: false");
   assert.deepEqual(loose.state(), { marks: [], blockStyle: null, list: null, link: null, wikilink: null, selection: { empty: true, inBlockType: null } }, "unmounted: the empty state");
 
-  console.log("PASS host_commands: toggleMark, setBlockStyle, toggleList, insertBlock, run; can() honours the vocabulary; state() and bp-selection-change; undo/redo and bp-canvas-history");
+  console.log("PASS host_commands: toggleMark, setBlockStyle, toggleList, insertBlock, moveBlock, table, host slash choices, run; can() honours the vocabulary; state() and bp-selection-change; undo/redo and bp-canvas-history");
 } catch (error) {
   failed = true;
   throw error;

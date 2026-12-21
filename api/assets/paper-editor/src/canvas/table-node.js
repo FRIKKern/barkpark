@@ -407,6 +407,69 @@ function moveCell(editor, dir) {
 
 // ── the four nodes ───────────────────────────────────────────────────────────
 
+// A chrome button dispatches a PM transaction that REBUILDS the whole bpTable
+// content (keeping the grid rectangular), preserving bpId/bpType via cur.attrs.
+// Where the selection's ends sit in THIS table: visible row index + visible cell index, the
+// coordinates the merge / split transforms take (table-grid.js maps them onto the grid).
+const cellCoordsOf = ($p, tablePos) => {
+  const td = tableDepthInfo($p);
+  if (td === -1 || $p.before(td) !== tablePos) return null;
+  const ci = cellDepthInfo($p);
+  if (!ci) return null;
+  return { rowIndex: $p.index(td), cellIndex: $p.index(ci.depth - 1) };
+};
+
+export function tableAction(editor, name, apply) {
+  if (!["addRow", "removeRow", "addCol", "removeCol"].includes(name)) return false;
+  const { $from, $to } = editor.state.selection;
+  const depth = tableDepthInfo($from);
+  if (depth < 0 || !$from.sameParent($to)) return false;
+  const rows = extractRows($from.node(depth));
+  if (name === "removeRow" && bodyRowCount(rows) <= 1) return false;
+  if (name === "removeCol" && colCount(rows) <= 1) return false;
+  return !apply || transformTable(editor, $from.before(depth), name);
+}
+
+function transformTable(editor, pos, name, dir) {
+  const cur = editor.state.doc.nodeAt(pos);
+  if (!cur || cur.type.name !== "bpTable") return false;
+  const sel = editor.state.selection;
+  const ctx = { anchor: cellCoordsOf(sel.$anchor, pos), head: cellCoordsOf(sel.$head, pos) };
+  const before = editor.state.doc;
+  editor
+    .chain()
+    .focus()
+    .command(({ tr, dispatch }) => {
+      const rows = extractRows(cur);
+      const outcome = TRANSFORMS[name](rows, ctx, dir);
+      if (!rows.length) return false;
+      if ((name === "merge" || name === "split") && !outcome) return false;
+      const headCol = name === "toggleHeadCol" ? !cur.attrs.headCol : !!cur.attrs.headCol;
+      const newTable = editor.schema.nodes.bpTable.create(
+        { ...cur.attrs, headCol },
+        buildRowNodes(editor.schema, rows, headCol)
+      );
+      if (dispatch) {
+        tr.replaceWith(pos, pos + cur.nodeSize, newTable);
+        // A merge or split lands the caret in the cell it acted on.
+        if (outcome && typeof outcome.visibleIndex === "number") {
+          const cell = collectCells(newTable, pos)[outcome.visibleIndex];
+          if (cell) tr.setSelection(TextSelection.create(tr.doc, cell.end, cell.end));
+        } else if (ctx.anchor && ["addRow", "removeRow", "addCol", "removeCol"].includes(name)) {
+          const row = Math.min(ctx.anchor.rowIndex, newTable.childCount - 1);
+          const col = Math.min(ctx.anchor.cellIndex, newTable.child(row).childCount - 1);
+          let offset = col;
+          for (let i = 0; i < row; i++) offset += newTable.child(i).childCount;
+          const cell = collectCells(newTable, pos)[offset];
+          if (cell) tr.setSelection(TextSelection.create(tr.doc, Math.min(cell.start + sel.$anchor.parentOffset, cell.end)));
+        }
+      }
+      return true;
+    })
+    .run();
+  return editor.state.doc !== before;
+}
+
 export const BpTable = Node.create({
   name: "bpTable",
   group: "block",
@@ -574,49 +637,11 @@ export const BpTable = Node.create({
         'bp-paper-editor[data-editor-mode="table"]',
       );
 
-      // A chrome button dispatches a PM transaction that REBUILDS the whole bpTable
-      // content (keeping the grid rectangular), preserving bpId/bpType via cur.attrs.
-      // Where the selection's ends sit in THIS table: visible row index + visible cell index, the
-      // coordinates the merge / split transforms take (table-grid.js maps them onto the grid).
-      const cellCoordsOf = ($p, tablePos) => {
-        const td = tableDepthInfo($p);
-        if (td === -1 || $p.before(td) !== tablePos) return null;
-        const ci = cellDepthInfo($p);
-        if (!ci) return null;
-        return { rowIndex: $p.index(td), cellIndex: $p.index(ci.depth - 1) };
-      };
       const runTransform = (name, dir) => {
         if (typeof getPos !== "function") return;
         const pos = getPos();
         if (pos == null) return;
-        const cur = editor.state.doc.nodeAt(pos);
-        if (!cur || cur.type.name !== "bpTable") return;
-        const sel = editor.state.selection;
-        const ctx = { anchor: cellCoordsOf(sel.$anchor, pos), head: cellCoordsOf(sel.$head, pos) };
-        editor
-          .chain()
-          .focus()
-          .command(({ tr, dispatch }) => {
-            const rows = extractRows(cur);
-            const outcome = TRANSFORMS[name](rows, ctx, dir);
-            if (!rows.length) return false;
-            if ((name === "merge" || name === "split") && !outcome) return false;
-            const headCol = name === "toggleHeadCol" ? !cur.attrs.headCol : !!cur.attrs.headCol;
-            const newTable = editor.schema.nodes.bpTable.create(
-              { ...cur.attrs, headCol },
-              buildRowNodes(editor.schema, rows, headCol)
-            );
-            if (dispatch) {
-              tr.replaceWith(pos, pos + cur.nodeSize, newTable);
-              // A merge or split lands the caret in the cell it acted on.
-              if (outcome && typeof outcome.visibleIndex === "number") {
-                const cell = collectCells(newTable, pos)[outcome.visibleIndex];
-                if (cell) tr.setSelection(TextSelection.create(tr.doc, cell.end, cell.end));
-              }
-            }
-            return true;
-          })
-          .run();
+        transformTable(editor, pos, name, dir);
       };
 
       const mkBtn = (label, title, name, disabled = false) => {
