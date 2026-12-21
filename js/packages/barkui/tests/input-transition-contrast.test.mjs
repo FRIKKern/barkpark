@@ -6,7 +6,7 @@ import { contrastFromLuminance } from '../../../../design/derive.mjs'
 import { SURFACES } from '../build/page.mjs'
 import { skinNames, tokensPath } from '../build/showroom.mjs'
 import { splitList } from '../check/selectors.mjs'
-import { contrastDip, flatten, namedRules, readRules, readSchemes, targets, transitionFindings, transitionsOf } from './transition-contrast.mjs'
+import { backgroundOf, contrastDip, flatten, namedRules, readRules, readSchemes, transitionFindings, transitionsOf } from './transition-contrast.mjs'
 
 const tokens = readFileSync(tokensPath, 'utf8')
 const sheet = readRules(tokens)
@@ -66,7 +66,7 @@ for (const { name, slots, minRules, minBaseRules, states } of PARTS) {
       for (const { view, vars } of views) {
         const samples = looks.map(({ name, declarations }) => {
           const values = { ...vars, ...Object.fromEntries(declarations) }
-          const ground = declarations.findLast(([property]) => targets(property, 'background-color'))?.[1]
+          const ground = backgroundOf(declarations)
           expect(values.color, slot).toBeDefined()
           expect(ground, slot).toBeDefined()
           return { name, transitions: transitionsOf(declarations, values), ...readSchemes(values.color, ground, values, view) }

@@ -74,7 +74,7 @@ export function walk(most = MOST_PARTS, { plant } = {}) {
     writeFileSync(config, `export default { test: { environment: 'node', include: ${JSON.stringify(walkInclude())} } }\n`)
     const out = join(scratch, 'results.json')
     // BARKUI_IN_WALK tells a copy's tests they run inside a walk, so the walk's own plant rows do not walk again.
-    // Named input controls still read their shipped CSS when the copy contains only buttons.
+    // Contrast tests for inputs, toggles and focus rings read the shipped CSS in button-only copies.
     const env = {
       ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('VITEST'))),
       BARKUI_IN_WALK: '1',

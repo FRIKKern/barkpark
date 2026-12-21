@@ -1,8 +1,19 @@
 import { expect, it } from 'vitest'
 import { contrastFromLuminance } from '../../../../design/derive.mjs'
-import { colour, contrastDip, flatten, readRules, transitionFindings, transitionsOf } from './transition-contrast.mjs'
+import { backgroundOf, colour, contrastDip, flatten, readRules, transitionFindings, transitionsOf } from './transition-contrast.mjs'
 
 const transition = (value) => transitionsOf([['transition', value]])
+
+it('reads the last background declaration and treats all as a transition target', () => {
+  const [rule, reset] = readRules(`
+    a { background: red; background-color: blue; all: unset; transition: all 120ms }
+    b { all: initial }
+  `)
+  expect(backgroundOf(rule.declarations)).toBe('blue')
+  expect(backgroundOf(reset.declarations)).toBeUndefined()
+  expect(backgroundOf([['background-color', 'red'], ['background', 'blue']])).toBe('blue')
+  expect(transitionsOf(rule.declarations)).toEqual({ color: '120 0 ease', 'background-color': '120 0 ease' })
+})
 
 it('reads transition shorthand and longhands on the destination style', () => {
   expect(transition('none')).toEqual({})
