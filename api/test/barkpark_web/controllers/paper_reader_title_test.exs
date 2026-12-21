@@ -151,7 +151,9 @@ defmodule BarkparkWeb.PaperReaderTitleTest do
       schema(ctx.scope, [])
       preview = Map.put(unquote(Macro.escape(preview)), "description", "Lanternfish")
 
+      # Give the corrected title a source independent of the stale preview.
       content = %{
+        "title" => "Quayside",
         "preview" => preview,
         "blocks" => [%{"type" => "paragraph", "text" => "Beacon"}]
       }
@@ -176,11 +178,15 @@ defmodule BarkparkWeb.PaperReaderTitleTest do
     row = from(d in Document, where: d.id == ^ctx.paper.id)
     path = ctx.search <> "?type=paper&q="
 
-    for title <- ["Quayside", nil] do
-      {1, _} = Repo.update_all(row, set: [title: title, content: content])
+    for {title, body, expected} <- [
+          {"Quayside", Map.put(content, "title", "Quayside"), [@slug]},
+          {"Quayside", content, []},
+          {nil, content, []}
+        ] do
+      {1, _} = Repo.update_all(row, set: [title: title, content: body])
       assert ids(ctx.reader, path <> "Zoralpha") == []
       assert ids(ctx.reader, path <> "Zorbeta") == []
-      assert ids(ctx.reader, path <> "Quayside") == if(title, do: [@slug], else: [])
+      assert ids(ctx.reader, path <> "Quayside") == expected
     end
   end
 
