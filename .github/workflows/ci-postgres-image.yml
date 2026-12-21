@@ -10,12 +10,12 @@ name: ci-postgres-image
 # WHICH IMAGE. The digest in `.github/ci-postgres.digest`. The whole image index
 # is copied, so the copy has the same digest as the official image.
 #
-# WHEN. By hand, from main. Never from a pull request, and never by another
-# workflow. ci-postgres-update.yml says when the file is behind the official
+# WHEN. By hand, from main. No event of a pull request, a push or a schedule
+# starts it. ci-postgres-update.yml says when the file is behind the official
 # image; the Barkpark Core lead then updates it through a pull request.
 #
 # ACCESS. The workflow's own GITHUB_TOKEN. Only the copy job may write packages.
-# That right can reach every package linked to this repository, so the target is
+# That right reaches every package linked to this repository, so the target is
 # fixed here, and the job fails if any tag of the server image has moved.
 #
 # UNDO. First switch the workflows that use the copy back to public.ecr.aws, then
@@ -49,13 +49,19 @@ jobs:
         with:
           persist-credentials: false
       - name: Read the server image's tags
+        id: before
         run: |
           set -euo pipefail
           cat > "$RUNNER_TEMP/server-tags.sh" <<'EOF'
           set -euo pipefail
           token=$(curl -fsS "https://ghcr.io/token?service=ghcr.io&scope=repository:$SERVER_IMAGE:pull" | jq -er .token)
           get() { curl -fsS -H "Authorization: Bearer $token" "$@"; }
-          tags=$(get "https://ghcr.io/v2/$SERVER_IMAGE/tags/list?n=1000" | jq -er '.tags | sort | .[]')
+          tags=$(get -D "$RUNNER_TEMP/headers.txt" "https://ghcr.io/v2/$SERVER_IMAGE/tags/list?n=1000" | jq -er '.tags | sort | .[]')
+          # GHCR names the next page in a Link header. This reads one page, so more is an error.
+          if grep -qi '^link:' "$RUNNER_TEMP/headers.txt"; then
+            echo "The server image has more tags than one page. Read them all before you copy." >&2
+            exit 1
+          fi
           for tag in $tags; do
             digest=$(get -o /dev/null -w '%header{docker-content-digest}' \
               -H 'Accept: application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json' \
@@ -84,7 +90,7 @@ jobs:
           echo "copy     $copy"
           [[ "$copy" == "$digest" ]]
       - name: Check that the server image's tags have not moved
-        if: always()
+        if: always() && steps.before.outcome == 'success'
         run: |
           set -euo pipefail
           bash "$RUNNER_TEMP/server-tags.sh" > "$RUNNER_TEMP/after.txt"

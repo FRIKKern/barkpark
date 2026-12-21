@@ -22,6 +22,8 @@ jobs:
       issues: write
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - name: Compare the digests
         id: compare
         run: |
@@ -33,12 +35,13 @@ jobs:
           echo "official=$official" >> "$GITHUB_OUTPUT"
           [[ "$locked" == "$official" ]]
       - name: Tell a person
-        if: failure()
+        if: failure() || cancelled()
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           CI_FAILURE_KEY: ci-postgres-update
           CI_FAILURE_DETAIL: |
             CI's Postgres 15 is behind the official image, or the comparison could not run.
             Official digest: ${{ steps.compare.outputs.official || 'not read' }}
-            The Barkpark Core lead puts that digest in .github/ci-postgres.digest through a pull request, then runs ci-postgres-image.yml on main.
+            If a digest was read, the Barkpark Core lead puts it in .github/ci-postgres.digest through a pull request, then runs ci-postgres-image.yml on main.
+            If it was not read, open the run and see why; CI keeps the image it has.
         run: bash scripts/file-ci-failure-issue.sh
