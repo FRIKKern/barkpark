@@ -36,7 +36,7 @@ defmodule Barkpark.Content.AgilityPage do
   # With no draft, Mutations supplies the published page through a lazy lookup.
   defp stored_page?(base) when is_function(base, 0), do: stored_page?(base.())
   defp stored_page?(%{content: content}), do: page?(content)
-  defp stored_page?(_), do: false
+  defp stored_page?(content), do: page?(content)
 
   # An omitted field list allows bindings to external data. An empty list declares no fields.
   defp fields(%{"fields" => list}) when is_list(list) and length(list) <= 500 do
