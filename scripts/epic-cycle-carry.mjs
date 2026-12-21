@@ -4,7 +4,7 @@
 //
 // WHY A PLAIN RESUME IS NOT ENOUGH. The Workflow tool replays the longest
 // unchanged prefix of agent() calls, and each call's key hashes the previous
-// call's key. A dispatch that returned null (a Fable death that neverLose
+// call's key. A dispatch that returned null (a death that neverLose
 // retried, a lost surveyor) leaves a `failed` row and no `result` row, and a
 // resumed run latches LIVE at the first such call. Every call after it
 // dispatches again, including ones whose results sit in the journal. The full

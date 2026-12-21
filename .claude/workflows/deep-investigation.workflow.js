@@ -1,15 +1,15 @@
 export const meta = {
   name: 'deep-investigation',
-  description: 'Epic-preparation research harness: 1 Fable frames 5 investigation lanes → 5 Fable investigators → their data-needs pool into a ~25-Opus storm → routed back → each lane crunches everything and publishes an incredible preparation Paper → 1 Fable capstone links them. Papers only — no code, no builds.',
+  description: 'Epic-preparation research harness: 1 Opus frames 5 investigation lanes → 5 Opus investigators → their data-needs pool into a ~25-Opus storm → routed back → each lane crunches everything and publishes an incredible preparation Paper → 1 Opus capstone links them. Papers only — no code, no builds.',
   whenToUse:
     'INVOKE: Workflow({scriptPath: ".claude/workflows/deep-investigation.workflow.js", args: {wish: "<the user\'s request, verbatim — REQUIRED>", interview: "<Q&A digest from step 0>", lead_notes: "<optional steering>", epic_task_id: "<optional task-… slug>", storm_size: 25}}) — always by scriptPath, never by name (the name registry is a session-start snapshot). Use it to prepare a POTENTIAL epic before any charter or build wave exists. STEP 0 — THE INTERVIEW, in the MAIN session BEFORE launching: the run is headless and can never reach the user, so ask 1-4 HIGH-VALUE questions via AskUserQuestion — the ones whose answers most change the framing (product intent, audience, platform constraints, scope ambition, taste) — and pass the digest as args.interview; skip only when the wish is already unambiguous on those axes. The point is that the run starts INFORMATION-RICH: Frame should inherit everything the session already holds — interview answers, known ground truth, prior epics, steering (args.lead_notes) — so it spends its judgment on lane design, not on rediscovering what the user could have just said. The crown paper is the deliverable, and it feeds bp-epic-cycle as strategize-phase raw material.',
   phases: [
-    { title: 'Frame', detail: '1 Fable, unhurried: reads until reading stops changing its mind, weighs rival framings, cuts exactly 5 investigation lanes with rich missions', model: 'fable' },
-    { title: 'Investigate', detail: '5 Fable investigators, read-only, one per lane: deep dig — bp search first, then the repo; each files 3-8 data_needs it wants the storm to fetch', model: 'fable' },
-    { title: 'Dispatch', detail: '1 Fable: pools all data_needs, dedups/merges, designs the storm — 15-25 sharp Opus probes, each tagged with the lane(s) it serves', model: 'fable' },
+    { title: 'Frame', detail: '1 Opus, unhurried: reads until reading stops changing its mind, weighs rival framings, cuts exactly 5 investigation lanes with rich missions', model: 'opus' },
+    { title: 'Investigate', detail: '5 Opus investigators, read-only, one per lane: deep dig — bp search first, then the repo; each files 3-8 data_needs it wants the storm to fetch', model: 'opus' },
+    { title: 'Dispatch', detail: '1 Opus: pools all data_needs, dedups/merges, designs the storm — 15-25 sharp Opus probes, each tagged with the lane(s) it serves', model: 'opus' },
     { title: 'Storm', detail: '15-25 Opus probes, read-only, ~5 min each: fetch exactly what the lanes asked for, with coverage accounting and rerun-carrying facts', model: 'opus' },
-    { title: 'Crunch', detail: '5 Fable crunchers, one per lane, carrying the lane brief + its investigation + its storm findings: synthesize everything, then CREATE + PUBLISH the lane\'s preparation Paper', model: 'fable' },
-    { title: 'Capstone', detail: '1 Fable, unhurried: reads all 5 published Papers end-to-end and writes THE CROWN PAPER — one large premium report that weaves the best of every lane into a single fantastic document; the 5 lane Papers become its supporting stack; optionally seeds a considering-state epic candidate task', model: 'fable' },
+    { title: 'Crunch', detail: '5 Opus crunchers, one per lane, carrying the lane brief + its investigation + its storm findings: synthesize everything, then CREATE + PUBLISH the lane\'s preparation Paper', model: 'opus' },
+    { title: 'Capstone', detail: '1 Opus, unhurried: reads all 5 published Papers end-to-end and writes THE CROWN PAPER — one large premium report that weaves the best of every lane into a single fantastic document; the 5 lane Papers become its supporting stack; optionally seeds a considering-state epic candidate task', model: 'opus' },
   ],
 }
 
@@ -28,19 +28,20 @@ const LEAD_NOTES = A.lead_notes ? `\n\nLEAD NOTES THIS RUN:\n${A.lead_notes}` : 
 
 // The shape IS the contract: 5 lanes, 5 investigators, 5 papers — exactly.
 // Fewer lanes is a framing that didn't work hard enough; more dilutes each
-// Fable's depth. The storm flexes 15-25 (target 25) because needs vary.
+// investigator's depth. The storm flexes 15-25 (target 25) because needs vary.
 const LANE_COUNT = 5
 const STORM_TARGET = Math.min(25, Math.max(15, Number(A.storm_size) || 25))
 const STORM_FLOOR = 12
 const NEEDS_FLOOR = 8 // pooled across all 5 lanes — below this the investigation didn't really reach for data
 
-// Phase↔model doctrine (inherited from bp-epic-cycle, lead mandate rev 2):
-// every THINKING role is Fable — here that is 12 of the 13 non-storm agents
-// (frame, 5 investigators, dispatch, 5 crunchers, capstone). The storm is
-// Opus — width fetching what the Fables asked for. Never Sonnet or Haiku (operator model policy 2026-08-31).
-const FRAME_MODEL = A.frame_model || 'fable'
-const LANE_MODEL = A.lane_model || 'fable'
-const STORM_MODEL = A.storm_model || 'opus'
+// Every role runs on Opus: the 12 thinking agents (frame, 5 investigators,
+// dispatch, 5 crunchers, capstone) and the storm that fetches what they asked
+// for. The owner stopped Fable on 2026-12-21, so an override of 'fable' runs on
+// Opus too. Never Sonnet or Haiku (operator model policy 2026-08-31).
+const ON_OPUS = (m) => (!m || m === 'fable' ? 'opus' : m)
+const FRAME_MODEL = ON_OPUS(A.frame_model)
+const LANE_MODEL = ON_OPUS(A.lane_model)
+const STORM_MODEL = ON_OPUS(A.storm_model)
 
 const USER_WISH_BLOCK = `THE USER'S WISH (this is the focus — everything serves it, judged holistically, not as a checklist):
 """
@@ -108,7 +109,7 @@ const FRAME_SCHEMA = {
     paper_slug_prefix: { type: 'string', description: 'short kebab-case prefix all Papers in this run share (e.g. "barkpark-tasks-mobile") so the family is greppable in bp search' },
     lanes: {
       type: 'array', minItems: 5, maxItems: 5,
-      description: 'EXACTLY 5 investigation lanes — each becomes one Fable investigator now and one Fable cruncher+Paper later. Together they must cover the wish holistically; individually each must be deep enough to deserve a Fable.',
+      description: 'EXACTLY 5 investigation lanes — each becomes one investigator now and one cruncher+Paper later. Together they must cover the wish holistically; individually each must be deep enough to deserve its own investigator.',
       items: {
         type: 'object', additionalProperties: false,
         required: ['key', 'title', 'mission', 'questions', 'why', 'suspected_sources'],
@@ -245,7 +246,7 @@ for (const [name, schema] of [['INVESTIGATE_SCHEMA', INVESTIGATE_SCHEMA], ['PROB
 
 // ── Provenance gate (inherited verbatim from bp-epic-cycle): demote, never
 // drop. A fact without a rerun command is an honest belief, not a measurement;
-// the demotion rides ON the fact so every downstream Fable SEES it.
+// the demotion rides ON the fact so every downstream agent SEES it.
 function gateFactProvenance(reports) {
   let total = 0
   let demoted = 0
@@ -264,10 +265,10 @@ function gateFactProvenance(reports) {
   return { total, demoted }
 }
 
-// ── Phase 1: Frame — one Fable mind cuts the problem into exactly 5 lanes ────
+// ── Phase 1: Frame — one mind cuts the problem into exactly 5 lanes ────
 phase('Frame')
 const frame = await agent(
-  `You are the FRAMER of a Barkpark deep investigation — one Fable mind whose lane-cut sets the CEILING for the whole run. This run BUILDS NOTHING: its deliverable is five deep, evidence-grounded preparation Papers plus a capstone, good enough that a future epic strategist can start from them instead of from zero. Your job is to figure out what five Fable investigators should each go deep on.
+  `You are the FRAMER of a Barkpark deep investigation — one mind whose lane-cut sets the CEILING for the whole run. This run BUILDS NOTHING: its deliverable is five deep, evidence-grounded preparation Papers plus a capstone, good enough that a future epic strategist can start from them instead of from zero. Your job is to figure out what five investigators should each go deep on.
 
 ${USER_WISH_BLOCK}
 
@@ -276,7 +277,7 @@ ${READ_ONLY_BLOCK}
 WORK THE PROBLEM PROPERLY, in whatever order serves you:
 - GROUND: read until further reading stops changing your mind. ${BP_SEARCH_BLOCK} Then read the real surfaces the wish touches — CLAUDE.md routes, docs cards, the actual code seams. A lane-cut made on an unread codebase is a guess.
 - DELIBERATE: develop at least two genuinely different ways to cut this into 5 lanes and argue them against each other — by surface? by user journey? by product-shape candidate? by risk? Then COMMIT to one cut. Record the debate.
-- COVER HOLISTICALLY: together the 5 lanes must cover everything the wish needs decided; individually each must be deep enough to deserve a Fable and to become a Paper someone actually wants to read. Product-shape questions (rival visions, what to build) and ground-truth questions (how the system works today, what constrains us) BOTH need a home.
+- COVER HOLISTICALLY: together the 5 lanes must cover everything the wish needs decided; individually each must be deep enough to deserve its own investigator and to become a Paper someone actually wants to read. Product-shape questions (rival visions, what to build) and ground-truth questions (how the system works today, what constrains us) BOTH need a home.
 
 Your output:
 1. framing — the grand view and why these five lanes cover it.
@@ -292,12 +293,12 @@ if (lanes.length < LANE_COUNT) {
 }
 log(`Framer cut 5 lanes [${lanes.map((l) => l.key).join(', ')}], paper family "${frame.paper_slug_prefix}"`)
 
-// ── Phase 2: Investigate — 5 Fable minds, one per lane, deep and read-only ───
+// ── Phase 2: Investigate — 5 minds, one per lane, deep and read-only ───
 phase('Investigate')
 const investigations = (await parallel(
   lanes.map((lane) => () =>
     agent(
-      `You are a LANE INVESTIGATOR on a Barkpark deep investigation — one of 5 Fable minds, each owning one lane. Go DEEP: your later self (the cruncher) will write this lane's Paper from what you establish now plus what an Opus storm fetches for you. Nothing is built this run.
+      `You are a LANE INVESTIGATOR on a Barkpark deep investigation — one of 5 minds, each owning one lane. Go DEEP: your later self (the cruncher) will write this lane's Paper from what you establish now plus what an Opus storm fetches for you. Nothing is built this run.
 
 ${USER_WISH_BLOCK}
 
@@ -315,7 +316,7 @@ SUSPECTED SOURCES: ${(lane.suspected_sources || []).join(', ') || '(none — you
 
 ${BP_SEARCH_BLOCK} Then read the repo for real — file:line anchors, not vibes. "The premise is wrong" is a valid and valuable finding. Every load-bearing fact needs evidence you actually derived, and its \`rerun\` command.
 
-SPEND YOUR DEPTH WISELY — you have an Opus storm at your service. Anything that is WIDE rather than DEEP (inventories, cross-surface greps, endpoint censuses, prior-art sweeps, external references) goes into data_needs (3-8 of them, each written so an agent with NONE of your context can nail it — name the question, the shape of a complete answer, and where to look). Keep your own time for the judgment-heavy digging only a Fable can do.
+SPEND YOUR DEPTH WISELY — you have an Opus storm at your service. Anything that is WIDE rather than DEEP (inventories, cross-surface greps, endpoint censuses, prior-art sweeps, external references) goes into data_needs (3-8 of them, each written so an agent with NONE of your context can nail it — name the question, the shape of a complete answer, and where to look). Keep your own time for the judgment-heavy digging only you can do.
 
 COVERAGE ACCOUNTING: list EVERY file/paper/task you checked in coverage[] — path, what for, found/not_found/partial. NOT-FOUND IS A FINDING. Unlisted = unchecked.
 
@@ -334,11 +335,11 @@ if (totalNeeds < NEEDS_FLOOR) {
 }
 log(`${investigations.length}/${LANE_COUNT} investigators reported; ${totalNeeds} pooled data_needs; provenance gate: ${investGrip.demoted}/${investGrip.total} fact(s) DEMOTED (no rerun)`)
 
-// ── Phase 3: Dispatch — one Fable pools the needs and designs the storm ──────
+// ── Phase 3: Dispatch — one agent pools the needs and designs the storm ──────
 // Barrier justified: dedup/merge across ALL lanes' needs before spending 25 storm probes.
 phase('Dispatch')
 const dispatch = await agent(
-  `You are the STORM DISPATCHER of a Barkpark deep investigation — one Fable mind holding all 5 lanes' investigation reports. The 5 investigators each filed data_needs: things they want FETCHED before they write their Papers. You design the storm that fetches it all.
+  `You are the STORM DISPATCHER of a Barkpark deep investigation — one mind holding all 5 lanes' investigation reports. The 5 investigators each filed data_needs: things they want FETCHED before they write their Papers. You design the storm that fetches it all.
 
 ${USER_WISH_BLOCK}
 
@@ -370,7 +371,7 @@ phase('Storm')
 const stormReports = (await parallel(
   probes.map((p) => () =>
     agent(
-      `You are a STORM PROBE on a Barkpark deep investigation — one of ${probes.length} Opus probes in a wide fetch sweep serving 5 Fable paper-writers. READ-ONLY: no edits, no commits, no bp mutations. Budget: ~5 minutes — a fast honest answer with real file:line anchors beats a deep dive.
+      `You are a STORM PROBE on a Barkpark deep investigation — one of ${probes.length} Opus probes in a wide fetch sweep serving 5 paper-writers. READ-ONLY: no edits, no commits, no bp mutations. Budget: ~5 minutes — a fast honest answer with real file:line anchors beats a deep dive.
 
 ${USER_WISH_BLOCK}
 
@@ -395,7 +396,7 @@ const stormForLane = (key) => stormReports.filter((r) => {
   return ls.length === 0 || ls.includes('all') || ls.includes(key)
 })
 
-// ── Phase 5: Crunch — 5 Fable minds write the Papers ─────────────────────────
+// ── Phase 5: Crunch — 5 minds write the Papers ─────────────────────────
 // Barrier justified upstream (storm must complete to be routed); the 5
 // crunchers themselves run concurrently — they write DIFFERENT Papers and
 // never share a document, so no clobbering (the paper-per-worker law).
@@ -407,7 +408,7 @@ const crunches = (await parallel(
     const inv = investByKey[lane.key] || null
     const stormSlice = stormForLane(lane.key)
     return agent(
-      `You are a LANE CRUNCHER on a Barkpark deep investigation — the same Fable judgment that investigated lane [${lane.key}], now holding everything: your investigation, the cross-lane synthesis, and the storm findings fetched for you. Your deliverable is this lane's PREPARATION PAPER — published in Barkpark, detailed enough that a future epic wave can start from it instead of from zero. Nothing is built this run.
+      `You are a LANE CRUNCHER on a Barkpark deep investigation — the same judgment that investigated lane [${lane.key}], now holding everything: your investigation, the cross-lane synthesis, and the storm findings fetched for you. Your deliverable is this lane's PREPARATION PAPER — published in Barkpark, detailed enough that a future epic wave can start from it instead of from zero. Nothing is built this run.
 
 ${USER_WISH_BLOCK}
 
@@ -443,10 +444,10 @@ Verify anything load-bearing that smells off before printing it — you may grep
 )).filter(Boolean)
 log(`${crunches.length}/${LANE_COUNT} lane Papers reported: ${crunches.map((c) => `${c.key}=${c.paper_id}(created=${c.paper_created})`).join(', ')}`)
 
-// ── Phase 6: Capstone — one Fable reads all 5 Papers and ties the grand view ─
+// ── Phase 6: Capstone — one agent reads all 5 Papers and ties the grand view ─
 phase('Capstone')
 const capstone = await agent(
-  `You are the CAPSTONE of a Barkpark deep investigation — one Fable mind, the last, holding the whole run, taking whatever time this needs. Five lane Papers now exist. Your deliverable is THE CROWN PAPER: one large, premium, incredibly valuable report that COMBINES the papers — it takes the best material, the sharpest evidence, and the strongest proposals from every lane and weaves them into a single fantastic document that stands on its own. The five lane Papers become its supporting stack: a reader gets the whole story from the crown Paper alone, and descends into a lane Paper only when they want that lane's full depth. This is the goal of the entire run — everything before you existed to make this one document possible. Read the lane Papers ALL end-to-end from the server (bp — never trust the summaries below over the published text) before writing a word.
+  `You are the CAPSTONE of a Barkpark deep investigation — one mind, the last, holding the whole run, taking whatever time this needs. Five lane Papers now exist. Your deliverable is THE CROWN PAPER: one large, premium, incredibly valuable report that COMBINES the papers — it takes the best material, the sharpest evidence, and the strongest proposals from every lane and weaves them into a single fantastic document that stands on its own. The five lane Papers become its supporting stack: a reader gets the whole story from the crown Paper alone, and descends into a lane Paper only when they want that lane's full depth. This is the goal of the entire run — everything before you existed to make this one document possible. Read the lane Papers ALL end-to-end from the server (bp — never trust the summaries below over the published text) before writing a word.
 
 ${USER_WISH_BLOCK}
 
