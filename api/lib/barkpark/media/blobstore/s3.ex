@@ -37,10 +37,11 @@ defmodule Barkpark.Media.Blobstore.S3 do
       503 the local backend reports on a disk fault, so callers cannot tell
       the backends apart by error shape.
 
-  Uploads are read into memory before the PUT (bounded by the endpoint's
-  100 MB body cap; typical media is a few MB). S3 requires a Content-Length —
-  chunked streaming would need the aws-chunked payload encoding, deliberately
-  out of scope for this seam.
+  `put_file/3` streams the source file in 1 MB reads with an explicit
+  Content-Length (S3 requires one; aws-chunked encoding is not used), and a
+  cold `ensure_local/1` writes the body to disk as it arrives — an original of
+  up to `Barkpark.Media.upload_ceiling_bytes/0` is never held in memory
+  (task-19d58b8926a7e8eb). `put_bytes/3` still takes a binary.
 
   Config (all read at call time; see runtime.exs for the env wiring):
 
@@ -74,23 +75,15 @@ defmodule Barkpark.Media.Blobstore.S3 do
   # note at req/1 for why this is a spurious-503 guard, never a truncation guard.
   @receive_timeout 60_000
 
-  # The hard ceiling, in bytes, on the response body `download/2` will buffer
-  # off the bucket. Tied to the 100 MB upload cap that bounds every
-  # legitimately-written object: the `Plug.Parsers` body cap in
-  # `BarkparkWeb.Endpoint` (`length: 100_000_000`) and the raw
-  # `Plug.Conn.read_body/2` in `BarkparkWeb.MediaController`'s `put_blob/2`
-  # (`length:` and `read_length:` both `100_000_000`). That is the LEGACY
-  # controller, NOT `BarkparkWeb.V1.MediaController` — two files share the
-  # basename `media_controller.ex`, which is one more reason a bare
-  # `<basename>:<line>` pin is unsafe here.
-  # Every bucket object was written through one of those two capped writers, so
-  # a body OVER this cap did not come from a normal upload — it is an
-  # out-of-band bucket writer or a redirect to a hostile origin. Req 0.6.3 has
-  # NO `max_response_size`, so `download/2` enforces the ceiling itself with an
-  # `into:` streaming collector (`download_collector/0`) that halts past the cap
-  # rather than stream an unbounded body into memory. A fail-safe default: the
-  # bucket is the source of truth, and no legitimate original exceeds it.
-  @max_download_bytes 100_000_000
+  # The hard ceiling on the body `download/2` takes off the bucket is
+  # `Barkpark.Media.upload_ceiling_bytes/0`, the cap on the media upload routes
+  # that write every legitimate original (task-19d58b8926a7e8eb; it was a
+  # fixed 100 MB, tied to the old general body cap). A body over it did not
+  # come from a normal upload — it is an out-of-band bucket writer or a
+  # redirect to a hostile origin. Req 0.6.3 has NO `max_response_size`, so
+  # `download/2` enforces the ceiling itself with an `into:` collector
+  # (`download_collector/2`) that writes each chunk to the `.part` file and
+  # halts past the cap, so an original is never held in memory.
 
   # ── PATH PROVENANCE ────────────────────────────────────────────────────────
   #
@@ -163,12 +156,14 @@ defmodule Barkpark.Media.Blobstore.S3 do
   @impl true
   # `source_path` is the `%Plug.Upload{path: …}` temp file chosen by Plug —
   # `Media.upload/3` is the only caller of this verb — never client text, so this
-  # `File.read` is bounded independently of both clauses above.
+  # `File.stat` / `File.stream!` is bounded independently of both clauses above.
   # sobelow_skip ["Traversal.FileModule"]
   def put_file(relative_path, source_path, opts) do
-    case File.read(source_path) do
-      {:ok, body} ->
-        with {:ok, receipt} <- put_bytes(relative_path, body, opts) do
+    case File.stat(source_path) do
+      {:ok, %File.Stat{size: size}} ->
+        body = File.stream!(source_path, 1_048_576)
+
+        with {:ok, receipt} <- put_stream(relative_path, body, size, opts) do
           # Warm the local cache so the post-upload pipeline (probe +
           # renditions) reads the bytes it just received instead of
           # re-downloading. Best-effort: a full cache disk must not fail an
@@ -187,17 +182,23 @@ defmodule Barkpark.Media.Blobstore.S3 do
   end
 
   @impl true
-  def put_bytes(relative_path, body, opts) do
+  def put_bytes(relative_path, body, opts),
+    do: put_stream(relative_path, body, byte_size(body), opts)
+
+  # `body` is a binary or a stream of `size` bytes. Req refuses a streamed body
+  # without `content-length`, and Mint sends a body that has one unchunked.
+  defp put_stream(relative_path, body, size, opts) do
     key = key_for(relative_path)
     content_type = Keyword.get(opts, :content_type) || MIME.from_path(relative_path)
     url = Presign.url("PUT", key, presign_config(), expires_in: presign_ttl())
+    headers = [{"content-type", content_type}, {"content-length", Integer.to_string(size)}]
 
     # A 2xx is a WRITE ACK — the bucket says it took the bytes. It is not a
     # storage fact: a proxy or a misconfigured bucket can ACK and store
     # nothing. stat_blob/1 is the post-condition read that turns the ACK into
     # a claim, at the cost of one extra round trip per blob.
-    with :ok <- request(:put, url, body: body, headers: [{"content-type", content_type}]) do
-      Blobstore.receipt(byte_size(body), :head, stat_blob(relative_path))
+    with :ok <- request(:put, url, body: body, headers: headers) do
+      Blobstore.receipt(size, :head, stat_blob(relative_path))
     end
   end
 
@@ -276,6 +277,79 @@ defmodule Barkpark.Media.Blobstore.S3 do
   end
 
   @impl true
+  # The BUCKET is listed, never the local cache: an object the cache lost is
+  # still stored, and one only the cache holds is not.
+  def list_prefix(prefix) do
+    list_page(key_for(prefix), nil, [])
+  end
+
+  # ListObjectsV2, one page (at most 1000 keys) per request, following
+  # `NextContinuationToken` until the bucket says the listing is complete.
+  defp list_page(prefix, token, acc) do
+    query =
+      [{"list-type", "2"}, {"prefix", prefix}] ++
+        if(token, do: [{"continuation-token", token}], else: [])
+
+    url =
+      Presign.url("GET", "", presign_config(), expires_in: presign_ttl(), extra_query: query)
+
+    case req(:get, url, []) do
+      {:ok, %Req.Response{status: 200, body: body}} when is_binary(body) ->
+        objects = acc ++ parse_objects(body)
+
+        case {tag(body, "IsTruncated"), xml_unescape(tag(body, "NextContinuationToken") || "")} do
+          {"true", next} when is_binary(next) and next != "" -> list_page(prefix, next, objects)
+          {"true", _} -> {:error, :listing_truncated_without_token}
+          _ -> {:ok, objects}
+        end
+
+      {:ok, %Req.Response{status: status}} ->
+        {:error, {:unexpected_status, status}}
+
+      {:error, exception} ->
+        {:error, exception}
+    end
+  end
+
+  defp parse_objects(body) do
+    ~r{<Contents>(.*?)</Contents>}s
+    |> Regex.scan(body, capture: :all_but_first)
+    |> Enum.flat_map(fn [entry] ->
+      with key when is_binary(key) <- tag(entry, "Key"),
+           {size, ""} <- Integer.parse(tag(entry, "Size") || ""),
+           {:ok, at, _offset} <- DateTime.from_iso8601(tag(entry, "LastModified") || "") do
+        [%{key: strip_prefix(xml_unescape(key)), size: size, modified_at: at}]
+      else
+        _ -> []
+      end
+    end)
+  end
+
+  defp tag(xml, name) do
+    case Regex.run(~r{<#{name}>(.*?)</#{name}>}s, xml, capture: :all_but_first) do
+      [value] -> value
+      _ -> nil
+    end
+  end
+
+  defp xml_unescape(text) do
+    text
+    |> String.replace("&lt;", "<")
+    |> String.replace("&gt;", ">")
+    |> String.replace("&quot;", "\"")
+    |> String.replace("&apos;", "'")
+    |> String.replace("&amp;", "&")
+  end
+
+  # The inverse of key_for/1: keys come back with the bucket namespace on.
+  defp strip_prefix(key) do
+    case Keyword.get(config!(), :key_prefix, "") do
+      blank when blank in ["", nil] -> key
+      prefix -> String.replace_prefix(key, String.trim_trailing(prefix, "/") <> "/", "")
+    end
+  end
+
+  @impl true
   def serve_strategy(relative_path, opts) do
     cfg = config!()
     public_base = Keyword.get(cfg, :public_base_url)
@@ -328,61 +402,82 @@ defmodule Barkpark.Media.Blobstore.S3 do
     url = Presign.url("GET", key_for(relative_path), presign_config(), expires_in: presign_ttl())
     tmp_path = full_path <> ".part-#{System.unique_integer([:positive])}"
 
-    with :ok <- File.mkdir_p(Path.dirname(full_path)),
-         # `into: download_collector()` streams the body through the size cap
-         # (@max_download_bytes). An over-cap body HALTs the collector, which
-         # stamps an overflow flag on the response — refuse_over_cap/1 turns
-         # that into {:error, :too_large} BEFORE any File.write, so the
-         # truncated partial body never reaches the cache and the error falls
-         # to the `other ->` clause -> {:error, :storage_unavailable}.
-         {:ok, %Req.Response{status: 200} = response} <-
-           req(:get, url, into: download_collector()),
-         :ok <- refuse_over_cap(response),
-         :ok <- File.write(tmp_path, response.body),
-         # rename is atomic on one filesystem — concurrent readers see either
-         # no file (→ re-download) or the complete blob, never a torn write.
-         :ok <- File.rename(tmp_path, full_path) do
-      {:ok, full_path}
-    else
-      {:ok, %Req.Response{status: 404}} ->
-        {:error, :not_found}
+    # `into: download_collector/2` writes the body to `tmp_path` as it
+    # arrives, through the size cap. An over-cap body (or a failed write)
+    # HALTs the collector, which stamps a flag on the response —
+    # refuse_over_cap/1 turns that into an error BEFORE the rename, so the
+    # truncated `.part` never reaches the cache and the error falls to the
+    # `other ->` clause -> {:error, :storage_unavailable}.
+    # The outer `after` removes the `.part` on every exit: a refusal, an
+    # error, and a raise, throw or exit out of the transfer. After a
+    # successful rename it is already gone and the `rm` is a no-op.
+    try do
+      fetched =
+        with :ok <- File.mkdir_p(Path.dirname(full_path)),
+             {:ok, fd} <- File.open(tmp_path, [:write, :binary, :raw]) do
+          try do
+            req(:get, url, into: download_collector(fd, Media.upload_ceiling_bytes()))
+          after
+            File.close(fd)
+          end
+        end
 
-      other ->
-        _ = File.rm(tmp_path)
-        Logger.warning("Barkpark.Media.Blobstore.S3.download #{relative_path}: #{inspect(other)}")
+      with {:ok, %Req.Response{status: 200} = response} <- fetched,
+           :ok <- refuse_over_cap(response),
+           # rename is atomic on one filesystem — concurrent readers see either
+           # no file (→ re-download) or the complete blob, never a torn write.
+           :ok <- File.rename(tmp_path, full_path) do
+        {:ok, full_path}
+      else
+        {:ok, %Req.Response{status: 404}} ->
+          {:error, :not_found}
 
-        {:error, :storage_unavailable}
+        other ->
+          Logger.warning(
+            "Barkpark.Media.Blobstore.S3.download #{relative_path}: #{inspect(other)}"
+          )
+
+          {:error, :storage_unavailable}
+      end
+    after
+      _ = File.rm(tmp_path)
     end
   end
 
-  # The `into:` streaming collector for download/2's GET. Req delivers the body
-  # in chunks and folds each through this fun; we accumulate into `resp.body`
-  # and HALT the instant the running total crosses @max_download_bytes,
-  # stamping an overflow flag the caller converts to an error. In real (Finch)
-  # streaming this aborts mid-transfer — the unbounded body never fully lands
-  # in memory. HONESTY LIMIT: under the Req.Test plug seam (steps.ex run_plug)
-  # the stub PRE-BUFFERS and delivers the whole body as ONE {:data} chunk, so
-  # the suite proves the over-cap REFUSAL, not a true mid-stream memory abort.
-  defp download_collector do
+  # The `into:` collector for download/2's GET. Req delivers the body in
+  # chunks and folds each through this fun: it is written to `fd` (the `.part`
+  # file) and only a running byte count is kept, so memory holds one chunk.
+  # It HALTs the instant the total crosses `cap`, or a write fails, stamping a
+  # flag refuse_over_cap/1 converts to an error. In real (Finch) streaming
+  # this aborts mid-transfer. HONESTY LIMIT: under the Req.Test plug seam
+  # (steps.ex run_plug) the stub PRE-BUFFERS and delivers the whole body as
+  # ONE {:data} chunk, so the suite proves the over-cap REFUSAL, not a true
+  # mid-stream abort.
+  defp download_collector(fd, cap) do
     fn {:data, chunk}, {req, resp} ->
-      resp = update_in(resp.body, &(&1 <> chunk))
+      total = Req.Response.get_private(resp, :bp_download_bytes, 0) + byte_size(chunk)
 
-      if byte_size(resp.body) > @max_download_bytes do
-        {:halt, {req, Req.Response.put_private(resp, :bp_download_over_cap, true)}}
-      else
-        {:cont, {req, resp}}
+      cond do
+        total > cap ->
+          {:halt, {req, Req.Response.put_private(resp, :bp_download_over_cap, true)}}
+
+        :file.write(fd, chunk) == :ok ->
+          {:cont, {req, Req.Response.put_private(resp, :bp_download_bytes, total)}}
+
+        true ->
+          {:halt, {req, Req.Response.put_private(resp, :bp_download_write_failed, true)}}
       end
     end
   end
 
-  # Reads the overflow flag download_collector/0 stamps when it halts past the
-  # cap. Returns an error tuple so the `with` in download/2 short-circuits
-  # BEFORE File.write — a truncated over-cap body is never cached.
+  # Reads the flags download_collector/2 stamps when it halts. Returns an
+  # error tuple so the `with` in download/2 short-circuits BEFORE the rename —
+  # a truncated body is never cached.
   defp refuse_over_cap(%Req.Response{} = response) do
-    if Req.Response.get_private(response, :bp_download_over_cap, false) do
-      {:error, :too_large}
-    else
-      :ok
+    cond do
+      Req.Response.get_private(response, :bp_download_over_cap, false) -> {:error, :too_large}
+      Req.Response.get_private(response, :bp_download_write_failed, false) -> {:error, :write}
+      true -> :ok
     end
   end
 
@@ -423,7 +518,7 @@ defmodule Barkpark.Media.Blobstore.S3 do
     # explicit timeout every verb inherited Req's 15s default, and a bucket that
     # goes SILENT mid-transfer (an idle socket, not a slow one — receive_timeout
     # is per-receive) would stall the request. The read path streams through
-    # download_collector/0 (the @max_download_bytes cap) but still writes a
+    # download_collector/2 (the upload-ceiling cap) into a
     # `.part` tmp file and ATOMIC-renames, so a stall yields an error tuple that
     # falls to the `other ->` clause -> {:error, :storage_unavailable} — a
     # spurious 503 on a HEALTHY transfer, NEVER a truncated or torn cache

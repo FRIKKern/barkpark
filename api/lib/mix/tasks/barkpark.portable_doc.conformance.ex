@@ -3,7 +3,7 @@ defmodule Mix.Tasks.Barkpark.PortableDoc.Conformance do
   The Elixir reader's conformance runner: renders every golden pack case with
   `Render.render_block/2` (style `:article`), compares it with the golden's
   `expectedHtml` by normalised DOM shape, and writes
-  `priv/portable_doc/conformance/elixir.json`. The shape and the report are
+  `conformance/elixir.json` in both the public and app pack trees. Reports are
   defined in `priv/portable_doc/conformance/CONFORMANCE.md`.
 
       MIX_ENV=test mix barkpark.portable_doc.conformance          # check against the committed report
@@ -17,29 +17,32 @@ defmodule Mix.Tasks.Barkpark.PortableDoc.Conformance do
 
   alias Barkpark.PortableDoc.Render
 
-  @portable_doc Path.expand("../../../priv/portable_doc", __DIR__)
+  alias Mix.Tasks.Barkpark.PortableDoc.GenPdParity.Pack
+
   @verbatim_tags ~w(pre textarea)
   @diff_cap 12
 
-  def pack_dir, do: Path.join(@portable_doc, "goldens")
-  def report_path(renderer), do: Path.join([@portable_doc, "conformance", renderer <> ".json"])
+  def pack_dir, do: Pack.dir()
+
+  def report_path(renderer, scope \\ :public),
+    do: Path.join([Path.dirname(Pack.dir(scope)), "conformance", renderer <> ".json"])
 
   @impl Mix.Task
   def run(_args) do
-    report = report()
+    write? = System.get_env("CONFORMANCE_WRITE") == "1"
+    strict? = System.get_env("CONFORMANCE_STRICT") == "1"
 
     problems =
-      settle(
-        report,
-        System.get_env("CONFORMANCE_WRITE") == "1",
-        System.get_env("CONFORMANCE_STRICT") == "1"
-      )
+      Enum.flat_map([:public, :app], fn scope ->
+        report = report(Pack.dir(scope))
+        counts = Enum.frequencies_by(report.rows, & &1.status)
 
-    counts = Enum.frequencies_by(report.rows, & &1.status)
+        Mix.shell().info(
+          "elixir (#{scope}): #{counts[:pass] || 0} pass, #{counts[:fail] || 0} fail, #{counts[:missing] || 0} missing of #{length(report.rows)}"
+        )
 
-    Mix.shell().info(
-      "elixir: #{counts[:pass] || 0} pass, #{counts[:fail] || 0} fail, #{counts[:missing] || 0} missing of #{length(report.rows)}"
-    )
+        settle(report, write?, strict?, scope)
+      end)
 
     for p <- problems, do: Mix.shell().error(p)
     if problems != [], do: exit({:shutdown, 1})
@@ -79,12 +82,13 @@ defmodule Mix.Tasks.Barkpark.PortableDoc.Conformance do
     {stamp, Enum.map(files, &(&1 |> File.read!() |> Jason.decode!()))}
   end
 
-  def settle(report, write?, strict?) do
-    path = report_path(report.renderer)
+  def settle(report, write?, strict?, scope \\ :public) do
+    path = report_path(report.renderer, scope)
 
     drift =
       cond do
         write? ->
+          File.mkdir_p!(Path.dirname(path))
           File.write!(path, encode(report))
           []
 
@@ -164,7 +168,7 @@ defmodule Mix.Tasks.Barkpark.PortableDoc.Conformance do
   def verdict(type, diffs), do: %{type: type, status: :fail, diff: diffs}
 
   defp head_sha do
-    case System.cmd("git", ["rev-parse", "HEAD"], cd: @portable_doc, stderr_to_stdout: true) do
+    case System.cmd("git", ["rev-parse", "HEAD"], cd: pack_dir(), stderr_to_stdout: true) do
       {sha, 0} -> String.trim(sha)
       _ -> "unknown"
     end

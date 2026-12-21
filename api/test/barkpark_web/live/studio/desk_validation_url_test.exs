@@ -187,6 +187,69 @@ defmodule BarkparkWeb.Studio.DeskValidationUrlTest do
     assert {:ok, ^content} = Validation.validate(content, "t", schema)
   end
 
+  # A published row with a good address, and a draft over it with `url`.
+  defp published_with_draft(c, name, url) do
+    id = "vu-#{name}-#{c.n}"
+    good = %{"links" => links("https://example.com/old")}
+
+    {:ok, _} =
+      Content.create_document(
+        c.type,
+        %{"doc_id" => id, "title" => "Live #{name}", "content" => good},
+        @dataset
+      )
+
+    {:ok, _} = Content.publish_document(id, c.type, @dataset)
+
+    {:ok, _} =
+      Content.upsert_document(
+        c.type,
+        %{"doc_id" => "drafts." <> id, "title" => "Probe #{name}", "content" => links_doc(url)},
+        @dataset
+      )
+
+    id
+  end
+
+  defp links_doc(url), do: %{"links" => links(url)}
+
+  defp published(c, id) do
+    {:ok, doc} = Content.get_document(id, c.type, @dataset)
+    Map.take(doc, [:title, :content, :rev])
+  end
+
+  test "a forged Publish press on a draft whose url is no http(s) address is refused", c do
+    for {name, url} <- [{"forged", "not a url"}, {"forged-scheme", "mailto:a@b.no"}] do
+      id = published_with_draft(c, name, url)
+      before = published(c, id)
+      view = open(c, id)
+      assert has_element?(view, ~s(#{@publish}[disabled]))
+
+      # The button is greyed out; the press is sent anyway, and a review
+      # dialog, should one open, is approved too.
+      BarkparkWeb.EditorPost.press(view, "publish", %{})
+      reviewed? = has_element?(view, "#publish-review #approve-publication")
+      if reviewed?, do: BarkparkWeb.PublishReviewTestHelpers.confirm(view)
+
+      assert published(c, id) == before
+      refute reviewed?
+      assert render(view) =~ "Fix validation errors before publishing"
+    end
+  end
+
+  test "a draft with an https address still publishes", c do
+    id = published_with_draft(c, "ok", "https://example.com/new")
+    view = open(c, id)
+    refute has_element?(view, ~s(#{@publish}[disabled]))
+
+    BarkparkWeb.PublishReviewTestHelpers.publish(view)
+
+    assert eventually(fn ->
+             get_in(published(c, id), [:content, "links", Access.at(0), "url"]) ==
+               "https://example.com/new"
+           end)
+  end
+
   test "the jump opens a shut item dialog the way its preview does" do
     js = File.read!(Application.app_dir(:barkpark, "priv/static/assets/bp-desk-validation.js"))
 

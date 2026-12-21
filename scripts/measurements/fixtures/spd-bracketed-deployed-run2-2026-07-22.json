@@ -1,0 +1,953 @@
+{
+  "_slimmed_from": {
+    "commit": "687bd9810572f9f2f805ff0b4d5a71a2fd711b12",
+    "blob": "75447712075945fe5a020ad722e00c78eaae2402",
+    "kept": "only the fields the tests and check-prediction.mjs read; a container they never read into is left empty, key order unchanged",
+    "restore": "git show 687bd9810572f9f2f805ff0b4d5a71a2fd711b12:scripts/measurements/fixtures/spd-bracketed-deployed-run2-2026-07-22.json"
+  },
+  "rows": [
+    {
+      "visible_content_px": 640,
+      "visible_meets_55ch": true
+    },
+    {
+      "visible_content_px": 640,
+      "visible_meets_55ch": true
+    },
+    {
+      "visible_content_px": 640,
+      "visible_meets_55ch": true
+    },
+    {
+      "visible_content_px": 596,
+      "visible_meets_55ch": true
+    },
+    {
+      "visible_content_px": 596,
+      "visible_meets_55ch": false
+    },
+    {
+      "visible_content_px": 596,
+      "visible_meets_55ch": true
+    },
+    {
+      "visible_content_px": 599,
+      "visible_meets_55ch": true
+    },
+    {
+      "visible_content_px": 599,
+      "visible_meets_55ch": false
+    },
+    {
+      "visible_content_px": 599,
+      "visible_meets_55ch": true
+    },
+    {
+      "visible_content_px": 640,
+      "visible_meets_55ch": true
+    },
+    {
+      "visible_content_px": 640,
+      "visible_meets_55ch": true
+    },
+    {
+      "visible_content_px": 640,
+      "visible_meets_55ch": true
+    },
+    {
+      "visible_content_px": 635,
+      "visible_meets_55ch": true
+    },
+    {
+      "visible_content_px": 635,
+      "visible_meets_55ch": true
+    },
+    {
+      "visible_content_px": 635,
+      "visible_meets_55ch": true
+    },
+    {
+      "visible_content_px": 631,
+      "visible_meets_55ch": true
+    },
+    {
+      "visible_content_px": 631,
+      "visible_meets_55ch": true
+    },
+    {
+      "visible_content_px": 631,
+      "visible_meets_55ch": true
+    },
+    {
+      "visible_content_px": 567,
+      "visible_meets_55ch": true
+    },
+    {
+      "visible_content_px": 567,
+      "visible_meets_55ch": false
+    },
+    {
+      "visible_content_px": 567,
+      "visible_meets_55ch": true
+    },
+    {
+      "visible_content_px": 507,
+      "visible_meets_55ch": false
+    },
+    {
+      "visible_content_px": 507,
+      "visible_meets_55ch": false
+    },
+    {
+      "visible_content_px": 507,
+      "visible_meets_55ch": true
+    },
+    {
+      "visible_content_px": 411,
+      "visible_meets_55ch": false
+    },
+    {
+      "visible_content_px": 411,
+      "visible_meets_55ch": false
+    },
+    {
+      "visible_content_px": 411,
+      "visible_meets_55ch": false
+    },
+    {
+      "visible_content_px": 640,
+      "visible_meets_55ch": true
+    },
+    {
+      "visible_content_px": 640,
+      "visible_meets_55ch": true
+    },
+    {
+      "visible_content_px": 640,
+      "visible_meets_55ch": true
+    },
+    {
+      "visible_content_px": 596,
+      "visible_meets_55ch": true
+    },
+    {
+      "visible_content_px": 596,
+      "visible_meets_55ch": false
+    },
+    {
+      "visible_content_px": 596,
+      "visible_meets_55ch": true
+    },
+    {
+      "visible_content_px": 600,
+      "visible_meets_55ch": true
+    },
+    {
+      "visible_content_px": 600,
+      "visible_meets_55ch": false
+    },
+    {
+      "visible_content_px": 600,
+      "visible_meets_55ch": true
+    },
+    {
+      "visible_content_px": 0,
+      "visible_meets_55ch": null
+    },
+    {
+      "visible_content_px": 0,
+      "visible_meets_55ch": null
+    },
+    {
+      "visible_content_px": 0,
+      "visible_meets_55ch": null
+    },
+    {
+      "visible_content_px": 0,
+      "visible_meets_55ch": null
+    },
+    {
+      "visible_content_px": 0,
+      "visible_meets_55ch": null
+    },
+    {
+      "visible_content_px": 0,
+      "visible_meets_55ch": null
+    },
+    {
+      "visible_content_px": 0,
+      "visible_meets_55ch": null
+    },
+    {
+      "visible_content_px": 0,
+      "visible_meets_55ch": null
+    },
+    {
+      "visible_content_px": 0,
+      "visible_meets_55ch": null
+    },
+    {
+      "visible_content_px": 0,
+      "visible_meets_55ch": null
+    },
+    {
+      "visible_content_px": 0,
+      "visible_meets_55ch": null
+    },
+    {
+      "visible_content_px": 0,
+      "visible_meets_55ch": null
+    },
+    {
+      "visible_content_px": 0,
+      "visible_meets_55ch": null
+    },
+    {
+      "visible_content_px": 0,
+      "visible_meets_55ch": null
+    },
+    {
+      "visible_content_px": 0,
+      "visible_meets_55ch": null
+    },
+    {
+      "visible_content_px": 0,
+      "visible_meets_55ch": null
+    },
+    {
+      "visible_content_px": 0,
+      "visible_meets_55ch": null
+    },
+    {
+      "visible_content_px": 0,
+      "visible_meets_55ch": null
+    }
+  ],
+  "round_trip": {
+    "ran": true,
+    "dismiss_controls_used": [
+      {
+        "control": "[data-test-id=\"sidebar-toggle-panel\"]",
+        "widths_px": [
+          1440,
+          1280,
+          1024
+        ]
+      },
+      {
+        "control": "[data-test-id=\"sidebar-dismiss\"]",
+        "widths_px": [
+          900,
+          800,
+          764,
+          700,
+          640,
+          500
+        ]
+      }
+    ],
+    "compared_fields": [
+      "content_px",
+      "content_ch",
+      "px_per_ch",
+      "visible_content_px",
+      "visible_ch",
+      "gutter_px"
+    ],
+    "widths": [
+      {
+        "viewport_px": 1440,
+        "open_clicks": 2,
+        "dismiss_clicks": 1,
+        "dismiss_control": "[data-test-id=\"sidebar-toggle-panel\"]",
+        "dismiss_grammar": "toggle re-click — the fallback where no purpose-built dismiss renders (wide/standard)",
+        "expected_raw_band": "wide",
+        "bucket_precondition_before": {
+          "real_inner_width": 1440,
+          "width_bucket_stamped": "wide"
+        },
+        "faces": [
+          {
+            "face": "native",
+            "identical": true,
+            "diffs": [],
+            "before": {
+              "content_px": 640,
+              "content_ch": 64,
+              "px_per_ch": 10,
+              "visible_content_px": 640,
+              "visible_ch": 64,
+              "gutter_px": 80
+            },
+            "after": {
+              "content_px": 640,
+              "content_ch": 64,
+              "px_per_ch": 10,
+              "visible_content_px": 640,
+              "visible_ch": 64,
+              "gutter_px": 80
+            }
+          },
+          {
+            "face": "georgia",
+            "identical": true,
+            "diffs": [],
+            "before": {
+              "content_px": 640,
+              "content_ch": 57.93,
+              "px_per_ch": 11.0469,
+              "visible_content_px": 640,
+              "visible_ch": 57.93,
+              "gutter_px": 80
+            },
+            "after": {
+              "content_px": 640,
+              "content_ch": 57.93,
+              "px_per_ch": 11.0469,
+              "visible_content_px": 640,
+              "visible_ch": 57.93,
+              "gutter_px": 80
+            }
+          },
+          {
+            "face": "source-serif-4",
+            "identical": true,
+            "diffs": [],
+            "before": {
+              "content_px": 640,
+              "content_ch": 69.78,
+              "px_per_ch": 9.1719,
+              "visible_content_px": 640,
+              "visible_ch": 69.78,
+              "gutter_px": 80
+            },
+            "after": {
+              "content_px": 640,
+              "content_ch": 69.78,
+              "px_per_ch": 9.1719,
+              "visible_content_px": 640,
+              "visible_ch": 69.78,
+              "gutter_px": 80
+            }
+          }
+        ]
+      },
+      {
+        "viewport_px": 1280,
+        "open_clicks": 1,
+        "dismiss_clicks": 1,
+        "dismiss_control": "[data-test-id=\"sidebar-toggle-panel\"]",
+        "dismiss_grammar": "toggle re-click — the fallback where no purpose-built dismiss renders (wide/standard)",
+        "expected_raw_band": "wide",
+        "bucket_precondition_before": {
+          "real_inner_width": 1280,
+          "width_bucket_stamped": "wide"
+        },
+        "faces": [
+          {
+            "face": "native",
+            "identical": true,
+            "diffs": [],
+            "before": {
+              "content_px": 640,
+              "content_ch": 64,
+              "px_per_ch": 10,
+              "visible_content_px": 640,
+              "visible_ch": 64,
+              "gutter_px": 80
+            },
+            "after": {
+              "content_px": 640,
+              "content_ch": 64,
+              "px_per_ch": 10,
+              "visible_content_px": 640,
+              "visible_ch": 64,
+              "gutter_px": 80
+            }
+          },
+          {
+            "face": "georgia",
+            "identical": true,
+            "diffs": [],
+            "before": {
+              "content_px": 640,
+              "content_ch": 57.93,
+              "px_per_ch": 11.0469,
+              "visible_content_px": 640,
+              "visible_ch": 57.93,
+              "gutter_px": 80
+            },
+            "after": {
+              "content_px": 640,
+              "content_ch": 57.93,
+              "px_per_ch": 11.0469,
+              "visible_content_px": 640,
+              "visible_ch": 57.93,
+              "gutter_px": 80
+            }
+          },
+          {
+            "face": "source-serif-4",
+            "identical": true,
+            "diffs": [],
+            "before": {
+              "content_px": 640,
+              "content_ch": 69.78,
+              "px_per_ch": 9.1719,
+              "visible_content_px": 640,
+              "visible_ch": 69.78,
+              "gutter_px": 80
+            },
+            "after": {
+              "content_px": 640,
+              "content_ch": 69.78,
+              "px_per_ch": 9.1719,
+              "visible_content_px": 640,
+              "visible_ch": 69.78,
+              "gutter_px": 80
+            }
+          }
+        ]
+      },
+      {
+        "viewport_px": 1024,
+        "open_clicks": 1,
+        "dismiss_clicks": 1,
+        "dismiss_control": "[data-test-id=\"sidebar-toggle-panel\"]",
+        "dismiss_grammar": "toggle re-click — the fallback where no purpose-built dismiss renders (wide/standard)",
+        "expected_raw_band": "standard",
+        "bucket_precondition_before": {
+          "real_inner_width": 1024,
+          "width_bucket_stamped": "standard"
+        },
+        "faces": [
+          {
+            "face": "native",
+            "identical": true,
+            "diffs": [],
+            "before": {
+              "content_px": 599,
+              "content_ch": 59.9,
+              "px_per_ch": 10,
+              "visible_content_px": 599,
+              "visible_ch": 59.9,
+              "gutter_px": 80
+            },
+            "after": {
+              "content_px": 599,
+              "content_ch": 59.9,
+              "px_per_ch": 10,
+              "visible_content_px": 599,
+              "visible_ch": 59.9,
+              "gutter_px": 80
+            }
+          },
+          {
+            "face": "georgia",
+            "identical": true,
+            "diffs": [],
+            "before": {
+              "content_px": 599,
+              "content_ch": 54.22,
+              "px_per_ch": 11.0469,
+              "visible_content_px": 599,
+              "visible_ch": 54.22,
+              "gutter_px": 80
+            },
+            "after": {
+              "content_px": 599,
+              "content_ch": 54.22,
+              "px_per_ch": 11.0469,
+              "visible_content_px": 599,
+              "visible_ch": 54.22,
+              "gutter_px": 80
+            }
+          },
+          {
+            "face": "source-serif-4",
+            "identical": true,
+            "diffs": [],
+            "before": {
+              "content_px": 599,
+              "content_ch": 65.31,
+              "px_per_ch": 9.1719,
+              "visible_content_px": 599,
+              "visible_ch": 65.31,
+              "gutter_px": 80
+            },
+            "after": {
+              "content_px": 599,
+              "content_ch": 65.31,
+              "px_per_ch": 9.1719,
+              "visible_content_px": 599,
+              "visible_ch": 65.31,
+              "gutter_px": 80
+            }
+          }
+        ]
+      },
+      {
+        "viewport_px": 900,
+        "open_clicks": 1,
+        "dismiss_clicks": 1,
+        "dismiss_control": "[data-test-id=\"sidebar-dismiss\"]",
+        "dismiss_grammar": "purpose-built dismiss control",
+        "expected_raw_band": "narrow",
+        "bucket_precondition_before": {
+          "real_inner_width": 900,
+          "width_bucket_stamped": "narrow"
+        },
+        "faces": [
+          {
+            "face": "native",
+            "identical": true,
+            "diffs": [],
+            "before": {
+              "content_px": 640,
+              "content_ch": 64,
+              "px_per_ch": 10,
+              "visible_content_px": 640,
+              "visible_ch": 64,
+              "gutter_px": 80
+            },
+            "after": {
+              "content_px": 640,
+              "content_ch": 64,
+              "px_per_ch": 10,
+              "visible_content_px": 640,
+              "visible_ch": 64,
+              "gutter_px": 80
+            }
+          },
+          {
+            "face": "georgia",
+            "identical": true,
+            "diffs": [],
+            "before": {
+              "content_px": 640,
+              "content_ch": 57.93,
+              "px_per_ch": 11.0469,
+              "visible_content_px": 640,
+              "visible_ch": 57.93,
+              "gutter_px": 80
+            },
+            "after": {
+              "content_px": 640,
+              "content_ch": 57.93,
+              "px_per_ch": 11.0469,
+              "visible_content_px": 640,
+              "visible_ch": 57.93,
+              "gutter_px": 80
+            }
+          },
+          {
+            "face": "source-serif-4",
+            "identical": true,
+            "diffs": [],
+            "before": {
+              "content_px": 640,
+              "content_ch": 69.78,
+              "px_per_ch": 9.1719,
+              "visible_content_px": 640,
+              "visible_ch": 69.78,
+              "gutter_px": 80
+            },
+            "after": {
+              "content_px": 640,
+              "content_ch": 69.78,
+              "px_per_ch": 9.1719,
+              "visible_content_px": 640,
+              "visible_ch": 69.78,
+              "gutter_px": 80
+            }
+          }
+        ]
+      },
+      {
+        "viewport_px": 800,
+        "open_clicks": 1,
+        "dismiss_clicks": 1,
+        "dismiss_control": "[data-test-id=\"sidebar-dismiss\"]",
+        "dismiss_grammar": "purpose-built dismiss control",
+        "expected_raw_band": "narrow",
+        "bucket_precondition_before": {
+          "real_inner_width": 800,
+          "width_bucket_stamped": "narrow"
+        },
+        "faces": [
+          {
+            "face": "native",
+            "identical": true,
+            "diffs": [],
+            "before": {
+              "content_px": 635,
+              "content_ch": 63.5,
+              "px_per_ch": 10,
+              "visible_content_px": 635,
+              "visible_ch": 63.5,
+              "gutter_px": 80
+            },
+            "after": {
+              "content_px": 635,
+              "content_ch": 63.5,
+              "px_per_ch": 10,
+              "visible_content_px": 635,
+              "visible_ch": 63.5,
+              "gutter_px": 80
+            }
+          },
+          {
+            "face": "georgia",
+            "identical": true,
+            "diffs": [],
+            "before": {
+              "content_px": 635,
+              "content_ch": 57.48,
+              "px_per_ch": 11.0469,
+              "visible_content_px": 635,
+              "visible_ch": 57.48,
+              "gutter_px": 80
+            },
+            "after": {
+              "content_px": 635,
+              "content_ch": 57.48,
+              "px_per_ch": 11.0469,
+              "visible_content_px": 635,
+              "visible_ch": 57.48,
+              "gutter_px": 80
+            }
+          },
+          {
+            "face": "source-serif-4",
+            "identical": true,
+            "diffs": [],
+            "before": {
+              "content_px": 635,
+              "content_ch": 69.23,
+              "px_per_ch": 9.1719,
+              "visible_content_px": 635,
+              "visible_ch": 69.23,
+              "gutter_px": 80
+            },
+            "after": {
+              "content_px": 635,
+              "content_ch": 69.23,
+              "px_per_ch": 9.1719,
+              "visible_content_px": 635,
+              "visible_ch": 69.23,
+              "gutter_px": 80
+            }
+          }
+        ]
+      },
+      {
+        "viewport_px": 764,
+        "open_clicks": 1,
+        "dismiss_clicks": 1,
+        "dismiss_control": "[data-test-id=\"sidebar-dismiss\"]",
+        "dismiss_grammar": "purpose-built dismiss control",
+        "expected_raw_band": "narrow",
+        "bucket_precondition_before": {
+          "real_inner_width": 764,
+          "width_bucket_stamped": "narrow"
+        },
+        "faces": [
+          {
+            "face": "native",
+            "identical": true,
+            "diffs": [],
+            "before": {
+              "content_px": 631,
+              "content_ch": 63.1,
+              "px_per_ch": 10,
+              "visible_content_px": 631,
+              "visible_ch": 63.1,
+              "gutter_px": 48
+            },
+            "after": {
+              "content_px": 631,
+              "content_ch": 63.1,
+              "px_per_ch": 10,
+              "visible_content_px": 631,
+              "visible_ch": 63.1,
+              "gutter_px": 48
+            }
+          },
+          {
+            "face": "georgia",
+            "identical": true,
+            "diffs": [],
+            "before": {
+              "content_px": 631,
+              "content_ch": 57.12,
+              "px_per_ch": 11.0469,
+              "visible_content_px": 631,
+              "visible_ch": 57.12,
+              "gutter_px": 48
+            },
+            "after": {
+              "content_px": 631,
+              "content_ch": 57.12,
+              "px_per_ch": 11.0469,
+              "visible_content_px": 631,
+              "visible_ch": 57.12,
+              "gutter_px": 48
+            }
+          },
+          {
+            "face": "source-serif-4",
+            "identical": true,
+            "diffs": [],
+            "before": {
+              "content_px": 631,
+              "content_ch": 68.8,
+              "px_per_ch": 9.1719,
+              "visible_content_px": 631,
+              "visible_ch": 68.8,
+              "gutter_px": 48
+            },
+            "after": {
+              "content_px": 631,
+              "content_ch": 68.8,
+              "px_per_ch": 9.1719,
+              "visible_content_px": 631,
+              "visible_ch": 68.8,
+              "gutter_px": 48
+            }
+          }
+        ]
+      },
+      {
+        "viewport_px": 700,
+        "open_clicks": 1,
+        "dismiss_clicks": 1,
+        "dismiss_control": "[data-test-id=\"sidebar-dismiss\"]",
+        "dismiss_grammar": "purpose-built dismiss control",
+        "expected_raw_band": "narrow",
+        "bucket_precondition_before": {
+          "real_inner_width": 700,
+          "width_bucket_stamped": "narrow"
+        },
+        "faces": [
+          {
+            "face": "native",
+            "identical": true,
+            "diffs": [],
+            "before": {
+              "content_px": 567,
+              "content_ch": 56.7,
+              "px_per_ch": 10,
+              "visible_content_px": 567,
+              "visible_ch": 56.7,
+              "gutter_px": 48
+            },
+            "after": {
+              "content_px": 567,
+              "content_ch": 56.7,
+              "px_per_ch": 10,
+              "visible_content_px": 567,
+              "visible_ch": 56.7,
+              "gutter_px": 48
+            }
+          },
+          {
+            "face": "georgia",
+            "identical": true,
+            "diffs": [],
+            "before": {
+              "content_px": 567,
+              "content_ch": 51.33,
+              "px_per_ch": 11.0469,
+              "visible_content_px": 567,
+              "visible_ch": 51.33,
+              "gutter_px": 48
+            },
+            "after": {
+              "content_px": 567,
+              "content_ch": 51.33,
+              "px_per_ch": 11.0469,
+              "visible_content_px": 567,
+              "visible_ch": 51.33,
+              "gutter_px": 48
+            }
+          },
+          {
+            "face": "source-serif-4",
+            "identical": true,
+            "diffs": [],
+            "before": {
+              "content_px": 567,
+              "content_ch": 61.82,
+              "px_per_ch": 9.1719,
+              "visible_content_px": 567,
+              "visible_ch": 61.82,
+              "gutter_px": 48
+            },
+            "after": {
+              "content_px": 567,
+              "content_ch": 61.82,
+              "px_per_ch": 9.1719,
+              "visible_content_px": 567,
+              "visible_ch": 61.82,
+              "gutter_px": 48
+            }
+          }
+        ]
+      },
+      {
+        "viewport_px": 640,
+        "open_clicks": 1,
+        "dismiss_clicks": 1,
+        "dismiss_control": "[data-test-id=\"sidebar-dismiss\"]",
+        "dismiss_grammar": "purpose-built dismiss control",
+        "expected_raw_band": "narrow",
+        "bucket_precondition_before": {
+          "real_inner_width": 640,
+          "width_bucket_stamped": "narrow"
+        },
+        "faces": [
+          {
+            "face": "native",
+            "identical": true,
+            "diffs": [],
+            "before": {
+              "content_px": 507,
+              "content_ch": 50.7,
+              "px_per_ch": 10,
+              "visible_content_px": 507,
+              "visible_ch": 50.7,
+              "gutter_px": 48
+            },
+            "after": {
+              "content_px": 507,
+              "content_ch": 50.7,
+              "px_per_ch": 10,
+              "visible_content_px": 507,
+              "visible_ch": 50.7,
+              "gutter_px": 48
+            }
+          },
+          {
+            "face": "georgia",
+            "identical": true,
+            "diffs": [],
+            "before": {
+              "content_px": 507,
+              "content_ch": 45.9,
+              "px_per_ch": 11.0469,
+              "visible_content_px": 507,
+              "visible_ch": 45.9,
+              "gutter_px": 48
+            },
+            "after": {
+              "content_px": 507,
+              "content_ch": 45.9,
+              "px_per_ch": 11.0469,
+              "visible_content_px": 507,
+              "visible_ch": 45.9,
+              "gutter_px": 48
+            }
+          },
+          {
+            "face": "source-serif-4",
+            "identical": true,
+            "diffs": [],
+            "before": {
+              "content_px": 507,
+              "content_ch": 55.28,
+              "px_per_ch": 9.1719,
+              "visible_content_px": 507,
+              "visible_ch": 55.28,
+              "gutter_px": 48
+            },
+            "after": {
+              "content_px": 507,
+              "content_ch": 55.28,
+              "px_per_ch": 9.1719,
+              "visible_content_px": 507,
+              "visible_ch": 55.28,
+              "gutter_px": 48
+            }
+          }
+        ]
+      },
+      {
+        "viewport_px": 500,
+        "open_clicks": 1,
+        "dismiss_clicks": 1,
+        "dismiss_control": "[data-test-id=\"sidebar-dismiss\"]",
+        "dismiss_grammar": "purpose-built dismiss control",
+        "expected_raw_band": "phone",
+        "bucket_precondition_before": {
+          "real_inner_width": 500,
+          "width_bucket_stamped": "phone"
+        },
+        "faces": [
+          {
+            "face": "native",
+            "identical": true,
+            "diffs": [],
+            "before": {
+              "content_px": 411,
+              "content_ch": 41.1,
+              "px_per_ch": 10,
+              "visible_content_px": 411,
+              "visible_ch": 41.1,
+              "gutter_px": 48
+            },
+            "after": {
+              "content_px": 411,
+              "content_ch": 41.1,
+              "px_per_ch": 10,
+              "visible_content_px": 411,
+              "visible_ch": 41.1,
+              "gutter_px": 48
+            }
+          },
+          {
+            "face": "georgia",
+            "identical": true,
+            "diffs": [],
+            "before": {
+              "content_px": 411,
+              "content_ch": 37.21,
+              "px_per_ch": 11.0469,
+              "visible_content_px": 411,
+              "visible_ch": 37.21,
+              "gutter_px": 48
+            },
+            "after": {
+              "content_px": 411,
+              "content_ch": 37.21,
+              "px_per_ch": 11.0469,
+              "visible_content_px": 411,
+              "visible_ch": 37.21,
+              "gutter_px": 48
+            }
+          },
+          {
+            "face": "source-serif-4",
+            "identical": true,
+            "diffs": [],
+            "before": {
+              "content_px": 411,
+              "content_ch": 44.81,
+              "px_per_ch": 9.1719,
+              "visible_content_px": 411,
+              "visible_ch": 44.81,
+              "gutter_px": 48
+            },
+            "after": {
+              "content_px": 411,
+              "content_ch": 44.81,
+              "px_per_ch": 9.1719,
+              "visible_content_px": 411,
+              "visible_ch": 44.81,
+              "gutter_px": 48
+            }
+          }
+        ]
+      }
+    ]
+  }
+}

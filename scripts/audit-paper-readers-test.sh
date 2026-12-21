@@ -374,7 +374,11 @@ jq -e '
   .ok == false and .failed == 0 and
   .structure.papers_affected == 1 and
   .structure.violations == 1 and
-  .structure.violation_counts.list_item_object_wrapper == 1
+  .structure.violation_counts.list_item_object_wrapper == 1 and
+  (.structure.findings | length == 1) and
+  .structure.findings[0].path == "blocks[0].items[0]" and
+  .structure.findings[0].kind == "list_item_object_wrapper" and
+  (.structure.findings[0] | has("revision") and has("safe_repair"))
 ' "$tmp/structural-result.json" >/dev/null
 
 if PATH="$tmp:$PATH" BP_FIXTURE_STALLED=1 BP_AUDIT_BIN="$tmp/fake-bp" \

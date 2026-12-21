@@ -22,8 +22,8 @@ defmodule Barkpark.Plugins.Github do
       `onixedit.ex` supervising `Bokbasen.Auth`).
     * `oban_crontab/0` → `[]` (the `use` default) STAYS empty. The drain worker is
       a supervised GenServer, NOT cron — the `Barkpark.Sync.PushWorker` precedent.
-      The `github_mirror` Oban queue itself is declared statically in
-      `config/config.exs` (plugins can add crontab, not queues).
+      The `github_mirror` Oban queue comes from `oban_queues/0`, so it exists
+      only while the plugin is on.
     * `register_routes/1` → the inbound webhook route (Wave 3,
       `POST /v1/plugins/github/webhook` → `BarkparkWeb.GithubWebhookController`
       on the signature-verified `:github_webhook` bucket), the adopt route
@@ -206,6 +206,14 @@ defmodule Barkpark.Plugins.Github do
 
   def validate_settings(_settings),
     do: {:error, [{:github, "settings must be a map"}]}
+
+  @doc """
+  The queue `MirrorJob`, `RetireJob` and `RestripJob` run on. Concurrency 2 is
+  a deliberate secondary-rate-limit guard (epic D9): a snoozed job re-reads
+  current state when it runs, so throttling loses no intent.
+  """
+  @impl Barkpark.Plugin
+  def oban_queues, do: [github_mirror: 2]
 
   @doc """
   Surface the sync-health console in the Structure desk. The link points at

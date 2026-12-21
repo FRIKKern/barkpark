@@ -9,10 +9,7 @@ defmodule BarkparkWeb.Studio.SharedPaperSpecialtyRenderTest do
   test "all six specialty blocks use the canonical reader producer on the host-paint seam" do
     for type <- @types do
       block =
-        "priv/portable_doc/goldens/blocks/#{type}.golden.json"
-        |> File.read!()
-        |> Jason.decode!()
-        |> Map.fetch!("input")
+        Barkpark.BpmlStoredDocuments.golden(type)
         |> Map.put("id", "specialty-#{type}")
 
       assert Paper.fleet_block?(block), "expected #{type} to be admitted to host paint"

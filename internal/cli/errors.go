@@ -86,6 +86,7 @@ type apiError struct {
 // exit code from the HTTP status. Source: docs/cli/error-exit-table.md.
 var codeExit = map[string]int{
 	"not_found":     exitNotFound,
+	"request_gone":  exitNotFound,
 	"share_expired": exitNotFound, // 410, bucketed as gone/not-found
 	"unauthorized":  exitAuth,
 	"forbidden":     exitAuth,
@@ -118,6 +119,7 @@ var codeExit = map[string]int{
 	// unknown ops instead of silently returning every row (#570).
 	"invalid_filter":    exitUsage,
 	"validation_failed": exitValidation,
+	"field_conflict":    exitValidation,
 	// A versions.<release>.<id> write refused at the create-family door
 	// (task-078175e759f71b73) — malformed input, same bucket as
 	// validation_failed: there is no release/version-set entity here to
@@ -146,14 +148,18 @@ var codeExit = map[string]int{
 	"bad_request": exitUsage,
 	// A changeset's own field errors (invalid key/value shape for the
 	// stored JSON) — a validation bucket, not a credential one.
-	"invalid_pref":        exitValidation,
-	"rev_mismatch":        exitConflict,
-	"paper_exists":        exitConflict,
-	"slug_taken":          exitConflict, // 409, content/papers/slug_owner.ex: another project owns the public slug
-	"paper_not_in_scope":  exitConflict,
-	"fixed_document":      exitConflict, // 409, content/fixed_documents.ex (task-f4c80d82cc25b19b)
-	"precondition_failed": exitConflict,
-	"conflict":            exitConflict,
+	"invalid_pref":              exitValidation,
+	"request_mismatch":          exitConflict,
+	"request_retired":           exitConflict,
+	"rev_mismatch":              exitConflict,
+	"paper_exists":              exitConflict,
+	"slug_taken":                exitConflict, // 409, content/papers/slug_owner.ex: another project owns the public slug
+	"paper_not_in_scope":        exitConflict,
+	"fixed_document":            exitConflict, // 409, content/fixed_documents.ex (task-f4c80d82cc25b19b)
+	"precondition_failed":       exitConflict,
+	"conflict":                  exitConflict,
+	"publish_approval_required": exitConflict, // 428, content/publish_approval.ex: explicit review confirmation required before publishing
+	"publish_review_stale":      exitConflict, // 409, content/publish_approval.ex: draft, base, or actor changed after review
 	// A plugin lifecycle veto. The bare-string {"error":"halted"} shape is still
 	// special-cased in classifyError (exit 6), but once the server moved halt to
 	// the CANONICAL {"error":{"code":"halted"}} envelope (#559/#560) it arrives
@@ -325,6 +331,7 @@ var codeExit = map[string]int{
 	// and the remedy is to fix the id.
 	"unknown_task":   exitNotFound,
 	"rate_limited":   exitRateLimit,
+	"save_capacity":  exitRateLimit,
 	"internal_error": exitServer,
 
 	// ── The API-parity backfill (task-2a774c5536503306) ───────────────────
@@ -373,6 +380,10 @@ var codeExit = map[string]int{
 	// enrolled, so it takes no new code. Revoke it and register it again.
 	"already_enrolled": exitConflict,
 
+	// 410, app_pairing_controller.ex collect: the pairing expired, locked or
+	// was already collected. Gone, like share_expired: start a new pairing.
+	"pairing_expired": exitNotFound,
+
 	// 422, ChatSendFailure: the turn names attachments and the session's
 	// registered host does not advertise their type. Permanent until the host
 	// binary is updated, so a validation exit, never a retry.
@@ -381,6 +392,11 @@ var codeExit = map[string]int{
 	// 403, Auth.rotate_token/3 (owner ruling #7): a user-owned token is rotated
 	// only by its owner; a workspace admin revokes it instead.
 	"owner_only": exitAuth,
+
+	// 403, tasks_controller/override_gate.ex (gh-36513): a task override
+	// (holder/criteria/ack/close_reason/criteria_unstated/execution_policy
+	// override, or stamp --merge-gated) sent by a token without "admin".
+	"override_requires_admin": exitAuth,
 
 	// 422, auth_controller.ex create_token (owner ruling #7): the caller sits in
 	// several workspaces and must name the PAT's workspace.
@@ -396,6 +412,7 @@ var codeExit = map[string]int{
 	"unsupported_if_match_for_batch": exitUsage, // 400, errors.ex:402
 	"import_body_read_failed":        exitUsage, // 400, workspace_controller.ex:1011
 	"unknown_format":                 exitUsage, // 400, bulldocs_source_controller.ex:28
+	"invalid_contract":               exitUsage, // 400, errors.ex build({:error, :invalid_contract})
 	// 406: the Accept header named no format the route returns. The request
 	// as framed is wrong; resending the same header can never succeed.
 	"not_acceptable": exitUsage, // 406, errors.ex build({:error, :not_acceptable})
@@ -1586,6 +1603,10 @@ func (e apiError) hint() string {
 		return "token needs write/admin — check `bp whoami`"
 	case "no_team":
 		return "your Cloud login has no active team — run `bp team use <team>`"
+	case "invalid_time_zone":
+		// #27947: name WHERE valid names come from, so a typo ("Europe/Olso")
+		// is looked up rather than guessed at. Older servers sent no source.
+		return "zone names come from the IANA tz database (tzdata, as shipped in the tz package), e.g. Europe/Oslo or UTC — check the spelling against that list"
 	default:
 		return ""
 	}
@@ -1719,7 +1740,7 @@ func (e apiError) errorMessage() string {
 }
 
 // operatorHint is the remedy for a 403 that required platform operator access.
-const operatorHint = "this route needs platform operator access. Add the token's id to BARKPARK_OPERATOR_TOKEN_IDS, or its owner's email to BARKPARK_OPERATOR_EMAILS, then restart the server. `bp token ls` lists token ids. A token with no owner user, such as the one deploy.sh prints, can only be granted by its id"
+const operatorHint = "this route needs platform operator access. Add the token's id to BARKPARK_OPERATOR_TOKEN_IDS, then restart the server. `bp token ls` lists token ids"
 
 // applyOperatorRefusal rewrites a `required: platform_operator` 403 so it says
 // what was required. Servers before this fix sent the generic forbidden message

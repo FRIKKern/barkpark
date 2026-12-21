@@ -30,7 +30,11 @@ defmodule BarkparkWeb.Plugs.DatasetBoundAdminWrites do
 
   Controllers plug it per write action, with `surface:`. `only_with_param:`
   limits it to requests whose params carry that key as a non-empty string
-  (the email form of `POST /v1/auth/login-tickets`). Unbound tokens, user
+  (the email form of `POST /v1/auth/login-tickets`). `workspace_from:` names
+  where a flat route's audit row finds the workspace the write touched:
+  `:share_scope` (the `scope` param's workspace slug) or `:grant` (the
+  workspace of the access grant in the `id` path param). Without it, or when
+  that names no workspace, the row names the token's own. Unbound tokens, user
   sessions and anonymous callers pass untouched.
   """
 
@@ -56,7 +60,8 @@ defmodule BarkparkWeb.Plugs.DatasetBoundAdminWrites do
     %{
       surface: Keyword.fetch!(opts, :surface),
       own: Keyword.get(opts, :own_token_param),
-      only_with: Keyword.get(opts, :only_with_param)
+      only_with: Keyword.get(opts, :only_with_param),
+      target: Keyword.get(opts, :workspace_from)
     }
   end
 
@@ -69,7 +74,7 @@ defmodule BarkparkWeb.Plugs.DatasetBoundAdminWrites do
       not applies?(conn, opts.only_with) -> conn
       own_token?(conn, token, opts.own) -> conn
       DatasetBoundAdminReads.mode() == :enforce -> refuse(conn)
-      true -> observe(conn, token, opts.surface)
+      true -> observe(conn, token, opts)
     end
   end
 
@@ -90,8 +95,8 @@ defmodule BarkparkWeb.Plugs.DatasetBoundAdminWrites do
 
   # The workspace is named before the action runs: a deleted workspace can no
   # longer be looked up by its slug afterwards.
-  defp observe(conn, token, surface) do
-    ws_id = workspace_id(conn, token)
+  defp observe(conn, token, %{surface: surface, target: target}) do
+    ws_id = workspace_id(conn, token, target)
     Plug.Conn.register_before_send(conn, &after_write(&1, token, surface, ws_id))
   end
 
@@ -112,18 +117,38 @@ defmodule BarkparkWeb.Plugs.DatasetBoundAdminWrites do
   # A `/w/:ws/p/:proj` route resolved its workspace. A flat route that names a
   # workspace slug (delete, archive, restore, reinstate) did not: its
   # `current_workspace` is the stamped Default, so the slug is looked up.
-  # Otherwise: the token's own.
-  defp workspace_id(%Plug.Conn{path_params: %{"project_slug" => _}} = conn, _token),
+  # A flat route with `workspace_from:` names it in the share's scope or the
+  # grant's row (#26814): a token homed in A writing in B is recorded under B,
+  # where B's admins see it. Otherwise, or when that names none: the token's own.
+  defp workspace_id(%Plug.Conn{path_params: %{"project_slug" => _}} = conn, _token, _target),
     do: id_of(conn.assigns[:current_workspace])
 
-  defp workspace_id(%Plug.Conn{path_params: %{"workspace_slug" => slug}}, _token)
+  defp workspace_id(%Plug.Conn{path_params: %{"workspace_slug" => slug}}, _token, _target)
        when is_binary(slug),
        do: id_of(Barkpark.Tenancy.get_workspace_by_slug(slug))
 
-  defp workspace_id(%Plug.Conn{path_params: %{"slug" => slug}}, _token) when is_binary(slug),
-    do: id_of(Barkpark.Tenancy.get_workspace_by_slug(slug))
+  defp workspace_id(%Plug.Conn{path_params: %{"slug" => slug}}, _token, _target)
+       when is_binary(slug),
+       do: id_of(Barkpark.Tenancy.get_workspace_by_slug(slug))
 
-  defp workspace_id(_conn, token), do: token.workspace_id
+  defp workspace_id(conn, token, target),
+    do: target_workspace_id(conn, target) || token.workspace_id
+
+  defp target_workspace_id(conn, :share_scope) do
+    case Barkpark.Sharing.scope_triple(conn.params["scope"]) do
+      {:ok, {slug, _project, _dataset}} -> id_of(Barkpark.Tenancy.get_workspace_by_slug(slug))
+      _ -> nil
+    end
+  end
+
+  defp target_workspace_id(conn, :grant) do
+    case Barkpark.Access.get_grant(conn.path_params["id"]) do
+      %{workspace_id: id} when is_binary(id) -> id
+      _ -> nil
+    end
+  end
+
+  defp target_workspace_id(_conn, nil), do: nil
 
   defp id_of(%{id: id}), do: id
   defp id_of(_), do: nil

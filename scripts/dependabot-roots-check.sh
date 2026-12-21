@@ -25,8 +25,8 @@
 # usual half-built version of this gate only checks one.
 #
 # A ROOT IS A DIRECTORY THAT HOLDS A LOCKFILE, not one that holds a
-# package.json. Workspace MEMBERS (js/packages/*, js/test-harnesses/*, apps/mobile,
-# js/docs) carry a package.json and no lockfile; Dependabot resolves them from
+# package.json. Workspace MEMBERS (web, js/packages/*, js/test-harnesses/*,
+# apps/mobile, js/docs) carry a package.json and no lockfile; Dependabot resolves them from
 # their workspace root, so an entry per member would be a duplicate or an error.
 # The rationale, and the list of package.json trees this consciously does NOT
 # cover, is written down in .github/dependabot.yml's own header.
@@ -46,7 +46,7 @@
 # ── THIS SCRIPT HAS TWO SECTIONS, and the second one is not about Dependabot ─
 #
 # §1 DEPENDABOT ROOTS — everything above: the config describes the tree.
-# §2 GOVULNCHECK STEP SHAPE — go-tests.yml's `go vet + test` job must carry a
+# §2 GOVULNCHECK STEP SHAPE — lane-gates.yml's `go vet + test` job must carry a
 #    govulncheck step, and that step must be ADVISORY.
 #
 # WHY §2 LIVES HERE rather than in a file of its own. The two halves are one
@@ -59,7 +59,7 @@
 # happening — the exact failure the row was filed for, restored; (b) somebody
 # "fixes the red" by dropping `continue-on-error`, which converts a permanently
 # correct stdlib-currency finding into a block no PR can clear (see the long
-# comment above the step in go-tests.yml, and `Security gate`'s S7 row in
+# comment above the step in lane-gates.yml, and `Security gate`'s S7 row in
 # .github/required-checks.json for the precedent this repo already ruled on).
 #
 # §2 is a SHAPE check over the workflow file. It does not run govulncheck and
@@ -166,19 +166,37 @@ derive() {
 #     - package-ecosystem: "npm"
 #       directory: "/web"
 #
-# `directory:` must be the line IMMEDIATELY after `- package-ecosystem:`, both
-# double-quoted. Anything else — the plural `directories:` key, a reordered
-# entry, an unquoted value, a comment wedged between the two — exits 2 rather
-# than parsing to a partial answer. A YAML parser that silently skips what it
+#     - package-ecosystem: "npm"
+#       directories:
+#         - "/connectors"
+#         - "/js"
+#
+# `directory:` or `directories:` must be the line IMMEDIATELY after
+# `- package-ecosystem:`, every value double-quoted, and a `directories:` list
+# must hold at least one `- "..."` item, starting on the very next line. Each
+# listed directory counts as one entry. Anything else — a reordered entry, an
+# unquoted value, an empty list, a comment wedged in — exits 2 rather than
+# parsing to a partial answer. (The plural key was refused until 2026-12-12; it
+# is read now because one grouped entry across many directories is the only way
+# Dependabot opens ONE batch PR for them instead of one per directory.) A YAML parser that silently skips what it
 # does not understand is how a drift gate goes blind, and there is no PyYAML
 # guarantee on a GitHub runner anyway; a refusal is the honest failure here.
 parse_config() {
   awk '
-    /^[[:space:]]*directories:/ {
-      print "MALFORMED\tthe plural `directories:` key is not supported by this checker; use one entry per directory"
-      exit 0
-    }
     {
+      if (list != "") {
+        if ($0 ~ /^[[:space:]]+-[[:space:]]*"[^"]*"[[:space:]]*$/) {
+          d = $0; sub(/^[^"]*"/, "", d); sub(/".*$/, "", d)
+          print "ENTRY\t" list "\t" d
+          items++
+          next
+        }
+        if (items == 0) {
+          print "MALFORMED\tpackage-ecosystem \"" list "\" has a `directories:` key with no quoted `- \"...\"` item on the next line"
+          exit 0
+        }
+        list = ""
+      }
       if (pending != "") {
         if ($0 ~ /^[[:space:]]+directory:[[:space:]]*"[^"]*"[[:space:]]*$/) {
           d = $0; sub(/^[^"]*"/, "", d); sub(/".*$/, "", d)
@@ -186,7 +204,12 @@ parse_config() {
           pending = ""
           next
         }
-        print "MALFORMED\tpackage-ecosystem \"" pending "\" is not immediately followed by a quoted `directory:` line"
+        if ($0 ~ /^[[:space:]]+directories:[[:space:]]*$/) {
+          list = pending; items = 0
+          pending = ""
+          next
+        }
+        print "MALFORMED\tpackage-ecosystem \"" pending "\" is not immediately followed by a quoted `directory:` line or a `directories:` list"
         exit 0
       }
       if ($0 ~ /^[[:space:]]*-[[:space:]]*package-ecosystem:[[:space:]]*"[^"]*"[[:space:]]*$/) {
@@ -196,19 +219,20 @@ parse_config() {
     }
     END {
       if (pending != "") print "MALFORMED\ttrailing package-ecosystem \"" pending "\" with no directory"
+      else if (list != "" && items == 0) print "MALFORMED\ttrailing package-ecosystem \"" list "\" with an empty `directories:` list"
     }
   ' "$1"
 }
 
 # ── §2: the govulncheck step's shape ────────────────────────────────────────
-# Extracts the `- name: govulncheck…` step out of .github/workflows/go-tests.yml
+# Extracts the `- name: govulncheck…` step out of .github/workflows/lane-gates.yml
 # by indentation (from its `- name:` line up to the next sibling `- name:` or
 # the next job) and asserts three things about it. Every assertion names the
 # thing it is protecting, because a shape gate whose message is "shape check
 # failed" teaches the reader to delete it.
 check_govulncheck_step() {
   local root="$1"
-  local wf="$root/.github/workflows/go-tests.yml"
+  local wf="$root/.github/workflows/lane-gates.yml"
 
   if [ ! -f "$wf" ]; then
     echo "dependabot-roots-check §2: HARNESS-UNAVAILABLE — $wf does not exist." >&2
@@ -262,7 +286,7 @@ check_govulncheck_step() {
     return 1
   fi
 
-  echo "dependabot-roots-check §2: OK — go-tests.yml carries exactly 1 govulncheck step, advisory (continue-on-error: true), scan=symbol."
+  echo "dependabot-roots-check §2: OK — lane-gates.yml carries exactly 1 govulncheck step, advisory (continue-on-error: true), scan=symbol."
   return 0
 }
 
@@ -299,6 +323,15 @@ run_check() {
   fi
 
   entries="$(printf '%s\n' "$parsed" | sed -n 's/^ENTRY\t//p' | sort -u)"
+  # Dependabot allows ONE entry per (ecosystem, directory). With `directories:`
+  # lists a directory can be named twice, and the `sort -u` above would hide it.
+  local dupes
+  dupes="$(printf '%s\n' "$parsed" | sed -n 's/^ENTRY\t//p' | sort | uniq -d)"
+  if [ -n "$dupes" ]; then
+    echo "dependabot-roots-check: FAIL — .github/dependabot.yml names a directory twice for one ecosystem (Dependabot rejects the file):" >&2
+    printf '%s\n' "$dupes" | sed 's/^/    = /' >&2
+    return 1
+  fi
 
   local missing orphan
   missing="$(comm -23 <(printf '%s\n' "$derived") <(printf '%s\n' "$entries") || true)"
@@ -419,7 +452,7 @@ selftest() {
         printf '        continue-on-error: true\n'
         printf '        run: govulncheck -scan symbol ./...\n'
       fi
-    } > "$d/.github/workflows/go-tests.yml"
+    } > "$d/.github/workflows/lane-gates.yml"
   }
 
   write_cfg() {
@@ -465,11 +498,25 @@ selftest() {
   write_cfg "$w" 'npm:/' 'npm:/web' 'npm:/member' 'gomod:/' 'github-actions:/'
   arm "MUTATION: a package.json-only member is an ORPHAN, not a root" 1 "- npm	/member" "$w"
 
-  # (5) REFUSAL — the plural `directories:` key. Must exit 2, never green.
+  # (5) The plural `directories:` key: each listed directory is one entry, so
+  #     the same two-way comparison holds. Green when the list matches, red on
+  #     an orphan inside the list, and an empty list refuses (exit 2).
   local p="$tmp/plural"; mkdir -p "$p"; mk_fixture "$p"
-  printf 'version: 2\nupdates:\n  - package-ecosystem: "npm"\n    directories:\n      - "/"\n' \
+  printf 'version: 2\nupdates:\n  - package-ecosystem: "npm"\n    directories:\n      - "/"\n      - "/web"\n    schedule:\n      interval: "weekly"\n  - package-ecosystem: "gomod"\n    directory: "/"\n  - package-ecosystem: "github-actions"\n    directory: "/"\n' \
     > "$p/.github/dependabot.yml"
-  arm "REFUSAL: plural directories: exits 2, not green" 2 "plural" "$p"
+  arm "plural directories: matching the tree is green" 0 "both directions" "$p"
+  local p2="$tmp/plural-orphan"; mkdir -p "$p2"; mk_fixture "$p2"
+  printf 'version: 2\nupdates:\n  - package-ecosystem: "npm"\n    directories:\n      - "/"\n      - "/web"\n      - "/nope"\n  - package-ecosystem: "gomod"\n    directory: "/"\n  - package-ecosystem: "github-actions"\n    directory: "/"\n' \
+    > "$p2/.github/dependabot.yml"
+  arm "MUTATION: an orphan inside a directories: list REDS" 1 "- npm	/nope" "$p2"
+  local p3="$tmp/plural-empty"; mkdir -p "$p3"; mk_fixture "$p3"
+  printf 'version: 2\nupdates:\n  - package-ecosystem: "npm"\n    directories:\n    schedule:\n      interval: "weekly"\n' \
+    > "$p3/.github/dependabot.yml"
+  arm "REFUSAL: an empty directories: list exits 2, not green" 2 "no quoted" "$p3"
+  local p4="$tmp/plural-dupe"; mkdir -p "$p4"; mk_fixture "$p4"
+  printf 'version: 2\nupdates:\n  - package-ecosystem: "npm"\n    directory: "/web"\n  - package-ecosystem: "npm"\n    directories:\n      - "/"\n      - "/web"\n  - package-ecosystem: "gomod"\n    directory: "/"\n  - package-ecosystem: "github-actions"\n    directory: "/"\n' \
+    > "$p4/.github/dependabot.yml"
+  arm "MUTATION: one directory named twice for one ecosystem REDS" 1 "= npm	/web" "$p4"
 
   # (6) REFUSAL — a reordered entry the strict parser cannot read. Proves the
   #     parser does not silently drop what it does not understand.
@@ -526,8 +573,8 @@ selftest() {
   #      (2) instead of greening on an absent subject.
   local e2="$tmp/gvc-nowf"; mkdir -p "$e2"; mk_fixture "$e2"
   write_cfg "$e2" 'npm:/' 'npm:/web' 'gomod:/' 'github-actions:/'
-  rm -f "$e2/.github/workflows/go-tests.yml"
-  arm "REFUSAL §2: no go-tests.yml exits 2, not green" 2 "HARNESS-UNAVAILABLE" "$e2"
+  rm -f "$e2/.github/workflows/lane-gates.yml"
+  arm "REFUSAL §2: no lane-gates.yml exits 2, not green" 2 "HARNESS-UNAVAILABLE" "$e2"
 
   # (14) WORST-VERDICT WINS. A §1 drift and a §2 deletion at once must still
   #      report BOTH — `&&` would have hidden the second behind the first.

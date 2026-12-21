@@ -66,34 +66,12 @@ const goldens = loadGoldens()
 describe('blog-starter showcase seed (66-type PortableDocument grammar)', () => {
   it('seeds exactly the 66 canonical block types, in sync with the pd-golden fixtures', () => {
     // Guards against drift between the generated seed and the parity fixtures.
-    // scaffy:add-block-type Toc MARK:showcase-goldens-toc
-    // scaffy:add-block-type Steps MARK:showcase-goldens-steps
-    // scaffy:add-block-type Footnote MARK:showcase-goldens-footnote
-    // scaffy:add-block-type Expandable MARK:showcase-goldens-expandable
-    // scaffy:add-block-type BarChart MARK:showcase-goldens-bar-chart
-    // scaffy:add-block-type Equation MARK:showcase-goldens-equation
-    // scaffy:add-block-type CriteriaProgress MARK:showcase-goldens-criteria-progress
-    // scaffy:add-block-type Video MARK:showcase-goldens-video
-    // scaffy:add-block-type ApiEndpoint MARK:showcase-goldens-api-endpoint
-    // scaffy:add-block-type CodeTabs MARK:showcase-goldens-code-tabs
-    // scaffy:add-block-type Tabs MARK:showcase-goldens-tabs
     // task-7375ba22758155fa: +field-number, whose golden is now minted (core);
     // the 13 opt-in field blocks stay out (OPT_IN above).
     expect(goldens).toHaveLength(66)
     const goldenTypes = goldens.map((g) => g.type).sort()
     const seedTypes = showcaseContent.map((b) => b.type).sort()
     expect(seedTypes).toEqual(goldenTypes)
-    // scaffy:add-block-type Toc MARK:showcase-seedset-toc
-    // scaffy:add-block-type Steps MARK:showcase-seedset-steps
-    // scaffy:add-block-type Footnote MARK:showcase-seedset-footnote
-    // scaffy:add-block-type Expandable MARK:showcase-seedset-expandable
-    // scaffy:add-block-type BarChart MARK:showcase-seedset-bar-chart
-    // scaffy:add-block-type Equation MARK:showcase-seedset-equation
-    // scaffy:add-block-type CriteriaProgress MARK:showcase-seedset-criteria-progress
-    // scaffy:add-block-type Video MARK:showcase-seedset-video
-    // scaffy:add-block-type ApiEndpoint MARK:showcase-seedset-api-endpoint
-    // scaffy:add-block-type CodeTabs MARK:showcase-seedset-code-tabs
-    // scaffy:add-block-type Tabs MARK:showcase-seedset-tabs
     expect(new Set(seedTypes).size).toBe(66)
   })
 
@@ -127,17 +105,6 @@ describe('blog-starter showcase seed (66-type PortableDocument grammar)', () => 
       markersSeen.add(`${block.type}:${rootTag}:${bpClasses.sort().join(',')}`)
     }
 
-    // scaffy:add-block-type Toc MARK:showcase-markers-toc
-    // scaffy:add-block-type Steps MARK:showcase-markers-steps
-    // scaffy:add-block-type Footnote MARK:showcase-markers-footnote
-    // scaffy:add-block-type Expandable MARK:showcase-markers-expandable
-    // scaffy:add-block-type BarChart MARK:showcase-markers-bar-chart
-    // scaffy:add-block-type Equation MARK:showcase-markers-equation
-    // scaffy:add-block-type CriteriaProgress MARK:showcase-markers-criteria-progress
-    // scaffy:add-block-type Video MARK:showcase-markers-video
-    // scaffy:add-block-type ApiEndpoint MARK:showcase-markers-api-endpoint
-    // scaffy:add-block-type CodeTabs MARK:showcase-markers-code-tabs
-    // scaffy:add-block-type Tabs MARK:showcase-markers-tabs
     expect(markersSeen.size).toBe(66)
   })
 

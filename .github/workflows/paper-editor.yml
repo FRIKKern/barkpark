@@ -45,6 +45,7 @@ on:
       # they read, and reds when one is not matched here, or when an entry
       # here matches nothing they read. Both arms must stay identical.
       # (#16022: a sink moved without this list and main was red for 14 h.)
+      - "tooling/chrome/process.mjs"
       - "api/assets/paper-surface/**"
       - "design/paper-editor-mirror.mjs"
       # __modal_focus_guard.test.mjs scans every script in this folder, so a
@@ -71,8 +72,10 @@ on:
       - "api/test/support/fixtures/portable-doc-validate/valid/**"
       - ".demo-content/papers/**"
       - ".demo-content/repo-papers/**"
+      - "api/test/fixtures/save_contract.json"
       - "api/test/fixtures/portable_doc/old_client_replay/**"
       - "api/priv/portable_doc/**"
+      - "api/priv/portable_doc_app_packs/goldens/**"
       - "js/packages/react/**"
       - "web/public/bp-paper-editor.bundle.js"
       - "web/public/assets/bp-paper-editor.css"
@@ -87,6 +90,7 @@ on:
       # they read, and reds when one is not matched here, or when an entry
       # here matches nothing they read. Both arms must stay identical.
       # (#16022: a sink moved without this list and main was red for 14 h.)
+      - "tooling/chrome/process.mjs"
       - "api/assets/paper-surface/**"
       - "design/paper-editor-mirror.mjs"
       # __modal_focus_guard.test.mjs scans every script in this folder, so a
@@ -113,8 +117,10 @@ on:
       - "api/test/support/fixtures/portable-doc-validate/valid/**"
       - ".demo-content/papers/**"
       - ".demo-content/repo-papers/**"
+      - "api/test/fixtures/save_contract.json"
       - "api/test/fixtures/portable_doc/old_client_replay/**"
       - "api/priv/portable_doc/**"
+      - "api/priv/portable_doc_app_packs/goldens/**"
       - "js/packages/react/**"
       - "web/public/bp-paper-editor.bundle.js"
       - "web/public/assets/bp-paper-editor.css"
@@ -153,6 +159,9 @@ jobs:
 
       - name: Install (pinned via lockfile)
         run: npm ci
+
+      - name: Check the HTTP save contract against Core
+        run: node ../paper-editor-host-tests/__save_contract.test.mjs
 
       # MAIN, NOT PR (owner rule 2026-12-02: a PR gates on fast,
       # crucial checks; slow suites run on main and are fixed forward). These
@@ -270,6 +279,9 @@ jobs:
           node ../paper-editor-host-tests/__inline_text.test.mjs
           node ../paper-editor-host-tests/__master_insert_queue.test.mjs
           node ../paper-editor-host-tests/__mutation_concurrency.test.mjs
+          node ../paper-editor-host-tests/__pending_input_matrix.test.mjs
+          node ../paper-editor-host-tests/__pending_input_hosts.test.mjs
+          node ../paper-editor-host-tests/__code_use_latest_mounted.test.mjs
           node ../paper-editor-host-tests/__nested_canvas_context.test.mjs
           node ../paper-editor-host-tests/__paper_hooks_strings.test.mjs
           node ../paper-editor-host-tests/__paper_remote_carets_hook.test.mjs
@@ -456,6 +468,8 @@ jobs:
   narrow-render:
     name: Narrow-viewport rendered sweep
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     env:
       # Every rig here exits 1 on a SKIP and on zero PASS (src/__rig.mjs), so a
       # lost browser reds even a step whose output checks below miss it.
@@ -464,19 +478,22 @@ jobs:
       run:
         working-directory: api/assets/paper-editor
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
 
       - name: Setup Node
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 20
 
       # The picker and harness rigs build the package into a temp folder.
       - name: Install package dependencies
+        id: install
         run: npm ci
 
       - name: Cache chrome-headless-shell
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ~/.cache/puppeteer
           key: ${{ runner.os }}-puppeteer-chrome-headless-shell-stable
@@ -599,3 +616,23 @@ jobs:
           fi
 
           exit "$status"
+
+      # The hosts harness checks its exact browser version. Keep this separate
+      # from the stable channel used by the rendered sweeps above.
+      - name: E02 Backspace with real keys in Chrome Headless Shell
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        timeout-minutes: 5
+        run: |
+          set -euo pipefail
+          version="$(node --input-type=module -e 'import { CHROME_VERSION } from "./hosts/browser.mjs"; console.log(CHROME_VERSION)')"
+          curl -fsSL --retry 3 "https://storage.googleapis.com/chrome-for-testing-public/$version/linux64/chrome-headless-shell-linux64.zip" \
+            -o "$RUNNER_TEMP/e02-chrome.zip"
+          unzip -q "$RUNNER_TEMP/e02-chrome.zip" -d "$RUNNER_TEMP"
+          # Match the Linux launch used by hosts/chrome-failure.mjs on hosted runners.
+          export CHROME_HEADLESS_SHELL="$RUNNER_TEMP/e02-chrome"
+          cat > "$CHROME_HEADLESS_SHELL" <<'EOF'
+          #!/bin/sh
+          exec "$RUNNER_TEMP/chrome-headless-shell-linux64/chrome-headless-shell" --no-sandbox "$@"
+          EOF
+          chmod +x "$CHROME_HEADLESS_SHELL"
+          node hosts/e02.mjs

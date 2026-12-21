@@ -4356,12 +4356,12 @@ test("ctxDotColor maps every fleet status kind onto a defined token", () => {
   assert.equal(hooks.ctxDotColor(undefined), "var(--muted-text)");
 });
 
-test("bpThemeOptions is a pure projection of the GENERATED enum (all 5 identities, Title labels)", () => {
+test("bpThemeOptions is a pure projection of the GENERATED enum (all 6 identities, Title labels)", () => {
   const opts = hooks.bpThemeOptions();
   // Spread the vm-realm arrays into test-realm ones so deepEqual compares by value
   // (cross-realm Array prototypes differ — the [...hooks.bpThemes] house pattern).
-  assert.deepEqual([...opts.map((o) => o.id)], ["evergreen", "charple", "ember", "fjord", "iris"]);
-  assert.deepEqual([...opts.map((o) => o.label)], ["Evergreen", "Charple", "Ember", "Fjord", "Iris"]);
+  assert.deepEqual([...opts.map((o) => o.id)], ["evergreen", "charple", "ember", "fjord", "iris", "neutral"]);
+  assert.deepEqual([...opts.map((o) => o.label)], ["Evergreen", "Charple", "Ember", "Fjord", "Iris", "Neutral"]);
   // charple + iris — the drift GR12 fixes — are REACHABLE from the picker now.
   assert.ok(opts.some((o) => o.id === "charple"));
   assert.ok(opts.some((o) => o.id === "iris"));
@@ -6621,16 +6621,17 @@ test("bp-theme picker helpers are exported", () => {
   assert.ok(Array.isArray(hooks.bpThemes));
 });
 
-test("bpThemes pins the GENERATED identity list — all 5 skins, in loadThemes order (GR12)", () => {
+test("bpThemes pins the GENERATED identity list — all 6 skins, in loadThemes order (GR12)", () => {
   // DELIBERATE update (gr-w3): BP_THEMES is now emitted from design/themes/*.json
   // (evergreen default first, then dir order), so charple + iris — the ids the old
   // hardcoded 3-list dropped, leaving charple emitted-but-unreachable — are present.
   // Regenerate via `node design/emit.mjs --write`; a drift reds design/check.mjs.
-  assert.deepEqual([...hooks.bpThemes], ["evergreen", "charple", "ember", "fjord", "iris"]);
+  // neutral (2026-12-12) is optional and last; evergreen stays first and the fallback.
+  assert.deepEqual([...hooks.bpThemes], ["evergreen", "charple", "ember", "fjord", "iris", "neutral"]);
 });
 
 test("normalizeBpTheme passes known ids through and folds anything else to evergreen", () => {
-  for (const id of ["evergreen", "charple", "ember", "fjord", "iris"]) {
+  for (const id of ["evergreen", "charple", "ember", "fjord", "iris", "neutral"]) {
     assert.equal(hooks.normalizeBpTheme(id), id);
   }
   // Unknown / hostile / empty inputs all fall back — never an undefined palette.
@@ -6646,6 +6647,47 @@ test("applyBpTheme returns the applied (normalized) id — the DOM stamp is no-o
   assert.equal(hooks.applyBpTheme("fjord"), "fjord");
   assert.equal(hooks.applyBpTheme("evergreen"), "evergreen");
   assert.equal(hooks.applyBpTheme("bogus"), "evergreen");
+
+  // Neutral is an optional sixth identity (owner decision 2026-12-12): picking it
+  // persists, a reload restores it, a missing or unknown stored id draws evergreen,
+  // and the picker switches back. A fresh app.js per "page load", sharing one store.
+  // (Kept inside this test: the console harness pins the exact test count.)
+  const store = new Map();
+  const load = () => {
+    const { hooks: h, sandbox: sb } = evalApp();
+    const attrs = {};
+    sb.localStorage = {
+      getItem: (k) => (store.has(k) ? store.get(k) : null),
+      setItem: (k, v) => store.set(k, String(v)),
+      removeItem: (k) => store.delete(k),
+    };
+    sb.document.documentElement = { ...sb.document.documentElement, setAttribute: (k, v) => { attrs[k] = v; } };
+    h.initBpTheme();
+    return { h, attrs };
+  };
+  // First visit: nothing stored → evergreen.
+  let page = load();
+  assert.equal(page.attrs["data-bp-theme"], "evergreen");
+  // Pick neutral: stamped and persisted.
+  assert.equal(page.h.selectBpTheme("neutral"), "neutral");
+  assert.equal(page.attrs["data-bp-theme"], "neutral");
+  assert.equal(store.get("bp_theme"), "neutral");
+  // Reload: neutral is restored.
+  page = load();
+  assert.equal(page.attrs["data-bp-theme"], "neutral");
+  // Back to evergreen, and on to another theme.
+  assert.equal(page.h.selectBpTheme("evergreen"), "evergreen");
+  assert.equal(store.get("bp_theme"), "evergreen");
+  assert.equal(page.h.selectBpTheme("fjord"), "fjord");
+  assert.equal(page.h.selectBpTheme("neutral"), "neutral");
+  // An invalid stored id (stale, retired, hand-edited) draws evergreen.
+  for (const bad of ["Neutral", "neutral ", "midnight", ""]) {
+    store.set("bp_theme", bad);
+    assert.equal(load().attrs["data-bp-theme"], "evergreen", `${JSON.stringify(bad)} → evergreen`);
+  }
+  // A missing stored id draws evergreen.
+  store.delete("bp_theme");
+  assert.equal(load().attrs["data-bp-theme"], "evergreen");
 });
 
 // ════════════════════════════════════════════════════════════════════════════
@@ -29399,23 +29441,23 @@ test("cch-w51-s2 arm C: a real non-test BackupProbe is wired, and the console no
     "the one MEASURED negative must actually say so, or the tristate collapses the other way and a real failure reads as a shrug");
 });
 
-// scaffy:zone console-tests (ensure-console-hook-zones) -- stable TAIL anchor
-// for NEW test groups: add your `// ── name ──` header + test() blocks
-// DIRECTLY BELOW this comment. Registration order is NOT semantics-free: a
-// test() registered ABOVE a top-level `await` is drained while that await
+// console-tests zone -- stable TAIL anchor for NEW test groups: add your
+// `// ── name ──` header + test() blocks DIRECTLY BELOW this comment.
+// Registration order is NOT semantics-free: a test() registered ABOVE a
+// top-level `await` is drained while that await
 // settles — BEFORE the later top-level `const`s initialise — so its callback
 // throws ReferenceError (TDZ) on any fixture declared further down. Keep this
 // anchor BELOW the file's LAST top-level `await` (measured cch-w61-s1: node 20
 // and node 22 both crash a group planted above it).
 // THAT RULE IS ENFORCED BY A PROGRAM, NOT BY THIS PARAGRAPH. Until cchi-w61 it
 // was prose only, and prose cannot red: `scripts/console-tdz-order-check.mjs`
-// now measures this MARK line's number against the line of the file's LAST
+// now measures this anchor line's number against the line of the file's LAST
 // depth-0 `await` and fails by name (`ZONE ANCHOR ORDER`) when the mark is not
 // below it. It reds on the CAUSE — an anchor out of position, with the
 // crossing count still 0 — rather than waiting for the first generated group
 // that happens to read a late binding. It runs on every PR in
 // console-harness.yml's deliberately unfiltered `path-escape` job.
-// Sweeps: move this comment only whole, on its own lines. MARK:zone-console-tests
+// Move this comment only whole, on its own lines. ANCHOR:console-tests
 
 // ── cch-w58-s6 · THE FLEET ROW STATES THE VERIFICATION ANSWER ──────────────
 // The control plane has been serializing last_verified_at and verify_reachable

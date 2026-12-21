@@ -20,15 +20,15 @@
 # package.json. That distinction is the whole judgement call in this file and it
 # is deliberate:
 #
-#   * `js/packages/*`, `js/test-harnesses/*`, `js/docs` and `apps/mobile`
-#     carry a package.json but NO lockfile — they are
+#   * `web`, `js/packages/*`, `js/test-harnesses/*`, `js/docs` and
+#     `apps/mobile` carry a package.json but NO lockfile — they are
 #     workspace MEMBERS resolved by `js/pnpm-lock.yaml` and the root
 #     `pnpm-lock.yaml`. Dependabot updates a workspace from its LOCKFILE root
 #     and walks the members from there, so entries for the members would be
 #     duplicates at best and config errors at worst.
 #   * `api/assets/chat-palette`, `api/assets/chat-turn-clock`,
-#     `api/assets/sheet-grid`, `tooling/twoslash-mocks` and
-#     `tooling/webview-spike` carry a package.json, NO lockfile, and are not
+#     `api/assets/sheet-grid` and `tooling/twoslash-mocks`
+#     carry a package.json, NO lockfile, and are not
 #     members of any pnpm workspace. They are genuinely uncovered by this file.
 #     That is stated, not hidden: Dependabot cannot pin an update it cannot
 #     resolve against a lockfile, and inventing one here would be a fake green.
@@ -43,9 +43,19 @@
 # same manifest); it is out of scope here and left as-is on purpose rather than
 # "cleaned up" inside a CI change.
 #
-# `groups:` is not cosmetic. Thirteen entries × unbounded PRs would bury the
-# board; every npm root batches its minor+patch bumps into ONE PR per week and
-# leaves majors as individual, reviewable PRs.
+# ── AT MOST ONE BATCH PR PER ECOSYSTEM PER DAY (2026-12-12) ─────────────────
+# Every entry has ONE group with `patterns: ["*"]` (majors included), so a run
+# opens one PR, not one per dependency. Groups apply to VERSION updates only
+# (`applies-to: version-updates`): security updates stay individual PRs and are
+# not counted against `open-pull-requests-limit`, so a CVE fix is never held
+# behind the batch. `open-pull-requests-limit: 1` keeps one batch open per
+# entry; while it is open, Dependabot refreshes it rather than adding another.
+#
+# npm has ten roots but must open at most one batch PR a day, and a group
+# only spans directories that share an entry. So nine roots share ONE entry
+# (`directories:`, one PR for all nine, Thursdays) and the repo root runs alone
+# on Mondays. gomod and github-actions are one entry each, Mondays.
+# Weekly, as before: at most one npm, one gomod and one actions batch per day.
 
 version: 2
 
@@ -58,11 +68,12 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
-    open-pull-requests-limit: 5
+      day: "monday"
+    open-pull-requests-limit: 1
     groups:
-      go-minor-and-patch:
+      go-all:
+        applies-to: version-updates
         patterns: ["*"]
-        update-types: ["minor", "patch"]
 
   # ── GitHub Actions ─────────────────────────────────────────────────────────
   # Every `uses:` pin across .github/workflows/**. Actions are the one
@@ -72,150 +83,80 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
-    open-pull-requests-limit: 5
+      day: "monday"
+    open-pull-requests-limit: 1
     groups:
-      actions-minor-and-patch:
+      actions-all:
+        applies-to: version-updates
         patterns: ["*"]
-        update-types: ["minor", "patch"]
 
   # ── npm / pnpm roots ───────────────────────────────────────────────────────
-  # Eleven directories, each holding at least one lockfile. Derived from
+  # Ten directories, each holding at least one lockfile. Derived from
   # `git ls-tree -r --name-only HEAD` and asserted by
   # scripts/dependabot-roots-check.sh.
 
   # Repo root: package-lock.json AND pnpm-lock.yaml (see the note above).
   # pnpm-workspace.yaml here globs web, js/packages/core, js/packages/react,
-  # apps/mobile.
+  # apps/mobile. This entry is the one that updates web's dependencies: web
+  # has no lockfile of its own and resolves against the root pnpm-lock.yaml.
+  # web/pnpm-lock.yaml was a stale second copy that pnpm never read (on
+  # 2026-12-12 it lagged the root importer on 11 of web's 17 dependencies, and
+  # the `/web` entry failed with PnpmNoChangeError in run 48968841277). Both
+  # the file and the `/web` entry were removed.
+  #
+  # `@types/node` is IGNORED here, and only here. It is a dependency of the
+  # members web and js/packages/core, and it also sits in the root
+  # package-lock.json. Dependabot updates the root through BOTH lockfiles; for
+  # npm it runs `npm install @types/node@… --workspace=web
+  # --workspace=js/packages/core`, and npm knows no workspaces (they are pnpm's),
+  # so it fails: "npm error No workspaces found" (run 48968835821, 2026-12-12,
+  # and the same red at 02:07Z). Measured: it is the ONLY member dependency
+  # that is also in the root package-lock.json. js/packages/core's @types/node
+  # is updated by the `/js` entry; web's goes without a version PR until the
+  # two-lockfile root is resolved.
   - package-ecosystem: "npm"
     directory: "/"
     schedule:
       interval: "weekly"
-    open-pull-requests-limit: 3
+      day: "monday"
+    open-pull-requests-limit: 1
+    ignore:
+      - dependency-name: "@types/node"
     groups:
-      npm-minor-and-patch:
+      npm-root-all:
+        applies-to: version-updates
         patterns: ["*"]
-        update-types: ["minor", "patch"]
 
-  # api/assets/paper-editor — package-lock.json. The Papers editor bundle.
+  # The nine other roots, ONE entry, so their updates land in ONE PR.
+  #   api/assets/paper-editor        package-lock.json. The Papers editor bundle.
+  #   apps/hundesteder               pnpm-lock.yaml + its own pnpm-workspace.yaml
+  #                                  (packages: []), a standalone Next.js app.
+  #   connectors                     package-lock.json.
+  #   js                             pnpm-lock.yaml for the SDK workspace
+  #                                  (packages/*, test-harnesses/*, docs). ONE
+  #                                  root: the members have no lockfile.
+  #   templates/astro-search-starter package-lock.json.
+  #   templates/astro-starter        package-lock.json.
+  #   templates/next-starter         package-lock.json.
+  #   templates/search-starter       package-lock.json.
+  #   tooling/entra-signin           package-lock.json. The headless Entra
+  #                                  sign-in harness (Playwright).
   - package-ecosystem: "npm"
-    directory: "/api/assets/paper-editor"
+    directories:
+      - "/api/assets/paper-editor"
+      - "/apps/hundesteder"
+      - "/connectors"
+      - "/js"
+      - "/templates/astro-search-starter"
+      - "/templates/astro-starter"
+      - "/templates/next-starter"
+      - "/templates/search-starter"
+      - "/tooling/entra-signin"
     schedule:
       interval: "weekly"
-    open-pull-requests-limit: 3
+      day: "thursday"
+    open-pull-requests-limit: 1
     groups:
-      npm-minor-and-patch:
+      npm-all:
+        applies-to: version-updates
         patterns: ["*"]
-        update-types: ["minor", "patch"]
-
-  # apps/hundesteder — pnpm-lock.yaml + its own pnpm-workspace.yaml (packages: [])
-  # anchoring it as a standalone Next.js app.
-  - package-ecosystem: "npm"
-    directory: "/apps/hundesteder"
-    schedule:
-      interval: "weekly"
-    open-pull-requests-limit: 3
-    groups:
-      npm-minor-and-patch:
-        patterns: ["*"]
-        update-types: ["minor", "patch"]
-
-  # connectors — package-lock.json.
-  - package-ecosystem: "npm"
-    directory: "/connectors"
-    schedule:
-      interval: "weekly"
-    open-pull-requests-limit: 3
-    groups:
-      npm-minor-and-patch:
-        patterns: ["*"]
-        update-types: ["minor", "patch"]
-
-  # js — pnpm-lock.yaml for the SDK workspace (js/pnpm-workspace.yaml globs
-  # packages/*, test-harnesses/* and docs). ONE root: the members have no lockfile.
-  - package-ecosystem: "npm"
-    directory: "/js"
-    schedule:
-      interval: "weekly"
-    open-pull-requests-limit: 3
-    groups:
-      npm-minor-and-patch:
-        patterns: ["*"]
-        update-types: ["minor", "patch"]
-
-  # sdk — package-lock.json.
-  - package-ecosystem: "npm"
-    directory: "/sdk"
-    schedule:
-      interval: "weekly"
-    open-pull-requests-limit: 3
-    groups:
-      npm-minor-and-patch:
-        patterns: ["*"]
-        update-types: ["minor", "patch"]
-
-  # templates/astro-search-starter — package-lock.json.
-  - package-ecosystem: "npm"
-    directory: "/templates/astro-search-starter"
-    schedule:
-      interval: "weekly"
-    open-pull-requests-limit: 3
-    groups:
-      npm-minor-and-patch:
-        patterns: ["*"]
-        update-types: ["minor", "patch"]
-
-  # templates/astro-starter — package-lock.json.
-  - package-ecosystem: "npm"
-    directory: "/templates/astro-starter"
-    schedule:
-      interval: "weekly"
-    open-pull-requests-limit: 3
-    groups:
-      npm-minor-and-patch:
-        patterns: ["*"]
-        update-types: ["minor", "patch"]
-
-  # templates/next-starter — package-lock.json.
-  - package-ecosystem: "npm"
-    directory: "/templates/next-starter"
-    schedule:
-      interval: "weekly"
-    open-pull-requests-limit: 3
-    groups:
-      npm-minor-and-patch:
-        patterns: ["*"]
-        update-types: ["minor", "patch"]
-
-  # templates/search-starter — package-lock.json.
-  - package-ecosystem: "npm"
-    directory: "/templates/search-starter"
-    schedule:
-      interval: "weekly"
-    open-pull-requests-limit: 3
-    groups:
-      npm-minor-and-patch:
-        patterns: ["*"]
-        update-types: ["minor", "patch"]
-
-  # tooling/entra-signin — package-lock.json. The headless Entra sign-in
-  # harness (Playwright); not a pnpm workspace member.
-  - package-ecosystem: "npm"
-    directory: "/tooling/entra-signin"
-    schedule:
-      interval: "weekly"
-    open-pull-requests-limit: 3
-    groups:
-      npm-minor-and-patch:
-        patterns: ["*"]
-        update-types: ["minor", "patch"]
-
-  # web — pnpm-lock.yaml. The Next.js demo/finder app.
-  - package-ecosystem: "npm"
-    directory: "/web"
-    schedule:
-      interval: "weekly"
-    open-pull-requests-limit: 3
-    groups:
-      npm-minor-and-patch:
-        patterns: ["*"]
-        update-types: ["minor", "patch"]

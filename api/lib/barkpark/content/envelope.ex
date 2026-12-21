@@ -2,7 +2,8 @@ defmodule Barkpark.Content.Envelope do
   @moduledoc """
   Canonical v1 document envelope. Flat map with reserved `_`-prefixed keys.
 
-  Reserved keys: _id, _type, _rev, _draft, _publishedId, _createdAt, _updatedAt.
+  Reserved keys: _id, _type, _rev, _draft, _publishedId, _createdAt, _updatedAt,
+  _fieldRevs and field_revs. Only negotiated 0.2 responses add _fieldRevs.
   All other keys come from the document's stored content plus `title`.
   User content cannot override reserved keys.
 
@@ -84,6 +85,7 @@ defmodule Barkpark.Content.Envelope do
   alias Barkpark.Content
 
   alias Barkpark.Content.{
+    BoundBodyQuery,
     BoundValues,
     CallerContext,
     Forms,
@@ -92,10 +94,11 @@ defmodule Barkpark.Content.Envelope do
     SchemaDefinition
   }
 
+  alias Barkpark.Content.Papers.ReaderTitle
   alias Barkpark.Crypto.FieldCipher
   alias Barkpark.PortableDoc.{FieldVocabulary, Projection}
 
-  @reserved ~w(_id _type _rev _draft _publishedId _createdAt _updatedAt)
+  @reserved ~w(_id _type _rev _draft _publishedId _createdAt _updatedAt _fieldRevs field_revs)
   @reserved_content_keys @reserved ++ Enum.map(@reserved, &String.to_atom/1)
 
   @doc false
@@ -112,8 +115,28 @@ defmodule Barkpark.Content.Envelope do
 
   defp drop_reserved(content), do: Map.drop(content, @reserved_content_keys)
 
+  @doc "Attach stamps only for the fields that survived redaction and projection."
+  def with_field_revs(rendered, doc, version),
+    do: with_field_revs(rendered, doc, version, rendered)
+
+  def with_field_revs(result, doc, :v0_2, visible) do
+    # A pre-tracking row has only its document revision. Intersect the visible
+    # keys with stored fields so neither system keys nor computed values get stamps.
+    content = doc.content || %{}
+
+    stamps =
+      for {key, _} <- drop_reserved(visible),
+          Map.has_key?(content, key) or (key == "title" and not is_nil(doc.title)),
+          into: %{},
+          do: {key, doc.field_revs[key] || doc.rev}
+
+    Map.put(result, "_fieldRevs", stamps)
+  end
+
+  def with_field_revs(result, _doc, _version, _visible), do: result
+
   # @canonical capability:visibility-redaction aka:redact,render,private-field,field-visibility,owner_only doc:docs/auth-user-sessions.md
-  def render(doc, schema \\ nil, caller_context \\ nil, perspective \\ :published) do
+  def render(doc, schema \\ nil, caller_context \\ nil, perspective \\ :published, opts \\ []) do
     content = doc.content || %{}
 
     user_fields =
@@ -121,23 +144,136 @@ defmodule Barkpark.Content.Envelope do
       |> drop_reserved()
       |> Map.put("title", emitted_title(doc.title, content))
 
+    user_fields
+    |> Map.merge(system_keys(doc))
+    |> reader_fields(doc, schema, caller_context, perspective, opts)
+  end
+
+  @doc """
+  Project a title without rendering cached HTML. Rebuilding that HTML can
+  resolve a field-reference back to this very document. Keep the original
+  row for title provenance and give the reader just the title's inputs.
+  """
+  def reader_title(%{type: "paper"} = doc, schema, caller, opts) do
+    content = doc.content || %{}
+
+    fields =
+      case Map.take(content, ~w(blocks body)) do
+        %{"body" => %{} = body} = fields -> %{fields | "body" => Map.delete(body, "html")}
+        fields -> fields
+      end
+
+    fields
+    |> Map.put("title", emitted_title(doc.title, content))
+    |> reader_fields(doc, schema, caller, :published, opts)
+    |> Map.get("title")
+  end
+
+  def reader_title(doc, schema, caller, _opts) do
+    fields = %{"title" => emitted_title(doc.title, doc.content)}
+    redact(fields, schema, caller, doc_owner_id(doc))["title"]
+  end
+
+  # All Paper reads, including lists, snapshots and saved receipts, finish
+  # here before projection or printing. A binding can disappear even when
+  # the Paper schema leaves the whole heading visible.
+  defp reader_fields(fields, doc, schema, caller, perspective, opts, source \\ :document) do
     owner_id = doc_owner_id(doc)
+    visible = redact_by_field_visibility(fields, schema, caller, owner_id)
 
     rendered =
-      user_fields
-      |> Map.merge(system_keys(doc))
-      |> redact_by_field_visibility(schema, caller_context, owner_id)
-      |> BoundValues.redact(
+      BoundValues.redact(
+        visible,
         doc,
-        caller_context,
-        bound_field_redactor(schema, caller_context, owner_id),
-        perspective
+        caller,
+        bound_field_redactor(schema, caller, owner_id),
+        perspective,
+        opts
       )
 
-    if doc.type == "paper" and not is_list(user_fields["blocks"]) do
-      promote_paper_blocks(rendered, schema, caller_context, owner_id)
+    if Map.get(doc, :type) == "paper" do
+      content = doc.content || %{}
+
+      rendered =
+        if is_list(content["blocks"]),
+          do: rendered,
+          else: promote_paper_blocks(rendered, schema, caller, owner_id)
+
+      rendered
+      |> paper_blocks(content, visible, Map.get(doc, :doc_id) || fields["_id"], caller, source)
+      |> paper_tags(content)
     else
       rendered
+    end
+  end
+
+  defp paper_blocks(rendered, content, visible, slug, caller, source) do
+    stored = Projection.read_blocks(content)
+
+    cond do
+      is_list(stored) and stored !== rendered["blocks"] ->
+        # The column can copy a heading. Never compare it with hidden text or
+        # restore a title that the schema dropped.
+        title = Content.Papers.BlockOps.heading_title(rendered["blocks"]) || slug
+
+        rendered
+        |> Map.replace("title", title)
+        |> paper_copies(content["blocks"], visible["blocks"])
+
+      not Map.has_key?(rendered, "title") ->
+        Map.delete(rendered, "preview")
+
+      # A flattened snapshot without blocks cannot prove an image alt from
+      # a block. Let snapshot_preview/3 compare it with both title copies.
+      source == :snapshot and is_nil(stored) ->
+        rendered
+
+      true ->
+        saved_title(rendered, content, slug, caller)
+    end
+  end
+
+  # A Paper saved before #37319 can keep a title copied from a heading that
+  # was later deleted, including a heading with a hidden bound value. With
+  # the last binding gone, nothing marks that text as hidden. Readers of a
+  # Paper without bindings get the title the save rule derives from the
+  # current content instead. Admins and internal writers keep the stored
+  # column. This also replaces a renamed title that the content does not
+  # carry. Bound Papers keep the binding checks above.
+  defp saved_title(rendered, content, slug, caller) do
+    if BoundBodyQuery.privileged?(caller) or ReaderTitle.bindings?(content) do
+      rendered
+    else
+      title = ReaderTitle.save_title(content, slug)
+      rendered |> Map.put("title", title) |> ReaderTitle.clean_preview(title, content)
+    end
+  end
+
+  # BoundValues rebuilt the HTML and preview description when only bindings
+  # changed. A separate body, title and image alt may still copy pinned text.
+  defp paper_copies(rendered, blocks, blocks) when is_list(blocks) do
+    rendered
+    |> Map.delete("body")
+    |> drop_in(~w(preview title))
+    |> drop_in(~w(preview image))
+  end
+
+  # Preserve the legacy shape only with the final, promoted blocks. A cached
+  # HTML fragment can contain text hidden by either field's policy.
+  defp paper_copies(%{"blocks" => blocks, "body" => body} = rendered, original, _)
+       when not is_list(original) and is_list(blocks) and (is_list(body) or is_map(body)) do
+    body = if is_list(body), do: blocks, else: %{"blocks" => blocks}
+    rendered |> Map.drop(~w(body_html body_html_sv preview)) |> Map.put("body", body)
+  end
+
+  defp paper_copies(rendered, _, _),
+    do: Map.drop(rendered, ~w(body body_html body_html_sv preview))
+
+  defp paper_tags(rendered, content) do
+    if Map.fetch(content, "tags") === Map.fetch(rendered, "tags") do
+      rendered
+    else
+      rendered |> Map.delete("main_tag") |> drop_in(~w(preview extensions tags))
     end
   end
 
@@ -201,8 +337,7 @@ defmodule Barkpark.Content.Envelope do
   #     title.
   #   * "Content always wins" also manufactures divergence against everything
   #     that addresses the COLUMN: `Content.Query` filters (`apply_field_op/4`)
-  #     and orders (`apply_order/2`) on `d.title`, `field_readable?/3` lists
-  #     `title` in `@system_filterable` so it is filterable for every caller,
+  #     and orders (`apply_order/2`) on `d.title` when it is readable,
   #     `Search.Highlighter.document_field_text/2` highlights `doc.title`, and
   #     `Lifecycle.ensure_bound_title_agrees/1` exists precisely BECAUSE the
   #     column and a bound title block can move independently — it refuses only
@@ -224,7 +359,8 @@ defmodule Barkpark.Content.Envelope do
   # still not readable. Making THAT case loud belongs on the WRITE door beside
   # `Writer.refuse_colliding_status/1` — a different blast radius, to be filed
   # rather than smuggled in here.
-  defp emitted_title(column, content) when is_map(content) do
+  @doc false
+  def emitted_title(column, content) when is_map(content) do
     if blank_title?(column) do
       case Map.get(content, "title") do
         value when is_binary(value) -> if blank_title?(value), do: column, else: value
@@ -235,7 +371,7 @@ defmodule Barkpark.Content.Envelope do
     end
   end
 
-  defp emitted_title(column, _content), do: column
+  def emitted_title(column, _content), do: column
 
   defp blank_title?(value) when is_binary(value), do: String.trim(value) == ""
   defp blank_title?(_value), do: true
@@ -754,22 +890,112 @@ defmodule Barkpark.Content.Envelope do
   """
   def redact_content(doc, schema, caller_context, opts \\ [])
 
-  def redact_content(%{content: content} = doc, schema, caller_context, opts)
-      when is_map(content) do
-    owner_id = doc_owner_id(doc)
+  def redact_content(%{type: "paper", content: content} = doc, schema, caller_context, opts)
+      when is_map(content),
+      do: redact_paper_content(doc, schema, caller_context, opts, :document)
 
-    content
-    |> redact_by_field_visibility(schema, caller_context, owner_id)
-    |> BoundValues.redact(
-      doc,
-      caller_context,
-      bound_field_redactor(schema, caller_context, owner_id),
-      :published,
-      opts
-    )
-  end
+  def redact_content(%{content: content} = doc, schema, caller_context, opts)
+      when is_map(content),
+      do: reader_fields(content, doc, schema, caller_context, :published, opts)
 
   def redact_content(_doc, _schema, _caller_context, _opts), do: %{}
+
+  defp redact_paper_content(%{content: content} = doc, schema, caller, opts, source) do
+    # Include the title key for its visibility check. Keep the stored shape
+    # when returning content without envelope columns or promoted fields.
+    content
+    |> Map.put_new("title", Map.get(doc, :title))
+    |> reader_fields(doc, schema, caller, :published, opts, source)
+    |> Map.take(Map.keys(content))
+  end
+
+  @doc "Redact a frozen listen result when the original document is gone."
+  def redact_snapshot(snapshot, schema, %CallerContext{is_admin: true} = caller),
+    do: redact_content(snapshot, schema, caller)
+
+  def redact_snapshot(%{type: "paper", doc_id: id, content: content} = snapshot, schema, caller) do
+    # A flattened title may come from a heading that no longer exists. Only
+    # the separately recorded field can stand in for content["title"]. Run
+    # it through the same visibility checks as the blocks before choosing.
+    fields = Map.replace(content, "title", Map.get(snapshot, :paper_content_title))
+    slug = Content.published_id(id)
+    snapshot = %{snapshot | content: fields, doc_id: slug}
+    visible = redact_paper_content(snapshot, schema, caller, [], :snapshot)
+    title = Content.Papers.ReaderTitle.save_title(visible, id)
+
+    visible
+    |> Map.replace("title", title)
+    |> snapshot_preview(title, content["title"])
+  end
+
+  def redact_snapshot(snapshot, schema, caller), do: redact_content(snapshot, schema, caller)
+
+  # The preview can copy a stale title twice, once as the image fallback.
+  defp snapshot_preview(%{"preview" => %{} = preview} = fields, title, column) do
+    fields =
+      if preview["title"] == title, do: fields, else: drop_in(fields, ~w(preview title))
+
+    case preview["image"] do
+      %{"alt" => alt} when is_binary(alt) and alt != title ->
+        if alt in [column, preview["title"]],
+          do: drop_in(fields, ~w(preview image alt)),
+          else: fields
+
+      _ ->
+        fields
+    end
+  end
+
+  defp snapshot_preview(fields, _title, _column), do: fields
+
+  @doc """
+  Choose the title before rendering a revision or passing it to the draft writer.
+  An old column can outlive its source. Only a privileged read may use it as is.
+  Reader field and binding checks still apply to the resulting snapshot.
+  """
+  def revision_source(%{type: "paper", title: column} = rev, caller)
+      when is_binary(column) and column != "" do
+    if Content.BoundBodyQuery.privileged?(caller) do
+      rev
+    else
+      case Content.Papers.ReaderTitle.save_title(rev.content, rev.doc_id) do
+        ^column -> rev
+        title -> %{rev | title: title, content: drop_column_copies(rev.content, column)}
+      end
+    end
+  end
+
+  def revision_source(rev, _caller), do: rev
+
+  # Restore writes this content. Keep independent image descriptions and
+  # preview text, removing only copies of the unverified column.
+  defp drop_column_copies(%{"preview" => %{} = preview} = content, column) do
+    content =
+      if preview["title"] == column, do: drop_in(content, ~w(preview title)), else: content
+
+    case preview["image"] do
+      %{"alt" => ^column} -> drop_in(content, ~w(preview image alt))
+      _ -> content
+    end
+  end
+
+  defp drop_column_copies(content, _column), do: content
+
+  @doc "Render a revision's title and stored content together, using the snapshot's own blocks."
+  def revision_fields(%{type: "paper"} = rev, schema, caller) do
+    rev = revision_source(rev, caller)
+    content = rev.content || %{}
+
+    fields =
+      content
+      |> Map.put("title", emitted_title(rev.title, content))
+      |> reader_fields(rev, schema, caller, :published, [])
+
+    {fields["title"], Map.take(fields, Map.keys(content))}
+  end
+
+  def revision_fields(rev, schema, caller),
+    do: {rev.title, redact_content(rev, schema, caller)}
 
   # ── field-visibility redaction (the single chokepoint) ────────────────────
 
@@ -895,6 +1121,9 @@ defmodule Barkpark.Content.Envelope do
   # than 32 levels deep.
   @max_nested_depth 32
 
+  @doc "Maximum declared field depth traversed by nested redaction."
+  def max_nested_depth, do: @max_nested_depth
+
   defp redact_nested(value, _field, _ctx, _owner_id, depth) when depth > @max_nested_depth,
     do: value
 
@@ -1006,7 +1235,7 @@ defmodule Barkpark.Content.Envelope do
 
   # System fields that are always filterable / orderable — real columns or
   # reserved keys, never carriers of per-field visibility metadata.
-  @system_filterable ~w(title doc_id)
+  @system_filterable ~w(doc_id)
 
   @doc """
   May this caller reference `field_name` in a FILTER or ORDER clause?
@@ -1022,7 +1251,8 @@ defmodule Barkpark.Content.Envelope do
       their output still rides the `render/3` redaction boundary). A `nil`
       caller FAILS CLOSED — the most restrictive anonymous principal, mirroring
       `render/3`'s nil clause; it is NEVER an "unrestricted" signal.
-    * reserved (`_id`…) and promoted (`title`/`doc_id`) fields are public.
+    * reserved keys and `doc_id` are public. A promoted title still follows
+      its field policy. A Paper can also copy a restricted heading.
     * `status` follows the authored field's visibility. Use
       `rest_field_readable?/3` when bare `status` reads the lifecycle column.
     * a declared `private` / `owner_only` / `readable_by` field ⇒ allowed ONLY
@@ -1066,6 +1296,11 @@ defmodule Barkpark.Content.Envelope do
       top in @system_filterable ->
         true
 
+      top == "title" and
+        (match?(%{name: "paper"}, schema) or match?(%{"name" => "paper"}, schema)) and
+          not paper_headings_readable?(schema, ctx) ->
+        false
+
       true ->
         path_readable?(field_segments(field_name), raw_fields(schema), ctx, 1)
     end
@@ -1074,6 +1309,12 @@ defmodule Barkpark.Content.Envelope do
   # Any other caller shape => FAIL CLOSED (mirrors `render/3`'s redaction default
   # — an unrecognized principal is the most restrictive, never a bypass).
   def field_readable?(_schema, _field_name, _ctx), do: false
+
+  # A Paper title can be a copy of a heading, including a legacy body.
+  # Without a row in hand we cannot know whether redaction replaces it.
+  @doc false
+  def paper_headings_readable?(schema, ctx),
+    do: Enum.all?(~w(blocks body), &bound_source_readable?(schema, &1, ctx, nil))
 
   @doc """
   Check a REST query field when bare `status` selects the public lifecycle column.
@@ -1168,7 +1409,7 @@ defmodule Barkpark.Content.Envelope do
     end
   end
 
-  # Block and inline objects can occur at any depth in the stored tree. Each
+  # Blocks, inline objects and annotations can occur at any depth. Each
   # suffix may start at such an object, whose type the path does not identify.
   defp rich_text_path_readable?([], _field_sets, _ctx, _depth), do: true
 
@@ -1338,10 +1579,10 @@ defmodule Barkpark.Content.Envelope do
   defp block_fields(_field), do: []
 
   defp rich_text_objects(field) do
-    %{objects: blocks, inline_objects: inlines} = FieldVocabulary.from_field(field)
+    vocabulary = FieldVocabulary.from_field(field)
 
-    blocks
-    |> Enum.concat(inlines)
+    [vocabulary.objects, vocabulary.inline_objects, vocabulary.annotation_fields]
+    |> Enum.concat()
     |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
   end
 

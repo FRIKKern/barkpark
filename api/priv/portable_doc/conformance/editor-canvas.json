@@ -1,8 +1,8 @@
 {
   "renderer": "editor-canvas",
   "compare": "dom",
-  "pack_stamp": "1305e312fbb116207c3d678698ff27831feb11e37613a117473ab97ae52ff04f",
-  "ran_at_sha": "41879cbd718c4b9da307f1ed1caed01054bc652e",
+  "pack_stamp": "34a901583e22be2ef650f617008a38538cb88fba36eadae9d2e842ba01eb4024",
+  "ran_at_sha": "3b558100a65be615bc8dd0a990fa55ec5d2c5abf",
   "rows": [
     {
       "type": "action",
@@ -10,11 +10,6 @@
     },
     {
       "type": "api-endpoint",
-      "via": "host-paint",
-      "status": "pass"
-    },
-    {
-      "type": "arrayOf",
       "via": "host-paint",
       "status": "pass"
     },
@@ -53,36 +48,6 @@
       "status": "pass"
     },
     {
-      "type": "chat-approval",
-      "via": "host-paint",
-      "status": "pass"
-    },
-    {
-      "type": "chat-plan",
-      "via": "host-paint",
-      "status": "pass"
-    },
-    {
-      "type": "chat-question",
-      "via": "host-paint",
-      "status": "pass"
-    },
-    {
-      "type": "chat-thinking",
-      "via": "host-paint",
-      "status": "pass"
-    },
-    {
-      "type": "chat-todo",
-      "via": "host-paint",
-      "status": "pass"
-    },
-    {
-      "type": "chat-tool-diff",
-      "via": "host-paint",
-      "status": "pass"
-    },
-    {
       "type": "code-tabs",
       "via": "host-paint",
       "status": "pass"
@@ -92,22 +57,7 @@
       "status": "pass"
     },
     {
-      "type": "codelist",
-      "via": "host-paint",
-      "status": "pass"
-    },
-    {
       "type": "columns",
-      "status": "pass"
-    },
-    {
-      "type": "composite",
-      "via": "host-paint",
-      "status": "pass"
-    },
-    {
-      "type": "criteria-progress",
-      "via": "host-paint",
       "status": "pass"
     },
     {
@@ -127,10 +77,6 @@
       "status": "pass"
     },
     {
-      "type": "embed",
-      "status": "pass"
-    },
-    {
       "type": "equation",
       "status": "pass"
     },
@@ -140,46 +86,6 @@
     },
     {
       "type": "eyebrow",
-      "status": "pass"
-    },
-    {
-      "type": "field-boolean",
-      "status": "pass"
-    },
-    {
-      "type": "field-color",
-      "status": "pass"
-    },
-    {
-      "type": "field-datetime",
-      "status": "pass"
-    },
-    {
-      "type": "field-image",
-      "status": "pass"
-    },
-    {
-      "type": "field-number",
-      "status": "pass"
-    },
-    {
-      "type": "field-reference",
-      "status": "pass"
-    },
-    {
-      "type": "field-select",
-      "status": "pass"
-    },
-    {
-      "type": "field-slug",
-      "status": "pass"
-    },
-    {
-      "type": "field-string",
-      "status": "pass"
-    },
-    {
-      "type": "field-text",
       "status": "pass"
     },
     {
@@ -193,10 +99,6 @@
     },
     {
       "type": "footnote",
-      "status": "pass"
-    },
-    {
-      "type": "form",
       "status": "pass"
     },
     {
@@ -229,21 +131,11 @@
       "status": "pass"
     },
     {
-      "type": "localizedText",
-      "via": "host-paint",
-      "status": "pass"
-    },
-    {
       "type": "note",
       "status": "pass"
     },
     {
       "type": "notes",
-      "status": "pass"
-    },
-    {
-      "type": "paper-links",
-      "via": "host-paint",
       "status": "pass"
     },
     {
@@ -255,34 +147,11 @@
       "status": "pass"
     },
     {
-      "type": "pre-gate-badge",
-      "via": "host-paint",
-      "status": "pass"
-    },
-    {
       "type": "pullquote",
       "status": "pass"
     },
     {
-      "type": "questionnaire",
-      "status": "pass"
-    },
-    {
-      "type": "roadmap",
-      "via": "host-paint",
-      "status": "pass"
-    },
-    {
-      "type": "route",
-      "via": "host-paint",
-      "status": "pass"
-    },
-    {
       "type": "section",
-      "status": "pass"
-    },
-    {
-      "type": "sheet",
       "status": "pass"
     },
     {
@@ -302,11 +171,6 @@
       "status": "pass"
     },
     {
-      "type": "status-legend",
-      "via": "host-paint",
-      "status": "pass"
-    },
-    {
       "type": "steps",
       "status": "pass"
     },
@@ -316,26 +180,6 @@
     },
     {
       "type": "tabs",
-      "status": "pass"
-    },
-    {
-      "type": "task-board",
-      "via": "host-paint",
-      "status": "pass"
-    },
-    {
-      "type": "task-detail",
-      "via": "host-paint",
-      "status": "pass"
-    },
-    {
-      "type": "task-list",
-      "via": "host-paint",
-      "status": "pass"
-    },
-    {
-      "type": "tasks",
-      "via": "host-paint",
       "status": "pass"
     },
     {

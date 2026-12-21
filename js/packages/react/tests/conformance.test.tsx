@@ -6,6 +6,7 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { Window } from 'happy-dom'
 import {
+  BARKPARK_PACKS,
   MISSING,
   UNCHECKED,
   cli,
@@ -17,6 +18,7 @@ import {
   htmlText,
   loadPack,
   modeFromEnv,
+  reportPath,
   settle,
   shapeOf,
   type Report,
@@ -47,10 +49,10 @@ function judge(golden: { type: string; input: unknown; expectedHtml: string }) {
 }
 
 describe('@barkpark/react conformance against the golden pack', () => {
-  it('matches the committed conformance/react.json', async () => {
-    const report = await conform({ renderer: 'react', compare: 'dom', judge })
-    const problems = settle(report, modeFromEnv())
-    console.log('react', counts(report))
+  it.each(BARKPARK_PACKS)('matches the $name conformance/react.json', async ({ name, pack }) => {
+    const report = await conform({ renderer: 'react', compare: 'dom', judge, pack })
+    const problems = settle(report, { ...modeFromEnv(), path: reportPath(report.renderer, pack) })
+    console.log('react', name, counts(report))
     expect(problems).toEqual([])
   })
 
@@ -194,7 +196,11 @@ describe('the shared conformance normaliser', () => {
     delete process.env.CONFORMANCE_WRITE
     delete process.env.CONFORMANCE_STRICT
     try {
-      await cli({ renderer: 'react', compare: 'dom', judge, pack: '/nonexistent-pack' })
+      // A clean second pack must not mask a failure in the first.
+      await cli([
+        { renderer: 'react', compare: 'dom', judge, pack: '/nonexistent-pack' },
+        { renderer: 'react', compare: 'dom', judge },
+      ])
       expect(process.exitCode).toBe(1)
       await cli({ renderer: 'conformance-uncommitted', compare: 'dom', judge })
       expect(process.exitCode).toBe(1)

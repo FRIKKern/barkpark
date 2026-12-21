@@ -118,7 +118,8 @@ defmodule BarkparkWeb.MutateIdempotencyCommittedFaultTest do
       assert post_keyed(unique("k"), Jason.encode!(draft)).status == 200
 
       key = unique("k")
-      publish = Jason.encode!(%{"mutations" => [%{"publish" => %{"id" => id, "type" => "post"}}]})
+      op = BarkparkWeb.PublishReviewTestHelpers.approve_token(@token, @dataset, id, "post")
+      publish = Jason.encode!(%{"mutations" => [%{"publish" => op}]})
       fault!(:after_commit, RuntimeError, "boom after publish")
       assert_error_sent(500, fn -> post_keyed(key, publish) end)
       clear_fault!()
@@ -191,8 +192,8 @@ defmodule BarkparkWeb.MutateIdempotencyCommittedFaultTest do
     # this is that process serving a second request.
     test "a stale held key is not marked by the next, keyless request", %{token: token} do
       stale = Idempotency.hash_key(unique("stale"), token.id, "POST", "/v1/data/mutate/x")
-      :claimed = Idempotency.claim(stale, "mutation:stale")
-      Idempotency.hold(stale)
+      {:claimed, claim} = Idempotency.claim(stale, "mutation:stale")
+      Idempotency.hold(claim)
 
       resp =
         scoped_conn()
@@ -211,8 +212,8 @@ defmodule BarkparkWeb.MutateIdempotencyCommittedFaultTest do
       token: token
     } do
       stale = Idempotency.hash_key(unique("in-process"), token.id, "POST", "/v1/data/mutate/x")
-      :claimed = Idempotency.claim(stale, "mutation:in-process")
-      Idempotency.hold(stale)
+      {:claimed, claim} = Idempotency.claim(stale, "mutation:in-process")
+      Idempotency.hold(claim)
 
       batch = [%{"create" => %{"_type" => "post", "title" => unique("in-process")}}]
 
@@ -253,8 +254,8 @@ defmodule BarkparkWeb.MutateIdempotencyCommittedFaultTest do
     # release-on-5xx.
     test "a write in another process does not see the held key", %{token: token} do
       hash = Idempotency.hash_key(unique("other-proc"), token.id, "POST", "/x")
-      :claimed = Idempotency.claim(hash, "mutation:x")
-      Idempotency.hold(hash)
+      {:claimed, claim} = Idempotency.claim(hash, "mutation:x")
+      Idempotency.hold(claim)
 
       assert Task.async(fn -> Idempotency.mark_committed() end) |> Task.await() == :none
       assert Repo.get(Key, hash).state == "pending"

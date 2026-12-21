@@ -109,7 +109,7 @@ func TestWarmPoolForbiddenNamesTheAllowlist(t *testing.T) {
 	if code != exitAuth {
 		t.Fatalf("exit = %d, want exitAuth\nstderr: %s", code, stderr)
 	}
-	if !strings.Contains(stderr, "PLATFORM_ADMIN_EMAILS") {
+	if !strings.Contains(stderr, "PLATFORM_ADMIN_USER_IDS") {
 		t.Fatalf("stderr = %q", stderr)
 	}
 }

@@ -22,7 +22,7 @@ defmodule BarkparkCloud.Workers.UsageSamplerWorkerTest do
   alias BarkparkCloud.Workers.UsageSamplerWorker
 
   import Ecto.Query
-  import ExUnit.CaptureLog, only: [with_log: 1]
+  import ExUnit.CaptureLog, only: [with_log: 1, with_log: 2]
 
   @admin_token "instance-admin-token-plaintext-XYZ"
 
@@ -85,6 +85,21 @@ defmodule BarkparkCloud.Workers.UsageSamplerWorkerTest do
   end
 
   defp tick, do: perform_job(UsageSamplerWorker, %{})
+
+  defp with_tick_log(fun) do
+    # The worker reports warnings synchronously. Keep only this test process's
+    # lines because ExUnit also captures warnings from other async tests.
+    {result, log} = with_log([format: "$metadata$message\n", metadata: [:pid]], fun)
+    prefix = "pid=#{:erlang.pid_to_list(self())} "
+
+    own_log =
+      log
+      |> String.split("\n")
+      |> Enum.filter(&String.starts_with?(&1, prefix))
+      |> Enum.join("\n")
+
+    {result, own_log}
+  end
 
   test "caches a row with the REAL fanned counts for a healthy instance" do
     team = team_fixture()
@@ -219,7 +234,7 @@ defmodule BarkparkCloud.Workers.UsageSamplerWorkerTest do
       _bp = live_instance(team)
       program_simple(1, 0)
 
-      {{:ok, result}, log} = with_log(fn -> tick() end)
+      {{:ok, result}, log} = with_tick_log(fn -> tick() end)
 
       # The RETURNED accounting is the wiring proof: delete the report_gaps/1
       # call and `perform/1` no longer carries a :gaps key at all.
@@ -240,7 +255,7 @@ defmodule BarkparkCloud.Workers.UsageSamplerWorkerTest do
       # proving the reporter RAN (the accounting line is emitted either way).
       _team = team_fixture()
 
-      {{:ok, result}, log} = with_log(fn -> tick() end)
+      {{:ok, result}, log} = with_tick_log(fn -> tick() end)
 
       # The reporter RAN — it just refused to speak. Without this assertion the
       # quiet below would be a green with no subject.

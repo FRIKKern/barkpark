@@ -43,15 +43,15 @@ defmodule Barkpark.SchemaOwnership do
   @epic_fleet {:capability, :epic_fleet}
 
   @core_tables ~w(
-    access_grants api_tokens audit_events audit_export_sinks authoring_exemptions
+    access_grants api_tokens app_pairings audit_events audit_export_sinks authoring_exemptions
     codelist_value_translations codelist_values codelists
     collapsed_schema_definitions_backup content_edges data_keys datasets document_popularity
-    document_view_days documents ecosystem_panel_snapshots
+    document_proposals document_save_requests document_view_days documents ecosystem_panel_snapshots event_log_identity
     idempotency_keys login_tickets media_delete_operations_v1 media_files
     media_object_reservations_v1 mutation_events oban_jobs oban_peers
-    oidc_connections org_domains organizations paper_access_log paper_events
+    oidc_connections operator_token_ids org_domains organizations paper_access_log paper_events
     plugin_doc_state plugin_settings plugin_settings_audit preview_links preview_token_jti projects
-    pulse_counters pulse_events pulse_meters revisions role_permissions roles
+    proposal_changesets proposal_rejections publish_approvals pulse_counters pulse_events pulse_meters release_proof_uses revisions role_permissions roles
     saml_assertion_replays saml_connections scheduled_publishes schema_definitions schema_migrations
     scim_groups scim_tokens search_intel_crystals search_intel_events
     search_intel_merge_patterns search_refresh_pending search_surface_config search_synonyms secrets
@@ -91,6 +91,7 @@ defmodule Barkpark.SchemaOwnership do
     "epic_benchmark_attempts" => @epic_fleet,
     "epic_benchmark_experiments" => @epic_fleet,
     # A Bulldocs migration's side-table that nothing in api/lib reads.
+    "paper_events_dataset_clear_backup" => {:plugin, "bulldocs"},
     "paper_events_dataset_rescope_backup" => {:plugin, "bulldocs"},
     "github_sync_conflicts" => {:plugin, "github"}
   }
@@ -98,6 +99,7 @@ defmodule Barkpark.SchemaOwnership do
   @core_functions [
     "barkpark_audit_events_immutable()",
     "barkpark_bind_document_revision()",
+    "barkpark_check_save_ids()",
     "barkpark_revision_immutable()",
     "bp_documents_public_search_vector_trg()",
     "bp_legacy_plugin_managed_types()",
@@ -134,6 +136,10 @@ defmodule Barkpark.SchemaOwnership do
     "bp_document_has_portable_doc_bindings(jsonb)",
     "bp_strip_portable_doc_bindings(jsonb)",
     "bp_public_search_vector_before_binding_redaction(text,text,uuid,text,jsonb)",
+    "bp_clear_carried_paper_title()",
+    "bp_paper_inline_text(jsonb,integer)",
+    "bp_paper_legacy_title(jsonb,text)",
+    "immutable_document_proposal()",
     "media_object_address_v1(text)",
     "prepare_media_delete_v1(jsonb)",
     "reserve_media_object_v1()",

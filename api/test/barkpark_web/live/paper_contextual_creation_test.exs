@@ -35,7 +35,7 @@ defmodule BarkparkWeb.PaperContextualCreationTest do
         token,
         "Contextual creation",
         @dataset,
-        ["read", "write"],
+        ~w(read write publish),
         Barkpark.TenancyFixtures.default_workspace_id!()
       )
 

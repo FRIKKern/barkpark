@@ -1,5 +1,4 @@
 // design/emit/go-pdrender.mjs — the Go pdrender surface.
-// Part of design/emit.mjs, the W1.2 emitter, moved here with no change in behaviour.
 // design/emit.mjs imports this module and re-exports its public names.
 
 import { DEFAULT_THEME, loadThemes, themePalette, tokens } from "./source.mjs";

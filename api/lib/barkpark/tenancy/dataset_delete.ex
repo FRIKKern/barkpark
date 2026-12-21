@@ -78,26 +78,27 @@ defmodule Barkpark.Tenancy.DatasetDelete do
   alias Barkpark.Content
   alias Barkpark.Content.Broadcast
   alias Barkpark.Content.Document
+  alias Barkpark.Content.Lifecycle
   alias Barkpark.Content.WriteScope
   alias Barkpark.Media
   alias Barkpark.Media.Storage.MediaFile
   alias Barkpark.Media.WhereUsed
   alias Barkpark.OwnedTables
   alias Barkpark.Repo
-  alias Barkpark.Tenancy.{Dataset, Membership, Project, Workspace}
+  alias Barkpark.Tenancy.{Dataset, Membership, Project, ScopeTeardownLock, Workspace}
 
   @protected_slug "production"
   @contended_attempts 5
 
-  @project_keyed ~w(access_grants preview_links scheduled_publishes share_links)
+  @project_keyed ~w(access_grants document_proposals publish_approvals preview_links scheduled_publishes share_links)
   @workspace_keyed ~w(github_sync_conflicts sync_cursors sync_dead_letters
                       sync_push_conflicts sync_push_cursors sync_push_doc_revs user_prefs)
   @scope_keyed %{"data_keys" => "dataset:", "search_surface_config" => ""}
 
   @swept @project_keyed ++
            @workspace_keyed ++ Map.keys(@scope_keyed) ++ ~w(shares authoring_exemptions)
-  @retained ~w(paper_access_log preview_token_jti api_tokens audit_events)
-  @not_tenant ~w(paper_events_dataset_rescope_backup search_refresh_pending)
+  @retained ~w(paper_access_log preview_token_jti api_tokens audit_events release_proof_uses)
+  @not_tenant ~w(paper_events_dataset_clear_backup paper_events_dataset_rescope_backup search_refresh_pending)
 
   @walked ~w(documents media_files)
   @cascade_and_string %{
@@ -118,20 +119,27 @@ defmodule Barkpark.Tenancy.DatasetDelete do
   @detachable (@walked ++ Map.keys(@cascade_and_string) ++ @cascade) -- @append_only
 
   @doc "Tables this delete sweeps by their `dataset` / `scope` string alone."
-  def swept_tables, do: Enum.sort(@swept)
+  def swept_tables, do: @swept |> OwnedTables.present() |> Enum.sort()
 
   @doc "Tables that name a dataset but keep their rows when it is deleted."
   def retained_tables, do: Enum.sort(@retained)
 
-  @doc "Every table with a `dataset_id` column, by how its rows leave."
+  @doc """
+  Every table with a `dataset_id` column, by how its rows leave.
+
+  Only the tables this database has: a table whose plugin or capability owner
+  is off and whose table was dropped (`Barkpark.OwnedTables.present?/1`) is
+  left out, the same way the delete itself skips it.
+  """
   def dataset_id_tables do
     %{
-      walked: Enum.sort(@walked),
-      cascade_and_string: @cascade_and_string |> Map.keys() |> Enum.sort(),
-      cascade: Enum.sort(@cascade),
+      walked: @walked,
+      cascade_and_string: Map.keys(@cascade_and_string),
+      cascade: @cascade,
       retained: ["api_tokens"],
-      not_tenant: Enum.sort(@not_tenant)
+      not_tenant: @not_tenant
     }
+    |> Map.new(fn {class, tables} -> {class, tables |> OwnedTables.present() |> Enum.sort()} end)
   end
 
   @doc "Tables whose writer may leave `dataset_id` NULL and that cannot be swept by string."
@@ -421,7 +429,10 @@ defmodule Barkpark.Tenancy.DatasetDelete do
   defp teardown(%{dataset: dataset} = target) do
     exclusive? = slug_exclusive_in_workspace?(target)
 
-    with :ok <- lock_documents(target),
+    # #36389 item 3: a Barkifact writer in flight commits before the walk, a
+    # later one waits for this transaction (`ScopeTeardownLock`).
+    with :ok <- ScopeTeardownLock.exclusive!({:dataset, dataset.id}),
+         :ok <- lock_documents(target),
          :ok <- refuse_shared_search(target),
          :ok <- refuse_referenced_media(target),
          detached = detach_foreign(target),
@@ -431,6 +442,7 @@ defmodule Barkpark.Tenancy.DatasetDelete do
          swept =
            target |> sweep_strings(exclusive?) |> Map.merge(sweep_fk_strings(target, exclusive?)),
          {:ok, revoked} <- revoke_bound_tokens(target),
+         :ok <- Lifecycle.before_delete_scope({:dataset, dataset.id}),
          {:ok, deleted} <- Repo.delete(dataset, stale_error_field: :id),
          receipt = %{
            dataset: deleted,
@@ -657,7 +669,7 @@ defmodule Barkpark.Tenancy.DatasetDelete do
         |> Repo.all()
         |> Enum.sort_by(&(&1.doc_id != doc_id))
 
-      case Barkpark.Content.Lifecycle.delete_resolved_document(
+      case Lifecycle.delete_resolved_document(
              variants,
              doc_id,
              type,

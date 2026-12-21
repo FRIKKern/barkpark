@@ -185,7 +185,7 @@ defmodule BarkparkWeb.Studio.StudioLive.PostIdentity do
 
   @doc """
   The dialogs a document action opened (delete, discard, unpublish,
-  history), closed when the editor holds another document than `was`
+  history, a rich-text object's, a schema action's), closed when the editor holds another document than `was`
   (`of/1` before the change), or none.
   """
   def leave(socket, was) do
@@ -195,13 +195,18 @@ defmodule BarkparkWeb.Studio.StudioLive.PostIdentity do
   @doc "Those dialogs, closed."
   def close_dialogs(socket) do
     Phoenix.Component.assign(socket,
+      publish_review: nil,
       show_delete: false,
       delete_refs: [],
       show_discard: false,
       show_unpublish_guard: false,
       unpublish_refs: [],
       show_history: false,
-      revisions: []
+      revisions: [],
+      desk_comment_delete: nil,
+      history_confirm: nil,
+      object_dialog: nil,
+      confirm_modal: nil
     )
   end
 

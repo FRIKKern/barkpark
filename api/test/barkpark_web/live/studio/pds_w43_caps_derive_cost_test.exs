@@ -309,7 +309,13 @@ defmodule BarkparkWeb.Studio.PdsW43CapsDeriveCostTest do
 
       # Answer first, cost second — a cheap derive that answers wrongly is not
       # an improvement.
-      assert Caps.derive(sock) == %{read: true, write: true, admin: false}
+      assert Caps.derive(sock) == %{
+               read: true,
+               write: true,
+               admin: false,
+               propose: true,
+               publish: true
+             }
 
       queries = meter("USER principal — Caps.derive/1", @ops, fn -> Caps.derive(sock) end)
 
@@ -325,7 +331,13 @@ defmodule BarkparkWeb.Studio.PdsW43CapsDeriveCostTest do
       token = token_principal()
       sock = socket(ws, proj, %{api_token: token})
 
-      assert Caps.derive(sock) == %{read: true, write: true, admin: false}
+      assert Caps.derive(sock) == %{
+               read: true,
+               write: true,
+               admin: false,
+               propose: false,
+               publish: false
+             }
 
       queries = meter("API-TOKEN principal — Caps.derive/1", @ops, fn -> Caps.derive(sock) end)
 
@@ -373,7 +385,13 @@ defmodule BarkparkWeb.Studio.PdsW43CapsDeriveCostTest do
         }
       }
 
-      assert Caps.derive(sock) == %{read: false, write: false, admin: false}
+      assert Caps.derive(sock) == %{
+               read: false,
+               write: false,
+               admin: false,
+               propose: false,
+               publish: false
+             }
 
       queries = meter("UNRESOLVED workspace — Caps.derive/1", @ops, fn -> Caps.derive(sock) end)
       assert queries == 0
@@ -388,7 +406,13 @@ defmodule BarkparkWeb.Studio.PdsW43CapsDeriveCostTest do
 
       # Same ANSWER as the built-in `member` row above — this is a cost
       # difference, not an authorization difference.
-      assert Caps.derive(sock) == %{read: true, write: true, admin: false}
+      assert Caps.derive(sock) == %{
+               read: true,
+               write: true,
+               admin: false,
+               propose: false,
+               publish: false
+             }
 
       queries =
         meter(

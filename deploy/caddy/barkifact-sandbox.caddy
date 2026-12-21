@@ -1,0 +1,77 @@
+# Barkifact sandbox host — the Caddy site for `*.media.<host>`, ready to paste
+# into a hand-managed box's /etc/caddy/Caddyfile (guerrilla). Nothing installs
+# it: there is no DNS record and no certificate for it yet. A `bp setup` box
+# gets the same block from internal/cli/setup/caddy.go when its CaddyOpts
+# name a sandbox certificate.
+#
+# Everything below the header is internal/caddyfile.RenderSandboxHost's output
+# for guerrilla, byte for byte (sandbox_test.go reds on drift). To use it:
+#
+#   1. DNS (owner): `*.media.<host>` and `media.<host>`, A/AAAA to the box,
+#      not proxied.
+#   2. Certificate (owner): one Let's Encrypt cert for both names, issued over
+#      DNS-01 (stock Caddy can't do a wildcard), e.g. acme.sh with
+#      dns_hetznercloud as deploy/renew-mail-cert.sh does, installed as the
+#      two files on the `tls` line, readable by the caddy user, renewed
+#      before 90 days.
+#   3. Copy the port from the Studio block's `reverse_proxy localhost:<slot>`
+#      line, so instance-deploy.sh's port flip moves both blocks.
+#   4. `caddy validate --config /etc/caddy/Caddyfile`, then `systemctl reload caddy`.
+#   5. Turn Barkifact on for a workspace only after
+#      https://media.<host>/ answers 404 from the app.
+#
+# BARKPARK_SANDBOX_HOST — Barkifact pages: untrusted HTML, CSS and JS.
+# Rendered by internal/caddyfile/sandbox.go; see docs/plugins/barkifact.md.
+# The app answers these hosts before Studio runs and sets the page headers;
+# this block is the second wall. Never add Studio routes here.
+*.media.guerrilla.barkpark.cloud, media.guerrilla.barkpark.cloud {
+	tls /etc/caddy/barkifact/fullchain.pem /etc/caddy/barkifact/privkey.pem
+
+	# Read-only: GET and HEAD, no body.
+	@write not method GET HEAD
+	respond @write 405 {
+		close
+	}
+	request_body {
+		max_size 1KB
+	}
+
+	# No credentials reach the app from here.
+	request_header -Cookie
+	request_header -Authorization
+
+	header {
+		defer
+		-Set-Cookie
+		-Server
+		+Content-Security-Policy "sandbox allow-scripts allow-popups allow-popups-to-escape-sandbox"
+		X-Content-Type-Options nosniff
+		Referrer-Policy no-referrer
+		Cross-Origin-Opener-Policy same-origin
+		Origin-Agent-Cluster "?1"
+		X-Robots-Tag noindex
+		Strict-Transport-Security "max-age=31536000"
+		?Cache-Control no-store
+	}
+
+	reverse_proxy localhost:4001 {
+		header_down -Set-Cookie
+		transport http {
+			dial_timeout 5s
+			response_header_timeout 30s
+		}
+	}
+
+	# A deploy's restart window: a short text, never the Studio page.
+	# The header block above does not reach an error response, so it
+	# gets its own: sandboxed, loads nothing.
+	handle_errors 502 503 504 {
+		header Retry-After "15"
+		header Content-Type "text/plain; charset=utf-8"
+		header Content-Security-Policy "sandbox; default-src 'none'; base-uri 'none'; form-action 'none'"
+		header X-Content-Type-Options nosniff
+		header Referrer-Policy no-referrer
+		header Cache-Control no-store
+		respond "Back in a moment." 503
+	}
+}

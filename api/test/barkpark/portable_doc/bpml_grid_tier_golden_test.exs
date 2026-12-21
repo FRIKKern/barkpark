@@ -22,7 +22,7 @@ defmodule Barkpark.PortableDoc.BpmlGridTierGoldenTest do
 
   ## Why these sixteen
 
-  Census (`tooling/bpml/bpml-block-census.exs`, 2026-09-03, 1006 block-bearing
+  Census (a one-off script, 2026-09-03, in git history; 1006 block-bearing
   published papers): 294 carried a top-level type the printer could not spell —
   29.2%. paper-links 145, cards 43, terminal 32, action 28, pipeline 27,
   stat-grid 27, blockquote 24, toc 23, chart 17, lineage 6, bar-chart 2. Three

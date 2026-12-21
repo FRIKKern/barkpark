@@ -136,14 +136,10 @@ defmodule BarkparkWeb.PaperViewer do
     {socket, token, raw} = token_from_session(session, socket, credential)
     share_grant = resolve_share_grant(session)
 
-    {:cont,
-     socket
-     |> assign(:current_user, user)
-     |> assign(:api_token, token)
-     |> assign(:api_token_raw, raw)
-     |> assign(:viewer, principal_viewer(user, token, share_grant))
-     |> assign(:paper_share_grant, share_grant)
-     |> assign(:can_edit?, false)}
+    # A builder token reads papers through the API, never here (gh-36514).
+    if BarkparkWeb.Plugs.TasksScope.scoped?(token),
+      do: LiveAuth.refuse_tasks_token(socket),
+      else: mount_viewer(socket, user, token, raw, share_grant)
   end
 
   # ── Scoped reader admission, re-run on every socket mount (r4a) ───────────
@@ -181,6 +177,17 @@ defmodule BarkparkWeb.PaperViewer do
       _ ->
         {:cont, socket}
     end
+  end
+
+  defp mount_viewer(socket, user, token, raw, share_grant) do
+    {:cont,
+     socket
+     |> assign(:current_user, user)
+     |> assign(:api_token, token)
+     |> assign(:api_token_raw, raw)
+     |> assign(:viewer, principal_viewer(user, token, share_grant))
+     |> assign(:paper_share_grant, share_grant)
+     |> assign(:can_edit?, false)}
   end
 
   defp url_names_other_workspace?(%{"workspace_slug" => slug}, %{slug: ws_slug})

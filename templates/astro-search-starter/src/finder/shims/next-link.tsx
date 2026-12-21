@@ -1,4 +1,4 @@
-// Vite-alias shim for `next/link` (charter D46) — the vendored finder is copied
+// Vite-alias shim for `next/link` — the vendored finder is copied
 // VERBATIM from templates/search-starter and still imports `next/link`; on the
 // STATIC Astro target there is no Next runtime, so `astro.config.mjs` aliases
 // `next/link` to this file. It is a plain forward-ref `<a>` that reproduces the

@@ -1,1 +1,0 @@
-The mechanism used is named: either a new `bp scaffy` publish path, or an out-of-band republish by a named owner, or an explicit accepted-residual ruling with its cost stated.

@@ -32,7 +32,7 @@ defmodule BarkparkWeb.MutateDeleteByIdTest do
       )
 
     raw = "mdbi-token-#{suffix}"
-    {:ok, token} = Auth.create_token(raw, "mdbi writer", @dataset, ["read", "write"])
+    {:ok, token} = Auth.create_token(raw, "mdbi writer", @dataset, ~w(read write publish))
     {:ok, _} = TenancyAuth.create_membership(ws.id, token.id)
 
     {:ok, slug: ws.slug, raw: raw, scope: scope}
@@ -42,7 +42,7 @@ defmodule BarkparkWeb.MutateDeleteByIdTest do
     conn
     |> put_req_header("authorization", "Bearer " <> raw)
     |> put_req_header("content-type", "application/json")
-    |> post(
+    |> BarkparkWeb.PublishReviewTestHelpers.reviewed_post(
       "/w/#{slug}/p/default/v1/data/mutate/#{@dataset}",
       Jason.encode!(%{"mutations" => mutations})
     )
@@ -54,7 +54,7 @@ defmodule BarkparkWeb.MutateDeleteByIdTest do
     resp
   end
 
-  defp put_draft(id), do: %{"createOrReplace" => %{"_type" => "note", "_id" => id, "title" => id}}
+  defp put_draft(id), do: %{"create" => %{"_type" => "note", "_id" => id, "title" => id}}
 
   defp exists?(id, scope), do: match?({:ok, _}, Content.get_document(id, "note", @dataset, scope))
 

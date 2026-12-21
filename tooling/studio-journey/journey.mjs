@@ -1,68 +1,39 @@
 // journey.mjs — can a person ADD A THING PHYSICALLY in the Studio, in a real browser?
+// Every beat below is a binary the DOM or the API answers.
 //
 // ─────────────────────────────────────────────────────────────────────────────
-//  WHY THIS EXISTS (studio space-priority desk, wave 18)
+//  THE LEGS
 // ─────────────────────────────────────────────────────────────────────────────
-//  The owner's report was "the buttons look inert and I cannot add things".
-//  Wave 17 found three real defects on that seam and fixed all three. The
-//  confirmation that the fix WORKS was then driven by hand, once, and written
-//  down as English. This epic has SIX logged overturns of exactly that shape:
-//  a prose walk that read as proof and was not one.
-//
-//  So the confirmation ships as an instrument. Every beat below is a binary the
-//  DOM or the API answers. Nothing here is a matter of taste, and nothing here
-//  is a sentence somebody typed about a screen they remember seeing.
-//
-//  A check that cannot open the artifact it certifies is not a check.
-//
-// ─────────────────────────────────────────────────────────────────────────────
-//  THE THREE LEGS
-// ─────────────────────────────────────────────────────────────────────────────
-//  LEG A — CREATE → TYPE → PERSIST, and it creates its OWN document.
-//    AUTH      a login ticket is minted and redeemed, and an IDENTITY
-//              DISCRIMINATOR proves the session is the ADMIN one: the
-//              `[phx-click="shares-open"]` bar button renders only under
-//              `shares_admin?` (studio.html.heex:80). Without this assertion a
-//              session that silently degraded to anonymous walks a login page
-//              and reports green.
-//    DESK      the Structure column has rows, and `#item-paper` is a real
-//              `<button>` (panes.ex:380) — not a div wearing a click handler.
-//    CREATE    click `#item-paper`, POLL for `.pane-doc-item` rows, then click
-//              `button.pane-add-btn[phx-value-type="paper"]` and require the URL
-//              to carry a NEW document id. D227: never `--doc`, never "the first
-//              row" — the drill that clicked the first row is precisely how a
-//              draft-only fossil made three verifiers time out on a selector
-//              that could never appear.
-//    HYDRATE   the canvas for THAT id becomes real. Gated on
-//              `el.blocks.length` / `.ProseMirror` child count, NEVER on
-//              `_editor` existing (see THE THREE TRAPS below).
-//    TYPE      a heading and a paragraph are typed with real key events into
-//              the seeded `tpl-title` / `tpl-body` blocks
-//              (content/papers/template.ex:124).
+//  LEG A — CREATE → TYPE → PERSIST, on a document it creates itself.
+//    AUTH      mint and redeem a login ticket, then assert the session is ADMIN:
+//              `[phx-click="shares-open"]` renders only under `shares_admin?`
+//              (layouts/studio.html.heex). Without it an anonymous session
+//              walks a login page and reports green.
+//    DESK      Structure rows exist and `#item-paper` is a real `<button>`
+//              (`Panes.pane_item/1`), not a div wearing a click handler.
+//    CREATE    click `#item-paper`, POLL for `.pane-doc-item` rows, click
+//              `button.pane-add-btn[phx-value-type="paper"]`, and require the
+//              URL to carry a NEW document id. Never `--doc` or "the first
+//              row": a draft-only fossil there never hydrates.
+//    HYDRATE   the canvas for THAT id becomes real, gated on `el.blocks.length`
+//              / `.ProseMirror` child count, NEVER on `_editor` (trap 1).
+//    TYPE      a heading and a paragraph, typed with real key events into the
+//              seeded `tpl-title` / `tpl-body` blocks.
 //    PERSIST   the typed text is read back FROM THE API, not from the DOM.
 //    RELOAD    the page is reloaded and the heading is still there.
 //    PROVENANCE the served commit is stamped PRE and POST and must match.
 //
-//  LEG B — THE DRAFT-ONLY FOSSILS (report-only, and it FAILS today on purpose).
-//    Opens the two named draft-only papers and reports, per fossil, the shell /
-//    body / contenteditable / add-block / footer counts plus how much visible
-//    text the editor region carries. Today every count is zero and the region is
-//    WORDLESSLY BLANK — that is the live defect the never-blank contract fixes.
-//    Leg B NEVER moves the exit code: it is a measurement of a known-open
-//    defect, not a regression gate. When the named-state contract merges, these
-//    beats go green on their own and the harness needs no edit.
+//  LEG B — THE DRAFT-ONLY FOSSILS (report-only). Per named fossil: shell /
+//    body / contenteditable / add-block / footer counts, the named state, and
+//    the visible text in the editor region. Never moves the exit code.
 //
-//  LEG C — THE DESK-ROW CENSUS (report-only). Presses every row the desk offers,
-//    of every KIND it offers, and records ROW KIND · ELEMENT ID · VISIBLE LABEL ·
-//    OUTCOME in one line. A row goes green ONLY on an effect that NAMES it
-//    (aria-current on that element, or the URL newly carrying that row's own
-//    phx-value-id, or — for a plugin anchor — the page becoming its own href);
-//    pane and row counts are recorded and decide nothing. Controls that cannot be
-//    pressed without destroying the measurement (the three id-less
-//    `.pane-add-btn` header controls) are INVENTORIED WITH THE REASON, and the
-//    reason itself is asserted. Bounded by a HARD LEG_C_BUDGET; whatever it does
-//    not reach is UNMEASURED, never FAIL. See the leg's own header for the three
-//    ways the naive version of it published a false verdict table.
+//  LEG C — THE DESK-ROW CENSUS (report-only). Presses every row of every kind
+//    and records ROW KIND · ELEMENT ID · VISIBLE LABEL · OUTCOME. A row is green
+//    ONLY on an effect that NAMES it; pane and row counts decide nothing.
+//    Unpressable controls are inventoried with an asserted reason. Bounded by a
+//    HARD LEG_C_BUDGET; whatever it does not reach is UNMEASURED, never FAIL.
+//
+//  LEG D — THE COLD-LOAD PRESS FLOOR (report-only, opt-in). See its header.
 //
 // ─────────────────────────────────────────────────────────────────────────────
 //  RUN
@@ -73,14 +44,12 @@
 //    node tooling/studio-journey/journey.mjs --json --out run.json
 //    CHROME=/path/to/chrome node tooling/studio-journey/journey.mjs
 //
-//  Default mode is STRICT — a failed LEG A beat exits 1. This differs
-//  deliberately from tooling/search-smoke/journey-smoke.mjs, whose default is
-//  report: that instrument's job is a during-the-deploy-window narration, and
-//  this one's job is to answer "is the owner's bug fixed" with a verdict.
-//  `--report` opts back into exit-0, and it is what the CI lane uses.
+//  Default mode is STRICT — a failed LEG A beat exits 1, because this answers
+//  "is the bug fixed" with a verdict. `--report` opts back into exit-0, and it
+//  is what the CI lane uses.
 //
-//  EXIT CODES — the 1/2 split is load-bearing, inherited from
-//  tooling/search-smoke/journey-smoke.mjs and cssom-parity.mjs D19:
+//  EXIT CODES — the 1/2 split is load-bearing (same as
+//  tooling/search-smoke/journey-smoke.mjs):
 //    0  LEG A green (or --report, which never fails on content)
 //    1  a LEG A beat FAILED — a fact about the PRODUCT
 //    2  GUARD — a fact about the ENVIRONMENT or the invocation: no Chrome, no
@@ -90,71 +59,54 @@
 //       never red with a message that reads like a product defect, and a
 //       transport failure must NEVER be converted into a product fact.
 //
-//  ZERO DEPENDENCIES, and that is a decision (charter D240). Node 22's native
-//  `fetch` + native `WebSocket` speak the Chrome DevTools Protocol straight at
-//  `--headless=new`. Playwright would have to be resolved out of the JS
-//  monorepo — a pnpm install plus a chromium download — which is why
-//  scripts/studio-desk-measure.mjs cannot run anywhere the monorepo is not
-//  installed. The Cdp class, findChrome, the one-char-at-a-time `type()`, the
-//  click(), the teardown ladder and the exit-code doctrine are lifted from
-//  tooling/search-smoke/journey-smoke.mjs, which is CI-proven on ubuntu-latest.
+//  ZERO DEPENDENCIES (charter D240). Node 22's native `fetch` + native
+//  `WebSocket` speak the Chrome DevTools Protocol straight at
+//  `--headless=new`, so no pnpm install or chromium download is needed. The
+//  Cdp class, findChrome, `type()`, click() and the teardown ladder follow
+//  tooling/search-smoke/journey-smoke.mjs.
 //
 // ─────────────────────────────────────────────────────────────────────────────
-//  THE THREE TRAPS — each one has already burned somebody on this exact seam
+//  THE THREE TRAPS
 // ─────────────────────────────────────────────────────────────────────────────
-//  1. HYDRATION IS NOT `_editor` EXISTING. Measured on deployed guerrilla:
-//     `{ed:true, elBlocks:0, pmChildren:0}` at t≈2s and `{ed:true,
-//     elBlocks:85}` at t≈4s. A driver that gates on `_editor` finds an EMPTY
-//     editor and types into nothing, then reports that typing "worked". So
-//     readiness is `el.blocks.length > 0 || .ProseMirror child count > 0`, with
+//  1. HYDRATION IS NOT `_editor` EXISTING. The element upgrades and `_editor`
+//     is truthy seconds before `blocks` fills, so a driver that gates on
+//     `_editor` types into an EMPTY editor and reports that typing "worked".
+//     Readiness is `el.blocks.length > 0 || .ProseMirror child count > 0`, with
 //     a hard ceiling, and a canvas still empty at the ceiling is a FAILED BEAT
 //     — never a "wait longer". (`window.__ready` is a false negative by
 //     construction: `bp-ready` fires on connectedCallback, before the inline
 //     script attaches its listener.)
 //
-//  2. POLL, NEVER SLEEP. Papers patched 100 rows in 936 ms on guerrilla, and
-//     the observed range is >1.4s to <8s under load; D230 records 6–20s TTFB.
-//     A fixed 1400 ms wait already nearly produced the finding "Papers is
-//     dead". Every wait in this file is `poll()` over a DOM or API predicate
-//     with a named ceiling. And note that Structure rows (`.pane-item`,
-//     `#item-<x>`) and document rows (`.pane-doc-item`, `#doc-<x>`) BOTH carry
-//     `phx-click="select"`, so a driver keying off `[phx-click="select"]` can
-//     assert against a Structure row while believing it holds a document.
-//     Discriminate by CLASS, never by phx-click.
+//  2. POLL, NEVER SLEEP. Patch latency runs from about a second to well over
+//     eight under load, so every wait is `poll()` over a DOM or API predicate
+//     with a named ceiling. Structure rows (`.pane-item`, `#item-<x>`) and
+//     document rows (`.pane-doc-item`, `#doc-<x>`) BOTH carry
+//     `phx-click="select"`: discriminate by CLASS, never by phx-click.
 //
 //  3. THERE IS NO SAVE BUTTON. `[data-test-id="bp-paper-footer-save"]` is a
-//     `<span role="status" aria-live="polite">` with `tabIndex -1` and no
-//     accessible name (paper_editor.ex:395); clicking it does nothing.
-//     Persistence is AUTOSAVE on a 300 ms debounce. And today a SUCCESSFUL save
-//     leaves that span EMPTY — a separate open defect — so nothing here reads
-//     its text. The persistence oracle is the API.
+//     `<span role="status" aria-live="polite">` (paper_editor.ex footer);
+//     clicking it does nothing. Persistence is AUTOSAVE on a 300 ms debounce,
+//     and nothing here reads that span's text.
 //
 //  WHY THE API IS THE PERSISTENCE ORACLE. The canvas run wrapper is
 //  `phx-update="ignore"`, so LiveView never diffs inside it and NO DOM state in
-//  there proves anything about the server. Read back with
-//  `GET /v1/data/query/<ds>/paper?perspective=drafts&filter[_id][eq]=<id>` —
-//  proven non-vacuous against guerrilla (a bogus id returns `count: 0`) — and
-//  assert the block count, the block types and the typed text. Do NOT use
-//  `/v1/data/doc/...`: the published-doc endpoint cannot see a draft-only
-//  document and answers 404, which reads as "it does not exist".
+//  there proves anything about the server. Read back with the
+//  drafts-perspective query (see draftQueryUrl) and assert the block count, the
+//  block types and the typed text.
 //
 // ─────────────────────────────────────────────────────────────────────────────
 //  --self-test IS THE MUTATION PROOF
 // ─────────────────────────────────────────────────────────────────────────────
-//  It boots a zero-dependency in-process fixture — a miniature Barkpark with a
-//  login-ticket endpoint, a /status.json commit, a desk, a create action, a
-//  canvas element and a drafts-perspective query API — and runs the SAME
-//  journey code against two sites:
+//  An in-process fixture — a miniature Barkpark with a login-ticket endpoint, a
+//  /status.json commit, a desk, a create action, a canvas element and a
+//  drafts-perspective query API — runs the SAME journey code against two sites:
 //    /good/  hydrates its canvas after a beat and persists what is typed.
-//    /rot/   carries the exact defect that burned three verifiers: the custom
-//            element upgrades and `_editor` is truthy, and `blocks` stays `[]`
-//            FOREVER. A harness that gates on `_editor` passes this fixture
-//            green while typing into a void.
+//    /rot/   the custom element upgrades and `_editor` is truthy, and `blocks`
+//            stays `[]` FOREVER. A harness that gates on `_editor` passes this
+//            fixture green while typing into a void.
 //  The fixture also mints a USER-shaped ticket when the mint body is not `{}`,
-//  so the "the body must stay empty" rule is load-bearing here rather than a
-//  comment: get it wrong and the AUTH discriminator goes red offline.
-//  A check whose red has never been demonstrated is not a check, so the red is
-//  demonstrated on every run, offline, with no network and no deployment.
+//  so that rule goes red offline if broken. A check whose red has never been
+//  demonstrated is not a check, so the red is demonstrated on every run.
 // ─────────────────────────────────────────────────────────────────────────────
 
 import fs from "node:fs";
@@ -167,9 +119,8 @@ import { proveChromeFailure } from "../chrome/failure-proof.mjs";
 
 // ── caps (ms) ────────────────────────────────────────────────────────────────
 const DEVTOOLS_CAP = 15000; // Chrome writing DevToolsActivePort
-// Bounded bring-up retry (task-9d05992ac229c42c): on runner image 20260901 the
-// FIRST headless launch can miss the window; search-smoke's journey-smoke.mjs
-// logged 'bring-up succeeded on attempt 2/2' on that image the same day.
+// Bounded bring-up retry: the FIRST headless launch on a fresh runner image can
+// miss the window.
 const BRINGUP_ATTEMPTS = 2; // bounded: unbounded turns a dead runner into a slower lie
 const STDERR_TAIL_CAP = 4000; // Chrome is chatty; the fatal line is in the tail
 const NAV_CAP = 30000; // a navigation settling (D230: 6–20s TTFB under load)
@@ -181,79 +132,27 @@ const BROWSER_CLOSE_CAP = 2000;
 
 // LEG C's bounding, and it is a HARD budget rather than a per-row cap.
 // `poll()` checks its cap AFTER the predicate has run (see poll below), so a
-// nominal 3.0s row cap cost a MEASURED 6.4–6.9s per row on a loaded host, and a
-// census of a real desk multiplies that by the row count. A soft cap therefore
-// cannot bound the leg. The budget is checked before and after every press and
-// what is left over is reported UNMEASURED — never FAIL, because converting an
-// exhausted runner budget into a dead row FABRICATES A DEFECT, which is the one
-// failure mode this whole epic exists to stop.
+// nominal row cap can cost more per row on a loaded host, and a census of a
+// real desk multiplies that by the row count. A soft cap therefore cannot bound
+// the leg. The budget is checked before and after every press and what is left
+// over is reported UNMEASURED — never FAIL, because converting an exhausted
+// runner budget into a dead row FABRICATES A DEFECT.
 //
-// THE DEFAULT IS 90s, AND THE 2.7x IT WAS RAISED FOR DOES NOT EXIST. The 150s
-// default carried this justification: "an UNANSWERED row costs a measured 16.2s
-// (16.2 / 16.2 / 16.3 / 16.4) against a nominal 2 × 3.0s row cap — the overshoot
-// is in the click and probe round trips". That sentence was never attributed to a
-// phase, and when it finally was, it did not survive.
-//
-// MEASURED, WITH A PER-PHASE TIMER (`LEG_C_TRACE=1`, which is still in the code
-// below so this is re-runnable). Measuring host: the author's local macOS desk
-// (Darwin 24.5.0, 10 cores), against the in-process `--self-test-site rot`
-// fixture on loopback, node v22.22.0, 2026-09-10. Three runs at load average
-// 4.55 / 2.98 / 3.24, five unanswered rows each — the breakdown was the same
-// every time:
-//
-//   pane_item#item-sheet :: total 6094ms = locate 1ms + witness-before 0ms
-//     + attempt1[click 2ms (box 0 moved 1 pressed 0 released 1)
-//                + witness-loop 3043ms (21 evaluate(s) = 11ms, 3032ms of ticks)]
-//     + attempt2[click 3ms (box 1 moved 1 pressed 1 released 0)
-//                + witness-loop 3045ms (21 evaluate(s) = 9ms, 3034ms of ticks)]
-//
-// An unanswered row costs 6.09–6.10s, which IS the nominal 2 × 3.0s cap plus
-// ~90ms — not 2.7x it. THE NAMED PHASE IS THE WITNESS LOOP, and 99.6% of the
-// witness loop is its own `pause(POLL_TICK)` sleeps (3032ms of 3043ms): the leg
-// is not waiting on Chrome, it is waiting out its own cap. The two suspects the
-// raise was justified with are BOTH REFUTED by ratio, which is what survives
-// load: `page.click`'s box evaluate plus its three Input.dispatchMouseEvent round
-// trips total 1–3ms of 6094ms (0.03%), and all 42 witness evaluates together
-// total 9–16ms (0.2%).
-//
-// AND THE ATTRIBUTION IS LOAD-PROOF. Re-run with 20 spinners pinned on the 10
-// cores, ending at load average 43.67: every unanswered row still cost
-// 6092–6103ms, click still 1–2ms, 21 evaluates still 10–16ms. A `setTimeout`
-// sleep does not get slower when the host is busy, so the phase that dominates
-// this leg is the one phase host load cannot inflate.
-//
-// WHERE 16.2s CAME FROM: 2 × 8.1s. `censusWitnessProbe` below records that
-// asking the FULL enumeration for one row's aria-current on every poll tick
-// "cost a MEASURED 8.1s for a 3.0s row cap on a loaded host". The 16.2s is that
-// pre-cheap-probe cost, doubled by the two press attempts, carried forward into
-// this comment after the cheap probe had already fixed it. Two comments in one
-// file, one calling the cost fixed and one still budgeting for it.
-//
-// So 90s stands with a 2.8x margin: /rot/ (7 pressed rows, 5 of them dead) spends
-// 32.5s, measured on all four runs above. LEG_C_BUDGET_MS moves it either way,
-// and a host slow enough to need more will say so — the leg reports what it did
-// not reach as UNMEASURED, never FAIL.
+// 90s DEFAULT. An unanswered row costs the nominal 2 × 3.0s cap plus ~90ms, and
+// nearly all of it is the witness loop's own `pause(POLL_TICK)` sleeps, which
+// host load cannot inflate (`LEG_C_TRACE=1` prints the per-phase split). /rot/
+// (7 pressed rows, 5 of them dead) spends about 32s. LEG_C_BUDGET_MS moves it
+// either way.
 const LEG_C_BUDGET = Number(process.env.LEG_C_BUDGET_MS || 90000);
 const LEG_C_ROW_CAP = Number(process.env.LEG_C_ROW_CAP_MS || 3000); // per-row, SOFT
-// `LEG_C_MAX_ROWS` CAPS EACH KIND, NOT THE ROSTER — and that is the whole fix
-// for spd-w19-census-maxrows-crowds-inventory. Measured on served c81b8e66d
-// (production guerrilla, 2026-09-06): the desk opens with 7 `.pane-item` rows
-// and NO doc rows, and the first press grows the roster by ~100
-// `.pane-doc-item` rows. `CENSUS_FN` enumerates `.pane-doc-item` FIRST (the
-// most specific shape has to claim its elements before a broader selector can),
-// so under a ROSTER-WIDE cap of 40 those ~100 doc rows consumed every remaining
-// slot and the `add_btn` / `section_header` rows the leg exists to INVENTORY
-// never entered the roster at all: the census reported `0 inventoried` and `587
-// further row(s) beyond LEG_C_MAX_ROWS=40`, which reads exactly like "this desk
-// has no inventory rows".
-//
-// A roster-wide cap makes coverage a function of DOM ORDER: the most numerous
-// kind decides which kinds are censused. Per-kind, every kind the desk offers
-// is represented no matter how many members another kind has, and the run stays
-// bounded — the ceiling is `LEG_C_MAX_ROWS × (number of kinds)`, and only the
-// four PRESSABLE kinds cost time at all (inventory rows are asserted, never
-// pressed). Raising the default instead would have bought coverage by removing
-// the bound; that is not the same fix.
+// `LEG_C_MAX_ROWS` CAPS EACH KIND, NOT THE ROSTER. The first press grows the
+// roster by ~100 `.pane-doc-item` rows, and `CENSUS_FN` enumerates those FIRST
+// (the most specific shape has to claim its elements before a broader selector
+// can), so a roster-wide cap let them take every slot and the `add_btn` /
+// `section_header` rows the leg exists to INVENTORY never entered the roster.
+// Per kind, every kind the desk offers is represented and the run stays bounded
+// at `LEG_C_MAX_ROWS × (number of kinds)`; only the four PRESSABLE kinds cost
+// time at all (inventory rows are asserted, never pressed).
 const LEG_C_MAX_ROWS = Number(process.env.LEG_C_MAX_ROWS || 40);
 const LEG_C_PRESS_ATTEMPTS = 2;
 // LEG_C_TRACE=1 prints the per-phase attribution of every census row to stderr.
@@ -267,9 +166,7 @@ const DESK_PATH = "/w/default/p/default/d/production/studio";
 const DATASET = "production";
 
 // The two named draft-only fossils (LEG B). `drafts.` is the DRAFT id; the
-// Studio route and the pane row both carry the PUBLISHED id. A four-cell matrix
-// already ruled the `drafts.` prefix out as the cause of the blank — the
-// variable is the document, not its id spelling.
+// Studio route and the pane row both carry the PUBLISHED id.
 const FOSSILS = [
   { draftId: "drafts.paper-b28358ff271b260e", docId: "paper-b28358ff271b260e" },
   { draftId: "drafts.paper-3149ef706e777628", docId: "paper-3149ef706e777628" },
@@ -473,16 +370,13 @@ class Page {
     this.sid = sessionId;
     this.exceptions = [];
     this.lastDocument = null; // { status, url } of the most recent main document
-    // ── THE WIRE TAP (spd-w18-desk-click-latency, criterion 0) ──────────────
+    // ── THE WIRE TAP ─────────────────────────────────────────────────────────
     //
     // A press that was NEVER SENT and a press that was SENT AND IGNORED look
-    // IDENTICAL from inside the DOM — nothing happens, either way — and they
-    // need OPPOSITE fixes: the first is a client-side discard (make the
-    // affordance refuse the press or survive the window), the second is a
-    // server-side answer that did not come (make the handler answer, or say it
-    // is working). Every "dead row" verdict this harness has ever printed was
-    // silent about which one it saw. These three fields are what tells them
-    // apart, and they are read OFF THE SOCKET, which no page JavaScript can do.
+    // IDENTICAL from inside the DOM, and they need OPPOSITE fixes: a
+    // client-side discard versus a server answer that did not come. These
+    // three fields tell them apart, and they are read OFF THE SOCKET, which no
+    // page JavaScript can do.
     //
     // `lvSocketIds` is not decoration: a CDP frame event carries only a
     // requestId, so without the created-event mapping there is no way to know a
@@ -500,11 +394,9 @@ class Page {
     page.targetId = targetId;
     await cdp.send("Page.enable", {}, sessionId);
     await cdp.send("Runtime.enable", {}, sessionId);
-    // Network.enable is what makes the STATUS LINE visible. Guerrilla has served
-    // a 500 and a 503 deploy page mid-run, and from inside the DOM those look
-    // exactly like "the desk did not paint" — which a harness then reports as a
-    // product defect. The status line is the only thing that separates the two,
-    // and no page JavaScript can see it.
+    // Network.enable is what makes the STATUS LINE visible. A 500 or 503 deploy
+    // page looks exactly like "the desk did not paint" from inside the DOM, and
+    // no page JavaScript can see the status.
     await cdp.send("Network.enable", {}, sessionId);
     cdp.on("Network.responseReceived", (p) => {
       if (p.type !== "Document") return;
@@ -581,9 +473,7 @@ class Page {
   /** Type through the INPUT domain, one char at a time, exactly as a keyboard
    *  does. Not `el.textContent = …`: ProseMirror maintains its own document
    *  state and a direct DOM write is either reverted or silently un-synced, so
-   *  a text poke would prove nothing about the typing path — which is the only
-   *  path the owner's bug lives on. Proven by run: this exact dispatch inserts
-   *  into the real bp-paper-canvas TipTap contenteditable. */
+   *  a text poke would prove nothing about the typing path. */
   async type(text) {
     for (const ch of text) {
       await this.cdp.send("Input.dispatchKeyEvent", { type: "keyDown", text: ch, unmodifiedText: ch, key: ch }, this.sid);
@@ -626,13 +516,11 @@ class Page {
    *
    *  This is not papering over a flaky product. A LiveView mount patch REPLACES
    *  the node the click was aimed at, and a click dispatched into that window is
-   *  discarded with no error, no exception and no server-side trace. Measured on
-   *  deployed guerrilla across otherwise identical runs: the same click on the
-   *  same button patched the URL in 1.6s, in 2.4s, and never within 15s. Gating
-   *  on `[data-phx-main].phx-connected` removed most of it and not all of it —
-   *  the class flips when the socket joins, which is before the mount diff has
-   *  landed. A single-shot click therefore measures the ARRIVAL TIME OF A DOM
-   *  PATCH, not whether the control works.
+   *  discarded with no error, no exception and no server-side trace. Gating on
+   *  `[data-phx-main].phx-connected` is not enough: the class flips when the
+   *  socket joins, before the mount diff has landed. A single-shot click
+   *  therefore measures the ARRIVAL TIME OF A DOM PATCH, not whether the
+   *  control works.
    *
    *  The honesty rule: the attempt count is REPORTED. One attempt means the
    *  control answered the first press. Three attempts that then work is a
@@ -736,11 +624,8 @@ class Page {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-//  the barkpark client — the auth half of scripts/studio-desk-measure.mjs
+//  the barkpark client — the same auth as scripts/studio-desk-measure.mjs
 // ─────────────────────────────────────────────────────────────────────────────
-// Only `resolvePlaywright` is exported over there, and the rest is ~25 lines, so
-// it is re-implemented here rather than refactoring a 3,800-line script that
-// four other slices may be touching this wave.
 
 class Guard extends Error {}
 const guard = (msg) => { throw new Guard(msg); };
@@ -778,9 +663,8 @@ function readServer({ allowInsecure = false } = {}) {
   return { base, token: srv.token };
 }
 
-/** One fetch, retried with backoff. Guerrilla has served a 503 deploy page
- *  mid-run and D230 records 6–20s TTFB, so a single transport hiccup must not
- *  become a product fact. Exhausting the retries is a GUARD (exit 2). */
+/** One fetch, retried with backoff: a 503 deploy page or a slow first byte
+ *  must not become a product fact. Exhausting the retries is a GUARD (exit 2). */
 async function api(ctx, url, init = {}, { attempts = 3, expectJson = true } = {}) {
   let last = null;
   for (let i = 0; i < attempts; i++) {
@@ -841,27 +725,11 @@ function draftQueryUrl(ctx, type, id) {
  *  THE SWEEP PREDICATE — provenance first, shape second.
  *  ─────────────────────────────────────────────────────────────────────────
  *
- *  WHAT THE OLD PREDICATE WAS AND WHY IT COULD NOT WORK (task-d582be9d064f35dc).
- *  It was: "a draft, created inside THIS run's window, whose title is empty or
- *  `Untitled`, with no more blocks than the seeded template". Every clause is
- *  defensible on its own and the conjunction is a trap, because the TYPE beat of
- *  this very harness writes text into the title-role block and the server then
- *  derives a title from it. Measured on guerrilla 2026-09-22, the six drafts a
- *  night of killed runs left behind carry titles like
- *  `journey paragraph MUCA9FZ6` and
- *  `journey paragraph MUCA8WHGJOURNEY HEADING MUCA8WHGjourney paragraph MUCA8WHG`.
- *  So a run that dies AFTER TYPE and before its own cleanup leaves a document
- *  the title clause rejects — on that run and on every future one.
- *
- *  AND THE TIME CLAUSE ALONE IS ALREADY FATAL, which the row's mechanism did not
- *  say. `since` is always "two seconds before THIS run pressed +", so a leftover
- *  is out of every later run's window no matter what its title is. The sixth
- *  catalogued draft, `drafts.paper-8be087501234ae2d`, proves it: title `null`,
- *  two blocks — it satisfies the title clause and the shape clause and it is
- *  still permanent debris. A longer title vocabulary would not have reclaimed it.
- *
- *  THE REPLACEMENT. The harness STAMPS every document it creates, over the API,
- *  the moment it learns the id and BEFORE it types anything:
+ *  A title- or time-keyed predicate cannot reclaim a dead run's draft: the TYPE
+ *  beat writes the title (the server derives one from the typed text), and
+ *  `since` puts every earlier run's leftovers outside the window. So the
+ *  harness STAMPS every document it creates, over the API, the moment it
+ *  learns the id and BEFORE it types anything:
  *
  *      journeyRun: { harness: "<this file's path>", run_id, host, stamped_at }
  *
@@ -870,34 +738,24 @@ function draftQueryUrl(ctx, type, id) {
  *
  *    ARM 1 — STAMPED (a rule). Any draft carrying `journeyRun.harness ===
  *      HARNESS_MARK` is this harness's document, whatever its title, its content
- *      or its age. No time bound: that is the point, because reclaiming a DEAD
- *      run's debris is the whole defect. Bounded instead by OWNERSHIP — this
- *      run's own run_id, or a stamped draft older than STALE_DEBRIS_MS, which no
- *      live run can be (every cap in this file is tens of seconds; see the
- *      constant). A concurrent run's in-flight document is therefore never
- *      selected, which a bare "delete everything stamped" would get wrong.
+ *      or its age. No time bound: reclaiming a DEAD run's debris is the point.
+ *      Bounded instead by OWNERSHIP — this run's own run_id, or a stamped draft
+ *      older than STALE_DEBRIS_MS, which no live run can be. A concurrent run's
+ *      in-flight document is therefore never selected.
  *
- *    ARM 2 — UNSTAMPED, WINDOW + SHAPE (unchanged, and still necessary). There
- *      is exactly one document class the stamp cannot cover: the "+" that
- *      CREATES WITHOUT NAVIGATING (guerrilla 4f046cce1), whose id the run never
- *      learns and therefore cannot patch. Those are untitled, two-block, and
- *      inside this run's own window, so the old predicate still catches them and
- *      it stays exactly as it was. It is a snapshot, and it is used only where
- *      the run's own seconds bound it.
+ *    ARM 2 — UNSTAMPED, WINDOW + SHAPE. The "+" can CREATE WITHOUT NAVIGATING,
+ *      so the run never learns that id and cannot stamp it. Those drafts are
+ *      untitled, two-block, and inside this run's own window, which is what
+ *      bounds this snapshot predicate.
  *
- *  WHY THE STAMP CANNOT BE DEFEATED THE WAY THE TITLE WAS. The title is written
- *  by a BEAT OF THE JOURNEY — the harness attacks its own predicate every run,
- *  and a human typing in the Studio writes the same field by the same route. The
- *  stamp is written by NO beat and by no Studio affordance: `journeyRun` is not a
- *  field the paper editor, the "+" handler or the template seeder ever sets, so a
- *  document carries it if and only if this file PUT it there over
- *  /v1/data/mutate. TYPE, autosave and reload rewrite `blocks`, `title`,
- *  `body_html` and `preview`; they do not touch it — asserted live, not assumed,
- *  and the killed-run evidence under tooling/studio-journey/evidence-sweep/ is a
- *  document that was typed into, autosaved, and still carries its stamp.
- *  The key is also a PREDICATE the server can evaluate:
+ *  WHY THE STAMP CANNOT BE DEFEATED THE WAY THE TITLE WAS. No journey beat and
+ *  no Studio affordance writes `journeyRun` (not the paper editor, the "+"
+ *  handler or the template seeder), so a document carries it if and only if
+ *  this file PUT it there over /v1/data/mutate. TYPE, autosave and reload
+ *  rewrite `blocks`, `title`, `body_html` and `preview`, not the stamp. The key
+ *  is also a PREDICATE the server can evaluate:
  *  `filter[journeyRun.harness][eq]=…` returns the stamped set directly, so the
- *  sweep is no longer a 50-row recency scan that older debris falls out of.
+ *  sweep is not a recency scan that older debris falls out of.
  *
  *  Residual risk, stated rather than hidden: ARM 2 would still sweep an empty
  *  untitled draft somebody else created inside the same few seconds. `--keep`
@@ -912,11 +770,9 @@ const HARNESS_MARK = "tooling/studio-journey/journey.mjs";
 
 /** How old a stamped draft from ANOTHER run must be before this run will reclaim
  *  it. A journey run is bounded by its own caps (SETTLE_CAP, HYDRATE_CAP,
- *  PERSIST_CAP, LEG_C_BUDGET) and the slowest observed guerrilla run is under two
- *  minutes; 30 minutes is two orders of magnitude of headroom. Anything stamped
- *  and older than this belongs to a process that is not coming back. This is the
- *  ONLY guard between arm 1 and a concurrent run's live document, so it is a
- *  named constant and not an inline number. */
+ *  PERSIST_CAP, LEG_C_BUDGET) and finishes in minutes; 30 minutes is ample
+ *  headroom. This is the ONLY guard between arm 1 and a concurrent run's live
+ *  document, so it is a named constant and not an inline number. */
 const STALE_DEBRIS_MS = 30 * 60 * 1000;
 
 /** THE PROVENANCE READ. `d.journeyRun.harness` and nothing else — not the title,
@@ -965,12 +821,10 @@ async function stampRun(ctx, type, id, mark) {
   return r.ok ? { ok: true } : { ok: false, error: r.error };
 }
 
-/** ARM 1's query. A server-side filter on the stamp, NOT a recency page — the
- *  50-row `_createdAt:desc` window is exactly how debris from an old run becomes
- *  invisible once fifty documents are newer than it. Proven non-vacuous the same
- *  way the id oracle is: `filter[journeyRun.harness][eq]=<a value nothing
- *  carries>` returns count 0 against guerrilla, so a non-empty answer here is
- *  documents and not the endpoint ignoring the filter. */
+/** ARM 1's query. A server-side filter on the stamp, NOT a recency page — a
+ *  50-row `_createdAt:desc` window loses old debris once fifty documents are
+ *  newer. Non-vacuous: a value nothing carries returns count 0, so a non-empty
+ *  answer here is documents and not the endpoint ignoring the filter. */
 async function stampedDrafts(ctx, type) {
   const q = new URLSearchParams({ perspective: "drafts", limit: "50", order: "_createdAt:desc" });
   q.set(`filter[${STAMP_FIELD}.harness][eq]`, HARNESS_MARK);
@@ -980,12 +834,9 @@ async function stampedDrafts(ctx, type) {
 }
 
 /** ARM 2's query. Every draft of `type` created at or after `sinceIso`, newest
- *  first. THIS EXISTS BECAUSE THE "+" CAN CREATE WITHOUT NAVIGATING. Measured on
- *  guerrilla 4f046cce1: pressing "+" inserted a real `Untitled` draft and the URL
- *  never moved to it, so the URL-derived id was null while documents piled up —
- *  three per run, once clickUntil started retrying. An instrument that leaks a
- *  draft on every failed run is worse than no instrument, so cleanup is keyed off
- *  what the DATASET gained during the leg, not off what the URL admitted to. */
+ *  first. It exists because the "+" can create WITHOUT navigating, leaving the
+ *  URL-derived id null while documents pile up, so cleanup is keyed off what
+ *  the DATASET gained during the leg, not off what the URL admitted to. */
 async function draftsCreatedSince(ctx, type, sinceIso) {
   const q = new URLSearchParams({ perspective: "drafts", limit: "50", order: "_createdAt:desc" });
   const r = await api(ctx, `${ctx.base}/v1/data/query/${encodeURIComponent(ctx.dataset)}/${encodeURIComponent(type)}?${q}`, { method: "GET" });
@@ -997,8 +848,7 @@ async function draftsCreatedSince(ctx, type, sinceIso) {
 }
 
 /** THE UNION, and it is what the self-clean calls. Returns BOTH arms separately
- *  so the run report can say which rule claimed which document — "deleted 3" that
- *  cannot say why is the shape of report that hid this defect for a night. */
+ *  so the run report can say which rule claimed which document. */
 async function sweepTargets(ctx, type, sinceIso, { runId = null, now = Date.now() } = {}) {
   const stamped = await stampedDrafts(ctx, type);
   const recent = await draftsCreatedSince(ctx, type, sinceIso);
@@ -1028,9 +878,8 @@ async function readDraft(ctx, type, id) {
   return { ok: true, url, count: r.body?.result?.count ?? docs.length, doc: docs[0] || null };
 }
 
-/** Self-clean. The confirmation run that preceded this harness left a real
- *  draft on guerrilla production carrying "VERIFY W18 HEADING"; an instrument
- *  meant to be re-run on demand must not accumulate one of those per run. */
+/** Self-clean: an instrument meant to be re-run on demand must not leave a
+ *  draft behind on every run. */
 async function deleteDoc(ctx, type, id) {
   const r = await api(
     ctx,
@@ -1078,14 +927,14 @@ const ms = (n) => `${(n / 1000).toFixed(1)}s`;
 //  in-page probes (kept as named constants so a typo is one grep away)
 // ─────────────────────────────────────────────────────────────────────────────
 
-// TRAP 1's oracle. `blocks` is a real getter on <bp-paper-canvas>
-// (paper-editor/src/canvas/index.js:2113); `.ProseMirror` child count is the
-// second witness for a canvas that renders without repopulating the property.
+// TRAP 1's oracle. `blocks` is a real getter on <bp-paper-canvas> (in
+// paper-editor/src/canvas/index.js); `.ProseMirror` child count is the second
+// witness for a canvas that renders without repopulating the property.
 // `_editor` is reported ONLY so a failure can say "the element upgraded and
 // stayed empty" instead of "no editor" — it is never the gate.
 // `wrapper` is the run wrapper's id, `paper-canvas-<slug>-run-<n>`
-// (paper_editor.ex:665, PaperCanvas.run_id/2). It is how the harness proves the
-// canvas belongs to the document it just created — see CANVAS_FOR below.
+// (`PaperEditor.canvas_run/1`, PaperCanvas.run_id/2). It is how the harness
+// proves the canvas belongs to the document it just created (CANVAS_FOR).
 const CANVAS_STATE = `(function(){
   var el = document.querySelector("bp-paper-canvas");
   if (!el) return { host: false, ed: false, blocks: 0, pm: 0, wrapper: null };
@@ -1097,19 +946,15 @@ const CANVAS_STATE = `(function(){
            wrapper: wrap ? wrap.id : null };
 })()`;
 
-/** THE STALE-CANVAS TRAP, and it produced a false green before it was closed.
- *  The "+" navigates by push_patch, and the canvas run wrapper is
- *  phx-update="ignore" — so the PREVIOUS document's canvas can still be in the
- *  DOM when the new URL is already showing. Measured on guerrilla 25e69158a:
- *  HYDRATE reported `blocks=2 pm=2 in 0.0s`, instantly, for a document whose
- *  editor had not rendered yet; the caret then landed in the wrong canvas and the
- *  typing went nowhere. "The editor is real" is not enough — it has to be real
- *  FOR THAT ID, which the wrapper id is the only in-DOM witness of. */
-// BOTH spellings, and the second one is not defensive padding: the wrapper slug
-// for an unpublished paper carries the DRAFT id, so the real wrapper measured on
-// guerrilla was `paper-canvas-drafts.paper-7d95421031ede4c0-run-0` while the URL
-// said `paper-7d95421031ede4c0`. A prefix built only from the URL's id matches
-// nothing and the beat reads as "the editor never rendered".
+/** THE STALE-CANVAS TRAP. The "+" navigates by push_patch, and the canvas run
+ *  wrapper is phx-update="ignore" — so the PREVIOUS document's canvas can still
+ *  be in the DOM when the new URL is already showing, and HYDRATE would read it
+ *  as ready while the caret lands in the wrong canvas. "The editor is real" is
+ *  not enough — it has to be real FOR THAT ID, which the wrapper id is the only
+ *  in-DOM witness of. */
+// BOTH spellings: the wrapper slug for an unpublished paper carries the DRAFT
+// id (`paper-canvas-drafts.paper-<id>-run-0`) while the URL carries
+// `paper-<id>`, so a prefix built only from the URL's id matches nothing.
 const canvasRunSelector = (docId) => {
   const bare = docId.replace(/^drafts\./, "");
   return `[id^="paper-canvas-${bare}-run-"], [id^="paper-canvas-drafts.${bare}-run-"]`;
@@ -1122,20 +967,15 @@ const CANVAS_FOR = (docId) =>
     `try{b=(el.blocks||[]).length}catch(e){b=-1}` +
     `return {host:true,ed:!!el._editor,blocks:b,pm:pm?pm.children.length:0,wrapper:w.id};})()`;
 
-// THE NAMED STATE, BY NAME — and its absence is what made LEG B lie.
-// #7897's notice renders as
+// THE NAMED STATE, BY NAME. The unrenderable notice renders as
 //   main.bp-paper-shell[data-test-id=studio-paper-shell]
 //     > article#paper-body-<slug>
 //       > .bp-paper-unrenderable[role=alert][data-test-id=paper-unrenderable-notice]
-// (components.ex:296 call site, components.ex:378 the component). There is NO
-// `.bp-paper-editor` ANYWHERE on that branch: `.bp-paper-editor` is the CANVAS
-// surface (paper_editor.ex:186) and a document that cannot render never reaches
-// it. So the old region lookup (`.bp-paper-editor || [data-test-id=studio-editor]`)
-// resolved to NULL, `visible_text_chars` was measured against nothing, and the
-// beat printed "WORDLESSLY BLANK" for a page whose server HTML carries the
-// shipped named state exactly once — measured on served 051112568, for BOTH id
-// forms. A count taken against a null region is not a low number, it is NO
-// MEASUREMENT, so the region that was actually measured is now REPORTED.
+// (`unrenderable_document_notice/1`, called from `studio_paper_view/1` in
+// studio_live/components.ex). That branch has NO `.bp-paper-editor` (the
+// CANVAS surface of paper_editor.ex), so a region lookup can resolve to NULL.
+// A count taken against a null region is NO MEASUREMENT, not a low number, so
+// the region that was actually measured is REPORTED.
 const NAMED_STATE_SEL = "[data-test-id='paper-unrenderable-notice'], .bp-paper-unrenderable";
 const EDITOR_REGION_SEL = [
   ".bp-paper-editor", // the canvas surface (a renderable document)
@@ -1199,9 +1039,8 @@ async function legA(page, ctx, ledger, run) {
   await page.goto(`${ctx.base}/login/ticket/${encodeURIComponent(ticket)}`);
   await page.goto(ctx.base + DESK_PATH);
   // A 5xx on the desk is an ENVIRONMENT fact and must never be reported as "the
-  // Studio is broken". Measured: guerrilla served `500 · Internal Server Error`
-  // for this exact path mid-wave, and from inside the DOM that is
-  // indistinguishable from a desk that failed to render.
+  // Studio is broken"; from inside the DOM it is indistinguishable from a desk
+  // that failed to render.
   const docStatus = page.lastDocument?.status ?? null;
   if (docStatus != null && docStatus >= 500) {
     guard(
@@ -1215,10 +1054,9 @@ async function legA(page, ctx, ledger, run) {
   }, SETTLE_CAP, "desk or login painted");
   const shares = await page.count("[phx-click='shares-open']");
   const authUrl = await page.url();
-  // WHAT the page actually was, when it was not the desk. Without this a failed
-  // AUTH says "nothing painted" and the next hour goes to guessing between an
-  // error page, a login wall, a 503 deploy page and a redirect — the exact
-  // ambiguity that made the previous instrument's three runs unactionable.
+  // WHAT the page actually was, when it was not the desk: an error page, a login
+  // wall, a 503 deploy page or a redirect. Without this a failed AUTH says only
+  // "nothing painted".
   const authProbe = await page.evaluate(
     `(function(){var b=document.body;return {title:document.title,` +
       `chars:b?(b.innerText||"").trim().length:0,` +
@@ -1238,8 +1076,8 @@ async function legA(page, ctx, ledger, run) {
 
   // ── DESK ───────────────────────────────────────────────────────────────────
   // Structure rows must exist AND `#item-paper` must be a real <button>
-  // (panes.ex:380). A div wearing phx-click is not in the tab order, which is
-  // the whole reason the owner's controls read as inert.
+  // (`Panes.pane_item/1`). A div wearing phx-click is not in the tab order,
+  // which is the whole reason the owner's controls read as inert.
   let deskChecks;
   if (!authed) {
     deskChecks = [check("Structure rows present and #item-paper is a <button>", PENDING, "AUTH failed — nothing downstream is measurable")];
@@ -1256,12 +1094,9 @@ async function legA(page, ctx, ledger, run) {
     // THE SWALLOWED CLICK. The Structure rows render in the DEAD mount, so the
     // desk "paints" before the LiveView socket has joined — and a phx-click
     // dispatched in that window is DROPPED ON THE FLOOR with no error anywhere.
-    // Measured directly: identical runs where the URL patched in 2.4s and where
-    // it never patched in 15s, the only difference being how early the click
-    // went out. A page with a LiveView-less desk is also the real click-dead
-    // failure (Past Mistake #11: check_origin drift → 403 on /live/websocket →
-    // Studio silently inert), so this is BOTH a readiness gate and a real
-    // assertion — never a sleep, and never optional.
+    // A LiveView-less desk is also the real click-dead failure (check_origin
+    // drift → 403 on /live/websocket → Studio silently inert), so this is BOTH
+    // a readiness gate and a real assertion — never a sleep, never optional.
     const live = await poll(async () => {
       const s = await page.evaluate(
         `(function(){var m=document.querySelector("[data-phx-main]");` +
@@ -1291,7 +1126,7 @@ async function legA(page, ctx, ledger, run) {
   // Three separate checks, because "the create journey is broken" is useless and
   // "the click patched the URL and the pane column never arrived" is a bug
   // report. The click's own effect (Scope.select push_patches to
-  // studio_path(nav_path ++ [id]) — handlers/scope.ex:12) is asserted on the
+  // studio_path(nav_path ++ [id]) — handlers/scope.ex) is asserted on the
   // URL, which is observable even when the pane never renders.
   //
   // Document rows are polled for by CLASS, never by phx-click: Structure rows
@@ -1319,10 +1154,10 @@ async function legA(page, ctx, ledger, run) {
     }, SETTLE_CAP, ".pane-doc-item rows");
     // THE ADD-BUTTON SELECTOR TRAP. `.pane-add-btn[phx-value-type="paper"]` is
     // NOT unique: the airdrop share-access button carries the same class AND the
-    // same phx-value-type (components.ex:973), and it renders FIRST — so that
-    // selector clicks "Share access to paper" and opens a sheet while the driver
-    // believes it pressed "+". Pin the EVENT, which is the only unique thing:
-    // phx-click="new-document".
+    // same phx-value-type (the pane `:header_actions` in `studio_live_shell/1`),
+    // and it renders FIRST — so that selector clicks "Share access to paper"
+    // and opens a sheet while the driver believes it pressed "+". Pin the
+    // EVENT, which is the only unique thing: phx-click="new-document".
     const addSel = 'button.pane-add-btn[phx-click="new-document"][phx-value-type="paper"]';
     // Polled, not sampled: the header actions arrive with the pane's own patch,
     // and reading the name one tick too early reports "no accessible name" for a
@@ -1360,14 +1195,12 @@ async function legA(page, ctx, ledger, run) {
     const clickedAdd = nav.clicked;
     docId = nav.value;
     run.created_doc_id = docId;
-    // ── THE PROVENANCE STAMP, AND ITS PLACEMENT IS THE FIX ────────────────
-    // Written HERE: after the id is known, before HYDRATE and before TYPE. Every
-    // document the old title-keyed sweep could never reclaim was killed between
-    // those two points, so a stamp written any later would miss exactly the
-    // class it exists for. Non-fatal by design — see stampRun's header. The
-    // failure is recorded on the run object and printed with the self-clean
-    // line, because a stamp that silently did not land is a run that has just
-    // manufactured the debris this predicate was built to prevent.
+    // ── THE PROVENANCE STAMP ─────────────────────────────────────────────
+    // Written HERE: after the id is known, before HYDRATE and before TYPE. A run
+    // killed between those points is the debris class the stamp exists for, so
+    // a later stamp would miss it. Non-fatal by design — see stampRun's header.
+    // The failure is recorded on the run object and printed with the self-clean
+    // line.
     if (docId) {
       const stamped = await stampRun(ctx, "paper", `drafts.${docId}`, run.run_mark);
       run.stamp = { id: `drafts.${docId}`, mark: run.run_mark, ...stamped };
@@ -1392,14 +1225,11 @@ async function legA(page, ctx, ledger, run) {
       postAdd = { ...(postAdd && !postAdd.__throw ? postAdd : {}), orphans: orphans.ids };
       run.post_add_state = postAdd;
     }
-    // ── THE WIRE READING (spd-w18-desk-click-latency, criterion 0) ───────
-    //
-    // The old detail on the row below ENDED "the row's phx-click never reached
-    // the server" — a claim this harness had no instrument for. It was a guess,
-    // and it is exactly the guess that costs a wave: "never reached the server"
-    // and "reached the server and the server said nothing" are opposite defects
-    // with opposite fixes, and from inside the DOM they are the same silence.
-    // `patched.wire` is the reading, and it is taken off /live/websocket.
+    // ── THE WIRE READING ─────────────────────────────────────────────────
+    // "Never reached the server" and "reached the server and the server said
+    // nothing" are opposite defects with opposite fixes, and from inside the DOM
+    // they are the same silence. `patched.wire` is the reading, taken off
+    // /live/websocket.
     run.press_wire = { item_paper: patched.wire || null, new_document: nav.wire || null };
     const wire = patched.wire || { verdict: "CANNOT READ", frames: null, detail: "no reading was taken" };
     createChecks = [
@@ -1442,9 +1272,8 @@ async function legA(page, ctx, ledger, run) {
 
   // ── HYDRATE ────────────────────────────────────────────────────────────────
   // TRAP 1. Readiness is blocks/ProseMirror children, never `_editor`. A canvas
-  // still empty at the ceiling is a FAILED BEAT — the wave-17 bug (a paper
-  // created with `blocks` nil) presented as exactly this, and a harness that
-  // "waits longer" reports nothing.
+  // still empty at the ceiling is a FAILED BEAT; a harness that "waits longer"
+  // reports nothing.
   //
   // AND it must be the canvas FOR THIS DOCUMENT. Scoping the poll to the run
   // wrapper `paper-canvas-<docId>-run-*` is what stops the previous document's
@@ -1479,7 +1308,7 @@ async function legA(page, ctx, ledger, run) {
 
   // ── TYPE ───────────────────────────────────────────────────────────────────
   // The seeded template is [heading tpl-title (locked, role=title), empty
-  // paragraph tpl-body] — content/papers/template.ex:124. So the caret goes to
+  // paragraph tpl-body] — `Papers.Template.maybe_seed/3`. So the caret goes to
   // the end of the first ProseMirror child for the heading and the second for
   // the paragraph, and real key events do the rest.
   let typeChecks;
@@ -1494,10 +1323,8 @@ async function legA(page, ctx, ledger, run) {
     // BLOCKS RENDERED IS NOT THE SAME AS TYPEABLE. `blocks` can be 2 and the
     // ProseMirror markup present while TipTap has not attached — the canvas is
     // server-rendered before the editor mounts — and keystrokes into that go
-    // nowhere while every dispatch still "succeeds". Measured on guerrilla
-    // 25e69158a: HYDRATE green at 0.0s for the right wrapper, and the typed text
-    // never appeared. So typing waits for a REAL editable surface inside this
-    // document's wrapper, which is a predicate, not a sleep.
+    // nowhere while every dispatch still "succeeds". So typing waits for a REAL
+    // editable surface inside this document's wrapper, a predicate, not a sleep.
     const editable = await poll(async () => {
       const v = await page.evaluate(
         `(function(){var w=document.querySelector(${JSON.stringify(run0)});if(!w)return null;` +
@@ -1664,73 +1491,48 @@ async function legB(page, ctx, ledger, run) {
 // ─────────────────────────────────────────────────────────────────────────────
 //  LEG C — the desk-row census (report-only)
 // ─────────────────────────────────────────────────────────────────────────────
-//  THE QUESTION: "whatever the Desk Structure buttons do when clicked is
-//  verified to do it, or the dead ones are named." Wave 18 proved the rows are
-//  real <button>s with aria-current and aria-label and focus rings. Nobody had
-//  CLICKED each row and recorded what came back. This leg does that, per row,
-//  and records ROW KIND · ELEMENT ID · VISIBLE LABEL · OUTCOME in ONE line —
-//  wave 18's census recorded labels while the desk serves opaque ids, so nobody
-//  could prove the two censuses were describing the same rows.
+//  Clicks each desk row and records ROW KIND · ELEMENT ID · VISIBLE LABEL ·
+//  OUTCOME in ONE line, so two censuses can be compared row by row: "whatever
+//  the Desk Structure buttons do when clicked is verified, or the dead ones are
+//  named."
 //
-//  IT IS REPORT-ONLY ({gating:false}) AND CANNOT BE MADE A GATE. Ledger.add
-//  honours `gating:false` and clean/failed/pending all filter to gatingBeats, so
-//  a red row here cannot move the exit code; and per charter D241 tooling/**
-//  dodges the required gate anyway, so this is EVIDENCE, never a merge gate.
+//  IT IS REPORT-ONLY ({gating:false}). Ledger.add honours `gating:false` and
+//  clean/failed/pending all filter to gatingBeats, so a red row here cannot
+//  move the exit code. This is EVIDENCE, never a merge gate.
 //
-//  THE NAIVE CENSUS IS WRONG THREE WAYS, and all three were caught by RUNNING it
-//  rather than by reading it:
+//  THE NAIVE CENSUS IS WRONG THREE WAYS:
 //
 //  1. SNAPSHOT-DIFF ATTRIBUTION IS UNSOUND. Diffing {url, aria-current, pane
-//     count, row count} before/after credited the DEAD #item-sheet with the
-//     PREVIOUS row's answer arriving 900 ms later, and on /good/ every row
-//     reported its predecessor's URL. A quiesce fixed the off-by-one and did NOT
-//     fix the false green, and CANNOT: measured answer latency is 1.6s to
-//     never-within-15s, so no bounded quiet window is sound. So the effect must
-//     NAME THE ROW — aria-current newly on THIS element, or the URL newly
-//     carrying THIS row's OWN phx-value-id as a path segment. Pane and row counts
-//     are still recorded, and they can NEVER make a row green on their own.
+//     count, row count} before/after credits a dead row with the PREVIOUS row's
+//     answer arriving late, and answer latency has no useful bound, so no quiet
+//     window fixes it. So the effect must NAME THE ROW — aria-current newly on
+//     THIS element, or the URL newly carrying THIS row's OWN phx-value-id as a
+//     path segment. Pane and row counts are still recorded, and they can NEVER
+//     make a row green on their own.
 //
 //  2. IDENTITY THEN FABRICATES A DEAD ROW FOR EVERY plugin_link. A plugin entry
 //     is `<a id="plugin-link-…" class="pane-item nav-plugin-entry" href=…>`
-//     (components.ex:1192): it matches `.pane-item` so the census enumerates it,
-//     and it has NEITHER phx-value-id NOR aria-current, so both witnesses are
-//     structurally unavailable. Proven with a fixture anchor that really
-//     navigated and was reported DEAD. An anchor is attributed to its OWN href.
-//     And an anchor is a real page load, so the census RETURNS TO THE DESK
-//     afterwards and re-arms it: the row after one needed 2 presses, not 1,
-//     because it landed in a fresh dead mount.
+//     (the `:plugin_link` arm in studio_live/components.ex): it matches
+//     `.pane-item` so the census enumerates it, and it has NEITHER phx-value-id
+//     NOR aria-current. An anchor is attributed to its OWN href. And an anchor
+//     is a real page load, so the census RETURNS TO THE DESK afterwards and
+//     re-arms it (the next row would otherwise land in a fresh dead mount).
 //
 //  3. AN UNNAMED BEAT IS SILENTLY UNASSERTED — see SELF_TEST_EXPECT's coverage
-//     guard. This leg's first version failed on /rot/ with five FAIL rows and the
-//     self-test still printed SELF-TEST PASS and exited 0.
+//     guard.
 //
 //  WHAT IS NOT PRESSED, AND WHY IT IS STILL A ROW IN THE TABLE. The three
 //  `.pane-add-btn` header controls are INVENTORIED with the reason instead of
 //  pressed: "+" CREATES A DOCUMENT and the other two open a modal OVER the desk,
 //  so pressing any of them would litter the dataset or destroy the state the
-//  remaining rows are measured against. None of the three carries an `id` (two
-//  carry a data-test-id, the "+" carries neither — components.ex:1106/1116/1124),
-//  which is recorded, because a builder reaching for `#…` cannot address them at
-//  all. Each of those inventory rows carries a REAL assertion about its reason,
-//  so the day one of them stops being true the row goes red and says "re-decide"
-//  instead of quietly staying green.
+//  remaining rows are measured against. None of the three carries an `id` (the
+//  pane `:header_actions` in `studio_live_shell/1`), which is recorded, because
+//  a builder reaching for `#…` cannot address them at all. Each inventory row
+//  carries a REAL assertion about its reason, so the day one of them stops
+//  being true the row goes red and says "re-decide".
 //
-//  `.pane-section-header` IS NOT AN INVENTORY ROW — IT IS A TRIPWIRE. Measured
-//  on served c81b8e66d (guerrilla, 2026-09-06) it renders ZERO times on the
-//  deployed desk, on the bare desk and again with the Papers pane open.
-//  RULING (lead-studio-9, 2026-09-06): the deployed desk should NOT render
-//  `.pane-section-header` today. Its only desk call site is the `:header ->` arm
-//  at api/lib/barkpark_web/live/studio/studio_live/components.ex:1434 and   (lineref-ok:
-//  the ruling is quoted VERBATIM, so its own citation cannot be paraphrased into
-//  symbol form; re-find the spot by the `:header ->` arm if the line moves)
-//  `git grep 'type: :header' origin/main -- api/lib` returns ZERO producers — no
-//  pane builder emits a `:header` item, so the arm is unreachable and the zero
-//  count on guerrilla is correct. The harness used to assert a PASS-by-
-//  construction verdict for the shape, against a fixture that rendered it
-//  itself; that assertion could never have fired against production. Now /good
-//  renders none, /rot renders ONE so the tripwire's red is demonstrated offline,
-//  and any `.pane-section-header` on a REAL desk is a FAIL saying "a shape that
-//  had no producer on 2026-09-06 has appeared".
+//  `.pane-section-header` IS NOT AN INVENTORY ROW — IT IS A TRIPWIRE. See THE
+//  SECTION-HEADER TRIPWIRE below for the ruling.
 
 const CENSUS_STAMP = "data-legc-row";
 
@@ -1833,11 +1635,10 @@ const censusProbe = (key, selfId) => `(function(){
   };
 })()`;
 
-/** The WITNESS probe, and it is deliberately CHEAP. The enumeration above walks
- *  every candidate in the document and writes an attribute onto each one; asking
- *  it for one row's aria-current on every poll tick cost a MEASURED 8.1s for a
- *  3.0s row cap on a loaded host, which blew the hard budget by 5s. This reads
- *  the row by id (free), the counts with three selector counts, and nothing else. */
+/** The WITNESS probe, and it is deliberately CHEAP. Asking the full enumeration
+ *  above for one row's aria-current on every poll tick blew the hard budget on
+ *  a loaded host. This reads the row by id (free), the counts with three
+ *  selector counts, and nothing else. */
 function censusWitnessProbe(rec, stampSel) {
   const byId = rec.id ? `document.getElementById(${JSON.stringify(rec.id)})` : "null";
   const byWrapper = rec.wrapper_id
@@ -1938,23 +1739,21 @@ function inventoryVerdict(rec) {
       ? { status: FAIL, detail: `THE RECORDED REASON IS STALE: this .pane-add-btn now carries id="${rec.id}", so it IS addressable — re-decide whether the census should press it. (${addressing})` }
       : { status: PASS, detail: `NOT PRESSED BY DESIGN — ${why}, and either would litter the dataset or destroy the desk state the remaining rows are measured against. ${addressing}` };
   }
-  // THE SECTION-HEADER TRIPWIRE — spd-w19-section-header-absent-on-desk.
+  // THE SECTION-HEADER TRIPWIRE.
   //
   // RULING (lead-studio-9, 2026-09-06): the deployed desk should NOT render
   // `.pane-section-header` today. Its only desk call site is the `:header ->`
   // arm at api/lib/barkpark_web/live/studio/studio_live/components.ex:1434 and   (lineref-ok:
-  // quoted VERBATIM from the ruling; re-find it by the `:header ->` arm)
+  // quoted VERBATIM from the ruling; the `:header ->` arm is now in
+  // `studio_live_shell/1`)
   // `git grep 'type: :header' origin/main -- api/lib` returns ZERO producers —
   // no pane builder emits a `:header` item, so the arm is unreachable and the
   // zero count on guerrilla is correct.
   //
-  // So this is no longer an inventory row with a "dead by construction" excuse
-  // to keep asserting. It is a PRESENCE tripwire: the census reaching this
-  // function at all means a `.pane-section-header` was on the page, and on a
-  // real desk that is a shape with no producer having appeared. It records FAIL
-  // and asks for a re-decision rather than quietly inventorying it, because the
-  // old PASS-by-construction verdict was true on a fixture that rendered the
-  // shape itself and could never have fired against production.
+  // So it is a PRESENCE tripwire: the census reaching this branch at all means a
+  // `.pane-section-header` was on the page, and on a real desk that is a shape
+  // with no producer having appeared. It records FAIL and asks for a
+  // re-decision rather than quietly inventorying it.
   if (rec.kind === "section_header") {
     return {
       status: FAIL,
@@ -2032,11 +1831,9 @@ async function legC(page, ctx, ledger, run) {
 
   const roster = [];
   const byKey = new Map();
-  // PER KIND, not per roster — see LEG_C_MAX_ROWS. `overflowByKind` is what makes
-  // a dropped row legible: "0 inventoried" could previously mean either "this
-  // desk has no inventory rows" or "the inventory kinds were crowded out", and
-  // the printed output could not tell the two apart. Now every drop names its
-  // kind, so the second reading is impossible to mistake for the first.
+  // PER KIND, not per roster — see LEG_C_MAX_ROWS. `overflowByKind` makes every
+  // dropped row name its kind, so "0 inventoried" cannot be mistaken for "the
+  // inventory kinds were crowded out".
   const takenByKind = new Map();
   const overflowByKind = new Map();
   const bump = (m, k) => m.set(k, (m.get(k) || 0) + 1);
@@ -2058,22 +1855,18 @@ async function legC(page, ctx, ledger, run) {
   };
   const first = await absorb();
 
-  /** THE COVERAGE FIX for spd-w19-census-doc-row-coverage. Measured on served
-   *  c81b8e66d: the desk grew 236 `.pane-doc-item` rows, ONE was measured, and
-   *  the other 235 all reported "the row was gone from the desk when its turn
-   *  came" — 5.4s of a 480s budget, `truncated:false`. It was never budget: a
-   *  doc-row press replaces the pane its siblings live in, so the roster held
-   *  235 stale node references. A census that can only ever see one row of the
-   *  most numerous kind cannot be diffed against a later census for that kind.
+  /** Doc-row recovery. A doc-row press replaces the pane its siblings live in,
+   *  so the roster holds stale node references and every later sibling would
+   *  report "the row was gone from the desk when its turn came".
    *
-   *  The recovery is a RE-NAVIGATION, not a re-ordering: pressing doc rows in
-   *  some pane-aware order still loses every sibling after the first press, and
-   *  re-querying the roster only renames the problem (the node is gone, not
-   *  stale-named). Going back to the row's own enumeration URL rebuilds the pane
-   *  the row lived in, which is exactly what a person does. It is attempted ONCE
-   *  per row and only when the row is actually missing, so a present row costs
-   *  nothing, and a row that is STILL missing afterwards says so — recovery
-   *  turning a genuinely-vanished row green is the one thing it must not do. */
+   *  The recovery is a RE-NAVIGATION, not a re-ordering: any press order still
+   *  loses every sibling after the first press, and re-querying the roster only
+   *  renames the problem (the node is gone). Going back to the row's own
+   *  enumeration URL rebuilds the pane the row lived in, which is exactly what a
+   *  person does. It is attempted ONCE per row and only when the row is actually
+   *  missing, so a present row costs nothing, and a row that is STILL missing
+   *  afterwards says so — recovery turning a genuinely-vanished row green is the
+   *  one thing it must not do. */
   const recoverRow = async (rec) => {
     if (!rec.enum_url || Date.now() >= deadline) return null;
     const back = await backToDesk(rec.enum_url);
@@ -2103,15 +1896,12 @@ async function legC(page, ctx, ledger, run) {
       continue;
     }
     let r = await pressCensusRow(page, rec, deadline);
-    // THE RECOVERY, WIRED. `pressCensusRow` reports `missing` when the row is
-    // not on the page at all when its turn comes — the 235-of-236 shape. Only
-    // then, and only ONCE per row (`rec.recovered` is set by `recoverRow`), the
-    // desk is re-navigated to the URL this row was enumerated at and the press
-    // is retried. A row that was present costs nothing, and a row that is STILL
-    // missing after the re-navigation says so in its own detail and stays
-    // UNMEASURED — the recovery must never be able to turn a genuinely-vanished
-    // row green, and it cannot: the retry goes through the same press and the
-    // same identity witness as every other row.
+    // THE RECOVERY, WIRED. Only when `pressCensusRow` reports `missing`, and
+    // only ONCE per row (`rec.recovered` is set by `recoverRow`), the desk is
+    // re-navigated to the URL this row was enumerated at and the press is
+    // retried. The retry goes through the same press and the same identity
+    // witness as every other row, so it cannot turn a vanished row green; a row
+    // still missing says so in its own detail and stays UNMEASURED.
     if (r.missing && !rec.recovered) {
       const how = await recoverRow(rec);
       if (how) {
@@ -2178,16 +1968,10 @@ async function legC(page, ctx, ledger, run) {
     checks.unshift(check("the desk was armed before any row was pressed", FAIL,
       `rows=${armed.rows} socket-joined=${armed.live} — with no joined socket every phx-click on this page is swallowed, so no row's verdict below means anything about the control`));
   }
-  // A DROP NAMES ITS KIND — spd-w19-census-maxrows-crowds-inventory c1. The old
-  // line said only how MANY rows were beyond the cap, so a reader of a
-  // default-configured run saw "0 inventoried · 587 further row(s) beyond
-  // LEG_C_MAX_ROWS=40" and could not tell "this desk has no inventory rows" from
-  // "the inventory kinds were crowded out of the roster by 100 document rows".
-  // Naming the dropped kinds makes the first reading impossible: `add_btn ×3`
-  // in the drop line IS the statement that add_btn rows exist and were not
-  // measured. The kinds that were censused whole are printed too, because
-  // "add_btn is not in the drop list" only means something if the reader can
-  // see the list of kinds that made it in.
+  // A DROP NAMES ITS KIND. `add_btn ×3` in the drop line IS the statement that
+  // add_btn rows exist and were not measured. The kinds that were censused whole
+  // are printed too, because "add_btn is not in the drop list" only means
+  // something if the reader can see the list of kinds that made it in.
   if (overflowByKind.size) {
     const dropped = [...overflowByKind.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
     const total = dropped.reduce((n, [, c]) => n + c, 0);
@@ -2233,8 +2017,7 @@ async function pressCensusRow(page, rec, deadline) {
   // THE PHASE TIMER. `LEG_C_TRACE=1` prints one line per row attributing the
   // row's wall clock to a NAMED phase — locate / witness-before / each click
   // (split into its box evaluate and its three Input.dispatchMouseEvent round
-  // trips) / each witness-evaluate loop. It exists because the per-row cost was
-  // 2.7x the nominal cap and the overshoot was ASSUMED to be in the click.
+  // trips) / each witness-evaluate loop.
   const trace = { locate: 0, witnessBefore: 0, attempts: [] };
   const selfId = rec.kind === "collapsed_strip" ? rec.id : null;
   const locate = await page.evaluate(censusProbe(rec.key, selfId));
@@ -2257,10 +2040,8 @@ async function pressCensusRow(page, rec, deadline) {
       detail: `the page would not answer a witness probe for this row — ${UNMEASURED}` };
   }
   let after = before, won = null, presses = 0, landed = false, ranOut = false;
-  // THE WIRE MARK, taken before the first press on this row. Every FAIL below
-  // used to end "it is DEAD as far as any observer can tell" — true of an
-  // observer confined to the DOM, and this one is not: the tap reads
-  // /live/websocket, so a dead row now says WHICH KIND of dead it is.
+  // THE WIRE MARK, taken before the first press on this row. The tap reads
+  // /live/websocket, so a dead row says WHICH KIND of dead it is.
   const wireMark = page.wireMark();
   for (let attempt = 1; attempt <= LEG_C_PRESS_ATTEMPTS && !won; attempt++) {
     if (Date.now() >= deadline) { ranOut = true; break; }
@@ -2276,10 +2057,9 @@ async function pressCensusRow(page, rec, deadline) {
     landed = (await page.click(sel)) || landed;
     at.click = page.clickTiming;
     // THE HARD BOUND, and it is why this does not call `poll()`: poll checks its
-    // cap AFTER the predicate has run, so its overshoot is as long as one
-    // predicate takes — measured 8.1s against a 3.0s cap on a loaded host, which
-    // walked LEG C 5s PAST its 90s budget. Here the clock is checked BEFORE every
-    // evaluate, so the budget holds to within one round trip.
+    // cap AFTER the predicate has run, so it overshoots by as long as one
+    // predicate takes. Here the clock is checked BEFORE every evaluate, so the
+    // budget holds to within one round trip.
     const loopT0 = Date.now();
     const until = Date.now() + Math.max(400, Math.min(LEG_C_ROW_CAP, deadline - Date.now()));
     for (;;) {
@@ -2333,8 +2113,7 @@ async function pressCensusRow(page, rec, deadline) {
   }
   // THE BUDGET IS NOT A VERDICT. A row whose measurement was cut off mid-flight
   // is UNMEASURED, never dead: converting an exhausted runner budget into a dead
-  // row fabricates a defect, which is the failure mode this whole epic exists to
-  // stop.
+  // row fabricates a defect.
   if (ranOut) {
     return { status: PENDING, witness: "none", presses, waited, wire,
       detail: `the ${ms(LEG_C_BUDGET)} LEG_C_BUDGET ran out WHILE this row was being measured (${presses} press(es), ${ms(waited)}) — ${UNMEASURED} · ${drift}` };
@@ -2352,9 +2131,7 @@ async function pressCensusRow(page, rec, deadline) {
   return { status: FAIL, witness: "none", presses, waited, wire,
     detail: `NOTHING NAMED THIS ROW after ${presses} press(es) in ${ms(waited)}: ${unavailable} · ${drift}` +
     // WHICH KIND OF DEAD. Without this clause the sentence below says only that
-    // nothing happened, which is the one thing a reader already knew — and it
-    // used to end "DEAD as far as any observer can tell", a claim that was only
-    // ever true of a DOM-bound observer.
+    // nothing happened, which is the one thing a reader already knew.
     ` · WIRE: ${wire.detail}` +
     (wire.verdict === "NOT SENT"
       ? ` — so this row is not "dead": its press was DISCARDED IN THE BROWSER and the server never heard it. Fix the affordance, not the handler.`
@@ -2367,151 +2144,45 @@ async function pressCensusRow(page, rec, deadline) {
 // ─────────────────────────────────────────────────────────────────────────────
 //  LEG D — THE COLD-LOAD PRESS FLOOR (report-only, and it REFUSES under load)
 // ─────────────────────────────────────────────────────────────────────────────
-//  spd-b19-lane4-quiet-host-floor. Three waves filed this leg and none of them
-//  ran it, for one reason: THE HOST WAS NEVER QUIET. Wave 19's verify round
-//  never saw load fall below 8.05 on 10 cores and watched it peak at 40.81, and
-//  it REFUSED to publish any number it took there. This leg makes that refusal
-//  MECHANICAL instead of editorial — the instrument itself declines to name a
-//  latency it cannot stand behind, and prints the load it declined at.
+//  The instrument itself declines to name a latency it cannot stand behind:
+//  above the quiet-load ceiling it withholds the number and prints the load it
+//  declined at.
 //
 //  WHAT THE LEG MEASURES
 //    1. THE FLOOR. Ten CONSECUTIVE COLD LOADS, one press each on a Structure
 //       row, every latency quoted. The press is EARLY BY CONSTRUCTION: the
 //       moment the row is dispatchable the leg presses, with no socket gate and
-//       no settle. Prior runs measured 9/10, 9/10, 9/10 and 5/6 and failed
-//       DETERMINISTICALLY ON THE EARLIEST PRESS EVERY TIME (11–48ms after
-//       load) — so a harness that lets iteration 1 be the only fast one is
-//       measuring its own warm-up, not the seam. Here every iteration is fast.
-//    2. THE UNATTRIBUTED GAP. `readyState === "complete"` → the row being
-//       dispatchable was measured at 5056–5067ms, 28 times, with an 11ms spread
-//       that load jitter does not explain, while in-page truth said the row was
-//       present the whole time. If it survives on a quiet host it is a THIRD
-//       failure mode — a main-thread freeze in which clicks are QUEUED rather
-//       than dropped — and it is absent from wave 18's ledger of five. The leg
-//       re-takes it and quotes the spread either way.
-//    3. THE REF-SRC NO-OP (c3). See `refSrcProbe`.
+//       no settle, on every iteration — a harness where only iteration 1 is
+//       fast is measuring its own warm-up, not the seam.
+//    2. THE GAP. `readyState === "complete"` → the row being dispatchable,
+//       re-taken on every iteration with its spread quoted.
+//    3. THE REF-SRC NO-OP. See `refSrcProbe`.
 //
-//  THE FRAME-COUNT TRAP, STATED IN THE CODE BECAUSE THE ROW REQUIRES IT
-//  (spd-b19-lane4-quiet-host-floor c4). THE ORACLE FOR "WAS THIS PRESS SENT"
-//  MATCHES `"type":"click"` AND NEVER COUNTS FRAMES. `phx_join`, the heartbeat
-//  and WidthBucket's own hook push all ride the same `/live/websocket`, so a
-//  DISCARDED press reads as TWO FRAMES while sending no click — a frame count
-//  is confounded by construction and would report a dropped press as sent. The
+//  THE FRAME-COUNT TRAP. THE ORACLE FOR "WAS THIS PRESS SENT" MATCHES
+//  `"type":"click"` AND NEVER COUNTS FRAMES. `phx_join`, the heartbeat and
+//  WidthBucket's own hook push all ride the same `/live/websocket`, so a
+//  DISCARDED press can still put frames on the socket — a frame count is
+//  confounded by construction and would report a dropped press as sent. The
 //  match lives in `Page.open`'s `Network.webSocketFrameSent` subscription
 //  (`data.indexOf('"type":"click"') === -1` → not a press) and the verdict lives
 //  in `wireVerdict`, whose `frames` field counts ONLY frames that already
 //  matched. Nothing in this leg reads a raw frame total, and nothing may.
 //
-//  WHAT IS ALREADY PURCHASED AND IS NOT RE-DERIVED HERE. A discarded press puts
-//  ZERO `"type":"click"` frames on the socket — 4/4, against a same-run positive
-//  control of 32/32 answered presses that DID emit one; the source-level reason
-//  is `pushWithReply`'s reject before any channel push; and the drop is SILENT.
-//  `phx-connected` is REFUTED as the discriminator IN BOTH DIRECTIONS (31/31
-//  presses landed while `connected === false` and 29 of them were honoured; the
-//  one probe that carried `phx-loading` is the one that was dropped) because the
-//  class is applied post-mount-diff at view.js:618. So this leg does not gate on
-//  the class and does not re-litigate the frame question — it presses early,
-//  reads the typed oracle, and reports.
+//  NO `phx-connected` GATE. A discarded press puts ZERO `"type":"click"`
+//  frames on the socket (`pushWithReply` rejects before any channel push), and
+//  `phx-connected` does not discriminate in either direction because the class
+//  is applied post-mount-diff (`hideLoader()` in LiveView's view.js). So this
+//  leg presses early, reads the typed oracle, and reports.
 //
-//  THE REFUSAL IS PER-FIELD, AND THE DIRECTION IS WHY. It would be tidier to
-//  withhold everything a loaded host touched, and that tidiness would be wrong.
-//  Load is MONOTONE UPWARD on a wait. So:
-//
-//    · `latency_ms` is a PRODUCT number. Load inflates it, so a number published
-//      under load misleads IN THE DIRECTION OF THE CLAIM — the press reads
-//      slower than the code is. WITHHELD. This is the leg's whole reason to
-//      exist and it does not bend.
-//
-//    · `gap_ms` is a claim that a 5-SECOND PHENOMENON IS ABSENT. Load can only
-//      make it BIGGER, so a 2ms reading at load 10.1 is A FORTIORI — STRONGER
-//      than the same 2ms on an idle box, not weaker. Withholding it would
-//      discard good evidence in the one direction where load cannot hurt the
-//      conclusion. PUBLISHED OVER ALL ITERATIONS, load attached to each.
-//
-//  A uniform rule is easier to trust when the fields are alike. These are not:
-//  one measures the system, the other measures an absence. The difference is
-//  written down AT THE FIELD, with this argument, so the next reader checks the
-//  reasoning instead of inheriting a rule.
-//
-//  AND EVERY NULL SAYS WHICH NULL IT IS. `gap_spread: null` once meant either
-//  "withheld by design" or "nothing was measured" — indistinguishable by
-//  inspection, and that ambiguity is exactly what let a hand-computed figure be
-//  read as an instrument reading. Every spread now ships a `_status` string, and
-//  `floor.disclosure` indexes the policy of each field in one line.
+//  THE REFUSAL IS PER-FIELD — see the field table in legD. A product number
+//  (latency) is withheld under load; a claim that something is ABSENT (the gap)
+//  is published, because load can only make it bigger. Every null ships a
+//  `_status` saying which null it is, and `floor.disclosure` indexes the policy
+//  of each field in one line.
 //
 //  REPORT-ONLY. Like LEG B and LEG C this leg never moves the exit code: it is a
 //  measurement of an open defect on a shared host, and converting a slow host
-//  into a product FAIL is the exact fabrication this epic exists to stop.
-//
-// ─────────────────────────────────────────────────────────────────────────────
-//  WHAT THIS LEG MEASURED — FOUR RUNS, ALL AGAINST
-//  https://guerrilla.barkpark.cloud, each with its own PRE/POST served-commit
-//  stamp that MATCHED:
-//
-//    3431a82a0 (0.2.26.4036) 13:26Z cold · load 4.62→4.84 on 10 cores
-//    3431a82a0               13:28Z warm · load 4.87→4.65
-//    fe1ef0aaf (0.2.26.4041) 13:49Z cold · load 8.72→10.10
-//    fe1ef0aaf               13:51Z warm · load 8.54→9.32
-//
-//  THE LATENCIES BELOW ARE NOT PUBLISHED AS THE FLOOR — the host was loaded on
-//  all four and the leg refused every time, exactly as designed. They are
-//  quoted ONLY to carry the verdicts that survive a loaded host BY DIRECTION.
-//
-//  READ THE PROVENANCE STAMP, NOT A CURL YOU TYPED. The first write-up of these
-//  runs reported the served commit as `ca4534461` and the status as
-//  `operational` with no `codelists` component — and then reported BOTH as
-//  corrections to a brief that had said `3431a82a0` and `degraded (codelists)`.
-//  The brief was right. `ca4534461` is PROD's sha (89.167.28.206), read from a
-//  hand-typed curl at the micro-block IP, while every one of these runs drove
-//  guerrilla and stamped `3431a82a0` PRE and POST in its own `run.provenance`.
-//  Two "findings" that resolved to one cause: a number taken two commands from
-//  the source, reported over the instrument's own reading. The harness already
-//  had the answer in the file it wrote.
-// ─────────────────────────────────────────────────────────────────────────────
-//  THE ~5.06s GAP IS REFUTED, AND NOT AS A LOAD ARTEFACT. Measured
-//  readyState=complete → a dispatchable press: 0–2ms, FORTY iterations out of
-//  forty, across both arms and BOTH SERVED BUILDS, at load 4.6 through 10.1.
-//  The prior observation was 5056–5067ms, 28 times, with an ELEVEN MILLISECOND
-//  SPREAD.
-//
-//  The refutation is load-proof because load is MONOTONE UPWARD on a wait: a
-//  gap that reads 2ms at load 10.1 cannot read 5056ms at load 2.0. A quiet host
-//  could only make it smaller, and it is already 2ms. So this verdict does not
-//  need the quiet window the FLOOR number needs — and it now holds across a
-//  build boundary as well, which no single-commit reading could have shown.
-//
-//  AND THE THIRD READING IS THE RIGHT ONE. The row framed this as a binary — a
-//  real third failure mode, or a load artefact — and it is NEITHER. An 11ms
-//  spread on a 5056ms value is the signature of a CONSTANT, not of a
-//  measurement: host load produces spreads in the hundreds of milliseconds (see
-//  the answer latencies below, 455–761ms on the same runs), and 5056–5067ms is
-//  ~5000ms of something fixed plus ~60ms of work. The gap was an artefact of
-//  the PRIOR INSTRUMENT — a ~5s constant in the harness that observed it — and
-//  in-page truth already said so at the time: the row was present the whole
-//  time (row:true at 851ms) and `[data-phx-main].className` was empty. There is
-//  no third failure mode here, and nothing queues.
-//
-//  THE EARLY-PRESS DROP DID NOT REPRODUCE ON EITHER BUILD. 40/40 presses
-//  ANSWERED, every one of them wire=SENT — so on both served commits the socket
-//  has joined before the row is hit-testable, and `pushWithReply` never gets the
-//  chance to reject. Answer latency 455–1071ms; press placed 229–537ms (cold)
-//  and 139–270ms (warm) into the load. This is 40/40 at loads from 4.6 to 10.1,
-//  and the same monotone argument applies to the RELIABILITY claim (a quiet host
-//  cannot answer fewer presses than a loaded one) — but NOT to the latency
-//  numbers, which stay unpublished.
-//
-//  THE 11–48ms FAILING PRESS IS UNREACHABLE FROM HERE. The earliest press this
-//  leg can physically place is ~139ms (warm) / ~229ms (cold), because before
-//  that the row has no hit box. A press recorded at 11ms was therefore pressing
-//  something not yet laid out — which is a fact about THAT harness, not about
-//  the seam. See FLOOR_COLD.
-//
-//  THE REF-SRC NO-OP REPRODUCES, NATURALLY, ON THE DEPLOYED STUDIO. The probe
-//  caught `data-phx-ref-src` still on the element from the control press (arm
-//  source NATURAL, ALL FOUR runs, both builds), and the second press read NOT SENT against a
-//  same-run control that read SENT. Signature: wire NOT SENT · 0 exceptions ·
-//  the DOM deltas are the CONTROL press's answer landing late and are printed
-//  as context, never as the verdict.
+//  into a product FAIL would fabricate one.
 // ─────────────────────────────────────────────────────────────────────────────
 
 // THE QUIET FLOOR. "under ~2.0 on 10 cores" is the row's own wording, so the
@@ -2525,16 +2196,12 @@ const FLOOR_PRESS_CAP = Number(process.env.FLOOR_PRESS_CAP_MS || 15000); // a pr
 const FLOOR_READY_CAP = Number(process.env.FLOOR_READY_CAP_MS || 30000); // readyState + row
 
 // COLD AND EARLY PULL IN OPPOSITE DIRECTIONS, and that is a finding rather than
-// a knob. MEASURED against guerrilla (served 3431a82a0 and fe1ef0aaf,
-// 2026-09-22, PRE/POST stamped and matched on every run): with the cache
-// DISABLED the row is not hit-testable until 229–537ms, so the earliest press
-// this leg can physically place is ~230ms into the load. The presses that
-// failed deterministically in the prior runs landed at 11–48ms — which is only
-// REACHABLE ON A WARM LOAD, where the desk's JS and CSS come out of the memory
-// cache and the row paints before the socket has any chance to join. So "press
-// early" and "load cold" are not the same axis: FLOOR_COLD=1 measures the
-// cold-load floor and FLOOR_COLD=0 measures the 11–48ms window the drops were
-// observed in. Both arms are needed and neither subsumes the other.
+// a knob. With the cache DISABLED the row is not hit-testable for a few hundred
+// ms, so the earliest cold press lands late. The very early window (tens of ms)
+// is only REACHABLE ON A WARM LOAD, where the desk's JS and CSS come out of the
+// memory cache and the row paints before the socket has any chance to join.
+// FLOOR_COLD=1 measures the cold-load floor and FLOOR_COLD=0 the early window.
+// Both arms are needed and neither subsumes the other.
 const FLOOR_COLD = process.env.FLOOR_COLD !== "0";
 
 /** The host reading, taken from the clock rather than remembered. `quiet` is the
@@ -2560,9 +2227,8 @@ const loadLine = (l) =>
 const FLOOR_ROW = "#item-paper";
 
 /** Was the press ANSWERED, by this row's own identity? `aria-current` on THIS
- *  element, or the URL newly carrying THIS row's id. Never a count — LEG C's
- *  `#item-counts-decoy` exists because a pane count credited a dead row with its
- *  neighbour's answer 900ms later. */
+ *  element, or the URL newly carrying THIS row's id. Never a count — see LEG C
+ *  and its `#item-counts-decoy`. */
 const FLOOR_ANSWERED = `(function(){
   var el = document.querySelector(${JSON.stringify(FLOOR_ROW)});
   var owned = !!(el && el.hasAttribute("aria-current"));
@@ -2572,9 +2238,7 @@ const FLOOR_ANSWERED = `(function(){
 
 /** Is the row DISPATCHABLE — present, laid out, and hit-testable at its centre?
  *  Presence alone is not dispatchability: a row with a zero box cannot receive a
- *  synthetic mouse event, and the 5.06s gap is precisely a claim about the
- *  distance between "present" (in-page truth said `row:true` at 851ms) and
- *  "pressable". So this predicate is the one the gap is measured against, and it
+ *  synthetic mouse event. The gap is measured against this predicate, and it
  *  reports WHICH of the two conditions is missing rather than a bare false. */
 const FLOOR_DISPATCHABLE = `(function(){
   var el = document.querySelector(${JSON.stringify(FLOOR_ROW)});
@@ -2667,15 +2331,13 @@ function spread(values) {
   };
 }
 
-/** THE PHX_REF_SRC SECOND-PRESS NO-OP (c3), as its own probe, with a CONTROL.
+/** THE PHX_REF_SRC SECOND-PRESS NO-OP, as its own probe, with a CONTROL.
  *
  *  LiveView stamps `data-phx-ref-src` on an element while its event is in
  *  flight, `syncPendingAttrs` CARRIES IT ACROSS a re-render, and `bindClick`
  *  ends `!r.hasAttribute(N) && this.debounce(…)` with N = "data-phx-ref-src".
  *  So a second press on a row whose first press is still outstanding is
  *  discarded IN THE CLIENT: no frame, no exception, no flash, no server trace.
- *  The digest says this shape ALONE reproduces the owner's report, and it had
- *  never been exercised as its own probe.
  *
  *  TWO ARMS, AND THE CONTROL IS THE POINT. An instrument that only ever sees the
  *  stamped press cannot tell "the press was suppressed" from "the tap is dead":
@@ -2751,17 +2413,11 @@ async function refSrcProbe(page, ctx) {
   // THE OBSERVABLE SIGNATURE, spelled out rather than left to a reader to infer
   // from two verdict strings.
   //
-  // AND THE DOM FIELDS ARE THE WEAK ONES, WHICH THIS RUN DEMONSTRATED. On the
-  // /good/ fixture the second-press window reads "aria-current changed · URL
-  // changed" — and neither change is the second press's. They are the CONTROL
-  // press's answer landing late (the fixture patches the URL at 400ms and grows
-  // the pane at 900ms, modelling the 2.4s measured on guerrilla). A probe that
-  // read the DOM delta as the suppressed press's effect would report the exact
-  // opposite of the truth. THE LOAD-BEARING FIELD IS THE WIRE — did a
-  // `"type":"click"` frame leave the socket — and the DOM fields are printed as
-  // CONTEXT, never as the verdict. That is the same rule LEG C's
-  // `#item-counts-decoy` enforces one level up: an effect that does not NAME the
-  // press cannot be credited to it.
+  // THE LOAD-BEARING FIELD IS THE WIRE — did a `"type":"click"` frame leave the
+  // socket. The DOM fields are printed as CONTEXT, never as the verdict: a
+  // second-press window that reads "URL changed" is usually the CONTROL press's
+  // answer landing late, and crediting it to the suppressed press would report
+  // the opposite of the truth (the same rule as LEG C's `#item-counts-decoy`).
   out.signature =
     `second press on a row carrying data-phx-ref-src: wire=${out.stamped?.verdict} · ` +
     `exceptions=${(out.exceptions || []).length} · ` +
@@ -2820,35 +2476,28 @@ async function legD(page, ctx, ledger, run, opts) {
 
   // ── WHICH FIELDS THE LOAD RULE GOVERNS, AND WHY THEY DIFFER ────────────────
   //
-  // THE DISCARD RULE IS NOT UNIFORM ACROSS THESE THREE FIELDS, DELIBERATELY. A
-  // uniform rule is easier to trust when the fields are alike, and these are
-  // not: one measures the system under test, the others measure the ABSENCE of
-  // something. Treating them the same is the kind of uniformity that LOOKS
-  // principled while quietly discarding good evidence.
+  // THE DISCARD RULE IS NOT UNIFORM ACROSS THESE THREE FIELDS, DELIBERATELY:
+  // one measures the system under test, the others measure the ABSENCE of
+  // something, and load only ever makes a wait LONGER.
   //
   //   latency_ms      A PRODUCT NUMBER. A loaded host inflates it, so publishing
   //                   it under load misleads IN THE DIRECTION OF THE CLAIM —
   //                   the press looks slower than the code is. WITHHELD under
   //                   load, which is the whole point of this leg.
   //
-  //   gap_ms          A CLAIM THAT A 5-SECOND PHENOMENON IS ABSENT. Load is
-  //                   MONOTONE UPWARD on a wait, so it can only make this
-  //                   number BIGGER. A 2ms gap read at load 10.1 is therefore
-  //                   A FORTIORI — it is STRONGER evidence than the same 2ms at
-  //                   load 2.0, not weaker. Discarding it under load would
-  //                   withhold evidence in the one direction where load cannot
-  //                   hurt the conclusion. PUBLISHED OVER ALL ITERATIONS, with
-  //                   each iteration's load attached in `iterations[]`.
+  //   gap_ms          A CLAIM THAT A 5-SECOND PHENOMENON IS ABSENT. Load can
+  //                   only make this number BIGGER, so a small gap read under
+  //                   load is STRONGER evidence, not weaker. PUBLISHED OVER ALL
+  //                   ITERATIONS, with each iteration's load attached in
+  //                   `iterations[]`.
   //
   //   press_at_ms     The same shape: "how early could a press be placed". Load
   //                   can only make it LATER, so an early press under load is a
   //                   fortiori early. PUBLISHED OVER ALL ITERATIONS.
   //
-  // AND A NULL MUST SAY WHICH NULL IT IS. `gap_spread: null` previously meant
-  // either "withheld by design" or "nothing was measured", and the two are
-  // indistinguishable by inspection — that ambiguity is what let a reader take a
-  // hand-computed figure for an instrument reading. Every spread now ships a
-  // `_status` string naming its policy and, when null, WHICH null it is.
+  // AND A NULL MUST SAY WHICH NULL IT IS. Every spread ships a `_status` string
+  // naming its policy and, when null, WHICH null it is ("withheld by design" or
+  // "nothing was measured").
   const gapSpread = spread(iterations.map((r) => r.gap_ms));
   const pressSpread = spread(iterations.map((r) => r.press_at_ms));
   const latencySpread = quietThroughout ? spread(answered.map((r) => r.latency_ms)) : null;
@@ -2904,11 +2553,9 @@ async function legD(page, ctx, ledger, run, opts) {
   run.floor = floor;
 
   // ── THE VERDICT, AND THE REFUSAL IS ONE ────────────────────────────────────
-  // A number taken above the ceiling is the load, not the code. Three waves have
-  // now declined to publish one; this is the first time the instrument declines
-  // on its own, with the observed load attached. A refusal is a COMPLETE result
-  // for this leg — it is not a PENDING and it is not a FAIL, because nothing
-  // about the product was learned or impugned.
+  // A number taken above the ceiling is the load, not the code. A refusal is a
+  // COMPLETE result for this leg — it is not a PENDING and it is not a FAIL,
+  // because nothing about the product was learned or impugned.
   if (!floor.quiet_throughout) {
     floor.verdict = "REFUSED";
     ledger.add(
@@ -2982,48 +2629,33 @@ async function legD(page, ctx, ledger, run, opts) {
 // ─────────────────────────────────────────────────────────────────────────────
 //  the fixture (--self-test) — a miniature Barkpark, zero dependencies
 // ─────────────────────────────────────────────────────────────────────────────
-// It serves BOTH honest sites from one process. `/good/` hydrates its canvas
-// after a beat and persists what is typed. `/rot/` upgrades the element, sets
-// `_editor` truthy, and leaves `blocks` EMPTY forever — the precise defect that
-// made three verifiers report on an editor they never actually saw.
-//
-// The fixture is deliberately a mini-Barkpark and not a mock of this harness's
-// helpers: the self-test therefore exercises the real mint → redeem → cookie →
-// desk → create → canvas → drafts-query path, including the '{}' mint-body rule
-// (a non-empty body mints a USER ticket and the admin discriminator goes red).
+// It serves BOTH sites from one process (see the header's --self-test). It is
+// deliberately a mini-Barkpark and not a mock of this harness's helpers: the
+// self-test therefore exercises the real mint → redeem → cookie → desk →
+// create → canvas → drafts-query path, including the '{}' mint-body rule (a
+// non-empty body mints a USER ticket and the admin discriminator goes red).
 
 const FIXTURE_TOKEN = "fixture-admin-token";
 
-// THE DESK ROSTER IS A ROW-KIND ROSTER, not a list of Structure rows. LEG C's
-// first version censused six identical `button.pane-item` rows, which is why
-// three of its four bugs were invisible: the plugin ANCHOR (no phx-value-id, no
-// aria-current — both identity witnesses structurally unavailable), the
-// COLLAPSED STRIP (a `button.pane-column--collapsed` whose answer is its own
-// expansion, not a URL), and the real `.pane-doc-item` (a DIV wrapper whose
-// control is the INNER `button.bp-doc-row-body`) were all absent. So the fixture
-// serves one of each, in the real markup, plus the three id-less `.pane-add-btn`
-// header controls.
+// THE DESK ROSTER IS A ROW-KIND ROSTER, not a list of Structure rows: one of
+// each kind, in the real markup — the plugin ANCHOR (no phx-value-id, no
+// aria-current), the COLLAPSED STRIP (a `button.pane-column--collapsed` whose
+// answer is its own expansion, not a URL), and the real `.pane-doc-item` (a DIV
+// wrapper whose control is the INNER `button.bp-doc-row-body`) — plus the three
+// id-less `.pane-add-btn` header controls.
 //
-// `/good/` RENDERS NO `.pane-section-header`, and `/rot/` RENDERS EXACTLY ONE.
-// That asymmetry is the whole of spd-w19-section-header-absent-on-desk: the
-// deployed desk renders zero (see the RULING in LEG C's header), so a /good
-// fixture that rendered two was modelling a shape production never produces and
-// buying a PASS that could not fire against it. /rot keeps one so the PRESENCE
-// TRIPWIRE that replaced that PASS has its red demonstrated offline, on every
-// run, like every other red in this file.
+// `/good/` RENDERS NO `.pane-section-header`, and `/rot/` RENDERS EXACTLY ONE:
+// the deployed desk renders zero, and /rot keeps one so the PRESENCE TRIPWIRE
+// has its red demonstrated offline, on every run.
 //
 // `/good/` ALSO CARRIES THREE `.pane-doc-item` ROWS, and pressing one REPLACES
-// the pane the other two live in — the exact structural shape measured on
-// guerrilla, where 235 of 236 doc rows reported "the row was gone from the desk
-// when its turn came". Without more than one doc row the recovery is untestable
-// offline; with three, the self-test proves it twice.
+// the pane the other two live in, so the census recovery is proven twice
+// offline.
 //
-// AND /good/ IS HONEST: every row on it either answers or names its refusal. The
-// old fixture wired ONE row (#item-paper) and left five dead IDENTICALLY on both
-// sites, so LEG C's red on /rot/ arrived for free and proved nothing about
-// /rot/. /rot/ now differs on purpose: only #item-paper answers, the strip and
-// the doc row are dead, and #item-counts-decoy MOVES THE PANE AND ROW COUNTS
-// WITHOUT NAMING ITSELF — the exact shape a snapshot diff called an answer.
+// /good/ IS HONEST: every row on it either answers or names its refusal. On
+// /rot/ only #item-paper answers, the strip and the doc row are dead, and
+// #item-counts-decoy MOVES THE PANE AND ROW COUNTS WITHOUT NAMING ITSELF — the
+// exact shape a snapshot diff would call an answer.
 //
 // `paneAtLoad` is the PAPER-PANE DEEP LINK: `…/studio/paper` renders the desk
 // WITH the document pane already on it, which is what the real desk does for
@@ -3036,21 +2668,14 @@ function fixtureDeskHtml(site, { paneAtLoad = false } = {}) {
     // not. A third identical one only costs another 16s of dead-row cap on /rot/.
     { id: "item-sheet", value: "sheet", label: "Sheets" },
   ];
-  // THE DOCUMENT ROWS. /good/ carries THREE — spd-w19-census-doc-row-coverage
-  // c2 needs more than one, because with a single row the "the row was gone from
-  // the desk when its turn came" shape cannot occur offline at all and the
-  // recovery could never be asserted. Three means the census has to recover
-  // TWICE to measure them all.
+  // THE DOCUMENT ROWS. /good/ carries THREE: with a single row the "the row was
+  // gone from the desk when its turn came" shape cannot occur offline, and with
+  // three the census has to recover TWICE to measure them all.
   //
-  // /rot/ carries ONE, and that is the same arithmetic the two-Structure-row
-  // comment above makes: on /rot/ every row is dead, so each extra one costs a
-  // full dead-row cap (2 presses × the 3s LEG_C_ROW_CAP, plus probes) and buys no
-  // red that the first row does not already buy. The "128.5s of its 150s
-  // LEG_C_BUDGET" this comment used to quote for three of them was priced at the
-  // unattributed 16.2s/row; the measured cost is 6.09–6.10s/row (see
-  // LEG_C_BUDGET), so three would cost ~44.5s of the 90s budget. The margin is
-  // still the point — a fixture that truncates reds this self-test — but it is a
-  // 2x margin at one doc row, not a fixture pressed against its ceiling.
+  // /rot/ carries ONE: on /rot/ every row is dead, so each extra one costs a
+  // full dead-row cap (2 presses × the 3s LEG_C_ROW_CAP, plus probes) and buys
+  // no red that the first row does not already buy. Keep the self-test well
+  // inside LEG_C_BUDGET, or it truncates its own reds.
   const docRows = [
     { id: "doc-fossil-old",   value: "paper-fossil-old",   title: "An older paper", label: "An older paper, published" },
     { id: "doc-fossil-two",   value: "paper-fossil-two",   title: "A second paper", label: "A second paper, published" },
@@ -3306,18 +2931,14 @@ ${decoy}
  *  differently on purpose:
  *    /good/ obeys the never-blank contract — a NAMED VISIBLE STATE carrying the
  *           document's id and a way out.
- *    /rot/  is today's guerrilla — the editor region renders and says NOTHING.
- *  So LEG B's red is demonstrated offline instead of being a comment claiming
- *  the beat would catch something.
+ *    /rot/  the editor region renders and says NOTHING.
+ *  So LEG B's red is demonstrated offline.
  *
- *  /good/ RENDERS THE SHIPPED SHAPE, NOT A CONVENIENT ONE. It used to wrap the
- *  notice in a `.bp-paper-editor`, which is the ONE thing the real page does not
- *  do — so the fixture agreed with a broken oracle and LEG B's false negative
- *  survived a green self-test. The real branch is
+ *  /good/ RENDERS THE SHIPPED SHAPE:
  *  `main.bp-paper-shell > article#paper-body-<slug> > .bp-paper-unrenderable`
- *  with NO `.bp-paper-editor` anywhere (components.ex:223/296/378), which is
- *  what is reproduced here: revert EDITOR_REGION_SEL to the two old selectors
- *  and /good/'s FOSSIL beats go red offline, by construction. */
+ *  with NO `.bp-paper-editor` anywhere (`studio_paper_view/1` in
+ *  studio_live/components.ex). Revert EDITOR_REGION_SEL to the two old
+ *  selectors and /good/'s FOSSIL beats go red offline, by construction. */
 function fixtureBlankHtml(site, id) {
   if (site === "rot") {
     return `<!doctype html><meta charset="utf-8"><title>fixture blank</title><body>
@@ -3474,12 +3095,12 @@ function startFixture() {
         _createdAt: at, _updatedAt: at, title: "Untitled", blocks: [],
       });
     }
-    // ── THE FOUR SWEEP SPECIMENS (task-d582be9d064f35dc) ──────────────────
+    // ── THE FOUR SWEEP SPECIMENS ──────────────────────────────────────────
     // The run's OWN document can never test the sweep: the self-clean adds
-    // `run.created_doc_id` by hand, so a fixture run that completes deletes its
-    // paper whatever the predicate says. The class this row is about is a
-    // document left by a run that DIED, and only a pre-seeded one can stand in
-    // for it. All four are asserted, in both directions, in selfTest().
+    // `run.created_doc_id` by hand, so a completed run deletes its paper
+    // whatever the predicate says. Only a pre-seeded document can stand in for
+    // one a DEAD run left. All four are asserted, in both directions, in
+    // selfTest().
     const long_ago = new Date(Date.now() - 45 * 60 * 1000).toISOString();
     const moments_ago = new Date(Date.now() - 5 * 1000).toISOString();
     const typed = [
@@ -3509,14 +3130,12 @@ function startFixture() {
       _id: SWEEP_SPECIMENS.human, _publishedId: SWEEP_SPECIMENS.human.slice(7), _type: "paper", _draft: true,
       _createdAt: long_ago, _updatedAt: long_ago, title: "Q3 board notes", blocks: typed,
     });
-    // 4. MUST SURVIVE, AND IT IS A DELIBERATE LIMIT, not an oversight. This is
-    //    the live shape of drafts.paper-8be087501234ae2d: untitled, two blocks,
-    //    UNSTAMPED, and old. It is almost certainly harness debris from before
-    //    the stamp existed — and "almost certainly" is not a licence to delete a
-    //    document on a live host off a predicate that cannot tell it from an
-    //    empty draft a human opened and walked away from. Arm 2 stays bounded by
-    //    the run's own window; pre-stamp debris is DISPOSED OF BY HAND, WITH
-    //    AUTHORISATION, never by a sweep.
+    // 4. MUST SURVIVE, AND IT IS A DELIBERATE LIMIT. Untitled, two blocks,
+    //    UNSTAMPED, and old: probably harness debris from before the stamp
+    //    existed, but a predicate cannot tell it from an empty draft a human
+    //    opened and walked away from. Arm 2 stays bounded by the run's own
+    //    window; pre-stamp debris is DISPOSED OF BY HAND, WITH AUTHORISATION,
+    //    never by a sweep.
     store[site].set(SWEEP_SPECIMENS.pre_stamp, {
       _id: SWEEP_SPECIMENS.pre_stamp, _publishedId: SWEEP_SPECIMENS.pre_stamp.slice(7), _type: "paper", _draft: true,
       _createdAt: long_ago, _updatedAt: long_ago, title: null,
@@ -3595,9 +3214,9 @@ function startFixture() {
         const ids = muts.map((x) => x.delete?.id).filter(Boolean);
         for (const id of ids) { docs.delete(id); docs.delete(`drafts.${id}`); }
         // THE PROVENANCE STAMP'S WRITE PATH. `patch.set` only, which is all the
-        // harness sends; guerrilla refuses a patch with no `type` (422
-        // validation_failed, measured 2026-09-22) and so does this, or the
-        // fixture would green a request the deployment rejects.
+        // harness sends. The server refuses a patch with no `type` (422
+        // validation_failed) and so does this, or the fixture would green a
+        // request the deployment rejects.
         const patched = [];
         for (const m of muts) {
           const pt = m.patch;
@@ -3637,16 +3256,11 @@ function startFixture() {
         if (doc) {
           try { doc.blocks = JSON.parse(body).blocks; } catch { /* leave it */ }
           // ── THE FIXTURE GIVES THE DOCUMENT A TITLE, AND THAT IS THE POINT ──
-          // Without this the fixture could NEVER reproduce
-          // task-d582be9d064f35dc: the harness's own drafts stayed title-less
-          // offline, so the title-keyed sweep swept them, so the residue
-          // assertion below was green on a predicate that leaves permanent
-          // debris on the deployment. The fixture reproduces the PROPERTY
-          // measured on guerrilla — after TYPE, the draft has a non-empty title
-          // that is not "Untitled" (live: `journey paragraph MUCA9FZ6`,
-          // `journey paragraph MUCA8WHGJOURNEY HEADING MUCA8WHG…`) — not the
-          // server's exact derivation, which concatenates block text in an order
-          // this fixture makes no claim about.
+          // After TYPE the real draft has a non-empty title that is not
+          // "Untitled", and a title-keyed sweep cannot select it. Without this
+          // the harness's own drafts stayed title-less offline and the residue
+          // assertion could go green on such a predicate. This reproduces the
+          // PROPERTY, not the server's exact derivation.
           doc.title = blockText(doc.blocks) || doc.title || null;
           doc._updatedAt = new Date().toISOString();
         }
@@ -3668,19 +3282,13 @@ function startFixture() {
     // desk with no shares button and the discriminator goes red.
     // THREE desk URLs, not two: the bare desk (`…/studio`), a PANE DEEP LINK
     // (`…/studio/<pane>`), and one document (`…/studio/<pane>/<id>`). The middle
-    // one is load-bearing for spd-w19-census-doc-row-coverage, not a
-    // convenience: it is what a `.pane-doc-item`'s ENUMERATION URL is, and a
-    // row's recovery navigates straight back to it. Without the route the
-    // recovery would land in a 404.
+    // one is a `.pane-doc-item`'s ENUMERATION URL, and a row's recovery
+    // navigates straight back to it; without the route it would land in a 404.
     //
     // ANY pane segment renders the document pane, deliberately. Which segment a
     // doc row was enumerated under depends on how far the census had walked when
-    // the pane painted (`…/studio/paper` if the item-paper press's own absorb
-    // caught it, `…/studio/sheet` if the next row's did), and a recovery that
-    // worked for one and 404'd for the other would make this self-test a
-    // coin-flip. The fixture's one document pane stands for "the pane this deep
-    // link selects", which is what the real desk renders server-side for any of
-    // them.
+    // the pane painted, and a recovery that worked for one and 404'd for the
+    // other would make this self-test a coin-flip.
     const dm = /^\/w\/default\/p\/default\/d\/production\/studio(?:\/([^/]+)(?:\/(.+))?)?$/.exec(rest);
     if (dm) {
       if (role !== "admin") return send(200, "<!doctype html><body><form action='/login'><h1>Sign in</h1></form></body>");
@@ -3690,15 +3298,13 @@ function startFixture() {
     return send(404, "fixture: no route " + rest, "text/plain");
   });
 
-  // ── /live/websocket, FOR REAL (spd-w18-desk-click-latency, criterion 0) ────
+  // ── /live/websocket, FOR REAL ──────────────────────────────────────────────
   //
   // The wire tap reads Chrome's own `Network.webSocketFrameSent`, so a fixture
-  // with no socket would make the tap report CANNOT READ on every offline run
-  // and its two real verdicts would be asserted NOWHERE. This handshake is the
-  // whole server side: 101, then ignore everything. Nothing here needs to
-  // DECODE a frame — the tap reads what the BROWSER sent, on the browser's
-  // side, and the server is only required to keep the socket open so the page
-  // can send at all.
+  // with no socket would make the tap report CANNOT READ on every offline run.
+  // This handshake is the whole server side: 101, then ignore everything. The
+  // tap reads what the BROWSER sent, so the server only has to keep the socket
+  // open.
   server.on("upgrade", (req, socket) => {
     const key = req.headers["sec-websocket-key"];
     if (!/^\/(good|rot)\/live\/websocket/.test(req.url || "") || !key) {
@@ -3774,8 +3380,7 @@ async function withChrome(fn, wrapChrome) {
   try {
     // A fresh profile EVERY attempt (reusing one would re-race the same
     // DevToolsActivePort path against a still-dying Chrome), and Chrome's
-    // stderr is KEPT: the old `stdio: "ignore"` threw away the line that says
-    // why it did not start.
+    // stderr is KEPT, because it is the line that says why Chrome did not start.
     const reasons = [];
     let devPort = null;
     for (let attempt = 1; attempt <= BRINGUP_ATTEMPTS && !devPort; attempt++) {
@@ -3859,11 +3464,11 @@ async function journeyOne(cdp, ctx, opts) {
   run.beats = ledger.beats;
 
   // ── SELF-CLEAN ─────────────────────────────────────────────────────────────
-  // Keyed off WHAT THE DATASET GAINED, not off what the URL admitted to. Three
-  // ways this leaks otherwise, all of them observed: a harness-side throw after
-  // the "+" landed; a "+" that creates without navigating (guerrilla 4f046cce1);
-  // and clickUntil retrying a "+" that creates every time. `--keep` opts out for
-  // a human who wants to open the document afterwards.
+  // Keyed off WHAT THE DATASET GAINED, not off what the URL admitted to. It
+  // leaks otherwise three ways: a harness-side throw after the "+" landed; a
+  // "+" that creates without navigating; and clickUntil retrying a "+" that
+  // creates every time. `--keep` opts out for a human who wants to open the
+  // document afterwards.
   if (run.create_pressed_at) {
     // BOTH ARMS. The stamped arm reclaims what a DEAD run left — the class the
     // title-keyed predicate could never select, on this run or any other. The
@@ -3898,15 +3503,11 @@ const FOSSIL_BEATS = FOSSILS.map((f) => `FOSSIL/${f.docId.slice(-8)}`);
 const withFossils = (base, verdict) =>
   Object.assign({}, base, Object.fromEntries(FOSSIL_BEATS.map((b) => [b, verdict])));
 
-// LEG D's TWO BEATS ARE THE SAME ON BOTH SITES, and that is deliberate rather
-// than lazy. FLOOR's status asks ONLY "was every iteration decidable" — the
-// answer rate is reported and never gated (see legD) — so it is PASS wherever
-// the row exists, and on the fixture that is both sites. REFSRC is a pure
-// CLIENT-side fact: the control press (no ref-src, socket joined) must put a
-// `"type":"click"` frame on the wire and the stamped press must not, and the
-// fixture transcribes both of the shipped client's drop gates, so both arms
-// fire offline on every run regardless of which site is serving. A site-shaped
-// expectation here would be a coincidence dressed as coverage.
+// LEG D's TWO BEATS ARE THE SAME ON BOTH SITES, deliberately. FLOOR's status
+// asks ONLY "was every iteration decidable" (the answer rate is reported and
+// never gated), so it is PASS wherever the row exists. REFSRC is a pure
+// CLIENT-side fact, and the fixture transcribes both of the shipped client's
+// drop gates, so both arms fire offline whichever site is serving.
 const SELF_TEST_EXPECT = {
   good: withFossils({ AUTH: PASS, DESK: PASS, CREATE: PASS, HYDRATE: PASS, TYPE: PASS, PERSIST: PASS, RELOAD: PASS, CENSUS: PASS, FLOOR: PASS, REFSRC: PASS }, PASS),
   rot: withFossils({ AUTH: PASS, DESK: PASS, CREATE: PASS, HYDRATE: FAIL, TYPE: PENDING, PERSIST: PENDING, RELOAD: PENDING, CENSUS: FAIL, FLOOR: PASS, REFSRC: PASS }, FAIL),
@@ -3917,25 +3518,17 @@ const SELF_TEST_EXPECT = {
 // satisfied by ANY red row, including a row that is red because the harness is
 // broken. So every fixture row is named with the outcome it must produce, and
 // the map is COVERAGE-GUARDED in both directions — a produced row nobody named
-// reds, and a named row that stopped being produced reds. That is what makes
-// these three claims mechanical rather than editorial:
-//   · the plugin ANCHOR passes on BOTH sites, by its own href (a real anchor
-//     navigates with or without a socket) — the row identity-attribution
-//     fabricated as DEAD.
+// reds, and a named row that stopped being produced reds. It pins:
+//   · the plugin ANCHOR passes on BOTH sites, by its own href.
 //   · #item-counts-decoy FAILS on /rot/ even though it moves the pane count and
 //     the .pane-item count, because counts cannot name a row.
 //   · the pane_doc_item passes only when the INNER button.bp-doc-row-body is the
 //     thing that was pressed.
-//   · THREE pane_doc_item rows pass on /good/, and two of them ONLY because the
-//     census re-navigated to the URL they were enumerated at: pressing the first
-//     replaces the pane the other two live in, so without the recovery they read
-//     "the row was gone from the desk when its turn came". That is the offline
-//     assertion for spd-w19-census-doc-row-coverage — unwire `recoverRow` and
-//     these two rows go PENDING and this map reds.
-//   · NO section_header row is named on /good/, and that is not an omission: the
-//     /good fixture renders none, because the deployed desk renders none (see
-//     the RULING in LEG C's header). /rot/ renders one and it is expected FAIL —
-//     the presence tripwire firing, demonstrated on every run.
+//   · THREE pane_doc_item rows pass on /good/, two of them ONLY through the
+//     census recovery — unwire `recoverRow` and these two rows go PENDING and
+//     this map reds.
+//   · NO section_header row is named on /good/, which renders none; /rot/
+//     renders one and it is expected FAIL — the presence tripwire firing.
 const CENSUS_ROWS_GOOD = {
   'plugin_link#plugin-link-tickets|Tickets': PASS,
   'pane_item#item-paper|Papers': PASS,
@@ -3968,10 +3561,7 @@ const SELF_TEST_CENSUS_EXPECT = {
     'pane_item#item-counts-decoy|Counts only': FAIL,
     'pane_item#item-decoy-spawn|Spawned by the counts decoy': FAIL,
     // THE PRESENCE TRIPWIRE, fired. /rot/ renders one `.pane-section-header`;
-    // the deployed desk renders zero and should. A FAIL here is the harness
-    // saying "a shape that had no producer on 2026-09-06 has appeared" — the
-    // verdict that replaced a PASS-by-construction which could only ever have
-    // been asserted against a fixture that produced the shape itself.
+    // the deployed desk renders zero.
     'section_header#(no id)|Content': FAIL,
   },
 };
@@ -3982,30 +3572,21 @@ const SELF_TEST_CENSUS_EXPECT = {
 const SELF_TEST_REFSTUCK_KEY = "pane_item#item-sheet|Sheets";
 
 // ── THE ASSERTION FLOOR ──────────────────────────────────────────────────────
-// A GREEN WITH NO SUBJECT IS NOT EVIDENCE, and this harness has a documented way
-// of producing one: the scheduled CI lane that was supposed to run it carried
-// `if: github.event_name != 'schedule'` while the live arm died at the credential
-// GUARD, so for forty-seven consecutive scheduled runs ZERO assertions executed
-// and the only visible artefact was a red nobody read (task-2c762aa7dfca5bd8).
+// A GREEN WITH NO SUBJECT IS NOT EVIDENCE: a lane can run this harness with
+// ZERO assertions executed and still show nothing alarming. So the self-test
+// COUNTS the comparisons it actually performs and refuses to print PASS below a
+// floor. The count is printed on the PASS line and on the FAIL line, so a
+// reader — or a CI log grep — can see the subject, not just the verdict.
 //
-// So the self-test now COUNTS the comparisons it actually performs and refuses
-// to print PASS below a floor. The count is printed on the PASS line and on the
-// FAIL line, so a reader — or a CI log grep — can see the subject, not just the
-// verdict. `SELF-TEST PASS` with no number is an OLD binary.
+// The floor is deliberately well under the count a healthy run produces. It is
+// a FLOOR, not a pin: it fires when a whole leg stops being asserted, and it
+// does not have to be edited every time one beat is added. Raise it when a leg
+// is added; if it ever has to be LOWERED, that is the finding, not the fix.
 //
-// The floor is deliberately well under the count a healthy run produces (measured
-// 2026-09-15 on this tree: see the number the run prints). It is a FLOOR, not a
-// pin: it fires when a whole leg stops being asserted, and it does not have to be
-// edited every time one beat is added. Raise it when a leg is added; if it ever
-// has to be LOWERED, that is the finding, not the fix.
-//
-// THE OVERRIDE CAN ONLY RAISE THE FLOOR (task-c1148783a9ee36e7, 2026-09-15).
-// `Number(process.env.X || 40)` let one env var set the floor to 0, and a floor
-// of 0 passes off ZERO assertions — the exact vacuity this guard exists to
-// prevent, reachable without touching a file anybody reviews. Nothing in CI sets
-// it, so nothing legitimate is lost by making the hard floor the minimum: the
-// env var is honoured only where it makes the check STRICTER. A caller who wants
-// a weaker floor has to edit HARD_ASSERTION_FLOOR here, in the diff, in review.
+// THE OVERRIDE CAN ONLY RAISE THE FLOOR. An env var that could set the floor to
+// 0 would pass ZERO assertions without touching a reviewed file, so it is
+// honoured only where it makes the check STRICTER. A weaker floor means editing
+// HARD_ASSERTION_FLOOR here, in the diff, in review.
 const HARD_ASSERTION_FLOOR = 48;
 const SELF_TEST_ASSERTION_FLOOR = (() => {
   const raw = process.env.SELF_TEST_ASSERTION_FLOOR;
@@ -4056,10 +3637,8 @@ async function selfTest(opts) {
         exits[site] = r.ledger.clean ? 0 : 1;
         // THE LITTER SWEEP, asserted rather than trusted. After a run the store
         // must hold exactly the two pre-seeded fossils: anything else is a draft
-        // the run created and failed to remove. This is checked on BOTH sites,
-        // and /rot/ is the interesting one — its "+" creates and its canvas never
-        // hydrates, which is precisely the shape that was leaking a draft per
-        // press against the deployment.
+        // the run created and failed to remove. /rot/ is the interesting site —
+        // its "+" creates and its canvas never hydrates.
         // The four sweep specimens have their OWN expectations (SWEEP_EXPECT),
         // so they are excluded here and asserted by name below — folding them
         // into "residue" would make one of them indistinguishable from a leak.
@@ -4098,17 +3677,13 @@ async function selfTest(opts) {
   }
 
   // ── THE COVERAGE GUARD ─────────────────────────────────────────────────────
-  // AN UNNAMED BEAT IS SILENTLY UNASSERTED, and that is not a hypothetical: the
-  // loop above walks the EXPECTED keys, so the first LEG C ran on /rot/ with five
-  // FAIL rows and this self-test printed SELF-TEST PASS and exited 0. Every leg
-  // added after that would have been a decoration by default, and a HARNESS abort
-  // beat — the one the catch in journeyOne adds when the harness itself throws —
-  // read as a pass for exactly the same reason.
+  // AN UNNAMED BEAT IS SILENTLY UNASSERTED: the loop above walks the EXPECTED
+  // keys, so a leg nobody named, or a HARNESS abort beat (the one the catch in
+  // journeyOne adds when the harness itself throws), would read as a pass.
   //
   // So the guard walks the PRODUCED keys and reds on anything SELF_TEST_EXPECT
-  // does not name. It is the mechanism that makes "the harness asserts what it
-  // measures" true rather than intended, and it is proven by MUTATION: delete a
-  // key from SELF_TEST_EXPECT and this reds while the run itself is unchanged.
+  // does not name. Proven by MUTATION: delete a key from SELF_TEST_EXPECT and
+  // this reds while the run itself is unchanged.
   for (const site of sites) {
     for (const [beat, got] of Object.entries(results[site] || {})) {
       check(
@@ -4141,16 +3716,12 @@ async function selfTest(opts) {
       if (!named) continue;
       check(rec.outcome === want[rec.key],
         `${site}: census row "${rec.key}" expected ${want[rec.key]}, got ${rec.outcome} — ${rec.detail}`);
-      // ── THE WIRE READING, ASSERTED (spd-w18-desk-click-latency, crit. 0) ──
-      // A reading nobody asserts is a decoration, and this one has a specific
-      // way of going quietly blind: if the tap ever stops seeing the socket it
-      // returns CANNOT READ for EVERY row, and every sentence it writes stays
-      // grammatical. So CANNOT READ is a self-test failure on both sites.
-      // Only rows this census actually PRESSED, and only rows whose press is a
-      // socket push: `add_btn` / `section_header` are inventoried and never
-      // pressed, and `plugin_link` navigates by href. Asserting a wire reading
-      // on those would be asserting an instrument against a question they do
-      // not pose.
+      // ── THE WIRE READING, ASSERTED ──────────────────────────────────────
+      // If the tap ever stops seeing the socket it returns CANNOT READ for
+      // EVERY row and every sentence it writes stays grammatical, so CANNOT
+      // READ is a self-test failure on both sites. Only rows this census
+      // actually PRESSED as a socket push count: `add_btn` / `section_header`
+      // are never pressed, and `plugin_link` navigates by href.
       const wireApplies = rec.presses > 0 && rec.kind !== "plugin_link";
       if (wireApplies) {
         check(
@@ -4194,17 +3765,16 @@ async function selfTest(opts) {
     check(left.length === 0, `${site}: the run LEFT LITTER on the dataset — ${left.join(", ")} (the self-clean sweep did not remove what the "+" created)`);
   }
 
-  // ── THE SWEEP PREDICATE, BOTH DIRECTIONS (task-d582be9d064f35dc) ───────────
+  // ── THE SWEEP PREDICATE, BOTH DIRECTIONS ───────────────────────────────────
   // The run's own document proves nothing about the sweep: the self-clean adds
-  // it by id whatever the predicate says. These four specimens are the ones that
-  // only the predicate can decide, and they are asserted as a PAIR of directions
-  // per site — one that must be gone, three that must still be there.
+  // it by id whatever the predicate says. These four specimens are the ones
+  // only the predicate can decide, asserted per site — one that must be gone,
+  // three that must still be there.
   //
-  // MUTATION-PROVEN, both ways, on this tree: delete the `harnessStamped` arm
-  // from sweepCandidate and `dead_run` survives and this reds; drop the
+  // MUTATION-PROVEN both ways: delete the `harnessStamped` arm from
+  // sweepCandidate and `dead_run` survives and this reds; drop the
   // STALE_DEBRIS_MS guard from stampedAndReclaimable and `live_sibling`
-  // disappears and this reds. Neither mutation moves any other assertion, so a
-  // green here is about the predicate and not about the fixture.
+  // disappears and this reds.
   for (const site of Object.keys(SELF_TEST_EXPECT)) {
     const seen = survivors[site] || {};
     for (const [name, mustBeSwept] of Object.entries(SWEEP_EXPECT)) {

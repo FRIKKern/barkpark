@@ -3,12 +3,21 @@ defmodule Barkpark.Plugins.Bulldocs.EventDataset do
   Which dataset a `paper_events` row belongs to, for a dataset-bound token
   (task-ad7114cdcb1200b9).
 
-  A paper event carries no dataset of its own: new rows are written with a
-  NULL `dataset_id`. It follows its paper, so the dataset is read from the
-  paper documents (published or draft) that carry the event's `paper_slug` in
-  the event's own workspace and project.
+  ## Stamped rows (task-36581225afea4b2a)
 
-  ## Placement
+  Writers stamp `dataset_id` with the dataset of the paper the event was
+  written on, checked against the row's own project (`Events`). A stamped event
+  is in that dataset, full stop: no guessing, so it stays put when its paper
+  is deleted, and a slug that exists in two datasets places each event in the
+  dataset it was written in. A stamp whose dataset is not in the row's own
+  project places the event in no dataset.
+
+  ## Unstamped rows
+
+  A row with a NULL `dataset_id` (a goal-only event, an unscoped paper, or a
+  legacy row) follows its paper: the dataset is read from the paper documents
+  (published or draft) that carry the event's `paper_slug` in the event's own
+  workspace and project.
 
     * every such paper is in ONE dataset: the event is in that dataset;
     * no such paper (a goal-only event with no `paper_slug`, a paper that is
@@ -27,25 +36,48 @@ defmodule Barkpark.Plugins.Bulldocs.EventDataset do
   alias Barkpark.Content.{Document, DraftId, Papers}
   alias Barkpark.Plugins.Bulldocs.Event
   alias Barkpark.Repo
+  alias Barkpark.Tenancy.Dataset
 
-  @doc "The events of `events` placed in `dataset` (see the module doc). One query."
+  @doc "The events of `events` placed in `dataset` (see the module doc). At most two queries."
   @spec within([%Event{}], String.t()) :: [%Event{}]
   def within([], _dataset), do: []
 
   def within(events, dataset) when is_list(events) and is_binary(dataset) do
-    papers = papers_for(events)
-    Enum.filter(events, &(placement(&1, papers) == [dataset]))
+    {stamped, unstamped} = Enum.split_with(events, &is_binary(&1.dataset_id))
+    datasets = datasets_for(stamped)
+    papers = papers_for(unstamped)
+    Enum.filter(events, &(placement(&1, datasets, papers) == [dataset]))
   end
 
-  # No paper: the paper default dataset. Two or more datasets (a twin slug):
-  # the list has more than one entry and equals no single dataset, so the event
-  # stays hidden from every bound token.
-  defp placement(event, papers) do
+  # Stamped: its own dataset, if that dataset is in the row's project.
+  defp placement(%Event{dataset_id: id} = event, datasets, _papers) when is_binary(id) do
+    case Map.get(datasets, id) do
+      {project_id, slug} when project_id == event.project_id -> [slug]
+      _ -> []
+    end
+  end
+
+  # Unstamped, no paper: the paper default dataset. Two or more datasets (a
+  # twin slug): the list has more than one entry and equals no single dataset,
+  # so the event stays hidden from every bound token.
+  defp placement(event, _datasets, papers) do
     case datasets_of(event, papers) do
       [] -> [Papers.paper_default_dataset()]
       datasets -> datasets
     end
   end
+
+  defp datasets_for([]), do: %{}
+
+  defp datasets_for(events) do
+    ids = events |> Enum.map(& &1.dataset_id) |> Enum.uniq()
+
+    from(d in Dataset, where: d.id in ^ids, select: {d.id, {d.project_id, d.slug}})
+    |> Repo.all()
+    |> Map.new()
+  end
+
+  defp papers_for([]), do: []
 
   defp papers_for(events) do
     slugs = for %Event{paper_slug: slug} when is_binary(slug) <- events, uniq: true, do: slug

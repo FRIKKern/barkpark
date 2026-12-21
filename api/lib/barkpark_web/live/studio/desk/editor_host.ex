@@ -33,8 +33,10 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
   alias Barkpark.Content.Document
   alias Barkpark.Content.Envelope
   alias Barkpark.Content.TitleDerivation
+  alias BarkparkWeb.Components.Fields.Visibility
   alias BarkparkWeb.ScopeHelpers
   alias BarkparkWeb.Studio.Desk.CommentsPanel
+  alias BarkparkWeb.Studio.Desk.CommentActions
   alias BarkparkWeb.Studio.Desk.DeleteDialog
   alias BarkparkWeb.Studio.Desk.DiscardDialog
   alias BarkparkWeb.Studio.Desk.Discarded
@@ -43,6 +45,7 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
   alias BarkparkWeb.Studio.Desk.DocMenu
   alias BarkparkWeb.Studio.Desk.DocStatus
   alias BarkparkWeb.Studio.Desk.FieldComments
+  alias BarkparkWeb.Studio.Desk.FieldGroups
   alias BarkparkWeb.Studio.Desk.FocusMode
   alias BarkparkWeb.Studio.Desk.HistoryPanel
   alias BarkparkWeb.Studio.Desk.IncomingRefs
@@ -334,7 +337,7 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
       socket
       |> assign(active_refs: refs, desk_ref_ids: key)
       |> Phoenix.LiveView.push_event("desk:ref-targets", %{
-        refs: Enum.map(refs, &Map.take(&1, [:path, :id, :title, :type])) ++ missing
+        refs: card_targets(refs) ++ missing
       })
     else
       _ -> socket
@@ -366,12 +369,19 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
     end
   end
 
-  # The references as menu items, "Open reference: <title>", each a patch to
-  # the next pane, as the strip's links were. Not a single reference field's:
-  # its card in the form is that link (TanStack's RefInput), and a hidden
-  # twin here would answer for it first. An array's rows are not links yet.
+  defp card_targets(refs), do: Enum.map(refs, &Map.take(&1, [:path, :id, :title, :type]))
+
+  # Only a visible single reference has its own link in the form.
   defp ref_items(%{active_refs: refs, chain: chain, view: view, base: base} = assigns) do
-    carded = for {name, :one} <- Refs.fields(assigns[:editor_schema] || %{}), do: name
+    schema = assigns[:editor_schema]
+    form = assigns[:editor_form] || %{}
+    group = FieldGroups.current(schema, assigns[:nav_group], form)
+
+    carded =
+      for %{"type" => "reference", "name" => name} = field <- (schema && schema.fields) || [],
+          is_nil(group) or FieldGroups.in_group?(field, group),
+          Visibility.visible?(field, form),
+          do: name
 
     for ref <- refs, ref.path not in carded do
       %{
@@ -1357,8 +1367,19 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
         do: Map.delete(pane, :rev),
         else: pane
 
-    PaneComponent.left_out(pane)
+    # A sheet, a paper or a graph keeps its own editor: a picked History row
+    # cannot be shown over it (`RevisionView`), so the note says where one is
+    # restored instead of naming the revision's id.
+    if pane[:rev] && not RevisionView.form_editor?(assigns),
+      do: [own_editor_note() | PaneComponent.left_out(Map.delete(pane, :rev))],
+      else: PaneComponent.left_out(pane)
   end
+
+  defp own_editor_note,
+    do:
+      gettext(
+        "This editor shows the current document only. To restore an earlier revision, open this document in Classic Studio (in the Help and resources menu) and use its History."
+      )
 
   # The footer follows the page's perspective (`Panes.perspective/1`):
   # Unpublish in Publish's place at `?perspective=published`. A singleton is
@@ -1417,6 +1438,7 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
       data-pane={"doc:#{@view.pane.id}"}
       data-pane-editing
       data-desk-path={@view.pane[:path]}
+      data-desk-ref-targets={Jason.encode!(card_targets(@active_refs))}
       data-desk-others={PresenceOthers.encode(assigns)}
       data-desk-focused={assigns[:desk_focus] == @view.index}
       data-desk-document={document_node?(@view.pane)}
@@ -1684,9 +1706,13 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
               their place when a History row is picked, so the row keeps the
               focus. Inside it, the form's box is keyed by what it draws
               (`form_key/1`). --%>
+        <%!-- `role="none"`: the holder is never disabled itself (the
+              read-only fields are, inside it), so it is no group a screen
+              reader should name. --%>
         <fieldset
           id={"#{@view.id}-form-holder"}
           class="dk-revision-form"
+          role="none"
           data-desk-revision-form={RevisionView.shown?(assigns)}
           data-desk-published-form={PublishedView.shown?(assigns)}
         >
@@ -1787,6 +1813,11 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
             published?={DocStatus.state(assigns).published?}
             rows={DocDialog.rows(assigns[:desk_used_in])}
             base={@base}
+          />
+          <CommentActions.delete_dialog
+            :if={!@edit_failed and !gone?(assigns) and is_map(assigns[:editor_doc])}
+            id={"#{@view.id}-comment-delete-dialog"}
+            parent={assigns}
           />
           <UnpublishDialog.dialog
             :if={assigns[:show_unpublish_guard] == true and !@edit_failed and !gone?(assigns) and is_map(assigns[:editor_doc])}

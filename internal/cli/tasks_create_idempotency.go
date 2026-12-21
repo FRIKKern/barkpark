@@ -1,12 +1,10 @@
 package cli
 
-// tasks_create_idempotency.go — an Idempotency-Key on every leg of
-// `bp task create`, one key PER LEG per invocation, and the narrow resend that
-// key makes safe.
+// Each invocation sends one mutation batch. Its key and body stay identical
+// across resends, including the client-allocated id for a published task.
 //
 // THE HOLE THIS CLOSES. `bp task create` composes POST /v1/data/mutate/<dataset>
-// itself (tasks_create_cmd.go → sendCreateTaskMutations, then the publish
-// follow-up). Until this file, internal/ sent NO Idempotency-Key anywhere, and
+// itself (tasks_create_cmd.go). Until this file, internal/ sent NO Idempotency-Key anywhere, and
 // there was NO create retry:
 //
 //   - internal/cli/tasks_write_retry.go's ledgerWriteVerbs is a CLOSED set
@@ -39,7 +37,7 @@ package cli
 //
 // ONE POLICY, NOT TWO. tasks_write_retry.go warns, in its own words, that two
 // retry policies on one request is the bug. There is no overlap here: this
-// policy is attached ONLY to the built-in create/publish legs of `bp task
+// policy is attached ONLY to the built-in batch of `bp task
 // create`, which carry no ledgerWrite policy and never can (ledgerWriteFor keys
 // on a manifest command id and demands a worker_id-anchored read-back predicate;
 // create has neither). `task.create` is deliberately NOT added to
@@ -67,9 +65,7 @@ import (
 // idempotencyHeader is the header name the mutate door reads.
 const idempotencyHeader = "Idempotency-Key"
 
-// newIdempotencyKey mints one key BASE per invocation: 128 bits of crypto/rand,
-// hex. Per-INVOCATION: two invocations never share a base, and legKey below
-// splits one base into the PER-LEG keys the plug's scope requires.
+// newIdempotencyKey mints an independent 128-bit key for each request.
 // crypto/rand.Read is documented never to return a short read without an error;
 // a failing entropy source falls back to a time-seeded value rather than sending
 // an empty key, because an empty key means NO idempotency at all (the plug skips
@@ -86,28 +82,9 @@ func newIdempotencyKey() string {
 	return hex.EncodeToString(b[:])
 }
 
-// legKey derives the key for ONE leg of one invocation.
-//
-// WHY PER-LEG AND NOT ONE KEY FOR THE WHOLE INVOCATION. Both legs of `bp task
-// create --publish` POST the SAME path (/v1/data/mutate/<dataset>); only the
-// mutation in the body differs. The plug binds the key to the body
-// (plugs/idempotency.ex, `bind_request: true`), so one key across both legs
-// would have the publish leg refused 422 idempotency_key_reused, and the publish
-// would never run. Before that binding the same reuse was worse: the publish
-// REPLAYED the create's cached response with `Idempotency-Replay: true`, and bp
-// printed a receipt for a row that was still an unclaimable `drafts.` twin.
-//
-// A resend of one leg must therefore carry the same body: sendMutationsIdempotent
-// sends one mutations slice on every attempt (the server sorts map keys before
-// hashing, so key order never counts).
-//
-// Suffixing one random base is preferred over minting two independent randoms
-// because it keeps the invocation VISIBLE on the wire: the two keys share a
-// prefix, so a server-side log or a packet capture can tell "one invocation, two
-// legs" from "two invocations", which is exactly the distinction an operator
-// debugging a duplicate needs. Both halves of the requirement still hold — the
-// legs differ, and two invocations never collide, because the base carries all
-// 128 bits of entropy.
+// Keep the existing key suffix on the wire. Historically each leg needed its
+// own key because another body under the same key would be refused or replayed.
+// Create and publish now travel together under the create key.
 func legKey(base, leg string) string {
 	if base == "" {
 		return ""
@@ -159,12 +136,9 @@ func resendRefusedOwnKey(attempts int, body []byte) bool {
 	return ok && (env.Code == idempotencyReusedCode || env.Code == idempotencyInUseCode)
 }
 
-// publishWallCodes is the CLOSED list of publish refusals that prove the draft
-// was still there: the server reads the draft first (not_found when a landed
-// publish removed it) and runs these walls after that read
-// (task-9fe039cf44a67b2d). Closed on purpose: a code missing here costs a
-// "check first" message; a code wrongly here costs a discard, and the delete
-// line, after a publish that landed.
+// These refusals come from the wall inside the transaction. The exclusive
+// insert must have succeeded to reach it, so a prior attempt under the same
+// task id cannot already have committed. An earlier 5xx is otherwise ambiguous.
 var publishWallCodes = map[string]bool{
 	"duplicate_of":               true,
 	"invalid_epic_paper_quality": true,

@@ -1,4 +1,4 @@
-# `<bp-paper-editor>` and `<bp-paper-canvas>` — Embed Contract (v1.23.0)
+# `<bp-paper-editor>` and `<bp-paper-canvas>` — Embed Contract (v1.26.0)
 
 The normative spec of the editor's host seam. `<bp-paper-editor>` and
 `<bp-paper-canvas>` are framework-neutral custom elements: any host (the LiveView
@@ -6,7 +6,7 @@ hook, a React `useEffect`, plain JS) drives them through exactly the surfaces
 below. This documents what `src/index.js` and `src/canvas/index.js` implement;
 `src/contract.js` pins the version.
 
-`BpPaperEditor.CONTRACT_VERSION === "1.23.0"` (also exported as `CONTRACT_VERSION`).
+`BpPaperEditor.CONTRACT_VERSION === "1.26.0"` (also exported as `CONTRACT_VERSION`).
 Build identity, the Surface index of every name below, a dated census of what each
 host uses, and the reach-ins hosts still make are at the end.
 
@@ -14,6 +14,10 @@ host uses, and the reach-ins hosts still make are at the end.
 unchanged from 1.0.0. 1.2.0 adds the canvas's toolbar commands, `state()` and
 `bp-selection-change`. 1.3.0 adds the canvas's `format-bubble` attribute and
 `bp-canvas-link-request`. 1.4.0 adds the `mediaPicker` host callback. 1.5.0 adds the `editBlockObject` host callback. 1.6.0 adds the `insertInline` toolbar command. 1.7.0 adds the `wikilink` toolbar mark (a declared `internalLink`) and `state().wikilink`. 1.8.0 adds comment ranges. 1.9.0 adds `subtitle` and `badge` to `linkPreviewSource` and Remove on the link card. 1.10.0 adds the `undo`/`redo` toolbar commands and `bp-canvas-history`. 1.11.0 adds the `block-cards` attribute. 1.12.0 extends it to declared object blocks and adds `selectBlock(id)`. 1.13.0 adds the `data-field-caps` attribute. 1.14.0 makes `block-cards` draw the link card as Sanity's annotation pill. 1.15.0 adds the `liveRemote` property, `bp-canvas-remote-held` and `bp-canvas-wikilink-click`; for every host, a bare Escape is no longer default-prevented, and the flush, pending and apply methods read typing the DOM holds but ProseMirror has not read yet. 1.16.0 adds the `mention-trigger` attribute, closes an unmatched picker on Enter, and themes the picker with `--paper-picker-*`. 1.17.0 adds the `wikilinkResolve` callback and `refreshWikilinks()` (a document link's live title), lets `linkPreviewSource` answer `{ missing: true }` (marked by `data-missing`), links a typed `[[Title]]` that `wikilinkSource` knows, leaves Mod+Enter to the host, and keeps the picker's footer on one line. 1.18.0 links a pasted `[[Title]]` too. 1.19.0 links `[[Title|words]]` as an alias pick, typed, pasted or picked from the `[[` menu. 1.20.0 adds the `flushKeepsSource` property (a source-mode flush commits the Markdown and keeps source mode open; a server apply reaches a source textarea with no unsaved text) and the `sourceMode` getter; for every host, a block whose kind changes into one it cannot be turned into is sent as a remove and an insert. 1.21.0 adds the `CONTRACT_VERSION`, `EDITOR_VERSION` and `BUILD_SHA` statics on both elements (Build identity), and declares what hosts already used: the editor's modes and members, the canvas's host attributes, rebase and resume-focus methods, paint holes, the DOM a host reads, and the pieces a host supplies. 1.22.0 adds `focusSelection()` on both elements, so hosts stop focusing `[contenteditable]` or `.ProseMirror` inside them, and each host's use is checked against its profile (Host profiles). 1.23.0 adds the canvas's `toMarkdown()` (Markdown export).
+
+1.24.0 adds `data-paper-packs`. By default the canvas offers only inserts that the public PortableDoc validator accepts.
+1.25.0 adds seed-bound recovery and scoped conflict resolution on the canvas.
+1.26.0 adds host slash menus and block move and table commands.
 
 ## The element
 
@@ -161,6 +165,7 @@ instance. Barkdown and Studio mount it.
 | Channel | Shape |
 |---|---|
 | `editable` attribute | default editable; only the literal string `"false"` mounts read-only. Observed: a later change calls `setEditable`. A run that failed to mount stays read-only whatever it says |
+| `slash-menu` attribute | `"host"` sends slash choices to the host. `"off"` disables slash menus. Remove it for the built-in menu. Changing modes closes any open list. |
 | `format-bubble` attribute | `"off"` hides the floating format bubble, for a host that draws its own toolbar (Toolbar commands). Observed: setting or clearing it after mount drops or brings back the bubble. With it off, Mod+K and the link card's Edit fire `bp-canvas-link-request` instead |
 | `block-cards` attribute | present: an image block is a card, as Sanity's block object: its file name and a … menu (Edit opens its alt, URL and width; Remove takes the block out, one undo step) over the picture. Absent: the picture alone. CSS only, so setting it after mount works at once (1.11.0). A declared object block (a field vocabulary's `of`, e.g. a callout) is a card too: a 33 px tile with its icon, its preview title, and a … with Edit (its own dialog) and Remove (1.12.0)  From 1.14.0 the link card is Sanity's annotation pill there: it follows the caret (not the pointer), shows above the link, names the annotation by its schema title (`blocks.annotations[].title`; else "Link", or "Internal Link" for a document link), and offers Edit and Remove, plus Open for a document link only |
 | `mention-trigger` attribute | the literal `"off"` (any other value, or none, keeps `@`): `@` stays plain text and only `[[` opens the `wikilinkSource` menu. Absent: `@` opens it too, at the block start or after a space or `(`/`[`, and the query runs to the caret across spaces (multi-word titles). Per element, and read on every keystroke, so setting it after mount works at once (1.16.0) |
@@ -183,6 +188,7 @@ The canvas also reads these on an ancestor, or on a carrier element in its page:
 
 | Attribute | Where | Effect |
 |---|---|---|
+| `data-paper-packs` | the canvas or its nearest declaring ancestor | JSON array of the document’s pack names. Omit for core plus both public packs (`developer-docs`, `data-viz`). An empty or malformed declaration gives core only. The slash menu, command palette and `insertBlock` offer Sheet with `sheets`, field blocks with `schema-fields`, and the Live dashboard preset needs both `tasks` and `data-viz`. The host must persist the declaration with the document. |
 | `data-server-insert` | the canvas or an ancestor | present: terminal, stage, image and equation picks emit `bp-server-insert` (Outbound) |
 | `data-paper-container-kind` | nearest ancestor | `"figure"`: the run is a Figure's one content block (Enter cannot split or remove it, source mode is refused); `"document"`: the run is the paper's top level |
 | `data-paper-doc-key` | the nearest `.bp-paper-editor` ancestor | the document key `captureResumeFocus()` remembers and `restoreResumeFocus()` checks; with no such root, resume focus never arms |
@@ -190,7 +196,7 @@ The canvas also reads these on an ancestor, or on a carrier element in its page:
 | `data-expected-fields` | first element carrying it in the document | the expected fields, `[{ name, type?, label?, max? }]`: an "EXPECTED" slash group whose picks insert a bound field block; a field drops out at its `max`, counted on `.bp-paper-edit-field[data-field-name]` |
 | `data-field-name` | on each `.bp-paper-edit-field` in the document | the field's name; the slash menu counts the field blocks on screen by it |
 | `data-theme` | the canvas or an ancestor (`<html>` in most hosts) | `"dark"` or `"light"`: the stylesheet's theme (Styling) |
-| `data-bp-theme` | an ancestor | `"iris"`, `"fjord"`, `"evergreen"`, `"ember"` or `"charple"`: the accent family the stylesheet paints with |
+| `data-bp-theme` | an ancestor | `"iris"`, `"fjord"`, `"evergreen"`, `"ember"`, `"charple"` or `"neutral"`: the accent family the stylesheet paints with |
 | `data-paper-palette` | an ancestor | `"legacy"`: the public reader keeps its legacy palette, so embeds and the stylesheet paint no `.bp-paper-surface` island; `"article"` or absent: they do |
 
 Three host classes carry these: `.bp-paper-editor`, the root a host renders around the
@@ -210,7 +216,7 @@ Optional properties. Each may return its value or a Promise of it; unset (or
 | `tagSource` | `(query) => [name, ...]` (strings) | the `#` menu never opens |
 | `linkPreviewSource` | `({ kind, href, target, docId, alias }) => { title?, excerpt?, href?, subtitle?, badge?, missing? } \| null` | the hover card shows the address only |
 | `wikilinkResolve` | `(docId) => { title?, missing? } \| null` (1.17.0) | a document link shows its stored words |
-| `mediaUploader` | `(file) => url \| { src?, url?, alt? }` | a pasted or dropped image shows `no media uploader is connected` |
+| `mediaUploader` | `(file) => url \| { src?, url?, alt? }` | a pasted or dropped image shows `no media uploader is connected`. A failed file upload with only a generated filename shows an error but has no draft to save. Active uploads and authored image fields still guard exit. |
 | `mediaPicker` | `({ kind: "insert" \| "replace", current: { src, alt } \| null }) => { src, alt?, width? } \| null` | an Image insert is the empty image block, and images offer no Select |
 | `editBlockObject` | `({ type, title, inline, fields, value, error }) => value \| null` | declared objects are edited in the canvas's own popover |
 
@@ -241,6 +247,10 @@ answer becomes the image's `src`, and `alt` / `width` when given; an insert and 
 pick are one undo step. The `src` goes through the reader's URL allowlist (`safeUrl`:
 http(s), mailto, tel, relative, `#`); one it refuses (`javascript:`, `data:`,
 protocol-relative), a blank `src`, `null` or a throw leaves the image as it was.
+The picker follows the image ID, including a verified provisional ID through
+its first stamp. Without a stable ID the canvas shows a message and skips the
+picker. Switching seeds, editing the image, accepting its server value or
+opening another picker for it invalidates the earlier answer.
 
 `wikilinkResolve` (1.17.0) answers `{ title?, missing? }` for a document link's target. It
 is asked once per `docId` in the run (and for each link added later), and the canvas keeps
@@ -300,6 +310,7 @@ All events are `bubbles: true, composed: true`. Detail shapes:
 |---|---|---|
 | `bp-ready` | once, after a successful mount (not on mount failure). A note's paint hole that mounts later sends its own from inside the canvas (Paint holes) | `{ blockCount }`; `null` from a paint hole |
 | `bp-canvas-ops` | on debounced edit (300ms), at an IME compositionend, or a flush/resend (`pagehide` flushes); while an IME composes, only the composing run is held back | `{ ops, seq?, conflictBlocks? }` |
+| `bp-error` | pending input could not be projected. Recovery keeps the raw values | `{ code: "pending_input_projection", error }` |
 | `bp-noop` | an emit whose edits diff to zero ops | none |
 | `bp-canvas-open-link` | the hover card's Open, **cancelable** | `{ kind: "link"\|"wikilink", href, target, docId, alias }` (each `string \| null`) |
 | `bp-canvas-mount-failed` | the run could not be painted | `{ stage: "create"\|"seed", message, blockIds }` |
@@ -310,6 +321,7 @@ All events are `bubbles: true, composed: true`. Detail shapes:
 | `bp-canvas-selection` | the local selection changed, at most once per animation frame | `{ anchor: Point, head: Point }`, or `null` when blurred or none (see Shared carets) |
 | `bp-selection-change` | the toolbar state changed, at most once per animation frame | `state()` (see Toolbar commands) |
 | `bp-canvas-history` | the undo history changed depth (1.10.0), at once | `{ kind, count, undo, redo }` (see Toolbar commands) |
+| `bp-canvas-slash-menu` | On the canvas with `slash-menu="host"`, for each query or pack refresh. Call `preventDefault()` to present the menu. | `{ input, rect, query, empty, items, composing, dismiss, signal }`. Use the focused element for keys and ARIA, the caret rect for position and the localized empty text when there are no rows. Each item has a group, label and `choose()` command. Call `dismiss()` to keep the text. Remove the menu when the signal aborts. Old choices expire on close, selection change or a new offer. |
 | `bp-canvas-link-request` | with `format-bubble="off"`: Mod+K on a selection, or Edit on the link card. Cancelable; the host opens its own link input and sets the link with `toggleMark("link", { href })` | `{ href }`, the selection's current link or `null` |
 | `bp-canvas-comment-ranges` | an edit moved or dropped a comment range, at most once per animation frame | `commentRanges()` (see Comment ranges) |
 | `bp-canvas-comment-click` | a click inside a comment range | `{ id }`, the innermost range there |
@@ -372,10 +384,12 @@ on `applyServerBlocks` echoes to advance its baseline.
 |---|---|---|
 | `applyServerBlocks(blocks, echoMeta?)` | apply confirmed server blocks. Deferred while the author is focused or composing (with `liveRemote`, applied block by block instead: Live remote blocks); with `flushKeepsSource`, in source mode deferred only while the textarea holds unsaved text, otherwise the textarea shows the change: only the blocks it touched are rewritten (the writer's own Markdown stays as typed elsewhere), each end of the selection moves with its block by id (through a change to that block: before it stays, after it moves with the text, inside it goes to the change's end; in a deleted block, to the end of the nearest block a typed letter only lengthens, looking back first; in blank lines above the first block it stays; in blank lines after a block, it stays in them as they travel with that block; never between the halves of a surrogate pair). The writer's blank lines above the first block always stay; those after the last block always travel with it, plus one blank line when a block now follows; those after any other block travel with it when they hold a blank line, when the next block is kept and still its neighbour, or when it ends the text, a selection is kept only while it holds the same text and otherwise collapses where its end went, and the textarea's native undo history is reset (1.20.0); recognised as the canvas's own echo when it matches the in-flight or acknowledged snapshot. Reads unread DOM typing first. `echoMeta`: `{ mode?: "own"\|"own-stale", requestId? }` | nothing |
 | `applyServerBlocksIfIdle(blocks)` | apply now only if nothing is focused, composing, in source mode or pending. Throws `TypeError` on a non-array when it would apply | `true` when applied |
-| `resolveConflictWithServerBlocks(blocks)` | the user's "use latest": drop pending and in-flight state and take `blocks` | nothing |
+| `resolveConflictWithServerBlocks(blocks)` | accept the entire current run, including local-only IDs, and take `blocks` | nothing |
 | `flushPendingChanges()` | commit node-view inputs, unread DOM typing and any debounced edit, or the text committed around an open IME composition, now. In source mode it parses the Markdown, sends the change and leaves source mode; with `flushKeepsSource` source mode stays open with the textarea, its caret, selection and native undo untouched, and a block keeps its id across flushes, including a block first typed in source mode (1.20.0). A block whose kind changes into one it cannot be turned into (a paragraph an open fence makes code) is removed and inserted, not patched | `true` when it emitted a batch |
-| `hasPendingChanges()` | reads unread DOM typing first; then debounced, in-flight, queued, an open IME composition, unsaved source text or a pending note | boolean |
-| `recoverySnapshot()` | the live document for a reconnect halt | `{ mode: "rich"\|"markdown", blocks?, raw_source?, raw_editor_document?, serialization_error? }` |
+| `hasPendingChanges()` | pure probe of the **current seed only**. Reports pending, held, unread or sent input. Parked drafts, a queued remote and released refusals alone are clean | boolean |
+| `pendingInputScope()` | read the current seed, parked seed handles, affected IDs, a fresh choice token and optional active receipt | `{ seed, parkedSeeds, ids, token, seq?, requestId? }` |
+| `resolveConflictWithServerBlocksV2(blocks, { discardIds, token })` | accept only the reviewed IDs through the click, then reproject and flush survivors | boolean |
+| `recoverySnapshot({ seed }?)` | the live document or a parked draft by handle. Unknown handles return null | `{ mode: "rich"\|"markdown", blocks?, raw_input?, raw_source?, raw_editor_document?, serialization_error? }` |
 | `focusBlock(id)` | place the caret in the top-level block `id`; an id not yet in the run is retried on the next external apply within 5s | `true` when placed |
 | `selectBlock(id)` | select the top-level image or object block `id` as a click on its card does (1.12.0); text typed onto a selected card on a `block-cards` canvas is dropped, Backspace/Delete still remove it | `true` when selected |
 | `refreshWikilinks()` | ask `wikilinkResolve` again for every document link, after a rename or a delete (1.17.0) | nothing |
@@ -388,10 +402,34 @@ on `applyServerBlocks` echoes to advance its baseline.
 | `sourceMode` (getter) | whether the Markdown source textarea owns input (1.20.0) | boolean |
 
 Unread DOM typing: when a keystroke and a focus change fall in one task,
-ProseMirror's blur leaves the DOM change unread for 20 ms. `flushPendingChanges`,
-`hasPendingChanges` and `applyServerBlocks` read it first (1.15.0), so a flush
+ProseMirror's blur can leave the DOM change unread for 20 ms. `flushPendingChanges`
+and `applyServerBlocks` capture it first, so a flush
 saves it and a server apply cannot overwrite it. Hosts no longer reach into
 `view.domObserver`.
+
+### Pending input (1.25.0)
+
+Each assignment to `blocks` after mount starts a fresh seed, including when
+IDs repeat. Bind the seed to a single destination. Drain and await saves or
+capture recovery under the old destination before reassigning or unmounting.
+Undrained input is parked on the element. Keep the old seed handle to read it.
+Use `applyServerBlocks` for updates within that session. Halt uses plain apply.
+
+At review, record the destination, source, revision and IDs from the refused
+ops or the scope. Show which IDs will be discarded, including later edits to
+them through the click. At click recheck authority, capture input, then take
+the token from a fresh scope. Use V2 on the chosen canvas and ordinary apply
+elsewhere. Empty or missing IDs, a stale or missing token, unresolved saves
+and failed preparation return false. Renew review on changed authority.
+Keep mine rekeys the refused head once at the reviewed revision.
+
+Flush delivers committed net edits. Coalescing, true revert, explicit discard
+or confirmed recovery transfer ends the obligation. Flush before a planned
+lock. Revocation closes dispatch immediately, retains work and accepts matching
+receipts. Re-enabling automatically flushes. A released refusal remains
+recoverable and blocks replacement until retry or choice. A host owns that
+warning. `bp-flush-node` projects captured values only. It never sends a batch.
+The probe compares unread text without draining observers or touching focus.
 
 ### Markdown export (1.23.0)
 
@@ -499,6 +537,8 @@ less than 500 ms apart group into one undo step, as typing does. Such a host usu
 | `insertBlock(type, { level }?)` | any type the canvas's slash menu offers here (narrowed to the field's vocabulary). Inserts after the caret's block, an empty paragraph is replaced; a declared object block opens its fields first, a type the host builds on the server emits `bp-server-insert` |
 | `undo()` / `redo()` | one step of the canvas's own history, as Mod+Z / Shift+Mod+Z in it (1.10.0). For a host that keeps one undo across its form and this canvas, with `bp-canvas-history` |
 | `insertInline(type)` | a declared inline object (the field's `blocks.inline`), at the caret, as the slash pick does: its field editor opens first (the popover, or the host's `editBlockObject`) and its answer puts the object in; a cancel inserts nothing. `true` when the editor opened. Only inside text the field writes in (not a code block) |
+| `run("moveBlock", { from, to })` | Move a top-level block between zero-based indices. The destination is its final index. |
+| `run("table", { action })` | In a single cell, append or remove the last row or column with `addRow`, `removeRow`, `addCol` or `removeCol`. Keeps at least one body row and column. |
 | `run(command, args?)` | the same, by name: `toggleMark` `{ mark, href? }`, `setBlockStyle` `{ style }`, `toggleList` `{ kind }`, `insertBlock` `{ type, attrs? }`, `insertInline` `{ type }`, `undo`, `redo`. An unknown command is `false` |
 | `can(command, args?)` | whether `run(command, args)` would apply now, without applying it. `false` for what the field's vocabulary forbids (its veto would drop the edit) |
 | `state()` | the active state, below |
@@ -576,90 +616,385 @@ longer lists it. When an edit moves or drops a range the canvas fires
 
 ### Recipe: an HTTP host
 
-A host outside Phoenix (barkpark-studio, any SPA) saves the canvas over HTTP with
-the events and methods above. It adds no surface, so the contract version is
-unchanged. The canvas emits ops in the server's DocPatchOp shape (`{ op:
-"patch-block", id, patch }` …), and two routes take them as they are:
+Use this recipe for documents and block-editor fields. The canvas API is
+unchanged. Paper and session writes have separate routes.
 
-| Route | Body | Success |
+| POST to `opsUrl` plus | Body | Response |
 |---|---|---|
-| `POST <scope>/v1/data/doc/:ds/:type/:id/ops` | `{ ops, ifRev }` | `{ result: { results, rev } }` |
-| `POST <scope>/v1/data/doc/:ds/:type/:id/fields/:field/ops` | `{ ops, ifRev }` | `{ result: { field, blocks, rev } }` |
+| `/open` | `{}` | `result.next` just before the first save |
+| (nothing) | `{ requestId, save: { ifRev, ops } }` | A decision in `result` or `error.details` |
+| `/settle` | `{ requestId }` | The decision, retiring an undelivered write |
+| `/close` | `{ requestId }` | 204 for the last unused ID |
 
-Both need a write token and `ifRev` (the document's `_rev`). Both apply the batch
-whole or not at all. A stale `ifRev` answers `412 precondition_failed` with
-`error.details.actual`, the current rev. The server compares `ifRev` under a
-per-document lock held until the batch commits, so of two batches fenced on the
-same rev one lands and the other gets that 412, never a 422. Read the starting `blocks` and `_rev`
-with `GET <scope>/v1/data/doc/:ds/:type/:id?perspective=raw`; a document's blocks
-are `result.blocks`, a field's are `result[field]`. Seed `canvas.blocks` from
-that read and nothing else: a non-paper document's blocks are projected from its
-fields (ids such as `synth-body-p-3`), and an op naming any other id answers
-`422 invalid_op`.
+Use the bare document URL `<scope>/v1/data/doc/:ds/:type/:id` as `readUrl`.
+Append `/ops` or `/fields/:field/ops` for `opsUrl`. Pass
+`readBlocks: doc => doc.blocks` or `readBlocks: doc => doc[field]`.
+Supply read/write credentials for one caller. Omit `Idempotency-Key`.
+Never fall back to legacy ops. Await connection before mounting a new
+canvas. If loading fails, keep editing disabled and offer to reconnect.
+Outside a browser supply absolute URLs and `onError`.
 
-The host turns on `acknowledgedSaves`, so one batch is in flight at a time and
-edits made meanwhile wait. The answer's `rev` becomes the next `ifRev`. On a 412
-the batch is still in flight, so the host resends it as is, fenced on
-`details.actual`. Block ops are id-keyed, so the author's blocks land on the
-other writer's state, and everything else that writer did is kept.
+Each canvas owns one slot. Freeze the batch before opening it. Only a
+matching decision supplies the next ID. A lost response, timeout or bare
+412 leaves the write pending. **Check save** sends only its ID. A committed
+write needs a fresh draft echo before acknowledgement, even for a no-op.
+A retired write cannot arrive later. **Retry save** checks a fresh draft
+and recomputes the author's current changes, including corrections made
+while waiting. Direct stale or retired writes share three automatic retries,
+each with a fresh ID and a checked revision. Never use `details.actual`
+alone. The same uncached draft read supplies both blocks and revision
+before mounting, after a decision and when reviewing conflicts.
 
-An HTTP answer is not an echo, and the canvas waits for one: a batch
-acknowledged without an echo stays on its awaiting list, and later
-`applyServerBlocks` snapshots queue behind it. So after each save, while the
-batch is still in flight, the host reads the document and hands its blocks back
-as the canvas's own echo, correlated by request id. That closes the save and
-brings in any other writer's blocks without touching the author's edit. Then it
-acknowledges. If that read fails the save still stands: `result.rev` is the
-fence. Any other refusal discards the batch. The edit stays on screen and goes
-out with the next batch.
+A custom `onError` must show the paused state and offer only the actions
+on the latest error. `checkSave()` checks the same request after access
+returns. `retryRead()` repeats only the failed read. `retrySave()` requires
+an explicit click after any `retryAt` time. Show `serverBlocks` and
+`ids` for review before `useServerVersion(selectedIds)`. Include the
+refused target and review split children too. Unselected edits survive.
+`exportDraft()` returns the current recovery snapshot. If the receipt
+expired during recovery or the ID mismatched, export, reload and compare
+before reapplying wanted edits.
+
+Keep caller, destination and field selector fixed for the connection.
+Pass `isCurrent` to guard changes of session or destination outside the
+canvas. Drain before switching. The returned disconnect function flushes
+and returns false while edits or recovery remain. Keep that canvas and
+connection alive and retry disconnect when clean. On page exit without
+an ID, edits remain unsaved. Only display Saved after acknowledgement
+and a clean pending probe.
 
 <!-- http-host:begin -->
 ```js
-function connectCanvasOverHttp(canvas, { opsUrl, readUrl, readBlocks, rev, headers = {}, onError = () => {} }) {
-  let ifRev = rev;
-  let requests = 0;
-  canvas.acknowledgedSaves = true;
-  const send = (url, init = {}) =>
-    fetch(url, { credentials: "same-origin", ...init, headers: { "content-type": "application/json", ...headers } });
-  const post = (ops) => send(opsUrl, { method: "POST", body: JSON.stringify({ ops, ifRev }) });
-  const read = async () => {
-    const res = await send(readUrl).catch(() => null);
-    return res && res.ok ? (await res.json()).result : null;
-  };
+async function connectCanvasOverHttp(canvas, {
+  opsUrl, readUrl, readBlocks, headers = {}, onError,
+  timeoutMs = 15000, isCurrent = () => true,
+}) {
+  const draftUrl = new URL(readUrl, globalThis.document?.baseURI);
+  draftUrl.searchParams.set("perspective", "drafts");
+  const path = String(opsUrl);
+  const auth = { "content-type": "application/json", ...headers };
+  const { seed } = canvas.pendingInputScope();
+  let connected = true, exiting = false;
+  let next = null;
+  let active = null;
+  let controls;
+  const sameSeed = () => connected && isCurrent() && canvas.pendingInputScope().seed === seed;
+  const here = () => sameSeed() && canvas.isConnected !== false;
+  const send = (url, init) => fetch(url, { credentials: "same-origin", headers: auth, ...init });
+  const post = (suffix, body, options) =>
+    send(path + suffix, { method: "POST", body: JSON.stringify(body), ...options });
+  const validId = id => typeof id === "string" &&
+    /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(id);
 
-  const onOps = async (event) => {
-    const { ops, seq } = event.detail;
-    const requestId = `http-${++requests}`;
-    canvas.identifyOpsRequest(seq, requestId);
+  // A timeout ends the wait. The write itself may still return a decision.
+  function bounded(work) {
+    let timer;
+    const limit = new Promise(resolve => { timer = setTimeout(() => resolve(null), timeoutMs); });
+    return Promise.race([work, limit]).finally(() => clearTimeout(timer));
+  }
+  async function request(start, current) {
     try {
-      let res = await post(ops);
-      for (let tries = 0; res.status === 412 && tries < 3; tries++) {
-        ifRev = (await res.json()).error.details.actual; // another writer moved it: fence on their rev
-        res = await post(ops); // still in flight, so resend the same batch
+      const response = await start();
+      if (!current()) return null;
+      const body = await response.json().catch(() => null);
+      return current() ? { response, body } : null;
+    } catch {
+      return null;
+    }
+  }
+  async function read(current) {
+    const reply = await bounded(request(() => send(draftUrl, { cache: "no-store" }), current));
+    if (!current() || !reply?.response.ok) return null;
+    try {
+      const doc = reply.body.result;
+      const target = decodeURIComponent(draftUrl.pathname.split("/").at(-1));
+      if (doc._id != null && doc._id !== target && doc._id !== "drafts." + target) return null;
+      const value = readBlocks(doc);
+      const blocks = Array.isArray(value) ? value : value?.blocks;
+      if (typeof doc._rev !== "string" || !doc._rev || !Array.isArray(blocks) ||
+          blocks.some(b => typeof b?.id !== "string" || !b.id || typeof b.type !== "string" || !b.type) ||
+          new Set(blocks.map(b => b.id)).size !== blocks.length) return null;
+      return { blocks, rev: doc._rev, source: doc._id };
+    } catch {
+      return null;
+    }
+  }
+
+  const beforeLoad = canvas.blocks;
+  const loading = () => sameSeed() && !canvas.isConnected && canvas.blocks === beforeLoad;
+  let latest = await read(loading);
+  let checkNext = false;
+  if (!loading()) throw new Error("Canvas changed while loading");
+  if (!latest) throw new Error("Could not load the document");
+  canvas.acknowledgedSaves = true;
+  canvas.blocks = latest.blocks;
+
+  function show(error) {
+    controls?.remove();
+    if (onError) return onError(error);
+    controls = document.createElement("div");
+    controls.setAttribute("role", "alert");
+    controls.textContent = error.message;
+    const button = (label, action) => {
+      if (!action) return;
+      const el = document.createElement("button");
+      el.type = "button";
+      el.textContent = label;
+      el.onclick = () => action();
+      controls.append(el);
+    };
+    button("Check save", error.checkSave);
+    button("Retry read", error.retryRead);
+    button("Retry save", error.retrySave);
+    if (error.useServerVersion) {
+      const review = document.createElement("pre");
+      review.textContent = JSON.stringify(error.serverBlocks, null, 2);
+      controls.append(review);
+      const choices = error.ids.map(id => {
+        const label = document.createElement("label");
+        const box = document.createElement("input");
+        box.type = "checkbox";
+        label.append(box, id);
+        controls.append(label);
+        return box;
+      });
+      button("Use server version", () => error.useServerVersion(error.ids.filter((_, i) => choices[i].checked)));
+    }
+    button("Export draft", () => {
+      const link = document.createElement("a");
+      link.href = URL.createObjectURL(new Blob([JSON.stringify(error.exportDraft())], { type: "application/json" }));
+      link.download = "draft.json";
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+    });
+    canvas.after(controls);
+  }
+
+  function onOps({ detail: { seq, ops, conflictBlocks } }) {
+    if (!here() || canvas.pendingInputScope().seq !== seq || active?.seq === seq) return;
+    const frozen = structuredClone(ops);
+    const batch = active = { seq };
+    let id = null, retries = 0, step = 0, refused = false;
+    const current = () => {
+      const scope = canvas.pendingInputScope();
+      return here() && active === batch && scope.seq === seq && (scope.requestId ?? null) === id;
+    };
+    // Each prompt is single-use. A double click shares the same operation.
+    function pause(code, message, actions = {}, data = {}) {
+      const ticket = ++step;
+      let pending;
+      const error = Object.assign(new Error(message), data, {
+        code, exportDraft: () => canvas.recoverySnapshot({ seed }),
+      });
+      for (const [name, action] of Object.entries(actions)) {
+        error[name] = (...args) => {
+          if (pending) return pending;
+          if (!current() || step !== ticket || Date.now() < data.retryAt) return;
+          step++;
+          controls?.remove();
+          return pending = Promise.resolve(action(...args));
+        };
       }
-      if (!res.ok) throw new Error(`ops refused: ${res.status}`);
-      ifRev = (await res.json()).result.rev;
-    } catch (error) {
-      canvas.discardInflightOps(seq); // the edit stays on screen and goes out with the next batch
-      onError(error);
-      return;
+      return show(error);
     }
-    // The saved document is the canvas's own echo. Read it before acknowledging,
-    // so no newer edit can race the read.
-    const doc = await read();
-    if (doc) {
-      ifRev = doc._rev;
-      canvas.applyServerBlocks(readBlocks(doc), { mode: "own", requestId });
+    function refuse() {
+      if (!refused) canvas.acknowledgeOps(seq, false);
+      refused = true;
     }
-    canvas.acknowledgeOps(seq, true);
+    async function refresh(then, committed = false, retry = then) {
+      const ticket = ++step;
+      const valid = () => current() && ticket === step;
+      const doc = await read(valid);
+      if (!valid()) return;
+      if (!doc) return pause(committed ? "echo_unavailable" : "read_unavailable",
+        committed ? "Saved, but refresh failed. Later edits are waiting." : "Cannot read the draft. Saving paused.",
+        { retryRead: () => refresh(retry, committed) });
+      return then(doc);
+    }
+
+    function review(doc, code = "conflict", message = "Conflicting edits. Your draft is unsaved.") {
+      refuse();
+      const ids = canvas.pendingInputScope().ids;
+      function useServerVersion(selected) {
+        canvas.flushPendingChanges();
+        const { token } = canvas.pendingInputScope();
+        if (!Array.isArray(selected) || !selected.length || selected.some(key => !ids.includes(key))) return review(doc);
+        const discardIds = [...selected];
+        return refresh(fresh => {
+          if (fresh.rev !== doc.rev || fresh.source !== doc.source ||
+              JSON.stringify(fresh.blocks) !== JSON.stringify(doc.blocks)) return review(fresh);
+          // Resolution may synchronously emit surviving edits.
+          latest = fresh;
+          checkNext = true;
+          if (!canvas.resolveConflictWithServerBlocksV2(fresh.blocks, { discardIds, token })) return review(fresh);
+          if (active === batch) active = null;
+          if (here()) canvas.flushPendingChanges();
+        }, false, fresh => review(fresh));
+      }
+      return pause(code, message, { useServerVersion, ...(code === "conflict" ? {} : { retrySave }) },
+        { ids: [...ids], rev: doc.rev, serverBlocks: structuredClone(doc.blocks) });
+    }
+
+    function retrySave() {
+      return withSlot(() => refresh(doc => {
+        if (canvas.rebaseSafe(seq, doc.blocks) !== true) return review(doc);
+        latest = doc;
+        checkNext = true;
+        // Both calls can emit synchronously. A false return can also mean
+        // held input. Only bp-noop proves the new diff was empty.
+        let reverted = false;
+        const noop = () => { reverted = true; };
+        canvas.addEventListener("bp-noop", noop);
+        try {
+          if (!canvas.discardInflightOps(seq) || !here() || active !== batch) return;
+          active = null;
+          if (canvas.resendPendingOps() || !reverted || canvas.hasPendingChanges()) return;
+          const { ids, token } = canvas.pendingInputScope();
+          if (ids.length) canvas.resolveConflictWithServerBlocksV2(doc.blocks, { discardIds: ids, token });
+          else canvas.applyServerBlocks(doc.blocks);
+        } finally {
+          canvas.removeEventListener("bp-noop", noop);
+        }
+      }));
+    }
+    async function withSlot(run) {
+      if (next) return run();
+      if (exiting) {
+        refuse();
+        return pause("unsaved", "Your edits are unsaved. Retry when you return.", { retrySave });
+      }
+      const ticket = ++step;
+      const valid = () => current() && ticket === step;
+      const reply = await bounded(request(() => post("/open", {}), valid));
+      if (!valid()) return;
+      const slot = reply?.body?.result?.next;
+      if (reply?.response.status === 200 && validId(slot)) {
+        next = slot;
+        return run();
+      }
+      refuse();
+      const status = reply?.response.status;
+      const wait = status === 429 ? Number(reply.response.headers?.get("Retry-After")) || 60 : 0;
+      return pause("open_failed", wait ? `Save limit reached. Retry in ${wait} seconds.` :
+        status === 403 ? "Read and write access required. Your edits are here." : "Could not start saving. Your edits are here.",
+        { retrySave }, { retryAt: Date.now() + wait * 1000 });
+    }
+
+    function write() {
+      if (!current() || !canvas.identifyOpsRequest(seq, next, id)) return;
+      id = next;
+      next = null;
+      const requestId = id;
+      const started = Date.now();
+      let decided = false, uncertain = false;
+      const waiting = () => !decided && current() && id === requestId;
+      function checkSave() {
+        return attempt(true);
+      }
+      function unconfirmed(status) {
+        uncertain = true;
+        const access = [401, 403, 404].includes(status) ? " Restore access with the same account or token." : "";
+        return pause("save_unconfirmed", "Save unconfirmed. Your edits are here." + access, { checkSave });
+      }
+      function decide(reply, checking, late = false) {
+        const status = reply?.response.status;
+        const error = reply?.body?.error;
+        const receipt = status === 200 ? reply.body?.result : error?.details;
+        const direct = !checking && !uncertain && Date.now() - started < 86400000;
+        if ((status === 409 && error?.code === "request_mismatch") || (status === 410 && !direct)) {
+          decided = true;
+          return pause("compare", "Save history unavailable. Export your draft and reload to compare.");
+        }
+        if (status === 410 && direct) {
+          decided = true;
+          refuse();
+          return pause("expired", "Save expired. Retry to check your edits.", { retrySave });
+        }
+        const matched = receipt?.requestId === id && validId(receipt.next) && receipt.next !== id;
+        const committed = matched && status === 200 && receipt.outcome === "committed" &&
+          typeof receipt.rev === "string" && receipt.rev && typeof receipt.no_op === "boolean";
+        const refusal = { 409: "request_retired", 412: "precondition_failed", 422: "invalid_op" };
+        const retired = matched && receipt.outcome === "retired" &&
+          (checking ? status === 200 : refusal[status] && error?.code === refusal[status]);
+        if (!committed && !retired) return late ? undefined : unconfirmed(status);
+        decided = true;
+        controls?.remove();
+        next = receipt.next;
+        if (committed) return refresh(doc => {
+          latest = doc;
+          canvas.applyServerBlocks(doc.blocks, { mode: "own", requestId });
+          if (!current()) return;
+          active = null;
+          checkNext = true;
+          canvas.acknowledgeOps(seq, true);
+          if (here() && !active && !canvas.hasPendingChanges()) checkNext = false;
+        }, true);
+        if (direct && (status === 412 || status === 409)) {
+          return refresh(doc => {
+            if (canvas.rebaseSafe(seq, doc.blocks) !== true) return review(doc);
+            if (retries++ >= 3) return review(doc, "retry_limit", "The document keeps changing. Saving paused.");
+            latest = doc;
+            return write();
+          });
+        }
+        refuse();
+        return refresh(doc => review(doc, "refused", status === 422 ?
+          "Save refused. Correct your draft and retry." : "The write did not commit. Retry to save your current edits."));
+      }
+
+      async function attempt(checking) {
+        const ticket = ++step;
+        const start = checking ? () => post("/settle", { requestId }) :
+          () => post("", { requestId, save: { ifRev: latest.rev, ops: frozen } }, { keepalive: exiting });
+        const work = request(start, waiting);
+        const reply = await bounded(work);
+        if (!waiting() || step !== ticket) return;
+        if (!reply) {
+          // Only a matching decision can win after a timeout. A late failure
+          // must not replace a newer prompt or interrupt a settlement read.
+          work.then(late => { if (waiting()) return decide(late, checking, true); });
+        }
+        return decide(reply, checking);
+      }
+      return attempt(false);
+    }
+
+    if ((conflictBlocks && canvas.rebaseSafe(seq, conflictBlocks) !== true) ||
+        (checkNext && canvas.rebaseSafe(seq, latest.blocks) !== true)) return review(latest);
+    return withSlot(write);
+  }
+
+  function drain() {
+    if (!here()) return false;
+    canvas.flushPendingChanges();
+    if (!here() || active || canvas.hasPendingChanges()) return false;
+    if (next) {
+      const requestId = next;
+      next = null;
+      post("/close", { requestId }, { keepalive: exiting }).catch(() => {});
+    }
+    return true;
+  }
+  const hide = () => {
+    exiting = true;
+    try { drain(); } finally { exiting = false; }
   };
   canvas.addEventListener("bp-canvas-ops", onOps);
-  return () => canvas.removeEventListener("bp-canvas-ops", onOps);
+  globalThis.window?.addEventListener("pagehide", hide);
+  return () => {
+    if (!drain()) return false;
+    connected = false;
+    controls?.remove();
+    canvas.removeEventListener("bp-canvas-ops", onOps);
+    globalThis.window?.removeEventListener("pagehide", hide);
+    return true;
+  };
 }
 ```
 <!-- http-host:end -->
 
-`src/__canvas_http_host.test.mjs` runs this block against the real canvas.
+`src/__canvas_http_host.test.mjs` and `src/__canvas_http_settlement.test.mjs`
+run this block against the mounted canvas.
 
 ### DOM a host may read
 
@@ -724,7 +1059,7 @@ Both element classes carry three statics:
 
 | Static | Value |
 |---|---|
-| `CONTRACT_VERSION` | this document's version, `"1.23.0"`. `<bp-paper-editor>` had it before 1.21.0 |
+| `CONTRACT_VERSION` | this document's version, `"1.26.0"`. `<bp-paper-editor>` had it before 1.21.0 |
 | `EDITOR_VERSION` | since 1.21.0: the npm package version, `package.json`'s `version` (today `"0.1.0-alpha.2"`). It is not bumped per contract release |
 | `BUILD_SHA` | since 1.21.0: 12 hex of the sha-256 over esbuild's version and every input file of the bundle. The same source builds the same bytes and sha; a change to a test leaves it alone. Build options are not hashed: `npm run build` and `npm run build:dev` give the same sha and different bytes. `null` where `src/contract.js` runs unbuilt (plain Node, `dist/contract.js`) |
 
@@ -802,7 +1137,7 @@ element classes).
 | Kind | On | Names |
 |---|---|---|
 | static | both | `BUILD_SHA`, `CONTRACT_VERSION`, `EDITOR_VERSION` |
-| member | canvas | `acknowledgedSaves`, `acknowledgeOps`, `applyServerBlocks`, `applyServerBlocksIfIdle`, `blocks`, `can`, `captureResumeFocus`, `commentRanges`, `commentsInSelection`, `discardInflightOps`, `editBlockObject`, `findClear`, `findNext`, `findPrev`, `findSet`, `findState`, `flushKeepsSource`, `flushPendingChanges`, `focusBlock`, `focusFirstBodyBlock`, `focusSelection`, `hasPendingChanges`, `identifyOpsRequest`, `insertBlock`, `insertInline`, `linkPreviewSource`, `liveRemote`, `localEditsRebaseSafe`, `mediaPicker`, `mediaUploader`, `rebaseSafe`, `recoverySnapshot`, `redo`, `refreshWikilinks`, `replaceAll`, `replaceCurrent`, `resendPendingOps`, `resolveConflictWithServerBlocks`, `restoreResumeFocus`, `run`, `selectBlock`, `setBlockStyle`, `setCommentRanges`, `setRemoteSelections`, `sourceMode`, `state`, `tagSource`, `toMarkdown`, `toggleList`, `toggleMark`, `toggleSourceMode`, `undo`, `wikilinkResolve`, `wikilinkSource` |
+| member | canvas | `acknowledgedSaves`, `acknowledgeOps`, `applyServerBlocks`, `applyServerBlocksIfIdle`, `blocks`, `can`, `captureResumeFocus`, `commentRanges`, `commentsInSelection`, `discardInflightOps`, `editBlockObject`, `findClear`, `findNext`, `findPrev`, `findSet`, `findState`, `flushKeepsSource`, `flushPendingChanges`, `focusBlock`, `focusFirstBodyBlock`, `focusSelection`, `hasPendingChanges`, `identifyOpsRequest`, `insertBlock`, `insertInline`, `linkPreviewSource`, `liveRemote`, `localEditsRebaseSafe`, `mediaPicker`, `mediaUploader`, `pendingInputScope`, `rebaseSafe`, `recoverySnapshot`, `redo`, `refreshWikilinks`, `replaceAll`, `replaceCurrent`, `resendPendingOps`, `resolveConflictWithServerBlocks`, `resolveConflictWithServerBlocksV2`, `restoreResumeFocus`, `run`, `selectBlock`, `setBlockStyle`, `setCommentRanges`, `setRemoteSelections`, `sourceMode`, `state`, `tagSource`, `toMarkdown`, `toggleList`, `toggleMark`, `toggleSourceMode`, `undo`, `wikilinkResolve`, `wikilinkSource` |
 | tag | canvas | `bp-paper-canvas` |
 | tag | editor | `bp-paper-editor` |
 | tag | picker | `bp-media-picker`, `bp-reference-picker` |
@@ -810,11 +1145,11 @@ element classes).
 | attribute | picker | `chrome`, `data-strings`, `data-token`, `dataset`, `ref-type`, `scope-prefix`, `value` |
 | member | mermaid | `runMermaid` |
 | member | editor | `applyTableProjection`, `block`, `flushPendingChanges`, `focusSelection`, `hasPendingChanges`, `resolveConflictWithServerBlock`, `tableMutationResult`, `tagSource`, `trackTableMutation`, `waitForTableSettlement`, `wikilinkSource` |
-| attribute | canvas | `block-cards`, `data-constraints`, `data-dataset`, `data-field-caps`, `data-locked-tail`, `data-media-strings`, `data-picker-browse`, `data-reference-strings`, `data-scope-prefix`, `data-token`, `data-vocabulary`, `editable`, `format-bubble`, `mention-trigger` |
+| attribute | canvas | `block-cards`, `data-constraints`, `data-dataset`, `data-field-caps`, `data-locked-tail`, `data-media-strings`, `data-picker-browse`, `data-reference-strings`, `data-scope-prefix`, `data-token`, `data-vocabulary`, `editable`, `format-bubble`, `mention-trigger`, `slash-menu` |
 | attribute | editor | `data-block`, `data-editor-mode`, `editable` |
-| ancestor attribute | canvas | `data-bp-theme`, `data-expected-fields`, `data-field-name`, `data-paper-container-kind`, `data-paper-doc-key`, `data-paper-masters`, `data-paper-palette`, `data-server-insert`, `data-strings`, `data-theme` |
+| ancestor attribute | canvas | `data-bp-theme`, `data-expected-fields`, `data-field-name`, `data-paper-container-kind`, `data-paper-doc-key`, `data-paper-masters`, `data-paper-packs`, `data-paper-palette`, `data-server-insert`, `data-strings`, `data-theme` |
 | DOM attribute | canvas | `alias`, `data-bp-fleet-body`, `data-bp-fleet-id`, `data-bp-id`, `data-bp-role`, `data-comment-id`, `data-media-picker`, `data-missing`, `data-mount-failed`, `data-wikilink`, `docid`, `target` |
-| event | canvas | `bp-canvas-comment-click`, `bp-canvas-comment-ranges`, `bp-canvas-history`, `bp-canvas-link-request`, `bp-canvas-mount-failed`, `bp-canvas-node-failed`, `bp-canvas-open-link`, `bp-canvas-ops`, `bp-canvas-remote-held`, `bp-canvas-selection`, `bp-canvas-wikilink-click`, `bp-master-insert`, `bp-noop`, `bp-ready`, `bp-save-master`, `bp-selection-change`, `bp-server-insert` |
+| event | canvas | `bp-canvas-comment-click`, `bp-canvas-comment-ranges`, `bp-canvas-history`, `bp-canvas-link-request`, `bp-canvas-mount-failed`, `bp-canvas-node-failed`, `bp-canvas-open-link`, `bp-canvas-ops`, `bp-canvas-remote-held`, `bp-canvas-selection`, `bp-canvas-slash-menu`, `bp-canvas-wikilink-click`, `bp-error`, `bp-master-insert`, `bp-noop`, `bp-ready`, `bp-save-master`, `bp-selection-change`, `bp-server-insert` |
 | event | editor | `bp-error`, `bp-local-change`, `bp-noop`, `bp-op`, `bp-ready`, `bp-slash-insert` |
 | inbound event | canvas | `bp-change`, `bp-fleet-paint` |
 | global | window | `BarkparkPaperMermaid`, `BP_PAPER_EDITOR_NO_INJECT` |
@@ -831,7 +1166,7 @@ section.
 
 | Host | Members and statics | Attributes | Events | Other |
 |---|---|---|---|---|
-| Studio (`bp-paper-editor-hooks.js`, `paper_editor.ex`, `field_inputs.ex`, `root.html.heex`) | canvas: `blocks`, `acknowledgedSaves`, `mediaUploader`, `wikilinkSource`, `tagSource`, `acknowledgeOps`, `identifyOpsRequest`, `discardInflightOps(seq, {reason})`, `resolveConflictWithServerBlocks`, `hasPendingChanges`, `rebaseSafe`, `localEditsRebaseSafe`, `captureResumeFocus`, `restoreResumeFocus`, `applyServerBlocks`, `focusBlock`, `setRemoteSelections`, `recoverySnapshot`, `flushPendingChanges`; editor: `block`, `flushPendingChanges`, `hasPendingChanges`, `resolveConflictWithServerBlock`, `applyTableProjection`, `trackTableMutation`, `tableMutationResult`, `waitForTableSettlement`, `wikilinkSource`, `tagSource` | canvas: `data-dataset`, `data-token`, `data-scope-prefix`, `data-picker-browse`, `data-media-strings`, `data-reference-strings`, `data-locked-tail`, `data-constraints`, `data-vocabulary`; ancestors: `data-server-insert`, `data-strings`, `data-paper-container-kind`, `data-paper-doc-key`, `data-expected-fields`, `data-paper-masters`, `data-field-name`, `data-theme`, `data-bp-theme`; editor: `data-block`, `data-editor-mode` | listens: `bp-op`, `bp-local-change`, `bp-noop`, `bp-canvas-ops`, `bp-slash-insert`, `bp-save-master`, `bp-master-insert`, `bp-server-insert`, `bp-canvas-selection`, `bp-canvas-open-link`, `bp-ready`, `bp-error`; dispatches `bp-fleet-paint` | `.bp-paper-editor`, `.bp-paper-edit-field`; `BP_PAPER_EDITOR_NO_INJECT`, `BarkparkPaperMermaid`; upstream tokens |
+| Studio (`bp-paper-editor-hooks.js`, `paper_editor.ex`, `field_inputs.ex`, `root.html.heex`) | canvas: `blocks`, `acknowledgedSaves`, `mediaUploader`, `wikilinkSource`, `tagSource`, `acknowledgeOps`, `identifyOpsRequest`, `discardInflightOps(seq, {reason})`, `resolveConflictWithServerBlocks`, `resolveConflictWithServerBlocksV2`, `pendingInputScope`, `hasPendingChanges`, `rebaseSafe`, `localEditsRebaseSafe`, `captureResumeFocus`, `restoreResumeFocus`, `applyServerBlocks`, `focusBlock`, `setRemoteSelections`, `recoverySnapshot`, `flushPendingChanges`; editor: `block`, `flushPendingChanges`, `hasPendingChanges`, `resolveConflictWithServerBlock`, `applyTableProjection`, `trackTableMutation`, `tableMutationResult`, `waitForTableSettlement`, `wikilinkSource`, `tagSource` | canvas: `data-dataset`, `data-token`, `data-scope-prefix`, `data-picker-browse`, `data-media-strings`, `data-reference-strings`, `data-locked-tail`, `data-constraints`, `data-vocabulary`; ancestors: `data-server-insert`, `data-strings`, `data-paper-container-kind`, `data-paper-doc-key`, `data-expected-fields`, `data-paper-masters`, `data-field-name`, `data-theme`, `data-bp-theme`; editor: `data-block`, `data-editor-mode` | listens: `bp-op`, `bp-local-change`, `bp-noop`, `bp-canvas-ops`, `bp-slash-insert`, `bp-save-master`, `bp-master-insert`, `bp-server-insert`, `bp-canvas-selection`, `bp-canvas-open-link`, `bp-ready`, `bp-error`; dispatches `bp-fleet-paint` | `.bp-paper-editor`, `.bp-paper-edit-field`; `BP_PAPER_EDITOR_NO_INJECT`, `BarkparkPaperMermaid`; upstream tokens |
 | Reader edit mode (`bulldocs.html.heex`, `bulldocs_live.ex`) | as Studio (same hooks) | as Studio, plus `data-paper-palette` on `<main>` | as Studio | its own `BarkparkPaperMermaid`; `--tok-reading-font`, `--dur-1` |
 | web/ | editor: `block` | editor: `editable="false"`; `data-theme`, `data-bp-theme` | — | the self-inject path; `--dur-1`, `--font-mono` |
 | Barkdown | canvas: `blocks`, `acknowledgedSaves`, `acknowledgeOps`, `applyServerBlocks`, `applyServerBlocksIfIdle`, `discardInflightOps`, `resendPendingOps`, `resolveConflictWithServerBlocks`, `hasPendingChanges`, `flushPendingChanges`, `recoverySnapshot`, `findSet`, `findNext`, `findPrev`, `findState`, `findClear`, `replaceCurrent`, `replaceAll`, `wikilinkSource`, `tagSource`, `linkPreviewSource`, `mediaUploader` | `editable`; `data-theme` on the canvas | `bp-canvas-ops`, `bp-canvas-open-link` | `BP_PAPER_EDITOR_NO_INJECT`; 23 upstream `--tok-*` |

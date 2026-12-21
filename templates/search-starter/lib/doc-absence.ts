@@ -6,12 +6,9 @@
  * imports `server-only`, `react`'s `cache` and `next/cache`'s `unstable_cache`.
  * The CI job that runs this suite — `search-starter-smoke.yml` `finder-unit` —
  * is DELIBERATELY dependency-free (node 22's native type-stripping, no
- * `npm ci`), so `get-document.ts` cannot be imported there at all. The template
- * already made this call twice for the same reason: `lib/listings-data.ts`
- * exists because `lib/listings.ts` pulls `server-only` + `next/cache`, and
- * `lib/retry-after.ts` exists because `lib/bp-fetch.ts` does. This is the third
- * instance of the fork's OWN pattern; that it also matches `web/lib/`'s layout
- * is a consequence, not the reason.
+ * `npm ci`), so `get-document.ts` cannot be imported there at all. Same pattern
+ * as `lib/listings-data.ts` (for `lib/listings.ts`) and `lib/retry-after.ts`
+ * (for `lib/bp-fetch.ts`).
  *
  * The one dependency kept is `@barkpark/core`'s `isBarkparkError`, which the
  * test resolves through `lib/__test-stub-hooks.mjs` (the same mechanism that
@@ -22,9 +19,8 @@
  *
  * ── THE RULING ──────────────────────────────────────────────────────────────
  *
- * `js/packages/core/src/docs.ts` encodes a DELIBERATE asymmetry
- * (site-spawner-backlog-core-list-404-swallow, wave-7 D72), and the whole point
- * of this module is to keep the two halves apart:
+ * `js/packages/core/src/docs.ts` encodes a DELIBERATE asymmetry (wave-7 D72),
+ * and the whole point of this module is to keep the two halves apart:
  *
  *   - a PUBLIC type with zero matching documents is a 200 with an empty page —
  *     `.findOne()` RESOLVES `null`, because absence of DATA is a normal state;
@@ -40,23 +36,15 @@
  * module came from the slug-query leg, and from the slug-query leg it means the
  * TYPE, not the document.
  *
- * ── WHAT THIS RETIRES ───────────────────────────────────────────────────────
+ * ── WHY A TYPE 404 IS NOT "ABSENT" ──────────────────────────────────────────
  *
- * `get-document.ts` used to catch every `BarkparkNotFoundError` into
- * `{ doc: null, error: null }` — "absent, and that is fine" — and its comment
- * defended the collapse: *"the slug-query leg THROWS BarkparkNotFoundError
- * (e.g. when the type itself is unknown to the API), so it is caught here — a
- * doc that does not exist must never wear a red failure panel."* The first
- * clause is true and the conclusion does not follow from it: "the type is
- * unknown to the API" is not "the doc does not exist".
- *
- * The consequence was worst exactly where this code ships. `DOC_TYPES` comes
- * from the operator's own config, and `/d/[type]/[slug]/page.tsx` builds
- * `KNOWN_TYPES` from it — so a mistyped schema name is admitted by the route's
- * own guard, reaches this ruling, and renders a clean, confident 404 page.
- * Nothing logged, nothing red; the operator's only signal is that their content
- * "isn't showing up". For a TEMPLATE, whose audience is someone wiring up a new
- * instance for the first time, that is the worst available failure mode.
+ * `DOC_TYPES` comes from the operator's own config, and
+ * `/d/[type]/[slug]/page.tsx` builds `KNOWN_TYPES` from it, so a mistyped
+ * schema name is admitted by the route's own guard and reaches this ruling.
+ * Ruling it absent would render a clean 404 with nothing logged, and the
+ * operator's only signal would be that content "isn't showing up". For a
+ * template, whose user is wiring up a new instance, that is the worst failure
+ * mode.
  *
  * ── THE LAW ─────────────────────────────────────────────────────────────────
  *

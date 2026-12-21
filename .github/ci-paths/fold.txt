@@ -1,0 +1,7 @@
+# fold part of lane-gates.yml: the paths whose change runs the
+# "Fold coverage proof" job (scripts/fold-coverage-proof.sh). New in PR F, so
+# it has no pre-fold list. Wide on purpose: besides the host, its lists and
+# the cron copies, the proof's readers guard reads every script and every
+# .github file for a line that still opens a folded workflow. Seconds of work.
+.github/**
+scripts/**

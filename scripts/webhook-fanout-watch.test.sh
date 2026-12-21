@@ -18,15 +18,8 @@ WATCH="$REPO_ROOT/scripts/webhook-fanout-watch.sh"
 WF="$REPO_ROOT/.github/workflows/shell-harnesses.yml"
 ESCAPE="$REPO_ROOT/scripts/cloud-path-escape-check.sh"
 
-PASS=0
-FAIL=0
-TMP="$(mktemp -d)"
-cleanup() { rm -rf "$TMP"; }
-trap cleanup EXIT
-
-ok()  { PASS=$((PASS + 1)); echo "  ok   $*"; }
-bad() { FAIL=$((FAIL + 1)); echo "  FAIL $*" >&2; }
-section() { echo; echo "── $* ──"; }
+. "$(dirname "${BASH_SOURCE[0]}")/lib/harness.sh"
+harness_tmpdir
 
 # run <fixture-file> [env-assignments…] → sets RC and OUT
 run() {

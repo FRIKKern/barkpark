@@ -101,6 +101,7 @@ describe('the plan schedules browser groups for showroom inputs', () => {
     'design/derive.mjs',
     'design/emit/barkui-states.mjs',
     'design/emit/barkui-surfaces.mjs',
+    'tooling/chrome/no-browser.mjs',
     'js/packages/barkui/check/check.mjs',
     'js/packages/barkui/build/showroom.mjs',
     'js/packages/barkui/base-sheet/barkui.css',

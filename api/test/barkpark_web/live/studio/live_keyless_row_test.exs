@@ -13,6 +13,14 @@ defmodule BarkparkWeb.Studio.LiveKeylessRowTest do
   remote-values push (`takeFocused` sets a focused input still showing the
   old value; an input showing the pushed value takes its number).
   """
+  # Studio saves and autosaves reach these row handlers through LiveView (#37195).
+  # @impacted-by lib/barkpark/content/forms.ex
+  # @impacted-by lib/barkpark_web/live/studio/studio_live/handlers/fields.ex
+  # @impacted-by lib/barkpark_web/live/studio/studio_live/handlers/keyless_row_draw.ex
+  # @impacted-by lib/barkpark_web/live/studio/studio_live/handlers/row_drew.ex
+  # @impacted-by lib/barkpark_web/live/studio/studio_live/posted_rows.ex
+  # @impacted-by lib/barkpark_web/live/studio/studio_live/kept_rows.ex
+  # @impacted-by lib/barkpark_web/live/studio/studio_live/key_once.ex
   use BarkparkWeb.ConnCase, async: false
   import Phoenix.LiveViewTest
   import BarkparkWeb.ObjectRichText
@@ -276,6 +284,22 @@ defmodule BarkparkWeb.Studio.LiveKeylessRowTest do
       # On #30698: ["n1 AX", "n2"], B's r0 gone and the banner cleared.
       assert hd(doc_notes(c)) == "nB", inspect(doc_notes(c))
       assert told?(a)
+    end
+
+    # task-04dde6cc65825a60 (#31256). B only appends: A's form takes B's
+    # tail row, so A's next post does not delete it unseen.
+    test "#{surface} dirty control: B appends a row: the list is not held whole", c do
+      {a, inputs, seen} = live_page(c, @surface, rows(:keyless, "n1", "n2"))
+      dirty(a, &List.update_at(&1, 0, fn r -> Map.put(r, "note", "n1 A") end))
+
+      store(c, rows(:keyless, "n1", "n2") ++ [keyless("n3")])
+      assert eventually(fn -> told?(a) end), "B's frame raised no banner: no test"
+
+      {inputs, seen} = remote_taken(a, inputs, seen, @n0)
+      a_posts(a, Map.put(inputs, @n0, "n1 A"), seen, "n1 AX", @n0)
+
+      # On main: ["n1 AX", "n2"], B's n3 gone and no banner.
+      assert eventually(fn -> doc_notes(c) == ["n1 AX", "n2", "n3"] end), inspect(doc_notes(c))
     end
 
     # The shift starts at B's row in front, though B also changed a row

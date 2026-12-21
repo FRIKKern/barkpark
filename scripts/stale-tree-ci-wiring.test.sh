@@ -45,10 +45,7 @@ command -v python3 >/dev/null || { echo "HARNESS-UNAVAILABLE: python3 missing" >
 python3 -c 'import yaml' 2>/dev/null || { echo "HARNESS-UNAVAILABLE: PyYAML missing" >&2; exit 2; }
 [ -f "$WF" ] || { echo "HARNESS-UNAVAILABLE: $WF not readable" >&2; exit 2; }
 
-pass=0
-fail=0
-ok() { pass=$((pass + 1)); echo "ok   $*"; }
-no() { fail=$((fail + 1)); echo "FAIL $*"; }
+. "$(dirname "${BASH_SOURCE[0]}")/lib/harness.sh"
 
 # The checker. Prints one `WIRING-FAIL: <reason>` line per defect and exits
 # non-zero if it found any. Takes the workflow file so a mutant is judged by
@@ -164,8 +161,8 @@ rc=$?
 if [ "$rc" -eq 0 ]; then
   ok "1) the shipped wiring passes every clause (step group + pull_request guards + concurrency + breaker arm + Decide)"
 else
-  no "1) the shipped wiring is NOT clean:"
-  printf '%s\n' "$out"
+  bad "1) the shipped wiring is NOT clean:"
+  printf '%s\n' "$out" >&2
 fi
 
 # The job must not be a required context. required-checks.json's `protection`
@@ -181,17 +178,16 @@ PY
 then
   ok "2) '$JOB_NAME' is NOT in the required set — a non-required rendered name, like its sibling shape job"
 else
-  no "2) '$JOB_NAME' appears in the required set of .github/required-checks.json"
+  bad "2) '$JOB_NAME' appears in the required set of .github/required-checks.json"
 fi
 
 # ── mutants: the harness has to be shown losing ──────────────────────────────
-TMP="$(mktemp -d -t stale-tree-wiring.XXXXXX)" || { echo "HARNESS-UNAVAILABLE: mktemp" >&2; exit 2; }
-trap 'rm -rf "$TMP"' EXIT
+harness_tmpdir stale-tree-wiring || { echo "HARNESS-UNAVAILABLE: mktemp" >&2; exit 2; }
 
 mutate() { # <name> <python-mutation> <expected substring>
   local label="$1" mut="$2" want="$3"
   local copy="$TMP/mutant.yml"
-  cp "$WF" "$copy"
+  cp "$WF" "$copy" || { bad "$label — could not copy $WF into the scratch dir"; return; }
   python3 - "$copy" <<PY
 import re, sys
 p = sys.argv[1]
@@ -205,10 +201,10 @@ PY
     if [ $? -ne 0 ] && printf '%s' "$mout" | grep -qF "$want"; then
       ok "$label — mutant reds, naming: $(printf '%s' "$mout" | grep -F "$want" | head -1)"
     else
-      no "$label — mutant did NOT red on '$want'; got: $mout"
+      bad "$label — mutant did NOT red on '$want'; got: $mout"
     fi
   else
-    no "$label — the mutation applied no change (the anchor drifted); the case proves nothing"
+    bad "$label — the mutation applied no change (the anchor drifted); the case proves nothing"
   fi
 }
 
@@ -243,6 +239,4 @@ assert s != old, 'anchor drifted'" \
   "workflow-level pull_request.paths:"
 
 echo
-echo "stale-tree CI wiring: $pass passed, $fail failed"
-[ "$fail" -eq 0 ] || exit 1
-exit 0
+harness_finish "stale-tree CI wiring"

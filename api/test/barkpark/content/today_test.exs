@@ -56,6 +56,9 @@ defmodule Barkpark.Content.TodayTest do
     {"only the exact string is a token", "2026-11-20T23:30:00Z", "Europe/Oslo",
      ["$todayx", " $today", "fra $today", "$tomorrow", "$TODAY", "today"],
      ["$todayx", " $today", "fra $today", "$tomorrow", "$TODAY", "today"]},
+    {"array member: of[].initialValue {dato: $today}, Oslo 23:30 UTC on the 20th is the 21st",
+     "2026-11-20T23:30:00Z", "Europe/Oslo", %{"dato" => "$today", "tittel" => "Ny rad"},
+     %{"dato" => "2026-11-21", "tittel" => "Ny rad"}},
     {"a fixed initial value starts as written", "2026-11-20T23:30:00Z", "Europe/Oslo",
      %{"publisert" => "2026-01-01", "tittel" => "Ny sak"},
      %{"publisert" => "2026-01-01", "tittel" => "Ny sak"}}

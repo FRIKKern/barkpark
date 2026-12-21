@@ -16,7 +16,7 @@
 # writer to kill, so every membership test below uses one.
 #
 # §1  fail-safe: which inputs must select ALL
-# §2  narrowing actually happens, and picks the right tests
+# §2  narrowing actually happens, and picks the right tests (§2b-§2d: RULES 3-5)
 # §3  the ALWAYS set: non-empty, derived, and pinned entries exist
 # §4  PAST-DEFECT REPLAY — real merged fixes, replayed through the selector
 # §5  refusals: unknown flags, empty ALWAYS set
@@ -583,6 +583,112 @@ elif [ "$doors_n" -lt $((lib_n / 7)) ]; then
   ok "the door census is $doors_n of $lib_n lib modules (< 15%, so narrowing still buys something)"
 else
   bad "the door census is under 15% of lib" "$doors_n of $lib_n — RULE 4 has eaten the selection"
+fi
+
+echo
+echo "=== §2d  RULE 5 — a test's own @impacted-by marker (the #28450 blind spot)"
+#
+# THE PIN, on the real tree and with no skip: a diff touching only the BPML
+# write wall selects both push-revision tests. Under the rule as it was on
+# 2026-11-23 both lines below fail (a 481-file selection holding neither). If
+# a file here is renamed, these fail rather than skip — move the pin with it.
+bpml_wall="api/lib/barkpark/portable_doc/bpml/write_wall.ex"
+for t in test/barkpark_web/controllers/bulldocs_bpml_push_revision_test.exs \
+         test/barkpark_web/controllers/bulldocs_bpml_push_rev_fence_test.exs; do
+  assert_selects "#28450: a change to only ${bpml_wall#api/} selects $t" "$bpml_wall" "$t"
+done
+assert_selects "#28450: a change to only BpmlView (the push path) selects the push-revision test" \
+  "api/lib/barkpark/content/papers/bpml_view.ex" "test/barkpark_web/controllers/bulldocs_bpml_push_revision_test.exs"
+
+# Replay the whole #37195 diff once. The two changed tests passed, but a
+# Studio save dropped rows with shared keys in five other LiveView files.
+studio_diff="api/lib/barkpark/content/forms.ex
+api/lib/barkpark_web/live/studio/studio_live/handlers/fields.ex
+api/lib/barkpark_web/live/studio/studio_live/handlers/keyless_row_draw.ex
+api/lib/barkpark_web/live/studio/studio_live/handlers/row_drew.ex
+api/lib/barkpark_web/live/studio/studio_live/posted_rows.ex
+api/test/barkpark_web/live/studio/keyless_row_stale_shorter_post_test.exs
+api/test/barkpark_web/live/studio/row_drew_test.exs"
+studio_selection="$(sel "$studio_diff")"
+for name in shared_key_editor_left object_rich_text_row_race live_keyless_row nested_switch_save nested_row_dup_key; do
+  t="test/barkpark_web/live/studio/${name}_test.exs"
+  if grep -qxF -- "$t" <<<"$studio_selection" && ! grep -qxF -- "$t" <<<"$always_snapshot"; then
+    ok "#37195 selects $t outside the always-run set"
+  else
+    bad "#37195 must select $t without adding it to every PR"
+  fi
+done
+
+# THE RULE'S SHAPE, on a synthetic tree: a target ending in / is a tree, any
+# other target is one exact file, and a sibling sharing a prefix is not in it.
+mkdir -p "$tmp/api6/lib/widgets/b" "$tmp/api6/test"
+printf 'defmodule Widgets.B.X do\nend\n' >"$tmp/api6/lib/widgets/b/x.ex"
+printf 'defmodule Widgets.Bb do\nend\n' >"$tmp/api6/lib/widgets/bb.ex"
+printf 'defmodule TreeTest do\n  # @impacted-by lib/widgets/b/\nend\n' >"$tmp/api6/test/tree_test.exs"
+printf 'defmodule FileTest do\n  # @impacted-by lib/widgets/bb.ex\nend\n' >"$tmp/api6/test/file_test.exs"
+printf 'defmodule NoneTest do\nend\n' >"$tmp/api6/test/none_test.exs"
+r5() { printf '%s\n' "$1" | BP_IMPACTED_XREF_DIR="$tmp/api6" bash "$SEL" --select 2>/dev/null; }
+r5_tree="$(r5 api/lib/widgets/b/x.ex)"
+r5_file="$(r5 api/lib/widgets/bb.ex)"
+if ! is_all "$r5_tree" && grep -qxF test/tree_test.exs <<<"$r5_tree" \
+   && ! grep -qxF test/file_test.exs <<<"$r5_tree" && ! grep -qxF test/none_test.exs <<<"$r5_tree"; then
+  ok "a tree marker (lib/widgets/b/) selects its test for a file under it, and only that test"
+else
+  bad "a tree marker selects exactly its test" "got: $(printf '%s' "$r5_tree" | tr '\n' ' ')"
+fi
+if ! is_all "$r5_file" && grep -qxF test/file_test.exs <<<"$r5_file" && ! grep -qxF test/tree_test.exs <<<"$r5_file"; then
+  ok "an exact-file marker selects its test, and lib/widgets/bb.ex is not under lib/widgets/b/"
+else
+  bad "an exact-file marker selects exactly its test" "got: $(printf '%s' "$r5_file" | tr '\n' ' ')"
+fi
+# A marker pointing at nothing is a hole; --check-pins names it. The fixture
+# holds every ALWAYS pin and both compile-closure controls, so the marker is
+# the ONLY thing that can turn it red — and a control run with a live marker
+# must pass, or the refusal proves nothing.
+mkdir -p "$tmp/api7/test" "$tmp/api7/lib/kept"
+pins7_list="$(bash "$SEL" --print-pins | cut -f1)"
+while IFS= read -r pin; do
+  [ -n "$pin" ] || continue
+  mkdir -p "$tmp/api7/$(dirname -- "$pin")" && : >"$tmp/api7/$pin"
+done <<<"$pins7_list"
+for ctl in lib/barkpark/plugin.ex lib/barkpark/tasks/landed.ex; do
+  mkdir -p "$tmp/api7/$(dirname -- "$ctl")" && : >"$tmp/api7/$ctl"
+done
+pins7() { BP_IMPACTED_XREF_DIR="$tmp/api7" bash "$SEL" --check-pins; }
+printf 'defmodule StaleTest do\n  # @impacted-by lib/kept/\nend\n' >"$tmp/api7/test/stale_test.exs"
+live_rc=0; live_err="$(pins7 2>&1 >/dev/null)" || live_rc=$?
+if [ "$live_rc" -eq 0 ] && [ -z "$live_err" ]; then
+  ok "control: the isolated --check-pins fixture passes with a live @impacted-by marker"
+else
+  bad "control: the isolated --check-pins fixture passes" "exit $live_rc, stderr: $live_err"
+fi
+printf 'defmodule StaleTest do\n  # @impacted-by lib/gone/\nend\n' >"$tmp/api7/test/stale_test.exs"
+stale_rc=0; stale_err="$(pins7 2>&1 >/dev/null)" || stale_rc=$?
+stale_want="elixir-impacted-tests: 'test/stale_test.exs' says @impacted-by 'lib/gone/', which is not a file (or, ending in /, a directory) — update the marker."
+if [ "$stale_rc" -ne 0 ] && [ "$stale_err" = "$stale_want" ]; then
+  ok "--check-pins REFUSES (exit $stale_rc) an @impacted-by marker whose target is gone, and says exactly that"
+else
+  bad "--check-pins REFUSES a stale @impacted-by marker with its diagnostic" "exit $stale_rc, stderr: $stale_err"
+fi
+# A marker scan that cannot read the tree (grep exit >= 2) is an unknown, not
+# "no markers": --select widens to ALL and --check-pins goes red. A grep shim
+# fails only the marker scan, so the fault is the same as root or not.
+real_grep="$(command -v grep)"
+mkdir -p "$tmp/grep2"
+printf '#!/bin/sh\ncase "$*" in *@impacted-by*) echo "grep: test: Input/output error" >&2; exit 2 ;; esac\nexec %s "$@"\n' "$real_grep" >"$tmp/grep2/grep"
+chmod +x "$tmp/grep2/grep"
+printf 'defmodule StaleTest do\n  # @impacted-by lib/kept/\nend\n' >"$tmp/api7/test/stale_test.exs"
+g2_rc=0; g2_err="$(PATH="$tmp/grep2:$PATH" BP_IMPACTED_XREF_DIR="$tmp/api7" bash "$SEL" --check-pins 2>&1 >/dev/null)" || g2_rc=$?
+if [ "$g2_rc" -ne 0 ] && grep -qF "the @impacted-by markers could not be scanned" <<<"$g2_err"; then
+  ok "--check-pins goes red (exit $g2_rc) when the @impacted-by scan fails with grep exit >= 2"
+else
+  bad "--check-pins goes red on a failed @impacted-by scan" "exit $g2_rc, stderr: $g2_err"
+fi
+g2_sel="$(printf '%s\n' api/lib/widgets/b/x.ex | PATH="$tmp/grep2:$PATH" BP_IMPACTED_XREF_DIR="$tmp/api6" bash "$SEL" --select 2>/dev/null)"
+if is_all "$g2_sel"; then
+  ok "--select widens to ALL when the @impacted-by scan fails with grep exit >= 2"
+else
+  bad "--select widens to ALL on a failed @impacted-by scan" "got: $(printf '%s' "$g2_sel" | tr '\n' ' ')"
 fi
 
 echo

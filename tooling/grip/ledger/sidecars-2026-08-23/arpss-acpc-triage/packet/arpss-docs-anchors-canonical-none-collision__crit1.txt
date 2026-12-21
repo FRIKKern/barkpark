@@ -1,1 +1,0 @@
-The check can still FAIL for a REAL duplicate canonical-for slug (proven by mutation, not by reading), so exempting none does not disarm the uniqueness guard.

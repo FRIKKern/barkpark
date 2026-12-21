@@ -47,7 +47,9 @@ defmodule BarkparkWeb.Studio.Desk.Bulk do
 
   The work runs in a task (`start_async`), so the page stays live; the task
   tells the pane how far it is. One summary says what happened
-  (`summary/2`), and the selection ends.
+  (`summary/2`), and the selection ends. A run whose selection ended
+  meanwhile (a patch to another dataset, and maybe back) says nothing and
+  ends nothing.
   """
 
   use Gettext, backend: BarkparkWeb.Gettext
@@ -169,8 +171,10 @@ defmodule BarkparkWeb.Studio.Desk.Bulk do
 
   def pick(socket, _params), do: {:noreply, socket}
 
-  defp entries(%{data: %{ok?: true, result: %{entries: entries}}}) when is_list(entries),
-    do: entries
+  # A pane keeps its previous rows on screen while it reads another dataset.
+  defp entries(%{shown_key: key, data_key: key, data: %{ok?: true, result: %{entries: entries}}})
+       when is_list(entries),
+       do: entries
 
   defp entries(_assigns), do: []
 
@@ -240,29 +244,8 @@ defmodule BarkparkWeb.Studio.Desk.Bulk do
   def handle_event("bulk-clear", %{"pane" => pane}, socket) when is_binary(pane),
     do: {:noreply, stop(socket, pane)}
 
-  def handle_event("bulk-publish", %{"pane" => pane}, socket) do
-    case ready(socket, pane) do
-      nil ->
-        {:noreply, socket}
-
-      state ->
-        case fetch_stored(socket, state) do
-          {:ok, stored} ->
-            plan =
-              for id <- state.ids do
-                case stored[id] do
-                  {true, _published?} -> {id, :write}
-                  {false, true} -> {id, :skipped}
-                  _gone -> {id, :gone}
-                end
-              end
-
-            {:noreply, run(socket, pane, state, :publish, plan, [])}
-
-          :error ->
-            {:noreply, publish_failed(socket)}
-        end
-    end
+  def handle_event("bulk-publish", %{"pane" => pane} = params, socket) do
+    BarkparkWeb.Studio.PublishReview.press(params, socket, "bulk-publish", &publish(&1, pane))
   end
 
   # The dialog's own button, while the dialog is open for this pane.
@@ -344,6 +327,36 @@ defmodule BarkparkWeb.Studio.Desk.Bulk do
 
   def handle_event(_event, _params, socket), do: {:noreply, socket}
 
+  defp publish(socket, pane) do
+    case ready(socket, pane) do
+      nil ->
+        {:noreply, socket}
+
+      state ->
+        case fetch_stored(socket, state) do
+          {:ok, stored} ->
+            plan =
+              for id <- state.ids do
+                case stored[id] do
+                  {true, _published?} -> {id, :write}
+                  {false, true} -> {id, :skipped}
+                  _gone -> {id, :gone}
+                end
+              end
+
+            if socket.assigns[:confirming_publish] do
+              {:noreply, run(socket, pane, state, :publish, plan, [])}
+            else
+              ids = for {id, :write} <- plan, do: id
+              BarkparkWeb.Studio.PublishReview.ask(socket, "bulk-publish", state.type, ids, pane)
+            end
+
+          :error ->
+            {:noreply, publish_failed(socket)}
+        end
+    end
+  end
+
   # The dialog: which of the ticked documents are published (one read), then
   # who refers to each, read in a task while the dialog says it is looking
   # (its buttons wait). None published: nothing to ask and nothing to write.
@@ -364,14 +377,21 @@ defmodule BarkparkWeb.Studio.Desk.Bulk do
         titles = if writer?, do: socket.assigns.doc_titles, else: %{}
         docs = for id <- ids, do: %{id: id, title: titles[id] || id, rows: []}
         reader = %{dataset: dataset, scope: scope}
+        rows_for = refs_fun()
 
         socket
         |> assign(:desk_bulk_confirm, %{pane: pane, docs: docs, checking: true, busy: false})
-        |> start_async({:desk_bulk, {:refs, pane}}, fn -> DocDialog.rows_for(ids, reader) end)
+        |> start_async({:desk_bulk, {:refs, pane}}, fn -> rows_for.(ids, reader) end)
       end
     else
       :error -> ask_failed(socket)
     end
+  end
+
+  # Who refers is `DocDialog.rows_for/2`; a test may hold it through app env
+  # (`:desk_bulk_refs_fun`) to see the dialog before the read lands.
+  defp refs_fun do
+    Application.get_env(:barkpark, :desk_bulk_refs_fun) || (&DocDialog.rows_for/2)
   end
 
   @doc """
@@ -419,10 +439,11 @@ defmodule BarkparkWeb.Studio.Desk.Bulk do
   # The run is a task, so the page stays live; the bar says it is running.
   defp run(socket, pane, state, action, plan, cut) do
     work = BulkRun.work(socket, pane, state, action, plan, cut)
+    ref = make_ref()
 
     socket
-    |> put(pane, %{state | running: %{action: action, n: length(plan)}})
-    |> start_async({:desk_bulk, {:run, pane}}, work)
+    |> put(pane, %{state | running: %{action: action, n: length(plan), ref: ref}})
+    |> start_async({:desk_bulk, {:run, pane, ref}}, work)
   end
 
   @doc "The summary of an action (`BulkRun.summary/2`)."
@@ -457,18 +478,29 @@ defmodule BarkparkWeb.Studio.Desk.Bulk do
     end
   end
 
+  # Only the run the pane's selection is waiting on speaks. One whose
+  # selection ended with its dataset (`follow/2`), even when the page came
+  # back to that dataset since, says nothing and leaves the selection ticked
+  # there alone.
+  def handle_async({:run, pane, ref}, result, socket) do
+    case of(socket.assigns, pane) do
+      %{running: %{ref: ^ref}} = state -> ended(pane, state, result, socket)
+      _other -> {:noreply, socket}
+    end
+  end
+
   # One summary, and the selection ends.
-  def handle_async({:run, pane}, {:ok, {action, outcomes, written}}, socket)
-      when is_list(outcomes) do
+  defp ended(pane, state, {:ok, {action, outcomes, written}}, socket)
+       when is_list(outcomes) do
     {:noreply,
-     socket |> toast(BulkRun.summary(action, outcomes)) |> stop(pane) |> reread(written)}
+     socket |> toast(BulkRun.summary(action, outcomes)) |> stop(pane) |> reread(state, written)}
   end
 
   # Refused before anything was unpublished: the ticks stay.
-  def handle_async({:run, pane}, {:ok, {:refused, why}}, socket),
+  defp ended(pane, _state, {:ok, {:refused, why}}, socket),
     do: {:noreply, socket |> toast("critical", why) |> unbusy(pane) |> idle(pane)}
 
-  def handle_async({:run, pane}, _crashed, socket) do
+  defp ended(pane, _state, _crashed, socket) do
     {:noreply,
      socket
      |> toast("critical", gettext("The bulk action stopped before it finished"))
@@ -487,13 +519,17 @@ defmodule BarkparkWeb.Studio.Desk.Bulk do
   # The document open in the editor was one of them: the editor reads it
   # again, as after its own Publish. Its frames came from the task, so the
   # Studio took them for someone else's save. Unsaved typing is left alone.
-  defp reread(%{assigns: %{editing: {_dataset, _type, id}} = assigns} = socket, written) do
+  defp reread(
+         %{assigns: %{editing: {dataset, type, id}} = assigns} = socket,
+         %{scope: {dataset, _tenant}, type: type},
+         written
+       ) do
     if id in written and assigns[:editor_dirty] != true,
       do: EditorHost.reread(socket),
       else: socket
   end
 
-  defp reread(socket, _written), do: socket
+  defp reread(socket, _state, _written), do: socket
 
   defp idle(socket, pane) do
     case of(socket.assigns, pane) do

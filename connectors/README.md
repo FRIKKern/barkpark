@@ -9,11 +9,14 @@ A standalone Node/TypeScript service built on [Vercel's Chat SDK](https://chat-s
 API — the BEAM stays the engine; the bridge speaks the channels. Adding a channel
 (Slack, Discord, Teams, WhatsApp, iMessage) is a registry entry, not a core change.
 
-> **Status: the P2 core is complete; the live Telegram round-trip is a HUMAN GATE
-> that has NOT been run.** Everything here is proven by unit tests against a real
-> ephemeral Postgres and a byte-exact `/v1/chat` mock. Nothing has yet talked to a
-> real BotFather bot or a running BEAM. See `docs/telegram-smoke.md` — it opens
-> with "Status: NOT PASSED", and that is the honest state.
+> **Status: deployed; the live provider round-trips are HUMAN GATES that have NOT
+> been run.** The bridge registers eight connectors (Telegram, Slack, Discord,
+> Teams, WhatsApp, GitHub, Linear, and iMessage on self-hosted only) and runs on
+> the content instance (see "Deploy shape"). The tests prove it against a real
+> ephemeral Postgres and a byte-exact `/v1/chat` mock. No gate in
+> `docs/live-gates-packet.md` (the record) has passed with a real bot or account;
+> `docs/telegram-smoke.md` still opens with "Status: NOT PASSED", and that is the
+> honest state.
 
 ## The core loop
 
@@ -23,9 +26,9 @@ API — the BEAM stays the engine; the bridge speaks the channels. Adding a chan
       -> runTurn                   send the turn, consume the SSE stream
       -> thread.post(finalText)    reply EXACTLY once per turn
 
-`src/core/dispatch.ts` is that loop, and it **never names a channel**. Adding
-Slack/Discord/Teams/WhatsApp/iMessage in P3 is one `registry.register(...)` entry
-plus its `@chat-adapter/*` dependency — no core edit. A structural tripwire in
+`src/core/dispatch.ts` is that loop, and it **never names a channel**. Each
+connector in `src/connectors/` is one `registry.register(...)` entry in
+`src/index.ts` plus its `@chat-adapter/*` dependency — no core edit. A structural tripwire in
 `test/tenant.test.ts` fails the build if a provider name ever appears in the core's
 executable code.
 
@@ -42,9 +45,13 @@ the root one and breaks `pnpm install` for the whole repo. (Charter D27.)
 A **persistent, always-on Node process** — not Vercel serverless functions
 (charter D32). Telegram's `getUpdates` polling wants a long-lived loop, P3's
 Discord needs a persistent Gateway websocket, and the streaming glue is itself a
-long-lived SSE client. There is deliberately **no `vercel.json`**: it would imply
-a deploy shape this wave explicitly rejected. Webhook-only providers could get one
-later. The host is not a commitment of this wave.
+long-lived SSE client. There is deliberately **no `vercel.json`**.
+
+It runs on the content instance. `.github/workflows/deploy.yml` redeploys that
+instance when `connectors/**` changes; `deploy/instance-deploy.sh` runs `npm ci`,
+writes `/etc/barkpark/connectors.env`, and starts
+`deploy/systemd/barkpark-connectors.service` on `127.0.0.1:4020`, behind the
+Caddy `/connectors` path route. Runbook: `docs/ops/connectors-deploy.md`.
 
 ## The one piece of state
 
@@ -122,13 +129,36 @@ on for concurrent first messages. A green from it would be a fabricated green.
 
 ## Configuration
 
-| Variable | Purpose |
-|---|---|
-| `DATABASE_URL` | Postgres for the bridge's `chat_bridge` schema. |
-| `BARKPARK_API_URL` | Base URL of the Barkpark API serving `/v1/chat`. |
-| `CONNECTORS_CREDENTIAL_KEY` | **Required.** Base64 32-byte AES-256-GCM key sealing every install's secrets. `openssl rand -base64 32`. Missing ⇒ the bridge refuses to boot; there is no plaintext fallback. |
-| `CONNECTORS_CREDENTIAL_KEY_PREVIOUS` | Optional, comma-separated. Tried only *after* the current key fails to open a blob — the rotation window. Never used to seal. |
-| `BRIDGE_USER_NAME` | The agent's display name in a channel. Default `barkpark`. |
+Read in `src/config.ts` and `src/index.ts`. On the content instance,
+`deploy/instance-deploy.sh` writes the first seven rows into
+`/etc/barkpark/connectors.env` (`CONNECTORS_CREDENTIAL_KEY_PREVIOUS` only during a
+rotation).
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `DATABASE_URL` | **required** | Postgres for the bridge's `chat_bridge` schema. |
+| `BARKPARK_API_URL` | **required** | Base URL of the Barkpark API serving `/v1/chat`. |
+| `CONNECTORS_CREDENTIAL_KEY` | **required** | Base64 32-byte AES-256-GCM key sealing every install's secrets. `openssl rand -base64 32`. Missing ⇒ the bridge refuses to boot; there is no plaintext fallback. |
+| `CONNECTORS_CREDENTIAL_KEY_PREVIOUS` | none | Comma-separated. Tried only *after* the current key fails to open a blob — the rotation window. Never used to seal. |
+| `CONNECTORS_CONNECT_SECRET` | none | HMAC secret shared with the BEAM for connect tickets. Unset or blank ⇒ the connect routes are not mounted and Studio's catalog is read-only. |
+| `CONNECTORS_HTTP_ADDR` | `127.0.0.1:4020` | Listen address (`host:port` or a bare port). A malformed value is an error. |
+| `CONNECTORS_PATH_PREFIX` | `/connectors` | Route prefix; must match the Caddy path route. |
+| `CONNECTORS_WEBHOOK_HOST` | `127.0.0.1` | Listen host, used only when `CONNECTORS_HTTP_ADDR` is unset. |
+| `CONNECTORS_WEBHOOK_PORT` | `4020` | Listen port, used only when `CONNECTORS_HTTP_ADDR` is unset. |
+| `CONNECTORS_WEBHOOK_ENABLED` | `true` | Poll/socket-only deployments (Telegram, Discord) can turn the HTTP listener off. |
+| `CONNECTORS_PUBLIC_BASE_URL` | from `x-forwarded-*` | Public https base URL handed to adapters that check it (Teams' JWT audience). |
+| `CONNECTORS_MAX_BODY_BYTES` | `1048576` | Larger request bodies get a 413. |
+| `CONNECTORS_MOUNT_RECONCILE_INTERVAL_MS` | `30000` | How often a replica picks up installs written elsewhere; `0` disables it. |
+| `CONNECTORS_INSTALL_LEASE_INTERVAL_MS` | `15000` | Lease renew interval for socket/poll installs; `0` disables it (single replica). |
+| `CONNECTORS_INSTALL_LEASE_TTL_MS` | larger of `45000` and 3× the interval | How long a lease lives before another replica may take it. |
+| `CONNECTORS_DISCORD_MODAL_WINDOW_MS` | `250` | How long a Discord command may hold its ack to open a modal (cap `2500`). |
+| `CONNECTORS_PROFILE` | cloud | `self-hosted` is the only value that registers iMessage. |
+| `SLACK_SIGNING_SECRET`, `SLACK_CLIENT_ID`, `SLACK_CLIENT_SECRET` | none | Slack app credentials. All three are needed, or Slack is not registered. |
+| `LINEAR_CLIENT_ID`, `LINEAR_CLIENT_SECRET` | none | Linear OAuth app. Both are needed, or the Connect-to-Linear callback is not mounted. |
+| `BRIDGE_USER_NAME` | `barkpark` | The agent's display name in a channel. |
+
+The vendor adapters' own `DISCORD_*` and `IMESSAGE_*` fallbacks are never read:
+each install's credential comes from its sealed row.
 
 `BARKPARK_CHAT_TOKEN` is **retired** (D35). There is no process-wide chat token any
 more: each install carries its own, sealed in its row. If it is still exported,
@@ -180,13 +210,10 @@ current key with no previous set and the rows can never be opened again.
 
 Real, filed, and deliberately not papered over:
 
-- **No self-serve install flow.** `upsertInstall()` is an operator/OAuth write path;
-  a workspace cannot connect a bot for itself from Studio yet. That is the P3
-  connect UX (`connectors-p3-install-write-credentials`).
-- **No HTTP endpoint mints the per-install chat token.** `Auth.create_token/5`
-  already mints workspace-bound `chat` tokens, but only from a console — the
-  operator seals one into the install out of band. A self-serve mint endpoint is an
-  isolated Elixir slice behind the `Elixir gate` check.
+Self-serve connect is no longer a gap: Studio mints the workspace-bound `chat`
+token and the bridge's connect loop (`src/http/connect.ts`, D50/D51) validates,
+seals and mounts the install.
+
 - **`CONNECTORS_CREDENTIAL_KEY` is instance-global.** One key seals every tenant's
   rows (the AAD, not the key, is what separates tenants). A per-workspace KEK would
   need D9's workspace-scoped secrets.

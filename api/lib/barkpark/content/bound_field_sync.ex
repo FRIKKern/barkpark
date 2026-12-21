@@ -26,7 +26,10 @@ defmodule Barkpark.Content.BoundFieldSync do
     * Only when `content["blocks"]` is a LIST — the same discriminator the
       projector keys on. A document the projector never touches never had a
       value discarded, so a blocks-less type (`author`) passes through
-      byte-identical. That is the row's own negative control.
+      byte-identical. That is the row's own negative control. And only where that
+      list projects (`Writer.projects_blocks?/3`, which `Content.Mutations` asks
+      before calling this): a `blocks` array the schema owns is stored as sent, so
+      a `fieldName` in one of its items is that item's data, not a binding.
     * Only blocks that are BOUND (`Projection.bound?/1`) and whose `fieldName`
       names a field the patch actually CHANGED. Free blocks — every paper's
       body, and a `role: "title"` heading — are never touched.
@@ -49,6 +52,22 @@ defmodule Barkpark.Content.BoundFieldSync do
   # Projection OWNS these keys. They are output, not an authored field value, so
   # a difference in them is never evidence that a caller changed a field.
   @projection_owned ~w(blocks body preview body_html)
+
+  @doc """
+  Write one field edit to the last matching block, the value exposed by
+  `Projection.project/3`. Earlier bindings retain their own authored values.
+  """
+  @spec sync_field([map()], String.t(), term()) :: [map()]
+  def sync_field(blocks, field, _value) when field in @projection_owned, do: blocks
+
+  def sync_field(blocks, field, value) do
+    matches? = &(Projection.bound?(&1) and &1["fieldName"] == field)
+
+    case Enum.find_index(Enum.reverse(blocks), matches?) do
+      nil -> blocks
+      offset -> List.update_at(blocks, -1 - offset, &Map.put(&1, "value", value))
+    end
+  end
 
   @doc """
   Sync the bound blocks of `merged` so re-projection reproduces the patched

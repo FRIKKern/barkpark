@@ -11,7 +11,7 @@
  *   BARKPARK_WORKSPACE  — workspace slug         (default "default")
  *   BARKPARK_PROJECT    — project slug           (default "default")
  *
- * BROWSER REACH (charter D52): these three constants are read by CLIENT code
+ * BROWSER REACH: these three constants are read by CLIENT code
  * too — `use-live-search` builds the channel topic `search:<ws>:<proj>:<dataset>`
  * from them. A bare `BARKPARK_*` name is not inlined into the client bundle, so
  * the browser would silently fall back to the defaults above and ask for
@@ -21,7 +21,7 @@
  * keeps riding the same-origin HTTP route: search still works, it just pays a
  * round trip it did not have to, and the refusal reason is the whole diagnosis.
  * `next.config.mjs` therefore DERIVES `NEXT_PUBLIC_BARKPARK_{DATASET,WORKSPACE,
- * PROJECT}` from the server vars (no deploy-allowlist change, charter D47), and
+ * PROJECT}` from the server vars (the deploy passes only `BARKPARK_*`), and
  * each constant below reads the browser-visible name FIRST, falling back to the
  * bare server name so server-only builds and local `.env` files keep working.
  *
@@ -71,11 +71,10 @@ export const WS_SCOPE = `${WORKSPACE}:${PROJECT}`;
  * from one template"). Declaring the tagline here is what keeps them equal.
  *
  * The `NEXT_PUBLIC_SITE_*` overrides are a SELF-HOST seam only. The managed
- * deploy path cannot carry `NEXT_PUBLIC_*` names at all — all three layers of
- * the engine allowlist are closed over `BARKPARK_*` (charter D47; the same
- * reason `next.config.mjs` DERIVES the browser vars) — so on every provisioned
- * site the fallbacks below ARE the shipped copy. Write them as finished copy,
- * never as placeholders.
+ * deploy path cannot carry `NEXT_PUBLIC_*` names at all — it passes only
+ * `BARKPARK_*` variables (the same reason `next.config.mjs` DERIVES the browser
+ * vars) — so on every provisioned site the fallbacks below ARE the shipped
+ * copy. Write them as finished copy, never as placeholders.
  */
 export const SITE_EYEBROW = process.env.NEXT_PUBLIC_SITE_EYEBROW || "Search";
 

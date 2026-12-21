@@ -129,6 +129,9 @@ defmodule BarkparkWeb.PresenceController do
       key = presence_key(sid)
       doc_filter = blank_to_nil(params["documentId"])
       stale_ms = stale_after_ms(params["staleAfter"])
+      # This stream's own identity, kept in its room entry and Registry tag,
+      # so a waiting leave/focus can tell which of a session's streams ended.
+      stream_ref = make_ref()
 
       meta = %{
         doc_id: doc_filter && DraftId.published_id(doc_filter),
@@ -141,37 +144,54 @@ defmodule BarkparkWeb.PresenceController do
         field: nil,
         client: "api",
         session_id: sid,
-        owner: owner_ref(token)
+        owner: owner_ref(token),
+        # Internal, like `owner`: entry/2 copies neither into a frame.
+        stream: stream_ref,
+        node: node()
       }
 
       Phoenix.PubSub.subscribe(Barkpark.PubSub, topic)
-      Phoenix.PubSub.subscribe(Barkpark.PubSub, session_topic(topic, sid))
-      {:ok, _} = Presence.track(self(), topic, key, meta)
+      # Tagged, so a waiting leave/focus can tell this stream from another
+      # request subscribed to the same topic (see `ask_stream/3`).
+      Phoenix.PubSub.subscribe(Barkpark.PubSub, session_topic(topic, sid),
+        metadata: {:presence_stream, stream_ref}
+      )
 
-      conn =
-        conn
-        |> put_resp_content_type("text/event-stream")
-        |> put_resp_header("cache-control", "no-cache")
-        |> put_resp_header("connection", "keep-alive")
-        |> send_chunked(200)
+      # #23880 — however the stream ends, a raise included, it leaves the
+      # room and drops all three subscriptions. Bandit keeps a keep-alive
+      # connection's process for its next request, so an entry left tracked
+      # (a `:retire`, a failed write) outlived the stream: leave/focus found
+      # it "live", nobody was left to ack, and they answered 404 only after
+      # the full ack wait. Untrack is a no-op after a leave or a stale exit,
+      # which already untracked; a leave's ack was sent before this runs.
+      try do
+        {:ok, _} = Presence.track(self(), topic, key, meta)
 
-      with {:ok, conn} <- chunk(conn, frame("session", %{sessionId: sid})),
-           {:ok, conn, last} <- send_snapshot(conn, topic, doc_filter, nil) do
-        schedule_keepalive()
-        # task-2bcada0faa01ebb2 — see Barkpark.Realtime.DrainSignal.
-        DrainSignal.subscribe()
-
-        loop(conn, %{
+        run_stream(conn, sid, %{
           topic: topic,
           key: key,
           doc_filter: doc_filter,
-          last: last,
+          last: nil,
           stale_ms: stale_ms,
-          heard: now_ms(),
+          heard: nil,
           focus: nil
         })
-      else
-        _ -> conn
+      after
+        Presence.untrack(self(), topic, key)
+        DrainSignal.unsubscribe()
+        # Tells a leave/focus waiting on this stream that nobody will ack.
+        # Sent after the untrack, so a request that subscribed too late for
+        # it already finds the session gone; and after any leave ack, so a
+        # leave that worked never reads it as a 404.
+        Phoenix.PubSub.broadcast_from(
+          Barkpark.PubSub,
+          self(),
+          session_topic(topic, sid),
+          {:presence_stream_gone, stream_ref}
+        )
+
+        Phoenix.PubSub.unsubscribe(Barkpark.PubSub, session_topic(topic, sid))
+        Phoenix.PubSub.unsubscribe(Barkpark.PubSub, topic)
       end
     else
       {:error, status, code, message} ->
@@ -182,23 +202,21 @@ defmodule BarkparkWeb.PresenceController do
   def focus(conn, %{"dataset" => dataset} = params) do
     with {:ok, topic, token} <- room(conn, dataset),
          {:ok, sid} <- required_session(params["sessionId"]),
-         {:ok, selection} <- selection(params["selection"]),
-         :ok <- owns_live_session(topic, sid, token) do
+         {:ok, selection} <- selection(params["selection"]) do
       doc_id = blank_to_nil(params["documentId"])
       field = blank_to_nil(params["field"])
 
       want = doc_id && DraftId.published_id(doc_id)
-      ref = make_ref()
-
-      Phoenix.PubSub.broadcast(
-        Barkpark.PubSub,
-        session_topic(topic, sid),
-        {:presence_focus, %{doc_id: want, field: field, selection: selection}, {self(), ref}}
-      )
+      focus = %{doc_id: want, field: field, selection: selection}
 
       # The answer is the room entry READ BACK after the stream applied it,
       # never the request echoed: a 200 means the room now says this.
-      with :ok <- await_applied(ref),
+      with :ok <-
+             ask_stream(
+               {topic, sid, token},
+               &{:presence_focus, focus, &1},
+               :presence_focus_applied
+             ),
            %{} = entry <- read_entry(topic, sid, want, field, selection) do
         json(conn, %{result: entry})
       else
@@ -223,23 +241,8 @@ defmodule BarkparkWeb.PresenceController do
   def leave(conn, %{"dataset" => dataset} = params) do
     with {:ok, topic, token} <- room(conn, dataset),
          {:ok, sid} <- required_session(params["sessionId"]),
-         :ok <- owns_live_session(topic, sid, token) do
-      ref = make_ref()
-
-      Phoenix.PubSub.broadcast(
-        Barkpark.PubSub,
-        session_topic(topic, sid),
-        {:presence_leave, {self(), ref}}
-      )
-
-      case await_left(ref) do
-        :ok ->
-          json(conn, %{left: true, sessionId: sid})
-
-        :timeout ->
-          {:error, status, code, message} = not_live()
-          ErrorResponse.emit_custom(conn, status, code, message, %{})
-      end
+         :ok <- ask_stream({topic, sid, token}, &{:presence_leave, &1}, :presence_left) do
+      json(conn, %{left: true, sessionId: sid})
     else
       {:error, status, code, message} ->
         ErrorResponse.emit_custom(conn, status, code, message, %{})
@@ -247,6 +250,26 @@ defmodule BarkparkWeb.PresenceController do
   end
 
   # ── The stream loop ──────────────────────────────────────────────────────
+
+  defp run_stream(conn, sid, state) do
+    conn =
+      conn
+      |> put_resp_content_type("text/event-stream")
+      |> put_resp_header("cache-control", "no-cache")
+      |> put_resp_header("connection", "keep-alive")
+      |> send_chunked(200)
+
+    with {:ok, conn} <- chunk(conn, frame("session", %{sessionId: sid})),
+         {:ok, conn, last} <- send_snapshot(conn, state.topic, state.doc_filter, nil) do
+      schedule_keepalive()
+      # task-2bcada0faa01ebb2 — see Barkpark.Realtime.DrainSignal.
+      DrainSignal.subscribe()
+
+      loop(conn, %{state | last: last, heard: now_ms()})
+    else
+      _ -> conn
+    end
+  end
 
   defp loop(conn, state) do
     receive do
@@ -395,19 +418,187 @@ defmodule BarkparkWeb.PresenceController do
 
   @focus_apply_ms 2_000
 
-  defp await_applied(ref) do
-    receive do
-      {:presence_focus_applied, ^ref} -> :ok
+  # Hands `msg` (built around `{self(), ref}`) to the session's stream(s)
+  # and waits for the `tag` ack: `:ok`, else the 404 tuple. The ownership
+  # check runs AFTER subscribing to the session topic, so a stream that ends
+  # from here on is heard ending (#23880). The wait counts the streams the
+  # room listed, by identity: an entry of THIS node with no live subscriber
+  # is already gone (killed; the tracker has not caught up), and each
+  # `{:presence_stream_gone, stream}`, or a local monitor's `:DOWN`, crosses
+  # one off. When none is left it answers 404 at once, without asking the
+  # room again: another node's untrack reaches this node's Presence later
+  # than its broadcast. The room itself is heard too: another node's entry
+  # leaving in a `presence_diff` crosses it off, so a stream that ended
+  # there before this request subscribed (its gone broadcast missed, the
+  # tracker not yet caught up) still answers 404 the moment the room learns.
+  # A process already in the room keeps its own subscription and diffs
+  # untouched; it only waits on the session topic.
+  defp ask_stream({topic, sid, _token} = session, build_msg, tag) do
+    st = session_topic(topic, sid)
+    room = topic not in Registry.keys(Barkpark.PubSub, self())
+    if room, do: Phoenix.PubSub.subscribe(Barkpark.PubSub, topic)
+    Phoenix.PubSub.subscribe(Barkpark.PubSub, st)
+
+    try do
+      with {:ok, metas} <- live_session(session) do
+        local =
+          for {pid, {:presence_stream, s}} <- Registry.lookup(Barkpark.PubSub, st),
+              into: %{},
+              do: {s, pid}
+
+        expected =
+          metas
+          |> Enum.reject(&(Map.get(&1, :node) == node() and not is_map_key(local, &1.stream)))
+          |> MapSet.new(&stream_identity/1)
+
+        if MapSet.size(expected) == 0,
+          do: not_live(),
+          else:
+            broadcast_and_wait(
+              st,
+              build_msg,
+              tag,
+              %{session: session, expected: expected, room: room},
+              local
+            )
+      end
     after
-      @focus_apply_ms -> :timeout
+      Phoenix.PubSub.unsubscribe(Barkpark.PubSub, st)
+      if room, do: Phoenix.PubSub.unsubscribe(Barkpark.PubSub, topic)
+      flush_stream_gone(room && topic)
     end
   end
 
-  defp await_left(ref) do
-    receive do
-      {:presence_left, ^ref} -> :ok
+  defp broadcast_and_wait(st, build_msg, tag, wait, local) do
+    mons =
+      for {s, pid} <- local, MapSet.member?(wait.expected, s), into: %{} do
+        {Process.monitor(pid), s}
+      end
+
+    # The monitors go whatever happens below, a raise included.
+    try do
+      ref = make_ref()
+      Phoenix.PubSub.broadcast_from(Barkpark.PubSub, self(), st, build_msg.({self(), ref}))
+
+      case await_ack(tag, ref, Map.put(wait, :mons, mons), now_ms() + @focus_apply_ms) do
+        :ok -> :ok
+        _ -> not_live()
+      end
     after
-      @focus_apply_ms -> :timeout
+      Enum.each(Map.keys(mons), &Process.demonitor(&1, [:flush]))
+    end
+  end
+
+  # An entry from a node still running an older build has no `stream`; only
+  # the room (a `presence_diff`, or `:presence_stream_gone` without one and
+  # a fresh read) or the timeout ends it.
+  defp stream_identity(%{stream: s}), do: s
+  defp stream_identity(meta), do: {:untagged, Map.get(meta, :phx_ref)}
+
+  defp await_ack(tag, ref, wait, deadline) do
+    mons = wait.mons
+    room = wait.room
+
+    receive do
+      {^tag, ^ref} ->
+        :ok
+
+      # One of the session's streams ended. Its ack, had it acked, came first.
+      {:presence_stream_gone, s} ->
+        stream_ended(tag, ref, wait, deadline, s)
+
+      {:DOWN, mon, :process, _pid, _reason} when is_map_key(mons, mon) ->
+        stream_ended(tag, ref, %{wait | mons: Map.delete(mons, mon)}, deadline, mons[mon])
+
+      # From a node on an older build: no identity, so ask the room, and
+      # keep only the streams it still lists (the one that ended among them).
+      :presence_stream_gone ->
+        case live_session(wait.session) do
+          {:ok, metas} ->
+            still = MapSet.new(metas, &stream_identity/1)
+            next_or_gone(tag, ref, wait, deadline, MapSet.intersection(wait.expected, still))
+
+          _ ->
+            acked_or_gone(tag, ref)
+        end
+
+      %Phoenix.Socket.Broadcast{event: "presence_diff", payload: payload} when room ->
+        expected = room_left(wait.expected, payload, wait.session)
+
+        if MapSet.size(expected) == 0,
+          do: acked_or_gone(tag, ref),
+          else: await_ack(tag, ref, %{wait | expected: expected}, deadline)
+    after
+      max(deadline - now_ms(), 0) -> :timeout
+    end
+  end
+
+  defp stream_ended(tag, ref, wait, deadline, s),
+    do: next_or_gone(tag, ref, wait, deadline, MapSet.delete(wait.expected, s))
+
+  defp next_or_gone(tag, ref, wait, deadline, expected) do
+    if MapSet.size(expected) == 0,
+      do: acked_or_gone(tag, ref),
+      else: await_ack(tag, ref, %{wait | expected: expected}, deadline)
+  end
+
+  # Every way the wait ends empty-handed checks the mailbox first: the diff
+  # comes from the tracker, not the stream, so it can overtake an ack the
+  # stream sent just before it left, and a reread or a gone notice can land
+  # behind one already queued. An ack already here still counts.
+  defp acked_or_gone(tag, ref) do
+    receive do
+      {^tag, ^ref} -> :ok
+    after
+      0 -> :gone
+    end
+  end
+
+  # `expected` less the session's entries this diff removed. Only another
+  # node's (or an older build's, which has no `node`): this node's streams
+  # are crossed off by their own gone broadcast or `:DOWN`, which follow
+  # their ack. A meta update leaves and joins in the same diff, so a stream
+  # that also joined stays; an untagged one is followed to its new `phx_ref`.
+  defp room_left(expected, payload, {_topic, sid, _token}) do
+    key = presence_key(sid)
+    joins = diff_metas(payload, :joins, key)
+    leaves = diff_metas(payload, :leaves, key)
+
+    moved =
+      for %{phx_ref_prev: prev} = meta <- joins,
+          not is_map_key(meta, :stream),
+          MapSet.member?(expected, {:untagged, prev}),
+          do: {{:untagged, prev}, stream_identity(meta)}
+
+    expected =
+      Enum.reduce(moved, expected, fn {from, to}, acc ->
+        acc |> MapSet.delete(from) |> MapSet.put(to)
+      end)
+
+    stayed = MapSet.new(joins, &stream_identity/1)
+    moved_from = MapSet.new(moved, &elem(&1, 0))
+
+    leaves
+    |> Enum.reject(&(Map.get(&1, :node) == node()))
+    |> Enum.map(&stream_identity/1)
+    |> Enum.reject(&(MapSet.member?(stayed, &1) or MapSet.member?(moved_from, &1)))
+    |> Enum.reduce(expected, &MapSet.delete(&2, &1))
+  end
+
+  defp diff_metas(payload, side, key) do
+    case payload |> Map.get(side, %{}) |> Map.get(key) do
+      %{metas: metas} when is_list(metas) -> metas
+      _ -> []
+    end
+  end
+
+  defp flush_stream_gone(topic) do
+    receive do
+      {:presence_stream_gone, _} -> flush_stream_gone(topic)
+      :presence_stream_gone -> flush_stream_gone(topic)
+      %Phoenix.Socket.Broadcast{topic: ^topic} when is_binary(topic) -> flush_stream_gone(topic)
+    after
+      0 -> :ok
     end
   end
 
@@ -486,11 +677,13 @@ defmodule BarkparkWeb.PresenceController do
     end
   end
 
-  defp owns_live_session(topic, sid, token) do
+  # `{:ok, metas}`, one meta per stream tracked under the session id, when
+  # one of them was opened by this token; else the 404 tuple.
+  defp live_session({topic, sid, token}) do
     case Presence.get_by_key(topic, presence_key(sid)) do
       %{metas: metas} when is_list(metas) ->
         if Enum.any?(metas, &(Map.get(&1, :owner) == owner_ref(token))),
-          do: :ok,
+          do: {:ok, metas},
           else: not_live()
 
       _ ->

@@ -57,9 +57,11 @@ defmodule Barkpark.Plugins.Bulldocs.Event do
     field :workspace_id, :binary_id
     field :project_id, :binary_id
 
-    # W2 additive seam: a paper_event follows its paper's dataset. NULLABLE,
-    # dual-presence — `belongs_to` so the assoc + `dataset_id` field land. Not
-    # cast in the changeset yet (string still authoritative; stamped by backfill).
+    # The dataset of the paper the event was written on, stamped at write time
+    # (task-36581225afea4b2a) so a dataset-bound token reads it off the row.
+    # NULL = a goal-only event, an unscoped paper, or a legacy row: those still
+    # follow their paper (`EventDataset`). `Events` checks a stamp belongs to
+    # the row's own project before it is written.
     belongs_to :dataset, Barkpark.Tenancy.Dataset, type: :binary_id
 
     # P6.U6a (barkpark-jwai): NULL = pending intent; a timestamp = consumed by
@@ -87,6 +89,7 @@ defmodule Barkpark.Plugins.Bulldocs.Event do
       :source_doc,
       :workspace_id,
       :project_id,
+      :dataset_id,
       :actor_kind,
       :actor_id,
       :request_event_id,
@@ -105,6 +108,7 @@ defmodule Barkpark.Plugins.Bulldocs.Event do
     # These map the abort to {:error, changeset} so create_event/1 returns it.
     |> foreign_key_constraint(:workspace_id)
     |> foreign_key_constraint(:project_id)
+    |> foreign_key_constraint(:dataset_id)
   end
 
   # A decision row that arrives through the raw `create_event/1` path carries

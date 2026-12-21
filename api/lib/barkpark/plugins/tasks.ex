@@ -24,10 +24,8 @@ defmodule Barkpark.Plugins.Tasks do
     * `oban_crontab/0` — the two task cron entries (TTL sweep every minute,
       compaction every six hours), collected at boot by
       `Barkpark.Plugins.Registry.collect_oban_crontab/0` and merged into the
-      host's `Oban.Plugins.Cron` `:crontab` before Oban starts. Replaces the two
-      tuples that used to live in `config/config.exs`. The `tasks_ttl` /
-      `tasks_compact` queue declarations stay in config — only the worker
-      *scheduling* moves here.
+      host's `Oban.Plugins.Cron` `:crontab` before Oban starts; `oban_queues/0`
+      adds their `tasks_ttl` / `tasks_compact` queues (one slot each).
 
     * `register_routes/1` — the `/v1/tasks` endpoints the `bp task` CLI
       consumes, declared with `auth: :token_root` so the dormant
@@ -129,11 +127,10 @@ defmodule Barkpark.Plugins.Tasks do
   decides which refusal a write that trips two fences receives — and
   `pre_write_fences_test.exs` pins it.
 
-  The two change guards (`Barkpark.Tasks.ChangeGuards`, formerly the writer's
-  own `ensure_task_transition_legal/6` and
-  `ensure_close_reason_lands_with_a_close/6`, task-d91ccf54d43b9800) come
-  FIRST, where the writer ran them: before every other fence, so an illegal
-  lifecycle transition is refused as one before any sibling judges the write.
+  The two change guards (`Barkpark.Tasks.ChangeGuards`, formerly the writer's own
+  `ensure_task_transition_legal/6` and `ensure_close_reason_lands_with_a_close/6`,
+  task-d91ccf54d43b9800) come FIRST, where the writer ran them: before every other
+  fence, so an illegal lifecycle transition is refused before any sibling judges it.
 
   The two birth guards (`Barkpark.Tasks.BirthGuards`, formerly the writer's own
   `ensure_task_born_adjudicated/5` and `ensure_task_surface_declared/5`,
@@ -150,6 +147,7 @@ defmodule Barkpark.Plugins.Tasks do
       {Barkpark.Tasks.DraftTerminalFence, :check},
       {Barkpark.Tasks.DatasetTwinFence, :check},
       {Barkpark.Tasks.TerminalCriteriaFence, :check},
+      {Barkpark.Tasks.CriteriaReviewFence, :check},
       {Barkpark.Tasks.CriteriaRequiredFence, :check},
       {Barkpark.Tasks.BirthGuards, :born_adjudicated},
       {Barkpark.Tasks.BirthGuards, :surface_declared},
@@ -774,8 +772,7 @@ defmodule Barkpark.Plugins.Tasks do
       compaction is batch storage maintenance, not real-time crash recovery; a
       per-task advisory lock serializes it with claim/close/sweep).
 
-  Collected at boot by `Barkpark.Plugins.Registry.collect_oban_crontab/0` and
-  appended to the host's `Oban.Plugins.Cron` `:crontab` (C4-1 boot merge).
+  Collected at boot by `Registry.collect_oban_crontab/0` (C4-1 boot merge).
   """
   @impl Barkpark.Plugin
   def oban_crontab do
@@ -784,6 +781,9 @@ defmodule Barkpark.Plugins.Tasks do
       {"0 */6 * * *", Barkpark.Tasks.Compactor}
     ]
   end
+
+  @impl Barkpark.Plugin
+  def oban_queues, do: [tasks_ttl: 1, tasks_compact: 1]
 
   @doc """
   The fourteen `/v1/tasks` endpoints the `bp task` CLI consumes, mirroring —
@@ -1261,7 +1261,7 @@ defmodule Barkpark.Plugins.Tasks do
                 "which lands on the record: the trimmed reason is STORED as " <>
                 "claim.criteria_unstated_override on the claimed row and survives pulse and " <>
                 "close, while a claim that did not need the override carries no such key. A " <>
-                "blank or whitespace-only reason is NOT an override. " <>
+                "blank or whitespace-only reason is NOT an override. It needs an admin token (403 override_requires_admin). " <>
                 "This is the flag the refusal's own remedy line names, so that remedy is runnable " <>
                 "as printed."
           }
@@ -1382,7 +1382,7 @@ defmodule Barkpark.Plugins.Tasks do
                 "reason is invented — the fix is to pass the reason as the fifth positional. " <>
                 "done and blocked closes are EXEMPT by name. " <>
                 "A blank reason is NOT an override for any of " <>
-                "the four keys. " <>
+                "the four keys, and every override needs an admin token (403 override_requires_admin). " <>
                 "--set observed_rev=<rev> pins the strict full-rev CAS and BYPASSES the default " <>
                 "work-digest fence (use when you intend to close against the exact rev you read)."
           },
@@ -1610,7 +1610,7 @@ defmodule Barkpark.Plugins.Tasks do
             name: "merge-gated",
             type: "string",
             summary:
-              "TAKES A REASON, NOT A BARE FLAG: --merge-gated \"<why this stamp is the lead's to make, e.g. PR #17107 merged to main as 2ee884f75>\". A bare --merge-gated is refused (bp: merge_gated_reason_required; a direct POST of merge-gated=true: 400 with the same ruling) — while it was a boolean the override cost one word and recorded nothing, so a reflex override and a deliberate one were byte-identical on the record. The reason is PERSISTED on the same write as the flip, at content.merge_gate_autostamp.stamp_overrides[].reason, beside the asserted_worker and the ts — the shape close_override.* already uses. LEAD-OWNED, ON YOUR HONOUR — the server does NOT check that you are a lead, and CANNOT: it authenticates your api_token, not the worker_id you typed. Passing this flag is an ASSERTION, not a permission, and it is RECORDED as one — a record is appended to content.merge_gate_autostamp.stamp_overrides carrying \"verified\": false, your asserted_worker, and the authenticated_token_id the server actually authenticated. The override lets a --met flip a MERGE GATE (a criterion the lead closes when the PR merges). Without it such a stamp is refused (409 merge_gated_criterion), which is the point — flipping a gate before the PR exists fabricates a done. A criterion counts as a gate if it carries \"merge_gate\": true, or (when it carries no explicit \"merge_gate\" key) if its wording mentions MERGE-GATED / MERGE GATE. That prose fallback is deliberately wide and mis-fires on ~3.5% of marker-bearing rows that merely DISCUSS merge-gating; the fix for those is to set \"merge_gate\": false on the criterion, not to reach for this flag."
+              "TAKES A REASON, NOT A BARE FLAG: --merge-gated \"<why this stamp is the lead's to make, e.g. PR #17107 merged to main as 2ee884f75>\". A bare --merge-gated is refused (bp: merge_gated_reason_required; a direct POST of merge-gated=true: 400 with the same ruling) — while it was a boolean the override cost one word and recorded nothing, so a reflex override and a deliberate one were byte-identical on the record. The reason is PERSISTED on the same write as the flip, at content.merge_gate_autostamp.stamp_overrides[].reason, beside the asserted_worker and the ts — the shape close_override.* already uses. LEAD-OWNED: it needs a token with the admin permission (403 override_requires_admin otherwise). The server checks the token, not the worker_id you typed, so the worker is an ASSERTION, and it is RECORDED as one — a record is appended to content.merge_gate_autostamp.stamp_overrides carrying \"verified\": false, your asserted_worker, and the authenticated_token_id the server actually authenticated. The override lets a --met flip a MERGE GATE (a criterion the lead closes when the PR merges). Without it such a stamp is refused (409 merge_gated_criterion), which is the point — flipping a gate before the PR exists fabricates a done. A criterion counts as a gate if it carries \"merge_gate\": true, or (when it carries no explicit \"merge_gate\" key) if its wording mentions MERGE-GATED / MERGE GATE. That prose fallback is deliberately wide and mis-fires on ~3.5% of marker-bearing rows that merely DISCUSS merge-gating; the fix for those is to set \"merge_gate\": false on the criterion, not to reach for this flag."
           }
         ],
         writes: true,

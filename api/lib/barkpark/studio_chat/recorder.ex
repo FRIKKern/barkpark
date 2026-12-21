@@ -451,11 +451,9 @@ defmodule Barkpark.StudioChat.Recorder do
       # wall-clock compare in the hot path.
       reported_fence_until: nil,
       reported_fence_timer: nil,
-      # The blocked-truth guard (charter D56h). request_ids of asks THIS
-      # Recorder surfaced that are still pending: set on the honest-ask paths
-      # ({:claude_chat_permission, ask} + the codex :approval_requested
-      # branch), cleared at turn boundaries (init/result — a new or settled
-      # turn is past the ask) and re-checked against the store's
+      # The blocked-truth guard (charter D56h). Each {request_id, lease_id}
+      # names the asking lease, which can differ from the open turn's owner.
+      # Managed asks have no lease. Re-check against the store's
       # pending_approvals counter ONLY when an activity-derived :working
       # would overwrite :needs_you (resolution happens outside this process —
       # Studio and /v1/chat both funnel through update_approval_status). A
@@ -644,14 +642,14 @@ defmodule Barkpark.StudioChat.Recorder do
         {:studio_chat_managed_runtime_event, token, %Event{} = event},
         %{runtime_ingress_token: token} = state
       ) do
-    state = ingest_runtime_event(state, event, true)
+    state = ingest_runtime_event(state, event, true, nil)
     {:noreply, touch(state)}
   end
 
   # Provider-neutral untrusted ingress for registered-host replay and generic
   # projection callers. It can update chat UI state but cannot mint usage.
   def handle_info({:studio_chat_runtime_event, %Event{} = event}, state) do
-    state = ingest_runtime_event(state, event, false)
+    state = ingest_runtime_event(state, event, false, nil)
     {:noreply, touch(state)}
   end
 
@@ -929,7 +927,7 @@ defmodule Barkpark.StudioChat.Recorder do
 
       {:noreply,
        state
-       |> track_pending_ask(ask)
+       |> track_pending_ask(ask, nil)
        |> publish_activity(%{state: :needs_you, line: needs_you_line(ask.tool_name)})
        |> touch()}
     end
@@ -1369,7 +1367,7 @@ defmodule Barkpark.StudioChat.Recorder do
     StudioChat.update_status(session_id, "active")
   end
 
-  defp capture_runtime_event(state, %Event{} = event, trusted_managed_ingress?) do
+  defp capture_runtime_event(state, %Event{} = event, trusted_managed_ingress?, lease_id) do
     RuntimeTelemetry.observe(state.session_id, event)
     trusted_source? = trusted_managed_ingress? and trusted_runtime_source?(state, event)
 
@@ -1418,15 +1416,15 @@ defmodule Barkpark.StudioChat.Recorder do
             runtime_status_sent?: false
           })
           |> stable_start()
-          |> clear_pending_asks()
+          |> maybe_clear_managed_asks(lease_id)
           |> publish_activity(%{state: :working, line: "thinking…"})
         end
 
       :text_delta ->
-        # Segments are NOT derived here. `capture_runtime_event/3` runs BEFORE the
+        # Segments are NOT derived here. `capture_runtime_event/4` runs BEFORE the
         # raw frame is broadcast at every ingest site, so deriving here would put
         # the `stable` frame on the wire ahead of the bytes it covers — see
-        # `ingest_runtime_event/3`. The durable accumulation stays.
+        # `ingest_runtime_event/4`. The durable accumulation stays.
         %{state | runtime_text: RuntimeTextCap.append(state.runtime_text, runtime_delta(event))}
         |> publish_activity(%{state: :working, line: "writing…"})
 
@@ -1436,7 +1434,7 @@ defmodule Barkpark.StudioChat.Recorder do
         broadcast(state, {:claude_chat_permission, ask})
 
         state
-        |> track_pending_ask(ask)
+        |> track_pending_ask(ask, lease_id)
         |> publish_activity(%{state: :needs_you, line: needs_you_line(ask.tool_name)})
 
       :turn_completed ->
@@ -1673,7 +1671,7 @@ defmodule Barkpark.StudioChat.Recorder do
   defp project_host_event(state, event, lease_id) do
     case TurnOwner.take(state, event, lease_id, &persist_split/2, &stable_settle/2) do
       {:ignore, state} -> state
-      state -> ingest_runtime_event(state, event, false)
+      state -> ingest_runtime_event(state, event, false, lease_id)
     end
   end
 
@@ -2033,8 +2031,7 @@ defmodule Barkpark.StudioChat.Recorder do
   # zero broadcasts); resolved/canceled → drop the tracked set and let the flip
   # through (the same pending==0 truth `unblock_if_resolved/1` keys on, so a
   # second ask keeps blocked until the LAST resolves). The store read fires
-  # ONLY on that contested transition — never per delta in the steady state —
-  # and turn boundaries (init/result/turn_*) clear the set wholesale.
+  # only on that contested transition.
   defp enforce_blocked_truth(
          %{activity: %{state: :needs_you}} = state,
          %{state: :working} = activity
@@ -2053,11 +2050,14 @@ defmodule Barkpark.StudioChat.Recorder do
 
   defp enforce_blocked_truth(state, activity), do: {state, activity}
 
-  defp track_pending_ask(state, %{request_id: request_id}) when is_binary(request_id) do
-    %{state | pending_asks: MapSet.put(state.pending_asks, request_id)}
+  defp track_pending_ask(state, %{request_id: request_id}, lease_id) when is_binary(request_id) do
+    %{state | pending_asks: MapSet.put(state.pending_asks, {request_id, lease_id})}
   end
 
-  defp track_pending_ask(state, _ask), do: state
+  defp track_pending_ask(state, _ask, _lease_id), do: state
+
+  defp maybe_clear_managed_asks(state, nil), do: clear_pending_asks(state)
+  defp maybe_clear_managed_asks(state, _lease_id), do: state
 
   defp clear_pending_asks(state), do: %{state | pending_asks: MapSet.new()}
 
@@ -2282,14 +2282,14 @@ defmodule Barkpark.StudioChat.Recorder do
   # silently. `stream_segments_test.exs` asserts the emitted ORDER for both lanes.
   #
   # `:turn_started`/`:turn_completed` deliberately stay inside
-  # `capture_runtime_event/3` (i.e. still before the broadcast): those emit the
+  # `capture_runtime_event/4` (i.e. still before the broadcast): those emit the
   # terminal frames, and the claude lane likewise settles BEFORE broadcasting the
   # frame that triggers the client's settle refetch.
-  defp ingest_runtime_event(state, %Event{} = event, trusted_managed_ingress?) do
+  defp ingest_runtime_event(state, %Event{} = event, trusted_managed_ingress?, lease_id) do
     {state, event} = runtime_paragraph(state, event)
 
     state
-    |> capture_runtime_event(event, trusted_managed_ingress?)
+    |> capture_runtime_event(event, trusted_managed_ingress?, lease_id)
     |> tap(&broadcast(&1, {:studio_chat_runtime_event, event}))
     |> stable_runtime_delta(event)
   end

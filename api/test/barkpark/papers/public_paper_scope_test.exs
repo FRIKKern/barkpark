@@ -144,37 +144,36 @@ defmodule Barkpark.Papers.PublicPaperScopeTest do
       # ...but the PUBLIC surface must not see it.
       assert Content.get_public_paper(private_only_slug) == nil
     end
+  end
 
-    test "fail-closed: no seeded Default workspace → public read is nil, not unscoped",
-         ctx do
-      fail_slug = "2026-05-25-failclosed"
+  test "fails closed when there is no public workspace" do
+    # Vacate before any paper write. The collision setup above takes the
+    # Default audit lock, which can deadlock with a writer holding the Default
+    # row and waiting to audit. Writes in this test use only the private scope.
+    retire_default_workspace!()
 
-      lone_ws = create_workspace!()
-      lone_proj = create_project!(lone_ws)
+    slug = "2026-05-25-failclosed"
+    workspace = create_workspace!()
+    project = create_project!(workspace)
 
-      {:ok, _paper} =
-        Content.upsert_paper(
-          Barkpark.LabelFixtures.paper_attrs(%{
-            "slug" => fail_slug,
-            "body_html" => "<article>lone</article>",
-            "workspace_id" => lone_ws.id,
-            "project_id" => lone_proj.id
-          })
-        )
+    assert {:ok, %{id: paper_id}} =
+             Content.upsert_paper(
+               Barkpark.LabelFixtures.paper_attrs(%{
+                 "slug" => slug,
+                 "body_html" => "<article>Private paper</article>",
+                 "workspace_id" => workspace.id,
+                 "project_id" => project.id
+               })
+             )
 
-      retire_default_workspace!()
+    assert %{id: ^paper_id} =
+             Content.get_paper(slug, Content.paper_default_dataset(),
+               workspace_id: workspace.id,
+               project_id: project.id
+             )
 
-      assert Tenancy.get_default_workspace() == nil
-
-      # Even though a paper with this slug exists in lone_ws, the public read
-      # must NOT fall back to an unscoped all-tenant resolve — fail closed.
-      assert Content.get_public_paper(fail_slug) == nil
-      # ...and the public lookup of the EARLIER public-tenant slug now also
-      # returns nil (its workspace is no longer the resolvable Default).
-      assert Content.get_public_paper(@slug) == nil
-
-      _ = ctx
-    end
+    assert Tenancy.get_default_workspace() == nil
+    assert Content.get_public_paper(slug) == nil
   end
 end
 

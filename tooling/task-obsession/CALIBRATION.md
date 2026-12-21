@@ -4,6 +4,10 @@ One-shot dedup audit of the live backlog + calibration of the tier-2 judge,
 **before** the matcher gates anything (task-obsession build order, step 2). Run
 2026-07-06 against guerrilla (`bp task ls --limit 500`, 365 tasks).
 
+The data and scripts this note names (`gen_candidate_pairs.py`, `judge_prompt.md`,
+`calibration-pairs.json`, `calibration-verdicts.json`) left the tree; read them
+from git at `ce7287231` (for example `git show ce7287231:tooling/task-obsession/judge_prompt.md`).
+
 ## Method
 
 1. **Mechanical candidate generation** (`gen_candidate_pairs.py`) — deterministic,
@@ -85,6 +89,7 @@ production judge wiring + key is the follow-on task.
 
 ```bash
 bp task ls --limit 500 -o json > /tmp/tob-tasks.json
-python3 tooling/task-obsession/gen_candidate_pairs.py \
-  --tasks /tmp/tob-tasks.json --out tooling/task-obsession/calibration-pairs.json
+git show ce7287231:tooling/task-obsession/gen_candidate_pairs.py > /tmp/gen_candidate_pairs.py
+python3 /tmp/gen_candidate_pairs.py \
+  --tasks /tmp/tob-tasks.json --out /tmp/calibration-pairs.json
 ```

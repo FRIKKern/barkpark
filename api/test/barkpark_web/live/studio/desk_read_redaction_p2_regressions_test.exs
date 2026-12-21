@@ -9029,7 +9029,8 @@ defmodule BarkparkWeb.Studio.DeskReadRedactionP2RegressionsTest do
         owner_scope
       )
 
-    {:ok, _} = Content.publish_document(doc_id, type, @dataset, owner_scope)
+    {:ok, _} =
+      BarkparkWeb.PublishReviewTestHelpers.publish_document(doc_id, type, @dataset, owner_scope)
 
     {:ok, draft_doc} =
       Content.upsert_document(
@@ -9206,7 +9207,8 @@ defmodule BarkparkWeb.Studio.DeskReadRedactionP2RegressionsTest do
         owner_scope
       )
 
-    {:ok, _} = Content.publish_document(doc_id, type, @dataset, owner_scope)
+    {:ok, _} =
+      BarkparkWeb.PublishReviewTestHelpers.publish_document(doc_id, type, @dataset, owner_scope)
 
     {:ok, draft_doc} =
       Content.upsert_document(
@@ -9532,7 +9534,8 @@ defmodule BarkparkWeb.Studio.DeskReadRedactionP2RegressionsTest do
         owner_scope
       )
 
-    {:ok, _} = Content.publish_document(doc_id, type, @dataset, owner_scope)
+    {:ok, _} =
+      BarkparkWeb.PublishReviewTestHelpers.publish_document(doc_id, type, @dataset, owner_scope)
 
     {:ok, _draft_doc} =
       Content.upsert_document(

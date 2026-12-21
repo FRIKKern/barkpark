@@ -62,18 +62,18 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.ArrayItems do
   The list after one of this module's actions, or `current` unchanged for
   an index that is not one of its items.
   """
-  @spec apply_op(String.t(), list(), integer() | nil, map(), map(), boolean()) :: list()
-  def apply_op(action, current, idx, field, params, keyed_parent?)
+  @spec apply_op(String.t(), list(), integer() | nil, map(), map(), boolean(), term()) :: list()
+  def apply_op(action, current, idx, field, params, keyed_parent?, clock \\ nil)
 
-  def apply_op("duplicate_row", current, idx, field, _params, _keyed?)
+  def apply_op("duplicate_row", current, idx, field, _params, _keyed?, _clock)
       when is_list(current) and idx >= 0 and idx < length(current) do
     item = Enum.at(current, idx)
     List.insert_at(current, idx + 1, item |> rekey() |> ref_copy(ref_member(field, item)))
   end
 
-  def apply_op("insert_row", current, idx, field, params, keyed?)
+  def apply_op("insert_row", current, idx, field, params, keyed?, clock)
       when is_list(current) and idx >= 0 and idx <= length(current) do
-    case Fields.add_row(current, field, params["member"], keyed?) do
+    case Fields.add_row(current, field, params["member"], keyed?, clock) do
       added when length(added) == length(current) + 1 ->
         List.insert_at(current, idx, blank(typed(List.last(added), field, params["kind"]), field))
 
@@ -82,7 +82,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.ArrayItems do
     end
   end
 
-  def apply_op("move_row", current, idx, _field, params, _keyed?)
+  def apply_op("move_row", current, idx, _field, params, _keyed?, _clock)
       when is_list(current) and idx >= 0 and idx < length(current) do
     case Shared.parse_idx(params["to"]) do
       to when to >= 0 and to < length(current) and to != idx ->
@@ -94,7 +94,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.ArrayItems do
     end
   end
 
-  def apply_op(_action, current, _idx, _field, _params, _keyed?), do: current
+  def apply_op(_action, current, _idx, _field, _params, _keyed?, _clock), do: current
 
   # A new item of the type chosen in "Add item...": the member's type select
   # (`options.typeField`) set to one of its own options; anything else is
@@ -319,7 +319,13 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.ArrayItems do
       answer =
         field
         |> Map.put("name", name)
-        |> FieldClip.item_copy(Enum.at(list, idx), idx, id, socket.assigns[:editor_type])
+        |> FieldClip.item_copy(
+          Enum.at(list, idx),
+          idx,
+          id,
+          socket.assigns[:editor_type],
+          segments(form, path)
+        )
         |> Map.put(:field, echo)
 
       {:noreply, push_event(socket, @copied, answer)}
@@ -329,6 +335,28 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.ArrayItems do
   end
 
   def copy_for_viewer(_params, socket, _viewer), do: {:noreply, socket}
+
+  # The array's path as Sanity's segments (#26963): `["seo", "links"]`, not
+  # `"seo.links"`; a parent item named by its `_key` where it has one, as
+  # Sanity names it, else by its place.
+  defp segments(form, path), do: segments(form, path, [])
+
+  defp segments(_at, [], acc), do: Enum.reverse(acc)
+
+  defp segments(at, [i | rest], acc) when is_integer(i) do
+    row = if is_list(at), do: Enum.at(at, i)
+
+    step =
+      case row do
+        %{"_key" => key} when is_binary(key) and key != "" -> %{"_key" => key}
+        _ -> i
+      end
+
+    segments(row, rest, [step | acc])
+  end
+
+  defp segments(at, [name | rest], acc),
+    do: segments(if(is_map(at), do: Map.get(at, name)), rest, [name | acc])
 
   # The item Copy names: by its `_key` in a keyed list, as Remove and
   # Duplicate name theirs (`Fields.press_idx/5`), so a peer's insert above it

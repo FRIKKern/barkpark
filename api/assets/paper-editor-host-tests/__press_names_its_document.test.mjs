@@ -11,6 +11,9 @@
 // Run: node ../paper-editor-host-tests/__press_names_its_document.test.mjs
 import assert from "node:assert/strict";
 import { JSDOM } from "./jsdom.mjs";
+import { readdirSync, readFileSync, statSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 
 const dom = new JSDOM("<!doctype html><html><body></body></html>", { url: "http://localhost/" });
 const { window } = dom;
@@ -107,7 +110,8 @@ check("a press or a submit that is not one of these is left as it is", () => {
 // task-176bd529276ff8b3: the document's actions. Their controls are outside
 // the form: the header, a menu in the top layer, a dialog.
 const ACTIONS = ["publish", "unpublish", "confirm-unpublish", "delete-doc", "confirm-delete", "discard-draft",
-  "confirm-discard", "duplicate-doc", "restore-revision", "paper-publish"];
+  "confirm-discard", "duplicate-doc", "restore-revision", "ask-restore-revision", "confirm-restore-revision",
+  "paper-publish"];
 
 function actions() {
   document.body.insertAdjacentHTML("beforeend",
@@ -135,6 +139,77 @@ check("a page with no editor form (a sheet, a paper) names its document on #bp-d
   assert.equal(window.BarkparkDocMark(), B);
   document.body.insertAdjacentHTML("afterbegin", `<form id="editor-form" ${MARK}="${esc(A)}"></form>`);
   assert.equal(press("act-publish"), A);
+});
+
+// The server's side of the same rule: every `handle_event` clause under
+// api/lib that runs through `PostIdentity.pressed` / `pressed_in` refuses a
+// press without the mark and RELOADS the page (`post_identity.ex`). So each
+// such event must be one this script marks. The History dialog's
+// ask-/confirm-restore-revision shipped without a line in WRITES once: every
+// Restore reloaded the page, and the LiveView tests, whose helper adds the
+// mark itself, stayed green.
+//
+// It reads only the two folders PostIdentity's callers live in, each already a
+// trigger path of paper-editor.yml, so a change there reruns this check. Read
+// all of api/lib and the path filter would have to list api/lib/** (it went
+// red on main for exactly that, #36788): this ~17 min job would then run on
+// nearly every push. api/test/barkpark_web/post_identity_callers_test.exs, in
+// the unfiltered Elixir suite, reds when a caller lands outside these folders.
+const HERE = dirname(fileURLToPath(import.meta.url));
+const STUDIO = resolve(HERE, "../../lib/barkpark_web/live/studio");
+const COMPONENTS = resolve(HERE, "../../lib/barkpark_web/components");
+
+function exFiles(dir) {
+  return readdirSync(dir).flatMap((name) => {
+    const path = join(dir, name);
+    if (statSync(path).isDirectory()) return exFiles(path);
+    return name.endsWith(".ex") ? [path] : [];
+  });
+}
+
+export function pressedEvents(source) {
+  const out = new Set();
+  const parts = source.split(/^  def handle_event\(/m).slice(1);
+  for (const part of parts) {
+    const name = part.match(/^\s*"([^"]+)"/);
+    if (!name) continue;
+    const body = part.split(/^  (?:def|defp|@doc|@impl) /m)[0];
+    if (/PostIdentity\.pressed(?:_in)?\(/.test(body)) out.add(name[1]);
+  }
+  return out;
+}
+
+check("every event the server holds to its document's mark is one this script marks", () => {
+  const sample = `  def handle_event("x-ask", params, socket),\n    do: PostIdentity.pressed(params, socket, &f/2)\n\n` +
+    `  def handle_event("x-read", _params, socket), do: {:noreply, socket}\n`;
+  assert.deepEqual([...pressedEvents(sample)], ["x-ask"], "the clause parse is broken");
+
+  const events = new Set();
+  for (const file of [STUDIO, COMPONENTS].flatMap(exFiles)) for (const e of pressedEvents(readFileSync(file, "utf8"))) events.add(e);
+  assert.ok(events.has("restore-revision") && events.size >= 10,
+    `found only ${events.size} pressed events in Studio and its components: the scan is broken`);
+
+  // Events whose markup carries the mark itself, so the page needs no line
+  // for them. Each must still show that markup beside its event name.
+  const selfMarked = {
+    "desk-comment-post": [STUDIO, "desk/field_comments.ex", /name=\{@key\}[^>]*data-desk-comment-identity/],
+    "desk-comment-state": [STUDIO, "desk/comments_panel.ex", /phx-click="desk-comment-state"[\s\S]{0,200}phx-value-_bp_doc=/],
+    // The object dialog's form carries the mark of the document it was
+    // opened in; LiveView sends a form's phx-value-* with its change.
+    "object-dialog-change": [COMPONENTS, "fields/object_form.ex", /phx-change="object-dialog-change"[\s\S]{0,200}phx-value-_bp_doc=/],
+  };
+  for (const [name, [root, file, markup]] of Object.entries(selfMarked)) {
+    const source = readFileSync(join(root, file), "utf8");
+    assert.match(source, markup, `${name} no longer carries its own mark in ${file}: add it to WRITES`);
+    events.delete(name);
+  }
+
+  mount(A);
+  const missing = [...events].sort().filter((name) => {
+    document.body.insertAdjacentHTML("beforeend", `<button id="srv-${name}" type="button" phx-click="${name}"></button>`);
+    return press(`srv-${name}`) !== A;
+  });
+  assert.deepEqual(missing, [], "add these to WRITES in bp-array-focus.js: the server reloads the page without the mark");
 });
 
 window.close();

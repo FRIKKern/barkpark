@@ -8,7 +8,9 @@ defmodule BarkparkWeb.DatasetBoundAdminWritesTest do
   share (any dataset of the workspace).
 
   `:observe` (the default) lets each write through and records one audit row.
-  `:enforce` refuses with 403 `dataset_not_bound` and changes nothing. A bound
+  `:enforce` refuses with 403 `dataset_not_bound` and changes nothing; a share
+  write is confined to the bound dataset instead, so these (on staging) get 403
+  `dataset_binding` (#26795, `DatasetBoundAdminWritesSharesTest`). A bound
   token revoking itself passes in both modes; an unbound admin token on the
   same seat writes everything in both modes and is never recorded.
   """
@@ -312,15 +314,18 @@ defmodule BarkparkWeb.DatasetBoundAdminWritesTest do
     end
 
     for name <- @cases do
-      test "#{name}: a bound admin token gets 403 dataset_not_bound and nothing changes", ctx do
+      test "#{name}: a bound admin token gets 403 and nothing changes", ctx do
         assert DatasetBoundAdminReads.mode() == :enforce
-        {kind, _surface, _ok, {method, path, body, done?}} = write(ctx, unquote(name))
+        {kind, surface, _ok, {method, path, body, done?}} = write(ctx, unquote(name))
 
         conn = send_as(raw_for(ctx, kind, :bound).raw, method, path, body)
         assert conn.status == 403, "#{path} answered #{conn.status}: #{conn.resp_body}"
         error = Jason.decode!(conn.resp_body)["error"]
         assert error["code"] == "forbidden"
-        assert error["reason"] == "dataset_not_bound"
+        # A share write is confined to the bound dataset (#26795); these name staging.
+        assert error["reason"] ==
+                 if(surface == "shares_write", do: "dataset_binding", else: "dataset_not_bound")
+
         refute done?.()
         assert records() == []
       end
@@ -334,7 +339,6 @@ defmodule BarkparkWeb.DatasetBoundAdminWritesTest do
 
     for {kind, method, path, body} <- [
           {:ws, :post, b <> "/v1/tokens", %{label: "read", permissions: ["read"]}},
-          {:ws, :post, b <> "/v1/chat/tokens", %{label: "chat"}},
           {:ws, :post, "/v1/auth/studio-tokens", %{workspace: ctx.ws.slug}},
           {:ws, :post, "/v1/auth/app-tokens", %{email: email()}},
           {:ws, :post, "/v1/auth/app-tokens/member", %{email: email(), workspace: ctx.ws.slug}},
@@ -354,6 +358,19 @@ defmodule BarkparkWeb.DatasetBoundAdminWritesTest do
     end
 
     refute revoked?(victim.id)
+    assert records() == []
+  end
+
+  # The chat token mint of the test above, apart: it is mounted only while the
+  # studio_chat capability is on.
+  # Plugins-off: the studio_chat capability mounts /v1/chat/tokens
+  @tag :requires_plugins
+  test "enforce: the chat token mint refuses a bound admin token too", ctx do
+    enforce!()
+    path = ctx.base <> "/v1/chat/tokens"
+    conn = send_as(raw_for(ctx, :ws, :bound).raw, :post, path, %{label: "chat"})
+    assert conn.status == 403, "post #{path} answered #{conn.status}: #{conn.resp_body}"
+    assert Jason.decode!(conn.resp_body)["error"]["reason"] == "dataset_not_bound", path
     assert records() == []
   end
 

@@ -159,7 +159,7 @@ adduser postfix sasl >/dev/null 2>&1 || true
 # NOT deleted by that deploy. They were never written: on that box
 # `postconf maillog_file` was EMPTY and no syslog daemon was running, so
 # Postfix logged nothing per message at all (recorded in
-# tooling/grip/ledger/digest-delivered-and-freeze-date-w27-2026-08-09.md R3).
+# c318eed604:tooling/grip/ledger/digest-delivered-and-freeze-date-w27-2026-08-09.md R3).
 # That was a MISSING WRITER, closed by the maillog_file line above. The
 # delivery rows still said `status=sent`, but that word is Swoosh's
 # mailer-ACCEPTED claim (see `Notifications.Delivery.status_meaning/1`), not

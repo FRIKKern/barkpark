@@ -29,6 +29,9 @@ defmodule BarkparkWeb.SheetsOpsRouteTest do
   """
   use BarkparkWeb.ConnCase, async: false
 
+  # Plugins-off: the Sheets session runtime (Sheets.register_late_workers/1).
+  @moduletag :requires_plugins
+
   alias Barkpark.Content
   alias Barkpark.Plugins.Sheets.Session
 
@@ -57,7 +60,7 @@ defmodule BarkparkWeb.SheetsOpsRouteTest do
 
   defp stop_all_sessions do
     for {_, pid, _, _} <-
-          DynamicSupervisor.which_children(Barkpark.Plugins.Sheets.SessionSupervisor),
+          Barkpark.SheetsSessionTestHelpers.session_children(),
         is_pid(pid) do
       try do
         GenServer.stop(pid, :normal, 5_000)
@@ -117,7 +120,7 @@ defmodule BarkparkWeb.SheetsOpsRouteTest do
 
       for body <- [%{"dataset" => @dataset}, %{"ops" => "nope", "dataset" => @dataset}] do
         conn =
-          build_conn()
+          scoped_conn()
           |> authed()
           |> post(ops_path("ops-malformed"), body)
 
@@ -209,7 +212,7 @@ defmodule BarkparkWeb.SheetsOpsRouteTest do
         |> json_response(200)
 
       second =
-        build_conn()
+        scoped_conn()
         |> authed()
         |> post(ops_path("ops-rev"), %{"ops" => [set_cell("A2", 2)], "dataset" => @dataset})
         |> json_response(200)
@@ -306,7 +309,7 @@ defmodule BarkparkWeb.SheetsOpsRouteTest do
         |> json_response(200)
 
       %{"applied" => 1, "errors" => []} =
-        build_conn()
+        scoped_conn()
         |> authed()
         |> post(ops_path("ops-struct-px"), %{
           "ops" => [%{"op" => "set_col_width", "tab" => 0, "col" => 3, "px" => nil}],
@@ -341,7 +344,7 @@ defmodule BarkparkWeb.SheetsOpsRouteTest do
         |> json_response(200)
 
       %{"ok" => true, "rev" => 2, "applied" => 1, "errors" => []} =
-        build_conn()
+        scoped_conn()
         |> authed()
         |> post(ops_path("ops-undo"), %{
           "ops" => [%{"op" => "undo", "user" => "wire-user"}],
@@ -353,7 +356,7 @@ defmodule BarkparkWeb.SheetsOpsRouteTest do
       assert get_in(content, ["tabs", Access.at(0), "cells", "A1"]) == %{"v" => "before"}
 
       %{"rev" => 3, "applied" => 1, "errors" => []} =
-        build_conn()
+        scoped_conn()
         |> authed()
         |> post(ops_path("ops-undo"), %{
           "ops" => [%{"op" => "redo", "user" => "wire-user"}],
@@ -410,7 +413,7 @@ defmodule BarkparkWeb.SheetsOpsRouteTest do
 
       # …but the export flushes the live session before reading.
       csv =
-        build_conn()
+        scoped_conn()
         |> authed()
         |> get("/v1/plugins/sheets/ops-export/export.csv?dataset=#{@dataset}")
         |> response(200)
@@ -437,7 +440,7 @@ defmodule BarkparkWeb.SheetsOpsRouteTest do
         ExUnit.CaptureLog.capture_log(fn ->
           with_failing_persist(fn ->
             conn =
-              build_conn()
+              scoped_conn()
               |> authed()
               |> get("/v1/plugins/sheets/ops-export-fail/export.csv?dataset=#{@dataset}")
 
@@ -451,7 +454,7 @@ defmodule BarkparkWeb.SheetsOpsRouteTest do
       # The failure window closed — the retry the hint promised succeeds and
       # serves the fresh value (the session stayed dirty, nothing was lost).
       csv =
-        build_conn()
+        scoped_conn()
         |> authed()
         |> get("/v1/plugins/sheets/ops-export-fail/export.csv?dataset=#{@dataset}")
         |> response(200)

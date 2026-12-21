@@ -25,16 +25,16 @@
 # env-census has its own proof. It says only that a change to a file the census
 # reads can reach the census.
 set -uo pipefail
+. "$(dirname "${BASH_SOURCE[0]}")/lib/harness.sh"
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/.." && pwd)"
-WF="${COMPOSE_SMOKE_WF:-$ROOT/.github/workflows/compose-smoke.yml}"
+WF="${COMPOSE_SMOKE_WF:-$ROOT/.github/workflows/lane-gates.yml}"  # Compose smoke's host since PR F
 CENSUS="${COMPOSE_SMOKE_CENSUS:-$ROOT/scripts/env-census.py}"
 
-pass=0; fail=0
 check() { # check <label> <expected> <actual>
-  if [ "$2" = "$3" ]; then pass=$((pass+1)); printf 'ok   %-58s (%s)\n' "$1" "$3"
-  else fail=$((fail+1)); printf 'FAIL %-58s want %s got %s\n' "$1" "$2" "$3"; fi
+  if [ "$2" = "$3" ]; then ok "$(printf '%-58s (%s)' "$1" "$3")"
+  else bad "$(printf '%-58s want %s got %s' "$1" "$2" "$3")"; fi
 }
 
 [ -r "$WF" ] || { echo "FAIL: cannot read $WF" >&2; exit 2; }
@@ -68,6 +68,20 @@ check "scripts/env-census.py triggers"         true  "$(dispatch 'scripts/env-ce
 # VERSION is a BUILD INPUT (api/Dockerfile COPYs it; Barkpark.BuildInfo reads it
 # at compile time), so a PR that edits only it must still run this gate.
 check "VERSION triggers"                       true  "$(dispatch 'VERSION')"
+# The scripts s5 and s7 run (CA06): a PR that edits only one of them must
+# still reach this gate. The near-miss names prove the match is exact.
+check "scripts/self-host-guide-timed.sh triggers"        true  "$(dispatch 'scripts/self-host-guide-timed.sh')"
+check "scripts/studio-guide-screenshot.mjs triggers"     true  "$(dispatch 'scripts/studio-guide-screenshot.mjs')"
+check "scripts/studio-guide-screenshot.test.mjs triggers" true "$(dispatch 'scripts/studio-guide-screenshot.test.mjs')"
+check "scripts/studio-guide-screenshot-old.mjs does NOT" false "$(dispatch 'scripts/studio-guide-screenshot-old.mjs')"
+check "x/scripts/self-host-guide-timed.sh does NOT (anchored)" false "$(dispatch 'x/scripts/self-host-guide-timed.sh')"
+# s8 runs clean-profile-schemas.sh, which calls the .py (plan v2 step 2.5).
+# Its test harness is a shell-harness leg, not this gate's subject.
+check "scripts/clean-profile-schemas.sh triggers"        true  "$(dispatch 'scripts/clean-profile-schemas.sh')"
+check "scripts/clean-profile-schemas.py triggers"        true  "$(dispatch 'scripts/clean-profile-schemas.py')"
+check "scripts/clean-profile-schemas.test.sh does NOT"   false "$(dispatch 'scripts/clean-profile-schemas.test.sh')"
+check "scripts/clean-profile-schemas.shx does NOT"       false "$(dispatch 'scripts/clean-profile-schemas.shx')"
+check "x/scripts/clean-profile-schemas.sh does NOT (anchored)" false "$(dispatch 'x/scripts/clean-profile-schemas.sh')"
 
 echo ""
 echo "== 2. the cloud root — THE DEFECT. Every one of these is a file the =="
@@ -119,7 +133,16 @@ check "PR: api/mix.lock builds the image"            true  "$(pr_dispatch 'api/m
 check "PR: docker-compose.yml builds the image"      true  "$(pr_dispatch 'docker-compose.yml')"
 check "PR: VERSION builds the image"                 true  "$(pr_dispatch 'VERSION')"
 check "PR: cloud/config/runtime.exs builds the image" true "$(pr_dispatch 'cloud/config/runtime.exs')"
-check "PR: the workflow itself builds the image"     true  "$(pr_dispatch '.github/workflows/compose-smoke.yml')"
+check "PR: the workflow itself builds the image"     true  "$(pr_dispatch '.github/workflows/lane-gates.yml')"
+# s5 and s7 run these; they are the gate's own scripts, so a PR that edits
+# only them builds the stack and runs both steps (CA06).
+check "PR: scripts/self-host-guide-timed.sh builds the image"        true "$(pr_dispatch 'scripts/self-host-guide-timed.sh')"
+check "PR: scripts/studio-guide-screenshot.mjs builds the image"     true "$(pr_dispatch 'scripts/studio-guide-screenshot.mjs')"
+check "PR: scripts/studio-guide-screenshot.test.mjs builds the image" true "$(pr_dispatch 'scripts/studio-guide-screenshot.test.mjs')"
+# s8 runs these (plan v2 step 2.5): a PR that edits only them boots the clean box.
+check "PR: scripts/clean-profile-schemas.sh builds the image"      true "$(pr_dispatch 'scripts/clean-profile-schemas.sh')"
+check "PR: scripts/clean-profile-schemas.py builds the image"      true "$(pr_dispatch 'scripts/clean-profile-schemas.py')"
+check "PR: scripts/clean-profile-schemas.test.sh does NOT"         false "$(pr_dispatch 'scripts/clean-profile-schemas.test.sh')"
 check "PR: api/lib/barkpark/accounts.ex does NOT"    false "$(pr_dispatch 'api/lib/barkpark/accounts.ex')"
 check "PR: cloud/lib/barkpark_cloud/github.ex does NOT" false "$(pr_dispatch 'cloud/lib/barkpark_cloud/github.ex')"
 check "PR: x/api/Dockerfile does NOT (anchored)"     false "$(pr_dispatch 'x/api/Dockerfile')"
@@ -155,5 +178,4 @@ else
 fi
 echo ""
 echo "---"
-echo "compose-smoke dispatcher: $pass passed, $fail failed"
-[ "$fail" = 0 ]
+harness_finish "compose-smoke dispatcher"

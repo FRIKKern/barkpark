@@ -57,6 +57,38 @@ defmodule BarkparkWeb.SocialControllerTest do
     assert Accounts.verify_user_session_token(body["token"])
   end
 
+  test "GET callback whose email the account rules refuse is a 4xx, not a crash", %{conn: conn} do
+    email = "new user@example.com"
+    Application.put_env(:barkpark, :social_test, %{"email" => email, "sub" => "g-refused"})
+
+    resp =
+      conn
+      |> init_test_session(%{social_state: "s-refused"})
+      |> get("/v1/auth/social/google/callback?code=abc&state=s-refused")
+
+    body = json_response(resp, 422)
+    assert body["error"]["code"] == "validation_failed"
+    refute body["token"]
+    refute Accounts.get_user_by_email(email)
+
+    refute Repo.exists?(
+             from(i in Barkpark.Sso.SocialIdentity, where: i.external_id == "g-refused")
+           )
+  end
+
+  test "a browser whose provider email is refused gets the sign-in page, 4xx", %{conn: conn} do
+    Application.put_env(:barkpark, :social_test, %{"email" => "a b@example.com", "sub" => "g-r2"})
+
+    resp =
+      conn
+      |> put_req_header("accept", "text/html")
+      |> init_test_session(%{social_state: "s-r2"})
+      |> get("/v1/auth/social/google/callback?code=abc&state=s-r2")
+
+    assert resp.status == 422
+    assert resp.resp_body =~ "Sign-in failed"
+  end
+
   test "social sign-in revokes the browser's API token session", %{conn: conn} do
     {conn, token_session} = sign_in_with_browser_token(conn)
     email = "switch@example.com"

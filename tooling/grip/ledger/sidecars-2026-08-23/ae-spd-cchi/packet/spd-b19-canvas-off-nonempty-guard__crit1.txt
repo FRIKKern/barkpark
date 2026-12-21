@@ -1,1 +1,0 @@
-The test REDS today (before any fix), proving the flag-OFF arm currently renders zero characters, and the failing output is quoted - so the guard is a real tripwire and not a passing decoration.

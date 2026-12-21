@@ -1,7 +1,7 @@
 // Is the viewport at or above Tailwind's `md` breakpoint — RIGHT NOW, as a
 // render-time value the React tree can branch on?
 //
-// WHY THIS EXISTS (search-template charter D79). index.astro hides the graph
+// WHY THIS EXISTS. index.astro hides the graph
 // slot below `md` with CSS alone (`class="hidden … md:block"`), and hiding is
 // not not-shipping. Measured in a real 390x844 emulation on the deployed
 // flagship: `getComputedStyle('#bp-graph-slot').display` was literally `none`

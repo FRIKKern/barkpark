@@ -4287,14 +4287,14 @@
         [
           {
             "type": "text",
-            "value": "5 are push-only",
+            "value": "5 were push-only",
             "marks": [
               "strong"
             ]
           },
           {
             "type": "text",
-            "value": " — "
+            "value": ", including "
           },
           {
             "type": "text",
@@ -4327,7 +4327,7 @@
           },
           {
             "type": "text",
-            "value": ", "
+            "value": " and "
           },
           {
             "type": "text",
@@ -4338,22 +4338,7 @@
           },
           {
             "type": "text",
-            "value": ","
-          },
-          {
-            "type": "text",
-            "value": " "
-          },
-          {
-            "type": "text",
-            "value": "scaffy-catalog-drift",
-            "marks": [
-              "code"
-            ]
-          },
-          {
-            "type": "text",
-            "value": ". They can red main with "
+            "value": ". These can fail on main with "
           },
           {
             "type": "text",
@@ -5096,6 +5081,58 @@
           [
             {
               "type": "text",
+              "value": "Barkdown parity gate",
+              "marks": [
+                "code"
+              ]
+            }
+          ],
+          [
+            {
+              "type": "text",
+              "value": ".github/workflows/barkdown-parity.yml",
+              "marks": [
+                "code"
+              ]
+            }
+          ],
+          [
+            {
+              "type": "text",
+              "value": "yes"
+            }
+          ]
+        ],
+        [
+          [
+            {
+              "type": "text",
+              "value": "Boundary gate",
+              "marks": [
+                "code"
+              ]
+            }
+          ],
+          [
+            {
+              "type": "text",
+              "value": ".github/workflows/architecture.yml",
+              "marks": [
+                "code"
+              ]
+            }
+          ],
+          [
+            {
+              "type": "text",
+              "value": "yes"
+            }
+          ]
+        ],
+        [
+          [
+            {
+              "type": "text",
               "value": "Cloud gate",
               "marks": [
                 "code"
@@ -5106,6 +5143,32 @@
             {
               "type": "text",
               "value": ".github/workflows/cloud.yml",
+              "marks": [
+                "code"
+              ]
+            }
+          ],
+          [
+            {
+              "type": "text",
+              "value": "yes"
+            }
+          ]
+        ],
+        [
+          [
+            {
+              "type": "text",
+              "value": "Compose smoke",
+              "marks": [
+                "code"
+              ]
+            }
+          ],
+          [
+            {
+              "type": "text",
+              "value": ".github/workflows/lane-gates.yml",
               "marks": [
                 "code"
               ]
@@ -5174,58 +5237,6 @@
           [
             {
               "type": "text",
-              "value": "Security gate",
-              "marks": [
-                "code"
-              ]
-            }
-          ],
-          [
-            {
-              "type": "text",
-              "value": ".github/workflows/security.yml",
-              "marks": [
-                "code"
-              ]
-            }
-          ],
-          [
-            {
-              "type": "text",
-              "value": "no"
-            }
-          ]
-        ],
-        [
-          [
-            {
-              "type": "text",
-              "value": "Compose smoke",
-              "marks": [
-                "code"
-              ]
-            }
-          ],
-          [
-            {
-              "type": "text",
-              "value": ".github/workflows/compose-smoke.yml",
-              "marks": [
-                "code"
-              ]
-            }
-          ],
-          [
-            {
-              "type": "text",
-              "value": "no"
-            }
-          ]
-        ],
-        [
-          [
-            {
-              "type": "text",
               "value": "Go gate",
               "marks": [
                 "code"
@@ -5235,7 +5246,7 @@
           [
             {
               "type": "text",
-              "value": ".github/workflows/go-tests.yml",
+              "value": ".github/workflows/lane-gates.yml",
               "marks": [
                 "code"
               ]
@@ -5244,33 +5255,7 @@
           [
             {
               "type": "text",
-              "value": "no"
-            }
-          ]
-        ],
-        [
-          [
-            {
-              "type": "text",
-              "value": "Web gate",
-              "marks": [
-                "code"
-              ]
-            }
-          ],
-          [
-            {
-              "type": "text",
-              "value": ".github/workflows/ci.yml",
-              "marks": [
-                "code"
-              ]
-            }
-          ],
-          [
-            {
-              "type": "text",
-              "value": "no"
+              "value": "yes"
             }
           ]
         ],
@@ -5296,6 +5281,58 @@
               "value": "yes"
             }
           ]
+        ],
+        [
+          [
+            {
+              "type": "text",
+              "value": "Web gate",
+              "marks": [
+                "code"
+              ]
+            }
+          ],
+          [
+            {
+              "type": "text",
+              "value": ".github/workflows/ci.yml",
+              "marks": [
+                "code"
+              ]
+            }
+          ],
+          [
+            {
+              "type": "text",
+              "value": "yes"
+            }
+          ]
+        ],
+        [
+          [
+            {
+              "type": "text",
+              "value": "Security gate",
+              "marks": [
+                "code"
+              ]
+            }
+          ],
+          [
+            {
+              "type": "text",
+              "value": ".github/workflows/security.yml",
+              "marks": [
+                "code"
+              ]
+            }
+          ],
+          [
+            {
+              "type": "text",
+              "value": "no"
+            }
+          ]
         ]
       ]
     },
@@ -5305,7 +5342,18 @@
       "content": [
         {
           "type": "text",
-          "value": "So three of the four required contexts can go green having dispatched nothing. The fourth, "
+          "value": "The required rows follow the order of "
+        },
+        {
+          "type": "text",
+          "value": ".github/required-checks.json",
+          "marks": [
+            "code"
+          ]
+        },
+        {
+          "type": "text",
+          "value": ". So eight of the nine required contexts can go green having dispatched nothing. The eighth, "
         },
         {
           "type": "text",
@@ -5360,106 +5408,7 @@
         },
         {
           "type": "text",
-          "value": ", "
-        },
-        {
-          "type": "text",
-          "value": "Compose smoke",
-          "marks": [
-            "code"
-          ]
-        },
-        {
-          "type": "text",
-          "value": ", "
-        },
-        {
-          "type": "text",
-          "value": "Go gate",
-          "marks": [
-            "code"
-          ]
-        },
-        {
-          "type": "text",
-          "value": " and "
-        },
-        {
-          "type": "text",
-          "value": "Web gate",
-          "marks": [
-            "code"
-          ]
-        },
-        {
-          "type": "text",
-          "value": " emit the same notice but are not required — a red one of the four cannot block a merge and never could, so those greens are the weakest on this roster. "
-        },
-        {
-          "type": "text",
-          "value": "Web gate",
-          "marks": [
-            "code"
-          ]
-        },
-        {
-          "type": "text",
-          "value": " is ci.yml's aggregator, added 2026-09-11 (pds-bl-w48-web-gate-cannot-block-and-greens-vacuously) when that workflow's "
-        },
-        {
-          "type": "text",
-          "value": "pull_request",
-          "marks": [
-            "code"
-          ]
-        },
-        {
-          "type": "text",
-          "value": " paths filter was deleted: until then its one real job, "
-        },
-        {
-          "type": "text",
-          "value": "web/ typecheck + unit tests + lint",
-          "marks": [
-            "code"
-          ]
-        },
-        {
-          "type": "text",
-          "value": ", was ABSENT on a non-web head and could not be required at all. Registering "
-        },
-        {
-          "type": "text",
-          "value": "Web gate",
-          "marks": [
-            "code"
-          ]
-        },
-        {
-          "type": "text",
-          "value": " (the aggregator, never that leaf) takes the required set 4 -> 5 and is a separate, deliberate act. "
-        },
-        {
-          "type": "text",
-          "value": "Go gate",
-          "marks": [
-            "code"
-          ]
-        },
-        {
-          "type": "text",
-          "value": " is step 2 of the sequence in go-tests.yml's header; step 3 (register "
-        },
-        {
-          "type": "text",
-          "value": "Go gate",
-          "marks": [
-            "code"
-          ]
-        },
-        {
-          "type": "text",
-          "value": ", never the leaf "
+          "value": " emits the same notice but is not required: a red one cannot block a merge and never could, so its green is the weakest on this roster. Each required gate is its workflow's aggregator, never a leaf such as "
         },
         {
           "type": "text",
@@ -5470,62 +5419,18 @@
         },
         {
           "type": "text",
-          "value": ") has not landed. If "
+          "value": "; why a filtered workflow could not be required is in ci.yml's and architecture.yml's headers. Registering another context, "
         },
         {
           "type": "text",
-          "value": "Compose smoke",
+          "value": "Security gate",
           "marks": [
             "code"
           ]
         },
         {
           "type": "text",
-          "value": " or "
-        },
-        {
-          "type": "text",
-          "value": "Go gate",
-          "marks": [
-            "code"
-          ]
-        },
-        {
-          "type": "text",
-          "value": " is ever promoted to a required context, its "
-        },
-        {
-          "type": "text",
-          "value": "no",
-          "marks": [
-            "code"
-          ]
-        },
-        {
-          "type": "text",
-          "value": " above must flip to "
-        },
-        {
-          "type": "text",
-          "value": "yes",
-          "marks": [
-            "code"
-          ]
-        },
-        {
-          "type": "text",
-          "value": " in the same PR: clause 3 of §21 parses the required set from "
-        },
-        {
-          "type": "text",
-          "value": ".github/required-checks.json",
-          "marks": [
-            "code"
-          ]
-        },
-        {
-          "type": "text",
-          "value": " and reds on any disagreement in either direction."
+          "value": " included, takes the required set 9 -> 10 and is a separate, deliberate act. A promoted or demoted context flips its row above in the same PR: clause 3 of §21 reads the required set from the spec and reds on any disagreement."
         }
       ]
     },
@@ -6833,36 +6738,6 @@
       ]
     },
     {
-      "id": "b92",
-      "type": "heading",
-      "level": 2,
-      "text": "Lessons-learned: PR #42 macro-in-guard (2026-04-25)"
-    },
-    {
-      "id": "b93",
-      "type": "paragraph",
-      "content": [
-        {
-          "type": "text",
-          "value": "History: "
-        },
-        {
-          "type": "link",
-          "href": "merge-gates-history.md#lessons-learned-pr-42-macro-in-guard-2026-04-25",
-          "children": [
-            {
-              "type": "text",
-              "value": "merge-gates-history.md"
-            }
-          ]
-        },
-        {
-          "type": "text",
-          "value": "."
-        }
-      ]
-    },
-    {
       "id": "b94",
       "type": "paragraph",
       "content": [
@@ -6993,11 +6868,22 @@
         },
         {
           "type": "text",
-          "value": ") also run "
+          "value": ") also run the "
         },
         {
           "type": "text",
-          "value": ".github/workflows/doc-gates.yml",
+          "value": "doc-gates",
+          "marks": [
+            "code"
+          ]
+        },
+        {
+          "type": "text",
+          "value": " job of "
+        },
+        {
+          "type": "text",
+          "value": ".github/workflows/lane-gates.yml",
           "marks": [
             "code"
           ]
@@ -7053,7 +6939,7 @@
         },
         {
           "type": "text",
-          "value": "28 steps labelled ",
+          "value": "30 steps labelled ",
           "marks": [
             "strong"
           ]
@@ -7068,7 +6954,7 @@
         },
         {
           "type": "text",
-          "value": " plus 10 "
+          "value": " plus "
         },
         {
           "type": "text",
@@ -7124,11 +7010,22 @@
       "content": [
         {
           "type": "text",
-          "value": "The deciding structure, not the naming: "
+          "value": "The deciding structure, not the naming: the "
         },
         {
           "type": "text",
-          "value": ".github/workflows/doc-gates.yml",
+          "value": "doc-gates",
+          "marks": [
+            "code"
+          ]
+        },
+        {
+          "type": "text",
+          "value": " job of "
+        },
+        {
+          "type": "text",
+          "value": ".github/workflows/lane-gates.yml",
           "marks": [
             "code"
           ]
@@ -7161,69 +7058,36 @@
         },
         {
           "type": "text",
-          "value": "S4 PATHS-FILTERED",
+          "value": "S7 EXCLUDED BY DECISION",
           "marks": [
             "strong"
           ]
         },
         {
           "type": "text",
-          "value": " exclusion row, one of 26, not one of the four required contexts ("
+          "value": " row. Its job-level "
         },
         {
           "type": "text",
-          "value": "Cloud gate",
+          "value": "if:",
           "marks": [
             "code"
           ]
         },
         {
           "type": "text",
-          "value": ", "
+          "value": " reads the Dispatch job's doc flag, so on a PR touching no doc path it renders "
         },
         {
           "type": "text",
-          "value": "Console gate",
+          "value": "skipped",
           "marks": [
             "code"
           ]
         },
         {
           "type": "text",
-          "value": ", "
-        },
-        {
-          "type": "text",
-          "value": "Elixir gate",
-          "marks": [
-            "code"
-          ]
-        },
-        {
-          "type": "text",
-          "value": ", "
-        },
-        {
-          "type": "text",
-          "value": "PR references an active task",
-          "marks": [
-            "code"
-          ]
-        },
-        {
-          "type": "text",
-          "value": "). The workflow also carries a workflow-level "
-        },
-        {
-          "type": "text",
-          "value": "on: … paths:",
-          "marks": [
-            "code"
-          ]
-        },
-        {
-          "type": "text",
-          "value": " filter, so on a PR touching none of those paths the check is simply ABSENT. Said negatively, which is the phrasing that cannot be read as a promise: a red step reds THIS JOB on the PRs where it runs, and that red is visible on the PR; "
+          "value": ". Said negatively, which is the phrasing that cannot be read as a promise: a red step reds THIS JOB on the PRs where it runs, and that red is visible on the PR; "
         },
         {
           "type": "text",
@@ -7266,14 +7130,25 @@
       "content": [
         {
           "type": "text",
-          "value": "(The count read 17 until 2026-08-07, two steps short; it read 26 until #18707 added the doc-drift pair. The 28 is derived by running, not transcribed:"
+          "value": "(The count read 17 until 2026-08-07, two steps short; it read 26 until #18707 added the doc-drift pair, and 28 until #19266 added the charter adoption census. The current count is derived by running, not transcribed, over the "
+        },
+        {
+          "type": "text",
+          "value": "doc-gates:",
+          "marks": [
+            "code"
+          ]
+        },
+        {
+          "type": "text",
+          "value": " job alone (the host's pipefail scan uses the same label):"
         }
       ]
     },
     {
       "id": "b102",
       "type": "code",
-      "value": "grep -cE '^[[:space:]]*- name: .*\\(fails this job\\)' .github/workflows/doc-gates.yml\ngrep -cE '^[[:space:]]*- name: .*\\(tripwire\\)'        .github/workflows/doc-gates.yml"
+      "value": "awk '/^  doc-gates:/{j=1;next} /^  [a-z-]+:/{j=0} j' .github/workflows/lane-gates.yml >dg\ngrep -cE '^ *- name: .*\\(fails this job\\)' dg; grep -cE '^ *- name: .*\\(tripwire\\)' dg"
     },
     {
       "id": "b103",
@@ -7303,29 +7178,7 @@
         },
         {
           "type": "text",
-          "value": " returns "
-        },
-        {
-          "type": "text",
-          "value": "28",
-          "marks": [
-            "strong"
-          ]
-        },
-        {
-          "type": "text",
-          "value": ", because "
-        },
-        {
-          "type": "text",
-          "value": ".github/workflows/doc-gates.yml",
-          "marks": [
-            "code"
-          ]
-        },
-        {
-          "type": "text",
-          "value": " quotes both labels inside its own corrective header — anchor on "
+          "value": " returns MORE, because the workflow quotes both labels in its own comments — anchor on "
         },
         {
           "type": "text",
@@ -8133,55 +7986,6 @@
           [
             {
               "type": "text",
-              "value": "Scaffy anchor drift"
-            }
-          ],
-          [
-            {
-              "type": "text",
-              "value": "bp scaffy validate",
-              "marks": [
-                "code"
-              ]
-            },
-            {
-              "type": "text",
-              "value": " over "
-            },
-            {
-              "type": "text",
-              "value": "scaffy/commands/",
-              "marks": [
-                "code"
-              ]
-            },
-            {
-              "type": "text",
-              "value": " (+ "
-            },
-            {
-              "type": "text",
-              "value": "--selftest",
-              "marks": [
-                "code"
-              ]
-            },
-            {
-              "type": "text",
-              "value": ")"
-            }
-          ]
-        ],
-        [
-          [
-            {
-              "type": "text",
-              "value": "23"
-            }
-          ],
-          [
-            {
-              "type": "text",
               "value": "Dependabot root drift"
             }
           ],
@@ -8199,7 +8003,7 @@
           [
             {
               "type": "text",
-              "value": "24"
+              "value": "23"
             }
           ],
           [
@@ -8222,7 +8026,7 @@
           [
             {
               "type": "text",
-              "value": "25"
+              "value": "24"
             }
           ],
           [
@@ -8260,7 +8064,7 @@
           [
             {
               "type": "text",
-              "value": "26"
+              "value": "25"
             }
           ],
           [
@@ -8298,7 +8102,7 @@
           [
             {
               "type": "text",
-              "value": "27"
+              "value": "26"
             }
           ],
           [
@@ -8347,7 +8151,7 @@
           [
             {
               "type": "text",
-              "value": "28"
+              "value": "27"
             }
           ],
           [
@@ -8389,6 +8193,75 @@
             {
               "type": "text",
               "value": " corpus"
+            }
+          ]
+        ],
+        [
+          [
+            {
+              "type": "text",
+              "value": "28"
+            }
+          ],
+          [
+            {
+              "type": "text",
+              "value": "Charter adoption census"
+            }
+          ],
+          [
+            {
+              "type": "text",
+              "value": "deploy/charter-adoption-check.sh",
+              "marks": [
+                "code"
+              ]
+            }
+          ]
+        ],
+        [
+          [
+            {
+              "type": "text",
+              "value": "29"
+            }
+          ],
+          [
+            {
+              "type": "text",
+              "value": "bp-command doc parse over docs/cli"
+            }
+          ],
+          [
+            {
+              "type": "text",
+              "value": "node tooling/doc-truth/verify-bp-commands.mjs",
+              "marks": [
+                "code"
+              ]
+            }
+          ]
+        ],
+        [
+          [
+            {
+              "type": "text",
+              "value": "30"
+            }
+          ],
+          [
+            {
+              "type": "text",
+              "value": "Setup doc fact check"
+            }
+          ],
+          [
+            {
+              "type": "text",
+              "value": "node tooling/doc-truth/setup-facts.mjs",
+              "marks": [
+                "code"
+              ]
             }
           ]
         ]

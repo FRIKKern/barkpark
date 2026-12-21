@@ -136,7 +136,7 @@ defmodule Barkpark.Content.EnvelopeTest do
     paper = %{doc | type: "paper", content: %{"body" => %{"blocks" => [block]}}}
 
     rendered = Envelope.render(paper, schema)
-    assert rendered["body"]["blocks"] == [Map.put(public_block, "blocks_note", "destination")]
+    assert rendered["body"] == %{"blocks" => [public_block]}
     assert rendered["blocks"] == [public_block]
 
     assert Envelope.render(paper, schema, %CallerContext{is_admin: true})["blocks"] == [block]

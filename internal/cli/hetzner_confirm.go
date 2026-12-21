@@ -11,6 +11,8 @@ package cli
 //   - --yes/-y skips the prompt (scripts that WANT the delete say so).
 //   - A non-TTY stdin skips the prompt (pipes, CI, cron, every existing test
 //     keep working unchanged — the flag-less script path is a hard guarantee).
+//     The one exception is a whole-tenant teardown (decommission), which goes
+//     through hzConfirmTeardown and refuses instead (#27669).
 //   - Interactive: a red consequence line, then the user must type the exact
 //     resource name. Anything else aborts with a non-zero exit and NOTHING is
 //     called on the API.
@@ -69,6 +71,24 @@ func hzConfirmDestroy(stdin io.Reader, out *writer, kind, name string, yes bool)
 	default:
 		return fmt.Errorf("aborted — %q does not match %s %q (pass --yes to skip the prompt)", got, kind, name)
 	}
+}
+
+// hzConfirmTeardown is the gate for a WHOLE-TENANT teardown (`bp cloud
+// instance decommission`, both providers): server, DNS and registry row in one
+// go, and on azure with no archive at all. It differs from hzConfirmDestroy in
+// exactly one place: a non-TTY stdin without --yes REFUSES instead of passing
+// through (#27669). A cron line or a pipe that forgot --yes must not be able to
+// take a tenant down; the single-resource deletes keep their documented
+// flag-less script path. --dry-run (handled by the callers, before this gate)
+// is the no-prompt way to see what would go.
+func hzConfirmTeardown(stdin io.Reader, out *writer, kind, name string, yes bool) error {
+	if yes {
+		return nil
+	}
+	if !hzStdinIsTTY(stdin) {
+		return fmt.Errorf("refusing to delete %s %q: stdin is not a terminal, so nobody can type the name — pass --yes to confirm, --dry-run to see what would be deleted, or run it in a terminal", kind, name)
+	}
+	return hzConfirmDestroy(stdin, out, kind, name, false)
 }
 
 // hzConfirmAbort renders a hzConfirmDestroy refusal through the shared error

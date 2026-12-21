@@ -13,7 +13,9 @@ defmodule BarkparkWeb.Studio.OrgAdminLive.OrgScope do
       acts on every organization, as before.
     * Everyone else sees and acts on an organization only when they administer
       it: it has at least one workspace, and the viewer holds an admin seat
-      (`Barkpark.Tenancy.Auth.workspace_admin?/2`) in EVERY one of them. There
+      (`Barkpark.Tenancy.Auth.workspace_admin?/2`, and `authorize/3` grants
+      `:admin` there, so a user-owned token's owner needs the seat too) in
+      EVERY one of them. There
       are no organization roles; an organization is its workspaces. A SCIM
       token and the MFA, session and sign-in policy reach every member of
       every workspace of the organization, so an admin of one workspace must
@@ -92,11 +94,8 @@ defmodule BarkparkWeb.Studio.OrgAdminLive.OrgScope do
   defp principal(assigns), do: assigns[:api_token] || assigns[:current_user]
 
   # `permits?/1` is true for everyone while the allowlist is unset, so it alone
-  # does not name an operator: the allowlist must be set too.
-  defp listed_operator?(principal) do
-    RequirePlatformOperator.allowlist() != %{emails: [], token_ids: []} and
-      RequirePlatformOperator.permits?(principal)
-  end
+  # does not name an operator: `listed?/1` also needs the allowlist armed.
+  defp listed_operator?(principal), do: RequirePlatformOperator.listed?(principal)
 
   # An organization with no workspace is nobody's but the operator's.
   defp covers?(_admin_ws, []), do: false
@@ -129,7 +128,11 @@ defmodule BarkparkWeb.Studio.OrgAdminLive.OrgScope do
         where: m.principal_id == ^id and m.principal_type == ^type,
         select: m.workspace_id
     )
-    |> Enum.filter(&Auth.workspace_admin?(principal, &1))
+    # `workspace_admin?/2` alone admits a user-owned token whose owner holds no
+    # seat in the workspace (#26650); `authorize/3` holds the owner to it too.
+    |> Enum.filter(
+      &(Auth.workspace_admin?(principal, &1) and Auth.authorize(principal, &1, :admin) == :ok)
+    )
   end
 
   @doc """

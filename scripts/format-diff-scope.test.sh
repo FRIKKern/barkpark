@@ -34,18 +34,18 @@ set -uo pipefail
 ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 WF="${FORMAT_DIFF_SCOPE_TEST_WORKFLOW:-$ROOT/.github/workflows/elixir.yml}"
 SCOPE="$ROOT/scripts/format-diff-scope.sh"
-TMP="$(mktemp -d -t format-diff-scope-test.XXXXXX)"; trap 'rm -rf "$TMP"' EXIT
-pass=0; fail=0
-ok() { pass=$((pass + 1)); echo "  ok   — $1"; }
-no() { fail=$((fail + 1)); echo "  FAIL — $1"; }
-says()  { case "$2" in *"$3"*) ok "$1" ;; *) no "$1 — never said '$3'" ;; esac; }
-mute()  { case "$2" in *"$3"*) no "$1 — it DID say '$3'" ;; *) ok "$1" ;; esac; }
+. "$ROOT/scripts/lib/harness.sh"
+harness_tmpdir format-diff-scope-test || exit 1
+# bad_out <label> <captured>: a FAIL, then the captured output, indented.
+bad_out() { bad "$1"; printf '%s\n' "$2" | sed 's/^/        /' >&2; }
+says()  { case "$2" in *"$3"*) ok "$1" ;; *) bad "$1 — never said '$3'" ;; esac; }
+mute()  { case "$2" in *"$3"*) bad "$1 — it DID say '$3'" ;; *) ok "$1" ;; esac; }
 
 echo "=== A. the reader itself (its own mutation matrix, re-run in this lane) ==="
 if out="$(bash "$SCOPE" --selftest 2>&1)"; then
   ok "format-diff-scope.sh --selftest passes ($(printf '%s' "$out" | grep -c '^  ok') cases)"
 else
-  no "format-diff-scope.sh --selftest FAILED:"; printf '%s\n' "$out" | sed 's/^/        /'
+  bad_out "format-diff-scope.sh --selftest FAILED:" "$out"
 fi
 echo
 
@@ -82,7 +82,7 @@ emit("agg_decides_format", 'decide "format (diff-scoped)"' in str(step.get("run"
 out.close()
 PY
 fact() { sed -n "s|^$1=||p" "$FACTS"; }
-want() { if [ "$(fact "$1")" = "$2" ]; then ok "$1 = $2"; else no "$1 = '$(fact "$1")', wanted '$2'"; fi; }
+want() { if [ "$(fact "$1")" = "$2" ]; then ok "$1 = $2"; else bad "$1 = '$(fact "$1")', wanted '$2'"; fi; }
 want format_present True
 # THE ORDER IS THE RULE: coe had to go BEFORE `format` could enter the
 # aggregator's needs, because needs.<job>.result reads `success` for a FAILED
@@ -121,20 +121,23 @@ step = next(s for s in wf["jobs"]["elixir-gate"]["steps"] if "run" in s)
 open(sys.argv[2], "w").write(step["run"])
 PY
 [ -s "$STEP" ] && ok "extracted the real Decide step body ($(wc -l < "$STEP" | tr -d ' ') lines)" \
-                || no "the Decide step body extracted EMPTY — every case below would be a straw man"
+                || bad "the Decide step body extracted EMPTY — every case below would be a straw man"
 
 OUT="$TMP/decide.out"
 # The Decide body folds the Test partitions' records first
 # (task-8345bf4c2ca2b989) and is red without them, so every run below gets the
 # complete clean set a green mix-test matrix uploads. This file's subject is
 # format, not partitions; elixir-path-escape-check.test.sh proves the fold.
+# O_DEFERRED=false R_ESCAPE_TWIN=skipped is the ratchet switch's default state
+# (ELIXIR_WAITS_FOR_RATCHET unset); the gate reds on any other pair.
 CELLS_OK="$TMP/mix-test-cells"
 for part in 1 2; do
-  mkdir -p "$CELLS_OK/mix-test-cell-p$part"
-  printf 'partition=%s\nof=2\nverdict=\n' "$part" >"$CELLS_OK/mix-test-cell-p$part/cell.txt"
+  mkdir -p "$CELLS_OK/mix-test-cell-p$part" &&
+    printf 'partition=%s\nof=2\nverdict=\n' "$part" >"$CELLS_OK/mix-test-cell-p$part/cell.txt" ||
+    bad "fixture: could not write the clean record for partition $part"
 done
 decide() { # decide <R_FORMAT> <F_IN_DIFF>; leaves rc in $rc, output in $OUT
-  env -i PATH="$PATH" HOME="$HOME" MIX_TEST_CELLS="$CELLS_OK" \
+  env -i PATH="$PATH" HOME="$HOME" MIX_TEST_CELLS="$CELLS_OK" O_DEFERRED=false R_ESCAPE_TWIN=skipped \
     R_CHANGES=success R_TEST=success R_PROD=success R_PERF=success R_ESCAPE=success \
     R_FORMAT="$1" F_IN_DIFF="$2" O_COMPILE=true O_TEST=true \
     bash --noprofile --norc "$STEP" >"$OUT" 2>&1 && rc=0 || rc=$?
@@ -145,7 +148,7 @@ F=api/lib/barkpark/content/papers/block_ops.ex
 #      job failed, so the gate reds, AND the ::error:: names the file.
 decide failure "$F"
 [ "$rc" = 1 ] && ok "C1 a diff-scoped format failure REDS the Elixir gate (exit 1)" \
-              || no "C1 expected exit 1, got $rc: $(cat "$OUT")"
+              || bad "C1 expected exit 1, got $rc: $(cat "$OUT")"
 o="$(cat "$OUT")"
 says "C1 …the error names the format arm"        "$o" "format (diff-scoped)"
 says "C1 …the ::error:: NAMES THE FILE"          "$o" "::error::"
@@ -157,7 +160,7 @@ mute "C1 …no reassuring 'nothing ran' notice"    "$o" "::notice"
 #      succeeded and named nothing, so the gate is GREEN.
 decide success ""
 [ "$rc" = 0 ] && ok "C2 inherited drift the diff never touched leaves the gate GREEN (exit 0)" \
-              || no "C2 expected exit 0, got $rc: $(cat "$OUT")"
+              || bad "C2 expected exit 0, got $rc: $(cat "$OUT")"
 o="$(cat "$OUT")"
 says "C2 …and it says so"                        "$o" "format (diff-scoped): success"
 mute "C2 …the gate emits no ::error::"           "$o" "::error::"
@@ -185,7 +188,7 @@ PUSH_CHANGED="$TMP/push-changed.txt"; : > "$PUSH_CHANGED"
 push_out="$(FORMAT_DIFF_SCOPE_ROOT="$PUSH_R" bash "$SCOPE" \
   --verdict-log "$PUSH_LOG" --guard-rc 1 --changed "$PUSH_CHANGED" 2>&1)"; push_rc=$?
 [ "$push_rc" = 0 ] && ok "C3 push:main (no PR diff) is neutral — the gate does not red on standing debt" \
-                   || no "C3 expected exit 0, got $push_rc: $push_out"
+                   || bad "C3 expected exit 0, got $push_rc: $push_out"
 says "C3 …and it NAMES the debt — main green must never mean main silent" "$push_out" "block_ops.ex"
 says "C3 …and it SIZES it"                                               "$push_out" "2 file(s) are unformatted"
 says "C3 …and it says why nothing is enforced here"                      "$push_out" "no PR diff on this event"
@@ -205,7 +208,7 @@ grep -vF "sed 's/^/   - /'" "$SCOPE" > "$PUSH_MUT"
 if [ -s "$PUSH_MUT" ] && [ "$(wc -l < "$PUSH_MUT")" -lt "$(wc -l < "$SCOPE")" ]; then
   ok "C3a the silencing mutation APPLIED (non-empty, and the offender-print line is gone)"
 else
-  no "C3a the silencing mutation did NOT apply — C3b below would be vacuous"
+  bad "C3a the silencing mutation did NOT apply — C3b below would be vacuous"
 fi
 mut_out="$(FORMAT_DIFF_SCOPE_ROOT="$PUSH_R" bash "$PUSH_MUT" \
   --verdict-log "$PUSH_LOG" --guard-rc 1 --changed "$PUSH_CHANGED" 2>&1)"; mut_rc=$?
@@ -213,29 +216,29 @@ if [ "$mut_rc" = 0 ] && printf '%s' "$mut_out" | grep -q 'no PR diff on this eve
    && ! printf '%s' "$mut_out" | grep -q 'block_ops.ex'; then
   ok "C3b a silent-but-green push arm is REACHABLE, so C3's name assertion is a real catch"
 else
-  no "C3b the mutant exited $mut_rc and did not go silent-while-green — C3's visibility half is unproven"
+  bad "C3b the mutant exited $mut_rc and did not go silent-while-green — C3's visibility half is unproven"
 fi
 
 # C4 — the format job SKIPPED. Legitimate only when the dispatcher said this
 #      path set was untouched; on a compile=true diff a skip means it never ran.
-env -i PATH="$PATH" HOME="$HOME" MIX_TEST_CELLS="$CELLS_OK" \
+env -i PATH="$PATH" HOME="$HOME" MIX_TEST_CELLS="$CELLS_OK" O_DEFERRED=false R_ESCAPE_TWIN=skipped \
   R_CHANGES=success R_TEST=skipped R_PROD=skipped R_PERF=skipped R_ESCAPE=success \
   R_FORMAT=skipped F_IN_DIFF= O_COMPILE=false O_TEST=false \
   bash --noprofile --norc "$STEP" >"$OUT" 2>&1 && rc=0 || rc=$?
 [ "$rc" = 0 ] && ok "C4 a docs-only diff legitimately skips format (gate='false') — green" \
-              || no "C4 expected exit 0, got $rc: $(cat "$OUT")"
-env -i PATH="$PATH" HOME="$HOME" MIX_TEST_CELLS="$CELLS_OK" \
+              || bad "C4 expected exit 0, got $rc: $(cat "$OUT")"
+env -i PATH="$PATH" HOME="$HOME" MIX_TEST_CELLS="$CELLS_OK" O_DEFERRED=false R_ESCAPE_TWIN=skipped \
   R_CHANGES=success R_TEST=success R_PROD=success R_PERF=success R_ESCAPE=success \
   R_FORMAT=skipped F_IN_DIFF= O_COMPILE=true O_TEST=true \
   bash --noprofile --norc "$STEP" >"$OUT" 2>&1 && rc=0 || rc=$?
 [ "$rc" = 1 ] && ok "C5 format SKIPPED while its gate is 'true' is RED — it never ran" \
-              || no "C5 expected exit 1, got $rc: $(cat "$OUT")"
+              || bad "C5 expected exit 1, got $rc: $(cat "$OUT")"
 says "C5 …and the gate names format as the offender" "$(cat "$OUT")" "format (diff-scoped)"
 
 # C6 — a cancelled format arm keeps the cancellation vocabulary (charter D57):
 #      a superseded head must not send anyone to read a diff that is fine.
 decide cancelled ""
-[ "$rc" = 1 ] && ok "C6 a CANCELLED format arm is red" || no "C6 expected exit 1, got $rc"
+[ "$rc" = 1 ] && ok "C6 a CANCELLED format arm is red" || bad "C6 expected exit 1, got $rc"
 says "C6 …and is told apart from a failure" "$(cat "$OUT")" "cancelled, not failed"
 echo
 
@@ -247,31 +250,30 @@ sed '/decide "format (diff-scoped)"/d' "$STEP" > "$MUT"
 if ! grep -q 'decide "format (diff-scoped)"' "$MUT" && [ "$(wc -l < "$MUT")" -lt "$(wc -l < "$STEP")" ]; then
   ok "D0 the mutation APPLIED (the decide line is gone, the body is shorter)"
 else
-  no "D0 the mutation did NOT apply — every case below is vacuous"
+  bad "D0 the mutation did NOT apply — every case below is vacuous"
 fi
-env -i PATH="$PATH" HOME="$HOME" MIX_TEST_CELLS="$CELLS_OK" \
+env -i PATH="$PATH" HOME="$HOME" MIX_TEST_CELLS="$CELLS_OK" O_DEFERRED=false R_ESCAPE_TWIN=skipped \
   R_CHANGES=success R_TEST=success R_PROD=success R_PERF=success R_ESCAPE=success \
   R_FORMAT=failure F_IN_DIFF="$F" O_COMPILE=true O_TEST=true \
   bash --noprofile --norc "$MUT" >"$OUT" 2>&1 && rc=0 || rc=$?
 if [ "$rc" = 0 ]; then
   ok "D1 without the decide line a FAILED format arm greens the gate — so C1 is a real catch"
 else
-  no "D1 the mutant still exited $rc; C1 proves nothing about the decide line"
+  bad "D1 the mutant still exited $rc; C1 proves nothing about the decide line"
 fi
 MUT2="$TMP/mutant2.sh"
 sed 's/^\( *\)if \[ -n "\${F_IN_DIFF:-}" \]; then/\1if false; then/' "$STEP" > "$MUT2"
-if grep -q 'if false; then' "$MUT2"; then ok "D2 the name-carrying mutation APPLIED"; else no "D2 mutation did not apply"; fi
-env -i PATH="$PATH" HOME="$HOME" MIX_TEST_CELLS="$CELLS_OK" \
+if grep -q 'if false; then' "$MUT2"; then ok "D2 the name-carrying mutation APPLIED"; else bad "D2 mutation did not apply"; fi
+env -i PATH="$PATH" HOME="$HOME" MIX_TEST_CELLS="$CELLS_OK" O_DEFERRED=false R_ESCAPE_TWIN=skipped \
   R_CHANGES=success R_TEST=success R_PROD=success R_PERF=success R_ESCAPE=success \
   R_FORMAT=failure F_IN_DIFF="$F" O_COMPILE=true O_TEST=true \
   bash --noprofile --norc "$MUT2" >"$OUT" 2>&1 && rc=0 || rc=$?
 if [ "$rc" = 1 ] && ! grep -qF "$F" "$OUT"; then
   ok "D3 without that branch the gate still reds but names NO file — so C1's name assertion is a real catch"
 else
-  no "D3 the mutant exited $rc and the filename presence did not flip"
+  bad "D3 the mutant exited $rc and the filename presence did not flip"
 fi
 echo
 
 echo "──────────────────────────────────────────────────────────────"
-echo "  $pass passed, $fail failed"
-[ "$fail" -eq 0 ] || exit 1
+harness_finish "format-diff-scope.test.sh"

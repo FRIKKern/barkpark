@@ -1,1 +1,0 @@
-The output carries the ledger failure_class per failed row and a per-class tally, so a reader can name the dominant failure without opening the database.

@@ -107,7 +107,7 @@ defmodule BarkparkWeb.Components.Fields.TreeCodelistDesk do
           class="icon-btn"
           aria-label={gettext("Remove code")}
           data-test-id="tree-codelist-remove"
-          phx-click={JS.push("tree_node_clear", target: @myself) |> JS.focus(to: "#" <> @search_id)}
+          phx-click={JS.push("tree_node_clear", target: @myself, value: %{was: @selected}) |> JS.focus(to: "#" <> @search_id)}
         >×</button>
       </div>
       <div class="codelist-search">

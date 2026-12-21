@@ -25,9 +25,8 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.FieldPaste do
     * a reference must name a document that exists of one of the field's
       types, `refType` or Sanity's `to` (`ref?`, the caller's scoped read);
     * an object keeps only the subfields its schema declares, each read the
-      same way; a key the schema does not have refuses the paste. A subfield
-      the copy does not hold keeps its stored value: that is the save's own
-      rule for an edited object, and a paste is one;
+      same way; a key the schema does not have refuses the paste. Pasting a field
+      replaces the stored object, removing subfields missing from the copy;
     * a list takes rows of its one member type, at most #{500} of them; a row
       that is an object gets a fresh `_key`, and its `_type` is dropped;
     * the item is at most #{262_144} bytes.
@@ -84,10 +83,18 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.FieldPaste do
     case read(clip) do
       {:ok, item} ->
         case transfer(item, field, current, ref?) do
-          # An object that sets no subfield would save as a change of nothing.
-          {:ok, value} when value == %{} -> :nothing
-          {:ok, value} -> {:save, %{"doc" => %{name => value}, "_target" => ["doc", name]}}
-          {:error, why} -> {:invalid, why}
+          {:ok, value} when value == %{} ->
+            :nothing
+
+          {:ok, value} ->
+            params = %{"doc" => %{name => value}, "_target" => ["doc", name]}
+            # A typed object edit merges its subfields. Paste supplies the whole object.
+            if field["type"] == "composite",
+              do: {:save, Map.put(params, :bases, %{name => :whole})},
+              else: {:save, params}
+
+          {:error, why} ->
+            {:invalid, why}
         end
 
       other ->

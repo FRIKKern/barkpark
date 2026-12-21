@@ -106,13 +106,14 @@ defmodule Barkpark.Tasks.Validation do
   # (stamp --confirm-amendment, `Tasks.AmendmentConfirmation`), `discharge_marks`
   # (`Tasks.Discharge`), `ack_gate` (stamp --ack_gate), `merge_gate`
   # (`Tasks.Close` autostamp), `merge_discharges` (`Tasks.Landed.merge_discharges?/1`,
-  # the author's explicit merge veto), and `weight` (declared by ruling; 89 live
-  # entries carry it, no reader yet). Before this, nothing checked the key
+  # the author's explicit merge veto), `weight` (declared by ruling; 89 live
+  # entries carry it, no reader yet) and `rewritten_by` (the document door's
+  # server-set writer stamp, `Tasks.CriteriaReview.stamp_rewriters/3`). Before this, nothing checked the key
   # set: `text` shadowed `criterion`, `index` looked authoritative, and one
   # `" met": false` (a leading space) sat beside `met: true` on a live row.
   # Any other key is REFUSED, naming the key and this set, so a writer fixes
   # its write in one try. A new declared key is added HERE, with its reader.
-  @criterion_keys ~w(criterion met evidence attempts merge_gate merge_discharges withdrawals amendments confirmations discharge_marks ack_gate weight)
+  @criterion_keys ~w(criterion met evidence attempts merge_gate merge_discharges withdrawals amendments confirmations discharge_marks ack_gate weight rewritten_by)
 
   # @canonical capability:task-acceptance-criteria-shape aka:criterion,met,evidence,is_map,unstampable doc:docs/setup/TASK-SYSTEM.md
   @spec criteria_violation(list()) :: nil | String.t()

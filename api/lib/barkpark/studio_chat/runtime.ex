@@ -320,14 +320,16 @@ defmodule Barkpark.StudioChat.Runtime do
   Send one user turn. `opts[:idempotency_key]` names the registered-host
   lease's `command_key`, so the caller can find and end that lease if it cannot
   stand behind the send (`ChatHosts.withdraw_turn/2`). Without it the key is
-  minted here. A managed runtime takes no lease and ignores it.
+  minted here. `opts[:api_token_id]` is recorded on that lease: the token whose
+  request started the turn. A managed runtime takes no lease and ignores both.
   """
   def send_turn(provider, runtime_ref, content, opts \\ [])
 
   def send_turn(_provider, %RemoteRef{} = runtime_ref, content, opts),
     do:
       dispatch_remote(runtime_ref, :send_turn, %{content: content},
-        idempotency_key: opts[:idempotency_key]
+        idempotency_key: opts[:idempotency_key],
+        api_token_id: opts[:api_token_id]
       )
 
   def send_turn(provider, runtime_ref, content, _opts),
@@ -595,7 +597,8 @@ defmodule Barkpark.StudioChat.Runtime do
       workspace_id: ref.workspace_id,
       execution_host_id: ref.execution_host_id,
       host_directory: ref.host_directory,
-      remote_dispatch: ref.remote_dispatch
+      remote_dispatch: ref.remote_dispatch,
+      api_token_id: command_opts[:api_token_id]
     ]
 
     case dispatch("registered_host", ref.provider, command, opts) do

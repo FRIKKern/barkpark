@@ -76,12 +76,10 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 SUBJECT="$HERE/release-curator-draft.sh"
 WORKFLOW="$HERE/../.github/workflows/release-curator-draft.yml"
 
-fails=0
-pass() { echo "  PASS: $*"; }
-fail() { echo "  FAIL: $*"; fails=$((fails + 1)); }
-assert_eq() { if [ "$2" = "$3" ]; then pass "$1"; else fail "$1"; printf '    expected: %s\n    actual:   %s\n' "$2" "$3"; fi; }
-assert_contains() { case "$3" in *"$2"*) pass "$1" ;; *) fail "$1"; printf '    expected to contain: %s\n    actual:   %s\n' "$2" "$3" ;; esac; }
-assert_absent() { case "$3" in *"$2"*) fail "$1"; printf '    expected NOT to contain: %s\n    actual:   %s\n' "$2" "$3" ;; *) pass "$1" ;; esac; }
+. "$HERE/lib/harness.sh"
+assert_eq() { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1"; printf '    expected: %s\n    actual:   %s\n' "$2" "$3" >&2; fi; }
+assert_contains() { case "$3" in *"$2"*) ok "$1" ;; *) bad "$1"; printf '    expected to contain: %s\n    actual:   %s\n' "$2" "$3" >&2 ;; esac; }
+assert_absent() { case "$3" in *"$2"*) bad "$1"; printf '    expected NOT to contain: %s\n    actual:   %s\n' "$2" "$3" >&2 ;; *) ok "$1" ;; esac; }
 
 [ -f "$SUBJECT" ] || { echo "REFUSING: no subject at $SUBJECT" >&2; exit 2; }
 [ -f "$WORKFLOW" ] || { echo "REFUSING: no workflow at $WORKFLOW" >&2; exit 2; }
@@ -90,9 +88,7 @@ command -v python3 >/dev/null 2>&1 || { echo "REFUSING: python3 is not on PATH" 
 
 REAL_GIT="$(command -v git)" || { echo "REFUSING: no git on PATH" >&2; exit 2; }
 
-TMP="$(mktemp -d)"
-cleanup() { chmod -R u+w "$TMP" 2>/dev/null || true; find "$TMP" -depth -delete 2>/dev/null || true; }
-trap cleanup EXIT
+harness_tmpdir release-curator-draft-test || exit 1
 
 # ── the fixture ──────────────────────────────────────────────────────────────
 # A real repo with a real bare origin, so `git ls-remote --tags origin` in the
@@ -101,28 +97,28 @@ trap cleanup EXIT
 # harness exists to prevent.
 mk_repo() { # <dir>
   local d="$1"
-  mkdir -p "$d/origin.git" "$d/work/scripts"
-  "$REAL_GIT" init --bare -q "$d/origin.git"
-  "$REAL_GIT" init -q -b main "$d/work"
-  "$REAL_GIT" -C "$d/work" config user.email t@t; "$REAL_GIT" -C "$d/work" config user.name t
-  echo x >"$d/work/f"; "$REAL_GIT" -C "$d/work" add f
-  "$REAL_GIT" -C "$d/work" commit -qm "feat: one"
-  "$REAL_GIT" -C "$d/work" remote add origin "$d/origin.git"
-  "$REAL_GIT" -C "$d/work" push -q origin main
+  mkdir -p "$d/origin.git" "$d/work/scripts" &&
+    "$REAL_GIT" init --bare -q "$d/origin.git" &&
+    "$REAL_GIT" init -q -b main "$d/work" &&
+    "$REAL_GIT" -C "$d/work" config user.email t@t && "$REAL_GIT" -C "$d/work" config user.name t &&
+    echo x >"$d/work/f" && "$REAL_GIT" -C "$d/work" add f &&
+    "$REAL_GIT" -C "$d/work" commit -qm "feat: one" &&
+    "$REAL_GIT" -C "$d/work" remote add origin "$d/origin.git" &&
+    "$REAL_GIT" -C "$d/work" push -q origin main
 }
 
 # A fake release-scan.sh: prints whatever JSON the case wants, exits with
 # whatever code the case wants. The subject calls it through
 # RELEASE_CURATOR_SCAN, so no network and no real scan is involved.
 mk_scan() { # <path> <exit> <json>
-  cat >"$1" <<EOS
+  cat >"$1" <<EOS &&
 #!/usr/bin/env bash
 cat <<'EOJ'
 $3
 EOJ
 exit $2
 EOS
-  chmod +x "$1"
+    chmod +x "$1"
 }
 
 # A fake `gh`: records its argv one line per call, and answers `release view`
@@ -131,8 +127,8 @@ EOS
 # reads still work and `git tag` / `git push` would be VISIBLE if attempted.
 mk_bin() { # <dir> <gh-exit> [release-view-json]
   local b="$1/bin"
-  mkdir -p "$b"
-  cat >"$b/gh" <<EOS
+  mkdir -p "$b" &&
+    cat >"$b/gh" <<EOS &&
 #!/usr/bin/env bash
 printf '%s\n' "\$*" >>"$1/gh.argv"
 if [ "\${1:-}" = "release" ] && [ "\${2:-}" = "view" ]; then
@@ -140,14 +136,14 @@ if [ "\${1:-}" = "release" ] && [ "\${2:-}" = "view" ]; then
 fi
 exit $2
 EOS
-  cat >"$b/git" <<EOS
+    cat >"$b/git" <<EOS &&
 #!/usr/bin/env bash
 printf '%s\n' "\$*" >>"$1/git.argv"
 exec "$REAL_GIT" "\$@"
 EOS
-  chmod +x "$b/gh" "$b/git"
-  : >"$1/gh.argv"; : >"$1/git.argv"
-  printf '%s' "${3:-}" >"$1/release-view.json"
+    chmod +x "$b/gh" "$b/git" &&
+    : >"$1/gh.argv" && : >"$1/git.argv" &&
+    printf '%s' "${3:-}" >"$1/release-view.json"
 }
 
 GREEN_JSON='{"repo":"o/r","ref":"origin/main","shallow":false,"last_tag":"v0.2.25","head_sha":"1111111111111111111111111111111111111111","head_short":"111111111111","commit_count":2,"suggested_bump":"patch","suggested_version":"0.2.26","ci":{"status":"success","status_reason":"all 9 referenced check suites rolled up green","advisory_certainty":"known","checks_total":9,"suites_total":9,"failures":[],"cancelled_runs":[]},"commits":[{"sha":"aaaaaaaaaaaa","subject":"feat: a thing","pr":100},{"sha":"bbbbbbbbbbbb","subject":"chore: tidy","pr":101}]}'
@@ -156,10 +152,14 @@ GREEN_JSON='{"repo":"o/r","ref":"origin/main","shallow":false,"last_tag":"v0.2.2
 # Sets: RC, OUT, GH_ARGV, GIT_ARGV
 run_case() {
   local d="$TMP/$1" scan_exit="$2" scan_json="$3" gh_exit="$4" view="$5" subj="${6:-$SUBJECT}"
-  rm -rf "$d"; mk_repo "$d"; mk_bin "$d" "$gh_exit" "$view"
-  cp "$subj" "$d/work/scripts/release-curator-draft.sh"
-  cp "$HERE/release-migrations.sh" "$d/work/scripts/release-migrations.sh"
-  mk_scan "$d/scan.sh" "$scan_exit" "$scan_json"
+  # A setup step that fails is a red, never a case that runs on half a fixture:
+  # the case's RC/OUT/argv are blanked so no assertion reads the previous case.
+  CASE_DIR="$d"; RC="setup-failed"; OUT=""; GH_ARGV=""; GIT_ARGV=""
+  { rm -rf "$d" && mk_repo "$d" && mk_bin "$d" "$gh_exit" "$view" &&
+    cp "$subj" "$d/work/scripts/release-curator-draft.sh" &&
+    cp "$HERE/release-migrations.sh" "$d/work/scripts/release-migrations.sh" &&
+    mk_scan "$d/scan.sh" "$scan_exit" "$scan_json"; } ||
+    { bad "$1: could not build the case fixture under $d"; return 1; }
   OUT="$(cd "$d/work" && PATH="$d/bin:$PATH" \
         RELEASE_CURATOR_REPO=o/r RELEASE_CURATOR_REF=HEAD \
         RELEASE_CURATOR_SCAN="$d/scan.sh" RELEASE_CURATOR_OUTDIR="$d/out" \
@@ -167,7 +167,6 @@ run_case() {
   RC=$?
   GH_ARGV="$(cat "$d/gh.argv" 2>/dev/null || true)"
   GIT_ARGV="$(cat "$d/git.argv" 2>/dev/null || true)"
-  CASE_DIR="$d"
 }
 
 echo "── ARM 1: behaviour (real script, fake gh, real git shim, real origin) ──"
@@ -243,8 +242,8 @@ assert_contains "I2 a distinct CANNOT WRITE line" "CANNOT WRITE: gh release crea
 # draft-only write. This is the one thing the ruling forbids, and the case
 # plants a real tag in the real bare origin rather than stubbing the answer.
 run_case J 0 "$GREEN_JSON" 0 ""
-"$REAL_GIT" -C "$CASE_DIR/work" tag v0.2.26 >/dev/null 2>&1
-"$REAL_GIT" -C "$CASE_DIR/work" push -q origin v0.2.26 >/dev/null 2>&1
+{ "$REAL_GIT" -C "$CASE_DIR/work" tag v0.2.26 && "$REAL_GIT" -C "$CASE_DIR/work" push -q origin v0.2.26; } >/dev/null 2>&1 ||
+  bad "J: could not plant tag v0.2.26 on the fixture origin"
 OUT="$(cd "$CASE_DIR/work" && PATH="$CASE_DIR/bin:$PATH" \
       RELEASE_CURATOR_REPO=o/r RELEASE_CURATOR_REF=HEAD \
       RELEASE_CURATOR_SCAN="$CASE_DIR/scan.sh" RELEASE_CURATOR_OUTDIR="$CASE_DIR/out2" \
@@ -256,13 +255,15 @@ assert_contains "J2 the violation is named, not summarised" "INVARIANT VIOLATED:
 # `def down` alone does not make a migration contract, a `remove` in `change` does.
 run_case K 0 "$GREEN_JSON" 0 ""
 W="$CASE_DIR/work"; M="$W/api/priv/repo/migrations"
-"$REAL_GIT" -C "$W" tag v0.2.25
-mkdir -p "$M"
-printf 'defmodule A do\n  use Ecto.Migration\n\n  def up do\n    create table(:things) do\n      add :name, :text, null: false\n    end\n  end\n\n  def down do\n    drop table(:things)\n  end\nend\n' >"$M/20990101000000_create_things.exs"
-printf 'defmodule B do\n  use Ecto.Migration\n\n  def change do\n    alter table(:things) do\n      remove :name, :text\n    end\n  end\nend\n' >"$M/20990102000000_drop_thing_name.exs"
-"$REAL_GIT" -C "$W" add api >/dev/null; "$REAL_GIT" -C "$W" commit -qm "feat: things"
+{ "$REAL_GIT" -C "$W" tag v0.2.25 &&
+  mkdir -p "$M" &&
+  printf 'defmodule A do\n  use Ecto.Migration\n\n  def up do\n    create table(:things) do\n      add :name, :text, null: false\n    end\n  end\n\n  def down do\n    drop table(:things)\n  end\nend\n' >"$M/20990101000000_create_things.exs" &&
+  printf 'defmodule B do\n  use Ecto.Migration\n\n  def change do\n    alter table(:things) do\n      remove :name, :text\n    end\n  end\nend\n' >"$M/20990102000000_drop_thing_name.exs" &&
+  "$REAL_GIT" -C "$W" add api >/dev/null && "$REAL_GIT" -C "$W" commit -qm "feat: things"; } ||
+  bad "K: could not commit the two migrations"
 K_HEAD="$("$REAL_GIT" -C "$W" rev-parse HEAD)"
-mk_scan "$CASE_DIR/scan.sh" 0 "$(printf '%s' "$GREEN_JSON" | jq -c --arg h "$K_HEAD" '.head_sha = $h')"
+mk_scan "$CASE_DIR/scan.sh" 0 "$(printf '%s' "$GREEN_JSON" | jq -c --arg h "$K_HEAD" '.head_sha = $h')" ||
+  bad "K: could not rewrite the fake scan"
 OUT="$(cd "$W" && PATH="$CASE_DIR/bin:$PATH" \
       RELEASE_CURATOR_REPO=o/r RELEASE_CURATOR_REF=HEAD \
       RELEASE_CURATOR_SCAN="$CASE_DIR/scan.sh" RELEASE_CURATOR_OUTDIR="$CASE_DIR/out2" \
@@ -279,7 +280,7 @@ assert_contains "K4 a column remove is contract, with its line" "- \`20990102000
 MUT="$TMP/mutant-no-draft.sh"
 sed 's/--draft --target "\$head_sha"/--target "$head_sha"/' "$SUBJECT" >"$MUT"
 if cmp -s "$MUT" "$SUBJECT"; then
-  fail "M1b the --draft mutation did not change the subject (the sed anchor rotted)"
+  bad "M1b the --draft mutation did not change the subject (the sed anchor rotted)"
 else
   run_case M1b 0 "$GREEN_JSON" 0 "" "$MUT"
   assert_eq     "M1b exit 4 when the create argv loses --draft" "4" "$RC"
@@ -307,17 +308,17 @@ PY
 }
 
 static_arm() { # <path> <label>
-  local path="$1" label="$2" parsed on steps bad
-  parsed="$(read_workflow "$path" 2>&1)" || { fail "$label the workflow does not parse: $parsed"; return 1; }
+  local path="$1" label="$2" parsed on steps hits
+  parsed="$(read_workflow "$path" 2>&1)" || { bad "$label the workflow does not parse: $parsed"; return 1; }
   on="$(printf '%s\n' "$parsed" | awk -F'\t' '$1=="ON"{print $2}')"
   assert_eq "$label B1 the workflow triggers on schedule/workflow_dispatch ONLY" "schedule, workflow_dispatch" "$on"
 
   steps="$(printf '%s\n' "$parsed" | awk -F'\t' '$1=="STEP"{print $2 "\t" $3}')"
-  bad="$(printf '%s\n' "$steps" | grep -E 'git (tag|push)' | head -3 || true)"
-  assert_eq "$label B2 no step runs git tag or git push" "" "$bad"
+  hits="$(printf '%s\n' "$steps" | grep -E 'git (tag|push)' | head -3 || true)"
+  assert_eq "$label B2 no step runs git tag or git push" "" "$hits"
   # `gh release create` is only allowed with --draft on the SAME line.
-  bad="$(printf '%s\n' "$steps" | grep 'gh release create' | grep -v -- '--draft' | head -3 || true)"
-  assert_eq "$label B3 no step runs gh release create without --draft" "" "$bad"
+  hits="$(printf '%s\n' "$steps" | grep 'gh release create' | grep -v -- '--draft' | head -3 || true)"
+  assert_eq "$label B3 no step runs gh release create without --draft" "" "$hits"
 }
 
 static_arm "$WORKFLOW" "live"
@@ -340,7 +341,7 @@ mutant_on_push() {
   sed 's/^on:$/on:\n  pull_request:/' "$WORKFLOW" >"$p"
   local on; on="$(read_workflow "$p" | awk -F'\t' '$1=="ON"{print $2}')"
   if [ "$on" = "schedule, workflow_dispatch" ]; then
-    fail "M2 adding a pull_request arm did NOT change the trigger set — the static arm is blind"
+    bad "M2 adding a pull_request arm did NOT change the trigger set — the static arm is blind"
   else
     assert_eq "M2 a pull_request arm is visible to the trigger check" "pull_request, schedule, workflow_dispatch" "$on"
   fi
@@ -348,23 +349,18 @@ mutant_on_push() {
 mutant_step() { # <label> <run body> <grep> <assert-name>
   local p="$TMP/m-$1.yml"
   { cat "$WORKFLOW"; printf '\n      - name: mutant\n        run: %s\n' "$2"; } >"$p"
-  local steps bad
+  local steps hits
   steps="$(read_workflow "$p" | awk -F'\t' '$1=="STEP"{print $2 "\t" $3}')"
   case "$1" in
-    m3) bad="$(printf '%s\n' "$steps" | grep 'gh release create' | grep -v -- '--draft' || true)" ;;
-    m4) bad="$(printf '%s\n' "$steps" | grep -E 'git (tag|push)' || true)" ;;
+    m3) hits="$(printf '%s\n' "$steps" | grep 'gh release create' | grep -v -- '--draft' || true)" ;;
+    m4) hits="$(printf '%s\n' "$steps" | grep -E 'git (tag|push)' || true)" ;;
   esac
-  if [ -z "$bad" ]; then fail "$4 the planted step was NOT caught — the static arm is blind"
-  else pass "$4 (caught: $(printf '%s' "$bad" | head -1))"; fi
+  if [ -z "$hits" ]; then bad "$4 the planted step was NOT caught — the static arm is blind"
+  else ok "$4 (caught: $(printf '%s' "$hits" | head -1))"; fi
 }
 mutant_on_push
 mutant_step m3 "gh release create v9.9.9" "" "M3 a gh release create without --draft is caught"
 mutant_step m4 "git push origin v9.9.9" "" "M4 a git push step is caught"
 
 echo
-if [ "$fails" -eq 0 ]; then
-  echo "release-curator-draft.test.sh: ALL PASS"
-  exit 0
-fi
-echo "release-curator-draft.test.sh: $fails FAILED"
-exit 1
+harness_finish "release-curator-draft.test.sh"

@@ -159,10 +159,37 @@ defmodule Barkpark.PreviewToken do
   @spec revoke_scoped(binary(), binary(), binary() | nil) :: :ok | {:error, :not_found}
   def revoke_scoped(jti, workspace_id, project_id \\ nil)
       when is_binary(jti) and is_binary(workspace_id) do
-    # Same reason as `record_jti/1`'s `dump_uuid/1`: this `from/2` names a
-    # bare TABLE, not a schema, so Ecto has no `:binary_id` type info for
-    # `owner_workspace_id`/`owner_project_id` to encode a dashed UUID string
-    # against — the 16-byte binary has to be produced by hand.
+    with {:ok, query} <- scoped_query(jti, workspace_id, project_id),
+         {n, _} when n > 0 <- Repo.update_all(query, set: [revoked_at: DateTime.utc_now()]) do
+      :ok
+    else
+      _ -> {:error, :not_found}
+    end
+  end
+
+  @doc """
+  The `dataset` of the row `revoke_scoped/3` would revoke, under the same
+  scope match, so the caller can hold a dataset-bound token to its own
+  dataset first (#26794). `{:error, :not_found}` exactly when
+  `revoke_scoped/3` would answer it.
+  """
+  @spec scoped_dataset(binary(), binary(), binary() | nil) ::
+          {:ok, String.t()} | {:error, :not_found}
+  def scoped_dataset(jti, workspace_id, project_id \\ nil)
+      when is_binary(jti) and is_binary(workspace_id) do
+    with {:ok, query} <- scoped_query(jti, workspace_id, project_id),
+         ds when is_binary(ds) <- Repo.one(select(query, [j], j.dataset)) do
+      {:ok, ds}
+    else
+      _ -> {:error, :not_found}
+    end
+  end
+
+  # Same reason as `record_jti/1`'s `dump_uuid/1`: this `from/2` names a
+  # bare TABLE, not a schema, so Ecto has no `:binary_id` type info for
+  # `owner_workspace_id`/`owner_project_id` to encode a dashed UUID string
+  # against — the 16-byte binary has to be produced by hand.
+  defp scoped_query(jti, workspace_id, project_id) do
     with ws_bin when is_binary(ws_bin) <- dump_uuid(workspace_id),
          proj_bin <- if(is_nil(project_id), do: nil, else: dump_uuid(project_id)),
          true <- is_nil(project_id) or is_binary(proj_bin) do
@@ -172,13 +199,10 @@ defmodule Barkpark.PreviewToken do
           where: j.owner_workspace_id == ^ws_bin
         )
 
-      query =
-        if is_nil(proj_bin), do: query, else: where(query, [j], j.owner_project_id == ^proj_bin)
-
-      {n, _} = Repo.update_all(query, set: [revoked_at: DateTime.utc_now()])
-      if n == 0, do: {:error, :not_found}, else: :ok
+      {:ok,
+       if(is_nil(proj_bin), do: query, else: where(query, [j], j.owner_project_id == ^proj_bin))}
     else
-      _ -> {:error, :not_found}
+      _ -> :error
     end
   end
 

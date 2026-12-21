@@ -100,6 +100,7 @@ defmodule BarkparkWeb.PreviewTokenController do
   alias Barkpark.PreviewToken
   alias Barkpark.Tenancy.Auth, as: TenancyAuth
   alias BarkparkWeb.ErrorResponse
+  alias BarkparkWeb.Plugs.{DatasetBoundAdminReads, DatasetBoundAdminWrites}
 
   import BarkparkWeb.ScopeHelpers, only: [scope_opts: 1]
 
@@ -150,25 +151,56 @@ defmodule BarkparkWeb.PreviewTokenController do
     end
   end
 
-  @doc "DELETE /w/:workspace_slug/p/:project_slug/v1/preview-tokens/:jti — revoke one token."
+  @doc """
+  DELETE /w/:workspace_slug/p/:project_slug/v1/preview-tokens/:jti — revoke one token.
+
+  A dataset-bound admin token is held to its own dataset (#26794), on the
+  `DatasetBoundAdminWrites` switch: a row of another dataset is refused in
+  `:enforce` (403 `dataset_not_bound`, nothing revoked) and revoked and
+  recorded in `:observe`. The row's dataset is read only after the scope
+  match, so a foreign or unknown jti stays the same 404.
+  """
   def revoke(conn, %{"jti" => jti}) do
     opts = scope_opts(conn)
+    proj_id = Keyword.get(opts, :project_id)
 
-    case Keyword.get(opts, :workspace_id) do
-      ws_id when is_binary(ws_id) ->
-        case PreviewToken.revoke_scoped(jti, ws_id, Keyword.get(opts, :project_id)) do
-          :ok -> json(conn, %{revoked: true, jti: jti})
-          {:error, :not_found} -> not_found(conn)
-        end
-
-      _ ->
-        # :scoped_api always resolves :current_workspace before this action
-        # runs (ResolveWorkspace halts the pipeline otherwise), so this arm
-        # is unreachable in practice — kept as a fail-closed 404 rather than
-        # a bare-jti, unscoped revoke/1 call, which is exactly the
-        # :exploitable shape this whole route exists to avoid.
-        not_found(conn)
+    # :scoped_api always resolves :current_workspace before this action runs
+    # (ResolveWorkspace halts the pipeline otherwise), so a nil workspace is
+    # unreachable in practice — kept as a fail-closed 404 rather than a
+    # bare-jti, unscoped revoke/1 call, which is exactly the :exploitable
+    # shape this whole route exists to avoid.
+    with ws_id when is_binary(ws_id) <- Keyword.get(opts, :workspace_id),
+         {:ok, dataset} <- PreviewToken.scoped_dataset(jti, ws_id, proj_id),
+         {:ok, off_binding?} <- dataset_binding(conn, dataset),
+         :ok <- PreviewToken.revoke_scoped(jti, ws_id, proj_id) do
+      if off_binding?, do: record_off_binding(conn, ws_id, dataset)
+      json(conn, %{revoked: true, jti: jti})
+    else
+      :refuse -> DatasetBoundAdminWrites.refuse(conn)
+      _ -> not_found(conn)
     end
+  end
+
+  # `{:ok, true}` when a bound admin token reaches past its dataset in
+  # `:observe` (recorded after the revoke), `:refuse` for the same in `:enforce`.
+  defp dataset_binding(conn, dataset) do
+    token = conn.assigns[:api_token]
+
+    cond do
+      not DatasetBoundAdminReads.bound_admin?(token) or token.dataset == dataset -> {:ok, false}
+      DatasetBoundAdminReads.mode() == :enforce -> :refuse
+      true -> {:ok, true}
+    end
+  end
+
+  defp record_off_binding(conn, ws_id, dataset) do
+    DatasetBoundAdminWrites.record(
+      conn.assigns[:api_token].id,
+      "preview_tokens_write",
+      "DELETE #{inspect(__MODULE__)}.revoke",
+      ws_id,
+      %{"dataset" => dataset}
+    )
   end
 
   # ── helpers ──────────────────────────────────────────────────────────────

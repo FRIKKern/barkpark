@@ -24,7 +24,7 @@ defmodule BarkparkWeb.PaperOpsControllerTest do
     project = create_project!(ws)
 
     member_raw = "po-member-#{System.unique_integer([:positive])}"
-    {:ok, member} = Auth.create_token(member_raw, "po-member", @dataset, ["read", "write"])
+    {:ok, member} = Auth.create_token(member_raw, "po-member", @dataset, ~w(read write publish))
     {:ok, _} = TenancyAuth.create_membership(ws.id, member.id, "member", "api_token")
 
     reader_raw = "po-reader-#{System.unique_integer([:positive])}"
@@ -61,6 +61,7 @@ defmodule BarkparkWeb.PaperOpsControllerTest do
       ws: ws,
       project: project,
       member: member,
+      attrs: attrs,
       member_raw: member_raw,
       reader_raw: reader_raw,
       outsider_raw: outsider_raw,
@@ -83,6 +84,47 @@ defmodule BarkparkWeb.PaperOpsControllerTest do
       "block" => %{"id" => id, "type" => "paragraph", "text" => text}
     }
 
+  test "neither a newly authorized member nor a different editor can replace with ifRev alone",
+       ctx do
+    other = "po-other-#{System.unique_integer([:positive])}"
+    {:ok, token} = Auth.create_token(other, "po-other", @dataset, ~w(read write publish))
+    {:ok, _} = TenancyAuth.create_membership(ctx.ws.id, token.id, "member", "api_token")
+    text = %{"name" => "text", "type" => "string", "readable_by" => [ctx.member.id]}
+
+    blocks = %{
+      "name" => "blocks",
+      "type" => "array",
+      "of" => [%{"type" => "object", "fields" => [text]}]
+    }
+
+    schema = %{
+      "name" => "paper",
+      "title" => "Papers",
+      "visibility" => "public",
+      "fields" => [blocks]
+    }
+
+    {:ok, _} =
+      Content.upsert_schema(schema, @dataset, workspace_id: ctx.ws.id, project_id: ctx.project.id)
+
+    path = ops_path(ctx.ws, ctx.project, ctx.slug)
+    op = %{"op" => "patch-block", "id" => "lead", "patch" => %{"text" => "Edited"}}
+    # Even the newly allowed member needs a new anchor after a schema change.
+    old = %{"ops" => [op], "ifRev" => ctx.rev}
+
+    assert json_response(post(req(ctx.member_raw), path, old), 412)["error"]["code"] ==
+             "precondition_failed"
+
+    {:ok, paper} = Content.upsert_paper(ctx.attrs)
+    body = %{"ops" => [op], "ifRev" => paper.content["rev"]}
+
+    assert json_response(post(req(other), path, body), 412)["error"]["code"] ==
+             "precondition_failed"
+
+    assert json_response(post(req(ctx.member_raw), path, body), 412)["error"]["code"] ==
+             "precondition_failed"
+  end
+
   describe "POST /v1/papers/:slug/ops — member token, happy path" do
     test "applies a batch of ops and answers the new rev", %{
       ws: ws,
@@ -104,13 +146,20 @@ defmodule BarkparkWeb.PaperOpsControllerTest do
       assert is_integer(body["rev"])
       refute body["rev"] == rev
 
+      assert %{"bpmlView" => nil} = body
+      replace = %{"op" => "patch-block", "id" => "lead", "patch" => %{"text" => "Edited"}}
+      edit = %{"ops" => [replace], "ifRev" => body["rev"], "bpmlView" => body["bpmlView"]}
+      refused = post(req(raw), ops_path(ws, project, slug), edit)
+      assert json_response(refused, 412)["error"]["code"] == "precondition_failed"
+
       # The write actually landed — read it back.
       reloaded = Content.get_paper(slug, @dataset, workspace_id: ws.id, project_id: project.id)
       ids = get_in(reloaded.content, ["blocks"]) |> Enum.map(& &1["id"])
       assert "b1" in ids and "b2" in ids
+      assert Enum.find(reloaded.content["blocks"], &(&1["id"] == "lead"))["text"] == "Lead"
     end
 
-    test "the same requestId replays the same receipt instead of applying twice", %{
+    test "a scoped receipt chains edits and replays its original view after a later save", %{
       ws: ws,
       project: project,
       member_raw: raw,
@@ -119,16 +168,56 @@ defmodule BarkparkWeb.PaperOpsControllerTest do
     } do
       request_id = Ecto.UUID.generate()
 
+      path = "/w/#{ws.slug}/p/#{project.slug}/papers/#{slug}/source"
+      original = get(req(raw), path, %{"format" => "bpml"})
+      assert [initial_view] = get_resp_header(original, "x-bpml-view")
+
       body = %{
         "ops" => [append_op("r1", "once")],
+        "bpmlView" => initial_view,
         "ifRev" => rev,
         "requestId" => request_id
       }
 
       first = json_response(post(req(raw), ops_path(ws, project, slug), body), 200)
-      second = json_response(post(req(raw), ops_path(ws, project, slug), body), 200)
+      pull = get(req(raw), path, %{"format" => "bpml"})
+      assert pull.status == 200
+      assert [view] = get_resp_header(pull, "x-bpml-view")
+      assert first["bpmlView"] == view
+      refute Map.has_key?(first, "bpml_read")
+      assert get_resp_header(pull, "x-paper-rev") == [to_string(first["rev"])]
 
-      assert first == second
+      edit = %{
+        "ops" => [%{"op" => "patch-block", "id" => "r1", "patch" => %{"text" => "again"}}],
+        "ifRev" => first["rev"],
+        "bpmlView" => first["bpmlView"]
+      }
+
+      second = json_response(post(req(raw), ops_path(ws, project, slug), edit), 200)
+      next_pull = get(req(raw), path, %{"format" => "bpml"})
+      assert [next_view] = get_resp_header(next_pull, "x-bpml-view")
+      assert second["bpmlView"] == next_view
+      refute next_view == view
+      assert first == json_response(post(req(raw), ops_path(ws, project, slug), body), 200)
+
+      for retry <- [Map.delete(body, "bpmlView"), %{body | "bpmlView" => "stale"}] do
+        replay = json_response(post(req(raw), ops_path(ws, project, slug), retry), 200)
+        assert replay == %{first | "bpmlView" => nil}
+      end
+    end
+
+    test "only a fingerprint-free append can return a null view for an unprintable result", ctx do
+      path = ops_path(ctx.ws, ctx.project, ctx.slug)
+      source = "/w/#{ctx.ws.slug}/p/#{ctx.project.slug}/papers/#{ctx.slug}/source"
+      pull = get(req(ctx.member_raw), source, %{"format" => "bpml"})
+      assert [view] = get_resp_header(pull, "x-bpml-view")
+      block = %{"id" => "h", "type" => "heading", "level" => 9, "text" => "Heading"}
+      body = %{"ifRev" => ctx.rev, "ops" => [%{"op" => "append-block", "block" => block}]}
+      refused = post(req(ctx.member_raw), path, Map.put(body, "bpmlView", view))
+      assert json_response(refused, 422)["error"]["code"] == "bpml_unprintable"
+
+      assert %{"bpmlView" => nil, "blockIds" => ["h"]} =
+               json_response(post(req(ctx.member_raw), path, body), 200)
     end
   end
 
@@ -313,7 +402,10 @@ defmodule BarkparkWeb.PaperOpsControllerTest do
       {:ok, user} = Accounts.register_user(%{email: email, password: "a-long-enough-password-1"})
 
       owned_raw = "po-owned-#{System.unique_integer([:positive])}"
-      {:ok, owned} = Auth.create_token(owned_raw, "owned app token", @dataset, ["read", "write"])
+
+      {:ok, owned} =
+        Auth.create_token(owned_raw, "owned app token", @dataset, ~w(read write publish))
+
       {:ok, owned} = owned |> Ecto.Changeset.change(owner_user_id: user.id) |> Repo.update()
       # A user-owned token's seat decision requires TWO rows (Tenancy.Auth's
       # own `holder_seat_decision/3`): the token's OWN membership (its seat)

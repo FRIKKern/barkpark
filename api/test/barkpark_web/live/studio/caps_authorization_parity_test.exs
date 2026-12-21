@@ -690,7 +690,15 @@ defmodule BarkparkWeb.Studio.CapsAuthorizationParityTest do
     # and zero queries, which is what "without a Repo touch" means.
     assert meter("GUARD nil workspace — derive/1", 20, fn -> Caps.derive(sock) end) == 0
     assert meter("GUARD nil workspace — admin?/1", 20, fn -> Caps.admin?(sock) end) == 0
-    assert Caps.derive(sock) == %{read: false, write: false, admin: false}
+
+    assert Caps.derive(sock) == %{
+             read: false,
+             write: false,
+             admin: false,
+             propose: false,
+             publish: false
+           }
+
     refute Caps.admin?(sock)
 
     # And the guard is LOAD-BEARING: the canonical does NOT answer cleanly on the
@@ -707,7 +715,14 @@ defmodule BarkparkWeb.Studio.CapsAuthorizationParityTest do
     token = %Barkpark.Auth.ApiToken{id: nil, permissions: ["admin"]}
     sock = socket(ws, proj, %{api_token: token})
 
-    assert Caps.derive(sock) == %{read: false, write: false, admin: false}
+    assert Caps.derive(sock) == %{
+             read: false,
+             write: false,
+             admin: false,
+             propose: false,
+             publish: false
+           }
+
     refute Caps.admin?(sock)
 
     # LOAD-BEARING, and this is the M7 mutation's target: without
@@ -734,7 +749,15 @@ defmodule BarkparkWeb.Studio.CapsAuthorizationParityTest do
   } do
     for principal <- [%{foo: :bar}, caller_context()] do
       sock = socket(ws, proj, %{api_token: principal})
-      assert Caps.derive(sock) == %{read: false, write: false, admin: false}
+
+      assert Caps.derive(sock) == %{
+               read: false,
+               write: false,
+               admin: false,
+               propose: false,
+               publish: false
+             }
+
       refute Caps.admin?(sock)
     end
 
@@ -897,7 +920,13 @@ defmodule BarkparkWeb.Studio.CapsAuthorizationParityTest do
     {:ok, _} = TAuth.create_membership(ws.id, token.id, "admin", "api_token")
     sock = socket(ws, proj, %{api_token: token})
 
-    assert Caps.derive(sock) == %{read: true, write: true, admin: true}
+    assert Caps.derive(sock) == %{
+             read: true,
+             write: true,
+             admin: true,
+             propose: true,
+             publish: true
+           }
 
     # THE ROW THAT PROVES THE arpss-w10 SEAT FIX WAS FREE, AND WHAT IT COSTS
     # NOW. The seat is still read off the row `load_memberships/2` already holds

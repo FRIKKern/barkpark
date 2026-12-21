@@ -1,0 +1,232 @@
+{
+  "after": {
+    "blocks": [
+      {
+        "blocks": [
+          {
+            "content": [
+              {
+                "type": "text",
+                "value": "Reeds bend over the pool."
+              }
+            ],
+            "id": "reed-copy",
+            "type": "paragraph"
+          },
+          {
+            "content": [
+              {
+                "type": "text",
+                "value": "A spare marker sits by the bank."
+              }
+            ],
+            "id": "reed-old-note",
+            "type": "paragraph"
+          },
+          {
+            "alt": "A dark pool edged with reeds",
+            "id": "reed-image",
+            "src": "https://example.com/reed-image.png",
+            "type": "image"
+          }
+        ],
+        "id": "pinned",
+        "layout": {
+          "frames": {
+            "compact": {
+              "cols": 4
+            },
+            "wide": {
+              "cols": 12,
+              "places": {
+                "reed-copy": {
+                  "area": [
+                    1,
+                    1,
+                    3,
+                    7
+                  ],
+                  "z": 0
+                },
+                "reed-image": {
+                  "area": [
+                    1,
+                    7,
+                    4,
+                    13
+                  ],
+                  "focal": [
+                    0.25,
+                    0.5
+                  ],
+                  "z": 0
+                },
+                "reed-old-note": {
+                  "area": [
+                    3,
+                    1,
+                    4,
+                    7
+                  ],
+                  "z": 0
+                }
+              },
+              "ref": true
+            }
+          },
+          "grid": {
+            "gap": "sm",
+            "row": "md"
+          },
+          "mode": "place",
+          "relations": [
+            {
+              "block": "reed-copy",
+              "rel": "lead"
+            }
+          ]
+        },
+        "type": "section"
+      }
+    ],
+    "title": "Reed bed",
+    "version": 1
+  },
+  "before": {
+    "blocks": [
+      {
+        "blocks": [
+          {
+            "content": [
+              {
+                "type": "text",
+                "value": "Reeds bend over the pool."
+              }
+            ],
+            "id": "reed-copy",
+            "type": "paragraph"
+          },
+          {
+            "content": [
+              {
+                "type": "text",
+                "value": "A spare marker sits by the bank."
+              }
+            ],
+            "id": "reed-old-note",
+            "type": "paragraph"
+          },
+          {
+            "alt": "A dark pool edged with reeds",
+            "id": "reed-image",
+            "src": "https://example.com/reed-image.png",
+            "type": "image"
+          }
+        ],
+        "id": "pinned",
+        "layout": {
+          "frames": {
+            "compact": {
+              "cols": 4,
+              "pin": {
+                "by": "editor",
+                "reason": "Keep the pool above the bank note."
+              },
+              "places": {
+                "reed-copy": {
+                  "area": [
+                    1,
+                    1,
+                    2,
+                    5
+                  ],
+                  "z": 0
+                },
+                "reed-image": {
+                  "area": [
+                    2,
+                    1,
+                    5,
+                    5
+                  ],
+                  "focal": [
+                    0.75,
+                    0.5
+                  ],
+                  "z": 0
+                },
+                "reed-old-note": {
+                  "area": [
+                    5,
+                    1,
+                    6,
+                    5
+                  ],
+                  "z": 0
+                }
+              }
+            },
+            "wide": {
+              "cols": 12,
+              "places": {
+                "reed-copy": {
+                  "area": [
+                    1,
+                    1,
+                    3,
+                    7
+                  ],
+                  "z": 0
+                },
+                "reed-image": {
+                  "area": [
+                    1,
+                    7,
+                    4,
+                    13
+                  ],
+                  "focal": [
+                    0.25,
+                    0.5
+                  ],
+                  "z": 0
+                },
+                "reed-old-note": {
+                  "area": [
+                    3,
+                    1,
+                    4,
+                    7
+                  ],
+                  "z": 0
+                }
+              },
+              "ref": true
+            }
+          },
+          "grid": {
+            "gap": "sm",
+            "row": "md"
+          },
+          "mode": "place",
+          "relations": [
+            {
+              "block": "reed-copy",
+              "rel": "lead"
+            }
+          ]
+        },
+        "type": "section"
+      }
+    ],
+    "title": "Reed bed",
+    "version": 1
+  },
+  "op": {
+    "frame": "compact",
+    "ifRev": "7",
+    "op": "pin-frame",
+    "pin": null,
+    "section": "pinned"
+  }
+}

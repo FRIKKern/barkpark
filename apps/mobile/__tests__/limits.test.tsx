@@ -1,6 +1,6 @@
 import { act, create, type ReactTestRenderer, type ReactTestRendererJSON } from 'react-test-renderer'
 
-import { diffWords, goldenWords, loadLimits } from '../../../api/priv/portable_doc/conformance/conformance.mjs'
+import { BARKPARK_PACKS, diffWords, goldenWords, loadLimits } from '../../../api/priv/portable_doc/conformance/conformance.mjs'
 import { renderBlockNative } from '../src/papers/portabledoc/blocks'
 import { chartSpan, decodeRoutePolyline, heatWidths } from '../src/papers/portabledoc/blocks/dataviz'
 import * as model from '../src/papers/portabledoc/model'
@@ -44,9 +44,8 @@ function timed(block: unknown): number {
   return elapsed
 }
 
-const { edges, docs } = loadLimits()
-
-describe('PortableDoc render limits on mobile', () => {
+describe.each(BARKPARK_PACKS)('Mobile render limits for the $name pack', ({ pack }) => {
+  const { edges, docs } = loadLimits(pack)
   it.each(edges.map((e) => [e.name, e] as const))('edge %s answers like the reference', (_name, edge) => {
     const verdict = diffWords(render(edge.input), goldenWords(edge.shape))
     if (Array.isArray(verdict)) expect(verdict).toEqual([])

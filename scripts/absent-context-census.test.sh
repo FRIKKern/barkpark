@@ -29,15 +29,8 @@ WF="$REPO_ROOT/.github/workflows/absent-context-census.yml"
 SPEC="$REPO_ROOT/.github/required-checks.json"
 WORKFLOWS="$REPO_ROOT/.github/workflows"
 
-PASS=0
-FAIL=0
-TMP="$(mktemp -d)"
-cleanup() { chmod -R u+w "$TMP" 2>/dev/null; rm -rf "$TMP"; }
-trap cleanup EXIT
-
-ok()      { PASS=$((PASS + 1)); echo "  ok   $*"; }
-bad()     { FAIL=$((FAIL + 1)); echo "  FAIL $*" >&2; }
-section() { echo; echo "── $* ──"; }
+. "$(dirname "${BASH_SOURCE[0]}")/lib/harness.sh"
+harness_tmpdir
 
 command -v jq >/dev/null 2>&1 || { echo "jq is required" >&2; exit 2; }
 [ -f "$CENSUS" ] || { echo "missing $CENSUS" >&2; exit 2; }
@@ -202,6 +195,41 @@ else
   bad "1.4 the absence carries no positive age (got '${AGE:-none}')"
 fi
 
+section "Parked pull requests with a missing required context"
+PARKED="$(derive parked)"
+drop_victim_checkrun "$PARKED"
+parked_probe() { # <name> <PR mutation> <exit> <expected line>
+  local name="$1" mutation="$2" expected_rc="$3" expected_line="$4" out rc
+  jq "$mutation" "$BASE/prs.json" > "$PARKED/prs.json"
+  out="$(run_census "$PARKED")"; rc=$?
+  if [ "$rc" = "$expected_rc" ] && grep -Fq "$expected_line" <<<"$out"; then
+    ok "$name — exit $rc, $(grep -F "$expected_line" <<<"$out")"
+  else
+    bad "$name — expected exit $expected_rc and '$expected_line', got exit $rc"
+    printf '%s\n' "$out" | sed 's/^/       /' >&2
+  fi
+}
+parked_probe "HOLD" '.[0].title = "HOLD until review"' 0 'NOTICE   PR #9887  class HOLD'
+parked_probe "draft" '.[0].isDraft = true' 0 'NOTICE   PR #9887  class DRAFT'
+parked_probe "old Dependabot" '.[0] += {author: {login: "app/dependabot"}, createdAt: "2026-07-30T00:00:00Z"}' \
+  0 'NOTICE   PR #9887  class DEPENDABOT'
+# Issue #36476: a Dependabot head parks AT ANY AGE. The seven-day grace kept
+# main red for a day over three bumps that could never render the context.
+parked_probe "two-day-old Dependabot" '.[0] += {author: {login: "dependabot[bot]"}, createdAt: "2026-08-05T00:00:00Z"}' \
+  0 'NOTICE   PR #9887  class DEPENDABOT'
+# THE NEGATIVE TESTS. Parking must never swallow an active PR.
+parked_probe "unparked control" '.' 1 'VERDICT  absence limb : SCREAM'
+parked_probe "a human PR on a dependabot/ branch" \
+  '.[0] += {author: {login: "someone"}, headRefName: "dependabot/npm_and_yarn/x", title: "Bump x"}' \
+  1 'VERDICT  absence limb : SCREAM'
+parked_probe "a title that only mentions HOLD" '.[0].title = "fix: do not HOLD the lock"' \
+  1 'VERDICT  absence limb : SCREAM'
+# THE SUMMARY. A parked head is counted and named, and its absence is counted
+# as advisory rather than dropped.
+parked_probe "PARKED summary names the head" '.[0].title = "HOLD until review"' \
+  0 'PARKED   heads=1  advisory-absences=1  HOLD=1 (#9887)'
+parked_probe "PARKED summary on an unparked tree" '.' 1 'PARKED   heads=0  advisory-absences=0'
+
 # THE MUTATION THAT PROVES 1.1 CAN LOSE: put the check run back, change nothing
 # else, and the same fixture must go green. Without this, 1.1 is satisfied by a
 # script that fails on everything.
@@ -264,6 +292,51 @@ if [ "$RC" = "1" ] && grep -qE '^ +class +NO_RUN$' <<<"$OUT"; then
   ok "2.2 no run at all for the producing workflow ⇒ NO_RUN (exit 1)"
 else
   bad "2.2 expected class NO_RUN at exit 1; got $RC"; printf '%s\n' "$OUT" | sed 's/^/       /' >&2
+fi
+
+# The `?head_sha=` run search is index-backed and can omit a live run (issue
+# #36636: elixir.yml on #36610, cloud.yml on #36615). Before NO_RUN the census
+# reads the commit's check suites. Same absence as 2.2; ONE file added: the
+# victim's run as the check suites report it. 2.2 is the control.
+D3b="$(derive no-run-search-omitted)"
+cp "$D3/checkruns-$SHA.json" "$D3/runs-$SHA.json" "$D3b/"
+jq -n --arg p "$VICTIM_PATH" --argjson id "$VICTIM_RUN" \
+  '{workflow_runs: [{id: $id, path: $p, status: "in_progress", run_attempt: 1, created_at: "2026-08-06T23:00:00Z", conclusion: null}]}' \
+  > "$D3b/suite-runs-$SHA.json"
+jq -n '{total_count: 1, jobs: [{name: "Dispatch (changed-path sets)", status: "in_progress", conclusion: null}]}' \
+  > "$D3b/jobs-$VICTIM_RUN.json"
+OUT="$(run_census "$D3b")"; RC=$?
+if [ "$RC" = "0" ] && grep -qE '^ +class +DISPATCHED_PENDING$' <<<"$OUT" && grep -q 'absent=0' <<<"$OUT" \
+  && grep -q "the head_sha run search omitted $VICTIM_PATH run $VICTIM_RUN" <<<"$OUT"; then
+  ok "2.2b a run the head_sha search omitted but the check suites carry (in_progress) is DISPATCHED_PENDING at exit 0, not NO_RUN, and the omission is named"
+else
+  bad "2.2b expected DISPATCHED_PENDING at exit 0 with the omission note; got $RC"; printf '%s\n' "$OUT" | sed 's/^/       /' >&2
+fi
+jq '.workflow_runs[0].status = "completed" | .workflow_runs[0].conclusion = "success"' \
+  "$D3b/suite-runs-$SHA.json" > "$D3b/.tmp" && mv "$D3b/.tmp" "$D3b/suite-runs-$SHA.json"
+OUT="$(run_census "$D3b")"; RC=$?
+if [ "$RC" = "1" ] && grep -qE '^ +class +NAME_NOT_IN_RUN$' <<<"$OUT" && ! grep -qE '^ +class +NO_RUN$' <<<"$OUT"; then
+  ok "2.2c …and that run, completed with no rendered context, is classified off its own row: NAME_NOT_IN_RUN, not NO_RUN"
+else
+  bad "2.2c expected NAME_NOT_IN_RUN at exit 1; got $RC"; printf '%s\n' "$OUT" | sed 's/^/       /' >&2
+fi
+# The live shape of a real NO_RUN: the head's check suites exist and carry its
+# OTHER workflows, one with a look-alike name; the victim's run sits on another
+# commit. The second read must match the workflow path exactly, on this sha.
+D3d="$(derive no-run-suites-neighbours)"
+OTHER_SHA="bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+cp "$D3/checkruns-$SHA.json" "$D3/runs-$SHA.json" "$D3d/"
+jq -n --arg p "${VICTIM_PATH%.yml}-nightly.yml" --argjson id "$((VICTIM_RUN + 7))" \
+  '{workflow_runs: [{id: $id, path: $p, status: "in_progress", run_attempt: 1, created_at: "2026-08-06T23:00:00Z", conclusion: null}]}' \
+  > "$D3d/suite-runs-$SHA.json"
+jq -n --arg p "$VICTIM_PATH" --argjson id "$VICTIM_RUN" \
+  '{workflow_runs: [{id: $id, path: $p, status: "in_progress", run_attempt: 1, created_at: "2026-08-06T23:00:00Z", conclusion: null}]}' \
+  > "$D3d/suite-runs-$OTHER_SHA.json"
+OUT="$(run_census "$D3d")"; RC=$?
+if [ "$RC" = "1" ] && grep -qE '^ +class +NO_RUN$' <<<"$OUT" && ! grep -q 'the head_sha run search omitted' <<<"$OUT"; then
+  ok "2.2d check suites carrying only a look-alike workflow, with the victim's run on another sha, leave NO_RUN standing (exit 1)"
+else
+  bad "2.2d expected NO_RUN at exit 1 and no omission note; got $RC"; printf '%s\n' "$OUT" | sed 's/^/       /' >&2
 fi
 
 # Review fix. THE DOMINANT LIVE CLASS, and it used to have no name. The first
@@ -1197,21 +1270,15 @@ section "7. the workflow keeps its schedule, never triggers on a pull request, a
 # workflow's names into the required-check generator's sample; a templated job
 # name is refused outright by the blocking spec gate. And a schedule is the only
 # trigger that can observe a queue on a branch that will never push again.
+# Read only the top-level trigger block. GitHub accepts quoted or bare on keys.
+workflow_triggers() {
+  awk '/^("on"|\047on\047|on)[ \t]*:/ {inon=1; next} /^[A-Za-z"\047]/ {inon=0} inon {print}' "$1" | sed 's/#.*//'
+}
+
 shape_report() { # <yml file> -> lines of findings, empty when the shape is right
   local f="$1"
-  # Workflow-level trigger block only: everything from the trigger key to the
-  # next top-level key. A `pull_request` mentioned in a comment or in an `if:`
-  # is not a trigger and must not be matched.
-  #
-  # THE KEY IS `on:`, `"on":` OR `'on':` — all three the same key to GitHub.
-  # YAML 1.1 resolves a bare `on` to the BOOLEAN true, so yamllint's `truthy`
-  # rule pushes authors to quote it, and a `/^on:/` byte anchor reads a quoted
-  # workflow as having NO trigger block at all: this shape check would then
-  # print ok over an empty string — a green earned over nothing, which is the
-  # exact defect this harness exists to catch. Same anchor, same three
-  # spellings, as scripts/required-checks-generate.sh build_workflow_index.
   local trig
-  trig="$(awk '/^("on"|\047on\047|on)[ \t]*:/ {inon=1; next} /^[A-Za-z"\047]/ {inon=0} inon {print}' "$f" | sed 's/#.*//')"
+  trig="$(workflow_triggers "$f")"
   grep -qE '^[[:space:]]+schedule:' <<<"$trig" || echo "NO SCHEDULE TRIGGER"
   grep -qE '^[[:space:]]+pull_request(_target)?:' <<<"$trig" && echo "PULL_REQUEST TRIGGER"
   # Job names, comments stripped.
@@ -1253,59 +1320,48 @@ grep -q 'absent-context-census.test.sh' "$WF" \
   && ok "7.5 the scheduled run executes this harness — the instrument proves it can fail before it reports" \
   || bad "7.5 $(basename "$WF") never runs absent-context-census.test.sh"
 
-# ═══ 7b. THE CADENCE — the event leg, the re-arm, and the derived bound ══════
-section "7b. the cadence: event leg derived from the spec, re-arm wired, latency recomputed (task-a0abaae6f64c0a9c)"
+# ═══ 7a. THE PROBE'S FALLBACK ═════════════════════════════════════════════════
+section "7a. no push arm, and a workflow_dispatch arm the cron overdue probe can fire"
 
-# WHAT THIS SECTION PINS. The census answers "re-arm now" only if it RUNS
-# within the blackout it is judged against — PR #18045's two hours. The
-# schedule cannot promise that (the workflow header carries the measurement),
-# so three static properties of the workflow file carry the bound, and each is
-# a YAML property: asserted here statically, then disarmed on a canary copy and
-# watched firing. Which one each assertion is, is stated beside it.
-#
-#   (a) `on: workflow_run: types: [completed]` names EXACTLY the workflows
-#       that produce the committed required set — derived from the spec
-#       through ctx_path (§0), never typed. PR #16709's absence
-#       (CANCELLED_CURRENT on "PR references an active task" — first filed
-#       NAME_NOT_IN_RUN, see §9) ends in a
-#       pr-task-gate COMPLETION, and that completion is what fires the census.
-#   (b) the re-arm is wired end to end: census step id + opt-in env ->
-#       job output -> cadence job reads it -> dispatches this file.
-#   (c) the worst-case latency, recomputed from HOLD_MINUTES (P) and the census
-#       job's timeout-minutes (T): one cycle T+P+T (the hold is a wait timer
-#       that starts when the census ENDS), the re-arm chain 2*(T+P+T). Both
-#       must be under 120 min, and the numbers the header prints must be the
-#       ones this arithmetic produces.
-#   (d) the hold costs no runner and cannot silently vanish: the cadence job
-#       names the `census-cadence` environment (its wait timer is the hold),
-#       and still carries the fallback sleep for the rest of P.
+# THERE MUST BE NO push: TRIGGER (gh-36530). scripts/cron-overdue-probe.sh
+# classifies this workflow CRITICAL with push-refused: pointing at this file, and
+# reads the line above as the refusal. Its fallback is a workflow_dispatch from
+# the probe once the newest census on main is 45 min old. That holds only while
+# both arms below hold. With a push arm, the probe screams instead of
+# dispatching whenever main has moved past the last push run, and without
+# workflow_dispatch it has nothing to fire. This is also checked by 7.6
+# through the exact trigger list. It is stated here once more, by name, so the
+# probe's guard does not rest on a check written for another reason.
+fallback_report() { # <yml> -> findings, empty when the probe can rescue the census
+  local trig
+  trig="$(workflow_triggers "$1")"
+  grep -qE '^  push[[:space:]]*:' <<<"$trig" && echo "PUSH TRIGGER"
+  grep -qE '^  workflow_dispatch[[:space:]]*:' <<<"$trig" || echo "NO WORKFLOW_DISPATCH TRIGGER"
+  true
+}
+FB="$(fallback_report "$WF")"
+if [ -z "$FB" ]; then
+  ok "7a.1 $(basename "$WF") has no push trigger and keeps workflow_dispatch, so the cron overdue probe can restart a broken chain"
+else
+  bad "7a.1 the probe's fallback is broken: $(tr '\n' ';' <<<"$FB")"
+fi
+C7A="$TMP/fallback-canary.yml"
+awk '/^  workflow_dispatch:/ { print "  push:\n    branches: [main]" } { print }' "$WF" > "$C7A"
+grep -q 'PUSH TRIGGER' <<<"$(fallback_report "$C7A")" \
+  && ok "7a.2 …and a planted \`push:\` trigger FIRES the check" \
+  || bad "7a.2 the fallback check did not fire on a planted push trigger"
+sed '/^  workflow_dispatch:/d' "$WF" > "$C7A"
+grep -q 'NO WORKFLOW_DISPATCH TRIGGER' <<<"$(fallback_report "$C7A")" \
+  && ok "7a.3 …and a removed \`workflow_dispatch:\` FIRES it too" \
+  || bad "7a.3 the fallback check did not fire when workflow_dispatch was removed"
+grep -qE "^(DEFAULT_TABLE=')?absent-context-census\.yml\|critical\|15\|.*push-refused:scripts/absent-context-census\.test\.sh" \
+  "$REPO_ROOT/scripts/cron-overdue-probe.sh" \
+  && ok "7a.4 the cron overdue probe classifies this workflow critical every 15 min and names this file as its push guard" \
+  || bad "7a.4 scripts/cron-overdue-probe.sh no longer classifies the census critical with this file as its push guard"
 
-# The `name:` of each workflow producing a required context, spec-derived.
-producer_names() {
-  local c f
-  for c in "${CONTEXTS[@]}"; do
-    f="$REPO_ROOT/$(ctx_path "$c")" || continue
-    sed -n 's/^name:[[:space:]]*//p' "$f" | head -1 | tr -d "\"'"
-  done | sort -u
-}
+# ═══ 7b. THE CADENCE ══════════════════════════════════════════════════════════
+section "7b. cron can recover the chain, and the held dispatch caps the scan rate"
 
-# The `workflows:` list under the workflow-level `workflow_run:` trigger, one
-# per line. Same `on:` spellings as shape_report.
-wr_workflows() { # <yml>
-  awk '/^("on"|\047on\047|on)[ \t]*:/ {inon=1; next} /^[A-Za-z"\047]/ {inon=0}
-       inon && /^  workflow_run:/ {inwr=1; next}
-       inon && /^  [A-Za-z_]/ {inwr=0}
-       inon && inwr {print}' "$1" | sed 's/#.*//' \
-    | sed -n 's/^[[:space:]]*workflows:[[:space:]]*\[\(.*\)\].*/\1/p' \
-    | tr ',' '\n' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//' | tr -d "\"'" | grep . | sort -u
-}
-wr_types() { # <yml>
-  awk '/^("on"|\047on\047|on)[ \t]*:/ {inon=1; next} /^[A-Za-z"\047]/ {inon=0}
-       inon && /^  workflow_run:/ {inwr=1; next}
-       inon && /^  [A-Za-z_]/ {inwr=0}
-       inon && inwr {print}' "$1" | sed 's/#.*//' \
-    | sed -n 's/^[[:space:]]*types:[[:space:]]*\[\(.*\)\].*/\1/p' | tr -d ' "'"'"
-}
 # A key inside one job block: <yml> <job id> <key regex>
 job_key() {
   awk -v j="$2" '/^jobs:/ {injobs=1; next}
@@ -1314,99 +1370,100 @@ job_key() {
 }
 
 cadence_report() { # <yml> -> findings, empty when the cadence is intact
-  local f="$1" want got p t cyc chain
-  want="$(producer_names)"
-  got="$(wr_workflows "$f")"
-  [ -n "$got" ] || echo "NO WORKFLOW_RUN LEG"
-  [ "$want" = "$got" ] || echo "EVENT LEG != SPEC PRODUCERS (want: $(tr '\n' ' ' <<<"$want")got: $(tr '\n' ' ' <<<"$got"))"
-  [ "$(wr_types "$f")" = "completed" ] || echo "WORKFLOW_RUN TYPES ARE NOT [completed]"
-  # (b) the re-arm wiring, link by link.
-  grep -q . <<<"$(job_key "$f" absent-context-census 'id:[[:space:]]*census$')" || echo "CENSUS STEP HAS NO id: census"
-  grep -q . <<<"$(job_key "$f" absent-context-census 'ABSENT_CENSUS_EMIT_OUTPUT:[[:space:]]*"1"')" || echo "CENSUS STEP DOES NOT OPT IN TO THE OUTPUT"
-  grep -q . <<<"$(job_key "$f" absent-context-census 'undispatched_young:[[:space:]]*\$\{\{ steps\.census\.outputs\.undispatched_young \}\}')" || echo "CENSUS JOB DOES NOT EXPORT undispatched_young"
-  grep -q . <<<"$(job_key "$f" cadence 'needs\.absent-context-census\.outputs\.undispatched_young')" || echo "CADENCE JOB DOES NOT READ undispatched_young"
-  grep -q . <<<"$(job_key "$f" cadence 'gh workflow run absent-context-census\.yml --ref main')" || echo "CADENCE JOB DOES NOT RE-ARM"
-  grep -q . <<<"$(job_key "$f" cadence 'if:[[:space:]]*always\(\)')" || echo "CADENCE JOB IS NOT always() — a red census would skip the hold and the re-arm"
-  # (d) the hold: a wait timer first, the sleep only as its fallback.
-  grep -q . <<<"$(job_key "$f" cadence '^    environment:[[:space:]]*census-cadence[[:space:]]*$')" || echo "CADENCE JOB NAMES NO census-cadence ENVIRONMENT — the hold is back on a sleeping runner"
-  grep -q . <<<"$(job_key "$f" cadence 'rem=\$\(\( started \+ HOLD_MINUTES \* 60 - now \)\)')" || echo "CADENCE JOB DOES NOT COMPUTE THE REST OF P FROM HOLD_MINUTES"
-  grep -q . <<<"$(job_key "$f" cadence 'sleep "\$rem"')" || echo "CADENCE JOB HAS NO FALLBACK SLEEP — a deleted wait timer would uncap census starts"
-  # (c) the arithmetic, off the file's own numbers.
-  p="$(job_key "$f" cadence 'HOLD_MINUTES:' | sed -n 's/.*HOLD_MINUTES:[[:space:]]*"\{0,1\}\([0-9][0-9]*\).*/\1/p' | head -1)"
-  t="$(job_key "$f" absent-context-census '^    timeout-minutes:' | sed -n 's/.*timeout-minutes:[[:space:]]*\([0-9][0-9]*\).*/\1/p' | head -1)"
-  if [ -z "$p" ] || [ -z "$t" ]; then
-    echo "LATENCY NOT DERIVABLE (P='$p' T='$t')"
+  local f="$1" triggers cron dispatch p t cycle dispatches slots
+  triggers="$(workflow_triggers "$f")"
+  [ "$(sed -En 's/^  ([a-z_]+):.*/\1/p' <<<"$triggers" | paste -sd ' ' -)" = "schedule workflow_dispatch" ] \
+    || echo "EXPECTED ONLY SCHEDULE AND WORKFLOW_DISPATCH"
+  cron="$(sed -En 's/^    - cron: "([^"]+)"[[:space:]]*$/\1/p' <<<"$triggers")"
+  if [ "$cron" = '7,22,37,52 * * * *' ]; then
+    slots="$(awk '{print split($1, minutes, ",")}' <<<"$cron")"
   else
-    cyc=$(( t + p + t )); chain=$(( 2 * cyc ))
-    [ "$cyc" -lt 120 ] || echo "EVENT CYCLE ${cyc} min IS NOT UNDER THE 120-min BLACKOUT"
-    [ "$chain" -lt 120 ] || echo "RE-ARM CHAIN ${chain} min IS NOT UNDER THE 120-min BLACKOUT"
-    grep -qF "With P = $p and T = $t:" "$f" || echo "HEADER DOES NOT STATE P = $p, T = $t"
-    grep -qF "the event -> <= $cyc min" "$f" || echo "HEADER CYCLE IS NOT $cyc min"
-    grep -qF "run time + $chain min" "$f" || echo "HEADER RE-ARM CHAIN IS NOT $chain min"
+    echo "EXPECTED ONE CRON EVERY 15 MINUTES"
+    slots=0
+  fi
+  grep -qxF '  group: absent-context-census' "$f" && grep -qxF '  cancel-in-progress: false' "$f" \
+    || echo "CENSUS MUST HOLD ONE CONCURRENCY GROUP WITHOUT CANCELLING THE ACTIVE RUN"
+  [ -z "$(job_key "$f" absent-context-census '^    if:')" ] || echo "CENSUS MUST SCAN ON EVERY TRIGGER"
+  grep -qxF '    needs: absent-context-census' <<<"$(job_key "$f" cadence '^    needs:')" \
+    && grep -qxF "    if: \${{ !cancelled() && github.ref == 'refs/heads/main' }}" <<<"$(job_key "$f" cadence '^    if:')" \
+    || echo "CADENCE MUST RUN AFTER A GREEN OR RED CENSUS ON MAIN"
+  grep -qxF '    environment: census-cadence' <<<"$(job_key "$f" cadence '^    environment:')" \
+    || echo "CADENCE JOB NAMES NO census-cadence ENVIRONMENT"
+  grep -qxF '      STARTED: ${{ needs.absent-context-census.outputs.started }}' <<<"$(job_key "$f" cadence '^      STARTED:')" \
+    && grep -qxF '          rem=$(( started + HOLD_MINUTES * 60 - now ))' <<<"$(job_key "$f" cadence 'rem=')" \
+    || echo "CADENCE JOB DOES NOT COMPUTE THE REST OF P FROM THE CENSUS START"
+  # The dispatch is a separate run step after the fallback hold, and it goes
+  # through gh-retry.sh so one transient 5xx cannot end the chain (#36523).
+  [ "$(job_key "$f" cadence 'sleep "\$rem"|^        run: (bash scripts/gh-retry\.sh )?(gh )?workflow run' | sed 's/^[[:space:]]*//')" = \
+    "$(printf '%s\n' 'sleep "$rem"' 'run: bash scripts/gh-retry.sh workflow run absent-context-census.yml --ref main')" ] \
+    || echo "CADENCE MUST HOLD BEFORE DISPATCHING ONE SUCCESSOR"
+  grep -qF 'scripts/gh-retry.sh' <<<"$(job_key "$f" cadence '^            scripts/')" \
+    || echo "CADENCE DISPATCHER IS NOT CHECKED OUT"
+  dispatch="$(awk '/^      - name: Dispatch the next census$/ {step=1; next} /^      - name:/ {step=0} step' "$f")"
+  if grep -q '^        if:' <<<"$dispatch"; then
+    echo "SUCCESSOR DISPATCH MUST NOT DEPEND ON THE CENSUS FINDINGS"
+  fi
+  p="$(job_key "$f" cadence '^      HOLD_MINUTES:' | sed -En 's/.*"([0-9]+)"/\1/p')"
+  t="$(job_key "$f" absent-context-census '^    timeout-minutes:' | sed -En 's/.*:[[:space:]]*([0-9]+)/\1/p')"
+  if [[ ! "$p" =~ ^[1-9][0-9]*$ || ! "$t" =~ ^[1-9][0-9]*$ ]]; then
+    echo "CADENCE NOT DERIVABLE (P='$p' T='$t')"
+  else
+    cycle=$(( t + p + t ))
+    dispatches=$(( (60 + p - 1) / p ))
+    [ "$cycle" -lt 120 ] || echo "CENSUS CYCLE ${cycle} min IS NOT UNDER THE 120-min BLACKOUT"
+    [ "$(( slots + dispatches ))" -le 10 ] || echo "AUTOMATED ENTRIES EXCEED TEN PER HOUR"
   fi
   true
 }
 
 CAD="$(cadence_report "$WF")"
 if [ -z "$CAD" ]; then
-  ok "7.6 [static] workflow_run leg = spec producers ($(producer_names | tr '\n' ' ')), types [completed]; re-arm wired census->output->cadence->dispatch; latency derivable"
+  ok "7.6 main keeps scanning after green and red, with one held successor and four cron slots per hour"
 else
   bad "7.6 the cadence is broken: $(tr '\n' ';' <<<"$CAD")"
 fi
-P_NOW="$(job_key "$WF" cadence 'HOLD_MINUTES:' | sed -n 's/.*HOLD_MINUTES:[[:space:]]*"\{0,1\}\([0-9][0-9]*\).*/\1/p' | head -1)"
-T_NOW="$(job_key "$WF" absent-context-census '^    timeout-minutes:' | sed -n 's/.*timeout-minutes:[[:space:]]*\([0-9][0-9]*\).*/\1/p' | head -1)"
-if [ -n "$P_NOW" ] && [ -n "$T_NOW" ]; then
-  CYC_NOW=$(( T_NOW + P_NOW + T_NOW ))
-  ok "7.7 [derived] P=${P_NOW} T=${T_NOW}: event leg <= ${CYC_NOW} min, re-arm chain <= $((2 * CYC_NOW)) min, both < 120 (PR #18045's blackout) — plus GitHub dispatch/queue time, which no trigger bounds"
-else
-  bad "7.7 P or T could not be read from $(basename "$WF")"
-fi
-# PR #16709's producer is ON the event leg — the specimen's own completion fires it.
-PTG_NAME="$(sed -n 's/^name:[[:space:]]*//p' "$WORKFLOWS/pr-task-gate.yml" 2>/dev/null | head -1)"
-if [ -n "$PTG_NAME" ] && grep -qxF "$PTG_NAME" <<<"$(wr_workflows "$WF")"; then
-  ok "7.8 [static] '$PTG_NAME' (producer of #16709's missing context) is on the workflow_run leg — its completion is the event that censuses that head"
-else
-  bad "7.8 the #16709 specimen's producer '$PTG_NAME' is not on the workflow_run leg"
-fi
 
-# Each property disarmed on a canary, and the report must fire on each.
 cad_fires() { # <label> <canary> <expected finding substring>
   if grep -qF "$3" <<<"$(cadence_report "$2")"; then
-    ok "$1 …and FIRES on the canary ($3)"
+    ok "$1 fires on the canary ($3)"
   else
     bad "$1 did not fire on its canary (wanted: $3)"; cadence_report "$2" | sed 's/^/       /' >&2
   fi
 }
-C7A="$TMP/canary-drop-producer.yml"
-sed '/^[[:space:]]*workflows: /s/, pr-task-gate\]/]/' "$WF" > "$C7A"
-cad_fires "7.9 [mutation] a producer dropped from the event leg (pr-task-gate — the #16709 case)" "$C7A" "EVENT LEG != SPEC PRODUCERS"
-C7B="$TMP/canary-no-wr.yml"
-awk '/^  workflow_run:/ {skip=1; next} skip && /^  [a-z_]+:/ {skip=0} skip && /^    / {next} {skip=0; print}' "$WF" > "$C7B"
-cad_fires "7.10 [mutation] the workflow_run leg removed" "$C7B" "NO WORKFLOW_RUN LEG"
-C7C="$TMP/canary-no-rearm.yml"
-grep -v 'gh workflow run absent-context-census.yml --ref main' "$WF" > "$C7C"
-cad_fires "7.11 [mutation] the re-arm dispatch removed" "$C7C" "CADENCE JOB DOES NOT RE-ARM"
-C7D="$TMP/canary-slow-hold.yml"
-sed 's/HOLD_MINUTES: "[0-9]*"/HOLD_MINUTES: "60"/' "$WF" > "$C7D"
-cad_fires "7.12 [mutation] P raised to 60" "$C7D" "RE-ARM CHAIN 160 min IS NOT UNDER"
-C7E="$TMP/canary-no-timeout.yml"
-awk '/^  absent-context-census:/ {inj=1} /^  cadence:/ {inj=0} inj && /^    timeout-minutes:/ {next} {print}' "$WF" > "$C7E"
-cad_fires "7.13 [mutation] the census job's timeout-minutes removed (T unbounded)" "$C7E" "LATENCY NOT DERIVABLE"
-C7F="$TMP/canary-no-output.yml"
-grep -v 'ABSENT_CENSUS_EMIT_OUTPUT' "$WF" > "$C7F"
-cad_fires "7.14 [mutation] the census step's output opt-in removed" "$C7F" "CENSUS STEP DOES NOT OPT IN TO THE OUTPUT"
-C7G="$TMP/canary-no-environment.yml"
-grep -v '^    environment: census-cadence' "$WF" > "$C7G"
-cad_fires "7.14b [mutation] the cadence job's environment removed (the hold sleeps on a runner again)" "$C7G" "CADENCE JOB NAMES NO census-cadence ENVIRONMENT"
-C7H="$TMP/canary-no-fallback.yml"
-grep -v 'sleep "\$rem"' "$WF" > "$C7H"
-cad_fires "7.14c [mutation] the fallback sleep removed (a deleted wait timer would uncap census starts)" "$C7H" "CADENCE JOB HAS NO FALLBACK SLEEP"
-# Reason 2 still holds with the new legs: the §7.3 planted-pull_request canary
-# is re-run over the CURRENT file (which now carries workflow_run).
-grep -q 'PULL_REQUEST TRIGGER' <<<"$(shape_report "$CANARY")" \
-  && [ -z "$(shape_report "$WF")" ] \
-  && ok "7.15 with the workflow_run leg in place the file still has NO pull_request trigger, and a planted one still FIRES 7.1" \
-  || bad "7.15 the event leg broke the pull_request shape check"
+
+C7="$TMP/cadence-canary.yml"
+awk '/^  workflow_dispatch:/ { print "  workflow_run:\n    workflows: [elixir]\n    types: [completed]" } { print }' "$WF" > "$C7"
+cad_fires "7.7 producer-driven fan-out returns" "$C7" "EXPECTED ONLY SCHEDULE AND WORKFLOW_DISPATCH"
+sed '/^    - cron:/d' "$WF" > "$C7"
+cad_fires "7.8 the recovery schedule is removed" "$C7" "EXPECTED ONE CRON EVERY 15 MINUTES"
+sed '/        run: bash scripts\/gh-retry.sh workflow run absent-context-census.yml --ref main/d' "$WF" > "$C7"
+cad_fires "7.9 self-dispatch is removed" "$C7" "CADENCE MUST HOLD BEFORE DISPATCHING ONE SUCCESSOR"
+# Issue #36523: a bare dispatch died on one HTTP 502 and the chain stopped.
+sed 's|        run: bash scripts/gh-retry.sh workflow run|        run: gh workflow run|' "$WF" > "$C7"
+cad_fires "7.9b the dispatch loses its transient-fault retry" "$C7" "CADENCE MUST HOLD BEFORE DISPATCHING ONE SUCCESSOR"
+sed '/^            scripts\/gh-retry.sh$/d' "$WF" > "$C7"
+cad_fires "7.9c the retrying dispatcher is not checked out" "$C7" "CADENCE DISPATCHER IS NOT CHECKED OUT"
+sed 's/HOLD_MINUTES: "20"/HOLD_MINUTES: "5"/' "$WF" > "$C7"
+cad_fires "7.10 the hold permits too many runs" "$C7" "AUTOMATED ENTRIES EXCEED TEN PER HOUR"
+sed 's/HOLD_MINUTES: "20"/HOLD_MINUTES: "110"/' "$WF" > "$C7"
+cad_fires "7.11 the hold would miss the blackout" "$C7" "CENSUS CYCLE 130 min IS NOT UNDER"
+sed '/^    timeout-minutes: 10$/d' "$WF" > "$C7"
+cad_fires "7.12 the census timeout is removed" "$C7" "CADENCE NOT DERIVABLE"
+sed '/^    environment: census-cadence$/d' "$WF" > "$C7"
+cad_fires "7.13 the runner-free hold is removed" "$C7" "CADENCE JOB NAMES NO census-cadence ENVIRONMENT"
+sed '/sleep "\$rem"/d' "$WF" > "$C7"
+cad_fires "7.14 the fallback hold is removed" "$C7" "CADENCE MUST HOLD BEFORE DISPATCHING ONE SUCCESSOR"
+sed 's/cancel-in-progress: false/cancel-in-progress: true/' "$WF" > "$C7"
+cad_fires "7.15 the active run can be cancelled" "$C7" "CENSUS MUST HOLD ONE CONCURRENCY GROUP"
+sed 's/!cancelled()/success()/' "$WF" > "$C7"
+cad_fires "7.16 a red stops the chain" "$C7" "CADENCE MUST RUN AFTER A GREEN OR RED CENSUS ON MAIN"
+sed "s|'refs/heads/main'|'refs/heads/debug'|" "$WF" > "$C7"
+cad_fires "7.17 the cadence no longer runs on main" "$C7" "CADENCE MUST RUN AFTER A GREEN OR RED CENSUS ON MAIN"
+
+sed '/^      - name: Dispatch the next census$/a\
+        if: needs.absent-context-census.result == "success"
+' "$WF" > "$C7"
+cad_fires "7.18 a dispatch step condition stops the successor after a red" "$C7" "SUCCESSOR DISPATCH MUST NOT DEPEND ON THE CENSUS FINDINGS"
 
 # ═══ 8. the fence ════════════════════════════════════════════════════════════
 section "8. the three new files stay inside the fence"
@@ -1464,8 +1521,8 @@ for f in "${MINE[@]}"; do
 done
 ok "8.6 both shell files pass \`bash -n\`"
 
-# ═══ 9. NON-VACUITY — the trigger path on the two specimens and a healthy head ═
-section "9. the re-arm signal fires on PR #18045's shape and PR #16709's, and NOT on a healthy head"
+# ═══ 9. NON-VACUITY — incident shapes across consecutive scans ═
+section "9. consecutive scans of PR #18045 and PR #16709"
 
 # THE SPECIMENS, as measured (task-a0abaae6f64c0a9c):
 #   #18045, head b1990da86, 2026-09-13. All four producers created 09:02:52Z.
@@ -1473,19 +1530,12 @@ section "9. the re-arm signal fires on PR #18045's shape and PR #16709's, and NO
 #     console-harness completed STARTUP_FAILURE 09:05:28Z
 #     elixir          completed STARTUP_FAILURE 09:05:45Z
 #     cloud           queued, never dispatched, for the whole blackout
-#   pr-task-gate's completion is the ONLY event that head ever emitted, and it
-#   landed BEFORE either startup failure concluded — a startup_failure fires no
-#   workflow_run. So the census that event starts sees three runs created and
-#   dispatching nothing (UNDISPATCHED_YOUNG, exit 0, no finding), and the ONLY
-#   thing that makes the next look happen is the re-arm this section pins:
-#   9.1 at the event's moment, 9.2 one cycle later.
-#   #16709: pr-task-gate COMPLETED and rendered no "PR references an active
-#     task". Its own completion is the event (§7.8). CORRECTED 2026-09-24
-#     (task-faadd040f770153f): the live run 35890853900 COMPLETED as
-#     `cancelled` (evicted from its concurrency group, zero jobs), so the
-#     measured specimen is CANCELLED_CURRENT (9.4b), not the NAME_NOT_IN_RUN
-#     it was first filed as. 9.4 keeps the conclusion-less shape, which is
-#     still the renamed-job / predating-head NAME_NOT_IN_RUN.
+#   The scan fixtures reproduce the startup failures one cycle after the
+#   producers were first seen queued without jobs.
+#   #16709: pr-task-gate rendered no "PR references an active task".
+#   The live producer run 35890853900 was cancelled before dispatch
+#   (CANCELLED_CURRENT, 9.4b). The fixture in 9.4 has no conclusion and
+#   reproduces NAME_NOT_IN_RUN for a renamed job or a head predating it.
 #
 # Fixtures are the §0 base with fields moved; the three non-surviving producers
 # are the ones NOT made by pr-task-gate.yml, derived from the spec.
@@ -1502,9 +1552,9 @@ lost_paths_json() {
 }
 LP="$(lost_paths_json)"
 
-# 9.1 — #18045 at pr-task-gate's completion: three producers created, nothing
+# 9.1 — #18045 on the first scan: three producers created, nothing
 # dispatched, all 2h old (< the 24h ZOMBIED threshold).
-D9A="$(derive rearm-18045-at-event)"
+D9A="$(derive scan-18045-first-cycle)"
 jq --argjson lost "$(printf '%s\n' "${LOST[@]}" | jq -R . | jq -sc .)" \
   '{check_runs: [.check_runs[] | select(.name as $n | $lost | index($n) | not)]}' \
   "$D9A/checkruns-$SHA.json" > "$D9A/.tmp" && mv "$D9A/.tmp" "$D9A/checkruns-$SHA.json"
@@ -1516,15 +1566,15 @@ done
 OUT="$(run_census "$D9A")"; RC=$?
 Y="$(cadence_line "$OUT")"
 if [ "$RC" = "0" ] && [ "$Y" = "$LOST_N" ] && grep -q 'absent=0' <<<"$OUT"; then
-  ok "9.1 #18045 at the event: exit 0, absent=0 (not yet a finding) — and CADENCE undispatched-young=$Y, so the re-arm FIRES"
+  ok "9.1 #18045 on the first scan: exit 0, absent=0 (not yet a finding), undispatched-young=$Y"
 else
-  bad "9.1 #18045-at-event should be exit 0 with undispatched-young=$LOST_N; got exit $RC, young='$Y'"; printf '%s\n' "$OUT" | sed 's/^/       /' >&2
+  bad "9.1 #18045-first-cycle should be exit 0 with undispatched-young=$LOST_N; got exit $RC, young='$Y'"; printf '%s\n' "$OUT" | sed 's/^/       /' >&2
 fi
 
-# 9.2 — the re-armed look, one cycle later: two of them concluded
+# 9.2 — the next scan, one cycle later: two of them concluded
 # startup_failure, the last is still queued. The scream arrives here, and the
-# re-arm stays armed for the one still silent.
-D9B="$(derive rearm-18045-next-cycle)"
+# remaining run is still counted as undispatched.
+D9B="$(derive scan-18045-next-cycle)"
 cp -R "$D9A/." "$D9B/"
 SF_PATHS="$(jq -c '.[0:-1]' <<<"$LP")"
 jq --argjson sf "$SF_PATHS" '{workflow_runs: [.workflow_runs[] | if (.path as $p | $sf | index($p)) then (.status = "completed" | .conclusion = "startup_failure") else . end]}' \
@@ -1533,23 +1583,23 @@ OUT="$(run_census "$D9B")"; RC=$?
 Y="$(cadence_line "$OUT")"
 SF_N="$(grep -cE '^ +class +STARTUP_FAILURE$' <<<"$OUT")"
 if [ "$RC" = "1" ] && [ "$SF_N" = "$((LOST_N - 1))" ] && [ "$Y" = "1" ]; then
-  ok "9.2 #18045 one cycle later: exit 1 with $SF_N STARTUP_FAILURE row(s) — the scream — and undispatched-young=1, so the re-arm stays armed for the queued one"
+  ok "9.2 #18045 one cycle later: exit 1 with $SF_N STARTUP_FAILURE row(s) — the scream — and undispatched-young=1"
 else
   bad "9.2 expected exit 1, $((LOST_N - 1)) STARTUP_FAILURE, young=1; got exit $RC, $SF_N, young='$Y'"; printf '%s\n' "$OUT" | sed 's/^/       /' >&2
 fi
 
-# 9.3 — the healthy head: nothing to re-arm for.
+# 9.3 — the healthy head has no undispatched producers.
 OUT="$(run_census "$BASE")"; RC=$?
 Y="$(cadence_line "$OUT")"
 if [ "$RC" = "0" ] && [ "$Y" = "0" ]; then
-  ok "9.3 healthy head: exit 0 and undispatched-young=0 — the re-arm does NOT fire"
+  ok "9.3 healthy head: exit 0 and undispatched-young=0"
 else
   bad "9.3 the healthy base should give exit 0, young=0; got exit $RC, young='$Y'"; printf '%s\n' "$OUT" | sed 's/^/       /' >&2
 fi
 
 # 9.4 — #16709: pr-task-gate completed, its context rendered nowhere. The
-# finding comes from the event itself; there is nothing silent left to re-arm for.
-D9D="$(derive rearm-16709)"
+# scan reports the missing context.
+D9D="$(derive scan-16709)"
 PTG_CTX=""
 for c in "${CONTEXTS[@]}"; do [ "$(ctx_path "$c")" = "$SURVIVOR_PATH" ] && PTG_CTX="$c"; done
 jq --arg n "$PTG_CTX" '{check_runs: [.check_runs[] | select(.name != $n)]}' \
@@ -1558,14 +1608,14 @@ OUT="$(run_census "$D9D")"; RC=$?
 Y="$(cadence_line "$OUT")"
 if [ -n "$PTG_CTX" ] && [ "$RC" = "1" ] && grep -qE '^ +class +NAME_NOT_IN_RUN$' <<<"$OUT" \
    && grep -qF "context \"$PTG_CTX\" renders nowhere" <<<"$OUT" && [ "$Y" = "0" ]; then
-  ok "9.4 #16709: \"$PTG_CTX\" NAME_NOT_IN_RUN at exit 1 on the census its own completion starts; undispatched-young=0 (no re-arm needed)"
+  ok "9.4 #16709: \"$PTG_CTX\" NAME_NOT_IN_RUN at exit 1 on the next scan, undispatched-young=0"
 else
   bad "9.4 #16709 shape: expected NAME_NOT_IN_RUN exit 1, young=0; got exit $RC, young='$Y'"; printf '%s\n' "$OUT" | sed 's/^/       /' >&2
 fi
 
 # 9.4b — #16709 AS MEASURED: the pr-task-gate run concluded `cancelled`. The
-# census must name the context, exit 1, point at re-dispatch, and need no re-arm.
-D9G="$(derive rearm-16709-cancelled)"
+# census must name the context, exit 1, and point at re-dispatch.
+D9G="$(derive scan-16709-cancelled)"
 cp -R "$D9D/." "$D9G/"
 jq --arg p "$SURVIVOR_PATH" '{workflow_runs: [.workflow_runs[] | if .path == $p then (.id = 35890853900 | .conclusion = "cancelled") else . end]}' \
   "$D9G/runs-$SHA.json" > "$D9G/.tmp" && mv "$D9G/.tmp" "$D9G/runs-$SHA.json"
@@ -1579,46 +1629,31 @@ else
   bad "9.4b #16709 measured shape: expected CANCELLED_CURRENT exit 1 on run 35890853900, remedy re-dispatch, young=0; got exit $RC, young='$Y'"; printf '%s\n' "$OUT" | sed 's/^/       /' >&2
 fi
 
-# 9.5 — only the SILENT population re-arms. The same #18045 fixture with one
-# producer's jobs dispatched is DISPATCHED_PENDING, whose completion is an event.
-D9E="$(derive rearm-dispatched)"
+# 9.5 — only runs without jobs are counted as undispatched.
+D9E="$(derive scan-dispatched)"
 cp -R "$D9A/." "$D9E/"
 FIRST_ID="$(jq -r --argjson lp "$LP" '[.workflow_runs[] | select(.path as $p | $lp | index($p)) | .id][0]' "$D9E/runs-$SHA.json")"
 jq -n '{total_count: 2, jobs: [{name: "changes", status: "in_progress", conclusion: null}]}' > "$D9E/jobs-$FIRST_ID.json"
 OUT="$(run_census "$D9E")"; Y="$(cadence_line "$OUT")"
 if [ "$Y" = "$((LOST_N - 1))" ] && grep -qE '^ +class +DISPATCHED_PENDING$' <<<"$OUT"; then
-  ok "9.5 a producer that HAS dispatched jobs is DISPATCHED_PENDING and is not counted (young=$Y): its completion is an event, only the silent ones re-arm"
+  ok "9.5 a producer that HAS dispatched jobs is DISPATCHED_PENDING and is not counted (young=$Y)"
 else
   bad "9.5 expected young=$((LOST_N - 1)) with one DISPATCHED_PENDING; got young='$Y'"; printf '%s\n' "$OUT" | sed 's/^/       /' >&2
 fi
 
-# 9.6 — the step output the workflow reads: written only when opted in.
-GO="$TMP/gh-output"; : > "$GO"
-env GITHUB_OUTPUT="$GO" ABSENT_CENSUS_EMIT_OUTPUT=1 PATH="$NOGH:/usr/bin:/bin:/usr/sbin:/sbin" \
-  bash "$CENSUS" --fixtures "$D9A" --now "$NOW" --spec "$SPEC" --workflows "$WORKFLOWS" --repo FRIKKern/barkpark >/dev/null 2>&1
-GO2="$TMP/gh-output-off"; : > "$GO2"
-env GITHUB_OUTPUT="$GO2" PATH="$NOGH:/usr/bin:/bin:/usr/sbin:/sbin" \
-  bash "$CENSUS" --fixtures "$D9A" --now "$NOW" --spec "$SPEC" --workflows "$WORKFLOWS" --repo FRIKKern/barkpark >/dev/null 2>&1
-if grep -qx "undispatched_young=$LOST_N" "$GO" && [ ! -s "$GO2" ]; then
-  ok "9.6 opted in, the census writes 'undispatched_young=$LOST_N' to GITHUB_OUTPUT; not opted in, it writes nothing (a harness run inside a CI step cannot leak into that step's outputs)"
-else
-  bad "9.6 GITHUB_OUTPUT: opted-in='$(cat "$GO")' not-opted-in='$(cat "$GO2")'"
-fi
-
-# 9.7 — DISARM: a census that stopped counting the silent population reads the
-# #18045 event moment as nothing-to-do. 9.1 must be able to see that.
+# The counter mutation must change the first scan's diagnostic.
 MUT9="$TMP/mut9"; mkdir -p "$MUT9/scripts"
 grep -v 'UNDISPATCHED_YOUNG_ROWS=$((UNDISPATCHED_YOUNG_ROWS + 1))' "$CENSUS" > "$MUT9/scripts/absent-context-census.sh"
 if cmp -s "$CENSUS" "$MUT9/scripts/absent-context-census.sh"; then
-  bad "9.7 the disarm did not change the census (the counter line moved?)"
+  bad "9.6 the disarm did not change the census (the counter line moved?)"
 else
   OUT="$(env BARKPARK_CHECK_RUNS_LIB="$REPO_ROOT/scripts/lib/check-runs.sh" PATH="$NOGH:/usr/bin:/bin:/usr/sbin:/sbin" \
     bash "$MUT9/scripts/absent-context-census.sh" --fixtures "$D9A" --now "$NOW" --spec "$SPEC" --workflows "$WORKFLOWS" \
     --repo FRIKKern/barkpark 2>&1)"
   Y="$(cadence_line "$OUT")"
   [ "$Y" = "0" ] \
-    && ok "9.7 …and with the counter disarmed the #18045 event moment reads undispatched-young=0 — the re-arm would NOT fire, so 9.1 is a check that can lose" \
-    || bad "9.7 the disarmed census still reported young='$Y' — 9.1 cannot tell a working re-arm from a dead one"
+    && ok "9.6 …and with the counter disarmed the #18045 first scan reads undispatched-young=0" \
+    || bad "9.6 the disarmed census still reported young='$Y' — 9.1 cannot tell an accurate count from a dead counter"
 fi
 
 # ═══ 9b. THE NOTIFY KEY NAMES THE FINDING, NOT THE WORKFLOW ═══════════════════
@@ -1683,13 +1718,19 @@ else
   bad "9b.6 precondition: --stale-queue-hours 1 did not make the base queue stale"; printf '%s\n' "$OUT" | sed 's/^/       /' >&2
 fi
 
-# The step outputs the notifier reads — all three written, empty included.
+# The step outputs the notifier reads, including empty keys.
 GO3="$TMP/gh-output-keys"; : > "$GO3"
+GO_OFF="$TMP/gh-output-off"; : > "$GO_OFF"
+KEY_FIXTURE="$(absent_set_fixture key-out 16709)"
 env GITHUB_OUTPUT="$GO3" ABSENT_CENSUS_EMIT_OUTPUT=1 PATH="$NOGH:/usr/bin:/bin:/usr/sbin:/sbin" \
-  bash "$CENSUS" --fixtures "$(absent_set_fixture key-out 16709)" --now "$NOW" --spec "$SPEC" --workflows "$WORKFLOWS" --repo FRIKKern/barkpark >/dev/null 2>&1
-grep -qx 'absent_key=absent-context-census-absent-pr16709' "$GO3" && grep -qx 'queue_key=' "$GO3" \
-  && ok "9b.7 GITHUB_OUTPUT carries absent_key=absent-context-census-absent-pr16709 and an EMPTY queue_key= (so a retried census overwrites, never inherits)" \
-  || bad "9b.7 GITHUB_OUTPUT keys: $(tr '\n' ' ' < "$GO3")"
+  bash "$CENSUS" --fixtures "$KEY_FIXTURE" --now "$NOW" --spec "$SPEC" --workflows "$WORKFLOWS" --repo FRIKKern/barkpark >/dev/null 2>&1
+env GITHUB_OUTPUT="$GO_OFF" ABSENT_CENSUS_EMIT_OUTPUT=0 PATH="$NOGH:/usr/bin:/bin:/usr/sbin:/sbin" \
+  bash "$CENSUS" --fixtures "$KEY_FIXTURE" --now "$NOW" --spec "$SPEC" --workflows "$WORKFLOWS" --repo FRIKKern/barkpark >/dev/null 2>&1
+if grep -qx 'absent_key=absent-context-census-absent-pr16709' "$GO3" && grep -qx 'queue_key=' "$GO3" && [ ! -s "$GO_OFF" ]; then
+  ok "9b.7 opted in, the census writes both keys including the empty queue key. Without opt-in, it writes nothing"
+else
+  bad "9b.7 GITHUB_OUTPUT keys, opt-in: $(tr '\n' ' ' < "$GO3"), opt-out: $(tr '\n' ' ' < "$GO_OFF")"
+fi
 
 # The notifier step files per finding key, and falls back only when there is none.
 NOTIFY_RUN="$(awk '/- name: File the census red to a human/ {f=1} f' "$WF")"
@@ -1717,6 +1758,123 @@ else
   [ "$MA" = "$MB" ] \
     && ok "9b.9 …and with the key fixed back to the workflow name the two sets COLLIDE ($MA = $MB) — the silence 9b.2 exists to catch, reproduced on demand" \
     || bad "9b.9 the fixed-key disarm still separated the sets ('$MA' vs '$MB') — 9b.2 cannot tell"
+fi
+
+# ═══ 10. THE MODE: main warns on a stale PR, pr fails, a blind main still fails ═
+section "10. --mode main warns on an absent context; --mode pr fails; an unread feed fails in both"
+
+# WHY (2026-12-13). This census turned MAIN red whenever any open PR lacked a
+# run of a newly required context. Red on main then meant "someone's old PR is
+# stale", not "main is broken". The workflow now runs --mode main: an absence is
+# a ::warning and exit 0. The PR's own merge is refused by branch protection
+# (.github/required-checks.json). An unread feed stays red in every mode.
+MODE_FX="$(absent_set_fixture mode-stale 16709)"
+
+OUT="$(run_census "$MODE_FX" --mode main)"; RC=$?
+WLINE="$(grep -F '::warning title=Absent required context::PR #16709 lacks "'"$VICTIM"'"' <<<"$OUT" | head -1)"
+if [ "$RC" = "0" ] && [ -n "$WLINE" ] && grep -q 'SUMMARY  absent=1 ' <<<"$OUT" \
+   && grep -q 'VERDICT  absence limb : WARN — 1 ' <<<"$OUT" && ! grep -q 'absence limb : SCREAM' <<<"$OUT"; then
+  ok "10.1 main mode, stale PR: exit 0, still counted (absent=1), and warns: $(cut -c1-110 <<<"$WLINE")…"
+else
+  bad "10.1 main mode with a stale PR should exit 0 with a ::warning naming PR #16709 and \"$VICTIM\"; got $RC"; printf '%s\n' "$OUT" | sed 's/^/       /' >&2
+fi
+
+OUT="$(run_census "$MODE_FX" --mode pr)"; RC=$?
+OUT_DEF="$(run_census "$MODE_FX")"; RC_DEF=$?
+if [ "$RC" = "1" ] && [ "$RC_DEF" = "1" ] && ! grep -q '^::warning' <<<"$OUT" \
+   && grep -qF 'SCREAM: 1 required context(s) render nowhere on an open head' <<<"$OUT"; then
+  ok "10.2 pr mode, and the default with no --mode, on the same head: exit 1 (SCREAM), no ::warning"
+else
+  bad "10.2 pr mode should exit 1 on the missing context; got --mode pr $RC, default $RC_DEF"; printf '%s\n' "$OUT" | sed 's/^/       /' >&2
+fi
+
+# A blind main. Three shapes: the check-run feed of the absent head unread, the
+# open-PR list unread, and an absence BESIDE an unread head. The absence must
+# not launder the blind read into a green.
+D10A="$(derive mode-main-blind-checkruns)"; rm -f "$D10A/checkruns-$SHA.json"
+OUT="$(run_census "$D10A" --mode main)"; RC_A=$?
+D10B="$(derive mode-main-blind-prlist)"; rm -f "$D10B/prs.json"
+OUT_B="$(run_census "$D10B" --mode main)"; RC_B=$?
+D10C="$(absent_set_fixture mode-main-mixed 16709)"
+BLIND_SHA="cccccccccccccccccccccccccccccccccccccccc"
+jq --arg s "$BLIND_SHA" '. + [{number: 20050, headRefOid: $s, updatedAt: "2026-08-06T12:00:00Z"}]' \
+  "$D10C/prs.json" > "$D10C/.tmp" && mv "$D10C/.tmp" "$D10C/prs.json"
+OUT_C="$(run_census "$D10C" --mode main)"; RC_C=$?
+if [ "$RC_A" = "2" ] && [ "$RC_B" = "2" ] && [ "$RC_C" = "2" ] \
+   && grep -q 'UNKNOWN' <<<"$OUT" && grep -q '::warning' <<<"$OUT_C"; then
+  ok "10.3 main mode, API read fails: exit 2 for an unread check-run feed, an unread PR list, and an absence beside an unread head"
+else
+  bad "10.3 a blind main-mode census must exit 2; got check-runs $RC_A, pr-list $RC_B, mixed $RC_C"
+  printf '%s\n' "$OUT" "$OUT_B" "$OUT_C" | sed 's/^/       /' >&2
+fi
+
+OUT="$(run_census "$BASE" --mode main --stale-queue-hours 1)"; RC=$?
+[ "$RC" = "1" ] && grep -qE 'stale-queued=[1-9]' <<<"$OUT" \
+  && ok "10.4 main mode keeps the queue limb red: a stale queued run still exits 1" \
+  || { bad "10.4 main mode with a stale queued run should exit 1; got $RC"; printf '%s\n' "$OUT" | sed 's/^/       /' >&2; }
+
+OUT="$(run_census "$BASE" --mode main)"; RC=$?
+[ "$RC" = "0" ] && ! grep -q '::warning' <<<"$OUT" \
+  && ok "10.5 main mode on the clean base: exit 0 and no ::warning" \
+  || bad "10.5 the clean base under --mode main gave exit $RC or a stray warning"
+
+OUT="$(run_census "$BASE" --mode lenient)"; RC=$?
+[ "$RC" = "2" ] && grep -qF -- "--mode must be pr or main" <<<"$OUT" \
+  && ok "10.6 an unknown --mode is refused (exit 2), never read as a mode" \
+  || bad "10.6 --mode lenient should exit 2; got $RC"
+
+# What the workflow reads: the absence key (so the issue is still filed) and the
+# same list in the step summary.
+GO10="$TMP/gh-output-mode"; : > "$GO10"; SUM10="$TMP/step-summary-mode"; : > "$SUM10"
+env GITHUB_OUTPUT="$GO10" GITHUB_STEP_SUMMARY="$SUM10" ABSENT_CENSUS_EMIT_OUTPUT=1 PATH="$NOGH:/usr/bin:/bin:/usr/sbin:/sbin" \
+  bash "$CENSUS" --fixtures "$MODE_FX" --now "$NOW" --spec "$SPEC" --workflows "$WORKFLOWS" --repo FRIKKern/barkpark --mode main >/dev/null 2>&1
+RC=$?
+if [ "$RC" = "0" ] && grep -qx 'absent_key=absent-context-census-absent-pr16709' "$GO10" \
+   && grep -qF -- "- PR #16709 lacks \`$VICTIM\`" "$SUM10"; then
+  ok "10.7 main mode still emits the absence key for the issue filer, and lists PR #16709 / \"$VICTIM\" in the step summary"
+else
+  bad "10.7 main mode outputs: rc $RC, output $(tr '\n' ' ' < "$GO10"), summary $(tr '\n' ' ' < "$SUM10")"
+fi
+
+# The workflow passes --mode main on BOTH calls (first read and the retry), and
+# the filer fires on a green run that carries an absence key.
+MAIN_CALLS="$(sed 's/#.*//' "$WF" | grep -c 'bash scripts/absent-context-census.sh --mode main' || true)"
+BARE_CALLS="$(sed 's/#.*//' "$WF" | grep -E 'bash scripts/absent-context-census\.sh' | grep -vc -- '--mode main' || true)"
+FILER_IF="$(awk '/- name: File the census red to a human/ {f=1} f && /^        if:/ {print; exit}' "$WF")"
+if [ "$MAIN_CALLS" = "2" ] && [ "$BARE_CALLS" = "0" ] \
+   && grep -qF "steps.census.outputs.absent_key != ''" <<<"$FILER_IF" && grep -qF 'failure() || cancelled()' <<<"$FILER_IF"; then
+  ok "10.8 [static] the workflow runs --mode main on both census calls, and its filer fires on failure, cancel, or a warned absence"
+else
+  bad "10.8 workflow wiring: --mode main calls $MAIN_CALLS (want 2), other calls $BARE_CALLS (want 0), filer if: $FILER_IF"
+fi
+
+# MUTATION ARMS: the mode switch is load-bearing in each direction.
+MUT10="$TMP/mut10"; mkdir -p "$MUT10/scripts"
+run_mut10() { # <fixture> [args…]
+  local d="$1"; shift
+  env BARKPARK_CHECK_RUNS_LIB="$REPO_ROOT/scripts/lib/check-runs.sh" PATH="$NOGH:/usr/bin:/bin:/usr/sbin:/sbin" \
+    bash "$MUT10/scripts/absent-context-census.sh" --fixtures "$d" --now "$NOW" --spec "$SPEC" --workflows "$WORKFLOWS" \
+    --repo FRIKKern/barkpark "$@" 2>&1
+}
+# (a) main mode treated like pr: the stale PR reddens main again.
+sed 's/then FAIL_ON_ABSENT=0; else/then FAIL_ON_ABSENT=1; else/' "$CENSUS" > "$MUT10/scripts/absent-context-census.sh"
+if cmp -s "$CENSUS" "$MUT10/scripts/absent-context-census.sh"; then
+  bad "10.9 the main-as-pr disarm did not change the census (the switch line moved?)"
+else
+  run_mut10 "$MODE_FX" --mode main >/dev/null; RC=$?
+  [ "$RC" = "1" ] \
+    && ok "10.9 disarm: with main mode wired like pr, 10.1's stale PR exits 1 again — the red-main shape this section exists to end" \
+    || bad "10.9 the main-as-pr disarm still exited $RC — 10.1 cannot tell the modes apart"
+fi
+# (b) pr mode treated like main: a missing context on the PR's own head goes green.
+sed 's/else FAIL_ON_ABSENT=1; fi/else FAIL_ON_ABSENT=0; fi/' "$CENSUS" > "$MUT10/scripts/absent-context-census.sh"
+if cmp -s "$CENSUS" "$MUT10/scripts/absent-context-census.sh"; then
+  bad "10.10 the pr-as-main disarm did not change the census (the switch line moved?)"
+else
+  run_mut10 "$MODE_FX" --mode pr >/dev/null; RC=$?
+  [ "$RC" = "0" ] \
+    && ok "10.10 disarm: with pr mode wired like main, 10.2's head exits 0 — 10.2 is what catches it" \
+    || bad "10.10 the pr-as-main disarm still exited $RC — 10.2 cannot tell the modes apart"
 fi
 
 echo

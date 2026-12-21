@@ -43,6 +43,7 @@ defmodule BarkparkWeb.Studio.Desk.ReviewChanges do
   require Logger
 
   alias Barkpark.Content
+  alias Barkpark.Content.Envelope
   alias BarkparkWeb.ScopeHelpers
   alias BarkparkWeb.Studio.Desk.EditorHost
   alias BarkparkWeb.Studio.Desk.FieldActions
@@ -312,6 +313,25 @@ defmodule BarkparkWeb.Studio.Desk.ReviewChanges do
     %{from: from, to: to, changes: changes}
   end
 
+  @doc "The same field order, with exact comparisons including empty values and undeclared keys."
+  def publish_fields(before, result, schema) do
+    fields = FieldDiff.fields(schema) |> Enum.map(& &1["name"])
+    old = (before && before.content) || %{}
+    new = result.content || %{}
+    keys = Enum.uniq(fields ++ Enum.sort(Map.keys(old) ++ Map.keys(new)))
+
+    title = if before, do: {:ok, before.title}, else: :error
+
+    rows =
+      for key <- keys, a = Map.fetch(old, key), b = Map.fetch(new, key), a !== b do
+        %{name: if(key == "title", do: "content.title", else: key), before: a, after: b}
+      end
+
+    if title === {:ok, result.title},
+      do: rows,
+      else: [%{name: "title", before: title, after: {:ok, result.title}} | rows]
+  end
+
   defp since_last_publish(revisions) do
     case Enum.split_while(revisions, &(&1.action != "publish")) do
       {drafts, [publish | _]} -> {drafts, publish}
@@ -388,7 +408,7 @@ defmodule BarkparkWeb.Studio.Desk.ReviewChanges do
     assigns = socket.assigns
     revisions = if assigns[:editor_is_draft] == true, do: [], else: read_revisions(socket)
     published = if published_key(assigns), do: read_published(socket)
-    form = assigns[:editor_form] || %{}
+    form = FieldLock.values(assigns[:editor_form], assigns[:editor_doc])
 
     assigns
     |> compare(published, revisions)
@@ -405,13 +425,17 @@ defmodule BarkparkWeb.Studio.Desk.ReviewChanges do
         dataset,
         [limit: @limit] ++ ScopeHelpers.scope_opts(socket)
       )
+      |> Enum.map(&Envelope.revision_source(&1, :restore))
 
   defp read_revisions(_socket), do: []
 
   # One field, as its input would have posted it: the stored value itself
   # (an object, a list, an image as the save path keeps them), or nothing.
   defp write(%{name: name, field: field, before: value}, socket) do
-    params = %{"doc" => %{name => posted(field, value)}, "_target" => ["doc", name]}
+    params =
+      %{"doc" => %{name => posted(field, value)}, "_target" => ["doc", name]}
+      |> whole(name, field, value)
+
     {:noreply, saved} = EditorHost.write_built(params, socket)
 
     if field["type"] in @widget_types,
@@ -421,6 +445,19 @@ defmodule BarkparkWeb.Studio.Desk.ReviewChanges do
         |> BarkparkWeb.Studio.StudioLive.Handlers.TextConfirmed.redrawn(saved),
       else: saved
   end
+
+  # A rich text is written whole: the save takes it as the body, not as an
+  # edit it reads against the stored blocks (#26990). That holds for an
+  # empty one too (`[]`, `{blocks: [], html: ""}`, nothing) and for plain
+  # HTML: either replaces a draft's blocks.
+  defp whole(params, name, %{"type" => "richText"}, _value),
+    do: Map.put(params, :bases, %{name => :whole})
+
+  defp whole(params, _name, _field, _value), do: params
+
+  # A rich text stored as blocks keeps its shape, empty or not: an empty
+  # block body is a value to write back, not "nothing".
+  defp posted(%{"type" => "richText"}, value) when is_map(value) or is_list(value), do: value
 
   defp posted(field, value) do
     cond do

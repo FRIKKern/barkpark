@@ -193,7 +193,7 @@ defmodule BarkparkWeb.Studio.DeskHoverReadTest do
     hover(view, base, b)
     render_async(view, 5_000)
 
-    press(view, "publish")
+    BarkparkWeb.PublishReviewTestHelpers.publish(view)
 
     assert assigns(view).editor_has_published == true, "the editor knows it is published"
     assert assigns(view).editor_is_draft == false

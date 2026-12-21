@@ -333,7 +333,7 @@ document.getElementById("out").textContent = JSON.stringify({
       assert.equal(result.forcedColors, false);
       assert.equal(result.more, more, "Chrome did not apply the requested contrast preference");
       assert.equal(result.normal, !more, "Chrome did not apply the requested contrast preference");
-      assert.equal(result.rows.length, 20);
+      assert.equal(result.rows.length, 24); // 6 themes × 2 schemes × 2 perspectives
       for (const { label, outline, token, outer, inner, edge } of result.rows) {
         assert.ok(outline, `${label} has no 1px inset outline`);
         const ratio = Math.min(paintedContrast(edge, outer), paintedContrast(edge, inner));
@@ -344,7 +344,7 @@ document.getElementById("out").textContent = JSON.stringify({
 
     const forced = await dumpDom(chrome, file, false, 2, true);
     assert.equal(forced.forcedColors, true, "Chrome did not activate forced colors");
-    assert.equal(forced.rows.length, 20);
+    assert.equal(forced.rows.length, 24);
     for (const { label, border, borderWidth, borderStyle, background } of forced.rows) {
       assert.ok(borderWidth >= 1 && borderStyle === "solid", `${label} needs a solid border in forced colors`);
       assert.notEqual(border, "rgba(0, 0, 0, 0)", label);

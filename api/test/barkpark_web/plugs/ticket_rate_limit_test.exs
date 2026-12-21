@@ -123,6 +123,9 @@ defmodule BarkparkWeb.Plugs.TicketRateLimitTest do
   end
 
   describe "routed through the real endpoint (the plug as actually mounted)" do
+    # Plugins-off: the routed key is verified by the Tickets plugin, which is off.
+    @describetag :requires_plugins
+
     # The unit tests above call the plug directly; this proves the ROUTER story:
     # the plug is live in the `:ticket_key` pipeline, ordered after
     # RequireTicketKey (it bills the real resolved %ApiToken{}), and the

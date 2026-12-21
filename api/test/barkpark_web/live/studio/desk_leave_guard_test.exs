@@ -146,13 +146,15 @@ defmodule BarkparkWeb.Studio.DeskLeaveGuardTest do
       |> element(~s{[data-pane-editing] button[phx-click="show-history"]:not([role="menuitem"])})
       |> render_click()
 
-      BarkparkWeb.EditorPost.press_on(
-        a,
-        element(
+      for step <- ~w(ask-restore-revision confirm-restore-revision) do
+        BarkparkWeb.EditorPost.press_on(
           a,
-          ~s(#history-modal-dialog button[phx-click="restore-revision"][phx-value-id="#{rev.id}"])
+          element(
+            a,
+            ~s(#history-modal-dialog button[phx-click="#{step}"][phx-value-id="#{rev.id}"])
+          )
         )
-      )
+      end
 
       assert render(a) =~ "Restored from history"
       refute has_element?(a, @held)

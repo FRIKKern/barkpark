@@ -116,7 +116,7 @@
   },
   "scripts": {
     "build": "tsup && node ../../scripts/post-build-dts.mjs",
-    "test": "vitest run --project=server && vitest run --project=client && vitest run --project=browser",
+    "test": "node --test ../../tooling/no-browser.selftest.mjs && vitest run --project=server && vitest run --project=client && vitest run --project=browser",
     "test:server": "vitest run --project=server",
     "test:client": "vitest run --project=client",
     "test:browser": "vitest run --project=browser",

@@ -71,12 +71,13 @@ dimensions: **Bloat** (structural) and **Aesthetics** (qualitative mess + YAGNI)
   clean roots), not a base score. Phase 0 only stops framing usefulness as a
   separate value axis that double-counts reach with it.
 
-## Composites (Phase 2 — not built here)
+## Composites
 
 Recomposed on canonical roots, each factor a distinct root, each root once:
 
 - **Hotspot** = churn × complexity — refactor targets (the field's gold standard).
-- **Priority** = reach × issue-severity × defect-amplifier × untested-boost.
+- **Priority** = reach × defect-amplifier × untested-boost (`lib/scoring.mjs`;
+  there is no issue-severity root).
 - **Refactor-worth** = bloat × churn × separability — the agent-ergonomics axis.
   Each split candidate also carries a deterministic **safety** label (path + churn,
   pure: `contract` / `test` / `cli-tool` / `prod`, churn>30 overlay) so the plan

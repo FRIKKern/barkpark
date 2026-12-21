@@ -6,7 +6,7 @@ import { runToOps, runToTiptap } from "../paper-editor/src/canvas/run-convert.js
 
 const TYPES = ["arrayOf", "codelist", "composite", "localizedText", "paper-links", "pre-gate-badge"];
 const fixtures = TYPES.map((type) => {
-  const path = new URL(`../../priv/portable_doc/goldens/blocks/${type}.golden.json`, import.meta.url);
+  const path = new URL(`../../test/support/fixtures/pd-parity/${type}.golden.json`, import.meta.url);
   const golden = JSON.parse(readFileSync(path, "utf8"));
   return {
     type,

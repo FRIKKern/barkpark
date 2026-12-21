@@ -317,7 +317,7 @@ func TestInstanceDecommissionViaRegistryWorkerOwnsTeardown(t *testing.T) {
 	})
 
 	stdout, stderr, code := runHzCLI(t, "json", "hetzner", "instance", "decommission", "okey.barkpark.cloud",
-		"--control-url", cp.srv.URL, "--worker-token", "wtok")
+		"--control-url", cp.srv.URL, "--worker-token", "wtok", "--yes")
 	if code != exitOK {
 		t.Fatalf("decommission exited %d, stderr: %s stdout: %s", code, stderr, stdout)
 	}
@@ -393,7 +393,7 @@ func TestInstanceDecommissionDirectTearsDownAndVerifies(t *testing.T) {
 		hzWriteJSON(w, 200, `{"actions":[{"id":31,"status":"success"},{"id":90,"status":"success"},{"id":91,"status":"success"}]}`)
 	})
 
-	stdout, stderr, code := runHzCLI(t, "json", "hetzner", "instance", "decommission", "okey.barkpark.cloud")
+	stdout, stderr, code := runHzCLI(t, "json", "hetzner", "instance", "decommission", "okey.barkpark.cloud", "--yes")
 	if code != exitOK {
 		t.Fatalf("decommission exited %d, stderr: %s stdout: %s", code, stderr, stdout)
 	}
@@ -444,7 +444,7 @@ func TestInstanceDecommissionDetachesStaleRow(t *testing.T) {
 	})
 
 	stdout, stderr, code := runHzCLI(t, "json", "hetzner", "instance", "decommission", "test.barkpark.cloud",
-		"--control-url", cp.srv.URL, "--worker-token", "wtok")
+		"--control-url", cp.srv.URL, "--worker-token", "wtok", "--yes")
 	if code != exitOK {
 		t.Fatalf("decommission exited %d, stderr: %s stdout: %s", code, stderr, stdout)
 	}
@@ -1383,7 +1383,7 @@ func TestInstanceDecommissionSweepsSiblingAtSameIPBystanderSurvives(t *testing.T
 		hzWriteJSON(w, 200, `{"actions":[{"id":31,"status":"success"},{"id":90,"status":"success"},{"id":91,"status":"success"}]}`)
 	})
 
-	stdout, stderr, code := runHzCLI(t, "json", "hetzner", "instance", "decommission", "okey.barkpark.cloud")
+	stdout, stderr, code := runHzCLI(t, "json", "hetzner", "instance", "decommission", "okey.barkpark.cloud", "--yes")
 
 	mu.Lock()
 	_, platformLeft := zone["okey"]
@@ -1476,7 +1476,7 @@ func TestInstanceDecommissionSharedIPDegradesToByNameAndReportsResidue(t *testin
 		hzWriteJSON(w, 200, `{"actions":[{"id":31,"status":"success"},{"id":90,"status":"success"},{"id":91,"status":"success"}]}`)
 	})
 
-	stdout, stderr, code := runHzCLI(t, "json", "hetzner", "instance", "decommission", "okey.barkpark.cloud")
+	stdout, stderr, code := runHzCLI(t, "json", "hetzner", "instance", "decommission", "okey.barkpark.cloud", "--yes")
 
 	mu.Lock()
 	_, strangerLeft := zone["stranger"]
@@ -1564,7 +1564,7 @@ func TestInstanceDecommissionStillDeletesPlatformRecordWhenValueDrifted(t *testi
 		hzWriteJSON(w, 200, `{"actions":[{"id":31,"status":"success"},{"id":90,"status":"success"},{"id":91,"status":"success"}]}`)
 	})
 
-	stdout, stderr, code := runHzCLI(t, "json", "hetzner", "instance", "decommission", "okey.barkpark.cloud")
+	stdout, stderr, code := runHzCLI(t, "json", "hetzner", "instance", "decommission", "okey.barkpark.cloud", "--yes")
 
 	mu.Lock()
 	_, platformLeft := zone["okey"]

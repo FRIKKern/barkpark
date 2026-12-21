@@ -230,11 +230,15 @@ defmodule BarkparkWeb.MintDatasetBindingTest do
 
     test "a Claude session token minted by a bound token is bound", ctx do
       assert {:ok, {_raw, %ApiToken{dataset: @own, dataset_bound: true}}} =
-               Auth.create_claude_session_token(ctx.bound, "mdb-sid", workspace_id: ctx.ws.id)
+               Auth.create_claude_session_token(ctx.bound, "mdb-sid",
+                 workspace_id: ctx.ws.id,
+                 project_id: ctx.project.id
+               )
 
       assert {:error, :dataset_binding} =
                Auth.create_claude_session_token(ctx.bound, "mdb-sid-2",
                  workspace_id: ctx.ws.id,
+                 project_id: ctx.project.id,
                  dataset: @other
                )
     end

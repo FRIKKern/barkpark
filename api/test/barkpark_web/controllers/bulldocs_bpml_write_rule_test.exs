@@ -86,6 +86,8 @@ defmodule BarkparkWeb.BulldocsBpmlWriteRuleTest do
     :ok
   end
 
+  # Plugins-off: the bulldocs plugin registers the paper schema a Paper write resolves its reader against
+  @tag :requires_plugins
   test "a seatless token on the armed operator allowlist syncs into another workspace" do
     b = tenant!()
     {raw, op} = token!(nil)

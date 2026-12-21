@@ -38,22 +38,22 @@ defmodule BarkparkWeb.Studio.Desk.TaskCreate do
   alias BarkparkWeb.Studio.StudioLive.Shared
 
   @doc """
-  Files the task the form describes, if `TaskWriteGate.check/2` passes `authz`
+  Reviews the task the form describes, if `TaskWriteGate.check/2` passes `authz`
   now. `params` is the form's `"task"` map: `"title"`, `"description"` and
   `"tags"` (`%{"0" => %{"tag", "strength", "rationale"}, ...}`; a row with no
   tag is left out).
 
-  Returns `{:ok, doc_id}`, `{:error, :title_required}`, or `{:error, words}`
+  Returns `{:ok, pending}`, `{:error, :title_required}`, or `{:error, words}`
   with the complete message shown in the form alert.
   """
-  @spec file(map(), String.t(), map() | nil) ::
-          {:ok, String.t()} | {:error, :title_required | String.t()}
-  def file(params, dataset, authz) when is_map(params) and is_binary(dataset) do
+  @spec review(map(), String.t(), map() | nil) ::
+          {:ok, map()} | {:error, :title_required | String.t()}
+  def review(params, dataset, authz) when is_map(params) and is_binary(dataset) do
     with {:ok, resolved_authz} <- TaskWriteGate.check(authz, :create) do
       if text(params["title"]) == "",
         do: {:error, :title_required},
         else:
-          write(
+          prepare(
             text(params["title"]),
             params,
             dataset,
@@ -62,7 +62,7 @@ defmodule BarkparkWeb.Studio.Desk.TaskCreate do
     end
   end
 
-  defp write(title, params, dataset, scope) do
+  defp prepare(title, params, dataset, scope) do
     id = Writer.generate_id("task")
 
     # Born as a Studio-made task is: kind, open, and the brief `bp task create`
@@ -71,11 +71,30 @@ defmodule BarkparkWeb.Studio.Desk.TaskCreate do
     doc =
       "task"
       |> Shared.seed_new_doc_content()
-      |> Map.merge(%{"_id" => "drafts." <> id, "type" => "task", "title" => title})
+      |> Map.merge(%{"_id" => "drafts." <> id, "_type" => "task", "title" => title})
       |> put_present("description", text(params["description"]))
       |> put_present("tags", tags(params["tags"]))
 
-    mutations = [%{"create" => doc}, %{"publish" => %{"id" => id, "type" => "task"}}]
+    opts = [source: :studio, review_create: doc] ++ scope
+
+    case Content.PublishApproval.review(id, "task", dataset, opts) do
+      {:ok, review} -> {:ok, %{review: review, doc: doc}}
+      {:error, reason} -> {:error, words(reason)}
+    end
+  end
+
+  @doc "File the frozen create only after a second press and a fresh seat and quota check."
+  def file(%{review: review, doc: doc}, dataset, authz) do
+    with {:ok, resolved} <- TaskWriteGate.check(authz, :create) do
+      write(review, doc, dataset, ScopeHelpers.scope_opts_from_assigns(resolved))
+    end
+  end
+
+  defp write(review, doc, dataset, scope) do
+    id = review.id
+    approval = %{"confirm" => true, "review" => review.review}
+    publish = %{"id" => id, "type" => "task", "publishApproval" => approval}
+    mutations = [%{"create" => doc}, %{"publish" => publish}]
     quota_check = fn -> recheck_quota(scope[:workspace_id]) end
 
     case Content.apply_mutations(

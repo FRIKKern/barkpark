@@ -15,12 +15,16 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.History do
   alias BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote
   alias BarkparkWeb.Studio.StudioLive.Shared
   alias BarkparkWeb.Studio.StudioLive.Shared.Paper
+  alias BarkparkWeb.Studio.StudioLive.ViewerClamp
 
   def show_history(socket) do
     doc = socket.assigns[:editor_doc]
     type = socket.assigns[:editor_type]
 
     if doc && type do
+      viewer = ViewerClamp.revision_viewer(socket, type)
+      schema = socket.assigns[:editor_schema]
+
       revisions =
         Content.list_revisions(
           doc.doc_id,
@@ -28,15 +32,25 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.History do
           socket.assigns.dataset,
           [limit: 30] ++ ScopeHelpers.scope_opts(socket)
         )
+        |> Enum.map(fn rev ->
+          shown = ViewerClamp.revision_for_viewer(rev, schema, viewer)
 
-      {:noreply, assign(socket, show_history: true, revisions: revisions)}
+          %{
+            id: rev.id,
+            action: rev.action,
+            inserted_at: rev.inserted_at,
+            display_title: shown.title
+          }
+        end)
+
+      {:noreply, assign(socket, show_history: true, revisions: revisions, history_confirm: nil)}
     else
       {:noreply, socket}
     end
   end
 
   def close_history(socket) do
-    {:noreply, assign(socket, show_history: false, revisions: [])}
+    {:noreply, assign(socket, show_history: false, revisions: [], history_confirm: nil)}
   end
 
   # The revision must belong to the document OPEN in the editor (r4a LiveView
@@ -64,6 +78,37 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.History do
 
   def restore_revision(_params, socket),
     do: {:noreply, put_flash(socket, :error, gettext("Failed to restore"))}
+
+  @doc """
+  The History dialog's Restore, first click: it only asks. The revision must
+  belong to the open document, as for the restore; the event passed the same
+  write gates on its way in. No page loads phoenix_html.js, so the button's
+  old confirm attribute never asked and the draft was overwritten on one click.
+  """
+  def ask_restore(%{"id" => rev_id}, socket) when is_binary(rev_id) do
+    if revision_of_open_doc?(rev_id, socket) do
+      {:noreply, assign(socket, history_confirm: rev_id)}
+    else
+      {:noreply,
+       socket
+       |> assign(history_confirm: nil)
+       |> put_flash(:error, gettext("Failed to restore"))}
+    end
+  end
+
+  def ask_restore(_params, socket), do: {:noreply, assign(socket, history_confirm: nil)}
+
+  @doc """
+  The History dialog's confirm: restores only the revision the ask named, so
+  a lone confirm, or one for another revision, writes nothing.
+  """
+  def confirm_restore(%{"id" => rev_id} = params, socket) when is_binary(rev_id) do
+    if socket.assigns[:history_confirm] == rev_id,
+      do: restore_revision(params, assign(socket, history_confirm: nil)),
+      else: {:noreply, assign(socket, history_confirm: nil)}
+  end
+
+  def confirm_restore(_params, socket), do: {:noreply, assign(socket, history_confirm: nil)}
 
   @doc """
   The rev a Restore or Revert button names: that of the document the page shows.
@@ -165,6 +210,17 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.History do
 
         {:noreply, Paper.push_stored_doc(socket, socket.assigns[:editor_doc], type)}
 
+      # A live-edit type's write is a publish (gh-27014).
+      {:error, :publish_not_permitted} ->
+        {:noreply,
+         put_flash(
+           socket,
+           :error,
+           gettext(
+             "Your role can edit drafts but cannot publish, unpublish or delete published documents. Ask a workspace admin."
+           )
+         )}
+
       {:error, _} ->
         {:noreply, put_flash(socket, :error, gettext("Failed to restore"))}
     end
@@ -194,14 +250,15 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.History do
     end
   end
 
-  defp restore_open_doc(socket, rev_id, type, fence),
-    do:
-      Content.restore_revision(
-        rev_id,
-        type,
-        socket.assigns.dataset,
-        Shared.hook_opts(socket) ++ fence
-      )
+  # A live-edit type's restore is published at once (`Content.LiveEdit.write/4`).
+  defp restore_open_doc(socket, rev_id, type, fence) do
+    dataset = socket.assigns.dataset
+    opts = Shared.hook_opts(socket) ++ fence
+
+    Barkpark.Content.LiveEdit.write(type, dataset, Shared.hook_opts(socket), fn ->
+      Content.restore_revision(rev_id, type, dataset, opts)
+    end)
+  end
 
   def show_profile(socket) do
     {:noreply, assign(socket, show_profile: true, profile_error: nil)}

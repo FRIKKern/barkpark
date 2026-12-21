@@ -18,7 +18,14 @@ defmodule BarkparkWeb.Studio.StudioLiveSheetGridTest do
   """
   use BarkparkWeb.ConnCase, async: false
 
+  # Plugins-off: the Sheets session runtime (Sheets.register_late_workers/1).
+  @moduletag :requires_plugins
+
   import Phoenix.LiveViewTest
+
+  # Guarded writes persist before the session broadcasts its delta. Wait for the
+  # parent LiveView to forward that delta to the grid before reading the DOM.
+  import BarkparkWeb.LiveSettle, only: [settle!: 1]
 
   alias Barkpark.Content
   alias Barkpark.Plugins.Sheets.Engine
@@ -53,7 +60,7 @@ defmodule BarkparkWeb.Studio.StudioLiveSheetGridTest do
 
   defp stop_all_sessions do
     for {_, pid, _, _} <-
-          DynamicSupervisor.which_children(Barkpark.Plugins.Sheets.SessionSupervisor),
+          Barkpark.SheetsSessionTestHelpers.session_children(),
         is_pid(pid) do
       try do
         GenServer.stop(pid, :normal, 5_000)
@@ -193,6 +200,7 @@ defmodule BarkparkWeb.Studio.StudioLiveSheetGridTest do
 
     render_hook(target, "cell-click", %{"ref" => "A1", "shift" => false})
     render_hook(target, "edit-commit", %{"value" => "42", "move" => "down"})
+    settle!(view)
 
     html = render(view)
     assert html =~ ~s(data-v="42")
@@ -210,6 +218,7 @@ defmodule BarkparkWeb.Studio.StudioLiveSheetGridTest do
 
     render_hook(target, "cell-click", %{"ref" => "A3", "shift" => false})
     render_submit(target, "bar-commit", %{"value" => "=SUM(A1:A2)"})
+    settle!(view)
 
     html = render(view)
     # The grid shows the COMPUTED v…
@@ -296,13 +305,16 @@ defmodule BarkparkWeb.Studio.StudioLiveSheetGridTest do
 
     render_hook(target, "cell-click", %{"ref" => "A1", "shift" => false})
     render_hook(target, "edit-commit", %{"value" => "after", "move" => "down"})
+    settle!(view)
     assert render(view) =~ ~s(data-v="after")
 
     render_hook(target, "undo", %{})
+    settle!(view)
     assert render(view) =~ ~s(data-v="before")
     assert %{"A1" => %{"v" => "before"}} = peek_cells("sg-undo")
 
     render_hook(target, "redo", %{})
+    settle!(view)
     assert render(view) =~ ~s(data-v="after")
     assert %{"A1" => %{"v" => "after"}} = peek_cells("sg-undo")
 
@@ -324,6 +336,7 @@ defmodule BarkparkWeb.Studio.StudioLiveSheetGridTest do
     refute cell_a1.() =~ "$1,234.50"
 
     view |> element(~s([data-test-id="sheet-fmt-currency"])) |> render_click()
+    settle!(view)
 
     # The cell's visible text flips to the formatted string; the STORED value stays 1234.5.
     assert cell_a1.() =~ "$1,234.50"
@@ -343,6 +356,8 @@ defmodule BarkparkWeb.Studio.StudioLiveSheetGridTest do
     |> element(~s(form[phx-change="set-currency"]))
     |> render_change(%{"cur" => "NOK"})
 
+    settle!(view)
+
     # One picker change both formats the cell AND names its currency —
     # fmt="currency" + cur="NOK" land in the SAME set_cell_meta op.
     assert cell_a1.() =~ "1,234.50 kr"
@@ -355,6 +370,8 @@ defmodule BarkparkWeb.Studio.StudioLiveSheetGridTest do
     view
     |> element(~s(form[phx-change="set-currency"]))
     |> render_change(%{"cur" => ""})
+
+    settle!(view)
 
     assert cell_a1.() =~ "$1,234.50"
     assert %{"A1" => %{"v" => 1234.5, "fmt" => "currency"}} = cells = peek_cells("sg-cur")
@@ -373,6 +390,8 @@ defmodule BarkparkWeb.Studio.StudioLiveSheetGridTest do
     view
     |> element(~s(form[phx-change="set-fmt"]))
     |> render_change(%{"fmt" => "checkbox"})
+
+    settle!(view)
 
     # The stored value is unchanged; only the display-only fmt is added, so the
     # cell now renders the unchecked glyph with a checkbox role.
@@ -398,12 +417,14 @@ defmodule BarkparkWeb.Studio.StudioLiveSheetGridTest do
     # First toggle: false → true. The fmt is CARRIED (retype keeps meta), so the
     # cell stays a checkbox and now renders checked.
     render_hook(target, "cell-toggle", %{"ref" => "A1"})
+    settle!(view)
     assert %{"A1" => %{"v" => true, "fmt" => "checkbox"}} = peek_cells("sg-cb-toggle")
     assert cell_a1.() =~ "☑"
     assert cell_a1.() =~ ~s(aria-checked="true")
 
     # Second toggle: true → false.
     render_hook(target, "cell-toggle", %{"ref" => "A1"})
+    settle!(view)
     assert %{"A1" => %{"v" => false, "fmt" => "checkbox"}} = peek_cells("sg-cb-toggle")
     assert cell_a1.() =~ "☐"
 
@@ -454,6 +475,8 @@ defmodule BarkparkWeb.Studio.StudioLiveSheetGridTest do
     |> element(~s(form[phx-change="set-fmt"]))
     |> render_change(%{"fmt" => ""})
 
+    settle!(view)
+
     assert %{"A1" => %{"v" => 0.25}} = peek_cells("sg-general")
     refute view |> element(~s(td[data-ref="A1"])) |> render() =~ "25.00%"
   end
@@ -466,6 +489,7 @@ defmodule BarkparkWeb.Studio.StudioLiveSheetGridTest do
     refute render(view) =~ "font-weight: 600"
 
     view |> element(~s([data-test-id="sheet-style-bold"])) |> render_click()
+    settle!(view)
 
     assert render(view) =~ "font-weight: 600"
     assert %{"A1" => %{"v" => "head", "s" => %{"b" => true}}} = peek_cells("sg-bold")
@@ -495,6 +519,7 @@ defmodule BarkparkWeb.Studio.StudioLiveSheetGridTest do
 
     # Clicking the ghost undo button drives the SAME "undo" event as Cmd+Z.
     view |> element(~s([data-test-id="sheet-undo-btn"])) |> render_click()
+    settle!(view)
     assert %{"A1" => %{"v" => "head"}} = peek_cells("sg-undo-btn")
     refute render(view) =~ "font-weight: 600"
   end
@@ -542,6 +567,8 @@ defmodule BarkparkWeb.Studio.StudioLiveSheetGridTest do
       "value" => "100",
       "bg" => "#ff0000"
     })
+
+    settle!(view)
 
     # Stored with a server-generated id; the value coerced to a real number.
     assert [
@@ -631,6 +658,7 @@ defmodule BarkparkWeb.Studio.StudioLiveSheetGridTest do
     # data-v (the computed value) — the two the client clipboard reads.
     render_hook(target, "cell-click", %{"ref" => "A1", "shift" => false})
     render_hook(target, "edit-commit", %{"value" => "=1+2", "move" => "none"})
+    settle!(view)
 
     html = render(view)
     [a1_td] = Regex.run(~r/<td[^>]*data-ref="A1"[^>]*>/, html)
@@ -649,6 +677,7 @@ defmodule BarkparkWeb.Studio.StudioLiveSheetGridTest do
 
     render_hook(target, "cell-click", %{"ref" => "A1", "shift" => false})
     render_hook(target, "edit-commit", %{"value" => "=2*3", "move" => "none"})
+    settle!(view)
     assert render(view) =~ ~s(data-f="2*3")
 
     # Flip to View mode: `@editable && Cells.formula(cell)` collapses to false,
@@ -726,6 +755,7 @@ defmodule BarkparkWeb.Studio.StudioLiveSheetGridTest do
 
     render_hook(target, "cell-click", %{"ref" => "A1", "shift" => false})
     render_hook(target, "edit-commit", %{"value" => "=1/0", "move" => "none"})
+    settle!(view)
 
     html = render(view)
     assert html =~ "#DIV/0!"
@@ -1225,6 +1255,7 @@ defmodule BarkparkWeb.Studio.StudioLiveSheetGridTest do
     render_hook(target, "nav", %{"key" => "ArrowRight", "shift" => true})
     render_hook(target, "nav", %{"key" => "ArrowDown", "shift" => true})
     render_hook(target, "clear-selection", %{})
+    settle!(view)
 
     html = render(view)
     refute html =~ ~s(data-v="x1")
@@ -1242,6 +1273,7 @@ defmodule BarkparkWeb.Studio.StudioLiveSheetGridTest do
 
     render_hook(target, "cell-click", %{"ref" => "B2", "shift" => false})
     render_hook(target, "paste", %{"tsv" => "p\t9\nr\ts\n"})
+    settle!(view)
 
     html = render(view)
     assert html =~ ~s(data-v="p")
@@ -1585,6 +1617,7 @@ defmodule BarkparkWeb.Studio.StudioLiveSheetGridTest do
     render_hook(target, "nav", %{"key" => "ArrowRight", "shift" => true})
     render_hook(target, "nav", %{"key" => "ArrowDown", "shift" => true})
     view |> element(~s([data-test-id="sheet-merge-btn"])) |> render_click()
+    settle!(view)
 
     assert peek_merges("sg-merge") == ["A1:B2"]
 
@@ -1597,6 +1630,7 @@ defmodule BarkparkWeb.Studio.StudioLiveSheetGridTest do
     # Unmerge (a single active cell inside the span is a valid target).
     render_hook(target, "cell-click", %{"ref" => "A1", "shift" => false})
     view |> element(~s([data-test-id="sheet-unmerge-btn"])) |> render_click()
+    settle!(view)
 
     assert peek_merges("sg-merge") == []
     html = render(view)
@@ -1810,6 +1844,7 @@ defmodule BarkparkWeb.Studio.StudioLiveSheetGridTest do
 
     render_hook(target1, "cell-click", %{"ref" => "A1", "shift" => false})
     render_hook(target1, "edit-commit", %{"value" => "live!", "move" => "none"})
+    settle!(view2)
 
     # The session broadcast reached BOTH LiveView processes.
     assert render(view2) =~ ~s(data-v="live!")
@@ -1824,6 +1859,7 @@ defmodule BarkparkWeb.Studio.StudioLiveSheetGridTest do
     {view, target, _html} = open!(conn, "sg-add-follow")
 
     view |> element(~s([data-test-id="sheet-tab-add"])) |> render_click()
+    settle!(view)
     html = render(view)
 
     assert html =~ "Sheet 2"
@@ -1864,23 +1900,220 @@ defmodule BarkparkWeb.Studio.StudioLiveSheetGridTest do
 
     # Add — the new tab appears via the session delta.
     view |> element(~s([data-test-id="sheet-tab-add"])) |> render_click()
+    settle!(view)
     assert render(view) =~ "Sheet 3"
 
     # Rename (double-click opens the inline form; the event is the contract).
     render_click(target, "tab-rename-start", %{"tab" => "0"})
     assert render(view) =~ ~s(data-test-id="sheet-tab-rename-input")
     render_submit(target, "tab-rename", %{"tab" => "0", "name" => "Budget"})
+    settle!(view)
     assert render(view) =~ "Budget"
 
     # Delete the added tab. (Since tab-add follows the new tab, this deletes the
     # ACTIVE tab; the assertion reads the tab strip, not the whole page, whose
     # polite status line may still name the tab the viewer was on.)
+    render_click(target, "tab-delete-ask", %{"tab" => "2"})
     render_click(target, "tab-delete", %{"tab" => "2"})
+    settle!(view)
     refute has_element?(view, ~s([data-test-id="sheet-tab-2"]))
     refute has_element?(view, ~s([role="tab"]), "Sheet 3")
 
     {:ok, content} = Session.peek("sg-tabs", @dataset)
     assert content["tabs"] |> Enum.map(& &1["name"]) == ["Budget", "T1"]
+  end
+
+  # No page loads phoenix_html.js, so the × button's `data-confirm` never asked
+  # and the tab went on one click. The ask is on the server now.
+  describe "tab delete asks first" do
+    setup %{conn: conn} do
+      create_sheet!("sg-tab-ask", [
+        %{"name" => "T0", "cells" => %{"A1" => %{"v" => "alpha"}}},
+        %{"name" => "T1", "cells" => %{"A1" => %{"v" => "beta"}}}
+      ])
+
+      {view, target, _html} = open!(conn, "sg-tab-ask")
+      {:ok, view: view, target: target}
+    end
+
+    # The live session's tabs when one runs, else the stored draft's.
+    defp tab_names do
+      content =
+        case Session.peek("sg-tab-ask", @dataset) do
+          {:ok, content} ->
+            content
+
+          _ ->
+            {:ok, doc} =
+              with {:error, :not_found} <-
+                     Content.get_document(Content.draft_id("sg-tab-ask"), "sheet", @dataset),
+                   do: Content.get_document("sg-tab-ask", "sheet", @dataset)
+
+            doc.content
+        end
+
+      Enum.map(content["tabs"], & &1["name"])
+    end
+
+    test "the first click only asks; the tab stays", %{view: view} do
+      refute has_element?(view, ~s([data-test-id="sheet-tab-delete-confirm"]))
+      html = view |> element(~s([data-test-id="sheet-tab-delete"])) |> render_click()
+
+      assert html =~ "Delete this tab? Its cells are removed."
+      assert has_element?(view, ~s([data-test-id="sheet-tab-delete-yes"]))
+      assert has_element?(view, ~s([data-test-id="sheet-tab-1"]))
+      assert tab_names() == ["T0", "T1"]
+    end
+
+    # Visual pass on #36788: inline in the strip, the question squeezed into a
+    # narrow column and the strip (which scrolls sideways) pushed the tabs off a
+    # 390 px screen. The confirm is its own row below the strip now.
+    test "the confirm is a row outside the tab strip, and the strip does not change",
+         %{view: view} do
+      strip = fn -> view |> element(~s([data-test-id="sheet-tabs"])) |> render() end
+      before = strip.()
+
+      view |> element(~s([data-test-id="sheet-tab-delete"])) |> render_click()
+
+      assert has_element?(view, ~s([data-test-id="sheet-tab-delete-confirm"]))
+
+      refute has_element?(
+               view,
+               ~s([data-test-id="sheet-tabs"] [data-test-id="sheet-tab-delete-confirm"])
+             )
+
+      assert strip.() == before, "the ask changed the tab strip"
+
+      # Touch: the confirm's buttons are 44 px on a coarse pointer.
+      assert has_element?(view, ~s([data-test-id="sheet-tab-delete-confirm"].bp-touch-confirm))
+      row = view |> element(~s([data-test-id="sheet-tab-delete-confirm"])) |> render()
+
+      assert row =~
+               ~r/@media \(pointer: coarse\) \{ \.bp-touch-confirm button \{ min-width: 44px; min-height: 44px; \} \}/
+    end
+
+    # Visual pass on #36788, 390 px touch: tabs and actions shared ONE
+    # sideways scroller ~500 px wide, the × near its far end, so reaching it
+    # scrolled the active tab out of view. The actions are their own group
+    # beside the tablist now, and the tablist scrolls on its own.
+    test "the × sits outside the tablist, which scrolls on its own", %{view: view} do
+      assert has_element?(
+               view,
+               ~s([data-test-id="sheet-tabs"] > [data-test-id="sheet-tab-actions"] [data-test-id="sheet-tab-delete"])
+             )
+
+      assert has_element?(view, ~s([data-test-id="sheet-tabs"] > [data-test-id="sheet-tablist"]))
+      refute has_element?(view, ~s([data-test-id="sheet-tablist"] .sheet-tab-action))
+      assert has_element?(view, ~s([data-test-id="sheet-tablist"] [data-test-id="sheet-tab-1"]))
+
+      css =
+        File.read!(Path.expand("../../../../lib/barkpark_web/layouts/root.html.heex", __DIR__))
+
+      # The tablist is the scroller and may shrink; the strip wraps the actions
+      # to a row below when 12rem of tabs and the actions do not fit.
+      assert css =~
+               ~r/\.sheet-tab-list \{[^}]*flex: 1 1 12rem; min-width: 0;[^}]*overflow-x: auto;/
+
+      assert css =~ ~r/\.sheet-tabs \{[^}]*flex-wrap: wrap;/
+      assert css =~ ~r/\.sheet-tab-actions \{[^}]*flex-wrap: wrap;/
+      # Touch: tabs and actions are 44 px on a coarse pointer.
+      assert css =~
+               ~r/@media \(pointer: coarse\) \{[^@]*\.sheet-tab, \.sheet-tab-action \{ min-height: 44px;[^}]*\} \.sheet-tab-action \{ min-width: 44px; \}/
+    end
+
+    test "Cancel and Escape keep the tab", %{view: view, target: target} do
+      view |> element(~s([data-test-id="sheet-tab-delete"])) |> render_click()
+      view |> element(~s([data-test-id="sheet-tab-delete-cancel"])) |> render_click()
+      refute has_element?(view, ~s([data-test-id="sheet-tab-delete-confirm"]))
+      assert has_element?(view, ~s([data-test-id="sheet-tab-delete"]))
+
+      view |> element(~s([data-test-id="sheet-tab-delete"])) |> render_click()
+
+      assert has_element?(
+               view,
+               ~s([data-test-id="sheet-tab-delete-confirm"][phx-window-keydown="tab-delete-cancel"][phx-key="Escape"])
+             )
+
+      render_keydown(target, "tab-delete-cancel", %{"key" => "Escape"})
+      refute has_element?(view, ~s([data-test-id="sheet-tab-delete-confirm"]))
+      assert tab_names() == ["T0", "T1"]
+    end
+
+    test "the confirm deletes the active tab", %{view: view} do
+      view |> element(~s([data-test-id="sheet-tab-delete"])) |> render_click()
+      view |> element(~s([data-test-id="sheet-tab-delete-yes"])) |> render_click()
+      settle!(view)
+
+      refute has_element?(view, ~s([data-test-id="sheet-tab-1"]))
+      assert tab_names() == ["T1"]
+    end
+
+    test "a lone delete, a delete for another tab, or one after a tab switch deletes nothing",
+         %{view: view, target: target} do
+      render_click(target, "tab-delete", %{"tab" => "0"})
+      assert tab_names() == ["T0", "T1"]
+
+      render_click(target, "tab-delete-ask", %{"tab" => "0"})
+      render_click(target, "tab-delete", %{"tab" => "1"})
+      assert tab_names() == ["T0", "T1"]
+
+      render_click(target, "tab-delete-ask", %{"tab" => "0"})
+      view |> element(~s([data-test-id="sheet-tab-1"])) |> render_click()
+      refute has_element?(view, ~s([data-test-id="sheet-tab-delete-confirm"]))
+      render_click(target, "tab-delete", %{"tab" => "0"})
+      assert tab_names() == ["T0", "T1"]
+    end
+
+    # Review of #36788: the ask held only the index. A peer deleting the active
+    # tab slid the next one into that index, and "Yes, delete" then deleted it.
+    test "a peer deleting the active tab under a pending confirm: the confirm goes, T1 stays",
+         %{view: view, target: target} do
+      {view2, target2, _html} = open!(Phoenix.ConnTest.build_conn(), "sg-tab-ask")
+
+      view |> element(~s([data-test-id="sheet-tab-delete"])) |> render_click()
+      assert has_element?(view, ~s([data-test-id="sheet-tab-delete-confirm"]))
+
+      render_click(target2, "tab-delete-ask", %{"tab" => "0"})
+      render_click(target2, "tab-delete", %{"tab" => "0"})
+      assert tab_names() == ["T1"]
+      _ = render(view2)
+
+      refute has_element?(view, ~s([data-test-id="sheet-tab-delete-confirm"]))
+      render_click(target, "tab-delete", %{"tab" => "0"})
+      assert tab_names() == ["T1"]
+    end
+
+    test "the confirm needs the asked tab's index AND name" do
+      ask = %{tab: 0, name: "T0"}
+
+      socket = fn tabs ->
+        %Phoenix.LiveView.Socket{
+          assigns: %{
+            __changed__: %{},
+            tab: 0,
+            content: %{"tabs" => tabs},
+            tab_delete_ask: ask
+          }
+        }
+      end
+
+      sent = fn sock, ops -> Phoenix.Component.assign(sock, sent: ops) end
+      event = &BarkparkWeb.Studio.SheetGrid.TabDelete.event/4
+
+      moved = event.("tab-delete", %{"tab" => "0"}, socket.([%{"name" => "T1"}]), sent)
+      refute Map.has_key?(moved.assigns, :sent), "another tab slid into the index was deleted"
+      assert moved.assigns.tab_delete_ask == nil
+
+      same =
+        event.(
+          "tab-delete",
+          %{"tab" => "0"},
+          socket.([%{"name" => "T0"}, %{"name" => "T1"}]),
+          sent
+        )
+
+      assert same.assigns.sent == [%{"op" => "delete_tab", "tab" => 0}]
+    end
   end
 
   # ── tab strip: reorder / duplicate / a11y / follow-the-tab ──────────────────
@@ -1958,6 +2191,7 @@ defmodule BarkparkWeb.Studio.StudioLiveSheetGridTest do
     # Viewer 1 deletes tab 0 from under everyone. Its index (2) no longer
     # points at T2 — without the remap the clamp leaves @tab=2 → the old-index
     # swap shows T3. The remap slides @tab to 1 (where T2 now lives).
+    render_click(target1, "tab-delete-ask", %{"tab" => "0"})
     render_click(target1, "tab-delete", %{"tab" => "0"})
 
     html2 = render(view2)
@@ -2036,6 +2270,7 @@ defmodule BarkparkWeb.Studio.StudioLiveSheetGridTest do
     {view, target, _html} = open!(conn, "sg-add-nb")
 
     view |> element(~s([data-test-id="sheet-tab-add"])) |> render_click()
+    settle!(view)
     tab = view |> element(~s([data-test-id="sheet-tab-1"])) |> render()
     assert tab =~ "Ark 2"
     refute tab =~ "Sheet 2"
@@ -2387,54 +2622,7 @@ defmodule BarkparkWeb.Studio.StudioLiveSheetGridTest do
     render_submit(target, "find-next", %{"q" => "world"})
 
     # No Sheets.Session was started — find touches only navigation assigns.
-    assert DynamicSupervisor.which_children(Barkpark.Plugins.Sheets.SessionSupervisor) == []
-  end
-
-  # ── Touch / mobile CSS presence gate ──────────────────────────────────────
-  # A STATIC gate: the touch/coarse-pointer affordances are pure CSS in the
-  # layout <style> blocks, so this reads the layout files and asserts the media
-  # blocks + selectors + wrap rules are present. This is a PRESENCE gate, not a
-  # behavior gate — physical thumb-feel and 375px composition on a real device
-  # are declared trust-me residue (see the PR note).
-  describe "touch/mobile sheet CSS (presence gate)" do
-    @layouts_dir Path.expand(
-                   "../../../../lib/barkpark_web/layouts",
-                   __DIR__
-                 )
-
-    test "root.html.heex ships the coarse-pointer + hover-none blocks with each selector inside" do
-      css = File.read!(Path.join(@layouts_dir, "root.html.heex"))
-
-      assert css =~ "@media (pointer: coarse)"
-      assert css =~ "@media (hover: none)"
-
-      # Every coarse-pointer selector sits INSIDE the coarse block: the lazy
-      # scan is bounded by the `@media (hover: none)` block that immediately
-      # follows, so a match proves containment (not mere co-presence).
-      assert css =~
-               ~r/@media \(pointer: coarse\) \{.*?\.sheet-rsz--col.*?\.sheet-rsz--row.*?\.sheet-head-menu-btn.*?::after.*?inset:.*?\.sheet-tab-action.*?@media \(hover: none\)/s
-
-      # The header menu button gets a persistent opacity inside the hover-none
-      # block ([^@] keeps the scan within the single block).
-      assert css =~ ~r/@media \(hover: none\) \{[^@]*\.sheet-head-menu-btn[^@]*opacity/s
-    end
-
-    test "root.html.heex wraps the toolbar and reflows the formula bar (unconditional)" do
-      css = File.read!(Path.join(@layouts_dir, "root.html.heex"))
-
-      # flex-wrap lives in a .sheet-toolbar rule (the appended one; [^}] keeps
-      # the scan inside that single rule body).
-      assert css =~ ~r/\.sheet-toolbar \{[^}]*flex-wrap: wrap/s
-      # the formula bar gains a flex-basis so it can drop to its own line.
-      assert css =~ ~r/\.sheet-bar-form \{[^}]*flex: 1 1 220px/s
-    end
-
-    test "sheets.html.heex mirrors the coarse-pointer .sheet-tab sizing" do
-      css = File.read!(Path.join(@layouts_dir, "sheets.html.heex"))
-
-      assert css =~ "@media (pointer: coarse)"
-      assert css =~ ~r/@media \(pointer: coarse\) \{[^@]*\.sheet-tab[^@]*min-height/s
-    end
+    assert Barkpark.SheetsSessionTestHelpers.session_children() == []
   end
 
   # ── a11y: header menus, toolbar state, remote-change announcement ─────────
@@ -2538,10 +2726,12 @@ defmodule BarkparkWeb.Studio.StudioLiveSheetGridTest do
     {view_b, _target_b, _} = open!(Phoenix.ConnTest.build_conn(), "sg-status-nb")
     render_hook(target_a, "cell-click", %{"ref" => "A1", "shift" => false})
     render_hook(target_a, "edit-commit", %{"value" => "7", "move" => "none"})
+    settle!(view_b)
     assert status_of(view_b) =~ "A1 endret til 7"
     refute status_of(view_b) =~ "changed to"
 
     render_hook(target_a, "edit-commit", %{"value" => "", "move" => "none"})
+    settle!(view_b)
     assert status_of(view_b) =~ "A1 tømt"
   end
 
@@ -2790,5 +2980,59 @@ defmodule BarkparkWeb.Studio.StudioLiveSheetGridTest do
     refute a1_td =~ "sheet-rsel"
     # …and the data the client layer copies from is already stamped.
     assert a1_td =~ ~s(data-v="hello")
+  end
+end
+
+defmodule BarkparkWeb.Studio.StudioLiveSheetGridCssTest do
+  # The touch/mobile CSS presence gate reads layout files only: no session, no
+  # plugin. It lives outside `StudioLiveSheetGridTest` so that module's
+  # `requires_plugins` tag does not hide it from the plugins-off lane.
+  use ExUnit.Case, async: false
+
+  # ── Touch / mobile CSS presence gate ──────────────────────────────────────
+  # A STATIC gate: the touch/coarse-pointer affordances are pure CSS in the
+  # layout <style> blocks, so this reads the layout files and asserts the media
+  # blocks + selectors + wrap rules are present. This is a PRESENCE gate, not a
+  # behavior gate — physical thumb-feel and 375px composition on a real device
+  # are declared trust-me residue (see the PR note).
+  describe "touch/mobile sheet CSS (presence gate)" do
+    @layouts_dir Path.expand(
+                   "../../../../lib/barkpark_web/layouts",
+                   __DIR__
+                 )
+
+    test "root.html.heex ships the coarse-pointer + hover-none blocks with each selector inside" do
+      css = File.read!(Path.join(@layouts_dir, "root.html.heex"))
+
+      assert css =~ "@media (pointer: coarse)"
+      assert css =~ "@media (hover: none)"
+
+      # Every coarse-pointer selector sits INSIDE the coarse block: the lazy
+      # scan is bounded by the `@media (hover: none)` block that immediately
+      # follows, so a match proves containment (not mere co-presence).
+      assert css =~
+               ~r/@media \(pointer: coarse\) \{.*?\.sheet-rsz--col.*?\.sheet-rsz--row.*?\.sheet-head-menu-btn.*?::after.*?inset:.*?\.sheet-tab-action.*?@media \(hover: none\)/s
+
+      # The header menu button gets a persistent opacity inside the hover-none
+      # block ([^@] keeps the scan within the single block).
+      assert css =~ ~r/@media \(hover: none\) \{[^@]*\.sheet-head-menu-btn[^@]*opacity/s
+    end
+
+    test "root.html.heex wraps the toolbar and reflows the formula bar (unconditional)" do
+      css = File.read!(Path.join(@layouts_dir, "root.html.heex"))
+
+      # flex-wrap lives in a .sheet-toolbar rule (the appended one; [^}] keeps
+      # the scan inside that single rule body).
+      assert css =~ ~r/\.sheet-toolbar \{[^}]*flex-wrap: wrap/s
+      # the formula bar gains a flex-basis so it can drop to its own line.
+      assert css =~ ~r/\.sheet-bar-form \{[^}]*flex: 1 1 220px/s
+    end
+
+    test "sheets.html.heex mirrors the coarse-pointer .sheet-tab sizing" do
+      css = File.read!(Path.join(@layouts_dir, "sheets.html.heex"))
+
+      assert css =~ "@media (pointer: coarse)"
+      assert css =~ ~r/@media \(pointer: coarse\) \{[^@]*\.sheet-tab[^@]*min-height/s
+    end
   end
 end

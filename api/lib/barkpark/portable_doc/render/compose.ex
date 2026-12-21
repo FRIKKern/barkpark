@@ -476,36 +476,11 @@ defmodule Barkpark.PortableDoc.Render.Compose do
     end
   end
 
-  # STEP-2 LAYOUT ENGINE: a `section` MAY carry an optional `layout` object
-  # ({mode, tracks?, gap?, breakpoints?}) + its children MAY carry span/order.
-  # `grid_layout/1` is the ONE predicate that gates the grid path across every
-  # surface: it returns the layout iff mode=="grid", else nil. The nil branch is
-  # `compose_section_stack/2` — the pre-layout body VERBATIM — so the legacy
-  # corpus AND every explicit-stack (or malformed-layout) section render
-  # byte-identically (the callout maybe_put_true precedent: absence and
-  # explicit-stack are indistinguishable at the bytes).
-  #
-  # SURFACE LEGS of the grid path (style-branched INSIDE this one clause — never a
-  # parallel render function):
-  #   * :article — the full CSS grid (`section_grid_html/3`): the shared
-  #     `.bp-section__grid` class + structural `--bp-tracks`/`--bp-grid-gap` custom
-  #     props, painted by paper-surface.css (the :article document DOES embed the
-  #     stylesheet — render.ex:143-150).
-  #   * :email (every non-:article style) — a DESIGNED inline-safe degrade: the
-  #     plain-stack Pd-tree seam (`compose_section_stack/2`) over order-sorted
-  #     children. render.ex's :email document embeds NO stylesheet ("Outlook is
-  #     the contract", inline-only — render.ex:152-162), so the grid class + inert
-  #     `--bp-tracks` custom props would arrive as an unstyled SILENT stack. This
-  #     leg stacks the children through the same inline-styled seam the plain stack
-  #     uses — NO bp-section__grid/__cell classes, NO custom props — honoring
-  #     per-cell `order` (a stable sort, mirroring blocks.go gridBody's CSS-order
-  #     reorder; absent/malformed order ≡ 0, source position preserved).
-  # The Go TUI (pdrender) renders a REAL adaptive grid (PR #1410, 2026-07-08:
-  # tracks/span/order honored, degrading to the stack ONLY below the per-cell width
-  # floor) — it does NOT unconditionally collapse grid→stack. Breakpoints beyond
-  # the built-in ≤720px 1-col collapse are DATA-carried, honored by that TUI solve.
   def compose_block(%{"type" => "section"} = b, style) do
-    case SectionLayout.grid(b) do
+    mode =
+      if style == :article, do: Map.get(render_opts(b) || %{}, :place_layout, :grid), else: :stack
+
+    case SectionLayout.grid(b, mode) do
       nil ->
         compose_section_stack(b, style)
 
@@ -859,7 +834,7 @@ defmodule Barkpark.PortableDoc.Render.Compose do
 
     label =
       Map.get(b, "options", [])
-      |> Enum.find(fn opt -> Map.get(opt, "value") == value end)
+      |> Enum.find(fn opt -> is_map(opt) and Map.get(opt, "value") == value end)
       |> case do
         nil -> field_value_text(b)
         opt -> stringish(Map.get(opt, "label", Map.get(opt, "value", "")))
@@ -1014,7 +989,11 @@ defmodule Barkpark.PortableDoc.Render.Compose do
           "kind" => "PdBox",
           "style" => %{"flexDirection" => "row"},
           "children" => [
-            %{"kind" => "PdText", "weight" => "bold", "children" => ["#{sub_label}: "]},
+            %{
+              "kind" => "PdText",
+              "weight" => "bold",
+              "children" => ["#{stringish(sub_label)}: "]
+            },
             %{"kind" => "PdText", "children" => [sub_value]}
           ]
         }
@@ -1422,7 +1401,6 @@ defmodule Barkpark.PortableDoc.Render.Compose do
     %{"kind" => "_raw", "html" => Barkpark.PortableDoc.Render.DataViz.lineage_email_html(b)}
   end
 
-  # scaffy:add-block-type Tabs MARK:ex-compose-tabs
   # tabs (B052): tabbed panels of child blocks, switched in the browser — I1
   # dual hydration (client.ts + the PaperMermaid-sibling hook in
   # bulldocs.html.heex do the framework-free DOM-scan click wiring; this
@@ -1483,7 +1461,6 @@ defmodule Barkpark.PortableDoc.Render.Compose do
     end
   end
 
-  # scaffy:add-block-type CodeTabs MARK:ex-compose-code-tabs
   # code-tabs (B077): one snippet per language, tab-switched in the browser —
   # I1 dual hydration (client.ts + the PaperMermaid-sibling hook in
   # bulldocs.html.heex do the framework-free DOM-scan click wiring; this
@@ -1557,7 +1534,6 @@ defmodule Barkpark.PortableDoc.Render.Compose do
     end
   end
 
-  # scaffy:add-block-type ApiEndpoint MARK:ex-compose-api-endpoint
   # api-endpoint (B075): endpoint doc card — a method badge + path line, then
   # a params table (name/in/type/required). STATIC across every style (dev &
   # code cost tier, D4): the same `_raw` HTML serves View, article, and email
@@ -1569,7 +1545,6 @@ defmodule Barkpark.PortableDoc.Render.Compose do
     %{"kind" => "_raw", "html" => api_endpoint_html(b)}
   end
 
-  # scaffy:add-block-type Video MARK:ex-compose-video
   # video (B062): plain <video> file block — native browser element, zero
   # client JS. An asset-less video (no `src`) composes to "" (the `image`
   # precedent — editor scaffolding, skipped on the public /papers render).
@@ -1598,7 +1573,6 @@ defmodule Barkpark.PortableDoc.Render.Compose do
     end
   end
 
-  # scaffy:add-block-type CriteriaProgress MARK:ex-compose-criteria-progress
   # criteria-progress (B034): acceptance-criteria met/total rolled up per row
   # (or aggregated). Article gets the real proportional-bar render
   # (DataViz.criteria_progress_html); every other style (email) gets the
@@ -1614,7 +1588,6 @@ defmodule Barkpark.PortableDoc.Render.Compose do
     }
   end
 
-  # scaffy:add-block-type Equation MARK:ex-compose-equation
   # equation (B025): server-side TeX -> MathML, zero client JS. Article gets
   # the real MathML render (Math.equation_html); every other style (email)
   # gets the raw-TeX-source degrade badge (Math.equation_email_html).
@@ -1626,7 +1599,6 @@ defmodule Barkpark.PortableDoc.Render.Compose do
     %{"kind" => "_raw", "html" => Barkpark.PortableDoc.Render.Math.equation_email_html(b)}
   end
 
-  # scaffy:add-block-type BarChart MARK:ex-compose-bar-chart
   # bar-chart (B003): horizontal bars for categorical counts. Article gets the
   # real bar render (DataViz.bar_chart_html); every other style (email) gets
   # the text-summary degrade badge (the `chart` precedent — D4).
@@ -1638,7 +1610,6 @@ defmodule Barkpark.PortableDoc.Render.Compose do
     %{"kind" => "_raw", "html" => Barkpark.PortableDoc.Render.DataViz.bar_chart_email_html(b)}
   end
 
-  # scaffy:add-block-type Expandable MARK:ex-compose-expandable
   # Starter compose for `expandable`: the block's `text` attr escaped into
   # its bp-expandable wrapper through the `_raw` pre-rendered-HTML hatch
   # (walk.ex passes `_raw` through verbatim — the same hatch ~68 sibling
@@ -1679,7 +1650,6 @@ defmodule Barkpark.PortableDoc.Render.Compose do
     %{"kind" => "_raw", "html" => html}
   end
 
-  # scaffy:add-block-type Footnote MARK:ex-compose-footnote
   # Starter compose for `footnote`: the block's `text` attr escaped into
   # its bp-footnote wrapper through the `_raw` pre-rendered-HTML hatch
   # (walk.ex passes `_raw` through verbatim — the same hatch ~68 sibling
@@ -1707,7 +1677,6 @@ defmodule Barkpark.PortableDoc.Render.Compose do
     %{"kind" => "_raw", "html" => html}
   end
 
-  # scaffy:add-block-type Steps MARK:ex-compose-steps
   # Starter compose for `steps`: the block's `text` attr escaped into
   # its bp-steps wrapper through the `_raw` pre-rendered-HTML hatch
   # (walk.ex passes `_raw` through verbatim — the same hatch ~68 sibling
@@ -1737,7 +1706,6 @@ defmodule Barkpark.PortableDoc.Render.Compose do
     %{"kind" => "_raw", "html" => html}
   end
 
-  # scaffy:add-block-type Toc MARK:ex-compose-toc
   # Starter compose for `toc`: the block's `text` attr escaped into
   # its bp-toc wrapper through the `_raw` pre-rendered-HTML hatch
   # (walk.ex passes `_raw` through verbatim — the same hatch ~68 sibling
@@ -1792,7 +1760,6 @@ defmodule Barkpark.PortableDoc.Render.Compose do
     %{"kind" => "_raw", "html" => html}
   end
 
-  # scaffy:add-block-type Blockquote MARK:ex-compose-blockquote
   # Blockquote — a semantic, attributed quotation. Distinct from `pullquote`
   # (a styled editorial LEAD-quote paragraph): a blockquote is a plain quoted
   # passage with optional attribution. Born to absorb the 8 live `quote` blocks
@@ -1812,7 +1779,6 @@ defmodule Barkpark.PortableDoc.Render.Compose do
     }
   end
 
-  # scaffy:add-block-type Filetree MARK:ex-compose-filetree
   # `filetree` (W7 grow, charter D78): verbatim tree lines with annotation
   # spans + the optional legend row — Components.filetree_html/2 through the
   # `_raw` pre-rendered-HTML hatch. One clause for both styles; the only style
@@ -1841,7 +1807,6 @@ defmodule Barkpark.PortableDoc.Render.Compose do
     end
   end
 
-  # scaffy:add-block-type Diff MARK:ex-compose-diff
   # `diff` (W7 grow, charter D75/D77): the verbatim unified-diff text parsed at
   # render time into the SHARED chat diff-row vocabulary (D76) —
   # Components.diff_html/1 through the `_raw` pre-rendered-HTML hatch.
@@ -1859,7 +1824,6 @@ defmodule Barkpark.PortableDoc.Render.Compose do
     %{"kind" => "_raw", "html" => Barkpark.PortableDoc.Render.DataViz.gauge_list_email_html(b)}
   end
 
-  # scaffy:add-block-type Route MARK:ex-compose-route
   # `route` (sport track, 2026-08-17): encoded polyline in `polyline` → a
   # self-contained SVG track shape + meta row (DataViz.route_html/2 — no map
   # tiles, no JS, so reader and email render the identical figure; the article
@@ -2836,7 +2800,7 @@ defmodule Barkpark.PortableDoc.Render.Compose do
   defp composite_scalar(v), do: to_string(v)
 
   # Read a value out of a possibly-stringy/atomy map by string key.
-  defp get_in_value(map, key) when is_map(map) do
+  defp get_in_value(map, key) when is_map(map) and not is_map(key) and not is_list(key) do
     Map.get(map, to_string(key), Map.get(map, key))
   end
 
@@ -3062,8 +3026,8 @@ defmodule Barkpark.PortableDoc.Render.Compose do
   # section clause above), since Outlook strips the stylesheet this markup needs.
   # The Go TUI (pdrender) renders a REAL adaptive grid (PR #1410: tracks/span/order
   # honored, degrading to the stack only below the per-cell width floor) — it does
-  # NOT unconditionally collapse grid→stack. Web (portable-doc.tsx) still ignores
-  # section layout entirely — a filed follow-on (cd-11), not this step.
+  # NOT unconditionally collapse grid→stack. Web (`@barkpark/react`,
+  # js/packages/react/src/blocks/core.ts) mirrors this grid leg.
   defp section_grid_html(b, layout, style) do
     title_html =
       case Map.get(b, "title") do
@@ -3078,8 +3042,10 @@ defmodule Barkpark.PortableDoc.Render.Compose do
     cells =
       Map.get(b, "blocks", [])
       |> List.wrap()
-      |> Enum.map(fn child ->
-        ~s(<div class="bp-section__cell"#{cell_layout_attr(child)}>) <>
+      |> Enum.with_index(fn child, index ->
+        {class, placement} = SectionLayout.cell(layout, child, index)
+
+        ~s(<div class="#{Util.escape_attr(class)}"#{cell_layout_attr(placement)}>) <>
           render_blocks([child], style, render_opts(b)) <> "</div>"
       end)
       |> Enum.join("")
@@ -3089,7 +3055,7 @@ defmodule Barkpark.PortableDoc.Render.Compose do
     ~s(<div#{section_frame_class_attr(b, style)} style="display:flex;flex-direction:column">) <>
       hr <>
       title_html <>
-      ~s(<div class="bp-section__grid" style="#{layout.style}">) <>
+      ~s(<div class="#{Util.escape_attr(layout.class)}" style="#{Util.escape_attr(layout.style)}">) <>
       cells <>
       "</div>" <>
       hr <>
@@ -3112,19 +3078,8 @@ defmodule Barkpark.PortableDoc.Render.Compose do
 
   defp section_frame_class_attr(_b, _style), do: ""
 
-  # STEP-6 per-child placement. Emits a PRESENT-ONLY ` style="…"` attr for a grid
-  # cell: `grid-column:span N` (span, positive int) and/or `order:K` (order, any
-  # int). A child carrying NEITHER → "" (the wrapper stays byte-identical to the
-  # pre-step-6 grid HTML). Parts are built order-then-span so the joined style is
-  # deterministically `grid-column:span N;order:K`. INT-VALIDATED (span_int/order_int)
-  # so a malformed value (a stringy `"2;background:url(x)"`, 0/neg span, non-int) is
-  # DROPPED — no style injection, D2: only structural ints, never a px literal.
-  defp cell_layout_attr(child) do
-    case SectionLayout.cell_style(child) do
-      nil -> ""
-      style -> ~s( style="#{style}")
-    end
-  end
+  defp cell_layout_attr(nil), do: ""
+  defp cell_layout_attr(style), do: ~s( style="#{Util.escape_attr(style)}")
 
   defp block_to_html(child, style, nil) when is_map(child) do
     composed = compose_block(child, style)

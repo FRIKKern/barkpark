@@ -1,19 +1,19 @@
-// The absent-vs-misconfigured split, pinned (task-3771c96a4b554eeb).
+// The absent-vs-misconfigured split, pinned.
 //
-// THE DEFECT: `getDocument` caught EVERY `BarkparkNotFoundError` into
-// `{ doc: null, error: null }` — the "absent, and that is fine" bucket — and a
-// confident comment defended it. But `js/packages/core/src/docs.ts` is
-// asymmetric on purpose (wave-7 D72): a public type with zero matching
-// documents RESOLVES null, a missing or private TYPE REJECTS, and the by-id leg
-// swallows its own 404 inside core. So the only `BarkparkNotFoundError` that
-// can reach the ruling is the TYPE — and it was being reported as an ordinary
-// empty result. Mistype a schema name in the template's config (which is where
-// `DOC_TYPES`, and therefore the route's own `KNOWN_TYPES` guard, comes from)
-// and the site renders a clean, confident 404. Nothing red, nothing logged.
+// THE DEFECT: catching EVERY `BarkparkNotFoundError` into `{ doc: null, error:
+// null }` — the "absent, and that is fine" bucket — looks right but is not.
+// `js/packages/core/src/docs.ts` is asymmetric on purpose: a public type with
+// zero matching documents RESOLVES null, a missing or private TYPE REJECTS, and
+// the by-id leg swallows its own 404 inside core. So the only
+// `BarkparkNotFoundError` that can reach the ruling is the TYPE — and it must
+// not be reported as an ordinary empty result. Mistype a schema name in the
+// template's config (which is where `DOC_TYPES`, and therefore the route's own
+// `KNOWN_TYPES` guard, comes from) and the site renders a clean, confident 404.
+// Nothing red, nothing logged.
 //
-// THE TEST THAT WOULD HAVE CAUGHT IT is `both paths are driven, and they
-// DIFFER` below: covering only the absent path is the state that let this ship,
-// so the two are asserted against each other in one test rather than apart.
+// THE KEY TEST is `both paths are driven, and they DIFFER` below: covering only
+// the absent path cannot catch a collapse of the buckets, so the two are
+// asserted against each other in one test rather than apart.
 //
 // MUTATION MAP — reintroduce the defect and a NAMED assertion reds:
 //   • collapse the buckets (NotFound -> { doc: null, error: null })

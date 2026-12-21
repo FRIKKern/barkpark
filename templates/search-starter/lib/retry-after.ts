@@ -8,17 +8,13 @@
  * wait before the next attempt" is exactly the kind of arithmetic that must be
  * pinned by a test rather than by a live box, so it lives here, dependency-free.
  *
- * WHAT IT FIXES. `bp-fetch.ts` retried transient failures on a FIXED ladder
- * (1s, then 2s) sized against an API restart, and threw the upstream's own
- * `Retry-After` away. `GET /v1/graph` sheds beyond four concurrent derivations
- * (503 `graph_corpus_busy`) and holds each slot for a WHOLE derivation —
- * measured live on guerrilla at 10.18/10.38/10.57/10.76s for four concurrent
- * reads, against 2.45-3.36s serial-warm. So the SSR landing's three attempts
- * landed at t+0.31s, t+1.44s and t+3.58s, all three inside the first 10.2s
- * hold, all three shed. It then rendered an empty `bp-doc-id`, and
- * `deploy/site-deploy-node.sh` health_gate_node — which does NOT retry an empty
- * marker — correctly refused to switch the slot. Concurrent deploys failed each
- * other's health probe. See `stw10-backlog-flagship-health-pool`.
+ * WHY. The fixed 1s/2s ladder is sized for an API RESTART. `GET /v1/graph`
+ * also SHEDS: past four concurrent derivations it answers 503
+ * `graph_corpus_busy` and holds each slot for a whole derivation (~10s). A
+ * ladder that ignores `Retry-After` retries inside the hold and is shed every
+ * time, so the SSR landing renders an empty `bp-doc-id` and
+ * `deploy/site-deploy-node.sh`'s health gate (which does not retry an empty
+ * marker) refuses to switch the slot.
  */
 
 /**
@@ -28,8 +24,8 @@
  * afford — would pin an SSR render for an hour. The header is ADVICE; this is
  * the bound that keeps it advice.
  *
- * 20s clears the ~10.8s worst-case hold measured above with room for one slot
- * generation of jitter, and stays well inside the deploy gate's patient 90s
+ * 20s clears the ~10.8s worst-case `/v1/graph` slot hold with room for one
+ * slot generation of jitter, and stays well inside the deploy gate's patient 90s
  * probe (`HEALTH_PATIENT_MAX` in `deploy/site-deploy-node.sh`).
  */
 export const MAX_RETRY_AFTER_MS = 20_000;
@@ -65,8 +61,8 @@ export function parseRetryAfterMs(
  * THE `max` IS THE WHOLE POINT. Obeying the header alone would let an upstream
  * SHORTEN the restart-window coverage the fixed ladder exists to provide (a
  * `Retry-After: 0` during a BEAM bounce would turn the ladder into a hot loop).
- * Ignoring it — the behaviour before this fix — makes the ladder retry into a
- * wall the server already told us about. Take both seriously: never sooner than
+ * Ignoring it makes the ladder retry into a wall the server already told us
+ * about. Take both seriously: never sooner than
  * we planned, never sooner than we were asked.
  */
 export function retryDelayMs(

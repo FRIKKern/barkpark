@@ -12,6 +12,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
   alias Barkpark.Content.Forms
   alias Barkpark.Content.Forms.CodelistShape
   alias Barkpark.Content.PortableText.ParseMemo
+  alias Barkpark.Content.Today
   alias BarkparkWeb.Components.Fields.ArrayField
   alias BarkparkWeb.Studio.StudioLive
   alias BarkparkWeb.Studio.StudioLive.Handlers.ArrayItems
@@ -25,17 +26,20 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
   alias BarkparkWeb.Studio.StudioLive.Handlers.RowConfirmed
   alias BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote
   alias BarkparkWeb.Studio.StudioLive.Handlers.RowAt
+  alias BarkparkWeb.Studio.StudioLive.Handlers.RowDrew
   alias BarkparkWeb.Studio.StudioLive.Handlers.RowMounts
   alias BarkparkWeb.Studio.StudioLive.Handlers.SaveTells
   alias BarkparkWeb.Studio.StudioLive.Handlers.TextConfirmed
   alias BarkparkWeb.Studio.StudioLive.Handlers.TextRejoin
   alias BarkparkWeb.Studio.StudioLive.Handlers.TextUnderLock
   alias BarkparkWeb.Studio.StudioLive.Handlers.UnsavedBases
+  alias BarkparkWeb.Studio.StudioLive.KeyOnce
   alias BarkparkWeb.Studio.StudioLive.KeptCodes
   alias BarkparkWeb.Studio.StudioLive.KeptPicks
   alias BarkparkWeb.Studio.StudioLive.KeptRows
   alias BarkparkWeb.Studio.StudioLive.PostBases
   alias BarkparkWeb.Studio.StudioLive.PostedEdits
+  alias BarkparkWeb.Studio.StudioLive.PostedRows
   alias BarkparkWeb.Studio.StudioLive.PostIdentity
   alias BarkparkWeb.Studio.StudioLive.RefusedSave
   alias BarkparkWeb.Studio.StudioLive.Shared
@@ -186,12 +190,16 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
     # `Content.create_document` mint one via the canonical `generate_id/1`
     # (`<type>-<64 bits of strong entropy>`) — same readable shape, negligible
     # collision odds. See [doc-id-collision-overwrite] in content/writer.ex.
-    case Content.create_document(
-           type,
-           type |> new_document_attrs() |> Map.update!("content", &Map.merge(&1, preset)),
-           socket.assigns.dataset,
-           Shared.hook_opts(socket)
-         ) do
+    #
+    # A live-edit type's new document is published at once, under every
+    # publish gate (`Content.LiveEdit.write/4`, gh-27014).
+    attrs = type |> new_document_attrs() |> Map.update!("content", &Map.merge(&1, preset))
+    dataset = socket.assigns.dataset
+    opts = Shared.hook_opts(socket)
+
+    case Barkpark.Content.LiveEdit.write(type, dataset, opts, fn ->
+           Content.create_document(type, attrs, dataset, opts)
+         end) do
       {:ok, doc} ->
         pub_id = Content.published_id(doc.doc_id)
         new_path = prefix ++ [pub_id]
@@ -214,6 +222,17 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
       {:error, {:halted, reason}} ->
         {:noreply,
          put_flash(socket, :error, gettext("Create cancelled: %{reason}", reason: reason))}
+
+      # A live-edit type's create is a publish (gh-27014).
+      {:error, :publish_not_permitted} ->
+        {:noreply,
+         put_flash(
+           socket,
+           :error,
+           gettext(
+             "Your role can edit drafts but cannot publish, unpublish or delete published documents. Ask a workspace admin."
+           )
+         )}
 
       {:error, _} ->
         {:noreply, put_flash(socket, :error, gettext("Failed to create"))}
@@ -284,7 +303,8 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
 
     case params
          |> fold_dot_paths(socket)
-         |> KeptRows.only_stored(base_form(socket))
+         |> KeptRows.only_stored(base_form(socket), params, socket.assigns[:editor_schema])
+         |> KeyOnce.only_once(base_form(socket))
          |> KeptCodes.only_touched(base_form(socket), socket.assigns[:editor_schema]) do
       %{"doc" => posted} = folded ->
         # As an autosave: a rich text in an object written over another
@@ -439,26 +459,23 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
         # out of the redraw's digests: the page keeps A's words there.
         {:noreply,
          socket
-         |> Shared.rebuild_panes()
+         |> rebuild_after_save()
          |> TextConfirmed.redrawn(socket, rich_held)
-         |> assign(editor_dirty: false, doc_conflict: false, editor_unsaved_keys: MapSet.new())
+         |> settled_dirty([])
          |> HeldFields.drop_paths()
          |> Shared.assign_page_title()
          |> clear_touched()
          |> TextUnderLock.hold(text_held, params)}
 
       "Saved" ->
-        # An explicit save reloads the editor from the just-persisted row —
-        # the local buffer is now clean, so drop the dirty flag and any
-        # stale concurrent-edit banner. A field it left out (a refused clear,
-        # a value that is not a code) is still not saved (`RefusedSave`), and
-        # the page says so, not "Saved".
+        # Rebuild from the saved row. Other tabs can still have unsaved
+        # edits, and a refused clear or invalid code still needs its mark.
         socket =
           socket
           |> saved_flash()
-          |> Shared.rebuild_panes()
+          |> rebuild_after_save()
           |> TextConfirmed.redrawn(socket)
-          |> assign(editor_dirty: false, doc_conflict: false, editor_unsaved_keys: MapSet.new())
+          |> settled_dirty([])
           |> HeldFields.drop_paths()
           |> Shared.assign_page_title()
           |> clear_touched()
@@ -466,7 +483,32 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
         {:noreply, socket}
 
       _ ->
-        {:noreply, socket}
+        {:noreply, keep_refused_submit(socket, params)}
+    end
+  end
+
+  # A submit posts only the open tab. Rebuilding from the stored row must
+  # leave edits on the other tabs in the buffer.
+  defp rebuild_after_save(socket) do
+    keys = MapSet.to_list(socket.assigns[:editor_unsaved_keys] || MapSet.new())
+    rebuilt = Shared.rebuild_panes(socket)
+
+    if keys != [] and
+         Shared.same_editor_doc?(socket.assigns.editor_doc, rebuilt.assigns.editor_doc) do
+      PostedEdits.put(rebuilt, Map.take(socket.assigns.editor_form, keys))
+    else
+      rebuilt
+    end
+  end
+
+  # Enter can submit before the change event. Keep the new input without
+  # treating every field on the submitted tab as dirty.
+  defp keep_refused_submit(socket, params) do
+    if socket.assigns[:save_status] in ["Save failed", "Save cancelled"] do
+      changes = PostedEdits.submit_changes(socket, params) |> Map.drop(RefusedSave.clears(socket))
+      socket |> PostedEdits.put(changes) |> settle_unsaved(Map.keys(changes))
+    else
+      socket
     end
   end
 
@@ -571,7 +613,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
     PostIdentity.pressed(Map.get(msg, :press), socket, fn _params, socket ->
       case {socket.assigns[:editor_doc], StudioLive.parse_path(name)} do
         {%{}, [_ | _] = path} ->
-          tree_codelist_write(socket, path, code)
+          tree_codelist_write(socket, path, code, Map.fetch(msg, :was))
 
         _ ->
           {:noreply, socket}
@@ -583,14 +625,38 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
 
   # A Remove whose value another editor changed unseen writes nothing
   # (`FreshRemove`): theirs stays. A pick is this editor's own new value.
-  defp tree_codelist_write(socket, path, "" = code) do
-    case FreshRemove.check(socket, path) do
-      :moved -> {:noreply, socket}
-      :ok -> tree_codelist_save(socket, path, code)
+  # The write is fenced on the row the check read (task-5e1d9392f218d146):
+  # a pick that lands between the check and the write moved that row, the
+  # store writes nothing, and theirs stays too.
+  defp tree_codelist_write(socket, path, "", drawn) do
+    case FreshRemove.check(socket, path, drawn) do
+      :moved -> remove_unchanged(socket)
+      :ok -> tree_codelist_remove(socket, path, nil)
+      {:ok, row} -> tree_codelist_remove(socket, path, row)
     end
   end
 
-  defp tree_codelist_write(socket, path, code), do: tree_codelist_save(socket, path, code)
+  defp tree_codelist_write(socket, path, code, _drawn), do: tree_codelist_save(socket, path, code)
+
+  defp tree_codelist_remove(socket, path, row) do
+    {:noreply, saved} = tree_codelist_save(assign(socket, editor_if_row: row), path, "")
+    saved = assign(saved, editor_if_row: nil)
+
+    cond do
+      saved.assigns[:editor_write_landed] == true -> {:noreply, saved}
+      row && FreshRemove.moved?(socket, row) -> remove_unchanged(socket)
+      true -> remove_unchanged(saved)
+    end
+  end
+
+  defp remove_unchanged(socket) do
+    {:noreply,
+     put_flash(
+       socket,
+       :info,
+       gettext("Remove made no changes. Check the current code and try again.")
+     )}
+  end
 
   defp tree_codelist_save(socket, path, code) do
     form = picked_form(socket, path, code)
@@ -716,23 +782,33 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
   """
   def autosave_built(params, socket) when is_map(params) do
     {bases, params} = Map.pop(params, :bases, %{})
+    {keys, params} = built_keys(params, socket.assigns[:editor_schema])
     # A field held under the banner keeps its hold through the write, as
     # it does through a write of the whole form (`HeldFields`,
     # task-25de1fd76bf1f6d8): the save's "Saved" cleared the banner.
-    {doc, held} =
-      HeldFields.stored(
-        socket,
-        params["doc"] || %{},
-        target_key(params, socket.assigns[:editor_schema])
-      )
+    {doc, held} = HeldFields.stored(socket, params["doc"] || %{}, keys)
 
     params = if Map.has_key?(params, "doc"), do: Map.put(params, "doc", doc), else: params
-    {:noreply, saved} = autosave_open(params, socket, {:built, bases})
+    {:noreply, saved} = autosave_open(params, socket, {:built, bases, keys})
     {:noreply, HeldFields.restore(saved, held)}
   end
 
-  # `origin` is `:page` for a browser post, `{:built, bases}` for a change the
-  # server built. Only a browser post is read for codelist shape
+  @doc """
+  The top-level fields a built write (`autosave_built/2`) is a change of,
+  and its params without `:targets`. Several written as one save (Paste
+  document) are named by `:targets`, each once; none named there (no
+  `:targets`, or an empty list) and its `_target` names the one. The hold
+  and the save read the same keys.
+  """
+  def built_keys(params, schema) when is_map(params) do
+    case Map.pop(params, :targets) do
+      {[_ | _] = targets, params} -> {Enum.uniq(targets), params}
+      {_none, params} -> {target_key(params, schema), params}
+    end
+  end
+
+  # `origin` is `:page` for a browser post, `{:built, bases, keys}` for a
+  # change the server built. Only a browser post is read for codelist shape
   # (`CodelistShape`): a built one writes a stored value back as it is.
   # One parse per distinct rich text post for the whole post: the desk's
   # read of the page's value (`UnderLock.posted/4`) and the save's parse the
@@ -746,7 +822,8 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
 
     case params
          |> fold_dot_paths(socket)
-         |> KeptRows.only_stored(base_form(socket))
+         |> KeptRows.only_stored(base_form(socket), params, socket.assigns[:editor_schema])
+         |> KeyOnce.only_once(base_form(socket))
          |> KeptCodes.only_touched(base_form(socket), socket.assigns[:editor_schema]) do
       %{"doc" => posted} = folded ->
         # A rich text in an object written over another editor's change is
@@ -775,7 +852,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
 
         # A free-text field's post is merged onto the stored value from the
         # base the page reports (`RemoteValues`, task-35956a566dd2c862).
-        keys = target_key(params, socket.assigns[:editor_schema])
+        keys = target_keys(params, socket.assigns[:editor_schema], origin)
         path = target_path(params, keys)
         {doc, not_codes, built_bases} = page_codes(doc, socket, origin)
         # A page that rejoined a new socket, typed on a value it never took
@@ -786,19 +863,19 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
         units = units ++ rows ++ plain
         sent = doc
 
-        {doc, typed} =
-          TextRejoin.split(
+        {doc, typed, rejoined} =
+          TextRejoin.autosave(
             socket,
             units,
             params["_bp_seen"],
             doc,
-            targets ++ TextRejoin.row_targets(rows, path),
-            :autosave
+            targets ++ TextRejoin.row_targets(rows, path)
           )
 
         based =
           socket
           |> RemoteValues.put_bases(keys, params["_bp_seen"], path)
+          |> RemoteValues.add_bases(rejoined)
           |> RemoteValues.add_bases(built_bases)
 
         # So is a free-text field (`TextUnderLock`, task-5b8f13c40a052514),
@@ -821,10 +898,13 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
 
         text_held = TextUnderLock.held(written, text, doc)
 
+        # A field held refused while the rest of a write of several landed
+        # (`RefusedSave`, #27096) keeps its value in the form: the store
+        # did not move under it.
         saved =
           written
           |> assign(editor_text_held: text_held)
-          |> RemoteValues.settle(socket, keys, doc, path)
+          |> RemoteValues.settle(socket, keys -- RefusedSave.keys(written), doc, path)
 
         bases = based.assigns[:editor_field_bases] || %{}
 
@@ -886,7 +966,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
     {doc, not_codes, %{}}
   end
 
-  defp page_codes(doc, _socket, {:built, bases}), do: {doc, [], bases}
+  defp page_codes(doc, _socket, {:built, bases, _keys}), do: {doc, [], bases}
 
   # ── The dot-path fold (S9 crit 3, task-6d80c6cc7d97b1d1) ────────────────────
   #
@@ -950,9 +1030,16 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
     touched = touched_paths(socket)
     base_form = base_form(socket)
     targets = params |> Map.get("_target") |> List.wrap()
-    row_keys = params |> Enum.filter(fn {k, _} -> doc_key?(k) end) |> posted_row_keys()
+    row_keys = PostedRows.keys(params)
     # Keyless rows the page drew as another row than the form's there.
-    over = KeylessRowDraw.over_other(socket, params["_bp_rt_owner"], params["_bp_row_drew"])
+    over =
+      KeylessRowDraw.over_other(
+        socket,
+        params["_bp_rt_owner"],
+        params["_bp_row_drew"],
+        RowDrew.lengths(params),
+        row_keys
+      )
 
     {dotted, rest} =
       Enum.split_with(params, fn {k, v} ->
@@ -1001,19 +1088,6 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
   # dropped, never written into another. A row posted with no `_key` (or
   # `""`) is written by index, as before, unless it is a composite row and
   # the row at that index has a `_key` (`KeylessRowPost`): dropped.
-  defp posted_row_keys(dotted) do
-    for {name, key} <- dotted,
-        is_binary(key),
-        key != "",
-        path = StudioLive.parse_path(name),
-        match?([_, _ | _], path),
-        List.last(path) == "_key",
-        prefix = Enum.drop(path, -1),
-        is_integer(List.last(prefix)),
-        into: %{},
-        do: {prefix, key}
-  end
-
   defp row_path(path, _keys, form, _schema) when not is_map(form), do: {:ok, path}
 
   defp row_path(path, {keys, over}, form, schema),
@@ -1029,7 +1103,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
 
     with {:ok, key} <- Map.fetch(keys, Enum.reverse(posted)),
          rows when is_list(rows) <- form_at(form, Enum.reverse(now)) do
-      case row_index(rows, key, i, posted_keys(keys, Enum.reverse(tl(posted)))) do
+      case PostedRows.index(rows, key, i, keys, Enum.reverse(tl(posted))) do
         nil -> :drop
         j -> row_walk(rest, posted, [j | now], ctx)
       end
@@ -1060,38 +1134,6 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
   defp past_end?(nil, _i), do: true
   defp past_end?(rows, i) when is_list(rows), do: i >= length(rows)
   defp past_end?(_rows, _i), do: false
-
-  # The one row that has the key now; none: dropped. A key two rows share,
-  # in the form or in the post (written past the API's own checks), names
-  # no one row: by index while the form holds that key at the indexes the
-  # post gives it, else dropped. By index, B's row inserted before them took
-  # A's leaves (task-a35e29de94927377). Only the key's own places are
-  # compared: B's edit elsewhere in the array leaves the rows where A's page
-  # drew them (#29285 r1 review, F1-F3).
-  defp row_index(rows, key, i, posted) do
-    case for({%{"_key" => ^key}, j} <- Enum.with_index(rows), do: j) do
-      [j] when not is_map_key(posted.twice, key) -> j
-      [] -> nil
-      at -> if at == posted_at(posted, key), do: i
-    end
-  end
-
-  # The keys the post gives the rows of the array at `prefix`, by index,
-  # and those it gives more than one row.
-  defp posted_keys(keys, prefix) do
-    at =
-      for {path, key} <- keys,
-          Enum.drop(path, -1) == prefix,
-          into: %{},
-          do: {List.last(path), key}
-
-    twice =
-      at |> Map.values() |> Enum.frequencies() |> Map.filter(fn {_k, n} -> n > 1 end)
-
-    %{at: at, twice: twice}
-  end
-
-  defp posted_at(posted, key), do: Enum.sort(for({j, ^key} <- posted.at, do: j))
 
   defp form_at(form, path) do
     Enum.reduce_while(path, form, fn
@@ -1179,16 +1221,22 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
     end
   end
 
-  # Also a desk Remove in a tree codelist (`picked_form/3`).
-  defp unset_at(doc, [root]), do: Map.put(doc, root, "")
+  # Also a desk Remove in a tree codelist (`picked_form/3`) and a tags
+  # field's last tag removed (`Handlers.Tags`).
+  @doc false
+  def unset_at(doc, [root]), do: Map.put(doc, root, "")
 
   # A key in an object is written as `Forms.unset/0`, which the save reads
   # as unset: a key left out would be kept as stored, and a nil is a stored
-  # null the form drew back.
-  defp unset_at(doc, path) do
+  # null the form drew back. A row of a list of codes (`arrayOf` a codelist)
+  # is dropped from the list, as TanStack does; the last one leaves `[]`.
+  def unset_at(doc, path) do
     {parent, [key]} = Enum.split(path, -1)
 
     case value_at(doc, parent) do
+      list when is_list(list) and is_integer(key) and key >= 0 ->
+        put_at(doc, parent, List.delete_at(list, key))
+
       %{} = map when not is_struct(map) ->
         left = Map.put(map, key, Forms.unset())
 
@@ -1375,7 +1423,13 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
       new_list =
         case action do
           "add_row" ->
-            add_row(current, field, params["member"], keyed_parent?(form, key_path))
+            add_row(
+              current,
+              field,
+              params["member"],
+              keyed_parent?(form, key_path),
+              today(socket)
+            )
 
           "remove_row" ->
             ArrayField.remove_row(current, idx)
@@ -1387,46 +1441,63 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
             ArrayField.move_down(current, idx)
 
           other ->
-            ArrayItems.apply_op(other, current, idx, field, params, keyed_parent?(form, key_path))
+            ArrayItems.apply_op(
+              other,
+              current,
+              idx,
+              field,
+              params,
+              keyed_parent?(form, key_path),
+              today(socket)
+            )
         end
 
-      new_form = StudioLive.put_value_at(form, key_path, new_list)
-      # A refused array change is held under its own field (`RefusedSave`).
-      keys = Enum.take(key_path, 1)
-      {new_form, held} = HeldFields.stored(socket, new_form, keys)
-      # A row A removes is A's doing: a post sent before the redraw that
-      # carries it is not shown as lost (`DroppedRows`).
-      socket =
-        if action == "remove_row",
-          do: RichTextRemote.DroppedRows.removed(socket, row_at(current, idx), key_path ++ [idx]),
-          else: socket
+      # A press that leaves the list as it was (Remove or a move with no row
+      # there) changes nothing and writes nothing: on a new document it would
+      # store a document no one edited (#26972).
+      if List.wrap(new_list) == List.wrap(current) do
+        {:noreply, socket}
+      else
+        new_form = StudioLive.put_value_at(form, key_path, new_list)
+        # A refused array change is held under its own field (`RefusedSave`).
+        keys = Enum.take(key_path, 1)
+        {new_form, held} = HeldFields.stored(socket, new_form, keys)
+        # A row A removes is A's doing: a post sent before the redraw that
+        # carries it is not shown as lost (`DroppedRows`).
+        socket =
+          if action == "remove_row",
+            do:
+              RichTextRemote.DroppedRows.removed(socket, row_at(current, idx), key_path ++ [idx]),
+            else: socket
 
-      doc_before = socket.assigns[:editor_doc]
+        doc_before = socket.assigns[:editor_doc]
 
-      socket =
-        BarkparkWeb.Studio.Desk.ViewerRestore.RowTags.track_array_op(
-          socket,
-          key_path,
-          action,
-          idx,
-          params,
-          current,
-          new_list
-        )
+        socket =
+          BarkparkWeb.Studio.Desk.ViewerRestore.RowTags.track_array_op(
+            socket,
+            key_path,
+            action,
+            idx,
+            params,
+            current,
+            new_list
+          )
 
-      saved = socket |> RefusedSave.target(keys) |> autosave(new_form, :array_op, :built)
+        saved = socket |> RefusedSave.target(keys) |> autosave(new_form, :array_op, :built)
 
-      saved =
-        if saved.assigns[:editor_doc] != doc_before,
-          do: Phoenix.Component.assign(saved, :desk_row_tags, nil),
-          else: saved
+        saved =
+          if saved.assigns[:editor_doc] != doc_before,
+            do: Phoenix.Component.assign(saved, :desk_row_tags, nil),
+            else: saved
 
-      {:noreply,
-       saved
-       |> settle_dirty(keys)
-       |> row_draws()
-       |> HeldFields.restore(held)
-       |> RichTextRemote.DroppedRows.settled()}
+        {:noreply,
+         saved
+         |> keep_unsaved_values(new_form, keys)
+         |> settle_dirty(keys)
+         |> row_draws()
+         |> HeldFields.restore(held)
+         |> RichTextRemote.DroppedRows.settled()}
+      end
     end
   end
 
@@ -1511,17 +1582,22 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
   # `keyed_parent?` says the list sits inside an object that carries a `_key`
   # (a page-builder item, a custom block): Sanity's shape, where every object
   # in an array has a `_key`. A first row of an empty list there gets one too.
-  def add_row(current, field, member, keyed_parent? \\ false)
+  #
+  # `"$today"` in the new row (a member's `initialValue`, a subfield's
+  # `default`) is today on `clock` (`today/2`: the editor's workspace zone;
+  # nil reads UTC), as a new document's `initial_values` (task-4a676e4c83835f8f).
+  # Only the new row is resolved: the rows already there stay as stored.
+  def add_row(current, field, member, keyed_parent? \\ false, clock \\ nil)
 
-  def add_row(current, %{"of" => members} = field, member, _keyed_parent?)
+  def add_row(current, %{"of" => members} = field, member, _keyed_parent?, clock)
       when is_list(members) do
     case BarkparkWeb.Studio.StudioLive.Path.empty_for_of(field, member) do
-      %{} = row -> ArrayField.add_row(current, row)
+      %{} = row -> ArrayField.add_row(current, Today.resolve(row, clock || today(nil)))
       _ -> current
     end
   end
 
-  def add_row(current, field, _member, keyed_parent?) do
+  def add_row(current, field, _member, keyed_parent?, clock) do
     keyed? =
       if current == [],
         do: keyed_parent?,
@@ -1538,7 +1614,20 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
         row
       end
 
-    ArrayField.add_row(current, row)
+    ArrayField.add_row(current, Today.resolve(row, clock || today(nil)))
+  end
+
+  @doc """
+  The clock `"$today"` in a new array row reads: the editor's workspace zone
+  (`current_workspace`), else the edited schema's, else UTC; as the LiveView
+  new document does (`Desk.NewDoc`). Read only when a new row holds the token.
+  """
+  @spec today(Phoenix.LiveView.Socket.t() | nil, keyword()) :: (-> Today.clock())
+  def today(socket, opts \\ []) do
+    assigns = if socket, do: socket.assigns, else: %{}
+    ws = with %{id: id} <- assigns[:current_workspace], do: id
+    schema_ws = with %{workspace_id: id} <- assigns[:editor_schema], do: id
+    Today.later([ws, schema_ws], opts)
   end
 
   # A new row of a keyed list of references is the TanStack Studio's
@@ -1579,14 +1668,14 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
   # `editor_dirty` gates the concurrent-edit guard in
   # `Handlers.Lifecycle.doc_updated/2` + `document_changed/2`: while it is set,
   # a remote save does not replace the buffer. It means "the buffer holds an
-  # edit the store does not have", so a save that LANDED clears it
+  # edit the store does not have", so a landed save clears the posted keys
   # (task-6f5426c4b04de74b): the form then equals the store, and a later remote
   # save refreshes it. Before, the first keystroke set it for the rest of the
   # session, every remote save after it read as a conflict, B's form kept A's
   # old values, and B's next keystroke in that field wrote them back over A's.
   # A save that did not land keeps the buffer dirty and remembers the field
   # typed in (`editor_unsaved_keys`), so a remote save keeps that field and
-  # takes the others. Also reset on navigation, explicit save and Reload.
+  # takes the others. Navigation and Reload reset the whole set.
   #
   # A landed save also takes down the "Updated by another user" banner: what
   # it said was kept is now saved (#25880 review).
@@ -1599,7 +1688,12 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
   defp settled_dirty(socket, keys) do
     if socket.assigns[:save_status] == "Saved" do
       # A field the store refused earlier is still not saved (`RefusedSave`).
-      held = MapSet.new(RefusedSave.keys(socket))
+      held =
+        MapSet.union(
+          socket.assigns[:editor_unsaved_keys] || MapSet.new(),
+          MapSet.new(RefusedSave.keys(socket))
+        )
+
       dirty? = MapSet.size(held) > 0
 
       assign(socket,
@@ -1650,6 +1744,9 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
   # A checkbox list in an object or a row names its whole path in one
   # bracket, dotted (`doc[obj.tags][]`): its field is the first part, unless
   # the key is a top-level field's own name (`Path.target_field/2`).
+  defp target_keys(_params, _schema, {:built, _bases, keys}), do: keys
+  defp target_keys(params, schema, _origin), do: target_key(params, schema)
+
   defp target_key(%{"_target" => ["doc", key | _]}, schema) when is_binary(key),
     do: [StudioLive.Path.target_field(key, StudioLive.Path.field_names(schema))]
 

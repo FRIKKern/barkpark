@@ -133,10 +133,10 @@
   --muted-surface: var(--cc-card2);
   --text: var(--cc-fg);
   --muted-text: var(--cc-fg2);
-  --dim: var(--cc-fg3);
+  --dim: var(--cc-fg3); --meta-text: #656f7c;
   --border: rgba(var(--cc-line-rgb), 0.12);
   --warn-hsl: 35 92% 38%; --danger-hsl: 0 68% 42%; --info-hsl: 217.2 91.2% 59.8%;
-  --warn: hsl(var(--warn-hsl)); --danger: var(--cc-red-strong); --info: var(--cc-blue);
+  --warn: hsl(35 92% 29.5%); --danger: var(--cc-red-strong); --info: var(--cc-blue);
   --warn-soft: hsl(var(--warn-hsl) / 0.15); --danger-soft: hsl(var(--danger-hsl) / 0.15); --info-soft: hsl(var(--info-hsl) / 0.15);
   --warn-strong: #7d5500;
   --primary: hsl(151.96 71.81% 29.22%);
@@ -145,7 +145,7 @@
   --primary-hsl: 151.96 71.81% 29.22%;
   --ring-hsl: 163 42% 30%;
   --ring-soft: hsl(var(--ring-hsl) / 0.15);
-  --primary-soft: hsl(var(--primary-hsl) / 0.15);
+  --primary-soft: hsl(var(--primary-hsl) / 0.15); --primary-text: hsl(151.96 71.81% 25.72%);
   --ok-hsl: 142 72% 26%;
   --ok: hsl(var(--ok-hsl));
   --ok-soft: hsl(var(--ok-hsl) / 0.15);
@@ -181,10 +181,10 @@
   --muted-surface: var(--cc-card2);
   --text: var(--cc-fg);
   --muted-text: var(--cc-fg2);
-  --dim: var(--cc-fg3);
+  --dim: var(--cc-fg3); --meta-text: #808b9b;
   --border: rgba(var(--cc-line-rgb), 0.14);
   --warn-hsl: 38 94% 56%; --danger-hsl: 0 82% 66%; --info-hsl: 217.2 91.2% 59.8%;
-  --warn: hsl(var(--warn-hsl)); --danger: var(--cc-red); --info: var(--cc-blue);
+  --warn: hsl(38 94% 56%); --danger: var(--cc-red); --info: var(--cc-blue);
   --warn-soft: hsl(var(--warn-hsl) / 0.2); --danger-soft: hsl(var(--danger-hsl) / 0.2); --info-soft: hsl(var(--info-hsl) / 0.2);
   --warn-strong: #e8b45a;
   --primary: hsl(152.92 60% 52.94%);
@@ -193,7 +193,7 @@
   --primary-hsl: 152.92 60% 52.94%;
   --ring-hsl: 152.92 60% 52.94%;
   --ring-soft: hsl(var(--ring-hsl) / 0.2);
-  --primary-soft: hsl(var(--primary-hsl) / 0.2);
+  --primary-soft: hsl(var(--primary-hsl) / 0.2); --primary-text: hsl(152.92 60% 52.94%);
   --ok-hsl: 142 52% 52%;
   --ok: hsl(var(--ok-hsl));
   --ok-soft: hsl(var(--ok-hsl) / 0.2);
@@ -220,7 +220,7 @@ html[data-bp-theme="evergreen"] {
   --primary-hsl: 151.96 71.81% 29.22%;
   --ring-hsl: 163 42% 30%;
   --ring-soft: hsl(var(--ring-hsl) / 0.15);
-  --primary-soft: hsl(var(--primary-hsl) / 0.15);
+  --primary-soft: hsl(var(--primary-hsl) / 0.15); --primary-text: hsl(151.96 71.81% 25.72%);
 }
 html[data-bp-theme="evergreen"][data-theme="dark"] {
   --primary: hsl(152.92 60% 52.94%);
@@ -229,7 +229,7 @@ html[data-bp-theme="evergreen"][data-theme="dark"] {
   --primary-hsl: 152.92 60% 52.94%;
   --ring-hsl: 152.92 60% 52.94%;
   --ring-soft: hsl(var(--ring-hsl) / 0.2);
-  --primary-soft: hsl(var(--primary-hsl) / 0.2);
+  --primary-soft: hsl(var(--primary-hsl) / 0.2); --primary-text: hsl(152.92 60% 52.94%);
 }
 html[data-bp-theme="charple"] {
   --primary: hsl(282.39 44.23% 40.78%);
@@ -238,7 +238,7 @@ html[data-bp-theme="charple"] {
   --primary-hsl: 282.39 44.23% 40.78%;
   --ring-hsl: 282.39 44.23% 48.78%;
   --ring-soft: hsl(var(--ring-hsl) / 0.15);
-  --primary-soft: hsl(var(--primary-hsl) / 0.15);
+  --primary-soft: hsl(var(--primary-hsl) / 0.15); --primary-text: hsl(282.39 44.23% 40.78%);
 }
 html[data-bp-theme="charple"][data-theme="dark"] {
   --primary: hsl(282.56 58.11% 70.98%);
@@ -247,7 +247,7 @@ html[data-bp-theme="charple"][data-theme="dark"] {
   --primary-hsl: 282.56 58.11% 70.98%;
   --ring-hsl: 282.56 58.11% 70.98%;
   --ring-soft: hsl(var(--ring-hsl) / 0.2);
-  --primary-soft: hsl(var(--primary-hsl) / 0.2);
+  --primary-soft: hsl(var(--primary-hsl) / 0.2); --primary-text: hsl(282.56 58.11% 71.98%);
 }
 html[data-bp-theme="ember"] {
   --primary: hsl(19.33 71.29% 40.98%);
@@ -256,7 +256,7 @@ html[data-bp-theme="ember"] {
   --primary-hsl: 19.33 71.29% 40.98%;
   --ring-hsl: 19.33 71.29% 48.98%;
   --ring-soft: hsl(var(--ring-hsl) / 0.15);
-  --primary-soft: hsl(var(--primary-hsl) / 0.15);
+  --primary-soft: hsl(var(--primary-hsl) / 0.15); --primary-text: hsl(19.33 71.29% 36.98%);
 }
 html[data-bp-theme="ember"][data-theme="dark"] {
   --primary: hsl(19.01 75.53% 63.14%);
@@ -265,7 +265,7 @@ html[data-bp-theme="ember"][data-theme="dark"] {
   --primary-hsl: 19.01 75.53% 63.14%;
   --ring-hsl: 19.01 75.53% 63.14%;
   --ring-soft: hsl(var(--ring-hsl) / 0.2);
-  --primary-soft: hsl(var(--primary-hsl) / 0.2);
+  --primary-soft: hsl(var(--primary-hsl) / 0.2); --primary-text: hsl(19.01 75.53% 63.14%);
 }
 html[data-bp-theme="fjord"] {
   --primary: hsl(191.6 80.95% 28.82%);
@@ -274,7 +274,7 @@ html[data-bp-theme="fjord"] {
   --primary-hsl: 191.6 80.95% 28.82%;
   --ring-hsl: 191.6 80.95% 36.82%;
   --ring-soft: hsl(var(--ring-hsl) / 0.15);
-  --primary-soft: hsl(var(--primary-hsl) / 0.15);
+  --primary-soft: hsl(var(--primary-hsl) / 0.15); --primary-text: hsl(191.6 80.95% 27.82%);
 }
 html[data-bp-theme="fjord"][data-theme="dark"] {
   --primary: hsl(193.27 62.43% 64.51%);
@@ -283,7 +283,7 @@ html[data-bp-theme="fjord"][data-theme="dark"] {
   --primary-hsl: 193.27 62.43% 64.51%;
   --ring-hsl: 193.27 62.43% 64.51%;
   --ring-soft: hsl(var(--ring-hsl) / 0.2);
-  --primary-soft: hsl(var(--primary-hsl) / 0.2);
+  --primary-soft: hsl(var(--primary-hsl) / 0.2); --primary-text: hsl(193.27 62.43% 64.51%);
 }
 html[data-bp-theme="iris"] {
   --primary: hsl(248.75 63.72% 55.69%);
@@ -292,7 +292,7 @@ html[data-bp-theme="iris"] {
   --primary-hsl: 248.75 63.72% 55.69%;
   --ring-hsl: 248.75 63.72% 62%;
   --ring-soft: hsl(var(--ring-hsl) / 0.15);
-  --primary-soft: hsl(var(--primary-hsl) / 0.15);
+  --primary-soft: hsl(var(--primary-hsl) / 0.15); --primary-text: hsl(248.75 63.72% 55.69%);
 }
 html[data-bp-theme="iris"][data-theme="dark"] {
   --primary: hsl(248.87 100% 77.45%);
@@ -301,7 +301,25 @@ html[data-bp-theme="iris"][data-theme="dark"] {
   --primary-hsl: 248.87 100% 77.45%;
   --ring-hsl: 248.87 100% 77.45%;
   --ring-soft: hsl(var(--ring-hsl) / 0.2);
-  --primary-soft: hsl(var(--primary-hsl) / 0.2);
+  --primary-soft: hsl(var(--primary-hsl) / 0.2); --primary-text: hsl(248.87 100% 77.45%);
+}
+html[data-bp-theme="neutral"] {
+  --primary: hsl(0 0% 3.9%);
+  --primary-fg: hsl(0 0% 100%);
+  --ring: hsl(0 0% 11.9%);
+  --primary-hsl: 0 0% 3.9%;
+  --ring-hsl: 0 0% 11.9%;
+  --ring-soft: hsl(var(--ring-hsl) / 0.15);
+  --primary-soft: hsl(var(--primary-hsl) / 0.15); --primary-text: hsl(0 0% 3.9%);
+}
+html[data-bp-theme="neutral"][data-theme="dark"] {
+  --primary: hsl(0 0% 95%);
+  --primary-fg: hsl(0 0% 8%);
+  --ring: hsl(0 0% 95%);
+  --primary-hsl: 0 0% 95%;
+  --ring-hsl: 0 0% 95%;
+  --ring-soft: hsl(var(--ring-hsl) / 0.2);
+  --primary-soft: hsl(var(--primary-hsl) / 0.2); --primary-text: hsl(0 0% 95%);
 }
 /* Motion collapses when the user asks for it (decision 29). Only the token
    durations go to 0 — spinner keyframes keep their literal duration because
@@ -886,10 +904,10 @@ select.form-input {
 
 /* ---------------------------------------------- OAuth / SSO (oauth-sso) */
 /* "or" divider between password auth and the provider buttons — the mono
-   eyebrow voice (machine string, meta duty: --cc-fg4 is capped ≥3:1). */
+   eyebrow voice (machine string, meta duty: --meta-text, fg4's AA text tier). */
 .oauth-divider {
   display: flex; align-items: center; gap: 12px;
-  margin: 20px 0; color: var(--cc-fg4);
+  margin: 20px 0; color: var(--meta-text);
   font-family: var(--mono); font-size: var(--text-xs);
   text-transform: uppercase; letter-spacing: 0.14em;
 }
@@ -1551,7 +1569,7 @@ select.form-input {
    suite is the ATTRIBUTION fence only — its own arm "fence does NOT over-fire: a
    legitimate design/tokens.json edit regenerates, exit 0, no refusal" asserts the
    opposite. What actually POLICES this family is design/check.mjs Part D
-   (design/check/part-d.mjs, at `wantProv`): it compares the CSS --provider-* kind set AND the Go
+   (design/check/part-cloud-lifecycle-parity.mjs, at `wantProv`): it compares the CSS --provider-* kind set AND the Go
    GenProviderMark kind set against `PROVIDERS` and fails on either mismatch, so
    the dual emission is not optional once a kind is added. The instrument that
    met the original attempt is not recorded; the reason below is, and it stands
@@ -6144,7 +6162,7 @@ a.btn.site-open, a.btn.site-open:hover { text-decoration: none; }
 .ws-plan {
   flex: 0 0 auto; padding: 2px 8px; border-radius: var(--pill);
   font-size: var(--text-xs); font-weight: 600;
-  background: hsl(var(--primary-hsl) / 0.12); color: var(--primary);
+  background: hsl(var(--primary-hsl) / 0.12); color: var(--primary-text);
 }
 .ws-caret { flex: 0 0 auto; margin-left: auto; opacity: 0.55; color: var(--muted-text); }
 
@@ -6153,7 +6171,7 @@ a.btn.site-open, a.btn.site-open:hover { text-decoration: none; }
   display: flex; align-items: center; gap: 8px;
   padding: 7px 10px; margin-bottom: 14px;
   border: 1px solid rgba(var(--cc-line-rgb), 0.1); border-radius: var(--radius);
-  background: transparent; color: var(--cc-fg4); cursor: pointer;
+  background: transparent; color: var(--meta-text); cursor: pointer;
   font: inherit; font-size: var(--text-sm); transition: border-color var(--t), color var(--t);
 }
 .nav-find:hover { border-color: rgba(var(--cc-line-rgb), 0.22); color: var(--muted-text); }
@@ -6168,7 +6186,7 @@ a.btn.site-open, a.btn.site-open:hover { text-decoration: none; }
 .nav-layer { display: flex; flex-direction: column; gap: 2px; }
 .nav-eyebrow {
   font-family: var(--mono); font-size: var(--text-xs); letter-spacing: 0.14em;
-  color: var(--cc-fg4); padding: 8px 10px 4px; text-transform: uppercase;
+  color: var(--meta-text); padding: 8px 10px 4px; text-transform: uppercase;
 }
 .nav-group { margin-top: 12px; padding-top: 10px; border-top: 1px solid rgba(var(--cc-line-rgb), 0.06); display: flex; flex-direction: column; gap: 2px; }
 
@@ -6207,7 +6225,7 @@ a.btn.site-open, a.btn.site-open:hover { text-decoration: none; }
 .nav-back {
   display: flex; align-items: center; gap: 8px;
   padding: 6px 10px; border-radius: var(--radius);
-  font-size: 12.5px; color: var(--cc-fg4); transition: background var(--t), color var(--t);
+  font-size: 12.5px; color: var(--meta-text); transition: background var(--t), color var(--t);
 }
 .nav-back:hover { background: rgba(var(--cc-line-rgb), 0.05); color: var(--muted-text); text-decoration: none; }
 .nav-ctx { display: flex; align-items: center; gap: 8px; padding: 10px 10px 2px; }
@@ -6228,7 +6246,7 @@ a.btn.site-open, a.btn.site-open:hover { text-decoration: none; }
 .nav-account:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--cc-bg-side), 0 0 0 4px var(--ring); }
 .acct-id { display: flex; flex-direction: column; line-height: 1.25; min-width: 0; }
 .acct-name { font-size: var(--text-sm); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.acct-email { font-size: var(--text-xs); color: var(--cc-fg4); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.acct-email { font-size: var(--text-xs); color: var(--meta-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* ---------- topbar: instance-scope dropdown ---------- */
 .topbar-scope { position: relative; }
@@ -6248,7 +6266,7 @@ a.btn.site-open, a.btn.site-open:hover { text-decoration: none; }
   border-radius: var(--radius-lg); box-shadow: var(--shadow); padding: 6px;
   display: flex; flex-direction: column; gap: 2px;
 }
-.scope-eyebrow { font-family: var(--mono); font-size: var(--text-xs); letter-spacing: 0.14em; color: var(--cc-fg4); padding: 6px 10px 4px; text-transform: uppercase; }
+.scope-eyebrow { font-family: var(--mono); font-size: var(--text-xs); letter-spacing: 0.14em; color: var(--meta-text); padding: 6px 10px 4px; text-transform: uppercase; }
 .scope-empty { padding: 10px; font-size: var(--text-sm); color: var(--muted-text); }
 .scope-item {
   display: flex; align-items: center; gap: 10px;
@@ -6311,7 +6329,7 @@ a.btn.site-open, a.btn.site-open:hover { text-decoration: none; }
 .team-sub { display: block; font-size: var(--text-xs); font-weight: 400; color: var(--muted-text); }
 .team-role {
   flex: 0 0 auto; font-family: var(--mono); font-size: var(--text-xs); letter-spacing: 0.04em;
-  color: var(--cc-fg4); text-transform: lowercase;
+  color: var(--meta-text); text-transform: lowercase;
 }
 .team-check { flex: 0 0 auto; color: var(--text); font-size: 12px; }
 .team-empty { padding: 10px; font-size: var(--text-sm); color: var(--muted-text); }

@@ -1982,9 +1982,9 @@ defmodule BarkparkCloud.Registry do
     end
   end
 
-  defp active_deprovision_job?(barkpark_id) do
-    active_job_of_kind?(barkpark_id, "deprovision")
-  end
+  @doc false
+  def active_deprovision_job?(barkpark_id),
+    do: active_job_of_kind?(barkpark_id, "deprovision")
 
   @doc """
   Enqueue a `pending` ATTACH-DOMAIN job for `barkpark` — the custom-domain
@@ -9701,7 +9701,7 @@ defmodule BarkparkCloud.Registry do
   # `last_seen_at IS NULL` cannot carry this weight in either direction. It means
   # the AGENT never phoned home; it says nothing about the APP. Driven live
   # 2026-09-10 against `gyldendal.barkpark.cloud` (see
-  # `tooling/grip/ledger/dr-w25-gyldendal-taker-probe-2026-09-10.md`): the box at
+  # `c318eed604:tooling/grip/ledger/dr-w25-gyldendal-taker-probe-2026-09-10.md`): the box at
   # 116.203.98.0 answers 302, `/status.json` reports `operational` on database,
   # migrations and plugins, and `uptime_seconds` 5_568_983 = 64.5 days unbroken —
   # while its Let's Encrypt certificate was RENEWED on 2026-09-05, i.e. the

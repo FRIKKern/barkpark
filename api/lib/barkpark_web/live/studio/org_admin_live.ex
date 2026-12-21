@@ -55,6 +55,9 @@ defmodule BarkparkWeb.Studio.OrgAdminLive do
     # `AuditScope.rows/1` — a heavy read. This portal is admin-gated (no crawler
     # consumes the dead HTML), so run `load/1` ONLY on the live mount; the dead
     # render carries empty placeholders (there is no handle_params here).
+    # `org_scoped` is no placeholder: it reads only the operator allowlist, so
+    # the first paint tells a scoped admin the scope line instead of claiming
+    # "No organizations yet." until the socket connects (gh-26655).
     socket =
       if connected?(socket) do
         load(socket)
@@ -62,7 +65,7 @@ defmodule BarkparkWeb.Studio.OrgAdminLive do
         assign(socket,
           page_title: gettext("Organization Admin"),
           orgs: [],
-          org_scoped: false,
+          org_scoped: BarkparkWeb.Studio.OrgAdminLive.OrgScope.scoped?(socket.assigns),
           recent_audit: [],
           minted: %{}
         )
@@ -205,6 +208,15 @@ defmodule BarkparkWeb.Studio.OrgAdminLive do
          put_flash(socket, :error, gettext("could not update the allowed sign-in methods"))}
     end
   end
+
+  # Past `OrgScope.guard` (the org is the viewer's), an event no clause above
+  # takes, such as an unknown name or `toggle_require_mfa` without `to`, used
+  # to raise FunctionClauseError and kill the viewer's socket
+  # (task-98f0a51d52aaf59c). Refuse it with a flash and write nothing. The
+  # flash names no event or parameter.
+  defp do_event(_event, _params, socket),
+    do:
+      {:noreply, put_flash(socket, :error, gettext("That action is not available on this page."))}
 
   # An organization spans workspaces, so the row names none: the organization
   # rides the metadata, where `Barkpark.Audit`'s organization listing reads it.

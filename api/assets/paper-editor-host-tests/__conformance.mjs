@@ -1,7 +1,7 @@
 import { JSDOM } from "./jsdom.mjs";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { MISSING, PACK, cli, diffShapes, shapeOf } from "../../priv/portable_doc/conformance/conformance.mjs";
+import { BARKPARK_PACKS, MISSING, cli, diffShapes, shapeOf } from "../../priv/portable_doc/conformance/conformance.mjs";
 import { runToTiptap } from "../paper-editor/src/canvas/run-convert.js";
 import { projectMountedTableForReader } from "../paper-editor/src/canvas/table-node.js";
 
@@ -19,7 +19,6 @@ globalThis.CSS ||= { escape: String };
 window.BP_PAPER_EDITOR_NO_INJECT = true;
 await import("../paper-editor/src/index.js");
 
-const fragments = JSON.parse(readFileSync(join(PACK, "fragments.json"), "utf8"));
 const PLUMBING_ATTRS = ["contenteditable", "draggable", "spellcheck", "tabindex", "data-bp-id", "data-bp-type", "data-field-type", "data-test-id", "data-bp-conformance-root", "data-bp-fleet-id"];
 const CHROME = [
   ".ProseMirror-trailingBreak",
@@ -35,7 +34,7 @@ const CHROME = [
   ".bp-canvas-section > [data-test-id=paper-section-title][hidden]",
 ].join(", ");
 
-function paint(canvas, block) {
+function paint(canvas, block, fragments) {
   let hostPainted = false;
   for (const hole of canvas.querySelectorAll("[data-bp-fleet-body]")) {
     const html = fragments[block.type];
@@ -265,7 +264,6 @@ function strip(root) {
     if (el.hasAttribute("data-bp-conformance-root")) {
       if (el.style.display === "none") el.style.removeProperty("display");
       if (el.getAttribute("style") === "") el.removeAttribute("style");
-      el.removeAttribute("loading");
       el.removeAttribute("aria-hidden");
     }
     if (semanticRoot) {
@@ -286,7 +284,7 @@ function fragment(html) {
   return t.content.childNodes;
 }
 
-async function judge(golden) {
+async function judge(golden, fragments) {
   const { content } = runToTiptap([golden.input]);
   if (content.length > 0 && content.every((n) => n.type === "bpOpaque")) return MISSING;
   const block = { ...golden.input, id: "conformance" };
@@ -297,7 +295,7 @@ async function judge(golden) {
     await new Promise((r) => setTimeout(r, 0));
     const pm = canvas.querySelector(".ProseMirror");
     if (!pm) return [`canvas mounted no editor for ${golden.type}`];
-    const hostPainted = paint(canvas, block);
+    const hostPainted = paint(canvas, block, fragments);
     await new Promise((r) => setTimeout(r, 0));
     // A container may mount independently conformant children (for example a
     // section of cards). A typed child marker cannot represent a different
@@ -367,5 +365,8 @@ for (const [type, html, expectedHtml] of semanticMutationProbes) {
   if (diff.length === 0) throw new Error(`${type} semantic mutation was repaired into a false pass: ${normalized.outerHTML}`);
 }
 
-await cli({ renderer: "editor-canvas", compare: "dom", judge });
+await cli(BARKPARK_PACKS.map(({ pack }) => {
+  const fragments = JSON.parse(readFileSync(join(pack, "fragments.json"), "utf8"));
+  return { renderer: "editor-canvas", compare: "dom", pack, judge: (golden) => judge(golden, fragments) };
+}));
 window.close();

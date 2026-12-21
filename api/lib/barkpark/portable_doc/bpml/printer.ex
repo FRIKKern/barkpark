@@ -11,12 +11,62 @@ defmodule Barkpark.PortableDoc.Bpml.Printer do
   lossy `""`. Callers turn that into an honest 422.
   """
 
-  alias Barkpark.PortableDoc.Bpml.{ListItems, PrintMark, Unwritable}
+  alias Barkpark.PortableDoc.Bpml.{ListItems, MasterRef, PrintMark, SectionLayout, Unwritable}
   alias Barkpark.PortableDoc.Bpml.UnprintableError
 
   @indent "  "
 
+  # The one table of the printer's alias reads (see "alias-key read tolerance"
+  # below). Each row is
+  # `{block type, scope, canonical key the parser writes, keys in read order, shape}`;
+  # scope `:block` is the block map, `{:each, key}` each map in that list. The
+  # shape says how the printer reads the body: `:raw` as it is, `:plain` as
+  # escaped text (`plain_alias/2`), `:inline` as inline markup, `:head_cells`
+  # through `head_cell/1`. Every alias read below takes its keys from here, and
+  # the round trip's normal form (`Bpml.Canonical.AliasKey`) reads this same table.
+  @aliases [
+    {"byline", :block, "items", ["items", "content"], :raw},
+    {"code", :block, "value", ["value", "code", "content", "text"], :plain},
+    {"steps", :block, "steps", ["steps", "items"], :raw},
+    {"steps", {:each, "steps"}, "blocks", ["children", "blocks", "content"], :raw},
+    {"table", :block, "head", ["head", "header", "headers", "columns"], :head_cells},
+    {"section", :block, "blocks", ["blocks", "children"], :raw},
+    {"expandable", :block, "blocks", ["children", "blocks"], :raw},
+    {"expandable", :block, "summary", ["summary", "title"], :plain},
+    {"paper-links", :block, "refs", ["refs", "items"], :raw},
+    {"cards", {:each, "items"}, "text", ["text", "body"], :plain},
+    {"terminal", :block, "children", ["children", "blocks"], :raw},
+    {"pipeline", :block, "nodes", ["nodes", "items"], :raw},
+    {"stat-grid", :block, "items", ["items", "stats"], :raw},
+    {"blockquote", :block, "cite", ["cite", "attribution"], :plain},
+    {"blockquote", :block, "content", ["content", "text"], :inline},
+    {"toc", {:each, "items"}, "text", ["text", "title"], :plain},
+    {"bar-chart", :block, "bars", ["bars", "items"], :raw},
+    {"lineage", :block, "nodes", ["nodes", "items"], :raw},
+    {"quote", :block, "cite", ["cite", "attribution"], :plain},
+    {"quote", :block, "content", ["content", "text"], :inline},
+    {"heading", :block, "text", ["text", "content"], :plain},
+    {"eyebrow", :block, "text", ["text", "content"], :plain},
+    {"paragraph", :block, "content", ["content", "text"], :inline},
+    {"pullquote", :block, "content", ["content", "text"], :inline},
+    {"ingress", :block, "content", ["content", "text"], :inline}
+  ]
+
+  @alias_keys Map.new(@aliases, fn {type, _scope, key, keys, _shape} -> {{type, key}, keys} end)
+
+  if map_size(@alias_keys) != length(@aliases),
+    do: raise(CompileError, description: "Printer @aliases holds a block type and key twice")
+
   # ── public ──────────────────────────────────────────────────────────────────
+
+  @doc """
+  The printer's alias reads, one row per body it reads under more than one key:
+  `{block type, scope, canonical key, keys in read order, shape}`.
+  """
+  @spec aliases() :: [
+          {String.t(), :block | {:each, String.t()}, String.t(), [String.t()], atom()}
+        ]
+  def aliases, do: @aliases
 
   # `print="N"` marks a Paper holding a form the printer began to show at N
   # (`PrintMark`): a copy with a lower mark was pulled before, and a push
@@ -105,7 +155,7 @@ defmodule Barkpark.PortableDoc.Bpml.Printer do
   defp block(%{"type" => "byline"} = b, d) do
     items =
       Enum.map(
-        alias_get(b, ["items", "content"]) || [],
+        aliased(b, "byline", "items") || [],
         &"#{pad(d + 1)}<item>#{byline_item(&1)}</item>"
       )
 
@@ -149,7 +199,7 @@ defmodule Barkpark.PortableDoc.Bpml.Printer do
     do:
       pad(d) <>
         "<code#{attr_str(b, ["id", "lang"])}>" <>
-        "#{esc(plain_alias(b, ["value", "code", "content", "text"]) || "")}</code>"
+        "#{esc(plain_aliased(b, "code", "value") || "")}</code>"
 
   defp block(%{"type" => "diagram"} = b, d),
     do:
@@ -196,21 +246,23 @@ defmodule Barkpark.PortableDoc.Bpml.Printer do
 
   defp block(%{"type" => "steps"} = b, d) do
     items =
-      Enum.map(alias_get(b, ["steps", "items"]) || [], fn s ->
+      Enum.map(aliased(b, "steps", "steps") || [], fn s ->
         # Match the reader's visible `children` body, including an explicitly
         # empty list. BPML canonicalizes it to `blocks`; older `content` bodies
         # remain accepted as nested blocks, not inline nodes.
+        [shown | older] = step_keys = alias_keys("steps", "blocks")
+
         body =
-          case Map.get(s, "children") do
+          case Map.get(s, shown) do
             children when is_list(children) -> children
-            absent when absent in [nil, false] -> alias_get(s, ["blocks", "content"]) || []
+            absent when absent in [nil, false] -> alias_get(s, older) || []
             _ -> raise(UnprintableError.new(:block, "steps"))
           end
 
         # BPML can spell one body only. Refuse a distinct authored shadow
         # rather than exposing hidden content or deleting it on pull/push.
         conflicting_body? =
-          Enum.any?(["children", "blocks", "content"], fn key ->
+          Enum.any?(step_keys, fn key ->
             value = Map.get(s, key)
             value not in [nil, false, "", [], %{}] and value != body
           end)
@@ -237,7 +289,7 @@ defmodule Barkpark.PortableDoc.Bpml.Printer do
 
   defp block(%{"type" => "table"} = b, d) do
     head =
-      case alias_get(b, ["head", "header", "headers", "columns"]) || [] do
+      case aliased(b, "table", "head") || [] do
         [] ->
           []
 
@@ -285,9 +337,24 @@ defmodule Barkpark.PortableDoc.Bpml.Printer do
     wrap("table", table_attrs, cols ++ head ++ rows, d)
   end
 
+  # A section's `layout` prints as its first child, `<layout>` (`SectionLayout`),
+  # when it reads back as the same value; otherwise it is left out, as it was
+  # before the element, and `Bpml.WriteWall` keeps the section as stored.
   defp block(%{"type" => "section"} = b, d) do
-    children = Enum.map(alias_get(b, ["blocks", "children"]) || [], &block(&1, d + 1))
-    wrap("section", attr_str(drop_nonscalar_variant(b), ["id", "title", "variant"]), children, d)
+    layout =
+      case SectionLayout.tree(b["layout"]) do
+        nil -> []
+        tree -> [element(tree, d + 1)]
+      end
+
+    children = Enum.map(aliased(b, "section", "blocks") || [], &block(&1, d + 1))
+
+    wrap(
+      "section",
+      attr_str(drop_nonscalar_variant(b), ["id", "title", "variant"]),
+      layout ++ children,
+      d
+    )
   end
 
   # The divider is a self-closing leaf — the kernel's one rule (<hr/>). Web
@@ -303,9 +370,9 @@ defmodule Barkpark.PortableDoc.Bpml.Printer do
   # fully on the web, so printing it empty would be a silent loss through sync.
   # The parser emits canonical "blocks", so the second print is byte-stable.
   defp block(%{"type" => "expandable"} = b, d) do
-    body = alias_get(b, ["children", "blocks"]) || []
+    body = aliased(b, "expandable", "blocks") || []
     children = Enum.map(body, &block(&1, d + 1))
-    summary = plain_alias(b, ["summary", "title"])
+    summary = plain_aliased(b, "expandable", "summary")
     # `open` (initially expanded) rides only when stored as a boolean, so an
     # expandable without the key prints byte-identically to before.
     open = if is_boolean(Map.get(b, "open")), do: Map.get(b, "open")
@@ -337,11 +404,17 @@ defmodule Barkpark.PortableDoc.Bpml.Printer do
   # field, so it takes the element BODY. `featured` / `prefer_authored_copy`
   # are booleans: they print as "true"/"false" and the parser coerces them back
   # (`bool_attr`), so a pull/push round trip does not retype the stored ref.
+  # A legacy ref stored as a bare slug string has no `<ref>` spelling that
+  # reads back as a string, so it refuses rather than retype it to a map.
   defp block(%{"type" => "paper-links"} = b, d) do
     refs =
-      Enum.map(alias_get(b, ["refs", "items"]) || [], fn r ->
-        "#{pad(d + 1)}<ref#{attr_str(r, ["slug", "title", "eyebrow", "meta", "reason", "featured", "prefer_authored_copy"])}>" <>
-          "#{esc(plain_alias(r, ["description"]) || "")}</ref>"
+      Enum.map(aliased(b, "paper-links", "refs") || [], fn
+        r when is_map(r) ->
+          "#{pad(d + 1)}<ref#{attr_str(r, ["slug", "title", "eyebrow", "meta", "reason", "featured", "prefer_authored_copy"])}>" <>
+            "#{esc(plain_text(r, "description") || "")}</ref>"
+
+        _legacy ->
+          raise(UnprintableError.new(:block, "paper-links"))
       end)
 
     wrap("paper-links", attr_str(b, ["id", "title", "description", "layout"]), refs, d)
@@ -353,7 +426,7 @@ defmodule Barkpark.PortableDoc.Bpml.Printer do
     items =
       Enum.map(Map.get(b, "items", []), fn i ->
         "#{pad(d + 1)}<card#{attr_str(i, ["title", "tone", "href"])}>" <>
-          "#{esc(plain_alias(i, ["text", "body"]) || "")}</card>"
+          "#{esc(plain_aliased(i, "cards", "text") || "")}</card>"
       end)
 
     wrap("cards", attr_str(b, ["id"]), items, d)
@@ -365,7 +438,7 @@ defmodule Barkpark.PortableDoc.Bpml.Printer do
   # read with the renderer's own preference (compose.ex `container_children`:
   # "children" first, then "blocks"); the parser emits canonical "children".
   defp block(%{"type" => "terminal"} = b, d) do
-    children = Enum.map(alias_get(b, ["children", "blocks"]) || [], &block(&1, d + 1))
+    children = Enum.map(aliased(b, "terminal", "children") || [], &block(&1, d + 1))
     wrap("terminal", attr_str(b, ["id", "title", "footer", "live"]), children, d)
   end
 
@@ -379,9 +452,9 @@ defmodule Barkpark.PortableDoc.Bpml.Printer do
   # the string it was.
   defp block(%{"type" => "pipeline"} = b, d) do
     nodes =
-      Enum.map(alias_get(b, ["nodes", "items"]) || [], fn n ->
+      Enum.map(aliased(b, "pipeline", "nodes") || [], fn n ->
         "#{pad(d + 1)}<node#{attr_str(n, ["title", "kind", "source", "files"])}>" <>
-          "#{esc(plain_alias(n, ["detail"]) || "")}</node>"
+          "#{esc(plain_text(n, "detail") || "")}</node>"
       end)
 
     wrap("pipeline", attr_str(b, ["id"]), nodes, d)
@@ -396,7 +469,7 @@ defmodule Barkpark.PortableDoc.Bpml.Printer do
       raise(UnprintableError.new(:block, "stat-grid"))
     end
 
-    items = Enum.map(alias_get(b, ["items", "stats"]) || [], &"#{pad(d + 1)}#{stat_item(&1)}")
+    items = Enum.map(aliased(b, "stat-grid", "items") || [], &"#{pad(d + 1)}#{stat_item(&1)}")
     wrap("stat-grid", attr_str(b, ["id", "sourceDefault"]), items, d)
   end
 
@@ -404,11 +477,11 @@ defmodule Barkpark.PortableDoc.Bpml.Printer do
   # renderer reads it (compose.ex `paragraph_inline`: `content`, else a bare
   # `text` string), attribution under `cite`/`attribution`.
   defp block(%{"type" => "blockquote"} = b, d) do
-    cite = plain_alias(b, ["cite", "attribution"])
+    cite = plain_aliased(b, "blockquote", "cite")
 
     pad(d) <>
       "<blockquote#{attr_str(%{"id" => Map.get(b, "id"), "cite" => cite}, ["id", "cite"])}>" <>
-      inline(alias_get(b, ["content", "text"]) || []) <> "</blockquote>"
+      inline(aliased(b, "blockquote", "content") || []) <> "</blockquote>"
   end
 
   # `toc` — a table of contents. `level` is an integer and `numbered`/`depth`
@@ -418,7 +491,7 @@ defmodule Barkpark.PortableDoc.Bpml.Printer do
     entries =
       Enum.map(Map.get(b, "items", []), fn i ->
         "#{pad(d + 1)}<entry#{attr_str(i, ["level", "anchor"])}>" <>
-          "#{esc(plain_alias(i, ["text", "title"]) || "")}</entry>"
+          "#{esc(plain_aliased(i, "toc", "text") || "")}</entry>"
       end)
 
     wrap("toc", attr_str(b, ["id", "depth", "numbered", "sticky"]), entries, d)
@@ -428,7 +501,7 @@ defmodule Barkpark.PortableDoc.Bpml.Printer do
   # numbers) is a boolean.
   defp block(%{"type" => "bar-chart"} = b, d) do
     bars =
-      Enum.map(alias_get(b, ["bars", "items"]) || [], fn bar ->
+      Enum.map(aliased(b, "bar-chart", "bars") || [], fn bar ->
         "#{pad(d + 1)}<bar#{attr_str(bar, ["label", "value"])}/>"
       end)
 
@@ -439,9 +512,9 @@ defmodule Barkpark.PortableDoc.Bpml.Printer do
   # THE KILDE LAW's provenance ref and is never dropped.
   defp block(%{"type" => "lineage"} = b, d) do
     nodes =
-      Enum.map(alias_get(b, ["nodes", "items"]) || [], fn n ->
+      Enum.map(aliased(b, "lineage", "nodes") || [], fn n ->
         "#{pad(d + 1)}<lineage-node#{attr_str(n, ["title", "overline", "source", "tone", "unit", "value"])}>" <>
-          "#{esc(plain_alias(n, ["body"]) || "")}</lineage-node>"
+          "#{esc(plain_text(n, "body") || "")}</lineage-node>"
       end)
 
     wrap("lineage", attr_str(b, ["id", "sourceDefault"]), nodes, d)
@@ -471,11 +544,11 @@ defmodule Barkpark.PortableDoc.Bpml.Printer do
   # (compose.ex renders it BY aliasing to blockquote). Same shape, own tag, so
   # the stored `"type" => "quote"` survives a pull/push unchanged.
   defp block(%{"type" => "quote"} = b, d) do
-    cite = plain_alias(b, ["cite", "attribution"])
+    cite = plain_aliased(b, "quote", "cite")
 
     pad(d) <>
       "<quote#{attr_str(%{"id" => Map.get(b, "id"), "cite" => cite}, ["id", "cite"])}>" <>
-      inline(alias_get(b, ["content", "text"]) || []) <> "</quote>"
+      inline(aliased(b, "quote", "content") || []) <> "</quote>"
   end
 
   # `chart` — a line/area plot. The axis bounds and every series point are
@@ -535,6 +608,15 @@ defmodule Barkpark.PortableDoc.Bpml.Printer do
   # back without the key it was printed from.
   defp block(%{"type" => "figure", "child" => child} = b, d) when is_map(child),
     do: wrap("figure", attr_str(b, ["id", "caption"]), [block(child, d + 1)], d)
+
+  # Linked instances must have a printable view before a member can pin
+  # or detach one. Keep an explicit nil (follow latest) distinct from
+  # an omitted field, which may have been hidden by the reader schema.
+  defp block(%{"type" => "master-ref", "master" => master} = b, d)
+       when is_binary(master) and master != "" do
+    attrs = MasterRef.print_attrs(b)
+    pad(d) <> "<master-ref#{attr_str(attrs, ~w(id master version))}/>"
+  end
 
   # `asciicast` — a terminal recording. A LEAF (the `action`/`hr` shape): the
   # payload is a `.cast` file behind `src`, never inline content, so there is
@@ -952,6 +1034,18 @@ defmodule Barkpark.PortableDoc.Bpml.Printer do
   #
   # A key present but EMPTY is not an answer — it falls through to the next
   # spelling, which is what makes `%{"content" => [], "text" => "x"}` print "x".
+  #
+  # The keys of each read come from `@aliases`, by block type and the canonical
+  # key: a read the table lacks raises here, at the first print that makes it.
+  defp alias_keys(type, key), do: Map.fetch!(@alias_keys, {type, key})
+
+  defp aliased(b, type, key), do: alias_get(b, alias_keys(type, key))
+
+  defp plain_aliased(b, type, key), do: plain_alias(b, alias_keys(type, key))
+
+  # A body read under its one key, as plain text (`plain_alias/2`).
+  defp plain_text(b, key), do: plain_alias(b, [key])
+
   defp alias_get(b, keys) do
     Enum.find_value(keys, fn k ->
       case Map.get(b, k) do
@@ -966,7 +1060,7 @@ defmodule Barkpark.PortableDoc.Bpml.Printer do
   # heading bodies in the corpus are exactly that shape). A body carrying a MARK
   # or a non-text node cannot be spelled here, so it takes the ONE typed refusal
   # rather than dropping the mark silently — the whole point of this module.
-  defp plain_body(b, keys), do: esc(plain_alias(b, keys) || "")
+  defp plain_body(b, type, key), do: esc(plain_aliased(b, type, key) || "")
 
   # The PLAIN-TEXT reading of an alias body, for every position that holds
   # escaped text rather than inline markup: `<h1..6>`, `<eyebrow>`, `<code>`,
@@ -1020,15 +1114,21 @@ defmodule Barkpark.PortableDoc.Bpml.Printer do
   defp heading_line(l, b, d),
     do:
       pad(d) <>
-        "<h#{l}#{attr_str(b, ["id", "align"])}>#{plain_body(b, ["text", "content"])}</h#{l}>"
+        "<h#{l}#{attr_str(b, ["id", "align"])}>#{plain_body(b, "heading", "text")}</h#{l}>"
 
   defp text_tag(tag, b, d),
-    do: pad(d) <> "<#{tag}#{attr_str(b, ["id"])}>#{plain_body(b, ["text", "content"])}</#{tag}>"
+    do: pad(d) <> "<#{tag}#{attr_str(b, ["id"])}>#{plain_body(b, "eyebrow", "text")}</#{tag}>"
 
   defp inline_tag(tag, b, d, attrs \\ ["id"]),
     do:
       pad(d) <>
-        "<#{tag}#{attr_str(b, attrs)}>#{inline(alias_get(b, ["content", "text"]) || [])}</#{tag}>"
+        "<#{tag}#{attr_str(b, attrs)}>#{inline(aliased(b, b["type"], "content") || [])}</#{tag}>"
+
+  # An element of attributes and child elements only (`SectionLayout.tree/1`).
+  defp element({tag, attrs, children, _line}, d) do
+    attrs = Enum.map_join(attrs, "", fn {k, v} -> ~s( #{k}="#{esc_attr(v)}") end)
+    wrap(tag, attrs, Enum.map(children, &element(&1, d + 1)), d)
+  end
 
   defp wrap(tag, attrs, [], d), do: pad(d) <> "<#{tag}#{attrs}/>"
 

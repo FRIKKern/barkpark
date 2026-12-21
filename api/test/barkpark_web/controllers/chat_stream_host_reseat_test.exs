@@ -8,7 +8,8 @@ defmodule BarkparkWeb.ChatStreamHostReseatTest do
   title on `GET /v1/chat/events`.
 
   The tick now re-asks the seat. Each test opens a real stream as a token held
-  for an owner (`owner_user_id`; the token's own seat is member), lets one frame
+  for an owner and minted by that owner (`owner_user_id`, `self_minted`; the
+  token's own seat is member), lets one frame
   through, changes the owner's membership, waits past one re-auth interval and
   broadcasts again.
   """
@@ -55,7 +56,13 @@ defmodule BarkparkWeb.ChatStreamHostReseatTest do
 
     owner_user = register_user("reseat-#{System.unique_integer([:positive])}@example.test")
     {:ok, _} = TenancyAuth.create_membership(ws.id, owner_user.id, "owner", "user")
-    {owner_raw, owner} = mint!(["read", "chat"], ws.id, owner_user_id: owner_user.id)
+
+    {owner_raw, owner} =
+      mint!(["read", "chat"], ws.id,
+        owner_user_id: owner_user.id,
+        minted_by_user_id: owner_user.id
+      )
+
     assert TenancyAuth.membership_role(owner, ws.id) == "member"
 
     {admin_raw, _} = mint!(["read", "write", "admin"], ws.id)

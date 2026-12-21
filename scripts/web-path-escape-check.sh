@@ -192,6 +192,16 @@ js/tsconfig.base.json
 # and you are content that turbo's task graph cannot reach web/'s inputs.
 js/turbo.json
 
+# ---- the REPO-ROOT pnpm workspace files -------------------------------------
+# web resolves against the root lockfile since #36892: web is a member of the
+# root pnpm workspace (pnpm-workspace.yaml lists it), and web-checks' "Install
+# web/ deps" step (`pnpm install --frozen-lockfile` in web/) resolves against
+# the root pnpm-lock.yaml. Without these rows a PR that only bumps web's
+# dependencies in the root lockfile dispatches NO web job.
+pnpm-lock.yaml
+package.json
+pnpm-workspace.yaml
+
 # ---- the MAX_HITS lock's own scan roots (task-19107773e2c41c5d) -------------
 # web/__tests__/max-hits-lock.test.ts DERIVES the MAX_HITS declaration set by
 # WALKING web/, templates/ and js/ — it refuses to trust a path list, because
@@ -469,6 +479,15 @@ selftest() {
     [ "$out" = "true" ] && ok "$p -> true (a read the old ci.yml trigger missed)" ||
       no "$p -> '$out', wanted true"
   done
+  # web resolves against the root lockfile since #36892: a diff of ONLY the
+  # root pnpm-lock.yaml (a web dependency bump) must dispatch the web job, and a
+  # nested package.json must not ride the root row.
+  out="$(printf '%s\n' "pnpm-lock.yaml" | "$0" --match web)"
+  [ "$out" = "true" ] && ok "pnpm-lock.yaml (root lockfile only) -> true" ||
+    no "pnpm-lock.yaml (root lockfile only) -> '$out', wanted true"
+  out="$(printf '%s\n' "apps/mobile/package.json" | "$0" --match web)"
+  [ "$out" = "false" ] && ok "apps/mobile/package.json -> false (the root row is anchored)" ||
+    no "apps/mobile/package.json -> '$out', wanted false"
   # --null (cch-bl-nul-native-path-matcher): ci.yml feeds `git diff -z`
   # straight in. A path holding a NEWLINE is ONE record, in both directions.
   printf '%s\0%s\0' docs/x.md "web/li"$'\n'"b/x.ts" >"$tmp/nul.in"

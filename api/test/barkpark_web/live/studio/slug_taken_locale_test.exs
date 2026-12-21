@@ -106,7 +106,8 @@ defmodule BarkparkWeb.Studio.SlugTakenLocaleTest do
     {:ok, view, _html} = live(c.conn, studio(c, "/paper"))
 
     for id <- [c.taken, c.free], do: render_click(view, "toggle-doc-checkbox", %{"id" => id})
-    html = render_click(view, "bulk-publish", %{})
+    render_click(view, "bulk-publish", %{})
+    html = BarkparkWeb.PublishReviewTestHelpers.confirm(view)
 
     assert html =~ "1 ikke publisert: #{@owned} /papers/#{c.taken}."
     refute html =~ "another project"
@@ -125,6 +126,7 @@ defmodule BarkparkWeb.Studio.SlugTakenLocaleTest do
     end
 
     render_click(view, "bulk-publish", %{"pane" => pane})
+    BarkparkWeb.PublishReviewTestHelpers.confirm(view)
 
     assert_push_event(view, "desk:bulk-toast", %{title: title, description: said}, 5_000)
     assert title == "Publiserte 1 av 2"
@@ -134,7 +136,7 @@ defmodule BarkparkWeb.Studio.SlugTakenLocaleTest do
   test "the paper pane's Publish says the slug is taken in Norwegian", c do
     {:ok, view, _html} = live(c.conn, studio(c, "/paper/#{c.taken}"))
 
-    BarkparkWeb.EditorPost.press_on(
+    BarkparkWeb.PublishReviewTestHelpers.publish_on(
       view,
       element(view, ~s(button[data-test-id="paper-publish"]))
     )

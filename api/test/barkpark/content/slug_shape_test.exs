@@ -142,6 +142,8 @@ defmodule Barkpark.Content.SlugShapeTest do
     assert StringSlugs.census() |> Enum.filter(&(&1.type == "spost")) == []
   end
 
+  # Plugins-off: the frt plugin registers the plugin-owned type
+  @tag :requires_plugins
   test "a plugin-owned type (FRT) keeps its plain-string slug; the convert skips it" do
     fields = [%{"name" => "title", "type" => "string"}, %{"name" => "slug", "type" => "slug"}]
 

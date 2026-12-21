@@ -14,8 +14,9 @@ defmodule BarkparkWeb.Studio.OrgAdminLive.AuditScope do
       them anyway.
     * Everyone else sees rows of the workspaces where they hold an admin seat,
       by `Barkpark.Tenancy.Auth.workspace_admin?/2`, the predicate of every
-      scoped admin page. Never another workspace, never a row with no
-      workspace. A flat admin token with no seat sees none.
+      scoped admin page, and where `authorize/3` grants `:admin` (a user-owned
+      token's owner needs the seat too). Never another workspace, never a row
+      with no workspace. A flat admin token with no seat sees none.
     * A dataset-bound admin token sees none while
       `BarkparkWeb.Plugs.DatasetBoundAdminReads` refuses it, the Activity
       page's rule.
@@ -46,11 +47,8 @@ defmodule BarkparkWeb.Studio.OrgAdminLive.AuditScope do
   end
 
   # `permits?/1` is true for everyone while the allowlist is unset, so it alone
-  # does not name an operator: the allowlist must be set too.
-  defp listed_operator?(principal) do
-    RequirePlatformOperator.allowlist() != %{emails: [], token_ids: []} and
-      RequirePlatformOperator.permits?(principal)
-  end
+  # does not name an operator: `listed?/1` also needs the allowlist armed.
+  defp listed_operator?(principal), do: RequirePlatformOperator.listed?(principal)
 
   defp administered(%ApiToken{id: id} = token) when is_binary(id) do
     if DatasetBoundAdminReads.refused?(token), do: [], else: seats(token, id, "api_token")
@@ -65,6 +63,10 @@ defmodule BarkparkWeb.Studio.OrgAdminLive.AuditScope do
         where: m.principal_id == ^id and m.principal_type == ^type,
         select: m.workspace_id
     )
-    |> Enum.filter(&Auth.workspace_admin?(principal, &1))
+    # `workspace_admin?/2` alone admits a user-owned token whose owner holds no
+    # seat in the workspace (#26650); `authorize/3` holds the owner to it too.
+    |> Enum.filter(
+      &(Auth.workspace_admin?(principal, &1) and Auth.authorize(principal, &1, :admin) == :ok)
+    )
   end
 end

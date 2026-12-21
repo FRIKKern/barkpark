@@ -673,6 +673,76 @@
       --surface-raised: hsl(243.56 9.75% 10.27%);
       --border-subtle: hsl(243.45 9.83% 7.9%);
     }
+    html[data-bp-theme="neutral"] {
+      --primary: hsl(0 0% 3.9%);
+      --primary-hover: hsl(0 0% 9.8%);
+      --primary-fg: hsl(0 0% 100%);
+      --bg: hsl(0 0% 100%);
+      --surface: hsl(0 0% 100%);
+      --muted-surface: hsl(0 0% 95.54%);
+      --text: hsl(0 0% 3.9%);
+      --muted-text: hsl(0 0% 41.09%);
+      --border: hsl(0 0% 87.75%);
+      --ring: hsl(0 0% 11.9%);
+      --accent: hsl(0 0% 3.9%);
+      --primary-pressed: hsl(0 0% 14.12%); --bg-selected: hsl(0 0% 85.49%); --bg-selected-raised: hsl(0 0% 84.71%);
+      --primary-hsl: 0 0% 3.9%;
+      --primary-soft: hsl(var(--primary-hsl) / 0.15);
+      --ok-hsl: 142 72% 26%; --warn-hsl: 35 92% 38%; --danger-hsl: 0 68% 42%; --info-hsl: 217.2 91.2% 59.8%;
+      --ok: hsl(var(--ok-hsl)); --warn: hsl(var(--warn-hsl)); --danger: hsl(var(--danger-hsl)); --info: hsl(var(--info-hsl));
+      --ok-soft: hsl(var(--ok-hsl) / 0.15); --warn-soft: hsl(var(--warn-hsl) / 0.15); --danger-soft: hsl(var(--danger-hsl) / 0.15); --info-soft: hsl(var(--info-hsl) / 0.15);
+      --warn-strong: hsl(var(--warn-hsl) / 0.28);
+      --ok-fg: hsl(0 0% 100%);
+      --warn-fg: hsl(35 45% 8%);
+      --danger-fg: hsl(0 0% 98%);
+      --info-fg: hsl(217.2 45% 8%);
+      --ok-text: hsl(142 72% 25.5%);
+      --warn-text: hsl(35 92% 29.5%);
+      --danger-text: hsl(0 68% 42%);
+      --info-text: hsl(217.2 91.2% 45.8%);
+      --primary-text: hsl(0 0% 3.9%);
+      --bg-accent: hsl(0 0% 91.63%);
+      --border-muted: var(--border);
+      --fg-dim: hsl(0 0% 44.47%);
+      --fg-accent: hsl(0 0% 10.4%);
+      --surface-raised: hsl(0 0% 98.95%);
+      --border-subtle: hsl(0 0% 94.75%);
+    }
+    html[data-bp-theme="neutral"][data-theme="dark"] {
+      --primary: hsl(0 0% 95%);
+      --primary-hover: hsl(0 0% 89.8%);
+      --primary-fg: hsl(0 0% 3.9%);
+      --bg: hsl(0 0% 3.9%);
+      --surface: hsl(0 0% 1.11%);
+      --muted-surface: hsl(0 0% 5.34%);
+      --text: hsl(0 0% 95%);
+      --muted-text: hsl(0 0% 60.37%);
+      --border: hsl(0 0% 7.82%);
+      --ring: hsl(0 0% 95%);
+      --accent: hsl(0 0% 95%);
+      --primary-pressed: hsl(0 0% 85.1%); --bg-selected: hsl(0 0% 14.51%); --bg-selected-raised: hsl(0 0% 18.82%);
+      --primary-hsl: 0 0% 95%;
+      --primary-soft: hsl(var(--primary-hsl) / 0.2);
+      --ok-hsl: 142 52% 52%; --warn-hsl: 38 94% 56%; --danger-hsl: 0 82% 66%; --info-hsl: 217.2 91.2% 59.8%;
+      --ok: hsl(var(--ok-hsl)); --warn: hsl(var(--warn-hsl)); --danger: hsl(var(--danger-hsl)); --info: hsl(var(--info-hsl));
+      --ok-soft: hsl(var(--ok-hsl) / 0.2); --warn-soft: hsl(var(--warn-hsl) / 0.2); --danger-soft: hsl(var(--danger-hsl) / 0.2); --info-soft: hsl(var(--info-hsl) / 0.2);
+      --warn-strong: hsl(var(--warn-hsl) / 0.34);
+      --ok-fg: hsl(142 45% 8%);
+      --warn-fg: hsl(38 45% 8%);
+      --danger-fg: hsl(0 45% 8%);
+      --info-fg: hsl(217.2 45% 8%);
+      --ok-text: hsl(142 52% 52%);
+      --warn-text: hsl(38 94% 56%);
+      --danger-text: hsl(0 82% 66%);
+      --info-text: hsl(217.2 91.2% 62.3%);
+      --primary-text: hsl(0 0% 95%);
+      --bg-accent: hsl(0 0% 5.68%);
+      --border-muted: hsl(0 0% 4.84%);
+      --fg-dim: hsl(0 0% 50.79%);
+      --fg-accent: var(--text);
+      --surface-raised: hsl(0 0% 9.86%);
+      --border-subtle: hsl(0 0% 7.65%);
+    }
     /* END GENERATED: tokens */
 
     /* ── Chrome-ink remainder (ssp-w1-theme-root-sweep) ───────────────────
@@ -4473,12 +4543,12 @@
       border: 1px solid var(--border-muted); border-radius: var(--radius-sm);
     }
     .bp-settings-field-hint {
-      font-size: var(--text-2xs); color: var(--fg-dim); margin-top: 4px;
+      font-size: var(--text-2xs); color: var(--fg-dim); margin-top: 4px; overflow-wrap: anywhere;
     }
     .bp-settings-field-error {
       font-size: var(--text-2xs); color: var(--destructive); margin-top: 4px;
     }
-    .bp-settings-secret-actions { display: flex; gap: 6px; margin-top: 4px; }
+    .bp-settings-secret-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
     .bp-settings-secret-reveal {
       font-family: var(--font-mono); font-size: var(--text-2xs); padding: 8px;
       margin-top: 6px;
@@ -4486,7 +4556,7 @@
       word-break: break-all;
     }
     .bp-settings-actions {
-      display: flex; gap: 8px; justify-content: flex-end; margin-top: 20px;
+      display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; margin-top: 20px;
       padding-top: 16px; border-top: 1px solid var(--border-muted);
     }
 
@@ -4911,12 +4981,11 @@
     }
     .sheet-context-menu button:hover { background: hsl(var(--bp-neutral-hsl) / 0.12); }
     .sheet-context-menu button:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
-    .sheet-tabs {
-      display: flex; align-items: center; gap: 2px;
-      padding: 4px 12px; border-top: 1px solid var(--border); overflow-x: auto;
-    }
-    /* The tablist holds only the tabs; the strip lays it out as one item. */
-    .sheet-tab-list { display: flex; align-items: center; gap: 2px; flex: none; }
+    .sheet-tabs { display: flex; flex-wrap: wrap; align-items: center; gap: 2px;
+      padding: 4px 12px; border-top: 1px solid var(--border); overflow-x: auto; }
+    /* The tabs scroll on their own; on a phone the actions wrap to a row below (SheetGrid.TabActions). */
+    .sheet-tab-list { display: flex; align-items: center; gap: 2px; flex: 1 1 12rem; min-width: 0; max-width: max-content; overflow-x: auto; }
+    .sheet-tab-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; flex: 0 1 auto; min-width: 0; }
     /* flex:none + max-width keeps a long tab name from squishing its siblings
        or stretching the strip — it ellipsizes and the strip scrolls (20 tabs). */
     .sheet-tab {
@@ -5153,7 +5222,7 @@
          past the glyph toward >=24px. */
       .sheet-head-menu-btn { font-size: 12px; padding: 4px 6px; position: relative; }
       .sheet-head-menu-btn::after { content: ""; position: absolute; inset: -6px; }
-      .sheet-tab, .sheet-tab-action { min-height: 32px; padding: 6px 12px; }
+      .sheet-tab, .sheet-tab-action { min-height: 44px; padding: 6px 12px; } .sheet-tab-action { min-width: 44px; }
     }
     @media (hover: none) {
       /* No hover to reveal the menu button — make it a persistent affordance
@@ -5578,8 +5647,8 @@
         globals exist before the Hooks registration + LiveSocket connect below
         — and here at the BOTTOM of <body>, never in <head> (Golden Rule 4). --%>
   <script src={BarkparkWeb.StaticAssets.path("bp-chat-palette.js")}></script>
-  <%!-- The paper block editor's LiveView hooks. Non-defer like the bp-* globals above: `window.BarkparkPaperEditorHooks` must exist before the inline script below folds it into Hooks and connects the LiveSocket. Bottom of <body>, never <head> (Golden Rule #4).
-        The find bar (task-c1bf7f10239f73bf) and the export menu (task-a5ba0a62b64635ac) after it are document-level listeners with no hook, so `async` (a `defer` would hold DOMContentLoaded and the socket). --%>
+  <%!-- Load conflict review and hooks in order before LiveSocket. Find and export only install listeners. --%>
+  <script src={BarkparkWeb.StaticAssets.path("bp-paper-canvas-review.js")}></script>
   <script src={BarkparkWeb.StaticAssets.path("bp-paper-editor-hooks.js")}></script>
   <script src={BarkparkWeb.StaticAssets.path("bp-paper-find-bar.js")} async></script>
   <script src={BarkparkWeb.StaticAssets.path("bp-paper-export.js")} async></script>
@@ -6825,13 +6894,14 @@
       mounted() {
         const field = this.el.dataset.field;
         const editor = () => this.el.querySelector("bp-rich-text-editor");
+        const _bp_doc = () => (window.BarkparkDocMark ? window.BarkparkDocMark() : ""); // PostIdentity
         this._onOpen = (e) => {
           const d = e.detail || {};
-          this.pushEvent("pt-block-open", { field, key: d.key, html: d.html });
+          this.pushEvent("pt-block-open", { field, key: d.key, html: d.html, _bp_doc: _bp_doc() });
         };
         this._onInsert = (e) => {
           const d = e.detail || {};
-          this.pushEvent("pt-block-insert", { field, type: d.type, pending: d.pending, html: d.html });
+          this.pushEvent("pt-block-insert", { field, type: d.type, pending: d.pending, html: d.html, _bp_doc: _bp_doc() });
         };
         this.el.addEventListener("bp-pt-block-open", this._onOpen);
         this.el.addEventListener("bp-pt-block-insert", this._onInsert);
@@ -6843,7 +6913,7 @@
         };
         this._onForward = (e) => {
           const d = e.detail || {};
-          this.pushEvent(this._forward[e.type], { field, key: d.key, type: d.type, html: d.html });
+          this.pushEvent(this._forward[e.type], { field, key: d.key, type: d.type, html: d.html, _bp_doc: _bp_doc() });
         };
         for (const name of Object.keys(this._forward)) this.el.addEventListener(name, this._onForward);
         const call = (method, ...args) => {
@@ -7099,10 +7169,10 @@
           this._banner?.remove();
           this._banner = null;
         };
-        const send = (ops, seq) => {
+        const send = (ops, seq, _bp_doc = window.BarkparkDocMark ? window.BarkparkDocMark() : "") => { // "Keep mine" resends the first mark
           const requestId = `field-${field}-${Date.now().toString(36)}-${++this._requests}`;
           const wc = this.el.querySelector("bp-paper-canvas");
-          this.pushEvent("field-block-ops", { field, ops, if_rev: this._rev, request_id: requestId }, (reply) => {
+          this.pushEvent("field-block-ops", { field, ops, if_rev: this._rev, request_id: requestId, _bp_doc }, (reply) => {
             if (!reply || reply.request_id !== requestId) return;
             if (reply.saved === true) {
               if (reply.rev) this._rev = reply.rev;
@@ -7116,7 +7186,7 @@
                 ["keep", "Keep mine", () => {
                   if (current) this._rev = current;
                   clearBanner();
-                  send(ops, seq);
+                  send(ops, seq, _bp_doc);
                 }],
                 ["latest", "Use latest", () => window.location.reload()],
               ]);

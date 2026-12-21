@@ -377,7 +377,7 @@ func TestInstanceArchivesList(t *testing.T) {
 // does NOT copy the whole .env the way the transfer export did.
 func TestBundleArchiveScriptShape(t *testing.T) {
 	s := bundleArchiveScript("okey.barkpark.cloud")
-	for _, want := range []string{"pg_dump", "db.dump", "media.tar.gz", "secrets.env", "SECRET_KEY_BASE", "BARKPARK_CLOAK_KEY", "PREVIEW_JWT_SECRET", "BARKPARK_INGEST_TOKEN", "BARKPARK_KEK", "BARKPARK_KEK_PREVIOUS"} {
+	for _, want := range []string{"pg_dump", "db.dump", "media.tar.gz", "secrets.env", "SECRET_KEY_BASE", "BARKPARK_CLOAK_KEY", "PREVIEW_JWT_SECRET", "BARKPARK_INGEST_TOKEN", "BARKPARK_KEK", "BARKPARK_KEK_PREVIOUS", "BARKPARK_CLOAK_KEY_VERSION", "BARKPARK_CLOAK_KEY_PREVIOUS"} {
 		if !strings.Contains(s, want) {
 			t.Errorf("archive script missing %q:\n%s", want, s)
 		}
@@ -400,6 +400,23 @@ func TestParseEnvSecretsD36(t *testing.T) {
 	}
 	if _, has := got["BARKPARK_KEK_PREVIOUS"]; has {
 		t.Errorf("empty BARKPARK_KEK_PREVIOUS must be omitted: %v", got)
+	}
+}
+
+// TestParseEnvSecretsCarriesCloakRotation: a box whose Cloak key rotated stores
+// its current ciphertext under tag V<BARKPARK_CLOAK_KEY_VERSION>; restoring it
+// with the default V1 would leave that ciphertext unreadable, so the version and
+// the previous key ride along when set, and are dropped when empty.
+func TestParseEnvSecretsCarriesCloakRotation(t *testing.T) {
+	got := parseEnvSecrets([]byte("BARKPARK_CLOAK_KEY=new\nBARKPARK_CLOAK_KEY_VERSION=2\nBARKPARK_CLOAK_KEY_PREVIOUS=old\n"))
+	if got["BARKPARK_CLOAK_KEY"] != "new" || got["BARKPARK_CLOAK_KEY_VERSION"] != "2" || got["BARKPARK_CLOAK_KEY_PREVIOUS"] != "old" {
+		t.Errorf("Cloak rotation settings must survive the archive: %v", got)
+	}
+	got = parseEnvSecrets([]byte("BARKPARK_CLOAK_KEY=k\nBARKPARK_CLOAK_KEY_VERSION=\nBARKPARK_CLOAK_KEY_PREVIOUS=\n"))
+	for _, k := range []string{"BARKPARK_CLOAK_KEY_VERSION", "BARKPARK_CLOAK_KEY_PREVIOUS"} {
+		if _, has := got[k]; has {
+			t.Errorf("empty %s must be omitted: %v", k, got)
+		}
 	}
 }
 

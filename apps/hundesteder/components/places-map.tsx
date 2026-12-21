@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Place } from "@/lib/places";
 import { categoryLabel } from "@/lib/categories";
+import { pinLabelText, pinRadius } from "@/lib/pin-bounds";
 import styles from "./places-map.module.css";
 
 /**
@@ -226,13 +227,14 @@ export function PlacesMap({
       ctx: CanvasRenderingContext2D,
       x: number,
       y: number,
-      r: number,
+      radius: number,
       ring: boolean,
     ) => {
+      const boundedRadius = pinRadius(radius);
       ctx.save();
       if (ring) {
         ctx.beginPath();
-        ctx.arc(x, y, r + 5, 0, Math.PI * 2);
+        ctx.arc(x, y, boundedRadius + 5, 0, Math.PI * 2);
         ctx.fillStyle = MARKER_RING;
         ctx.fill();
       }
@@ -240,7 +242,7 @@ export function PlacesMap({
       ctx.shadowBlur = 4;
       ctx.shadowOffsetY = 1;
       ctx.beginPath();
-      ctx.arc(x, y, r, 0, Math.PI * 2);
+      ctx.arc(x, y, boundedRadius, 0, Math.PI * 2);
       ctx.fillStyle = MARKER;
       ctx.fill();
       ctx.shadowColor = "transparent";
@@ -253,7 +255,8 @@ export function PlacesMap({
   );
 
   const drawLabel = useCallback(
-    (ctx: CanvasRenderingContext2D, x: number, y: number, text: string) => {
+    (ctx: CanvasRenderingContext2D, x: number, y: number, title: string) => {
+      const text = pinLabelText(title);
       ctx.save();
       ctx.font =
         '600 12.5px ui-sans-serif, system-ui, -apple-system, "Inter Tight", sans-serif';

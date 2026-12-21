@@ -11,30 +11,34 @@ defmodule BarkparkWeb.PaperCanvasTKeysTest do
   alias BarkparkWeb.StudioLocale
 
   @pinned_misses %{
-    {"canvas/canvas-editor-schema.js:346", "an expression it cannot follow"} =>
-      "PLACEHOLDER.heading is a function; a heading returns at line 344, before this line",
+    {"canvas/canvas-editor-schema.js:347", "an expression it cannot follow"} =>
+      "PLACEHOLDER.heading is a function; a heading returns at line 345, before this line",
     {"canvas/paste-vocabulary.js:182", "a list built at run time"} =>
       "the names a paste left out: DROP_NAMES values and block:<type>, collected while pasting",
     {"slash-menu.js:125", "a parameter of an anonymous function"} =>
       "a chord part PC_WORD has no word for is shown as written",
-    {"slash-menu.js:332", "property name: no entry or assignment in this file"} =>
+    {"slash-menu.js:357", "property name: no entry or assignment in this file"} =>
       "an expected field's own label or name from data-expected-fields: schema data",
-    {"slash-menu.js:495", "property name: no entry or assignment in this file"} =>
+    {"slash-menu.js:308", "property name: no entry or assignment in this file"} =>
+      "an expected field's own label or name from data-expected-fields: schema data",
+    {"slash-menu.js:525", "property name: no entry or assignment in this file"} =>
       "an expected field's own label or name from data-expected-fields: schema data"
   }
 
   @pinned_patterns %{
-    {"slash-menu.js:332", "^.+\\ \\(linked\\)$"} =>
+    {"slash-menu.js:357", "^.+\\ \\(linked\\)$"} =>
       "a master's title (user data) + \" (linked)\", English untranslated: task-0e2edc6dc4f3089f",
-    {"slash-menu.js:332", "^linked\\ master.+$"} =>
+    {"slash-menu.js:357", "^linked\\ master.+$"} =>
       "\"linked master\" + a master's tier (user data), English untranslated: task-0e2edc6dc4f3089f",
-    {"slash-menu.js:332", "^master.+$"} =>
+    {"slash-menu.js:357", "^master.+$"} =>
       "\"master\" + a master's tier (user data), English untranslated: task-0e2edc6dc4f3089f",
-    {"slash-menu.js:495", "^.+\\ \\(linked\\)$"} =>
+    {"slash-menu.js:308", "^.+\\ \\(linked\\)$"} =>
       "a master's title (user data) + \" (linked)\", English untranslated: task-0e2edc6dc4f3089f",
-    {"slash-menu.js:500", "^linked\\ master.+$"} =>
+    {"slash-menu.js:525", "^.+\\ \\(linked\\)$"} =>
+      "a master's title (user data) + \" (linked)\", English untranslated: task-0e2edc6dc4f3089f",
+    {"slash-menu.js:530", "^linked\\ master.+$"} =>
       "\"linked master\" + a master's tier (user data), English untranslated: task-0e2edc6dc4f3089f",
-    {"slash-menu.js:500", "^master.+$"} =>
+    {"slash-menu.js:530", "^master.+$"} =>
       "\"master\" + a master's tier (user data), English untranslated: task-0e2edc6dc4f3089f"
   }
 

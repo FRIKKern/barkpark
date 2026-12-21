@@ -21,11 +21,11 @@ package cli
 //
 // WHY NOT THE `task get` REMEDY. tasks_get_misread.go plants a `_misread`
 // sentinel AT the wrong path. Transplanted here, that means giving a flat row a
-// `doc` key it does not have — and presence-of-`doc` is the discriminator nine
-// of this repo's own readers use to tell the two shapes apart (enumerated in
+// `doc` key it does not have — and presence-of-`doc` is the discriminator
+// this repo's own readers use to tell the two shapes apart (enumerated in
 // tasks_claim_path.go's header, `scripts/ledger/claim-health.sh:92` and
 // `scripts/lib/landed_open_report.py:100` among them). The sentinel would fix a
-// hypothetical jq reader by corrupting nine real ones. So the wrong SHAPE
+// hypothetical jq reader by corrupting the real ones. So the wrong SHAPE
 // refuses instead of the wrong PATH being made loud.
 //
 // WHAT IS ASSERTED HERE.

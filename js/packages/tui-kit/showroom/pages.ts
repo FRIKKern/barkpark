@@ -21,6 +21,7 @@ import { page as switchPage } from './pages/switch.ts'
 import { page as tabs } from './pages/tabs.ts'
 import { page as textField } from './pages/text-field.ts'
 import { page as textarea } from './pages/textarea.ts'
+import { page as toggle } from './pages/toggle.ts'
 import { page as toolbar } from './pages/toolbar.ts'
 import { page as tooltip } from './pages/tooltip.ts'
 import { page as triggerMenu } from './pages/trigger-menu.ts'
@@ -47,6 +48,7 @@ export const PAGES: Record<string, () => DemoRow[]> = {
   tabs: tabs,
   'text-field': textField,
   textarea: textarea,
+  toggle: toggle,
   toolbar: toolbar,
   tooltip: tooltip,
   'trigger-menu': triggerMenu,

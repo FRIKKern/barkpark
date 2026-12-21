@@ -3,7 +3,7 @@ package cli
 // The working-copy loop against a fake server: pull anchors, edit, push
 // converges on canonical — and every refusal (stale anchor, teaching errors)
 // renders the server's own words. The fake mirrors the real wire shapes:
-// GET /papers/:slug/source?format=bpml (+x-paper-rev) and
+// GET /w/:ws/p/:project/papers/:slug/source?format=bpml (+x-paper-rev, x-bpml-view) and
 // POST /v1/plugins/bulldocs/papers/:slug/sync.
 
 import (
@@ -39,7 +39,7 @@ type fakePaperServer struct {
 func (f *fakePaperServer) handler() http.Handler {
 	mux := http.NewServeMux()
 
-	mux.HandleFunc("/papers/", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/w/acme/p/rocket/papers/", func(w http.ResponseWriter, r *http.Request) {
 		if !strings.HasSuffix(r.URL.Path, "/source") || r.URL.Query().Get("format") != "bpml" {
 			w.WriteHeader(http.StatusNotFound)
 			return
@@ -111,7 +111,7 @@ func paperTestEnv(t *testing.T, srvURL string) (dir string, g globals) {
 	t.Helper()
 	dir = t.TempDir()
 	t.Setenv("BARKPARK_PAPER_DIR", dir)
-	return dir, globals{server: srvURL}
+	return dir, globals{server: srvURL, workspace: "acme", project: "rocket", token: "member"}
 }
 
 func TestPaperPullEditPushConverges(t *testing.T) {

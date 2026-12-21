@@ -327,7 +327,7 @@ say "=== cloud-format-check selftest: every refusal must fire, and name only its
 # Fixture numbers sit in variables. scripts/toolchain-drift-check.sh compares a
 # version on a line that names a tool with its owner file, so the made-up ones
 # sit on a line of their own.
-fx_otp=27.3.4.13
+fx_otp=27.3.4.16
 fx_prose=9.9.9 fx_nowhere=0.0.1
 
 # 1. NO PIN FILE — refuse rather than guess a version.

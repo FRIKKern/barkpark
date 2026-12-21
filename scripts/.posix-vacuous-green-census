@@ -35,7 +35,7 @@ scripts/main-verdict-presence.sh|2|truncated-red|2026-09-11|parse error at line 
 scripts/pds-draft-twin-sweep.sh|2|truncated-red|2026-09-11|stub PATH; parse error at line 379, no output
 scripts/pds-record-parity.sh|2|truncated-red|2026-09-11|parse error at line 861 after 2 stdout lines
 scripts/pds-secret-scan.sh|2|truncated-red|2026-09-11|parse error at line 151, no output
-scripts/pds-window-sentinel_test.sh|2|truncated-red|2026-09-11|cmd-subst error at line 49, no output
+scripts/pds-window-sentinel.test.sh|2|truncated-red|2026-09-11|cmd-subst error at line 49, no output
 scripts/pipefail-sigpipe-scan.sh|2|truncated-red|2026-09-11|parse error at line 434, no output
 scripts/pr-task-gate.sh|1|refused-red|2026-09-11|stub PATH; its own `::error title=PR is not task-backed` FAIL fires before the `<(` at line 469
 scripts/prod-build-cache-guard.sh|2|truncated-red|2026-09-11|parse error at line 86, no output

@@ -92,7 +92,8 @@ defmodule BarkparkWeb.Studio.BulkPublishSlugTakenTest do
     {:ok, view, _html} = live(admin_conn(conn, c), scoped_studio("/d/#{c.ds}/studio/paper"))
 
     for id <- [c.taken, c.free], do: render_click(view, "toggle-doc-checkbox", %{"id" => id})
-    html = render_click(view, "bulk-publish", %{})
+    render_click(view, "bulk-publish", %{})
+    html = BarkparkWeb.PublishReviewTestHelpers.confirm(view)
 
     assert html =~ "Published 1 of 2"
 

@@ -258,6 +258,17 @@ defmodule BarkparkWeb.OrgSsoControllerOrgScopeTest do
              foreign
   end
 
+  test "a slug with a NUL or bytes that are not UTF-8 gets the same refusal, not a 500", ctx do
+    foreign = refusal(req(ctx.a, :put, "/v1/admin/orgs/#{ctx.org_s.slug}/auth-methods", %{}))
+
+    for slug <- ["a%00b", "#{ctx.org_t.slug}%00", "%FF%FE"] do
+      before = snapshot()
+
+      assert refusal(req(ctx.a, :put, "/v1/admin/orgs/#{slug}/auth-methods", %{})) == foreign
+      assert snapshot() == before
+    end
+  end
+
   test "an admin of every workspace of their own org can still use every route", ctx do
     slug = ctx.org_t.slug
     domain = "t-#{ctx.n}.example"

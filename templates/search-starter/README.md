@@ -12,8 +12,9 @@ Pick this template and you get a running site that feels expensive:
   documents. On first load the corpus is a constellation.
 - **PortableDoc detail pages** — every document renders pixel-perfect through
   the canonical `@barkpark/react` `PortableDoc`, never a fork.
-- **Four themes** — evergreen / ember / fjord / charple (theme matrix lands in a
-  later wave; the graph re-skins live on `bp:themechange`).
+- **Four themes** — evergreen / ember / fjord / charple. Pick one at deploy
+  with `BARKPARK_THEME` (see `.env.example`); the graph re-skins live on
+  `bp:themechange`.
 
 This is the flagship proof of the claim: *Barkpark is the fastest way to
 something genuinely premium, without worries.* It is a standalone Next.js
@@ -24,8 +25,8 @@ deploy engine.
 
 ## One command to a live URL
 
-Install the CLI (this works **today** — `install-cli.sh` installs `bp` 1.15.0,
-fix #2797; the old 404 is gone), then log in device-style and ship:
+Install the CLI (`install-cli.sh` installs the latest `bp` release), then log
+in device-style and ship:
 
 ```sh
 # 1. install bp (macOS / Linux)
@@ -75,11 +76,13 @@ nothing rebuilds).
 | `graph-view.tsx` + `public/bp-graph.js` | Zero-dependency Canvas2D force graph (born theme-correct, live re-skin) |
 | `listings-map.tsx` | Leaflet-free map on raw OpenStreetMap tiles |
 | `lib/` | The content link — search, graph fetch (`/v1/graph`), live-search socket, config |
-| `app/d/[type]/[slug]/` | Document detail page rendered by `@barkpark/react` `PortableDoc` |
+| `app/(finder)/d/[type]/[slug]/` | Document detail page rendered by `@barkpark/react` `PortableDoc` |
 
-The renderer is the **published** `@barkpark/react` (server subpath +
-`@barkpark/react/paper-surface.css`), pinned exact — never a vendored copy of
-the demo's `portable-doc.tsx` fork.
+The renderer is `@barkpark/react` (server subpath +
+`@barkpark/react/paper-surface.css`), installed from the vendored tarball
+`vendor/barkpark-react.tgz` (a cut of Barkpark's `js/packages/react`, stamped
+in its `templates/VENDOR-STAMP.json`) — not a copy of the demo's
+`portable-doc.tsx` fork.
 
 ## Env contract
 

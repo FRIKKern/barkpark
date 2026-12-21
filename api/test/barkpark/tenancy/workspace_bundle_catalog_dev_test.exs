@@ -54,6 +54,10 @@ defmodule Barkpark.Tenancy.WorkspaceBundleCatalogDevTest do
                "#{table} is charter-denied (PDS-D4) and must never travel in a dev bundle"
       end
 
+      for table <- ~w(document_proposals proposal_changesets proposal_rejections) do
+        assert Catalog.dev_partition()[table] == :deny
+      end
+
       # SIZE denies — also close the ticket-snapshot back door (PDS-D5).
       assert Catalog.dev_partition()["mutation_events"] == :deny
       assert Catalog.dev_partition()["revisions"] == :deny

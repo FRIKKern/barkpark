@@ -334,7 +334,7 @@ defmodule BarkparkWeb.Studio.StudioObjectsTest do
     @article "article-demo-1"
 
     defp open_block(view, key) do
-      render_hook(view, "pt-block-open", %{"field" => "body", "key" => key})
+      BarkparkWeb.EditorPost.push(view, "pt-block-open", %{"field" => "body", "key" => key})
       assert has_element?(view, "#bp-object-dialog[data-object-key=\"#{key}\"]")
     end
 
@@ -400,7 +400,7 @@ defmodule BarkparkWeb.Studio.StudioObjectsTest do
       |> render_change(%{"_target" => ["doc[__object].quote"]})
 
       view |> form("#bp-object-dialog-form-c3d0c0de0006") |> render_submit()
-      BarkparkWeb.EditorPost.press(view, "publish", %{})
+      BarkparkWeb.PublishReviewTestHelpers.publish(view)
 
       refute render(view) =~ "Fix validation errors before publishing"
       {:ok, doc} = Content.get_document(@article, "article", @dataset, scope)
@@ -452,7 +452,7 @@ defmodule BarkparkWeb.Studio.StudioObjectsTest do
             ~s(<div class="bp-pt-block bp-pt-pending" contenteditable="false" data-pt-block="__pending-p#{n}" data-pt-pending="p#{n}">Inserting</div>) <>
             PortableText.to_html(rest)
 
-        render_hook(view, "pt-block-insert", %{
+        BarkparkWeb.EditorPost.push(view, "pt-block-insert", %{
           "field" => "body",
           "type" => type,
           "pending" => "p#{n}",

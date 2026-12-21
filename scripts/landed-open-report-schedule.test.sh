@@ -30,13 +30,9 @@ STEP="$ROOT/scripts/landed-open-report-schedule.sh"
 SH="$ROOT/scripts/landed-open-report.sh"
 PY="$ROOT/scripts/lib/landed_open_report.py"
 
-WORK="$(mktemp -d -t landed-open-schedule-test.XXXXXX)"
-trap 'rm -rf "$WORK"' EXIT
-FAIL=0
-PASS=0
-
-ok()   { PASS=$((PASS + 1)); }
-bad()  { echo "FAIL [$1]: $2"; FAIL=$((FAIL + 1)); }
+. "$ROOT/scripts/lib/harness.sh"
+harness_tmpdir landed-open-schedule-test || exit 1
+WORK="$TMP"
 
 # ── a stub bp ────────────────────────────────────────────────────────────────
 # $1 dir · $2 mode: good | flagged | thin | deny
@@ -110,51 +106,51 @@ run_step() {
 
 # ── 1. the happy path ────────────────────────────────────────────────────────
 run_step good "$STEP" good 1 "tok"
-[ "$RUN_RC" -eq 0 ] || bad "good/exit" "a successful read exited $RUN_RC, want 0"
-[ "$RUN_RC" -eq 0 ] && ok
-case "$RUN_OUT" in *"walked 4 rows, 4 carry landed-on-main, 3 live"*) ok ;;
-  *) bad "good/trailer" "the population trailer is missing. got: $(printf '%s' "$RUN_OUT" | tail -3)" ;; esac
-case "$(cat "$RUN_SUMMARY")" in *task-live-1*) ok ;;
-  *) bad "good/summary" "the report did not reach GITHUB_STEP_SUMMARY" ;; esac
+[ "$RUN_RC" -eq 0 ] || bad "[good/exit]: a successful read exited $RUN_RC, want 0"
+[ "$RUN_RC" -eq 0 ] && ok "[good/exit]"
+case "$RUN_OUT" in *"walked 4 rows, 4 carry landed-on-main, 3 live"*) ok "[good/trailer]" ;;
+  *) bad "[good/trailer]: the population trailer is missing. got: $(printf '%s' "$RUN_OUT" | tail -3)" ;; esac
+case "$(cat "$RUN_SUMMARY")" in *task-live-1*) ok "[good/summary]" ;;
+  *) bad "[good/summary]: the report did not reach GITHUB_STEP_SUMMARY" ;; esac
 
 # ── 2. THE FLAGS SURVIVE. The row this whole task exists to protect: a clean-
 # looking list is the failure mode, so [PARENT] and [GATE?] must be in the
 # published summary, not merely in some intermediate buffer.
-case "$(cat "$RUN_SUMMARY")" in *"[PARENT]"*) ok ;;
-  *) bad "flags/parent" "[PARENT] did not survive into the step summary" ;; esac
-case "$(cat "$RUN_SUMMARY")" in *"[GATE?]"*) ok ;;
-  *) bad "flags/gate" "[GATE?] did not survive into the step summary" ;; esac
+case "$(cat "$RUN_SUMMARY")" in *"[PARENT]"*) ok "[flags/parent]" ;;
+  *) bad "[flags/parent]: [PARENT] did not survive into the step summary" ;; esac
+case "$(cat "$RUN_SUMMARY")" in *"[GATE?]"*) ok "[flags/gate]" ;;
+  *) bad "[flags/gate]: [GATE?] did not survive into the step summary" ;; esac
 case "$(cat "$RUN_SUMMARY")" in *task-done-1*)
-    bad "flags/done" "a terminal row leaked into the live list" ;; *) ok ;; esac
+    bad "[flags/done]: a terminal row leaked into the live list" ;; *) ok "[flags/done]" ;; esac
 
 # ── 6. findings are a REPORT, not a red — but they are announced ─────────────
-case "$RUN_OUT" in *"::warning title=Landed work still open::3 task rows"*) ok ;;
-  *) bad "good/warning" "3 live rows raised no ::warning naming the count" ;; esac
+case "$RUN_OUT" in *"::warning title=Landed work still open::3 task rows"*) ok "[good/warning]" ;;
+  *) bad "[good/warning]: 3 live rows raised no ::warning naming the count" ;; esac
 
 # ── 3. a refused read is a RED, and it carries the reader's own line ─────────
 run_step deny "$STEP" deny 1 "tok"
-[ "$RUN_RC" -ne 0 ] || bad "deny/exit" "a 401 from bp exited 0 — a failed read rendered as nothing to do"
-[ "$RUN_RC" -ne 0 ] && ok
-case "$RUN_OUT" in *"CANNOT READ"*) ok ;;
-  *) bad "deny/line" "the reader's own CANNOT READ line is absent from the job output" ;; esac
-case "$RUN_OUT" in *"::error title=landed-open-report CANNOT READ"*) ok ;;
-  *) bad "deny/annotation" "a failed read raised no ::error annotation" ;; esac
-case "$(cat "$RUN_SUMMARY")" in *"CANNOT READ"*) ok ;;
-  *) bad "deny/summary" "the CANNOT READ line did not reach the step summary" ;; esac
+[ "$RUN_RC" -ne 0 ] || bad "[deny/exit]: a 401 from bp exited 0 — a failed read rendered as nothing to do"
+[ "$RUN_RC" -ne 0 ] && ok "[deny/exit]"
+case "$RUN_OUT" in *"CANNOT READ"*) ok "[deny/line]" ;;
+  *) bad "[deny/line]: the reader's own CANNOT READ line is absent from the job output" ;; esac
+case "$RUN_OUT" in *"::error title=landed-open-report CANNOT READ"*) ok "[deny/annotation]" ;;
+  *) bad "[deny/annotation]: a failed read raised no ::error annotation" ;; esac
+case "$(cat "$RUN_SUMMARY")" in *"CANNOT READ"*) ok "[deny/summary]" ;;
+  *) bad "[deny/summary]: the CANNOT READ line did not reach the step summary" ;; esac
 
 # ── 4. an unset token is a failure, never a skip ─────────────────────────────
 run_step notoken "$STEP" good 1 ""
-[ "$RUN_RC" -ne 0 ] || bad "notoken/exit" "an unset BARKPARK_TOKEN exited 0 — a permanent silent no-op"
-[ "$RUN_RC" -ne 0 ] && ok
-case "$RUN_OUT" in *"::error title=landed-open-report cannot read"*) ok ;;
-  *) bad "notoken/annotation" "an unset token raised no ::error" ;; esac
+[ "$RUN_RC" -ne 0 ] || bad "[notoken/exit]: an unset BARKPARK_TOKEN exited 0 — a permanent silent no-op"
+[ "$RUN_RC" -ne 0 ] && ok "[notoken/exit]"
+case "$RUN_OUT" in *"::error title=landed-open-report cannot read"*) ok "[notoken/annotation]" ;;
+  *) bad "[notoken/annotation]: an unset token raised no ::error" ;; esac
 
 # ── 5. the floor is the positive control ─────────────────────────────────────
 run_step floor "$STEP" thin 400 "tok"
-[ "$RUN_RC" -ne 0 ] || bad "floor/exit" "a labelled population of 0 against a floor of 400 exited 0"
-[ "$RUN_RC" -ne 0 ] && ok
-case "$RUN_OUT" in *"min-population"*) ok ;;
-  *) bad "floor/line" "the floor refusal did not name --min-population" ;; esac
+[ "$RUN_RC" -ne 0 ] || bad "[floor/exit]: a labelled population of 0 against a floor of 400 exited 0"
+[ "$RUN_RC" -ne 0 ] && ok "[floor/exit]"
+case "$RUN_OUT" in *"min-population"*) ok "[floor/line]" ;;
+  *) bad "[floor/line]: the floor refusal did not name --min-population" ;; esac
 
 # ── MUTATIONS — the assertions above must be load-bearing ────────────────────
 # Every mutation below DELETES one guard and requires the consumer to stop
@@ -199,13 +195,12 @@ open(p,"w").write(s.replace(a,r,1))
 # The pristine consumer REFUSES on this input; the mutant must stop refusing.
 mutation_kills_the_red() {
   local label="$1" mutant
-  mutant="$(apply_mutation "$1" "$2" "$3")" || { FAIL=$((FAIL + 1)); return; }
+  mutant="$(apply_mutation "$1" "$2" "$3")" || { bad "[$label]: the mutation did not build"; return; }
   run_step "mutrun-$label" "$mutant" "$4" "$5" "$6"
   if [ "$RUN_RC" -ne 0 ]; then
-    echo "FAIL [$label]: the mutation removed the only refusal on this input and the run STILL exited $RUN_RC — the assertion is not testing what it claims"
-    FAIL=$((FAIL + 1))
+    bad "[$label]: the mutation removed the only refusal on this input and the run STILL exited $RUN_RC — the assertion is not testing what it claims"
   else
-    PASS=$((PASS + 1))
+    ok "[$label]: the mutant stops refusing"
   fi
 }
 
@@ -238,19 +233,14 @@ flagmut="$(apply_mutation "flags-not-published" \
   '  echo '"'"'```'"'"'
   printf '"'"'%s\n'"'"' "$out"
   echo '"'"'```'"'"'' \
-  '  echo "(report withheld)"')" || FAIL=$((FAIL + 1))
+  '  echo "(report withheld)"')" || bad "[flags-not-published]: the mutation did not build"
 if [ -n "${flagmut:-}" ]; then
   run_step mutrun-flags "$flagmut" good 1 "tok"
   case "$(cat "$RUN_SUMMARY")" in
-    *"[PARENT]"*) echo "FAIL [flags-not-published]: [PARENT] reached the summary even with the report withheld — the flag assertion reads something else"; FAIL=$((FAIL + 1)) ;;
-    *) PASS=$((PASS + 1)) ;;
+    *"[PARENT]"*) bad "[flags-not-published]: [PARENT] reached the summary even with the report withheld — the flag assertion reads something else" ;;
+    *) ok "[flags-not-published]: the withheld report carries no flags" ;;
   esac
 fi
 
 echo ""
-if [ "$FAIL" -eq 0 ]; then
-  echo "landed-open-report-schedule.test.sh: PASSED ($PASS assertions)"
-  exit 0
-fi
-echo "landed-open-report-schedule.test.sh: FAILED ($FAIL failed, $PASS passed)"
-exit 1
+harness_finish "landed-open-report-schedule.test.sh"

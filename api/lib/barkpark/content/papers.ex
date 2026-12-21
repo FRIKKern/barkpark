@@ -40,7 +40,7 @@ defmodule Barkpark.Content.Papers do
     ValueRefs
   }
 
-  alias Barkpark.Content.Papers.{BlockOps, CacheRefresh, Hollow}
+  alias Barkpark.Content.Papers.{AnonymousView, BlockOps, CacheRefresh, Hollow}
   alias Barkpark.PortableDoc.{BodyWalk, HtmlSanitizer, Projection, Render, Synthesis}
   alias Barkpark.ManagedRuntime.WriteAdmission.Door
 
@@ -58,29 +58,31 @@ defmodule Barkpark.Content.Papers do
   def paper_type, do: @paper_type
 
   @doc """
-  The paper's OP-ANCHOR rev: the monotonic integer at `content["rev"]` that the
-  block-ops precondition (`opts[:if_rev]`) actually enforces.
-
-  ONE owner, read by BOTH sides of the BPML working-copy handshake — the pull
-  route stamps it into `x-paper-rev`, the push route compares `baseRev` against
-  it. They used to derive it separately and disagree three ways for a paper with
-  no integer `content["rev"]`: pull fell back to the row's opaque `rev` HASH,
-  push coerced the absence to `""` with `to_string(nil)`, and the enforcement
-  layer read it as `0`. A revless paper therefore pulled a hash, was told "paper
-  is at rev , your copy anchored on <hash>" (a 412 naming an EMPTY comparand),
-  and could not have applied ops at that hash anyway.
-
-  A revless paper is a LEGITIMATE shape, so absence resolves to `0` — the same
-  value the enforcement layer uses. It is not a failed read.
-
-  Returns `{:error, {:unreadable_rev, "content.rev"}}` when the field is
-  PRESENT but not an integer (a string, map, list, …). That is a failed READ,
-  and a failed read must never be spelled as a mismatch: callers refuse
-  distinctly instead of comparing against a value they could not derive.
+  Pull, push and block ops share the integer at `content["rev"]`. A missing
+  revision is zero. A present but non-integer revision is unreadable and must
+  never be replaced with zero or the document's opaque revision hash.
   """
   @spec op_rev(term()) :: {:ok, non_neg_integer()} | {:error, {:unreadable_rev, String.t()}}
   def op_rev(%{content: content}), do: op_rev_from_content(content)
   def op_rev(_other), do: {:error, {:unreadable_rev, "content.rev"}}
+
+  @doc "Match a supplied paper revision, including the string form sent by HTTP clients."
+  def check_op_rev(_paper, nil), do: :ok
+
+  def check_op_rev(paper, expected) do
+    with {:ok, current} <- op_rev(paper),
+         true <-
+           expected === current or
+             (is_binary(expected) and Integer.parse(expected) == {current, ""}) do
+      :ok
+    else
+      _ -> {:error, :precondition_failed}
+    end
+  end
+
+  @doc false
+  def next_rev(%{content: %{"rev" => rev}}) when is_integer(rev) and rev >= 0, do: rev + 1
+  def next_rev(_), do: 1
 
   defp op_rev_from_content(nil), do: {:ok, 0}
 
@@ -141,10 +143,8 @@ defmodule Barkpark.Content.Papers do
   """
   @spec reader_source_with_schema(term(), String.t(), keyword()) :: {term(), term()}
   def reader_source_with_schema(paper, dataset, scope_opts \\ []) do
-    case classify_reader_source(paper, dataset, scope_opts) do
-      {{:blocks, blocks, _provenance_render}, schema} -> {{:blocks, blocks}, schema}
-      {other, schema} -> {other, schema}
-    end
+    {source, schema} = classify_reader_source(paper, dataset, scope_opts)
+    {without_render(source), schema}
   end
 
   @doc """
@@ -170,31 +170,12 @@ defmodule Barkpark.Content.Papers do
 
   def reader_schema(_paper, _type, _dataset, _scope_opts), do: nil
 
-  @doc """
-  `paper.content` as the ANONYMOUS caller may see it: the content keys that
-  survive `Envelope.render/3` under `schema` (the `paper` schema
-  `reader_source_with_schema/3` or `reader_schema/4` resolved), with the values
-  the envelope gives them. Same shape as raw content (no envelope `_` keys, no
-  promoted `title`/`blocks` the raw map did not carry), so a consumer that read
-  raw content reads this unchanged; only what the schema hides is gone. `%{}`
-  for a non-document.
-
-  Every copy the public reader derives from a paper's own fields (the
-  og/twitter/JSON-LD head, the BPML source's description and tags, the goal
-  rail's `goal_id`) reads from this map, never from raw `content`, so a field
-  the tenant's schema declares private, owner_only or readable_by stays out of
-  it (task-11acb383532d6169). Valuerefs use the paper's tenant scope.
-  """
+  @doc "The paper content visible to the anonymous reader, limited to the original keys."
   @spec anonymous_content(term(), term()) :: map()
-  def anonymous_content(%Document{} = paper, schema) do
-    raw = paper.content || %{}
+  defdelegate anonymous_content(paper, schema), to: AnonymousView, as: :content
 
-    paper
-    |> Envelope.render(schema, CallerContext.anonymous())
-    |> Map.take(Map.keys(raw))
-  end
-
-  def anonymous_content(_paper, _schema), do: %{}
+  @doc "The reader's content and visible title fallback for a share card."
+  defdelegate anonymous_view(paper, schema), to: AnonymousView, as: :render
 
   # `reader_source/3`'s body. A `:blocks` verdict also carries the render
   # `cache_provenance/4` already paid for (or nil when it rendered nothing),
@@ -202,18 +183,25 @@ defmodule Barkpark.Content.Papers do
   # Returns `{verdict, schema}`: the schema rides out for the side cards.
   defp classify_reader_source(%Document{} = paper, dataset, scope_opts) do
     schema = reader_schema(paper, @paper_type, dataset, scope_opts)
-    {classify_with_schema(paper, schema, dataset), schema}
+    fields = Envelope.render(paper, schema, CallerContext.anonymous())
+    {classify_reader_fields(paper, fields, dataset), schema}
   end
 
   defp classify_reader_source(_, _dataset, _scope_opts), do: {{:error, :not_found}, nil}
 
-  defp classify_with_schema(paper, schema, dataset) do
+  @doc "Classify the same anonymous envelope that supplies the source title and labels."
+  def reader_source_from_fields(paper, fields, dataset) do
+    paper |> classify_reader_fields(fields, dataset) |> without_render()
+  end
+
+  defp without_render({:blocks, blocks, _render}), do: {:blocks, blocks}
+  defp without_render(other), do: other
+
+  defp classify_reader_fields(paper, envelope, dataset) do
     had_structured_source? = is_list(Projection.read_blocks(paper.content || %{}))
 
-    envelope = Envelope.render(paper, schema, CallerContext.anonymous())
-
-    # Envelope promotes every historical block shape to the canonical top-level
-    # key *before* redaction. Read only that destination: falling back through a
+    # Envelope applies both source and destination policies during promotion.
+    # Read only the canonical destination. Falling back through a
     # redacted legacy `body` here would bypass a private `blocks` field.
     case Map.get(envelope, "blocks") do
       blocks when is_list(blocks) ->
@@ -306,13 +294,22 @@ defmodule Barkpark.Content.Papers do
         {:error, :semantic_empty}
 
       true ->
-        case cache_provenance(paper, blocks, envelope["body_html"], dataset) do
+        # A redacted projection omits the HTML copy. Still check the stored
+        # cache for divergence without ever returning those bytes.
+        stored = Projection.read_blocks(paper.content || %{})
+
+        html =
+          if blocks !== stored and not Map.has_key?(envelope, "body_html"),
+            do: paper.content["body_html"],
+            else: envelope["body_html"]
+
+        case cache_provenance(paper, blocks, html, dataset) do
           {:coherent, rendered} ->
             {:blocks, blocks, rendered}
 
           {:stale, rendered} ->
             # A held managed instance serves the derived HTML without persisting it (C083).
-            if blocks == Projection.read_blocks(paper.content || %{}) do
+            if blocks == stored do
               Door.admit_or_skip(fn -> CacheRefresh.refresh(paper, blocks, dataset) end, :skipped)
             end
 
@@ -398,7 +395,7 @@ defmodule Barkpark.Content.Papers do
         # restamp.
         #
         # Measured (guerrilla, 2026-08-17 — recipe in
-        # tooling/grip/ledger/pe-w2-guerrilla-live-writes-2026-08-17.md): the
+        # c318eed604:tooling/grip/ledger/pe-w2-guerrilla-live-writes-2026-08-17.md): the
         # old `_ -> :divergent` catch-all sent 119 papers stamped with the
         # integer 3 into this branch, and 59 of them answered 422 to every
         # reader for ~4 weeks. The remaining 60 served only via the
@@ -607,21 +604,24 @@ defmodule Barkpark.Content.Papers do
   just persisted) — the label spine is the part that must not vary.
   """
   @spec bpml_paper_map(Document.t(), list()) :: map()
-  def bpml_paper_map(%Document{} = paper, blocks) when is_list(blocks),
-    do: bpml_paper_map(paper, blocks, paper.content || %{})
+  def bpml_paper_map(%Document{} = paper, blocks) when is_list(blocks) do
+    content = paper.content || %{}
+    fields = Map.put(content, "title", Envelope.emitted_title(paper.title, content))
+    bpml_paper_map(paper, blocks, fields)
+  end
 
   @doc """
   `bpml_paper_map/2` with the label spine read from `fields` instead of raw
-  `content`. The public source route passes `anonymous_content/2` here, the same
-  redaction its blocks already went through (task-11acb383532d6169); the ingest
-  echo, an authenticated author's own write, keeps `bpml_paper_map/2`.
+  `content`. The source route passes fields from the redacted envelope,
+  including the column title only when it is visible. The authenticated
+  ingest echo keeps `bpml_paper_map/2`.
   """
   @spec bpml_paper_map(Document.t(), list(), map()) :: map()
   def bpml_paper_map(%Document{} = paper, blocks, fields)
       when is_list(blocks) and is_map(fields) do
     %{
       "slug" => paper.doc_id,
-      "title" => Content.Papers.BpmlView.title(paper, blocks, fields),
+      "title" => fields["title"],
       "description" => Map.get(fields, "description"),
       "tags" => Map.get(fields, "tags", []),
       "blocks" => blocks
@@ -814,8 +814,17 @@ defmodule Barkpark.Content.Papers do
       end)
       |> Enum.uniq()
 
+    paper_opts = AnonymousView.link_scope(dataset, opts)
+
     paper_rows =
-      Content.resolve_docs_by_titles_or_aliases(targets, pinned_all, @paper_type, dataset, opts)
+      Content.resolve_docs_by_titles_or_aliases(
+        targets,
+        pinned_all,
+        @paper_type,
+        dataset,
+        paper_opts
+      )
+      |> AnonymousView.link_targets(paper_opts, targets, pinned_all)
 
     # The task fallback query runs ONLY for what papers left unresolved — the
     # common all-paper page keeps its historical single-query cost.
@@ -995,7 +1004,7 @@ defmodule Barkpark.Content.Papers do
 
         {paper.doc_id,
          %{
-           title: paper.title,
+           title: content["title"],
            description: Map.get(content, "description"),
            event_type: Map.get(content, "event_type"),
            rev: Map.get(content, "rev") || paper.rev,
@@ -1007,7 +1016,7 @@ defmodule Barkpark.Content.Papers do
     end
   end
 
-  # Where a paper-links card reads `description` / `event_type` from.
+  # Where a paper-links card reads its title, description and event type.
   #
   # `:paper_schema` in opts (the public reader, task-e5c77251c2de9c81): off the
   # linked paper rendered by `Envelope.render/3` as the ANONYMOUS caller under
@@ -1022,7 +1031,7 @@ defmodule Barkpark.Content.Papers do
         fn paper -> Envelope.render(paper, schema, CallerContext.anonymous()) end
 
       :error ->
-        fn paper -> paper.content || %{} end
+        fn paper -> Map.put(paper.content || %{}, "title", paper.title) end
     end
   end
 

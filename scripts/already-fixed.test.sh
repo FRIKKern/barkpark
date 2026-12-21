@@ -23,15 +23,9 @@ set -uo pipefail
 HERE="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 SCRIPT="$HERE/already-fixed.sh"
 
-PASS=0
-FAIL=0
-TMP="$(mktemp -d "${TMPDIR:-/tmp}/already-fixed-test.XXXXXX")"
-cleanup() { rm -rf "$TMP"; }
-trap cleanup EXIT
-
-ok()  { PASS=$((PASS + 1)); echo "  ok   $*"; }
-bad() { FAIL=$((FAIL + 1)); echo "  FAIL $*" >&2; }
-section() { echo; echo "-- $* --"; }
+. "$(dirname "${BASH_SOURCE[0]}")/lib/harness.sh"
+harness_tmpdir already-fixed-test
+HARNESS_RULE=--
 
 # D37: never read the exit status of `producer | grep -q`. Here-strings only.
 has()      { grep -qF -- "$2" <<<"$1"; }
@@ -317,5 +311,4 @@ else
 fi
 
 echo
-echo "already-fixed.sh: $PASS passed, $FAIL failed"
-[ "$FAIL" -eq 0 ] || exit 1
+harness_finish "already-fixed.sh"

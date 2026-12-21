@@ -9,6 +9,131 @@
       }
     ]
   },
+  "emptied-blocks-dropped": {
+    "markdown": "# ![](javascript:x)\n\n![](javascript:x)\n\n- ![](javascript:x)\n- b\n\n- [ ] ![](javascript:x)\n\n> ![](javascript:x)\n\n&nbsp;\n\n` `\n\n[ ](https://example.com)\n\n1. ![](javascript:x)\n   - ![](javascript:x)\n\nkept",
+    "blocks": [
+      {
+        "type": "list",
+        "ordered": false,
+        "items": [
+          [
+            {
+              "type": "text",
+              "value": "b"
+            }
+          ]
+        ]
+      },
+      {
+        "type": "paragraph",
+        "content": [
+          {
+            "type": "text",
+            "value": "kept"
+          }
+        ]
+      }
+    ]
+  },
+  "emptied-item-with-nested-list-stays": {
+    "markdown": "- ![](javascript:x)\n  - a",
+    "blocks": [
+      {
+        "type": "list",
+        "ordered": false,
+        "items": [
+          {
+            "content": [],
+            "children": [
+              {
+                "type": "list",
+                "ordered": false,
+                "items": [
+                  [
+                    {
+                      "type": "text",
+                      "value": "a"
+                    }
+                  ]
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "emptied-table-cell-stays": {
+    "markdown": "| a |\n|---|\n| ![](javascript:x) |",
+    "blocks": [
+      {
+        "type": "table",
+        "head": [
+          [
+            {
+              "type": "text",
+              "value": "a"
+            }
+          ]
+        ],
+        "rows": [
+          [
+            []
+          ]
+        ]
+      }
+    ]
+  },
+  "emptied-task-item-leaves-a-plain-list": {
+    "markdown": "- [x] ![](javascript:x)\n- b",
+    "blocks": [
+      {
+        "type": "list",
+        "ordered": false,
+        "items": [
+          [
+            {
+              "type": "text",
+              "value": "b"
+            }
+          ]
+        ]
+      }
+    ]
+  },
+  "empty-code-fences-stay": {
+    "markdown": "```\n```\n\n```js\n```",
+    "blocks": [
+      {
+        "type": "code",
+        "value": ""
+      },
+      {
+        "type": "code",
+        "value": "",
+        "lang": "js"
+      }
+    ]
+  },
+  "empty-mermaid-fence-keeps-its-caption": {
+    "markdown": "```mermaid\n```\n\n*A caption*",
+    "blocks": [
+      {
+        "type": "diagram",
+        "source": "",
+        "caption": "A caption"
+      }
+    ]
+  },
+  "empty-mermaid-fence-stays": {
+    "markdown": "```mermaid\n```",
+    "blocks": [
+      {
+        "type": "diagram",
+        "source": ""
+      }
+    ]
+  },
   "entities": {
     "markdown": "Fish &amp; chips &copy; &#35; &#x41; &nosuch; &amp;amp; `&amp;`",
     "blocks": [
@@ -27,6 +152,20 @@
       }
     ]
   },
+  "escaped-slash-reads-as-slash": {
+    "markdown": "see /\\/evil.example/x",
+    "blocks": [
+      {
+        "type": "paragraph",
+        "content": [
+          {
+            "type": "text",
+            "value": "see //evil.example/x"
+          }
+        ]
+      }
+    ]
+  },
   "fence-must-validate": {
     "markdown": "```portabledoc\n[{\"type\":\"table\",\"rows\":\"nope\"}]\n```",
     "blocks": [
@@ -37,6 +176,19 @@
     ]
   },
   "fence-nested-block-type": {
+    "markdown": "```portabledoc\n[{\"type\":\"list\",\"ordered\":false,\"items\":[{\"content\":[{\"type\":\"text\",\"value\":\"a\"}],\"children\":[{\"type\":\"video\",\"src\":\"https://example.com\"}]}]}]\n```\n\n```portabledoc\n[{\"type\":\"callout\",\"tone\":\"info\",\"content\":[{\"type\":\"text\",\"value\":\"b\"}],\"slots\":{\"body\":[{\"type\":\"video\",\"src\":\"https://example.com\"}]}}]\n```",
+    "blocks": [
+      {
+        "type": "code",
+        "value": "[{\"type\":\"list\",\"ordered\":false,\"items\":[{\"content\":[{\"type\":\"text\",\"value\":\"a\"}],\"children\":[{\"type\":\"video\",\"src\":\"https://example.com\"}]}]}]"
+      },
+      {
+        "type": "code",
+        "value": "[{\"type\":\"callout\",\"tone\":\"info\",\"content\":[{\"type\":\"text\",\"value\":\"b\"}],\"slots\":{\"body\":[{\"type\":\"video\",\"src\":\"https://example.com\"}]}}]"
+      }
+    ]
+  },
+  "fence-nested-embed": {
     "markdown": "```portabledoc\n[{\"type\":\"list\",\"ordered\":false,\"items\":[{\"content\":[{\"type\":\"text\",\"value\":\"a\"}],\"children\":[{\"type\":\"embed\",\"url\":\"https://example.com\"}]}]}]\n```\n\n```portabledoc\n[{\"type\":\"callout\",\"tone\":\"info\",\"content\":[{\"type\":\"text\",\"value\":\"b\"}],\"slots\":{\"body\":[{\"type\":\"embed\",\"url\":\"https://example.com\"}]}}]\n```",
     "blocks": [
       {
@@ -71,6 +223,24 @@
       }
     ]
   },
+  "fence-unsafe-poster-in-a-slot": {
+    "markdown": "```portabledoc\n[{\"type\":\"callout\",\"tone\":\"info\",\"content\":[{\"type\":\"text\",\"value\":\"a\"}],\"slots\":{\"body\":[{\"type\":\"paragraph\",\"content\":[{\"type\":\"text\",\"value\":\"b\"}],\"poster\":\"javascript:alert(1)\"}]}}]\n```",
+    "blocks": [
+      {
+        "type": "code",
+        "value": "[{\"type\":\"callout\",\"tone\":\"info\",\"content\":[{\"type\":\"text\",\"value\":\"a\"}],\"slots\":{\"body\":[{\"type\":\"paragraph\",\"content\":[{\"type\":\"text\",\"value\":\"b\"}],\"poster\":\"javascript:alert(1)\"}]}}]"
+      }
+    ]
+  },
+  "fence-unsafe-src": {
+    "markdown": "```portabledoc\n[{\"type\":\"paragraph\",\"content\":[{\"type\":\"text\",\"value\":\"a\"},{\"type\":\"image\",\"src\":\"javascript:alert(1)\"}]}]\n```",
+    "blocks": [
+      {
+        "type": "code",
+        "value": "[{\"type\":\"paragraph\",\"content\":[{\"type\":\"text\",\"value\":\"a\"},{\"type\":\"image\",\"src\":\"javascript:alert(1)\"}]}]"
+      }
+    ]
+  },
   "hard-break-newline": {
     "markdown": "one  \ntwo\\\nthree",
     "blocks": [
@@ -80,6 +250,29 @@
           {
             "type": "text",
             "value": "one\ntwo\nthree"
+          }
+        ]
+      }
+    ]
+  },
+  "html-text-after-stripped-element": {
+    "markdown": "<style>p{}</style>visible\n\n<script>run()</script>shown",
+    "blocks": [
+      {
+        "type": "paragraph",
+        "content": [
+          {
+            "type": "text",
+            "value": "visible"
+          }
+        ]
+      },
+      {
+        "type": "paragraph",
+        "content": [
+          {
+            "type": "text",
+            "value": "shown"
           }
         ]
       }
@@ -191,6 +384,46 @@
       }
     ]
   },
+  "round-trip-portabledoc-fence-spliced-whole": {
+    "markdown": "```portabledoc\n[{\"content\":[{\"type\":\"text\",\"value\":\"This is a warning callout body.\"}],\"title\":\"Heads up\",\"tone\":\"warn\",\"type\":\"callout\"}]\n```\n",
+    "blocks": [
+      {
+        "content": [
+          {
+            "type": "text",
+            "value": "This is a warning callout body."
+          }
+        ],
+        "title": "Heads up",
+        "tone": "warn",
+        "type": "callout"
+      }
+    ]
+  },
+  "safe-image-no-alt-links-by-url": {
+    "markdown": "a ![](https://example.com/a.png)",
+    "blocks": [
+      {
+        "type": "paragraph",
+        "content": [
+          {
+            "type": "text",
+            "value": "a "
+          },
+          {
+            "type": "link",
+            "href": "https://example.com/a.png",
+            "children": [
+              {
+                "type": "text",
+                "value": "https://example.com/a.png"
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
   "soft-break-space": {
     "markdown": "one\ntwo",
     "blocks": [
@@ -205,6 +438,20 @@
       }
     ]
   },
+  "table-in-quote-cells-apart": {
+    "markdown": "> | a | b |\n> |---|---|\n> | 1 | 2 |",
+    "blocks": [
+      {
+        "type": "blockquote",
+        "content": [
+          {
+            "type": "text",
+            "value": "a b 1 2"
+          }
+        ]
+      }
+    ]
+  },
   "unsafe-image-keeps-text": {
     "markdown": "![logo](javascript:alert(1))",
     "blocks": [
@@ -214,6 +461,20 @@
           {
             "type": "text",
             "value": "logo"
+          }
+        ]
+      }
+    ]
+  },
+  "unsafe-image-no-alt-leaves-nothing": {
+    "markdown": "![](javascript:x)\n\na ![](javascript:x) b",
+    "blocks": [
+      {
+        "type": "paragraph",
+        "content": [
+          {
+            "type": "text",
+            "value": "a  b"
           }
         ]
       }

@@ -218,6 +218,8 @@ defmodule BarkparkWeb.Integration.AccountSessionMediaWriteTest do
       Jason.decode!(upload.resp_body)["result"]["id"]
     end
 
+    # Plugins-off: the media plugin's upload hook creates the mediaAsset companion document that is checked out
+    @tag :requires_plugins
     test "checkout stamps user:<id>, the holder may edit metadata, another member may not",
          %{conn: conn, ws: ws, proj: proj} do
       {user, conn} = account_session!(conn, ws, "member")
@@ -252,6 +254,8 @@ defmodule BarkparkWeb.Integration.AccountSessionMediaWriteTest do
       refute seen.resp_body =~ user.email
     end
 
+    # Plugins-off: the media plugin's upload hook creates the mediaAsset companion document that is checked out
+    @tag :requires_plugins
     test "a legacy email-stamped checkout still belongs to that account and releases",
          %{conn: conn, ws: ws, proj: proj} do
       {user, conn} = account_session!(conn, ws, "member")
@@ -302,6 +306,8 @@ defmodule BarkparkWeb.Integration.AccountSessionMediaWriteTest do
     # The raise is OLDER than the account arm: `share_writer` also short-circuits
     # `require_write/1` with no token, so this path could already 500 for a
     # share-token holder before any account session existed.
+    # Plugins-off: the media plugin's upload hook creates the mediaAsset companion document that is checked out
+    @tag :requires_plugins
     test "an account-session member hitting undo_checkout is answered, never 500ed",
          %{conn: conn, ws: ws, proj: proj} do
       {_u, conn} = account_session!(conn, ws, "member")

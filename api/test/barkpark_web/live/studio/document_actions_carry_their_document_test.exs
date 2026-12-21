@@ -136,6 +136,17 @@ defmodule BarkparkWeb.Studio.DocumentActionsCarryTheirDocumentTest do
   defp params("restore-revision", c, id), do: %{"id" => revision(c, id)}
   defp params(_event, _c, _id), do: %{}
 
+  defp opener("confirm-delete"), do: "delete-doc"
+  defp opener("confirm-unpublish"), do: "unpublish"
+  defp opener(_event), do: nil
+
+  defp refer(c, from, to) do
+    {:ok, _} =
+      Content.add_edge(from, to, "references", dataset: @dataset, plugin_source: nil)
+
+    c
+  end
+
   # What the page and the store hold: a press that did nothing leaves it.
   defp held(c, view), do: {rows(c), dialog?(view), flash(view)}
 
@@ -195,14 +206,33 @@ defmodule BarkparkWeb.Studio.DocumentActionsCarryTheirDocumentTest do
       end
 
       test "#{surface}: #{event} pressed in the open document is run for it", c do
+        # The Studio asks before an unpublish only when another document
+        # refers to this one: A does, so the confirm has a dialog to come from.
+        if @event == "confirm-unpublish", do: refer(c, c.a, c.b)
+
         {view, _sel} = open(c, @surface, c.b)
         of_a = rows_of(c, c.a)
+
+        # A confirm counts only from its open dialog (#26387): open it, then
+        # the confirm alone must write.
+        if opener = opener(@event) do
+          EditorPost.press(view, opener)
+          assert dialog?(view)
+        end
+
         before = {rows(c), dialog?(view)}
 
         EditorPost.press(view, @event, params(@event, c, c.b))
+
+        if has_element?(view, "#approve-publication"),
+          do: BarkparkWeb.PublishReviewTestHelpers.confirm(view)
+
         render(view)
 
-        refute {rows(c), dialog?(view)} == before
+        if opener(@event),
+          do: refute(rows(c) == elem(before, 0)),
+          else: refute({rows(c), dialog?(view)} == before)
+
         assert rows_of(c, c.a) == of_a
       end
     end

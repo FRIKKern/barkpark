@@ -39,6 +39,11 @@ defmodule BarkparkWeb.Studio.StudioLive.RemovedRows do
   (task-6adfb6c15f80a37d), and in an object field at the document's top
   level (task-d57d28d8d8ba2363).
 
+  A rich text inside such a row is never walked as rows (`rows?/3`): A's
+  spans are re-keyed as A types. One A did not type in (A's is the base's)
+  takes theirs whole (task-cc82b4c07b5a8c1f): B's move of its paragraphs
+  stands, and A's editor is told of it.
+
   When in doubt the field keeps its clash, as before the walk (#31264
   review): a row B removed that A changed where the banner cannot say it
   (below its own strings, as in a sub-item or its rich text) stays as A has
@@ -47,6 +52,12 @@ defmodule BarkparkWeb.Studio.StudioLive.RemovedRows do
 
   Rows are read by `_key`, as `MergedRows` reads them: only a list whose
   `_key`s are unique in all three, and never a keyless row.
+
+  A keyless list is read only for B's append (`appended/3`,
+  task-04dde6cc65825a60): B kept every row the base held, in place, and
+  added rows after them, and A's list holds as many rows as the base. A's
+  form takes B's tail rows after A's own, so A's next post does not delete
+  them unseen. Any other keyless change keeps its clash.
   """
 
   @doc """
@@ -169,6 +180,23 @@ defmodule BarkparkWeb.Studio.StudioLive.RemovedRows do
   defp add_in(mine, _base, _theirs, _moved), do: mine
 
   @doc """
+  `mine` with the rows `theirs` appended to a keyless `base`, when `theirs`
+  is `base` with rows after it and `mine` holds as many rows as `base`.
+  A keyed list is `add/3`'s.
+  """
+  def appended(mine, base, theirs)
+      when is_list(mine) and is_list(base) and is_list(theirs) do
+    n = length(base)
+
+    if not Enum.all?([mine, base, theirs], &keyed?/1) and length(mine) == n and
+         length(theirs) > n and Enum.take(theirs, n) == base,
+       do: mine ++ Enum.drop(theirs, n),
+       else: mine
+  end
+
+  def appended(mine, _base, _theirs), do: mine
+
+  @doc """
   `mine` with the rows it shares with `theirs` in theirs' order, when `mine`
   holds the rows it shares with `base` in base's order. Each such row keeps
   A's version; the places of rows `theirs` does not hold do not move. Each
@@ -217,7 +245,11 @@ defmodule BarkparkWeb.Studio.StudioLive.RemovedRows do
   defp inner(row, %{} = b, %{} = t, fun) do
     Map.new(row, fn
       {k, v} when is_list(v) ->
-        if rows?(v, b[k], t[k]), do: {k, fun.(v, b[k], t[k])}, else: {k, v}
+        cond do
+          rows?(v, b[k], t[k]) -> {k, fun.(v, b[k], t[k])}
+          untyped_text?(v, b[k], t[k]) -> {k, t[k]}
+          true -> {k, v}
+        end
 
       # An object in the row (task-6adfb6c15f80a37d): the lists in it.
       {k, %{} = v} ->
@@ -237,9 +269,17 @@ defmodule BarkparkWeb.Studio.StudioLive.RemovedRows do
   defp rows?(mine, base, theirs) do
     lists = [mine, base, theirs]
 
-    Enum.all?(lists, &is_list/1) and
-      not Enum.any?(lists, fn l -> Enum.any?(l, &match?(%{"_type" => "block"}, &1)) end)
+    Enum.all?(lists, &is_list/1) and not Enum.any?(lists, &text?/1)
   end
+
+  # A rich text A did not type in (task-cc82b4c07b5a8c1f): A's Portable
+  # Text is the base's, so theirs (B's move of its paragraphs, or B's words)
+  # is taken whole, and `RichTextRemote.push/3` puts it in A's editor. One A
+  # typed in stays as A has it (`rows?/3`).
+  defp untyped_text?(mine, base, theirs),
+    do: mine == base and is_list(theirs) and mine != theirs and (text?(mine) or text?(theirs))
+
+  defp text?(blocks), do: Enum.any?(blocks, &match?(%{"_type" => "block"}, &1))
 
   # The rows `mine` and `base` both hold come in the same order in each.
   defp same_order?(mine, base) do

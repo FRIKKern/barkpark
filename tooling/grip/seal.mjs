@@ -32,32 +32,28 @@
 //        command refuses to rubber-stamp an out-of-order seal retroactively.
 //
 // The word SEALED does not appear in this program's output. That is a WAVE RULE
-// EXTENDING D94(c) — D94(c) itself binds four artifact classes (wave-log entry,
-// Paper, memory note, commit message) and a program's stdout is none of them.
-// Cited honestly rather than over-cited, per D122.
+// EXTENDING D94(c): D94(c) itself binds four artifact classes (wave-log entry,
+// Paper, memory note, commit message) and a program's stdout is none of them
+// (D122).
 //
 // ── WHY THE LENS IS A UNION AND NOT A QUERY ─────────────────────────────────
 // D94(b) forbids the prior art's shape BY NAME: `fetchRoster(EPIC)` is a
-// direct-`parent_id` census. Measured live while writing this file:
+// direct-`parent_id` census. Three lenses are walked — the transitive parent_id
+// closure from the root, the tgw*/truth-grip* id prefix (fenced to tasks), and
+// the direct filter[parent_id] — and their UNION is the namespace.
 //
-//   transitive parent_id closure from the root, root excluded ... 151
-//   id-prefix tgw*/truth-grip*, fenced to _type == "task" ....... 149
-//   filter[parent_id] == truth-grip-epic (the prior art) ........ 135
-//   UNION ....................................................... 151
-//
-// Union == closure TODAY. That is a MEASUREMENT, not an invariant — one tgw*-named
-// row filed outside the tree breaks it — so the union is computed, not assumed.
-// The direct lens drops 16 rows, all children of `tgw1-workflow-gate-wiring`
-// (itself done), one of which (`tgw2-verify-writes-back`) was OPEN and pooled when
-// this was measured: it reported 32 claimable where the truth was 33. That row has
-// since closed — the NUMBERS above are a dated measurement, the LENS argument is not. The prefix lens drops two hash-id
-// direct children, and unfenced it would sweep PAPERS (which carry no
-// lifecycle_status and would flatter clause (b)); the fence here is both the
-// `/production/task` path and a per-row `_type === "task"` assertion.
+// The union may equal the closure, but that is a MEASUREMENT, not an invariant —
+// one tgw*-named row filed outside the tree breaks it — so the union is
+// computed, not assumed. The direct lens misses grandchildren, and can miss an
+// OPEN, pooled one. The prefix lens misses hash-id direct children, and
+// unfenced it would sweep PAPERS (which carry no lifecycle_status and would
+// flatter clause (b)); the fence here is both the `/production/task` path and a
+// per-row `_type === "task"` assertion.
 //
 // ── WHY THE WALK IS EXPLICIT ────────────────────────────────────────────────
-// `--limit` is SILENTLY clamped at 1000 (query_controller.ex:29 `|> min(1000)`,
-// tasks_controller.ex:248) with no truncation flag, no total and no has_more —
+// `--limit` is SILENTLY clamped at 1000 (query_controller.ex `query_index!`'s
+// `|> min(1000)`; tasks_controller.ex `Params.index_limit_cap/0`) with no
+// truncation flag, no total and no has_more —
 // and `count` is the PAGE size, not the corpus size. A single-call lens sees a
 // fraction of the namespace while often reporting the right claimable number,
 // because open rows sort onto the first page: green for the wrong reason. So the
@@ -72,13 +68,17 @@
 // return the identical set.
 //
 // ── THE LAUNDER THIS REFUSES TO INHERIT ─────────────────────────────────────
-// seal-predicate.mjs reads `r.status !== 0` at :171 AND :176 (byte-identical;
-// :171 is the `--guard-cmd` branch every prior mutation proof of that file
-// actually drove) and prints "the defect is still measurable at origin/main".
+// When this file was written (3065237f5), seal-predicate.mjs read
+// `r.status !== 0` on BOTH guard branches (byte-identical; the `--guard-cmd`
+// branch is the one every prior mutation proof of that file actually drove) and
+// printed "the defect is still measurable at origin/main". 799ed3241 (#6695)
+// has since taught it to test `r.status === null` first (now in
+// `evaluateLadder`); this file keeps its own classifier rather than lean on it.
 // `spawnSync` returns `status === null` on timeout, on signal and on ENOENT for
 // a direct spawn — all three satisfy `!== 0`, so a probe that NEVER RAN is
 // reported as a probe that RAN AND FAILED. That is NULL-READ laundered into
-// FAILED, the exact distinction rerun.mjs:590 exists to make.
+// FAILED, the exact distinction rerun.mjs's NULL-READ verdict (D6) exists to
+// make.
 // The fix is a CLASSIFIER, not a sed: `classifyRun` maps every subprocess to one
 // of four distinct words and is used by BOTH of this file's spawn sites (the
 // query walk and the pool walk) plus the repo assertion.
@@ -87,12 +87,12 @@
 //   --repo <path>     repo root; asserted to BE a git repo (see below)
 //   --server <url>    Barkpark server (default https://guerrilla.barkpark.cloud)
 //
-// `opts.root` IS the execution cwd since the rerun-root-is-cwd fix — rerun.mjs's
-// shell() now spawns /bin/sh -c under the derived root, so the library path
-// (adjudicateCriterion from any cwd) rules identically to this CLI. The chdir +
-// repo assertion below stays as belt-and-braces for everything OUTSIDE runRerun
-// (the git rev-parse probes, relative --ledger paths), and still refuses
-// (exit 2) rather than manufacture a finding from a scratch directory.
+// `opts.root` IS the execution cwd: rerun.mjs's shell() spawns /bin/sh -c
+// under the derived root, so the library path (adjudicateCriterion from any
+// cwd) rules identically to this CLI. The chdir + repo assertion below is
+// belt-and-braces for everything OUTSIDE runRerun (the git rev-parse probes,
+// relative --ledger paths), and refuses (exit 2) rather than manufacture a
+// finding from a scratch directory.
 
 import { spawnFixed } from "./exec.mjs";
 import { readFileSync } from "node:fs";
@@ -220,33 +220,22 @@ export function walkPool() {
 /**
  * Reconcile the offset walk against `--all` — ON THE SET, never on the totals.
  *
- * The merged version of this file asserted `allUnique === allCount` and faulted
- * on any repeated doc_id. That made the command PERMANENTLY INERT against the
- * live ledger: `bp task ready --all` serves `akbr-feedback-2026-08-epic` twice
- * (one doc_id under two row UUIDs) — the exact condition this slice's own brief
- * told the walk to DEDUPE ("dedupe on doc_id — `ls --all` carries a duplicate id
- * under two UUIDs"). Every live run exited 2 with a=UNKNOWN, so no clause was
- * ever evaluated. A probe that refuses a true claim is not strictness; it is a
- * broken instrument that FEELS like strictness because refusing looks careful.
+ * A repeated doc_id in the SERVER's listing (`bp task ready --all` can serve one
+ * doc_id under two row UUIDs) is a property of the listing, not of this
+ * measurement, so it is deduped, counted and PRINTED on every run, pass
+ * included. Faulting on it would leave the command permanently inert against
+ * the live ledger: a probe that refuses a true claim is a broken instrument,
+ * not strictness.
  *
- * A repeated doc_id in the SERVER's listing is a property of the listing, not of
- * this measurement, so it is deduped, counted and PRINTED — loudly, on every
- * run, pass included. What is still fatal is a disagreement about WHICH rows the
- * two reads saw, which is the only thing that could make clause (b) read a
- * partial pool. Sizes are compared too, but sizes alone cannot catch a walk that
- * skips one row and duplicates another: two opposite errors cancel and both
- * totals AGREE. That is not hypothetical — the mutation proof for this change
- * dropped one id from the walk and both reads still totalled the same number,
- * so only the set difference reported it. So the sets are differenced, and the
+ * What is fatal is a disagreement about WHICH rows the two reads saw, the only
+ * thing that could make clause (b) read a partial pool. Sizes alone cannot
+ * catch a walk that skips one row and duplicates another — the two errors
+ * cancel and both totals AGREE — so the sets are differenced and the
  * missing/extra ids are NAMED.
  *
- * The `allCount >= 1000` guard is REPLACED, not dropped. Its purpose was "clause
- * (b) must never silently read a truncated pool", and it expressed that as a cap
- * on the POOL — which fires on every live pool today (~3010 rows on 2026-08-22)
- * even when that pool was walked correctly in 7 pages. The truncation risk lives
- * in the PAGE SIZE instead (the server clamps a
- * single request at 1000 with no flag, no total and no has_more), so the guard
- * now sits on PAGE, where a future edit raising it is what actually reintroduces
+ * The truncation guard sits on PAGE, not on the pool size: the server clamps a
+ * single request at 1000 with no flag, no total and no has_more, and a large
+ * pool walked in several pages is fine. Raising PAGE is what would reintroduce
  * the hazard.
  */
 export function reconcilePool(r) {
@@ -332,16 +321,11 @@ export const FROZEN_CRITERIA = [
   },
 ];
 
-// D65: a purely LOCAL grep whose search STRING mentions a remote form was
-// PROMOTED to L2 and screened ADMITTED, so grip's level derivation alone would
-// rubber-stamp charter prose as remote authority. An EXPLICIT PATH RULE, not a
-// level test, is what refuses it (D96's closing clause: no criterion evidence
-// may be a local grep of the charter).
-//
-// `tgw5-bl-level-mention-promotion` closed the promotion at its source and is on
-// main, so the same command now re-derives L3 (the run below prints it live). This rule STAYS, and stays independent of it: the path rule is the
-// second layer, and a defence that only works while the first layer is broken
-// is not defence in depth. Nothing here asserts the level; the run prints
+// D65: a purely LOCAL grep whose search STRING mentions a remote form must not
+// pass as remote authority. level.mjs derives it L3, and this EXPLICIT PATH
+// RULE refuses it as well (D96's closing clause: no criterion evidence may be a
+// local grep of the charter). The path rule is a second layer that holds even
+// if the grammar regresses; nothing here asserts the level, and the run prints
 // whatever the grammar says today.
 export const CHARTER_PATH_RE = /(charter|CHARTER)[^\s]*\.md/;
 export const CHARTER_GREP_SPECIMEN = 'grep -n "git show origin/main:" .claude/workflows/bp-truth-grip-charter.md';
@@ -357,7 +341,7 @@ export function refusesAsCharterGrep(command) {
  * the D50 veto silently absent.
  * Polarity is read via the TOTAL helpers admitsPassClaim / admitsAbsenceClaim,
  * which are correct for null, undefined and the undecorated 6-key refusal
- * literal `screenedRerun` hand-builds at adjudicate.mjs:122-134 — the seam owned
+ * literal `screenedRerun` hand-builds in adjudicate.mjs — the seam owned
  * by `tgw4-absence-veto-stops-at-the-rerun-seam` (since closed), cited here, not
  * re-solved in this file. Reading `ruling.rerun.admits.absence` directly TypeErrors on every
  * REFUSED command, including this file's own ceiling probe.
@@ -420,13 +404,11 @@ export function main(argv = process.argv.slice(2), out = console.log) {
     if (fixturePath) {
       try { fx = JSON.parse(readFileSync(fixturePath, "utf8")); }
       catch (e) { fail(`--ledger ${fixturePath}`, { klass: RUN_CLASS.INFRA, detail: String(e.message).slice(0, 90) }); }
-      // THE FIXTURE FLOOR. `(fx.namespace || [])` and `(fx.criteria || [])` used
-      // to turn a missing or empty key into a LEGAL zero-length corpus: clause
-      // (a) is an Array.prototype.every over zero items (true by definition) and
-      // clause (b) walks zero rows, so an empty fixture printed 0 published task
-      // rows and still exited 0 with THE PREDICATE HOLDS. Refused here, INFRA —
-      // the same class the JSON-parse failure above already uses — naming the
-      // offending key and the fixture path, never a verdict.
+      // THE FIXTURE FLOOR. A missing or empty key would be a LEGAL zero-length
+      // corpus: clause (a) is an Array.prototype.every over zero items (true by
+      // definition) and clause (b) walks zero rows, so an empty fixture would
+      // exit 0 with THE PREDICATE HOLDS. Refused here as INFRA — the class the
+      // JSON-parse failure above uses — naming the key and the fixture path.
       for (const key of ["namespace", "criteria"]) {
         if (!Array.isArray(fx[key]) || fx[key].length === 0) {
           fail(`--ledger ${fixturePath}`, { klass: RUN_CLASS.INFRA, detail: `fixture key "${key}" is missing or empty — a zero-length corpus makes every clause pass vacuously` });
@@ -563,18 +545,13 @@ export function main(argv = process.argv.slice(2), out = console.log) {
   return code;
 }
 
-// THE ENTRY GUARD. The old form here string-compared `import.meta.url` against
-// `file://${process.argv[1]}`, which is NOT the same test: import.meta.url is a
-// URL and percent-encodes anything URL-special in the path (a space becomes
-// %20, a `#` becomes %23), while the concatenation does not — so the two differ
-// for any such path and the guard reads FALSE. The failure is SILENT: main()
-// never runs, nothing is adjudicated, and the process exits 0, which is exactly
-// what a HOLDS verdict looks like from the outside. This command is the seal
-// predicate for the epic's own root, so a false-quiet exit 0 here is a vacuous
-// green at the close. Worktrees, CI temp dirs and scratch paths routinely carry
-// such characters. Use the same resolve()-based guard as cli.mjs, census.mjs,
-// screen.mjs, ledger.mjs, backfill.mjs and acceptance.mjs — this is propagation
-// of an already-fixed defect class, not a new one.
+// THE ENTRY GUARD compares resolved paths, never `import.meta.url` against
+// `file://${process.argv[1]}`: import.meta.url percent-encodes a space or a `#`
+// and the concatenation does not, so for such a path that guard reads FALSE,
+// main() never runs and the process exits 0 — exactly what a HOLDS verdict
+// looks like from outside. Worktrees, CI temp dirs and scratch paths routinely
+// carry such characters. Same resolve()-based guard as cli.mjs, census.mjs,
+// screen.mjs, ledger.mjs, backfill.mjs and acceptance.mjs.
 const isMain = process.argv[1] && resolve(process.argv[1]) === resolve(fileURLToPath(import.meta.url));
 if (isMain) {
   // NO process.exit HERE (charter D92). main() buffers the whole seal report

@@ -84,14 +84,29 @@ defmodule Barkpark.Tasks.Blockers do
   """
   @spec unsatisfied(Document.t()) :: [String.t()]
   def unsatisfied(%Document{} = doc) do
-    unsatisfied_edges(doc) ++ unsatisfied_declared(doc)
+    Enum.map(unsatisfied_edges(doc), & &1.doc_id) ++ unsatisfied_declared(doc)
+  end
+
+  @doc """
+  `unsatisfied/1` split by the dataset a request is held to:
+  `{ids_to_name, outside_count}`. An edge blocker in another dataset is
+  counted, never named (a `task_edges` row carries no dataset, so the far end
+  can live anywhere). A `content.dependencies` id only resolves in the task's
+  own dataset and is the caller's own text, so it is always named. `nil`
+  names everything, as `unsatisfied/1` does.
+  """
+  @spec unsatisfied(Document.t(), String.t() | nil) :: {[String.t()], non_neg_integer()}
+  def unsatisfied(%Document{} = doc, nil), do: {unsatisfied(doc), 0}
+
+  def unsatisfied(%Document{} = doc, dataset) when is_binary(dataset) do
+    {inside, outside} = Enum.split_with(unsatisfied_edges(doc), &(&1.dataset == dataset))
+    {Enum.map(inside, & &1.doc_id) ++ unsatisfied_declared(doc), length(outside)}
   end
 
   defp unsatisfied_edges(%Document{id: id}) do
     id
     |> Edges.dependencies(kind: :blocks)
     |> Enum.reject(fn %Document{content: c} -> DependencySatisfaction.satisfied?(c) end)
-    |> Enum.map(& &1.doc_id)
   end
 
   defp unsatisfied_declared(%Document{} = doc) do

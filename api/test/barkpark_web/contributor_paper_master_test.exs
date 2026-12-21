@@ -58,7 +58,7 @@ defmodule BarkparkWeb.ContributorPaperMasterTest do
 
     defp seated(ws, role) do
       raw = "cpm-#{role}-#{System.unique_integer([:positive])}"
-      {:ok, token} = Auth.create_token(raw, "cpm #{role}", @dataset, ["read", "write"])
+      {:ok, token} = Auth.create_token(raw, "cpm #{role}", @dataset, ~w(read write publish))
       {:ok, _} = TenancyAuth.create_membership(ws.id, token.id, role, "api_token")
       raw
     end
@@ -111,7 +111,9 @@ defmodule BarkparkWeb.ContributorPaperMasterTest do
 
     defp studio_as(conn, ws_id, role) do
       raw = "cpm-s-#{role}-#{System.unique_integer([:positive])}"
-      {:ok, token} = Auth.create_token(raw, "cpm #{role}", @dataset, ["read", "write"], ws_id)
+
+      {:ok, token} =
+        Auth.create_token(raw, "cpm #{role}", @dataset, ~w(read write publish), ws_id)
 
       Membership
       |> Repo.get_by!(principal_id: token.id, principal_type: "api_token", workspace_id: ws_id)

@@ -94,6 +94,13 @@ defmodule BarkparkWeb.ListenBackpressureTest do
           send(test, {:chunk, :overloaded, self()})
           {:ok, body, state}
 
+        # The control frame after the (empty) replay (#27410), sent before the
+        # live loop: it passes like welcome, so the first BLOCKED chunk is
+        # still a live event.
+        String.starts_with?(body, "event: replay-finished") ->
+          send(test, {:chunk, :replay_finished, self()})
+          {:ok, body, state}
+
         true ->
           send(test, {:chunk, :blocked, self()})
 

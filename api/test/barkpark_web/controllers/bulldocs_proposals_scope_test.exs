@@ -173,7 +173,7 @@ defmodule BarkparkWeb.BulldocsProposalsScopeTest do
       first = propose_as(conn, token, "prop-b-own", "b-1", "prop-b-src")
       assert first.status == 200, "first proposal: #{first.status} #{first.resp_body}"
 
-      second = propose_as(build_conn(), token, "prop-b-own", "b-2", "prop-b-src")
+      second = propose_as(scoped_conn(), token, "prop-b-own", "b-2", "prop-b-src")
       assert second.status == 200, "second proposal: #{second.status} #{second.resp_body}"
 
       [draft] = rows("drafts.prop-b-own") |> Enum.filter(&(&1.workspace_id == ws_b.id))
@@ -187,7 +187,7 @@ defmodule BarkparkWeb.BulldocsProposalsScopeTest do
       seed_default_paper!("prop-b-dsrc")
 
       ingest =
-        build_conn()
+        scoped_conn()
         |> put_req_header("authorization", "Bearer barkpark-test-ingest-token")
         |> put_req_header("content-type", "application/json")
         |> post(propose_path("prop-b-own"), body("d-1", "prop-b-dsrc"))
@@ -199,7 +199,7 @@ defmodule BarkparkWeb.BulldocsProposalsScopeTest do
 
       first = propose_as(conn, token, "prop-b-own", "b-1", "prop-b-src")
       assert first.status == 200
-      second = propose_as(build_conn(), token, "prop-b-own", "b-2", "prop-b-src")
+      second = propose_as(scoped_conn(), token, "prop-b-own", "b-2", "prop-b-src")
       assert second.status == 200
 
       after_rows = rows("drafts.prop-b-own") |> Enum.filter(&(&1.workspace_id == default_ws()))

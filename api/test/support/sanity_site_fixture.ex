@@ -32,7 +32,7 @@ defmodule BarkparkWeb.SanitySiteFixture do
     end)
 
     writer = "next-blog-w-#{suffix}"
-    {:ok, token} = Auth.create_token(writer, "import", @dataset, ["read", "write"])
+    {:ok, token} = Auth.create_token(writer, "import", @dataset, ["read", "write", "publish"])
     {:ok, _} = TenancyAuth.create_membership(ws.id, token.id)
 
     # One request per step: every reference points at a document already there.

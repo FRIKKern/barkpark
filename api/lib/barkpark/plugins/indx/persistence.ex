@@ -16,7 +16,8 @@ defmodule Barkpark.Plugins.Indx.Persistence do
   ## File format
 
   One file per index at `<dir>/<safe_key>.term`, the body is
-  `:erlang.term_to_binary(%{dataset, key_map})`. Writes are atomic via
+  `:erlang.term_to_binary(entry)`. The entry also holds per-Paper title
+  fingerprints for verified datasets. Writes are atomic via
   the temp-file + rename dance: a crash mid-write leaves the previous
   file intact, never a partial blob.
 
@@ -32,7 +33,7 @@ defmodule Barkpark.Plugins.Indx.Persistence do
 
   Called from the three key_map mutation points in `Indx.Indexer`:
     * `swap/2` after a full rebuild (fresh dataset + fresh key_map)
-    * `merge_key_map/3` after an incremental upsert (one new key)
+    * `update_entry/3` after an incremental upsert or Paper deletion
     * `restore_pointer/2` after boot recovery (with the LOADED key_map,
       not the previously-empty one)
 
@@ -54,7 +55,11 @@ defmodule Barkpark.Plugins.Indx.Persistence do
   Module.register_attribute(__MODULE__, :sobelow_skip, accumulate: true, persist: true)
 
   @type scope :: String.t()
-  @type entry :: %{dataset: String.t() | nil, key_map: %{optional(integer()) => String.t()}}
+  @type entry :: %{
+          optional(:paper_titles) => %{optional(String.t()) => binary() | :pending} | nil,
+          dataset: String.t() | nil,
+          key_map: %{optional(integer()) => String.t()}
+        }
 
   @doc """
   Persist `%{dataset, key_map}` for `scope`. Writes atomically; returns

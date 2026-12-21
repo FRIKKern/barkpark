@@ -32,7 +32,7 @@
 // __narrow_render.mjs do not match" its __*.test.mjs predicate — which is why
 // this file is named _run.mjs rather than .test.mjs.
 
-import { dumpChromeDom } from "../../hosts/chrome-process.mjs";
+import { dumpChromeDom } from "../../../../../tooling/chrome/process.mjs";
 import { createServer } from "node:http";
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";

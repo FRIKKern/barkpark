@@ -45,7 +45,13 @@ defmodule BarkparkWeb.BulldocsLiveContainerEditingTest do
     raw = "reader-container-writer-#{suffix}"
 
     {:ok, _token} =
-      Auth.create_token(raw, "reader container writer", @dataset, ["read", "write"], ws.id)
+      Auth.create_token(
+        raw,
+        "reader container writer",
+        @dataset,
+        ["read", "write", "publish"],
+        ws.id
+      )
 
     %{
       conn: Plug.Test.init_test_session(conn, %{"api_token" => raw}),

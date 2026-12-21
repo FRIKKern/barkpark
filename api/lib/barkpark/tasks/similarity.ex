@@ -206,7 +206,7 @@ defmodule Barkpark.Tasks.Similarity do
 
   defp sort(list), do: Enum.sort_by(list, & &1.sim, :desc)
 
-  # ── similarity (mirror of gen_candidate_pairs.py) ──────────────────────────
+  # ── similarity (as calibrated: ce7287231:tooling/task-obsession/gen_candidate_pairs.py)
 
   @doc "0.7·Jaccard(title+desc tokens) + 0.3·Jaccard(labels)."
   @spec similarity(task, task) :: float()

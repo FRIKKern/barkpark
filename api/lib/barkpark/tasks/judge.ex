@@ -22,8 +22,8 @@ defmodule Barkpark.Tasks.Judge do
       operator behind an Anthropic-compatible gateway can move the URL as well
       as the key and the model. See `endpoint/0`.
 
-  The rubric mirrors `tooling/task-obsession/judge_prompt.md` (the canonical,
-  calibration-frozen prompt); keep the two in sync. Structured outputs
+  The rubric is the calibration-frozen prompt (once also kept as
+  `tooling/task-obsession/judge_prompt.md`, in git at `ce7287231`). Structured outputs
   (`output_config.format`) guarantee the `{relation, confidence, reason}` shape.
   """
   require Logger
@@ -40,7 +40,7 @@ defmodule Barkpark.Tasks.Judge do
   @anthropic_version "2023-06-01"
   @max_tokens 1024
 
-  # Frozen rubric — mirror of tooling/task-obsession/judge_prompt.md. The full
+  # Frozen rubric (calibrated as ce7287231:tooling/task-obsession/judge_prompt.md). The full
   # nuance lives in the task-obsession paper; this is what the model needs.
   @system """
   You decide the relationship between two Barkpark tasks (A and B) so an author \

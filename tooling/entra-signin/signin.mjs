@@ -23,6 +23,7 @@ import { chromium } from "playwright";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { assertBrowserAllowed } from "../chrome/no-browser.mjs";
 
 const USAGE = `usage: node signin.mjs --host <https://host> --org <slug> --user <upn>
   --password-file <file> [--totp-file <file>] [--enroll-totp]
@@ -136,6 +137,7 @@ async function main() {
   const startUrl = `${a.host}/v1/auth/oidc/${encodeURIComponent(a.org)}/start?` +
     new URLSearchParams({ return_to: returnTo, state, code_challenge: challenge, code_challenge_method: "S256" });
 
+  assertBrowserAllowed();
   const browser = await chromium.launch({ headless: !a.headed });
   const context = await browser.newContext({ locale: "en-US" });
   const page = await context.newPage();

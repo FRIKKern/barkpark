@@ -64,6 +64,8 @@ defmodule BarkparkWeb.MediaDeleteRefFieldGapTest do
   end
 
   describe "DELETE /v1/media/:dataset/:id — a document referencing the blob ONLY via a schema image field's {asset: {_ref}}" do
+    # Plugins-off: the media plugin's upload hook creates the mediaAsset companion document the refs point at
+    @tag :requires_plugins
     test "refuses 409, names the referring document, and leaves the blob intact" do
       file = media_file!()
       asset_doc_id = asset_doc_id!(file)
@@ -102,6 +104,8 @@ defmodule BarkparkWeb.MediaDeleteRefFieldGapTest do
              "the refusal did not NAME the referring document: #{inspect(body["error"]["details"])}"
     end
 
+    # Plugins-off: the media plugin's upload hook creates the mediaAsset companion document the refs point at
+    @tag :requires_plugins
     test "the same guard covers a `file` field's structural {asset: {_ref}}, not just `image`" do
       file = media_file!()
       asset_doc_id = asset_doc_id!(file)
@@ -122,6 +126,8 @@ defmodule BarkparkWeb.MediaDeleteRefFieldGapTest do
       assert Repo.get(MediaFile, file.id)
     end
 
+    # Plugins-off: the media plugin's upload hook creates the mediaAsset companion document the refs point at
+    @tag :requires_plugins
     test "?force=true is still the honest escape hatch and deletes anyway" do
       file = media_file!()
       asset_doc_id = asset_doc_id!(file)
@@ -144,6 +150,8 @@ defmodule BarkparkWeb.MediaDeleteRefFieldGapTest do
       refute Repo.get(MediaFile, file.id)
     end
 
+    # Plugins-off: the media plugin's upload hook creates the mediaAsset companion document the refs point at
+    @tag :requires_plugins
     test "a DRAFT-only structural reference (never published) STILL refuses — a draft losing its image is the same data loss" do
       file = media_file!()
       asset_doc_id = asset_doc_id!(file)
@@ -165,6 +173,8 @@ defmodule BarkparkWeb.MediaDeleteRefFieldGapTest do
       assert draft.doc_id in referrers
     end
 
+    # Plugins-off: the media plugin's upload hook creates the mediaAsset companion document the refs point at
+    @tag :requires_plugins
     test "a structural reference to an UNRELATED asset does not refuse" do
       file = media_file!()
       other = media_file!()

@@ -42,6 +42,20 @@ defmodule Barkpark.PortableDoc.Validate.Schema do
     }
   end
 
+  # Generated pack roots differ only in their type enum and dispatch.
+  # Rebind # too, so a nested block sees the same vocabulary as its parent.
+  def extend(core, pack) do
+    dispatch = Map.merge(core.type_dispatch, pack.type_dispatch)
+
+    root =
+      update_in(core.root, [:properties], fn [{"type", type}] ->
+        [{"type", %{type | enum: Map.keys(dispatch)}}]
+      end)
+
+    refs = pack.refs |> Map.merge(core.refs) |> Map.put([], root)
+    %{core | root: root, refs: refs, type_dispatch: dispatch}
+  end
+
   defp type_dispatch(raw, compiled) do
     branches = get(raw, "allOf")
 
@@ -142,6 +156,8 @@ defmodule Barkpark.PortableDoc.Validate.Schema do
       enum: get(raw, "enum"),
       minimum: get(raw, "minimum"),
       maximum: get(raw, "maximum"),
+      binding_path:
+        get(raw, "pattern") == Regex.source(Barkpark.PortableDoc.Spec.Fields.binding_path()),
       required: required(raw, at),
       properties: properties,
       items: single["items"],
@@ -197,8 +213,25 @@ defmodule Barkpark.PortableDoc.Validate.Schema do
   defp not_shaped!(key, shape, at),
     do: raise(ArgumentError, "schema #{key} at #{show(at)} is not #{shape}")
 
+  # Only allow patterns checked by FieldRef or the binding field validator.
+  defp supported_rule?(~w(definitions references field-ref), "additionalProperties", false),
+    do: true
+
+  defp supported_rule?(~w(definitions references field-ref properties path), "pattern", value),
+    do: value == Regex.source(Barkpark.PortableDoc.Spec.Fields.json_pointer())
+
+  defp supported_rule?(at, "pattern", value) do
+    Enum.take(at, -4) == ~w(properties binding properties field) and
+      value == Regex.source(Barkpark.PortableDoc.Spec.Fields.binding_path())
+  end
+
+  defp supported_rule?(_, _, _), do: false
+
   defp audit!(raw, at) do
-    for {key, _} <- entries(raw), not String.starts_with?(key, "x-"), key not in @keywords do
+    for {key, value} <- entries(raw),
+        not String.starts_with?(key, "x-"),
+        key not in @keywords,
+        not supported_rule?(at, key, value) do
       raise ArgumentError, "unsupported schema keyword #{key} at #{show(at)}"
     end
 

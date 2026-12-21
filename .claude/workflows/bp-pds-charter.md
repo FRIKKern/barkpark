@@ -16597,3 +16597,33 @@ name unrelated code.
   post-merge blob OID, so any byte change to the harness needs a record. #20263 was a repo-tidy PR
   reviewed outside the PDS fence, and the record was left behind again; axis F went DIVERGENT on
   the advisory `PDS census / parity / scratch-target harnesses` check from its merge on.
+
+- **PDS-D764 — THAW RECORD for `63ddae9c9`: two comments in `scripts/pds-pull-proof.sh` followed
+  the test-file rename `pds-pull-proof_test.sh` → `pds-pull-proof.test.sh` in #36865.** *Filed by
+  O2 (task-79f87b376cd20664), 2026-12-13. Number minted through
+  `bash scripts/pds-record-parity.sh --allocate-d 1` and reserved in
+  `tooling/pds/d-number-reservations.tsv` in the same commit as this block — never hand-typed
+  (PDS-D725). This is a HISTORICAL thaw record under PDS-D759(i), never a statement of the current
+  freeze (PDS-D732); the live freeze identity stays DERIVED at run time by the `FREEZE_BLOB`
+  read in `scripts/pds-climb-preflight.sh` and this block is never compared to it.*
+
+  **THE BLOBS, READ AND NOT TYPED** — `git rev-parse`, never `shasum` (PDS-D154):
+  - pre  `git rev-parse 63ddae9c9^:scripts/pds-pull-proof.sh` → `09eb0fc923c6aa0d8ed065f911a4056dc087687e`
+  - post `git rev-parse 63ddae9c9:scripts/pds-pull-proof.sh`  → `ed1150468b1c3d43d08c0b10e024d9cd45b63ef7`
+
+  **THE CHAIN IS INTACT.** This thaw's PRE blob is byte-identical to PDS-D763's POST blob, so
+  `63ddae9c9` is the very next thaw after the last recorded one. Axis F counted 25 harness-moving
+  commits in window, 24 resolving to a record and exactly 1 unrecorded (`63ddae9c9`); this block
+  takes that to 25 and 0.
+
+  **WHAT MOVED.** `+2 −2` (`git diff --numstat 63ddae9c9^..63ddae9c9 -- scripts/pds-pull-proof.sh`),
+  comments only. Both lines name the harness's test file, and both now say
+  `scripts/pds-pull-proof.test.sh`, the name #36865 gave it when it moved the repo's shell tests
+  to the `.test.sh` suffix. No executable line changed, so no assertion was relaxed and no arm was
+  removed.
+
+  **SAME CLASS AS PDS-D761, PDS-D762 AND PDS-D763.** A comment-only edit is still a thaw: axis F
+  joins on the post-merge blob OID, so any byte change to the harness needs a record. A revert
+  would not clear it, because axis F records every in-window commit's blob. #36865 was a
+  refactor PR reviewed outside the PDS fence, and the record was left behind; «Shell harnesses»
+  batch 1 went red on main (run 49166922120) from its merge on.

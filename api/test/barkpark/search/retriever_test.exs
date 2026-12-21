@@ -26,6 +26,23 @@ defmodule Barkpark.Search.RetrieverTest do
     end
   end
 
+  describe "reindex/3" do
+    test "an engine nobody serves is :not_found (the Indx plugin off)" do
+      assert Retrievers.reindex("nonexistent_engine_xyz", "production", []) ==
+               {:error, :not_found}
+    end
+
+    test "an engine whose retriever does not rebuild is :not_found" do
+      assert Retrievers.reindex("postgres", "production", []) == {:error, :not_found}
+    end
+
+    test "the Indx plugin declares the indx engine, which rebuilds" do
+      assert %{"indx" => retriever} = Barkpark.Plugins.Indx.search_retrievers()
+      assert Code.ensure_loaded?(retriever)
+      assert function_exported?(retriever, :reindex, 2)
+    end
+  end
+
   describe "registry/0" do
     test "always includes the built-in postgres → DocumentsRetriever mapping" do
       registry = Retrievers.registry()

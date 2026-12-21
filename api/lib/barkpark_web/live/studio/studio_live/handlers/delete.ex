@@ -71,11 +71,13 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Delete do
     end
   end
 
+  # The confirm counts only while its dialog is open (#26387): a stale page or
+  # a replayed push sends it with none, and must not delete the open document.
   def confirm_delete(params, socket) do
     doc = socket.assigns[:editor_doc]
     type = socket.assigns[:editor_type]
 
-    if doc && type do
+    if doc && type && socket.assigns[:show_delete] == true do
       opts = Shared.hook_opts(socket)
 
       {opts, removed} =

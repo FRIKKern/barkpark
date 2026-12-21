@@ -1,14 +1,12 @@
 #!/usr/bin/env node
 // verify-docs.mjs — the standing doc-truth verifier.
 //
-// Turns the one-time 22-agent doc audit into a repeatable tool. It parses a
-// markdown doc into TYPED CLAIMS, verifies each against ground truth (the
-// on-disk tree, the symbol graph, the router), and emits findings — but only
-// AFTER a RE-VERIFY GATE re-runs each candidate false/stale check
-// independently. The gate is the whole point: the one-time audit was ~84%
-// accurate and false-flagged `.github/workflows/js-tests.yml` (a path that
-// actually exists). A finding that survives re-verify is emitted; one that
+// It parses a markdown doc into TYPED CLAIMS, verifies each against ground
+// truth (the on-disk tree, the symbol graph, the router), and emits findings —
+// but only AFTER a RE-VERIFY GATE re-runs each candidate false/stale check
+// independently. A finding that survives re-verify is emitted; one that
 // doesn't is suppressed. Low-confidence leads never auto-apply — they go to a
+// human-review queue.
 // human-review queue.
 //
 // The verifier is a LEAD GENERATOR, not an authority. Every finding carries a
@@ -37,7 +35,6 @@ const ROOT = execFileSync("git", ["rev-parse", "--show-toplevel"], { cwd: HERE }
   .trim();
 
 const SYMBOLS_JSON = join(ROOT, "tooling/symbol-graph/symbols.json");
-const MANIFEST_JSON = join(ROOT, "tooling/map/manifest.json");
 const CORPUS_FIXTURE = join(HERE, "fixtures/audit-2026-06-21-corpus.json");
 const ROUTER = join(ROOT, "api/lib/barkpark_web/router.ex");
 
@@ -62,19 +59,6 @@ const KNOWN_CMD_HEADS = new Set([
 ]);
 
 // ── ground-truth loaders (lazy, cached) ─────────────────────────────────────
-
-let _manifestFiles = null;
-function manifestFiles() {
-  if (_manifestFiles) return _manifestFiles;
-  _manifestFiles = new Set();
-  if (existsSync(MANIFEST_JSON)) {
-    try {
-      const m = JSON.parse(readFileSync(MANIFEST_JSON, "utf8"));
-      for (const k of Object.keys(m.files || {})) _manifestFiles.add(k);
-    } catch { /* fall through to fs-only */ }
-  }
-  return _manifestFiles;
-}
 
 let _symIndex = null;
 // Index symbols by bare symbol name and by file, for fuzzy prose lookup.
@@ -126,14 +110,12 @@ function routerText() {
   return _routerText;
 }
 
-// Frozen-target overrides (doc-gate-frozen-specimen-brittleness): the
-// acceptance harness pins a cited TARGET file (e.g. router.ex) to a frozen
-// snapshot while verifying a frozen fail-before specimen, so the specimen's
-// verdict never depends on the LIVE file's absolute line layout. Without
-// this, any net line-add above the cited window slid unrelated prose into
-// the ±5 needle scan and false-confirmed the frozen stale citation — a
-// blocking doc-gates red for innocent router edits (bit PR #1163 and again
-// on studio-user-login). Keyed by repo-relative path; empty in normal runs.
+// Frozen-target overrides: the acceptance harness pins a cited TARGET file
+// (e.g. router.ex) to a frozen snapshot while verifying a frozen fail-before
+// specimen, so the specimen's verdict never depends on the LIVE file's
+// absolute line layout (a line added above the cited window would otherwise
+// slide unrelated prose into the needle scan and false-confirm the frozen
+// stale citation). Keyed by repo-relative path; empty in normal runs.
 const _targetOverrides = new Map();
 
 export function setLinerefTargetOverride(rel, absSnapshotPath) {
@@ -162,23 +144,14 @@ function fileLines(absPath) {
   return lines;
 }
 
-// Find a real file in the tree whose basename matches `base`. Prefer manifest
-// entries (authoritative set), then a bounded fs walk fallback. Returns the
+// Find a git-tracked file whose basename matches `base`. Returns the
 // repo-relative path or null. Cached.
 const _baseResolveCache = new Map();
 function resolveBasename(base) {
   if (_baseResolveCache.has(base)) return _baseResolveCache.get(base);
   let hit = null;
-  for (const p of manifestFiles()) {
+  for (const p of trackedFiles()) {
     if (basename(p) === base) { hit = p; break; }
-  }
-  // Manifest is optional (absent in fresh checkouts / CI shallow trees). Fall
-  // back to the full git-tracked set so lineref resolution — and the bare-range
-  // cue that gates on resolvability — still works with no manifest present.
-  if (!hit) {
-    for (const p of trackedFiles()) {
-      if (basename(p) === base) { hit = p; break; }
-    }
   }
   _baseResolveCache.set(base, hit);
   return hit;
@@ -202,11 +175,8 @@ function extractSpans(text) {
     if (inFence) {
       // A trailing `\` is a SHELL LINE CONTINUATION, not the end of a command.
       // Emitting the physical lines separately splits one invocation into two
-      // fragments, and every checker downstream then judges half a command —
-      // which reds the one correctly-written multi-line command in the tree
-      // (templates/astro-search-starter/README.md:28-29) for missing the flags
-      // that live on its second line. Join them, and stamp the span with the
-      // line the command STARTS on.
+      // fragments, and every checker downstream then judges half a command.
+      // Join them, and stamp the span with the line the command STARTS on.
       if (/\\\s*$/.test(line)) {
         let joined = line.replace(/\\\s*$/, "");
         let j = i + 1;
@@ -295,7 +265,7 @@ export function extractClaims(doc, text) {
 
 // ── (a′) code-comment claim extraction ───────────────────────────────────────
 //
-// 27 of the 29 citation-truth defects live in @moduledoc / /// / // doc-comment
+// Most citation-truth defects live in @moduledoc / /// / // doc-comment
 // PROSE that the markdown-only extractor never reads. We pull that prose into
 // synthetic spans of the SAME shape `extractSpans` yields — `{raw, line, fenced,
 // srcLine}` — so `claimsFromSpan` / `verifyClaim` / `reverify` run UNCHANGED.
@@ -490,9 +460,7 @@ function claimsFromSpan(doc, span) {
   // A FENCED line may carry a shell prompt (`$ ` / `# `). Strip it before
   // deriving the head, or every prompted command is silently DROPPED: the head
   // reads as "$", which is in no KNOWN_CMD_HEADS, so the claim is never emitted
-  // and the doc looks clean because nothing was examined. splitCommandLine()
-  // already strips the same prompt downstream — that strip was unreachable
-  // until now, because extraction never handed it a prompted line.
+  // and the doc looks clean because nothing was examined.
   // Inline spans are NOT prompt-stripped: a bare `$` in prose is not a prompt.
   const cmdText = span.fenced ? raw.replace(/^[$#]\s+/, "") : raw;
   const cmdHead = cmdText.split(/\s+/)[0];
@@ -538,10 +506,9 @@ function claimsFromSpan(doc, span) {
 // is a clamp, while `content.ex ~:2153/:2172` puts a `:` or a digit after the
 // slash, never a letter.
 // A SPACED unit token is STILL a unit. `docs/cheatsheets/bp.md: 3298 B > cap
-// 2400 B` is a byte count an instrument printed, not a citation of line 3298 —
-// but the glued-letter test above sees `" B >"` and says no unit, because the
-// only difference from `3298B` is ONE SPACE. (Measured on the real string: the
-// slice after the digits is `" B >"` → false, while `"B > "` → true.)
+// 2400 B` is a byte count an instrument printed, not a citation of line 3298,
+// yet the glued-letter test above sees `" B >"` and finds no unit, because the
+// only difference from `3298B` is ONE SPACE.
 //
 // THE LIST IS CLOSED ON PURPOSE. The tempting one-token fix — let the unit
 // letter follow optional whitespace — reads EVERY citation trailed by an
@@ -560,43 +527,21 @@ function unitSuffixed(scan, idx) {
 // A NUMBER BEING COMPARED AGAINST A BUDGET IS A MEASUREMENT, NOT A LINE.
 //
 // `SPACED_UNIT` above is LEXICAL: it can only ever refuse the units it spells
-// out. An enumeration is a snapshot; the next instrument to print a quantity
-// beside a filename will not wear one of those five words. The SAME refusal,
-// reworded one notch \u2014
+// out, and `docs/cheatsheets/bp.md: 3298 over cap 2400` carries no unit token
+// at all. So this is a PREDICATE over the shape instead: whatever the unit, a
+// quantity an instrument printed is immediately followed by the COMPARISON it
+// lost — an operator, an "over/under cap", an "exceeds", a "% of budget".
 //
-//     docs/cheatsheets/bp.md: 3298 over cap 2400
+// DELIBERATELY NUMBER-ADJACENT. A span-level rule ("the quoted span carries
+// `>`, `cap`, `exceed`, `FAILED` or `exit` somewhere") reads genuine citations
+// followed by such words as instrument output while removing no false
+// positives. The comparison has to sit on the NUMBER, because that is what
+// distinguishes a quantity being judged from a line number in a sentence that
+// happens to discuss judging.
 //
-// carries no unit token at all and sails straight back through as a citation of
-// line 3298. So this is a PREDICATE over the shape instead: whatever the unit,
-// a quantity an instrument printed is immediately followed by the COMPARISON it
-// lost \u2014 an operator, an "over/under cap", an "exceeds", a "% of budget".
-//
-// DELIBERATELY NUMBER-ADJACENT, AND THAT IS THE WHOLE DESIGN. The tempting rule
-// is "the quoted span carries a verdict token somewhere" (`>`, `cap`, `exceed`,
-// `FAILED`, `exit`). MEASURED on the live corpus: that reads 27 of the 1006
-// lineref claims as instrument output, and ALL 27 ARE GENUINE CITATIONS \u2014
-//
-//     ops.ex:429) \u2014 the ONE cap path that does not route through   [lineref-ok]
-//     writer.ex:1202): **13 tests, 8 failures** \u2014 four   [lineref-ok]
-//     internal/hetzner/dns.go:74 \u2014 hetzner dns upsert %q: %w   [lineref-ok]
-//
-// \u2014 while removing exactly ZERO false positives. A span-level tell is a pure
-// blind spot, which is the same trade the "any letter after whitespace" fix
-// offered #18452 (19 real stale linerefs silenced, 16 of them baselined). The
-// comparison has to sit on the NUMBER, because that is what distinguishes a
-// quantity being judged from a line number in a sentence that happens to
-// discuss judging.
-//
-// THE BARE DIRECTION WORDS ARE EXCLUDED FROM STANDING ALONE for the same
-// reason, also measured: `over` and `below` are ordinary prose next to a
-// citation \u2014
-//
-//     Sync.Finch:~51 below),                                           [lineref-ok]
-//     app.js:674-682 over instanceLifecycle :2375-2383                  [lineref-ok]
-//
-// \u2014 so they count only when a BUDGET noun follows them. `exceeds` needs no such
-// escort; nothing in this corpus writes it as connective prose after a line
-// number.
+// THE BARE DIRECTION WORDS (`over`, `below`) are ordinary prose next to a
+// citation, so they count only when a BUDGET noun follows them. `exceeds` needs
+// no such escort.
 const BUDGET_NOUN = String.raw`(?:cap|caps|limit|limits|budget|budgets|quota|quotas|threshold|thresholds|max|ceiling|by)`;
 const MEASURED_QUANTITY = new RegExp(
   String.raw`^(?:\s*[-\u2013]\s*\d{1,5})?` + // the far end of a range: `3298-4000 B > cap`
@@ -629,22 +574,16 @@ function matchLineref(raw) {
   const base = basename(fileTok);
   if (!/\.[A-Za-z0-9]+$/.test(base)) return null;
 
-  // PROSE IS NOT A CITATION, and the grammar below used to accept it. Two
-  // measured instances, both of which reached a verdict about a file nobody
-  // cited:
+  // PROSE IS NOT A CITATION. Two shapes the grammar must refuse:
   //
   //   "the ONE canonical consumer AGENTS.md teach block (the ~23-tool
   //    convergence standard)"        → read as AGENTS.md, line 23
   //   "`…-guerrilla-live-writes-2026-08-17.md`): 119"
   //                                  → read as lines 2026, 8, 17 and 119
   //
-  // Nothing about either sentence is a lineref. The first glues a number to a
-  // WORD; the second harvests the DATE out of the target's own filename. Both
-  // are silent today only because an empty anchor set exits `unverifiable`
-  // before anything compares the number to the file — so the moment the range
-  // check is hoisted (as it is, below) they become loud false reds. Closing the
-  // grammar first is what keeps the hoist honest; hoisting first is how a
-  // never-worse baseline gets switched off.
+  // The first glues a number to a WORD; the second harvests the DATE out of the
+  // target's own filename. The grammar must close both before the range check
+  // runs (see verifyLinerefAgainst), or they become loud false reds.
   //
   // (1) THE DIGITS INSIDE A FILENAME ARE NOT LINE NUMBERS. Blank the file token
   //     out before harvesting — length-preserving, so a real citation's own
@@ -664,8 +603,7 @@ function matchLineref(raw) {
     //     catches a UNIT hanging off the far end of a RANGE: in `~180-400s
     //     before exit`, the `s` that makes it seconds sits past the second
     //     number, so reading only the character after `180` sees a digit and
-    //     lets a duration through as a pair of line numbers. Measured: that is
-    //     how `cp-deploy.sh` was reported as citing lines 180 and 400.
+    //     lets a duration through as a pair of line numbers.
     if (notALineNumber(scan, numRe.lastIndex)) continue;
     nums.push(parseInt(nm[1], 10));
   }
@@ -816,12 +754,11 @@ function tag(claim, status, confidence, evidence) {
 // `lib/barkpark_web/…` lives under api/, `lib/barkpark-client.ts` under web/.
 // Resolving against these before declaring a path absent kills a whole class of
 // false positives (the verifier is a lead generator — never cry wolf on a real file).
-const PACKAGE_ROOTS = ["api", "cloud", "js", "web", "sdk"];
+const PACKAGE_ROOTS = ["api", "cloud", "js", "web"];
 
 function pathExists(literal) {
   // strip a trailing slash for the fs check; a dir is still "exists"
   const clean = literal.replace(/\/+$/, "");
-  if (manifestFiles().has(clean)) return true;
   if (existsSync(join(ROOT, clean))) return true;
   // package-root-relative resolution
   for (const pkg of PACKAGE_ROOTS) {
@@ -866,11 +803,10 @@ function verifyPath(claim) {
       `anchored path absent at the top-level anchor but matches a real file by suffix (ambiguous): ${lit}`);
   }
   // anchored candidate false — the RE-VERIFY GATE in verifyDoc decides
-  return tag(claim, "false", "high", `path not found at repo root or in manifest: ${lit}`);
+  return tag(claim, "false", "high", `path not found at repo root: ${lit}`);
 }
 
-// All git-tracked files (cached). The manifest only covers indexed roots, so it
-// misses e.g. cloud/ — but a doc may reference a real cloud/ file by suffix.
+// All git-tracked files (cached).
 let _trackedFiles = null;
 function trackedFiles() {
   if (_trackedFiles) return _trackedFiles;
@@ -878,19 +814,16 @@ function trackedFiles() {
   try {
     const out = execFileSync("git", ["ls-files"], { cwd: ROOT, maxBuffer: 1 << 27 }).toString();
     for (const line of out.split("\n")) if (line) _trackedFiles.add(line);
-  } catch { /* leave empty — fall back to manifest only */ }
+  } catch { /* leave empty */ }
   return _trackedFiles;
 }
 
 // Does some real file end with this (multi-segment) relative path? e.g.
 // `src/revalidate/index.ts` matches js/packages/nextjs/src/revalidate/index.ts.
-// Checks the manifest AND the full git-tracked set (the latter covers cloud/ etc.).
 function suffixResolves(rel) {
   const clean = rel.replace(/\/+$/, "");
-  for (const set of [manifestFiles(), trackedFiles()]) {
-    for (const p of set) {
-      if (p === clean || p.endsWith("/" + clean)) return true;
-    }
+  for (const p of trackedFiles()) {
+    if (p === clean || p.endsWith("/" + clean)) return true;
   }
   return false;
 }
@@ -939,52 +872,23 @@ function verifyRoute(claim) {
   return tag(claim, "unverifiable", "low", `route not matched in router (dynamic; not flagged false)`);
 }
 
-// EVERY tracked file a citation could mean, and whether the citation itself
-// narrowed the choice. Returns {candidates, explicit}.
-//
-// THE DEFECT THIS REPLACES. The old path was `resolveBasenameNear(t.base, …)` —
-// t.BASE, never t.FILE — so a citation that supplied a directory had it thrown
-// away at the door and was then matched against whatever file happened to share
-// the basename. `cloud/lib/barkpark_cloud/accounts.ex:2186` was checked against
-// api/lib/barkpark/accounts.ex (943 lines) and reported as exceeding the file
-// length. The comment was right; the resolver was wrong, and the verdict read
-// as rot. Measured 2026-08-24: 33 of 36 out-of-range findings were false
-// positives this way, and 10 of those 33 had supplied an explicit path.
-//
-// EXPLICIT BEATS BASENAME, ALWAYS. When the citation carries a `/`, the path
-// (or path SUFFIX — `lib/barkpark_cloud/web/router.ex` names one file
-// unambiguously) is the answer, and there is NO basename fallback: falling back
-// is what produced the false positives, and a cited path that does not exist is
-// its own honest verdict rather than an excuse to go looking elsewhere.
 // EVERY EXPLICIT PATH A DOCUMENT CITES, KEYED BY BASENAME. Built once per doc
 // from that doc's OWN lineref claims, and consulted only for BARE-STEM
 // citations.
 //
-// THE CLASS THIS CLOSES. Long-form comment prose introduces a file by its full
-// path once and then refers to it by bare basename for the rest of the passage
-// — which is how people write, and which the resolver had no way to read:
-//
-//   `deps/postgrex/lib/postgrex/protocol.ex:3428-3436` formats a non-POSIX …
-//   … `protocol.ex:840` recvs with `:infinity` …
-//
-// The first citation carries its path, resolves to no tracked file, and exits
-// `unverifiable` — honest. The six shorthand ones lose the path at the grammar
-// (the token IS just `protocol.ex`), land in the bare-stem branch, and get
-// matched against the two TRACKED files that happen to share the basename
-// (28 and 271 lines). A line number written for a 3,600-line driver is then
-// compared against a 28-line namesake and reported `stale` at HIGH confidence:
-// a drift verdict about a comment that never drifted, on a file the comment
-// never named. Measured on this tree: 7 of the 17 novel findings, one passage.
-//
-// A NAME-KEYED LOOKUP CANNOT RESOLVE A SHAPE-KEYED REFERENCE. The information
-// needed to bind `protocol.ex` is not in the tracked corpus at all — it is two
-// paragraphs up, in the document being scanned. So read it from there.
+// Long-form comment prose introduces a file by its full path once and then
+// refers to it by bare basename for the rest of the passage. Bound against the
+// tracked corpus, that shorthand can land on an unrelated namesake (a 28-line
+// file, for a line number written for a 3,600-line driver) and be reported
+// stale at HIGH confidence. A NAME-KEYED LOOKUP CANNOT RESOLVE A SHAPE-KEYED
+// REFERENCE: the binding is two paragraphs up, in the document being scanned,
+// so read it from there.
 //
 // AND REFUSE RATHER THAN PICK. If the doc names TWO different paths ending in
 // the same basename, the shorthand is genuinely ambiguous *in its own context*
-// and this returns null — the caller then refuses, it does not choose. Same
-// shape as the task-trailer rule (704559ba1): an ambiguous reference is its own
-// verdict, never a coin flip dressed as an answer.
+// and this returns null — the caller then refuses, it does not choose. An
+// ambiguous reference is its own verdict, never a coin flip dressed as an
+// answer.
 function docLocalPathIndex(claims) {
   const byBase = new Map();
   for (const c of claims) {
@@ -1009,6 +913,15 @@ function docLocalPath(t, claim) {
   return [...paths][0];
 }
 
+// EVERY tracked file a citation could mean, and whether the citation itself
+// narrowed the choice. Returns {candidates, explicit}.
+//
+// EXPLICIT BEATS BASENAME, ALWAYS. When the citation carries a `/`, the path
+// (or path SUFFIX — `lib/barkpark_cloud/web/router.ex` names one file
+// unambiguously) is the answer, and there is NO basename fallback: matching a
+// namesake is how a correct citation gets reported as exceeding the length of
+// a file it never named, and a cited path that does not exist is its own
+// honest verdict rather than an excuse to go looking elsewhere.
 function linerefCandidates(t, docPath, claim) {
   const tok = (t.file || "").replace(/^\.\//, "");
   if (tok.includes("/")) {
@@ -1067,49 +980,20 @@ function candidateSummary(cands) {
 // never reported as rot. Only when it is stale against all of them is the
 // ambiguity itself reported, naming each candidate and its line count.
 //
-// DELIBERATE DEVIATION FROM criterion 1 AS WRITTEN, stated rather than hidden.
-// Criterion 1 asks that any bare stem with 2+ matches red. Measured on this
-// tree: 189 of 618 bare-stem citations are ambiguous. Red-ing all of them adds
-// ~189 novel findings against a 519-entry baseline — which criterion 2 forbids
-// ("a fix that reshuffles the baseline is a different change"). The two cannot
-// both hold. This implements the half that removes false verdicts without
-// manufacturing new ones, and reports ambiguity in the evidence of the verdicts
-// that DO fire.
-//
 // ── THE RULING ON BASENAME AMBIGUITY: **KEEP**, decided in PR #13988 ──────────
-// The question put was whether basename-only resolution should REFUSE when the
-// stem names more than one tracked file, rather than silently taking the first.
-// The ruling is KEEP — verify against EVERY candidate and red only when the
-// citation is stale in ALL of them — and it lives here, in the code it governs,
-// because a ruling recorded only in a task row is a ruling the next reader of
-// this function will never see.
+// Basename-only resolution does NOT refuse when the stem names more than one
+// tracked file: verify against EVERY candidate and red only when the citation
+// is stale in ALL of them. The ruling lives here, in the code it governs.
 //
 // THE REASON. Refusing is not a neutral "be stricter" knob: it converts a
-// citation that is CORRECT about one of its candidates into a finding, which is
-// the over-REJECT failure this checker has now been fixed for three separate
-// times (a file required to name itself, directory segments demanded as
-// anchors, a definition's name demanded inside its own body). Ambiguity is a
-// property of the REPO's naming, not evidence that a comment drifted, and a
-// gate that reds on correct citations is the fastest way to get the whole
-// never-worse baseline switched off. What refusal would buy — catching a
-// citation that is stale about the file it MEANT while passing against a
-// namesake — is bought instead by the candidate walk below, which only accepts a
-// non-stale answer and reports the whole candidate set when every one is stale.
-//
-// THE COUNT, re-measured on this tree rather than inherited: 173 of 581
-// bare-stem lineref citations in the code corpus resolve to more than one
-// tracked file, and a further 36 resolve to none. The most-forked stems people
-// actually cite are auth.ex (6 tracked files), lifecycle.ex (5), client.go (5)
-// and errors.ex (4). Refusing on ambiguity would therefore red 173 citations,
-// against a 385-entry baseline, and essentially none of them for having drifted.
-//
-// WHERE THE RULING IS NOT YET HONOURED, and it is a live defect rather than a
-// deviation: `reverify` re-resolves through `resolveBasenameNear(t.base, …)`,
-// reading t.BASE and discarding an explicit path the citation supplied. So a
-// stale verdict about a path-qualified citation can be suppressed by a namesake
-// the citation never named — the same first-match hazard `linerefCandidates`
-// was written to remove from the first pass. Measured while building the
-// enclosing-definition selftest arm, which passed vacuously because of it.
+// citation that is CORRECT about one of its candidates into a finding, the
+// over-REJECT failure. Ambiguity is a property of the REPO's naming, not
+// evidence that a comment drifted, and a gate that reds on correct citations
+// is the fastest way to get the whole never-worse baseline switched off. What
+// refusal would buy — catching a citation that is stale about the file it
+// MEANT while passing against a namesake — is bought instead by the candidate
+// walk below, which only accepts a non-stale answer and reports the whole
+// candidate set when every one is stale.
 function verifyLineref(claim) {
   const t = claim.target;
   const res = linerefCandidates(t, claim.doc, claim);
@@ -1143,21 +1027,16 @@ function verifyLineref(claim) {
   if (candidates.length > 1) {
     // THE PRIMARY'S VERDICT STANDS UNLESS THE LINE IS OUT OF RANGE.
     //
-    // The first draft of this took the first NON-stale answer from any
-    // candidate — and that suppressed a real, frozen defect
-    // (`api/lib/barkpark/plugins/capabilities.ex:1527`, the flagship bare-range
-    // case: "router.ex /v1/auth/* (public 716-724, gated 727-734)"). Lines
-    // 716-734 exist in BOTH routers, so a citation genuinely stale about the
-    // api router passed against the cloud router by coincidence and the
-    // acceptance harness reported a MISS. Shopping for a file where a claim
-    // happens to pass is the over-ACCEPT failure this checker already has an
-    // open row for; making it worse while fixing over-REJECT is not a trade.
+    // Taking the first NON-stale answer from any candidate would let a citation
+    // genuinely stale about one router pass against the other by coincidence
+    // (both hold the cited lines). Shopping for a file where a claim happens to
+    // pass is the over-ACCEPT failure.
     //
-    // So the fallback is scoped to the ONE symptom this change exists to fix:
-    // an OUT-OF-RANGE verdict, which is the signature of binding to the wrong
-    // file (a short twin cannot hold a line the real target has). If the cited
-    // line EXISTS in the primary, that file is a plausible referent and its
-    // verdict — confirmed, unverifiable or stale-on-anchors — is the answer.
+    // So the fallback is scoped to an OUT-OF-RANGE verdict, which is the
+    // signature of binding to the wrong file (a short twin cannot hold a line
+    // the real target has). If the cited line EXISTS in the primary, that file
+    // is a plausible referent and its verdict — confirmed, unverifiable or
+    // stale-on-anchors — is the answer.
     const primary = verifyLinerefAgainst(claim, candidates[0]);
     if (!(primary.status === "stale" && /exceed file length/.test(primary.evidence || ""))) {
       return primary;
@@ -1193,22 +1072,16 @@ function verifyLinerefAgainst(claim, rel) {
   if (clipped) return tag(claim, "stale", "high", clipped);
 
   // A CITATION PAST THE END OF THE FILE IS STALE ON ITS OWN EVIDENCE, and needs
-  // no anchor to say so. This check used to sit at the BOTTOM, behind the needle
-  // requirement — so a citation whose anchor set came back empty exited
-  // `unverifiable` ("no checkable anchor") before anyone compared the number
-  // against the file. The most mechanically checkable property a lineref has —
-  // is the line even IN the file — was the one property the guard skipped, and
-  // an empty anchor set is the COMMON case for a bare `dir/file.ex:N` citation
-  // now that path segments no longer count as anchors.
+  // no anchor to say so. It sits ABOVE the needle requirement: an empty anchor
+  // set is the COMMON case for a bare `dir/file.ex:N` citation, and would
+  // otherwise exit `unverifiable` before anyone compared the number against
+  // the file.
   //
-  // HOISTED SECOND, NOT FIRST. Ordering against `clippedEnumeration` is
-  // deliberate: a clipped enumeration cites lines that are all IN range, so it
-  // can never be reached by this check, and leaving it above keeps its sharper
-  // verdict. Ordering against the GRAMMAR is the load-bearing part, and it is a
-  // different file's worth of work: hoisted while `matchLineref` still read
-  // "~23-tool" and a date in a filename as line numbers, this check turns every
-  // one of those into a loud false red, which is how a never-worse baseline gets
-  // switched off. The grammar was closed first, in this same change.
+  // HOISTED SECOND, NOT FIRST. A clipped enumeration cites lines that are all
+  // IN range, so it can never be reached by this check, and leaving it above
+  // keeps its sharper verdict. The hoist is safe only because `matchLineref`
+  // no longer reads "~23-tool" or a date in a filename as line numbers; with
+  // that grammar open, every one of those would become a loud false red.
   const beyondCited = t.lines.filter((n) => n > lines.length);
   if (beyondCited.length) {
     return tag(claim, "stale", "high",
@@ -1226,13 +1099,11 @@ function verifyLinerefAgainst(claim, rel) {
   // cited line is a test the truth cannot pass. When the stem is the ONLY thing
   // harvested there is no anchor at all, and the honest verdict is "cannot
   // check", never "stale". Deliberately scoped to the SOLE-needle case: where a
-  // real anchor exists too, the stem rides along exactly as before, which is
-  // what keeps this from re-scoring 14 confirmed citations into novel findings.
-  // SCOPED TO THE SOLE-BASIS CASE, exactly as the stem rule is: where a real
-  // anchor exists alongside them these tokens ride along unchanged, so this
-  // cannot re-score a citation that had genuine evidence. It can only move a
-  // verdict from `stale` to `unverifiable` — never to `confirmed`, since
-  // `anchors` is read by nothing but the emptiness guard below.
+  // real anchor exists too, the stem rides along exactly as before.
+  // Path fragments are scoped the same way: where a real anchor exists
+  // alongside them they ride along unchanged, so this can only move a verdict
+  // from `stale` to `unverifiable` — never to `confirmed`, since `anchors` is
+  // read by nothing but the emptiness guard below.
   const stem = basenameStem(t);
   const frags = pathFragments(t);
   const anchors = needles.filter((n) => n !== stem && !frags.has(n));
@@ -1267,25 +1138,19 @@ function verifyLinerefAgainst(claim, rel) {
   // construction, a line that does not repeat the name. So a citation pointing
   // into a body and anchoring on the function it is inside asks the reader to
   // look at exactly the region where the anchor cannot appear, and the ±3 scan
-  // above returns "none of the referenced anchors sit within ±3" on a citation
-  // that is CORRECT. Measured on main: the quiz-bridge sandbox cascade
-  // regression cites the bridge at a line inside `handle_info/2` whose clause
-  // head sits SIX lines above, and the sweep reported it NOVEL.
+  // above reports a CORRECT citation as stale.
   //
   // ±3 IS NOT WIDENED TO FIX THIS, and must not be. The window is the precision
   // knob: widen it and every citation confirms against a neighbour, which is how
-  // a guard stops finding drift while still looking busy — and `clippedEnumeration`
-  // above exists precisely because window slack already reached OUTSIDE a cited
-  // range once and confirmed on the very line the citation excluded. Widening
-  // trades one false direction for the other. This is instead a SEPARATE confirm
-  // path asking a DIFFERENT question: not "is the word near the line" but "is the
-  // line inside the thing the word names". WINDOW stays 3 and remains the
-  // fallback for every citation with no enclosing definition to appeal to.
+  // a guard stops finding drift while still looking busy. This is instead a
+  // SEPARATE confirm path asking a DIFFERENT question: not "is the word near the
+  // line" but "is the line inside the thing the word names". WINDOW stays 3 and
+  // remains the fallback for every citation with no enclosing definition.
   //
   // CONFIRM-ONLY, INDEPENDENT-ANCHORS-ONLY. It can turn a would-be stale into a
   // confirmation; it can never manufacture a stale. And it reads only needles
   // that survived `selfDerived`, so a name the citation's own path supplied
-  // cannot certify the citation — the leak `basenameStem` closed stays closed.
+  // cannot certify the citation.
   const enclosing = enclosingDefHit(lines, t.lines, independent);
   if (enclosing) {
     return tag(claim, "confirmed", "high",
@@ -1383,27 +1248,13 @@ function enclosingDefHit(lines, citedLines, anchorNeedles) {
 }
 
 // ── the TOO-NARROW WINDOW ────────────────────────────────────────────────────
-// THE DEFECT THIS CATCHES, from the tree it was written against. A census row
-// read:
-//
-//   source declares only `watch` and `preflight` verbs
-//   (scripts/pds-window-sentinel.sh:48-49)
-//
-// The sentinel declares THREE verbs and the third is the DEFAULT
-// (`local cmd="${1:-sample}"`). The USAGE block is a homogeneous run —
-//
-//   #   scripts/pds-window-sentinel.sh sample      <- clipped
-//   #   scripts/pds-window-sentinel.sh watch
-//   #   scripts/pds-window-sentinel.sh preflight
-//
-// — and the citation took the last two lines of it. Every other member of this
-// bug family announces itself: a stale pin points at a line that moved, a
-// hardcoded count stops matching, a line-anchored waiver rehashes. This one
-// never reds, because the cited lines are IN RANGE and NON-BLANK and say exactly
-// what the claim says they say. "In range and non-blank" is not "correct": the
-// window's job was to be evidence, and it excluded the one line that refutes it.
-// A citation is normally what makes a claim checkable; here it is what made the
-// claim wrong, and made it look well-evidenced while wrong.
+// A citation can take two lines of a homogeneous run (say three USAGE lines,
+// one per verb) and claim they are the WHOLE set — "source declares only
+// `watch` and `preflight` verbs" — while the excluded sibling refutes it. This
+// never reds anywhere else: the cited lines are IN RANGE and NON-BLANK and say
+// exactly what the claim says they say. "In range and non-blank" is not
+// "correct": the window's job was to be evidence, and it excluded the one line
+// that refutes it.
 //
 // THE SIGNAL, and why it does not need to read English. Two independent
 // conditions must BOTH hold:
@@ -1419,8 +1270,7 @@ function enclosingDefHit(lines, citedLines, anchorNeedles) {
 // (1) alone is ordinary and common: citing two lines of a longer list is fine
 // when the claim is about those two lines. (2) alone is fine too. It is the
 // CONJUNCTION that is a false claim about a set — the claim asserts totality
-// over a window that provably is not total. Requiring both is what keeps this
-// off the 547-entry baseline instead of flooding it.
+// over a window that provably is not total. Requiring both keeps this precise.
 const EXHAUSTIVE_CUE =
   /\b(only|solely|exclusively|both|nothing but|no other|and no more|the (?:sole|lone))\b/i;
 
@@ -1444,8 +1294,7 @@ function clippedEnumeration(claim, lines, rel) {
   // `content.ex ~:2153/:2172`. Only the raw text says which is which: a dash
   // between two numbers is a RANGE and means every line between them. Reading the
   // span off `t.lines` instead would restrict this check to citations of exactly
-  // two ADJACENT lines and silently skip every wider window — 8 candidates on the
-  // tree this was written against, of which only the adjacent ones would qualify.
+  // two ADJACENT lines and silently skip every wider window.
   const spans = [];
   for (const m of (claim.raw || "").matchAll(/(\d{2,5})\s*[-–]\s*(\d{2,5})/g)) {
     const a = parseInt(m[1], 10), b = parseInt(m[2], 10);
@@ -1484,41 +1333,25 @@ function clippedEnumeration(claim, lines, rel) {
 
 // SELF-DERIVED ANCHORS CANNOT VERIFY THE CITATION THEY CAME FROM. `linerefNeedles`
 // drops the whole `t.file` / `t.base` token but leaves its PIECES in: the
-// route-segment harvester turns `scripts/pds-window-sentinel.sh:64-65` into the
-// needle `pds`, a substring of the citation's own path. A file whose header
-// repeats its own path on every USAGE line then "confirms" the citation against
-// its own name. Measured on 7df142e0a7: that single needle carried the false
-// claim `source declares only watch and preflight verbs
-// (scripts/pds-window-sentinel.sh:64-65)` all the way to confirmed/HIGH.
+// route-segment harvester turns a `scripts/pds-…` path into the needle `pds`,
+// a substring of the citation's own path. A file whose header repeats its own
+// path then "confirms" the citation against its own name.
 //
-// Scoped DELIBERATELY to the CONFIRM decision only. Removing these needles from
-// the STALE decision as well re-scores 350 baseline entries out of existence and
-// promotes 13 fresh ones — a churn this row did not ask for. A self-derived
-// needle stays able to say "the file is still shaped roughly like this"; it is
-// only barred from certifying the claim.
+// Scoped DELIBERATELY to the CONFIRM decision only. A self-derived needle stays
+// able to say "the file is still shaped roughly like this"; it is only barred
+// from certifying the claim.
 function selfDerived(s, t) {
   return t.file.includes(s) || t.base.includes(s);
 }
 
 // A FILE DOES NOT NAME ITSELF IN ITS OWN BODY, so its own name is never an
-// anchor for a citation OF it. The guard for this already existed and never
-// fired: it compared the harvested token against `t.base.replace(/\W/g, "_")`,
-// which turns `dedup_wall.ex` into `dedup_wall_ex` — a string no prose ever
-// contains. So the snake_case harvester kept `dedup_wall`, the sweep demanded
-// that token within ±3 of the cited line, `dedup_wall.ex` naturally never says
-// its own name, and a CORRECT citation was reported as stale.
-//
-// MEASURED on main at 3dd205eeb4: `mutate-warnings.test.ts:26` cites
-// `dedup_wall.ex:524` for "the SHARPER band". Line 524 is `severity: "warning"`
-// inside `defp warning/1` at :519 — exactly what the comment says. The gate
-// reported it NOVEL and reddened main.
-//
-// The class is every citation of the form `<snake_case_file>.ex:<line>` carrying
-// no second symbol: the stem is then the ONLY needle, so the finding is
-// guaranteed. This is the mirror of the too-narrow-window defect — there a wrong
-// citation was accepted, here a right one is rejected — and a gate that reds on
-// correct citations is the fastest way to get the whole never-worse baseline
-// switched off.
+// anchor for a citation OF it. Comparing the harvested token against
+// `t.base.replace(/\W/g, "_")` cannot catch it: that turns `dedup_wall.ex` into
+// `dedup_wall_ex`, a string no prose ever contains. So for every citation of
+// the form `<snake_case_file>.ex:<line>` with no second symbol, the stem was
+// the ONLY needle and a CORRECT citation was reported stale. This is the
+// mirror of the too-narrow-window defect — there a wrong citation is
+// accepted, here a right one is rejected.
 //
 // Stripping the EXTENSION is the whole fix; the stem is dropped however it was
 // harvested (the route-segment rule reaches it too, via `content/dedup_wall.ex`).
@@ -1530,23 +1363,14 @@ function basenameStem(t) {
 // yields {deploy, site, node, sh} — each of them a word the citation itself
 // supplied, and none of them a word the cited FILE is obliged to contain.
 //
-// THIS IS THE SAME CLASS `basenameStem` AND THE PATH-SEGMENT FILTER ALREADY
-// CLOSED, reached by a third route: the HYPHEN. The needle harvester's
-// route-segment rule reads a leading `/site` out of `deploy/site-deploy-node.sh`
-// and yields `site`, while the post-harvest filter only knows the whole
-// segment `site-deploy-node` — so the fragment walks straight between them.
-// Slash-separated segments are covered (selftest arm j), the bare stem is
-// covered (arm g), and a hyphenated fragment of either was not.
+// THIS IS THE SAME CLASS `basenameStem` AND THE PATH-SEGMENT FILTER CLOSE,
+// reached by a third route: the HYPHEN. The needle harvester's route-segment
+// rule reads a leading `/site` out of `deploy/site-deploy-node.sh` and yields
+// `site`, while the post-harvest filter only knows the whole segment
+// `site-deploy-node` — so the fragment walks straight between them.
 //
-// MEASURED on main at 861e211c43: three NOVEL findings whose entire anchor set
-// was the word `site`, against a 2243-line target where the cited line is
-// perfectly in range. The gate reddened on a word that names nothing, and the
-// remedy it printed — re-point to a symbol — was right for the wrong reason.
-//
-// THE TELL THAT THIS IS THE GUARD'S OWN BUG, not a judgement call: `selfDerived`
-// ALREADY rejects `site`, because the token is a substring of the cited path. So
-// the confirm side of this function knows the anchor is worthless while the
-// stale side spends it as evidence. A token that cannot ever confirm a citation
+// `selfDerived` ALREADY rejects `site` for confirming, because the token is a
+// substring of the cited path. A token that cannot ever confirm a citation
 // must not be allowed to condemn one.
 function pathFragments(t) {
   const out = new Set();
@@ -1580,47 +1404,28 @@ function linerefNeedles(raw, t) {
   // route-path segments — a comment that cites `/v1/auth/*` anchors on `auth`;
   // keep segments of length >= 3 so noise like `v1` / `id` does not leak in.
   //
-  // A FILE PATH IS NOT A ROUTE, AND ITS SEGMENTS ARE NOT ANCHORS. This harvester
-  // was written for URL paths, where a segment really is content the cited code
-  // contains. Run over a citation it also chews the CITATION'S OWN PATH into
-  // needles: `plugins/indx/errors.ex` yields `indx` and `errors`, and the sweep
-  // then demands those words within ±3 of the cited line. Nothing about an
-  // Elixir module obliges it to spell its own directory in its own body, so the
-  // test is one the truth cannot pass and the verdict is stale-on-correct.
+  // A FILE PATH IS NOT A ROUTE, AND ITS SEGMENTS ARE NOT ANCHORS. Run over a
+  // citation, this harvester chews the CITATION'S OWN PATH into needles:
+  // `plugins/indx/errors.ex` yields `indx` and `errors`, and nothing about an
+  // Elixir module obliges it to spell its own directory in its own body.
   //
   // THE PARTIAL PATH IS WHY THE EXISTING GUARDS MISS IT. `basenameStem` drops
-  // the bare-basename shape (`errors.ex` → `errors`) and `selfDerived` knows a
-  // substring of the target path is not evidence — but a citation written as
-  // `plugins/indx/errors.ex` is NEITHER an explicit repo-relative path NOR a
-  // bare basename. It falls between the two arms: the stem filter removes only
-  // `errors`, leaving the directory segments standing as though someone had
-  // written them as anchors.
+  // the bare-basename shape and `selfDerived` knows a substring of the target
+  // path is not evidence — but `plugins/indx/errors.ex` is NEITHER an explicit
+  // repo-relative path NOR a bare basename, so its directory segments survive
+  // as though someone had written them as anchors.
   //
-  // WORSE, THE SEGMENTS TRAVEL. Needles are harvested from `claim.srcLine` — the
-  // whole comment line — while `emitProseSpans` deliberately slices `raw` at each
-  // filename so two citations in one comment cannot cross-contaminate. Reading
-  // the full line for needles walks straight around that slicing: a line naming
-  // both `plugins/github/errors.ex` and `plugins/indx/errors.ex` hands `github`
-  // to the indx claim as an "independent" anchor — independent of the indx path,
-  // certainly, and evidence of nothing.
-  //
-  // MEASURED on main: six of the eight novel findings that reddened doc-gates had
-  // an anchor set consisting ENTIRELY of path segments — [github, errors, indx]
-  // and [provisioner, support] — i.e. the sweep reported drift while holding
-  // nothing it could have checked. The emptiness guard in `verifyLinerefAgainst`
-  // exists for exactly that case and never reached it, because path segments
-  // were counted as anchors. Excluding them lets the honest verdict
-  // (`unverifiable`, "no checkable anchor") fire where it was always meant to.
+  // AND THE SEGMENTS TRAVEL. Needles are harvested from the whole
+  // `claim.srcLine`, while `emitProseSpans` slices `raw` at each filename, so a
+  // line naming two paths would hand one citation's segments to the other as
+  // "independent" anchors.
   //
   // FILTERED AFTER THE HARVEST, NOT INSIDE ONE HARVESTER, because the segments
-  // arrive by more than one route. The obvious producer is the rule directly
-  // below — but `lib/barkpark_cloud/verify.ex` and
-  // `components/studio_components/editor.ex` reach the same place through the
-  // SNAKE_CASE rule above, since a directory named `barkpark_cloud` is a
-  // perfectly good snake_case identifier. Fixing only the route-segment rule
-  // cleared six findings and left four of the same class standing, each of them
-  // an anchor set of exactly one directory name. One post-filter covers every
-  // producer, including any added later.
+  // arrive by more than one route: the rule below, and the SNAKE_CASE rule
+  // above (a directory named `barkpark_cloud` is a good snake_case identifier).
+  // One post-filter covers every producer, including any added later. With
+  // segments excluded, an anchor set of nothing but path segments reaches the
+  // honest `unverifiable` ("no checkable anchor") verdict.
   //
   // A token is a FILE PATH, not a route, when it carries an extension:
   // `/v1/auth/*` has none, so `auth` still survives as a route anchor.
@@ -1641,10 +1446,10 @@ function linerefNeedles(raw, t) {
 }
 
 // Resolve a bare basename PREFERRING the citing file's own directory / package
-// before the first global manifest hit. A code file that writes `types.ts` means
+// before the first global hit. A code file that writes `types.ts` means
 // the `types.ts` sitting NEXT TO IT — and several `types.ts` exist across the js/
-// packages, so a blind manifest lookup would resolve to the wrong one. Falls back
-// to the global (manifest-first) resolver for markdown docs, whose citations are
+// packages, so a blind global lookup would resolve to the wrong one. Falls back
+// to the global resolver for markdown docs, whose citations are
 // repo-relative rather than package-relative.
 function resolveBasenameNear(base, docPath) {
   if (docPath) {
@@ -1692,9 +1497,8 @@ function verifyCommand(claim) {
     }
     return tag(claim, "unverifiable", "low", `make target not found in Makefile: ${sub || "(none)"}`);
   }
-  // `bp` used to be confirmed on `which bp` ALONE — a vacuous green: the binary
-  // existing says nothing about whether the printed command parses, so every
-  // wrong `bp …` in the tree read as verified. Resolve it against the CLI's own
+  // `bp` is NOT confirmed on `which bp` alone: the binary existing says nothing
+  // about whether the printed command parses. Resolve it against the CLI's own
   // four sources instead (bp-cli-sources.mjs). The dedicated gate
   // (verify-bp-commands.mjs) is the enforcing surface; here the verdict stays
   // LOW confidence by construction so this lead-generator's repo-wide report
@@ -1740,7 +1544,7 @@ function reverify(claim) {
 
   if (claim.type === "path") {
     // The js-tests.yml case: re-check the literal path, both at repo root and
-    // as-written against the manifest, INDEPENDENTLY of the first pass.
+    // as-written via pathExists, INDEPENDENTLY of the first pass.
     const lit = claim.target.literal;
     const cleanAbs = join(ROOT, lit.replace(/\/+$/, ""));
     const survives = !(pathExists(lit) || existsSync(cleanAbs));
@@ -1755,15 +1559,10 @@ function reverify(claim) {
     // Re-resolve the file and re-scan a slightly wider window. If the anchor
     // now lands, the first pass was a near-miss — suppress.
     const t = claim.target;
-    // RE-RESOLVE THE WAY THE FIRST PASS DID. This used to call
-    // `resolveBasenameNear(t.base, …)` — t.BASE, so a citation that supplied an
-    // explicit path had it thrown away at the door and was re-checked against
-    // whatever file happened to share the basename. That is the exact defect
-    // `linerefCandidates` was written to remove from the first pass, still live
-    // in the gate that overrules it: a stale verdict about a path-qualified
-    // citation could be suppressed by a namesake the citation never named.
-    // Measured while building the enclosing-definition and filename-date
-    // selftest arms — both passed VACUOUSLY because the gate scored a twin.
+    // RE-RESOLVE THE WAY THE FIRST PASS DID, through `linerefCandidates`.
+    // Re-checking by `t.base` alone would throw away an explicit path the
+    // citation supplied, so a stale verdict about a path-qualified citation
+    // could be suppressed by a namesake the citation never named.
     const { candidates } = linerefCandidates(t, claim.doc, claim);
     const rel = candidates[0] || resolveBasenameNear(t.base, claim.doc);
     if (rel) {
@@ -1786,9 +1585,7 @@ function reverify(claim) {
         // rescue a citation that missed by a line or two — but no width of
         // window makes a line the file does not have exist, and a citation
         // carrying SEVERAL numbers lands a needle on whichever one IS in range,
-        // taking the out-of-range verdict down with it. Measured: a citation
-        // naming a year past the end of a 132-line file was suppressed because
-        // the same comment also named a line near real content.
+        // taking the out-of-range verdict down with it.
         //
         // Re-derived INDEPENDENTLY against the file this pass resolved, exactly
         // as the clipped check above is: if the line is still out of range the
@@ -1974,9 +1771,8 @@ export function runVerify(docs) {
   return { docs: results, confidenceDist, humanQueue };
 }
 
-// Optional byproduct: doc → [referenced repo files] map, for drift-gating from
-// the manifest WITHOUT mutating manifest.json's schema. Written only on
-// --emit-refs. Lets CI re-verify just the docs whose referenced files changed.
+// Optional byproduct: doc → [referenced repo files] map, for drift-gating.
+// Written only on --emit-refs. Lets CI re-verify just the docs whose referenced files changed.
 function buildDocRefs(docs) {
   const refs = {};
   for (const relDoc of docs) {
@@ -2067,7 +1863,7 @@ function main() {
   const report = runVerify(docs);
 
   if (wantCode) {
-    // ONE findings artifact — the sole producer for the Cody Citation-truth GRADE
+    // ONE findings artifact — the sole producer for the Citation-truth GRADE
     // dimension, CI drill-down, and this report (charter Decision 10). Only the
     // high-confidence, re-verified findings feed the grade (Decision 11); the
     // low-confidence leads stay in the human queue and are counted, not graded.

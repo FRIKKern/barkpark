@@ -2,12 +2,14 @@ import { act, create, type ReactTestRenderer, type ReactTestRendererJSON } from 
 import { Linking } from 'react-native'
 
 import {
+  BARKPARK_PACKS,
   MISSING,
   conform,
   counts,
   diffWords,
   goldenWords,
   modeFromEnv,
+  reportPath,
   settle,
   type GoldenCase,
 } from '../../../api/priv/portable_doc/conformance/conformance.mjs'
@@ -60,8 +62,12 @@ describe('mobile renderer conformance against the golden pack', () => {
       'tabs',
       'terminal',
     ])
-    const report = await conform({ renderer: 'mobile', compare: 'text', judge })
-    expect(report.rows.filter((row) => target.has(row.type))).toEqual(
+    const rows = []
+    for (const { pack } of BARKPARK_PACKS) {
+      const report = await conform({ renderer: 'mobile', compare: 'text', judge, pack })
+      rows.push(...report.rows.filter((row) => target.has(row.type)))
+    }
+    expect(rows.sort((a, b) => a.type.localeCompare(b.type))).toEqual(
       [...target].map((type) => ({ type, status: 'pass' })),
     )
   })
@@ -74,10 +80,10 @@ describe('mobile renderer conformance against the golden pack', () => {
     )
   })
 
-  it('matches the committed conformance/mobile.json', async () => {
-    const report = await conform({ renderer: 'mobile', compare: 'text', judge })
-    const problems = settle(report, modeFromEnv())
-    console.log('mobile', counts(report))
+  it.each(BARKPARK_PACKS)('matches the $name conformance/mobile.json', async ({ name, pack }) => {
+    const report = await conform({ renderer: 'mobile', compare: 'text', judge, pack })
+    const problems = settle(report, { ...modeFromEnv(), path: reportPath(report.renderer, pack) })
+    console.log('mobile', name, counts(report))
     expect(problems).toEqual([])
   })
 

@@ -1,0 +1,296 @@
+# go part of lane-gates.yml: the paths whose change runs it.
+# ONE glob per line, `#` lines and blank lines ignored, no `!` patterns.
+# Was `on.push.paths` of .github/workflows/go-tests.yml until the fold (PR F);
+# the globs are copied verbatim, only the self-paths name the host and this
+# list. Read by the host's Dispatch job (scripts/ci-paths-dispatch.sh), by
+# Go gate's own dispatcher (go.txt), and by the guards that read paths.
+# scripts/fold-coverage-proof.sh pins it set-equal to the pre-fold filter.
+**/*.go
+go.mod
+go.sum
+.github/workflows/lane-gates.yml
+.github/ci-paths/go.txt
+# Vendored-template drift tripwire: internal/provisioner/catalog/templates/**
+# is an embedded COPY of the repo-root templates/** JSON source, guarded by
+# TestEmbeddedCatalogMatchesRepoRoot. Editing the SOURCE (no .go change) must
+# run the Go suite on THIS PR so the guard catches un-synced drift (the
+# #963→#969 class). Mirrors vendored-assets.yml.
+templates/**
+# internal/barkui/barkui_test.go regenerates tokens_gen.go from these two
+# files (the BarkUI sheet and the terminal spec) and fails on drift; an
+# edit to either with no .go change must dispatch the Go leg.
+api/priv/barkui/tokens.css
+design/barkui-tui.json
+# Cross-surface paper-component golden fixtures (internal/pdrender/testdata/
+# *.golden.json). component_golden_test.go asserts the TUI renderer realizes
+# the committed projection; a fixture REGEN (emitter/manifest edit) can change
+# these JSON mirrors with NO .go source change, so the Go realization leg must
+# run on THIS PR to catch a TUI divergence from the new projection.
+internal/pdrender/testdata/**
+api/test/support/fixtures/nested-list-carriers.json
+api/priv/portable_doc/**
+api/priv/portable_doc_app_packs/**
+api/test/support/fixtures/code-block-lang-parity.json
+# internal/pdrender/code_block_emphasis_parity_test.go reads this fixture
+# (pe-bl-code-emphasis — one fixture, three engines); an edit must
+# dispatch the Go leg even with no .go source change.
+api/test/support/fixtures/code-block-emphasis-parity.json
+# PRE-EXISTING RATCHET RED on origin/main 038d310fce (#17729), not
+# introduced here: internal/pdrender/inline_code_source_parity_test.go
+# reads this fixture, so an edit to it must dispatch the Go suite.
+api/test/support/fixtures/inline-code-source.json
+# internal/pdrender/inline_object_parity_test.go reads this fixture (one
+# fixture, three engines — task-85fee859cf3bfef6); an edit must dispatch the Go leg.
+api/test/support/fixtures/inline-object-text.json
+# internal/pdrender/code_source_alias_parity_test.go reads this fixture
+# (one fixture, three engines — #17684); an edit must dispatch the Go leg.
+api/test/support/fixtures/code-source-aliases.json
+# internal/pdrender/inline_block_wrapper_parity_test.go reads this fixture
+# (#17759); same rule.
+api/test/support/fixtures/inline-block-wrapper.json
+# internal/pdrender/section_boundary_rules_parity_test.go reads this
+# fixture (task-a4d1ae76fdb2a6b0 — one rule per boundary, three engines);
+# same rule.
+api/test/support/fixtures/section-boundary-rules.json
+# internal/pdrender/limits_test.go TestSlotDepthFixture reads this fixture
+# (one fixture, Go and Elixir — task-11bbe4b4ae8c85f4); same rule.
+api/test/support/fixtures/portable-doc-slot-depth.json
+# internal/cli/tasks_adjudication_drift_test.go reads this Elixir module
+# (const serverStagePath) to lock the CLI's adjudication vocabulary fixture
+# to Stage's @dispositions / @trigger_required / key attrs in BOTH directions
+# (#17878). An edit to stage.ex with no .go change must dispatch the Go leg
+# or the lock cannot fire on the PR that breaks it.
+api/lib/barkpark/tasks/stage.ex
+# internal/cli/errors_close_refusal_coverage_test.go parses the close/stamp
+# REFUSAL VOCABULARY out of these two modules and requires every reason they
+# mint to hold an exit bucket in internal/cli/errors.go codeExit (or a named
+# exclusion) — the arm that catches a NEW refusal reaching users at exit 2,
+# the malformed-command-line code (task-d10d9eb47f2cc5e4; five reasons have
+# arrived in that state one at a time). The reasons are minted HERE with no
+# .go diff, so an edit must dispatch the Go leg or the arm cannot fire on the
+# very PR that grows the vocabulary (same rule as stage.ex above).
+api/lib/barkpark/tasks/close.ex
+api/lib/barkpark/tasks/stamp.ex
+# internal/cli/tasks_brief_strip_parity_test.go pins the composer's ONE-pass
+# markdown strip, which strip_markdown/1 in this module must mirror (shared
+# corpus: tasks_brief_strip_corpus_test.go). No Go test opens this file since
+# #19850; the glob keeps the Go leg running on a strip change with no .go diff
+# (same rule as stage.ex / close.ex / stamp.ex above).
+api/lib/barkpark/tasks/brief_mirror.ex
+# internal/cli/mcp_serve_test.go reads these two Studio-loopback spawn
+# sites (studioLoopbackSpawnSites) and pushes the `--tools <word>` they
+# build through the REAL Go parseToolsSelector — the cross-surface lock on
+# the curated `--tools chat` toolset (task-scc-bl-mcp-chat-toolset). The
+# word lives on two surfaces with no shared fixture, so an edit to either
+# .ex with no .go change must dispatch the Go leg or the lock cannot fire
+# on the very PR that breaks it (same rule as stage.ex above).
+api/lib/barkpark/studio_chat/provider/claude.ex
+api/lib/barkpark/studio_chat/runtime/codex/session.ex
+# Taskboard TUI golden frames (internal/taskboard/testdata/*.txt). The
+# compose/render/glyph-budget suites assert the committed frames byte-for-byte
+# and inventory every glyph in them; a golden REGEN (or a hand-added fixture)
+# carries NO .go diff, so without this the Go suite runs on ZERO taskboard
+# fixture-only PRs — the same #963->#969-class gap the pdrender carve-out above
+# closes, which whitelisted its testdata but not the board's.
+internal/taskboard/testdata/**
+# StudioChat-produced rail snapshots consumed by internal/chat. These can
+# change without a .go diff, so fixture-only seam changes must dispatch the
+# Go decoder/render tests that assert them.
+internal/chat/testdata/**
+# Hetzner live-proof fixtures (internal/cli/testdata/pds_live_hetzner_*.json).
+# TestPDSLiveFixturesRecordTheirOwnKindAndLength pins every harvested body to
+# the byte count its manifest records, TestPDSLiveManifestIsMachineEmitted pins
+# each body's sha256_chunked and the chain folded over all of them, and
+# scripts/pds-live-hetzner-placement-group.sh --selftest-offline re-emits the
+# manifest and diffs it against the committed one. A fixture REGEN carries NO
+# .go diff, so without this carve-out all three pins are unreachable on the very
+# PR that edits them — the same #963->#969-class gap as the carve-outs above.
+internal/cli/testdata/**
+# CLI manifest fixtures (docs/cli/fixtures/*.json). The capsbrief protective
+# kit (ratio tripwire, invoke-completeness) and the mcp/tickets/cli suites all
+# pin behaviour against full-manifest.json; a fixture regen carries NO .go
+# diff, so the suite must run on THIS PR — same #963→#969-class gap as the
+# templates/** carve-out above.
+docs/cli/fixtures/**
+# Cloud attention/deploy-health fixtures (cloud/priv/static/__fixtures__/*.json).
+# Six Go tests read five fixtures under this directory, so a FIXTURE-ONLY
+# edit changes what the Go suite asserts with no .go diff — and today that
+# edit runs no Go job at all (merged PR #10521 touched only cloud/ +
+# scripts/ and rendered 32 check names, none of them `go vet + test`).
+# Same #963->#969-class gap as the carve-outs above; amends charter D57,
+# which prescribed a manual workaround instead.
+cloud/priv/static/__fixtures__/**
+# Onramp teach-block parity (docs/setup/CODEX.md, docs/setup/AGENTS-MD.md).
+# TestOnrampAgentsMdWrapperParity reads CODEX.md from DISK and asserts it
+# embeds the canonical AGENTS.md body verbatim — but an md-only edit
+# carries NO .go diff, so before this carve-out no md-triggered workflow
+# ran the Go suite and the parity gate was vacuously green on the exact
+# PRs it exists to catch (paper-excellence charter D42). Same
+# #963->#969-class gap as above.
+docs/setup/CODEX.md
+docs/setup/AGENTS-MD.md
+# Onramp span golden (scripts/onramp-span.golden). Test
+# TestOnrampSpanGoldenContainsCanonicalBody reads it from DISK and asserts
+# it still CONTAINS agentsMDCanonicalBody; a --regen-onramp-golden blesses
+# whatever sits between the markers with NO .go diff, so the Go suite must
+# run on THIS PR. Same #963->#969-class gap as above (cgsi-s6 follow-up).
+scripts/onramp-span.golden
+# ── CROSS-TREE READS OUTSIDE internal/ (task-bb930319aeac0266) ─────────
+# Measured 2026-09-06 after TWO Go main-reds in one day, both through the
+# same hole: the Go suite reads source and fixtures under api/ and
+# cloud/lib/, and this list carried NOT ONE of them. #16366 (9eb1aac5e,
+# the manifest `paginated` flag) and #16474 (80770b8ae, two new API error
+# codes) were api/-only diffs; both reported `go-tests: success` by
+# SKIPPING, and main went red on the next push run. A gate that declined
+# to measure reported passing.
+#
+# NOT `api/**` — that is 1620 of the last 4958 commits on main (33%) and
+# would hand every Elixir PR the Go suite, undoing the CI diet. The whole
+# block below is 542 of 4958 (11%). Each entry is a MEASURED read and
+# names the test that makes it; scripts/go-path-escape-check.sh
+# re-derives the census from the tree and reds when a read escapes this
+# list, so this block cannot silently fall behind again.
+#
+# api/ — the Elixir source the Go parity gates read as the authority.
+# errors.ex: internal/cli/errors_api_parity_test.go pins `codeExit` against
+# known_codes/0 (this is the #16474 read), and errors_ambiguous_split_test.go
+# asserts the retired ambiguous codes are gone.
+api/lib/barkpark/content/errors.ex
+# mutations.ex: internal/cli/mutate_shapes_test.go derives the mutation
+# shapes the server accepts from apply_one/3 and pins the CLI's help to them.
+api/lib/barkpark/content/mutations.ex
+# plugins/**: internal/cli/list_reads_test.go reads capabilities.ex, and
+# paginate_all_test.go + query_pagination_flags_test.go WALK this directory
+# for every plugin manifest (this is the #16366 read). A directory, because
+# the two walkers read the whole tree, not one pinned file — 224 of the last
+# 4958 commits (4.5%).
+api/lib/barkpark/plugins/**
+# tiers.ex: internal/pdrender/elixir_parity_test.go pins the Go renderer's
+# tier table against the Elixir source's.
+api/lib/barkpark/portable_doc/tiers.ex
+# priv/tasks/dispatch_markers.json: internal/cli/tasks_dispatch_advisory_test.go
+# reads this file from DISK (const serverDispatchMarkersPath) as the SOURCE OF
+# TRUTH for the do-not-build vocabulary and its precedence, and refuses when the
+# byte copy beside the test drifts from it. api/lib/barkpark/tasks/dispatchability.ex
+# reads the same file at compile time, so an edit here changes both surfaces with
+# NO .go diff — without this entry the drift refusal cannot fire on the very PR
+# that breaks it (task-6d190e20dd3e8bb4; same rule as stage.ex above).
+api/priv/tasks/dispatch_markers.json
+# chat fixtures: internal/chat/fold_test.go + running_fold_test.go read
+# chat_fold_labels.json, rail_glyph_lock_test.go reads
+# chat_rail_agent_glyphs.json, and reduce_test.go reads every transcript
+# under api/test/fixtures/claude_chat/. Fixture-only edits carry no .go diff.
+api/test/support/fixtures/chat_fold_labels.json
+api/test/support/fixtures/chat_rail_agent_glyphs.json
+api/test/fixtures/claude_chat/**
+# cloud/lib — the control plane's source, read the same way. metrics.ex:
+# internal/cli/cloud_instance_top_vitals_test.go. telemetry.ex:
+# cloud_instance_top_scalars_test.go. usage.ex: cloud_status_cmd_test.go.
+# web/router.ex: cloud_deliveries_cmd_test.go and
+# internal/cloudclient/producer_contract_test.go census the routes the CLI
+# calls against the ones the plane declares. Exact files, never
+# cloud/lib/** (377 commits / 60d).
+cloud/lib/barkpark_cloud/metrics.ex
+cloud/lib/barkpark_cloud/telemetry.ex
+cloud/lib/barkpark_cloud/usage.ex
+cloud/lib/barkpark_cloud/web/router.ex
+# build_log_bytes.ex: internal/cloudclient/producer_contract_test.go reads
+# the server's @bytes_keys sigil from DISK (buildLogBytesProducerPath) and
+# locks the Go struct's tags against it in serializer order, so an edit to
+# the producer's key set must dispatch the Go job (task-801c6c33769ca01d).
+cloud/lib/barkpark_cloud/sites/build_log_bytes.ex
+# box_error_envelope.ex: the SAME producer_contract_test.go resolves
+# build_log_bytes.ex's `BoxErrorEnvelope.fields(body)` call through to THIS
+# module and reads the three keys fields/1 emits (box_error,
+# box_error_message, box_error_request_id), so the Go decoders are locked
+# against the reducer rather than against a hand-typed copy of it. A key
+# added or renamed here carries no .go diff, so the edit must dispatch the
+# Go job or the lock cannot fire on the very PR that breaks it
+# (task-bb5b44bcc5e233af; same rule as build_log_bytes.ex above).
+cloud/lib/barkpark_cloud/sites/box_error_envelope.ex
+# registry/site.ex: internal/cli/cloud_site_prebuilt_nonstatic_predicate_test.go
+# reads the control plane's OWN `@kinds ~w(...)` from DISK and enrols every
+# non-static member as a site `bp cloud site deploy --prebuilt` must refuse.
+# A kind added there is a kind the prebuilt guard will meet, so the edit
+# that adds it must dispatch the Go job (ssw9-bl-node-prebuilt).
+cloud/lib/barkpark_cloud/registry/site.ex
+# Barkifact sandbox: internal/caddyfile/sandbox_test.go reads the frame
+# policy's sandbox flags from frame_policy.ex and checks the hand-paste
+# reference block against the renderer, so an edit to either must
+# dispatch the Go job (#36587).
+api/priv/plugins/barkifact/lib/frame_policy.ex
+deploy/caddy/barkifact-sandbox.caddy
+# Onramp corpus: internal/cli/movement_doctrine_test.go reads all ten of
+# these docs from DISK and asserts each carries the movement doctrine
+# verbatim; onramp_cmd_test.go additionally pins the ZED.md json stanza and
+# the two agent-config files byte-for-byte. CODEX.md and AGENTS-MD.md are
+# already declared above; these are the rest of the same corpus, which the
+# earlier carve-out missed.
+.claude/CLAUDE-BARKPARK.md
+.cursor/rules/barkpark-tasks.mdc
+docs/setup/AGENT-ONRAMPS.md
+docs/setup/CLAUDE-CODE.md
+docs/setup/COPILOT.md
+docs/setup/CURSOR-CLOUD.md
+docs/setup/CURSOR.md
+docs/setup/GEMINI-CLI.md
+docs/setup/REMOTE.md
+docs/setup/TASK-SYSTEM.md
+docs/setup/WINDSURF.md
+docs/setup/ZED.md
+# deploy/: internal/cli/cloud/warmpool_test.go byte-compares the committed
+# systemd unit and the runtime installer against what the warm-pool image
+# build emits. Exact files, never deploy/**.
+deploy/site-runtime-install.sh
+deploy/systemd/barkpark-agent.service
+# deploy/site-deploy-node.sh: internal/cli/cloud_site_prebuilt_node_abi_test.go
+# extracts the engine's own abi_decl_value awk reader out of it and runs it
+# over the packer's emitted .bp-node-abi bytes (task-486a81da02b65557).
+deploy/site-deploy-node.sh
+# deploy/azure-base-install.sh: internal/cli/setup/caddy_test.go's
+# TestCaddyInstallFunc_OneInstallerEverywhere asserts it carries the
+# install_caddy_pkg block byte-identical to deploy.sh's (task-16e58856f0182596).
+deploy/azure-base-install.sh
+# deploy/apt_lock_wait_test.go's TestBoxAptCallsWaitForTheDpkgLock scans
+# these box scripts (with the two above) for an apt-get call that does not
+# wait for the dpkg lock (task-aa4ef6ce7298ef70).
+deploy.sh
+internal/cli/setup/assets/deploy.sh
+deploy/bake-server-image.sh
+# deploy/azure/main.example.bicepparam: internal/cli/instance_check_cmd_test.go
+# checks that the init file holds every secret the Container Apps parameter
+# file names.
+deploy/azure/main.example.bicepparam
+# deploy/azure/main.bicep: internal/cli/instance_check_cmd_test.go's
+# TestInstanceInitContainerAppsHost checks the template sets PHX_HOST.
+deploy/azure/main.bicep
+# Starter manifests: internal/template/template_test.go's TestRealManifests
+# loads and validates every checked-in barkpark.template.json and asserts
+# its referenced schema/seed paths exist. templates/place-directory is
+# already covered by templates/** above; these two are not.
+js/packages/create-barkpark-app/templates/blog-starter/barkpark.template.json
+js/packages/create-barkpark-app/templates/website-starter/barkpark.template.json
+# A change to the ratchet itself must run the suite it guards.
+scripts/go-path-escape-check.sh
+# Keep changes to the Doc path filter covered by the Go gate.
+.github/ci-paths/doc.txt
+# `bp make workflow` (internal/cli/make_workflow.go) emits the GitHub
+# Actions builder TEMPLATE for a user's own repo, and
+# internal/cli/make_workflow_test.go reads three trees from DISK to keep it
+# honest: TestWorkflowPatValidityMatchesTheControlPlane reads
+# user_token.ex's @pat_default_validity_days (the template PRINTS that
+# number, so a drifted default makes the template lie), and
+# TestWorkflowTemplateIsNotDuplicated WALKS both starter trees to enforce
+# the template's single-owner rule. All three change with no .go diff, so
+# without these entries the guards are unreachable on the very PR that
+# breaks them — same #963->#969-class gap as the carve-outs above.
+cloud/lib/barkpark_cloud/accounts/user_token.ex
+cloud/priv/templates/**
+js/packages/create-barkpark-app/templates/**
+# internal/cli/tasks_create_committed_fault_test.go reads the checked-in spec:
+# TestOpenAPIDeclaresIdempotencyCommittedResponseHeader asserts the mutate
+# route declares the Idempotency-Committed response header bp reads. A spec
+# regen with no .go change must dispatch the Go leg.
+docs/openapi.json
+# The CLI replays the Core save contract even on fixture-only changes.
+api/test/fixtures/save_contract.json

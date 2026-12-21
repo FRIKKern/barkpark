@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strconv"
 	"strings"
 
 	"github.com/FRIKKern/barkpark/internal/cli/setup"
@@ -124,6 +125,12 @@ func runSetup(out *writer, g globals, tail []string) int {
 	// true exactly when the user passed -o/--output or --json.
 	jsonOut := g.outputSet && g.output == "json"
 
+	// `bp setup agent …` is its own small command (launchd agent with a rotated
+	// server log); route it before setup's flag parser sees its flags.
+	if len(tail) > 0 && tail[0] == "agent" {
+		return runSetupAgent(out, g, tail[1:])
+	}
+
 	// (2) TTY-SAFE HELP — must come BEFORE any wizard/TTY logic so `bp setup -h`
 	// prints usage instead of opening /dev/tty.
 	if g.help || hasHelpFlag(tail) {
@@ -213,6 +220,11 @@ func runSetup(out *writer, g globals, tail []string) int {
 		RepoPin:      currentRepoPin(),
 		KeepActive:   parsed["keep-active"],
 	}
+	// A yes/no question (the local reset of a database that already exists)
+	// is asked only on a real terminal and never under -o json.
+	if !jsonOut && isatty.IsTerminal(os.Stdin.Fd()) && isatty.IsTerminal(os.Stdout.Fd()) {
+		opts.Stdin = os.Stdin
+	}
 
 	// (3) NEVER-PROMPT / NEVER-HANG. No --target: the interactive wizard launches
 	// ONLY when ALL of: stdin AND stdout are a TTY, not -o json/--json, not --yes.
@@ -299,6 +311,7 @@ func RunFirstTimeSetup() (configured bool, exit int) {
 
 	opts := setup.Options{
 		Out:          os.Stdout,
+		Stdin:        os.Stdin, // the caller checked for a terminal
 		Store:        configStoreAdapter{},
 		Wizard:       setup.Wizard,
 		KnownServers: loadKnownServers(),
@@ -486,8 +499,14 @@ FLAGS
   -p, --project <p>   project scope (default: default)
   -d, --dataset <ds>  dataset scope (default: production)
   --docker            local: bring up via docker compose (else native mix)
+  --port <p>          local: the port the server listens on (default: 4000)
+  --db-name <n>       local, native: the dev database to reset (default: barkpark_dev)
+  --drop-existing     local: yes to dropping that database (or, with --docker, the
+                      stack's database volume) if it already exists; without it
+                      bp asks on a terminal and refuses off one
   --profile <p>       seed content profile for local/deploy/provision:
-                      clean (papers + media, default) | demo (8 schemas, 27 docs)
+                      clean (papers + media, default) | demo (8 schemas, 27 docs,
+                      the shared barkpark-dev-token; keep a demo server local)
   --ssh-host <h>      deploy: user@host (bare host defaults to root@)
   --domain <d>        deploy: public DNS hostname (required for deploy)
   --scheme <http|https>  deploy: public scheme (default: https)
@@ -496,7 +515,8 @@ FLAGS
   --server-type <t>   provision: instance type (provider default if omitted)
   --plugins <csv>     plugin whitelist; "" = none (kill switch); absent = all
   --dry-run           print the plan; run NOTHING
-  --yes               confirm a destructive/outbound real run (no prompt)
+  --yes               confirm a destructive/outbound real run (no prompt; a local
+                      database that already exists still needs --drop-existing)
   -o json | --json    emit one machine-readable JSON object on stdout
   -h, --help          print this help (never opens a TTY)
 
@@ -507,6 +527,7 @@ AUTOMATION / AI
 
   bp setup --target local --docker --plugins bulldocs,onixedit --dry-run -o json
   bp setup --target local --profile demo --dry-run -o json
+  bp setup --target local --port 4100 --db-name barkpark_local --yes
   bp setup --target deploy --ssh-host root@1.2.3.4 --domain d.example.com --dry-run -o json
   bp setup --target provision --provider hetzner --region nbg1 --server-type cax11 --dry-run -o json
 
@@ -514,6 +535,7 @@ AUTOMATION / AI
   # instead of prompting — pass --target so an agent is never blocked.
 
 SEE ALSO
+  bp setup agent  keep the local server up under launchd, log rotated (macOS)
   bp uninstall    remove bp's local state (config; --local also the dev stack)`
 	out.outf("%s", help)
 }
@@ -545,6 +567,7 @@ func parseSetupFlags(tail []string) (setup.SetupPlan, map[string]bool, string, e
 		"region":      &plan.Region,
 		"server-type": &plan.ServerType,
 		"profile":     &plan.Profile,
+		"db-name":     &plan.DBName,
 	}
 
 	i := 0
@@ -566,6 +589,32 @@ func parseSetupFlags(tail []string) (setup.SetupPlan, map[string]bool, string, e
 		if name == "docker" {
 			plan.Docker = true
 			seen["docker"] = true
+			i++
+			continue
+		}
+		// Boolean: --drop-existing (local: yes to dropping a database that
+		// already exists).
+		if name == "drop-existing" {
+			plan.DropExisting = true
+			seen["drop-existing"] = true
+			i++
+			continue
+		}
+		// --port is a number.
+		if name == "port" {
+			if !hasInline {
+				if i+1 >= len(tail) {
+					return plan, nil, "", fmt.Errorf("flag --port needs a value")
+				}
+				val = tail[i+1]
+				i++
+			}
+			n, perr := strconv.Atoi(strings.TrimSpace(val))
+			if perr != nil || n < 1 || n > 65535 {
+				return plan, nil, "", fmt.Errorf("--port %q must be a number from 1 to 65535", val)
+			}
+			plan.Port = n
+			seen["port"] = true
 			i++
 			continue
 		}

@@ -117,6 +117,27 @@ defmodule BarkparkWeb.ListenGeoBudgetTest do
     assert micros < 3_000_000, "took #{div(micros, 1000)} ms"
   end
 
+  # #27410: a budget that ends the stream during the REPLAY ends it there: no
+  # `replay-finished` frame, which would tell the client the replay was over.
+  test "a filter past the budget on a replayed event ends the stream without replay-finished",
+       %{token: t, scope: scope} do
+    put!(scope, "big", %{"areas" => List.duplicate(circle(1.9, 1.9), 3)})
+
+    params = %{
+      "query" => ~s|*[_type == "place" && count(areas[geo::intersects($b, @)]) > 0]|,
+      "$b" => Jason.encode!(circle(0, 0)),
+      "lastEventId" => "0"
+    }
+
+    body = stream(t, params, fn -> :ok end, false)
+
+    assert [%{"message" => message}] = frames(body, "channelError")
+    assert message =~ "position pairs"
+    assert frames(body, "mutation") == []
+    assert frames(body, "replay-finished") == []
+    assert body =~ "event: welcome"
+  end
+
   test "a point-in-polygon listener keeps matching across many events", %{
     token: t,
     scope: scope

@@ -109,6 +109,8 @@ defmodule BarkparkWeb.Integration.V1MediaCollectionsAnonRedactionTest do
     end
   end
 
+  # Plugins-off: the media plugin registers the mediaCollection schema
+  @tag :requires_plugins
   test "a public collection type gives anonymous callers open folders again", %{
     conn: conn,
     id: id
@@ -118,6 +120,8 @@ defmodule BarkparkWeb.Integration.V1MediaCollectionsAnonRedactionTest do
     assert row["description"] == "internal launch notes"
   end
 
+  # Plugins-off: the media plugin registers the mediaCollection schema
+  @tag :requires_plugins
   test "a private field is redacted for anonymous and read tokens, kept for admin", %{
     conn: conn,
     id: id
@@ -140,6 +144,8 @@ defmodule BarkparkWeb.Integration.V1MediaCollectionsAnonRedactionTest do
     assert admin_row["description"] == "internal launch notes"
   end
 
+  # Plugins-off: the media plugin registers the mediaCollection schema
+  @tag :requires_plugins
   test "a share view renders the collection for the anonymous reader", %{conn: conn, id: id} do
     set_schema!(private_description: true)
     {:ok, share} = Share.create(id, @ds, [])

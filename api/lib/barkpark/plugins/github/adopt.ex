@@ -163,7 +163,7 @@ defmodule Barkpark.Plugins.Github.Adopt do
   `Tasks.Internal.fenced_content_write/4` rather than `Content.upsert_document/4`
   (which always draft-prefixes). Only `content.labels` and `content.github` move;
   the claim, the acceptance criteria and the lifecycle the row carries are
-  preserved verbatim, and there is no publish door to refuse.
+  preserved verbatim. The caller must be allowed to publish in the row's workspace.
 
   `published` is the row the write is FENCED on: a struct read before someone
   else moved the row yields `{:error, {:adopt_refused, %{gate: "rev_fence"}}}`
@@ -172,6 +172,14 @@ defmodule Barkpark.Plugins.Github.Adopt do
   @spec adopt_published(Document.t(), String.t(), keyword()) ::
           {:ok, Document.t()} | {:error, term()}
   def adopt_published(%Document{} = published, dataset, opts \\ []) do
+    scope = Keyword.put(opts, :workspace_id, published.workspace_id)
+
+    with :ok <- Content.LiveWriteGate.check(published.doc_id, scope) do
+      write_adoption(published, dataset, opts)
+    end
+  end
+
+  defp write_adoption(published, dataset, opts) do
     pid = Content.published_id(published.doc_id)
     report_draft_twin(pid, dataset, opts)
 

@@ -1,7 +1,8 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="768" height="372" viewBox="0 0 768 372" shape-rendering="crispEdges" role="img" aria-labelledby="title" aria-describedby="description">
+<svg xmlns="http://www.w3.org/2000/svg" width="830" height="372" viewBox="0 0 830 372" shape-rendering="crispEdges" role="img" aria-labelledby="title" aria-describedby="description">
   <title id="title">How Barkpark works</title>
-  <desc id="description">People work in Agility Editor for Universal Block and visual pages, Barkpark Studio for editing across panes, or the bp CLI and terminal UI for deploys and operations. Agents use MCP for the shared task queue and live edits. The tools connect to one Elixir and Phoenix server on one Postgres database. The server offers the /v1 HTTP API, GROQ, live updates, media, Papers, Tasks and Sheets. GROQ passes 7,731 of 7,731 tests in a run without the external movies dataset. Run the server offline on your laptop, on your own VPS, or on Barkpark Cloud. Sites and apps use @barkpark/core, @barkpark/react and @barkpark/nextjs. PortableDoc surfaces are Web, Email and TUI in Tier 1, and Markdown, PDF, Word and EPUB in Tier 2. Barkpark apps include Barkever, Barkdown, BarkBot and MinMacs.</desc>
+  <desc id="description">Editors, the CLI and agents share one Phoenix server and Postgres database. Sites and apps read documents over the API. PortableDoc renders the same blocks for the web, email and terminal.</desc>
   <style>
+    @media (prefers-reduced-motion: reduce) { * { animation: none !important } }
     text { fill: #09090b; font-family: Geist, -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif }
     .frame { fill: #ffffff; stroke: #09090b; stroke-width: 2 }
     .stem { fill: none; stroke: #09090b; stroke-width: 2; stroke-dasharray: 4 4 }
@@ -18,6 +19,7 @@
     .code { font-size: 12px }
     .title .code { font-size: 15px }
   </style>
+<g transform="translate(31 0)">
 <text class="lane" x="12" y="20">PEOPLE &amp; AGENTS</text>
 <g>
 <polygon class="frame" points="12,40 16,40 16,36 20,36 20,32 178,32 178,36 182,36 182,40 186,40 186,100 182,100 182,104 178,104 178,108 20,108 20,104 16,104 16,100 12,100"/>
@@ -30,7 +32,7 @@
 <g>
 <polygon class="frame" points="202,40 206,40 206,36 210,36 210,32 368,32 368,36 372,36 372,40 376,40 376,100 372,100 372,104 368,104 368,108 210,108 210,104 206,104 206,100 202,100"/>
 <text class="title" x="218" y="57">Barkpark Studio</text>
-<text class="detail" x="218" y="78">Fast multi-pane desk</text>
+<text class="detail" x="218" y="78">Multi-pane desk</text>
 </g>
 <path class="stem" d="M289 108V130"/>
 <path class="head" d="M282 130h14v2h-2v2h-2v2h-2v2h-2v-2h-2v-2h-2v-2h-2Z"/>
@@ -55,7 +57,7 @@
 <path class="stitch" d="M33 135h2v2h2v2h2v-2h2v-2h2v2h-2v2h-2v2h2v2h2v2h-2v-2h-2v-2h-2v2h-2v2h-2v-2h2v-2h2v-2h-2v-2h-2Z"/>
 <text class="server" x="28" y="170">Your Barkpark server</text>
 <text class="stack" x="28" y="192">One Elixir + Phoenix server on one Postgres database</text>
-<text class="detail" x="28" y="212"><tspan class="code">/v1</tspan> HTTP API · GROQ (7,731/7,731 tests) · live updates</text>
+<text class="detail" x="28" y="212"><tspan class="code">/v1</tspan> HTTP API · GROQ queries · live updates</text>
 <text class="detail" x="28" y="229">Media · Papers, Tasks &amp; Sheets</text>
 <path class="rule" d="M552 156V228"/>
 <text class="lane" x="572" y="170">WHERE IT RUNS</text>
@@ -89,5 +91,6 @@
 <text class="title" x="568" y="313">Ecosystem apps</text>
 <text class="detail" x="568" y="333">Barkever · Barkdown</text>
 <text class="detail" x="568" y="349">BarkBot · MinMacs</text>
+</g>
 </g>
 </svg>

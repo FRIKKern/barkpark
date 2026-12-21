@@ -227,6 +227,7 @@ defmodule BarkparkWeb.SessionBearerSeatTest do
       assert seat["can"] == %{
                "read" => true,
                "write" => true,
+               "propose" => true,
                "publish" => true,
                "admin" => false
              }

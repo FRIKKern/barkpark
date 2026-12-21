@@ -221,30 +221,42 @@ defmodule BarkparkWeb.ShareController do
             unprocessable(conn, "could not add share: the workspace/project does not exist")
 
           :invalid_scope ->
-            # Grammar failure (wildcard, empty segment, …). Hand it to
-            # `add_share/1` so the EXISTING 422 message is preserved verbatim;
-            # a malformed scope names no tenant, so nothing is leaked by
-            # answering before the tenancy check.
-            do_create(conn, scope, surfaces, access)
+            # Grammar failure (wildcard, empty segment, delimiter smuggling, …).
+            # Refuse directly with the existing 422 message rather than passing
+            # an unvalidated scope string into `do_create/4`.
+            unprocessable(
+              conn,
+              "invalid share — check scope, surfaces (papers,docs,media), access (read,edit)"
+            )
         end
     end
   end
 
   defp do_create(conn, scope, surfaces, access) do
-    case Sharing.add_share("#{scope}:#{surfaces}:#{access}") do
-      {:ok, share} ->
-        conn |> put_status(:created) |> json(%{share: share_json(share, "stored")})
+    if Enum.any?([scope, surfaces, access], &delimiter_in_field?/1) do
+      unprocessable(
+        conn,
+        "invalid share — check scope, surfaces (papers,docs,media), access (read,edit)"
+      )
+    else
+      case Sharing.add_share("#{scope}:#{surfaces}:#{access}") do
+        {:ok, share} ->
+          conn |> put_status(:created) |> json(%{share: share_json(share, "stored")})
 
-      {:error, :invalid} ->
-        unprocessable(
-          conn,
-          "invalid share — check scope, surfaces (papers,docs,media), access (read,edit)"
-        )
+        {:error, :invalid} ->
+          unprocessable(
+            conn,
+            "invalid share — check scope, surfaces (papers,docs,media), access (read,edit)"
+          )
 
-      {:error, %Ecto.Changeset{} = changeset} ->
-        unprocessable(conn, changeset_errors(changeset))
+        {:error, %Ecto.Changeset{} = changeset} ->
+          unprocessable(conn, changeset_errors(changeset))
+      end
     end
   end
+
+  defp delimiter_in_field?(v) when is_binary(v), do: String.contains?(v, [";", ":"])
+  defp delimiter_in_field?(_), do: false
 
   @doc """
   `POST /v1/shares/media` — publish this scope's media.
@@ -736,10 +748,35 @@ defmodule BarkparkWeb.ShareController do
     [surface: "tokens_write", own_token_param: "token_id"] when action in [:revoke_token]
   )
 
-  # A public share is anonymous access to a scope the body names, any dataset of
-  # the workspace, so it is a workspace-level write too.
-  plug(
-    BarkparkWeb.Plugs.DatasetBoundAdminWrites,
-    [surface: "shares_write"] when action in [:create, :delete, :publish_media]
-  )
+  # A public share is anonymous access to a scope the body names, so a
+  # dataset-bound admin token's share write is observed like the other
+  # workspace-level writes. In `:enforce` it is confined, not refused (#26795):
+  # the token's own dataset passes, another is refused 403 `dataset_binding`,
+  # as for a share-edit token mint (`do_mint/6`).
+  plug(:bound_share_write when action in [:create, :delete, :publish_media])
+
+  @shares_write BarkparkWeb.Plugs.DatasetBoundAdminWrites.init(
+                  surface: "shares_write",
+                  workspace_from: :share_scope
+                )
+
+  defp bound_share_write(conn, _opts) do
+    token = conn.assigns[:api_token]
+
+    if BarkparkWeb.Plugs.DatasetBoundAdminReads.mode() == :enforce and
+         BarkparkWeb.Plugs.DatasetBoundAdminReads.bound_admin?(token),
+       do: confine_share_write(conn, token),
+       else: BarkparkWeb.Plugs.DatasetBoundAdminWrites.call(conn, @shares_write)
+  end
+
+  # A malformed or missing scope passes: the action answers its 422 and writes
+  # nothing. A scope without a dataset means production (`Sharing.scope_triple/1`).
+  defp confine_share_write(conn, token) do
+    with {:ok, {_ws, _proj, dataset}} <- Sharing.scope_triple(conn.params["scope"]),
+         {:error, :dataset_binding} <- Barkpark.Auth.inherit_dataset_binding(token, dataset, true) do
+      ErrorResponse.emit(conn, {:error, :dataset_binding})
+    else
+      _ -> conn
+    end
+  end
 end

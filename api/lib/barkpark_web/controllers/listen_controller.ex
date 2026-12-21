@@ -4,7 +4,7 @@ defmodule BarkparkWeb.ListenController do
   use BarkparkWeb, :controller
   import BarkparkWeb.ScopeHelpers, only: [scope_opts: 1]
   alias Barkpark.Content
-  alias Barkpark.Content.{CallerContext, Envelope, EventLog, Revision}
+  alias Barkpark.Content.{CallerContext, Envelope, EventLog, ListenActor, Revision}
   alias Barkpark.Realtime.DrainSignal
   alias BarkparkWeb.{ErrorResponse, ListenFilter, PeerProbe, ReadPerspective, StreamCap}
 
@@ -146,6 +146,18 @@ defmodule BarkparkWeb.ListenController do
       |> put_resp_header("connection", "keep-alive")
       |> send_chunked(200)
 
+    case EventLog.replay_cutoff(2_000) do
+      :busy ->
+        send(forwarder, :stop)
+        shed(conn, "replay_pending")
+
+      through ->
+        opts = Keyword.put(replay_opts(lf), :through, through)
+        replay(conn, dataset, workspace_id, caller_context, scope, lf, forwarder, since, opts)
+    end
+  end
+
+  defp replay(conn, dataset, workspace_id, caller_context, scope, lf, forwarder, since, opts) do
     # Guard the welcome frame the same way every other chunk/2 site here does.
     # `Plug.Conn.chunk/2`'s own spec is `{:ok, t} | {:error, term} | no_return`,
     # so a client that disconnects between send_chunked(200) above and this
@@ -161,18 +173,22 @@ defmodule BarkparkWeb.ListenController do
     # branch. No mutation proof is shipped with this change and none exists;
     # the census above is the evidence. The change is a strict widening — the
     # {:ok, _} path is behaviourally identical.
+    head = head_event_id(dataset, workspace_id, opts)
+
     conn =
-      case chunk(conn, welcome_frame(dataset, workspace_id, lf)) do
+      case chunk(conn, welcome_frame(head, EventLog.log_id())) do
         {:ok, c} -> c
         _ -> conn
       end
 
-    {replay, conn} =
+    # `scanned` is the newest event id the replay READ, whether or not this
+    # reader may see it (#27410): the `replay-finished` frame below carries it.
+    {replay, conn, scanned} =
       if since do
         Enum.reduce_while(
-          replay_since(dataset, since, workspace_id, replay_opts(lf)),
-          {:ok, conn},
-          fn ev, {:ok, c} ->
+          replay_since(dataset, since, workspace_id, opts),
+          {:ok, conn, since},
+          fn ev, {:ok, c, _scanned} ->
             # The replay path reads the STORED mutation_events.document — a frozen,
             # unredacted snapshot. Re-render from the CURRENT document so a privacy
             # change since write is honoured; fall back to redacting the snapshot
@@ -192,21 +208,27 @@ defmodule BarkparkWeb.ListenController do
                 |> Map.put(:transition, if(lf.query, do: "update"))
                 |> Map.put(:include_result, lf.include_result)
                 |> Map.put(:include_mutations, lf.include_mutations)
+                |> Map.put(:actor, unless(preview_listener?(c), do: ListenActor.for_event(ev)))
                 |> put_previous(lf, dataset, caller_context, scope)
                 |> put_effects(lf, dataset, caller_context, scope)
 
               case chunk(c, format_event(ev, dataset)) do
-                {:ok, c2} -> {:cont, {:ok, c2}}
-                _ -> {:cont, {:ok, c}}
+                {:ok, c2} -> {:cont, {:ok, c2, ev.id}}
+                _ -> {:cont, {:ok, c, ev.id}}
               end
             else
-              {:match, {:limit, message}} -> {:halt, {:limit, channel_error(c, message)}}
-              _ -> {:cont, {:ok, c}}
+              {:match, {:limit, message}} ->
+                {:halt, {:limit, channel_error(c, message), ev.id}}
+
+              _ ->
+                {:cont, {:ok, c, ev.id}}
             end
           end
         )
       else
-        {:ok, conn}
+        # No Last-Event-ID: nothing to replay, and the stream starts at the
+        # head the welcome frame named.
+        {:ok, conn, head}
       end
 
     # A replayed event past the filter's geo budget already ended the stream.
@@ -214,6 +236,12 @@ defmodule BarkparkWeb.ListenController do
       send(forwarder, :stop)
       conn
     else
+      conn =
+        case chunk(conn, replay_finished_frame(scanned)) do
+          {:ok, c} -> c
+          _ -> conn
+        end
+
       live(conn, dataset, workspace_id, caller_context, scope, lf, forwarder)
     end
   end
@@ -281,11 +309,33 @@ defmodule BarkparkWeb.ListenController do
   # nil for an empty backlog, and the welcome frame is emitted exactly as
   # before in that case — a frame no SSE client would read an id: line from
   # either way).
-  defp welcome_frame(dataset, workspace_id, lf) do
-    case head_event_id(dataset, workspace_id, replay_opts(lf)) do
-      nil -> "event: welcome\ndata: {\"type\":\"welcome\"}\n\n"
-      id -> "id: #{id}\nevent: welcome\ndata: {\"type\":\"welcome\"}\n\n"
+  #
+  # `eventLogId` (#27410) names the log these ids belong to
+  # (`EventLog.log_id/0`): the same on every reconnect to this database,
+  # another value for another log. A client whose stored id differs starts
+  # over instead of resuming. An unknown key, so a client that does not read it
+  # behaves as before.
+  @doc false
+  def welcome_frame(head, log_id) do
+    # `type` first, as the frame always began.
+    data = ~s({"type":"welcome","eventLogId":#{Jason.encode!(log_id)}})
+
+    case head do
+      nil -> "event: welcome\ndata: #{data}\n\n"
+      id -> "id: #{id}\nevent: welcome\ndata: #{data}\n\n"
     end
+  end
+
+  # #27410: sent once, after the replay and before the first live event, also
+  # when the replay sent nothing this reader may see. `lastEventId` is the
+  # newest event id the replay read (the Last-Event-ID when it read none, the
+  # welcome head when there was no Last-Event-ID; null on an empty log): resume
+  # from it and the next replay reads only later events. No `id:` line, so a
+  # client's own Last-Event-ID is left as it was.
+  @doc false
+  def replay_finished_frame(last_event_id) do
+    data = ~s({"type":"replay-finished","lastEventId":#{Jason.encode!(last_event_id)}})
+    "event: replay-finished\ndata: #{data}\n\n"
   end
 
   # The project this stream is narrowed to: the scope's resolved project, but
@@ -383,6 +433,10 @@ defmodule BarkparkWeb.ListenController do
       # `effectFormat=mendoza` adds `effects` (see `put_effects/5`).
       |> then(fn d ->
         if Map.has_key?(ev, :effects), do: Map.put(d, :effects, ev.effects), else: d
+      end)
+      # `actor`: who made the write (#36047, `ListenActor`); no key without one.
+      |> then(fn d ->
+        if a = ListenActor.frame(Map.get(ev, :actor)), do: Map.put(d, :actor, a), else: d
       end)
       |> Jason.encode!()
 
@@ -508,6 +562,7 @@ defmodule BarkparkWeb.ListenController do
       workspace_id: Map.get(msg, :workspace_id),
       project_id: Map.get(msg, :project_id),
       timestamp: Map.get(msg, :timestamp),
+      actor: Map.get(msg, :actor),
       document: result
     }
   end
@@ -660,6 +715,7 @@ defmodule BarkparkWeb.ListenController do
             ev =
               msg
               |> live_event(result)
+              |> then(&if(preview_listener?(conn), do: Map.delete(&1, :actor), else: &1))
               |> Map.put(:transition, transition)
               |> Map.put(:include_result, lf.include_result)
               |> Map.put(:include_mutations, lf.include_mutations)
@@ -864,11 +920,13 @@ defmodule BarkparkWeb.ListenController do
   # the client can tell backpressure-close from a network drop and immediately
   # reconnect with Last-Event-ID to re-sync the missed events.
   @doc false
-  def overloaded_frame,
-    do: "event: overloaded\ndata: {\"type\":\"overloaded\",\"reason\":\"slow_consumer\"}\n\n"
+  def overloaded_frame, do: overloaded_frame("slow_consumer")
 
-  defp shed(conn) do
-    case chunk(conn, overloaded_frame()) do
+  defp overloaded_frame(reason),
+    do: "event: overloaded\ndata: {\"type\":\"overloaded\",\"reason\":\"#{reason}\"}\n\n"
+
+  defp shed(conn, reason \\ "slow_consumer") do
+    case chunk(conn, overloaded_frame(reason)) do
       {:ok, c} -> c
       _ -> conn
     end
@@ -1039,13 +1097,15 @@ defmodule BarkparkWeb.ListenController do
           if is_map(event.document) do
             snapshot = %{
               content: event.document,
+              doc_id: event.doc_id,
+              paper_content_title: Map.get(event, :paper_content_title),
               type: event.type,
               dataset: dataset,
               workspace_id: Map.get(event, :workspace_id) || Keyword.get(scope, :workspace_id),
               project_id: Map.get(event, :project_id) || Keyword.get(scope, :project_id)
             }
 
-            Envelope.redact_content(snapshot, fetch_schema(event.type, dataset, scope), ctx)
+            Envelope.redact_snapshot(snapshot, fetch_schema(event.type, dataset, scope), ctx)
           end
         end
     end
@@ -1061,12 +1121,27 @@ defmodule BarkparkWeb.ListenController do
 
   defp grant_scoped_miss?(_scope), do: false
 
-  # True when the unreadable event is an owner-row ACL denial (not a delete):
-  # the type is `owner_scoped` AND the row is still present — so `get_document`
-  # filtered it out for ownership, not because it is gone.
+  # True when the unreadable event is an owner-row ACL denial on an
+  # `owner_scoped` type. Two shapes:
+  #
+  #   * the row is still present — `get_document` filtered it out for
+  #     ownership, not because it is gone;
+  #   * the row is GONE (a delete, a discard, or a draft folded into its
+  #     published twin) and the caller may not see the owner the event
+  #     recorded (barkpark#36447 R2). Before this, any member received another
+  #     member's tombstone: type, id and, for a publish, the published id.
+  #     `Scope.owner_visible?/3` is `scope_to_owner/2`'s rule for one row: a
+  #     recorded nil owner is an unowned row every member sees; an event from
+  #     before `mutation_events.owner_recorded` is owner-unknown and only a
+  #     caller who sees every owner gets it.
   defp owner_scoped_denied?(event, dataset, scope) do
     Content.owner_scoped?(event.type, dataset, scope) and
-      EventLog.document_present?(event.doc_id, dataset)
+      (EventLog.document_present?(event.doc_id, dataset) or
+         not Barkpark.Content.Scope.owner_visible?(
+           Keyword.get(scope, :caller_context),
+           Map.get(event, :owner_id),
+           Map.get(event, :owner_recorded, false) == true
+         ))
   end
 
   defp fetch_schema(type, dataset, scope) do
@@ -1144,6 +1219,9 @@ defmodule BarkparkWeb.ListenController do
     do: "documents:ws:#{workspace_id}:#{dataset}"
 
   defp list_topic(dataset, _workspace_id), do: "documents:#{dataset}"
+
+  defp preview_listener?(%Plug.Conn{assigns: assigns}),
+    do: Map.has_key?(assigns, :preview_claims)
 
   defp parse_int(nil), do: nil
 

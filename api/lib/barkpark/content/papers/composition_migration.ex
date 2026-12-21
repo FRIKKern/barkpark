@@ -97,6 +97,7 @@ defmodule Barkpark.Content.Papers.CompositionMigration do
   alias Barkpark.Content.Labels
   alias Barkpark.Content.Papers.Hollow
   alias Barkpark.Content.Papers.Template
+  alias Barkpark.Content.Papers.Writers
   alias Barkpark.PortableDoc.Projection
   alias Barkpark.PortableDoc.Render
   alias Barkpark.PortableDoc.Render.Components
@@ -672,7 +673,9 @@ defmodule Barkpark.Content.Papers.CompositionMigration do
   # Scope-preserving save — the DoctrineBackfill persist, minus the title recast
   # (this migration never touches the title block): re-render the cached
   # `body_html` with the paper's own style, re-project the body, bump both revs.
-  # Direct `Repo.update` (no broadcast) — an offline migration, not a live edit.
+  # No broadcast (an offline migration, not a live edit), but one revision row
+  # in the update's transaction, so history holds what the migration wrote
+  # (#28410, `Papers.Writers`).
   defp persist(%Document{content: content} = doc, new_blocks) do
     style = get_in(content, ["style"])
     scope = [workspace_id: doc.workspace_id, project_id: doc.project_id]
@@ -695,7 +698,7 @@ defmodule Barkpark.Content.Papers.CompositionMigration do
 
     doc
     |> Document.changeset(%{"content" => new_content, "rev" => generate_rev()})
-    |> Repo.update()
+    |> Writers.update_with_revision("composition-migration")
   end
 
   defp next_content_rev(content) do

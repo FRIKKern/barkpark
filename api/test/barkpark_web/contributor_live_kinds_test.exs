@@ -72,7 +72,7 @@ defmodule BarkparkWeb.ContributorLiveKindsTest do
 
     defp seated(ws, role) do
       raw = "clk-#{role}-#{System.unique_integer([:positive])}"
-      {:ok, token} = Auth.create_token(raw, "clk", @dataset, ["read", "write"])
+      {:ok, token} = Auth.create_token(raw, "clk", @dataset, ~w(read write publish))
       {:ok, _} = TenancyAuth.create_membership(ws.id, token.id, role, "api_token")
       raw
     end
@@ -239,7 +239,7 @@ defmodule BarkparkWeb.ContributorLiveKindsTest do
       {:ok, _} = Content.publish_document(referrer, "clkRef", @dataset)
 
       raw = "clk-disc-#{suffix}"
-      {:ok, token} = Auth.create_token(raw, "clk", @dataset, ["read", "write"], ws_id)
+      {:ok, token} = Auth.create_token(raw, "clk", @dataset, ~w(read write publish), ws_id)
       set_role!(token.id, ws_id, "contributor")
 
       opts = [caller_context: CallerContext.from_token(token), workspace_id: ws_id]

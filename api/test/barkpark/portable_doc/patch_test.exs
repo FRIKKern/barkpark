@@ -24,7 +24,7 @@ defmodule Barkpark.PortableDoc.PatchTest do
       end
     end
 
-    test "all nine edit verbs are covered by a fixture" do
+    test "all fourteen edit verbs are covered by a fixture" do
       ops =
         @fixtures_dir
         |> Path.join("*.json")
@@ -38,7 +38,8 @@ defmodule Barkpark.PortableDoc.PatchTest do
 
       assert ops ==
                ~w(append-block insert-after move-block patch-block patch-card-body
-                  patch-table-cells patch-table-structure remove-block replace-block)
+                  patch-table-cells patch-table-structure pin-frame place relate remove-block
+                  replace-block turn-into unrelate)
     end
   end
 

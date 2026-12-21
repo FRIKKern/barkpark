@@ -39,6 +39,7 @@ defmodule BarkparkWeb.Studio.Desk.FieldComments do
   alias Barkpark.Content.Schema
   alias BarkparkWeb.ScopeHelpers
   alias BarkparkWeb.Studio.Caps
+  alias BarkparkWeb.Studio.Desk.CommentActions
   alias BarkparkWeb.Studio.Desk.CommentsPanel
   alias BarkparkWeb.Studio.Desk.FieldComments.OpenCounts
   alias BarkparkWeb.Studio.Desk.HistoryPanel
@@ -239,6 +240,9 @@ defmodule BarkparkWeb.Studio.Desk.FieldComments do
   @doc "Read the threads again, keeping the current field and status."
   def refresh(socket), do: load(socket, true, nil)
 
+  @doc "`refresh/1` that keeps the thread `posted_id` in view when the read is capped."
+  def refresh(socket, posted_id) when is_binary(posted_id), do: load(socket, true, posted_id)
+
   defp load(socket, refresh?, posted_id) do
     case {key(socket.assigns), socket.assigns[:desk_comments]} do
       {nil, _} ->
@@ -301,9 +305,15 @@ defmodule BarkparkWeb.Studio.Desk.FieldComments do
     with {:ok, schema} <- comment_schema(dataset, scope, viewer) do
       {rows, truncated} = comment_rows(dataset, opts, posted_ids)
 
+      me = CommentActions.email(socket.assigns)
+      flags = &Map.merge(&1, CommentActions.flags(&1, access, me))
+
       threads =
         for thread <- threads_of(rows, type, document_id, schema, viewer) do
-          Map.put(thread, :change_state?, Caps.desk_comment_allowed?(access, {:state, thread.id}))
+          thread
+          |> flags.()
+          |> Map.update!(:replies, &Enum.map(&1, flags))
+          |> Map.put(:change_state?, Caps.desk_comment_allowed?(access, {:state, thread.id}))
         end
 
       field_names = badge_fields(editor_schema)
@@ -423,7 +433,9 @@ defmodule BarkparkWeb.Studio.Desk.FieldComments do
       state: Map.get(c, "state", :redacted),
       message: comment_body(c["message"]),
       author: comment_text(c["authorEmail"]),
-      created_at: comment_text(c["createdAt"])
+      created_at: comment_text(c["createdAt"]),
+      edited_at: comment_text(c["editedAt"]),
+      reactions: if(is_list(c["reactions"]), do: c["reactions"], else: [])
     }
   end
 
@@ -469,7 +481,7 @@ defmodule BarkparkWeb.Studio.Desk.FieldComments do
          {dataset, type, id} <- socket.assigns[:editing],
          true <- field?(socket.assigns, name) do
       comment_id = "comment-" <> Ecto.UUID.generate()
-      doc = comment(comment_id, DraftId.published_id(id), type, name, text, socket)
+      doc = new_comment(comment_id, DraftId.published_id(id), type, name, text, socket)
       batch = [%{"create" => doc}, %{"publish" => %{"id" => comment_id, "type" => @type_name}}]
 
       case Content.apply_mutations(batch, dataset, Shared.hook_opts(socket)) do
@@ -493,28 +505,34 @@ defmodule BarkparkWeb.Studio.Desk.FieldComments do
 
   defp post(_params, socket), do: {:noreply, socket}
 
-  defp comment(id, document_id, type, field, text, socket) do
-    %{
+  @doc """
+  A new comment as TanStack's `postComment` writes it: a thread's first
+  comment, `state` "open", or with `parent` a reply in that thread, with no
+  state of its own.
+  """
+  def new_comment(id, document_id, type, field, text, socket, parent \\ nil) do
+    thread =
+      if parent,
+        do: %{"threadId" => parent, "parentCommentId" => parent},
+        else: %{"threadId" => id, "state" => "open"}
+
+    Map.merge(thread, %{
       "_id" => id,
       "_type" => @type_name,
       "documentId" => document_id,
       "documentType" => type,
       "fieldPath" => field,
-      "threadId" => id,
-      "state" => "open",
       "message" => text,
       "mentions" => mentions(text),
-      "authorEmail" => author(socket.assigns[:current_user]),
+      "authorEmail" => CommentActions.email(socket.assigns),
       "createdAt" =>
         DateTime.utc_now() |> DateTime.truncate(:millisecond) |> DateTime.to_iso8601()
-    }
+    })
   end
 
-  defp mentions(text),
+  @doc "The emails a message @-mentions, once each (TanStack's `mentionsIn`)."
+  def mentions(text),
     do: @mention |> Regex.scan(text, capture: :all_but_first) |> List.flatten() |> Enum.uniq()
-
-  defp author(%{email: email}) when is_binary(email), do: email
-  defp author(_user), do: nil
 
   # A top-level field of the open document's schema, or the form's Title.
   defp field?(%{editor_schema: %{fields: fields}}, name),

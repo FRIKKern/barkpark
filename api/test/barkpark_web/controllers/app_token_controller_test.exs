@@ -14,6 +14,7 @@ defmodule BarkparkWeb.AppTokenControllerTest do
   """
   use BarkparkWeb.ConnCase, async: false
 
+  import Barkpark.OperatorAllowlistFixtures
   import Barkpark.TenancyFixtures
 
   alias Barkpark.Accounts
@@ -59,8 +60,12 @@ defmodule BarkparkWeb.AppTokenControllerTest do
 
     admin = "app-token-admin-#{System.unique_integer([:positive])}"
     reader = "app-token-reader-#{System.unique_integer([:positive])}"
-    {:ok, _} = Auth.create_token(admin, "app-admin", @dataset, ["read", "write", "admin"])
+    {:ok, admin_tok} = Auth.create_token(admin, "app-admin", @dataset, ["read", "write", "admin"])
     {:ok, _} = Auth.create_token(reader, "app-reader", @dataset, ["read"])
+    # This admin stands in for the Cloud control plane's stored credential,
+    # which mints for other users into workspaces it holds no seat in: the
+    # platform operator's mint, so it is on the operator allowlist.
+    list_operator!(admin_tok)
 
     %{admin: admin, reader: reader}
   end

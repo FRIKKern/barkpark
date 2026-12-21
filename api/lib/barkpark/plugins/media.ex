@@ -23,7 +23,7 @@ defmodule Barkpark.Plugins.Media do
   alias Barkpark.Content.Document
   alias Barkpark.Media.Delivery.Events
   alias Barkpark.Media.Processing
-  alias Barkpark.Plugins.Media.{Assets, Codelists}
+  alias Barkpark.Plugins.Media.{Assets, Codelists, DeliveryPurge}
 
   @plugin_name "media"
   # Resolved at RUNTIME, deliberately not frozen into an attribute.
@@ -70,6 +70,23 @@ defmodule Barkpark.Plugins.Media do
   @impl Barkpark.Plugin
   def oban_crontab do
     [{"* * * * *", Barkpark.Plugins.Media.StuckProcessingSweeper}]
+  end
+
+  @doc """
+  A `mediaAsset` write that changes `focalPoint` or `bp_visibility` purges the
+  asset's CDN URLs, transform URLs included
+  (`Barkpark.Plugins.Media.DeliveryPurge`, #23095).
+  """
+  @impl Barkpark.Plugin
+  def lifecycle_hooks do
+    purge = &DeliveryPurge.on_change/1
+
+    %{
+      after_save: [purge],
+      after_publish: [purge],
+      after_unpublish: [purge],
+      after_delete: [purge]
+    }
   end
 
   @impl Barkpark.Plugin

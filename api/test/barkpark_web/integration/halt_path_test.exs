@@ -118,7 +118,13 @@ defmodule BarkparkWeb.Integration.HaltPathTest do
       _draft = create_draft!("halt-test-1")
       Barkpark.PluginEnv.put!([HaltingPlugin])
 
-      resp = conn |> authed() |> post("/v1/data/mutate/test", publish_body("halt-test-1"))
+      resp =
+        conn
+        |> authed()
+        |> BarkparkWeb.PublishReviewTestHelpers.reviewed_post(
+          "/v1/data/mutate/test",
+          publish_body("halt-test-1")
+        )
 
       assert resp.status == 409
       parsed = Jason.decode!(resp.resp_body)
@@ -138,7 +144,13 @@ defmodule BarkparkWeb.Integration.HaltPathTest do
       _draft = create_draft!("pass-test-1")
       Barkpark.PluginEnv.put!([PassthroughPlugin])
 
-      resp = conn |> authed() |> post("/v1/data/mutate/test", publish_body("pass-test-1"))
+      resp =
+        conn
+        |> authed()
+        |> BarkparkWeb.PublishReviewTestHelpers.reviewed_post(
+          "/v1/data/mutate/test",
+          publish_body("pass-test-1")
+        )
 
       assert resp.status == 200
       body = Jason.decode!(resp.resp_body)
@@ -155,7 +167,14 @@ defmodule BarkparkWeb.Integration.HaltPathTest do
       _draft = create_draft!("halt-noop-1")
       Barkpark.PluginEnv.put!([HaltingPlugin])
 
-      resp = conn |> authed() |> post("/v1/data/mutate/test", publish_body("halt-noop-1"))
+      resp =
+        conn
+        |> authed()
+        |> BarkparkWeb.PublishReviewTestHelpers.reviewed_post(
+          "/v1/data/mutate/test",
+          publish_body("halt-noop-1")
+        )
+
       assert resp.status == 409
 
       # Draft must still be there; no published copy must exist.

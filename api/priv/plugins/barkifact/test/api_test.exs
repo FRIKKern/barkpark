@@ -27,6 +27,7 @@ defmodule Barkpark.Plugins.Barkifact.ApiTest do
   alias Barkpark.Tenancy.Auth, as: TenancyAuth
 
   import Ecto.Query
+  import Barkpark.Plugins.Barkifact.WebHelpers, only: [confirm_delete: 2, read_file_response: 1]
 
   import Barkpark.TenancyFixtures,
     only: [create_workspace!: 0, create_project!: 1, ensure_default_scope!: 0]
@@ -55,6 +56,7 @@ defmodule Barkpark.Plugins.Barkifact.ApiTest do
       {:get, ctx.root <> "/" <> id},
       {:put, ctx.root <> "/" <> id},
       {:delete, ctx.root <> "/" <> id},
+      {:post, ctx.root <> "/" <> id <> "/rollback"},
       {:get, ctx.root <> "/" <> id <> "/versions"},
       {:get, ctx.root <> "/" <> id <> "/files"}
     ]
@@ -239,8 +241,10 @@ defmodule Barkpark.Plugins.Barkifact.ApiTest do
 
       assert receipt["files"] == [metadata]
 
-      assert request(:get, ctx.root, ctx.token) |> json_response(200) |> Map.fetch!("barkifacts") ==
-               [receipt]
+      assert %{"untrusted" => true, "barkifacts" => [listed]} =
+               request(:get, ctx.root, ctx.token) |> json_response(200)
+
+      assert listed == Map.drop(receipt, ~w(untrusted notice))
 
       edited = "<main>Updated</main>"
 
@@ -308,7 +312,7 @@ defmodule Barkpark.Plugins.Barkifact.ApiTest do
          ctx do
       receipt = publish(ctx, %{"entry" => "<title>Legacy page</title>"})
       deleted = publish(ctx, %{"entry" => "<title>Deleted legacy page</title>"})
-      request(:delete, item(ctx, deleted), ctx.token) |> json_response(200)
+      confirm_delete(ctx, deleted) |> html_response(200)
 
       doc = Repo.get_by!(Document, doc_id: receipt["id"], dataset_id: ctx.dataset.id)
       revision = Repo.get_by!(Revision, document_id: doc.id)
@@ -393,7 +397,7 @@ defmodule Barkpark.Plugins.Barkifact.ApiTest do
          ctx do
       receipt = publish(ctx, %{"entry" => "<title>Restored legacy payload</title>"})
       deleted = publish(ctx, %{"entry" => "<title>Deleted legacy payload</title>"})
-      request(:delete, item(ctx, deleted), ctx.token) |> json_response(200)
+      confirm_delete(ctx, deleted) |> html_response(200)
 
       assert {:ok, bundle} = WorkspaceBundle.export(ctx.workspace.id, profile: :full)
       legacy = bundle_without_ownership(bundle)
@@ -496,7 +500,7 @@ defmodule Barkpark.Plugins.Barkifact.ApiTest do
         marker = "private-bundle-payload"
         receipt = publish(ctx, %{"entry" => "<title>#{marker}</title>"})
         deleted = publish(ctx, %{"entry" => "<title>#{marker}-deleted</title>"})
-        request(:delete, item(ctx, deleted), ctx.token) |> json_response(200)
+        confirm_delete(ctx, deleted) |> html_response(200)
 
         case unquote(state) do
           :disabled -> set_enabled!(ctx.workspace, false)
@@ -618,7 +622,7 @@ defmodule Barkpark.Plugins.Barkifact.ApiTest do
         |> json_response(200)
 
       assert updated["title"] == "Updated"
-      request(:delete, item(ctx, updated), ctx.token) |> json_response(200)
+      confirm_delete(ctx, updated) |> html_response(200)
     end
 
     test "publishes both declared capability shapes and stores schema-valid content", ctx do
@@ -841,7 +845,7 @@ defmodule Barkpark.Plugins.Barkifact.ApiTest do
 
       other_project = create_project!(create_workspace!())
       request(:get, root(ctx.workspace, other_project), member) |> json_response(404)
-      request(:delete, path, admin) |> json_response(200)
+      request(:delete, path, admin) |> json_response(202)
 
       set_enabled!(ctx.workspace, false)
       request(:get, ctx.root, member) |> json_response(404)
@@ -920,10 +924,10 @@ defmodule Barkpark.Plugins.Barkifact.ApiTest do
 
       on_exit(fn -> :telemetry.detach(handler) end)
 
-      assert request(:get, ctx.root, ctx.token) |> json_response(200) == %{
-               "barkifacts" => [receipt],
-               "nextCursor" => nil
-             }
+      assert %{"untrusted" => true, "barkifacts" => [listed], "nextCursor" => nil} =
+               request(:get, ctx.root, ctx.token) |> json_response(200)
+
+      assert listed == Map.drop(receipt, ~w(untrusted notice))
 
       assert_received {:list_query, %Postgrex.Result{columns: columns, rows: [row]}}
       refute "content" in columns
@@ -936,7 +940,7 @@ defmodule Barkpark.Plugins.Barkifact.ApiTest do
       receipt = publish(ctx, %{"entry" => entry, "files" => [file]})
       path = item(ctx, receipt)
 
-      assert read_path(ctx, path, "index.html") |> json_response(200) ==
+      assert read_path(ctx, path, "index.html") |> read_file_response() ==
                %{
                  "path" => "index.html",
                  "contentType" => "text/html",
@@ -944,10 +948,12 @@ defmodule Barkpark.Plugins.Barkifact.ApiTest do
                  "text" => entry
                }
 
-      assert read_path(ctx, path, file["path"]) |> json_response(200) == file
+      assert read_path(ctx, path, file["path"]) |> read_file_response() == file
 
-      assert request(:get, path <> "/files", ctx.token) |> json_response(200) ==
-               %{"files" => receipt["files"]}
+      assert %{"untrusted" => true, "files" => files} =
+               request(:get, path <> "/files", ctx.token) |> json_response(200)
+
+      assert files == receipt["files"]
 
       for invalid <- [
             "",
@@ -1048,15 +1054,11 @@ defmodule Barkpark.Plugins.Barkifact.ApiTest do
              ]
     end
 
-    test "deletes with a receipt and then refuses reads of the deleted document", ctx do
+    test "refuses reads after deletion is confirmed in Studio", ctx do
       receipt = publish(ctx, %{"entry" => "<title>Delete me</title>"})
       path = item(ctx, receipt)
 
-      assert request(:delete, path, ctx.token) |> json_response(200) == %{
-               "id" => receipt["id"],
-               "rev" => receipt["rev"],
-               "deleted" => true
-             }
+      assert confirm_delete(ctx, receipt) |> html_response(200) =~ "Barkifact deleted"
 
       for suffix <- ["", "/files", "/versions"] do
         request(:get, path <> suffix, ctx.token) |> json_response(404)
@@ -1105,8 +1107,8 @@ defmodule Barkpark.Plugins.Barkifact.ApiTest do
       page = request(:get, ctx.root, other_writer) |> json_response(200)
       assert Enum.map(page["barkifacts"], & &1["id"]) == [receipt["id"]]
 
-      request(:delete, item(ctx, private), writer) |> json_response(200)
-      request(:delete, path, ctx.token) |> json_response(200)
+      request(:delete, item(ctx, private), writer) |> json_response(202)
+      request(:delete, path, ctx.token) |> json_response(202)
     end
 
     test "keeps reads and writes within the workspace and project from the URL", ctx do
@@ -1123,10 +1125,8 @@ defmodule Barkpark.Plugins.Barkifact.ApiTest do
         root = root(workspace, project)
         path = root <> "/" <> receipt["id"]
 
-        assert request(:get, root, token) |> json_response(200) == %{
-                 "barkifacts" => [],
-                 "nextCursor" => nil
-               }
+        assert %{"untrusted" => true, "barkifacts" => [], "nextCursor" => nil} =
+                 request(:get, root, token) |> json_response(200)
 
         for suffix <- ["", "/files", "/versions"] do
           request(:get, path <> suffix, token) |> json_response(404)

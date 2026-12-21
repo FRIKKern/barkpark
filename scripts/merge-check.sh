@@ -432,7 +432,20 @@ mc_wf_classify(){
 # live run. A fix proven only on the permitting side is half a fix, and the
 # refusing half is the one that matters; a second copy for replays would let the
 # two halves drift apart without any arm noticing.
-MC_REQUIRED_CONTEXTS=("Barkdown parity gate" "Cloud gate" "Console gate" "Elixir gate" "PR references an active task")
+# THE REQUIRED SET IS READ, NEVER RETYPED. .github/required-checks.json is the one
+# source: required-checks-apply.sh writes protection from it and
+# required-checks-verify.sh proves the two equal. A second hand list here would
+# go stale the day the set changes, and nothing would say so. An unreadable or
+# empty spec is CANNOT READ (exit 2), never an empty set that passes.
+MC_SPEC="${MC_REQUIRED_SPEC:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/.github/required-checks.json}"
+MC_REQUIRED_CONTEXTS=()
+while IFS= read -r _c; do
+  [ -n "$_c" ] && MC_REQUIRED_CONTEXTS+=("$_c")
+done < <(jq -r '.protection.required_status_checks.checks[]?.context // empty' "$MC_SPEC" 2>/dev/null)
+if [ "${#MC_REQUIRED_CONTEXTS[@]}" -eq 0 ]; then
+  echo "merge-check.sh: CANNOT READ the required set from $MC_SPEC — an empty set is not a pass" >&2
+  exit 2
+fi
 
 mc_rollup(){
   local REAL="$1"
@@ -629,10 +642,11 @@ if [ "${1:-}" = "--selftest" ]; then
   for _c in "${MC_REQUIRED_CONTEXTS[@]}"; do
     jq -se --arg c "$_c" 'any(.[]; .name == $c)' "$_tf" >/dev/null 2>&1 || _miss="$_miss$_c; "
   done
-  case "$_miss" in "Barkdown parity gate; Elixir gate; ") _ok "presence finds an absent row" "named: ${_miss}";;
-    *) _no "presence finds an absent row" "expected both absent contexts by name (got '${_miss}')";; esac
-  # A5b — CONTROL: with all five present it must name NOTHING.
-  printf '%s\n' '{"name":"Elixir gate"}' '{"name":"Barkdown parity gate"}' >> "$_tf"
+  case "$_miss" in "Barkdown parity gate; Boundary gate; Compose smoke; Elixir gate; Go gate; Web gate; ") _ok "presence finds an absent row" "named: ${_miss}";;
+    *) _no "presence finds an absent row" "expected all six absent contexts by name (got '${_miss}')";; esac
+  # A5b — CONTROL: with all nine present it must name NOTHING.
+  printf '%s\n' '{"name":"Elixir gate"}' '{"name":"Barkdown parity gate"}' \
+    '{"name":"Compose smoke"}' '{"name":"Go gate"}' '{"name":"Web gate"}' '{"name":"Boundary gate"}' >> "$_tf"
   _miss2=""
   for _c in "${MC_REQUIRED_CONTEXTS[@]}"; do
     jq -se --arg c "$_c" 'any(.[]; .name == $c)' "$_tf" >/dev/null 2>&1 || _miss2="$_miss2$_c; "

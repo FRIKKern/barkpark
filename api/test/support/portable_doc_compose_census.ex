@@ -8,10 +8,16 @@ defmodule Barkpark.PortableDoc.ComposeCensus do
   move the set (#17811: a column-type guard in a private helper once did).
 
   An alias is a variable-guard clause (`t == "x"` or `t in @attr`) whose body
-  rewrites `"type"` with `Map.put/3` before composing again. It has no tier of
-  its own; it borrows its target's. `aliases/1` gives `{target, forced}`, where
-  `forced` names every other key the body `Map.put`s over the stored block. A variable-guard clause that does not rewrite
-  `"type"` (the task `unavailable` overlay) is neither.
+  rewrites `"type"` with `Map.put/3`, or `Map.merge/2` with a literal map over the
+  block, before composing again. It has no tier of its own; it borrows its
+  target's. `aliases/1` gives `{target, forced}`, where `forced` names every other
+  key the body `Map.put`s or merges over the stored block. A variable-guard clause
+  that does not rewrite `"type"` (the task `unavailable` overlay) is neither.
+
+  An alias body that also calls `Map.put_new`, `Map.merge` with the block last or a
+  map the census cannot read, or `Map.put` with a key that is not a literal is
+  refused with an `ArgumentError`: a stored value would win, or the forced keys
+  have no name, so the schema's `x-set` could not say what the alias forces.
 
   Shared by `tiers_test.exs` and `spec_test.exs`. Each passes the source in, so
   its own `"../"` path keeps it in `elixir-impacted-tests.sh`'s ALWAYS set: a
@@ -35,13 +41,24 @@ defmodule Barkpark.PortableDoc.ComposeCensus do
         {:ok, {var, _, ctx}} when is_atom(var) and is_atom(ctx) <- [
           head |> call_of() |> first_arg_type()
         ],
-        puts = collect(body, &map_put/1),
-        target <- List.wrap(type_rewrite(puts)),
+        rewrites = collect(body, &rewrite/1),
+        target <- List.wrap(type_rewrite(rewrites)),
         spelling <- alias_spellings(guard_of(head), var, attrs),
         into: %{},
-        do:
-          {spelling,
-           {target, puts |> Enum.map(&elem(&1, 0)) |> Enum.reject(&(&1 == "type")) |> Enum.sort()}}
+        do: {spelling, {target, forced!(spelling, rewrites)}}
+  end
+
+  defp forced!(spelling, rewrites) do
+    case for {:refused, node} <- rewrites, do: Macro.to_string(node) do
+      [] ->
+        for({key, _} when key != "type" <- rewrites, do: key) |> Enum.uniq() |> Enum.sort()
+
+      refused ->
+        raise ArgumentError,
+              "the #{spelling} alias rewrites the block with #{Enum.join(refused, ", ")}: " <>
+                "the census reads a forced field only off Map.put/3 with a literal key " <>
+                "or Map.merge/2 with a literal map over the block"
+    end
   end
 
   defp clauses(ast) do
@@ -122,14 +139,34 @@ defmodule Barkpark.PortableDoc.ComposeCensus do
     end
   end
 
-  defp map_put({{:., _, [{:__aliases__, _, [:Map]}, :put]}, _, args}) do
+  # Each `{key, value}` the node forces over the block, or `{:refused, node}`.
+  # A pipe drops the block from args: `Map.put/3` ends `key, value`, and
+  # `Map.merge/2` ends with the map that wins.
+  defp rewrite({{:., _, [{:__aliases__, _, [:Map]}, :put]}, _, args} = node) do
     case Enum.take(args, -2) do
       [key, value] when is_binary(key) -> [{key, value}]
-      _ -> nil
+      _ -> [{:refused, node}]
     end
   end
 
-  defp map_put(_node), do: nil
+  defp rewrite({{:., _, [{:__aliases__, _, [:Map]}, :merge]}, _, args} = node)
+       when length(args) in [1, 2] do
+    case List.last(args) do
+      {:%{}, _, pairs} when is_list(pairs) ->
+        if Enum.all?(pairs, &match?({key, _} when is_binary(key), &1)),
+          do: pairs,
+          else: [{:refused, node}]
+
+      _ ->
+        [{:refused, node}]
+    end
+  end
+
+  defp rewrite({{:., _, [{:__aliases__, _, [:Map]}, fun]}, _, _} = node)
+       when fun in [:merge, :put_new],
+       do: [{:refused, node}]
+
+  defp rewrite(_node), do: nil
 
   defp list_attributes(ast) do
     {_, acc} =

@@ -947,7 +947,7 @@ select_reader() {
   if [ -n "${CP_HOST:-}" ] && [ -n "${DEPLOY_SSH_KEY:-}" ]; then
     install -m 600 /dev/null "$WORK/key" 2>/dev/null || { warn "CONFIG: could not stage the deploy key"; return 3; }
     printf '%s\n' "$DEPLOY_SSH_KEY" > "$WORK/key"
-    SSH="ssh -i $WORK/key -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=$WORK/known -o ConnectTimeout=20"
+    SSH="ssh -i $WORK/key -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$REPO_ROOT/deploy/known_hosts -o ConnectTimeout=20"
     READER="ssh"
     return 0
   fi

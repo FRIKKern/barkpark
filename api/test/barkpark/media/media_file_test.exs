@@ -137,10 +137,13 @@ defmodule Barkpark.Media.Storage.MediaFileTest do
   # ---------------------------------------------------------------------------
 
   describe "changeset/2 — dangerous MIME neutralization" do
-    test "an svg upload is downgraded to application/octet-stream at write" do
+    test "an svg upload keeps image/svg+xml at write; the serve edge collapses it" do
+      # task-19d58b8926a7e8eb: an SVG's asset needs its type. Safety moved
+      # wholly to the serve edges (serve_content_type/1, the SVG CSP route).
       cs = MediaFile.changeset(%MediaFile{}, valid_attrs(%{mime_type: "image/svg+xml"}))
       assert cs.valid?
-      assert Ecto.Changeset.get_change(cs, :mime_type) == "application/octet-stream"
+      assert Ecto.Changeset.get_change(cs, :mime_type) == "image/svg+xml"
+      assert MediaFile.serve_content_type("image/svg+xml") == "application/octet-stream"
     end
 
     test "html / xml / javascript client types are all neutralized" do

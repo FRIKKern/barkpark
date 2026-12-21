@@ -141,17 +141,57 @@ defmodule BarkparkWeb.LoginReturnToTicketTest do
     assert redirected_to(later) == "/studio"
   end
 
-  test "SessionIssuer is the sole writer of user_session and forgets the stored path" do
-    minting =
-      Path.wildcard("lib/**/*.ex")
-      |> Enum.filter(
-        &(File.read!(&1) =~
-            ~r/\bput_session\(\s*(?:\w+\s*,\s*)?(?:"user_session"|:user_session)\s*,/)
-      )
+  test "a pasted API token after /login?return_to= spends the path" do
+    signed_in =
+      login_page(@panel)
+      |> recycle_scoped()
+      |> post("/login", %{"token" => @admin_token, "return_to" => @panel})
 
-    assert [issuer] = minting
-    assert issuer == "lib/barkpark_web/session_issuer.ex"
-    assert File.read!(issuer) =~ "LoginReturn.forget("
+    assert redirected_to(signed_in) == @panel
+    assert is_binary(get_session(signed_in, "api_token_session"))
+    refute get_session(signed_in, LoginReturn.session_key())
+
+    later = then_get(signed_in, "/login/ticket/#{ticket!("paste@return.example")}")
+    assert redirected_to(later) == "/studio"
+  end
+
+  test "a token-shaped ticket after /login?return_to= lands on that page and spends the path" do
+    {:ok, token_ticket} = Auth.mint_login_ticket(@admin_token)
+
+    conn = login_page(@panel) |> then_get("/login/ticket/#{token_ticket}")
+
+    assert redirected_to(conn) == @panel
+    assert is_binary(get_session(conn, "api_token_session"))
+    refute get_session(conn, "user_session")
+    refute get_session(conn, LoginReturn.session_key())
+
+    later = then_get(conn, "/login/ticket/#{ticket!("token-ticket@return.example")}")
+    assert redirected_to(later) == "/studio"
+  end
+
+  # Each sign-in credential written to the session (an account session or a
+  # token session) is one mint, and each mint must forget the stored path.
+  # Counting per file means one forget cannot cover a second mint beside it.
+  @session_mint ~r/\bput_session\(\s*(?:\w+\s*,\s*)?(?:"(?:user|api_token)_session"|:(?:user|api_token)_session)\s*,/
+  @forget ~r/\bLoginReturn\.forget\(/
+
+  test "every session mint forgets the stored path" do
+    counts =
+      for path <- Path.wildcard("lib/**/*.ex"),
+          source = File.read!(path),
+          (mints = length(Regex.scan(@session_mint, source))) > 0,
+          into: %{},
+          do: {path, {mints, length(Regex.scan(@forget, source))}}
+
+    assert counts |> Map.keys() |> Enum.sort() == [
+             "lib/barkpark_web/controllers/session_controller.ex",
+             "lib/barkpark_web/session_issuer.ex"
+           ]
+
+    for {path, {mints, forgets}} <- counts do
+      assert forgets == mints,
+             "#{path}: #{mints} session mint(s) but #{forgets} LoginReturn.forget call(s)"
+    end
   end
 
   test "a used ticket sends the browser back to /login with the path kept" do

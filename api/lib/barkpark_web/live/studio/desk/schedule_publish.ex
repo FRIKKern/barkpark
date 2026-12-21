@@ -30,6 +30,7 @@ defmodule BarkparkWeb.Studio.Desk.SchedulePublish do
   alias Barkpark.Content.ScheduledPublishes
   alias BarkparkWeb.ScopeHelpers
   alias BarkparkWeb.Studio.Caps
+  alias BarkparkWeb.Studio.PublishReview
   alias BarkparkWeb.Studio.Desk.DocDialog
 
   @tzdb Tz.TimeZoneDatabase
@@ -115,16 +116,28 @@ defmodule BarkparkWeb.Studio.Desk.SchedulePublish do
 
   def handle_event("desk-schedule-close", _params, socket), do: {:noreply, close(socket)}
 
-  def handle_event("desk-schedule-publish", params, socket) do
-    with %{key: {dataset, type, id, _draft?}} <- socket.assigns[:desk_schedule],
-         {:ok, at} <- parse(params["at"], zone(socket.assigns)),
-         {:ok, row} <-
-           ScheduledPublishes.schedule(type, id, dataset, at, ScopeHelpers.scope_opts(socket)) do
-      {:noreply, update_state(socket, row: row, open: false, error: nil)}
-    else
-      {:error, reason} -> {:noreply, update_state(socket, error: refusal(reason))}
-      _ -> {:noreply, socket}
-    end
+  def handle_event("desk-schedule-publish" = event, params, socket) do
+    review = socket.assigns[:publish_review]
+
+    PublishReview.press(params, socket, event, fn socket ->
+      case socket.assigns[:confirming_publish] do
+        nil ->
+          with %{open: true, key: {_, type, id, _}} <- socket.assigns[:desk_schedule],
+               {:ok, instant} <- parse(params["at"], zone(socket.assigns)),
+               :ok <- future(instant) do
+            PublishReview.ask(close(socket), event, type, [id], nil, %{
+              at: params["at"],
+              instant: instant
+            })
+          else
+            {:error, reason} -> {:noreply, update_state(socket, error: refusal(reason))}
+            _ -> {:noreply, socket}
+          end
+
+        _ ->
+          confirm(socket, review)
+      end
+    end)
   end
 
   def handle_event("desk-schedule-cancel", _params, socket) do
@@ -147,6 +160,23 @@ defmodule BarkparkWeb.Studio.Desk.SchedulePublish do
   end
 
   def handle_event(_event, _params, socket), do: {:noreply, socket}
+
+  defp future(at) do
+    if DateTime.compare(at, DateTime.utc_now()) == :gt,
+      do: :ok,
+      else: {:error, {:schedule_invalid, :past}}
+  end
+
+  defp confirm(socket, %{context: %{instant: at}, reviews: [%{type: type, id: id}]}) do
+    with %{key: {dataset, ^type, ^id, _}} <- socket.assigns[:desk_schedule],
+         opts = PublishReview.opts(socket, id, ScopeHelpers.scope_opts(socket)),
+         {:ok, row} <- ScheduledPublishes.schedule(type, id, dataset, at, opts) do
+      {:noreply, update_state(socket, row: row, open: false, error: nil)}
+    else
+      {:error, reason} -> {:noreply, update_state(socket, open: true, error: refusal(reason))}
+      _ -> {:noreply, socket}
+    end
+  end
 
   defp update_state(socket, changes) do
     state = socket.assigns[:desk_schedule] || %{key: nil, row: nil, open: false, error: nil}
@@ -171,6 +201,9 @@ defmodule BarkparkWeb.Studio.Desk.SchedulePublish do
   end
 
   defp parse(_value, _zone), do: {:error, :bad_time}
+
+  defp refusal(:publish_review_stale),
+    do: gettext("The document changed. Review it again before scheduling.")
 
   defp refusal(:bad_time), do: gettext("Pick a date and a time.")
   defp refusal({:schedule_invalid, _}), do: gettext("Pick a time in the future.")

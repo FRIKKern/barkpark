@@ -34,7 +34,13 @@ defmodule BarkparkWeb.MutateSanityAliasTest do
         scope
       )
 
-    {:ok, slug: ws.slug, ws_id: ws.id, scope: scope, writer: token!(ws.id, ["read", "write"])}
+    # The Sanity route writes the published id, so the writer holds `publish`
+    # (gh-36046); a `write`-only token is draft-only.
+    {:ok,
+     slug: ws.slug,
+     ws_id: ws.id,
+     scope: scope,
+     writer: token!(ws.id, ["read", "write", "publish"])}
   end
 
   defp token!(ws_id, perms, role \\ nil) do
@@ -256,7 +262,10 @@ defmodule BarkparkWeb.MutateSanityAliasTest do
       attrs = Map.put(note(id), field, value)
       assert post_m(slug, writer, "1", [%{"create" => attrs}]).status == 200
 
-      publish = %{"publish" => %{"id" => id, "type" => "note"}}
+      publish = %{
+        "publish" =>
+          BarkparkWeb.PublishReviewTestHelpers.approve_token(writer, @dataset, id, "note")
+      }
 
       assert %{"code" => "validation_failed", "details" => %{^field => [^message]}} =
                json_response(post_m(slug, writer, "1", [publish]), 422)["error"]
@@ -320,10 +329,22 @@ defmodule BarkparkWeb.MutateSanityAliasTest do
     id = "invalid-batch-publish"
     earlier_id = "valid-batch-publish"
 
+    attrs = Map.put(note(id), "website", "/about")
+    path = "/w/#{slug}/p/default/v1/data/mutate/#{@dataset}"
+    conn = scoped_conn() |> put_req_header("authorization", "Bearer " <> writer)
+
+    approved =
+      BarkparkWeb.PublishReviewTestHelpers.approve(
+        conn,
+        path,
+        %{"id" => id, "type" => "note"},
+        attrs
+      )
+
     mutations = [
       %{"createOrReplace" => note(earlier_id), "publish" => true},
-      %{"create" => Map.put(note(id), "website", "/about")},
-      %{"publish" => %{"id" => id, "type" => "note"}}
+      %{"create" => attrs},
+      %{"publish" => approved}
     ]
 
     assert %{"code" => "validation_failed", "details" => %{"website" => ["Not a valid URL"]}} =

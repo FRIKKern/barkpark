@@ -71,11 +71,12 @@ defmodule BarkparkWeb.Contract.ExpandTest do
   end
 
   test "GET /v1/data/doc/:ds/:type/:id?expand=true expands refs on single doc", %{conn: conn} do
-    %{"result" => post} =
+    %{"result" => post, "syncTags" => tags} =
       conn
       |> get("/v1/data/doc/ctest/post/ct-p1?expand=true")
       |> json_response(200)
 
+    assert tags == ["bp:ds:ctest:doc:ct-p1", "bp:ds:ctest:doc:ct-a1"]
     assert is_map(post["author"])
     assert post["author"]["title"] == "Jane"
   end

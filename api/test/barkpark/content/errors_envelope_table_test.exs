@@ -137,9 +137,17 @@ defmodule Barkpark.Content.ErrorsEnvelopeTableTest do
        "batch_too_large", 422, [:details]},
       {"forbidden_origin", {:error, :forbidden_origin}, "cors_forbidden", 403, []},
       {"csrf_required", {:error, :csrf_required}, "csrf_required", 403, []},
+      {"publish_approval_required", {:error, :publish_approval_required},
+       "publish_approval_required", 428, []},
+      {"publish_review_stale", {:error, :publish_review_stale}, "publish_review_stale", 409, []},
       {"rev_mismatch", {:error, :rev_mismatch}, "rev_mismatch", 409, []},
       {"rev_mismatch/expected-actual", {:error, {:rev_mismatch, %{expected: "a", actual: "b"}}},
        "precondition_failed", 412, [:details]},
+      {"field_conflict",
+       {:error,
+        {:field_conflict, %{fields: ["title"], expected: "a", actual: "b", id: "d", index: 0}}},
+       "field_conflict", 422, [:details]},
+      {"invalid_contract", {:error, :invalid_contract}, "invalid_contract", 400, []},
       {"malformed", {:error, :malformed}, "malformed", 400, []},
       # [mutation-shape-422] The catch-all's NARROWER sibling: a known {id,type}
       # mutate verb sent without one of the two keys. It leaves the 400 above

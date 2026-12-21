@@ -1,5 +1,4 @@
 // design/emit/graph.mjs — the bp-graph.js Canvas palette block.
-// Part of design/emit.mjs, the W1.2 emitter, moved here with no change in behaviour.
 // design/emit.mjs imports this module and re-exports its public names.
 
 import { loadThemes, tokens } from "./source.mjs";

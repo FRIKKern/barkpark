@@ -33,20 +33,6 @@ defmodule Barkpark.PortableDoc.Render.PdGoldenParityTest do
   # ── scope: exactly the in-scope census ───────────────────────────────────────
 
   test "the array holds exactly the in-scope census" do
-    # scaffy:add-block-type Diff MARK:parity-count-test-diff
-    # scaffy:add-block-type Filetree MARK:parity-count-test-filetree
-    # scaffy:add-block-type Blockquote MARK:parity-count-test-blockquote
-    # scaffy:add-block-type Toc MARK:parity-count-test-toc
-    # scaffy:add-block-type Steps MARK:parity-count-test-steps
-    # scaffy:add-block-type Footnote MARK:parity-count-test-footnote
-    # scaffy:add-block-type Expandable MARK:parity-count-test-expandable
-    # scaffy:add-block-type BarChart MARK:parity-count-test-bar-chart
-    # scaffy:add-block-type Equation MARK:parity-count-test-equation
-    # scaffy:add-block-type CriteriaProgress MARK:parity-count-test-criteria-progress
-    # scaffy:add-block-type Video MARK:parity-count-test-video
-    # scaffy:add-block-type ApiEndpoint MARK:parity-count-test-api-endpoint
-    # scaffy:add-block-type CodeTabs MARK:parity-count-test-code-tabs
-    # scaffy:add-block-type Tabs MARK:parity-count-test-tabs
     # jdf-bl-historiene-renderer-reconciliation: +duel +lineage
     # docgates-s27: +pre-gate-badge (#17199's compose.ex clause, goldenless until now)
     # task-7375ba22758155fa: +14 schema field blocks (65 -> 79)

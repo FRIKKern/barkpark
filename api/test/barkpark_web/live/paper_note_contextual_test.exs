@@ -38,7 +38,7 @@ defmodule BarkparkWeb.PaperNoteContextualTest do
         token,
         "Note contextual",
         @dataset,
-        ["read", "write"],
+        ~w(read write publish),
         Barkpark.TenancyFixtures.default_workspace_id!()
       )
 

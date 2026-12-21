@@ -108,7 +108,7 @@ defmodule BarkparkWeb.BulldocsContextualHistoryHostTest do
                raw,
                "Public history",
                @dataset,
-               ["read", "write"],
+               ["read", "write", "publish"],
                Barkpark.TenancyFixtures.default_workspace_id!()
              )
 

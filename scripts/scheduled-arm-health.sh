@@ -144,6 +144,8 @@
 #   cron-derived allowed silence) · --slack-hours N (default 48) · --strict-never-ran
 #   --repo owner/name (default: read from .github/required-checks.json)
 #   --now ISO8601 (default: now — pinned by the self-test so it cannot rot)
+#   --default-branch NAME (default: the repo's, read live; `main` offline) — the
+#   only branch whose push runs count as the arm a cron is compared against
 #
 # OFFLINE FIXTURES. --runs-dir DIR reads DIR/<basename>.schedule.json and
 # DIR/<basename>.all.json, each the raw `actions/workflows/<file>/runs` payload
@@ -186,8 +188,9 @@
 # does not). So a skipped job whose `if:` is a failure()/cancelled() reporter,
 # or is confined to pull_request (contains `github.event_name ==
 # 'pull_request'` and no `||`), is EXCUSED and named as such; every other skip
-# still counts. studio-journey-smoke's `deployed` job is gated to
-# workflow_dispatch, so it still counts and that row stays VACUOUS. The `if:`
+# still counts. studio-journey-smoke's `deployed` job was gated to
+# workflow_dispatch, so it counted and that row stayed VACUOUS until the job
+# left the file on 2026-12-12 (#36526; see the header of that workflow). The `if:`
 # is read from the workflow file with python3+PyYAML (preinstalled on
 # ubuntu-latest); when that read is unavailable NOTHING is excused and the
 # line says so — the old, stricter verdict, never a quieter one.
@@ -229,6 +232,46 @@
 #   the row uses the --stale-days floor and SAYS so — the old, stricter verdict,
 #   never a quieter one.
 #
+# ─────────────────────────────────────────────────────────────────────────────
+#  A JOB THE TREE NO LONGER HAS IS JUDGED BY THE FILE THAT RAN IT
+#  (#36526, measured 2026-12-12)
+# ─────────────────────────────────────────────────────────────────────────────
+# Run 48907129647 (2026-12-12) red stale-verdict-watch.yml VACUOUS CRON: its
+# newest scheduled success, run 48535455424 (2026-12-10, head c2de443c0),
+# skipped "Stale verdict harness". That job's gate at c2de443c0 was
+# `if: github.event_name == 'pull_request'`, an excused shape. But cc24e068c
+# (2026-12-11) deleted the job with the workflow's pull_request arm, and the
+# gates were read from TODAY's file, where the job does not exist, so the skip
+# had no `if:` to excuse it. The verdict was about a job the cron no longer
+# declares, read through a file that never ran.
+# So: a skipped job the tree still declares is judged by the tree's `if:`, as
+# before. A skipped job the tree does NOT declare is judged by the `if:` in the
+# workflow file at the run's own head_sha (one contents read, only for such
+# rows; offline DIR/workflow.<sha>.<basename>). The line names the sha it read.
+# When that file cannot be read, or does not declare the job either (a matrix
+# leg's rendered name, say), the skip COUNTS and the line says so. A rename
+# does not slip through: the old name is judged by its old gate, so a
+# workflow_dispatch-only job renamed is still VACUOUS until a cron runs the
+# new file.
+#
+# ─────────────────────────────────────────────────────────────────────────────
+#  A MANUAL RUN IS NOT AN ARM (measured 2026-12-14)
+# ─────────────────────────────────────────────────────────────────────────────
+# Run 49352586779 (2026-12-14) red codebase-intel.yml VACUOUS CRON. The cron
+# executed "Drift guard (weekly)" and skipped "Calibrate scoring (release
+# cadence)", which is gated to release + manual and NEVER runs on schedule. The
+# comparison run, 49299466736, was a workflow_dispatch with job=both on the
+# branch rydding/ryddetog-18, started by hand to prove a PR. drift-guard runs
+# only on schedule or by hand, so the cron is its ONLY regular arm; a one-off a
+# person starts buys no recurring coverage, and "the push arm already runs it"
+# was false.
+# So the comparison run is the newest success on a REGULAR arm only: push on
+# the default branch (--default-branch, else read from the repo; offline
+# `main`), pull_request, or release. workflow_dispatch, a push on any other
+# branch, and every other event are not arms. Where no such run exists the row
+# takes the stated "no non-schedule success exists ... only arm" exemption,
+# never a red.
+#
 # EXIT: 0 no red · 1 at least one red · 2 cannot measure.
 #
 # bash 3.2 compatible (macOS system bash): no associative arrays, no mapfile.
@@ -246,6 +289,9 @@ RUNS_DIR=""
 ONLY=""
 REPO_OVERRIDE=""
 NOW_ISO=""
+DEFAULT_BRANCH=""
+# The events that are a RECURRING arm. See "A MANUAL RUN IS NOT AN ARM".
+REGULAR_EVENTS="push pull_request release"
 SELF="${SAH_SELF:-scheduled-arm-health.yml}"
 
 while [ $# -gt 0 ]; do
@@ -258,6 +304,7 @@ while [ $# -gt 0 ]; do
     --workflow) ONLY="${2:-}"; shift 2 ;;
     --repo) REPO_OVERRIDE="${2:-}"; shift 2 ;;
     --now) NOW_ISO="${2:-}"; shift 2 ;;
+    --default-branch) DEFAULT_BRANCH="${2:-}"; shift 2 ;;
     -h|--help) sed -n '2,80p' "${BASH_SOURCE[0]}"; exit 0 ;;
     *) echo "scheduled-arm-health: REFUSING — unknown argument '$1'" >&2; exit 2 ;;
   esac
@@ -267,6 +314,8 @@ case "$STALE_DAYS$SLACK_HOURS$MIN_RUNS" in *[!0-9]*|'') echo "scheduled-arm-heal
 [ -d "$WORKFLOWS_DIR" ] || { echo "scheduled-arm-health: REFUSING — no .github/workflows/ under $ROOT" >&2; exit 2; }
 command -v jq >/dev/null 2>&1 || { echo "scheduled-arm-health: REFUSING — jq is not on PATH" >&2; exit 2; }
 [ -n "$NOW_ISO" ] || NOW_ISO="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+SAH_TMP="$(mktemp -d "${TMPDIR:-/tmp}/sah.XXXXXX")" || { echo "scheduled-arm-health: REFUSING — cannot make a scratch directory" >&2; exit 2; }
+trap 'rm -rf "$SAH_TMP"' EXIT
 
 # ISO8601 (Z) -> epoch seconds, on both GNU and BSD date. Prints nothing when it
 # cannot parse, and every caller treats an empty answer as "cannot measure age"
@@ -286,6 +335,17 @@ REPO="$REPO_OVERRIDE"
 if [ -z "$REPO" ] && [ -z "$RUNS_DIR" ]; then
   REPO="$(jq -r '.repo // empty' "$ROOT/.github/required-checks.json" 2>/dev/null)"
   [ -n "$REPO" ] || { echo "scheduled-arm-health: REFUSING — no repo in .github/required-checks.json and no --repo" >&2; exit 2; }
+fi
+
+# The branch a `push` must be on to count as an arm. Unreadable is exit 2: a
+# guess could pick the wrong branch and either red or excuse every row.
+if [ -z "$DEFAULT_BRANCH" ]; then
+  if [ -n "$RUNS_DIR" ]; then
+    DEFAULT_BRANCH=main
+  else
+    DEFAULT_BRANCH="$(gh api "repos/$REPO" --jq '.default_branch' 2>/dev/null)" || DEFAULT_BRANCH=""
+    [ -n "$DEFAULT_BRANCH" ] || { echo "scheduled-arm-health: REFUSING — cannot read the default branch of $REPO (pass --default-branch)" >&2; exit 2; }
+  fi
 fi
 
 # Fetch one workflow's runs for one event scope (and, for `all`, one page).
@@ -346,6 +406,21 @@ newest_success_id() {
     | sed 's/^null$//'
 }
 
+# Newest success on a REGULAR arm: an event in $REGULAR_EVENTS, and a `push`
+# only on $DEFAULT_BRANCH. A workflow_dispatch is a one-off a person starts and
+# buys no recurring coverage; see "A MANUAL RUN IS NOT AN ARM". Prints nothing
+# when there is none.
+newest_regular_success_id() {
+  jq -r --arg evs "$REGULAR_EVENTS" --arg db "$DEFAULT_BRANCH" '
+    ($evs | split(" ")) as $regular
+    | [ (.workflow_runs // [])[]
+        | select(.conclusion == "success")
+        | select((.event // "") as $e | $regular | index($e) != null)
+        | select((.event // "") != "push" or (.head_branch // "") == $db) ]
+    | sort_by(.run_started_at // .created_at) | last | (.id // "") | tostring' \
+    | sed 's/^null$//'
+}
+
 # total_count <TAB> received <TAB> completed <TAB> success <TAB> failure <TAB> newest-success-iso
 # A row with no `status` (an older fixture) counts as completed.
 summarise() {
@@ -379,6 +454,29 @@ for key, job in jobs.items():
     cond = str(job.get("if", "")).replace("\t", " ").replace("\n", " ")
     print(name + "\t" + cond)
 PY
+}
+
+# has_job <gates> <name> — true when a job_gates listing declares <name>.
+# gate_of <gates> <name> — that job's `if:` (empty when it has none).
+has_job() { printf '%s\n' "$1" | awk -F'\t' -v n="$2" '$1 == n { f = 1 } END { exit !f }'; }
+gate_of() { printf '%s\n' "$1" | awk -F'\t' -v n="$2" '$1 == n { sub(/^[^\t]*\t/, ""); print; exit }'; }
+
+# workflow_at <basename> <sha> <out-file> — the workflow file as it stood at
+# <sha>, the commit a run executed. Offline: DIR/workflow.<sha>.<basename>.
+# Fails (and writes nothing usable) when it cannot be read; the caller then
+# counts the skip, the stricter verdict.
+workflow_at() {
+  local base="$1" sha="$2" out="$3"
+  rm -f "$out"
+  [ -n "$sha" ] || return 1
+  if [ -n "$RUNS_DIR" ]; then
+    [ -f "$RUNS_DIR/workflow.$sha.$base" ] || return 1
+    cp "$RUNS_DIR/workflow.$sha.$base" "$out"
+  else
+    gh api -H 'Accept: application/vnd.github.raw' \
+      "repos/$REPO/contents/.github/workflows/$base?ref=$sha" > "$out" 2>/dev/null || return 1
+  fi
+  [ -s "$out" ]
 }
 
 # excused_skip <if-expression> — true when a skip under this `if:` is one the
@@ -522,6 +620,37 @@ if [ "$CRONNED" -eq 0 ]; then
   say "REFUSING — nothing to measure. A report over an empty roster is not a clean report."
   exit 2
 fi
+say ""
+
+# ── ONE PART PER CRON'D FILE (PR F, the advisory fold) ─────────────────────────
+# Every verdict above is scored PER FILE over the UNION of that file's crons.
+# lane-gates.yml hosts five parts (Compose, Go, Doc, deploy, pipefail); a
+# daily deploy cron in it would keep the file "fresh" while a dead weekly
+# pipefail cron went unseen, and "never succeeded" would mix two parts. So the
+# fold put each cron in its own cron-only file, and this reader REFUSES the two
+# shapes that would make a per-file gap stop being a per-part gap:
+#   * a cron in a multi-part host (FOLD_HOSTS), and
+#   * a second, different cron in a part's own cron file (FOLD_PART_FILES).
+# A refusal is exit 2 (cannot measure), never a quiet union.
+FOLD_HOSTS="${SAH_FOLD_HOSTS:-lane-gates.yml}"
+FOLD_PART_FILES="${SAH_FOLD_PART_FILES:-deploy-harnesses.yml pipefail-sigpipe-scan.yml}"
+for h in $FOLD_HOSTS; do
+  if [ -f "$WORKFLOWS_DIR/$h" ] && [ -n "$(cron_exprs "$WORKFLOWS_DIR/$h")" ]; then
+    say "CANNOT MEASURE PER PART  $h declares a cron but hosts several parts; its gap would be"
+    say "                scored over the union of parts. Put the cron in a cron-only file per part."
+    exit 2
+  fi
+done
+for pf in $FOLD_PART_FILES; do
+  [ -f "$WORKFLOWS_DIR/$pf" ] || continue
+  n_cron="$(cron_exprs "$WORKFLOWS_DIR/$pf" | sort -u | grep -c . || true)"
+  if [ "$n_cron" -gt 1 ]; then
+    say "CANNOT MEASURE PER PART  $pf is one part's cron-only file and declares $n_cron different crons;"
+    say "                a dead one would hide behind the other's fires."
+    exit 2
+  fi
+  say "per part        $pf: one part, ${n_cron} cron — its gap below is that part's gap"
+done
 say ""
 
 REDS=0
@@ -680,12 +809,13 @@ EOF
       continue
     fi
 
-    o_win_id="$(printf '%s' "$allev" | newest_success_id schedule)"
+    o_win_id="$(printf '%s' "$allev" | newest_regular_success_id)"
     if [ -z "$o_win_id" ]; then
       OK_N=$((OK_N + 1))
       say "ok              $base — $window; newest scheduled success $s_last (${age_days}d; allowed $(dur "$allowed_s"): $allowed_how)."
       say "                job read: run $s_win_id executed $s_exec_n job(s); no non-schedule success exists to"
       say "                compare against, so the cron is this workflow's only arm and cannot be redundant."
+      say "                (arms counted: ${REGULAR_EVENTS// /, }; push only on $DEFAULT_BRANCH; a manual dispatch is not an arm)"
       continue
     fi
     o_jobs="$(fetch_jobs "$o_win_id")"
@@ -716,14 +846,41 @@ EOF
         gate_note="(job if: read unavailable — every skip counted)"
       fi
     fi
+    # The run's own workflow file, read at most once per row and only for a
+    # skipped job the tree no longer declares. See "A JOB THE TREE NO LONGER
+    # HAS" in the header.
+    then_state=""
+    then_gates=""
+    s_win_sha=""
     while IFS= read -r j; do
       [ -n "$j" ] || continue
-      cond="$(printf '%s\n' "$gates" | awk -F'\t' -v n="$j" '$1 == n { sub(/^[^\t]*\t/, ""); print; exit }')"
-      if [ -n "$gates" ] && [ -n "$cond" ] && excused_skip "$cond"; then
-        s_excused="$s_excused$j
+      cond=""
+      src=""
+      if [ -n "$gates" ]; then
+        if has_job "$gates" "$j"; then
+          cond="$(gate_of "$gates" "$j")"
+        else
+          if [ -z "$then_state" ]; then
+            s_win_sha="$(printf '%s' "$sched" | jq -r --arg id "$s_win_id" '[(.workflow_runs // [])[] | select((.id | tostring) == $id)][0].head_sha // ""')"
+            then_state=unreadable
+            if workflow_at "$base" "$s_win_sha" "$SAH_TMP/then.yml"; then
+              then_gates="$(job_gates "$SAH_TMP/then.yml")"
+              [ "$then_gates" = UNAVAILABLE ] || then_state=read
+            fi
+          fi
+          if [ "$then_state" = read ] && has_job "$then_gates" "$j"; then
+            cond="$(gate_of "$then_gates" "$j")"
+            src=" [not in the tree; gate read at ${s_win_sha:0:9}]"
+          else
+            src=" [not in the tree, and the file at ${s_win_sha:-<no head_sha>} could not be read — counted]"
+          fi
+        fi
+      fi
+      if [ -n "$cond" ] && excused_skip "$cond"; then
+        s_excused="$s_excused$j$src
 "
       else
-        s_skipped="$s_skipped$j
+        s_skipped="$s_skipped$j$src
 "
       fi
     done <<EOF

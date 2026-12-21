@@ -131,7 +131,7 @@ func warmPoolFail(out *writer, err error) int {
 		case "forbidden":
 			return useError(out, "auth",
 				"you are signed in, but this account is not a platform operator — the warm-pool read is gated on the control plane's "+
-					"PLATFORM_ADMIN_EMAILS allowlist (re-running `bp login` will not change this)",
+					"PLATFORM_ADMIN_USER_IDS allowlist (re-running `bp login` will not change this)",
 				exitAuth)
 		}
 	}
@@ -147,7 +147,7 @@ USAGE
 
 WHAT IT DOES
   Reads the control plane's warm-pool status on YOUR bp-login session. It is
-  PLATFORM-OPERATOR gated (the PLATFORM_ADMIN_EMAILS allowlist). It shows:
+  PLATFORM-OPERATOR gated (the PLATFORM_ADMIN_USER_IDS allowlist). It shows:
 
     ready          warm servers in the claim store (ready + refreshing)
     worker target  the WARM_POOL_SIZE the provisioner worker reported on its

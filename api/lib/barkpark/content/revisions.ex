@@ -89,7 +89,7 @@ defmodule Barkpark.Content.Revisions do
   import Barkpark.Content.WriteScope, only: [scope_to_dataset: 3]
 
   import Barkpark.Content.Scope,
-    only: [scope_to_workspace_or_global: 3, maybe_scope_to_grants: 2]
+    only: [scope_to_workspace: 3, scope_to_workspace_or_global: 3, maybe_scope_to_grants: 2]
 
   @doc """
   List revisions for a document, newest first.
@@ -135,6 +135,75 @@ defmodule Barkpark.Content.Revisions do
     end
   end
 
+  @uuid_text ~r/\A[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\z/i
+
+  @doc """
+  The document's revisions AFTER the one that captured `rev`, oldest first —
+  the per-paper history pull of offline sync (barkpark#36447, barkdown#7).
+
+  Same row scope as `list_revisions/4` (owner check, dataset, workspace or
+  global, grants), and the same total order `{inserted_at, id}`. `rev` is a
+  revision id (exact; how a page continues) or a `_rev` hash. A hash anchors
+  on the OLDEST revision that captured it, skipping BPML push rows as
+  `get_revision_by_rev/3` does: a delete, publish or discard snapshot repeats
+  the document's last `_rev`, and a client holding that `_rev` has not seen it.
+
+    * `{:error, :not_found}` — no revision of this document is visible here:
+      an unknown id, another tenant's, out of grant or another owner's row.
+    * `{:error, :rev_not_found}` — the document is visible but `rev` is not in
+      its history.
+    * `{:ok, revisions}` — at most `opts[:limit]` (default 50).
+  """
+  def revisions_since(doc_id, type, dataset, rev, opts \\ []) when is_binary(rev) do
+    base =
+      Revision
+      |> where([r], r.doc_id == ^Content.published_id(doc_id) and r.type == ^type)
+      |> scope_to_dataset(dataset, opts)
+      # global-read: same clauses as list_revisions/4; a since-rev window on the same listing
+      |> scope_to_workspace_or_global(
+        Keyword.get(opts, :workspace_id),
+        Keyword.get(opts, :project_id)
+      )
+      |> maybe_scope_to_grants(opts)
+
+    # Only the canonical 36-character form names a revision id. `Ecto.UUID.cast/1`
+    # also takes any 16-byte binary as a raw UUID, which would read a
+    # 16-character `_rev` as an id.
+    anchor =
+      case Regex.match?(@uuid_text, rev) and Ecto.UUID.cast(rev) do
+        {:ok, id} ->
+          where(base, [r], r.id == ^id)
+
+        _ ->
+          base
+          |> where([r], r.rev == ^rev)
+          |> where([r], is_nil(r.action) or r.action not in ^PushRevision.actions())
+          |> order_by([r], asc: r.inserted_at, asc: r.id)
+          |> limit(1)
+      end
+
+    if owner_may_read?(doc_id, type, dataset, opts) and Repo.exists?(base) do
+      case Repo.one(anchor) do
+        nil ->
+          {:error, :rev_not_found}
+
+        a ->
+          {:ok,
+           base
+           |> where(
+             [r],
+             r.inserted_at > ^a.inserted_at or
+               (r.inserted_at == ^a.inserted_at and r.id > ^a.id)
+           )
+           |> order_by([r], asc: r.inserted_at, asc: r.id)
+           |> limit(^Keyword.get(opts, :limit, 50))
+           |> Repo.all()}
+      end
+    else
+      {:error, :not_found}
+    end
+  end
+
   @doc """
   Whether any revision of the document, in the same scope as
   `list_revisions/4`, holds `value` at `key` (a field name, or a path into a
@@ -163,7 +232,7 @@ defmodule Barkpark.Content.Revisions do
 
   @doc """
   Each distinct value the document's newest #{@revision_values_max}
-  revisions held at the top-level content field `key`, in the scope of
+  revisions held in the title or top-level content field `key`, in the scope of
   `revision_holds?/6`: a rejoin's rich text is matched by its drawing,
   which SQL cannot compare (task-07fd5760c3512580). Bounded, as it runs on
   a Save (#29392 review).
@@ -179,15 +248,22 @@ defmodule Barkpark.Content.Revisions do
       # global-read: same clauses as revision_holds?/6; the values of one field of one document the caller has open
       |> scope_to_workspace_or_global(workspace_id, project_id)
       |> maybe_scope_to_grants(opts)
-      |> where([r], fragment("(? -> ?) IS NOT NULL", r.content, ^key))
+      |> select_values(key)
       |> order_by([r], desc: r.inserted_at, desc: r.id)
       |> limit(@revision_values_max)
-      |> select([r], fragment("? -> ?", r.content, ^key))
       |> Repo.all()
       |> Enum.uniq()
     else
       []
     end
+  end
+
+  defp select_values(query, "title"), do: select(query, [r], r.title)
+
+  defp select_values(query, key) do
+    query
+    |> where([r], fragment("(? -> ?) IS NOT NULL", r.content, ^key))
+    |> select([r], fragment("? -> ?", r.content, ^key))
   end
 
   defp holds(query, ["title"], value), do: where(query, [r], r.title == ^value)
@@ -458,9 +534,10 @@ defmodule Barkpark.Content.Revisions do
   @doc """
   Restore a document to a specific revision.
 
-  Restore the saved title and content to the `drafts.`-prefixed row. An
-  existing row keeps its current lifecycle. A new row starts with the
-  default draft lifecycle. Publishing remains a separate action.
+  Restore the saved content to the `drafts.`-prefixed row. Papers derive their
+  title from that snapshot, even for an admin restore. An existing row keeps
+  its current lifecycle. A new row starts as a draft. Publishing remains a
+  separate action.
 
   `opts` is forwarded to `Barkpark.Content.upsert_document/4` so callers can
   supply lifecycle-hook context (`:source`, `:user_id`).
@@ -484,6 +561,9 @@ defmodule Barkpark.Content.Revisions do
   """
   def restore_revision(revision_id, type, dataset, opts \\ []) do
     with {:ok, rev} <- restorable(revision_id, type, dataset, opts) do
+      # A writer can project the column into a preview or a seeded title block.
+      rev = Content.Envelope.revision_source(rev, :restore)
+
       attrs = %{
         "doc_id" => Content.draft_id(rev.doc_id),
         "title" => rev.title,
@@ -494,11 +574,37 @@ defmodule Barkpark.Content.Revisions do
       # It puts back what was stored: the link-href fence does not re-check
       # it (`LinkHrefFence`, task-b923a915151d2038 r2).
       opts = Keyword.put(opts, :restore_revision, true)
+      opts = if type == "paper", do: paper_restore_floor(opts, rev, dataset), else: opts
 
       type
       |> Content.upsert_document(attrs, dataset, write_opts(opts))
       |> InsertOnly.conflict_on_duplicate()
     end
+  end
+
+  # The draft may have been discarded or the document deleted. Include
+  # saved revisions as well as the live row so restoring cannot recycle a token.
+  defp paper_restore_floor(opts, rev, dataset) do
+    highest =
+      Revision
+      |> where([r], r.doc_id == ^rev.doc_id and r.type == "paper")
+      |> scope_to_dataset(dataset, opts)
+      # Fail closed: a global (nil-workspace) revision reads only the
+      # global layer, never every tenant's rows.
+      |> scope_to_workspace(rev.workspace_id || :shared_only, rev.project_id)
+      |> select(
+        [r],
+        fragment(
+          "MAX(CASE WHEN (?->>'rev') ~ '^[0-9]+$' THEN (?->>'rev')::numeric END)",
+          r.content,
+          r.content
+        )
+      )
+      |> Repo.one()
+
+    current = current_row(rev.doc_id, "paper", dataset, opts)
+    floor = if highest, do: Decimal.to_integer(highest) + 1, else: 1
+    Keyword.put(opts, :paper_rev_floor, max(floor, Content.Papers.next_rev(current)))
   end
 
   @doc """

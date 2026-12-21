@@ -9,7 +9,7 @@ defmodule Barkpark.Content.Papers.ReaderLaggingStampTest do
   straight to `:ambiguous_source` — HTTP 422 for every reader.
 
   Measured on guerrilla 2026-08-17 (recipe:
-  `tooling/grip/ledger/pe-w2-guerrilla-live-writes-2026-08-17.md`): 119
+  `c318eed604:tooling/grip/ledger/pe-w2-guerrilla-live-writes-2026-08-17.md`): 119
   published papers carry the integer stamp 3 and 59 of them had been answering
   422 to every reader for ~4 weeks. The other 60 served only through the
   `rendered == html` byte-equality short-circuit, so any renderer change would

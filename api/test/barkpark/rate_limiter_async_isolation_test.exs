@@ -37,6 +37,10 @@ defmodule Barkpark.RateLimiterAsyncIsolationTest do
     # A grep over `lib/` for unscoped `check/2` call sites. It never opens a
     # bucket, so it needs no reset and is safe to run concurrently.
     "test/barkpark/rate_limiter_scoped_key_coverage_test.exs",
+    # A grep over `test/` for ingest-secret conns built without `scoped_conn/0`.
+    # It names the sandbox's reset in its docs and scan regex, but it only reads
+    # source text: it never opens a bucket, so it is safe to run concurrently.
+    "test/barkpark_web/plugs/bulldocs_ingest_secret_conn_scope_test.exs",
     "test/support/rate_limiter_sandbox.ex",
     # `scoped_conn/0` and `refute_rate_limited!/1` DESCRIBE the limiter (the
     # bucket-key scope, and the message a throttled auth verdict should raise).

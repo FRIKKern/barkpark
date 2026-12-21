@@ -56,8 +56,8 @@ export default async function FinderLanding() {
 /** The place-directory template demo: an interactive map of listings. */
 async function MapFinderLanding() {
   // `substituted` is true ONLY when a live source was configured and then
-  // replaced by the bundled sample pins — a broken or empty upstream
-  // (task-fe4648fa743ab0a6). It is false out of the box, where the samples ARE
+  // replaced by the bundled sample pins — a broken or empty upstream. It is
+  // false out of the box, where the samples ARE
   // the intended template content and a warning would be noise.
   const resolved = await fetchListingsResult();
   const { listings, substituted, source } = resolved;
@@ -96,8 +96,8 @@ async function MapFinderLanding() {
  * Says out loud that the map is drawing PLACEHOLDER pins, not the operator's
  * dataset. Rendered only for `sample:failed` / `sample:empty` — never for the
  * out-of-the-box `sample:unconfigured` case, where the sample rows are the
- * product. Before this, a deployment with a broken `LISTINGS_TYPE` drew exactly
- * the same map as a working one (task-fe4648fa743ab0a6).
+ * product. Without it, a deployment with a broken `LISTINGS_TYPE` draws exactly
+ * the same map as a working one.
  */
 function SampleListingsNotice({ source }: { source: string }) {
   const why =
@@ -124,7 +124,7 @@ async function GraphFinderLanding() {
   // bp-doc-id HEALTH marker (content-truth): the graph's anchor node id proves
   // the SSR rendered a real corpus. `rootId` prefers the highest-degree real
   // node; fall back to the first real (non-phantom) node id. Empty corpus →
-  // empty marker → the deploy gate fails closed (charter D72 / fail-closed).
+  // empty marker → the deploy gate fails closed.
   const docId = rootId ?? nodes.find((n) => !n.phantom)?.doc_id ?? "";
   // bp-corpus-status HEALTH marker (cause-truth): emitted ONLY when the marker
   // above is empty, naming the upstream condition that emptied it (`graph 403:

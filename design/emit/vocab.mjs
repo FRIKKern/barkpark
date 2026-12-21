@@ -1,5 +1,4 @@
 // design/emit/vocab.mjs — shared vocabulary, the chrome type ladder, the terminal collapse rule, color helpers, CSS var fragments.
-// Part of design/emit.mjs, the W1.2 emitter, moved here with no change in behaviour.
 // design/emit.mjs imports this module and re-exports its public names.
 
 import { tokens } from "./source.mjs";
@@ -13,11 +12,8 @@ export const BASE_ROLES = [
 export const STATUS_ROLES = ["ok", "warn", "danger", "info"];
 export const LIFE_ORDER = [
   "in_progress", "blocked", "done", "closed", "cancelled", "ready", "open",
-  // The pre-open thought states (task-lifecycle-visibility epic): a candidate
-  // the strategizer just named (considering ◌) → under investigation
-  // (researching ◎) → open (ready). Appended so the canonical emission order the
-  // whole generated chain reads (Go board/semrole, Studio TokensGen, paper-surface
-  // .bp-lg--, root --life-*) extends without renumbering the shipped states.
+  // The pre-open thought states (considering ◌, researching ◎) come last so the
+  // emission order every generated surface reads extends without renumbering.
   "considering", "researching",
 ];
 // Cloud INSTANCE lifecycle emission order (matches tokens.instanceLifecycle).
@@ -31,31 +27,14 @@ export const PROVIDERS = ["hetzner", "azure"];
 export const INST_ROLE_CSS = { ok: "--ok", warn: "--warn", danger: "--danger", info: "--info", "": "--muted-text" };
 export const instRoleChannels = (role) =>
   role === "" ? tokens.color["muted-text"] : tokens.color.status[role];
-// ── the chrome type ladder, DERIVED (task-039d433a1bac63ab) ─────────────────
-// TYPE_STEPS used to be the hand-written literal
-//
-//     export const TYPE_STEPS = ["2xl","xl","lg","base","sm","xs","2xs","3xs"];
-//
-// under a comment saying it mirrored tokens.type.chrome. It was load-bearing in
-// BOTH directions at once: it GENERATES the consumer (chromeTypeVars below, the
-// web `chromeType` rows and `chromeTypeOrder`), and it is the list check.mjs
-// Part C2 ITERATES. A gate that walks a hand copy and finds each of ITS OWN
-// entries present in the source can only ever fail in one direction — a rung
-// added to tokens.json and not to the literal is invisible to the very gate
-// meant to hold the two in lockstep. PR #17942 added `2xs`/`3xs` and happened to
-// update the literal too; nothing would have caught it if it had not. (The same
-// defect one level out — a retyped expected side in
-// web/__tests__/type-ladder-emitted.test.ts — is what surfaced this one.)
-//
-// So the step list AND ITS ORDER now come out of tokens.json. ORDER IS NOT KEY
-// ORDER: tokens.json lists type.chrome smallest-first, while display order is
-// largest → smallest, so the derivation sorts by DESCENDING SIZE — the contract
-// the emitted comment already states — and REFUSES a tie, because two steps of
-// the same size do not name one order. And it refuses rather than going blind:
-// a missing family, a non-object family or a family yielding zero steps would
-// derive [] and every downstream assertion would pass vacuously, which is the
-// exact failure a ladder gate exists to prevent. check.mjs Part C2 drives all
-// of those arms in-process plus a positive control on the derived count.
+// ── the chrome type ladder, DERIVED ─────────────────────────────────────────
+// The step list and its order come out of tokens.json, never a hand copy: the
+// list both GENERATES consumers (chromeTypeVars, the web chromeType rows) and is
+// what check.mjs Part C2 iterates, so a hand copy could only fail one way.
+// Order is by DESCENDING SIZE (tokens.json lists type.chrome smallest-first), and
+// a tie is refused because two steps of one size name no order. A missing or empty
+// family is refused too: it would derive [] and every downstream assertion would
+// pass vacuously. Part C2 drives each refusal plus a positive control.
 export const LADDER_REFUSE = "REFUSING TO MEASURE";
 export function typeLadderFrom(doc, family) {
   const block = doc?.type?.[family];
@@ -99,7 +78,7 @@ export const AIR_STEPS = ["code", "table", "asciicast", "callout", "stats", "fig
 // disagreeing with the source. 1.6 sits in the ladder's widest interior gap —
 // callout 1.55 to stats 1.64 — so the split falls where the source itself is
 // least committed, and every rung is on the same side of it as the measured
-// benchmark (tooling/paper-excellence/evidence/erasure.html: code/table/
+// benchmark (8d4b23550:tooling/paper-excellence/evidence/erasure.html: code/table/
 // asciicast/callout open one row, stats/figure two).
 //
 // Emitted into internal/pdrender/tokens_gen.go as GenAirRowSplit and applied by
@@ -147,47 +126,28 @@ export const RULE_UNITS = { hairline: "px" };
 // properties — the same shape the Studio's chrome type scale ships as
 // (`--text-*`), not the `--tok-*`/`--bp-*` bridge the reading surface uses,
 // because a duration has no per-surface reinterpretation to bridge THROUGH.
-//
-// This family was authored in tokens.json and emitted NOWHERE until
-// spd-b21: every transition in the Studio was a hand-typed literal, and
-// spd-s5 hardcoded 0.15s on `.pane-column` ON PURPOSE because a `var(--dur-1)`
-// would have resolved to nothing and silently killed the collapse animation.
-// check.mjs Part N is the gate that keeps it honest — it re-asserts these bytes
-// against tokens.json on every emitting surface AND ratchets the count of
-// hand-typed duration literals that are still outside the ladder.
+// check.mjs Part N re-asserts these bytes against tokens.json on every emitting
+// surface and ratchets the hand-typed duration literals still outside the ladder.
 export const MOTION_STEPS = ["dur-1", "dur-2", "dur-3"];
 // Every surface that MUST declare the ladder: it draws a `transition` or an
 // `animation` and has a root-equivalent scope to hang a custom property on.
 // check.mjs Part N reads this list and proves each entry carries the tokens.json
 // bytes exactly once, so the list cannot become a lie in either direction.
 //
-// Every entry but ONE gets the ladder from the GENERATED block below:
+// Every entry but ONE gets the ladder from its GENERATED block:
 //   • api/assets/paper-editor/src/styles.css receives it through the de-scoping
-//     paper-surface mirror rather than an emitter of its own. That is the only
-//     surface on this list with no generated declaration of its own.
+//     paper-surface mirror and has no generated declaration of its own.
 //
-// cloud/priv/static/app.css was the second exception until cch-app-css-motion:
-// it DECLARED THE LADDER BY HAND in its decision-29 token area (--dur-1/-2/-3
-// with exactly these values, plus --ease, --t and a prefers-reduced-motion
-// collapse to 0s), and the emitter deliberately wrote nothing, because the
-// generated block sits EARLIER in the file — a hand copy downstream wins the
-// cascade and makes the emitted bytes, the ones Part N reads, inert. That is now
-// closed in the only order that is safe: cloudBlock() EMITS all five declarations
-// plus the reduced-motion collapse, and the hand copy was DELETED in the same
-// diff. Each rung is declared exactly once, and the declaration that paints is
-// the declaration the gate reads. Part N's exactly-once arm is the tripwire —
-// re-adding a hand copy anywhere below the marker reds it immediately, and
-// deleting the hand copy WITHOUT this emission would have left four live
-// consumers (.fresh-badge x2, modal-in, toast-in) resolving to nothing.
+// cloud/priv/static/app.css must not also declare the ladder by hand: its
+// generated block sits EARLIER in the file, so a hand copy below would win the
+// cascade and make the bytes Part N reads inert. Part N's exactly-once arm reds a
+// hand copy anywhere below the marker. `--ease` is tokens.motion.ease; `--t`
+// (`var(--dur-1) var(--ease)`) is a cloud-local shorthand derived from the
+// ladder, so it is emitted with it rather than hand-authored.
 //
-// `--ease` is tokens.motion.ease. `--t` (`var(--dur-1) var(--ease)`) is a
-// cloud-LOCAL shorthand with ~26 consumers, not a new token — it rides along
-// because it is fully DERIVED from the ladder, and leaving it hand-authored
-// while the rungs moved is exactly the split this promotion exists to remove.
-//
-// cloud/priv/static/styleguide.html is absent for a third reason: its generated
-// region is a swatch TABLE (markup), with nowhere to put a declaration. Its one
-// literal (a 1.4s skeleton shimmer) is ledgered in Part N's ratchet instead.
+// cloud/priv/static/styleguide.html is absent: its generated region is a swatch
+// TABLE (markup) with nowhere to put a declaration. Its one literal (a 1.4s
+// skeleton shimmer) is ledgered in Part N's ratchet instead.
 export const MOTION_SURFACES = [
   "api/lib/barkpark_web/layouts/root.html.heex",
   "api/lib/barkpark_web/layouts/bulldocs.html.heex",
@@ -216,41 +176,31 @@ const MARKER_BEGIN =
   "/* BEGIN GENERATED: tokens (design/tokens.json — regenerate: node design/emit.mjs --write; do not hand-edit) */";
 const MARKER_END = "/* END GENERATED: tokens */";
 
-// The cloud SPA's BP_THEMES list (app.js) is GENERATED, not hand-kept (GR12):
-// the hand-list had already drifted (charple emitted in CSS but unreachable
-// because the JS enum omitted it). emit.mjs owns the theme-id enum now; a hand
-// edit reds design/check.mjs Part A the same way a stale CSS surface does. The
-// marker is a JS block comment (valid CSS-comment syntax too), so it rides the
-// same splice machinery — see the app.js artifact's markerBegin/markerEnd.
+// The cloud SPA's BP_THEMES list (app.js) is GENERATED: emit.mjs owns the
+// theme-id enum, and a hand edit reds design/check.mjs Part A like a stale CSS
+// surface. The marker is a JS block comment (valid CSS-comment syntax too), so it
+// rides the same splice machinery (the app.js artifact's markerBegin/markerEnd).
 const BP_THEMES_MARKER_BEGIN =
   "/* BEGIN GENERATED: bp-theme ids (design/themes/*.json via design/emit.mjs — node design/emit.mjs --write; do not hand-edit) */";
 const BP_THEMES_MARKER_END = "/* END GENERATED: bp-theme ids */";
 
-// The cloud SPA's ACTION_LABELS object (app.js) is the SECOND generated region in
-// that file — the audit verb table cloud/priv/audit-actions.json owns BOTH the
-// closed Elixir @actions vocabulary and the console's human sentence fragments, so
-// the two can no longer drift apart by hand (charter cch-w65). Same splice
-// machinery, its own marker, its own ledger slot (the `<path>#<name>` key, charter
-// D835). The marker string below is the emitter's LOOKUP KEY and is BYTE-PINNED to
-// the marker line shipped inside app.js's generated region — cch-w53 repoints both
-// to cloud/priv/audit-actions.json (the table moved there in #11781) in one commit:
-// the marker text here and the matching hand-edited marker line in app.js.
+// The cloud SPA's ACTION_LABELS object (app.js) is that file's SECOND generated
+// region: cloud/priv/audit-actions.json owns both the closed Elixir @actions
+// vocabulary and the console's sentence fragments, so the two cannot drift. Same
+// splice machinery, its own marker and ledger slot (the `<path>#<name>` key). The
+// marker string below is the emitter's LOOKUP KEY and must match, byte for byte,
+// the marker line inside app.js's generated region.
 const ACTION_LABELS_MARKER_BEGIN =
   "/* BEGIN GENERATED: audit action labels (cloud/priv/audit-actions.json via design/emit.mjs — node design/emit.mjs --write; do not hand-edit) */";
 const ACTION_LABELS_MARKER_END = "/* END GENERATED: audit action labels */";
 
-// The bp-graph.js Canvas palette (task au-r6). Canvas 2D `ctx.fillStyle` cannot
-// consume `var()`, so the force-graph renderer assigns CONCRETE colour strings at
-// paint time — which is exactly why it carried a hand-authored JS palette that no
-// design gate could reach, exempted-with-rationale in design/exemptions.json. The
-// fix is emit-time, not runtime: tokens.json's `color.graphCanvas.graph` is now the
-// sole source, and this marker splices the concrete values into the renderer as a
-// generated region. Emit-time (not an init-time computed-style probe) because
-// bp-graph.js ships as a STATIC asset on four surfaces — two of them starter
-// templates with no Barkpark stylesheet to probe — so a runtime resolver would have
-// no governed CSS to read and would need a hand-written fallback palette, i.e. the
-// very thing this removes. The emitter splices the palette into the canonical
-// script, then writes the three mirrors from that result.
+// The bp-graph.js Canvas palette. Canvas 2D `ctx.fillStyle` cannot consume
+// `var()`, so the renderer needs CONCRETE colour strings. tokens.json's
+// `color.graphCanvas.graph` is the sole source and this marker splices its values
+// into the renderer at emit time. Not a runtime computed-style probe: bp-graph.js
+// ships as a static asset on four surfaces, two of them starter templates with no
+// Barkpark stylesheet to probe. The emitter splices the canonical script, then
+// writes the three mirrors from that result.
 const GRAPH_PALETTE_MARKER_BEGIN =
   "/* BEGIN GENERATED: bp-graph-palette (design/tokens.json color.graphCanvas.graph via design/emit.mjs — node design/emit.mjs --write; do not hand-edit) */";
 const GRAPH_PALETTE_MARKER_END = "/* END GENERATED: bp-graph-palette */";
@@ -293,9 +243,8 @@ const goAdaptive = (light, dark) => `lipgloss.AdaptiveColor{Light: "${light}", D
 
 // ── CSS var fragments (shared by every CSS surface) ─────────────────────────
 // Each helper reads from a tokens-shaped palette `t` (default: the base tokens
-// singleton). The bare/evergreen callers pass no `t` and get identical bytes to
-// before; the per-theme block builders pass themePalette(spec) so the SAME
-// formatting logic produces each theme's values — one code path, zero drift.
+// singleton); the per-theme block builders pass themePalette(spec), so one
+// formatting path produces every theme's values.
 const baseVar = (role, theme, t = tokens) => `--${role}: ${hsl(t.color[role][theme])};`;
 
 function statusVars(theme, indent, t = tokens) {

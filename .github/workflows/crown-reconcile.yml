@@ -101,8 +101,12 @@ on:
     # ~6-7 hours", never "at :05".
     - cron: "5 */6 * * *"
   workflow_dispatch:
-  push:
-    branches: [main]
+  # NO push: ARM (gh-36552, 2026-12-11). It used to fire on every push to main,
+  # and it read the same live delivery rows whatever the push held: the verdict
+  # is about production, not about the commit, so it painted 4 of 100 main tips
+  # red for a fact no commit caused. Every red still files the `crown-reconcile`
+  # issue through the step below, which is its reader without the push arm.
+  # Measured cost of the push arm: one run on 49 of the last 50 main pushes.
   pull_request:
     # Deliberately narrow: this trigger exists ONLY so the harness below is not
     # orphaned. Being paths-filtered also keeps every name in this file out of
@@ -134,7 +138,8 @@ permissions:
 
 concurrency:
   group: crown-reconcile-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}
-  # NEVER a literal `true`: on push-to-main that self-cancels the reconciler dark.
+  # NEVER a literal `true`: on main (schedule, dispatch) that self-cancels the
+  # reconciler dark.
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
@@ -144,6 +149,13 @@ jobs:
     # sampled into the required-check spec.
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
+    # #36455: the SSH secrets come from the Production environment, which allows
+    # main only. `deployment: false` uses the environment's secrets without
+    # writing a production deployment record on every scheduled or push run.
+    # The `if:` above keeps this job off pull_request.
+    environment:
+      name: production
+      deployment: false
     timeout-minutes: 20
     steps:
       - name: Checkout
@@ -199,7 +211,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/crown"
           install -m 600 /dev/null "$RUNNER_TEMP/crown/key"
           printf '%s\n' "$DEPLOY_SSH_KEY" > "$RUNNER_TEMP/crown/key"
-          SSH="ssh -i $RUNNER_TEMP/crown/key -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=$RUNNER_TEMP/crown/known -o ConnectTimeout=20"
+          SSH="ssh -i $RUNNER_TEMP/crown/key -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$GITHUB_WORKSPACE/deploy/known_hosts -o ConnectTimeout=20"
           echo "first_run=" >> "$GITHUB_OUTPUT"
           if $SSH "root@${CP_HOST}" 'mkdir -p /var/lib/crown-reconcile && if [ -e /var/lib/crown-reconcile/graced.txt ]; then echo CR_LIST=PRESENT; cat /var/lib/crown-reconcile/graced.txt; else echo CR_LIST=FIRST-RUN; fi' \
               > "$RUNNER_TEMP/crown/fetched.txt"; then
@@ -287,7 +299,7 @@ jobs:
             echo "::warning::there is no re-ask list to write back — this run's graces (if any) are LOST, and the next run will report the list as ABSENT."
             exit 0
           fi
-          SSH="ssh -i $RUNNER_TEMP/crown/key -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=$RUNNER_TEMP/crown/known -o ConnectTimeout=20"
+          SSH="ssh -i $RUNNER_TEMP/crown/key -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$GITHUB_WORKSPACE/deploy/known_hosts -o ConnectTimeout=20"
           # WRITE-THEN-MOVE. `cat > graced.txt` truncates the remote file BEFORE
           # the first byte arrives, so an SSH stream that dies mid-write leaves a
           # SHORT list — and a short list is indistinguishable from one that

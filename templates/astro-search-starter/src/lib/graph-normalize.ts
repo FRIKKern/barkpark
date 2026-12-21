@@ -129,9 +129,9 @@ export function computeRootId(nodes: GraphNode[], edges: GraphEdge[]): string | 
 }
 
 /**
- * The D67 gate, in one place: a `truncation_reason` is only a reason if the
- * server also said `truncated: true`. A reason on its own is an upstream shape
- * drift, and honouring it would let the pane announce a cut that never
+ * The truncation gate, in one place: a `truncation_reason` is only a reason if
+ * the server also said `truncated: true`. A reason on its own is an upstream
+ * shape drift, and honouring it would let the pane announce a cut that never
  * happened. Strictly `=== true` so a drifted/absent flag degrades to the safe
  * "no claim" state rather than to a truthy string.
  */

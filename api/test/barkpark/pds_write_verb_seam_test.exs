@@ -138,6 +138,8 @@ defmodule Barkpark.PdsWriteVerbSeamTest do
   end
 
   describe "the guard" do
+    # Walks and scans the whole source tree: timed out at 60 s beside 7 async modules in a busy CI cell (run 48822205047, gh-36528)
+    @tag timeout: 120_000
     test "no test cited by `stub_mapping_only` injects a Repo WRITE verb" do
       assert intersection() == [],
              """

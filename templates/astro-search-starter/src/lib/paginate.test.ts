@@ -1,20 +1,18 @@
 /**
- * Tests for the REAL corpus walk (`src/lib/paginate.ts`) that `allDocs()` uses
- * (task-669e7706cb86cb3a). `paginate.ts` imports nothing, so `node --test`
+ * Tests for the REAL corpus walk (`src/lib/paginate.ts`) that `allDocs()` uses.
+ * `paginate.ts` imports nothing, so `node --test`
  * loads the SHIPPED code directly — no mirror, no mock of the thing under
  * test. That matters here: the finder-contract CI job runs this glob with no
  * `npm ci`, so a test that imported `bp.ts` (and through it `@barkpark/core`)
  * could not run at all.
  *
- * Ported from `web/__tests__/paginate.test.ts` (PR #13340) and
- * `apps/hundesteder/__tests__/paginate.test.ts` (PR #13316) — same law, same
- * mutant set. This is the fifth instance of the fix.
+ * Same law and mutant set as `web/__tests__/paginate.test.ts` and
+ * `apps/hundesteder/__tests__/paginate.test.ts`.
  *
- * The defect class under pin: `allDocs()` issued ONE query with a fixed
- * `.limit(500)` and no offset. Its two callers both inherited the truncation —
- * `browseSeed()` baked a short search seed, and `getStaticPaths()` generated
- * NO PAGE for a doc past #500, so the deployed site 404s on it under a green
- * build. NAMED MUTANTS each test kills:
+ * The defect class under pin: ONE query with a fixed `.limit(500)` and no
+ * offset truncates both callers — `browseSeed()` bakes a short search seed,
+ * and `getStaticPaths()` generates NO PAGE for a doc past #500, so the
+ * deployed site 404s on it under a green build. NAMED MUTANTS each test kills:
  *   • single-page-only          → the multi-page test reds (rows lost)
  *   • advance-by-filtered-count → the raw-advance test reds (cursor stalls)
  *   • no-cap                    → the cap test never terminates / reds
@@ -23,8 +21,7 @@
  *   • unwired-allDocs           → the source test reds (bp.ts kept its
  *                                 single-shot `.limit(500).find()`)
  *
- * THE SECOND DEFECT (task-a5b10e7a686e37bb), ported from
- * `web/__tests__/paginate.test.ts` (PR #13657): the short-page inference is
+ * THE SECOND DEFECT: the short-page inference is
  * only sound while the server honours the requested `limit`, and it does not —
  * it clamps to 1000. Everything below the `THE SECOND DEFECT` banner pins the
  * clamp, the exact `hasMore`/`nextOffset` termination, and the `no_advance`
@@ -35,8 +32,8 @@
  *   • advance-past-the-clamp    → the no_advance test reds (40 calls, 'cap')
  *
  * WHY A LIMIT ABOVE 1000 AT ALL, when `collectCorpus` passes exactly
- * `CORPUS_PAGE_LIMIT = 1000`: because that coincidence is the ONLY thing that
- * made this edition safe. The guard is caller-INDEPENDENT, so the test that
+ * `CORPUS_PAGE_LIMIT = 1000`: because that coincidence is not a guard. The
+ * guard is caller-INDEPENDENT, so the test that
  * proves it must ask for more than the ceiling — a test pinned at 1000 is
  * vacuous and would stay green through the exact edit (raising the constant)
  * that reintroduces the defect.
@@ -181,8 +178,8 @@ function clampingFetcher(total: number, serverMax: number, calls: Array<[number,
   }
 }
 
-/** The law as this edition shipped it before task-a5b10e7a686e37bb, kept here
- * so the defect is DEMONSTRATED rather than asserted about. */
+/** The page-length law (end = a short page), kept here so the defect is
+ * DEMONSTRATED rather than asserted about. */
 async function preFixLaw<T>(
   fetchPage: (limit: number, offset: number) => Promise<T[] | null>,
   { limit, maxPages }: { limit: number; maxPages: number },
@@ -338,7 +335,7 @@ test('an EMPTY page claiming hasMore cannot loop forever', async () => {
 
 test('collectCorpus NAMES no_advance in its build-log notice', async () => {
   // A truncation state the notice cannot name is a guard that fires
-  // unreportably — the second acceptance criterion of task-a5b10e7a686e37bb.
+  // unreportably.
   const warnings: string[] = []
   const out = await collectCorpus(
     async (limit: number) => ({

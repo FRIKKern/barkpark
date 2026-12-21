@@ -153,6 +153,17 @@ defmodule BarkparkWeb.MediaAssetSystemFieldsReadOnlyTest do
        ctx do
     {:ok, _} = Content.publish_document(ctx.id, "mediaAsset", @dataset, workspace_id: ctx.ws_id)
 
+    publisher = "assetsys-publisher-#{System.unique_integer([:positive])}"
+
+    {:ok, _} =
+      Auth.create_token(
+        publisher,
+        "assetsys-publisher",
+        @dataset,
+        ["read", "write", "publish"],
+        ctx.ws_id
+      )
+
     # Processing (server code) updates the draft's dimensions after publish.
     {:ok, _} =
       Content.upsert_document(
@@ -172,9 +183,9 @@ defmodule BarkparkWeb.MediaAssetSystemFieldsReadOnlyTest do
 
     resp =
       scoped_conn()
-      |> put_req_header("authorization", "Bearer #{@writer}")
+      |> put_req_header("authorization", "Bearer #{publisher}")
       |> put_req_header("content-type", "application/json")
-      |> post(
+      |> BarkparkWeb.PublishReviewTestHelpers.reviewed_post(
         "/v1/data/mutate/#{@dataset}",
         Jason.encode!(%{
           "mutations" => [%{"publish" => %{"id" => ctx.id, "type" => "mediaAsset"}}]

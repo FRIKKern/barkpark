@@ -4,6 +4,7 @@ import { pathToFileURL } from 'node:url'
 import { cloudflareTest } from '@cloudflare/vitest-pool-workers'
 import { playwright } from '@vitest/browser-playwright'
 import { defineConfig } from 'vitest/config'
+import { guardBrowserProvider } from './tooling/vitest-browser.mjs'
 
 // vitest 4 removed `vitest.workspace.ts` / `defineWorkspace`. Multi-project
 // runs are now declared via `test.projects` on a normal root config. Each
@@ -94,7 +95,8 @@ export default defineConfig({
             // vitest 4: `browser.provider` is now a factory from
             // `@vitest/browser-playwright`, and `browser.name` is replaced by
             // `browser.instances`.
-            provider: playwright(),
+            // Refuses on a no-browser machine before Chromium starts: tooling/vitest-browser.mjs
+            provider: guardBrowserProvider(playwright()),
             instances: [{ browser: 'chromium' }],
             headless: true,
           },

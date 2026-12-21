@@ -71,6 +71,12 @@ of a graph that is dead at *every* width, so a phone-only assertion would ship
 green over a completely broken landing. `PHONE` therefore fails in both
 directions, and `--self-test` demonstrates both reds.
 
+Both arms count `[data-bp-graph-mount]`, the marker both flagship editions put
+on the graph's canvas host. They do not count `#bp-graph-slot`, which only the
+Astro edition has. The deployed demo is the Next edition, and a beat keyed on
+the slot reported a mounted graph as missing every night (#36524). The
+`/next/` self-test fixture has no slot and must stay all PASS.
+
 The phone arm also waits the **full** settle cap before reading, because "zero
 requests" passes trivially if you look too early — and the desktop arm proves
 that cap is long enough by producing its own request inside it.
@@ -83,8 +89,9 @@ that width, which is exactly its claim and nothing more.
 
 ### Why the websocket is asserted at the transport, not the DOM
 
-The DOM **cannot** express this beat. When the channel join is refused,
-`use-live-search.ts:104-112` silently serves HTTP results that look exactly like
+The DOM **cannot** express this beat. When the channel join is refused, the
+join's `.receive("error")` arm in `templates/search-starter/lib/use-live-search.ts`
+keeps the finder on HTTP, which silently serves results that look exactly like
 live ones, so a "the results changed" assertion passes green over a completely
 dead socket. `TYPE` therefore reads the CDP `Network` domain directly:
 `webSocketCreated` fired, a `query` frame was **sent** after the keystroke, and a

@@ -4,7 +4,9 @@ defmodule BarkparkWeb.Studio.SearchLive.View do
 
   Draws only from the Studio's own classes (`.card`, `.btn`, `.form-input`,
   `.badge`) and design tokens, so it follows the light and dark themes with
-  no styles of its own beyond layout.
+  no styles of its own beyond layout and one touch rule: on a touch screen
+  (`pointer: coarse`) each row's button is at least 44 × 44 px, as elsewhere
+  in the Studio. A mouse keeps the 28 px `.btn-sm`.
   """
 
   use Phoenix.Component
@@ -49,6 +51,10 @@ defmodule BarkparkWeb.Studio.SearchLive.View do
         class="search-live"
         style="max-width: 880px; margin: 32px auto; padding: 0 24px; font-family: var(--font);"
       >
+        <style>
+          .search-live .search-row-action { flex-shrink: 0; white-space: nowrap; }
+          @media (pointer: coarse) { .search-live .search-row-action { min-width: 44px; min-height: 44px; } }
+        </style>
         <h1 class="h1" style="margin-bottom: 4px;">{gettext("Search")}</h1>
         <p style="color: var(--fg-muted); margin-top: 0;">
           {gettext("What people searched for in %{dataset}, and the synonyms that help them find it.",
@@ -164,7 +170,7 @@ defmodule BarkparkWeb.Studio.SearchLive.View do
                 </span>
                 <button
                   type="button"
-                  class="btn btn-sm"
+                  class="btn btn-sm search-row-action"
                   phx-click={
                     JS.push("rule_prefill", value: %{from: q.query})
                     |> JS.focus(to: "#search-rule-to")
@@ -198,7 +204,7 @@ defmodule BarkparkWeb.Studio.SearchLive.View do
                 </span>
                 <button
                   type="button"
-                  class="btn btn-sm"
+                  class="btn btn-sm search-row-action"
                   phx-click="rule_promote"
                   phx-value-from={c.from}
                   phx-value-to={c.to}
@@ -262,7 +268,7 @@ defmodule BarkparkWeb.Studio.SearchLive.View do
                   <button
                     :if={s.id != @confirm_delete}
                     type="button"
-                    class="btn btn-sm btn-destructive"
+                    class="btn btn-sm btn-destructive search-row-action"
                     phx-click="rule_delete_ask"
                     phx-value-id={s.id}
                     aria-label={
@@ -277,9 +283,11 @@ defmodule BarkparkWeb.Studio.SearchLive.View do
                     aria-label={
                       gettext("Delete the synonym %{from} to %{to}", from: s.from, to: s.to)
                     }
+                    class={BarkparkWeb.Components.TouchConfirm.class()}
                     data-test-id="search-synonym-confirm"
-                    style="display: inline-flex; align-items: center; gap: 8px;"
+                    style="display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px;"
                   >
+                    <BarkparkWeb.Components.TouchConfirm.style />
                     <span>
                       {if s.id in @shared,
                         do: gettext("Delete for every workspace?"),

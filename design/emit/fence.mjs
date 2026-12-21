@@ -1,5 +1,4 @@
 // design/emit/fence.mjs — the write fence's manifest and attribution helpers.
-// Part of design/emit.mjs, the W1.2 emitter, moved here with no change in behaviour.
 // design/emit.mjs imports this module and re-exports its public names.
 
 import { readFileSync, writeFileSync } from "node:fs";

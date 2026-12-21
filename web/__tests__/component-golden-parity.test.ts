@@ -16,9 +16,8 @@
  * pure MODEL (`component-projections.ts`) and the render legs assert the
  * canonical HTML string emitter — still no browser and no DOM library.
  *
- * SCOPE (S1): task-board only. status-legend has NO web reader case yet — it is
- * the FIRST S2 item (see the skipped placeholder below); the harness is proven on
- * task-board for web.
+ * SCOPE: this header covers the task-board leg. status-legend and the rest of
+ * the component family are the S2 projector legs further down.
  *
  * COVERAGE (honest scope — subset-parity, projection ⊆ native): for every column
  * PRESENT in the projection, all three surfaces agree on label + count + ordered
@@ -85,11 +84,11 @@ floor(Array.isArray(fixture.input.snapshot), "input.snapshot missing");
 
 /* ══ S2: the task-tracking / composition component family ══════════════════════
  *
- * Each type's web PROJECTOR (`web/lib/component-projections.ts`, which
+ * Each type's web PROJECTOR (`./support/component-projections.ts`, which
  * the deleted portable-doc.tsx fork once rendered FROM) must produce the SAME structural projection the
  * Elixir generator committed. deepEqual against the golden `expected` — EXACT,
  * never substring — so a web divergence from the shared truth reds here (matching
- * the task-board leg's exactness). status-legend leads (the S1 skip, now green);
+ * the task-board leg's exactness). status-legend leads;
  * the recursive containers (columns / terminal) come last. */
 
 import {
@@ -117,7 +116,7 @@ import {
   type ColumnsProjection,
   type TerminalProjection,
   type SectionProjection,
-} from "../lib/component-projections.ts";
+} from "./support/component-projections.ts";
 
 /** Load a `<type>.golden.json` fixture (input + expected projection). */
 function loadFixture(type: string): { input: Record<string, unknown>; expected: unknown } {

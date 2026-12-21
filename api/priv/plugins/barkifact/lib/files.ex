@@ -152,43 +152,54 @@ defmodule Barkpark.Plugins.Barkifact.Files do
     error
   end
 
-  @doc "Deletes the blobs of a deleted document and of every revision it had."
-  def delete_document(doc, scope), do: delete(asset_refs(doc), scope)
+  @doc "Joins stored file references to a query over Barkifact revisions."
+  def revision_refs(revisions) do
+    from(r in revisions,
+      cross_lateral_join:
+        file in fragment(
+          """
+          SELECT entry->>'assetRef' AS ref
+          FROM jsonb_array_elements(
+            CASE WHEN jsonb_typeof(?->'files') = 'array' THEN ?->'files' ELSE '[]'::jsonb END
+          ) AS entry
+          WHERE jsonb_typeof(entry->'assetRef') = 'string'
+          """,
+          r.content,
+          r.content
+        ),
+      where: r.type == "barkifact" and not is_nil(r.dataset_id),
+      distinct: true,
+      select: {r.dataset_id, file.ref}
+    )
+  end
 
-  @doc "Every asset key a document and its revisions name, while they still exist."
-  def asset_refs(doc) do
+  @doc """
+  Deletes the blobs of a document erased by a Studio-confirmed delete: those
+  its last version names and those of every revision it kept. Blob keys are
+  random per write and only a document's own later versions carry them, so no
+  other document can still need one.
+  """
+  def delete_document(doc, scope) do
     history =
       from(r in Revision,
-        where:
-          r.doc_id == ^doc.doc_id and r.dataset_id == ^doc.dataset_id and r.type == ^doc.type,
-        select:
-          fragment(
-            """
-            ARRAY(
-              SELECT file->>'assetRef'
-              FROM jsonb_array_elements(COALESCE(NULLIF(?->'files', 'null'::jsonb), '[]'::jsonb)) AS file
-              WHERE jsonb_typeof(file->'assetRef') = 'string'
-            )
-            """,
-            r.content
-          )
+        where: r.doc_id == ^doc.doc_id and r.dataset_id == ^doc.dataset_id and r.type == ^doc.type
       )
+      |> revision_refs()
       |> Repo.all()
-      |> List.flatten()
+      |> Enum.map(&elem(&1, 1))
 
     current = for %{"assetRef" => ref} <- (doc.content || %{})["files"] || [], do: ref
-    Enum.uniq(current ++ history)
+    delete(Enum.uniq(current ++ history), scope)
   end
 
   @doc """
   Reads one stored entry. Asset bytes that are UTF-8 text without null bytes
   come back as `text`, like inline text; other bytes come back as `base64`.
   """
-  def read(%{"text" => _} = entry, _scope), do: {:ok, entry}
+  def read(%{"text" => _} = entry, _scope), do: {:ok, Map.delete(entry, "assetRef")}
 
   def read(%{"assetRef" => ref} = entry, scope) do
-    with true <- owned?(ref, scope.dataset.id),
-         {:ok, path} <- Blobstore.ensure_local(ref),
+    with {:ok, path} <- asset_path(ref, scope),
          {:ok, bytes} <- File.read(path) do
       entry = Map.delete(entry, "assetRef")
 
@@ -198,14 +209,18 @@ defmodule Barkpark.Plugins.Barkifact.Files do
         {:ok, Map.put(entry, "base64", Base.encode64(bytes))}
       end
     else
-      false -> {:error, :not_found}
-      {:error, :enoent} -> {:error, :not_found}
-      {:error, :not_found} -> {:error, :not_found}
-      {:error, _reason} -> {:error, :storage_unavailable}
+      {:error, reason} -> asset_error(reason)
     end
   end
 
   def read(_entry, _scope), do: {:error, :not_found}
+
+  def asset_path(ref, scope) do
+    if owned?(ref, scope.dataset.id), do: Blobstore.ensure_local(ref), else: {:error, :not_found}
+  end
+
+  def asset_error(reason) when reason in [:enoent, :not_found], do: {:error, :not_found}
+  def asset_error(_reason), do: {:error, :storage_unavailable}
 
   defp delete(refs, scope) do
     for ref <- refs, owned?(ref, scope.dataset.id), do: Blobstore.delete(ref)

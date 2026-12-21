@@ -1,8 +1,8 @@
 defmodule BarkparkWeb.WorkspaceLocaleControllerTest do
   @moduledoc """
   Gyldendal parity E7 — `PATCH /w/:ws/p/:proj/v1/workspace/locale` sets the
-  Studio chrome locale, admin-gated like the roster; the login page picks the
-  locale up from a `return_to` that names the workspace.
+  Studio chrome locale, admin-gated like the roster. The anonymous login page
+  does NOT pick it up from a `return_to` that names the workspace (#22942).
   """
   use BarkparkWeb.ConnCase, async: true
 
@@ -100,16 +100,19 @@ defmodule BarkparkWeb.WorkspaceLocaleControllerTest do
     assert %{"locale" => "en"} = json_response(conn, 200)
   end
 
-  test "the login page speaks the return_to workspace's language", %{ws: ws, project: project} do
+  test "the login page ignores the return_to workspace's language (#22942)", %{
+    ws: ws,
+    project: project
+  } do
     {:ok, _} = Tenancy.set_workspace_locale(ws, "nb-NO")
 
-    nb =
-      get(scoped_conn(), "/login?return_to=/w/#{ws.slug}/p/#{project.slug}/d/production/studio")
+    html =
+      scoped_conn()
+      |> get("/login?return_to=/w/#{ws.slug}/p/#{project.slug}/d/production/studio")
+      |> html_response(200)
 
-    assert html_response(nb, 200) =~ "Logg inn med et API-token i stedet"
-    en = get(scoped_conn(), "/login")
-    assert html_response(en, 200) =~ "Sign in with an API token instead"
-    refute html_response(en, 200) =~ "Logg inn med et API-token"
+    assert html =~ "Sign in with an API token instead"
+    refute html =~ "Logg inn med et API-token"
   end
 
   defp time_zone_path(ws, project), do: "/w/#{ws.slug}/p/#{project.slug}/v1/workspace/time-zone"
@@ -142,9 +145,15 @@ defmodule BarkparkWeb.WorkspaceLocaleControllerTest do
     admin_raw: admin,
     member_raw: member
   } do
-    for bad <- ["Oslo time", "../etc", "", 5] do
+    for bad <- ["Oslo time", "../etc", "", 5, "Europe/Olso"] do
       conn = patch(req(admin), time_zone_path(ws, project), Jason.encode!(%{time_zone: bad}))
-      assert %{"error" => %{"code" => "invalid_time_zone"}} = json_response(conn, 422)
+
+      assert %{"error" => %{"code" => "invalid_time_zone", "message" => message}} =
+               json_response(conn, 422)
+
+      # #27947: the refusal names where the zone list comes from.
+      assert message =~ "IANA tz database"
+      assert message =~ "tz package"
     end
 
     conn = patch(req(admin), time_zone_path(ws, project), Jason.encode!(%{}))

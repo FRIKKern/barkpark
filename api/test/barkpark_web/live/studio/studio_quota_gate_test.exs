@@ -74,6 +74,7 @@ defmodule BarkparkWeb.Studio.StudioQuotaGateTest do
 
   defp fire(view, "new-document"), do: render_click(view, "new-document", %{"type" => @type_name})
 
+  defp fire(view, "publish"), do: BarkparkWeb.PublishReviewTestHelpers.publish(view)
   defp fire(view, event), do: BarkparkWeb.EditorPost.press(view, event)
 
   defp suspend!(ws_id), do: {:ok, _} = Quota.suspend(Tenancy.get_workspace_by_id(ws_id), "test")
@@ -106,7 +107,10 @@ defmodule BarkparkWeb.Studio.StudioQuotaGateTest do
       before = snapshot(id)
       {:ok, view, _} = open(conn, id)
 
-      html = fire(view, event)
+      html =
+        if event == "publish",
+          do: BarkparkWeb.EditorPost.press(view, "publish"),
+          else: fire(view, event)
 
       assert html =~ @suspended, event
       assert snapshot(id) == before, "#{event} wrote"
@@ -159,7 +163,7 @@ defmodule BarkparkWeb.Studio.StudioQuotaGateTest do
     suspend!(ws_id)
     {:ok, view, _} = open(conn, id)
 
-    html = fire(view, "publish")
+    html = BarkparkWeb.EditorPost.press(view, "publish")
 
     assert html =~ "You don&#39;t have access to do that." or
              html =~ "You don't have access to do that."

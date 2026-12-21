@@ -147,6 +147,8 @@ defmodule Barkpark.Search.DocumentsRetrieverBoundedPoolTest do
     assert pages |> List.flatten() |> Enum.uniq() |> length() == 12
   end
 
+  # Seeds 510 published docs one by one: 5.8 s alone, 8.4-33.7 s serial in CI, its file 83 s in a busy cell (gh-36528)
+  @tag timeout: 120_000
   test "default pool: 600 matching docs are NOT all ranked (bound applies by default)" do
     scope = setup_scope()
 
@@ -193,6 +195,8 @@ defmodule Barkpark.Search.DocumentsRetrieverBoundedPoolTest do
     assert total == 3
   end
 
+  # Seeds 200 published docs one by one: 1.5 s alone, up to 11.2 s serial in CI (gh-36528)
+  @tag timeout: 120_000
   test "EXPLAIN gate: an INDEX is used (not a seqscan) for a real query" do
     scope = setup_scope()
     # Seed enough that the planner doesn't seq-scan because the table is tiny.

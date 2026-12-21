@@ -20,14 +20,10 @@
 set -uo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
-fails=0
-pass() { echo "  PASS: $*"; }
-fail() { echo "  FAIL: $*"; fails=$((fails + 1)); }
-check() { if eval "$2"; then pass "$1"; else fail "$1 (cond: $2)"; fi; }
+. "$(dirname "${BASH_SOURCE[0]}")/lib/harness.sh"
+check() { if eval "$2"; then ok "$1"; else bad "$1 (cond: $2)"; fi; }
 
-TMP="$(mktemp -d)"
-cleanup() { find "$TMP" -depth -delete 2>/dev/null || true; }
-trap cleanup EXIT
+harness_tmpdir deploy-rebuild || exit 1
 
 make_repo() {
   local root="$1"
@@ -335,8 +331,4 @@ run_engine "$SIB" "$TMP/siblings2.out"
 check "siblings: a second deploy rebuilds nothing it already has" \
   "grep -q 'static siblings: 0 rebuilt' '$TMP/siblings2.out'"
 
-if [ "$fails" -ne 0 ]; then
-  echo "deploy-rebuild tests: $fails failure(s)" >&2
-  exit 1
-fi
-echo "deploy-rebuild tests: PASS"
+harness_finish "deploy-rebuild.test.sh"

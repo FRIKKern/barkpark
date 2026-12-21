@@ -137,7 +137,8 @@
 #      staleness threshold. In-flight rows may be non-zero at exit 0 — that is
 #      the point of the column.
 #   1  SCREAM — at least one required context is ABSENT from a head, and/or a
-#      queued run has been sitting past the threshold
+#      queued run has been sitting past the threshold. Under --mode main an
+#      absence alone is a WARNING and exits 0; see THE MODE below.
 #   2  UNKNOWN — a feed could not be read, or a required context could not be
 #      mapped to a producing workflow. Never green: a census that cannot see is
 #      not a census that found nothing.
@@ -147,9 +148,23 @@
 #   scripts/absent-context-census.sh                       # every open PR head
 #   scripts/absent-context-census.sh --sha <sha>           # one head
 #   scripts/absent-context-census.sh --fixtures <dir> --now <iso>   # hermetic
+#   scripts/absent-context-census.sh --mode main           # warn on absences
+#
+# THE MODE. A red main must mean main is broken. An absence on an open PR head
+# is that PR's problem: GitHub's branch protection already refuses its merge
+# (the required set in .github/required-checks.json), so reddening MAIN for it
+# only told everyone "someone's old PR is stale".
+#   --mode pr    the default, and the behaviour before the flag existed. An
+#                absence exits 1. Use it for one head: --sha <its head>.
+#   --mode main  what .github/workflows/absent-context-census.yml runs. Each
+#                absence prints a `::warning` naming the PR, the context and
+#                its class, the same list goes to the step summary, and an
+#                absence alone exits 0. Everything else keeps its exit: a stale
+#                queued run is still 1, an unread feed is still 2, and a
+#                credential fault is still 3. A blind census never goes green.
 #
 # HERMETIC MODE reads these files from --fixtures and touches no network:
-#   prs.json              gh pr list --json number,headRefOid,updatedAt
+#   prs.json              gh pr list --json number,headRefOid,updatedAt,mergeable,title,isDraft,author,createdAt
 #   checkruns-<sha>.json  repos/:o/:r/commits/<sha>/check-runs
 #   runs-<sha>.json       repos/:o/:r/actions/runs?head_sha=<sha>
 #   jobs-<run id>.json    repos/:o/:r/actions/runs/<id>/jobs
@@ -221,6 +236,7 @@ DORMANT_PR_DAYS=14
 # printed, counted here, no verdict. See read_jobs_started_count.
 PHANTOM_QUEUE_HOURS=24
 SHAS=()
+MODE="pr"
 
 # Report accumulators. ABSENT_ROWS and STALE_ROWS are the two SCREAMING limbs and
 # are counted apart on purpose — see THE TWO LIMBS ARE REPORTED APART in the
@@ -229,23 +245,17 @@ ABSENT_ROWS=0
 STALE_ROWS=0
 UNKNOWN_ROWS=0
 PENDING_ROWS=0
-# THE RE-ARM SIGNAL (task-a0abaae6f64c0a9c). The in-flight rows whose producing
-# run was created and has dispatched NOTHING yet. Every other in-flight row ends
-# in a producer COMPLETION, and a completion is an event the workflow's
-# `workflow_run` leg already listens to. This population is the one that can
-# leave in silence: it concludes `startup_failure` (measured: GitHub creates NO
-# workflow_run event for that conclusion) or it never leaves the queue at all
-# and ages into ZOMBIED. No event will ever announce either, so the workflow
-# reads this count and, while it is non-zero, dispatches the census again one
-# cycle later — the census re-checks a condition for as long as it holds, which
-# is a level trigger built out of the only thing that knows the condition
-# exists. It is never a finding and never moves the exit code.
+# Diagnostic count of non-terminal producer runs that have started no jobs.
+# A later scan can see them conclude startup_failure or age into ZOMBIED.
 UNDISPATCHED_YOUNG_ROWS=0
 # THE NOTIFY KEY'S INPUT (task-a0abaae6f64c0a9c). One token per head carrying an
 # ABSENT row: `pr<N>` for an open pull request, `sha<9 hex>` under --sha. The
 # workflow files the absence limb under a key built from this SET, not under the
 # workflow's name — see notify_keys() below for why.
 ABSENT_HEAD_TOKENS=""
+# One line per ABSENT row: <label> TAB <context> TAB <class>. --mode main turns
+# each into a `::warning`, and both modes list them in the step summary.
+ABSENT_LIST=""
 # ORPHANED runs are stale-queued rows that are UNDISPATCHABLE and unattached:
 # jobs.total_count 0, and a head that is no longer the current head of any open
 # PR or of main. GitHub has no state transition for them — `gh run cancel` says
@@ -271,6 +281,11 @@ PHANTOM_NEVER_STARTED_ROWS=0
 # verdict is never pushed off the top of a log by in-flight noise.
 PENDING_REPORT=""
 
+# Parked heads (see parked_class): "<CLASS> #<n>" lines, and the absences on
+# them that were counted and not screamed.
+PARKED_HEADS=""
+PARKED_ABSENT_ROWS=0
+
 say()  { echo "$*"; }
 warn() { echo "$*" >&2; }
 
@@ -289,10 +304,18 @@ while [ $# -gt 0 ]; do
     --phantom-queue-hours) PHANTOM_QUEUE_HOURS="$2"; shift 2 ;;
     --dormant-pr-days) DORMANT_PR_DAYS="$2"; shift 2 ;;
     --sha)               SHAS+=("$2"); shift 2 ;;
+    --mode)              MODE="${2:-}"; shift 2 ;;
     -h|--help)           usage; exit 0 ;;
     *) warn "unknown argument: $1"; usage >&2; exit 2 ;;
   esac
 done
+
+case "$MODE" in
+  pr|main) ;;
+  *) warn "--mode must be pr or main, not '$MODE'"; exit 2 ;;
+esac
+# THE ONE SWITCH. The test's mode arms flip this value and watch the verdict move.
+if [ "$MODE" = "main" ]; then FAIL_ON_ABSENT=0; else FAIL_ON_ABSENT=1; fi
 
 command -v jq >/dev/null 2>&1 || { warn "jq is required"; exit 2; }
 
@@ -388,13 +411,47 @@ fixture() { # <name> — path, or empty if absent
 # absence of the field can only make the census LOUDER, never quieter.
 read_open_prs() {
   local f
-  if [ -n "$FIXTURES" ]; then
-    f="$(fixture prs.json)" || { warn "fixtures mode: missing prs.json"; return 1; }
-    jq -c '.[] | {number, sha: .headRefOid, updated_at: .updatedAt, mergeable: (.mergeable // "UNKNOWN")}' "$f"
+  {
+    if [ -n "$FIXTURES" ]; then
+      f="$(fixture prs.json)" || { warn "fixtures mode: missing prs.json"; return 1; }
+      cat "$f"
+    else
+      gh pr list --repo "$REPO" --state open --limit 100 \
+        --json number,headRefOid,updatedAt,mergeable,title,isDraft,author,createdAt 2>/dev/null
+    fi
+  } | jq -c '.[] | {number, sha: .headRefOid, updated_at: .updatedAt,
+    mergeable: (.mergeable // "UNKNOWN"), title, isDraft, author: .author.login, createdAt}'
+}
+
+# ── parked heads ─────────────────────────────────────────────────────────────
+# THE POLICY (issue #36476). A parked head is an open PR that will not merge as
+# it stands, on purpose: its absences are counted, listed and printed under
+# NOTICE and in the PARKED summary, and they never fail the run. Every other
+# open head keeps the SCREAM, so an active PR missing a required context still
+# reds the census (selftest "unparked control").
+#   DRAFT       isDraft. Prototypes and owner-held drafts.
+#   HOLD        the title starts with HOLD. The owner parked it.
+#   DEPENDABOT  authored by Dependabot, AT ANY AGE. Dependabot runs get no
+#               repository secrets, so the gated aggregators never finish on
+#               them, and a head opened before a context became required (the
+#               "Barkdown parity gate" of 2026-12-10) never renders it at all.
+#               A seven-day grace only moved that red seven days later: three
+#               Dependabot heads of 2026-12-06/07 kept main's census red for a
+#               day after the first policy (#36478) landed. Bumps are a
+#               dependency-sweep job, not a census finding. The class keys on
+#               the AUTHOR, which a human PR cannot take; a human PR on a
+#               dependabot/ branch name stays unparked.
+# This classifies only. It never comments on, labels, closes or rebases a PR.
+parked_class() { # <pr row>
+  local row="$1"
+  if [ "$(jq -r '.isDraft' <<<"$row")" = "true" ]; then
+    echo DRAFT
+  elif [[ "$(jq -r '.title // empty' <<<"$row")" == HOLD* ]]; then
+    echo HOLD
   else
-    gh pr list --repo "$REPO" --state open --limit 100 \
-      --json number,headRefOid,updatedAt,mergeable 2>/dev/null \
-      | jq -c '.[] | {number, sha: .headRefOid, updated_at: .updatedAt, mergeable: (.mergeable // "UNKNOWN")}'
+    case "$(jq -r '.author // empty' <<<"$row")" in
+      app/dependabot|'dependabot[bot]') echo DEPENDABOT ;;
+    esac
   fi
 }
 
@@ -451,6 +508,28 @@ read_head_runs() { # <sha>
     gh_api "repos/$REPO/actions/runs?head_sha=$sha&per_page=100" \
       '.workflow_runs[] | {id, path, status, run_attempt, created_at, conclusion}'
   fi
+}
+
+# A second read of ONE workflow's runs on a head, off the commit's check suites
+# rather than the `?head_sha=` search. That search is index-backed and can omit
+# a run that exists: on 2026-12-11 it left out elixir.yml on PR #36610 and
+# cloud.yml on PR #36615 for an hour while both runs were live, and the census
+# filed NO_RUN (issue #36636). Only consulted before a NO_RUN verdict. Prints
+# NDJSON rows in read_head_runs' shape. A failed read returns 1 and the caller
+# keeps NO_RUN: this read can only quiet a verdict it proves wrong.
+read_head_runs_direct() { # <sha> <workflow path>
+  local sha="$1" wf="$2" f ids id
+  if [ -n "$FIXTURES" ]; then
+    f="$(fixture "suite-runs-$sha.json")" || return 0
+    jq -c --arg p "$wf" '.workflow_runs[] | select(.path == $p) | {id, path, status, run_attempt, created_at, conclusion}' "$f"
+    return 0
+  fi
+  ids="$(gh api graphql --paginate -F owner="${REPO%%/*}" -F name="${REPO#*/}" -F sha="$sha" \
+    -f query='query($owner:String!,$name:String!,$sha:GitObjectID!,$endCursor:String){repository(owner:$owner,name:$name){object(oid:$sha){... on Commit{checkSuites(first:100,after:$endCursor){nodes{workflowRun{databaseId file{path}}} pageInfo{hasNextPage endCursor}}}}}}' \
+    --jq ".data.repository.object.checkSuites.nodes[] | select(.workflowRun.file.path == \"$wf\") | .workflowRun.databaseId" 2>/dev/null)" || return 1
+  for id in $ids; do
+    gh_api "repos/$REPO/actions/runs/$id" '{id, path, status, run_attempt, created_at, conclusion}' || return 1
+  done
 }
 
 # The current head of main, or empty when it cannot be read. Liveness of a
@@ -676,8 +755,8 @@ class_remedy() { # <class>
   esac
 }
 
-census_head() { # <sha> <label> <pr-updated-at> <mergeable>
-  local sha="$1" label="$2" mergeable="${4:-UNKNOWN}"
+census_head() { # <sha> <label> <pr-updated-at> <mergeable> [parked class]
+  local sha="$1" label="$2" mergeable="${4:-UNKNOWN}" parked="${5:-}"
   local checks runs names oldest_queued anchor anchor_label
 
   if ! checks="$(read_check_runs "$sha")"; then
@@ -728,6 +807,15 @@ census_head() { # <sha> <label> <pr-updated-at> <mergeable>
     # and classifying off the first one would date the absence to a run GitHub
     # has already superseded.
     newest="$(printf '%s\n' "$wfruns" | grep . | jq -sc 'sort_by(.created_at, .id) | last // empty' 2>/dev/null)"
+
+    if [ -z "$newest" ] || [ "$newest" = "null" ]; then
+      if wfruns="$(read_head_runs_direct "$sha" "$wf")"; then
+        newest="$(printf '%s\n' "$wfruns" | grep . | jq -sc 'sort_by(.created_at, .id) | last // empty' 2>/dev/null)"
+        [ -n "$newest" ] && say "         note    $label: the head_sha run search omitted $wf run $(jq -r '.id' <<<"$newest"); classified off the commit's check suites"
+      else
+        warn "         note    $label: the check-suite read for $wf failed; NO_RUN stands unconfirmed"
+      fi
+    fi
 
     if [ -z "$newest" ] || [ "$newest" = "null" ]; then
       # A pull request whose merge commit GitHub cannot compute runs NO
@@ -854,6 +942,10 @@ census_head() { # <sha> <label> <pr-updated-at> <mergeable>
         [ "$class" = "UNDISPATCHED_YOUNG" ] && UNDISPATCHED_YOUNG_ROWS=$((UNDISPATCHED_YOUNG_ROWS + 1))
         ;;
       *)
+        if [ -n "$parked" ]; then
+          PARKED_ABSENT_ROWS=$((PARKED_ABSENT_ROWS + 1))
+          continue
+        fi
         say "ABSENT   $label  head $sha"
         say "         context \"$ctx\" renders nowhere on this head"
         say "         class   $class"
@@ -861,6 +953,8 @@ census_head() { # <sha> <label> <pr-updated-at> <mergeable>
         say "         age     $(age_hours "$anchor")h  (anchor: $anchor_label $anchor)"
         say "         run     $rid  producer $wf"
         ABSENT_ROWS=$((ABSENT_ROWS + 1))
+        ABSENT_LIST="$ABSENT_LIST$label	$ctx	$class
+"
         case "$label" in
           "PR #"*) ABSENT_HEAD_TOKENS="$ABSENT_HEAD_TOKENS
 pr${label#PR #}" ;;
@@ -939,11 +1033,18 @@ else
     else
       LIVE_HEADS="$LIVE_HEADS $(jq -r '.sha' <<<"$row")"
     fi
+    pr_label="PR #$(jq -r '.number' <<<"$row")"
+    parked="$(parked_class "$row")"
+    if [ -n "$parked" ]; then
+      say "NOTICE   $pr_label  class $parked — required-context absences are advisory"
+      PARKED_HEADS="$PARKED_HEADS
+$parked ${pr_label#PR }"
+    fi
     census_head \
       "$(jq -r '.sha' <<<"$row")" \
-      "PR #$(jq -r '.number' <<<"$row")" \
+      "$pr_label" \
       "$(jq -r '.updated_at' <<<"$row")" \
-      "$(jq -r '.mergeable // "UNKNOWN"' <<<"$row")"
+      "$(jq -r '.mergeable // "UNKNOWN"' <<<"$row")" "$parked"
   done <<<"$PRS"
   MAIN_HEAD="$(read_main_head)" || MAIN_HEAD=""
   if [ -n "$MAIN_HEAD" ]; then
@@ -1097,10 +1198,12 @@ fi
 # not the other one fired. A reader grepping `VERDICT  queue limb` gets an
 # answer that the absence limb cannot suppress, dilute or push off the top of
 # the log — and that holds even if only half of this file ever lands.
-if [ "$ABSENT_ROWS" -gt 0 ]; then
+if [ "$ABSENT_ROWS" -gt 0 ] && [ "$FAIL_ON_ABSENT" = "0" ]; then
+  say "VERDICT  absence limb : WARN — $ABSENT_ROWS required context(s) render nowhere on an open head (mode main: a warning, not a red on main)"
+elif [ "$ABSENT_ROWS" -gt 0 ]; then
   say "VERDICT  absence limb : SCREAM — $ABSENT_ROWS required context(s) render nowhere on an open head and are not self-resolving"
 else
-  say "VERDICT  absence limb : clean — every required context is rendered, or its producing run is still working on it"
+  say "VERDICT  absence limb : clean — no actionable required-context absences"
 fi
 if [ "$STALE_ROWS" -gt 0 ]; then
   say "VERDICT  queue limb   : SCREAM — $STALE_ROWS queued run(s) older than ${STALE_QUEUE_HOURS}h with a live remedy (re-run or cancel)"
@@ -1113,10 +1216,24 @@ fi
 if [ "$ORPHAN_ROWS" -gt 0 ]; then
   say "NOTICE   queue limb   : $ORPHAN_ROWS orphaned run record(s) — undispatchable, on heads no open PR or main carries. No remedy exists; kept as the audit trail of the class."
 fi
+# ── the parked summary ───────────────────────────────────────────────────────
+# One line, always printed, so a parked head can never become invisible: the
+# count per class and every PR number, plus how many absences it carries.
+parked_summary() {
+  local lines n cls nums out=""
+  lines="$(printf '%s\n' "$PARKED_HEADS" | grep . || true)"
+  n="$(printf '%s\n' "$lines" | grep -c . || true)"
+  for cls in DEPENDABOT DRAFT HOLD; do
+    nums="$(printf '%s\n' "$lines" | awk -v c="$cls" '$1 == c { print $2 }' | paste -sd' ' -)"
+    [ -n "$nums" ] && out="$out  $cls=$(wc -w <<<"$nums" | tr -d ' ') ($nums)"
+  done
+  echo "PARKED   heads=$n  advisory-absences=$PARKED_ABSENT_ROWS${out}"
+}
 say ""
+parked_summary
 say "SUMMARY  absent=$ABSENT_ROWS  stale-queued=$STALE_ROWS  unknown=$UNKNOWN_ROWS  in-flight=$PENDING_ROWS  orphaned=$ORPHAN_ROWS  phantom-queued=$PHANTOM_ROWS"
 # Its own line, not a seventh SUMMARY field: readers already parse SUMMARY.
-say "CADENCE  undispatched-young=$UNDISPATCHED_YOUNG_ROWS  (non-zero = re-arm: a producer run exists that can end without emitting any event)"
+say "CADENCE  undispatched-young=$UNDISPATCHED_YOUNG_ROWS  (producer runs created with no jobs dispatched)"
 
 # ── the notify keys ──────────────────────────────────────────────────────────
 # THE KEY IDENTIFIES THE FINDING, NOT THE WORKFLOW. scripts/file-ci-failure-issue.sh
@@ -1158,27 +1275,57 @@ notify_keys
 say "NOTIFY   absence-key=${ABSENT_KEY:-none}  queue-key=${QUEUE_KEY:-none}"
 
 # The workflow reads these as step outputs. Opt-in, so a hermetic harness run
-# inside a CI step never writes into that step's outputs by accident. ALL THREE
-# are written on every run, empty included, so a retried census overwrites the
-# first attempt's values rather than inheriting them.
+# inside a CI step never writes into that step's outputs by accident. Write
+# both keys even when empty so a retry overwrites the first attempt's values.
 if [ "${ABSENT_CENSUS_EMIT_OUTPUT:-}" = "1" ] && [ -n "${GITHUB_OUTPUT:-}" ]; then
   {
-    echo "undispatched_young=$UNDISPATCHED_YOUNG_ROWS"
     echo "absent_key=$ABSENT_KEY"
     echo "queue_key=$QUEUE_KEY"
   } >> "$GITHUB_OUTPUT"
+fi
+# The same opt-in writes the parked list into the run's step summary, where a
+# green run still shows what is parked.
+if [ "${ABSENT_CENSUS_EMIT_OUTPUT:-}" = "1" ] && [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+  {
+    echo "### Absent-context census"
+    echo
+    echo "- actionable absences: $ABSENT_ROWS · stale queued runs: $STALE_ROWS"
+    echo "- parked heads (counted, never a red): \`$(parked_summary)\`"
+    if [ -n "$ABSENT_LIST" ]; then
+      echo
+      echo "Absent required contexts (mode $MODE):"
+      echo
+      printf '%s' "$ABSENT_LIST" | while IFS='	' read -r l c k; do
+        [ -n "$l" ] && echo "- $l lacks \`$c\` (class $k)"
+      done
+    fi
+  } >> "$GITHUB_STEP_SUMMARY"
+fi
+
+# THE WARNING ARM (--mode main). One annotation per absent row, so the run page
+# names every PR and context without a log read. `%` is escaped as GitHub's
+# workflow-command parser requires; a context name carries no newline.
+if [ "$FAIL_ON_ABSENT" = "0" ] && [ -n "$ABSENT_LIST" ]; then
+  printf '%s' "$ABSENT_LIST" | while IFS='	' read -r l c k; do
+    [ -n "$l" ] || continue
+    msg="$l lacks \"$c\" (class $k). Remedy: $(class_remedy "$k")"
+    echo "::warning title=Absent required context::${msg//%/%25}"
+  done
 fi
 
 [ "$CONFIG_FAULT" = "1" ] && {
   warn "CONFIGURATION FAULT — this run's credential cannot read the Actions and check-run endpoints. A census with no authority is not a clean census."
   exit 3
 }
-if [ "$ABSENT_ROWS" -gt 0 ] || [ "$STALE_ROWS" -gt 0 ]; then
+# An absence counts toward exit 1 only in --mode pr. The queue limb always does.
+SCREAM_ABSENT=0
+[ "$FAIL_ON_ABSENT" = "1" ] && SCREAM_ABSENT="$ABSENT_ROWS"
+if [ "$SCREAM_ABSENT" -gt 0 ] || [ "$STALE_ROWS" -gt 0 ]; then
   # Only the limbs that actually fired. A verdict that recites "and 0 queued
   # run(s)" beside a real finding reads like a template, and a template is what
   # a human learns to stop reading.
   FOUND=""
-  [ "$ABSENT_ROWS" -gt 0 ] && FOUND="$ABSENT_ROWS required context(s) render nowhere on an open head"
+  [ "$SCREAM_ABSENT" -gt 0 ] && FOUND="$ABSENT_ROWS required context(s) render nowhere on an open head"
   [ "$STALE_ROWS" -gt 0 ] && FOUND="${FOUND:+$FOUND, and }$STALE_ROWS queued run(s) older than ${STALE_QUEUE_HOURS}h"
   warn "SCREAM: $FOUND. None of it shows up as a red check anywhere, which is why this exits non-zero."
   exit 1
@@ -1186,5 +1333,8 @@ fi
 if [ "$UNKNOWN_ROWS" -gt 0 ]; then
   warn "UNKNOWN: $UNKNOWN_ROWS head(s) or feed(s) could not be read. Reporting that as 'nothing found' is the failure this census exists to abolish."
   exit 2
+fi
+if [ "$ABSENT_ROWS" -gt 0 ]; then
+  warn "WARN: $ABSENT_ROWS required context(s) render nowhere on an open head. Mode main: each is a ::warning above, not a red on main. Branch protection blocks those PRs' merges."
 fi
 exit 0

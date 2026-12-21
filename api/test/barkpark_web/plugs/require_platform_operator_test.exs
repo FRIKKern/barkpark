@@ -80,8 +80,8 @@ defmodule BarkparkWeb.Plugs.RequirePlatformOperatorTest do
     raw_op_id = uniq("op-id")
     {:ok, tok_op_id} = admin_token(raw_op_id, uniq("lbl-op-id"), ws_a.id)
 
-    # OPERATOR 2 — admitted by BARKPARK_OPERATOR_EMAILS through a PAT's
-    # owner_user_id -> Accounts user -> email.
+    # NOT AN OPERATOR 2 — a PAT whose owner's email is on the retired
+    # BARKPARK_OPERATOR_EMAILS list (#36489: emails never admit).
     {:ok, user} =
       Accounts.register_user(%{email: uniq("op-pat") <> "@example.com", password: @password})
 
@@ -97,9 +97,8 @@ defmodule BarkparkWeb.Plugs.RequirePlatformOperatorTest do
     # seats them); since owner ruling #2 the owner's seat must allow admin too.
     {:ok, _} = Barkpark.Tenancy.Auth.create_membership(ws_a.id, user.id, "admin", "user")
 
-    # OPERATOR 3 — admitted by BARKPARK_OPERATOR_EMAILS through the app-token
-    # label convention `app:<email>` (the same one
-    # Auth.revoke_app_tokens_for_email/2 matches on).
+    # NOT AN OPERATOR 3 — an app token labelled `app:<email>` (the convention
+    # Auth.revoke_app_tokens_for_email/2 matches on) for a listed email.
     app_email = uniq("op-app") <> "@example.com"
     raw_op_app = uniq("op-app-tok")
     {:ok, _tok_op_app} = admin_token(raw_op_app, "app:" <> app_email, ws_a.id)
@@ -228,11 +227,11 @@ defmodule BarkparkWeb.Plugs.RequirePlatformOperatorTest do
       assert is_nil(conn.status)
     end
 
-    test "warn_if_unset/0 emits the startup warning naming the seven groups and both env vars" do
+    test "warn_if_unset/0 emits the startup warning naming the seven groups and the env var" do
       log = capture_log(fn -> assert RequirePlatformOperator.warn_if_unset() == :ok end)
 
       assert log =~ "[Operator]"
-      assert log =~ "BARKPARK_OPERATOR_EMAILS"
+      refute log =~ "BARKPARK_OPERATOR_EMAILS"
       assert log =~ "BARKPARK_OPERATOR_TOKEN_IDS"
       assert log =~ "/v1/secrets/:name"
       assert log =~ "/v1/plugins/settings/:plugin_name"
@@ -248,7 +247,8 @@ defmodule BarkparkWeb.Plugs.RequirePlatformOperatorTest do
     end
 
     test "the allowlist reads as EMPTY, which is what makes the arm above meaningful" do
-      assert RequirePlatformOperator.allowlist() == %{emails: [], token_ids: []}
+      assert RequirePlatformOperator.allowlist() == %{token_ids: []}
+      refute RequirePlatformOperator.armed?()
     end
   end
 
@@ -257,8 +257,8 @@ defmodule BarkparkWeb.Plugs.RequirePlatformOperatorTest do
   describe "allowlist SET (armed) — the workspace admin is refused" do
     setup ctx do
       # Armed with a principal that is NOT ctx.admin_a: the id of the
-      # id-listed operator token, and the two operator EMAILS (upper-cased, to
-      # prove the match is case-insensitive on both sides).
+      # id-listed operator token. The two EMAILS sit on the retired list and
+      # must admit nobody.
       put_allowlist(
         [String.upcase(ctx.op_pat_email), String.upcase(ctx.op_app_email)],
         [ctx.op_id_token.id]
@@ -290,7 +290,7 @@ defmodule BarkparkWeb.Plugs.RequirePlatformOperatorTest do
       assert body["error"]["message"] == "platform operator access required"
       assert body["error"]["hint"] =~ token.id
       assert body["error"]["hint"] =~ "BARKPARK_OPERATOR_TOKEN_IDS"
-      assert body["error"]["hint"] =~ "BARKPARK_OPERATOR_EMAILS"
+      refute body["error"]["hint"] =~ "BARKPARK_OPERATOR_EMAILS"
       refute body["error"]["hint"] =~ "member of this workspace"
       assert body["error"]["hint"] =~ Barkpark.SetupDocs.url(:operator_access)
       refute conn_body_has_raw?(body, ctx.admin_a)
@@ -334,9 +334,16 @@ defmodule BarkparkWeb.Plugs.RequirePlatformOperatorTest do
       assert get(as(ctx.op_id), "/v1/plugins").status == 200
     end
 
-    test "an EMAIL-listed operator is served through a PAT's owner_user_id", ctx do
-      body = as(ctx.op_pat) |> get("/v1/secrets/#{ctx.secret}") |> json_response(200)
-      assert body["value"] == ctx.value
+    # #36489: the owner's email on the list admits nothing, through the plug
+    # or `permits?/1`.
+    test "a PAT whose owner's email is on the email list is refused", ctx do
+      conn = as(ctx.op_pat) |> get("/v1/secrets/#{ctx.secret}")
+      assert conn.status == 403
+      assert Jason.decode!(conn.resp_body)["error"]["required"] == "platform_operator"
+      refute conn.resp_body =~ ctx.value
+
+      {:ok, token} = Auth.verify_token(ctx.op_pat)
+      refute RequirePlatformOperator.permits?(token)
     end
 
     # AMENDED 2026-10-04 (task-60ed926e61d3d048): a label is chosen by the
@@ -366,18 +373,16 @@ defmodule BarkparkWeb.Plugs.RequirePlatformOperatorTest do
   # ── The allowlist reader itself ────────────────────────────────────────
 
   describe "allowlist/0" do
-    test "trims, downcases emails and drops blank entries" do
+    test "trims, downcases token ids and drops blank entries; emails are not read" do
       put_allowlist(["  OPS@Example.COM ", "", "   "], ["  ABC-123  ", ""])
 
-      assert RequirePlatformOperator.allowlist() == %{
-               emails: ["ops@example.com"],
-               token_ids: ["abc-123"]
-             }
+      assert RequirePlatformOperator.allowlist() == %{token_ids: ["abc-123"]}
     end
 
     test "a list of only blanks reads as UNSET, so a stray comma cannot arm the tier" do
       put_allowlist([" ", ""], ["", "  "])
-      assert RequirePlatformOperator.allowlist() == %{emails: [], token_ids: []}
+      assert RequirePlatformOperator.allowlist() == %{token_ids: []}
+      refute RequirePlatformOperator.armed?()
     end
 
     test "warn_if_unset/0 is SILENT once either key is armed", ctx do

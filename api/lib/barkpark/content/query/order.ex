@@ -28,6 +28,11 @@ defmodule Barkpark.Content.Query.Order do
   # An id is an identifier, not language: no collation (task-7432da7989196de0).
   def with_collation({:field, "_id", _dir} = spec, _collation), do: spec
   def with_collation({:field, field, dir}, collation), do: {:field, field, dir, collation}
+  def with_collation({:hop, path, dir}, collation), do: {:hop, path, dir, collation}
+
+  def with_collation({:reader_title, dir, _, policy}, collation),
+    do: {:reader_title, dir, collation, policy}
+
   def with_collation(other, _collation), do: other
 
   # Multi-field sort: a list of specs applied in order. Ecto's order_by accumulates
@@ -54,6 +59,13 @@ defmodule Barkpark.Content.Query.Order do
   # as a bound parameter in the fragment, so it is injection-safe.
   # `_id` sorts by the `doc_id` column (task-7432da7989196de0): the stable key
   # a caller pages by, as in Sanity's `order(_id asc)`.
+  def sort(q, {{:reader_title, dir, collation, policy}, _content}),
+    do:
+      order_by(
+        q,
+        ^[{dir, collate(Barkpark.Content.Papers.ReaderTitle.column(policy), collation)}]
+      )
+
   def sort(q, {{:field, "_id", dir}, _content}), do: order_by(q, [d], [{^dir, d.doc_id}])
   def sort(q, {{:field, "title", dir}, _content}), do: order_by(q, [d], [{^dir, d.title}])
   def sort(q, {{:field, "status", dir}, _content}), do: order_by(q, [d], [{^dir, d.status}])
@@ -69,6 +81,33 @@ defmodule Barkpark.Content.Query.Order do
 
   def sort(q, {{:field, field, dir, collation}, content}) when collation in @collation_names,
     do: order_by(q, ^content_terms(content, field, dir, collation))
+
+  # One reference hop (task-062d72c129fae3a9): `ReferenceHop.resolve_order/4`
+  # built `rows`, each listing row's `src_id` beside its target's columns. A
+  # row whose target is missing joins nothing and sorts as a missing field.
+  def sort(q, {{:hop_rows, rows, path, dir, collation}, _content}) do
+    q = join(q, :left, [d], h in subquery(rows), on: h.src_id == d.id)
+
+    case path do
+      "_id" ->
+        order_by(q, ^[{dir, dynamic([..., h], h.doc_id)}])
+
+      "_type" ->
+        order_by(q, ^hop_column("type", dir, collation))
+
+      "_createdAt" ->
+        order_by(q, ^[{dir, dynamic([..., h], h.inserted_at)}])
+
+      "_updatedAt" ->
+        order_by(q, ^[{dir, dynamic([..., h], h.updated_at)}])
+
+      column when column in ["title", "status"] ->
+        order_by(q, ^hop_column(column, dir, collation))
+
+      _content ->
+        order_by(q, ^content_terms(dynamic([..., h], h.content), path, dir, collation))
+    end
+  end
 
   # Fail LOUD on an unsupported order term, mirroring InvalidFilterError's
   # precedent for an unsupported FILTER (an unsupported SORT is the same
@@ -98,6 +137,11 @@ defmodule Barkpark.Content.Query.Order do
 
     text = dynamic(fragment("jsonb_extract_path_text(?, VARIADIC ?)", ^content, ^segs))
     [{dir, numeric}, {dir, collate(text, collation)}]
+  end
+
+  defp hop_column(column, dir, collation) do
+    value = dynamic([..., h], field(h, ^String.to_existing_atom(column)))
+    [{dir, collate(value, collation)}]
   end
 
   defp collate(text, nil), do: text

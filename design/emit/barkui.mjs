@@ -3,12 +3,13 @@
 //
 // BarkUI, the shared UI foundation, reads UI SDK's `--ui-*` colour names plus a
 // few `--bark-*` names of its own. This module writes every BarkUI skin
-// (barkuiSkins below: neutral, BarkUI's own default in design/barkui-skins/,
+// (barkuiSkins below: neutral, BarkUI's default and an optional Barkpark theme,
 // then each theme in design/themes/) under those names from the same derived
 // slots the other surfaces read. Each skin writes every colour once as
 // `light-dark(<light>, <dark>)`; each arm is the exact string the Studio region
-// writes for that slot and mode (for neutral, which has no Studio region, the
-// string Studio's emitter would write from its palette), so the two cannot drift.
+// writes for that slot and mode (for a skin of BarkUI's own, which has no Studio
+// region, the string Studio's emitter would write from its palette), so the two
+// cannot drift.
 // That is the Studio region's `hsl(<channels>)` for every name but the three the
 // skin's primary draws: --ui-primary and --ui-ring-border, the primary slot's
 // `hsl(<channels>)` (the edge walked where it must be), and --ui-ring, the focus
@@ -72,19 +73,20 @@
 //   When one element carries both scheme attributes and they disagree, dark wins,
 //   because the dark rule comes after the light one.
 
-import { readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadThemes, themePalette } from "./source.mjs";
 import { alpha, hsl, STATUS_ROLES } from "./vocab.mjs";
 import { depthKey, DEPTHS, pointedName, SURFACE_ROLES, SURFACES, surfaceValues } from "./barkui-surfaces.mjs";
 
-// BarkUI's skins: its own, in design/barkui-skins/, then Barkpark's themes
-// (design/themes/, loadThemes()). A skin of BarkUI's own has a theme's shape, so
-// themePalette() reads it unchanged, but it is no Barkpark theme: no Studio,
-// Cloud, Go or Elixir artifact reads it, and the sheet names it by data-skin
-// alone. BarkUI's default is neutral, ink on paper with no accent; Barkpark's own
-// default theme (DEFAULT_THEME) stays evergreen. The default comes first, so it is
+// BarkUI's skins: any of its own, in design/barkui-skins/ (none today), then
+// Barkpark's themes (design/themes/, loadThemes()). A skin of BarkUI's own has a
+// theme's shape, so themePalette() reads it unchanged, but it is no Barkpark
+// theme: no Studio, Cloud, Go or Elixir artifact reads it, and the sheet names it
+// by data-skin alone. BarkUI's default is neutral, ink on paper with no accent,
+// which is also an optional Barkpark theme (design/themes/neutral.json);
+// Barkpark's own default theme (DEFAULT_THEME) stays evergreen. The default comes first, so it is
 // the sheet's first skin rule and the one :root carries, and every list read off
 // the sheet (the showroom's skin switch, the pictures, the check's first skin)
 // starts with it.
@@ -92,7 +94,7 @@ export const BARKUI_DEFAULT_SKIN = "neutral";
 export const BARKUI_SKINS_DIR = join(dirname(dirname(fileURLToPath(import.meta.url))), "barkui-skins");
 
 export function barkuiSkins(themes = loadThemes()) {
-  const own = readdirSync(BARKUI_SKINS_DIR)
+  const own = (existsSync(BARKUI_SKINS_DIR) ? readdirSync(BARKUI_SKINS_DIR) : [])
     .filter((f) => f.endsWith(".json"))
     .sort()
     .map((f) => {

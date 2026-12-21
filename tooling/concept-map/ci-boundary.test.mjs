@@ -25,6 +25,7 @@ import {
   isCompositionRootFile,
   isEntryPoint,
   isMixTaskFile,
+  isPluginContractEdge,
   isWebLayerFile,
 } from "./entrypoints.mjs";
 
@@ -395,6 +396,46 @@ test("the composition-root rule is EXACT-PATH, not a *application.ex pattern", (
     assert.equal(isCompositionRootFile(f), false, `${f} must NOT match the composition root`);
     assert.equal(isEntryPoint(f), false, `${f} must NOT be an entry-point`);
   }
+});
+
+// ── PLUGIN CONTRACT EDGE ─────────────────────────────────────────────────────
+//
+// A plugin root's `use Barkpark.Plugin` is conformance to the contract, not
+// coupling, so the passes skip that ONE edge. Both directions: the root → contract
+// edge is not counted, and every neighbouring shape still is.
+
+test("plugin contract edge: a plugin root's edge to plugin.ex is not counted", () => {
+  const C = "api/lib/barkpark/plugin.ex";
+  for (const s of [
+    "api/lib/barkpark/plugins/indx.ex",
+    "api/lib/barkpark/plugins/tasks.ex",
+    "api/lib/barkpark/plugins/ecosystem_panel.ex",
+  ]) {
+    assert.equal(isPluginContractEdge(s, C), true, `${s} -> ${C} must be skipped`);
+  }
+});
+
+test("plugin contract edge: inner modules, core code and other targets are still counted", () => {
+  const C = "api/lib/barkpark/plugin.ex";
+  for (const [s, d] of [
+    ["api/lib/barkpark/plugins/indx/retriever.ex", C], // inner plugin module
+    ["api/lib/barkpark/plugins/tasks/mix_tasks/x.ex", C],
+    ["api/lib/barkpark/sharing/share.ex", C], // core → contract, the #16145 shape
+    ["api/lib/barkpark/tasks/mutate_guards.ex", C],
+    ["api/lib/barkpark/plugin.ex", C],
+    ["api/lib/barkpark/plugins/indx.ex", "api/lib/barkpark/search/retrievers.ex"], // root → other target
+    ["api/lib/barkpark/plugins/indx.ex", "api/lib/barkpark/plugins/manifest.ex"],
+    ["api/lib/barkpark/plugins/indx.ex", "api/lib/barkpark/plugin/registry.ex"],
+    ["api/lib/barkpark/plugins/indx.exs", C],
+    ["api/lib/barkpark/plugins/Indx.ex", C],
+    ["lib/barkpark/plugins/indx.ex", C],
+    [undefined, C],
+    ["api/lib/barkpark/plugins/indx.ex", undefined],
+  ]) {
+    assert.equal(isPluginContractEdge(s, d), false, `${s} -> ${d} must still count`);
+  }
+  // Edge-scoped, not file-scoped: the root is NOT an entry-point.
+  assert.equal(isEntryPoint("api/lib/barkpark/plugins/indx.ex"), false);
 });
 
 // ── ACCEPTED-UNTIL-FIXED: the three arms, and their mutation harness ────────

@@ -1239,14 +1239,14 @@ defmodule BarkparkCloud.Web.RouterTest do
     end
 
     # platform-operator (charter GR9 interim principal). The boolean is derived
-    # SOLELY from the :platform_admin_emails allowlist — fail-closed to false
+    # SOLELY from the :platform_admin_user_ids allowlist — fail-closed to false
     # when the allowlist is unset/empty, never from a team role.
 
     test "unset allowlist → platform_operator false (fail-closed)" do
       {user, _team} = user_with_team()
       {:ok, token} = Accounts.create_user_session_token(user)
 
-      # No :platform_admin_emails configured (test default) — even an owner is
+      # No :platform_admin_user_ids configured (test default) — even an owner is
       # NOT a platform operator. Distinct random email keeps this immune to any
       # allowlist a concurrent async test might momentarily set.
       conn = call(:get, "/v1/me", nil, token)
@@ -1255,13 +1255,13 @@ defmodule BarkparkCloud.Web.RouterTest do
       assert json_body(conn)["user"]["platform_operator"] == false
     end
 
-    test "session email in :platform_admin_emails → platform_operator true" do
+    test "session user id in :platform_admin_user_ids → platform_operator true" do
       {user, _team} = user_with_team()
       {:ok, token} = Accounts.create_user_session_token(user)
 
-      prev = Application.get_env(:barkpark_cloud, :platform_admin_emails)
-      Application.put_env(:barkpark_cloud, :platform_admin_emails, [user.email])
-      on_exit(fn -> Application.put_env(:barkpark_cloud, :platform_admin_emails, prev) end)
+      prev = Application.get_env(:barkpark_cloud, :platform_admin_user_ids)
+      Application.put_env(:barkpark_cloud, :platform_admin_user_ids, [user.id])
+      on_exit(fn -> Application.put_env(:barkpark_cloud, :platform_admin_user_ids, prev) end)
 
       conn = call(:get, "/v1/me", nil, token)
 

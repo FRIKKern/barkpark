@@ -1,1 +1,0 @@
-Fixtures for all seven exit-state cases are committed under scripts/measurements/fixtures/ and marked SYNTHETIC in-file.

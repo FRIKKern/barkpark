@@ -214,7 +214,7 @@ defmodule BarkparkWeb.PublicPaperStructuredControlsTest do
         raw,
         "public structured writer",
         @dataset,
-        ["read", "write"],
+        ~w(read write publish),
         Barkpark.TenancyFixtures.default_workspace_id!()
       )
 

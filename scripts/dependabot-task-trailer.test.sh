@@ -39,11 +39,9 @@ if [ -z "$STANDING" ]; then
   exit 2
 fi
 
-TMP="$(mktemp -d)"
-trap 'rm -rf "$TMP"' EXIT
-PASS=0; FAIL=0
-ok()   { PASS=$((PASS+1)); printf 'ok   %s\n' "$1"; }
-bad()  { FAIL=$((FAIL+1)); printf 'FAIL %s\n     %s\n' "$1" "${2:-}"; }
+# shellcheck source=/dev/null
+. "$(dirname "${BASH_SOURCE[0]}")/lib/harness.sh"
+harness_tmpdir
 
 # run <script> <actor> <head_ref> <body> -> sets RC and OUT
 run() {
@@ -322,7 +320,6 @@ else
 fi
 
 echo
-echo "dependabot-task-trailer.test: ${PASS} passed, ${FAIL} failed"
-[ "$FAIL" = 0 ] || exit 1
+harness_finish "dependabot-task-trailer.test"
 [ "$PASS" -gt 0 ] || { echo "CANNOT MEASURE: zero assertions ran (rc 2)" >&2; exit 2; }
 exit 0

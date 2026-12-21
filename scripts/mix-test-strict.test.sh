@@ -47,12 +47,12 @@ case "$REFUSE_EXIT" in
   ''|*[!0-9]*) echo "mix-test-strict.test: CANNOT MEASURE — no REFUSE_EXIT=<int> line in $SUBJECT" >&2; exit 2 ;;
 esac
 
-pass=0; fail=0
-ok()  { pass=$((pass + 1)); echo "  ok   $*"; }
-bad() { fail=$((fail + 1)); echo "  FAIL $*"; }
+. "$ROOT/scripts/lib/harness.sh"
+# bad_out <label> <captured>: a FAIL, then the subject's output it judged.
+bad_out() { bad "$1"; printf '%s\n' "$2" >&2; }
 
-TMP="$(mktemp -d "${TMPDIR:-/tmp}/mtstrict.XXXXXX")"
-trap 'rm -rf "$TMP"' EXIT
+# EXIT 2 = cannot measure (see the header): no scratch dir means no fixture.
+harness_tmpdir mtstrict || exit 2
 
 # ---- fixture mix project -----------------------------------------------------
 PROJ="$TMP/proj"
@@ -134,17 +134,17 @@ expect_refusal() { # label, expected-substring, args...
   if [ "$RC" -ne "$REFUSE_EXIT" ]; then bad "$label — expected exit $REFUSE_EXIT, got $RC"; return; fi
   case "$OUT" in
     *"$needle"*) ok "$label (exit $REFUSE_EXIT, names '$needle')" ;;
-    *) bad "$label — exit $REFUSE_EXIT but output never named '$needle'"; printf '%s\n' "$OUT" ;;
+    *) bad_out "$label — exit $REFUSE_EXIT but output never named '$needle'" "$OUT" ;;
   esac
 }
 
 expect_pass() { # label, expected-forwarded-argv, args...
   local label="$1" forwarded="$2"; shift 2
   run "$SUBJECT" "$@"
-  if [ "$RC" -ne 0 ]; then bad "$label — expected exit 0, got $RC"; printf '%s\n' "$OUT"; return; fi
+  if [ "$RC" -ne 0 ]; then bad_out "$label — expected exit 0, got $RC" "$OUT"; return; fi
   case "$OUT" in
     *"would exec: mix test $forwarded"*) ok "$label (exit 0, forwards \`mix test $forwarded\`)" ;;
-    *) bad "$label — argv was not forwarded unchanged; wanted 'mix test $forwarded'"; printf '%s\n' "$OUT" ;;
+    *) bad_out "$label — argv was not forwarded unchanged; wanted 'mix test $forwarded'" "$OUT" ;;
   esac
 }
 
@@ -236,11 +236,11 @@ if [ "$RC" -ne "$REFUSE_EXIT" ]; then
 else
   case "$OUT" in
     *"STALE ADDRESS"*) ok "an address an edit MOVED is called STALE ADDRESS (exit $RC)" ;;
-    *) bad "stale address refused but was not classified STALE"; printf '%s\n' "$OUT" ;;
+    *) bad_out "stale address refused but was not classified STALE" "$OUT" ;;
   esac
   case "$OUT" in
     *"Re-address at :9"*) ok "…and it names the line the test sits on NOW (:9)" ;;
-    *) bad "STALE refusal did not tell the operator where to re-address"; printf '%s\n' "$OUT" ;;
+    *) bad_out "STALE refusal did not tell the operator where to re-address" "$OUT" ;;
   esac
   case "$OUT" in
     *"alpha derives op latency"*) ok "…and names the test that moved" ;;
@@ -254,7 +254,7 @@ if [ "$RC" -ne "$REFUSE_EXIT" ]; then
 else
   case "$OUT" in
     *"NEVER NAMED A TEST"*) ok "an address that resolved at no revision is called NEVER NAMED A TEST" ;;
-    *) bad "never-named address refused but was not classified"; printf '%s\n' "$OUT" ;;
+    *) bad_out "never-named address refused but was not classified" "$OUT" ;;
   esac
   case "$OUT" in
     *"STALE ADDRESS"*) bad "the two cases are NOT distinguished — a never-named address read as STALE" ;;
@@ -390,6 +390,4 @@ if [ "$RC" -eq 0 ]; then ok "project-guard neutralised -> a non-project director
 else bad "project-guard neutralised but the non-project case still exited $RC"; fi
 
 echo ""
-echo "mix-test-strict.test: $pass passed, $fail failed."
-[ "$fail" -eq 0 ] || exit 1
-exit 0
+harness_finish "mix-test-strict.test.sh"

@@ -22,7 +22,7 @@ defmodule BarkparkWeb.PaperTocDepthFormTest do
         token,
         "Toc depth",
         "production",
-        ["read", "write"],
+        ~w(read write publish),
         Barkpark.TenancyFixtures.default_workspace_id!()
       )
 

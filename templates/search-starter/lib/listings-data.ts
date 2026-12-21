@@ -214,7 +214,7 @@ export const SAMPLE_LISTINGS: Listing[] = [
   },
 ];
 
-/* ── sample-vs-live provenance (task-fe4648fa743ab0a6) ──────────────────────
+/* ── sample-vs-live provenance ──────────────────────────────────────────────
  *
  * `lib/listings.ts` degrades to the sample rows above rather than throwing, so
  * a broken upstream can never crash the Server Component that renders the map.
@@ -317,7 +317,7 @@ export function resolveListings({
       // Not an error — but not a content anchor either. A managed deploy that
       // was never pointed at a content type has nothing real to stamp into
       // bp-doc-id, and saying so is what stops a BUNDLED SAMPLE id from being
-      // passed off as content-truth (site-spawner D72: fail closed, name why).
+      // passed off as content-truth (fail closed, and name why).
       upstreamReason:
         "listings: LISTINGS_TYPE is unset — no live content source is configured",
     };
@@ -389,7 +389,7 @@ export interface ListingsHealthMarkers {
  * It never fabricates a doc id. Only `source: "live"` — real rows from the
  * configured source — can anchor one; every sample path (unconfigured, failed,
  * empty) anchors NOTHING and names why instead. The gate keeps failing closed,
- * which is correct (site-spawner D72); all this changes is that the refusal is
+ * which is correct; all this changes is that the refusal is
  * legible.
  */
 export function listingsHealthMarkers(

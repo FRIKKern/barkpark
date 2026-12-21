@@ -55,7 +55,7 @@ defmodule BarkparkWeb.SheetsM4AdversarialTest do
 
   defp stop_all_sessions do
     for {_, pid, _, _} <-
-          DynamicSupervisor.which_children(Barkpark.Plugins.Sheets.SessionSupervisor),
+          Barkpark.SheetsSessionTestHelpers.session_children(),
         is_pid(pid) do
       try do
         GenServer.stop(pid, :normal, 5_000)
@@ -145,6 +145,8 @@ defmodule BarkparkWeb.SheetsM4AdversarialTest do
 
   # ── interleaved undo on the same cell ───────────────────────────────────────
 
+  # Plugins-off: the Sheets session runtime (Sheets.register_late_workers/1).
+  @tag :requires_plugins
   test "two users undo interleaved ops on one cell — each restores the prior at THEIR op time" do
     create_sheet!("adv-interleave", %{})
 
@@ -174,6 +176,8 @@ defmodule BarkparkWeb.SheetsM4AdversarialTest do
 
   # ── structural undo eats another user's cells — delta must say so ──────────
 
+  # Plugins-off: the Sheets session runtime (Sheets.register_late_workers/1).
+  @tag :requires_plugins
   test "undoing an insert after another user wrote into the span reports every removed cell" do
     doc = create_sheet!("adv-span", %{"A1" => %{"v" => "head"}, "A2" => %{"v" => "tail"}})
 
@@ -207,6 +211,8 @@ defmodule BarkparkWeb.SheetsM4AdversarialTest do
 
   # ── brutal kill mid-edit: no ghost editing tag ──────────────────────────────
 
+  # Plugins-off: the Sheets session runtime (Sheets.register_late_workers/1).
+  @tag :requires_plugins
   test "a :kill of an editor mid-edit clears the editing tag for observers" do
     create_sheet!("adv-kill", %{})
     {view1, _t1, _} = open_as!("adv-kill", "alice-id-001", "Alice")
@@ -252,6 +258,8 @@ defmodule BarkparkWeb.SheetsM4AdversarialTest do
 
   # ── reader render bound ─────────────────────────────────────────────────────
 
+  # Plugins-off: the /sheets/:slug public reader (Sheets).
+  @tag :requires_plugins
   test "the public reader windows a 600-row sheet at 500 rows/page and pages the rest", %{
     conn: conn
   } do
@@ -283,6 +291,8 @@ defmodule BarkparkWeb.SheetsM4AdversarialTest do
 
   # ── session restart must not silently diverge connected grids ──────────────
 
+  # Plugins-off: the Sheets session runtime (Sheets.register_late_workers/1).
+  @tag :requires_plugins
   test "a session restart (rev re-counts from 0) triggers a client refetch, not silent divergence" do
     create_sheet!("adv-epoch", %{})
     {view, _grid, _html} = open_as!("adv-epoch", "u-alice", "Alice")
@@ -315,6 +325,8 @@ defmodule BarkparkWeb.SheetsM4AdversarialTest do
   # The two-session clobber: B edits A3, A inserts row 1 above, the content
   # under B's cursor shifts to A4 — B's commit must land on A4 (the cell B was
   # LOOKING at), not the stale A3 coordinate (now the shifted-in "two").
+  # Plugins-off: the Sheets session runtime (Sheets.register_late_workers/1).
+  @tag :requires_plugins
   test "a remote row insert remaps a peer's active cell — the commit lands on the shifted cell" do
     create_sheet!("adv-remap-row", %{
       "A1" => %{"v" => "one"},
@@ -344,6 +356,8 @@ defmodule BarkparkWeb.SheetsM4AdversarialTest do
     assert cells["A3"] == %{"v" => "two"}
   end
 
+  # Plugins-off: the Sheets session runtime (Sheets.register_late_workers/1).
+  @tag :requires_plugins
   test "a remote column insert remaps a peer's active cell — the commit lands on the shifted cell" do
     create_sheet!("adv-remap-col", %{
       "A1" => %{"v" => "one"},
@@ -371,6 +385,8 @@ defmodule BarkparkWeb.SheetsM4AdversarialTest do
     assert cells["C1"] == %{"v" => "two"}
   end
 
+  # Plugins-off: the Sheets session runtime (Sheets.register_late_workers/1).
+  @tag :requires_plugins
   test "a remote row delete under an open editor closes it with a notice — never a silent retarget" do
     create_sheet!("adv-remap-del", %{
       "A1" => %{"v" => "one"},
@@ -401,6 +417,8 @@ defmodule BarkparkWeb.SheetsM4AdversarialTest do
            }
   end
 
+  # Plugins-off: the Sheets session runtime (Sheets.register_late_workers/1).
+  @tag :requires_plugins
   test "a remote row insert remaps find hits — the highlight follows the needle" do
     create_sheet!("adv-remap-find", %{
       "A1" => %{"v" => "hay"},
@@ -427,6 +445,8 @@ defmodule BarkparkWeb.SheetsM4AdversarialTest do
   # Guard for the remap change itself: a plain CELL delta (a checkbox toggle)
   # must leave a peer's open editor alone — draft intact, commit lands with
   # the cell's "fmt" carried (set_cell keeps meta on retype).
+  # Plugins-off: the Sheets session runtime (Sheets.register_late_workers/1).
+  @tag :requires_plugins
   test "an open editor survives a remote cell toggle — draft intact, fmt survives the commit" do
     create_sheet!("adv-remap-editor", %{
       "A1" => %{"v" => true, "fmt" => "checkbox"},

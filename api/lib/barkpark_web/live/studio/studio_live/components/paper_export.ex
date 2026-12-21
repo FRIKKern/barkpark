@@ -26,10 +26,8 @@ defmodule BarkparkWeb.Studio.StudioLive.Components.PaperExport do
   attributes, which is where everything that changes lives.
 
   It only reads. The export holds what this viewer already sees in the editor,
-  and Print opens the same reader page as "Open standalone". A Table the table
-  editor can edit rides as that editor's projection, so its cells carry no
-  inline source metadata (`_key`, producer fields) the editor keeps off the
-  page either (`Barkpark.PortableDoc.TableEditing.project/1`).
+  and Print opens the same reader page as "Open standalone". Tables at any depth
+  export their visible content without inline source metadata, even when read-only.
   """
   use BarkparkWeb, :html
 
@@ -106,27 +104,60 @@ defmodule BarkparkWeb.Studio.StudioLive.Components.PaperExport do
   def blocks_outside_canvases(_blocks, _retained, _slug), do: []
 
   @doc """
-  A block as the export holds it. A Table the table editor projects keeps its
-  id, its head and rows and each cell's `align`, with each cell's inline as the
-  projection has it; any other block is as saved.
+  Project tables wherever a container holds them. Keep other blocks as saved.
   """
   @spec export_block(term()) :: term()
-  def export_block(%{"type" => "table", "rows" => rows} = table) do
+  def export_block(%{"type" => "table"} = table) do
     case TableEditing.project(table) do
       {:ok, %{head: head, rows: projected}} ->
         %{
           "id" => table["id"],
           "type" => "table",
-          "rows" => Enum.zip_with(rows, projected, &row/2)
+          "rows" => Enum.zip_with(table["rows"], projected, &row/2)
         }
         |> put_head(table["head"], head)
 
       {:error, _} ->
-        table
+        read_only_value(table)
     end
   end
 
+  def export_block(block) when is_map(block) do
+    Map.new(block, fn
+      {key, value} when key in ~w(steps tabs columns blocks children child) ->
+        {key, export_block(value)}
+
+      entry ->
+        entry
+    end)
+  end
+
+  def export_block(list) when is_list(list), do: Enum.map(list, &export_block/1)
   def export_block(block), do: block
+
+  # Read-only tables can mix row maps, bare cells and legacy headers. Keep
+  # their structure, but only carry display fields through inline wrappers.
+  @display_keys ~w(type value text marks attrs content children href target alias docId doc_id
+                   anchor name tone strong note field as fallback label rel class title align header cells key)
+
+  defp read_only_value(value) when is_map(value) do
+    fields =
+      case value do
+        %{"type" => "table"} ->
+          Map.take(value, ~w(id type head header headers columns rows content))
+
+        %{"type" => _} ->
+          Map.take(value, @display_keys)
+
+        _ ->
+          Map.drop(value, ~w(_key producer))
+      end
+
+    Map.new(fields, fn {key, child} -> {key, read_only_value(child)} end)
+  end
+
+  defp read_only_value(list) when is_list(list), do: Enum.map(list, &read_only_value/1)
+  defp read_only_value(value), do: value
 
   defp put_head(block, _saved, nil), do: block
   defp put_head(block, saved, head), do: Map.put(block, "head", cells(saved, head))

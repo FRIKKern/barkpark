@@ -9,6 +9,7 @@ defmodule Barkpark.PortableDoc.ValidateTest do
   """
   use ExUnit.Case, async: true
 
+  alias Barkpark.PortableDoc.Spec.Packs
   alias Barkpark.PortableDoc.Validate
   alias Barkpark.PortableDoc.Validate.Schema
 
@@ -86,12 +87,22 @@ defmodule Barkpark.PortableDoc.ValidateTest do
     for file <- files, do: assert({file, Validate.validate(read(file))} == {file, :ok})
   end
 
-  test "every block golden input passes as a one-block doc" do
-    files = json_in(Path.join(@goldens, "blocks"))
-    assert length(files) >= 80
+  test "each stored golden passes with its packs and the synthetic badge is refused" do
+    public = json_in(Path.join(@goldens, "blocks"))
+    app = json_in(Path.expand("../../../priv/portable_doc_app_packs/goldens/blocks", __DIR__))
+    assert length(public) == 46
+    assert length(app) == 34
 
-    for file <- files,
-        do: assert({file, Validate.validate(%{"blocks" => [read(file)["input"]]})} == {file, :ok})
+    for {files, packs} <- [{public, Packs.public_names()}, {app, Packs.names()}], file <- files do
+      block = read(file)["input"]
+      result = Validate.validate(%{"packs" => packs, "blocks" => [block]})
+
+      if block["type"] == "pre-gate-badge" do
+        assert {:error, [%{code: :unknown_block_type}]} = result
+      else
+        assert result == :ok, file
+      end
+    end
   end
 
   test "the nested-list golden and every ops golden doc pass" do
@@ -115,12 +126,16 @@ defmodule Barkpark.PortableDoc.ValidateTest do
     assert Validate.validate(doc) == :ok
   end
 
-  test "every type the schema names passes as a bare block" do
-    types = read(Barkpark.PortableDoc.Spec.path())["properties"]["type"]["enum"]
+  test "only field-ref requires fields beyond type" do
+    paths = [Barkpark.PortableDoc.Spec.path() | Enum.map(Packs.names(), &Packs.path/1)]
+    types = Enum.flat_map(paths, &read(&1)["properties"]["type"]["enum"])
     assert length(types) >= 80
 
-    for type <- types,
-        do: assert({type, Validate.validate(%{"blocks" => [%{"type" => type}]})} == {type, :ok})
+    assert Enum.reject(types, fn type ->
+             Validate.validate(%{"blocks" => [%{"type" => type}], "packs" => Packs.names()}) ==
+               :ok
+           end) ==
+             ["field-ref"]
   end
 
   describe "order" do

@@ -5,9 +5,9 @@ defmodule Barkpark.AuthSessionTokenTest do
 
   The contract: the loopback credential is a REAL `kind: "api"` ApiToken (so
   `verify_token/1` accepts it — an Access grant token is PROVEN rejected
-  there), with curated `read`/`write` permissions (never admin, never
+  there), with curated `read`/`propose`/`chat` permissions (never admin, never
   share-edit-*, never caller-supplied), a session-grade TTL (hours — NOT
-  `clamp_ttl/1`'s 7-day share floor), workspace scoping, NO membership row,
+  `clamp_ttl/1`'s 7-day share floor), workspace and project scoping,
   and an up-front `Tenancy.Auth.authorize/3` gate on the MINTER. The Session
   revokes it (idempotently) and removes the temp mcp-config in BOTH
   terminate/2 clauses; the TTL is only the crash backstop.
@@ -33,6 +33,7 @@ defmodule Barkpark.AuthSessionTokenTest do
 
   setup do
     ws = create_workspace!("claude-sess-ws")
+    project = create_project!(ws, "default")
 
     # The minter: the chat admin's principal — a member of the workspace with
     # write rights (create_token/5 inserts the membership row).
@@ -41,7 +42,7 @@ defmodule Barkpark.AuthSessionTokenTest do
     {:ok, minter} =
       Auth.create_token(raw_minter, "chat admin", "production", ["read", "write"], ws.id)
 
-    %{ws: ws, minter: minter}
+    %{ws: ws, project: project, minter: minter}
   end
 
   defp live_session_token(session_id) do
@@ -56,7 +57,7 @@ defmodule Barkpark.AuthSessionTokenTest do
 
   describe "create_claude_session_token/3" do
     test "mints a short-lived, workspace-scoped, curated-permission api token",
-         %{ws: ws, minter: minter} do
+         %{ws: ws, project: project, minter: minter} do
       sid = Ecto.UUID.generate()
 
       assert {:ok, {raw, %ApiToken{} = token}} =
@@ -65,10 +66,8 @@ defmodule Barkpark.AuthSessionTokenTest do
       assert String.starts_with?(raw, "bpcs_")
       assert token.label == "claude-session #{sid}"
       assert token.workspace_id == ws.id
-      # curated REAL permissions — the loopback's task/doc/search verbs ride
-      # the ordinary tiers, and `chat` reaches /v1/chat (herd-s4); NEVER admin,
-      # NEVER opaque share perms.
-      assert Enum.sort(token.permissions) == ["chat", "read", "write"]
+      assert token.project_id == project.id
+      assert Enum.sort(token.permissions) == ~w(chat propose read)
       refute Auth.has_permission?(token, "admin")
       refute Enum.any?(token.permissions, &String.starts_with?(&1, "share-edit-"))
       # kind stays "api", so the single verify_token chokepoint accepts it
@@ -128,20 +127,25 @@ defmodule Barkpark.AuthSessionTokenTest do
                  permissions: ["admin"]
                )
 
-      assert Enum.sort(token.permissions) == ["chat", "read", "write"]
+      assert Enum.sort(token.permissions) == ~w(chat propose read)
       refute Auth.has_permission?(token, "admin")
     end
 
-    test "the minted token gets NO membership row (share-token posture)",
+    test "refuses to mint a proposal session when the workspace has no default project",
          %{minter: minter} do
-      assert {:ok, {_raw, token}} =
-               Auth.create_claude_session_token(minter, Ecto.UUID.generate())
+      workspace = create_workspace!()
+      {:ok, _} = Barkpark.Tenancy.Auth.create_membership(workspace.id, minter.id, "member")
+      sid = Ecto.UUID.generate()
 
-      refute Repo.exists?(
-               from(m in Barkpark.Tenancy.Membership,
-                 where: m.principal_id == ^token.id and m.principal_type == "api_token"
-               )
-             )
+      assert {:error, :project_required} =
+               Auth.create_claude_session_token(minter, sid, workspace_id: workspace.id)
+
+      refute Repo.exists?(from(t in ApiToken, where: t.label == ^"claude-session #{sid}"))
+    end
+
+    test "an explicit nil project cannot fall back to the workspace default", %{minter: minter} do
+      assert {:error, :project_required} =
+               Auth.create_claude_session_token(minter, Ecto.UUID.generate(), project_id: nil)
     end
 
     test "refuses a READ-ONLY minter — the token never exceeds the human's rights",

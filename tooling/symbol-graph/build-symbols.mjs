@@ -1,13 +1,13 @@
 #!/usr/bin/env node
 // build-symbols.mjs — SYMBOL-LEVEL dependency graph for the polyglot monorepo.
 //
-// Phase 2 of cqv5. Where tooling/blast-radius/index.json is FILE/MODULE-grained,
+// Where tooling/blast-radius/index.json is FILE/MODULE-grained,
 // this descends one level: individual functions, methods, modules, exports — and
 // the edges between them (calls / references / imports / defines).
 //
 // DEPENDENCY-FREE on purpose. No golang.org/x/tools, no ts-morph, no npm. We
-// regex-scan source the same way tooling/blast-radius/build-index.mjs and
-// tooling/ergonomics/measure.mjs already do, and we REUSE the warm artifacts in
+// regex-scan source the same way tooling/blast-radius/build-index.mjs already
+// does, and we REUSE the warm artifacts in
 // index.json (the go import graph + the mix-xref elixir module graph) to lift
 // confidence where a real toolchain has already spoken.
 //
@@ -492,7 +492,7 @@ runLang("go", "--skip-go",
   buildGo);
 
 runLang("ts", "--skip-ts",
-  ["js/**/*.ts", "js/**/*.tsx", "web/**/*.ts", "web/**/*.tsx", "sdk/**/*.ts", "sdk/**/*.tsx"],
+  ["js/**/*.ts", "js/**/*.tsx", "web/**/*.ts", "web/**/*.tsx"],
   (f) => /\.(ts|tsx)$/.test(f) && !/\.d\.ts$/.test(f),
   buildTs);
 

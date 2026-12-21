@@ -14,6 +14,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/FRIKKern/barkpark/internal/chathost"
+	"github.com/FRIKKern/barkpark/internal/minmacs"
 	"github.com/FRIKKern/barkpark/internal/textcut"
 )
 
@@ -61,7 +62,7 @@ func main() {
 		}
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer stop()
-		if err := newRunner(state).Run(ctx); err != nil && ctx.Err() == nil {
+		if err := newRunner(ctx, state).Run(ctx); err != nil && ctx.Err() == nil {
 			fatal(err.Error())
 		}
 
@@ -73,9 +74,19 @@ func main() {
 // newRunner wires the host: the handler fetches a turn's pictures and files
 // through the same client, and so the same Host credential, that leased the
 // command.
-func newRunner(state chathost.State) *chathost.Runner {
+func newRunner(ctx context.Context, state chathost.State) *chathost.Runner {
 	client := &chathost.Client{BaseURL: state.ServerURL, Credential: state.Credential, AllowInsecureLoopback: state.AllowInsecureLoopback}
 	handler := chathost.NewLocalHandler(state.Host.ApprovedRoots)
+	if os.Getenv("MINMACS_SHARE_PULSE") == "1" {
+		binding := os.Getenv("MINMACS_HOST_BINDING")
+		if binding == "" {
+			binding = os.Getenv("MINMACS_HOST_ID")
+		}
+		if host := minmacs.BoundHost(state.Host.ID, binding); host != "" {
+			reader := minmacs.Start(ctx, host, os.Getenv("MINMACS_PULSE_PATH"), func() string { return os.Getenv("MINMACS_FLEET_QUOTA") })
+			handler.Pulse = reader.ForTurn
+		}
+	}
 	handler.Images = client
 	handler.StatusLabel = chathost.StatusLabelerFromEnv(os.Getenv)
 	handler.Status = client

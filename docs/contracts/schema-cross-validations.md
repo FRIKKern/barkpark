@@ -5,7 +5,7 @@
 
 `each: "meny"` (dotted, through lists; `type`, only with `each`, picks a `_type`) runs the rule per object item: a leaf reads the item, `scope: "document"` the root. The first 50 broken items are findings at `/meny/<i>/<first field>`, the rest one at `/meny`.
 
-Operators (as `visibleWhen`): `eq neq in empty non_empty starts_with count_eq count_neq count_gt count_lt gt gte lt lte`. A compare fails only if both sides are numbers or non-empty strings (dates compare as text) and it is false. `valueField` (instead of `value`) names the other side's field.
+Operators (as `visibleWhen`): `eq neq in empty non_empty starts_with truthy falsy count_eq count_neq count_gt count_lt gt gte lt lte`. A compare fails only if both sides are numbers or non-empty strings (dates compare as text) and it is false. `valueField` (instead of `value`) names the other side's field.
 
 ## Code anchors
 

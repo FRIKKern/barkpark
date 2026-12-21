@@ -383,6 +383,9 @@ func Execute(args []string) int {
 			printBarkparksHelp(out)
 			return exitOK
 		}
+		if len(rest) > 1 && rest[1] == "remove" {
+			return runBarkparksRemove(out, rest[2:], g.yes)
+		}
 		barkparksArgs := append([]string(nil), rest[1:]...)
 		// --workspace and --token are global flags, so the global parser has
 		// already taken them. For repair-token-seats they would be read as the
@@ -577,13 +580,6 @@ func Execute(args []string) int {
 		// tokens through internal/semrole + taskboard so the sheet can never drift
 		// from what the CLI/TUI actually paints. Honours NO_COLOR / a pipe.
 		return runStyle(out, g, rest[1:])
-	case "scaffy":
-		// `bp scaffy validate|fmt <path>...` — validate/format .scaffy command
-		// files against the pinned Scaffy v2 grammar (internal/scaffy). A purely-
-		// local built-in like make/style (no network, no manifest): `scaffy` is
-		// not a manifest noun, so this intercept shadows nothing. Everything
-		// after the noun (verb, --check, paths) rides in rest.
-		return runScaffy(out, g, rest[1:])
 	case "help":
 		// `barkpark help [noun]` — surface usage; manifest-driven below if loaded.
 	}

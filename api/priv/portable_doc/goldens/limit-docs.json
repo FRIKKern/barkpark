@@ -2,52 +2,27 @@
   "_comment": "PortableDoc render limits. `docs`: worst-case docs every reader renders under its time bound. `edges`: small docs at and past each limit; gen_pd_parity renders each into goldens/limits/. Macros: {\"$repeat\": n, \"of\": x} is a list of n copies; {\"$text\": s, \"times\": n} is s repeated; {\"$concat\": [...]} joins lists or strings; {\"$nest\": n, \"wrap\": w, \"leaf\": x} puts x in w's \"$hole\" n times.",
   "docs": [
     {
-      "name": "toc",
       "doc": {
-        "type": "toc",
         "depth": 10000000,
-        "numbered": true,
         "items": [
           {
-            "text": "h1",
+            "anchor": "a1",
             "level": 1,
-            "anchor": "a1"
+            "text": "h1"
           },
           {
-            "text": "h2",
+            "anchor": "a2",
             "level": 2,
-            "anchor": "a2"
+            "text": "h2"
           }
-        ]
-      }
+        ],
+        "numbered": true,
+        "type": "toc"
+      },
+      "name": "toc"
     },
     {
-      "name": "sheet",
       "doc": {
-        "type": "sheet",
-        "snapshot": {
-          "rows": [
-            [
-              "a",
-              "b"
-            ]
-          ],
-          "merges": {
-            "$repeat": 400,
-            "of": [
-              0,
-              0,
-              100,
-              100
-            ]
-          }
-        }
-      }
-    },
-    {
-      "name": "table",
-      "doc": {
-        "type": "table",
         "rows": {
           "$concat": [
             [
@@ -67,18 +42,18 @@
         "spans": {
           "$repeat": 5,
           "of": {
-            "row": 0,
             "col": 0,
-            "rowspan": 1000,
-            "colspan": 1000
+            "colspan": 1000,
+            "row": 0,
+            "rowspan": 1000
           }
-        }
-      }
+        },
+        "type": "table"
+      },
+      "name": "table"
     },
     {
-      "name": "heatmap",
       "doc": {
-        "type": "heatmap",
         "cells": {
           "$concat": [
             [
@@ -94,28 +69,13 @@
               ]
             }
           ]
-        }
-      }
+        },
+        "type": "heatmap"
+      },
+      "name": "heatmap"
     },
     {
-      "name": "route",
       "doc": {
-        "type": "route",
-        "polyline": {
-          "$concat": [
-            {
-              "$text": "~",
-              "times": 60000
-            },
-            "???"
-          ]
-        }
-      }
-    },
-    {
-      "name": "record table",
-      "doc": {
-        "type": "table",
         "columns": {
           "$repeat": 1000,
           "of": {
@@ -125,143 +85,80 @@
         "rows": {
           "$repeat": 1000,
           "of": {}
-        }
-      }
+        },
+        "type": "table"
+      },
+      "name": "record table"
     },
     {
-      "name": "tool diff",
-      "doc": {
-        "type": "chat-tool-diff",
-        "input": {
-          "file_path": "f",
-          "old_string": {
-            "$text": "a\n",
-            "times": 2000
-          },
-          "new_string": {
-            "$text": "b\n",
-            "times": 2000
-          }
-        }
-      }
-    },
-    {
-      "name": "multi edit",
-      "doc": {
-        "type": "chat-tool-diff",
-        "input": {
-          "file_path": "f",
-          "edits": {
-            "$repeat": 5,
-            "of": {
-              "old_string": {
-                "$text": "a\n",
-                "times": 2000
-              },
-              "new_string": {
-                "$text": "b\n",
-                "times": 2000
-              }
-            }
-          }
-        }
-      }
-    },
-    {
-      "name": "nested columns",
       "doc": {
         "$nest": 4000,
+        "leaf": {
+          "text": "leaf",
+          "type": "paragraph"
+        },
         "wrap": {
-          "type": "columns",
           "columns": [
             [
               "$hole"
             ]
-          ]
-        },
-        "leaf": {
-          "type": "paragraph",
-          "text": "leaf"
+          ],
+          "type": "columns"
         }
-      }
+      },
+      "name": "nested columns"
     },
     {
-      "name": "nested section",
       "doc": {
         "$nest": 4000,
+        "leaf": {
+          "text": "leaf",
+          "type": "paragraph"
+        },
         "wrap": {
-          "type": "section",
           "blocks": [
             "$hole"
-          ]
-        },
-        "leaf": {
-          "type": "paragraph",
-          "text": "leaf"
+          ],
+          "type": "section"
         }
-      }
+      },
+      "name": "nested section"
     },
     {
-      "name": "big number",
       "doc": {
-        "type": "heatmap",
         "cells": [
           [
             10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000,
             1
           ]
-        ]
-      }
+        ],
+        "type": "heatmap"
+      },
+      "name": "big number"
     },
     {
-      "name": "nested strong",
       "doc": {
-        "type": "paragraph",
         "content": [
           {
             "$nest": 20000,
-            "wrap": {
-              "type": "strong",
-              "children": [
-                "$hole"
-              ]
-            },
             "leaf": {
               "type": "text",
               "value": "leaf"
+            },
+            "wrap": {
+              "children": [
+                "$hole"
+              ],
+              "type": "strong"
             }
           }
-        ]
-      }
+        ],
+        "type": "paragraph"
+      },
+      "name": "nested strong"
     },
     {
-      "name": "many merges",
       "doc": {
-        "type": "sheet",
-        "snapshot": {
-          "rows": {
-            "$repeat": 50,
-            "of": {
-              "$repeat": 50,
-              "of": "a"
-            }
-          },
-          "merges": {
-            "$repeat": 20000,
-            "of": [
-              0,
-              0,
-              50,
-              50
-            ]
-          }
-        }
-      }
-    },
-    {
-      "name": "many spans",
-      "doc": {
-        "type": "table",
         "rows": {
           "$repeat": 50,
           "of": {
@@ -272,66 +169,66 @@
         "spans": {
           "$repeat": 20000,
           "of": {
-            "row": 0,
             "col": 0,
-            "rowspan": 50,
-            "colspan": 50
+            "colspan": 50,
+            "row": 0,
+            "rowspan": 50
           }
-        }
-      }
+        },
+        "type": "table"
+      },
+      "name": "many spans"
     },
     {
-      "name": "many marks",
       "doc": {
-        "type": "paragraph",
         "content": [
           {
-            "type": "text",
-            "value": "x",
             "marks": {
               "$repeat": 40000,
               "of": "strong"
-            }
+            },
+            "type": "text",
+            "value": "x"
           }
-        ]
-      }
+        ],
+        "type": "paragraph"
+      },
+      "name": "many marks"
     },
     {
-      "name": "flat line",
       "doc": {
-        "type": "chart",
         "series": [
           {
             "label": "s",
             "points": [
-              1e+16,
-              1e+16
+              1.0e16,
+              1.0e16
             ]
           }
-        ]
-      }
+        ],
+        "type": "chart"
+      },
+      "name": "flat line"
     },
     {
-      "name": "flat line high",
       "doc": {
-        "type": "chart",
         "series": [
           {
             "label": "s",
             "points": [
-              1e+100,
-              1e+100
+              1.0e100,
+              1.0e100
             ]
           }
-        ]
-      }
+        ],
+        "type": "chart"
+      },
+      "name": "flat line high"
     }
   ],
   "edges": [
     {
-      "name": "record table past the cap",
       "doc": {
-        "type": "table",
         "columns": {
           "$repeat": 101,
           "of": {
@@ -343,63 +240,63 @@
           "of": {
             "k": "r"
           }
-        }
-      }
+        },
+        "type": "table"
+      },
+      "name": "record table past the cap"
     },
     {
-      "name": "toc past six levels",
       "doc": {
-        "type": "toc",
         "depth": 10000000,
-        "numbered": true,
         "items": [
           {
-            "text": "h1",
+            "anchor": "a1",
             "level": 1,
-            "anchor": "a1"
+            "text": "h1"
           },
           {
-            "text": "h2",
+            "anchor": "a2",
             "level": 2,
-            "anchor": "a2"
+            "text": "h2"
           },
           {
-            "text": "h3",
+            "anchor": "a3",
             "level": 3,
-            "anchor": "a3"
+            "text": "h3"
           },
           {
-            "text": "h4",
+            "anchor": "a4",
             "level": 4,
-            "anchor": "a4"
+            "text": "h4"
           },
           {
-            "text": "h5",
+            "anchor": "a5",
             "level": 5,
-            "anchor": "a5"
+            "text": "h5"
           },
           {
-            "text": "h6",
+            "anchor": "a6",
             "level": 6,
-            "anchor": "a6"
+            "text": "h6"
           },
           {
-            "text": "h7",
+            "anchor": "a7",
             "level": 7,
-            "anchor": "a7"
+            "text": "h7"
           },
           {
-            "text": "h8",
+            "anchor": "a8",
             "level": 8,
-            "anchor": "a8"
+            "text": "h8"
           }
-        ]
-      }
+        ],
+        "numbered": true,
+        "type": "toc"
+      },
+      "name": "toc past six levels"
     },
     {
-      "name": "heatmap padding within the stored cells",
       "doc": {
-        "type": "heatmap",
         "cells": [
           [
             1,
@@ -413,34 +310,13 @@
           [
             6
           ]
-        ]
-      }
+        ],
+        "type": "heatmap"
+      },
+      "name": "heatmap padding within the stored cells"
     },
     {
-      "name": "heatmap padding past the stored cells",
       "doc": {
-        "type": "heatmap",
-        "cells": [
-          [
-            1,
-            2,
-            3,
-            4,
-            5
-          ],
-          [
-            6
-          ],
-          [
-            7
-          ]
-        ]
-      }
-    },
-    {
-      "name": "heatmap calendar padding past the stored cells",
-      "doc": {
-        "type": "heatmap",
         "cells": [
           [
             1,
@@ -456,13 +332,12 @@
             7
           ]
         ],
-        "mode": "calendar"
-      }
+        "type": "heatmap"
+      },
+      "name": "heatmap padding past the stored cells"
     },
     {
-      "name": "heatmap matrix padding past the stored cells",
       "doc": {
-        "type": "heatmap",
         "cells": [
           [
             1,
@@ -478,301 +353,144 @@
             7
           ]
         ],
+        "mode": "calendar",
+        "type": "heatmap"
+      },
+      "name": "heatmap calendar padding past the stored cells"
+    },
+    {
+      "doc": {
+        "cells": [
+          [
+            1,
+            2,
+            3,
+            4,
+            5
+          ],
+          [
+            6
+          ],
+          [
+            7
+          ]
+        ],
+        "type": "heatmap",
         "values": true
-      }
+      },
+      "name": "heatmap matrix padding past the stored cells"
     },
     {
-      "name": "heatmap number past what a float holds",
       "doc": {
-        "type": "heatmap",
         "cells": [
           [
             10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000,
             2
           ]
-        ]
-      }
+        ],
+        "type": "heatmap"
+      },
+      "name": "heatmap number past what a float holds"
     },
     {
-      "name": "chart number past the range",
       "doc": {
-        "type": "chart",
         "series": [
           {
             "label": "s",
             "points": [
               1,
-              1e+101,
+              1.0e101,
               3,
-              -1e+101,
+              -1.0e101,
               5
             ]
           }
-        ]
-      }
+        ],
+        "type": "chart"
+      },
+      "name": "chart number past the range"
     },
     {
-      "name": "bar chart number past the range",
       "doc": {
-        "type": "bar-chart",
         "bars": [
           {
             "label": "a",
-            "value": 1e+101
+            "value": 1.0e101
           },
           {
             "label": "b",
             "value": 2
           }
-        ]
-      }
+        ],
+        "type": "bar-chart"
+      },
+      "name": "bar chart number past the range"
     },
     {
-      "name": "chart number below the range",
       "doc": {
-        "type": "chart",
         "series": [
           {
             "label": "s",
             "points": [
               1,
-              1e-101,
+              1.0e-101,
               3
             ]
           }
-        ]
-      }
+        ],
+        "type": "chart"
+      },
+      "name": "chart number below the range"
     },
     {
-      "name": "bar chart value with many digits",
       "doc": {
-        "type": "bar-chart",
-        "values": true,
         "bars": [
           {
             "label": "a",
-            "value": 1e+22
+            "value": 1.0e22
           },
           {
             "label": "b",
             "value": 2
           }
-        ]
-      }
+        ],
+        "type": "bar-chart",
+        "values": true
+      },
+      "name": "bar chart value with many digits"
     },
     {
-      "name": "flat line at a large value",
       "doc": {
-        "type": "chart",
         "series": [
           {
             "label": "s",
             "points": [
-              1e+16,
-              1e+16
+              1.0e16,
+              1.0e16
             ]
           }
-        ]
-      }
+        ],
+        "type": "chart"
+      },
+      "name": "flat line at a large value"
     },
     {
-      "name": "flat line at the largest value",
       "doc": {
-        "type": "chart",
         "series": [
           {
             "label": "s",
             "points": [
-              1e+100,
-              1e+100
+              1.0e100,
+              1.0e100
             ]
           }
-        ]
-      }
+        ],
+        "type": "chart"
+      },
+      "name": "flat line at the largest value"
     },
     {
-      "name": "route value of seven groups",
       "doc": {
-        "type": "route",
-        "polyline": "_p~iF~ps|U_ulLnnqC~~~~~~??"
-      }
-    },
-    {
-      "name": "route value past seven groups",
-      "doc": {
-        "type": "route",
-        "polyline": "_p~iF~ps|U_ulLnnqC~~~~~~~??"
-      }
-    },
-    {
-      "name": "sheet merges on a ragged sheet",
-      "doc": {
-        "type": "sheet",
-        "snapshot": {
-          "rows": [
-            [
-              "a",
-              "b",
-              "c",
-              "d"
-            ],
-            [
-              "e"
-            ],
-            [
-              "f"
-            ],
-            [
-              "g"
-            ]
-          ],
-          "merges": [
-            [
-              0,
-              0,
-              4,
-              2
-            ],
-            [
-              0,
-              2,
-              1,
-              2
-            ]
-          ]
-        }
-      }
-    },
-    {
-      "name": "sheet merge past the cells left",
-      "doc": {
-        "type": "sheet",
-        "snapshot": {
-          "rows": [
-            [
-              "a",
-              "b"
-            ],
-            [
-              "c",
-              "d"
-            ]
-          ],
-          "merges": [
-            [
-              0,
-              0,
-              2,
-              2
-            ],
-            [
-              0,
-              0,
-              1,
-              2
-            ]
-          ]
-        }
-      }
-    },
-    {
-      "name": "sheet merge with no stored origin",
-      "doc": {
-        "type": "sheet",
-        "snapshot": {
-          "rows": [
-            [
-              "a",
-              "b"
-            ],
-            [
-              "c"
-            ],
-            [
-              "d",
-              "e"
-            ],
-            [
-              "f",
-              "g"
-            ]
-          ],
-          "merges": [
-            [
-              1,
-              1,
-              3,
-              1
-            ]
-          ]
-        }
-      }
-    },
-    {
-      "name": "sheet merge down empty rows",
-      "doc": {
-        "type": "sheet",
-        "snapshot": {
-          "rows": [
-            [
-              "a",
-              "b"
-            ],
-            [],
-            [],
-            []
-          ],
-          "merges": [
-            [
-              0,
-              0,
-              4,
-              1
-            ]
-          ]
-        }
-      }
-    },
-    {
-      "name": "sheet merges sharing an origin",
-      "doc": {
-        "type": "sheet",
-        "snapshot": {
-          "rows": [
-            [
-              "a",
-              "b",
-              "c",
-              "d"
-            ],
-            [
-              "e",
-              "f",
-              "g",
-              "h"
-            ]
-          ],
-          "merges": [
-            [
-              0,
-              0,
-              1,
-              2
-            ],
-            [
-              0,
-              0,
-              1,
-              3
-            ]
-          ]
-        }
-      }
-    },
-    {
-      "name": "table span on a ragged table",
-      "doc": {
-        "type": "table",
         "rows": [
           [
             [
@@ -805,18 +523,18 @@
         ],
         "spans": [
           {
-            "row": 0,
             "col": 0,
-            "rowspan": 2,
-            "colspan": 3
+            "colspan": 3,
+            "row": 0,
+            "rowspan": 2
           }
-        ]
-      }
+        ],
+        "type": "table"
+      },
+      "name": "table span on a ragged table"
     },
     {
-      "name": "table spans past the first misfit",
       "doc": {
-        "type": "table",
         "rows": [
           [
             [
@@ -853,30 +571,30 @@
         ],
         "spans": [
           {
-            "row": 0,
             "col": 0,
-            "rowspan": 1,
-            "colspan": 3
+            "colspan": 3,
+            "row": 0,
+            "rowspan": 1
           },
           {
-            "row": 0,
             "col": 1,
-            "rowspan": 1,
-            "colspan": 3
+            "colspan": 3,
+            "row": 0,
+            "rowspan": 1
           },
           {
-            "row": 0,
             "col": 3,
-            "rowspan": 1,
-            "colspan": 2
+            "colspan": 2,
+            "row": 0,
+            "rowspan": 1
           }
-        ]
-      }
+        ],
+        "type": "table"
+      },
+      "name": "table spans past the first misfit"
     },
     {
-      "name": "table span with no stored origin",
       "doc": {
-        "type": "table",
         "rows": [
           [
             [
@@ -931,58 +649,58 @@
         ],
         "spans": [
           {
-            "row": 1,
             "col": 1,
-            "rowspan": 3,
-            "colspan": 1
+            "colspan": 1,
+            "row": 1,
+            "rowspan": 3
           }
-        ]
-      }
+        ],
+        "type": "table"
+      },
+      "name": "table span with no stored origin"
     },
     {
-      "name": "table cell marks one level above the depth limit",
       "doc": {
-        "type": "table",
         "rows": [
           [
             [
               {
-                "type": "text",
-                "value": "leaf",
                 "marks": {
                   "$repeat": 99,
                   "of": "strong"
-                }
+                },
+                "type": "text",
+                "value": "leaf"
               }
             ]
           ]
-        ]
-      }
+        ],
+        "type": "table"
+      },
+      "name": "table cell marks one level above the depth limit"
     },
     {
-      "name": "table cell marks at the depth limit",
       "doc": {
-        "type": "table",
         "rows": [
           [
             [
               {
-                "type": "text",
-                "value": "leaf",
                 "marks": {
                   "$repeat": 100,
                   "of": "strong"
-                }
+                },
+                "type": "text",
+                "value": "leaf"
               }
             ]
           ]
-        ]
-      }
+        ],
+        "type": "table"
+      },
+      "name": "table cell marks at the depth limit"
     },
     {
-      "name": "table span down empty rows",
       "doc": {
-        "type": "table",
         "rows": [
           [
             [
@@ -1004,18 +722,18 @@
         ],
         "spans": [
           {
-            "row": 0,
             "col": 0,
-            "rowspan": 4,
-            "colspan": 1
+            "colspan": 1,
+            "row": 0,
+            "rowspan": 4
           }
-        ]
-      }
+        ],
+        "type": "table"
+      },
+      "name": "table span down empty rows"
     },
     {
-      "name": "table spans sharing an origin",
       "doc": {
-        "type": "table",
         "rows": [
           [
             [
@@ -1072,539 +790,541 @@
         ],
         "spans": [
           {
-            "row": 0,
             "col": 0,
-            "rowspan": 1,
-            "colspan": 2
+            "colspan": 2,
+            "row": 0,
+            "rowspan": 1
           },
           {
-            "row": 0,
             "col": 0,
-            "rowspan": 1,
-            "colspan": 3
+            "colspan": 3,
+            "row": 0,
+            "rowspan": 1
           }
-        ]
-      }
+        ],
+        "type": "table"
+      },
+      "name": "table spans sharing an origin"
     },
     {
-      "name": "section one level above the depth limit",
       "doc": {
         "$nest": 99,
+        "leaf": {
+          "text": "leaf",
+          "type": "paragraph"
+        },
         "wrap": {
-          "type": "section",
           "blocks": [
             "$hole"
-          ]
-        },
-        "leaf": {
-          "type": "paragraph",
-          "text": "leaf"
+          ],
+          "type": "section"
         }
-      }
+      },
+      "name": "section one level above the depth limit"
     },
     {
-      "name": "section at the depth limit",
       "doc": {
         "$nest": 100,
+        "leaf": {
+          "text": "leaf",
+          "type": "paragraph"
+        },
         "wrap": {
-          "type": "section",
           "blocks": [
             "$hole"
-          ]
-        },
-        "leaf": {
-          "type": "paragraph",
-          "text": "leaf"
+          ],
+          "type": "section"
         }
-      }
+      },
+      "name": "section at the depth limit"
     },
     {
-      "name": "columns one level above the depth limit",
       "doc": {
         "$nest": 99,
+        "leaf": {
+          "text": "leaf",
+          "type": "paragraph"
+        },
         "wrap": {
-          "type": "columns",
           "columns": [
             [
               "$hole"
             ]
-          ]
-        },
-        "leaf": {
-          "type": "paragraph",
-          "text": "leaf"
+          ],
+          "type": "columns"
         }
-      }
+      },
+      "name": "columns one level above the depth limit"
     },
     {
-      "name": "columns at the depth limit",
       "doc": {
         "$nest": 100,
+        "leaf": {
+          "text": "leaf",
+          "type": "paragraph"
+        },
         "wrap": {
-          "type": "columns",
           "columns": [
             [
               "$hole"
             ]
-          ]
-        },
-        "leaf": {
-          "type": "paragraph",
-          "text": "leaf"
+          ],
+          "type": "columns"
         }
-      }
+      },
+      "name": "columns at the depth limit"
     },
     {
-      "name": "terminal one level above the depth limit",
       "doc": {
         "$nest": 99,
+        "leaf": {
+          "text": "leaf",
+          "type": "paragraph"
+        },
         "wrap": {
-          "type": "terminal",
           "blocks": [
             "$hole"
-          ]
-        },
-        "leaf": {
-          "type": "paragraph",
-          "text": "leaf"
+          ],
+          "type": "terminal"
         }
-      }
+      },
+      "name": "terminal one level above the depth limit"
     },
     {
-      "name": "terminal at the depth limit",
       "doc": {
         "$nest": 100,
+        "leaf": {
+          "text": "leaf",
+          "type": "paragraph"
+        },
         "wrap": {
-          "type": "terminal",
           "blocks": [
             "$hole"
-          ]
-        },
-        "leaf": {
-          "type": "paragraph",
-          "text": "leaf"
+          ],
+          "type": "terminal"
         }
-      }
+      },
+      "name": "terminal at the depth limit"
     },
     {
-      "name": "tabs one level above the depth limit",
       "doc": {
         "$nest": 99,
+        "leaf": {
+          "text": "leaf",
+          "type": "paragraph"
+        },
         "wrap": {
-          "type": "tabs",
           "tabs": [
             {
-              "label": "t",
               "blocks": [
                 "$hole"
-              ]
+              ],
+              "label": "t"
             }
-          ]
-        },
-        "leaf": {
-          "type": "paragraph",
-          "text": "leaf"
+          ],
+          "type": "tabs"
         }
-      }
+      },
+      "name": "tabs one level above the depth limit"
     },
     {
-      "name": "tabs at the depth limit",
       "doc": {
         "$nest": 100,
+        "leaf": {
+          "text": "leaf",
+          "type": "paragraph"
+        },
         "wrap": {
-          "type": "tabs",
           "tabs": [
             {
-              "label": "t",
               "blocks": [
                 "$hole"
-              ]
+              ],
+              "label": "t"
             }
-          ]
-        },
-        "leaf": {
-          "type": "paragraph",
-          "text": "leaf"
+          ],
+          "type": "tabs"
         }
-      }
+      },
+      "name": "tabs at the depth limit"
     },
     {
-      "name": "figure one level above the depth limit",
       "doc": {
         "$nest": 99,
-        "wrap": {
-          "type": "figure",
-          "child": "$hole"
-        },
         "leaf": {
-          "type": "paragraph",
-          "text": "leaf"
+          "text": "leaf",
+          "type": "paragraph"
+        },
+        "wrap": {
+          "child": "$hole",
+          "type": "figure"
         }
-      }
+      },
+      "name": "figure one level above the depth limit"
     },
     {
-      "name": "figure at the depth limit",
       "doc": {
         "$nest": 100,
-        "wrap": {
-          "type": "figure",
-          "child": "$hole"
-        },
         "leaf": {
-          "type": "paragraph",
-          "text": "leaf"
+          "text": "leaf",
+          "type": "paragraph"
+        },
+        "wrap": {
+          "child": "$hole",
+          "type": "figure"
         }
-      }
+      },
+      "name": "figure at the depth limit"
     },
     {
-      "name": "card one level above the depth limit",
       "doc": {
         "$nest": 99,
+        "leaf": {
+          "text": "leaf",
+          "type": "paragraph"
+        },
         "wrap": {
-          "type": "card",
           "slots": {
             "body": [
               "$hole"
             ]
-          }
-        },
-        "leaf": {
-          "type": "paragraph",
-          "text": "leaf"
+          },
+          "type": "card"
         }
-      }
+      },
+      "name": "card one level above the depth limit"
     },
     {
-      "name": "card at the depth limit",
       "doc": {
         "$nest": 100,
+        "leaf": {
+          "text": "leaf",
+          "type": "paragraph"
+        },
         "wrap": {
-          "type": "card",
           "slots": {
             "body": [
               "$hole"
             ]
-          }
-        },
-        "leaf": {
-          "type": "paragraph",
-          "text": "leaf"
+          },
+          "type": "card"
         }
-      }
+      },
+      "name": "card at the depth limit"
     },
     {
-      "name": "expandable one level above the depth limit",
       "doc": {
         "$nest": 99,
+        "leaf": {
+          "text": "leaf",
+          "type": "paragraph"
+        },
         "wrap": {
-          "type": "expandable",
           "blocks": [
             "$hole"
-          ]
-        },
-        "leaf": {
-          "type": "paragraph",
-          "text": "leaf"
+          ],
+          "type": "expandable"
         }
-      }
+      },
+      "name": "expandable one level above the depth limit"
     },
     {
-      "name": "expandable at the depth limit",
       "doc": {
         "$nest": 100,
+        "leaf": {
+          "text": "leaf",
+          "type": "paragraph"
+        },
         "wrap": {
-          "type": "expandable",
           "blocks": [
             "$hole"
-          ]
-        },
-        "leaf": {
-          "type": "paragraph",
-          "text": "leaf"
+          ],
+          "type": "expandable"
         }
-      }
+      },
+      "name": "expandable at the depth limit"
     },
     {
-      "name": "steps one level above the depth limit",
       "doc": {
         "$nest": 99,
+        "leaf": {
+          "text": "leaf",
+          "type": "paragraph"
+        },
         "wrap": {
-          "type": "steps",
           "steps": [
             {
-              "title": "s",
               "blocks": [
                 "$hole"
-              ]
+              ],
+              "title": "s"
             }
-          ]
-        },
-        "leaf": {
-          "type": "paragraph",
-          "text": "leaf"
+          ],
+          "type": "steps"
         }
-      }
+      },
+      "name": "steps one level above the depth limit"
     },
     {
-      "name": "steps at the depth limit",
       "doc": {
         "$nest": 100,
+        "leaf": {
+          "text": "leaf",
+          "type": "paragraph"
+        },
         "wrap": {
-          "type": "steps",
           "steps": [
             {
-              "title": "s",
               "blocks": [
                 "$hole"
-              ]
+              ],
+              "title": "s"
             }
-          ]
-        },
-        "leaf": {
-          "type": "paragraph",
-          "text": "leaf"
+          ],
+          "type": "steps"
         }
-      }
+      },
+      "name": "steps at the depth limit"
     },
     {
-      "name": "list one level above the depth limit",
       "doc": {
         "$nest": 99,
+        "leaf": {
+          "items": [
+            "leaf"
+          ],
+          "type": "list"
+        },
         "wrap": {
-          "type": "list",
           "items": [
             {
               "children": [
                 "$hole"
               ]
             }
-          ]
-        },
-        "leaf": {
-          "type": "list",
-          "items": [
-            "leaf"
-          ]
+          ],
+          "type": "list"
         }
-      }
+      },
+      "name": "list one level above the depth limit"
     },
     {
-      "name": "list at the depth limit",
       "doc": {
         "$nest": 100,
+        "leaf": {
+          "items": [
+            "leaf"
+          ],
+          "type": "list"
+        },
         "wrap": {
-          "type": "list",
           "items": [
             {
               "children": [
                 "$hole"
               ]
             }
-          ]
-        },
-        "leaf": {
-          "type": "list",
-          "items": [
-            "leaf"
-          ]
+          ],
+          "type": "list"
         }
-      }
+      },
+      "name": "list at the depth limit"
     },
     {
-      "name": "strong one level above the depth limit",
       "doc": {
-        "type": "paragraph",
         "content": [
           {
             "$nest": 99,
-            "wrap": {
-              "type": "strong",
-              "children": [
-                "$hole"
-              ]
-            },
             "leaf": {
               "type": "text",
               "value": "leaf"
+            },
+            "wrap": {
+              "children": [
+                "$hole"
+              ],
+              "type": "strong"
             }
           }
-        ]
-      }
+        ],
+        "type": "paragraph"
+      },
+      "name": "strong one level above the depth limit"
     },
     {
-      "name": "strong at the depth limit",
       "doc": {
-        "type": "paragraph",
         "content": [
           {
             "$nest": 100,
-            "wrap": {
-              "type": "strong",
-              "children": [
-                "$hole"
-              ]
-            },
             "leaf": {
               "type": "text",
               "value": "leaf"
+            },
+            "wrap": {
+              "children": [
+                "$hole"
+              ],
+              "type": "strong"
             }
           }
-        ]
-      }
+        ],
+        "type": "paragraph"
+      },
+      "name": "strong at the depth limit"
     },
     {
-      "name": "em one level above the depth limit",
       "doc": {
-        "type": "paragraph",
         "content": [
           {
             "$nest": 99,
-            "wrap": {
-              "type": "em",
-              "children": [
-                "$hole"
-              ]
-            },
             "leaf": {
               "type": "text",
               "value": "leaf"
+            },
+            "wrap": {
+              "children": [
+                "$hole"
+              ],
+              "type": "em"
             }
           }
-        ]
-      }
+        ],
+        "type": "paragraph"
+      },
+      "name": "em one level above the depth limit"
     },
     {
-      "name": "em at the depth limit",
       "doc": {
-        "type": "paragraph",
         "content": [
           {
             "$nest": 100,
-            "wrap": {
-              "type": "em",
-              "children": [
-                "$hole"
-              ]
-            },
             "leaf": {
               "type": "text",
               "value": "leaf"
+            },
+            "wrap": {
+              "children": [
+                "$hole"
+              ],
+              "type": "em"
             }
           }
-        ]
-      }
+        ],
+        "type": "paragraph"
+      },
+      "name": "em at the depth limit"
     },
     {
-      "name": "em past the value depth",
       "doc": {
-        "type": "paragraph",
         "content": [
           {
             "$nest": 500,
-            "wrap": {
-              "type": "em",
-              "children": [
-                "$hole"
-              ]
-            },
             "leaf": {
               "type": "text",
               "value": "leaf"
+            },
+            "wrap": {
+              "children": [
+                "$hole"
+              ],
+              "type": "em"
             }
           }
-        ]
-      }
+        ],
+        "type": "paragraph"
+      },
+      "name": "em past the value depth"
     },
     {
-      "name": "link one level above the depth limit",
       "doc": {
-        "type": "paragraph",
         "content": [
           {
             "$nest": 99,
-            "wrap": {
-              "type": "link",
-              "href": "https://example.com",
-              "children": [
-                "$hole"
-              ]
-            },
             "leaf": {
               "type": "text",
               "value": "leaf"
+            },
+            "wrap": {
+              "children": [
+                "$hole"
+              ],
+              "href": "https://example.com",
+              "type": "link"
             }
           }
-        ]
-      }
+        ],
+        "type": "paragraph"
+      },
+      "name": "link one level above the depth limit"
     },
     {
-      "name": "link at the depth limit",
       "doc": {
-        "type": "paragraph",
         "content": [
           {
             "$nest": 100,
-            "wrap": {
-              "type": "link",
-              "href": "https://example.com",
-              "children": [
-                "$hole"
-              ]
-            },
             "leaf": {
               "type": "text",
               "value": "leaf"
+            },
+            "wrap": {
+              "children": [
+                "$hole"
+              ],
+              "href": "https://example.com",
+              "type": "link"
             }
           }
-        ]
-      }
+        ],
+        "type": "paragraph"
+      },
+      "name": "link at the depth limit"
     },
     {
-      "name": "marks one level above the depth limit",
       "doc": {
-        "type": "paragraph",
         "content": [
           {
-            "type": "text",
-            "value": "leaf",
             "marks": {
               "$repeat": 99,
               "of": "strong"
-            }
+            },
+            "type": "text",
+            "value": "leaf"
           }
-        ]
-      }
+        ],
+        "type": "paragraph"
+      },
+      "name": "marks one level above the depth limit"
     },
     {
-      "name": "marks at the depth limit",
       "doc": {
-        "type": "paragraph",
         "content": [
           {
-            "type": "text",
-            "value": "leaf",
             "marks": {
               "$repeat": 100,
               "of": "strong"
-            }
+            },
+            "type": "text",
+            "value": "leaf"
           }
-        ]
-      }
+        ],
+        "type": "paragraph"
+      },
+      "name": "marks at the depth limit"
     },
     {
-      "name": "bare lists at the depth limit",
       "doc": {
-        "type": "paragraph",
         "content": [
           {
             "$nest": 100,
+            "leaf": "leaf",
             "wrap": [
               "$hole"
-            ],
-            "leaf": "leaf"
+            ]
           }
-        ]
-      }
+        ],
+        "type": "paragraph"
+      },
+      "name": "bare lists at the depth limit"
     }
   ]
 }

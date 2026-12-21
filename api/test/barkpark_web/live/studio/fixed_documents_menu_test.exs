@@ -84,6 +84,7 @@ defmodule BarkparkWeb.Studio.FixedDocumentsMenuTest do
   test "a delete pressed on a listed document names the refusal", %{conn: conn} do
     {view, _html} = open(conn, "about")
 
+    BarkparkWeb.EditorPost.press(view, "delete-doc")
     BarkparkWeb.EditorPost.press(view, "confirm-delete", %{"disconnect" => "true"})
     html = render(view)
 

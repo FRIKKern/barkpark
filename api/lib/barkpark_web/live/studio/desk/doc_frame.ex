@@ -261,7 +261,9 @@ defmodule BarkparkWeb.Studio.Desk.DocFrame do
 
   # A field whose showing is known without the document.
   defp known?(field),
-    do: not FieldVisibility.hidden?(field) and visible_when(field) == nil
+    do:
+      not FieldVisibility.hidden?(field) and visible_when(field) == nil and
+        FieldVisibility.hidden_condition(field) == nil
 
   defp visible_when(field),
     do: field["visibleWhen"] || (is_map(field[:raw]) && field[:raw]["visibleWhen"]) || nil

@@ -20,15 +20,12 @@ WF="$REPO_ROOT/.github/workflows/breakglass-watch.yml"
 GEN="$REPO_ROOT/scripts/required-checks-generate.sh"
 DOC="$REPO_ROOT/docs/ops/break-glass-log.md"
 
-PASS=0
-FAIL=0
-TMP="$(mktemp -d)"
-cleanup() { chmod -R u+w "$TMP" 2>/dev/null; rm -rf "$TMP"; }
-trap cleanup EXIT
+. "$(dirname "${BASH_SOURCE[0]}")/lib/harness.sh"
+harness_tmpdir breakglass-test || exit 1
 
-ok()  { PASS=$((PASS + 1)); echo "  ok   $*"; }
-bad() { FAIL=$((FAIL + 1)); echo "  FAIL $*" >&2; }
-section() { echo; echo "── $* ──"; }
+# A fixture step that fails aborts the run. The gh stub above all: if it is not
+# on PATH, a case would reach the real gh and the real branch protection.
+fixture_failed() { echo "breakglass.test.sh: fixture step failed: $*" >&2; exit 1; }
 
 export BG_RETRY_SLEEP="0 0 0"
 
@@ -37,8 +34,8 @@ export BG_RETRY_SLEEP="0 0 0"
 # world. Every invocation is appended to $STUB/calls.log — that file is how the
 # "no API call" and "protection endpoint only" claims are proven.
 
-BIN="$TMP/bin"; mkdir -p "$BIN"
-cat > "$BIN/gh" <<'STUB'
+BIN="$TMP/bin"; mkdir -p "$BIN" || fixture_failed "mkdir $BIN"
+cat > "$BIN/gh" <<'STUB' || fixture_failed "writing the gh stub"
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "$STUB/calls.log"
 
@@ -106,11 +103,12 @@ esac
 echo "stub: unexpected call: $method $url" >&2
 exit 9
 STUB
-chmod +x "$BIN/gh"
+chmod +x "$BIN/gh" && [ -x "$BIN/gh" ] || fixture_failed "chmod +x on the gh stub"
 export PATH="$BIN:$PATH"
+[ "$(command -v gh)" = "$BIN/gh" ] || fixture_failed "gh did not resolve to stub $BIN/gh"
 
 SPEC="$TMP/spec.json"
-cat > "$SPEC" <<'JSON'
+cat > "$SPEC" <<'JSON' || fixture_failed "writing $SPEC"
 { "enforced": true, "repo": "FRIKKern/barkpark", "branch": "main",
   "protection": { "required_status_checks": { "strict": false, "checks": [
     { "context": "Elixir gate", "app_id": 15368 } ] }, "enforce_admins": true } }
@@ -118,12 +116,14 @@ JSON
 
 # A fresh world per case: an empty committed log, a protected branch, a known actor.
 world() { # name
-  export STUB="$TMP/$1"; mkdir -p "$STUB"
+  export STUB="$TMP/$1"
   export BG_LOG="$STUB/break-glass-log.md"
-  : > "$STUB/calls.log"
-  printf '<!-- doc-tier: agent | canonical-for: break-glass | budget: 1600tok -->\n# log\n\n<!-- BEGIN RECORDS -->\n' > "$BG_LOG"
-  echo '{"login":"pelle","id":4242}' > "$STUB/user.json"
-  echo '{"enforce_admins":{"enabled":true}}' > "$STUB/protection.json"
+  mkdir -p "$STUB" &&
+    : > "$STUB/calls.log" &&
+    printf '<!-- doc-tier: agent | canonical-for: break-glass | budget: 1600tok -->\n# log\n\n<!-- BEGIN RECORDS -->\n' > "$BG_LOG" &&
+    echo '{"login":"pelle","id":4242}' > "$STUB/user.json" &&
+    echo '{"enforce_admins":{"enabled":true}}' > "$STUB/protection.json" ||
+    fixture_failed "the world $1"
 }
 
 glass() { bash "$GLASS" --spec "$SPEC" --log "$BG_LOG" "$@"; }
@@ -313,8 +313,18 @@ section "6. breakglass-watch.yml — the shape that makes the RUN fail"
 grep -qE '^\s+- cron:' "$WF" && ok "6.1 schedule: cron present (a LEVEL trigger, not branch_protection_rule's edge)" \
   || bad "6.1 no cron schedule"
 grep -q '^  workflow_dispatch:' "$WF" && ok "6.2 workflow_dispatch present (the manual re-arm)" || bad "6.2 no workflow_dispatch"
-awk '/^  push:/{p=1} p && /branches: \[main\]/{found=1} END{exit !found}' "$WF" \
-  && ok "6.3 push: branches [main] present" || bad "6.3 no push-to-main trigger"
+# THERE MUST BE NO push: TRIGGER (gh-36552). The glass is a level in branch
+# protection, not a property of a commit; a push run painted the pushed sha
+# with a verdict about protection. scripts/cron-overdue-probe.sh names this file
+# as the guard (`push-refused:scripts/breakglass.test.sh`) and dispatches the
+# watch when its newest run is past the 90-minute bound, so cron is still not
+# its only way to fire.
+if grep -qE '^  push[[:space:]]*:' "$WF"; then
+  bad "6.3 a push: trigger is back — the watch would paint every main push with a verdict about branch protection"
+else ok "6.3 no push: trigger (the cron-overdue-probe rescue is the fallback)"; fi
+grep -q 'bash scripts/file-ci-failure-issue.sh' "$WF" \
+  && ok "6.3b the red reaches a human through file-ci-failure-issue.sh (no push arm, so main-red-owner does not read it)" \
+  || bad "6.3b no file-ci-failure-issue.sh step: with no push arm, nothing reads this watch's red"
 awk '/^  pull_request:/{p=1} p && /^    paths:/{found=1} END{exit !found}' "$WF" \
   && ok "6.4 pull_request is paths-filtered (S4-excluded by construction)" || bad "6.4 pull_request is not paths-filtered"
 if ! grep -qE '^\s*continue-on-error:' "$WF"; then
@@ -352,8 +362,8 @@ if [ -z "$BG_BAD_SCOPES" ]; then
 else bad "6.8b unsupported permissions scope(s) in $WF:$BG_BAD_SCOPES — GitHub rejects the workflow file outright"; fi
 
 section "6b. the generator can never sample these names into the required set"
-GWF="$TMP/wf"; GFX="$TMP/fx"; mkdir -p "$GWF" "$GFX"
-cp "$WF" "$GWF/breakglass-watch.yml"
+GWF="$TMP/wf"; GFX="$TMP/fx"
+mkdir -p "$GWF" "$GFX" && cp "$WF" "$GWF/breakglass-watch.yml" || fixture_failed "the 6b workflow dir"
 cat > "$GWF/keeper.yml" <<'YAML'
 name: keeper
 on:
@@ -449,8 +459,7 @@ section "8. every guard proven load-bearing by disarming it"
 # bare temp dir would be refused as a partial checkout before its disarmed
 # clause could be watched accepting, and every proof below would go vacuous.
 MUTREPO="$TMP/mutrepo"
-mkdir -p "$MUTREPO/scripts"
-cp "$APPLY" "$GLASS" "$MUTREPO/scripts/"
+mkdir -p "$MUTREPO/scripts" && cp "$APPLY" "$GLASS" "$MUTREPO/scripts/" || fixture_failed "the mutant repo"
 MUT="$MUTREPO/scripts/mutant.sh"
 
 world m1
@@ -659,9 +668,9 @@ RECORD_FIRST="b4ba2bdb1a8548fb6a3e5a13a4dea718c1cb4721"
 # pre-#6928 --disable block: one --confirm check, an echo, a bare DELETE. The
 # reconstruction is byte-asserted to lack both markers below, so this case
 # cannot pass for the wrong reason.
-STALE="$TMP/stale-content"; mkdir -p "$STALE/scripts"
-cp "$GLASS" "$STALE/scripts/breakglass.sh"
-cat > "$STALE/scripts/required-checks-apply.sh" <<'PRE6928'
+STALE="$TMP/stale-content"
+mkdir -p "$STALE/scripts" && cp "$GLASS" "$STALE/scripts/breakglass.sh" || fixture_failed "the stale tree"
+cat > "$STALE/scripts/required-checks-apply.sh" <<'PRE6928' || fixture_failed "the stale apply.sh"
 #!/usr/bin/env bash
 # required-checks-apply.sh — the shape that shipped before b4ba2bdb1a.
 set -euo pipefail
@@ -720,15 +729,16 @@ else bad "11.6 the mutant did not reproduce the stale open (rc $rc); 11.1 proves
 # on a synthetic history with the pin RE-POINTED by sed: same code path, a SHA
 # whose ancestry is known by construction. Hermetic at any clone depth.
 ANC="$TMP/anc"
-mkdir -p "$ANC/scripts"
-git -C "$ANC" init -q 2>/dev/null
-git -C "$ANC" config user.email t@t; git -C "$ANC" config user.name t
-echo one > "$ANC/a"; git -C "$ANC" add a; git -C "$ANC" commit -qm one
-SHA_OLD="$(git -C "$ANC" rev-parse HEAD)"
-echo two > "$ANC/b"; git -C "$ANC" add b; git -C "$ANC" commit -qm two
-SHA_NEW="$(git -C "$ANC" rev-parse HEAD)"
-git -C "$ANC" checkout -q "$SHA_OLD"        # HEAD is now BEHIND SHA_NEW
-cp "$APPLY" "$ANC/scripts/required-checks-apply.sh"   # content leg would PASS
+mkdir -p "$ANC/scripts" &&
+  git -C "$ANC" init -q 2>/dev/null &&
+  git -C "$ANC" config user.email t@t && git -C "$ANC" config user.name t &&
+  echo one > "$ANC/a" && git -C "$ANC" add a && git -C "$ANC" commit -qm one &&
+  SHA_OLD="$(git -C "$ANC" rev-parse HEAD)" &&
+  echo two > "$ANC/b" && git -C "$ANC" add b && git -C "$ANC" commit -qm two &&
+  SHA_NEW="$(git -C "$ANC" rev-parse HEAD)" &&
+  git -C "$ANC" checkout -q "$SHA_OLD" &&      # HEAD is now BEHIND SHA_NEW
+  cp "$APPLY" "$ANC/scripts/required-checks-apply.sh" ||   # content leg would PASS
+  fixture_failed "the ancestry repo"
 
 world a1
 sed "s@^RECORD_FIRST_COMMIT=.*@RECORD_FIRST_COMMIT=\"$SHA_NEW\"@" "$GLASS" > "$ANC/scripts/breakglass.sh"
@@ -767,8 +777,7 @@ if grep -q "hand-written" "$DOC" && grep -q "131 commits behind" "$DOC"; then
   ok "11.12 …and the row says out loud that it was hand-written and why the script could not have written it (the tree predated breakglass.sh)"
 else bad "11.12 the retrospective row does not disclose its provenance"; fi
 
-echo
-echo "── tally ──"
-echo "  pass $PASS   fail $FAIL"
-[ "$FAIL" -eq 0 ] || { echo "BREAK-GLASS HARNESS FAILED" >&2; exit 1; }
+section "tally"
+[ "$FAIL" -eq 0 ] || echo "BREAK-GLASS HARNESS FAILED" >&2
+harness_finish "breakglass.test.sh"
 echo "BREAK-GLASS HARNESS OK — every refusal disarmed and watched accepting, every ordering claim snapshotted at the API call."

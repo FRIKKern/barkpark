@@ -652,9 +652,10 @@ export const hslToHex = (ch) => rgbToHex(hslToRgb(hslParse(ch)));
 export const WARM_WHITE = "0 0% 100%";
 export function onAccentFor(fillHsl, { warmWhite = WARM_WHITE, aa = 4.5 } = {}) {
   if (contrast(fillHsl, warmWhite) >= aa) return warmWhite;
-  // near-ink of the accent hue: hold H, drop to a low L that clears AA.
-  const { h } = hslParse(fillHsl);
-  return hslFormat({ h, s: 45, l: 8 });
+  // near-ink of the accent hue: hold H, drop to a low L that clears AA, and
+  // keep an achromatic fill (neutral's grey ink) achromatic.
+  const { h, s } = hslParse(fillHsl);
+  return hslFormat({ h, s: s === 0 ? 0 : 45, l: 8 });
 }
 
 // ── rgba passthrough helper (byte-exact alpha as a literal string) ───────────
@@ -951,7 +952,9 @@ function buildFormulas() {
   // — brand spine —
   M((m) => [`primary.${m}`, (c) => c.skin[m].accent]);
   M((m) => [`primary-hover.${m}`, (c) => {
-    const p = hslParse(c.skin[m].accent); return hslFormat({ ...p, l: p.l + HOVER_HSL_STEP[m] });
+    // Clamped: an ink accent (neutral's 3.9% / 95%) would step past 0% or 100%.
+    const p = hslParse(c.skin[m].accent);
+    return hslFormat({ ...p, l: Math.min(100, Math.max(0, p.l + HOVER_HSL_STEP[m])) });
   }]);
   // primary foreground — the contrast-aware on-accent FLIP, BOTH modes (D16):
   // warm-white on a deep fill, near-ink on a light fill (evergreen's amber-free
@@ -1023,8 +1026,9 @@ function buildFormulas() {
   M((m) => [`cliChrome.chrome-accent.${m}`, (c) => hslToHex(c.skin[m].accent)]);
   F["cliChrome.chrome-selection-fg.light"] = (c) => hslToHex(c.skin.light.accent);
   F["cliChrome.chrome-selection-fg.dark"] = (c) => {
+    // Clamped like primary-hover: an ink accent (neutral's 95%) would step past 100%.
     const p = hslParse(c.skin.dark.accent);
-    return rgbToHex(hslToRgb({ ...p, l: p.l + HOVER_HSL_STEP.dark }));
+    return rgbToHex(hslToRgb({ ...p, l: Math.min(100, Math.max(0, p.l + HOVER_HSL_STEP.dark)) }));
   };
   M((m) => [`cliChrome.chrome-selection-bg.${m}`, (c) => {
     const acc = hslToRgb(hslParse(c.skin[m].accent));

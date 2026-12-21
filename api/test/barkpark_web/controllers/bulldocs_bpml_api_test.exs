@@ -81,7 +81,7 @@ defmodule BarkparkWeb.BulldocsBpmlApiTest do
     test "returns the readable view with the rev anchored in a header", %{conn: conn} do
       slug = "bpml-read-paper"
       body = LabelFixtures.paper_attrs(%{"bpml" => bpml_doc(slug)})
-      assert authed(build_conn()) |> post(@ingest_path, body) |> json_response(200)
+      assert authed(scoped_conn()) |> post(@ingest_path, body) |> json_response(200)
 
       conn = get(conn, "/papers/#{slug}/source", %{"format" => "bpml"})
       assert response_content_type(conn, :bpml) =~ "text/bpml"
@@ -105,7 +105,7 @@ defmodule BarkparkWeb.BulldocsBpmlApiTest do
     test "an op may spell its block as BPML", %{conn: conn} do
       slug = "bpml-ops-paper"
       body = LabelFixtures.paper_attrs(%{"bpml" => bpml_doc(slug)})
-      assert authed(build_conn()) |> post(@ingest_path, body) |> json_response(200)
+      assert authed(scoped_conn()) |> post(@ingest_path, body) |> json_response(200)
 
       ops = %{
         "ops" => [
@@ -129,7 +129,7 @@ defmodule BarkparkWeb.BulldocsBpmlApiTest do
     test "a fragment with two blocks teaches one-op-one-block", %{conn: conn} do
       slug = "bpml-ops-arity-paper"
       body = LabelFixtures.paper_attrs(%{"bpml" => bpml_doc(slug)})
-      assert authed(build_conn()) |> post(@ingest_path, body) |> json_response(200)
+      assert authed(scoped_conn()) |> post(@ingest_path, body) |> json_response(200)
 
       ops = %{"ops" => [%{"op" => "append-block", "bpml" => "<p>one</p>\n<p>two</p>"}]}
 
@@ -142,7 +142,7 @@ defmodule BarkparkWeb.BulldocsBpmlApiTest do
     test "a broken fragment carries its op index", %{conn: conn} do
       slug = "bpml-ops-broken-paper"
       body = LabelFixtures.paper_attrs(%{"bpml" => bpml_doc(slug)})
-      assert authed(build_conn()) |> post(@ingest_path, body) |> json_response(200)
+      assert authed(scoped_conn()) |> post(@ingest_path, body) |> json_response(200)
 
       ops = %{
         "ops" => [
@@ -222,15 +222,19 @@ defmodule BarkparkWeb.BulldocsBpmlApiTest do
     test "the full cycle: pull, edit the file, push, converge on canonical", %{conn: conn} do
       slug = "bpml-sync-paper"
       body = LabelFixtures.paper_attrs(%{"bpml" => bpml_doc(slug)})
-      assert authed(build_conn()) |> post(@ingest_path, body) |> json_response(200)
+      assert authed(scoped_conn()) |> post(@ingest_path, body) |> json_response(200)
 
-      {bpml, rev} = pull!(build_conn(), slug)
+      {bpml, rev} = pull!(scoped_conn(), slug)
       edited = String.replace(bpml, "Canary at ", "Canary holding at ")
       assert edited != bpml
 
       conn =
         authed(conn)
-        |> post("#{@ingest_path}/#{slug}/sync", %{"bpml" => edited, "baseRev" => rev})
+        |> post("#{@ingest_path}/#{slug}/sync", %{
+          "bpml" => edited,
+          "baseRev" => rev,
+          "bpmlView" => Barkpark.Content.Papers.BpmlView.hash(bpml)
+        })
 
       assert %{"ok" => true, "op_count" => 1, "rev" => new_rev, "bpml" => canonical} =
                json_response(conn, 200)
@@ -239,7 +243,7 @@ defmodule BarkparkWeb.BulldocsBpmlApiTest do
       assert canonical =~ "Canary holding at "
 
       # the working copy converges: pulling again returns exactly the canonical
-      {pulled, pulled_rev} = pull!(build_conn(), slug)
+      {pulled, pulled_rev} = pull!(scoped_conn(), slug)
       assert pulled == canonical
       assert pulled_rev == to_string(new_rev)
     end
@@ -247,9 +251,9 @@ defmodule BarkparkWeb.BulldocsBpmlApiTest do
     test "a stale baseRev is a 412 that teaches pull-first", %{conn: conn} do
       slug = "bpml-sync-stale"
       body = LabelFixtures.paper_attrs(%{"bpml" => bpml_doc(slug)})
-      assert authed(build_conn()) |> post(@ingest_path, body) |> json_response(200)
+      assert authed(scoped_conn()) |> post(@ingest_path, body) |> json_response(200)
 
-      {bpml, _rev} = pull!(build_conn(), slug)
+      {bpml, _rev} = pull!(scoped_conn(), slug)
 
       conn =
         authed(conn)
@@ -266,9 +270,9 @@ defmodule BarkparkWeb.BulldocsBpmlApiTest do
     test "an unchanged push applies nothing", %{conn: conn} do
       slug = "bpml-sync-unchanged"
       body = LabelFixtures.paper_attrs(%{"bpml" => bpml_doc(slug)})
-      assert authed(build_conn()) |> post(@ingest_path, body) |> json_response(200)
+      assert authed(scoped_conn()) |> post(@ingest_path, body) |> json_response(200)
 
-      {bpml, rev} = pull!(build_conn(), slug)
+      {bpml, rev} = pull!(scoped_conn(), slug)
 
       conn =
         authed(conn) |> post("#{@ingest_path}/#{slug}/sync", %{"bpml" => bpml, "baseRev" => rev})
@@ -279,9 +283,9 @@ defmodule BarkparkWeb.BulldocsBpmlApiTest do
     test "a broken edit returns teaching errors, nothing applied", %{conn: conn} do
       slug = "bpml-sync-broken"
       body = LabelFixtures.paper_attrs(%{"bpml" => bpml_doc(slug)})
-      assert authed(build_conn()) |> post(@ingest_path, body) |> json_response(200)
+      assert authed(scoped_conn()) |> post(@ingest_path, body) |> json_response(200)
 
-      {bpml, rev} = pull!(build_conn(), slug)
+      {bpml, rev} = pull!(scoped_conn(), slug)
       broken = String.replace(bpml, "<h1", "<div") |> String.replace("</h1>", "</div>")
 
       conn =
@@ -291,7 +295,7 @@ defmodule BarkparkWeb.BulldocsBpmlApiTest do
       assert %{"error" => %{"code" => "bpml", "errors" => [e | _]}} = json_response(conn, 422)
       assert e["hint"] =~ "<section"
 
-      {after_bpml, after_rev} = pull!(build_conn(), slug)
+      {after_bpml, after_rev} = pull!(scoped_conn(), slug)
       assert after_bpml == bpml
       assert after_rev == rev
     end
@@ -335,7 +339,7 @@ defmodule BarkparkWeb.BulldocsBpmlApiTest do
   # ── fail-honest: the printer's typed refusal at both doors ──────────────────
   #
   # The 2026-08-17 full-corpus census (776 published papers,
-  # tooling/grip/ledger/bpml-full-corpus-census-2026-08-17.md) found 141 papers
+  # c318eed604:tooling/grip/ledger/bpml-full-corpus-census-2026-08-17.md) found 141 papers
   # answering a RAW HTTP 500 on the pull, because the printer crashed with an
   # unrescued FunctionClauseError on every unprintable shape except an unknown
   # block type. The same papers made the sync path DESTRUCTIVE: a kernel-only
@@ -395,7 +399,7 @@ defmodule BarkparkWeb.BulldocsBpmlApiTest do
 
       # the block truth is still readable — the refusal is about the VIEW
       assert %{"source" => %{"kind" => "blocks"}} =
-               build_conn() |> get("/papers/#{slug}/source") |> json_response(200)
+               scoped_conn() |> get("/papers/#{slug}/source") |> json_response(200)
     end
 
     test "a table head cell with no printable text refuses instead of silently losing the cell",
@@ -468,7 +472,7 @@ defmodule BarkparkWeb.BulldocsBpmlApiTest do
   # The wave-5/6 papers themselves stored byline items as maps
   # (%{"value" => binary}); the printer's byline clause ran `esc(to_string(map))`
   # → Protocol.UndefinedError → escaped the rescue as a raw HTTP 500
-  # (tooling/grip/ledger/pe-w6-byline-map-item-500-class-2026-08-17.md). The
+  # (c318eed604:tooling/grip/ledger/pe-w6-byline-map-item-500-class-2026-08-17.md). The
   # clause now coerces the map to its string; a non-binary item refuses 422.
   describe "byline map-item items fail honestly (wave-6)" do
     test "a byline whose items are maps prints (200), not a raw 500", %{conn: conn} do
@@ -538,7 +542,7 @@ defmodule BarkparkWeb.BulldocsBpmlApiTest do
     test "BPML in → blocks stored → BPML out → identical blocks", %{conn: conn} do
       slug = "bpml-circle-paper"
       body = LabelFixtures.paper_attrs(%{"bpml" => bpml_doc(slug)})
-      assert authed(build_conn()) |> post(@ingest_path, body) |> json_response(200)
+      assert authed(scoped_conn()) |> post(@ingest_path, body) |> json_response(200)
 
       stored = Content.get_paper(slug) |> pc("blocks")
 

@@ -29,6 +29,7 @@ defmodule Barkpark.Accounts.Privacy do
   alias Barkpark.Audit
   alias Barkpark.Auth
   alias Barkpark.Auth.ApiToken
+  alias Barkpark.Auth.AppPairing
   alias Barkpark.Repo
   alias Barkpark.Accounts.{User, UserSession, UserEmailToken, WebauthnCredential}
   alias Barkpark.Sso.SocialIdentity
@@ -265,8 +266,50 @@ defmodule Barkpark.Accounts.Privacy do
       # token hash is credential material.
       revisions: export_revisions(user),
       access_grants: export_grants(user),
-      paper_access: export_paper_access(user)
+      paper_access: export_paper_access(user),
+      access_requests: export_access_requests(user),
+      invitations: export_invitations(user)
     }
+  end
+
+  # The subject's own requests for a seat, pending or decided: the note is text
+  # they wrote. The shape the asker already sees (`AccessRequestRows.own_row/1`):
+  # the slug they sent, never `workspace_id` (an existence oracle for a slug no
+  # workspace has), and never `decided_by` (the admin, not the subject).
+  defp export_access_requests(%User{id: id}) do
+    from(r in AccessRequest,
+      where: r.user_id == ^id,
+      order_by: [asc: r.inserted_at, asc: r.id],
+      select: %{
+        id: r.id,
+        workspace: r.workspace_slug,
+        note: r.note,
+        status: r.status,
+        requested_role: r.requested_role,
+        created_at: r.inserted_at,
+        decided_at: r.decided_at
+      }
+    )
+    |> Repo.all()
+  end
+
+  # Seats offered to the subject and not yet accepted (accepting turns the row
+  # into a membership, listed above). `invited_by` names the admin and is left
+  # out; there is no token on the row.
+  defp export_invitations(%User{id: id}) do
+    from(i in Invitation,
+      join: w in assoc(i, :workspace),
+      where: i.user_id == ^id,
+      order_by: [asc: i.inserted_at, asc: i.id],
+      select: %{
+        id: i.id,
+        workspace_id: w.id,
+        workspace: w.slug,
+        role: i.role,
+        created_at: i.inserted_at
+      }
+    )
+    |> Repo.all()
   end
 
   # Revisions the subject authored: stamped `actor_kind "user"` + their id, or
@@ -348,6 +391,9 @@ defmodule Barkpark.Accounts.Privacy do
     * **Social-login links** — a known `(provider, external_id)` re-logs the
       linked account with no email check, so it would log straight back in.
 
+  Phone-app pairings the subject approved (`approved_by_user_id`) are deleted
+  too: each keeps the device name and the starting network.
+
   `api_tokens.created_by` holds the email of whoever minted the token; rows
   naming the subject are rewritten to the pseudonym, and so are app-token labels
   (`app:<email>`). An app token minted FOR the subject carries their
@@ -426,6 +472,14 @@ defmodule Barkpark.Accounts.Privacy do
     # below it.
     {invitations, _} = Repo.delete_all(from i in Invitation, where: i.user_id == ^user.id)
 
+    # A phone-app pairing row keeps the device name and the starting network
+    # (an IPv4 /24 or IPv6 /48) beside the approver's id, session and token.
+    # Erasure keeps the user row, so the foreign key's delete-with-user never
+    # fires, and the only other delete is the sweep run by the next pairing
+    # start. Deleted outright, same as the other per-account rows above.
+    {app_pairings, _} =
+      Repo.delete_all(from p in AppPairing, where: p.approved_by_user_id == ^user.id)
+
     erased_email = erased_email(user.id)
 
     Repo.update_all(from(t in ApiToken, where: t.created_by == ^user.email),
@@ -496,7 +550,8 @@ defmodule Barkpark.Accounts.Privacy do
         "memberships_deleted" => memberships,
         "user_prefs_deleted" => user_prefs,
         "invitations_deleted" => invitations,
-        "access_requests_deleted" => access_requests
+        "access_requests_deleted" => access_requests,
+        "app_pairings_deleted" => app_pairings
       }
     })
 
@@ -511,6 +566,7 @@ defmodule Barkpark.Accounts.Privacy do
       user_prefs_deleted: user_prefs,
       invitations_deleted: invitations,
       access_requests_deleted: access_requests,
+      app_pairings_deleted: app_pairings,
       revoked_token_ids: revoked_token_ids
     }
   end

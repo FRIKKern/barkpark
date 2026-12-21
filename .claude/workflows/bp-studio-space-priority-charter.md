@@ -2749,7 +2749,7 @@ where a wave-18 conclusion was overturned it is overturned by executed output, n
 
 - **D261 — LEG C IS THE INSTRUMENT FOR THE ANCHOR CRITERION, AND THE NAIVE CENSUS IS WRONG THREE WAYS — all three
   caught by execution, not by reading.** (1) **An unnamed beat is silently UNASSERTED, and it is worse than
-  "unasserted"**: the self-test loop iterates the EXPECTED keys (`journey.mjs:1713`), so with LEG C failing on
+  "unasserted"**: the self-test loop iterates the EXPECTED keys (`journey.mjs:3672`), so with LEG C failing on
   `/rot/` with five FAIL rows the run still printed `SELF-TEST PASS` and exited 0. The deliverable is therefore a
   **COVERAGE GUARD that walks the PRODUCED keys** and reds on any beat `SELF_TEST_EXPECT` does not name — proven by
   deleting one key: `✗ good/DESK-ROWS/pane-doc-item: the run PRODUCED this beat and SELF_TEST_EXPECT does not name
@@ -2765,12 +2765,12 @@ where a wave-18 conclusion was overturned it is overturned by executed output, n
   really navigated and was reported DEAD. Anchors attribute to their OWN `href`, and because an anchor row is a real
   document load the census must explicitly RETURN TO THE DESK after one (the next row then needed 2 presses, not 1 —
   a fresh dead mount). Bounding: the per-row cap is SOFT (`poll` checks its cap AFTER the predicate,
-  `journey.mjs:196-198`), so a nominal 3.0s cost 6.4–6.9s per row under load; LEG C carries a HARD `LEG_C_BUDGET`
+  `journey.mjs:190-192`), so a nominal 3.0s cost 6.4–6.9s per row under load; LEG C carries a HARD `LEG_C_BUDGET`
   (default 90s) and rows past it are **PENDING/"UNMEASURED, which is not the same as working"**, never FAIL —
   converting an exhausted runner budget into a dead row fabricates a defect.
 
 - **D262 — LEG B'S ORACLE IS NOW VACUOUS AND WILL REPORT FAIL FOREVER ON A FIXED SCREEN.** `EDITOR_SHAPE`
-  (`journey.mjs:754-767`) has NO selector for #7897's notice and scopes `visible_text_chars` to
+  (`journey.mjs:991-1015`) has NO selector for #7897's notice and scopes `visible_text_chars` to
   `.bp-paper-editor || [data-test-id='studio-editor']` — the notice lives in `main.bp-paper-shell`, so the region is
   null and the count is measured against nothing. Live proof of the contradiction on served `051112568`: the harness
   printed `shell=0 body=0 … visible_text=0 chars — WORDLESSLY BLANK` for a page whose server HTML carries

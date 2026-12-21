@@ -31,7 +31,7 @@ defmodule BarkparkWeb.MutateReturnDocumentsTest do
       )
 
     raw = "mrd-#{suffix}"
-    {:ok, token} = Auth.create_token(raw, "mrd", @dataset, ["read", "write"])
+    {:ok, token} = Auth.create_token(raw, "mrd", @dataset, ~w(read write publish))
     {:ok, _} = TenancyAuth.create_membership(ws.id, token.id)
 
     {:ok, slug: ws.slug, scope: scope, token: raw}

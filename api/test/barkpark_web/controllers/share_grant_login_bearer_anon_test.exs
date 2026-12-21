@@ -84,7 +84,7 @@ defmodule BarkparkWeb.ShareGrantLoginBearerAnonTest do
   defp mutate!(ctx, mutations) do
     resp =
       json_conn(ctx.admin_raw)
-      |> post(
+      |> BarkparkWeb.PublishReviewTestHelpers.reviewed_post(
         "/w/#{ctx.ws.slug}/p/#{ctx.project.slug}/v1/data/mutate/#{@dataset}",
         Jason.encode!(%{mutations: mutations})
       )

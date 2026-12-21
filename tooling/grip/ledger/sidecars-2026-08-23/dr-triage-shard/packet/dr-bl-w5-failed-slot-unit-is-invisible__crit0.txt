@@ -1,1 +1,0 @@
-The agent (or the health beat) reports per-slot unit state, so a FAILED `barkpark-slot@*` is a fact the control plane holds rather than something only ssh knows.

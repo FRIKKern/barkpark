@@ -31,7 +31,7 @@ defmodule BarkparkWeb.MutatePatchByIdTest do
       )
 
     raw = "mpbi-token-#{suffix}"
-    {:ok, token} = Auth.create_token(raw, "mpbi writer", @dataset, ["read", "write"])
+    {:ok, token} = Auth.create_token(raw, "mpbi writer", @dataset, ~w(read write publish))
     {:ok, _} = TenancyAuth.create_membership(ws.id, token.id)
 
     {:ok, slug: ws.slug, raw: raw, scope: scope}
@@ -41,7 +41,7 @@ defmodule BarkparkWeb.MutatePatchByIdTest do
     conn
     |> put_req_header("authorization", "Bearer " <> raw)
     |> put_req_header("content-type", "application/json")
-    |> post(
+    |> BarkparkWeb.PublishReviewTestHelpers.reviewed_post(
       "/w/#{slug}/p/default/v1/data/mutate/#{@dataset}",
       Jason.encode!(%{"mutations" => mutations})
     )

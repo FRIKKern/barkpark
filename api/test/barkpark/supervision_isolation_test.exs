@@ -272,7 +272,19 @@ defmodule Barkpark.SupervisionIsolationTest do
         supervisor_behaviour?(mod)
     end)
     |> Enum.map(fn %{start: {mod, _, _}} -> mod end)
+    |> Kernel.++(plugin_tier_supervisors())
     |> Enum.uniq()
+  end
+
+  # Wrapping tiers a plugin contributes through `register_workers/1` (under
+  # `Barkpark.Plugins.Supervisor`) or `register_late_workers/1` (under
+  # `Barkpark.Plugins.LateSupervisor`), not in the static list. Indx's moved
+  # there with its manifest (step 2.2c), and the Sheets session tier followed,
+  # late, so that removing Sheets leaves no process.
+  defp plugin_tier_supervisors do
+    (Barkpark.Plugins.Indx.register_workers(%{phase: :boot}) ++
+       Barkpark.Plugins.Sheets.register_late_workers(%{phase: :late}))
+    |> Enum.filter(&(is_atom(&1) and supervisor_behaviour?(&1)))
   end
 
   defp barkpark_module?(mod) do
@@ -286,8 +298,8 @@ defmodule Barkpark.SupervisionIsolationTest do
     Code.ensure_loaded?(mod) and function_exported?(mod, :init, 1)
   end
 
-  # `init/1` takes `:ok` on three of the tiers and the plugin child list on the
-  # fourth; try both rather than keying the arg off the module name.
+  # `init/1` takes `:ok` on some tiers and the plugin child list on the two
+  # plugin tiers; try both rather than keying the arg off the module name.
   defp tier_flags(mod) do
     try do
       supervisor_flags(mod, :ok)
@@ -297,16 +309,17 @@ defmodule Barkpark.SupervisionIsolationTest do
   end
 
   describe "EVERY intermediate tier in the real boot list widens its budget" do
-    test "the derived population is the four wrapping tiers (control)" do
+    test "the derived population is the five wrapping tiers (control)" do
       mods = intermediate_supervisors()
 
       # Printed as an assertion, not assumed: an empty or shrunken population
       # would make the budget test below vacuously green.
       assert Barkpark.Plugins.Supervisor in mods
+      assert Barkpark.Plugins.LateSupervisor in mods
       assert Barkpark.Plugins.Indx.Supervisor in mods
       assert Barkpark.Plugins.Sheets.Supervisor in mods
       assert Barkpark.Capability.Supervisor in mods
-      assert length(mods) >= 4, "derived population: #{inspect(mods)}"
+      assert length(mods) >= 5, "derived population: #{inspect(mods)}"
     end
 
     test "the top supervisor's budget really is 3/5s (basis control)" do

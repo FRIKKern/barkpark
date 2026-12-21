@@ -59,7 +59,7 @@ test("a read that SUCCEEDED and had nothing to anchor says so, and never claims 
     value,
     "graph 200: corpus read OK but carried 0 node(s), none usable as a content anchor",
   );
-  // The distinction the whole slice exists for: an empty corpus is NOT a 403.
+  // The distinction this marker exists for: an empty corpus is NOT a 403.
   assert.ok(!value.includes("403"));
   assert.ok(!value.includes("401"));
 });

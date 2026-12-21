@@ -199,7 +199,7 @@ defmodule Barkpark.Api.OpenApi do
       "security" => security_for(tier),
       "x-barkpark-scope" => tier,
       "parameters" => parameters(cmd, template),
-      "responses" => responses_for(cmd, template)
+      "responses" => responses_for(cmd, template) |> maybe_committed_fault(template)
     }
     |> maybe_put_request_body(cmd, template)
     |> merge_plugin_operation(cmd["openapi"])
@@ -271,6 +271,7 @@ defmodule Barkpark.Api.OpenApi do
   # also documents a flat spelling of them, and no route serves it.
   @scoped "/w/:workspace_slug/p/:project_slug"
   @idempotent_templates [
+    "/v1/data/publish-review/:dataset",
     "/v1/data/mutate/:dataset",
     # @sanity/client's spelling of the scoped mutate (no flat route serves it).
     "/v:api_version/data/mutate/:dataset",
@@ -342,8 +343,10 @@ defmodule Barkpark.Api.OpenApi do
   end
 
   # Only the mutate batch marks its key committed (Barkpark.Idempotency).
+  defp marks_committed?(template), do: String.ends_with?(template, "/v1/data/mutate/:dataset")
+
   defp fault_note(template) do
-    if String.ends_with?(template, "/v1/data/mutate/:dataset"),
+    if marks_committed?(template),
       do:
         "5xx answer is not remembered, so its retry runs, unless the write had " <>
           "already committed: then that 5xx carries `Idempotency-Committed: true`, " <>
@@ -433,6 +436,19 @@ defmodule Barkpark.Api.OpenApi do
             },
             "not" => %{"required" => ["ttl_seconds", "expires_at"]}
           }
+        }
+      }
+    }
+  end
+
+  # The recompute names its type in the path and reads no body.
+  defp request_body(%{"id" => "schema.recompute"}, _template) do
+    %{
+      "required" => false,
+      "description" => "No body is read; send none or an empty object.",
+      "content" => %{
+        "application/json" => %{
+          "schema" => %{"type" => "object", "maxProperties" => 0}
         }
       }
     }
@@ -571,7 +587,65 @@ defmodule Barkpark.Api.OpenApi do
     |> put_in(["201", "description"], "Personal access token created.")
   end
 
+  defp responses_for(%{"id" => "doc.changes"} = cmd, template) do
+    cmd
+    |> default_responses(template)
+    |> Map.put(
+      "400",
+      err_resp(
+        "malformed: ?limit is not a whole number, or ?since is not a cursor this server issued for this dataset at this URL."
+      )
+    )
+  end
+
+  defp responses_for(%{"id" => "schema.recompute"} = cmd, template) do
+    cmd
+    |> default_responses(template, "202")
+    |> Map.drop(["409", "412"])
+    |> put_in(
+      ["202", "description"],
+      "Accepted: the rebuild runs in background pages. Follow jobId with schema hook-runs."
+    )
+    |> Map.put(
+      "422",
+      err_resp("validation_failed: no field of the schema declares a derived rule.")
+    )
+  end
+
+  defp responses_for(%{"id" => "schema.hook-runs"} = cmd, template) do
+    cmd
+    |> default_responses(template)
+    |> Map.put("422", err_resp("validation_failed: state is not a run state."))
+  end
+
   defp responses_for(cmd, template), do: default_responses(cmd, template)
+
+  # The mutate batch's 5xx may answer a write that COMMITTED; it then says so in
+  # a response header (Barkpark.Idempotency), on the first answer and on every
+  # replay. Declared here so a client reads it off the spec, not off the
+  # Idempotency-Key prose. Only a 5xx carries it: a 4xx is a refusal.
+  defp maybe_committed_fault(responses, template) do
+    if marks_committed?(template),
+      do:
+        Map.put(responses, "5XX", %{
+          "description" =>
+            "Server fault. With `Idempotency-Committed: true` the write committed and " <>
+              "only the answer failed: do not retry under a new key.",
+          "headers" => %{
+            "Idempotency-Committed" => %{
+              "description" =>
+                "`true` when the batch committed before this fault (sent only with an " <>
+                  "Idempotency-Key, and replayed with it). Absent: the fault may or may " <>
+                  "not hide a commit.",
+              "schema" => %{"type" => "string", "enum" => ["true"]}
+            }
+          },
+          "content" => %{
+            "application/json" => %{"schema" => %{"$ref" => "#/components/schemas/Error"}}
+          }
+        }),
+      else: responses
+  end
 
   defp default_responses(cmd, template, status \\ "200") do
     method = cmd |> get_in(["http", "method"]) |> to_string() |> String.upcase()
@@ -596,6 +670,58 @@ defmodule Barkpark.Api.OpenApi do
   # field the manifest never declared. Keyed by command id; add a row when a
   # verb answers a receipt shape, never widen the default.
   @receipt_schemas %{
+    "doc.changes" => %{
+      "type" => "object",
+      "required" => ["changes", "count", "limit", "since", "cursor", "has_more"],
+      "properties" => %{
+        "changes" => %{
+          "type" => "array",
+          "items" => %{
+            "type" => "object",
+            "required" => [
+              "doc_id",
+              "type",
+              "project_id",
+              "mutation",
+              "rev",
+              "previous_rev",
+              "deleted",
+              "cursor",
+              "event_id",
+              "timestamp"
+            ],
+            "properties" => %{
+              "doc_id" => %{"type" => "string"},
+              "type" => %{"type" => "string"},
+              "project_id" => %{"type" => ["string", "null"], "format" => "uuid"},
+              "mutation" => %{"type" => "string"},
+              "rev" => %{"type" => ["string", "null"]},
+              "previous_rev" => %{"type" => ["string", "null"]},
+              "deleted" => %{"type" => "boolean"},
+              "cursor" => %{
+                "type" => "string",
+                "description" => "Opaque; the position just past this change."
+              },
+              "event_id" => %{
+                "type" => "string",
+                "description" => "The event id, as a listen stream's Last-Event-ID."
+              },
+              "timestamp" => %{"type" => "string", "format" => "date-time"}
+            }
+          }
+        },
+        "count" => %{"type" => "integer", "minimum" => 0},
+        "limit" => %{"type" => "integer", "minimum" => 1, "maximum" => 200},
+        "since" => %{"type" => "string"},
+        "cursor" => %{
+          "type" => "string",
+          "description" =>
+            "Opaque position of the last event this page scanned; send it back as ?since=."
+        },
+        "has_more" => %{"type" => "boolean"}
+      },
+      "additionalProperties" => false
+    },
     "bulldocs.render" => %{
       "type" => "object",
       "required" => ["html"],
@@ -641,6 +767,72 @@ defmodule Barkpark.Api.OpenApi do
         "detached" => %{"type" => "object", "additionalProperties" => %{"type" => "integer"}},
         "tokens_revoked" => %{"type" => "integer", "minimum" => 0}
       }
+    },
+    "schema.recompute" => %{
+      "type" => "object",
+      "required" => ["type", "dataset", "jobId", "documents"],
+      "properties" => %{
+        "type" => %{"type" => "string"},
+        "dataset" => %{"type" => "string"},
+        "jobId" => %{"type" => "integer", "description" => "The first run; see schema hook-runs."},
+        "documents" => %{
+          "type" => "integer",
+          "minimum" => 0,
+          "description" => "Published documents of the type the rebuild will visit."
+        }
+      },
+      "additionalProperties" => false
+    },
+    "schema.hook-runs" => %{
+      "type" => "object",
+      "required" => ["type", "dataset", "count", "runs"],
+      "properties" => %{
+        "type" => %{"type" => "string"},
+        "dataset" => %{"type" => "string"},
+        "count" => %{"type" => "integer", "minimum" => 0},
+        "runs" => %{
+          "type" => "array",
+          "items" => %{
+            "type" => "object",
+            "required" => ["id", "mode", "type", "state", "failed", "attempt", "errors"],
+            "properties" => %{
+              "id" => %{"type" => "integer"},
+              "mode" => %{"type" => "string", "enum" => ["doc", "type"]},
+              "type" => %{"type" => "string"},
+              "docId" => %{"type" => ["string", "null"]},
+              "trigger" => %{"type" => ["string", "null"]},
+              "sourceId" => %{"type" => ["string", "null"]},
+              "depth" => %{"type" => ["integer", "null"]},
+              "state" => %{
+                "type" => "string",
+                "enum" =>
+                  ~w(available scheduled executing retryable completed discarded cancelled)
+              },
+              "failed" => %{"type" => "boolean"},
+              "attempt" => %{"type" => "integer", "minimum" => 0},
+              "maxAttempts" => %{"type" => "integer", "minimum" => 1},
+              "errors" => %{
+                "type" => "array",
+                "items" => %{
+                  "type" => "object",
+                  "properties" => %{
+                    "attempt" => %{"type" => "integer"},
+                    "at" => %{"type" => "string"},
+                    "error" => %{"type" => "string"}
+                  }
+                }
+              },
+              "insertedAt" => %{"type" => ["string", "null"], "format" => "date-time"},
+              "scheduledAt" => %{"type" => ["string", "null"], "format" => "date-time"},
+              "attemptedAt" => %{"type" => ["string", "null"], "format" => "date-time"},
+              "completedAt" => %{"type" => ["string", "null"], "format" => "date-time"},
+              "discardedAt" => %{"type" => ["string", "null"], "format" => "date-time"},
+              "cancelledAt" => %{"type" => ["string", "null"], "format" => "date-time"}
+            }
+          }
+        }
+      },
+      "additionalProperties" => false
     },
     "auth.reset" => %{
       "type" => "object",

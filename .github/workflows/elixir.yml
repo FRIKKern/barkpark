@@ -70,9 +70,11 @@ on:
     branches: [main]
 
 concurrency:
-  # Use one group per push SHA on main and per PR ref and head SHA.
-  # The supersede sweep cancels runs for older PR heads.
-  group: elixir-${{ github.ref == 'refs/heads/main' && github.sha || format('{0}-{1}', github.ref, github.event.pull_request.head.sha) }}
+  # A first-attempt PR run shares its PR ref group, so a new head cancels the
+  # older head's run when it is created. A rerun (attempt 2+) gets its own
+  # group and cannot evict the live head (#36347). supersede-sweep.yml stays
+  # the fallback for older heads outside the group.
+  group: elixir-${{ github.ref == 'refs/heads/main' && github.sha || github.event_name == 'pull_request' && github.run_attempt == '1' && github.ref || format('{0}-{1}-{2}', github.ref, github.event.pull_request.head.sha, github.run_attempt) }}
   # Keep main runs active. On 2026-06-10, 19 consecutive main runs were cancelled and none completed.
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
@@ -316,6 +318,27 @@ jobs:
             exit 1
           fi
 
+          # ROUTED PATHS (gh-36553). A path outside both sets can still be READ
+          # by named tests: every workflow file is read by
+          # coupled_artifacts_test.exs and pds_door_census_test.exs. #36316
+          # changed only a workflow, this step answered test=false, the Test
+          # job skipped, and main went red three tips running. `--route` names
+          # those tests; any answer turns the Test job on, and the `scope` step
+          # below runs them in ONE cell, not the whole suite. A copy of the
+          # script that cannot route (it predates `--route`) over-runs: test=true.
+          if [ "$test" = "false" ]; then
+            routed_rc=0
+            routed="$(bash "$pin_script" --route --null <"$changed_z")" || routed_rc=$?
+            if [ "$routed_rc" -ne 0 ]; then
+              echo "::warning::dispatcher: the path-set script could not answer --route (rc=${routed_rc}). Running the Test job rather than skipping it."
+              test=true
+            elif [ -n "$routed" ]; then
+              echo "routed: a changed path is read by these tests, so the Test job runs:"
+              printf '  %s\n' $routed
+              test=true
+            fi
+          fi
+
           case "${compile}/${test}" in
             true/true | false/true | false/false) ;;
             *)
@@ -337,7 +360,8 @@ jobs:
       # sha, plus elixir-nightly.yml. On a pull request this step may narrow
       # the Test matrix to ONE cell that runs the PR's own test files, the
       # test mirroring each changed api/lib file (api/lib/x/y.ex ->
-      # api/test/x/y_test.exs) and the selector's whole ALWAYS set
+      # api/test/x/y_test.exs), tests marked @impacted-by those lib files,
+      # and the selector's whole ALWAYS set
       # (`--print-always`: the pinned runtime-edge tests AND every derived
       # source-scanning census — tenancy, token, authz, secrets). The compile-
       # closure selection that used to run in three cells on every PR runs on
@@ -349,7 +373,11 @@ jobs:
       # a door (`elixir-impacted-tests.sh --is-door`: auth, tokens, tenancy,
       # write scope — the modules the selector always widens to ALL); or a
       # path outside the Elixir TEST path set (`elixir-path-escape-check.sh
-      # --match test`, the same classifier `sets` uses). Anything else — a
+      # --match test`, the same classifier `sets` uses), which adds the tests
+      # `--route` names for it (a workflow file adds the two tests that read
+      # every workflow; gh-36553). When routed tests are the ONLY tests, the
+      # cell runs just them (test_mode=routed), not the ALWAYS set: no Elixir
+      # code changed for that set to catch. Anything else — a
       # door, an unmirrored lib file, config, priv, test/support, mix.lock, a
       # cross-tree read, an unreadable diff, a quoted path, the `full-ci`
       # label (read when a run starts: push after labelling), or any event
@@ -403,6 +431,8 @@ jobs:
           export BP_IMPACTED_ROOT="$PWD" ELIXIR_PATH_ESCAPE_ROOT="$PWD"
           : >"$others_z"
           direct=""
+          libs=""
+          own=""
           while IFS= read -r -d '' f; do
             case "$f" in
               *[!A-Za-z0-9_./-]*) full "changed path '$f' holds a character this step does not pass through an output" ;;
@@ -420,13 +450,21 @@ jobs:
                 esac
                 t="api/test/${f#api/lib/}"; t="${t%.ex}_test.exs"
                 [ -f "$t" ] || full "$f has no mirror test at $t"
+                libs="${libs}${f#api/}"$'\n'
                 ;;
               *)
                 printf '%s\0' "$f" >>"$others_z"
                 continue ;;
             esac
+            own=1
             [ -f "$t" ] && direct="${direct}${t#api/}"$'\n'
           done <"$changed_z"
+          # A mirror test does not cover every runtime caller. Keep RULE 5 in direct mode.
+          if [ -n "$libs" ]; then
+            marked="$(printf '%s' "$libs" | bash "$door_sh" --marked)" \
+              || full "the @impacted-by scan failed"
+            direct="${direct}${marked}"$'\n'
+          fi
           if [ -s "$others_z" ]; then
             reach="$(bash "$match_sh" --match test --null <"$others_z")" \
               || full "the TEST path-set classifier failed"
@@ -435,12 +473,30 @@ jobs:
               true) full "a changed path outside api/test and api/lib is in the Elixir TEST path set" ;;
               *) full "the TEST path-set classifier answered '$reach'" ;;
             esac
+            # gh-36553: a path the TEST set does not hold may still be READ by
+            # named tests (every workflow file is). Those tests join this cell.
+            routed="$(bash "$match_sh" --route --null <"$others_z")" \
+              || full "the routing table could not be read"
+            for t in $routed; do
+              case "$t" in
+                api/test/*_test.exs) direct="${direct}${t#api/}"$'\n' ;;
+                *) full "the routing table named '$t', which is not an api/test *_test.exs file" ;;
+              esac
+            done
           fi
           direct="$(printf '%s' "$direct" | sed '/^$/d' | LC_ALL=C sort -u | tr '\n' ' ' | sed 's/ $//')"
           [ -n "$direct" ] || full "the diff names no Elixir test this step can run"
-          echo "test scope: ONE cell — this PR's own tests plus the ALWAYS set:"
+          # No api/test or api/lib file changed: every test here is ROUTED, so
+          # the selector runs just these (TEST_MODE=routed), not the ALWAYS set.
+          if [ -n "$own" ]; then
+            mode=direct
+            echo "test scope: ONE cell — this PR's own tests plus the ALWAYS set:"
+          else
+            mode=routed
+            echo "test scope: ONE cell — only the tests that read this PR's changed paths (routed):"
+          fi
           printf '  %s\n' $direct
-          emit_scope '[1]' 1 direct "$direct"
+          emit_scope '[1]' 1 "$mode" "$direct"
 
   path-escape:
     # DELIBERATELY UNFILTERED — no `if:`, no dependency on the dispatcher. This
@@ -453,10 +509,50 @@ jobs:
       # REFUSED when any instrument in this job exited 2 — see the refusal
       # channel note on the last step. Read by `elixir-gate` as V_ESCAPE.
       verdict: ${{ steps.verdict.outputs.verdict }}
+      # The switch (ELIXIR_WAITS_FOR_RATCHET), as the first step read it ONCE:
+      # 'true' = the ratchet work was deferred to `path-escape-beside`, and
+      # this job only ran the switch. Read by `mix-test` (no: the shards wait
+      # on this job either way), by `path-escape-beside`'s `if:`, and by
+      # `elixir-gate` as O_DEFERRED.
+      deferred: ${{ steps.switch.outputs.deferred }}
     runs-on: ubuntu-latest
     steps:
+      # ── THE SWITCH (ELIXIR_WAITS_FOR_RATCHET) ───────────────────────────
+      # The Test shards (`mix-test`) need this job, so by default they start
+      # only after the ratchet: +3.6 min plus one runner wait on a PR, +8.6
+      # min (up to +13) on main; in return main + one PR peak at 10 hosted
+      # jobs instead of 13 (the account cap is 20, shared with agility, macOS).
+      #
+      # The repository variable ELIXIR_WAITS_FOR_RATCHET turns the wait off.
+      # It is read HERE, ONCE, and nowhere else. Only the literal `false`
+      # defers; unset, empty, `true`, `FALSE` or anything else keeps the
+      # wait on. When it defers, every step below is skipped, this job ends
+      # green in seconds, the shards start, and `path-escape-beside` runs the
+      # same steps beside them. Because the value is read once and handed on
+      # as an output, flipping the variable mid-run can neither run the
+      # ratchet twice nor skip it.
+      #
+      # This job keeps NO `if:` and NO `needs` (charter D26), and every step
+      # below except the verdict step carries `steps.switch.outputs.deferred != 'true'`.
+      # `elixir-gate` reads O_DEFERRED and judges whichever job did the work;
+      # any other combination is red. scripts/fold-coverage-proof-switch.py
+      # evaluates both settings.
+      - name: Does the Elixir suite wait for this ratchet? (ELIXIR_WAITS_FOR_RATCHET)
+        id: switch
+        env:
+          WAITS_FOR_RATCHET: ${{ vars.ELIXIR_WAITS_FOR_RATCHET }}
+        run: |
+          if [ "${WAITS_FOR_RATCHET-}" = "false" ]; then
+            echo "deferred=true" >> "$GITHUB_OUTPUT"
+            echo "ELIXIR_WAITS_FOR_RATCHET is 'false': the ratchet is deferred to 'Elixir path-escape ratchet (beside the shards)', and the Test shards start now."
+          else
+            echo "deferred=false" >> "$GITHUB_OUTPUT"
+            echo "ELIXIR_WAITS_FOR_RATCHET is not 'false': the ratchet runs here, and the Test shards wait for it."
+          fi
+
       - uses: actions/checkout@v7
         id: setup
+        if: steps.switch.outputs.deferred != 'true'
         with:
           # depth 2, not 0. On a pull_request the checked-out ref is the merge
           # commit, so HEAD^1 IS the base sha and `git diff HEAD^1 HEAD` is
@@ -513,6 +609,7 @@ jobs:
       # red the job — an unwritten output reads as "not skip", i.e. run.
       - name: Does this diff reach the harness?
         id: harness-scope
+        if: steps.switch.outputs.deferred != 'true'
         run: |
           decision=run
           why="not a pull_request — the harness always runs on push to main"
@@ -541,11 +638,11 @@ jobs:
 
       - name: Harness (the ratchet must be able to fail)
         # `!= 'skip'`, never `== 'run'`: a missing or garbled output must RUN.
-        if: steps.harness-scope.outputs.decision != 'skip'
+        if: ${{ steps.harness-scope.outputs.decision != 'skip' && steps.switch.outputs.deferred != 'true' }}
         run: bash scripts/run-instrument.sh elixir-path-escape-selftest -- bash scripts/elixir-path-escape-check.sh --selftest
 
       - name: Every repo-root read is dispatched on
-        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && steps.switch.outputs.deferred != 'true' }}
         run: bash scripts/run-instrument.sh elixir-path-escape -- bash scripts/elixir-path-escape-check.sh
 
       # ── the wave-33 skip-disclosure ratchet, riding this job ─────────────
@@ -567,7 +664,7 @@ jobs:
       # ratchet blocks the merge — strictly stronger placement than its sibling,
       # which hangs off a context branch protection does not require.
       - name: The four gates announce their skips (the ratchet must be able to fail)
-        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && steps.switch.outputs.deferred != 'true' }}
         run: bash scripts/gate-announces-skips.test.sh
 
       # ── the merge-authority claim guard, riding this job for one reason ───
@@ -591,11 +688,11 @@ jobs:
       # harnesses via `blocking_not_in_needs`, and a step adds no rendered check
       # name, so required-checks-verify.sh's roster is unchanged.
       - name: The merge-authority claim guard must be able to fail
-        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && steps.switch.outputs.deferred != 'true' }}
         run: bash scripts/run-instrument.sh merge-authority-claim-harness -- bash scripts/merge-authority-claim-check.test.sh
 
       - name: No workflow or card claims merge authority the spec denies
-        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && steps.switch.outputs.deferred != 'true' }}
         run: bash scripts/run-instrument.sh merge-authority-claim -- bash scripts/merge-authority-claim-check.sh
 
       # ── the static census of merge-blocking names (cchi-w57) ─────────────
@@ -608,11 +705,11 @@ jobs:
       # judged NEVER by `elixir-gate`, so the census reds a REQUIRED context,
       # and a step adds no rendered name of its own.
       - name: The blocking-name census must be able to fail
-        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && steps.switch.outputs.deferred != 'true' }}
         run: bash scripts/run-instrument.sh blocking-name-census-selftest -- python3 scripts/blocking-name-census.py --selftest
 
       - name: Every merge-blocking job name is in the spec
-        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && steps.switch.outputs.deferred != 'true' }}
         run: bash scripts/run-instrument.sh blocking-name-census -- python3 scripts/blocking-name-census.py
 
       # ── a change may not add a public function nothing uses ──────────────
@@ -626,11 +723,11 @@ jobs:
       # PRICED: selftest ~1s; checked run under 1s for a typical change, 2.2s
       # for 24 added functions, on a loaded laptop.
       - name: The unused-export check must be able to fail
-        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && steps.switch.outputs.deferred != 'true' }}
         run: bash scripts/run-instrument.sh unused-export-check-selftest -- python3 scripts/unused-export-check.py --selftest
 
       - name: No added public function is unused
-        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && steps.switch.outputs.deferred != 'true' }}
         run: bash scripts/run-instrument.sh unused-export-check -- python3 scripts/unused-export-check.py --base HEAD^1
 
       # ── the unrecognised-top-level default (task-fb7857b984ff5ff8) ────────
@@ -663,11 +760,11 @@ jobs:
       # classifier's own refusal, which names the path and prints how to
       # classify it, never rendered at all.
       - name: Every changed top-level entry is one the repo knows
-        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && steps.switch.outputs.deferred != 'true' }}
         run: bash scripts/run-instrument.sh toplevel-classifier -- bash scripts/toplevel-classifier-check.sh
 
       - name: The top-level classifier must be able to fail (27-case harness)
-        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && steps.switch.outputs.deferred != 'true' }}
         run: bash scripts/run-instrument.sh toplevel-classifier-selftest -- bash scripts/toplevel-classifier-check.sh --selftest
 
       # ── the vips hedge, now a tripwire instead of a 39-second bill ────────
@@ -682,7 +779,7 @@ jobs:
       # path-escape harnesses via `blocking_not_in_needs`, and a step adds no
       # rendered check name, so required-checks-verify.sh's roster is unchanged.
       - name: The vips hedge tripwire must be able to fail
-        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && steps.switch.outputs.deferred != 'true' }}
         run: bash scripts/run-instrument.sh vips-hedge-tripwire-selftest -- bash scripts/vips-hedge-tripwire.sh --selftest
 
       # NAME THIS STEP WITHOUT THE MODE TOKEN. A `name:` is not a comment, so
@@ -690,7 +787,7 @@ jobs:
       # on the first real run — the guard catching its own wiring, which is the
       # correct behaviour and the reason the name reads around the token.
       - name: A platform-provided vips mode is never selected bare
-        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && steps.switch.outputs.deferred != 'true' }}
         run: bash scripts/run-instrument.sh vips-hedge-tripwire -- bash scripts/vips-hedge-tripwire.sh
 
       # ── the D41 @boundary marker registry, riding this job ───────────────
@@ -711,13 +808,13 @@ jobs:
       # Harness FIRST, subject second — the house selftest-first idiom. It takes
       # ~2s over the whole tree.
       - name: The @boundary marker registry must be able to fail
-        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && steps.switch.outputs.deferred != 'true' }}
         run: bash scripts/run-instrument.sh boundary-marker-selftest -- bash scripts/boundary-marker-check.sh --selftest
 
       # STATIC PAIRING ONLY. A green here says every @boundary comment names a
       # test that EXISTS — never that the test would fail if the boundary broke.
       - name: Every @boundary comment names a test that still exists
-        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && steps.switch.outputs.deferred != 'true' }}
         run: bash scripts/run-instrument.sh boundary-marker -- bash scripts/boundary-marker-check.sh
 
       # ── the diff-scoped format verdict, end to end ───────────────────────
@@ -733,7 +830,7 @@ jobs:
       # harnesses via `blocking_not_in_needs`, and a step adds no rendered check
       # name, so required-checks-verify.sh's roster is unchanged.
       - name: A touched unformatted file reds the gate, an untouched one does not
-        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && steps.switch.outputs.deferred != 'true' }}
         run: bash scripts/format-diff-scope.test.sh
 
       # ── the PR test-selector harness, riding this job ────────────────────
@@ -756,7 +853,7 @@ jobs:
       # harnesses via `blocking_not_in_needs`, and a step adds no rendered check
       # name, so required-checks-verify.sh's roster is unchanged.
       - name: The PR test selector must fail safe (47-case harness)
-        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && steps.switch.outputs.deferred != 'true' }}
         run: bash scripts/run-instrument.sh elixir-impacted-tests-selftest -- bash scripts/elixir-impacted-tests.sh --selftest
 
       # The pinned half of the selector's ALWAYS set is the net under the tests
@@ -765,7 +862,7 @@ jobs:
       # dropped one would shrink that net with no symptom at all, so the
       # existence of every pin is asserted separately from the harness.
       - name: Every pinned ALWAYS test still exists
-        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && steps.switch.outputs.deferred != 'true' }}
         run: bash scripts/run-instrument.sh elixir-impacted-tests-pins -- bash scripts/elixir-impacted-tests.sh --check-pins
 
       # The main-red attribution reporter (elixir-main-red-attribution.yml) runs
@@ -775,7 +872,7 @@ jobs:
       # a proof that only runs when the thing it proves is already firing has
       # never been observed to fail.
       - name: The main-red attribution reporter must be able to report a miss
-        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && steps.switch.outputs.deferred != 'true' }}
         run: bash scripts/elixir-main-red-attribution.test.sh
 
       # ── the toolchain drift gate (task-97b251c1b5d6a1db) ─────────────────
@@ -787,11 +884,11 @@ jobs:
       # version file or a workflow still runs it. A STEP and not a job, for the
       # two reasons written above the skip-disclosure ratchet.
       - name: The toolchain drift gate must be able to fail
-        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && steps.switch.outputs.deferred != 'true' }}
         run: bash scripts/run-instrument.sh toolchain-drift-selftest -- bash scripts/toolchain-drift-check.test.sh
 
       - name: Every Erlang and Elixir version comes from its version file
-        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && steps.switch.outputs.deferred != 'true' }}
         run: bash scripts/run-instrument.sh toolchain-drift -- bash scripts/toolchain-drift-check.sh
 
       # ── the ACK_EX deriver (task-188100520e018ee4), riding this job ───────
@@ -835,7 +932,7 @@ jobs:
       # put minutes on a REQUIRED context for every workflow edit in the repo.
       - name: Does this diff reach the ACK_EX deriver?
         id: ack-ex-scope
-        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && steps.switch.outputs.deferred != 'true' }}
         run: |
           decision=run
           why="not a pull_request — the deriver always runs on push to main"
@@ -868,7 +965,7 @@ jobs:
       # restored copy, which must green. One derivation, both directions.
       # `!= 'skip'`, never `== 'run'`: a missing or garbled output must RUN.
       - name: Every unrenderable .exclusions row is acknowledged in ACK_EX
-        if: ${{ !cancelled() && steps.setup.outcome == 'success' && steps.ack-ex-scope.outputs.decision != 'skip' }}
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && steps.ack-ex-scope.outputs.decision != 'skip' && steps.switch.outputs.deferred != 'true' }}
         run: bash scripts/run-instrument.sh required-checks-ack-derive-selftest -- bash scripts/required-checks-ack-derive.sh --selftest
 
       # ── the selftest-wiring census, riding this job (task-47448b5c7eb29e54) ─
@@ -919,7 +1016,7 @@ jobs:
       # rides shell-harnesses.yml), went from ~35 s to ~2 min: it runs the whole
       # census eight times, and four of those arms are new.
       - name: Every self-test under scripts/ is executed by CI or declares an exemption
-        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && steps.switch.outputs.deferred != 'true' }}
         run: bash scripts/run-instrument.sh selftest-wiring-census -- bash scripts/selftest-wiring-census.sh
 
       # ── cron scream coverage, riding this job (task-e6fe244ece2b5d27) ──────
@@ -956,12 +1053,16 @@ jobs:
       # against this job's 2m35s average. Off the critical path. It touches no
       # network — it is a question about the tree, not about GitHub.
       - name: Every cron'd workflow's red reaches a declared reader
-        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && steps.switch.outputs.deferred != 'true' }}
         run: bash scripts/run-instrument.sh cron-scream-coverage -- bash scripts/cron-scream-coverage.sh --selftest
 
       - name: ci-apt-dns-fallback.sh self-test (no network, no sudo)
-        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && steps.switch.outputs.deferred != 'true' }}
         run: bash scripts/run-instrument.sh ci-apt-dns-fallback-selftest -- bash scripts/ci-apt-dns-fallback.test.sh
+
+      - name: ci-apt-ubuntu-archive.sh self-test (no network, no sudo, no apt)
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && steps.switch.outputs.deferred != 'true' }}
+        run: bash scripts/run-instrument.sh ci-apt-ubuntu-archive-selftest -- bash scripts/ci-apt-ubuntu-archive.test.sh
 
       # ── the two harnesses the census could not see, riding the same job ───
       # task-13bfa649df851d5f. `scripts/pr-required.sh` is the instrument every
@@ -998,20 +1099,20 @@ jobs:
       # 2.3 s wall for 33/33 arms and stranded-worktree-report.sh --selftest is
       # 1.0 s for 49, against this job's 2m35s average. Both are hermetic —
       # fixture trees and a fake `gh` on PATH, no network, no token.
-      - name: pr-required.sh self-test (38 arms) — scripts/ copy
-        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+      - name: pr-required.sh self-test (43 arms) — scripts/ copy
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && steps.switch.outputs.deferred != 'true' }}
         run: bash scripts/run-instrument.sh pr-required-selftest -- bash scripts/pr-required.sh --selftest
 
       # The mirror, by its own path. Its `mirror in sync` arm cmp's the two
       # copies, so running EITHER already reds on divergence — but a reader of
       # this file should not have to derive that, and a future edit that drops
       # the arm would silently un-cover this path.
-      - name: pr-required.sh self-test (38 arms) — .claude/skills mirror
-        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+      - name: pr-required.sh self-test (43 arms) — .claude/skills mirror
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && steps.switch.outputs.deferred != 'true' }}
         run: bash scripts/run-instrument.sh pr-required-mirror-selftest -- bash .claude/skills/orchestrate-tasks/helpers/pr-required.sh --selftest
 
       - name: stranded-worktree-report.sh self-test (49 arms)
-        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && steps.switch.outputs.deferred != 'true' }}
         run: bash scripts/run-instrument.sh stranded-worktree-report-selftest -- bash scripts/stranded-worktree-report.sh --selftest
 
       # ── the doc-budget HEADER-DISCOVERY arm, blockingly ──────────────────
@@ -1065,11 +1166,11 @@ jobs:
       # ~60s and the checked run ~2s on a loaded laptop, against this job's
       # 2m35s average.
       - name: The doc-budget discovery arm must be able to fail (30-arm harness)
-        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && steps.switch.outputs.deferred != 'true' }}
         run: bash scripts/run-instrument.sh doc-budgets-selftest -- bash scripts/check-doc-budgets.sh --selftest
 
       - name: Every header-discovered doc is within its own declared budget
-        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && steps.switch.outputs.deferred != 'true' }}
         run: bash scripts/run-instrument.sh doc-budgets-discovery -- bash scripts/check-doc-budgets.sh --discovery-only
 
       # ── giant source files may not grow (task-00460cb8804b1b94) ──────────
@@ -1084,11 +1185,11 @@ jobs:
       # PRICED: selftest ~0.5s, checked run ~1s on a loaded laptop. Reads
       # files only.
       - name: The file-size ratchet must be able to fail
-        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && steps.switch.outputs.deferred != 'true' }}
         run: bash scripts/run-instrument.sh file-size-ratchet-selftest -- python3 scripts/file-size-ratchet.py --selftest
 
       - name: No source file over 2,000 lines grew, no new one is over 500
-        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && steps.switch.outputs.deferred != 'true' }}
         run: bash scripts/run-instrument.sh file-size-ratchet -- python3 scripts/file-size-ratchet.py --base HEAD^1
 
       # ── THE REFUSAL CHANNEL (cchi-w64-…-exit-2-vocabulary) ──────────────
@@ -1197,7 +1298,7 @@ jobs:
       # context to save nothing. The preflight below makes its absence a
       # legible refusal rather than a bare `node: command not found`.
       - name: node is present (the freshness gate is a node program)
-        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && steps.switch.outputs.deferred != 'true' }}
         run: |
           set -uo pipefail
           if ! command -v node >/dev/null 2>&1; then
@@ -1211,7 +1312,7 @@ jobs:
       # exit code, and under pipefail a SIGPIPE turns a red into a 141 that
       # reads as a flake.
       - name: The vendored starter SDKs match js/packages source
-        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && steps.switch.outputs.deferred != 'true' }}
         run: node scripts/check-vendor-freshness.mjs
 
       # ── the editor's host-rig unit tests, riding this job ─────────────────
@@ -1229,7 +1330,212 @@ jobs:
       # run here. A test that needs Chrome must not take that name. Same
       # command as the package's `hosts:test` script; measured at ~0.3 s.
       - name: The editor's host-rig tests pass (no Chrome)
-        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && steps.switch.outputs.deferred != 'true' }}
+        working-directory: api/assets/paper-editor
+        run: node --test hosts/*.test.mjs
+
+  path-escape-beside:
+    # THE DEFERRED RATCHET. Runs only when `path-escape`'s switch step read
+    # ELIXIR_WAITS_FOR_RATCHET as the literal `false`: then the Test shards do not
+    # wait, and this job runs the ratchet beside them. Its steps after its own
+    # `switch` step are a byte-for-byte copy (as parsed) of `path-escape`'s,
+    # comments left out; scripts/fold-coverage-proof-switch.py and
+    # elixir-path-escape-check.test.sh case 8 hold them equal, so change both
+    # copies together. Its own `switch` step never reads the variable: it only
+    # gives the copied steps a `steps.switch` to read, and that says 'run'.
+    name: Elixir path-escape ratchet (beside the shards)
+    needs: [path-escape]
+    if: ${{ !cancelled() && needs.path-escape.outputs.deferred == 'true' }}
+    outputs:
+      # Read by `elixir-gate` as V_ESCAPE_TWIN when the work was deferred.
+      verdict: ${{ steps.verdict.outputs.verdict }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: This job is the deferred ratchet; it never defers
+        id: switch
+        run: echo "deferred=false" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v7
+        id: setup
+        if: steps.switch.outputs.deferred != 'true'
+        with:
+          fetch-depth: 2
+      - name: Does this diff reach the harness?
+        id: harness-scope
+        if: steps.switch.outputs.deferred != 'true'
+        run: |
+          decision=run
+          why="not a pull_request — the harness always runs on push to main"
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            why="could not determine the diff — failing toward running"
+            if base="$(git rev-parse --verify --quiet HEAD^1)" && [ -n "$base" ]; then
+              if changed="$(git diff --name-only "$base" HEAD)" && [ -n "$changed" ]; then
+                # D37: never `printf … | grep -q`. Under pipefail a matching
+                # grep exits 0, printf dies of SIGPIPE, 141 wins, and the match
+                # reads as a miss. A here-string has no writer to kill.
+                if grep -qxF \
+                     -e scripts/elixir-path-escape-check.sh \
+                     -e scripts/elixir-path-escape-check.test.sh \
+                     -e .github/workflows/elixir.yml <<<"$changed"; then
+                  why="the diff touches the ratchet, its harness, or this workflow"
+                else
+                  decision=skip
+                  why="the diff touches none of the ratchet, its harness, or this workflow"
+                fi
+              fi
+            fi
+          fi
+          echo "harness ${decision}: ${why}"
+          echo "decision=${decision}" >> "$GITHUB_OUTPUT"
+          exit 0
+
+      - name: Harness (the ratchet must be able to fail)
+        if: ${{ steps.harness-scope.outputs.decision != 'skip' && steps.switch.outputs.deferred != 'true' }}
+        run: bash scripts/run-instrument.sh elixir-path-escape-selftest -- bash scripts/elixir-path-escape-check.sh --selftest
+      - name: Every repo-root read is dispatched on
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && steps.switch.outputs.deferred != 'true' }}
+        run: bash scripts/run-instrument.sh elixir-path-escape -- bash scripts/elixir-path-escape-check.sh
+      - name: The four gates announce their skips (the ratchet must be able to fail)
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && steps.switch.outputs.deferred != 'true' }}
+        run: bash scripts/gate-announces-skips.test.sh
+      - name: The merge-authority claim guard must be able to fail
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && steps.switch.outputs.deferred != 'true' }}
+        run: bash scripts/run-instrument.sh merge-authority-claim-harness -- bash scripts/merge-authority-claim-check.test.sh
+      - name: No workflow or card claims merge authority the spec denies
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && steps.switch.outputs.deferred != 'true' }}
+        run: bash scripts/run-instrument.sh merge-authority-claim -- bash scripts/merge-authority-claim-check.sh
+      - name: The blocking-name census must be able to fail
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && steps.switch.outputs.deferred != 'true' }}
+        run: bash scripts/run-instrument.sh blocking-name-census-selftest -- python3 scripts/blocking-name-census.py --selftest
+      - name: Every merge-blocking job name is in the spec
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && steps.switch.outputs.deferred != 'true' }}
+        run: bash scripts/run-instrument.sh blocking-name-census -- python3 scripts/blocking-name-census.py
+      - name: The unused-export check must be able to fail
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && steps.switch.outputs.deferred != 'true' }}
+        run: bash scripts/run-instrument.sh unused-export-check-selftest -- python3 scripts/unused-export-check.py --selftest
+      - name: No added public function is unused
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && steps.switch.outputs.deferred != 'true' }}
+        run: bash scripts/run-instrument.sh unused-export-check -- python3 scripts/unused-export-check.py --base HEAD^1
+      - name: Every changed top-level entry is one the repo knows
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && steps.switch.outputs.deferred != 'true' }}
+        run: bash scripts/run-instrument.sh toplevel-classifier -- bash scripts/toplevel-classifier-check.sh
+      - name: The top-level classifier must be able to fail (27-case harness)
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && steps.switch.outputs.deferred != 'true' }}
+        run: bash scripts/run-instrument.sh toplevel-classifier-selftest -- bash scripts/toplevel-classifier-check.sh --selftest
+      - name: The vips hedge tripwire must be able to fail
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && steps.switch.outputs.deferred != 'true' }}
+        run: bash scripts/run-instrument.sh vips-hedge-tripwire-selftest -- bash scripts/vips-hedge-tripwire.sh --selftest
+      - name: A platform-provided vips mode is never selected bare
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && steps.switch.outputs.deferred != 'true' }}
+        run: bash scripts/run-instrument.sh vips-hedge-tripwire -- bash scripts/vips-hedge-tripwire.sh
+      - name: The @boundary marker registry must be able to fail
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && steps.switch.outputs.deferred != 'true' }}
+        run: bash scripts/run-instrument.sh boundary-marker-selftest -- bash scripts/boundary-marker-check.sh --selftest
+      - name: Every @boundary comment names a test that still exists
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && steps.switch.outputs.deferred != 'true' }}
+        run: bash scripts/run-instrument.sh boundary-marker -- bash scripts/boundary-marker-check.sh
+      - name: A touched unformatted file reds the gate, an untouched one does not
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && steps.switch.outputs.deferred != 'true' }}
+        run: bash scripts/format-diff-scope.test.sh
+      - name: The PR test selector must fail safe (47-case harness)
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && steps.switch.outputs.deferred != 'true' }}
+        run: bash scripts/run-instrument.sh elixir-impacted-tests-selftest -- bash scripts/elixir-impacted-tests.sh --selftest
+      - name: Every pinned ALWAYS test still exists
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && steps.switch.outputs.deferred != 'true' }}
+        run: bash scripts/run-instrument.sh elixir-impacted-tests-pins -- bash scripts/elixir-impacted-tests.sh --check-pins
+      - name: The main-red attribution reporter must be able to report a miss
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && steps.switch.outputs.deferred != 'true' }}
+        run: bash scripts/elixir-main-red-attribution.test.sh
+      - name: The toolchain drift gate must be able to fail
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && steps.switch.outputs.deferred != 'true' }}
+        run: bash scripts/run-instrument.sh toolchain-drift-selftest -- bash scripts/toolchain-drift-check.test.sh
+      - name: Every Erlang and Elixir version comes from its version file
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && steps.switch.outputs.deferred != 'true' }}
+        run: bash scripts/run-instrument.sh toolchain-drift -- bash scripts/toolchain-drift-check.sh
+      - name: Does this diff reach the ACK_EX deriver?
+        id: ack-ex-scope
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && steps.switch.outputs.deferred != 'true' }}
+        run: |
+          decision=run
+          why="not a pull_request — the deriver always runs on push to main"
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            why="could not determine the diff — failing toward running"
+            if base="$(git rev-parse --verify --quiet HEAD^1)" && [ -n "$base" ]; then
+              if changed="$(git diff --name-only "$base" HEAD)" && [ -n "$changed" ]; then
+                # D37: never `printf … | grep -q`. Under pipefail a matching
+                # grep exits 0, printf dies of SIGPIPE, 141 wins, and the match
+                # reads as a miss. A here-string has no writer to kill.
+                if grep -qE \
+                     '^(\.github/required-checks\.json|scripts/required-checks[.-][^/]*|scripts/fixtures/registration-flip/.*|\.github/workflows/elixir\.yml)$' \
+                     <<<"$changed"; then
+                  why="the diff touches the exclusions ledger, the harness, the generator, the frozen fixtures, or this workflow"
+                else
+                  decision=skip
+                  why="the diff touches none of the deriver's inputs"
+                fi
+              fi
+            fi
+          fi
+          echo "ack-ex deriver ${decision}: ${why}"
+          echo "decision=${decision}" >> "$GITHUB_OUTPUT"
+          exit 0
+
+      - name: Every unrenderable .exclusions row is acknowledged in ACK_EX
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && steps.ack-ex-scope.outputs.decision != 'skip' && steps.switch.outputs.deferred != 'true' }}
+        run: bash scripts/run-instrument.sh required-checks-ack-derive-selftest -- bash scripts/required-checks-ack-derive.sh --selftest
+      - name: Every self-test under scripts/ is executed by CI or declares an exemption
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && steps.switch.outputs.deferred != 'true' }}
+        run: bash scripts/run-instrument.sh selftest-wiring-census -- bash scripts/selftest-wiring-census.sh
+      - name: Every cron'd workflow's red reaches a declared reader
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && steps.switch.outputs.deferred != 'true' }}
+        run: bash scripts/run-instrument.sh cron-scream-coverage -- bash scripts/cron-scream-coverage.sh --selftest
+      - name: ci-apt-dns-fallback.sh self-test (no network, no sudo)
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && steps.switch.outputs.deferred != 'true' }}
+        run: bash scripts/run-instrument.sh ci-apt-dns-fallback-selftest -- bash scripts/ci-apt-dns-fallback.test.sh
+      - name: ci-apt-ubuntu-archive.sh self-test (no network, no sudo, no apt)
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && steps.switch.outputs.deferred != 'true' }}
+        run: bash scripts/run-instrument.sh ci-apt-ubuntu-archive-selftest -- bash scripts/ci-apt-ubuntu-archive.test.sh
+      - name: pr-required.sh self-test (43 arms) — scripts/ copy
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && steps.switch.outputs.deferred != 'true' }}
+        run: bash scripts/run-instrument.sh pr-required-selftest -- bash scripts/pr-required.sh --selftest
+      - name: pr-required.sh self-test (43 arms) — .claude/skills mirror
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && steps.switch.outputs.deferred != 'true' }}
+        run: bash scripts/run-instrument.sh pr-required-mirror-selftest -- bash .claude/skills/orchestrate-tasks/helpers/pr-required.sh --selftest
+      - name: stranded-worktree-report.sh self-test (49 arms)
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && steps.switch.outputs.deferred != 'true' }}
+        run: bash scripts/run-instrument.sh stranded-worktree-report-selftest -- bash scripts/stranded-worktree-report.sh --selftest
+      - name: The doc-budget discovery arm must be able to fail (30-arm harness)
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && steps.switch.outputs.deferred != 'true' }}
+        run: bash scripts/run-instrument.sh doc-budgets-selftest -- bash scripts/check-doc-budgets.sh --selftest
+      - name: Every header-discovered doc is within its own declared budget
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && steps.switch.outputs.deferred != 'true' }}
+        run: bash scripts/run-instrument.sh doc-budgets-discovery -- bash scripts/check-doc-budgets.sh --discovery-only
+      - name: The file-size ratchet must be able to fail
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && steps.switch.outputs.deferred != 'true' }}
+        run: bash scripts/run-instrument.sh file-size-ratchet-selftest -- python3 scripts/file-size-ratchet.py --selftest
+      - name: No source file over 2,000 lines grew, no new one is over 500
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && steps.switch.outputs.deferred != 'true' }}
+        run: bash scripts/run-instrument.sh file-size-ratchet -- python3 scripts/file-size-ratchet.py --base HEAD^1
+      - name: Publish this job's refusal verdict
+        id: verdict
+        if: always()
+        working-directory: ${{ github.workspace }}
+        run: echo "verdict=${BP_STEP_VERDICT:-}" >> "$GITHUB_OUTPUT"
+      - name: node is present (the freshness gate is a node program)
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && steps.switch.outputs.deferred != 'true' }}
+        run: |
+          set -uo pipefail
+          if ! command -v node >/dev/null 2>&1; then
+            echo "CANNOT READ: node is not on this runner. check-vendor-freshness.mjs is a node program, so no freshness reading was taken and none is being reported as fresh." >&2
+            echo "::error title=Vendored SDK freshness CANNOT READ::node missing on the runner image"
+            exit 1
+          fi
+          node --version
+
+      - name: The vendored starter SDKs match js/packages source
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && steps.switch.outputs.deferred != 'true' }}
+        run: node scripts/check-vendor-freshness.mjs
+      - name: The editor's host-rig tests pass (no Chrome)
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && steps.switch.outputs.deferred != 'true' }}
         working-directory: api/assets/paper-editor
         run: node --test hosts/*.test.mjs
 
@@ -1289,7 +1595,12 @@ jobs:
     name: Format (mix format --check-formatted, diff-scoped)
     needs: changes
     if: needs.changes.outputs.compile == 'true'
-    runs-on: ubuntu-latest
+    # Heavy jobs stay hosted until BARKPARK_LINUX_RUNNER_HEAVY is set to colima.
+    runs-on: ${{ vars.BARKPARK_LINUX_RUNNER_HEAVY == 'colima' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","ARM64","studio-linux"]') || 'ubuntu-latest' }}
+    env:
+      LANG: C.UTF-8
+      LC_ALL: C.UTF-8
+    timeout-minutes: 3
     # Read by `elixir-gate`'s Decide step so the ::error:: the check-run API
     # publishes NAMES THE FILES rather than saying only "format failed" — the
     # D770/D771 lesson ("`bad` says THAT something is wrong, never WHICH")
@@ -1325,6 +1636,10 @@ jobs:
           # bug for the life of the gate.
           fetch-depth: 2
 
+      - name: Set ImageOS for setup-beam on self-hosted
+        if: runner.environment == 'self-hosted'
+        run: echo "ImageOS=ubuntu24" >> "$GITHUB_ENV"
+
       - name: Setup BEAM
         uses: erlef/setup-beam@v1
         with:
@@ -1335,9 +1650,9 @@ jobs:
         uses: actions/cache@v6
         with:
           path: api/deps
-          key: ${{ runner.os }}-mix-format-deps-${{ hashFiles('tools/format.tool-versions') }}-${{ hashFiles('api/mix.lock') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-mix-format-deps-${{ hashFiles('tools/format.tool-versions') }}-${{ hashFiles('api/mix.lock') }}
           restore-keys: |
-            ${{ runner.os }}-mix-format-deps-${{ hashFiles('tools/format.tool-versions') }}-
+            ${{ runner.os }}-${{ runner.arch }}-mix-format-deps-${{ hashFiles('tools/format.tool-versions') }}-
 
       - name: Fetch deps (required by .formatter.exs import_deps)
         run: mix deps.get
@@ -1455,13 +1770,18 @@ jobs:
 
   mix-test:
     name: Test (Elixir and OTP from .tool-versions)
-    needs: changes
+    needs: [changes, path-escape]
     # The TEST path set: compile-affecting paths PLUS the fixture/mirror trees
     # the suite reads across the repo (internal/taskboard/**,
     # internal/chat/testdata/**, .codex/skills/epic-cycle/scripts/**, …). Two
     # sets, not one — charter D31. Declared in, and proven by,
     # scripts/elixir-path-escape-check.sh.
-    if: needs.changes.outputs.test == 'true'
+    # WAITS FOR THE RATCHET (`path-escape` in `needs`) unless the repository
+    # variable ELIXIR_WAITS_FOR_RATCHET is `false`; see the switch step there.
+    # `!cancelled()`, so a RED ratchet never skips the shards: they still run
+    # and `elixir-gate` reds on the ratchet by name. A cost to know: "Re-run
+    # failed jobs" after a red ratchet re-runs the shards as well.
+    if: ${{ !cancelled() && needs.changes.outputs.test == 'true' }}
     outputs:
       # REFUSED when any instrument in this job exited 2 — see the refusal
       # channel note on the last steps. Read by `elixir-gate` as V_TEST. This
@@ -1469,14 +1789,16 @@ jobs:
       # authority: the per-cell records (`mix-test-cell-p<N>`) are, folded in
       # `elixir-gate` worst-first together with this value.
       verdict: ${{ steps.verdict.outputs.verdict }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.BARKPARK_LINUX_RUNNER_HEAVY == 'colima' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","ARM64","studio-linux"]') || 'ubuntu-latest' }}
+    timeout-minutes: 65
     # BLOCKING since 2026-06-10: the remediation this job waited on is done —
     # suite de-flaked at the root (CompactorTest serialization, DateTime
     # structural sort, Registry baseline, cold-DB token tier) and the first
     # green CI run since 2026-04-26 proved it. A failure here is real.
     services:
       postgres:
-        image: postgres:15
+        # Colima starts Postgres in the runner image. An empty image skips this service.
+        image: ${{ !(vars.BARKPARK_LINUX_RUNNER_HEAVY == 'colima' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)) && 'public.ecr.aws/docker/library/postgres:15' || '' }}
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
@@ -1495,14 +1817,21 @@ jobs:
           --health-timeout 5s
           --health-retries 5
     env:
+      LANG: C.UTF-8
+      LC_ALL: C.UTF-8
       MIX_ENV: test
       DATABASE_URL: ecto://postgres:postgres@localhost:5432/barkpark_test
+      PGHOST: localhost
+      PGPORT: '5432'
+      PGUSER: postgres
+      PGPASSWORD: postgres
+      PGDATABASE: barkpark_test
       SECRET_KEY_BASE: ci-secret-key-base-not-used-in-test-env-just-needs-64-chars-padding
       BARKPARK_CLOAK_KEY: ci-cloak-key-32-chars-padding-aaa
       PREVIEW_JWT_SECRET: ci-preview-jwt-secret-not-used-padding
       # The Test step hands MIX_TEST_PARTITION to scripts/elixir-test-partition.sh
       # to pick this cell's files, and config/test.exs suffixes the test database with it (barkpark_test1 .. barkpark_test3).
-      # Each cell has its own postgres service, so the suffix only has to be
+      # Each cell has its own Postgres instance, so the suffix only has to be
       # consistent within one cell, which it is: DB setup and Test share it.
       MIX_TEST_PARTITION: ${{ matrix.partition }}
       # From the dispatcher's `scope` step: 3 on main, 1 on a PR that runs its
@@ -1513,6 +1842,8 @@ jobs:
       TEST_DIRECT: ${{ needs.changes.outputs.test_direct }}
     strategy:
       fail-fast: false
+      # Keep all three main shards parallel and leave room for other PRs.
+      max-parallel: ${{ github.event_name == 'pull_request' && 2 || 3 }}
       matrix:
         # The toolchain is not a matrix axis: the Setup BEAM step reads the
         # repo-root `.tool-versions`, the file asdf resolves on the content
@@ -1533,10 +1864,11 @@ jobs:
         # partitions 1..total. A cell dropped from this list is RED, never a
         # silently smaller suite.
         #
-        # THREE, not two (task-bc3ef53758b916a8). `--slowest` implies `--trace`,
-        # so every module runs serially and a cell's time is the sum of its
-        # files. Measured on 4 green main runs at two cells (36926715315,
-        # 36924113628, 36894114735, 36893500789): Test step p1 565-791 s,
+        # THREE, not two (task-bc3ef53758b916a8). `--slowest` implied `--trace`
+        # (dropped in gh-36528, see the Test step), so every module ran
+        # serially and a cell's time was the sum of its files. Measured on 4
+        # green main runs at two cells (36926715315, 36924113628, 36894114735,
+        # 36893500789): Test step p1 565-791 s,
         # p2 573-791 s, and p1 carries ~40 s more one-time steps, so the two
         # JOBS were balanced on average and the spread was runner noise.
         # Rebalancing two cells bought nothing; a third cell cuts each one's
@@ -1568,6 +1900,22 @@ jobs:
         with:
           fetch-depth: 0
           filter: blob:none
+
+      - name: Wait for Colima Postgres
+        if: runner.environment == 'self-hosted'
+        run: |
+          for attempt in {1..15}; do
+            if pg_isready -h localhost -p 5432 -t 1; then
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "::error::Colima Postgres did not become ready on localhost:5432"
+          exit 1
+
+      - name: Set ImageOS for setup-beam on self-hosted
+        if: runner.environment == 'self-hosted'
+        run: echo "ImageOS=ubuntu24" >> "$GITHUB_ENV"
 
       - name: Setup BEAM
         uses: erlef/setup-beam@v1
@@ -1820,9 +2168,9 @@ jobs:
         uses: actions/cache@v6
         with:
           path: api/deps
-          key: ${{ runner.os }}-mix-test-deps-v2-${{ hashFiles('.tool-versions') }}-${{ hashFiles('api/mix.lock') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-mix-test-deps-v2-${{ hashFiles('.tool-versions') }}-${{ hashFiles('api/mix.lock') }}
           restore-keys: |
-            ${{ runner.os }}-mix-test-deps-v2-${{ hashFiles('.tool-versions') }}-
+            ${{ runner.os }}-${{ runner.arch }}-mix-test-deps-v2-${{ hashFiles('.tool-versions') }}-
 
       # NO `restore-keys:`, deliberately. A prefix match would hand this job
       # dependency BEAM compiled from a DIFFERENT mix.lock; the completeness
@@ -1836,7 +2184,7 @@ jobs:
         uses: actions/cache/restore@v6
         with:
           path: api/_build/test/lib
-          key: ${{ runner.os }}-mix-test-depbuild-v1-${{ hashFiles('.tool-versions') }}-${{ hashFiles('api/mix.lock') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-mix-test-depbuild-v1-${{ hashFiles('.tool-versions') }}-${{ hashFiles('api/mix.lock') }}
 
       - name: Fetch deps
         run: mix deps.get
@@ -1927,7 +2275,7 @@ jobs:
         uses: actions/cache/save@v6
         with:
           path: api/_build/test/lib
-          key: ${{ runner.os }}-mix-test-depbuild-v1-${{ hashFiles('.tool-versions') }}-${{ hashFiles('api/mix.lock') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-mix-test-depbuild-v1-${{ hashFiles('.tool-versions') }}-${{ hashFiles('api/mix.lock') }}
 
       # Format check now lives in the dedicated `format` job above (Task
       # #29). It used to run here but was non-blocking because mix-test
@@ -1968,17 +2316,25 @@ jobs:
         # (task-d6a5c09e4738b83e)
         run: |
           set -u
+          if command -v xmllint >/dev/null 2>&1; then
+            xmllint --version 2>&1
+            exit 0
+          fi
           bash scripts/ci-apt-dns-fallback.sh
           for i in 1 2 3; do
             if sudo apt-get update; then break; fi
             echo "apt-get update attempt ${i}/3 failed — an index this install does not use may be broken; continuing"
             sleep 5
           done
+          # A VM that booted with no Ubuntu archive source gets one named
+          # (scripts/ci-apt-ubuntu-archive.sh, #36553). It never reds the step.
+          bash scripts/ci-apt-ubuntu-archive.sh libxml2-utils
           installed=0
           for i in 1 2 3; do
             if sudo apt-get install -y libxml2-utils; then installed=1; break; fi
             echo "apt-get install libxml2-utils attempt ${i}/3 failed"
             bash scripts/ci-apt-dns-fallback.sh --force
+            sudo apt-get update || true
             sleep 10
           done
           if [ "$installed" != 1 ]; then
@@ -2076,6 +2432,27 @@ jobs:
             exit 0
           fi
 
+          # A PR whose only Elixir reach is a ROUTED path (TEST_MODE=routed,
+          # gh-36553: e.g. only workflow files changed). No Elixir code moved,
+          # so the ALWAYS net (453 files, a 16-minute cell) has nothing to
+          # catch; the routed tests are the ones that read what changed. If
+          # none of them is in this merge tree, run the FULL suite, never none.
+          if [ "${TEST_MODE:-}" = "routed" ]; then
+            : >"$sel"
+            for t in $TEST_DIRECT; do
+              if [ -f "api/$t" ]; then printf '%s\n' "$t" >>"$sel"; fi
+            done
+            if [ ! -s "$sel" ]; then
+              echo "::warning::test selector: no routed test ($TEST_DIRECT) is in this merge tree — running the FULL suite."
+              echo "ALL" >"$sel"
+              exit 0
+            fi
+            sort -u -o "$sel" "$sel"
+            echo "selection (routed): $(grep -c . "$sel") of $(find api/test -name '*_test.exs' | wc -l) test files — the tests that read this PR's changed paths; main runs the full suite."
+            cat "$sel"
+            exit 0
+          fi
+
           if [ "${{ github.event_name }}" != "pull_request" ]; then
             echo "event '${{ github.event_name }}' is not a pull_request — the FULL suite runs."
             exit 0
@@ -2135,12 +2512,18 @@ jobs:
         # See README "Phase 7: Bokbasen integration" and
         # docs/spec/bokbasen-api-contract.md "How to test" for details.
         # Do NOT add a CI job that requires real Bokbasen credentials.
-        # `--slowest 50` is OUTPUT ONLY (ExUnit prints the 50 slowest tests
-        # after the run; it changes no selection, no exit code, no timing).
-        # It exists because the per-module cost of this 900 s suite is
-        # UNMEASURED: the 43 stalls >=5 s that make up ~56% of the wall time
-        # are today located only by log timestamps, with the owning test
-        # inferred from adjacent lines. This names them.
+        # NO `--slowest` (gh-36528). In Elixir 1.18 `--slowest` turns on
+        # `--trace`, and `--trace` sets max_cases 1 and an infinite test
+        # timeout: every async module ran alone, about 173 s per cell. The
+        # per-file times it used to give us come from
+        # Barkpark.TestTimingsFormatter instead (api/test/support), which
+        # BARKPARK_TEST_TIMINGS turns on and which measures at full
+        # concurrency. Its TSV is uploaded below (`elixir-test-timings-p<k>`)
+        # and feeds `elixir-test-partition.sh --weights-from-timings`. The list
+        # of slowest TESTS is still printed every night by elixir-nightly.yml
+        # (`--slowest 100`, in its step summary). Without `--trace` the default
+        # 60 s per-test timeout applies, as in every local run; the slowest
+        # test on main run 48651602123 took 23.6 s.
         #
         # THE CELL'S FILES ARE CHOSEN BY MEASURED WEIGHT, not by `--partitions`
         # hash: scripts/elixir-test-partition.sh (task-bc3ef53758b916a8).
@@ -2197,7 +2580,10 @@ jobs:
           # the BEAM, prints the top processes, and fails with 124. It never
           # changes the exit code of a run it did not stop.
           bash ../scripts/ci-test-watchdog.sh --out "$RUNNER_TEMP/test-watchdog" -- \
-            mix test --slowest 50 "${files[@]}"
+            mix test "${files[@]}"
+        env:
+          # Per-file times for the partitioner (gh-36528), one TSV per cell.
+          BARKPARK_TEST_TIMINGS: ${{ runner.temp }}/elixir-test-timings/p${{ matrix.partition }}.tsv
 
       - name: Upload the test watchdog dump (when it fired or the step failed)
         if: failure()
@@ -2208,6 +2594,20 @@ jobs:
             ${{ runner.temp }}/test-watchdog/watchdog.txt
             ${{ runner.temp }}/test-watchdog/procs.tsv
             ${{ runner.temp }}/test-watchdog/erl_crash.dump
+          if-no-files-found: ignore
+          retention-days: 14
+
+      # Per-file times from Barkpark.TestTimingsFormatter (gh-36528): the
+      # input for refreshing scripts/elixir-test-weights.tsv with
+      # `elixir-test-partition.sh --weights-from-timings`. About 100 KB per
+      # cell. Uploaded on failure too (a partial file still holds the modules
+      # that finished), but refresh weights from green full-suite main runs.
+      - name: Upload the per-file test timings
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: elixir-test-timings-p${{ matrix.partition }}
+          path: ${{ runner.temp }}/elixir-test-timings/p${{ matrix.partition }}.tsv
           if-no-files-found: ignore
           retention-days: 14
 
@@ -2421,6 +2821,31 @@ jobs:
         if: ${{ !cancelled() && matrix.partition == 1 && steps.build.outcome == 'success' && steps.db.outcome == 'success' }}
         run: mix test --only boot_test test/barkpark/plugin_free_boot_test.exs
 
+      - name: Core never names a plugin (plugin test 3, decision 0020)
+        # Decision 0020, point 2: a ratchet over `mix xref graph` in this
+        # gate job. A NEW edge from a core file to a plugin's tree, a router
+        # route to a plugin module without the plugin_routes/1 stamp, or an
+        # endpoint socket of a plugin fails here and names the edge. Today's
+        # edges sit in api/test/support/core_boundary_baseline.tsv, which may
+        # only shrink: CORE_BOUNDARY_BASE=HEAD^1 (the base branch on a PR's
+        # merge commit, the previous main on a push) fails a row added to it.
+        # HEAD^1 resolves because this job's checkout is `fetch-depth: 0`; the
+        # old blob arrives lazily under `filter: blob:none`.
+        #
+        # The incidents it answers (product-era.md, process freeze): the
+        # Bulldocs routes mounted twice, and the Pulse and Quiz sockets wired
+        # into endpoint.ex by hand.
+        #
+        # Its own step, not the Test step: the impacted-test selection above
+        # would skip it on a PR that touches no file it imports, and a new
+        # edge can sit in any core file. `mix test --only` with no test left
+        # to run exits non-zero, so a renamed tag reds. Partition 1 only. About
+        # 2 s after the build; it needs no rebuild.
+        if: ${{ !cancelled() && matrix.partition == 1 && steps.build.outcome == 'success' && steps.db.outcome == 'success' }}
+        env:
+          CORE_BOUNDARY_BASE: HEAD^1
+        run: mix test --only core_boundary test/barkpark/core_boundary_test.exs
+
       # ── THE REFUSAL CHANNEL (cchi-w64-…-exit-2-vocabulary) ──────────────
       # `if: always()` and LAST, so it runs even when an instrument above it
       # reddened the job — the refusal case is precisely the one whose verdict
@@ -2484,12 +2909,20 @@ jobs:
       # REFUSED when any instrument in this job exited 2 — see the refusal
       # channel note on the last step. Read by `elixir-gate` as V_PROD.
       verdict: ${{ steps.verdict.outputs.verdict }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.BARKPARK_LINUX_RUNNER_HEAVY == 'colima' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","ARM64","studio-linux"]') || 'ubuntu-latest' }}
+    env:
+      LANG: C.UTF-8
+      LC_ALL: C.UTF-8
+    timeout-minutes: 6
     defaults:
       run:
         working-directory: api
     steps:
       - uses: actions/checkout@v7
+
+      - name: Set ImageOS for setup-beam on self-hosted
+        if: runner.environment == 'self-hosted'
+        run: echo "ImageOS=ubuntu24" >> "$GITHUB_ENV"
 
       - name: Setup BEAM
         uses: erlef/setup-beam@v1
@@ -2501,9 +2934,9 @@ jobs:
         uses: actions/cache@v6
         with:
           path: api/deps
-          key: ${{ runner.os }}-mix-prod-deps-${{ hashFiles('.tool-versions') }}-${{ hashFiles('api/mix.lock') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-mix-prod-deps-${{ hashFiles('.tool-versions') }}-${{ hashFiles('api/mix.lock') }}
           restore-keys: |
-            ${{ runner.os }}-mix-prod-deps-${{ hashFiles('.tool-versions') }}-
+            ${{ runner.os }}-${{ runner.arch }}-mix-prod-deps-${{ hashFiles('.tool-versions') }}-
 
       # ── THE DEPENDENCY BUILD CACHE, AND WHY IT IS NOT PAST MISTAKE #1 ──
       #
@@ -2540,7 +2973,7 @@ jobs:
         uses: actions/cache/restore@v6
         with:
           path: api/_build/prod/lib
-          key: ${{ runner.os }}-mix-prod-depbuild-v1-${{ hashFiles('.tool-versions') }}-${{ hashFiles('api/mix.lock') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-mix-prod-depbuild-v1-${{ hashFiles('.tool-versions') }}-${{ hashFiles('api/mix.lock') }}
 
       - name: Fetch deps (prod)
         run: mix deps.get
@@ -2684,7 +3117,7 @@ jobs:
         uses: actions/cache/save@v6
         with:
           path: api/_build/prod/lib
-          key: ${{ runner.os }}-mix-prod-depbuild-v1-${{ hashFiles('.tool-versions') }}-${{ hashFiles('api/mix.lock') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-mix-prod-depbuild-v1-${{ hashFiles('.tool-versions') }}-${{ hashFiles('api/mix.lock') }}
 
       - name: Prod compile (--warnings-as-errors)
         # The gate. If this fails, the PR must be fixed before merge.
@@ -2745,6 +3178,7 @@ jobs:
     # queued forever (no completed elixir run since 2026-04-26, masked by
     # cancel-in-progress until that was fixed). Standard runner + the bench's
     # median-of-5 absorbs the slower hardware; threshold unchanged.
+    # Keep the timing gate on the hosted runner class used to calibrate it.
     runs-on: ubuntu-latest
     env:
       MIX_ENV: test
@@ -2792,7 +3226,7 @@ jobs:
         uses: actions/cache/restore@v6
         with:
           path: api/_build/test/lib
-          key: ${{ runner.os }}-mix-test-depbuild-v1-${{ hashFiles('.tool-versions') }}-${{ hashFiles('api/mix.lock') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-mix-test-depbuild-v1-${{ hashFiles('.tool-versions') }}-${{ hashFiles('api/mix.lock') }}
 
       - name: Fetch deps
         # RETRIED, because a hex.pm blip is not a merge decision. Measured
@@ -2894,7 +3328,7 @@ jobs:
         uses: actions/cache/save@v6
         with:
           path: api/_build/test/lib
-          key: ${{ runner.os }}-mix-test-depbuild-v1-${{ hashFiles('.tool-versions') }}-${{ hashFiles('api/mix.lock') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-mix-test-depbuild-v1-${{ hashFiles('.tool-versions') }}-${{ hashFiles('api/mix.lock') }}
 
       - name: Compile
         # NO `--warnings-as-errors` HERE, ON PURPOSE. `mix-prod-compile` above
@@ -2962,7 +3396,7 @@ jobs:
     # is a FAILURE, including a failure of the dispatcher itself.
     name: Elixir gate
     if: always()
-    needs: [changes, mix-test, mix-prod-compile, validation-perf, path-escape, format]
+    needs: [changes, mix-test, mix-prod-compile, validation-perf, path-escape, path-escape-beside, format]
     runs-on: ubuntu-latest
     steps:
       # ── THE TEST PARTITIONS' RECORDS (task-8345bf4c2ca2b989) ─────────────
@@ -2987,6 +3421,11 @@ jobs:
           R_PROD: ${{ needs.mix-prod-compile.result }}
           R_PERF: ${{ needs.validation-perf.result }}
           R_ESCAPE: ${{ needs.path-escape.result }}
+          R_ESCAPE_TWIN: ${{ needs.path-escape-beside.result }}
+          # The switch, as `path-escape` read it once: 'true' = the ratchet ran
+          # in `path-escape-beside`, 'false' = in `path-escape`. Anything else
+          # (empty: the switch never ran) is red.
+          O_DEFERRED: ${{ needs.path-escape.outputs.deferred }}
           R_FORMAT: ${{ needs.format.result }}
           O_COMPILE: ${{ needs.changes.outputs.compile }}
           O_TEST: ${{ needs.changes.outputs.test }}
@@ -3000,6 +3439,7 @@ jobs:
           # earlier) — which is NOT a claim that nothing refused, so this step
           # never reads an empty V_* as MEASURED.
           V_ESCAPE: ${{ needs.path-escape.outputs.verdict }}
+          V_ESCAPE_TWIN: ${{ needs.path-escape-beside.outputs.verdict }}
           V_FORMAT: ${{ needs.format.outputs.verdict }}
           # mix-test is a matrix, and its outputs are last-writer-wins, so
           # V_TEST alone could lose a refusal. It is folded worst-first with the
@@ -3102,12 +3542,15 @@ jobs:
           # list cannot be read back as a set.
           reds=""
 
-          # decide <job-name> <result> <gate-value>
+          # decide <job-name> <result> <gate-value> [untallied]
           #   gate-value is the dispatcher output that gated the job, or the
           #   literal string NEVER for jobs that must always run. A skip is
           #   accepted only against a gate-value of exactly 'false'.
+          #   `untallied`: a skip that is not a path decision (the ratchet's
+          #   twin, skipped because the switch is on), kept out of the D377
+          #   "nothing ran" tally below.
           decide() {
-            local job="$1" result="$2" gate="$3"
+            local job="$1" result="$2" gate="$3" tally="${4:-}"
             case "$result" in
               success)
                 echo "  ok      ${job}: success"
@@ -3180,7 +3623,7 @@ jobs:
             esac
             # Tally, for the D377 notice at the bottom of this step. NEVER-gated
             # jobs are excluded on purpose (see the declaration above).
-            if [ "$gate" != "NEVER" ]; then
+            if [ "$gate" != "NEVER" ] && [ "$tally" != "untallied" ]; then
               case "$result" in
                 success) dispatched=$((dispatched + 1)) ;;
                 skipped) not_dispatched="${not_dispatched} ${job}" ;;
@@ -3210,13 +3653,44 @@ jobs:
               *) echo "  note    ${job}: unrecognised verdict '${v}' on the refusal channel." ;;
             esac
           }
-          note_verdict "path-escape ratchet" "${V_ESCAPE:-}"
+          # ── which job did the ratchet's work (ELIXIR_WAITS_FOR_RATCHET) ──
+          # The refusal channel follows the work: with the work deferred, a
+          # REFUSED from the twin must read as a refusal, not a plain failure.
+          case "${O_DEFERRED:-}" in
+            true) note_verdict "path-escape ratchet (beside the shards)" "${V_ESCAPE_TWIN:-}" ;;
+            *)    note_verdict "path-escape ratchet" "${V_ESCAPE:-}" ;;
+          esac
           note_verdict "format (diff-scoped)" "${V_FORMAT:-}"
           note_verdict "mix-test"             "${V_TEST:-}"
           note_verdict "mix-prod-compile"     "${V_PROD:-}"
 
           decide "changes (dispatcher)"    "${R_CHANGES}" "NEVER"
+          # ── THE RATCHET SWITCH (ELIXIR_WAITS_FOR_RATCHET) ────────────────
+          # Two legal shapes. Deferred ('true'): `path-escape` ran only the
+          # switch, and the twin did the work, so the twin may not skip. Not
+          # deferred ('false'): `path-escape` did the work, and the twin must
+          # be skipped. `path-escape` must succeed in both. Any other switch
+          # value (empty: the switch never ran) is red, and so is a twin that
+          # ran when nothing was deferred.
+          case "${O_DEFERRED:-}" in
+            true)
+              echo "  switch  ELIXIR_WAITS_FOR_RATCHET=false: the ratchet ran beside the shards"
+              G_TWIN="NEVER" ;;
+            false)
+              G_TWIN="false" ;;
+            *)
+              G_TWIN="false"
+              echo "  FAIL    path-escape switch: deferred='${O_DEFERRED:-}', neither 'true' nor 'false'. Cannot tell which job ran the ratchet, therefore red."
+              bad=1
+              reds="${reds:+${reds}, }path-escape switch (no value)" ;;
+          esac
+          if [ "${O_DEFERRED:-}" != "true" ] && [ "${R_ESCAPE_TWIN:-}" != "skipped" ]; then
+            echo "  FAIL    path-escape ratchet (beside the shards): '${R_ESCAPE_TWIN:-}', but nothing was deferred, so it must be skipped."
+            bad=1
+            reds="${reds:+${reds}, }path-escape ratchet (beside the shards) ran undeferred"
+          fi
           decide "path-escape ratchet"     "${R_ESCAPE}"  "NEVER"
+          decide "path-escape ratchet (beside the shards)" "${R_ESCAPE_TWIN}" "${G_TWIN}" untallied
           decide "mix-test"                "${R_TEST}"    "${O_TEST}"
           # Every partition must have reported (task-8345bf4c2ca2b989). A result
           # of success over a MISSING partition is half a suite, so it is red.

@@ -230,7 +230,6 @@ for (const t of enrolled) {
 // admitted existed. Compared as a SET against the directory, so the sixth
 // palette reds these the day it lands.
 const PALETTE_PROSE = [
-  "templates/MANIFEST.md",
   "templates/search-starter/.env.example",
   "templates/astro-search-starter/.env.example",
   "templates/search-starter/next.config.mjs",
@@ -298,6 +297,21 @@ const SCHEMA_THEME_ENUM = (() => {
   );
   return [...(schema.properties?.theme?.enum ?? [])].sort();
 })();
+
+// MANIFEST.md documents the descriptor's `theme` field, so its enumeration is
+// the schema's enum, not the shipped roster, and it says why the rest are absent.
+test("templates/MANIFEST.md: its theme enumeration equals the descriptor's enum", () => {
+  const src = readIfFile(path.join(ROOT, "templates/MANIFEST.md"));
+  assert.ok(src, "templates/MANIFEST.md is missing");
+  const runs = [...src.matchAll(/([a-z]+(?:\s*\|\s*[a-z]+){2,})/g)]
+    .map((m) => m[1].split("|").map((s) => s.trim()))
+    .filter((names) => names.some((n) => SHIPPED_THEMES.includes(n)));
+  assert.ok(runs.length >= 1, "templates/MANIFEST.md: no theme enumeration found");
+  for (const names of runs)
+    assert.deepEqual([...names].sort(), SCHEMA_THEME_ENUM, `templates/MANIFEST.md documents "${names.join(" | ")}"`);
+  for (const name of SHIPPED_THEMES.filter((n) => !SCHEMA_THEME_ENUM.includes(n)))
+    assert.ok(src.includes(name), `templates/MANIFEST.md does not say that ${name} is not pinnable`);
+});
 
 function manifestOf(slug) {
   const raw = readIfFile(path.join(TEMPLATES, slug, "barkpark.template.json"));

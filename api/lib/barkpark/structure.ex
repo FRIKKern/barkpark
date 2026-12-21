@@ -58,6 +58,7 @@ defmodule Barkpark.Structure do
   alias Barkpark.Content.Analytics
   alias Barkpark.Content.SchemaDefinition
   alias Barkpark.Plugins.Enablement
+  alias Barkpark.Structure.{DocValues, RefList}
 
   defmodule Node do
     @moduledoc "A node in the structure tree."
@@ -117,7 +118,12 @@ defmodule Barkpark.Structure do
       # shows beside its form, as Sanity's `S.document().views([...])`
       # (task-ea2e544fec8ee6db). Same entry shape as a schema's `desk.views`.
       # nil = the schema's own `desk.views`.
-      views: nil
+      views: nil,
+      # A declared type list's `child` (task-1d6a6fb3ddcfdebc): opening a row
+      # lists the `type` documents whose `filter` matches values read from the
+      # opened row (`{"$doc": path}`, `Structure.DocValues`). nil = a row
+      # opens its document, as before.
+      doc_child: nil
     ]
   end
 
@@ -1251,6 +1257,7 @@ defmodule Barkpark.Structure do
         ctx = %{
           dataset: dataset,
           scope: scope,
+          read_scope: doc_read_scope(opts),
           defer_group_by: Keyword.get(opts, :defer_group_by, false)
         }
 
@@ -1388,8 +1395,37 @@ defmodule Barkpark.Structure do
         error: filter_error(type, filter, ctx) || views_error(item),
         pane_title: pane_title(item),
         initial_values: initial_values(item, type, ctx),
-        views: views(item)
+        views: views(item),
+        doc_child: doc_child(item)
       }
+      |> then(&%{&1 | error: &1.error || doc_child_error(&1.doc_child, ctx)})
+    end
+  end
+
+  # task-1d6a6fb3ddcfdebc — `refList`: the documents a document's reference
+  # array points at, in array order, with its separators (`Structure.RefList`).
+  #
+  #   {"kind":"refList","title":"Meny","type":"menu","documentId":"menu",
+  #    "field":"content.entries"}
+  #
+  # Deferred like a groupBy: the Studio reads the rows when the node opens.
+  defp declared_item_to_node(%{"kind" => "refList"} = item, idx, ctx) do
+    node = %Node{
+      id: item["id"] || idx,
+      title: item["title"] || "Group",
+      icon: item["icon"],
+      type: :list,
+      items: [],
+      pane_title: pane_title(item)
+    }
+
+    if Map.get(ctx, :defer_group_by, false) do
+      %{node | deferred: {:ref_list, item, idx}}
+    else
+      case RefList.rows(item, idx, ctx) do
+        {:error, reason} -> error_node(item, idx, reason)
+        rows -> %{node | items: rows}
+      end
     end
   end
 
@@ -1506,6 +1542,25 @@ defmodule Barkpark.Structure do
     if array?, do: Map.put(spec, "op", "has"), else: spec
   end
 
+  # `child` (task-1d6a6fb3ddcfdebc): a type list whose opened row lists
+  # documents filtered on values read from it.
+  #
+  #   "child": {"type":"edition","title":"Utgaver","orderings":[…],
+  #             "filter":{"_id":{"startsWithAny":{"$doc":"content.editions[]._ref"}}}}
+  defp doc_child(%{"child" => %{} = child}), do: child
+  defp doc_child(_item), do: nil
+
+  defp doc_child_error(nil, _ctx), do: nil
+
+  defp doc_child_error(%{"type" => type} = child, ctx) when is_binary(type) and type != "" do
+    case DocValues.sample_filter(child["filter"] || %{}) do
+      {:ok, filter} -> filter_error(type, filter, ctx) |> then(&(&1 && "child: " <> &1))
+      {:error, reason} -> "child: " <> reason
+    end
+  end
+
+  defp doc_child_error(_child, _ctx), do: "child: name the type its list shows in \"type\""
+
   defp pane_title(%{"paneTitle" => title}) when is_binary(title) and title != "", do: title
   defp pane_title(_item), do: nil
 
@@ -1601,7 +1656,7 @@ defmodule Barkpark.Structure do
   `build/2` took.
   """
   @spec expand(Node.t() | map(), String.t(), keyword()) :: Node.t() | map()
-  def expand(%Node{deferred: {:group_by, item, idx}}, dataset, opts) do
+  def expand(%Node{deferred: {_kind, item, idx}}, dataset, opts) do
     ctx = %{
       dataset: dataset,
       scope:
@@ -1612,6 +1667,7 @@ defmodule Barkpark.Structure do
           :memoize,
           :group_projection
         ]),
+      read_scope: doc_read_scope(opts),
       defer_group_by: false
     }
 
@@ -1622,6 +1678,20 @@ defmodule Barkpark.Structure do
   end
 
   def expand(node, _dataset, _opts), do: node
+
+  # The scope a desk item that reads DOCUMENTS (a `refList`) reads them under:
+  # the caller's whole document scope — project, caller, grants — and the
+  # viewer's projection, never the workspace alone (task-1d6a6fb3ddcfdebc).
+  defp doc_read_scope(opts),
+    do:
+      Keyword.take(opts, [
+        :workspace_id,
+        :project_id,
+        :caller_context,
+        :grant_scoped,
+        :memoize,
+        :group_projection
+      ])
 
   defp group_by_node(item, idx, ctx, type, over, by, over_filter) do
     children =

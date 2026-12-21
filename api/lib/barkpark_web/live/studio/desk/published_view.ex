@@ -52,9 +52,19 @@ defmodule BarkparkWeb.Studio.Desk.PublishedView do
   published version of the edited document (read once per version the editor
   holds), or `nil`.
   """
-  def follow(
-        %{assigns: %{editing: {dataset, type, id}, editor_doc: %{} = doc} = assigns} = socket
-      ) do
+  def follow(socket) do
+    was? = socket.assigns[:desk_published_view] != nil
+    socket = read_shown(socket)
+
+    # Entered: the live form's dialogs go (`RevisionView.close_dialogs/1`).
+    if not was? and socket.assigns[:desk_published_view] != nil,
+      do: RevisionView.close_dialogs(socket),
+      else: socket
+  end
+
+  defp read_shown(
+         %{assigns: %{editing: {dataset, type, id}, editor_doc: %{} = doc} = assigns} = socket
+       ) do
     drawn? = assigns[:editor_view] in [nil, :form | PublishedCanvas.kinds()]
 
     if drawn? and Panes.perspective(assigns[:desk_uri]) == :published do
@@ -77,7 +87,7 @@ defmodule BarkparkWeb.Studio.Desk.PublishedView do
     end
   end
 
-  def follow(socket), do: assign(socket, :desk_published_view, nil)
+  defp read_shown(socket), do: assign(socket, :desk_published_view, nil)
 
   @doc """
   A `handle_info` hook step: on the desk's refresh tick (which follows every
@@ -85,7 +95,8 @@ defmodule BarkparkWeb.Studio.Desk.PublishedView do
   published version is read again while it is shown.
   """
   def on_info(:desk_refresh, %{assigns: %{desk_published_view: %{}}} = socket) do
-    socket |> assign(:desk_published_view, nil) |> follow()
+    # Read again, not entered: no dialog is closed (`follow/1`).
+    socket |> assign(:desk_published_view, nil) |> read_shown()
   rescue
     # The database is out: the published view keeps what it drew, the page
     # stays up, and the next tick reads again.
@@ -211,6 +222,7 @@ defmodule BarkparkWeb.Studio.Desk.PublishedView do
       cross_violations: [],
       show_delete: false,
       show_unpublish_guard: false,
+      object_dialog: nil,
       desk_changes: nil
     )
     |> HistoryPanel.waiting()

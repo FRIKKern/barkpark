@@ -48,12 +48,11 @@ set -uo pipefail
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$REPO_ROOT" || exit 2
 
-PASS=0; FAIL=0
-ok()   { printf '  PASS: %s\n' "$1"; PASS=$((PASS+1)); }
-bad()  { printf '  FAIL: %s\n' "$1"; FAIL=$((FAIL+1)); }
+. "$REPO_ROOT/scripts/lib/harness.sh"
 check(){ if [ "$2" = "$3" ]; then ok "$1 ($3)"; else bad "$1 — expected '$2', measured '$3'"; fi; }
 
-TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"; [ -n "${SRV_PID:-}" ] && kill "$SRV_PID" 2>/dev/null' EXIT
+harness_tmpdir sunset-route-consumers || exit 1
+trap 'harness_cleanup; [ -n "${SRV_PID:-}" ] && kill "$SRV_PID" 2>/dev/null' EXIT
 
 # ── the POST-SUNSET fake box ─────────────────────────────────────────────────
 cat > "$TMP/server.py" <<'PY'
@@ -316,6 +315,5 @@ else
 fi
 
 echo ""
-echo "---- $FAIL failure(s), $PASS pass(es)"
-[ "$FAIL" = 0 ] || exit 1
+harness_finish "sunset-route-consumers.test.sh"
 echo "SUNSET-CONSUMER TEST PASSED — every fenced consumer's own probe URL answers 200 on a box where /api/schemas is gone."

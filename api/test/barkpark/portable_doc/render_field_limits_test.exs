@@ -314,7 +314,10 @@ defmodule Barkpark.PortableDoc.RenderFieldLimitsTest do
       extremes = [Integer.pow(10, 400), -1.7e308, 1.7e308, 5.0e-324]
 
       raised =
-        for file <- Path.wildcard("priv/portable_doc/goldens/blocks/*.golden.json"),
+        for file <-
+              Path.wildcard(
+                "priv/{portable_doc,portable_doc_app_packs}/goldens/blocks/*.golden.json"
+              ),
             block = file |> File.read!() |> Jason.decode!() |> Map.fetch!("input"),
             path <- number_paths(block, []),
             value <- extremes,
@@ -329,7 +332,10 @@ defmodule Barkpark.PortableDoc.RenderFieldLimitsTest do
 
     test "every number in a golden block set to one large value never raises, in either style" do
       raised =
-        for file <- Path.wildcard("priv/portable_doc/goldens/blocks/*.golden.json"),
+        for file <-
+              Path.wildcard(
+                "priv/{portable_doc,portable_doc_app_packs}/goldens/blocks/*.golden.json"
+              ),
             block = file |> File.read!() |> Jason.decode!() |> Map.fetch!("input"),
             value <- [1.0e16, -1.0e16, Integer.pow(2, 64), 1.0e100, -1.0e100, 1.0e300, -1.0e300],
             style <- [:article, :email],
@@ -507,7 +513,7 @@ defmodule Barkpark.PortableDoc.RenderFieldLimitsTest do
     end
 
     test "the renderer follows every place the schema holds a block" do
-      schema = Spec.path() |> File.read!() |> Jason.decode!()
+      schema = Spec.schema(Spec.Fields.all(), Spec.Fields.aliases())
 
       from_schema =
         for {_group, defs} <- Map.take(schema["definitions"], ["blocks", "aliases"]),
@@ -526,7 +532,7 @@ defmodule Barkpark.PortableDoc.RenderFieldLimitsTest do
     end
 
     defp validate_codes(block) do
-      case Validate.validate([block]) do
+      case Validate.validate(%{"blocks" => [block], "packs" => Spec.Packs.names()}) do
         :ok -> []
         {:error, errors} -> Enum.map(errors, & &1.code)
       end
@@ -592,7 +598,7 @@ defmodule Barkpark.PortableDoc.RenderFieldLimitsTest do
 
   describe "the schema" do
     defp codes(blocks) do
-      case Validate.validate(blocks) do
+      case Validate.validate(%{"blocks" => blocks, "packs" => Spec.Packs.names()}) do
         :ok -> []
         {:error, errors} -> Enum.map(errors, &{&1.code, &1.path})
       end
@@ -601,8 +607,14 @@ defmodule Barkpark.PortableDoc.RenderFieldLimitsTest do
     test "toc depth is 1 to 6" do
       assert codes([%{"type" => "toc", "depth" => 6}]) == []
       assert codes([%{"type" => "toc", "depth" => 1}]) == []
-      assert codes([%{"type" => "toc", "depth" => 7}]) == [{:value_not_allowed, "/0/depth"}]
-      assert codes([%{"type" => "toc", "depth" => 0}]) == [{:value_not_allowed, "/0/depth"}]
+
+      assert codes([%{"type" => "toc", "depth" => 7}]) == [
+               {:value_not_allowed, "/blocks/0/depth"}
+             ]
+
+      assert codes([%{"type" => "toc", "depth" => 0}]) == [
+               {:value_not_allowed, "/blocks/0/depth"}
+             ]
     end
 
     test "a sheet merge number is 0 to the snapshot position cap" do
@@ -612,10 +624,12 @@ defmodule Barkpark.PortableDoc.RenderFieldLimitsTest do
       assert codes(sheet.([0, 0, cap, 1])) == []
 
       assert codes(sheet.([0, 0, cap + 1, 1])) == [
-               {:value_not_allowed, "/0/snapshot/merges/0/2"}
+               {:value_not_allowed, "/blocks/0/snapshot/merges/0/2"}
              ]
 
-      assert codes(sheet.([-1, 0, 1, 2])) == [{:value_not_allowed, "/0/snapshot/merges/0/0"}]
+      assert codes(sheet.([-1, 0, 1, 2])) == [
+               {:value_not_allowed, "/blocks/0/snapshot/merges/0/0"}
+             ]
     end
 
     # The nested ones are render stress docs, far past every nesting limit:
@@ -631,7 +645,13 @@ defmodule Barkpark.PortableDoc.RenderFieldLimitsTest do
       blocks = Spec.path() |> File.read!() |> Jason.decode!() |> get_in(["definitions", "blocks"])
       assert blocks["toc"]["properties"]["depth"]["maximum"] == 6
 
-      assert blocks["sheet"]["properties"]["snapshot"]["properties"]["merges"]["items"]["items"][
+      sheet =
+        Spec.Packs.path("sheets")
+        |> File.read!()
+        |> Jason.decode!()
+        |> get_in(["definitions", "blocks", "sheet"])
+
+      assert sheet["properties"]["snapshot"]["properties"]["merges"]["items"]["items"][
                "maximum"
              ] == Barkpark.Plugins.Sheets.Core.position_cap()
     end

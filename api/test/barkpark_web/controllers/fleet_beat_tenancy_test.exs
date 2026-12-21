@@ -80,6 +80,40 @@ defmodule BarkparkWeb.FleetBeatTenancyTest do
     }
   end
 
+  test "a contributor can beat on a draft listener but cannot update a published one", ctx do
+    seat = fn role ->
+      raw = Ecto.UUID.generate()
+      {:ok, token} = Auth.create_token(raw, role, @dataset, ~w(read write publish), ctx.ws_a.id)
+
+      {:ok, _} =
+        Barkpark.Tenancy.Members.update_role(ctx.ws_a.id, %{type: :api_token, id: token.id}, role)
+
+      raw
+    end
+
+    contributor = seat.("contributor")
+    member = seat.("member")
+    assert beat!(contributor, %{"worker" => ctx.worker})["registered"]
+    refute beat!(contributor, %{"worker" => ctx.worker, "status" => "working"})["registered"]
+    draft = row_in!(ctx.ws_a, ctx.worker)
+    assert "drafts." <> logical_id = draft.doc_id
+
+    live =
+      draft
+      |> Ecto.Changeset.change(doc_id: logical_id, status: "published")
+      |> Repo.update!()
+      |> Repo.reload!()
+
+    params = %{"worker" => ctx.worker, "status" => "blocked"}
+
+    assert json_response(post_beat(contributor, params), 403)["error"]["reason"] ==
+             "publish_not_permitted"
+
+    assert Repo.reload!(live) == live
+    refute beat!(member, params)["registered"]
+    assert Repo.reload!(live).content["status"] == "blocked"
+  end
+
   describe "POST /v1/fleet/beat — the cross-tenant write" do
     test "A's beat for a name B registered never reads, updates or returns B's row", ctx do
       # 1. B registers the name, with a state that is unmistakably B's.

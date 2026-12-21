@@ -10,6 +10,9 @@ defmodule Barkpark.Sheets.SessionProjectKeyTest do
   """
   use Barkpark.DataCase, async: false
 
+  # Plugins-off: the Sheets session runtime (Sheets.register_late_workers/1).
+  @moduletag :requires_plugins
+
   import Barkpark.TenancyFixtures
 
   alias Barkpark.Content

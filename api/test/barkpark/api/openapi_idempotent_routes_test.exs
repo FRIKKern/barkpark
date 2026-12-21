@@ -166,6 +166,8 @@ defmodule Barkpark.Api.OpenApiIdempotentRoutesTest do
              "over an empty list"
   end
 
+  # Plugins-off: studio_chat mounts the /v1/chat routes this list names
+  @tag :requires_plugins
   test "an operation driven elsewhere is still advertised, and its test file exists" do
     for path <- @driven_elsewhere do
       assert {"POST", path} in spec_ops(), "#{path} is no longer advertised idempotent"
@@ -250,6 +252,11 @@ defmodule Barkpark.Api.OpenApiIdempotentRoutesTest do
     end
   end
 
+  defp recipe_for("/data/publish-review/:dataset", ctx) do
+    {id, _rev} = ops_doc!(ctx)
+    {%{}, %{"type" => @ops_type, "id" => id}}
+  end
+
   defp recipe_for("/data/mutate/:dataset", _ctx) do
     id = "openapi-idem-#{System.unique_integer([:positive])}"
     {%{}, %{"mutations" => [%{"create" => %{"_id" => id, "_type" => "post", "title" => id}}]}}
@@ -295,13 +302,13 @@ defmodule Barkpark.Api.OpenApiIdempotentRoutesTest do
   end
 
   defp recipe_for("/papers/:slug/masters/blocks/:block_id/pin", ctx) do
-    {slug, block_id} = linked_block!(ctx)
-    {%{"slug" => slug, "block_id" => block_id}, %{"pin" => true}}
+    {slug, block_id, view} = linked_block!(ctx)
+    {%{"slug" => slug, "block_id" => block_id}, %{"pin" => true, "bpmlView" => view}}
   end
 
   defp recipe_for("/papers/:slug/masters/blocks/:block_id/detach", ctx) do
-    {slug, block_id} = linked_block!(ctx)
-    {%{"slug" => slug, "block_id" => block_id}, %{}}
+    {slug, block_id, view} = linked_block!(ctx)
+    {%{"slug" => slug, "block_id" => block_id}, %{"bpmlView" => view}}
   end
 
   defp recipe_for("/papers/:slug/ops", ctx) do
@@ -381,8 +388,13 @@ defmodule Barkpark.Api.OpenApiIdempotentRoutesTest do
     resp = post(authed(), papers_url(ctx, slug, "/masters/#{master_id}/insert"), body)
 
     case Jason.decode!(resp.resp_body) do
-      %{"blockIds" => [block_id]} -> {slug, block_id}
-      other -> flunk("linked insert: #{inspect(other)}")
+      %{"blockIds" => [block_id]} ->
+        paper = Content.get_paper(slug, @dataset, scope(ctx))
+        {:ok, bytes} = Barkpark.Content.Papers.BpmlView.print(paper, @dataset)
+        {slug, block_id, Barkpark.Content.Papers.BpmlView.hash(bytes)}
+
+      other ->
+        flunk("linked insert: #{inspect(other)}")
     end
   end
 

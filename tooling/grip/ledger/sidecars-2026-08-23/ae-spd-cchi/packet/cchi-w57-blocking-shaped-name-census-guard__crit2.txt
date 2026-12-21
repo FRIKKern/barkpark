@@ -1,1 +1,0 @@
-The guard CAN LOSE: adding a blocking-shaped job with no census entry makes it red, demonstrated by mutation.

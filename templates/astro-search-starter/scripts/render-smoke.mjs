@@ -3,26 +3,13 @@
 // while somebody types?
 //
 // ─────────────────────────────────────────────────────────────────────────────
-//  WHY THIS EXISTS (task-3b60cf7c4fc6bd04)
+//  WHY THIS EXISTS
 // ─────────────────────────────────────────────────────────────────────────────
-//  The Astro flagship had two gates over its finder and NEITHER could open it:
-//
-//    scripts/parity-check.mjs   compares query RESULT SETS off the HTTP route.
-//                               It never loads a page. A client render crash is
-//                               invisible to it — the route still answers 200
-//                               with the right ids while the island is a blank
-//                               rail.
-//    astro-search-finder-test   `node --test` over React-free contract specs
-//    .yml                       (seed shape, prefix lookup). Its own header says
-//                               "Dep-free: no npm ci, no browser."
-//
-//  That is exactly how the blank-on-keystroke bug (task-9e95a835863d6363, a
-//  TypeError in the prefix index) shipped GREEN: the query results were perfect
-//  and the page went empty the moment a visitor typed. Both existing gates were
-//  correct AND blind, at the same time, about the same commit.
-//
-//  This harness is the eye. It builds the site, serves it, opens it in headless
-//  chromium, types, and asserts what a human would see.
+//  The other finder gates never load a page: scripts/parity-check.mjs compares
+//  result sets off the HTTP route, and astro-search-finder-test.yml runs
+//  React-free contract specs. A client render crash on a keystroke passes both.
+//  This harness builds the site, serves it, opens it in headless chromium,
+//  types, and asserts what a human would see.
 //
 // ─────────────────────────────────────────────────────────────────────────────
 //  THE BEATS
@@ -112,10 +99,8 @@ const SETTLE_MS = 400
 const GRAPH_ASSET = /bp-graph\.js|graph\.json/
 // Selector-AGNOSTIC: `[data-bp-graph-mount]` is in the DOM iff the graph subtree
 // rendered, and both flagship editions carry it (the Astro pane portals into
-// `#bp-graph-slot`, the Next one mounts GraphView directly). Keying on
-// `#bp-graph-slot` is what made the live journey harness pass VACUOUSLY on the
-// Next edition — the selector was absent, so "the pane is not mounted" was true
-// of a page that has no such pane at any width.
+// `#bp-graph-slot`, the Next one mounts GraphView directly), so the claim does
+// not pass vacuously on an edition that lacks one template's selector.
 const GRAPH_MOUNT = '[data-bp-graph-mount]'
 const DESKTOP_VIEWPORT = { width: 1440, height: 900 }
 const PHONE_VIEWPORT = { width: 390, height: 844 }

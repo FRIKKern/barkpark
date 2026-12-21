@@ -236,6 +236,22 @@ var genPalette = map[string]Palette{
 		ToneDanger:          lipgloss.AdaptiveColor{Light: "#c53732", Dark: "#f67a6f"},
 		ToneNeutral:         lipgloss.AdaptiveColor{Light: "#68686f", Dark: "#9999a1"},
 	},
+	"neutral": {
+		ChromeAccent:        lipgloss.AdaptiveColor{Light: "#0a0a0a", Dark: "#f2f2f2"},
+		ChromeInk:           lipgloss.AdaptiveColor{Light: "#1e1e1e", Dark: "#dbdbdb"},
+		ChromeTextSecondary: lipgloss.AdaptiveColor{Light: "#474747", Dark: "#9c9c9c"},
+		ChromeDim:           lipgloss.AdaptiveColor{Light: "#a2a2a2", Dark: "#626262"},
+		Rule:                lipgloss.AdaptiveColor{Light: "#e0e0e0", Dark: "#141414"},
+		CodeFg:              lipgloss.AdaptiveColor{Light: "#0b090a", Dark: "#f4f0f3"},
+		CodeBg:              lipgloss.AdaptiveColor{Light: "#f5f5f5", Dark: "#212121"},
+		ReadingMuted:        lipgloss.AdaptiveColor{Light: "#696969", Dark: "#9a9a9a"},
+		ReadingAccent:       lipgloss.AdaptiveColor{Light: "#0b090a", Dark: "#f4f0f3"},
+		ToneInfo:            lipgloss.AdaptiveColor{Light: "#3b82f6", Dark: "#3b82f6"},
+		ToneOK:              lipgloss.AdaptiveColor{Light: "#137236", Dark: "#45c474"},
+		ToneWarn:            lipgloss.AdaptiveColor{Light: "#ba7008", Dark: "#f8ab25"},
+		ToneDanger:          lipgloss.AdaptiveColor{Light: "#b42222", Dark: "#ef6161"},
+		ToneNeutral:         lipgloss.AdaptiveColor{Light: "#696969", Dark: "#9a9a9a"},
+	},
 }
 
 // Resolve returns the pdrender Palette for a theme id, defaulting to evergreen

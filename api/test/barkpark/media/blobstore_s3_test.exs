@@ -304,8 +304,8 @@ defmodule Barkpark.Media.Blobstore.S3Test do
     # In real (Finch) streaming the collector halts before the whole body lands
     # in memory; here the full body is already in memory when the collector
     # runs. What the test PINS is the fail-safe outcome: an over-cap body is
-    # refused and never written to the cache. Remove `into: download_collector()`
-    # from s3.ex download/2 and the full body is buffered, written and served —
+    # refused and never written to the cache. Remove the cap check from
+    # s3.ex download_collector/2 and the full body is written and served —
     # reddening BOTH assertions below.
     test "an over-cap 200 body is refused and no truncated blob is cached" do
       put_media_storage([])
@@ -313,10 +313,20 @@ defmodule Barkpark.Media.Blobstore.S3Test do
       full = Media.file_path(rel)
       on_exit(fn -> File.rm_rf(Path.dirname(full)) end)
 
-      # One byte past the 100 MB cap tied to the upload ceiling
-      # (endpoint.ex:155 / media_controller.ex:316). No legitimately-uploaded
-      # object can exceed it — an over-cap body is an out-of-band bucket writer.
-      oversized = :binary.copy("x", 100_000_001)
+      # The cap is `Media.upload_ceiling_bytes/0` (500 MB), the ceiling on the
+      # media upload routes. No legitimately-uploaded object can exceed it — an
+      # over-cap body is an out-of-band bucket writer. Lowered here so the
+      # test body stays small.
+      previous = Application.get_env(:barkpark, :media_upload_ceiling_bytes)
+      Application.put_env(:barkpark, :media_upload_ceiling_bytes, 1_000_000)
+
+      on_exit(fn ->
+        if previous,
+          do: Application.put_env(:barkpark, :media_upload_ceiling_bytes, previous),
+          else: Application.delete_env(:barkpark, :media_upload_ceiling_bytes)
+      end)
+
+      oversized = :binary.copy("x", 1_000_001)
 
       Req.Test.stub(__MODULE__, fn conn -> Plug.Conn.send_resp(conn, 200, oversized) end)
 

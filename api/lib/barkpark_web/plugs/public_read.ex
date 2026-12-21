@@ -84,7 +84,7 @@ defmodule BarkparkWeb.Plugs.PublicRead do
 
     * `/v1/graph` carries NO `:type` segment, so there is no schema for this plug
       to gate. `type_gate/1` returns `:none` for it and the plug hands the
-      request to `TasksController.graph_corpus/2`, which restricts its OWN type
+      request to `GraphController.graph_corpus/2`, which restricts its OWN type
       list to public-visibility schemas per caller
       (`Content.Schema.public_type_names/1`). A bare allowlist entry WITHOUT that
       controller-side filter would have leaked every private type's titles; a

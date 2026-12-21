@@ -27,7 +27,8 @@ end
 for {env_name, config_key} <- [
       {"BARKPARK_RELEASE_CAPTURE_TOKEN", :cycle_release_capture_token},
       {"BARKPARK_RELEASE_CAPTURE_BP_PATH", :cycle_release_capture_bp_path},
-      {"BARKPARK_DEPLOYMENT_DIGEST", :release_deployment_digest}
+      {"BARKPARK_DEPLOYMENT_DIGEST", :release_deployment_digest},
+      {"BARKPARK_PUBLISH_PERMISSION_CUTOVER", :publish_permission_cutover}
     ] do
   case System.get_env(env_name) do
     value when is_binary(value) and value != "" -> config :barkpark, config_key, value
@@ -332,13 +333,9 @@ cloak_key =
       val
   end
 
-config :barkpark, Barkpark.Vault,
-  ciphers: [
-    default: {
-      Cloak.Ciphers.AES.GCM,
-      tag: "AES.GCM.V1", key: :crypto.hash(:sha256, cloak_key), iv_length: 12
-    }
-  ]
+# Cloak key rotation (BARKPARK_CLOAK_KEY_VERSION, BARKPARK_CLOAK_KEY_PREVIOUS):
+# see Barkpark.Vault.RuntimeConfig and docs/setup/SELF-HOST-OPERATIONS.md#cloak-key.
+config :barkpark, Barkpark.Vault, ciphers: Barkpark.Vault.RuntimeConfig.ciphers(cloak_key)
 
 # ── Connectors: the connect seam (connectors D50) ──────────────────────────
 #
@@ -610,17 +607,9 @@ if sync_env != [] do
            [enabled: System.get_env("BARKPARK_SYNC_ENABLED") in ~w(1 true yes on)] ++ push_env
 end
 
-# Plugin selection from `bp setup` (BARKPARK_PLUGINS in .env). This is the
-# runtime side of the registry kill switch — see
-# `Barkpark.Plugins.Registry.discover_and_register/0`:
-#
-#   * env UNSET  -> leave :plugins unconfigured = discover-all-from-disk
-#                   (fresh-install / production default — do NOT force []).
-#   * env ""     -> config :plugins, [] = the kill switch (register nothing).
-#   * env "a,b"  -> config :plugins, ["a", "b"] = explicit whitelist.
-#
-# `EnvConfig.parse/1` returns `:unset` only for nil, so the common unset case
-# never touches the env and behaviour is identical to before.
+# By default, an unset BARKPARK_PLUGINS discovers all plugins and nonempty
+# lists include media and indx. BARKPARK_PLUGINS_MODE=exact enables only
+# named plugins. An unset list, an empty list or "none" then disables all.
 require Logger
 
 case Barkpark.Plugins.EnvConfig.parse(System.get_env("BARKPARK_PLUGINS")) do
@@ -628,22 +617,22 @@ case Barkpark.Plugins.EnvConfig.parse(System.get_env("BARKPARK_PLUGINS")) do
     :ok
 
   [] ->
-    # Charter D24: an empty BARKPARK_PLUGINS is a LEGITIMATE operator choice and
-    # must NEVER refuse boot. But a box that then serves /api/schemas with zero
-    # plugin schemas has to SAY so, by name, once — otherwise the empty surface
-    # reads as data loss and the kill switch is indistinguishable from a bug.
-    #
-    # WARNING, not info, deliberately: config/runtime.exs is evaluated BEFORE
-    # the Logger application starts, so the :logger primary level is still the
-    # Erlang default (:notice). Verified locally — at :notice a Logger.info/1
-    # call is dropped with no output while Logger.warning/1 is emitted. An
-    # info-level line here would be invisible at real release boot, i.e. the
-    # exact silence this branch exists to end. Do not lower the level.
-    Logger.warning(
-      "BARKPARK_PLUGINS is set but empty — the plugin KILL SWITCH is ACTIVE. " <>
-        "No plugins will be registered and /api/schemas will serve core schemas " <>
-        "only. UNSET BARKPARK_PLUGINS to restore discover-all-from-disk."
-    )
+    # Charter D24 requires one warning for a valid empty selection so operators
+    # can distinguish missing plugin schemas from data loss. At release boot
+    # Logger has not started yet and the Erlang :notice level drops info logs.
+    if System.get_env("BARKPARK_PLUGINS_MODE") == "exact" do
+      Logger.warning(
+        "BARKPARK_PLUGINS_MODE=exact selected no plugins — the plugin KILL SWITCH is ACTIVE. " <>
+          "/api/schemas will serve core schemas only. Unset both BARKPARK_PLUGINS_MODE " <>
+          "and BARKPARK_PLUGINS to restore discovery of all plugins."
+      )
+    else
+      Logger.warning(
+        "BARKPARK_PLUGINS is set but empty — the plugin KILL SWITCH is ACTIVE. " <>
+          "No plugins will be registered and /api/schemas will serve core schemas " <>
+          "only. UNSET BARKPARK_PLUGINS to restore discover-all-from-disk."
+      )
+    end
 
     config :barkpark, :plugins, []
 
@@ -1043,16 +1032,16 @@ if System.get_env("BARKPARK_OPERATOR_FAIL_CLOSED") in ~w(1 true yes on) do
   config :barkpark, :operator_fail_closed, true
 end
 
-# INSTANCE-OPERATOR allowlist (task-c7e2b87f1bbca815), mirroring cloud's
-# PLATFORM_ADMIN_EMAILS shape (cloud/config/runtime.exs). Comma-separated, in
-# ALL envs. BOTH unset/blank => the lists stay [] => UNSET => legacy behaviour
-# (the `admin` bit alone still opens the seven instance-global route groups) plus
-# a startup warning from BarkparkWeb.Plugs.RequirePlatformOperator.warn_if_unset/0.
-# EITHER non-empty => the tier is ARMED and the seven groups are allowlist-only,
-# fail closed. Emails are matched against the BEARER'S OWNER (a PAT's
-# owner_user_id -> user.email, or an app token's "app:<email>" label); ids are
-# `api_tokens.id` values, the direct handle for a machine token with no human
-# behind it. Blank entries are dropped, so "a@b.io,," is one operator, not three.
+# INSTANCE-OPERATOR allowlist (task-c7e2b87f1bbca815). Comma-separated, in ALL
+# envs. BARKPARK_OPERATOR_TOKEN_IDS lists `api_tokens.id` values; only a listed
+# token id is an operator. Unset/blank => UNSET => legacy behaviour (the `admin`
+# bit alone still opens the instance-global route groups) plus a startup warning
+# from BarkparkWeb.Plugs.RequirePlatformOperator.warn_if_unset/0. Non-empty =>
+# ARMED: allowlist-only, fail closed. Blank entries are dropped, so "a,," is one id.
+#
+# BARKPARK_OPERATOR_EMAILS is no longer used (#36489); its value is never
+# matched. A non-empty one still ARMS the tier (admitting nobody), so it fails
+# closed. RequirePlatformOperator.warn_if_legacy_emails/0 logs it once at boot.
 #
 # BARKPARK_BREAKGLASS_EMAILS: accounts exempt from their org's
 # allowed_auth_methods when they sign in with a password plus TOTP or with a

@@ -17,12 +17,17 @@ defmodule Barkpark.Content.ReaderWrites do
       server's record, the actor on the document's first revision, never a
       field in the content such as `authorEmail`;
     * `publish` a document an allowed create or patch touched EARLIER IN THE
-      SAME BATCH (the Studio sends create+publish and patch+publish).
+      SAME BATCH (create+publish, the atomic first version);
+    * `publish` with a signed `publishApproval` a stored draft it may publish
+      (`studio_publish_allowed?/5`), and ask the publish-review door to sign
+      that draft (`check_review/5`). Under Option B a patch + publish needs
+      this review (task-1226ac306d786211).
 
   Everything else is refused before any write: any op on an unflagged type,
-  `delete`, `unpublish`, `discardDraft`, `createOrReplace`, `replace`, a
-  publish on its own, and a patch on someone else's document that touches a
-  field outside `patchFields`.
+  `delete`, `unpublish`, `discardDraft`, `createOrReplace`, `replace`, an
+  unreviewed publish on its own, a reviewed publish of a draft that changes a
+  field outside `patchFields` on someone else's document, and a patch on
+  someone else's document that touches such a field.
 
   The mutate door reaches this only through `RequireWritePermission`'s
   reader arm, which admits a caller that can read the workspace but not
@@ -96,13 +101,20 @@ defmodule Barkpark.Content.ReaderWrites do
     end
   end
 
-  defp check_kind("publish", %{"id" => id, "type" => type}, _dataset, _opts, _ctx, touched)
+  defp check_kind("publish", %{"id" => id, "type" => type} = body, dataset, opts, ctx, touched)
        when is_binary(id) do
-    if MapSet.member?(touched, {type, DraftId.published_id(id)}),
-      do: {:ok, touched},
-      else:
+    cond do
+      MapSet.member?(touched, {type, DraftId.published_id(id)}) ->
+        {:ok, touched}
+
+      is_map(body["publishApproval"]) ->
+        with :ok <- reviewable(ctx, type, id, dataset, opts), do: {:ok, touched}
+
+      true ->
         {:error,
-         "a read seat may publish only a document it created or patched in the same batch"}
+         "a read seat may publish only a document it created in the same batch, " <>
+           "or a reviewed draft it may publish"}
+    end
   end
 
   defp check_kind(kind, _body, _dataset, _opts, _ctx, _touched),
@@ -118,6 +130,43 @@ defmodule Barkpark.Content.ReaderWrites do
       :error -> :ok
     end
   end
+
+  @doc """
+  May this read seat ask the publish-review door to sign `draft` over
+  `published` (`nil` when never published)? Judged on the EXACT rows the
+  review loaded and will sign, never on a second read, so a concurrent edit
+  cannot slip between the judgment and the signature. Only a draft it may
+  publish (`studio_publish_allowed?/5`); a missing or unsaved draft is
+  refused. `:ok`, else `{:error, {:reader_write_refused, message}}`.
+  """
+  @spec check_review(term(), struct() | nil, struct() | nil, String.t(), keyword()) ::
+          :ok | {:error, term()}
+  def check_review(type, draft, published, dataset, opts) do
+    ctx = Keyword.get(opts, :caller_context)
+
+    with {:ok, rw} <- reader_writes(type, dataset, opts),
+         true <-
+           (match?(%{id: id, doc_id: _} when is_binary(id), draft) and
+              publish_allowed?(ctx, rw, type, draft, published, dataset, opts)) ||
+             {:error, refused_publish(type)} do
+      :ok
+    else
+      {:error, message} -> {:error, {:reader_write_refused, message}}
+    end
+  end
+
+  defp reviewable(ctx, type, id, dataset, opts) do
+    with {:ok, _rw} <- reader_writes(type, dataset, opts) do
+      if studio_publish_allowed?(ctx, type, id, dataset, opts),
+        do: :ok,
+        else: {:error, refused_publish(type)}
+    end
+  end
+
+  defp refused_publish(type),
+    do:
+      "a read seat may publish only its own #{type}, or a draft of someone else's " <>
+        "that changes the fields readers may change"
 
   # ── The LiveView twin ──────────────────────────────────────────────────────
   #
@@ -168,16 +217,13 @@ defmodule Barkpark.Content.ReaderWrites do
 
     with {:ok, rw} <- reader_writes(type, dataset, opts),
          {:ok, draft} <- Content.get_document(DraftId.draft_id(pid), type, dataset, scope) do
-      case Content.get_document(pid, type, dataset, scope) do
-        {:ok, published} ->
-          changed = changed_fields(published, draft)
+      published =
+        case Content.get_document(pid, type, dataset, scope) do
+          {:ok, published} -> published
+          _ -> nil
+        end
 
-          changed -- (rw["patchFields"] || []) == [] or
-            creator?(ctx, pid, type, dataset, opts)
-
-        _ ->
-          rw["create"] == true and creator?(ctx, pid, type, dataset, opts)
-      end
+      publish_allowed?(ctx, rw, type, draft, published, dataset, opts)
     else
       _ -> false
     end
@@ -185,7 +231,16 @@ defmodule Barkpark.Content.ReaderWrites do
 
   def studio_publish_allowed?(_ctx, _type, _doc_id, _dataset, _opts), do: false
 
-  # Top-level fields whose stored value differs between two rows (the title
+  # The one publish judgment, on rows already in hand.
+  defp publish_allowed?(ctx, rw, type, draft, nil, dataset, opts),
+    do: rw["create"] == true and creator?(ctx, draft.doc_id, type, dataset, opts)
+
+  defp publish_allowed?(ctx, rw, type, draft, published, dataset, opts) do
+    changed_fields(published, draft) -- (rw["patchFields"] || []) == [] or
+      creator?(ctx, published.doc_id, type, dataset, opts)
+  end
+
+  # Top-level fields whose presence or value differs between two rows (the title
   # column counts as the field "title").
   defp changed_fields(a, b) do
     ca = Map.put(a.content || %{}, "title", a.title)
@@ -193,7 +248,7 @@ defmodule Barkpark.Content.ReaderWrites do
 
     (Map.keys(ca) ++ Map.keys(cb))
     |> Enum.uniq()
-    |> Enum.reject(&(Map.get(ca, &1) == Map.get(cb, &1)))
+    |> Enum.reject(&(Map.fetch(ca, &1) == Map.fetch(cb, &1)))
   end
 
   @doc "The type's scoped readerWrites policy, or a refusal for an unflagged type."

@@ -93,6 +93,11 @@ defmodule Barkpark.Groq.ScopeMemoTest do
     assert on <= 2, "memo on read schemas/datasets #{on} times"
   end
 
+  # Counts only this test's own reads. A `:telemetry` handler is global: it runs
+  # in whichever process issued the query, so without the filter every async
+  # test reading `datasets` at the same moment was counted too ("memo on read
+  # schemas/datasets 5 times", CI 11-12 Dec). The query runs here or in
+  # `Groq`'s evaluation task, whose `$callers` names this process.
   defp schema_reads(fun) do
     me = self()
     id = "scope-memo-#{System.unique_integer()}"
@@ -100,7 +105,10 @@ defmodule Barkpark.Groq.ScopeMemoTest do
     :telemetry.attach(
       id,
       [:barkpark, :repo, :query],
-      fn _, _, meta, _ -> send(me, {:sql, meta.query}) end,
+      fn _, _, meta, _ ->
+        if self() == me or me in Process.get(:"$callers", []),
+          do: send(me, {:sql, meta.query})
+      end,
       nil
     )
 

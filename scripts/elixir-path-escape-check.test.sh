@@ -53,17 +53,9 @@ HERE="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 SCRIPT="$HERE/elixir-path-escape-check.sh"
 REAL_ROOT="$(cd -- "$HERE/.." && pwd)"
 
-pass=0
-fail=0
-
-ok() {
-  pass=$((pass + 1))
-  echo "  ok   — $1"
-}
-no() {
-  fail=$((fail + 1))
-  echo "  FAIL — $1" >&2
-}
+# ok/bad, the PASS/FAIL counters, harness_tmpdir and harness_finish.
+# shellcheck source=/dev/null
+. "$HERE/lib/harness.sh"
 
 # ── charter D37: never `printf … | grep -q` ────────────────────────────────
 # `printf '%s\n' "$x" | grep -q …` under `set -o pipefail` is a SIGPIPE trap on
@@ -80,10 +72,18 @@ no() {
 # against a FILE (`grep -q … "$f"`) were never at risk and stay as they are.
 has()      { grep -q  -- "$2" <<<"$1"; }   # substring/BRE anywhere in $1
 has_line() { grep -qx -- "$2" <<<"$1"; }   # a whole line of $1 equals the BRE
+# differs A B: true when the two files differ, false when they are identical.
+# cmp's "could not compare" (rc 2) stops the run instead of reading as "differs",
+# so a mutant that was never written cannot pass as an applied mutation.
+differs() {
+  local r=0
+  cmp -s "$1" "$2" || r=$?
+  [ "$r" -le 1 ] || { echo "cmp could not compare $1 and $2 (rc=$r)" >&2; exit 1; }
+  [ "$r" -eq 1 ]
+}
 
-TMPROOT="$(mktemp -d "${TMPDIR:-/tmp}/elixir-path-escape-test.XXXXXX")"
-cleanup() { rm -rf "$TMPROOT"; }
-trap cleanup EXIT
+harness_tmpdir elixir-path-escape-test || exit 1
+TMPROOT="$TMP"
 
 # Build a synthetic mini-repo whose api/ tree escapes to known repo-root paths.
 # `covered_rel` is a path INSIDE a declared set; `uncovered_rel` is not in any.
@@ -111,18 +111,18 @@ make_fixture() {
   mkdir -p "$root/api/lib/barkpark" "$root/api/test/barkpark" \
     "$root/internal/taskboard" "$root/internal/chat/testdata" \
     "$root/internal/pdrender/testdata" "$root/cmd/barkpark/testdata" \
-    "$root/.codex/skills/epic-cycle/scripts" "$root/design" "$root/web/__tests__/fixtures"
-  : >"$root/internal/taskboard/components.go"
-  : >"$root/internal/taskboard/tokens_gen.go"
-  : >"$root/internal/chat/testdata/workflow_summary.json"
-  : >"$root/internal/pdrender/testdata/blocks.json"
-  : >"$root/cmd/barkpark/testdata/preview-parity.json"
-  : >"$root/.codex/skills/epic-cycle/scripts/run_concurrency_benchmark.py"
-  : >"$root/design/status-manifest.json"
-  : >"$root/design/tokens.json"
-  : >"$root/web/__tests__/fixtures/preview-parity.json"
+    "$root/.codex/skills/epic-cycle/scripts" "$root/design" "$root/web/__tests__/fixtures" || return 1
+  : >"$root/internal/taskboard/components.go" || return 1
+  : >"$root/internal/taskboard/tokens_gen.go" || return 1
+  : >"$root/internal/chat/testdata/workflow_summary.json" || return 1
+  : >"$root/internal/pdrender/testdata/blocks.json" || return 1
+  : >"$root/cmd/barkpark/testdata/preview-parity.json" || return 1
+  : >"$root/.codex/skills/epic-cycle/scripts/run_concurrency_benchmark.py" || return 1
+  : >"$root/design/status-manifest.json" || return 1
+  : >"$root/design/tokens.json" || return 1
+  : >"$root/web/__tests__/fixtures/preview-parity.json" || return 1
   # Ten covered reads from api/test -> test-dir 10, test-cwd 10 (floors: 8, 8).
-  cat >"$root/api/test/barkpark/covered_test.exs" <<'EX'
+  cat >"$root/api/test/barkpark/covered_test.exs" <<'EX' || return 1
   @a Path.expand("../../../internal/taskboard/components.go", __DIR__)
   @b Path.expand("../../../internal/taskboard/tokens_gen.go", __DIR__)
   @c Path.expand("../../../internal/chat/testdata/workflow_summary.json", __DIR__)
@@ -150,7 +150,7 @@ EX
   # real tree reads across both halves (mix tasks in api/lib, tests in
   # api/test); a fixture that only had one half could not exercise the doors
   # that catch the other half going blind.
-  cat >"$root/api/lib/barkpark/covered.ex" <<'EX'
+  cat >"$root/api/lib/barkpark/covered.ex" <<'EX' || return 1
   @a Path.expand("../../../design/status-manifest.json", __DIR__)
   @b Path.expand("../../../design/tokens.json", __DIR__)
   @c Path.expand("../../../cmd/barkpark/testdata/preview-parity.json", __DIR__)
@@ -166,12 +166,14 @@ echo
 # ── case 1: the real repo passes, and reports the measured population ───────
 echo "case 1: the real repository is clean"
 out="$("$SCRIPT" 2>&1)" && rc=0 || rc=$?
-if [ "$rc" -eq 0 ]; then ok "exit 0 on the real repo"; else no "expected exit 0, got $rc: $out"; fi
+if [ "$rc" -eq 0 ]; then ok "exit 0 on the real repo"; else bad "expected exit 0, got $rc: $out"; fi
 if has "$out" "OK: every repo-root read"; then
   ok "prints the OK verdict"
 else
-  no "missing OK verdict: $out"
+  bad "missing OK verdict: $out"
 fi
+# Kept for case ROUTE, which asserts the routed arm ran on the real tree.
+REAL_CHECK_OUT="$out"
 # The count is the anti-vacuity signal: a run that says "0 reads" is a broken
 # scanner, and this case would notice it even if the floor were removed.
 #
@@ -190,7 +192,7 @@ listed="$("$SCRIPT" --list-escapes | cut -f1 | sed '/^$/d' | sort -u | wc -l | t
 if [ "${n:-0}" = "$listed" ] && [ "${n:-0}" -gt 0 ]; then
   ok "--check's count ($n) agrees with --list-escapes' distinct census"
 else
-  no "--check says ${n:-0} reads, --list-escapes says $listed — the two modes disagree"
+  bad "--check says ${n:-0} reads, --list-escapes says $listed — the two modes disagree"
 fi
 census_tagged="$("$SCRIPT" --list-escapes | cut -f1,3 | sed '/^$/d' | sort -u)"
 floors="$("$SCRIPT" --print-floors)"
@@ -203,19 +205,19 @@ while IFS= read -r frow; do
   if [ "$fgot" -ge "$fmin" ]; then
     ok "idiom $fidiom is live: $fgot read(s), floor $fmin"
   else
-    no "idiom $fidiom resolved $fgot read(s) but its floor is $fmin — this door is blind"
+    bad "idiom $fidiom resolved $fgot read(s) but its floor is $fmin — this door is blind"
     thin_idioms=$((thin_idioms + 1))
   fi
 done <<<"$floors"
 if [ "$thin_idioms" -eq 0 ]; then
   ok "every declared idiom clears its own floor on the real tree"
 else
-  no "$thin_idioms idiom(s) are under their floor"
+  bad "$thin_idioms idiom(s) are under their floor"
 fi
 if has "$out" "exempt: scripts/claude-pinned-version.txt"; then
   ok "the :real_binary-only read is reported as exempt, not silently dropped"
 else
-  no "exemption not reported"
+  bad "exemption not reported"
 fi
 echo
 
@@ -227,18 +229,18 @@ for want in internal/taskboard/components.go internal/chat/testdata \
   if has_line "$census" "$want"; then
     ok "census carries $want"
   else
-    no "census MISSES $want"
+    bad "census MISSES $want"
   fi
 done
 # and the two measured over-inclusions are absent from the declared sets
 sets="$("$SCRIPT" --print-set test)"
 if has_line "$sets" 'templates/\*\*'; then
-  no "repo-root templates/** is declared — measured over-inclusion"
+  bad "repo-root templates/** is declared — measured over-inclusion"
 else
   ok "repo-root templates/** is not declared"
 fi
 if has_line "$sets" 'scripts/claude-pinned-version.txt'; then
-  no "scripts/claude-pinned-version.txt is declared — measured over-inclusion"
+  bad "scripts/claude-pinned-version.txt is declared — measured over-inclusion"
 else
   ok "scripts/claude-pinned-version.txt is not declared"
 fi
@@ -247,23 +249,23 @@ echo
 # ── case 3: an uncovered repo-root read REDS (tracked file) ─────────────────
 echo "case 3: an uncovered repo-root read reds (mutation)"
 FX="$TMPROOT/tracked"
-make_fixture "$FX"
-mkdir -p "$FX/nowhere"
-: >"$FX/nowhere/secret.json"
-cat >"$FX/api/test/barkpark/escaping_test.exs" <<'EX'
+make_fixture "$FX" || exit 1
+mkdir -p "$FX/nowhere" || exit 1
+: >"$FX/nowhere/secret.json" || exit 1
+cat >"$FX/api/test/barkpark/escaping_test.exs" <<'EX' || exit 1
   @bad Path.expand("../../../nowhere/secret.json", __DIR__)
 EX
 out="$(ELIXIR_PATH_ESCAPE_ROOT="$FX" "$SCRIPT" 2>&1)" && rc=0 || rc=$?
-if [ "$rc" -ne 0 ]; then ok "exit $rc (non-zero) on an uncovered read"; else no "PASSED with an uncovered read — vacuous"; fi
+if [ "$rc" -ne 0 ]; then ok "exit $rc (non-zero) on an uncovered read"; else bad "PASSED with an uncovered read — vacuous"; fi
 if has "$out" "UNCOVERED repo-root read: nowhere/secret.json"; then
   ok "names the uncovered path"
 else
-  no "did not name the uncovered path: $out"
+  bad "did not name the uncovered path: $out"
 fi
 if has "$out" "read from: api/test/barkpark/escaping_test.exs"; then
   ok "names the file that reads it"
 else
-  no "did not attribute the read: $out"
+  bad "did not attribute the read: $out"
 fi
 echo
 
@@ -282,10 +284,10 @@ echo
 # that can fail, not decoration.
 echo "case 3b: an uncovered read via the ROOT-ANCHOR idiom reds"
 FX_ROOT="$TMPROOT/rootanchor"
-make_fixture "$FX_ROOT"
-mkdir -p "$FX_ROOT/nowhere"
-: >"$FX_ROOT/nowhere/anchored.json"
-cat >"$FX_ROOT/api/test/barkpark/anchored_test.exs" <<'EX'
+make_fixture "$FX_ROOT" || exit 1
+mkdir -p "$FX_ROOT/nowhere" || exit 1
+: >"$FX_ROOT/nowhere/anchored.json" || exit 1
+cat >"$FX_ROOT/api/test/barkpark/anchored_test.exs" <<'EX' || exit 1
   @repo_root Path.expand("../../..", __DIR__)
   @bad Path.join(@repo_root, "nowhere/anchored.json")
 EX
@@ -293,20 +295,20 @@ out="$(ELIXIR_PATH_ESCAPE_ROOT="$FX_ROOT" "$SCRIPT" 2>&1)" && rc=0 || rc=$?
 if [ "$rc" -ne 0 ]; then
   ok "exit $rc (non-zero) on a root-anchored uncovered read"
 else
-  no "PASSED with a root-anchored uncovered read — the -root door is blind: $out"
+  bad "PASSED with a root-anchored uncovered read — the -root door is blind: $out"
 fi
 if has "$out" "UNCOVERED repo-root read: nowhere/anchored.json"; then
   ok "names the path the anchor+Path.join resolved to"
 else
-  no "did not name the root-anchored path: $out"
+  bad "did not name the root-anchored path: $out"
 fi
 if has "$out" "read from: api/test/barkpark/anchored_test.exs"; then
   ok "attributes the root-anchored read to its file"
 else
-  no "did not attribute the root-anchored read: $out"
+  bad "did not attribute the root-anchored read: $out"
 fi
 # The `lower-case var =` binding form, not just the `@attr` form.
-cat >"$FX_ROOT/api/test/barkpark/anchored_test.exs" <<'EX'
+cat >"$FX_ROOT/api/test/barkpark/anchored_test.exs" <<'EX' || exit 1
   root = Path.expand("../../..", __DIR__)
   bad = Path.join(root, "nowhere/anchored.json")
 EX
@@ -314,12 +316,12 @@ out="$(ELIXIR_PATH_ESCAPE_ROOT="$FX_ROOT" "$SCRIPT" 2>&1)" && rc=0 || rc=$?
 if [ "$rc" -ne 0 ] && has "$out" "UNCOVERED repo-root read: nowhere/anchored.json"; then
   ok "the plain-variable anchor binding is seen too"
 else
-  no "a plain-variable anchor binding is invisible to the -root door: $out"
+  bad "a plain-variable anchor binding is invisible to the -root door: $out"
 fi
 # A root-anchored read that IS declared must stay green — the door must not
 # turn every anchored read into a red.
-rm -f "$FX_ROOT/api/test/barkpark/anchored_test.exs"
-cat >"$FX_ROOT/api/test/barkpark/anchored_ok_test.exs" <<'EX'
+rm -f "$FX_ROOT/api/test/barkpark/anchored_test.exs" || exit 1
+cat >"$FX_ROOT/api/test/barkpark/anchored_ok_test.exs" <<'EX' || exit 1
   @repo_root Path.expand("../../..", __DIR__)
   @good Path.join(@repo_root, "internal/taskboard/tokens_gen.go")
 EX
@@ -327,7 +329,7 @@ out="$(ELIXIR_PATH_ESCAPE_ROOT="$FX_ROOT" "$SCRIPT" 2>&1)" && rc=0 || rc=$?
 if [ "$rc" -eq 0 ]; then
   ok "a DECLARED root-anchored read stays green"
 else
-  no "a declared root-anchored read redded — the door over-reports: $out"
+  bad "a declared root-anchored read redded — the door over-reports: $out"
 fi
 echo
 
@@ -352,13 +354,13 @@ echo
 # the other two — the aggregate blindness this whole file exists to refuse.
 echo "case 3c: the PIPE and LIST join forms are seen, and each is load-bearing"
 FX_FORMS="$TMPROOT/joinforms"
-make_fixture "$FX_FORMS"
-mkdir -p "$FX_FORMS/nowhere"
-: >"$FX_FORMS/nowhere/piped.json"
-: >"$FX_FORMS/nowhere/listed.json"
+make_fixture "$FX_FORMS" || exit 1
+mkdir -p "$FX_FORMS/nowhere" || exit 1
+: >"$FX_FORMS/nowhere/piped.json" || exit 1
+: >"$FX_FORMS/nowhere/listed.json" || exit 1
 
 # --- the pipe form ---------------------------------------------------------
-cat >"$FX_FORMS/api/test/barkpark/piped_test.exs" <<'EX'
+cat >"$FX_FORMS/api/test/barkpark/piped_test.exs" <<'EX' || exit 1
   @repo_root Path.expand("../../..", __DIR__)
   def r, do: @repo_root |> Path.join("nowhere/piped.json") |> File.read!()
 EX
@@ -366,27 +368,27 @@ out="$(ELIXIR_PATH_ESCAPE_ROOT="$FX_FORMS" "$SCRIPT" 2>&1)" && rc=0 || rc=$?
 if [ "$rc" -ne 0 ]; then
   ok "exit $rc (non-zero) on a PIPE-form uncovered read"
 else
-  no "PASSED with a pipe-form uncovered read — the rootpipe arm is blind: $out"
+  bad "PASSED with a pipe-form uncovered read — the rootpipe arm is blind: $out"
 fi
 if has "$out" "UNCOVERED repo-root read: nowhere/piped.json"; then
   ok "names the path the pipe form resolved to"
 else
-  no "did not name the pipe-form path: $out"
+  bad "did not name the pipe-form path: $out"
 fi
 if has "$out" "read from: api/test/barkpark/piped_test.exs"; then
   ok "attributes the pipe-form read to its file"
 else
-  no "did not attribute the pipe-form read: $out"
+  bad "did not attribute the pipe-form read: $out"
 fi
 if has "$out" "idiom test-rootpipe: "; then
   ok "reports test-rootpipe as its own idiom, not folded into test-root"
 else
-  no "the pipe form has no tag of its own — a fused count cannot see it die: $out"
+  bad "the pipe form has no tag of its own — a fused count cannot see it die: $out"
 fi
-rm -f "$FX_FORMS/api/test/barkpark/piped_test.exs"
+rm -f "$FX_FORMS/api/test/barkpark/piped_test.exs" || exit 1
 
 # --- the list form ---------------------------------------------------------
-cat >"$FX_FORMS/api/test/barkpark/listed_test.exs" <<'EX'
+cat >"$FX_FORMS/api/test/barkpark/listed_test.exs" <<'EX' || exit 1
   @repo_root Path.expand("../../..", __DIR__)
   def r, do: File.read!(Path.join([@repo_root, "nowhere/listed.json"]))
 EX
@@ -394,24 +396,24 @@ out="$(ELIXIR_PATH_ESCAPE_ROOT="$FX_FORMS" "$SCRIPT" 2>&1)" && rc=0 || rc=$?
 if [ "$rc" -ne 0 ]; then
   ok "exit $rc (non-zero) on a LIST-form uncovered read"
 else
-  no "PASSED with a list-form uncovered read — the rootlist arm is blind: $out"
+  bad "PASSED with a list-form uncovered read — the rootlist arm is blind: $out"
 fi
 if has "$out" "UNCOVERED repo-root read: nowhere/listed.json"; then
   ok "names the path the list form resolved to"
 else
-  no "did not name the list-form path: $out"
+  bad "did not name the list-form path: $out"
 fi
 if has "$out" "idiom test-rootlist: "; then
   ok "reports test-rootlist as its own idiom"
 else
-  no "the list form has no tag of its own: $out"
+  bad "the list form has no tag of its own: $out"
 fi
 
 # --- a DECLARED read through either form must stay green -------------------
 # The forms must not turn every anchored read into a red; over-reporting costs
 # the dispatcher exactly what it exists to save.
-rm -f "$FX_FORMS/api/test/barkpark/listed_test.exs"
-cat >"$FX_FORMS/api/test/barkpark/forms_ok_test.exs" <<'EX'
+rm -f "$FX_FORMS/api/test/barkpark/listed_test.exs" || exit 1
+cat >"$FX_FORMS/api/test/barkpark/forms_ok_test.exs" <<'EX' || exit 1
   @repo_root Path.expand("../../..", __DIR__)
   def a, do: @repo_root |> Path.join("internal/taskboard/tokens_gen.go")
   def b, do: Path.join([@repo_root, "internal/taskboard/components.go"])
@@ -420,30 +422,30 @@ out="$(ELIXIR_PATH_ESCAPE_ROOT="$FX_FORMS" "$SCRIPT" 2>&1)" && rc=0 || rc=$?
 if [ "$rc" -eq 0 ]; then
   ok "DECLARED reads through the pipe and list forms stay green"
 else
-  no "a declared pipe/list read redded — the new arms over-report: $out"
+  bad "a declared pipe/list read redded — the new arms over-report: $out"
 fi
 
 # --- the arms are LOAD-BEARING --------------------------------------------
 # A case that only ever watches the arm succeed has agreed with it, not tested
 # it. Delete the two new arms from a COPY and the pipe fixture must green again
 # — that green IS the proof the arm is what caught it.
-rm -f "$FX_FORMS/api/test/barkpark/forms_ok_test.exs"
-cat >"$FX_FORMS/api/test/barkpark/piped_test.exs" <<'EX'
+rm -f "$FX_FORMS/api/test/barkpark/forms_ok_test.exs" || exit 1
+cat >"$FX_FORMS/api/test/barkpark/piped_test.exs" <<'EX' || exit 1
   @repo_root Path.expand("../../..", __DIR__)
   def r, do: @repo_root |> Path.join("nowhere/piped.json") |> File.read!()
 EX
 MUT_FORMS="$TMPROOT/mutant-no-join-forms.sh"
-sed 's|for form in root rootpipe rootlist; do|for form in root; do|' "$SCRIPT" >"$MUT_FORMS"
-if ! cmp -s "$MUT_FORMS" "$SCRIPT"; then
+sed 's|for form in root rootpipe rootlist; do|for form in root; do|' "$SCRIPT" >"$MUT_FORMS" || exit 1
+if differs "$MUT_FORMS" "$SCRIPT"; then
   ok "the join-form mutation applied (the form loop really changed)"
 else
-  no "the join-form mutation did NOT apply — this case would prove nothing"
+  bad "the join-form mutation did NOT apply — this case would prove nothing"
 fi
 out="$(ELIXIR_PATH_ESCAPE_ROOT="$FX_FORMS" bash "$MUT_FORMS" 2>&1)" && rc=0 || rc=$?
 if [ "$rc" -eq 0 ]; then
   ok "without the rootpipe/rootlist arms the same read greens — the arms are load-bearing"
 else
-  no "the pipe fixture redded even with the arms deleted — case 3c proves nothing: $out"
+  bad "the pipe fixture redded even with the arms deleted — case 3c proves nothing: $out"
 fi
 echo
 
@@ -457,10 +459,10 @@ echo
 # 3b; the point here is the ANCHOR capture itself, not a new join shape.
 echo "case 3d: SHAPE 1 — an interpolated anchor literal is seen, tagged test-rootinterp"
 FX_INTERP="$TMPROOT/interpanchor"
-make_fixture "$FX_INTERP"
-mkdir -p "$FX_INTERP/nowhere"
-: >"$FX_INTERP/nowhere/interp.json"
-cat >"$FX_INTERP/api/test/barkpark/interp_test.exs" <<'EX'
+make_fixture "$FX_INTERP" || exit 1
+mkdir -p "$FX_INTERP/nowhere" || exit 1
+: >"$FX_INTERP/nowhere/interp.json" || exit 1
+cat >"$FX_INTERP/api/test/barkpark/interp_test.exs" <<'EX' || exit 1
   @repo_root Path.expand("../../..#{""}", __DIR__)
   @bad Path.join(@repo_root, "nowhere/interp.json")
 EX
@@ -468,27 +470,27 @@ out="$(ELIXIR_PATH_ESCAPE_ROOT="$FX_INTERP" "$SCRIPT" 2>&1)" && rc=0 || rc=$?
 if [ "$rc" -ne 0 ]; then
   ok "exit $rc (non-zero) on an interpolated-anchor uncovered read"
 else
-  no "PASSED with an interpolated-anchor uncovered read — shape 1 is blind: $out"
+  bad "PASSED with an interpolated-anchor uncovered read — shape 1 is blind: $out"
 fi
 if has "$out" "UNCOVERED repo-root read: nowhere/interp.json"; then
   ok "names the path the interpolated anchor resolved to"
 else
-  no "did not name the interpolated-anchor path: $out"
+  bad "did not name the interpolated-anchor path: $out"
 fi
 if has "$out" "read from: api/test/barkpark/interp_test.exs"; then
   ok "attributes the interpolated-anchor read to its file"
 else
-  no "did not attribute the interpolated-anchor read: $out"
+  bad "did not attribute the interpolated-anchor read: $out"
 fi
 if has "$out" "idiom test-rootinterp: "; then
   ok "reports test-rootinterp as its own idiom, not folded into test-root"
 else
-  no "the interpolated anchor has no tag of its own — a fused count cannot see it die: $out"
+  bad "the interpolated anchor has no tag of its own — a fused count cannot see it die: $out"
 fi
 # a DECLARED read through an interpolated anchor must stay green — the door
 # must not turn every interpolated anchor into a red.
-rm -f "$FX_INTERP/api/test/barkpark/interp_test.exs"
-cat >"$FX_INTERP/api/test/barkpark/interp_ok_test.exs" <<'EX'
+rm -f "$FX_INTERP/api/test/barkpark/interp_test.exs" || exit 1
+cat >"$FX_INTERP/api/test/barkpark/interp_ok_test.exs" <<'EX' || exit 1
   @repo_root Path.expand("../../..#{""}", __DIR__)
   @good Path.join(@repo_root, "internal/taskboard/tokens_gen.go")
 EX
@@ -496,19 +498,19 @@ out="$(ELIXIR_PATH_ESCAPE_ROOT="$FX_INTERP" "$SCRIPT" 2>&1)" && rc=0 || rc=$?
 if [ "$rc" -eq 0 ]; then
   ok "a DECLARED read through an interpolated anchor stays green"
 else
-  no "a declared interpolated-anchor read redded — the door over-reports: $out"
+  bad "a declared interpolated-anchor read redded — the door over-reports: $out"
 fi
 # the fix is LOAD-BEARING: reverting the anchor literal back to its pre-fix
 # `[./]+` (pure dots-and-slashes, no splice tolerance) must make the very same
 # uncovered fixture green again — that green IS the proof the widened regex
 # is what caught it, not a fixture quirk.
-rm -f "$FX_INTERP/api/test/barkpark/interp_ok_test.exs"
-cat >"$FX_INTERP/api/test/barkpark/interp_test.exs" <<'EX'
+rm -f "$FX_INTERP/api/test/barkpark/interp_ok_test.exs" || exit 1
+cat >"$FX_INTERP/api/test/barkpark/interp_test.exs" <<'EX' || exit 1
   @repo_root Path.expand("../../..#{""}", __DIR__)
   @bad Path.join(@repo_root, "nowhere/interp.json")
 EX
 MUT_INTERP="$TMPROOT/mutant-no-interp-anchor.sh"
-python3 - "$SCRIPT" "$MUT_INTERP" <<'PY'
+python3 - "$SCRIPT" "$MUT_INTERP" <<'PY' || exit 1
 import sys
 src, dst = sys.argv[1], sys.argv[2]
 text = open(src).read()
@@ -517,16 +519,16 @@ new = r'"[./]+"'
 assert text.count(old) == 1, "anchor regex literal not found exactly once — mutation would prove nothing"
 open(dst, "w").write(text.replace(old, new, 1))
 PY
-if ! cmp -s "$MUT_INTERP" "$SCRIPT"; then
+if differs "$MUT_INTERP" "$SCRIPT"; then
   ok "the interpolated-anchor mutation applied (the anchor regex really changed)"
 else
-  no "the interpolated-anchor mutation did NOT apply — this case would prove nothing"
+  bad "the interpolated-anchor mutation did NOT apply — this case would prove nothing"
 fi
 out="$(ELIXIR_PATH_ESCAPE_ROOT="$FX_INTERP" bash "$MUT_INTERP" 2>&1)" && rc=0 || rc=$?
 if [ "$rc" -eq 0 ]; then
   ok "without interpolation tolerance the same read greens — shape 1's fix is load-bearing"
 else
-  no "the interpolated-anchor fixture redded even with the widened regex reverted — case 3d proves nothing: $out"
+  bad "the interpolated-anchor fixture redded even with the widened regex reverted — case 3d proves nothing: $out"
 fi
 echo
 
@@ -536,11 +538,11 @@ echo
 # look for the anchor BEFORE the comma) ever see it.
 echo "case 3e: SHAPE 4 — Path.expand/absname(\"lit\", @anchor) is seen, tagged test-rootbase"
 FX_BASE="$TMPROOT/rootbase"
-make_fixture "$FX_BASE"
-mkdir -p "$FX_BASE/nowhere"
-: >"$FX_BASE/nowhere/based.json"
-: >"$FX_BASE/nowhere/absbased.json"
-cat >"$FX_BASE/api/test/barkpark/based_test.exs" <<'EX'
+make_fixture "$FX_BASE" || exit 1
+mkdir -p "$FX_BASE/nowhere" || exit 1
+: >"$FX_BASE/nowhere/based.json" || exit 1
+: >"$FX_BASE/nowhere/absbased.json" || exit 1
+cat >"$FX_BASE/api/test/barkpark/based_test.exs" <<'EX' || exit 1
   @repo_root Path.expand("../../..", __DIR__)
   @bad Path.expand("nowhere/based.json", @repo_root)
 EX
@@ -548,26 +550,26 @@ out="$(ELIXIR_PATH_ESCAPE_ROOT="$FX_BASE" "$SCRIPT" 2>&1)" && rc=0 || rc=$?
 if [ "$rc" -ne 0 ]; then
   ok "exit $rc (non-zero) on a Path.expand(lit, @anchor) uncovered read"
 else
-  no "PASSED with a Path.expand(lit, @anchor) uncovered read — shape 4 is blind: $out"
+  bad "PASSED with a Path.expand(lit, @anchor) uncovered read — shape 4 is blind: $out"
 fi
 if has "$out" "UNCOVERED repo-root read: nowhere/based.json"; then
   ok "names the path Path.expand(lit, @anchor) resolved to"
 else
-  no "did not name the Path.expand(lit, @anchor) path: $out"
+  bad "did not name the Path.expand(lit, @anchor) path: $out"
 fi
 if has "$out" "read from: api/test/barkpark/based_test.exs"; then
   ok "attributes the Path.expand(lit, @anchor) read to its file"
 else
-  no "did not attribute the Path.expand(lit, @anchor) read: $out"
+  bad "did not attribute the Path.expand(lit, @anchor) read: $out"
 fi
 if has "$out" "idiom test-rootbase: "; then
   ok "reports test-rootbase as its own idiom"
 else
-  no "Path.expand(lit, @anchor) has no tag of its own: $out"
+  bad "Path.expand(lit, @anchor) has no tag of its own: $out"
 fi
 # the Path.absname sibling form must be seen too, not just Path.expand
-rm -f "$FX_BASE/api/test/barkpark/based_test.exs"
-cat >"$FX_BASE/api/test/barkpark/absbased_test.exs" <<'EX'
+rm -f "$FX_BASE/api/test/barkpark/based_test.exs" || exit 1
+cat >"$FX_BASE/api/test/barkpark/absbased_test.exs" <<'EX' || exit 1
   @repo_root Path.expand("../../..", __DIR__)
   @bad Path.absname("nowhere/absbased.json", @repo_root)
 EX
@@ -575,11 +577,11 @@ out="$(ELIXIR_PATH_ESCAPE_ROOT="$FX_BASE" "$SCRIPT" 2>&1)" && rc=0 || rc=$?
 if [ "$rc" -ne 0 ] && has "$out" "UNCOVERED repo-root read: nowhere/absbased.json"; then
   ok "the Path.absname(lit, @anchor) sibling form is seen too"
 else
-  no "Path.absname(lit, @anchor) is invisible to the rootbase door: $out"
+  bad "Path.absname(lit, @anchor) is invisible to the rootbase door: $out"
 fi
 # a DECLARED read through this form must stay green
-rm -f "$FX_BASE/api/test/barkpark/absbased_test.exs"
-cat >"$FX_BASE/api/test/barkpark/based_ok_test.exs" <<'EX'
+rm -f "$FX_BASE/api/test/barkpark/absbased_test.exs" || exit 1
+cat >"$FX_BASE/api/test/barkpark/based_ok_test.exs" <<'EX' || exit 1
   @repo_root Path.expand("../../..", __DIR__)
   @good Path.expand("internal/taskboard/tokens_gen.go", @repo_root)
 EX
@@ -587,17 +589,17 @@ out="$(ELIXIR_PATH_ESCAPE_ROOT="$FX_BASE" "$SCRIPT" 2>&1)" && rc=0 || rc=$?
 if [ "$rc" -eq 0 ]; then
   ok "a DECLARED read through Path.expand(lit, @anchor) stays green"
 else
-  no "a declared Path.expand(lit, @anchor) read redded — the door over-reports: $out"
+  bad "a declared Path.expand(lit, @anchor) read redded — the door over-reports: $out"
 fi
 # the door is LOAD-BEARING: disabling its grep must make the uncovered
 # fixture green again.
-rm -f "$FX_BASE/api/test/barkpark/based_ok_test.exs"
-cat >"$FX_BASE/api/test/barkpark/based_test.exs" <<'EX'
+rm -f "$FX_BASE/api/test/barkpark/based_ok_test.exs" || exit 1
+cat >"$FX_BASE/api/test/barkpark/based_test.exs" <<'EX' || exit 1
   @repo_root Path.expand("../../..", __DIR__)
   @bad Path.expand("nowhere/based.json", @repo_root)
 EX
 MUT_BASE="$TMPROOT/mutant-no-rootbase.sh"
-python3 - "$SCRIPT" "$MUT_BASE" <<'PY'
+python3 - "$SCRIPT" "$MUT_BASE" <<'PY' || exit 1
 import sys
 src, dst = sys.argv[1], sys.argv[2]
 lines = open(src).read().splitlines(keepends=True)
@@ -611,16 +613,16 @@ indent = lines[target][:len(lines[target]) - len(lines[target].lstrip())]
 lines[target] = indent + 'based=""\n'
 open(dst, "w").writelines(lines)
 PY
-if ! cmp -s "$MUT_BASE" "$SCRIPT"; then
+if differs "$MUT_BASE" "$SCRIPT"; then
   ok "the rootbase mutation applied (the Path.expand/absname grep really changed)"
 else
-  no "the rootbase mutation did NOT apply — this case would prove nothing"
+  bad "the rootbase mutation did NOT apply — this case would prove nothing"
 fi
 out="$(ELIXIR_PATH_ESCAPE_ROOT="$FX_BASE" bash "$MUT_BASE" 2>&1)" && rc=0 || rc=$?
 if [ "$rc" -eq 0 ]; then
   ok "without the rootbase grep the same read greens — shape 4's door is load-bearing"
 else
-  no "the based fixture redded even with the grep disabled — case 3e proves nothing: $out"
+  bad "the based fixture redded even with the grep disabled — case 3e proves nothing: $out"
 fi
 echo
 
@@ -635,10 +637,10 @@ echo
 # unconditionally) without being wrongly resolved to a new read.
 echo "case 3f: SHAPE 6 — a multi-line Path.join( is seen, tagged test-rootmulti"
 FX_MULTI="$TMPROOT/multiline"
-make_fixture "$FX_MULTI"
-mkdir -p "$FX_MULTI/nowhere"
-: >"$FX_MULTI/nowhere/multiline.json"
-cat >"$FX_MULTI/api/test/barkpark/multiline_test.exs" <<'EX'
+make_fixture "$FX_MULTI" || exit 1
+mkdir -p "$FX_MULTI/nowhere" || exit 1
+: >"$FX_MULTI/nowhere/multiline.json" || exit 1
+cat >"$FX_MULTI/api/test/barkpark/multiline_test.exs" <<'EX' || exit 1
   @repo_root Path.expand("../../..", __DIR__)
   def r do
     Path.join(
@@ -651,26 +653,26 @@ out="$(ELIXIR_PATH_ESCAPE_ROOT="$FX_MULTI" "$SCRIPT" 2>&1)" && rc=0 || rc=$?
 if [ "$rc" -ne 0 ]; then
   ok "exit $rc (non-zero) on a multi-line-join uncovered read"
 else
-  no "PASSED with a multi-line-join uncovered read — shape 6 is blind: $out"
+  bad "PASSED with a multi-line-join uncovered read — shape 6 is blind: $out"
 fi
 if has "$out" "UNCOVERED repo-root read: nowhere/multiline.json"; then
   ok "names the path the multi-line join resolved to"
 else
-  no "did not name the multi-line-join path: $out"
+  bad "did not name the multi-line-join path: $out"
 fi
 if has "$out" "read from: api/test/barkpark/multiline_test.exs"; then
   ok "attributes the multi-line-join read to its file"
 else
-  no "did not attribute the multi-line-join read: $out"
+  bad "did not attribute the multi-line-join read: $out"
 fi
 if has "$out" "idiom test-rootmulti: "; then
   ok "reports test-rootmulti as its own idiom"
 else
-  no "the multi-line join has no tag of its own: $out"
+  bad "the multi-line join has no tag of its own: $out"
 fi
 # a DECLARED read through the multi-line form must stay green
-rm -f "$FX_MULTI/api/test/barkpark/multiline_test.exs"
-cat >"$FX_MULTI/api/test/barkpark/multiline_ok_test.exs" <<'EX'
+rm -f "$FX_MULTI/api/test/barkpark/multiline_test.exs" || exit 1
+cat >"$FX_MULTI/api/test/barkpark/multiline_ok_test.exs" <<'EX' || exit 1
   @repo_root Path.expand("../../..", __DIR__)
   def r do
     Path.join(
@@ -683,9 +685,9 @@ out="$(ELIXIR_PATH_ESCAPE_ROOT="$FX_MULTI" "$SCRIPT" 2>&1)" && rc=0 || rc=$?
 if [ "$rc" -eq 0 ]; then
   ok "a DECLARED read through the multi-line form stays green"
 else
-  no "a declared multi-line-join read redded — the door over-reports: $out"
+  bad "a declared multi-line-join read redded — the door over-reports: $out"
 fi
-rm -f "$FX_MULTI/api/test/barkpark/multiline_ok_test.exs"
+rm -f "$FX_MULTI/api/test/barkpark/multiline_ok_test.exs" || exit 1
 
 # sanity against the REAL tree: the two live sites the task names really do
 # carry the bare `Path.join(` opener this door scans for, and contribute no
@@ -696,7 +698,7 @@ for site in api/lib/barkpark/plugins/tickets/attachments.ex \
   if grep -qE '^[[:space:]]*Path\.join\([[:space:]]*$' "$REAL_ROOT/$site"; then
     ok "the live multi-line opener in $site matches what shape 6 scans for"
   else
-    no "the live multi-line opener in $site no longer matches — the task's claim is stale"
+    bad "the live multi-line opener in $site no longer matches — the task's claim is stale"
   fi
 done
 # `--list-escapes` rows are `<path><TAB><source-file><TAB><idiom>`; the source
@@ -706,7 +708,7 @@ real_census_sources="$("$SCRIPT" --list-escapes | cut -f2 | sort -u)"
 for site in api/lib/barkpark/plugins/tickets/attachments.ex \
   api/lib/barkpark/plugins/onixedit/export/validator.ex; do
   if has_line "$real_census_sources" "$site"; then
-    no "$site unexpectedly contributes a census row via shape 6"
+    bad "$site unexpectedly contributes a census row via shape 6"
   else
     ok "$site is seen by the opener scan but resolves to no new read (anchors on System.tmp_dir!(), not tracked)"
   fi
@@ -714,7 +716,7 @@ done
 
 # the door is LOAD-BEARING: disabling the opener scan must make the synthetic
 # fixture green again.
-cat >"$FX_MULTI/api/test/barkpark/multiline_test.exs" <<'EX'
+cat >"$FX_MULTI/api/test/barkpark/multiline_test.exs" <<'EX' || exit 1
   @repo_root Path.expand("../../..", __DIR__)
   def r do
     Path.join(
@@ -724,7 +726,7 @@ cat >"$FX_MULTI/api/test/barkpark/multiline_test.exs" <<'EX'
   end
 EX
 MUT_MULTI="$TMPROOT/mutant-no-multiline.sh"
-python3 - "$SCRIPT" "$MUT_MULTI" <<'PY'
+python3 - "$SCRIPT" "$MUT_MULTI" <<'PY' || exit 1
 import sys
 src, dst = sys.argv[1], sys.argv[2]
 lines = open(src).read().splitlines(keepends=True)
@@ -743,16 +745,16 @@ indent = lines[target][:len(lines[target]) - len(lines[target].lstrip())]
 lines[target] = indent + "xargs -0 grep -EonH 'ZZZ_OPENER_SCAN_DISABLED_BY_HARNESS' 2>/dev/null |\n"
 open(dst, "w").writelines(lines)
 PY
-if ! cmp -s "$MUT_MULTI" "$SCRIPT"; then
+if differs "$MUT_MULTI" "$SCRIPT"; then
   ok "the multi-line-join mutation applied (the opener scan really changed)"
 else
-  no "the multi-line-join mutation did NOT apply — this case would prove nothing"
+  bad "the multi-line-join mutation did NOT apply — this case would prove nothing"
 fi
 out="$(ELIXIR_PATH_ESCAPE_ROOT="$FX_MULTI" bash "$MUT_MULTI" 2>&1)" && rc=0 || rc=$?
 if [ "$rc" -eq 0 ]; then
   ok "without the opener scan the same read greens — shape 6's door is load-bearing"
 else
-  no "the multi-line fixture redded even with the opener scan disabled — case 3f proves nothing: $out"
+  bad "the multi-line fixture redded even with the opener scan disabled — case 3f proves nothing: $out"
 fi
 echo
 
@@ -766,10 +768,10 @@ echo
 # named, and the truncated prefix is NOT.
 echo "case 3g: SHAPE 3 — a concatenated literal is seen, tagged test-rootconcat"
 FX_CONCAT="$TMPROOT/concat"
-make_fixture "$FX_CONCAT"
-mkdir -p "$FX_CONCAT/nowhere"
-: >"$FX_CONCAT/nowhere/concat.json"
-cat >"$FX_CONCAT/api/test/barkpark/concat_test.exs" <<'EX'
+make_fixture "$FX_CONCAT" || exit 1
+mkdir -p "$FX_CONCAT/nowhere" || exit 1
+: >"$FX_CONCAT/nowhere/concat.json" || exit 1
+cat >"$FX_CONCAT/api/test/barkpark/concat_test.exs" <<'EX' || exit 1
   @repo_root Path.expand("../../..", __DIR__)
   @bad Path.join(@repo_root, "nowhere" <> "/concat.json")
 EX
@@ -777,34 +779,34 @@ out="$(ELIXIR_PATH_ESCAPE_ROOT="$FX_CONCAT" "$SCRIPT" 2>&1)" && rc=0 || rc=$?
 if [ "$rc" -ne 0 ]; then
   ok "exit $rc (non-zero) on a concatenated-literal uncovered read"
 else
-  no "PASSED with a concatenated-literal uncovered read — shape 3 is blind: $out"
+  bad "PASSED with a concatenated-literal uncovered read — shape 3 is blind: $out"
 fi
 if has "$out" "UNCOVERED repo-root read: nowhere/concat.json"; then
   ok "names the path the whole <> chain resolved to"
 else
-  no "did not name the concatenated path: $out"
+  bad "did not name the concatenated path: $out"
 fi
 if has "$out" "read from: api/test/barkpark/concat_test.exs"; then
   ok "attributes the concatenated read to its file"
 else
-  no "did not attribute the concatenated read: $out"
+  bad "did not attribute the concatenated read: $out"
 fi
 if has "$out" "idiom test-rootconcat: "; then
   ok "reports test-rootconcat as its own idiom"
 else
-  no "the concatenated literal has no tag of its own: $out"
+  bad "the concatenated literal has no tag of its own: $out"
 fi
 # THE SUPPRESSION HALF: the `-root` door must NOT also report the truncated
 # prefix. Two rows for one read, one of them wrong, is the false RED this door
 # exists to remove — not a smaller version of the blindness.
 if has "$out" "UNCOVERED repo-root read: nowhere$"; then
-  no "the -root door ALSO reported the truncated prefix 'nowhere' — a false red: $out"
+  bad "the -root door ALSO reported the truncated prefix 'nowhere' — a false red: $out"
 else
   ok "the truncated prefix 'nowhere' is suppressed on -root, so the site reds ONCE"
 fi
 # the door is LOAD-BEARING: disabling the `<>` grep must green the same read.
 MUT_CONCAT="$TMPROOT/mutant-no-concat.sh"
-python3 - "$SCRIPT" "$MUT_CONCAT" <<'PY'
+python3 - "$SCRIPT" "$MUT_CONCAT" <<'PY' || exit 1
 import sys
 src, dst = sys.argv[1], sys.argv[2]
 lines = open(src).read().splitlines(keepends=True)
@@ -818,10 +820,10 @@ indent = lines[target][:len(lines[target]) - len(lines[target].lstrip())]
 lines[target] = indent + 'concats=""\n'
 open(dst, "w").writelines(lines)
 PY
-if ! cmp -s "$MUT_CONCAT" "$SCRIPT"; then
+if differs "$MUT_CONCAT" "$SCRIPT"; then
   ok "the concat mutation applied (the <> grep really changed)"
 else
-  no "the concat mutation did NOT apply — this case would prove nothing"
+  bad "the concat mutation did NOT apply — this case would prove nothing"
 fi
 out="$(ELIXIR_PATH_ESCAPE_ROOT="$FX_CONCAT" bash "$MUT_CONCAT" 2>&1)" && rc=0 || rc=$?
 # NOT "the mutant greens": without this door the site still reds — on the
@@ -829,14 +831,14 @@ out="$(ELIXIR_PATH_ESCAPE_ROOT="$FX_CONCAT" bash "$MUT_CONCAT" 2>&1)" && rc=0 ||
 # false red the suppression removes. The load-bearing proof is that the REAL
 # path stops being reported and the wrong one comes back.
 if has "$out" "UNCOVERED repo-root read: nowhere/concat.json"; then
-  no "the deep path was still reported with the <> grep disabled — case 3g proves nothing: $out"
+  bad "the deep path was still reported with the <> grep disabled — case 3g proves nothing: $out"
 else
   ok "without the <> grep the real path nowhere/concat.json is not reported — shape 3's door is load-bearing"
 fi
 if has "$out" "UNCOVERED repo-root read: nowhere$"; then
   ok "…and the truncated prefix comes back, which is the pre-fix false red this door removes"
 else
-  no "the mutant reported neither path — the fixture is not exercising the -root door at all: $out"
+  bad "the mutant reported neither path — the fixture is not exercising the -root door at all: $out"
 fi
 echo
 
@@ -847,12 +849,12 @@ echo
 # as the quoted form and a fused tag could not see one base die.
 echo "case 3h: SHAPE 5 — sigil literals are seen, tagged test-sigildir/test-sigilcwd"
 FX_SIGIL="$TMPROOT/sigil"
-make_fixture "$FX_SIGIL"
-mkdir -p "$FX_SIGIL/nowhere"
-: >"$FX_SIGIL/nowhere/sigil.json"
-: >"$FX_SIGIL/nowhere/sigil2.json"
-: >"$FX_SIGIL/nowhere/sigil3.json"
-cat >"$FX_SIGIL/api/test/barkpark/sigil_test.exs" <<'EX'
+make_fixture "$FX_SIGIL" || exit 1
+mkdir -p "$FX_SIGIL/nowhere" || exit 1
+: >"$FX_SIGIL/nowhere/sigil.json" || exit 1
+: >"$FX_SIGIL/nowhere/sigil2.json" || exit 1
+: >"$FX_SIGIL/nowhere/sigil3.json" || exit 1
+cat >"$FX_SIGIL/api/test/barkpark/sigil_test.exs" <<'EX' || exit 1
   @a Path.expand(~s(../../../nowhere/sigil.json), __DIR__)
   @b Path.expand(~S{../../../nowhere/sigil2.json}, __DIR__)
   @c Path.expand(~c[../../../nowhere/sigil3.json], __DIR__)
@@ -861,25 +863,25 @@ out="$(ELIXIR_PATH_ESCAPE_ROOT="$FX_SIGIL" "$SCRIPT" 2>&1)" && rc=0 || rc=$?
 if [ "$rc" -ne 0 ]; then
   ok "exit $rc (non-zero) on a sigil-literal uncovered read"
 else
-  no "PASSED with a sigil-literal uncovered read — shape 5 is blind: $out"
+  bad "PASSED with a sigil-literal uncovered read — shape 5 is blind: $out"
 fi
 for want in nowhere/sigil.json nowhere/sigil2.json nowhere/sigil3.json; do
   if has "$out" "UNCOVERED repo-root read: $want"; then
     ok "names the sigil read $want"
   else
-    no "did not name the sigil read $want: $out"
+    bad "did not name the sigil read $want: $out"
   fi
 done
 for tag in test-sigildir test-sigilcwd; do
   if has "$out" "idiom $tag: "; then
     ok "reports $tag as its own idiom"
   else
-    no "the sigil form has no $tag tag — a fused count cannot see one base die: $out"
+    bad "the sigil form has no $tag tag — a fused count cannot see one base die: $out"
   fi
 done
 # the door is LOAD-BEARING: dropping the sigil alternation must green it.
 MUT_SIGIL="$TMPROOT/mutant-no-sigil.sh"
-python3 - "$SCRIPT" "$MUT_SIGIL" <<'PY'
+python3 - "$SCRIPT" "$MUT_SIGIL" <<'PY' || exit 1
 import sys
 src, dst = sys.argv[1], sys.argv[2]
 lines = open(src).read().splitlines(keepends=True)
@@ -896,16 +898,16 @@ indent = lines[target][:len(lines[target]) - len(lines[target].lstrip())]
 lines[target] = indent + 'xargs -0 grep -EoH \'"\\.\\./[^"]*"\' 2>/dev/null |\n'
 open(dst, "w").writelines(lines)
 PY
-if ! cmp -s "$MUT_SIGIL" "$SCRIPT"; then
+if differs "$MUT_SIGIL" "$SCRIPT"; then
   ok "the sigil mutation applied (the literal grep really lost its sigil arms)"
 else
-  no "the sigil mutation did NOT apply — this case would prove nothing"
+  bad "the sigil mutation did NOT apply — this case would prove nothing"
 fi
 out="$(ELIXIR_PATH_ESCAPE_ROOT="$FX_SIGIL" bash "$MUT_SIGIL" 2>&1)" && rc=0 || rc=$?
 if [ "$rc" -eq 0 ]; then
   ok "without the sigil arms the same reads green — shape 5's door is load-bearing"
 else
-  no "the sigil fixture redded even with the sigil arms removed — case 3h proves nothing: $out"
+  bad "the sigil fixture redded even with the sigil arms removed — case 3h proves nothing: $out"
 fi
 echo
 
@@ -919,10 +921,10 @@ echo
 # real sites are SEEN without being wrongly resolved to a new read.
 echo "case 3i: SHAPE 2 — System.cmd(…, cd: anchor) is seen, tagged test-rootexec"
 FX_EXEC="$TMPROOT/execcwd"
-make_fixture "$FX_EXEC"
-mkdir -p "$FX_EXEC/nowhere"
-: >"$FX_EXEC/nowhere/exec.json"
-cat >"$FX_EXEC/api/test/barkpark/exec_test.exs" <<'EX'
+make_fixture "$FX_EXEC" || exit 1
+mkdir -p "$FX_EXEC/nowhere" || exit 1
+: >"$FX_EXEC/nowhere/exec.json" || exit 1
+cat >"$FX_EXEC/api/test/barkpark/exec_test.exs" <<'EX' || exit 1
   @repo_root Path.expand("../../..", __DIR__)
   def r do
     System.cmd("cat", ["nowhere/exec.json"], cd: @repo_root)
@@ -932,34 +934,34 @@ out="$(ELIXIR_PATH_ESCAPE_ROOT="$FX_EXEC" "$SCRIPT" 2>&1)" && rc=0 || rc=$?
 if [ "$rc" -ne 0 ]; then
   ok "exit $rc (non-zero) on an execution-cwd uncovered read"
 else
-  no "PASSED with an execution-cwd uncovered read — shape 2 is blind: $out"
+  bad "PASSED with an execution-cwd uncovered read — shape 2 is blind: $out"
 fi
 if has "$out" "UNCOVERED repo-root read: nowhere/exec.json"; then
   ok "names the path the child process would have read"
 else
-  no "did not name the execution-cwd path: $out"
+  bad "did not name the execution-cwd path: $out"
 fi
 if has "$out" "read from: api/test/barkpark/exec_test.exs"; then
   ok "attributes the execution-cwd read to its file"
 else
-  no "did not attribute the execution-cwd read: $out"
+  bad "did not attribute the execution-cwd read: $out"
 fi
 if has "$out" "idiom test-rootexec: "; then
   ok "reports test-rootexec as its own idiom"
 else
-  no "the execution-cwd class has no tag of its own: $out"
+  bad "the execution-cwd class has no tag of its own: $out"
 fi
 # the non-path arguments must NOT become reads: `"cat"` resolves to nothing on
 # disk, which is what the existence filter is for. A door that reported it
 # would red every System.cmd in the tree.
 if has "$out" "UNCOVERED repo-root read: cat"; then
-  no "the binary name 'cat' was reported as a repo-root read — the existence filter is not holding: $out"
+  bad "the binary name 'cat' was reported as a repo-root read — the existence filter is not holding: $out"
 else
   ok "the non-path argument 'cat' is not reported — the existence filter holds"
 fi
 # a DECLARED read through the execution-cwd form must stay green
-rm -f "$FX_EXEC/api/test/barkpark/exec_test.exs"
-cat >"$FX_EXEC/api/test/barkpark/exec_ok_test.exs" <<'EX'
+rm -f "$FX_EXEC/api/test/barkpark/exec_test.exs" || exit 1
+cat >"$FX_EXEC/api/test/barkpark/exec_ok_test.exs" <<'EX' || exit 1
   @repo_root Path.expand("../../..", __DIR__)
   def r do
     System.cmd("cat", ["internal/taskboard/tokens_gen.go"], cd: @repo_root)
@@ -969,9 +971,9 @@ out="$(ELIXIR_PATH_ESCAPE_ROOT="$FX_EXEC" "$SCRIPT" 2>&1)" && rc=0 || rc=$?
 if [ "$rc" -eq 0 ]; then
   ok "a DECLARED read through the execution-cwd form stays green"
 else
-  no "a declared execution-cwd read redded — the door over-reports: $out"
+  bad "a declared execution-cwd read redded — the door over-reports: $out"
 fi
-rm -f "$FX_EXEC/api/test/barkpark/exec_ok_test.exs"
+rm -f "$FX_EXEC/api/test/barkpark/exec_ok_test.exs" || exit 1
 # sanity against the REAL tree: the live `cd:` sites the task names are seen by
 # this door's opener scan and contribute no census row (their command and args
 # are variables, not literals).
@@ -980,25 +982,28 @@ for site in api/test/barkpark/pds_door_census_test.exs \
   if grep -qE 'cd:[[:space:]]*(@?[a-zA-Z_][a-zA-Z0-9_.]*)' "$REAL_ROOT/$site"; then
     ok "the live execution-cwd site in $site still matches what shape 2 scans for"
   else
-    no "the live execution-cwd site in $site no longer matches — the task's claim is stale"
+    bad "the live execution-cwd site in $site no longer matches — the task's claim is stale"
   fi
 done
-if has_line "$("$SCRIPT" --list-escapes | cut -f3 | sort -u)" "test-rootexec"; then
-  no "the real tree unexpectedly resolves an execution-cwd read — declare it or explain it here"
+le_rc=0; le_out=$("$SCRIPT" --list-escapes) || le_rc=$?
+if [ "$le_rc" != 0 ]; then
+  bad "--list-escapes on the real tree exited $le_rc, want 0 — no verdict on its cd: sites"
+elif has_line "$(cut -f3 <<<"$le_out" | sort -u)" "test-rootexec"; then
+  bad "the real tree unexpectedly resolves an execution-cwd read — declare it or explain it here"
 else
   ok "the real tree's cd: sites are seen but resolve to no new read (args are variables, not literals)"
 fi
 # the door is LOAD-BEARING: dropping the System.cmd arm of the opener grep
 # must green the synthetic fixture. That arm is SHARED with shape 6, so the
 # mutation removes only the alternation branch, never the whole grep.
-cat >"$FX_EXEC/api/test/barkpark/exec_test.exs" <<'EX'
+cat >"$FX_EXEC/api/test/barkpark/exec_test.exs" <<'EX' || exit 1
   @repo_root Path.expand("../../..", __DIR__)
   def r do
     System.cmd("cat", ["nowhere/exec.json"], cd: @repo_root)
   end
 EX
 MUT_EXEC="$TMPROOT/mutant-no-exec.sh"
-python3 - "$SCRIPT" "$MUT_EXEC" <<'PY'
+python3 - "$SCRIPT" "$MUT_EXEC" <<'PY' || exit 1
 import sys
 src, dst = sys.argv[1], sys.argv[2]
 text = open(src).read()
@@ -1006,16 +1011,16 @@ old = "|System\\.(cmd|shell)\\("
 assert text.count(old) == 1, "the shape-2 opener arm was not found exactly once — mutation would prove nothing"
 open(dst, "w").write(text.replace(old, "", 1))
 PY
-if ! cmp -s "$MUT_EXEC" "$SCRIPT"; then
+if differs "$MUT_EXEC" "$SCRIPT"; then
   ok "the execution-cwd mutation applied (the opener grep lost its System.cmd arm)"
 else
-  no "the execution-cwd mutation did NOT apply — this case would prove nothing"
+  bad "the execution-cwd mutation did NOT apply — this case would prove nothing"
 fi
 out="$(ELIXIR_PATH_ESCAPE_ROOT="$FX_EXEC" bash "$MUT_EXEC" 2>&1)" && rc=0 || rc=$?
 if [ "$rc" -eq 0 ]; then
   ok "without the System.cmd arm the same read greens — shape 2's door is load-bearing"
 else
-  no "the exec fixture redded even with the System.cmd arm removed — case 3i proves nothing: $out"
+  bad "the exec fixture redded even with the System.cmd arm removed — case 3i proves nothing: $out"
 fi
 echo
 
@@ -1030,11 +1035,11 @@ echo
 # resolved rather than merely ignored.
 echo "case 3j: SHAPE 7 — a chained anchor resolves to the real file, not the intermediate"
 FX_CHAIN="$TMPROOT/chain"
-make_fixture "$FX_CHAIN"
-mkdir -p "$FX_CHAIN/docs" "$FX_CHAIN/nowhere"
-: >"$FX_CHAIN/docs/api-v1.md"
-: >"$FX_CHAIN/nowhere/chain.json"
-cat >"$FX_CHAIN/api/test/barkpark/chain_ok_test.exs" <<'EX'
+make_fixture "$FX_CHAIN" || exit 1
+mkdir -p "$FX_CHAIN/docs" "$FX_CHAIN/nowhere" || exit 1
+: >"$FX_CHAIN/docs/api-v1.md" || exit 1
+: >"$FX_CHAIN/nowhere/chain.json" || exit 1
+cat >"$FX_CHAIN/api/test/barkpark/chain_ok_test.exs" <<'EX' || exit 1
   @repo_root Path.expand("../../..", __DIR__)
   @sub Path.join(@repo_root, "docs")
   @good Path.join(@sub, "api-v1.md")
@@ -1043,10 +1048,10 @@ out="$(ELIXIR_PATH_ESCAPE_ROOT="$FX_CHAIN" "$SCRIPT" 2>&1)" && rc=0 || rc=$?
 if [ "$rc" -eq 0 ]; then
   ok "a chained read landing on a DECLARED file stays green"
 else
-  no "a chained read on a declared file redded — the false RED shape 7 names is still live: $out"
+  bad "a chained read on a declared file redded — the false RED shape 7 names is still live: $out"
 fi
 if has "$out" "UNCOVERED repo-root read: docs"; then
-  no "still reports the intermediate 'docs' — the precision fault is not fixed: $out"
+  bad "still reports the intermediate 'docs' — the precision fault is not fixed: $out"
 else
   ok "does not report the intermediate directory as a read"
 fi
@@ -1054,12 +1059,12 @@ cens="$(ELIXIR_PATH_ESCAPE_ROOT="$FX_CHAIN" "$SCRIPT" --list-escapes)"
 if has "$cens" "^docs/api-v1\.md	api/test/barkpark/chain_ok_test\.exs	test-rootchain$"; then
   ok "the census carries docs/api-v1.md tagged test-rootchain — the chain really resolved"
 else
-  no "no test-rootchain census row — green here would mean 'ignored', not 'resolved': $cens"
+  bad "no test-rootchain census row — green here would mean 'ignored', not 'resolved': $cens"
 fi
 # and the RED direction: a chain landing on an UNDECLARED file must still red,
 # naming the deep path rather than the intermediate.
-rm -f "$FX_CHAIN/api/test/barkpark/chain_ok_test.exs"
-cat >"$FX_CHAIN/api/test/barkpark/chain_test.exs" <<'EX'
+rm -f "$FX_CHAIN/api/test/barkpark/chain_ok_test.exs" || exit 1
+cat >"$FX_CHAIN/api/test/barkpark/chain_test.exs" <<'EX' || exit 1
   @repo_root Path.expand("../../..", __DIR__)
   @sub Path.join(@repo_root, "nowhere")
   @bad Path.join(@sub, "chain.json")
@@ -1068,23 +1073,23 @@ out="$(ELIXIR_PATH_ESCAPE_ROOT="$FX_CHAIN" "$SCRIPT" 2>&1)" && rc=0 || rc=$?
 if [ "$rc" -ne 0 ]; then
   ok "exit $rc (non-zero) on a chained uncovered read"
 else
-  no "PASSED with a chained uncovered read — the suppression turned a red into silence: $out"
+  bad "PASSED with a chained uncovered read — the suppression turned a red into silence: $out"
 fi
 if has "$out" "UNCOVERED repo-root read: nowhere/chain.json"; then
   ok "names the file the chain resolved to, not the directory"
 else
-  no "did not name the chained path: $out"
+  bad "did not name the chained path: $out"
 fi
 if has "$out" "idiom test-rootchain: "; then
   ok "reports test-rootchain as its own idiom"
 else
-  no "the chained anchor has no tag of its own: $out"
+  bad "the chained anchor has no tag of its own: $out"
 fi
 # THE SUPPRESSION IS NARROW, and this is the half that keeps it from becoming a
 # laundered baseline: a binding with NOTHING chained off it is a real directory
 # read and must still red exactly as it does today.
-rm -f "$FX_CHAIN/api/test/barkpark/chain_test.exs"
-cat >"$FX_CHAIN/api/test/barkpark/unchained_test.exs" <<'EX'
+rm -f "$FX_CHAIN/api/test/barkpark/chain_test.exs" || exit 1
+cat >"$FX_CHAIN/api/test/barkpark/unchained_test.exs" <<'EX' || exit 1
   @repo_root Path.expand("../../..", __DIR__)
   @dir Path.join(@repo_root, "nowhere")
 EX
@@ -1092,18 +1097,18 @@ out="$(ELIXIR_PATH_ESCAPE_ROOT="$FX_CHAIN" "$SCRIPT" 2>&1)" && rc=0 || rc=$?
 if has "$out" "UNCOVERED repo-root read: nowhere"; then
   ok "a binding nothing is chained off still reds as its own directory read"
 else
-  no "the suppression swallowed an UNCHAINED directory read — a false OK: $out"
+  bad "the suppression swallowed an UNCHAINED directory read — a false OK: $out"
 fi
-rm -f "$FX_CHAIN/api/test/barkpark/unchained_test.exs"
+rm -f "$FX_CHAIN/api/test/barkpark/unchained_test.exs" || exit 1
 # the door is LOAD-BEARING in the direction that matters: without the chain
 # grep the DECLARED case reds again (the intermediate 'docs' comes back).
-cat >"$FX_CHAIN/api/test/barkpark/chain_ok_test.exs" <<'EX'
+cat >"$FX_CHAIN/api/test/barkpark/chain_ok_test.exs" <<'EX' || exit 1
   @repo_root Path.expand("../../..", __DIR__)
   @sub Path.join(@repo_root, "docs")
   @good Path.join(@sub, "api-v1.md")
 EX
 MUT_CHAIN="$TMPROOT/mutant-no-chain.sh"
-python3 - "$SCRIPT" "$MUT_CHAIN" <<'PY'
+python3 - "$SCRIPT" "$MUT_CHAIN" <<'PY' || exit 1
 import sys
 src, dst = sys.argv[1], sys.argv[2]
 lines = open(src).read().splitlines(keepends=True)
@@ -1117,18 +1122,18 @@ indent = lines[target][:len(lines[target]) - len(lines[target].lstrip())]
 lines[target] = indent + 'chains=""\n'
 open(dst, "w").writelines(lines)
 PY
-if ! cmp -s "$MUT_CHAIN" "$SCRIPT"; then
+if differs "$MUT_CHAIN" "$SCRIPT"; then
   ok "the chain mutation applied (the chain grep really changed)"
 else
-  no "the chain mutation did NOT apply — this case would prove nothing"
+  bad "the chain mutation did NOT apply — this case would prove nothing"
 fi
 out="$(ELIXIR_PATH_ESCAPE_ROOT="$FX_CHAIN" bash "$MUT_CHAIN" 2>&1)" && rc=0 || rc=$?
 if [ "$rc" -ne 0 ] && has "$out" "UNCOVERED repo-root read: docs"; then
   ok "without the chain door the declared read reds on the intermediate 'docs' — shape 7's door is load-bearing"
 else
-  no "the declared chained read stayed green with the chain door disabled — case 3j proves nothing (rc=$rc): $out"
+  bad "the declared chained read stayed green with the chain door disabled — case 3j proves nothing (rc=$rc): $out"
 fi
-rm -f "$FX_CHAIN/api/test/barkpark/chain_ok_test.exs"
+rm -f "$FX_CHAIN/api/test/barkpark/chain_ok_test.exs" || exit 1
 echo
 
 # ── case 3k: SHAPE 8 — an ATTRIBUTE-INDIRECTED literal is seen ──────────────
@@ -1151,10 +1156,10 @@ echo
 #       a required gate, which costs more than the blindness it removes.
 echo "case 3k: SHAPE 8 — an attribute-indirected literal is seen, tagged test-rootattr"
 FX_ATTR="$TMPROOT/attr"
-make_fixture "$FX_ATTR"
-mkdir -p "$FX_ATTR/nowhere"
-: >"$FX_ATTR/nowhere/attr.json"
-cat >"$FX_ATTR/api/test/barkpark/attr_test.exs" <<'EX'
+make_fixture "$FX_ATTR" || exit 1
+mkdir -p "$FX_ATTR/nowhere" || exit 1
+: >"$FX_ATTR/nowhere/attr.json" || exit 1
+cat >"$FX_ATTR/api/test/barkpark/attr_test.exs" <<'EX' || exit 1
   @repo_root Path.expand("../../..", __DIR__)
   @mirrors [
     "nowhere/attr.json"
@@ -1165,17 +1170,17 @@ out="$(ELIXIR_PATH_ESCAPE_ROOT="$FX_ATTR" "$SCRIPT" 2>&1)" && rc=0 || rc=$?
 if [ "$rc" -ne 0 ]; then
   ok "exit $rc (non-zero) on an attribute-indirected uncovered read"
 else
-  no "PASSED with an attribute-indirected uncovered read — shape 8 is blind: $out"
+  bad "PASSED with an attribute-indirected uncovered read — shape 8 is blind: $out"
 fi
 if has "$out" "UNCOVERED repo-root read: nowhere/attr.json"; then
   ok "names the path the attribute held"
 else
-  no "did not name the attribute-held path: $out"
+  bad "did not name the attribute-held path: $out"
 fi
 if has "$out" "read from: api/test/barkpark/attr_test.exs"; then
   ok "attributes the indirected read to its file"
 else
-  no "did not attribute the indirected read: $out"
+  bad "did not attribute the indirected read: $out"
 fi
 # THE POSITIVE CONTROL: the tag must actually carry a count. `test-rootattr: 0`
 # next to a red would mean some OTHER door caught this and shape 8 measured
@@ -1183,14 +1188,14 @@ fi
 if has "$out" "idiom test-rootattr: [1-9]"; then
   ok "test-rootattr resolved a non-zero count — the door itself saw the read"
 else
-  no "test-rootattr is zero (or missing) while the read redded — shape 8 proved nothing: $out"
+  bad "test-rootattr is zero (or missing) while the read redded — shape 8 proved nothing: $out"
 fi
 # ARM (b): the `Path.expand("../…" <> var, __DIR__)` form of the same fault.
 FX_ATTRC="$TMPROOT/attrconcat"
-make_fixture "$FX_ATTRC"
-mkdir -p "$FX_ATTRC/nowhere"
-: >"$FX_ATTRC/nowhere/attr.json"
-cat >"$FX_ATTRC/api/test/barkpark/attrconcat_test.exs" <<'EX'
+make_fixture "$FX_ATTRC" || exit 1
+mkdir -p "$FX_ATTRC/nowhere" || exit 1
+: >"$FX_ATTRC/nowhere/attr.json" || exit 1
+cat >"$FX_ATTRC/api/test/barkpark/attrconcat_test.exs" <<'EX' || exit 1
   @mirrors ["nowhere/attr.json"]
   def read_all, do: Enum.map(@mirrors, fn rel -> File.read!(Path.expand("../../../" <> rel, __DIR__)) end)
 EX
@@ -1198,12 +1203,12 @@ out="$(ELIXIR_PATH_ESCAPE_ROOT="$FX_ATTRC" "$SCRIPT" 2>&1)" && rc=0 || rc=$?
 if [ "$rc" -ne 0 ] && has "$out" "UNCOVERED repo-root read: nowhere/attr.json"; then
   ok "the \"../..\" <> var expand form reds on the same read"
 else
-  no "the concatenated-prefix expand form did not red (rc=$rc): $out"
+  bad "the concatenated-prefix expand form did not red (rc=$rc): $out"
 fi
 # ARM (c): LOAD-BEARING. Disarm the pre-scan's `I` stream — the rows still get
 # collected, but under a tag nothing drains — and the same read must green.
 MUT_ATTR="$TMPROOT/mutant-no-indirect.sh"
-python3 - "$SCRIPT" "$MUT_ATTR" <<'PY'
+python3 - "$SCRIPT" "$MUT_ATTR" <<'PY' || exit 1
 import sys
 src, dst = sys.argv[1], sys.argv[2]
 lines = open(src).read().splitlines(keepends=True)
@@ -1216,23 +1221,23 @@ assert target is not None, "the shape-8 `I` pre-scan stream was not found — mu
 lines[target] = lines[target].replace("awk -v t=I ", "awk -v t=Z ")
 open(dst, "w").writelines(lines)
 PY
-if ! cmp -s "$MUT_ATTR" "$SCRIPT"; then
+if differs "$MUT_ATTR" "$SCRIPT"; then
   ok "the indirect-join mutation applied (the I stream really changed)"
 else
-  no "the indirect-join mutation did NOT apply — this case would prove nothing"
+  bad "the indirect-join mutation did NOT apply — this case would prove nothing"
 fi
 out="$(ELIXIR_PATH_ESCAPE_ROOT="$FX_ATTR" bash "$MUT_ATTR" 2>&1)" && rc=0 || rc=$?
 if has "$out" "UNCOVERED repo-root read: nowhere/attr.json"; then
-  no "the indirected read was still reported with the I stream disarmed — case 3k proves nothing: $out"
+  bad "the indirected read was still reported with the I stream disarmed — case 3k proves nothing: $out"
 else
   ok "without the I stream the read goes dark again — shape 8's door is load-bearing"
 fi
 # ARM (d): the ARMING is load-bearing. Same attribute, NO indirect join site.
 FX_ATTRQ="$TMPROOT/attrquiet"
-make_fixture "$FX_ATTRQ"
-mkdir -p "$FX_ATTRQ/nowhere"
-: >"$FX_ATTRQ/nowhere/attr.json"
-cat >"$FX_ATTRQ/api/test/barkpark/attrquiet_test.exs" <<'EX'
+make_fixture "$FX_ATTRQ" || exit 1
+mkdir -p "$FX_ATTRQ/nowhere" || exit 1
+: >"$FX_ATTRQ/nowhere/attr.json" || exit 1
+cat >"$FX_ATTRQ/api/test/barkpark/attrquiet_test.exs" <<'EX' || exit 1
   @repo_root Path.expand("../../..", __DIR__)
   @mirrors ["nowhere/attr.json"]
   def names, do: @mirrors
@@ -1241,7 +1246,7 @@ out="$(ELIXIR_PATH_ESCAPE_ROOT="$FX_ATTRQ" "$SCRIPT" 2>&1)" && rc=0 || rc=$?
 if [ "$rc" -eq 0 ] && ! has "$out" "UNCOVERED repo-root read: nowhere/attr.json"; then
   ok "an attribute with NO indirect join site stays quiet — no false red"
 else
-  no "shape 8 redded on an attribute nothing joins (rc=$rc) — a false red in a required gate: $out"
+  bad "shape 8 redded on an attribute nothing joins (rc=$rc) — a false red in a required gate: $out"
 fi
 echo
 
@@ -1251,18 +1256,18 @@ echo
 # here; a working-tree enumeration reds.
 echo "case 4: an uncovered read in an UNTRACKED file still reds"
 FX2="$TMPROOT/untracked"
-make_fixture "$FX2"
-git -C "$FX2" init -q
-git -C "$FX2" add -A >/dev/null 2>&1
-git -C "$FX2" -c user.email=t@t -c user.name=t commit -qm base >/dev/null 2>&1
-mkdir -p "$FX2/nowhere"
-: >"$FX2/nowhere/secret.json"
-cat >"$FX2/api/test/barkpark/untracked_escape_test.exs" <<'EX'
+make_fixture "$FX2" || exit 1
+git -C "$FX2" init -q || exit 1
+git -C "$FX2" add -A >/dev/null 2>&1 || exit 1
+git -C "$FX2" -c user.email=t@t -c user.name=t commit -qm base >/dev/null 2>&1 || exit 1
+mkdir -p "$FX2/nowhere" || exit 1
+: >"$FX2/nowhere/secret.json" || exit 1
+cat >"$FX2/api/test/barkpark/untracked_escape_test.exs" <<'EX' || exit 1
   @bad Path.expand("../../../nowhere/secret.json", __DIR__)
 EX
 # sanity: the fixture really is invisible to git
 if git -C "$FX2" ls-files --error-unmatch api/test/barkpark/untracked_escape_test.exs >/dev/null 2>&1; then
-  no "fixture setup wrong — the mutation file is TRACKED, so this case proves nothing"
+  bad "fixture setup wrong — the mutation file is TRACKED, so this case proves nothing"
 else
   ok "fixture is genuinely untracked (git ls-files does not see it)"
 fi
@@ -1270,33 +1275,33 @@ out="$(ELIXIR_PATH_ESCAPE_ROOT="$FX2" "$SCRIPT" 2>&1)" && rc=0 || rc=$?
 if [ "$rc" -ne 0 ]; then
   ok "exit $rc (non-zero) — the working-tree scan sees untracked code"
 else
-  no "PASSED on an untracked uncovered read — this is the git ls-files vacuous pass (D31)"
+  bad "PASSED on an untracked uncovered read — this is the git ls-files vacuous pass (D31)"
 fi
 if has "$out" "read from: api/test/barkpark/untracked_escape_test.exs"; then
   ok "attributes the read to the untracked file"
 else
-  no "did not attribute the untracked read: $out"
+  bad "did not attribute the untracked read: $out"
 fi
 echo
 
 # ── case 5: a neutered scanner reds on the floor, never reports clean ───────
 echo "case 5: the min-escapes floor catches a neutered scanner"
 FX3="$TMPROOT/thin"
-mkdir -p "$FX3/api/lib" "$FX3/api/test" "$FX3/design"
-: >"$FX3/design/status-manifest.json"
-cat >"$FX3/api/test/one_test.exs" <<'EX'
+mkdir -p "$FX3/api/lib" "$FX3/api/test" "$FX3/design" || exit 1
+: >"$FX3/design/status-manifest.json" || exit 1
+cat >"$FX3/api/test/one_test.exs" <<'EX' || exit 1
   @a Path.expand("../../design/status-manifest.json", __DIR__)
 EX
 out="$(ELIXIR_PATH_ESCAPE_ROOT="$FX3" "$SCRIPT" 2>&1)" && rc=0 || rc=$?
 if [ "$rc" -ne 0 ]; then
   ok "exit $rc (non-zero) when the population collapses below the floor"
 else
-  no "reported CLEAN with 1 read — a neutered scanner would pass"
+  bad "reported CLEAN with 1 read — a neutered scanner would pass"
 fi
 if has "$out" "SCANNER is broken, not the repo clean"; then
   ok "says the scanner is broken, not that the repo is clean"
 else
-  no "wrong diagnosis: $out"
+  bad "wrong diagnosis: $out"
 fi
 # and the floor is NOT overridable outside the harness
 out="$(ELIXIR_PATH_ESCAPE_ROOT="$FX3" ELIXIR_ESCAPE_IDIOM_MIN='test-dir	0
@@ -1306,7 +1311,7 @@ lib-cwd	0' "$SCRIPT" 2>&1)" && rc=0 || rc=$?
 if [ "$rc" -ne 0 ]; then
   ok "ELIXIR_ESCAPE_IDIOM_MIN in the environment cannot lower the floors"
 else
-  no "the floors were lowered by an env var — that is a one-line CI bypass"
+  bad "the floors were lowered by an env var — that is a one-line CI bypass"
 fi
 echo
 
@@ -1324,39 +1329,39 @@ echo
 # itself rather than the repo.
 echo "case 5b: blinding ONE door (api/test) reds on the real tree"
 MUT="$TMPROOT/mutant-no-api-test.sh"
-sed 's|find api/lib api/test|find api/lib|' "$SCRIPT" >"$MUT"
-if ! cmp -s "$MUT" "$SCRIPT"; then
+sed 's|find api/lib api/test|find api/lib|' "$SCRIPT" >"$MUT" || exit 1
+if differs "$MUT" "$SCRIPT"; then
   ok "the mutation applied (the find in list_escapes really changed)"
 else
-  no "the mutation did NOT apply — this case would prove nothing"
+  bad "the mutation did NOT apply — this case would prove nothing"
 fi
 out="$(ELIXIR_PATH_ESCAPE_ROOT="$REAL_ROOT" bash "$MUT" 2>&1)" && rc=0 || rc=$?
 if [ "$rc" -ne 0 ]; then
   ok "exit $rc (non-zero) when the api/test door goes blind"
 else
-  no "a scanner that lost api/test reported CLEAN — the exact origin/main defect"
+  bad "a scanner that lost api/test reported CLEAN — the exact origin/main defect"
 fi
 if has "$out" "idiom 'test-dir' resolved only 0 repo-root read"; then
   ok "names the blind door: test-dir"
 else
-  no "did not name the blind door: $out"
+  bad "did not name the blind door: $out"
 fi
 if has "$out" "idiom 'test-cwd' resolved only 0 repo-root read"; then
   ok "names the blind door: test-cwd"
 else
-  no "did not name the blind door: $out"
+  bad "did not name the blind door: $out"
 fi
 if has "$out" "SCANNER is broken, not the repo clean"; then
   ok "accuses the scanner, not the repository"
 else
-  no "wrong diagnosis: $out"
+  bad "wrong diagnosis: $out"
 fi
 # …and the surviving door is reported LIVE in the same breath, so the operator
 # can see which half went dark instead of guessing.
 if has "$out" "idiom lib-dir: "; then
   ok "still reports the surviving door's population"
 else
-  no "no per-idiom breakdown to diagnose from: $out"
+  bad "no per-idiom breakdown to diagnose from: $out"
 fi
 echo
 
@@ -1366,23 +1371,23 @@ echo
 # blind, so the tag it emits (`other-*`) must red on sight.
 echo "case 5c: a scanner door with no floor entry reds"
 MUT2="$TMPROOT/mutant-undeclared-door.sh"
-sed 's|find api/lib api/test|find api/lib api/test scripts|' "$SCRIPT" >"$MUT2"
+sed 's|find api/lib api/test|find api/lib api/test scripts|' "$SCRIPT" >"$MUT2" || exit 1
 FX4="$TMPROOT/newdoor"
-make_fixture "$FX4"
-mkdir -p "$FX4/scripts"
-cat >"$FX4/scripts/probe.exs" <<'EX'
+make_fixture "$FX4" || exit 1
+mkdir -p "$FX4/scripts" || exit 1
+cat >"$FX4/scripts/probe.exs" <<'EX' || exit 1
   @a Path.expand("../design/status-manifest.json", __DIR__)
 EX
 out="$(ELIXIR_PATH_ESCAPE_ROOT="$FX4" bash "$MUT2" 2>&1)" && rc=0 || rc=$?
 if [ "$rc" -ne 0 ]; then
   ok "exit $rc (non-zero) when the scanner emits an undeclared idiom"
 else
-  no "an undeclared door shipped with no floor and the ratchet said OK"
+  bad "an undeclared door shipped with no floor and the ratchet said OK"
 fi
 if has "$out" "has no entry in ELIXIR_ESCAPE_IDIOM_MIN"; then
   ok "names the unguarded door"
 else
-  no "did not name the unguarded door: $out"
+  bad "did not name the unguarded door: $out"
 fi
 echo
 
@@ -1390,12 +1395,12 @@ echo
 echo "case 6: --match agrees with the declared sets"
 m() { "$SCRIPT" --match "$2" <<<"$1"; }
 check_match() {
-  local got
-  got="$(m "$1" "$2")"
-  if [ "$got" = "$3" ]; then
+  local got mrc=0
+  got="$(m "$1" "$2")" || mrc=$?
+  if [ "$mrc" -eq 0 ] && [ "$got" = "$3" ]; then
     ok "$2: '$1' -> $3"
   else
-    no "$2: '$1' -> $got, wanted $3"
+    bad "$2: '$1' -> $got (rc=$mrc), wanted $3"
   fi
 }
 check_match "api/lib/barkpark.ex" compile true
@@ -1451,9 +1456,9 @@ check_match "cloud/lib/barkpark_cloud/accounts.ex" test false
 # would pass vacuously the day the grep stops matching.
 seam_scan="$REAL_ROOT/scripts/async_env_seam_scan.exs"
 if [ ! -f "$seam_scan" ]; then
-  no "scripts/async_env_seam_scan.exs is missing — the cloud/test declaration cannot be re-derived"
+  bad "scripts/async_env_seam_scan.exs is missing — the cloud/test declaration cannot be re-derived"
 else
-  # `|| true` is LOAD-BEARING and was MEASURED, not defensive dressing. Under
+  # Tolerating a no-match is LOAD-BEARING and was MEASURED, not dressing. Under
   # this harness's `set -euo pipefail` a grep that matches nothing exits 1, the
   # command substitution inherits it, and the ASSIGNMENT kills the whole
   # harness — the blinded-grep mutation below first produced a run that simply
@@ -1461,11 +1466,15 @@ else
   # all while exiting 1. A red for a reason foreign to what is being tested is
   # the disease this file exists to refuse, and "it exited non-zero" would have
   # been accepted as the mutation proof. Split across two substitutions so the
-  # `|| true` covers ONLY the grep and pipefail still governs the sed|sort.
-  seam_roots="$(grep -Eoh 'Path\.join\(repo_root\(\),[[:space:]]*"[^"]*"\)' "$seam_scan" || true)"
-  seam_roots="$(sed -e 's/.*"\(.*\)")$/\1/' <<<"$seam_roots" | LC_ALL=C sort -u)"
+  # tolerance covers ONLY the grep and pipefail still governs the sed|sort. It
+  # tolerates grep's "no match" (1), never its "could not read" (2): a read
+  # error is a broken setup, not a blind scanner.
+  seam_rc=0
+  seam_roots="$(grep -Eoh 'Path\.join\(repo_root\(\),[[:space:]]*"[^"]*"\)' "$seam_scan")" || seam_rc=$?
+  [ "$seam_rc" -le 1 ] || { echo "grep could not read $seam_scan (rc=$seam_rc)" >&2; exit 1; }
+  seam_roots="$(sed -e 's/.*"\(.*\)")$/\1/' <<<"$seam_roots" | LC_ALL=C sort -u)" || exit 1
   if [ -z "$seam_roots" ]; then
-    no "derived ZERO scan roots from async_env_seam_scan.exs — the derivation went blind and the arms below would pass vacuously"
+    bad "derived ZERO scan roots from async_env_seam_scan.exs — the derivation went blind and the arms below would pass vacuously"
   else
     ok "derived seam-scan roots from the scanner: $(tr '\n' ' ' <<<"$seam_roots")"
     while IFS= read -r seam_root; do
@@ -1477,8 +1486,8 @@ $seam_roots
 EOF
   fi
 fi
-# ── the scaffy-duels METER entries (2026-09-11, pds-w49-meter-ci-decision) ─
-# METER.md §6 decided that `tooling/scaffy-duels/meter.py` is to be WIRED, and
+# ── Cost meter entries (2026-09-11, pds-w49-meter-ci-decision) ─
+# METER.md §6 decided that `tooling/cost-meter/meter.py` is to be WIRED, and
 # named the only blocking route: these declarations plus
 # api/test/barkpark/pds_meter_rider_test.exs, riding the required `Elixir gate`.
 # A workflow-level `on: paths:` filter is refused as the venue (S4: such a
@@ -1494,13 +1503,16 @@ fi
 # stops matching.
 rider="$REAL_ROOT/api/test/barkpark/pds_meter_rider_test.exs"
 if [ ! -f "$rider" ]; then
-  no "api/test/barkpark/pds_meter_rider_test.exs is missing — meter.py is wired to nothing again"
+  bad "api/test/barkpark/pds_meter_rider_test.exs is missing — meter.py is wired to nothing again"
 else
-  # `|| true` covers ONLY the grep, for the reason the seam-scan block above
-  # records at length: under `set -euo pipefail` a non-matching grep in a
-  # command substitution kills the harness mid-case with no tally.
-  meter_lits="$(grep -Eoh '"\.\./\.\./\.\./tooling/scaffy-duels/[^"]*"' "$rider" || true)"
-  meter_lits="$(sed -e 's/^"\.\.\/\.\.\/\.\.\///' -e 's/"$//' <<<"$meter_lits" | LC_ALL=C sort -u)"
+  # The rc capture covers ONLY the grep, for the reason the seam-scan block
+  # above records at length: under `set -euo pipefail` a non-matching grep in a
+  # command substitution kills the harness mid-case with no tally. A read
+  # error (rc 2) still stops the run.
+  meter_rc=0
+  meter_lits="$(grep -Eoh '"\.\./\.\./\.\./tooling/cost-meter/[^"]*"' "$rider")" || meter_rc=$?
+  [ "$meter_rc" -le 1 ] || { echo "grep could not read $rider (rc=$meter_rc)" >&2; exit 1; }
+  meter_lits="$(sed -e 's/^"\.\.\/\.\.\/\.\.\///' -e 's/"$//' <<<"$meter_lits" | LC_ALL=C sort -u)" || exit 1
   # EXISTENCE-FILTERED, MIRRORING THE CENSUS. `list_escapes` discards a literal
   # that resolves to nothing on disk, so a path-shaped string in the rider's
   # moduledoc is not a read and must not be required to dispatch. MEASURED: an
@@ -1518,7 +1530,7 @@ $meter_lits
 EOF
   meter_lits="$meter_real"
   if [ -z "$meter_lits" ]; then
-    no "derived ZERO tooling/scaffy-duels reads from the rider — the arms below would pass vacuously"
+    bad "derived ZERO tooling/cost-meter reads from the rider — the arms below would pass vacuously"
   else
     ok "derived meter reads from the rider: $(tr '\n' ' ' <<<"$meter_lits")"
     while IFS= read -r meter_path; do
@@ -1533,34 +1545,39 @@ fi
 # was an ADDED envelope, and an added file has no name this list could have
 # carried in advance. The literal below is deliberately a filename that does
 # not exist.
-check_match "tooling/scaffy-duels/results/a-duel-not-yet-run--A--1.agent.json" test true
+check_match "tooling/cost-meter/results/a-duel-not-yet-run--A--1.agent.json" test true
 # TEST-only, never compile: nothing in api/ links against the instrument.
-check_match "tooling/scaffy-duels/meter.py" compile false
-check_match "tooling/scaffy-duels/results/a-duel-not-yet-run--A--1.agent.json" compile false
-# FOUR DECLARATIONS, not `tooling/**` and not `tooling/scaffy-duels/**`. The
+check_match "tooling/cost-meter/meter.py" compile false
+check_match "tooling/cost-meter/results/a-duel-not-yet-run--A--1.agent.json" compile false
+# FOUR DECLARATIONS, not `tooling/**` and not `tooling/cost-meter/**`. The
 # neighbours below are in the same directory and must stay OUT — a PR touching
 # only them has no business paying for the full Elixir suite.
-check_match "tooling/scaffy-duels/README.md" test false
-check_match "tooling/scaffy-duels/run-cell.sh" test false
-check_match "tooling/scaffy-duels/matrix.json" test false
+check_match "tooling/cost-meter/fixtures/README.md" test false
+check_match "tooling/cost-meter/count_tokens_calibrate.py" test false
+check_match "tooling/cost-meter/test_meter.py" test false
 check_match "tooling/grip/ledger/some-note.md" test false
 # exact-file entries must not match by prefix (the sibling arms above)
-check_match "tooling/scaffy-duels/meter.py.bak" test false
-check_match "tooling/scaffy-duels/METER.md.orig" test false
+check_match "tooling/cost-meter/meter.py.bak" test false
+check_match "tooling/cost-meter/METER.md.orig" test false
 # Every compile path is also a test path. The invariant belongs to the SETS,
 # not to any `needs` edge between the jobs: compile ⊆ test must hold however
 # the graph is wired. elixir.yml's dispatcher asserts it at runtime and hard-
 # fails ("compile=true but test=…"), so a set edit that broke containment would
 # deadlock every api/** PR rather than mis-dispatch one. Proven statically here
 # so that failure lands in the harness instead of on a stranger's PR.
-while IFS= read -r g; do
-  [ -n "$g" ] || continue
-  probe="${g%/\*\*}"
-  case "$g" in */'**') probe="$probe/probe.txt" ;; esac
-  check_match "$probe" test true
-done <<EOF
-$("$SCRIPT" --print-set compile)
+cs_rc=0; compile_set=$("$SCRIPT" --print-set compile) || cs_rc=$?
+if [ "$cs_rc" != 0 ] || [ -z "$compile_set" ]; then
+  bad "--print-set compile exited $cs_rc with $(printf '%s' "$compile_set" | wc -c | tr -d ' ') bytes, want 0 and a nonempty set — compile ⊆ test unchecked"
+else
+  while IFS= read -r g; do
+    [ -n "$g" ] || continue
+    probe="${g%/\*\*}"
+    case "$g" in */'**') probe="$probe/probe.txt" ;; esac
+    check_match "$probe" test true
+  done <<EOF
+$compile_set
 EOF
+fi
 echo
 
 # ── case 6b: a glob-consumed family is dispatched WHOLE ────────────────────
@@ -1582,9 +1599,12 @@ echo
 # enumerates. Deriving ZERO is itself a failure — the loop would otherwise
 # pass vacuously the day the extractor goes blind.
 echo "case 6b: glob-consumed families are dispatched whole"
-fams="$("$SCRIPT" --print-families 2>/dev/null || true)"
-if [ -z "$fams" ]; then
-  no "derived ZERO glob-consumed families — the derivation went blind and every arm below would pass vacuously"
+fams_rc=0
+fams="$("$SCRIPT" --print-families 2>/dev/null)" || fams_rc=$?
+if [ "$fams_rc" -ne 0 ]; then
+  bad "--print-families exited $fams_rc — the families cannot be derived and every arm below would pass vacuously"
+elif [ -z "$fams" ]; then
+  bad "derived ZERO glob-consumed families — the derivation went blind and every arm below would pass vacuously"
 else
   nfam=0
   while IFS= read -r row; do
@@ -1592,13 +1612,15 @@ else
     prog="${row%%	*}"
     fam="${row#*	}"
     nfam=$((nfam + 1))
-    probe="$(sed -e 's,\*\*,zz-harness-absent-member,g' -e 's,\*,zz-harness-absent-member,g' <<<"$fam")"
+    probe="$(sed -e 's,\*\*,zz-harness-absent-member,g' -e 's,\*,zz-harness-absent-member,g' <<<"$fam")" || exit 1
+    prc=0
+    pans="$(m "$probe" test)" || prc=$?
     if [ -e "$REAL_ROOT/$probe" ]; then
-      no "$fam: the probe member $probe EXISTS on disk — this arm would prove nothing"
-    elif [ "$(m "$probe" test)" = true ]; then
+      bad "$fam: the probe member $probe EXISTS on disk — this arm would prove nothing"
+    elif [ "$prc" -eq 0 ] && [ "$pans" = true ]; then
       ok "$fam (enumerated by $prog): an absent member $probe -> test true"
     else
-      no "$fam (enumerated by $prog): an absent member $probe -> test FALSE — the family is only partially declared"
+      bad "$fam (enumerated by $prog): an absent member $probe -> test FALSE ('$pans', rc=$prc) — the family is only partially declared"
     fi
   done <<EOF
 $fams
@@ -1618,7 +1640,7 @@ check_match "tooling/pds/zz-new.mjs" test true
 # templates/** and tooling/** notes in the ratchet refuse.
 check_match "scripts/deploy-rebuild.sh" test false
 check_match "scripts/which-gates.sh" test false
-check_match "tooling/scaffy-duels/zz-unrelated.txt" test false
+check_match "tooling/cost-meter/zz-unrelated.txt" test false
 # The `*` is single-segment: it must not eat a `/`.
 check_match "scripts/pds-nested/inner.sh" test false
 echo
@@ -1645,51 +1667,51 @@ echo
 #     shim can never skip — a green bought by measuring nothing.
 echo "case 6c: a blind derivation refuses rather than answering quietly"
 BLINDDIR="$TMPROOT/blind"
-mkdir -p "$BLINDDIR"
+mkdir -p "$BLINDDIR" || exit 1
 sed -e "s|^ELIXIR_FAMILY_ENUM_VERBS=.*|ELIXIR_FAMILY_ENUM_VERBS='zzzz-no-such-verb-zzzz'|" \
-  "$SCRIPT" >"$BLINDDIR/blinded.sh"
+  "$SCRIPT" >"$BLINDDIR/blinded.sh" || exit 1
 if ! grep -q "zzzz-no-such-verb-zzzz" "$BLINDDIR/blinded.sh"; then
-  no "could not blind ELIXIR_FAMILY_ENUM_VERBS — the mutation did not apply and (a) would be vacuous"
+  bad "could not blind ELIXIR_FAMILY_ENUM_VERBS — the mutation did not apply and (a) would be vacuous"
 else
   out="$(ELIXIR_FAMILY_ROOT="$REAL_ROOT" bash "$BLINDDIR/blinded.sh" --match test <<<'api/lib/barkpark.ex' 2>&1)" && rc=0 || rc=$?
   if [ "${rc:-0}" = 2 ]; then
     ok "(a) a blinded extractor exits 2 rather than answering"
   else
-    no "(a) a blinded extractor exited ${rc:-0} and answered '$out'"
+    bad "(a) a blinded extractor exited ${rc:-0} and answered '$out'"
   fi
   if has "$out" "ZERO path families derived"; then
     ok "(a) names the blindness"
   else
-    no "(a) did not name the blindness: $out"
+    bad "(a) did not name the blindness: $out"
   fi
 fi
 # (b) the pin root, built exactly as elixir.yml builds it, run from the real
 #     checkout — the shipped invocation.
 PINROOT="$TMPROOT/pinroot"
-rm -rf "$PINROOT"
-mkdir -p "$PINROOT/scripts"
-cp "$SCRIPT" "$PINROOT/scripts/elixir-path-escape-check.sh"
+rm -rf "$PINROOT" || exit 1
+mkdir -p "$PINROOT/scripts" || exit 1
+cp "$SCRIPT" "$PINROOT/scripts/elixir-path-escape-check.sh" || exit 1
 out="$(cd "$REAL_ROOT" && bash "$PINROOT/scripts/elixir-path-escape-check.sh" --match test <<<'scripts/pds-zz-new.sh' 2>&1)" && rc=0 || rc=$?
 if [ "$out" = true ]; then
   ok "(b) the PINNED script, run from the checkout, still dispatches an absent family member"
 else
-  no "(b) the pinned script answered '$out' (rc=${rc:-0}) — the fix is inert in the shipped invocation"
+  bad "(b) the pinned script answered '$out' (rc=${rc:-0}) — the fix is inert in the shipped invocation"
 fi
 # (c) a tree with no declared program in it.
 NOPROG="$TMPROOT/noprog"
-rm -rf "$NOPROG"
-mkdir -p "$NOPROG/scripts"
+rm -rf "$NOPROG" || exit 1
+mkdir -p "$NOPROG/scripts" || exit 1
 out="$(ELIXIR_FAMILY_ROOT="$NOPROG" bash "$SCRIPT" --match test <<<'docs/setup/SETUP.md' 2>&1)" && rc=0 || rc=$?
 if has "$out" "NO declared program found under"; then
   ok "(c) --match names a family root it cannot derive from"
 else
-  no "(c) degraded without naming the reason: $out"
+  bad "(c) degraded without naming the reason: $out"
 fi
 out="$(ELIXIR_FAMILY_ROOT="$NOPROG" bash "$SCRIPT" 2>&1)" && rc=0 || rc=$?
 if [ "${rc:-0}" != 0 ]; then
   ok "(c) --check refuses a family root it can derive nothing from (exit ${rc:-0})"
 else
-  no "(c) --check PASSED against a tree it could derive nothing from — vacuous"
+  bad "(c) --check PASSED against a tree it could derive nothing from — vacuous"
 fi
 echo
 
@@ -1707,23 +1729,23 @@ echo
 # disarmed family exit in the file under test is inherited by the plant.
 echo "case 6e: the family arm's verdict is the process exit (whole program)"
 FAMX="$TMPROOT/famexit"
-mkdir -p "$FAMX"
-sed -e 's/^        derived_family_globs$/        :/' "$SCRIPT" >"$FAMX/no-derived-half.sh"
-if cmp -s "$SCRIPT" "$FAMX/no-derived-half.sh"; then
-  no "(6e) the plant did not apply — set_globs carries no derived_family_globs line to drop, so the arm would be vacuous"
+mkdir -p "$FAMX" || exit 1
+sed -e 's/^        derived_family_globs$/        :/' "$SCRIPT" >"$FAMX/no-derived-half.sh" || exit 1
+if ! differs "$SCRIPT" "$FAMX/no-derived-half.sh"; then
+  bad "(6e) the plant did not apply — set_globs carries no derived_family_globs line to drop, so the arm would be vacuous"
 else
   out="$(ELIXIR_PATH_ESCAPE_ROOT="$REAL_ROOT" ELIXIR_FAMILY_ROOT="$REAL_ROOT" bash "$FAMX/no-derived-half.sh" 2>&1)" && rc=0 || rc=$?
   if [ "${rc:-0}" = 1 ] && has "$out" "UNDECLARED glob-consumed family" && ! has "$out" "UNCOVERED repo-root read"; then
     ok "(6e) planted: the derived half dropped -> --check exits 1 from the FAMILY arm, naming the family"
   else
-    no "(6e) planted: --check exited ${rc:-0}; family named: $(has "$out" "UNDECLARED glob-consumed family" && echo yes || echo no); census arm red first: $(has "$out" "UNCOVERED repo-root read" && echo yes || echo no)"
+    bad "(6e) planted: --check exited ${rc:-0}; family named: $(has "$out" "UNDECLARED glob-consumed family" && echo yes || echo no); census arm red first: $(has "$out" "UNCOVERED repo-root read" && echo yes || echo no)"
   fi
 fi
 out="$(ELIXIR_PATH_ESCAPE_ROOT="$REAL_ROOT" ELIXIR_FAMILY_ROOT="$REAL_ROOT" bash "$SCRIPT" 2>&1)" && rc=0 || rc=$?
 if [ "${rc:-0}" = 0 ]; then
   ok "(6e) removed: the pristine script under the same env exits 0"
 else
-  no "(6e) removed: the pristine script under the same env exited ${rc:-0} — the planted red above is not the plant's alone: $(grep -m3 '::error::' <<<"$out" | tr '\n' ' ')"
+  bad "(6e) removed: the pristine script under the same env exited ${rc:-0} — the planted red above is not the plant's alone: $(grep -m3 '::error::' <<<"$out" | tr '\n' ' ')"
 fi
 echo
 
@@ -1742,13 +1764,13 @@ echo "case 6d: --literal is the typed half, the bare form is the dispatched whol
 ml() { "$SCRIPT" --match "$2" --literal <<<"$1"; }
 check_literal() {
   # $1 path, $2 want-whole, $3 want-literal
-  local gw gl
-  gw="$(m "$1" test)"
-  gl="$(ml "$1" test)"
-  if [ "$gw" = "$2" ] && [ "$gl" = "$3" ]; then
+  local gw gl wrc=0 lrc=0
+  gw="$(m "$1" test)" || wrc=$?
+  gl="$(ml "$1" test)" || lrc=$?
+  if [ "$wrc" -eq 0 ] && [ "$lrc" -eq 0 ] && [ "$gw" = "$2" ] && [ "$gl" = "$3" ]; then
     ok "'$1' -> whole=$2 literal=$3"
   else
-    no "'$1' -> whole=$gw literal=$gl, wanted whole=$2 literal=$3"
+    bad "'$1' -> whole=$gw (rc=$wrc) literal=$gl (rc=$lrc), wanted whole=$2 literal=$3"
   fi
 }
 # A FAMILY MEMBER NOBODY TYPED: gated, and NOT a typed declaration. This is the
@@ -1778,13 +1800,13 @@ fam_set="$(cat "$TMPROOT/set-families.txt")"
 only_lit="$(comm -23 "$TMPROOT/set-literal.txt" "$TMPROOT/set-whole.txt")"
 diff_set="$(comm -13 "$TMPROOT/set-literal.txt" "$TMPROOT/set-whole.txt")"
 if [ -n "$only_lit" ]; then
-  no "--literal returned globs the whole set does not contain: $only_lit"
+  bad "--literal returned globs the whole set does not contain: $only_lit"
 elif [ -z "$diff_set" ]; then
-  no "--literal and the bare form returned the SAME set — the flag is a no-op and the census's leg B halves are still one thing"
+  bad "--literal and the bare form returned the SAME set — the flag is a no-op and the census's leg B halves are still one thing"
 elif [ "$diff_set" = "$fam_set" ]; then
   ok "whole - literal == the derived families exactly ($(printf '%s\n' "$fam_set" | wc -l | tr -d ' ') glob(s))"
 else
-  no "whole - literal is not the derived family set. difference: $(printf '%s' "$diff_set" | tr '\n' ' ') / families: $(printf '%s' "$fam_set" | tr '\n' ' ')"
+  bad "whole - literal is not the derived family set. difference: $(printf '%s' "$diff_set" | tr '\n' ' ') / families: $(printf '%s' "$fam_set" | tr '\n' ' ')"
 fi
 # AND AN UNKNOWN FLAG IN THAT SLOT REFUSES. It printed its complaint to stderr
 # and then answered `false` with rc=0 the first time this was written: the
@@ -1794,16 +1816,16 @@ out="$("$SCRIPT" --match test --bogus <<<'api/lib/barkpark.ex' 2>&1)" && rc=0 ||
 if [ "$rc" -ne 0 ]; then
   ok "an unknown flag after --match SET exits $rc"
 else
-  no "an unknown flag after --match SET answered '$out' with rc=0"
+  bad "an unknown flag after --match SET answered '$out' with rc=0"
 fi
 echo
 
 # ── case 7: a bad set name is an error, not a silent false ──────────────────
 echo "case 7: an unknown set name errors"
 out="$("$SCRIPT" --match nonsense <<<'api/x' 2>&1)" && rc=0 || rc=$?
-if [ "$rc" -ne 0 ]; then ok "exit $rc on an unknown set"; else no "unknown set returned '$out' instead of failing"; fi
+if [ "$rc" -ne 0 ]; then ok "exit $rc on an unknown set"; else bad "unknown set returned '$out' instead of failing"; fi
 out="$("$SCRIPT" --bogus-flag 2>&1)" && rc=0 || rc=$?
-if [ "$rc" -ne 0 ]; then ok "exit $rc on an unknown flag"; else no "unknown flag silently accepted"; fi
+if [ "$rc" -ne 0 ]; then ok "exit $rc on an unknown flag"; else bad "unknown flag silently accepted"; fi
 echo
 
 # ── case 8: elixir.yml's structural invariants ─────────────────────────────
@@ -1812,7 +1834,7 @@ echo
 echo "case 8: elixir.yml structural invariants"
 WF="$REAL_ROOT/.github/workflows/elixir.yml"
 if [ ! -f "$WF" ]; then
-  no "elixir.yml not found at $WF"
+  bad "elixir.yml not found at $WF"
 else
   # Written to a file, not captured inline: bash 3.2 (macOS, and therefore the
   # local gate) mis-parses a heredoc inside a command substitution.
@@ -1823,7 +1845,7 @@ else
   # shown to detect anything.
   FACTS="$TMPROOT/elixir-yml-facts.txt"
   EMIT="$TMPROOT/emit-elixir-yml-facts.py"
-  cat >"$EMIT" <<'PY'
+  cat >"$EMIT" <<'PY' || exit 1
 import re, sys, yaml
 wf = yaml.safe_load(open(sys.argv[1]))
 out = open(sys.argv[2], "w")
@@ -1939,15 +1961,35 @@ for var, expr in (step.get("env") or {}).items():
     m = re.search(r"needs\.changes\.outputs\.([A-Za-z0-9_]+)", str(expr))
     if m:
         out_var_for[m.group(1)] = var
+# ELIXIR_WAITS_FOR_RATCHET (PR S) adds exactly two forms, and nothing looser:
+#  * a dispatcher guard behind `!cancelled() && `, REQUIRED (and the bare form
+#    refused) once the job needs more than `changes`: with a bare guard a red
+#    `path-escape` would skip the Test shards instead of letting them run;
+#  * the deferred ratchet `path-escape-beside`: `if:` exactly TWIN_IF, needs
+#    exactly [path-escape], judged against G_TWIN, which the gate's switch sets
+#    to NEVER when deferred and 'false' otherwise (`switch_arms` pins it).
+BARE_GUARD = r"needs\.changes\.outputs\.([A-Za-z0-9_]+) == 'true'"
+LIVE_GUARD = r"\$\{\{ !cancelled\(\) && needs\.changes\.outputs\.([A-Za-z0-9_]+) == 'true' \}\}"
+TWIN_IF = "${{ !cancelled() && needs.path-escape.outputs.deferred == 'true' }}"
+def needs_of(job):
+    n = jobs.get(job, {}).get("needs") or []
+    return [n] if isinstance(n, str) else list(n)
 def expected_gate(job):
     if_expr = str(jobs.get(job, {}).get("if") or "").strip()
     if if_expr == "":
         return "NEVER"
-    m = re.fullmatch(r"needs\.changes\.outputs\.([A-Za-z0-9_]+) == 'true'", if_expr)
+    m = re.fullmatch(BARE_GUARD, if_expr)
+    if m and needs_of(job) != ["changes"]:
+        return None   # bare guard behind a second need: a red need skips it
+    m = m or re.fullmatch(LIVE_GUARD, if_expr)
     if m:
         var = out_var_for.get(m.group(1))
         if var:
             return "${%s}" % var
+    if (job == "path-escape-beside" and if_expr == TWIN_IF
+            and needs_of(job) == ["path-escape"]
+            and not jobs.get("path-escape", {}).get("if")):
+        return "${G_TWIN}"
     return None   # unresolvable — never defaults to NEVER
 mismatches = []
 for label, second_var, third_val in decide_calls:
@@ -1971,6 +2013,79 @@ emit("escape_if", str(esc.get("if", "")))
 emit("escape_needs", ",".join(esc.get("needs", [])))
 for n in ("mix-test", "mix-prod-compile", "validation-perf"):
     emit(f"if::{n}", str(jobs.get(n, {}).get("if", "")))
+    emit(f"needs::{n}", ",".join(needs_of(n)))
+# ── THE SWITCH (ELIXIR_WAITS_FOR_RATCHET, PR S) ──────────────────────────
+# path-escape reads the repository variable ONCE, in its first step, and
+# every later step but the verdict step carries the guard; the twin copies the
+# steps after its own switch step exactly and never reads the variable.
+GUARD = "steps.switch.outputs.deferred != 'true'"
+def walk(o):
+    if isinstance(o, dict):
+        for v in o.values(): yield from walk(v)
+    elif isinstance(o, list):
+        for v in o: yield from walk(v)
+    elif isinstance(o, str):
+        yield o
+esteps = esc.get("steps") or []
+emit("switch_var_reads", sum(v.count("vars.ELIXIR_WAITS_FOR_RATCHET") for v in walk(wf)))
+sw = esteps[0] if esteps else {}
+emit("escape_switch", "%s|%s" % (sw.get("id"), (sw.get("env") or {}).get("WAITS_FOR_RATCHET")))
+emit("escape_switch_defers_on", ",".join(re.findall(r'"\$\{WAITS_FOR_RATCHET-\}" = "([^"]*)"', str(sw.get("run", "")))))
+emit("escape_outputs", ",".join(sorted(esc.get("outputs") or {})))
+emit("escape_deferred_output", str((esc.get("outputs") or {}).get("deferred", "")))
+emit("escape_unguarded", ",".join(str(st.get("id") or st.get("name")) for st in esteps[1:]
+                                   if GUARD not in str(st.get("if", ""))))
+twin = jobs.get("path-escape-beside", {})
+tsteps = twin.get("steps") or []
+emit("twin_name", twin.get("name"))
+emit("twin_if", str(twin.get("if", "")))
+emit("twin_needs", ",".join(needs_of("path-escape-beside")))
+emit("twin_outputs", ",".join(sorted(twin.get("outputs") or {})))
+emit("twin_steps_equal", bool(tsteps) and len(esteps) > 1 and tsteps[1:] == esteps[1:])
+emit("twin_switch", "%s|%s" % (tsteps[0].get("id") if tsteps else None,
+                               "vars." in str(tsteps[0] if tsteps else "")))
+# the gate's two `case "${O_DEFERRED:-}"` blocks, arm by arm: which result
+# each arm decides (var/gate) and which verdict it reads
+def arms(run, fn):
+    out_, cur, on = [], None, False
+    for ln in run.splitlines():
+        t = ln.strip()
+        if t == 'case "${O_DEFERRED:-}" in':
+            on, blk = True, []
+            continue
+        if on and t == "esac":
+            if any(a[1] for a in blk):
+                out_.append(";".join("%s:%s" % (a, "+".join(c)) for a, c in blk))
+            on = False
+            continue
+        if not on:
+            continue
+        m = re.match(r"^(true|false|\*)\)\s*(.*)$", t)
+        if m:
+            blk.append((m.group(1), []))
+            t = m.group(2)
+        if blk:
+            if fn == "gate":
+                blk[-1][1].extend("G_TWIN=" + g for g in re.findall(r'^G_TWIN="([^"]*)"', t))
+                if re.match(r"^bad=1$", t):
+                    blk[-1][1].append("red")
+            else:
+                blk[-1][1].extend(re.findall(r'^note_verdict\s+"[^"]*"\s+"\$\{([A-Za-z_]+):-\}"', t))
+    return "|".join(out_)
+grun = step.get("run", "")
+emit("switch_arms", arms(grun, "gate"))
+# a twin that RAN while nothing was deferred is red (the gate value 'false'
+# alone would accept its success)
+emit("switch_undeferred_red", bool(re.search(
+    r'if \[ "\$\{O_DEFERRED:-\}" != "true" \] && \[ "\$\{R_ESCAPE_TWIN:-\}" != "skipped" \]; then\n'
+    r'(?:[^\n]*\n){1}\s*bad=1\n', grun)))
+# the twin's decide carries the switch's gate, kept out of the D377 tally
+emit("twin_decide", ";".join(re.findall(
+    r'^\s*decide\s+"path-escape ratchet \(beside the shards\)"\s+(.*)$', grun, re.M)))
+emit("switch_verdicts", arms(grun, "note_verdict"))
+emit("gate_env_switch", "%s|%s|%s" % ((step.get("env") or {}).get("O_DEFERRED"),
+                                      (step.get("env") or {}).get("R_ESCAPE_TWIN"),
+                                      (step.get("env") or {}).get("V_ESCAPE_TWIN")))
 # ── the Test PARTITIONS (task-8345bf4c2ca2b989) ──────────────────────────
 # The matrix list and TEST_PARTITIONS are two spellings of one number, and the
 # gate's fold trusts the number. They must agree, and the list must be 1..N.
@@ -2026,10 +2141,14 @@ emit("v_test_bound_in_env", "V_TEST" in (dec.get("env") or {}))
 emit("cells_env", str((dec.get("env") or {}).get("MIX_TEST_CELLS", "")))
 out.close()
 PY
-  python3 "$EMIT" "$WF" "$FACTS"
-  fact() { sed -n "s|^$1=||p" "$FACTS"; }
+  python3 "$EMIT" "$WF" "$FACTS" || exit 1
+  # fact KEY: the emitted value; fails when KEY is absent, so a renamed or
+  # dropped fact cannot pass an assertion that expects the empty string.
+  fact() { grep -q "^$1=" "$FACTS" && sed -n "s|^$1=||p" "$FACTS"; }
   assert_fact() {
-    if [ "$(fact "$1")" = "$2" ]; then ok "$1 = $2"; else no "$1 = '$(fact "$1")', wanted '$2'"; fi
+    local got frc=0
+    got="$(fact "$1")" || frc=$?
+    if [ "$frc" -eq 0 ] && [ "$got" = "$2" ]; then ok "$1 = $2"; else bad "$1 = '$got' (rc=$frc), wanted '$2'"; fi
   }
   # A lower bound, never an equality: pinning the exact roster here would red
   # this harness the day a legitimate blocking job is added (S4's format
@@ -2037,12 +2156,12 @@ PY
   # to exclude ZERO — the value a broken parser returns.
   assert_fact_min() {
     local got
-    got="$(fact "$1")"
+    got="$(fact "$1")" || got=""
     case "$got" in
-      '' | *[!0-9]*) no "$1 = '$got' — not a number, the emitter is broken" ;;
+      '' | *[!0-9]*) bad "$1 = '$got' — not a number, the emitter is broken" ;;
       *)
         if [ "$got" -ge "$2" ]; then ok "$1 = $got (>= $2)"; else
-          no "$1 = $got, wanted >= $2 — the detector is neutered, not the tree clean"
+          bad "$1 = $got, wanted >= $2 — the detector is neutered, not the tree clean"
         fi
         ;;
     esac
@@ -2083,7 +2202,33 @@ PY
   assert_fact dispatcher_outputs "compile,test,test_cells,test_direct,test_mode,test_partitions"
   assert_fact escape_if ""
   assert_fact escape_needs ""
-  assert_fact "if::mix-test" "needs.changes.outputs.test == 'true'"
+  # The Test shards wait for the ratchet (PR S) and still run when it is red.
+  assert_fact "if::mix-test" "\${{ !cancelled() && needs.changes.outputs.test == 'true' }}"
+  assert_fact "needs::mix-test" "changes,path-escape"
+  assert_fact "needs::mix-prod-compile" "changes"
+  assert_fact "needs::validation-perf" "changes"
+  # ── THE SWITCH (ELIXIR_WAITS_FOR_RATCHET) ──────────────────────────────
+  # read once, in path-escape's first step, deferring only on the literal false
+  assert_fact switch_var_reads 1
+  assert_fact escape_switch "switch|\${{ vars.ELIXIR_WAITS_FOR_RATCHET }}"
+  assert_fact escape_switch_defers_on "false"
+  assert_fact escape_outputs "deferred,verdict"
+  assert_fact escape_deferred_output "\${{ steps.switch.outputs.deferred }}"
+  # every step after the switch is guarded, except the always() verdict step
+  assert_fact escape_unguarded "verdict"
+  # the twin: its own name, the one `if:`, after path-escape, the same steps
+  assert_fact twin_name "Elixir path-escape ratchet (beside the shards)"
+  assert_fact twin_if "\${{ !cancelled() && needs.path-escape.outputs.deferred == 'true' }}"
+  assert_fact twin_needs "path-escape"
+  assert_fact twin_outputs "verdict"
+  assert_fact twin_steps_equal True
+  assert_fact twin_switch "switch|False"
+  # the gate judges whichever job did the work, and reads that job's verdict
+  assert_fact gate_env_switch "\${{ needs.path-escape.outputs.deferred }}|\${{ needs.path-escape-beside.result }}|\${{ needs.path-escape-beside.outputs.verdict }}"
+  assert_fact switch_arms "true:G_TWIN=NEVER;false:G_TWIN=false;*:G_TWIN=false+red"
+  assert_fact switch_undeferred_red True
+  assert_fact twin_decide '"${R_ESCAPE_TWIN}" "${G_TWIN}" untallied'
+  assert_fact switch_verdicts "true:V_ESCAPE_TWIN;*:V_ESCAPE"
   # The Test partitions fold fail-closed (task-8345bf4c2ca2b989): the list and
   # the number agree, the (last-writer-wins) job output is kept but is not the
   # authority, the per-cell records are downloaded, and Decide stays the
@@ -2115,7 +2260,7 @@ PY
   # is genuinely broken. The mutation is the one measured in charter D36 — a
   # blocking `format-ceiling` job, added in three increasingly-complete stages.
   MUT="$TMPROOT/mutate-elixir-yml.py"
-  cat >"$MUT" <<'PY'
+  cat >"$MUT" <<'PY' || exit 1
 import sys, yaml
 src, dst, mode = sys.argv[1], sys.argv[2], sys.argv[3]
 wf = yaml.safe_load(open(src))
@@ -2123,7 +2268,10 @@ agg = wf["jobs"]["elixir-gate"]
 step = next(s for s in agg["steps"] if "run" in s)
 MODES = ("clean", "needs", "env", "wired",
          "gate-mixtest-never", "gate-escape-compile", "gate-compound-if",
-         "reporter-muted", "reporter-alwaysruns", "reporter-unwired")
+         "reporter-muted", "reporter-alwaysruns", "reporter-unwired",
+         "shards-always", "shards-bare", "twin-if-flipped", "twin-gate-swapped", "twin-undeferred-unchecked",
+         "twin-verdict-escape", "twin-step-drift", "escape-unguarded",
+         "switch-second-read", "switch-defers-on-FALSE")
 assert mode in MODES, mode   # a typo'd mode is not a pass
 if mode in ("needs", "env", "wired"):
     # a BLOCKING job (no continue-on-error), wired into the aggregator's needs
@@ -2181,38 +2329,64 @@ if mode == "reporter-unwired":
     # A blocking job that merely LOOKS post-verdict because someone deleted its
     # needs is the mirror hazard, not a reporter.
     wf["jobs"]["report-main-failure"]["needs"] = []
+# ── ELIXIR_WAITS_FOR_RATCHET (PR S): each weakened form must be seen ──────
+J = wf["jobs"]
+if mode == "shards-always":      # runs even when the run is cancelled
+    J["mix-test"]["if"] = "${{ always() && needs.changes.outputs.test == 'true' }}"
+if mode == "shards-bare":        # a red ratchet would SKIP the shards
+    J["mix-test"]["if"] = "needs.changes.outputs.test == 'true'"
+if mode == "twin-if-flipped":    # the twin runs when nothing was deferred
+    J["path-escape-beside"]["if"] = "${{ !cancelled() && needs.path-escape.outputs.deferred == 'false' }}"
+if mode == "twin-gate-swapped":   # deferred, a SKIPPED twin would pass
+    step["run"] = step["run"].replace('G_TWIN="NEVER" ;;', 'G_TWIN="false" ;;', 1)
+if mode == "twin-undeferred-unchecked":
+    step["run"] = step["run"].replace(
+        'if [ "${O_DEFERRED:-}" != "true" ] && [ "${R_ESCAPE_TWIN:-}" != "skipped" ]; then',
+        'if false; then', 1)
+if mode == "twin-verdict-escape":  # a refusing twin read as a plain failure
+    step["run"] = step["run"].replace('"${V_ESCAPE_TWIN:-}"', '"${V_ESCAPE:-}"', 1)
+if mode == "twin-step-drift":
+    J["path-escape-beside"]["steps"][3]["if"] = "always()"
+if mode == "escape-unguarded":
+    J["path-escape"]["steps"][4]["if"] = "${{ !cancelled() && steps.setup.outcome == 'success' }}"
+if mode == "switch-second-read":
+    J["path-escape-beside"]["steps"][0]["env"] = {"W": "${{ vars.ELIXIR_WAITS_FOR_RATCHET }}"}
+if mode == "switch-defers-on-FALSE":
+    J["path-escape"]["steps"][0]["run"] = J["path-escape"]["steps"][0]["run"].replace(
+        '"${WAITS_FOR_RATCHET-}" = "false"', '"${WAITS_FOR_RATCHET-}" = "FALSE"', 1)
 yaml.safe_dump(wf, open(dst, "w"))
 PY
   # fact_mutation <mode> <fact key> <expected> — the post-verdict predicate is
   # three clauses, and each one is shown to WITHDRAW the exemption on its own.
   fact_mutation() {
     local mode="$1" key="$2" want="$3" f="$TMPROOT/mut-$1.yml" ff="$TMPROOT/mut-$1.facts" got
-    python3 "$MUT" "$WF" "$f" "$mode"
-    python3 "$EMIT" "$f" "$ff"
-    got="$(sed -n "s|^${key}=||p" "$ff")"
+    python3 "$MUT" "$WF" "$f" "$mode" || return 1
+    python3 "$EMIT" "$f" "$ff" || return 1
+    grep -q "^${key}=" "$ff" || { bad "  mutation[$mode]: $key is absent from $ff"; return 0; }
+    got="$(sed -n "s|^${key}=||p" "$ff")" || return 1
     if [ "$got" = "$want" ]; then
       ok "  mutation[$mode]: $key = '${got}'"
     else
-      no "  mutation[$mode]: $key = '${got}', wanted '${want}'"
+      bad "  mutation[$mode]: $key = '${got}', wanted '${want}'"
     fi
   }
-  fact_mutation clean              post_verdict_jobs     "report-main-failure"
-  fact_mutation clean              post_verdict_muted    ""
-  fact_mutation clean              blocking_not_in_needs ""
+  fact_mutation clean              post_verdict_jobs     "report-main-failure" || exit 1
+  fact_mutation clean              post_verdict_muted    "" || exit 1
+  fact_mutation clean              blocking_not_in_needs "" || exit 1
   # clause (3): muting withdraws the exemption. Its detector is post_verdict_muted,
   # NOT blocking_not_in_needs — continue-on-error removes the job from `blocking`
   # in the first place, so that guard stays silent here and must not be read as
   # cover.
-  fact_mutation reporter-muted     post_verdict_muted    "report-main-failure"
-  fact_mutation reporter-muted     post_verdict_jobs     ""
-  fact_mutation reporter-muted     blocking_not_in_needs ""
+  fact_mutation reporter-muted     post_verdict_muted    "report-main-failure" || exit 1
+  fact_mutation reporter-muted     post_verdict_jobs     "" || exit 1
+  fact_mutation reporter-muted     blocking_not_in_needs "" || exit 1
   # clause (2): an unanchored `if:` is refused, and the job falls back into the
   # mirror guard.
-  fact_mutation reporter-alwaysruns post_verdict_jobs     ""
-  fact_mutation reporter-alwaysruns blocking_not_in_needs "report-main-failure"
+  fact_mutation reporter-alwaysruns post_verdict_jobs     "" || exit 1
+  fact_mutation reporter-alwaysruns blocking_not_in_needs "report-main-failure" || exit 1
   # clause (1): empty needs is not the cycle.
-  fact_mutation reporter-unwired   post_verdict_jobs     ""
-  fact_mutation reporter-unwired   blocking_not_in_needs "report-main-failure"
+  fact_mutation reporter-unwired   post_verdict_jobs     "" || exit 1
+  fact_mutation reporter-unwired   blocking_not_in_needs "report-main-failure" || exit 1
 
   # direction <mode> <expected needs_without_decide>
   direction() {
@@ -2220,50 +2394,67 @@ PY
     # `clean` goes through the same load/dump round-trip as the three broken
     # copies, so the ONLY variable between the four is the mutation itself —
     # not a YAML-dumper artefact.
-    python3 "$MUT" "$WF" "$f" "$mode"
-    python3 "$EMIT" "$f" "$ff"
-    got="$(sed -n 's|^needs_without_decide=||p' "$ff")"
+    python3 "$MUT" "$WF" "$f" "$mode" || return 1
+    python3 "$EMIT" "$f" "$ff" || return 1
+    grep -q '^needs_without_decide=' "$ff" || { bad "  mutation[$mode]: needs_without_decide is absent from $ff"; return 0; }
+    got="$(sed -n 's|^needs_without_decide=||p' "$ff")" || return 1
     if [ "$got" = "$want" ]; then
       ok "  mutation[$mode]: needs_without_decide = '${got}'"
     else
-      no "  mutation[$mode]: needs_without_decide = '${got}', wanted '${want}'"
+      bad "  mutation[$mode]: needs_without_decide = '${got}', wanted '${want}'"
     fi
   }
-  direction clean ""                             # untouched tree — silent
-  direction needs "format-ceiling"               # in needs, no env binding
-  direction env   "format-ceiling"               # in needs + env, never decided
-  direction wired ""                             # fully wired — silent again
+  direction clean "" || exit 1                             # untouched tree — silent
+  direction needs "format-ceiling" || exit 1               # in needs, no env binding
+  direction env   "format-ceiling" || exit 1               # in needs + env, never decided
+  direction wired "" || exit 1                             # fully wired — silent again
 
   # ── mutation proof for gate_mismatches, BOTH directions + the third case ──
   # direction_gate <mode> <fact-must-contain>
   direction_gate() {
     local mode="$1" want_substr="$2" f="$TMPROOT/mut-$1.yml" ff="$TMPROOT/mut-$1.facts" got
-    python3 "$MUT" "$WF" "$f" "$mode"
-    python3 "$EMIT" "$f" "$ff"
-    got="$(sed -n 's|^gate_mismatches=||p' "$ff")"
+    python3 "$MUT" "$WF" "$f" "$mode" || return 1
+    python3 "$EMIT" "$f" "$ff" || return 1
+    grep -q '^gate_mismatches=' "$ff" || { bad "  mutation[$mode]: gate_mismatches is absent from $ff"; return 0; }
+    got="$(sed -n 's|^gate_mismatches=||p' "$ff")" || return 1
     if has "$got" "$want_substr"; then
       ok "  mutation[$mode]: gate_mismatches names it ($got)"
     else
-      no "  mutation[$mode]: gate_mismatches = '${got}', wanted to contain '${want_substr}'"
+      bad "  mutation[$mode]: gate_mismatches = '${got}', wanted to contain '${want_substr}'"
     fi
   }
   # a clean tree must report no mismatches even after the round-trip
   ff="$TMPROOT/mut-clean.facts"
-  got="$(sed -n 's|^gate_mismatches=||p' "$ff")"
-  if [ "$got" = "" ]; then
+  grc=0
+  grep -q '^gate_mismatches=' "$ff" || grc=$?
+  got="$(sed -n 's|^gate_mismatches=||p' "$ff")" || exit 1
+  if [ "$grc" -eq 0 ] && [ "$got" = "" ]; then
     ok "  mutation[clean]: gate_mismatches = ''"
   else
-    no "  mutation[clean]: gate_mismatches = '${got}', wanted ''"
+    bad "  mutation[clean]: gate_mismatches = '${got}' (key check rc=$grc), wanted ''"
   fi
   # MUT1: mix-test's gate mutated to the literal NEVER — its `if:` says
   # otherwise, so this must be reported as got=NEVER want=${O_TEST}.
-  direction_gate gate-mixtest-never "mix-test: gate=NEVER want=\${O_TEST}"
+  direction_gate gate-mixtest-never "mix-test: gate=NEVER want=\${O_TEST}" || exit 1
   # MUT2: path-escape's gate mutated onto the compile output — it has no
   # `if:` at all, so this must be reported as got=${O_COMPILE} want=NEVER.
-  direction_gate gate-escape-compile 'path-escape: gate=${O_COMPILE} want=NEVER'
+  direction_gate gate-escape-compile 'path-escape: gate=${O_COMPILE} want=NEVER' || exit 1
   # a compound `if:` cannot be derived and must be an EXPLICIT mismatch, not a
   # silent default to NEVER.
-  direction_gate gate-compound-if "compound-job: if:"
+  direction_gate gate-compound-if "compound-job: if:" || exit 1
+  # ── ELIXIR_WAITS_FOR_RATCHET (PR S): the new forms cannot be weakened ────
+  # Each mutant is one weakened form; each must move a fact off its clean value.
+  direction_gate shards-always   "mix-test: if:" || exit 1
+  direction_gate shards-bare     "mix-test: if:" || exit 1
+  direction_gate twin-if-flipped "path-escape-beside: if:" || exit 1
+  fact_mutation shards-bare            "if::mix-test"     "needs.changes.outputs.test == 'true'" || exit 1
+  fact_mutation twin-gate-swapped      switch_arms        "true:G_TWIN=false;false:G_TWIN=false;*:G_TWIN=false+red" || exit 1
+  fact_mutation twin-undeferred-unchecked switch_undeferred_red False || exit 1
+  fact_mutation twin-verdict-escape    switch_verdicts    "true:V_ESCAPE;*:V_ESCAPE" || exit 1
+  fact_mutation twin-step-drift        twin_steps_equal   "False" || exit 1
+  fact_mutation escape-unguarded       escape_unguarded   "$(python3 -c 'import sys,yaml; s=yaml.safe_load(open(sys.argv[1]))["jobs"]["path-escape"]["steps"][4]; print(s.get("id") or s.get("name"))' "$WF"),verdict" || exit 1
+  fact_mutation switch-second-read     switch_var_reads   2 || exit 1
+  fact_mutation switch-defers-on-FALSE escape_switch_defers_on "FALSE" || exit 1
 fi
 echo
 
@@ -2273,7 +2464,7 @@ echo
 # not a paraphrase of it). Each case supplies exactly the env GitHub would.
 echo "case 9: the aggregator decides, and can be made red on purpose"
 AGG="$TMPROOT/elixir-gate-step.sh"
-python3 - "$WF" "$AGG" <<'PY'
+python3 - "$WF" "$AGG" <<'PY' || exit 1
 import sys, yaml
 wf = yaml.safe_load(open(sys.argv[1]))
 step = [s for s in wf["jobs"]["elixir-gate"]["steps"] if "run" in s][0]
@@ -2292,26 +2483,28 @@ GATE_OUT="$TMPROOT/gate.out"
 cells() {
   local dir="$1" spec p o v
   shift
-  mkdir -p "$dir"
+  mkdir -p "$dir" || return 1
   for spec in "$@"; do
-    IFS=: read -r p o v <<<"$spec"
-    mkdir -p "$dir/mix-test-cell-p$p-$RANDOM"
-    printf 'partition=%s\nof=%s\nverdict=%s\n' "$p" "$o" "$v" >"$(ls -d "$dir"/mix-test-cell-p"$p"-* | tail -1)/cell.txt"
+    IFS=: read -r p o v <<<"$spec" || return 1
+    mkdir -p "$dir/mix-test-cell-p$p-$RANDOM" || return 1
+    printf 'partition=%s\nof=%s\nverdict=%s\n' "$p" "$o" "$v" >"$(ls -d "$dir"/mix-test-cell-p"$p"-* | tail -1)/cell.txt" || return 1
   done
 }
 CELLS_OK="$TMPROOT/cells-ok"
-cells "$CELLS_OK" "1:2:MEASURED-CLEAN" "2:2:"
+cells "$CELLS_OK" "1:2:MEASURED-CLEAN" "2:2:" || exit 1
 gate() {
   local label="$1" want="$2"
   shift 2
   local rc
   # MIX_TEST_CELLS defaults to a complete clean set; a case that passes its
   # own MIX_TEST_CELLS overrides it (env's later assignment wins).
-  env -i PATH="$PATH" HOME="$HOME" MIX_TEST_CELLS="$CELLS_OK" "$@" bash --noprofile --norc "$AGG" >"$GATE_OUT" 2>&1 && rc=0 || rc=$?
+  # The ratchet switch defaults to its unset state (not deferred, twin
+  # skipped); the switch matrix below overrides both.
+  env -i PATH="$PATH" HOME="$HOME" MIX_TEST_CELLS="$CELLS_OK" O_DEFERRED=false R_ESCAPE_TWIN=skipped "$@" bash --noprofile --norc "$AGG" >"$GATE_OUT" 2>&1 && rc=0 || rc=$?
   if [ "$rc" -eq "$want" ]; then
     ok "$label -> exit $rc"
   else
-    no "$label -> exit $rc, wanted $want"
+    bad "$label -> exit $rc, wanted $want"
     sed 's/^/        /' "$GATE_OUT" >&2
   fi
   # The exit code ALONE is not a verdict. Eight of the ten cases below expect
@@ -2329,12 +2522,12 @@ gate() {
   if grep -qF -- "$verdict" "$GATE_OUT"; then
     ok "  …and reached its own verdict line"
   else
-    no "  …but printed NO verdict line — the step body crashed rather than decided"
+    bad "  …but printed NO verdict line — the step body crashed rather than decided"
     sed 's/^/        /' "$GATE_OUT" >&2
   fi
 }
 gate_says() {
-  if grep -q -- "$1" "$GATE_OUT"; then ok "$2"; else no "$2 (not in the step output)"; fi
+  if grep -q -- "$1" "$GATE_OUT"; then ok "$2"; else bad "$2 (not in the step output)"; fi
 }
 # gate_names <must-name> <must-not-name> — D770/D771.
 #
@@ -2352,15 +2545,15 @@ gate_names() {
   ann="$(grep '^::error' "$GATE_OUT" | tr '\n' ' ')"
   named="${ann#*NOT IN THE ALLOW-SET: }"
   if [ -z "$ann" ] || [ "$named" = "$ann" ]; then
-    no "  …but the annotation names no job at all: ${ann:-<no ::error:: line>}"
+    bad "  …but the annotation names no job at all: ${ann:-<no ::error:: line>}"
     return 0
   fi
   case "$named" in
     *"$1"*) ok "  …and the annotation names the refusing '$1'" ;;
-    *) no "  …but the annotation never named the refusing '$1': $ann" ;;
+    *) bad "  …but the annotation never named the refusing '$1': $ann" ;;
   esac
   case "$named" in
-    *"$2"*) no "  …and it names '$2', which PASSED in this run: $ann" ;;
+    *"$2"*) bad "  …and it names '$2', which PASSED in this run: $ann" ;;
     *) ok "  …and does not name the passing '$2'" ;;
   esac
 }
@@ -2376,26 +2569,26 @@ gate "full run, all green" 0 \
 #      a refusal in a LATER cell survives the fold instead of being overwritten
 #      the way a last-writer-wins job output would overwrite it.
 CELLS_MISSING="$TMPROOT/cells-missing"
-cells "$CELLS_MISSING" "1:2:MEASURED-CLEAN"
+cells "$CELLS_MISSING" "1:2:MEASURED-CLEAN" || exit 1
 gate "a Test partition never reported (matrix [1] of 2)" 1 \
   R_CHANGES=success R_TEST=success R_PROD=success R_PERF=success R_ESCAPE=success R_FORMAT=success \
   O_COMPILE=true O_TEST=true MIX_TEST_CELLS="$CELLS_MISSING"
 gate_says "partition 2 of 2 reported 0 times" "…and says which partition is missing"
 gate_names "mix-test (partitions incomplete)" "validation-perf"
 CELLS_NONE="$TMPROOT/cells-none"
-mkdir -p "$CELLS_NONE"
+mkdir -p "$CELLS_NONE" || exit 1
 # A refusal is red on its OWN annotation ("an instrument REFUSED TO MEASURE"),
 # not the allow-set one `gate` looks for, so these two arms read it directly.
 gate_refused() {
   local label="$1" rc
   shift
-  env -i PATH="$PATH" HOME="$HOME" MIX_TEST_CELLS="$CELLS_OK" "$@" bash --noprofile --norc "$AGG" >"$GATE_OUT" 2>&1 && rc=0 || rc=$?
-  if [ "$rc" -eq 1 ]; then ok "$label -> exit 1"; else no "$label -> exit $rc, wanted 1"; fi
+  env -i PATH="$PATH" HOME="$HOME" MIX_TEST_CELLS="$CELLS_OK" O_DEFERRED=false R_ESCAPE_TWIN=skipped "$@" bash --noprofile --norc "$AGG" >"$GATE_OUT" 2>&1 && rc=0 || rc=$?
+  if [ "$rc" -eq 1 ]; then ok "$label -> exit 1"; else bad "$label -> exit $rc, wanted 1"; fi
   if grep -qF -- "::error title=Elixir gate RED — an instrument REFUSED TO MEASURE" "$GATE_OUT" \
      || grep -qF -- "::error title=Elixir gate RED — a refusal reached the aggregate" "$GATE_OUT"; then
     ok "  …and reached its own REFUSED verdict line"
   else
-    no "  …but printed NO refusal verdict line — the step body crashed rather than decided"
+    bad "  …but printed NO refusal verdict line — the step body crashed rather than decided"
     sed 's/^/        /' "$GATE_OUT" >&2
   fi
 }
@@ -2404,7 +2597,7 @@ gate_refused "no Test partition uploaded a record" \
   O_COMPILE=true O_TEST=true MIX_TEST_CELLS="$CELLS_NONE"
 gate_says "no partition uploaded a record" "…and says no record arrived"
 CELLS_REFUSED="$TMPROOT/cells-refused"
-cells "$CELLS_REFUSED" "1:2:MEASURED-CLEAN" "2:2:REFUSED"
+cells "$CELLS_REFUSED" "1:2:MEASURED-CLEAN" "2:2:REFUSED" || exit 1
 gate_refused "a later Test partition REFUSED" \
   R_CHANGES=success R_TEST=success R_PROD=success R_PERF=success R_ESCAPE=success R_FORMAT=success \
   O_COMPILE=true O_TEST=true MIX_TEST_CELLS="$CELLS_REFUSED"
@@ -2483,13 +2676,69 @@ gate "skip against a garbage gate value" 1 \
   R_CHANGES=success R_TEST=skipped R_PROD=skipped R_PERF=skipped R_ESCAPE=success R_FORMAT=success \
   O_COMPILE=maybe O_TEST=maybe
 
+# (j2) THE RATCHET SWITCH (ELIXIR_WAITS_FOR_RATCHET, PR S). Every switch value
+#      path-escape can publish (true, false, empty = the switch never ran, and
+#      a stray value) × every result of path-escape and of its twin. Exactly
+#      two combinations are green: deferred with both jobs green, and not
+#      deferred with path-escape green and the twin skipped. All others red,
+#      and each must reach the gate's own verdict line, never crash.
+sw_green=0; sw_red=0; sw_bad=0
+for d in true false "" bogus; do
+  for re_ in success failure skipped cancelled; do
+    for rt in success failure skipped cancelled; do
+      want=1
+      if { [ "$d" = true ] && [ "$re_" = success ] && [ "$rt" = success ]; } \
+         || { [ "$d" = false ] && [ "$re_" = success ] && [ "$rt" = skipped ]; }; then want=0; fi
+      env -i PATH="$PATH" HOME="$HOME" MIX_TEST_CELLS="$CELLS_OK" \
+        R_CHANGES=success R_TEST=success R_PROD=success R_PERF=success R_FORMAT=success \
+        O_COMPILE=true O_TEST=true O_DEFERRED="$d" R_ESCAPE="$re_" R_ESCAPE_TWIN="$rt" \
+        bash --noprofile --norc "$AGG" >"$GATE_OUT" 2>&1 && rc=0 || rc=$?
+      if [ "$want" -eq 0 ]; then line="Elixir gate: every upstream job either succeeded"
+      else line="::error::Elixir gate: at least one upstream job is not in the allow-set"; fi
+      if [ "$rc" -eq "$want" ] && grep -qF -- "$line" "$GATE_OUT"; then
+        if [ "$want" -eq 0 ]; then sw_green=$((sw_green + 1)); else sw_red=$((sw_red + 1)); fi
+      else
+        sw_bad=$((sw_bad + 1))
+        bad "switch: deferred='$d' path-escape=$re_ twin=$rt -> exit $rc, wanted $want with its verdict line"
+        sed 's/^/        /' "$GATE_OUT" >&2
+      fi
+    done
+  done
+done
+if [ "$sw_bad" -eq 0 ] && [ "$sw_green" -eq 2 ] && [ "$sw_red" -eq 62 ]; then
+  ok "switch matrix: 64 combinations, exactly 2 green (deferred+both green, undeferred+twin skipped), 62 red, none crashed"
+else
+  bad "switch matrix: green=$sw_green red=$sw_red wrong=$sw_bad (wanted 2/62/0)"
+fi
+gate "switch deferred: the twin is skipped (path-escape green, nothing ran the ratchet)" 1 \
+  R_CHANGES=success R_TEST=success R_PROD=success R_PERF=success R_ESCAPE=success R_FORMAT=success \
+  O_COMPILE=true O_TEST=true O_DEFERRED=true R_ESCAPE_TWIN=skipped
+gate_names "path-escape ratchet (beside the shards)" "mix-test"
+gate "switch undeferred: the twin ran anyway" 1 \
+  R_CHANGES=success R_TEST=success R_PROD=success R_PERF=success R_ESCAPE=success R_FORMAT=success \
+  O_COMPILE=true O_TEST=true O_DEFERRED=false R_ESCAPE_TWIN=success
+gate_names "ran undeferred" "mix-test"
+gate "switch: path-escape published no value" 1 \
+  R_CHANGES=success R_TEST=success R_PROD=success R_PERF=success R_ESCAPE=success R_FORMAT=success \
+  O_COMPILE=true O_TEST=true O_DEFERRED= R_ESCAPE_TWIN=skipped
+gate_names "path-escape switch (no value)" "mix-test"
+# the refusal channel follows the work: a twin that exits 2 is a REFUSAL
+gate_refused "switch deferred: the twin REFUSED" \
+  R_CHANGES=success R_TEST=success R_PROD=success R_PERF=success R_ESCAPE=success R_FORMAT=success \
+  O_COMPILE=true O_TEST=true O_DEFERRED=true R_ESCAPE_TWIN=failure V_ESCAPE_TWIN=REFUSED
+gate_says "REFUSED path-escape ratchet (beside the shards)" "…and names the twin as the refusing job"
+gate_refused "switch undeferred: path-escape REFUSED (a stale twin verdict cannot hide it)" \
+  R_CHANGES=success R_TEST=success R_PROD=success R_PERF=success R_ESCAPE=failure R_FORMAT=success \
+  O_COMPILE=true O_TEST=true O_DEFERRED=false V_ESCAPE=REFUSED V_ESCAPE_TWIN=MEASURED-CLEAN
+gate_says "REFUSED path-escape ratchet:" "…and names path-escape as the refusing job"
+
 # (k) the aggregator's own step body must be able to fail. If the extracted
 #     script were empty or unparseable every case above would "pass" at exit 0
 #     for the wrong reason — so assert it produced a real verdict line.
 if [ -s "$AGG" ] && grep -q "unrecognised result" "$AGG"; then
   ok "the extracted step body is the real one (non-empty, carries the allow-set)"
 else
-  no "extracted an empty or wrong step body — every case above proved nothing"
+  bad "extracted an empty or wrong step body — every case above proved nothing"
 fi
 echo
 
@@ -2532,21 +2781,26 @@ PY
 then
   ok "extracted the 'sets' step body with every Actions expression substituted"
 else
-  no "could not extract the 'sets' step body from $DISP_WF (see the line above) — every dispatcher arm below measures nothing"
+  bad "could not extract the 'sets' step body from $DISP_WF (see the line above) — every dispatcher arm below measures nothing"
 fi
 
 DR="$TMPROOT/dispatchrepo"
-mkdir -p "$DR/api/lib" "$DR/docs" "$DR/internal/taskboard" "$DR/scripts"
-cp "$SCRIPT" "$REAL_ROOT/scripts/elixir-path-escape-check.test.sh" "$DR/scripts/"
-: >"$DR/api/lib/a.ex"
+mkdir -p "$DR/api/lib" "$DR/api/test" "$DR/docs" "$DR/internal/taskboard" "$DR/scripts" || exit 1
+cp "$SCRIPT" "$REAL_ROOT/scripts/elixir-path-escape-check.test.sh" "$DR/scripts/" || exit 1
+: >"$DR/api/lib/a.ex" || exit 1
+: >"$DR/api/test/a_test.exs" || exit 1
+printf '# @impacted-by lib/a.ex\n' >"$DR/api/test/http_test.exs" || exit 1
+: >"$DR/api/lib/b.ex" || exit 1
+: >"$DR/api/test/b_test.exs" || exit 1
+printf '# @impacted-by lib/b.ex\n' >"$DR/api/test/reader_test.exs" || exit 1
 # NON-EMPTY on purpose: the rename cases below need git's rename detection to
 # actually fire, and an empty blob is not a rename source worth the name.
-printf 'moved-a\nmoved-b\nmoved-c\n' >"$DR/api/lib/moved.ex"
-: >"$DR/docs/guide.md"
-: >"$DR/internal/taskboard/components.go"
-git -C "$DR" init -q
-git -C "$DR" add -A >/dev/null 2>&1
-git -C "$DR" -c user.email=t@t -c user.name=t commit -qm base >/dev/null 2>&1
+printf 'moved-a\nmoved-b\nmoved-c\n' >"$DR/api/lib/moved.ex" || exit 1
+: >"$DR/docs/guide.md" || exit 1
+: >"$DR/internal/taskboard/components.go" || exit 1
+git -C "$DR" init -q || exit 1
+git -C "$DR" add -A >/dev/null 2>&1 || exit 1
+git -C "$DR" -c user.email=t@t -c user.name=t commit -qm base >/dev/null 2>&1 || exit 1
 BASE_SHA="$(git -C "$DR" rev-parse HEAD)"
 
 # THE STAND-IN FOR refs/pull/N/merge. The dispatcher pins the path-set script to
@@ -2554,14 +2808,14 @@ BASE_SHA="$(git -C "$DR" rev-parse HEAD)"
 # of the fixture repo, reached with the remote `.`. Every arm below therefore
 # exercises the PINNED read — the shipped path — not the fallback. An arm that
 # wants the fallback sets PIN_REF to a ref that does not exist.
-git -C "$DR" branch pinned-merge "$BASE_SHA"
-mkdir -p "$TMPROOT/runner-temp"
+git -C "$DR" branch pinned-merge "$BASE_SHA" || exit 1
+mkdir -p "$TMPROOT/runner-temp" || exit 1
 
 # dispatch <label> <expected-rc> <expected-compile> <expected-test> <event> <base>
 dispatch() {
   local label="$1" want="$2" wc="$3" wt="$4" ev="$5" bs="$6"
   local rc gotc gott
-  : >"$TMPROOT/gh_output"
+  : >"$TMPROOT/gh_output" || return 1
   (cd "$DR" && env T_EVENT="$ev" T_BASE="$bs" T_PRNUM="${PIN_PRNUM:-0}" \
     DISPATCH_PIN_REMOTE="${PIN_REMOTE:-.}" \
     DISPATCH_PIN_REF="${PIN_REF:-refs/heads/pinned-merge}" \
@@ -2571,7 +2825,7 @@ dispatch() {
   if [ "$rc" -eq "$want" ]; then
     ok "$label -> exit $rc"
   else
-    no "$label -> exit $rc, wanted $want"
+    bad "$label -> exit $rc, wanted $want"
     sed 's/^/        /' "$GATE_OUT" >&2
     return 0
   fi
@@ -2579,39 +2833,122 @@ dispatch() {
   # `set -e`, abort the whole harness mid-run — silently truncating the
   # remaining cases into an apparent pass.
   [ "$want" -eq 0 ] || return 0
-  gotc="$(sed -n 's/^compile=//p' "$TMPROOT/gh_output")"
-  gott="$(sed -n 's/^test=//p' "$TMPROOT/gh_output")"
+  gotc="$(sed -n 's/^compile=//p' "$TMPROOT/gh_output")" || return 1
+  gott="$(sed -n 's/^test=//p' "$TMPROOT/gh_output")" || return 1
   if [ "$gotc" = "$wc" ] && [ "$gott" = "$wt" ]; then
     ok "  …emits compile=$gotc test=$gott"
   else
-    no "  …emitted compile=$gotc test=$gott, wanted compile=$wc test=$wt"
+    bad "  …emitted compile=$gotc test=$gott, wanted compile=$wc test=$wt"
   fi
 }
 
 # a docs-only PR is the whole point of the shim: skip the suite, honestly
-git -C "$DR" checkout -q -b docs-only
-: >"$DR/docs/another.md"
-git -C "$DR" add -A >/dev/null 2>&1
-git -C "$DR" -c user.email=t@t -c user.name=t commit -qm docs >/dev/null 2>&1
-dispatch "docs-only PR" 0 false false pull_request "$BASE_SHA"
+git -C "$DR" checkout -q -b docs-only || exit 1
+: >"$DR/docs/another.md" || exit 1
+git -C "$DR" add -A >/dev/null 2>&1 || exit 1
+git -C "$DR" -c user.email=t@t -c user.name=t commit -qm docs >/dev/null 2>&1 || exit 1
+dispatch "docs-only PR" 0 false false pull_request "$BASE_SHA" || exit 1
 
 # a Go glyph-table change selects the TEST set but not the compile set — the
 # family the obvious `api/**` filter silently drops (charter D31)
-git -C "$DR" checkout -q -b taskboard "$BASE_SHA"
-printf 'x\n' >"$DR/internal/taskboard/components.go"
-git -C "$DR" add -A >/dev/null 2>&1
-git -C "$DR" -c user.email=t@t -c user.name=t commit -qm glyphs >/dev/null 2>&1
-dispatch "internal/taskboard-only PR" 0 false true pull_request "$BASE_SHA"
+git -C "$DR" checkout -q -b taskboard "$BASE_SHA" || exit 1
+printf 'x\n' >"$DR/internal/taskboard/components.go" || exit 1
+git -C "$DR" add -A >/dev/null 2>&1 || exit 1
+git -C "$DR" -c user.email=t@t -c user.name=t commit -qm glyphs >/dev/null 2>&1 || exit 1
+dispatch "internal/taskboard-only PR" 0 false true pull_request "$BASE_SHA" || exit 1
 
 # an api/** change selects everything
-git -C "$DR" checkout -q -b apichange "$BASE_SHA"
-printf 'x\n' >"$DR/api/lib/a.ex"
-git -C "$DR" add -A >/dev/null 2>&1
-git -C "$DR" -c user.email=t@t -c user.name=t commit -qm api >/dev/null 2>&1
-dispatch "api/** PR" 0 true true pull_request "$BASE_SHA"
+git -C "$DR" checkout -q -b apichange "$BASE_SHA" || exit 1
+printf 'x\n' >"$DR/api/lib/a.ex" || exit 1
+git -C "$DR" add -A >/dev/null 2>&1 || exit 1
+git -C "$DR" -c user.email=t@t -c user.name=t commit -qm api >/dev/null 2>&1 || exit 1
+dispatch "api/** PR" 0 true true pull_request "$BASE_SHA" || exit 1
 
 # push to main never skips, regardless of what changed
-dispatch "push event" 0 true true push ""
+dispatch "push event" 0 true true push "" || exit 1
+
+# ── gh-36553: a workflow-only PR runs the tests that read workflow files ────
+# #36316 changed only a workflow; `sets` said test=false, the Test job skipped,
+# and main went red on coupled_artifacts_test.exs ("every derived coupling
+# names a producer"). MUTATION HOOK: run with
+# ELIXIR_DISPATCH_WF=<origin/main's elixir.yml from before gh-36553> and the
+# `sets` arm answers test=false and the `scope` arm names no routed test.
+git -C "$DR" checkout -q -b workflow-only "$BASE_SHA" || exit 1
+mkdir -p "$DR/.github/workflows" || exit 1
+printf 'x\n' >"$DR/.github/workflows/x.yml" || exit 1
+git -C "$DR" add -A >/dev/null 2>&1 || exit 1
+git -C "$DR" -c user.email=t@t -c user.name=t commit -qm workflow >/dev/null 2>&1 || exit 1
+dispatch "a workflow-only PR (.github/workflows/x.yml) turns the Test job on" 0 false true pull_request "$BASE_SHA" || exit 1
+
+# …and the `scope` step narrows it to ONE cell. Only routed tests: mode
+# `routed` (just those files). With an api/test change too: mode `direct`
+# (that test, the routed ones, and the selector's ALWAYS set).
+SCOPE_STEP="$TMPROOT/scope-step.sh"
+if python3 - "$DISP_WF" "$SCOPE_STEP" <<'PY'
+import sys, re, yaml
+wf = yaml.safe_load(open(sys.argv[1]))
+step = [s for s in wf["jobs"]["changes"]["steps"] if s.get("id") == "scope"][0]
+body = step["run"]
+left = sorted(set(re.findall(r"\$\{\{.*?\}\}", body)))
+if left:
+    sys.stderr.write("the `scope` step body uses Actions expressions: %s\n" % ", ".join(left))
+    sys.exit(3)
+open(sys.argv[2], "w").write(body)
+PY
+then
+  scope_ok=1
+else
+  scope_ok=0
+  bad "could not extract the 'scope' step body from $DISP_WF — the scope arms measure nothing"
+fi
+
+# scope_run <label> <base> <mode> <direct>, against the branch checked out in $DR.
+scope_run() {
+  local label="$1" bs="$2" wm="$3" wd="$4" sc_rc=0 sc_mode sc_cells sc_direct
+  [ "$scope_ok" -eq 1 ] || return 0
+  # The step looks for the door predicate in the checkout. UNTRACKED copies,
+  # removed below: committed, they would be in-set paths in later arms. The
+  # predicate is a declared program that derives no family, so a tree holding
+  # it alone reads as a BLIND extractor (exit 2); check-doc-budgets.sh rides
+  # along to derive one, as it does on the real tree.
+  cp "$REAL_ROOT/scripts/elixir-impacted-tests.sh" "$REAL_ROOT/scripts/check-doc-budgets.sh" "$DR/scripts/" || return 1
+  : >"$TMPROOT/scope_output" || return 1
+  (cd "$DR" && env EVENT_NAME=pull_request BASE_SHA="$bs" FULL_CI=false \
+    RUNNER_TEMP="$TMPROOT/runner-temp" GITHUB_OUTPUT="$TMPROOT/scope_output" \
+    bash --noprofile --norc "$SCOPE_STEP") >"$GATE_OUT" 2>&1 || sc_rc=$?
+  rm -f "$DR/scripts/elixir-impacted-tests.sh" "$DR/scripts/check-doc-budgets.sh" || return 1
+  sc_mode="$(sed -n 's/^test_mode=//p' "$TMPROOT/scope_output")" || return 1
+  sc_cells="$(sed -n 's/^test_cells=//p' "$TMPROOT/scope_output")" || return 1
+  sc_direct="$(sed -n 's/^test_direct=//p' "$TMPROOT/scope_output")" || return 1
+  if [ "$sc_rc" -eq 0 ] && [ "$sc_mode" = "$wm" ] && [ "$sc_cells" = '[1]' ] && [ "$sc_direct" = "$wd" ]; then
+    ok "  …scope: $label"
+  else
+    bad "  …scope ($label) gave rc=$sc_rc mode='$sc_mode' cells='$sc_cells' direct='$sc_direct', wanted mode=$wm direct='$wd'"
+    sed 's/^/        /' "$GATE_OUT" >&2
+  fi
+}
+
+scope_run "ONE cell, mode routed: coupled_artifacts_test.exs and pds_door_census_test.exs only" \
+  "$BASE_SHA" routed "test/barkpark/coupled_artifacts_test.exs test/barkpark/pds_door_census_test.exs" || exit 1
+
+git -C "$DR" checkout -q -b workflow-plus-test "$BASE_SHA" || exit 1
+mkdir -p "$DR/.github/workflows" "$DR/api/test/barkpark" || exit 1
+printf 'x\n' >"$DR/.github/workflows/x.yml" || exit 1
+printf 'x\n' >"$DR/api/test/barkpark/own_test.exs" || exit 1
+git -C "$DR" add -A >/dev/null 2>&1 || exit 1
+git -C "$DR" -c user.email=t@t -c user.name=t commit -qm workflow-plus-test >/dev/null 2>&1 || exit 1
+scope_run "a workflow plus an api/test file stays mode direct, routed tests added" \
+  "$BASE_SHA" direct "test/barkpark/coupled_artifacts_test.exs test/barkpark/own_test.exs test/barkpark/pds_door_census_test.exs" || exit 1
+
+git -C "$DR" checkout -q apichange || exit 1
+scope_run "a lib edit selects both its mirror and its marked HTTP test" \
+  "$BASE_SHA" direct "test/a_test.exs test/http_test.exs" || exit 1
+
+printf 'x\n' >"$DR/api/lib/b.ex" || exit 1
+git -C "$DR" add api/lib/b.ex || exit 1
+git -C "$DR" -c user.email=t@t -c user.name=t commit -qm second-lib || exit 1
+scope_run "two lib edits select both mirrors and both marked tests" \
+  "$BASE_SHA" direct "test/a_test.exs test/b_test.exs test/http_test.exs test/reader_test.exs" || exit 1
 
 # ── THE FIVE FALSE-GREEN CLASSES the plain `--name-only` producer let through ─
 # Every probe above this line is ASCII and rename-free, which is exactly why the
@@ -2625,25 +2962,25 @@ dispatch "push event" 0 true true push ""
 # (1) a DOUBLE-QUOTE path inside the declared set. Not merely a non-ASCII one:
 #     core.quotepath=false silences the octal escaping and leaves this class
 #     wide open, so a fix tested only against é would certify a hole.
-git -C "$DR" checkout -q -b dquote "$BASE_SHA"
-printf 'x\n' >"$DR/api/lib/we\"ird.ex"
-git -C "$DR" add -A >/dev/null 2>&1
-git -C "$DR" -c user.email=t@t -c user.name=t commit -qm dquote >/dev/null 2>&1
-dispatch 'a path containing a double quote' 0 true true pull_request "$BASE_SHA"
+git -C "$DR" checkout -q -b dquote "$BASE_SHA" || exit 1
+printf 'x\n' >"$DR/api/lib/we\"ird.ex" || exit 1
+git -C "$DR" add -A >/dev/null 2>&1 || exit 1
+git -C "$DR" -c user.email=t@t -c user.name=t commit -qm dquote >/dev/null 2>&1 || exit 1
+dispatch 'a path containing a double quote' 0 true true pull_request "$BASE_SHA" || exit 1
 
 # (2) a rename OUT of the declared set. Compiled code just left api/** — the
 #     suite MUST run — but rename detection names only docs/.
-git -C "$DR" checkout -q -b renameout "$BASE_SHA"
-git -C "$DR" mv api/lib/moved.ex docs/moved.ex >/dev/null 2>&1
-git -C "$DR" -c user.email=t@t -c user.name=t commit -qm renameout >/dev/null 2>&1
-dispatch "a rename OUT of the declared set" 0 true true pull_request "$BASE_SHA"
+git -C "$DR" checkout -q -b renameout "$BASE_SHA" || exit 1
+git -C "$DR" mv api/lib/moved.ex docs/moved.ex >/dev/null 2>&1 || exit 1
+git -C "$DR" -c user.email=t@t -c user.name=t commit -qm renameout >/dev/null 2>&1 || exit 1
+dispatch "a rename OUT of the declared set" 0 true true pull_request "$BASE_SHA" || exit 1
 
 # (3) …and a rename INTO the set still classifies true — `--no-renames` prints
 #     BOTH sides, so closing (2) must not have cost the obvious direction.
-git -C "$DR" checkout -q -b renamein "$BASE_SHA"
-git -C "$DR" mv docs/guide.md api/lib/guide.md >/dev/null 2>&1
-git -C "$DR" -c user.email=t@t -c user.name=t commit -qm renamein >/dev/null 2>&1
-dispatch "a rename INTO the declared set" 0 true true pull_request "$BASE_SHA"
+git -C "$DR" checkout -q -b renamein "$BASE_SHA" || exit 1
+git -C "$DR" mv docs/guide.md api/lib/guide.md >/dev/null 2>&1 || exit 1
+git -C "$DR" -c user.email=t@t -c user.name=t commit -qm renamein >/dev/null 2>&1 || exit 1
+dispatch "a rename INTO the declared set" 0 true true pull_request "$BASE_SHA" || exit 1
 
 # ── (4) A NEWLINE INSIDE A PATH (cch-bl-nul-native-path-matcher) ────────────
 # `-z` closed quoting, but the old producer's `| tr '\0' '\n'` re-opened ONE
@@ -2665,36 +3002,37 @@ dispatch "a rename INTO the declared set" 0 true true pull_request "$BASE_SHA"
 #        producer answered true/true (its `api` fragment matches
 #        `^api(/|$)`) — an over-run, not the skip the filing described.
 #        Asserted so a matcher that still splits records cannot pass.
-git -C "$DR" checkout -q -b nlfamily-base "$BASE_SHA"
-cp "$REAL_ROOT/scripts/check-doc-budgets.sh" "$DR/scripts/"
-git -C "$DR" add -A >/dev/null 2>&1
-git -C "$DR" -c user.email=t@t -c user.name=t commit -qm nlfamily-base >/dev/null 2>&1
+git -C "$DR" checkout -q -b nlfamily-base "$BASE_SHA" || exit 1
+cp "$REAL_ROOT/scripts/check-doc-budgets.sh" "$DR/scripts/" || exit 1
+git -C "$DR" add -A >/dev/null 2>&1 || exit 1
+git -C "$DR" -c user.email=t@t -c user.name=t commit -qm nlfamily-base >/dev/null 2>&1 || exit 1
 NL_BASE="$(git -C "$DR" rev-parse HEAD)"
 # THE PRECONDITION: the fixture must DERIVE the family, or (4a) is vacuous.
-nl_fam="$( (cd "$DR" && bash scripts/elixir-path-escape-check.sh --print-families) 2>&1 )" || true
-if grep -qF -- 'docs/cards/*.md' <<<"$nl_fam"; then
+nl_rc=0
+nl_fam="$( (cd "$DR" && bash scripts/elixir-path-escape-check.sh --print-families) 2>&1 )" || nl_rc=$?
+if [ "$nl_rc" -eq 0 ] && grep -qF -- 'docs/cards/*.md' <<<"$nl_fam"; then
   ok "(4) the fixture derives the two-ended family docs/cards/*.md"
 else
-  no "(4) the fixture does not derive docs/cards/*.md — (4a) cannot fail for the right reason. It printed: $nl_fam"
+  bad "(4) the fixture does not derive docs/cards/*.md (rc=$nl_rc) — (4a) cannot fail for the right reason. It printed: $nl_fam"
 fi
-git -C "$DR" checkout -q -b nlfamily "$NL_BASE"
-mkdir -p "$DR/docs/cards"
-printf 'x\n' >"$DR/docs/cards/a"$'\n'"b.md"
-git -C "$DR" add -A >/dev/null 2>&1
-git -C "$DR" -c user.email=t@t -c user.name=t commit -qm nlfamily >/dev/null 2>&1
-dispatch '(4a) a NEWLINE inside a two-ended family path (docs/cards/a<LF>b.md)' 0 false true pull_request "$NL_BASE"
-git -C "$DR" checkout -q -b nldir "$BASE_SHA"
-mkdir -p "$DR/api/li"$'\n'"b"
-printf 'x\n' >"$DR/api/li"$'\n'"b/x.ex"
-git -C "$DR" add -A >/dev/null 2>&1
-git -C "$DR" -c user.email=t@t -c user.name=t commit -qm nldir >/dev/null 2>&1
-dispatch '(4b) a NEWLINE inside the directory of an in-set path (api/li<LF>b/x.ex)' 0 true true pull_request "$BASE_SHA"
-git -C "$DR" checkout -q -b nltop "$BASE_SHA"
-mkdir -p "$DR/api"$'\n'"foo/lib"
-printf 'x\n' >"$DR/api"$'\n'"foo/lib/x.ex"
-git -C "$DR" add -A >/dev/null 2>&1
-git -C "$DR" -c user.email=t@t -c user.name=t commit -qm nltop >/dev/null 2>&1
-dispatch '(4c) the filing example api<LF>foo/lib/x.ex is NOT under api/' 0 false false pull_request "$BASE_SHA"
+git -C "$DR" checkout -q -b nlfamily "$NL_BASE" || exit 1
+mkdir -p "$DR/docs/cards" || exit 1
+printf 'x\n' >"$DR/docs/cards/a"$'\n'"b.md" || exit 1
+git -C "$DR" add -A >/dev/null 2>&1 || exit 1
+git -C "$DR" -c user.email=t@t -c user.name=t commit -qm nlfamily >/dev/null 2>&1 || exit 1
+dispatch '(4a) a NEWLINE inside a two-ended family path (docs/cards/a<LF>b.md)' 0 false true pull_request "$NL_BASE" || exit 1
+git -C "$DR" checkout -q -b nldir "$BASE_SHA" || exit 1
+mkdir -p "$DR/api/li"$'\n'"b" || exit 1
+printf 'x\n' >"$DR/api/li"$'\n'"b/x.ex" || exit 1
+git -C "$DR" add -A >/dev/null 2>&1 || exit 1
+git -C "$DR" -c user.email=t@t -c user.name=t commit -qm nldir >/dev/null 2>&1 || exit 1
+dispatch '(4b) a NEWLINE inside the directory of an in-set path (api/li<LF>b/x.ex)' 0 true true pull_request "$BASE_SHA" || exit 1
+git -C "$DR" checkout -q -b nltop "$BASE_SHA" || exit 1
+mkdir -p "$DR/api"$'\n'"foo/lib" || exit 1
+printf 'x\n' >"$DR/api"$'\n'"foo/lib/x.ex" || exit 1
+git -C "$DR" add -A >/dev/null 2>&1 || exit 1
+git -C "$DR" -c user.email=t@t -c user.name=t commit -qm nltop >/dev/null 2>&1 || exit 1
+dispatch '(4c) the filing example api<LF>foo/lib/x.ex is NOT under api/' 0 false false pull_request "$BASE_SHA" || exit 1
 
 # ── THE WORKFLOW/SCRIPT VERSION SKEW (task-3a81e68f7027ca98) ───────────────
 # GitHub takes the WORKFLOW FILE for a pull_request run from the MERGE REF while
@@ -2703,11 +3041,11 @@ dispatch '(4c) the filing example api<LF>foo/lib/x.ex is NOT under api/' 0 false
 # (2026-09-11, job 103113143741): exit 2, `unknown path set`, a RED required gate
 # with no defect in the PR. The fixture head below carries a script that does NOT
 # know the `test` set; the pin points at a ref that does.
-git -C "$DR" checkout -q -b oldscript "$BASE_SHA"
+git -C "$DR" checkout -q -b oldscript "$BASE_SHA" || exit 1
 sed 's/^    compile | test) ;;$/    compile) ;;/' \
-  "$REAL_ROOT/scripts/elixir-path-escape-check.sh" >"$DR/scripts/elixir-path-escape-check.sh"
-git -C "$DR" add -A >/dev/null 2>&1
-git -C "$DR" -c user.email=t@t -c user.name=t commit -qm oldscript >/dev/null 2>&1
+  "$REAL_ROOT/scripts/elixir-path-escape-check.sh" >"$DR/scripts/elixir-path-escape-check.sh" || exit 1
+git -C "$DR" add -A >/dev/null 2>&1 || exit 1
+git -C "$DR" -c user.email=t@t -c user.name=t commit -qm oldscript >/dev/null 2>&1 || exit 1
 
 # THE PRECONDITION, asserted before the verdict — never inferred from it. A sed
 # that matched nothing leaves the CURRENT script on the head and the arm below
@@ -2717,7 +3055,7 @@ skew_out="$( (cd "$DR" && bash scripts/elixir-path-escape-check.sh --match test 
 if [ "$skew_rc" -eq 2 ] && has "$skew_out" "unknown path set 'test'"; then
   ok "the fixture head's script REFUSES --match test (exit 2) — the skew is real"
 else
-  no "the fixture head's script still answers --match test (rc=$skew_rc, '$skew_out') — the arm below cannot fail for the right reason"
+  bad "the fixture head's script still answers --match test (rc=$skew_rc, '$skew_out') — the arm below cannot fail for the right reason"
 fi
 
 # scripts/elixir-path-escape-check.sh is in BOTH sets (measured: --match compile
@@ -2725,7 +3063,7 @@ fi
 # compile=true test=true. The load-bearing half is the EXIT CODE: without the
 # pin this step dies on the `--match test` refusal under `set -euo pipefail`
 # and emits no verdict at all.
-dispatch "version skew: the head's script predates the test set name" 0 true true pull_request "$BASE_SHA"
+dispatch "version skew: the head's script predates the test set name" 0 true true pull_request "$BASE_SHA" || exit 1
 gate_says "path-set script: refs/heads/pinned-merge" "  …and says which ref it read the script from"
 
 # THE NEGATIVE CONTROL for the pin: an unreadable pin ref (a conflicted PR has no
@@ -2742,26 +3080,26 @@ gate_says "could NOT read scripts/elixir-path-escape-check.sh out of" "  …name
 # left its author with a permanently red required context and no self-service
 # fix. It dispatches TRUE — the full suite, measured 9m31s-16m29s: expensive,
 # never wrong. Everything else still reds.
-git -C "$DR" checkout -q -b emptydiff "$BASE_SHA"
-dispatch "empty diff (base == HEAD)" 0 true true pull_request "$(git -C "$DR" rev-parse HEAD)"
+git -C "$DR" checkout -q -b emptydiff "$BASE_SHA" || exit 1
+dispatch "empty diff (base == HEAD)" 0 true true pull_request "$(git -C "$DR" rev-parse HEAD)" || exit 1
 gate_says "changed-file set is EMPTY" "  …and names the shape"
 gate_says "::warning" "  …as a WARNING, not a brick"
 gate_says "9m31s-16m29s" "  …and names the cost it just chose to pay"
-dispatch "unresolvable base sha" 1 - - pull_request 0000000000000000000000000000000000000000
+dispatch "unresolvable base sha" 1 - - pull_request 0000000000000000000000000000000000000000 || exit 1
 gate_says "not resolvable in this checkout" "  …and refuses to guess a base"
-dispatch "missing base sha" 1 - - pull_request ""
+dispatch "missing base sha" 1 - - pull_request "" || exit 1
 gate_says "carries no base sha" "  …and says why"
 
 # a base with NO common ancestor: `git diff base...HEAD` exits 128 with a bare
 # `fatal: … no merge base` and zero annotation. Named, not fatalled.
-git -C "$DR" checkout -q --orphan noancestor >/dev/null 2>&1
-git -C "$DR" rm -rq --cached . >/dev/null 2>&1 || true
-rm -rf "${DR:?}/api" "${DR:?}/docs" "${DR:?}/internal"
-mkdir -p "$DR/api/lib"
-printf 'z\n' >"$DR/api/lib/orphan.ex"
-git -C "$DR" add -A >/dev/null 2>&1
-git -C "$DR" -c user.email=t@t -c user.name=t commit -qm orphan >/dev/null 2>&1
-dispatch "a base with no common ancestor" 1 - - pull_request "$BASE_SHA"
+git -C "$DR" checkout -q --orphan noancestor >/dev/null 2>&1 || exit 1
+git -C "$DR" rm -rq --cached . >/dev/null 2>&1 || exit 1
+rm -rf "${DR:?}/api" "${DR:?}/docs" "${DR:?}/internal" || exit 1
+mkdir -p "$DR/api/lib" || exit 1
+printf 'z\n' >"$DR/api/lib/orphan.ex" || exit 1
+git -C "$DR" add -A >/dev/null 2>&1 || exit 1
+git -C "$DR" -c user.email=t@t -c user.name=t commit -qm orphan >/dev/null 2>&1 || exit 1
+dispatch "a base with no common ancestor" 1 - - pull_request "$BASE_SHA" || exit 1
 gate_says "share NO common ancestor" "  …and names the condition, not a raw git fatal"
 gate_says "refusing a two-dot fallback" "  …and refuses the fallback that sweeps in the whole base"
 echo
@@ -2779,62 +3117,74 @@ echo
 # what lets the mutation arms below delete a door for real.
 echo "case 11: a zero-census idiom proves its detector on a synthetic case, or the run refuses"
 FX_PROVE="$TMPROOT/prove"
-make_fixture "$FX_PROVE"
-mkdir -p "$FX_PROVE/scripts"
-cp "$SCRIPT" "$FX_PROVE/scripts/elixir-path-escape-check.sh"
+make_fixture "$FX_PROVE" || exit 1
+mkdir -p "$FX_PROVE/scripts" || exit 1
+cp "$SCRIPT" "$FX_PROVE/scripts/elixir-path-escape-check.sh" || exit 1
+# A self-scan also runs the routed arm (gh-36553), which wants every routed test
+# on disk in the checkout. Empty stand-ins, named by the script's own table:
+# they carry no read, so the census this case measures is unchanged.
+prove_routed="$(printf '%s\n' .github/workflows/x.yml .github/required-checks.json | bash "$SCRIPT" --route 2>/dev/null)" || exit 1
+[ -n "$prove_routed" ] || { echo "--route named no test for the case 11 stand-ins" >&2; exit 1; }
+while IFS= read -r rt; do
+  [ -n "$rt" ] || continue
+  mkdir -p "$FX_PROVE/$(dirname -- "$rt")" || exit 1
+  : >"$FX_PROVE/$rt" || exit 1
+done <<EOF
+$prove_routed
+EOF
 
 out="$(bash "$FX_PROVE/scripts/elixir-path-escape-check.sh" 2>&1)" && rc=0 || rc=$?
 if [ "$rc" -eq 0 ]; then
   ok "case 11a: a self-scan of a clean fixture checkout is green"
 else
-  no "case 11a: the clean fixture self-scan redded — every arm below would prove nothing: $out"
+  bad "case 11a: the clean fixture self-scan redded — every arm below would prove nothing: $out"
 fi
 if has "$out" "detector PROVEN on a synthetic case"; then
   ok "case 11a: the zero-census doors are PROVEN, not assumed"
 else
-  no "case 11a: no proof line — the zero-census arm never ran: $out"
+  bad "case 11a: no proof line — the zero-census arm never ran: $out"
 fi
 if has "$out" "idiom lib-rootattr: 0 live read(s), detector PROVEN"; then
   ok "case 11a: lib-rootattr — the one idiom with no arm anywhere in this harness — is proven"
 else
-  no "case 11a: lib-rootattr is still unproven: $out"
+  bad "case 11a: lib-rootattr is still unproven: $out"
 fi
 
 # --- 7b: a BLINDED door must be named, not counted -------------------------
 # The sigil door is the mutation subject: it is the one whose deletion leaves
 # every other tag intact, so a red here cannot be a collapse in disguise.
 MUT_PROVE="$FX_PROVE/scripts/elixir-path-escape-check.sh"
-cp "$SCRIPT" "$MUT_PROVE"
-perl -0pi -e "s/      case \"\\\$lit\" in\n        '~'\\*\\)/      case \"\\\$lit\" in\n        'ZZNEVERZZ'*)/" "$MUT_PROVE"
+cp "$SCRIPT" "$MUT_PROVE" || exit 1
+perl -0pi -e "s/      case \"\\\$lit\" in\n        '~'\\*\\)/      case \"\\\$lit\" in\n        'ZZNEVERZZ'*)/" "$MUT_PROVE" || exit 1
 if grep -q 'ZZNEVERZZ' "$MUT_PROVE"; then
   ok "case 11b: the sigil-door mutation applied (the fixture really changed)"
 else
-  no "case 11b: the sigil-door mutation did NOT apply — this case would prove nothing"
+  bad "case 11b: the sigil-door mutation did NOT apply — this case would prove nothing"
 fi
 out="$(bash "$MUT_PROVE" 2>&1)" && rc=0 || rc=$?
 if [ "$rc" -ne 0 ]; then
   ok "case 11b: exit $rc (non-zero) with the sigil door blinded"
 else
-  no "case 11b: a blinded door still greened — the proof is inert: $out"
+  bad "case 11b: a blinded door still greened — the proof is inert: $out"
 fi
 if has "$out" "idiom 'test-sigildir' resolved 0 reads on this tree AND did not fire on its own synthetic fixture"; then
   ok "case 11b: names the blind door and says its zero was never coverage"
 else
-  no "case 11b: did not name test-sigildir as BLIND: $out"
+  bad "case 11b: did not name test-sigildir as BLIND: $out"
 fi
 if has "$out" "idiom test-rootpipe: 0 live read(s), detector PROVEN"; then
   ok "case 11b: the OTHER zero-census doors still prove — the red is the sigil door, not a collapse"
 else
-  no "case 11b: every door went dark at once, so this red says nothing about the sigil door: $out"
+  bad "case 11b: every door went dark at once, so this red says nothing about the sigil door: $out"
 fi
 
 # --- 7c: a zero-census door with NO fixture must REFUSE --------------------
 # The predicate polices its own registry: adding a door and forgetting its
 # fixture cannot ship as silent coverage.
-cp "$SCRIPT" "$MUT_PROVE"
-perl -ni -e 'print unless m{^test-rootexec\tapi/test}' "$MUT_PROVE"
+cp "$SCRIPT" "$MUT_PROVE" || exit 1
+perl -ni -e 'print unless m{^test-rootexec\tapi/test}' "$MUT_PROVE" || exit 1
 if grep -qE '^test-rootexec\tapi/test' "$MUT_PROVE"; then
-  no "case 11c: the fixture-removal mutation did NOT apply — this case would prove nothing"
+  bad "case 11c: the fixture-removal mutation did NOT apply — this case would prove nothing"
 else
   ok "case 11c: the fixture row for test-rootexec is gone (the mutation applied)"
 fi
@@ -2842,14 +3192,14 @@ out="$(bash "$MUT_PROVE" 2>&1)" && rc=0 || rc=$?
 if [ "$rc" -ne 0 ]; then
   ok "case 11c: exit $rc (non-zero) for a zero-census idiom with no fixture"
 else
-  no "case 11c: an unprovable door passed as coverage: $out"
+  bad "case 11c: an unprovable door passed as coverage: $out"
 fi
 if has "$out" "idiom 'test-rootexec' resolved 0 reads and has NO entry in ELIXIR_ESCAPE_IDIOM_FIXTURE"; then
   ok "case 11c: refuses by name rather than counting an unproven door"
 else
-  no "case 11c: no NO-FIXTURE refusal: $out"
+  bad "case 11c: no NO-FIXTURE refusal: $out"
 fi
-rm -rf "$FX_PROVE/scripts"
+rm -rf "$FX_PROVE/scripts" || exit 1
 echo
 
 # ── case 12: a read the scanner CANNOT resolve is said out loud ─────────────
@@ -2859,26 +3209,26 @@ echo
 # with no such read: silence, then OK.
 echo "case 12: an unresolvable path expression is REPORTED, and refuses when nothing binds it"
 FX_UNSEEN="$TMPROOT/unseen"
-make_fixture "$FX_UNSEEN"
-cat >"$FX_UNSEEN/api/test/barkpark/unseen_test.exs" <<'EX'
+make_fixture "$FX_UNSEEN" || exit 1
+cat >"$FX_UNSEEN/api/test/barkpark/unseen_test.exs" <<'EX' || exit 1
   def r, do: File.read!(Path.expand("../../../" <> mirror_rel(), __DIR__))
 EX
 out="$(ELIXIR_PATH_ESCAPE_ROOT="$FX_UNSEEN" "$SCRIPT" 2>&1)" && rc=0 || rc=$?
 if [ "$rc" -ne 0 ]; then
   ok "case 12a: exit $rc (non-zero) on a read the scanner cannot resolve"
 else
-  no "case 12a: an unresolvable read passed as OK — the original defect: $out"
+  bad "case 12a: an unresolvable read passed as OK — the original defect: $out"
 fi
 if has "$out" "CANNOT SEE this read: api/test/barkpark/unseen_test.exs"; then
   ok "case 12a: names the file, the line and the operand it cannot resolve"
 else
-  no "case 12a: no CANNOT SEE line — the arm is silent on its own subject: $out"
+  bad "case 12a: no CANNOT SEE line — the arm is silent on its own subject: $out"
 fi
 
 # --- 8b: the SAME expression, bound to a literal list, must NOT refuse -----
 # The FALSE-RED control. The shape-8 door resolves this one, so a red here
 # would be the gate refusing code it can in fact see — case 3j's lesson.
-cat >"$FX_UNSEEN/api/test/barkpark/unseen_test.exs" <<'EX'
+cat >"$FX_UNSEEN/api/test/barkpark/unseen_test.exs" <<'EX' || exit 1
   @mirrors ["design/tokens.json"]
   def r, do: Enum.map(@mirrors, fn mirror_rel -> File.read!(Path.expand("../../../" <> mirror_rel, __DIR__)) end)
 EX
@@ -2886,14 +3236,14 @@ out="$(ELIXIR_PATH_ESCAPE_ROOT="$FX_UNSEEN" "$SCRIPT" 2>&1)" && rc=0 || rc=$?
 if [ "$rc" -eq 0 ]; then
   ok "case 12b: the same expression bound to a literal list is green"
 else
-  no "case 12b: a read the doors DO resolve was refused — a false red: $out"
+  bad "case 12b: a read the doors DO resolve was refused — a false red: $out"
 fi
 if has "$out" "cannot see directly: api/test/barkpark/unseen_test.exs"; then
   ok "case 12b: still REPORTED as unresolvable-at-the-read-site, not silently counted"
 else
-  no "case 12b: green and silent — the honesty half is missing: $out"
+  bad "case 12b: green and silent — the honesty half is missing: $out"
 fi
-rm -f "$FX_UNSEEN/api/test/barkpark/unseen_test.exs"
+rm -f "$FX_UNSEEN/api/test/barkpark/unseen_test.exs" || exit 1
 echo
 
 # ── case NUL: `--match … --null` reads one path per NUL record ─────────────
@@ -2903,39 +3253,43 @@ echo
 # every other caller (scripts/which-gates.sh).
 echo "case NUL: --match test --null reads NUL-terminated records"
 NUL_IN="$TMPROOT/nul-match.in"
-printf '%s\0%s\0' docs/x.md "docs/cards/a"$'\n'"b.md" >"$NUL_IN"
-nul_out="$(bash "$SCRIPT" --match test --null <"$NUL_IN" 2>&1)" || true
-if [ "$nul_out" = true ]; then
+printf '%s\0%s\0' docs/x.md "docs/cards/a"$'\n'"b.md" >"$NUL_IN" || exit 1
+nul_rc=0
+nul_out="$(bash "$SCRIPT" --match test --null <"$NUL_IN" 2>&1)" || nul_rc=$?
+if [ "$nul_rc" -eq 0 ] && [ "$nul_out" = true ]; then
   ok "--null: docs/cards/a<LF>b.md (family docs/cards/*.md) is IN the set -> true"
 else
-  no "--null: docs/cards/a<LF>b.md (family docs/cards/*.md) answered '$nul_out', wanted true"
+  bad "--null: docs/cards/a<LF>b.md (family docs/cards/*.md) answered '$nul_out' (rc=$nul_rc), wanted true"
 fi
-printf '%s\0' docs/x.md "api"$'\n'"foo/lib/x.ex" >"$NUL_IN"
-nul_out="$(bash "$SCRIPT" --match test --null <"$NUL_IN" 2>&1)" || true
-if [ "$nul_out" = false ]; then
+printf '%s\0' docs/x.md "api"$'\n'"foo/lib/x.ex" >"$NUL_IN" || exit 1
+nul_rc=0
+nul_out="$(bash "$SCRIPT" --match test --null <"$NUL_IN" 2>&1)" || nul_rc=$?
+if [ "$nul_rc" -eq 0 ] && [ "$nul_out" = false ]; then
   ok "--null: api<LF>foo/lib/x.ex (the filing's example) is ONE record, not in the set -> false"
 else
-  no "--null: api<LF>foo/lib/x.ex (the filing's example) answered '$nul_out', wanted false — the matcher still splits records"
+  bad "--null: api<LF>foo/lib/x.ex (the filing's example) answered '$nul_out' (rc=$nul_rc), wanted false — the matcher still splits records"
 fi
-printf '%s\0%s' docs/x.md "docs/cards/a"$'\n'"b.md" >"$NUL_IN"
-nul_out="$(bash "$SCRIPT" --match test --null <"$NUL_IN" 2>&1)" || true
-if [ "$nul_out" = true ]; then
+printf '%s\0%s' docs/x.md "docs/cards/a"$'\n'"b.md" >"$NUL_IN" || exit 1
+nul_rc=0
+nul_out="$(bash "$SCRIPT" --match test --null <"$NUL_IN" 2>&1)" || nul_rc=$?
+if [ "$nul_rc" -eq 0 ] && [ "$nul_out" = true ]; then
   ok "--null: an unterminated LAST record is still read"
 else
-  no "--null: an unterminated last record was dropped ('$nul_out')"
+  bad "--null: an unterminated last record was dropped ('$nul_out', rc=$nul_rc)"
 fi
-nul_out="$(printf '%s\n%s\n' docs/x.md "docs/cards/a"$'\n'"b.md" | bash "$SCRIPT" --match test 2>&1)" || true
-if [ "$nul_out" = false ]; then
+nul_rc=0
+nul_out="$(printf '%s\n%s\n' docs/x.md "docs/cards/a"$'\n'"b.md" | bash "$SCRIPT" --match test 2>&1)" || nul_rc=$?
+if [ "$nul_rc" -eq 0 ] && [ "$nul_out" = false ]; then
   ok "control: the same bytes read as LINES answer false — the SPLIT: both halves miss a two-ended glob, which is the false skip --null closes"
 else
-  no "control: newline mode answered '$nul_out', wanted false"
+  bad "control: newline mode answered '$nul_out' (rc=$nul_rc), wanted false"
 fi
 nul_rc=0
 nul_out="$(bash "$SCRIPT" --match test --nul </dev/null 2>&1)" || nul_rc=$?
 if [ "$nul_rc" -eq 2 ]; then
   ok "--nul (a typo) is REFUSED with exit 2, never read as newline mode"
 else
-  no "--nul exited $nul_rc ('$nul_out'), wanted 2"
+  bad "--nul exited $nul_rc ('$nul_out'), wanted 2"
 fi
 echo
 
@@ -2967,7 +3321,7 @@ ere_ref() {
 }
 ere_src="$(awk '/^ere_escape_var\(\) \{/{on=1} on{print} on && /^glob_to_ere\(\) \{/{last=1} last && /^\}/{exit}' "$SCRIPT")"
 if ! printf '%s\n' "$ere_src" | grep -q '^glob_to_ere() {'; then
-  no "could not extract ere_escape_var..glob_to_ere from $SCRIPT — the case would measure nothing"
+  bad "could not extract ere_escape_var..glob_to_ere from $SCRIPT — the case would measure nothing"
 else
   eval "$ere_src"
   ere_globs="$(
@@ -2991,18 +3345,122 @@ EOF
   if [ -z "$ere_bad" ] && [ "$ere_n" -ge 100 ]; then
     ok "all $ere_n globs (the real compile/test sets + 12 edge cases) emit the identical ERE"
   else
-    no "$ere_n globs compared; differing:$ere_bad"
+    bad "$ere_n globs compared; differing:$ere_bad"
   fi
   # CAN IT RED: a candidate that forgets to escape `.` must be caught.
   eval "$(printf '%s\n' "$ere_src" | sed "s/'\\.' | //")"
   if [ "$(ere_ref 'a/b.ex')" != "$(glob_to_ere 'a/b.ex')" ]; then
     ok "control: a candidate that does not escape '.' DIFFERS — the comparison can red"
   else
-    no "control: the mutated candidate still matched; the comparison is vacuous"
+    bad "control: the mutated candidate still matched; the comparison is vacuous"
   fi
 fi
 echo
 
+# ── case ROUTE: a workflow-only diff routes to the tests that read workflows ─
+# gh-36553. #36316 changed only .github/workflows/security.yml; `--match test`
+# said false, the Test job skipped, and main went red for three tips on
+# coupled_artifacts_test.exs ("every derived coupling names a producer").
+# `--route` names the tests that
+# read such a path, so the dispatcher can run them in one cell.
+# MUTATION HOOK: ELIXIR_ROUTE_SCRIPT=<a copy of origin/main's script> drives
+# these arms through a script with no routing; every arm but the controls reds.
+echo "case ROUTE: --route names the tests a workflow-only diff must run"
+ROUTE_SCRIPT="${ELIXIR_ROUTE_SCRIPT:-$SCRIPT}"
+ROUTE_IN="$TMPROOT/route.in"
+route() { bash "$ROUTE_SCRIPT" --route "$@" 2>&1; }
+
+printf '%s\0' .github/workflows/x.yml >"$ROUTE_IN" || exit 1
+r_rc=0
+r_out="$(route --null <"$ROUTE_IN")" || r_rc=$?
+if [ "$r_rc" -eq 0 ] && grep -qxF api/test/barkpark/coupled_artifacts_test.exs <<<"$r_out"; then
+  ok "a diff of only .github/workflows/x.yml (--null) selects coupled_artifacts_test.exs"
+else
+  bad "a diff of only .github/workflows/x.yml (--null) gave rc=$r_rc '$r_out', wanted api/test/barkpark/coupled_artifacts_test.exs"
+fi
+if [ "$r_rc" -eq 0 ] && grep -qxF api/test/barkpark/pds_door_census_test.exs <<<"$r_out"; then
+  ok "…and pds_door_census_test.exs, whose census greps .github/workflows"
+else
+  bad "…pds_door_census_test.exs is missing from '$r_out'"
+fi
+# the control: the same path is NOT in the TEST set, so before routing the
+# dispatcher answered test=false and the Test job skipped.
+r_mrc=0
+r_match="$(bash "$SCRIPT" --match test --null <"$ROUTE_IN" 2>&1)" || r_mrc=$?
+if [ "$r_mrc" -eq 0 ] && [ "$r_match" = false ]; then
+  ok "control: --match test says false for it — routing is the only thing that runs a test"
+else
+  bad "control: --match test said '$r_match' (rc=$r_mrc) for .github/workflows/x.yml; the routing case no longer measures the gap"
+fi
+
+r_rc=0
+r_out="$(printf '%s\n' .github/required-checks.json | route)" || r_rc=$?
+if [ "$r_rc" -eq 0 ] && [ "$r_out" = api/test/barkpark/coupled_artifacts_test.exs ]; then
+  ok "line mode: .github/required-checks.json selects coupled_artifacts_test.exs only"
+else
+  bad "line mode: .github/required-checks.json gave '$r_out' (rc=$r_rc)"
+fi
+
+r_rc=0
+r_out="$(printf '%s\n' docs/guide.md api/lib/a.ex .github/workflowsX/a.yml .github/x.yml | route)" || r_rc=$?
+if [ "$r_rc" -eq 0 ] && [ -z "$r_out" ]; then
+  ok "nothing routes for docs, api/lib, .github/workflowsX/ or another .github file (anchored globs)"
+else
+  bad "a diff with no workflow file routed to '$r_out' (rc=$r_rc)"
+fi
+
+r_rc=0
+r_out="$(route </dev/null)" || r_rc=$?
+if [ "$r_rc" -eq 0 ] && [ -z "$r_out" ]; then
+  ok "an empty diff routes nothing (the dispatcher decides empty diffs itself)"
+else
+  bad "an empty diff routed to '$r_out' (rc=$r_rc)"
+fi
+
+r_rc=0
+r_out="$(route --nul </dev/null)" || r_rc=$?
+if [ "$r_rc" -eq 2 ]; then
+  ok "--route --nul (a typo) is REFUSED with exit 2"
+else
+  bad "--route --nul exited $r_rc ('$r_out'), wanted 2"
+fi
+
+# the routed arm of --check: on the real tree it ran and passed…
+if has "$REAL_CHECK_OUT" "routed row(s), each naming a test on disk"; then
+  ok "--check on this tree verified every routed test is on disk"
+else
+  bad "--check on this tree printed no routed-arm verdict"
+fi
+# …and a row whose test is gone REDS it: a copy of the script with one row
+# repointed, its routed arm run against this checkout.
+mkdir -p "$TMPROOT/route-rot" || exit 1
+sed 's|coupled_artifacts_test\.exs\(	CoupledArtifacts\.derive\)|renamed_away_test.exs\1|' \
+  "$SCRIPT" >"$TMPROOT/route-rot/elixir-path-escape-check.sh" || exit 1
+if grep -qF 'renamed_away_test.exs	CoupledArtifacts.derive' "$TMPROOT/route-rot/elixir-path-escape-check.sh"; then
+  r_rc=0
+  r_out="$(ELIXIR_PATH_ESCAPE_ROOT="$REAL_ROOT" ELIXIR_FAMILY_ROOT="$REAL_ROOT" \
+    bash "$TMPROOT/route-rot/elixir-path-escape-check.sh" --check-routes 2>&1)" || r_rc=$?
+  if [ "$r_rc" -eq 1 ] && has "$r_out" "renamed_away_test.exs, which is not on disk"; then
+    ok "a routed row naming a missing test reds --check-routes (exit 1) and names the file"
+  else
+    bad "a routed row naming a missing test gave rc=$r_rc: $r_out"
+  fi
+  r_rc=0
+  r_out="$(ELIXIR_PATH_ESCAPE_ROOT="$REAL_ROOT" ELIXIR_FAMILY_ROOT="$REAL_ROOT" \
+    bash "$SCRIPT" --check-routes 2>&1)" || r_rc=$?
+  if [ "$r_rc" -eq 0 ]; then
+    ok "control: the unmutated table passes --check-routes on the same checkout"
+  else
+    bad "control: the unmutated table failed --check-routes (rc=$r_rc): $r_out"
+  fi
+else
+  bad "could not repoint a routed row in a copy of the script — the rot arm measures nothing"
+fi
+echo
+
 echo "----"
-echo "$pass passed, $fail failed"
-[ "$fail" -eq 0 ] || exit 1
+# Non-vacuity floor: 441 assertions on 2026-12-18 (e66334a845). Some arms are
+# DERIVED from the tree (family rows, seam roots, meter reads, idiom floors), so
+# the floor leaves room for a legitimate retirement but not a gutted run.
+[ "$PASS" -ge 420 ] || { echo "only $PASS assertions passed, expected >= 420 — the harness shrank" >&2; exit 2; }
+harness_finish "elixir-path-escape-check.test.sh"

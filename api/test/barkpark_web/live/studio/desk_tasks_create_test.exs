@@ -11,6 +11,9 @@ defmodule BarkparkWeb.Studio.DeskTasksCreateTest do
   """
   use BarkparkWeb.ConnCase, async: false
 
+  # Plugins-off: the tasks plugin owns the task schema and the desk Tasks sidebar
+  @moduletag :requires_plugins
+
   import Ecto.Query, only: [from: 2]
   import Phoenix.LiveViewTest
 
@@ -76,6 +79,11 @@ defmodule BarkparkWeb.Studio.DeskTasksCreateTest do
 
     title = "Filed from the desk #{c.n}"
     view |> element(@form) |> render_submit(filled(title))
+    assert tasks() == []
+    assert has_element?(view, "#publish-review [data-publish-result]", title)
+    # Cross the second boundary of the server's created_by.at stamp.
+    Process.sleep(1050)
+    BarkparkWeb.PublishReviewTestHelpers.confirm(view)
 
     assert [row] = Enum.reject(tasks(), &String.starts_with?(&1.doc_id, "drafts."))
     assert row.title == title
@@ -111,6 +119,7 @@ defmodule BarkparkWeb.Studio.DeskTasksCreateTest do
     assert has_element?(view, ~s(#{@form} [role=alert]), "Title is required")
 
     view |> element(@form) |> render_submit(filled("Short description #{c.n}", "Too short"))
+    BarkparkWeb.PublishReviewTestHelpers.confirm(view)
 
     assert alert(view) ==
              "Publish blocked: description — A description must be non-trivial (at least 20 characters). — " <>
@@ -127,6 +136,7 @@ defmodule BarkparkWeb.Studio.DeskTasksCreateTest do
     view |> element(~s(#{@panel} button.tasks-new)) |> render_click()
 
     view |> element(@form) |> render_submit(filled("Kort beskrivelse #{c.n}", "For kort"))
+    BarkparkWeb.PublishReviewTestHelpers.confirm(view)
 
     assert alert(view) ==
              "Publisering blokkert: description — En beskrivelse må ha innhold (minst 20 tegn). — " <>
@@ -148,6 +158,7 @@ defmodule BarkparkWeb.Studio.DeskTasksCreateTest do
 
     params = put_in(filled("Typed tag #{c.n}"), ["task", "tags", "0", "tag"], tag)
     view |> form(@form, params) |> render_submit()
+    BarkparkWeb.PublishReviewTestHelpers.confirm(view)
 
     assert [row] = tasks()
     assert row.status == "published"
@@ -178,6 +189,7 @@ defmodule BarkparkWeb.Studio.DeskTasksCreateTest do
     assert tasks() == []
 
     view |> element(@form) |> render_submit(filled("Fresh task #{c.n}"))
+    BarkparkWeb.PublishReviewTestHelpers.confirm(view)
     assert [%{title: title, project_id: project_id, status: "published"}] = tasks()
     assert title == "Fresh task #{c.n}"
     assert project_id == project.id
@@ -189,6 +201,7 @@ defmodule BarkparkWeb.Studio.DeskTasksCreateTest do
 
     params = put_in(filled("Unregistered tag #{c.n}"), ["task", "tags", "0", "tag"], "nope")
     view |> element(@form) |> render_submit(params)
+    BarkparkWeb.PublishReviewTestHelpers.confirm(view)
 
     assert has_element?(view, ~s(#{@form} [role=alert]))
     assert tasks() == []
@@ -240,6 +253,7 @@ defmodule BarkparkWeb.Studio.DeskTasksCreateTest do
     params = Map.put(filled("Forged #{c.n}"), "form_token", form_token(view))
     params = Map.merge(%{params | "task" => Map.merge(params["task"], smuggled)}, smuggled)
     render_click(with_target(view, "#dk-tasks"), "create", params)
+    BarkparkWeb.PublishReviewTestHelpers.confirm(view)
 
     assert [row] = Enum.reject(tasks(), &String.starts_with?(&1.doc_id, "drafts."))
     assert {row.workspace_id, row.project_id, row.dataset} == {c.ws_id, c.proj_id, @dataset}
@@ -292,6 +306,7 @@ defmodule BarkparkWeb.Studio.DeskTasksCreateTest do
       {:ok, _} = token |> Ecto.Changeset.change(unquote(Macro.escape(change))) |> Repo.update()
 
       view |> element(@form) |> render_submit(filled("Account task #{c.n}"))
+      BarkparkWeb.PublishReviewTestHelpers.confirm(view)
 
       assert [%{doc_id: id, status: "published"}] = tasks()
 

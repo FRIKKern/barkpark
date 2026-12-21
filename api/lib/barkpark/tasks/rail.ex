@@ -115,11 +115,20 @@ defmodule Barkpark.Tasks.Rail do
   notice that explains must not be able to disagree.
   """
   @spec unsatisfied_blockers(binary()) :: [String.t()]
-  def unsatisfied_blockers(task_uuid) when is_binary(task_uuid) do
-    # global-read: by-PK notice re-read — `task_uuid` IS the Document PK and is never caller-supplied: the one production caller (`TasksController.add_blocked_notice/2`) passes `task.id` off a Document it already loaded through the tenant-scoped in-progress query, so tenancy is resolved by that caller's scope, not re-threaded here. Same internal-worker posture as the by-PK re-reads in close.ex / stamp.ex / pulse.ex. (The marker MUST stay the line directly above the call — tenant-scope-check.sh reads only the immediately-preceding line.)
+  def unsatisfied_blockers(task_uuid) when is_binary(task_uuid),
+    do: elem(unsatisfied_blockers(task_uuid, nil), 0)
+
+  @doc """
+  `unsatisfied_blockers/1` for a request held to `dataset`:
+  `{doc_ids_in_dataset, count_outside}` (`Blockers.unsatisfied/2`). `nil`
+  (a caller naming no dataset) names every blocker and counts 0 outside.
+  """
+  @spec unsatisfied_blockers(binary(), String.t() | nil) :: {[String.t()], non_neg_integer()}
+  def unsatisfied_blockers(task_uuid, dataset) when is_binary(task_uuid) do
+    # global-read: by-PK notice re-read — `task_uuid` IS the Document PK and is never caller-supplied: the one production caller (`TasksController.CountScope.blocked_notices/2`) passes `task.id` off a Document it already loaded through the tenant-scoped in-progress query, so tenancy is resolved by that caller's scope, not re-threaded here; `dataset` only narrows which blocker ids are named. Same internal-worker posture as the by-PK re-reads in close.ex / stamp.ex / pulse.ex. (The marker MUST stay the line directly above the call — tenant-scope-check.sh reads only the immediately-preceding line.)
     case Repo.get(Document, task_uuid) do
-      nil -> []
-      %Document{} = doc -> Blockers.unsatisfied(doc)
+      nil -> {[], 0}
+      %Document{} = doc -> Blockers.unsatisfied(doc, dataset)
     end
   end
 

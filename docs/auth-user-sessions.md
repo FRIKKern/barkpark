@@ -34,6 +34,15 @@ and sends no mail. The `201` includes `reclaimed: true` and
 `account_reclaimed`. To preserve a seeded password, confirm first with
 `mix barkpark.user.confirm <email>` or
 `bin/barkpark eval 'Barkpark.Release.confirm_email("<email>")'` in a release.
+Without mail, a platform operator (an allowlisted admin token; others get
+`403 required: platform_operator`) has two doors:
+
+- `bp workspace member-add <email> --keep_password` confirms and seats the
+  account, keeping its password, sessions and tokens. Anyone can register an
+  address: use it only if you know who set the password.
+- `bp auth login-link <email>` returns a one-time `/auth/magic/<token>` URL:
+  15 minutes, hashed, unlogged, second factor still asked. Unconfirmed: `409`.
+
 Only the owner can rotate a user-owned token (`403 owner_only`). Admins can revoke it.
 For users in multiple workspaces, PAT minting requires a `workspace` slug or
 ID. A `422 workspace_required` lists the choices.
@@ -250,17 +259,16 @@ Routes (`api/lib/barkpark_web/router.ex`, `/v1/auth/*`):
 | mfa-verify | POST `/v1/auth/mfa/verify` | read | `:require_user` |
 | mfa-disable | POST `/v1/auth/mfa/disable` | read | `:require_user` |
 
-These appear in the capabilities manifest under the `auth` noun
-(`Barkpark.Plugins.Capabilities`, `source: "core"`). The 5 public verbs are
-tier `none` (an anonymous caller can discover login); the 5 session-gated verbs
-are tier `read` (existence-hidden from anon, shown to any authenticated caller).
+Phone pairing uses `Auth.AppPairings` outside the manifest. `POST
+/v1/auth/app-pairings` returns a code. Approve at `…/studio/_pair` with a fresh
+MFA session or password. `…/:id/collect` returns a `self_minted` token once.
 
-**Discovery only, not bp execution.** The session-gated verbs require a USER
-session (`RequireUserSession`), not an `api_token`. `bp` authenticates with an
-api_token and cannot drive a user-session verb — these are surfaced in the
-manifest for documentation/discovery, not for `bp` execution.
+The table lists the `auth` noun (`Barkpark.Plugins.Capabilities`, `source:
+"core"`). Anyone can discover its five public verbs (tier `none`). The five
+session verbs (tier `read`) are visible to authenticated callers only.
 
-> Manifest note: the Go golden fixtures under `docs/cli/fixtures/` are a frozen
-> curated SUBSET that already omits some core nouns, so the `auth` noun does not
-> require a fixture regen. If a future contract test round-trips the LIVE
-> manifest against those fixtures, regenerate to include the `auth.*` commands.
+`RequireUserSession` requires a user session. `bp` uses an `api_token`, so it
+can discover session verbs in the manifest but cannot run them.
+
+> The frozen Go fixtures in `docs/cli/fixtures/` omit some core nouns. Regenerate
+> them with `auth.*` if a future test round-trips the live manifest against them.

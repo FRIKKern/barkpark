@@ -9,7 +9,7 @@ defmodule Barkpark.Tenancy.Auth do
 
     * **API token** (`principal_type: "api_token"`) — a token bound to a
       workspace. Authorization combines membership AND the token's
-      `permissions` array (`:read`/`:write`/`:admin`).
+      `permissions` array (`:read`, `:propose`, `:write`, `:publish`, `:admin`).
     * **User** (`principal_type: "user"`) — a logged-in account (core-auth:
       accounts/sessions/MFA, and the principal that SSO/SCIM mint). A user
       carries no `permissions` array; its GRANT is its membership ROLE, so
@@ -145,22 +145,18 @@ defmodule Barkpark.Tenancy.Auth do
 
     * API token permission strings:
       * `:read`  ← "read", "admin", "public-read"
+      * `:propose` ← "propose", "admin"
       * `:write` ← "write", "admin"
+      * `:publish` ← "write" and "publish", or "admin"
       * `:admin` ← "admin"
     * User membership roles:
-      * `:read`  ← "member", "admin", "owner"
-      * `:write` ← "member", "admin", "owner"
+      * `:read`, `:propose`, `:write` ← "contributor", "member", "admin", "owner"
+      * `:publish` ← "member", "admin", "owner"
       * `:admin` ← "admin", "owner"
 
-  ## Publishing is write minus the draft-only seats
-
-  There is no separate `publish` permission string or action. A principal that
-  may `:write` may also publish, unpublish and delete published documents,
-  EXCEPT when it sits in a draft-only seat (`contributor`, owner decision
-  2026-10-10 on task-348a4fbe24feede6): that seat writes drafts and is refused
-  every change to the published row. `publish_refused?/2` is the one predicate
-  for it, `Barkpark.Content.Lifecycle` asks it at every publish-side door, and
-  `seat_capabilities/3` reports it as `publish`.
+  `:propose` never grants `:write`. Publishing, unpublishing, scheduling and
+  deleting a live document require both write and publish. Contributors may
+  propose and edit drafts. `Barkpark.Auth.PublishPermission` checks token permissions.
   """
   import Ecto.Query, warn: false
   require Logger
@@ -170,7 +166,8 @@ defmodule Barkpark.Tenancy.Auth do
   alias Barkpark.Auth.{ApiToken, SeatTokens}
   alias Barkpark.Tenancy.{Membership, Role, RolePermission, Workspace}
 
-  @type action :: :read | :write | :admin
+  @type action :: :read | :propose | :write | :publish | :admin
+  @actions [:read, :propose, :write, :publish, :admin]
   @type principal :: ApiToken.t() | User.t() | binary()
 
   # The membership `principal_type` discriminator, as an argument. A raw id
@@ -182,21 +179,7 @@ defmodule Barkpark.Tenancy.Auth do
   @write_perms ~w(write admin)
   @admin_perms ~w(admin)
 
-  # Compiled-in action sets for the built-in USER roles — the SOURCE OF TRUTH
-  # for byte-identity AND the fail-safe when no DB `role_permissions` row exists.
-  # MUST equal the pre-data-driven semantics: read/write ← owner/admin/member,
-  # admin ← owner/admin. Because enforcement falls back to this map, a fresh /
-  # unseeded DB (or a lost row) can NEVER silently lock out a built-in role.
-  @builtin_role_actions %{
-    "owner" => ~w(read write admin),
-    "admin" => ~w(read write admin),
-    "member" => ~w(read write),
-    # Writes drafts, never publishes: see `publish_refused?/2`.
-    "contributor" => ~w(read write)
-  }
-
-  # Seat roles that may write drafts but not change what is published.
-  @draft_only_roles ~w(contributor)
+  @builtin_role_actions RolePermission.builtin_actions()
 
   # Default role for a NEW membership when no explicit role is passed. A token
   # ADDED to a workspace it did not create is a `member` — write content, but
@@ -518,7 +501,7 @@ defmodule Barkpark.Tenancy.Auth do
   @spec authorize_with_reason(principal(), binary(), action()) ::
           :ok | {:error, :not_a_member | :missing_capability | :forbidden}
   def authorize_with_reason(%ApiToken{id: id} = token, workspace_id, action)
-      when is_binary(workspace_id) and action in [:read, :write, :admin] do
+      when is_binary(workspace_id) and action in @actions do
     if resolvable?(id, workspace_id),
       do: token_seat_decision(token, membership(token, workspace_id), workspace_id, action),
       else: {:error, :forbidden}
@@ -528,7 +511,7 @@ defmodule Barkpark.Tenancy.Auth do
   # permissions[] array). A non-member is denied; a member is allowed when its
   # role satisfies the action. Same chokepoint, same total contract as tokens.
   def authorize_with_reason(%User{id: id} = user, workspace_id, action)
-      when is_binary(workspace_id) and action in [:read, :write, :admin] do
+      when is_binary(workspace_id) and action in @actions do
     if resolvable?(id, workspace_id) do
       case membership(user, workspace_id) do
         %Membership{role: role} ->
@@ -552,7 +535,7 @@ defmodule Barkpark.Tenancy.Auth do
   # altered. The grant check delegates to `Barkpark.Access.validate/3` (single
   # source of scope/capability/expiry truth — never reimplemented here).
   def authorize_with_reason(%Barkpark.Content.CallerContext{} = ctx, workspace_id, action)
-      when is_binary(workspace_id) and action in [:read, :write, :admin] do
+      when is_binary(workspace_id) and action in @actions do
     case membership_authorizes?(ctx, workspace_id, action) do
       :ok ->
         :ok
@@ -663,7 +646,7 @@ defmodule Barkpark.Tenancy.Auth do
   """
   @spec role_permits?(String.t(), binary(), action()) :: boolean()
   def role_permits?(role, workspace_id, action)
-      when is_binary(role) and is_binary(workspace_id) and action in [:read, :write, :admin] do
+      when is_binary(role) and is_binary(workspace_id) and action in @actions do
     Atom.to_string(action) in granted_actions(role, workspace_id)
   end
 
@@ -691,8 +674,12 @@ defmodule Barkpark.Tenancy.Auth do
   #   * `:workspace_only` — the ADMIN gate's reach. See `workspace_admin?/2`.
   defp granted_actions(role, workspace_id, scope) do
     case Map.get(@builtin_role_actions, role) do
-      nil -> db_actions(role, workspace_id, scope)
-      builtin -> builtin
+      nil ->
+        actions = db_actions(role, workspace_id, scope)
+        if "write" in actions, do: actions, else: Enum.reject(actions, &(&1 == "publish"))
+
+      builtin ->
+        builtin
     end
   end
 
@@ -736,6 +723,12 @@ defmodule Barkpark.Tenancy.Auth do
   def permits?(%ApiToken{permissions: perms}, :read) when is_list(perms),
     do: Enum.any?(@read_perms, &(&1 in perms))
 
+  def permits?(%ApiToken{permissions: perms}, :propose) when is_list(perms),
+    do: "propose" in perms or "admin" in perms
+
+  def permits?(%ApiToken{permissions: perms}, :publish),
+    do: Barkpark.Auth.PublishPermission.verdict(perms) == :granted
+
   def permits?(%ApiToken{permissions: perms}, :write) when is_list(perms),
     do: Enum.any?(@write_perms, &(&1 in perms))
 
@@ -744,7 +737,7 @@ defmodule Barkpark.Tenancy.Auth do
 
   def permits?(_token, _action), do: false
 
-  @no_seat %{read: false, write: false, publish: false, admin: false}
+  @no_seat %{read: false, propose: false, write: false, publish: false, admin: false}
 
   @doc """
   THE SEAT DECISION for one principal, read off an **already-loaded**
@@ -824,7 +817,13 @@ defmodule Barkpark.Tenancy.Auth do
   `test/barkpark_web/live/studio/pds_w43_caps_derive_cost_test.exs`.
   """
   @spec seat_capabilities(principal(), Membership.t() | nil, binary()) ::
-          %{read: boolean(), write: boolean(), publish: boolean(), admin: boolean()}
+          %{
+            read: boolean(),
+            propose: boolean(),
+            write: boolean(),
+            publish: boolean(),
+            admin: boolean()
+          }
   def seat_capabilities(
         %ApiToken{id: principal_id} = token,
         %Membership{
@@ -845,10 +844,10 @@ defmodule Barkpark.Tenancy.Auth do
 
     %{
       read: permits?(token, :read) and "read" in actions and "read" in holder,
+      propose: permits?(token, :propose) and "propose" in actions and "propose" in holder,
       write: write,
       publish:
-        write and role not in @draft_only_roles and
-          holder_role(token, workspace_id) not in @draft_only_roles,
+        write and permits?(token, :publish) and "publish" in actions and "publish" in holder,
       admin: permits?(token, :admin) and "admin" in actions and "admin" in holder
     }
   end
@@ -871,8 +870,9 @@ defmodule Barkpark.Tenancy.Auth do
 
     %{
       read: "read" in actions,
+      propose: "propose" in actions,
       write: "write" in actions,
-      publish: "write" in actions and role not in @draft_only_roles,
+      publish: "publish" in actions,
       admin: "admin" in actions
     }
   end
@@ -898,12 +898,7 @@ defmodule Barkpark.Tenancy.Auth do
     end
   end
 
-  defp holder_actions(_token, _workspace_id), do: ~w(read write admin)
-
-  defp holder_role(%ApiToken{owner_user_id: uid}, workspace_id) when is_binary(uid),
-    do: membership_role(uid, workspace_id, :user)
-
-  defp holder_role(_token, _workspace_id), do: nil
+  defp holder_actions(_token, _workspace_id), do: @builtin_role_actions["owner"]
 
   @doc """
   Who may create a workspace (task-f4fde845d0c33bcf): the one rule REST
@@ -941,8 +936,9 @@ defmodule Barkpark.Tenancy.Auth do
   def may_create_workspace?(_principal, _anchor_ws_id), do: false
 
   @doc """
-  True when the caller sits in a DRAFT-ONLY seat (`contributor`) and so may
-  not publish, unpublish or delete a published document in `workspace_id`.
+  True when the caller may not publish, unpublish or delete a published
+  document in `workspace_id`: its seat or token lacks publishing authority
+  (`Barkpark.Auth.PublishPermission.context_verdict/1`).
 
   This only ever TAKES AWAY. A caller with no draft-only seat answers `false`
   and keeps whatever its write gate already decided, so an internal job (no
@@ -959,6 +955,19 @@ defmodule Barkpark.Tenancy.Auth do
   """
   @spec publish_refused?(term(), term()) :: boolean()
   def publish_refused?(%Barkpark.Content.CallerContext{} = ctx, workspace_id) do
+    Barkpark.Auth.PublishPermission.context_verdict(ctx) == :refused or
+      draft_only_seat?(ctx, workspace_id)
+  end
+
+  def publish_refused?(_caller, _workspace_id), do: false
+
+  @doc "Check the caller before a live write or scheduled publish."
+  @spec check_publish_seat(term(), term()) :: :ok | {:error, :publish_not_permitted}
+  def check_publish_seat(ctx, workspace_id) do
+    if publish_refused?(ctx, workspace_id), do: {:error, :publish_not_permitted}, else: :ok
+  end
+
+  defp draft_only_seat?(ctx, workspace_id) do
     seats =
       [{ctx.token_id, "api_token"}, {ctx.user_id, "user"}]
       |> Enum.flat_map(fn {id, type} ->
@@ -978,13 +987,15 @@ defmodule Barkpark.Tenancy.Auth do
             dynamic([m], ^acc or (m.principal_id == ^id and m.principal_type == ^type))
           end)
 
-        from(m in Membership, where: m.role in @draft_only_roles, where: ^principal_match)
+        from(m in Membership, where: ^principal_match, select: {m.role, m.workspace_id})
         |> scope_seat_workspace(workspace_id)
-        |> Repo.exists?()
+        |> Repo.all()
+        |> Enum.any?(fn {role, ws} ->
+          actions = granted_actions(role, ws)
+          "write" in actions and "publish" not in actions
+        end)
     end
   end
-
-  def publish_refused?(_caller, _workspace_id), do: false
 
   defp scope_seat_workspace(query, workspace_id) do
     case Repo.uuid_or_nil(workspace_id) do
@@ -996,7 +1007,7 @@ defmodule Barkpark.Tenancy.Auth do
   @doc """
   The caller's GLOBAL auth tier, as one of the closed strings the
   `/v1/capabilities` manifest speaks: `"none" | "read" | "write" | "admin"`,
-  optionally suffixed `"+chat"`.
+  optionally suffixed `"+tasks"` and then `"+chat"`.
 
   THE SINGLE OWNER OF THE LADDER. `Barkpark.Plugins.Capabilities.tier_for_token/1`
   used to carry its own copy of this `cond`, so the tier the manifest ADVERTISES
@@ -1022,6 +1033,10 @@ defmodule Barkpark.Tenancy.Auth do
       `{:workspace, ws}`: a NON-admin, workspace-bound `chat` token. ORTHOGONAL
       (charter D16/D36) — it rides ALONGSIDE the base rank and lifts nothing,
       which is why it is a suffix and not a rung.
+    * `"+tasks"` — `BarkparkWeb.Plugs.TasksScope.scoped?/1`: a token holding
+      `tasks` but not `write`. `RequireWritePermission` admits it on the task
+      verbs only (`TasksScope.admits_write?/2`), so the manifest shows it those
+      verbs and lifts no rank. Orthogonal, like `+chat` (gh-36514).
 
   `nil` (no resolved token) is `"none"`, the existence-hiding floor.
 
@@ -1038,6 +1053,12 @@ defmodule Barkpark.Tenancy.Auth do
         permits?(token, :read) -> "read"
         true -> "none"
       end
+
+    # A write or admin caller already discovers the task verbs through the rank
+    # ladder; the suffix is only for the token TasksScope clamps: `tasks`
+    # without `write` (gh-36514).
+    tasks = Barkpark.Auth.has_permission?(token, "tasks") and not permits?(token, :write)
+    base = if tasks, do: base <> "+tasks", else: base
 
     # A global-admin caller already discovers `chat` through the rank ladder;
     # the suffix is only for the non-admin, workspace-bound `chat` token —
@@ -1283,7 +1304,7 @@ defmodule Barkpark.Tenancy.Auth do
     * `5` — `owner`
     * `4` — admin authority: built-in `admin`, or a custom role of THIS
       workspace holding the `admin` action (the `workspace_admin?/2` rule)
-    * `3` — writes and publishes (`member`, a custom role holding `write`)
+    * `3` — writes and publishes (`member`, a custom role holding `write` and `publish`)
     * `2` — writes drafts only (`contributor`, see `publish_refused?/2`)
     * `1` — reads only
     * `0` — nothing: an unknown name, a role with no actions, malformed input
@@ -1300,15 +1321,15 @@ defmodule Barkpark.Tenancy.Auth do
     cond do
       role in @owner_roles -> 5
       admin_role?(role, workspace_id) -> 4
-      true -> action_rank(role, granted_actions(role, workspace_id))
+      true -> action_rank(granted_actions(role, workspace_id))
     end
   end
 
   def role_rank(_role, _workspace_id), do: 0
 
-  defp action_rank(role, actions) do
+  defp action_rank(actions) do
     cond do
-      "write" in actions and role not in @draft_only_roles -> 3
+      "publish" in actions -> 3
       "write" in actions -> 2
       "read" in actions -> 1
       true -> 0

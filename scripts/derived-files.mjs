@@ -82,7 +82,7 @@ export const STEPS = [
     after: [],
     check: "node design/emit.mjs --check",
     write: "node design/emit.mjs --write",
-    gates: [".github/workflows/doc-gates.yml: Design-token drift gate (node design/check.mjs)"],
+    gates: [".github/workflows/lane-gates.yml: Design-token drift gate (node design/check.mjs)"],
   },
   {
     name: "paper-editor",
@@ -103,6 +103,7 @@ export const STEPS = [
       "cd api/assets/paper-editor && (test -d node_modules || npm ci) && npm run sync:barkpark:write",
     gates: [
       ".github/workflows/paper-editor.yml: Assert every Barkpark sink matches a fresh build",
+      ".github/workflows/barkdown-parity.yml: Editor bundle matches its source (npm run sync:barkpark:check)",
       "api/assets/paper-editor/src/__surface.test.mjs",
       "api/test/barkpark/paper_editor_vendor_drift_test.exs",
     ],

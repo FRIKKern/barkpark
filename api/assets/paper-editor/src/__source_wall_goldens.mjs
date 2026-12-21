@@ -1,6 +1,6 @@
 // The shared Portable Doc fixtures the source-mode wall is measured on, read in one
-// place, from api/priv/portable_doc/goldens. sharedFixtureWalk() reads EVERY file under
-// that root by its shape, not by a list of folders: each document it holds becomes a
+// place, from the public and app packs. sharedFixtureWalk() reads EVERY file under
+// both roots by its shape, not by a list of folders: each document it holds becomes a
 // Paper, and a file that holds no document is named on SKIPPED with its reason. A file
 // counts as read only when every key in it belongs to its shape; a file neither read
 // nor skipped comes back in `unread`, and a skipped JSON file that holds a document
@@ -17,6 +17,8 @@ import { expandLimitDoc } from "../../../priv/portable_doc/conformance/conforman
 import { canonicalJSON } from "./canvas/projection-json.js";
 
 const GOLDENS = fileURLToPath(new URL("../../../priv/portable_doc/goldens/", import.meta.url));
+
+const APP_GOLDENS = fileURLToPath(new URL("../../../priv/portable_doc_app_packs/goldens/", import.meta.url));
 
 const json = (...path) => JSON.parse(readFileSync(join(GOLDENS, ...path), "utf8"));
 
@@ -53,6 +55,13 @@ const SHAPES = [
     marks: (value) => isObject(value.input) && typeof value.input.type === "string",
     keys: ["_comment", "expectedHtml", "input", "name", "shape", "type"],
     documents: (value) => [["", [value.input]]],
+  },
+  {
+    // place/*.json: a whole stored document, as a Paper holds it.
+    name: "place golden: one stored document",
+    marks: (value) => isBlocks(value.blocks) && typeof value.version === "number",
+    keys: ["blocks", "title", "version"],
+    documents: (value) => [["", value.blocks]],
   },
   {
     name: "from-markdown golden or carrier fixture: the blocks of one document",
@@ -93,9 +102,9 @@ const SHAPES = [
   {
     name: "value-too-deep.json: cases, each a whole document",
     marks: (value) => Array.isArray(value.cases),
-    keys: ["cases", "maxValueDepth"],
+    keys: ["cases", "maxErrors", "maxValueDepth"],
     documents: (value) => {
-      if (!value.cases.every((entry) => onlyKeys(entry, ["doc", "expect", "name"]) && docOf(entry.doc, ["blocks"]))) return null;
+      if (!value.cases.every((entry) => onlyKeys(entry, ["doc", "expect", "name"]) && docOf(entry.doc, ["blocks", "packs"]))) return null;
       return value.cases.map((entry, index) => [` ${entry.name || index}`, entry.doc.blocks]);
     },
   },
@@ -137,14 +146,15 @@ const content = (blocks) => canonicalJSON(blocks.map(({ id: _id, ...rest }) => r
 
 // { docs: [[name, blocks]], skipped: [[path, reason]], skippedDocuments: [path],
 //   unread: [path], unusedSkips: [pattern], duplicates: [[name, kept name]] }
-export function sharedFixtureWalk(root = GOLDENS) {
+export function sharedFixtureWalk(root) {
   const read = [];
   const skipped = [];
   const unread = [];
   const skippedDocuments = [];
   const used = new Set();
-  for (const file of walk(root)) {
-    const path = relative(root, file).split("\\").join("/");
+  const roots = root ? [root] : [GOLDENS, APP_GOLDENS];
+  for (const dir of roots) for (const file of walk(dir)) {
+    const path = relative(dir, file).split("\\").join("/");
     const skip = SKIPPED.find(([pattern]) => matches(pattern, path));
     if (skip) {
       used.add(skip[0]);
@@ -164,7 +174,9 @@ export function sharedFixtureWalk(root = GOLDENS) {
       unread.push(path);
       continue;
     }
-    const name = path.replace(/\.golden\.json$|\.json$/, "");
+    // Both packs have a separate document per locale. Block and limit names are disjoint.
+    const prefix = dir === APP_GOLDENS && path.startsWith("locales/") ? "app/" : "";
+    const name = prefix + path.replace(/\.golden\.json$|\.json$/, "");
     for (const [label, blocks] of found) {
       // A document past the value-depth limit is too deep to stringify; it is its own key.
       const key = jsonDepth({ blocks }) > MAX_VALUE_DEPTH ? `${name}${label}` : content(blocks);

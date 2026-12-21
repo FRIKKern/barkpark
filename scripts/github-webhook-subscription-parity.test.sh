@@ -15,12 +15,8 @@ set -uo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 CHECK="$ROOT/scripts/github-webhook-subscription-parity.sh"
-TMP="$(mktemp -d)"
-trap 'rm -rf "$TMP"' EXIT
-
-PASS=0; FAIL=0
-ok()  { PASS=$((PASS+1)); echo "  ok   $*"; }
-bad() { FAIL=$((FAIL+1)); echo "  FAIL $*"; }
+. "$(dirname "${BASH_SOURCE[0]}")/lib/harness.sh"
+harness_tmpdir
 
 # A minimal tree copy: the three files the check reads.
 mktree() {
@@ -114,5 +110,4 @@ if [ "$rc" = "1" ]; then ok "5.1 runbook/manifest drift reds even when the code 
 else bad "5.1 expected exit 1, got $rc"; cat "$TMP/out"; fi
 
 echo
-echo "passed: $PASS   failed: $FAIL"
-[ "$FAIL" -eq 0 ] || exit 1
+harness_finish "github-webhook-subscription-parity.test.sh"

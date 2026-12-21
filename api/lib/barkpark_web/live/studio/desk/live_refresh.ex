@@ -299,6 +299,11 @@ defmodule BarkparkWeb.Studio.Desk.LiveRefresh do
 
   defp stale?(%{kind: :list, type: type}, _stale, types), do: MapSet.member?(types, type)
 
+  # A followed pane with no `type=` is matched by id alone, as `doc_type/2`:
+  # its `type` is the list's, and a save arrives under the document's own.
+  defp stale?(%{kind: :doc, untyped: true, id: id}, stale, _types),
+    do: Enum.any?(stale, &match?({_, ^id}, &1))
+
   defp stale?(%{kind: :doc, type: type, id: id}, stale, _types),
     do: MapSet.member?(stale, {type, id})
 
@@ -700,8 +705,9 @@ defmodule BarkparkWeb.Studio.Desk.LiveRefresh do
               view
           end)
 
-        doc_ids = for %{id: id, pane: %{kind: :doc}} <- views, do: id
-        titles = Map.drop(socket.assigns[:titles] || %{}, doc_ids)
+        # A tree list heading can also be a private document title.
+        ids = for %{id: id, pane: %{kind: kind}} <- views, kind in [:doc, :list], do: id
+        titles = Map.drop(socket.assigns[:titles] || %{}, ids)
         gone = sanitize_gone(socket.assigns[:desk_gone])
 
         socket

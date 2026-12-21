@@ -46,12 +46,12 @@ const churn = Object.fromEntries(sig.map(s => [s.path, s.churn]));
 // ---- defect history: commits whose subject signals a fix/revert ----
 // The defect vocabulary, as an auditable list (was a dense inline regex). Each
 // entry is an alternation term — plain word or a small regex for inflections.
-// Bindable via tooling/cody (bug_fix_words) so it can be reviewed/tuned through
-// a Barkpark paper. Adding a word widens what counts as a bug-fix → defectDensity.
+// Kept as a list so it is easy to review and tune. Adding a word widens what
+// counts as a bug-fix → defectDensity.
 const BUG_WORDS = ["fix(es|ed)?", "bug", "hotfix", "revert", "regression", "broken", "crash", "patch(ed)?", "incorrect", "wrong", "fault", "defect", "oops", "reverts?"];
 const BUG = new RegExp("\\b(" + BUG_WORDS.join("|") + ")\\b", "i");
 // how defect-density is derived from a file's bug-fixes and churn. A bound
-// FORMULA (cody rung ③) — tunable through a paper, evaluated by lib/formula's
+// FORMULA kept as a string and evaluated by lib/formula's
 // safe evaluator (no eval). Laplace-smoothed: the prior literal `fixes /
 // max(1, churn)` gave a lone fix in a 1-commit file a perfect 1.0, flagging
 // trivial files (repo.ex, release.ex) as maximally defect-prone — 53% of the
@@ -206,7 +206,7 @@ if (!NO_COVERAGE && !covCacheHit) {
 if (!covCacheHit) {
   const covFiles = [];
   const findCov = (dir, depth = 0) => { if (depth > 3) return; let es; try { es = readdirSync(join(ROOT, dir), { withFileTypes: true }); } catch { return; } for (const en of es) { if (en.name === "node_modules" || en.name === "dist" || en.name.startsWith(".")) continue; const rel = join(dir, en.name); if (en.isDirectory()) findCov(rel, depth + 1); else if (en.name === "coverage-final.json") covFiles.push(rel); } };
-  for (const r of ["js", "web", "sdk", "packages"]) findCov(r);
+  for (const r of ["js", "web", "packages"]) findCov(r);
   if (!covFiles.length && JS_COVERAGE) { tryRun("pnpm", ["exec", "vitest", "run", "--coverage"], { cwd: join(ROOT, "js/packages/core"), timeout: 120000 }); findCov("js/packages/core"); }
   let jsSum = 0, jsN = 0;
   for (const cf of covFiles) {

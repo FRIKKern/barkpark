@@ -102,7 +102,7 @@ defmodule BarkparkWeb.Studio.PdsW42ComponentRouteOpDecompositionTest do
         @writer,
         "pds w42 decomposition writer",
         @dataset,
-        ["read", "write"],
+        ["read", "write", "publish"],
         Barkpark.TenancyFixtures.default_workspace_id!()
       )
 

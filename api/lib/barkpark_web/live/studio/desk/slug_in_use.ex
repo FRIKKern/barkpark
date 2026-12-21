@@ -50,11 +50,31 @@ defmodule BarkparkWeb.Studio.Desk.SlugInUse do
 
     case taken_titles(socket.assigns, asks) do
       [] -> :cont
-      titles -> {:halt, put_flash(socket, :error, "#{Enum.join(titles, ", ")}: #{words()}")}
+      titles -> {:halt, put_flash(socket, :error, refusal_words(titles))}
     end
   end
 
   def guard(_event, _socket), do: :cont
+
+  @doc """
+  The refusal of a write that publishes document `id` of `type` with
+  `content` outside the editor (`BulkRun`), as `guard/2` words it: its
+  taken slugs' titles and "Slug is already in use", or nil when none is
+  taken. Each slug is asked now, under `opts`'s read scope.
+  """
+  def refusal(type, id, fields, content, dataset, opts) do
+    assigns = %{editor_schema: %{fields: fields}, editor_doc: %{content: content || %{}}}
+    pub = Content.published_id(id)
+
+    titles =
+      for {slug, value} <- slugs(assigns),
+          Rule.taken?(type, slug.names, value, pub, dataset, opts),
+          do: slug.title
+
+    if titles != [], do: refusal_words(titles)
+  end
+
+  defp refusal_words(titles), do: "#{Enum.join(titles, ", ")}: #{words()}"
 
   @doc "The open document's slug fields that are taken, as `ValidationPanel` problems."
   def problems(assigns) do
@@ -172,54 +192,25 @@ defmodule BarkparkWeb.Studio.Desk.SlugInUse do
 
   # The open document's slugs that hold a value, with its text: a top-level
   # slug field, or one inside an object (`seo.slug`), each at its own path,
-  # as Sanity checks it. A slug in an array's row is not walked.
+  # as Sanity checks it (`Content.SlugInUse.slugs/2`).
   defp slugs(%{editor_schema: %{fields: fields}} = assigns) when is_list(fields) do
     content = (assigns[:editor_doc] && assigns.editor_doc.content) || %{}
 
-    for field <- fields,
-        named?(field),
-        slug <- walk(field, content, [], [], field),
-        do: slug
+    for {[top | _] = chain, value} <- Rule.slugs(fields, content) do
+      {slug, parents} = List.pop_at(chain, -1)
+
+      {%{
+         names: Enum.map(chain, & &1["name"]),
+         title: title(slug),
+         parents: Enum.map(parents, &title/1),
+         top: top
+       }, value}
+    end
   end
 
   defp slugs(_assigns), do: []
 
-  defp walk(%{"type" => "slug", "name" => name} = field, content, names, parents, top) do
-    case Rule.text(Map.get(content, name)) do
-      nil ->
-        []
-
-      value ->
-        slug = %{
-          names: Enum.reverse([name | names]),
-          title: field["title"] || name,
-          parents: Enum.reverse(parents),
-          top: top
-        }
-
-        [{slug, value}]
-    end
-  end
-
-  defp walk(%{"name" => name, "fields" => subfields} = field, content, names, parents, top)
-       when is_list(subfields) do
-    case Map.get(content, name) do
-      %{} = inner ->
-        parents = [field["title"] || name | parents]
-
-        for sub <- subfields,
-            named?(sub),
-            slug <- walk(sub, inner, [name | names], parents, top),
-            do: slug
-
-      _ ->
-        []
-    end
-  end
-
-  defp walk(_field, _content, _names, _parents, _top), do: []
-
-  defp named?(field), do: is_map(field) and is_binary(field["name"]) and field["name"] != ""
+  defp title(field), do: field["title"] || field["name"]
 
   defp doc_key(%{editor_type: type, editor_doc: %{doc_id: doc_id}})
        when is_binary(type) and is_binary(doc_id),

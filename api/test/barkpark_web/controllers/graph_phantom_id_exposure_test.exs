@@ -2,7 +2,7 @@ defmodule BarkparkWeb.GraphPhantomIdExposureTest do
   @moduledoc """
   THE MEASUREMENT behind `dr-bl-graph-phantom-id-exposure` (2026-09-06).
 
-  `/v1/graph` (`TasksController.graph_corpus/2`) emits a PHANTOM node for every
+  `/v1/graph` (`GraphController.graph_corpus/2`) emits a PHANTOM node for every
   reference target that is absent from the published, schema-visible corpus, and
   a phantom carries the target id AS ITS TITLE. `/v1/graph` is one of the three
   routes `Plugs.PublicRead.allowed_route?/1` admits, so a public-read token reads

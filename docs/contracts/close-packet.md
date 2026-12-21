@@ -81,7 +81,7 @@ and **none of them discharges another**:
 | closing someone else's claim | `409 not_holder` | `holder_override` |
 | a `gh-<num>` row whose reporter has heard nothing | `409 acknowledgement_unposted` | `ack_override` |
 
-A blank reason is not an override for any of them. `cancelled` and `blocked` closes
+Each needs an admin token and a non-blank reason. `cancelled` and `blocked` closes
 are exempt from the criteria gate — abandoning acceptance criteria is what cancelling
 means.
 

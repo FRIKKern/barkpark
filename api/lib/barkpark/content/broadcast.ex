@@ -14,12 +14,15 @@ defmodule Barkpark.Content.Broadcast do
   never read state that may still roll back. The keys are part of the contract
   with the mutation spine (`Content.apply_mutations/2`, concern H), which calls
   `flush_deferred_broadcasts/0` on commit and `clear_deferred_broadcasts/0` on
-  rollback. The keys MUST stay byte-identical across modules:
+  rollback. The keys MUST stay byte-identical across modules. The two queues
+  are `Barkpark.ProcessQueue`s: the key holds an ETS reference, not the items,
+  so a batch's queued side effects stay out of the process dictionary
+  (gh-36594). Read and seed them through `ProcessQueue`, never `Process.get/1`.
+  A flush sends the items in the order they were queued.
 
-    * `:barkpark_deferred_broadcasts` — list of `{topic, msg}` (prepended; the
-      flush reverses to restore original order).
-    * `:barkpark_deferred_webhooks` — list of
-      `{dataset, action, type, doc_id, document, event_id, opts}`.
+    * `:barkpark_deferred_broadcasts` — the `{topic, msg}` queue.
+    * `:barkpark_deferred_webhooks` — the
+      `{dataset, action, type, doc_id, document, event_id, opts}` queue.
     * `:barkpark_deferred_owner` — a boolean OWNERSHIP claim, set by whoever
       promises to flush. See below.
 
@@ -56,11 +59,20 @@ defmodule Barkpark.Content.Broadcast do
   require Logger
 
   alias Barkpark.Audit
+  alias Barkpark.ProcessQueue
   alias Barkpark.EdgeProjector.Lifecycle, as: EdgeProjectorLifecycle
   alias Barkpark.Repo
   alias Barkpark.ManagedRuntime.WriteAdmission.Door
 
-  alias Barkpark.Content.{CallerContext, Document, DraftId, Envelope, MutationEvent, Revision}
+  alias Barkpark.Content.{
+    CallerContext,
+    Document,
+    DraftId,
+    Envelope,
+    ListenActor,
+    MutationEvent,
+    Revision
+  }
 
   @paper_type "paper"
   @paper_default_dataset "production"
@@ -104,6 +116,7 @@ defmodule Barkpark.Content.Broadcast do
       workspace_id: doc.workspace_id,
       project_id: doc.project_id,
       document: Envelope.render(doc, nil, :internal),
+      paper_content_title: paper_content_title(doc),
       doc: %{
         doc_id: doc.doc_id,
         title: doc.title,
@@ -118,21 +131,18 @@ defmodule Barkpark.Content.Broadcast do
     # the global one for a shared-layer (nil-workspace) document, the
     # workspace-keyed one for a workspace-owned document. Never both.
     if shared_layer?(doc.workspace_id) do
-      Phoenix.PubSub.broadcast(
-        Barkpark.PubSub,
+      pubsub_broadcast(
         global_list_topic(dataset),
         {:document_changed, msg}
       )
     else
-      Phoenix.PubSub.broadcast(
-        Barkpark.PubSub,
+      pubsub_broadcast(
         workspace_list_topic(dataset, doc.workspace_id),
         {:document_changed, msg}
       )
     end
 
-    Phoenix.PubSub.broadcast(
-      Barkpark.PubSub,
+    pubsub_broadcast(
       doc_topic(DraftId.published_id(doc.doc_id), doc.type, doc.workspace_id, dataset),
       {:doc_updated, msg}
     )
@@ -147,6 +157,16 @@ defmodule Barkpark.Content.Broadcast do
 
     :ok
   end
+
+  # A Paper write never commits without its revision (#28410,
+  # `Papers.Writers`): every `tap_broadcast` caller runs inside the write's
+  # transaction (`write_atomically/1`, `apply_mutations`, the edges rewrite
+  # transaction), so the raise rolls the document write back with it. Other
+  # types keep the logged gap of [revision-loss-silent] unless the caller passes
+  # `require_revision: true` (the delete paths).
+  @doc false
+  @spec revision_required?(String.t() | nil) :: boolean()
+  def revision_required?(type), do: type == Barkpark.Content.Papers.paper_type()
 
   @doc """
   Tap a `{:ok, doc}` write result to persist a revision + mutation event and
@@ -188,12 +208,16 @@ defmodule Barkpark.Content.Broadcast do
             :ok
 
           {:error, changeset} ->
-            if Keyword.get(opts, :require_revision, false),
+            if Keyword.get(opts, :require_revision, revision_required?(type)),
               do: raise(Ecto.InvalidChangesetError, action: :insert, changeset: changeset)
         end
 
         ev = save_event(doc, type, dataset, action, prev_rev, source)
-        emit_audit(doc, type, dataset, action, actor_user_id, source)
+        emit_audit(doc, type, dataset, action, audit_actor(actor_user_id, opts), source)
+
+        # Derived-field runs (gh-23013) are inserted beside the event row, so a
+        # publish, unpublish or delete commits with its run or not at all.
+        :ok = Barkpark.Content.Derived.enqueue!(doc, dataset, action, source)
 
         msg = %{
           event_id: ev.id,
@@ -212,7 +236,13 @@ defmodule Barkpark.Content.Broadcast do
           # and workspace-scoped subscribers filter on these.
           workspace_id: doc.workspace_id,
           project_id: doc.project_id,
+          owner_id: Map.get(doc, :owner_id),
+          owner_recorded: true,
+          # WHO wrote it, from the server-derived caller (#36047): nil for a
+          # caller-less write. The listen frame's `actor` is built from it.
+          actor: ListenActor.stamp(opts),
           document: Envelope.render(doc, nil, :internal),
+          paper_content_title: ev.paper_content_title,
           doc: %{
             doc_id: doc.doc_id,
             title: doc.title,
@@ -391,10 +421,7 @@ defmodule Barkpark.Content.Broadcast do
   # The behaviour is intended: an unauditable content mutation should fail loud.
   # api/test/barkpark/audit_savepoint_claim_test.exs pins it and reds if the old
   # savepoint sentence is ever made true.
-  defp emit_audit(doc, type, dataset, action, actor_user_id, source) do
-    {actor_type, actor_id} =
-      if actor_user_id, do: {"user", actor_user_id}, else: {nil, nil}
-
+  defp emit_audit(doc, type, dataset, action, {actor_type, actor_id}, source) do
     result =
       Audit.emit(%{
         category: "content_mutation",
@@ -458,11 +485,18 @@ defmodule Barkpark.Content.Broadcast do
   defp maybe_broadcast(topic, msg) do
     if Repo.in_transaction?() do
       record_orphan_if_unowned(:broadcast, %{topic: topic})
-      queue = Process.get(:barkpark_deferred_broadcasts, [])
-      Process.put(:barkpark_deferred_broadcasts, [{topic, msg} | queue])
+      ProcessQueue.push(:barkpark_deferred_broadcasts, {topic, msg})
     else
-      Phoenix.PubSub.broadcast(Barkpark.PubSub, topic, msg)
+      pubsub_broadcast(topic, msg)
     end
+  end
+
+  # Every committed announcement first clears the GROQ results it makes stale
+  # in THIS process (gh-23088), so a read after the write returns never sees
+  # them; the broadcast then reaches the other nodes' caches too.
+  defp pubsub_broadcast(topic, msg) do
+    Barkpark.Groq.ResultCache.invalidate(msg)
+    Phoenix.PubSub.broadcast(Barkpark.PubSub, topic, msg)
   end
 
   # Personal Dev Fleet listener presence NEVER fans out to remote webhooks
@@ -496,11 +530,9 @@ defmodule Barkpark.Content.Broadcast do
         event_id: event_id
       })
 
-      queue = Process.get(:barkpark_deferred_webhooks, [])
-
-      Process.put(
+      ProcessQueue.push(
         :barkpark_deferred_webhooks,
-        [{dataset, action, type, doc_id, document, event_id, opts} | queue]
+        {dataset, action, type, doc_id, document, event_id, opts}
       )
     else
       Barkpark.Webhooks.Dispatcher.dispatch_async(
@@ -516,8 +548,8 @@ defmodule Barkpark.Content.Broadcast do
   end
 
   @doc """
-  Flush broadcasts queued during a successful transaction, preserving their
-  original order (the queue is built by prepending). Called by `apply_mutations`
+  Flush broadcasts queued during a successful transaction, in the order they
+  were queued. Called by `apply_mutations`
   (concern H) on commit.
 
   Also flushes the deferred edge-upsert queue (task-9231839aa8f5f891): a
@@ -530,15 +562,19 @@ defmodule Barkpark.Content.Broadcast do
   """
   def flush_deferred_broadcasts(opts \\ []) do
     Process.delete(@deferred_owner_key)
-    queue = Process.delete(:barkpark_deferred_broadcasts) || []
 
-    queue
-    |> Enum.reverse()
-    |> Enum.each(fn {topic, msg} ->
-      Phoenix.PubSub.broadcast(Barkpark.PubSub, topic, msg)
-    end)
+    # A batch can finish inside a larger transaction. Detach its queues now
+    # so the next batch cannot reset them, then deliver only on outer commit.
+    broadcasts = ProcessQueue.take(:barkpark_deferred_broadcasts)
+    webhooks = ProcessQueue.take(:barkpark_deferred_webhooks)
+    upserts = EdgeProjectorLifecycle.take_deferred_upserts()
+    visibility = Keyword.get(opts, :visibility)
 
-    webhook_queue = (Process.delete(:barkpark_deferred_webhooks) || []) |> Enum.reverse()
+    Repo.after_commit(fn -> deliver(broadcasts, webhooks, upserts, visibility) end)
+  end
+
+  defp deliver(broadcasts, webhook_queue, upserts, visibility) do
+    Enum.each(broadcasts, fn {topic, msg} -> pubsub_broadcast(topic, msg) end)
 
     # POST-COMMIT, OUTSIDE THE REQUEST (task-6e2552cdeb223fa2). Each queued
     # webhook used to encode its payload and run the `active_webhooks_for`
@@ -548,16 +584,14 @@ defmodule Barkpark.Content.Broadcast do
     # order. The edge upserts follow in the same task when the caller asked
     # for `visibility: :async`; by default they stay inline, so a sync caller
     # reads its own edges when the call returns.
-    if Keyword.get(opts, :visibility) == :async do
-      upserts = EdgeProjectorLifecycle.take_deferred_upserts()
-
+    if visibility == :async do
       after_commit(fn ->
         flush_webhooks(webhook_queue)
         EdgeProjectorLifecycle.run_upserts(upserts)
       end)
     else
       after_commit(fn -> flush_webhooks(webhook_queue) end)
-      EdgeProjectorLifecycle.flush_deferred_upserts()
+      EdgeProjectorLifecycle.flush_deferred_upserts(upserts)
     end
   end
 
@@ -578,10 +612,12 @@ defmodule Barkpark.Content.Broadcast do
   defp flush_webhooks([]), do: :ok
 
   defp flush_webhooks(webhook_queue) do
-    Enum.reduce(webhook_queue, %{}, fn item, selected ->
-      {key, webhooks} = select_webhooks(item, selected)
-      flush_one_webhook(item, webhooks)
-      Map.put(selected, key, webhooks)
+    Barkpark.BatchMemo.run(:webhook_slugs, fn ->
+      Enum.reduce(webhook_queue, %{}, fn item, selected ->
+        {key, webhooks} = select_webhooks(item, selected)
+        flush_one_webhook(item, webhooks)
+        Map.put(selected, key, webhooks)
+      end)
     end)
 
     :ok
@@ -658,8 +694,8 @@ defmodule Barkpark.Content.Broadcast do
   """
   def clear_deferred_broadcasts do
     Process.delete(@deferred_owner_key)
-    Process.delete(:barkpark_deferred_broadcasts)
-    Process.delete(:barkpark_deferred_webhooks)
+    ProcessQueue.drop(:barkpark_deferred_broadcasts)
+    ProcessQueue.drop(:barkpark_deferred_webhooks)
     Process.delete(:barkpark_deferred_edge_upserts)
     :ok
   end
@@ -718,8 +754,8 @@ defmodule Barkpark.Content.Broadcast do
   """
   @spec claim_deferred_queue() :: :ok
   def claim_deferred_queue do
-    Process.put(:barkpark_deferred_broadcasts, [])
-    Process.put(:barkpark_deferred_webhooks, [])
+    ProcessQueue.drop(:barkpark_deferred_broadcasts)
+    ProcessQueue.drop(:barkpark_deferred_webhooks)
     Process.put(:barkpark_deferred_edge_upserts, [])
     Process.put(@deferred_owner_key, true)
     :ok
@@ -779,6 +815,9 @@ defmodule Barkpark.Content.Broadcast do
       rev: doc.rev,
       previous_rev: prev_rev,
       document: Envelope.render(doc, nil, :internal),
+      paper_content_title: paper_content_title(doc),
+      owner_id: Map.get(doc, :owner_id),
+      owner_recorded: true,
       # P2 push origin tag: PULL-applied writes (`source: :sync`) are excluded
       # from the push outbox so a pulled mutation never gets pushed back.
       source: to_string(source),
@@ -795,11 +834,34 @@ defmodule Barkpark.Content.Broadcast do
     |> Repo.insert!()
   end
 
+  # The envelope gives the column precedence. Preserve the original field
+  # outside user content so a legacy document cannot supply its own evidence.
+  defp paper_content_title(%{type: @paper_type, content: content}),
+    do: Envelope.emitted_title(nil, content)
+
+  defp paper_content_title(_doc), do: nil
+
   # The revision attribution triple for `tap_broadcast/8`. A `%CallerContext{}`
   # is the only input: it is minted by the auth plugs from the token/session the
   # request ARRIVED on, never from a field the client typed. Anything else —
   # nil, or no key at all — yields `%{}`, which `save_revision/6` writes as
   # three NULL columns: the pre-existing row shape, read as UNMEASURED.
+  # WHO the audit row names: the signed-in user, else the API token the write
+  # door authenticated (#26620) — the same "api_token" kind the revision stamp
+  # and the Activity page use. Anything else stays unrecorded.
+  defp audit_actor(actor_user_id, _opts) when not is_nil(actor_user_id),
+    do: {"user", actor_user_id}
+
+  defp audit_actor(nil, opts) do
+    case Keyword.get(opts, :caller_context) do
+      %CallerContext{principal_type: :api_token, token_id: id} when is_binary(id) ->
+        {"api_token", id}
+
+      _ ->
+        {nil, nil}
+    end
+  end
+
   defp revision_actor_stamp(opts) do
     case Keyword.get(opts, :caller_context) do
       %CallerContext{} = ctx -> CallerContext.actor_stamp(ctx)

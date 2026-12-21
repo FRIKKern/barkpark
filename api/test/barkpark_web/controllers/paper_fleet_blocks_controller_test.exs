@@ -78,6 +78,8 @@ defmodule BarkparkWeb.PaperFleetBlocksControllerTest do
     slug
   end
 
+  # Plugins-off: the tasks plugin serves a task-list block's live rows
+  @tag :requires_plugins
   test "renders a task-list block's live rows as HTML, keyed by block id", %{
     ws: ws,
     project: project,

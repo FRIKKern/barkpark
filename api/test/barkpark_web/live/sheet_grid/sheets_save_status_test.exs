@@ -24,7 +24,11 @@ defmodule BarkparkWeb.SheetsSaveStatusTest do
   """
   use BarkparkWeb.ConnCase, async: false
 
+  # Plugins-off: the Sheets session runtime (Sheets.register_late_workers/1).
+  @moduletag :requires_plugins
+
   import Phoenix.LiveViewTest
+  import BarkparkWeb.LiveSettle, only: [settle!: 1]
 
   alias Barkpark.Content
   alias Barkpark.Plugins.Sheets.Session
@@ -73,7 +77,7 @@ defmodule BarkparkWeb.SheetsSaveStatusTest do
 
   defp stop_all_sessions do
     for {_, pid, _, _} <-
-          DynamicSupervisor.which_children(Barkpark.Plugins.Sheets.SessionSupervisor),
+          Barkpark.SheetsSessionTestHelpers.session_children(),
         is_pid(pid) do
       try do
         GenServer.stop(pid, :normal, 5_000)
@@ -116,6 +120,11 @@ defmodule BarkparkWeb.SheetsSaveStatusTest do
     {editor, with_target(editor, "#sheet-grid-#{slug}")}
   end
 
+  # Guarded edits persist immediately. Admin edits use the session debounce.
+  defp open_debounced_editor(conn) do
+    conn |> with_default_workspace_admin(@dataset) |> open_editor()
+  end
+
   defp commit(grid, ref, value) do
     render_hook(grid, "cell-click", %{"ref" => ref, "shift" => false})
     render_hook(grid, "edit-start", %{"seed" => String.first(value) || "x"})
@@ -126,7 +135,7 @@ defmodule BarkparkWeb.SheetsSaveStatusTest do
     # Long debounce: the persist never fires during the test, so the indicator
     # stays on :saving after the op delta round-trips.
     put_cfg(debounce_ms: 60_000)
-    {editor, grid} = open_editor(conn)
+    {editor, grid} = open_debounced_editor(conn)
 
     # Before any edit the region is hidden entirely.
     refute render(editor) =~ ~s(data-test-id="sheet-save-status")
@@ -142,11 +151,22 @@ defmodule BarkparkWeb.SheetsSaveStatusTest do
   test "after the debounced persist the region reads 'All changes saved · HH:MM'",
        %{conn: conn} do
     # Keep the short (80ms) debounce from setup so the persist actually lands.
+    {editor, grid} = open_debounced_editor(conn)
+
+    commit(grid, "B2", "1200")
+
+    wait_until(fn -> render(editor) =~ ~r/All changes saved · \d{2}:\d{2}/ end)
+  end
+
+  test "a guarded edit reports saved without waiting for the debounce", %{conn: conn} do
+    put_cfg(debounce_ms: 60_000)
     {editor, grid} = open_editor(conn)
 
     commit(grid, "B2", "1200")
 
     wait_until(fn -> render(editor) =~ ~r/All changes saved · \d{2}:\d{2}/ end)
+    assert {:ok, draft} = Content.get_document("drafts." <> @slug, "sheet", @dataset)
+    assert get_in(draft.content, ["tabs", Access.at(0), "cells", "B2", "v"]) == 1200
   end
 
   # task-f4d89e59219e0c7e: a Norwegian workspace reads its save status in Norwegian.
@@ -177,11 +197,13 @@ defmodule BarkparkWeb.SheetsSaveStatusTest do
   test "a STALE persist frame (a rev the client has already passed) leaves it on Saving…",
        %{conn: conn} do
     put_cfg(debounce_ms: 60_000)
-    {editor, grid} = open_editor(conn)
+    {editor, grid} = open_debounced_editor(conn)
 
     # Two ops advance the client's rev to at least 2.
     commit(grid, "B2", "1200")
     commit(grid, "B3", "3400")
+    settle!(editor)
+    assert render(editor) =~ ~s(data-v="3400")
     wait_until(fn -> render(editor) =~ "Saving…" end)
 
     # A persist frame stamped with the rev of the FIRST op — it landed after
@@ -194,6 +216,7 @@ defmodule BarkparkWeb.SheetsSaveStatusTest do
        %{sheet_id: @slug, rev: 1, epoch: epoch, ok: true, saved_at: DateTime.utc_now()}}
     )
 
+    settle!(editor)
     html = render(editor)
     assert html =~ "Saving…"
     refute html =~ "All changes saved"

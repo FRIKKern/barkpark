@@ -15,6 +15,7 @@ defmodule Barkpark.Accounts.PrivacyExportCompletenessTest do
   alias Barkpark.Accounts.Privacy
   alias Barkpark.Auth.ApiToken
   alias Barkpark.Content.{CallerContext, PaperAccess}
+  alias Barkpark.Tenancy.{AccessRequests, Invitation, Members}
 
   setup do
     Content.upsert_schema(
@@ -119,5 +120,81 @@ defmodule Barkpark.Accounts.PrivacyExportCompletenessTest do
     assert export.revisions == []
     assert export.access_grants == []
     assert export.paper_access == []
+    assert export.access_requests == []
+    assert export.invitations == []
+  end
+
+  defp invite!(ws, user, invited_by) do
+    {:ok, inv} =
+      %Invitation{}
+      |> Invitation.changeset(
+        %{workspace_id: ws.id, user_id: user.id, role: "member", invited_by: invited_by},
+        ["member"]
+      )
+      |> Repo.insert()
+
+    inv
+  end
+
+  # task-7d8170539203c353: the access-request note is text the subject wrote,
+  # and a pending invitation is a seat offered to them by id. Both belong in a
+  # subject-access export; nobody else's rows do, and nothing names the admin.
+  test "the export lists the subject's own access requests and pending invitations", c do
+    user = Accounts.confirm_provisioned_user(c.user)
+    other = Accounts.confirm_provisioned_user(c.other)
+    ws_a = create_workspace!()
+    ws_b = create_workspace!()
+    ws_c = create_workspace!()
+    admin = "user:" <> other.id
+
+    {:ok, %{id: pending_id}} = AccessRequests.request(user, ws_a.slug, "please, my own words")
+    {:ok, %{id: denied_id}} = AccessRequests.request(user, ws_b.slug, "second ask")
+
+    {:ok, grantor} =
+      %ApiToken{}
+      |> ApiToken.changeset(%{
+        token_hash: ApiToken.hash_token("d-" <> Ecto.UUID.generate()),
+        label: "decider",
+        permissions: ["admin"]
+      })
+      |> Repo.insert()
+
+    {:ok, _} = Tenancy.Auth.create_membership(ws_b.id, grantor.id, "admin", "api_token")
+    {:ok, _} = AccessRequests.deny(ws_b.id, denied_id, grantor)
+    # Unknown slug: kept for the asker, and its export must not say so.
+    {:ok, _} =
+      AccessRequests.request(user, "no-such-ws-#{System.unique_integer([:positive])}", nil)
+
+    {:ok, _} = AccessRequests.request(other, ws_a.slug, "other's private note")
+
+    pending_inv = invite!(ws_a, user, admin)
+    accepted_inv = invite!(ws_c, user, admin)
+    {:ok, _} = Members.accept_invitation(user.id, accepted_inv.id)
+    _other_inv = invite!(ws_b, other, admin)
+
+    export = Privacy.export_subject(user)
+
+    assert length(export.access_requests) == 3
+    by_id = Map.new(export.access_requests, &{&1.id, &1})
+    assert %{note: "please, my own words", status: "pending"} = by_id[pending_id]
+    assert by_id[pending_id].workspace == ws_a.slug
+    assert %{note: "second ask", status: "denied", decided_at: %DateTime{}} = by_id[denied_id]
+
+    for r <- export.access_requests do
+      refute Map.has_key?(r, :workspace_id), "a request's workspace id is an existence oracle"
+      refute Map.has_key?(r, :decided_by), "the deciding admin is not the subject's data"
+    end
+
+    assert [inv] = export.invitations
+    assert inv.id == pending_inv.id
+    assert inv.workspace_id == ws_a.id and inv.workspace == ws_a.slug
+    assert inv.role == "member"
+    refute Map.has_key?(inv, :invited_by)
+
+    json = Jason.encode!(%{r: export.access_requests, i: export.invitations})
+    refute json =~ "other's private note"
+    refute json =~ other.id, "another user's id (or the inviting admin) leaked"
+    refute json =~ grantor.id
+    refute json =~ accepted_inv.id, "an accepted invitation is a membership now"
   end
 end

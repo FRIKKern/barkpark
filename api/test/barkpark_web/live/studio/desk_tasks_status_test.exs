@@ -15,6 +15,9 @@ defmodule BarkparkWeb.Studio.DeskTasksStatusTest do
   """
   use BarkparkWeb.ConnCase, async: false
 
+  # Plugins-off: the tasks plugin owns the task schema and the desk Tasks sidebar
+  @moduletag :requires_plugins
+
   import Ecto.Query, only: [from: 2]
   import Phoenix.LiveViewTest
 
@@ -252,6 +255,44 @@ defmodule BarkparkWeb.Studio.DeskTasksStatusTest do
 
     assert stored(doc.doc_id).content["lifecycle_status"] == "done"
     assert stored(doc.doc_id).rev == doc.rev
+  end
+
+  test "a draft close cannot unblock a published dependent for a contributor", c do
+    slug = "dts-cascade-#{c.n}"
+
+    draft =
+      task("drafts." <> slug, "Draft blocker", c.scope, %{
+        "lifecycle_status" => "open",
+        "acceptance_criteria" => criterion(true)
+      })
+      |> Ecto.Changeset.change(status: "draft")
+      |> Repo.update!()
+
+    live = task("dependent-#{c.n}", "Live dependent", c.scope, %{"lifecycle_status" => "blocked"})
+    {:ok, _} = Tasks.add_dep(live, draft)
+    before = Repo.reload!(live)
+    draft_before = Repo.reload!(draft)
+
+    raw = Ecto.UUID.generate()
+
+    {:ok, token} =
+      Auth.create_token(raw, "desk-cascade", @dataset, ~w(read write publish), c.ws.id)
+
+    {:ok, _} =
+      Tenancy.Members.update_role(c.ws.id, %{type: :api_token, id: token.id}, "contributor")
+
+    conn = Plug.Test.init_test_session(scoped_conn(), %{"api_token" => raw})
+    view = open_view(%{c | conn: conn}, slug)
+    render_click(with_target(view, "#dk-tasks"), "status", %{"id" => slug})
+
+    assert has_element?(view, "#{@panel} [role=alert]", "cannot publish")
+    assert Repo.reload!(live) == before
+    assert Repo.reload!(draft) == draft_before
+
+    admin = open_view(c, slug)
+    render_click(with_target(admin, "#dk-tasks"), "status", %{"id" => slug})
+    assert Repo.reload!(draft).content["lifecycle_status"] == "done"
+    assert Repo.reload!(live).content["lifecycle_status"] == "open"
   end
 
   test "closing an owned draft leaves another owner's published twin untouched", c do

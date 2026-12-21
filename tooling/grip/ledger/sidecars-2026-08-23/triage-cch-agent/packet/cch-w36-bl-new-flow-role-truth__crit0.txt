@@ -1,1 +1,0 @@
-The /new flow resolves the viewer role ONCE at flow entry and renderNewPricing consumes it without its own GET /v1/me.

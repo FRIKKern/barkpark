@@ -62,32 +62,20 @@ test("screenCommand returns {ok, reason} with a non-empty reason in both directi
 
 test("screen.mjs imports NOTHING from rerun.mjs (D29: a denylist verdict must never be read as an allowlist verdict)", () => {
   const src = readFileSync(SCREEN_MJS, "utf8");
-  // screen.mjs may import node: builtins, plus ONE named grip module —
-  // ./provenance.mjs — and nothing else. Never rerun.mjs, never a third-party
-  // dependency. The entry guard (resolve()/fileURLToPath(), the same form
-  // ledger.mjs/backfill.mjs/acceptance.mjs/cli.mjs all use) needs two builtins
-  // statically, so the bar is "every import is on the allowed list", not "zero
-  // imports".
-  //
-  // WHY provenance.mjs IS ON THE LIST AND rerun.mjs NEVER WILL BE. D29 is about
-  // VERDICT COMPOSITION: rerun.mjs answers a different question with a DENYLIST,
-  // and importing it would let a denylist verdict be read as an allowlist one.
-  // provenance.mjs composes no verdict — it reports which tree is running — and
-  // it is the ONE grip module that itself depends on nothing in grip/, which the
-  // transitive assertion below PINS rather than trusts. Without it screen.mjs
-  // was the last runnable entry point whose safety report could not name its
-  // own checkout (D78).
-  // ./screen-shell.mjs holds the shell-syntax checks (pure, imports nothing).
-  const ALLOWED_NON_BUILTIN = ["./provenance.mjs", "./screen-shell.mjs"];
+  // D29 keeps rerun.mjs's denylist verdict out of the allowlist. The screen
+  // may import only builtins, provenance, shell checks and the read tables.
+  const ALLOWED_NON_BUILTIN = ["./provenance.mjs", "./screen-shell.mjs", "./screen-options.mjs"];
+  const optionSrc = readFileSync(new URL("../screen-options.mjs", import.meta.url), "utf8");
+  const optionImports = [...optionSrc.matchAll(/^\s*import\s[^;]*?from\s+["']([^"']+)["']/gm)].map((m) => m[1]);
+  assert.deepEqual(optionImports, ["./screen-shell.mjs"], "the option tables depend only on the git ref parser");
+  assert.doesNotMatch(optionSrc, /\bimport\s*\(/, "the option tables must not load modules dynamically");
   const imports = [...src.matchAll(/^\s*import\s[^;]*?from\s+["']([^"']+)["']/gm)].map((m) => m[1]);
   const forbidden = imports.filter((i) => !i.startsWith("node:") && !ALLOWED_NON_BUILTIN.includes(i));
   assert.deepEqual(forbidden, [], `screen.mjs may import node: builtins and ${ALLOWED_NON_BUILTIN.join(", ")} only; found: ${imports.join(", ")}`);
   // CONTROL: the sweep must actually be READING imports. An empty list would
   // make the assertion above vacuous — "no forbidden imports" having seen none.
   assert.ok(imports.length >= 3, `the import sweep found only ${imports.length} imports — it is not reading the file`);
-  // TRANSITIVE: the single allowance holds only while provenance.mjs stays
-  // builtin-only. The day it imports a grip module, screen.mjs has inherited it
-  // and this reds — the allowance is measured, not remembered.
+  // Check provenance's transitive dependencies as well.
   const provSrc = readFileSync(fileURLToPath(new URL("../provenance.mjs", import.meta.url)), "utf8");
   const provImports = [...provSrc.matchAll(/^\s*import\s[^;]*?from\s+["']([^"']+)["']/gm)].map((m) => m[1]);
   assert.ok(provImports.length > 0, "the provenance.mjs import sweep read nothing");
@@ -124,15 +112,10 @@ for (const marker of ["#", " ", "?"]) {
     mkdirSync(dir);
     const copy = join(dir, "screen.mjs");
     copyFileSync(SCREEN_MJS, copy);
-    // provenance.mjs rides along because screen.mjs's entry banner imports it
-    // by relative specifier; without it the child dies at MODULE RESOLUTION and
-    // this test reds for a reason that has nothing to do with the URL-special
-    // character it exists to measure. The subject stays the guard: the copied
-    // tree must be runnable so a false isMain is the ONLY way stdout comes back
-    // empty.
-    copyFileSync(fileURLToPath(new URL("../provenance.mjs", import.meta.url)), join(dir, "provenance.mjs"));
-    copyFileSync(fileURLToPath(new URL("../screen-shell.mjs", import.meta.url)), join(dir, "screen-shell.mjs"));
-    copyFileSync(fileURLToPath(new URL("../exec-fixed.mjs", import.meta.url)), join(dir, "exec-fixed.mjs"));
+    // Copy every local dependency so only the entry guard is under test.
+    for (const name of ["provenance.mjs", "screen-shell.mjs", "screen-options.mjs", "exec-fixed.mjs"]) {
+      copyFileSync(fileURLToPath(new URL("../" + name, import.meta.url)), join(dir, name));
+    }
     try {
       const run = spawnSync(process.execPath, [copy, "--selftest"], { encoding: "utf8" });
       assert.ok(run.stdout.length > 0, `expected non-empty stdout, got stderr: ${run.stderr}`);

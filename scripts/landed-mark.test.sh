@@ -29,12 +29,8 @@ set -uo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SUBJECT="$ROOT/scripts/landed-mark.sh"
-TMP="$(mktemp -d -t landed-mark-harness.XXXXXX)"
-trap 'rm -rf "$TMP"' EXIT
-
-PASS=0; FAIL=0
-ok()  { PASS=$((PASS + 1)); echo "  PASS  $1"; }
-bad() { FAIL=$((FAIL + 1)); echo "  FAIL  $1"; }
+. "$(dirname "${BASH_SOURCE[0]}")/lib/harness.sh"
+harness_tmpdir landed-mark-harness
 
 echo "landed-mark.test.sh — armed run, then two disarmed arms"
 echo
@@ -283,6 +279,4 @@ a 401 from the ledger exits 1
 UNRELATED4
 
 echo
-echo "landed-mark.test.sh: ${PASS} passed, ${FAIL} failed"
-[ "$FAIL" -eq 0 ] || exit 1
-exit 0
+harness_finish "landed-mark.test.sh"

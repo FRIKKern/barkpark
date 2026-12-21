@@ -23,7 +23,7 @@ defmodule Barkpark.PdsPublishedArtifactDoorTest do
   # reached only through the door, it enumerates as UNDISPOSED with no class that
   # honestly fits, since a green, credential-free, offline harness is gate-able
   # and every disposition class names a reason an instrument CANNOT be gated.
-  @selftest_rel "../../../scripts/pds-published-artifact-door_test.sh"
+  @selftest_rel "../../../scripts/pds-published-artifact-door.test.sh"
 
   setup_all do
     door = Path.expand(@door_rel, __DIR__)

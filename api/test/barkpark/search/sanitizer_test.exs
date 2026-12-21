@@ -22,6 +22,18 @@ defmodule Barkpark.Search.SanitizerTest do
     assert {:reject, :spam} = Sanitizer.sanitize("aaaaaaaa")
   end
 
+  test "accepts number queries with long digit runs (#35895)" do
+    assert {:ok, "10000000"} = Sanitizer.sanitize("10000000")
+    assert {:ok, "1111111"} = Sanitizer.sanitize("1111111")
+    assert {:ok, "invoice 20000000"} = Sanitizer.sanitize("Invoice 20000000")
+  end
+
+  test "rejects repeated non-ASCII letters as spam, counting characters not bytes" do
+    assert {:reject, :spam} = Sanitizer.sanitize("ååååååå")
+    assert {:reject, :spam} = Sanitizer.sanitize("ééééééé")
+    assert {:ok, "åååååå"} = Sanitizer.sanitize("åååååå")
+  end
+
   test "accepts ordinary English that happens to contain SQL keywords" do
     for q <- [
           "union station",

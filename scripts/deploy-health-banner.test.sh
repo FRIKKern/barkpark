@@ -46,16 +46,13 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/.." && pwd)"
 DEPLOY="$ROOT/deploy.sh"
 
-fails=0
-pass() { echo "  PASS: $*"; }
-fail() { echo "  FAIL: $*"; fails=$((fails + 1)); }
-check() { if eval "$2"; then pass "$1"; else fail "$1 (cond: $2)"; fi; }
+. "$(dirname "${BASH_SOURCE[0]}")/lib/harness.sh"
+check() { if eval "$2"; then ok "$1"; else bad "$1 (cond: $2)"; fi; }
 
-TMP="$(mktemp -d)"
+harness_tmpdir deploy-health-banner || exit 1
 cleanup() {
   [ -n "${SERVER_PID:-}" ] && kill "$SERVER_PID" 2>/dev/null
-  chmod -R u+w "$TMP" 2>/dev/null || true
-  find "$TMP" -depth -delete 2>/dev/null || true
+  harness_cleanup
 }
 trap cleanup EXIT
 
@@ -178,7 +175,7 @@ if git -C "$ROOT" show "$PREFIX_REV:deploy.sh" > "$TMP/prefix-deploy.sh" 2>/dev/
 else
   # Fail-closed, and name the likely cause: a shallow clone (CI's default
   # fetch-depth: 1) cannot reach a pinned historical revision.
-  fail "(a) could not read $PREFIX_REV:deploy.sh — shallow clone? (needs fetch-depth: 0)"
+  bad "(a) could not read $PREFIX_REV:deploy.sh — shallow clone? (needs fetch-depth: 0)"
 fi
 
 # ── (b) UNHEALTHY — the current script refuses ───────────────────────────────
@@ -297,9 +294,4 @@ check "(f) no docs/ops recipe journalctls a lone 'barkpark' unit (D378)" \
   '[ -z "$LONE_UNIT_HITS" ] || { printf "%s\n" "$LONE_UNIT_HITS"; false; }'
 
 echo ""
-if [ "$fails" -eq 0 ]; then
-  echo "deploy-health-banner: ALL CHECKS PASSED"
-  exit 0
-fi
-echo "deploy-health-banner: $fails CHECK(S) FAILED"
-exit 1
+harness_finish "deploy-health-banner.test.sh"

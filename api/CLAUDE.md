@@ -11,10 +11,10 @@ Elixir/Phoenix backend: CRUD, real-time, plugins, Studio. Dev: `mix phx.server` 
 | `lib/barkpark/plugin.ex` | `Barkpark.Plugin` behaviour — CANONICAL plugin contract (@moduledoc) |
 | `lib/barkpark/plugins/` | Registry, resolver chain, Bootstrap, `tasks.ex`, `bulldocs.ex`, `sheets.ex` (§§ below), `onixedit/` |
 | `lib/barkpark/plugins/onixedit/export/*.ex` | ONIX 3.0 export submodules (header, message, codelists, validator, detail composites) |
-| `lib/barkpark/tasks.ex` | Task substrate utilities — claim/close/relabel, `mutation_events` emit |
+| `lib/barkpark/tasks.ex` | Claim/close/relabel tasks, emit `mutation_events` |
 | `lib/barkpark/managed_runtime/write_admission*` | Write-admission coordinator; `Door.admit/1` on Writer/Lifecycle/Mutations/BlockOps/Media doors and every Oban job; off unless `:write_admission` config is set. Refusal: 503 `storage_unavailable`. |
 | `lib/barkpark_web/router.ex` | All routes incl. `GET /v1/capabilities`; scoped `/w/:workspace_slug/p/:project_slug` mirror |
-| `lib/barkpark_web/live/studio/studio_live.ex` | Multi-pane Studio LiveView — section index in its header comment |
+| `lib/barkpark_web/live/studio/studio_live.ex` | Multi-pane Studio LiveView; header comment indexes sections |
 | `lib/barkpark_web/studio/pane_builder.ex` | Pane construction — **under `studio/`, NOT `live/studio/`** |
 | `lib/barkpark_web/studio/presence_state.ex` | Studio presence tracking |
 | `lib/barkpark_web/controllers/` | Query (also `/v1/preview`), Mutate, Schema, Listen, Media, Tasks, Capabilities, Webhook, Legacy |
@@ -22,9 +22,9 @@ Elixir/Phoenix backend: CRUD, real-time, plugins, Studio. Dev: `mix phx.server` 
 
 ## Bulldocs (the Papers surface)
 
-**Papers** is the Bulldocs plugin/producer; a **paper** is the `type:"paper"` artifact at `/papers/:slug`. Core owns the machinery; plugin wiring stays thin.
+**Papers** is the Bulldocs plugin/producer. A **paper** (`type:"paper"`) lives at `/papers/:slug`. The thin plugin wires up core machinery.
 
-- **Tables:** canvas row headers and cell alignment round-trip through BPML and article rendering; contract: `docs/contracts/portable-doc-table-authoring.md`. Editable header/row-header cells preserve newlines and wrap long text; cell widths remain source-owned. GFM paste preserves center/right column alignment in header and body cells.
+- **Tables:** canvas row headers and cell alignment round-trip through BPML and article rendering (`docs/contracts/portable-doc-table-authoring.md`). Editable headers and row headers keep newlines and wrap long text. Source sets cell widths. GFM paste keeps center/right column alignment in headers and body.
 - **Core utilities:** `Barkpark.PortableDoc.{Render,Patch,Projection,Synthesis,Bpml}`; `Content.upsert_paper/1`, `apply_paper_block_op/3`, `apply_document_block_op/5`, `get_public_paper/1`, `doc_topic/4`; `BarkparkWeb.Plugs.RequireIngestToken`.
 - **Bulldocs-owned:** `BarkparkWeb.BulldocsLive` (reader), `BulldocsIngestController` / `BulldocsIntentsController`, `Barkpark.Plugins.Bulldocs.Events`, `layouts/bulldocs.html.heex`.
 Reader, editor settlement, clipboard, upload history and block identity: [Paper editor integration](../docs/contracts/paper-editor-integration.md).
@@ -33,17 +33,19 @@ Reader, editor settlement, clipboard, upload history and block identity: [Paper 
 
 ## Sheets
 
-`type:"sheet"` docs (multi-tab, sparse A1 `cells` maps) + a `"sheet"` embed block carrying a dense snapshot — Bulldocs split again (core machinery, thin plugin wiring; fresh-install invariant). Core is `Barkpark.Plugins.Sheets.{Core,Engine,Session,Structure}` + `SheetsReaderLive` / `Studio.SheetGrid`; the plugin (`plugins/sheets.ex`) declares the `sheet` schema, a before_save gate, the `:ingest` import/export/ops API and the `/sheets/:slug` reader; embeds refresh via `content/sheets.ex`.
+`type:"sheet"` docs use sparse A1 `cells` maps per tab. `"sheet"` blocks embed dense snapshots refreshed via `content/sheets.ex`.
+
+Bulldocs split (fresh-install invariant): core owns `Barkpark.Plugins.Sheets.{Core,Engine,Structure}`, `SheetsReaderLive` and `Studio.SheetGrid`. `plugins/sheets.ex` declares the `sheet` schema, before_save gate, `:ingest` import/export/ops API and `/sheets/:slug` reader. Its `register_late_workers/1` starts `Sheets.Supervisor` under `Plugins.LateSupervisor` just before the Endpoint. No sessions run with Sheets off. Live sessions persist before the write door and PubSub stop.
 
 Owner (caps, formula subset, error envelopes, embed pipeline, session deltas): `docs/contracts/sheets-engine.md`.
 
 ## Adding a document type: plugin-declared vs ad-hoc
 
-Schemas are tenant-scoped (`workspace_id`/`project_id`; docs add `dataset_id`). A NULL-`dataset_id` row is visible via its `dataset` string; invisible only when that string mismatches.
+Schemas are tenant-scoped (`workspace_id`/`project_id`; docs add `dataset_id`). A NULL-`dataset_id` row is visible exactly when its `dataset` string matches.
 
 | | Plugin-declared (preferred) | Ad-hoc (fallback) |
 |---|---|---|
-| When | the type belongs to a plugin's domain | one-off / user content type |
+| When | plugin domain type | one-off / user content type |
 | How | add to the plugin's `register_schemas/1` | `POST /v1/schemas/production` (admin auth) |
 | Registration | auto on every boot via `Bootstrap.register_all_schemas/0` (also seeds.exs); idempotent on `(name, dataset)` | endpoint stamps tenant from request scope |
 | Trap | never reintroduce the legacy `mix run` schema workaround | never hand-insert rows with NULL scope |
@@ -65,9 +67,9 @@ Sanity's `drafts.` prefix convention (api-v1.md §6) — `Content.publish_docume
 
 ## PubSub topics
 
-After every mutation `Content` broadcasts (content/broadcast.ex — `tap_broadcast` / `broadcast_document_mutation`):
+For each document mutation, `Content` broadcasts to `doc:ws:#{normalized_workspace_id}:#{dataset}:#{type}:#{published_id}` and exactly one list topic.
 
-- `"documents:#{dataset}"` — global per-dataset stream (legacy, untouched)
-- `"documents:ws:#{workspace_id}:#{dataset}"` — additive workspace-scoped stream (only if the doc carries `workspace_id`)
+- Shared documents (`workspace_id == nil`) use `documents:#{dataset}`.
+- Workspace-owned documents use `documents:ws:#{workspace_id}:#{dataset}`.
 
-`/v1/data/listen/:dataset` streams these as SSE. Task mutations emit `mutation_events` rows — 17 kinds: `task.{claimed,closed,compacted,compaction_restored,criterion,discharged,engagement_lapsed,landed,lease_expired,lease_renewed,mutated,pulse,referenced,relabeled,released,reparented,staged}` (`tasks.ex`, `tasks/landed.ex`, `tasks/renew.ex`, `tasks/ttl_sweeper.ex`, `tasks/compactor.ex`). The `@event_task_*` attributes own this roster — EMITTED names only, never verbs like `task.get`; `scripts/roster-drift-check.sh` re-derives and diffs this line. A consumer on a stale subset drops kinds silently.
+`/v1/data/listen/:dataset` streams list events as SSE. Task mutations emit `mutation_events` rows — 17 kinds: `task.{claimed,closed,compacted,compaction_restored,criterion,discharged,engagement_lapsed,landed,lease_expired,lease_renewed,mutated,pulse,referenced,relabeled,released,reparented,staged}` (`tasks.ex`, `tasks/landed.ex`, `tasks/renew.ex`, `tasks/ttl_sweeper.ex`, `tasks/compactor.ex`). The `@event_task_*` attributes own this roster — EMITTED names only, never verbs like `task.get`; `scripts/roster-drift-check.sh` re-derives and diffs this line. A consumer on a stale subset drops kinds silently.

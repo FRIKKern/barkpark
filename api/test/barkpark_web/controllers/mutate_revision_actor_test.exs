@@ -96,7 +96,7 @@ defmodule BarkparkWeb.MutateRevisionActorTest do
     }
 
     resp =
-      post(
+      BarkparkWeb.PublishReviewTestHelpers.reviewed_post(
         authed(),
         "/v1/data/mutate/#{@dataset}",
         Jason.encode!(%{

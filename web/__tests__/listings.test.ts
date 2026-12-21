@@ -1,24 +1,16 @@
 /**
  * Tests for the listings data layer's tag handling (`web/lib/listings.ts`).
  *
- * The finder/map listings (the geo `LISTINGS_TYPE` doctype) used to extract a
- * row's tags with a FLAT-ONLY filter:
- *
- *     const tags = Array.isArray(tagsRaw)
- *       ? tagsRaw.filter((t): t is string => typeof t === "string")
- *       : undefined;
- *
- * That silently DROPPED authoring-excellence weighted-tag objects
- * `{tag, strength, rationale}` (charter D8–D10) — a listing tagged with the
- * weighted shape lost every chip. `listings.ts` now leans on the shared
- * `paperTags` normalizer (the same reader the Paper surfaces use), so both
- * shapes — and a mid-migration mix — survive.
+ * The finder/map listings (the geo `LISTINGS_TYPE` doctype) read a row's tags
+ * through the shared `paperTags` normalizer (the same reader the Paper surfaces
+ * use), so both flat strings and weighted-tag objects `{tag, strength,
+ * rationale}` (charter D8–D10) — and a mid-migration mix — survive. A
+ * flat-only string filter would drop every weighted tag's chip.
  *
  * `listings.ts` itself imports `server-only` + `next/cache` + `@/` path aliases,
- * so it can't be loaded under bare `node --test`. These tests instead exercise
- * the exact extraction expression the normalizer now runs (`paperTags(content.tags
- * ?? r.tags)`) against the OLD flat-only filter, side by side, on the same
- * weighted input — proving the fix RETAINS what the pre-fix filter DROPPED.
+ * so it can't be loaded under bare `node --test`. These tests exercise the
+ * extraction expression it runs (`paperTags(content.tags ?? r.tags)`), and the
+ * binding arm at the bottom pins that `listings.ts` really runs it.
  *
  * Runs under Node's built-in test runner (`node --test`), which strips
  * TypeScript types at load time in Node v22+.
@@ -31,18 +23,6 @@ import assert from "node:assert/strict";
 import { paperTags, type PaperTag } from "../lib/paper-tags.ts";
 
 /**
- * The FLAT-ONLY filter `listings.ts` used BEFORE this fix — kept here verbatim
- * as the fail-before baseline. It returns `undefined` for a non-array and keeps
- * only entries that are already plain strings, so every weighted-tag object is
- * dropped.
- */
-function oldFlatOnlyFilter(tagsRaw: unknown): string[] | undefined {
-  return Array.isArray(tagsRaw)
-    ? tagsRaw.filter((t): t is string => typeof t === "string")
-    : undefined;
-}
-
-/**
  * The extraction `normalizeListing` runs TODAY: `content.tags ?? r.tags`, fed
  * through the shared `paperTags` normalizer. Mirrors `listings.ts` exactly so
  * these assertions track the real code path.
@@ -53,16 +33,6 @@ function extractTags(
 ): string[] {
   return paperTags((content.tags ?? r.tags) as PaperTag[] | undefined);
 }
-
-test("FAIL-BEFORE: the old flat-only filter drops weighted-tag objects", () => {
-  const weighted: PaperTag[] = [
-    { tag: "dog_friendly", strength: 90, rationale: "core amenity" },
-    { tag: "outdoor_seating", strength: 40, rationale: "amenity" },
-  ];
-  // The pre-fix filter kept ONLY plain strings, so a weighted-tag listing lost
-  // every chip — this is the bug the fix closes.
-  assert.deepEqual(oldFlatOnlyFilter(weighted), []);
-});
 
 test("a weighted-tag listing is RETAINED (its tag names survive)", () => {
   const content = {
@@ -112,7 +82,7 @@ test("`content.tags` wins over `r.tags` when both are present", () => {
 });
 
 test("a listing with no tags yields an empty list (→ undefined at the call site)", () => {
-  // `paperTags` returns `[]`; `listings.ts` line 126 maps `[]` → `undefined`
+  // `paperTags` returns `[]`; `listings.ts` maps `[]` → `undefined`
   // via `tags.length > 0 ? tags : undefined`, so the chip row stays absent.
   assert.deepEqual(extractTags({}, {}), []);
   const tags = extractTags({}, {});
@@ -132,27 +102,18 @@ test("malformed weighted entries are dropped without throwing", () => {
 });
 
 test("a non-array tags projection does not throw and yields no chips", () => {
-  // A shape-drifted upstream row could hand back a scalar; the old filter
-  // returned `undefined`, the normalizer returns `[]` — neither throws.
+  // A shape-drifted upstream row could hand back a scalar; the normalizer
+  // returns `[]` rather than throwing.
   assert.deepEqual(extractTags({ tags: "dog_friendly" }, {}), []);
 });
 
 /* ══ THE BINDING ARM — what makes the arms above non-vacuous ══════════════════
  *
  * Everything above runs `extractTags`, a LOCAL re-derivation of the expression
- * `lib/listings.ts` is supposed to run, next to `oldFlatOnlyFilter`, the
- * pre-fix baseline. That proves the NORMALIZER retains what the old filter
- * dropped. It proves nothing about which of the two `listings.ts` calls.
- *
- * MEASURED, not argued: replacing line 135 of `web/lib/listings.ts`
- *
- *     const tags = paperTags((content.tags ?? r.tags) as PaperTag[] | undefined);
- *
- * with the verbatim `oldFlatOnlyFilter` body quoted at the top of this file —
- * i.e. reinstating the exact regression this suite exists to prevent — left
- * `pnpm test` at "ran 560 tests from 69 files (pass 560, fail 0)", byte-
- * identical to the unmutated run. The fail-before baseline was being compared
- * against a copy of the fix rather than against the shipped call site.
+ * `lib/listings.ts` is supposed to run. That proves the NORMALIZER keeps
+ * weighted tags; it proves nothing about what `listings.ts` calls. Without the
+ * arms below, swapping the `paperTags(...)` call in `web/lib/listings.ts` for a
+ * flat-only `typeof t === "string"` filter left `pnpm test` green.
  *
  * `listings.ts` cannot be imported here (its header explains why: `server-only`,
  * `next/cache`, `@/` aliases), so the binding is to the bytes. `readFileSync`
@@ -193,6 +154,6 @@ test("BINDING: lib/listings.ts does not reinstate the flat-only tag filter", () 
     LISTINGS_SRC,
     /\.filter\(\(t\)(?::\s*t is string)? =>\s*typeof t === "string"\)/,
     "web/lib/listings.ts is filtering tags to `typeof t === \"string\"` again " +
-      "— that is `oldFlatOnlyFilter`, the baseline this suite proves wrong.",
+      "— that drops every weighted `{tag, strength, rationale}` tag.",
   );
 });

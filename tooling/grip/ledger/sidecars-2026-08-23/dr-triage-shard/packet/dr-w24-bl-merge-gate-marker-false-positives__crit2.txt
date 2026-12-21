@@ -1,1 +1,0 @@
-The guard still REFUSES a builder stamping a genuinely merge-gated criterion; proven by mutation, not by reading.

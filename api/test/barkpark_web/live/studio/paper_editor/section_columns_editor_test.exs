@@ -15,7 +15,10 @@ defmodule BarkparkWeb.Studio.PaperEditor.SectionColumnsEditorTest do
 
   test "pure Section layout decisions preserve canonical parsing" do
     assert SectionLayout.grid(%{"layout" => %{"mode" => "grid", "tracks" => "3", "gap" => "sm"}}) ==
-             %{style: "--bp-tracks:3;--bp-grid-gap:var(--bp-space-sm,0.8rem)"}
+             %{
+               class: "bp-section__grid",
+               style: "--bp-tracks:3;--bp-grid-gap:var(--bp-space-sm,0.8rem)"
+             }
 
     assert SectionLayout.grid(%{"layout" => %{"mode" => "stack"}}) == nil
     assert SectionLayout.frame_class(%{"variant" => "wide"}) == "bp-section--wide"

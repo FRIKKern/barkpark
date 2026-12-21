@@ -6,14 +6,27 @@ Three Claude cloud routines tell what changed in **Barkpark** (this repo) and
 one below it, so the record stacks:
 
 ```
-git first-parent log ──► DAILY  paper + changelog/daily/YYYY-MM.md
+git first-parent log ──► DAILY  paper
                               │ 7 days
                               ▼
-                         WEEKLY paper + editorial (Barkpark)
+                         WEEKLY paper
                               │ ~4 weeks
                               ▼
-                         MONTHLY paper + changelog/monthly/YYYY.md
+                         MONTHLY paper
 ```
+
+What lands in Barkpark comes from two GitHub workflows, not from the routines:
+
+- `chronicle-paper.yml` (daily, 00:17 UTC) generates and publishes the
+  Chronicle papers for the previous UTC day and its week, month and year. The
+  routines rewrite the story blocks of those papers.
+- `weekly-changelog.yml` (Mondays, 06:17 UTC) opens or edits the "Barkpark
+  Weekly" GitHub issue for the previous ISO week. It uses the week's entry in
+  `changelog/editorial.json` when there is one, and the script's fallback
+  editorial when there is not.
+
+The routines write no Barkpark repo files except an optional editorial entry
+(see "Weekly editorial").
 
 | Routine | Oslo time | UTC cron | Runs after |
 |---|---|---|---|
@@ -88,21 +101,21 @@ chronicle paper to see a valid payload.
 
 ## Repo files
 
+Barkpark has no daily or monthly changelog files; the two workflows above are
+its record. Barkdown keeps them:
+
 | Repo | Daily | Weekly | Monthly |
 |---|---|---|---|
-| Barkpark | `changelog/daily/YYYY-MM.md` | `changelog/editorial.json` | `changelog/monthly/YYYY.md` |
 | Barkdown | `docs/changelog/daily/YYYY-MM.md` | `docs/changelog/weekly/YYYY.md` | `docs/changelog/monthly/YYYY.md` |
 
-Newest entry on top. A new Barkpark file starts with
-`<!-- doc-tier: human | canonical-for: changelog-<daily|monthly>-<period> | budget: 9000tok -->`.
-A day entry:
+Newest entry on top. A day entry:
 
 ```md
 ## 2026-10-04 · Sunday
 **Sign-in and sharing got stricter.** One sentence on why it matters.
 - Preview tokens read only the documents they name (#21512)
 - …
-[Paper](https://guerrilla.barkpark.cloud/papers/barkpark-changelog-2026-10-04) · 87 merges
+[Paper](https://guerrilla.barkpark.cloud/papers/barkdown-changelog-2026-10-04) · 87 merges
 ```
 
 **READMEs are not yours.** Since 2026-11-16 each README carries a written daily
@@ -112,10 +125,12 @@ never add a highlights block back.
 
 ## Weekly editorial (Barkpark)
 
-`changelog/editorial.json` drives the GitHub "Barkpark Weekly" issue. Keys are
-ISO-week Mondays, and the file must have **no gaps**: `edition` is the 1-based
-position. If weeks are missing since the last key, write them all, oldest
-first. Each entry: `kicker`, `title`, `dek` (≥70 chars), `opener` (≥180),
+`weekly-changelog.yml` publishes the "Barkpark Weekly" issue every Monday on
+its own. An entry in `changelog/editorial.json` is optional: it replaces the
+fallback editorial for that week with a curated one. The last curated week is
+2026-08-10. Keys are ISO-week Mondays, and the file must have **no gaps**:
+`edition` is the 1-based position, so a new entry means writing every missing
+week before it, oldest first. Each entry: `kicker`, `title`, `dek` (≥70 chars), `opener` (≥180),
 three `highlights` (`title`, `summary` ≥80, `changes`: 1–3 commit-sha prefixes
 inside that week, none repeated), `closing` (≥100). Check before committing:
 
@@ -128,13 +143,14 @@ On merge, `weekly-changelog.yml` republishes exactly the weeks the push changed.
 
 ## Landing changes
 
-**Barkpark** (`main` is protected; every PR needs a claimed task):
+**Barkpark** (only for an editorial entry; `main` is protected and every PR
+needs a claimed task):
 
 ```sh
 bp task create "Changelog <cadence> <period>" --publish --yes \
-  --description "<cadence> changelog routine for <period>: papers, repo files." \
+  --description "weekly changelog routine for <period>: editorial entry." \
   --set 'tags:=[{"tag":"docs","strength":90,"rationale":"changelog"}]' \
-  --set 'acceptance_criteria:=[{"criterion":"the <period> changelog files are on origin/main","met":false,"evidence":""}]'
+  --set 'acceptance_criteria:=[{"criterion":"the <period> editorial entry is on origin/main","met":false,"evidence":""}]'
 bp task claim <id> changelog-routine --yes          # note the epoch
 git switch -c changelog/<cadence>-<period> origin/main
 # edit, commit (no Co-Authored-By line), push

@@ -85,3 +85,57 @@ func TestPaperSourceUsesFlatPublicRouteWithoutToken(t *testing.T) {
 		t.Fatalf("path = %q", path)
 	}
 }
+
+func TestPaperExportScopedDraftReadsExactSourceAndLabels(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer member" || r.URL.Query().Get("perspective") != "raw" {
+			t.Errorf("expected authenticated exact draft read at %s", r.URL)
+			http.NotFound(w, r)
+			return
+		}
+		switch r.URL.Path {
+		case "/w/ws/p/proj/papers/drafts.plan/source":
+			if r.URL.Query().Get("format") != "json" {
+				t.Errorf("export format = %s", r.URL.RawQuery)
+			}
+			_, _ = w.Write([]byte(`{"id":"drafts.plan","title":"Draft","source":{"kind":"blocks","blocks":[{"type":"paragraph","text":"Draft text"}]}}`))
+		case "/w/ws/p/proj/v1/data/doc/production/paper/drafts.plan":
+			_, _ = w.Write([]byte(`{"result":{"description":"Draft description","tags":["draft"]}}`))
+		default:
+			t.Errorf("unexpected route %s", r.URL)
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	c := New(Config{BaseURL: srv.URL, Token: "member", Workspace: "ws", Project: "proj"})
+	got, refusal, err := c.PaperExportPayload("drafts.plan")
+	if err != nil || refusal != nil || got == nil || !strings.Contains(string(got.Blocks), "Draft text") || got.Description != "Draft description" || len(got.SpineMissing) != 0 {
+		t.Fatalf("draft export = %+v, refusal %v, err %v", got, refusal, err)
+	}
+}
+
+func TestPaperPullDraftFlat404AndNoScopedRetry(t *testing.T) {
+	for _, prefix := range []string{"", "/w/default/p/default"} {
+		t.Run("scope="+prefix, func(t *testing.T) {
+			reads := 0
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				reads++
+				if r.URL.Path != prefix+"/papers/drafts.plan/source" || r.Header.Get("Authorization") != "Bearer member" || r.URL.Query().Get("format") != "bpml" {
+					t.Errorf("unexpected draft read %s", r.URL)
+				}
+				http.NotFound(w, r)
+			}))
+			defer srv.Close()
+			c := New(Config{BaseURL: srv.URL, Token: "member"})
+			// New resolves omitted scope to default/default. Clear it to
+			// exercise a client with no resolved scope at all.
+			if prefix == "" {
+				c.Workspace, c.Project = "", ""
+			}
+			body, rev, view, refusal, err := c.PaperPullBpml("drafts.plan")
+			if err != nil || refusal == nil || refusal.Status != http.StatusNotFound || body != "" || rev != "" || view != "" || reads != 1 {
+				t.Fatalf("draft read: %q %q %q, refusal %v, err %v, requests %d", body, rev, view, refusal, err, reads)
+			}
+		})
+	}
+}

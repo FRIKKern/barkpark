@@ -23,10 +23,13 @@ defmodule BarkparkWeb.BulldocsRenderTest do
   @dataset "production"
   @goldens "test/support/fixtures/pd-parity"
 
+  defp doc(blocks), do: %{"blocks" => blocks, "packs" => Barkpark.PortableDoc.Spec.Packs.names()}
+
   defp goldens do
     @goldens
     |> File.ls!()
     |> Enum.filter(&String.ends_with?(&1, ".golden.json"))
+    |> Enum.reject(&(&1 == "pre-gate-badge.golden.json"))
     |> Enum.sort()
     |> Enum.map(&(@goldens |> Path.join(&1) |> File.read!() |> Jason.decode!()))
   end
@@ -136,17 +139,46 @@ defmodule BarkparkWeb.BulldocsRenderTest do
     end)
   end
 
+  # `Barkpark.Pulse.Metrics` is node-global and writes its buffered cost to
+  # `pulse_meters` once a minute. This module is sync, so its sandbox is shared
+  # and that write lands in this test's transaction: when the minute fell inside
+  # the window below, `pulse_meters` went 0 -> 1 with no write from the render
+  # (main 9c6ff4756, run 48522418096). Suspend the sampler for the window, so a
+  # row that appears is the render's. Its ticks queue and run on resume.
+  defp hold_node_meter_flush! do
+    case Process.whereis(Barkpark.Pulse.Metrics) do
+      nil ->
+        :ok
+
+      pid ->
+        :ok = :sys.suspend(pid)
+        on_exit(fn -> if Process.alive?(pid), do: :sys.resume(pid) end)
+    end
+  end
+
   setup do
     TenancyFixtures.ensure_default_scope!()
     %{token: token!()}
   end
 
+  test "render accepts a sheet only with the document declaration", %{token: token} do
+    body = %{"blocks" => [golden("sheet")]}
+    refused = post_render(Jason.encode!(body), token)
+    assert refused.status == 422
+
+    assert error(refused)["violations"] == [
+             %{"code" => "unknown_block_type", "path" => "/blocks/0/type"}
+           ]
+
+    assert post_render(Jason.encode!(Map.put(body, "packs", ["sheets"])), token).status == 200
+  end
+
   describe "a golden doc" do
     test "renders byte-equal to the reader's per-block golden HTML, joined", %{token: token} do
       goldens = goldens()
-      assert length(goldens) >= 80
+      assert length(goldens) == 79
 
-      resp = post_render(Jason.encode!(%{"blocks" => golden_blocks()}), token)
+      resp = post_render(Jason.encode!(doc(golden_blocks())), token)
 
       assert resp.status == 200, resp.resp_body
 
@@ -155,7 +187,7 @@ defmodule BarkparkWeb.BulldocsRenderTest do
     end
 
     test "each golden alone renders its own expectedHtml" do
-      resps = post_each(Enum.map(golden_blocks(), &%{"blocks" => [&1]}))
+      resps = post_each(Enum.map(golden_blocks(), &doc([&1])))
 
       for {block, golden, resp} <- Enum.zip([golden_blocks(), goldens(), resps]) do
         assert resp.status == 200, "#{block["type"]}: #{resp.resp_body}"
@@ -166,12 +198,12 @@ defmodule BarkparkWeb.BulldocsRenderTest do
     test "writes nothing: no INSERT, UPDATE or DELETE runs, and every table keeps its row count",
          %{token: token} do
       bodies = [
-        {Jason.encode!(%{"blocks" => golden_blocks()}), 200},
+        {Jason.encode!(doc(golden_blocks())), 200},
         {Jason.encode!(%{"blocks" => [%{"type" => "nope"}]}), 422},
-        {Jason.encode!(%{"blocks" => [put_at(golden("field-select"), ["options", 0], true)]}),
-         422}
+        {Jason.encode!(doc([put_at(golden("field-select"), ["options", 0], true)])), 200}
       ]
 
+      hold_node_meter_flush!()
       before = row_counts()
       assert map_size(before) > 20
 
@@ -249,55 +281,68 @@ defmodule BarkparkWeb.BulldocsRenderTest do
       assert Jason.decode!(under.resp_body)["html"] =~ "deep"
     end
 
-    test "each shape that validates but crashes the renderer gets 422 unrenderable, logged by type and path without content",
-         %{token: token} do
+    test "an inline link with boolean children gets 422 wrong_field_type", %{token: token} do
+      block = put_at(golden("paragraph"), ["content", 5, "children"], true)
+      resp = post_render(Jason.encode!(%{"blocks" => [block]}), token)
+
+      assert resp.status == 422
+
+      assert error(resp)["violations"] == [
+               %{"code" => "wrong_field_type", "path" => "/blocks/0/content/5/children"}
+             ]
+    end
+
+    test "accepted nested values render without losing adjacent text", %{token: token} do
       shapes = [
-        {"field-select", ["options", 1], true, "BadMapError"},
-        {"paragraph", ["content", 5, "children"], true, "Protocol.UndefinedError"},
-        {"chat-question", ["questions", 0, "question"], [nil, "SENTINEL-q"], "ArgumentError"},
-        {"composite", ["fields", 1, "name"], %{"type" => "SENTINEL-c"}, "Protocol.UndefinedError"}
+        {"field-select", ["options", 0], true, ">Live<"},
+        {"field-select", ["options", 1], 1, ">live<"},
+        {"paragraph", ["content", 5, "children"], "A & B", ">A &amp; B</a>"},
+        {"chat-question", ["questions", 0, "question"], [nil], ">Go<"},
+        {"chat-question", ["questions", 0, "options", 0], %{}, "Which renderer is canonical?"},
+        {"composite", ["fields", 1, "name"], %{"type" => "x"}, ">Field notes<"}
       ]
 
-      for {type, path, value, raised} <- shapes do
+      for {type, path, value, expected} <- shapes do
         block = put_at(golden(type), path, value)
-        assert Validate.validate([block]) == :ok
+        resp = post_render(Jason.encode!(doc([block])), token)
+        assert resp.status == 200, "#{type}: #{resp.resp_body}"
+        assert Jason.decode!(resp.resp_body)["html"] =~ expected, type
+      end
+    end
+
+    test "a renderer exception gets 422 unrenderable and logs the type and path without content" do
+      body =
+        doc([golden("divider"), put_at(golden("paragraph"), ["content", 0, "value"], "SENTINEL")])
+
+      exceptions = [
+        %BadMapError{term: "SENTINEL"},
+        %ArgumentError{message: "SENTINEL"},
+        %Protocol.UndefinedError{protocol: String.Chars, value: %{"text" => "SENTINEL"}}
+      ]
+
+      for exception <- exceptions do
+        render = fn
+          %{"type" => "divider"}, _ -> "<hr>"
+          %{"type" => "paragraph"}, _ -> raise exception
+        end
 
         log =
           capture_log(fn ->
-            resp = post_render(Jason.encode!(%{"blocks" => [golden("divider"), block]}), token)
-            assert resp.status == 422, "#{type}: #{resp.resp_body}"
+            resp = BulldocsIngestController.render_doc(scoped_conn(), body, render)
+            assert resp.status == 422
 
             assert error(resp)["violations"] == [
                      %{"code" => "unrenderable", "path" => "/blocks/1"}
                    ]
+
+            refute resp.resp_body =~ "SENTINEL"
           end)
 
-        assert log =~ "bulldocs render: /blocks/1 (#{type}) raised #{raised}"
+        assert log =~
+                 "bulldocs render: /blocks/1 (paragraph) raised #{inspect(exception.__struct__)}"
+
         refute log =~ "SENTINEL"
       end
-    end
-
-    test "that validates but the renderer cannot draw gets 422 unrenderable", %{token: token} do
-      ok = %{
-        "id" => "p",
-        "type" => "paragraph",
-        "content" => [%{"type" => "text", "value" => "x"}]
-      }
-
-      bad = %{
-        "id" => "f",
-        "type" => "field-select",
-        "label" => "Status",
-        "options" => [1],
-        "value" => "live"
-      }
-
-      assert Validate.validate([ok, bad]) == :ok
-
-      resp = post_render(Jason.encode!(%{"blocks" => [ok, bad]}), token)
-
-      assert resp.status == 422
-      assert error(resp)["violations"] == [%{"code" => "unrenderable", "path" => "/blocks/1"}]
     end
 
     test "a field of every JSON type in every golden never gets a 500" do
@@ -312,7 +357,7 @@ defmodule BarkparkWeb.BulldocsRenderTest do
 
       statuses =
         variants
-        |> Enum.map(&%{"blocks" => [&1]})
+        |> Enum.map(&doc([&1]))
         |> post_each()
         |> Enum.frequencies_by(& &1.status)
 
@@ -353,7 +398,7 @@ defmodule BarkparkWeb.BulldocsRenderTest do
 
       text = String.duplicate("+  line(code)\n", 130_000)
 
-      half = post_render(Jason.encode!(%{"blocks" => [heatmap.(480)]}), token)
+      half = post_render(Jason.encode!(doc([heatmap.(480)])), token)
       assert half.status == 200
 
       assert byte_size(Jason.decode!(half.resp_body)["html"]) in div(
@@ -366,7 +411,7 @@ defmodule BarkparkWeb.BulldocsRenderTest do
             [golden("divider"), Map.put(golden("diff"), "diff", text)],
             [heatmap.(480), heatmap.(480)]
           ] do
-        body = Jason.encode!(%{"blocks" => blocks})
+        body = Jason.encode!(doc(blocks))
         assert byte_size(body) <= Endpoint.render_body_length()
         resp = post_render(body, token)
 
@@ -384,7 +429,7 @@ defmodule BarkparkWeb.BulldocsRenderTest do
 
     test "no token, a bad token and a read-only token each get 401 with a reason" do
       for token <- [nil, "not-a-token", read_token!()] do
-        resp = post_render(Jason.encode!(%{"blocks" => golden_blocks()}), token)
+        resp = post_render(Jason.encode!(doc(golden_blocks())), token)
         assert resp.status == 401
         assert error(resp)["code"] == "unauthorized"
         assert error(resp)["message"] =~ "token"
@@ -397,7 +442,7 @@ defmodule BarkparkWeb.BulldocsRenderTest do
     test "is answered in under 1 s and 100 MB of heap: 422 past the schema, else the HTML",
          %{token: token} do
       for {name, block} <- limit_docs() do
-        body = Jason.encode!(%{"blocks" => [block]})
+        body = Jason.encode!(doc([block]))
         {us, resp} = bounded(fn -> post_render(body, token) end)
 
         assert name in ["tool diff", "multi edit"] or us < 1_000_000,

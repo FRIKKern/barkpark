@@ -29,15 +29,8 @@ set -uo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 SEAL="$ROOT/scripts/seal-run.sh"
 
-PASS=0
-FAIL=0
-TMP="$(mktemp -d)"
-cleanup() { chmod -R u+w "$TMP" 2>/dev/null; rm -rf "$TMP"; }
-trap cleanup EXIT
-
-ok()      { PASS=$((PASS + 1)); echo "  ok   $*"; }
-bad()     { FAIL=$((FAIL + 1)); echo "  FAIL $*" >&2; }
-section() { echo; echo "── $* ──"; }
+. "$(dirname "${BASH_SOURCE[0]}")/lib/harness.sh"
+harness_tmpdir
 
 [ -f "$SEAL" ] || { echo "missing $SEAL" >&2; exit 2; }
 command -v node >/dev/null 2>&1 || { echo "node is required" >&2; exit 2; }
@@ -615,5 +608,4 @@ fi
 
 # ---------------------------------------------------------------------------
 echo
-echo "seal-run.test.sh: $PASS passed, $FAIL failed"
-[ "$FAIL" -eq 0 ] || exit 1
+harness_finish "seal-run.test.sh"

@@ -308,9 +308,11 @@ defmodule BarkparkWeb.Studio.WebhooksLive.View do
       :if={@confirm == {@action, @id}}
       role="group"
       aria-label={@label}
+      class={BarkparkWeb.Components.TouchConfirm.class()}
       data-test-id={"webhook-confirm-#{@action}"}
       style="display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px;"
     >
+      <BarkparkWeb.Components.TouchConfirm.style />
       <span class="text-sm">{@question}</span>
       <button
         type="button"

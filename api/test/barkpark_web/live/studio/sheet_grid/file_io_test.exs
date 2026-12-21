@@ -52,7 +52,7 @@ defmodule BarkparkWeb.Studio.SheetGrid.FileIOTest do
 
   defp stop_all_sessions do
     for {_, pid, _, _} <-
-          DynamicSupervisor.which_children(Barkpark.Plugins.Sheets.SessionSupervisor),
+          Barkpark.SheetsSessionTestHelpers.session_children(),
         is_pid(pid) do
       try do
         GenServer.stop(pid, :normal, 5_000)
@@ -102,6 +102,9 @@ defmodule BarkparkWeb.Studio.SheetGrid.FileIOTest do
   end
 
   describe "download" do
+    # Plugins-off: the Sheets session runtime (Sheets.register_late_workers/1).
+    @describetag :requires_plugins
+
     test "xlsx carries every tab and the values the grid shows", %{conn: conn} do
       create_sheet!("fio-xlsx", "Budsjett 2027", [
         %{"name" => "Inntekter", "cells" => %{"A1" => %{"v" => 150}, "A2" => %{"f" => "A1*2"}}},
@@ -217,6 +220,9 @@ defmodule BarkparkWeb.Studio.SheetGrid.FileIOTest do
   end
 
   describe "csv import" do
+    # Plugins-off: the Sheets session runtime (Sheets.register_late_workers/1).
+    @describetag :requires_plugins
+
     test "adds the file as a new tab named after it and switches to it", %{conn: conn} do
       create_sheet!("fio-imp", "Imp", [
         %{"name" => "Data", "cells" => %{"A1" => %{"v" => "keep"}}}
@@ -234,6 +240,7 @@ defmodule BarkparkWeb.Studio.SheetGrid.FileIOTest do
 
       render_upload(upload, "Kostnader.csv")
       view |> element(~s([data-test-id="sheet-import-form"])) |> render_submit()
+      BarkparkWeb.LiveSettle.settle!(view)
 
       [data, imported] = session_tabs("fio-imp")
       assert data["cells"] == %{"A1" => %{"v" => "keep"}}

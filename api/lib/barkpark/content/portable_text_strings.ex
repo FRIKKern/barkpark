@@ -12,8 +12,8 @@ defmodule Barkpark.Content.PortableTextStrings do
   WHICH FIELDS. The ones `Barkpark.Content.ShapeMigrations.HtmlRichText`
   counts and converts (`HtmlRichText.kind/1`): `richText` fields whose
   format is Portable Text (`Barkpark.Content.RichTextFormat`), at the top or
-  inside a `composite` or an `arrayOf` (`Barkpark.Content.PortableTextPaths`,
-  task-9dabc249e8881015). Not the legacy `body` / `blocks` region, not
+  inside a `composite`, an `image` or `file`'s `fields`, or an `arrayOf`
+  (`Barkpark.Content.PortableTextPaths`, task-9dabc249e8881015). Not the legacy `body` / `blocks` region, not
   PortableDoc fields, not plugin-owned types
   (`Barkpark.Content.CanonicalShapes`). So the census of stored HTML strings
   is a count of exactly the documents this rule touches. `details` names a

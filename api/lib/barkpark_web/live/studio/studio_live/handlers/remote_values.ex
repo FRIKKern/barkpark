@@ -382,11 +382,14 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RemoteValues do
   @doc """
   The save's options from the socket: each free-text field's base
   (`:field_bases`), the value a field must still hold for the write to
-  land (`:field_expect`, set by `Desk.DocUndo` from the value it read), and
+  land (`:field_expect`, set by `Desk.DocUndo` from the value it read), the
+  row the store must still hold (`:if_row`, set by a tree codelist's Remove
+  from the row `FreshRemove` read), and
   the fields whose value the write lands over the saved document reports
   (`:saved_over`, set by `Desk.DocUndo` for the step it keeps), and each
   rich text's value the socket believed stored (`:rich_text_seen`,
-  `RichTextRemote.UnderLock`).
+  `RichTextRemote.UnderLock`), and a change to recompute on the row read
+  under the save's lock (`:params_under_lock`, set by a tag press).
   """
   def write_opts(socket) do
     rich =
@@ -402,13 +405,15 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RemoteValues do
     [
       field_bases: socket.assigns[:editor_field_bases] || %{},
       field_expect: socket.assigns[:editor_field_expect] || %{},
+      if_row: socket.assigns[:editor_if_row],
       saved_over:
         Enum.uniq(
           (socket.assigns[:editor_saved_over] || []) ++
             (rich[:saved_over] || []) ++ (text[:saved_over] || [])
         ),
       rich_text_seen: rich[:rich_text_seen] || %{},
-      text_seen: text[:text_seen] || %{}
+      text_seen: text[:text_seen] || %{},
+      params_under_lock: socket.assigns[:editor_params_under_lock]
     ]
   end
 
@@ -644,6 +649,43 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RemoteValues do
       socket
     end
   end
+
+  @doc """
+  After any landed write of this socket (`Shared.do_autosave/4`, `written`
+  is what it posted): each free-text field the history knows whose stored
+  value is now the one written, and not the field's latest value, gets it
+  as its `:own` (task-74fe5f8efdeb850f).
+
+  A refused title stays in the form (`Fields.keep_unsaved_values`). An
+  array op, a tree pick or a form save then writes it, while the field's
+  `:own` stayed at the older title, and the next title post was merged
+  from that: a word the person deleted came back, or a typed one twice.
+  A field held over a store that moved (its written value is not the
+  stored one) is left as it was. `settle/5` runs after this for a field's
+  own post and has the last word on it.
+  """
+  def wrote(socket, before, written) when is_map(written) do
+    doc = socket.assigns[:editor_doc]
+
+    if socket.assigns[:save_status] == "Saved" and is_map(doc) and
+         doc != before.assigns[:editor_doc] do
+      socket
+      |> history()
+      |> Enum.reduce(socket, fn {key, entries}, s ->
+        value = stored_value(doc, key)
+
+        if free_text_at?(socket.assigns[:editor_schema], key) and is_binary(value) and
+             value == value_at(written, key) and
+             not match?({_, ^value, _}, latest(entries)),
+           do: remember_own(s, key, value),
+           else: s
+      end)
+    else
+      socket
+    end
+  end
+
+  def wrote(socket, _before, _written), do: socket
 
   @doc """
   The `_bp_seen` a form starts from when it is drawn (task-f18af43e26e46ff4):

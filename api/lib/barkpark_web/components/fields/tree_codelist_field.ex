@@ -84,6 +84,7 @@ defmodule BarkparkWeb.Components.Fields.TreeCodelistField do
   def mount(socket) do
     {:ok,
      socket
+     |> BarkparkWeb.Studio.ComponentReadMemo.attach()
      |> assign(
        loaded?: false,
        nodes_by_code: %{},
@@ -165,7 +166,9 @@ defmodule BarkparkWeb.Components.Fields.TreeCodelistField do
 
   # Back to no code, as the flat select's empty option does
   # (task-03d337bc001f0a5b). The document editor saves "" like that option,
-  # which takes the field off the document.
+  # which takes the field off the document. The Remove button carries the
+  # value its page drew (`was`, task-ddc9b1c2092da1cf): the editor writes
+  # nothing when the store no longer holds it (`FreshRemove`).
   def handle_event("tree_node_clear", params, socket) do
     if socket.assigns.readonly do
       {:noreply, socket}
@@ -214,7 +217,9 @@ defmodule BarkparkWeb.Components.Fields.TreeCodelistField do
   # update), the LiveView's handle_info routes the code to it via
   # `send_update/3` (the paper editor's patch-block path).
   defp pick(%{assigns: %{notify_id: nil, input_name: "doc[" <> _ = name}} = socket, code, params) do
-    send(self(), {:tree_codelist_pick, %{name: name, value: code || "", press: params}})
+    msg = %{name: name, value: code || "", press: params}
+    msg = if Map.has_key?(params, "was"), do: Map.put(msg, :was, params["was"]), else: msg
+    send(self(), {:tree_codelist_pick, msg})
     socket
   end
 
@@ -497,7 +502,7 @@ defmodule BarkparkWeb.Components.Fields.TreeCodelistField do
             class="bp-btn bp-tree-remove"
             data-test-id="tree-codelist-remove"
             phx-click={
-              Phoenix.LiveView.JS.push("tree_node_clear", target: @myself)
+              Phoenix.LiveView.JS.push("tree_node_clear", target: @myself, value: %{was: @selected})
               |> Phoenix.LiveView.JS.focus(to: "##{@id}-search")
             }
           ><%= gettext("Remove") %></button>

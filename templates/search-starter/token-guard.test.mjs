@@ -4,12 +4,10 @@
  *
  * Both templates inline BARKPARK_TOKEN into the CLIENT bundle as
  * NEXT_PUBLIC_BARKPARK_WS_TOKEN so live keystroke search can join the WebSocket
- * from the browser (charter D38). That is safe for a `public-read` token and a
- * credential leak for anything else — and BARKPARK_TOKEN is the SAME variable
- * name this template's own `lib/bp-env.ts` documents as strictly server-side, so
- * reaching for an admin token is the natural mistake. It was made for real: an
- * admin token once landed in five files under `dist/` and in a visible `wss://`
- * URL during the astro parity work.
+ * from the browser. That is safe for a `public-read` token and a credential
+ * leak for anything else — and BARKPARK_TOKEN is the SAME variable name this
+ * template's own `lib/bp-env.ts` documents as strictly server-side, so reaching
+ * for an admin token is the natural mistake.
  *
  * So each config verifies the token against the server's own answer
  * (GET /v1/capabilities?token=1) BEFORE baking it, with these outcomes:
@@ -28,9 +26,7 @@
  * CI runs it on any change to either config (astro-search-finder-test.yml).
  *
  * The `read` tier is coarser than "public-read": a plain read token also ranks
- * "read". That hole (`astro-guard-read-vs-publicread-tier`,
- * task-0cf611238d4ad597 JQ1) is closed by `token.public_read`, and the cases
- * below pin it.
+ * "read". `token.public_read` closes that hole, and the cases below pin it.
  */
 
 import { test, describe, afterEach } from 'node:test'

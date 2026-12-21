@@ -39,6 +39,40 @@ defmodule Barkpark.StudioChat.RecorderTurnEndAsksTest do
     %{sid: sid, recorder: recorder}
   end
 
+  test "a newer lease keeps its early ask when its turn starts and displaces the older lease",
+       %{sid: sid, recorder: recorder} do
+    a = Ecto.UUID.generate()
+    b = Ecto.UUID.generate()
+    project(recorder, sid, :turn_started, lease_id: a)
+
+    project(recorder, sid, :approval_requested,
+      lease_id: a,
+      approval_id: "old",
+      native: native_ask()
+    )
+
+    project(recorder, sid, :approval_requested,
+      lease_id: b,
+      approval_id: "new",
+      native: native_ask()
+    )
+
+    assert StudioChat.get_session(sid).pending_approvals == 2
+
+    project(recorder, sid, :turn_started, lease_id: b)
+
+    assert ask_meta(sid, "old")["approval_status"] == "canceled"
+    assert ask_meta(sid, "old")["cancel_reason"] == "superseded_by_newer_turn"
+    assert ask_meta(sid, "new")["approval_status"] == "pending"
+    assert StudioChat.get_session(sid).pending_approvals == 1
+    assert_received {:chat_permission_resolved, "old", :canceled}
+    refute_received {:chat_permission_resolved, "new", :canceled}
+
+    project(recorder, sid, :turn_completed, lease_id: b, terminal_state: :completed)
+    assert ask_meta(sid, "new")["cancel_reason"] == "turn_ended"
+    assert StudioChat.get_session(sid).pending_approvals == 0
+  end
+
   test "an ask pending when its turn completes is canceled in the store",
        %{sid: sid, recorder: recorder} do
     frame(recorder, {:claude_chat_permission, ask("req-1")})
@@ -115,8 +149,9 @@ defmodule Barkpark.StudioChat.RecorderTurnEndAsksTest do
   end
 
   defp project(recorder, sid, kind, fields \\ []) do
+    {lease_id, fields} = Keyword.pop(fields, :lease_id)
     event = struct(%Event{provider: "claude", session_id: sid, kind: kind}, fields)
-    assert :ok = GenServer.call(recorder, {:project_runtime_event, event, nil})
+    assert :ok = GenServer.call(recorder, {:project_runtime_event, event, lease_id})
   end
 
   defp ask_meta(sid, request_id) do

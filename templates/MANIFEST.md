@@ -72,9 +72,12 @@ Env keys follow the **starter convention** (`BARKPARK_API_URL`,
 `BARKPARK_PROJECT`, `BARKPARK_DATASET`) — the naming dwb-3 unifies across
 surfaces.
 
-An optional **`theme`** field (search-template W2) pins a shipped palette for
-the deploy: `charple | ember | evergreen | fjord | iris` — surfaced at runtime as the
-`data-bp-theme` default (a visitor's own picker choice still wins).
+An optional **`theme`** field (search-template W2) pins a palette for the
+deploy: `charple | ember | evergreen | fjord`, the `theme` enum in
+`barkpark.template.schema.json` — surfaced at runtime as the `data-bp-theme`
+default (a visitor's own picker choice still wins). The iris and neutral
+palettes ship too, but are not pinnable from a template: the schema refuses
+them.
 
 ## Retrofitted manifests
 

@@ -209,7 +209,7 @@ defmodule BarkparkWeb.BulldocsIngestWallTest do
     dup_slug = "ingest-wall-dup-near-#{System.unique_integer([:positive])}"
 
     dup_conn =
-      authed(build_conn())
+      authed(scoped_conn())
       |> post(@path, %{
         "slug" => dup_slug,
         "blocks" => [
@@ -267,7 +267,7 @@ defmodule BarkparkWeb.BulldocsIngestWallTest do
           "The #{suffix} chapter in a deliberate calendar series with distinct evidence."
       }
 
-      conn = authed(if(bypass?, do: build_conn(), else: conn))
+      conn = authed(if(bypass?, do: scoped_conn(), else: conn))
 
       conn =
         post(conn, @path, if(bypass?, do: Map.put(params, "dedup_bypass", true), else: params))

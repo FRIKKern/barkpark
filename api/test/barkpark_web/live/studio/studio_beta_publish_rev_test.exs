@@ -35,7 +35,7 @@ defmodule BarkparkWeb.Studio.StudioBetaPublishRevTest do
   end
 
   defp publish(view) do
-    BarkparkWeb.EditorPost.press_on(
+    BarkparkWeb.PublishReviewTestHelpers.publish_on(
       view,
       element(view, ~s([data-test-id="studio-beta-doc-actions"] [phx-click="publish"]))
     )
@@ -50,7 +50,7 @@ defmodule BarkparkWeb.Studio.StudioBetaPublishRevTest do
   end
 
   test "a Beta publish announces the published revision under the editor's key", %{conn: conn} do
-    {:ok, view, _} = live(conn, scoped_studio(@path))
+    {:ok, view, _} = live(with_default_workspace_admin(conn, @dataset), scoped_studio(@path))
     html = view |> element(~s([data-test-id="editor-mode-beta"])) |> render_click()
     key = doc_key(html)
     assert key == "#{@dataset}:betarev:betarev-1"
@@ -74,7 +74,7 @@ defmodule BarkparkWeb.Studio.StudioBetaPublishRevTest do
 
   test "the first Beta edit of a published doc offers Publish and Discard draft", %{conn: conn} do
     {:ok, _} = Content.publish_document("betarev-1", "betarev", @dataset)
-    {:ok, view, _} = live(conn, scoped_studio(@path))
+    {:ok, view, _} = live(with_default_workspace_admin(conn, @dataset), scoped_studio(@path))
     view |> element(~s([data-test-id="editor-mode-beta"])) |> render_click()
     assert "unpublish" in header_actions(view)
     refute "publish" in header_actions(view)

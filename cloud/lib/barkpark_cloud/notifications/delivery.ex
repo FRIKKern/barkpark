@@ -40,7 +40,7 @@ defmodule BarkparkCloud.Notifications.Delivery do
   the answer was level-3 hearsay. The artefact that could have settled it,
   Postfix's maillog, did not exist: on that box `postconf maillog_file` was
   EMPTY with no syslog daemon running, so no per-message log was ever written
-  (`tooling/grip/ledger/digest-delivered-and-freeze-date-w27-2026-08-09.md`
+  (`c318eed604:tooling/grip/ledger/digest-delivered-and-freeze-date-w27-2026-08-09.md`
   R3). That batch is UNRECOVERABLE — a missing writer cannot be re-read.
 
   Two separate fixes came out of it, both forward-looking. The writer exists

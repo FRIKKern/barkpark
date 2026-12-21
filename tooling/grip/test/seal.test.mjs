@@ -55,9 +55,10 @@ test("the clause vocabulary is (a) (b) (b') (c) — never (d)", () => {
 
 // --- the four-way classifier -------------------------------------------------
 //
-// The launder this refuses to inherit: seal-predicate.mjs:171 AND :176 read only
-// `r.status !== 0`, so a spawn that NEVER RAN (timeout, signal, ENOENT) is
-// reported as one that RAN AND FAILED.
+// The launder this refuses to inherit: seal-predicate.mjs's two guard branches
+// read only `r.status !== 0` when seal.mjs was written (3065237f5; fixed since
+// in #6695), so a spawn that NEVER RAN (timeout, signal, ENOENT) is reported as
+// one that RAN AND FAILED.
 
 test("classifyRun separates NEVER-RAN from RAN-AND-FAILED", () => {
   assert.equal(classifyRun({ status: 0 }).klass, RUN_CLASS.CLEAN);
@@ -184,7 +185,7 @@ test("evidence with no declared polarity fails CLOSED even when the command is A
 });
 
 test("the polarity helpers are TOTAL over the undecorated refusal literal — no optional chaining needed", () => {
-  // adjudicate.mjs:122-134 hand-builds a 6-key literal with no `admits`, so
+  // screenedRerun (adjudicate.mjs) hand-builds a 6-key literal, no `admits`, so
   // reading ruling.rerun.admits.absence TypeErrors on every REFUSED command,
   // including this seal's own ceiling probe. That seam belongs to open task
   // tgw4-absence-veto-stops-at-the-rerun-seam; it is cited, not re-solved.

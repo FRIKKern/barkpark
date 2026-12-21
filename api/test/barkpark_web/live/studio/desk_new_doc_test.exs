@@ -105,11 +105,12 @@ defmodule BarkparkWeb.Studio.DeskNewDocTest do
 
     raw = "nd-token-" <> Ecto.UUID.generate()
     ws = Tenancy.get_default_workspace()
-    {:ok, _} = Auth.create_token(raw, "nd", @dataset, ["read", "write", "admin"], ws.id)
+    {:ok, token} = Auth.create_token(raw, "nd", @dataset, ["read", "write", "admin"], ws.id)
     {ws, proj} = Barkpark.TenancyFixtures.ensure_default_scope!()
 
     {:ok,
      conn: Plug.Test.init_test_session(conn, %{"api_token" => raw}),
+     token: token,
      base: "/w/#{ws.slug}/p/#{proj.slug}/d/#{@dataset}/studio/_desk",
      post: post,
      form: form,
@@ -182,6 +183,40 @@ defmodule BarkparkWeb.Studio.DeskNewDocTest do
   end
 
   describe "a new document waits for its first edit" do
+    test "a reader who may patch the title cannot create a document by editing it", c do
+      type = "nd_reader_#{System.unique_integer([:positive])}"
+
+      {:ok, _} =
+        Content.upsert_schema(
+          %{
+            "name" => type,
+            "title" => "Reader post",
+            "visibility" => "public",
+            "readerWrites" => %{"create" => false, "patchFields" => ["title"]},
+            "fields" => [%{"name" => "title", "title" => "Title", "type" => "string"}]
+          },
+          @dataset
+        )
+
+      view = open(c.conn, "#{c.base}/#{type};#{Ecto.UUID.generate()},template=#{type}")
+
+      # The original Desk only mounted for admins. Cut the seat before the first edit.
+      {1, _} =
+        Repo.update_all(from(t in Auth.ApiToken, where: t.id == ^c.token.id),
+          set: [permissions: ["read"]]
+        )
+
+      assert %{read: true, write: false} =
+               BarkparkWeb.Studio.Caps.derive(:sys.get_state(view.pid).socket)
+
+      assert editing?(view)
+      assert rows(type) == []
+
+      EditorPost.change(view, %{"doc" => %{"title" => "First edit"}})
+      settle(view)
+      assert rows(type) == []
+    end
+
     test "it opens at a uuid with its template, and stores nothing", c do
       view = open(c.conn, "#{c.base}/#{c.post}")
       before = rows(c.post)

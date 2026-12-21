@@ -189,7 +189,7 @@ func refuseRemoteLocalFile(ctx manifest.Context, cmd manifest.Command, args map[
 		}
 	}
 	for _, f := range cmd.Flags {
-		if f.Name == "file" || f.Type == "file" {
+		if f.Name == "file" || localPathFlag(f) {
 			names = append(names, f.Name)
 		}
 	}
@@ -429,15 +429,12 @@ func isTruthy(v any) bool {
 //
 // Deliberately absent: everything else. No admin/auth/token verbs, no plugin
 // nouns (github, sheets, tickets, onix, media, grip, pulse…), no dataset or
-// workspace administration, no doc DELETE. An operator who wants those asks for
+// workspace administration, no document writes. An operator who wants those asks for
 // them explicitly with `--tools all` or a noun subset.
 var chatBridgeToolIDs = []string{
 	"search.query", // find anything by text — the read verb `tasks` lacks
 	"doc.ls",       // list documents of a type (the other half of finding)
 	"doc.get",      // read one document
-	"doc.create",   // author a new document
-	"doc.mutate",   // patch an existing document
-	"doc.publish",  // promote a draft to published
 }
 
 // registerChatBridgeTools registers the chatBridgeToolIDs commands on srv as
@@ -478,6 +475,9 @@ func registerChatBridgeTools(srv *mcp.Server, g globals, ctx manifest.Context, m
 		if !ok {
 			missing = append(missing, id)
 			continue
+		}
+		if cmd.Noun+"."+cmd.Verb != id || !cmd.NonWriting() || cmd.HTTP.Method != "GET" {
+			return nil, fmt.Errorf("expected %s to be a matching read-only GET command", id)
 		}
 		found = append(found, cmd)
 	}

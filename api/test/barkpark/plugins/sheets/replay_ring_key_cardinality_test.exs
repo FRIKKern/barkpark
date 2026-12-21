@@ -14,6 +14,9 @@ defmodule Barkpark.Plugins.Sheets.Session.ReplayRingKeyCardinalityTest do
   """
   use ExUnit.Case, async: false
 
+  # Plugins-off: the Sheets session runtime (Sheets.register_late_workers/1).
+  @moduletag :requires_plugins
+
   import ExUnit.CaptureLog
 
   alias Barkpark.Plugins.Sheets.Session.ReplayRing

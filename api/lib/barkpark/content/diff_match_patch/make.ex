@@ -9,9 +9,12 @@ defmodule Barkpark.Content.DiffMatchPatch.Make do
   (`checkLines`), which changes only how a diff of texts over 100 units is
   found, not which edit it describes.
 
-  `Barkpark.Content.DiffMatchPatch.apply/2` applies the text, so the pair is
-  TanStack's `applyPatches(makePatches(base, mine), theirs)` (merge.ts
-  `merge3`, task-881f16e32fffbe9a).
+  `patches/2` gives the patch objects, and
+  `Barkpark.Content.DiffMatchPatch.apply_patches/2` applies them, so the pair
+  is TanStack's `applyPatches(makePatches(base, mine), theirs)` (merge.ts
+  `merge3`, task-881f16e32fffbe9a). The text alone is not: `apply/2` reads
+  its header as byte offsets, where `applyPatches` reads an object's UTF-16
+  start as one (task-8db238f9fb7ddd8d).
   """
 
   alias Barkpark.Content.DiffMatchPatch.Diff
@@ -32,6 +35,19 @@ defmodule Barkpark.Content.DiffMatchPatch.Make do
   """
   @spec text([non_neg_integer()], [non_neg_integer()]) :: String.t() | nil
   def text(a, b) do
+    case patches(a, b) do
+      nil -> nil
+      patches -> patches |> Enum.map_join(&stringify/1) |> String.replace("%20", " ")
+    end
+  end
+
+  @doc """
+  `makePatches(a, b)`'s patch objects, or nil as `text/2`. Each `start1`,
+  `start2`, `length1` and `length2` counts UTF-16 units, and a hunk's start
+  is into `a` with the hunks before it already made, as the library counts.
+  """
+  @spec patches([non_neg_integer()], [non_neg_integer()]) :: [map()] | nil
+  def patches(a, b) do
     diffs = Diff.diff(a, b)
 
     if length(diffs) > @max_diffs do
@@ -42,7 +58,7 @@ defmodule Barkpark.Content.DiffMatchPatch.Make do
           do: diffs |> cleanup_semantic() |> cleanup_efficiency(),
           else: diffs
 
-      a |> make(diffs) |> Enum.map_join(&stringify/1) |> String.replace("%20", " ")
+      make(a, diffs)
     end
   end
 

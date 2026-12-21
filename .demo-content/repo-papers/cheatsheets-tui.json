@@ -12,7 +12,7 @@
         },
         {
           "type": "text",
-          "value": "barkpark",
+          "value": "bp",
           "marks": [
             "code"
           ]
@@ -30,18 +30,18 @@
         },
         {
           "type": "text",
-          "value": " shows this map in-app. Connect once with "
+          "value": " shows this map in-app. Connect: "
         },
         {
           "type": "text",
-          "value": "bp setup connect",
+          "value": "bp setup --target connect --server <url>",
           "marks": [
             "code"
           ]
         },
         {
           "type": "text",
-          "value": "."
+          "value": " (first run auto-wizards)."
         }
       ]
     },

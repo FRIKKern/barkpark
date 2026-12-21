@@ -141,6 +141,46 @@ defmodule Barkpark.ChatHosts.RecorderRestartAsksTest do
     refute state.runtime_turn_open?, "the ended turn must not be restored as open"
   end
 
+  test "a third lease taking over displaces both the owner and an early ask",
+       %{sid: sid} = ctx do
+    two_pending_asks(ctx)
+    c = lease!(ctx, "c")
+    accept!(ctx, c, 1, %{"kind" => "turn_started", "turn_id" => "t-c"})
+    accept!(ctx, c, 2, @dead_close)
+
+    for id <- ["ask-a", "ask-b"] do
+      assert ask_meta(sid, id)["approval_status"] == "canceled"
+      assert ask_meta(sid, id)["cancel_reason"] == "superseded_by_newer_turn"
+    end
+
+    assert StudioChat.get_session(sid).pending_approvals == 0
+  end
+
+  test "a restart between the newer lease's ask and turn start displaces the older ask",
+       %{sid: sid} = ctx do
+    b = two_pending_asks(ctx)
+    restart_recorder(ctx)
+    accept!(ctx, b, 2, %{"kind" => "turn_started", "turn_id" => "t-b"})
+
+    assert ask_meta(sid, "ask-a")["cancel_reason"] == "superseded_by_newer_turn"
+    assert ask_meta(sid, "ask-b")["approval_status"] == "pending"
+    assert StudioChat.get_session(sid).pending_approvals == 1
+
+    accept!(ctx, b, 3, @dead_close)
+    assert ask_meta(sid, "ask-b")["cancel_reason"] == "turn_ended"
+    assert StudioChat.get_session(sid).pending_approvals == 0
+  end
+
+  defp two_pending_asks(%{sid: sid} = ctx) do
+    a = lease!(ctx, "a")
+    accept!(ctx, a, 1, %{"kind" => "turn_started", "turn_id" => "t-a"})
+    accept!(ctx, a, 2, ask("ask-a"))
+    b = lease!(ctx, "b")
+    accept!(ctx, b, 1, ask("ask-b"))
+    assert StudioChat.get_session(sid).pending_approvals == 2
+    b
+  end
+
   defp restart_recorder(%{sid: sid} = ctx) do
     stop_recorder(sid)
     start_recorder(ctx)
@@ -174,10 +214,10 @@ defmodule Barkpark.ChatHosts.RecorderRestartAsksTest do
     }
   end
 
-  defp ask_meta(sid) do
+  defp ask_meta(sid, id \\ nil) do
     sid
     |> StudioChat.list_messages(:global)
-    |> Enum.find(&(&1.role == "approval"))
+    |> Enum.find(&(&1.role == "approval" and (is_nil(id) or &1.metadata["request_id"] == id)))
     |> Map.fetch!(:metadata)
   end
 

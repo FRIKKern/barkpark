@@ -80,10 +80,13 @@ export function installHelpers(lists) {
     // flips it resolves as it does at the element.
     probe.style.colorScheme = getComputedStyle(within).colorScheme
     probe.style.color = raw
-    document.body.append(probe)
-    const value = getComputedStyle(probe).color
-    probe.remove()
-    return value
+    // The probe is the checker's own write, not the page's (own).
+    return own(() => {
+      document.body.append(probe)
+      const value = getComputedStyle(probe).color
+      probe.remove()
+      return value
+    })
   }
   const describe = (el) => (el ? `${el.tagName.toLowerCase()}${el.id ? '#' + el.id : ''} "${(el.textContent || '').trim().slice(0, 30)}"` : 'nothing')
   const frame = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))
@@ -178,16 +181,18 @@ export function installHelpers(lists) {
     const host = document.createElement('div')
     // The check's own probe: its colour changes below start no transition of its own.
     host.style.setProperty('transition', 'none', 'important')
-    document.body.append(host)
-    const keep = names.filter((n) => {
-      const seen = ['rgb(1, 2, 3)', 'rgb(4, 5, 6)'].map((c) => {
-        host.style.color = c
-        return resolve(n, host)
+    return own(() => {
+      document.body.append(host)
+      const keep = names.filter((n) => {
+        const seen = ['rgb(1, 2, 3)', 'rgb(4, 5, 6)'].map((c) => {
+          host.style.color = c
+          return resolve(n, host)
+        })
+        return seen[0] !== 'rgb(1, 2, 3)' || seen[1] !== 'rgb(4, 5, 6)'
       })
-      return seen[0] !== 'rgb(1, 2, 3)' || seen[1] !== 'rgb(4, 5, 6)'
+      host.remove()
+      return keep
     })
-    host.remove()
-    return keep
   }
 
   /** This view's value of every colour variable, and every colour each element in the stage and each of
@@ -292,8 +297,8 @@ export function installHelpers(lists) {
       and no halo round it. On a knit box, whose clip would cut that ring away, the ring is the box's own edge,
       thickened along the knit cut (css/base.css, bark-focus): no shadow, the border in the ring's edge colour, and the
       background's layers a 2px band of that colour along every side and step of the cut, then a 2px band of the ground
-      inside it (tests/knit.test.mjs holds the bands' shape to the cut's). The edge is --ui-ring-border, or the danger
-      colour on an invalid box. It is measured against that gap and against the ground the box sits on, the lower of
+      inside it (tests/knit.test.mjs holds the bands' shape to the cut's). The edge is --ui-ring-border, --bark-primary-ring
+      on a primary fill, or the danger colour on an invalid box. It is measured against that gap and against the ground the box sits on, the lower of
       the two, so a ring on a box whose ground matches it is red. Its `ratio` is that reading;
       every other answer carries a `fail` by name, a ground that cannot be read too. */
   const ring = (el) => {
@@ -322,9 +327,13 @@ export function installHelpers(lists) {
       // The layers' colours, in order: KNIT_RING strips of the edge, then as many of the gap.
       const inks = [...s.backgroundImage.matchAll(/linear-gradient\((rgba?\([^)]*\))/g)].map((m) => m[1])
       const invalid = el.matches('[data-invalid], [aria-invalid="true"]')
-      const edge = want(invalid ? '--bark-danger-text' : '--ui-ring-border')
+      // On a primary fill (a solid button, a toggle that is on) the edge is --bark-primary-ring, which stands off the
+      // fill; in the primary itself it would read as the fill's own edge (css/base.css, tests/focus-ring-contrast).
+      const onPrimary = el.matches('[data-slot="button"][data-variant="solid"], [data-slot="toggle"][data-pressed]:not([data-disabled])')
+      const edgeName = invalid ? '--bark-danger-text' : onPrimary ? '--bark-primary-ring' : '--ui-ring-border'
+      const edge = want(edgeName)
       if (inks.length !== 2 * KNIT_RING || inks.some((c, i) => c !== (i < KNIT_RING ? edge : want('--ui-background'))))
-        return { fail: `a knit box's ring is not ${KNIT_RING} strips of its ${invalid ? '--bark-danger-text' : '--ui-ring-border'} edge and ${KNIT_RING} of the --ui-background gap along its cut (background-image: ${s.backgroundImage.slice(0, 80)})` }
+        return { fail: `a knit box's ring is not ${KNIT_RING} strips of its ${edgeName} edge and ${KNIT_RING} of the --ui-background gap along its cut (background-image: ${s.backgroundImage.slice(0, 80)})` }
       if (['Top', 'Right', 'Bottom', 'Left'].some((d) => parseFloat(s[`border${d}Width`]) > 0 && s[`border${d}Color`] !== edge))
         return { fail: `a knit box's edge stays ${s.borderTopColor} beside its ring, a second shape` }
       if (ground.some(Number.isNaN)) return { fail: 'the ground under it could not be read, so its ring edge cannot be measured at 3:1' }
@@ -392,6 +401,108 @@ export function installHelpers(lists) {
     scroll.by.add(e.target)
   }, { capture: true })
   const scrolling = () => (scroll.count === scroll.seen ? [] : [...scroll.by])
+  /** What the page changes by a script of its own, which no animation shows: a frame loop writing a style, an
+      attribute, text or children (a MutationObserver of this world reads them), or a rule written through a sheet
+      (every sheet this world may read, read again: a linked file the browser keeps from script, the page cannot
+      write through either). A look is the gate asking what changed since its last look. The checker's own writes
+      (`own`) are not the page's and are not counted. A world that runs a part's own code (`lists.steady` false)
+      does not watch. */
+  const steady = lists.steady !== false
+  const records = []
+  const watcher = steady ? new MutationObserver((rs) => records.push(...rs)) : null
+  watcher?.observe(document, { subtree: true, childList: true, attributes: true, attributeOldValue: true, characterData: true, characterDataOldValue: true })
+  const nodeName = (n) => (!n ? 'nothing' : n.nodeType === 1 ? describe(n) : n === document ? 'the document' : describe(n.parentElement))
+  /** What the records say changed, each by name, only where it reads otherwise now than before the first of them: an
+      attribute or a text at another value, a child added that is still there, a child taken away that is not back
+      where it stood. A write of the same value, or a child put in and taken out again, changes nothing. */
+  const changedBy = (rs) => {
+    const out = new Set()
+    const first = new Map()
+    const children = new Map()
+    for (const r of rs) {
+      if (r.type === 'childList') {
+        const was = children.get(r.target) ?? new Map()
+        children.set(r.target, was)
+        for (const c of r.removedNodes) if (!was.has(c)) was.set(c, { there: true, next: r.nextSibling })
+        for (const c of r.addedNodes) if (!was.has(c)) was.set(c, { there: false })
+        continue
+      }
+      const key = r.type === 'attributes' ? r.attributeName : null
+      const was = first.get(r.target) ?? new Map()
+      first.set(r.target, was)
+      if (!was.has(key)) was.set(key, r.oldValue)
+    }
+    for (const [n, was] of first)
+      for (const [key, old] of was) {
+        if (key === null ? n.data !== old : n.getAttribute(key) !== old) out.add(key === null ? `the text of ${nodeName(n)}` : `the ${key} attribute of ${nodeName(n)}`)
+      }
+    for (const [n, was] of children)
+      for (const [c, w] of was) {
+        if (w.there ? c.parentNode !== n || c.nextSibling !== w.next : c.parentNode === n) out.add(`the children of ${nodeName(n)}`)
+      }
+    return [...out]
+  }
+  const sheetName = (s) => (s.href ? s.href.split('/').pop() : s.ownerNode ? `<${s.ownerNode.localName}${s.ownerNode.id ? `#${s.ownerNode.id}` : ''}>` : 'an adopted sheet')
+  /** Every sheet of the page with its rules as this world reads them (null where it may not read them). */
+  const sheetsNow = () =>
+    [...document.styleSheets, ...document.adoptedStyleSheets].map((s) => {
+      let rules = null
+      try {
+        rules = [...s.cssRules].map((r) => r.cssText)
+      } catch {}
+      return { s, on: `${s.disabled} ${s.media.mediaText}`, rules }
+    })
+  /** What differs between two reads of the sheets, each by the sheet's name. */
+  const sheetsChanged = (then, now) => {
+    const out = []
+    for (const n of now) {
+      const t = then.find((x) => x.s === n.s)
+      if (!t) out.push(`the sheet ${sheetName(n.s)} added`)
+      else if (t.on !== n.on) out.push(`the sheet ${sheetName(n.s)} turned on or off`)
+      else if (String(t.rules) !== String(n.rules)) {
+        const i = (n.rules ?? []).findIndex((r, k) => r !== t.rules?.[k])
+        const rule = (n.rules?.[i] ?? t.rules?.[i] ?? '').split('{')[0].trim()
+        out.push(`a rule of the sheet ${sheetName(n.s)}${rule ? `: ${rule}` : ''}`)
+      }
+    }
+    for (const t of then) if (!now.some((x) => x.s === t.s)) out.push(`the sheet ${sheetName(t.s)} taken away`)
+    return out
+  }
+  let sheets = steady ? sheetsNow() : []
+  /** What the page changed that a look has not yet seen: kept across the checker's own writes. */
+  const unseenChanges = new Set()
+  const keepPage = () => {
+    for (const c of changedBy([...records.splice(0), ...watcher.takeRecords()])) unseenChanges.add(c)
+    const now = sheetsNow()
+    for (const c of sheetsChanged(sheets, now)) unseenChanges.add(c)
+    sheets = now
+  }
+  /** The checker's own write to the page: what the page changed before it stays counted, and what `write` changes is
+      the checker's, not counted. */
+  const own = (write) => {
+    if (!steady) return write()
+    keepPage()
+    try {
+      return write()
+    } finally {
+      watcher.takeRecords()
+      sheets = sheetsNow()
+    }
+  }
+  /** A look: what the page changed since the last one. */
+  const look = () => {
+    if (!steady) return []
+    keepPage()
+    const out = [...unseenChanges]
+    unseenChanges.clear()
+    return out
+  }
+  /** What the page changed across the last frame the gate watched: empty once a frame passes in which nothing
+      changes. A read is red while it holds anything. */
+  let across = []
+  const changing = (who) => {
+    if (across.length) throw new Error(`${AT_REST}: ${who}: the page changed across one frame: ${across.slice(0, 3).join('; ')}`)
+  }
   const atRest = (who) => {
     const now = moving()
     const off = now.filter((a) => !PLACES.includes(a.effect?.pseudoElement ?? ''))
@@ -399,6 +510,7 @@ export function installHelpers(lists) {
     if (now.length) throw new Error(`${AT_REST}: ${who}: ${named(now)}`)
     const going = scrolling()
     if (going.length) throw new Error(`${AT_REST}: ${who}: a scroll under way at ${going.slice(0, 3).map((x) => (x === document ? 'the page' : describe(x))).join('; ')}`)
+    changing(who)
   }
   /** The sheets' motion anywhere but PLACES, by selector: every sheet the page loads and every adopted one, every
       rule in every block, nested rules read from their parent. `texts` ({ href: text }) are the sheets a page
@@ -507,10 +619,16 @@ export function installHelpers(lists) {
   }
   /** Waits for what moves and has an end, inside the bound of 2s, a frame at a time (in a headless page an
       animation advances only when a frame runs), and for `also` (a condition read, empty when it holds). What has
-      no end never comes to rest; waiting for it changes nothing. */
+      no end never comes to rest; waiting for it changes nothing. When the page changed since the gate's last look,
+      or changed across the last frame the gate watched (`across`), it waits for a frame across which nothing
+      changes; a page that was steady at the last look, with nothing changed since, is as it was then, and waits for
+      no frame. `also` reads the page through the gate (afterAct's look at where focus stands), so it is asked only
+      once the page is steady: asked while the last frame changed, the gate's own look would be red at a page that is
+      still coming to rest, before the wait has waited for it. */
   const toRest = async (also = () => null) => {
     const until = performance.now() + lists.restWaitMs
-    while ((moving(true).length || scrolling().length || also()) && performance.now() < until) {
+    let unsteady = look().length > 0 || across.length > 0
+    while ((moving(true).length || scrolling().length || unsteady || also()) && performance.now() < until) {
       const was = scroll.count
       // A frame's scroll events come before its animation frame callbacks, so one frame tells a scroll that goes on.
       if (moving(true).length) await frame()
@@ -519,6 +637,8 @@ export function installHelpers(lists) {
         scroll.seen = was
         scroll.by.clear()
       }
+      across = look()
+      unsteady = across.length > 0
     }
   }
   /** The rest step after the checker's input on a page (check/acts.mjs), `who` naming the act and where the checker
@@ -536,6 +656,7 @@ export function installHelpers(lists) {
     if (left.length) throw new Error(`${AT_REST}: ${who}: ${named(left)}`)
     const going = scrolling()
     if (going.length) throw new Error(`${AT_REST}: ${who}: a scroll under way at ${going.slice(0, 3).map((x) => (x === document ? 'the page' : describe(x))).join('; ')}`)
+    changing(who)
     const at = unscrolled()
     if (at) throw new Error(`${FOCUS_UNSEEN}: after ${who}, ${describe(moved)} has focus outside the view of ${at}, and no scroll has brought it in`)
   }
@@ -603,16 +724,18 @@ export function installHelpers(lists) {
     const cut = moving().filter((a) => a instanceof CSSTransition)
     if (cut.length) throw new Error(`${AT_REST}: the checker's change "${place}": ${named(cut)}`)
     stillSheet ??= Object.assign(document.createElement('style'), { textContent: `@layer barkui-check { ${PLACES.map((p) => `*${p}`).join(', ')} { transition: none !important; } }` })
-    document.head.prepend(stillSheet)
-    try {
-      change()
-    } finally {
-      // getAnimations brings the whole document's style up to date with transitions off: the new style is then the
-      // starting point of any later change, and taking the sheet off starts nothing.
-      document.getAnimations()
-      stillSheet.remove()
-      ;(state.restyled ??= {})[place] = (state.restyled[place] ?? 0) + 1
-    }
+    own(() => {
+      document.head.prepend(stillSheet)
+      try {
+        change()
+      } finally {
+        // getAnimations brings the whole document's style up to date with transitions off: the new style is then the
+        // starting point of any later change, and taking the sheet off starts nothing.
+        document.getAnimations()
+        stillSheet.remove()
+        ;(state.restyled ??= {})[place] = (state.restyled[place] ?? 0) + 1
+      }
+    })
   }
   window.__barkCheck = { TOP, settle, restyle, moving, atRest, toRest, still, afterAct, motionOffList, looks, AT_REST, UNSEEN, paintFree, selectorOf, shown, pseudos, hasText, rgba, contrast, against, effectiveBg, seeThrough, resolve, describe, frame, carries, painted, colourVars, trace, paint, disabledFill, knitCut, ring, seen, shownAs, state }
 }

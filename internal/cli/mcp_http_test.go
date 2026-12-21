@@ -107,6 +107,8 @@ func (b *mcpHTTPBackend) handler() http.Handler {
 		}
 
 		switch {
+		case req.URL.Path == "/v1/auth/token":
+			io.WriteString(rw, `{"kind":"api","permissions":["read"]}`)
 		case req.URL.Path == "/v1/tasks/t1":
 			io.WriteString(rw, `{"result":{"doc_id":"t1","title":"first"}}`)
 		case req.URL.Path == "/v1/tasks/claim":
@@ -282,11 +284,12 @@ func TestMCPHTTPForwardThroughBearer(t *testing.T) {
 	}
 }
 
-// TestMCPHTTPDenyPathsFailClosed is the hard-gate deny-path proof (charter D18):
-// a missing bearer and a bogus bearer each yield the downstream 401 unauthorized
-// envelope as an isError tool result; the write route performs no side effect
-// (claims counter untouched); and the process's ambient token is never
-// substituted for the caller's absent/invalid one.
+// TestMCPHTTPDenyPathsFailClosed is the hard-gate deny-path proof (charter D18)
+// for a caller with NO bearer: each tool call yields the downstream 401
+// unauthorized envelope as an isError tool result; the write route performs no
+// side effect (claims counter untouched); and the process's ambient token is
+// never substituted for the absent one. A presented-but-bad bearer never gets
+// this far: TestMCPHTTPRefusesBadBearerBeforeServing.
 func TestMCPHTTPDenyPathsFailClosed(t *testing.T) {
 	cases := []struct {
 		name     string
@@ -294,7 +297,6 @@ func TestMCPHTTPDenyPathsFailClosed(t *testing.T) {
 		wantAuth string // exactly what the downstream API must have seen
 	}{
 		{name: "missing bearer", token: "", wantAuth: ""},
-		{name: "bogus bearer", token: "wrong-token", wantAuth: "Bearer wrong-token"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

@@ -18,6 +18,7 @@ defmodule BarkparkWeb.Studio.DeskBulkSelectTest do
   alias Barkpark.Content
   alias Barkpark.Tenancy
   alias BarkparkWeb.Studio.Desk.Bulk
+  alias BarkparkWeb.Studio.Desk.DocDialog
 
   @dataset "production"
   @list ~s([data-pane-index="1"])
@@ -187,6 +188,7 @@ defmodule BarkparkWeb.Studio.DeskBulkSelectTest do
     for id <- [a, b, c3], do: tick(c, id)
 
     c.view |> element(~s(#{@bar} button.publish), "Publish selected") |> render_click()
+    BarkparkWeb.PublishReviewTestHelpers.confirm(c.view)
 
     assert_push_event(
       c.view,
@@ -213,12 +215,34 @@ defmodule BarkparkWeb.Studio.DeskBulkSelectTest do
     select(c)
     for id <- [a, b], do: tick(c, id)
 
+    # Who refers is read in a task; a confirm sent before it lands does nothing.
+    # The test holds that read until the early confirm is answered, so the
+    # dialog is still looking when it comes.
+    test = self()
+
+    Application.put_env(:barkpark, :desk_bulk_refs_fun, fn ids, reader ->
+      send(test, {:refs_held, self()})
+      receive do: (:release -> :ok)
+      DocDialog.rows_for(ids, reader)
+    end)
+
+    on_exit(fn -> Application.delete_env(:barkpark, :desk_bulk_refs_fun) end)
+
     c.view |> element(~s(#{@bar} button), "Unpublish selected") |> render_click()
+    assert_receive {:refs_held, first}, 5_000
+    assert has_element?(c.view, ~s(#{@dialog} button[disabled]))
+    # The early confirm only asks again (a second read, held too).
+    render_click(c.view, "bulk-unpublish", %{"pane" => c.pane, "confirm" => "true"})
+    assert_receive {:refs_held, second}, 5_000
+    assert has_element?(c.view, ~s(#{@dialog} button[disabled]))
+    assert state(c, a) == {false, true}
+    assert state(c, b) == {true, true}
+    # Released, and not held again: the next ask reads straight away.
+    Application.delete_env(:barkpark, :desk_bulk_refs_fun)
+    for read <- [first, second], do: send(read, :release)
 
     assert has_element?(c.view, ~s(#{@dialog} h2), "Unpublish 2 documents?")
     assert has_element?(c.view, ~s(#{@dialog} button[data-modal-focus]), "Cancel")
-    # Who refers is read in a task; a confirm sent before it lands does nothing.
-    render_click(c.view, "bulk-unpublish", %{"pane" => c.pane, "confirm" => "true"})
     assert state(c, a) == {false, true}
     render_async(c.view, 5_000)
     refute has_element?(c.view, ~s(#{@dialog} button[disabled]))
@@ -321,6 +345,7 @@ defmodule BarkparkWeb.Studio.DeskBulkSelectTest do
     {:ok, _} = Content.delete_document(c3, c.note, @dataset)
 
     c.view |> element(~s(#{@bar} button.publish)) |> render_click()
+    BarkparkWeb.PublishReviewTestHelpers.confirm(c.view)
 
     assert_push_event(
       c.view,
@@ -368,6 +393,7 @@ defmodule BarkparkWeb.Studio.DeskBulkSelectTest do
     select(c)
     tick(c, b)
     view |> element(~s(#{@bar} button.publish)) |> render_click()
+    BarkparkWeb.PublishReviewTestHelpers.confirm(view)
     assert_push_event(view, "desk:bulk-toast", %{title: "Published 1 of 1"}, 5_000)
 
     assert eventually(fn ->

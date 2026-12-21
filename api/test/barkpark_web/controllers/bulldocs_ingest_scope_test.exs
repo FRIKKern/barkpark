@@ -351,7 +351,7 @@ defmodule BarkparkWeb.BulldocsIngestScopeTest do
       _token = homeless_admin_token!(raw, [ws_a])
 
       resp =
-        build_conn()
+        scoped_conn()
         |> put_req_header("authorization", "Bearer #{raw}")
         |> put_req_header("x-barkpark-workspace", ws_b.slug)
         |> get("/v1/plugins/bulldocs/sessions/#{slug}")

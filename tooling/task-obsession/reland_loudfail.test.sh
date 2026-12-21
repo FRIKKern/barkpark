@@ -8,7 +8,7 @@
 # meaningless as a signal and asserting on it would be a vacuous green.
 #
 # The three silent-green modes this pins (re-derived live 2026-08-17 —
-# tooling/grip/ledger/arpss-w2-reland-check-falsegreen-rederivation-2026-08-17.md):
+# c318eed604:tooling/grip/ledger/arpss-w2-reland-check-falsegreen-rederivation-2026-08-17.md):
 #   1. an HTTP error body read as an empty ledger  -> status=infra
 #   2. limit=1000 with no offset walk (6212 tasks) -> pages >= 2 on a page_size+1 corpus
 #   3. a healthy scan of a corpus with 0 digests   -> RELAND_ZERO_DIGEST=1

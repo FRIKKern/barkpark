@@ -14,18 +14,15 @@ defmodule Barkpark.PortableDoc.FromMarkdownFixturesTest do
   alias Barkpark.PortableDoc.Validate
   alias Mix.Tasks.Barkpark.PortableDoc.GenPdParity.Pack
 
-  @dir Path.join(Pack.dir(), "from-markdown")
-
   defp cases do
-    @dir
-    |> Path.join("*.json")
-    |> Path.wildcard()
+    [:public, :app]
+    |> Enum.flat_map(&Path.wildcard(Path.join(Pack.dir(&1), "from-markdown/*.json")))
     |> Enum.sort()
     |> Enum.map(&{Path.basename(&1, ".json"), Jason.decode!(File.read!(&1))})
   end
 
   test "the pack holds the from-markdown cases" do
-    assert length(cases()) == 14
+    assert length(cases()) == 30
   end
 
   test "FromMarkdown gives each case's blocks" do

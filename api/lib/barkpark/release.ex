@@ -354,6 +354,29 @@ defmodule Barkpark.Release do
   end
 
   @doc """
+  Re-encrypt every Cloak field under the current `BARKPARK_CLOAK_KEY`, after a
+  rotation that set `BARKPARK_CLOAK_KEY_PREVIOUS` and raised
+  `BARKPARK_CLOAK_KEY_VERSION`
+  (docs/setup/SELF-HOST-OPERATIONS.md#cloak-key):
+
+      bin/barkpark eval 'Barkpark.Release.recloak()'
+
+  Boots the narrowed one-shot tree like `backfill_media_sha1/1`, then runs
+  `Barkpark.Release.Recloak.run/1` over the tables `Recloak.fields/0` lists.
+  Prints and returns `{:ok, counts}` when every row opened, else
+  `{:error, counts}`; remove the previous key only after `{:ok, _}`.
+  """
+  @spec recloak(keyword()) :: {:ok | :error, map()}
+  def recloak(opts \\ []) do
+    {boot, opts} = Keyword.pop(opts, :boot, &Barkpark.OneShot.boot!/0)
+    boot.()
+
+    result = Barkpark.Release.Recloak.run(opts)
+    IO.puts("cloak re-encrypt: #{inspect(result)}")
+    result
+  end
+
+  @doc """
   Store the title search folds of rows written before migration 20261016190000
   (`Barkpark.Search.SearchSlots.fill_title_folds/1`). An operator step: a dry
   run (the default) counts, `apply: true` writes in batches.
@@ -420,6 +443,33 @@ defmodule Barkpark.Release do
   end
 
   @doc """
+  The release twin of `mix barkpark.media.share_sweep` (#36425, item 3):
+  `Barkpark.Media.Storage.ShareSweep.run/2` behind the one-shot boot. A dry
+  run (the default) writes nothing; the report names folders, never tokens.
+  Run it bare first and read the report, then with `apply: true`.
+
+      bin/barkpark eval 'Barkpark.Release.media_share_sweep()'
+      bin/barkpark eval 'Barkpark.Release.media_share_sweep(dataset: "production")'
+      bin/barkpark eval 'Barkpark.Release.media_share_sweep(apply: true)'
+  """
+  def media_share_sweep(opts \\ []) do
+    {boot, opts} = Keyword.pop(opts, :boot, &Barkpark.OneShot.boot!/0)
+    boot.()
+
+    result = Barkpark.Media.Storage.ShareSweep.run(opts)
+
+    case result do
+      %{stats: %{errors: [_ | _] = errors}} ->
+        IO.puts("errors: " <> inspect(errors, pretty: true))
+
+      _ ->
+        :ok
+    end
+
+    result
+  end
+
+  @doc """
   The reviewed data step for pds-bl-stray-keys-on-acceptance-criteria:
   `Barkpark.Tasks.StrayCriterionKeys.run/1` behind the one-shot boot.
 
@@ -441,6 +491,36 @@ defmodule Barkpark.Release do
 
     Enum.each(report.actions, &IO.puts("  " <> inspect(&1)))
     report
+  end
+
+  @doc """
+  Remove plugin-owned blobs no document or revision names (#36382): runs the
+  blob sweeper of every enabled plugin that declares one
+  (`Barkpark.Plugins.Registry.collect_blob_sweepers/0`; today Barkifact's).
+  A dry run (the default) deletes nothing and prints what an applied run would
+  remove; blobs younger than `min_age_hours` (default 24, at least 1) are
+  never touched. Returns `[{plugin_name, result}]`; `[]`, with a line that
+  says so, when no enabled plugin sweeps blobs.
+
+      bin/barkpark eval 'Barkpark.Release.sweep_plugin_blobs()'
+      bin/barkpark eval 'Barkpark.Release.sweep_plugin_blobs(apply: true)'
+  """
+  def sweep_plugin_blobs(opts \\ []) do
+    {boot, opts} = Keyword.pop(opts, :boot, &Barkpark.OneShot.boot!/0)
+    boot.()
+
+    case Barkpark.Plugins.Registry.collect_blob_sweepers() do
+      [] ->
+        IO.puts("plugin blob sweep: no enabled plugin sweeps blobs, nothing to do")
+        []
+
+      sweepers ->
+        for {name, sweeper} <- sweepers do
+          result = sweeper.run(opts)
+          IO.puts(sweeper.describe(result))
+          {name, result}
+        end
+    end
   end
 
   @doc """

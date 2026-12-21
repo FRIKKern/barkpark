@@ -65,7 +65,8 @@ defmodule BarkparkWeb.Contract.CapabilitiesTierParityTest do
     {:write, ["write"]},
     {:admin, ["admin"]},
     {:chat, ["chat"]},
-    {:read_chat, ["read", "chat"]}
+    {:read_chat, ["read", "chat"]},
+    {:read_tasks, ["read", "tasks"]}
   ]
 
   setup do
@@ -135,6 +136,17 @@ defmodule BarkparkWeb.Contract.CapabilitiesTierParityTest do
     end
   end
 
+  # `pipeline :require_write` on a TASK VERB's route key (gh-36514): the write
+  # gate admits a `tasks` token there and nowhere else. What `+tasks` mirrors.
+  defp tasks_gate_admits?(raw, ws) do
+    [verb | _] = BarkparkWeb.Plugs.TasksScope.verbs()
+    key = BarkparkWeb.Plugs.PluginRouteGuard.private_key()
+
+    gate(raw, ws, fn conn ->
+      conn |> Plug.Conn.put_private(key, verb) |> RequireWritePermission.call([])
+    end)
+  end
+
   defp pipeline_tier(raw, ws) do
     base =
       cond do
@@ -143,6 +155,11 @@ defmodule BarkparkWeb.Contract.CapabilitiesTierParityTest do
         read_gate_admits?(raw, ws) -> "read"
         true -> "none"
       end
+
+    base =
+      if base in ["none", "read"] and tasks_gate_admits?(raw, ws),
+        do: base <> "+tasks",
+        else: base
 
     if base != "admin" and chat_gate_workspace_scoped?(raw, ws),
       do: base <> "+chat",
@@ -210,7 +227,8 @@ defmodule BarkparkWeb.Contract.CapabilitiesTierParityTest do
                write: "write",
                admin: "admin",
                chat: "none+chat",
-               read_chat: "read+chat"
+               read_chat: "read+chat",
+               read_tasks: "read+tasks"
              },
              "the pipeline side must land the fixtures on DIFFERENT rungs, else the parity loop " <>
                "above can pass without discriminating anything; got: #{inspect(spread)}"

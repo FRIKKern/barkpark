@@ -58,7 +58,7 @@ defmodule BarkparkWeb.ReaderWritesCommentsTest do
       ws_id: ws_id,
       viewer1: token!(ws_id, ["read"]),
       viewer2: token!(ws_id, ["read"]),
-      writer: token!(ws_id, ["read", "write"])
+      writer: token!(ws_id, ~w(read write publish))
     }
   end
 
@@ -113,13 +113,15 @@ defmodule BarkparkWeb.ReaderWritesCommentsTest do
     id = new_id()
     assert json_response(add_comment(v1, id, "hello"), 200)
 
-    conn =
-      mutate(v2, [
-        %{"patch" => %{"id" => id, "type" => @comment, "set" => %{"state" => "resolved"}}},
-        %{"publish" => %{"id" => id, "type" => @comment}}
-      ])
+    patch = %{"patch" => %{"id" => id, "type" => @comment, "set" => %{"state" => "resolved"}}}
+    publish = %{"publish" => %{"id" => id, "type" => @comment}}
 
-    assert json_response(conn, 200)
+    assert json_response(mutate(v2, [patch, publish]), 428)["error"]["code"] ==
+             "publish_approval_required"
+
+    assert {:error, :not_found} = draft(id)
+    assert json_response(mutate(v2, [patch]), 200)
+    studio(v2, @comment, id) |> BarkparkWeb.PublishReviewTestHelpers.publish()
     assert published(id).content["state"] == "resolved"
   end
 
@@ -194,13 +196,15 @@ defmodule BarkparkWeb.ReaderWritesCommentsTest do
     id = new_id()
     assert json_response(add_comment(v1, id, "draft one"), 200)
 
-    conn =
-      mutate(v1, [
-        %{"patch" => %{"id" => id, "type" => @comment, "set" => %{"message" => "edited"}}},
-        %{"publish" => %{"id" => id, "type" => @comment}}
-      ])
+    patch = %{"patch" => %{"id" => id, "type" => @comment, "set" => %{"message" => "edited"}}}
+    publish = %{"publish" => %{"id" => id, "type" => @comment}}
 
-    assert json_response(conn, 200)
+    assert json_response(mutate(v1, [patch, publish]), 428)["error"]["code"] ==
+             "publish_approval_required"
+
+    assert {:error, :not_found} = draft(id)
+    assert json_response(mutate(v1, [patch]), 200)
+    studio(v1, @comment, id) |> BarkparkWeb.PublishReviewTestHelpers.publish()
     assert published(id).content["message"] == "edited"
   end
 
@@ -208,14 +212,94 @@ defmodule BarkparkWeb.ReaderWritesCommentsTest do
     id = new_id()
     assert json_response(add_comment(v1, id, "original"), 200)
 
-    conn =
-      mutate(w, [
-        %{"patch" => %{"id" => id, "type" => @comment, "set" => %{"message" => "by writer"}}},
-        %{"publish" => %{"id" => id, "type" => @comment}}
-      ])
+    patch = %{"patch" => %{"id" => id, "type" => @comment, "set" => %{"message" => "by writer"}}}
+    publish = %{"publish" => %{"id" => id, "type" => @comment}}
 
-    assert json_response(conn, 200)
+    assert json_response(mutate(w, [patch, publish]), 428)["error"]["code"] ==
+             "publish_approval_required"
+
+    assert {:error, :not_found} = draft(id)
+    assert json_response(mutate(w, [patch]), 200)
+    op = BarkparkWeb.PublishReviewTestHelpers.approve_token(w, @dataset, id, @comment)
+    assert json_response(mutate(w, [%{"publish" => op}]), 200)
     assert published(id).content["message"] == "by writer"
+  end
+
+  # task-1226ac306d786211: under Option B a patch + publish needs a signed
+  # review, and the review door refused every read seat, so a viewer could
+  # not publish an edit of its own comment over the API. The door now admits
+  # a read seat on a readerWrites type, judged as the Studio judges it.
+  describe "Option B: a viewer publishes through publish-review" do
+    defp review(raw, type, id) do
+      scoped_conn()
+      |> put_req_header("authorization", "Bearer " <> raw)
+      |> put_req_header("content-type", "application/json")
+      |> post("/v1/data/publish-review/#{@dataset}", Jason.encode!(%{"id" => id, "type" => type}))
+    end
+
+    defp approved(raw, type, id) do
+      %{"review" => token} = json_response(review(raw, type, id), 200)
+
+      %{
+        "publish" => %{
+          "id" => id,
+          "type" => type,
+          "publishApproval" => %{"confirm" => true, "review" => token}
+        }
+      }
+    end
+
+    test "the creator reviews and publishes an edit of its own comment", %{viewer1: v1} do
+      id = new_id()
+      assert json_response(add_comment(v1, id, "draft one"), 200)
+      patch = %{"patch" => %{"id" => id, "type" => @comment, "set" => %{"message" => "edited"}}}
+      assert json_response(mutate(v1, [patch]), 200)
+
+      assert json_response(mutate(v1, [approved(v1, @comment, id)]), 200)
+      assert published(id).content["message"] == "edited"
+    end
+
+    test "another viewer reviews and publishes a resolve", %{viewer1: v1, viewer2: v2} do
+      id = new_id()
+      assert json_response(add_comment(v1, id, "hello"), 200)
+      patch = %{"patch" => %{"id" => id, "type" => @comment, "set" => %{"state" => "resolved"}}}
+      assert json_response(mutate(v2, [patch]), 200)
+
+      assert json_response(mutate(v2, [approved(v2, @comment, id)]), 200)
+      assert published(id).content["state"] == "resolved"
+      assert published(id).content["message"] == "hello"
+    end
+
+    test "NEGATIVE: a viewer may not review or publish a non-comment", %{
+      viewer1: v1,
+      writer: w
+    } do
+      post_id = "rw-post-#{System.unique_integer([:positive])}"
+
+      assert json_response(
+               mutate(w, [%{"create" => %{"_id" => post_id, "_type" => "post", "title" => "x"}}]),
+               200
+             )
+
+      review(v1, "post", post_id) |> assert_refused()
+      mutate(v1, [approved(w, "post", post_id)]) |> assert_refused()
+      assert {:error, :not_found} = Content.get_document(post_id, "post", @dataset)
+    end
+
+    test "NEGATIVE: a viewer may not publish another viewer's body edit", %{
+      viewer1: v1,
+      viewer2: v2
+    } do
+      id = new_id()
+      assert json_response(add_comment(v1, id, "original"), 200)
+      patch = %{"patch" => %{"id" => id, "type" => @comment, "set" => %{"message" => "unsent"}}}
+      assert json_response(mutate(v1, [patch]), 200)
+
+      review(v2, @comment, id) |> assert_refused()
+      mutate(v2, [approved(v1, @comment, id)]) |> assert_refused()
+      assert published(id).content["message"] == "original"
+      assert {:ok, %{content: %{"message" => "unsent"}}} = draft(id)
+    end
   end
 
   describe "NEGATIVE: everything else stays forbidden to a viewer" do
@@ -226,12 +310,12 @@ defmodule BarkparkWeb.ReaderWritesCommentsTest do
       |> assert_refused()
 
       assert json_response(
-               mutate(w, [
-                 %{"create" => %{"_id" => post_id, "_type" => "post", "title" => "x"}},
-                 %{"publish" => %{"id" => post_id, "type" => "post"}}
-               ]),
+               mutate(w, [%{"create" => %{"_id" => post_id, "_type" => "post", "title" => "x"}}]),
                200
              )
+
+      op = BarkparkWeb.PublishReviewTestHelpers.approve_token(w, @dataset, post_id, "post")
+      assert json_response(mutate(w, [%{"publish" => op}]), 200)
 
       mutate(v1, [%{"patch" => %{"id" => post_id, "type" => "post", "set" => %{"title" => "y"}}}])
       |> assert_refused()
@@ -322,7 +406,7 @@ defmodule BarkparkWeb.ReaderWritesCommentsTest do
       assert d.content["state"] == "resolved"
       assert d.content["message"] == "original"
 
-      BarkparkWeb.EditorPost.press(view, "publish")
+      BarkparkWeb.PublishReviewTestHelpers.publish(view)
       assert published(id).content["state"] == "resolved"
       assert published(id).content["message"] == "original"
     end

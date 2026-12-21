@@ -110,6 +110,16 @@ defmodule Barkpark.Plugins.Pulse do
     ]
   end
 
+  # Anonymous realtime socket for Pulse channels (Shared Storm): a
+  # subscribe-only strike feed, every gate at channel join. It takes the
+  # endpoint's check_origin allowlist (no per-socket override, Past-Mistake-#11);
+  # embedding sites are added through BARKPARK_EXTRA_ORIGINS. Mounted by
+  # `BarkparkWeb.Endpoint.PluginSockets` only while this plugin is on.
+  @impl Barkpark.Plugin
+  def sockets do
+    [{"/v1/plugins/pulse/socket", BarkparkWeb.PulseSocket, websocket: true, longpoll: false}]
+  end
+
   # Surface the dashboard in the Structure desk. The link points at the
   # OPS-console path `/admin/pulse` (not `/studio/...`): the host's
   # plugin-link canonicaliser (Paths.plugin_link_href/2) rewrites

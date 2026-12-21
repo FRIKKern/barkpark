@@ -9,8 +9,8 @@
  * unbounded per-frame work, a negative radius THROWS, and a stale index
  * resolves to the wrong row — so each gets its own bound.
  *
- * MEASURED IN CHROMIUM against the pre-fix code (the shipped `drawLabel` and
- * the shipped radius expression, transplanted verbatim, 900x300 canvas):
+ * MEASURED IN CHROMIUM with no bounds applied (the raw title and the raw
+ * radius expression, 900x300 canvas):
  *
  *   drawLabel("Mocca")     0.01 ms/frame,  label box          53 px wide
  *   drawLabel(1k chars)    0.02 ms/frame,  label box       6,758 px wide
@@ -157,20 +157,6 @@ test("the draw path really is wired to those bounds, not to the raw values", () 
 
 /* ── DEFECT 1: the canvas label is length-bounded ─────────────────────────── */
 
-test("FAIL-BEFORE: the shipped label text was whatever the CMS said", () => {
-  // What `drawLabel` measured and painted BEFORE the fix, verbatim: the raw
-  // `l.title`, straight from `drawLabel(ctx, p.x, p.y, l.title)`. Kept here as
-  // the baseline the assertions below are a fix OF — it is what produced the
-  // 6,744,155px label box and the 10.25ms-per-frame draw quoted in the header.
-  const preFixLabelText = (title: string) => title;
-  const runaway = "x".repeat(1e6);
-  assert.equal(preFixLabelText(runaway).length, 1e6);
-  assert.ok(
-    preFixLabelText(runaway).length > CAP + 1,
-    "the pre-fix label was unbounded — that is the defect",
-  );
-});
-
 test("a runaway CMS title is elided to a bounded label", () => {
   for (const n of [1e3, 1e4, 1e5, 1e6]) {
     const out = mod.pinLabelText!("x".repeat(n));
@@ -232,21 +218,6 @@ test("a non-string title yields an empty label rather than throwing", () => {
 
 /* ── DEFECT 2: the pin radius has a floor ─────────────────────────────────── */
 
-test("FAIL-BEFORE: the shipped radius expression went negative", () => {
-  // The expression `drawPins` computed BEFORE the fix, verbatim. Kept as the
-  // baseline: it is what Chromium answered `IndexSizeError … radius (-19.5) is
-  // negative` to, out of the middle of a frame.
-  const preFixRadius = (dim: boolean, weight: number | undefined) =>
-    dim ? 4.5 : 5.5 + (weight ? weight * 2.5 : 0);
-  assert.equal(preFixRadius(false, -10), -19.5);
-  assert.ok(preFixRadius(false, -10) < 0, "ctx.arc THROWS on this value");
-  assert.ok(
-    Number.isNaN(preFixRadius(false, "abc" as unknown as number)),
-    "a non-numeric weight produced NaN, which ctx.arc silently ignores",
-  );
-  assert.equal(preFixRadius(false, Infinity), Infinity);
-});
-
 test("a negative finder weight can no longer produce a negative arc radius", () => {
   // Pre-fix, w = -10 gave r = -19.5, and ctx.arc threw IndexSizeError out of
   // drawPins — losing every pin queued after it, for the whole frame.
@@ -305,26 +276,16 @@ test("the radii the shipped app actually draws are unchanged", () => {
  * component that swaps the array.
  *
  * `hitTest` closes over component refs and cannot be imported, so the two
- * behavioural cases below run a MODEL of the ordering — the pre-fix resolution
- * and the post-fix guard side by side, the same shape `listings.test.ts` uses.
- * The source assertions that follow are what pin the real code.
+ * behavioural cases below run a MODEL of the guard. The source assertions that
+ * follow are what pin the real code.
  */
 
 type Row = { id: string; title: string };
 const rows = (n: number, tag: string): Row[] =>
   Array.from({ length: n }, (_, i) => ({ id: tag + i, title: tag + i }));
 
-/** Resolution as it was BEFORE the fix: positions carry no identity. */
-function resolvePreFix(
-  pos: Array<{ x: number } | null>,
-  list: Row[],
-  idx: number,
-): Row | undefined {
-  return idx >= 0 && idx < pos.length ? list[idx] : undefined;
-}
-
-/** Resolution as it is NOW: positions carry the array they were drawn from. */
-function resolvePostFix(
+/** A hit resolves only against the array its positions were drawn from. */
+function resolveHit(
   drawn: { list: readonly Row[]; pos: Array<{ x: number } | null> },
   list: readonly Row[],
   idx: number,
@@ -333,30 +294,19 @@ function resolvePostFix(
   return idx >= 0 && idx < drawn.pos.length ? (list[idx] as Row) : undefined;
 }
 
-test("FAIL-BEFORE: an index taken across a listings swap resolved the wrong row", () => {
-  const drawnList = rows(10, "A");
-  const pos = drawnList.map((_, i) => ({ x: 90 + i * 40 }));
-
-  // Same length, different rows: the popover opened on a listing that was never
-  // under the pointer.
-  assert.equal(resolvePreFix(pos, rows(10, "B"), 9)?.id, "B9");
-  // Shrunk: `undefined`, which then throws at `selected.listing.title`.
-  assert.equal(resolvePreFix(pos, rows(3, "B"), 9), undefined);
-});
-
 test("a hit index is refused when the listings array changed since the paint", () => {
   const drawnList = rows(10, "A");
   const drawn = { list: drawnList, pos: drawnList.map((_, i) => ({ x: 90 + i * 40 })) };
 
-  assert.equal(resolvePostFix(drawn, rows(10, "B"), 9), undefined);
-  assert.equal(resolvePostFix(drawn, rows(3, "B"), 9), undefined);
+  assert.equal(resolveHit(drawn, rows(10, "B"), 9), undefined);
+  assert.equal(resolveHit(drawn, rows(3, "B"), 9), undefined);
 });
 
 test("hits still land on the SAME array — the guard is not a mute button", () => {
   const drawnList = rows(10, "A");
   const drawn = { list: drawnList, pos: drawnList.map((_, i) => ({ x: 90 + i * 40 })) };
-  assert.equal(resolvePostFix(drawn, drawnList, 9)?.id, "A9");
-  assert.equal(resolvePostFix(drawn, drawnList, 0)?.id, "A0");
+  assert.equal(resolveHit(drawn, drawnList, 9)?.id, "A9");
+  assert.equal(resolveHit(drawn, drawnList, 0)?.id, "A0");
 });
 
 test("the live hitTest carries and checks the array its positions came from", () => {

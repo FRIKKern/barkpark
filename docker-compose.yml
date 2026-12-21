@@ -82,6 +82,7 @@ services:
       # NEVER ${BARKPARK_PLUGINS:-} — the empty string is the plugin KILL
       # SWITCH server-side, so an unset var must stay unset.
       - BARKPARK_PLUGINS
+      - BARKPARK_PLUGINS_MODE
       # Break-glass accounts (read in api/config/runtime.exs)
       - BARKPARK_BREAKGLASS_EMAILS
       # Platform operators, DB statement wall, indx state (census 2026-09-03:
@@ -95,6 +96,7 @@ services:
       - BARKPARK_DB_STATEMENT_TIMEOUT
       - BARKPARK_INDX_STATE_DIR
       - BARKPARK_OPERATOR_FAIL_CLOSED
+      # Retired: ignored, but passed so a set value still keeps the tier armed.
       - BARKPARK_OPERATOR_EMAILS
       - BARKPARK_OPERATOR_TOKEN_IDS
       # Studio origins the OIDC callback may return a sign-in to (api/config/runtime.exs)
@@ -188,11 +190,15 @@ services:
       - POOL_SIZE
       - PUBLIC_READ_TOKEN_FILE
       # Crypto / preview
+      - BARKPARK_CLOAK_KEY_PREVIOUS
+      - BARKPARK_CLOAK_KEY_VERSION
       - BARKPARK_KEK_PREVIOUS
       - BARKPARK_KEK_VERSION
       - PREVIEW_JWT_TTL_SECONDS
       # Media + storage
       - BARKPARK_MEDIA_DIR
+      - BARKPARK_MEDIA_RENDER_CONCURRENCY
+      - BARKPARK_MEDIA_RENDER_WAIT_MS
       - BARKPARK_MEDIA_STORAGE
       - BARKPARK_S3_ACCESS_KEY_ID
       - BARKPARK_S3_BUCKET

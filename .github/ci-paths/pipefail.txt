@@ -1,0 +1,10 @@
+# pipefail part of lane-gates.yml: the paths whose change runs it.
+# ONE glob per line, `#` lines and blank lines ignored, no `!` patterns.
+# Was `on.push.paths` of .github/workflows/pipefail-sigpipe-scan.yml until the fold (PR F);
+# the globs are copied verbatim, only the self-paths name the host and this
+# list. Read by the host's Dispatch job (scripts/ci-paths-dispatch.sh), by
+# Go gate's own dispatcher (go.txt), and by the guards that read paths.
+# scripts/fold-coverage-proof.sh pins it set-equal to the pre-fold filter.
+scripts/**
+.github/**
+deploy/**

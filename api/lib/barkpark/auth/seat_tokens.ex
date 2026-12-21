@@ -8,6 +8,14 @@ defmodule Barkpark.Auth.SeatTokens do
 
   @workspace_admin "workspace_admin"
 
+  # A workspace-admin seat token carries exactly these. An admin seat publishes,
+  # so the token does too (gh-36046). `api_tokens_seat_scope_check` admits this
+  # set and the older `read,write` one (20261212120000).
+  @workspace_admin_permissions ~w(read write publish)
+
+  def permissions(@workspace_admin, _requested), do: @workspace_admin_permissions
+  def permissions(_seat_scope, requested), do: requested
+
   def authorize_mint(nil, _opts), do: :ok
 
   def authorize_mint(@workspace_admin, opts) do

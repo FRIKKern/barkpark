@@ -27,13 +27,89 @@ def _text_present(value: Any) -> bool:
 
 
 def _empty_paragraph(block: Any) -> bool:
+    """A paragraph with no content and a missing/null or blank-string text.
+
+    Only these are spacers. A non-string `text` (e.g. 7) is NOT empty: React and
+    mobile render a number's digits, so the repair plan must never delete it
+    (`_paragraph_text_not_string` reports it instead).
+    """
     if not isinstance(block, dict) or block.get("type") != "paragraph":
         return False
-    content = block.get("content")
+    if block.get("content") not in (None, []):
+        return False
     text = block.get("text")
-    return content in (None, []) and not (
-        isinstance(text, str) and bool(text.strip())
+    return text is None or (isinstance(text, str) and not text.strip())
+
+
+def _paragraph_text_not_string(block: Any) -> bool:
+    """A content-less paragraph whose `text` is set but is not a string."""
+    if not isinstance(block, dict) or block.get("type") != "paragraph":
+        return False
+    text = block.get("text")
+    return (
+        block.get("content") in (None, [])
+        and text is not None
+        and not isinstance(text, str)
     )
+
+
+# The object form of a list item in the PortableDoc spec (spec/fields.ex
+# "list".items): inline `content` or `text`, a checklist `checked` flag and
+# nested lists under `children`. `id` is not in that object; it is the editor's
+# stable item id, accepted here since before #36526. compose.ex
+# (compose_block "list") and pdrender (listRenderer) read content, text,
+# checked and children.
+_LIST_ITEM_KEYS = frozenset({"id", "content", "text", "checked", "children"})
+_LIST_TYPES = frozenset(
+    {
+        "list",
+        "ordered-list",
+        "numbered_list",
+        "bulletList",
+        "bullet_list",
+        "bulleted-list",
+        "bulleted_list",
+    }
+)
+
+
+def _supported_list_item(item: Any) -> bool:
+    """True for an object list item every reader renders as authored.
+
+    A bare {content}/{text} wrapper is not included: it carries nothing an
+    inline array cannot, so it stays a safe-repair finding.
+    """
+    if not isinstance(item, dict) or not set(item).issubset(_LIST_ITEM_KEYS):
+        return False
+    if not (isinstance(item.get("content"), list) or isinstance(item.get("text"), str)):
+        return False
+    if "id" in item and not isinstance(item["id"], str):
+        return False
+    if "checked" in item and not isinstance(item["checked"], bool):
+        return False
+    if "children" in item and not isinstance(item["children"], list):
+        return False
+    return any(key in item for key in ("id", "checked", "children"))
+
+
+def _aligned_table_cell(cell: Any) -> bool:
+    """A cell stored as {content, align} or {text, align} (docs/contracts/portable-doc-table-authoring.md).
+
+    compose.ex table_cell_content and pdrender cellString render the content;
+    `align` is presentation only, so the content is never lost. A cell with both
+    `content` and `text` is not one of these: compose.ex and pdrender draw the
+    content, the mobile reader draws the text.
+    """
+    if not (
+        isinstance(cell, dict)
+        and "align" in cell
+        and isinstance(cell["align"], str)
+        and set(cell).issubset({"content", "text", "align"})
+    ):
+        return False
+    if "content" in cell:
+        return "text" not in cell and isinstance(cell["content"], list)
+    return isinstance(cell.get("text"), str)
 
 
 def _violation(
@@ -148,6 +224,22 @@ def audit_blocks(
                 )
             )
 
+        if _paragraph_text_not_string(block):
+            findings.append(
+                _violation(
+                    document,
+                    f"{block_path}.text",
+                    "paragraph_text_not_string",
+                    safe=False,
+                    detail=(
+                        "Paragraph text must be a string. Readers disagree on any "
+                        "other value (React and mobile draw a number's digits; web, "
+                        "email, CLI and TUI draw nothing), so this is not a spacer "
+                        "and is never removed automatically."
+                    ),
+                )
+            )
+
         if block_token in {"list", "bulletlist", "bulletedlist", "orderedlist"}:
             list_dialect = block_type != "list" or not isinstance(
                 block.get("items"), list
@@ -192,17 +284,41 @@ def audit_blocks(
                 for item_index, item in enumerate(items):
                     item_path = f"{block_path}.items[{item_index}]"
                     if isinstance(item, dict):
-                        # Item ids are stable authoring metadata on the accepted
-                        # object form. Every reader consumes content/text while
-                        # preserving the wrapper on round-trip.
-                        if (
-                            set(item).issubset({"id", "content", "text"})
-                            and isinstance(item.get("id"), str)
-                            and (
-                                isinstance(item.get("content"), list)
-                                or isinstance(item.get("text"), str)
+                        # The spec's object form (id, checked, nested children)
+                        # is accepted. Nested children are audited like any
+                        # other blocks; a child that is not a list is a reader
+                        # disagreement (pdrender draws only nested lists).
+                        if _supported_list_item(item):
+                            children = item.get("children", [])
+                            for child_index, child in enumerate(children):
+                                if not (
+                                    isinstance(child, dict)
+                                    and isinstance(child.get("type"), str)
+                                    and child["type"] in _LIST_TYPES
+                                    and isinstance(child.get("items"), list)
+                                ):
+                                    findings.append(
+                                        _violation(
+                                            document,
+                                            f"{item_path}.children[{child_index}]",
+                                            "list_item_child_not_list",
+                                            safe=False,
+                                            detail=(
+                                                "A list item's children must be nested "
+                                                "lists; the terminal readers skip any "
+                                                "other block there."
+                                            ),
+                                        )
+                                    )
+                            findings.extend(
+                                audit_blocks(
+                                    document,
+                                    children,
+                                    prefix=f"{item_path}.children",
+                                    _seen_ids=_seen_ids,
+                                    _seen_appendix_numbers=_seen_appendix_numbers,
+                                )
                             )
-                        ):
                             continue
                         content = item.get("content")
                         text = item.get("text")
@@ -399,6 +515,8 @@ def audit_blocks(
 
                     if isinstance(cells_to_check, list):
                         for cell_index, cell in enumerate(cells_to_check):
+                            if _aligned_table_cell(cell):
+                                continue
                             if isinstance(cell, dict):
                                 content_wrapper = (
                                     "content" in cell
@@ -562,6 +680,14 @@ def _canonical_inline(value: Any) -> Any:
     return copy.deepcopy(value)
 
 
+def _canonical_table_cell(cell: Any) -> Any:
+    # A cell carrying `align` keeps its wrapper, accepted or not: unwrapping it
+    # would drop `align`, and no safe-repair cell shape carries one.
+    if isinstance(cell, dict) and "align" in cell:
+        return copy.deepcopy(cell)
+    return _canonical_inline(cell)
+
+
 def _list_source(block: dict[str, Any]) -> list[Any]:
     for key in ("items", "content", "children"):
         source = block.get(key)
@@ -571,31 +697,18 @@ def _list_source(block: dict[str, Any]) -> list[Any]:
 
 
 def _canonical_list_item(item: Any) -> Any:
-    if (
-        isinstance(item, dict)
-        and isinstance(item.get("id"), str)
-        and set(item).issubset({"id", "content", "text"})
-        and (
-            isinstance(item.get("content"), list)
-            or isinstance(item.get("text"), str)
-        )
-    ):
-        return copy.deepcopy(item)
+    if _supported_list_item(item):
+        canonical = copy.deepcopy(item)
+        if isinstance(canonical.get("children"), list):
+            canonical["children"] = canonicalize_blocks(canonical["children"])
+        return canonical
     return _canonical_inline(item)
 
 
 def _normalize_list_dialect(block: dict[str, Any]) -> dict[str, Any]:
     source_type = _type_token(block)
     items = [_canonical_list_item(item) for item in _list_source(block)]
-    if not all(
-        isinstance(item, list)
-        or (
-            isinstance(item, dict)
-            and isinstance(item.get("id"), str)
-            and set(item).issubset({"id", "content", "text"})
-        )
-        for item in items
-    ):
+    if not all(isinstance(item, list) or _supported_list_item(item) for item in items):
         raise ValueError("list item is not losslessly canonicalizable")
     style = str(block.get("style") or block.get("listStyle") or "").lower()
     ordered = (
@@ -815,7 +928,7 @@ def canonicalize_blocks(blocks: Any) -> Any:
 
             if isinstance(block.get("head"), list):
                 block["head"] = [
-                    _canonical_inline(cell) for cell in block["head"]
+                    _canonical_table_cell(cell) for cell in block["head"]
                 ]
 
             columns = block.get("columns")
@@ -916,7 +1029,7 @@ def canonicalize_blocks(blocks: Any) -> Any:
                             _canonical_cell(cell) for cell in row.get("cells", [])
                         ]
                     elif isinstance(row, list):
-                        row = [_canonical_inline(cell) for cell in row]
+                        row = [_canonical_table_cell(cell) for cell in row]
                     normalized_rows.append(row)
                 block["rows"] = normalized_rows
 
@@ -938,6 +1051,14 @@ def canonicalize_blocks(blocks: Any) -> Any:
     return normalized
 
 
+# Kinds every reader renders harmlessly. They are listed under `notes` and
+# counted in `note_counts`, never as violations, so they cannot fail the audit.
+# An empty paragraph renders as nothing on web, email, CLI, TUI, React and
+# mobile, in any position (#36585). Its safe repair stays in the repair plan,
+# for cleanups the owner runs.
+NOTE_KINDS = frozenset({"empty_paragraph_spacer"})
+
+
 def audit_documents(documents: Iterable[dict[str, Any]]) -> dict[str, Any]:
     docs = sorted(documents, key=lambda item: str(item.get("_id", "")))
     findings: list[dict[str, Any]] = []
@@ -955,6 +1076,8 @@ def audit_documents(documents: Iterable[dict[str, Any]]) -> dict[str, Any]:
             )
 
     findings.sort(key=lambda item: (item["paper_id"], item["path"], item["kind"]))
+    notes = [item for item in findings if item["kind"] in NOTE_KINDS]
+    findings = [item for item in findings if item["kind"] not in NOTE_KINDS]
     affected = sorted({item["paper_id"] for item in findings})
     kind_counts = Counter(item["kind"] for item in findings)
     canonical = json.dumps(findings, sort_keys=True, separators=(",", ":")).encode()
@@ -971,6 +1094,9 @@ def audit_documents(documents: Iterable[dict[str, Any]]) -> dict[str, Any]:
         "empty_top_level_paragraphs": empty_paragraphs,
         "findings_sha256": hashlib.sha256(canonical).hexdigest(),
         "findings": findings,
+        "note_counts": dict(sorted(Counter(item["kind"] for item in notes).items())),
+        "safe_repair_notes": sum(item["safe_repair"] for item in notes),
+        "notes": notes,
     }
 
 
@@ -1057,7 +1183,10 @@ def write_repair_plan(
     for document in ordered_documents:
         blocks = document.get("blocks")
         document_audit = audit_documents([document])
-        has_safe_findings = document_audit["safe_repair_violations"] > 0
+        has_safe_findings = (
+            document_audit["safe_repair_violations"] > 0
+            or document_audit["safe_repair_notes"] > 0
+        )
         if not has_safe_findings:
             post_repair_documents.append(document)
             continue
@@ -1110,6 +1239,7 @@ def write_repair_plan(
         "backup_documents": len(repairs),
         "inventory_sha256": hashlib.sha256(inventory_bytes).hexdigest(),
         "post_repair_violations": post_repair["violations"],
+        "post_repair_notes": len(post_repair["notes"]),
         "post_repair_findings_sha256": post_repair["findings_sha256"],
     }
     (plan_dir / "manifest.json").write_text(
@@ -1149,7 +1279,11 @@ def main(argv: list[str] | None = None) -> int:
     if args.plan_dir:
         report["repair_plan"] = write_repair_plan(documents, args.plan_dir)
     if args.summary_only:
-        report = {key: value for key, value in report.items() if key != "findings"}
+        report = {
+            key: value
+            for key, value in report.items()
+            if key not in ("findings", "notes")
+        }
     json.dump(report, sys.stdout, indent=2, sort_keys=True)
     sys.stdout.write("\n")
     return 1 if report["violations"] else 0

@@ -29,7 +29,7 @@ defmodule BarkparkWeb.GraphCorpusHeapBoundTest do
 
   RED-WITHOUT PROOF (rerun it before trusting this file): restore the
   `{doc_lists, per_type_capped} = Enum.map_reduce(...)` phase in
-  `BarkparkWeb.TasksController.derive_graph_corpus/2` and this test fails with a
+  `BarkparkWeb.GraphController.derive_graph_corpus/2` and this test fails with a
   peak several times the ceiling. The measured numbers are in the PR body.
   """
 

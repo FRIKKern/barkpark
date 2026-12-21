@@ -20,29 +20,31 @@
 #
 # HERMETIC. Synthetic trees under mktemp. No network, no real repo.
 set -uo pipefail
+. "$(dirname "${BASH_SOURCE[0]}")/lib/harness.sh"
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 SUBJECT="${WTC_SH:-$HERE/workflow-trigger-coverage.sh}"
-pass=0; fail=0
 check() { # check <label> <expected> <actual>
-  if [ "$2" = "$3" ]; then pass=$((pass+1)); printf 'ok   %-58s (%s)\n' "$1" "$3"
-  else fail=$((fail+1)); printf 'FAIL %-58s want %s got %s\n' "$1" "$2" "$3"; fi
+  if [ "$2" = "$3" ]; then ok "$(printf '%-58s (%s)' "$1" "$3")"
+  else bad "$(printf '%-58s want %s got %s' "$1" "$2" "$3")"; fi
 }
 [ -r "$SUBJECT" ] || { echo "FAIL: cannot read $SUBJECT" >&2; exit 2; }
 
-TMP="$(mktemp -d "${TMPDIR:-/tmp}/wtc.XXXXXX")"
-trap 'rm -rf "$TMP"' EXIT
+harness_tmpdir wtc || exit 1
 
 # A synthetic tree big enough to clear the subject own coverage floors, so the
 # floors are not what is being measured in cases 1-4.
+# A fixture step that fails stops the run: a half-built tree would make the
+# subject's verdict say nothing about the subject.
 mk_tree() { # mk_tree <dir>
   local d="$1"
-  rm -rf "$d"; mkdir -p "$d/.github/workflows" "$d/js/docs" "$d/scripts" "$d/filler"
-  printf 'x\n' > "$d/js/docs/index.md"
-  printf 'x\n' > "$d/scripts/thing.sh"
+  { rm -rf "$d" && mkdir -p "$d/.github/workflows" "$d/js/docs" "$d/scripts" "$d/filler" &&
+    printf 'x\n' > "$d/js/docs/index.md" &&
+    printf 'x\n' > "$d/scripts/thing.sh"; } || fixture_failed "$d"
   local i=0
-  while [ "$i" -lt 1200 ]; do printf 'x\n' > "$d/filler/f$i.txt"; i=$((i+1)); done
+  while [ "$i" -lt 1200 ]; do printf 'x\n' > "$d/filler/f$i.txt" || fixture_failed "$d"; i=$((i+1)); done
 }
+fixture_failed() { echo "workflow-trigger-coverage.test.sh: could not build the fixture at $1" >&2; exit 1; }
 
 wf() { # wf <dir> <name> <paths...>
   local d="$1" name="$2"; shift 2
@@ -50,7 +52,7 @@ wf() { # wf <dir> <name> <paths...>
     for p in "$@"; do echo "      - \"$p\""; done
     echo "jobs:"; echo "  a:"; echo "    runs-on: ubuntu-latest"
     echo "    steps:"; echo "      - run: echo hi"
-  } > "$d/.github/workflows/$name.yml"
+  } > "$d/.github/workflows/$name.yml" || fixture_failed "$d"
 }
 
 # Fixtures are necessarily small, so the coverage floors are lowered FOR THE
@@ -91,7 +93,7 @@ echo "== 3. it REFUSES rather than passing when it cannot see the corpus =="
 # An empty tree makes every glob look dead; an empty workflow dir makes every
 # glob look fine. Both must be exit 2 (cannot measure), never 0 and never 1.
 # These use the SHIPPED floors — no override — so the defaults are what is tested.
-D="$TMP/t3"; mk_tree "$D"; rm -f "$D"/.github/workflows/*.yml
+D="$TMP/t3"; mk_tree "$D"; rm -f "$D"/.github/workflows/*.yml || fixture_failed "$D"
 check "no workflows -> REFUSES (2, not 0)"    2 "$(run_default_floors "$D")"
 check "  ...and says it found nothing"        1 "$(grep -c 'found essentially nothing' "$TMP/out.txt" | awk '{print ($1>0)?1:0}')"
 
@@ -99,7 +101,7 @@ check "  ...and says it found nothing"        1 "$(grep -c 'found essentially no
 # so the TREE floor is the one that must fire, and it must blame the tree.
 D="$TMP/t4"; mk_tree "$D"
 i=0; while [ "$i" -lt 26 ]; do wf "$D" "live$i" "js/docs/**" "scripts/thing.sh"; i=$((i+1)); done
-rm -rf "$D/filler"
+rm -rf "$D/filler" || fixture_failed "$D"
 check "truncated tree -> REFUSES (2, not 1)"  2 "$(run_default_floors "$D")"
 check "  ...and blames the tree, not the globs" 1 "$(grep -c 'truncated tree makes every glob look dead' "$TMP/out.txt" | awk '{print ($1>0)?1:0}')"
 
@@ -149,7 +151,7 @@ wf_pair() { # wf_pair <dir> <name> <n-pr> <path>...
     i=0; for p in "$@"; do if [ "$i" -ge "$npr" ]; then echo "      - \"$p\""; fi; i=$((i+1)); done
     echo "jobs:"; echo "  a:"; echo "    runs-on: ubuntu-latest"
     echo "    steps:"; echo "      - run: echo hi"
-  } > "$d/.github/workflows/$name.yml"
+  } > "$d/.github/workflows/$name.yml" || fixture_failed "$d"
 }
 
 # ARM: push lost an entry the PR arm still declares. Every glob is LIVE, so
@@ -189,7 +191,7 @@ i=0; while [ "$i" -lt 26 ]; do wf "$D" "live$i" "js/docs/**"; i=$((i+1)); done
   echo "      - \"js/docs/**\""; echo "  push:"; echo "    branches: [main]"
   echo "jobs:"; echo "  a:"; echo "    runs-on: ubuntu-latest"
   echo "    steps:"; echo "      - run: echo hi"
-} > "$D/.github/workflows/asym.yml"
+} > "$D/.github/workflows/asym.yml" || fixture_failed "$D"
 check "unfiltered sibling arm is NOT drift -> 0" 0 "$(run "$D")"
 
 # NON-VACUITY on the subject count: a corpus with no two-armed workflow at all
@@ -201,5 +203,4 @@ check "  ...and arm C says NO SUBJECT, not OK"  1 "$(grep -c 'arm C): NO SUBJECT
 
 echo ""
 echo "---"
-echo "workflow-trigger-coverage: $pass passed, $fail failed"
-[ "$fail" = 0 ]
+harness_finish "workflow-trigger-coverage"

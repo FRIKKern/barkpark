@@ -121,11 +121,13 @@ defmodule Barkpark.Media.Usage do
         end
       end)
 
-    Enum.filter(page, fn doc ->
-      doc
-      |> Envelope.render(schemas[doc.type], ctx)
-      |> Jason.encode!()
-      |> String.contains?(url)
+    Enum.flat_map(page, fn doc ->
+      schema = schemas[doc.type]
+      fields = Envelope.render(doc, schema, ctx)
+      title = Content.Labels.visible_title(fields["title"], schema, ctx)
+      fields = Map.replace(fields, "title", title)
+
+      if String.contains?(Jason.encode!(fields), url), do: [%{doc | title: title}], else: []
     end)
   end
 

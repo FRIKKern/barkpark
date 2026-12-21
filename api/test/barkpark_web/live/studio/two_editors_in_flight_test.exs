@@ -229,10 +229,50 @@ defmodule BarkparkWeb.Studio.TwoEditorsInFlightTest do
       assert stored(c)["title"] == "Fixture post 14 aaa"
     end
 
+    for {edit, offline} <- [
+          {"adds words", "Fixture post 14 A aaa"},
+          {"deletes words", "Fixture post 14"}
+        ] do
+      test "a page that rejoins after it #{edit} offline keeps B's prefix", c do
+        a = open(c, c.desk)
+        b = open(c, c.desk)
+        assert_push_event(a, "bp:form-born", %{seqs: seqs})
+        send_post(a, "title", %{"title" => "Fixture post 14 A"})
+        assert_push_event(a, "bp:form-confirmed", %{oks: oks})
+        seen = %{"doc[title]" => seqs["doc[title]"], "ok" => oks}
+        GenServer.stop(a.pid, :normal)
+
+        {_, b_seqs} = told(b)
+        b_seen = %{"doc[title]" => List.last(b_seqs["doc[title]"])}
+        send_post(b, "title", %{"title" => "bbb Fixture post 14 A"}, b_seen)
+
+        rejoined = open(c, c.desk)
+        send_post(rejoined, "title", %{"title" => unquote(offline)}, seen)
+        assert stored(c)["title"] == "bbb " <> unquote(offline)
+        assert form_of(rejoined)["title"] == stored(c)["title"]
+        refute has_element?(rejoined, ~s([data-test-id="doc-conflict-banner"]))
+      end
+    end
+
+    test "a rejoined title with overlapping edits stays held", c do
+      a = open(c, c.desk)
+      assert_push_event(a, "bp:form-born", %{seqs: seqs, oks: oks})
+      GenServer.stop(a.pid, :normal)
+
+      b = open(c, c.desk)
+      send_post(b, "title", %{"title" => "Fixture post B"})
+      rejoined = open(c, c.desk)
+      send_post(rejoined, "title", %{"title" => "Fixture post A"}, Map.put(seqs, "ok", oks))
+
+      assert stored(c)["title"] == "Fixture post B"
+      assert form_of(rejoined)["title"] == "Fixture post A"
+      assert has_element?(rejoined, ~s([data-test-id="doc-conflict-banner"]))
+    end
+
     # task-4fc7383b936f606a: the title A typed on the old socket's value was
     # written over B's "bbb", with no banner. It is held now: B's title
     # stays, A's typing waits in the form with the banner.
-    test "a page that rejoins: the other's field survives; its own field's post is held over B's",
+    test "a page that rejoins without a digest keeps B's fields and holds its own edit",
          c do
       a = open(c, c.desk)
       b = open(c, c.desk)

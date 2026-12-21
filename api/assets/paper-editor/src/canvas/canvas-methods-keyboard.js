@@ -262,7 +262,7 @@ const hasModifier = (event) => event.shiftKey || event.metaKey || event.ctrlKey 
     // exclusive with the two autocompletes (only one ever open), so order is
     // immaterial; slash follows tag for symmetry with onUpdate's chain. Enter must
     // pick the active item (NOT split the doc) while the menu is open.
-    if (this._slash && this._slash.isOpen()) {
+    if (this._slash && this._slash.isOpen() && this.getAttribute("slash-menu") !== "host") {
       switch (event.key) {
         case "ArrowDown":
           this._slash.move(1);

@@ -72,6 +72,45 @@ export function paragraphInline(b: Record<string, unknown>): Inline[] | string {
   return text !== '' ? text : []
 }
 
+/* ── the blank-paragraph test (#36585) ─────────────────────────────────────────
+ * A MIRROR, line for line, of isBlankParagraphRun / isBlankParagraphNode in
+ * js/packages/react/src/blocks/core.ts (the `paragraph` emitter returns '' when
+ * it holds). Neither @barkpark/react nor @barkpark/core exports it, so it is
+ * copied here; __tests__/emptyParagraph.test.tsx runs every case through the
+ * built @barkpark/react too and reds if the two disagree.
+ *
+ * An empty paragraph is an editor scaffold (Enter, Enter), not reader content:
+ * web, email, CLI, TUI and React all render it as nothing, in any position.
+ * Only a run of UNMARKED whitespace text leaves is blank; a number, any other
+ * inline type, any marked run, or a leaf with prose under `value` or legacy
+ * `text` keeps the paragraph. */
+function textLeafValue(n: Record<string, unknown>): string {
+  return str(n.value) || str(n.text)
+}
+
+export function isBlankParagraphRun(nodes: unknown, depth = 0): boolean {
+  if (typeof nodes === 'string') return nodes.trim() === ''
+  if (!Array.isArray(nodes)) return false
+  return nodes.every((n) => isBlankParagraphNode(n, depth))
+}
+
+/** A `paragraph` block whose body is blank by isBlankParagraphRun: it renders
+ * nothing (core-prose paragraphOrNothing). The chat transcript asks this too,
+ * so a turn of nothing but blank paragraphs never enters the blocks path
+ * (ChatSessionScreen anyRenderableBlocks). */
+export function isBlankParagraphBlock(b: Record<string, unknown>): boolean {
+  return b.type === 'paragraph' && isBlankParagraphRun(paragraphInline(b))
+}
+
+function isBlankParagraphNode(n: unknown, depth: number): boolean {
+  if (depth >= MAX_DEPTH) return false
+  if (typeof n === 'string') return n.trim() === ''
+  if (typeof n === 'number') return false // renders its digits
+  if (Array.isArray(n)) return isBlankParagraphRun(n, depth + 1) // shallow-flattened shape
+  if (!isMap(n)) return true // null/bool render nothing
+  return str(n.type) === 'text' && asList(n.marks).length === 0 && textLeafValue(n).trim() === ''
+}
+
 /** Heading level law from blocks/core.ts heading: 1|2|3 as number or string,
  * anything else (absent, 0, 7, junk) → 2. */
 export function headingLevel(b: Record<string, unknown>): 1 | 2 | 3 {

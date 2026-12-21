@@ -5,7 +5,7 @@ defmodule BarkparkWeb.Studio.Caps do
 
   ## The `@caps` map
 
-  `derive/1` computes `%{read: bool, write: bool, admin: bool}` for the mounted
+  `derive/1` computes read, propose, write, publish and admin for the mounted
   desk scope, from TWO arms unioned:
 
     * **membership** — `Tenancy.Auth`'s own decision for each principal the
@@ -177,7 +177,7 @@ defmodule BarkparkWeb.Studio.Caps do
   # navbar's switcher (`Desk.ScopeSwitch`), the `scope-menu-*` / `scope-open`
   # pair's twins: they list the principal's own membership places and go to
   # one after the same reachability gate, and they write nothing.
-  @desk_comment_reads ~w(desk-comments-status desk-comments-focus)
+  @desk_comment_reads ~w(desk-comments-status desk-comments-focus desk-comment-delete-cancel)
   @safe_events ~w(
     select select-group select-desk select-pane expand-pane desk-leave-stay desk-leave-go studio-leave
     switch-workspace switch-project switch-dataset toggle-create
@@ -193,8 +193,8 @@ defmodule BarkparkWeb.Studio.Caps do
     bulk-unpublish-close desk-tasks-toggle vision-listen-start vision-listen-stop
     vision-saved-current vision-saved-search vision-saved-load vision-saved-loaded
     vision-saved-load-unavailable vision-saved-rename vision-saved-rename-cancel
-    show-history close-history close-delete close-discard
-    close-unpublish-guard close-confirm-modal object-dialog-close
+    show-history close-history cancel-restore-revision close-delete close-discard
+    close-publish-review close-unpublish-guard close-confirm-modal object-dialog-close
     open-secondary-picker close-secondary-picker secondary-search
     select-secondary close-secondary view-graph node-clicked
     sidebar-toggle-panel sidebar-toggle-section
@@ -236,7 +236,14 @@ defmodule BarkparkWeb.Studio.Caps do
   # `paper-save-master` publishes the new master on save (task-a6307f0d04cf513d).
   # The desk's Schedule publish (`Desk.SchedulePublish`): its dialog and the
   # schedule are publish-side, as Publish; cancelling one is a write.
-  @desk_comment_mutations ~w(desk-comment-post desk-comment-state)
+  # A comment's reply, edit, delete and reaction (`Desk.CommentActions`) are
+  # comment writes as a post is: the same seat and `readerWrites` questions,
+  # per comment, and the handler checks the author under the row lock.
+  # Its delete question (`desk-comment-delete-ask`) is gated as the delete it
+  # asks about; closing it (`desk-comment-delete-cancel`) writes nothing.
+  @desk_comment_mutations ~w(desk-comment-post desk-comment-state desk-comment-reply
+                             desk-comment-edit desk-comment-delete desk-comment-delete-ask
+                             desk-comment-react)
   @document_publish_events ~w(publish unpublish confirm-unpublish paper-publish paper-save-master
                              desk-schedule-open desk-schedule-publish discard-draft confirm-discard)
   @publish_events @document_publish_events ++ @desk_comment_mutations
@@ -255,7 +262,7 @@ defmodule BarkparkWeb.Studio.Caps do
   @write_events ~w(
     create-workspace create-project new-document save slug-generate autosave
     array_op
-    restore-revision save-profile
+    restore-revision ask-restore-revision confirm-restore-revision save-profile
     duplicate-doc toggle-doc-checkbox desk-doc-paste desk-undo
     paper-edit-block paper-block-autosave sidebar-slug-change
     paper-op paper-ops paper-history-step field-block-ops valueref-accept-baseline paper-add-block
@@ -374,7 +381,14 @@ defmodule BarkparkWeb.Studio.Caps do
   `test/barkpark_web/live/studio/caps_authorization_parity_test.exs` — not
   asserted in prose.
   """
-  @spec derive(Phoenix.LiveView.Socket.t()) :: %{read: boolean, write: boolean, admin: boolean}
+  @type capabilities :: %{
+          read: boolean,
+          propose: boolean,
+          write: boolean,
+          publish: boolean,
+          admin: boolean
+        }
+  @spec derive(Phoenix.LiveView.Socket.t()) :: capabilities()
   def derive(socket), do: derive_from_assigns(socket.assigns)
 
   @doc """
@@ -412,7 +426,7 @@ defmodule BarkparkWeb.Studio.Caps do
   fall through to the principal-LESS public-demo posture — is written up at
   `fresh_api_token/1` and asserted in `caps_principal_freshness_test.exs`.
   """
-  @spec derive_from_assigns(map()) :: %{read: boolean, write: boolean, admin: boolean}
+  @spec derive_from_assigns(map()) :: capabilities()
   def derive_from_assigns(assigns) when is_map(assigns) do
     assigns |> authorization_snapshot() |> elem(0)
   end
@@ -502,7 +516,9 @@ defmodule BarkparkWeb.Studio.Caps do
 
     caps = %{
       read: member.(:read) or granted.(:read),
+      propose: member.(:propose),
       write: member.(:write) or granted.(:write),
+      publish: member.(:publish),
       # NEVER unioned with `granted` — a grant confers working access, not
       # tenant control (see the module doc's seat-authority section).
       admin: member.(:admin)
@@ -935,7 +951,12 @@ defmodule BarkparkWeb.Studio.Caps do
   defp comment_state_mode({:reader, _, _, _}), do: :reader
 
   defp desk_comment_action("desk-comment-post", _params), do: :post
+  defp desk_comment_action("desk-comment-reply", _params), do: :post
   defp desk_comment_action("desk-comment-state", %{"id" => id}), do: {:state, id}
+  defp desk_comment_action("desk-comment-edit", %{"comment" => id}), do: {:edit, id}
+  defp desk_comment_action("desk-comment-delete", %{"id" => id}), do: {:delete, id}
+  defp desk_comment_action("desk-comment-delete-ask", %{"id" => id}), do: {:delete, id}
+  defp desk_comment_action("desk-comment-react", %{"id" => id}), do: {:react, id}
   defp desk_comment_action(_event, _params), do: nil
 
   defp published_delete_refused?(
@@ -963,6 +984,7 @@ defmodule BarkparkWeb.Studio.Caps do
     reader? = caps[:read] == true and has_principal?(assigns) and not restricted?(assigns)
 
     cond do
+      tasks_token?(assigns) -> :none
       not write? and not reader? -> :none
       publish_refused?(assigns) -> :draft_only
       write? -> :write
@@ -982,7 +1004,12 @@ defmodule BarkparkWeb.Studio.Caps do
     end
   end
 
-  @doc "Whether the Desk seat may post or change a thread's state."
+  @doc """
+  Whether the Desk seat may post, change a thread's state, edit a comment or
+  react to it. A read seat edits what `readerWrites` lets it patch (its own
+  comments, by the server's record) and deletes nothing, as the mutate API.
+  Who the author is, the handler asks (`Desk.CommentActions`).
+  """
   def desk_comment_allowed?(:write, _action), do: true
   def desk_comment_allowed?({:reader, policy, _, _}, :post), do: policy["create"] == true
 
@@ -998,7 +1025,24 @@ defmodule BarkparkWeb.Studio.Caps do
       )
   end
 
+  def desk_comment_allowed?({:reader, _policy, dataset, opts}, {:edit, id}) when is_binary(id),
+    do: reader_patch?(opts, id, ~w(message mentions editedAt), dataset)
+
+  def desk_comment_allowed?({:reader, _policy, dataset, opts}, {:react, id}) when is_binary(id),
+    do: reader_patch?(opts, id, ["reactions"], dataset)
+
   def desk_comment_allowed?(_access, _action), do: false
+
+  defp reader_patch?(opts, id, fields, dataset),
+    do:
+      ReaderWrites.studio_patch_allowed?(
+        opts[:caller_context],
+        FieldComments.type_name(),
+        id,
+        fields,
+        dataset,
+        opts
+      )
 
   defp deny_store_unavailable(event, socket)
        when event in ["bulk-publish", "bulk-unpublish"] do
@@ -1097,6 +1141,7 @@ defmodule BarkparkWeb.Studio.Caps do
   defp reader_write_allowed?(event, params, assigns, caps)
        when event in ~w(autosave save publish) and is_map(assigns) do
     with false <- assigns[:desk_seat_only?] == true,
+         false <- tasks_token?(assigns),
          false <- readonly_posture?(assigns),
          false <- restricted?(assigns),
          true <- has_principal?(assigns),
@@ -1369,6 +1414,11 @@ defmodule BarkparkWeb.Studio.Caps do
       not is_nil(Map.get(assigns, :caller_context)) or
       Map.get(assigns, :share_access) == :read
   end
+
+  # A `["read","tasks"]` builder token (gh-36514) makes no Studio write, the
+  # reader arm included. LiveAuth refuses it at mount; this is the second layer.
+  defp tasks_token?(assigns),
+    do: BarkparkWeb.Plugs.TasksScope.scoped?(Map.get(assigns, :api_token))
 
   # Does the socket carry an authenticated principal? A read-only such principal
   # must be write-denied (the hole this fix closes). A principal-LESS socket is

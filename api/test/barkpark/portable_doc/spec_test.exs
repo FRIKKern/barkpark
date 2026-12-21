@@ -24,8 +24,7 @@ defmodule Barkpark.PortableDoc.SpecTest do
   @unread %{
     {"card", "span"} =>
       {"render/section_layout.ex", "read off every grid cell, whatever its type"},
-    {"task-list", "config"} => {"slots.ex", "declared by Slots.query_decl/1; nothing reads it"},
-    {"tasks", "config"} => {"slots.ex", "the task-list shape; nothing reads it"}
+    {"task-list", "config"} => {"slots.ex", "declared by Slots.query_decl/1; nothing reads it"}
   }
 
   @undeclared %{
@@ -41,7 +40,7 @@ defmodule Barkpark.PortableDoc.SpecTest do
                     )
 
   setup_all do
-    schema = Spec.schema()
+    schema = Spec.schema(Fields.all(), Fields.aliases())
 
     strict =
       update_in(schema, ["definitions", "blocks"], fn blocks ->
@@ -63,9 +62,11 @@ defmodule Barkpark.PortableDoc.SpecTest do
   end
 
   describe "the generated file" do
-    test "the committed blocks.schema.json is what gen_spec writes" do
-      assert File.read!(Spec.path()) == Spec.json(),
-             "blocks.schema.json is stale — run `mix barkpark.portable_doc.gen_spec`"
+    test "every committed schema is what gen_spec writes" do
+      for {path, json} <- Spec.files() do
+        assert File.read!(path) == json,
+               "#{path} is stale — run `mix barkpark.portable_doc.gen_spec`"
+      end
     end
 
     @tag :tmp_dir
@@ -108,8 +109,8 @@ defmodule Barkpark.PortableDoc.SpecTest do
   end
 
   describe "the schema and the reader agree on the block types" do
-    test "every type the reader renders is in the schema, and no other", %{schema: schema} do
-      reader = MapSet.new(ComposeCensus.types(@compose_source))
+    test "every stored reader type has one canonical schema or alias", %{schema: schema} do
+      reader = MapSet.new(ComposeCensus.types(@compose_source) -- ["pre-gate-badge", "tasks"])
       spec = schema["definitions"]["blocks"] |> Map.keys() |> MapSet.new()
 
       assert MapSet.size(reader) > 30,
@@ -133,7 +134,7 @@ defmodule Barkpark.PortableDoc.SpecTest do
           {spelling, {block["x-alias-of"], block["x-set"] |> Map.keys() |> Enum.sort()}}
         end)
 
-      assert spec == reader
+      assert spec == Map.put(reader, "tasks", {"task-list", []})
     end
 
     test "an alias renders as its target with x-set applied over the stored fields", %{
@@ -177,6 +178,64 @@ defmodule Barkpark.PortableDoc.SpecTest do
                "h5" => {"heading", ["level"]},
                "title" => {"heading", []}
              }
+    end
+
+    test "the census reads a field an alias forces with Map.merge over the block" do
+      source = """
+      defmodule Fixture do
+        def compose_block(%{"type" => "list"} = b, style), do: {b, style}
+        def compose_block(%{"type" => t} = b, style) when t == "numbered",
+          do: compose_block(Map.merge(b, %{"type" => "list", "ordered" => true}), style)
+        def compose_block(%{"type" => t} = b, style) when t == "counted",
+          do: compose_block(b |> Map.put("type", "list") |> Map.merge(%{"start" => 2}), style)
+      end
+      """
+
+      assert ComposeCensus.aliases(source) == %{
+               "numbered" => {"list", ["ordered"]},
+               "counted" => {"list", ["start"]}
+             }
+    end
+
+    test "the census refuses an alias rewrite it cannot read as forced fields" do
+      # Map.put_new and a merge with the block last keep a stored value, so x-set
+      # ("a stored value is ignored") would be wrong; a non-literal key or map
+      # forces fields the census cannot name.
+      for rewrite <- [
+            ~s|Map.put_new("ordered", true)|,
+            ~s|then(&Map.merge(%{"ordered" => true}, &1))|,
+            ~s|Map.merge(extra)|,
+            ~s|Map.put(key, true)|
+          ] do
+        source = """
+        defmodule Fixture do
+          def compose_block(%{"type" => "list"} = b, style), do: {b, style}
+          def compose_block(%{"type" => t} = b, style) when t == "numbered" do
+            {extra, key} = {%{"start" => 2}, "ordered"}
+            compose_block(b |> Map.put("type", "list") |> #{rewrite}, style)
+          end
+        end
+        """
+
+        assert_raise ArgumentError, ~r/numbered.*Map\.(put_new|merge|put)/s, fn ->
+          ComposeCensus.aliases(source)
+        end
+      end
+    end
+
+    test "the field census follows a block rewritten by Map.merge as its new type" do
+      source = """
+      defmodule Fixture do
+        def compose_block(%{"type" => "list"} = b, _style), do: {b["items"], b["ordered"]}
+        def compose_block(%{"type" => "numbered"} = b, style),
+          do: compose_block(Map.merge(b, %{"type" => "list", "ordered" => true}), style)
+      end
+      """
+
+      reads = ComposeCensus.Reads.reads([source], ["list", "numbered"])
+
+      assert reads["list"] == ["items", "ordered"]
+      assert reads["numbered"] == ["items"]
     end
 
     test "each block carries its Tiers tier", %{schema: schema} do
@@ -420,12 +479,16 @@ defmodule Barkpark.PortableDoc.SpecTest do
   describe "validation" do
     test "every block in the pd-parity corpus validates", %{root: root} do
       for type <- GenPdParity.types() do
-        assert ExJsonSchema.Validator.validate(root, GenPdParity.input(type)) == :ok, type
+        result = ExJsonSchema.Validator.validate(root, GenPdParity.input(type))
+
+        if type == "pre-gate-badge",
+          do: assert(match?({:error, _}, result)),
+          else: assert(result == :ok, type)
       end
     end
 
     test "every field the pd-parity corpus uses is declared on its block", %{strict: strict} do
-      for type <- GenPdParity.types() do
+      for type <- GenPdParity.types() -- ["pre-gate-badge"] do
         assert ExJsonSchema.Validator.validate(strict, GenPdParity.input(type)) == :ok, type
       end
     end
@@ -453,6 +516,27 @@ defmodule Barkpark.PortableDoc.SpecTest do
         bad = %{"type" => type, field => hole.(%{"type" => "hologram"})}
         assert ExJsonSchema.Validator.validate(root, good) == :ok, at
         assert match?({:error, _}, ExJsonSchema.Validator.validate(root, bad)), at
+      end
+    end
+
+    # #33623: the reader draws every block a list item holds, in stored order, so
+    # list.items[].children stays any block, not only lists.
+    test "a list item's children take every block the reader draws", %{root: root} do
+      list = fn child ->
+        %{"type" => "list", "items" => [%{"text" => "a", "children" => [child]}]}
+      end
+
+      for child <- [
+            %{"type" => "paragraph", "text" => "held paragraph"},
+            %{"type" => "numbered_list", "items" => ["nested item"]}
+          ] do
+        assert ExJsonSchema.Validator.validate(root, list.(child)) == :ok, child["type"]
+        assert render(list.(child)) =~ ~r/held paragraph|nested item/, child["type"]
+      end
+
+      for child <- [%{"type" => "hologram"}, %{"text" => "no type"}, "a string"] do
+        assert match?({:error, _}, ExJsonSchema.Validator.validate(root, list.(child))),
+               inspect(child)
       end
     end
 
@@ -516,6 +600,56 @@ defmodule Barkpark.PortableDoc.SpecTest do
 
       nested = %{"type" => "section", "blocks" => [%{"type" => "heading", "level" => "two"}]}
       assert {:error, _} = ExJsonSchema.Validator.validate(root, nested)
+    end
+  end
+
+  describe "the mark vocabulary" do
+    test "definitions.marks names every mark, its kind and its other spellings", %{
+      schema: schema
+    } do
+      marks = schema["definitions"]["marks"]
+      assert is_map(marks), "the schema has no definitions.marks"
+
+      kind = fn wanted ->
+        for {name, %{"x-kind" => ^wanted} = m} <- marks, !m["x-alias-of"], do: name
+      end
+
+      assert Enum.sort(kind.("style")) ==
+               Enum.sort(~w(strong em underline strike code highlight sub sup))
+
+      assert Enum.sort(kind.("link-like")) == Enum.sort(~w(link wikilink blockref tag valueref))
+
+      aliases = for {name, %{"x-alias-of" => target}} <- marks, into: %{}, do: {name, target}
+
+      assert aliases == %{
+               "bold" => "strong",
+               "italic" => "em",
+               "s" => "strike",
+               "strikethrough" => "strike"
+             }
+
+      for {spelling, target} <- aliases,
+          do: assert(marks[spelling]["x-kind"] == marks[target]["x-kind"])
+    end
+
+    test "Spec.Marks is a leaf: it aliases no Render or other Spec module" do
+      {:defmodule, _, [_name, [do: body]]} =
+        Code.string_to_quoted!(File.read!(Path.join(@portable_doc, "spec/marks.ex")))
+
+      {_, named} =
+        Macro.prewalk(body, [], fn
+          {directive, _, _} = node, acc when directive in [:alias, :import, :require, :use] ->
+            {node, [directive | acc]}
+
+          {:__aliases__, _, [head | _] = parts} = node, acc
+          when head in [:Barkpark, :Render, :Spec] ->
+            {node, [Module.concat(parts) | acc]}
+
+          node, acc ->
+            {node, acc}
+        end)
+
+      assert named == []
     end
   end
 
@@ -593,7 +727,7 @@ defmodule Barkpark.PortableDoc.SpecTest do
       read = Map.get(reads, type, []) -- @unauthored
 
       unread =
-        for field <- Enum.sort(declared -- ["id", "locked", "role", "type"]),
+        for field <- Enum.sort(declared -- ["binding", "bleed", "id", "locked", "role", "type"]),
             field not in read,
             not Map.has_key?(@unread, {type, field}),
             do: "block #{type}: field #{field} in the schema but the reader does not read it"

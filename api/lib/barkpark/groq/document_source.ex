@@ -139,15 +139,25 @@ defmodule Barkpark.Groq.DocumentSource do
   """
   @spec run(tuple(), map(), keyword()) ::
           {{:ok, term()} | {:error, String.t()},
-           %{ids: MapSet.t(), types: MapSet.t(), id_types: %{String.t() => String.t()}}}
+           %{
+             ids: MapSet.t(),
+             types: MapSet.t(),
+             id_types: %{String.t() => String.t()},
+             untyped: boolean(),
+             volatile: boolean()
+           }}
   def run(tree, state, eval_opts) do
     Process.put(:groq_src_loaded, 0)
 
+    # `volatile`: the result read something a document announcement does not
+    # cover (media files, view counts), so `Barkpark.Groq.ResultCache` must
+    # not keep it.
     Process.put(:groq_src_touched, %{
       ids: MapSet.new(),
       types: MapSet.new(),
       id_types: %{},
-      untyped: false
+      untyped: false,
+      volatile: state.views
     })
 
     result = run_rounds(tree, state, eval_opts, 1)
@@ -462,6 +472,8 @@ defmodule Barkpark.Groq.DocumentSource do
   # stored document wins as it is.
   defp with_asset(state, id, doc) do
     if asset_target?(id, doc) do
+      touch_volatile()
+
       case Process.get({:groq_src_asset, id}) do
         nil ->
           if Process.get(:groq_src_mode) == :direct do
@@ -857,7 +869,6 @@ defmodule Barkpark.Groq.DocumentSource do
   defp scan_reduce(query, state, after_row, last, acc, step) do
     rows = query |> after_row.(last) |> select_rendered() |> Repo.all(@planned_per_call)
     docs = render(rows, state)
-    Enum.each(docs, &touch_type(&1["_type"]))
 
     case step.(docs, acc) do
       {:halt, acc} -> acc
@@ -1158,16 +1169,11 @@ defmodule Barkpark.Groq.DocumentSource do
     count_loaded!(state, length(docs))
     Enum.each(docs, &cache_doc/1)
 
-    # A read by id depends on those documents; any other read depends on every
-    # document of the types it scanned, so it is tagged by type.
-    if Enum.all?(keys, fn {_types, ids, _eq, _any, _checks} -> ids != nil end),
+    Enum.each(keys, fn {types, ids, _, _, _} -> touch_scope(types, ids) end)
+
+    if Enum.all?(keys, fn {_, ids, _, _, _} -> ids != nil end),
       do: Enum.each(docs, &touch/1),
       else: Enum.each(docs, &touch_type(&1["_type"]))
-
-    if types, do: Enum.each(types, &touch_type/1)
-
-    if is_nil(types) and Enum.any?(keys, fn {_types, ids, _eq, _any, _checks} -> ids == nil end),
-      do: touch_untyped()
 
     Enum.each(keys, &Process.put({:groq_src_key, &1}, docs))
   end
@@ -1776,6 +1782,8 @@ defmodule Barkpark.Groq.DocumentSource do
   defp load_ids(_state, []), do: :ok
 
   defp load_ids(state, ids) do
+    touch_scope(nil, ids)
+
     lookup_ids =
       case state.perspective do
         :drafts -> Enum.flat_map(ids, fn id -> [id, DraftId.draft_id(id)] end)
@@ -1928,6 +1936,7 @@ defmodule Barkpark.Groq.DocumentSource do
     else
       stored = MapSet.new(docs, & &1["_id"])
       touch_type("mediaAsset")
+      touch_volatile()
 
       state
       |> virtual_asset_list(wanted)
@@ -1987,13 +1996,23 @@ defmodule Barkpark.Groq.DocumentSource do
     Process.put(:groq_src_touched, %{touched | types: MapSet.put(touched.types, type)})
   end
 
-  # A read's dependency: its types, or, for a scan with neither types nor ids
-  # (`*[slug.current == $s]`), every document of the dataset — a match can
-  # appear in any type, so its tags carry `bp:ds:<dataset>:_all`
-  # (task-d6566cbed9b7c33c). A read by id is tagged by its documents.
-  defp touch_scope(types, _ids) when is_list(types), do: Enum.each(types, &touch_type/1)
+  # An id constraint bounds the read even with a type or field predicate.
+  # Record misses too, so a later creation or change can enter the result.
+  defp touch_scope(_, ids) when is_list(ids) do
+    touched = Process.get(:groq_src_touched)
+    published = MapSet.new(ids, &DraftId.published_id/1)
+    Process.put(:groq_src_touched, %{touched | ids: MapSet.union(touched.ids, published)})
+  end
+
   defp touch_scope(nil, nil), do: touch_untyped()
-  defp touch_scope(nil, _ids), do: :ok
+  defp touch_scope(types, nil), do: Enum.each(types, &touch_type/1)
+
+  defp touch_volatile do
+    case Process.get(:groq_src_touched) do
+      %{} = touched -> Process.put(:groq_src_touched, Map.put(touched, :volatile, true))
+      _ -> :ok
+    end
+  end
 
   defp touch_untyped do
     Process.put(:groq_src_touched, %{Process.get(:groq_src_touched) | untyped: true})

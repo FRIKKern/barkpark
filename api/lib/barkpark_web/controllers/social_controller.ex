@@ -102,6 +102,20 @@ defmodule BarkparkWeb.SocialController do
                 |> json(%{ok: true, token: token, user: %{id: user.id, email: user.email}})
             end
 
+          {:error, :email_not_accepted} ->
+            Sso.record_login_failure("social:#{name}", nil, :email_not_accepted)
+            Logger.warning("[Social] #{name}: callback rejected: email_not_accepted")
+
+            SignInFailure.respond(conn, %{
+              status: 422,
+              code: "validation_failed",
+              message: "the provider's email address cannot be used for an account",
+              details: %{reason: "email_not_accepted"},
+              page_message:
+                "The email address from the provider cannot be used for a Barkpark account.",
+              start_path: start_path(name)
+            })
+
           {:error, reason} ->
             # Failed exchange lands on the audit trail (era-w8).
             Sso.record_login_failure("social:#{name}", nil, reason)

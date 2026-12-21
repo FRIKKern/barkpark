@@ -51,7 +51,10 @@ defmodule Barkpark.Content.TagRegistryTest do
   defp mutate(conn, mutations) do
     conn
     |> authed()
-    |> post("/v1/data/mutate/#{@dataset}", Jason.encode!(%{"mutations" => mutations}))
+    |> BarkparkWeb.PublishReviewTestHelpers.reviewed_post(
+      "/v1/data/mutate/#{@dataset}",
+      Jason.encode!(%{"mutations" => mutations})
+    )
   end
 
   # Register a tag the canonical way: publish a type:tag doc whose _id is the

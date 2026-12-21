@@ -45,6 +45,9 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
 
   @page 100
 
+  @impl true
+  def mount(socket), do: {:ok, BarkparkWeb.Studio.ComponentReadMemo.attach(socket)}
+
   # The page says this pane's data changed under it (someone saved): read
   # again, keeping what is on screen until the new read lands. A read still
   # out is let land (a storm of saves would otherwise restart it for ever,
@@ -1042,7 +1045,7 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
     query = pane[:query] && Map.put(pane.query, :viewer, viewer)
     rows = query && Rows.read(type, query, dataset, scope, node)
 
-    case rows || Content.resolve_schema(type, dataset, scope) do
+    case rows || ViewerClamp.list_schema(type, dataset, scope, viewer) do
       %{entries: entries} ->
         note =
           cond do

@@ -295,7 +295,7 @@ func stepUpInit(u *instanceUp) error {
 	}
 	body := instanceEnvFile(st.Path, secrets, instanceInitValues{
 		target: st.Path, host: st.envHost(), studioOrigin: st.StudioOrigin, ownerEmail: st.Owner,
-		operatorEmails: st.Owner, breakglassEmail: st.Breakglass,
+		breakglassEmail: st.Breakglass,
 	})
 	if st.Breakglass == "" {
 		// No placeholder reaches the server. The last step says how to add it.

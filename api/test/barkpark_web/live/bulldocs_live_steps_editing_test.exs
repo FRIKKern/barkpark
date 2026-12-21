@@ -56,7 +56,10 @@ defmodule BarkparkWeb.BulldocsLiveStepsEditingTest do
              )
 
     raw = "steps-writer-#{suffix}"
-    {:ok, _} = Auth.create_token(raw, "Steps writer", "production", ["read", "write"], ws.id)
+
+    {:ok, _} =
+      Auth.create_token(raw, "Steps writer", "production", ["read", "write", "publish"], ws.id)
+
     conn = Plug.Test.init_test_session(conn, %{"api_token" => raw})
     path = "/w/#{ws.slug}/p/#{project.slug}/papers/#{slug}"
     {:ok, view, _} = live(conn, path)

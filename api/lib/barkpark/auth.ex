@@ -5,11 +5,7 @@ defmodule Barkpark.Auth do
   alias Barkpark.Accounts.User
   alias Barkpark.Audit
   alias Barkpark.Repo
-  alias Barkpark.Auth.ApiToken
-  alias Barkpark.Auth.LoginTicket
-  alias Barkpark.Auth.SeatTokens
-  alias Barkpark.Auth.TokenExpiry
-  alias Barkpark.Auth.TokenSession
+  alias Barkpark.Auth.{ApiToken, LoginTicket, SeatTokens, SelfMinted, TokenExpiry, TokenSession}
   alias Barkpark.Sharing
   alias Barkpark.Tenancy
   alias Barkpark.Tenancy.Auth, as: TenancyAuth
@@ -57,12 +53,12 @@ defmodule Barkpark.Auth do
     # further edits. Revocation-style (WHERE, not post-filter) so a ticket key is
     # indistinguishable from a missing token. `Tickets.Keys.verify/1`
     # (kind == "ticket") is the ONLY resolver that accepts one.
-    SeatTokens.live_api_tokens(now)
-    |> where([t], t.token_hash == ^hash)
-    |> Repo.one()
-    |> case do
-      nil -> {:error, :unauthorized}
-      token -> {:ok, token}
+    token = SeatTokens.live_api_tokens(now) |> Repo.get_by(token_hash: hash)
+
+    case {raw_token, token} do
+      {_, nil} -> {:error, :unauthorized}
+      {"bpcs_" <> _, %ApiToken{token_class: nil}} -> {:error, :unauthorized}
+      _ -> {:ok, token}
     end
   end
 
@@ -998,7 +994,7 @@ defmodule Barkpark.Auth do
                if(forced_cloud? and not force?, do: {:error, :cloud_held_credential}, else: :ok),
              {:ok, expires_at} <- successor_expiry(old, expires_in_days, now),
              raw = mint_raw(old),
-             {:ok, successor} <- insert_successor(old, raw, forced_cloud?, expires_at),
+             {:ok, successor} <- insert_successor(old, raw, forced_cloud?, expires_at, actor),
              :ok <- copy_seats(seats, successor.id),
              retire_at = retire_at(old, now, grace),
              {:ok, old} <-
@@ -1044,6 +1040,7 @@ defmodule Barkpark.Auth do
     |> TokenExpiry.resolve(DateTime.add(now, days * 86_400, :second), now: now)
   end
 
+  defp rotatable(%ApiToken{token_class: "b3_propose"}, _now), do: {:error, :forbidden}
   defp rotatable(%ApiToken{kind: "api", revoked_at: nil, expires_at: nil}, _now), do: :ok
 
   defp rotatable(%ApiToken{kind: "api", revoked_at: nil, expires_at: %DateTime{} = exp}, now) do
@@ -1067,7 +1064,7 @@ defmodule Barkpark.Auth do
   defp owner_may_rotate(_old, _actor), do: {:error, :owner_only}
 
   defp within_ceiling(%ApiToken{} = old, seats, %ApiToken{} = actor) do
-    perms_ok? = Enum.all?(old.permissions || [], &(&1 in (actor.permissions || [])))
+    perms_ok? = Enum.all?(old.permissions || [], &Barkpark.Auth.MintCap.holds?(actor, &1))
 
     workspaces =
       [old.workspace_id | Enum.map(seats, & &1.workspace_id)]
@@ -1133,10 +1130,10 @@ defmodule Barkpark.Auth do
 
   # A forced rotation of the Cloud-held credential gives the successor a label
   # that no longer claims Cloud holds it — Cloud keeps the OLD secret.
-  defp insert_successor(%ApiToken{} = old, raw, forced_cloud?, expires_at) do
+  defp insert_successor(%ApiToken{} = old, raw, forced_cloud?, expires_at, actor) do
     label = if forced_cloud?, do: @cloud_admin_label <> " (rotated)", else: old.label
 
-    %ApiToken{dataset_id: old.dataset_id}
+    %ApiToken{dataset_id: old.dataset_id, self_minted: SelfMinted.successor?(old, actor)}
     |> ApiToken.changeset(%{
       token_hash: ApiToken.hash_token(raw),
       label: label,
@@ -1600,6 +1597,7 @@ defmodule Barkpark.Auth do
     * `:id` — the row id to use instead of a generated one. The seed admin
       token takes it from `BARKPARK_SEED_ADMIN_TOKEN_ID`, so the operator can
       list the id in `BARKPARK_OPERATOR_TOKEN_IDS` before the first boot.
+    * `:owner_user_id`, `:minted_by_user_id` — see `Barkpark.Auth.SelfMinted`.
   """
   def create_token(raw_token, label, dataset, permissions, workspace_id \\ nil, opts \\ []) do
     ws_id = workspace_id
@@ -1628,7 +1626,7 @@ defmodule Barkpark.Auth do
         owner_user_id: Keyword.get(opts, :owner_user_id)
       }
 
-      base = %ApiToken{id: Keyword.get(opts, :id)}
+      base = %ApiToken{SelfMinted.base(opts) | id: Keyword.get(opts, :id)}
 
       insert = fn ->
         if is_nil(ws_id) do
@@ -1700,9 +1698,10 @@ defmodule Barkpark.Auth do
 
   # ── Admin-to-admin mint (task-7d4d405e0ee4bcbf) ─────────────────────────────
 
-  # The permissions an admin may hand on. `ops`, `chat` and the share/public
-  # shapes have their own mints and are not delegated here.
-  @delegable_permissions ~w(read write admin)
+  # The permissions an admin may hand on (`tasks`: gh-36514; `publish`:
+  # gh-36046). `ops`, `chat` and the share/public shapes have their own mints
+  # and are not delegated here.
+  @delegable_permissions ~w(read write publish admin tasks)
 
   @doc false
   def delegable_permissions, do: @delegable_permissions
@@ -1821,7 +1820,7 @@ defmodule Barkpark.Auth do
   end
 
   defp within_actor(perms, %ApiToken{} = actor) do
-    case Enum.reject(perms, &has_permission?(actor, &1)) do
+    case Enum.reject(perms, &Barkpark.Auth.MintCap.holds?(actor, &1)) do
       [] -> :ok
       missing -> {:error, {:escalation, missing}}
     end
@@ -2100,13 +2099,14 @@ defmodule Barkpark.Auth do
   # working untouched — no migration, no revoke, no backfill.
   @pat_admin_roles ~w(owner admin)
   @pat_allowed_member_permissions ~w(read)
-  @pat_allowed_elevated_permissions ~w(read write)
+  # `publish` (gh-36046): an owner/admin seat publishes, so its PAT may too.
+  @pat_allowed_elevated_permissions ~w(read write publish)
 
   @doc """
   Mint a self-service Personal Access Token, ROLE-GATED on the minting admin's
   workspace role. The `:role` opt is the minter's workspace role (the Studio
   pane passes the current admin's role); a `member` may mint only `["read"]`,
-  an `owner`/`admin` may mint up to `["read", "write"]` — never `"admin"`. A
+  an `owner`/`admin` may mint up to `["read", "write", "publish"]` — never `"admin"`. A
   request to mint above the role returns `{:error, :forbidden}` (the server is
   the authority — never trust a client-supplied permission set).
 
@@ -2126,7 +2126,7 @@ defmodule Barkpark.Auth do
   (default `"production"`), `:created_by`, `:ttl` (seconds; `nil` = never;
   default 30 days; over 365 days is refused, never clamped), `:owner_user_id` (bind the token to a
   USER identity — set ONLY by the session-gated self-mint, hard-bound to the
-  authenticated caller; never a client-supplied value).
+  authenticated caller; never a client-supplied value), `:minted_by_user_id` (`SelfMinted`).
 
   `:expires_at` (task-9d2cdfae246cc486) — a caller-REQUESTED expiry
   (`TokenExpiry.request()`: `nil` | a `DateTime.t()`), taking precedence over
@@ -2169,7 +2169,8 @@ defmodule Barkpark.Auth do
         name: name,
         label: name,
         dataset: Keyword.get(opts, :dataset, "production"),
-        permissions: permissions,
+        # A workspace-admin seat token keeps the exact set its DB check pins.
+        permissions: SeatTokens.permissions(seat_scope, permissions),
         workspace_id: ws_id,
         seat_scope: seat_scope,
         created_by: Keyword.get(opts, :created_by),
@@ -2182,9 +2183,9 @@ defmodule Barkpark.Auth do
 
       result =
         if is_nil(ws_id) do
-          insert_api_token(%ApiToken{}, token_attrs)
+          insert_api_token(SelfMinted.base(opts), token_attrs)
         else
-          insert_token_with_membership(%ApiToken{}, token_attrs, ws_id, permissions)
+          insert_token_with_membership(SelfMinted.base(opts), token_attrs, ws_id, permissions)
         end
 
       with {:ok, token} <- result, do: {:ok, {raw, token}}
@@ -2248,7 +2249,7 @@ defmodule Barkpark.Auth do
   def max_pat_permissions_for_role(_role), do: @pat_allowed_member_permissions
 
   # Gate the requested permission set against the minter's workspace role. The
-  # elevated set tops out at `write`, so an explicitly-requested `["admin"]` is
+  # elevated set tops out at `publish` (never `admin`), so an explicitly-requested `["admin"]` is
   # `{:error, :forbidden}` at EVERY role — this is the same allowed set
   # `max_pat_permissions_for_role/1` publishes, never a second opinion.
   defp authorize_pat_permissions(role, permissions) do
@@ -2433,28 +2434,16 @@ defmodule Barkpark.Auth do
   # backstop.
   @claude_session_default_ttl 4 * 3600
   @claude_session_max_ttl 24 * 3600
-  # Curated REAL permissions — the task/doc/search verbs the loopback needs
-  # ride the ordinary `read`/`write` tiers; `chat` lets the loopback reach
-  # `/v1/chat` (herd-s4). The mint is workspace-bound (below), so
-  # `RequireChatAccess` resolves it to `{:workspace, ws}` — fail-closed tenant
-  # inheritance by construction, never instance-global. NEVER `share-edit-*`
-  # (opaque share perms), NEVER `admin`, NEVER caller-supplied.
-  @claude_session_permissions ~w(read write chat)
+  @claude_session_permissions ~w(read propose chat)
   @claude_session_token_prefix "bpcs_"
 
   @doc """
   Mint the SHORT-LIVED ApiToken a Studio Claude-chat session injects into its
   loopback `bp mcp serve` subprocess (charter D63, scc-w12-mcp-loopback).
 
-  Modeled on `create_share_token/5`'s insert block: `kind` stays `"api"` (so
-  `verify_token/1` accepts it — an `Access.mint/2` grant token is PROVEN
-  rejected there), permissions are the curated
-  `#{inspect(@claude_session_permissions)}` (never `admin`, never
-  `share-edit-*`, never caller-supplied — `opts` deliberately has no
-  `:permissions` key), the label names the session (`claude-session <sid>`),
-  and the row is workspace-scoped with a plain `Repo.insert` — NO membership
-  row, mirroring the share token's deliberately inert posture on
-  membership-gated routes.
+  The server fixes the class to `b3_propose` and permissions to read, propose
+  and chat. Omitting `:project_id` selects the workspace's default project.
+  A missing default or an explicit nil returns `{:error, :project_required}`.
 
   AUTHORIZED UP FRONT: `minter` — the chat admin's `%ApiToken{}` / `%User{}`
   principal — must pass `Tenancy.Auth.authorize/3` for `:write` on the target
@@ -2470,7 +2459,7 @@ defmodule Barkpark.Auth do
   ATTRIBUTION FAILS CLOSED: `:workspace_id`, else the minter token's own
   workspace binding, else `{:error, :no_workspace}` — there is NO fall-through
   to the seeded Default workspace. `:dataset` defaults to `"production"`.
-  `opts`: `:ttl`, `:workspace_id`, `:dataset`. Returns
+  `opts`: `:ttl`, `:workspace_id`, `:project_id`, `:dataset`. Returns
   `{:ok, {raw_token, %ApiToken{}}}` — the raw token is written ONLY into the
   session's temp mcp-config env block, never logged, never recoverable.
   """
@@ -2485,12 +2474,14 @@ defmodule Barkpark.Auth do
 
     with ws_id when is_binary(ws_id) <- ws_id || {:error, :no_workspace},
          :ok <- TenancyAuth.authorize(minter, ws_id, :write),
-         {:ok, {dataset, dataset_bound}} <-
+         {:ok, project_id} <- Barkpark.Auth.ProposalSession.project(ws_id, opts),
+         {:ok, {dataset, _}} <-
            inherit_dataset_binding(
              minter,
              Keyword.get(opts, :dataset, "production"),
-             if(Keyword.has_key?(opts, :dataset), do: true)
-           ) do
+             Keyword.has_key?(opts, :dataset)
+           ),
+         true <- (is_binary(dataset) and dataset != "") || {:error, :dataset_binding} do
       raw =
         @claude_session_token_prefix <>
           Base.url_encode64(:crypto.strong_rand_bytes(32), padding: false)
@@ -2501,15 +2492,18 @@ defmodule Barkpark.Auth do
         token_hash: ApiToken.hash_token(raw),
         label: "claude-session #{session_id}",
         dataset: dataset,
-        dataset_bound: dataset_bound,
-        # NON-OVERRIDABLE curated permissions — a caller can never inject
-        # "admin" (or anything else) here.
+        dataset_bound: true,
         permissions: @claude_session_permissions,
         workspace_id: ws_id,
         expires_at: DateTime.add(now, clamp_claude_session_ttl(opts[:ttl]))
       }
 
-      with {:ok, token} <- insert_api_token(%ApiToken{}, attrs), do: {:ok, {raw, token}}
+      base = %ApiToken{token_class: "b3_propose", project_id: project_id}
+
+      with {:ok, token} <-
+             insert_token_with_membership(base, attrs, ws_id, @claude_session_permissions) do
+        {:ok, {raw, token}}
+      end
     else
       {:error, reason} -> {:error, reason}
     end

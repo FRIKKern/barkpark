@@ -11,6 +11,11 @@ defmodule BarkparkWeb.BulldocsBpmlPushRevFenceTest do
   one that only a push wrote. The field-batch rows give the Paper schema a
   block-editor field, `aside`; the shipped Bulldocs schema has none.
   """
+  # The BPML push this file drives over the sync route; see RULE 5 in
+  # scripts/elixir-impacted-tests.sh.
+  # @impacted-by lib/barkpark/portable_doc/bpml/
+  # @impacted-by lib/barkpark/content/papers/bpml_view.ex
+  # @impacted-by lib/barkpark/content/papers/push_revision.ex
   use BarkparkWeb.ConnCase, async: false
 
   import Ecto.Query
@@ -40,13 +45,15 @@ defmodule BarkparkWeb.BulldocsBpmlPushRevFenceTest do
   defp bpml_push!(slug, from, to) do
     resp = get(scoped_conn(), "/papers/#{slug}/source", %{"format" => "bpml"})
     [rev] = get_resp_header(resp, "x-paper-rev")
+    [view] = get_resp_header(resp, "x-bpml-view")
 
     scoped_conn()
     |> put_req_header("authorization", "Bearer #{@token}")
     |> put_req_header("content-type", "application/json")
     |> post("#{@ingest_path}/#{slug}/sync", %{
       "bpml" => String.replace(response(resp, 200), from, to),
-      "baseRev" => rev
+      "baseRev" => rev,
+      "bpmlView" => view
     })
     |> json_response(200)
   end

@@ -2,7 +2,7 @@
  * basePath-aware URL builder for CLIENT-side fetches.
  *
  * This site is MULTI-route and served under a sub-path (`/sites/<slug>/`), so
- * `next.config.mjs` bakes a `basePath` (charter D6). Next auto-prefixes
+ * `next.config.mjs` bakes a `basePath`. Next auto-prefixes
  * `<Link>`, `router.push`, `usePathname`, next/image and its own RSC requests —
  * but NOT hand-written `fetch("/api/…")` calls, which would escape to the domain
  * root and 404 under the sub-path. Every client fetch to a same-origin route

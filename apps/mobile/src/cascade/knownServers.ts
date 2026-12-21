@@ -43,6 +43,9 @@ export interface StoredConfig {
   cloudToken?: string
   cloudTeam?: string
   knownServers?: ServerEntry[]
+  /** True when the active `token` came from pairing with a code in Studio
+   * (src/pairing), not from Cloud or a paste. A flag, never a credential. */
+  paired?: boolean
 }
 
 export const MAX_KNOWN_SERVERS = 20

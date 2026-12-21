@@ -15,7 +15,7 @@ const TYPES = [
 ];
 
 const blocks = TYPES.map((type) => {
-  const path = join("../../priv/portable_doc/goldens/blocks", `${type}.golden.json`);
+  const path = join("../../test/support/fixtures/pd-parity", `${type}.golden.json`);
   return { ...JSON.parse(readFileSync(new URL(path, import.meta.url), "utf8")).input, id: type };
 });
 

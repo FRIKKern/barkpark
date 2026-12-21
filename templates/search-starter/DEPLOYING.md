@@ -33,7 +33,7 @@ curl -fsSL https://raw.githubusercontent.com/FRIKKern/barkpark/main/scripts/inst
 bp login --device      # device flow; --device-start / --device-poll for headless agents
 ```
 
-`install-cli.sh` installs `bp` 1.15.0 (fix #2797). You need a Barkpark instance
+`install-cli.sh` installs the latest `bp` release. You need a Barkpark instance
 id (`bp cloud status` lists your fleet) and admin on it to seed the corpus.
 This line used to print a "barkpark ls" subcommand that `runCloud` has never
 dispatched.

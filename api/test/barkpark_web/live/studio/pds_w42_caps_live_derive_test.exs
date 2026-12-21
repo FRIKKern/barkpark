@@ -114,7 +114,7 @@ defmodule BarkparkWeb.Studio.PdsW42CapsLiveDeriveTest do
 
   defp stop_all_sessions do
     for {_, pid, _, _} <-
-          DynamicSupervisor.which_children(Barkpark.Plugins.Sheets.SessionSupervisor),
+          Barkpark.SheetsSessionTestHelpers.session_children(),
         is_pid(pid) do
       try do
         GenServer.stop(pid, :normal, 5_000)
@@ -304,6 +304,8 @@ defmodule BarkparkWeb.Studio.PdsW42CapsLiveDeriveTest do
       assert lie_shape(view, ws, sheet) == {false, true, @orig}
     end
 
+    # Plugins-off: the Sheets session runtime (Sheets.register_late_workers/1).
+    @tag :requires_plugins
     test "NO OVER-DENY: the same principal, not revoked, still writes", %{
       conn: conn,
       default_ws: ws,
@@ -397,6 +399,8 @@ defmodule BarkparkWeb.Studio.PdsW42CapsLiveDeriveTest do
       assert Shared.sheet_write_capable?(ctx) == true
     end
 
+    # Plugins-off: the Sheets session runtime (Sheets.register_late_workers/1).
+    @tag :requires_plugins
     test "a grantee whose WRITE grant admits this sheet still writes through the component", %{
       conn: conn
     } do
@@ -504,6 +508,8 @@ defmodule BarkparkWeb.Studio.PdsW42CapsLiveDeriveTest do
       assert lie_shape(view, ws, sheet) == {false, true, @orig}
     end
 
+    # Plugins-off: the Sheets session runtime (Sheets.register_late_workers/1).
+    @tag :requires_plugins
     test "NO OVER-DENY: the same token, NOT downgraded, still writes both routes", %{
       conn: conn,
       default_ws: ws,

@@ -33,6 +33,9 @@ defmodule Barkpark.Plugins.Sheets.SessionRingCrashTest do
   """
   use Barkpark.DataCase, async: false
 
+  # Plugins-off: the Sheets session runtime (Sheets.register_late_workers/1).
+  @moduletag :requires_plugins
+
   import ExUnit.CaptureLog
 
   alias Barkpark.Content
@@ -187,7 +190,7 @@ defmodule Barkpark.Plugins.Sheets.SessionRingCrashTest do
 
   defp stop_all_sessions do
     for {_, pid, _, _} <-
-          DynamicSupervisor.which_children(Barkpark.Plugins.Sheets.SessionSupervisor),
+          Barkpark.SheetsSessionTestHelpers.session_children(),
         is_pid(pid) do
       try do
         GenServer.stop(pid, :normal, 5_000)

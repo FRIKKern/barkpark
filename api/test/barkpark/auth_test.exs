@@ -261,7 +261,7 @@ defmodule Barkpark.AuthTest do
       # ["read", "write", "admin"]. `"admin"` is the flat, instance-wide
       # permission `BarkparkWeb.Plugs.RequireAdmin` reads workspace-blind, so
       # deriving it from a workspace role handed any workspace owner the whole
-      # instance. @pat_allowed_elevated_permissions now tops out at `write`,
+      # instance. @pat_allowed_elevated_permissions now tops out below `admin`,
       # and this is the SAME allowed set `max_pat_permissions_for_role/1`
       # publishes — an explicit request is refused, not silently trimmed.
       assert {:error, :forbidden} =
@@ -272,8 +272,9 @@ defmodule Barkpark.AuthTest do
       assert {:error, :forbidden} =
                Auth.create_personal_access_token("root-admin-only", ["admin"], role: "owner")
 
-      assert Auth.max_pat_permissions_for_role("owner") == ["read", "write"]
-      assert Auth.max_pat_permissions_for_role("admin") == ["read", "write"]
+      # `publish` joined the ceiling with gh-36046: an owner/admin seat publishes.
+      assert Auth.max_pat_permissions_for_role("owner") == ["read", "write", "publish"]
+      assert Auth.max_pat_permissions_for_role("admin") == ["read", "write", "publish"]
     end
 
     test "an empty permission set is rejected" do

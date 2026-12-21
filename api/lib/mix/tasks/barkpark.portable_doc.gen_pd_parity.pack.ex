@@ -1,24 +1,29 @@
 defmodule Mix.Tasks.Barkpark.PortableDoc.GenPdParity.Pack do
   @moduledoc """
-  The PortableDoc **golden pack**: one directory holding everything a renderer or
+  The PortableDoc **golden pack**: the fixtures a renderer or
   editor outside Barkpark proves itself against, written by
   `MIX_ENV=test mix barkpark.portable_doc.gen_pd_parity` into
   `api/priv/portable_doc/goldens/`:
 
-      stamp.json                       render version, CSS, gettext and input hashes, file hashes
-      blocks/<type>.golden.json        the 80 per-type goldens (GenPdParity.build/1)
+      stamp.json                       render version, CSS, portable_doc gettext and input hashes, file hashes
+      blocks/<type>.golden.json        the public per-type goldens (GenPdParity.build/1)
       locales/<locale>.locale-golden.json   one per known locale (GenPdParity.build_locale/1)
       pages/<theme>-<locale>.html      a full /papers reader page holding every in-scope type
       fragments.json                   type → the reader HTML the canvas paints into its fleet hole
-      email.html                       the :email golden (GenGoldenEmail.render/0)
+      email.html                       core email examples and the public block gallery
       css/paper-surface.css            the served (comment-stripped) surface stylesheet
       css/code-tokens.css              the served code-token rules
-      ops/<verb>.json                  before + op + after for each of the 9 edit verbs
+      css/place.css                    responsive placement rules for article sections
+      ops/<verb>.json                  before + op + after for each of the 14 edit verbs
+      place/<scene>.json               the 10 place-section goldens, verbatim
       nested-list-carriers.json        the nested-list carrier fixture, verbatim
       from-markdown/<name>.json        the shared Markdown-import cases, {"markdown", "blocks"} each
       limit-docs.json, limits/         the shared render limits (GenPdParity.Limits)
       canvas-forbidden-classes.json    reader literals the canvas JS must never write
       i18n/paper-canvas.<locale>.json  StudioLocale.component_strings(:paper_canvas)
+
+  The app packs and the render-only pre-gate badge live in a separate
+  `priv/portable_doc_app_packs/goldens/` tree with their own stamp.
 
   `build/0` is pure over the repo, so `golden_pack_test.exs` regenerates it in
   memory and compares bytes, `stamp.json` included. The stamp names only what
@@ -32,26 +37,34 @@ defmodule Mix.Tasks.Barkpark.PortableDoc.GenPdParity.Pack do
   alias Barkpark.PortableDoc.Patch
   alias Barkpark.PortableDoc.Render
   alias Barkpark.PortableDoc.Render.Stylesheet
+  alias Barkpark.PortableDoc.Spec.Packs
   alias BarkparkWeb.StudioLocale
   alias Mix.Tasks.Barkpark.PortableDoc.GenGoldenEmail
   alias Mix.Tasks.Barkpark.PortableDoc.GenPdParity
   alias Mix.Tasks.Barkpark.PortableDoc.GenPdParity.Limits
 
   @api Path.expand("../../..", __DIR__)
-  @dir Path.join(@api, "priv/portable_doc/goldens")
   @surface Path.join(@api, "assets/paper-surface")
   @carriers Path.join(@api, "test/support/fixtures/nested-list-carriers.json")
   @from_markdown Path.join(@api, "test/support/fixtures/from-markdown.json")
+  @gettext Path.join(@api, "priv/gettext")
+  @gettext_domain "portable_doc"
+  @place "test/fixtures/portable_doc/place"
+  @place_scenes ~w(01-hero 02-text-image 03-cards 04-actions 05-plate 06-pinned 07-derived
+                   08-relations 09-focal 10-nested)
 
-  @inputs Enum.sort([
-            "lib/mix/tasks/barkpark.portable_doc.gen_golden_email.ex",
-            "lib/mix/tasks/barkpark.portable_doc.gen_pd_parity.ex",
-            "lib/mix/tasks/barkpark.portable_doc.gen_pd_parity.limits.ex",
-            "lib/mix/tasks/barkpark.portable_doc.gen_pd_parity.pack.ex",
-            "test/support/fixtures/from-markdown.json",
-            "test/support/fixtures/nested-list-carriers.json",
-            "test/support/fixtures/portable-doc-limits.json"
-          ])
+  @inputs Enum.sort(
+            [
+              "lib/barkpark/portable_doc/spec/packs.ex",
+              "lib/mix/tasks/barkpark.portable_doc.gen_golden_email.ex",
+              "lib/mix/tasks/barkpark.portable_doc.gen_pd_parity.ex",
+              "lib/mix/tasks/barkpark.portable_doc.gen_pd_parity.limits.ex",
+              "lib/mix/tasks/barkpark.portable_doc.gen_pd_parity.pack.ex",
+              "test/support/fixtures/from-markdown.json",
+              "test/support/fixtures/nested-list-carriers.json",
+              "test/support/fixtures/portable-doc-limits.json"
+            ] ++ Enum.map(@place_scenes, &"#{@place}/#{&1}.json")
+          )
 
   @themes ~w(light dark)
   @nonce "parity-nonce"
@@ -69,10 +82,25 @@ defmodule Mix.Tasks.Barkpark.PortableDoc.GenPdParity.Pack do
   def locales, do: Enum.sort(Barkpark.Tenancy.known_locales())
 
   @doc "The pack directory."
-  def dir, do: @dir
+  def dir(scope \\ :public)
+  def dir(:public), do: Path.join(@api, "priv/portable_doc/goldens")
+  def dir(:app), do: Path.join(@api, "priv/portable_doc_app_packs/goldens")
 
-  @doc "The 9 edit verbs: the six Patch ops and the three editor intents lowered to `patch-block`."
+  def types(:public) do
+    public_groups() |> List.flatten() |> Enum.sort()
+  end
+
+  def types(:app), do: GenPdParity.types() -- types(:public)
+
+  @doc """
+  The 14 edit verbs: the six block-list Patch ops, the three editor intents
+  lowered to `patch-block`, and the five seam 2 verbs (`place`, `relate`,
+  `unrelate`, `pin-frame`, `turn-into`).
+  """
   def verbs, do: Enum.map(op_cases(), fn {verb, _before, _op} -> verb end)
+
+  @doc "The 10 place-section scenes, each a `place/<scene>.json` golden."
+  def place_scenes, do: @place_scenes
 
   @doc "The reader literals the canvas JS must never write (canvas_reader_parity_gate_test.exs §3)."
   def canvas_forbidden, do: Enum.sort(@canvas_forbidden)
@@ -84,24 +112,28 @@ defmodule Mix.Tasks.Barkpark.PortableDoc.GenPdParity.Pack do
   end
 
   @doc "Every pack file as `%{relative path => bytes}`, `stamp.json` included."
-  def build do
-    files = files()
+  def build(scope \\ :public) do
+    files = files(scope)
     Map.put(files, "stamp.json", json(stamp(files)))
   end
 
-  @doc "Replace the pack directory's contents with `build/0`."
+  @doc "Replace both generated trees, including removal of stale cases."
   def write! do
     start_endpoint()
-    files = build()
-    File.rm_rf!(@dir)
 
-    for {path, bytes} <- files do
-      target = Path.join(@dir, path)
-      File.mkdir_p!(Path.dirname(target))
-      File.write!(target, bytes)
+    for scope <- [:public, :app] do
+      files = build(scope)
+      root = dir(scope)
+      File.rm_rf!(root)
+
+      for {path, bytes} <- files do
+        target = Path.join(root, path)
+        File.mkdir_p!(Path.dirname(target))
+        File.write!(target, bytes)
+      end
+
+      Mix.shell().info("gen_pd_parity: #{map_size(files)} file(s) in #{root}")
     end
-
-    Mix.shell().info("gen_pd_parity: golden pack — #{map_size(files)} file(s) in #{@dir}")
   end
 
   # The reader layout reads the endpoint's URL config; a test run has it started.
@@ -115,76 +147,113 @@ defmodule Mix.Tasks.Barkpark.PortableDoc.GenPdParity.Pack do
   end
 
   @doc """
-  The files whose bytes, beyond the render source, the Stylesheet and the gettext
-  catalogues, decide the pack: the generators holding the corpus and the op
+  The files whose bytes, beyond the render source, the Stylesheet and the
+  `portable_doc` gettext catalogues, decide the pack: the generators holding the corpus and the op
   fixtures, and the carrier fixture. Relative to `api/`, in hash order.
   """
   def inputs, do: @inputs
 
-  @doc "The stamp for a set of pack files (stamp.json excluded)."
-  def stamp(files) do
+  @doc """
+  The stamp for a set of pack files (stamp.json excluded). `gettext_root` is
+  the catalogue tree `gettext_sha256/1` reads; tests point it at a copy.
+  """
+  def stamp(files, gettext_root \\ @gettext) do
     %{
       "render_version" => Render.body_html_render_version(),
       "stylesheet_sha256" => sha256(Stylesheet.css()),
-      "gettext_sha256" => gettext_sha256(),
+      "gettext_sha256" => gettext_sha256(gettext_root),
       "inputs" => @inputs,
       "inputs_sha256" => inputs_sha256(),
       "files" => Map.new(files, fn {path, bytes} -> {path, sha256(bytes)} end)
     }
   end
 
-  defp files do
+  defp files(scope) do
+    types = types(scope)
+    limits = Limits.fixture_for(types)
+
     Map.new(
       Enum.concat([
-        Enum.map(
-          GenPdParity.types(),
-          &{"blocks/#{GenPdParity.filename(&1)}", json(GenPdParity.build(&1))}
-        ),
-        Enum.map(
-          locales(),
-          &{"locales/#{GenPdParity.locale_filename(&1)}", json(GenPdParity.build_locale(&1))}
-        ),
+        Enum.map(types, &{"blocks/#{GenPdParity.filename(&1)}", json(GenPdParity.build(&1))}),
+        Enum.map(locales(), fn locale ->
+          {"locales/#{GenPdParity.locale_filename(locale)}",
+           json(GenPdParity.build_locale(locale, types))}
+        end),
         for(
           locale <- locales(),
           theme <- @themes,
-          do: {"pages/#{theme}-#{locale}.html", page(theme, locale)}
+          do: {"pages/#{theme}-#{locale}.html", page(theme, locale, types)}
         ),
-        Enum.map(locales(), &{"i18n/paper-canvas.#{&1}.json", canvas_strings(&1)}),
-        Enum.map(op_cases(), fn {verb, before, op} ->
-          {"ops/#{verb}.json", json(op_fixture(before, op))}
-        end),
-        Enum.map(from_markdown_cases(), fn {name, fixture} ->
-          {"from-markdown/#{name}.json", json(fixture)}
-        end),
-        Enum.map([Limits.value_depth() | Limits.goldens()], fn {path, golden} ->
-          {path, Jason.encode!(ordered(golden)) <> "\n"}
-        end),
-        [
-          {"fragments.json", json(fragments())},
-          {"email.html", GenGoldenEmail.render()},
-          {"css/paper-surface.css", served_css("paper-surface.css")},
-          {"css/code-tokens.css", served_css("code-tokens.css")},
-          {"nested-list-carriers.json", File.read!(@carriers)},
-          {"limit-docs.json", File.read!(Limits.fixture())},
-          {"canvas-forbidden-classes.json", json(canvas_forbidden())}
-        ]
+        Enum.map(Limits.goldens(limits), &limit_file/1),
+        [{"fragments.json", json(fragments(types))}, {"limit-docs.json", json(limits)}],
+        from_markdown_cases(scope),
+        shared_files(scope)
       ])
     )
   end
 
+  defp limit_file({path, golden}), do: {path, Jason.encode!(ordered(golden)) <> "\n"}
+
+  defp public_groups do
+    optional = for name <- Enum.sort(Packs.public_names()), do: elem(Packs.fetch!(name), 1)
+    [Packs.core() | optional]
+  end
+
+  defp public_email do
+    groups =
+      for types <- public_groups() do
+        nodes = Enum.map(types, &Render.compose_block(GenPdParity.input(&1)))
+        %{"kind" => "PdBox", "children" => nodes}
+      end
+
+    GenGoldenEmail.render_public(groups)
+  end
+
+  # The original email walks every internal node kind, including resolved embeds.
+  defp shared_files(:app), do: [{"email.html", GenGoldenEmail.render()}]
+
+  defp shared_files(:public) do
+    Enum.concat([
+      Enum.map(locales(), &{"i18n/paper-canvas.#{&1}.json", canvas_strings(&1)}),
+      Enum.map(op_cases(), fn {verb, before, op} ->
+        {"ops/#{verb}.json", json(op_fixture(before, op))}
+      end),
+      Enum.map(@place_scenes, &{"place/#{&1}.json", File.read!(place_path(&1))}),
+      [
+        limit_file(Limits.value_depth()),
+        {"email.html", public_email()},
+        {"css/paper-surface.css", served_css("paper-surface.css")},
+        {"css/code-tokens.css", served_css("code-tokens.css")},
+        {"css/place.css", served_css("place.css")},
+        {"nested-list-carriers.json", File.read!(@carriers)},
+        {"canvas-forbidden-classes.json", json(canvas_forbidden())}
+      ]
+    ])
+  end
+
+  defp place_path(scene), do: Path.join([@api, @place, scene <> ".json"])
+
+  defp place_doc(scene), do: scene |> place_path() |> File.read!() |> Jason.decode!()
+
   # The Markdown-import cases `FromMarkdown` and `@portable-doc/text` both pass
   # (from_markdown_fixtures_test.exs), one file per case.
-  defp from_markdown_cases, do: @from_markdown |> File.read!() |> Jason.decode!()
+  defp from_markdown_cases(scope) do
+    # This negative case contains an embed inside the rejected fence's source.
+    cases = @from_markdown |> File.read!() |> Jason.decode!()
+    {app, public} = Map.split(cases, ["fence-nested-embed"])
+    selected = if scope == :app, do: app, else: public
+    for {name, fixture} <- selected, do: {"from-markdown/#{name}.json", json(fixture)}
+  end
 
   # The /papers reader page the view-edit parity matrix measures
   # (paper-editor/src/__view_edit_parity_matrix.mjs): the Bulldocs layout, every
   # in-scope type wrapped in its block id, a pinned nonce and CSRF token, the
   # theme on <html>, and <html lang> from the locale the page renders in. The
   # endpoint origin (PORT-dependent) is pinned to @origin.
-  defp page(theme, locale) do
+  defp page(theme, locale, types) do
     Gettext.with_locale(BarkparkWeb.Gettext, StudioLocale.gettext_locale(locale), fn ->
       body =
-        Enum.map_join(GenPdParity.types(), fn type ->
+        Enum.map_join(types, fn type ->
           html = Render.render_block(GenPdParity.input(type), %{style: :article, locale: locale})
           ~s(<div id="#{type}" data-block-id="#{type}">) <> html <> "</div>"
         end)
@@ -225,8 +294,8 @@ defmodule Mix.Tasks.Barkpark.PortableDoc.GenPdParity.Pack do
 
   # What the canvas paints into each fleet hole: the reader HTML, or for a
   # figure its child's (the matrix's `fragments`).
-  defp fragments do
-    Map.new(GenPdParity.types(), fn type ->
+  defp fragments(types) do
+    Map.new(types, fn type ->
       block =
         case GenPdParity.input(type) do
           %{"type" => "figure", "child" => child} -> child
@@ -268,14 +337,25 @@ defmodule Mix.Tasks.Barkpark.PortableDoc.GenPdParity.Pack do
       |> Jason.encode!()
       |> Jason.decode!()
 
-  defp gettext_sha256 do
-    root = Path.join(@api, "priv/gettext")
-
+  @doc """
+  One hash over the `portable_doc` gettext domain: every
+  `<locale>/LC_MESSAGES/portable_doc.po` under `root`, name and bytes, in name
+  order. The reader's own words (`Render.Chrome`) are the only messages in that
+  domain, so a Studio string in `default` or `errors` leaves the stamp, and with
+  it the six conformance reports, untouched (#36632). Words the pack renders
+  from other domains (the Bulldocs page, the paper-canvas strings) already move
+  a file hash under `files`.
+  """
+  def gettext_sha256(root \\ @gettext) do
     root
-    |> Path.join("**/*.po")
+    |> Path.join("*/LC_MESSAGES/#{@gettext_domain}.po")
     |> Path.wildcard()
     |> Enum.map(&Path.relative_to(&1, root))
     |> Enum.sort()
+    |> case do
+      [] -> raise "gettext_sha256: no #{@gettext_domain}.po under #{root}"
+      names -> names
+    end
     |> Enum.reduce(:crypto.hash_init(:sha256), fn name, acc ->
       :crypto.hash_update(acc, name <> "\0" <> File.read!(Path.join(root, name)))
     end)
@@ -534,6 +614,59 @@ defmodule Mix.Tasks.Barkpark.PortableDoc.GenPdParity.Pack do
          "id" => "pr-table",
          "shape" => table_shape(),
          "action" => "add-row"
+       }}
+    ] ++ seam2_cases()
+  end
+
+  # The five seam 2 verbs, each on a place golden. `place` on a derived frame
+  # writes the derived boxes first, so the frame comes out pinned (seam 2 rule
+  # 1); `pin-frame` with a null pin unpins and drops the places (rule 2).
+  defp seam2_cases do
+    [
+      {"place", place_doc("07-derived"),
+       %{
+         "op" => "place",
+         "section" => "derived",
+         "frame" => "compact",
+         "id" => "kiln-copy",
+         "area" => [2, 1, 4, 5],
+         "z" => 1,
+         "derived" => %{
+           "kiln-heading" => %{"area" => [1, 1, 2, 5], "z" => 0},
+           "kiln-copy" => %{"area" => [2, 1, 3, 5], "z" => 0}
+         },
+         "ifRev" => "7"
+       }},
+      {"relate", place_doc("08-relations"),
+       %{
+         "op" => "relate",
+         "section" => "relations",
+         "relation" => %{
+           "rel" => "align",
+           "edge" => "bottom",
+           "blocks" => ["pebble-light", "pebble-dark"]
+         },
+         "at" => 1,
+         "ifRev" => "7"
+       }},
+      {"unrelate", place_doc("08-relations"),
+       %{"op" => "unrelate", "section" => "relations", "index" => 0, "ifRev" => "7"}},
+      {"pin-frame", place_doc("06-pinned"),
+       %{
+         "op" => "pin-frame",
+         "section" => "pinned",
+         "frame" => "compact",
+         "pin" => nil,
+         "ifRev" => "7"
+       }},
+      {"turn-into", place_doc("08-relations"),
+       %{
+         "op" => "turn-into",
+         "id" => "pebble-title",
+         "type" => "paragraph",
+         "map" => %{"text" => "text"},
+         "drops" => ["level"],
+         "ifRev" => "7"
        }}
     ]
   end

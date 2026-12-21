@@ -1,11 +1,11 @@
 
 Config.HTTPS: HTTPS Not Enabled,config/prod.exs:0,2B5C077
-Config.CSRF: Missing CSRF Protections,lib/barkpark_web/router.ex:1070,4844D71
-Config.CSRF: Missing CSRF Protections,lib/barkpark_web/router.ex:596,355397C
-Config.CSRF: Missing CSRF Protections,lib/barkpark_web/router.ex:1000,1AB1435
+Config.CSRF: Missing CSRF Protections,lib/barkpark_web/router.ex:1071,11D0DC
+Config.CSRF: Missing CSRF Protections,lib/barkpark_web/router.ex:597,5721CD3
+Config.CSRF: Missing CSRF Protections,lib/barkpark_web/router.ex:1001,E37476
 XSS.Raw: XSS,lib/barkpark_web/layouts/quiz.html.heex:21,47A091E
 Config.CSRF: Missing CSRF Protections,lib/barkpark_web/router.ex:226,2980A2
 Config.CSRF: Missing CSRF Protections,lib/barkpark_web/router.ex:559,544EB03
-Config.CSRF: Missing CSRF Protections,lib/barkpark_web/router.ex:926,42A6769
+Config.CSRF: Missing CSRF Protections,lib/barkpark_web/router.ex:927,2AEDCF9
 Config.CSRF: Missing CSRF Protections,lib/barkpark_web/router.ex:510,5B6D67C
 XSS.Raw: XSS,lib/barkpark_web/layouts/bulldocs.html.heex:95,ADA708

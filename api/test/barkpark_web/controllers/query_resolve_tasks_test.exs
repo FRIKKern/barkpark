@@ -38,15 +38,20 @@ defmodule BarkparkWeb.QueryResolveTasksTest do
     # reading as authed. The flat `/v1/data` read pipeline now refuses a
     # presented-but-unverifiable bearer with 401 (task-46872cadcfc50c5f), which
     # surfaced the decoration. Minting it makes the file test what it says.
+    # It is this test's own token, not the shared "barkpark-dev-token": the
+    # schema writes above come first, and an async file that mints the shared
+    # one first and writes second would deadlock with this one (40P01).
+    token = "query-resolve-tasks-#{System.unique_integer([:positive])}"
+
     {:ok, _} =
       Barkpark.Auth.create_token(
-        "barkpark-dev-token",
+        token,
         "dev",
         @dataset,
         ["read", "write", "admin"]
       )
 
-    %{conn: put_req_header(conn, "authorization", "Bearer barkpark-dev-token"), scope: scope}
+    %{conn: put_req_header(conn, "authorization", "Bearer " <> token), scope: scope}
   end
 
   # PUBLISHED, because `?resolve=tasks` now resolves in the caller's own

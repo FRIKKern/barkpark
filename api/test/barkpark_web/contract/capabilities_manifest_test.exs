@@ -1510,6 +1510,14 @@ defmodule BarkparkWeb.Contract.CapabilitiesManifestTest do
       chat.approve chat.archive chat.unarchive
     )
 
+    # The NAMED exemptions from "non-GET means writes == true": a POST with no
+    # side effect that says so. `bp` keys the request body on the HTTP method,
+    # not on `writes` (internal/manifest/body.go, task-50676048afc6a313), so a
+    # read-only POST no longer has to claim it writes to get its body sent.
+    # bulldocs.render validates + renders a doc and stores nothing. Adding an id
+    # here is a decision: the test below holds every entry to non-GET + false.
+    @pds_d302_read_only_posts ~w(bulldocs.render)
+
     # WIDENED IN PLACE (was `source == "core"`). The core filter was correct
     # when the 16 mislabelled commands were all core, but it left the PLUGIN
     # half of the manifest guarded by nothing: plugin commands never touch the
@@ -1557,6 +1565,7 @@ defmodule BarkparkWeb.Contract.CapabilitiesManifestTest do
       liars =
         capabilities(conn)["commands"]
         |> Enum.filter(&(&1["http"]["method"] != "GET"))
+        |> Enum.reject(&(&1["id"] in @pds_d302_read_only_posts))
         |> Enum.reject(&(&1["writes"] == true))
         |> Enum.map(&{&1["id"], &1["source"], &1["http"]["method"], &1["writes"]})
         |> Enum.sort()
@@ -1670,6 +1679,7 @@ defmodule BarkparkWeb.Contract.CapabilitiesManifestTest do
       liars =
         plugin_commands(conn)
         |> Enum.filter(&(&1["http"]["method"] != "GET"))
+        |> Enum.reject(&(&1["id"] in @pds_d302_read_only_posts))
         |> Enum.reject(&(&1["writes"] == true))
         |> Enum.map(&{&1["id"], &1["source"], &1["http"]["method"], &1["writes"]})
         |> Enum.sort()
@@ -1682,6 +1692,22 @@ defmodule BarkparkWeb.Contract.CapabilitiesManifestTest do
 
                  #{inspect(liars, pretty: true)}
              """
+    end
+
+    # Non-vacuity for the exemption list (Z8): each named id must be served, be a
+    # non-GET and say writes == false. A stale or mistyped id reds here instead
+    # of quietly widening the reject above.
+    @tag :requires_plugins
+    test "every PDS-D302 named exemption is a served non-GET declaring writes == false",
+         %{conn: conn} do
+      for id <- @pds_d302_read_only_posts do
+        cmd = Enum.find(capabilities(conn)["commands"], &(&1["id"] == id))
+        assert cmd != nil, "#{id} is named as a PDS-D302 exemption but is not served"
+        refute cmd["http"]["method"] == "GET", "#{id} is a GET; it needs no exemption"
+
+        assert cmd["writes"] == false,
+               "#{id} is exempted yet declares writes == #{inspect(cmd["writes"])}"
+      end
     end
 
     test "every plugin-contributed GET command carries writes == false", %{conn: conn} do

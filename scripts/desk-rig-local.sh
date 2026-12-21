@@ -103,6 +103,9 @@ if [[ ${1:-} == --stop ]]; then stop_rig; exit 0; fi
 KEEP=0
 if [[ ${1:-} == --keep ]]; then KEEP=1; shift; fi
 [[ $# -gt 0 ]] || die "name the specs, e.g. journeys/<name>.spec.ts or journeys/<name>.spec.ts:<line> (see the header of $0)"
+# The specs drive a browser: refuse on a no-browser machine before Phoenix starts.
+node -e 'import(process.argv[1]).then((m) => m.assertBrowserAllowed()).catch((e) => { console.error(e.message); process.exit(1); })' \
+  "$ROOT/tooling/chrome/no-browser.mjs" || exit 1
 
 # ── 1. Refuse what another run holds ────────────────────────────────────────
 for p in "$PORT" "$DESK_PORT"; do

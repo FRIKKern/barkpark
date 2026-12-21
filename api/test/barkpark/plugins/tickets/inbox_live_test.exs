@@ -194,8 +194,25 @@ defmodule Barkpark.Plugins.Tickets.InboxLiveTest do
       assert html =~ ~s(name="action" value="answer")
       assert html =~ ~s(name="action" value="close")
       assert html =~ ~s(name="ticket_id")
-      assert html =~ ~s(data-confirm=)
-      assert html =~ ~s(phx-click="close_ticket")
+      # Close asks on the server first (no page loads phoenix_html.js, so a
+      # data-confirm never asked): the button sends `ask_close`, and the
+      # `close_ticket` confirm is not drawn until the ask is pending.
+      assert html =~ ~s(phx-click="ask_close")
+      refute html =~ ~s(phx-click="close_ticket")
+      refute html =~ ~s(data-test-id="close-confirm")
+
+      asked =
+        render_component(&InboxLive.thread_detail/1, %{
+          thread: thread,
+          now: @now,
+          confirm_close: "t1"
+        })
+
+      assert asked =~ "Close this ticket without answering?"
+      assert asked =~ ~s(data-test-id="close-confirm")
+      assert asked =~ ~s(phx-click="close_ticket")
+      assert asked =~ ~s(phx-click="ask_cancel")
+      refute asked =~ ~s(data-test-id="close-btn")
 
       # timestamps are humanized (exact instant rides the title attribute)
       assert html =~ "2h ago"

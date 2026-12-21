@@ -107,7 +107,31 @@ defmodule BarkparkWeb.Studio.ReadOnlySeatWriteGateTest do
   defp fire(view, "autosave"),
     do: BarkparkWeb.EditorPost.change(view, %{"doc" => %{"title" => "After"}})
 
+  # A confirm counts only from its open dialog (#26387): open it first.
+  defp fire(view, "confirm-delete"), do: fire_from(view, "delete-doc", "confirm-delete")
+  defp fire(view, "confirm-unpublish"), do: fire_from(view, "unpublish", "confirm-unpublish")
+  defp fire(view, "publish"), do: BarkparkWeb.PublishReviewTestHelpers.publish(view)
   defp fire(view, event), do: BarkparkWeb.EditorPost.press(view, event)
+
+  defp fire_from(view, opener, confirm) do
+    BarkparkWeb.EditorPost.press(view, opener)
+    BarkparkWeb.EditorPost.press(view, confirm)
+  end
+
+  # The Studio asks before an unpublish only when another document refers to
+  # this one; without a referrer its Unpublish writes at once and the confirm
+  # is never reached. Seed one, so the confirm is what writes.
+  defp referred!(id) do
+    referrer = new_doc!(true)
+
+    {:ok, _} =
+      Content.add_edge(referrer, id, "references", dataset: @dataset, plugin_source: nil)
+
+    id
+  end
+
+  defp target!("confirm-unpublish", published?), do: published? |> new_doc!() |> referred!()
+  defp target!(_event, published?), do: new_doc!(published?)
 
   # Every write event, fired by a read-only custom role (refused, nothing
   # changes) and by a `member` (the change lands). The member half is what
@@ -125,21 +149,30 @@ defmodule BarkparkWeb.Studio.ReadOnlySeatWriteGateTest do
   for {event, published?} <- @cases do
     test "read-only custom role: #{event} is refused and writes nothing",
          %{conn: conn, ws_id: ws_id, reader_role: role} do
-      id = new_doc!(unquote(published?))
+      id = target!(unquote(event), unquote(published?))
       before = snapshot(id)
       {:ok, view, _} = open(user_conn(conn, ws_id, role), id)
 
-      fire(view, unquote(event))
+      if unquote(event) == "publish",
+        do: BarkparkWeb.EditorPost.press(view, "publish"),
+        else: fire(view, unquote(event))
 
       assert snapshot(id) == before
     end
 
     test "member (control): #{event} writes", %{conn: conn, ws_id: ws_id} do
-      id = new_doc!(unquote(published?))
+      id = target!(unquote(event), unquote(published?))
       before = snapshot(id)
       {:ok, view, _} = open(user_conn(conn, ws_id, "member"), id)
 
-      fire(view, unquote(event))
+      if unquote(event) == "confirm-unpublish" do
+        html = BarkparkWeb.EditorPost.press(view, "unpublish")
+        assert html =~ ~s(data-test-id="unpublish-guard-modal")
+        assert snapshot(id) == before, "the dialog alone must not unpublish"
+        BarkparkWeb.EditorPost.press(view, "confirm-unpublish")
+      else
+        fire(view, unquote(event))
+      end
 
       refute snapshot(id) == before
     end

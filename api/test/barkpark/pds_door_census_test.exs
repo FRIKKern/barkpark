@@ -272,14 +272,14 @@ defmodule Barkpark.PdsDoorCensusTest do
              "makes the denominator underivable by a reader (PDS-D650).\n#{out}"
 
     # SAID ON PURPOSE, and TWO slices landed a harness here. main already carried
-    # scripts/pds-window-sentinel_test.sh (PDS-D717's retirement of D193 leg (ii));
-    # this slice adds scripts/pds-published-artifact-door_test.sh. Both are real
+    # scripts/pds-window-sentinel.test.sh (PDS-D717's retirement of D193 leg (ii));
+    # this slice adds scripts/pds-published-artifact-door.test.sh. Both are real
     # harnesses by the derived *_test.sh rule and both ride a required gate, so
     # both belong in the WITH-HARNESSES denominator rather than being excluded to
     # keep an older number. The count below is RE-DERIVED by running the census on
     # the merged tree — never by adding this slice's delta to main's figure.
     # WITH-HARNESSES denominator rather than being excluded to keep this 3.
-    # A THIRD slice lands one: scripts/pds-pull-proof_test.sh, the offline harness
+    # A THIRD slice lands one: scripts/pds-pull-proof.test.sh, the offline harness
     # for full_meta_ok (PDS-D261). It is a harness by the same derived *_test.sh
     # rule and it rides a required gate through api/test/barkpark/pds_pull_proof_test.exs,
     # so it belongs in the WITH-HARNESSES denominator. Excluding it to keep the 5
@@ -405,8 +405,8 @@ defmodule Barkpark.PdsDoorCensusTest do
              "harnesses. The count above would still read 13 if a DIFFERENT harness had " <>
              "replaced it, so the count alone does not pin which files it counted.\n#{out}"
 
-    assert out =~ "pds-pull-proof_test.sh",
-           "the census stopped naming pds-pull-proof_test.sh among its derived harnesses. " <>
+    assert out =~ "pds-pull-proof.test.sh",
+           "the census stopped naming pds-pull-proof.test.sh among its derived harnesses. " <>
              "The count above would still read 6 if a DIFFERENT harness had replaced it, so " <>
              "the count alone does not pin which files it counted.\n#{out}"
   end
@@ -474,7 +474,7 @@ defmodule Barkpark.PdsDoorCensusTest do
     # with itself just as well after a door is lost.
     #
     # Where main stands, plus what this slice wires. main reached 5 with
-    # pds-window-sentinel_test.sh; this slice adds BOTH the published-artifact
+    # pds-window-sentinel.test.sh; this slice adds BOTH the published-artifact
     # door and its selftest, each attribute-bound and executed by
     # api/test/barkpark/pds_published_artifact_door_test.exs. RAISE this number
     # when a slice wires another door; a slice that has to LOWER it is removing a

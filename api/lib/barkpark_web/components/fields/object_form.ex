@@ -144,7 +144,12 @@ defmodule BarkparkWeb.Components.Fields.ObjectForm do
             <h3 id="bp-object-dialog-title"><%= @dialog.title %></h3>
             <button type="button" class="btn btn-ghost btn-sm" phx-click="object-dialog-close" aria-label={gettext("Close")}>×</button>
           </div>
-          <form id={"bp-object-dialog-form-" <> @dialog.key} phx-change="object-dialog-change" phx-submit="object-dialog-save">
+          <form
+            id={"bp-object-dialog-form-" <> @dialog.key}
+            phx-change="object-dialog-change"
+            phx-submit="object-dialog-save"
+            phx-value-_bp_doc={Map.get(@dialog, :doc) || ""}
+          >
             <div class="modal-body bp-object-dialog-body">
               <.object_form
                 member={@dialog.member}
@@ -163,6 +168,7 @@ defmodule BarkparkWeb.Components.Fields.ObjectForm do
                 type="button"
                 class="btn btn-ghost"
                 phx-click="object-dialog-remove"
+                phx-value-_bp_doc={Map.get(@dialog, :doc) || ""}
                 data-object-dialog-remove
               ><%= gettext("Remove") %></button>
               <button type="button" class="btn btn-ghost" phx-click="object-dialog-close"><%= gettext("Cancel") %></button>

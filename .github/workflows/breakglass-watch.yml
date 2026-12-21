@@ -33,9 +33,19 @@ on:
     # Every 30 minutes. GitHub queues cron under load, so treat this as "within
     # ~30-45 minutes", never "at :00 and :30".
     - cron: "*/30 * * * *"
+  # THE RESCUE ARM. scripts/cron-overdue-probe.sh dispatches this watch on main
+  # whenever its newest run is older than 3 x 30 = 90 minutes, and the probe
+  # itself runs on every push to main. That is the fallback check_fallbacks
+  # demands of a `critical` row, in place of a push arm of this file's own.
   workflow_dispatch:
-  push:
-    branches: [main]
+  # THERE MUST BE NO push: TRIGGER (gh-36552, 2026-12-11). The glass is a LEVEL
+  # in branch protection, not a property of any commit, so a push run read the
+  # same endpoint the schedule reads and painted the pushed sha with a verdict
+  # about protection. It cost one run on 50 of the last 50 main pushes. The
+  # cadence it bought survives through the probe's rescue above, and a red
+  # reaches a human through the `File the open glass to a human` step below,
+  # not through main-red-owner (whose population is push-armed workflows).
+  # scripts/breakglass.test.sh section 6 reds if a push arm comes back.
   pull_request:
     # Deliberately narrow: this trigger exists ONLY so the harness below is not
     # orphaned (D26). Being paths-filtered also keeps every name in this file
@@ -53,6 +63,9 @@ on:
 
 permissions:
   contents: read
+  # The scream's reader: `File the open glass to a human` files one deduped
+  # issue through scripts/file-ci-failure-issue.sh. This is the only write.
+  issues: write
   # THERE IS DELIBERATELY NO `administration: read` HERE, and the omission is
   # load-bearing (wave 4 review). `administration` is NOT one of the scopes the
   # workflow `permissions:` key accepts for GITHUB_TOKEN — GitHub rejects the
@@ -85,7 +98,8 @@ permissions:
 
 concurrency:
   group: breakglass-watch-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}
-  # NEVER a literal `true`: on push-to-main that self-cancels the watch dark.
+  # NEVER a literal `true`: on main (schedule, dispatch) that self-cancels the
+  # watch dark.
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
@@ -121,6 +135,35 @@ jobs:
             3) echo "::error::CONFIGURATION FAULT — this run's credential cannot read branch protection (401/403). Provision or rotate BREAKGLASS_TOKEN. The live authority is dead until then and this run fails every 30 minutes."; exit 1 ;;
             *) echo "::error::breakglass-watch.sh exited $rc, which is not a verdict it defines"; exit 1 ;;
           esac
+
+      # THE READER OF THE SCREAM (gh-36552). With no push arm this workflow is
+      # outside main-red-predicate.sh's population, so main-red-owner.yml no
+      # longer turns its red into an issue. This step does it directly. One
+      # issue per key; a glass left open appends, then escalates once.
+      - name: File the open glass to a human
+        if: failure() && github.event_name != 'pull_request'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          CI_FAILURE_KEY: breakglass-watch
+          CI_FAILURE_DETAIL: |
+            **The break-glass watch failed on main.**
+
+            Exit 1 from `scripts/breakglass-watch.sh` means main's branch
+            protection is broken open (BREAK-GLASS OPEN). Close it with
+            `bash scripts/breakglass.sh --close --reason "..." --task <id>`
+            from a checkout cut from origin/main, as
+            docs/ops/break-glass-log.md says.
+
+            Exit 3 means the credential cannot read branch protection (401/403):
+            provision or rotate `BREAKGLASS_TOKEN`. The watch is blind until then.
+
+            A failed `breakglass.test.sh` step means the watch's own harness
+            can no longer show the glass open; the watch result is not
+            trustworthy until it is green again.
+
+            This issue is idempotent per key (`breakglass-watch`). CLOSE IT
+            once a run is green.
+        run: bash scripts/file-ci-failure-issue.sh
 
   breakglass-harness:
     name: Break-glass harness

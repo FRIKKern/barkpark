@@ -113,7 +113,7 @@ defmodule BarkparkWeb.Studio.DeskEditorLifecycleTest do
       view = open(ctx)
       view |> form("#editor-form") |> render_change(%{"doc" => %{"title" => "Life to publish"}})
 
-      BarkparkWeb.EditorPost.press_on(
+      BarkparkWeb.PublishReviewTestHelpers.publish_on(
         view,
         element(view, ~s([data-pane-editing] .pane-header button[aria-label="Publish"]))
       )

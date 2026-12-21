@@ -32,7 +32,7 @@
 // pane previously pinned `theme: 'dark'` and registered no listener at all, so
 // the Astro edition's graph stayed an always-dark island on a light page while
 // the byte-identical renderer flipped correctly in the Next edition — the same
-// "born correct, charter D11" defect graph-view.tsx already retired.
+// theme defect graph-view.tsx already fixed.
 //
 // THE CAPTION says what this pane is actually serving. It had none at all: no
 // document count, no note that the server had capped the corpus, and no way to
@@ -130,9 +130,9 @@ function loadRendererScript(base: string): Promise<void> {
 function corpusOf(corpus: BakedCorpus): CorpusProvenance {
   const nodes = corpus.nodes ?? []
   const docCount = nodes.reduce((n, node) => (node.phantom ? n : n + 1), 0)
-  // Re-apply the D67 gate on the CLIENT as well as at bake: a reason emitted
-  // without truncated:true is an upstream shape drift, and honouring it here
-  // would let the pane announce a cut the server never made.
+  // Re-apply the truncation gate on the CLIENT as well as at bake: a reason
+  // emitted without truncated:true is an upstream shape drift, and honouring it
+  // here would let the pane announce a cut the server never made.
   const { truncated, truncationReason } = readTruncation(corpus)
   return {
     nodeCount: nodes.length,

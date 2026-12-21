@@ -146,17 +146,22 @@ defmodule BarkparkWeb.ElevatedTokenMintTest do
       # The membership row the hand-written SQL had to add after the fact.
       assert seats(body["id"]) == [{ctx.ws.id, "admin"}]
 
-      # Admin on a workspace-scoped route: register a task schema.
+      # Admin on a workspace-scoped route: register a work item schema.
       schema =
         req(raw)
         |> post(
           "#{base(ctx.ws, ctx.project)}/schemas/#{@dataset}",
-          Jason.encode!(%{name: "task", title: "Task", visibility: "private", fields: []})
+          Jason.encode!(%{
+            name: "work_item",
+            title: "Work Item",
+            visibility: "private",
+            fields: []
+          })
         )
 
       assert schema.status == 201, schema.resp_body
 
-      # Write on a workspace-scoped route: create a task document.
+      # Write on a workspace-scoped route: create a work item document.
       created =
         req(raw)
         |> post(
@@ -166,9 +171,9 @@ defmodule BarkparkWeb.ElevatedTokenMintTest do
               %{
                 create: %{
                   _id: "restored-1",
-                  _type: "task",
+                  _type: "work_item",
                   title: "made by the minted token",
-                  kind: "task",
+                  kind: "work_item",
                   lifecycle_status: "open"
                 }
               }

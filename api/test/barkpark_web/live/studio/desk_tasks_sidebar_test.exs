@@ -71,6 +71,8 @@ defmodule BarkparkWeb.Studio.DeskTasksSidebarTest do
     assert has_element?(view, @panel)
   end
 
+  # Plugins-off: the tasks plugin owns the task schema and the desk Tasks sidebar
+  @tag :requires_plugins
   test "a viewer reads a task without its restricted lifecycle status", c do
     {workspace_id, project_id} = c.scope
 
@@ -184,6 +186,8 @@ defmodule BarkparkWeb.Studio.DeskTasksSidebarTest do
     assert rows[child_id].parent_id == parent_id
   end
 
+  # Plugins-off: the tasks plugin owns the task schema and the desk Tasks sidebar
+  @tag :requires_plugins
   test "list rows, parent labels and detail hide titles derived from private inline text", c do
     {workspace_id, project_id} = c.scope
     scope = [dataset: @dataset, workspace_id: workspace_id, project_id: project_id]
@@ -256,6 +260,8 @@ defmodule BarkparkWeb.Studio.DeskTasksSidebarTest do
         matrix.+0.+1.secret
         entries.+0.blocks.+1.secret
       ) do
+    # Plugins-off: the tasks plugin owns the task schema and the desk Tasks sidebar
+    @tag :requires_plugins
     test "a viewer sees the task ID when its title is derived from #{title_path}", c do
       {workspace_id, project_id} = c.scope
       scope = [dataset: @dataset, workspace_id: workspace_id, project_id: project_id]
@@ -326,6 +332,8 @@ defmodule BarkparkWeb.Studio.DeskTasksSidebarTest do
   end
 
   for key <- ["0", "+0"] do
+    # Plugins-off: the tasks plugin owns the task schema and the desk Tasks sidebar
+    @tag :requires_plugins
     test "list and detail hide a preview title from the literal object key #{key}", c do
       {workspace_id, project_id} = c.scope
       scope = [dataset: @dataset, workspace_id: workspace_id, project_id: project_id]
@@ -405,6 +413,8 @@ defmodule BarkparkWeb.Studio.DeskTasksSidebarTest do
     assert %{title: "Foreign published twin"} = TasksRead.get("paired-task", opts)
   end
 
+  # Plugins-off: the tasks plugin owns the task schema and the desk Tasks sidebar
+  @tag :requires_plugins
   test "a viewer lists and opens only accessible tasks on an owner-scoped schema", c do
     {workspace_id, project_id} = c.scope
     scope = [dataset: @dataset, workspace_id: workspace_id, project_id: project_id]
@@ -453,6 +463,8 @@ defmodule BarkparkWeb.Studio.DeskTasksSidebarTest do
     refute has_element?(view, "#{@panel} .task-view-title")
   end
 
+  # Plugins-off: the tasks plugin owns the task schema and the desk Tasks sidebar
+  @tag :requires_plugins
   test "a personal token on a writable member seat lists and opens only its owner's tasks", c do
     {workspace_id, project_id} = c.scope
 
@@ -499,6 +511,8 @@ defmodule BarkparkWeb.Studio.DeskTasksSidebarTest do
     refute has_element?(view, "#{@panel} .task-view-title")
   end
 
+  # Plugins-off: the tasks plugin owns the task schema and the desk Tasks sidebar
+  @tag :requires_plugins
   test "the bar and the drawer carry Tasks; it opens the sidebar on All, To Do and Done", c do
     task("dts-open-#{c.n}", "Write the brief", c.scope, %{
       "lifecycle_status" => "in_progress",
@@ -556,6 +570,8 @@ defmodule BarkparkWeb.Studio.DeskTasksSidebarTest do
 
   # axe's aria-valid-attr-value (J01 J02 in panes-list.spec, F13): aria-controls
   # names the sidebar only while it is in the page.
+  # Plugins-off: the tasks plugin owns the task schema and the desk Tasks sidebar
+  @tag :requires_plugins
   test "the Tasks button names the sidebar in aria-controls only while it is drawn", c do
     {:ok, view, _html} = live(c.conn, c.base)
 
@@ -571,6 +587,8 @@ defmodule BarkparkWeb.Studio.DeskTasksSidebarTest do
     refute has_element?(view, @bar <> "[aria-controls]")
   end
 
+  # Plugins-off: the tasks plugin owns the task schema and the desk Tasks sidebar
+  @tag :requires_plugins
   test "a task's view reads its fields, walks the list, and goes back to its row", c do
     task("dts-a-#{c.n}", "First task", c.scope, %{
       "lifecycle_status" => "blocked",
@@ -632,6 +650,8 @@ defmodule BarkparkWeb.Studio.DeskTasksSidebarTest do
     assert has_element?(view, ~s(details.tasks-done[open] #dk-task-dts-c-#{c.n}[phx-mounted]))
   end
 
+  # Plugins-off: the tasks plugin owns the task schema and the desk Tasks sidebar
+  @tag :requires_plugins
   test "Active Document lists the tasks that link to the open document", c do
     type = "dts_post_#{c.n}"
 
@@ -706,6 +726,52 @@ defmodule BarkparkWeb.Studio.DeskTasksSidebarTest do
     refute html =~ "Hidden while off"
   end
 
+  # task-201728402ff92af7: `:desk_tasks?` was read at mount only, so a live
+  # patch into a workspace with the plugin off kept the button and the sidebar.
+  # Plugins-off: the tasks plugin owns the task schema and the desk Tasks sidebar
+  @tag :requires_plugins
+  test "a patch into a workspace with Tasks off drops the button, drawer item and sidebar", c do
+    email = "desk-tasks-patch-#{c.n}@example.com"
+
+    {:ok, user} =
+      Barkpark.Accounts.register_user(%{email: email, password: "correct-horse-battery"})
+
+    [on, off] =
+      for name <- ~w(on off) do
+        ws = Barkpark.TenancyFixtures.create_workspace!("dts-#{name}-#{c.n}")
+        proj = Barkpark.TenancyFixtures.create_project!(ws, "default")
+        {:ok, _} = Tenancy.get_or_create_dataset(proj, @dataset)
+        {:ok, _} = Tenancy.Auth.create_membership(ws.id, user.id, "admin", "user")
+        "/w/#{ws.slug}/p/default/d/#{@dataset}/studio/_desk"
+      end
+
+    off_ws = Tenancy.get_workspace_by_slug("dts-off-#{c.n}")
+
+    {:ok, _} =
+      Tenancy.set_workspace_plugin_settings(off_ws.id, %{"tasks" => %{"enabled" => false}})
+
+    {:ok, raw} = Barkpark.Accounts.create_user_session_token(user)
+    conn = Plug.Test.init_test_session(scoped_conn(), %{"user_session" => raw})
+
+    {:ok, view, _html} = live(conn, on)
+    open_sidebar(view)
+
+    render_patch(view, off)
+    refute has_element?(view, "#dk-tasks-btn")
+    refute has_element?(view, "#dk-drawer [data-desk-drawer-tasks]")
+    refute has_element?(view, "#dk-tasks")
+    render_click(view, "desk-tasks-toggle", %{})
+    refute has_element?(view, "#dk-tasks")
+
+    render_patch(view, on)
+    assert has_element?(view, @bar)
+    assert has_element?(view, @drawer_tasks)
+    refute has_element?(view, "#dk-tasks")
+    open_sidebar(view)
+  end
+
+  # Plugins-off: the tasks plugin owns the task schema and the desk Tasks sidebar
+  @tag :requires_plugins
   test "an editor can open Tasks from Desk", c do
     raw = "desk-tasks-member-" <> Ecto.UUID.generate()
     {:ok, _} = Auth.create_token(raw, "desk-tasks-member", @dataset, ~w(read write), c.ws_id)
@@ -748,6 +814,9 @@ defmodule BarkparkWeb.Studio.DeskTasksSidebarTest do
   # the slug alone read every project's tasks. The desk reads one project, as
   # `/v1/tasks` does, and a row with no project is not listed there either.
   describe "held to the desk's project, as /v1/tasks" do
+    # Plugins-off: the tasks plugin owns the task schema and the desk Tasks sidebar
+    @describetag :requires_plugins
+
     setup c do
       {ws_id, proj_id} = c.scope
       p2 = Barkpark.TenancyFixtures.create_project!(c.ws)

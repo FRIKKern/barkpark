@@ -119,11 +119,21 @@ defmodule BarkparkWeb.Studio.StudioRestoreFenceTest do
         do: {key, value}
   end
 
-  # The history dialog's Restore of the revision titled `title`.
+  # The history dialog's Restore of the revision titled `title`: the row's
+  # button only asks, and the values come off the confirm it then shows.
   defp dialog_values(view, c, title) do
     render_click(view, "show-history", %{})
-    values(view, ~s(#history-list button[phx-value-id="#{revision(c, title)}"]))
+    EditorPost.press(view, "ask-restore-revision", %{"id" => revision(c, title)})
+
+    values(
+      view,
+      ~s(#history-list button[phx-click="confirm-restore-revision"][phx-value-id="#{revision(c, title)}"])
+    )
   end
+
+  # The dialog's confirm, pressed with the values it carries.
+  defp confirm(view, params, marks \\ nil),
+    do: EditorPost.press(view, "confirm-restore-revision", params, marks)
 
   # The value the revision view's Confirm pushes (`JS.push`).
   defp confirm_values(view) do
@@ -231,7 +241,7 @@ defmodule BarkparkWeb.Studio.StudioRestoreFenceTest do
 
       after_write = write(c.type, c.id, "Words C")
       count = revisions(c)
-      press(view, pressed)
+      confirm(view, pressed)
 
       assert current(c).rev == after_write.rev, "the late restore wrote over the newer words"
       assert revisions(c) == count
@@ -239,7 +249,7 @@ defmodule BarkparkWeb.Studio.StudioRestoreFenceTest do
 
       # The page reads the document again; a press made against it restores.
       assert socket_assigns(view).editor_form["title"] == "Words C"
-      press(view, dialog_values(view, c, "Words A"))
+      confirm(view, dialog_values(view, c, "Words A"))
       assert current(c).title == "Words A"
     end
 
@@ -262,7 +272,7 @@ defmodule BarkparkWeb.Studio.StudioRestoreFenceTest do
       assert RefusedSave.clears(%{assigns: socket_assigns(view)}) == ["title"],
              "fixture: the marker reads as live"
 
-      press(view, pressed)
+      confirm(view, pressed)
       assert flash(view)["error"] =~ @moved
 
       assert RefusedSave.clears(%{assigns: socket_assigns(view)}) == [],
@@ -278,7 +288,7 @@ defmodule BarkparkWeb.Studio.StudioRestoreFenceTest do
              "fixture: the page put the other save in the form"
 
       assert shown_rev(view) == after_write.rev
-      press(view, dialog_values(view, c, "Words A"))
+      confirm(view, dialog_values(view, c, "Words A"))
       assert current(c).title == "Words A", "a restore against the words on screen was refused"
     end
 
@@ -304,7 +314,7 @@ defmodule BarkparkWeb.Studio.StudioRestoreFenceTest do
       render(view)
       assert shown_rev(view) == shown, "a save the page did not show moved the rev it names"
 
-      press(view, dialog_values(view, c, "Words A"))
+      confirm(view, dialog_values(view, c, "Words A"))
       assert current(c).rev == after_write.rev
       assert flash(view)["error"] =~ @moved
 
@@ -321,7 +331,7 @@ defmodule BarkparkWeb.Studio.StudioRestoreFenceTest do
       after_write = write(c.type, c.id, "Words C")
       _frame = held_frame()
 
-      press(view, dialog_values(view, c, "Words A"))
+      confirm(view, dialog_values(view, c, "Words A"))
       assert current(c).rev == after_write.rev
       assert flash(view)["error"] =~ @moved
 
@@ -329,7 +339,7 @@ defmodule BarkparkWeb.Studio.StudioRestoreFenceTest do
       assert socket_assigns(view).editor_form["title"] == "Words C",
              "the refused press did not read the document again"
 
-      press(view, dialog_values(view, c, "Words A"))
+      confirm(view, dialog_values(view, c, "Words A"))
       assert current(c).title == "Words A"
     end
 

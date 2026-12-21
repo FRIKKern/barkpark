@@ -58,7 +58,21 @@ defmodule Barkpark.TenancyRbacTest do
       {:ok, _} = Auth.create_membership(ws.id, u.id, "editor", "user")
 
       assert Auth.authorize(u, ws.id, :write) == :ok
+      assert Auth.authorize(u, ws.id, :publish) == {:error, :forbidden}
       assert Auth.authorize(u, ws.id, :admin) == {:error, :forbidden}
+    end
+
+    test "proposals do not grant edits and publish needs write in the same seat" do
+      ws = workspace("rbac-propose")
+      custom_role(ws.id, "reviewer", ~w(read propose publish))
+      custom_role(ws.id, "publisher", ~w(read write publish))
+      reviewer = user("reviewer")
+      {:ok, _} = Auth.create_membership(ws.id, reviewer.id, "reviewer", "user")
+
+      assert Auth.authorize(reviewer, ws.id, :propose) == :ok
+      assert Auth.authorize(reviewer, ws.id, :write) == {:error, :forbidden}
+      assert Auth.authorize(reviewer, ws.id, :publish) == {:error, :forbidden}
+      assert Auth.role_permits?("publisher", ws.id, :publish)
     end
   end
 

@@ -4,7 +4,7 @@
 // a side-effect `import "@portable-doc/editor"`) registers two custom
 // elements on `customElements`. These declarations type those elements, their
 // attributes, events, globals, public classes and theme tokens. EMBED-CONTRACT.md
-// (v1.23.0) is the normative spec for both elements; these types follow
+// (v1.26.0) is the normative spec for both elements; these types follow
 // src/index.js and src/canvas/index.js. src/__contract_truth.test.mjs fails when
 // this file, EMBED-CONTRACT.md's surface index and the element classes disagree.
 
@@ -230,6 +230,7 @@ export interface BpPaperCanvasEventMap extends HTMLElementEventMap {
   "bp-canvas-ops": CustomEvent<BpCanvasOpsDetail>;
   /** An emit whose edits diffed to zero ops. No detail. */
   "bp-noop": CustomEvent<null>;
+  "bp-error": CustomEvent<{ code: "pending_input_projection"; error: string }>;
   /** Cancelable. Call preventDefault() to handle the link yourself; otherwise a plain link opens in a new window. */
   "bp-canvas-open-link": CustomEvent<BpCanvasOpenLinkDetail>;
   "bp-canvas-mount-failed": CustomEvent<BpCanvasMountFailedDetail>;
@@ -243,6 +244,17 @@ export interface BpPaperCanvasEventMap extends HTMLElementEventMap {
   "bp-selection-change": CustomEvent<ToolbarState>;
   /** 1.10.0: the history's depths changed (a new step, an undo or redo, the history cleared). Fired at once. */
   "bp-canvas-history": CustomEvent<{ kind: "step" | "undo" | "redo" | "clear"; count: number; undo: number; redo: number }>;
+  /** Cancel to take ownership. Each choice and dismiss command expires when signal aborts. */
+  "bp-canvas-slash-menu": CustomEvent<{
+    input: HTMLElement;
+    rect: { left: number; top: number; bottom: number };
+    query: string;
+    empty: string;
+    items: Array<{ group: string; label: string; choose(): void }>;
+    composing(): boolean;
+    dismiss(): void;
+    signal: AbortSignal;
+  }>;
   /** With format-bubble="off": Mod+K or the link card's Edit. Cancelable; detail.href is the current link or null. */
   "bp-canvas-link-request": CustomEvent<{ href: string | null }>;
   /** An edit moved or dropped a comment range; detail equals commentRanges(). One per animation frame. */
@@ -269,6 +281,7 @@ export interface BpPaperCanvasAttributes {
   editable?: string;
   /** `"off"` hides the format bubble. Observed. */
   "format-bubble"?: "off";
+  "slash-menu"?: "host" | "off";
   /** Present: images and declared object blocks are cards. */
   "block-cards"?: "";
   /** `"off"`: only `[[` opens the document menu. */
@@ -301,6 +314,8 @@ export interface BpPaperAncestorAttributes {
   "data-strings"?: string;
   /** Present: terminal, stage, image and equation picks emit `bp-server-insert`. */
   "data-server-insert"?: "";
+  /** JSON array of the document's pack names. Absent uses both public packs. */
+  "data-paper-packs"?: string;
   /** `"document"` or `"figure"`: the container the run sits in. */
   "data-paper-container-kind"?: string;
   /** On a `.bp-paper-editor` root: the document key resume focus checks. */
@@ -312,7 +327,7 @@ export interface BpPaperAncestorAttributes {
   /** On the element or an ancestor (`<html>` in most hosts): the stylesheet's dark or light theme. */
   "data-theme"?: "dark" | "light";
   /** On an ancestor: the accent family the stylesheet paints with. */
-  "data-bp-theme"?: "iris" | "fjord" | "evergreen" | "ember" | "charple";
+  "data-bp-theme"?: "iris" | "fjord" | "evergreen" | "ember" | "charple" | "neutral";
   /** On an ancestor: `"legacy"` keeps the reader's legacy palette, so embeds get no `.bp-paper-surface` island. */
   "data-paper-palette"?: "article" | "legacy";
   /** On a `.bp-paper-edit-field`: its field name; the slash menu counts the field blocks on screen by it. */
@@ -479,8 +494,11 @@ export interface BarkparkPaperMermaidRuntime {
 export type ToolbarMark = "strong" | "em" | "code" | "underline" | "strike" | "highlight" | "link" | "wikilink";
 export type ToolbarBlockStyle = "normal" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "blockquote";
 export type ToolbarList = "bullet" | "number";
-export type ToolbarCommand = "toggleMark" | "setBlockStyle" | "toggleList" | "insertBlock" | "insertInline" | "undo" | "redo";
+export type ToolbarCommand = "toggleMark" | "setBlockStyle" | "toggleList" | "insertBlock" | "insertInline" | "moveBlock" | "table" | "undo" | "redo";
 export interface ToolbarCommandArgs {
+  from?: number;
+  to?: number;
+  action?: "addRow" | "removeRow" | "addCol" | "removeCol";
   mark?: ToolbarMark;
   href?: string;
   /** `wikilink`: the document to link to (its published id), and the label kept as `target`. */
@@ -581,9 +599,19 @@ export interface MarkdownExportOptions {
   placeholder?: string;
 }
 
+/** Opaque, canvas-local handles. Keep the seed with the host destination. */
+export interface PendingInputScope {
+  seed: object;
+  parkedSeeds: object[];
+  ids: string[];
+  token: object;
+  seq?: number;
+  requestId?: string | null;
+}
+
 export type RecoverySnapshot =
-  | { mode: "rich"; blocks: PortableDocBlock[] }
-  | { mode: "rich"; raw_editor_document?: unknown; serialization_error: string }
+  | { mode: "rich"; blocks: PortableDocBlock[]; raw_input?: Record<string, unknown>[] }
+  | { mode: "rich"; raw_editor_document?: unknown; raw_input?: Record<string, unknown>[]; serialization_error: string }
   | { mode: "markdown"; raw_source: string; blocks: PortableDocBlock[] }
   | { mode: "markdown"; raw_source: string; serialization_error: string };
 
@@ -643,7 +671,11 @@ export interface BpPaperCanvasElement extends HTMLElement {
   /** true when applied now; false when the canvas is not idle. */
   applyServerBlocksIfIdle(blocks: PortableDocBlock[]): boolean;
   resolveConflictWithServerBlocks(blocks: PortableDocBlock[]): void;
+  /** Read the current seed without draining input. Take a fresh token at the choice. */
+  pendingInputScope(): PendingInputScope;
+  resolveConflictWithServerBlocksV2(blocks: PortableDocBlock[], choice: { discardIds: string[]; token: object }): boolean;
   recoverySnapshot(): RecoverySnapshot;
+  recoverySnapshot(options: { seed: object }): RecoverySnapshot | null;
   /** 1.23.0. Markdown for export: the run as it is on screen (unsaved typing included), or `blocks` when given (no mount needed). One way: what Markdown cannot say becomes text or a one-line placeholder. */
   toMarkdown(options?: MarkdownExportOptions): string;
   focusBlock(id: string): boolean;

@@ -67,7 +67,9 @@ defmodule BarkparkWeb.Studio.DeskTasksCreateQuotaTest do
     {:ok, workspace} = Quota.set_quota(workspace, usage + Map.get(context, :quota_slots, 1))
 
     raw = Ecto.UUID.generate()
-    {:ok, token} = Auth.create_token(raw, "quota test", dataset, ~w(read write), workspace.id)
+
+    {:ok, token} =
+      Auth.create_token(raw, "quota test", dataset, ~w(read write publish), workspace.id)
 
     on_exit(fn ->
       Unboxed.run(fn -> Repo.delete!(token) end)
@@ -110,9 +112,8 @@ defmodule BarkparkWeb.Studio.DeskTasksCreateQuotaTest do
             {"Repair bicycle", "Replace worn bearings and tune both derailleurs."},
             {"Purchase groceries", "Find enough celery, onions and potatoes for soup."}
           ] do
-        writer(c.barrier, fn ->
-          TaskCreate.file(desk_params(title, description), c.dataset, c.authz)
-        end)
+        {:ok, reviewed} = TaskCreate.review(desk_params(title, description), c.dataset, c.authz)
+        writer(c.barrier, fn -> TaskCreate.file(reviewed, c.dataset, c.authz) end)
       end
 
     assert_admitted_together(c, writers)
@@ -158,10 +159,18 @@ defmodule BarkparkWeb.Studio.DeskTasksCreateQuotaTest do
 
     book_id = "quota-book"
 
-    mutations = [
-      %{"create" => %{"_id" => "drafts." <> book_id, "_type" => "book", "title" => "Quota book"}},
-      %{"publish" => %{"id" => book_id, "type" => "book"}}
-    ]
+    attrs = %{"_id" => "drafts." <> book_id, "_type" => "book", "title" => "Quota book"}
+    conn = scoped_conn() |> put_req_header("authorization", "Bearer " <> c.raw)
+
+    op =
+      BarkparkWeb.PublishReviewTestHelpers.approve(
+        conn,
+        c.path,
+        %{"id" => book_id, "type" => "book"},
+        attrs
+      )
+
+    mutations = [%{"create" => attrs}, %{"publish" => op}]
 
     # The API preflight counts both operations, so two Desk creates fill its two slots.
     publish = fn -> api_mutate(c, false, mutations) end
@@ -230,9 +239,8 @@ defmodule BarkparkWeb.Studio.DeskTasksCreateQuotaTest do
 
     desk_writers =
       for {title, description} <- Enum.take(desk_creates, c.ws.quota - c.usage) do
-        writer(c.barrier, fn ->
-          TaskCreate.file(desk_params(title, description), c.dataset, c.authz)
-        end)
+        {:ok, reviewed} = TaskCreate.review(desk_params(title, description), c.dataset, c.authz)
+        writer(c.barrier, fn -> TaskCreate.file(reviewed, c.dataset, c.authz) end)
       end
 
     assert_admitted_together(c, [api | desk_writers])

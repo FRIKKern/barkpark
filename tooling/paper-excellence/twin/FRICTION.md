@@ -5,12 +5,16 @@
 Wave 1 of the Heggemsnes Act's paper-excellence epic (`pe-w1-erasure-twin`,
 wave Paper `paper-excellence-wave-2026-08-12`). The benchmark artifact
 `tooling/paper-excellence/evidence/erasure.html` (55,094 B, fully
-self-contained) was ported into `/papers/eight-minute-erasure` using ONLY the
+self-contained; removed 2026-12-12, still in git at sha 8d4b23550) was ported into `/papers/eight-minute-erasure` using ONLY the
 existing block deck — `payload.json` in this directory is the exact published
 payload. This file records every point where the deck resisted, every wall
 refusal verbatim, every silent-drop class authored around, and the ranked
 residual gaps after screenshot comparison (`shots/` vs
-`../evidence/full.jpeg` + `../evidence/shots/`).
+`../evidence/full.jpeg` + `../evidence/shots/`). Both screenshot sets were
+removed in 2026-12; read them at sha 8d4b23550, for example
+`git show 8d4b23550:tooling/paper-excellence/twin/shots/twin-light-1440.jpeg`.
+
+`guide-payload.json` here is the source of `/papers/paper-authoring-excellence` as first published (#11618).
 
 The port passed the publish wall on the FIRST attempt (`rev: 1`) — not
 because the wall is soft, but because this wave's sixteen survey lanes and
@@ -126,7 +130,7 @@ warning[label_norm]: pe-w1-friction-probe-dedup: 1 tag(s) — the norm is 2–4.
 ## 5 · Ranked residual gaps (screenshots: `shots/` vs `../evidence/`)
 
 Compared: twin light/dark at 1440 and 768 (full-page 1x) against the artifact
-`full.jpeg` (2x) and `shots/` baselines. Rank 1 = greatest remaining visual
+`full.jpeg` (2x) and `shots/` baselines (both at sha 8d4b23550). Rank 1 = greatest remaining visual
 distance to the benchmark.
 
 | # | Residual gap | Measured observation | Class | Owner |

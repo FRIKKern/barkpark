@@ -4,18 +4,16 @@
 //
 //   node tooling/paper-excellence/rig/shoot.mjs <rendered.html> <out-dir> [label]
 //
-// Design notes, each paid for by a bug on 2026-08-12:
+// Design notes:
 //
 //   * NO absolute machine or session paths. Playwright is resolved from
 //     $PLAYWRIGHT_DIR, else from candidate node_modules roots derived at
 //     runtime (this worktree, and the primary checkout via
-//     `git rev-parse --git-common-dir`). The archived evidence/shot.mjs
-//     hardcoded both a gitignored import path and a dead scratchpad OUT dir —
-//     neither is inherited here.
+//     `git rev-parse --git-common-dir`).
 //   * The server binds port 0 (the OS picks a free port), so a squatted port
-//     cannot be mistaken for ours. And we NEVER assert on the HTTP status:
-//     a squatted port once answered 200 with alien JSON. Assertions are on
-//     DOM CONTENT — the .bp-paper-article wrapper and a live paragraph count.
+//     cannot be mistaken for ours. And we NEVER assert on the HTTP status: a
+//     squatted port can answer 200 with alien JSON. Assertions are on DOM
+//     CONTENT — the .bp-paper-article wrapper and a live paragraph count.
 //   * Shots are FULL PAGE at deviceScaleFactor 2. The legacy shots in
 //     ../evidence/shots are fold-only at 1x and are NOT comparable below the
 //     fold (see README).
@@ -26,6 +24,7 @@ import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
 import { runCensus, HEAVY_PX } from "./census.mjs";
+import { assertBrowserAllowed } from "../../chrome/no-browser.mjs";
 
 const RIG_DIR = path.dirname(new URL(import.meta.url).pathname);
 const REPO_ROOT = path.resolve(RIG_DIR, "../../..");
@@ -33,21 +32,20 @@ const REPO_ROOT = path.resolve(RIG_DIR, "../../..");
 // The gate shoots all four widths. SHOT_WIDTHS narrows the set for the committed
 // baseline panel (see baseline.sh / README §Baselines).
 //
-// 1440 was replaced by 1280 + 1920 with pe-w1-evidence-breakout. The evidence
-// band is flat between ~1120px and 1600px and grows above it, so 1280 and 1440
-// are the SAME cell as far as layout is concerned (both land the band at its
-// 1040px base) while 1920 is the only width that exercises the growth clause at
-// all. 360 and 768 stay: they are where the band collapses back into the column,
-// which is the half of the contract that keeps narrow viewports readable.
+// The evidence band is flat between ~1120px and 1600px and grows above it, so
+// 1280 lands the band at its 1040px base while 1920 is the only width that
+// exercises the growth clause at all. 360 and 768 are where the band collapses
+// back into the column, which is the half of the contract that keeps narrow
+// viewports readable.
 const VIEWPORTS = (process.env.SHOT_WIDTHS ?? "1920,1280,768,360").split(",").map((n) => Number(n.trim()));
 const SCHEMES = ["light", "dark"];
 const DEVICE_SCALE_FACTOR = 2;
 // Output format. PNG is the default (gate runs, pixel work). The COMMITTED
-// baseline panel uses SHOT_FORMAT=jpeg: a full-page 2x capture of a 100-block
-// paper is ~16 MB as PNG (166 MB for the 5-paper panel — unshippable), and the
-// same panel is ~12 MB as q82 JPEG. JPEG baselines are for HUMAN review and
-// layout regression, not for exact pixel diffing — quantization noise makes
-// them unsuitable as a byte-comparison oracle.
+// baseline panel uses SHOT_FORMAT=jpeg: a full-page 2x PNG of a long paper runs
+// to many MB, and the same panel as q82 JPEG is a fraction of it. JPEG
+// baselines are for HUMAN review and layout regression, not for exact pixel
+// diffing — quantization noise makes them unsuitable as a byte-comparison
+// oracle.
 const FORMAT = process.env.SHOT_FORMAT === "jpeg" ? "jpeg" : "png";
 const JPEG_QUALITY = Number(process.env.SHOT_QUALITY ?? 82);
 // Any real capture of a paper is far bigger than this; anything under it means
@@ -81,58 +79,31 @@ const MAX_DOC_OVERFLOW_PX = 4;
 // Half a device pixel at 2x, plus sub-pixel layout rounding.
 const MAX_BAND_OFFCENTRE_PX = 1.5;
 // The editorial measure band — 66-72 CHARACTERS PER LINE, inclusive at both
-// ends. It shipped as the wider 55-75 because the numbers it would have judged
-// were LAPTOP numbers: on macOS the paper serif resolves to Iowan Old Style, a
-// Linux image falls further down the stack, and the two hosts disagree by
-// enough that a tight band pinned against a laptop capture would have reddened
-// the first CI run with no defect behind it (rig/README.md §Deliberate limits).
+// ends, set against MEASURED LINUX VALUES. macOS and a Linux image resolve the
+// paper serif differently, so rig/baselines/*.report.json are captured INSIDE
+// the CI image and the `check: true` dispatch arm of
+// .github/workflows/paper-rig.yml re-judges them in that same image. Every
+// committed cell is column-bound-FALSE (the 660px column against a 1280/1920
+// viewport), so BOTH ends of the band are live over the whole panel.
 //
-// That is no longer the situation. rig/baselines/*.report.json were re-captured
-// INSIDE the CI image (ubuntu24, ImageVersion 20260907.300.1, #17894) and the
-// `check: true` dispatch arm of .github/workflows/paper-rig.yml re-judges them
-// in that same image on demand (#17915). So the band is now set against
-// MEASURED LINUX VALUES, all nine fixtures, both captured widths (36 cells):
-//
-//   heggemsnes-act                   66.9   ← FLOOR-binding fixture (0.9 spare)
-//   design-probe                     68.1
-//   mechanical-spacing-doctrine      69.2
-//   paper-excellence-wave-2026-08-12 70.6
-//   hobby-hardening-capstone         70.8
-//   portabledoc-showcase             70.7 / 71.1
-//   eight-minute-erasure             71.1
-//   stat-partial-row                 71.8
-//   agent-flight-recorder-charter    72.0 ← CEILING-binding, ZERO headroom
-//
-// Every cell in that panel is column-bound-FALSE (the 660px column against a
-// 1280/1920 viewport), so BOTH ends of the band are live over the whole panel,
-// not just the ceiling.
-//
-// READ THE CEILING BIND BEFORE YOU TOUCH THIS. `agent-flight-recorder-charter`
-// measures exactly 72.0 — it passes because the comparison is `> CEILING`, not
-// `>= `, and it has no room at all. A font-metric shift of 0.1 CPL in that
-// fixture reds this gate. That is a deliberate, stated cost of the 66-72 the
-// wave targeted, and it is survivable ONLY because this rig is advisory (the
-// paper-rig workflow is an explicit non-member of .github/required-checks.json)
-// and the numeric --check arm is dispatch-only. If the charter fixture starts
-// flapping, the honest move is to re-capture and RESTATE the panel here — never
-// to widen the ceiling to make a red go away, which is the failure mode the
-// original 55-75 comment was already warning about.
+// READ THE BINDS BEFORE YOU TOUCH THIS. `heggemsnes-act` binds the floor
+// (66.9), and `agent-flight-recorder-charter` measures exactly 72.0 — it passes
+// because the comparison is `> CEILING`, not `>= `, and it has no room at all.
+// That cost is survivable ONLY because this rig is advisory (the paper-rig
+// workflow is an explicit non-member of .github/required-checks.json) and the
+// numeric --check arm is dispatch-only. If a fixture starts flapping, the
+// honest move is to re-capture and RESTATE the numbers here — never to widen
+// the band to make a red go away.
 //
 // The CEILING applies at EVERY width — a measure past the ceiling is a defect
 // on any screen. The FLOOR applies only where the column reached its designed
 // 660px: at 360 the viewport is narrower than the column, so the measure is set
-// by the phone and not by the type (measured 34.7 CPL there). Flooring at 360
-// would red every narrow cell forever and teach the next author to widen the
-// band to escape it — the exact inversion of what the assertion is for.
+// by the phone and not by the type. Flooring at 360 would red every narrow cell
+// forever and teach the next author to widen the band to escape it — the exact
+// inversion of what the assertion is for.
 //
-// NO ALLOWLIST. The task this tightening comes from (task-21b7dd42b946b64e)
-// asked for `portabledoc-showcase` to be allowlisted by name as a below-band
-// outlier. On THIS rig's instrument the showcase measures 70.7/71.1 — mid-band,
-// nowhere near a floor — so the entry could never have matched, and an
-// allowlist entry that cannot match gates nothing while reading as coverage.
-// The below-band claim came from wave-1's DIFFERENT CPL instrument, which
-// disagrees with this one by up to 7.9 on the same paper
-// (tooling/grip/ledger/ingress-ratio-arm-mutation-and-instrument-divergence-2026-08-17.md).
+// NO ALLOWLIST: an allowlist entry that can never match gates nothing while
+// reading as coverage.
 const CPL_FLOOR = 66;
 const CPL_CEILING = 72;
 // The components the wave decided improve with width. Kept in ONE place and
@@ -142,19 +113,17 @@ const BREAKOUT_SELECTOR = ".bp-table, .bp-stats, .bp-chart, .bp-diff, .bp-filetr
 
 // ── The SECTION BOUNDARY contract (pe-w1-section-lever) ──────────────────────
 // A level-2 heading opens a section, and the boundary is drawn with AIR above a
-// RULE — the benchmark artifact's `section { margin-bottom: 92px }` plus
+// RULE — after the benchmark artifact's `section { margin-bottom }` plus
 // `.sec-head { border-top: 2px; padding-top: 16px }`
-// (tooling/paper-excellence/evidence/erasure.html). Both halves are asserted on
+// (8d4b23550:tooling/paper-excellence/evidence/erasure.html). Both halves are asserted on
 // the RENDERED page, per boundary, for the reason the band is: the tokens can be
-// declared, bridged, consumed and still land nowhere. Before this change every
-// section opened at 51.3px with no rule at all — 1.9em of the h2's own font size,
-// which is prose rhythm wearing a section's job.
+// declared, bridged, consumed and still land nowhere.
 //
 // The numbers are PINNED rather than read back out of the CSS. Reading
 // `--bp-section-beat` and comparing the render to it would pass for any value
 // the token happened to hold; pinning means moving the token reds here, which is
-// the only version of this assertion worth having. 2026-10-05: the owner judged
-// the artifact's 92px a shout; the beat is 2.2 air beats (48.4px) since then.
+// the only version of this assertion worth having. The beat is 2.2 air beats
+// (48.4px): the owner ruled the artifact's 92px a shout.
 const SECTION_BEAT_PX = 48;
 // Sub-pixel layout rounding plus the ~0.4px the 2.2 ratio leaves against 48.
 const SECTION_BEAT_TOL_PX = 2;
@@ -164,17 +133,12 @@ const SECTION_RULE_MIN_PX = 1;
 // The section head above is asserted to EXIST. This is the other half: that it is
 // the only thing on the page drawing at that weight.
 //
-// The benchmark artifact draws 59 horizontal rules and spends the heavy weight
-// (2px) on 8 — its six `.sec-head` openings and the two edges of its closing
-// `.declaration` frame. Every other line is a hairline. That is not decoration,
-// it is the hierarchy: a reader who has learned that a thick line means "a new
-// argument starts here" can navigate a long paper at scroll speed, and one
-// component drawing its own 2px underline mid-argument takes that away.
-//
-// Measured with `census.mjs` — the SAME function, on both sides — this reader had
-// drifted: table headers at 2px, card top accents at 3px, button frames at 2px.
-// 8/6/26/25 heavy rules on four of the seven committed fixtures where only
-// 6/0/10/11 section boundaries existed to justify them.
+// The benchmark artifact spends the heavy weight (2px) only on its section
+// openings and the two edges of its closing `.declaration` frame; every other
+// line is a hairline. That is not decoration, it is the hierarchy: a reader who
+// has learned that a thick line means "a new argument starts here" can navigate
+// a long paper at scroll speed, and one component drawing its own 2px
+// underline mid-argument takes that away.
 //
 // The assertion is NOT a count. A count would pass a page that swapped a section
 // head for a table header, and would have to be re-blessed every time a fixture
@@ -187,14 +151,9 @@ const SECTION_RULE_MIN_PX = 1;
 // the framed finale extends this list, on purpose, with a fixture behind it.
 //
 // The list MIRRORS the section-head device's own selector list in
-// api/assets/paper-surface/paper-surface.css, and it has to be extended
-// whenever that one is. #15806 added the three CONTAINER legs — the level-2
-// heading that opens a `section` container, one box deeper than a bare block —
-// and this list was not extended with them, so `eight-minute-erasure`'s closing
-// declaration section (`#paper-body > div > div > h2:first-child`) read as a
-// component drawing 2px mid-argument: "1 of 7 heavy horizontal rules are NOT
-// section boundaries — 2px, 580px wide — h2". It is a section boundary; the
-// allowlist was one device behind.
+// api/assets/paper-surface/paper-surface.css, including its CONTAINER legs (the
+// level-2 heading that opens a `section` container, one box deeper than a bare
+// block), and it has to be extended whenever that one is.
 const STRUCTURAL_RULE_SELECTOR = [
   ".bp-paper-surface > #paper-body > h2",
   ".bp-paper-surface > #paper-body > div:not([class]) > h2",
@@ -213,19 +172,17 @@ const STRUCTURAL_RULE_SELECTOR = [
 // collapses the ratio the moment the body token moves.
 //
 // CANONICAL TEXT on BOTH sides, never each element's own words: own-text ratios
-// are per-character sampling noise — 0.759–0.821 healthy across the seven
-// committed fixtures, leaving 0.003 of margin at any threshold — while the
-// canonical form reads 0.783 on every fixture at every width with ~0.05 of
-// margin per side (ledger
-// ingress-ratio-arm-mutation-and-instrument-divergence-2026-08-17.md).
-// Mutation-proven: re-imposing the pre-#11626 `font-size: 1.28rem` on
-// `.bp-role-ingress` moves every cell to ~0.880, far past the tolerance.
+// are per-character sampling noise with almost no margin at any threshold,
+// while the canonical form reads 0.783 on every fixture at every width with
+// ~0.05 of margin per side. Mutation-proven: re-imposing the pre-#11626
+// `font-size: 1.28rem` on `.bp-role-ingress` moves every cell to ~0.880, far
+// past the tolerance.
 const INGRESS_RATIO = 0.783;
 const INGRESS_RATIO_TOL = 0.01;
 const INGRESS_PROBE_TEXT =
   "The rig measures what the reader sees: rules, air over a rule, and a column held to its measure — 0123456789.";
 
-// ── THE PROSE BEAT vs THE AIR LADDER (task-741e0de1ddb3a482, ruled 2026-09-02)
+// ── THE PROSE BEAT vs THE AIR LADDER ─────────────────────────────────────────
 //
 // The reader has TWO vertical rhythms and they are not competing measurements of
 // one thing:
@@ -236,10 +193,8 @@ const INGRESS_PROBE_TEXT =
 //     it starts, expressed as ratios of the benchmark artifact's 22px AIR UNIT
 //     (`--tok-air-beat`), whose bottom rung is code at 1.1x = 24.2px.
 //
-// The open question #11630 left behind was whether the reader's prose beat should
-// rise to 22 so the ladder's anchor and the reader's rhythm are one number. The
-// ruling is NO, and this arm is what makes the ruling load-bearing instead of
-// prose in a comment:
+// The prose beat does NOT rise to 22 to make the ladder's anchor and the
+// reader's rhythm one number, and this arm makes that ruling load-bearing:
 //
 //   at a 16px prose beat, paragraph -> evidence steps 24.2 - 16 = 8.2px. A reader
 //   sees that. At 22 the step is 2.2px — the evidence would open at the same
@@ -341,11 +296,10 @@ function cplBandFailure({ cell, proseCpl, proseCplSamples, columnWidth, width })
 //
 //   node shoot.mjs --band-check <report.json> [<report.json> …]
 //
-// The band is the one number in this rig a reviewer edits BY HAND, and until
-// this arm existed the only way to show a band edit could still LOSE was a full
-// headless panel run — twenty minutes and a browser to exercise two constants.
-// This re-judges already-captured measurements with the SAME predicate the live
-// gate uses: no browser, no renderer, no network.
+// The band is the one number in this rig a reviewer edits BY HAND. This arm
+// re-judges already-captured measurements with the SAME predicate the live gate
+// uses — no browser, no renderer, no network — so a band edit can be shown to
+// LOSE without a full headless panel run.
 //
 // The viewport width comes from the cell name's trailing `__<width>` segment,
 // which is where the report records it — the shot record carries no width field
@@ -392,19 +346,17 @@ function bandCheck(files) {
 //
 //   node shoot.mjs --report-diff <baseline.report.json> <fresh.report.json>
 //
-// Until 2026-08-17 NOTHING compared a fresh capture to the committed panel:
-// gate.sh shot to a temp dir and asserted, baseline.sh overwrote the repo, and
-// the README's promise that "a band regression is a text diff in report.json"
-// had no code behind it. This is that diff, and `gate.sh --check` drives it.
+// This compares a fresh capture to the committed panel, so the README's promise
+// that "a band regression is a text diff in report.json" has code behind it.
+// `gate.sh --check` drives it.
 //
 // IMAGE BYTE COUNTS ARE IGNORED, and only they. The reports are otherwise
-// byte-reproducible on one host (design-probe and eight-minute-erasure
-// re-shoots matched the committed baselines exactly), but a JPEG byte count
-// differed ~1.5% for `hobby-hardening-capstone` across hosts while every
-// measurement matched — encoder noise, which the README already refuses as an
-// oracle. Everything else — column width, evidence band per component, prose
-// CPL, section beats, doubled rules, the rule census, paragraph count, scale,
-// blocked requests — is a MEASUREMENT and drift in it is a red.
+// byte-reproducible on one host, but a JPEG byte count differs slightly across
+// hosts while every measurement matches — encoder noise, which the README
+// already refuses as an oracle. Everything else — column width, evidence band
+// per component, prose CPL, section beats, doubled rules, the rule census,
+// paragraph count, scale, blocked requests — is a MEASUREMENT and drift in it
+// is a red.
 const IGNORED_PATHS = /^shots\[\d+\]\.bytes$/;
 
 function flatten(value, prefix, out) {
@@ -508,6 +460,7 @@ function playwrightCandidates() {
 }
 
 async function loadPlaywright() {
+  assertBrowserAllowed();
   const tried = [];
   for (const dir of playwrightCandidates()) {
     const entry = path.join(dir, "index.mjs");
@@ -678,14 +631,8 @@ async function main() {
             // THE INKED EXTENT — where the component's visible content actually
             // sits, as opposed to where its BOX sits. These come apart when the
             // content is narrower than the band it was given: the box is the full
-            // 1040px and perfectly centred, while the ink hugs one edge. The
-            // box-centre assertion below cannot see that (it passes at
-            // offCentre 0) — measured on the `design-probe` fixture, whose narrow
-            // table has a 1040px centred box and 290.6px of ink pinned 374.7px
-            // left of the column axis. Reported, not asserted: the band's fill
-            // behaviour for narrow content is a separate finding with its own
-            // task, and asserting it here would red a committed fixture for a
-            // defect this change does not fix.
+            // band and perfectly centred, while the ink hugs one edge, and the
+            // box-centre assertion cannot see that. Asserted in check 2b below.
             const leaves = [...el.querySelectorAll("th, td, .bp-stat, li, p, img, svg, pre")]
               .map((c) => c.getBoundingClientRect())
               .filter((c) => c.width > 0 && c.height > 0);
@@ -736,10 +683,10 @@ async function main() {
           //                 so no `> #paper-body > … > h2` leg reaches them.
           //
           // The container shape is measured and REPORTED but not asserted against
-          // the 92px target: it is currently unsized (the hr keeps its generic
-          // `.bp-hr` rhythm), which is a finding this rig exists to make visible
-          // with numbers rather than a claim. Asserting it here would red a
-          // committed fixture for a defect this change does not fix.
+          // The container shape is measured and REPORTED but not asserted against
+          // the section-beat target: it is currently unsized (the hr keeps its
+          // generic `.bp-hr` rhythm), which is a finding this rig exists to make
+          // visible with numbers rather than a claim.
           const sectionHead = (el) => {
             const h = unwrap(el);
             if (h) return { kind: "heading", el: h, label: h.textContent.trim().slice(0, 44) };
@@ -747,15 +694,12 @@ async function main() {
             // stack whose first element child is the leading rule.
             const stack = el.tagName === "DIV" && el.children.length === 1 ? el.firstElementChild : null;
             const lead = stack && stack.firstElementChild;
-            // The THIRD shape (#15806): compose drops the container's leading
-            // rule pair when the stack OPENS with the heading, and the
-            // section-head device sizes that h2 instead — the CSS leg
+            // The THIRD shape: compose drops the container's leading rule pair
+            // when the stack OPENS with the heading, and the section-head device
+            // sizes that h2 instead — the CSS leg
             // `> #paper-body > div:not([class]) > div:not([class]) > h2:first-child`
             // (plus its two `.bp-section--wide` siblings). It is the SAME sized
-            // boundary as a top-level heading: 92px of air over a 2px rule. The
-            // walk stopped one box short of it, so `eight-minute-erasure`'s
-            // closing declaration section painted a heavy rule that no measured
-            // boundary accounted for.
+            // boundary as a top-level heading: section air over a 2px rule.
             if (lead && lead.tagName === "H2" && !(el.getAttribute("class") || "").trim()) {
               const stackClass = (stack.getAttribute("class") || "").trim();
               if (stackClass === "" || stackClass === "bp-section--wide") {
@@ -785,9 +729,8 @@ async function main() {
             // each. A zero-height box has no margins of its own, so it comes to
             // rest somewhere INSIDE the collapsed margin run above the heading:
             // measuring to it reports a fraction of an air gap the reader sees in
-            // full. (hobby-hardening-capstone stacks two of them before its first
-            // h2 and reported 69.6px of a 92px boundary.) The last painted block
-            // is the thing the eye actually measures from.
+            // full. The last painted block is the thing the eye actually measures
+            // from.
             let prev = null;
             for (let j = i - 1; j >= 0; j--) {
               const r = topLevel[j].getBoundingClientRect();
@@ -920,22 +863,20 @@ async function main() {
             });
           }
 
-          // ── the partial last row (task-0098ba55d2642545, charter D36) ──────
+          // ── the partial last row (charter D36) ─────────────────────────────
           // A strip whose cell count is not a multiple of its track count leaves
           // EMPTY tracks in its last row, and whatever the container paints shows
-          // there. The hairline grid used to be a rule-tinted container ground
-          // seen through 1px gaps, so the remainder rendered as a solid slab — a
-          // geometry no published fixture happened to hit. Measured per strip:
-          // the empty-track count, and when there are any, what an element probe
-          // at the CENTRE of the first empty track hits and that element's
-          // background. A slab is the strip's own container hit with a tinted
-          // background; the remedy leaves it transparent. Asserted below.
+          // there: a tinted container ground renders the remainder as a solid
+          // slab. Measured per strip: the empty-track count, and when there are
+          // any, what an element probe at the CENTRE of the first empty track
+          // hits and that element's background. A slab is the strip's own
+          // container hit with a tinted background; the remedy leaves it
+          // transparent. Asserted below.
           // ONLY a strip with TWO OR MORE rows can have one: `auto-fit`
           // collapses a track that is empty in EVERY row, so a single row of 4
           // cells over 8 tracks stretches the 4 to full width and there is no
-          // remainder to probe (design-probe, measured 2026-09-02 — the probe
-          // point landed outside the strip). With a full row above, the empty
-          // tracks of the last row are occupied above and stay open.
+          // remainder to probe. With a full row above, the empty tracks of the
+          // last row are occupied above and stay open.
           // `elementFromPoint` needs viewport coordinates, so the strip is
           // scrolled into view for the probe and the page is scrolled back — a
           // full-page capture is unaffected by scroll position.
@@ -1036,11 +977,10 @@ async function main() {
             );
           }
           // 2b. AND ITS INK IS ON THE AXIS TOO. The box being centred is not the
-          //     same claim as the reader seeing something centred: a table given
-          //     the whole 1040px band but holding 291px of data had a perfectly
-          //     centred box and cells pinned to the band's left edge, 374.7px off
-          //     the column axis, and the box assertion above passed it at 0.
-          //     Reported since #11651, asserted here.
+          //     same claim as the reader seeing something centred: a narrow table
+          //     given the whole band can have a perfectly centred box and cells
+          //     pinned to the band's left edge, and the box assertion above
+          //     passes it at 0.
           //
           //     A component whose ink is WIDER than its box is self-scrolling —
           //     the box is the frame, the ink runs past it, and where that ink
@@ -1057,14 +997,10 @@ async function main() {
             );
           }
           // 2c. A component that WANTS more than the column must get at least the
-          //     column. This was "no breakout component is ever narrower than the
-          //     column", which was true while every component took the band's
-          //     width unconditionally — and became wrong the moment a
-          //     content-narrow table stopped claiming a band it does not fill (a
-          //     291px table SHOULD measure 291px). What still cannot happen is a
-          //     component whose ink needs more room than the column while its box
-          //     is smaller than the column: that is the band clause having died,
-          //     which is the regression this leg was built to catch.
+          //     column. A content-narrow table may measure narrower than the
+          //     column (a 291px table SHOULD measure 291px); what cannot happen
+          //     is a component whose ink needs more room than the column while
+          //     its box is smaller than the column — the band clause having died.
           if (b.inkWidth > seen.columnContentWidth + 1 && b.width < seen.columnContentWidth - 1) {
             fail(
               `${cell}: ${b.kind} holds ${b.inkWidth}px of ink but measures only ${b.width}px, ` +
@@ -1101,8 +1037,7 @@ async function main() {
         // whole defect, and an average over ten good ones would hide it.
         // Only the HEADING shape is asserted against the target — that is the one
         // the device sizes. Container-shaped sections are reported with their
-        // measured (unsized) numbers; see the measurement comment for why holding
-        // them to 92px here would red a committed fixture for an unfixed defect.
+        // measured (unsized) numbers; see the measurement comment for why.
         const sized = seen.sectionBeats.filter((b) => b.kind === "heading");
         for (const b of sized) {
           if (Math.abs(b.gap - SECTION_BEAT_PX) > SECTION_BEAT_TOL_PX) {
@@ -1154,13 +1089,8 @@ async function main() {
         // beat assertion above measured must also appear in the census as a heavy
         // rule, so the two halves cannot pass each other's absence.
         // The mirror is against every boundary whose rule PAINTS HEAVY, not
-        // against the heading-shaped ones. Until #15806 those were the same set;
-        // that commit gave the CONTAINER-opening h2 the same device, so
-        // `eight-minute-erasure`'s closing declaration section draws 2px while
-        // `design-probe`'s three containers still draw 1px. Comparing the census
-        // against `sized.length` counted the first as a boundary that is not
-        // there ("7 heavy section rule(s) but 6 … measured") and would have
-        // counted the second as a rule that does not paint.
+        // against the heading-shaped ones: a container-opening h2 can carry the
+        // same 2px device while other containers still draw 1px.
         const heavyBeats = seen.sectionBeats.filter((b) => b.rule >= HEAVY_PX);
         if (census.structuralHeavy !== heavyBeats.length) {
           fail(
@@ -1204,10 +1134,6 @@ async function main() {
         // Then the hit: the strip's own transparent container. A cell or a kilde
         // there means the geometry was mis-measured; a tinted container is the
         // slab (rgba(0, 0, 0, 0) is what Chromium reports for `transparent`).
-        // Red-before (2026-09-02): with `background: var(--paper-rule)` restored
-        // on `.bp-paper-surface .bp-stats`, stat-partial-row reds here —
-        // "the container's background is rgb(221, 231, 226), not transparent"
-        // (light, evergreen pin) — and goes green again once it is removed.
         for (const s of seen.statRemainder ?? []) {
           if (s.emptyTracks === 0) continue;
           if (!s.probe) {
@@ -1249,13 +1175,11 @@ async function main() {
           // first classed ancestor, or any non-div, means the paragraph belongs to
           // a COMPONENT and carries that component's rhythm, not the page's.
           //
-          // This predicate is the arm's scar. The first version of it was
-          // `#paper-body p` with `!p.className`, which also swept the paragraphs
-          // inside `.bp-steps__body` (4.8px each) — enough of them on
-          // heggemsnes-act to drag the MEDIAN to 4.8px. That reported a 19.4px
-          // clearance and passed, measuring something that was never the prose
-          // beat. The cross-check below is what turns that class of mistake into
-          // a red instead of a comfortable number.
+          // `#paper-body p` with `!p.className` is NOT this predicate: it also
+          // sweeps the paragraphs inside components like `.bp-steps__body`,
+          // whose small margins can drag the MEDIAN and report a comfortable
+          // clearance that was never the prose beat. The cross-check below is
+          // what turns that class of mistake into a red.
           const isProse = (el) => {
             if (el.className) return false;
             let n = el.parentElement;
@@ -1346,12 +1270,8 @@ async function main() {
         // The capture itself is a place a false green hides: Playwright's JPEG
         // encoder writes a ZERO-BYTE file (no throw, no warning) when a
         // full-page capture exceeds JPEG's 65,535px dimension cap. So: never
-        // trust the call, stat the file. An @1x demotion retry used to live
-        // here for that case; it NEVER fired — zero `*@1x.*` files in
-        // baselines/, and hobby-hardening-capstone, the paper it was written
-        // for, captures at 2x in both formats — so the untested branch was
-        // removed (pe-w2-bl-device5-ratio-arm) and an under-size capture is a
-        // plain hard red below.
+        // trust the call, stat the file. An under-size capture is a plain hard
+        // red below.
         const file = path.join(outDir, `${cell}.${FORMAT}`);
         await page.screenshot({
           path: file,

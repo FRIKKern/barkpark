@@ -25,8 +25,10 @@ defmodule Barkpark.Content.InsertOnly do
   driven by order, not by time: `{site, fun}` under the same `:writer_fault`
   config `Content.Writer` and `Content.BatchFault` read runs `fun` at that site.
   The sites are `:restore_after_state_check` (in `Content.Revisions`, after the
-  restore's own compare), `:insert_only_before_lock` and
-  `:insert_only_before_insert`. `nil` outside tests: one `Application.get_env`.
+  restore's own compare), `:insert_only_before_lock`,
+  `:insert_only_before_insert` and `:unpublish_after_draft_lock` (in
+  `Content.Lifecycle`, once unpublish holds the draft row). `nil` outside
+  tests: one `Application.get_env`.
   """
 
   alias Barkpark.Repo
@@ -54,7 +56,7 @@ defmodule Barkpark.Content.InsertOnly do
   and retry once if the destination is empty.
   """
   def insert(attrs, type, dataset, opts) do
-    changeset = Document.changeset(%Document{}, attrs)
+    changeset = Document.changeset(%Document{}, attrs, opts[:forked_from])
     doc_id = Map.get(attrs, "doc_id")
 
     cond do

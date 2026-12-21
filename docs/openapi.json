@@ -90,6 +90,9 @@
             "minLength": 1,
             "type": "string"
           },
+          "notice": {
+            "type": "string"
+          },
           "path": {
             "minLength": 1,
             "type": "string"
@@ -97,13 +100,18 @@
           "size": {
             "minimum": 0,
             "type": "integer"
+          },
+          "untrusted": {
+            "const": true
           }
         },
         "required": [
           "base64",
           "contentType",
+          "notice",
           "path",
-          "size"
+          "size",
+          "untrusted"
         ],
         "type": "object"
       },
@@ -266,6 +274,9 @@
             "minLength": 1,
             "type": "string"
           },
+          "notice": {
+            "type": "string"
+          },
           "rev": {
             "minLength": 1,
             "type": "string"
@@ -273,6 +284,9 @@
           "title": {
             "minLength": 1,
             "type": "string"
+          },
+          "untrusted": {
+            "const": true
           },
           "updatedAt": {
             "format": "date-time",
@@ -293,8 +307,10 @@
           "files",
           "icon",
           "id",
+          "notice",
           "rev",
           "title",
+          "untrusted",
           "updatedAt",
           "visibility"
         ],
@@ -312,24 +328,36 @@
         ],
         "type": "object"
       },
-      "BarkifactDeleted": {
+      "BarkifactDeleteConfirmation": {
         "properties": {
+          "confirmUrl": {
+            "format": "uri",
+            "type": "string"
+          },
           "deleted": {
-            "const": true
+            "const": false
           },
           "id": {
             "minLength": 1,
             "type": "string"
           },
-          "rev": {
-            "minLength": 1,
+          "needsHuman": {
+            "const": true
+          },
+          "notice": {
             "type": "string"
+          },
+          "untrusted": {
+            "const": true
           }
         },
         "required": [
+          "confirmUrl",
           "deleted",
           "id",
-          "rev"
+          "needsHuman",
+          "notice",
+          "untrusted"
         ],
         "type": "object"
       },
@@ -404,6 +432,9 @@
             "minLength": 1,
             "type": "string"
           },
+          "notice": {
+            "type": "string"
+          },
           "rev": {
             "minLength": 1,
             "type": "string"
@@ -417,6 +448,9 @@
               "string",
               "null"
             ]
+          },
+          "untrusted": {
+            "const": true
           },
           "updatedAt": {
             "format": "date-time",
@@ -439,9 +473,11 @@
           "files",
           "icon",
           "id",
+          "notice",
           "rev",
           "title",
           "typeRef",
+          "untrusted",
           "updatedAt",
           "visibility"
         ],
@@ -473,7 +509,7 @@
         "properties": {
           "barkifacts": {
             "items": {
-              "$ref": "#/components/schemas/BarkifactReceipt"
+              "$ref": "#/components/schemas/BarkifactReceiptMetadata"
             },
             "type": "array"
           },
@@ -482,16 +518,55 @@
               "string",
               "null"
             ]
+          },
+          "notice": {
+            "type": "string"
+          },
+          "untrusted": {
+            "const": true
           }
         },
         "required": [
           "barkifacts",
-          "nextCursor"
+          "nextCursor",
+          "notice",
+          "untrusted"
         ],
         "type": "object"
       },
       "BarkifactPublishInput": {
         "description": "title overrides the HTML title; if omitted, the first nonblank <title> in the first 8192 bytes is used.",
+        "else": {
+          "not": {
+            "required": [
+              "ifRev"
+            ]
+          },
+          "properties": {
+            "files": {
+              "items": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/BarkifactTextFileInput"
+                  },
+                  {
+                    "$ref": "#/components/schemas/BarkifactBinaryFileInput"
+                  }
+                ]
+              },
+              "maxItems": 255,
+              "type": "array"
+            }
+          },
+          "required": [
+            "entry"
+          ]
+        },
+        "if": {
+          "required": [
+            "id"
+          ]
+        },
         "properties": {
           "capabilities": {
             "anyOf": [
@@ -525,24 +600,119 @@
             "type": "string"
           },
           "files": {
-            "items": {
-              "oneOf": [
-                {
-                  "$ref": "#/components/schemas/BarkifactTextFileInput"
+            "oneOf": [
+              {
+                "items": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/BarkifactTextFileInput"
+                    },
+                    {
+                      "$ref": "#/components/schemas/BarkifactBinaryFileInput"
+                    },
+                    {
+                      "properties": {
+                        "path": {
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        "text": {
+                          "type": "null"
+                        }
+                      },
+                      "required": [
+                        "path",
+                        "text"
+                      ],
+                      "type": "object"
+                    }
+                  ]
                 },
-                {
-                  "$ref": "#/components/schemas/BarkifactBinaryFileInput"
-                }
-              ]
-            },
-            "maxItems": 255,
-            "type": "array"
+                "maxItems": 255,
+                "type": "array"
+              },
+              {
+                "additionalProperties": {
+                  "oneOf": [
+                    {
+                      "properties": {
+                        "contentType": {
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        "path": {
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        "size": {
+                          "maximum": 16777216,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "text": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "contentType",
+                        "size",
+                        "text"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "properties": {
+                        "base64": {
+                          "type": "string"
+                        },
+                        "contentType": {
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        "path": {
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        "size": {
+                          "maximum": 15728640,
+                          "minimum": 0,
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "contentType",
+                        "size",
+                        "base64"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "maxProperties": 255,
+                "type": "object"
+              }
+            ]
           },
           "icon": {
             "type": [
               "string",
               "null"
             ]
+          },
+          "id": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "ifRev": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "replaceFiles": {
+            "description": "true keeps only the files sent; the default keeps omitted files.",
+            "type": "boolean"
           },
           "title": {
             "type": "string"
@@ -561,12 +731,84 @@
             "type": "string"
           }
         },
-        "required": [
-          "entry"
-        ],
+        "required": [],
+        "then": {
+          "required": [
+            "ifRev"
+          ]
+        },
         "type": "object"
       },
       "BarkifactReceipt": {
+        "properties": {
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "files": {
+            "items": {
+              "$ref": "#/components/schemas/BarkifactFileMetadata"
+            },
+            "type": "array"
+          },
+          "icon": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "notice": {
+            "type": "string"
+          },
+          "rev": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "title": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "untrusted": {
+            "const": true
+          },
+          "updatedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "visibility": {
+            "enum": [
+              "private",
+              "workspace"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "createdAt",
+          "description",
+          "files",
+          "icon",
+          "id",
+          "notice",
+          "rev",
+          "title",
+          "untrusted",
+          "updatedAt",
+          "visibility"
+        ],
+        "type": "object"
+      },
+      "BarkifactReceiptMetadata": {
         "properties": {
           "createdAt": {
             "format": "date-time",
@@ -627,10 +869,30 @@
         ],
         "type": "object"
       },
+      "BarkifactRollbackInput": {
+        "properties": {
+          "ifRev": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "toRev": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "ifRev",
+          "toRev"
+        ],
+        "type": "object"
+      },
       "BarkifactTextFile": {
         "properties": {
           "contentType": {
             "minLength": 1,
+            "type": "string"
+          },
+          "notice": {
             "type": "string"
           },
           "path": {
@@ -643,13 +905,18 @@
           },
           "text": {
             "type": "string"
+          },
+          "untrusted": {
+            "const": true
           }
         },
         "required": [
           "contentType",
+          "notice",
           "path",
           "size",
-          "text"
+          "text",
+          "untrusted"
         ],
         "type": "object"
       },
@@ -821,6 +1088,10 @@
             "minLength": 1,
             "type": "string"
           },
+          "replaceFiles": {
+            "description": "true keeps only the files sent; the default keeps omitted files.",
+            "type": "boolean"
+          },
           "title": {
             "type": "string"
           },
@@ -845,6 +1116,12 @@
       },
       "BarkifactVersions": {
         "properties": {
+          "notice": {
+            "type": "string"
+          },
+          "untrusted": {
+            "const": true
+          },
           "versions": {
             "items": {
               "properties": {
@@ -905,6 +1182,8 @@
           }
         },
         "required": [
+          "notice",
+          "untrusted",
           "versions"
         ],
         "type": "object"
@@ -965,6 +1244,7 @@
                   "export_already_running",
                   "export_build_failed",
                   "export_transport_failed",
+                  "field_conflict",
                   "fixed_document",
                   "forbidden",
                   "forbidden_field",
@@ -983,6 +1263,7 @@
                   "import_spill_write_failed",
                   "insufficient_disk_space",
                   "internal_error",
+                  "invalid_contract",
                   "invalid_conversation",
                   "invalid_deploy_mode",
                   "invalid_enrollment",
@@ -1013,19 +1294,27 @@
                   "no_user_identity",
                   "not_acceptable",
                   "not_found",
+                  "override_requires_admin",
                   "owner_only",
+                  "pairing_expired",
                   "paper_exists",
                   "paper_not_in_scope",
                   "paper_rev_unreadable",
                   "payload_too_large",
                   "precondition_failed",
                   "private_field_bound",
+                  "publish_approval_required",
+                  "publish_review_stale",
                   "quota_exceeded",
                   "rate_limited",
                   "replay_unavailable",
+                  "request_gone",
+                  "request_mismatch",
+                  "request_retired",
                   "rev_mismatch",
                   "runtime_capacity",
                   "runtime_unavailable",
+                  "save_capacity",
                   "schema_has_documents",
                   "searchable_text_too_large",
                   "session_restarting",
@@ -1802,6 +2091,63 @@
           "workspace"
         ],
         "x-barkpark-scope": "scoped_read"
+      }
+    },
+    "/v1/auth/login-links": {
+      "post": {
+        "operationId": "auth.login-link",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Document"
+              }
+            }
+          },
+          "description": "Request body fields: email.",
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Document"
+                }
+              }
+            },
+            "description": "Mutation applied."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Platform operator only: mint a one-time sign-in link for an account, to hand over on a box without mail. Single-use; expires in 15 minutes.",
+        "tags": [
+          "auth"
+        ],
+        "x-barkpark-scope": "admin"
       }
     },
     "/w/{workspace_slug}/p/{project_slug}/v1/media/{dataset}/search": {
@@ -3913,10 +4259,18 @@
                             "message"
                           ],
                           "type": "object"
+                        },
+                        "notice": {
+                          "type": "string"
+                        },
+                        "untrusted": {
+                          "const": true
                         }
                       },
                       "required": [
-                        "error"
+                        "error",
+                        "notice",
+                        "untrusted"
                       ],
                       "type": "object"
                     },
@@ -3986,6 +4340,16 @@
           "required": true
         },
         "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BarkifactReceipt"
+                }
+              }
+            },
+            "description": "Published a new revision."
+          },
           "201": {
             "content": {
               "application/json": {
@@ -4072,6 +4436,16 @@
             },
             "description": "Workspace, dataset, document or file unavailable."
           },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BarkifactConflict"
+                }
+              }
+            },
+            "description": "The revision precondition failed. The body includes the live receipt."
+          },
           "413": {
             "content": {
               "application/json": {
@@ -4096,10 +4470,18 @@
                             "message"
                           ],
                           "type": "object"
+                        },
+                        "notice": {
+                          "type": "string"
+                        },
+                        "untrusted": {
+                          "const": true
                         }
                       },
                       "required": [
-                        "error"
+                        "error",
+                        "notice",
+                        "untrusted"
                       ],
                       "type": "object"
                     },
@@ -4137,10 +4519,18 @@
                             "message"
                           ],
                           "type": "object"
+                        },
+                        "notice": {
+                          "type": "string"
+                        },
+                        "untrusted": {
+                          "const": true
                         }
                       },
                       "required": [
-                        "error"
+                        "error",
+                        "notice",
+                        "untrusted"
                       ],
                       "type": "object"
                     },
@@ -4199,7 +4589,7 @@
             "bearerAuth": []
           }
         ],
-        "summary": "Publish a Barkifact.",
+        "summary": "Create a Barkifact or publish a new revision.",
         "tags": [
           "barkifact"
         ],
@@ -4587,6 +4977,293 @@
           "doc"
         ],
         "x-barkpark-scope": "write"
+      }
+    },
+    "/w/{workspace_slug}/p/{project_slug}/v1/barkifacts/{id}/rollback": {
+      "post": {
+        "operationId": "barkifact.rollback.scoped",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "workspace_slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "project_slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Dataset slug. Defaults to production or the dataset bound to the token.",
+            "in": "query",
+            "name": "dataset",
+            "required": false,
+            "schema": {
+              "maxLength": 63,
+              "pattern": "^[a-z0-9][a-z0-9_-]*$",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BarkifactRollbackInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BarkifactReceipt"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "properties": {
+                        "code": {
+                          "const": "malformed"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Malformed JSON request body."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "properties": {
+                        "code": {
+                          "const": "not_found"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Workspace, dataset, document or file unavailable."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BarkifactConflict"
+                }
+              }
+            },
+            "description": "The revision precondition failed. The body includes the live receipt."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "file_too_large",
+                                "version_too_large"
+                              ]
+                            },
+                            "message": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "code",
+                            "message"
+                          ],
+                          "type": "object"
+                        },
+                        "notice": {
+                          "type": "string"
+                        },
+                        "untrusted": {
+                          "const": true
+                        }
+                      },
+                      "required": [
+                        "error",
+                        "notice",
+                        "untrusted"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "$ref": "#/components/schemas/Error"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "A text file over 16 MB, a binary file over 15 MB, a version over 256 MB, or a document or request body that is too large."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "invalid_input",
+                                "too_many_files",
+                                "version_too_many_files"
+                              ]
+                            },
+                            "message": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "code",
+                            "message"
+                          ],
+                          "type": "object"
+                        },
+                        "notice": {
+                          "type": "string"
+                        },
+                        "untrusted": {
+                          "const": true
+                        }
+                      },
+                      "required": [
+                        "error",
+                        "notice",
+                        "untrusted"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "$ref": "#/components/schemas/Error"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Invalid request body or pagination parameters, more than 255 files in one request, or more than 511 files in one version."
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "const": "storage_unavailable"
+                            },
+                            "message": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "code",
+                            "message"
+                          ],
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "error"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "$ref": "#/components/schemas/Error"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Document or file storage is temporarily unavailable."
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Publish a previous revision again.",
+        "tags": [
+          "barkifact"
+        ],
+        "x-barkpark-scope": "scoped_write"
       }
     },
     "/w/{workspace_slug}/p/{project_slug}/v1/media/{dataset}/search/insights": {
@@ -5628,6 +6305,176 @@
         "x-barkpark-scope": "write"
       }
     },
+    "/v1/data/changes/{dataset}": {
+      "get": {
+        "operationId": "doc.changes",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "dataset",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Opaque cursor from a previous page's cursor, for the same dataset at the same URL. Omit or 0 for the start.",
+            "in": "query",
+            "name": "since",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Max events to scan for this page (max 200).",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "changes": {
+                      "items": {
+                        "properties": {
+                          "cursor": {
+                            "description": "Opaque; the position just past this change.",
+                            "type": "string"
+                          },
+                          "deleted": {
+                            "type": "boolean"
+                          },
+                          "doc_id": {
+                            "type": "string"
+                          },
+                          "event_id": {
+                            "description": "The event id, as a listen stream's Last-Event-ID.",
+                            "type": "string"
+                          },
+                          "mutation": {
+                            "type": "string"
+                          },
+                          "previous_rev": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "project_id": {
+                            "format": "uuid",
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "rev": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "timestamp": {
+                            "format": "date-time",
+                            "type": "string"
+                          },
+                          "type": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "doc_id",
+                          "type",
+                          "project_id",
+                          "mutation",
+                          "rev",
+                          "previous_rev",
+                          "deleted",
+                          "cursor",
+                          "event_id",
+                          "timestamp"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "count": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "cursor": {
+                      "description": "Opaque position of the last event this page scanned; send it back as ?since=.",
+                      "type": "string"
+                    },
+                    "has_more": {
+                      "type": "boolean"
+                    },
+                    "limit": {
+                      "maximum": 200,
+                      "minimum": 1,
+                      "type": "integer"
+                    },
+                    "since": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "changes",
+                    "count",
+                    "limit",
+                    "since",
+                    "cursor",
+                    "has_more"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "malformed: ?limit is not a whole number, or ?since is not a cursor this server issued for this dataset at this URL."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "List the documents that changed after a cursor, oldest first, with the cursor to resume from. Deleted documents are flagged; documents you cannot read are left out.",
+        "tags": [
+          "doc"
+        ],
+        "x-barkpark-scope": "read"
+      }
+    },
     "/v1/plugins/bulldocs/render": {
       "post": {
         "operationId": "bulldocs.render",
@@ -6626,11 +7473,11 @@
           }
         ],
         "responses": {
-          "200": {
+          "202": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/BarkifactDeleted"
+                  "$ref": "#/components/schemas/BarkifactDeleteConfirmation"
                 }
               }
             },
@@ -6674,43 +7521,6 @@
           },
           "429": {
             "$ref": "#/components/responses/RateLimited"
-          },
-          "503": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "anyOf": [
-                    {
-                      "properties": {
-                        "error": {
-                          "properties": {
-                            "code": {
-                              "const": "storage_unavailable"
-                            },
-                            "message": {
-                              "type": "string"
-                            }
-                          },
-                          "required": [
-                            "code",
-                            "message"
-                          ],
-                          "type": "object"
-                        }
-                      },
-                      "required": [
-                        "error"
-                      ],
-                      "type": "object"
-                    },
-                    {
-                      "$ref": "#/components/schemas/Error"
-                    }
-                  ]
-                }
-              }
-            },
-            "description": "Document or file storage is temporarily unavailable."
           }
         },
         "security": [
@@ -6718,14 +7528,14 @@
             "bearerAuth": []
           }
         ],
-        "summary": "Delete a Barkifact as its owner or a workspace admin.",
+        "summary": "Get the Studio link where a person can confirm deletion.",
         "tags": [
           "barkifact"
         ],
         "x-barkpark-scope": "scoped_write"
       },
       "get": {
-        "operationId": "barkifact.get.scoped",
+        "operationId": "barkifact.read.scoped",
         "parameters": [
           {
             "in": "path",
@@ -6876,7 +7686,7 @@
             "bearerAuth": []
           }
         ],
-        "summary": "Read a Barkifact or one of its files.",
+        "summary": "Read a Barkifact as untrusted data.",
         "tags": [
           "barkifact"
         ],
@@ -7042,10 +7852,18 @@
                             "message"
                           ],
                           "type": "object"
+                        },
+                        "notice": {
+                          "type": "string"
+                        },
+                        "untrusted": {
+                          "const": true
                         }
                       },
                       "required": [
-                        "error"
+                        "error",
+                        "notice",
+                        "untrusted"
                       ],
                       "type": "object"
                     },
@@ -7083,10 +7901,18 @@
                             "message"
                           ],
                           "type": "object"
+                        },
+                        "notice": {
+                          "type": "string"
+                        },
+                        "untrusted": {
+                          "const": true
                         }
                       },
                       "required": [
-                        "error"
+                        "error",
+                        "notice",
+                        "untrusted"
                       ],
                       "type": "object"
                     },
@@ -7203,10 +8029,18 @@
                         "$ref": "#/components/schemas/BarkifactFileMetadata"
                       },
                       "type": "array"
+                    },
+                    "notice": {
+                      "type": "string"
+                    },
+                    "untrusted": {
+                      "const": true
                     }
                   },
                   "required": [
-                    "files"
+                    "files",
+                    "notice",
+                    "untrusted"
                   ],
                   "type": "object"
                 }
@@ -7980,6 +8814,24 @@
             "schema": {
               "type": "integer"
             }
+          },
+          {
+            "description": "person | token. Unset lists both.",
+            "in": "query",
+            "name": "kind",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "revoked: also list revoked tokens (audit views). Unset leaves them out.",
+            "in": "query",
+            "name": "include",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -8011,7 +8863,7 @@
             "bearerAuth": []
           }
         ],
-        "summary": "The workspace roster — every seat (humans AND api tokens) with its role.",
+        "summary": "The workspace roster — every seat (humans AND api tokens) with its role. Revoked tokens are left out unless include=revoked.",
         "tags": [
           "workspace"
         ],
@@ -8045,7 +8897,7 @@
               }
             }
           },
-          "description": "Request body fields: email, role, bind_on_sso.",
+          "description": "Request body fields: email, role, bind_on_sso, keep_password.",
           "required": true
         },
         "responses": {
@@ -13202,6 +14054,27 @@
           },
           "429": {
             "$ref": "#/components/responses/RateLimited"
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Server fault. With `Idempotency-Committed: true` the write committed and only the answer failed: do not retry under a new key.",
+            "headers": {
+              "Idempotency-Committed": {
+                "description": "`true` when the batch committed before this fault (sent only with an Idempotency-Key, and replayed with it). Absent: the fault may or may not hide a commit.",
+                "schema": {
+                  "enum": [
+                    "true"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -14226,6 +15099,262 @@
           "media"
         ],
         "x-barkpark-scope": "none"
+      }
+    },
+    "/w/{workspace_slug}/p/{project_slug}/v1/schemas/{dataset}/{name}/hook-runs": {
+      "get": {
+        "operationId": "schema.hook-runs.scoped",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "workspace_slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "project_slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "dataset",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "failed (retryable, discarded or cancelled) or one state: available, scheduled, executing, retryable, completed, discarded, cancelled.",
+            "in": "query",
+            "name": "state",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Max runs to return (max 200).",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "count": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "dataset": {
+                      "type": "string"
+                    },
+                    "runs": {
+                      "items": {
+                        "properties": {
+                          "attempt": {
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          "attemptedAt": {
+                            "format": "date-time",
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "cancelledAt": {
+                            "format": "date-time",
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "completedAt": {
+                            "format": "date-time",
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "depth": {
+                            "type": [
+                              "integer",
+                              "null"
+                            ]
+                          },
+                          "discardedAt": {
+                            "format": "date-time",
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "docId": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "errors": {
+                            "items": {
+                              "properties": {
+                                "at": {
+                                  "type": "string"
+                                },
+                                "attempt": {
+                                  "type": "integer"
+                                },
+                                "error": {
+                                  "type": "string"
+                                }
+                              },
+                              "type": "object"
+                            },
+                            "type": "array"
+                          },
+                          "failed": {
+                            "type": "boolean"
+                          },
+                          "id": {
+                            "type": "integer"
+                          },
+                          "insertedAt": {
+                            "format": "date-time",
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "maxAttempts": {
+                            "minimum": 1,
+                            "type": "integer"
+                          },
+                          "mode": {
+                            "enum": [
+                              "doc",
+                              "type"
+                            ],
+                            "type": "string"
+                          },
+                          "scheduledAt": {
+                            "format": "date-time",
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "sourceId": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "state": {
+                            "enum": [
+                              "available",
+                              "scheduled",
+                              "executing",
+                              "retryable",
+                              "completed",
+                              "discarded",
+                              "cancelled"
+                            ],
+                            "type": "string"
+                          },
+                          "trigger": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "type": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "mode",
+                          "type",
+                          "state",
+                          "failed",
+                          "attempt",
+                          "errors"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "type": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "dataset",
+                    "count",
+                    "runs"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "validation_failed: state is not a run state."
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "List the newest derived-field runs for a schema: state, attempts and every error. Failed runs are retried, then kept as discarded or cancelled.",
+        "tags": [
+          "schema"
+        ],
+        "x-barkpark-scope": "scoped_admin"
       }
     },
     "/v1/graph/{id}/tasks": {
@@ -15431,6 +16560,125 @@
           "workspace"
         ],
         "x-barkpark-scope": "admin"
+      }
+    },
+    "/w/{workspace_slug}/p/{project_slug}/v1/schemas/{dataset}/{name}/recompute": {
+      "post": {
+        "operationId": "schema.recompute.scoped",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "workspace_slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "project_slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "dataset",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "maxProperties": 0,
+                "type": "object"
+              }
+            }
+          },
+          "description": "No body is read; send none or an empty object.",
+          "required": false
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "dataset": {
+                      "type": "string"
+                    },
+                    "documents": {
+                      "description": "Published documents of the type the rebuild will visit.",
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "jobId": {
+                      "description": "The first run; see schema hook-runs.",
+                      "type": "integer"
+                    },
+                    "type": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "dataset",
+                    "jobId",
+                    "documents"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Accepted: the rebuild runs in background pages. Follow jobId with schema hook-runs."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "validation_failed: no field of the schema declares a derived rule."
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Rebuild the derived fields of every published document of a schema, in background pages. Answers with the job id; follow it with schema hook-runs.",
+        "tags": [
+          "schema"
+        ],
+        "x-barkpark-scope": "scoped_admin"
       }
     },
     "/v1/data/schedules/{dataset}/{schedule_id}/pause": {
@@ -18424,6 +19672,27 @@
           },
           "429": {
             "$ref": "#/components/responses/RateLimited"
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Server fault. With `Idempotency-Committed: true` the write committed and only the answer failed: do not retry under a new key.",
+            "headers": {
+              "Idempotency-Committed": {
+                "description": "`true` when the batch committed before this fault (sent only with an Idempotency-Key, and replayed with it). Absent: the fault may or may not hide a commit.",
+                "schema": {
+                  "enum": [
+                    "true"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -22021,7 +23290,7 @@
             "bearerAuth": []
           }
         ],
-        "summary": "Publish (upsert) a paper from a portable-doc block payload. blocks[] is the door: 56 renderer block types (chart, diagram, asciicast, diff, filetree, pipeline, …) with value-keyed inline leaves — items and cells are objects carrying a value key, never bare strings (a bare string publishes clean and renders blank). Guide: /papers/paper-authoring-excellence. body_html is a legacy last resort — hand-rolled HTML renders flat and loses tables in the terminal reader. Reader spacing law: empty paragraph blocks are editor scaffolds, not published layout — remove them from ingest payloads; shared reader tokens own section rhythm. Composition caps, scoped to papers tagged epic-cycle-wave-paper: at most 80 top-level blocks and at most 16 top-level headings. Past either, the publish is refused 422 invalid_epic_paper_quality with details.failures naming top_level_block_overload / top_level_heading_overload and details.limits carrying that cap's max and your actual count. Untagged papers are unaffected. No if-rev on this verb: it is an unfenced create-or-replace, and a body carrying ifRev/if_rev is refused 400. The fenced path is POST /v1/plugins/bulldocs/papers/:slug/ops (bp bulldocs patch --if-rev), which rejects a stale rev with 412 precondition_failed.",
+        "summary": "Publish (upsert) a paper from a portable-doc block payload. blocks[] is the door: 56 renderer block types (chart, diagram, asciicast, diff, filetree, pipeline, …) with value-keyed inline leaves — items and cells are objects carrying a value key, never bare strings (a bare string publishes clean and renders blank). Guide: /papers/paper-authoring-excellence. body_html is a legacy last resort — hand-rolled HTML renders flat and loses tables in the terminal reader. Reader spacing law: empty paragraph blocks are editor scaffolds, not published layout — remove them from ingest payloads; shared reader tokens own section rhythm. Composition caps, scoped to papers tagged epic-cycle-wave-paper: at most 80 top-level blocks and at most 16 top-level headings. Past either, the publish is refused 422 invalid_epic_paper_quality with details.failures naming top_level_block_overload / top_level_heading_overload and details.limits carrying that cap's max and your actual count. Untagged papers are unaffected. Send ifRev in the body to update an existing paper at its current revision. A stale revision returns 412 precondition_failed. The spelling if_rev is refused 400. For block edits use POST /v1/plugins/bulldocs/papers/:slug/ops (bp bulldocs patch --if-rev).",
         "tags": [
           "bulldocs"
         ],
@@ -23292,6 +24561,91 @@
         "x-barkpark-scope": "write"
       }
     },
+    "/w/{workspace_slug}/p/{project_slug}/v1/data/search/{dataset}/reindex": {
+      "post": {
+        "operationId": "search.reindex.scoped",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "workspace_slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "project_slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "dataset",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Document"
+              }
+            }
+          },
+          "description": "Request body fields: types.",
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Document"
+                }
+              }
+            },
+            "description": "Mutation applied."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Enqueue an Indx blue/green rebuild for a dataset.",
+        "tags": [
+          "search"
+        ],
+        "x-barkpark-scope": "read"
+      }
+    },
     "/w/{workspace_slug}/p/{project_slug}/v1/plugins/github/status": {
       "get": {
         "operationId": "github.status.scoped",
@@ -23757,6 +25111,15 @@
             "required": false,
             "schema": {
               "type": "integer"
+            }
+          },
+          {
+            "description": "Only the revisions after this _rev or revision id, oldest first, with content (offline sync). Not with offset; page on with next_since_rev.",
+            "in": "query",
+            "name": "sinceRev",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -25046,6 +26409,192 @@
         "x-barkpark-scope": "admin"
       }
     },
+    "/w/{workspace_slug}/p/{project_slug}/v1/data/changes/{dataset}": {
+      "get": {
+        "operationId": "doc.changes.scoped",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "workspace_slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "project_slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "dataset",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Opaque cursor from a previous page's cursor, for the same dataset at the same URL. Omit or 0 for the start.",
+            "in": "query",
+            "name": "since",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Max events to scan for this page (max 200).",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "changes": {
+                      "items": {
+                        "properties": {
+                          "cursor": {
+                            "description": "Opaque; the position just past this change.",
+                            "type": "string"
+                          },
+                          "deleted": {
+                            "type": "boolean"
+                          },
+                          "doc_id": {
+                            "type": "string"
+                          },
+                          "event_id": {
+                            "description": "The event id, as a listen stream's Last-Event-ID.",
+                            "type": "string"
+                          },
+                          "mutation": {
+                            "type": "string"
+                          },
+                          "previous_rev": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "project_id": {
+                            "format": "uuid",
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "rev": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "timestamp": {
+                            "format": "date-time",
+                            "type": "string"
+                          },
+                          "type": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "doc_id",
+                          "type",
+                          "project_id",
+                          "mutation",
+                          "rev",
+                          "previous_rev",
+                          "deleted",
+                          "cursor",
+                          "event_id",
+                          "timestamp"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "count": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "cursor": {
+                      "description": "Opaque position of the last event this page scanned; send it back as ?since=.",
+                      "type": "string"
+                    },
+                    "has_more": {
+                      "type": "boolean"
+                    },
+                    "limit": {
+                      "maximum": 200,
+                      "minimum": 1,
+                      "type": "integer"
+                    },
+                    "since": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "changes",
+                    "count",
+                    "limit",
+                    "since",
+                    "cursor",
+                    "has_more"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "malformed: ?limit is not a whole number, or ?since is not a cursor this server issued for this dataset at this URL."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "List the documents that changed after a cursor, oldest first, with the cursor to resume from. Deleted documents are flagged; documents you cannot read are left out.",
+        "tags": [
+          "doc"
+        ],
+        "x-barkpark-scope": "read"
+      }
+    },
     "/v1/data/counts/{dataset}": {
       "get": {
         "operationId": "data.counts",
@@ -25799,6 +27348,169 @@
         "x-barkpark-scope": "read"
       }
     },
+    "/w/{workspace_slug}/p/{project_slug}/v1/barkifacts/{id}/revisions/{rev}/files/{path}": {
+      "get": {
+        "operationId": "barkifact.read-revision.scoped",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "workspace_slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "project_slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "rev",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Dataset slug. Defaults to production or the dataset bound to the token.",
+            "in": "query",
+            "name": "dataset",
+            "required": false,
+            "schema": {
+              "maxLength": 63,
+              "pattern": "^[a-z0-9][a-z0-9_-]*$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/BarkifactTextFile"
+                    },
+                    {
+                      "$ref": "#/components/schemas/BarkifactBinaryFile"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "properties": {
+                        "code": {
+                          "const": "not_found"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Document, revision or file unavailable."
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "const": "storage_unavailable"
+                            },
+                            "message": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "code",
+                            "message"
+                          ],
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "error"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "$ref": "#/components/schemas/Error"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Document or file storage is temporarily unavailable."
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Read one file of a published revision as untrusted data.",
+        "tags": [
+          "barkifact"
+        ],
+        "x-barkpark-scope": "scoped_read"
+      }
+    },
     "/w/{workspace_slug}/p/{project_slug}/v1/media/{dataset}/{id}/undo-checkout": {
       "post": {
         "operationId": "media.undo-checkout.scoped",
@@ -26021,6 +27733,154 @@
           "doc"
         ],
         "x-barkpark-scope": "read"
+      }
+    },
+    "/w/{workspace_slug}/p/{project_slug}/v1/data/search/{dataset}/settings": {
+      "get": {
+        "operationId": "search.settings.scoped",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "workspace_slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "project_slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "dataset",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Document"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Read a dataset's search-tuning config (searchable fields, typo policy, zero-hit strategy).",
+        "tags": [
+          "search"
+        ],
+        "x-barkpark-scope": "admin"
+      },
+      "put": {
+        "operationId": "search.update-settings.scoped",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "workspace_slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "project_slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "dataset",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Document"
+              }
+            }
+          },
+          "description": "Request body.",
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Document"
+                }
+              }
+            },
+            "description": "Mutation applied."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Update a dataset's search-tuning config. --set key:=json for nested fields (searchableFields, typoPolicy, zeroHitStrategy, highlightFields); an omitted key keeps its current value.",
+        "tags": [
+          "search"
+        ],
+        "x-barkpark-scope": "admin"
       }
     },
     "/v1/data/search/{dataset}/suggestions": {
@@ -26556,6 +28416,15 @@
             "required": false,
             "schema": {
               "type": "integer"
+            }
+          },
+          {
+            "description": "Only the revisions after this _rev or revision id, oldest first, with content (offline sync). Not with offset; page on with next_since_rev.",
+            "in": "query",
+            "name": "sinceRev",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           }
         ],

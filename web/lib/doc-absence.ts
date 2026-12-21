@@ -7,8 +7,7 @@
  *
  * ── THE ASYMMETRY IT ENCODES ────────────────────────────────────────────────
  *
- * `js/packages/core/src/docs.ts` documents a DELIBERATE asymmetry
- * (site-spawner-backlog-core-list-404-swallow, wave-7 D72):
+ * `js/packages/core/src/docs.ts` documents a DELIBERATE asymmetry (wave-7 D72):
  *
  *   - a PUBLIC type with zero matching documents is a 200 with an empty page —
  *     `.findOne()` RESOLVES `null`, because absence of DATA is a normal state;
@@ -24,28 +23,17 @@
  * module came from the slug-query leg, and from the slug-query leg it means the
  * TYPE, not the document.
  *
- * ── WHAT THIS RETIRES (twice, in opposite directions) ───────────────────────
+ * ── WHY A TYPE 404 IS NOT "ABSENT" ──────────────────────────────────────────
  *
- * FIRST, `get-document.ts` wrapped both legs in one try/catch that turned every
- * throw into `{ doc: null, error: err.message }`, so a document that simply did
- * not exist wore the red "Failed to load document." panel behind an HTTP 200
- * where the honest answer is 404. #13431 fixed that by routing the throw here.
- *
- * SECOND — and this is the correction — that fix over-shot: it pushed the TYPE
- * 404 into the ABSENT bucket too, ruling verbatim that "from the reader's point
- * of view the document is ABSENT, so it 404s". The reader is not the only
- * audience. `app/(finder)/d/[type]/[slug]/page.tsx` gates the route on its own
- * hard-coded `KNOWN_TYPES` set, so an unknown type CANNOT arrive from a
- * hand-typed URL — it is rejected by `notFound()` before any fetch. A
- * `BarkparkNotFoundError` therefore reaches this module only for a type THIS
- * SITE claims to render: the schema name is misspelled in the site's own
- * config, or the type is not readable by the configured token. Ruling that
- * absent renders a clean, confident 404 with nothing logged — the operator's
- * only signal is that their content "isn't showing up".
- *
- * `templates/search-starter/lib/doc-absence.ts` reached the same conclusion for
- * the template (PR #15762); this module is the web half of that pair, and
- * `scripts/check-web-fork-drift.sh` INV-7 now watches that the two agree.
+ * `app/(finder)/d/[type]/[slug]/page.tsx` gates the route on its own
+ * hard-coded `KNOWN_TYPES` set, so an unknown type from a hand-typed URL is
+ * rejected by `notFound()` before any fetch. A `BarkparkNotFoundError` therefore
+ * reaches this module only for a type THIS SITE claims to render: the schema
+ * name is misspelled in the site's own config, or the configured token cannot
+ * read the type. Ruling that absent would render a clean 404 with nothing
+ * logged, and the operator's only signal would be that content "isn't showing
+ * up". `templates/search-starter/lib/doc-absence.ts` rules the same way, and
+ * `scripts/check-web-fork-drift.sh` INV-7 checks that the two agree.
  *
  * ── THE LAW ─────────────────────────────────────────────────────────────────
  *

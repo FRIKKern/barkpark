@@ -115,8 +115,8 @@ defmodule BarkparkWeb.MutateIdempotencyKeyBoundTest do
     key = unique("bare")
     id = unique("bare-doc")
     hash = Idempotency.hash_key(key, token.id, "POST", url)
-    :claimed = Idempotency.claim(hash, "mutation")
-    Idempotency.complete(hash, "mutation", 200, ~s({"transactionId":"bare"}), [])
+    {:claimed, claim} = Idempotency.claim(hash, "mutation")
+    Idempotency.complete(claim, 200, ~s({"transactionId":"bare"}), [])
 
     assert Idempotency.claim(hash, "mutation:" <> String.duplicate("0", 64)) == :mismatch
 

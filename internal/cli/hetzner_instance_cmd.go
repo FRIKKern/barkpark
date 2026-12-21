@@ -985,10 +985,10 @@ func runInstanceArchives(out *writer, g globals, args []string) int {
 // ---------------------------------------------------------------------------
 
 func runInstanceDecommission(out *writer, g globals, args []string) int {
-	const usage = "bp cloud hetzner instance decommission <fqdn|server> [--zone <z>] [--fqdn <f>] [--no-archive] [--direct] [--force] [--yes] [--dns-token <t>] [--control-url <u>] [--worker-token <t>]"
+	const usage = "bp cloud hetzner instance decommission <fqdn|server> [--zone <z>] [--fqdn <f>] [--no-archive] [--direct] [--force] [--yes] [--dry-run] [--dns-token <t>] [--control-url <u>] [--worker-token <t>]"
 	a, err := parseHzArgs(args,
 		[]string{"zone", "fqdn", "dns-token", "control-url", "worker-token"},
-		[]string{"no-archive", "direct", "force", "yes"}, usage)
+		[]string{"no-archive", "direct", "force", "yes", "dry-run"}, usage)
 	if err != nil {
 		return useError(out, "usage", err.Error(), exitUsage)
 	}
@@ -1019,10 +1019,22 @@ func runInstanceDecommission(out *writer, g globals, args []string) int {
 		fzone = zone
 	}
 
+	// --dry-run reads, lists and stops: no archive, no deletes, no prompt.
+	if a.bools["dry-run"] {
+		plan := decommPlan{fqdn: fqdn, zone: fzone, label: label, archive: srv != nil && !a.bools["no-archive"]}
+		if srv != nil {
+			plan.server = fmt.Sprintf("%s (id %d, %s)", srv.Name, srv.ID, hzIPv4(srv))
+			plan.ip = hzIPv4(srv)
+			plan.exclusive = plan.ip != "" && !instIPOwnedByOther(ctx, hc, plan.ip, fqdn)
+		}
+		return runDecommPlan(out, ctx, dns, instCP(a), a.bools["direct"], plan)
+	}
+
 	// The typed-name gate covers the WHOLE teardown (server + DNS + registry
 	// row), so it fires before the archive quiesces the box — the first
-	// disruptive step, not just the first delete.
-	if cerr := hzConfirmDestroy(hzStdin, out, "instance", fqdn, a.bools["yes"]); cerr != nil {
+	// disruptive step, not just the first delete. Non-TTY without --yes
+	// refuses (#27669).
+	if cerr := hzConfirmTeardown(hzStdin, out, "instance", fqdn, a.bools["yes"]); cerr != nil {
 		return hzConfirmAbort(out, cerr)
 	}
 
@@ -1835,7 +1847,7 @@ box's database, media, secrets and TLS certs ride inside it.
 USAGE
   bp cloud hetzner instance archive      <fqdn|server> [--stop]
   bp cloud hetzner instance archives     [<fqdn>]
-  bp cloud hetzner instance decommission <fqdn|server> [--no-archive] [--direct] [--force] [--yes]
+  bp cloud hetzner instance decommission <fqdn|server> [--no-archive] [--direct] [--force] [--yes] [--dry-run]
   bp cloud hetzner instance resurrect    <fqdn> [--image <id>] [--type <t>] [--location <l>]
                                          [--ssh-key <k>] [--no-health]
   bp cloud hetzner instance adopt        <fqdn|server> --team <team-id> [--admin-token <t>]

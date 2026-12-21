@@ -203,7 +203,7 @@ the obvious reading of it is wrong. The 23:51Z cutover recreated
 afterwards. That is **not** a deploy deleting that day's maillog. On that box
 `postconf maillog_file` was EMPTY and no syslog daemon was running, so Postfix
 wrote no per-message log at all — the 30 outage alerts sent earlier that day
-never had a server-side record to lose (`tooling/grip/ledger/digest-delivered-and-freeze-date-w27-2026-08-09.md`,
+never had a server-side record to lose (`c318eed604:tooling/grip/ledger/digest-delivered-and-freeze-date-w27-2026-08-09.md`,
 R3). The 7 lines are the entire output that container ever produced.
 
 So 2026-08-08 was a **missing writer**, closed by the `maillog_file` line in

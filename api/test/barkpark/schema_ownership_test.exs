@@ -30,11 +30,18 @@ defmodule Barkpark.SchemaOwnershipTest do
   end
 
   test "a trigger that outlives its function's owner is reported (control)" do
-    # A core-table trigger calling a cycle_fleet function, with no entry in
-    # trigger_owners: dropping cycle_fleet would leave it calling nothing.
+    # The audit resolves the owner by signature. If cycle_fleet is absent,
+    # supply just that signature for the duration of the sandbox transaction.
+    unless OwnedTables.function_exists?("barkpark_teardown_cycle_ledger()") do
+      Repo.query!("""
+      CREATE FUNCTION public.barkpark_teardown_cycle_ledger() RETURNS trigger
+      LANGUAGE plpgsql AS $$ BEGIN RETURN OLD; END $$
+      """)
+    end
+
     Repo.query!("""
     CREATE TRIGGER schema_ownership_control_097a BEFORE DELETE ON datasets
-    FOR EACH ROW EXECUTE FUNCTION barkpark_teardown_cycle_ledger()
+    FOR EACH ROW EXECUTE FUNCTION public.barkpark_teardown_cycle_ledger()
     """)
 
     assert {:trigger_outlives_function, "datasets.schema_ownership_control_097a"} in SchemaOwnership.audit(

@@ -168,7 +168,7 @@ defmodule Barkpark.PortableDoc.Render.Walk do
   def walk(%{"kind" => "PdHr"} = n, _width, pal), do: hr(n, pal)
 
   def walk(%{"kind" => "PdImage"} = n, _width, %{style: :article}),
-    do: image(n, ~s( data-bp-lightboxable="true"))
+    do: image(n, ~s( data-bp-lightboxable="true" loading="lazy" decoding="async"))
 
   def walk(%{"kind" => "PdImage"} = n, _width, _pal), do: image(n)
   def walk(%{"kind" => "PdTable"} = n, width, pal), do: table(n, width, pal)
@@ -1978,8 +1978,8 @@ defmodule Barkpark.PortableDoc.Render.Walk do
   # `--bp-tone-*` (paper-surface.css `.bp-callout--loss` / `--peace`), so they are
   # ARTICLE-only: the inline/email clause below paints from `Util.tone_palette/1`,
   # which has no verdict pair and falls back to info — deliberate, an email has no
-  # reading-page ground to walk against. Mirrored in js/packages/react
-  # blocks/core.ts CALLOUT_TONES; __parity.test.mjs holds the two halves together.
+  # reading-page ground to walk against. See the web reader's `CALLOUT_TONES`
+  # in js/packages/react/src/blocks/core.ts.
   defp callout_tone_class("loss"), do: "loss"
   defp callout_tone_class("peace"), do: "peace"
   defp callout_tone_class("success"), do: "success"

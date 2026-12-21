@@ -341,13 +341,13 @@ defmodule BarkparkWeb.Studio.StudioLive.Components do
                   <p id="paper-empty">{gettext("No paper selected.")}</p>
                 </article>
               <% @show_editor -> %>
-                <%!-- Rule 5 — opening a paper IS the editor. On the canvas
-                      default this renders DIRECTLY on open (no toggle); on the
-                      opt-out path it renders once the user toggles into Edit. --%>
+                <%!-- Rule 5 — the canvas opens directly. The opt-out path
+                      renders the editor when the user chooses Edit. --%>
                 <.paper_block_editor
                   slug={@slug}
                   doc_type={@doc_type}
                   blocks={@edit_blocks}
+                  packs={@paper_doc.content["packs"]}
                   paper_rev={@paper_rev}
                   dataset={@dataset}
                   api_token_raw={@api_token_raw}
@@ -1189,7 +1189,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Components do
   # only when it has rows, so an ordinary paper with no dependents shows nothing.
   # Each ref carries a resolved :title (from reverse_referencers) — a row is a
   # <button> when the referencer is navigable (`from_doc_id`), else a static div;
-  # both paths show the title, never the raw id. `open-backlink` jumps to it.
+  # both show the title (`data-press-name` too), never the raw id. `open-backlink` jumps to it.
   attr(:title, :string, required: true)
   attr(:refs, :list, required: true)
   attr(:test_id, :string, required: true)
@@ -1208,6 +1208,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Components do
             phx-value-slug={ref.from_doc_id}
             phx-value-type={ref.type}
             data-test-id="backlink-row"
+            data-press-name={BarkparkWeb.Studio.DocTitle.shown(ref.title) || gettext("Untitled")}
           >
             <span class="bp-doc-backlink__title">{BarkparkWeb.Studio.DocTitle.shown(ref.title) || gettext("Untitled")}</span>
             <span class="bp-doc-backlink__meta">{ref.type} / {ref.via_field}</span>
@@ -1637,12 +1638,14 @@ defmodule BarkparkWeb.Studio.StudioLive.Components do
                 <%!-- A live navigation, not a page load: `navigate` keeps the
                       real href (middle-click, new tab), and `focus: :doc`
                       lands focus on the opened document's header, where a
-                      desk row open puts it (task-4e10550394f87112). --%>
+                      desk row open puts it (task-4e10550394f87112);
+                      `data-press-name` is the title alone. --%>
                 <.link
                   :for={hit <- @desk_search_hits}
                   class="pane-doc-item bp-desk-search-hit"
                   data-test-id="desk-search-hit"
                   data-hit-type={hit.type}
+                  data-press-name={hit.title}
                   navigate={Paths.studio_path(@scope_prefix, [hit.type, hit.id], @dataset, focus: :doc)}
                 >
                   <span :if={hit[:type_icon]} class="pane-doc-media pane-doc-media-icon" aria-hidden="true" data-type-icon={hit[:type_icon]}><Icons.desk_icon name={hit[:type_icon]} size={16} /></span>
@@ -2076,7 +2079,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Components do
             editor_doc={@editor_doc}
             editor_schema={@editor_schema}
             editor_type={@editor_type}
-            editor_form={@editor_form}
+            editor_form={RefusedSave.display_form(assigns)}
             editor_is_draft={@editor_is_draft}
             dataset={@dataset}
             validation_errors={RefusedSave.marks(@validation_errors, assigns)}
@@ -2220,7 +2223,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Components do
         delete_refs={@delete_refs}
         editor_doc={@editor_doc}
         seen_rev={BarkparkWeb.Studio.StudioLive.Handlers.History.seen_rev(assigns)}
-        show_discard={@show_discard} doc_mark={BarkparkWeb.Studio.StudioLive.PostIdentity.of(%{assigns: assigns})}
+        show_discard={@show_discard} history_confirm={assigns[:history_confirm]} doc_mark={BarkparkWeb.Studio.StudioLive.PostIdentity.of(%{assigns: assigns})}
       />
 
       <%!-- Unpublish blast-radius guard modal (Phase 5, gap #5). Lists the
@@ -2228,6 +2231,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Components do
             — the arrayOf-aware inbound-edge query) by title + via_field. Mirrors
             the delete modal: a confirm proceeds with the real unpublish, with an
             optional "disconnect references first" branch. --%>
+      <BarkparkWeb.Studio.PublishReview.dialog :if={!assigns[:desk_base]} review={assigns[:publish_review]} schema={assigns[:editor_schema]} />
       <%= if @show_unpublish_guard do %>
         <div class="image-picker-overlay" phx-click="close-unpublish-guard"></div>
         <div

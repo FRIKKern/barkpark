@@ -126,7 +126,9 @@ defmodule BarkparkWeb.Studio.SheetGrid.PresenceWallTest do
   # liveness but NO write capability. Presence IS wired (the host tracked it),
   # which is exactly the shape the row is about.
   defp build_socket(topic, user_id, overrides) do
-    {:ok, socket} = SheetGrid.mount(%Phoenix.LiveView.Socket{})
+    # Shaped as LiveView mounts a component: a lifecycle its mount hooks into.
+    private = %{live_temp: %{}, lifecycle: %Phoenix.LiveView.Lifecycle{}}
+    {:ok, socket} = SheetGrid.mount(%Phoenix.LiveView.Socket{private: private})
 
     socket
     |> Phoenix.Component.assign(

@@ -24,7 +24,7 @@ defmodule BarkparkWeb.GraphCorpusSlotWedgeAcceptanceTest do
   """
   use ExUnit.Case, async: false
 
-  alias BarkparkWeb.TasksController
+  alias BarkparkWeb.GraphController
 
   @table :barkpark_graph_corpus_slots
   @event [:barkpark, :graph_corpus, :slot, :refused]
@@ -49,7 +49,7 @@ defmodule BarkparkWeb.GraphCorpusSlotWedgeAcceptanceTest do
   end
 
   test "`after` releases the slot when the derivation RAISES (the DB half needs no sweep)" do
-    assert {:ok, slot} = TasksController.__acquire_graph_corpus_slot_for_test__()
+    assert {:ok, slot} = GraphController.__acquire_graph_corpus_slot_for_test__()
     assert :ets.info(@table, :size) == 1
 
     # The exact shape `graph_corpus/2` wraps the derivation in. A 15s
@@ -58,7 +58,7 @@ defmodule BarkparkWeb.GraphCorpusSlotWedgeAcceptanceTest do
       try do
         raise "wedged on the database"
       after
-        TasksController.__release_graph_corpus_slot_for_test__(slot)
+        GraphController.__release_graph_corpus_slot_for_test__(slot)
       end
     end
 
@@ -86,7 +86,7 @@ defmodule BarkparkWeb.GraphCorpusSlotWedgeAcceptanceTest do
     now = System.monotonic_time(:millisecond)
     :ets.insert(@table, {make_ref(), self(), now - 30_000 + @ttl_ms})
 
-    assert TasksController.__acquire_graph_corpus_slot_for_test__() == :busy
+    assert GraphController.__acquire_graph_corpus_slot_for_test__() == :busy
 
     assert_receive {:telemetry, @event, measurements, metadata}, 1_000
 

@@ -23,4 +23,4 @@ cd js && pnpm install && pnpm build
 
 ## ADRs
 
-See `docs/adr/` and `api/docs/adr/` for architectural decisions driving this layout. Consolidated decisions at `docs/decisions/`.
+See `docs/decisions/` (repo root) for the decisions driving this layout.

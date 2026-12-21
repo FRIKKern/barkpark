@@ -21,8 +21,7 @@
 // --compare ALSO RE-ASSERTS DETERMINISM (each pair fetched twice, exit 3 on a
 // wobble). That is not decoration: a comparison mode that only diffs can be
 // run in CI without any way to reach the determinism verdict, which is how the
-// determinism arm went structurally unreachable (task-4282890c59de377e). One
-// command, both verdicts.
+// determinism arm can go structurally unreachable. One command, both verdicts.
 //
 // --compare NEVER WRITES. A missing baseline is a REFUSAL (exit 1), never a
 // silent regeneration: a comparator that produces its own expectation inside

@@ -12,19 +12,19 @@ import type { Metadata } from "next";
  * per-type description/`article` switch: the manifest is the single source.
  *
  * Kept pure and Next-free (only a type-only `Metadata` import, erased at
- * runtime) so `node --test` — and pc-w4's cross-surface parity gate — can drive
+ * runtime) so `node --test` — and the cross-surface parity test — can drive
  * it without a Next server. The API origin is injected (from the `bp-env`
  * `resolveApiUrl` seam), never read from `process.env` here.
  */
 
-/** Branded 1200×630 fallback card served by the API — every doc unfurls, never blank (D5). */
+/** Branded 1200×630 fallback card served by the API — every doc unfurls, never blank. */
 export const DEFAULT_OG_IMAGE_PATH = "/images/og-default.jpg";
 export const OG_IMAGE_WIDTH = 1200;
 export const OG_IMAGE_HEIGHT = 630;
 export const DEFAULT_IMAGE_TYPE = "image/jpeg";
 export const SITE_NAME = "Barkpark";
 
-/** The manifest's image object (D7): 5 fields, `url` stored RELATIVE (D3). */
+/** The manifest's image object: 5 fields, `url` stored RELATIVE. */
 export interface PreviewImage {
   url?: string;
   width?: number;
@@ -71,7 +71,7 @@ function positiveInt(v: unknown): number | undefined {
   return Math.trunc(v);
 }
 
-// D8 — `type` stays raw in the manifest; the emitter maps it. paper/post →
+// `type` stays raw in the manifest; the emitter maps it. paper/post →
 // article, everything else → website. Mirrors ShareMeta.og_type/1 exactly.
 function ogTypeFor(type: string | undefined): "article" | "website" {
   return type === "paper" || type === "post" || type === "article"
@@ -79,7 +79,7 @@ function ogTypeFor(type: string | undefined): "article" | "website" {
     : "website";
 }
 
-// D3 — the manifest stores RELATIVE urls; absolutize the image src against the
+// The manifest stores RELATIVE urls; absolutize the image src against the
 // API origin at emission (the reader host serves `/media/renditions/…` and
 // `/images/og-default.jpg`). Already-absolute + protocol-relative srcs pass
 // through; a blank src becomes the branded default card.

@@ -14,11 +14,11 @@
 # manifests, so the same Dockerfile resolves the right arch with no edits.
 
 # ── Stage 1: build the release ────────────────────────────────────────────────
-# Pinned: Elixir 1.18.4 on OTP 27.3.4.13, Debian bookworm, as
+# Pinned: Elixir 1.18.4 on OTP 27.3.4.16, Debian bookworm, as
 # deploy/image.tool-versions says; scripts/toolchain-drift-check.sh reds if the
 # tag and the file part ways. The -slim variant keeps the builder lean; we add
 # the toolchain (build-essential, git) explicitly.
-FROM hexpm/elixir:1.18.4-erlang-27.3.4.13-debian-bookworm-20260623-slim AS build
+FROM hexpm/elixir:1.18.4-erlang-27.3.4.16-debian-bookworm-20260824-slim AS build
 
 # git: some hex/rebar deps fetch from git refs. build-essential: native NIFs
 # (bcrypt_elixir compiles C). Cleaned in the same layer to keep the stage small.
@@ -95,11 +95,13 @@ RUN mix release
 # Same Debian codename (bookworm) as the builder so the BEAM's dynamically
 # linked libs (openssl, libstdc++, ncurses) match. -slim variant, date-pinned
 # for reproducibility within the bookworm line.
-FROM debian:bookworm-20260623-slim AS runtime
+FROM debian:bookworm-20261123-slim AS runtime
 
 # Runtime shared libs the BEAM links against; ca-certificates for any outbound
 # TLS (e.g. the Stripe gateway once a human wires a real HTTP client).
+# `apt-get upgrade` pulls Debian security fixes newer than the date pin.
 RUN apt-get update -y \
+  && apt-get upgrade -y --no-install-recommends \
   && apt-get install -y --no-install-recommends \
        libstdc++6 openssl libncurses6 locales ca-certificates \
   && apt-get clean \

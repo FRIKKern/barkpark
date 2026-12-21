@@ -315,13 +315,7 @@ defmodule BarkparkWeb.BulldocsBpmlListItemsPushTest do
       {slug, bpml, anchor} = pulled_with(blocks(nested()))
       before = stored(slug)
       {form, from, to} = @edit
-
-      copy =
-        case form do
-          :old -> bpml |> old_copy("l1", @old_nested) |> String.replace(from, to)
-          :now -> String.replace(bpml, from, to)
-          :marked -> bpml |> old_copy("l1", @old_nested) |> mark() |> String.replace(from, to)
-        end
+      copy = bpml |> copy_in(form) |> String.replace(from, to)
 
       answer = push_copy(slug, copy, no_fingerprint(anchor)) |> json_response(422)
       assert answer["error"]["code"] == WriteWall.code()
@@ -330,18 +324,24 @@ defmodule BarkparkWeb.BulldocsBpmlListItemsPushTest do
     end
   end
 
+  defp copy_in(bpml, :old), do: old_copy(bpml, "l1", @old_nested)
+  defp copy_in(bpml, :now), do: bpml
+  defp copy_in(bpml, :marked), do: bpml |> old_copy("l1", @old_nested) |> mark()
+
   defp mark(bpml), do: String.replace(bpml, "<paper ", ~s(<paper print="3" ), global: false)
 
-  test "a copy of this pull without the fingerprint that leaves the nested list and edits another block lands" do
+  defp add_block(bpml), do: String.replace(bpml, "</paper>", ~s(<p id="new">Added.</p></paper>))
+
+  test "a copy of this pull without the fingerprint can add a block beside the nested list" do
     {slug, bpml, anchor} = pulled_with(blocks(nested()))
     before = stored_block(slug, "l1")
-    copy = String.replace(bpml, "Closing.", "Closing words.")
+    copy = add_block(bpml)
 
     assert %{"ok" => true} =
              push_copy(slug, copy, no_fingerprint(anchor)) |> json_response(200)
 
     assert stored_block(slug, "l1") == before
-    assert stored_block(slug, "p2")["content"] == text("Closing words.")
+    assert stored_block(slug, "new") == p("new", "Added.")
   end
 
   test "a current copy whose print mark was taken out is read as old: its nested list edit is refused by name" do
@@ -366,14 +366,14 @@ defmodule BarkparkWeb.BulldocsBpmlListItemsPushTest do
     assert stored(slug) == before
   end
 
-  test "an old copy that leaves a nested list as pulled and edits another block lands; the list stays" do
+  test "an old copy can add a block and keep a nested list as pulled" do
     {slug, bpml, rev} = pulled_with(blocks(nested()))
     before = stored_block(slug, "l1")
-    copy = bpml |> old_copy("l1", @old_nested) |> String.replace("Closing.", "Closing words.")
+    copy = bpml |> old_copy("l1", @old_nested) |> add_block()
 
     assert %{"ok" => true} = push_copy(slug, copy, no_fingerprint(rev)) |> json_response(200)
     assert stored_block(slug, "l1") == before
-    assert stored_block(slug, "p2")["content"] == text("Closing words.")
+    assert stored_block(slug, "new") == p("new", "Added.")
   end
 
   test "a copy without the fingerprint of a flat list with item ids: untouched it lands, edited it is refused" do
@@ -394,7 +394,7 @@ defmodule BarkparkWeb.BulldocsBpmlListItemsPushTest do
     assert answer["error"]["paths"] == ["blocks[0].items[0]", "blocks[0].items[1]"]
     assert stored(slug) == before
 
-    untouched = bpml |> old_copy("f1", old_ul) |> String.replace("Closing.", "Closing words.")
+    untouched = bpml |> old_copy("f1", old_ul) |> add_block()
     assert %{"ok" => true} = push_copy(slug, untouched, no_fingerprint(rev)) |> json_response(200)
     assert stored_block(slug, "f1") == flat
   end

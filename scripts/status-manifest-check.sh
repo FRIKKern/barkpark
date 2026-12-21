@@ -517,9 +517,9 @@ print(f"status-manifest-check part 4: PASS — Go pdrender label+meaning in lock
 
 # ── Part 5: RETIRED — the react + web twins are GENERATED ────────────────────
 # tlv-bl-js-vocab-generator. `STATUS_ROLES` (js/packages/react/src/inline.tsx)
-# and `STATUS_LADDER` (web/lib/component-projections.ts) were hand-typed copies
-# of the manifest, and this part byte-checked them. Both now come from
-# design/emit.mjs artifacts generated OFF THIS MANIFEST:
+# and `STATUS_LADDER` (then in web/lib/component-projections.ts) were
+# hand-typed copies of the manifest, and this part byte-checked them. Both now
+# come from design/emit.mjs artifacts generated OFF THIS MANIFEST:
 #   js/packages/react/src/status-vocab.gen.ts   (MANIFEST_STATUS_ROLES, …)
 #   web/lib/status-ladder.gen.ts                (STATUS_LADDER, …)
 # A generated file cannot drift from its own source, so re-checking it here would

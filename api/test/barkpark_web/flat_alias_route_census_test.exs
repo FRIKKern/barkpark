@@ -163,6 +163,11 @@ defmodule BarkparkWeb.FlatAliasRouteCensusTest do
        "slug-derived + membership-checked (TenancyAuth.member?/2 against the URL's " <>
          "workspace, BEFORE the body is buffered) and the key is re-bound by Media.put_blob/3, " <>
          "so an admin of B naming B still cannot address a key A owns."},
+    {"GET", "/api/workspaces/:workspace_slug/media/blob/*path"} =>
+      {:workspace_derived,
+       "slug-derived + workspace_admin?/2 against the URL's workspace, then the key must " <>
+         "lie under a dataset of THAT workspace (Media.DatasetKeyedBlob.read/2), so an " <>
+         "admin of B naming B still cannot read a key A owns (#36382)."},
     # WorkspaceController.projects
     {"GET", "/api/workspaces/:workspace_slug/projects"} =>
       {:workspace_derived,
@@ -416,6 +421,13 @@ defmodule BarkparkWeb.FlatAliasRouteCensusTest do
        "credential-derived: describes the BEARER only — its own row, its own workspace " <>
          "(token.workspace_id) and its own seat there (task-bc2541aca8541ff1). No other " <>
          "token or tenant row is read."},
+    # LoginLinkController.create
+    {"POST", "/v1/auth/login-links"} =>
+      {:global,
+       "instance-global by design: a platform operator mints a one-time sign-in link for " <>
+         "an account (Accounts.build_operator_login_token/2), and an account belongs to no " <>
+         "workspace. Gated like the email form of /v1/auth/login-tickets: admin bearer, plus " <>
+         "the platform-operator allowlist when armed. :current_workspace is never read."},
     # LoginTicketController.create
     {"POST", "/v1/auth/login-tickets"} =>
       {:global,
@@ -639,6 +651,15 @@ defmodule BarkparkWeb.FlatAliasRouteCensusTest do
        "threads ScopeHelpers.scope_opts/1 AND filters the live SSE stream with " <>
          "forward_event?/2 on the resolved workspace_id, so a broadcast from another tenant is " <>
          "dropped before it reaches the socket."},
+    # ChangesController.index (barkpark#36447)
+    {"GET", "/v1/data/changes/:dataset"} =>
+      {:workspace_derived,
+       "threads ScopeHelpers.scope_opts/1 into EventLog.changes_page/4, which filters " <>
+         "mutation_events on the resolved workspace_id like listen's replay, and drops each " <>
+         "document ListenController.redacted_result/4 drops."},
+    {"POST", "/v1/data/publish-review/:dataset"} =>
+      {:workspace_derived,
+       "Resolves the same write workspace as mutate, then scopes both draft and published reads to that workspace and caller."},
     # MutateController.mutate
     {"POST", "/v1/data/mutate/:dataset"} =>
       {:workspace_derived,
@@ -651,6 +672,26 @@ defmodule BarkparkWeb.FlatAliasRouteCensusTest do
        "workspace-derived: ScopeHelpers.scope_opts(conn) scopes both the referencer scan " <>
          "(Edges.referencing_fields/3) and Content.disconnect_references/3 to the caller's " <>
          "workspace; grant-narrowed and share-link callers are refused (task-0bc05ce5cdefd8dc)."},
+    # Both save destinations use the resolved workspace and project in the
+    # receipt key and on every caller-scoped read and write.
+    {"POST", "/v1/data/doc/:dataset/:type/:doc_id/ops/open"} =>
+      {:workspace_derived,
+       "Scopes the save request and document through ScopeHelpers.scope_opts/1."},
+    {"POST", "/v1/data/doc/:dataset/:type/:doc_id/ops/settle"} =>
+      {:workspace_derived,
+       "Scopes the save request and document through ScopeHelpers.scope_opts/1."},
+    {"POST", "/v1/data/doc/:dataset/:type/:doc_id/ops/close"} =>
+      {:workspace_derived,
+       "Scopes the save request and document through ScopeHelpers.scope_opts/1."},
+    {"POST", "/v1/data/doc/:dataset/:type/:doc_id/fields/:field/ops/open"} =>
+      {:workspace_derived,
+       "Scopes the save request and document through ScopeHelpers.scope_opts/1."},
+    {"POST", "/v1/data/doc/:dataset/:type/:doc_id/fields/:field/ops/settle"} =>
+      {:workspace_derived,
+       "Scopes the save request and document through ScopeHelpers.scope_opts/1."},
+    {"POST", "/v1/data/doc/:dataset/:type/:doc_id/fields/:field/ops/close"} =>
+      {:workspace_derived,
+       "Scopes the save request and document through ScopeHelpers.scope_opts/1."},
     # DocumentOpsController.apply_op
     {"POST", "/v1/data/doc/:dataset/:type/:doc_id/ops"} =>
       {:workspace_derived,
@@ -776,7 +817,7 @@ defmodule BarkparkWeb.FlatAliasRouteCensusTest do
          "Fleet.roster/2's `global: true` opt-in (the :ops-gated Studio tile alone holds it, " <>
          "pending the operator tier of task-c7e2b87f1bbca815) nor its fail-closed nil arm by " <>
          "accident. Pinned by fleet_roster_tenancy_test.exs."},
-    # TasksController.graph_corpus
+    # GraphController.graph_corpus
     {"GET", "/v1/graph"} =>
       {:workspace_derived,
        "threads ScopeHelpers.scope_opts/1 into every store call, so the rows are the " <>
@@ -788,25 +829,25 @@ defmodule BarkparkWeb.FlatAliasRouteCensusTest do
        "the row's own binding: reads ONLY the bearer's own api_tokens row (conn.assigns.api_token) " <>
          "and that token's own workspace_memberships rows; no id, slug or workspace comes from " <>
          "the request, so no other tenant's row is reachable."},
-    # TasksController.graph_show
+    # GraphController.graph_show
     {"GET", "/v1/graph/:id"} =>
       {:workspace_derived,
        "threads ScopeHelpers.scope_opts/1 into every store call, so the rows are the " <>
          "pipeline-derived :current_workspace's — which DeriveWorkspaceFromToken now fills " <>
          "from the token before AssignDefaultScope can stamp Default."},
-    # TasksController.graph_tasks
+    # GraphController.graph_tasks
     {"GET", "/v1/graph/:id/tasks"} =>
       {:workspace_derived,
        "threads ScopeHelpers.scope_opts/1 into every store call, so the rows are the " <>
          "pipeline-derived :current_workspace's — which DeriveWorkspaceFromToken now fills " <>
          "from the token before AssignDefaultScope can stamp Default."},
-    # TasksController.graph_dangling
+    # GraphController.graph_dangling
     {"GET", "/v1/graph/dangling"} =>
       {:workspace_derived,
        "threads ScopeHelpers.scope_opts/1 into every store call, so the rows are the " <>
          "pipeline-derived :current_workspace's — which DeriveWorkspaceFromToken now fills " <>
          "from the token before AssignDefaultScope can stamp Default."},
-    # TasksController.graph_orphans
+    # GraphController.graph_orphans
     {"GET", "/v1/graph/orphans"} =>
       {:workspace_derived,
        "threads ScopeHelpers.scope_opts/1 into every store call, so the rows are the " <>

@@ -84,7 +84,10 @@ class BpReferencePicker extends HTMLElement {
   connectedCallback() {
     if (this._mounted) {
       // Moved in the page: listen again (disconnectedCallback stopped).
-      if (this._onTargets) window.addEventListener("phx:desk:ref-targets", this._onTargets);
+      if (this._onTargets) {
+        this._readPaneTargets();
+        window.addEventListener("phx:desk:ref-targets", this._onTargets);
+      }
       if (this._onEscape) window.addEventListener("keydown", this._onEscape);
       return;
     }
@@ -119,7 +122,8 @@ class BpReferencePicker extends HTMLElement {
     // The desk's edit pane draws the picked value as TanStack's card.
     this._box = !!(this.closest && this.closest(".dk-edit"));
     this._render();
-    if (this._value) this._loadSelectedTitle();
+    if (this._box) this._readPaneTargets();
+    if (this._value && this._served !== this._value) this._loadSelectedTitle();
     // The desk sends the targets it reads for the open document, at once and
     // again when one of them changes: the card follows (a rename elsewhere).
     if (this._box) {
@@ -134,6 +138,12 @@ class BpReferencePicker extends HTMLElement {
       };
       window.addEventListener("keydown", this._onEscape);
     }
+  }
+
+  // A card can mount after the last push, for example when switching tabs.
+  _readPaneTargets() {
+    const targets = this.closest(".dk-edit")?.dataset.deskRefTargets;
+    if (targets) this._followTargets(JSON.parse(targets));
   }
 
   // Only the target this field holds now: an answer for a value replaced or
@@ -204,6 +214,11 @@ class BpReferencePicker extends HTMLElement {
   }
 
   disconnectedCallback() {
+    this._closeMenu?.();
+    if (this._restoreSearch) {
+      queueMicrotask(this._restoreSearch);
+      this._restoreSearch = null;
+    }
     if (this._onTargets) window.removeEventListener("phx:desk:ref-targets", this._onTargets);
     if (this._onEscape) window.removeEventListener("keydown", this._onEscape);
     if (this._debounceTimer) clearTimeout(this._debounceTimer);
@@ -211,6 +226,8 @@ class BpReferencePicker extends HTMLElement {
   }
 
   _render() {
+    this._closeMenu?.();
+    this._restoreSearch = null;
     this.replaceChildren();
     if (this._value) {
       if (this._box) this._renderBox();
@@ -313,6 +330,7 @@ class BpReferencePicker extends HTMLElement {
     const button = document.createElement("button");
     button.type = "button";
     button.className = "icon-btn";
+    button.id = this._listId + "-actions";
     button.setAttribute("aria-label", this._t("reference_actions", "Reference actions"));
     button.setAttribute("aria-haspopup", "menu");
     button.setAttribute("aria-expanded", "false");
@@ -321,6 +339,7 @@ class BpReferencePicker extends HTMLElement {
     const menu = document.createElement("div");
     menu.className = "dk-menu ref-menu";
     menu.setAttribute("role", "menu");
+    menu.setAttribute("aria-labelledby", button.id);
     menu.tabIndex = -1;
     menu.hidden = true;
     const item = (label, icon, run, cls) => {
@@ -349,6 +368,7 @@ class BpReferencePicker extends HTMLElement {
     const open = (first) => {
       menu.hidden = false;
       button.setAttribute("aria-expanded", "true");
+      this._closeMenu = close;
       document.addEventListener("mousedown", outside);
       // As TanStack's: a click focuses the menu (no item lit); a key the first item.
       (first ? items()[0] : menu).focus();
@@ -357,6 +377,7 @@ class BpReferencePicker extends HTMLElement {
       if (menu.hidden) return;
       menu.hidden = true;
       button.setAttribute("aria-expanded", "false");
+      this._closeMenu = null;
       document.removeEventListener("mousedown", outside);
       if (refocus) button.focus();
     };
@@ -700,8 +721,22 @@ class BpReferencePicker extends HTMLElement {
     this._value = "";
     this._selectedTitle = "";
     this._render();
-    // Remove took the focused button with it: land on the search input.
-    if (this._searchInput) this._searchInput.focus();
+    this._searchInput.focus();
+    // LiveView can replace the entire bridge after Clear or Remove. Even the
+    // array row's hidden id changes, but its name in this form stays stable.
+    const field = this.closest('[phx-hook="BarkparkFieldBridge"]')?.querySelector('input[type="hidden"]');
+    const form = field?.form;
+    const name = field?.name;
+    if (form && name) {
+      this._restoreSearch = () => {
+        if (!form.isConnected || document.activeElement !== document.body) return;
+        const replacement = form.elements.namedItem(name);
+        replacement?.parentElement?.querySelector("bp-reference-picker .bp-ref-search-input")?.focus();
+      };
+      this._searchInput.addEventListener("blur", (event) => {
+        if (event.relatedTarget) this._restoreSearch = null;
+      }, { once: true });
+    }
     this._emit("");
   }
 

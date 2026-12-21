@@ -35,6 +35,7 @@ defmodule Barkpark.SheetsParityTest do
   use BarkparkWeb.ConnCase, async: false
 
   import Phoenix.LiveViewTest
+  import BarkparkWeb.LiveSettle, only: [settle!: 1]
 
   alias Barkpark.Auth
   alias Barkpark.Content
@@ -195,7 +196,7 @@ defmodule Barkpark.SheetsParityTest do
 
   defp stop_all_sessions do
     for {_, pid, _, _} <-
-          DynamicSupervisor.which_children(Barkpark.Plugins.Sheets.SessionSupervisor),
+          Barkpark.SheetsSessionTestHelpers.session_children(),
         is_pid(pid) do
       try do
         GenServer.stop(pid, :normal, 5_000)
@@ -408,6 +409,8 @@ defmodule Barkpark.SheetsParityTest do
 
   # ── the contract ────────────────────────────────────────────────────────────
 
+  # Plugins-off: the Sheets session runtime (Sheets.register_late_workers/1).
+  @tag :requires_plugins
   test "A↔B↔C: the Studio editor, Studio View mode and the public reader render identical grid semantics",
        %{conn: conn} do
     # A — Studio edit mode.
@@ -453,6 +456,8 @@ defmodule Barkpark.SheetsParityTest do
   # FALSIFIABILITY: revert `live_session` at the Studio callsite (or re-key the
   # content-source branch in `SheetGrid.update/2` onto write capability) and the
   # `d == a` assertion prints C1 => "Q4" against C1 => "DRAFT-ONLY".
+  # Plugins-off: the Sheets session runtime (Sheets.register_late_workers/1).
+  @tag :requires_plugins
   test "A↔A′: a write-denied member reads the SAME live session as a write-capable one, in a read-only STUDIO",
        %{conn: conn} do
     {:ok, _} =
@@ -471,6 +476,7 @@ defmodule Barkpark.SheetsParityTest do
     render_hook(target, "cell-click", %{"ref" => "C1", "shift" => false})
     render_hook(target, "edit-commit", %{"value" => "DRAFT-ONLY", "move" => "none"})
 
+    settle!(studio)
     html_a = render(studio)
     a = extract_grid(html_a)
 
@@ -508,6 +514,8 @@ defmodule Barkpark.SheetsParityTest do
     assert html_a =~ ~s(data-test-id="sheet-mode-toggle")
   end
 
+  # Plugins-off: the /papers/:slug reader (Bulldocs) and the sheet embed (Sheets).
+  @tag :requires_plugins
   test "A↔D: the paper embed renders the same values, merges, widths and styles as the grid",
        %{conn: conn} do
     {:ok, _view, html} = live(conn, "/papers/#{@paper_slug}")

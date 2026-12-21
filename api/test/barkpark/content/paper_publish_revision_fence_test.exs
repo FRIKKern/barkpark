@@ -62,9 +62,11 @@ defmodule Barkpark.Content.PaperPublishRevisionFenceTest do
     {slug, original} = seed()
     rev = original.content["rev"]
     fork_citation(slug, original, "Published author")
+    draft = Content.get_paper(Content.draft_id(slug))
+    assert draft.content["rev"] == rev + 1
     assert {:ok, published} = Content.publish_document(slug, "paper", "production")
     assert published.rev != original.rev
-    assert published.content["rev"] == rev + 1
+    assert published.content["rev"] == draft.content["rev"] + 1
     assert {:error, :precondition_failed} = edit_citation(slug, rev, "Stale local author")
 
     assert Enum.find(Content.paper_blocks(slug), &(&1["id"] == "quote"))["cite"] ==

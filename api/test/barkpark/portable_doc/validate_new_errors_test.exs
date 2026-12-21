@@ -183,7 +183,8 @@ defmodule Barkpark.PortableDoc.Validate.NewErrorsTest do
 
       assert message ==
                "this write adds 1 PortableDoc error(s): value_not_allowed at /blocks/1/level" <>
-                 " (it keeps 1 old error(s) where it wrote)"
+                 ~s| (heading.level allows an integer from 1 to 6 or one of "1", "2", "3", "4",| <>
+                 ~s| "5", "6") (it keeps 1 old error(s) where it wrote)|
     end
 
     test "refusing: the halt names the added errors and counts the existing ones" do

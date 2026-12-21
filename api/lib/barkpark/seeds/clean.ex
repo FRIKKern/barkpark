@@ -98,35 +98,40 @@ defmodule Barkpark.Seeds.Clean do
 
   # ── Welcome paper ────────────────────────────────────────────────────────
 
-  # Skip-if-present, NOT upsert-always: a re-seed (every container start)
-  # must never clobber user edits to the welcome paper. The probe is scoped
-  # to the write's tenant, mirroring upsert_paper's pre-write lookup contract.
+  # A re-seed runs on every container start. Create-only persistence also
+  # protects a welcome paper that appears after the initial lookup.
   defp seed_welcome_paper(scope) do
-    case Content.get_paper(@welcome_slug, scope.dataset, workspace_id: scope.workspace_id) do
-      nil ->
-        {:ok, _doc} =
-          Content.upsert_paper(
-            %{
-              "slug" => @welcome_slug,
-              "dataset" => scope.dataset,
-              "workspace_id" => scope.workspace_id,
-              "project_id" => scope.project_id,
-              "blocks" => @welcome_blocks,
-              "style" => "article"
-            },
-            # bypass_wall (charter D26 audit): boot-time seed of curated host
-            # content into a FRESH install — the E3 tag registry is empty here,
-            # so no label set could pass, and a seed failure would break first
-            # boot. Explicit, audited exemption.
-            bypass_wall: true
-          )
+    attrs = %{
+      "slug" => @welcome_slug,
+      "dataset" => scope.dataset,
+      "workspace_id" => scope.workspace_id,
+      "project_id" => scope.project_id,
+      "blocks" => @welcome_blocks,
+      "style" => "article"
+    }
 
+    # bypass_wall (charter D26 audit): the tag registry is empty on a fresh
+    # install, so the curated welcome paper cannot pass the label checks.
+    case Content.upsert_paper(attrs, bypass_wall: true, create_only: true) do
+      {:ok, _doc} ->
         IO.puts("Seeded welcome paper (/papers/#{@welcome_slug})")
 
-      _existing ->
-        IO.puts("Welcome paper already present — skipping.")
+      {:error, :paper_exists} ->
+        welcome_present()
+
+      {:error, %Ecto.Changeset{} = changeset} ->
+        # A concurrent insert can still win after the final existence check.
+        if Enum.any?(Keyword.get_values(changeset.errors, :doc_id), fn {_, info} ->
+             info[:constraint] == :unique
+           end) do
+          welcome_present()
+        else
+          raise Ecto.InvalidChangesetError, action: :insert, changeset: changeset
+        end
     end
   end
+
+  defp welcome_present, do: IO.puts("Welcome paper already present — skipping.")
 
   # ── Admin token bootstrap ────────────────────────────────────────────────
 
@@ -255,8 +260,7 @@ defmodule Barkpark.Seeds.Clean do
     end)
   end
 
-  # This token has no owner user, so BARKPARK_OPERATOR_EMAILS can never match
-  # it. Once the operator allowlist is armed, its row id on
+  # Once the operator allowlist is armed, this token's row id on
   # BARKPARK_OPERATOR_TOKEN_IDS is the only way it reaches the operator routes
   # (`bp org`, secrets, self-update). The id is not a secret; printing it here
   # means nobody has to find it with SQL.

@@ -75,6 +75,7 @@ defmodule Barkpark.Content.Mutations do
     DraftId,
     Envelope,
     Lifecycle,
+    LiveEdit,
     MutateDoorFences,
     PatchPath,
     ReferenceIntegrity,
@@ -84,7 +85,9 @@ defmodule Barkpark.Content.Mutations do
     Writer
   }
 
+  alias Barkpark.Content.Papers.TitleIntent
   alias Barkpark.Content.Writer.CreateDestination
+  alias Barkpark.Content.Mutations.{DeadlockRetry, FieldFence}
 
   @direct_publish_refused_types ["paper" | Writer.system_types()]
 
@@ -144,8 +147,13 @@ defmodule Barkpark.Content.Mutations do
             # re-expanded its named types. The process memo covers every read
             # in the batch and is emptied when the batch returns; a schema
             # write inside the batch resets it.
+            # A batch Postgres aborted with 40P01 runs again (DeadlockRetry).
             WriteScope.with_process_memo(fn ->
-              apply_with_stale_retry(mutations, dataset, opts)
+              DeadlockRetry.run(
+                dataset,
+                opts,
+                &apply_with_stale_retry(mutations, dataset, opts, &1)
+              )
             end)
           end)
 
@@ -178,9 +186,7 @@ defmodule Barkpark.Content.Mutations do
       "Re-read the ids you sent before resending the identical batch."
   end
 
-  defp apply_with_stale_retry(mutations, dataset, opts) do
-    warnings = Barkpark.Content.Warnings.snapshot()
-
+  defp apply_with_stale_retry(mutations, dataset, opts, warnings) do
     try do
       mutations
       |> do_apply_mutations(dataset, opts)
@@ -202,41 +208,8 @@ defmodule Barkpark.Content.Mutations do
         rescue
           Ecto.StaleEntryError -> {:error, :rev_mismatch}
         end
-
-      # task-bb3d759d9354bae9 — Postgres broke a lock cycle with a concurrent
-      # writer (40P01) or refused a serialization (40001) and rolled the batch
-      # back. Nothing was written and nothing was refused on its merits, so the
-      # batch runs once more, as for a stale row; a second loss answers the typed
-      # `rev_mismatch` (409) instead of 500 "unknown error (Postgrex.Error)".
-      e in Postgrex.Error ->
-        if lost_to_concurrent_writer?(e) do
-          require Logger
-
-          Logger.warning(
-            "[Mutations] #{e.postgres.code} under a concurrent writer; retrying the batch once"
-          )
-
-          Barkpark.Content.Warnings.restore(warnings)
-          Process.sleep(5 + :rand.uniform(20))
-
-          try do
-            do_apply_mutations(mutations, dataset, opts)
-          rescue
-            e in Postgrex.Error ->
-              if lost_to_concurrent_writer?(e),
-                do: {:error, :rev_mismatch},
-                else: reraise(e, __STACKTRACE__)
-          end
-        else
-          reraise(e, __STACKTRACE__)
-        end
     end
   end
-
-  defp lost_to_concurrent_writer?(%Postgrex.Error{postgres: %{code: code}}),
-    do: code in [:deadlock_detected, :serialization_failure]
-
-  defp lost_to_concurrent_writer?(_), do: false
 
   # task-128cda41162676e3 — a patch on a published document with no draft forks
   # `drafts.<id>` without the block-ops lock, so a field or block op that forked
@@ -343,6 +316,7 @@ defmodule Barkpark.Content.Mutations do
           Repo.transaction(fn ->
             Barkpark.Content.BatchFault.before_write!()
 
+            :ok = Barkpark.Content.DocumentOpsLock.lock_batch!(mutations, dataset, opts)
             :ok = CreateDestination.lock_batch_destinations!(mutations, dataset, opts)
 
             :ok = serialize_unscoped_batch(opts)
@@ -359,7 +333,10 @@ defmodule Barkpark.Content.Mutations do
             # already knows the value it sent). Schema is memoised per type.
             caller = Keyword.get(opts, :caller_context) || CallerContext.anonymous()
 
-            results = apply_all(mutations, dataset, opts, caller)
+            results =
+              Barkpark.BatchMemo.run(:publish_seat, fn ->
+                apply_all(mutations, dataset, opts, caller)
+              end)
 
             # Internal follow-on writes join the batch before its audit flush.
             hook = opts[:after_mutations]
@@ -413,11 +390,13 @@ defmodule Barkpark.Content.Mutations do
   # A run starts after preceding mutations have landed, so their writes are
   # visible. Documents removed together in that run do not block each other.
   defp apply_all(mutations, dataset, opts, caller) do
+    opts = Content.PublishApproval.bind_births(mutations, dataset, opts)
+
     {chunks_results, _cache} =
       mutations
       |> Enum.with_index()
       |> Enum.chunk_by(fn {m, _index} -> reference_removal_group(m) end)
-      |> Enum.map_reduce(%{}, fn chunk, cache ->
+      |> Enum.map_reduce(Content.PublishBatch.start(mutations), fn chunk, cache ->
         apply_chunk(chunk, dataset, opts, caller, cache)
       end)
 
@@ -434,40 +413,11 @@ defmodule Barkpark.Content.Mutations do
 
   defp reference_removal_group(_mutation), do: nil
 
-  # task-a093bebe46ea3dbb: `createIfNotExists` + `publish` in one request on a
-  # document that is already published with no draft. The create is a no-op, so
-  # the publish finds no draft; Sanity answers the pair as a no-op, and so do we.
-  # Scoped to the batch: a publish with no draft on its own is still a 404.
-  # The ids ride in the echo-schema cache under a key no type name can take.
-  @noop_creates_key :create_if_not_exists_noops
-
-  defp note_create_if_not_exists_noop(%{"createIfNotExists" => _}, "noop", doc, cache) do
-    if DraftId.draft?(doc.doc_id),
-      do: cache,
-      else:
-        Map.update(
-          cache,
-          @noop_creates_key,
-          MapSet.new([doc.doc_id]),
-          &MapSet.put(&1, doc.doc_id)
-        )
-  end
-
-  defp note_create_if_not_exists_noop(_, _, _, cache), do: cache
-
-  defp publish_opts(%{"publish" => %{"id" => id}}, opts, cache) when is_binary(id) do
-    if MapSet.member?(Map.get(cache, @noop_creates_key, MapSet.new()), DraftId.published_id(id)),
-      do: Keyword.put(opts, :after_create_if_not_exists_noop, true),
-      else: opts
-  end
-
-  defp publish_opts(_, opts, _), do: opts
-
   defp apply_chunk([{first, _}, _ | _] = chunk, dataset, opts, caller, cache) do
     case reference_removal_group(first) do
       {verb, _draft?} ->
         ids = Enum.map(chunk, fn {%{^verb => %{"id" => id}}, _index} -> id end)
-        precomputed = ReferenceIntegrity.referrers_for_ids(ids, dataset, opts)
+        precomputed = ReferenceIntegrity.locked_referrers_for_ids(ids, dataset, opts)
         chunk_opts = Keyword.put(opts, :precomputed_referrers, precomputed)
         apply_each(chunk, dataset, chunk_opts, caller, cache)
 
@@ -482,19 +432,22 @@ defmodule Barkpark.Content.Mutations do
   defp apply_each(chunk, dataset, opts, caller, cache) do
     Enum.map_reduce(chunk, cache, fn {m, index}, cache ->
       case m
-           |> with_exact_id(dataset, opts, fn m ->
-             apply_one(m, dataset, publish_opts(m, opts, cache))
+           |> with_exact_id(dataset, opts, fn m, opts ->
+             apply_one(m, dataset, Content.PublishBatch.options(m, opts, cache))
            end)
            |> if_exists(m) do
         {:ok, doc, op} ->
           :ok = between_mutations_barrier()
-          cache = note_create_if_not_exists_noop(m, op, doc, cache)
+          cache = Content.PublishBatch.track(m, op, doc, cache)
           {schema, cache} = echo_schema(doc.type, dataset, opts, cache)
 
           {%{
              id: doc.doc_id,
              operation: op,
-             document: Envelope.render(doc, schema, caller)
+             document:
+               doc
+               |> Envelope.render(schema, caller)
+               |> Envelope.with_field_revs(doc, opts[:contract_version])
            }, cache}
 
         # A Sanity-shaped delete of an id that does not exist: no write, no
@@ -523,6 +476,9 @@ defmodule Barkpark.Content.Mutations do
   defp name_failing_mutation({:rev_mismatch, %{} = details}, index),
     do: {:rev_mismatch, Map.put(details, :index, index)}
 
+  defp name_failing_mutation({:field_conflict, %{} = details}, index),
+    do: {:field_conflict, Map.put(details, :index, index)}
+
   defp name_failing_mutation(reason, _index), do: reason
 
   # ── Exact ids: Sanity's mutate semantics (task-c6cbf346a07ff01e) ───────────
@@ -549,15 +505,26 @@ defmodule Barkpark.Content.Mutations do
   # delete (the create family, patch), the answer is a 409 naming the twin:
   # no write here destroys a draft the client did not name. `drafts.<id>` ids
   # and the `/v1` route (no `exact_ids`) are untouched.
+  #
+  # A live-edit type (`Content.LiveEdit`, gh-27014) takes these doors on every
+  # route: its create family and patch are rewritten to the published id first.
   defp with_exact_id(m, dataset, opts, apply) do
+    case LiveEdit.for_mutation(m, dataset, opts) do
+      {:live, m} -> exact(m, dataset, Keyword.put(opts, :exact_ids, true), apply)
+      :not_live -> exact(m, dataset, opts, apply)
+      {:error, _} = error -> error
+    end
+  end
+
+  defp exact(m, dataset, opts, apply) do
     if Keyword.get(opts, :exact_ids, false) do
       case exact_id(m, dataset, opts) do
-        {:ok, m} -> apply.(m)
+        {:ok, m} -> apply.(m, opts)
         :skip -> :skip
         {:error, _} = error -> error
       end
     else
-      apply.(m)
+      apply.(m, opts)
     end
   end
 
@@ -997,11 +964,13 @@ defmodule Barkpark.Content.Mutations do
          :ok <-
            run_mutate_door_fences(:before_rev, type, existing, incoming, attrs, dataset, opts),
          :ok <- ensure_rev(existing, expected, id && DraftId.draft_id(id)),
+         :ok <- TitleIntent.check_confirmation(existing, incoming, expected),
          :ok <- ensure_task_close_is_cas(type, existing, incoming, attrs, opts),
          :ok <- ensure_claim_not_dropped(type, existing, incoming, opts),
          :ok <-
            run_mutate_door_fences(:after_claim, type, existing, incoming, attrs, dataset, opts),
          :ok <- ensure_read_only_unchanged(type, existing, incoming, id, dataset, opts),
+         opts = TitleIntent.capture(opts, type, attrs),
          attrs = TitleDerivation.follow_on_replace(attrs, type, dataset, id, existing, opts),
          {:ok, doc} <- Content.create_document(type, attrs, dataset, with_if_rev(opts, expected)) do
       {:ok, doc, "createOrReplace"}
@@ -1058,14 +1027,23 @@ defmodule Barkpark.Content.Mutations do
     end
   end
 
-  defp apply_one(%{"publish" => %{"id" => id, "type" => type}}, dataset, opts) do
+  # `ifRevisionID` (or `ifMatch`) on a publish (gh-28265) publishes only the
+  # draft at that rev; a stale one is a 412 that rolls the whole batch back.
+  # `Lifecycle` compares it with the draft it reads and fences the draft
+  # delete on that rev. With no draft, it is the rev of the row the no-op below
+  # answers with, and otherwise a 412 naming the draft, as delete answers it.
+  defp apply_one(%{"publish" => %{"id" => id, "type" => type} = op}, dataset, opts) do
     {after_noop_create?, opts} = Keyword.pop(opts, :after_create_if_not_exists_noop, false)
+    expected = publish_if_rev(op)
 
     case Content.publish_document(
            id,
            type,
            dataset,
-           Keyword.put(opts, :defer_duplicate_discard, true)
+           opts
+           |> Keyword.put(:defer_duplicate_discard, true)
+           |> Keyword.put(:publish_approval, op["publishApproval"])
+           |> Keyword.put(:expected_draft_rev, expected)
          ) do
       {:ok, doc} ->
         {:ok, doc, "publish"}
@@ -1083,13 +1061,15 @@ defmodule Barkpark.Content.Mutations do
         # nothing on that path lands a patch for it.
         # The one other no-op: the same request's `createIfNotExists` found the
         # document already published (task-a093bebe46ea3dbb).
-        if published_first_patch?(DraftId.published_id(id), type) or after_noop_create? do
+        # A live-edit type has no drafts: its writes are already published.
+        if published_first_patch?(DraftId.published_id(id), type) or after_noop_create? or
+             LiveEdit.live_edit?(type, dataset, opts) do
           case Content.get_document(DraftId.published_id(id), type, dataset, opts) do
-            {:ok, doc} -> {:ok, doc, "noop"}
-            _ -> err
+            {:ok, doc} -> with :ok <- ensure_rev(doc, expected), do: {:ok, doc, "noop"}
+            _ -> with :ok <- ensure_rev(nil, expected, DraftId.draft_id(id)), do: err
           end
         else
-          err
+          with :ok <- ensure_rev(nil, expected, DraftId.draft_id(id)), do: err
         end
 
       other ->
@@ -1225,6 +1205,7 @@ defmodule Barkpark.Content.Mutations do
     with {:ok, existing} <- Content.get_document(id && DraftId.draft_id(id), type, dataset, opts),
          :ok <- ensure_rev(existing, if_rev(attrs)),
          incoming = incoming_content(attrs, type, dataset, opts),
+         :ok <- TitleIntent.check_confirmation(existing, incoming, if_rev(attrs)),
          :ok <- ensure_task_close_is_cas(type, existing, incoming, attrs, opts),
          :ok <- ensure_claim_not_dropped(type, existing, incoming, opts),
          :ok <-
@@ -1258,6 +1239,7 @@ defmodule Barkpark.Content.Mutations do
     with :ok <- Writer.refuse_bare_id(Map.get(patch, "set"), :patch),
          :ok <- Writer.refuse_bare_id(Map.get(patch, "setIfMissing"), :patch),
          {:ok, existing} <- get_patch_base(id, type, dataset, opts),
+         {:ok, existing} <- hold_fields_fenced_base(existing, patch, id, type, dataset, opts),
          {:ok, fence_rev} <- patch_fence(existing, patch, dataset, opts),
          prior = existing.content || %{},
          protected = patch_protected_keys(patch, prior, type, dataset, opts),
@@ -1280,7 +1262,7 @@ defmodule Barkpark.Content.Mutations do
         # overwritten back to the stale block value on the way to the row. Update
         # the block projection reads FROM; projection stays its sole writer. A
         # document with no block list is byte-identical. See BoundFieldSync.
-        |> BoundFieldSync.sync(prior, title)
+        |> sync_bound_fields(prior, title, type, dataset, opts)
 
       attrs = %{
         "doc_id" => id,
@@ -1299,7 +1281,7 @@ defmodule Barkpark.Content.Mutations do
                type,
                attrs,
                dataset,
-               patch_write_opts(opts, fence_rev, existing)
+               TitleIntent.patch(patch_write_opts(opts, fence_rev, existing, type), type, patch)
              ),
            {:ok, doc} <- land_patch(existing, type, doc, dataset, opts),
            do: {:ok, doc, "update"}
@@ -1314,6 +1296,7 @@ defmodule Barkpark.Content.Mutations do
     # [bare-id-refusal] task-eeaf3a622b6c74c7 — see the ops arm above.
     with :ok <- Writer.refuse_bare_id(fields, :patch),
          {:ok, existing} <- get_patch_base(id, type, dataset, opts),
+         {:ok, existing} <- hold_fields_fenced_base(existing, patch, id, type, dataset, opts),
          {:ok, fence_rev} <- patch_fence(existing, patch, dataset, opts),
          prior = existing.content || %{},
          {:ok, applied} <-
@@ -1328,7 +1311,7 @@ defmodule Barkpark.Content.Mutations do
         applied
         # Bound-block write-through — see the ops clause above and
         # `Barkpark.Content.BoundFieldSync`.
-        |> BoundFieldSync.sync(prior, fields["title"])
+        |> sync_bound_fields(prior, fields["title"], type, dataset, opts)
 
       attrs = %{
         "doc_id" => id,
@@ -1347,7 +1330,7 @@ defmodule Barkpark.Content.Mutations do
                type,
                attrs,
                dataset,
-               patch_write_opts(opts, fence_rev, existing)
+               TitleIntent.patch(patch_write_opts(opts, fence_rev, existing, type), type, patch)
              ),
            {:ok, doc} <- land_patch(existing, type, doc, dataset, opts),
            do: {:ok, doc, "update"}
@@ -2057,8 +2040,7 @@ defmodule Barkpark.Content.Mutations do
   @keyed_patch_ops ~w(set setIfMissing inc dec append prepend)
 
   defp patch_mentions_status?(patch) do
-    paths = patch_paths(patch) ++ patch_keys(patch["diffMatchPatch"])
-    Enum.any?(paths, &(PatchPath.root(&1) == "status"))
+    Enum.any?(patch_paths(patch), &(PatchPath.root(&1) == "status"))
   end
 
   defp patch_keys(fields) when is_map(fields), do: Enum.filter(Map.keys(fields), &is_binary/1)
@@ -2134,16 +2116,17 @@ defmodule Barkpark.Content.Mutations do
 
   # Sanity's `diffMatchPatch` (task-88240409d3fc3c51): `{"<path>": "<patch_toText>"}`,
   # applied to the string at each path as `Barkpark.Content.DiffMatchPatch`
-  # describes. A hunk that no longer matches is skipped and a path that holds
-  # no string is left as it is, as on Sanity. A patch text that does not
-  # parse, or work past the module's limits, refuses the batch (422).
+  # describes. A hunk that no longer matches is skipped, with a
+  # `patch.hunks_skipped` warning, and a path that holds no string is left as
+  # it is, as on Sanity. A patch text that does not parse, or work past the
+  # module's limits, refuses the batch (422).
   @max_dmp_paths 32
 
   defp dmp_ops({:error, _} = error, _fields, _protected), do: error
   defp dmp_ops(acc, nil, _protected), do: wrap_ok(acc)
 
   defp dmp_ops(acc, fields, protected) when is_map(fields) do
-    pairs = fields |> Enum.filter(fn {_k, v} -> is_binary(v) end) |> Enum.sort()
+    pairs = for {k, v} <- Enum.sort(fields), is_binary(v), do: {k, {k, v}}
 
     if length(pairs) > @max_dmp_paths do
       dmp_error("a patch names over #{@max_dmp_paths} diffMatchPatch paths")
@@ -2160,12 +2143,12 @@ defmodule Barkpark.Content.Mutations do
   defp dmp_ops(_acc, _fields, _protected),
     do: dmp_error("diffMatchPatch must be an object of path: patch text")
 
-  defp dmp_fun(patch_text) do
+  defp dmp_fun({path, patch_text}) do
     fn
       {:ok, current} when is_binary(current) ->
         case DiffMatchPatch.apply(patch_text, current) do
-          {:ok, ^current, _applied} -> :keep
-          {:ok, text, _applied} -> {:put, text}
+          {:ok, ^current, applied} -> DiffMatchPatch.warn_skipped(path, applied) && :keep
+          {:ok, text, applied} -> DiffMatchPatch.warn_skipped(path, applied) && {:put, text}
           {:error, :limit, message} -> {:error, {:dmp, message}}
           :error -> {:error, {:dmp, "the patch text does not parse as diff-match-patch"}}
         end
@@ -2367,6 +2350,13 @@ defmodule Barkpark.Content.Mutations do
   defp if_rev(%{} = attrs), do: attrs["ifRevisionID"] || attrs["ifMatch"]
   defp if_rev(_), do: nil
 
+  defp publish_if_rev(%{} = attrs) do
+    case Map.get(attrs, "ifRevisionID") do
+      nil -> Map.get(attrs, "ifMatch")
+      value -> value
+    end
+  end
+
   # [ifmatch-unfenced-update] Thread the client-asserted rev into the writer's
   # opts so its UPDATE branch can fence `WHERE rev = expected` (see
   # `Writer.fenced_or_plain_update/3`). `ensure_rev` already validated this rev
@@ -2380,12 +2370,15 @@ defmodule Barkpark.Content.Mutations do
 
   # A patch whose base is the published row writes the first `drafts.<id>`: an
   # INSERT, announced as an `update` from the published rev (task-1bbff112e31873ff).
-  defp patch_write_opts(opts, fence_rev, %{doc_id: base_id, rev: base_rev}) do
-    opts = with_if_rev(opts, fence_rev)
+  # A patch that `land_patch/5` publishes is checked by the writer as the
+  # published row it becomes (`:lands_published`, the slug rule, #23893).
+  defp patch_write_opts(opts, fence_rev, %{doc_id: base_id} = base, type) do
+    lands? = published_first_patch?(base_id, type, opts)
+    opts = opts |> with_if_rev(fence_rev) |> Keyword.put(:lands_published, lands?)
 
     if DraftId.draft?(base_id),
       do: opts,
-      else: Keyword.put(opts, :forked_from_rev, base_rev)
+      else: Keyword.merge(opts, forked_from_rev: base.rev, forked_from: base)
   end
 
   # A patch's revision fence (task-61e9a7d8a8b51192). `ifRevisionID` alone is the whole
@@ -2395,8 +2388,9 @@ defmodule Barkpark.Content.Mutations do
   # write is fenced on the current rev. Five editors on one post (studio task-86f75846c256e3b4)
   # sent 133 field patches back in five minutes, stale only because others wrote other fields
   # or the body; each cost a read, a rebase and a resend. The block-ops door has the same
-  # opt-in for blocks (`fence: "blocks"`). Without it, when a touched field did change, or
-  # when no snapshot of `ifRevisionID` exists: the 412 as before. Returns the rev to fence on.
+  # opt-in for blocks (`fence: "blocks"`). Without it: the 412 as before. Under it, see
+  # `FieldFence`. Returns the rev to fence on. A `diffMatchPatch` path is fenced like the
+  # rest (task-7eaa54459d6c72a5): its hunks were cut from the text at `ifRevisionID`.
   defp patch_fence(existing, patch, dataset, opts) do
     expected = if_rev(patch)
 
@@ -2405,48 +2399,39 @@ defmodule Barkpark.Content.Mutations do
         {:ok, expected}
 
       {:error, {:rev_mismatch, _}} = mismatch ->
-        if patch["fence"] == "fields" and
-             fields_unchanged_since?(existing, patch, expected, dataset, opts),
-           do: {:ok, existing.rev},
-           else: mismatch
+        written = &dry_run_patch(&1, patch, existing.type, dataset, opts)
+        paths = patch_paths(patch)
+        FieldFence.resolve(mismatch, existing, patch, expected, paths, written, dataset, opts)
     end
   end
 
-  defp fields_unchanged_since?(%{rev: rev} = existing, patch, expected, dataset, opts)
-       when is_binary(rev) do
-    # The snapshot is read with the caller's own opts: the owner rule on history applies.
-    with {:ok, %{doc_id: snap_id, content: %{} = snap} = revision} <-
-           Content.get_revision_by_rev(expected, dataset, opts),
-         true <- DraftId.published_id(snap_id) == DraftId.published_id(existing.doc_id) do
-      now = existing.content || %{}
-
-      patch_fields(patch, now)
-      |> Enum.all?(fn
-        "title" ->
-          Map.get(snap, "title") == Map.get(now, "title") and revision.title == existing.title
-
-        field ->
-          Map.get(snap, field) == Map.get(now, field)
-      end)
-    else
-      _ -> false
-    end
+  # The content `patch` writes over `content`, as both patch clauses apply it, for the
+  # field fence to read; the advisories it raises are the write's to raise.
+  defp dry_run_patch(content, patch, type, dataset, opts) do
+    warnings = Warnings.snapshot()
+    protected = patch_protected_keys(patch, content, type, dataset, opts)
+    result = apply_patch_ops(content, patch, protected)
+    Warnings.restore(warnings)
+    result
   end
 
-  defp fields_unchanged_since?(_existing, _patch, _expected, _dataset, _opts), do: false
-
-  # The top-level fields a patch reads or writes: the keys of set/setIfMissing/inc/dec/
-  # append/prepend, the paths it unsets or inserts at (their first segment), and on a
-  # document with a block list, `blocks` too (a bound field writes through it). A
-  # `diffMatchPatch` path is not one: it merges into whatever the text is now, so a
-  # change to it since `ifRevisionID` is what it is for.
-  defp patch_fields(patch, content) do
-    blocks = if Map.has_key?(content, "blocks"), do: ["blocks"], else: []
-    Enum.uniq(Enum.map(patch_paths(patch), &PatchPath.root/1) ++ blocks)
+  # Bound-block write-through (`BoundFieldSync`) where the block list projects: never
+  # into a `blocks` array the schema owns, which `Writer` stores as sent.
+  defp sync_bound_fields(merged, prior, title, type, dataset, opts) do
+    if is_list(Map.get(merged, "blocks")) and Writer.projects_blocks?(type, dataset, opts),
+      do: BoundFieldSync.sync(merged, prior, title),
+      else: merged
   end
 
+  defp hold_fields_fenced_base(existing, patch, id, type, dataset, opts) do
+    FieldFence.hold_base(existing, patch, if_rev(patch), fn ->
+      get_patch_base(id, type, dataset, opts)
+    end)
+  end
+
+  # Every path a patch writes: the keyed ops, `diffMatchPatch`, unset and insert anchors.
   defp patch_paths(patch) do
-    keyed = Enum.flat_map(@keyed_patch_ops, &patch_keys(patch[&1]))
+    keyed = Enum.flat_map(@keyed_patch_ops ++ ["diffMatchPatch"], &patch_keys(patch[&1]))
     unset = list_or_empty(patch["unset"])
 
     insert =

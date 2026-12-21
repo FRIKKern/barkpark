@@ -1,6 +1,6 @@
 defmodule Barkpark.PdsWindowSentinelTest do
   @moduledoc """
-  The door for `scripts/pds-window-sentinel_test.sh` — the offline harness that
+  The door for `scripts/pds-window-sentinel.test.sh` — the offline harness that
   pins PDS-D717's retirement of D193 leg (ii).
 
   This rider is what makes that harness a GATE rather than a script someone
@@ -17,7 +17,7 @@ defmodule Barkpark.PdsWindowSentinelTest do
   # the path set elixir.yml dispatches on. Without it a PR touching ONLY the
   # sentinel or its harness would compute changes.outputs.test == 'false' and
   # mix-test would be LEGITIMATELY skipped on the very PR that changed it.
-  @harness_rel "../../../scripts/pds-window-sentinel_test.sh"
+  @harness_rel "../../../scripts/pds-window-sentinel.test.sh"
 
   setup_all do
     harness = Path.expand(@harness_rel, __DIR__)

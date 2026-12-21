@@ -62,6 +62,16 @@ type SetupPlan struct {
 	Domain  string // public DNS hostname for the cutover
 	Scheme  string // http | https
 
+	// local only
+	Port   int    // the port the server listens on (0 = 4000)
+	DBName string // native: the dev database to reset ("" = barkpark_dev)
+	// DropExisting is the explicit yes to dropping a local database that
+	// already exists. Without it, bp asks on a terminal and refuses off one.
+	DropExisting bool
+	// dockerResetVolume is set by the executor once the user agreed to drop
+	// the docker stack's existing database volume; it adds the reset step.
+	dockerResetVolume bool
+
 	// provision
 	Provider   string // hetzner | azure
 	Region     string
@@ -119,8 +129,9 @@ func (p SetupPlan) Validate() error {
 		// (which see Options) rather than here (Validate sees only the plan). A nil
 		// hook there is a clear "no Barkpark Cloud login is wired" error.
 	case TargetLocal:
-		// Local has no required inputs (docker-vs-native is a bool; plugins are
-		// optional). Nothing to validate beyond the known target.
+		// Local has no required inputs; --port, --db-name and --drop-existing
+		// are checked here.
+		return validateLocal(p)
 	case TargetDeploy:
 		return validateDeploy(p)
 	case TargetProvision:
@@ -204,6 +215,11 @@ type Options struct {
 	DryRun  bool
 	Confirm bool
 	Out     io.Writer
+
+	// Stdin, when non-nil, lets an executor ask the user a yes/no question
+	// (the local reset of a database that already exists). The cli sets it
+	// only when stdin and stdout are a terminal; nil means never ask.
+	Stdin io.Reader
 
 	// KeepActive makes a connect save the server under its name without
 	// making it the active server, so other bp processes on the machine

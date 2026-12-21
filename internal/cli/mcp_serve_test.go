@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -14,6 +15,7 @@ import (
 	"testing"
 
 	"github.com/FRIKKern/barkpark/internal/manifest"
+	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -557,15 +559,15 @@ func TestMCPTaskCreateWeightedTags(t *testing.T) {
 // the receipt carries {id, status:"published", warnings:[…]} with the advisory
 // intact — the publish body's warnings preferred over the create body's.
 func TestMCPTaskCreateSurfacesWarnings(t *testing.T) {
+	fixedTaskBirthID(t, "task-1")
 	ts := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, req *http.Request) {
 		if strings.Contains(req.URL.Path, "/v1/data/mutate") {
-			b, _ := io.ReadAll(req.Body)
-			if strings.Contains(string(b), `"publish"`) {
-				io.WriteString(rw, `{"results":[{"id":"task-1"}],"warnings":[`+
-					`{"code":"label_norm","severity":"advisory","message":"tags: advisory norm is 2–4"}]}`)
-				return
+			var body struct{ Mutations []map[string]json.RawMessage }
+			if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
+				t.Error(err)
 			}
-			io.WriteString(rw, `{"results":[{"id":"drafts.task-1"}]}`)
+			assertTaskBatch(t, body.Mutations, "task-1")
+			io.WriteString(rw, `{"results":[{"id":"drafts.task-1"},{"id":"task-1","document":{"_draft":false,"lifecycle_status":"open"}}],"warnings":[{"code":"label_norm","severity":"advisory","message":"tags: advisory norm is 2–4"}]}`)
 			return
 		}
 		rw.WriteHeader(http.StatusNotFound)
@@ -862,9 +864,8 @@ var _ = json.Marshal
 // --tools chat — the curated Studio-loopback toolset (task-scc-bl-mcp-chat-toolset)
 // ---------------------------------------------------------------------------
 
-// chatBridgeCommandsJSON declares the six manifest commands chatBridgeToolIDs
-// names, in the HTTP shapes the live manifest uses. Appended to mcpTestManifest
-// (which already carries the curated task verbs) by chatTestManifest.
+// chatBridgeCommandsJSON includes document writes so the tests prove that chat
+// excludes them even when the manifest offers them.
 const chatBridgeCommandsJSON = `
     {"id":"search.query","noun":"search","verb":"query","summary":"Full-text search across documents.","http":{"method":"GET","path_template":"/v1/data/search/:dataset"},"auth_tier":"read","args":[{"name":"q","required":true,"type":"string","summary":"query"}],"flags":[{"name":"limit","type":"int","summary":"l"}],"writes":false,"batch":false,"paginated":true,"dry_run":false,"default_output":"table"},
     {"id":"doc.ls","noun":"doc","verb":"ls","summary":"List documents.","http":{"method":"GET","path_template":"/v1/data/query/:dataset/:type"},"auth_tier":"read","args":[{"name":"type","required":true,"type":"string","summary":"t"}],"flags":[{"name":"limit","type":"int","summary":"l"}],"writes":false,"batch":false,"paginated":true,"dry_run":false,"default_output":"table"},
@@ -873,7 +874,7 @@ const chatBridgeCommandsJSON = `
     {"id":"doc.mutate","noun":"doc","verb":"mutate","summary":"Patch an existing document.","http":{"method":"POST","path_template":"/v1/data/mutate/:dataset"},"auth_tier":"write","mutation_op":"patch","args":[{"name":"type","required":true,"type":"string","summary":"t"},{"name":"doc_id","required":true,"type":"string","summary":"i"}],"flags":[{"name":"set","repeatable":true,"type":"string","summary":"f"}],"writes":true,"batch":false,"paginated":false,"dry_run":false,"default_output":"minimal"},
     {"id":"doc.publish","noun":"doc","verb":"publish","summary":"Publish a draft document.","http":{"method":"POST","path_template":"/v1/data/mutate/:dataset"},"auth_tier":"write","mutation_op":"publish","args":[{"name":"type","required":true,"type":"string","summary":"t"},{"name":"doc_id","required":true,"type":"string","summary":"i"}],"flags":[],"writes":true,"batch":false,"paginated":false,"dry_run":false,"default_output":"minimal"}`
 
-// chatTestManifest builds mcpTestManifest + the six chat-allowlisted commands,
+// chatTestManifest builds mcpTestManifest + the document and search commands,
 // plus any `extra` command JSON the caller appends (used to prove a NEW manifest
 // command does not enter the chat set). `drop` removes an allowlisted command id
 // so the missing-verb policy can be exercised.
@@ -911,7 +912,17 @@ func chatTestManifest(t *testing.T, extra string, drop string) *manifest.Manifes
 // bridge tests use, so tools/list here is the list a Studio loopback would see.
 func chatSession(t *testing.T, out *writer, m *manifest.Manifest, toolset string) *mcp.ClientSession {
 	t.Helper()
-	srv, err := buildMCPServer(out, globals{}, manifest.Context{Server: "http://x"}, m, toolset, nil, false)
+	backend := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, req *http.Request) {
+		t.Errorf("unexpected API request: %s %s", req.Method, req.URL.Path)
+	}))
+	t.Cleanup(backend.Close)
+	return chatSessionWithBackend(t, out, m, toolset, backend.URL)
+}
+
+func chatSessionWithBackend(t *testing.T, out *writer, m *manifest.Manifest, toolset, server string) *mcp.ClientSession {
+	t.Helper()
+	ctx := manifest.Context{Server: server, Dataset: "production"}
+	srv, err := buildMCPServer(out, globals{}, ctx, m, toolset, nil, false)
 	if err != nil {
 		t.Fatalf("buildMCPServer(%q): %v", toolset, err)
 	}
@@ -1012,16 +1023,11 @@ func listToolsInWireOrder(t *testing.T, cs *mcp.ClientSession) []string {
 }
 
 // chatToolsetExpectedNames is the ENTIRE advertised surface of `--tools chat`,
-// sorted — the curated eight task tools, the six allowlisted document/search
-// bridge tools, and the four curated chat session tools. Eighteen, and nothing
-// else. This literal IS the review: changing the chat surface must change this
-// list in the same commit.
+// sorted — eight task tools, three document/search reads and four chat tools.
+// Add doc.propose only once the API has a proposal command and endpoint.
 var chatToolsetExpectedNames = []string{
-	"bp_doc_create",
 	"bp_doc_get",
 	"bp_doc_ls",
-	"bp_doc_mutate",
-	"bp_doc_publish",
 	"bp_search_query",
 	"chat_read_tail",
 	"chat_send",
@@ -1080,21 +1086,14 @@ func TestChatToolsetAdvertisesExactlyTheCuratedSet(t *testing.T) {
 		"bp_search_query": "Full-text search across documents.",
 		"bp_doc_ls":       "List documents.",
 		"bp_doc_get":      "Fetch one document by type and id.",
-		"bp_doc_create":   "Create a document.",
-		"bp_doc_mutate":   "Patch an existing document.",
-		"bp_doc_publish":  "Publish a draft document.",
 	}
 	for name, want := range wantDesc {
 		if tools[name].Description != want {
 			t.Errorf("%s description = %q, want %q", name, tools[name].Description, want)
 		}
-	}
-	// And the read/write hints ride the manifest's Writes bit, same as --tools all.
-	if a := tools["bp_search_query"].Annotations; a == nil || !a.ReadOnlyHint {
-		t.Errorf("bp_search_query annotations = %+v, want ReadOnlyHint:true", tools["bp_search_query"].Annotations)
-	}
-	if a := tools["bp_doc_publish"].Annotations; a == nil || a.ReadOnlyHint {
-		t.Errorf("bp_doc_publish annotations = %+v, want ReadOnlyHint:false", tools["bp_doc_publish"].Annotations)
+		if annotations := tools[name].Annotations; annotations == nil || !annotations.ReadOnlyHint {
+			t.Errorf("%s annotations = %+v, want ReadOnlyHint:true", name, annotations)
+		}
 	}
 
 	os.Stdout = origStdout
@@ -1107,15 +1106,98 @@ func TestChatToolsetAdvertisesExactlyTheCuratedSet(t *testing.T) {
 	}
 }
 
+func TestChatToolsetRequiresReadCommands(t *testing.T) {
+	for name, change := range map[string]func(*manifest.Command){
+		"write":      func(cmd *manifest.Command) { cmd.Writes = true },
+		"undeclared": func(cmd *manifest.Command) { cmd.WritesDeclared = false },
+		"post":       func(cmd *manifest.Command) { cmd.HTTP.Method = "POST" },
+		"renamed":    func(cmd *manifest.Command) { cmd.Verb = "publish" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			commands := chatTestManifest(t, "", "")
+			get, ok := commands.Tree().Lookup("doc", "get")
+			if !ok {
+				t.Fatal("manifest must offer doc.get")
+			}
+			change(get)
+			_, err := buildMCPServer(newWriter(io.Discard, io.Discard), globals{}, manifest.Context{}, commands, mcpToolsetChat, nil, false)
+			if err == nil || !strings.Contains(err.Error(), "doc.get") {
+				t.Fatalf("expected refusal naming doc.get, got %v", err)
+			}
+		})
+	}
+}
+
+func TestChatToolsetCallsAllowedReads(t *testing.T) {
+	commands := chatTestManifest(t, "", "")
+	for _, toolset := range []string{mcpToolsetChat, mcpToolsetChatBestEffort} {
+		for _, tc := range []struct {
+			name string
+			args map[string]any
+			uri  string
+		}{
+			{"bp_search_query", map[string]any{"q": "example"}, "/v1/data/search/production?q=example"},
+			{"bp_doc_ls", map[string]any{"type": "post"}, "/v1/data/query/production/post"},
+			{"bp_doc_get", map[string]any{"type": "post", "doc_id": "example"}, "/v1/data/doc/production/post/example"},
+		} {
+			t.Run(toolset+"/"+tc.name, func(t *testing.T) {
+				const body = `{"result":{"id":"example"}}`
+				backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					if r.Method != http.MethodGet || r.RequestURI != tc.uri {
+						t.Errorf("got %s %s, want GET %s", r.Method, r.RequestURI, tc.uri)
+					}
+					w.Header().Set("Content-Type", "application/json")
+					io.WriteString(w, body)
+				}))
+				t.Cleanup(backend.Close)
+				client := chatSessionWithBackend(t, newWriter(io.Discard, io.Discard), commands, toolset, backend.URL)
+				result, err := client.CallTool(t.Context(), &mcp.CallToolParams{Name: tc.name, Arguments: tc.args})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if result.IsError || !strings.Contains(mcpContentText(result), body) {
+					t.Fatalf("expected API response %s, got %s", body, mcpContentText(result))
+				}
+			})
+		}
+	}
+}
+
+const chatDeleteCommandJSON = `,
+    {"id":"doc.delete","noun":"doc","verb":"delete","summary":"Delete a document.","http":{"method":"POST","path_template":"/v1/data/mutate/:dataset"},"auth_tier":"write","mutation_op":"delete","args":[{"name":"type","required":true,"type":"string","summary":"t"},{"name":"doc_id","required":true,"type":"string","summary":"i"}],"flags":[],"writes":true,"batch":false,"paginated":false,"dry_run":false,"default_output":"minimal"}`
+
+func TestChatToolsetRejectsDisallowedCalls(t *testing.T) {
+	const admin = `,{"id":"doc.admin","noun":"doc","verb":"admin","http":{"method":"GET","path_template":"/v1/admin"},"auth_tier":"admin","writes":false}`
+	commands := chatTestManifest(t, chatDeleteCommandJSON+admin, "")
+	names := []string{"delete", "admin", "DOC.GET", " doc.get ", "BP_DOC_GET", " bp_doc_get "}
+	for _, verb := range []string{"create", "mutate", "publish", "delete", "admin"} {
+		if _, ok := commands.Tree().Lookup("doc", verb); !ok {
+			t.Fatalf("manifest must offer doc.%s", verb)
+		}
+		names = append(names, "bp_doc_"+verb, "doc."+verb)
+	}
+	for _, toolset := range []string{mcpToolsetChat, mcpToolsetChatBestEffort} {
+		// chatSession fails the test on any outbound API request.
+		client := chatSession(t, newWriter(io.Discard, io.Discard), commands, toolset)
+		for _, name := range names {
+			result, err := client.CallTool(t.Context(), &mcp.CallToolParams{
+				Name: name, Arguments: map[string]any{"type": "post", "doc_id": "example"},
+			})
+			var rpcErr *jsonrpc.Error
+			if result != nil || !errors.As(err, &rpcErr) || rpcErr.Code != jsonrpc.CodeInvalidParams || !strings.Contains(rpcErr.Message, "unknown tool") {
+				t.Errorf("%s tools/call %q = %v, %v; want unknown tool", toolset, name, result, err)
+			}
+		}
+	}
+}
+
 // TestChatToolsetIsAnIDAllowlist is the c4 guard: a NEW manifest command — even
 // one on a noun the chat set already draws from — does not enter `--tools chat`
 // automatically. A noun filter would have adopted it; the ID allowlist does not.
 // The same command IS served under --tools all, which proves the manifest really
 // carries it and the test is not passing vacuously.
 func TestChatToolsetIsAnIDAllowlist(t *testing.T) {
-	const newCmd = `,
-    {"id":"doc.delete","noun":"doc","verb":"delete","summary":"Delete a document.","http":{"method":"POST","path_template":"/v1/data/mutate/:dataset"},"auth_tier":"write","mutation_op":"delete","args":[{"name":"type","required":true,"type":"string","summary":"t"},{"name":"doc_id","required":true,"type":"string","summary":"i"}],"flags":[],"writes":true,"batch":false,"paginated":false,"dry_run":false,"default_output":"minimal"}`
-	m := chatTestManifest(t, newCmd, "")
+	m := chatTestManifest(t, chatDeleteCommandJSON, "")
 
 	chat := listAllTools(t, chatSession(t, newWriter(io.Discard, io.Discard), m, mcpToolsetChat))
 	if _, ok := chat["bp_doc_delete"]; ok {
@@ -1136,31 +1218,31 @@ func TestChatToolsetIsAnIDAllowlist(t *testing.T) {
 // verb the manifest cannot supply: stdio REFUSES to start (and registers
 // nothing), --http OMITS it with one loud stderr line and serves the rest.
 func TestChatToolsetMissingVerbPolicy(t *testing.T) {
-	m := chatTestManifest(t, "", "doc.publish")
-	if _, ok := m.Tree().Lookup("doc", "publish"); ok {
-		t.Fatal("control failed: doc.publish should be absent from this manifest")
+	m := chatTestManifest(t, "", "doc.get")
+	if _, ok := m.Tree().Lookup("doc", "get"); ok {
+		t.Fatal("control failed: doc.get should be absent from this manifest")
 	}
-	if _, ok := m.Tree().Lookup("doc", "create"); !ok {
-		t.Fatal("control failed: doc.create should still be present")
+	if _, ok := m.Tree().Lookup("doc", "ls"); !ok {
+		t.Fatal("control failed: doc.ls should still be present")
 	}
 
 	// stdio: refuse to come up.
 	if _, err := buildMCPServer(newWriter(io.Discard, io.Discard), globals{}, manifest.Context{Server: "http://x"}, m, mcpToolsetChat, nil, false); err == nil {
 		t.Fatal("--tools chat should refuse startup when the manifest cannot back an allowlisted verb")
-	} else if !strings.Contains(err.Error(), "doc.publish") {
+	} else if !strings.Contains(err.Error(), "doc.get") {
 		t.Errorf("startup error should name the missing verb, got %v", err)
 	}
 
 	// --http best-effort: serve the rest, say so once on stderr.
 	var errBuf strings.Builder
 	tools := listAllTools(t, chatSession(t, newWriter(io.Discard, &errBuf), m, mcpToolsetChatBestEffort))
-	if _, ok := tools["bp_doc_publish"]; ok {
-		t.Error("best-effort chat advertised bp_doc_publish with no backing verb")
+	if _, ok := tools["bp_doc_get"]; ok {
+		t.Error("best-effort chat advertised bp_doc_get with no backing verb")
 	}
-	if _, ok := tools["bp_doc_create"]; !ok {
+	if _, ok := tools["bp_doc_ls"]; !ok {
 		t.Errorf("best-effort chat should still serve the verbs it CAN back; have %v", toolNames(tools))
 	}
-	if !strings.Contains(errBuf.String(), "doc.publish") {
+	if !strings.Contains(errBuf.String(), "doc.get") {
 		t.Errorf("best-effort omission must be loud on stderr, got %q", errBuf.String())
 	}
 	// toolsetLabel prints what the operator typed, not the internal mode.

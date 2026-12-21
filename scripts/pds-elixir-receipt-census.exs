@@ -85,6 +85,17 @@
 #       tail` reports tail's status, which is how the exit-2 refusal was once logged RC 0.
 
 defmodule PDS.Census do
+  # THIS MODULE IS COMPILED ON EVERY RUN, SO THE ERLANG OPTIMISER IS SKIPPED. A script has
+  # no build cache: every `elixir` call of this file compiles all of it again, six times
+  # per run of the census test module, and the two ARGV-refusal arms there are almost
+  # nothing but that compile. Measured on a 10-core Mac (load1 ~21, two trials each,
+  # 2026-12-11): compile alone 8,70 / 8,74 s user with the default passes, 3,82 / 3,95 s
+  # with `no_ssa_opt`. The census itself did not get slower: a plain run read 28,6 s
+  # in-BEAM `user cpu` without it and 27,6 s with it, in the pair that ran on the same
+  # kind of core. The option changes how fast the code runs, never what it computes; the
+  # whole output over api/lib was diffed and is byte-identical save the `user cpu` line.
+  @compile [:no_ssa_opt]
+
   # ------------------------------------------------------------- the blind spot
   #
   # DECLARED ABOVE @moduledoc ON PURPOSE. A module attribute is read at DEFINITION
@@ -1112,6 +1123,7 @@ defmodule PDS.Census do
     {:live, "/w/:workspace_slug/p/:project_slug/d/:dataset/studio", "BarkparkWeb.Studio.StudioLive", nil, :liveview_handle_event},
     {:live, "/w/:workspace_slug/p/:project_slug/d/:dataset/studio/*path", "BarkparkWeb.Studio.StudioLive", nil, :liveview_handle_event},
     {:live, "/w/:workspace_slug/p/:project_slug/d/:dataset/studio/_account", "BarkparkWeb.Studio.AccountLive", nil, :liveview_handle_event},
+    {:live, "/w/:workspace_slug/p/:project_slug/d/:dataset/studio/_pair", "BarkparkWeb.Studio.PairDeviceLive", nil, :liveview_handle_event},
     # The desk slice (task-e379a40230e117ec): rows proposed by `--routed-rows`
     # and pasted verbatim. Read-only; it has no events of its own.
     {:live, "/w/:workspace_slug/p/:project_slug/d/:dataset/studio/_desk", "BarkparkWeb.Studio.DeskLive", nil, :liveview_handle_event},
@@ -1230,13 +1242,16 @@ defmodule PDS.Census do
     {:put, "/v1/admin/orgs/:org_slug/workspaces/:workspace_slug", "BarkparkWeb.OrgSsoController", :attach_workspace, :status_only_receipt},
     {:post, "/v1/auth/app-tokens", "BarkparkWeb.AppTokenController", :create, :status_only_receipt},
     {:post, "/v1/auth/app-tokens/member", "BarkparkWeb.AppTokenController", :create_member, :status_only_receipt},
+    # App pairing (#36535): rows proposed by `--routed-rows`, pasted verbatim.
+    {:post, "/v1/auth/app-pairings", "BarkparkWeb.AppPairingController", :start, :status_only_receipt},
+    {:post, "/v1/auth/app-pairings/:id/collect", "BarkparkWeb.AppPairingController", :collect, :status_only_receipt},
     {:post, "/v1/auth/cloud-users/deprovision", "BarkparkWeb.CloudUserController", :deprovision, :status_only_receipt},
     {:post, "/v1/auth/login", "BarkparkWeb.AuthController", :login, :status_only_receipt},
     {:post, "/v1/auth/login-tickets", "BarkparkWeb.LoginTicketController", :create, :status_only_receipt},
+    {:post, "/v1/auth/login-links", "BarkparkWeb.LoginLinkController", :create, :status_only_receipt},
     # External Studio sign-in (task-74c3c0ab88eb4f53): the receipt is the login
     # session itself ({token, user}) — the Studio's server reads it back as a bearer.
-    {:post, "/v1/auth/login-tickets/exchange", "BarkparkWeb.LoginTicketController", :exchange,
-     :status_only_receipt},
+    {:post, "/v1/auth/login-tickets/exchange", "BarkparkWeb.LoginTicketController", :exchange, :status_only_receipt},
     {:post, "/v1/auth/magic-login", "BarkparkWeb.AuthController", :magic_login, :status_only_receipt},
     {:post, "/v1/auth/mfa/enroll", "BarkparkWeb.AuthController", :mfa_enroll, :status_only_receipt},
     {:post, "/v1/auth/register", "BarkparkWeb.AuthController", :register, :status_only_receipt},
@@ -1292,6 +1307,8 @@ defmodule PDS.Census do
     {:post, "/v1/data/doc/:dataset/:type/:doc_id/ops", "BarkparkWeb.DocumentOpsController", :apply_op, :status_only_receipt},
     {:post, "/v1/data/doc/:dataset/:type/:doc_id/fields/:field/ops", "BarkparkWeb.DocumentOpsController", :apply_field_ops, :status_only_receipt},
     {:post, "/v1/data/mutate/:dataset", "BarkparkWeb.MutateController", :mutate, :status_only_receipt},
+    {:post, "/v1/data/publish-review/:dataset", "BarkparkWeb.MutateController", :review,
+     :status_only_receipt},
     {:post, "/v1/data/revision/:dataset/:id/restore", "BarkparkWeb.HistoryController", :restore, :status_only_receipt},
     # task-8e88b5539acafdae — schedule/cancel answer the stored row read back
     # (`%{schedule: …}`), never an `ok: true` literal.
@@ -1370,6 +1387,8 @@ defmodule PDS.Census do
     {:post, "/w/:workspace_slug/p/:project_slug/v1/data/doc/:dataset/:type/:doc_id/ops", "BarkparkWeb.DocumentOpsController", :apply_op, :status_only_receipt},
     {:post, "/w/:workspace_slug/p/:project_slug/v1/data/doc/:dataset/:type/:doc_id/fields/:field/ops", "BarkparkWeb.DocumentOpsController", :apply_field_ops, :status_only_receipt},
     {:post, "/w/:workspace_slug/p/:project_slug/v1/data/mutate/:dataset", "BarkparkWeb.MutateController", :mutate, :status_only_receipt},
+    {:post, "/w/:workspace_slug/p/:project_slug/v1/data/publish-review/:dataset",
+     "BarkparkWeb.MutateController", :review, :status_only_receipt},
     # task-c6cbf346a07ff01e: Sanity's dated mutate twin and its Actions API, the same batch and receipt.
     {:post, "/w/:workspace_slug/p/:project_slug/v:api_version/data/mutate/:dataset", "BarkparkWeb.MutateController", :mutate, :status_only_receipt},
     {:post, "/w/:workspace_slug/p/:project_slug/v:api_version/data/actions/:dataset", "BarkparkWeb.SanityActionsController", :create, :status_only_receipt},
@@ -1399,6 +1418,8 @@ defmodule PDS.Census do
     {:post, "/w/:workspace_slug/p/:project_slug/v1/plugins/tickets/keys/:id/rotate", "BarkparkWeb.TicketKeysController", :rotate, :status_only_receipt},
     {:post, "/w/:workspace_slug/p/:project_slug/v1/plugins/tickets/keys/:id/unpause", "BarkparkWeb.TicketKeysController", :unpause, :status_only_receipt},
     {:post, "/w/:workspace_slug/p/:project_slug/v1/schemas/:dataset", "BarkparkWeb.SchemaController", :upsert, :status_only_receipt},
+    # task-0d9c36191d73a9bb: receipt is `jobId` from the inserted Oban job and `documents` from a store count; no `ok: true` literal.
+    {:post, "/w/:workspace_slug/p/:project_slug/v1/schemas/:dataset/:name/recompute", "BarkparkWeb.DerivedController", :recompute, :status_only_receipt},
     {:post, "/w/:workspace_slug/p/:project_slug/v1/tokens", "BarkparkWeb.TokenController", :create, :status_only_receipt},
     {:post, "/w/:workspace_slug/p/:project_slug/v1/tokens/elevated", "BarkparkWeb.ElevatedTokenController", :create, :status_only_receipt},
     {:post, "/w/:workspace_slug/p/:project_slug/v1/webhooks/:dataset", "BarkparkWeb.WebhookController", :create, :status_only_receipt},
@@ -1409,6 +1430,7 @@ defmodule PDS.Census do
     {:post, "/w/:workspace_slug/v1/chat-hosts/enrollments", "BarkparkWeb.ChatHostController", :create_enrollment, :status_only_receipt},
     {:post, "/w/:workspace_slug/v1/chat-hosts/:id/enrollment", "BarkparkWeb.ChatHostController", :replace_enrollment, :status_only_receipt},
     {:put, "/api/workspaces/:workspace_slug/media/blob/*path", "BarkparkWeb.MediaController", :put_blob, :status_only_receipt},
+    {:put, "/w/:workspace_slug/p/:project_slug/v1/data/search/:dataset/settings", "BarkparkWeb.SearchController", :update_search_settings, :status_only_receipt},
     {:put, "/v1/data/search/:dataset/settings", "BarkparkWeb.SearchController", :update_search_settings, :status_only_receipt},
     {:put, "/v1/media/:dataset/search/settings", "BarkparkWeb.V1.MediaController", :update_search_settings, :status_only_receipt},
     # THE THREE WAVE-39-RESIDUE ARRIVALS, 2026-09-02 (pds-w39-literal-receipt-residue).
@@ -1497,7 +1519,7 @@ defmodule PDS.Census do
     {:post, "/w/:workspace_slug/p/:project_slug/v1/members", "BarkparkWeb.MemberController", :create} => {"BarkparkWeb.MemberController.create/2", 1, "92306071"},
     {:patch, "/w/:workspace_slug/p/:project_slug/v1/members/:principal_ref", "BarkparkWeb.MemberController", :update} => {"BarkparkWeb.MemberController.update/2", 1, "98799982"},
     {:delete, "/w/:workspace_slug/p/:project_slug/v1/members/:principal_ref", "BarkparkWeb.MemberController", :delete} => {"BarkparkWeb.MemberController.delete/2", 1, "59503441"},
-    {:delete, "/w/:workspace_slug/p/:project_slug/v1/tokens/:id", "BarkparkWeb.MemberController", :revoke_token} => {"BarkparkWeb.MemberController.revoke_token/2", 1, "55592382"},
+    {:delete, "/w/:workspace_slug/p/:project_slug/v1/tokens/:id", "BarkparkWeb.MemberController", :revoke_token} => {"BarkparkWeb.MemberController.revoke_token/2", 1, "7926183"},
     {:delete, "/api/documents/:type/:id", "BarkparkWeb.LegacyController", :delete} => {"BarkparkWeb.LegacyController.delete/2", 1, "95326188"},
     {:delete, "/api/workspaces/:workspace_slug", "BarkparkWeb.WorkspaceController", :delete} => {"BarkparkWeb.WorkspaceController.delete/2", 1, "75946866"},
     {:delete, "/w/:workspace_slug/p/:project_slug/v1/datasets/:dataset", "BarkparkWeb.DatasetController", :delete} => {"BarkparkWeb.DatasetController.delete/2", 1, "64927484"},
@@ -1522,7 +1544,7 @@ defmodule PDS.Census do
     {:delete, "/w/:workspace_slug/p/:project_slug/v1/media/:dataset/collections/:id/members/:asset_id", "BarkparkWeb.V1.MediaCollectionsController", :remove_member} => {"BarkparkWeb.V1.MediaCollectionsController.remove_member/2", 1, "131296069"},
     {:delete, "/w/:workspace_slug/p/:project_slug/v1/media/:dataset/collections/:id/share", "BarkparkWeb.V1.MediaCollectionsController", :revoke_share} => {"BarkparkWeb.V1.MediaCollectionsController.revoke_share/2", 1, "8149217"},
     {:delete, "/w/:workspace_slug/p/:project_slug/v1/plugins/tickets/keys/:id", "BarkparkWeb.TicketKeysController", :delete} => {"BarkparkWeb.TicketKeysController.delete/2", 1, "872583"},
-    {:delete, "/w/:workspace_slug/p/:project_slug/v1/preview-tokens/:jti", "BarkparkWeb.PreviewTokenController", :revoke} => {"BarkparkWeb.PreviewTokenController.revoke/2", 1, "78846380"},
+    {:delete, "/w/:workspace_slug/p/:project_slug/v1/preview-tokens/:jti", "BarkparkWeb.PreviewTokenController", :revoke} => {"BarkparkWeb.PreviewTokenController.revoke/2", 1, "129521661"},
     {:delete, "/w/:workspace_slug/p/:project_slug/v1/schemas/:dataset/:name", "BarkparkWeb.SchemaController", :delete} => {"BarkparkWeb.SchemaController.delete/2", 1, "108524343"},
     {:delete, "/w/:workspace_slug/p/:project_slug/v1/webhooks/:dataset/:id", "BarkparkWeb.WebhookController", :delete} => {"BarkparkWeb.WebhookController.delete/2", 1, "121306446"},
     {:delete, "/w/:workspace_slug/v1/chat-hosts/:id", "BarkparkWeb.ChatHostController", :revoke} => {"BarkparkWeb.ChatHostController.revoke/2", 1, "131654882"},
@@ -1530,7 +1552,7 @@ defmodule PDS.Census do
     {:patch, "/v1/media/:dataset/:id", "BarkparkWeb.V1.MediaController", :update} => {"BarkparkWeb.V1.MediaController.update/2", 1, "92180591"},
     {:patch, "/w/:workspace_slug/p/:project_slug/v1/media/:dataset/:id", "BarkparkWeb.V1.MediaController", :update} => {"BarkparkWeb.V1.MediaController.update/2", 1, "92180591"},
     {:post, "/api/documents/:type", "BarkparkWeb.LegacyController", :create} => {"BarkparkWeb.LegacyController.create/2", 1, "48201604"},
-    {:post, "/v1/plugins/bulldocs/papers/validate", "BarkparkWeb.BulldocsIngestController", :validate} => {"BarkparkWeb.BulldocsIngestController.validate/2", 1, "93045567"},
+    {:post, "/v1/plugins/bulldocs/papers/validate", "BarkparkWeb.BulldocsIngestController", :validate} => {"BarkparkWeb.BulldocsIngestController.validate/2", 1, "38267645"},
     {:post, "/api/playground", "BarkparkWeb.PlaygroundController", :provision} => {"BarkparkWeb.PlaygroundController.provision/2", 1, "81349479"},
     {:post, "/api/workspaces", "BarkparkWeb.WorkspaceController", :create} => {"BarkparkWeb.WorkspaceController.create/2", 1, "102261027"},
     {:post, "/api/workspaces/:workspace_slug/import", "BarkparkWeb.WorkspaceController", :import} => {"BarkparkWeb.WorkspaceController.import/2", 1, "44060553"},
@@ -1555,11 +1577,11 @@ defmodule PDS.Census do
     {:post, "/v1/auth/app-tokens/member", "BarkparkWeb.AppTokenController", :create_member} => {"BarkparkWeb.AppTokenController.create_member/2", 1, "32293566"},
     {:post, "/v1/auth/login", "BarkparkWeb.AuthController", :login} => {"BarkparkWeb.AuthController.login/2", 2, "133988271"},
     {:post, "/v1/auth/login-tickets", "BarkparkWeb.LoginTicketController", :create} => {"BarkparkWeb.LoginTicketController.create/2", 1, "18892729"},
+    {:post, "/v1/auth/login-links", "BarkparkWeb.LoginLinkController", :create} => {"BarkparkWeb.LoginLinkController.create/2", 1, "9733511"},
     {:post, "/v1/auth/magic-login", "BarkparkWeb.AuthController", :magic_login} => {"BarkparkWeb.AuthController.magic_login/2", 2, "16122217"},
     {:post, "/v1/auth/mfa/enroll", "BarkparkWeb.AuthController", :mfa_enroll} => {"BarkparkWeb.AuthController.mfa_enroll/2", 2, "10292509"},
     {:post, "/v1/auth/register", "BarkparkWeb.AuthController", :register} => {"BarkparkWeb.AuthController.register/2", 2, "126301787"},
-    {:post, "/v1/auth/saml/:org_slug/acs", "BarkparkWeb.SamlController", :acs} =>
-      {"BarkparkWeb.SamlController.acs/2", 2, "47257802"},
+    {:post, "/v1/auth/saml/:org_slug/acs", "BarkparkWeb.SamlController", :acs} => {"BarkparkWeb.SamlController.acs/2", 2, "47257802"},
     {:post, "/v1/auth/saml/:org_slug/slo", "BarkparkWeb.SamlController", :slo} => {"BarkparkWeb.SamlController.slo/2", 2, "84774978"},
     {:post, "/v1/auth/sso/route", "BarkparkWeb.SsoRoutingController", :route} => {"BarkparkWeb.SsoRoutingController.route/2", 2, "131600103"},
     {:post, "/v1/auth/tokens", "BarkparkWeb.AuthController", :create_token} => {"BarkparkWeb.AuthController.create_token/2", 1, "88765698"},
@@ -1645,6 +1667,7 @@ defmodule PDS.Census do
     {:post, "/w/:workspace_slug/p/:project_slug/v1/webhooks/:dataset/:id/test-send", "BarkparkWeb.WebhookController", :test_send} => {"BarkparkWeb.WebhookController.test_send/2", 1, "64939389"},
     {:post, "/w/:workspace_slug/v1/chat-hosts/enrollments", "BarkparkWeb.ChatHostController", :create_enrollment} => {"BarkparkWeb.ChatHostController.create_enrollment/2", 1, "23480578"},
     {:put, "/api/workspaces/:workspace_slug/media/blob/*path", "BarkparkWeb.MediaController", :put_blob} => {"BarkparkWeb.MediaController.put_blob/2", 1, "79434187"},
+    {:put, "/w/:workspace_slug/p/:project_slug/v1/data/search/:dataset/settings", "BarkparkWeb.SearchController", :update_search_settings} => {"BarkparkWeb.SearchController.update_search_settings/2", 1, "109888946"},
     {:put, "/v1/data/search/:dataset/settings", "BarkparkWeb.SearchController", :update_search_settings} => {"BarkparkWeb.SearchController.update_search_settings/2", 1, "27744156"},
     {:put, "/v1/media/:dataset/search/settings", "BarkparkWeb.V1.MediaController", :update_search_settings} => {"BarkparkWeb.V1.MediaController.update_search_settings/2", 1, "91283761"},
     {:put, "/v1/plugins/settings/:plugin_name", "BarkparkWeb.PluginSettingsController", :update} => {"BarkparkWeb.PluginSettingsController.update/2", 2, "131262955"},
@@ -1680,7 +1703,7 @@ defmodule PDS.Census do
     %{
       key: {"api/lib/barkpark_web/controllers/auth_controller.ex",
             "BarkparkWeb.AuthController.request_reset/2", "37852989", "17468236"},
-      basis_spans: [{802, 802}],
+      basis_spans: [{808, 808}],
       basis_token: "never reveal whether the email is registered",
       class: "NO-OP-ACK",
       confirmation: "declared",
@@ -1699,7 +1722,7 @@ defmodule PDS.Census do
           "body line. RE-ANCHORED again off :522 on the re-auth failure budget (owner ruling #34): " <>
           "erase/2, above this def, grew by 8 lines when it took the rate-limited branch — +8, " <>
           "the comment still sits on the def's first body line. RE-ANCHORED again on owner ruling #13 (task-f4cfc3e2ab4bd6b8): create_token/2, above this def, took the recent-auth check — +37; then login/2 took the org-MFA factor demand (owner ruling #14) — +6; then create_token/2 and resolve_caller_workspace/2 grew when the PAT mint started naming its workspace (owner ruling #7, task-a08da65bc33083d0) — +37. RE-ANCHORED again 2026-10-08 (task-cfb6ca3f5ffaf099): AuthController.update_display_name/2, a new def above this one, was inserted whole (+17), and me/2 above it grew by one field (+1) — comment slid :610 -> :629, the def's first body line, by +19. RE-ANCHORED again 2026-10-09 (task-9d2cdfae246cc486): create_token/2 took a new \"Optional expiry\" @doc section, and mint_pat/4 split into mint_pat/4 (the fetch_pat_expiry/1 dispatch) + a new do_mint_pat/5 (the mint itself, plus two new TokenExpiry error clauses) so the pre-existing changeset clause ChangesetDetailControllersTest source-anchors stayed at its old indentation depth — net +77 lines above this def — comment slid :629 -> :706, the def's first body line, by +77." <>
-          "RE-ANCHORED again 2026-11-03 (task-c828bb0a0986c94f): request_reset/2 and request_magic_link/2 took the org allowed-auth-methods mail check and register/2 the BARKPARK_SIGNUP switch — span slid :706 -> :724. The last-owner refusal in erase/2 moved this comment to line 733.",
+          "RE-ANCHORED again 2026-11-03 (task-c828bb0a0986c94f): request_reset/2 and request_magic_link/2 took the org allowed-auth-methods mail check and register/2 the BARKPARK_SIGNUP switch — span slid :706 -> :724. The last-owner refusal in erase/2 moved this comment to line 733. RE-ANCHORED again off :802: do_mint_pat/6, above this def, started recording who minted a personal token (`minted_by_user_id`), and its mint options went onto one line each — +6, the comment still sits on the def's first body line.",
       why:
         "anti-enumeration. Route WRITE d1 — and the receipt asserts nothing ABOUT that write, " <>
           "which is precisely why it is honest. (It is NOT a \"no write\" site: request_reset " <>
@@ -1708,7 +1731,7 @@ defmodule PDS.Census do
     %{
       key: {"api/lib/barkpark_web/controllers/auth_controller.ex",
             "BarkparkWeb.AuthController.request_magic_link/2", "15394828", "17468236"},
-      basis_spans: [{842, 847}],
+      basis_spans: [{848, 853}],
       basis_token: "anti-enumeration",
       class: "NO-OP-ACK",
       confirmation: "declared",
@@ -1728,7 +1751,7 @@ defmodule PDS.Census do
           "on :540). RE-ANCHORED again off :537-542 on the re-auth failure budget (owner ruling " <>
           "#34): +8 lines inserted above by erase/2 taking the rate-limited branch (the token " <>
           "`anti-enumeration` now on :548). RE-ANCHORED again 2026-10-08 (task-cfb6ca3f5ffaf099): AuthController.update_display_name/2, a new def above this one, was inserted whole (+17), and me/2 above it grew by one field (+1) — doc slid :625-630 -> :644-649, the token `anti-enumeration` now on :647). RE-ANCHORED again 2026-10-09 (task-9d2cdfae246cc486): the same +77-line insertion above (create_token/2's new @doc section and the mint_pat/4 -> mint_pat/4+do_mint_pat/5 split) slid the doc :644-649 -> :721-726, the token `anti-enumeration` now on :724)." <>
-          "RE-ANCHORED again 2026-11-03 (task-c828bb0a0986c94f): request_reset/2 and request_magic_link/2 took the org allowed-auth-methods mail check and register/2 the BARKPARK_SIGNUP switch — span slid :721-726 -> :764-769. The last-owner refusal in erase/2 moved this doc to lines 773–778.",
+          "RE-ANCHORED again 2026-11-03 (task-c828bb0a0986c94f): request_reset/2 and request_magic_link/2 took the org allowed-auth-methods mail check and register/2 the BARKPARK_SIGNUP switch — span slid :721-726 -> :764-769. The last-owner refusal in erase/2 moved this doc to lines 773–778. RE-ANCHORED again off :842-847: do_mint_pat/6, above this def, started recording who minted a personal token (`minted_by_user_id`) — +6, span slid :842-847 -> :848-853, the token `anti-enumeration` now on :851.",
       why:
         "anti-enumeration, request_magic_link/2. THE SPAN IS THE FIX: charter PDS-D465 cites " <>
           ":406-410, which is the sentence's tail fragment, the closing triple-quote and the def " <>
@@ -1804,17 +1827,18 @@ defmodule PDS.Census do
     %{
       key: {"api/lib/barkpark_web/controllers/search_controller.ex",
             "BarkparkWeb.SearchController.delete_search_synonym/2", "57054890", "120063507"},
-      basis_spans: [{703, 728}],
+      basis_spans: [{713, 738}],
       basis_token: "no failure reaches this receipt",
       class: "CATCH-ALL-TO-SUCCESS",
       confirmation: "declared",
       basis:
-        "the in-code ruling at :703-728, added by #18899 — three stated grounds, of which " <>
-          "the token anchors the third: `NO FAILURE REACHES THIS RECEIPT` on :720. " <>
+        "the in-code ruling at :713-738, added by #18899 — three stated grounds, of which " <>
+          "the token anchors the third: `NO FAILURE REACHES THIS RECEIPT` on :730. " <>
           "RE-ANCHORED off :440-465 on task-3623955d22974d71 by +160 lines of search " <>
           "parameter parsing (match, suggest, facet, filter) above it, and off :600-625 " <>
           "on task-5ddc3e08684f0d48 by +41 lines (order), and off :641-666 on " <>
-          "task-3bbf99d2bce8ee51 by +44 (collapse), and off :685-710 by +18 (insights).",
+          "task-3bbf99d2bce8ee51 by +44 (collapse), and off :685-710 by +18 (insights), " <>
+          "and off :703-728 by +10 (workspace-scoped settings, #23081).",
       why:
         "the arm fires and this row withholds the finding. The `_ws_id` head is NOT a " <>
           "failure sink: it is the non-nil half of the two-way split on token_workspace_id/1 " <>
@@ -2231,9 +2255,9 @@ defmodule PDS.Census do
       note: "RE-DERIVED 2026-11-25 on task-70baa54b6bc7b54f (an answered question's row kept no answers): the one-hop callee ApprovalAnswer.settle gained an optional 5th argument `extra` (default %{}), merged into the row's metadata with a delivered flip only; /answer passes %{\"answers\" => answers}. This call passes four arguments, so `extra` is %{} and the merge is a no-op. callee_fp 65601199 -> 58511819, read off the census's ROSTER-VERDICT-FRESH line; def_fp and the literal unchanged. No byte of the 204 path this row judges changed, so the verdict and basis stand. RE-DERIVED 2026-11-25 on task-f44bbb6363d28e37 (a member could see a chat on the workspace's registered host): the session fetch is now fetch_visible/2 (BarkparkWeb.ChatSessionDoor.fetch/2: the same tenant-scoped store read, then HostExecutionGate.may_see_session?/2), so a host chat the caller may not see is the existing nil -> 404 before any receipt. def_fp 108746353 -> 10672339 and callee_fp 50246174 -> 65601199, both read off the census's ROSTER-VERDICT-FRESH line; the literal is unchanged. No byte of the success path this row judges changed, so the verdict and basis stand. RE-DERIVED 2026-11-25 on task-7efaf895e8bc88e4 (a member could run turns on the workspace's registered host): the ALLOW-only HostExecutionGate.authorize_turn/2 step now also refuses a registered-host session for a caller with no owner or admin seat there ({:error, :host_admin_required}), and the else arm's refusal became `{:error, reason} when reason in @host_refusals -> ChatHostRefusal.emit(conn, reason)`: the local host_refused/1 helper moved out to BarkparkWeb.ChatHostRefusal.emit/2 (to keep chat_controller.ex under 2000 lines) and answers both reasons as a 403. def_fp 54345769 -> 108746353 and callee_fp 130152622 -> 50246174, both read off the census's ROSTER-VERDICT-FRESH line; the literal is unchanged. Both new outcomes are 403s in front of the receipt, and the deny path still skips the gate. The 204 path this row judges is byte-identical, so the verdict and basis stand. RE-DERIVED 2026-11-17 on task-dc4980982da790c9, third pass (rev26731 round 2, H3: a lease past expires_at but inside end_expired_turns' 90 s grace is still running and renewed by the host's next heartbeat, yet live_report_fence/1 read it as not live, so the second pass canceled an ask the host was still blocked on): the one-hop callee ApprovalAnswer.deliverer/2 now asks ChatHosts.turn_held?/1 (leased/running and not revoked; after rev26731 round 3, H4, with no time cutoff, since only end_expired_turns ends a turn and a heartbeat revives the lease until it does) in place of live_report_fence/1, which is unchanged. callee_fp 80913983 -> 130152622, read off the census's ROSTER-VERDICT-FRESH line; def_fp and the literal unchanged. The 204 path this row judges is untouched, so the verdict and basis stand. Where the second pass below says live lease, read held turn. RE-DERIVED 2026-11-17 on task-dc4980982da790c9, second pass (rev26731 on #26937: the first pass canceled asks a registered host's live turn was still blocked on, after a restart left no local Recorder, and asks of a Recorder busy past the 5 s session_pid call): approval/2 now takes its deliver from the new one-hop callee ApprovalAnswer.deliverer/2 in place of an inline Recorder.whereis + Recorder.session_pid `with`. deliverer/2 returns a deliver when a Recorder hands over its runtime; {:error, _} when that Recorder errors, or when there is no Recorder but ChatHosts.live_report_fence/1 finds a live execution lease, and settle/4 then touches nothing, so the route's existing 503 runtime_unavailable arm answers and the ask stays pending; and nil only with no Recorder and no live lease, which cancels (D11). This supersedes the first pass's 'given a nil deliver ... with no runtime' below. def_fp 123879450 -> 54345769 and callee_fp 131895875 -> 80913983, both read off the census's ROSTER-VERDICT-FRESH line; the literal is unchanged. The 204 path this row judges still reports a flip or a no-op without reading the row back, and PlanPapers stays fire-and-forget, so the verdict and basis stand. RE-DERIVED 2026-11-17 on task-dc4980982da790c9 (with no live runtime an answer was a 204 although nothing was sent): the one-hop callee ApprovalAnswer.settle/4, given a nil deliver, now cancels the session's pending asks first (StudioChat.cancel_pending_approvals/1, as Studio does on reopen, D11) and then checks, so a pending ask with no runtime is the existing 409 conflict naming details.approval_status canceled. This supersedes the words 'or no live runtime, stays the old 204 no-op' below. An already-answered or unknown ask is still the 204 no-op, with no delivery. callee_fp 68465801 -> 131895875, read off the census's ROSTER-VERDICT-FRESH line; def_fp unchanged. The 204 path this row judges still reports a flip or a no-op without reading the row back, and PlanPapers stays fire-and-forget, so the verdict and basis stand. RE-DERIVED 2026-11-17 on task-47dc8a4767b2a9bf (a plan denied first and answered allow later was published as a Paper): the one-hop callee PlanPapers.publish_approved_plan/3 now publishes only a plan row whose stored approval_status is allowed, so the no-op leg of this 204 no longer publishes a denied or canceled plan. callee_fp 75459072 -> 68465801, read off the census's ROSTER-VERDICT-FRESH line; def_fp unchanged. The 204 path this row judges still reports a flip or a no-op without reading the row back, and the publish stays fire-and-forget, so the verdict and basis stand. RE-DERIVED 2026-11-17 on task-035d3495dae536cf (an answer to a canceled ask still reached the host and could end the newer run), on top of #26886 below: approval/2 no longer delivers first and flips second. The new one-hop callee StudioChat.ApprovalAnswer.settle/4 delivers only for a PENDING ask (as of the second re-derivation below: claim, deliver, then flip); a canceled ask is refused as a 409 conflict naming details.approval_status and nothing is delivered; an already-answered or unknown ask, or no live runtime, stays the old 204 no-op, now with no delivery. A delivery that returns an error (other than codex's {:error, :unknown_approval}, which counts as delivered as before) or exits answers 503 runtime_unavailable so a resend delivers (rev26731 probes R2/R3). SECOND RE-DERIVATION on the same task (rev26731 probes C7/C2): the flip-then-reopen let a cancel that landed while the row read allowed be undone, so settle/4 now CLAIMS the pending ask (metadata.answer_claimed_at, compare-and-set under the row lock, 60 s TTL), delivers holding no lock, and only then flips pending -> answer through the pending-only update_approval_status/3; a failed delivery drops its own claim and the ask never left pending, so both server cancels still cancel it. callee_fp 66037077 -> 75459072, read off the census's ROSTER-VERDICT-FRESH line; def_fp unchanged. Literal `StudioChat.update_approval_status(id, request_id, status)` (moved into ApprovalAnswer) -> `case ApprovalAnswer.settle(id, request_id, status, deliver) do`, def_fp 11050786 -> 123879450, callee_fp 27075790 -> 66037077 (then -> 75459072, above), both read off the census's ROSTER-VERDICT-FRESH line. The 204 still reports a flip or a no-op without reading the row back after the delivery, and PlanPapers stays fire-and-forget, so the verdict and basis stand. RE-DERIVED on task-bc312d78041663a8 (a newer lease's turn cancels the displaced lease's asks): the one-hop callee StudioChat.update_approval_status gained an optional 4th argument `extra` (default %{}) merged into the row's metadata, which the Recorder passes as a cancel_reason. callee_fp 113786331 -> 27075790, read off the census's ROSTER-VERDICT-FRESH line; def_fp unchanged. This call passes three arguments, so `extra` is %{} and the merge is a no-op: no byte of the 204 path this row judges changed, so the verdict and basis stand. RE-DERIVED 2026-11-16 on task-c663ef1789269e86 (chat text holding U+0000 answered 500): the one-hop callee validate_approval/1 gained ONE step, ChatUserTurn.reject_nul/1, which refuses a request_id holding U+0000 as a 400 before any store or runtime call (Postgres refuses it, 22021). callee_fp 62964120 -> 113786331, read off the census's ROSTER-VERDICT-FRESH line; def_fp unchanged. No byte of the 204 path this row judges changed, so the verdict and basis stand. RE-DERIVED on task-6ca882967fd95dda (host execution is the instance owner's): approval/2 gained ONE `with` step in FRONT of the receipt — an ALLOW on a turn that would run on the instance host is refused 403 host_execution_not_permitted unless HostExecutionGate.authorize_turn/2 passes (a deny always passes) — and the else arm gained that refusal. That moved def_fp 99902146 -> 11050786 and callee_fp 63598076 -> 62964120 (the new host_refused/1 helper). No byte of the 204 path this row judges changed, so the verdict and its threefold basis stand as below. RE-DERIVED on ct-bl-plan-paper-parity, which grew the enclosing approval/2 a third unread outcome and moved def_fp 121603508 -> 99902146; ROSTER-VERDICT-FRESH demoted the row to UNJUDGED and this is the re-derivation it asked for. THE VERDICT IS UNCHANGED and its basis is now THREEFOLD, not two: both arms of update_approval_status fold to :ok, answer_approval's result is discarded with `_ =`, and the newly added PlanPapers.publish_approved_plan/3 sits last in the `with` body where nothing reads its return either. The third one is DELIBERATE and does not worsen the row: the Paper projection is fire-and-forget by design (a publish miss must not fail a flip that already happened and a 204 that already stands), and it is declared as such in the clause comment above the call. What this row has always said still holds — the 204 reports the flip without reading a stored row back."},
     %{path: "api/lib/barkpark_web/controllers/chat_controller.ex",
       literal: "ChatUserTurn.persist_sent_once(session, content, turn.metadata, command_key)",
-      anchor_mfa: "BarkparkWeb.ChatController.create_message/2", def_fp: "112018012", callee_fp: "33880105",
+      anchor_mfa: "BarkparkWeb.ChatController.create_message/2", def_fp: "112018012", callee_fp: "3757379",
       verdict: "UNJUDGED", basis: :declared_basis,
-      note: "RE-DERIVED 2026-11-25 on task-f44bbb6363d28e37 (a member could see a chat on the workspace's registered host): the session fetch is now fetch_visible/2 (BarkparkWeb.ChatSessionDoor.fetch/2: the same tenant-scoped store read, then HostExecutionGate.may_see_session?/2), so a host chat the caller may not see is the existing nil -> 404 before any receipt. def_fp 122887612 -> 112018012 and callee_fp 96798119 -> 33880105, both read off the census's ROSTER-VERDICT-FRESH line; the literal is unchanged. No byte of the success path this row judges changed, so the verdict and basis stand. RE-DERIVED 2026-11-25 on task-7efaf895e8bc88e4 (a member could run turns on the workspace's registered host): the HostExecutionGate.authorize_turn/2 step in front of the send now also refuses a registered-host session for a caller with no owner or admin seat there ({:error, :host_admin_required}), and the else arm's refusal became `{:error, reason} when reason in @host_refusals -> ChatHostRefusal.emit(conn, reason)`: the local host_refused/1 helper moved out to BarkparkWeb.ChatHostRefusal.emit/2 (to keep chat_controller.ex under 2000 lines) and answers both reasons as a 403. def_fp 35181646 -> 122887612 and callee_fp 79061654 -> 96798119, both read off the census's ROSTER-VERDICT-FRESH line; the literal is unchanged. A refusal is a 403 before any send, so it cannot reach the 202. The 202 path and persist_sent_once/4 are byte-identical, so the declared basis stands. RE-DERIVED 2026-11-17 on task-3c949e2977c56597 (a send resent under the same Idempotency-Key ran its turn twice): create_message/2 leases the turn under the claimed Idempotency hash (`Barkpark.Idempotency.held_key() || Ecto.UUID.generate()`) and calls the new one-hop callee ChatUserTurn.persist_sent_once/4, which answers :ok without a second store when a row is already stored under that hash, and otherwise IS persist_sent/4. Literal `ChatUserTurn.persist_sent(...)` -> `ChatUserTurn.persist_sent_once(...)`, def_fp 112808158 -> 35181646, callee_fp 53644795 -> 79061654, both read off the census's ROSTER-VERDICT-FRESH line. The declared basis stands and gains one case, stated in persist_sent_once/4's @doc: 202 when the row is stored, was already stored under the key, or the turn cannot be taken back. RE-DERIVED 2026-11-16 on task-f2b66baab8a251f2 (an insert that commits and then raises was stored twice, or withdrawn with the row stored): the one-hop callee ChatUserTurn.persist_sent now stamps the turn's command_key into the row's metadata and, after a failed store only, looks the row up by it before the retry and before the withdraw (found, or the read failing too, answers :ok). callee_fp 36130380 -> 53644795, read off the census's ROSTER-VERDICT-FRESH line; def_fp unchanged. The literal and the 202 path are byte-identical, and the declared basis stands: 202 exactly when the row is stored or the turn cannot be taken back, now including a store that may have committed. RE-DERIVED 2026-11-16 on task-c663ef1789269e86 (chat text holding U+0000 answered 500, then a retryable 503): the one-hop callee validate_content/1 gained ONE step, ChatUserTurn.reject_nul/1, which refuses content holding U+0000 as a 400 before dispatch (Postgres refuses it, 22021, every time). callee_fp 94730671 -> 36130380, read off the census's ROSTER-VERDICT-FRESH line; def_fp unchanged. The 202 path and persist_sent/4 are byte-identical, so the basis stands. RE-DERIVED 2026-11-16 on task-583b6031c13b28ac (a store fault after dispatch answered 500 while the host ran the turn): create_message/2's success branch became a `with` over ensure_and_send/5 and the one-hop callee ChatUserTurn.persist_sent/4, which stores the row (one retry) and, when it still cannot, ends a registered-host lease no host has started (ChatHosts.withdraw_turn/2) and answers {:error, :turn_not_stored}, sent to the existing send_failure_response/2 (503 runtime_unavailable). Literal `ChatUserTurn.persist(id, content, turn.metadata)` -> `ChatUserTurn.persist_sent(session, content, turn.metadata, command_key)`, def_fp 115905758 -> 112808158, callee_fp 19942960 -> 94730671, both read off the census's ROSTER-VERDICT-FRESH line. The basis is still declared, and the declaration moved: the 202 is now given exactly when the row is stored or the turn cannot be taken back (a managed turn, a lease a host started, a lease the server could not end), stated in persist_sent/4's @doc and the clause comment above the call. A stored send is byte-for-byte the old 202. RE-DERIVED 2026-11-14 on task-1a110556c4cdb791 (a sent message names a text or PDF file by {id, name}): create_message/2 now passes the fetched session to ChatUserTurn.resolve/3 instead of its id, so resolve can refuse a file on a session that is not on a registered host; the one-hop callee resolve/3 parses {id, name} entries and refuses a bad name. def_fp 46348960 -> 115905758, callee_fp 9409009 -> 19942960, both read off the census's ROSTER-VERDICT-FRESH line. The literal, the 202 path and the fail-soft persist are byte-identical; the basis is unchanged. RE-DERIVED 2026-11-13 on task-3c1505c7cdade860 (PR #25879, an API send names stored attachments), on top of task-2b5de78f8f8d1c1a below: the persist moved out of the controller's private persist_user_turn/2 into BarkparkWeb.ChatUserTurn.persist/3, which takes resolve/3's metadata (origin: api plus any attachment pointers), and create_message/2 gained a ChatUserTurn.resolve/3 step after the tenant oracle — literal `persist_user_turn(id, content)` -> `ChatUserTurn.persist(id, content, turn.metadata)`, def_fp 90477846 -> 46348960, callee_fp 64188980 -> 9409009, both read off the census's ROSTER-VERDICT-FRESH line. The 202 path is unchanged and so is the basis: persist/3 is the same fail-soft append (an {:error, _} is logged and still returns :ok), declared in its @doc and in the clause comment above the call. RE-DERIVED on task-2b5de78f8f8d1c1a (a host that cannot take images is refused by name): the one-hop callee send_failure_response/2 now reads each class's {status, code, message} from ChatSendFailure.public_error/1 instead of a case per class, and a fourth class, host_cannot_receive_attachments (422), joined the allowlist — callee_fp 16681936 -> 64188980; def_fp is unchanged. The 202 path and the persist below are byte-identical; the basis is unchanged. RE-DERIVED on task-ff4074ff3f85fcfb (a message to a registered host answered 503): the send-failed Logger line moved out of create_message/2's {:error, reason} arm into its one-hop callee send_failure_response/2, which now logs the reason with stack-frame arguments dropped and classifies :host_offline (503) and :host_not_found (422); the allowlist and the log scrub then moved to BarkparkWeb.ChatSendFailure (classify/1, loggable/1) to keep chat_controller.ex under the 2000-line ratchet — def_fp 33445304 -> 90477846, callee_fp 72231719 -> 16681936. The 202 path and the persist below are byte-identical; the basis is unchanged. RE-DERIVED on task-6ca882967fd95dda: create_message/2 gained a HostExecutionGate.authorize_turn/2 step before the send (a tenant's managed host turn is refused 403 host_execution_not_permitted) and the else arm gained that refusal — def_fp 83487517 -> 33445304, callee_fp 45890722 -> 72231719. The 202 path and the persist below are byte-identical; the basis is unchanged: a fail-soft persist, declared in the clause comment above it — the send is already on its way, so a persist miss must not turn a live send into an error."},
+      note: "RE-DERIVED 2026-12-15 on #36969. Idempotency.held_key/0 now reads claim.key_hash from the stored {claim, fallback} pair. It still returns the claimed hash or nil. Chat passes the same command key to ensure_and_send/5 and persist_sent_once/4 before returning 202. ROSTER-VERDICT-FRESH measured callee_fp 52113291 -> 3757379. The definition and declared basis are unchanged. RE-DERIVED 2026-12-11 on #36535 (pair a phone app with a code): the one-hop callee ensure_and_send/5 now also hands Runtime.send_turn/4 the id of the request's api token, which the registered-host lease records as the token that started the turn. callee_fp 33880105 -> 52113291, read off the census's ROSTER-VERDICT-FRESH line; def_fp unchanged. The literal, the 202 path and persist_sent_once/4 are byte-identical, so the declared basis stands. RE-DERIVED 2026-11-25 on task-f44bbb6363d28e37 (a member could see a chat on the workspace's registered host): the session fetch is now fetch_visible/2 (BarkparkWeb.ChatSessionDoor.fetch/2: the same tenant-scoped store read, then HostExecutionGate.may_see_session?/2), so a host chat the caller may not see is the existing nil -> 404 before any receipt. def_fp 122887612 -> 112018012 and callee_fp 96798119 -> 33880105, both read off the census's ROSTER-VERDICT-FRESH line; the literal is unchanged. No byte of the success path this row judges changed, so the verdict and basis stand. RE-DERIVED 2026-11-25 on task-7efaf895e8bc88e4 (a member could run turns on the workspace's registered host): the HostExecutionGate.authorize_turn/2 step in front of the send now also refuses a registered-host session for a caller with no owner or admin seat there ({:error, :host_admin_required}), and the else arm's refusal became `{:error, reason} when reason in @host_refusals -> ChatHostRefusal.emit(conn, reason)`: the local host_refused/1 helper moved out to BarkparkWeb.ChatHostRefusal.emit/2 (to keep chat_controller.ex under 2000 lines) and answers both reasons as a 403. def_fp 35181646 -> 122887612 and callee_fp 79061654 -> 96798119, both read off the census's ROSTER-VERDICT-FRESH line; the literal is unchanged. A refusal is a 403 before any send, so it cannot reach the 202. The 202 path and persist_sent_once/4 are byte-identical, so the declared basis stands. RE-DERIVED 2026-11-17 on task-3c949e2977c56597 (a send resent under the same Idempotency-Key ran its turn twice): create_message/2 leases the turn under the claimed Idempotency hash (`Barkpark.Idempotency.held_key() || Ecto.UUID.generate()`) and calls the new one-hop callee ChatUserTurn.persist_sent_once/4, which answers :ok without a second store when a row is already stored under that hash, and otherwise IS persist_sent/4. Literal `ChatUserTurn.persist_sent(...)` -> `ChatUserTurn.persist_sent_once(...)`, def_fp 112808158 -> 35181646, callee_fp 53644795 -> 79061654, both read off the census's ROSTER-VERDICT-FRESH line. The declared basis stands and gains one case, stated in persist_sent_once/4's @doc: 202 when the row is stored, was already stored under the key, or the turn cannot be taken back. RE-DERIVED 2026-11-16 on task-f2b66baab8a251f2 (an insert that commits and then raises was stored twice, or withdrawn with the row stored): the one-hop callee ChatUserTurn.persist_sent now stamps the turn's command_key into the row's metadata and, after a failed store only, looks the row up by it before the retry and before the withdraw (found, or the read failing too, answers :ok). callee_fp 36130380 -> 53644795, read off the census's ROSTER-VERDICT-FRESH line; def_fp unchanged. The literal and the 202 path are byte-identical, and the declared basis stands: 202 exactly when the row is stored or the turn cannot be taken back, now including a store that may have committed. RE-DERIVED 2026-11-16 on task-c663ef1789269e86 (chat text holding U+0000 answered 500, then a retryable 503): the one-hop callee validate_content/1 gained ONE step, ChatUserTurn.reject_nul/1, which refuses content holding U+0000 as a 400 before dispatch (Postgres refuses it, 22021, every time). callee_fp 94730671 -> 36130380, read off the census's ROSTER-VERDICT-FRESH line; def_fp unchanged. The 202 path and persist_sent/4 are byte-identical, so the basis stands. RE-DERIVED 2026-11-16 on task-583b6031c13b28ac (a store fault after dispatch answered 500 while the host ran the turn): create_message/2's success branch became a `with` over ensure_and_send/5 and the one-hop callee ChatUserTurn.persist_sent/4, which stores the row (one retry) and, when it still cannot, ends a registered-host lease no host has started (ChatHosts.withdraw_turn/2) and answers {:error, :turn_not_stored}, sent to the existing send_failure_response/2 (503 runtime_unavailable). Literal `ChatUserTurn.persist(id, content, turn.metadata)` -> `ChatUserTurn.persist_sent(session, content, turn.metadata, command_key)`, def_fp 115905758 -> 112808158, callee_fp 19942960 -> 94730671, both read off the census's ROSTER-VERDICT-FRESH line. The basis is still declared, and the declaration moved: the 202 is now given exactly when the row is stored or the turn cannot be taken back (a managed turn, a lease a host started, a lease the server could not end), stated in persist_sent/4's @doc and the clause comment above the call. A stored send is byte-for-byte the old 202. RE-DERIVED 2026-11-14 on task-1a110556c4cdb791 (a sent message names a text or PDF file by {id, name}): create_message/2 now passes the fetched session to ChatUserTurn.resolve/3 instead of its id, so resolve can refuse a file on a session that is not on a registered host; the one-hop callee resolve/3 parses {id, name} entries and refuses a bad name. def_fp 46348960 -> 115905758, callee_fp 9409009 -> 19942960, both read off the census's ROSTER-VERDICT-FRESH line. The literal, the 202 path and the fail-soft persist are byte-identical; the basis is unchanged. RE-DERIVED 2026-11-13 on task-3c1505c7cdade860 (PR #25879, an API send names stored attachments), on top of task-2b5de78f8f8d1c1a below: the persist moved out of the controller's private persist_user_turn/2 into BarkparkWeb.ChatUserTurn.persist/3, which takes resolve/3's metadata (origin: api plus any attachment pointers), and create_message/2 gained a ChatUserTurn.resolve/3 step after the tenant oracle — literal `persist_user_turn(id, content)` -> `ChatUserTurn.persist(id, content, turn.metadata)`, def_fp 90477846 -> 46348960, callee_fp 64188980 -> 9409009, both read off the census's ROSTER-VERDICT-FRESH line. The 202 path is unchanged and so is the basis: persist/3 is the same fail-soft append (an {:error, _} is logged and still returns :ok), declared in its @doc and in the clause comment above the call. RE-DERIVED on task-2b5de78f8f8d1c1a (a host that cannot take images is refused by name): the one-hop callee send_failure_response/2 now reads each class's {status, code, message} from ChatSendFailure.public_error/1 instead of a case per class, and a fourth class, host_cannot_receive_attachments (422), joined the allowlist — callee_fp 16681936 -> 64188980; def_fp is unchanged. The 202 path and the persist below are byte-identical; the basis is unchanged. RE-DERIVED on task-ff4074ff3f85fcfb (a message to a registered host answered 503): the send-failed Logger line moved out of create_message/2's {:error, reason} arm into its one-hop callee send_failure_response/2, which now logs the reason with stack-frame arguments dropped and classifies :host_offline (503) and :host_not_found (422); the allowlist and the log scrub then moved to BarkparkWeb.ChatSendFailure (classify/1, loggable/1) to keep chat_controller.ex under the 2000-line ratchet — def_fp 33445304 -> 90477846, callee_fp 72231719 -> 16681936. The 202 path and the persist below are byte-identical; the basis is unchanged. RE-DERIVED on task-6ca882967fd95dda: create_message/2 gained a HostExecutionGate.authorize_turn/2 step before the send (a tenant's managed host turn is refused 403 host_execution_not_permitted) and the else arm gained that refusal — def_fp 83487517 -> 33445304, callee_fp 45890722 -> 72231719. The 202 path and the persist below are byte-identical; the basis is unchanged: a fail-soft persist, declared in the clause comment above it — the send is already on its way, so a persist miss must not turn a live send into an error."},
     %{path: "api/lib/barkpark_web/controllers/chat_controller.ex",
       literal: "json(%{request_id: request_id})",
       anchor_mfa: "BarkparkWeb.ChatController.interrupt/2", def_fp: "122187719", callee_fp: "130099498",
@@ -2447,22 +2471,15 @@ defmodule PDS.Census do
       verdict: "UNJUDGED", basis: :unjudged_other,
       note:
         "DEMOTED ON THE ADVISORY LINE. side_effect_existence_only claims a Repo read that asserts EXISTENCE; the cited positive control (bulldocs_ingest_controller_test.exs `a valid block paper (locked title at index 0) still saves — positive control`) reads nothing back at all, so it cannot even assert that."},
-    # barkpark/plugins/bulldocs/web/bulldocs_ingest_controller.ex, ingest_html_write/2 — the
-    # html receipt. Cited by DEF, not by line: this row exists BECAUSE a def moved and
-    # a line-keyed reference went stale, so citing a line here would reproduce the bug.
-    # Mixed-write wave (pe-w2-verbatim-html-overwrite-hazard): ingest_html/4 grew
-    # a refusal in front of the write and the writing tail split out as
-    # ingest_html_write/2 — the SAME receipt at a new def, so this row re-keys
-    # exactly as apply_op_batch/4 did below; verdict, basis and evidence carry
-    # over unchanged. The receipt hash is IDENTICAL (124223564) because the
-    # emitted body did not change; only the site key did (19560303 -> 78800622).
-    # The cited upsert test still reaches it end-to-end: it POSTs body_html twice
-    # on one slug, an HTML-only row both times, so the new guard returns :ok and
-    # the write emits as before. One site in, one site out — this is a re-key,
-    # NOT a split into two emitting sites: ingest_html/4 now emits no receipt of
-    # its own, it either delegates or returns the 422 refusal envelope.
+    # ingest_html/4 delegates the successful HTML write to ingest_html_write/3.
+    # Passing view options as the third argument changes the original emitted
+    # site key (78800622 -> 79667406). The response still carries the same
+    # scoped_liveview_path read and has the same receipt hash (124223564).
+    # The cited test posts body_html twice to one slug. Both writes are
+    # HTML-only and reach this receipt. The mixed-write refusal emits no
+    # success receipt of its own.
     %{key: {"api/lib/barkpark/plugins/bulldocs/web/bulldocs_ingest_controller.ex",
-            "BarkparkWeb.BulldocsIngestController.ingest_html_write/2", "78800622", "124223564"},
+            "BarkparkWeb.BulldocsIngestController.ingest_html_write/3", "79667406", "124223564"},
       verdict: "PROVEN", basis: :end_to_end_unmutated, evidence:
         {"api/test/barkpark_web/controllers/bulldocs_ingest_controller_test.exs",
          ~S|test "a second POST with the same slug updates in place (upsert)", %{conn: conn} do|}},
@@ -2482,15 +2499,14 @@ defmodule PDS.Census do
     %{key: {"api/lib/barkpark/plugins/bulldocs/web/bulldocs_ingest_controller.ex",
             "BarkparkWeb.BulldocsIngestController.touch_session_conversation/2", "104647366", "61088078"},
       verdict: "UNJUDGED", basis: :unexamined},
-    # barkpark/plugins/bulldocs/web/bulldocs_ingest_controller.ex — the batch receipt.
-    # BPML wave: the batch clause of apply_op/2 split into apply_op_batch/4 (clause
-    # grouping under --warnings-as-errors) — the SAME receipt at a new def, so this
-    # row re-keys; verdict and note carry over unchanged.
+    # Batch replies now carry the saved view fingerprint. The cited test
+    # chains three real HTTP receipts, compares the last against a fresh
+    # pull and reads the final revision and blocks directly from the repo.
     %{key: {"api/lib/barkpark/plugins/bulldocs/web/bulldocs_ingest_controller.ex",
-            "BarkparkWeb.BulldocsIngestController.apply_op_batch/4", "93603959", "10224315"},
-      verdict: "UNJUDGED", basis: :unjudged_other,
-      note:
-        "DEMOTED BY THIS WAVE'S OWN FALSIFIER, not by argument. The brief ruled it end_to_end_unmutated; the arm refused the citation (bulldocs_ingest_controller_test.exs `a 3-op batch applies atomically and returns a minimal receipt with the new rev` drives the batch route but never reads the paper back), so the receipt-vs-stored-row question is unjudged."},
+            "BarkparkWeb.BulldocsIngestController.apply_op_batch/4", "93603959", "33501600"},
+      verdict: "PROVEN", basis: :end_to_end_unmutated, evidence:
+        {"api/test/barkpark_web/controllers/bulldocs_papers_ifrev_refusal_test.exs",
+         ~S|test "Barkdown chains a multiblock merge and two queued edits from one pull" do|}},
     # barkpark/plugins/bulldocs/web/bulldocs_ingest_controller.ex:715 (lineref-ok: path re-pointed by the plugin move)
     %{key: {"api/lib/barkpark/plugins/bulldocs/web/bulldocs_ingest_controller.ex",
             "BarkparkWeb.BulldocsIngestController.apply_op/2", "85655901", "15024779"},
@@ -3014,43 +3030,37 @@ defmodule PDS.Census do
     %{key: {"api/lib/barkpark_web/controllers/tasks_controller.ex",
             "BarkparkWeb.TasksController.edges_for_kind/3", "41908878", "113319186"},
       verdict: "UNJUDGED", basis: :payload_is_the_postcondition},
-    # barkpark_web/controllers/tasks_controller.ex — the graph payload, moved from
-    # graph_show/2 into the private graph_traverse/3 this branch extracted so the
-    # ?perspective refusal can run BEFORE the traversal. The SITE fingerprint is
-    # unchanged (14314567) — the receipt is byte-identical and simply sits inside a
-    # new enclosing def, which moved the def fingerprint 68876245 -> 72555353.
-    # Verdict and basis are carried over untouched: nothing about what this payload
-    # reports, or about it being the postcondition, changed.
-    %{key: {"api/lib/barkpark_web/controllers/tasks_controller.ex",
-            "BarkparkWeb.TasksController.graph_traverse/3", "72555353", "14314567"},
+    # The four graph reads moved from TasksController to GraphController.
+    # --keys still reports each stale_ack's current pair, so the earlier
+    # receipt changes remain unjudged under their new module and path.
+    %{key: {"api/lib/barkpark_web/controllers/graph_controller.ex",
+            "BarkparkWeb.GraphController.graph_traverse/3", "72555353", "14314567"},
       stale_ack: %{recorded: {"72555353", "14314567"}, current: {"72555353", "121457495"},
         why:
           "KNOWN-STALE BASIS, NOT A WRONG HASH: expr_fp moved 14314567 -> 121457495; head_hash 72555353 is unmoved, so the receipt EXPRESSION was re-shaped under an unchanged def head. Transcribed from a run of this census at 9b5dc6c35 (BASIS-STALE DEMOTIONS), never re-typed from a comment. The row is NOT re-derived: rewriting the recorded key to match a body nobody re-read would re-adopt a bought verdict for changed code. It stands demoted to UNJUDGED / basis_stale until someone re-JUDGES it, and this ack expires the moment the current pair moves again."},
       verdict: "UNJUDGED", basis: :payload_is_the_postcondition},
-    # barkpark_web/controllers/tasks_controller.ex:984
-    %{key: {"api/lib/barkpark_web/controllers/tasks_controller.ex",
-            "BarkparkWeb.TasksController.graph_tasks/2", "6484558", "37641606"},
+    %{key: {"api/lib/barkpark_web/controllers/graph_controller.ex",
+            "BarkparkWeb.GraphController.graph_tasks/2", "6484558", "37641606"},
       stale_ack: %{recorded: {"6484558", "37641606"}, current: {"6484558", "82037153"},
         why:
           "KNOWN-STALE BASIS, NOT A WRONG HASH: expr_fp moved 37641606 -> 82037153; head_hash 6484558 is unmoved, so the receipt EXPRESSION was re-shaped under an unchanged def head. Transcribed from a run of this census at 9b5dc6c35 (BASIS-STALE DEMOTIONS), never re-typed from a comment. The row is NOT re-derived: rewriting the recorded key to match a body nobody re-read would re-adopt a bought verdict for changed code. It stands demoted to UNJUDGED / basis_stale until someone re-JUDGES it, and this ack expires the moment the current pair moves again."},
       verdict: "UNJUDGED", basis: :payload_is_the_postcondition},
-    # barkpark_web/controllers/tasks_controller.ex:1008
-    %{key: {"api/lib/barkpark_web/controllers/tasks_controller.ex",
-            "BarkparkWeb.TasksController.graph_orphans/2", "87006539", "21591304"},
+    %{key: {"api/lib/barkpark_web/controllers/graph_controller.ex",
+            "BarkparkWeb.GraphController.graph_orphans/2", "87006539", "21591304"},
       stale_ack: %{recorded: {"87006539", "21591304"}, current: {"87006539", "111559021"},
         why:
           "KNOWN-STALE BASIS, NOT A WRONG HASH: expr_fp moved 21591304 -> 111559021; head_hash 87006539 is unmoved, so the receipt EXPRESSION was re-shaped under an unchanged def head. Transcribed from a run of this census at 9b5dc6c35 (BASIS-STALE DEMOTIONS), never re-typed from a comment. The row is NOT re-derived: rewriting the recorded key to match a body nobody re-read would re-adopt a bought verdict for changed code. It stands demoted to UNJUDGED / basis_stale until someone re-JUDGES it, and this ack expires the moment the current pair moves again."},
       verdict: "UNJUDGED", basis: :payload_is_the_postcondition},
-    # barkpark_web/controllers/tasks_controller.ex:1015
-    %{key: {"api/lib/barkpark_web/controllers/tasks_controller.ex",
-            "BarkparkWeb.TasksController.graph_dangling/2", "113055363", "33214619"},
+    %{key: {"api/lib/barkpark_web/controllers/graph_controller.ex",
+            "BarkparkWeb.GraphController.graph_dangling/2", "113055363", "33214619"},
       stale_ack: %{recorded: {"113055363", "33214619"}, current: {"113055363", "75605829"},
         why:
           "KNOWN-STALE BASIS, NOT A WRONG HASH: expr_fp moved 33214619 -> 75605829; head_hash 113055363 is unmoved, so the receipt EXPRESSION was re-shaped under an unchanged def head. Transcribed from a run of this census at 9b5dc6c35 (BASIS-STALE DEMOTIONS), never re-typed from a comment. The row is NOT re-derived: rewriting the recorded key to match a body nobody re-read would re-adopt a bought verdict for changed code. It stands demoted to UNJUDGED / basis_stale until someone re-JUDGES it, and this ack expires the moment the current pair moves again."},
       verdict: "UNJUDGED", basis: :payload_is_the_postcondition},
-    # barkpark_web/controllers/tasks_controller.ex:1142
-    %{key: {"api/lib/barkpark_web/controllers/tasks_controller.ex",
-            "BarkparkWeb.TasksController.derive_graph_corpus/2", "95387037", "94052887"},
+    # Corpus.derive/3 now builds the response map. Its expression fingerprint
+    # stayed the same when the controller took over the json/2 call.
+    %{key: {"api/lib/barkpark_web/controllers/graph_controller/corpus.ex",
+            "BarkparkWeb.GraphController.Corpus.derive/3", "114747631", "94052887"},
       verdict: "UNJUDGED", basis: :payload_is_the_postcondition},
     # barkpark_web/controllers/tasks_controller.ex:1289
     %{key: {"api/lib/barkpark_web/controllers/tasks_controller.ex",
@@ -3193,7 +3203,6 @@ defmodule PDS.Census do
         "second GET that the value cleared to nil — same unjudged_other basis as update/2 " <>
         "above."}
   ]
-
 
   # ---------------------------------------------------------------- entrypoint
 
@@ -4531,8 +4540,14 @@ defmodule PDS.Census do
             if depth + step > max do
               []
             else
+              # A CHILD ALREADY IN `seen` IS NEVER QUEUED. It would be dequeued only to hit the
+              # `MapSet.member?(seen, key)` skip above, which changes nothing — `seen` only
+              # grows — and the queue's depths stay sorted, so a budget snapshot taken at the
+              # next unseen node holds the same state. What the skip saved is the cost: every
+              # such child built a label and a path copy before the walk threw it away.
               d
               |> callees(index)
+              |> Enum.reject(&MapSet.member?(seen, callee_key(&1)))
               |> Enum.map(&{&1, depth + step, path ++ [label(&1)]})
             end
 
@@ -4565,7 +4580,24 @@ defmodule PDS.Census do
     end
   end
 
-  defp label(d), do: "#{Enum.join(d.module, ".")}.#{d.name}/#{d.arity}"
+  # MEMOISED BY `:cid`, LIKE `callees/2` BELOW AND FOR THE SAME REASON: it is a pure
+  # function of one def, and the walks above built the same string for the same def
+  # hundreds of thousands of times. A def with no `:cid` takes the uncached clause.
+  defp label(%{cid: cid} = d) do
+    case :erlang.get({:pds_lb, cid}) do
+      :undefined ->
+        v = label_uncached(d)
+        :erlang.put({:pds_lb, cid}, v)
+        v
+
+      v ->
+        v
+    end
+  end
+
+  defp label(d), do: label_uncached(d)
+
+  defp label_uncached(d), do: "#{Enum.join(d.module, ".")}.#{d.name}/#{d.arity}"
 
   # ------------------------------------------------ THE TWO MEMOISED LENSES (PDS-D712)
   #
@@ -7365,7 +7397,7 @@ defmodule PDS.Census do
     {"barkpark/plugins/bulldocs/web/bulldocs_ingest_controller.ex",
      "BarkparkWeb.BulldocsIngestController.ingest_blocks/5", "scoped_liveview_path"},
     {"barkpark/plugins/bulldocs/web/bulldocs_ingest_controller.ex",
-     "BarkparkWeb.BulldocsIngestController.ingest_html_write/2", "scoped_liveview_path"},
+     "BarkparkWeb.BulldocsIngestController.ingest_html_write/3", "scoped_liveview_path"},
     {"barkpark_web/controllers/query_controller.ex", "BarkparkWeb.QueryController.counts/2",
      "counts"},
     {"barkpark_web/controllers/tasks_controller.ex", "BarkparkWeb.TasksController.fleet_roster/2",
@@ -7983,7 +8015,7 @@ defmodule PDS.Census do
     case {action_atom(m), string_lit(path)} do
       {m, p} when is_atom(m) and is_binary(p) and m != :__dynamic__ ->
         [%{method: m, path: p, module: alias_string([], mod), action: action_atom(action),
-           auth: kw_lit(opts, :auth) || :admin} | acc]
+           auth: kw_lit(opts, :auth) || :admin, on_mount: lvs_on_mount(opts)} | acc]
 
       _ ->
         acc
@@ -8303,8 +8335,12 @@ defmodule PDS.Census do
     }
   end
 
-  defp exclusion_anchors(parsed, index),
-    do: Enum.map(@routed_excluded, &exclusion_anchor(index, module_file_index(parsed), &1))
+  # THE MODULE -> FILE MAP IS BUILT ONCE, not once per row: it reads every def in the
+  # corpus, and building it inside the map cost one full pass per committed row.
+  defp exclusion_anchors(parsed, index) do
+    module_files = module_file_index(parsed)
+    Enum.map(@routed_excluded, &exclusion_anchor(index, module_files, &1))
+  end
 
   # DELETE/REVOKE IS THE NARROW ARM'S SCOPE, DERIVED FROM THE ACTION NAME AND NEVER TYPED
   # AS A ROW LIST. A hand list of "the seventeen" rots the first time a delete route is
@@ -8869,7 +8905,6 @@ defmodule PDS.Census do
     # to see every response the clause can build, and `scopes` is passed only so an
     # unmarked emission INSIDE an `{:ok, _}` gate can be credited as a success receipt.
     outcome = clause_outcome(body, scopes)
-
 
     local =
       cond do
@@ -9714,7 +9749,6 @@ defmodule PDS.Census do
     p("")
     :no_router
   end
-
 
   defp report_routed_population(d, classified, parsed, index, opts) do
     disp = dispose_routed(d.population, classified, parsed, index)
@@ -10657,15 +10691,15 @@ defmodule PDS.Census do
     naive: [:literal_clause_head, :name_list_guard, :rekeyed_scrutinee]
   ]
   @lv_relax_labels Keyword.keys(@lv_relax)
-  # The ONE plugin auth bucket whose route the mount macro does not emit bare — see
+  # The plugin auth buckets whose routes the mount macro does not emit bare — see
   # lv_session_index/1, where the mirror and its safe-staleness direction are stated.
   # DECLARED HERE, WITH THE OTHER REACH ATTRIBUTES, BECAUSE A MODULE ATTRIBUTE IS READ AT
   # DEFINITION TIME: declared next to its user it read `nil` in lv_print_reach/6 above it
   # and printed `auth: nil` in a line whose whole job is to name the bucket.
   # GATED, NOT MERELY DOCUMENTED (PDS wave 48): MOUNT-MACRO-MIRRORED re-derives the wrap
-  # set from emit_route_ast/1 every run, so "the day the macro gains a second wrapping
-  # bucket" below is now a RED rather than a silent widening of the residual.
-  @lvs_macro_wrapped_auth :public_root
+  # set from emit_route_ast/1 every run, so a new wrapping bucket is a RED, never a silent
+  # widening of the residual. `:shared_root` joined at step 2.2a (#36664).
+  @lvs_macro_wrapped_auth [:public_root, :shared_root]
 
   defp lv_verdict(pop, comp, route_mods, parsed, index) do
     sidx = lv_session_index(parsed)
@@ -10812,9 +10846,9 @@ defmodule PDS.Census do
     p("      live_session with an on_mount chain THIS RUN READS OUT OF #{@router_path}.")
     p("      #{sidx.mount_sites - sidx.sessionless_sites} / #{sidx.mount_sites} #{@routed_resolved_macro}/1 callsite(s) sit INSIDE a live_session, so a")
     p("      plugin-mounted module resolves its chain through its OWN spec's auth: (wave 43).")
-    p("      #{sidx.macro_wrapped} live spec(s) carry auth: #{inspect(@lvs_macro_wrapped_auth)}, which the mount macro wraps in a")
-    p("      live_session of its OWN carrying root_layout: and NO on_mount — a chain that is")
-    p("      derivably EMPTY rather than unreadable, so those clauses are DECIDED, not residual.")
+    p("      #{sidx.macro_wrapped} live spec(s) carry an auth: in #{inspect(@lvs_macro_wrapped_auth)}, each wrapped by the mount macro in a")
+    p("      live_session of its OWN (:public_root: NO on_mount read, a chain derivably EMPTY; :shared_root:")
+    p("      {PluginScopeSession, :scope} + the spec's on_mount:), so those clauses are DECIDED, not residual.")
 
     Enum.each(@lv_reach_order, fn c ->
       p("        #{String.pad_trailing(to_string(c), 32)} #{pad(Map.get(freqs, c, 0))} / #{n}")
@@ -11391,17 +11425,15 @@ defmodule PDS.Census do
   # NO session and stays in the residual — which is what keeps the residual falsifiable
   # rather than zero by construction.
   #
-  # THE ONE MACRO-SIDE WRAP, MIRRORED THE WAY auth_in_scope?/2 MIRRORS THE MAPPING.
-  # `:public_root` is the single bucket whose route the mount macro does NOT emit bare:
-  # BarkparkWeb.Router.Plugins.emit_route_ast/1 wraps each such route in a live_session of
-  # its OWN carrying the spec's `root_layout:` AND NOTHING ELSE — no `on_mount` key exists
-  # in that quote to read. So the chain is not unreadable there, it is derivably EMPTY,
-  # and an empty chain is a DECIDED class (unreachable_no_hook_in_chain), never the
-  # residual. NARROW ON PURPOSE: every other bucket emits `live/4` bare, so its chain is
-  # whatever the ROUTER LITERAL wraps the callsite in — and if that is nothing, the clause
-  # stays undecided. The day the macro gains a second wrapping bucket this mirror goes
-  # stale in the SAFE direction: the new bucket reads sessionless and lands back in the
-  # residual, which is a shrinking claim, never an invented one.
+  # THE MACRO-SIDE WRAPS, MIRRORED THE WAY auth_in_scope?/2 MIRRORS THE MAPPING.
+  # BarkparkWeb.Router.Plugins.emit_route_ast/1 wraps a `:public_root` or `:shared_root`
+  # route in a live_session of its OWN. `:public_root`'s chain is mirrored EMPTY (a
+  # DECIDED class, unreachable_no_hook_in_chain); `:shared_root`'s is
+  # `{PluginScopeSession, :scope}` then the spec's own `on_mount:` (lvs_mount_entry/2).
+  # NARROW ON PURPOSE: every other bucket emits `live/4` bare, so its chain is whatever
+  # the ROUTER LITERAL wraps the callsite in — and if that is nothing, the clause stays
+  # undecided. A further wrapping bucket goes stale in the SAFE direction: it reads
+  # sessionless and lands in the residual, a shrinking claim, never an invented one.
   defp lv_session_index(parsed) do
     with %{src: src} <- Enum.find(parsed, &(&1.path == @router_path)),
          {:ok, ast} <- Code.string_to_quoted(src) do
@@ -11421,7 +11453,7 @@ defmodule PDS.Census do
         mount_sites: length(sites),
         sessionless_sites: length(sessionless),
         sessionless_buckets: sessionless |> Enum.flat_map(&List.wrap(&1.plugin_scope)) |> Enum.uniq() |> length(),
-        macro_wrapped: parsed |> lvs_specs() |> Enum.count(&(&1.auth == @lvs_macro_wrapped_auth)),
+        macro_wrapped: parsed |> lvs_specs() |> Enum.count(&(&1.auth in @lvs_macro_wrapped_auth)),
         declined_live: lvs_declined_live(parsed)
       }
     else
@@ -11459,18 +11491,20 @@ defmodule PDS.Census do
         do: lvs_mount_entry(s, site)
   end
 
-  defp lvs_mount_entry(%{auth: @lvs_macro_wrapped_auth} = s, _site),
-    do: %{module: s.module, session: lvs_macro_session(s), hooks: []}
+  defp lvs_mount_entry(%{auth: :public_root} = s, _site),
+    do: %{module: s.module, session: lvs_macro_session(s, "plugin_root"), hooks: []}
+  defp lvs_mount_entry(%{auth: :shared_root} = s, _site),
+    do: %{module: s.module, session: lvs_macro_session(s, "shared_plugin_root"), hooks: ["BarkparkWeb.PluginScopeSession" | s.on_mount]}
 
   defp lvs_mount_entry(s, site), do: %{module: s.module, session: site.session, hooks: site.hooks}
 
-  # The macro names that session `plugin_root_<path slug>_<phash2 of the module atom>`.
+  # The macro names that session `<plugin_root|shared_plugin_root>_<path slug>_<phash2 of the module atom>`.
   # The hash half is a COLLISION DEVICE over module atoms this lens holds as strings, so
   # it is dropped rather than faked: the path slug already makes one name per route, which
   # is the only property the {module, live_session} key asks of it.
-  defp lvs_macro_session(%{path: path}) do
+  defp lvs_macro_session(%{path: path}, prefix) do
     slug = path |> String.replace(~r/[^A-Za-z0-9]+/, "_") |> String.trim("_")
-    String.to_atom("plugin_root_#{slug}")
+    String.to_atom("#{prefix}_#{slug}")
   end
 
   # A SPEC WHOSE MODULE THIS LENS CANNOT NAME DECLINES — it never joins. `alias_string/2`
@@ -12063,7 +12097,7 @@ defmodule PDS.Census do
   # its own register row (UNJUDGED, added above). Pin read from this census's
   # ROUTED-DERIVED-ARRIVALS-PINNED line: count 87 -> 88, fp 21248959 -> 127668751.
   # #36313 moved the SAML success receipt from ACS to the finish GET
-  @derived_disposition_pin %{count: 87, fp: "19787575"}
+  @derived_disposition_pin %{count: 88, fp: "59175383"}
 
   # ONE DERIVATION, READ TWICE — the printed pair and the compared pair are this function,
   # so the value a maintainer copies out of the report cannot differ from the value the arm
@@ -14656,15 +14690,15 @@ defmodule PDS.Census do
       name: "MOUNT-MIRROR-WRAP",
       corpus: :repo,
       argv: [],
-      mut: {"@lvs_macro_wrapped_auth :public" <> "_root",
-            "@lvs_macro_wrapped_auth :public_api"},
+      mut: {"@lvs_macro_wrapped_auth [:public" <> "_root, :shared_root]",
+            "@lvs_macro_wrapped_auth [:public_api, :shared_root]"},
       exit: 1,
       expect: [
         "FAIL  MOUNT-MACRO-MIRRORED",
         "wraps and is NOT mirrored",
         "is mirrored and NO LONGER wraps"
       ],
-      proves: "the census's retyped copy of the ONE bucket emit_route_ast/1 wraps in its own live_session is GATED: rename it and the wrap set re-derived from the macro's own conditional reds by name, instead of lv_session_index/1 crediting a live_session the macro does not emit"
+      proves: "the census's retyped copy of the buckets emit_route_ast/1 wraps in their own live_session is GATED: rename it and the wrap set re-derived from the macro's own conditional reds by name, instead of lv_session_index/1 crediting a live_session the macro does not emit"
     },
     # THE POPULATION GUARD, BOTH DIRECTIONS. Both census the REPO because the guard compares
     # the supplied list against the api/lib tree, and the synthetic corpus holds no api/lib
@@ -17383,8 +17417,8 @@ defmodule PDS.Census do
   # THE CENSUS HAND-MIRRORS THE PLUGIN MOUNT MACRO TWICE, AND UNTIL THIS ARM NOTHING
   # CHECKED EITHER COPY (PDS wave 48). `auth_in_scope?/2` above is a retyped copy of
   # `BarkparkWeb.Router.Plugins.auth_matches_scope?/2`, and `@lvs_macro_wrapped_auth` is a
-  # retyped copy of the ONE bucket whose route `emit_route_ast/1` wraps in a live_session
-  # of its own. Both feed lv_session_index/1, which turns them into a DECIDED reach class
+  # retyped copy of the buckets whose routes `emit_route_ast/1` wraps in a live_session
+  # of their own. Both feed lv_session_index/1, which turns them into a DECIDED reach class
   # — so a copy that stops descending from the macro does not print a smaller claim, it
   # prints a class the tree does not have.
   #
@@ -17453,7 +17487,7 @@ defmodule PDS.Census do
   end
 
   defp mirror_auths(d) do
-    Enum.uniq(d.buckets ++ Enum.map(d.exceptions, &elem(&1, 0)) ++ [@lvs_macro_wrapped_auth])
+    Enum.uniq(d.buckets ++ Enum.map(d.exceptions, &elem(&1, 0)) ++ @lvs_macro_wrapped_auth)
   end
 
   defp mirror_scopes(d), do: Enum.uniq(d.buckets ++ Enum.map(d.exceptions, &elem(&1, 1)))
@@ -17465,7 +17499,7 @@ defmodule PDS.Census do
   end
 
   defp mirror_wrap_drift(d) do
-    mirrored = MapSet.new([@lvs_macro_wrapped_auth])
+    mirrored = MapSet.new(@lvs_macro_wrapped_auth)
 
     if MapSet.equal?(d.wrapped, mirrored) do
       []

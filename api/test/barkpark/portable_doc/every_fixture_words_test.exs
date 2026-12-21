@@ -14,7 +14,8 @@ defmodule Barkpark.PortableDoc.EveryFixtureWordsTest do
   `@refused` names. A document that starts or stops being refused fails by name, and
   so does one that starts or stops printing a `<kept>` line (`@kept`), or a skip that
   starts or stops hiding words (`@skip_hits`), or a printout that lacks a word
-  `Barkpark.Test.CarriedWords` does not name, so these tables change only on purpose.
+  `Barkpark.Test.CarriedWords` does not name, so these tables
+  change only on purpose.
   """
   use ExUnit.Case, async: true
 
@@ -24,8 +25,15 @@ defmodule Barkpark.PortableDoc.EveryFixtureWordsTest do
   @script Path.expand("../../support/shared_fixture_documents.mjs", __DIR__)
 
   # A count pin, not a cap: 186 since the limit pack gained "em past the value depth",
-  # once as an edge in limit-docs.json and once as its golden (task-11bbe4b4ae8c85f4).
-  @documents 186
+  # once as an edge in limit-docs.json and once as its golden (task-11bbe4b4ae8c85f4);
+  # 201 since the pack gained the ten place goldens and the five seam 2 op goldens (15
+  # new documents; the op goldens' other sides repeat a place golden, read once).
+  # The public and app locale inputs now form two distinct documents.
+  # The nested fence refusal covers both a public video and a private embed.
+  # 217 since the from-markdown cases gained the 15 importer-parity cases of
+  # #27283; the round-trip fence case's callout is a document already read under
+  # another name, so it folds into that one.
+  @documents 217
 
   @callout_documents [
     "blocks/callout",
@@ -100,6 +108,12 @@ defmodule Barkpark.PortableDoc.EveryFixtureWordsTest do
     "blocks/task-list" => "block:task-list",
     "blocks/tasks" => "block:tasks",
     "blocks/video" => "block:video",
+    "ops/pin-frame after" => "block:image",
+    "place/01-hero" => "block:image",
+    "place/02-text-image" => "block:image",
+    "place/05-plate" => "block:image",
+    "place/06-pinned" => "block:image",
+    "place/09-focal" => "block:image",
     "limit-docs docs/big number" => "block:heatmap",
     "limit-docs docs/heatmap" => "block:heatmap",
     "limit-docs docs/many merges" => "block:sheet",
@@ -121,7 +135,8 @@ defmodule Barkpark.PortableDoc.EveryFixtureWordsTest do
     "limits/sheet-merges-sharing-an-origin" => "block:sheet",
     "limits/tabs-at-the-depth-limit" => "block:tabs",
     "limits/tabs-one-level-above-the-depth-limit" => "block:tabs",
-    "locales/en.locale-golden" => "block:form",
+    "locales/en.locale-golden" => "block:heatmap",
+    "app/locales/en.locale-golden" => "block:form",
     "ops/patch-card-body after" => "block:heading",
     "ops/patch-card-body before" => "block:heading"
   }
@@ -137,7 +152,7 @@ defmodule Barkpark.PortableDoc.EveryFixtureWordsTest do
 
   # {block type, field} => why the printout may lack that field's words. Empty: the
   # one fixture whose callout has a `text` field (task-04de6fc749b11380) is refused
-  # for its form block, so no checked document needs a skip.
+  # for its heatmap block, so no checked document needs a skip.
   @skipped %{}
 
   # Document name => the skipped fields that hid a word in it.
@@ -145,6 +160,11 @@ defmodule Barkpark.PortableDoc.EveryFixtureWordsTest do
 
   # Carried, not printed: the one closed list (`Barkpark.Test.CarriedWords`).
   @carried CarriedWords.all()
+
+  # Printed: a section's `layout` prints as its `<layout>` element
+  # (`Bpml.SectionLayout`), so the words that live only in a place layout (grid
+  # tokens, the mode, relation names and edges, block ids named in relations) are in
+  # the printout. Before it, each place golden pinned them here as not printed.
 
   setup_all do
     node = System.find_executable("node") || flunk("node is required for this test")

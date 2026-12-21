@@ -19,10 +19,8 @@
 set -uo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
-fails=0
-pass() { echo "  PASS: $*"; }
-fail() { echo "  FAIL: $*"; fails=$((fails + 1)); }
-check() { if eval "$2"; then pass "$1"; else fail "$1 (cond: $2)"; fi; }
+. "$(dirname "${BASH_SOURCE[0]}")/lib/harness.sh"
+check() { if eval "$2"; then ok "$1"; else bad "$1 (cond: $2)"; fi; }
 
 # ── Digest: resolve ONE tool up front, then REFUSE on failure ───────────────
 # `shasum` is the macOS-canonical digest tool; GNU coreutils ships `sha256sum`
@@ -61,11 +59,9 @@ die_digest() {
 }
 # Compare two already-captured digests WITHOUT re-entering `eval`, so no call
 # site can smuggle an unguarded `$( … )` back into an equality assertion.
-check_eq() { if [ "$2" = "$3" ]; then pass "$1"; else fail "$1 (digests differ)"; fi; }
+check_eq() { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1 (digests differ)"; fi; }
 
-TMP="$(mktemp -d)"
-cleanup() { chmod -R u+w "$TMP" 2>/dev/null || true; find "$TMP" -depth -delete 2>/dev/null || true; }
-trap cleanup EXIT
+harness_tmpdir install-cli || exit 1
 
 # ── Fakes: a curl that serves a fake bp binary; checksums.txt 404s so the
 # installer takes its documented warn-and-continue branch (checksum policy is
@@ -195,6 +191,20 @@ check "seeded-rc install does NOT re-announce a patch" \
 check "seeded-rc install still prints the GUI-agent caveat" \
   "grep -qF 'already-running agent' '$TMP/out3.txt'"
 
+echo "== BARKPARK_MODIFY_PATH=no leaves the rc file alone and says how =="
+H5="$TMP/home5"; BIN5="$TMP/bin5"
+mkdir -p "$H5" "$BIN5"
+: > "$DANGER_LOG"
+env -i PATH="$FAKE:/usr/bin:/bin" HOME="$H5" SHELL="/bin/bash" \
+  DANGER_LOG="$DANGER_LOG" BARKPARK_CLI_RELEASE_BASE="https://example.invalid/rel" \
+  BARKPARK_BIN_DIR="$BIN5" BARKPARK_MODIFY_PATH=no \
+  /bin/sh "$HERE/install-cli.sh" > "$TMP/out5.txt" 2>&1
+rc=$?
+check "MODIFY_PATH=no install exits 0" "[ '$rc' = 0 ]"
+check "MODIFY_PATH=no creates no rc file" "[ ! -e '$H5/.profile' ]"
+check "MODIFY_PATH=no prints the export line to add by hand" \
+  "grep -qF 'export PATH=\"$BIN5:' '$TMP/out5.txt'"
+
 echo "== an explicit BARKPARK_BIN_DIR that is not writable stops the install =="
 H4="$TMP/home4"; RO4="$TMP/ro4"
 mkdir -p "$H4" "$RO4"; chmod 555 "$RO4"
@@ -319,8 +329,4 @@ echo "== the old string-membership PATH check is gone from install-cli.sh =="
 check "install-cli.sh no longer relies on the membership-only warning" \
   "! grep -qF '*\":\${BIN_DIR}:\"*)' '$HERE/install-cli.sh'"
 
-if [ "$fails" -ne 0 ]; then
-  echo "install-cli tests: $fails failure(s)" >&2
-  exit 1
-fi
-echo "install-cli tests: PASS"
+harness_finish "install-cli.test.sh"

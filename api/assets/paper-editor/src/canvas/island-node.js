@@ -1,3 +1,4 @@
+import { captureAttrs, draftNode, projectInput } from "./pending-control.js";
 // island-node.js — the "data + island" atoms: equation, footnote, toc, video.
 //
 // Each of these blocks is a small bag of author DATA the reader renders on its own
@@ -21,7 +22,7 @@
 // DOM-aware node views; the schema objects load in plain Node.
 
 import { Node, mergeAttributes } from "@tiptap/core";
-import { DEBOUNCE_MS, configControlHidden } from "../contract.js";
+import { configControlHidden } from "../contract.js";
 import { wireAtomAccessibility } from "./embed-node.js";
 import { safeUrl } from "../safe-url.js";
 import { t } from "../i18n.js";
@@ -195,6 +196,7 @@ export const ISLAND_SPECS = {
       const video = document.createElement("video");
       video.controls = true;
       video.setAttribute("playsinline", "");
+      video.setAttribute("preload", "none");
       video.setAttribute("style", "max-width:100%;border-radius:6px");
       video.src = safeUrl(src);
       if (attrs.poster) video.poster = safeUrl(attrs.poster);
@@ -365,6 +367,7 @@ export function makeIslandNode(spec) {
         };
 
         const paint = (n) => {
+          n = draftNode(editor, n);
           const attrs = n.attrs || {};
           spec.preview(attrs, preview);
           if (spec.semanticRoot && preview.firstElementChild)
@@ -378,39 +381,21 @@ export function makeIslandNode(spec) {
         };
         paint(node);
 
-        const commit = () => {
-          if (typeof getPos !== "function") return;
-          const pos = getPos();
-          if (pos == null) return;
-          const cur = editor.state.doc.nodeAt(pos);
-          if (!cur || cur.type.name !== spec.nodeName) return;
-          const next = { ...cur.attrs };
-          let changed = false;
-          for (const { field, input } of Object.values(controls)) {
-            const v = readControl(field, input, cur.attrs[field.key]);
-            if (JSON.stringify(v) !== JSON.stringify(cur.attrs[field.key])) {
-              next[field.key] = v;
-              changed = true;
-            }
-          }
-          if (!changed) return;
-          editor
-            .chain()
-            .command(({ tr }) => {
-              tr.setNodeMarkup(pos, undefined, next);
-              return true;
-            })
-            .run();
-        };
-        let writeTimer = null;
-        const schedule = () => {
-          if (!editor.isEditable) return;
-          if (writeTimer) clearTimeout(writeTimer);
-          writeTimer = setTimeout(() => { writeTimer = null; commit(); }, DEBOUNCE_MS);
-        };
-        const flush = () => {
-          if (writeTimer) { clearTimeout(writeTimer); writeTimer = null; }
-          commit();
+        const flush = () => projectInput(editor);
+        const schedule = ({ target }) => {
+          const { field } = Object.values(controls).find(control => control.input === target);
+          const cur = editor.state.doc.nodeAt(getPos());
+          if (!cur) return;
+          const prev = cur.attrs[field.key];
+          const raw = field.kind === "bool" ? target.checked : target.value;
+          // Unedited outline text can contain literal pipes. Compare the raw
+          // rendering before asking a lossy parser to interpret it.
+          const original = field.kind === "outline" ? outlineToText(prev)
+            : field.kind === "notes" ? notesToText(prev)
+            : field.kind === "bool" ? prev === true : prev ?? "";
+          const value = raw === original ? prev : readControl(field, target, prev);
+          captureAttrs(editor, getPos, { [field.key]: value }, { [field.key]: raw });
+          if (field.kind === "bool") flush();
         };
         const onKey = (e) => {
           // Enter commits a one-line field; Ctrl/Cmd+Enter commits a textarea.
@@ -435,7 +420,7 @@ export function makeIslandNode(spec) {
           return (cur && cur.attrs) || node.attrs;
         };
         for (const { field, input } of Object.values(controls)) {
-          input.addEventListener(field.kind === "bool" ? "change" : "input", field.kind === "bool" ? flush : schedule);
+          input.addEventListener(field.kind === "bool" ? "change" : "input", schedule);
           input.addEventListener("keydown", onKey);
         }
         dom.addEventListener("mouseenter", onEnter);
@@ -456,14 +441,13 @@ export function makeIslandNode(spec) {
           stopEvent: () => true,
           ignoreMutation: () => true,
           destroy: () => {
-            if (writeTimer) clearTimeout(writeTimer);
             dom.removeEventListener("bp-flush-node", flush);
             dom.removeEventListener("mouseenter", onEnter);
             dom.removeEventListener("mouseleave", onLeave);
             dom.removeEventListener("focusin", onFocusIn);
             dom.removeEventListener("focusout", onFocusOut);
             for (const { field, input } of Object.values(controls)) {
-              input.removeEventListener(field.kind === "bool" ? "change" : "input", field.kind === "bool" ? flush : schedule);
+              input.removeEventListener(field.kind === "bool" ? "change" : "input", schedule);
               input.removeEventListener("keydown", onKey);
             }
           },

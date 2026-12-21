@@ -54,7 +54,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { runConcepts } from "./concepts.mjs";
-import { isEntryPoint, isMixTaskFile } from "./entrypoints.mjs";
+import { isEntryPoint, isMixTaskFile, isPluginContractEdge } from "./entrypoints.mjs";
 import { conceptTokenMatchers } from "./concept-tokens.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -484,6 +484,7 @@ export function proposeDecycle(conceptA, conceptB, opts = {}) {
       if (conceptOf.get(e.to) !== target) continue;
       const srcFile = fileOf.get(e.from);
       if (isEntryPoint(srcFile)) continue; // entry-point edge = orchestration (web OR mix-task), excluded
+      if (isPluginContractEdge(srcFile, fileOf.get(e.to))) continue; // plugin root → its contract
       perSource.set(srcFile, (perSource.get(srcFile) || 0) + 1);
       total++;
     }
@@ -681,6 +682,7 @@ export function runBoundary(opts = {}) {
     const ct = conceptOf.get(e.to);
     if (!cf || !ct || cf === ct) continue;
     if (isEntryPoint(fileOf.get(e.from) || "")) continue; // orchestration, not coupling
+    if (isPluginContractEdge(fileOf.get(e.from), fileOf.get(e.to))) continue; // contract conformance, not coupling
     const k = cf + "→" + ct;
     edgeKey.set(k, (edgeKey.get(k) || 0) + 1);
     if (!edgeRaw.has(k)) edgeRaw.set(k, { from: cf, to: ct });

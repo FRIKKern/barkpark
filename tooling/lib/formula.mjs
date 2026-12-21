@@ -1,7 +1,7 @@
 // formula — a tiny SAFE expression evaluator (no eval, no Function).
 //
-// Lets a scoring FORMULA or a piecewise FUNCTION be tuned through a Barkpark
-// paper without executing arbitrary code. Grammar (precedence low→high):
+// Evaluates a scoring FORMULA or a piecewise FUNCTION kept as a string, without
+// executing arbitrary code. Grammar (precedence low→high):
 //   ternary    cond ? a : b
 //   comparison >  <  >=  <=  ==  !=        (yield 1 / 0)
 //   additive   +  -
@@ -10,7 +10,7 @@
 // Functions are a fixed whitelist. Anything else — a stray identifier, bad
 // syntax, a non-finite result — throws, so a bound expression is validated by
 // trying to evaluate it. Ternary + comparison make it a real (pure) function
-// language: rung ③ (formulas) and ④ (piecewise function-cells) of cody.
+// language for formulas and piecewise function-cells.
 
 const FUNCS = { max: Math.max, min: Math.min, sqrt: Math.sqrt, abs: Math.abs,
   log: Math.log, log2: Math.log2, pow: Math.pow, round: Math.round, floor: Math.floor, ceil: Math.ceil };

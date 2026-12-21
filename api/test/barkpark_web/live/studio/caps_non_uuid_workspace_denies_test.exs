@@ -117,10 +117,10 @@ defmodule BarkparkWeb.Studio.CapsNonUuidWorkspaceDeniesTest do
     token = real_token(ws)
 
     assert Caps.derive(socket(ws.id, proj, %{current_user: user})) ==
-             %{read: true, write: true, admin: true}
+             %{read: true, write: true, admin: true, propose: true, publish: true}
 
     assert Caps.derive(socket(ws.id, proj, %{api_token: token})) ==
-             %{read: true, write: true, admin: true}
+             %{read: true, write: true, admin: true, propose: true, publish: true}
   end
 
   # ── THE DENIAL ──────────────────────────────────────────────────────────────
@@ -131,7 +131,7 @@ defmodule BarkparkWeb.Studio.CapsNonUuidWorkspaceDeniesTest do
 
     for bad <- @non_uuid_ws_ids do
       assert Caps.derive(socket(bad, proj, %{current_user: user})) ==
-               %{read: false, write: false, admin: false},
+               %{read: false, write: false, admin: false, propose: false, publish: false},
              "Caps.derive/1 did not deny for ws_id #{inspect(bad)}"
     end
   end
@@ -142,7 +142,7 @@ defmodule BarkparkWeb.Studio.CapsNonUuidWorkspaceDeniesTest do
 
     for bad <- @non_uuid_ws_ids do
       assert Caps.derive(socket(bad, proj, %{api_token: token})) ==
-               %{read: false, write: false, admin: false},
+               %{read: false, write: false, admin: false, propose: false, publish: false},
              "Caps.derive/1 did not deny for ws_id #{inspect(bad)}"
     end
   end
@@ -161,7 +161,7 @@ defmodule BarkparkWeb.Studio.CapsNonUuidWorkspaceDeniesTest do
 
     # And the caps clause's own `[]` arm still covers the NON-binary shapes.
     assert Caps.derive(socket(nil, proj, %{current_user: user})) ==
-             %{read: false, write: false, admin: false}
+             %{read: false, write: false, admin: false, propose: false, publish: false}
   end
 
   # ── THE RAISE THE CHOKEPOINT PREVENTS (arpss-w8: the struct's NAME) ─────────

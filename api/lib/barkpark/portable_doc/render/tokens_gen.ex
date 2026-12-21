@@ -28,7 +28,7 @@ defmodule Barkpark.PortableDoc.Render.TokensGen do
 
   # Known theme ids (evergreen only this wave). resolve/1 folds an unknown /
   # empty / binary theme onto :evergreen so every accessor is total.
-  @themes [:evergreen, :charple, :ember, :fjord, :iris]
+  @themes [:evergreen, :charple, :ember, :fjord, :iris, :neutral]
   @doc "Known theme ids (evergreen this wave)."
   def themes, do: @themes
   defp resolve(theme) when theme in @themes, do: theme
@@ -44,7 +44,8 @@ defmodule Barkpark.PortableDoc.Render.TokensGen do
     charple: %{ok: "#31854a", info: "#4a6ebd", warn: "#986600", danger: "#b74840"},
     ember: %{ok: "#36844c", info: "#4c6fb9", warn: "#986600", danger: "#b54b43"},
     fjord: %{ok: "#4d7f58", info: "#5871a5", warn: "#91692d", danger: "#a35a52"},
-    iris: %{ok: "#05893e", info: "#406bce", warn: "#986600", danger: "#c53732"}
+    iris: %{ok: "#05893e", info: "#406bce", warn: "#986600", danger: "#c53732"},
+    neutral: %{ok: "#137236", info: "#3b82f6", warn: "#ba7008", danger: "#b42222"}
   }
   def tone_ok(theme \\ :evergreen), do: @status[resolve(theme)].ok
   def tone_info(theme \\ :evergreen), do: @status[resolve(theme)].info
@@ -57,7 +58,8 @@ defmodule Barkpark.PortableDoc.Render.TokensGen do
     charple: "#302ba5",
     ember: "#bf321d",
     fjord: "#0f8299",
-    iris: "#3692e6"
+    iris: "#3692e6",
+    neutral: "#0b090a"
   }
   def reading_accent(theme \\ :evergreen), do: @reading_accent[resolve(theme)]
 
@@ -118,6 +120,16 @@ defmodule Barkpark.PortableDoc.Render.TokensGen do
       text: "#1f1f2a",
       muted: "#51525b",
       code_bg: "#ecedf5"
+    },
+    neutral: %{
+      brand: "#0a0a0a",
+      brand_text: "#ffffff",
+      rule: "#e8e6e2",
+      page_bg: "#f0eee6",
+      paper: "#ffffff",
+      text: "#242015",
+      muted: "#565249",
+      code_bg: "#f0eee6"
     }
   }
   @doc "The whole per-theme email skin map (palettes.ex / data_viz.ex read it in one shot)."
@@ -167,6 +179,13 @@ defmodule Barkpark.PortableDoc.Render.TokensGen do
       danger: %{bg: "#ffe9e6", fg: "#8b3630"},
       info: %{bg: "#e7efff", fg: "#335296"},
       neutral: %{bg: "#eeeff0", fg: "#555558"}
+    },
+    neutral: %{
+      success: %{bg: "#e8f2e9", fg: "#455c49"},
+      warning: %{bg: "#f5eee3", fg: "#63523c"},
+      danger: %{bg: "#f9ebe9", fg: "#6a4d49"},
+      info: %{bg: "#e9effa", fg: "#4a556d"},
+      neutral: %{bg: "#efefed", fg: "#565552"}
     }
   }
   def callout(tone, theme \\ :evergreen)

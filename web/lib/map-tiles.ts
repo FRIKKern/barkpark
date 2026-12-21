@@ -1,26 +1,11 @@
 /**
  * The basemap-tile configuration, read in ONE place.
  *
- * WHY THIS FILE EXISTS: the tile template is consumed by two modules that must
- * agree exactly, and until now only one of them knew about it.
- *
- *   - `components/listings-map.tsx` (the browser) builds each tile request from
- *     `NEXT_PUBLIC_MAP_TILE_URL` and loads it with `new Image()`.
- *   - `lib/csp.ts` (the edge proxy) builds the `img-src` directive the browser
- *     enforces against exactly those requests.
- *
- * `img-src` was `'self' data: blob:` with no tile host in it, so EVERY basemap
- * tile the map asked for was blocked by the app's own Content-Security-Policy —
- * in every deployment, not as a rare upstream blip. The map degraded to its
- * graticule (by design, `listings-map.tsx`'s header) and said nothing, so
- * `NEXT_PUBLIC_MAP_TILE_URL` was an env var the app accepted, documented in
- * `.env.example`, and then rendered structurally inert. Worse, the popover
- * still printed the OpenStreetMap attribution the tile policy demands — a
- * credit for tiles that never arrived.
- *
- * Both readers now derive from the SAME constants and the SAME predicates
- * below, so a tile host the map fetches and a tile host the policy allows
- * cannot drift apart again.
+ * Two modules must agree on it exactly: `components/listings-map.tsx` builds
+ * each tile request from `NEXT_PUBLIC_MAP_TILE_URL`, and `lib/csp.ts` builds
+ * the `img-src` directive that allows those requests. Both read the constants
+ * and predicates below, so the tile host fetched and the host allowed cannot
+ * drift apart (when they did, the CSP blocked every tile).
  *
  * Every value is read at CALL time, never captured at module load: the CSP is
  * built per request in the edge proxy, and the tests flip these vars between
@@ -32,13 +17,9 @@ export const DEFAULT_TILE_URL = "https://tile.openstreetmap.org/{z}/{x}/{y}.png"
 
 /**
  * The subdomains `{s}` cycles through, character by character. A template like
- * `https://{s}.tile.example.com/{z}/{x}/{y}.png` therefore issues requests to
- * THREE distinct origins, all of which the policy has to name — allowing only
- * the literal `{s}` spelling would allow an origin that is never requested and
- * block all three that are.
- *
- * `listings-map.tsx` picks per tile with `"abc"[(x + y) % 3]`; this constant is
- * what it indexes, so the two can never disagree about the alphabet.
+ * `https://{s}.tile.example.com/{z}/{x}/{y}.png` therefore requests three
+ * origins, and the policy must name all three. `listings-map.tsx` indexes this
+ * same constant (`"abc"[(x + y) % 3]`).
  */
 export const TILE_SUBDOMAINS = "abc";
 
@@ -57,12 +38,10 @@ export function tilesEnabled(): boolean {
  * `<MapLanding>` only for the exact value `"map"`; anything else (including
  * unset) gets the graph landing and never mounts the map at all.
  *
- * The CSP reads this so the tile host is allowed ONLY on a deployment that
- * actually draws tiles — an `img-src` entry is an exfiltration channel, so the
- * policy stays as narrow as the feature that needs it. If the map is ever
- * mounted somewhere other than that landing, THIS predicate is the one place
- * to widen; `listings-map.tsx` warns at runtime when it mounts into a policy
- * that will block it, so the mismatch can never be silent again.
+ * The CSP allows the tile host only when this is true: an `img-src` entry is
+ * an exfiltration channel, so it stays as narrow as the feature. If the map
+ * mounts anywhere else, widen this predicate; `listings-map.tsx` warns at
+ * runtime when the policy would block it.
  */
 export function mapLandingActive(): boolean {
   return process.env.NEXT_PUBLIC_FINDER_LANDING === "map";

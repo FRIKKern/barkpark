@@ -231,12 +231,13 @@ var builtinWriteCensus = []builtinWriteReceipt{
 	},
 	// ---- import ----------------------------------------------------------
 	{
-		File: "internal/cli/import_cmd.go", Func: "importWriteBatch", Sites: 1,
+		File: "internal/cli/import_parallel.go", Func: "importSendBatch", Sites: 1,
 		Endpoint: "POST /v1/data/mutate/:dataset (one batch of a bp import restore)", Class: machineRendered,
 		Disposition: dispScreened,
-		Why: "the 2xx goes through screenBuiltinWriteReceipt, and the batch then counts as applied only when " +
-			"migrateBatchWritten reads a results array as long as the mutations sent; the `applied` number in the " +
-			"receipt is the sum of those confirmed batches, never len(rows).",
+		Why: "the 2xx goes through builtinWriteReceiptErr (a poisoned receipt is rendered by screenBuiltinWriteReceipt " +
+			"in importOutcome.render), and the batch then counts as applied only when migrateBatchWritten reads a " +
+			"results array as long as the mutations sent; the `applied` number in the receipt is the sum of those " +
+			"confirmed batches, never len(rows).",
 	},
 	{
 		File: "internal/cli/import_sanity.go", Func: "uploadOne", Sites: 1,

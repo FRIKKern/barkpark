@@ -8,11 +8,6 @@ SESSION="barkpark-dev"
 
 # ── Prerequisites ────────────────────────────────────────────────────────────
 
-if ! command -v air &>/dev/null; then
-  echo "Installing air (Go hot reload)..."
-  go install github.com/air-verse/air@latest
-fi
-
 if [ -n "$API_DIR" ] && [ ! -d "$API_DIR/_build" ]; then
   echo "Compiling Phoenix API for first run..."
   (cd "$API_DIR" && mix deps.get && mix compile)

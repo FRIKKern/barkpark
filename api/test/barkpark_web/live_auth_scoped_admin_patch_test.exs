@@ -77,6 +77,9 @@ defmodule BarkparkWeb.LiveAuthScopedAdminPatchTest do
 
   for surface <- ["settings", "chat-hosts"] do
     describe "#{surface}: admin of A, plain member of B" do
+      # Plugins-off: the studio_chat capability mounts the chat-hosts surface
+      if surface == "chat-hosts", do: @describetag(:requires_plugins)
+
       test "USER session: a live patch into B is refused", %{conn: conn, ws_a: a, ws_b: b} do
         conn = user_conn!(conn, [{a, "owner"}, {b, "member"}])
         {:ok, view, _} = live(conn, "/w/#{a.slug}/p/default/studio/#{unquote(surface)}")

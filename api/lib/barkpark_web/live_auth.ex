@@ -82,12 +82,18 @@ defmodule BarkparkWeb.LiveAuth do
       when hook in [:admin, :scoped_admin, :ops, :fetch_api_token] do
     {socket, credential} = resolve_browser_credential(session, socket)
 
-    if credential == :error and connected?(socket) and
-         not blank?(session["api_token_session"]) and is_nil(user_from_session(session)) do
-      put_denial_locale(params, session)
-      signed_out(socket)
-    else
-      mount(hook, params, session, socket, credential)
+    cond do
+      tasks_scoped?(credential) or tasks_scoped?(dev_credential()) ->
+        put_denial_locale(params, session)
+        refuse_tasks_token(socket)
+
+      credential == :error and connected?(socket) and
+        not blank?(session["api_token_session"]) and is_nil(user_from_session(session)) ->
+        put_denial_locale(params, session)
+        signed_out(socket)
+
+      true ->
+        mount(hook, params, session, socket, credential)
     end
   end
 
@@ -110,6 +116,28 @@ defmodule BarkparkWeb.LiveAuth do
       _ ->
         {:cont, socket}
     end
+  end
+
+  @doc """
+  True when a resolved credential is a `["read","tasks"]` builder token
+  (gh-36514). Such a token never gets a Studio socket: the reader arm would let
+  it write comments and readerWrites types, which the HTTP clamp refuses. A
+  session minted before `/login` refused it, and a dev token that is one, are
+  both caught here.
+  """
+  @spec tasks_scoped?(term()) :: boolean()
+  def tasks_scoped?({:ok, token, _raw}), do: BarkparkWeb.Plugs.TasksScope.scoped?(token)
+  def tasks_scoped?(_credential), do: false
+
+  @doc "The dev fallback credential, without the socket subscription."
+  def dev_credential, do: Auth.resolve_session_credential(nil, dev_browser_token_fallback())
+
+  @doc "Halt a mount that carries a builder token, and say why."
+  def refuse_tasks_token(socket) do
+    {:halt,
+     socket
+     |> put_flash(:error, BarkparkWeb.Plugs.TasksScope.studio_refusal())
+     |> redirect(to: "/login")}
   end
 
   defp mount(:admin, params, session, socket, credential) do

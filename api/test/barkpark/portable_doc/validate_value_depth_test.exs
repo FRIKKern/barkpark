@@ -18,6 +18,7 @@ defmodule Barkpark.PortableDoc.ValidateValueDepthTest do
     x = Enum.reduce(6..(total - 1)//1, [], fn _, inner -> [inner] end)
 
     %{
+      "packs" => ["data-viz"],
       "blocks" => [
         %{"type" => "chart", "kind" => "line", "series" => [%{"label" => "s", "x" => x}]}
       ]
@@ -69,7 +70,7 @@ defmodule Barkpark.PortableDoc.ValidateValueDepthTest do
   test "a bare blocks array is level 1" do
     bare = fn n ->
       x = Enum.reduce(1..(n - 1)//1, [], fn _, inner -> [inner] end)
-      [%{"type" => "chart", "series" => [%{"x" => x}]}]
+      [%{"type" => "paragraph", "extra" => [%{"x" => x}]}]
     end
 
     assert Validate.validate(bare.(1000 - 4)) == :ok
@@ -105,8 +106,11 @@ defmodule Barkpark.PortableDoc.ValidateValueDepthTest do
   end
 
   test "check_top_block reports a block's value-depth error after its own" do
-    %{"blocks" => [chart]} = chart_at(1001)
-    assert {[%{code: :too_deep, path: path}], []} = Validate.check_top_block(chart, 0)
+    %{"blocks" => [chart]} = doc = chart_at(1001)
+
+    assert {[%{code: :too_deep, path: path}], []} =
+             Validate.check_top_block(chart, 0, Validate.Packs.for_doc(doc))
+
     assert path == first_past()
   end
 end

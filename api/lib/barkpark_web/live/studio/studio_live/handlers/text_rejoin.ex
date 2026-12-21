@@ -9,7 +9,8 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.TextRejoin do
   written as sent, over B's save, with no banner. A connected mount now
   sends each free-text field its stored value (`RemoteValues.born/1`). A
   post that did not take it (`RemoteValues.born_untaken?/3`) and differs
-  from the store is held (`split/5`, `hold/2`): the store keeps its value,
+  from the store is held unless its title can merge (`autosave/5`).
+  For a held field (`split/6`, `hold/2`), the store keeps its value,
   and A's words stay in the form, unsaved, with the banner. Typing on saves
   them, as after any hold the banner told. A field showing the stored value
   takes the number, and its posts read as before.
@@ -50,6 +51,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.TextRejoin do
   import Phoenix.Component, only: [assign: 3]
 
   alias Barkpark.Content.Revisions
+  alias Barkpark.Content.TextRebase
   alias BarkparkWeb.ScopeHelpers
   alias BarkparkWeb.Studio.StudioLive.Path
 
@@ -99,6 +101,38 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.TextRejoin do
   end
 
   def split(_socket, _units, _seen, doc, _targets, _on), do: {doc, []}
+
+  @doc """
+  Recover the title a rejoined page typed on from its confirmation digest.
+  Leave unknown bases and overlapping edits held. The write repeats the
+  merge under lock in case another save lands meanwhile.
+  """
+  def autosave(socket, units, seen, doc, targets) do
+    {safe, held} = split(socket, units, seen, doc, targets, :autosave)
+
+    with true <- "title" in targets and not told?(socket, "title"),
+         {{"title", mine, stored}, remaining} <- List.keytake(held, "title", 0),
+         ok when is_binary(ok) <- TextConfirmed.reported(seen, "title"),
+         base when is_binary(base) <- confirmed_title(socket, ok),
+         merged when is_binary(merged) <- TextRebase.merge3_both(base, mine, stored) do
+      {Map.put(safe, "title", mine), remaining, %{"title" => base}}
+    else
+      _ -> {safe, held, %{}}
+    end
+  end
+
+  defp confirmed_title(socket, ok) do
+    a = socket.assigns
+
+    Revisions.revision_values(
+      a.editor_doc.doc_id,
+      a.editor_type,
+      a.dataset,
+      "title",
+      ScopeHelpers.scope_opts(socket)
+    )
+    |> Enum.find(&(is_binary(&1) and TextConfirmed.digest(&1) == ok))
+  end
 
   @doc """
   Each string of a keyed row the post names a `_key` for, as

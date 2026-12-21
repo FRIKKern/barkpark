@@ -288,7 +288,7 @@ defmodule BarkparkWeb.Studio.Desk.FieldActions do
   """
   @spec target(map(), String.t()) :: map() | nil
   def target(assigns, name) do
-    form = assigns[:editor_form] || %{}
+    form = FieldLock.values(assigns[:editor_form], assigns[:editor_doc])
 
     with %{} = field <- shown(assigns, name),
          true <- paste?(FieldLock.resolve(field, form, true), assigns[:caps]) do

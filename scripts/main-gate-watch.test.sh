@@ -34,15 +34,8 @@ WATCH="$REPO_ROOT/scripts/main-gate-watch.sh"
 WF="$REPO_ROOT/.github/workflows/main-gate-watch.yml"
 SPEC="$REPO_ROOT/.github/required-checks.json"
 
-PASS=0
-FAIL=0
-TMP="$(mktemp -d)"
-cleanup() { rm -rf "$TMP"; }
-trap cleanup EXIT
-
-ok()  { PASS=$((PASS + 1)); echo "  ok   $*"; }
-bad() { FAIL=$((FAIL + 1)); echo "  FAIL $*" >&2; }
-section() { echo; echo "── $* ──"; }
+. "$(dirname "${BASH_SOURCE[0]}")/lib/harness.sh"
+harness_tmpdir
 
 # ═══ no network, ever ════════════════════════════════════════════════════════
 BIN="$TMP/bin"; mkdir -p "$BIN"
@@ -276,6 +269,48 @@ if [ "$rc" = "0" ] && grep -qF 'skipped (named exclusion): Barkdown parity gate'
   ok "the five-context roster passes on main and names the Barkdown parity exclusion"
 else
   bad "the Barkdown parity gate is expected only on the PR path (exit $rc)"
+  cat "$OUT" >&2
+fi
+
+# Boundary gate: architecture.yml runs on every push to main, so the watch
+# expects its verdict on the tip. Green passes, red screams by name.
+jq '.required_status_checks.checks += [{"app_id":15368,"context":"Boundary gate"}]' \
+  "$FX/protection.json" > "$FX/protection-with-boundary.json"
+jq '.check_runs += [{"name":"Boundary gate","status":"completed","conclusion":"success"}]' \
+  "$FX/f4abf4369.json" > "$FX/f4abf4369-boundary-green.json"
+jq '.check_runs += [{"name":"Boundary gate","status":"completed","conclusion":"failure"}]' \
+  "$FX/f4abf4369.json" > "$FX/f4abf4369-boundary-red.json"
+rc="$(run_watch f4abf4369 "$FX/f4abf4369-boundary-green.json" "$FX/protection-with-boundary.json")"
+if [ "$rc" = "0" ] && grep -q "ok       Boundary gate" "$OUT"; then
+  ok "a green Boundary gate on the tip passes and is read as a watched row"
+else
+  bad "a green Boundary gate was not read as a watched pass (exit $rc)"
+  cat "$OUT" >&2
+fi
+rc="$(run_watch f4abf4369 "$FX/f4abf4369-boundary-red.json" "$FX/protection-with-boundary.json")"
+if [ "$rc" = "1" ] && grep -q "RED      Boundary gate" "$OUT"; then
+  ok "a red Boundary gate on the tip screams and names Boundary gate"
+else
+  bad "a red Boundary gate on the tip did not scream by name (exit $rc)"
+  cat "$OUT" >&2
+fi
+
+# gh-36530: the eight-context roster. The three new names come from workflows
+# that run on push: main, so they must be WATCHED, never a configuration fault.
+# This fixture sha predates them, so the watch may call them MISSING or
+# NOT_OWED; what it must not do is refuse to classify them (exit 3).
+jq '.required_status_checks.checks += [
+      {"app_id":15368,"context":"Barkdown parity gate"},
+      {"app_id":15368,"context":"Compose smoke"},
+      {"app_id":15368,"context":"Go gate"},
+      {"app_id":15368,"context":"Web gate"}]' \
+  "$FX/protection.json" > "$FX/protection-eight.json"
+rc="$(run_watch f4abf4369 "$FX/f4abf4369.json" "$FX/protection-eight.json")"
+if [ "$rc" != "3" ] && ! grep -q 'CONFIGURATION FAULT' "$OUT" \
+   && grep -qF 'Go gate' "$OUT" && grep -qF 'Web gate' "$OUT" && grep -qF 'Compose smoke' "$OUT"; then
+  ok "the eight-context roster is fully classified: Go gate, Web gate and Compose smoke are watched (exit $rc)"
+else
+  bad "the eight-context roster was not classified (exit $rc)"
   cat "$OUT" >&2
 fi
 

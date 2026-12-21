@@ -33,7 +33,8 @@ defmodule Barkpark.Content.Forms do
     PortableText,
     SchemaDefinition,
     SlugValue,
-    TextRebase
+    TextRebase,
+    Writer
   }
 
   alias Barkpark.PortableDoc.{Projection, Synthesis}
@@ -844,6 +845,9 @@ defmodule Barkpark.Content.Forms do
        when is_list(l),
        do: coerce_field_value(Map.put(field, "of", of), val)
 
+  # Do not deduplicate `_key` rows here: `Forms` does not see the stored form
+  # buffer and would drop pre-existing shared `_key` rows. Studio enforces
+  # per-list `_key` deduplication in `StudioLive.KeyOnce.only_once/2`.
   defp coerce_field_value(%{"type" => "arrayOf", "of" => members}, val) when is_list(members) do
     case indexed_map_to_list(val) do
       list when is_list(list) -> Enum.map(list, &coerce_member_row(members, &1))
@@ -990,6 +994,18 @@ defmodule Barkpark.Content.Forms do
   end
 
   def declared_defaults(_), do: %{}
+
+  @doc """
+  What a new array member starts with: its subfields' declared defaults, then
+  the member's own `initialValue` map over them (Sanity's member
+  `initialValue`, task-4a676e4c83835f8f). Tokens such as `"$today"` are left
+  for the caller to resolve in its workspace (`Content.Today`).
+  """
+  @spec member_start(map()) :: map()
+  def member_start(%{} = member) do
+    start = if is_map(member["initialValue"]), do: member["initialValue"], else: %{}
+    Map.merge(declared_defaults(member["fields"]), start)
+  end
 
   @doc """
   The value of an object (a page-builder item, a custom Portable Text block)
@@ -1173,7 +1189,18 @@ defmodule Barkpark.Content.Forms do
   # `whole` is the posted fields written exactly as posted, nulls and empty
   # subfields included: an undo or redo's whole value (`field_bases` marks
   # them `:whole`), which the store held before and must hold again.
-  defp classic_save_content(base_doc, current_doc, whole, params, schema, dataset, {scope, seen}) do
+  #
+  # `off` is the object keys a caller found gone under the lock
+  # (`:params_under_lock`): taken off after the rebase.
+  defp classic_save_content(
+         base_doc,
+         current_doc,
+         whole,
+         params,
+         schema,
+         dataset,
+         {scope, seen, off}
+       ) do
     snapshot = Map.get(base_doc, :content) || %{}
     base_content = Map.get(current_doc, :content) || %{}
 
@@ -1183,20 +1210,40 @@ defmodule Barkpark.Content.Forms do
       params
       |> edits(snapshot, schema)
       |> ObjectRebase.onto(snapshot, base_content, schema, seen)
+      |> take_off(off)
       |> Map.merge(whole)
 
-    case Map.get(base_content, "blocks") do
-      blocks when is_list(blocks) ->
-        if block_maps?(blocks) do
-          classic_save_top_level_blocks(base_content, blocks, params, schema, dataset, scope)
-        else
-          classic_save_preserving_ambiguous_body(base_content, params, schema)
-        end
+    blocks = Map.get(base_content, "blocks")
+    base_content = whole_body(base_content, whole, blocks)
 
-      _ ->
+    cond do
+      not is_list(blocks) or Writer.declares_ordinary_blocks_array?(schema) ->
         classic_save_without_top_level_blocks(base_content, params, schema, dataset, scope)
+
+      block_maps?(blocks) ->
+        classic_save_top_level_blocks(base_content, blocks, params, schema, dataset, scope)
+
+      true ->
+        classic_save_preserving_ambiguous_body(base_content, params, schema)
     end
   end
+
+  # A `body` written whole (Review changes' Revert, an undo) replaces the
+  # stored one. The save reads a body's blocks from the store and drops a
+  # posted `body`, so without this the revert wrote nothing (#26990). A
+  # block body (`{blocks, html}` or a bare PortableDoc block list, empty
+  # included) is the body's authority from now on; any other value (none,
+  # plain HTML) takes the stored blocks away, so the post is what is
+  # written. A document with top-level `blocks` keeps those as its
+  # authority.
+  defp whole_body(content, %{"body" => body}, blocks) when not is_list(blocks) do
+    case historical_body_blocks(%{"body" => body}) do
+      {:ok, _blocks, _source} -> Map.put(content, "body", body)
+      _ -> Map.delete(content, "body")
+    end
+  end
+
+  defp whole_body(content, _whole, _blocks), do: content
 
   # The posted content fields the save reads as edits: a field whose post is
   # only what the form drew for `snapshot` is dropped.
@@ -1231,6 +1278,28 @@ defmodule Barkpark.Content.Forms do
 
   def unset_as_nil(list) when is_list(list), do: Enum.map(list, &unset_as_nil/1)
   def unset_as_nil(value), do: value
+
+  # Each key in an object at `path` taken off; a path through no object, or
+  # through an array row, takes nothing off.
+  defp take_off(params, paths) do
+    Enum.reduce(paths, params, fn
+      [_, _ | _] = path, acc -> take_off_at(acc, path)
+      _path, acc -> acc
+    end)
+  end
+
+  defp take_off_at(%{} = map, [key]) when not is_struct(map) and is_binary(key),
+    do: Map.delete(map, key)
+
+  defp take_off_at(%{} = map, [seg | [_ | _] = rest])
+       when not is_struct(map) and is_binary(seg) do
+    case Map.fetch(map, seg) do
+      {:ok, %{} = inner} when not is_struct(inner) -> Map.put(map, seg, take_off_at(inner, rest))
+      _ -> map
+    end
+  end
+
+  defp take_off_at(value, _path), do: value
 
   # A marker the composite restore did not take (the object was gone from
   # storage) is taken off here, so it is never written.
@@ -1311,6 +1380,9 @@ defmodule Barkpark.Content.Forms do
         # A present top-level key is authoritative even when malformed. Never
         # fall through to a second block list and mutate the wrong document.
         classic_save_preserving_ambiguous_body(base_content, params, schema)
+
+      :block_editor_body ->
+        {:error, :rich_text_into_block_body}
 
       :malformed_historical_body ->
         # A body envelope that declares a malformed block authority is not a
@@ -1415,15 +1487,39 @@ defmodule Barkpark.Content.Forms do
   # format) keeps its reading unless the post gives it Portable Text
   # (`restore_untouched/3` reads A's words on a `[]` as blocks): the field
   # value then, as on the gyldendal twin (task-1dd8caaf8ce31309).
+  #
+  # A body declared PortableDoc is drawn as the block canvas, which posts no
+  # `doc[body]`: words posted for it as HTML are a stale or forged post. Kept
+  # as `[]`, they were dropped with no banner; the save is refused instead,
+  # and the page says why (task-6fc0bad8ca9562da).
   defp cleared_body({:ok, [], :list} = found, %{fields: fields}, params) when is_list(fields) do
+    body = Enum.find(fields, &(&1["name"] == "body"))
+
     cond do
-      Enum.any?(fields, &(&1["name"] == "body" and plain_rich_text?(&1))) -> :none
+      plain_rich_text?(body) -> :none
       PortableText.value?(Map.get(params, "body")) -> :none
+      block_editor_body?(body) and posted_words?(Map.get(params, "body")) -> :block_editor_body
       true -> found
     end
   end
 
   defp cleared_body(found, _schema, _params), do: found
+
+  defp block_editor_body?(%{"type" => "richText"} = field),
+    do: Barkpark.Content.RichTextFormat.format(field) == :portable_doc
+
+  defp block_editor_body?(_field), do: false
+
+  # HTML with something in it beyond empty paragraphs and line breaks.
+  defp posted_words?(html) when is_binary(html),
+    do: Enum.any?(PortableText.from_html(html), &(&1["_type"] != "block" or words?(&1)))
+
+  defp posted_words?(_value), do: false
+
+  defp words?(%{"children" => spans}) when is_list(spans),
+    do: Enum.any?(spans, &(&1["_type"] != "span" or String.trim(&1["text"] || "") != ""))
+
+  defp words?(_block), do: false
 
   defp historical_body_value({:map, body}, blocks, html) do
     body
@@ -1468,6 +1564,20 @@ defmodule Barkpark.Content.Forms do
     end)
   end
 
+  # task-324b4d00706a6cfb: N callers racing the SAME never-yet-drafted
+  # published doc converge one at a time once the draft-fork retry (below)
+  # kicks in — each round, every loser re-reads the latest row and re-merges,
+  # so at most one of the remaining contenders can land per round. A bound of
+  # 5 (the old rev_mismatch-only budget, sized for ordinary contention between
+  # a couple of editors) starves a wider race before every field lands.
+  @max_attempts 30
+
+  @doc """
+  The most write attempts one `upsert_draft/6` makes while its fenced write
+  keeps losing the rev race (#26161): the bound a Studio autosave is held to.
+  """
+  def max_attempts, do: @max_attempts
+
   @doc """
   Upsert a draft for the document being edited. Builds attrs from the
   form params + schema, runs informational validation, calls
@@ -1484,14 +1594,6 @@ defmodule Barkpark.Content.Forms do
   in StudioLive (`handle_event "autosave"`, `save_doc/3`, and the
   `handle_info :autosave_form` removed with the legacy pickers).
   """
-  # task-324b4d00706a6cfb: N callers racing the SAME never-yet-drafted
-  # published doc converge one at a time once the draft-fork retry (below)
-  # kicks in — each round, every loser re-reads the latest row and re-merges,
-  # so at most one of the remaining contenders can land per round. A bound of
-  # 5 (the old rev_mismatch-only budget, sized for ordinary contention between
-  # a couple of editors) starves a wider race before every field lands.
-  @max_attempts 30
-
   @spec upsert_draft(Document.t(), String.t(), map() | nil, map(), String.t(), keyword()) ::
           {:ok, Document.t(), map()} | {:error, term()}
   def upsert_draft(base_doc, type, schema, params, dataset, opts \\ []) do
@@ -1507,8 +1609,13 @@ defmodule Barkpark.Content.Forms do
     # `Content.upsert_document`'s own internal re-read, the second caller's
     # write can take an UNFENCED update branch and silently overwrite the
     # first caller's fields with no error from either side.
-    PatchLock.with_lock(base_doc.doc_id, dataset, opts, fn ->
-      upsert_draft_attempt(base_doc, type, schema, params, dataset, opts, @max_attempts)
+    #
+    # A live-edit type (gh-27014) publishes what this writes, in the same
+    # transaction and under every publish gate (`Content.LiveEdit.write/4`).
+    Barkpark.Content.LiveEdit.write(type, dataset, opts, fn ->
+      PatchLock.with_lock(base_doc.doc_id, dataset, opts, fn ->
+        upsert_draft_attempt(base_doc, type, schema, params, dataset, opts, @max_attempts)
+      end)
     end)
   end
 
@@ -1527,10 +1634,14 @@ defmodule Barkpark.Content.Forms do
     {expect, write_opts} = Keyword.pop(write_opts, :field_expect, %{})
     {over, write_opts} = Keyword.pop(write_opts, :saved_over, [])
     {seen, write_opts} = Keyword.pop(write_opts, :text_seen, %{})
+    {row, write_opts} = Keyword.pop(write_opts, :if_row)
+    {under_lock, write_opts} = Keyword.pop(write_opts, :params_under_lock)
     params_now = TextRebase.rebase(params, bases, text_values(current), seen)
+    {params_now, off} = params_under_lock(under_lock, params_now, current)
     write_opts = Keyword.put(write_opts, :whole_fields, for({key, :whole} <- bases, do: key))
+    write_opts = Keyword.put(write_opts, :taken_off, off)
 
-    case expected(expect, current) ||
+    case same_row(row, current, write_opts) || expected(expect, current) ||
            upsert_draft_once(base_doc, current, type, schema, params_now, dataset, write_opts) do
       {:error, {:rev_mismatch, _}} when attempts > 1 ->
         upsert_draft_attempt(base_doc, type, schema, params, dataset, opts, attempts - 1)
@@ -1558,6 +1669,25 @@ defmodule Barkpark.Content.Forms do
         other
     end
   end
+
+  # `:params_under_lock` (#26958): a caller's change recomputed on the row
+  # this attempt read under the lock, as a tag press is, so a writer that
+  # landed after the caller read the row is changed, not written over.
+  # The fun may return `{params, off}`: `off` the object keys it found gone
+  # under the lock, taken off after `ObjectRebase`, which keeps a key
+  # another editor changed since the form was drawn (#26958 r4 review).
+  defp params_under_lock(fun, params, current) when is_function(fun, 2) do
+    case fun.(params, current) do
+      {%{} = params, off} when is_list(off) -> {params, off}
+      params -> {params, []}
+    end
+  end
+
+  defp params_under_lock(_fun, params, _current), do: {params, []}
+
+  # `:admit_new_row` rides in `write_opts` to the writer, which runs it on
+  # the insert itself: `current` above can be a draft a publish (which takes
+  # no `PatchLock`) removes before the writer reads the row and inserts.
 
   # `:saved_over` (task-2f3af2d2f7f56811): the named top-level fields as the
   # row this attempt merged onto, and so the write landed over, held them.
@@ -1594,7 +1724,8 @@ defmodule Barkpark.Content.Forms do
       _ ->
         case Content.get_document(published, type, dataset, read_opts) do
           {:ok, %Document{} = pub} ->
-            {Map.put(pub, :rev, nil), Keyword.put(opts, :forked_from_rev, pub.rev)}
+            {Map.put(pub, :rev, nil),
+             Keyword.merge(opts, forked_from_rev: pub.rev, forked_from: pub)}
 
           _ ->
             {Map.put(base_doc, :rev, nil), opts}
@@ -1619,6 +1750,18 @@ defmodule Barkpark.Content.Forms do
   end
 
   defp expected(_expect, _current), do: nil
+
+  # `:if_row` (task-5e1d9392f218d146): the `{doc_id, rev}` of the row the
+  # caller read (the draft, else the published row) before it built this
+  # write. Checked against the row read above, under the lock, on every
+  # attempt: a writer that landed in between moved it, and nothing is
+  # written (`{:error, {:row_moved, doc_id}}`, not retried).
+  defp same_row({id, rev}, current, write_opts) do
+    now = {current.doc_id, current.rev || Keyword.get(write_opts, :forked_from_rev)}
+    if now == {id, rev}, do: nil, else: {:error, {:row_moved, id}}
+  end
+
+  defp same_row(_row, _current, _write_opts), do: nil
 
   # The top-level text values the store holds: the title column and content.
   defp text_values(%{title: title} = current) do
@@ -1649,6 +1792,7 @@ defmodule Barkpark.Content.Forms do
 
   defp upsert_draft_once(base_doc, current, type, schema, params, dataset, opts) do
     {whole, opts} = Keyword.pop(opts, :whole_fields, [])
+    {off, opts} = Keyword.pop(opts, :taken_off, [])
     {seen, opts} = Keyword.pop(opts, :rich_text_seen, %{})
     params = drop_undeclared_status(params, schema)
 
@@ -1660,7 +1804,7 @@ defmodule Barkpark.Content.Forms do
              params,
              CanonicalShapes.for_type(schema, type),
              dataset,
-             {Keyword.take(opts, [:workspace_id, :project_id]), seen}
+             {Keyword.take(opts, [:workspace_id, :project_id]), seen, off}
            ) do
       new_title = title_for_save(params, base_doc, current)
 

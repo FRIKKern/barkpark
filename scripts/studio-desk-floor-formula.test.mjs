@@ -99,7 +99,7 @@ function derive({ gutterToken, padL = 0, padR = 0, minInlinePx, chProbePx, sourc
 const driftPct = (inFloor, probe) => ((inFloor - probe) / probe) * 100;
 
 // The three faces at viewport 764 / user-opened, verbatim from the committed
-// 54-row run scripts/measurements/spd-instrument-nondeterminism-representative-run-2026-09-06.json
+// 54-row run scripts/measurements/fixtures/spd-instrument-nondeterminism-representative-run-2026-09-06.json
 // (gutter 24px there — the surface's own @media (max-width: 767px) band), and
 // the same three faces at 1440/900/800 where the gutter is 40px. The probe px/ch
 // is IDENTICAL in both bands: the gutter moves the floor, never the font.

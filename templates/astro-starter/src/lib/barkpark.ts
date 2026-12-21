@@ -138,9 +138,8 @@ function toFlagship(doc: BarkparkDocument | null): FlagshipDoc | null {
  * Fetch the one document this site features, proving the build-time round trip.
  *
  * FAIL-CLOSED SEMANTICS — identical to the next-starter's `fetchFlagshipDoc`
- * (templates/next-starter/src/lib/barkpark.ts), which is the D72 precedent this
- * mirrors. The two starters are the SAME adapter for two frameworks; they had
- * opposite 404 policies until this was aligned.
+ * (templates/next-starter/src/lib/barkpark.ts). The two starters are the SAME
+ * adapter for two frameworks, so they share one 404 policy.
  *
  *   - A reachable-but-EMPTY type (zero published documents) returns
  *     `{ doc: null }`. Absence of DATA is a normal state — the site builds and
@@ -148,10 +147,9 @@ function toFlagship(doc: BarkparkDocument | null): FlagshipDoc | null {
  *   - A Branch-2 404 (the type is missing or private on this dataset) also
  *     returns `{ doc: null }` rather than killing `astro build` with exit 1.
  *     `@barkpark/core` deliberately does NOT swallow this itself — the list
- *     executor rejects with `BarkparkNotFoundError` by DECISION
- *     (site-spawner-backlog-core-list-404-swallow, wave-7 D72: a 404 on a list
- *     is a misconfiguration signal the CALLER must see, and consumers guard
- *     in-page). This IS that in-page guard. The misconfiguration is still
+ *     executor rejects with `BarkparkNotFoundError` by DECISION (a 404 on a
+ *     list is a misconfiguration signal the CALLER must see, and consumers
+ *     guard in-page). This IS that in-page guard. The misconfiguration is still
  *     caught, one stage later and fail-closed: the build bakes an EMPTY
  *     `bp-doc-id` marker and the deploy engine's HEALTH gate refuses to switch
  *     the slot, so last-good keeps serving. A build that exits 1 instead

@@ -479,9 +479,9 @@ func statusRole(value string) string {
 // information, so deriving columns from the keys PRESENT is right for it. A
 // requested one is a question the caller asked: dropping it answers "there is
 // no such field" with the same silence as "no row on this page has a value",
-// and those are not interchangeable — a sparse catalog page hid the
-// `description` column that `scaffy ls --remote` projects on purpose, at exit
-// 0. So a named column is rendered even when every cell is blank; an unnamed
+// and those are not interchangeable — a sparse catalog page once hid a
+// projected `description` column at exit 0. So a named column is rendered
+// even when every cell is blank; an unnamed
 // one keeps today's behaviour, and a key NOT in the payload and NOT requested
 // is still absent (rendering every key would defeat the projection).
 func pickColumns(rows []any, requested []string) []string {

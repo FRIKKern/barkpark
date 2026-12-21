@@ -115,7 +115,9 @@ defmodule BarkparkWeb.Admin.PluginSettingsLive do
              stored: stored,
              form_values: initial_form_values(fields, stored),
              revealed: %{},
-             errors: %{}
+             errors: %{},
+             # The field whose Clear was asked for and waits on its confirm.
+             confirm_clear: nil
            )}
         end
 
@@ -134,7 +136,7 @@ defmodule BarkparkWeb.Admin.PluginSettingsLive do
   # them applies the same tier. Not just reveal: a non-operator admin could save
   # an attacker oauth_token_url, keep the stored client_secret, and press
   # test-connection, which posts that secret to the URL.
-  @operator_events ~w(save reveal clear test-connection)
+  @operator_events ~w(save reveal ask_clear clear test-connection)
 
   @impl true
   def handle_event(event, params, socket) when event in @operator_events do
@@ -145,6 +147,9 @@ defmodule BarkparkWeb.Admin.PluginSettingsLive do
        put_flash(socket, :error, "Managing plugin credentials requires the platform operator.")}
     end
   end
+
+  def handle_event("ask_cancel", _params, socket),
+    do: {:noreply, assign(socket, confirm_clear: nil)}
 
   def handle_event("hide", %{"name" => field_name}, socket) do
     {:noreply, assign(socket, revealed: Map.delete(socket.assigns.revealed, field_name))}
@@ -243,7 +248,40 @@ defmodule BarkparkWeb.Admin.PluginSettingsLive do
     end
   end
 
-  defp operator_event("clear", %{"name" => field_name}, socket) do
+  # Clear takes two clicks: the first only asks, the second acts. The second
+  # is held to the field the first one named, so a lone `clear` event (or one
+  # for another field) clears nothing. Both pass the operator gate above.
+  defp operator_event("ask_clear", %{"name" => field_name}, socket) when is_binary(field_name) do
+    if Enum.any?(socket.assigns.fields, &(&1.name == field_name)),
+      do: {:noreply, assign(socket, confirm_clear: field_name)},
+      else: {:noreply, socket}
+  end
+
+  # `is_binary`: a forged `name: null` must not match the `nil` held while
+  # nothing is pending.
+  defp operator_event(
+         "clear",
+         %{"name" => field_name},
+         %{assigns: %{confirm_clear: field_name}} = socket
+       )
+       when is_binary(field_name),
+       do: clear_field(assign(socket, confirm_clear: nil), field_name)
+
+  defp operator_event(event, _params, socket) when event in ~w(ask_clear clear),
+    do: {:noreply, socket}
+
+  defp operator_event("test-connection", _params, socket) do
+    result =
+      Registry.collect_test_connection(
+        socket.assigns.plugin_name,
+        current_settings(socket)
+      )
+
+    {kind, msg} = flash_for_test_connection(result)
+    {:noreply, put_flash(socket, kind, msg)}
+  end
+
+  defp clear_field(socket, field_name) do
     user_id = current_user_id(socket)
     field = Enum.find(socket.assigns.fields, &(&1.name == field_name))
 
@@ -280,17 +318,6 @@ defmodule BarkparkWeb.Admin.PluginSettingsLive do
     else
       {:noreply, socket}
     end
-  end
-
-  defp operator_event("test-connection", _params, socket) do
-    result =
-      Registry.collect_test_connection(
-        socket.assigns.plugin_name,
-        current_settings(socket)
-      )
-
-    {kind, msg} = flash_for_test_connection(result)
-    {:noreply, put_flash(socket, kind, msg)}
   end
 
   # Fall-through: an unexpected message (e.g. a late PubSub delivery) must not
@@ -492,15 +519,47 @@ defmodule BarkparkWeb.Admin.PluginSettingsLive do
           </button>
         <% end %>
         <button
+          :if={@confirm_clear != @field.name}
           type="button"
           class="btn btn-xs btn-danger"
-          phx-click="clear"
+          phx-click="ask_clear"
           phx-value-name={@field.name}
-          data-confirm={"Clear stored value for #{@field.label}?"}
           data-test-action={"clear-#{@field.name}"}
         >
           Clear
         </button>
+        <span
+          :if={@confirm_clear == @field.name}
+          role="group"
+          aria-label="Clear"
+          class={BarkparkWeb.Components.TouchConfirm.class()}
+          data-test-id={"confirm-clear-#{@field.name}"}
+          phx-window-keydown="ask_cancel"
+          phx-key="Escape"
+          style="display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px;"
+        >
+          <BarkparkWeb.Components.TouchConfirm.style />
+          <span class="text-sm">
+            Clear stored value for {@field.label}?
+          </span>
+          <button
+            type="button"
+            class="btn btn-xs btn-danger"
+            phx-click="clear"
+            phx-value-name={@field.name}
+            data-test-action={"confirm-clear-#{@field.name}"}
+          >
+            Yes, clear
+          </button>
+          <button
+            type="button"
+            class="btn btn-xs"
+            phx-click="ask_cancel"
+            data-test-action={"cancel-clear-#{@field.name}"}
+          >
+            Cancel
+          </button>
+        </span>
       </div>
       <%= if revealed = Map.get(@revealed, @field.name) do %>
         <details open class="bp-settings-secret-reveal" data-test-id={"revealed-#{@field.name}"}>

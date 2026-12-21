@@ -28,16 +28,9 @@ SELF_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd -- "$SELF_DIR/.." && pwd)"
 SCRIPT="$SELF_DIR/which-gates.sh"
 
-pass=0
-fail=0
-ok() {
-  pass=$((pass + 1))
-  echo "  ok   $*"
-}
-no() {
-  fail=$((fail + 1))
-  echo "  FAIL $*"
-}
+. "$SELF_DIR/lib/harness.sh"
+# Our own die, defined after the source line so it wins: a refusal is exit 2
+# (cannot measure, see the header), not the library's default 3.
 die() {
   echo "which-gates.test: REFUSING — $*" >&2
   exit 2
@@ -45,8 +38,7 @@ die() {
 
 [ -r "$SCRIPT" ] || die "scripts/which-gates.sh is not readable at $SCRIPT"
 
-TMP="$(mktemp -d "${TMPDIR:-/tmp}/which-gates-test.XXXXXX")" || die "mktemp failed"
-trap 'rm -rf "$TMP"' EXIT
+harness_tmpdir which-gates-test || die "mktemp failed"
 
 # ── the two file sets, verbatim from the row ────────────────────────────────
 cat >"$TMP/set-a" <<'EOF'
@@ -97,18 +89,18 @@ has() { printf '%s\n' "$out" | grep -E "$1" >/dev/null; }
 # ── case 1: the #16608 file set ─────────────────────────────────────────────
 echo "case 1: the PR #16608 file set dispatches Cloud and Console"
 run "$ROOT" "$TMP/set-a"
-[ $status -eq 0 ] && ok "exit 0" || no "exit $status, wanted 0 — output: $out"
-says "Cloud gate \[cloud\]" DISPATCHED && ok "Cloud gate DISPATCHED" || no "Cloud gate not DISPATCHED — output: $out"
-says "Console gate" DISPATCHED && ok "Console gate DISPATCHED" || no "Console gate not DISPATCHED — output: $out"
-has '\(required\)' && ok "required contexts marked from .github/required-checks.json" || no "no (required) marker — output: $out"
+[ $status -eq 0 ] && ok "exit 0" || bad "exit $status, wanted 0 — output: $out"
+says "Cloud gate \[cloud\]" DISPATCHED && ok "Cloud gate DISPATCHED" || bad "Cloud gate not DISPATCHED — output: $out"
+says "Console gate" DISPATCHED && ok "Console gate DISPATCHED" || bad "Console gate not DISPATCHED — output: $out"
+has '\(required\)' && ok "required contexts marked from .github/required-checks.json" || bad "no (required) marker — output: $out"
 
 # ── case 2: an api-only change ──────────────────────────────────────────────
 echo "case 2: api/lib/barkpark/tasks.ex skips Cloud and Console, dispatches Elixir"
 run "$ROOT" "$TMP/set-b"
-[ $status -eq 0 ] && ok "exit 0" || no "exit $status, wanted 0 — output: $out"
-says "Cloud gate \[cloud\]" SKIPPED && ok "Cloud gate SKIPPED" || no "Cloud gate not SKIPPED — output: $out"
-says "Console gate" SKIPPED && ok "Console gate SKIPPED" || no "Console gate not SKIPPED — output: $out"
-has '^Elixir gate \[test\][[:space:]]+DISPATCHED' && ok "Elixir gate [test] DISPATCHED" || no "Elixir gate [test] not DISPATCHED — output: $out"
+[ $status -eq 0 ] && ok "exit 0" || bad "exit $status, wanted 0 — output: $out"
+says "Cloud gate \[cloud\]" SKIPPED && ok "Cloud gate SKIPPED" || bad "Cloud gate not SKIPPED — output: $out"
+says "Console gate" SKIPPED && ok "Console gate SKIPPED" || bad "Console gate not SKIPPED — output: $out"
+has '^Elixir gate \[test\][[:space:]]+DISPATCHED' && ok "Elixir gate [test] DISPATCHED" || bad "Elixir gate [test] not DISPATCHED — output: $out"
 
 # ── case 3: the wrapper carries no path set of its own ──────────────────────
 # DERIVED, not a hand-list: take the first path segment of every glob the
@@ -125,7 +117,7 @@ segments="$(
   } | sed -E 's|/.*||' | sed '/^$/d' | grep -Ev '^(\*\*|\.github|scripts)$' | sort -u
 )"
 if [ -z "$segments" ]; then
-  no "could not derive any declared path root from the primitives' --print-set — this arm would be vacuous"
+  bad "could not derive any declared path root from the primitives' --print-set — this arm would be vacuous"
 else
   leaked=""
   while IFS= read -r seg; do
@@ -135,7 +127,7 @@ else
 $segments
 EOF
   n="$(printf '%s\n' "$segments" | wc -l | tr -d ' ')"
-  if [ -z "$leaked" ]; then ok "no declared path root leaked into the wrapper ($n roots checked)"; else no "the wrapper carries declared path root(s):$leaked"; fi
+  if [ -z "$leaked" ]; then ok "no declared path root leaked into the wrapper ($n roots checked)"; else bad "the wrapper carries declared path root(s):$leaked"; fi
 fi
 
 # ── case 4: THE MUTATION — a primitive renamed away ─────────────────────────
@@ -161,10 +153,10 @@ fi
 
 out="$(WHICH_GATES_ROOT="$MUT" bash "$MUT/scripts/which-gates.sh" --stdin <"$TMP/set-a" 2>&1)"
 status=$?
-[ $status -ne 0 ] && ok "exit $status (non-zero) under the mutation" || no "exit 0 under the mutation — a failed read went unreported"
-has '^CANNOT READ: scripts/console-path-escape-check\.sh' && ok "CANNOT READ names the missing primitive" || no "no CANNOT READ line naming console-path-escape-check.sh — output: $out"
-says "Console gate" SKIPPED && no "the missing primitive printed as SKIPPED — the exact confusion this arm exists to forbid" || ok "no SKIPPED row for the missing primitive"
-says "Cloud gate \[cloud\]" DISPATCHED && ok "the surviving primitives still answer" || no "the mutation took the whole run down — output: $out"
+[ $status -ne 0 ] && ok "exit $status (non-zero) under the mutation" || bad "exit 0 under the mutation — a failed read went unreported"
+has '^CANNOT READ: scripts/console-path-escape-check\.sh' && ok "CANNOT READ names the missing primitive" || bad "no CANNOT READ line naming console-path-escape-check.sh — output: $out"
+says "Console gate" SKIPPED && bad "the missing primitive printed as SKIPPED — the exact confusion this arm exists to forbid" || ok "no SKIPPED row for the missing primitive"
+says "Cloud gate \[cloud\]" DISPATCHED && ok "the surviving primitives still answer" || bad "the mutation took the whole run down — output: $out"
 
 # ── case 5: the git-range input, hermetically ───────────────────────────────
 # The default input is a RANGE, not --stdin, and a range flows through a
@@ -193,13 +185,13 @@ echo "// a console static read" >"$RANGE_TREE/cloud/priv/static/app.js"
 
 out="$(WHICH_GATES_ROOT="$RANGE_TREE" bash "$RANGE_TREE/scripts/which-gates.sh" 'HEAD~1..HEAD' 2>&1)"
 status=$?
-[ $status -eq 0 ] && ok "a resolvable range exits 0" || no "exit $status over HEAD~1..HEAD — output: $out"
-says "Console gate" DISPATCHED && ok "the range input dispatches Console gate" || no "range input did not dispatch Console gate — output: $out"
+[ $status -eq 0 ] && ok "a resolvable range exits 0" || bad "exit $status over HEAD~1..HEAD — output: $out"
+says "Console gate" DISPATCHED && ok "the range input dispatches Console gate" || bad "range input did not dispatch Console gate — output: $out"
 
 out="$(WHICH_GATES_ROOT="$RANGE_TREE" bash "$RANGE_TREE/scripts/which-gates.sh" 'refs/remotes/origin/nope...HEAD' 2>&1)"
 status=$?
-[ $status -ne 0 ] && ok "an unresolvable range exits non-zero" || no "an unresolvable range exited 0 — it would print every gate as SKIPPED: $out"
-has '^CANNOT READ: git range' && ok "an unresolvable range says CANNOT READ, not SKIPPED" || no "no CANNOT READ line for an unresolvable range — output: $out"
+[ $status -ne 0 ] && ok "an unresolvable range exits non-zero" || bad "an unresolvable range exited 0 — it would print every gate as SKIPPED: $out"
+has '^CANNOT READ: git range' && ok "an unresolvable range says CANNOT READ, not SKIPPED" || bad "no CANNOT READ line for an unresolvable range — output: $out"
 
 # ── cases 6-8: the payload-census coupling note (task-5ddbd0702c213aec) ─────
 # A Go-only diff dispatches an ELIXIR suite because an Elixir census greps the
@@ -240,11 +232,11 @@ printf '%s\n' "$GO_FILE_REL" >"$TMP/set-go"
 
 out="$(WHICH_GATES_ROOT="$C6" bash "$C6/scripts/which-gates.sh" --stdin <"$TMP/set-go" 2>&1)"
 status=$?
-[ $status -eq 0 ] && ok "exit 0 over a Go path" || no "exit $status — output: $out"
-has '^PAYLOAD CENSUS COUPLING' && ok "the coupling is announced from the Go side" || no "no coupling note for a Go path — output: $out"
-has "$CENSUS_FILE_REL" && ok "the note names the census file" || no "the note does not name the census — output: $out"
-has "@go_tag_pinned $REAL_PIN" && ok "the note reports the pin at its REAL value ($REAL_PIN)" || no "the note does not carry @go_tag_pinned $REAL_PIN — output: $out"
-has '@go_tag_sites[[:space:]]+a [0-9]+-row register' && ok "the multiplicity register is reported with its row count" || no "no @go_tag_sites row count — output: $out"
+[ $status -eq 0 ] && ok "exit 0 over a Go path" || bad "exit $status — output: $out"
+has '^PAYLOAD CENSUS COUPLING' && ok "the coupling is announced from the Go side" || bad "no coupling note for a Go path — output: $out"
+has "$CENSUS_FILE_REL" && ok "the note names the census file" || bad "the note does not name the census — output: $out"
+has "@go_tag_pinned $REAL_PIN" && ok "the note reports the pin at its REAL value ($REAL_PIN)" || bad "the note does not carry @go_tag_pinned $REAL_PIN — output: $out"
+has '@go_tag_sites[[:space:]]+a [0-9]+-row register' && ok "the multiplicity register is reported with its row count" || bad "no @go_tag_sites row count — output: $out"
 state_one="$out"
 
 # THE DISCRIMINATION. Move the pin on the scratch census and demand a DIFFERENT
@@ -259,9 +251,9 @@ else
 fi
 
 out="$(WHICH_GATES_ROOT="$C6" bash "$C6/scripts/which-gates.sh" --stdin <"$TMP/set-go" 2>&1)"
-has "@go_tag_pinned $FAKE_PIN" && ok "the moved pin is reported as $FAKE_PIN" || no "the note did not follow the census — output: $out"
-has "@go_tag_pinned $REAL_PIN" && no "the note still prints $REAL_PIN after the census moved — it is not reading the file" || ok "the stale value is gone"
-[ "$out" != "$state_one" ] && ok "the two census states produce DIFFERENT reports" || no "byte-identical report across two census states — the note is a decoration"
+has "@go_tag_pinned $FAKE_PIN" && ok "the moved pin is reported as $FAKE_PIN" || bad "the note did not follow the census — output: $out"
+has "@go_tag_pinned $REAL_PIN" && bad "the note still prints $REAL_PIN after the census moved — it is not reading the file" || ok "the stale value is gone"
+[ "$out" != "$state_one" ] && ok "the two census states produce DIFFERENT reports" || bad "byte-identical report across two census states — the note is a decoration"
 
 echo "case 7: NEGATIVE ARM — a Go change that moves no json tag prints nothing"
 C7="$TMP/c7"
@@ -293,9 +285,9 @@ fi
 
 out="$(WHICH_GATES_ROOT="$C7" bash "$C7/scripts/which-gates.sh" 'HEAD~1..HEAD' 2>&1)"
 status=$?
-[ $status -eq 0 ] && ok "exit 0" || no "exit $status — output: $out"
-says "Cloud gate \[cloud\]" DISPATCHED && ok "the Cloud gate still reads DISPATCHED (the rows are unchanged)" || no "Cloud gate row lost — output: $out"
-has '^PAYLOAD CENSUS COUPLING' && no "the note fired on a Go change with no tag delta — it will be ignored inside a week" || ok "no coupling note: nothing in the census can have moved"
+[ $status -eq 0 ] && ok "exit 0" || bad "exit $status — output: $out"
+says "Cloud gate \[cloud\]" DISPATCHED && ok "the Cloud gate still reads DISPATCHED (the rows are unchanged)" || bad "Cloud gate row lost — output: $out"
+has '^PAYLOAD CENSUS COUPLING' && bad "the note fired on a Go change with no tag delta — it will be ignored inside a week" || ok "no coupling note: nothing in the census can have moved"
 
 # And the same tree, ONE tag added, MUST fire — or the arm above proves nothing:
 # silence is only evidence next to a demonstrated noise. The insertion point is
@@ -310,8 +302,8 @@ else
 fi
 (cd "$C7" && git add -A && git -c user.name=t -c user.email=t@t commit -qm addtag) >/dev/null 2>&1 || die "could not commit the tag change"
 out="$(WHICH_GATES_ROOT="$C7" bash "$C7/scripts/which-gates.sh" 'HEAD~1..HEAD' 2>&1)"
-has '^PAYLOAD CENSUS COUPLING' && ok "one added tag DOES fire it — the negative arm is a discrimination, not silence" || no "a real tag addition did not fire the note — output: $out"
-has 'added \[which_gates_scratch\]  removed \[\]' && ok "the delta names the tag it saw" || no "the delta does not name suspended_since — output: $out"
+has '^PAYLOAD CENSUS COUPLING' && ok "one added tag DOES fire it — the negative arm is a discrimination, not silence" || bad "a real tag addition did not fire the note — output: $out"
+has 'added \[which_gates_scratch\]  removed \[\]' && ok "the delta names the tag it saw" || bad "the delta does not name suspended_since — output: $out"
 
 echo "case 8: NON-VACUITY — a census it cannot read is never a silent pass"
 C8="$TMP/c8"
@@ -324,9 +316,9 @@ else
 fi
 out="$(WHICH_GATES_ROOT="$C8" bash "$C8/scripts/which-gates.sh" --stdin <"$TMP/set-go" 2>&1)"
 status=$?
-[ $status -ne 0 ] && ok "exit $status (non-zero) with the census tree renamed away" || no "exit 0 — a vanished census passed silently: $out"
-has '^CANNOT READ: .*cloud/test' && ok "CANNOT READ names the tree it could not read" || no "no CANNOT READ naming the test tree — output: $out"
-has '^PAYLOAD CENSUS COUPLING' && no "it printed a coupling note with no census to read it from" || ok "no note invented over a missing census"
+[ $status -ne 0 ] && ok "exit $status (non-zero) with the census tree renamed away" || bad "exit 0 — a vanished census passed silently: $out"
+has '^CANNOT READ: .*cloud/test' && ok "CANNOT READ names the tree it could not read" || bad "no CANNOT READ naming the test tree — output: $out"
+has '^PAYLOAD CENSUS COUPLING' && bad "it printed a coupling note with no census to read it from" || ok "no note invented over a missing census"
 
 # the second half: the census is THERE, but its pin symbols are not.
 C8B="$TMP/c8b"
@@ -351,10 +343,10 @@ status=$?
 # A file's content cannot distinguish "the pins were deleted" from "the pins
 # were never written", so the property that IS provable is asserted instead:
 # the note still fires, and it never prints a pin it did not read.
-[ $status -eq 0 ] && ok "exit 0 — an unpinned census is a SHAPE, not a failed read" || no "exit $status with the pins stripped — output: $out"
-has '^PAYLOAD CENSUS COUPLING' && ok "the coupling still fires with the pins stripped (it is the DISPATCH that matters)" || no "the note vanished with the pins stripped — output: $out"
-has "@go_tag_pinned $REAL_PIN" && no "it printed @go_tag_pinned $REAL_PIN over a census that no longer carries it — the value is remembered, not read" || ok "no stale pin value survived the strip"
-has "^ {6}\\($CENSUS_FILE_REL:\\)" && no "it printed a BLANK pin row for the stripped census" || ok "no blank pin row invented for the stripped census"
+[ $status -eq 0 ] && ok "exit 0 — an unpinned census is a SHAPE, not a failed read" || bad "exit $status with the pins stripped — output: $out"
+has '^PAYLOAD CENSUS COUPLING' && ok "the coupling still fires with the pins stripped (it is the DISPATCH that matters)" || bad "the note vanished with the pins stripped — output: $out"
+has "@go_tag_pinned $REAL_PIN" && bad "it printed @go_tag_pinned $REAL_PIN over a census that no longer carries it — the value is remembered, not read" || ok "no stale pin value survived the strip"
+has "^ {6}\\($CENSUS_FILE_REL:\\)" && bad "it printed a BLANK pin row for the stripped census" || ok "no blank pin row invented for the stripped census"
 
 # 8c: the census has NEITHER a pin nor a register. It is REPORTED as unpinned —
 # never rendered as though it were pinned, and never silently dropped.
@@ -371,11 +363,11 @@ else
 fi
 out="$(WHICH_GATES_ROOT="$C8C" bash "$C8C/scripts/which-gates.sh" --stdin <"$TMP/set-go" 2>&1)"
 status=$?
-[ $status -eq 0 ] && ok "exit 0 over a census with no pin apparatus at all" || no "exit $status — output: $out"
-has '^ {6}NO ATTRIBUTE PIN' && ok "the unpinned census is REPORTED as unpinned, not silently rendered as pinned" || no "no NO ATTRIBUTE PIN line for a census with no apparatus — output: $out"
+[ $status -eq 0 ] && ok "exit 0 over a census with no pin apparatus at all" || bad "exit $status — output: $out"
+has '^ {6}NO ATTRIBUTE PIN' && ok "the unpinned census is REPORTED as unpinned, not silently rendered as pinned" || bad "no NO ATTRIBUTE PIN line for a census with no apparatus — output: $out"
 has 'its committed pins, read out of that file just now' &&
   { printf '%s\n' "$out" | grep -A2 "payload_key_set_census_test.exs (@" | grep -E '@[a-z_]+ +[0-9]+' >/dev/null &&
-    no "it named a pin on a census that has none — output: $out" || ok "no pin named for the apparatus-less census"; } ||
+    bad "it named a pin on a census that has none — output: $out" || ok "no pin named for the apparatus-less census"; } ||
   ok "no pin named for the apparatus-less census"
 
 # ── case 9: A QUOTED COMMAND IS NOT A CALL SITE ────────────────────────────
@@ -390,8 +382,8 @@ has 'its committed pins, read out of that file just now' &&
 echo "case 9: a QUOTED command is not a dispatch call site"
 run "$ROOT" "$TMP/set-a"
 consoles="$(printf '%s\n' "$out" | grep -cE '^Console gate' || true)"
-[ "$consoles" -eq 1 ] && ok "exactly ONE Console gate row over the real tree (a quoted command adds none)" || no "$consoles Console gate rows — output: $out"
-has '^Console gate[[:space:]]+DISPATCHED' && ok "and it is labelled 'Console gate', not disambiguated by a phantom second set" || no "no bare 'Console gate' label — output: $out"
+[ "$consoles" -eq 1 ] && ok "exactly ONE Console gate row over the real tree (a quoted command adds none)" || bad "$consoles Console gate rows — output: $out"
+has '^Console gate[[:space:]]+DISPATCHED' && ok "and it is labelled 'Console gate', not disambiguated by a phantom second set" || bad "no bare 'Console gate' label — output: $out"
 
 # THE MUTATION. Turn the real invocation into prose — the same shape the refusal
 # message already has — and demand the row DISAPPEAR. Without this the fix above
@@ -416,11 +408,9 @@ else
   die "the invocation mutation did not apply (invocations $inv_after, mentions $mention_after) — this arm would be vacuous"
 fi
 out="$(WHICH_GATES_ROOT="$C9" bash "$C9/scripts/which-gates.sh" --stdin <"$TMP/set-a" 2>&1)"
-has '^Console gate' && no "a workflow that only MENTIONS the primitive still printed a Console gate row — the scan reads prose as dispatch: $out" || ok "no Console gate row from mentions alone — the scan reads INVOCATIONS"
-says "Cloud gate \[cloud\]" DISPATCHED && ok "the surviving dispatchers still answer under the mutation" || no "the mutation took out more than its target — output: $out"
+has '^Console gate' && bad "a workflow that only MENTIONS the primitive still printed a Console gate row — the scan reads prose as dispatch: $out" || ok "no Console gate row from mentions alone — the scan reads INVOCATIONS"
+says "Cloud gate \[cloud\]" DISPATCHED && ok "the surviving dispatchers still answer under the mutation" || bad "the mutation took out more than its target — output: $out"
 
 # ── the tally ───────────────────────────────────────────────────────────────
 echo
-echo "# pass $pass / # fail $fail"
-[ "$fail" -eq 0 ] || exit 1
-exit 0
+harness_finish "which-gates.test.sh"

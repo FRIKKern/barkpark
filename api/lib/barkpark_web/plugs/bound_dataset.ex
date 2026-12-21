@@ -28,16 +28,65 @@ defmodule BarkparkWeb.Plugs.BoundDataset do
   """
 
   alias Barkpark.Auth.ApiToken
+  alias Barkpark.Tenancy
 
   @filled :bound_dataset_filled
 
   @spec resolve(Plug.Conn.t(), term()) :: {:ok, Plug.Conn.t()} | {:error, :forbidden_dataset}
   def resolve(conn, token) do
-    case ApiToken.bound_dataset(token) do
-      nil -> {:ok, conn}
-      bound -> decide(conn, bound, requested(conn))
+    with {:ok, conn} <- bind_project(conn, token) do
+      case ApiToken.bound_dataset(token) do
+        nil -> {:ok, conn}
+        bound -> decide(conn, bound, requested(conn))
+      end
     end
   end
+
+  @doc """
+  `resolve/2` for the token a cookie-aware plug (`OptionalSessionToken`)
+  already assigned, refusing like `OptionalToken` does (#26186). For the
+  scoped API pipelines only, never a browser one: a filled param there would
+  make a LiveView's dead render and its connected mount disagree.
+  """
+  @spec resolve_assigned(Plug.Conn.t()) :: Plug.Conn.t()
+  def resolve_assigned(%Plug.Conn{halted: true} = conn), do: conn
+
+  def resolve_assigned(%Plug.Conn{assigns: %{api_token: %ApiToken{} = token}} = conn) do
+    case resolve(conn, token) do
+      {:ok, conn} -> conn
+      {:error, reason} -> BarkparkWeb.Plugs.RequireToken.deny(conn, {:error, reason})
+    end
+  end
+
+  def resolve_assigned(conn), do: conn
+
+  def bind_project(conn, %ApiToken{token_class: "b3_propose"} = token) do
+    case conn.path_params do
+      %{"workspace_slug" => workspace, "project_slug" => project} ->
+        match_project(conn, token, Tenancy.get_project(workspace, project))
+
+      %{"workspace_slug" => _} ->
+        {:error, :forbidden_dataset}
+
+      _ ->
+        if match?(["v1", "chat" | _], conn.path_info) do
+          {:ok, conn}
+        else
+          match_project(conn, token, Tenancy.get_project_by_id(token.project_id))
+        end
+    end
+  end
+
+  def bind_project(conn, _token), do: {:ok, conn}
+
+  defp match_project(
+         conn,
+         %{workspace_id: ws, project_id: id},
+         %{workspace_id: ws, id: id} = project
+       ),
+       do: {:ok, Plug.Conn.assign(conn, :current_project, project)}
+
+  defp match_project(_conn, _token, _project), do: {:error, :forbidden_dataset}
 
   @doc "Remove the `dataset` param `resolve/2` filled in. A no-op otherwise."
   @spec unfill(Plug.Conn.t()) :: Plug.Conn.t()

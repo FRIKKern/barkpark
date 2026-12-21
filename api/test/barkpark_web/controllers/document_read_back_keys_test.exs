@@ -44,7 +44,7 @@ defmodule BarkparkWeb.DocumentReadBackKeysTest do
       )
 
     raw = "drbk-token-#{suffix}"
-    {:ok, token} = Auth.create_token(raw, "drbk writer", @dataset, ["read", "write"])
+    {:ok, token} = Auth.create_token(raw, "drbk writer", @dataset, ~w(read write publish))
     {:ok, _} = TenancyAuth.create_membership(ws.id, token.id)
 
     {:ok, slug: ws.slug, raw: raw}
@@ -60,7 +60,7 @@ defmodule BarkparkWeb.DocumentReadBackKeysTest do
     resp =
       conn
       |> authed(raw)
-      |> post(
+      |> BarkparkWeb.PublishReviewTestHelpers.reviewed_post(
         "/w/#{slug}/p/default/v1/data/mutate/#{@dataset}",
         Jason.encode!(%{"mutations" => mutations})
       )

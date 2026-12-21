@@ -5,10 +5,16 @@ defmodule BarkparkWeb.ContributorMediaDeleteTest do
   is published, nor force-delete a file live documents still show. Both media
   delete doors (`DELETE /v1/media/:ds/:id` and the legacy `DELETE /media/:id`)
   ran the asset doc's delete without the caller's context, so the seat gate
-  passed. A member deletes as before; a contributor still deletes a file whose
-  asset is a draft and nothing references.
+  passed. A member needs publish to delete a published asset. A contributor
+  can delete an unreferenced draft asset.
   """
   use BarkparkWeb.ConnCase, async: false
+
+  # Plugins-off: publish_asset!/1 publishes an `asset` document, a schema the media
+  # plugin registers. With BARKPARK_PLUGINS=, there is no such schema and the publish
+  # returns nil; the test passed in earlier plugins-off runs only when another test had
+  # registered it first. The weekly plugins-off core suite runs --exclude requires_plugins.
+  @moduletag :requires_plugins
 
   alias Barkpark.{Auth, Content, Media, Repo, TenancyFixtures}
   alias Barkpark.Media.Storage.MediaFile
@@ -34,9 +40,10 @@ defmodule BarkparkWeb.ContributorMediaDeleteTest do
     {:ok, ws_id: ws_id}
   end
 
-  defp seated(ws_id, role) do
+  defp seated(ws_id, role, permissions \\ ["read", "write", "publish"]) do
     raw = "cmd-#{role}-#{System.unique_integer([:positive])}"
-    {:ok, token} = Auth.create_token(raw, "cmd #{role}", @dataset, ["read", "write"], ws_id)
+
+    {:ok, token} = Auth.create_token(raw, "cmd #{role}", @dataset, permissions, ws_id)
 
     Membership
     |> Repo.get_by!(principal_id: token.id, principal_type: "api_token", workspace_id: ws_id)
@@ -107,7 +114,22 @@ defmodule BarkparkWeb.ContributorMediaDeleteTest do
     assert Repo.get(MediaFile, file.id)
   end
 
-  test "a member still deletes a published-asset file; a contributor a draft-only one", %{
+  test "a write-only member can delete a draft asset but cannot delete a published one", %{
+    ws_id: ws_id
+  } do
+    writer = seated(ws_id, "member", ["read", "write"])
+    draft = upload!(writer)
+    assert json_response(as(writer) |> delete("/v1/media/#{@dataset}/#{draft.id}"), 200)
+    refute Repo.get(MediaFile, draft.id)
+
+    file = upload!(writer)
+    pub = publish_asset!(file)
+    refused!(as(writer) |> delete("/v1/media/#{@dataset}/#{file.id}"))
+    assert Repo.get(MediaFile, file.id)
+    assert asset_published?(pub, file)
+  end
+
+  test "a member with publish deletes a published asset and a contributor deletes a draft", %{
     ws_id: ws_id
   } do
     member = seated(ws_id, "member")

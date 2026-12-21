@@ -4,8 +4,9 @@ defmodule Barkpark.Content.PatchFieldFenceTest do
   (`"fence": "fields"`). Five editors on one post (studio task-86f75846c256e3b4)
   had their field patches refused 133 times in five minutes, stale only because
   someone else wrote another field. With the opt-in, a write to other fields since
-  `ifRevisionID` does not refuse the patch; a change to one of its own fields still
-  answers 412 with the actual rev. Without the opt-in, nothing changes.
+  `ifRevisionID` does not refuse the patch; a change to one of its own fields is a
+  422 `field_conflict` naming it, with the actual rev (decision record 0022).
+  Without the opt-in, nothing changes.
   """
   use Barkpark.DataCase, async: true
 
@@ -87,12 +88,14 @@ defmodule Barkpark.Content.PatchFieldFenceTest do
     refute doc.rev == r1
   end
 
-  test "a change to a field the patch touches still answers 412 with the actual rev",
+  # Decision record 0022 (task-826d977bfd0a6ad8): that refusal names the field, as a
+  # 422 `field_conflict`, where it used to be the document's 412.
+  test "a change to a field the patch touches is a field_conflict naming it, with the actual rev",
        %{scope: scope, id: id, r0: r0} do
     {:ok, _} = Content.apply_mutations(patch(id, %{"excerpt" => "theirs"}), @dataset, scope)
     r1 = rev!(id, scope)
 
-    assert {:error, {:rev_mismatch, %{expected: ^r0, actual: ^r1}}} =
+    assert {:error, {:field_conflict, %{expected: ^r0, actual: ^r1, fields: ["excerpt"]}}} =
              Content.apply_mutations(
                patch(id, %{"excerpt" => "mine"}, %{"ifRevisionID" => r0, "fence" => "fields"}),
                @dataset,
@@ -100,7 +103,7 @@ defmodule Barkpark.Content.PatchFieldFenceTest do
              )
 
     # An unset of the field is touching it too.
-    assert {:error, {:rev_mismatch, _}} =
+    assert {:error, {:field_conflict, %{fields: ["excerpt"]}}} =
              Content.apply_mutations(
                [
                  %{
@@ -119,5 +122,44 @@ defmodule Barkpark.Content.PatchFieldFenceTest do
 
     {:ok, doc} = Content.get_document("drafts." <> id, "fencepost", @dataset, scope)
     assert doc.content["excerpt"] == "theirs"
+  end
+
+  # task-7eaa54459d6c72a5: a diffMatchPatch path is fenced like any other path. Its
+  # hunks were cut from the text at ifRevisionID; a later write of that field is
+  # another editor's, so the patch is refused and the text stays theirs. A write to
+  # another field does not refuse it.
+  test "a diffMatchPatch is fenced on its own field", %{scope: scope, id: id, r0: r0} do
+    dmp = %{"diffMatchPatch" => %{"excerpt" => "@@ -1 +1,2 @@\n E\n+!\n"}}
+
+    dmp_patch = fn ->
+      [
+        %{
+          "patch" =>
+            Map.merge(dmp, %{
+              "id" => id,
+              "type" => "fencepost",
+              "ifRevisionID" => r0,
+              "fence" => "fields"
+            })
+        }
+      ]
+    end
+
+    {:ok, _} = Content.apply_mutations(patch(id, %{"excerpt" => "theirs"}), @dataset, scope)
+    r1 = rev!(id, scope)
+
+    assert {:error, {:field_conflict, %{expected: ^r0, actual: ^r1, fields: ["excerpt"]}}} =
+             Content.apply_mutations(dmp_patch.(), @dataset, scope)
+
+    {:ok, doc} = Content.get_document("drafts." <> id, "fencepost", @dataset, scope)
+    assert doc.content["excerpt"] == "theirs"
+
+    {:ok, _} = Content.apply_mutations(patch(id, %{"excerpt" => "E"}), @dataset, scope)
+    {:ok, _} = Content.apply_mutations(patch(id, %{"note" => "other"}), @dataset, scope)
+
+    assert {:ok, _} = Content.apply_mutations(dmp_patch.(), @dataset, scope)
+    {:ok, doc} = Content.get_document("drafts." <> id, "fencepost", @dataset, scope)
+    assert doc.content["excerpt"] == "E!"
+    assert doc.content["note"] == "other"
   end
 end

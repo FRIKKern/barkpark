@@ -12,16 +12,12 @@ import (
 // the third copy of the CLI-native noun set (dispatch in cli.go, completion in
 // builtins.go, this line). It was a hand-maintained prose string until
 // 2026-07-17 and drifted 27 nouns behind the dispatch switch (stuck at 19 since
-// ba95b12e5, 2026-07-03); now it is a slice so (a) the drift gate
-// TestUsageBuiltinsCoverAllDispatchedBuiltins (usage_test.go) reds when a
-// dispatched noun is missing here, and (b) scaffy's ensure-cli-noun command can
-// append an entry mechanically (comma-safe INSERT after the opening line, same
-// shape as completionNouns). Order inside the slice never matters — rendering
-// sorts — so entries may accrete at the head.
+// ba95b12e5, 2026-07-03); TestUsageBuiltinsCoverAllDispatchedBuiltins now fails
+// if a dispatched noun is missing. Rendering sorts the entries.
 var usageBuiltins = []string{
 	"agent", "attach", "barkparks", "capabilities", "chat", "chat-host", "cloud", "cmux", "completion", "context", "deploy",
 	"dev", "doctor", "export", "go-live", "help", "import", "instance", "latency", "launch", "listen", "login", "logout",
-	"make", "mcp", "migrate", "onramp", "paper", "provider", "register", "scaffy", "seed", "server",
+	"make", "mcp", "migrate", "onramp", "paper", "provider", "register", "seed", "server",
 	"servers", "setup", "signup", "sites", "style", "subscribe", "task", "tasks", "team", "teams",
 	"tinker", "uninstall", "upgrade", "use", "vercel", "version", "whoami",
 }
@@ -225,7 +221,7 @@ func usageCommand(out *writer, cmd manifest.Command) {
 	// still says HOW to supply the document while help never advertises a flag
 	// the parser will refuse. A write with neither flag (body from positional
 	// args, e.g. task claim) gets no body line at all.
-	if cmd.Writes {
+	if cmd.SendsBody() {
 		if hint := writeBodyHint(cmd); hint != "" {
 			out.errf("")
 			out.errf("body: %s", hint)

@@ -72,6 +72,13 @@ config :logger, :default_formatter,
 # Use Jason for JSON parsing in Phoenix
 config :phoenix, :json_library, Jason
 
+# Request params a debug-level log line shows as [FILTERED]. Phoenix's default
+# is only "password"; a pairing also carries its poll `secret` (the app's
+# start and collect) and the typed `code` (Studio's lookup). Keys match by
+# substring, so `client_secret` and the like are covered too. `html` keeps a
+# whole uploaded page (the ecosystem panel snapshot) out of the log.
+config :phoenix, :filter_parameters, ["password", "secret", "code", "html"]
+
 # Register the JS SDK's vendor Accept header so it resolves to the JSON error
 # format above instead of falling through to ErrorHTML. Mapping it under the
 # "json" extension also makes :mime's reverse extension->type lookup
@@ -297,12 +304,13 @@ config :barkpark, :allow_bundle_import, false
 
 # INSTANCE-OPERATOR allowlist (task-c7e2b87f1bbca815). The default is EMPTY on
 # purpose: empty means UNSET, and UNSET means LEGACY — the `admin` permission
-# alone still opens the seven instance-global route groups
+# alone still opens the instance-global route groups
 # (BarkparkWeb.Plugs.RequirePlatformOperator's moduledoc enumerates them), which
 # is what every existing deployment already runs. runtime.exs overrides these
-# from BARKPARK_OPERATOR_EMAILS / BARKPARK_OPERATOR_TOKEN_IDS (comma-separated);
-# the moment EITHER list is non-empty the tier is ARMED and allowlist-only.
-# Mirrors cloud's `:platform_admin_emails` shape (cloud/config/config.exs).
+# from BARKPARK_OPERATOR_TOKEN_IDS (comma-separated); the moment it is non-empty
+# the tier is ARMED and allowlist-only. `:operator_emails` is a legacy marker
+# (BARKPARK_OPERATOR_EMAILS): never matched, but non-empty it keeps the tier
+# armed so an emails-only instance fails closed (#36489).
 config :barkpark, :operator_emails, []
 config :barkpark, :operator_token_ids, []
 
@@ -324,18 +332,10 @@ config :barkpark, :search_query_exclude_patterns, [
   "^(test|asdf|qwerty|foo|bar)$"
 ]
 
-# Engine → retriever registry for the document search SEAM. The Indx plugin
-# backs the "indx" engine; "postgres" (the default) stays the built-in
-# DocumentsRetriever. Resolved by Barkpark.Search.Retrievers; an unknown
-# engine falls back to Postgres so a misconfig never takes a surface dark.
-config :barkpark, :search_retrievers, %{"indx" => Barkpark.Plugins.Indx.Retriever}
-
-# W7-05: the `tasks_ttl` queue is concurrency=1 per node — only one TTL
-# sweep runs at a time on a given node, defense in depth against double-
-# sweeping the same expired claim (the per-task advisory lock inside the
-# worker is the authoritative serializer; queue=1 keeps the noise floor
-# low on small clusters and avoids ten redundant SELECT scans every
-# `task_lease_sweep_interval_seconds`).
+# Search engines beyond the built-in "postgres" come from plugins
+# (`search_retrievers/0`, e.g. Indx's "indx"), installed at boot. An entry
+# under `config :barkpark, :search_retrievers` wins over a plugin's. An unknown
+# engine falls back to Postgres, so a misconfig never takes a surface dark.
 
 # The INVERTED after-write listener seam (boundary: content → workers).
 # `Barkpark.Content.WriteScope.fire_after/3` calls every entry here, post-commit,
@@ -352,46 +352,30 @@ config :barkpark, :after_write_listeners, [
 
 config :barkpark, Oban,
   repo: Barkpark.Repo,
-  # `indx` drives Barkpark.Plugins.Indx.IndexerWorker (blue/green corpus
-  # rebuild + per-doc upsert/delete). Indx is a retriever-SEAM, not a registered
-  # plugin, so it contributes nothing via the plugin oban-merge — its queue MUST
-  # be declared statically here. Without it, every reindex job sits `available`
-  # forever and the Indx index silently goes stale (engine=indx → empty →
-  # Postgres recovery). Low concurrency: rebuilds are debounced + scope-unique.
+  # Core queues only. A plugin's queues come from its `oban_queues/0` and are
+  # added at boot (`Barkpark.Application.merge_plugin_queues/2`), so with the
+  # plugin off its queue does not exist: OnixEdit `bokbasen`, Indx `indx`,
+  # Github `github_mirror`, Tasks `tasks_ttl` / `tasks_compact`.
   # `edge_projector` drives Barkpark.EdgeProjector.ProjectorWorker (content-graph
-  # edge projection into the durable `content_edges` table). Like `indx` it is a
-  # core subsystem, not a registered plugin, so its queue MUST be declared
-  # statically here — without it every projection job sits `available` forever
-  # and the graph silently goes stale. Own named queue (concurrency 2) so it
-  # never competes with `:indx`.
+  # edge projection into the durable `content_edges` table). It is a core
+  # subsystem, so its queue is declared here — without it every projection job
+  # sits `available` forever and the graph silently goes stale. Own named queue
+  # (concurrency 2).
   # `edge_linkers` drives Barkpark.EdgeProjector.ReprojectLinkersWorker: when a
   # published row is born, it re-projects the documents linking to it
   # (task-4ec7e38d85c07ab7). Own queue at concurrency 1, so a bulk publish of
   # many targets drains slowly in the background instead of crowding
   # `:edge_projector` or any other queue.
-  # `github_mirror` drives Barkpark.Plugins.Github.MirrorJob (outbound task→Issue
-  # mirror). A plugin's oban-merge can add CRONTAB but NOT queues (same reason
-  # `indx`/`edge_projector` are static here), so the queue is declared statically
-  # even though `github` is a registered plugin. Low concurrency (2) is a
-  # deliberate secondary-rate-limit guard (epic D9): a snoozed job re-reads
-  # current state when it runs, so throttling loses no intent.
   # `playground_ttl` drives Barkpark.Tenancy.Workers.PlaygroundReaper (two-stage
   # TTL reaper for ephemeral playground workspaces — suspend@expires_at,
-  # swept-delete@+24h). Tenancy is core, NOT a plugin, so — like `indx` /
-  # `edge_projector` — its queue MUST be declared statically here; a queue that
-  # only a plugin's oban-merge added would sit `available` forever (plugins can
-  # add CRONTAB but not queues). Concurrency 1: at most one reaper tick runs at a
-  # time, defense-in-depth alongside the worker's `unique` window.
+  # swept-delete@+24h). Tenancy is core, NOT a plugin, so its queue is declared
+  # here. Concurrency 1: at most one reaper tick runs at a time,
+  # defense-in-depth alongside the worker's `unique` window.
   queues: [
     default: 10,
-    bokbasen: 4,
     plugins: 6,
-    tasks_ttl: 1,
-    tasks_compact: 1,
-    indx: 2,
     edge_projector: 2,
     edge_linkers: 1,
-    github_mirror: 2,
     playground_ttl: 1
   ],
   plugins: [
@@ -424,6 +408,7 @@ config :barkpark, Oban,
        # Window: `:paper_access_log_ttl_days` below. Core (not a plugin), so it
        # lives in this static crontab and rides the `default` queue.
        {"15 4 * * *", Barkpark.Content.Workers.PaperAccessSweeper},
+       {"23 * * * *", Barkpark.Content.Workers.DocumentSaveSweeper},
        # Owner ruling #33 — redacts copies of DELETED content older than the
        # window in mutation_events.document / webhook_deliveries.payload_snapshot.
        # A no-op tick unless `:deleted_payload_retention, enabled:` (below) is on.
@@ -528,9 +513,8 @@ config :barkpark, Oban,
        # W7-06 compaction ({"0 */6 * * *", Barkpark.Tasks.Compactor}) cron
        # entries now live in the Tasks plugin's `oban_crontab/0`
        # (`Barkpark.Plugins.Tasks`); the C4-1 boot merge folds them back into
-       # this crontab via `Plugins.Registry.collect_oban_crontab/0`. The
-       # `tasks_ttl` / `tasks_compact` queues above stay here — only the worker
-       # scheduling moved to the plugin.
+       # this crontab via `Plugins.Registry.collect_oban_crontab/0`, and its
+       # `oban_queues/0` adds the `tasks_ttl` / `tasks_compact` queues.
      ]}
   ]
 
@@ -771,5 +755,7 @@ config :barkpark, :dataset_bound_admin_reads, :observe
 # read per import, wins. To carry what was withheld, re-import as a listed
 # operator.
 config :barkpark, :import_confinement, :observe
+
+config :barkpark, :publish_permission_cutover, ~U[2027-01-11 00:00:00Z]
 
 import_config "#{config_env()}.exs"

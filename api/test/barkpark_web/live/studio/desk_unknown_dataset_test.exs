@@ -11,7 +11,14 @@ defmodule BarkparkWeb.Studio.DeskUnknownDatasetTest do
   setup %{conn: conn} do
     {ws, proj} = Barkpark.TenancyFixtures.ensure_default_scope!()
     raw = "desk-nods-#{System.unique_integer([:positive])}"
-    perms = ~w(read write admin)
+    # A writer, not an admin: an admin is the instance operator here (no
+    # allowlist is armed), and the operator's Studio mounts the sticky
+    # ServerVitalsLive beside the desk. When the desk leaves, a process of its
+    # own dies mid-query on the sandbox's one shared connection, and that
+    # connection drops the vitals' token read with it. That race is the test
+    # sandbox's, not this test's, and it lost it whenever the mount was quick
+    # (every plugin off).
+    perms = ~w(read write)
     {:ok, _} = Barkpark.Auth.create_token(raw, "desk-nods", "production", perms, ws.id)
 
     {:ok,

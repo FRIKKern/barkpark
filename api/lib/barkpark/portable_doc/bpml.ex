@@ -32,7 +32,7 @@ defmodule Barkpark.PortableDoc.Bpml do
 
   ## Kernel vocabulary
 
-  Block tags: `paper section p pullquote ingress eyebrow h1 h2 h3 h4 h5 h6 byline/item
+  Block tags: `paper section (layout) p pullquote ingress eyebrow h1 h2 h3 h4 h5 h6 byline/item
   ul/li table/tr/th/td code diagram route stats/stat notes/note note steps/step
   callout figure asciicast columns/column`.
   Inline tags: `b i code u s mark sub sup a` (→ marks `strong em code underline strike highlight sub sup`,
@@ -129,6 +129,12 @@ defmodule Barkpark.PortableDoc.Bpml do
       `open` were not spelled, so they were dropped. Each now rides LAST in its
       element's row — again a widening: a block without those keys prints
       byte-identically.
+    * A section's `<layout>` (`Bpml.SectionLayout`): the first child of a
+      `<section>`, with `<grid>`, `<frame>`, `<pin>`, `<places>`, `<place>`,
+      `<relations>` and `<relation>` inside it. Before it, a pull left the
+      layout out and the write wall refused every edit inside a laid-out
+      section (`bpml_unshown` at `layout`). A section without a layout prints
+      byte-identically.
   """
   @spec vocabulary() :: map()
   def vocabulary do
@@ -157,6 +163,15 @@ defmodule Barkpark.PortableDoc.Bpml do
             # a callout's own text in its structured form (task-4c27c15194ae9369);
             # `slot` and `kept` are block tags, listed above.
             "content",
+            # a section's layout and its parts (Bpml.SectionLayout)
+            "layout",
+            "grid",
+            "frame",
+            "pin",
+            "places",
+            "place",
+            "relations",
+            "relation",
             "item",
             "li",
             "tr",

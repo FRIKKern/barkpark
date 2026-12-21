@@ -802,9 +802,20 @@ defmodule Barkpark.Content.WriteScope do
   # a row or live outside the resolved project).
   def scope_to_dataset(query, dataset, opts) do
     query
-    |> scope_read_dataset(dataset, resolve_read_dataset_id(dataset, opts))
+    |> filter_dataset(dataset, opts)
     |> Barkpark.Content.DocumentAccess.scope_generic()
   end
+
+  @doc """
+  The dataset half of `scope_to_dataset/3` alone: which rows are in `dataset`,
+  by `dataset_id` when it resolves and by the `dataset` name otherwise.
+
+  For a scan that must pick documents by exactly the rule `list_documents/3`
+  uses, but keeps its own rule for plugin-owned rows (`ReferenceIntegrity`,
+  task-df3c4c5abc668611).
+  """
+  def filter_dataset(query, dataset, opts),
+    do: scope_read_dataset(query, dataset, resolve_read_dataset_id(dataset, opts))
 
   defp scope_read_dataset(query, dataset, dataset_id) do
     case dataset_id do
@@ -924,10 +935,11 @@ defmodule Barkpark.Content.WriteScope do
         transaction.()
       else
         {:ok, _} = committed ->
-          @after_hook_queue
-          |> Process.delete()
-          |> Enum.reverse()
-          |> Enum.each(&replay_after_hook/1)
+          hooks = Process.delete(@after_hook_queue)
+
+          Barkpark.Repo.after_commit(fn ->
+            hooks |> Enum.reverse() |> Enum.each(&replay_after_hook/1)
+          end)
 
           committed
 

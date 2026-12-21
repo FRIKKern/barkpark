@@ -100,7 +100,7 @@ bolted on afterward, which is worth nothing.
 
 - **D11 — `tooling/doc-truth` is reused for METHODOLOGY and its path/lineref verifier only, with
   NO authority.** *Why: it self-declares "a LEAD GENERATOR, not an authority" at
-  `verify-docs.mjs:14`, its `verifyCommand` "confirmed" four guaranteed-to-fail commands because
+  `verify-docs.mjs:12`, its `verifyCommand` "confirmed" four guaranteed-to-fail commands because
   curl/git/mix resolve on PATH, and its only root is `git rev-parse --show-toplevel` — it tops out
   at L3 and has no level concept.*
 
@@ -1470,7 +1470,7 @@ bolted on afterward, which is worth nothing.
   (`ANOMALOUS-SILENCE` :245, `AMBIGUOUS-SILENCE` :254, `UNCLASSIFIED-128` :310, `SKIPPED-TEST-RUNNER`
   :366) are asserted as fired outcomes. A dual-spelling scan over all 16 modules yields 82
   identifiers and **SEVEN** uncontrolled: the three D95 named plus `TOOL-ERROR` (census.mjs:281),
-  `TEST-RUNNER` (backfill.mjs:68), `DEFAULT-CWD-BOUND` and `FORGE-API-READ` (binding.mjs). The
+  `TEST-RUNNER` (backfill.mjs:65), `DEFAULT-CWD-BOUND` and `FORGE-API-READ` (binding.mjs). The
   regex's structural blind spot must be DECLARED in the tripwire's own output: it requires a hyphen,
   so six of the ten verdict names are invisible to it by construction. **And "mentioned" is not
   "controlled" — proven by mutation:** renaming `FORGE-API-READ` to a same-class rule left the suite
@@ -1774,7 +1774,7 @@ bolted on afterward, which is worth nothing.
 
 - **D132 — CROWN BUILD: the screen value-taking-global collision is a LIVE census-gate write-bypass,
   and git is NOT the only vulnerable head.** `screenCommand` — the SOLE, non-injectable gate the live
-  census executes through (`census.mjs:22` "the safety bound is screenCommand and NOTHING ELSE") —
+  census executes through (`census.mjs:20` "the safety bound is screenCommand and NOTHING ELSE") —
   ADMITS a write whenever a value-consuming global's ARGUMENT is itself a read-verb name. Proven on
   `origin/main`, executed into the census EXECUTED list: `git -C log push origin main`,
   `go -C env run main.go` (arbitrary CODE EXECUTION), `npm --prefix ls install` (postinstall CODE

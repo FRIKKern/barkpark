@@ -94,6 +94,9 @@ defmodule Barkpark.Tenancy.AuthTotalityTest do
   # unresolved workspace id already has a ruled answer — "refuse when ANY seat
   # is draft-only" — pinned in `publish_refused_test.exs`. It casts every id
   # through `Repo.uuid_or_nil/1` and its catch-all takes any non-context caller.
+  # `check_publish_seat/2` is the same predicate plus the grace warning, for
+  # `Content.LiveWriteGate`; it answers `:ok | {:error, _}`, not a boolean, and
+  # is not driven for the same reason.
   #
   # `role_rank/2` (task-018e79d8734a1b08) ranks a role NAME on a workspace's
   # seat ladder so access requests can tell "higher" from "same or lower". It
@@ -104,6 +107,7 @@ defmodule Barkpark.Tenancy.AuthTotalityTest do
   @public_surface [
     authorize: 3,
     authorize_with_reason: 3,
+    check_publish_seat: 2,
     create_membership: 2,
     create_membership: 3,
     create_membership: 4,

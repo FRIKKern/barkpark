@@ -55,8 +55,7 @@ defmodule Barkpark.PreviewTokenTest do
     end
 
     test "a caller-supplied far-future :exp cannot extend the signed lifetime" do
-      now = System.system_time(:second)
-      far_future = now + 10 * 365 * 24 * 3600
+      far_future = System.system_time(:second) + 10 * 365 * 24 * 3600
 
       {jwt, full} =
         PreviewToken.sign(
@@ -64,12 +63,12 @@ defmodule Barkpark.PreviewTokenTest do
           @secret
         )
 
-      # The signer's ceiling wins, not the caller's claim.
-      assert full[:exp] <= now + 60
+      max_exp = System.system_time(:second) + 60
+      assert full[:exp] <= max_exp
       refute full[:exp] == far_future
 
       assert {:ok, decoded} = PreviewToken.verify(jwt, @secret)
-      assert decoded["exp"] <= now + 60
+      assert decoded["exp"] <= max_exp
     end
 
     test "a caller-supplied :exp may still SHORTEN the lifetime" do

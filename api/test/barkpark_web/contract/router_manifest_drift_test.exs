@@ -99,7 +99,31 @@ defmodule BarkparkWeb.Contract.RouterManifestDriftTest do
   # Mounted `/v1` routes that are structurally not `bp` verbs. Each entry must
   # state WHY — "no verb yet" is not a reason, it is the defect this guard
   # exists to find, and such a route belongs in @filed_gaps instead.
+  # Auth.permits?/2 checks :propose independently of :read and :write.
+  # Neither scoped tier can represent a propose-only token or exclude a
+  # writer without propose permission.
+  @proposal_permission "requires the separate propose permission, outside the CLI auth tiers"
+  @proposal_decision "requires a human browser session and rejects CLI bearer tokens"
+  @canvas_open "allocates the mounted editor's save slot before its first pending batch"
+  @canvas_settle "decides an in-flight editor batch and can permanently retire an unused ID"
+  @canvas_close "releases the editor's unused ID only after its pending queue is empty"
   @not_a_cli_surface %{
+    {"GET", "/v1/data/proposals/:*/:*"} => @proposal_permission,
+    {"GET", "/v1/data/proposals/:*/:*/:*"} => @proposal_permission,
+    {"POST", "/v1/data/proposals/:*/:*"} => @proposal_permission,
+    {"POST", "/v1/data/proposals/:*/:*/:*/apply"} => @proposal_decision,
+    {"POST", "/v1/data/proposals/:*/:*/:*/reject"} => @proposal_decision,
+    {"POST", "/v1/data/proposals/:*/:*/:*/undo"} => @proposal_decision,
+    {"POST", "/v1/data/proposals/:*/:*/:*/publish"} => @proposal_decision,
+    # Decision 0026. Only the mounted host owns the frozen queue, its ID
+    # and the acknowledgement sequence. A standalone invocation cannot
+    # safely retire or release that ID. The writes remain doc.op and doc.field-ops.
+    {"POST", "/v1/data/doc/:*/:*/:*/ops/open"} => @canvas_open,
+    {"POST", "/v1/data/doc/:*/:*/:*/ops/settle"} => @canvas_settle,
+    {"POST", "/v1/data/doc/:*/:*/:*/ops/close"} => @canvas_close,
+    {"POST", "/v1/data/doc/:*/:*/:*/fields/:*/ops/open"} => @canvas_open,
+    {"POST", "/v1/data/doc/:*/:*/:*/fields/:*/ops/settle"} => @canvas_settle,
+    {"POST", "/v1/data/doc/:*/:*/:*/fields/:*/ops/close"} => @canvas_close,
     # ── Editor presence (task-32b73e85f89d4be7) ────────────────────────────
     # A browser editing client holds the stream open while a document is on
     # screen and posts the FIELD its cursor is in. A terminal has no open
@@ -138,6 +162,14 @@ defmodule BarkparkWeb.Contract.RouterManifestDriftTest do
     # that only that server holds. `bp login` signs in through Cloud already.
     {"POST", "/v1/auth/login-tickets/exchange"} =>
       "external Studio's server-side ticket exchange — needs the Studio's PKCE verifier, not a CLI verb",
+    # ── Studio publish-review ceremony (task-dfacab92c5ceadbf) ─────────────
+    # Interactive two-step publish approval: Studio posts here to compute the
+    # full-document diff and mint a short-lived, publisher-bound approval token
+    # that is immediately echoed back to /v1/data/mutate/:dataset after the
+    # human confirms the diff in the UI. It is a UI confirmation handshake,
+    # not a standalone CLI verb.
+    {"POST", "/v1/data/publish-review/:*"} =>
+      "interactive Studio publish-review handshake — mints a short-lived approval token for /v1/data/mutate, not a CLI verb",
     # ── Deploy-flip SSE retire hook (task-2bcada0faa01ebb2) ─────────────────
     # deploy/instance-deploy.sh POSTs here, on the RETIRING slot's own port
     # (never through Caddy), right after a blue/green Caddy flip lands — so
@@ -204,6 +236,12 @@ defmodule BarkparkWeb.Contract.RouterManifestDriftTest do
       "tells a LOGIN PAGE which SSO provider to redirect to; the answer is a browser redirect",
     {"POST", "/v1/auth/sso/exchange"} =>
       "a Studio's server trades the OIDC callback's ticket — needs the Studio's PKCE verifier, not a CLI verb",
+    # A phone app pairs with a code its user approves in Studio: the app starts
+    # the pairing and collects its token with a poll secret only it holds.
+    {"POST", "/v1/auth/app-pairings"} =>
+      "a phone app starts pairing; the code is approved in Studio, not a CLI verb",
+    {"POST", "/v1/auth/app-pairings/:*/collect"} =>
+      "a phone app collects its paired token with its own poll secret, not a CLI verb",
 
     # ── WebAuthn ceremonies ────────────────────────────────────────────────
     # Each is one half of a challenge/response with a platform authenticator
@@ -232,6 +270,8 @@ defmodule BarkparkWeb.Contract.RouterManifestDriftTest do
       "a visitor submits a hosted site's form from the browser",
     {"GET", "/v1/embed/canvas"} =>
       "an embedding studio's server asks where to load the paper canvas from (hashed asset URLs)",
+    {"GET", "/v1/embed/agility"} =>
+      "an embedding host loads the Agility bundle and checks its integrity and contract version",
 
     # ── Scrape + self-describing endpoints ─────────────────────────────────
     # `bp` fetches the manifest and spec directly as part of BEING a client;
@@ -337,6 +377,8 @@ defmodule BarkparkWeb.Contract.RouterManifestDriftTest do
       "bp cloud support remove — internal/cli supportRemoveRun.stepToken",
     {"PUT", "/api/workspaces/:*/media/blob/:*"} =>
       "bp cloud workspace blob push — internal/cli putOneBlob",
+    {"GET", "/api/workspaces/:*/media/blob/:*"} =>
+      "bp cloud workspace export --with-blobs, keyed blobs — internal/cli fetchOneBlob",
     {"POST", "/v1/tokens/elevated"} =>
       "bp token create --permissions …write|admin — internal/cli runTokenCreate",
     {"GET", "/v1/tokens/current"} => "bp whoami — internal/cli fetchTokenIdentity",
@@ -693,6 +735,135 @@ defmodule BarkparkWeb.Contract.RouterManifestDriftTest do
 
              #{Enum.map_join(stale, "\n", fn {{m, p}, reason} -> "  #{m} #{p}  — #{reason}" end)}
              """
+    end
+  end
+
+  # ── Bulldocs routes are mounted once, by the plugin (step 2.2a) ───────────
+  #
+  # Decision 0020 names this incident: core's router wired Bulldocs routes by
+  # hand, beside the plugin's own route declaration. `/v1/paperflow/*` was a
+  # second mount of four ingest endpoints, and the scoped reader's source,
+  # email and live routes sat in core where switching Bulldocs off could not
+  # reach them. Every Bulldocs route is now declared by
+  # `Barkpark.Plugins.Bulldocs.register_routes/1` and emitted by
+  # `plugin_routes/1`, which stamps each emitted route with its spec key.
+
+  alias BarkparkWeb.Plugs.PluginRouteGuard
+
+  defp bulldocs_specs, do: Barkpark.Plugins.Bulldocs.register_routes(%{})
+
+  # The modules Bulldocs routes to. A route in the router that serves one of
+  # them is a Bulldocs route, whoever mounted it.
+  defp bulldocs_targets, do: MapSet.new(bulldocs_specs(), &elem(&1, 2))
+
+  defp route_target(%{plug: Phoenix.LiveView.Plug, metadata: %{phoenix_live_view: lv}}),
+    do: elem(lv, 0)
+
+  defp route_target(route), do: route.plug
+
+  defp bulldocs_routes do
+    targets = bulldocs_targets()
+    Enum.filter(BarkparkWeb.Router.__routes__(), &MapSet.member?(targets, route_target(&1)))
+  end
+
+  # The spec key `plugin_routes/1` stamped into the route's `private`, or nil.
+  # `__routes__/0` does not carry `private`, so match the route's own path
+  # (params filled in) and read the private map the match would merge. A
+  # route shadowed by an earlier one never matches itself and reads nil.
+  defp plugin_stamp(%{path: path} = route) do
+    verb = route.verb |> Atom.to_string() |> String.upcase()
+
+    segments =
+      path
+      |> String.split("/", trim: true)
+      |> Enum.map(fn
+        ":" <> name -> name
+        "*" <> name -> name
+        segment -> segment
+      end)
+
+    case BarkparkWeb.Router.__match_route__(verb, segments, "") do
+      {%{route: ^path}, {private, _assigns}, _pipeline, _plug} ->
+        Map.get(private, PluginRouteGuard.private_key())
+
+      _ ->
+        nil
+    end
+  end
+
+  describe "Bulldocs routes are mounted once, by the plugin" do
+    test "every route to a Bulldocs controller or LiveView is declared by the plugin" do
+      routes = bulldocs_routes()
+
+      # Anti-vacuity: the reader, ingest, intents, source, email and form
+      # routes, flat and scoped. Far more than a collapsed table would hold.
+      assert length(routes) >= 30, "only #{length(routes)} Bulldocs routes found"
+
+      hand_wired = Enum.reject(routes, &plugin_stamp/1)
+
+      assert hand_wired == [],
+             """
+             These routes reach a Bulldocs module but were not emitted by
+             `plugin_routes/1` from `Barkpark.Plugins.Bulldocs.register_routes/1`.
+             Core wired them by hand, so switching Bulldocs off leaves them up.
+             Declare each in the plugin instead:
+
+             #{format_routes(hand_wired)}
+             """
+    end
+
+    test "each Bulldocs route spec is mounted exactly once" do
+      counts = bulldocs_routes() |> Enum.map(&plugin_stamp/1) |> Enum.frequencies()
+
+      wrong =
+        for spec <- bulldocs_specs(),
+            key = PluginRouteGuard.route_key(spec),
+            Map.get(counts, key, 0) != 1,
+            do: {key, Map.get(counts, key, 0)}
+
+      assert wrong == [], "spec key => times mounted (want 1): #{inspect(wrong, pretty: true)}"
+    end
+
+    test "no Bulldocs method and path is mounted twice" do
+      twice =
+        bulldocs_routes()
+        |> Enum.frequencies_by(&{&1.verb, &1.path})
+        |> Enum.filter(fn {_, n} -> n > 1 end)
+
+      assert twice == []
+    end
+
+    test "/v1/paperflow/*, /papers/:slug and /v1/plugins/bulldocs/* still answer" do
+      expected = [
+        {"POST", "/v1/paperflow/papers", BarkparkWeb.BulldocsIngestController, :ingest},
+        {"POST", "/v1/paperflow/papers/p1/ops", BarkparkWeb.BulldocsIngestController, :apply_op},
+        {"GET", "/v1/paperflow/intents", BarkparkWeb.BulldocsIntentsController, :index},
+        {"POST", "/v1/paperflow/intents/i1/processed", BarkparkWeb.BulldocsIntentsController,
+         :mark_processed},
+        {"GET", "/papers/p1", BarkparkWeb.BulldocsLive, :index},
+        {"GET", "/w/acme/p/site/papers/p1", BarkparkWeb.BulldocsLive, :index},
+        {"GET", "/w/acme/p/site/papers/p1/source", BarkparkWeb.BulldocsSourceController, :show},
+        {"GET", "/w/acme/p/site/d/production/papers/p1/source",
+         BarkparkWeb.BulldocsSourceController, :show},
+        {"GET", "/w/acme/p/site/papers/p1/email", BarkparkWeb.BulldocsEmailController, :show},
+        {"POST", "/v1/plugins/bulldocs/papers", BarkparkWeb.BulldocsIngestController, :ingest},
+        {"POST", "/v1/plugins/bulldocs/papers/p1/ops", BarkparkWeb.BulldocsIngestController,
+         :apply_op},
+        {"GET", "/v1/plugins/bulldocs/intents", BarkparkWeb.BulldocsIntentsController, :index}
+      ]
+
+      for {method, path, mod, action} <- expected do
+        info = Phoenix.Router.route_info(BarkparkWeb.Router, method, path, "")
+        assert is_map(info), "#{method} #{path} is not mounted"
+
+        {got_mod, got_action} =
+          case info do
+            %{phoenix_live_view: lv} -> {elem(lv, 0), elem(lv, 1)}
+            %{plug: plug, plug_opts: opts} -> {plug, opts}
+          end
+
+        assert {got_mod, got_action} == {mod, action}, "#{method} #{path} → #{inspect(info)}"
+      end
     end
   end
 

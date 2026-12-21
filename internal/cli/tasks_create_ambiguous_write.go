@@ -40,11 +40,7 @@ import (
 // refusal the server actually pronounced.
 const ambiguousWriteCode = "write_ambiguous"
 
-// The ambiguity classes. The two publish-leg names are the SAME strings as the
-// residue classes in tasks_create_cmd.go on purpose — a caller who sees
-// residue[publish_ambiguous_transport] on stderr and class
-// "publish_ambiguous_transport" in the JSON envelope is looking at one event,
-// not two.
+// Retain the public ambiguity codes across the switch to atomic creation.
 const (
 	// ambiguityCreateAnswerLost: the CREATE request left and no response came
 	// back. This is the worst shape in the set — the create mutation is exactly
@@ -68,29 +64,21 @@ const (
 // unknown. Closed set, iterated by TestTaskCreateAmbiguityClassesAreEnumerated
 // so a future arm cannot be added without a name and a why.
 var taskCreateAmbiguityClasses = map[string]string{
-	ambiguityCreateAnswerLost:           "the create request was sent and no response came back — it may have committed",
-	ambiguityCreateServerFault:          "the create answered a server fault, which can hide a write that committed before the failure",
-	ambiguityCreateResultUnreadable:     "the create answered 2xx but echoed no id — the row exists and this process cannot name it",
-	ambiguityCreateResendKeyRefused:     "a resend of the create was refused over its own Idempotency-Key, after an earlier attempt that may have committed",
-	residuePublishAmbiguousTransport:    "the publish request was sent and no response came back — it may have committed",
-	residuePublishAmbiguousServerFault:  "the publish answered a server fault, which can hide a write that committed before the failure",
-	residuePublishResultUnreadable:      "the publish answered 2xx but echoed no record, so whether a published twin exists is unknown",
-	residuePublishResendKeyRefused:      "a resend of the publish was refused over its own Idempotency-Key, after an earlier attempt that may have published",
-	residuePublishResendRefused:         "a resend of the publish was refused, after an earlier attempt that may have published",
-	ambiguityPublishDiscardFoundNothing: "the publish was refused, and the follow-up discard found no draft: another writer may have published or deleted it",
+	ambiguityCreateAnswerLost:          "the create request was sent and no response came back — it may have committed",
+	ambiguityCreateServerFault:         "the create answered a server fault, which can hide a write that committed before the failure",
+	ambiguityCreateResultUnreadable:    "the create answered 2xx but echoed no id — the row exists and this process cannot name it",
+	ambiguityCreateResendKeyRefused:    "a resend of the create was refused over its own Idempotency-Key, after an earlier attempt that may have committed",
+	residuePublishAmbiguousTransport:   "the publish request was sent and no response came back — it may have committed",
+	residuePublishAmbiguousServerFault: "the publish answered a server fault, which can hide a write that committed before the failure",
+	residuePublishResultUnreadable:     "the publish answered 2xx but echoed no record, so whether a published twin exists is unknown",
+	residuePublishResendKeyRefused:     "a resend of the publish was refused over its own Idempotency-Key, after an earlier attempt that may have published",
+	residuePublishResendRefused:        "a resend of the publish was refused, after an earlier attempt that may have published",
 }
 
-// ambiguityPublishDiscardFoundNothing: the publish was refused and the discard
-// answered not_found. No draft is left, so this is not a residue class.
-const ambiguityPublishDiscardFoundNothing = "publish_discard_found_nothing"
-
-// ambiguousWrite is one ambiguous outcome, fully described.
 type ambiguousWrite struct {
 	// class is one of the constants above.
 	class string
-	// docID is the BARE id to re-read, "" when no id ever came back (the create
-	// leg). Never guessed: an id this process did not receive is not written
-	// here.
+	// Only published batches include a client-allocated id.
 	docID string
 	// title is the caller's supplied title — the ONLY handle when docID is "".
 	title string
@@ -99,10 +87,6 @@ type ambiguousWrite struct {
 	// leg names which request was in flight ("create" / "publish"), for the
 	// human line.
 	leg string
-	// headline replaces "the <leg> request WAS SENT and may have landed" when
-	// that sentence is false, e.g. a publish that was REFUSED and whose discard
-	// then found no draft.
-	headline string
 }
 
 // checkCommand is the ONE command the operator should run next. An id beats a
@@ -142,9 +126,6 @@ func renderAmbiguousWrite(out *writer, a ambiguousWrite) int {
 	check := a.checkCommand()
 
 	msg := fmt.Sprintf("task create: the %s request WAS SENT and may have landed — %s", leg, why)
-	if a.headline != "" {
-		msg = "task create: " + a.headline
-	}
 
 	// stderr, unconditionally. The stdout envelope below is the machine
 	// channel; this is the one a person reads, and a write that may have
@@ -218,6 +199,7 @@ func renderDuplicateResume(out *writer, id string) bool {
 	out.errf("  if a previous attempt of yours ended ambiguously (exit %d), this IS that row — not a fresh conflict, and nothing new needs filing.", exitAmbiguous)
 	out.errf("  resume it:            bp task get %s", id)
 	out.errf("  publish it in place:  %s", taskPublishCommand(id))
+	out.errf("  %s", taskPublishReviewNote)
 	out.errf("  only if it is genuinely a different task:  bp task create … --set 'distinct_from:=[\"%s\"]'", id)
 	return true
 }
@@ -228,6 +210,7 @@ func duplicateResumeDetails(id string) json.RawMessage {
 		"duplicate_of":    id,
 		"resume_command":  "bp task get " + id,
 		"publish_command": taskPublishCommand(id),
+		"publish_review":  taskPublishReviewNote,
 	})
 	return d
 }
@@ -252,7 +235,9 @@ func renderTaskCreateRefusal(out *writer, leg string, status int, body []byte) i
 
 	code, message := "refused", mutateErrorMessage(status, body)
 	var details json.RawMessage
+	var requestID, hint string
 	if env, ok := apierr.Parse(body); ok {
+		requestID, hint = env.RequestID, env.HintLine()
 		if env.Code != "" {
 			code = env.Code
 		}
@@ -264,11 +249,10 @@ func renderTaskCreateRefusal(out *writer, leg string, status int, body []byte) i
 	if id != "" {
 		details = duplicateResumeDetails(id)
 	}
-	hint := ""
 	if id != "" {
 		hint = "resume the existing row: bp task get " + id
 	}
-	renderErrorEnvelopeDetailed(out, code, leg+": "+message, "", hint, details)
+	renderErrorEnvelopeDetailed(out, code, leg+": "+message, requestID, hint, details)
 
 	if id != "" {
 		return exitConflict

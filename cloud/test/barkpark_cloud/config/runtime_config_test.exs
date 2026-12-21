@@ -1,10 +1,11 @@
 defmodule BarkparkCloud.Config.RuntimeConfigTest do
   @moduledoc """
   isu-w5 — pins that the PROD runtime config actually wires the
-  `:platform_admin_emails` allowlist from PLATFORM_ADMIN_EMAILS. Before this
-  wiring existed, a release-built prod control plane had a permanently-empty
-  allowlist (the config.exs default) and the daily fleet digest was a no-op
-  FOREVER, no matter what an operator set — so this test evaluates the real
+  `:platform_admin_user_ids` allowlist from PLATFORM_ADMIN_USER_IDS (and still
+  parses the legacy PLATFORM_ADMIN_EMAILS, which only feeds a boot warning).
+  Without the wiring a release-built prod control plane would have a
+  permanently-empty allowlist (the config.exs default), no matter what an
+  operator set — so this test evaluates the real
   `config/runtime.exs` prod block (via `Config.Reader`, exactly what a release
   boot does) rather than duplicating the parse logic.
 
@@ -17,6 +18,7 @@ defmodule BarkparkCloud.Config.RuntimeConfigTest do
   @touched ~w(
     DATABASE_URL REGISTRY_ENCRYPTION_KEY STRIPE_SECRET_KEY OAUTH_STATE_SECRET
     STRIPE_WEBHOOK_SECRET STRIPE_PRICE_SUPPORTER PLATFORM_ADMIN_EMAILS
+    PLATFORM_ADMIN_USER_IDS
   )
 
   setup do
@@ -40,10 +42,33 @@ defmodule BarkparkCloud.Config.RuntimeConfigTest do
     :ok
   end
 
-  defp read_prod_admin_emails do
+  defp read_prod(key) do
     "config/runtime.exs"
     |> Config.Reader.read!(env: :prod, target: :host)
-    |> get_in([:barkpark_cloud, :platform_admin_emails])
+    |> get_in([:barkpark_cloud, key])
+  end
+
+  defp read_prod_admin_emails, do: read_prod(:platform_admin_emails)
+
+  test "PLATFORM_ADMIN_USER_IDS is comma-split, trimmed, and blank-rejected" do
+    a = "11111111-1111-4111-8111-111111111111"
+    b = "22222222-2222-4222-8222-222222222222"
+    System.put_env("PLATFORM_ADMIN_USER_IDS", " #{a}, #{b} ,,")
+
+    assert read_prod(:platform_admin_user_ids) == [a, b]
+  end
+
+  test "an unset or blank PLATFORM_ADMIN_USER_IDS parses to []" do
+    System.delete_env("PLATFORM_ADMIN_USER_IDS")
+    assert read_prod(:platform_admin_user_ids) == []
+
+    System.put_env("PLATFORM_ADMIN_USER_IDS", " , ")
+    assert read_prod(:platform_admin_user_ids) == []
+  end
+
+  test "an invalid-only PLATFORM_ADMIN_USER_IDS stays a non-empty (armed) list" do
+    System.put_env("PLATFORM_ADMIN_USER_IDS", "not-a-uuid")
+    assert read_prod(:platform_admin_user_ids) == ["not-a-uuid"]
   end
 
   test "PLATFORM_ADMIN_EMAILS is comma-split, trimmed, and blank-rejected" do

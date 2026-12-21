@@ -49,7 +49,7 @@ defmodule BarkparkWeb.SharedTypedLeafAuthoringTest do
     raw = "typed-leaf-writer-#{suffix}"
 
     {:ok, _token} =
-      Auth.create_token(raw, "typed leaf writer", @dataset, ["read", "write"], ws.id)
+      Auth.create_token(raw, "typed leaf writer", @dataset, ["read", "write", "publish"], ws.id)
 
     %{
       conn: Plug.Test.init_test_session(conn, %{"api_token" => raw}),

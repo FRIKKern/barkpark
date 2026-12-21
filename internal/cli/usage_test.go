@@ -16,8 +16,8 @@ import (
 // TestCompletionNounsCoverAllDispatchedBuiltins, same parse, same direction:
 // every noun dispatched by the cli.go switch must appear in usageBuiltins. A
 // SUPERSET is legal (an entry may land before its dispatch case, exactly as a
-// completionNouns entry may), so scaffy's ensure-cli-noun stays green when it
-// plants the noun ahead of the hand-written handler. This test is what ended
+// completionNouns entry may), so a noun can be listed ahead of its
+// hand-written handler. This test is what ended
 // the 2026-07 drift where the prose line sat 27 nouns behind the switch.
 func TestUsageBuiltinsCoverAllDispatchedBuiltins(t *testing.T) {
 	src, err := os.ReadFile("cli.go")

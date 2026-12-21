@@ -16,7 +16,7 @@ defmodule BarkparkWeb.MutateBatchDeletePublishedTest do
 
   @dataset "production"
 
-  setup do
+  setup %{conn: conn} do
     suffix = System.unique_integer([:positive])
     {:ok, ws} = Tenancy.create_workspace(%{slug: "mbdp-ws-#{suffix}", name: "Batch delete"})
     {:ok, proj} = Tenancy.create_project(ws, %{slug: "default", name: "Default"})
@@ -43,10 +43,13 @@ defmodule BarkparkWeb.MutateBatchDeletePublishedTest do
       )
 
     raw = "mbdp-token-#{suffix}"
-    {:ok, token} = Auth.create_token(raw, "mbdp writer", @dataset, ["read", "write"])
+    {:ok, token} = Auth.create_token(raw, "mbdp writer", @dataset, ~w(read write publish))
     {:ok, _} = TenancyAuth.create_membership(ws.id, token.id)
 
-    {:ok, slug: ws.slug, raw: raw, scope: scope}
+    opts = [caller_context: Content.CallerContext.from_token(token)] ++ scope
+
+    {:ok,
+     conn: assign(conn, :seed_opts, opts), slug: ws.slug, raw: raw, scope: scope, token: token}
   end
 
   defp mutate(conn, slug, raw, mutations) do
@@ -63,7 +66,7 @@ defmodule BarkparkWeb.MutateBatchDeletePublishedTest do
   # row, the state the gyl import left its tags in.
   defp put_tag(id, attrs \\ %{}) do
     [
-      %{"createOrReplace" => Map.merge(%{"_type" => "tag", "_id" => id, "title" => id}, attrs)},
+      %{"create" => Map.merge(%{"_type" => "tag", "_id" => id, "title" => id}, attrs)},
       %{"publish" => %{"id" => id, "type" => "tag"}}
     ]
   end
@@ -72,7 +75,14 @@ defmodule BarkparkWeb.MutateBatchDeletePublishedTest do
 
   defp seed!(conn, slug, raw, tags) do
     tags
-    |> Enum.concat()
+    # 500 individual HTTP previews would exhaust the token's request budget.
+    # Review as the same publishing principal directly through Core.
+    |> Enum.flat_map(fn [%{"create" => attrs} = create, %{"publish" => op}] ->
+      opts = [review_create: attrs] ++ conn.assigns.seed_opts
+      {:ok, review} = Content.PublishApproval.review(op["id"], op["type"], @dataset, opts)
+      approval = %{"review" => review.review, "confirm" => true}
+      [create, %{"publish" => Map.put(op, "publishApproval", approval)}]
+    end)
     |> Enum.chunk_every(500)
     |> Enum.each(fn chunk ->
       resp = mutate(conn, slug, raw, chunk)
@@ -83,6 +93,55 @@ defmodule BarkparkWeb.MutateBatchDeletePublishedTest do
   defp gone?(id, scope) do
     Content.get_document(id, "tag", @dataset, scope) == {:error, :not_found} and
       Content.get_document("drafts." <> id, "tag", @dataset, scope) == {:error, :not_found}
+  end
+
+  test "50 published deletes share scope and webhook reads", %{conn: conn, slug: slug, raw: raw} do
+    ids = for n <- 1..50, do: "budget-#{n}"
+    seed!(conn, slug, raw, Enum.map(ids, &put_tag/1))
+
+    {resp, {_, counts}} =
+      Barkpark.QueryCounter.census(fn ->
+        mutate(conn, slug, raw, Enum.map(ids, &delete_tag/1))
+      end)
+
+    assert resp.status == 200
+    assert length(Jason.decode!(resp.resp_body)["results"]) == 50
+    tables = ~w(projects workspaces workspace_memberships webhooks)
+    reads = Map.take(counts, tables)
+    # Includes routing, the audit lock and quota check, and both audit and content webhooks.
+    assert %{
+             "projects" => projects,
+             "workspaces" => workspaces,
+             "workspace_memberships" => memberships,
+             "webhooks" => hooks
+           } = reads
+
+    assert projects in 1..3
+    assert workspaces in 1..4
+    assert memberships in 1..2
+    assert hooks in 1..2
+  end
+
+  test "a later batch checks the same token's current seat", %{
+    conn: conn,
+    slug: slug,
+    raw: raw,
+    scope: scope,
+    token: token
+  } do
+    seed!(conn, slug, raw, [put_tag("first"), put_tag("second")])
+    assert mutate(conn, slug, raw, [delete_tag("first")]).status == 200
+
+    assert {:ok, _} =
+             Tenancy.Members.update_role(
+               scope[:workspace_id],
+               %{type: :api_token, id: token.id},
+               "contributor"
+             )
+
+    resp = mutate(conn, slug, raw, [delete_tag("second")])
+    assert json_response(resp, 403)["error"]["reason"] == "publish_not_permitted"
+    assert {:ok, _} = Content.get_document("second", "tag", @dataset, scope)
   end
 
   test "the gyl repro: a batch of two published tag deletes succeeds", %{
@@ -102,6 +161,8 @@ defmodule BarkparkWeb.MutateBatchDeletePublishedTest do
     assert gone?("refactor", scope)
   end
 
+  # 1,500 API mutations: ~8 s alone, 10.5-12.8 s serial in CI, killed at 60 s beside 7 async modules (gh-36528)
+  @tag timeout: 120_000
   test "a batch of 500 published tag deletes succeeds, references inside the batch included", %{
     conn: conn,
     slug: slug,

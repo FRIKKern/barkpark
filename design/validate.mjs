@@ -368,34 +368,23 @@ for (const f of ["chrome", "mono", "reading"]) {
 const type = tokens.type || {};
 // Every chrome step carries size + lineHeight + WEIGHT. The weight is required
 // (not optional like type.reading's per-step override): the chrome ladder is a
-// UI voice ladder, and a step whose size is emitted while its weight is not is
-// exactly the hole that let web/components/styleguide.tsx hand-keep a parallel
-// 700/700/600/400/400/400 column beside this file (au-r4-web-type-ladder).
+// UI voice ladder, and a step whose size is emitted while its weight is not lets a
+// consumer hand-keep a parallel weight column.
 const CHROME_WEIGHT_RANGE = (tokens.font && tokens.font.chrome && tokens.font.chrome.weightRange) || [100, 900];
-// CHROME_ORDER is DERIVED from tokens.type.chrome, ASCENDING BY SIZE — it used to be
+// CHROME_ORDER is DERIVED from tokens.type.chrome, ASCENDING BY SIZE, never a
+// hand copy: a gate that walks a hand copy of the object it validates can only
+// fail one way, and a rung added to tokens.json alone would never be validated.
+// The CROSS-FILE LADDER CENSUS at the bottom of this file explains why this
+// derivation is not shared with emit.mjs typeLadderFrom.
 //
-//     const CHROME_ORDER = ["3xs","2xs","xs","sm","base","lg","xl","2xl"];
+// DIRECTION. emit.mjs derives the same ladder DESCENDING (display order); this
+// file needs ASCENDING, because the monotonic-weight chain below reads "as the
+// ladder gets LARGER it must not get LIGHTER".
 //
-// a hand copy of the very object the two loops below validate. A gate that walks a
-// hand copy and looks each of ITS OWN entries up in the source can only fail in one
-// direction: a rung added to tokens.json and not to the literal was NEVER VALIDATED —
-// no {size,lineHeight}, no weight, no place in the monotonicity chain — and this file
-// still exited 0 without ever naming it. PR #18275 fixed the SAME shape one file over
-// (emit.mjs TYPE_STEPS, now typeLadderFrom) and did not reach here; this is that fix's
-// other half, and adjudication (1) in the CROSS-FILE LADDER CENSUS at the bottom of
-// this file explains why the two derivations are deliberately not shared.
-//
-// DIRECTION. emit.mjs derives the same ladder DESCENDING (display order, largest →
-// smallest); this file needs ASCENDING, because the monotonic-weight chain below reads
-// "as the ladder gets LARGER it must not get LIGHTER". Same fact, opposite traversal —
-// so neither list can be pasted into the other and no third copy is created either.
-//
-// AND IT REFUSES RATHER THAN GOING BLIND. A derivation that hands back [] would leave
-// both loops iterating nothing and this whole section would pass vacuously — the exact
-// defect being removed, re-entered through the fix. Every way of seeing nothing (a
-// missing family, a non-object family, zero rungs, or two rungs of the same size, which
-// does not name ONE order) records a REFUSING TO MEASURE error, so the exit is non-zero
-// and the reason is named.
+// It REFUSES RATHER THAN GOING BLIND: [] would leave both loops iterating nothing
+// and the section would pass vacuously. A missing family, a non-object family,
+// zero rungs, or two rungs of one size (which names no order) each record a
+// REFUSING TO MEASURE error, so the exit is non-zero and the reason is named.
 const LADDER_REFUSE = "REFUSING TO MEASURE";
 function chromeLadderAscending(block) {
   if (!block || typeof block !== "object")
@@ -667,12 +656,10 @@ ok(life.done && life.done.color && life.done.color.dark === "#2dd4bf",
 
 
 // --- CROSS-FILE LADDER CENSUS ----------------------------------------------
-// WHY THIS EXISTS. design/emit.mjs and this file each carry hand-kept lists of
-// the same token vocabularies. PR #18275 derived ONE of them (emit.mjs
-// TYPE_STEPS) and the derivation above closed its partner here — but that fixed
-// two entries of a list nobody had enumerated. An enumeration is a snapshot; a
-// predicate is a rule, so what follows DISCOVERS the pairs instead of listing
-// them, and every pair it finds must carry a written verdict below.
+// design/emit.mjs and this file each carry hand-kept lists of the same token
+// vocabularies. An enumeration of those pairs is a snapshot and a predicate is a
+// rule, so what follows DISCOVERS the pairs instead of listing them, and every
+// pair it finds must carry a written verdict below.
 //
 // SHAPE-KEYED, NOT NAME-KEYED. A guard that compares LIKE-NAMED constants across
 // the two files finds SECTION_KEYS/SECTION_KEYS, RULE_KEYS/RULE_KEYS and
@@ -866,13 +853,10 @@ const LADDER_VERDICTS = {
   "EXPECTED_ROLE <-> LIFE_ORDER": { relation: "same-set", why: "one fact (the lifecycle state set) in two shapes; LIFE_ORDER additionally carries an emission ORDER this file does not hold, so only membership is pinned" },
 };
 // NOTE ON THE PAIR THAT IS NOT HERE. emit.mjs TYPE_STEPS <-> this file's
-// CHROME_ORDER was the sixth pair and the one that cost a row to find: same set,
-// REVERSED, different name. It is absent from this table because it no longer
-// exists — both sides are now derived from tokens.type.chrome (emit.mjs
-// typeLadderFrom, descending; chromeLadderAscending above, ascending), so there is
-// no second copy left to hold in step. Adjudication (1): ONE FACT KEPT TWICE,
-// DERIVED. The two derivations are NOT shared on purpose — see the note at the
-// foot of this file.
+// CHROME_ORDER is absent because both sides are derived from tokens.type.chrome
+// (emit.mjs typeLadderFrom, descending; chromeLadderAscending above, ascending),
+// so there is no second copy to hold in step. Adjudication (1): ONE FACT KEPT
+// TWICE, DERIVED. Why the two derivations are not shared: see the foot of this file.
 
 const setOf = (v) => new Set(v);
 function jaccard(a, b) {
@@ -918,26 +902,15 @@ for (const key of Object.keys(LADDER_VERDICTS)) {
     `cross-file ladder census: LADDER_VERDICTS still carries a verdict for "${key}" but the census no longer finds that pair — ` +
     `one of the two lists was renamed, restructured or derived away. Delete the entry (and say so where the derivation landed) or restore the pair.`);
 }
-// SECOND WITNESS on the pairing itself, not just on the parse. Read what it can
-// and cannot do before trusting it:
+// SECOND WITNESS on the pairing itself. It cannot fire alone: the stale-verdict
+// loop above asserts every LADDER_VERDICTS key is still in `seen`, so those
+// by-name reds fire first. This arm turns a BULK collapse (a pairing that
+// stopped pairing loses every pair at once) into one sentence with the count.
 //
-//   IT CANNOT FIRE ALONE. The stale-verdict loop immediately above asserts that
-//   EVERY key in LADDER_VERDICTS is still in `seen`, so `seen.size` cannot fall
-//   below the size of that table without those by-name reds firing first. The
-//   by-name arm is the primary instrument; this one only converts a BULK collapse
-//   — a pairing that stopped pairing, which loses every pair at once — from a
-//   scatter of identical "pair is gone" lines into one sentence that names the
-//   count and says what it means.
-//
-//   THE FLOOR IS DELIBERATELY BELOW TODAY'S COUNT, not near it. The census finds
-//   ELEVEN pairs on this tree (the run prints the number; do not take it from this
-//   comment — the comment is the thing that rots). A pair LEGITIMATELY retired by
-//   deriving both halves from one source is a good change and must not red here:
-//   TYPE_STEPS/CHROME_ORDER was exactly that and it is why there are eleven rather
-//   than twelve. Six is a little over half of eleven — it absorbs five such
-//   retirements and still reds on a collapse. A floor set AT the current count
-//   would be a coverage ratchet wearing a control's clothes, and it would red the
-//   next time someone does the right thing.
+// The floor is deliberately well BELOW today's count (the run prints the number).
+// Retiring a pair by deriving both halves from one source is a good change and
+// must not red here; a floor at the current count would red the next time
+// someone does that.
 const LADDER_PAIR_FLOOR = 6;
 ok(seen.size >= LADDER_PAIR_FLOOR,
   `${LADDER_REFUSE} — the cross-file ladder census discovered only ${seen.size} pair(s) between design/validate.mjs and design/emit.mjs, ` +
@@ -945,33 +918,21 @@ ok(seen.size >= LADDER_PAIR_FLOOR,
   `pairing has gone blind, and its silence is not evidence that the two files agree`);
 
 // WHY THE TWO LADDER DERIVATIONS ARE NOT SHARED (adjudication (1), the cost side).
-// There are now three implementations of "sort tokens.type.<family> by size and
-// refuse rather than go blind": typeLadderFrom in design/emit.mjs, ladderFrom in
+// Three implementations "sort tokens.type.<family> by size and refuse rather than
+// go blind": typeLadderFrom in design/emit.mjs, ladderFrom in
 // web/__tests__/type-ladder-emitted.test.ts, and chromeLadderAscending above.
-// Sharing one would mean importing it, and the importer cannot be this file: the
-// header contract is "dependency-free (Node built-ins only) ... W1.2 emitters
-// trust it", and design/emit.mjs CALLS typeLadderFrom at module scope, so a
-// malformed tokens.json would throw INSIDE the import and this validator would
-// die with a stack trace instead of printing the numbered problem report that is
-// its entire job — the one input it exists to grade is the one input that would
-// break it. The web test is across a tree boundary with its own path-escape
-// declaration. So the duplication here is DELIBERATE and its cost is stated: if
-// the refusal contract changes, it changes in three places, and the census above
-// holds the LISTS in step.
+// This file cannot import emit.mjs: the header contract is dependency-free, and
+// emit.mjs CALLS typeLadderFrom at module scope, so a malformed tokens.json would
+// throw inside the import and this validator would die with a stack trace instead
+// of printing its numbered problem report. The web test is across a tree boundary
+// with its own path-escape declaration. This file also returns { err } where
+// emit.mjs throws.
 //
-// AND THE SENTENCE THAT USED TO END HERE — "while nothing holds the three SORTS
-// in step" — IS NO LONGER TRUE, which is why it is quoted rather than deleted.
-// design/ladder-refusal-conformance.test.mjs now drives all three against ONE
-// fixture of malformed families (design/ladder-refusal-fixture.json) and names
-// the implementation that diverged. It pins the REFUSAL DECISION only — which
-// inputs must be refused — and deliberately not the direction or the transport,
-// because those legitimately differ: this file returns { err } into a numbered
-// problem report where emit.mjs throws, and folding the three into one module
-// would force this file to adopt throw semantics or wrap every call, which is
-// the SECOND ground (beyond the module-scope import above) on which sharing was
-// refused. chromeLadderAscending is driven through the real CLI on a throwaway
-// copy of design/, so that conformance table costs this file no dependency at
-// all. See task-833f347eaa78a2a5.
+// design/ladder-refusal-conformance.test.mjs drives all three against ONE fixture
+// of malformed families (design/ladder-refusal-fixture.json) and names the one
+// that diverged. It pins the REFUSAL DECISION only, not direction or transport.
+// chromeLadderAscending is driven through the real CLI on a throwaway copy of
+// design/, so that table costs this file no dependency.
 
 // --- report ----------------------------------------------------------------
 if (errors.length) {

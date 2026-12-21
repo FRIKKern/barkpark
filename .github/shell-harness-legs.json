@@ -706,7 +706,7 @@
       },
       {
         "name": "cp-ops: choice list == scripts/cp-ops.sh arms (both ways) and every arm's ssh argv matches its golden",
-        "run": "bash -n scripts/cp-ops.sh\nbash scripts/cp-ops.test.sh\n",
+        "run": "bash -n scripts/cp-ops.sh\nbash -n scripts/cp-ops-operator-inventory.remote.sh\nbash scripts/cp-ops.test.sh\n",
         "env": {}
       },
       {
@@ -820,6 +820,26 @@
       {
         "name": "every workflow run: body parses as shell, and no piped script exits mid-write",
         "run": "bash scripts/workflow-run-shell-check.sh",
+        "env": {}
+      },
+      {
+        "name": "epic-cycle concurrency benchmark contract (40 tests, hermetic)",
+        "run": "python3 .codex/skills/epic-cycle/tests/test_run_concurrency_benchmark.py -v",
+        "env": {}
+      },
+      {
+        "name": "epic-cycle phase validator contract (53 tests, hermetic)",
+        "run": "python3 .codex/skills/epic-cycle/tests/test_validate_epic_cycle.py -v",
+        "env": {}
+      },
+      {
+        "name": "legendary-cycle validator contract (45 tests, hermetic)",
+        "run": "python3 .codex/skills/legendary-cycle/tests/test_validate_legendary_cycle.py -v",
+        "env": {}
+      },
+      {
+        "name": "CycleFleet B1 exporter keeps its live scope fence (6 tests, stub bp)",
+        "run": "python3 scripts/cycle/test_b1_scope_fence.py -v",
         "env": {}
       }
     ]
@@ -1242,6 +1262,16 @@
         "name": "Green-arm cause attribution",
         "run": "bash scripts/compose-smoke.test.sh",
         "env": {}
+      },
+      {
+        "name": "Syntax-check the clean-profile schema harness",
+        "run": "bash -n scripts/clean-profile-schemas.test.sh",
+        "env": {}
+      },
+      {
+        "name": "Clean profile schema check over fake schema lists",
+        "run": "bash scripts/clean-profile-schemas.test.sh",
+        "env": {}
       }
     ]
   },
@@ -1336,7 +1366,7 @@
       },
       {
         "name": "harness + dispatcher syntax check",
-        "run": "bash -n scripts/shell-harnesses-dispatch.test.sh\nbash -n scripts/shell-harness-dispatch.sh\n",
+        "run": "bash -n scripts/shell-harnesses-dispatch.test.sh\nbash -n scripts/shell-harness-dispatch.sh\nbash -n scripts/pr-preflight.sh\nbash -n scripts/pr-preflight.test.sh\nbash -n scripts/lib/harness.sh\nbash -n scripts/lib/harness.test.sh\n",
         "env": {}
       },
       {
@@ -1352,6 +1382,21 @@
       {
         "name": "check-run name census: the workflow publishes exactly the baselined set",
         "run": "# THE COLLAPSE'S ONLY REAL SAFETY NET. 53 sibling jobs became one\n# matrix job; a matrix job without an explicit `name:` renders\n# `<job> (<leg>)` and would have renamed 53 check runs at once,\n# breaking every pin and watcher that names one. This arm enumerates\n# what the workflow publishes TODAY and diffs it against the committed\n# baseline taken from the pre-collapse tree. Offline: no second ref, no\n# network, so it runs on this shallow checkout.\nbash scripts/shell-harness-name-census.sh --compare-file .github/shell-harness-check-runs.txt\n",
+        "env": {}
+      },
+      {
+        "name": "batched shape: every leg in exactly one batch, the matrix shapes, and the batch runner names every red leg",
+        "run": "# THE BATCHED SHAPE'S SAFETY NET (PENDING-shell-harness-batched). Main runs\n# the legs in the static batches of .github/shell-harness-batches.json; a leg\n# missing there would never run on main. This arm proves every leg is in\n# exactly one batch, that the file equals a regeneration, and that dropped,\n# doubled, unknown and moved legs each red by name.\nbash scripts/shell-harness-batches.test.sh\n",
+        "env": {}
+      },
+      {
+        "name": "pr-preflight: the local fast-gate runner's hermetic selftest",
+        "run": "bash scripts/pr-preflight.test.sh",
+        "env": {}
+      },
+      {
+        "name": "scripts/lib/harness.sh unit test (the shared ok/bad/tmpdir/finish contract)",
+        "run": "bash scripts/lib/harness.test.sh",
         "env": {}
       }
     ]
@@ -1381,6 +1426,11 @@
       {
         "name": "the GATE itself, over the real api/test tree",
         "run": "bash scripts/refute-on-absence-capture-log-check.sh",
+        "env": {}
+      },
+      {
+        "name": "seat-stamp-dump-restore-drop-guard.test.sh (stand-in pg tools, no database)",
+        "run": "bash scripts/seat-stamp-dump-restore-drop-guard.test.sh",
         "env": {}
       }
     ]
@@ -1749,7 +1799,7 @@
         "env": {}
       }
     ]
-    },
+  },
   {
     "slug": "echo-json-parse",
     "name": "echo-into-jq corruption + the session-skill recipe guard",

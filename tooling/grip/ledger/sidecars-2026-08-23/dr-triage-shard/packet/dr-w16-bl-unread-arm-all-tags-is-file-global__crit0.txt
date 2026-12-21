@@ -1,1 +1,0 @@
-The UNREAD arm resolves tags PER PAIRED STRUCT rather than file-globally

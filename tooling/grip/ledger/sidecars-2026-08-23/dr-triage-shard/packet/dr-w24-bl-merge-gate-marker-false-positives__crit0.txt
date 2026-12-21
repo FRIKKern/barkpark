@@ -1,1 +1,0 @@
-The false positive is reproduced from a criterion whose wording only MENTIONS merge-gating, and the rejection payload is pasted.

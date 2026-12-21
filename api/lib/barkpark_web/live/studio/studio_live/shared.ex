@@ -529,7 +529,11 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
         |> assign(save_status: "Read-only")
 
       true ->
-        RefusedSave.write(socket, params, trigger, &autosave_write(&1, &2, &3, origin))
+        # Every save path of this socket tells the page's text history what
+        # it wrote, not only a field's own post (task-74fe5f8efdeb850f).
+        socket
+        |> RefusedSave.write(params, trigger, &autosave_write(&1, &2, &3, origin))
+        |> RemoteValues.wrote(socket, params)
     end
   end
 
@@ -635,7 +639,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
              schema,
              Map.drop(posted, untouched),
              socket.assigns.dataset,
-             RemoteValues.write_opts(socket) ++ hook_opts(socket)
+             RemoteValues.write_opts(socket) ++ hook_opts(socket) ++ NewDoc.write_opts(socket)
            ) do
         {:ok, saved_doc, errs} ->
           ensure_sanity_image_assets(socket, schema, saved_doc)
@@ -820,11 +824,11 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
     desk_field_locks(opts, socket)
   end
 
-  defp desk_field_locks(opts, %{assigns: %{desk_base: base}} = socket) when is_binary(base) do
+  # Both Studio editors are client writes under ruling #35. The writer
+  # checks the merged document against storage, including nested fields.
+  defp desk_field_locks(opts, socket) do
     if Caps.admin?(socket), do: opts, else: Keyword.put(opts, :desk_field_locks, true)
   end
-
-  defp desk_field_locks(opts, _socket), do: opts
 
   @doc """
   Opts for `Content.disconnect_references/3` from a Studio socket (r4a Q8,
@@ -1057,6 +1061,16 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
              )
            )}
 
+        {:error, :publish_review_stale} ->
+          socket
+          |> put_flash(
+            :error,
+            gettext(
+              "The draft or published version changed. Review changes again before publishing."
+            )
+          )
+          |> BarkparkWeb.Studio.PublishReview.ask("publish", type, [doc.doc_id])
+
         # 1. TOCTOU. `Content.get_document` found no draft
         # (`lifecycle.ex:96-97`) — another tab discarded it, or published it out
         # from under this one.
@@ -1224,8 +1238,16 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
         Enum.reduce(ids_to_run, %BulkTally{}, fn id, tally ->
           result =
             case kind do
-              :publish -> Content.publish_document(id, type, dataset, opts)
-              :unpublish -> Content.unpublish_document(id, type, dataset, opts)
+              :publish ->
+                Content.publish_document(
+                  id,
+                  type,
+                  dataset,
+                  BarkparkWeb.Studio.PublishReview.opts(socket, id, opts)
+                )
+
+              :unpublish ->
+                Content.unpublish_document(id, type, dataset, opts)
             end
 
           BulkTally.add(tally, result)
@@ -2591,7 +2613,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
       Caps.write_capable?(assigns, caps) and
         not sheet_grant_target_denied?(assigns, fresh_sheet_grants(assigns))
 
-    {write?, desk? and not caps.admin}
+    {write?, not caps.admin}
   end
 
   @doc """

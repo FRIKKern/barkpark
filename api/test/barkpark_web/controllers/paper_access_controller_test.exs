@@ -126,7 +126,7 @@ defmodule BarkparkWeb.PaperAccessControllerTest do
       conn: conn,
       slug: slug
     } do
-      {token, raw} = make_token!("writer", ["read", "write"])
+      {token, raw} = make_token!("writer", ~w(read write publish))
 
       # DRIVE THE READER: mounting writes the view row, the accepted op writes
       # the edit row.
@@ -161,7 +161,7 @@ defmodule BarkparkWeb.PaperAccessControllerTest do
     end
 
     test "rows come back newest first", %{conn: conn, slug: slug} do
-      {_token, raw} = make_token!("ordered", ["read", "write"])
+      {_token, raw} = make_token!("ordered", ~w(read write publish))
       {:ok, view, _html} = live(session_token(conn, raw), "/papers/#{slug}")
 
       # view, then edit, then edit — a known order to assert the inverse of.
@@ -212,7 +212,7 @@ defmodule BarkparkWeb.PaperAccessControllerTest do
     end
 
     test "?limit= and ?dataset= narrow the listing", %{conn: conn, slug: slug} do
-      {_token, raw} = make_token!("narrow", ["read", "write"])
+      {_token, raw} = make_token!("narrow", ~w(read write publish))
       {:ok, view, _html} = live(session_token(conn, raw), "/papers/#{slug}")
 
       for text <- ["a", "b", "c"] do

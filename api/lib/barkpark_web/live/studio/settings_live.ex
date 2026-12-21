@@ -130,6 +130,9 @@ defmodule BarkparkWeb.Studio.SettingsLive do
       masked: true,
       loaded?: false,
       error: nil,
+      # The plugin whose Delete was asked for and waits on its confirm; nil
+      # while nothing is pending (see `ask_delete`).
+      confirm_delete: nil,
       placement_labels: placement_labels(),
       # Workspace theme picker (ts-w4e). `current_workspace` + `bp_theme` are
       # resolved by LiveScope + StudioChrome (nil on an unseeded tenancy).
@@ -155,7 +158,7 @@ defmodule BarkparkWeb.Studio.SettingsLive do
 
   @impl true
   def handle_event("update_name", %{"plugin_name" => name}, socket) do
-    {:noreply, assign(socket, plugin_name: name)}
+    {:noreply, assign(socket, plugin_name: name, confirm_delete: nil)}
   end
 
   # `load` is a READ of the installation-global credential store, so it carries
@@ -169,6 +172,7 @@ defmodule BarkparkWeb.Studio.SettingsLive do
   # the named plugin has a row.
   def handle_event("load", %{"plugin_name" => name}, socket) do
     guard_installation_admin(socket, fn ->
+      socket = assign(socket, confirm_delete: nil)
       fields = fields_for(name)
 
       if fields == [] do
@@ -203,11 +207,32 @@ defmodule BarkparkWeb.Studio.SettingsLive do
     end)
   end
 
-  def handle_event("delete", %{"plugin_name" => name}, socket) do
+  # Delete takes two clicks: the first only asks, the second acts. The second
+  # is held to the plugin the first one named, so a lone `delete` event (or one
+  # for another plugin) deletes nothing. Both clicks carry the same guard.
+  def handle_event("ask_delete", %{"plugin_name" => name}, socket) when is_binary(name) do
     guard_installation_admin(socket, fn ->
-      do_delete(socket, name)
+      {:noreply, assign(socket, confirm_delete: name)}
     end)
   end
+
+  def handle_event("ask_cancel", _params, socket),
+    do: {:noreply, assign(socket, confirm_delete: nil)}
+
+  # `is_binary`: a forged `plugin_name: null` must not match the `nil` held
+  # while nothing is pending.
+  def handle_event(
+        "delete",
+        %{"plugin_name" => name},
+        %{assigns: %{confirm_delete: name}} = socket
+      )
+      when is_binary(name) do
+    guard_installation_admin(socket, fn ->
+      do_delete(assign(socket, confirm_delete: nil), name)
+    end)
+  end
+
+  def handle_event("delete", _params, socket), do: {:noreply, socket}
 
   # Workspace theme picker (ts-w4e). Persists `settings["theme"]` on the current
   # workspace and re-assigns `:bp_theme` so the hidden `#bp-theme-mirror` element
@@ -792,6 +817,7 @@ defmodule BarkparkWeb.Studio.SettingsLive do
                 placeholder={gettext("e.g. onixedit, bokbasen")}
                 autocomplete="off"
                 required
+                style="min-width: 0;"
               />
               <button type="submit" class="btn btn-primary">{gettext("Load")}</button>
             </div>
@@ -805,7 +831,7 @@ defmodule BarkparkWeb.Studio.SettingsLive do
         <% end %>
 
         <%= if @error do %>
-          <p role="alert" style="color: var(--destructive); margin-top: 12px;">{@error}</p>
+          <p role="alert" style="color: var(--destructive); margin-top: 12px; overflow-wrap: anywhere;">{@error}</p>
         <% end %>
 
         <p style="margin-top: 16px; color: var(--fg-muted); font-size: 13px;">
@@ -1039,7 +1065,7 @@ defmodule BarkparkWeb.Studio.SettingsLive do
       <input type="hidden" name="plugin_name" value={@plugin_name} />
       <.bp_textarea id="settings_json" name="settings_json" rows={14} value={@settings_json} mono />
 
-      <div style="display: flex; gap: 8px; margin-top: 12px;">
+      <div style="display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px;">
         <button
           type="submit"
           class="btn btn-primary"
@@ -1057,17 +1083,12 @@ defmodule BarkparkWeb.Studio.SettingsLive do
         >
           {gettext("Reveal")}
         </button>
-        <button
-          type="button"
-          class="btn btn-destructive"
-          phx-click="delete"
-          phx-value-plugin_name={@plugin_name}
-          phx-disable-with={gettext("Deleting...")}
-          data-confirm={gettext("Delete settings for this plugin?")}
-          disabled={not @loaded?}
-        >
-          {gettext("Delete")}
-        </button>
+        <.delete_confirm
+          plugin_name={@plugin_name}
+          confirm_delete={@confirm_delete}
+          loaded?={@loaded?}
+          question={gettext("Delete settings for this plugin?")}
+        />
       </div>
     </form>
     """
@@ -1078,7 +1099,7 @@ defmodule BarkparkWeb.Studio.SettingsLive do
     <form phx-submit="save" data-preset={@plugin_name}>
       <input type="hidden" name="plugin_name" value={@plugin_name} />
 
-      <fieldset style="border: 1px solid var(--border-muted); border-radius: var(--radius); padding: 16px 20px; margin-bottom: 12px;">
+      <fieldset style="min-width: 0; border: 1px solid var(--border-muted); border-radius: var(--radius); padding: 16px 20px; margin-bottom: 12px;">
         <legend style="padding: 0 8px; font-size: 13px; font-weight: 600; color: var(--fg);">{gettext("%{plugin} settings", plugin: @plugin_name)}</legend>
 
         <%= for field <- @settings_fields do %>
@@ -1086,21 +1107,63 @@ defmodule BarkparkWeb.Studio.SettingsLive do
         <% end %>
       </fieldset>
 
-      <div style="display: flex; gap: 8px; margin-top: 12px;">
+      <div style="display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px;">
         <button type="submit" class="btn btn-primary" phx-disable-with={gettext("Saving...")}>{gettext("Save")}</button>
-        <button
-          type="button"
-          class="btn btn-destructive"
-          phx-click="delete"
-          phx-value-plugin_name={@plugin_name}
-          phx-disable-with={gettext("Deleting...")}
-          data-confirm={gettext("Delete settings for %{plugin}?", plugin: @plugin_name)}
-          disabled={not @loaded?}
-        >
-          {gettext("Delete")}
-        </button>
+        <.delete_confirm
+          plugin_name={@plugin_name}
+          confirm_delete={@confirm_delete}
+          loaded?={@loaded?}
+          question={gettext("Delete settings for %{plugin}?", plugin: @plugin_name)}
+        />
       </div>
     </form>
+    """
+  end
+
+  attr :plugin_name, :string, required: true
+  attr :confirm_delete, :any, required: true
+  attr :loaded?, :boolean, required: true
+  attr :question, :string, required: true
+
+  # Delete, then its confirm in place of the button (the webhooks page's
+  # pattern). Only "Yes, delete" sends `delete`; Cancel and Escape drop the ask.
+  defp delete_confirm(assigns) do
+    ~H"""
+    <button
+      :if={@confirm_delete != @plugin_name or @plugin_name == ""}
+      type="button"
+      class="btn btn-destructive"
+      phx-click="ask_delete"
+      phx-value-plugin_name={@plugin_name}
+      disabled={not @loaded?}
+    >
+      {gettext("Delete")}
+    </button>
+    <span
+      :if={@confirm_delete == @plugin_name and @plugin_name != ""}
+      role="group"
+      aria-label={gettext("Delete")}
+      class={BarkparkWeb.Components.TouchConfirm.class()}
+      data-test-id="settings-confirm-delete"
+      phx-window-keydown="ask_cancel"
+      phx-key="Escape"
+      style="display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px;"
+    >
+      <BarkparkWeb.Components.TouchConfirm.style />
+      <span class="text-sm">{@question}</span>
+      <button
+        type="button"
+        class="btn btn-destructive"
+        phx-click="delete"
+        phx-value-plugin_name={@plugin_name}
+        phx-disable-with={gettext("Deleting...")}
+      >
+        {gettext("Yes, delete")}
+      </button>
+      <button type="button" class="btn" phx-click="ask_cancel">
+        {gettext("Cancel")}
+      </button>
+    </span>
     """
   end
 
@@ -1114,7 +1177,7 @@ defmodule BarkparkWeb.Studio.SettingsLive do
 
     ~H"""
     <.bp_field_row label={@field.label} for={@key} required={!!@field[:required]}>
-      <div style="display: flex; gap: 8px; align-items: center;">
+      <div style="display: flex; gap: 8px; align-items: center; min-width: 0;">
         {render_input(assigns)}
         <%= if @field[:masked] do %>
           <button
@@ -1166,6 +1229,7 @@ defmodule BarkparkWeb.Studio.SettingsLive do
       placeholder={@field[:placeholder]}
       autocomplete="off"
       required={!!@field[:required]}
+      style="min-width: 0;"
     />
     """
   end
@@ -1180,6 +1244,7 @@ defmodule BarkparkWeb.Studio.SettingsLive do
       placeholder={@field[:placeholder]}
       autocomplete="off"
       required={!!@field[:required]}
+      style="min-width: 0;"
     />
     """
   end
@@ -1196,6 +1261,7 @@ defmodule BarkparkWeb.Studio.SettingsLive do
       placeholder={@field[:placeholder]}
       autocomplete="off"
       required={!!@field[:required]}
+      style="min-width: 0;"
     />
     """
   end

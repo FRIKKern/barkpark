@@ -1,11 +1,19 @@
 import Config
 
-# Configure your database
+# Configure your database. BARKPARK_DEV_DATABASE names another dev database
+# (`bp setup --target local --db-name <n>` sets it). It is read here as well as
+# in runtime.exs because `mix ecto.drop` and `mix ecto.create` may run without
+# loading runtime config, and a drop that misses the override would hit
+# barkpark_dev.
 config :barkpark, Barkpark.Repo,
   username: "postgres",
   password: "postgres",
   hostname: "localhost",
-  database: "barkpark_dev",
+  database:
+    (case System.get_env("BARKPARK_DEV_DATABASE") do
+       name when name in [nil, ""] -> "barkpark_dev"
+       name -> name
+     end),
   stacktrace: true,
   show_sensitive_data_on_connection_error: true,
   pool_size: 10
@@ -118,3 +126,9 @@ config :barkpark, :authoring_wall, true
 # `{label}.media.<endpoint url host>` at runtime, and BARKPARK_SANDBOX_HOST
 # overrides it in any env.
 config :barkpark, :sandbox_host, "{label}.media.localhost"
+
+# Barkifact's opaque-origin fallback (`Barkpark.Plugins.Barkifact.Frame`):
+# with no sandbox host, serve a page's frame from Studio's own host in an
+# opaque origin. A development aid only; unset elsewhere, so an instance
+# without a sandbox host answers 503 instead of serving pages on Studio.
+config :barkpark, :barkifact_opaque_fallback, true

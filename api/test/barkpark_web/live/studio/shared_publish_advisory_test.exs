@@ -88,7 +88,7 @@ defmodule BarkparkWeb.Studio.SharedPublishAdvisoryTest do
     {:ok, view, _html} = live(admin_conn(conn), scoped_studio("/d/#{@dataset}/studio/task"))
 
     _ = render_click(view, "toggle-doc-checkbox", %{"id" => "adv-task"})
-    html = render_click(view, "bulk-publish", %{})
+    html = BarkparkWeb.PublishReviewTestHelpers.bulk(view)
 
     # The doc published (legal count — the norm is advisory, never blocking).
     assert {:ok, %{status: "published"}} = Content.get_document("adv-task", "task", @dataset)

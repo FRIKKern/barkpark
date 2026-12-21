@@ -213,7 +213,7 @@ defmodule BarkparkWeb.ReadConnectionFaultGraphDoorsTest do
       arm!(:graph_orphans)
 
       # This change covers the five QueryController read doors and NOTHING
-      # else. `graph_orphans` in TasksController is deliberately still
+      # else. `graph_orphans` in GraphController is deliberately still
       # unwrapped, and its seam is a different module's — a rig that reds
       # everything would red this too.
       assert_raise DBConnection.ConnectionError, fn ->

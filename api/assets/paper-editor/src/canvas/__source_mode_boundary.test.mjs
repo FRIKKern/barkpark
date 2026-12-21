@@ -212,6 +212,7 @@ const expected = {
     "localEditsRebaseSafe|value|011|function|localEditsRebaseSafe|1",
     "mediaPicker|accessor|01|get mediaPicker:0|set mediaPicker:1",
     "mediaUploader|accessor|01|get mediaUploader:0|set mediaUploader:1",
+    "pendingInputScope|value|011|function|pendingInputScope|0",
     "rebaseSafe|value|011|function|rebaseSafe|2",
     "recoverySnapshot|value|011|function|recoverySnapshot|0",
     "redo|value|011|function|redo|0",
@@ -220,6 +221,7 @@ const expected = {
     "replaceCurrent|value|011|function|replaceCurrent|1",
     "resendPendingOps|value|011|function|resendPendingOps|0",
     "resolveConflictWithServerBlocks|value|011|function|resolveConflictWithServerBlocks|1",
+    "resolveConflictWithServerBlocksV2|value|011|function|resolveConflictWithServerBlocksV2|2",
     "restoreResumeFocus|value|011|function|restoreResumeFocus|0",
     "run|value|011|function|run|1",
     "selectBlock|value|011|function|selectBlock|1",
@@ -239,7 +241,7 @@ const expected = {
   ],
   "static": [
     "BUILD_SHA|value|111|object|null",
-    "CONTRACT_VERSION|value|111|string|\"1.23.0\"",
+    "CONTRACT_VERSION|value|111|string|\"1.26.0\"",
     "EDITOR_VERSION|value|111|string|\"0.1.0-alpha.2\"",
     "_imageFiles|value|011|function|_imageFiles|1",
     "length|value|010|number|0",
@@ -249,7 +251,8 @@ const expected = {
   ],
   "observedAttributes": [
     "editable",
-    "format-bubble"
+    "format-bubble",
+    "slash-menu"
   ]
 };
 
@@ -284,7 +287,7 @@ assert.deepEqual(definitions[0], {
 const element = document.createElement("bp-paper-canvas");
 assert.equal(element.constructor, BpPaperCanvas);
 assert.equal(element.localName, "bp-paper-canvas");
-assert.equal(BpPaperCanvas.CONTRACT_VERSION, "1.23.0");
+assert.equal(BpPaperCanvas.CONTRACT_VERSION, "1.26.0");
 assert.equal(BpPaperCanvas.EDITOR_VERSION, "0.1.0-alpha.2");
 assert.equal(BpPaperCanvas.BUILD_SHA, null, "unbuilt source keeps BUILD_SHA null");
 

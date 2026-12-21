@@ -87,9 +87,13 @@ defmodule BarkparkWeb.Studio.Desk.TaskStatus do
 
         result =
           with :ok <- Barkpark.Content.LiveWriteGate.check(doc.doc_id, scope) do
-            if admin?,
-              do: change.(),
-              else: Internal.with_desk_field_locks(change)
+            # Keep the caller through the close cascade. A refused dependent
+            # must unwind the field-lock transaction before we report the error.
+            Internal.with_live_write_caller(caller, fn ->
+              if admin?,
+                do: change.(),
+                else: Internal.with_desk_field_locks(change)
+            end)
           end
 
         case result do

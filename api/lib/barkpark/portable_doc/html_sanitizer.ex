@@ -146,7 +146,10 @@ defmodule Barkpark.PortableDoc.HtmlSanitizer do
   # And off what it renders: the goldens' `expectedHtml`, which hold names
   # the source builds without a `class="…"` literal (`"bp-role-" <> role`).
   @goldens Path.wildcard(
-             Path.expand("../../../priv/portable_doc/goldens/*/*.golden.json", __DIR__)
+             Path.expand(
+               "../../../priv/{portable_doc,portable_doc_app_packs}/goldens/*/*.golden.json",
+               __DIR__
+             )
            )
   for path <- @goldens, do: @external_resource(path)
 

@@ -19,13 +19,16 @@ defmodule Barkpark.Content.Papers.SavedCheck do
   """
 
   alias Barkpark.Content.{Broadcast, Document}
+  alias Barkpark.Content.Papers.BpmlView
   alias Barkpark.Repo
   alias Barkpark.Tenancy
 
   @doc """
   A block-op batch's persist (`{:ok, receipt, effects}` or `{:error, _}`) of
   the row `doc`, run with the check before it commits. The check is handed
-  the saved row, or `doc` itself when the batch wrote nothing. The
+  the saved row, or `doc` itself when the batch wrote nothing. A batch
+  with `bpml_receipt:` builds its check here so it can compare the original
+  row and the saved row under the same visibility rules. The
   transaction owns the deferred broadcast queue
   (`Broadcast.with_deferred_queue/1`), so anything the persist queues is sent
   on commit and dropped on a refusal.
@@ -33,7 +36,13 @@ defmodule Barkpark.Content.Papers.SavedCheck do
   @spec batch(keyword(), Document.t(), (-> {:ok, term(), term()} | {:error, term()})) ::
           {:ok, term(), term()} | {:error, term()}
   def batch(opts, %Document{} = doc, persist) when is_function(persist, 0) do
-    case Keyword.get(opts, :before_commit) do
+    check =
+      case opts[:bpml_receipt] do
+        nil -> opts[:before_commit]
+        ref -> BpmlView.batch_check(ref, opts, doc)
+      end
+
+    case check do
       nil ->
         persist.()
 
@@ -53,6 +62,30 @@ defmodule Barkpark.Content.Papers.SavedCheck do
         |> case do
           {:ok, {receipt, effects}} -> {:ok, receipt, effects}
           {:error, _reason} = refused -> refused
+        end
+    end
+  end
+
+  @doc """
+  Attach the saved view before the idempotency store records a scoped HTTP
+  receipt. Keep the verified input with its result so only a retry with
+  the same proof can recover that view. Internal callers without the HTTP
+  view option keep their original receipt.
+  """
+  def scoped_receipt(opts, doc, receipt, effects) do
+    case Keyword.fetch(opts, :bpml_view) do
+      :error ->
+        {:ok, receipt}
+
+      {:ok, view} ->
+        ref = make_ref()
+        check = BpmlView.batch_check(ref, opts, doc)
+
+        with :ok <- run([before_commit: check], saved_row(effects, doc)) do
+          case BpmlView.checked_hash(ref) do
+            nil -> {:ok, receipt}
+            saved -> {:ok, Map.merge(receipt, %{bpml_read: view, bpml_view: saved})}
+          end
         end
     end
   end
@@ -112,6 +145,6 @@ defmodule Barkpark.Content.Papers.SavedCheck do
   end
 
   # A batch's effects carry the row it saved; a batch that wrote nothing has none.
-  defp saved_row({%Document{} = saved, _slug, _frame}, _doc), do: saved
+  defp saved_row({%Document{} = saved, _slug, _frame, _previous_rev}, _doc), do: saved
   defp saved_row(_effects, doc), do: doc
 end

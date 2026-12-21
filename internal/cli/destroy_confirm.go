@@ -90,6 +90,10 @@ type destroyTarget struct {
 	// by grant id does not carry — the show verb is the only read that can
 	// name the thing. lookupKey then holds ONE object, not an array.
 	lookupByRef bool
+	// lookupFlags are passed to the lookup command, each only when that
+	// command declares the flag, so an older server that lacks it still
+	// answers the plain read.
+	lookupFlags map[string]string
 }
 
 // destroyTargets is the registry. Keyed on manifest command ID so a server that
@@ -119,6 +123,10 @@ var destroyTargets = map[string]destroyTarget{
 		lookupKey:   "members",
 		lookupMatch: []string{"identity", "email", "principal_id", "id"},
 		previewCols: []string{"identity", "principal_type", "role"},
+		// The roster leaves revoked tokens out by default
+		// (task-f9d583b3c3ee530c), but removing a revoked token's seat is
+		// exactly the cleanup this preview should name.
+		lookupFlags: map[string]string{"include": "revoked"},
 	},
 	// Irreversible, the same class as token.revoke: an airdrop grant is a
 	// credential (a claimed link bound to an account), and the id is an opaque
@@ -355,6 +363,7 @@ func destroyPreview(g globals, ctx manifest.Context, m *manifest.Manifest, targe
 	if target.lookupByRef {
 		tail = []string{ref}
 	}
+	tail = append(tail, declaredLookupFlags(*lookup, target.lookupFlags)...)
 	status, body, err := execManifestCommand(lg, ctx, m, *lookup, tail)
 	if err != nil {
 		return head + " — could not read the inventory to show its identity: " + err.Error()
@@ -369,6 +378,27 @@ func destroyPreview(g globals, ctx manifest.Context, m *manifest.Manifest, targe
 			"`; the server will refuse if it does not reach this workspace"
 	}
 	return head + " — " + describeDestroyRow(row, target.previewCols)
+}
+
+// declaredLookupFlags renders the target's lookup flags as `--name value`
+// pairs, sorted, keeping only the ones the lookup command declares.
+func declaredLookupFlags(cmd manifest.Command, flags map[string]string) []string {
+	declared := map[string]bool{}
+	for _, f := range cmd.Flags {
+		declared[f.Name] = true
+	}
+	names := make([]string, 0, len(flags))
+	for name := range flags {
+		if declared[name] {
+			names = append(names, name)
+		}
+	}
+	sort.Strings(names)
+	out := make([]string, 0, 2*len(names))
+	for _, name := range names {
+		out = append(out, "--"+name, flags[name])
+	}
+	return out
 }
 
 // findDestroyRow pulls the row whose match field equals ref out of the list

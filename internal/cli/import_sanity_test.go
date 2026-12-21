@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/FRIKKern/barkpark/internal/manifest"
 )
@@ -39,9 +40,16 @@ type sanityFakeServer struct {
 	sourceIDs []string
 	// schemas is what GET /v1/schemas answers; empty means no schemas.
 	schemas string
+	// uploadDelay holds each upload this long; uploadActive and uploadMax
+	// count the uploads in the handler at once. failUpload answers 500 for an
+	// upload of that filename and stores nothing.
+	uploadDelay  time.Duration
+	uploadActive int
+	uploadMax    int
+	failUpload   map[string]bool
 }
 
-func newSanityFakeServer(t *testing.T) *sanityFakeServer {
+func newSanityFakeServer(t testing.TB) *sanityFakeServer {
 	t.Helper()
 	s := &sanityFakeServer{importFakeServer: newImportFakeServer(t)}
 	s.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -53,6 +61,21 @@ func newSanityFakeServer(t *testing.T) *sanityFakeServer {
 			}
 			f.Close()
 			s.mu.Lock()
+			s.uploadActive++
+			if s.uploadActive > s.uploadMax {
+				s.uploadMax = s.uploadActive
+			}
+			delay, fail := s.uploadDelay, s.failUpload[h.Filename]
+			s.mu.Unlock()
+			time.Sleep(delay)
+			s.mu.Lock()
+			s.uploadActive--
+			if fail {
+				s.mu.Unlock()
+				w.WriteHeader(http.StatusInternalServerError)
+				_, _ = io.WriteString(w, `{"error":{"code":"internal_error","message":"disk full"}}`)
+				return
+			}
 			s.uploads = append(s.uploads, h.Filename)
 			s.sourceIDs = append(s.sourceIDs, r.FormValue("sourceId"))
 			n := len(s.uploads)
@@ -87,7 +110,7 @@ func (s *sanityFakeServer) uploadCount() int {
 
 // writeSanityTarball builds a tarball shaped like `sanity dataset export`
 // output: one top directory with data.ndjson, assets.json and the files.
-func writeSanityTarball(t *testing.T, lines []string, files map[string]string, extra ...string) string {
+func writeSanityTarball(t testing.TB, lines []string, files map[string]string, extra ...string) string {
 	t.Helper()
 	var buf bytes.Buffer
 	gz := gzip.NewWriter(&buf)
@@ -158,7 +181,8 @@ func TestRunImportSanityTarballUploadsAssetsOnceAndRewritesRefs(t *testing.T) {
 	f := newSanityFakeServer(t)
 	tarball := writeSanityTarball(t, sanityFixtureLines, sanityFixtureFiles)
 
-	code, _, stderr := runImportForTest(t, f.ctx(), globals{}, tarball)
+	// One upload at a time, so the order below is the asset id order.
+	code, _, stderr := runImportForTest(t, f.ctx(), globals{}, tarball, "--asset-concurrency", "1")
 	if code != exitOK {
 		t.Fatalf("import exit = %d; stderr=%s", code, stderr)
 	}

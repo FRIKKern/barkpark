@@ -47,13 +47,13 @@ defmodule Barkpark.PortableDoc.HtmlSanitizer.Elements do
   @frame ~w(html head body)
 
   dir = Path.expand("..", __DIR__)
-  goldens = Path.expand("../../../../priv/portable_doc/goldens", __DIR__)
+  goldens = Path.expand("../../../../priv/{portable_doc,portable_doc_app_packs}/goldens", __DIR__)
 
   sources = [Path.join(dir, "render.ex") | Path.wildcard(Path.join(dir, "render/*.ex"))]
   jsons = Path.wildcard(Path.join(goldens, "*/*.golden.json"))
   pages = Path.wildcard(Path.join(goldens, "pages/*.html"))
-  email = Path.join(goldens, "email.html")
-  for path <- [email | sources ++ jsons ++ pages], do: @external_resource(path)
+  emails = Path.wildcard(Path.join(goldens, "email.html"))
+  for path <- emails ++ sources ++ jsons ++ pages, do: @external_resource(path)
 
   walk = fn walk, nodes ->
     Enum.flat_map(nodes, fn
@@ -76,7 +76,10 @@ defmodule Barkpark.PortableDoc.HtmlSanitizer.Elements do
 
   rendered =
     Enum.flat_map(fragments, &walk.(walk, &1 |> LazyHTML.from_fragment() |> LazyHTML.to_tree())) ++
-      walk.(walk, email |> File.read!() |> LazyHTML.from_document() |> LazyHTML.to_tree()) ++
+      Enum.flat_map(
+        emails,
+        &walk.(walk, &1 |> File.read!() |> LazyHTML.from_document() |> LazyHTML.to_tree())
+      ) ++
       Enum.flat_map(pages, fn path ->
         path
         |> File.read!()

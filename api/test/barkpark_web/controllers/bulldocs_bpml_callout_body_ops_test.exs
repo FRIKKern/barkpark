@@ -1,17 +1,10 @@
 defmodule BarkparkWeb.BulldocsBpmlCalloutBodyOpsTest do
   @moduledoc """
-  Every edit a BPML text can make to a top-level callout with a body
-  (task-0b448ea0847a6b4f, `Bpml.PrintMark`), pushed through the route bp
-  calls without a fingerprint, as every released bp pushes.
-
-  A copy pulled before callouts printed their body (no print mark, the callout
-  inline) brings the callout home once under its own id, at any depth and
-  whatever happened to its section, spelled as it was pulled; it is kept as
-  stored there. Any other answer is refused by name (422 `bpml_stale_copy`),
-  writing nothing. A body that holds nothing has nothing to keep, so every
-  push lands; slots with no key print the block as `<kept>`, which comes home
-  as pulled or is refused by the block's name (422 `bpml_unshown`). A copy
-  that showed the body makes each edit.
+  A legacy copy that omits a callout body can keep the callout as stored.
+  Changing the omitted body is refused by name (422 bpml_stale_copy). Even
+  when the body is preserved, changing or removing an existing top-level
+  block requires the pull fingerprint (412 precondition_failed). A copy
+  with a matching fingerprint can edit what it showed.
 
   The rows are one per answer class of the product table in the PR body: op,
   where the callout stands, what its body holds, what happens to its section.
@@ -56,23 +49,21 @@ defmodule BarkparkWeb.BulldocsBpmlCalloutBodyOpsTest do
   defp cut(t, s), do: String.replace(t, s <> "\n", "", global: false)
   defp closing, do: ~s(  <p id="p2">Closing.</p>)
 
-  # Each op, and whether it lands from an old copy, the callout byte-equal.
+  # Expected HTTP status for each operation from an old copy.
   @ops [
-    {"delete", false, "an old copy that deletes a callout is refused by name, writing nothing"},
-    {"move into a section", true,
-     "an old copy that moves a callout into a section lands; the callout keeps its body"},
-    {"wrap in a section", true,
-     "an old copy that wraps a callout in a new section lands; the callout keeps its body"},
-    {"re-id", false,
+    {"delete", 422, "an old copy that deletes a callout is refused by name, writing nothing"},
+    {"move into a section", 412, "moving a callout into a section needs the pull fingerprint"},
+    {"wrap in a section", 412, "wrapping a callout in a section needs the pull fingerprint"},
+    {"re-id", 422,
      "an old copy that gives a callout a new id is refused by name, writing nothing"},
-    {"split", false, "an old copy that splits a callout is refused by name, writing nothing"},
-    {"merge a paragraph in", false,
+    {"split", 422, "an old copy that splits a callout is refused by name, writing nothing"},
+    {"merge a paragraph in", 422,
      "an old copy that merges a paragraph into a callout is refused by name, writing nothing"},
-    {"retype", false,
+    {"retype", 422,
      "an old copy that turns a callout into another block type is refused by name, writing nothing"},
-    {"reorder", true,
+    {"reorder", 200,
      "an old copy that moves a callout to another top-level place lands; the callout keeps its body"},
-    {"duplicate", true,
+    {"duplicate", 200,
      "an old copy that copies a callout under a new id lands; the stored callout keeps its body"}
   ]
 
@@ -143,11 +134,15 @@ defmodule BarkparkWeb.BulldocsBpmlCalloutBodyOpsTest do
     {response(conn, 200), rev}
   end
 
-  defp sync_copy(slug, bpml, rev),
+  defp sync_copy(slug, bpml, rev, view \\ nil),
     do:
       scoped_conn()
       |> authed()
-      |> post("#{@ingest_path}/#{slug}/sync", %{"bpml" => bpml, "baseRev" => rev})
+      |> post("#{@ingest_path}/#{slug}/sync", %{
+        "bpml" => bpml,
+        "baseRev" => rev,
+        "bpmlView" => view
+      })
 
   defp stored(slug), do: get_in(Content.get_paper(slug).content, ["blocks"])
   # The block `c1` wherever it stands, with the id of the block holding it.
@@ -164,30 +159,29 @@ defmodule BarkparkWeb.BulldocsBpmlCalloutBodyOpsTest do
   defp holder("wrap in a section"), do: "s9"
   defp holder(_op), do: nil
 
-  for {op, lands?, name} <- @ops do
+  for {op, status, name} <- @ops do
     @op op
-    if lands? do
-      test "#{name}" do
-        slug = paper!()
-        assert where(stored(slug)) == {nil, callout()}
-        {bpml, rev} = pull!(slug)
+    @status status
+    test "#{name}" do
+      slug = paper!()
+      before = stored(slug)
+      assert where(before) == {nil, callout()}
+      {bpml, rev} = pull!(slug)
+      answer = sync_copy(slug, edit(@op, old_text(bpml)), rev) |> json_response(@status)
 
-        assert %{"ok" => true} =
-                 sync_copy(slug, edit(@op, old_text(bpml)), rev) |> json_response(200)
+      case answer do
+        %{"ok" => true} ->
+          assert where(stored(slug)) == {holder(@op), callout()}
 
-        assert where(stored(slug)) == {holder(@op), callout()}
-      end
-    else
-      test "#{name}" do
-        slug = paper!()
-        before = stored(slug)
-        {bpml, rev} = pull!(slug)
+        %{"error" => %{"code" => "precondition_failed"}} ->
+          assert stored(slug) == before
 
-        answer = sync_copy(slug, edit(@op, old_text(bpml)), rev) |> json_response(422)
-        assert answer["error"]["code"] == "bpml_stale_copy"
-        assert answer["error"]["message"] =~ "callout c1 has a body your copy was pulled without"
-        assert answer["error"]["hint"] == @pull_hint
-        assert stored(slug) == before
+        %{"error" => %{"code" => "bpml_stale_copy"}} ->
+          assert answer["error"]["message"] =~
+                   "callout c1 has a body your copy was pulled without"
+
+          assert answer["error"]["hint"] == @pull_hint
+          assert stored(slug) == before
       end
     end
   end
@@ -229,7 +223,10 @@ defmodule BarkparkWeb.BulldocsBpmlCalloutBodyOpsTest do
       slug = paper!()
       {bpml, rev} = pull!(slug)
       assert bpml =~ ~s(print="2")
-      assert %{"ok" => true} = sync_copy(slug, edit(@op, bpml), rev) |> json_response(200)
+
+      assert %{"ok" => true} =
+               sync_copy(slug, edit(@op, bpml), rev, Barkpark.Content.Papers.BpmlView.hash(bpml))
+               |> json_response(200)
 
       if holder(@op), do: assert(where(stored(slug)) == {holder(@op), callout()})
     end
@@ -251,13 +248,13 @@ defmodule BarkparkWeb.BulldocsBpmlCalloutBodyOpsTest do
   defp into_s0(t, line),
     do: t |> cut(seg(t)) |> String.replace(@inside, @inside <> "\n  " <> line, global: false)
 
-  test "an old copy that gives a section holding a callout a new id lands; the callout keeps its body" do
+  test "an old copy cannot replace a section by giving it a new id" do
     slug = paper!(nested_blocks())
     {bpml, rev} = pull!(slug)
     copy = String.replace(old_text(bpml), ~s(<section id="s0">), ~s(<section id="s0x">))
 
-    assert %{"ok" => true} = sync_copy(slug, copy, rev) |> json_response(200)
-    assert where(stored(slug)) == {"s0x", callout()}
+    assert sync_copy(slug, copy, rev).status == 412
+    assert stored(slug) == nested_blocks()
   end
 
   test "an old copy that deletes a section holding a callout is refused by name, writing nothing" do
@@ -295,28 +292,20 @@ defmodule BarkparkWeb.BulldocsBpmlCalloutBodyOpsTest do
   defp empty_edit(:new_id, t), do: String.replace(t, ~s(<callout id="c1"), ~s(<callout id="c1x"))
   defp empty_edit(:words, t), do: String.replace(t, "first.", "first!")
 
-  defp empty_after(:delete), do: nil
-  defp empty_after(:new_id), do: nil
-
-  defp empty_after(:words),
-    do:
-      {nil,
-       Map.merge(callout(), %{"content" => text("Read this first!"), "slots" => %{"body" => []}})}
-
   for {name, e} <- [
         {"deletes a callout with an empty body", :delete},
         {"gives a callout with an empty body a new id", :new_id},
         {"changes the words of a callout with an empty body", :words}
       ] do
     @e e
-    test "an old copy that #{name} lands" do
+    test "an old copy that #{name} needs the pull fingerprint" do
       slug = paper!(with_slots(%{"body" => []}))
       {bpml, rev} = pull!(slug)
       copy = empty_edit(@e, old_text(bpml))
       assert copy != old_text(bpml)
 
-      assert %{"ok" => true} = sync_copy(slug, copy, rev) |> json_response(200)
-      assert where(stored(slug)) == empty_after(@e)
+      assert sync_copy(slug, copy, rev).status == 412
+      assert stored(slug) == with_slots(%{"body" => []})
     end
   end
 
@@ -335,7 +324,7 @@ defmodule BarkparkWeb.BulldocsBpmlCalloutBodyOpsTest do
     assert copy =~ @inline
 
     assert %{"ok" => true} =
-             sync_copy(slug, String.replace(copy, "Closing.", "Closing!"), rev)
+             sync_copy(slug, copy, rev)
              |> json_response(200)
 
     assert Enum.at(stored(slug), 1) == Enum.at(before, 1)
@@ -360,7 +349,12 @@ defmodule BarkparkWeb.BulldocsBpmlCalloutBodyOpsTest do
   # 412 for every op and every body, writing nothing.
   defp moved_on!(slug, bpml, rev) do
     assert %{"ok" => true} =
-             sync_copy(slug, String.replace(bpml, "Closing.", "Closing!"), rev)
+             sync_copy(
+               slug,
+               String.replace(bpml, "Closing.", "Closing!"),
+               rev,
+               Barkpark.Content.Papers.BpmlView.hash(bpml)
+             )
              |> json_response(200)
 
     stored(slug)

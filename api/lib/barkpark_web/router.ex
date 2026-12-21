@@ -408,15 +408,15 @@ defmodule BarkparkWeb.Router do
   # PRESENTED-but-invalid bearer (revoked, expired, never existed) halts 401
   # here instead of silently degrading to anonymous and letting
   # `ResolveWorkspace` answer the misleading 403 `not_a_member` every
-  # anonymous caller gets. Each plug's own `strict_on_presented` fallback
-  # (a valid session, or a valid `:current_user`, recovering the request) is
-  # unchanged — this only tightens the ONE row that used to fall all the
-  # way through to pure anonymous.
+  # anonymous caller gets. Each plug's own fallback (a valid session or
+  # `:current_user`) is unchanged; only the pure-anonymous row tightens.
+  # #26186: the cookie arm also gets the bearer arm's dataset binding.
   defp scoped_api_optional_credential(%Plug.Conn{} = conn, _opts) do
     if cookie_credential_admissible?(conn) do
       conn
       |> Plug.Conn.fetch_session()
       |> BarkparkWeb.Plugs.OptionalSessionToken.call(strict_on_presented: true)
+      |> BarkparkWeb.Plugs.BoundDataset.resolve_assigned()
     else
       BarkparkWeb.Plugs.OptionalToken.call(
         conn,
@@ -566,6 +566,7 @@ defmodule BarkparkWeb.Router do
     # instead of degrading to anonymous and landing on ResolveWorkspace's
     # misleading not_a_member 403. A valid session still recovers it, unchanged.
     plug(BarkparkWeb.Plugs.OptionalSessionToken, strict_on_presented: true)
+    plug(BarkparkWeb.Plugs.RequireAgilityIdentity)
     plug(BarkparkWeb.Plugs.RequireShareEditToken, surface: :docs)
     plug(BarkparkWeb.Plugs.ResolveWorkspace)
     plug(BarkparkWeb.Plugs.ResolveProject)
@@ -1353,15 +1354,13 @@ defmodule BarkparkWeb.Router do
     plug(BarkparkWeb.Plugs.RequireWritePermission)
   end
 
-  # scaffy:zone router-pipelines (ensure-router-zones) -- stable head anchor
-  # for NEW pipeline definitions: add your `pipeline :name do ... end` block
+  # NEW pipeline definitions: add your `pipeline :name do ... end` block
   # DIRECTLY BELOW this comment. Pipeline definitions are POSITION-FREE --
   # each compiles to a named private plug referenced by name from
   # `pipe_through`, so a block landing here can never change route matching
   # (proof in-tree: :media_processing_callback is defined mid-scopes far
   # below and works). Ordering INSIDE a pipeline (plug order) is that
-  # pipeline's own documented contract -- read its comments. Sweeps: move
-  # this comment only whole, on its own lines. MARK:zone-router-pipelines
+  # pipeline's own documented contract -- read its comments.
 
   pipeline :scoped_roster_admin do
     plug(BarkparkWeb.Plugs.RefuseScopedAdminToken)
@@ -1471,6 +1470,11 @@ defmodule BarkparkWeb.Router do
     plug(BarkparkWeb.Plugs.RequirePlatformOperator)
   end
 
+  # The on-box agent's health token, two routes only: `BarkparkWeb.Plugs.AdmitInstanceHealth`.
+  pipeline :instance_health do
+    plug(BarkparkWeb.Plugs.AdmitInstanceHealth)
+  end
+
   # Bare /studio and / redirect to the session-resolved SCOPED Studio
   # (P3 cutover — see PageController.redirect_to_studio for the
   # resolution rule). The :soft_token pipeline supplies the optional
@@ -1512,27 +1516,26 @@ defmodule BarkparkWeb.Router do
     post("/logout", SessionController, :delete)
 
     # Browser password-reset (login-brand-ux): "Forgot password?" page + the
-    # landing page for the emailed /auth/reset/<token> link (which the JSON
-    # request-reset flow was already sending — it 404'd in a browser before
+    # landing for the emailed /auth/reset/<token> link (404'd in a browser before
     # these routes). Anti-enumeration mirrors POST /v1/auth/request-reset.
+    # `log: false`: the path carries the token.
     get("/login/reset", SessionController, :reset_request_form)
-    get("/auth/reset/:token", SessionController, :reset_form)
-    post("/auth/reset/:token", SessionController, :reset_submit)
+    get("/auth/reset/:token", SessionController, :reset_form, log: false)
+    post("/auth/reset/:token", SessionController, :reset_submit, log: false)
 
     # Magic-link (passwordless) browser sign-in: request page + the landing for
-    # the emailed /auth/magic/<token> link (which 404'd in a browser before —
-    # only the JSON POST /magic-login existed). Consume routes through the same
-    # second-factor step as password login (no 2FA bypass).
+    # the /auth/magic/<token> link, through the same second factor as password
+    # login (no 2FA bypass). `log: false`: the path carries the token.
     get("/login/magic", SessionController, :magic_request_form)
-    get("/auth/magic/:token", SessionController, :magic)
+    get("/auth/magic/:token", SessionController, :magic, log: false)
 
     # Landing page for the emailed confirmation link (task-bd5e1aa94cf67a18):
     # AuthController.register/2 mails /auth/confirm/<token>, which 404'd in a
-    # browser before this — only the JSON POST /v1/auth/verify-email existed.
-    # GET renders a "Confirm email" button and never consumes the token (so a
-    # mail-scanner's link-prefetch can't burn it); POST is the only consumer.
-    get("/auth/confirm/:token", SessionController, :confirm_form)
-    post("/auth/confirm/:token", SessionController, :confirm_submit)
+    # browser before this. GET renders a "Confirm email" button and never consumes
+    # the token (so a mail-scanner's link-prefetch can't burn it); POST is the only
+    # consumer. `log: false`: the path carries the token.
+    get("/auth/confirm/:token", SessionController, :confirm_form, log: false)
+    post("/auth/confirm/:token", SessionController, :confirm_submit, log: false)
 
     # dwb-7 one-click Studio entry: consume a single-use login ticket, set the
     # session api_token (no paste), redirect to /studio. Minted by
@@ -1592,12 +1595,13 @@ defmodule BarkparkWeb.Router do
   # ── dwb-7: login-ticket mint (api_token bearer) ─────────────────────────
   # POST /v1/auth/login-tickets — the caller proves possession of an api_token
   # (typically the control plane's stored per-instance admin token) and gets a
-  # single-use, 60s ticket bound to it. The browser then opens
-  # /login/ticket/:ticket (above) for one-click Studio entry.
+  # single-use, 60s ticket bound to it for /login/ticket/:ticket (above).
+  # POST /v1/auth/login-links (`bp auth login-link`): an operator's /auth/magic link.
   scope "/v1/auth", BarkparkWeb do
     pipe_through([:api, :require_token])
 
     post("/login-tickets", LoginTicketController, :create)
+    post("/login-links", LoginLinkController, :create)
 
     # Owner ruling #26 — the control plane takes a removed team member OFF this
     # instance: sessions revoked, seats dropped, owned tokens revoked. Admin
@@ -1651,23 +1655,15 @@ defmodule BarkparkWeb.Router do
   # matches the `/papers/{slug}` reader URL.)
 
   # ── Bulldocs paper ingest (JSON POST) — back-compat alias ───────────────
-  # The CANONICAL ingest API is now the Bulldocs plugin's `/v1/plugins/bulldocs/*`
-  # (the `:ingest` route bucket — see `Barkpark.Plugins.Bulldocs.register_routes/1`).
-  # These flat `/v1/paperflow/*` routes are kept as a back-compat alias for legacy
-  # external producers that have not yet repointed — same controllers, same
-  # `:ingest` (RequireIngestToken) pipeline. The path name is historical; it is an
-  # EXTERNAL contract, so do NOT drop it unilaterally (see docs/decisions/deferred.md).
-  scope "/v1/paperflow", BarkparkWeb do
+  # The flat `/v1/paperflow/*` alias of the canonical `/v1/plugins/bulldocs/*`
+  # ingest API, kept for legacy external producers (an EXTERNAL contract, see
+  # docs/decisions/deferred.md). Bulldocs declares these routes itself
+  # (`auth: :ingest_root`); this block only places them, on the `:ingest`
+  # pipeline at the host `/v1`.
+  scope "/v1" do
     pipe_through(:ingest)
 
-    post("/papers", BulldocsIngestController, :ingest)
-    # Wave 4 block-ingest: POST a single DocPatchOp for a slug. Same bearer
-    # auth; applies via Content.apply_paper_block_op, broadcasts a delta frame.
-    post("/papers/:slug/ops", BulldocsIngestController, :apply_op)
-    # Loop-closer: the external reader loop drains pending action:*/simplify-*
-    # intents here, then marks each done.
-    get("/intents", BulldocsIntentsController, :index)
-    post("/intents/:id/processed", BulldocsIntentsController, :mark_processed)
+    plugin_routes(scope: :ingest_root)
   end
 
   # ── Studio admin (LiveView) — admin-gated via on_mount ──────────────────
@@ -1926,10 +1922,9 @@ defmodule BarkparkWeb.Router do
     plugin_routes(scope: :github_webhook)
   end
 
-  # scaffy:zone plugin-buckets (ensure-router-zones) -- stable head anchor
-  # for NEW plugin auth-bucket wrappers (`scope ... plugin_routes(scope:
-  # :x)`; the matching `pipeline` goes in the router-pipelines zone above):
-  # add the wrapper DIRECTLY BELOW this comment. Ordering contract this
+  # NEW plugin auth-bucket wrappers (`scope ... plugin_routes(scope: :x)`;
+  # the matching `pipeline` goes with the pipeline definitions above): add
+  # the wrapper DIRECTLY BELOW this comment. Ordering contract this
   # position guards: /v1/plugins-mounted wrappers are order-free among
   # themselves (plugin paths are slug-disjoint), and a ROOT-mounted
   # (`scope "/v1"`) wrapper landing here sits BEFORE the :token_root /
@@ -1937,8 +1932,7 @@ defmodule BarkparkWeb.Router do
   # dynamic `/tickets/:id` stays the LAST root-mounted match and operator
   # statics keep winning (the static-before-dynamic pin in those blocks'
   # comments). NEVER declare a bucket after :ticket_key. Per-route plugin
-  # adds do NOT belong here -- they auto-fold via register_routes/1. Sweeps:
-  # move this comment only whole, on its own lines. MARK:zone-plugin-buckets
+  # adds do NOT belong here -- they auto-fold via register_routes/1.
 
   # ── Plugin-contributed routes — token-gated, ROOT-mounted (`auth: :token_root`) ─
   # Root-mounted sibling of the `:token` bucket above: same `[:api, :require_token]`
@@ -2265,6 +2259,7 @@ defmodule BarkparkWeb.Router do
       live("/_activity", AuditLive)
       live("/api-tester", ApiTesterLive)
       live("/_account", AccountLive)
+      live("/_pair", PairDeviceLive)
 
       # Desk uses LiveScope workspace-seat admission.
       # Before the wildcard, or StudioLive takes `_desk` as a path.
@@ -2380,11 +2375,10 @@ defmodule BarkparkWeb.Router do
     # Barkpark.Api.OpenApi, so it can never drift from the routes.
     get("/openapi.json", OpenApiController, :index)
 
-    # Where an embedder (a studio on another origin) loads the paper canvas
-    # from: the bundle and its stylesheets under their content hash, so they
-    # cache as immutable (EmbedController, task-c57dd84f98c1296c). Public like
-    # the files it names.
+    # Public embed manifests point hosts to immutable, content-hashed assets.
+    # Agility also requires a verified integrity pin (EmbedController).
     get("/embed/canvas", EmbedController, :canvas)
+    get("/embed/agility", EmbedController, :agility)
   end
 
   # Desk.HelpMenu's update check (TanStack's GET /api/version): the build only.
@@ -2428,7 +2422,8 @@ defmodule BarkparkWeb.Router do
     post("/sso/route", SsoRoutingController, :route)
     # A Studio's server trades the ticket the OIDC callback sent it (OidcController).
     post("/sso/exchange", OidcController, :exchange)
-
+    post("/app-pairings", AppPairingController, :start)
+    post("/app-pairings/:id/collect", AppPairingController, :collect)
     # Passkey (WebAuthn) sign-in — usernameless login factor.
     post("/webauthn/login/challenge", WebauthnController, :login_challenge)
     post("/webauthn/login", WebauthnController, :login)
@@ -2551,6 +2546,7 @@ defmodule BarkparkWeb.Router do
   scope "/", BarkparkWeb do
     pipe_through(:api)
     get("/status.json", StatusController, :show_json)
+    get("/.well-known/oauth-protected-resource/mcp", ProtectedResourceController, :mcp)
   end
 
   # Container platform probes. No pipeline: no token lookup, no rate limit, so
@@ -2598,7 +2594,7 @@ defmodule BarkparkWeb.Router do
   end
 
   scope "/v1", BarkparkWeb do
-    pipe_through([:api, :require_token, :scoped_roster_admin])
+    pipe_through([:api, :instance_health, :require_token, :scoped_roster_admin])
 
     # STAYS on `:require_token`, and it is the ONLY one of the three that may
     # (task-d7ac954aa57aa522). Its payload is the five-class route ENUM
@@ -2619,41 +2615,38 @@ defmodule BarkparkWeb.Router do
   # denies only the `public-read` tier) + `RequireWriteForMutation` (method-
   # gated, so a GET passes untouched). Net, any read/write/admin token from ANY
   # workspace reached them — including a disposable 48h playground visitor
-  # token, which `PlaygroundController.provision/2` mints `["read", "write"]`.
+  # token, which `PlaygroundController.provision/2` mints `["read", "write", "publish"]`.
   # Both moduledocs stated the intent as "instance-operational data is never
   # anonymous"; the mount implemented exactly that sentence and nothing
   # stronger, while both payloads carry OTHER TENANTS' identifiers.
   #
   # `:require_admin` is the same gate the narrower twin `GET /v1/admin/site-
   # deploy` has always had, and the same one the only real callers already
-  # present: the on-box agent's health gate curls these with the instance admin
-  # token (`/etc/barkpark/agent.health.token`). Neither route has a non-test
-  # caller in-tree.
+  # present: the on-box agent's health gate curls these with the token in
+  # `/etc/barkpark/agent.health.token`, health-only since gh-36474 (`:instance_health`).
+  # Neither route has a non-test caller in-tree.
   # RULING group 8 (task-c7e2b87f1bbca815): both reads below are INSTANCE-GLOBAL —
   # no tenant selector, tenant identifiers in the payload — so they ride the
   # operator allowlist like the seven groups above it. Prometheus scrapes this
   # instance with a token whose id is on BARKPARK_OPERATOR_TOKEN_IDS.
+  # Two scopes: only site-deploy also takes the agent's health token (gh-36474).
   scope "/v1", BarkparkWeb do
-    pipe_through([:api, :require_admin, :require_platform_operator])
+    pipe_through([:api, :instance_health, :require_admin, :require_platform_operator])
 
     # Can this box deploy sites? Answered WITHOUT spending a deploy (dr-w15-s1).
-    # {"configured": bool, "runner_alive": bool, "door": {…}, "serving": {…}}
-    # — was six keys until dr-w26-s7 deleted `build_slots` and
-    # `runner_queue_len`, neither of which ever had a reader. Contract owned by
-    # `BarkparkWeb.InstanceSiteDeployController` (read its moduledoc for why
-    # each field's producer is the one that cannot lie) and pinned by
-    # `InstanceSiteDeployControllerTest`. No field makes a GenServer.call, so a
-    # WEDGED runner still gets an answer — and that IS pinned by a test again
-    # (dr-w27-s7): the restored "a wedged Runner still gets answered" control
-    # proves the wedge on the parked pid's own mailbox with `Process.info/2`
-    # instead of through the deleted `runner_queue_len` field, so it survives
-    # dr-w26-s7's deletion.
+    # {"configured": bool, "runner_alive": bool, "door": {…}, "serving": {…}}.
+    # Contract, field history and the wedged-runner pin (no field makes a
+    # GenServer.call): `BarkparkWeb.InstanceSiteDeployController`'s moduledoc.
     #
     # WHY ADMIN: `door.in_flight_slugs` is `DeployRunner.door_census/0`'s list
     # of every site slug building on the box right now — other tenants' site
     # identifiers, by name, not a count. `door.observed_in_flight` is the count;
     # the slugs are beside it.
     get("/instance/site-deploy", InstanceSiteDeployController, :show)
+  end
+
+  scope "/v1", BarkparkWeb do
+    pipe_through([:api, :require_admin, :require_platform_operator])
 
     # Prometheus scrape of the telemetry aggregates (p95 Ecto query, per-route
     # latency, VM memory/run-queue). NOT the public `/metrics` convention.
@@ -2814,6 +2807,8 @@ defmodule BarkparkWeb.Router do
     pipe_through([:api, :require_token, :api_grant_read])
 
     get("/listen/:dataset", ListenController, :listen)
+    # The changed-since cursor (#36447): listen's replay as one JSON page, same gates.
+    get("/changes/:dataset", ChangesController, :index)
   end
 
   scope "/v1/data", BarkparkWeb do
@@ -3033,6 +3028,7 @@ defmodule BarkparkWeb.Router do
   scope "/v1/data", BarkparkWeb do
     pipe_through([:api, :require_token, :flat_within_quota, :require_write, :idempotent])
 
+    post("/publish-review/:dataset", MutateController, :review)
     post("/mutate/:dataset", MutateController, :mutate)
     # One PortableDoc block op on any document type: the HTTP twin of the call
     # Studio's block editor makes in-process (docs/contracts/product-era.md).
@@ -3063,21 +3059,22 @@ defmodule BarkparkWeb.Router do
   #
   # Static routes (orphans/dangling) MUST mount BEFORE the dynamic `/graph/:id`
   # or Phoenix matches the literals as `:id` (the documented static/dynamic
-  # disambiguation idiom, same as `/tasks/prime`). The `TasksController` keeps
-  # the `graph_orphans` / `graph_dangling` / `graph_show` actions — only the
-  # route DECLARATION moved from the plugin into core.
+  # disambiguation idiom, same as `/tasks/prime`). The actions live in the
+  # core `GraphController`, not in the `TasksController` the Tasks plugin's
+  # `register_routes/1` names, so removing Tasks leaves no route behind
+  # (decision 0021).
   scope "/v1", BarkparkWeb do
     pipe_through([:api, :require_token])
 
     # Whole-dataset graph (all nodes + all edges) — backs the Web finder's
     # interactive landing graph. MUST precede the dynamic `/graph/:id`.
-    get("/graph", TasksController, :graph_corpus)
-    get("/graph/orphans", TasksController, :graph_orphans)
-    get("/graph/dangling", TasksController, :graph_dangling)
-    get("/graph/:id", TasksController, :graph_show)
+    get("/graph", GraphController, :graph_corpus)
+    get("/graph/orphans", GraphController, :graph_orphans)
+    get("/graph/dangling", GraphController, :graph_dangling)
+    get("/graph/:id", GraphController, :graph_show)
     # Expectation reverse view (lvw-t8): tasks that cite the doc, with their
     # acceptance-criteria state. Three segments — never shadowed by `/graph/:id`.
-    get("/graph/:id/tasks", TasksController, :graph_tasks)
+    get("/graph/:id/tasks", GraphController, :graph_tasks)
 
     # The bearer describes itself: permissions, expiry and workspace seats
     # (task-7d4d405e0ee4bcbf) — what `bp whoami -o json` prints as memberships.
@@ -3606,22 +3603,21 @@ defmodule BarkparkWeb.Router do
   end
 
   # ── Personal-Development-Server blob push (pds W1 G2) ────────────────────
-  # Admin-gated raw-blob write for CROSS-INSTANCE media re-pointing: a workspace
-  # bundle import on a TARGET instance copies the source's DB rows, then pushes
-  # each source blob HERE by its server-generated relative path so `serve/2`
-  # (which derives the disk path from the row's `path`) finds the bytes. The
-  # `*path` is validated to the server-blob shape by `Media.put_blob/3` (reject
-  # traversal / absolute / malformed → 422) and the body is written verbatim.
-  # DELIBERATELY a bare route — an infra primitive, NOT a public SDK verb, so it
-  # is absent from the capabilities manifest. `:workspace_slug` is BINDING: the
-  # `:require_admin` gate below is workspace-BLIND, so the action itself resolves
-  # the slug, binds the caller with `TenancyAuth.member?/2`, and refuses any blob
-  # key another workspace owns. Blobs still share one media root — the tenant
-  # wall is ownership of the key, not a prefix on it (see `Media.put_blob/3`).
+  # Admin-gated raw-blob write for CROSS-INSTANCE media re-pointing: a bundle
+  # import on a TARGET instance copies the source's rows, then pushes each blob
+  # HERE by its server-generated relative path so `serve/2` finds the bytes.
+  # `Media.put_blob/3` validates the `*path` (traversal / absolute / malformed
+  # → 422) and writes the body verbatim. A bare infra route, NOT a public SDK
+  # verb, so absent from the capabilities manifest. `:workspace_slug` is
+  # BINDING: `:require_admin` is workspace-BLIND, so the action resolves the
+  # slug, binds the caller with `TenancyAuth.workspace_admin?/2`, and refuses a
+  # key another workspace owns: the tenant wall is ownership of the key. GET is
+  # the export twin for Barkifact keys, which have no media_files row (#36382).
   scope "/api/workspaces/:workspace_slug/media", BarkparkWeb do
     pipe_through([:api, :require_admin])
 
     put("/blob/*path", MediaController, :put_blob)
+    get("/blob/*path", MediaController, :get_blob)
   end
 
   # ── v1 Media — unified blob + mediaAsset metadata ───────────────────────
@@ -3701,30 +3697,14 @@ defmodule BarkparkWeb.Router do
   # scoped request. Placed BEFORE the broad scoped-data block — the `/papers/:slug`
   # path doesn't collide with any of the `/v1/…` scoped routes, but keeping the
   # dedicated-pipeline route ahead of the catch-alls keeps intent obvious.
-  scope "/w/:workspace_slug/p/:project_slug", BarkparkWeb do
+  scope "/w/:workspace_slug/p/:project_slug" do
     pipe_through([:shared_paper_browser, :paper_reader_csp])
 
-    get("/d/:dataset/papers/:slug/source", BulldocsSourceController, :show)
-    get("/papers/:slug/source", BulldocsSourceController, :show)
-    get("/papers/:slug/email", BulldocsEmailController, :show)
-
-    # LIVE scoped reader (P4): the same BulldocsLive as the flat /papers/:slug
-    # surface — per-block real-time streaming included (the paper PubSub topic
-    # is already ws-keyed) — mounted behind the share/membership gates above.
-    # PluginScopeSession bridges the dead-render-resolved scope into the LV
-    # session; safe here because the reader never live-navigates across
-    # scopes. The dead-render ScopedPaperController is retired from routing
-    # (its HTML view lives on under /s/:token).
-    live_session :scoped_paper_reader,
-      on_mount: [
-        {BarkparkWeb.PluginScopeSession, :scope},
-        {BarkparkWeb.PaperViewer, :viewer},
-        {BarkparkWeb.PaperViewer, :scoped_admission}
-      ],
-      session: {BarkparkWeb.PluginScopeSession, :build, []},
-      root_layout: {BarkparkWeb.Layouts, :bulldocs} do
-      live("/papers/:slug", BulldocsLive, :index)
-    end
+    # Bulldocs' source, email and LIVE reader (P4), declared by the plugin
+    # (`auth: :shared_root`). Each live route gets its own live_session with
+    # the scope session and `{PluginScopeSession, :scope}` first, which
+    # re-checks a share grant on every mount (see `plugin_routes/1`).
+    plugin_routes(scope: :shared_root)
   end
 
   # ── Scoped tenancy routes ───────────────────────────────────────────────
@@ -3951,7 +3931,7 @@ defmodule BarkparkWeb.Router do
     get("/files/:sanity_project/:dataset/*rest", MediaController, :serve_sanity_file)
   end
 
-  # Token-required scoped reads (export/analytics/locale/codelists).
+  # Token-required scoped reads (export/analytics/locale/codelists) + write-gated reindex.
   scope "/w/:workspace_slug/p/:project_slug", BarkparkWeb do
     pipe_through([:scoped_api, :require_token])
 
@@ -3964,6 +3944,7 @@ defmodule BarkparkWeb.Router do
     get("/v1/codelists/:codelist_id", CodelistController, :show)
 
     get("/v1/data/export/:dataset", ExportController, :export)
+    post("/v1/data/search/:dataset/reindex", SearchController, :reindex)
     # Sanity's export (@sanity/export, `sanity dataset export`): Sanity NDJSON, `?types=a,b`.
     get("/v:api_version/data/export/:dataset", ExportController, :sanity_export)
     get("/v1/data/validate/:dataset", ValidateController, :validate)
@@ -3989,6 +3970,7 @@ defmodule BarkparkWeb.Router do
     get("/v1/data/schedules/:dataset", ScheduleController, :index)
 
     get("/v1/data/listen/:dataset", ListenController, :listen)
+    get("/v1/data/changes/:dataset", ChangesController, :index)
     # @sanity/client's listen() at its own dated apiVersion (`/v2025-02-19/…`,
     # `/vX/…`): the same stream, the same gates (task-e5af22d327a92a44).
     get("/v:api_version/data/listen/:dataset", ListenController, :listen)
@@ -4030,11 +4012,18 @@ defmodule BarkparkWeb.Router do
     post("/v1/data/schedules/:dataset/:schedule_id/resume", ScheduleController, :resume)
   end
 
+  import BarkparkWeb.Router.DocumentSaves
+  document_save_routes()
+
+  import BarkparkWeb.Router.Proposals
+  proposal_routes()
+
   # Scoped mutations — the :scoped_mutate pipeline carries the member write-gate
   # AND the P5 edit-token grant (a scope-bound edit token writes here too).
   scope "/w/:workspace_slug/p/:project_slug", BarkparkWeb do
     pipe_through(:scoped_mutate)
 
+    post("/v1/data/publish-review/:dataset", MutateController, :review)
     post("/v1/data/mutate/:dataset", MutateController, :mutate)
     # @sanity/client's writes and client.action() (task-c6cbf346a07ff01e, sanity-mutate.md):
     # Sanity's exact-id semantics; no CORS here (an owner decision, task-5e59bca0170d8eda).
@@ -4064,10 +4053,12 @@ defmodule BarkparkWeb.Router do
     post("/v1/papers/:slug/ops", PaperOpsController, :apply_op)
   end
 
-  # Scoped admin reads (search insights/synonyms).
+  # Scoped search admin (settings/insights/synonyms); the URL names the workspace (#23081).
   scope "/w/:workspace_slug/p/:project_slug", BarkparkWeb do
     pipe_through([:scoped_api, :scoped_seat_admin])
 
+    get("/v1/data/search/:dataset/settings", SearchController, :search_settings)
+    put("/v1/data/search/:dataset/settings", SearchController, :update_search_settings)
     get("/v1/data/search/:dataset/insights", SearchController, :search_insights)
     get("/v1/data/search/:dataset/synonyms", SearchController, :search_synonyms)
     post("/v1/data/search/:dataset/synonyms", SearchController, :create_search_synonym)
@@ -4116,12 +4107,13 @@ defmodule BarkparkWeb.Router do
     )
   end
 
-  # Scoped schema management (admin).
+  # Scoped schema management (admin), with its derived-field runs and recompute.
   scope "/w/:workspace_slug/p/:project_slug", BarkparkWeb do
     pipe_through([:scoped_api, :scoped_seat_admin])
-
     post("/v1/schemas/:dataset", SchemaController, :upsert)
     delete("/v1/schemas/:dataset/:name", SchemaController, :delete)
+    get("/v1/schemas/:dataset/:name/hook-runs", DerivedController, :runs)
+    post("/v1/schemas/:dataset/:name/recompute", DerivedController, :recompute)
   end
 
   # Scoped token mint (admin) — mints a READ-ONLY, workspace-bound token. Same
@@ -4310,20 +4302,13 @@ defmodule BarkparkWeb.Router do
     post("/v1/media/:dataset/:id/undo-checkout", V1.MediaController, :undo_checkout)
   end
 
-  # The Media library's "New folder" (task-c09196a99fad3d3a), on the
-  # cookie-aware :scoped_media_mutate rather than :scoped_mutate, which stays
-  # token-only. Its own block so the upload block below keeps the exact bytes
-  # scaffy's ensure-router-zones template anchors on.
+  # The Media library's "New folder" (task-c09196a99fad3d3a) uses the
+  # cookie-aware :scoped_media_mutate. Asset upload/update/delete also serve
+  # a :media-edit-token holder (P5). New folder requires member write access.
   scope "/w/:workspace_slug/p/:project_slug", BarkparkWeb do
     pipe_through(:scoped_media_mutate)
 
     post("/v1/media/:dataset/collections", V1.MediaCollectionsController, :create)
-  end
-
-  # Scoped v1 media — asset upload/update/delete. The :scoped_media_mutate
-  # pipeline serves a member (membership) AND a :media-edit-token holder (P5).
-  scope "/w/:workspace_slug/p/:project_slug", BarkparkWeb do
-    pipe_through(:scoped_media_mutate)
 
     post("/v1/media/:dataset/upload", V1.MediaController, :upload)
     post("/v1/media/:dataset/delete-many", V1.MediaController, :delete_many)
@@ -4331,8 +4316,7 @@ defmodule BarkparkWeb.Router do
     delete("/v1/media/:dataset/:id", V1.MediaController, :delete)
   end
 
-  # scaffy:zone scoped-mirrors (ensure-router-zones) -- stable tail anchor
-  # for NEW workspace-scoped mirror scopes: add your
+  # NEW workspace-scoped mirror scopes: add your
   # `scope "/w/:workspace_slug/p/:project_slug" ...` block DIRECTLY BELOW
   # this comment. Ordering contract this position guards: every mirror above
   # owns a disjoint `/v1/<noun>` suffix, so a new mirror is order-neutral
@@ -4343,8 +4327,7 @@ defmodule BarkparkWeb.Router do
   # swallows a later literal -- and (b) it is NEVER a `/studio`-suffixed
   # scope: the `/w/:ws/p/:proj/studio/:dataset` back-compat wildcard far
   # above swallows those, so studio scopes are declared BEFORE that wildcard,
-  # beside the scoped plugin scopes. Sweeps: move this comment only whole,
-  # on its own lines. MARK:zone-scoped-mirrors
+  # beside the scoped plugin scopes.
 
   # Dataset delete (task-a944250b938671bd): an owner/admin seat removes one
   # throwaway dataset and everything under it. `production` is refused in the

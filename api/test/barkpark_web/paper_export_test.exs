@@ -113,6 +113,49 @@ defmodule BarkparkWeb.PaperExportTest do
     assert second == [%{"type" => "text", "value" => "Plain"}]
   end
 
+  for kind <- ~w(read-only steps tabs) do
+    test "#{kind} table exports aligned text without inline source metadata" do
+      kind = unquote(kind)
+      text = %{"type" => "text", "value" => "Kept words"}
+      source = Map.merge(text, %{"_key" => "private", "producer" => %{"offset" => 3}})
+      block = table_block(kind, source)
+
+      if kind == "read-only" do
+        assert {:error, :read_only_shape} = Barkpark.PortableDoc.TableEditing.project(block)
+      end
+
+      html = render_component(&PaperExport.export_button/1, slug: "meta", blocks: [block])
+      assert Jason.decode!(attr(html, "data-paper-export-blocks")) == [table_block(kind, text)]
+    end
+  end
+
+  defp table_block(kind, inline) do
+    cell = %{"content" => [inline], "align" => "right"}
+    row = if kind == "read-only", do: %{"cells" => [cell]}, else: [cell]
+    table = %{"id" => "t", "type" => "table", "head" => [[inline]], "rows" => [row]}
+
+    case kind do
+      "read-only" -> table
+      "steps" -> %{"id" => "s", "type" => "steps", "steps" => [%{"children" => [table]}]}
+      "tabs" -> %{"id" => "b", "type" => "tabs", "tabs" => [%{"blocks" => [table]}]}
+    end
+  end
+
+  test "a read-only table inside section columns keeps link text and center alignment" do
+    text = %{"type" => "text", "value" => "Notes"}
+    link = %{"type" => "link", "href" => "/notes", "children" => [text]}
+    source = %{link | "children" => [Map.put(text, "sourceOffset", 9)]} |> Map.put("_key", "link")
+    cell = %{"align" => "center", "content" => [source], "header" => true}
+    table = %{"type" => "table", "rows" => [[cell]]}
+    columns = %{"type" => "columns", "columns" => [[table]]}
+    section = %{"type" => "section", "blocks" => [columns]}
+
+    assert %{"blocks" => [%{"columns" => [[%{"rows" => [[exported]]}]]}]} =
+             PaperExport.export_block(section)
+
+    assert exported == %{cell | "content" => [link]}
+  end
+
   test "a paper that was never published has no page to print" do
     html =
       render_component(&PaperExport.export_button/1,

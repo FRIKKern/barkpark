@@ -559,6 +559,9 @@ defmodule Barkpark.Plugins.CapabilitiesPaginationFlagTest do
     "BarkparkWeb.AuditController.index" =>
       {:signalled,
        "keyset: next_cursor (null on the last page), passed back as ?cursor=; walked in audit_controller_test.exs"},
+    "BarkparkWeb.ChangesController.index" =>
+      {:signalled,
+       "keyset: has_more + cursor (the last event scanned), passed back as ?since=; walked in changes_controller_test.exs"},
     "BarkparkWeb.PulseController.recent" =>
       {:signalled, "keyset: Pulse.recent/3 returns next (pass back as since) and total"},
     "BarkparkWeb.ScheduleController.index" =>
@@ -578,6 +581,9 @@ defmodule Barkpark.Plugins.CapabilitiesPaginationFlagTest do
     "BarkparkWeb.QueryController.tag_docs" =>
       {:signalled,
        "tag detail: hasMore + nextOffset beside limit/offset, passed back as ?offset=; walked in tags_route_test.exs"},
+    "BarkparkWeb.DerivedController.runs" =>
+      {:top_n,
+       "the newest ≤200 derived-field runs; narrow with ?state=, Oban prunes after 7 days"},
     "BarkparkWeb.TransactionsController.index" =>
       {:top_n, "Sanity's NDJSON: ≤1,000 lines, no envelope; walk on by fromTime"},
     "BarkparkWeb.PaperAccessController.index" =>

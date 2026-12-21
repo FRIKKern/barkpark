@@ -3,8 +3,7 @@ defmodule BarkparkWeb.SigninLocaleTest do
   The sign-in pages speak the browser's language (lead ruling, run 8).
 
   They have no workspace of their own and were written in English. Now:
-  a `return_to` into `/w/<slug>/…` speaks that workspace's locale (E7);
-  otherwise the browser's Accept-Language decides (nb, no, nn → nb-NO);
+  the browser's Accept-Language decides (nb, no, nn → nb-NO);
   otherwise English. Never the Default workspace's locale. `<html lang>`
   follows.
   """
@@ -52,14 +51,52 @@ defmodule BarkparkWeb.SigninLocaleTest do
     end
   end
 
-  test "a return_to into a workspace speaks that workspace's language (E7)", %{conn: conn} do
+  # #22942: the page used to speak the locale of the workspace a `return_to`
+  # named, so an anonymous caller could tell a real slug from a made-up one.
+  # The page now answers the same for both; the browser's language decides.
+  test "a return_to slug never changes the page, real or not (#22942)", %{conn: conn} do
     n = System.unique_integer([:positive])
     {:ok, ws} = Tenancy.create_workspace(%{slug: "signin-nb-#{n}", name: "Signin #{n}"})
     {:ok, _} = Tenancy.set_workspace_locale(ws, "nb-NO")
 
-    html = page(conn, "/login?return_to=/w/#{ws.slug}/p/default/d/production/studio", "en")
-    assert html =~ ~s(<html lang="nb-NO")
-    assert html =~ ~r{class="bp-auth-title">\s*Logg inn\s*</h1>}
+    existing = page(conn, "/login?return_to=/w/#{ws.slug}/studio", "en")
+    missing = page(scoped_conn(), "/login?return_to=/w/no-such-#{n}/studio", "en")
+
+    assert normalize(existing, ws.slug) == normalize(missing, "no-such-#{n}")
+    assert existing =~ ~s(<html lang="en")
+
+    assert page(scoped_conn(), "/login?return_to=/w/#{ws.slug}/studio", "nb") =~
+             ~s(<html lang="nb-NO")
+  end
+
+  # The slug is echoed back only in the return_to field and links; the CSRF
+  # token and the script nonce are per request. Neither says whether the
+  # workspace exists. The slug is masked there and nowhere else, so a slug
+  # leaking into any other part of the page still fails the comparison.
+  defp normalize(html, slug) do
+    s = Regex.escape(slug)
+
+    html
+    |> String.replace(
+      ~r/(<input\b[^>]*\sname="return_to"[^>]*\svalue="\/w\/)#{s}(\/)/,
+      "\\1SLUG\\2"
+    )
+    |> String.replace(
+      ~r/(<input\b[^>]*\svalue="\/w\/)#{s}(\/[^"]*"[^>]*\sname="return_to")/,
+      "\\1SLUG\\2"
+    )
+    |> String.replace(
+      ~r/(\shref="[^"]*[?&;]return_to=(?:%2Fw%2F|\/w\/))#{s}(%2F|\/)/,
+      "\\1SLUG\\2"
+    )
+    |> String.replace(~r/(<meta\b[^>]*\sname="csrf-token"[^>]*\scontent=)"[^"]*"/, "\\1\"X\"")
+    |> String.replace(
+      ~r/(<meta\b[^>]*\scontent=)"[^"]*"([^>]*\sname="csrf-token")/,
+      "\\1\"X\"\\2"
+    )
+    |> String.replace(~r/(\sname="_csrf_token"[^>]*\svalue=)"[^"]*"/, "\\1\"X\"")
+    |> String.replace(~r/(\svalue=)"[^"]*"([^>]*\sname="_csrf_token")/, "\\1\"X\"\\2")
+    |> String.replace(~r/(\snonce=)"[^"]*"/, "\\1\"X\"")
   end
 
   test "the other sign-in pages follow the browser too", %{conn: conn} do

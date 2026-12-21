@@ -1,7 +1,7 @@
 <!-- doc-tier: agent | canonical-for: epic-cycle-concurrency-benchmark | budget: 3600tok -->
 # Epic Cycle concurrency benchmark protocol
 
-`scripts/run_concurrency_benchmark.py` is the sole supported Epic Cycle concurrency trial path. It measures one fixed design: six equal assignments at widths **1, 2, 3, and 6**. It is not a generic command interceptor, OMX runtime wrapper, or permission to observe processes the runner did not start.
+`scripts/run_concurrency_benchmark.py` is the sole supported Epic Cycle concurrency trial path. It measures one fixed design: six equal assignments at widths **1, 2, 3, and 6**. It is not a generic command interceptor, agent-runtime wrapper, or permission to observe processes the runner did not start.
 
 ## Frozen experiment
 

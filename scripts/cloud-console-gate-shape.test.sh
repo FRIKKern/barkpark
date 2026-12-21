@@ -86,26 +86,15 @@ WFDIR="$REAL_ROOT/.github/workflows"
 REF_WF="$WFDIR/elixir.yml"
 REF_AGG="elixir-gate"
 
-pass=0
-fail=0
-
-ok() {
-  pass=$((pass + 1))
-  echo "  ok   — $1"
-}
-no() {
-  fail=$((fail + 1))
-  echo "  FAIL — $1" >&2
-}
+. "$(dirname "${BASH_SOURCE[0]}")/lib/harness.sh"
 
 # charter D37: never `printf … | grep -q`. Under `set -o pipefail` on BSD grep
 # the writer is SIGPIPE'd the instant grep matches, pipefail promotes 141 over
 # grep's success, and a match reads as a miss. A here-string has no writer.
 has() { grep -q -- "$2" <<<"$1"; }
 
-TMPROOT="$(mktemp -d "${TMPDIR:-/tmp}/cloud-console-gate-shape.XXXXXX")"
-cleanup() { rm -rf "$TMPROOT"; }
-trap cleanup EXIT
+harness_tmpdir cloud-console-gate-shape || exit 1
+TMPROOT="$TMP"
 
 echo "cloud-console-gate-shape.test.sh"
 echo
@@ -298,9 +287,17 @@ for job in needs:
     # dispatcher emits. `!= 'false'` or a bare truthiness test would run the
     # job in worlds the gate says are dead, and `decide` only forgives a skip
     # against the literal string 'false'.
+    #
+    # ONE further form is exact too: the same comparison followed by
+    # ` && !cancelled()`, verbatim (#36776 chains Console's rendered jobs, each
+    # `needs:` the one before it). `!cancelled()` only replaces the implicit
+    # `success()` on the chain link, so a red job before it does not skip this
+    # one; the dispatcher comparison is unchanged. Any other suffix, an `||`,
+    # or a looser comparison is still a mismatch (case 5, gate-loosen-chained).
     if len(gk) == 1:
         key = next(iter(gk))
-        if str(j.get("if") or "").strip() != "needs.changes.outputs.%s == 'true'" % key:
+        exact = "needs.changes.outputs.%s == 'true'" % key
+        if str(j.get("if") or "").strip() not in (exact, exact + " && !cancelled()"):
             mismatch.append(job)
     elif len(gk) == 0 and str(j.get("if") or "").strip():
         mismatch.append(job)
@@ -398,7 +395,7 @@ fact() { sed -n "s|^$2=||p" "$TMPROOT/$1.facts"; }
 assert_fact() {
   local got
   got="$(fact "$1" "$2")"
-  if [ "$got" = "$3" ]; then ok "[$1] $2 = $3"; else no "[$1] $2 = '$got', wanted '$3'"; fi
+  if [ "$got" = "$3" ]; then ok "[$1] $2 = $3"; else bad "[$1] $2 = '$got', wanted '$3'"; fi
 }
 # A lower bound, never an equality: pinning the exact roster would red this
 # harness the day a legitimate job is added, which is churn, not safety. The
@@ -407,10 +404,10 @@ assert_fact_min() {
   local got
   got="$(fact "$1" "$2")"
   case "$got" in
-    '' | *[!0-9]*) no "[$1] $2 = '$got' — not a number, the emitter is broken" ;;
+    '' | *[!0-9]*) bad "[$1] $2 = '$got' — not a number, the emitter is broken" ;;
     *)
       if [ "$got" -ge "$3" ]; then ok "[$1] $2 = $got (>= $3)"; else
-        no "[$1] $2 = $got, wanted >= $3 — the detector is neutered, not the tree clean"
+        bad "[$1] $2 = $got, wanted >= $3 — the detector is neutered, not the tree clean"
       fi
       ;;
   esac
@@ -446,7 +443,7 @@ echo "case 2: the required-context NAME is unique repo-wide"
 for n in "Cloud gate" "Console gate"; do
   got="$(python3 "$NAMESCAN" "$WFDIR" "$n")"
   if [ "$got" = "1" ]; then ok "exactly one job named '$n' in .github/workflows/"; else
-    no "'$n' names $got jobs — a required context must be unambiguous"
+    bad "'$n' names $got jobs — a required context must be unambiguous"
   fi
 done
 echo
@@ -467,7 +464,7 @@ for s in cloud console; do
   if [ "$(norm_arms "$s")" = "$REF_ARMS" ]; then
     ok "[$s] decide() covers the same results with the same polarity as elixir.yml"
   else
-    no "[$s] decide() arm map diverges from elixir.yml:
+    bad "[$s] decide() arm map diverges from elixir.yml:
 $(diff <(echo "$REF_ARMS") <(norm_arms "$s") || true)"
   fi
 done
@@ -475,7 +472,7 @@ done
 # regex that stopped matching would report three serene agreements forever.
 arm_lines="$(wc -l <<<"$REF_ARMS" | tr -d ' ')"
 if [ "$arm_lines" -ge 5 ]; then ok "the arm map is populated ($arm_lines results covered)"; else
-  no "the arm map covers $arm_lines results — the extractor is broken, not the tree uniform"
+  bad "the arm map covers $arm_lines results — the extractor is broken, not the tree uniform"
 fi
 echo "  info — decide() raw sha: elixir=$(fact elixir decide_sha_raw) cloud=$(fact cloud decide_sha_raw) console=$(fact console decide_sha_raw)"
 echo "  info — the three bodies are NOT byte-identical and are not required to be; see this file's header."
@@ -563,13 +560,13 @@ for pair in "cloud:$CLOUD_GRID" "console:$CONSOLE_GRID" "elixir:$ELIXIR_GRID"; d
   if [ "$got" = "$EXPECTED" ]; then
     ok "[$label] the 24-cell grid matches the expected verdicts exactly"
   else
-    no "[$label] grid diverges:
+    bad "[$label] grid diverges:
 $(diff <(echo "$EXPECTED") <(echo "$got") || true)"
   fi
 done
 npass="$(grep -c '=PASS$' <<<"$CLOUD_GRID" || true)"
 if [ "$npass" -eq 5 ]; then ok "exactly 5 PASS cells (D138's own measurement)"; else
-  no "$npass PASS cells, wanted 5"
+  bad "$npass PASS cells, wanted 5"
 fi
 echo
 
@@ -586,12 +583,12 @@ for pair in "cloud:$CLOUD_GRID" "console:$CONSOLE_GRID" "elixir:$ELIXIR_GRID"; d
   if has "$got" 'skipped|<empty>=RED'; then
     ok "[$label] skipped against an EMPTY gate is RED"
   else
-    no "[$label] skipped against an EMPTY gate is not RED"
+    bad "[$label] skipped against an EMPTY gate is not RED"
   fi
   if has "$got" 'skipped|false=PASS'; then
     ok "[$label] skipped against gate='false' is the ONE legitimate skip"
   else
-    no "[$label] skipped against gate='false' is not a pass"
+    bad "[$label] skipped against gate='false' is not a pass"
   fi
 done
 echo
@@ -611,7 +608,7 @@ jobs = wf["jobs"]
 agg = jobs[AGG]
 step = next(s for s in agg["steps"] if "run" in s)
 assert MODE in ("clean", "soften-skip", "extra-job", "gate-swap", "gate-loosen",
-                "coe", "matrix", "drop-need"), MODE
+                "gate-loosen-chained", "coe", "matrix", "drop-need"), MODE
 
 if MODE == "soften-skip":
     # THE DIRECTION THE FILING NAMES FIRST: soften the skipped arm so any skip
@@ -642,6 +639,14 @@ elif MODE == "gate-loosen":
     victim = next(n for n in agg["needs"]
                   if n not in ("changes",) and jobs[n].get("if"))
     jobs[victim]["if"] = str(jobs[victim]["if"]).replace("== 'true'", "!= 'false'")
+elif MODE == "gate-loosen-chained":
+    # The chained form's own loosening: `&& !cancelled()` turned into
+    # `|| !cancelled()` runs the job in every world that is not cancelled,
+    # whatever the gate says. The first CHAINED job in needs; refuses when the
+    # workflow has none, so the arm can never pass on nothing.
+    victim = next(n for n in agg["needs"]
+                  if n != "changes" and str(jobs[n].get("if") or "").endswith("&& !cancelled()"))
+    jobs[victim]["if"] = str(jobs[victim]["if"]).replace("&& !cancelled()", "|| !cancelled()")
 elif MODE == "coe":
     victim = next(n for n in agg["needs"] if n != "changes")
     jobs[victim]["continue-on-error"] = True
@@ -666,7 +671,7 @@ mutant() {
   if [ "$got" = "$want" ]; then
     ok "mutation[$label/$mode]: $key = '${got}'"
   else
-    no "mutation[$label/$mode]: $key = '${got}', wanted '${want}'"
+    bad "mutation[$label/$mode]: $key = '${got}', wanted '${want}'"
   fi
 }
 
@@ -688,12 +693,12 @@ mutant_grid() {
   got="${got%$'\n'}"
   if [ "$mode" = "clean" ]; then
     if [ "$got" = "$EXPECTED" ]; then ok "mutation[$label/clean]: the grid is unchanged by the round-trip"; else
-      no "mutation[$label/clean]: the round-trip ALONE moved the grid — the harness is measuring itself"
+      bad "mutation[$label/clean]: the round-trip ALONE moved the grid — the harness is measuring itself"
     fi
     return 0
   fi
   if [ "$got" = "$EXPECTED" ]; then
-    no "mutation[$label/$mode]: the grid did NOT move — the softened skip is invisible"
+    bad "mutation[$label/$mode]: the grid did NOT move — the softened skip is invisible"
   else
     ok "mutation[$label/$mode]: the grid moved ($(diff <(echo "$EXPECTED") <(echo "$got") | grep -c '^>' || true) cells) — a softened skip is DETECTED"
   fi
@@ -729,6 +734,20 @@ print(next(n for n in jobs[sys.argv[2]]["needs"]
            if n != "changes" and jobs[n].get("if")))
 PY
   )"
+  # The chained `&& !cancelled()` form (#36776) is accepted only verbatim; its
+  # loosening must fire too. Console only: cloud.yml has no chained job, and
+  # the mutation refuses (python exits non-zero) on a file without one.
+  if [ "$L" = "console" ]; then
+    mutant "$L" "$P" "$A" gate-loosen-chained gate_if_mismatch "$( \
+      python3 - "$P" "$A" <<'PY'
+import sys, yaml
+wf = yaml.safe_load(open(sys.argv[1]))
+jobs = wf["jobs"]
+print(next(n for n in jobs[sys.argv[2]]["needs"]
+           if n != "changes" and str(jobs[n].get("if") or "").endswith("&& !cancelled()")))
+PY
+    )"
+  fi
   mutant "$L" "$P" "$A" matrix     agg_matrix "True"
   mutant "$L" "$P" "$A" drop-need  blocking_not_in_needs "$( \
     python3 - "$P" "$A" <<'PY'
@@ -758,5 +777,4 @@ done
 echo
 
 echo "----"
-echo "$pass passed, $fail failed"
-[ "$fail" -eq 0 ] || exit 1
+harness_finish "cloud-console-gate-shape.test.sh"

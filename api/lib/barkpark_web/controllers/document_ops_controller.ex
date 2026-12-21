@@ -41,14 +41,25 @@ defmodule BarkparkWeb.DocumentOpsController do
   (its revision snapshot) as now, the ops apply to the current field. Another
   writer's paragraph, or another field, no longer refuses the batch; a change
   to a block it names still answers 412. Without the key, any stale rev is 412.
+
+  `"fence": "fields"` narrows a stale `ifRev` to the one field instead: unchanged
+  since `ifRev`, the ops apply to the current field; changed, the batch is a 422
+  `field_conflict` with `details.fields` naming it (decision record 0022). With no
+  snapshot of `ifRev` left, the 412.
   """
   use BarkparkWeb, :controller
 
   alias Barkpark.Content
   alias Barkpark.Content.{Errors, Warnings}
   alias BarkparkWeb.ErrorResponse
+  alias BarkparkWeb.Plugs.DocumentContract
+
+  plug DocumentContract
 
   import BarkparkWeb.ScopeHelpers, only: [scope_opts: 1]
+
+  def apply_op(conn, params) when is_map_key(params, "requestId") or is_map_key(params, "save"),
+    do: BarkparkWeb.DocumentSaveController.write(conn)
 
   def apply_op(conn, %{"dataset" => dataset, "type" => type, "doc_id" => doc_id} = params) do
     body = op_body(params)
@@ -81,11 +92,11 @@ defmodule BarkparkWeb.DocumentOpsController do
           "#{type} documents take ops at /v1/plugins/bulldocs/#{type}s/:slug/ops"
         )
 
-      not match?({:ok, _}, Content.get_schema(type, dataset, opts)) ->
-        ErrorResponse.emit(conn, {:error, :not_found}, "no schema for type #{type}")
+      opts = document_opts(conn, type, dataset, opts) ->
+        run_op(conn, doc_id, type, body, dataset, opts ++ [if_rev: if_rev])
 
       true ->
-        run_op(conn, doc_id, type, body, dataset, opts ++ [if_rev: if_rev])
+        ErrorResponse.emit(conn, {:error, :not_found}, "no schema for type #{type}")
     end
   end
 
@@ -99,6 +110,10 @@ defmodule BarkparkWeb.DocumentOpsController do
 
   defp valid_op?(op), do: is_map(op) and is_binary(op["op"])
   defp valid_ops?(ops), do: is_list(ops) and ops != [] and Enum.all?(ops, &valid_op?/1)
+
+  def apply_field_ops(conn, params)
+      when is_map_key(params, "requestId") or is_map_key(params, "save"),
+      do: BarkparkWeb.DocumentSaveController.write(conn)
 
   def apply_field_ops(
         conn,
@@ -133,19 +148,47 @@ defmodule BarkparkWeb.DocumentOpsController do
           "#{type} documents take ops at /v1/plugins/bulldocs/#{type}s/:slug/ops"
         )
 
-      not match?({:ok, _}, Content.get_schema(type, dataset, opts)) ->
-        ErrorResponse.emit(conn, {:error, :not_found}, "no schema for type #{type}")
-
-      true ->
+      opts = document_opts(conn, type, dataset, opts) ->
         target = edit_target(doc_id, type, dataset, opts)
         opts = opts ++ [if_rev: if_rev]
 
-        fence = if params["fence"] == "blocks", do: [fence: :blocks], else: []
+        fence =
+          case params["fence"] do
+            "blocks" -> [fence: :blocks]
+            "fields" -> [fence: :fields]
+            _ -> []
+          end
+
         Warnings.reset()
 
         Content.apply_field_block_ops(target, type, field, ops, dataset, opts ++ fence)
         |> draft_gone_under(target, type, dataset, opts)
         |> field_ops_response(conn)
+
+      true ->
+        ErrorResponse.emit(conn, {:error, :not_found}, "no schema for type #{type}")
+    end
+  end
+
+  # The raw lookup is only the presence check (a miss is a 404). The schema that
+  # rides along as `:field_revs_schema` reaches Envelope field redaction, so it
+  # comes from the redaction resolver instead.
+  defp document_opts(conn, type, dataset, opts) do
+    case Content.get_schema(type, dataset, opts) do
+      {:ok, _schema} ->
+        if DocumentContract.representation(conn) == :v0_2,
+          do: field_revs_schema(type, dataset, opts),
+          else: opts
+
+      _ ->
+        nil
+    end
+  end
+
+  defp field_revs_schema(type, dataset, opts) do
+    case Content.Schema.get_schema_for_redaction(type, dataset, opts) do
+      {:ok, schema} -> Keyword.put(opts, :field_revs_schema, schema)
+      :error -> nil
     end
   end
 
@@ -224,6 +267,10 @@ defmodule BarkparkWeb.DocumentOpsController do
         ErrorResponse.emit(conn, {:error, :not_found})
 
       {:error, {:rev_mismatch, %{}} = reason} ->
+        ErrorResponse.emit(conn, {:error, reason})
+
+      # `fence: "fields"` and another editor changed the field (decision record 0022).
+      {:error, {:field_conflict, %{}} = reason} ->
         ErrorResponse.emit(conn, {:error, reason})
 
       {:error, :precondition_failed} ->

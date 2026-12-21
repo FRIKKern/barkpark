@@ -45,7 +45,7 @@ defmodule Barkpark.Content.DeskSearchScopeTest do
         Keyword.put(scope, :source, :api)
       )
 
-    {:ok, _} = Content.publish_document(id, type, @dataset, scope)
+    {:ok, _} = BarkparkWeb.PublishReviewTestHelpers.publish_document(id, type, @dataset, scope)
   end
 
   defp draft!(type, id, title, scope) do

@@ -64,11 +64,10 @@ function normalizeHost(host) {
 //
 // DERIVED FROM THE EMITTERS, NOT GUESSED. The list below is the census of what
 // the repo's generators actually write:
-//   * design/emit.mjs — its exported ARTIFACTS array (18 entries) plus the
-//     paper-editor mirror post-step.
+//   * design/emit.mjs — its exported ARTIFACTS array plus the paper-editor
+//     mirror post-step.
 //   * the tooling/ emitters — every `writeFileSync` site under tooling/, with
 //     each output constant resolved to its real path.
-// The previous list was wrong in BOTH directions and this fixes both.
 //
 // THE MARKER-SPLICE BOUNDARY (the rule that decides membership).
 // design/emit.mjs writes an artifact in one of two shapes, and only ONE of them
@@ -87,17 +86,10 @@ function normalizeHost(host) {
 // HERE. It is partly source: the file's identity, structure and the great
 // majority of its bytes are hand-written, and a read of it is overwhelmingly
 // likely to be a read of that hand-written part. Levelling it L4 would DEFLATE
-// the authority of an honest source read — the mirror-image bug of the
-// inflation this list exists to stop, and a new bug of our own. The splice
-// targets are therefore deliberately absent below, and the near-miss tests in
-// test/level-artifacts.test.mjs pin that absence so a future widening cannot
-// silently swallow them.
-//
-// REMOVED: /(^|\/)design\/(dist|out|generated|emitted)\//. It matched NOTHING
-// real — design/emit.mjs has never written into such a directory (see the two
-// shapes above), so every regenerable token file derived L3, i.e. SOURCE-
-// checkout authority for a file that is not source. That is authority
-// INFLATION, the exact failure this epic exists to stop.
+// the authority of an honest source read — the mirror image of the inflation
+// this list exists to stop. The splice targets are therefore deliberately
+// absent below, and the near-miss tests in test/level-artifacts.test.mjs pin
+// that absence.
 //
 // Suffix sets are deliberately NARROW — exactly the extensions the census
 // found (`_gen.go`, `_gen.ex`, `.gen.ts`). A new emitter extension is a
@@ -124,7 +116,7 @@ export const GENERATED_ARTIFACT_PATTERNS = Object.freeze([
   // Each resolved from its emitter's output constant. Enumerated rather than
   // globbed because tooling/<seg>/ ALSO holds hand-authored config and
   // fixtures (blast-radius/config.json, consistency/config.json,
-  // cody/bindings.json, doc-truth/doc-refs.json) which must keep deriving L3.
+  // doc-truth/doc-refs.json) which must keep deriving L3.
   /(^|\/)tooling\/blast-radius\/(?:index|last-impact|verdict-cache)\.json$/,
   /(^|\/)tooling\/symbol-graph\/symbols\.json$/,
   /(^|\/)tooling\/map\/manifest\.json$/,
@@ -144,20 +136,14 @@ export const GENERATED_ARTIFACT_PATTERNS = Object.freeze([
 
   // KNOWN, DELIBERATE OMISSION — tooling/grip/fixtures/evidence-corpus.json.
   // harvest.mjs writes it, so by the census rule above it IS an emitted
-  // artifact and belongs on this list. It is held out on purpose, and the
-  // reason is worth stating rather than leaving as a silent gap:
+  // artifact. It is held out on purpose: L4 sits BELOW L3, so adding it would
+  // make checkCeiling REJECT the stored L3 claims that cite a read of the
+  // frozen corpus. That is a cost avoided, NOT a judgment that the file is
+  // source (tgw2-l4-grip-corpus-selfref).
   //
-  // L4 sits BELOW L3 on the ladder, so adding it would make checkCeiling start
-  // REJECTING the in-flight L3 claims of every slice that cites a read of the
-  // frozen corpus — this wave's own siblings included. That is a real cost paid
-  // to avoid a mid-wave break, NOT a judgment that the file is source. It is
-  // filed as tgw2-l4-grip-corpus-selfref and should be added once the wave that
-  // depends on those L3 citations has merged.
-  //
-  // The same question hangs over tooling/concept-map/boundary-baseline.json,
-  // which IS listed above: it is regenerable, but it is also checked in and
-  // read as a reference. The two are ruled differently today and that
-  // inconsistency is known, not overlooked.
+  // tooling/concept-map/boundary-baseline.json, listed above, is regenerable
+  // but also checked in and read as a reference. The two are ruled differently
+  // and that inconsistency is known.
 
   // --- tooling/ emitters: the scalar hand-off files ---
   // batch-count.txt / review-count.txt / issues-stale.txt / taxonomy-input.txt
@@ -202,10 +188,10 @@ function isGeneratedArtifactPath(token, observedAt) {
 // --- command-shape predicates ------------------------------------------------
 
 // ssh: ALLOW FLAGS between `ssh` and the `user@host` — an adjacency regex
-// false-demoted a genuine `ssh -o BatchMode=yes … root@…` read during
-// verification. The ratified pattern is /\bssh\b[^\n]*@/ (charter D2). The
-// zero-false-demotion bar on honest flag-bearing invocations outranks the
-// residual promotion risk of an `@` elsewhere on the line.
+// would demote a genuine `ssh -o BatchMode=yes … root@…` read. The ratified
+// pattern is /\bssh\b[^\n]*@/ (charter D2). The zero-false-demotion bar on
+// honest flag-bearing invocations outranks the residual promotion risk of an
+// `@` elsewhere on the line.
 const SSH_READ = /\bssh\b[^\n]*@/;
 
 // git show against a REMOTE ref (origin/…, upstream/…, refs/remotes/…) is an
@@ -244,8 +230,7 @@ const SEGMENT_KEYWORDS = new Set(["do", "then", "else", "elif", "!"]);
 
 // Heads that MOVE but never READ. A segment headed by one of these contributes
 // NO level at all — it is a wrapper, and the compound's authority comes from
-// its sibling segments. This is the honest half of "add cd to L3_HEADS": the
-// head is found past the wrapper without the wrapper inheriting a level.
+// its sibling segments.
 const NAVIGATION_HEADS = new Set(["cd", "pushd", "popd", "for", "while", "until", "if", "case", "done", "fi", "esac", "export", "set", "source", "."]);
 
 function headToken(command) {
@@ -357,17 +342,17 @@ const REMOTE_API_HEADS = new Set(["bp", "gh"]);
 // it at the remote-API L2 is a one-level authority INFLATION: checkCeiling
 // accepts an author's L2 claim on a fact only the local tree can settle.
 //
-// The boundary is the whole judgment, re-derived from the two source files, not
-// assumed: `pull` and `ls --remote` live in scaffy_remote_cmd.go, carry a
-// `Server` and hit `<server>/v1/data/query/<dataset>/command` — they stay L2.
-// The demotion therefore requires BOTH (a) a local verb AND (b) NO url token in
-// the command: a non-loopback `-s https://…` reaches the L2 branch below, and a
-// loopback `-s http://localhost…` is already caught by hasOnlyLoopbackTargets
-// (L3). Only the URL-FREE local-verb invocation is demoted here.
+// The boundary is the whole judgment: `pull` and `ls --remote` live in
+// scaffy_remote_cmd.go, carry a `Server` and hit
+// `<server>/v1/data/query/<dataset>/command` — they stay L2. The demotion
+// therefore requires BOTH (a) a local verb AND (b) NO url token in the command:
+// a non-loopback `-s https://…` reaches the L2 branch below, and a loopback `-s
+// http://localhost…` is already caught by hasOnlyLoopbackTargets (L3). Only the
+// URL-FREE local-verb invocation is demoted here.
 const LOCAL_SCAFFY_VERBS = new Set(["validate", "fmt", "run", "remove", "discover"]);
 
 // The value-taking global flags, mirrored from internal/cli/globals.go's
-// `valueFlags` map (the arity AUTHORITY — 13 keys). The subcommand anchor below
+// `valueFlags` map (the arity authority). The subcommand anchor below
 // must skip the VALUE each of these consumes, not just the flag, or it lands one
 // token early on the flag's argument. Every OTHER flag (`--json`, `-q`, an
 // unknown command-local `--check`) is boolean-shaped: it consumes itself only.
@@ -382,26 +367,23 @@ const SCAFFY_ANCHOR_VALUE_GLOBALS = new Set([
 // invocation whose SUBCOMMAND is `scaffy` and whose scaffy VERB is one of the
 // five pure-local verbs.
 //
-// THE ANCHOR (why not tokens.indexOf("scaffy")): a bare indexOf matches the word
-// "scaffy" ANYWHERE in the token stream, so a genuine REMOTE `bp` read that
-// merely carries 'scaffy' as an ARGUMENT — `bp task get scaffy validate x.scaffy`,
-// `bp search query scaffy validate` — was mis-read as a local scaffy verb and
-// OVER-DEMOTED L2→L3, making checkCeiling refuse an honest L2 claim. The verb is
-// only a scaffy verb when `scaffy` sits at the SUBCOMMAND position: the first
-// token after `bp` that is not a global flag (nor a value a value-taking global
-// consumed). We locate `bp` via headToken (which already unwraps env-assignments
-// and prefix wrappers), then walk the remainder skipping each global flag AND the
+// THE ANCHOR (why not tokens.indexOf("scaffy")): a bare indexOf matches the
+// word "scaffy" ANYWHERE in the token stream, so a genuine REMOTE `bp` read
+// that merely carries 'scaffy' as an ARGUMENT — `bp task get scaffy validate
+// x.scaffy`, `bp search query scaffy validate` — would be OVER-DEMOTED L2→L3,
+// and checkCeiling would refuse an honest L2 claim. The verb is only a scaffy
+// verb when `scaffy` sits at the SUBCOMMAND position: the first token after
+// `bp` that is not a global flag (nor a value a value-taking global consumed).
+// We locate `bp` via headToken (which already unwraps env-assignments and
+// prefix wrappers), then walk the remainder skipping each global flag AND the
 // value it eats, per the globals.go arity authority.
 function isLocalScaffyInvocation(command) {
   URL_TOKEN.lastIndex = 0;
   if (URL_TOKEN.exec(command) !== null) return false; // any url ⇒ not the URL-free local shape
   const { head, rest } = headToken(command);
   if (head !== "bp") return false;
-  // Walk to the subcommand: skip leading global flags, consuming the value each
-  // value-taking global takes (i += 2) vs a boolean/unknown flag (i += 1). A
-  // long `--flag=value` is self-contained (i += 1); a short `-o=json` is NOT the
-  // globals.go inline form, so it falls through to the i += 1 branch — also
-  // self-contained (the value is attached), which lands correctly either way.
+  // A long `--flag=value` is self-contained; a short `-o=json` is NOT the
+  // globals.go inline form, but its value is attached too, so i += 1 is right.
   let i = 0;
   while (i < rest.length) {
     const tok = rest[i];
@@ -440,14 +422,13 @@ function hasOnlyLoopbackTargets(command) {
 
 // --- the parseability floor --------------------------------------------------
 
-// 13.3% of the frozen corpus's rerun strings are PROSE, not commands. The
-// grammar inspects a head token and never asks whether the string PARSES, so
-// any prose beginning with — or containing — a blessed token inherits that
-// token's authority: `bp sites -o json | python3 (count)` would otherwise
-// derive L2 off `bp`, and `cd api && (Edit: add agent_state to the base map)
-// && CC=clang mix test …` would derive L3 off `mix` even though the run is not
-// reproducible without a human edit. A recipe that cannot be re-run is not a
-// recipe.
+// Some stored rerun strings are PROSE, not commands. The grammar inspects a
+// head token and never asks whether the string PARSES, so any prose beginning
+// with — or containing — a blessed token inherits that token's authority: `bp
+// sites -o json | python3 (count)` would otherwise derive L2 off `bp`, and `cd
+// api && (Edit: add agent_state to the base map) && CC=clang mix test …` would
+// derive L3 off `mix` even though the run is not reproducible without a human
+// edit. A recipe that cannot be re-run is not a recipe.
 //
 // STRUCTURAL, PURE, CLOCK-FREE: no child_process, no filesystem, no clock. It
 // cannot ask a shell to parse the string, so it looks for shapes prose has and
@@ -506,12 +487,10 @@ const SLASH_JOINED_NUMBERS = /(^|\s)\d+(\/\d+)+(\s|$)/;
 // (`count(…)`) is attached to a word character and never examined.
 //
 // A BACKSLASH-ESCAPED paren is not a group at all — it is a literal argument
-// passed to a program, and `find . \( -name a -o -name b \)` is the shape that
-// matters: `-name` is not a plausible command head, so the escaped group read
-// as prose and floored a perfectly good `find` from L3 to L6. Zero occurrences
-// in the 651-command corpus, so the distribution measurement was blind to it,
-// exactly as it was blind to the `sort < in > out` cry-wolf the builder found
-// by hand. A corpus is a lower bound on cry-wolf, never a proof of its absence.
+// passed to a program. Without the backslash exclusion,
+// `find . \( -name a -o -name b \)` would read as prose (`-name` is not a
+// command head) and a good `find` would floor from L3 to L6. A corpus is a
+// lower bound on cry-wolf, never a proof of its absence.
 const PAREN_GROUP = /(^|[^$\w\\])\(([^()\n]{0,240})\)/g;
 
 function parentheticalIsProse(mask) {
@@ -592,12 +571,10 @@ function segmentLevel(text, maskText = text, observedAt) {
   const mentionOnly = READER_HEADS.has(head) && !/[<>$]\(/.test(masked);
   // …and a segment HEADED BY the command itself is never a mention of it: its
   // own quoted arguments belong to it. `ssh "root@host" uptime` and
-  // `git show 'origin/main:api/mix.exs'` quote a DESTINATION, they do not name
-  // a command inside prose — and reading those through the mask demoted a live
-  // production read L1→L6 and an origin read L2→L3, the exact false-demotion
-  // direction this change is barred from moving. `headToken` already unwraps
-  // PREFIX_WRAPPERS, so `timeout 30 ssh "root@h" …` is covered too. Masking
-  // still governs every OTHER head, which is what keeps `echo "ssh root@host"`
+  // `git show 'origin/main:api/mix.exs'` quote a DESTINATION; reading them
+  // through the mask would falsely demote L1→L6 and L2→L3. `headToken` already
+  // unwraps PREFIX_WRAPPERS, so `timeout 30 ssh "root@h" …` is covered too.
+  // Masking still governs every OTHER head, which keeps `echo "ssh root@host"`
   // at L6.
   const probe = (name) => (head === name ? command : masked);
 
@@ -707,10 +684,10 @@ export function checkCeiling(claimed, derived) {
 
 // --- classifyRef -------------------------------------------------------------
 
-// A path:line reference MUST carry a directory component. A bare
-// `notifications.ex:389-397` sent a verifier to api/lib and returned empty —
-// the real file was cloud/lib/barkpark_cloud/notifications.ex. Ambiguity in a
-// reference is a wrong value waiting to be read.
+// A path:line reference MUST carry a directory component: a bare filename
+// resolves against whichever tree the reader stands in, and two trees can hold
+// files of the same name. Ambiguity in a reference is a wrong value waiting to
+// be read.
 const PATH_LINE_REF = /^(?<path>[^:\s]+):(?<start>\d+)(?:-(?<end>\d+))?$/;
 
 export function classifyRef(ref) {
@@ -736,10 +713,9 @@ export function classifyRef(ref) {
 // --- isDiscretePredicate -----------------------------------------------------
 
 // D7: only DISCRETE predicates are admissible. A continuous measurement (a
-// float with a time unit — duration, latency) drifts run to run: one L1 curl
-// returned a stable code=200 while t_total moved 0.116 / 0.135 / 0.118 across
-// three runs. Such a quantity is admissible only when the claim declares a
-// PREDICATE over it (a threshold comparison), which collapses the
+// float with a time unit — duration, latency) drifts run to run even when the
+// status code is stable. Such a quantity is admissible only when the claim
+// declares a PREDICATE over it (a threshold comparison), which collapses the
 // distribution to a boolean. Callers flag a false return as
 // INADMISSIBLE-CONTINUOUS.
 const CONTINUOUS_MEASUREMENT = /\b\d+\.\d+\s*(?:s|ms|us|µs|ns|sec|secs|seconds|millis|milliseconds|minutes?)\b/i;

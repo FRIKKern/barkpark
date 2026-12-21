@@ -1,8 +1,9 @@
-# concept-map — cqv8, the concept / feature layer
+# concept-map — the concept / feature layer
 
-Makes Cody good at **feature-based architecture as a core skill**: grade how well a
-codebase materializes its concepts as feature folders, and scaffold new ones into the
-right shape. Built on the cqv5 symbol graph (`tooling/symbol-graph/`).
+Grades how well the codebase turns its concepts into feature folders, and
+scaffolds new ones into the right shape. Built on the symbol graph
+(`tooling/symbol-graph/`). The code comments call this round "cqv8"; see
+[`tooling/README.md`](../README.md) for the old names.
 
 The thesis: **feature architecture = making the filesystem agree with the dependency
 graph.** A concept is a cohesive cluster of symbols; a feature folder makes it
@@ -20,6 +21,17 @@ not plugin.
 | `manifest.mjs` | Per-feature manifest schema (`name·surface·deps·ownedTables·roles`) + synthesis from the graph. The declared boundary that makes the analysis exact instead of regex-fuzzy. |
 | `scaffold.mjs` | Generative, propose-only. `new <name> [--touches a,b]` projects the concept's coupling → **feature-folder** (isolated) or **cross-folder** (kernel-touching) → emits the learned anatomy as a dry-run plan under `.scaffold-staging/` (never mutates the repo). |
 | `boundary.mjs` | The never-worse gate. Flags a proposed change that adds a sideways edge, a kernel→feature edge (wrong direction), or scatter; `proposeRecolocation(concept)` proposes colocating a scattered concept, gated to lose no file. Propose-only. |
+| `ci-boundary.mjs` | The CI gate (**Boundary gate** in `architecture.yml`). Compares `boundary.mjs` output with `boundary-baseline.json` and `accepted-until-fixed.json`; see below. |
+| `concept-tokens.mjs` | The one matcher that folds a cross-tree file into a concept by path segment (never the tree root). Shared by every pass. |
+| `entrypoints.mjs` | The one predicate for entry-point files (web layer, Mix tasks, `application.ex`), whose feature→feature edges count as orchestration, not coupling. |
+| `registration.mjs` | The one predicate for the plugin registration surface (`register_schemas` / `register_routes`), which separates CLEAN-FEATURE from CLEAN-NONPLUGIN. |
+
+| Data and tests | What it is |
+|---|---|
+| `boundary-baseline.json` | The known architecture debt the gate compares against. Rewrite it only with `ci-boundary.mjs --write-baseline` when debt is paid down. |
+| `accepted-until-fixed.json` | Identities the gate tolerates, each tied to the task row that owes the fix; see below. |
+| `ci-boundary.test.mjs` | Tests for `ci-boundary.mjs`, including mutation tests of each arm. |
+| `concept-tokens.test.mjs` | Proves the concept-token matcher never matches the tree root. |
 
 ## Run it
 
@@ -30,7 +42,6 @@ node tooling/concept-map/grade.mjs --json        # the five-gap verdicts
 node tooling/concept-map/scaffold.mjs new pricing            # → feature-folder plan
 node tooling/concept-map/scaffold.mjs new billing-core --touches content,tenancy   # → cross-folder
 node tooling/concept-map/boundary.mjs --json     # current violations + a recolocation
-node tooling/concept-map/acceptance-p{1,2,3,4,5}.mjs         # the gates
 ```
 
 Reads `tooling/symbol-graph/symbols.json` (a gitignored built artifact — run
@@ -41,7 +52,7 @@ Reads `tooling/symbol-graph/symbols.json` (a gitignored built artifact — run
 - **Computed live, never hardcoded** — every number falls out of the real graph; exemplar
   exclusions (`media` Ca 28, `frt` coh 0.60) come from the coupling math, not a name list.
 - **Propose-only** — `scaffold` and `boundary` never move or write a repo file; they emit
-  plans. Recolocation is gated by a lose-no-file never-worse check (the cqv7 pattern).
+  plans. Recolocation is gated by a lose-no-file never-worse check.
 - **Learned per-repo** — anatomy is inferred from *this* repo's clean features, so the same
   tools generalize to any Go/TS/Elixir codebase.
 
@@ -82,7 +93,7 @@ module (anchor asserted to occur exactly once, diff asserted non-empty) and the
 case is proven to stop firing.
 
 ```bash
-node --test tooling/concept-map/ci-boundary.test.mjs   # 36 tests, the arms included
+node --test tooling/concept-map/ci-boundary.test.mjs   # 54 tests, the arms included
 ```
 
 ## A LOCAL RUN GATES NOTHING IN A COLD TREE — read this before wording a criterion

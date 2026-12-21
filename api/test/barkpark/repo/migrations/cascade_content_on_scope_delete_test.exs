@@ -243,18 +243,28 @@ defmodule Barkpark.Repo.Migrations.CascadeContentOnScopeDeleteTest do
   end
 
   describe "down/0 restores SET NULL semantics" do
-    test "after rollback a workspace delete SET-NULLs the content scope instead of cascading" do
+    test "after rollback a workspace delete sets each document scope key to NULL" do
       CascadeContentOnScopeDelete.apply_down(Repo)
 
       try do
         {ws, project, dataset} = scope()
-        insert_document!("doc-downrev", ws, project, dataset)
+
+        # Each SET NULL updates the row and can recheck its other FKs before
+        # their own SET NULL runs. Postgres orders those triggers by name, which
+        # depends on the OIDs assigned when apply_down recreates the FKs.
+        # Give each document one path from the same workspace delete.
+        absent = %{id: nil}
+        slug_only = %{dataset | id: nil}
+        insert_document!("down-ws", ws, absent, slug_only)
+        insert_document!("down-project", absent, project, slug_only)
+        insert_document!("down-dataset", absent, absent, dataset)
 
         delete_workspace!(ws)
 
-        # The document SURVIVES — its scope columns went NULL (legacy behaviour).
-        assert count("documents", "doc_id", "doc-downrev") == 1
-        assert count_orphaned("documents", "doc_id", "doc-downrev") == 1
+        for doc_id <- ~w(down-ws down-project down-dataset) do
+          assert count("documents", "doc_id", doc_id) == 1
+          assert count_orphaned("documents", "doc_id", doc_id) == 1
+        end
       after
         # Re-apply up so the schema is back in the migrated state for any other
         # test sharing this sandbox transaction's connection.

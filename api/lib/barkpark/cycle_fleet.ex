@@ -3018,7 +3018,23 @@ defmodule Barkpark.CycleFleet do
     end
   end
 
-  defp materialize_release_paper(candidate) do
+  # Public ONLY for `WritersRevisionTest` (#28410). Called outside production's
+  # transaction it takes its own, so an error never commits the update.
+  @doc false
+  def materialize_release_paper(candidate) do
+    if Repo.in_transaction?() do
+      materialize_paper_locked(candidate)
+    else
+      case Repo.transaction(fn ->
+             with {:error, why} <- materialize_paper_locked(candidate), do: Repo.rollback(why)
+           end) do
+        {:ok, result} -> result
+        {:error, reason} -> {:error, reason}
+      end
+    end
+  end
+
+  defp materialize_paper_locked(candidate) do
     document =
       Repo.one(from d in Document, where: d.id == ^candidate.document_id, lock: "FOR UPDATE")
 
@@ -3034,7 +3050,8 @@ defmodule Barkpark.CycleFleet do
                  d.id == ^document.id and d.rev == ^candidate.base_document_rev and
                    d.current_revision_id == ^candidate.base_current_revision_id and
                    d.released_revision_id == ^candidate.base_released_revision_id
-             ),
+             )
+             |> Document.stamp_update(document, candidate.id, candidate.content, candidate.title),
              set: [
                title: candidate.title,
                status: candidate.status,
@@ -3060,20 +3077,21 @@ defmodule Barkpark.CycleFleet do
         },
         "after" => %{
           "rev" => candidate.id,
-          "current_revision_id" => candidate.id,
-          "released_revision_id" => candidate.id
+          "current_revision_id" => revision.id,
+          "released_revision_id" => revision.id
         }
       }
 
       {:ok, revision, receipt}
     else
-      false -> {:error, :paper_candidate_stale}
-      {0, _} -> {:error, :paper_candidate_stale}
       {:error, reason} -> {:error, reason}
       _ -> {:error, :paper_candidate_stale}
     end
   end
 
+  # Every materialization writes ONE new revision row with its `rev` (#28410):
+  # under the candidate id the first time, under a fresh id on a re-promotion
+  # after a rollback. The bind trigger moves both pointers to the new row.
   defp insert_candidate_revision(candidate, document) do
     attrs = %{
       document_id: document.id,
@@ -3085,6 +3103,7 @@ defmodule Barkpark.CycleFleet do
       status: candidate.status,
       content: candidate.content,
       action: "publish",
+      rev: candidate.id,
       workspace_id: document.workspace_id,
       project_id: document.project_id
     }
@@ -3093,32 +3112,25 @@ defmodule Barkpark.CycleFleet do
            from revision in Revision, where: revision.id == ^candidate.id, lock: "FOR SHARE"
          ) do
       nil ->
-        %Revision{}
-        |> Revision.changeset(attrs)
-        |> Ecto.Changeset.put_change(:id, candidate.id)
-        |> Repo.insert()
+        insert_release_revision(attrs, candidate.id)
 
       %Revision{} = revision ->
-        if exact_candidate_revision?(revision, attrs) do
-          {count, _} =
-            Repo.update_all(
-              from(row in Document, where: row.id == ^document.id and row.rev == ^candidate.id),
-              set: [
-                current_revision_id: candidate.id,
-                released_revision_id: candidate.id,
-                updated_at: DateTime.utc_now()
-              ]
-            )
-
-          if count == 1, do: {:ok, revision}, else: {:error, :paper_candidate_stale}
-        else
-          {:error, :paper_candidate_conflict}
-        end
+        if exact_candidate_revision?(revision, attrs),
+          do: insert_release_revision(attrs, Ecto.UUID.generate()),
+          else: {:error, :paper_candidate_conflict}
     end
   end
 
+  defp insert_release_revision(attrs, id) do
+    %Revision{}
+    |> Revision.changeset(attrs)
+    |> Ecto.Changeset.put_change(:id, id)
+    |> Repo.insert()
+  end
+
+  # Same candidate when every snapshotted field matches; pre-#28410 rows lack `rev`.
   defp exact_candidate_revision?(revision, attrs) do
-    Enum.all?(attrs, fn {field, value} -> Map.get(revision, field) == value end)
+    Enum.all?(Map.delete(attrs, :rev), fn {field, value} -> Map.get(revision, field) == value end)
   end
 
   defp legacy_promotion_gate(target, receipt_digest, release_admission, successor_revision) do
@@ -3225,24 +3237,10 @@ defmodule Barkpark.CycleFleet do
     end)
   end
 
-  # ── SEAT CLASSIFICATION (task-d507d3d83476b57d, ruling clause (d)) ────────
-  #
-  # A raw `Repo.update_all` on `Document` keyed by UUID PK — the only seat of
-  # the five that never passes through `Document.changeset`, and therefore the
-  # only one whose harm is NOT a nil-workspace stamp: it sets rev / revision
-  # pointers / title / status / content and touches no scope column at all, so
-  # it can neither create a row nor null one's workspace.
-  #
-  # Its harm is the other direction — a CROSS-TENANT write. The document ids come
-  # from `release_materialization["documents"]`, replayed out of stored promotion
-  # EVENTS, and the statement then rewrote whatever row carried that id in ANY
-  # workspace. CLASS (a) by the ruling's wording (a scope context EXISTS and was
-  # not consulted), so the remedy is a REFUSAL, not a Default stamp: the wave's
-  # own `workspace_id` is the authority — `rollback_correction/2` already
-  # requires `root.project_id` — and a document outside it halts the restore with
-  # `:paper_restore_scope_mismatch`, rolling the whole rollback back. A root wave
-  # with a nil workspace (pre-tenancy fleet rows) keeps the old behaviour rather
-  # than refusing a rollback nobody can scope — the ruling's residual arm.
+  # task-d507d3d83476b57d: historical release events carry document IDs.
+  # A raw update by UUID alone could restore a row from another workspace.
+  # Check the locked row against the root wave before restoring anything.
+  # Pre-tenancy waves lack a workspace and retain their original behavior.
   defp restore_release_document({document_id, expected, state}, %Wave{} = root, :ok) do
     document = Repo.one(from d in Document, where: d.id == ^document_id, lock: "FOR UPDATE")
     revision = Repo.get(Revision, state["current_revision_id"])
@@ -3268,7 +3266,9 @@ defmodule Barkpark.CycleFleet do
          document.current_revision_id == expected["current_revision_id"] and
          document.released_revision_id == expected["released_revision_id"] do
       {count, _} =
-        Repo.update_all(from(d in Document, where: d.id == ^document.id),
+        Repo.update_all(
+          from(d in Document, where: d.id == ^document.id)
+          |> Document.stamp_update(document, state["rev"], revision.content, revision.title),
           set: [
             rev: state["rev"],
             current_revision_id: state["current_revision_id"],

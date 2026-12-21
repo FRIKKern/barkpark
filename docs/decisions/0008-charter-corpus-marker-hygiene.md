@@ -17,9 +17,10 @@ Two corrections the evidence forces:
 
 1. **There is no customer email.** The `gyldendal.no` address is the repo
    owner's own former work identity — `.claude/workflows/bp-cloud-gui-remake-charter.md`
-   lists it beside two others as "(owner)", and `tooling/jarl-corpus-surveys/wave-a.json`
-   records it under `frikk_identities` as a **git commit author** with 179
-   commits, i.e. already published in every repo it committed to. It is the
+   lists it beside two others as "(owner)", and a July corpus survey file
+   (`wave-a.json`, since deleted; it stays in git history) recorded it under
+   `frikk_identities` as a **git commit author** with 179 commits, i.e.
+   already published in every repo it committed to. It is the
    owner's address at a third-party *organisation*, not a third party's data.
 2. **"92+ charters" understates it by 3.7x.** The real union is 346 files.
 
@@ -72,6 +73,7 @@ This change is forward-only.
 
 **Also for the owner:** the same charter line that names the `gyldendal.no`
 address also names two further personal addresses on the `jarl.no` domain, and
-`tooling/jarl-corpus-surveys/wave-a.json` carries a third on `jarl.email`. All
+that July survey file (`wave-a.json`, now deleted) carried a third on
+`jarl.email`. All
 three fall outside this row's six markers, so they are untouched here and the
 guard does not cover them. Widening the marker set is an owner call.

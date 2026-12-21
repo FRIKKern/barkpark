@@ -42,7 +42,7 @@ defmodule BarkparkCloud.Web.Auth do
   alias BarkparkCloud.Accounts
   alias BarkparkCloud.Accounts.Authz
   alias BarkparkCloud.Accounts.TeamMembership
-  alias BarkparkCloud.Notifications
+  alias BarkparkCloud.PlatformAdmins
   alias BarkparkCloud.Registry
 
   # The roles the ladder actually ranks, read at COMPILE TIME from the one
@@ -439,19 +439,19 @@ defmodule BarkparkCloud.Web.Auth do
   end
 
   @doc """
-  Require a USER SESSION whose email is on the platform-operator allowlist — the
+  Require a USER SESSION whose user id is on the platform-admin allowlist — the
   gate for the read-mostly Operator console (`/v1/operator/*`, GR39). Runs
   `require_user/2` first (idempotent if `current_user` is already assigned), then
-  checks the resolved email against `Notifications.platform_admin_emails/0` — the
-  SAME allowlist that feeds `/v1/me`'s `platform_operator` boolean, so operator-
+  checks the user through `PlatformAdmins.admin?/1` (`PLATFORM_ADMIN_USER_IDS`) —
+  the SAME check that feeds `/v1/me`'s `platform_operator` boolean, so operator-
   ness has ONE definition and `isu-backlog-operator-principal` inherits both.
 
   Fails CLOSED:
 
     * 401 when no/invalid session token (delegated to `require_user/2`).
     * 403 when authenticated but NOT on the allowlist — and, because the
-      allowlist resolves config emails against REGISTERED users and reads `[]`
-      when unset, an unconfigured platform 403s every user rather than opening
+      allowlist holds no valid id when unset (or set to invalid entries only),
+      an unconfigured platform 403s every user rather than opening
       the operator surface by omission. Those two 403s are DIFFERENT FACTS and
       say so: the unconfigured one carries an additive `allowlist:
       "unconfigured"` evidence key, the not-on-a-populated-list one does not, so
@@ -491,18 +491,21 @@ defmodule BarkparkCloud.Web.Auth do
       # The unconfigured arm now carries an ADDITIVE `allowlist: "unconfigured"`
       # key; the `forbidden` slug, `required` and `scope` are untouched on both
       # arms, so every client that reads only `error` is unaffected.
-      case Notifications.platform_admin_emails() do
-        [] ->
+      #
+      # Membership is by USER ID (`PlatformAdmins.admin?/1`), never by email.
+      cond do
+        not PlatformAdmins.any?() ->
           forbidden(conn,
             required: "platform_operator",
             scope: "platform",
             allowlist: "unconfigured"
           )
 
-        operators ->
-          if conn.assigns.current_user.email in operators,
-            do: conn,
-            else: forbidden(conn, required: "platform_operator", scope: "platform")
+        PlatformAdmins.admin?(conn.assigns.current_user) ->
+          conn
+
+        true ->
+          forbidden(conn, required: "platform_operator", scope: "platform")
       end
     end
   end

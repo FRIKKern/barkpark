@@ -78,6 +78,13 @@ defmodule Barkpark.Content.SchemaDefinition do
     # The ids of a type's fixed set of documents (task-f4c80d82cc25b19b); nil =
     # no limit. Enforced by `Barkpark.Content.FixedDocuments`.
     field :fixed_documents, {:array, :string}
+    # Sanity's document-type keys (gh-27014). `live_edit` (`liveEdit` on the
+    # wire): every write lands on the published document, no draft
+    # (`Barkpark.Content.LiveEdit`). `deprecated`: `%{"reason" => text}`, served
+    # back so a studio can show the reason and leave the type out of "Create
+    # new"; nil = not deprecated.
+    field :live_edit, :boolean, default: false
+    field :deprecated, :map
 
     belongs_to :workspace, Barkpark.Tenancy.Workspace, type: :binary_id
     belongs_to :project, Barkpark.Tenancy.Project, type: :binary_id
@@ -99,6 +106,7 @@ defmodule Barkpark.Content.SchemaDefinition do
       attrs
       |> alias_reader_writes()
       |> Barkpark.Content.FixedDocuments.alias_key()
+      |> Barkpark.Content.LiveEdit.alias_key()
       |> normalise_rich_text_aliases(),
       [
         :name,
@@ -123,6 +131,8 @@ defmodule Barkpark.Content.SchemaDefinition do
         :prefill,
         :reader_writes,
         :fixed_documents,
+        :live_edit,
+        :deprecated,
         :workspace_id,
         :project_id,
         :dataset_id
@@ -137,6 +147,7 @@ defmodule Barkpark.Content.SchemaDefinition do
     |> validate_rich_text_formats()
     |> validate_inline_field_names()
     |> validate_visible_when_scopes()
+    |> validate_field_rules()
     |> validate_reference_filters()
     |> validate_desk_group_filters()
     |> validate_desk_block()
@@ -144,7 +155,9 @@ defmodule Barkpark.Content.SchemaDefinition do
     |> validate_desk_sort_orderings()
     |> validate_desk_editor()
     |> validate_reader_writes()
+    |> Barkpark.Content.Derived.Rules.validate_changeset()
     |> Barkpark.Content.FixedDocuments.validate()
+    |> Barkpark.Content.LiveEdit.validate_deprecated()
     # W2 uniqueness flip: schema identity is now (name, dataset_id) — a project
     # can hold the same schema NAME in distinct datasets (e.g. "post" in
     # production + test), so the dataset_id leaf keeps them from colliding. The
@@ -332,6 +345,27 @@ defmodule Barkpark.Content.SchemaDefinition do
       fields when is_list(fields) ->
         fields
         |> Barkpark.Content.ReferenceFilter.problems()
+        |> Enum.reduce(changeset, fn msg, cs -> add_error(cs, :fields, msg) end)
+
+      _ ->
+        changeset
+    end
+  end
+
+  # A `pattern` that does not compile, and a `hidden` or `readOnly` condition
+  # that cannot be read (`FieldRulesCheck`, task-3e869c5cf35966c0). Only a
+  # CHANGED `fields` list is checked, so an unrelated update to an old row is
+  # never blocked.
+  defp validate_field_rules(changeset) do
+    fields_changed? = is_list(get_change(changeset, :fields))
+    kind_to_document? = get_change(changeset, :kind) == "document"
+
+    case {fields_changed? or kind_to_document?, get_field(changeset, :fields)} do
+      {true, fields} when is_list(fields) ->
+        nested? = get_field(changeset, :kind) == "object"
+
+        fields
+        |> Barkpark.Content.SchemaDefinition.FieldRulesCheck.problems(nested?)
         |> Enum.reduce(changeset, fn msg, cs -> add_error(cs, :fields, msg) end)
 
       _ ->
@@ -804,6 +838,7 @@ defmodule Barkpark.Content.SchemaDefinition do
   @plugin_custom_prefix "bp_"
 
   @v2_field_types ~w(composite arrayOf codelist localizedText)
+  @number_types ~w(number integer float)
   @valid_localized_formats ~w(plain rich)
 
   @doc "Reserved field-name prefix for plugin-private fields."
@@ -1454,7 +1489,29 @@ defmodule Barkpark.Content.SchemaDefinition do
   end
 
   defp v2_shape?(%Field{type: "image", raw: %{"options" => %{"hotspot" => true}}}), do: true
+
+  # A number field with a numeric rule (`min`, `max`, `positive`, …): only the
+  # v2 walker range-checks a number, so on a flat schema the rule was stored
+  # and never run (task-3e869c5cf35966c0).
+  defp v2_shape?(%Field{type: t, raw: raw}) when t in @number_types and is_map(raw),
+    do: raw |> Map.get("validation", Map.get(raw, :validation)) |> numeric_rule?()
+
   defp v2_shape?(_), do: false
+
+  defp numeric_rule?(rules) when is_list(rules), do: Enum.any?(rules, &numeric_rule?/1)
+
+  defp numeric_rule?(%{} = rules) do
+    Enum.any?(rules, fn {key, value} ->
+      case {to_string(key), value} do
+        {k, n} when k in ~w(min max greaterThan lessThan) and is_number(n) -> true
+        {k, true} when k in ~w(positive negative) -> true
+        {"precision", n} when is_integer(n) -> true
+        _ -> false
+      end
+    end)
+  end
+
+  defp numeric_rule?(_), do: false
 
   defp localized_format_atom("plain"), do: :plain
   defp localized_format_atom("rich"), do: :rich

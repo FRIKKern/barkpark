@@ -46,6 +46,7 @@ defmodule BarkparkWeb.TicketsController do
   alias Barkpark.Auth.ApiToken
   alias Barkpark.Content.Document
   alias Barkpark.Plugins.Tickets.{Thread, Triage}
+  alias BarkparkWeb.ErrorResponse
 
   @default_dataset "production"
 
@@ -166,79 +167,69 @@ defmodule BarkparkWeb.TicketsController do
 
   @doc "GET /v1/tickets/inbox — triage feed, what-needs-answering first."
   def inbox(conn, _params) do
-    now = DateTime.utc_now()
+    with_dataset(conn, fn dataset ->
+      now = DateTime.utc_now()
 
-    rows =
-      conn
-      |> dataset()
-      |> Thread.list_for_operator(scope_opts(conn))
-      |> Enum.map(&Thread.to_map/1)
-      |> Triage.inbox_order()
-      |> Enum.map(&inbox_row(&1, now))
+      rows =
+        dataset
+        |> Thread.list_for_operator(scope_opts(conn))
+        |> Enum.map(&Thread.to_map/1)
+        |> Triage.inbox_order()
+        |> Enum.map(&inbox_row(&1, now))
 
-    json(conn, %{ok: true, tickets: rows})
+      json(conn, %{ok: true, tickets: rows})
+    end)
   end
 
   @doc "GET /v1/tickets/inbox/:id — operator reads one thread."
   def show_operator(conn, %{"id" => id}) do
-    case Thread.get_for_operator(id, dataset(conn), scope_opts(conn)) do
-      {:ok, ticket} -> render_ticket(conn, ticket)
-      {:error, :not_found} -> not_found(conn)
-    end
+    with_operator_ticket(conn, id, &render_ticket(conn, &1))
   end
 
   @doc "POST /v1/tickets/:id/answer — operator answers; body `close: true` chains a close."
   def answer(conn, %{"id" => id} = params) do
-    case Thread.get_for_operator(id, dataset(conn), scope_opts(conn)) do
-      {:ok, ticket} ->
-        # The append + optional chained close + `ticket.answered`/`ticket.closed`
-        # emission is orchestrated in ONE place (`Thread.operator_answer`) so the
-        # HTTP surface and the Studio inbox stay semantically identical. Truthy
-        # close = the JSON boolean `true` or the string "true".
-        opts = [
-          close: params["close"] in [true, "true"],
-          attachments: params["attachments"] || []
-        ]
+    with_operator_ticket(conn, id, fn ticket ->
+      # The append + optional chained close + `ticket.answered`/`ticket.closed`
+      # emission is orchestrated in ONE place (`Thread.operator_answer`) so the
+      # HTTP surface and the Studio inbox stay semantically identical. Truthy
+      # close = the JSON boolean `true` or the string "true".
+      opts = [
+        close: params["close"] in [true, "true"],
+        attachments: params["attachments"] || []
+      ]
 
-        case Thread.operator_answer(ticket, operator_label(conn), params["body"], opts) do
-          {:ok, %Document{} = result} ->
-            render_ticket(conn, result)
+      case Thread.operator_answer(ticket, operator_label(conn), params["body"], opts) do
+        {:ok, %Document{} = result} ->
+          render_ticket(conn, result)
 
-          {:error, :body_required} ->
-            bad_request(conn, "body is required")
+        {:error, :body_required} ->
+          bad_request(conn, "body is required")
 
-          {:error, :thread_full} ->
-            thread_full(conn)
+        {:error, :thread_full} ->
+          thread_full(conn)
 
-          {:error, limit} when limit in [:body_too_long, :too_many_attachments] ->
-            limit_exceeded(conn, limit)
+        {:error, limit} when limit in [:body_too_long, :too_many_attachments] ->
+          limit_exceeded(conn, limit)
 
-          {:error, reason} ->
-            Logger.warning("tickets: answer failed: #{inspect(reason)}")
-            unprocessable(conn, "answer_failed", "could not add the answer")
-        end
-
-      {:error, :not_found} ->
-        not_found(conn)
-    end
+        {:error, reason} ->
+          Logger.warning("tickets: answer failed: #{inspect(reason)}")
+          unprocessable(conn, "answer_failed", "could not add the answer")
+      end
+    end)
   end
 
   @doc "POST /v1/tickets/:id/close — operator closes."
   def close(conn, %{"id" => id}) do
-    case Thread.get_for_operator(id, dataset(conn), scope_opts(conn)) do
-      {:ok, ticket} ->
-        case Thread.operator_close(ticket) do
-          {:ok, %Document{} = closed} ->
-            render_ticket(conn, closed)
+    with_operator_ticket(conn, id, fn ticket ->
+      case Thread.operator_close(ticket) do
+        {:ok, %Document{} = closed} ->
+          render_ticket(conn, closed)
 
-          {:error, reason} ->
-            Logger.warning("tickets: close failed: #{inspect(reason)}")
-            unprocessable(conn, "close_failed", "could not close the ticket")
-        end
-
-      {:error, :not_found} ->
-        not_found(conn)
-    end
+        {:error, reason} ->
+          Logger.warning("tickets: close failed: #{inspect(reason)}")
+          unprocessable(conn, "close_failed", "could not close the ticket")
+      end
+    end)
   end
 
   # ── Credential extraction (identity from the credential, never the body) ─
@@ -294,14 +285,46 @@ defmodule BarkparkWeb.TicketsController do
 
   # ── Scope / dataset ──────────────────────────────────────────────────────
 
-  # Reads an optional `?dataset=` override, defaulting to production. Robust to
+  # Run `fun.(dataset)` with the request's dataset, or answer 400
+  # `malformed_dataset` when it is not a string (#25960).
+  defp with_dataset(conn, fun) do
+    case dataset(conn) do
+      {:ok, dataset} -> fun.(dataset)
+      {:error, :malformed_dataset} -> malformed_dataset(conn)
+    end
+  end
+
+  # Run `fun.(ticket)` with the operator-visible ticket, else 400 / 404.
+  defp with_operator_ticket(conn, id, fun) do
+    with_dataset(conn, fn dataset ->
+      case Thread.get_for_operator(id, dataset, scope_opts(conn)) do
+        {:ok, ticket} -> fun.(ticket)
+        {:error, :not_found} -> not_found(conn)
+      end
+    end)
+  end
+
+  # Reads an optional `dataset` override, defaulting to production. Robust to
   # a conn whose params were never fetched (e.g. a direct action-unit test):
   # an unfetched params struct is treated as "no override".
+  #
+  # The caller controls the param's TYPE, not just its value: `?dataset[]=x`
+  # parses to a list, `?dataset[a]=x` to a map, and a JSON body may send any
+  # JSON value. Each reached the Ecto query as-is and raised
+  # `Ecto.Query.CastError` instead of returning the `malformed_dataset` 400
+  # envelope. Only a string is a dataset; the same rule as
+  # `TicketsAttachmentsController.operator_dataset/1`.
   defp dataset(conn) do
     case conn.params do
-      %Plug.Conn.Unfetched{} -> default_dataset(conn)
-      params when is_map(params) -> Map.get(params, "dataset") || default_dataset(conn)
-      _ -> default_dataset(conn)
+      params when is_map(params) and not is_struct(params) ->
+        case Map.get(params, "dataset") do
+          nil -> {:ok, default_dataset(conn)}
+          dataset when is_binary(dataset) -> {:ok, dataset}
+          _ -> {:error, :malformed_dataset}
+        end
+
+      _ ->
+        {:ok, default_dataset(conn)}
     end
   end
 
@@ -328,6 +351,13 @@ defmodule BarkparkWeb.TicketsController do
     conn
     |> put_status(:bad_request)
     |> json(%{ok: false, reason: "bad_request", message: message})
+  end
+
+  # Same envelope as `TicketsAttachmentsController`'s `:malformed_dataset`.
+  defp malformed_dataset(conn) do
+    ErrorResponse.emit_custom(conn, 400, "malformed", "'dataset' must be a string", %{
+      reason: "malformed_dataset"
+    })
   end
 
   defp unprocessable(conn, reason, message) do

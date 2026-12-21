@@ -12,7 +12,7 @@ import {
 } from './forms.ts'
 
 /**
- * THE CONTACT FORM'S OPT-IN (task-71082f5541c13b53, N-08).
+ * THE CONTACT FORM'S OPT-IN.
  *
  * The form exists on the built page only when the deploy engine hands the build
  * BARKPARK_FORMS_URL, which the control plane does only for a site whose owner

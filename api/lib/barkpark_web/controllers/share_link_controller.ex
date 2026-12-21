@@ -262,8 +262,8 @@ defmodule BarkparkWeb.ShareLinkController do
       # used (task-11acb383532d6169).
       schema = Content.Papers.reader_schema(paper, "paper", link.dataset, scope(link))
 
-      preview =
-        paper_preview(paper, Content.Papers.anonymous_content(paper, schema), link)
+      {content, title} = Content.Papers.anonymous_view(paper, schema)
+      preview = paper_preview(content, title, link)
 
       conn
       |> put_root_layout(html: {BarkparkWeb.Layouts, :bulldocs})
@@ -296,11 +296,11 @@ defmodule BarkparkWeb.ShareLinkController do
   end
 
   # Preview manifest for the share-link static render (preview-contract pc-w2),
-  # from the anonymous content (`Papers.anonymous_content/2`), never raw content.
-  defp paper_preview(paper, content, %ShareLink{} = link) do
+  # including the fallback title from the same anonymous view.
+  defp paper_preview(content, title, %ShareLink{} = link) do
     link = Barkpark.Repo.preload(link, [:workspace, :project])
     path = BarkparkWeb.ShareMeta.paper_reader_path(link.workspace, link.project, link.ref_id)
-    BarkparkWeb.ShareMeta.manifest(content, path, "paper", Map.get(paper, :title))
+    BarkparkWeb.ShareMeta.manifest(content, path, "paper", title)
   end
 
   defp serve(conn, %ShareLink{kind: "doc"} = link) do

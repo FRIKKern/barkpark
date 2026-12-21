@@ -1,7 +1,7 @@
 defmodule Barkpark.Plugins.Registry.BootCollectors do
   @moduledoc """
   Boot-/compile-time plugin collectors for `Barkpark.Plugins.Registry`:
-  workers, Oban crontab, and routes.
+  workers, Oban crontab and queues, search engines, routes, and sockets.
 
   Extracted (Goal modularity-registry) as a behavior-preserving facade split.
   Every function here is PURE — it does NOT require the Registry GenServer to
@@ -52,14 +52,20 @@ defmodule Barkpark.Plugins.Registry.BootCollectors do
   continues. This mirrors how the post-boot `discover_and_register/0`
   isolates per-plugin failures.
 
+  The `:phase` in `ctx` picks the tier. Unset or `:boot` asks each plugin's
+  `register_workers/1` (the early tier, `Barkpark.Plugins.Supervisor`);
+  `:late` asks `register_late_workers/1` (the late tier,
+  `Barkpark.Plugins.LateSupervisor`, right before the Endpoint).
+
   Returns a flat list of `Supervisor.child_spec()`-compatible terms.
   """
   @spec collect_workers(map()) :: [Supervisor.child_spec() | {module(), term()} | module()]
   def collect_workers(ctx \\ %{}) do
     ctx = Map.put_new(ctx, :phase, :boot)
+    callback = if ctx.phase == :late, do: :register_late_workers, else: :register_workers
 
     plugin_modules_sync()
-    |> Enum.flat_map(fn module -> safe_register_workers(module, ctx) end)
+    |> Enum.flat_map(fn module -> safe_register_workers(module, callback, ctx) end)
   end
 
   @doc """
@@ -91,6 +97,60 @@ defmodule Barkpark.Plugins.Registry.BootCollectors do
   end
 
   @doc """
+  The union of every plugin's `oban_queues/0`, as `[name: concurrency]`.
+
+  Same discovery and isolation as `collect_oban_crontab/0`. The first plugin
+  to name a queue keeps it; an entry that is not `{atom, pos_integer}` is
+  dropped with a warning.
+  """
+  @spec collect_oban_queues() :: [{atom(), pos_integer()}]
+  def collect_oban_queues do
+    plugin_modules_sync()
+    |> Enum.flat_map(&safe_declaration(&1, :oban_queues, []))
+    |> Enum.filter(&valid_queue?/1)
+    |> Enum.uniq_by(&elem(&1, 0))
+  end
+
+  @doc """
+  The union of every plugin's `search_retrievers/0`, as one
+  `%{engine => module}` map. Same discovery and isolation as above.
+  """
+  @spec collect_search_retrievers() :: %{optional(String.t()) => module()}
+  def collect_search_retrievers do
+    plugin_modules_sync()
+    |> Enum.map(&safe_declaration(&1, :search_retrievers, %{}))
+    |> Enum.filter(&is_map/1)
+    |> Enum.reduce(%{}, &Map.merge(&2, &1))
+  end
+
+  defp valid_queue?({name, n}) when is_atom(name) and is_integer(n) and n > 0, do: true
+
+  defp valid_queue?(other) do
+    Logger.warning("Barkpark.Plugins.Registry: dropping oban queue #{inspect(other)}")
+    false
+  end
+
+  # Calls a zero-arity declaration callback, or returns `empty` when the plugin
+  # does not load, does not export it, returns the wrong shape or raises.
+  defp safe_declaration(module, callback, empty) do
+    with true <- Code.ensure_loaded?(module),
+         true <- function_exported?(module, callback, 0),
+         value when is_list(value) or is_map(value) <- apply(module, callback, []) do
+      value
+    else
+      _ -> empty
+    end
+  rescue
+    e ->
+      Logger.warning(
+        "Barkpark.Plugins.Registry: #{inspect(module)}.#{callback}/0 raised — " <>
+          Exception.message(e)
+      )
+
+      empty
+  end
+
+  @doc """
   Walks registered plugin modules and returns the union of their
   `register_routes/1` callback results.
 
@@ -118,7 +178,7 @@ defmodule Barkpark.Plugins.Registry.BootCollectors do
   Per-plugin error isolation: a plugin that fails to load, fails to
   export `register_routes/1`, returns a non-list, or whose callback
   raises contributes nothing — the failure is logged at warning level
-  and the host router still compiles. Mirrors `safe_register_workers/2`.
+  and the host router still compiles. Mirrors `safe_register_workers/3`.
 
   Returns a flat list of `Barkpark.Plugin.route_spec()` tagged tuples.
   """
@@ -128,6 +188,22 @@ defmodule Barkpark.Plugins.Registry.BootCollectors do
 
     plugin_modules_sync()
     |> Enum.flat_map(fn module -> safe_register_routes(module, ctx) end)
+  end
+
+  @doc """
+  Walks the enabled plugin modules and returns the union of their
+  `sockets/0` results, in load order.
+
+  Called by `BarkparkWeb.Endpoint.PluginSockets` when the endpoint boots
+  (after `config/runtime.exs`, so `BARKPARK_PLUGINS` is visible) and on a
+  socket request. Pure, like the collectors above: no Registry process needed.
+
+  Per-plugin error isolation: a plugin whose `sockets/0` raises or returns a
+  non-list contributes nothing, and the failure is logged.
+  """
+  @spec collect_sockets() :: [Barkpark.Plugin.socket_spec()]
+  def collect_sockets do
+    Enum.flat_map(plugin_modules_sync(), &safe_sockets/1)
   end
 
   # ─── Synchronous plugin-module discovery ────────────────────────────────
@@ -241,17 +317,17 @@ defmodule Barkpark.Plugins.Registry.BootCollectors do
 
   # ─── Per-callback safe invocations ──────────────────────────────────────
 
-  defp safe_register_workers(module, ctx) do
+  defp safe_register_workers(module, callback, ctx) do
     try do
-      if Code.ensure_loaded?(module) and function_exported?(module, :register_workers, 1) do
-        case module.register_workers(ctx) do
+      if Code.ensure_loaded?(module) and function_exported?(module, callback, 1) do
+        case apply(module, callback, [ctx]) do
           list when is_list(list) ->
             list
 
           other ->
             Logger.warning(
               "Barkpark.Plugins.Registry.collect_workers/1: #{inspect(module)}." <>
-                "register_workers/1 returned non-list #{inspect(other)} — skipping"
+                "#{callback}/1 returned non-list #{inspect(other)} — skipping"
             )
 
             []
@@ -263,7 +339,7 @@ defmodule Barkpark.Plugins.Registry.BootCollectors do
       e ->
         Logger.warning(
           "Barkpark.Plugins.Registry.collect_workers/1: #{inspect(module)}." <>
-            "register_workers/1 raised — #{Exception.message(e)}"
+            "#{callback}/1 raised — #{Exception.message(e)}"
         )
 
         []
@@ -271,7 +347,7 @@ defmodule Barkpark.Plugins.Registry.BootCollectors do
       kind, reason ->
         Logger.warning(
           "Barkpark.Plugins.Registry.collect_workers/1: #{inspect(module)}." <>
-            "register_workers/1 threw #{kind} #{inspect(reason)}"
+            "#{callback}/1 threw #{kind} #{inspect(reason)}"
         )
 
         []
@@ -359,6 +435,34 @@ defmodule Barkpark.Plugins.Registry.BootCollectors do
 
         []
     end
+  end
+
+  defp safe_sockets(module) do
+    if Code.ensure_loaded?(module) and function_exported?(module, :sockets, 0) do
+      case module.sockets() do
+        list when is_list(list) ->
+          list
+
+        other ->
+          Logger.error(
+            "Barkpark.Plugins.Registry.collect_sockets/0: #{inspect(module)}." <>
+              "sockets/0 returned non-list #{inspect(other)} — skipping"
+          )
+
+          []
+      end
+    else
+      []
+    end
+  catch
+    kind, reason ->
+      Logger.error(
+        "Barkpark.Plugins.Registry.collect_sockets/0: #{inspect(module)}." <>
+          "sockets/0 failed, its sockets are not mounted — " <>
+          Exception.format_banner(kind, reason)
+      )
+
+      []
   end
 
   # True when `module` can be invoked. `Code.ensure_compiled/1` forces a

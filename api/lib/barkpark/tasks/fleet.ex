@@ -176,26 +176,70 @@ defmodule Barkpark.Tasks.Fleet do
   Returns `{:ok, receipt}` with
   `%{registered: boolean, doc: %{...}}`, or `{:error, :missing_worker |
   :invalid_status | :invalid_ttl | :invalid_capacity | :invalid_feed | :stale_beat |
-  :worker_name_taken | :unscoped_beat}`
+  :worker_name_taken | :unscoped_beat | :not_own_listener}`
   (`:invalid_capacity` = a structured capacity that violates the contract, see
   `put_capacity/2`; `:stale_beat` = a non-beat writer raced the CAS; safe to
   retry — the next beat lands; `:worker_name_taken` = the scoped resolve found
   nothing but ANOTHER tenant already owns that row's identity leaf
   `(doc_id, type, dataset_id)` — an honest refusal, never a silent touch;
   `:unscoped_beat` = `opts` carried no resolvable workspace, see
-  `beat_workspace/1`, unreachable from any HTTP request).
+  `beat_workspace/1`, unreachable from any HTTP request; `:not_own_listener` =
+  `opts[:owner_token]` names a `tasks` token and the row is another token's,
+  see `check_owner/3`; `opts[:owner_token_live?]` says whether a token id is
+  still live, and a row stamped by a live token is that token's).
   """
   def beat(params, dataset, opts \\ []) when is_map(params) and is_binary(dataset) do
+    {owner, opts} = Keyword.pop(opts, :owner_token)
+    {live?, opts} = Keyword.pop(opts, :owner_token_live?, fn _id -> true end)
+
     with {:ok, workspace_id} <- beat_workspace(opts),
          {:ok, worker} <- fetch_worker(params),
          {:ok, fields} <- beat_fields(params) do
       logical_id = @type_name <> "-" <> slug(worker)
 
       case canonical_row(logical_id, dataset, workspace_id) do
-        nil -> register(logical_id, worker, fields, dataset, opts)
-        %Document{} = doc -> touch(doc, logical_id, fields)
+        nil -> register(logical_id, worker, stamp_owner(fields, owner), dataset, opts)
+        %Document{} = doc -> touch(doc, logical_id, fields, owner, live?)
       end
     end
+  end
+
+  # ─── Own row only, for a `tasks` token (gh-36514) ─────────────────────────
+  #
+  # A beat names its worker, and the name is the client's choice, so without
+  # this any token could rewrite another builder's presence. `:owner_token` is
+  # the caller's id when it is a `tasks` token (`TasksScope.holder_token/1`),
+  # else nil. With it, a beat writes only a row that is the caller's own:
+  #
+  #   * a new row, which it stamps with `owner_token_id`;
+  #   * a row stamped with this token;
+  #   * a row nobody holds: unstamped and offline (a write-token listener that
+  #     stopped), or stamped by a token that is revoked, expired or gone (the
+  #     same builder after a token rotation). The beat re-stamps it. The web
+  #     layer passes the liveness check as `:owner_token_live?`, so this module
+  #     reads no token table; without it every stamping token counts as live.
+  #
+  # Anything else is `{:error, :not_own_listener}` (403). nil skips the check
+  # and writes no stamp, so read, write and admin beats are unchanged. The
+  # stamp rides in content; neither the roster nor the receipt projects it.
+  @owner_key "owner_token_id"
+
+  defp stamp_owner(fields, nil), do: fields
+  defp stamp_owner(fields, owner), do: Map.put(fields, @owner_key, owner)
+
+  defp check_owner(_doc, nil, _live?), do: :ok
+
+  defp check_owner(%Document{content: content}, owner, live?) do
+    content = content || %{}
+
+    own? =
+      case Map.get(content, @owner_key) do
+        ^owner -> true
+        nil -> presence_status(content, DateTime.utc_now()) == "offline"
+        other -> not live?.(other)
+      end
+
+    if own?, do: :ok, else: {:error, :not_own_listener}
   end
 
   # FAIL CLOSED on an unresolved tenant, the same posture `roster/2` documents —
@@ -660,7 +704,7 @@ defmodule Barkpark.Tasks.Fleet do
   # advisory-lock family. No mutation_event, no revision, no audit row, no
   # broadcast (PDF-D17). Lock keys on the LOGICAL id so draft/published twins
   # of the same worker serialize on one lock.
-  defp touch(%Document{} = doc, logical_id, fields) do
+  defp touch(%Document{} = doc, logical_id, fields, owner, live?) do
     result =
       Repo.transaction(fn ->
         _ =
@@ -673,8 +717,12 @@ defmodule Barkpark.Tasks.Fleet do
         # between this read and the write — that surfaces as :stale_beat.
         # global-read: by-PK re-read inside the listener-beat advisory lock — same posture as pulse.ex/stamp.ex/ttl_sweeper; `canonical_row/3` resolved this PK under the caller's own workspace scope, so re-reading it by id adds no reach.
         case Repo.get(Document, doc.id) do
-          nil -> {:error, :stale_beat}
-          %Document{} = fresh -> apply_beat(fresh, fields)
+          nil ->
+            {:error, :stale_beat}
+
+          %Document{} = fresh ->
+            with :ok <- check_owner(fresh, owner, live?),
+                 do: apply_beat(fresh, stamp_owner(fields, owner))
         end
       end)
 

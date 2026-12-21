@@ -40,6 +40,7 @@ defmodule BarkparkWeb.Studio.DeskLive do
   alias Barkpark.Structure
   alias BarkparkWeb.ScopeHelpers
   alias BarkparkWeb.Studio.Desk.Bulk
+  alias BarkparkWeb.Studio.Desk.CommentActions
   alias BarkparkWeb.Studio.Desk.CommentsPanel
   alias BarkparkWeb.Studio.Desk.DocClip
   alias BarkparkWeb.Studio.Desk.DocFrame
@@ -154,8 +155,8 @@ defmodule BarkparkWeb.Studio.DeskLive do
       |> Bulk.init()
       # The navbar's Tasks sidebar (`TasksPanel`): offered while the Tasks
       # plugin is on for the workspace, closed until its button is pressed.
-      |> assign(:desk_tasks?, TasksRead.available?(socket.assigns[:current_workspace]))
       |> assign(:desk_tasks_open?, false)
+      |> offer_tasks()
       |> assign(:desk_tasks_refresh, nil)
       # The search's hits: up to 50, as the TanStack Studio's text search,
       # the first 40 drawn, then more as the list's end scrolls near (`Search`).
@@ -245,6 +246,7 @@ defmodule BarkparkWeb.Studio.DeskLive do
 
     socket
     |> assign(
+      publish_review: nil,
       desk_publish?: false,
       show_unpublish_guard: false,
       unpublish_refs: [],
@@ -273,7 +275,7 @@ defmodule BarkparkWeb.Studio.DeskLive do
       {:noreply, LeaveGuard.ask(socket, {:patch, params, uri})}
     else
       socket = assign(socket, desk_leave: nil, desk_leave_pass: false, desk_route_params: params)
-      {:noreply, socket} = route(params, uri, socket)
+      {:noreply, socket} = route(params, uri, offer_tasks(socket))
       # Vision's Listen ends when Vision is left or the page's dataset changes.
       {:noreply, VisionListen.follow(socket)}
     end
@@ -307,6 +309,22 @@ defmodule BarkparkWeb.Studio.DeskLive do
 
       true ->
         follow(params, uri, socket)
+    end
+  end
+
+  # The Tasks plugin is the workspace's, so a live patch into another
+  # workspace reads it again; where it is off the sidebar closes
+  # (task-201728402ff92af7). The same workspace is not read twice.
+  defp offer_tasks(socket) do
+    ws = socket.assigns[:current_workspace]
+    ws_id = match?(%{id: _}, ws) && ws.id
+
+    if Map.has_key?(socket.assigns, :desk_tasks?) and socket.assigns[:desk_tasks_for] == ws_id do
+      socket
+    else
+      on? = TasksRead.available?(ws)
+      open? = on? and socket.assigns[:desk_tasks_open?] == true
+      assign(socket, desk_tasks?: on?, desk_tasks_for: ws_id, desk_tasks_open?: open?)
     end
   end
 
@@ -374,12 +392,13 @@ defmodule BarkparkWeb.Studio.DeskLive do
     views = Enum.map(views, &Map.put(&1, :follows, leader(&1, views)))
     base = Paths.studio_path(socket.assigns.scope_prefix, ["_desk"], dataset)
     # A pane that stays does not read again, so the title it read is kept here.
-    # Drop cached document pane titles on transition to a restricted viewer (or
+    # Document panes and tree lists can both be named by a private title.
+    # Drop cached titles on transition to a restricted viewer (or
     # a failed permission lookup) so neither FocusMode breadcrumbs nor
     # page_title reuse a writer's title.
     keep_ids =
       if drop_writer_state?,
-        do: for(%{id: id, pane: pane} <- views, pane.kind != :doc, do: id),
+        do: for(%{id: id, pane: pane} <- views, pane.kind not in [:doc, :list], do: id),
         else: Enum.map(views, & &1.id)
 
     titles = Map.take(socket.assigns.titles, keep_ids)
@@ -403,7 +422,7 @@ defmodule BarkparkWeb.Studio.DeskLive do
     socket = FocusMode.follow(socket, splat)
 
     kept_last_title =
-      unless last.pane.kind == :doc and viewer_restricted?,
+      unless last.pane.kind in [:doc, :list] and viewer_restricted?,
         do: kept_title(socket.assigns, last)
 
     socket = LiveRefresh.subscribe(socket, dataset)
@@ -800,6 +819,12 @@ defmodule BarkparkWeb.Studio.DeskLive do
   def handle_event("desk-comment-state" = event, params, socket),
     do: CommentsPanel.handle_event(event, params, socket)
 
+  # A comment's reply, edit, delete (asked first) and reaction (`CommentActions`).
+  def handle_event(event, params, socket)
+      when event in ~w(desk-comment-reply desk-comment-edit desk-comment-delete desk-comment-react
+                       desk-comment-delete-ask desk-comment-delete-cancel),
+      do: CommentActions.handle_event(event, params, socket)
+
   # The header menu's Copy document and Paste document (`DocClip`).
   def handle_event("desk-doc-" <> _ = event, params, socket),
     do: DocClip.handle_event(event, params, socket)
@@ -1162,7 +1187,7 @@ defmodule BarkparkWeb.Studio.DeskLive do
       <LeaveGuard.dialog :if={@desk_leave} id="dk-leave-dialog" leave={@desk_leave} message={LeaveGuard.message(assigns)} />
     </div>
     <%!-- The navbar's Create new (J37): its button is the layout's. --%>
-    <NewDocMenu.picker picks={NewDocMenu.picks(@desk.new)} />
+    <NewDocMenu.picker picks={NewDocMenu.picks(@desk.new, assigns)} />
     <%!-- The presence profile (the display name and colour others see):
           the navbar's own pill and the drawer's "Your profile" open it, with
           a document open or not. The hosted editor's shell leaves its own
@@ -1185,6 +1210,7 @@ defmodule BarkparkWeb.Studio.DeskLive do
           (`FrameHead`), outside the panes so their walk never meets it. --%>
     <FrameHead.template />
     <%!-- What an action did, as a toast at the bottom right (`Toasts`). --%>
+    <BarkparkWeb.Studio.PublishReview.dialog review={assigns[:publish_review]} schema={assigns[:editor_schema]} />
     <Toasts.host flash={@flash} />
     <div
       class="pane-layout panes dk"
@@ -1394,20 +1420,8 @@ defmodule BarkparkWeb.Studio.DeskLive do
     end)
   end
 
-  defp group_scope(scope, dataset) do
-    case scope[:viewer] do
-      nil ->
-        scope
-
-      viewer ->
-        Keyword.put(scope, :group_projection, fn type, docs ->
-          case Barkpark.Content.resolve_schema(type, dataset, scope) do
-            {:ok, schema} -> ViewerClamp.rows(docs, schema, viewer)
-            _ -> []
-          end
-        end)
-    end
-  end
+  defp group_scope(scope, dataset),
+    do: ViewerClamp.projection_scope(scope, dataset, scope[:viewer])
 
   # The earlier pane that reads the same document (a split sibling's first):
   # the later one shows that read instead of making its own.

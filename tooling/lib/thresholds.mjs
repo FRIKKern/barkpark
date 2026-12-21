@@ -2,8 +2,7 @@
 //
 // These were bare numeric literals duplicated across the suite (change one,
 // forget the others, and two reports silently disagree). Consolidated here and
-// imported where used. Found by dogfooding the cody bound-variable tool — its
-// drift-detection lens surfaces exactly this class of magic-number duplication.
+// imported where used, so a change lands in every report at once.
 
 // FRAGILE_DENSITY — bug-fix density at/above which a file is flagged
 // "defect-prone". Drives risk.mjs's summary AND quality.mjs's Reliability

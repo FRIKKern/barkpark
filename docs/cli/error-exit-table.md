@@ -1,11 +1,8 @@
 <!-- doc-tier: agent | canonical-for: cli-error-exit-mapping | budget: 2500tok -->
 # Barkpark CLI — Error-code ↔ Exit-code Table (M0 frozen)
 
-> **Status:** DECIDED at M0. The single canonical mapping. For any CODED error
-> the CLI maps the envelope's `code` string — **never** re-derives an exit code
-> from the HTTP status. The ONE exception is a body with no decodable coded error
-> at all (a non-JSON gateway/proxy page), where status is the only signal — see
-> the fallback note. (Contract spine rule #3: *one error↔exit table*.)
+> This is the canonical mapping (contract spine rule #3). The CLI uses HTTP
+> status only when it cannot decode a known error shape from the body.
 
 ## How the mapping works
 
@@ -86,6 +83,7 @@ the API actually returns for that code.
 | `malformed` | 400 | `2` | Request body/args were invalid. | `bad request: <message>` — name the arg. |
 | `invalid_filter` | 400 | `2` | Unknown filter operator, or a `filter[<key>]` the route cannot honour (`GET /v1/tasks`). | `invalid filter operator: <op>` — print the valid set from the message. |
 | `validation_failed` | 422 | `5` | Document failed schema validation. | `validation failed` — print `details`/`errors` paths. |
+| `field_conflict` | 422 | `5` | Another editor changed the fields in `details.fields`. | Fetch the document, merge those fields, and retry with the current `_rev`. |
 | `invalid_paper` | 422 | `5` | Bulldocs paper payload invalid. | `invalid paper: <message>`. |
 | `malformed_op` | 422 | `5` | Bulldocs block-op malformed. | `malformed op: <message>`. |
 | `invalid_op` | 422 | `5` | Bulldocs/PortableDoc op rejected. | `invalid op: <message>`. |

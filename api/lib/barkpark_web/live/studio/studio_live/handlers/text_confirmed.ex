@@ -18,7 +18,8 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.TextConfirmed do
 
   On a rejoined socket, a post whose digest is the store's (`known?/3`) was
   typed on the store: it is read as any post. One whose digest differs, or
-  has none, was typed on a value the store no longer holds: it is held.
+  has none, is held unless `TextRejoin.autosave/5` can recover the title
+  and merge both edits.
 
   The digest is the server's own: 64 bits of sha256, as 16 hex characters
   (`digest/1`). The page never computes one, it only keeps what it was
@@ -85,13 +86,13 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.TextConfirmed do
   `stored`, the value of `key` the store holds.
   """
   def known?(seen, key, stored) when is_binary(seen) and is_binary(stored) do
-    case Jason.decode(seen) do
-      {:ok, %{@key => %{} = oks}} -> Map.get(oks, RemoteValues.input_name(key)) == digest(stored)
-      _ -> false
-    end
+    reported(seen, key) == digest(stored)
   end
 
   def known?(_seen, _key, _stored), do: false
+
+  @doc "The digest the page last took for this field, if any."
+  def reported(seen, key), do: Map.get(seen_oks(seen), RemoteValues.input_name(key))
 
   @doc """
   Each top-level rich text field of `schema` its Classic editor draws as
@@ -165,8 +166,15 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.TextConfirmed do
 
   defp seen_oks(_seen), do: %{}
 
-  defp rich_known?(oks, name, stored),
-    do: Map.get(oks, name) == rich_digest(stored)
+  # Known only by a digest the page holds: the store's digest of a value it
+  # does not draw is nil, and an absent (or null) ok must not match it
+  # (task-c517e7ac492f9fe7). A nil store has a digest, that of "".
+  defp rich_known?(oks, name, stored) do
+    case Map.fetch(oks, name) do
+      {:ok, ok} when is_binary(ok) -> ok == rich_digest(stored)
+      _ -> false
+    end
+  end
 
   @doc """
   Another editor's save taken over `before` (`Lifecycle.doc_updated/2`, or

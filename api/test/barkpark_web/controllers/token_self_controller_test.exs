@@ -34,7 +34,8 @@ defmodule BarkparkWeb.TokenSelfControllerTest do
     assert body["seat"]["can"] == %{
              "read" => true,
              "write" => true,
-             "publish" => true,
+             "propose" => false,
+             "publish" => false,
              "admin" => false
            }
 

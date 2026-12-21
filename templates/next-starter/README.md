@@ -1,4 +1,4 @@
-<!-- doc-tier: human | canonical-for: next-starter-template | budget: 1000tok -->
+<!-- doc-tier: human | canonical-for: next-starter-template | budget: 1500tok -->
 # Barkpark Next.js starter
 
 The flagship [Barkpark Cloud](https://barkpark.cloud) site-spawner **container**
@@ -39,6 +39,7 @@ so on **every request** the running node slot:
    carrying `BARKPARK_TOKEN` straight in the Authorization header (no
    `createPreloader` — that helper bleeds request state across module scope),
 3. fetches one document (newest published `BARKPARK_DOC_TYPE`, default `paper`),
+   from the cache when the [webhook](#show-a-publish-without-a-redeploy) is set up,
 4. renders five deploy markers into `<head>` (React 19 hoists the `<meta>`
    tags) so the deploy engine can assert **content-truth** before flipping the
    Caddy upstream to this slot:
@@ -93,6 +94,7 @@ adapter (Astro / Next / Nuxt / …).
 | `BARKPARK_WORKSPACE`/`BARKPARK_PROJECT` | | Only used if `BARKPARK_API_URL` is a bare origin |
 | `BARKPARK_DOC_TYPE`/`BARKPARK_DOC_ID`   | | Which document to feature (default `paper`) |
 | `BARKPARK_SITE_BASE`| | The `/sites/<slug>/` path baked into `bp-site-base` |
+| `BARKPARK_WEBHOOK_SECRET` | | Signing secret of the Barkpark webhook; turns on the cached read |
 | `BUILD_ID`/`CONTENT_REV` | | Node-slot boot markers (the engine injects these) |
 
 ### ⚠️ Two token gotchas
@@ -101,7 +103,7 @@ adapter (Astro / Next / Nuxt / …).
   client bundle. Never name a token that way. `src/lib/barkpark.ts` reads
   `BARKPARK_TOKEN` only in server code (guarded by `import 'server-only'`).
 - **`@barkpark/nextjs` is NOT the content link here — that path caused a real
-  incident.** An earlier version read through `@barkpark/nextjs`'s
+  incident.** (It is used only by the webhook route.) An earlier version read through `@barkpark/nextjs`'s
   `createBarkparkServer`/`barkparkFetch`, which puts the read token in
   `serverToken` — the draft-preview slot — so the *published* content query
   went out ANONYMOUS. On a token-required dataset that answered 403, 500ing
@@ -110,6 +112,48 @@ adapter (Astro / Next / Nuxt / …).
   in the Authorization header — published reads are authenticated end-to-end,
   and a dataset whose published docs genuinely aren't publicly readable still
   fails closed at HEALTH like any other auth error.
+
+## Show a publish without a redeploy
+
+`src/app/api/barkpark/webhook/route.ts` is the `create-barkpark-app` starters'
+webhook route, byte for byte (a test there keeps them equal). It checks the
+`x-barkpark-signature` HMAC with `@barkpark/nextjs/webhook` and expires the
+delivery's cache tags with `revalidateBarkpark`.
+
+| `BARKPARK_WEBHOOK_SECRET` | page read | `POST /api/barkpark/webhook` |
+|---|---|---|
+| unset | per request, as before | 503 `webhook_not_configured` |
+| set | cached under `bp:ds:<dataset>:type:<type>` (+ `:doc:<id>` when pinned), 300 s safety net | bad signature 401; good one 200 and expires the tags |
+
+A publish of any `BARKPARK_DOC_TYPE` document then shows on the next request.
+
+Register the webhook with the `bp` CLI (Studio has no webhook screen), then mint
+its signing secret:
+
+```sh
+bp webhook create https://<instance>/sites/<slug>/api/barkpark/webhook my-site   # prints: id: <webhook-id>
+bp webhook rotate <webhook-id> -o json                                         # {"secret":"whsec_…"}: shown once
+```
+
+Put that secret in the slot's boot env as `BARKPARK_WEBHOOK_SECRET`. A webhook
+with no secret sends unsigned deliveries, and this route answers each one 401.
+
+**No live updates yet.** `@barkpark/nextjs`'s `<BarkparkLive>` listens from the
+browser and needs a token there; anonymous published-only live streams are
+refused until #24138 is decided. The webhook is the only path here, and the
+read token never leaves the server.
+
+## Tests
+
+```sh
+npm run build && npm test
+```
+
+`test/webhook-revalidate.test.mjs` boots the built `.next/standalone/server.js`
+against a fake Barkpark API on a free port above 18000. It checks: a cached second
+view, a bad signature (401, nothing expires), a signed delivery for another
+dataset (nothing expires), a signed publish (the next view shows the new title),
+and the no-secret path (503, every view reads the API). No browser.
 
 ## Serving under a path
 

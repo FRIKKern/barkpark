@@ -334,7 +334,7 @@ run_door() { # <ref>
 main() {
   case "${1:---default}" in
     -h|--help|help) usage; exit 0 ;;
-    --selftest)     exec bash "$(dirname "$SELF")/pds-published-artifact-door_test.sh" ;;
+    --selftest)     exec bash "$(dirname "$SELF")/pds-published-artifact-door.test.sh" ;;
     --default)      run_door "origin/main" ;;
     -*)             printf 'door: unknown option: %s\n' "$1" >&2; exit 3 ;;
     *)              run_door "$1" ;;

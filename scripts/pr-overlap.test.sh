@@ -20,15 +20,9 @@ set -uo pipefail
 HERE="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 SCRIPT="$HERE/pr-overlap.sh"
 
-PASS=0
-FAIL=0
-TMP="$(mktemp -d "${TMPDIR:-/tmp}/pr-overlap-test.XXXXXX")"
-cleanup() { rm -rf "$TMP"; }
-trap cleanup EXIT
-
-ok()  { PASS=$((PASS + 1)); echo "  ok   $*"; }
-bad() { FAIL=$((FAIL + 1)); echo "  FAIL $*" >&2; }
-section() { echo; echo "-- $* --"; }
+. "$(dirname "${BASH_SOURCE[0]}")/lib/harness.sh"
+harness_tmpdir pr-overlap-test
+HARNESS_RULE=--
 
 # D37: never read the status of `producer | grep -q`. Here-strings only.
 has() { grep -qF -- "$2" <<<"$1"; }
@@ -272,5 +266,4 @@ if [ -z "$OUT" ]; then ok "12c still no map on stdout"; else bad "12c printed a 
 export PATH="$OLDPATH"
 
 echo
-echo "pr-overlap.sh: $PASS passed, $FAIL failed"
-[ "$FAIL" -eq 0 ] || exit 1
+harness_finish "pr-overlap.sh"

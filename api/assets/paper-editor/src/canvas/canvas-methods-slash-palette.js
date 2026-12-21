@@ -1,7 +1,7 @@
 import { SlashMenu, readExpectedItems, readMasterItems } from "../slash-menu.js";
 import { normalizeTone } from "../tone.js";
 import { topLevelIndexAtSelection } from "./block-handle.js";
-import { CANVAS_SLASH_CHORDS, CANVAS_SLASH_ITEMS } from "./canvas-menu-catalog.js";
+import { CANVAS_SLASH_CHORDS, CANVAS_SLASH_ITEMS, insertFilterFor } from "./canvas-menu-catalog.js";
 import {
   CommandPalette,
   buildCommandRegistry,
@@ -245,32 +245,46 @@ export function _maybeCalloutShorthand() {
   }
 
 export function _openSlash(query = "") {
+    const mode = this.getAttribute("slash-menu");
+    if (mode === "off") return;
     if (!this._slash) {
       this._slash = new SlashMenu({
-        // CANVAS_SLASH_ITEMS = SLASH_ITEMS filtered to the insertable set (the
-        // per-block menu's SLASH_ITEMS is imported INTACT; the allowlist narrows
-        // here, never edits it). SlashMenu still prepends EXPECTED-group items it
-        // reads fresh from the DOM on each open.
-        // Gyldendal parity E1: a FIELD canvas offers only its declared
-        // vocabulary (data-vocabulary); a paper canvas (no attribute) keeps the
-        // full insertable set.
-        items: slashItemsForVocabulary(
-          CANVAS_SLASH_ITEMS.map((it) => (CANVAS_SLASH_CHORDS[it.type] ? { ...it, keys: CANVAS_SLASH_CHORDS[it.type] } : it)),
-          parseVocabulary(this.getAttribute("data-vocabulary")),
-        ),
+        items: [],
         onChoose: (item) => this._chooseSlash(item),
         onDismiss: () => this._dismissSlash(),
-        // EXPECTED fields (the default extra group) plus the paper's MASTERS,
-        // read fresh on every open from this editor's own carrier.
+        // LiveView may change the document's packs without remounting the canvas.
         readExtraItems: () => {
+          const allows = insertFilterFor(this);
           const root = this._mastersRoot();
-          return [...readExpectedItems(), ...(root ? readMasterItems(root) : [])];
+          const items = CANVAS_SLASH_ITEMS.filter((it) => allows(it.type))
+            .map((it) => CANVAS_SLASH_CHORDS[it.type] ? { ...it, keys: CANVAS_SLASH_CHORDS[it.type] } : it);
+          return [
+            ...readExpectedItems().filter((it) => allows(it.type)),
+            ...(root ? readMasterItems(root) : []),
+            ...slashItemsForVocabulary(items, this._toolbarVocabulary()),
+          ];
         },
       });
     }
     // Anchor the popup to the live caret rectangle. open() handles both the first
     // open and a re-open with a new filter query (as the user types).
-    this._slash.open(this._caretRect(), query);
+    const present = mode === "host" ? (offer) => {
+      const editor = this._editor;
+      const { selection } = editor.state;
+      const closeOnMove = () => {
+        if (!selection.eq(editor.state.selection)) offer.dismiss();
+      };
+      editor.on("selectionUpdate", closeOnMove);
+      offer.signal.addEventListener("abort", () => editor.off("selectionUpdate", closeOnMove), { once: true });
+      const event = new CustomEvent("bp-canvas-slash-menu", {
+        detail: { ...offer, input: editor.view.dom, composing: () => editor.view.composing },
+        bubbles: true,
+        composed: true,
+        cancelable: true,
+      });
+      if (this.dispatchEvent(event)) offer.dismiss();
+    } : null;
+    this._slash.open(this._caretRect(), query, this, present);
   }
 
 export function _closeSlash() {
@@ -300,6 +314,10 @@ export function _closeSlash() {
 
 export function _chooseSlash(item) {
     this._closeSlash();
+    if (item && !item.object && !item.inline && !item.master && !insertFilterFor(this)(item.type)) {
+      this._editor.commands.focus();
+      return;
+    }
     // An INLINE row (a declared blocks.inline kind): the object goes inside this
     // paragraph, in place of the "/query" text, once its dialog is saved.
     if (item && item.inline) {
@@ -557,6 +575,7 @@ export function _insertViaServer(type, replaceSlashLine = false) {
     // toggle (the canvas owns the rich⇄source swap, not the editor) — the SAME method
     // Mod-Shift-m calls, so both triggers are identical.
     const registryOpts = {
+      allowInsert: insertFilterFor(this),
       onToggleSource: () => this.toggleSourceMode(),
       // Insert Terminal / Insert Stage: the server builds these (see _insertViaServer).
       onServerInsert: (type) => this._insertViaServer(type, { replaceSlashLine: false }),

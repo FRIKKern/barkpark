@@ -2793,6 +2793,50 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
       assert eval!("CONCAT(SORT(A1:C2,2,1,TRUE))", cells) == "bca123"
       assert eval!("SORT(A1:C2,3,1,TRUE)", cells) == "#VALUE!"
     end
+
+    # A range is read clamped to its written cells, but sort_index counts from
+    # the range's first column (row, by_col), as in Excel.
+    test "sort_index counts from the range's first column, not the first written one" do
+      cells = %{
+        "B1" => %{"v" => 3},
+        "C1" => %{"v" => "x"},
+        "B2" => %{"v" => 1},
+        "C2" => %{"v" => "z"},
+        "B3" => %{"v" => 2},
+        "C3" => %{"v" => "y"}
+      }
+
+      assert eval!("CONCAT(SORT(A1:C3,2))", cells) == "1z2y3x"
+      assert eval!("CONCAT(SORT(A1:C3,3))", cells) == "3x2y1z"
+    end
+
+    test "a sort_index naming an empty trailing column sorts by it, keeping source order" do
+      cells = %{
+        "A1" => %{"v" => 3},
+        "B1" => %{"v" => "x"},
+        "A2" => %{"v" => 1},
+        "B2" => %{"v" => "z"}
+      }
+
+      assert eval!("CONCAT(SORT(A1:C2,3))", cells) == "3x1z"
+      assert eval!("CONCAT(SORT(A1:C2,3,-1))", cells) == "3x1z"
+      assert eval!("SORT(A1:C2,4)", cells) == "#VALUE!"
+    end
+
+    test "by_col counts sort_index from the range's first row" do
+      cells = %{
+        "A2" => %{"v" => "a"},
+        "B2" => %{"v" => "b"},
+        "C2" => %{"v" => "c"},
+        "A3" => %{"v" => 3},
+        "B3" => %{"v" => 1},
+        "C3" => %{"v" => 2}
+      }
+
+      assert eval!("CONCAT(SORT(A1:C3,3,1,TRUE))", cells) == "bca123"
+      assert eval!("CONCAT(SORT(A1:C4,4,1,TRUE))", cells) == "abc312"
+      assert eval!("SORT(A1:C4,5,1,TRUE)", cells) == "#VALUE!"
+    end
   end
 
   describe "dynamic arrays: FILTER" do

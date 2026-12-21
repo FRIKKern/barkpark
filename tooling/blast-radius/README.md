@@ -18,12 +18,6 @@ check.mjs         FAST · the pre-push hook · pure JSON traversal, ~70ms
         │           NEVER invokes a compiler
         ▼
 last-impact.json  the structured impact-set (records the exact diff range)
-        │
-dossier.mjs       FAST · per touched edge, assembles a SELF-CONTAINED payload:
-        │           symbol delta + consumer code slice + guard contents.
-        │           Content-hash cache → unchanged edges are never re-judged.
-        ▼
-dossiers/*.json   what an agent judges with ZERO exploration tool calls
 ```
 
 ## What each layer answers
@@ -54,29 +48,13 @@ sh   tooling/blast-radius/install-hook.sh          # wire the pre-push hook
 
 `check.mjs` works with no index — it degrades to seam + file-level. Run
 `build-index.mjs` (after a pull, or in CI) to get cross-package reachability.
-`index.json` / `last-impact.json` / `dossiers/` are gitignored caches.
+`index.json` / `last-impact.json` are gitignored caches.
 
-## Dossiers + verdict cache
+## Dossiers (removed)
 
-```sh
-node tooling/blast-radius/dossier.mjs                 # build a dossier per touched edge
-node tooling/blast-radius/dossier.mjs --edge seam:http-api-v1
-node tooling/blast-radius/dossier.mjs --json          # manifest to stdout
-node tooling/blast-radius/dossier.mjs cache           # show cached verdicts
-node tooling/blast-radius/dossier.mjs record <edgeId> <contentHash> '<verdict-json>'
-```
-
-Each `dossiers/<edge>.json` is self-contained: `changedSlices` (the diff hunks),
-`consumerSlices` (anchored code windows on the far side of the seam),
-`guardSlices` (current snapshot/contract-test contents), a `contentHash`, and the
-`verdictSchema` the agent must emit. The agent reads nothing else.
-
-**Cache:** verdicts are keyed by `edgeId@contentHash`. If the slices haven't
-changed since the last verdict, the dossier is marked `skip` and excluded from
-the token spend. `verdict-cache.json` is not gitignored — once verdicts are recorded, commit it so the cache is shared across the team.
-
-**Right-sizing:** a consumer glob is capped at 6 files; over-matches are logged
-(`tighten its glob`) — never silently truncated.
+`dossier.mjs` built a self-contained payload per touched edge for an agent to
+judge, with a verdict cache. Nothing ran it, so it was removed; it is in git at
+`ce7287231:tooling/blast-radius/dossier.mjs`.
 
 ## The flywheel
 

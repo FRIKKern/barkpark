@@ -48,7 +48,9 @@ defmodule BarkparkWeb.WorkspaceAdminCallerCensusTest do
     {"barkpark/auth/token_seat_restore.ex", :plan} =>
       {:seat_denied, "operator restore; a seat-token predecessor restores as member"},
     {"barkpark/content/caller_context.ex", :owner_admin?} => {:user, "the token's owner"},
-    {"barkpark/media/storage/access.ex", :admin?} => {:user, "token arm reads permissions"},
+    {"barkpark/media/storage/access.ex", :admin?} => {:user, "the account arm"},
+    {"barkpark/media/storage/access.ex", :token_admin?} =>
+      {:seat_denied, "media lock override; the predicate refuses a seat token"},
     {"barkpark/plugins/ecosystem_panel/panel_live.ex", :still_admin?} =>
       {:refused_upstream, "plugin admin LiveView: LiveAuth :admin or :scoped_admin"},
     {"barkpark/sharing/links.ex", :principal_admin?} => {:wrapper, "Links.workspace_admin?/2"},
@@ -62,6 +64,8 @@ defmodule BarkparkWeb.WorkspaceAdminCallerCensusTest do
     {"barkpark/tenancy/auth.ex", :admin_holder?} => {:user, "an owned token's holder"},
     {"barkpark_web/controllers/app_token_controller.ex", :may_mint_into} =>
       {:refused_upstream, @roster},
+    {"barkpark_web/controllers/app_token_controller.ex", :may_mint_for_user} =>
+      {:refused_upstream, @roster},
     {"barkpark_web/controllers/auth_controller.ex", :mint_pat} =>
       {:user, ":require_user login session"},
     {"barkpark_web/controllers/ecosystem_panel_frame_controller.ex", :admin?} =>
@@ -71,6 +75,8 @@ defmodule BarkparkWeb.WorkspaceAdminCallerCensusTest do
     {"barkpark_web/controllers/fleet_support_token_controller.ex", :workspace_admin?} =>
       {:wrapper, "TenancyAuth"},
     {"barkpark_web/controllers/media_controller.ex", :put_blob} =>
+      {:refused_upstream, @global_admin},
+    {"barkpark_web/controllers/media_controller.ex", :get_blob} =>
       {:refused_upstream, @global_admin},
     {"barkpark_web/controllers/preview_link_controller.ex", :ensure_can_list} =>
       {:refused_upstream, @roster},

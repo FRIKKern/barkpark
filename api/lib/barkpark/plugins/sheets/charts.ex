@@ -33,10 +33,13 @@ defmodule Barkpark.Plugins.Sheets.Charts do
 
   ## Undo of a row/column edit never fails on a chart
 
-  `wrap_shift_inverse/4` pairs the edit's own inverse with a `{:charts, tab,
-  items}` entry that puts the changed charts back. That entry is applied by
-  `put_back/2`, which cannot fail: a chart that no longer fits under the chart
-  cap is left out, and the rows and columns come back either way.
+  `wrap_shift_inverse/5` wraps the edit's own inverse in a `{:charts, tab,
+  items, inverse}` entry that also puts back the charts the edit trimmed,
+  shrank or removed. Its chart half, `restore/3`, cannot fail: a chart that no
+  longer fits under the chart cap is left out, and the rows and columns come
+  back either way. It only touches a chart still as the edit left it, checked
+  before the rows or columns move, so undo never takes back another editor's
+  chart changes.
 
   ## The read side is total
 
@@ -334,30 +337,81 @@ defmodule Barkpark.Plugins.Sheets.Charts do
   end
 
   @doc """
-  Pair a row/column edit's own inverse with a `{:charts, tab, items}` entry
-  holding the tab's charts as they were before the edit (`put_back/2`), so undo
-  returns each chart exactly — also one the edit trimmed, shrank or removed. A
-  tab with no charts gets the inverse back as it is.
-  """
-  @spec wrap_shift_inverse(term(), map(), non_neg_integer()) :: term()
-  def wrap_shift_inverse(inverse, old_tab, tab_idx) do
-    items = for {chart, i} <- Enum.with_index(list(old_tab)), do: {chart["id"], chart, i}
+  Pair a row/column edit's own inverse with the charts the edit changed in a
+  way undoing the rows or columns alone would not — trimmed, shrunk or
+  removed. Returns `{:charts, tab, items, inverse}` (`restore/3`), or the
+  inverse as it is when there are no such charts.
 
-    # A group is undone back to front: the edit's own inverse runs first and
-    # puts the rows or columns back, then the charts.
-    if items == [], do: inverse, else: {:group, [{:charts, tab_idx, items}, inverse]}
+  `old_tab` is the tab before the edit, `new_tab` after it, and `undone_tab`
+  holds the edit's charts moved by the inverse row/column edit. A chart that
+  comes out of that as it was is left out: the inverse moves it back on its
+  own. Each item is `{id, chart | nil, at, left}`, where `left` is the chart as
+  the edit left it (`nil`: the edit removed it).
+  """
+  @spec wrap_shift_inverse(term(), map(), map(), map(), non_neg_integer()) :: term()
+  def wrap_shift_inverse(inverse, old_tab, new_tab, undone_tab, tab_idx) do
+    left = Map.new(list(new_tab), &{&1["id"], &1})
+    undone = Map.new(list(undone_tab), &{&1["id"], &1})
+
+    items =
+      for {chart, i} <- Enum.with_index(list(old_tab)),
+          Map.get(undone, chart["id"]) != chart,
+          do: {chart["id"], chart, i, Map.get(left, chart["id"])}
+
+    if items == [], do: inverse, else: {:charts, tab_idx, items, inverse}
   end
 
   @doc """
-  Put charts back on a tab, for undo and redo. `items` is `[{id, chart | nil,
-  at}]`: a chart replaces the one with that id (or is inserted) at index `at`;
-  `nil` removes the id. Never fails: a chart that would take the tab past
-  `chart_cap/0` is left out. Returns `{new_tab, counter_items}`, the items
-  that undo this call.
+  The chart half of a `{:charts, tab, items, inverse}` entry, for undo and
+  redo. `pre_tab` is the tab before the entry's inverse row/column edit ran,
+  `post_tab` after it.
+
+  An item `{id, chart, at, left}` applies only when `pre_tab`'s chart with that
+  id is still `left`. The check runs before the rows or columns move, because
+  moving them can make another editor's chart look like the one the edit left:
+  a trimmed `A1:B1000` they shortened to `A1:B999` stays `A1:B999` when the
+  row comes out again. A chart they changed or deleted is left as they made it.
+
+  Returns `{new_tab, counter_items}`; the counter items redo this call the same
+  way, checked against what this call left.
+  """
+  @spec restore(map(), map(), list()) :: {map(), list()}
+  def restore(pre_tab, post_tab, items) when is_map(post_tab) and is_list(items) do
+    pre = list(pre_tab)
+    at_pre = pre |> Enum.with_index() |> Map.new(fn {chart, i} -> {chart["id"], {chart, i}} end)
+
+    held =
+      Enum.filter(items, fn {id, _chart, _at, left} ->
+        elem(Map.get(at_pre, id, {nil, nil}), 0) == left
+      end)
+
+    {new_tab, _} = put_back(post_tab, for({id, chart, at, _left} <- held, do: {id, chart, at}))
+    now = Map.new(list(new_tab), &{&1["id"], &1})
+
+    # Redo lands each chart on what the undo started from, and only while it
+    # is still what this call left — also for a chart left out under the cap.
+    counter =
+      for {id, _chart, at, left} <- held do
+        {_chart, i} = Map.get(at_pre, id, {nil, at})
+        {id, left, i, Map.get(now, id)}
+      end
+
+    {new_tab, counter}
+  end
+
+  @doc """
+  Put charts back on a tab. `items` is `[{id, chart | nil, at}]`: a chart
+  replaces the one with that id where it stands now, or is inserted at index
+  `at` when the tab has none; `nil` removes the id. Never fails: a chart that
+  would take the tab past `chart_cap/0` is left out. Returns `{new_tab,
+  counter_items}`, the items that undo this call.
   """
   @spec put_back(map(), list()) :: {map(), list()}
   def put_back(tab, items) when is_map(tab) and is_list(items) do
     before = list(tab)
+    # A `{id, chart, at, left}` item (the `restore/3` form) is read as its
+    # first three fields, so an entry of either shape can never raise here.
+    items = Enum.map(items, &three/1)
 
     counter =
       for {id, _chart, _at} <- items do
@@ -365,24 +419,29 @@ defmodule Barkpark.Plugins.Sheets.Charts do
         {id, at && Enum.at(before, at), at || 0}
       end
 
-    ids = MapSet.new(items, fn {id, _chart, _at} -> id end)
+    puts = Map.new(items, fn {id, chart, _at} -> {id, chart} end)
+
+    # A chart still on the tab is replaced where it stands, so another
+    # editor's reorder holds.
+    kept =
+      Enum.flat_map(before, fn chart ->
+        case Map.fetch(puts, chart["id"]) do
+          :error -> [chart]
+          {:ok, nil} -> []
+          {:ok, put} -> [put]
+        end
+      end)
+
     here = MapSet.new(before, & &1["id"])
-    kept = Enum.reject(before, &MapSet.member?(ids, &1["id"]))
+    room = max(@chart_cap - length(kept), 0)
 
-    # A chart still on the tab always goes back; one that is gone goes back
-    # only while there is room under the cap.
-    {present, absent} =
-      items
-      |> Enum.filter(fn {_id, chart, _at} -> is_map(chart) end)
-      |> Enum.sort_by(fn {_id, _chart, at} -> at end)
-      |> Enum.split_with(fn {id, _chart, _at} -> MapSet.member?(here, id) end)
-
-    room = max(@chart_cap - length(kept) - length(present), 0)
-
-    # Lowest index first, so each chart lands where it was.
+    # One that is gone goes back only while there is room under the cap,
+    # lowest index first, so each lands where it was.
     charts =
-      (present ++ Enum.take(absent, room))
+      items
+      |> Enum.filter(fn {id, chart, _at} -> is_map(chart) and not MapSet.member?(here, id) end)
       |> Enum.sort_by(fn {_id, _chart, at} -> at end)
+      |> Enum.take(room)
       |> Enum.reduce(kept, fn {_id, chart, at}, acc ->
         List.insert_at(acc, min(at, length(acc)), chart)
       end)
@@ -390,6 +449,9 @@ defmodule Barkpark.Plugins.Sheets.Charts do
     {Map.put(tab, "charts", list(%{"charts" => charts})),
      Enum.sort_by(counter, fn {_id, _chart, at} -> at end)}
   end
+
+  defp three({id, chart, at, _left}), do: {id, chart, at}
+  defp three(item), do: item
 
   # ── data ─────────────────────────────────────────────────────────────────
 

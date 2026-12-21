@@ -15,14 +15,43 @@ name: barkui
 #                    group and every selftest job passed, or the plan said BarkUI was not touched and the rest were
 #                    skipped (check/jobs.mjs, judge). A test holds this file's job names to check/jobs.mjs.
 #
-# THIS WORKFLOW HAS NO `on: … paths:` FILTER AND MUST NEVER GAIN ONE. A paths filter emits no run and no check
+# THE pull_request ARM HAS NO `paths:` FILTER AND MUST NEVER GAIN ONE. A paths filter emits no run and no check
 # on a head it does not match, so the closing name would be absent exactly where it must say "not touched"
 # (scripts/shim-trigger-filter-check.sh). The path decision is the plan job's. On a head that changes no check
 # input only the plan and the closing job run.
+#
+# THE push ARM IS FILTERED, BY THE PLAN JOB'S OWN INPUTS (2026-12-11, decision pack 2 item 5d). On main the
+# closing name is required nowhere and no pull request waits on it, so a push the plan would call "not touched"
+# owes no run. The list is INPUT_DIRS (each with `**`) and the INPUT_FILES that exist, from check/jobs.mjs
+# (js/.pnpmfile.cjs is not in the tree, and a path matching no file fails workflow-trigger-coverage.sh).
+# tests/workflow.test.mjs fails if the two differ by one path. .github/main-push-workflows.txt reads this
+# workflow as CONDITIONAL.
 
 on:
   push:
     branches: [main]
+    paths:
+      - "api/priv/barkui/**"
+      - "js/packages/barkui/parts/**"
+      - "js/packages/barkui/build/**"
+      - "js/packages/barkui/check/**"
+      - "js/packages/barkui/sdk/**"
+      - "js/packages/barkui/react/**"
+      - "js/packages/barkui/css/**"
+      - "js/packages/barkui/base-sheet/**"
+      - "js/packages/barkui/fonts/**"
+      - "design/derive.mjs"
+      - "design/emit/barkui-states.mjs"
+      - "design/emit/barkui-surfaces.mjs"
+      - "tooling/chrome/no-browser.mjs"
+      - "js/packages/barkui/docs/PARTS.md"
+      - "js/packages/barkui/package.json"
+      - "package.json"
+      - "js/package.json"
+      - "js/.npmrc"
+      - "js/pnpm-workspace.yaml"
+      - "js/pnpm-lock.yaml"
+      - ".github/workflows/barkui.yml"
   pull_request:
 
 concurrency:
@@ -44,8 +73,11 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          # PRs need the base ref's history for the diff below; main keeps the shallow clone.
-          fetch-depth: ${{ github.event_name == 'pull_request' && '0' || '1' }}
+          # A PR sits on refs/pull/N/merge. Depth 2 brings the merge and both parents, so HEAD^1
+          # is main as GitHub merged this PR into it (elixir.yml's checkout note: the depth-2
+          # trick "works on jobs sitting on refs/pull/N/merge, where HEAD^1 IS the base").
+          # Main keeps the shallow clone.
+          fetch-depth: ${{ github.event_name == 'pull_request' && '2' || '1' }}
 
       - name: Setup Node
         uses: actions/setup-node@v7
@@ -55,29 +87,35 @@ jobs:
       - name: Check UI SDK imports across the repository
         run: node packages/barkui/check/sdk-imports.mjs
 
-      # PRs compare against the merge base. Main pushes compare against the
-      # previous head. --no-renames lists both sides of a move. An unavailable
-      # diff runs the full check.
+      # A PR compares its merge commit with the merge's first parent: exactly what this PR
+      # changes on main as it stands. Never pull_request.base.sha: it lags main, and on the
+      # merge ref BASE...HEAD charges this PR with every BarkUI input main gained since
+      # (charter D34; again 2026-12-11: PR #36582 changed api/ only and ran 5 groups and
+      # 7 selftests, run 48812109624). Main pushes compare against the previous head.
+      # --no-renames lists both sides of a move. FAILS OPEN: a HEAD that is not a two-parent
+      # merge (a shallow fetch that lost the parents included), a diff that fails, or an empty
+      # diff runs the full check, never none (tests/workflow.test.mjs runs this step on each).
       - name: "BarkUI: plan the checks from the changed paths"
         id: split
         env:
           EVENT_NAME: ${{ github.event_name }}
-          PR_BASE: ${{ github.event.pull_request.base.sha }}
           PUSH_BEFORE: ${{ github.event.before }}
         run: |
           changes="$RUNNER_TEMP/barkui-changes"
           range=
-          if [ "$EVENT_NAME" = "pull_request" ] && [ -n "$PR_BASE" ]; then
-            range="$PR_BASE...HEAD"
+          if [ "$EVENT_NAME" = "pull_request" ] &&
+             [ "$(git -C .. rev-list --parents -n 1 HEAD | wc -w)" -eq 3 ]; then
+            range="HEAD^1..HEAD"
           elif [ "$EVENT_NAME" = "push" ] &&
                [ "$PUSH_BEFORE" != "0000000000000000000000000000000000000000" ] &&
                git -C .. fetch --quiet --depth=1 origin "$PUSH_BEFORE"; then
             range="$PUSH_BEFORE..HEAD"
           fi
-          if [ -n "$range" ] && git -C .. diff --name-only --no-renames -z "$range" -- > "$changes"; then
+          if [ -n "$range" ] && git -C .. diff --name-only --no-renames -z "$range" -- > "$changes" &&
+             [ -s "$changes" ]; then
             groups=$(node packages/barkui/check/jobs.mjs --matrix --changed-paths < "$changes")
           else
-            echo "barkui: diff unavailable, running the check and all selftests"
+            echo "barkui: diff unavailable or empty, running the check and all selftests"
             groups=$(node packages/barkui/check/jobs.mjs --matrix)
           fi
           run=true
@@ -88,6 +126,7 @@ jobs:
           echo "run=$run" >> "$GITHUB_OUTPUT"
           echo "barkui: $groups"
 
+  # time ceilings are calibrated on hosted runners (check/capacity.mjs); move with Colima readings
   barkui-check:
     name: "BarkUI check, group ${{ matrix.group }}"
     needs: barkui-plan
@@ -97,6 +136,8 @@ jobs:
     strategy:
       # One red group must not cancel the others: the closing check names every red group.
       fail-fast: false
+      # Give the other workflows room while every selected group still runs.
+      max-parallel: ${{ github.event_name == 'pull_request' && 1 || 2 }}
       matrix:
         include: ${{ fromJSON(needs.barkui-plan.outputs.groups) }}
     defaults:
@@ -159,6 +200,12 @@ jobs:
           if-no-files-found: ignore
           retention-days: 3
 
+  # The seven selftest jobs run in two lanes, not side by side, so a BarkUI run holds at most
+  # 2 + (1 on a PR, 2 on main) of barkpark's 10 hosted Linux runners, not 8 or 9.
+  # Lane 1: views, captures, rest. Lane 2: surfaces, layers, states, open. Each lane is about
+  # 11 minutes of measured run time (run 48961645097), about as long as one check group.
+  # `!cancelled()` lets a job run after a red one in its lane, so every job still runs and
+  # reports; the closing check reads each job's own result, as before.
   barkui-selftest:
     name: "BarkUI selftest, views"
     needs: barkui-plan
@@ -226,8 +273,8 @@ jobs:
 
   barkui-selftest-rest:
     name: "BarkUI selftest, presses, states and refusals"
-    needs: barkui-plan
-    if: needs.barkui-plan.outputs.run == 'true'
+    needs: [barkui-plan, barkui-selftest-captures]
+    if: needs.barkui-plan.outputs.run == 'true' && !cancelled()
     runs-on: ubuntu-latest
     timeout-minutes: 25
     defaults:
@@ -291,8 +338,8 @@ jobs:
 
   barkui-selftest-layers:
     name: "BarkUI selftest, top layer and direct readings"
-    needs: barkui-plan
-    if: needs.barkui-plan.outputs.run == 'true'
+    needs: [barkui-plan, barkui-selftest-surfaces]
+    if: needs.barkui-plan.outputs.run == 'true' && !cancelled()
     runs-on: ubuntu-latest
     timeout-minutes: 25
     defaults:
@@ -420,8 +467,8 @@ jobs:
 
   barkui-selftest-states:
     name: "BarkUI selftest, states with their own sheet or part"
-    needs: barkui-plan
-    if: needs.barkui-plan.outputs.run == 'true'
+    needs: [barkui-plan, barkui-selftest-layers]
+    if: needs.barkui-plan.outputs.run == 'true' && !cancelled()
     runs-on: ubuntu-latest
     timeout-minutes: 25
     defaults:
@@ -485,8 +532,8 @@ jobs:
 
   barkui-selftest-open:
     name: "BarkUI selftest, named boxes read open"
-    needs: barkui-plan
-    if: needs.barkui-plan.outputs.run == 'true'
+    needs: [barkui-plan, barkui-selftest-states]
+    if: needs.barkui-plan.outputs.run == 'true' && !cancelled()
     runs-on: ubuntu-latest
     timeout-minutes: 25
     defaults:
@@ -550,8 +597,8 @@ jobs:
 
   barkui-selftest-captures:
     name: "BarkUI selftest, captures and cross-page checks"
-    needs: barkui-plan
-    if: needs.barkui-plan.outputs.run == 'true'
+    needs: [barkui-plan, barkui-selftest]
+    if: needs.barkui-plan.outputs.run == 'true' && !cancelled()
     runs-on: ubuntu-latest
     timeout-minutes: 25
     defaults:

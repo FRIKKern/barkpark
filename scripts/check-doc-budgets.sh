@@ -1259,7 +1259,7 @@ fi
 # `doc-tier: cold` IS EXEMPT, deliberately. The doc contract defines cold as
 # retired — "never load; git history is the archive". A byte budget buys agent
 # context, so on a doc no agent is allowed to load it buys nothing: capping the
-# 158 cold records (mostly tooling/grip/ledger/*.md and dated fire records)
+# cold records (dated fire records, wave verdicts and retired charters)
 # would spend review friction on files whose only remaining job is to sit still.
 # Their headers stay declarative and this is the sentence that says so, rather
 # than leaving a reader to infer it from an absence.
@@ -1267,7 +1267,7 @@ fi
 # SCOPE is the doc spine, matching what docs-anchors-check.sh §4 already
 # requires a header ON, plus scripts/*.md (this arm's originating finding).
 # It is deliberately NOT every .md in the repo: .claude/workflows/*-charter.md
-# and tooling/grip/ledger/*.md carry headers, are not agent-loaded spine, and
+# carry headers, are not agent-loaded spine, and
 # sweeping them in would have made this a 105-file freeze instead of a 39.
 DOC_BUDGET_BYTES_PER_TOKEN=4
 
@@ -1335,7 +1335,7 @@ DISCOVERY_HEADER_RE='^<!-- doc-tier: (agent|human|cold) \| canonical-for: [A-Za-
 # therefore not available here at all; saying so once is more honest than
 # leaving a reader to wonder why no row carries it.
 #
-# (a) TRIM -- agent-tier, over its own header by >=15% -- 12 doc(s)
+# (a) TRIM -- agent-tier, over its own header by >=15% -- 11 doc(s) (the docs/snippets row left with the folder)
 #   These bytes are loaded into an agent context on every read, so the
 #   overage is paid on every session. The remedy is the doc contract's:
 #   split to the owning contract/runbook or retire content. Trim toward the
@@ -1362,8 +1362,6 @@ DISCOVERY_HEADER_RE='^<!-- doc-tier: (agent|human|cold) \| canonical-for: [A-Za-
 #       2445B vs 400tok=1600B header, over by 845B (+53%)
 #   docs/search/ROADMAP.md
 #       2809B vs 500tok=2000B header, over by 809B (+40%)
-#   docs/snippets/README.md
-#       1975B vs 300tok=1200B header, over by 775B (+65%)
 #   docs/api/error-envelope-migration.md
 #       2645B vs 500tok=2000B header, over by 645B (+32%)
 #
@@ -1396,7 +1394,7 @@ DISCOVERY_HEADER_RE='^<!-- doc-tier: (agent|human|cold) \| canonical-for: [A-Za-
 #   docs/decisions/0003-sync-tags.md
 #       3674B vs 900tok=3600B header, over by 74B (+2%)
 #
-# (c) FROZEN, tier question -- `doc-tier: human` -- 15 doc(s)
+# (c) FROZEN, tier question -- `doc-tier: human` -- 11 doc(s) (four docs/swarm rows left with the folder)
 #   A byte budget buys AGENT CONTEXT. That is exactly why `doc-tier: cold`
 #   is exempt above. `human` docs are read by people, not loaded by agents,
 #   so their header number governs a cost nobody pays -- the same argument,
@@ -1413,16 +1411,10 @@ DISCOVERY_HEADER_RE='^<!-- doc-tier: (agent|human|cold) \| canonical-for: [A-Za-
 #       13209B vs 2000tok=8000B header, over by 5209B (+65%)
 #   docs/ops/barkpark-cloud-go-live.md
 #       10564B vs 1900tok=7600B header, over by 2964B (+39%)
-#   docs/swarm/subscription-billing.md
-#       7317B vs 1200tok=4800B header, over by 2517B (+52%)
-#   docs/swarm/personal-access-tokens.md
-#       6925B vs 1200tok=4800B header, over by 2125B (+44%)
 #   docs/setup/personal-local.md
 #       5161B vs 800tok=3200B header, over by 1961B (+61%)
 #   docs/setup/CURSOR.md
 #       7572B vs 1600tok=6400B header, over by 1172B (+18%)
-#   docs/swarm/oban-substrate.md
-#       5931B vs 1200tok=4800B header, over by 1131B (+24%)
 #   docs/setup/REMOTE.md
 #       7443B vs 1600tok=6400B header, over by 1043B (+16%)
 #   docs/ops/github-sync.md
@@ -1431,8 +1423,6 @@ DISCOVERY_HEADER_RE='^<!-- doc-tier: (agent|human|cold) \| canonical-for: [A-Za-
 #       6290B vs 1400tok=5600B header, over by 690B (+12%)
 #   docs/ops/connectors-deploy.md
 #       10625B vs 2600tok=10400B header, over by 225B (+2%)
-#   docs/swarm/teams-invitations.md
-#       4937B vs 1200tok=4800B header, over by 137B (+3%)
 #   docs/studio/user-guide.md
 #       4872B vs 1200tok=4800B header, over by 72B (+2%)
 #
@@ -1458,8 +1448,8 @@ DISCOVERY_HEADER_RE='^<!-- doc-tier: (agent|human|cold) \| canonical-for: [A-Za-
 # point -- the ceiling buys a REVIEWED LINE IN THE DIFF, not an impossibility.
 # What it removes is the silent path, where a freeze row is appended and the
 # only visible change is one digit that looks like bookkeeping.
-FREEZE_ROWS_CEILING=37
-FREEZE_ROWS_EXPECTED=37
+FREEZE_ROWS_CEILING=32
+FREEZE_ROWS_EXPECTED=32
 
 # APPEND-ONLY RECORDS. A byte ceiling on a file that grows by design is a gate
 # in front of the thing it is supposed to protect: docs/ops/break-glass-log.md
@@ -1515,14 +1505,9 @@ docs/setup/CURSOR.md 7579
 docs/setup/personal-local.md 5169
 docs/setup/REMOTE.md 7457
 docs/setup/SETUP.md 12185
-docs/snippets/README.md 1975
 docs/spec/bokbasen-api-contract.md 39908
 docs/studio/user-guide.md 4913
 docs/studio/web-components.md 3676
-docs/swarm/oban-substrate.md 5931
-docs/swarm/personal-access-tokens.md 6925
-docs/swarm/subscription-billing.md 7317
-docs/swarm/teams-invitations.md 4937
 FREEZE
 
 APPEND_ONLY_ROWS_WALKED=0

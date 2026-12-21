@@ -160,6 +160,68 @@ defmodule Barkpark.SeedsCleanTest do
     assert Barkpark.Seeds.Clean.connect_url() =~ ~r{\Ahttps?://[^:/]+:\d+\z}
   end
 
+  @tag :wall_preservation
+  test "a paper created after the seed's empty welcome lookup survives unchanged" do
+    {output, winner} = race_welcome_seed("welcome")
+    assert Content.get_paper("welcome", @dataset) == winner
+    assert output =~ "Welcome paper already present — skipping."
+  end
+
+  @tag :wall_preservation
+  test "a unique-index collision on the final welcome insert skips the seed" do
+    # The draft check inside the transaction is the final lookup. The injected
+    # insert shares its rollback, so assert the actual database conflict here.
+    {output, _winner} = race_welcome_seed("drafts.welcome")
+    assert_received {:welcome_conflict, "documents_doc_id_type_dataset_id_index"}
+    assert output =~ "Welcome paper already present — skipping."
+  end
+
+  defp race_welcome_seed(lookup) do
+    owner = self()
+    ref = make_ref()
+
+    # Query telemetry runs after the SELECT, before the caller sees its empty result.
+    handler = fn
+      _,
+      _,
+      %{source: "documents", query: "SELECT " <> _, params: params, result: {:ok, %{num_rows: 0}}},
+      _ ->
+        if self() == owner and lookup in params and not Process.get(ref, false) and
+             (lookup == "welcome" or Repo.in_transaction?()) do
+          Process.put(ref, true)
+          blocks = [%{"id" => "user", "type" => "paragraph", "text" => "User-authored welcome"}]
+          attrs = %{"slug" => "welcome", "dataset" => @dataset, "blocks" => blocks}
+          {:ok, _} = Content.upsert_paper(attrs, bypass_wall: true)
+          send(owner, {ref, Content.get_paper("welcome", @dataset)})
+        end
+
+      _,
+      _,
+      %{
+        result:
+          {:error, %Postgrex.Error{postgres: %{code: :unique_violation, constraint: constraint}}}
+      },
+      _ ->
+        if self() == owner, do: send(owner, {:welcome_conflict, constraint})
+
+      _, _, _, _ ->
+        :ok
+    end
+
+    :ok = :telemetry.attach(ref, [:barkpark, :repo, :query], handler, nil)
+
+    output =
+      try do
+        run_clean()
+      after
+        :telemetry.detach(ref)
+        Process.delete(ref)
+      end
+
+    assert_received {^ref, %Document{} = winner}
+    {output, winner}
+  end
+
   test "second run is a no-op: mints no second token, never clobbers the paper" do
     run_clean()
 

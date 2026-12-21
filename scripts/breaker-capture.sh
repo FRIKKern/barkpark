@@ -192,7 +192,13 @@ fi
 
 if [ "$rc" -ne 0 ] && [ -s "$tmp" ]; then
   mkdir -p "$(dirname "$CAP")" 2>/dev/null || true
+  # The STEP TAG (gh-36530): the runner sets GITHUB_ACTION to the step's `id:`,
+  # which the Decide step's STEP_NAMES maps to the step name. It is what lets
+  # main-red-breaker.sh compare a red against main's failure of the SAME step
+  # (SIGNATURE-STRICT) instead of against the whole job. Metadata, not output:
+  # the breaker's selector and block audit both skip it.
   { printf '%s%s\n' "$BLOCK_BEGIN" "${failed_cmd:-$(step_cmd)}"
+    [ -n "${GITHUB_ACTION:-}" ] && printf '##[breaker-step]%s\n' "$GITHUB_ACTION"
     cat "$tmp"
     printf '%s\n' "$BLOCK_END"
   } >> "$CAP" 2>/dev/null || true

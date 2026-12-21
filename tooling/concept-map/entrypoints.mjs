@@ -58,3 +58,22 @@ export function isCompositionRootFile(file) {
 export function isEntryPoint(file) {
   return isWebLayerFile(file) || isMixTaskFile(file) || isCompositionRootFile(file);
 }
+
+// Plugin contract edge: a plugin ROOT module (api/lib/barkpark/plugins/<name>.ex)
+// reaching the plugin behaviour (api/lib/barkpark/plugin.ex) through its own
+// `use Barkpark.Plugin` / `@impl Barkpark.Plugin`. Every plugin must do this to
+// be a plugin, so it is conformance to the contract, not coupling to a sibling
+// feature, and it can never be paid down. The baseline held six of these
+// (bulldocs/frt/media/onixedit/sheets/tasks>plugin) only because the 2026-06-22
+// snapshot caught them; no one ever ruled on them.
+//
+// EDGE-scoped, not file-scoped (unlike isEntryPoint): the root's OTHER outbound
+// edges stay counted. EXACT paths on both ends: a plugin's inner modules
+// (plugins/<name>/*.ex) and core code reaching Barkpark.Plugin (the
+// sharing>plugin shape, #16145) are still sideways edges.
+export function isPluginContractEdge(srcFile, dstFile) {
+  return (
+    /^api\/lib\/barkpark\/plugins\/[a-z0-9_]+\.ex$/.test(srcFile || "") &&
+    dstFile === "api/lib/barkpark/plugin.ex"
+  );
+}

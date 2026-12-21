@@ -16,10 +16,13 @@ defmodule BarkparkWeb.Studio.StudioSheetHeaderLifecycleTest do
     * Delete discards the session — its terminate persist would otherwise
       upsert the deleted sheet back.
 
-  The debounce is 60 s here, so nothing reaches the store unless one of
-  those rules puts it there.
+  Guarded edits persist immediately. An admin peer supplies pending edits
+  with a 60 s debounce while the non-admin editor uses the header.
   """
   use BarkparkWeb.ConnCase, async: false
+
+  # Plugins-off: the Sheets session runtime (Sheets.register_late_workers/1).
+  @moduletag :requires_plugins
 
   import Phoenix.LiveViewTest
 
@@ -57,7 +60,7 @@ defmodule BarkparkWeb.Studio.StudioSheetHeaderLifecycleTest do
 
   defp stop_all_sessions do
     for {_, pid, _, _} <-
-          DynamicSupervisor.which_children(Barkpark.Plugins.Sheets.SessionSupervisor),
+          Barkpark.SheetsSessionTestHelpers.session_children(),
         is_pid(pid) do
       try do
         GenServer.stop(pid, :normal, 5_000)
@@ -84,16 +87,38 @@ defmodule BarkparkWeb.Studio.StudioSheetHeaderLifecycleTest do
     doc
   end
 
+  defp editor(conn) do
+    raw = "sheet-editor-" <> Ecto.UUID.generate()
+
+    {:ok, _} =
+      Barkpark.Auth.create_token(
+        raw,
+        "Sheet editor",
+        @dataset,
+        ~w(read write publish),
+        Barkpark.TenancyFixtures.default_workspace_id!()
+      )
+
+    Plug.Test.init_test_session(conn, %{"api_token" => raw})
+  end
+
   defp open!(conn, slug) do
     {:ok, view, html} = live(conn, scoped_studio("/d/#{@dataset}/studio/sheet/#{slug}"))
     {view, with_target(view, "#sheet-grid-#{slug}"), html}
   end
 
-  # A cell edit through the real component path; the session holds it in
-  # memory (the 60 s debounce keeps it out of the store).
   defp type_cell!(target, ref, value) do
     render_hook(target, "cell-click", %{"ref" => ref, "shift" => false})
     render_hook(target, "edit-commit", %{"value" => value, "move" => "down"})
+  end
+
+  defp type_pending_cell!(conn, slug, ref, value) do
+    peer = with_default_workspace_admin(conn, @dataset)
+    {_view, target, _html} = open!(peer, slug)
+    type_cell!(target, ref, Integer.to_string(value))
+
+    assert {:ok, content} = Session.peek(slug, @dataset)
+    assert get_in(content, ["tabs", Access.at(0), "cells", ref, "v"]) == value
   end
 
   defp stored(id) do
@@ -119,16 +144,19 @@ defmodule BarkparkWeb.Studio.StudioSheetHeaderLifecycleTest do
   test "Publish flushes the session, so the published row carries the cell just typed",
        %{conn: conn} do
     create_sheet!("hdr-publish")
-    {view, target, _html} = open!(conn, "hdr-publish")
+    {view, _target, _html} = open!(editor(conn), "hdr-publish")
 
-    type_cell!(target, "A1", "42")
+    type_pending_cell!(conn, "hdr-publish", "A1", 42)
 
     # Precondition: the edit lives only in the session, not in the store.
     refute Map.has_key?(cells(stored("drafts.hdr-publish")), "A1"),
            "the 60 s debounce should have kept A1 out of the store before Publish"
 
     html =
-      BarkparkWeb.EditorPost.press_on(view, element(view, ~s([data-test-id="sheet-publish"])))
+      BarkparkWeb.PublishReviewTestHelpers.publish_on(
+        view,
+        element(view, ~s([data-test-id="sheet-publish"]))
+      )
 
     assert html =~ "Published sheets are public"
 
@@ -145,16 +173,20 @@ defmodule BarkparkWeb.Studio.StudioSheetHeaderLifecycleTest do
   test "Unpublish keeps the session's cells on the draft and never resurrects the published row",
        %{conn: conn} do
     create_sheet!("hdr-unpub")
-    {view, target, _html} = open!(conn, "hdr-unpub")
+    {view, target, _html} = open!(editor(conn), "hdr-unpub")
     type_cell!(target, "A1", "42")
 
     html =
-      BarkparkWeb.EditorPost.press_on(view, element(view, ~s([data-test-id="sheet-publish"])))
+      BarkparkWeb.PublishReviewTestHelpers.publish_on(
+        view,
+        element(view, ~s([data-test-id="sheet-publish"]))
+      )
 
     assert html =~ ~s(data-test-id="sheet-unpublish")
     refute html =~ ~s(data-test-id="sheet-publish")
 
-    type_cell!(target, "B1", "7")
+    type_pending_cell!(conn, "hdr-unpub", "B1", 7)
+    refute stored("drafts.hdr-unpub"), "the pending edit should not have created a draft"
 
     refute Map.has_key?(cells(stored("hdr-unpub")), "B1"),
            "the 60 s debounce should have kept B1 in the session before Unpublish"

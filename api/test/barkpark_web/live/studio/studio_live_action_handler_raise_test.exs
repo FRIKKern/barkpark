@@ -146,8 +146,8 @@ defmodule BarkparkWeb.Studio.StudioLiveActionHandlerRaiseTest do
     {:ok, view, _html} =
       live(admin_conn(conn), scoped_studio("/d/#{@dataset}/studio/post/stub-doc"))
 
-    _html = render_click(view, "schema_action", %{"name" => action_name})
-    html = render_click(view, "confirm-modal-real", %{})
+    _html = BarkparkWeb.EditorPost.press(view, "schema_action", %{"name" => action_name})
+    html = BarkparkWeb.EditorPost.press(view, "confirm-modal-real", %{})
 
     {view, html}
   end

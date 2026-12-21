@@ -17,8 +17,8 @@
 # claude IS the proof the injected key reached the CLI exactly as the host does.
 #
 # See .claude/workflows/bp-connectors-charter.md (D107–D115) and the wave paper
-# connectors-wave-11-2026-07-16. Sibling: d10-vercel-sandbox-coldstart.sh (idioms
-# reused: --check provisions nothing, EXIT-trap teardown, --tag, --timeout).
+# connectors-wave-11-2026-07-16. Idioms from the retired D10 cold-start script:
+# --check provisions nothing, EXIT-trap teardown, --tag, --timeout.
 #
 # Usage:
 #   scripts/connectors/w11-isolated-turn-proof.sh --check   # lint + plan only, provisions NOTHING (what CI runs)

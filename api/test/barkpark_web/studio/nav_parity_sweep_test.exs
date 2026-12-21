@@ -196,6 +196,14 @@ defmodule BarkparkWeb.Studio.NavParitySweepTest do
       url: {:scoped, "/d/production/studio/_account"},
       active: "Structure"
     },
+    # "Pair a device" (BarkparkWeb.Studio.PairDeviceLive): the user approves a
+    # phone app's pairing code. Same reserved prefix, no top-menu tab.
+    %{
+      route: "/w/:workspace_slug/p/:project_slug/d/:dataset/studio/_pair",
+      disposition: :mount,
+      url: {:scoped, "/d/production/studio/_pair"},
+      active: "Structure"
+    },
     # The desk slice (/papers/desk-vertical-slice): a read-only desk beside the
     # Studio's own, under the same underscore-reserved prefix.
     %{

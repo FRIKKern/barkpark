@@ -18,6 +18,8 @@
 #   MATRIX  a job whose `strategy.matrix` fans out over a leg list publishes
 #           `name:` once per leg; `${{ matrix.leg.name }}` is resolved from
 #           .github/shell-harness-legs.json at that same ref.
+#   BATCH   a job named `${{ matrix.batch.name }}` publishes every name in
+#           .github/shell-harness-batches.json's `check_run_names` at that ref.
 # A job that publishes neither shape is a REFUSAL, not a silent omission.
 #
 # EXIT CODES
@@ -39,6 +41,7 @@ set -uo pipefail
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 WF_REL=".github/workflows/shell-harnesses.yml"
 LEGS_REL=".github/shell-harness-legs.json"
+BATCHES_REL=".github/shell-harness-batches.json"
 
 REF=""
 COMPARE=""
@@ -68,19 +71,21 @@ materialise() {
     [ -f "$REPO_ROOT/$WF_REL" ] || unavailable "working tree has no $WF_REL"
     cp "$REPO_ROOT/$WF_REL" "$TMP/$tag.yml"
     if [ -f "$REPO_ROOT/$LEGS_REL" ]; then cp "$REPO_ROOT/$LEGS_REL" "$TMP/$tag.json"; fi
+    if [ -f "$REPO_ROOT/$BATCHES_REL" ]; then cp "$REPO_ROOT/$BATCHES_REL" "$TMP/$tag.batches.json"; fi
   else
     git -C "$REPO_ROOT" show "$ref:$WF_REL" >"$TMP/$tag.yml" 2>/dev/null \
       || unavailable "cannot read $WF_REL at ref '$ref' (bad ref, or the file is absent there)"
     git -C "$REPO_ROOT" show "$ref:$LEGS_REL" >"$TMP/$tag.json" 2>/dev/null || rm -f "$TMP/$tag.json"
+    git -C "$REPO_ROOT" show "$ref:$BATCHES_REL" >"$TMP/$tag.batches.json" 2>/dev/null || rm -f "$TMP/$tag.batches.json"
   fi
 }
 
 # print one name per line, sorted
 enumerate() {
   tag="$1"
-  python3 - "$TMP/$tag.yml" "$TMP/$tag.json" <<'PY'
+  python3 - "$TMP/$tag.yml" "$TMP/$tag.json" "$TMP/$tag.batches.json" <<'PY'
 import json, os, sys, yaml
-wf, legs_path = sys.argv[1], sys.argv[2]
+wf, legs_path, batches_path = sys.argv[1], sys.argv[2], sys.argv[3]
 try:
     doc = yaml.safe_load(open(wf))
 except Exception as exc:
@@ -115,6 +120,16 @@ for jid, job in jobs.items():
             "would auto-suffix its check-run names and this census cannot predict them\n" % jid)
         sys.exit(2)
     tmpl = str(tmpl).strip()
+    if tmpl == "${{ matrix.batch.name }}":
+        if not os.path.exists(batches_path):
+            sys.stderr.write("job %r needs %s and it is absent at this ref\n" % (jid, batches_path))
+            sys.exit(2)
+        bnames = (json.load(open(batches_path)) or {}).get("check_run_names") or []
+        if not bnames:
+            sys.stderr.write("job %r: the batches file lists no check_run_names\n" % jid)
+            sys.exit(2)
+        names.extend(bnames)
+        continue
     if tmpl != "${{ matrix.leg.name }}":
         sys.stderr.write("job %r has an unrecognised name template %r — teach this census "
                          "how to resolve it before trusting a result\n" % (jid, tmpl))

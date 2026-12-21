@@ -1,9 +1,8 @@
 /**
- * bench.tsx `run()` used to await `benchCell(...) -> fetch('/api/find').then(r
- * => r.json())` with no try/catch/finally: `setRunning(false)`/`setProgress(null)`
- * sat AFTER the loop, unreachable on throw. React error boundaries don't catch
- * event-handler rejections, so one failed fetch left the "Run benchmark" button
- * stuck on "Running…" forever with no error and no retry.
+ * A failed fetch in the benchmark run must re-enable the "Run benchmark"
+ * button and show the error. React error boundaries don't catch event-handler
+ * rejections, so without a `finally` one failed fetch leaves the button stuck
+ * on "Running…" with no error and no retry.
  *
  * `runBenchmark` is the extracted, DOM-free control flow the component's click
  * handler now delegates to (see bench.tsx) — driven here with plain spy

@@ -10,13 +10,16 @@ defmodule Barkpark.Search.Sanitizer do
   @min_length 2
   @min_suggest_length 4
 
-  # Genuine junk heuristics only (7+ repeated chars). We deliberately do NOT
+  # Genuine junk heuristics only (7+ repeated characters). Digits are exempt:
+  # "10000000" is a real number query, not keyboard mashing (#35895). The /u
+  # flag makes the run count characters, not bytes, so "ååååååå" is caught too.
+  # Whitespace is already collapsed before this runs. We deliberately do NOT
   # reject SQL-keyword shapes: it produced false positives on ordinary English
   # ("union station", "drop shipping", "select committee") while adding no real
   # safety — SQL injection is defended by parameterized Ecto queries and the
   # ILIKE backslash-escape, not by rejecting search text.
   @spam_patterns [
-    ~r/(.)\1{6,}/
+    ~r/([^\d\s])\1{6,}/u
   ]
 
   @spec sanitize(String.t() | nil) :: {:ok, String.t()} | {:reject, atom()}

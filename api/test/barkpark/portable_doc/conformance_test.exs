@@ -2,26 +2,30 @@ defmodule Barkpark.PortableDoc.ConformanceTest do
   use ExUnit.Case, async: true
 
   alias Mix.Tasks.Barkpark.PortableDoc.Conformance
+  alias Mix.Tasks.Barkpark.PortableDoc.GenPdParity.Pack
 
   @renderers ~w(editor-canvas elixir mobile pdrender pdrender-wasm react)
-  @conformance Path.dirname(Conformance.report_path("elixir"))
 
-  defp pack_types do
-    Conformance.pack_dir()
+  defp pack_types(scope) do
+    Pack.dir(scope)
     |> Path.join("blocks/*.golden.json")
     |> Path.wildcard()
     |> Enum.sort()
     |> Enum.map(&(&1 |> File.read!() |> Jason.decode!() |> Map.fetch!("type")))
   end
 
-  defp committed do
-    for path <- Path.wildcard(Path.join(@conformance, "*.json")),
+  defp committed(scope) do
+    dir = Path.dirname(Conformance.report_path("elixir", scope))
+
+    for path <- Path.wildcard(Path.join(dir, "*.json")),
         into: %{},
         do: {Path.basename(path, ".json"), path |> File.read!() |> Jason.decode!()}
   end
 
   test "the Elixir reader's committed report equals a fresh run" do
-    assert Conformance.settle(Conformance.report(), false, false) == []
+    for scope <- [:public, :app] do
+      assert Conformance.settle(Conformance.report(Pack.dir(scope)), false, true, scope) == []
+    end
   end
 
   test "strict mode reds every row that is not a pass" do
@@ -46,7 +50,7 @@ defmodule Barkpark.PortableDoc.ConformanceTest do
     assert drift =~ "row #{first.type} drifted"
     assert ["reference: " <> _] = Conformance.settle(%{report | reference: false}, false, false)
 
-    assert ["committed 80 rows, pack has 79"] =
+    assert ["committed 46 rows, pack has 45"] =
              Conformance.settle(%{report | rows: rest}, false, false)
   end
 
@@ -64,47 +68,43 @@ defmodule Barkpark.PortableDoc.ConformanceTest do
     assert Conformance.verdict("t", []) == %{type: "t", status: :pass}
   end
 
-  test "every renderer in this repo has a committed report" do
-    assert Enum.sort(Map.keys(committed())) == @renderers
-  end
+  for scope <- [:public, :app] do
+    @scope scope
 
-  test "only the Elixir reader is marked the reference the goldens were built from" do
-    for {name, report} <- committed() do
-      assert Map.get(report, "reference", false) == (name == "elixir"), name
+    test "#{scope} reports cover every renderer and only the Elixir reader is the reference" do
+      reports = committed(@scope)
+      assert Enum.sort(Map.keys(reports)) == @renderers
+
+      for {name, report} <- reports do
+        assert Map.get(report, "reference", false) == (name == "elixir"), name
+      end
     end
-  end
 
-  test "every committed report carries the pack's current stamp" do
-    {stamp, _} = Conformance.load_pack!(Conformance.pack_dir())
+    test "every #{scope} report holds the current stamp and one row per golden" do
+      {stamp, _} = Conformance.load_pack!(Pack.dir(@scope))
+      types = pack_types(@scope)
+      assert Enum.sort(types) == Pack.types(@scope)
 
-    for {name, report} <- committed() do
-      assert report["pack_stamp"] == stamp,
-             "conformance/#{name}.json ran against another pack; rerun its runner (CONFORMANCE.md)"
-    end
-  end
+      for {name, report} <- committed(@scope) do
+        assert report["pack_stamp"] == stamp, "#{name} ran against another pack"
+        assert report["renderer"] == name
+        assert report["compare"] in ~w(dom text)
 
-  test "every committed report holds one row per pack block type, never fewer" do
-    types = pack_types()
-    assert length(types) == 80
+        assert Enum.map(report["rows"], & &1["type"]) == types,
+               "conformance/#{name}.json rows != pack types"
 
-    for {name, report} <- committed() do
-      assert report["renderer"] == name
-      assert report["compare"] in ~w(dom text)
+        for row <- report["rows"] do
+          assert row["status"] in ~w(pass fail missing unchecked)
+          assert row["status"] == "fail" == match?([_ | _], row["diff"])
+          assert row["status"] != "unchecked" or report["compare"] == "text"
 
-      assert Enum.map(report["rows"], & &1["type"]) == types,
-             "conformance/#{name}.json rows != pack types"
+          via = Map.get(row, "via", "host-paint")
+          assert via in ~w(host-paint native-structure)
 
-      for row <- report["rows"] do
-        assert row["status"] in ~w(pass fail missing unchecked)
-        assert row["status"] == "fail" == match?([_ | _], row["diff"])
-        assert row["status"] != "unchecked" or report["compare"] == "text"
-
-        via = Map.get(row, "via", "host-paint")
-        assert via in ~w(host-paint native-structure)
-
-        if via == "native-structure" do
-          assert name in ~w(mobile pdrender pdrender-wasm)
-          assert row["type"] in ~w(divider image video)
+          if via == "native-structure" do
+            assert name in ~w(mobile pdrender pdrender-wasm)
+            assert row["type"] in ~w(divider image video)
+          end
         end
       end
     end

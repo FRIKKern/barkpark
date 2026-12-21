@@ -35,6 +35,7 @@ export interface ConformOptions {
 
 export const HERE: string
 export const PACK: string
+export const BARKPARK_PACKS: { name: string; pack: string }[]
 export const MISSING: unique symbol
 export const UNCHECKED: unique symbol
 export function loadPack(dir?: string): { stamp: string; cases: GoldenCase[] }
@@ -54,8 +55,8 @@ export function htmlText(html: string): string
 export function goldenWords(shape: unknown[]): string[]
 export function diffWords(actualText: string, expected: string[]): string[] | typeof UNCHECKED
 export function conform(options: ConformOptions): Promise<Report>
-export function reportPath(renderer: string): string
+export function reportPath(renderer: string, pack?: string): string
 export function settle(report: Report, options?: { write?: boolean; strict?: boolean; path?: string }): string[]
 export function counts(report: Report): { pass: number; fail: number; missing: number; unchecked: number }
 export function modeFromEnv(env?: Record<string, string | undefined>): { write: boolean; strict: boolean }
-export function cli(options: ConformOptions): Promise<void>
+export function cli(runs: ConformOptions | ConformOptions[]): Promise<void>

@@ -59,6 +59,8 @@ defmodule BarkparkWeb.Studio.SheetGrid.RemapTest do
   # "banana" (row 1) moves to row 2, carrying B's "x1" to B2. B's active must
   # follow to B2 so his commit lands on the cell that MOVED, not the stale B1
   # (now "x2", apple's B). Without the sort remap clause B's commit clobbers B1.
+  # Plugins-off: the Sheets session runtime (Sheets.register_late_workers/1).
+  @tag :requires_plugins
   test "a remote sort remaps a peer's active cell + editor — the commit lands on the moved cell" do
     create_sheet!("rmp-sort-golden", %{
       "A1" => %{"v" => "banana"},
@@ -483,7 +485,7 @@ defmodule BarkparkWeb.Studio.SheetGrid.RemapTest do
 
   defp stop_all_sessions do
     for {_, pid, _, _} <-
-          DynamicSupervisor.which_children(Barkpark.Plugins.Sheets.SessionSupervisor),
+          Barkpark.SheetsSessionTestHelpers.session_children(),
         is_pid(pid) do
       try do
         GenServer.stop(pid, :normal, 5_000)

@@ -8,8 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
-	"net/http"
 	"net/url"
 	"os"
 	"strconv"
@@ -50,7 +48,7 @@ var importServerOwnedKeys = []string{"_rev", "_draft", "_publishedId", "_created
 // (task-419052f535f92f4b) asks the server to write each created document as
 // exported: no schema initial values, no layout scaffold and no derived title.
 // A server older than the flag ignores it and names it in a
-// mutate.unknown_key warning, which importWriteBatch reports.
+// mutate.unknown_key warning, which the import reports once.
 const importBodyPrefix = `{"restore":true,"mutations":[`
 
 // importRow is one document line of the NDJSON backup.
@@ -60,10 +58,20 @@ type importRow struct {
 	Type   string
 	Draft  bool
 	Action string // create | overwrite | skip
-	// mutations are the encoded mutation objects for this row: one
-	// createOrReplace, plus a publish for a published row. A row's mutations
-	// always travel in the same batch, so a row is applied whole or not at all.
+	// doc is the document as sent: the exported object with the server-owned
+	// keys removed. The Sanity and --media steps rewrite it before the
+	// mutations are encoded from it.
+	doc []byte
+	// mutations are the encoded mutation objects for this row (importEncodeRow):
+	// one direct publish for a published row, one createOrReplace for a draft
+	// row, or createOrReplace + publish for a published row whose type the
+	// server refuses the direct publish for. A row's mutations always travel in
+	// the same batch, so a row is applied whole or not at all.
 	mutations [][]byte
+	// ord is the row's place in apply order; inflight marks a row an earlier
+	// run sent without seeing it confirmed (from the resume journal).
+	ord      int
+	inflight bool
 }
 
 // importBatch is a run of rows sent as one /v1/data/mutate request.
@@ -85,7 +93,6 @@ func runImport(out *writer, g globals, ctx manifest.Context, args []string) int 
 		usageImport(out, true)
 		return exitOK
 	}
-	importRestoreWarned = false
 	var path string
 	overwrite := false
 	missing := false
@@ -96,6 +103,8 @@ func runImport(out *writer, g globals, ctx manifest.Context, args []string) int 
 	mediaDir := ""
 	schemasPath := ""
 	replaceMedia := false
+	concurrency, assetConcurrency := importDefaultConcurrency, importDefaultAssetConcurrency
+	twoStep, noResume := false, false
 	i := 0
 	for i < len(args) {
 		a := args[i]
@@ -116,6 +125,27 @@ func runImport(out *writer, g globals, ctx manifest.Context, args []string) int 
 		case "--replace-media":
 			replaceMedia = true
 			i++
+		case "--two-step-publish":
+			twoStep = true
+			i++
+		case "--no-resume":
+			noResume = true
+			i++
+		case "--concurrency", "--asset-concurrency":
+			v, ni, err := flagValue(args, i, inlineVal, hasInline, key)
+			if err != nil {
+				return usageErrf(out, func() { usageImport(out, false) }, "%v", err)
+			}
+			n, err := strconv.Atoi(v)
+			if err != nil || n < 1 || n > importMaxConcurrency {
+				return usageErrf(out, func() { usageImport(out, false) }, "invalid %s %q (want 1 to %d)", key, v, importMaxConcurrency)
+			}
+			if key == "--concurrency" {
+				concurrency = n
+			} else {
+				assetConcurrency = n
+			}
+			i = ni
 		case "--from-line":
 			v, ni, err := flagValue(args, i, inlineVal, hasInline, "--from-line")
 			if err != nil {
@@ -155,7 +185,7 @@ func runImport(out *writer, g globals, ctx manifest.Context, args []string) int 
 		default:
 			if strings.HasPrefix(a, "-") && a != "-" {
 				return usageErrf(out, func() { usageImport(out, false) },
-					"unknown import flag %q (want --dry-run / --overwrite / --missing / --from-line / --batch-bytes / --media / --replace-media / --schemas / --yes)", a)
+					"unknown import flag %q (want --dry-run / --overwrite / --missing / --from-line / --batch-bytes / --concurrency / --asset-concurrency / --two-step-publish / --no-resume / --media / --replace-media / --schemas / --yes)", a)
 			}
 			if path != "" {
 				return usageErrf(out, func() { usageImport(out, false) }, "import takes one file; got %q and %q", path, a)
@@ -249,10 +279,52 @@ func runImport(out *writer, g globals, ctx manifest.Context, args []string) int 
 		}
 	}
 
+	// The resume journal (<file>.import-journal.ndjson) names the rows an
+	// earlier run against this server and scope confirmed, and the rows it
+	// sent without seeing an answer. Confirmed rows are skipped; a sent row the
+	// target now holds is that run's own write, so it is overwritten rather
+	// than refused.
+	journal, err := openImportJournal(path, src, ctx.Server, scope, noResume)
+	if err != nil {
+		return useError(out, "validation_failed", fmt.Sprintf("import: %v. Nothing was written.", err), exitValidation)
+	}
+	resumed := journal.apply(ordered)
+	if resumed > 0 && !out.machineOut() {
+		out.errf("import: resuming: %d document(s) an earlier run confirmed are skipped (%s; --no-resume starts over)", resumed, journal.path)
+	}
+
 	existing, err := importTargetIDs(ctx, dataset)
 	if err != nil {
 		return useError(out, "request_failed",
 			fmt.Sprintf("import: cannot read the ids already in %s: %v. Nothing was written.", scope, err), exitGeneric)
+	}
+
+	// A schema file from an older export may hold array and reference
+	// members cut down to type, to and name. Applying it would replace the
+	// nested fields the target stores for those members, so it is refused
+	// before anything is written, in the dry run too.
+	if schemas != nil {
+		cuts, err := checkSchemaCopyCut(ctx, dataset, schemas)
+		if err != nil {
+			return useError(out, "request_failed",
+				fmt.Sprintf("import: cannot read the schemas already in %s: %v. Nothing was written.", scope, err), exitGeneric)
+		}
+		if len(cuts) > 0 {
+			named := make([]string, 0, len(cuts))
+			for _, c := range cuts {
+				named = append(named, c.Schema+" ("+strings.Join(c.Fields, ", ")+")")
+			}
+			details, _ := json.Marshal(map[string]any{"schemas": cuts})
+			msg := fmt.Sprintf("import: %s is not marked as the stored schema form, and its members are cut down to type, to and name where %s stores more: %s. Applying it would drop those nested fields. Nothing was written.",
+				schemasPath, scope, strings.Join(named, "; "))
+			remedy := "export the schemas again with this bp, which reads them as stored, and import that file"
+			if !renderErrorEnvelopeRemedy(out, "validation_failed", msg, "", remedy, details, "") {
+				out.userErr("%s", msg)
+				out.errf("  hint: %s", remedy)
+				humanErrorCode(out, "validation_failed")
+			}
+			return exitValidation
+		}
 	}
 
 	// The target's media list says which files a stopped run already sent
@@ -279,11 +351,14 @@ func runImport(out *writer, g globals, ctx manifest.Context, args []string) int 
 			// The asset document of a file this import uploads is created by
 			// the upload, so it is overwritten on every run, not refused.
 			// --missing skips every other row the target already holds, as
-			// Sanity's `dataset import --missing` does.
+			// Sanity's `dataset import --missing` does, including a row an
+			// earlier run sent without an answer: someone else may have
+			// written that id since. Without --missing such a row is
+			// overwritten, not refused as a collision with its own write.
 			if media == nil || !media.owns(r) {
 				if missing {
 					r.Action = "skip"
-				} else {
+				} else if !r.inflight {
 					collisions = append(collisions, r.ID)
 				}
 			}
@@ -292,6 +367,7 @@ func runImport(out *writer, g globals, ctx manifest.Context, args []string) int 
 		}
 	}
 
+	importEncodeRows(ordered, twoStep)
 	batches, err := importBatches(ordered, batchBytes, requestCap, 0)
 	if err != nil {
 		return useError(out, "validation_failed", fmt.Sprintf("import: %v. Nothing was written.", err), exitValidation)
@@ -365,13 +441,14 @@ func runImport(out *writer, g globals, ctx manifest.Context, args []string) int 
 		}
 	}
 	if sanity != nil {
-		if err := sanity.upload(out, ctx, dataset, scope); err != nil {
+		if err := sanity.upload(out, ctx, dataset, scope, assetConcurrency); err != nil {
 			return useError(out, "request_failed",
 				fmt.Sprintf("import: %v. No document was written; the assets already uploaded are recorded in %s%s and a re-run reuses them.",
 					err, path, sanityAssetsSuffix), exitGeneric)
 		}
 		sanity.resolve(ordered)
-		if batches, err = importBatches(ordered, batchBytes, requestCap, 0); err != nil {
+		importEncodeRows(ordered, twoStep)
+		if _, err = importBatches(ordered, batchBytes, requestCap, 0); err != nil {
 			return useError(out, "validation_failed", fmt.Sprintf("import: %v. Nothing was written.", err), exitValidation)
 		}
 	}
@@ -379,76 +456,33 @@ func runImport(out *writer, g globals, ctx manifest.Context, args []string) int 
 		if !out.machineOut() && media.skipped > 0 {
 			out.errf("import: %d of %d media file(s) are already on the target and are skipped", media.skipped, len(media.assets))
 		}
-		if err := media.upload(out, ctx, dataset); err != nil {
+		if err := media.upload(out, ctx, dataset, assetConcurrency); err != nil {
 			return useError(out, "request_failed",
 				fmt.Sprintf("import: %v. No document was written; run the import again to resume, the files already uploaded are kept.", err), exitGeneric)
 		}
 		if err := media.resolve(ordered); err != nil {
 			return useError(out, "validation_failed", fmt.Sprintf("import: %v. No document was written.", err), exitValidation)
 		}
-		if batches, err = importBatches(ordered, batchBytes, requestCap, 0); err != nil {
+		importEncodeRows(ordered, twoStep)
+		if _, err = importBatches(ordered, batchBytes, requestCap, 0); err != nil {
 			return useError(out, "validation_failed", fmt.Sprintf("import: %v. Nothing was written.", err), exitValidation)
 		}
 	}
 
-	// A batch the server cannot finish in time (task-b90ed463fad4488c) is sent
-	// again at half its documents, down to one, and every later batch keeps
-	// the smaller size. The rows still to send are packed again each time, so
-	// the run stays in apply order and --from-line still names the first row
-	// that was not confirmed.
-	//
-	// A timed-out request leaves its connection behind, and over HTTP/2 every
-	// later request shares that one connection. When the connection itself
-	// stalled, each smaller batch then timed out too (task-1e302921c7545cb0),
-	// so the sender drops its connections after every transport error and the
-	// next request opens a new one. A single document that times out is sent
-	// once more on a new connection before the run stops.
-	u := ctxScopedURL(ctx, "/v1/data/mutate/"+url.PathEscape(dataset))
-	sender := newImportSender()
-	defer sender.close()
-	total := 0
-	for _, b := range batches {
-		total += len(b.rows)
+	w := &importWriter{
+		out: out, ctx: ctx, path: path,
+		u:          ctxScopedURL(ctx, "/v1/data/mutate/"+url.PathEscape(dataset)),
+		batchBytes: batchBytes, requestCap: requestCap,
+		concurrency: concurrency, twoStep: twoStep,
+		journal: journal,
 	}
-	applied, sent, maxRows, retriedLine := 0, 0, 0, 0
-	for len(batches) > 0 {
-		b := batches[0]
-		code, failed, slow, timedOut := importWriteBatch(out, sender, u, ctx, b, len(b.rows) > 1, retriedLine != b.rows[0].Line)
-		if timedOut {
-			sender.reset()
-		}
-		if slow != "" {
-			if len(b.rows) == 1 {
-				retriedLine = b.rows[0].Line
-				out.errf("import: the document at line %d did not finish: %s. Sending it again on a new connection.", b.rows[0].Line, slow)
-				continue
-			}
-			maxRows = len(b.rows) / 2
-			var rest []*importRow
-			for _, pending := range batches {
-				rest = append(rest, pending.rows...)
-			}
-			if batches, err = importBatches(rest, batchBytes, requestCap, maxRows); err != nil {
-				return useError(out, "validation_failed", fmt.Sprintf("import: %v", err), exitValidation)
-			}
-			out.errf("import: the batch at line %d (%d documents) did not finish: %s. Sending %d documents per batch from here.",
-				b.rows[0].Line, len(b.rows), slow, maxRows)
-			continue
-		}
-		if failed {
-			first := b.rows[0].Line
-			out.errf("import: batch %d stopped at line %d of %s. %d of %d document(s) before it were applied; nothing from that batch was confirmed.",
-				sent+1, first, path, applied, total)
-			out.errf("  resume with: bp import %s --from-line %d", path, first)
-			return code
-		}
-		applied += len(b.rows)
-		sent++
-		batches = batches[1:]
-		if !out.machineOut() && (sent > 1 || len(batches) > 0) {
-			out.errf("import: batch %d applied (%d of %d documents)", sent, applied, total)
-		}
+	if code := w.run(ordered); code != exitOK {
+		return code
 	}
+	if err := journal.finish(); err != nil && !out.machineOut() {
+		out.errf("import: the import finished, but its resume journal could not be cleared: %v", err)
+	}
+	applied, sent, maxRows := w.applied, w.sent, w.maxRows
 
 	counts := importActionCounts(ordered)
 	payload := map[string]any{
@@ -457,6 +491,14 @@ func runImport(out *writer, g globals, ctx manifest.Context, args []string) int 
 	}
 	if maxRows > 0 {
 		payload["batch_documents"] = maxRows
+	}
+	payload["concurrency"] = concurrency
+	payload["direct_publish"] = !twoStep
+	if len(w.twoStepTypes) > 0 {
+		payload["two_step_types"] = w.twoStepTypeList()
+	}
+	if resumed > 0 {
+		payload["resumed"] = resumed
 	}
 	if sanity != nil {
 		payload["sanity"] = sanity.summary()
@@ -594,13 +636,29 @@ func importParseRow(raw []byte, line int) (*importRow, error) {
 		return nil, fmt.Errorf("line %d: %v", line, err)
 	}
 
-	row := &importRow{Line: line, ID: id, Type: typ, Draft: strings.HasPrefix(id, "drafts.")}
-	row.mutations = append(row.mutations, importJoin(`{"createOrReplace":`, body, `}`))
-	if !row.Draft {
-		publish, _ := json.Marshal(map[string]any{"publish": map[string]string{"id": id, "type": typ}})
-		row.mutations = append(row.mutations, publish)
-	}
+	row := &importRow{Line: line, ID: id, Type: typ, Draft: strings.HasPrefix(id, "drafts."), doc: body}
+	importEncodeRow(row, false)
 	return row, nil
+}
+
+// importEncodeRow encodes r.doc as the row's mutations. A published row is one
+// direct publish, `{"createOrReplace": doc, "publish": true}`
+// (task-6e2552cdeb223fa2): the server lands it on the published row in one
+// row write, with one revision, event and audit row, and deletes a draft twin
+// the way a publish does. With twoStep it is the older createOrReplace on the
+// draft id followed by publish, for a type the server refuses the direct
+// publish for (papers and system types) or a server without it. A draft row is
+// one createOrReplace on its drafts.<id> either way.
+func importEncodeRow(r *importRow, twoStep bool) {
+	switch {
+	case r.Draft:
+		r.mutations = [][]byte{importJoin(`{"createOrReplace":`, r.doc, `}`)}
+	case twoStep:
+		publish, _ := json.Marshal(map[string]any{"publish": map[string]string{"id": r.ID, "type": r.Type}})
+		r.mutations = [][]byte{importJoin(`{"createOrReplace":`, r.doc, `}`), publish}
+	default:
+		r.mutations = [][]byte{importJoin(`{"createOrReplace":`, r.doc, `,"publish":true}`)}
+	}
 }
 
 func importJoin(prefix string, body []byte, suffix string) []byte {
@@ -623,6 +681,9 @@ func importApplyOrder(rows []*importRow) []*importRow {
 		if r.Draft {
 			ordered = append(ordered, r)
 		}
+	}
+	for k, r := range ordered {
+		r.ord = k
 	}
 	return ordered
 }
@@ -671,14 +732,34 @@ func importCollides(r *importRow, existing map[string]bool) bool {
 // is built here from the encoded mutations, so the size checked is the size
 // sent. The order inside a batch is set by importBatchBody.
 func importBatches(rows []*importRow, maxBytes, capBytes, maxRows int) ([]importBatch, error) {
+	var batches []importBatch
+	for len(rows) > 0 {
+		b, n, err := importNextBatch(rows, maxBytes, capBytes, maxRows)
+		if err != nil {
+			return nil, err
+		}
+		rows = rows[n:]
+		if len(b.rows) > 0 {
+			batches = append(batches, b)
+		}
+	}
+	return batches, nil
+}
+
+// importNextBatch packs the first batch of rows under the limits importBatches
+// names and reports how many rows it read, skipped rows included. The parallel
+// writer packs one batch at a time with it, so a smaller batch size takes
+// effect on the next batch it hands out.
+func importNextBatch(rows []*importRow, maxBytes, capBytes, maxRows int) (importBatch, int, error) {
 	if capBytes < maxBytes {
 		capBytes = maxBytes
 	}
-	var batches []importBatch
 	var cur importBatch
 	curBytes := 0
 	const envelope = len(importBodyPrefix + `]}`)
-	for _, r := range rows {
+	k := 0
+	for ; k < len(rows); k++ {
+		r := rows[k]
 		if r.Action == "skip" {
 			continue
 		}
@@ -687,14 +768,12 @@ func importBatches(rows []*importRow, maxBytes, capBytes, maxRows int) ([]import
 			rowBytes += len(m) + 1 // +1 for the separating comma
 		}
 		if envelope+rowBytes > capBytes {
-			return nil, fmt.Errorf("the document on line %d (%s) needs %d bytes, over the %d-byte request cap; raise --batch-bytes if the server allows it",
+			return importBatch{}, 0, fmt.Errorf("the document on line %d (%s) needs %d bytes, over the %d-byte request cap; raise --batch-bytes if the server allows it",
 				r.Line, r.ID, envelope+rowBytes, capBytes)
 		}
 		if len(cur.rows) > 0 && (cur.mutations+len(r.mutations) > importMaxMutations || curBytes+rowBytes > maxBytes ||
 			(maxRows > 0 && len(cur.rows) >= maxRows)) {
-			batches = append(batches, cur)
-			cur = importBatch{}
-			curBytes = 0
+			break
 		}
 		if curBytes == 0 {
 			curBytes = envelope
@@ -703,20 +782,18 @@ func importBatches(rows []*importRow, maxBytes, capBytes, maxRows int) ([]import
 		cur.mutations += len(r.mutations)
 		curBytes += rowBytes
 	}
-	if len(cur.rows) > 0 {
-		batches = append(batches, cur)
+	if len(cur.rows) == 0 {
+		return cur, k, nil
 	}
-	for k := range batches {
-		batches[k].body = importBatchBody(batches[k].rows)
-		limit := maxBytes
-		if len(batches[k].rows) == 1 {
-			limit = capBytes
-		}
-		if len(batches[k].body) > limit {
-			return nil, fmt.Errorf("batch %d is %d bytes, over the %d-byte cap", k+1, len(batches[k].body), limit)
-		}
+	cur.body = importBatchBody(cur.rows)
+	limit := maxBytes
+	if len(cur.rows) == 1 {
+		limit = capBytes
 	}
-	return batches, nil
+	if len(cur.body) > limit {
+		return importBatch{}, 0, fmt.Errorf("the batch from line %d is %d bytes, over the %d-byte cap", cur.rows[0].Line, len(cur.body), limit)
+	}
+	return cur, k, nil
 }
 
 func importBatchBody(rows []*importRow) []byte {
@@ -752,69 +829,6 @@ func importBatchBody(rows []*importRow) []byte {
 	buf.WriteString(`]}`)
 	return buf.Bytes()
 }
-
-// importWriteBatch sends one batch. It reports failed=true with the exit code
-// when the batch was not confirmed: a transport error, a non-2xx answer, a
-// receipt the write screen refuses, or a results array shorter than the
-// mutations sent. The server applies one request in one transaction, so a
-// refused batch applied nothing.
-//
-// When canShrink is set and the server could not finish the batch in time (a
-// client timeout, a 413 or 504, or storage_unavailable), it renders nothing and
-// returns the reason as slow, for the caller to send the rows again in smaller
-// batches. canRetry does the same for a single document that timed out, so the
-// caller can send it once more on a new connection. Sending them again is safe
-// even if a timed-out batch did commit: createOrReplace and publish write the
-// same content a second time. timedOut reports a transport error, after which
-// the caller drops the sender's connections.
-func importWriteBatch(out *writer, sender *importSender, u string, ctx manifest.Context, b importBatch, canShrink, canRetry bool) (code int, failed bool, slow string, timedOut bool) {
-	headers := ctxAuthHeaders(ctx)
-	headers["Content-Type"] = "application/json"
-	status, respBody, err := sender.send(http.MethodPost, u, headers, b.body)
-	if err != nil {
-		var ne net.Error
-		if errors.As(err, &ne) && ne.Timeout() && (canShrink || canRetry) {
-			return 0, true, "the request timed out", true
-		}
-		useError(out, "request_failed", fmt.Sprintf("import: request failed: %v. The server may or may not have applied this batch; if it did, the resume needs --overwrite.", err), exitGeneric)
-		return exitGeneric, true, "", true
-	}
-	if status < 200 || status >= 300 {
-		ae := classifyError(status, respBody)
-		if canShrink && (status == 413 || status == 504 || ae.code == "storage_unavailable") {
-			if ae.code != "" {
-				return 0, true, fmt.Sprintf("HTTP %d %s", status, ae.code), false
-			}
-			return 0, true, fmt.Sprintf("HTTP %d", status), false
-		}
-		renderError(out, ae)
-		return ae.exit, true, "", false
-	}
-	if rc, handled := screenBuiltinWriteReceipt(out, "import mutate", status, respBody); handled {
-		if rc == exitOK {
-			rc = exitGeneric
-		}
-		return rc, true, "", false
-	}
-	if !importRestoreWarned && bytes.Contains(respBody, []byte("mutate.unknown_key")) && bytes.Contains(respBody, []byte("restore")) {
-		importRestoreWarned = true
-		out.errf("import: this server does not read `restore`, so it may add schema initial values and derived titles to the documents it creates. Upgrade the server for an exact restore.")
-	}
-	written, werr := migrateBatchWritten(respBody)
-	if werr != nil {
-		useError(out, "unreadable_write_receipt", "import: "+werr.Error(), exitGeneric)
-		return exitGeneric, true, "", false
-	}
-	if written != b.mutations {
-		useError(out, "unreadable_write_receipt",
-			fmt.Sprintf("import: the server confirmed %d of %d mutations in this batch", written, b.mutations), exitGeneric)
-		return exitGeneric, true, "", false
-	}
-	return exitOK, false, "", false
-}
-
-// importRestoreWarned keeps the old-server note to one line per run.
-var importRestoreWarned bool
 
 func importActionCounts(rows []*importRow) map[string]int {
 	counts := map[string]int{"create": 0, "overwrite": 0, "skip": 0}
@@ -876,13 +890,17 @@ func usageImport(out *writer, toStdout bool) {
 	if toStdout {
 		p = out.outf
 	}
-	p("usage: bp import <file.ndjson | sanity-export.tar.gz> [--dry-run] [--overwrite | --missing] [--from-line N] [--batch-bytes N] [--media <dir>] [--replace-media] [--schemas <file>] [--yes]")
+	p("usage: bp import <file.ndjson | sanity-export.tar.gz> [--dry-run] [--overwrite | --missing] [--from-line N] [--batch-bytes N] [--concurrency N] [--asset-concurrency N] [--two-step-publish] [--no-resume] [--media <dir>] [--replace-media] [--schemas <file>] [--yes]")
 	p("")
 	p("Restore a `bp export` NDJSON backup into the active dataset (set it with -d).")
 	p("")
-	p("A published row (no `drafts.` prefix) becomes createOrReplace + publish. A draft")
-	p("row (`drafts.<id>`) becomes createOrReplace on that draft id and stays a draft.")
-	p("Published rows are applied first, so a draft lands on top of its published twin.")
+	p("A published row (no `drafts.` prefix) is written straight to its published id")
+	p("with the direct publish, {\"createOrReplace\": doc, \"publish\": true}: one row write,")
+	p("one revision, and the publish gates still run. A type the server keeps its own")
+	p("door for (papers, system types) is sent as createOrReplace + publish instead. A")
+	p("draft row (`drafts.<id>`) becomes createOrReplace on that draft id and stays a")
+	p("draft. Every published row is confirmed before the first draft row is sent, so a")
+	p("draft lands on top of its published twin.")
 	p("The server-owned keys _rev, _draft, _publishedId, _createdAt and _updatedAt are")
 	p("dropped. When <file>.meta exists, the file must match it or nothing is written.")
 	p("Each document is written as exported: the server adds no schema initial values")
@@ -898,6 +916,12 @@ func usageImport(out *writer, toStdout bool) {
 	p("                     its draft exists. Cannot be combined with --overwrite")
 	p("  --from-line N      resume a failed import: skip every row applied before the row")
 	p("                     on line N. A failed batch prints the line to resume from")
+	p("  --concurrency N    send up to N batches at once (default 4, at most 32)")
+	p("  --asset-concurrency N")
+	p("                     upload up to N asset or media files at once (default 6)")
+	p("  --two-step-publish send each published row as createOrReplace + publish, for a")
+	p("                     server older than the direct publish")
+	p("  --no-resume        ignore the resume journal and send every row again")
 	p("  --batch-bytes N    request body cap. By default batches are packed to 5000000")
 	p("                     bytes, and one bigger document goes alone up to 30000000, the")
 	p("                     server default for /v1/data. Lower it for a server with a")
@@ -920,14 +944,19 @@ func usageImport(out *writer, toStdout bool) {
 	p("  --yes              skip the confirmation for a production target")
 	p("")
 	p("A batch holds at most 1000 mutations and is applied by the server as one")
-	p("transaction, so a refused batch applies nothing from that batch. A batch the")
+	p("transaction, so a refused batch applies nothing from that batch. Each batch is")
+	p("recorded in <file>" + importJournalSuffix + " when it is sent and when it is")
+	p("confirmed. Running the same command again after a stop or a kill skips the")
+	p("confirmed rows and overwrites the rows that were sent without an answer; a")
+	p("finished import removes its entries. A batch the")
 	p("server cannot finish in time (a timeout, 413, 504 or storage_unavailable) is")
 	p("sent again at half its documents, down to one, and later batches keep that size.")
 	p("After a timeout the next request opens a new connection, and a single document")
 	p("that timed out is sent once more before the import stops.")
 	p("")
 	p("A `sanity dataset export` tarball (.tar.gz or .tgz) imports its data.ndjson. Each")
-	p("asset file uploads once as Barkpark media and every image/file value pointing at")
+	p("asset file uploads once as Barkpark media (files with the same SHA-1 upload once")
+	p("between them, --asset-concurrency at a time) and every image/file value pointing at")
 	p("it is rewritten to {asset: {_type: reference, _ref: <Barkpark asset id>}}. Sanity's")
 	p("own sanity.* documents (assets, preview secrets, …) are not imported. Uploads start")
 	p("only after the checks above pass; <tarball>.assets.json records each uploaded asset")
@@ -942,5 +971,6 @@ func usageImport(out *writer, toStdout bool) {
 	p("")
 	p("  bp import backup.ndjson --dry-run")
 	p("  bp import backup.ndjson")
+	p("  bp import backup.ndjson --concurrency 8 --batch-bytes 5000000")
 	p("  bp import production.tar.gz --dry-run")
 }

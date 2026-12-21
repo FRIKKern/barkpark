@@ -113,7 +113,7 @@
 //
 // ── THE 2026-09-06 RE-FREEZE ─────────────────────────────────────────────────
 // The rows above are NOT the rows this file shipped with. The original freeze
-// came from `scripts/measurements/spd-visible-table-2026-07-20.json` (charter
+// came from `ec2fc40869:scripts/measurements/fixtures/spd-visible-table-2026-07-20.json` (charter
 // D156) and read:
 //
 //   1280 -> panel 976  / surface_border_box 676 / content 596
@@ -153,6 +153,7 @@ import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
+import { assertBrowserAllowed } from '../tooling/chrome/no-browser.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO = path.resolve(HERE, '..');
@@ -170,7 +171,7 @@ const RAIL_MODEL = [44, 260];
 
 /** The committed wide rows, for `--check-fidelity`. Re-frozen 2026-09-06 on the
  *  660px cap (see "THE 2026-09-06 RE-FREEZE" in the header). The pre-cap
- *  freeze (D156 / `spd-visible-table-2026-07-20.json`) read 1280 -> 676/596 and
+ *  freeze (D156 / `ec2fc40869:scripts/measurements/fixtures/spd-visible-table-2026-07-20.json`) read 1280 -> 676/596 and
  *  1440 -> 720/640; both rows now clip to the same 660/580 reading column. */
 const FIDELITY = {
   1280: { panel: 976, surface_border_box: 660, content: 580 },
@@ -549,6 +550,7 @@ This script never emits ch. ${CH_BAN_REASON.split('\n')[0]}
 }
 
 function resolvePlaywright() {
+  assertBrowserAllowed();
   const tried = [];
   const candidates = [];
   if (process.env.BP_PLAYWRIGHT_FROM) candidates.push(process.env.BP_PLAYWRIGHT_FROM);

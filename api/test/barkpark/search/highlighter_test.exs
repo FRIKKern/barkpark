@@ -454,4 +454,30 @@ defmodule Barkpark.Search.HighlighterTest do
       assert result["100"] == %{}
     end
   end
+
+  describe "a search with an unclosed quote" do
+    alias Barkpark.Search.QueryParser
+
+    test "marks and snips its words as if the quote were absent" do
+      doc = %FakeDoc{doc_id: "d1", title: "Our press office", content: %{}}
+      config = %{"highlight_fields" => ["title"], "snippet_fields" => ["title"]}
+      clean = QueryParser.parse("press release")
+
+      for q <- [~s("press release), ~s("press), ~s(press release")] do
+        parsed = QueryParser.parse(q)
+        clean_for_q = if q == ~s("press), do: QueryParser.parse("press"), else: clean
+
+        assert Highlighter.highlight_documents([doc], parsed, config)["d1"]["title"] ==
+                 "Our <mark>press</mark> office"
+
+        assert Highlighter.highlight_documents([doc], parsed, config) ==
+                 Highlighter.highlight_documents([doc], clean_for_q, config)
+
+        assert Highlighter.snippet_documents([doc], parsed, config)["d1"] == "Our press office"
+
+        assert Highlighter.snippet_documents([doc], parsed, config) ==
+                 Highlighter.snippet_documents([doc], clean_for_q, config)
+      end
+    end
+  end
 end

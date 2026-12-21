@@ -55,7 +55,7 @@ defmodule BarkparkWeb.BulldocsBpmlRoundtripDestructionTest do
   end
 
   defp pull!(slug) do
-    conn = get(build_conn(), "/papers/#{slug}/source", %{"format" => "bpml"})
+    conn = get(scoped_conn(), "/papers/#{slug}/source", %{"format" => "bpml"})
     [rev] = get_resp_header(conn, "x-paper-rev")
     {response(conn, 200), rev}
   end
@@ -175,7 +175,7 @@ defmodule BarkparkWeb.BulldocsBpmlRoundtripDestructionTest do
     first_settled = stored_blocks(slug)
 
     assert %{"ok" => true} =
-             authed(build_conn())
+             authed(scoped_conn())
              |> post("#{@ingest_path}/#{slug}/sync", %{"bpml" => bpml2, "baseRev" => rev2})
              |> json_response(200)
 

@@ -4,10 +4,12 @@ defmodule Mix.Tasks.Barkpark.AdminToken do
 
       sudo /opt/barkpark/api/start.sh admin-token --label "admin (recovered)"
       MIX_ENV=prod mix barkpark.admin_token --label <label> [--file <path>] [--force]
+          [--replaces <old operator token id>]
 
   The token goes to `--file` (default `/etc/barkpark/admin-token`, mode 0600)
   and its id to `<file>.id`. Only the id and the path are printed. An existing
-  file is kept unless `--force`. The release twin is
+  file is kept unless `--force`. `--replaces` revokes the lost operator token
+  and gives the new one its place on the operator token-id list. The release twin is
   `/app/bin/admin-token`, which calls `Barkpark.Release.admin_token/0`.
   See `Barkpark.Auth.AdminTokenRecovery`.
   """

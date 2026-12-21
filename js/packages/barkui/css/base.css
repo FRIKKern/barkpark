@@ -76,7 +76,7 @@
   [data-slot="command-input"],
   [data-slot="trigger-menu-input"],
   [data-slot="segmented-control-indicator"],
-  [data-slot="toolbar"] [data-slot="toggle"],
+  [data-slot="toggle"],
   [data-slot="toolbar"] [data-slot="toolbar-button"],
   [data-slot="toolbar"] [data-slot="toolbar-link"],
   [data-slot="menubar"] [data-slot="menu-trigger"],
@@ -171,7 +171,7 @@
   [data-slot="command-input"],
   [data-slot="trigger-menu-input"],
   [data-slot="segmented-control-indicator"],
-  [data-slot="toolbar"] [data-slot="toggle"],
+  [data-slot="toggle"],
   [data-slot="toolbar"] [data-slot="toolbar-button"],
   [data-slot="toolbar"] [data-slot="toolbar-link"],
   [data-slot="menubar"] [data-slot="menu-trigger"],
@@ -197,8 +197,8 @@
 
   /* The same ring on a knit box, in the box's own knit silhouette. The clip would cut a ring drawn outside, and a
      shadow inside is a plain rectangle that the step does not follow, so the ring is the box's own edge, thickened:
-     the edge turns --bark-ring-edge (--ui-ring-border; the danger colour on an invalid box, which stays red with
-     focus) and a 2px band of it runs along every side and every step of the cut, inside the clip, and a 2px band of
+     the edge turns --bark-ring-edge (--ui-ring-border; --bark-primary-ring on a primary fill; the danger colour on an
+     invalid box, which stays red with focus) and a 2px band of it runs along every side and every step of the cut, inside the clip, and a 2px band of
      the ground (--ui-background) runs inside that, the gap the edge is measured against. Each band is one 2px strip
      per side of the clip polygon (bark-corner, above), placed from the same --bark-corner and --bark-corner-step, so
      the ring's outside is the cut exactly, in every corner mode, and nothing of the rest look's stitched edge shows
@@ -215,7 +215,7 @@
   [data-slot="command-input"],
   [data-slot="trigger-menu-input"],
   [data-slot="segmented-control-indicator"],
-  [data-slot="toolbar"] [data-slot="toggle"],
+  [data-slot="toggle"],
   [data-slot="toolbar"] [data-slot="toolbar-button"],
   [data-slot="toolbar"] [data-slot="toolbar-link"],
   [data-slot="menubar"] [data-slot="menu-trigger"],
@@ -352,6 +352,12 @@
     background-repeat: no-repeat;
     background-origin: border-box;
 
+    /* On a primary fill (a solid button, a toggle that is on) an edge in the primary would read as the fill's own
+       edge, with only the ground's band showing. --bark-primary-ring is the primary's hue at the lightness that
+       stands 3:1 off every ground and as far off the primary fill as that allows (design/emit/barkui-surfaces.mjs);
+       tests/focus-ring-contrast.test.mjs holds it. */
+    &[data-slot="button"][data-variant="solid"],
+    &[data-slot="toggle"][data-pressed]:not([data-disabled]) { --bark-ring-edge: var(--bark-primary-ring); }
     &:is([data-invalid], [aria-invalid="true"]) { --bark-ring-edge: var(--bark-danger-text); }
   }
 
@@ -376,7 +382,7 @@
   [data-slot="command-input"],
   [data-slot="trigger-menu-input"],
   [data-slot="segmented-control-indicator"],
-  [data-slot="toolbar"] [data-slot="toggle"],
+  [data-slot="toggle"],
   [data-slot="toolbar"] [data-slot="toolbar-button"],
   [data-slot="toolbar"] [data-slot="toolbar-link"],
   [data-slot="menubar"] [data-slot="menu-trigger"],

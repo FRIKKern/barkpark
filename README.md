@@ -1,139 +1,123 @@
 <!-- doc-tier: human | canonical-for: project-overview | budget: 5750tok -->
-<h1>
+<h1 align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/readme/wordmark-dark.svg">
-    <img src="docs/readme/wordmark-light.svg" width="760" alt="Barkpark">
+    <img src="docs/readme/wordmark-light.svg" width="630" alt="Barkpark">
   </picture>
 </h1>
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/readme/milestones-dark.svg">
-  <img src="docs/readme/milestones-light.svg" width="760" alt="Server and GROQ, CLI and agents, and Studio Desk are the three working milestones. Live surfaces are in progress. Hosted Cloud and public alpha are next.">
-</picture>
+**Barkpark is an open-source content server for teams that publish to websites and apps.** Run it on your laptop or your own server, then use Studio, the `bp` command line or an agent to edit the same documents through one API.
 
-**Barkpark is an open-source content management system you can run offline on your laptop or share from your own server. Define your own content fields, edit together in Studio, and give your site and your agents access to the same content.**
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/readme/milestones-dark.svg">
+    <img src="docs/readme/milestones-light.svg" width="830" alt="The server, CLI and Studio desk work today. Live updates across apps are in progress. One-click Vercel deployment is pending.">
+  </picture>
+</p>
 
 ### Three things matter most
 
-1. **[Keep your content yours](#quick-start).** One server and one Postgres database hold your content. You choose where they run and how to back them up.
-2. **[Edit together](#studio).** See a teammate's typing arrive as you work in another field.
-3. **[Share work with agents](#agents).** Give people and agents one queue for claiming tasks and recording what shipped.
+1. **[Keep your content on your own server](docs/setup/SELF-HOST-VPS.md).** One Postgres database holds your documents and their revision history.
+2. **[Protect a teammate’s edit](api/test/barkpark_web/controllers/mutate_field_conflict_test.exs).** A patch can check just the fields it changes and tell you which ones someone else edited.
+3. **[Publish once](api/test/barkpark_web/controllers/listen_controller_test.exs).** A site, an editor and an agent can listen for changes to the same post.
 
-## Studio
+<p align="center">
+  <a href="docs/images/hero.svg">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="docs/images/brand/hero-dark.svg">
+      <img src="docs/images/brand/hero-light.svg" width="830" alt="A teammate changed the meeting point for Sunday’s walk. Barkpark refuses a stale patch. After review, bp publishes Meet at the pines and the site, Studio and an agent all read the same revision.">
+    </picture>
+  </a>
+</p>
 
-<a href="docs/readme/studio-live-dark.png"><picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/readme/studio-live-dark.webp">
-  <img src="docs/readme/studio-live-dark.webp" width="768" alt="Barkpark Studio in dark mode, two editors in one post: the other editor's avatar sits on the Title field while their words arrive, as this editor types in the Excerpt, then both edits save">
-</picture></a>
+In [the example request](docs/readme/walk.json), `bp doc mutate` sends a patch and a publish together. With `ifRevisionID` and `"fence": "fields"`, a competing edit to the body stops both operations with [`422 field_conflict`](docs/decisions/0022-field-conflict-422.md). The editor reviews the change and sends the patch against the new revision.
 
-<sub>Two editors in one post, recorded in <a href="https://github.com/FRIKKern/barkpark-studio/actions/runs/46763350031">Barkpark Studio's live-editing test</a>. Select the recording for a still.</sub>
+<a id="quick-start"></a>
 
-## How it works
+## Run it
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/readme/architecture-dark.svg">
-  <img src="docs/readme/architecture-light.svg" width="768" alt="Editors, the bp CLI and agents connect to one Elixir server and Postgres database. The server provides the HTTP API, GROQ, live updates, media, Papers, Tasks and Sheets for sites and apps.">
-</picture>
-
-### Agents
-
-Run `bp mcp serve` to connect a coding agent to the same task queue people use in Studio. Agents can find ready work, claim it and close it with evidence. The [agent setup guide](docs/setup/AGENT-ONRAMPS.md) covers Codex, Claude Code and other clients.
-
-## Quick start
-
-For a local server on macOS or Linux, start with git, Elixir, Postgres and libvips for media. See the [setup guide](docs/setup/SETUP.md) for versions and the local database role, or use the [Windows guide](docs/setup/WINDOWS.md).
+On macOS or Linux, start with Git, Elixir, PostgreSQL and libvips. Check the [versions and database role](docs/setup/SETUP.md) or follow the [Windows guide](docs/setup/WINDOWS.md).
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/FRIKKern/barkpark/main/scripts/install-cli.sh | sh
+export PATH="$HOME/.local/bin:$PATH"
 bp setup --target local --dry-run
 ```
 
-For a fresh dev database, run `bp setup --target local --yes` and open [Studio](http://localhost:4000/studio) or the [welcome Paper](http://localhost:4000/papers/welcome). Local setup resets the dev database. Use `bp setup --target connect` for an existing server.
+Read the plan first. **Local setup drops and recreates `barkpark_dev`.** When the plan looks right, run `bp setup --target local --yes`. To keep an existing database, add `--db-name barkpark_trial` to both commands and choose a name you haven’t used.
 
-<details>
-<summary>Copy a setup prompt for your coding agent</summary>
+Open [Studio](http://localhost:4000/studio) or the [welcome Paper](http://localhost:4000/papers/welcome). Keep the admin token local. If you already run a server, [connect to it](docs/setup/QUICKSTART.md) with `bp setup --target connect`.
 
-```text
-Follow the Quick start at https://github.com/FRIKKern/barkpark.
-Install bp and show me the plan from bp setup --target local --dry-run.
-Run the setup with --yes once I confirm it can reset the dev database.
-Verify with bp whoami and bp capabilities. Give me the Studio and welcome
-Paper URLs. Keep the admin token local.
-```
+[Self-host guide](docs/setup/SELF-HOST-VPS.md) · [Set up Cloud](docs/setup/CLOUD-QUICKSTART.md) · [Connect an agent](docs/setup/AGENT-ONRAMPS.md)
 
-</details>
+[![Deploy with Barkpark](https://barkpark.cloud/button.svg)](https://barkpark.cloud/new?template=blog-starter) opens the [hosted blog starter](docs/setup/DEPLOY-WITH-BARKPARK.md).
 
-[Quickstart guide](docs/setup/QUICKSTART.md) · [Self-host guide](docs/setup/SELF-HOST.md) · [Barkpark Cloud](docs/setup/CLOUD-QUICKSTART.md)
+## Where we are
 
-[![Deploy with Barkpark](https://barkpark.cloud/button.svg)](https://barkpark.cloud/new?template=blog-starter) opens the hosted blog starter setup ([Deploy guide](docs/setup/DEPLOY-WITH-BARKPARK.md)).
+| Area | What you can do today | Where to take care |
+| --- | --- | --- |
+| Server | Define fields, save drafts and query posts with [GROQ](docs/api-v1.md). | The [Docker Compose stack](docs/setup/SELF-HOST-VPS.md) is experimental. |
+| Studio | [Watch two people edit one post](docs/readme/studio-live-dark.webp) in a [recorded test](https://github.com/FRIKKern/barkpark-studio/actions/runs/46763350031). | Live editing support varies by app. |
+| CLI and agents | Use `bp mcp serve` to share the [task queue](docs/setup/TASK-SYSTEM.md) with an agent. | Give new tokens the [publish permission](docs/auth.md) only if they need to publish. |
+| Sites | Read posts with the [JavaScript SDK](docs/cards/js-sdk.md). | The SDK packages are previews. The [starter templates](js/packages/create-barkpark-app/templates) here can be ahead of npm. |
+| Hosting | [Barkpark Cloud](docs/setup/CLOUD-QUICKSTART.md) runs the server for you. | [One-click Vercel deploy](docs/setup/DEPLOY-WITH-BARKPARK.md) still needs a platform token. |
 
-## How an app reads Barkpark
+## How we build it
 
-```ts
-import { createClient } from '@barkpark/core'
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/readme/architecture-dark.svg">
+    <img src="docs/readme/architecture-light.svg" width="830" alt="Editors, bp and agents connect to an Elixir and Phoenix server backed by Postgres. Sites and apps use its API, and PortableDoc renders the same content for different readers.">
+  </picture>
+</p>
 
-const bp = createClient({ projectUrl: 'http://localhost:4000', dataset: 'production', apiVersion: '2026-04-01' })
-const posts = await bp.docs('post').find() // After the blog starter seeds posts.
-```
+The [Phoenix API](docs/api-v1.md) handles documents and live updates. [Plugins](docs/cards/plugins.md) add schemas, routes and hooks for tools such as Tasks and Sheets. [PortableDoc](https://github.com/FRIKKern/portable-doc) describes the blocks in a document. [BarkUI](js/packages/barkui) supplies the controls people use to edit them.
 
-[Blog and website starters](js/packages/create-barkpark-app/templates) · [JavaScript SDK](docs/cards/js-sdk.md) · [HTTP API](docs/api-v1.md)
+Read the [architecture decisions](docs/decisions), [developer guides](docs/INDEX.md) and [contributor instructions](AGENTS.md). Each pull request names an active [task](docs/setup/TASK-SYSTEM.md) on a `Task:` line.
 
-## What works today, and what does not yet
-
-Barkpark is pre-alpha. Pin CLI releases with `BARKPARK_CLI_VERSION` if you need a repeatable install.
-
-| Area | Status |
-|---|---|
-| Server and GROQ | Local and self-hosted servers support custom fields, drafts, live updates and media. All 7,731 GROQ tests passed with the external movies dataset excluded. |
-| Studio | The built-in Studio includes Papers, Sheets and Tasks. [Barkpark Studio has 51 of 66 editing journeys signed off](https://github.com/FRIKKern/barkpark-studio). |
-| CLI and agents | `bp` handles setup, deploys, tasks and the terminal desk. The MCP server exposes the task queue to agents. |
-| Hosted starters | The hosted demo is unavailable. One-click Vercel deploy still needs a platform token and a registered GitHub App. |
-| npm packages | The SDK packages are previews. The published `create-barkpark-app` trails the starters in this repository. |
-
-In a [ten-query benchmark](tooling/groq-bench/README.md) on 203 documents, median server time was 5 ms for Barkpark and 6 ms for Sanity. Sanity ran the `references()` subquery in 33 ms against Barkpark's 334 ms.
+To change the illustration, edit [the generator](scripts/generate-hero.mjs) and run `node scripts/generate-hero.mjs`. Run `node scripts/check-readme.mjs` with Node 22 and Python 3 to check the README and artwork offline.
 
 ## News
 
-<!-- news:start -->
-**Tuesday 8 December.** 30 pull requests merged in Barkpark outside BarkUI. In Desk, shift-click to select a range for publishing, save personal queries in Vision, and resolve comment threads by field. Strong references now block unpublishing by default. Concurrent edits keep their own field values. [The full day](docs/news/2026-12-08.md)
-- **Desk editing:** Select a range of up to 500 rows, save a query in Vision, and resolve or reopen field comments. ([#36193](https://github.com/FRIKKern/barkpark/pull/36193), [#36065](https://github.com/FRIKKern/barkpark/pull/36065), [#36139](https://github.com/FRIKKern/barkpark/pull/36139))
-- **Document safeguards:** Override a strong-reference block with the audited Unpublish anyway action, disconnect image and file references before deletion, and refuse a clone into an existing ID. ([#36204](https://github.com/FRIKKern/barkpark/pull/36204), [#36194](https://github.com/FRIKKern/barkpark/pull/36194), [#36210](https://github.com/FRIKKern/barkpark/pull/36210))
-- **Concurrent saves and performance:** Keep picked colors and other editors’ field changes. A 50-product query fixture fell from 16.3 seconds to under 98 milliseconds. ([#36196](https://github.com/FRIKKern/barkpark/pull/36196), [#36199](https://github.com/FRIKKern/barkpark/pull/36199), [#36213](https://github.com/FRIKKern/barkpark/pull/36213))
+<details>
+<summary>Recent changes in Barkpark</summary>
 
-**Monday 7 December.** 27 pull requests merged in Barkpark outside BarkUI. The Desk, Barkpark’s document editor, gained field comments, collaborator cues and read-only published views for papers and sheets. Fixes kept private values out of read-only views and preserved stored fields during paper cache refreshes. [The full day](docs/news/2026-12-07.md)
-- **Desk editing:** Comment on a field, jump to a collaborator’s field, and switch between Desk and Classic Studio. ([#36132](https://github.com/FRIKKern/barkpark/pull/36132), [#36140](https://github.com/FRIKKern/barkpark/pull/36140), [#36015](https://github.com/FRIKKern/barkpark/pull/36015), [#36071](https://github.com/FRIKKern/barkpark/pull/36071))
-- **Published views and privacy:** Follow links in the published view, open read-only papers and sheets, and keep private fields protected in previews and diffs. ([#35899](https://github.com/FRIKKern/barkpark/pull/35899), [#35912](https://github.com/FRIKKern/barkpark/pull/35912), [#35907](https://github.com/FRIKKern/barkpark/pull/35907), [#35937](https://github.com/FRIKKern/barkpark/pull/35937), [#36128](https://github.com/FRIKKern/barkpark/pull/36128))
-- **Portable content:** Keep layouts compatible with 1.19, validate nested Portable Text, and render terminal checklists with checkboxes. ([#36144](https://github.com/FRIKKern/barkpark/pull/36144), [#36137](https://github.com/FRIKKern/barkpark/pull/36137), [#35993](https://github.com/FRIKKern/barkpark/pull/35993))
+<!-- news:start -->
+**Sunday 20 December.** Paper saves now need proof of what the writer read on all 12 Paper write routes: replacing or removing a block without the read’s exact view fingerprint gets 412. When two people change the same block, the paper editor keeps the local text as a draft instead of overwriting the other writer, and a title copied from a heading the reader cannot see stays out of search, backlinks and link cards. Six new test contracts now catch all 18 planted bugs, 7 of which first slipped past, and main went red once, fixed the same day. [The full day](docs/news/2026-12-20.md)
+- **Paper writes and hidden titles:** Every Paper write route needs the fingerprint of the read before it replaces a block, and hidden heading titles stay out of search, links and backlinks. ([#37256](https://github.com/FRIKKern/barkpark/pull/37256), [#37278](https://github.com/FRIKKern/barkpark/pull/37278), [#37300](https://github.com/FRIKKern/barkpark/pull/37300), [#37307](https://github.com/FRIKKern/barkpark/pull/37307), [#37274](https://github.com/FRIKKern/barkpark/pull/37274), [#37275](https://github.com/FRIKKern/barkpark/pull/37275), [#37313](https://github.com/FRIKKern/barkpark/pull/37313), [#37315](https://github.com/FRIKKern/barkpark/pull/37315), [#37308](https://github.com/FRIKKern/barkpark/pull/37308), [#37319](https://github.com/FRIKKern/barkpark/pull/37319), [#37316](https://github.com/FRIKKern/barkpark/pull/37316), [#37327](https://github.com/FRIKKern/barkpark/pull/37327), [#37325](https://github.com/FRIKKern/barkpark/pull/37325))
+- **Paper editor drafts:** A conflicting save keeps the local draft, the slash menu follows the Paper’s packs, and field edits and plan code survive a save. ([#37276](https://github.com/FRIKKern/barkpark/pull/37276), [#37288](https://github.com/FRIKKern/barkpark/pull/37288), [#37290](https://github.com/FRIKKern/barkpark/pull/37290), [#37303](https://github.com/FRIKKern/barkpark/pull/37303), [#37317](https://github.com/FRIKKern/barkpark/pull/37317), [#37282](https://github.com/FRIKKern/barkpark/pull/37282), [#37283](https://github.com/FRIKKern/barkpark/pull/37283), [#37270](https://github.com/FRIKKern/barkpark/pull/37270), [#37267](https://github.com/FRIKKern/barkpark/pull/37267))
+- **Tests, MinMacs and upkeep:** Six test contracts now catch all 18 planted bugs, CI runs skipped Studio tests, the checks runner refuses short runs, and an interrupted MinMacs reopen recovers. ([#37279](https://github.com/FRIKKern/barkpark/pull/37279), [#37289](https://github.com/FRIKKern/barkpark/pull/37289), [#37251](https://github.com/FRIKKern/barkpark/pull/37251), [#37254](https://github.com/FRIKKern/barkpark/pull/37254), [#37258](https://github.com/FRIKKern/barkpark/pull/37258), [#37265](https://github.com/FRIKKern/barkpark/pull/37265), [#37296](https://github.com/FRIKKern/barkpark/pull/37296), [#37297](https://github.com/FRIKKern/barkpark/pull/37297), [#37271](https://github.com/FRIKKern/barkpark/pull/37271))
+
+**Saturday 19 December.** Self-hosters can now rotate the key that encrypts stored secrets without downtime, the server refuses a duplicate slug on writes, publishes and imports, and a Desk Paste document leaves one revision instead of one per field. Review found holes in five of the day’s own merges, among them a private slug shown in a warning and a BPML push that could overwrite a private heading; all five were fixed the same day. Five merges cleared red checks on main, and the required-checks shell tests now run in 205 s instead of 2,810 s. [The full day](docs/news/2026-12-19.md)
+- **Two editors and the Desk:** Tag edits, stale list posts, Sheets undo and Paper write fences keep the other editor’s work, and Paste document writes one revision. ([#37186](https://github.com/FRIKKern/barkpark/pull/37186), [#37195](https://github.com/FRIKKern/barkpark/pull/37195), [#37201](https://github.com/FRIKKern/barkpark/pull/37201), [#37204](https://github.com/FRIKKern/barkpark/pull/37204), [#37193](https://github.com/FRIKKern/barkpark/pull/37193), [#37199](https://github.com/FRIKKern/barkpark/pull/37199), [#37187](https://github.com/FRIKKern/barkpark/pull/37187), [#37189](https://github.com/FRIKKern/barkpark/pull/37189), [#37188](https://github.com/FRIKKern/barkpark/pull/37188), [#37224](https://github.com/FRIKKern/barkpark/pull/37224))
+- **Publishing and who may see what:** Duplicate slugs are refused, reader reviews check the exact rows signed, BPML pushes need the pulled view, and the encryption key can rotate. ([#37196](https://github.com/FRIKKern/barkpark/pull/37196), [#37191](https://github.com/FRIKKern/barkpark/pull/37191), [#37226](https://github.com/FRIKKern/barkpark/pull/37226), [#37248](https://github.com/FRIKKern/barkpark/pull/37248), [#37232](https://github.com/FRIKKern/barkpark/pull/37232), [#37246](https://github.com/FRIKKern/barkpark/pull/37246), [#37211](https://github.com/FRIKKern/barkpark/pull/37211), [#37225](https://github.com/FRIKKern/barkpark/pull/37225), [#37249](https://github.com/FRIKKern/barkpark/pull/37249), [#37205](https://github.com/FRIKKern/barkpark/pull/37205))
+- **Portable Doc, MinMacs and upkeep:** Markdown import parity, a marks vocabulary, tighter field shapes, MinMacs 2.0 owner records and a check suite 13.7 times faster. ([#37218](https://github.com/FRIKKern/barkpark/pull/37218), [#37203](https://github.com/FRIKKern/barkpark/pull/37203), [#37219](https://github.com/FRIKKern/barkpark/pull/37219), [#37239](https://github.com/FRIKKern/barkpark/pull/37239), [#37247](https://github.com/FRIKKern/barkpark/pull/37247), [#37223](https://github.com/FRIKKern/barkpark/pull/37223), [#37245](https://github.com/FRIKKern/barkpark/pull/37245), [#37217](https://github.com/FRIKKern/barkpark/pull/37217), [#37207](https://github.com/FRIKKern/barkpark/pull/37207))
 <!-- news:end -->
 
 [Earlier editions](CHANGELOG.md)
 
-## Working on Barkpark
-
-Start with [the docs](docs/INDEX.md), [AGENTS.md](AGENTS.md) and [CLAUDE.md](CLAUDE.md). Each pull request names an active task on a `Task:` line. See the [task system guide](docs/setup/TASK-SYSTEM.md).
+</details>
 
 ## The Barkpark family
 
-<img src="docs/readme/mark.svg" width="48" height="48" alt="Maske, the Barkpark mascot">
-
 | Project | What it does |
-|---|---|
-| [Barkpark](https://github.com/FRIKKern/barkpark) | The server, API and CLI. |
-| [Agility Editor](https://github.com/FRIKKern/agility-editor) | True 1:1 visual editing built as web and adapted with taste for email, terminal, and documents. |
-| [Barkpark Studio](https://github.com/FRIKKern/barkpark-studio) | A browser desk for editing content side by side. |
-| [PortableDoc](https://github.com/FRIKKern/portable-doc) | One document format for apps and renderers. |
-| [Fluid Editor](https://github.com/FRIKKern/fluid-editor) | A responsive grid for moving and resizing page blocks. |
-| [Barkever](https://github.com/FRIKKern/barkever) | Notes, notebooks and tasks with a map of note links. |
-| [BarkBot](https://github.com/FRIKKern/barkbot) | An AI agent with its own computer. |
-| [Barkdown](https://github.com/FRIKKern/barkdown) | Notes, agents and browsing in one desktop app. |
-| [MinMacs](https://github.com/FRIKKern/minmacs) | A macOS menu bar app for Macs that run coding agents. |
-| [Supervision](https://github.com/FRIKKern/barkpark-supervision) | News, planning and oversight for the Barkpark family. |
+| --- | --- |
+| [Barkpark](https://github.com/FRIKKern/barkpark) | Runs the server, API, plugins and `bp` CLI. |
+| [Barkpark Studio](https://github.com/FRIKKern/barkpark-studio) | Opens documents side by side in a browser. |
+| [PortableDoc](https://github.com/FRIKKern/portable-doc) | Defines document blocks, editing operations and renderers. |
+| [Agility Editor](https://github.com/FRIKKern/agility-editor) | Edits pages as they appear on the web. |
+| [Fluid Editor](https://github.com/FRIKKern/fluid-editor) | Arranges page blocks on a responsive grid. |
+| [Barkever](https://github.com/FRIKKern/barkever) | Keeps notes and projects on an offline canvas. |
+| [BarkBot](https://github.com/FRIKKern/barkbot) | Gives an agent its own computer. |
+| [Barkdown](https://github.com/FRIKKern/barkdown) | Brings notes, agents and browsing to one desktop app. |
+| [MinMacs](https://github.com/FRIKKern/minmacs) | Helps reclaim CPU and memory from the macOS menu bar. |
+| [Supervision](https://github.com/FRIKKern/barkpark-supervision) | Tracks news, plans and artwork across the family. |
 
-<p><picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/readme/park-scene-dark.svg">
-  <img src="docs/readme/park-scene-light.svg" width="768" alt="Maske trots through a Nordic park and sits beside a rose.">
-</picture></p>
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/readme/park-scene-dark.svg">
+    <img src="docs/readme/park-scene-light.svg" width="830" alt="Maske trots through a Nordic park and sits beside a rose.">
+  </picture>
+</p>
 
----
-
-Barkpark is licensed under [Apache-2.0](LICENSE). Maske and the knitted letters with their rose stitch are Barkpark house art.
+[Apache-2.0](LICENSE) · Maske, the knitted letters and their rose stitch are Barkpark house art. [Geist and Geist Mono](scripts/hero/Geist-OFL.txt) are licensed under the SIL Open Font License.

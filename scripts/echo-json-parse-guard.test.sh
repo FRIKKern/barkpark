@@ -65,15 +65,12 @@
 # shellcheck disable=SC2016
 set -uo pipefail
 
+. "$(dirname "${BASH_SOURCE[0]}")/lib/harness.sh"
 cd "$(dirname "$0")/.." || exit 1
 
 FIXTURE="scripts/fixtures/echo-json-parse-row.json"
 SKILL=".claude/skills/session/SKILL.md"
 
-PASS=0
-FAIL=0
-ok()  { PASS=$((PASS + 1)); printf 'ok   %s\n' "$1"; }
-no()  { FAIL=$((FAIL + 1)); printf 'FAIL %s\n' "$1"; }
 note(){ printf '     %s\n' "$1"; }
 
 command -v jq >/dev/null 2>&1 || { echo "echo-json-parse-guard: jq is REQUIRED — this check is about jq's parser, so a jq-less pass would be vacuous" >&2; exit 1; }
@@ -88,7 +85,7 @@ echo "── A. the fixture is innocent (bp is not at fault) ──────�
 if EXPECTED="$(jq -r "$JQ_PATH" "$FIXTURE" 2>&1)" && [ -n "$EXPECTED" ] && [ "${EXPECTED#*/}" != "$EXPECTED" ]; then
   ok "A1 the fixture parses as a FILE: $JQ_PATH -> $EXPECTED"
 else
-  no "A1 the fixture does not parse as a file — jq said: $EXPECTED"
+  bad "A1 the fixture does not parse as a file — jq said: $EXPECTED"
   EXPECTED=""
 fi
 
@@ -98,14 +95,16 @@ RAWCTRL=$(( $(wc -c < "$FIXTURE") - $(tr -d '\000-\037' < "$FIXTURE" | wc -c) - 
 if [ "$RAWCTRL" = "0" ]; then
   ok "A2 the fixture carries ZERO raw control characters below 0x20 — the corruption below is introduced by the pipe, not present on the wire"
 else
-  no "A2 the fixture already carries $RAWCTRL raw control characters — it cannot prove the pipe introduced them"
+  bad "A2 the fixture already carries $RAWCTRL raw control characters — it cannot prove the pipe introduced them"
 fi
 
 ESCN="$(grep -o '\\n' "$FIXTURE" | wc -l | tr -d ' ')"
+# No backslash in these two messages: ok/bad print with echo, which expands it
+# under sh (xpg_echo), and this file's sh run must print what its bash run does.
 if [ "$ESCN" -ge 10 ]; then
-  ok "A3 the fixture carries $ESCN escaped \\n sequences — enough for an escape-interpreting echo to break it"
+  ok "A3 the fixture carries $ESCN escaped newline sequences — enough for an escape-interpreting echo to break it"
 else
-  no "A3 the fixture carries only $ESCN escaped \\n sequences — too few to exercise the fault (the subject has been mutated away)"
+  bad "A3 the fixture carries only $ESCN escaped newline sequences — too few to exercise the fault (the subject has been mutated away)"
 fi
 
 # One helper per shell: run a snippet with the fixture's bytes in $j.
@@ -126,10 +125,10 @@ if [ -x /bin/bash ]; then
   if [ -n "$EXPECTED" ] && [ "$GOT" = "$EXPECTED" ]; then
     ok "B1 bash:  echo \"\$j\" | jq  -> $GOT   (SAFE — so this is not 'jq is broken' and not a bad fixture)"
   else
-    no "B1 bash's echo should NOT corrupt; expected '$EXPECTED', got: $GOT"
+    bad "B1 bash's echo should NOT corrupt; expected '$EXPECTED', got: $GOT"
   fi
 else
-  no "B1 /bin/bash absent — the control arm cannot run, so no corrupting-shell verdict below means anything"
+  bad "B1 /bin/bash absent — the control arm cannot run, so no corrupting-shell verdict below means anything"
 fi
 
 echo
@@ -153,10 +152,10 @@ check_corrupting_shell() {
       note "        ${got_echo%%$'\n'*}"
       ;;
     "$EXPECTED")
-      no "$label.1 echo \"\$j\" | jq PARSED on $shpath. Either this shell's echo stopped interpreting escapes or the fixture lost its escapes — either way this check is no longer measuring the fault it was written for."
+      bad "$label.1 echo \"\$j\" | jq PARSED on $shpath. Either this shell's echo stopped interpreting escapes or the fixture lost its escapes — either way this check is no longer measuring the fault it was written for."
       ;;
     *)
-      no "$label.1 echo \"\$j\" | jq failed on $shpath, but NOT with the control-character parse error. Got: $got_echo"
+      bad "$label.1 echo \"\$j\" | jq failed on $shpath, but NOT with the control-character parse error. Got: $got_echo"
       ;;
   esac
 
@@ -164,7 +163,7 @@ check_corrupting_shell() {
   if [ -n "$EXPECTED" ] && [ "$got_printf" = "$EXPECTED" ]; then
     ok "$label.2 printf '%s' \"\$j\" | jq  -> $got_printf   (the SAME decoded value bash's echo produced)"
   else
-    no "$label.2 printf '%s' \"\$j\" | jq should have produced '$EXPECTED' on $shpath; got: $got_printf"
+    bad "$label.2 printf '%s' \"\$j\" | jq should have produced '$EXPECTED' on $shpath; got: $got_printf"
   fi
 
   b_echo="$(bytes_in "$shpath" 'echo "$j"')"
@@ -175,7 +174,7 @@ check_corrupting_shell() {
     delta=$((b_echo - b_printf))
     ok "$label.3 printf bytes=$b_printf   echo bytes=$b_echo   delta=$delta   ($((-delta + 1)) characters collapsed, net of echo's trailing newline)"
   else
-    no "$label.3 expected echo to emit FEWER bytes than printf on $shpath; printf=$b_printf echo=$b_echo"
+    bad "$label.3 expected echo to emit FEWER bytes than printf on $shpath; printf=$b_printf echo=$b_echo"
   fi
 }
 
@@ -186,7 +185,7 @@ if [ -n "$ZSH" ]; then check_corrupting_shell D "$ZSH"; else note "D SKIPPED —
 if [ "$CORRUPTORS_SEEN" -ge 1 ]; then
   ok "C/D at least one escape-interpreting shell was actually measured ($CORRUPTORS_SEEN) — the corrupting half of this check is not vacuous"
 else
-  no "C/D NO corrupting shell was measured. Every arm above skipped or passed, which would make this file a green with no subject."
+  bad "C/D NO corrupting shell was measured. Every arm above skipped or passed, which would make this file a green with no subject."
 fi
 
 echo
@@ -204,7 +203,7 @@ if [ -f "$SKILL" ]; then
     inb         { print FNR ":" $0 }
   ' "$SKILL")"
   if [ -z "$FENCED" ]; then
-    no "E0 no fenced bash blocks found in $SKILL — the guard below would pass over an empty set"
+    bad "E0 no fenced bash blocks found in $SKILL — the guard below would pass over an empty set"
   else
     ok "E0 scanning $(printf '%s\n' "$FENCED" | wc -l | tr -d ' ') fenced bash lines in $SKILL — the guard has a subject"
   fi
@@ -212,27 +211,25 @@ if [ -f "$SKILL" ]; then
   if [ -z "$UNSAFE" ]; then
     ok "E1 $SKILL carries NO 'echo \"\$var\"' feeding jq — neither the pipe form nor the <(…) form"
   else
-    no "E1 $SKILL has re-grown an unsafe echo-into-jq recipe. An agent pastes these into zsh, where they corrupt:"
-    printf '%s\n' "$UNSAFE" | sed 's/^/        /'
+    bad "E1 $SKILL has re-grown an unsafe echo-into-jq recipe. An agent pastes these into zsh, where they corrupt:"
+    printf '%s\n' "$UNSAFE" | sed 's/^/        /' >&2
   fi
 
   if grep -qi 'false absence' "$SKILL" && grep -qi 'uniform' "$SKILL"; then
     ok "E2 $SKILL still states the FALSE-ABSENCE failure mode (uniform across rows -> reads as missing data, not as a broken pipe)"
   else
-    no "E2 $SKILL no longer states the FALSE-ABSENCE failure mode. The syntax fix alone does not survive: the next author has to know WHY, or they reintroduce it."
+    bad "E2 $SKILL no longer states the FALSE-ABSENCE failure mode. The syntax fix alone does not survive: the next author has to know WHY, or they reintroduce it."
   fi
 
   if grep -q "printf '%s'" "$SKILL"; then
     ok "E3 $SKILL names a safe form (printf '%s') for re-emitting a JSON variable"
   else
-    no "E3 $SKILL no longer names a safe form for re-emitting a JSON variable"
+    bad "E3 $SKILL no longer names a safe form for re-emitting a JSON variable"
   fi
 else
-  no "E  $SKILL is missing — the recipes this check guards are gone or moved"
+  bad "E  $SKILL is missing — the recipes this check guards are gone or moved"
 fi
 
 echo
 echo "─────────────────────────────────────────────────────────────────────"
-printf '%s passed / %s failed\n' "$PASS" "$FAIL"
-[ "$FAIL" -eq 0 ] || exit 1
-exit 0
+harness_finish "echo-json-parse-guard.test.sh"

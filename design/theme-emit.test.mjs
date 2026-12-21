@@ -19,7 +19,7 @@ import { DEFAULT_THEME } from "./emit/source.mjs";
 import { computeMirror } from "./paper-editor-mirror.mjs";
 import { softSides } from "./emit/barkui-surfaces.mjs";
 import { PRESSED_CHROMA_MARGIN, pressedSoftChromaFloor, stepsFor } from "./emit/barkui-states.mjs";
-import { contrast, maxChroma, oklchToSrgb, paint, paintedContrast, paintedOklch, toHslTriplet } from "./derive.mjs";
+import { contrast, maxChroma, oklchToSrgb, paint, paintedContrast, paintedOklch, parseColor, toHslTriplet } from "./derive.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const read = (p) => JSON.parse(readFileSync(join(here, p), "utf8"));
@@ -280,11 +280,12 @@ test("templates: every SHIPPED theme has an on-disk identity block in every temp
 // api/priv/barkui/tokens.css is one more whole generated file. It must carry
 // every BarkUI skin x {light, dark} under BarkUI's names, and each value must be
 // the same string the Studio region writes for the slot it comes from, so the two
-// can never drift. BarkUI's skins (barkuiSkins) are its own skins in
-// design/barkui-skins/, neutral first as the default, then Barkpark's themes.
-// A skin of BarkUI's own has no Studio region on disk, so these tests build
-// Studio's region for it here, from the same palette, and compare against that. The names and their Studio sources are written out here, not
-// read from the module, so a rename on either side reds this test.
+// can never drift. BarkUI's skins (barkuiSkins) are any skins of its own in
+// design/barkui-skins/ (none today), then Barkpark's themes, neutral moved first
+// as BarkUI's default. A skin of BarkUI's own has no Studio region on disk, so
+// these tests build Studio's region for it here, from the same palette, and
+// compare against that. The names and their Studio sources are written out here,
+// not read from the module, so a rename on either side reds this test.
 const BARKUI_PATH = "api/priv/barkui/tokens.css";
 
 test("BarkUI sheet: committed CSS matches the design emitter", () => {
@@ -335,11 +336,11 @@ const BARKUI_PRIMARY_SOURCES = { "--ui-primary": [], "--ui-ring": ["0.15"] };
 const SURFACES = ["base", "raised", "sunken", "inverse"];
 const TONES = ["success", "warning", "danger", "info"];
 const ROLES = ["background", "foreground", "muted", "muted-foreground", "border", "input",
-  "primary", "primary-foreground", "ring", "ring-border", "selected", "highlight",
+  "primary", "primary-foreground", "ring", "ring-border", "primary-ring", "selected", "highlight",
   ...TONES.flatMap((t) => [t, `${t}-foreground`, `${t}-text`, `${t}-soft`]), "destructive",
   ...["primary", "muted", ...TONES.map((t) => `${t}-soft`)].flatMap((f) => [`${f}-hover`, `${f}-pressed`])];
 const DEPTHS = [["-2", "m2"], ["-1", "m1"], ["1", "1"], ["2", "2"], ["3", "3"]];
-const BARK_ROLES = new Set(["selected", "highlight", ...TONES.flatMap((t) => [t, `${t}-foreground`, `${t}-text`, `${t}-soft`, `${t}-soft-hover`, `${t}-soft-pressed`])]);
+const BARK_ROLES = new Set(["selected", "highlight", "primary-ring", ...TONES.flatMap((t) => [t, `${t}-foreground`, `${t}-text`, `${t}-soft`, `${t}-soft-hover`, `${t}-soft-pressed`])]);
 const pointed = (role) => (BARK_ROLES.has(role) ? `--bark-${role}` : `--ui-${role}`);
 // Where a table name lives in the skin rule: a pointed name as --bark-base-<role>.
 const skinVar = (name) => { const r = ROLES.find((x) => pointed(x) === name); return r ? `--bark-base-${r}` : name; };
@@ -1091,25 +1092,46 @@ test("BarkUI sheet: one rule per skin, Barkpark's themes under both namings, and
 });
 
 // The default. BarkUI's default skin is neutral, ink on paper, and it is the
-// sheet's first skin, the one :root carries. Barkpark's own theme list and its
-// default theme stay as they were: neutral is BarkUI's alone.
-test("BarkUI skins: neutral is the default and the sheet's first skin; Barkpark's themes and default theme are unchanged", () => {
+// sheet's first skin, the one :root carries. Barkpark's own default stays
+// evergreen (the owner's decision, 2026-12-12): neutral is an optional sixth
+// theme, listed last, and it paints only where someone picks it.
+test("BarkUI skins: neutral is the default and the sheet's first skin; Barkpark's default stays evergreen and neutral is an optional sixth theme", () => {
   assert.equal(BARKUI_DEFAULT_SKIN, "neutral");
   const skins = barkuiSkins().map((t) => t.name);
-  assert.deepEqual(skins, ["neutral", "evergreen", "charple", "ember", "fjord", "iris"], "BarkUI's skins are not neutral and then Barkpark's five themes");
+  assert.deepEqual(skins, ["neutral", "evergreen", "charple", "ember", "fjord", "iris"], "BarkUI's skins are not neutral and then Barkpark's other five themes");
   const rules = cssRules(ARTIFACTS.find((a) => a.path === BARKUI_PATH).build());
   const named = rules.flatMap((r) => r.selectors.filter((x) => /^\[data-skin="[\w-]+"\]$/.test(x)).map((x) => ({ name: x.slice(12, -2), r })));
   assert.deepEqual(named.map((n) => n.name), skins, "the sheet's skin rules are not BarkUI's skins, in order");
   const root = named.filter((n) => n.r.selectors.includes(":root"));
   assert.deepEqual(root.map((n) => n.name), ["neutral"], ":root does not carry neutral alone");
-  // Barkpark's own: the same five themes in the same order, and the same default.
-  assert.deepEqual(loadThemes().map((t) => t.name), ["evergreen", "charple", "ember", "fjord", "iris"]);
+  // Barkpark's own: evergreen first and the default, the four others in the
+  // order they always had, then neutral.
+  assert.deepEqual(loadThemes().map((t) => t.name), ["evergreen", "charple", "ember", "fjord", "iris", "neutral"]);
   assert.equal(DEFAULT_THEME, "evergreen");
-  // No generated file outside the BarkUI sheet names neutral as a theme.
-  for (const a of ARTIFACTS) {
-    const text = readFileSync(join(here, "..", a.path), "utf8");
-    assert.ok(!/data-bp-theme="neutral"/.test(text), `${a.path} names neutral as a Barkpark theme`);
-  }
+  // Now that neutral is a Barkpark theme, BarkUI's sheet answers to both attributes.
+  const neutral = rules.find((r) => r.selectors.includes('[data-skin="neutral"]'));
+  assert.ok(neutral.selectors.includes('[data-bp-theme="neutral"]'), "the neutral skin rule does not answer to data-bp-theme");
+});
+
+// Neutral is opt-in: the Studio region's bare :root (what a page with no
+// data-bp-theme draws) stays evergreen's, byte for byte, and neutral has its own
+// attribute block beside the others.
+test("neutral is opt-in: the Studio fallback stays evergreen and neutral paints only under its own attribute", () => {
+  const studio = cssRules(build("layouts/root.html.heex", loadThemes()));
+  const bare = rulesFor(studio, ":root").find((r) => r.vars["--primary"] !== undefined);
+  assert.ok(bare, "the Studio region has no bare :root with a --primary");
+  const evergreen = ruleFor(studio, 'html[data-bp-theme="evergreen"]');
+  const neutral = ruleFor(studio, 'html[data-bp-theme="neutral"]');
+  assert.ok(neutral, "the Studio region has no neutral block");
+  assert.equal(resolveStudio(bare.vars, "--primary"), resolveStudio(evergreen.vars, "--primary"), "the bare fallback is not evergreen's primary");
+  assert.notEqual(resolveStudio(bare.vars, "--primary"), resolveStudio(neutral.vars, "--primary"), "the bare fallback draws neutral's ink");
+});
+
+test("Neutral source primary hover stays in range and dark on-accent ink has zero saturation", () => {
+  const { color } = themePalette(read("themes/neutral.json"));
+  assert.equal(color["primary-hover"].light, "0 0% 0%");
+  assert.equal(color["primary-hover"].dark, "0 0% 100%");
+  assert.equal(color["primary-fg"].dark, "0 0% 8%");
 });
 
 // A colour the sheet writes is a true grey when it is hsl(0 0% L%), at any alpha:
@@ -1182,4 +1204,114 @@ test("templates: the artifact DERIVES its theme blocks — an injected theme app
       `${a.path}: the injected theme got a light block but no dark one — the two axes are orthogonal`);
     assert.ok(two.length > one.length, `${a.path}: adding a theme did not grow the region`);
   }
+});
+
+// ── Cloud console text voices clear WCAG AA on the grounds they sit on ───────
+// A browser scan of Cloud Overview read the attention chip «▲2 needs attention»
+// at 3.11:1, the over-ceiling stats «88%»/«100%» at 3.88:1 and the sidebar meta
+// text (Find, ⌘K, the nav eyebrows, the account e-mail) at 3.96:1 light /
+// 3.56:1 dark. Cloud's --warn was the status FILL used as text, and the meta
+// text read --cc-fg4, a meta token capped at 3:1. --warn now reads
+// color.onTint.warn-text and the meta sites read --meta-text (design/emit/
+// cloud.mjs). This proves both against every shipped theme in both modes,
+// resolved from the emitted block itself, composited and painted to 8-bit sRGB
+// the way the browser paints it.
+const cloudScopes = (css) => {
+  const rules = [];
+  for (const m of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+    const sel = m[1].replace(/\/\*[\s\S]*?\*\//g, "").trim();
+    const vars = {};
+    for (const d of m[2].split(";")) {
+      const i = d.indexOf(":");
+      if (i > 0 && d.slice(0, i).trim().startsWith("--")) vars[d.slice(0, i).trim()] = d.slice(i + 1).trim();
+    }
+    rules.push({ sel, vars });
+  }
+  return (theme, mode) => {
+    const v = {};
+    const apply = (sel) => rules.filter((r) => r.sel === sel).forEach((r) => Object.assign(v, r.vars));
+    apply(":root");
+    if (mode === "dark") apply('[data-theme="dark"]');
+    if (theme) apply(`html[data-bp-theme="${theme}"]`);
+    if (theme && mode === "dark") apply(`html[data-bp-theme="${theme}"][data-theme="dark"]`);
+    return v;
+  };
+};
+const cssResolve = (v, s, depth = 0) => {
+  assert.ok(depth < 20, `var() loop resolving ${s}`);
+  return s.replace(/var\((--[\w-]+)\)/g, (_, k) => {
+    assert.ok(k in v, `${k} is unset in the cloud token block`);
+    return cssResolve(v, v[k], depth + 1);
+  });
+};
+// One layer: a colour with its alpha (hsl(... / a) or rgba(..., a)), else opaque.
+const cssLayer = (raw) => {
+  const a = raw.match(/\/\s*([\d.]+)\s*\)$/) || raw.match(/^rgba\(.*,\s*([\d.]+)\s*\)$/);
+  const rgb = parseColor(raw.replace(/\s*\/\s*[\d.]+\s*\)$/, ")")).map((c) => c * 255);
+  return { rgb, a: a ? +a[1] : 1 };
+};
+const over8 = (top, ground) => top.rgb.map((c, i) => Math.round(c * top.a + ground[i] * (1 - top.a)));
+const CLOUD_TEXT_PAIRS = [
+  ["attention chip (.ov-chip--attention)", "--warn", ["var(--bg)", "hsl(var(--warn-hsl) / 0.12)"]],
+  ["over-ceiling stat (.instance-card-stat-v.is-warn)", "--warn", ["var(--surface)"]],
+  ["warn pill on --warn-soft over bg", "--warn", ["var(--bg)", "var(--warn-soft)"]],
+  ["warn pill on --warn-soft over card", "--warn", ["var(--surface)", "var(--warn-soft)"]],
+  ["sidebar meta text (Find, ⌘K, eyebrows, e-mail)", "--meta-text", ["var(--cc-bg-side)"]],
+  ["meta text on the page (.oauth-divider)", "--meta-text", ["var(--cc-bg)"]],
+  ["meta text on a card", "--meta-text", ["var(--cc-card)"]],
+  ["meta text in the team menu (.team-role)", "--meta-text", ["var(--cc-modal)"]],
+  ["meta text on a hovered nav row", "--meta-text", ["var(--cc-bg-side)", "rgba(var(--cc-line-rgb), 0.05)"]],
+  ["meta text on a hovered team row", "--meta-text", ["var(--cc-modal)", "rgba(var(--cc-line-rgb), 0.06)"]],
+  // The sidebar plan chip («Pro») is brand text on a 12% brand wash; the accent
+  // moves per theme, so this pair is the one that differs between themes.
+  ["plan chip (.ws-plan)", "--primary-text", ["var(--cc-bg-side)", "hsl(var(--primary-hsl) / 0.12)"]],
+  ["plan chip on the hovered switcher", "--primary-text", ["var(--cc-bg-side)", "rgba(var(--cc-line-rgb), 0.05)", "hsl(var(--primary-hsl) / 0.12)"]],
+];
+const cloudTextFailures = (css, themeNames) => {
+  const scope = cloudScopes(css);
+  const out = [];
+  for (const theme of [null, ...themeNames]) for (const mode of ["light", "dark"]) {
+    const v = scope(theme, mode);
+    for (const [name, fg, layers] of CLOUD_TEXT_PAIRS) {
+      let ground = [255, 255, 255];
+      for (const l of layers) ground = over8(cssLayer(cssResolve(v, l)), ground);
+      const text = over8(cssLayer(cssResolve(v, `var(${fg})`)), ground);
+      const ratio = contrast(text.map((c) => c / 255), ground.map((c) => c / 255));
+      if (ratio < 4.5) out.push(`${theme || "no theme"} ${mode}: ${name} ${ratio.toFixed(2)}:1`);
+    }
+  }
+  return out;
+};
+
+test("Cloud: warn, meta and plan-chip text clear AA 4.5:1 on every ground, every theme, both modes", () => {
+  const themes = loadThemes();
+  assert.ok(themes.length >= 5, `control: expected the shipped themes, found ${themes.length}`);
+  const css = build("static/app.css", themes);
+  assert.deepEqual(cloudTextFailures(css, themes.map((t) => t.name)), []);
+  // The ratios above test the tokens; this keeps the rules on them. build()
+  // returns only the token block, so read the shipped sheet. --cc-fg4 is the
+  // agency's 3:1 meta tone, so no text colour may read it again.
+  const sheet = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "..", "cloud", "priv", "static", "app.css"), "utf8");
+  const onFg4 = sheet.match(/(?<![-\w])color:\s*var\(--cc-fg4\)/g) || [];
+  assert.equal(onFg4.length, 0, `${onFg4.length} text colour(s) read --cc-fg4; use --meta-text`);
+  // The plan chip must read the text voice, not the fill.
+  const chip = sheet.match(/\n\.ws-plan \{([^}]*)\}/);
+  assert.ok(chip, ".ws-plan rule not found in app.css");
+  assert.match(chip[1], /(?<![-\w])color:\s*var\(--primary-text\)/, ".ws-plan text must read --primary-text");
+});
+
+test("control: the Cloud AA comparator fires on the pre-fix warn, meta and plan-chip tones", () => {
+  const themes = loadThemes();
+  const css = build("static/app.css", themes)
+    .replace(/--meta-text: #[0-9a-f]{6};(\s+--border: rgba\(var\(--cc-line-rgb\), 0\.12\))/, "--meta-text: #76818f;$1")
+    .replace(/--meta-text: #[0-9a-f]{6};(\s+--border: rgba\(var\(--cc-line-rgb\), 0\.14\))/, "--meta-text: #626c7c;$1")
+    .replace(/--warn: hsl\([^)]*\);/g, "--warn: hsl(var(--warn-hsl));")
+    .replace(/--primary-text: hsl\([^)]*\);/g, "--primary-text: var(--primary);");
+  const fails = cloudTextFailures(css, themes.map((t) => t.name));
+  assert.ok(fails.includes("no theme light: attention chip (.ov-chip--attention) 3.11:1"), fails.join("\n"));
+  assert.ok(fails.includes("no theme light: over-ceiling stat (.instance-card-stat-v.is-warn) 3.88:1"), fails.join("\n"));
+  assert.ok(fails.includes("no theme light: sidebar meta text (Find, ⌘K, eyebrows, e-mail) 3.96:1"), fails.join("\n"));
+  assert.ok(fails.includes("no theme dark: sidebar meta text (Find, ⌘K, eyebrows, e-mail) 3.56:1"), fails.join("\n"));
+  assert.ok(fails.includes("evergreen light: plan chip (.ws-plan) 4.24:1"), fails.join("\n"));
+  assert.ok(fails.includes("ember light: plan chip (.ws-plan) 4.42:1"), fails.join("\n"));
 });

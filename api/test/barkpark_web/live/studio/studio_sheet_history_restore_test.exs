@@ -10,6 +10,9 @@ defmodule BarkparkWeb.Studio.StudioSheetHistoryRestoreTest do
   """
   use BarkparkWeb.ConnCase, async: false
 
+  # Plugins-off: the Sheets session runtime (Sheets.register_late_workers/1).
+  @moduletag :requires_plugins
+
   import Phoenix.LiveViewTest
 
   alias Barkpark.Content
@@ -46,7 +49,7 @@ defmodule BarkparkWeb.Studio.StudioSheetHistoryRestoreTest do
 
   defp stop_all_sessions do
     for {_, pid, _, _} <-
-          DynamicSupervisor.which_children(Barkpark.Plugins.Sheets.SessionSupervisor),
+          Barkpark.SheetsSessionTestHelpers.session_children(),
         is_pid(pid) do
       try do
         GenServer.stop(pid, :normal, 5_000)
@@ -139,5 +142,116 @@ defmodule BarkparkWeb.Studio.StudioSheetHistoryRestoreTest do
            "the live session overwrote the restored row: #{inspect(stored_cells)}"
 
     refute Map.has_key?(stored_cells, "B1")
+  end
+
+  # No page loads phoenix_html.js, so the History dialog's `data-confirm` never
+  # asked: Restore overwrote the draft on one click. It asks on the server now.
+  describe "the History dialog's Restore asks first" do
+    setup %{conn: conn} do
+      create_sheet!("hist-ask")
+      {view, target, _html} = open!(conn, "hist-ask")
+
+      type_cell!(target, "A1", "old")
+      assert :ok = Session.flush("hist-ask", @dataset, nil)
+      type_cell!(target, "A1", "new")
+      assert :ok = Session.flush("hist-ask", @dataset, nil)
+
+      draft_id = Content.draft_id("hist-ask")
+      old = revision_holding(draft_id, "A1", "old") || revision_holding("hist-ask", "A1", "old")
+      assert old, "fixture: a revision holding A1 = old exists"
+
+      render_click(view, "show-history", %{})
+      {:ok, view: view, old: old, draft_id: draft_id}
+    end
+
+    defp a1(draft_id) do
+      assert :ok = Session.flush("hist-ask", @dataset, nil)
+      get_in(cells(stored(draft_id)), ["A1", "v"])
+    end
+
+    test "the first click only asks; the draft stays", %{view: view, old: old, draft_id: d} do
+      refute has_element?(view, ~s([data-test-id="history-restore-confirm"]))
+      html = BarkparkWeb.EditorPost.press(view, "ask-restore-revision", %{"id" => old.id})
+
+      assert html =~ "Restore this version? Current changes will be overwritten."
+      assert has_element?(view, ~s([data-test-id="history-restore-confirm"]))
+
+      # Touch: the confirm's buttons are 44 px on a coarse pointer.
+      assert has_element?(view, ~s|[data-test-id="history-restore-confirm"].bp-touch-confirm|)
+
+      assert view |> element(~s|[data-test-id="history-restore-confirm"]|) |> render() =~
+               ~r/@media \(pointer: coarse\) \{ \.bp-touch-confirm button \{ min-width: 44px; min-height: 44px; \} \}/
+
+      assert has_element?(
+               view,
+               ~s([data-test-id="history-restore-confirm"] button[phx-click="confirm-restore-revision"][phx-value-id="#{old.id}"])
+             )
+
+      assert a1(d) == "new"
+    end
+
+    test "Cancel and closing the dialog keep the draft", %{view: view, old: old, draft_id: d} do
+      BarkparkWeb.EditorPost.press(view, "ask-restore-revision", %{"id" => old.id})
+
+      view
+      |> element(
+        ~s([data-test-id="history-restore-confirm"] button[phx-click="cancel-restore-revision"])
+      )
+      |> render_click()
+
+      refute has_element?(view, ~s([data-test-id="history-restore-confirm"]))
+
+      BarkparkWeb.EditorPost.press(view, "ask-restore-revision", %{"id" => old.id})
+      render_click(view, "close-history", %{})
+      render_click(view, "show-history", %{})
+      refute has_element?(view, ~s([data-test-id="history-restore-confirm"]))
+      assert a1(d) == "new"
+    end
+
+    test "the confirm restores", %{view: view, old: old, draft_id: d} do
+      BarkparkWeb.EditorPost.press(view, "ask-restore-revision", %{"id" => old.id})
+      BarkparkWeb.EditorPost.press(view, "confirm-restore-revision", %{"id" => old.id})
+      assert a1(d) == "old"
+    end
+
+    test "a lone confirm, or one for another revision, restores nothing",
+         %{view: view, old: old, draft_id: d} do
+      BarkparkWeb.EditorPost.press(view, "confirm-restore-revision", %{"id" => old.id})
+      assert a1(d) == "new"
+
+      BarkparkWeb.EditorPost.press(view, "ask-restore-revision", %{"id" => old.id})
+
+      BarkparkWeb.EditorPost.press(view, "confirm-restore-revision", %{
+        "id" => Ecto.UUID.generate()
+      })
+
+      assert a1(d) == "new"
+    end
+
+    # The ask runs the restore's own check: the revision must be the open
+    # document's (r4a). A revision of another document opens no confirm.
+    test "a revision of another document cannot be asked for", %{view: view, draft_id: d} do
+      create_sheet!("hist-other")
+
+      other =
+        Content.list_revisions(Content.draft_id("hist-other"), "sheet", @dataset, limit: 5)
+        |> Kernel.++(Content.list_revisions("hist-other", "sheet", @dataset, limit: 5))
+        |> List.first()
+
+      assert other, "fixture: the other sheet has a revision"
+
+      html = BarkparkWeb.EditorPost.press(view, "ask-restore-revision", %{"id" => other.id})
+      assert html =~ "Failed to restore"
+      refute has_element?(view, ~s([data-test-id="history-restore-confirm"]))
+
+      BarkparkWeb.EditorPost.press(view, "confirm-restore-revision", %{"id" => other.id})
+      assert a1(d) == "new"
+    end
+
+    test "the ask and the confirm are write-tier, like the restore" do
+      assert BarkparkWeb.Studio.Caps.classify("restore-revision") == :write
+      assert BarkparkWeb.Studio.Caps.classify("ask-restore-revision") == :write
+      assert BarkparkWeb.Studio.Caps.classify("confirm-restore-revision") == :write
+    end
   end
 end

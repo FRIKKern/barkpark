@@ -86,6 +86,13 @@ defmodule BarkparkWeb.StudioComponents.Controls do
   control column (premium-tool rhythm). The `hint` slot renders under the
   control in `var(--muted-text)` — never `--fg-dim`, so a hint stays readable
   against the theme background (WCAG AA).
+
+  The row is a wrapping flex line, not a two-column grid: when the label
+  (12rem) and the control's 14rem floor do not both fit, the control drops
+  under the label. A grid kept the 12rem label at phone width and left the
+  control about 40px, so a 390px Settings card clipped its inputs and hint
+  URLs. Wide rows are unchanged. A hint breaks a long URL instead of
+  overflowing.
   """
   attr :label, :string, required: true
   attr :for, :string, default: nil
@@ -95,13 +102,20 @@ defmodule BarkparkWeb.StudioComponents.Controls do
 
   def bp_field_row(assigns) do
     ~H"""
-    <div style="display: grid; grid-template-columns: minmax(0, 12rem) minmax(0, 1fr); gap: 16px; align-items: start; margin-bottom: 16px;">
-      <label class="form-label" for={@for} style="margin: 8px 0 0;">
+    <div
+      data-field-row
+      style="display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: flex-start; margin-bottom: 16px;"
+    >
+      <label class="form-label" for={@for} style="flex: 0 0 12rem; max-width: 100%; margin: 8px 0 0;">
         {@label}<span :if={@required} style="color: var(--destructive); margin-left: 2px;">*</span>
       </label>
-      <div style="min-width: 0;">
+      <div style="flex: 1 1 14rem; min-width: 0;">
         {render_slot(@inner_block)}
-        <p :if={@hint != []} class="text-sm" style="margin: 6px 0 0; color: var(--muted-text);">
+        <p
+          :if={@hint != []}
+          class="text-sm"
+          style="margin: 6px 0 0; color: var(--muted-text); overflow-wrap: anywhere;"
+        >
           {render_slot(@hint)}
         </p>
       </div>

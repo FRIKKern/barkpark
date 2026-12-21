@@ -308,6 +308,13 @@ function markToPd(mark) {
   }
 }
 
+// Marks equal in type and data are written once: the first stays where it stands
+// and an equal repeat goes. Marks that differ in data, by any key, are all kept as
+// stored (task-c3d588ea18efa821).
+function writeOnce(marks) {
+  return marks.filter((m, i) => marks.findIndex((n) => jsonEqual(n, m)) === i);
+}
+
 // Value-LEAF marks: the node IS the leaf, not a wrapper. `code` takes its value
 // from the text; `blockref`/`tag`/`valueref` take theirs from the mark attrs
 // (the visible text is just the `^anchor`/`#name`/fallback display token). At
@@ -318,7 +325,7 @@ const LEAF_KINDS = ["code", "blockref", "tag", "valueref"];
 // value-leaf (if any), then wrap the remaining marks from inner to outer.
 function tiptapTextNodeToPd(tnode) {
   const text = tnode.text || "";
-  const { flat, rest } = opaqueLeafMarks(tnode.marks || []);
+  const { flat, rest } = opaqueLeafMarks(writeOnce(tnode.marks || []));
   // Collect wrappers, ordered outer→inner per MARK_ORDER.
   const wrappers = [];
   rest.forEach((m) => {
@@ -376,7 +383,7 @@ function opaqueLeafMarks(marks) {
   opaque.forEach((m) => {
     if (!used.has(m)) flat.push(deepCloneJson(m.attrs.mark));
   });
-  return { flat, rest: marks.filter((m) => !used.has(m) && m.type !== OPAQUE_MARK) };
+  return { flat: writeOnce(flat), rest: marks.filter((m) => !used.has(m) && m.type !== OPAQUE_MARK) };
 }
 
 // The value-leaf node for a flat text run: `code` → value from text; `blockref`

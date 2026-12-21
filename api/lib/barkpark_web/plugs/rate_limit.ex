@@ -236,7 +236,7 @@ defmodule BarkparkWeb.Plugs.RateLimit do
     Logger.warning(
       "rate_limit shadow would_429 class=browser key=#{key} " <>
         "per_minute=#{per_minute} retry_after=#{retry_after} " <>
-        "method=#{conn.method} path=#{conn.request_path}"
+        "method=#{conn.method} path=#{logged_path(conn)}"
     )
 
     :telemetry.execute(
@@ -330,6 +330,16 @@ defmodule BarkparkWeb.Plugs.RateLimit do
   # read/write budgets already live in, so runtime.exs tunes all three through
   # one BARKPARK_RATE_LIMIT_* block. Shadow is ON by default because a shadow
   # that is off observes nothing; ENFORCE is off by default because D2 says so.
+  # The shadow line names the request path, except on a `log: false` route
+  # (`BarkparkWeb.Endpoint.request_log_level/1`): its path carries a secret
+  # (a sign-in, reset or confirm link token), so the line names the route.
+  defp logged_path(conn) do
+    case Phoenix.Router.route_info(BarkparkWeb.Router, conn.method, conn.path_info, conn.host) do
+      %{log: false, route: route} -> route
+      _ -> conn.request_path
+    end
+  end
+
   defp browser_enabled?(cfg), do: Keyword.get(cfg, :browser_enabled, true) != false
 
   defp browser_enforce?(cfg), do: Keyword.get(cfg, :browser_enforce, false) == true

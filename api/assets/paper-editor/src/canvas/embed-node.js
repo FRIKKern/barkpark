@@ -1,3 +1,4 @@
+import { holdInput } from "./pending-control.js";
 // embed-node.js — stable public facade plus the Fleet node view.
 
 import { Node, mergeAttributes } from "@tiptap/core";
@@ -163,24 +164,8 @@ export const Fleet = Node.create({
       if (isEditableKind) {
         fleetEditor = buildFleetEditor(block, {
           isEditable: () => editor.isEditable && !isBlockLocked(currentBlock()),
-          onEdit: (nextBlock) => {
-            if (!editor.isEditable) return;
-            if (typeof getPos !== "function") return;
-            const pos = getPos();
-            if (pos == null) return;
-            const cur = editor.state.doc.nodeAt(pos);
-            if (!cur) return;
-            editor
-              .chain()
-              .command(({ tr }) => {
-                tr.setNodeMarkup(pos, undefined, {
-                  ...cur.attrs,
-                  bpBlock: nextBlock,
-                });
-                return true;
-              })
-              .run();
-          },
+          onEdit: commitBlock,
+          hold: raw => holdInput(editor, getPos, "json", raw),
         });
         // EVERY editable kind's island lives in an out-of-flow "Configure" disclosure.
         // Hover only reveals the (absolutely placed) toggle; the island takes page
@@ -207,7 +192,6 @@ export const Fleet = Node.create({
       }
       const flushFleetEditor = () => {
         if (nativeInline) nativeInline.flush();
-        if (fleetEditor) fleetEditor.flush();
       };
       dom.addEventListener("bp-flush-node", flushFleetEditor);
 
@@ -238,6 +222,8 @@ export const Fleet = Node.create({
           // (an echo/undo could change locked state) WITHOUT touching the painted
           // body — the aria lives on the wrapper, so the server HTML is untouched.
           const b = (updated.attrs && updated.attrs.bpBlock) || {};
+          if (b.type !== bpType) return false;
+          dom.setAttribute("data-bp-fleet-id", updated.attrs.bpId || "");
           dom.setAttribute("aria-label", atomAriaLabel(fleetChipLabel(b), b));
           if (isBlockLocked(b)) dom.setAttribute("data-bp-locked", "true");
           else dom.removeAttribute("data-bp-locked");

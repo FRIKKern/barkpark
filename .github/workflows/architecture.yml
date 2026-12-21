@@ -13,9 +13,23 @@ name: architecture
 # for its whole life, and the promotion path this header documented — "flip
 # continue-on-error to false" — is now taken.
 #
-# NOT A REQUIRED CONTEXT, and the difference matters: "Boundary gate" reds its
-# own PR check and is meant to be read as a stop sign, but it CANNOT stop a merge
-# by itself — its check is outside the required set in .github/required-checks.json.
+# A REQUIRED CONTEXT since this file stopped filtering by path. "Boundary gate"
+# is listed in .github/required-checks.json, so a red one holds the merge. It
+# could not be required while `on:` carried `paths:` filters: a PR touching none
+# of those paths got no "Boundary gate" at all, and a required context that never
+# renders waits as "expected" forever (D18). Measured over the 100 merges up to
+# 471fc43f7: 45 PR heads and 45 main pushes had no check, and 0 of the 110 that
+# had one were a false red (#36554 is the precedent study).
+# It goes live in branch protection only once a PR that touches no boundary
+# path has shown it green through the Decide job.
+#
+# THE SHAPE is the one barkdown-parity.yml, elixir.yml and cloud.yml use:
+#   changes            "Dispatch (Boundary paths)" — runs on every event and
+#                      decides whether the change touches a boundary path.
+#   boundary-analysis  "Boundary analysis" — the expensive job; runs only when
+#                      the dispatcher says so.
+#   boundary-gate      "Boundary gate" — always runs, never expensive, and is
+#                      the only name branch protection requires.
 #
 # WHAT MAKES THE RED HONEST AT ALL is tooling/concept-map/accepted-until-fixed.json:
 # today's tree carries real regressions, so a bare flip would have reddened every
@@ -28,91 +42,159 @@ name: architecture
 # an allowlist, and the durable fix is a SHORTER list — never a longer one.
 
 on:
-  # THE PUSH ARM, ADDED 2026-09-09 by task-33742276cf0a35b1 — the row the
-  # comment that stood here deferred this decision to. That comment read: "NO
-  # push: ARM HERE, and that is a KNOWN GAP, not an oversight … Adding the arm
-  # is DEFERRED to task-33742276cf0a35b1, which owns CI trigger policy." This
-  # is that task, and this is the arm.
+  # THE PUSH ARM, ADDED 2026-09-09 by task-33742276cf0a35b1. It writes the
+  # main-scoped api/_build cache every PR restores (a cache saved by a PR run is
+  # visible only to that PR's ref), and it gives every merge its own Boundary
+  # verdict — the one a bisect for "which merge added the sideways edge" reads.
   #
-  # WHAT THE GAP ACTUALLY COST, and why the fix is an ADD and not a MOVE.
-  # `Restore the api dev build tree` below is an `actions/cache/restore` keyed
-  # on `hashFiles('api/mix.lock')`. A PR run may READ a cache scoped to its base
-  # branch, but a cache SAVED by a PR run is scoped to that PR's own ref and is
-  # invisible to every other branch. With no push-to-main arm, no main-scoped
-  # entry was ever written, so the restore could only ever hit on a branch's
-  # SECOND run — every PR compiled the api tree cold the first time. One main
-  # run per mix.lock change now writes the entry every PR restores. This arm
-  # therefore makes the PR path CHEAPER by adding a run OFF it.
+  # NO `paths:` FILTER, on this arm or the PR arm below, and none may come back
+  # while "Boundary gate" is required. The path rules moved into the `changes`
+  # job, which runs on every event; a change outside them still publishes a
+  # green "Boundary gate" through the Decide job, with a notice saying the
+  # analysis was skipped.
   #
   # THE PR ARM STAYS, deliberately. `.github/ci-pr-inventory.md` verdicts this
-  # workflow `move-to-nightly` on cost alone (advisory, 171 s, its `paths:`
-  # filter fires on 12 of 20 sampled heads). Taking that verdict literally would
-  # REVERSE task-6891e8f620c1bdea, which four days earlier — 2026-09-05 — flipped
-  # this gate off `continue-on-error` precisely so a NEW boundary regression reds
-  # its own check-run BEFORE the merge. A cost verdict computed by a mechanical
-  # rule does not outrank a deliberate, dated decision about what the gate is
-  # FOR. The inventory row is answered in `.github/ci-pr-inventory.md` §Moves
-  # taken rather than silently executed.
+  # workflow `move-to-nightly` on cost alone. Taking that verdict literally would
+  # REVERSE task-6891e8f620c1bdea, which flipped this gate off
+  # `continue-on-error` precisely so a NEW boundary regression reds its own
+  # check-run BEFORE the merge. The inventory row is answered in
+  # `.github/ci-pr-inventory.md` §Moves taken rather than silently executed.
   push:
     branches: [main]
-    # The SAME path set as the PR arm, deliberately: this arm exists to warm the
-    # main-scoped cache, and a main push that touches none of these paths cannot
-    # invalidate a key derived from api/mix.lock.
-    paths:
-      - "api/**"
-      - "internal/**"
-      - "js/**"
-      - "apps/**"
-      - "tooling/concept-map/**"
-      - "tooling/symbol-graph/**"
-      - ".github/workflows/architecture.yml"
   workflow_dispatch:
   pull_request:
-    paths:
-      - "api/**"
-      - "internal/**"
-      - "js/**"
-      - "apps/**"
-      - "tooling/concept-map/**"
-      - "tooling/symbol-graph/**"
-      - ".github/workflows/architecture.yml"
 
 permissions:
   contents: read
 
 concurrency:
-  # One group per PUSH SHA on main, per REF everywhere else — the shape
-  # elixir.yml:79 carries and the one scripts/main-run-concurrency-check.sh
-  # names in its own FAIL text. GitHub keeps exactly ONE not-yet-started run per
-  # group, so the `architecture-${{ github.ref }}` group this line replaced made
-  # every merge a rival for one slot: measured 2026-09-02 on elixir.yml, 37 of
-  # 40 main runs cancelled before a runner picked them up. That shape was
-  # harmless while this file was pull_request-only; the push-to-main arm added
-  # above on 2026-09-09 (#17101) is what turned it into a defect, and it reddened
-  # 'a queued deploy or main gate run cannot be evicted' on main c19d7c7ab.
+  # One group per PUSH SHA on main: GitHub keeps exactly ONE not-yet-started run
+  # per group, so a per-ref group on main made every merge a rival for one slot
+  # (measured 2026-09-02 on elixir.yml: 37 of 40 main runs cancelled before a
+  # runner picked them up). A per-sha group keeps the Boundary verdict per-merge.
+  # NOT the main-collapse marker: collapsing would leave an intermediate sha
+  # with no verdict from a now-required context.
   #
-  # NOT the main-collapse marker, which this workflow would formally qualify for
-  # (it publishes no context in .github/required-checks.json and matches no
-  # DENY_PATTERNS entry). Collapsing means an intermediate sha gets NO verdict
-  # from this workflow, and since 2026-09-05 (task-6891e8f620c1bdea) the Boundary
-  # gate is a real red rather than continue-on-error: its main verdict is what a
-  # bisect for "which merge added the sideways edge" reads. A per-sha group is
-  # what keeps that verdict per-merge. PR refs keep superseding.
-  group: architecture-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}
-  # NEVER a bare `true` now that this workflow has a push-to-main arm above.
+  # On a PR, a first-attempt run shares its PR ref group, so a new head cancels
+  # the older head's run. A rerun (attempt 2+) gets a group keyed by the PR head
+  # SHA and cannot evict the live head (#36347). supersede-sweep.yml stays the
+  # fallback for older heads outside the group. Same expression as elixir.yml.
+  group: architecture-${{ github.ref == 'refs/heads/main' && github.sha || github.event_name == 'pull_request' && github.run_attempt == '1' && github.ref || format('{0}-{1}-{2}', github.ref, github.event.pull_request.head.sha, github.run_attempt) }}
+  # NEVER a bare `true` while this workflow has a push-to-main arm.
   # scripts/never-cancel-main-check.sh (honest-gates D12) reds on exactly that
   # pair — `push:` with `main` among its branches AND a literal `true` — because
   # a main run cancelled by the next push is a NON-PASS that reads as noise: on
   # 2026-06-10 that starved the Elixir suite for 19 consecutive main runs with
-  # zero completions all day. The bare `true` was HONEST while this file was
-  # pull_request-only (github.ref is never refs/heads/main there, so the
-  # expression below evaluates identically); adding the arm is what makes it a
-  # defect, so the guard and the arm change in the same commit.
+  # zero completions all day.
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
-  boundary-gate:
-    name: Boundary gate
+  # ── THE DISPATCHER ───────────────────────────────────────────────────────
+  # No `if:`, no matrix, no path filter: it runs on every event, so the Decide
+  # job below always has an answer to read. It FAILS CLOSED — any error here
+  # fails the job, and the Decide job turns that into a red "Boundary gate".
+  changes:
+    name: Dispatch (Boundary paths)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      boundary: ${{ steps.sets.outputs.boundary }}
+    steps:
+      - uses: actions/checkout@v7
+        if: github.event_name == 'pull_request' || github.event_name == 'push'
+        with:
+          # Full, blobless history, as in barkdown-parity.yml and elixir.yml:
+          # the PR diff needs the merge base, the push diff needs `before`.
+          ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+          filter: blob:none
+
+      - id: sets
+        name: Compute the changed-path set
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+
+          relevant() {
+            echo "boundary=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          }
+
+          # workflow_dispatch (and any event this file gains later) always runs
+          # the analysis: a manual run is a request for the verdict.
+          case "$GITHUB_EVENT_NAME" in
+            pull_request)
+              if [ -z "$BASE_SHA" ]; then
+                echo "::error::dispatcher: the PR carries no base SHA."
+                exit 1
+              fi
+              if ! git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null; then
+                git fetch --no-tags --quiet origin "$BASE_SHA" 2>/dev/null || true
+              fi
+              if ! git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null; then
+                echo "::error::dispatcher: PR base $BASE_SHA is unavailable."
+                exit 1
+              fi
+              if ! git merge-base "$BASE_SHA" HEAD >/dev/null 2>&1; then
+                echo "::error::dispatcher: PR base $BASE_SHA and HEAD have no common ancestor."
+                exit 1
+              fi
+              # Three dots: the PR's own changes since the merge base.
+              range="${BASE_SHA}...HEAD"
+              ;;
+            push)
+              # A new branch (all-zero before) or a before that is not in the
+              # history (a force push) leaves relevance uncertain: run it.
+              if [ -z "$PUSH_BEFORE" ] || [ "$PUSH_BEFORE" = "0000000000000000000000000000000000000000" ]; then
+                echo "::warning::dispatcher: the push carries no previous head. Running the boundary analysis."
+                relevant
+              fi
+              if ! git cat-file -e "${PUSH_BEFORE}^{commit}" 2>/dev/null; then
+                git fetch --no-tags --quiet origin "$PUSH_BEFORE" 2>/dev/null || true
+              fi
+              if ! git cat-file -e "${PUSH_BEFORE}^{commit}" 2>/dev/null; then
+                echo "::warning::dispatcher: the previous head $PUSH_BEFORE is unavailable. Running the boundary analysis."
+                relevant
+              fi
+              # Two dots: everything this push changed on main.
+              range="${PUSH_BEFORE}..HEAD"
+              ;;
+            *)
+              echo "dispatcher: event '$GITHUB_EVENT_NAME' always runs the boundary analysis."
+              relevant
+              ;;
+          esac
+
+          # Keep raw filenames and both sides of renames, as in elixir.yml.
+          changed_z="$(mktemp "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/boundary-dispatcher-changed.XXXXXX")"
+          trap 'unlink "$changed_z"' EXIT
+          git diff -z --name-only --no-renames "$range" > "$changed_z"
+          if [ ! -s "$changed_z" ]; then
+            echo "::warning::dispatcher: the changed-file set for $range is empty. Running the boundary analysis."
+            relevant
+          fi
+
+          # THE SEVEN MATCH RULES, moved here unchanged from the `on: paths:`
+          # filters this file carried until it became required. In `case`, `*`
+          # also matches `/`, so `api/*` is the old `api/**`.
+          boundary=false
+          while IFS= read -r -d '' path; do
+            case "$path" in
+              api/*|internal/*|js/*|apps/*|tooling/concept-map/*|tooling/symbol-graph/*|.github/workflows/architecture.yml)
+                boundary=true
+                break
+                ;;
+            esac
+          done < "$changed_z"
+          echo "dispatcher: boundary=$boundary over $range"
+          echo "boundary=$boundary" >> "$GITHUB_OUTPUT"
+
+  boundary-analysis:
+    name: Boundary analysis
+    needs: changes
+    if: needs.changes.outputs.boundary == 'true'
     runs-on: ubuntu-latest
     # NO continue-on-error. It is gone from the job AND from every step, which is
     # the whole point of this workflow's promotion: while it was set, the
@@ -152,7 +234,7 @@ jobs:
       - name: Boundary predicate selftest
         run: |
           set -euo pipefail
-          node scripts/node-test-floor.mjs tooling/concept-map/ci-boundary.test.mjs
+          node scripts/node-test-floor.mjs tooling/concept-map/ci-boundary.test.mjs tooling/concept-map/concept-tokens.test.mjs
 
       - name: Setup Go
         uses: actions/setup-go@v5
@@ -450,10 +532,9 @@ jobs:
             echo "feature→feature, kernel→feature, or cycle debt vs the committed"
             echo "baseline."
             echo ""
-            echo "NOT A REQUIRED CONTEXT: this check reds its own PR check-run, but"
-            echo "it cannot stop a merge by itself — it is not in"
-            echo "the required set in .github/required-checks.json. Known debt is tolerated only by a"
-            echo "named, row-backed entry in tooling/concept-map/accepted-until-fixed.json."
+            echo "A red here turns the required \`Boundary gate\` red, which blocks the"
+            echo "merge. Known debt is tolerated only by a named, row-backed entry in"
+            echo "tooling/concept-map/accepted-until-fixed.json."
             echo ""
             echo '```'
             if [ -s /tmp/boundary-gate.txt ]; then
@@ -463,6 +544,46 @@ jobs:
             fi
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
+
+  # ── THE DECIDE JOB — the only name branch protection requires ────────────
+  # Job id `boundary-gate` and name "Boundary gate" are unchanged, so every
+  # reader of that name (ci-boundary.mjs --from-ci, the merge sweep, the main
+  # gate watch) keeps working. It is fail-closed over every upstream result:
+  # only "analysis selected and green" or "analysis not selected and skipped"
+  # pass. GitHub counts a skipped required context as satisfied (D19), which is
+  # why this job never skips (`if: always()`) and never decides by absence.
+  boundary-gate:
+    name: Boundary gate
+    needs: [changes, boundary-analysis]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Decide (fail-closed over every upstream result)
+        env:
+          R_CHANGES: ${{ needs.changes.result }}
+          R_ANALYSIS: ${{ needs.boundary-analysis.result }}
+          O_BOUNDARY: ${{ needs.changes.outputs.boundary }}
+        run: |
+          set -euo pipefail
+
+          if [ "$R_CHANGES" != "success" ]; then
+            echo "::error::Boundary gate: the path dispatcher reported '$R_CHANGES'."
+            exit 1
+          fi
+
+          case "$O_BOUNDARY:$R_ANALYSIS" in
+            true:success)
+              echo "Boundary analysis passed: no new boundary debt."
+              ;;
+            false:skipped)
+              echo "::notice title=Boundary gate: green — nothing ran::The change touched none of the boundary paths (api/, internal/, js/, apps/, tooling/concept-map/, tooling/symbol-graph/, architecture.yml), so the boundary analysis was skipped."
+              ;;
+            *)
+              echo "::error::Boundary gate: the analysis reported '$R_ANALYSIS' with dispatcher output '$O_BOUNDARY'."
+              exit 1
+              ;;
+          esac
 
   # ── THE WATCHER ──────────────────────────────────────────────────────────
   # Added with the push arm above, and inseparable from it: a main-scoped run
@@ -474,8 +595,9 @@ jobs:
   # others) and already carries its own row in `.github/required-checks.json`
   # `.exclusions` — "S7 EXCLUDED BY DECISION: an AFTER-THE-FACT reporter, and
   # the one name in this ledger published by FIVE different jobs". Reusing the
-  # name verbatim is what lets this workflow gain a job WITHOUT touching
-  # required-checks.json, which this PR does not modify.
+  # name verbatim is what lets this workflow gain a job WITHOUT a new ledger row.
+  #
+  # It depends on the Decide job, so it reads the verdict, not the analysis.
   main-failure-issue:
     name: Report main-push failure to a human
     needs: [boundary-gate]
@@ -499,9 +621,10 @@ jobs:
             edge, or a NEW feature cycle is already on the default branch, and
             every PR branched from this tip inherits the regression.
 
-            "Boundary gate" is NOT a required context — it cannot block a merge —
-            so this red arrived without stopping anything. Read the `Run boundary
-            gate` step first: tooling/concept-map/ci-boundary.mjs names the
+            "Boundary gate" is a required context, so this red got past the PR
+            check: two PRs that were each green met on main, or a task row in
+            accepted-until-fixed.json closed after the PR ran. Read the `Run boundary gate` step of
+            the `Boundary analysis` job first: tooling/concept-map/ci-boundary.mjs names the
             offending identity and whether it is unlisted, or listed in
             tooling/concept-map/accepted-until-fixed.json against a bp task row
             that is already closed.

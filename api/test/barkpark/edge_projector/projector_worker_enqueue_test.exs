@@ -33,7 +33,7 @@ defmodule Barkpark.EdgeProjector.ProjectorWorkerEnqueueTest do
   # the per-test sandbox transaction and is rolled back with everything else, so
   # it never touches a shared database's committed rows and cannot race a
   # concurrent suite on the same box.
-  # See tooling/grip/ledger/clean-main-red-baseline-2026-09-10.md §4.
+  # See c318eed604:tooling/grip/ledger/clean-main-red-baseline-2026-09-10.md §4.
   setup do
     Barkpark.Repo.delete_all(Oban.Job)
     :ok

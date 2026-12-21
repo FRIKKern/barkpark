@@ -155,11 +155,13 @@ func TestWrapEctoResetErrPassthrough(t *testing.T) {
 	}
 }
 
-// TestLocalStepsResetCarriesMapErr: BOTH paths' destructive reset step carries
-// the object_in_use mapper (native mix and docker compose exec).
+// TestLocalStepsResetCarriesMapErr: the native destructive reset step carries
+// the object_in_use mapper. The docker path has no mix reset step: its reset
+// is `docker compose down -v`, behind the same ask-first gate
+// (local_drop_test.go, TestDockerExistingVolume*).
 func TestLocalStepsResetCarriesMapErr(t *testing.T) {
 	lc := localContext{root: "/tmp/x", apiDir: "/tmp/x/api"}
-	for _, docker := range []bool{false, true} {
+	for _, docker := range []bool{false} {
 		steps := localSteps(SetupPlan{Target: TargetLocal, Docker: docker}, lc, "", false, "")
 		found := false
 		for _, s := range steps {

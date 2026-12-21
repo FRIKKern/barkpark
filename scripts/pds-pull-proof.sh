@@ -104,7 +104,7 @@
 # — reproduced verbatim at blob 9a7618d40 (origin/main, 2026-09-11); line 111 is
 # that revision's `. "$SCRIPT_DIR/lib/bp-curl.sh"`, and the line NUMBER drifts
 # with every edit to this header while the failure does not. The claim is not
-# left to this comment: scripts/pds-pull-proof_test.sh relocates the shipped file
+# left to this comment: scripts/pds-pull-proof.test.sh relocates the shipped file
 # to a temp directory on every run and reds if it ever starts working there.
 #
 # A copy that clears THAT first source still dies at the unconditional preflight
@@ -2192,7 +2192,7 @@ step_2() {
 # is not JSON. So "" meant BOTH "an engine that predates the profile field" AND
 # "this file is not a bundle at all", and the legacy branch accepted the second.
 #
-# MEASURED on origin/main before this change (scripts/pds-pull-proof_test.sh
+# MEASURED on origin/main before this change (scripts/pds-pull-proof.test.sh
 # replays every shape): a 3096-byte HTML proxy error page, a 21-byte JSON error
 # body, a gzip that is not a tar, a 512-byte truncated tar, a valid tar with no
 # members, a tar carrying only manifest.json and no tables, and a tar whose

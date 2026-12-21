@@ -30,42 +30,33 @@ set -uo pipefail
 
 HERE=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 REAPER="$HERE/scratchpad-reaper.sh"
-fails=0
-checks=0
+. "$HERE/lib/harness.sh"
 
 cannot_measure() {
 	printf 'scratchpad-reaper.test: CANNOT READ — %s\n' "$1" >&2
 	exit 2
 }
 
-ok() {
-	checks=$((checks + 1))
-	printf 'ok   %s\n' "$1"
-}
-
-bad() {
-	checks=$((checks + 1))
-	fails=$((fails + 1))
-	printf 'FAIL %s\n' "$1" >&2
-	if [ "$#" -ge 2 ]; then
-		printf '     ---- captured output ----\n' >&2
-		printf '%s\n' "$2" >&2
-		printf '     -------------------------\n' >&2
-	fi
+# bad_out <label> <captured>: a FAIL that also shows what was captured.
+bad_out() {
+	bad "$1"
+	printf '     ---- captured output ----\n' >&2
+	printf '%s\n' "$2" >&2
+	printf '     -------------------------\n' >&2
 }
 
 # has <label> <haystack> <needle>
 has() {
 	case "$2" in
 	*"$3"*) ok "$1" ;;
-	*) bad "$1 (expected to find: $3)" "$2" ;;
+	*) bad_out "$1 (expected to find: $3)" "$2" ;;
 	esac
 }
 
 # lacks <label> <haystack> <needle>
 lacks() {
 	case "$2" in
-	*"$3"*) bad "$1 (did NOT expect: $3)" "$2" ;;
+	*"$3"*) bad_out "$1 (did NOT expect: $3)" "$2" ;;
 	*) ok "$1" ;;
 	esac
 }
@@ -81,14 +72,13 @@ rc_is() {
 command -v git >/dev/null 2>&1 || cannot_measure "git is not on PATH; this harness builds git fixtures"
 [ -r "$REAPER" ] || cannot_measure "cannot read the subject: $REAPER"
 
-TMP=$(mktemp -d "${TMPDIR:-/tmp}/reaper-test.XXXXXX") || cannot_measure "mktemp -d failed"
+harness_tmpdir reaper-test || cannot_measure "mktemp -d failed"
 # RESOLVE the symlinks. On macOS $TMPDIR is /var/folders/... while /var is a
 # symlink to /private/var, and `git worktree list` prints the REAL path. Without
 # this the registration assertion compares two spellings of the same directory
 # and the whole worktree control silently measures nothing.
-TMP=$(cd -- "$TMP" && pwd -P) || cannot_measure "could not resolve the temp dir to a real path"
-cleanup() { rm -rf -- "$TMP"; }
-trap cleanup EXIT
+TMP_REAL=$(cd -- "$TMP" && pwd -P) || cannot_measure "could not resolve the temp dir to a real path"
+TMP=$TMP_REAL
 
 export GIT_CONFIG_GLOBAL=/dev/null
 export GIT_CONFIG_SYSTEM=/dev/null
@@ -319,7 +309,7 @@ verd_off=$(printf '%s\n' "$out_c" | grep -E 'WOULD-REAP|SKIP-' | sed "s/ — .*/
 if [ "$verd_on" = "$verd_off" ]; then
 	ok "the per-candidate verdicts are identical with and without the census"
 else
-	bad "the census flag CHANGED the verdicts" "with:
+	bad_out "the census flag CHANGED the verdicts" "with:
 $verd_on
 without:
 $verd_off"
@@ -337,10 +327,5 @@ out12=$("$REAPER" --dry-run --root "$TMP/a b" --repo "$REPO" 2>&1)
 rc_is "a root path containing whitespace is refused rather than silently split" "$?" 4
 has "and it says why" "$out12" "contains whitespace"
 
-printf '\n%d checks, %d failures\n' "$checks" "$fails"
-if [ "$fails" -ne 0 ]; then
-	printf 'scratchpad-reaper.test: FAILED\n' >&2
-	exit 1
-fi
-printf 'scratchpad-reaper.test: OK\n'
-exit 0
+echo
+harness_finish "scratchpad-reaper.test.sh"

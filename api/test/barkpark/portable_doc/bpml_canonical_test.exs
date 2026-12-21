@@ -11,7 +11,7 @@ defmodule Barkpark.PortableDoc.BpmlCanonicalTest do
 
   alias Barkpark.BpmlStoredDocuments
   alias Barkpark.PortableDoc.Bpml
-  alias Barkpark.PortableDoc.Bpml.{Canonical, ListItems, WriteWall}
+  alias Barkpark.PortableDoc.Bpml.{Canonical, ListItems, Printer, WriteWall}
   alias Barkpark.PortableDoc.Bpml.Canonical.AliasKey
   alias Barkpark.PortableDoc.Render
 
@@ -44,45 +44,53 @@ defmodule Barkpark.PortableDoc.BpmlCanonicalTest do
     assert Enum.map(listed, fn [_, name] -> String.to_atom(name) end) == Canonical.rules()
   end
 
-  # ── rule 6: the copied list and the printer's own reads ──────────────────────
+  # ── rule 6: one table, read by the printer and by the normal form ────────────
 
-  # Every `alias_get(x, [...])`, `plain_alias(x, [...])` and `plain_body(x, [...])`
-  # key list in printer.ex with more than one key.
-  defp printer_reads(source \\ File.read!(@printer)) do
-    ~r/(?:alias_get|plain_alias|plain_body)\(\s*\w+,\s*(\[[^\]]*\])\s*\)/s
-    |> Regex.scan(source, capture: :all_but_first)
-    |> Enum.map(fn [list] -> Regex.scan(~r/"([^"]+)"/, list, capture: :all_but_first) end)
-    |> Enum.map(&List.flatten/1)
-    |> Enum.filter(&(length(&1) > 1))
-    |> Enum.uniq()
+  # A key list written at one of printer.ex's reads, a call split over lines too.
+  defp literal_reads(source \\ File.read!(@printer)) do
+    ~r/(?:alias_get|plain_alias|plain_body|aliased|plain_aliased)\(\s*\w+,\s*\[[^\]]*"[^\]]*\]/s
+    |> Regex.scan(source)
+    |> List.flatten()
   end
 
-  defp ends_with?(order, tail), do: Enum.take(order, -length(tail)) == tail
+  # Each `{block type, key}` printer.ex names where it reads the table.
+  defp table_reads(source \\ File.read!(@printer)) do
+    ~r/(?:aliased|plain_aliased|plain_body|alias_keys)\(\s*(?:\w+,\s*)?"([^"]+)",\s*"([^"]+)"\s*\)/s
+    |> Regex.scan(source, capture: :all_but_first)
+    |> Enum.map(&List.to_tuple/1)
+  end
 
-  test "the scan reads a call split over lines" do
+  test "the scans find a key list and a table read, each split over lines" do
     source = """
     alias_get(
       b,
       ["one", "two"]
     )
+    aliased(
+      b,
+      "code",
+      "value"
+    )
     """
 
-    assert printer_reads(source) == [["one", "two"]]
+    assert [_] = literal_reads(source)
+    assert table_reads(source) == [{"code", "value"}]
   end
 
-  test "every alias the printer reads is in the copied list, and every copied read is one the printer makes" do
-    reads = Enum.map(AliasKey.reads(), &elem(&1, 3))
-    assert printer_reads() != []
+  test "printer.ex reads every alias from Printer.aliases/0, and the normal form has no copy" do
+    assert literal_reads() == [],
+           "printer.ex writes a key list at a read; put it in Printer.aliases/0"
 
-    for tail <- printer_reads() do
-      assert Enum.any?(reads, &ends_with?(&1, tail)),
-             "printer.ex reads #{inspect(tail)}; Canonical.AliasKey.reads/0 lacks it"
+    rows = MapSet.new(Printer.aliases(), fn {type, _scope, key, _keys, _shape} -> {type, key} end)
+    named = table_reads()
+    assert length(named) >= 20
+
+    for pair <- named do
+      assert pair in rows, "printer.ex reads #{inspect(pair)}; Printer.aliases/0 lacks it"
     end
 
-    for order <- reads do
-      assert Enum.any?(printer_reads(), &ends_with?(order, &1)),
-             "Canonical.AliasKey reads #{inspect(order)}, which printer.ex does not"
-    end
+    assert {:module, AliasKey} = Code.ensure_loaded(AliasKey)
+    refute function_exported?(AliasKey, :reads, 0)
   end
 
   # One case per aliased key: a golden block with its body moved from the key
@@ -101,7 +109,7 @@ defmodule Barkpark.PortableDoc.BpmlCanonicalTest do
     "paragraph" => @plain_para
   }
 
-  for {type, scope, key, order, _shape} <- AliasKey.reads(), ak <- order, ak != key do
+  for {type, scope, key, order, _shape} <- Printer.aliases(), ak <- order, ak != key do
     test "#{type}: a body under #{inspect(ak)} moves whole to #{inspect(key)}" do
       type = unquote(type)
 
@@ -132,7 +140,7 @@ defmodule Barkpark.PortableDoc.BpmlCanonicalTest do
 
   # A plain-text body flattens to its string only when each run is exactly
   # type and value (marks empty); a run holding any other key keeps its shape.
-  for {type, scope, _key, order, :plain} <- AliasKey.reads(), ak <- order do
+  for {type, scope, _key, order, :plain} <- Printer.aliases(), ak <- order do
     test "#{type}: a run holding a key besides type, value and marks under #{inspect(ak)} is not flattened" do
       scope = unquote(Macro.escape(scope))
       plain = put_body(unquote(type), scope, unquote(ak), [t("words")])

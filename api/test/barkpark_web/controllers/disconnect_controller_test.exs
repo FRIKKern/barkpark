@@ -13,7 +13,7 @@ defmodule BarkparkWeb.DisconnectControllerTest do
   @token "barkpark-test-disconnect-http"
 
   setup do
-    {:ok, _} = Auth.create_token(@token, "rw", @ds, ["read", "write"])
+    {:ok, _} = Auth.create_token(@token, "publisher", @ds, ["read", "write", "publish"])
 
     for {name, fields} <- [
           {"category", [%{"name" => "title", "type" => "string"}]},

@@ -2,9 +2,11 @@
 """Assert the D59 stable-frame contract on the RAW SSE bytes of a real drive.
 
 Input is `events.log` exactly as `drive.sh` wrote it — the unparsed byte log of
-one long-lived `GET /v1/chat/sessions/:id/events` connection. Nothing here reads
-the server, the transcript, or any implementation: if the assertions below pass,
-they passed on bytes that a production Barkpark actually put on a socket.
+one long-lived `GET /v1/chat/sessions/:id/events` connection. `drive.sh` was
+removed in #36780; read it with `git show f36c78080:tooling/chat-drive/drive.sh`.
+Nothing here reads the server, the transcript, or any implementation: if the
+assertions below pass, they passed on bytes that a production Barkpark actually
+put on a socket.
 
 The contract (mobile charter D59/D61, emitted by
 `Barkpark.StudioChat.StreamSegments` and serialized by

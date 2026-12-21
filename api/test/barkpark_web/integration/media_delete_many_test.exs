@@ -6,6 +6,9 @@ defmodule BarkparkWeb.Integration.MediaDeleteManyTest do
   """
   use BarkparkWeb.ConnCase, async: false
 
+  # Plugins-off: the media plugin's upload hook creates the mediaAsset companion document the refs point at
+  @moduletag :requires_plugins
+
   import Barkpark.TenancyFixtures
 
   alias Barkpark.{Auth, Content, Media}
@@ -15,7 +18,7 @@ defmodule BarkparkWeb.Integration.MediaDeleteManyTest do
   @ds "media-delete-many"
   @png_b64 "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNgAAIAAAUAAeImBZsAAAAASUVORK5CYII="
 
-  setup %{conn: conn} do
+  setup %{conn: conn} = context do
     ws = create_workspace!("media-many-#{System.unique_integer([:positive])}")
     proj = create_project!(ws, "default")
     scope = [workspace_id: ws.id, project_id: proj.id]
@@ -35,7 +38,11 @@ defmodule BarkparkWeb.Integration.MediaDeleteManyTest do
       )
 
     raw = "media-many-#{System.unique_integer([:positive])}"
-    {:ok, _} = Auth.create_token(raw, "writer", @ds, ["read", "write"], ws.id)
+
+    permissions =
+      if context[:force_delete], do: ["read", "write", "publish"], else: ["read", "write"]
+
+    {:ok, _} = Auth.create_token(raw, "writer", @ds, permissions, ws.id)
 
     conn =
       conn
@@ -92,6 +99,7 @@ defmodule BarkparkWeb.Integration.MediaDeleteManyTest do
              json_response(delete_many(conn, ws, proj, %{"ids" => "#{a},#{b},#{missing}"}), 200)
   end
 
+  @tag :force_delete
   test "a referenced file is refused 409, the others still go, and force deletes it",
        %{conn: conn, ws: ws, proj: proj, scope: scope} do
     {used, used_ref} = upload!(conn, ws, proj)
@@ -235,6 +243,7 @@ defmodule BarkparkWeb.Integration.MediaDeleteManyTest do
     assert {0, []} = shape.(many[unused])
   end
 
+  @tag :force_delete
   test "a forced batch is witnessed from one census and deletes referenced files",
        %{conn: conn, ws: ws, proj: proj, scope: scope} do
     {used, used_ref} = upload!(conn, ws, proj)

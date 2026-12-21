@@ -303,14 +303,9 @@ defmodule Barkpark.EdgeProjector.Lifecycle do
   reach `defer_upsert/3` at all).
   """
   @spec flush_deferred_upserts() :: :ok
-  def flush_deferred_upserts do
-    queue = Process.delete(@deferred_edge_upserts_key) || []
-
-    queue
-    |> Enum.reverse()
-    |> Enum.each(&flush_one_deferred_upsert/1)
-
-    :ok
+  @spec flush_deferred_upserts([{map(), String.t(), String.t()}]) :: :ok
+  def flush_deferred_upserts(queue \\ take_deferred_upserts()) do
+    Enum.each(queue, &flush_one_deferred_upsert/1)
   end
 
   @doc """

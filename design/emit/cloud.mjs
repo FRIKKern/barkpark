@@ -1,5 +1,4 @@
 // design/emit/cloud.mjs — the Cloud SPA surface (app.css) and the styleguide swatch grid.
-// Part of design/emit.mjs, the W1.2 emitter, moved here with no change in behaviour.
 // design/emit.mjs imports this module and re-exports its public names.
 
 import { loadThemes, THEME_BANNER, themeBlocks, tokens } from "./source.mjs";
@@ -10,26 +9,25 @@ import { alpha, hslToHex, INST_ORDER, INST_ROLE_CSS, MOTION_STEPS, motionVarLine
 // a check-against-committed surface (the generated block is additive and the
 // hand-authored :root that follows keeps the live values).
 //
-// PLUS the cloud-console families (charter azure-hetzner Decision 7): the
+// PLUS the cloud-console families: the
 // provider IDENTITY tints as --provider-<kind> custom properties (per-theme
 // hex), and the instance-lifecycle glyph-tone classes .bp-inst--<state> whose
 // colour is READ THROUGH the state's status role (var(--ok/--warn/--danger/
-// --info/--muted-text)) — identity never a state voice. Additive: no consumer
-// is rewired this slice (statusPill/bucketOf + CLI table renderers land later).
+// --info/--muted-text)) — identity never a state voice, so a provider's brand
+// colour can never be read as healthy or failing.
 function providerVars(theme, indent) {
   const p = tokens.color.provider;
   return PROVIDERS.map((k) => indent + `--provider-${k}: ${p[k][theme]};`).join("\n");
 }
 
-// ── cloudChrome shell vocabulary (GUI-remake GR2) ────────────────────────────
+// ── cloudChrome shell vocabulary ─────────────────────────────────────────────
 // The designer v4 shell's chrome roles, emitted --cc-<role> into the cloud SPA's
 // bare :root / [data-theme=dark] ONLY (identity-INVARIANT passthrough — the v4
 // applyTheme() only ever moves the 5 accent vars). check.mjs Part G D25 bans
 // --cc-* from every [data-bp-theme] identity block, so this NEVER runs there.
-// GR29 dead-var retirement (gr-p3-hygiene-guard): 11 zero-consumer roles removed
-// at the SOURCE — azure, backdrop, blue-hover, cloudflare, fg5, github, hetzner,
-// on-red, spark-dim, toast, toast-fg (all R2-dead, 0 var() consumers). Regenerate
-// the app.css block with `node design/emit.mjs --write` — never hand-edit it.
+// A role with no var() consumer is removed here, at the SOURCE, not left in the
+// block. Regenerate the app.css block with `node design/emit.mjs --write` —
+// never hand-edit it.
 export const CC_ROLES = [
   "bg", "bg-side", "card", "card2", "modal",
   "fg", "fg2", "fg3", "fg4", "line-rgb",
@@ -40,16 +38,26 @@ function cloudChromeVars(theme, indent) {
   return CC_ROLES.map((r) => indent + `--cc-${r}: ${cc[r][theme]};`).join("\n");
 }
 
-// ── GR7 legacy alias bridge ──────────────────────────────────────────────────
+// ── legacy alias bridge ──────────────────────────────────────────────────────
 // One generated move retints the 123KB hand CSS: the ~consumed legacy shell vars
-// map role-for-role onto the designer ladder (GR6 rulings). Identity-INVARIANT,
+// map role-for-role onto the designer ladder. Identity-INVARIANT,
 // so bare :root / [data-theme=dark] only. --dim→fg3 (NEVER fg4: fg4-as-text fails
 // 4.5:1 at 3.96/3.41 — fg4 is a meta-only token duty-capped at 3:1). --border is
 // a line-rgb/alpha judgment. --primary-hover is RETIRED (0 consumers, proven dead)
-// — deliberately absent here. --accent is RETIRED too (GUI-remake GR7 endgame,
-// gr-p3-site-detail): its sole consumer (.previews .deploy-row.preview-row
-// border) now reads --cc-amber directly — the identical bytes the alias resolved
-// to — so the decorative-amber alias carries zero consumers and dies.
+// — deliberately absent here. --accent is RETIRED too: its sole consumer
+// (.previews .deploy-row.preview-row border) reads --cc-amber directly — the
+// identical bytes the alias resolved to — so the alias has no consumer left.
+// --meta-text is the dimmest TEXT tier (Find/⌘K, the nav eyebrows, the account
+// e-mail, the team role, the back row, the oauth "or"). Those seven sites read
+// --cc-fg4 directly and failed AA: light #76818f 3.96:1 on the sidebar, dark
+// #626c7c 3.56:1. fg4 itself stays the agency byte (design/agency-provenance.
+// test.mjs pins it); the text voice is fg4's own hue walked in HSL lightness
+// just far enough to clear 4.5:1 on every ground the seven sit on — bg, bg-side,
+// card, modal, the 5% line-rgb nav hover over bg-side and the 6% .team-item
+// hover over modal. Light #656f7c (4.55 worst), dark #808b9b (4.51 worst), both
+// on the .team-item hover. Both stay a step dimmer than --dim (fg3), so the
+// ladder keeps its four tiers.
+const META_TEXT = { light: "#656f7c", dark: "#808b9b" };
 function aliasBridge(theme, indent) {
   const borderAlpha = theme === "light" ? "0.12" : "0.14";
   const lines = [
@@ -58,22 +66,29 @@ function aliasBridge(theme, indent) {
     `--muted-surface: var(--cc-card2);`,
     `--text: var(--cc-fg);`,
     `--muted-text: var(--cc-fg2);`,
-    `--dim: var(--cc-fg3);`,
+    `--dim: var(--cc-fg3); --meta-text: ${META_TEXT[theme]};`,
     `--border: rgba(var(--cc-line-rgb), ${borderAlpha});`,
   ];
   return lines.map((l) => indent + l).join("\n");
 }
 
-// ── cloud status text-voices (GR6) ───────────────────────────────────────────
+// ── cloud status text-voices ─────────────────────────────────────────────────
 // warn/danger/info -hsl channels drive the -soft PILL tints (status-hue machinery
 // preserved); the TEXT voices ride the designer ramp: --danger→red-strong,
-// --info→blue. --warn keeps the status amber (dot/glyph); its -strong TEXT voice
-// is a SOLID tuned tone (GR6: light #7d5500 4.10→5.44; dark the light amber that
+// --info→blue. --warn is TEXT in twenty sites (the Overview attention chip, the
+// instance-card stat over its ceiling, the usage quotas, the group-state pills),
+// so it reads color.onTint.warn-text — the AA-walked amber made for exactly
+// "warn as text on its own tint" — not the status fill: the fill (35 92% 38%)
+// read 3.11:1 on the attention chip and 3.88:1 on a white card; warn-text light
+// (35 92% 29.5%) reads 4.74 and 5.91. Dark warn-text IS status.warn.dark, so
+// dark is unchanged. --warn-hsl still carries the status channels, so every
+// -soft tint is unchanged. Its -strong TEXT voice
+// is a SOLID tuned tone (light #7d5500 4.10→5.44; dark the light amber that
 // reads on the dark pill) — NOT the translucent status tint that failed every
 // ramp state at 1.35–2.07:1. Identity-INVARIANT: bare :root / [data-theme=dark].
 const WARN_STRONG_SOLID = { light: "#7d5500", dark: "#e8b45a" };
 // --danger is red TEXT on a red -soft tint: light = dark-on-light → the DARKER
-// red-strong (#b23636, GR6 tuned; designer base #bb4040 fails at 4.31); dark =
+// red-strong (#b23636, tuned; designer base #bb4040 fails at 4.31); dark =
 // light-on-dark → the LIGHTER plain red (#e57f7f) clears 4.5 where red-strong
 // #e56a6a lands at 4.48. Strong-per-direction, both the designer's danger red.
 const DANGER_TEXT = { light: "var(--cc-red-strong)", dark: "var(--cc-red)" };
@@ -82,7 +97,7 @@ function cloudStatusVars(theme, indent) {
   const a = alpha(softAlpha[theme]);
   const lines = [
     `--warn-hsl: ${st.warn[theme]}; --danger-hsl: ${st.danger[theme]}; --info-hsl: ${st.info[theme]};`,
-    `--warn: hsl(var(--warn-hsl)); --danger: ${DANGER_TEXT[theme]}; --info: var(--cc-blue);`,
+    `--warn: hsl(${tokens.color.onTint["warn-text"][theme]}); --danger: ${DANGER_TEXT[theme]}; --info: var(--cc-blue);`,
     `--warn-soft: hsl(var(--warn-hsl) / ${a}); --danger-soft: hsl(var(--danger-hsl) / ${a}); --info-soft: hsl(var(--info-hsl) / ${a});`,
     `--warn-strong: ${WARN_STRONG_SOLID[theme]};`,
   ];
@@ -93,12 +108,11 @@ function cloudStatusVars(theme, indent) {
 // The per-identity tuple: --primary + its -hsl machinery, the brand ring and the
 // ring's soft tint. Emitted in the bare :root (evergreen fallback) AND inside
 // each [data-bp-theme] block — the ONLY per-identity vars.
-// GR6's "green IS the accent" line has been REVERSED here: the --ok family used
-// to live in this function and therefore repainted every success/health surface
-// with the brand hue. It now lives in cloudOkVars() below, called only from the
-// identity-INVARIANT :root/[data-theme="dark"] pair. See that function's header
-// for the measurement (24 screens, 2760 shots) that overturned the ruling.
-// Carries NO --cc-* and NO shell roles (D25 / GR2). primary/primary-fg/ring are
+// The --ok family does NOT live here: emitted per identity, it would repaint
+// every success/health surface with the brand hue. It lives in cloudOkVars()
+// below, called only from the identity-INVARIANT :root/[data-theme="dark"] pair;
+// that function's header gives the reason.
+// Carries NO --cc-* and NO shell roles (D25). primary/primary-fg/ring are
 // HSL channel strings in tokens.
 function cloudAccentVars(theme, indent, t = tokens) {
   const a = alpha(softAlpha[theme]);
@@ -108,41 +122,40 @@ function cloudAccentVars(theme, indent, t = tokens) {
     `--primary-fg: hsl(${t.color["primary-fg"][theme]});`,
     `--ring: hsl(${t.color.ring[theme]});`,
     `--primary-hsl: ${p};`,
-    // --primary-soft UN-RETIRED (cch DEFECT-A). GR22 retired it because its sole
-    // consumer, the .size-opt selected tint, could read --ok-soft for the
-    // identical channel/alpha while --ok TRACKED accent.primary (GR6). Breaking
-    // that binding below breaks GR22's premise with it: --ok-soft is now a green
-    // wash, and a SELECTED size is a brand state, not a success state, so it
-    // would have rendered a green fill inside an ember border. The token comes
-    // back with the consumer it always had. The Studio surface's primaryVars copy
-    // is untouched (root.html.heex still consumes it).
-    // --ring-hsl/--ring-soft PROMOTED (gr-p5r7-ring-soft-accent-invariant): the
-    // focus ring's soft tint was hand-stamped TWICE outside the generated region
-    // (evergreen green in both modes), so :focus-visible stayed green under
-    // ember/fjord/charple/iris. It now rides the identity's OWN ring channel —
-    // the same channel --ring already reads — through the shared softAlpha
-    // convention, exactly as the login surface derives it in authRows().
+    // --primary-soft is the .size-opt selected tint. It must not borrow
+    // --ok-soft: that is a green wash, and a SELECTED size is a brand state,
+    // not a success state, so it would render a green fill inside an ember
+    // border. The Studio surface keeps its own primaryVars copy
+    // (root.html.heex consumes it).
+    // --ring-hsl/--ring-soft ride the identity's OWN ring channel — the same
+    // channel --ring reads — through the shared softAlpha convention, exactly
+    // as the login surface derives it in authRows(). A hand-stamped tint would
+    // keep :focus-visible evergreen under every other identity.
     `--ring-hsl: ${t.color.ring[theme]};`,
     `--ring-soft: hsl(var(--ring-hsl) / ${a});`,
-    `--primary-soft: hsl(var(--primary-hsl) / ${a});`,
+    // --primary-text is the brand as TEXT on its own tint (the sidebar plan
+    // chip .ws-plan: primary on a 12% primary wash over bg-side). --primary
+    // read 4.24:1 there in evergreen light and 4.42:1 in ember light (3.86 /
+    // 4.03 on the hovered switcher). It reads color.onTint.primary-text, the
+    // per-theme AA-walked brand text voice Studio already emits; fills,
+    // buttons and links stay --primary. It shares --primary-soft's line, as the
+    // --meta-text tier shares --dim's: app.css is over the file-size ratchet's
+    // 2,000 lines and may not grow (scripts/file-size-ratchet.py).
+    `--primary-soft: hsl(var(--primary-hsl) / ${a}); --primary-text: hsl(${t.color.onTint["primary-text"][theme]});`,
   ];
   return lines.map((l) => indent + l).join("\n");
 }
 
-// ── the SUCCESS voice, identity-INVARIANT (cch DEFECT-A) ─────────────────────
-// OVERTURNS GR6's "green = the accent primary (no standalone green)" and GR90's
-// "--ok-hsl is NOT touched (it must keep tracking the brand)" FOR THE CLOUD SPA.
-// THE MEASUREMENT that overturns them: gr-backlog-accent-matrix-rereview
-// (console-w10, 2026-09-20, 2760 shots, 138 scenarios reviewed by eye at five
-// accents) found 24 screens where a HEALTHY state and a FAILED state read as one
-// warm hue at ember — because `--ok-hsl: ${p}` above made every success badge,
-// tick, meter, deploy rail and summary chip wear accent.primary, while --danger
-// stayed the designer red. "Good" and "bad" are the one pair a console may never
-// collapse, and a brand that repaints health is a brand that can erase the
-// distinction by changing its own hue.
-// THE VALUE IS NOT NEW: design/tokens.json has carried color.status.ok
-// ("142 72% 26%" / "142 52% 52%") since the token file existed — GR6 shadowed it
-// rather than deleting it. This restores the token file's own answer.
+// ── the SUCCESS voice, identity-INVARIANT ────────────────────────────────────
+// Success is green in every identity; it does NOT track the brand accent. When
+// --ok followed accent.primary, a review of 2760 screenshots at five accents
+// found 24 screens where a HEALTHY state and a FAILED state read as one warm
+// hue at ember: every success badge, tick, meter, deploy rail and summary chip
+// wore the accent while --danger stayed the designer red. "Good" and "bad" are
+// the one pair a console may never collapse, and a brand that repaints health
+// can erase the distinction by changing its own hue.
+// The value is design/tokens.json's own color.status.ok
+// ("142 72% 26%" / "142 52% 52%").
 // EMITTED HERE, NOT IN cloudStatusVars, so the four declarations keep their
 // source position in app.css (after the accent 5-tuple) and the diff is the four
 // values only. It is called ONLY from the bare :root / [data-theme="dark"] pair,
@@ -178,7 +191,7 @@ function instClasses() {
 // compound — equal-idiom to the bare :root/[data-theme=dark] pair, one step more
 // specific so the theme wins). Provider tints + .bp-inst-- glyph tones are
 // theme-INVARIANT passthrough (Part D counts them positionally) — NOT here (D25).
-// Identity block: ONLY the per-identity accent 5-tuple (GR2 — the shell
+// Identity block: ONLY the per-identity accent 5-tuple (the shell
 // vocabulary + status pill machinery are identity-INVARIANT, declared once in the
 // bare :root above). Light and dark scopes carry the SAME var set (Part G D26
 // tone-pair nesting). No --cc-* / no shell roles reach here (D25).
@@ -279,7 +292,7 @@ function cloudBlock(themes = loadThemes()) {
 // each pane into a light and a dark scope, so the chip resolves per theme — while
 // the value line is the CANONICAL tokens.json truth (light · dark). The 11 slots
 // mirror the agency's own list: the cloudChrome passthrough family (identity-
-// invariant, so one light+dark pair each — GR2) plus the accent slot --primary
+// invariant, so one light+dark pair each) plus the accent slot --primary
 // (per-identity; the evergreen value is shown, labelled). An HTML-comment marker
 // (kind "html") is the splice target, mirroring the CSS surfaces' BEGIN/END block.
 const SWATCH_TOKENS = [

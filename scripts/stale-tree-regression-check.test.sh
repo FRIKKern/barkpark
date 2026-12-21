@@ -56,24 +56,9 @@ set -uo pipefail
 HERE="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 SCRIPT="${STALE_TREE_SCRIPT:-$HERE/stale-tree-regression-check.sh}"
 
-PASS=0
-FAIL=0
-TMP="$(mktemp -d "${TMPDIR:-/tmp}/stale-tree-test.XXXXXX")"
-cleanup() { rm -rf "$TMP"; }
-trap cleanup EXIT
-
-ok() {
-  PASS=$((PASS + 1))
-  echo "  ok   $*"
-}
-bad() {
-  FAIL=$((FAIL + 1))
-  echo "  FAIL $*" >&2
-}
-section() {
-  echo
-  echo "-- $* --"
-}
+. "$(dirname "${BASH_SOURCE[0]}")/lib/harness.sh"
+harness_tmpdir stale-tree-test
+HARNESS_RULE=--
 
 # D37: never read the exit status of `producer | grep -q`. Here-strings only.
 has() { grep -qF -- "$2" <<<"$1"; }
@@ -257,5 +242,4 @@ has "$OUT" "CANNOT READ" && ok "names the missing merge-base" || bad "no CANNOT 
 # ── verdict ──────────────────────────────────────────────────────────────────
 
 echo
-echo "stale-tree-regression-check: $PASS passed, $FAIL failed"
-[ "$FAIL" -eq 0 ] || exit 1
+harness_finish "stale-tree-regression-check"

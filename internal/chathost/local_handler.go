@@ -20,6 +20,8 @@ import (
 
 type LocalHandler struct {
 	ApprovedRoots []string
+	// Pulse supplies the enrolled host's cached line. Nil keeps sharing off.
+	Pulse func(session, request string) string
 	// Images fetches the images a send_turn references (turn_images.go). Nil
 	// means the host cannot fetch: a turn that carries images is refused.
 	Images ImageFetcher
@@ -148,7 +150,11 @@ func (h *LocalHandler) Handle(ctx context.Context, remote RemoteCommand, emit fu
 				return err
 			}
 		}
-		return h.runClaude(ctx, resolved, content, files, images, remote, emit)
+		var pulse string
+		if h.Pulse != nil {
+			pulse = h.Pulse(sessionID, content)
+		}
+		return h.runClaude(ctx, resolved, content, pulse, files, images, remote, emit)
 	default:
 		return fmt.Errorf("unsupported provider %q", provider)
 	}
@@ -200,7 +206,7 @@ func (h *LocalHandler) handleControl(ctx context.Context, sessionID, operation s
 	return emit(map[string]any{"kind": "control_completed", "operation": operation})
 }
 
-func (h *LocalHandler) runClaude(ctx context.Context, cwd, content string, files []TurnFile, images []Attachment, remote RemoteCommand, emit func(map[string]any) error) error {
+func (h *LocalHandler) runClaude(ctx context.Context, cwd, content, pulse string, files []TurnFile, images []Attachment, remote RemoteCommand, emit func(map[string]any) error) error {
 	providerSessionID, _ := remote.Command["provider_session_id"].(string)
 	sessionID, _ := remote.Command["session_id"].(string)
 	payload, _ := remote.Command["payload"].(map[string]any)
@@ -241,6 +247,10 @@ func (h *LocalHandler) runClaude(ctx context.Context, cwd, content string, files
 		args = append(args, "--mcp-config", mcpPath, "--strict-mcp-config")
 	}
 
+	// Invocation-only context must stay out of resumed user frames and labels.
+	if pulse != "" {
+		args = append(args, "--append-system-prompt", pulse)
+	}
 	cmd := exec.CommandContext(ctx, "claude", args...)
 	cmd.Dir = cwd
 	cmd.Env = providerEnv(payload)

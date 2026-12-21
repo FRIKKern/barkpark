@@ -472,7 +472,13 @@ defmodule BarkparkWeb.BulldocsLiveTest do
           owner_ctx
         )
 
-      {:ok, _} = Content.publish_document(@ub_hidden, "hidden_value_user", dataset, owner_ctx)
+      {:ok, _} =
+        BarkparkWeb.PublishReviewTestHelpers.publish_document(
+          @ub_hidden,
+          "hidden_value_user",
+          dataset,
+          owner_ctx
+        )
 
       Content.add_edges(
         [
@@ -1169,6 +1175,11 @@ defmodule BarkparkWeb.BulldocsLiveTest do
       assert build.goal_id == @action_goal
       assert build.branch == "main"
       assert build.payload_html =~ "Action 'build' requested from /papers/#{@action_slug}"
+
+      # It carries the paper's own dataset (task-36581225afea4b2a).
+      paper = Barkpark.Content.Papers.get_public_paper(@action_slug)
+      assert is_binary(paper.dataset_id)
+      assert build.dataset_id == paper.dataset_id
     end
 
     test "a paper WITHOUT a source_doc renders NO action bar", %{conn: conn} do
@@ -1253,6 +1264,8 @@ defmodule BarkparkWeb.BulldocsLiveTest do
       assert req.goal_id == @simplify_goal
       assert req.paper_slug == @simplify_slug
       assert req.payload_html =~ "simplified-1"
+      assert req.dataset_id == Barkpark.Content.Papers.get_public_paper(@simplify_slug).dataset_id
+      assert is_binary(req.dataset_id)
 
       # The UI acknowledges + now offers Accept/Reject.
       assert rendered =~ "Simplify requested — simplified-1"

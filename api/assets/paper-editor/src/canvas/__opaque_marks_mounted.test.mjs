@@ -46,10 +46,26 @@ const P2 = {
   type: "paragraph",
   content: [{ type: "text", value: "Read " }, MARKED, { type: "text", value: " today." }],
 };
+// Marks equal in type and data are written once; marks that differ in data are
+// kept as stored (task-c3d588ea18efa821). One edited word per paragraph.
+const LINK_A = { type: "link", attrs: { href: "https://a.example/" } };
+const TWICE = {
+  p3: [{ type: "strong" }, { type: "strong" }],
+  p4: [{ type: "strong", attrs: { by: "ocr" } }, { type: "strong", attrs: { by: "hand" } }],
+  p5: [{ type: "annotation", attrs: { id: "a1" } }, LINK_A, LINK_A],
+  p6: [{ type: "annotation", attrs: { id: "a1" } }, { type: "annotation", attrs: { id: "a2" } }],
+};
 const BLOCKS = [
   { id: "p1", type: "paragraph", content: [{ type: "text", value: "Intro" }] },
   P2,
+  ...Object.entries(TWICE).map(([id, marks]) => ({
+    id, type: "paragraph", content: [{ type: "text", value: "Go " }, { type: "text", value: "Ibsen", marks }, { type: "text", value: " now." }],
+  })),
 ];
+// Every node of `type` in an inline tree, wrappers included.
+const nodesOf = (inline, type) => (inline || []).flatMap((n) =>
+  [...(n.type === type ? [n] : []), ...nodesOf(n.children, type)]);
+const plain = (inline) => (inline || []).map((n) => n.value || plain(n.children)).join("");
 let ran = 0;
 let failures = 0;
 function check(name, fn) { ran += 1; try { fn(); console.log(`PASS  ${name}`); } catch (e) { failures += 1; console.log(`FAIL  ${name}`); console.log(`      ${e.message.split("\n")[0]}`); } }
@@ -104,6 +120,43 @@ try {
     for (const n of marked) assert.deepEqual(n.marks, MARKED.marks, JSON.stringify(content));
   });
 
+  // Type inside each word whose leaf names a mark twice.
+  const written = {};
+  for (const id of Object.keys(TWICE)) {
+    ops.length = 0;
+    editor.chain().setTextSelection(canvas._topLevelPos(id) + 1 + "Go Ib".length).insertContent("x").run();
+    canvas.flushPendingChanges();
+    await tick(50);
+    const patch = ops.find((op) => op.id === id);
+    written[id] = (patch && patch.patch && patch.patch.content) || [];
+  }
+  const word = (id) => written[id].filter((n) => plain([n]) !== "Go " && plain([n]) !== " now.");
+
+  check("canvas: [strong, strong] on an edited word is written as one strong node", () => {
+    const strong = nodesOf(written.p3, "strong");
+    assert.equal(strong.length, 1, JSON.stringify(written.p3));
+    assert.equal(plain(strong[0].children), "Ibxsen", JSON.stringify(written.p3));
+  });
+
+  check("canvas: two strong marks with different data come back as one strong node", () => {
+    const strong = nodesOf(written.p4, "strong");
+    assert.equal(strong.length, 1, JSON.stringify(written.p4));
+    assert.equal(plain(strong[0].children), "Ibxsen", JSON.stringify(written.p4));
+  });
+
+  check("canvas: [annotation, link a, link a] on an edited word is written with one link a", () => {
+    assert.deepEqual(nodesOf(written.p5, "link"), [], JSON.stringify(written.p5));
+    const marked = word("p5");
+    assert.equal(plain(marked), "Ibxsen", JSON.stringify(written.p5));
+    for (const n of marked) assert.deepEqual(n.marks, [TWICE.p5[0], LINK_A], JSON.stringify(written.p5));
+  });
+
+  check("canvas: two annotations with different data are both written back, as stored", () => {
+    const marked = word("p6");
+    assert.equal(plain(marked), "Ibxsen", JSON.stringify(written.p6));
+    for (const n of marked) assert.deepEqual(n.marks, TWICE.p6, JSON.stringify(written.p6));
+  });
+
   const block = document.createElement("bp-paper-editor");
   block.block = JSON.parse(JSON.stringify(P2));
   let emitted = null;
@@ -130,7 +183,7 @@ try {
   failures += 1;
   console.log(`FAIL  setup threw: ${e.message}`);
 } finally {
-  if (ran !== 6) { failures += 1; console.log(`FAIL  ran ${ran} of 6 checks`); }
+  if (ran !== 10) { failures += 1; console.log(`FAIL  ran ${ran} of 10 checks`); }
   if (failures > 0) { console.log(`\n${failures} failing check(s)`); process.exit(1); }
   console.log("\nopaque marks mounted: all checks passed");
   process.exit(0);

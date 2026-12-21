@@ -59,3 +59,7 @@ Measured from GitHub-hosted runners (ubuntu26), 2 run(s), samples pooled: 2026-1
 ## Run it
 
 Actions, `groq-bench`, Run workflow, mode `measure` (inputs: warm and cold sample counts). The run's artifact holds the raw JSON (every sample), `source.json`, `status.json`, and that run's summary and charts. To add a run to this page: put its `raw-*.json` in `results/`, run the workflow in mode `summarize` (it pools every committed raw file), and commit its `summary.md`, `summary.json` and SVGs to `results/`; paste `summary.md` into the Results section above. Locally the same is `node tooling/groq-bench/summarize.mjs --out tooling/groq-bench/results tooling/groq-bench/results/raw-*.json`.
+
+## Conformance tools
+
+`conformance/` holds two dev-only scripts that no workflow runs. `build-conformance-fixture.mjs` rebuilds `api/test/fixtures/groq_test_suite/suite.ndjson.gz` from groq-js's release suite (see that folder's `NOTICE`). `compare.mjs` runs a query corpus through groq-js and a Barkpark GROQ endpoint and reports where they differ; usage is in its header.

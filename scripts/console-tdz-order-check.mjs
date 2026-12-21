@@ -121,18 +121,16 @@
 // THE ZONE ANCHOR'S POSITION — THE CAUSE, NOT THE CONSEQUENCE (cchi-w61)
 // -----------------------------------------------------------------------
 // Everything above measures the CONSEQUENCE: a test that already reads a late
-// binding across a suspension point. The scaffy generator
-// `ensure-console-hook-zones` plants a `console-tests` zone anchor
-// (`MARK:zone-console-tests`) at the harness TAIL, and
-// `add-console-helper` plants every new test group DIRECTLY BELOW that mark.
-// So the anchor's POSITION is the CAUSE: if it ever drifts above a depth-0
-// `await`, every group generated from then on is born above a suspension
-// point, and the first one that happens to read a late binding reds — which
-// may be waves later, in someone else's PR, for a reason that looks nothing
-// like the edit that caused it.
+// binding across a suspension point. The harness carries a `console-tests`
+// zone anchor (`ANCHOR:console-tests`) at its TAIL, and every new test group
+// is added DIRECTLY BELOW that marker. So the anchor's POSITION is the CAUSE:
+// if it ever drifts above a depth-0 `await`, every group added from then on
+// is born above a suspension point, and the first one that happens to read a
+// late binding reds — which may be waves later, in someone else's PR, for a
+// reason that looks nothing like the edit that caused it.
 //
 // That invariant used to live only as English, in the anchor comment itself
-// (__app.test.mjs, the block ending `MARK:zone-console-tests`). `zoneAnchor`
+// (__app.test.mjs, the block ending `ANCHOR:console-tests`). `zoneAnchor`
 // below makes it executable: when the measured file carries the mark, the
 // mark's line number must EXCEED the line of the LAST depth-0 `await`. It is
 // a SEPARATELY NAMED assertion (`ZONE ANCHOR ORDER`, not `TDZ ORDER`) because
@@ -664,13 +662,11 @@ function isModuleEvaluated(masked, idx) {
   return true;
 }
 
-// ── 4e. THE SCAFFY ZONE ANCHOR ──────────────────────────────────────────────
-// The token `add-console-helper` anchors on (see
-// `scaffy/commands/add-console-helper.scaffy` op 3: `INSERT AFTER FIRST` the
-// line carrying this mark). Keyed on the mark rather than a line number on
-// purpose: the harness is edited every wave and a line pin breaks on the first
-// insertion above it.
-export const ZONE_ANCHOR_MARK = "MARK:zone-console-tests";
+// ── 4e. THE CONSOLE-TESTS ZONE ANCHOR ───────────────────────────────────────
+// The marker new console test groups are added directly below. Keyed on the
+// marker rather than a line number on purpose: the harness is edited every
+// wave and a line pin breaks on the first insertion above it.
+export const ZONE_ANCHOR_MARK = "ANCHOR:console-tests";
 
 // Where does the anchor sit relative to the file's suspension points? Pure and
 // exported so `--selftest` can grade the arm that decides the exit code.
@@ -686,7 +682,7 @@ export const ZONE_ANCHOR_MARK = "MARK:zone-console-tests";
 //                  early, so position cannot hurt. Not a defect.
 //   below        — the invariant holds.
 //   above        — THE DEFECT this assertion exists for.
-//   ambiguous    — two or more mark lines. The generator's `INSERT AFTER FIRST`
+//   ambiguous    — two or more mark lines. An insert below "the" anchor
 //                  would pick one of them and a reader cannot tell which, so
 //                  "the anchor's position" has no single answer. Refusing to
 //                  certify is the only honest verdict; reported as a defect.
@@ -924,15 +920,15 @@ export function exitCodeFor(r, led = null) {
 function reportAnchor(file, r) {
   const a = r.anchor;
   if (!a || !a.present) {
-    console.log(`  zone anchor (${ZONE_ANCHOR_MARK}): absent — this file carries no scaffy console-tests zone`);
+    console.log(`  zone anchor (${ZONE_ANCHOR_MARK}): absent — this file carries no console-tests zone`);
     return;
   }
   if (a.reason === "ambiguous") {
     console.log(`  zone anchor (${ZONE_ANCHOR_MARK}): AMBIGUOUS — ${a.markLines.length} mark lines at ${a.markLines.join(", ")}`);
     console.error(
       `::error file=${file},line=${a.markLines[1]}::ZONE ANCHOR ORDER: ${file} carries ${a.markLines.length} ` +
-      `\`${ZONE_ANCHOR_MARK}\` lines (${a.markLines.join(", ")}). scaffy's add-console-helper op 3 plants every ` +
-      `new test group with INSERT AFTER FIRST on that mark, so with more than one the anchor's position has no ` +
+      `\`${ZONE_ANCHOR_MARK}\` lines (${a.markLines.join(", ")}). Every new test group is added directly ` +
+      `below that mark, so with more than one the anchor's position has no ` +
       `single answer and this guard will not certify one. Delete the duplicate zone comment, keeping the one ` +
       `below the file's last top-level \`await\` (line ${a.lastAwaitLine}).`
     );
@@ -943,15 +939,15 @@ function reportAnchor(file, r) {
     return;
   }
   console.log(
-    `  zone anchor (${ZONE_ANCHOR_MARK}): MARK line ${a.markLine} vs LAST depth-0 \`await\` line ` +
+    `  zone anchor (${ZONE_ANCHOR_MARK}): anchor line ${a.markLine} vs LAST depth-0 \`await\` line ` +
     `${a.lastAwaitLine} — ${a.reason === "below" ? "BELOW, invariant holds" : "ABOVE, INVARIANT BROKEN"}`
   );
   if (a.ok) return;
   console.error(
-    `::error file=${file},line=${a.markLine}::ZONE ANCHOR ORDER: the scaffy console-tests zone anchor ` +
+    `::error file=${file},line=${a.markLine}::ZONE ANCHOR ORDER: the console-tests zone anchor ` +
     `(\`${ZONE_ANCHOR_MARK}\`) is at line ${a.markLine}, ABOVE the file's LAST depth-0 \`await\` at line ` +
-    `${a.lastAwaitLine}. scaffy's add-console-helper plants every new test group DIRECTLY BELOW that mark, so ` +
-    `every group generated from now on is registered above a module suspension point and is drained while that ` +
+    `${a.lastAwaitLine}. Every new test group is added DIRECTLY BELOW that mark, so ` +
+    `every group added from now on is registered above a module suspension point and is drained while that ` +
     `await settles — before the module bindings below it initialise. This is the CAUSE, and it is reported ` +
     `whether or not any crossing exists yet: the crossing count above is about the tests that are here TODAY. ` +
     `Move the zone comment (whole, on its own lines) back below line ${a.lastAwaitLine}, or hoist the await above ` +
@@ -1255,7 +1251,7 @@ function selftest() {
   );
   check(
     "TWO mark lines are a REFUSAL to certify a position, not a coin flip",
-    zoneAnchor("x\n// MARK:zone-console-tests\ny\n// MARK:zone-console-tests\n", [1]).reason === "ambiguous"
+    zoneAnchor("x\n// ANCHOR:console-tests\ny\n// ANCHOR:console-tests\n", [1]).reason === "ambiguous"
   );
 
   // ── the VERDICT WIRING, graded on the whole program (task-362f02ac6403a169) ─

@@ -31,7 +31,11 @@ defmodule BarkparkWeb.Studio.SheetGrid.FormulaAcceptanceTest do
   """
   use BarkparkWeb.ConnCase, async: false
 
+  # Plugins-off: the Sheets session runtime (Sheets.register_late_workers/1).
+  @moduletag :requires_plugins
+
   import Phoenix.LiveViewTest
+  import BarkparkWeb.LiveSettle, only: [settle!: 1]
 
   alias Barkpark.Content
   alias Barkpark.Plugins.Sheets.Engine
@@ -67,7 +71,7 @@ defmodule BarkparkWeb.Studio.SheetGrid.FormulaAcceptanceTest do
 
   defp stop_all_sessions do
     for {_, pid, _, _} <-
-          DynamicSupervisor.which_children(Barkpark.Plugins.Sheets.SessionSupervisor),
+          Barkpark.SheetsSessionTestHelpers.session_children(),
         is_pid(pid) do
       try do
         GenServer.stop(pid, :normal, 5_000)
@@ -179,6 +183,7 @@ defmodule BarkparkWeb.Studio.SheetGrid.FormulaAcceptanceTest do
     # The wish keystroke: the completed formula + Enter (a down move).
     render_hook(target, "cell-click", %{"ref" => "B6", "shift" => false})
     render_hook(target, "edit-commit", %{"value" => "=SUM(B3:B5)", "move" => "down"})
+    settle!(view)
 
     # The grid shows a 6 in B6 (scoped to that td)…
     assert cell_v(view, "B6") == "6"
@@ -204,6 +209,7 @@ defmodule BarkparkWeb.Studio.SheetGrid.FormulaAcceptanceTest do
 
     render_hook(target, "cell-click", %{"ref" => "B6", "shift" => false})
     render_hook(target, "edit-commit", %{"value" => "=SUM(B3:B5)", "move" => "none"})
+    settle!(view)
 
     # Stored as `f` WITHOUT the leading "="; the bar prefill / data-raw
     # reconstructs the exact "=SUM(B3:B5)" that was pushed.
@@ -226,6 +232,7 @@ defmodule BarkparkWeb.Studio.SheetGrid.FormulaAcceptanceTest do
     # receives is never uppercased by any write path. A lowercase commit that
     # skips the client normalizer (an API/scripted push) stays lowercase.
     render_hook(target, "edit-commit", %{"value" => "=sum(b3:b5)", "move" => "none"})
+    settle!(view)
 
     # Byte-identical: stored `f` keeps the lowercase text, bar prefill mirrors it.
     assert %{"B6" => %{"f" => "sum(b3:b5)"}} = peek_cells("fa-verbatim-low")
@@ -248,6 +255,7 @@ defmodule BarkparkWeb.Studio.SheetGrid.FormulaAcceptanceTest do
 
     render_hook(target, "cell-click", %{"ref" => "B6", "shift" => false})
     render_hook(target, "edit-commit", %{"value" => "=sum(b3:b5)", "move" => "none"})
+    settle!(view)
 
     # The Engine upcases fn-names + refs at eval time only, so the lowercase
     # formula computes 6 — the raw text staying lowercase (asserted above) is a
@@ -268,6 +276,7 @@ defmodule BarkparkWeb.Studio.SheetGrid.FormulaAcceptanceTest do
 
     render_hook(target, "cell-click", %{"ref" => "B6", "shift" => false})
     render_hook(target, "bar-commit", %{"value" => "=SUM(B3:B5)"})
+    settle!(view)
 
     assert cell_v(view, "B6") == "6"
     assert %{"B6" => %{"f" => "SUM(B3:B5)", "v" => 6}} = peek_cells("fa-bar")

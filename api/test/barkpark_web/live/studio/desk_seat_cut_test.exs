@@ -13,6 +13,7 @@ defmodule BarkparkWeb.Studio.DeskSeatCutTest do
   alias Barkpark.Tenancy.Auth, as: TenancyAuth
   alias Barkpark.Tenancy.{Members, Role, RolePermission}
   alias BarkparkWeb.EditorPost
+  alias BarkparkWeb.Studio.Desk.PaneComponent
 
   @dataset "production"
   @secret "draft-private@example.invalid"
@@ -151,6 +152,168 @@ defmodule BarkparkWeb.Studio.DeskSeatCutTest do
     refute html =~ @secret
   end
 
+  test "a reader's list omits the private subtitle on open and refresh", c do
+    path = String.replace_suffix(c.at, ";#{c.id}", "")
+    list = ~s([data-pane-index="1"])
+    {:ok, admin, _} = live(c.conn, path)
+    render_async(admin, 5_000)
+    assert has_element?(admin, list <> " .dk-row-sub", @secret)
+
+    change_role(c, "reader")
+    {:ok, view, first} = live(c.conn, path)
+    refute first =~ @secret
+    render_async(view, 5_000)
+    assert has_element?(view, list <> " .dk-row-title", "Ada draft")
+    refute render(element(view, list)) =~ @secret
+
+    {:ok, _} =
+      Content.upsert_document(
+        c.type,
+        %{
+          "doc_id" => Content.draft_id(c.id),
+          "title" => "Ada updated",
+          "content" => %{"email" => @secret}
+        },
+        @dataset,
+        c.scope
+      )
+
+    assert Enum.any?(1..150, fn _ ->
+             has_element?(view, list <> " .dk-row-title", "Ada updated") or
+               (Process.sleep(20) && false)
+           end)
+
+    refute render(element(view, list)) =~ @secret
+  end
+
+  test "a reader's tree list hides the parent's private title, subtitle and fallback meta", c do
+    for {name, fields, preview} <- [
+          {c.type,
+           [
+             %{"name" => "email", "type" => "string", "private" => true},
+             %{"name" => "bio", "type" => "string", "private" => true},
+             %{"name" => "parent", "type" => "reference", "to" => [c.type]}
+           ], %{"title" => "email", "subtitle" => "email", "meta" => "bio"}},
+          {"deskStructure", [%{"name" => "items", "type" => "array"}], %{}}
+        ] do
+      {:ok, _} =
+        Content.upsert_schema(
+          %{
+            "name" => name,
+            "title" => name,
+            "visibility" => "public",
+            "fields" => fields,
+            "list_preview" => preview
+          },
+          @dataset,
+          c.scope
+        )
+    end
+
+    {:ok, doc} =
+      Content.upsert_document(
+        c.type,
+        %{
+          "doc_id" => Content.draft_id(c.id),
+          "title" => nil,
+          "content" => %{"email" => "Hiddenmailbox", "bio" => "Draft biography"}
+        },
+        @dataset,
+        c.scope
+      )
+
+    assert doc.title == "Hiddenmailbox"
+
+    tree = %{
+      "kind" => "tree",
+      "id" => "people",
+      "title" => "People",
+      "type" => c.type,
+      "parent" => "content.parent"
+    }
+
+    {:ok, _} =
+      Content.create_document(
+        "deskStructure",
+        %{"doc_id" => "deskStructure", "title" => "Desk", "content" => %{"items" => [tree]}},
+        @dataset,
+        c.scope
+      )
+
+    {:ok, _} = Content.publish_document("deskStructure", "deskStructure", @dataset, c.scope)
+    path = Path.dirname(c.at) <> "/people;#{c.id}"
+    level = ~s([data-pane-index="2"])
+    {:ok, admin, _} = live(c.conn, path)
+    render_async(admin, 5_000)
+    assert has_element?(admin, level <> " .dk-row-sub", "Hiddenmailbox")
+    assert has_element?(admin, level <> " .pane-header-title", "Hiddenmailbox")
+
+    change_role(c, "reader")
+    {:ok, view, _} = live(c.conn, path)
+    render_async(view, 5_000)
+    assert has_element?(view, level <> " a[data-desk-row]")
+    assert has_element?(view, level <> " .pane-header-title", "Untitled")
+    html = render(element(view, level))
+    refute html =~ "Draft biography"
+    refute html =~ "Hiddenmailbox"
+
+    # The open admin tab has also received the seat change.
+    render_async(admin, 5_000)
+    refute render(element(admin, level)) =~ "Hiddenmailbox"
+    refute page_title(admin) =~ "Hiddenmailbox"
+  end
+
+  test "a list search matches public text but not a reader's private title or subtitle", c do
+    {:ok, _} =
+      Content.upsert_schema(
+        %{
+          "name" => c.type,
+          "title" => "People",
+          "visibility" => "public",
+          "list_preview" => %{"subtitle" => "email"},
+          "fields" => [
+            %{"name" => "title", "type" => "string", "private" => true},
+            %{"name" => "email", "type" => "string", "private" => true},
+            %{"name" => "bio", "type" => "string"}
+          ]
+        },
+        @dataset,
+        c.scope
+      )
+
+    {:ok, _} =
+      Content.upsert_document(
+        c.type,
+        %{
+          "doc_id" => Content.draft_id(c.id),
+          "title" => "Hiddencodename",
+          "content" => %{"email" => "Hiddenmailbox", "bio" => "Publicbiography"}
+        },
+        @dataset,
+        c.scope
+      )
+
+    change_role(c, "reader")
+    {:ok, view, _} = live(c.conn, String.replace_suffix(c.at, ";#{c.id}", ""))
+    render_async(view, 5_000)
+    viewer = :sys.get_state(view.pid).socket.assigns.desk_viewer
+    assert viewer
+    scope = PaneComponent.with_viewer(c.scope, viewer)
+
+    search = fn q ->
+      pane = %{kind: :list, type: c.type, search: q}
+      PaneComponent.read(pane, nil, @dataset, scope, "People").entries
+    end
+
+    assert [row] = search.("Publicbiography")
+    refute inspect(row) =~ "Hiddencodename"
+    refute inspect(row) =~ "Hiddenmailbox"
+    assert search.("Hiddenmailbox") == []
+    assert search.("Hiddencodename") == []
+    assert search.("Hiddencod") == []
+    assert [^row] = search.("Publicbiography -Hiddencodename")
+  end
+
   test "a viewer can read the list, editor, JSON and clipboard without private content", c do
     change_role(c, "reader")
     {:ok, view, first} = live(c.conn, c.at)
@@ -170,6 +333,25 @@ defmodule BarkparkWeb.Studio.DeskSeatCutTest do
 
     render_hook(view, "desk-field-copy", %{"field" => "email"})
     assert_push_event(view, "desk:field-copied", %{field: "email", empty: _})
+  end
+
+  test "the Desk caps gate admits field writes for a member and refuses them for a reader", c do
+    view = open(c)
+
+    for {role, decision} <- [{"member", :cont}, {"reader", :halt}] do
+      change_role(c, role)
+      socket = :sys.get_state(view.pid).socket
+      refute BarkparkWeb.Studio.Caps.admin?(socket)
+      gate = Enum.find(socket.private.lifecycle.handle_event, &(&1.id == :studio_caps_gate))
+
+      for {event, params} <- [
+            {"desk-field-revert", %{"field" => "bio"}},
+            {"desk-field-paste", %{"field" => "bio", "clip" => "Changed"}}
+          ] do
+        assert {^decision, _} = gate.function.(event, params, socket)
+        assert BarkparkWeb.Studio.Caps.classify(event) == :write
+      end
+    end
   end
 
   test "a viewer cannot use the document and admin write events", c do
@@ -333,6 +515,8 @@ defmodule BarkparkWeb.Studio.DeskSeatCutTest do
     end
   end
 
+  # Plugins-off: the Sheets session runtime (Sheets.register_late_workers/1).
+  @tag :requires_plugins
   test "a mounted sheet cannot write through an unrelated grant after its seat is cut", c do
     change_role(c, "member")
 
@@ -368,6 +552,8 @@ defmodule BarkparkWeb.Studio.DeskSeatCutTest do
   end
 
   for event <- ["edit-commit", "bar-commit"] do
+    # Plugins-off: the Sheets session runtime (Sheets.register_late_workers/1).
+    @tag :requires_plugins
     test "a refused #{event} never announces a fresh private value", c do
       with_sheet(c, %{"private" => true}, fn sheet ->
         {:ok, view, _} = live(c.conn, sheet_path(c, sheet))
@@ -387,12 +573,25 @@ defmodule BarkparkWeb.Studio.DeskSeatCutTest do
     end
   end
 
+  # Plugins-off: the Sheets session runtime (Sheets.register_late_workers/1).
+  @tag :requires_plugins
   test "a non-admin sheet edit cannot change locked tabs", c do
+    assert_locked_tabs(c, &sheet_path(c, &1))
+  end
+
+  # Plugins-off: the Sheets session runtime (Sheets.register_late_workers/1).
+  @tag :requires_plugins
+  test "Classic Studio protects locked tabs for writers and allows admin edits", c do
+    studio = c.at |> String.split("/_desk/") |> hd()
+    assert_locked_tabs(c, fn sheet -> "#{studio}/sheet/#{sheet}" end)
+  end
+
+  defp assert_locked_tabs(c, path) do
     change_role(c, "member")
 
     with_sheet(c, %{"readOnly" => true}, fn sheet ->
       assert {:ok, %{applied: 1}} = sheet_op(c, sheet, "Initial")
-      {:ok, view, _} = live(c.conn, sheet_path(c, sheet))
+      {:ok, view, _} = live(c.conn, path.(sheet))
       assert render_async(view, 5_000) =~ "Initial"
       target = with_target(view, "#sheet-grid-#{sheet}")
 
@@ -401,6 +600,8 @@ defmodule BarkparkWeb.Studio.DeskSeatCutTest do
       render_hook(target, "edit-commit", %{"value" => "Locked change", "move" => "none"})
       assert :ok = SheetSession.flush(sheet, @dataset, c.scope)
       assert {:ok, ^before} = SheetSession.peek(sheet, @dataset, c.scope)
+      {:ok, unchanged} = Content.get_document(Content.draft_id(sheet), "sheet", @dataset, c.scope)
+      assert get_in(unchanged.content, ["tabs", Access.at(0), "cells", "A1", "v"]) == "Initial"
       refute_received {:sheets_op, %{changed: %{"A1" => %{"v" => "Locked change"}}}}
 
       change_role(c, "admin")
@@ -412,6 +613,8 @@ defmodule BarkparkWeb.Studio.DeskSeatCutTest do
     end)
   end
 
+  # Plugins-off: the Sheets session runtime (Sheets.register_late_workers/1).
+  @tag :requires_plugins
   test "a docs share receives Classic sheet deltas and still requires a seat on Desk", c do
     studio = c.at |> String.split("/_desk/") |> hd()
     Barkpark.SharingFixtures.plant_shares!("#{c.ws.slug}/default/#{@dataset}:docs:read")
@@ -436,6 +639,8 @@ defmodule BarkparkWeb.Studio.DeskSeatCutTest do
     end)
   end
 
+  # Plugins-off: the Sheets session runtime (Sheets.register_late_workers/1).
+  @tag :requires_plugins
   test "a viewer's sheet hides private tabs on mount, in live deltas and after a seat cut", c do
     with_sheet(c, %{"private" => true}, fn sheet ->
       assert {:ok, %{applied: 1}} = sheet_op(c, sheet, "Before viewer mounted")
@@ -475,6 +680,8 @@ defmodule BarkparkWeb.Studio.DeskSeatCutTest do
   end
 
   for seat_change <- [:demoted, :revoked] do
+    # Plugins-off: the Sheets session runtime (Sheets.register_late_workers/1).
+    @tag :requires_plugins
     test "a #{seat_change} seat cannot read a queued sheet delta before notification", c do
       with_sheet(c, %{"private" => true}, fn sheet ->
         {:ok, view, _} = live(c.conn, sheet_path(c, sheet))
@@ -617,6 +824,24 @@ defmodule BarkparkWeb.Studio.DeskSeatCutTest do
     assert draft(c).content["fixed"] == "Locked value"
     assert render_hook(view, "bulk-publish", %{}) =~ "have access to do that"
     refute has_element?(view, ~s(button[phx-click="shares-open"]))
+  end
+
+  # #26776: Copy field and Paste field are classified in `Caps` (copy :read,
+  # paste :write), so a write seat that is not admin runs both on the desk.
+  # Unclassified, each would fall to Caps' default deny (admin only).
+  test "a member can copy a field and paste it on the desk", c do
+    change_role(c, "member")
+    {:ok, view, _} = live(c.conn, c.at)
+    render_async(view, 5_000)
+
+    refute render_hook(view, "desk-field-copy", %{"field" => "bio"}) =~ "have access to do that"
+    assert_push_event(view, "desk:field-copied", %{field: "bio", json: json})
+
+    clip = json |> Jason.decode!() |> put_in(["barkpark", "field", "value"], "Pasted biography")
+    pressed = Map.take(EditorPost.marks(view), ["_bp_doc"])
+    params = Map.merge(pressed, %{"field" => "bio", "clip" => Jason.encode!(clip)})
+    refute render_hook(view, "desk-field-paste", params) =~ "have access to do that"
+    assert draft(c).content["bio"] == "Pasted biography"
   end
 
   test "a contributor can open the editor but cannot publish or schedule publication", c do

@@ -23,7 +23,7 @@ const conformanceDiffCap = 12
 
 var (
 	conformancePack = filepath.Join("..", "..", "api", "priv", "portable_doc", "goldens")
-	conformanceOut  = filepath.Join("..", "..", "api", "priv", "portable_doc", "conformance", "pdrender.json")
+	appGoldenPack   = filepath.Join("..", "..", "api", "priv", "portable_doc_app_packs", "goldens")
 )
 
 type goldenCase struct {
@@ -717,7 +717,14 @@ func TestNativeStructuralConformanceUsesRenderedEvidenceAndRedsMutants(t *testin
 }
 
 func TestConformance(t *testing.T) {
-	report, err := runConformance(conformancePack, DefaultRegistry(LightTheme()))
+	t.Run("public", func(t *testing.T) { testConformancePack(t, conformancePack) })
+	t.Run("app", func(t *testing.T) { testConformancePack(t, appGoldenPack) })
+}
+
+func testConformancePack(t *testing.T, pack string) {
+	t.Helper()
+	out := filepath.Join(filepath.Dir(pack), "conformance", "pdrender.json")
+	report, err := runConformance(pack, DefaultRegistry(LightTheme()))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -735,13 +742,13 @@ func TestConformance(t *testing.T) {
 		if err := enc.Encode(report); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(conformanceOut, buf.Bytes(), 0o644); err != nil {
+		if err := os.WriteFile(out, buf.Bytes(), 0o644); err != nil {
 			t.Fatal(err)
 		}
 	} else {
-		raw, err := os.ReadFile(conformanceOut)
+		raw, err := os.ReadFile(out)
 		if err != nil {
-			t.Fatalf("%s is not committed; run with CONFORMANCE_WRITE=1: %v", conformanceOut, err)
+			t.Fatalf("%s is not committed; run with CONFORMANCE_WRITE=1: %v", out, err)
 		}
 		var committed conformanceReport
 		if err := json.Unmarshal(raw, &committed); err != nil {

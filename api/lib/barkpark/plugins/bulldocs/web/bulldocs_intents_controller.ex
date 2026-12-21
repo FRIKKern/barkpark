@@ -47,12 +47,13 @@ defmodule BarkparkWeb.BulldocsIntentsController do
   ## Dataset binding (task-ad7114cdcb1200b9)
 
   A token minted with an explicit dataset is held to it here too. An intent
-  has no dataset of its own, it follows its paper (`EventDataset`): a
-  dataset-bound token lists and marks only intents of papers in its dataset,
-  and a mark on any other intent is the same 404. An intent with no paper to
-  follow counts as the paper default dataset; one whose slug exists in two
-  datasets of its workspace and project is shown to no bound token. Unbound
-  tokens and the shared secret are unchanged.
+  carries the dataset it was written in (`dataset_id`, task-36581225afea4b2a):
+  a dataset-bound token lists and marks only intents of its dataset, and a
+  mark on any other intent is the same 404. An unstamped (legacy) intent
+  follows its paper (`EventDataset`): with no paper to follow it counts as the
+  paper default dataset; one whose slug exists in two datasets of its
+  workspace and project is shown to no bound token. Unbound tokens and the
+  shared secret are unchanged.
   """
   use BarkparkWeb, :controller
 
@@ -125,8 +126,8 @@ defmodule BarkparkWeb.BulldocsIntentsController do
   end
 
   # `Events.mark_processed/2` applies the workspace scope to its own lookup;
-  # this read adds the dataset binding (which `paper_events` cannot express in
-  # a query) and keeps the workspace check as a second, independent fence.
+  # this read adds the dataset binding (`EventDataset`, which needs the paper
+  # lookup for unstamped rows) and keeps the workspace check as a second, independent fence.
   # A globally-scoped caller (`[]`) sees every row, exactly as before.
   defp visible_to_caller?(conn, id) do
     workspace_id = Keyword.get(caller_scope(conn), :workspace_id)

@@ -28,6 +28,13 @@ export const CASE_READINGS = {
       "a stage with no visible clip in one view turns its part red": 5.8,
     },
   },
+  localSteady: {
+    // Provisional reading from the MacBook Air (Node 22, Playwright Chromium). Replace it with the first hosted reading.
+    cases: {
+      "at rest: a page moved on every frame by a script of its own, a frame loop writing a style, a rule written through the sheet or a scroll position, makes the next reading and hit test red by name, naming the read and what changed, and no capture is taken, under reduced motion and outside it": 14.1,
+      "at rest: after a key, a page that writes an attribute by script is read once a frame passes with no change: changes in bursts are read at a quiet frame, never red mid-way, one set and taken off inside each frame reads at once, and one on every frame is red past the bound naming the key and what changed, never by the wait's own look at focus": 4.8,
+    },
+  },
   surfaces: {
     job: 143871102204,
     run: 46994433020,

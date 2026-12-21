@@ -13,7 +13,7 @@ defmodule BarkparkWeb.OpsOperatorGateTest do
   import Phoenix.LiveViewTest
   import Barkpark.TenancyFixtures
 
-  alias Barkpark.{Auth, Repo, Tenancy}
+  alias Barkpark.{Auth, QueryCounter, Repo, Tenancy}
   alias Barkpark.Content.Document
   alias Barkpark.Plugins.Github.Conflict
   alias Barkpark.Tenancy.Auth, as: TenancyAuth
@@ -41,7 +41,7 @@ defmodule BarkparkWeb.OpsOperatorGateTest do
     %{default_id: default_id, ws_a: ws_a, proj_a: proj_a, ws_b: ws_b}
   end
 
-  defp token!(perms, ws_id \\ nil, seat \\ nil, dataset \\ "production", opts \\ []) do
+  defp token!(perms, ws_id, seat \\ nil, dataset \\ "production", opts \\ []) do
     raw = "ops-gate-#{System.unique_integer([:positive])}"
     {:ok, token} = Auth.create_token(raw, "ops-gate", dataset, perms, ws_id, opts)
 
@@ -104,6 +104,26 @@ defmodule BarkparkWeb.OpsOperatorGateTest do
       %{conn: session(raw), base: "/w/#{ws_a.slug}/p/#{proj_a.slug}/admin"}
     end
 
+    test "the GitHub console reads conflicts only when their table exists",
+         %{conn: conn, base: base} do
+      %{rows: [[present?]]} =
+        Repo.query!("SELECT to_regclass('public.github_sync_conflicts') IS NOT NULL")
+
+      # A failed query also yields an empty snapshot. Check the connected
+      # mount's SQL so the fallback cannot hide a read of a dropped table.
+      {view, queries} =
+        QueryCounter.sql(fn ->
+          {:ok, view, _html} = live(conn, base <> "/github")
+          QueryCounter.own(view.pid)
+          view
+        end)
+
+      assert has_element?(view, ~s([data-role="github-queue"]))
+      assert Enum.any?(queries, &(&1 =~ "github_sync_conflicts")) == present?
+    end
+
+    # Only this workspace-fence test needs real GitHub conflict rows.
+    @tag :owned_tables
     test "the GitHub console lists and resolves only this workspace's conflicts",
          %{conn: conn, base: base, ws_a: ws_a, ws_b: ws_b} do
       mine = conflict!(101, ws_a.id)

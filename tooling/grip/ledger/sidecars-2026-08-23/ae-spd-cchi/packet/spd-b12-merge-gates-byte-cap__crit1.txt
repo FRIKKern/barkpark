@@ -1,1 +1,0 @@
-If generated: adding a (blocking) step to doc-gates.yml without regenerating reds a gate, proven by a planted step

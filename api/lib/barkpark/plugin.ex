@@ -65,10 +65,8 @@ defmodule Barkpark.Plugin do
   literal reading is false by construction: the host owns ALL Studio UI (a
   plugin ships none), so `Studio.SheetGrid` necessarily names
   `Barkpark.Plugins.Sheets.*` and the Bulldocs reader names
-  `Barkpark.Plugins.Bulldocs.Events`; `application.ex` declares
-  `Sheets.Supervisor` as an always-present core-static child; and host
-  controllers/plugs back plugin `register_routes/1` surfaces. The ENFORCED
-  rule is:
+  `Barkpark.Plugins.Bulldocs.Events`; and host controllers/plugs back plugin
+  `register_routes/1` surfaces. The ENFORCED rule is:
 
   > Host code under `lib/barkpark` + `lib/barkpark_web` (excluding
   > `lib/barkpark/plugins/`) must not name a **removable** plugin module on a
@@ -100,9 +98,14 @@ defmodule Barkpark.Plugin do
       stamp and close tasks here).
     * `:ingest` — `RequireIngestToken` shared-secret pipeline under
       `/v1/plugins/<slug>` (the Bulldocs paper-ingest API).
+    * `:ingest_root` — the same pipeline, mounted at the host `/v1` (the
+      Bulldocs `/v1/paperflow/*` alias).
     * `:public_root` — public LiveView at the host top-level scope with its
       OWN `root_layout:` and no studio chrome (the Bulldocs reader at
       `/papers/:slug`).
+    * `:shared_root` — under `/w/:workspace_slug/p/:project_slug`, readable
+      when that scope is shared or the caller is a member. A LiveView gets
+      the scope session and its OWN `root_layout:` (the scoped paper reader).
 
   Full per-bucket semantics in the `route_spec()` typedoc below.
 
@@ -343,7 +346,7 @@ defmodule Barkpark.Plugin do
 
   `opts` is a keyword list. Recognised keys:
 
-    * `auth: :admin | :ops | :public | :none | :api | :token | :token_root | :ticket_key | :ingest | :public_root | :public_api` —
+    * `auth: :admin | :ops | :public | :none | :api | :token | :token_root | :ticket_key | :ingest | :ingest_root | :public_root | :shared_root | :public_api` —
       auth gate. Defaults to `:admin`. Buckets routes into the matching scope
       when the host router's `plugin_routes/1` macro expands:
         - `:admin` — admin scope (LiveAuth.:admin, mounts under `/studio`)
@@ -363,8 +366,11 @@ defmodule Barkpark.Plugin do
           a route `"/tickets"` lands at `/v1/tickets`)
         - `:ingest` — ingest-token pipeline (RequireIngestToken); controller
           routes under `/v1/plugins`
+        - `:ingest_root` — the same pipeline, root-mounted at the host `/v1`
         - `:public_root` — public LiveView at the host's top-level scope with
           its OWN root layout (see `:root_layout`), no studio chrome
+        - `:shared_root` — under `/w/:workspace_slug/p/:project_slug` behind
+          the share-or-membership gate; LiveViews get the scope session
         - `:public_api` — anonymous CORS-open JSON pipeline (PublicCors, NO
           auth plug) under `/v1/plugins` — for explicitly-public plugin APIs
           like Pulse; the plugin owns its own abuse caps
@@ -387,10 +393,10 @@ defmodule Barkpark.Plugin do
   # ── Lifecycle hook types (Goal barkpark-9lq) ─────────────────────────
 
   @typedoc """
-  Document lifecycle event a plugin may listen to. The eight events
-  bracket the four mutating Content operations (save/publish/unpublish/
-  delete) — `before_*` runs synchronously and may halt the operation,
-  `after_*` runs asynchronously and its return value is discarded.
+  Lifecycle event a plugin may listen to. Document events bracket save,
+  publish, unpublish, and delete. `:before_delete_scope` runs during workspace
+  and dataset teardown. `before_*` hooks run synchronously and may halt the
+  operation. `after_*` hooks run asynchronously and discard their return values.
   """
   @type lifecycle_event ::
           :before_save
@@ -400,10 +406,11 @@ defmodule Barkpark.Plugin do
           | :before_unpublish
           | :after_unpublish
           | :before_delete
+          | :before_delete_scope
           | :after_delete
 
   @typedoc """
-  The payload passed to every lifecycle hook function.
+  The payload passed to a per-document lifecycle hook function.
 
   * `:event`     — which lifecycle event fired
   * `:doc`       — the document being acted on (post-change for after_*,
@@ -413,7 +420,7 @@ defmodule Barkpark.Plugin do
   * `:ctx`       — call-site metadata; `:source` lets workers bail out
                     of their own re-fired hooks via the recursion guard
   """
-  @type hook_payload :: %{
+  @type document_hook_payload :: %{
           event: lifecycle_event(),
           doc: map(),
           dataset: String.t(),
@@ -423,6 +430,20 @@ defmodule Barkpark.Plugin do
             user_id: String.t() | nil
           }
         }
+
+  @typedoc """
+  The payload passed to a document or scope lifecycle hook function.
+
+  The `:before_delete_scope` hook receives `:event` and `:scope` (a
+  `{:workspace, id}` or `{:dataset, id}` tuple). It runs inside the teardown
+  transaction after the document deletes and before the cascade removes
+  retained revisions. Use it to queue cleanup that depends on those revisions,
+  such as Barkifact blob cleanup. Returning `{:halt, reason}` rolls back the
+  teardown.
+  """
+  @type hook_payload ::
+          document_hook_payload()
+          | %{event: :before_delete_scope, scope: {:workspace | :dataset, String.t()}}
 
   @typedoc """
   Return value of a `before_*` hook. `:ok` lets the operation proceed;
@@ -585,7 +606,7 @@ defmodule Barkpark.Plugin do
 
   `opts` is a keyword list. Recognised keys:
 
-    * `auth: :admin | :ops | :public | :none | :api | :token | :token_root | :ticket_key | :ingest | :public_root | :browser_root` —
+    * `auth: :admin | :ops | :public | :none | :api | :token | :token_root | :ticket_key | :ingest | :ingest_root | :public_root | :shared_root | :browser_root` —
       auth gate (defaults to `:admin`). Buckets the route into the matching
       `plugin_routes/1` scope: `:admin` under `/studio`, `:ops` under `/admin`,
       `:public`/`:none` under `/studio` with no gate, `:api` under
@@ -619,6 +640,19 @@ defmodule Barkpark.Plugin do
   @callback register_workers(any()) :: [Supervisor.child_spec()]
 
   @doc """
+  Child specs that start LATE: under `Barkpark.Plugins.LateSupervisor`, which
+  sits after write admission, Oban, PubSub, Presence and the task supervisors,
+  right before the Endpoint. Default `[]`.
+
+  `register_workers/1` children start EARLY, under `Barkpark.Plugins.Supervisor`
+  before Oban, so OTP stops them LAST. That suits a worker that Oban jobs call.
+  It does not suit a worker that writes on its way down: by the time it stops,
+  the write door and PubSub are already gone. A late worker stops first after
+  the Endpoint, while everything it writes through is still up.
+  """
+  @callback register_late_workers(any()) :: [Supervisor.child_spec()]
+
+  @doc """
   Contribute Oban Cron entries to be merged into the host's Oban config
   at boot.
 
@@ -635,6 +669,33 @@ defmodule Barkpark.Plugin do
   @callback oban_crontab() :: [
               {String.t(), module()} | {String.t(), module(), keyword()}
             ]
+
+  @doc """
+  The Oban queues this plugin's workers run on, as `[name: concurrency]`.
+
+  The host adds them to its Oban `:queues` at boot, so a queue exists only
+  while the plugin that owns it is on. A queue the host config already names
+  keeps the host's number. Optional; no callback means no queues.
+  """
+  @callback oban_queues() :: [{atom(), pos_integer()}]
+
+  @doc """
+  Search engines this plugin serves, as `%{engine_name => retriever_module}`.
+
+  The host merges them into `Barkpark.Search.Retrievers` at boot, under any
+  `config :barkpark, :search_retrievers` entry. With the plugin off the engine
+  is unknown, and an unknown engine falls back to Postgres. Optional.
+  """
+  @callback search_retrievers() :: %{optional(String.t()) => module()}
+
+  @doc """
+  Verify a raw key for the `:ticket_key` route tier.
+
+  `BarkparkWeb.Plugs.RequireTicketKey` asks the first plugin that exports this.
+  Return `{:ok, key_row}`, `{:error, :paused}` (403) or any other error (401).
+  With no plugin exporting it, every key is refused. Optional.
+  """
+  @callback verify_ticket_key(raw :: String.t()) :: {:ok, term()} | {:error, atom()}
 
   @callback register_schemas(keyword()) :: [Barkpark.Content.SchemaDefinition.t()]
   @callback validate_settings(map()) :: :ok | {:error, [{atom(), String.t()}]}
@@ -1217,9 +1278,33 @@ defmodule Barkpark.Plugin do
   """
   @callback sandbox_host_handler() :: module() | nil
 
+  @typedoc """
+  One realtime socket a plugin mounts on the endpoint: `{path, socket, opts}`,
+  the same three arguments as Phoenix's `socket/3`. `path` is a literal path
+  (no `:param` segments), `socket` a `use Phoenix.Socket` module, and `opts`
+  takes `websocket:` and `longpoll:` like `socket/3` does.
+  """
+  @type socket_spec :: {path :: String.t(), socket :: module(), opts :: keyword()}
+
+  @doc """
+  The realtime sockets this plugin mounts, or `[]` (the default).
+
+  Phoenix's `socket/3` is a compile-time macro, so a plugin cannot add one to
+  `BarkparkWeb.Endpoint`. `BarkparkWeb.Endpoint.PluginSockets` mounts these
+  instead, from the plugins `BARKPARK_PLUGINS` enables at boot: the endpoint
+  starts each socket's channel supervisor and answers its path exactly as a
+  `socket/3` line would. A plugin that is off mounts nothing, and its paths
+  fall through to the router's 404.
+  """
+  @callback sockets() :: [socket_spec()]
+
   @optional_callbacks register_routes: 1,
                       register_workers: 1,
+                      register_late_workers: 1,
                       oban_crontab: 0,
+                      oban_queues: 0,
+                      search_retrievers: 0,
+                      verify_ticket_key: 1,
                       default_enabled?: 0,
                       structure_placement: 0,
                       owned_schema_types: 0,
@@ -1256,7 +1341,8 @@ defmodule Barkpark.Plugin do
                       resolve_cli_commands: 2,
                       content_renderer: 3,
                       test_connection: 1,
-                      sandbox_host_handler: 0
+                      sandbox_host_handler: 0,
+                      sockets: 0
 
   defmacro __using__(opts) do
     caller_dir = Path.dirname(__CALLER__.file)
@@ -1287,6 +1373,9 @@ defmodule Barkpark.Plugin do
 
       @impl Barkpark.Plugin
       def register_workers(_supervisor), do: []
+
+      @impl Barkpark.Plugin
+      def register_late_workers(_ctx), do: []
 
       @impl Barkpark.Plugin
       def oban_crontab, do: []
@@ -1509,9 +1598,14 @@ defmodule Barkpark.Plugin do
       @impl Barkpark.Plugin
       def sandbox_host_handler, do: nil
 
+      # Plugins with realtime sockets list them here.
+      @impl Barkpark.Plugin
+      def sockets, do: []
+
       defoverridable manifest: 0,
                      register_routes: 1,
                      register_workers: 1,
+                     register_late_workers: 1,
                      oban_crontab: 0,
                      default_enabled?: 0,
                      structure_placement: 0,
@@ -1547,7 +1641,8 @@ defmodule Barkpark.Plugin do
                      resolve_cli_commands: 2,
                      content_renderer: 3,
                      test_connection: 1,
-                     sandbox_host_handler: 0
+                     sandbox_host_handler: 0,
+                     sockets: 0
     end
   end
 end

@@ -23,7 +23,7 @@ defmodule Barkpark.Audit do
   """
   import Ecto.Query, warn: false
 
-  alias Barkpark.Repo
+  alias Barkpark.{ProcessQueue, Repo}
   alias Barkpark.Audit.{Chain, Event}
 
   # Advisory-lock key prefix, folded into the hash so audit-chain locks never
@@ -153,7 +153,7 @@ defmodule Barkpark.Audit do
       :nested
     else
       Process.put(@deferred_key, [])
-      Process.delete(@flushed_key)
+      ProcessQueue.drop(@flushed_key)
       :owner
     end
   end
@@ -179,7 +179,11 @@ defmodule Barkpark.Audit do
         rows -> append_batch!(rows)
       end
 
-    Process.put(@flushed_key, events)
+    # Held until `finish_deferred/1`, after the commit and the batch's
+    # post-commit hooks. A `ProcessQueue` keeps them out of the process
+    # dictionary meanwhile (gh-36594).
+    ProcessQueue.drop(@flushed_key)
+    Enum.each(events, &ProcessQueue.push(@flushed_key, &1))
     events
   end
 
@@ -191,17 +195,18 @@ defmodule Barkpark.Audit do
   @spec finish_deferred(:committed | :rolled_back) :: :ok
   def finish_deferred(outcome) do
     Process.delete(@deferred_key)
-    events = Process.delete(@flushed_key) || []
+    events = ProcessQueue.take(@flushed_key)
 
     if outcome == :committed and events != [] do
       Repo.after_commit(fn ->
-        # A batch runs its per-event subscription queries off the request.
+        dispatch = fn ->
+          Barkpark.BatchMemo.run(:audit_webhooks, fn -> Enum.each(events, &safe_bridge/1) end)
+        end
+
         if Application.get_env(:barkpark, :audit_dispatch_async, true) do
-          Task.Supervisor.start_child(Barkpark.TaskSupervisor, fn ->
-            Enum.each(events, &safe_bridge/1)
-          end)
+          Task.Supervisor.start_child(Barkpark.TaskSupervisor, dispatch)
         else
-          Enum.each(events, &safe_bridge/1)
+          dispatch.()
         end
       end)
     end
@@ -358,9 +363,19 @@ defmodule Barkpark.Audit do
   advisory lock AND may emit in the same transaction can take this one FIRST,
   keeping one global lock order (`DedupWall.lock_publish_scope!/3` does).
 
-  The order against the WORKSPACE ROW runs the other way: any writer that
-  inserts a row referencing `workspaces(ws)` takes FOR KEY SHARE on it (the FK
-  check) and emits afterwards, so the row lock comes BEFORE audit(ws). A
+  ONE ORDER FOR SHARED ROWS: take this lock BEFORE writing a row another
+  writer of the same workspace may also write — a dataset
+  (`Tenancy.create_dataset/2`), a schema (`Content.upsert_schema/3`), the
+  workspace row itself (`Tenancy.establish_default_workspace!/0`, the test
+  fixture `vacate_default_seat!/0`). A writer that holds such a row and then
+  emits, against one that holds audit(ws) and then writes the same row, is a
+  40P01 (`audit_lock_order_test.exs` pins both). Under the test sandbox every
+  test is one transaction, so an emit early in a test holds audit(ws) to its
+  end: a later shared-row write in that test meets the other order.
+
+  The one exception is FOR KEY SHARE on `workspaces(ws)`: any writer that
+  inserts a row referencing it takes that lock (the FK check) and emits
+  afterwards, so it comes BEFORE audit(ws) and cannot be reordered. A
   transaction holding audit(ws) must therefore never take a row lock on
   `workspaces(ws)` that conflicts with KEY SHARE — a key-modifying UPDATE
   (`id`, `slug`) or FOR UPDATE. `lib/` has no such write (no workspace rename);

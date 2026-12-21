@@ -523,6 +523,10 @@ defmodule BarkparkWeb.SearchController do
   member token works. Oban-unique per scope, so spamming collapses to one
   rebuild. Returns immediately with the enqueued job id — the live node's
   `:indx` queue runs the rebuild (~30s) and atomically swaps the dataset.
+
+  It reaches Indx through the `"indx"` search engine's `reindex/2`
+  (`Barkpark.Search.Retrievers.reindex/3`), never by module name. With the Indx
+  plugin off there is no such engine, and the route answers 404.
   """
   def reindex(conn, %{"dataset" => dataset} = params) do
     types =
@@ -533,9 +537,12 @@ defmodule BarkparkWeb.SearchController do
 
     opts = [types: types, perspective: :published] ++ scope_opts(conn)
 
-    case Barkpark.Plugins.Indx.IndexerWorker.enqueue(dataset, opts) do
+    case Barkpark.Search.Retrievers.reindex("indx", dataset, opts) do
       {:ok, job} ->
         json(conn, %{ok: true, scope: dataset, jobId: job.id, types: types})
+
+      {:error, :not_found} ->
+        error_json(conn, {:error, :not_found})
 
       {:error, reason} ->
         # Never leak the enqueue internals (inspect(reason)) or an unregistered
@@ -680,7 +687,10 @@ defmodule BarkparkWeb.SearchController do
     # the RAW pre-mask token workspace_id (assigned by `RequireToken`) and refuse
     # the write when it is nil, BEFORE any upsert. A workspace-bound admin token
     # is unaffected — it writes its own row. (READs stay global-legacy by D59.)
-    case token_workspace_id(conn) do
+    # The scoped `/w/:ws/p/:proj` twin names its workspace in the URL
+    # (ResolveWorkspace set it, never masked), so the guard has nothing to
+    # catch there.
+    case explicit_workspace_id(conn) do
       nil ->
         nil_workspace_write_error(conn)
 
@@ -900,6 +910,13 @@ defmodule BarkparkWeb.SearchController do
       _ -> nil
     end
   end
+
+  # The workspace a settings write names on purpose: the URL's on the scoped
+  # tree, the token's own on the flat one.
+  defp explicit_workspace_id(%{path_params: %{"workspace_slug" => _}} = conn),
+    do: workspace_id(conn)
+
+  defp explicit_workspace_id(conn), do: token_workspace_id(conn)
 
   # 422 for a nil-workspace admin settings WRITE (D58/D71). `unprocessable` is a
   # registered §9 code; the message tells the operator to use a workspace-bound

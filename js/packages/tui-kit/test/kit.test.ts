@@ -213,7 +213,10 @@ describe('focus', () => {
         })
         app.screen()
         const t = KNIT.edged[corner]
-        const { ringBorder: ring, background: ground } = palette('neutral', 'light', 'base')
+        // On a primary fill the ring is --bark-primary-ring, as base.css draws it there.
+        const pal = palette('neutral', 'light', 'base')
+        const ring = filled ? pal.primaryRing : pal.ringBorder
+        const ground = pal.background
         const expectRow = (y: number, row: string) =>
           [...row].forEach((g, i) => {
             const cell = app.cell(rect.x + i, y)

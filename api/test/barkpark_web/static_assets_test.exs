@@ -24,7 +24,7 @@ defmodule BarkparkWeb.StaticAssetsTest do
     phoenix.js phoenix_live_view.js
     bp-modal-focus.js bp-sheet-formula.js bp-sheet-pointing.js bp-sheet-grid.js
     bp-graph.js bp-tmux-terminal.js bp-paper-mermaid.js bp-chat-composer.js
-    bp-chat-turn-clock.js bp-chat-palette.js bp-paper-editor-hooks.js
+    bp-chat-turn-clock.js bp-chat-palette.js bp-paper-canvas-review.js bp-paper-editor-hooks.js
     bp-paper-find-bar.js bp-paper-export.js
     bp-array-focus.js bp-pending-switch.js bp-tab-keys.js bp-desk.js bp-datetime-field.js
   )
@@ -43,6 +43,7 @@ defmodule BarkparkWeb.StaticAssetsTest do
       assert StaticAssets.hash("../mix.exs") == nil
       assert StaticAssets.hash(".hidden.js") == nil
       assert StaticAssets.fresh_hash("a/b.js") == nil
+      assert StaticAssets.fresh_hash("../phoenix.js", :sha384) == nil
     end
   end
 

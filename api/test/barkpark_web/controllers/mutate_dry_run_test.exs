@@ -71,7 +71,10 @@ defmodule BarkparkWeb.MutateDryRunTest do
     scoped_conn()
     |> put_req_header("authorization", "Bearer barkpark-dev-token")
     |> put_req_header("content-type", "application/json")
-    |> post("/v1/data/mutate/#{@dataset}#{query}", Jason.encode!(body))
+    |> BarkparkWeb.PublishReviewTestHelpers.reviewed_post(
+      "/v1/data/mutate/#{@dataset}#{query}",
+      Jason.encode!(body)
+    )
   end
 
   defp uid(prefix), do: "#{prefix}-#{System.unique_integer([:positive])}"

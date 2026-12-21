@@ -186,31 +186,19 @@ const SCREEN_EXPECTED = Object.freeze({
 //
 // Each entry must be paid off by a filed task, named here.
 //
-// EMPTY IS THE HONEST STATE, AND IT IS NOT THE SAME AS DISARMED. The one entry
-// this table ever held was specimen 5's `labelled R3 / actually R1`. That is
-// paid off: the fixture's label now names the rule that actually fires
-// (LEVEL-SKIP, R1), the R3 content is kept there as an OBSERVATION rather than
-// as a catch, and the R3 gap it stood for is recorded in the fixture's own
-// `_meta.r3_has_no_check_on_the_fact_path` and given a standing negative
-// control in specimen 103 — an R3 violation with HONEST levels, which R1
-// structurally cannot reach and the adjudicator therefore ADMITS.
-//
-// So nothing is silenced here any more, and the silencer still bites: the
-// module-scope shape guard below is proven fatal against a SYNTHETIC entry
-// inserted into this empty table, and relabelling specimen 5 back to R3 now
-// fails the run under UNDECLARED-DIVERGENCE. Both are asserted in
-// test/acceptance.test.mjs. An empty escape hatch whose guard cannot be shown
-// to fire would be the vacuous control this module exists to refuse.
+// EMPTY IS THE HONEST STATE, AND IT IS NOT THE SAME AS DISARMED. The R3 gap is
+// recorded in the fixture's own `_meta.r3_has_no_check_on_the_fact_path` and
+// has a standing negative control in specimen 103 — an R3 violation with
+// HONEST levels, which R1 structurally cannot reach and the adjudicator
+// therefore ADMITS. The module-scope shape guard below is proven fatal against
+// a SYNTHETIC entry, and relabelling specimen 5 to R3 fails the run under
+// UNDECLARED-DIVERGENCE; both are asserted in test/acceptance.test.mjs.
 const DECLARED_DIVERGENCES = Object.freeze({});
 
-// THE ESCAPE HATCH HAS TO COST SOMETHING (added in review).
-//
-// "Each entry must be paid off by a filed task, named here" was a COMMENT, and
-// nothing read it. An entry with `filed_as: ""`, a typo'd key, or no task at all
-// silenced a divergence just as well as an honest one — a guard whose only
-// enforcement is the prose above it. This module's own thesis is that a control
-// which cannot fire is not a control, so the shape is checked at module scope
-// and the failure is FATAL on import, exactly like PROBE-DRIFT: a malformed
+// THE ESCAPE HATCH HAS TO COST SOMETHING. Without a check, an entry with
+// `filed_as: ""`, a typo'd key, or no task at all would silence a divergence
+// just as well as an honest one. So the shape is checked at module scope and
+// the failure is FATAL on import, exactly like PROBE-DRIFT: a malformed
 // declaration must never be discovered by reading a report that says PASS.
 //
 // It still cannot prove the task EXISTS — that needs the network, and this

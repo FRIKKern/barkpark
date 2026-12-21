@@ -10,23 +10,22 @@
 # It also pins the media move for a VM from the source build, and that the
 # systemd unit runs the ref in image.env.
 set -uo pipefail
+. "$(dirname "${BASH_SOURCE[0]}")/lib/harness.sh"
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-TMP="$(mktemp -d)"
-trap 'rm -rf "$TMP"' EXIT
+harness_tmpdir deploy-image || exit 1
 
-fails=0
-check() { if eval "$2"; then echo "  PASS: $1"; else echo "  FAIL: $1"; fails=$((fails + 1)); fi; }
+check() { if eval "$2"; then ok "$1"; else bad "$1"; fi; }
 
 awk '/^# bp_git BEGIN$/{on=1} on{print} /^# bp_git END$/{exit}' "$ROOT/deploy.sh" > "$TMP/git.sh"
 awk '/^# barkpark_image BEGIN$/{on=1} on{print} /^# barkpark_image END$/{exit}' "$ROOT/deploy.sh" > "$TMP/image.sh"
 awk '/^if \[ -d "\$APP_DIR\/api\/uploads" \]/{on=1} on{print} on && /^chown -R/{exit}' "$ROOT/deploy.sh" > "$TMP/media.sh"
-grep -q 'barkpark_image()' "$TMP/image.sh" || { echo "FATAL: barkpark_image not found in deploy.sh"; exit 1; }
-grep -q 'bp_git()' "$TMP/git.sh" || { echo "FATAL: bp_git not found in deploy.sh"; exit 1; }
-grep -q 'mv "\$APP_DIR/api/uploads"' "$TMP/media.sh" || { echo "FATAL: media move not found in deploy.sh"; exit 1; }
+grep -q 'barkpark_image()' "$TMP/image.sh" || { echo "FATAL: barkpark_image not found in deploy.sh" >&2; exit 1; }
+grep -q 'bp_git()' "$TMP/git.sh" || { echo "FATAL: bp_git not found in deploy.sh" >&2; exit 1; }
+grep -q 'mv "\$APP_DIR/api/uploads"' "$TMP/media.sh" || { echo "FATAL: media move not found in deploy.sh" >&2; exit 1; }
 
-mkdir -p "$TMP/bin"
-cat > "$TMP/bin/docker" <<'DOCKER'
+mkdir -p "$TMP/bin" || exit 1
+cat > "$TMP/bin/docker" <<'DOCKER' || exit 1
 #!/usr/bin/env bash
 echo "docker $*" >> "$CALLS"
 case "$1 $2" in
@@ -41,14 +40,19 @@ esac
 [ "$1" = build ] && [ -n "${FAKE_BUILD_FAIL:-}" ] && exit 1
 exit 0
 DOCKER
-cat > "$TMP/bin/git" <<'GIT'
+cat > "$TMP/bin/git" <<'GIT' || exit 1
 #!/usr/bin/env bash
 echo "git $*" >> "$CALLS"
 case "$*" in *"rev-parse HEAD"*) echo 0123456789abcdef0123456789abcdef01234567 ;; esac
 [ -n "${FAKE_FETCH_FAIL:-}" ] && [ "$1" = fetch ] && exit 128
 exit 0
 GIT
-chmod +x "$TMP/bin/docker" "$TMP/bin/git"
+chmod +x "$TMP/bin/docker" "$TMP/bin/git" || exit 1
+# The fakes must be the ones on PATH, or a run would reach the real docker or git.
+for tool in docker git; do
+  [ -x "$TMP/bin/$tool" ] && [ "$(PATH="$TMP/bin:$PATH" command -v "$tool")" = "$TMP/bin/$tool" ] \
+    || { echo "deploy-image.test.sh: the $tool stub is not executable or not first on PATH" >&2; exit 1; }
+done
 
 # run <extra env...>: runs barkpark_image and prints BARKPARK_IMAGE and the rc.
 run() {
@@ -111,7 +115,7 @@ check "a failed build fails the step" 'grep -q "RC=1$" <<<"$out" && [ ! -e "$TMP
 
 echo "== update hint =="
 awk '/^# barkpark_update_hint BEGIN$/{on=1} on{print} /^# barkpark_update_hint END$/{exit}' "$ROOT/deploy.sh" > "$TMP/hint.sh"
-grep -q 'barkpark_update_hint()' "$TMP/hint.sh" || { echo "FATAL: barkpark_update_hint not found in deploy.sh"; exit 1; }
+grep -q 'barkpark_update_hint()' "$TMP/hint.sh" || { echo "FATAL: barkpark_update_hint not found in deploy.sh" >&2; exit 1; }
 check "the banner calls the update hint" 'grep -qx "barkpark_update_hint" "$ROOT/deploy.sh"'
 hint() {
   env -u BARKPARK_FROM_SOURCE IMAGE_ENV=/etc/barkpark/image.env SSH_CMD="ssh -i ~/.ssh/barkpark azureuser@203.0.113.7" \
@@ -125,11 +129,10 @@ check "after a pulled image the hint writes a ghcr.io ref to image.env" 'grep -q
 
 echo "== media move and the unit =="
 APP="$TMP/app"
-mkdir -p "$APP/api/uploads/ds"
-printf 'x' > "$APP/api/uploads/ds/a.png"
+mkdir -p "$APP/api/uploads/ds" && printf 'x' > "$APP/api/uploads/ds/a.png" || exit 1
 APP_DIR="$APP" MEDIA_DIR="$APP/uploads" bash -c 'set -euo pipefail; chown() { :; }; . "$1"' _ "$TMP/media.sh" > /dev/null
 check "a source-built VM's api/uploads moves to the media directory" '[ -f "$APP/uploads/ds/a.png" ] && [ ! -e "$APP/api/uploads" ]'
-mkdir -p "$APP/api/uploads"
+mkdir -p "$APP/api/uploads" || exit 1
 APP_DIR="$APP" MEDIA_DIR="$APP/uploads" bash -c 'set -euo pipefail; chown() { :; }; . "$1"' _ "$TMP/media.sh" > /dev/null
 check "an existing media directory is never replaced" '[ -f "$APP/uploads/ds/a.png" ] && [ -d "$APP/api/uploads" ]'
 
@@ -138,5 +141,4 @@ check "the unit reads the image ref from image.env" 'grep -q "^EnvironmentFile=\
 check "the unit runs that ref with the host network, the .env and the media mount" 'grep -q "^ExecStart=/usr/bin/docker run --rm --name barkpark --network host --env-file \$APP_DIR/.env -v \$MEDIA_DIR:/app/uploads .*\\\\\${BARKPARK_IMAGE}$" <<<"$unit"'
 check "docker-buildx and git are installed only for a build from source" 'grep -q "^\[ -n \"\${BARKPARK_FROM_SOURCE:-}\" \] && _pkgs=\"\$_pkgs git docker-buildx\"$" "$ROOT/deploy.sh"'
 
-if [ "$fails" -ne 0 ]; then echo "deploy-image: $fails failed"; exit 1; fi
-echo "deploy-image: all checks passed"
+harness_finish "deploy-image.test.sh"

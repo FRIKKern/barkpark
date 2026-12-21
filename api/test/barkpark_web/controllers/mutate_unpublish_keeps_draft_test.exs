@@ -16,7 +16,7 @@ defmodule BarkparkWeb.MutateUnpublishKeepsDraftTest do
   setup do
     {ws, proj} = TenancyFixtures.ensure_default_scope!()
     scope = [workspace_id: ws.id, project_id: proj.id]
-    Auth.create_token(@token, "w", @dataset, ["read", "write"], ws.id)
+    Auth.create_token(@token, "w", @dataset, ~w(read write publish), ws.id)
 
     {:ok, _} =
       Content.upsert_schema(

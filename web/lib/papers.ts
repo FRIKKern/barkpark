@@ -65,9 +65,7 @@ export interface Block {
  *
  * Base is the generated {@link Paper} interface (emitted by `barkpark generate`
  * from the production schema — the single source of truth for `title` and the
- * other declared fields). The old hand-written `PaperDocument` that duplicated
- * `title` (and would drift) is DELETED; this alias derives from the generated
- * type instead.
+ * other declared fields), so `title` is never hand-duplicated here.
  *
  * The PortableDoc presentation deltas the demo reader needs — `slug`, the
  * top-level `blocks` array, the `body.blocks` mirror, and Obsidian `tags` —
@@ -118,16 +116,13 @@ export function paperExcerpt(paper: PaperDocument): string | null {
   return text.length > 0 ? text : null;
 }
 
-// Pagination bounds (task-269eefbe4864d8a5): a bare `.limit(50).find()` used
-// to ride the server's default page and silently truncate at 50 papers — the
-// `docs` dataset carries 118 in prod today, so 68 were dropped from every
-// consumer (the /papers listing, sitemap.xml, feed.xml). 1000/page (the
-// server's own clamp — js/packages/core's `DocsBuilder.limit` docs) x 20
-// pages = 20k papers, far beyond any plausible corpus; the cap exists so an
-// upstream that never serves a short page can't spin the walk forever, and
-// hitting it is reported out loud, never absorbed. Mirrors
-// apps/hundesteder/lib/paginate.ts (PR #13316), the second instance of this
-// fix — this is the third, same shape.
+// Pagination bounds: walk every page, because one bare `.limit(n).find()`
+// silently truncates the corpus for every consumer (the /papers listing,
+// sitemap.xml, feed.xml). 1000/page (the server's own clamp — js/packages/
+// core's `DocsBuilder.limit` docs) x 20 pages = 20k papers, far beyond any
+// plausible corpus; the cap exists so an upstream that never serves a short
+// page can't spin the walk forever, and hitting it is reported out loud,
+// never absorbed.
 const PAPERS_PAGE_LIMIT = 1000;
 const PAPERS_MAX_PAGES = 20;
 
@@ -149,12 +144,10 @@ export async function fetchPapers(
           .offset(offset)
           .find()) as unknown[];
       } catch (err) {
-        // A first-page failure keeps the PRE-EXISTING behaviour: this used to
-        // be the only query issued, so its rejection propagated to the
-        // caller (papers/page.tsx, sitemap.ts, feed.xml/route.ts all already
-        // wrap fetchPapers in try/catch). A later page failing mid-walk is
-        // new territory the walk now recovers from — degrade to null so
-        // collectAllPages returns the rows already collected, flagged.
+        // A first-page failure propagates (papers/page.tsx, sitemap.ts and
+        // feed.xml/route.ts wrap fetchPapers in try/catch). A later page
+        // failing mid-walk degrades to null so collectAllPages returns the
+        // rows already collected, flagged.
         if (offset === 0) throw err;
         return null;
       }
@@ -174,13 +167,8 @@ export async function fetchPapers(
 /** Every paper carrying `tag` at weighted strength >= 1 (charter D77:
  * `hasStrong` — the generic `has` op is single-shape and matches ZERO
  * weighted docs on the live corpus), newest-updated first, walked page by
- * page until a short page terminates. Shares `fetchPapers`' pagination law:
- * `/app/tags/[tag]/page.tsx` used to issue ONE `.limit(200).find()` call with
- * no offset, so a tag whose membership exceeded 200 papers would silently
- * lose the rest — the fourth instance of the class fetchPapers/fetchPosts
- * already fixed (task-269eefbe4864d8a5, PR #13340). 118 papers live in the
- * `docs` dataset today (under 200), so this was latent, not active — caught
- * before it went live. Same bounds as fetchPapers/fetchPosts. */
+ * page until a short page terminates, with the same bounds as
+ * fetchPapers/fetchPosts, so a large tag never silently loses members. */
 export async function fetchPapersByTag(
   client: BarkparkClient,
   tag: string,

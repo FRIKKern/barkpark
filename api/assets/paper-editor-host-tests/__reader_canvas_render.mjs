@@ -34,7 +34,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { execFileSync } from "node:child_process";
-import { dumpChromeDom } from "../paper-editor/hosts/chrome-process.mjs";
+import { dumpChromeDom } from "../../../tooling/chrome/process.mjs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { homedir, tmpdir } from "node:os";

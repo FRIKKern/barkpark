@@ -3,7 +3,8 @@ defmodule BarkparkWeb.MediaController do
 
   alias Barkpark.Content.Errors
   alias Barkpark.Media
-  alias Barkpark.Media.{Blobstore, Delivery, ImageBackend, Renditions, SanityAsset, Transform}
+  alias Barkpark.Media.{Blobstore, Delivery, ImageBackend, RenderSlots, Renditions}
+  alias Barkpark.Media.{SanityAsset, Transform, TransformUrls}
   alias Barkpark.Media.Storage.{Access, MediaFile}
   alias Barkpark.Media.WhereUsed
   alias Barkpark.Tenancy
@@ -476,13 +477,14 @@ defmodule BarkparkWeb.MediaController do
          plan = SanityAsset.rescale_rect(plan, declared_size, stored_size(doc)),
          plan = resolve_plan(conn, plan, file, doc),
          {:ok, relative} <-
-           Renditions.transform(file, plan, watermark: Access.watermark_profile(doc)) do
+           Renditions.transform(file, plan, watermark: Access.watermark_profile(doc)),
+         {:ok, cache} <- transform_cache(conn, file, doc) do
       full_path = Media.file_path(relative)
       mime = Transform.mime(plan.fm)
 
       conn
       |> put_resp_header("vary", "Accept")
-      |> Delivery.put_transform_cache_headers(full_path, Access.visibility(doc))
+      |> Delivery.put_transform_cache_headers(full_path, Access.visibility(doc), cache: cache)
       |> maybe_send_file(full_path, mime,
         disposition: sanity_disposition(conn, file, disposition(mime))
       )
@@ -526,6 +528,16 @@ defmodule BarkparkWeb.MediaController do
           %{limit: Transform.max_variants_per_asset()}
         )
 
+      {:error, :render_busy} ->
+        render_busy(conn)
+
+      # The asset changed while this answer rendered (`transform_cache/3`).
+      {:error, :changed_to_forbidden} ->
+        conn |> put_resp_header("cache-control", "no-store") |> forbidden()
+
+      {:error, :changed_to_gone} ->
+        conn |> put_resp_header("cache-control", "no-store") |> not_found("file not found")
+
       {:error, {:write_admission, _}} = refused ->
         env = Errors.to_envelope(refused, conn)
 
@@ -558,6 +570,91 @@ defmodule BarkparkWeb.MediaController do
   # before any decode, on a transform URL or a named preset alike.
   defp over_source_cap(conn, limit) do
     bad_request(conn, "not_transformable", "image transforms refuse a #{limit}", %{limit: limit})
+  end
+
+  # How a shared cache may keep a transform answer
+  # (`Delivery.put_transform_cache_headers/4`'s `cache:`), #23095.
+  #
+  # A non-public answer is `no-store` whatever this says.
+  #
+  # A public answer is read again after the render. The render may wait for a
+  # slot and take seconds, and a focal-point or visibility change in that time
+  # purged the CDN before this answer existed: kept for 30 days, it would
+  # outlive the change. So the row and the document are loaded again. An asset
+  # gone, or no longer open to this caller, is refused (`no-store`). This holds
+  # for a signed URL (`_` or `exp`, `SignedUrl`) too, which is then `:private`:
+  # its signature is a credential, so it is never recorded, never sent to the
+  # purge adapter, and never shared. An asset whose visibility, focal point or
+  # watermark changed is served `:private`, and its URL is not recorded.
+  #
+  # Otherwise the URL (path and query, as a cache keys it) goes on the asset's
+  # list, which the purge reads: `:unrecorded` when the list is full. A change
+  # that commits while the URL is being added may purge before the URL is on
+  # the list, so the asset is read a third time after it is: `:shared` only
+  # when nothing changed, else refused or `:private` as above.
+  defp transform_cache(conn, file, doc) do
+    if Access.visibility(doc) != "public" do
+      {:ok, :shared}
+    else
+      with {:ok, fresh} <- reload_for_delivery(conn, file) do
+        cond do
+          signed_request?(conn) -> {:ok, :private}
+          delivery_key(fresh) != delivery_key(doc) -> {:ok, :private}
+          TransformUrls.record(file, cache_key_url(conn)) != :ok -> {:ok, :unrecorded}
+          true -> shared_after_record(conn, file, doc)
+        end
+      end
+    end
+  end
+
+  defp shared_after_record(conn, file, doc) do
+    with {:ok, fresh} <- reload_for_delivery(conn, file) do
+      if delivery_key(fresh) == delivery_key(doc), do: {:ok, :shared}, else: {:ok, :private}
+    end
+  end
+
+  # The row and asset document as stored now, if this caller may still have
+  # the original.
+  defp reload_for_delivery(conn, file) do
+    scope = MediaFile.scope_opts(file)
+
+    with {:ok, fresh_file} <- Media.get_file(file.id, scope),
+         fresh = Media.asset_doc_for_file(fresh_file, fresh_file.dataset, scope),
+         true <- Access.allowed?(conn, fresh_file, fresh, :original) do
+      {:ok, fresh}
+    else
+      {:error, :not_found} -> {:error, :changed_to_gone}
+      false -> {:error, :changed_to_forbidden}
+    end
+  end
+
+  # What the bytes and their audience depend on beyond the URL.
+  defp delivery_key(doc),
+    do: {Access.visibility(doc), stored_focal_point(doc), Access.watermark_profile(doc)}
+
+  defp signed_request?(conn),
+    do: Map.has_key?(conn.query_params, "_") or Map.has_key?(conn.query_params, "exp")
+
+  defp cache_key_url(%Plug.Conn{query_string: "", request_path: path}), do: path
+
+  defp cache_key_url(%Plug.Conn{query_string: query, request_path: path}),
+    do: path <> "?" <> query
+
+  # Every render slot stayed held for the wait (`Barkpark.Media.RenderSlots`):
+  # a transient 503 with `Retry-After`, never cached. A cached rendition never
+  # gets here.
+  defp render_busy(conn) do
+    retry_after = RenderSlots.retry_after_s()
+
+    conn
+    |> put_resp_header("retry-after", Integer.to_string(retry_after))
+    |> put_resp_header("cache-control", "no-store")
+    |> error_response(
+      503,
+      "render_busy",
+      "every image render slot on this server is busy; retry in #{retry_after} s",
+      %{retry_after: retry_after}
+    )
   end
 
   # Upload's analysis (`metadata.hasAlpha`) picks PNG over JPEG for a TIFF,
@@ -784,6 +881,9 @@ defmodule BarkparkWeb.MediaController do
 
       {:error, {:not_transformable, limit}} ->
         over_source_cap(conn, limit)
+
+      {:error, :render_busy} ->
+        render_busy(conn)
 
       # C083: a held instance cannot write the rendition; 503 transient, never 404.
       {:error, {:write_admission, _}} = refused ->
@@ -1169,6 +1269,63 @@ defmodule BarkparkWeb.MediaController do
       # exists to a caller who may not write into it.
       _ ->
         not_found(conn, "workspace not found")
+    end
+  end
+
+  @doc """
+  GET /api/workspaces/:workspace_slug/media/blob/*path — the export half of
+  the blob sidecar for blobs with no `media_files` row (Barkifact files,
+  #36382). `bp cloud workspace export --with-blobs` reads the bundle
+  manifest's `blobs` list and fetches each key here; the import pushes it
+  back through `put_blob/2`.
+
+  Same gate as `put_blob/2`: an owner or admin seat in the named workspace,
+  no dataset-bound token, and every refusal one 404. The key must belong to a
+  dataset of that workspace (`Media.DatasetKeyedBlob.read/2`); media files
+  keep their delivery route and are not served here.
+
+  The bytes are someone's page files, HTML included, so they go out as an
+  attachment of type `application/octet-stream` with `nosniff` and a
+  sandboxing CSP: a browser that follows this URL renders nothing on the API
+  origin. Pages are served only from the Barkifact sandbox origin.
+  """
+  # @sobelow_skip — Traversal.SendFile is an accepted false positive here. The
+  # key is request input, but `send_file/3` only ever sees the path
+  # `Media.DatasetKeyedBlob.read/2` returns, and that path is confined to the
+  # media root before any file is touched:
+  #   * `Media.valid_blob_path?/1` re-splits the joined key on `/` and holds
+  #     every segment to `@blob_segment` (no leading `.` or `_`, no empty
+  #     segment, no leading `/`), so `.`, `..` and absolute keys never pass;
+  #   * the key must have the `barkifact/<dataset uuid>/<rest>` shape, and that
+  #     dataset must belong to this workspace (`owned?/2`);
+  #   * `Blobstore.ensure_local/1` checks the key again and resolves it with
+  #     `Media.file_path/1`, a `Path.join/2` under `Media.upload_dir/0`.
+  # sobelow_skip ["Traversal.SendFile"]
+  def get_blob(conn, %{"workspace_slug" => slug, "path" => path_parts}) do
+    token = conn.assigns[:api_token]
+
+    with {:bound, nil} <- {:bound, bound_dataset(conn)},
+         %Tenancy.Workspace{} = workspace <- Tenancy.get_workspace_by_slug(slug),
+         true <- TenancyAuth.workspace_admin?(token, workspace.id) do
+      case Media.DatasetKeyedBlob.read(Enum.join(path_parts, "/"), workspace.id) do
+        {:ok, path} ->
+          conn
+          |> put_resp_content_type("application/octet-stream", nil)
+          |> put_resp_header("content-disposition", "attachment")
+          |> put_resp_header("x-content-type-options", "nosniff")
+          |> put_resp_header("content-security-policy", "default-src 'none'; sandbox")
+          |> put_resp_header("cache-control", "private, no-store")
+          |> send_file(200, path)
+
+        {:error, :not_found} ->
+          not_found(conn, "blob path not found in this workspace")
+
+        {:error, :storage_unavailable} ->
+          {:error, :storage_unavailable}
+      end
+    else
+      {:bound, _dataset} -> BarkparkWeb.ErrorResponse.emit(conn, {:error, :forbidden_dataset})
+      _ -> not_found(conn, "workspace not found")
     end
   end
 

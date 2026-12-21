@@ -5,7 +5,9 @@
     "baseline = how many hard terms in that snapshot the checker could not find in its source ON THE DAY THIS FILE WAS SEEDED (2026-09-10, origin/main 3fc9bb07f). It is a DEBT NUMBER, not a permission: the gate reds when it grows, never when it shrinks. Some of it is real staleness and some is transcription noise the mirroring introduced; the checker names every term either way, and shrinking a baseline is the only way to retire it.",
     "exempt   = a divergence someone DELIBERATELY decided to keep, one entry per term, each with a written reason of at least 20 characters. The gate fails closed on an entry with no justification AND on an entry whose term stopped diverging, so this list cannot grow silently and cannot rot. It is empty today because nobody has yet justified one; a growing list of unexplained entries is a failure of this mechanism, not a use of it.",
     "2026-09-11 re-pin: cheatsheets-bp 5->0, setup-task-system 55->0, studio-user-guide 1->0. Those three snapshots went OVER baseline when #17198 (bp.md), #17268 (studio/user-guide.md) and #17272/#17320 (setup/TASK-SYSTEM.md) rewrote their source docs, so the snapshots were REGENERATED from the current docs rather than the baselines raised; the pre-existing debt went out with the regenerated blocks, so the baselines follow it down. No exemption was added.",
-    "2026-09-17 re-pin: ops-prod-ops 12->0, ops-studio-nav-bug-2026-04-19 6->0. ops-merge-gates (baseline 0) went 36 OVER when #18713/c776d2903 split the Sobelow + mix_audit policy out to docs/ops/security-gates.md and the roster grew 26->28; ops-prod-ops went 22 over 12 because PROD_OPS.md was compressed (How to run / What it checks / Operational checklist folded into the postcheck rule + Operator one-shots) and #14613/#15593 corrected the snapshot's claim that the post-merge hook does NOT migrate; ops-studio-nav-bug went 7 over 6 when #18941 rewrote the journal scan to name all three units and the doc dropped its file:line citations. All three were REGENERATED from their current source docs - no baseline was RAISED and no exempt entry was added; the pre-existing debt went out with the regenerated blocks, so the two baselines follow it DOWN to 0."
+    "2026-09-17 re-pin: ops-prod-ops 12->0, ops-studio-nav-bug-2026-04-19 6->0. ops-merge-gates (baseline 0) went 36 OVER when #18713/c776d2903 split the Sobelow + mix_audit policy out to docs/ops/security-gates.md and the roster grew 26->28; ops-prod-ops went 22 over 12 because PROD_OPS.md was compressed (How to run / What it checks / Operational checklist folded into the postcheck rule + Operator one-shots) and #14613/#15593 corrected the snapshot's claim that the post-merge hook does NOT migrate; ops-studio-nav-bug went 7 over 6 when #18941 rewrote the journal scan to name all three units and the doc dropped its file:line citations. All three were REGENERATED from their current source docs - no baseline was RAISED and no exempt entry was added; the pre-existing debt went out with the regenerated blocks, so the two baselines follow it DOWN to 0.",
+    "2026-12-14 re-pin: api-v1 76->0, spec-bokbasen-api-contract 35->0, cards-studio 20->0, auth 20->0, cards-tui 14->0, contracts-webhook-realtime 11->0, ops-adding-a-domain 10->0, cli-handbook 9->0, readme 44->41 (its measured count; readme.json itself is unchanged). The eight snapshots were brought in line with their current source docs by hand, keeping each snapshot's block format: stale headings, code spans and code lines were rewritten to the doc's current wording, and blocks for sections the doc dropped (examples, old numbered sections) were removed. No exempt entry was added. Total parked terms 301->103.",
+    "2026-12-14 re-pin (second snapshot train): cards-cli 4->0, cards-search-media 1->0, cheatsheets-papers 2->0, cheatsheets-tasks 1->0, cheatsheets-tui 2->0, cli-error-exit-table 1->0, contracts-onix-field-map 7->0, contracts-schema-v2 3->0, decisions-0001-sdk-envelope 4->0, decisions-deferred 7->0, media-discovery 1->0, ops-bokbasen-go-live 3->0, ops-npm-rollback-playbook 5->0, ops-realtime-webhook-setup 1->0, ops-vercel-dns-connect 7->0, search-intelligence 5->0, search-roadmap 2->0, setup-quickstart 1->0, setup-setup 3->0, studio-web-components 2->0. Those twenty snapshots were brought in line with their current source docs by hand the same way as the first train: stale headings, code spans and code lines were rewritten to the doc's current wording, table rows follow the doc's current rows (rows the doc dropped went with it), and each file keeps its block ids, block types, table head shape and JSON layout. No block was removed and no exempt entry was added. readme stays at 41 (readme.json is unchanged). Total parked terms 103->41."
   ],
   "snapshot_dir": ".demo-content/repo-papers",
   "papers": {
@@ -21,17 +23,17 @@
     },
     "api-v1": {
       "source": "docs/api-v1.md",
-      "baseline": 76,
+      "baseline": 0,
       "exempt": []
     },
     "auth": {
       "source": "docs/auth.md",
-      "baseline": 20,
+      "baseline": 0,
       "exempt": []
     },
     "cards-cli": {
       "source": "docs/cards/cli.md",
-      "baseline": 4,
+      "baseline": 0,
       "exempt": []
     },
     "cards-js-sdk": {
@@ -51,17 +53,17 @@
     },
     "cards-search-media": {
       "source": "docs/cards/search-media.md",
-      "baseline": 1,
+      "baseline": 0,
       "exempt": []
     },
     "cards-studio": {
       "source": "docs/cards/studio.md",
-      "baseline": 20,
+      "baseline": 0,
       "exempt": []
     },
     "cards-tui": {
       "source": "docs/cards/tui.md",
-      "baseline": 14,
+      "baseline": 0,
       "exempt": []
     },
     "cheatsheets-bp": {
@@ -76,27 +78,27 @@
     },
     "cheatsheets-papers": {
       "source": "docs/cheatsheets/papers.md",
-      "baseline": 2,
+      "baseline": 0,
       "exempt": []
     },
     "cheatsheets-tasks": {
       "source": "docs/cheatsheets/tasks.md",
-      "baseline": 1,
+      "baseline": 0,
       "exempt": []
     },
     "cheatsheets-tui": {
       "source": "docs/cheatsheets/tui.md",
-      "baseline": 2,
+      "baseline": 0,
       "exempt": []
     },
     "cli-error-exit-table": {
       "source": "docs/cli/error-exit-table.md",
-      "baseline": 1,
+      "baseline": 0,
       "exempt": []
     },
     "cli-handbook": {
       "source": "docs/cli/HANDBOOK.md",
-      "baseline": 9,
+      "baseline": 0,
       "exempt": []
     },
     "cli-m0-decisions": {
@@ -111,22 +113,22 @@
     },
     "contracts-onix-field-map": {
       "source": "docs/contracts/onix-field-map.md",
-      "baseline": 7,
+      "baseline": 0,
       "exempt": []
     },
     "contracts-schema-v2": {
       "source": "docs/contracts/schema-v2.md",
-      "baseline": 3,
+      "baseline": 0,
       "exempt": []
     },
     "contracts-webhook-realtime": {
       "source": "docs/contracts/webhook-realtime.md",
-      "baseline": 11,
+      "baseline": 0,
       "exempt": []
     },
     "decisions-0001-sdk-envelope": {
       "source": "docs/decisions/0001-sdk-envelope.md",
-      "baseline": 4,
+      "baseline": 0,
       "exempt": []
     },
     "decisions-0002-npm-dist-tag": {
@@ -141,7 +143,7 @@
     },
     "decisions-deferred": {
       "source": "docs/decisions/deferred.md",
-      "baseline": 7,
+      "baseline": 0,
       "exempt": []
     },
     "index": {
@@ -151,17 +153,17 @@
     },
     "media-discovery": {
       "source": "docs/media/DISCOVERY.md",
-      "baseline": 1,
+      "baseline": 0,
       "exempt": []
     },
     "ops-adding-a-domain": {
       "source": "docs/ops/adding-a-domain.md",
-      "baseline": 10,
+      "baseline": 0,
       "exempt": []
     },
     "ops-bokbasen-go-live": {
       "source": "docs/ops/bokbasen-go-live.md",
-      "baseline": 3,
+      "baseline": 0,
       "exempt": []
     },
     "ops-merge-gates": {
@@ -171,7 +173,7 @@
     },
     "ops-npm-rollback-playbook": {
       "source": "docs/ops/npm-rollback-playbook.md",
-      "baseline": 5,
+      "baseline": 0,
       "exempt": []
     },
     "ops-prod-ops": {
@@ -181,7 +183,7 @@
     },
     "ops-realtime-webhook-setup": {
       "source": "docs/ops/realtime-webhook-setup.md",
-      "baseline": 1,
+      "baseline": 0,
       "exempt": []
     },
     "ops-studio-nav-bug-2026-04-19": {
@@ -191,7 +193,7 @@
     },
     "ops-vercel-dns-connect": {
       "source": "docs/ops/vercel-dns-connect.md",
-      "baseline": 7,
+      "baseline": 0,
       "exempt": []
     },
     "plugins-codelists-byo": {
@@ -201,17 +203,17 @@
     },
     "readme": {
       "source": "README.md",
-      "baseline": 44,
+      "baseline": 41,
       "exempt": []
     },
     "search-intelligence": {
       "source": "docs/search/INTELLIGENCE.md",
-      "baseline": 5,
+      "baseline": 0,
       "exempt": []
     },
     "search-roadmap": {
       "source": "docs/search/ROADMAP.md",
-      "baseline": 2,
+      "baseline": 0,
       "exempt": []
     },
     "setup-personal-local": {
@@ -221,12 +223,12 @@
     },
     "setup-quickstart": {
       "source": "docs/setup/QUICKSTART.md",
-      "baseline": 1,
+      "baseline": 0,
       "exempt": []
     },
     "setup-setup": {
       "source": "docs/setup/SETUP.md",
-      "baseline": 3,
+      "baseline": 0,
       "exempt": []
     },
     "setup-task-system": {
@@ -239,14 +241,9 @@
       "baseline": 0,
       "exempt": []
     },
-    "snippets-readme": {
-      "source": "docs/snippets/README.md",
-      "baseline": 2,
-      "exempt": []
-    },
     "spec-bokbasen-api-contract": {
       "source": "docs/spec/bokbasen-api-contract.md",
-      "baseline": 35,
+      "baseline": 0,
       "exempt": []
     },
     "studio-user-guide": {
@@ -256,7 +253,7 @@
     },
     "studio-web-components": {
       "source": "docs/studio/web-components.md",
-      "baseline": 2,
+      "baseline": 0,
       "exempt": []
     }
   }

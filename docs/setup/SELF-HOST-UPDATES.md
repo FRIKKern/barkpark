@@ -83,7 +83,7 @@ cat /tmp/admin-token
 rm /tmp/admin-token /tmp/admin-token.id
 ```
 
-Connect with `bp setup --target connect` and the new token. When `BARKPARK_OPERATOR_EMAILS` or `BARKPARK_OPERATOR_FAIL_CLOSED` is set, add the id to `BARKPARK_OPERATOR_TOKEN_IDS`, or `bp org` refuses the token. On a VM, edit `/opt/barkpark/.env` and restart. On Container Apps, edit `barkpark.env` and deploy again. Once connected, `bp token ls -p default` lists the lost token. Revoke it with `bp token revoke <old id> -p default`.
+Connect with `bp setup --target connect` and the new token. When `BARKPARK_OPERATOR_TOKEN_IDS` or `BARKPARK_OPERATOR_FAIL_CLOSED` is set, add the id to `BARKPARK_OPERATOR_TOKEN_IDS`, or `bp org` refuses the token. On a VM, edit `/opt/barkpark/.env` and restart. On Container Apps, edit `barkpark.env` and deploy again. Once connected, `bp token ls -p default` lists the lost token. Revoke it with `bp token revoke <old id> -p default`.
 
 ## Rotate the OIDC client secret
 
@@ -93,4 +93,4 @@ Sign-ins through an organization's OIDC connection stop when its client secret e
 2. Wait until the UTC time the script prints, 10 minutes after Entra accepts the secret. Then store it with `bp org oidc-rotate-secret <org> - --client_secret_expires_at <expiry date> < <secret file>`. The next sign-in uses it. Without `--client_secret_expires_at` the stored date is cleared.
 3. Sign in once through the connection. Then delete the old secret with `az ad app credential delete --id <client id> --key-id <old key id>`. `az ad app credential list --id <client id>` lists the key ids and start dates.
 
-With `BARKPARK_TOKEN_EXPIRY_WARNINGS=on`, the operators on `BARKPARK_OPERATOR_EMAILS` and the owners and admins of the organization's workspaces get a mail 30, 14 and 7 days before the stored date. `bp instance check` prints the date for each connection when it can read the database, and fails once the date has passed. Set a date on an existing connection with `bp org oidc-update <org> --client_secret_expires_at <date>`.
+With `BARKPARK_TOKEN_EXPIRY_WARNINGS=on`, the owners of the operator tokens and the owners and admins of the organization's workspaces get a mail 30, 14 and 7 days before the stored date. `bp instance check` prints the date for each connection when it can read the database, and fails once the date has passed. Set a date on an existing connection with `bp org oidc-update <org> --client_secret_expires_at <date>`.

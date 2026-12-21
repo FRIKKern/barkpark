@@ -11,6 +11,16 @@ defmodule Barkpark.Content.MutationEvent do
     field :rev, :string
     field :previous_rev, :string
     field :document, :map
+    # Separate from the flattened envelope shared with sync and webhooks.
+    # NULL means no known content title, including events before #37335.
+    field :paper_content_title, :string
+    # The row's owner on an `owner_scoped` type (nil for an unowned row). The
+    # only record of it once the row is gone: `ListenController.redacted_result/4`
+    # holds a tombstone to it. `owner_recorded` is true on every event written
+    # since the column existed, so a nil `owner_id` there means UNOWNED; false
+    # (older events) means unknown.
+    field :owner_id, :binary_id
+    field :owner_recorded, :boolean, default: false
 
     # Origin tag (P2 push). Local writes carry "api"/"studio"/"cli"/"worker";
     # PULL-applied writes carry "sync" so the push outbox EXCLUDES them
@@ -27,5 +37,11 @@ defmodule Barkpark.Content.MutationEvent do
       type: :binary_id
 
     field :inserted_at, :utc_datetime_usec
+
+    # The writing transaction's id (`xid8`), set by the column default
+    # `pg_current_xact_id()`, never by Ecto. The changed-since cursor orders by
+    # it (`Content.EventLog.changes_page/4`). NULL on events written before the
+    # column existed. Not loaded by default; that read selects it.
+    field :xact_id, :integer, writable: :never, load_in_query: false
   end
 end

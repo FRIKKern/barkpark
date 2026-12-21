@@ -64,6 +64,8 @@ defmodule BarkparkWeb.Studio.StructureCopyTest do
 
   defp titles(%{title: title}), do: [title]
 
+  # Plugins-off: the plugins contribute these desk titles
+  @tag :requires_plugins
   test "a Norwegian Studio reads Barkpark's words in Norwegian and the workspace's as written" do
     localized =
       Gettext.with_locale(BarkparkWeb.Gettext, "nb_NO", fn -> StructureCopy.localize(tree()) end)
@@ -94,6 +96,8 @@ defmodule BarkparkWeb.Studio.StructureCopyTest do
     assert localized == tree()
   end
 
+  # Plugins-off: needs default-enabled plugins and their type titles
+  @tag :requires_plugins
   test "every default-enabled plugin's type titles and desk labels have a translation marker" do
     markers = MapSet.new(StructureCopy.markers())
 

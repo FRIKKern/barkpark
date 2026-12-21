@@ -45,9 +45,7 @@ python3 -c 'import yaml' 2>/dev/null || { echo "HARNESS-UNAVAILABLE: no PyYAML" 
 [ -f "$SUBJECT" ]  || { echo "HARNESS-UNAVAILABLE: $SUBJECT missing" >&2; exit 2; }
 [ -f "$WORKFLOW" ] || { echo "HARNESS-UNAVAILABLE: $WORKFLOW missing" >&2; exit 2; }
 
-PASS=0; FAIL=0
-ok()  { PASS=$((PASS+1)); printf '  ok   %s\n' "$1"; }
-bad() { FAIL=$((FAIL+1)); printf '  FAIL %s\n' "$1" >&2; }
+. "$(dirname "${BASH_SOURCE[0]}")/lib/harness.sh"
 
 # rc CAPTURED WITHOUT A PIPE. `bash x | tail; echo $?` reports tail's status, and
 # under `set -o pipefail` a `grep -q` writer answers 141 on a MATCH. Every
@@ -59,8 +57,7 @@ expect_rc() { # name want stdin-file args...
   if [ "$got" -eq "$want" ]; then ok "$name (rc=$got)"; else bad "$name — wanted rc=$want, got rc=$got"; fi
 }
 
-TMP="$(mktemp -d)"
-trap 'rm -rf "$TMP"' EXIT
+harness_tmpdir
 : > "$TMP/none"
 printf '9001 aaaaaaa queued\n'       > "$TMP/queued"
 printf '9002 bbbbbbb in_progress\n'  > "$TMP/running"

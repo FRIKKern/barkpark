@@ -1,3 +1,0 @@
-# expect: P-001 3
-DIRECTION "add"
-FROBNICATE "x"

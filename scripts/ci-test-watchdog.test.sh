@@ -21,39 +21,35 @@ set -uo pipefail
 
 HERE="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 DOG="$HERE/ci-test-watchdog.sh"
-tmp="$(mktemp -d)"
-trap 'rm -rf "$tmp"' EXIT
+. "$(dirname "${BASH_SOURCE[0]}")/lib/harness.sh"
+harness_tmpdir
 
-pass=0 fail=0
-ok() { pass=$((pass + 1)); echo "  ok   — $1"; }
-bad() { fail=$((fail + 1)); echo "  FAIL — $1"; }
-
-run() { # run <case> <args...>: output in $tmp/<case>.out, exit code in $rc
+run() { # run <case> <args...>: output in $TMP/<case>.out, exit code in $rc
   local c="$1"; shift
-  bash "$@" >"$tmp/$c.out" 2>&1
+  bash "$@" >"$TMP/$c.out" 2>&1
   rc=$?
 }
 
 echo "ci-test-watchdog.test.sh"
 
 # 1. A healthy command: its output passes through, its 0 stays 0, nothing fires.
-run 1 "$DOG" --out "$tmp/d1" -- bash -c 'echo hello; echo world'
-if [ "$rc" -eq 0 ] && grep -qx world "$tmp/1.out" && ! grep -q FIRED "$tmp/1.out"; then
+run 1 "$DOG" --out "$TMP/d1" -- bash -c 'echo hello; echo world'
+if [ "$rc" -eq 0 ] && grep -qx world "$TMP/1.out" && ! grep -q FIRED "$TMP/1.out"; then
   ok "a green command stays green and its output passes through"
-else bad "case 1: rc=$rc"; sed 's/^/       /' "$tmp/1.out"; fi
+else bad "case 1: rc=$rc"; sed 's/^/       /' "$TMP/1.out"; fi
 
 # 2. A red command stays red, with its own exit code.
-run 2 "$DOG" --out "$tmp/d2" -- bash -c 'echo failing; exit 3'
-if [ "$rc" -eq 3 ] && ! grep -q FIRED "$tmp/2.out"; then ok "a red command keeps its own exit code (3)"
+run 2 "$DOG" --out "$TMP/d2" -- bash -c 'echo failing; exit 3'
+if [ "$rc" -eq 3 ] && ! grep -q FIRED "$TMP/2.out"; then ok "a red command keeps its own exit code (3)"
 else bad "case 2: rc=$rc (want 3)"; fi
 
 # 3. A command that goes silent is stopped after --quiet seconds, and fails 124.
 t0=$(date +%s)
-run 3 "$DOG" --quiet 2 --out "$tmp/d3" -- bash -c 'echo started; sleep 60'
+run 3 "$DOG" --quiet 2 --out "$TMP/d3" -- bash -c 'echo started; sleep 60'
 dt=$(($(date +%s) - t0))
-if [ "$rc" -eq 124 ] && grep -q "FIRED: no test output for 2s" "$tmp/3.out" && [ "$dt" -lt 20 ]; then
+if [ "$rc" -eq 124 ] && grep -q "FIRED: no test output for 2s" "$TMP/3.out" && [ "$dt" -lt 20 ]; then
   ok "a silent command is failed in ${dt}s, named 'no test output'"
-else bad "case 3: rc=$rc after ${dt}s"; sed 's/^/       /' "$tmp/3.out"; fi
+else bad "case 3: rc=$rc after ${dt}s"; sed 's/^/       /' "$TMP/3.out"; fi
 
 # 4. A silent BEAM is dumped: erl_crash.dump exists and the summary names the process.
 if command -v elixir >/dev/null 2>&1; then
@@ -63,31 +59,31 @@ if command -v elixir >/dev/null 2>&1; then
   probe='Process.register(self(), :watchdog_hang_probe); for _ <- 1..5000, do: send(self(), :stuck); File.write!(System.fetch_env!("READY"), ""); Process.sleep(:infinity)'
   t0=$(date +%s)
   # shellcheck disable=SC2016 # $0 and $READY expand in the inner bash
-  run 4 "$DOG" --quiet 3 --out "$tmp/d4" -- env READY="$tmp/ready4" bash -c \
+  run 4 "$DOG" --quiet 3 --out "$TMP/d4" -- env READY="$TMP/ready4" bash -c \
     'elixir -e "$0" & until [ -f "$READY" ]; do echo booting; sleep 0.5; done; wait' "$probe"
   # The probe holds 5000 unread messages: it must top the by-queue list.
   dt=$(($(date +%s) - t0))
-  if [ "$rc" -eq 124 ] && [ -s "$tmp/d4/erl_crash.dump" ] && [ "$dt" -lt 60 ] &&
-    grep -A1 -- "-- top 15 by message queue" "$tmp/4.out" | grep -q "^5000.*watchdog_hang_probe"; then
+  if [ "$rc" -eq 124 ] && [ -s "$TMP/d4/erl_crash.dump" ] && [ "$dt" -lt 60 ] &&
+    grep -A1 -- "-- top 15 by message queue" "$TMP/4.out" | grep -q "^5000.*watchdog_hang_probe"; then
     ok "a silent BEAM leaves erl_crash.dump in ${dt}s; the summary puts :watchdog_hang_probe (5000 queued) on top"
-  else bad "case 4: rc=$rc after ${dt}s (want 124 in under 60 s)"; sed 's/^/       /' "$tmp/4.out" | tail -30; fi
+  else bad "case 4: rc=$rc after ${dt}s (want 124 in under 60 s)"; sed 's/^/       /' "$TMP/4.out" | tail -30; fi
 elif [ -n "${CI:-}" ]; then bad "case 4: no elixir on PATH in CI"
 else echo "  skip — case 4 (no elixir on PATH)"; fi
 
 # 5. The memory floor fires (an absurd floor is always crossed).
 if [ -r /proc/meminfo ]; then
-  run 5 "$DOG" --min-mem-mb 999999999 --out "$tmp/d5" -- bash -c 'echo up; sleep 30'
-  if [ "$rc" -eq 124 ] && grep -q "FIRED: free memory" "$tmp/5.out"; then ok "the free-memory floor fires"
-  else bad "case 5: rc=$rc"; sed 's/^/       /' "$tmp/5.out"; fi
+  run 5 "$DOG" --min-mem-mb 999999999 --out "$TMP/d5" -- bash -c 'echo up; sleep 30'
+  if [ "$rc" -eq 124 ] && grep -q "FIRED: free memory" "$TMP/5.out"; then ok "the free-memory floor fires"
+  else bad "case 5: rc=$rc"; sed 's/^/       /' "$TMP/5.out"; fi
 elif [ -n "${CI:-}" ]; then bad "case 5: no /proc/meminfo in CI"
 else echo "  skip — case 5 (no /proc/meminfo here)"; fi
 
 # 6. Cut the quiet check out: case 3's command must then run on (no fire, no 124).
-sed '/fired="no test output/d' "$DOG" >"$tmp/gutted.sh"
-if cmp -s "$DOG" "$tmp/gutted.sh"; then bad "case 6: the quiet check was not found to cut"
+sed '/fired="no test output/d' "$DOG" >"$TMP/gutted.sh"
+if cmp -s "$DOG" "$TMP/gutted.sh"; then bad "case 6: the quiet check was not found to cut"
 else
-  run 6 "$tmp/gutted.sh" --quiet 2 --out "$tmp/d6" -- bash -c 'echo started; sleep 6; exit 0'
-  if [ "$rc" -eq 0 ] && ! grep -q FIRED "$tmp/6.out"; then ok "with the quiet check cut out, case 3 no longer fires (the check is what fires)"
+  run 6 "$TMP/gutted.sh" --quiet 2 --out "$TMP/d6" -- bash -c 'echo started; sleep 6; exit 0'
+  if [ "$rc" -eq 0 ] && ! grep -q FIRED "$TMP/6.out"; then ok "with the quiet check cut out, case 3 no longer fires (the check is what fires)"
   else bad "case 6: the gutted copy still fired (rc=$rc)"; fi
 fi
 
@@ -103,15 +99,15 @@ if command -v elixir >/dev/null 2>&1; then
   probe="Port.open({:spawn, \"sleep $((mark + 1))\"}, []); spawn(fn -> System.cmd(\"sleep\", [\"$((mark + 2))\"]) end); spawn(fn -> System.cmd(\"elixir\", [\"-e\", \"Process.sleep(:infinity)\", \"wdmark$mark\"]) end); Process.sleep(500); File.write!(System.fetch_env!(\"READY\"), \"\"); Process.sleep(:infinity)"
   t0=$(date +%s)
   # shellcheck disable=SC2016 # $0 and $READY expand in the inner bash
-  run 7 "$DOG" --quiet 3 --out "$tmp/d7" -- env READY="$tmp/ready7" bash -c \
+  run 7 "$DOG" --quiet 3 --out "$TMP/d7" -- env READY="$TMP/ready7" bash -c \
     'elixir -e "$0" & until [ -f "$READY" ]; do echo booting; sleep 0.5; done; wait' "$probe"
   dt=$(($(date +%s) - t0))
   sleep 1
   left="$(alive "sleep $((mark + 1))")$(alive "sleep $((mark + 2))")$(alive "wdmark$mark")"
-  if [ "$rc" -eq 124 ] && [ -s "$tmp/d7/erl_crash.dump" ] && [ -z "${left// /}" ] && [ "$dt" -lt 60 ]; then
+  if [ "$rc" -eq 124 ] && [ -s "$TMP/d7/erl_crash.dump" ] && [ -z "${left// /}" ] && [ "$dt" -lt 60 ]; then
     ok "on fire, the BEAM's Port, System.cmd and child-VM processes are gone too (${dt}s)"
   else
-    bad "case 7: rc=$rc after ${dt}s, still alive: ${left:-none}"; sed 's/^/       /' "$tmp/7.out" | tail -20
+    bad "case 7: rc=$rc after ${dt}s, still alive: ${left:-none}"; sed 's/^/       /' "$TMP/7.out" | tail -20
     # shellcheck disable=SC2086 # one pid per word
     kill -9 $left 2>/dev/null
   fi
@@ -124,10 +120,10 @@ else echo "  skip — case 7 (no elixir on PATH)"; fi
 sig_case() { # sig_case <case> <SIG> <want rc> <sleep secs>
   local c="$1" sig="$2" want="$3" secs="$4" dog
   set -m
-  bash "$DOG" --out "$tmp/d$c" -- bash -c "trap '' INT; echo up; sleep $secs; echo late" >"$tmp/$c.out" 2>&1 &
+  bash "$DOG" --out "$TMP/d$c" -- bash -c "trap '' INT; echo up; sleep $secs; echo late" >"$TMP/$c.out" 2>&1 &
   dog=$!
   set +m
-  for _ in $(seq 1 50); do grep -q up "$tmp/$c.out" && break; sleep 0.2; done
+  for _ in $(seq 1 50); do grep -q up "$TMP/$c.out" && break; sleep 0.2; done
   kill -"$sig" "$dog"
   wait "$dog"
   rc=$?
@@ -151,10 +147,10 @@ sig_case 9 INT 130 $((mark + 4))
 if command -v elixir >/dev/null 2>&1; then
   probe="Port.open({:spawn, \"sleep $((mark + 5))\"}, []); spawn(fn -> System.cmd(\"elixir\", [\"-e\", \"Process.sleep(:infinity)\", \"wdgrp$mark\"]) end); Process.sleep(500); File.write!(System.fetch_env!(\"READY\"), \"\"); Process.sleep(:infinity)"
   set -m
-  bash "$DOG" --out "$tmp/d10" -- env READY="$tmp/ready10" elixir -e "$probe" >"$tmp/10.out" 2>&1 &
+  bash "$DOG" --out "$TMP/d10" -- env READY="$TMP/ready10" elixir -e "$probe" >"$TMP/10.out" 2>&1 &
   dog=$!
   set +m
-  for _ in $(seq 1 120); do [ -f "$tmp/ready10" ] && break; sleep 0.5; done
+  for _ in $(seq 1 120); do [ -f "$TMP/ready10" ] && break; sleep 0.5; done
   sleep 2 # one watchdog pass, so its snapshot holds the port children
   kill -INT -- -"$dog"
   wait "$dog"
@@ -171,5 +167,4 @@ if command -v elixir >/dev/null 2>&1; then
 elif [ -n "${CI:-}" ]; then bad "case 10: no elixir on PATH in CI"
 else echo "  skip — case 10 (no elixir on PATH)"; fi
 
-echo "ci-test-watchdog.test.sh: $pass passed, $fail failed"
-[ "$fail" -eq 0 ]
+harness_finish "ci-test-watchdog.test.sh"

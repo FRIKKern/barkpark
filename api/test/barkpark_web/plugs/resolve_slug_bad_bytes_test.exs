@@ -293,9 +293,14 @@ defmodule BarkparkWeb.Plugs.ResolveSlugBadBytesTest do
       [id]
     )
 
+    raw = admin_token()
+    # The app-token mint for another user into a workspace the bearer holds no
+    # seat in is the platform operator's.
+    Barkpark.OperatorAllowlistFixtures.list_operator!(raw)
+
     conn =
       conn
-      |> put_req_header("authorization", "Bearer " <> admin_token())
+      |> put_req_header("authorization", "Bearer " <> raw)
       |> put_req_header("content-type", "application/json")
 
     mint = fn path, workspace ->

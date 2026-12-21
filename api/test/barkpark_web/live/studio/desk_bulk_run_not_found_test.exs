@@ -37,20 +37,29 @@ defmodule BarkparkWeb.Studio.DeskBulkRunNotFoundTest do
   end
 
   # The run as the desk starts it: every planned row is to be written.
-  defp run(c, action, ids) do
+  defp prepare(c, action, ids) do
     plan = for id <- ids, do: {id, :write}
-    work = BulkRun.work(c.socket, "desk-pane-1-test", %{type: c.type}, action, plan, [])
-    work.()
+
+    socket =
+      if action == :publish,
+        do: BarkparkWeb.PublishReviewTestHelpers.approved_bulk_socket(c.socket, c.type, ids),
+        else: c.socket
+
+    BulkRun.work(socket, "desk-pane-1-test", %{type: c.type}, action, plan, [])
   end
 
-  test "a row already published elsewhere counts as skipped", c do
+  test "another writer publishes a ticked draft after planning and it counts as no changes", c do
     [a, b] = for k <- 1..2, do: "brnf-#{c.n}-#{k}"
     for id <- [a, b], do: draft!(c.type, id)
 
-    # Another tab publishes the second before its turn.
-    {:ok, _} = Content.publish_document(b, c.type, @dataset)
+    assert %{^a => {true, false}, ^b => {true, false}} =
+             BulkRun.stored(c.socket, %{type: c.type, ids: [a, b]})
 
-    assert {:publish, outcomes, written} = run(c, :publish, [a, b])
+    work = prepare(c, :publish, [a, b])
+    writer = Task.async(fn -> Content.publish_document(b, c.type, @dataset) end)
+    assert {:ok, _} = Task.await(writer)
+
+    assert {:publish, outcomes, written} = work.()
     assert outcomes == [:done, :skipped]
     assert written == [a]
 
@@ -69,13 +78,19 @@ defmodule BarkparkWeb.Studio.DeskBulkRunNotFoundTest do
       {:ok, _} = Content.publish_document(id, c.type, @dataset)
     end
 
+    work = prepare(c, :unpublish, [a, b])
     {:ok, _} = Content.unpublish_document(b, c.type, @dataset)
 
-    assert {:unpublish, [:done, :skipped], [^a]} = run(c, :unpublish, [a, b])
+    assert {:unpublish, [:done, :skipped], [^a]} = work.()
   end
 
-  test "a row that is not stored at all is still gone", c do
-    assert {:publish, [outcome], []} = run(c, :publish, ["brnf-#{c.n}-missing"])
+  test "a ticked draft deleted after planning is gone", c do
+    id = "brnf-#{c.n}-deleted"
+    draft!(c.type, id)
+    work = prepare(c, :publish, [id])
+    {:ok, _} = Content.delete_document(id, c.type, @dataset)
+
+    assert {:publish, [outcome], []} = work.()
     assert outcome == BulkRun.gone()
   end
 end

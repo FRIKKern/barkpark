@@ -68,7 +68,15 @@ defmodule Barkpark.Search.QueryPipeline do
     {hits, total, recovery, engine_meta, engine_used} =
       case surface do
         "documents" ->
-          search_documents(scope, parsed, config, context, opts)
+          # A channel process serves many searches. Share one title projection
+          # across recovery passes and discard it before the next message.
+          if opts[:engine] == "indx" and opts[:memoize] != true do
+            Barkpark.Content.WriteScope.with_process_memo(fn ->
+              search_documents(scope, parsed, config, context, opts)
+            end)
+          else
+            search_documents(scope, parsed, config, context, opts)
+          end
 
         "media" ->
           {h, t, r} = search_media(scope, parsed, config, context, opts)
@@ -77,6 +85,13 @@ defmodule Barkpark.Search.QueryPipeline do
         _ ->
           {[], 0, nil, %{}, nil}
       end
+
+    # Report once for the whole search, even if a recovery pass served it.
+    if engine_meta[:paper_titles_partial] do
+      :telemetry.execute([:barkpark, :search, :paper_titles_partial], %{count: 1}, %{
+        workspace_id: opts[:workspace_id] || "global"
+      })
+    end
 
     highlights = highlight_hits(surface, hits, parsed, config, scope, opts)
     ms = div(System.monotonic_time(:microsecond) - t0, 1000)
@@ -105,6 +120,7 @@ defmodule Barkpark.Search.QueryPipeline do
        facets: Map.get(engine_meta, :facets),
        truncation: Map.get(engine_meta, :truncation),
        collapse: Map.get(engine_meta, :collapse),
+       paper_titles_partial: Map.get(engine_meta, :paper_titles_partial, false),
        # "all" when every word had to match, "any" when one word was enough
        # (the caller asked, or `match_any` recovery ran). nil for a browse and
        # for an engine that does not report it.
@@ -210,6 +226,8 @@ defmodule Barkpark.Search.QueryPipeline do
         # The type-ahead fast path (task-7e7891dbf1f488ee): no facets, a small
         # ranking pool, no stored vector read, and no recovery pass below.
         suggest: Keyword.get(opts, :suggest, false),
+        omit_title: Keyword.get(opts, :omit_title, false),
+        shared_index: opts[:engine] == "indx",
         # `?boost=popularity` (task-5feac4e826cff9a5): the Postgres retriever
         # adds the document's view score to relevance. Other engines ignore it.
         boost: Keyword.get(opts, :boost),
@@ -220,6 +238,7 @@ defmodule Barkpark.Search.QueryPipeline do
         # for the very same scope.
         memoize: Keyword.get(opts, :memoize, false)
       ]
+      |> Barkpark.Content.Today.prepare_read()
 
     # Engine dispatch lives here (not the controller) so highlights + recovery
     # wrap EVERY engine. The D3-b gate: a non-postgres engine without a binary
@@ -234,13 +253,14 @@ defmodule Barkpark.Search.QueryPipeline do
         Retrievers.resolve(%{"engine" => engine}, scope, retriever_opts)
       end
 
-    # Engine honesty: the requested engine only counts as SERVED when its own
-    # retriever module answered. Both silent postgres substitutions — the D3-b
-    # tenant gate above and Retrievers.resolve/1's unknown-engine fallback —
-    # resolve to DocumentsRetriever, so the module identity IS the truth.
-    primary_engine = if retriever == DocumentsRetriever, do: "postgres", else: engine
-
     {hits, total, engine_meta} = retriever.search(scope, parsed, config, retriever_opts)
+
+    # An engine can discover stale records only after fetching its pool.
+    # Report the same fallback as a refusal at dispatch time.
+    primary_engine =
+      if retriever == DocumentsRetriever or engine_meta[:postgres_fallback] == true,
+        do: "postgres",
+        else: engine
 
     strategy = Map.get(config, "zero_hit_strategy", "drop_tokens")
     # Thin-results threshold: when a query returns SOME but few hits, widening
@@ -319,11 +339,7 @@ defmodule Barkpark.Search.QueryPipeline do
     # regardless of zero-hit recovery — facets describe the whole dataset, so
     # they stay meaningful even when the text matched nothing. `match` names
     # the rule of the pass that SERVED the hits.
-    engine_meta =
-      case Map.fetch(final_meta, :match) do
-        {:ok, m} -> Map.put(engine_meta, :match, m)
-        :error -> engine_meta
-      end
+    engine_meta = Map.merge(engine_meta, Map.take(final_meta, [:match, :paper_titles_partial]))
 
     {final_hits, final_total, recovery, engine_meta, engine_used}
   end
@@ -514,7 +530,7 @@ defmodule Barkpark.Search.QueryPipeline do
       memoize: Keyword.get(opts, :memoize, false)
     ]
 
-    case Content.get_schema(type, scope, schema_opts) do
+    case Content.Schema.get_schema_for_redaction(type, scope, schema_opts) do
       {:ok, schema} -> schema
       _ -> nil
     end

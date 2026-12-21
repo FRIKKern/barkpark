@@ -64,10 +64,10 @@
 //
 // Every verdict this file emits is derived from RAW fields. It never trusts a
 // row's own `identical` flag, `diffs` array, or the run's summary counters.
-// This is the entire reason the file exists: studio-desk-compare.mjs:216-218
-// copies the artefact's guard scalars straight out of the artefact without
-// recomputing them, so it structurally cannot catch a row whose stated verdict
-// contradicts its own numbers. Here those stated verdicts ARE read — but only
+// This is the entire reason the file exists: the earlier studio-desk-compare.mjs
+// (since removed) copied the artefact's guard scalars straight out of the
+// artefact without recomputing them, so it could not catch a row whose stated
+// verdict contradicts its own numbers. Here those stated verdicts ARE read — but only
 // to be CROSS-EXAMINED against the recomputed answer. A disagreement is reported
 // by name as SELF_INCONSISTENT and is a MISMATCH, never a silent pass.
 //

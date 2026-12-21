@@ -18,6 +18,10 @@ defmodule BarkparkWeb.Studio.StudioLive.RefusedSave do
   4. Still refused: that field is held. Its value stays in the form buffer,
      and the reason is kept with it.
 
+  A refusal for a moved revision skips 2 and 3: leaving fields out cannot
+  win a rev race, and each post already retried it `Forms.max_attempts/0`
+  times. So one autosave makes at most that many write attempts (#26161).
+
   A post from the explicit Save button is never cut down: it lands whole or
   says why not.
 
@@ -34,22 +38,22 @@ defmodule BarkparkWeb.Studio.StudioLive.RefusedSave do
 
   With no field to name, `status/1` adds the reason to "Save failed".
 
-  ## A refused clear is not held
+  ## A refused clear leaves free text blank on screen and the stored value intact
 
   In the desk, a change that takes text away from the stored value is a
   clear: the field or a key in it unset (`Forms.unset/0`, or "" over a
   value), a language or a key left out, or emptied, also inside an array
-  row. A refused clear is not held (task-48b10c6eb7ec20c5,
-  task-8513709a4e52f781). Held, it was in the buffer, so the next post of
-  another field wrote it, and undo then took back only that other field.
+  row. Keeping a refused clear in the buffer let the next edit to another
+  field persist the clear. Undo then restored only that other field
+  (task-48b10c6eb7ec20c5, task-8513709a4e52f781).
 
   The buffer keeps the stored value instead (a pick puts its form in the
   buffer before the write; that is set back), and `editor_refused_clears`
   keeps the field with the reason. While the buffer still holds that value:
   the field reads "Not saved: <reason>" and is named in the save region, as
   a held field is, and a later post of another field, the explicit Save
-  too, leaves it out, as the page can still show it empty (the input had
-  the focus when the refusal came back). A change of the field itself is a
+  too, leaves it out. Free text stays empty on the page even after focus
+  moves (`display_form/1`). A change of the field itself is a
   new try. A reload, or another document, drops it.
   """
   use Gettext, backend: BarkparkWeb.Gettext
@@ -59,6 +63,7 @@ defmodule BarkparkWeb.Studio.StudioLive.RefusedSave do
   alias Barkpark.Content
   alias Barkpark.Content.Forms
   alias BarkparkWeb.Studio.SaveStatus
+  alias BarkparkWeb.Studio.StudioLive.Handlers.RemoteValues
   alias BarkparkWeb.Studio.StudioLive.PostedEdits
   alias BarkparkWeb.Studio.StudioLive.Shared
 
@@ -111,7 +116,9 @@ defmodule BarkparkWeb.Studio.StudioLive.RefusedSave do
     assign(socket,
       save_status: token,
       editor_save_error: reason_text(reason),
-      editor_save_error_fields: by_field(reason)
+      editor_save_error_fields: by_field(reason),
+      editor_save_refused: refused_fields(reason),
+      editor_save_race: match?({:rev_mismatch, _}, reason)
     )
   end
 
@@ -133,7 +140,9 @@ defmodule BarkparkWeb.Studio.StudioLive.RefusedSave do
         editor_post_target: keys,
         editor_post_path: socket.assigns[:editor_save_path],
         editor_save_error: nil,
-        editor_save_error_fields: nil
+        editor_save_error_fields: nil,
+        editor_save_refused: nil,
+        editor_save_race: false
       )
 
     out = writer.(socket, params, trigger)
@@ -148,22 +157,107 @@ defmodule BarkparkWeb.Studio.StudioLive.RefusedSave do
   def write(socket, params, trigger, writer), do: writer.(socket, params, trigger)
 
   # Each cut-down post is tried from the socket as it was before the refused
-  # attempt, so a landed one carries no flash from the refusal.
+  # attempt, so a landed one carries no flash from the refusal. A post that
+  # lost the rev race through all its retries ends the fall-back: a smaller
+  # post loses it too (#26161).
+  #
+  # A write of several fields at once (Paste document, #27096) first tries
+  # without the ones the refusal names. Left out, one refusal can uncover
+  # another (the schema check's field, then a title over its column), so
+  # each try leaves out every field named so far, until the rest land in one
+  # save or nothing is left. Each named field is held with its own refusal's
+  # words.
   defp fall_back(socket, out, params, trigger, keys, writer) do
     held_keys = Map.keys(live(socket.assigns)) -- keys
+    try = &writer.(socket, &1, trigger)
 
+    case without_refused(out, params, held_keys, keys, try, []) do
+      {:landed, landed, named} -> hold_named(landed, params, named)
+      {:all_named, failed, named} -> hold_named(failed, params, named)
+      {:none, last} -> fall_back_whole(last, out, params, held_keys, keys, try)
+    end
+  end
+
+  # `named` is `[{refusal, fields}]`, newest first. Each try names at least
+  # one more of `keys`, so this ends within `length(keys)` tries.
+  defp without_refused(out, params, held_keys, keys, try, named) do
+    done = Enum.flat_map(named, &elem(&1, 1))
+    new = refused_targets(out, keys) -- done
+    left = keys -- (done ++ new)
+
+    cond do
+      new == [] or raced?(out) -> {:none, out}
+      # Every field the first refusal names: a smaller post is tried as before.
+      left == [] and done == [] -> {:none, out}
+      left == [] -> {:all_named, out, [{out, new} | named]}
+      true -> try_without(params, held_keys, keys, try, [{out, new} | named], done ++ new)
+    end
+  end
+
+  defp try_without(params, held_keys, keys, try, named, refused) do
+    post = Map.drop(params, held_keys ++ refused)
+    tried = try.(post)
+
+    cond do
+      not failed?(tried) -> {:landed, release(tried, post), named}
+      raced?(tried) -> {:none, tried}
+      true -> without_refused(tried, params, held_keys, keys, try, named)
+    end
+  end
+
+  defp hold_named(socket, params, named),
+    do:
+      Enum.reduce(named, socket, fn {refusal, keys}, acc -> hold(acc, params, keys, refusal) end)
+
+  # No field left out saved the rest: the post without the held fields, then
+  # the changed field alone.
+  defp fall_back_whole(last, out, params, held_keys, keys, try) do
     attempts =
       [Map.drop(params, held_keys), Map.take(params, keys)]
       |> Enum.reject(&(&1 == params or &1 == %{}))
-      |> Enum.dedup()
+      |> Enum.uniq()
+      |> then(&if(raced?(last), do: [], else: &1))
 
-    last =
-      Enum.reduce_while(attempts, out, fn post, _last ->
-        tried = writer.(socket, post, trigger)
-        if failed?(tried), do: {:cont, tried}, else: {:halt, release(tried, post)}
+    result =
+      Enum.reduce_while(attempts, {last, nil}, fn post, _last ->
+        tried = try.(post)
+
+        cond do
+          not failed?(tried) -> {:halt, {release(tried, post), post}}
+          raced?(tried) -> {:halt, {tried, nil}}
+          true -> {:cont, {tried, nil}}
+        end
       end)
 
-    if failed?(last), do: hold(last, params, keys), else: last
+    case result do
+      {landed, %{} = post} -> hold(landed, params, keys -- Map.keys(post), out)
+      {failed, nil} -> if failed?(failed), do: hold(failed, params, keys), else: failed
+    end
+  end
+
+  # The fields of a write of several that the refusal names as its own: the
+  # schema check's fields, or a changeset's (a title over its column).
+  defp refused_targets(_out, keys) when length(keys) < 2, do: []
+
+  defp refused_targets(out, keys) do
+    named = out.assigns[:editor_save_refused] || []
+    Enum.filter(keys, &(&1 in named))
+  end
+
+  # The top-level fields a refusal names: the schema check's, or a
+  # changeset's (a title over its column).
+  defp refused_fields(%Ecto.Changeset{} = changeset) do
+    changeset
+    |> Ecto.Changeset.traverse_errors(& &1)
+    |> Map.keys()
+    |> Enum.map(&to_string/1)
+  end
+
+  defp refused_fields(reason) do
+    case by_field(reason) do
+      %{} = fields -> Map.keys(fields)
+      _ -> []
+    end
   end
 
   defp target_keys(socket, params) do
@@ -173,11 +267,19 @@ defmodule BarkparkWeb.Studio.StudioLive.RefusedSave do
     end
   end
 
+  defp raced?(socket), do: socket.assigns[:editor_save_race] == true
+
   defp failed?(socket),
     do: socket.assigns[:save_status] in @failed and is_map(socket.assigns[:editor_doc])
 
   # A field in a post that landed is saved.
   defp release(socket, post) do
+    # Other tabs did not post their pending edits.
+    unsaved = socket.assigns[:editor_unsaved_keys] || MapSet.new()
+
+    socket =
+      assign(socket, :editor_unsaved_keys, MapSet.difference(unsaved, MapSet.new(Map.keys(post))))
+
     case socket.assigns[:editor_refused] do
       {key, held} when held != %{} ->
         assign(socket, :editor_refused, {key, Map.drop(held, Map.keys(post))})
@@ -195,11 +297,16 @@ defmodule BarkparkWeb.Studio.StudioLive.RefusedSave do
   # names another field (the stored document already breaks a rule), nothing
   # is held: the save region says which field, and the typed value stays in
   # the form (`Fields.keep_unsaved_values/3`).
-  defp hold(socket, _params, []), do: socket
+  #
+  # `refusal` is the socket the refusal's words are read from: the refused
+  # write itself, when a smaller post then landed.
+  defp hold(socket, params, keys, refusal \\ nil)
+  defp hold(socket, _params, [], _refusal), do: socket
 
-  defp hold(socket, params, keys) do
-    named = socket.assigns[:editor_save_error_fields]
-    reason = fn key -> (is_map(named) && named[key]) || socket.assigns[:editor_save_error] end
+  defp hold(socket, params, keys, refusal) do
+    said = (refusal || socket).assigns
+    named = said[:editor_save_error_fields]
+    reason = fn key -> (is_map(named) && named[key]) || said[:editor_save_error] end
     stored = stored_form(socket.assigns)
 
     # A clear is never held, whichever field the refusal names.
@@ -289,6 +396,18 @@ defmodule BarkparkWeb.Studio.StudioLive.RefusedSave do
       :editor_refused_clears,
       {doc_key(socket.assigns), Map.merge(live_clears(socket.assigns), refused)}
     )
+  end
+
+  @doc """
+  Draw a refused text clear as empty even after focus moves. The write
+  buffer keeps the stored value so another field's save cannot clear it.
+  """
+  def display_form(assigns) do
+    Enum.reduce(live_clears(assigns), assigns.editor_form, fn {key, _}, form ->
+      if RemoteValues.free_text?(assigns[:editor_schema], key),
+        do: Map.put(form, key, ""),
+        else: form
+    end)
   end
 
   @doc "The top-level fields of the open document whose clear was refused."
@@ -465,6 +584,20 @@ defmodule BarkparkWeb.Studio.StudioLive.RefusedSave do
     do: gettext("The document changed since you loaded it — reload and retry.")
 
   defp reason_text({:document_too_large, _limit, _size}), do: tag(:document_too_large)
+
+  # A live-edit type's save is a publish (gh-27014): a contributor seat is
+  # told why, and who can make the change.
+  defp reason_text(:publish_not_permitted),
+    do:
+      gettext(
+        "Your role can edit drafts but cannot publish, unpublish or delete published documents. Ask a workspace admin."
+      )
+
+  # Words posted as rich text for a body the block canvas edits
+  # (`Forms`, task-6fc0bad8ca9562da): a stale page, or a forged post.
+  defp reason_text(:rich_text_into_block_body),
+    do: gettext("This body is edited in the block editor. Reload to edit it there.")
+
   defp reason_text({:halted, reason}), do: reason_text(reason)
   defp reason_text(reason) when is_binary(reason), do: clip(reason)
   defp reason_text(reason) when is_atom(reason) and not is_nil(reason), do: tag(reason)

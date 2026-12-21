@@ -43,7 +43,7 @@
 # The tag matches cloud/Dockerfile's builder, which has been building this same
 # codebase on glibc: same Elixir 1.18.4, same OTP 27 line, same bookworm
 # date pin, so the two images share one proven base rather than inventing a second.
-FROM hexpm/elixir:1.18.4-erlang-27.3.4.13-debian-bookworm-20260623-slim AS build
+FROM hexpm/elixir:1.18.4-erlang-27.3.4.16-debian-bookworm-20260824-slim AS build
 
 # build-essential (gcc/make/libc-dev) is REQUIRED to compile native NIFs —
 # argon2_elixir (password hashing) builds a C NIF, so a `git`-only image fails
@@ -180,7 +180,7 @@ RUN mix release \
 # did with "EVP_PKEY_sign_message_init: symbol not found". Same codename, same
 # date pin, both bookworm — the two stages are ONE decision. See the build stage
 # for why this family is glibc and not musl (task-f4cff88ca65aca30).
-FROM debian:bookworm-20260623-slim
+FROM debian:bookworm-20261123-slim
 
 # Mirrors what the alpine runtime installed, name-for-name, plus the two things
 # alpine gave for free and debian-slim does not:
@@ -205,7 +205,11 @@ FROM debian:bookworm-20260623-slim
 #                  fine and then reports health=unhealthy forever. GNU wget accepts the
 #                  same `-q -O /dev/null <url>` and exits non-zero on an HTTP error
 #                  status, which is exactly what both callers assert.
+# `apt-get upgrade` pulls the Debian security fixes released after the date
+# pin above, so a rebuild patches the OS even when the pin has not moved.
+# A container scanner flagged 0.2.41 for an unpatched OS on 2026-12-10.
 RUN apt-get update -y \
+  && apt-get upgrade -y --no-install-recommends \
   && apt-get install -y --no-install-recommends \
        libstdc++6 openssl libncurses6 ca-certificates wget \
   && apt-get clean \

@@ -41,12 +41,8 @@ WORKFLOW="$ROOT/.github/workflows/task-lease-renew.yml"
 [ -f "$SUBJECT" ] || { echo "task-lease-renew.test: CANNOT RUN — $SUBJECT is missing" >&2; exit 2; }
 command -v python3 >/dev/null 2>&1 || { echo "task-lease-renew.test: CANNOT RUN — no python3" >&2; exit 2; }
 
-TMP="$(mktemp -d -t task-lease-renew-harness.XXXXXX)"
-trap 'rm -rf "$TMP"' EXIT
-
-PASS=0; FAIL=0
-ok()  { PASS=$((PASS + 1)); echo "  PASS  $1"; }
-bad() { FAIL=$((FAIL + 1)); echo "  FAIL  $1"; }
+. "$(dirname "${BASH_SOURCE[0]}")/lib/harness.sh"
+harness_tmpdir task-lease-renew-harness || exit 1
 
 check() { # $1 label, $2 got, $3 want
   if [ "$2" = "$3" ]; then ok "$1 (= $3)"; else bad "$1 — got '$2', want '$3'"; fi
@@ -432,7 +428,6 @@ reset_stub
 out="$(PR_BODY=$'Fix\n\nTask: task-aaaaaaaaaaaaaaaa' PR_NUMBER=15234 PR_ACTION=synchronize LEDGER_TOKEN=tok FAKE_CURL_CODES=200 FAKE_CURL_RESPONSE="$RENEW_200_LEGACY" run)"
 case "$out" in *"keeps task-aaaaaaaaaaaaaaaa claimed until 2026-09-02T13:45:00Z"*) ok "legacy doc.content.claim shape still reads the until" ;; *) bad "legacy shape not read: $(printf '%s' "$out" | tr '\n' ' ' | cut -c1-200)" ;; esac
 
-echo "task-lease-renew.test.sh: ${PASS} passed, ${FAIL} failed"
-[ "$FAIL" -eq 0 ] || exit 1
+harness_finish "task-lease-renew.test.sh"
 [ "$PASS" -gt 0 ] || { echo "task-lease-renew.test: a green over ZERO cases is not a green" >&2; exit 2; }
 exit 0

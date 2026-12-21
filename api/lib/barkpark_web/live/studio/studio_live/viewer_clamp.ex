@@ -97,6 +97,28 @@ defmodule BarkparkWeb.Studio.StudioLive.ViewerClamp do
     viewer(socket, caps, memberships)
   end
 
+  @doc """
+  Paper history is read-only even for a writer. Only an admin seat can
+  inspect an unverified title. Include this decision in Desk's cache keys.
+  """
+  def revision_viewer(%{assigns: assigns} = socket, "paper") do
+    {caps, memberships} = Caps.derive_with_memberships(assigns)
+
+    unless caps.admin and Caps.write_capable?(assigns, caps),
+      do: context_from_memberships(socket, memberships)
+  end
+
+  def revision_viewer(socket, _type), do: viewer(socket)
+
+  @doc "Apply title provenance before projecting a stored or cached revision."
+  def revision_for_viewer(revision, _schema, nil), do: revision
+
+  def revision_for_viewer(revision, schema, %Content.CallerContext{} = viewer) do
+    revision
+    |> Content.Envelope.revision_source(viewer)
+    |> for_viewer(schema, viewer)
+  end
+
   @doc "Recheck the Desk viewer and update its cached capabilities from the same seat read."
   def recheck_desk_viewer(%{assigns: assigns} = socket, context) do
     {caps, memberships, publish?} = Caps.desk_viewer_seats(assigns)
@@ -181,6 +203,14 @@ defmodule BarkparkWeb.Studio.StudioLive.ViewerClamp do
   """
   def for_viewer(doc, _schema, nil), do: doc
 
+  def for_viewer(
+        %{type: "paper", title: _, content: _} = doc,
+        schema,
+        %Content.CallerContext{} = viewer
+      ) do
+    project_paper(doc, schema, viewer, Content.BoundValues.visible_set(doc, viewer))
+  end
+
   def for_viewer(%{} = doc, schema, %Content.CallerContext{} = viewer) do
     raw = Map.get(doc, :content) || %{}
     content = Content.Envelope.redact_content(doc, schema, viewer)
@@ -190,12 +220,76 @@ defmodule BarkparkWeb.Studio.StudioLive.ViewerClamp do
     |> clamp_title(raw, schema, viewer)
   end
 
+  defp project_paper(doc, schema, viewer, visible) do
+    opts = [visible: visible]
+    title = Content.Envelope.reader_title(doc, schema, viewer, opts)
+    content = Content.Envelope.redact_content(doc, schema, viewer, opts)
+
+    %{doc | title: title, content: content}
+    |> clamp_title(doc.content || %{}, schema, viewer)
+  end
+
+  # Binding visibility depends on the first row's tenant. Batch within that
+  # scope and project in the original list order.
+  defp batch_projection(_docs, nil), do: fn doc, _schema -> doc end
+
+  defp batch_projection(docs, viewer) do
+    scope = &Map.take(&1, [:workspace_id, :project_id, :dataset_id, :dataset])
+
+    bindings =
+      docs
+      |> Enum.filter(&match?(%{type: "paper", title: _, content: _}, &1))
+      |> Enum.group_by(scope)
+      |> Map.new(fn {key, papers} ->
+        {key, Content.BoundValues.visible_for_versions(papers, viewer, :published)}
+      end)
+
+    fn
+      %{type: "paper", title: _, content: _} = doc, schema ->
+        project_paper(doc, schema, viewer, Map.fetch!(bindings, scope.(doc)))
+
+      doc, schema ->
+        for_viewer(doc, schema, viewer)
+    end
+  end
+
+  @doc "List reads use the navigation schema for writers and the scoped redaction schema for viewers."
+  def list_schema(type, dataset, scope, nil), do: Content.resolve_schema(type, dataset, scope)
+
+  def list_schema(type, dataset, scope, _viewer),
+    do: Content.Schema.get_schema_for_redaction(type, dataset, scope)
+
+  @doc """
+  `scope` with a `:group_projection` for `viewer`: the function
+  `Barkpark.Structure.expand/3` runs over the documents a deferred node reads,
+  so a group or a `refList` names only what the viewer may read, redacted as
+  `rows/3` does. A type whose schema the viewer cannot read projects to
+  nothing. Unchanged for `nil` (a writer).
+  """
+  def projection_scope(scope, _dataset, nil), do: scope
+
+  def projection_scope(scope, dataset, viewer) do
+    Keyword.put(scope, :group_projection, fn type, docs ->
+      case list_schema(type, dataset, scope, viewer) do
+        {:ok, schema} -> rows(docs, schema, viewer)
+        _ -> []
+      end
+    end)
+  end
+
   @doc "Project list preview rows through their schema."
   def rows(docs, _schema, nil), do: docs
-  def rows(docs, schema, viewer), do: Enum.map(docs, &for_viewer(&1, schema, viewer))
+  def rows(_docs, nil, _viewer), do: []
+
+  def rows(docs, schema, viewer) do
+    project = batch_projection(docs, viewer)
+    Enum.map(docs, &project.(&1, schema))
+  end
 
   @doc "Project hydrated graph titles through each node's schema."
   def graph_titles(docs, viewer, scope) do
+    project = batch_projection(docs, viewer)
+
     schemas =
       Map.new(MapSet.new(docs, &{&1.dataset, &1.type}), fn {dataset, type} = key ->
         {key, Content.resolve_schema(type, dataset, scope)}
@@ -204,7 +298,7 @@ defmodule BarkparkWeb.Studio.StudioLive.ViewerClamp do
     Map.new(docs, fn doc ->
       title =
         case schemas[{doc.dataset, doc.type}] do
-          {:ok, schema} -> for_viewer(doc, schema, viewer).title
+          {:ok, schema} -> project.(doc, schema).title
           _ -> nil
         end
 
@@ -218,7 +312,7 @@ defmodule BarkparkWeb.Studio.StudioLive.ViewerClamp do
   def clamp_preview_targets(found, viewer, dataset, scope) do
     schemas =
       Map.new(MapSet.new(Map.values(found), & &1.type), fn type ->
-        {type, Content.resolve_schema(type, dataset, scope)}
+        {type, list_schema(type, dataset, scope, viewer)}
       end)
 
     for {id, doc} <- found, {:ok, schema} <- [schemas[doc.type]], into: %{} do

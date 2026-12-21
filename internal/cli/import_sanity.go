@@ -18,6 +18,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/FRIKKern/barkpark/internal/manifest"
 )
@@ -70,6 +71,9 @@ type sanityImport struct {
 	// ids maps a Sanity asset id to its Barkpark asset id once uploaded or
 	// read from the sidecar for this scope.
 	ids map[string]string
+	// deduped counts the asset files not uploaded because a file with the
+	// same SHA-1 was uploaded for them.
+	deduped int
 }
 
 func importIsSanityTarball(p string) bool {
@@ -353,28 +357,84 @@ func (s *sanityImport) pending() int {
 
 // upload sends each asset that has no Barkpark id for this scope, recording
 // each new id in the sidecar as soon as the server confirms it.
-func (s *sanityImport) upload(out *writer, ctx manifest.Context, dataset, scope string) error {
+func (s *sanityImport) upload(out *writer, ctx manifest.Context, dataset, scope string, concurrency int) error {
 	u := ctxScopedURL(ctx, "/v1/media/"+url.PathEscape(dataset)+"/upload")
-	done := 0
-	for _, id := range s.assets {
+	file := func(id string) string {
+		rel, _ := sanityAssetFile(id)
+		return filepath.Join(s.root, filepath.FromSlash(rel))
+	}
+
+	// Every asset file is hashed first (task-c3c095c3969e25d2). A file whose
+	// SHA-1 matches one already uploaded for this scope takes that Barkpark
+	// asset, and of several pending files with the same bytes only the first
+	// is uploaded: the others take its asset id when it lands.
+	sums := make([]string, len(s.assets))
+	if err := importParallel(len(s.assets), concurrency, func(k int) error {
+		sum, err := mediaFileSHA1(file(s.assets[k]))
+		sums[k] = sum
+		return err
+	}); err != nil {
+		return fmt.Errorf("hashing the asset files: %v", err)
+	}
+	known := map[string]string{}
+	for k, id := range s.assets {
+		if s.ids[id] != "" {
+			known[sums[k]] = s.ids[id]
+		}
+	}
+	var leaders []string
+	followers := map[string][]string{}
+	leaderOf := map[string]string{}
+	for k, id := range s.assets {
 		if s.ids[id] != "" {
 			continue
 		}
-		rel, _ := sanityAssetFile(id)
-		bpID, err := s.uploadOne(u, ctx, id, filepath.Join(s.root, filepath.FromSlash(rel)))
+		sum := sums[k]
+		if bp, ok := known[sum]; ok {
+			s.ids[id] = bp
+			s.deduped++
+			continue
+		}
+		if lead, ok := leaderOf[sum]; ok {
+			followers[lead] = append(followers[lead], id)
+			s.deduped++
+			continue
+		}
+		leaderOf[sum] = id
+		leaders = append(leaders, id)
+	}
+	if s.deduped > 0 {
+		if err := sanityWriteSidecar(s.tarball, scope, s.ids); err != nil {
+			return err
+		}
+	}
+
+	// The uploads run on up to concurrency connections. Each one is recorded
+	// in the sidecar as it lands, so a stopped run uploads only the rest.
+	var mu sync.Mutex
+	done := 0
+	return importParallel(len(leaders), concurrency, func(k int) error {
+		id := leaders[k]
+		bpID, err := s.uploadOne(u, ctx, id, file(id))
 		if err != nil {
+			rel, _ := sanityAssetFile(id)
 			return fmt.Errorf("uploading %s: %v", rel, err)
 		}
+		mu.Lock()
+		defer mu.Unlock()
 		s.ids[id] = bpID
+		for _, f := range followers[id] {
+			s.ids[f] = bpID
+		}
 		if err := sanityWriteSidecar(s.tarball, scope, s.ids); err != nil {
 			return err
 		}
 		done++
 		if !out.machineOut() && done%25 == 0 {
-			out.errf("import: %d asset(s) uploaded", done)
+			out.errf("import: %d of %d asset(s) uploaded", done, len(leaders))
 		}
-	}
-	return nil
+		return nil
+	})
 }
 
 func (s *sanityImport) uploadOne(u string, ctx manifest.Context, id, file string) (string, error) {
@@ -443,10 +503,8 @@ func (s *sanityImport) resolve(rows []*importRow) {
 	}
 	rep := strings.NewReplacer(pairs...)
 	for _, r := range rows {
-		for k, m := range r.mutations {
-			if bytes.Contains(m, []byte(sanityPending)) {
-				r.mutations[k] = []byte(rep.Replace(string(m)))
-			}
+		if bytes.Contains(r.doc, []byte(sanityPending)) {
+			r.doc = []byte(rep.Replace(string(r.doc)))
 		}
 	}
 }
@@ -490,7 +548,7 @@ func sanityWriteSidecar(tarball, scope string, ids map[string]string) error {
 
 func (s *sanityImport) summary() map[string]any {
 	return map[string]any{
-		"assets": len(s.assets), "refs": s.refs, "to_upload": s.pending(),
+		"assets": len(s.assets), "refs": s.refs, "to_upload": s.pending(), "deduped": s.deduped,
 		"system_documents_skipped": s.skipped, "assets_file": s.tarball + sanityAssetsSuffix,
 		"portable_text": map[string]any{
 			"converted": s.conv.fields, "kept": append([]string{}, s.conv.kept...),

@@ -59,6 +59,10 @@
       "pinnable": true,
       "reason": "Selectable from a manifest, so a picker may offer it as a palette variant of an already-previewable template."
     },
+    "neutral": {
+      "pinnable": false,
+      "reason": "An optional palette, ink on paper: it ships as design/themes/neutral.json but is ABSENT from the theme enum in templates/barkpark.template.schema.json, so no manifest can select it, and a picker must not offer it as a preview."
+    },
     "iris": {
       "pinnable": false,
       "reason": "Ships as design/themes/iris.json but is ABSENT from the theme enum in templates/barkpark.template.schema.json, so no manifest can select it today. A picker that offered an iris preview would advertise a deploy the descriptor refuses."

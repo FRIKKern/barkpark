@@ -7,7 +7,7 @@ import { useSyncExternalStore } from "react";
  *
  * This is the orthogonal twin of <ThemeToggle/>: that flips light/dark MODE
  * (`data-theme`); this swaps the whole PALETTE (`data-bp-theme`) — evergreen,
- * ember, fjord. The two switches never touch each other's attribute.
+ * ember, fjord, neutral. The two switches never touch each other's attribute.
  *
  * Mechanics mirror theme-toggle.tsx exactly: the initial identity is seeded
  * before paint by the inline script in layout.tsx (localStorage `bp_theme`,
@@ -23,13 +23,14 @@ import { useSyncExternalStore } from "react";
 const THEME_EVENT = "bp:themechange";
 
 // Kept in sync with design/themes/*.json and the emitted [data-bp-theme] blocks.
-const THEMES = ["evergreen", "ember", "fjord"] as const;
+const THEMES = ["evergreen", "ember", "fjord", "neutral"] as const;
 type BpTheme = (typeof THEMES)[number];
 
 const LABELS: Record<BpTheme, string> = {
   evergreen: "Evergreen",
   ember: "Ember",
   fjord: "Fjord",
+  neutral: "Neutral",
 };
 
 function normalize(id: string | undefined): BpTheme {

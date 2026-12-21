@@ -205,11 +205,12 @@ defmodule Barkpark.Sync.Applier do
     mutations =
       [%{"createOrReplace" => result}] ++ maybe_publish(result, type)
 
-    # A mirror writes what the remote holds, fixed types too (Content.FixedDocuments).
+    # A mirror writes what the remote holds, fixed and live-edit types too
+    # (Content.FixedDocuments, Content.LiveEdit).
     case Content.apply_mutations(
            mutations,
            dataset,
-           scope ++ [source: :sync, fixed_documents: :skip]
+           scope ++ [source: :sync, fixed_documents: :skip, live_edit: :skip]
          ) do
       {:ok, _} -> {:ok, :applied}
       {:error, _} = err -> err

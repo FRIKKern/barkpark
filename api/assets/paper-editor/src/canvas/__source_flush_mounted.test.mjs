@@ -41,12 +41,12 @@ try {
     assert.equal(textarea.value, "One\n\nTwo, typed", "a focus release does not apply it either");
     assert.deepEqual(liveTexts(canvas), ["One", "Two, typed"], "nor to the hidden rich editor");
     canvas.blocks = [paragraph("d9", "Reseeded")];
-    assert.equal(textarea.value, "One\n\nTwo, typed", "a reseed does not touch the textarea");
+    assert.equal(textarea.value, "Reseeded", "a new seed cannot display the previous destination");
     canvas.resolveConflictWithServerBlocks([paragraph("d9", "Resolved")]);
-    assert.equal(textarea.value, "One\n\nTwo, typed", "a conflict resolution does not touch the textarea");
+    assert.equal(textarea.value, "Resolved", "whole-run acceptance includes source");
     canvas.resolveConflictWithServerBlocks([paragraph("d7", "Other"), paragraph("d8", "More")]);
     canvas.resolveConflictWithServerBlocks([paragraph("d8", "More"), paragraph("d7", "Other")]);
-    assert.equal(textarea.value, "One\n\nTwo, typed", "nor one that reorders the blocks (the setContent path)");
+    assert.equal(textarea.value, "More\n\nOther", "source follows explicit acceptance across reorder");
   }
 
   // 1) A flush saves the source text and source mode stays open with its caret,

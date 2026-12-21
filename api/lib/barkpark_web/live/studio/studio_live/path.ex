@@ -318,10 +318,17 @@ defmodule BarkparkWeb.Studio.StudioLive.Path do
   # arrayOf works on first click. Integer segments descend into lists via
   # List.replace_at — out-of-bounds indices return the list unchanged
   # rather than corrupting the structure.
+  #
+  # A named step into a value that is not a map (a string row another save
+  # put where an object row was) leaves it as it is: the write falls through
+  # to the no-op below instead of raising `BadMapError` and taking the post's
+  # other fields down with it (task-594d92cb0de811d8).
   @doc false
   def put_value_at(form, [], _value), do: form
   def put_value_at(nil, [key], value) when is_binary(key), do: %{key => value}
-  def put_value_at(form, [key], value) when is_binary(key), do: Map.put(form || %{}, key, value)
+
+  def put_value_at(%{} = form, [key], value) when is_binary(key),
+    do: Map.put(form, key, value)
 
   def put_value_at(list, [idx], value) when is_list(list) and is_integer(idx) do
     if idx >= 0 and idx < length(list) do
@@ -343,7 +350,8 @@ defmodule BarkparkWeb.Studio.StudioLive.Path do
     end
   end
 
-  def put_value_at(form, [head | rest], value) when is_binary(head) do
+  def put_value_at(form, [head | rest], value)
+      when is_binary(head) and (is_map(form) or is_nil(form)) do
     inner =
       case form do
         %{} -> Map.get(form, head)
@@ -370,7 +378,8 @@ defmodule BarkparkWeb.Studio.StudioLive.Path do
     end
   end
 
-  # Anything else (e.g. integer head into a non-list form) → no-op.
+  # Anything else (an integer head into a non-list form, a named head into a
+  # string) → no-op.
   def put_value_at(form, _, _), do: form
 
   # Empty-element factory — picks a sensible default for a freshly-added row
@@ -381,11 +390,15 @@ defmodule BarkparkWeb.Studio.StudioLive.Path do
   # A new composite row is seeded with each subfield's declared `default`
   # (Sanity's `initialValue` on an array member — Gyldendal parity E1.5), so a
   # freshly added feature card already reads linkType=document / variant=auto
-  # instead of every select sitting on "— Select —".
+  # instead of every select sitting on "— Select —". The member's own
+  # `initialValue` map goes over them (task-4a676e4c83835f8f); `"$today"` in
+  # either is resolved by the caller, in its workspace (`Fields.add_row/5`).
   def empty_for_of(%{"of" => %{"type" => "composite"} = of}) do
-    Enum.reduce(of["fields"] || [], %{}, fn sub, acc ->
+    (of["fields"] || [])
+    |> Enum.reduce(%{}, fn sub, acc ->
       Map.put(acc, sub["name"], Map.get(sub, "default", empty_for_type(sub["type"])))
     end)
+    |> Map.merge(if is_map(of["initialValue"]), do: of["initialValue"], else: %{})
   end
 
   def empty_for_of(%{"of" => %{"type" => "arrayOf"}}), do: []
@@ -396,7 +409,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Path do
   def empty_for_of(_), do: nil
 
   # A new item of a several-member array: Sanity's shape, `_type` naming the
-  # member and a fresh `_key`, plus each subfield's declared `default`.
+  # member and a fresh `_key`, plus its start (`Forms.member_start/1`).
   def empty_for_of(%{"of" => members}, member_name)
       when is_list(members) and is_binary(member_name) do
     case Barkpark.Content.Forms.member_for(members, member_name) do
@@ -405,8 +418,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Path do
 
       member ->
         member
-        |> Map.get("fields", [])
-        |> seed_defaults()
+        |> Barkpark.Content.Forms.member_start()
         |> Map.put("_type", member_name)
         |> Map.put("_key", new_key())
     end

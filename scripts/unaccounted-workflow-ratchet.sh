@@ -73,7 +73,16 @@
 # 20 -> 19, 2026-11-10 (task-ef9409a3123f1bc2). Re-measured: count=20 with
 # origin/main's spec (06751097e), count=19 with this commit's. `grip-suite.yml` left
 # the list because this commit gives its job name an .exclusions row.
-BASELINE=19
+# 19 -> 18, 2026-12-12 (main red after #36746). Re-measured: count=19 on
+# e0c29c538, count=18 on bf71c95e0. `sdk-tests.yml` left the list because #36746
+# deleted the workflow with /sdk; nothing was adjudicated, the workflow is gone.
+# 18 -> 17, 2026-12-13 (fold S, task-cc28c75de6e76cac). Re-measured: count=18 with
+# origin/main's spec (2a6a2f5af), count=17 with this commit's. `scaffy-catalog-drift.yml`
+# left the list because this branch gives its job name an S4 PATHS-FILTERED
+# .exclusions row ("served-catalog drift gate").
+# 17 -> 16, 2026-12-14 (task-3cb0fea620fb6d48). Measured 17 on 91cf8151d and
+# 16 after adding S4 exclusions for both jobs in codebase-intel.yml.
+BASELINE=16
 
 set -uo pipefail
 

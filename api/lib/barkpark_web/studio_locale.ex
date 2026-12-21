@@ -423,6 +423,10 @@ defmodule BarkparkWeb.StudioLocale do
       # The find bar (bp-paper-find-bar.js, task-c1bf7f10239f73bf).
       "%{index} of %{count}" =>
         gettext("%{index} of %{count}", index: "%{index}", count: "%{count}"),
+      "%{count} more in step and tab titles, which find does not search" =>
+        gettext("%{count} more in step and tab titles, which find does not search",
+          count: "%{count}"
+        ),
       "Close" => gettext("Close"),
       "Find" => gettext("Find"),
       "Find and replace" => gettext("Find and replace"),
@@ -552,6 +556,8 @@ defmodule BarkparkWeb.StudioLocale do
       "Unsaved changes — fix invalid fields." => gettext("Unsaved changes — fix invalid fields."),
       "Unsaved draft payload" => gettext("Unsaved draft payload"),
       "Use latest" => gettext("Use latest"),
+      "Use latest discards edits to %{ids} through this click." =>
+        gettext("Use latest discards edits to %{ids} through this click.", ids: "%{ids}"),
       "Value must be at least %{min}." =>
         gettext("Value must be at least %{min}.", min: "%{min}"),
       "Value must be at most %{max}." => gettext("Value must be at most %{max}.", max: "%{max}"),

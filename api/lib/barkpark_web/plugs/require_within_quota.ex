@@ -225,7 +225,15 @@ defmodule BarkparkWeb.Plugs.RequireWithinQuota do
 
   def init(opts), do: opts
 
+  # This is the shared write boundary for scoped and flat dataset routes.
   def call(conn, opts) do
+    case BarkparkWeb.Plugs.TestDatasetWrite.check(conn) do
+      :ok -> check_quota(conn, opts)
+      {:error, :test_dataset_forbidden} -> BarkparkWeb.Plugs.TestDatasetWrite.refuse(conn)
+    end
+  end
+
+  defp check_quota(conn, opts) do
     case conn.assigns[:current_workspace] do
       %Workspace{} = ws ->
         cond do

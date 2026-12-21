@@ -117,6 +117,7 @@ export { type SwitchProps, switchSize, Switch, switchControl } from './parts/swi
 export { type TabItem, type TabsProps, tabsSize, Tabs, tabs } from './parts/tabs.ts'
 export { type TextFieldProps, textFieldSize, TextField, textField } from './parts/text-field.ts'
 export { type TextareaProps, textareaSize, Textarea, textarea } from './parts/textarea.ts'
+export { type ToggleProps, toggleLook, toggleSize, Toggle, toggle } from './parts/toggle.ts'
 export {
   type ToolbarItem,
   type ToolbarProps,

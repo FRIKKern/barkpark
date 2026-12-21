@@ -214,8 +214,8 @@ defmodule BarkparkWeb.BulldocsLive do
     # Built from the paper as the ANONYMOUS caller sees it (task-11acb383532d6169):
     # the body's own schema, so a private description / excerpt / tag never
     # reaches the head. The goal rail below keys off the same view.
-    anonymous_content = Content.Papers.anonymous_content(paper, paper_schema)
-    preview = paper_preview(paper, anonymous_content, slug, socket.assigns)
+    {anonymous_content, title} = Content.Papers.anonymous_view(paper, paper_schema)
+    preview = paper_preview(title, anonymous_content, slug, socket.assigns)
 
     socket =
       socket
@@ -445,10 +445,10 @@ defmodule BarkparkWeb.BulldocsLive do
   # back to the mounted reader scope's workspace (the seeded Default for the flat
   # /papers surface). A nil/unresolvable workspace → the default theme.
   #
-  # `prefetched` is the workspace row the public paper resolve already loaded
-  # (am-w1-s3): when it IS the paper's workspace — always true on the flat
-  # public surface — the tenancy re-read is skipped; any mismatch (scoped
-  # surface, legacy NULL-workspace paper) falls back to the plain by-id read.
+  # `prefetched` is the workspace row `PaperRevisionHeaders` already loaded and
+  # keyed its ETag on (am-w1-s3): when it IS the paper's workspace, the tenancy
+  # re-read is skipped; any mismatch (connected mount, legacy NULL-workspace
+  # paper) falls back to the plain by-id read.
   defp reader_theme(paper, reader_scope, prefetched) do
     ws_id = (paper && Map.get(paper, :workspace_id)) || reader_scope[:workspace_id]
 
@@ -620,15 +620,17 @@ defmodule BarkparkWeb.BulldocsLive do
     end
   end
 
-  # W1.5-C: the paper's OWN tenancy scope as Events query opts. NULL
-  # workspace_id (a pre-tenancy paper) yields [] → an unscoped read (the
-  # back-compat path). A scoped paper yields [workspace_id: …] (+ project_id
-  # when set) so reads and writes both stay inside the paper's workspace.
-  defp paper_scope_opts(%{workspace_id: ws_id, project_id: project_id})
+  # W1.5-C: the paper's OWN scope as Events opts; a NULL workspace_id (pre-tenancy)
+  # yields [] → an unscoped read. `:dataset_id` (task-36581225afea4b2a) is for the
+  # event writers only: `Events` reads take workspace/project alone.
+  defp paper_scope_opts(%{workspace_id: ws_id, project_id: project_id} = paper)
        when is_binary(ws_id) do
     case project_id do
-      proj when is_binary(proj) -> [workspace_id: ws_id, project_id: proj]
-      _ -> [workspace_id: ws_id]
+      proj when is_binary(proj) ->
+        [workspace_id: ws_id, project_id: proj, dataset_id: Map.get(paper, :dataset_id)]
+
+      _ ->
+        [workspace_id: ws_id]
     end
   end
 
@@ -1142,14 +1144,12 @@ defmodule BarkparkWeb.BulldocsLive do
     end
   end
 
-  # Fold the paper's scope opts into a create_event attrs map as string keys.
-  # An unscoped paper (scope == []) leaves attrs untouched → upsert_paper's
-  # Events.create_event Default-stamping is NOT involved here (BulldocsLive writes
-  # events directly), so a nil scope means the row is unscoped (back-compat).
+  # Fold the paper's scope opts into create_event attrs; a nil value is left out.
   defp stamp_scope(attrs, scope) do
     attrs
     |> maybe_put_scope("workspace_id", Keyword.get(scope, :workspace_id))
     |> maybe_put_scope("project_id", Keyword.get(scope, :project_id))
+    |> maybe_put_scope("dataset_id", Keyword.get(scope, :dataset_id))
   end
 
   defp maybe_put_scope(attrs, _key, nil), do: attrs
@@ -1167,9 +1167,8 @@ defmodule BarkparkWeb.BulldocsLive do
   # canonical url is the RELATIVE `/papers/:slug` (ShareMeta absolutizes it at
   # emission, D3). A missing paper still yields a valid degraded manifest, so
   # the not-found reader unfurls as a branded default card rather than blank.
-  # From the anonymous content (`Papers.anonymous_content/2`), never raw
-  # content; the row title stays the last title fallback, as before.
-  defp paper_preview(paper, anonymous_content, slug, assigns),
+  # The fallback title must have passed the same visibility checks as the card.
+  defp paper_preview(title, anonymous_content, slug, assigns),
     do:
       BarkparkWeb.ShareMeta.manifest(
         anonymous_content,
@@ -1179,7 +1178,7 @@ defmodule BarkparkWeb.BulldocsLive do
           slug
         ),
         "paper",
-        Map.get(paper, :title)
+        title
       )
 
   defp source_blocks({:blocks, blocks}), do: blocks
@@ -1300,18 +1299,14 @@ defmodule BarkparkWeb.BulldocsLive do
       scope = [
         workspace_id: workspace_id,
         project_id: paper && paper.project_id,
-        published_only: true
+        published_only: true,
+        paper_schema: paper_schema
       ]
 
       %{
         wikilinks: Content.resolve_wikilinks_in_blocks(blocks, dataset, scope),
         values: Content.resolve_values_in_blocks(blocks, dataset, scope),
-        paper_links:
-          resolve_paper_link_details(
-            blocks,
-            dataset,
-            Keyword.put(scope, :paper_schema, paper_schema)
-          ),
+        paper_links: resolve_paper_link_details(blocks, dataset, scope),
         # Linked master instances (task-59f078a2fd248698): resolved per page
         # load inside the paper's own tenant, PUBLISHED master rows only (the
         # same D5 gate as the rest of this map); a paper with no instance
@@ -1874,16 +1869,15 @@ defmodule BarkparkWeb.BulldocsLive do
 
       <%= cond do %>
         <% @editing? -> %>
-          <%!-- Edit mode: the SAME Studio continuous canvas and block editor,
-                over the same paper surface — one editor, two surfaces. The
-                reader carries the fetched paper as `paper_doc`, then reuses the
-                Studio canvas echo + server-paint protocol after every accepted
-                op. Only reachable when `@can_edit?`; the toggle and every canvas
-                event are gated server-side. --%>
+          <%!-- The reader uses the Studio editor with the fetched paper_doc
+                and reuses its canvas echo and server paint after each accepted
+                op. The server checks @can_edit? for the toggle and every
+                canvas event. --%>
           <.paper_block_editor
             slug={@slug}
             doc_type="paper"
             blocks={@edit_blocks}
+            packs={@paper_doc.content["packs"]}
             paper_rev={@paper_rev}
             dataset={@dataset}
             api_token_raw={@api_token_raw || ""}
@@ -2090,10 +2084,10 @@ defmodule BarkparkWeb.BulldocsLive do
   # "production" exactly as before (no dataset segment on that route).
   def fetch_paper(slug, scope, _dataset), do: Content.get_paper(slug, "production", scope)
 
-  # Mount-only sibling of `fetch_paper/3`: `{paper, workspace_row_or_nil}`. The
-  # public door's dead render reads the seat `PaperRevisionHeaders` resolved
-  # (conn.assigns), so header and body name one seat (task-8574bb40259a788a).
-  # Scoped door: nil. Refetch paths (rev-gap, action reload): `fetch_paper/3`.
+  # Mount-only sibling of `fetch_paper/3`: `{paper, workspace_row_or_nil}`. A
+  # dead render reads the row `PaperRevisionHeaders` keyed (conn.assigns), so
+  # header and body name one seat and one theme (task-8574bb40259a788a); the
+  # scoped door's is nil once connected. Refetch paths: `fetch_paper/3`.
   defp fetch_paper_with_workspace(socket, slug, nil, dataset) do
     %{public_paper_workspace: seat} =
       assign_new(socket, :public_paper_workspace, &Barkpark.Tenancy.get_default_workspace/0).assigns
@@ -2101,6 +2095,8 @@ defmodule BarkparkWeb.BulldocsLive do
     Content.Papers.get_public_paper_in(seat, slug, dataset) || {nil, nil}
   end
 
-  defp fetch_paper_with_workspace(_socket, slug, scope, dataset),
-    do: {fetch_paper(slug, scope, dataset), nil}
+  defp fetch_paper_with_workspace(socket, slug, scope, dataset) do
+    ws = assign_new(socket, :scoped_paper_workspace, fn -> nil end).assigns.scoped_paper_workspace
+    {fetch_paper(slug, scope, dataset), ws}
+  end
 end

@@ -15,8 +15,8 @@ import (
 
 // main routes between the two faces of the one binary. With any positional
 // argument it is the CLI (`barkpark <noun> <verb> …`); with no args it launches
-// the interactive TUI unchanged. The CLI returns a process exit code; the TUI
-// path is identical to before this split.
+// the interactive TUI. Both paths end in a process exit code: the CLI's from
+// cli.Execute, the TUI's from runTUI.
 func main() {
 	if len(os.Args) > 1 {
 		code := cli.Execute(os.Args[1:])
@@ -33,14 +33,14 @@ func main() {
 	os.Exit(runTUI())
 }
 
-// runTUI is the original main() body: connect to Phoenix, load schemas, build
+// runTUI is the no-argument path: connect to Phoenix, load schemas, build
 // the structure tree, and run the Bubble Tea program with the live-refresh SSE
 // wiring intact. Returns the process exit code.
 func runTUI() int {
 	// First run (no config.json, no BARKPARK_* env) on a genuine terminal:
 	// route into the setup wizard before touching the network, then fall
 	// through into the TUI against the freshly-saved server. Non-TTY callers
-	// keep the old behaviour (never prompts).
+	// are never prompted.
 	if cli.FirstRun() && isatty.IsTerminal(os.Stdin.Fd()) && isatty.IsTerminal(os.Stdout.Fd()) {
 		configured, code := cli.RunFirstTimeSetup()
 		if !configured {

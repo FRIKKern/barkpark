@@ -4,12 +4,30 @@ defmodule Barkpark.IdempotencyTest do
   alias Barkpark.Idempotency
   alias Barkpark.Repo.IdempotencyStore.Key
 
+  test "save receipts and existing claims use the same canonical bytes" do
+    params = %{"z" => [1, %{"a" => 2}], "a" => nil}
+    bytes = ~s({"m":[["a",null],["z",[1,{"m":[["a",2]]}]]]})
+    expected = "v1:" <> Base.encode16(:crypto.hash(:sha256, bytes), case: :lower)
+    assert Idempotency.bound_scope("v1", params) == expected
+    assert Barkpark.Content.RequestDigest.bound_scope("v1", params) == expected
+  end
+
   describe "hash_key/4" do
     test "is deterministic for same inputs" do
       a = Idempotency.hash_key("k1", "tok", "POST", "/v1/data/mutate/production")
       b = Idempotency.hash_key("k1", "tok", "POST", "/v1/data/mutate/production")
       assert a == b
       assert byte_size(a) == 64
+    end
+
+    test "account keys bind tenant IDs and dataset even when the routed path is unchanged" do
+      hash = fn actor -> Idempotency.hash_key("key", actor, "POST", "/same/path") end
+      account = hash.({:user, "id", "workspace", "project", "dataset"})
+      refute account == hash.("id")
+      refute account == hash.({:user, "other", "workspace", "project", "dataset"})
+      refute account == hash.({:user, "id", "other", "project", "dataset"})
+      refute account == hash.({:user, "id", "workspace", "other", "dataset"})
+      refute account == hash.({:user, "id", "workspace", "project", "other"})
     end
 
     test "differs when any input changes" do
@@ -38,6 +56,22 @@ defmodule Barkpark.IdempotencyTest do
       assert cached.headers["content-type"] == "application/json"
       assert cached.headers["x-test"] == "1"
     end
+  end
+
+  test "a late fault cannot release a replacement claim or settle its committed write" do
+    hash = Idempotency.hash_key("late-fault", "tok", "POST", "/p")
+    {:claimed, stale} = Idempotency.claim(hash, "mutation")
+    old = DateTime.add(stale.inserted_at, -3600, :second)
+    Repo.update_all(from(k in Key, where: k.key_hash == ^hash), set: [inserted_at: old])
+    {:claimed, owner} = Idempotency.claim(hash, "mutation")
+
+    Idempotency.settle_fault(stale, 500, "late", [])
+    assert Repo.get!(Key, hash).state == "pending"
+    Idempotency.hold(owner)
+    assert {:ok, :marked} = Repo.transaction(&Idempotency.mark_committed/0)
+    Idempotency.settle_fault(stale, 500, "late", [])
+    assert {1, _} = Idempotency.complete(owner, 200, "owner", [])
+    assert {:replay, %{status: 200, body: "owner"}} = Idempotency.claim(hash, "mutation")
   end
 
   describe "exact transaction facade" do

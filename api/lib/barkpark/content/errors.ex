@@ -30,9 +30,14 @@ defmodule Barkpark.Content.Errors do
     "cors_forbidden" =>
       "Add this origin to the dataset's allowed origins, or call from a server-side token instead.",
     "csrf_required" => "Add the x-requested-with header to cookie-authenticated mutations.",
+    "publish_approval_required" =>
+      "Show the full publish review and ask the publisher to confirm.",
+    "publish_review_stale" => "Request a fresh review and confirm the current changes.",
     "rev_mismatch" => "Re-fetch the document, then retry with its current _rev in ifRevisionID.",
     "precondition_failed" =>
       "Re-fetch the document and retry with the current revision — it changed under you.",
+    "field_conflict" =>
+      "Another editor changed the fields in details.fields after your ifRevisionID. Re-read the document, merge your edit with their value, and resend with its current _rev. Fields you did not touch never refuse a fields-fenced patch.",
     "malformed" =>
       "Send a well-formed JSON body matching the endpoint's expected shape; check Content-Type: application/json.",
     "unsupported_if_match_for_batch" =>
@@ -50,6 +55,7 @@ defmodule Barkpark.Content.Errors do
       "Other documents still reference this one (details.referrers). Remove or repoint those references first, or set \"force\": true on the operation. The override is audited.",
     "schema_has_documents" =>
       "Delete the documents of this type first, or repeat the delete with force to remove the schema and orphan them: `bp schema delete <name> --force`, or ?force=true over HTTP.",
+    "invalid_contract" => "Send X-BP-Contract once with 0.1 or 0.2, or omit the header.",
     "invalid_filter" =>
       "Use one of the documented filter operators (eq, neq, in, nin, has, hasStrong, contains, startsWith, endsWith, gt, gte, lt, lte, is, notContains, nhas, countEq, countNeq, countGt, countGte, countLt, countLte, nbetween, neqOrMissing) — check for a typo or wrong case.",
     "forbidden_field" =>
@@ -128,8 +134,6 @@ defmodule Barkpark.Content.Errors do
     # A JSON route refused the request's Accept header (task-701191424b8d15e8).
     "not_acceptable" =>
       "This route answers JSON. Send Accept: application/json or */*, or leave the Accept header out.",
-    # quota_exceeded stays the LAST entry: scaffy/commands/add-error-shape.scaffy
-    # anchors its hint-append on this exact comma-free tail.
     "quota_exceeded" =>
       "This workspace has reached its write quota (details.quota). Remove documents to free capacity, or raise the workspace's quota."
   }
@@ -150,6 +154,9 @@ defmodule Barkpark.Content.Errors do
   # are kept separate from @hints rather than diluting it.
   @public_inline_codes MapSet.new([
                          "invalid_enrollment",
+                         # app_pairing_controller.ex collect: the pairing expired,
+                         # locked or was already collected (410).
+                         "pairing_expired",
                          # chat_host_controller.ex host_limit_reached/2: the
                          # workspace holds its cap of live chat hosts (409).
                          "host_limit_reached",
@@ -171,6 +178,9 @@ defmodule Barkpark.Content.Errors do
                          # or admin seat in the named workspace, or an unknown
                          # workspace (403). `bp instance studio-token` reads it.
                          "studio_token_forbidden",
+                         # tasks_controller/override_gate.ex (gh-36513): a task
+                         # override sent by a token without the admin permission (403).
+                         "override_requires_admin",
                          # Herd-s6 fenced state report (chat_host_controller.ex
                          # report_state): an off-vocabulary state or a
                          # missing/non-integer lease epoch — refused before the
@@ -181,15 +191,12 @@ defmodule Barkpark.Content.Errors do
                          # this box is not running answers an honest 404, never a
                          # stale slug-keyed ghost.
                          "build_id_mismatch",
-                         # Site-deploy trigger — site_deploy_controller.ex
-                         # `runner_unavailable/1`: a 503 (with `retry-after`)
-                         # for a deploy runner that did not answer in time. It
-                         # is deliberately NOT `feature_not_configured`: the box
-                         # is busy or wedged, and an operator sent to "set the
-                         # apply flag" is sent to a flag that is already set.
-                         # PUBLIC, so it is declared here rather than excluded —
-                         # a spec-generated SDK must expect this variant on a
-                         # deploy trigger.
+                         # Document and field save settlement (0026).
+                         "request_retired",
+                         "request_gone",
+                         "request_mismatch",
+                         "save_capacity",
+                         # A configured but busy deploy runner answers 503 with Retry-After.
                          "deploy_runner_unavailable",
                          # Papers ingest / block-ops / proposals — bulldocs_ingest_controller.ex
                          "invalid_paper",
@@ -628,17 +635,19 @@ defmodule Barkpark.Content.Errors do
         "The principal holds the owner or admin role here, so do NOT change its seat. What is missing is the token's `write` permission: this token is read-only, and a read-only token can read admin routes but never write through them. Call with a token that carries `write` (or `admin`)."
     }
 
-  # A draft-only seat (`contributor`, task-348a4fbe24feede6) asked to change
-  # the published row: publish, unpublish, or delete a published document.
-  # `Tenancy.Auth.publish_refused?/2` decides it in `Content.Lifecycle`.
+  # A draft-only caller asked to change the published row: publish, unpublish,
+  # or delete a published document. Draft-only is a `contributor` seat
+  # (task-348a4fbe24feede6) or a token with `write` but not `publish`
+  # (gh-36046). `Tenancy.Auth.publish_refused?/2` decides it in
+  # `Content.Lifecycle`.
   defp build({:error, :publish_not_permitted}),
     do: %{
       code: "forbidden",
-      message: "this seat can write drafts but cannot publish",
+      message: "this token or seat can write drafts but cannot publish",
       status: 403,
       reason: "publish_not_permitted",
       hint:
-        "A contributor seat edits drafts only. Publishing, unpublishing and deleting a published document need a member, admin or owner seat. Ask a workspace admin to publish the draft or to change your role. `GET /v1/auth/token` shows the seat (`seat.can.publish`)."
+        "Publishing, unpublishing and deleting a published document need two things: a member, admin or owner seat (a contributor seat edits drafts only), and a token that holds `publish` or `admin` (a token with `write` alone edits drafts only). Ask a workspace admin to publish the draft, to change your role, or to mint you a token with `bp token create <label> --permissions read,write,publish`. `GET /v1/auth/token` shows both (`permissions`, `seat.can.publish`)."
     }
 
   # A READ seat sent a mutation its schemas do not open to readers
@@ -851,28 +860,40 @@ defmodule Barkpark.Content.Errors do
       status: 403
     }
 
+  defp build({:error, :publish_approval_required}),
+    do: Barkpark.Content.PublishApproval.error(:publish_approval_required)
+
+  defp build({:error, :publish_review_stale}),
+    do: Barkpark.Content.PublishApproval.error(:publish_review_stale)
+
   defp build({:error, :rev_mismatch}),
     do: %{code: "rev_mismatch", message: "document was modified by another writer", status: 409}
 
   defp build({:error, {:rev_mismatch, %{expected: _, actual: _} = details}}),
     do: %{
-      status: 412,
       code: "precondition_failed",
+      status: 412,
       message: "document revision mismatch",
       details: Map.take(details, [:expected, :actual, :id, :index])
     }
 
+  defp build({:error, {:field_conflict, %{fields: [_ | _] = fields} = details}}),
+    do: %{
+      code: "field_conflict",
+      status: 422,
+      message:
+        "another editor changed #{Enum.join(fields, ", ")} since revision #{details[:expected]}",
+      details: Map.take(details, [:fields, :expected, :actual, :id, :index])
+    }
+
+  defp build({:error, :invalid_contract}),
+    do: %{code: "invalid_contract", message: "Unsupported X-BP-Contract header", status: 400}
+
   defp build({:error, :malformed}),
     do: %{code: "malformed", message: "request body is malformed", status: 400}
 
-  # [mutation-shape-422] A mutate verb that requires `{id, type}` was sent
-  # without one of them (Content.Mutations `missing_id_type/1`). REUSES the
-  # already-registered `validation_failed` code on purpose: the meaning is the
-  # canonical one ("well-formed, but it does not validate — here is the field"),
-  # and a new token would have grown known_codes/0, the OpenAPI `Error.code`
-  # enum and docs/api-v1.md §9 for zero client-visible gain. The message names
-  # the verb and the field so the caller never has to read content/mutations.ex
-  # to find the shape; `details` carries the same facts machine-readably.
+  # [mutation-shape-422] A known verb missing id or type is a validation
+  # failure. Include both the verb and the missing fields in details.
   defp build({:error, {:missing_mutation_fields, verb, missing}})
        when is_binary(verb) and is_list(missing),
        do: %{
@@ -1917,12 +1938,10 @@ defmodule Barkpark.Content.Errors do
   # `:forbidden_membership`) — so the arm's hint wins.
   defp put_hint(%{hint: hint} = env) when is_binary(hint) and hint != "", do: env
 
-  defp put_hint(env) do
-    case @hints[env.code] do
-      nil -> env
-      hint -> Map.put(env, :hint, hint)
-    end
-  end
+  defp put_hint(%{code: code} = env) when is_map_key(@hints, code),
+    do: Map.put(env, :hint, @hints[code])
+
+  defp put_hint(env), do: env
 
   defp put_request_id(env, conn) do
     case request_id(conn) do
@@ -1933,22 +1952,19 @@ defmodule Barkpark.Content.Errors do
 
   defp request_id(conn) do
     case Logger.metadata()[:request_id] do
-      id when is_binary(id) and id != "" ->
-        id
-
-      _ ->
-        case conn do
-          %Plug.Conn{} ->
-            case Plug.Conn.get_resp_header(conn, "x-request-id") do
-              [id | _] when is_binary(id) and id != "" -> id
-              _ -> nil
-            end
-
-          _ ->
-            nil
-        end
+      id when is_binary(id) and id != "" -> id
+      _ -> response_id(conn)
     end
   end
+
+  defp response_id(%Plug.Conn{} = conn) do
+    case Plug.Conn.get_resp_header(conn, "x-request-id") do
+      [id | _] when is_binary(id) and id != "" -> id
+      _ -> nil
+    end
+  end
+
+  defp response_id(_), do: nil
 
   # Owner ruling #39: one document over the configured size cap. 413 (the
   # request is too large for this door), named so a client can tell it from

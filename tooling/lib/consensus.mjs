@@ -1,4 +1,4 @@
-// consensus — the multi-vote verification layer (cqv3-p2).
+// consensus — the multi-vote verification layer.
 //
 // The agent judgments that drive composites — file CRITICALITY (importance) and
 // consistency DRIFT verdicts — were single-vote: one agent's call became the

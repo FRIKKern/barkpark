@@ -105,6 +105,9 @@ defmodule BarkparkWeb.CapabilitiesController do
         include_token: include_token,
         public_read: BarkparkWeb.Plugs.PublicRead.public_read_token?(conn),
         workspace_caller: {conn.assigns[:current_workspace], principal},
+        # The task verbs a `+tasks` caller sees (gh-36514): exactly the ones
+        # TasksScope admits, from TasksScope's own list.
+        tasks_routes: BarkparkWeb.Plugs.TasksScope.manifest_routes(),
         server: server
       )
 

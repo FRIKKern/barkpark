@@ -1,1 +1,0 @@
-The roster read pages, or the endpoint returns a total/hasMore the predicate can trust; the ROSTER-TRUNCATED infra fault no longer fires for a roster above 500.

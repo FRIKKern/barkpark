@@ -187,9 +187,9 @@ defmodule Barkpark.Plugins.Bulldocs do
   # stored side is the row it overwrites, or, for a draft's first write, the
   # published paper the draft will replace (found by the write's own tenant).
   defp reject_new_portable_doc_errors(%{doc: %{"type" => "paper"} = doc} = payload) do
-    stored = stored_paper_blocks(doc, payload[:prev_doc], payload[:dataset])
+    stored = stored_paper_doc(doc, payload[:prev_doc], payload[:dataset])
 
-    case NewErrors.check(stored, get_in(doc, ["content", "blocks"])) do
+    case NewErrors.check(stored, doc["content"]) do
       :ok -> :ok
       {:error, {:halted, message}} -> {:halt, message}
     end
@@ -197,14 +197,14 @@ defmodule Barkpark.Plugins.Bulldocs do
 
   defp reject_new_portable_doc_errors(_payload), do: :ok
 
-  defp stored_paper_blocks(_doc, %Document{content: content}, _dataset),
-    do: get_in(content || %{}, ["blocks"]) || []
+  defp stored_paper_doc(_doc, %Document{content: content}, _dataset),
+    do: content
 
-  defp stored_paper_blocks(%{"doc_id" => "drafts." <> id} = doc, nil, dataset)
+  defp stored_paper_doc(%{"doc_id" => "drafts." <> id} = doc, nil, dataset)
        when is_binary(dataset),
-       do: BlockOps.stored_paper_blocks(id, dataset, doc)
+       do: BlockOps.stored_paper_doc(id, dataset, doc)
 
-  defp stored_paper_blocks(_doc, _prev_doc, _dataset), do: []
+  defp stored_paper_doc(_doc, _prev_doc, _dataset), do: []
 
   defp published_surface_write?(doc) do
     doc_id = doc["doc_id"] || doc["_id"]
@@ -295,8 +295,12 @@ defmodule Barkpark.Plugins.Bulldocs do
       (`:ingest` — RequireIngestToken pipeline), reusing the core
       `BulldocsIngestController` / `BulldocsIntentsController`.
 
+    * the flat `/v1/paperflow/*` alias of four ingest routes (`:ingest_root`);
+    * the scoped reader under `/w/:ws/p/:project` (`:shared_root`).
+
   The reader URL stays `/papers/:slug` (the artifact noun is unchanged). The
-  ingest API gains the canonical plugin prefix `/v1/plugins/bulldocs/…`.
+  ingest API gains the canonical plugin prefix `/v1/plugins/bulldocs/…`. Core
+  wires no Bulldocs route by hand: each path is declared here, once.
 
   These point at modules that remain in core — Bulldocs is the wiring layer, the
   core block-document machinery is the utility it builds on.
@@ -391,7 +395,42 @@ defmodule Barkpark.Plugins.Bulldocs do
       {:post, "/bulldocs/papers/:slug/form-responses", BarkparkWeb.BulldocsFormController,
        :submit, auth: :public_api},
       {:options, "/bulldocs/papers/:slug/form-responses", BarkparkWeb.BulldocsFormController,
-       :submit, auth: :public_api}
+       :submit, auth: :public_api},
+      # The flat `/v1/paperflow/*` back-compat alias of four ingest routes above,
+      # kept for legacy external producers that have not repointed (an EXTERNAL
+      # contract — docs/decisions/deferred.md). Same controllers, same `:ingest`
+      # pipeline, mounted at the host `/v1` by the `:ingest_root` bucket. Core
+      # wired these by hand until step 2.2a.
+      {:post, "/paperflow/papers", BarkparkWeb.BulldocsIngestController, :ingest,
+       auth: :ingest_root},
+      {:post, "/paperflow/papers/:slug/ops", BarkparkWeb.BulldocsIngestController, :apply_op,
+       auth: :ingest_root},
+      {:get, "/paperflow/intents", BarkparkWeb.BulldocsIntentsController, :index,
+       auth: :ingest_root},
+      {:post, "/paperflow/intents/:id/processed", BarkparkWeb.BulldocsIntentsController,
+       :mark_processed, auth: :ingest_root},
+      # The reader under `/w/:workspace_slug/p/:project_slug`, readable when that
+      # scope is shared for `:papers` or the caller is a member (the
+      # `:shared_root` bucket). The live reader keeps the scoped session and the
+      # PaperViewer hooks it had when core wired it by hand.
+      #
+      # These stay in this ONE literal list on purpose: the receipt census
+      # (scripts/pds-elixir-receipt-census.exs) reads `register_routes/1`'s
+      # literal tuples and does not follow a local helper, so a route moved into
+      # a `defp` here drops out of its routed population.
+      {:get, "/d/:dataset/papers/:slug/source", BarkparkWeb.BulldocsSourceController, :show,
+       auth: :shared_root},
+      {:get, "/papers/:slug/source", BarkparkWeb.BulldocsSourceController, :show,
+       auth: :shared_root},
+      {:get, "/papers/:slug/email", BarkparkWeb.BulldocsEmailController, :show,
+       auth: :shared_root},
+      {:live, "/papers/:slug", BarkparkWeb.BulldocsLive, :index,
+       auth: :shared_root,
+       root_layout: {BarkparkWeb.Layouts, :bulldocs},
+       on_mount: [
+         {BarkparkWeb.PaperViewer, :viewer},
+         {BarkparkWeb.PaperViewer, :scoped_admission}
+       ]}
     ]
   end
 
@@ -425,11 +464,11 @@ defmodule Barkpark.Plugins.Bulldocs do
       body validated, then rendered to the reader's HTML. Stores nothing; a
       broken doc is a 422 with every violation. The body is capped at 2 MiB
       (413 `payload_too_large`) and HTML past 16 MiB is a 413
-      `render_too_large`. Declared `writes: true` all the same: the manifest's
-      rule (PDS-D302) is that every non-GET command says it writes, and `bp`
-      sends a body only for a writing command. The cost: on a prod host a
-      non-TTY `bp bulldocs render` needs `--yes`, and `bp mcp` marks the tool
-      destructive (task-50676048afc6a313 keys the body on the method instead).
+      `render_too_large`. Declared `writes: false`: it is the one NAMED
+      exemption from PDS-D302 (every non-GET command says it writes), because
+      it has no side effect. `bp` keys the request body on the HTTP method, not
+      on `writes` (task-50676048afc6a313), so the doc still goes out, a prod
+      `bp bulldocs render` needs no `--yes`, and `bp mcp` marks it read-only.
 
   No `get`/`ls` paper verb is declared: the paper reader at `/papers/:slug` is a
   LiveView (`:public_root`), not a JSON API route, so there is no honest flat
@@ -502,10 +541,10 @@ defmodule Barkpark.Plugins.Bulldocs do
             "is refused 422 invalid_epic_paper_quality with details.failures naming " <>
             "top_level_block_overload / top_level_heading_overload and details.limits " <>
             "carrying that cap's max and your actual count. Untagged papers are unaffected. " <>
-            "No if-rev on this verb: it is an unfenced create-or-replace, and a body carrying " <>
-            "ifRev/if_rev is refused 400. The fenced path is " <>
-            "POST /v1/plugins/bulldocs/papers/:slug/ops (bp bulldocs patch --if-rev), " <>
-            "which rejects a stale rev with 412 precondition_failed.",
+            "Send ifRev in the body to update an existing paper at its current revision. " <>
+            "A stale revision returns 412 precondition_failed. The spelling if_rev is refused 400. " <>
+            "For block edits use POST /v1/plugins/bulldocs/papers/:slug/ops " <>
+            "(bp bulldocs patch --if-rev).",
         http: %{method: "POST", path_template: "/v1/plugins/bulldocs/papers"},
         auth_tier: "ingest",
         args: [
@@ -545,12 +584,17 @@ defmodule Barkpark.Plugins.Bulldocs do
               "Ops payload {\"ops\":[…]} from a file or - for stdin. Each op is " <>
                 "{\"op\": <verb>, …}; the accepted verbs are append-block, insert-after, " <>
                 "patch-block, replace-block, remove-block, move-block, patch-card-body, " <>
-                "patch-table-cells and patch-table-structure. append-block " <>
+                "patch-table-cells, patch-table-structure, place, relate, unrelate, " <>
+                "pin-frame and turn-into. append-block " <>
                 "takes \"block\"; insert-after takes \"afterId\" + \"block\"; patch-block " <>
                 "and replace-block take \"id\" (+ \"patch\" / \"block\"); remove-block and " <>
                 "move-block take \"id\". patch-card-body takes \"id\" + inline \"content\"; " <>
                 "patch-table-cells takes \"id\" + \"shape\" + \"cells\"; " <>
                 "patch-table-structure takes \"id\" + \"shape\" + \"action\". " <>
+                "place takes \"section\" + \"frame\" + \"id\" + \"area\"; relate takes " <>
+                "\"section\" + \"relation\"; unrelate takes \"section\" + \"index\"; " <>
+                "pin-frame takes \"section\" + \"frame\" + \"pin\"; turn-into takes " <>
+                "\"id\" + \"type\" + \"drops\" (+ \"map\"). " <>
                 "Table shape must match the current storage projection. " <>
                 "An unrecognised verb refuses the WHOLE batch — " <>
                 "the apply is atomic, so nothing is written."
@@ -647,7 +691,7 @@ defmodule Barkpark.Plugins.Bulldocs do
             summary: "Doc payload {\"blocks\":[…]} from a file or - for stdin."
           }
         ],
-        writes: true,
+        writes: false,
         batch: false,
         paginated: false,
         dry_run: false,

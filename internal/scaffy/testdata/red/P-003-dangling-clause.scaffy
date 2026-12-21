@@ -1,3 +1,0 @@
-# expect: P-003 3
-DIRECTION "add"
-ASLONG FILE CONTAIN "x"

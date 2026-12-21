@@ -34,8 +34,8 @@ Every committed matrix reports `scrollbar_width_px: 0` in all 54 rows, because
 macOS paints overlay scrollbars. Windows and Linux/GTK paint a classic ~15px
 one, which removes that much **layout viewport** at every width. Nobody in this
 epic has such a host, so the honest options were a measurement there or a bound
-here. This is the bound: `scripts/studio-desk-scrollbar-bound.mjs`, output
-committed at `spd-b30-classic-scrollbar-bound-2026-09-22.json`.
+here. This is the bound: `scripts/studio-desk-scrollbar-bound.mjs`. Run it to
+get the output; the 2026-09-22 capture is in git history, not in the tree.
 
 **The model may not publish until it runs backwards.** At the matrix's own
 scrollbar width it must reproduce every measured `surface_border_box_px`,
@@ -45,7 +45,7 @@ test also pushes a deliberately wrong model — the `@container` gate ignored,
 the mistake a careful reader of the CSS still makes — through the same guard
 and asserts the refusal.
 
-Against `spd-b42-deployed-default-state-2026-09-22.json` (served `b8e1f8c92`,
+Against `fixtures/spd-b42-deployed-default-state-2026-09-22.json` (served `b8e1f8c92`,
 bracket matched), at 15px:
 
 | quantity | result |
@@ -135,7 +135,7 @@ transition down to `background` and the animation to `none`.
 
 **Computed style, live.** `scripts/studio-desk-motion-probe.mjs` against
 deployed guerrilla at **`f703de669`** (HTTPS `/status.json` bracket matched;
-output `spd-b30-desk-motion-2026-09-22.json`), two arms with
+output `fixtures/spd-b30-desk-motion-2026-09-22.json`), two arms with
 `prefers-reduced-motion` emulated by the browser, two surfaces (bare desk, and
 a drilled paper), 1280px:
 

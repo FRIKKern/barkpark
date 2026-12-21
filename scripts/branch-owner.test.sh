@@ -25,15 +25,9 @@ set -uo pipefail
 HERE="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 SCRIPT="$HERE/branch-owner.sh"
 
-PASS=0
-FAIL=0
-TMP="$(mktemp -d "${TMPDIR:-/tmp}/branch-owner-test.XXXXXX")"
-cleanup() { rm -rf "$TMP"; }
-trap cleanup EXIT
-
-ok()  { PASS=$((PASS + 1)); echo "  ok   $*"; }
-bad() { FAIL=$((FAIL + 1)); echo "  FAIL $*" >&2; }
-section() { echo; echo "-- $* --"; }
+. "$(dirname "${BASH_SOURCE[0]}")/lib/harness.sh"
+harness_tmpdir branch-owner-test
+HARNESS_RULE=--
 
 # D37: never read the status of `producer | grep -q`. Here-strings only.
 has() { grep -qF -- "$2" <<<"$1"; }
@@ -367,5 +361,4 @@ else
 fi
 
 echo
-echo "branch-owner.sh: $PASS passed, $FAIL failed"
-[ "$FAIL" -eq 0 ] || exit 1
+harness_finish "branch-owner.sh"

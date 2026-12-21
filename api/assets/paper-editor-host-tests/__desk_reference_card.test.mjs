@@ -10,6 +10,7 @@
 // under jsdom.
 //
 // Run: node ../paper-editor-host-tests/__desk_reference_card.test.mjs
+import test from "node:test";
 import assert from "node:assert/strict";
 import { JSDOM } from "./jsdom.mjs";
 
@@ -66,7 +67,7 @@ function mount(where) {
   return { picker, emitted };
 }
 
-try {
+test("desk card, keyboard, live targets and Studio pill", async () => {
   // ── The card ──────────────────────────────────────────────────────────────
   const { picker, emitted } = mount("desk");
   await tick();
@@ -263,8 +264,100 @@ try {
   );
 
   console.log("desk reference card: ok");
-  process.exit(0);
-} catch (e) {
-  console.error(e);
-  process.exit(1);
+});
+
+test("each menu takes its name from its own actions button", () => {
+  for (const picker of [mount("desk").picker, mount("desk").picker]) {
+    const menu = picker.querySelector('[role="menu"]');
+    const button = picker.querySelector('[aria-haspopup="menu"]');
+    assert.ok(button.id);
+    assert.equal(document.getElementById(menu.getAttribute("aria-labelledby")), button);
+  }
+});
+
+for (const [where, name, prefix] of [
+  ["desk", "doc[profile][author]", "bp-ref-wrap-profile-author"],
+  ["desk", "doc[authors][0]", "bp-aref-authors-0"],
+  ["studio", "doc[author]", "bp-ref-wrap-author"],
+]) {
+  test(`${where} keeps focus after clearing ${name} and replacing its bridge`, async () => {
+    const form = document.createElement("form");
+    document.getElementById(where).append(form);
+    // LiveView changes the wrapper id with the value. The form path survives.
+    const draw = (value, hash) => {
+      const id = prefix + "-" + hash;
+      const target = prefix.startsWith("bp-aref") ? id + "-h" : "bp-ref-hidden-author";
+      form.innerHTML = `<div id="${id}" phx-hook="BarkparkFieldBridge" phx-update="ignore">
+        <input type="hidden" id="${target}" name="${name}" value="${value}">
+        <bp-reference-picker ref-type="author" data-bridge-target="${target}" value="${value}"></bp-reference-picker>
+      </div>`;
+    };
+    draw("author-berg", 1);
+    const picker = form.querySelector("bp-reference-picker");
+    picker.querySelector('[aria-haspopup="menu"]')?.click();
+    const clear = [...picker.querySelectorAll("button")].find(b => b.textContent === (where === "desk" ? "Clear" : "Remove"));
+    clear.focus();
+    clear.click();
+    assert.equal(document.activeElement, picker.querySelector(".bp-ref-search-input"));
+    draw("", 2);
+    await tick(0);
+    assert.equal(document.activeElement, form.querySelector(".bp-ref-search-input"), "focus follows the field");
+
+    // A delayed patch must not pull the editor back after they moved on.
+    draw("author-berg", 3);
+    form.querySelector('[aria-haspopup="menu"]')?.click();
+    const next = document.createElement("button");
+    form.after(next);
+    [...form.querySelectorAll("button")].find(b => /^(Clear|Remove)$/.test(b.textContent)).click();
+    next.focus();
+    draw("", 4);
+    await tick(0);
+    assert.equal(document.activeElement, next);
+    next.remove();
+    form.remove();
+  });
 }
+
+test("detaching an open card releases its outside listener across remounts", (t) => {
+  const listeners = new Set();
+  for (const method of ["addEventListener", "removeEventListener"]) {
+    const original = document[method];
+    t.mock.method(document, method, function (type, listener, ...args) {
+      if (type === "mousedown") {
+        if (method === "addEventListener") listeners.add(listener);
+        else listeners.delete(listener);
+      }
+      return original.call(this, type, listener, ...args);
+    });
+  }
+  const { picker } = mount("desk");
+  const button = picker.querySelector('[aria-haspopup="menu"]');
+  button.click();
+  assert.equal(listeners.size, 1);
+  picker.remove();
+  document.getElementById("desk").append(picker);
+  assert.equal(listeners.size, 0);
+  assert.equal(button.getAttribute("aria-expanded"), "false");
+  button.click();
+  picker.value = "";
+  assert.equal(listeners.size, 0);
+  picker.remove();
+});
+
+test("a card mounted again after a remote rename reads the pane's latest title", async (t) => {
+  const pane = document.querySelector(".dk-edit");
+  const { picker } = mount("desk");
+  await tick();
+  assert.equal(picker.querySelector(".t").textContent, "Ola Berg");
+  const refs = [{ path: "author", id: "author-berg", title: "Ola Dahl", type: "author" }];
+  pane.dataset.deskRefTargets = JSON.stringify(refs);
+  t.after(() => delete pane.dataset.deskRefTargets);
+  window.dispatchEvent(new CustomEvent("phx:desk:ref-targets", { detail: { refs } }));
+  assert.equal(picker.querySelector(".t").textContent, "Ola Dahl");
+  picker.remove();
+
+  const replacement = mount("desk").picker;
+  t.after(() => replacement.remove());
+  await tick();
+  assert.equal(replacement.querySelector(".t").textContent, "Ola Dahl");
+});

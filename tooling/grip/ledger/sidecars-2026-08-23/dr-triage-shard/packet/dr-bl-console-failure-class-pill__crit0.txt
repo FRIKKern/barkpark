@@ -1,1 +1,0 @@
-The site-detail deploy row shows the named failure_class the server already ships, and a row with no class shows that honestly rather than inventing a caption (cch D349(f)).

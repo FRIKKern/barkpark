@@ -309,6 +309,206 @@ defmodule BarkparkWeb.TasksControllerTest do
     assert release_snapshot(doc) == snapshot
   end
 
+  describe "live task writes" do
+    setup %{scope: scope} do
+      # Both tokens can publish. Only the workspace seat differs.
+      %{
+        contributor: seated_token(scope, "contributor"),
+        member: seated_token(scope, "member")
+      }
+    end
+
+    defp seated_token(scope, role, permissions \\ ~w(read write publish)) do
+      raw = uniq("task-seat")
+      {:ok, token} = Auth.create_token(raw, "task seat", @dataset, permissions)
+
+      {:ok, _} =
+        Barkpark.Tenancy.Auth.create_membership(scope[:workspace_id], token.id, role, "api_token")
+
+      raw
+    end
+
+    defp seat_conn(raw) do
+      scoped_conn()
+      |> put_req_header("authorization", "Bearer " <> raw)
+      |> put_req_header("content-type", "application/json")
+    end
+
+    defp live_task(scope, extra \\ %{}) do
+      id = mk_published_task!(uniq("live-task"), scope, extra)
+      Repo.get_by!(Document, doc_id: id, type: "task")
+    end
+
+    defp assert_denied(task, request, raw) do
+      before = Repo.reload!(task)
+      events = release_snapshot(task).events
+      response = request.(seat_conn(raw))
+      assert json_response(response, 403)["error"]["reason"] == "publish_not_permitted"
+      assert Repo.reload!(task) == before
+      assert release_snapshot(task).events == events
+    end
+
+    defp check_write(ctx, task, request) do
+      assert_denied(task, request, ctx.contributor)
+      before = Repo.reload!(task)
+      assert json_response(request.(seat_conn(ctx.member)), 200)["ok"]
+      updated = Repo.reload!(task)
+      refute updated.rev == before.rev
+      updated
+    end
+
+    defp check_post(ctx, task, verb, params) do
+      check_write(ctx, task, &post(&1, "/v1/tasks/#{task.doc_id}/#{verb}", params))
+    end
+
+    test "claim, pulse, renew, stamp and close enforce the seat on each write", ctx do
+      task =
+        live_task(ctx.scope, %{
+          "acceptance_criteria" => [%{"criterion" => "check", "met" => false}]
+        })
+
+      claim = check_post(ctx, task, "claim", %{worker_id: "builder"})
+      assert claim.content["claim"]["worker"] == "builder"
+      pulse = check_post(ctx, task, "pulse", %{worker_id: "builder", now: "working"})
+      epoch = pulse.content["claim"]["epoch"]
+      check_post(ctx, task, "renew", %{pr: 123})
+
+      check_post(ctx, task, "stamp", %{
+        worker_id: "builder",
+        observed_epoch: epoch,
+        criterion: 0,
+        criterion_text: "check",
+        met: true,
+        evidence: "check passed"
+      })
+
+      closed = check_post(ctx, task, "close", %{worker_id: "builder", observed_epoch: epoch})
+      assert closed.content["lifecycle_status"] == "done"
+    end
+
+    test "queue claim checks the selected row, and release checks the held row", ctx do
+      phase = uniq("phase")
+      task = live_task(ctx.scope, %{"parent_id" => phase})
+
+      claimed =
+        check_write(
+          ctx,
+          task,
+          &post(&1, "/v1/tasks/claim", %{worker_id: "builder", phase_id: phase})
+        )
+
+      check_post(ctx, task, "release", %{
+        worker_id: "builder",
+        observed_epoch: claimed.content["claim"]["epoch"]
+      })
+    end
+
+    test "move, labels, references, landing and stage check the live target", ctx do
+      task = live_task(ctx.scope)
+      parent = live_task(ctx.scope)
+      moved = check_post(ctx, task, "move", %{new_parent_id: parent.doc_id})
+      assert moved.content["parent_id"] == parent.doc_id
+
+      for verb <- ~w(labels papers sessions) do
+        updated = check_post(ctx, task, verb, %{add: ["example"]})
+        assert "example" in updated.content[verb]
+      end
+
+      check_post(ctx, task, "landed", %{pr: 123, note: "merged"})
+      check_post(ctx, task, "stage", %{state: "considering"})
+    end
+
+    test "discharges check the cited live row even when the primary is a draft", ctx do
+      primary = mk_task!(uniq("primary"), ctx.scope)
+      cited = live_task(ctx.scope)
+      params = %{pr: 123, commit: "abc1234", body: "Discharges: #{cited.doc_id} c0"}
+      check_write(ctx, cited, &post(&1, "/v1/tasks/#{primary.doc_id}/discharges", params))
+    end
+
+    test "a forbidden citation prevents earlier draft marks, events and broadcasts", ctx do
+      primary = mk_task!(uniq("primary"), ctx.scope)
+      draft = mk_task!(uniq("cited"), ctx.scope)
+      live = live_task(ctx.scope)
+      draft_id = draft.doc_id
+      live_id = live.doc_id
+      before = release_snapshot(draft)
+      topic = Content.Broadcast.workspace_list_topic(@dataset, ctx.scope[:workspace_id])
+      Phoenix.PubSub.subscribe(Barkpark.PubSub, topic)
+
+      params = %{
+        pr: 123,
+        commit: "abc1234",
+        body: "Discharges: #{draft_id} c0\nDischarges: #{live_id} c0"
+      }
+
+      request = &post(&1, "/v1/tasks/#{primary.doc_id}/discharges", params)
+      assert_denied(live, request, ctx.contributor)
+      assert release_snapshot(draft) == before
+      refute_received {:document_changed, %{doc_id: ^draft_id}}
+      refute_received {:document_changed, %{doc_id: ^live_id}}
+
+      assert json_response(request.(seat_conn(ctx.member)), 200)["marked"] == 2
+      assert_received {:document_changed, %{doc_id: ^draft_id}}
+      assert_received {:document_changed, %{doc_id: ^live_id}}
+    end
+
+    test "deleting an absent live edge checks the seat for both dependent spellings", ctx do
+      task = live_task(ctx.scope)
+      draft = mk_task!(task.doc_id, ctx.scope)
+      blocker = live_task(ctx.scope)
+
+      for id <- [task.doc_id, draft.doc_id] do
+        params = %{from_id: id, to_id: blocker.doc_id}
+        request = &delete(&1, "/v1/tasks/edges", params)
+        assert_denied(task, request, ctx.contributor)
+        assert %{"removed" => false} = json_response(request.(seat_conn(ctx.member)), 200)
+      end
+    end
+
+    test "refusing the dependent's revision also rolls back edge inserts and deletes", ctx do
+      task = live_task(ctx.scope)
+      blocker = live_task(ctx.scope)
+      params = %{from_id: task.doc_id, to_id: blocker.doc_id}
+      add = &post(&1, "/v1/tasks/edges", params)
+      remove = &delete(&1, "/v1/tasks/edges", params)
+
+      assert_denied(task, add, ctx.contributor)
+      assert Tasks.dependencies(task.id) == []
+      assert json_response(add.(seat_conn(ctx.member)), 200)["ok"]
+      assert_denied(task, remove, ctx.contributor)
+      assert [dep] = Tasks.dependencies(task.id)
+      assert dep.id == blocker.id
+      assert json_response(remove.(seat_conn(ctx.member)), 200)["removed"]
+      assert Tasks.dependencies(task.id) == []
+    end
+
+    test "a draft endpoint cannot change its published twin's dependencies", ctx do
+      task = live_task(ctx.scope)
+      draft = mk_task!(task.doc_id, ctx.scope)
+      blocker = live_task(ctx.scope)
+      params = %{from_id: draft.doc_id, to_id: blocker.doc_id}
+      assert_denied(task, &post(&1, "/v1/tasks/edges", params), ctx.contributor)
+      assert Tasks.dependencies(task.id) == []
+    end
+
+    test "a contributor can read published tasks and edit an unpaired draft by bare id", ctx do
+      task = live_task(ctx.scope)
+      assert json_response(get(seat_conn(ctx.contributor), "/v1/tasks/#{task.doc_id}"), 200)
+
+      id = uniq("draft-only")
+      draft = mk_task!(id, ctx.scope)
+      response = post(seat_conn(ctx.contributor), "/v1/tasks/#{id}/labels", %{add: ["draft"]})
+      assert json_response(response, 200)["ok"]
+      assert "draft" in Repo.reload!(draft).content["labels"]
+    end
+
+    test "a member token with write but no publish remains draft-only", ctx do
+      task = live_task(ctx.scope)
+      raw = seated_token(ctx.scope, "member", ~w(read write))
+      assert_denied(task, &post(&1, "/v1/tasks/#{task.doc_id}/labels", %{add: ["x"]}), raw)
+    end
+  end
+
   describe "auth gating" do
     test "GET /v1/tasks/ready returns 401 without a token", %{conn: conn} do
       resp = get(conn, "/v1/tasks/ready")

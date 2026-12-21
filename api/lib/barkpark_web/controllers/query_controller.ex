@@ -10,11 +10,14 @@ defmodule BarkparkWeb.QueryController do
   alias Barkpark.Content.Envelope
   alias Barkpark.Content.Expand
   alias Barkpark.Content.PreviewLocations
+  alias Barkpark.Content.Query.ReferenceHop
   alias Barkpark.Content.Scope
   alias Barkpark.Repo
   alias BarkparkWeb.AnonPerspective
   alias BarkparkWeb.ErrorResponse
   alias BarkparkWeb.Http.IfNoneMatch
+  alias BarkparkWeb.PaperJsonView
+  alias BarkparkWeb.Plugs.DocumentContract
   alias BarkparkWeb.ReadPerspective
   alias BarkparkWeb.StrictReadParams
 
@@ -23,6 +26,7 @@ defmodule BarkparkWeb.QueryController do
   require Logger
 
   action_fallback(BarkparkWeb.FallbackController)
+  plug DocumentContract when action in [:index, :show]
 
   # The value sets THESE routes declare in `Barkpark.Plugins.Capabilities` (and
   # therefore in `docs/openapi.json`). Kept as attributes so the refusal envelope
@@ -364,6 +368,10 @@ defmodule BarkparkWeb.QueryController do
             {:error, {:invalid_filter_op, field, op}}
         end
 
+      # One reference hop (`author->name`): the schema must make it one.
+      refusal = ReferenceHop.refusal(filter_map, order, schema) ->
+        refusal
+
       # WS-B MEDIUM-4: reject a filter/order that targets a field this caller may
       # not SEE — otherwise the WHERE/ORDER becomes an oracle to binary-search or
       # sort by a hidden field's value even though the body is redacted. Checked
@@ -397,34 +405,33 @@ defmodule BarkparkWeb.QueryController do
         # truncated for every consumer that did not know the trick.
         # `/v1/media/:dataset/search` has carried hasMore all along; this brings
         # the document query path to the same contract.
+        # The page, total, facets and group counts share one clock and order.
+        read_opts =
+          Content.Today.prepare_read(
+            [perspective: perspective, filter_map: filter_map, order: order, collation: collation] ++
+              collapse_opts(collapse) ++ scope_opts(conn)
+          )
+
         {docs, has_more} =
           Content.list_documents_page(
             type,
             dataset,
             [
-              perspective: perspective,
-              filter_map: filter_map,
               limit: limit,
               offset: offset,
-              order: order,
-              collation: collation,
               content_keys: content_keys(params, expand_spec, type, conn)
-            ] ++ collapse_opts(collapse) ++ scope_opts(conn)
+            ] ++ read_opts
           )
 
         base_rendered = Envelope.render_many(docs, schema, caller_context, perspective)
-        # A collapsed set's representatives depend on the order, so the total,
-        # facets and group counts read it too.
-        read_opts =
-          [filter_map: filter_map, order: order, collation: collation] ++ collapse_opts(collapse)
 
         # Same split as `show_doc!/5` (task-0e0cb2167c6fcdea): captured
         # between Expand.expand/4 and project_fields/maybe_resolve_tasks, so
         # `maybe_source_map_many/5` can diff it against `base_rendered` for
         # expand provenance before `?fields=`/task-resolution touch it.
-        expanded =
+        {expanded, ref_ids} =
           base_rendered
-          |> Expand.expand(
+          |> Expand.expand_with_ids(
             expand_spec,
             dataset,
             [published_only: AnonPerspective.anon_pinned?(conn), caller_context: caller_context] ++
@@ -435,6 +442,11 @@ defmodule BarkparkWeb.QueryController do
           expanded
           |> project_fields(parse_fields(params["fields"]))
           |> maybe_resolve_tasks(conn, params)
+
+        rendered =
+          if DocumentContract.representation(conn) == :v0_2,
+            do: Enum.zip_with(rendered, docs, &Envelope.with_field_revs(&1, &2, :v0_2)),
+            else: rendered
 
         source_map = maybe_source_map_many(conn, params, docs, base_rendered, expanded)
 
@@ -448,9 +460,9 @@ defmodule BarkparkWeb.QueryController do
             hasMore: has_more
           }
           |> maybe_put_next_offset(has_more, limit, offset)
-          |> maybe_put_total(conn, params, type, dataset, perspective, read_opts)
-          |> maybe_put_facets(conn, type, dataset, perspective, read_opts, facets)
-          |> maybe_put_collapse(conn, type, dataset, perspective, read_opts, docs)
+          |> maybe_put_total(params, type, dataset, read_opts)
+          |> maybe_put_facets(type, dataset, read_opts, facets)
+          |> maybe_put_collapse(type, dataset, read_opts, docs)
 
         schema_hash = Content.schema_hash_for_dataset(dataset, scope_opts(conn))
         etag = list_etag(dataset, type, rendered)
@@ -459,7 +471,10 @@ defmodule BarkparkWeb.QueryController do
           conn,
           inner,
           schema_hash,
-          list_sync_tags(dataset, type, rendered),
+          [
+            "bp:ds:#{dataset}:type:#{type}"
+            | doc_tags(dataset, Enum.map(docs, & &1.doc_id) ++ ref_ids)
+          ],
           etag,
           cache_validator(etag, schema_hash, page_shape(inner)),
           t0,
@@ -1106,7 +1121,12 @@ defmodule BarkparkWeb.QueryController do
          {:ok, doc} <- get_document_for_perspective(conn, doc_id, type, dataset, perspective) do
       caller_context = CallerContext.from_conn(conn)
 
-      base_rendered = Envelope.render(doc, schema, caller_context, perspective)
+      bpml? =
+        params["bpmlView"] in ["true", "blocks"] and
+          PaperJsonView.eligible?(conn, doc, schema, caller_context)
+
+      reader = if bpml?, do: CallerContext.anonymous(), else: caller_context
+      base_rendered = Envelope.render(doc, schema, reader, perspective)
 
       # Captured BETWEEN Expand.expand/4 and project_fields/maybe_resolve_tasks
       # (task-0e0cb2167c6fcdea) — `source_map` needs the post-expand,
@@ -1116,26 +1136,32 @@ defmodule BarkparkWeb.QueryController do
       # reason `maybe_source_map/5` cares about (it already reads from
       # `base_rendered`, not the `?fields=`-projected `rendered`, for the
       # SAME reason — see that function's doc).
-      expanded =
-        [base_rendered]
-        |> Expand.expand(
+      {[expanded], ref_ids} =
+        Expand.expand_with_ids(
+          [base_rendered],
           expand_spec,
           dataset,
           [published_only: AnonPerspective.anon_pinned?(conn), caller_context: caller_context] ++
             scope_opts(conn)
         )
-        |> hd()
 
       rendered =
         [expanded]
         |> project_fields(parse_fields(params["fields"]))
         |> maybe_resolve_tasks(conn, params)
         |> hd()
+        |> Envelope.with_field_revs(doc, DocumentContract.representation(conn))
 
       schema_hash = Content.schema_hash_for_dataset(dataset, scope_opts(conn))
       etag = doc_etag(doc)
-      sync_tags = doc_sync_tags(dataset, type, doc.doc_id)
+      sync_tags = doc_tags(dataset, [doc.doc_id | ref_ids])
       source_map = maybe_source_map(conn, params, doc, base_rendered, expanded)
+
+      # A draft paper still needs the write check's published task view.
+      {conn, rendered} =
+        if bpml?,
+          do: PaperJsonView.attach(conn, doc, rendered, :published),
+          else: {conn, rendered}
 
       respond(
         conn,
@@ -1382,7 +1408,7 @@ defmodule BarkparkWeb.QueryController do
   # extra input into the ETag has the same direction.
   defp conditional_safe?(conn) do
     unshaped? = Enum.all?(@shaping_params, fn p -> blank?(Map.get(conn.params, p)) end)
-    unshaped? and anonymous_principal?(conn)
+    unshaped? and anonymous_principal?(conn) and DocumentContract.representation(conn) == :v0_1
   end
 
   defp blank?(nil), do: true
@@ -1430,7 +1456,7 @@ defmodule BarkparkWeb.QueryController do
       |> Enum.reject(&(&1 == ""))
 
     merged =
-      Enum.reduce(["authorization", "accept"], existing, fn token, acc ->
+      Enum.reduce(["authorization", "accept", "x-bp-contract"], existing, fn token, acc ->
         if Enum.any?(acc, &(String.downcase(&1) == token)) do
           acc
         else
@@ -1582,17 +1608,8 @@ defmodule BarkparkWeb.QueryController do
     |> Enum.map_join(",", fn {k, v} -> "#{k}=#{inspect(v)}" end)
   end
 
-  defp list_sync_tags(dataset, type, rendered) do
-    type_tag = "bp:ds:#{dataset}:type:#{type}"
-    doc_tags = for d <- rendered, do: "bp:ds:#{dataset}:doc:#{Content.published_id(d["_id"])}"
-    [type_tag | doc_tags]
-  end
-
-  defp doc_sync_tags(dataset, type, doc_id) do
-    [
-      "bp:ds:#{dataset}:doc:#{Content.published_id(doc_id)}",
-      "bp:ds:#{dataset}:type:#{type}"
-    ]
+  defp doc_tags(dataset, ids) do
+    for id <- ids, uniq: true, do: "bp:ds:#{dataset}:doc:#{Content.published_id(id)}"
   end
 
   # Tenancy scope opts come from BarkparkWeb.ScopeHelpers.scope_opts/1, the
@@ -1631,6 +1648,11 @@ defmodule BarkparkWeb.QueryController do
 
       match?({:error, _}, collation) ->
         collation_error(collation)
+
+      ReferenceHop.order_hop?(order) ->
+        order_error(
+          {:error, {:invalid_order, params["order"] <> " (no reference hop on search)"}}
+        )
 
       field = forbidden_query_field(%{}, order, schema, CallerContext.from_conn(conn)) ->
         {:error, {:forbidden_field, field}}
@@ -1695,7 +1717,7 @@ defmodule BarkparkWeb.QueryController do
   defp filter_fields(%{} = filter_map) do
     Enum.flat_map(filter_map, fn
       {"$or", groups} when is_list(groups) -> Enum.flat_map(groups, &filter_fields/1)
-      {field, _} -> [field]
+      {field, _} -> [ReferenceHop.source_field(field)]
     end)
   end
 
@@ -1703,6 +1725,7 @@ defmodule BarkparkWeb.QueryController do
 
   defp order_fields(specs) when is_list(specs), do: Enum.flat_map(specs, &order_fields/1)
   defp order_fields({:field, field, _dir}), do: [field]
+  defp order_fields({:hop, path, _dir}), do: [ReferenceHop.source_field(path)]
   defp order_fields(_), do: []
 
   # The documented public filter operators (api-v1.md §4). An op outside this set
@@ -2001,18 +2024,11 @@ defmodule BarkparkWeb.QueryController do
 
   # `read_opts` is the list's filter and order, plus `collapse: field` when the
   # list collapses, so the total counts groups.
-  defp maybe_put_total(inner, conn, %{"count" => "true"}, type, dataset, perspective, read_opts) do
-    total =
-      Content.count_documents(
-        type,
-        dataset,
-        [perspective: perspective] ++ read_opts ++ scope_opts(conn)
-      )
-
-    Map.put(inner, :total, total)
+  defp maybe_put_total(inner, %{"count" => "true"}, type, dataset, read_opts) do
+    Map.put(inner, :total, Content.count_documents(type, dataset, read_opts))
   end
 
-  defp maybe_put_total(inner, _conn, _params, _type, _dataset, _perspective, _read_opts),
+  defp maybe_put_total(inner, _params, _type, _dataset, _read_opts),
     do: inner
 
   # ── Collapse (task-3fbfafa3d1035ec2) ──────────────────────────────────────
@@ -2043,7 +2059,7 @@ defmodule BarkparkWeb.QueryController do
     )
   end
 
-  defp maybe_put_collapse(inner, conn, type, dataset, perspective, read_opts, docs) do
+  defp maybe_put_collapse(inner, type, dataset, read_opts, docs) do
     case read_opts[:collapse] do
       nil ->
         inner
@@ -2053,7 +2069,7 @@ defmodule BarkparkWeb.QueryController do
           Content.collapse_counts(
             type,
             dataset,
-            [perspective: perspective] ++ read_opts ++ scope_opts(conn),
+            read_opts,
             Enum.map(docs, & &1.id)
           )
 
@@ -2198,26 +2214,23 @@ defmodule BarkparkWeb.QueryController do
 
   defp maybe_put_facets(
          inner,
-         _conn,
          _type,
          _dataset,
-         _perspective,
          _read_opts,
          {:ok, %{fields: [], ranges: []}}
        ),
        do: inner
 
-  defp maybe_put_facets(inner, conn, type, dataset, perspective, read_opts, {:ok, facets}) do
+  defp maybe_put_facets(inner, type, dataset, read_opts, {:ok, facets}) do
     counts =
       Content.facet_counts(
         type,
         dataset,
         [
-          perspective: perspective,
           facet_fields: facets.fields,
           facet_ranges:
             Enum.map(facets.ranges, fn {f, edges} -> {f, Enum.map(edges, &elem(&1, 0))} end)
-        ] ++ read_opts ++ scope_opts(conn)
+        ] ++ read_opts
       )
 
     fields =
@@ -2319,7 +2332,7 @@ defmodule BarkparkWeb.QueryController do
     case Regex.run(~r/^([a-zA-Z][a-zA-Z0-9_]*(?:\.[a-zA-Z0-9_]+)*):(asc|desc)$/, spec) do
       [_, field, "asc"] -> {:field, field, :asc}
       [_, field, "desc"] -> {:field, field, :desc}
-      _ -> {:error, {:invalid_order, spec}}
+      _ -> ReferenceHop.parse_order(spec) || {:error, {:invalid_order, spec}}
     end
   end
 
@@ -2340,7 +2353,8 @@ defmodule BarkparkWeb.QueryController do
       %{
         "order" => [
           "unrecognised order spec #{inspect(spec)}; expected <field>[.<path>]:asc|desc " <>
-            "(dot-paths into JSONB content allowed), _id, _updatedAt or _createdAt with :asc|desc, " <>
+            "(dot-paths into JSONB content allowed), <reference>-><field>[:asc|desc] (one hop), " <>
+            "_id, _updatedAt or _createdAt with :asc|desc, " <>
             "or a view count: popularity, _popularity, _views7d or _views30d with :asc|desc"
         ]
       }, "Fix the order parameter to one of the accepted forms listed above, then resend."}}

@@ -629,10 +629,14 @@ defmodule BarkparkWeb.StudioComponents.Modals do
   list of past revisions with restore buttons. The `format_history_time/1`
   helper migrates from StudioLive into this module (private).
 
-  Events bubble to StudioLive: close-history, restore-revision.
+  Events bubble to StudioLive: close-history, ask-restore-revision,
+  confirm-restore-revision, cancel-restore-revision. Restore asks first: the
+  row's button only asks, and the row then shows the question with its own
+  Restore and Cancel (`history_confirm` is the asked revision's id).
   """
   attr :show_history, :boolean, default: false
   attr :revisions, :list, default: []
+  attr :history_confirm, :string, default: nil
 
   attr :seen_rev, :string,
     default: nil,
@@ -666,7 +670,7 @@ defmodule BarkparkWeb.StudioComponents.Modals do
               <div class="history-item-info">
                 <div class="history-item-action">
                   <span class={"history-action-badge history-action-#{rev.action}"}><%= history_action_label(rev.action) %></span>
-                  <span class="history-item-title"><%= BarkparkWeb.Studio.DocTitle.shown(rev.title) || gettext("Untitled") %></span>
+                  <span class="history-item-title"><%= BarkparkWeb.Studio.DocTitle.shown(Map.get(rev, :display_title)) || gettext("Untitled") %></span>
                 </div>
                 <%!-- UTC on the server; Hooks.LocalTime rewrites it in the
                       viewer's own zone (task-7a12da688a06f880). --%>
@@ -680,10 +684,11 @@ defmodule BarkparkWeb.StudioComponents.Modals do
                     button list was thirty identical names
                     (task-880a2d3f48ccbfcb). --%>
               <button
+                :if={@history_confirm != rev.id}
+                type="button"
                 class="btn btn-sm"
-                phx-click="restore-revision"
+                phx-click="ask-restore-revision"
                 phx-value-id={rev.id}
-                phx-value-if_rev={@seen_rev}
                 aria-label={
                   gettext("Restore the version from %{time} (%{action})",
                     time: utc_history_time(rev.inserted_at),
@@ -697,10 +702,34 @@ defmodule BarkparkWeb.StudioComponents.Modals do
                     action: history_action_label(rev.action)
                   )
                 }
-                data-confirm={gettext("Restore this version? Current changes will be overwritten.")}
               >
                 <%= gettext("Restore") %>
               </button>
+              <span
+                :if={@history_confirm == rev.id}
+                role="group"
+                aria-label={gettext("Restore")}
+                class={BarkparkWeb.Components.TouchConfirm.class()}
+                data-test-id="history-restore-confirm"
+                style="display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px;"
+              >
+                <BarkparkWeb.Components.TouchConfirm.style />
+                <span class="text-sm">
+                  <%= gettext("Restore this version? Current changes will be overwritten.") %>
+                </span>
+                <button
+                  type="button"
+                  class="btn btn-sm btn-destructive"
+                  phx-click="confirm-restore-revision"
+                  phx-value-id={rev.id}
+                  phx-value-if_rev={@seen_rev}
+                >
+                  <%= gettext("Yes, restore") %>
+                </button>
+                <button type="button" class="btn btn-sm" phx-click="cancel-restore-revision">
+                  <%= gettext("Cancel") %>
+                </button>
+              </span>
             </div>
           <% end %>
         </div>
@@ -1003,6 +1032,7 @@ defmodule BarkparkWeb.StudioComponents.Modals do
 
   attr :show_history, :boolean, default: false
   attr :revisions, :list, default: []
+  attr :history_confirm, :string, default: nil
 
   attr :show_delete, :boolean, default: false
   attr :delete_refs, :list, default: []
@@ -1029,6 +1059,7 @@ defmodule BarkparkWeb.StudioComponents.Modals do
       show_history={@show_history}
       revisions={@revisions}
       seen_rev={@seen_rev}
+      history_confirm={@history_confirm}
     />
     <.delete_modal
       show_delete={@show_delete}

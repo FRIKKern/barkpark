@@ -9,20 +9,19 @@ defmodule Barkpark.PortableDoc.ReaderInlineRowsTest do
   Which keys the reader takes words from is derived here, not listed: every line
   type (the types the editor's Markdown writes as a line of words) is rendered with
   each key that can hold words set alone (every word-holding field
-  `Spec.Fields` declares on any type, plus every key the BPML printer reads through
-  its alias lists), and a pair is derived wherever that key's word comes out of the
+  `Spec.Fields` declares on any type, plus every key in the BPML printer's alias
+  table, `Printer.aliases/0`), and a pair is derived wherever that key's word comes out of the
   render. Each derived pair needs a row, so a reader that starts reading a new key
   reds this test.
   """
   use ExUnit.Case, async: true
 
+  alias Barkpark.PortableDoc.Bpml.Printer
   alias Barkpark.PortableDoc.Render
   alias Barkpark.PortableDoc.Spec.Fields
 
   @path Path.expand("../../support/fixtures/paper-editor/reader_inline_rows.json", __DIR__)
-  @printer Path.expand("../../../lib/barkpark/portable_doc/bpml/printer.ex", __DIR__)
   @external_resource @path
-  @external_resource @printer
   @fixture @path |> File.read!() |> Jason.decode!()
   @inline_keys ~w(content text)
 
@@ -49,12 +48,7 @@ defmodule Barkpark.PortableDoc.ReaderInlineRowsTest do
         acc -> Map.update(acc, key, [shape], &[shape | &1])
       end
 
-    printer =
-      Regex.scan(~r/(?:alias_get|plain_alias)\(\w+, \[([^\]]+)\]\)/, File.read!(@printer))
-      |> Enum.flat_map(fn [_, list] ->
-        Regex.scan(~r/"([^"]+)"/, list, capture: :all_but_first)
-      end)
-      |> List.flatten()
+    printer = Enum.flat_map(Printer.aliases(), fn {_type, _scope, _key, keys, _shape} -> keys end)
 
     Enum.reduce(printer, declared, fn key, acc -> Map.put_new(acc, key, [:string]) end)
   end

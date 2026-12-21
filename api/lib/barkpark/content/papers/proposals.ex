@@ -50,7 +50,8 @@ defmodule Barkpark.Content.Papers.Proposals do
   alias Barkpark.ManagedRuntime.WriteAdmission.Door
   alias Barkpark.Content.{Document, DraftId, Edges, Encryption, Labels, WriteScope}
   alias Barkpark.Content.Papers
-  alias Barkpark.Content.Papers.BlockOps
+  alias Barkpark.Content.Papers.{BlockOps, Writers}
+  alias Barkpark.Content.CallerContext
   alias Barkpark.PortableDoc.{Patch, Projection, Render}
   alias Barkpark.PortableDoc.Validate.NewErrors
 
@@ -119,7 +120,7 @@ defmodule Barkpark.Content.Papers.Proposals do
     draft =
       case fresh do
         [] -> draft
-        fresh -> write_proposed_blocks(draft, blocks, fresh, applied_ids, source, dataset)
+        fresh -> write_proposed_blocks(draft, blocks, fresh, applied_ids, source, dataset, opts)
       end
 
     edge = add_provenance_edge(draft, pub, source, dataset)
@@ -138,14 +139,16 @@ defmodule Barkpark.Content.Papers.Proposals do
   # the same normalize → encrypt → render → project chokepoints as the
   # published ops path (`BlockOps.apply_paper_block_ops/4`), minus the
   # broadcast: a draft has no live reader to stream to, and the mutation
-  # becomes visible through the drafts perspective + the publish gate.
-  defp write_proposed_blocks(draft, blocks, fresh_ops, applied_ids, source, dataset) do
+  # becomes visible through the drafts perspective + the publish gate. The
+  # write leaves one revision (`"proposal"`) in the proposal's transaction; a
+  # row that fails to insert rolls the proposal back (#28410, `Papers.Writers`).
+  defp write_proposed_blocks(draft, blocks, fresh_ops, applied_ids, source, dataset, opts) do
     with {:ok, folded} <- fold_ops(blocks, fresh_ops),
          normalized =
            folded
            |> BlockOps.restore_optional_tab_id_omissions(blocks)
            |> BlockOps.normalize_render_shapes(),
-         :ok <- NewErrors.check(blocks, normalized),
+         :ok <- NewErrors.check(draft.content, NewErrors.document(draft.content, normalized)),
          {:ok, new_blocks} <- encrypt_blocks(normalized, dataset, draft.workspace_id) do
       rev = current_rev(draft) + 1
       style = get_in(draft.content || %{}, ["style"])
@@ -164,7 +167,11 @@ defmodule Barkpark.Content.Papers.Proposals do
 
       case draft
            |> Document.changeset(%{"content" => content, "rev" => generate_rev()})
-           |> Repo.update() do
+           |> Repo.update()
+           |> Writers.record("proposal",
+             actor_user_id: Keyword.get(opts, :user_id),
+             actor_stamp: CallerContext.actor_stamp_from_opts(opts)
+           ) do
         {:ok, saved} -> saved
         {:error, changeset} -> Repo.rollback(changeset)
       end

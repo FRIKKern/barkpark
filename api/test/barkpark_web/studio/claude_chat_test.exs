@@ -1902,6 +1902,7 @@ defmodule BarkparkWeb.Studio.ClaudeChatTest do
       on_exit(fn -> Ecto.Adapters.SQL.Sandbox.stop_owner(owner) end)
 
       ws = Barkpark.TenancyFixtures.create_workspace!("chat-spawn-env-ws")
+      Barkpark.TenancyFixtures.create_project!(ws, "default")
 
       {:ok, minter} =
         Barkpark.Auth.create_token(
@@ -2092,6 +2093,7 @@ defmodule BarkparkWeb.Studio.ClaudeChatTest do
       n = System.unique_integer([:positive])
       home = Barkpark.TenancyFixtures.create_workspace!("chat-mint-home-#{n}")
       session_ws = Barkpark.TenancyFixtures.create_workspace!("chat-mint-session-#{n}")
+      Barkpark.TenancyFixtures.create_project!(session_ws, "default")
 
       # The minter's HOME workspace is `home` — deliberately NOT the workspace
       # the chat session runs in, so "bound to the session's workspace" and

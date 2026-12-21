@@ -62,10 +62,15 @@ defmodule BarkparkWeb.Components.Fields.CompositeField do
   # dialog routes them to its own buffer (task-19392d1e6fc661e6).
   attr :on_reorder, :string, default: "array_op"
   attr :target, :any, default: nil
+  # A read-only document's object (#26963): its arrays' item menus offer Copy only.
+  attr :read_doc, :boolean, default: false
   # This object's bare field path (`cta`), in the desk only: a subfield's
   # input is then `id="cta.kind"`, as Sanity's Studio names it. nil keeps
   # the `f-…` ids.
   attr :id_base, :string, default: nil
+  # The desk's titles of reference targets, by id (`Desk.ItemRefs`), for the
+  # item previews of an array inside this object.
+  attr :ref_titles, :map, default: %{}
 
   def composite_field(assigns) do
     path = Map.get(assigns, :path, "")
@@ -81,6 +86,7 @@ defmodule BarkparkWeb.Components.Fields.CompositeField do
       |> Map.put_new(:plugin_name, "core")
       |> Map.put_new(:path, "")
       |> Map.put_new(:readonly, false)
+      |> Map.put_new(:read_doc, false)
       |> Map.put_new(:bare, false)
       |> Map.put_new(:dataset, "production")
       |> Map.put_new(:scope_prefix, "")
@@ -89,6 +95,7 @@ defmodule BarkparkWeb.Components.Fields.CompositeField do
       |> Map.put_new(:on_reorder, "array_op")
       |> Map.put_new(:target, nil)
       |> Map.put_new(:id_base, nil)
+      |> Map.put_new(:ref_titles, %{})
       |> Map.put(:title, title_for(assigns.field))
       |> Map.put(:description, description_for(assigns.field))
       |> Map.put(:subfields, assigns.field.fields || [])
@@ -104,8 +111,8 @@ defmodule BarkparkWeb.Components.Fields.CompositeField do
           field={@field} value={@value} errors={@errors} warnings={@warnings} subfields={@subfields} groups={@groups}
           tabs_id={@tabs_id} path={@path} readonly={@readonly} on_change={@on_change} plugin_name={@plugin_name}
             dataset={@dataset} scope_prefix={@scope_prefix} api_token_raw={@api_token_raw} root={@root} row_mounts={@row_mounts}
-            on_reorder={@on_reorder} target={@target} id_base={@id_base} switch_doc={@switch_doc}
-            id_segments={@id_segments}
+            on_reorder={@on_reorder} target={@target} id_base={@id_base} switch_doc={@switch_doc} read_doc={@read_doc}
+            id_segments={@id_segments} ref_titles={@ref_titles}
         />
       <% @depth >= 2 -> %>
         <details class="bp-field bp-field-composite" data-field-type="composite" data-field-name={@field.name} data-level={@depth} open>
@@ -115,8 +122,8 @@ defmodule BarkparkWeb.Components.Fields.CompositeField do
             field={@field} value={@value} errors={@errors} warnings={@warnings} subfields={@subfields} groups={@groups}
             tabs_id={@tabs_id} path={@path} readonly={@readonly} on_change={@on_change} plugin_name={@plugin_name}
             dataset={@dataset} scope_prefix={@scope_prefix} api_token_raw={@api_token_raw} root={@root} row_mounts={@row_mounts}
-            on_reorder={@on_reorder} target={@target} id_base={@id_base} switch_doc={@switch_doc}
-            id_segments={@id_segments}
+            on_reorder={@on_reorder} target={@target} id_base={@id_base} switch_doc={@switch_doc} read_doc={@read_doc}
+            id_segments={@id_segments} ref_titles={@ref_titles}
           />
         </details>
       <% true -> %>
@@ -127,8 +134,8 @@ defmodule BarkparkWeb.Components.Fields.CompositeField do
             field={@field} value={@value} errors={@errors} warnings={@warnings} subfields={@subfields} groups={@groups}
             tabs_id={@tabs_id} path={@path} readonly={@readonly} on_change={@on_change} plugin_name={@plugin_name}
             dataset={@dataset} scope_prefix={@scope_prefix} api_token_raw={@api_token_raw} root={@root} row_mounts={@row_mounts}
-            on_reorder={@on_reorder} target={@target} id_base={@id_base} switch_doc={@switch_doc}
-            id_segments={@id_segments}
+            on_reorder={@on_reorder} target={@target} id_base={@id_base} switch_doc={@switch_doc} read_doc={@read_doc}
+            id_segments={@id_segments} ref_titles={@ref_titles}
           />
         </fieldset>
     <% end %>
@@ -186,6 +193,8 @@ defmodule BarkparkWeb.Components.Fields.CompositeField do
   attr :on_reorder, :string, default: "array_op"
   attr :target, :any, default: nil
   attr :id_base, :string, default: nil
+  attr :read_doc, :boolean, default: false
+  attr :ref_titles, :map, default: %{}
 
   defp composite_body(assigns) do
     ~H"""
@@ -357,6 +366,7 @@ defmodule BarkparkWeb.Components.Fields.CompositeField do
       plugin_name: assigns.plugin_name,
       path: child_path(assigns.path, sub.name),
       readonly: assigns.readonly,
+      read_doc: Map.get(assigns, :read_doc, false),
       dataset: Map.get(assigns, :dataset) || "production",
       scope_prefix: Map.get(assigns, :scope_prefix) || "",
       api_token_raw: Map.get(assigns, :api_token_raw) || "",
@@ -366,7 +376,8 @@ defmodule BarkparkWeb.Components.Fields.CompositeField do
       target: Map.get(assigns, :target),
       id_base: child_id_base(assigns, sub.name),
       switch_doc: assigns[:switch_doc],
-      id_segments: child_id_segments(assigns.id_segments, sub.name)
+      id_segments: child_id_segments(assigns.id_segments, sub.name),
+      ref_titles: Map.get(assigns, :ref_titles) || %{}
     }
 
     composite_field(sub_assigns)
@@ -382,6 +393,7 @@ defmodule BarkparkWeb.Components.Fields.CompositeField do
       plugin_name: assigns.plugin_name,
       path: child_path(assigns.path, sub.name),
       readonly: assigns.readonly,
+      read_doc: Map.get(assigns, :read_doc, false),
       dataset: Map.get(assigns, :dataset) || "production",
       scope_prefix: Map.get(assigns, :scope_prefix) || "",
       api_token_raw: Map.get(assigns, :api_token_raw) || "",
@@ -391,7 +403,8 @@ defmodule BarkparkWeb.Components.Fields.CompositeField do
       target: Map.get(assigns, :target),
       id_base: child_id_base(assigns, sub.name),
       switch_doc: assigns[:switch_doc],
-      id_segments: child_id_segments(assigns.id_segments, sub.name)
+      id_segments: child_id_segments(assigns.id_segments, sub.name),
+      ref_titles: Map.get(assigns, :ref_titles) || %{}
     }
 
     ArrayField.array_field(sub_assigns)
@@ -555,10 +568,15 @@ defmodule BarkparkWeb.Components.Fields.CompositeField do
     leaf_input(leaf_assigns)
   end
 
+  # Each document picker also posts its input's name and the value it was
+  # drawn with (`_bp_drawn_in[]`), as a top-level one posts `_bp_drawn`: a
+  # stale widget's post of the value it was drawn with is not an edit
+  # (`KeptPicks`, task-7d380466631c886a).
   defp reference_subfield_input(assigns) do
     ~H"""
     <div id={"bp-ref-wrap-#{@input_id}-#{:erlang.phash2(@value)}"} phx-update="ignore" phx-hook="BarkparkFieldBridge" data-filter-params={@ref_filter_params}>
       <input type="hidden" id={"bp-ref-hidden-#{@input_id}"} name={@input_name} value={@value} phx-change={@on_change} phx-debounce="500" />
+      <input :if={String.starts_with?(@input_name, "doc[")} type="hidden" name="_bp_drawn_in[]" value={Jason.encode!([@input_name, @value])} />
       <bp-reference-picker data-strings={BarkparkWeb.StudioLocale.component_strings(:reference)}
         value={@value}
         ref-type={@ref_type}
@@ -580,6 +598,7 @@ defmodule BarkparkWeb.Components.Fields.CompositeField do
     ~H"""
     <div id={"bp-mp-wrap-#{@input_id}-#{:erlang.phash2(@value)}"} phx-update="ignore" phx-hook="BarkparkFieldBridge">
       <input type="hidden" id={"bp-mp-hidden-#{@input_id}"} name={@input_name} value={@value} phx-debounce="500" />
+      <input :if={String.starts_with?(@input_name, "doc[")} type="hidden" name="_bp_drawn_in[]" value={Jason.encode!([@input_name, @value])} />
       <bp-media-picker data-strings={BarkparkWeb.StudioLocale.component_strings(:media)}
         value={@value}
         dataset={@dataset}

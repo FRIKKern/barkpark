@@ -31,10 +31,17 @@ defmodule BarkparkWeb.Plugs.RequireAdmin do
   alias Barkpark.Auth.ApiToken
   alias Barkpark.Tenancy
   alias Barkpark.Tenancy.Auth, as: TenancyAuth
+  alias BarkparkWeb.Plugs.AdmitInstanceHealth
 
   def init(opts), do: opts
 
-  def call(conn, _opts) do
+  def call(conn, opts) do
+    # The agent's health token, admitted by `AdmitInstanceHealth` on the one
+    # admin route that mounts it, GET /v1/instance/site-deploy (gh-36474).
+    if AdmitInstanceHealth.admitted?(conn), do: conn, else: require_admin(conn, opts)
+  end
+
+  defp require_admin(conn, _opts) do
     with %{api_token: token} <- conn.assigns,
          true <- Auth.has_permission?(token, "admin") do
       if admin_seat?(conn, token), do: conn, else: deny(conn, %{required: "admin_seat"})

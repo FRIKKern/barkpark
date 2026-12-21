@@ -46,7 +46,7 @@ defmodule BarkparkWeb.DocGetIdParityTest do
         @token,
         "doc-get-parity",
         @dataset,
-        ["read", "write"],
+        ~w(read write publish),
         Barkpark.TenancyFixtures.default_workspace_id!()
       )
 
@@ -95,7 +95,9 @@ defmodule BarkparkWeb.DocGetIdParityTest do
   defp mutate(conn, mutation) do
     conn
     |> bearer()
-    |> post("/v1/data/mutate/#{@dataset}", %{"mutations" => [mutation]})
+    |> BarkparkWeb.PublishReviewTestHelpers.reviewed_post("/v1/data/mutate/#{@dataset}", %{
+      "mutations" => [mutation]
+    })
   end
 
   defp doc_get(conn, doc_id, perspective) do

@@ -67,7 +67,6 @@ const headingAtLevel =
 // fixture is untouched.
 const eyebrow: Emit = (b) => `<p class="bp-role-eyebrow">${renderInlines(paragraphInline(b))}</p>`
 
-// scaffy:add-block-type Tabs MARK:js-emitter-tabs
 // Mirrors compose_block(tabs) (compose.ex, :article leg): a tab strip
 // (role=tablist) + every panel, each panel's `blocks` recursed through the
 // shared `renderBlocks` dispatcher (the columns/steps precedent). NO-JS
@@ -116,7 +115,6 @@ const tabs: Emit = (b, ctx) => {
   )
 }
 
-// scaffy:add-block-type CodeTabs MARK:js-emitter-code-tabs
 // Mirrors compose_block(code-tabs) (compose.ex, :article leg): a tab strip
 // (role=tablist) + every panel via the SAME inline-styled markup the `code`
 // emitter uses (byte-identical to Figures.code_block_html/1 — see the
@@ -144,7 +142,6 @@ const codeTabs: Emit = (b) => {
   )
 }
 
-// scaffy:add-block-type ApiEndpoint MARK:js-emitter-api-endpoint
 // Mirrors compose_block(api-endpoint) (compose.ex): a method badge + path
 // line, then a params table (name/in/type/required) — byte-identical to
 // the Elixir _raw clause. No method and no path is the honest empty state.
@@ -189,7 +186,6 @@ const apiEndpoint: Emit = (b) => {
   return `<div class="bp-api-endpoint">${head}${paramsHtml}</div>`
 }
 
-// scaffy:add-block-type Expandable MARK:js-emitter-expandable
 // Mirrors compose_block(expandable): starter emit — `text` escaped into
 // the bp-expandable wrapper, byte-identical to the Elixir _raw clause.
 // Mirrors compose_block(expandable): a generic collapsible container — the
@@ -207,7 +203,6 @@ const expandable: Emit = (b, ctx) => {
   return `<details${openAttr} class="bp-expandable"><summary>${escapeHtml(summary)}</summary><div class="bp-expandable__body">${inner}</div></details>`
 }
 
-// scaffy:add-block-type Footnote MARK:js-emitter-footnote
 // Mirrors compose_block(footnote): starter emit — `text` escaped into
 // the bp-footnote wrapper, byte-identical to the Elixir _raw clause.
 // Mirrors compose_block(footnote): a numbered reference apparatus — `notes` is
@@ -228,7 +223,6 @@ const footnote: Emit = (b) => {
   return rows === '' ? '' : `<ol class="bp-footnote">${rows}</ol>`
 }
 
-// scaffy:add-block-type Steps MARK:js-emitter-steps
 // Mirrors compose_block(steps): starter emit — `text` escaped into
 // the bp-steps wrapper, byte-identical to the Elixir _raw clause.
 // Mirrors compose_block(steps): a numbered procedure — `steps` is a list of
@@ -253,7 +247,6 @@ const steps: Emit = (b, ctx) => {
   return rows === '' ? '' : `<ol class="bp-steps">${rows}</ol>`
 }
 
-// scaffy:add-block-type Toc MARK:js-emitter-toc
 // Mirrors compose_block(toc): a static, author-supplied outline — `items` is a
 // flat list of {text, level, anchor}, never derived by walking sibling blocks
 // (this emitter, like compose_block/2, only ever sees ONE block). `depth` caps
@@ -310,7 +303,6 @@ const toc: Emit = (b) => {
   return `<nav class="${navClass}"><ol class="bp-toc__list">${rows.join('')}</ol></nav>`
 }
 
-// scaffy:add-block-type Blockquote MARK:js-emitter-blockquote
 // Mirrors compose_block(blockquote) + walk.ex blockquote/3 (:article): a
 // semantic `<blockquote class="bp-blockquote">` wrapping a `<p>` body, with an
 // optional `<cite>` attribution. Body reads a `content` inline array (else a
@@ -360,7 +352,6 @@ function diffSectionRowsHtml(rows: DiffLine[]): string {
     .join('')
 }
 
-// scaffy:add-block-type Diff MARK:js-emitter-diff
 // Mirrors compose_block(diff) → Components.diff_html/1 (W7 grow): the verbatim
 // unified-diff `diff` attr parsed at render time (D75), optional file/lang
 // metadata leading the +N −M tally, details-fold past CHAT_DIFF_BUDGET rows.
@@ -431,7 +422,6 @@ function filetreeRowHtml(line: string): string {
   )
 }
 
-// scaffy:add-block-type Filetree MARK:js-emitter-filetree
 // Mirrors compose_block(filetree) → Components.filetree_html/1 (W7 grow):
 // verbatim tree lines (white-space: pre), trailing ` ● `/` ○ `/` ✕ `
 // annotation spans, optional dim `legend` row (D78).
@@ -711,7 +701,9 @@ const image: Emit = (b) => {
   // ONLY images carrying this hook, so a Paper's chrome images never become
   // lightbox triggers. This registry renders the :article surface exclusively —
   // Elixir's email/default legs stay bare, and so does anything not routed here.
-  return `<img src="${safeUrl(str(b.src))}" alt="${escapeAttr(str(b.alt))}" data-bp-lightboxable="true" style="max-width:100%;height:auto"${dims}>`
+  // `loading="lazy" decoding="async"` mirrors walk.ex too (#22965): a long Paper
+  // must not fetch every image at open.
+  return `<img src="${safeUrl(str(b.src))}" alt="${escapeAttr(str(b.alt))}" data-bp-lightboxable="true" loading="lazy" decoding="async" style="max-width:100%;height:auto"${dims}>`
 }
 
 /* figure / diagram / asciicast (figures.ex) */
@@ -789,11 +781,12 @@ const asciicast: Emit = (b) => {
   )
 }
 
-// scaffy:add-block-type Video MARK:js-emitter-video
 // Mirrors compose_block(video) (:article) — the JS twin of Figures.video_html.
 // Plain <video> file block (B062): a native <video controls> element, zero
 // client JS. An asset-less video (no `src`) renders nothing — the `image`
 // precedent (editor scaffolding, skipped). `captions` is filtered to maps.
+// `preload="none"` mirrors Figures.video_html (#22965): the browser default is
+// `metadata`, one fetch per video before the reader scrolls.
 const video: Emit = (b) => {
   const src = str(b.src).trim()
   if (src === '') return ''
@@ -813,7 +806,7 @@ const video: Emit = (b) => {
     .join('')
 
   return articleFigure(
-    `<video controls playsinline style="max-width:100%;border-radius:6px"${posterAttr}${loopAttr} src="${safeUrl(src)}">${tracks}</video>`,
+    `<video controls playsinline preload="none" style="max-width:100%;border-radius:6px"${posterAttr}${loopAttr} src="${safeUrl(src)}">${tracks}</video>`,
   )
 }
 
@@ -1519,27 +1512,16 @@ export const coreEmitters: Record<string, Emit> = {
   stage,
   'task-detail': taskDetailEmit,
   roadmap,
-  // scaffy:add-block-type Tabs MARK:js-map-tabs
   tabs: tabs,
-  // scaffy:add-block-type CodeTabs MARK:js-map-code-tabs
   'code-tabs': codeTabs,
-  // scaffy:add-block-type ApiEndpoint MARK:js-map-api-endpoint
   'api-endpoint': apiEndpoint,
-  // scaffy:add-block-type Video MARK:js-map-video
   video: video,
-  // scaffy:add-block-type Expandable MARK:js-map-expandable
   expandable: expandable,
-  // scaffy:add-block-type Footnote MARK:js-map-footnote
   footnote: footnote,
-  // scaffy:add-block-type Steps MARK:js-map-steps
   steps: steps,
-  // scaffy:add-block-type Toc MARK:js-map-toc
   toc: toc,
-  // scaffy:add-block-type Blockquote MARK:js-map-blockquote
   blockquote: blockquote,
-  // scaffy:add-block-type Filetree MARK:js-map-filetree
   filetree: filetree,
-  // scaffy:add-block-type Diff MARK:js-map-diff
   diff: diff,
 }
 

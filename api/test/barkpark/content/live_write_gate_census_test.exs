@@ -30,6 +30,8 @@ defmodule Barkpark.Content.LiveWriteGateCensusTest do
       {:drafts_only, "every write target goes through DraftId.draft_id/1"},
     "barkpark/content/writer/create_destination.ex" =>
       {:drafts_only, "Writer passes draft IDs to the create insert"},
+    "barkpark/content/writer/collection_share.ex" =>
+      {:drafts_only, "turn_off_at_unpublish/1 refuses a row that is not drafts.<id>"},
     "barkpark/content/insert_only.ex" =>
       {:drafts_only, "the birth insert of Writer's upsert; Writer passes only drafts.<id> attrs"},
     "barkpark/content/papers/proposals.ex" =>
@@ -40,6 +42,9 @@ defmodule Barkpark.Content.LiveWriteGateCensusTest do
     "barkpark/content/sheets.ex" =>
       {:derived,
        "a published embedder's sheet snapshot changes only when the sheet itself is published"},
+    "barkpark/content/derived/engine.ex" =>
+      {:derived,
+       "schema-declared derived fields, recomputed from published rows after a gated publish or an admin recompute"},
     # Operator pipelines behind the `ops` permission, not a content seat.
     "barkpark/plugins/onixedit/bokbasen/status.ex" =>
       {:operator, "Bokbasen delivery status, written by the ops publish pipeline"},

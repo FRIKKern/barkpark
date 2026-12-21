@@ -9,30 +9,27 @@
 // the command mints one.
 //
 // ── WHY proofs[] ONLY, AND NOT evidence[] (charter D55) ──────────────────────
-// The frozen fixture has two halves. The `evidence[]` half is 1,902 PROSE
-// entries with NO `rerun`/`command` field — "100% of these strings are prose"
-// (D55) — so it cannot be re-executed and is disqualified as a fact source ON
-// THE MERITS, not by oversight. This slice does NOT reverse that: it reads
-// `proofs[].command` ONLY. The proofs half is 652 entries each carrying a
-// `.command`, which IS a rerun (D58 settles D55 precisely rather than
-// overturning it — the disqualification was of the evidence half, and it
-// stands).
+// The frozen fixture has two halves. The `evidence[]` half is PROSE with NO
+// `rerun`/`command` field (D55), so it cannot be re-executed and is
+// disqualified as a fact source ON THE MERITS. Every `proofs[]` entry carries a
+// `.command`, which IS a rerun (D58), so this module reads `proofs[].command`
+// ONLY.
 //
 // ── SAFETY, NON-NEGOTIABLE (charter D-crit 5 / D29 / D47) ────────────────────
 // Execution is gated on `screenCommand` (via `censusOne`, whose gate is not
 // injectable) and NEVER on `classifySafety`. `classifySafety` returns
-// {safe:true} for `systemctl stop`, `mix ecto.drop` and `reboot` — it green-lit
-// 26 of 31 outage probes — because a denylist of mutating APIs cannot be
-// complete. `screenCommand` is an ALLOWLIST that fails closed on an unknown
-// head, and it refuses all three. This module imports `classifySafety` nowhere;
-// the gate is the allowlist and only the allowlist. See the SCREEN-REFUSED
-// bucket below and test/backfill.test.mjs's "never reaches a spawn" proof.
+// {safe:true} for `systemctl stop`, `mix ecto.drop` and `reboot`, because a
+// denylist of mutating APIs cannot be complete. `screenCommand` is an
+// ALLOWLIST that fails closed on an unknown head, and it refuses all three.
+// This module imports `classifySafety` nowhere; the gate is the allowlist and
+// only the allowlist. See the SCREEN-REFUSED bucket below and
+// test/backfill.test.mjs's "never reaches a spawn" proof.
 //
 // ── ALL-OR-NOTHING WITHOUT LOSING THE BATCH (charter D64) ────────────────────
 // `writeLedgerRun` is all-or-nothing on purpose — a run file holding only the
 // rows that happened to pass IS the silent-strip defect at file granularity.
-// The raw corpus fed straight in produces 412/652 REFUSED-COMMAND and writes
-// NOTHING. So this module PRE-SCREENS and RE-EXECUTES first, reports a per-row
+// The raw corpus fed straight in is mostly REFUSED-COMMAND and writes NOTHING.
+// So this module PRE-SCREENS and RE-EXECUTES first, reports a per-row
 // verdict for every command, and hands `writeLedgerRun` only the rows that
 // already answered AND already passed `admitRecipe` individually — so the
 // all-or-nothing write can never discard a batch it was going to keep.
@@ -248,7 +245,7 @@ export function auditLedger(dir = DEFAULT_LEDGER_DIR) {
   // (`date -u` clock + screenCommand). Without them the audit's fold cannot fire
   // FUTURE-OBSERVED-AT or REFUSED-COMMAND, so a composed-future or outage-capable
   // row would fold clean here while writeLedgerRun refuses both (D66 read-path
-  // residual). shellNow() is defined below; screenCommand is imported above.
+  // residual).
   const folded = foldLedger(dir, { now: shellNow(), screen: screenCommand });
   const subjects = new Set();
   const leadsSubjects = new Set();
@@ -402,18 +399,13 @@ async function main(argv) {
 
 const isMain = process.argv[1] && resolve(process.argv[1]) === resolve(fileURLToPath(import.meta.url));
 if (isMain) {
-  // NO process.exit HERE (charter D92, the same ruling ledger.mjs's entry guard
-  // already applies). process.exit() tears whatever stdout has not yet reached
-  // the OS: Node writes a pipe ASYNCHRONOUSLY, so once a report outgrows the
-  // kernel pipe buffer the bytes past it are simply dropped the instant a
-  // caller adds `| jq`, while the same run redirected to a file is whole. A
-  // truncated `--json` is not a loud failure — it is a JSON.parse error the
-  // caller blames on this tool's format. Measured on darwin: an emitter whose
-  // tail is `process.exit(code)` delivers exactly 65536 bytes of a 1 MiB
-  // payload to a slow reader; the `process.exitCode` tail delivers all of it.
-  // Setting exitCode leaves the exit STATUS identical and lets the event loop
-  // drain first — main() opens no lingering handles, so the natural exit is
-  // immediate. exit-race.test.mjs is the pin.
+  // NO process.exit HERE (charter D92, as in ledger.mjs). Node writes a pipe
+  // ASYNCHRONOUSLY, so process.exit() drops any report bytes past the kernel
+  // pipe buffer the instant a caller adds `| jq`, and a truncated `--json` reads
+  // as a JSON.parse error blamed on this tool's format. Setting exitCode keeps
+  // the exit STATUS and lets the event loop drain first — main() opens no
+  // lingering handles, so the natural exit is immediate. exit-race.test.mjs is
+  // the pin.
   main(process.argv.slice(2))
     .then((code) => { process.exitCode = code; })
     .catch((err) => {

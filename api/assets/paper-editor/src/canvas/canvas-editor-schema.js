@@ -243,6 +243,7 @@ function createCanvasEditor() {
   const host = this;
   return new Editor({
     element: this._mount,
+    pendingInput: this._pendingInput,
     editable: this._editable,
     extensions: [
     ListItemSource,
@@ -685,9 +686,11 @@ function createCanvasEditor() {
       // never race the Editor construction.
     },
     onUpdate: ({ transaction }) => {
+      if (this._programmaticApply) return;
+      this._pendingInput.record(transaction);
       this._restoreUploadResults();
       this._clearFigureConstraint(transaction);
-      this._scheduleEmit();
+      if (!this._pendingInput.projecting) this._scheduleEmit();
       // P4 mutual-exclusion chain (ported from ../index.js's onUpdate ~174-193):
       // callout shorthand FIRST → wikilink → tag → slash. AT MOST ONE fires per
       // mutation. The callout `> [!type]` shorthand runs first and short-circuits

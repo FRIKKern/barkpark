@@ -13,6 +13,9 @@ defmodule BarkparkWeb.Studio.StudioTaskBirthBriefTest do
   """
   use BarkparkWeb.ConnCase, async: false
 
+  # Plugins-off: the tasks plugin owns the task schema and its publish brief fence
+  @moduletag :requires_plugins
+
   import Phoenix.LiveViewTest
 
   alias Barkpark.Content
@@ -86,8 +89,13 @@ defmodule BarkparkWeb.Studio.StudioTaskBirthBriefTest do
         @dataset
       )
 
-    {:ok, view, _html} = live(conn, scoped_studio("/d/#{@dataset}/studio/task/#{pub_id}"))
-    html = BarkparkWeb.EditorPost.press(view, "publish")
+    {:ok, view, _html} =
+      live(
+        with_default_workspace_admin(conn, @dataset),
+        scoped_studio("/d/#{@dataset}/studio/task/#{pub_id}")
+      )
+
+    html = BarkparkWeb.PublishReviewTestHelpers.publish(view)
 
     refute html =~ "task brief is required", "Studio could not publish the task it made"
     assert {:ok, published} = Content.get_document(pub_id, "task", @dataset)

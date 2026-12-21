@@ -119,12 +119,11 @@ SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 registry() {
   # MUT-EMPTY
   cat <<'REGISTRY'
-.air.toml none air live-reload config for the local Go loop
 .barkpark.json none bp repo context pin (server = the guerrilla ledger); read at runtime by bp, and Go tests of the saved-config layer t.Chdir away from it
 .claude none agent harness config, workflows and worktree scaffolding
 .codex none codex agent skills and epic-cycle scripts
 .cursor none cursor editor rules
-.demo-content none seed content for demos
+.demo-content none paper-editor test corpus and freshness-gated doc snapshots; nothing seeds it
 .dockerignore none docker build context exclusions
 .env.example none documented environment template
 .gitattributes none git attribute rules
@@ -133,7 +132,6 @@ registry() {
 .gitignore none git ignore rules
 .go-format-drift-ceiling none the go-format ratchet baseline
 .mcp.json none MCP server registration for agents
-.omx none omx tooling config
 .tool-versions none the asdf production toolchain pin; toolchain-drift-check reads it
 AGENTS.md elixir agent-facing router; the Elixir suite reads it
 CHANGELOG.md none release notes
@@ -166,9 +164,7 @@ package-lock.json none npm lockfile
 package.json none root npm manifest
 pnpm-lock.yaml none pnpm lockfile
 pnpm-workspace.yaml none the pnpm workspace definition
-scaffy none scaffy templates and catalog
 scripts cloud the gate and ops scripts; cloud-path-escape-check.sh declares scripts/** (dr-w26-s4), so cloud.yml dispatches on it
-sdk none generated SDK artefacts
 templates cloud,go project templates both suites read
 tooling none standalone tooling trees
 tools none version files that are not production's (the format gate's Elixir); toolchain-drift-check reads them
@@ -391,7 +387,10 @@ selftest() {
     # The cloud/console ratchets read .github/workflows/*.yml for their sets.
     mkdir -p "$d/.github/workflows"
     cp "$ROOT/.github/workflows/cloud.yml" "$ROOT/.github/workflows/console-harness.yml" \
-       "$ROOT/.github/workflows/go-tests.yml" "$d/.github/workflows/" 2>/dev/null || true
+       "$d/.github/workflows/" 2>/dev/null || true
+    # go-path-escape-check.sh reads .github/ci-paths/go.txt since the fold (PR F).
+    mkdir -p "$d/.github/ci-paths"
+    cp "$ROOT/.github/ci-paths/go.txt" "$d/.github/ci-paths/" 2>/dev/null || true
     cp "$SELF" "$d/scripts/toplevel-classifier-check.sh"
     # Every registered entry must exist, or the STALE arm fires everywhere.
     local n

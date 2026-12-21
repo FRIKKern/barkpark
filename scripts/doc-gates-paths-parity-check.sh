@@ -154,7 +154,16 @@ set -euo pipefail
 
 SELF="doc-gates-paths-parity-check"
 REPO_ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
-DEFAULT_TARGET="$REPO_ROOT/.github/workflows/doc-gates.yml"
+DEFAULT_TARGET="$REPO_ROOT/.github/workflows/doc-gates.yml"  # fold-proof: absence-probe (its ABSENCE selects fold_check)
+# THE FOLD (PR F). doc-gates.yml is now the Doc part of lane-gates.yml and
+# its two twin lists became ONE file, .github/ci-paths/doc.txt, which the host's
+# Dispatch job reads for push AND pull_request alike. The drift this guard was
+# built for is then impossible by construction; what can still go wrong is the
+# list reappearing as twin `on.*.paths` in the host, or the one list going
+# missing. The default run checks exactly that (fold_check below). The engine
+# and its selftest stay, for the second live target (shell-harnesses.yml).
+FOLD_HOST="$REPO_ROOT/.github/workflows/lane-gates.yml"
+FOLD_LIST="$REPO_ROOT/.github/ci-paths/doc.txt"
 
 # DOC_GATES_PATHS_PARITY_TARGET retargets the read at another file. Two callers:
 # the selftest (fixtures), and the LIVE shell-harnesses.yml invocation in the
@@ -663,4 +672,28 @@ case "${1:---check}" in
     ;;
 esac
 
+fold_check() {
+  [ -f "$FOLD_HOST" ] || harness_unavailable "$FOLD_HOST is missing"
+  local n
+  n="$(sed -e 's/^[[:space:]]*//' "$FOLD_LIST" 2>/dev/null | grep -v -e '^#' -e '^$' | wc -l | tr -d ' ')"
+  [ "${n:-0}" -ge 30 ] || { echo "FAIL: $FOLD_LIST holds ${n:-0} glob(s) (< 30): the Doc list is gone or truncated"; return 1; }
+  if python3 - "$FOLD_HOST" <<'PY'
+import sys, yaml
+on = yaml.safe_load(open(sys.argv[1])).get(True) or {}
+sys.exit(1 if any(isinstance(v, dict) and ("paths" in v or "paths-ignore" in v) for v in on.values()) else 0)
+PY
+  then :; else
+    echo "FAIL: lane-gates.yml grew on.*.paths: the Doc list must stay ONE file ($FOLD_LIST), read for both events"
+    return 1
+  fi
+  if ! grep -qF 'needs.dispatch.outputs.doc != '"'"'false'"'"'' "$FOLD_HOST"; then
+    echo "FAIL: Doc budgets + anchors no longer reads the Dispatch job's doc flag"; return 1
+  fi
+  echo "OK: doc-gates.yml is folded; its one list ($n globs, .github/ci-paths/doc.txt) serves push and pull_request — parity by construction."
+}
+
+if [ "$TARGET" = "$DEFAULT_TARGET" ] && [ ! -f "$DEFAULT_TARGET" ]; then
+  fold_check
+  exit $?
+fi
 check

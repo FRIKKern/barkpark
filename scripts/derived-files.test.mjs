@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
-import { execSync } from "node:child_process";
+import { execFileSync, execSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { STEPS, globToRegExp, ordered, reached } from "./derived-files.mjs";
+import { BROWSER_SINKS, PROFILE_SINK, RAW_SURFACE_SINK, RAW_TOKENS_SINK } from "../api/assets/paper-editor/scripts/sync-barkpark.mjs";
+import { STEPS, globToRegExp, matches, ordered, reached } from "./derived-files.mjs";
 import { commandsFor, isTest } from "./reach.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -61,6 +62,36 @@ test("an editor edit is checked and written through the one outward sync", () =>
     const hit = names([`api/assets/paper-editor/src/paper-surface/${fragment}.css`]);
     assert.deepEqual(sink.filter((n) => !hit.includes(n)), [], `${fragment} reaches everything its sink reaches`);
   }
+});
+
+// Runs barkdown-parity.yml's own dispatcher `case` in bash over each path: true when the path starts the rows.
+function parityDispatch(paths) {
+  const workflow = readFileSync(join(root, ".github/workflows/barkdown-parity.yml"), "utf8");
+  const block = workflow.match(/^ *case "\$path" in\n[\s\S]*?^ *esac$/m)?.[0];
+  assert.ok(block, "barkdown-parity.yml's dispatcher has its case block");
+  const script = `for path in "$@"; do parity=false; while :; do\n${block}\nbreak; done; echo "$parity"; done`;
+  const out = execFileSync("bash", ["-c", script, "dispatch", ...paths], { encoding: "utf8" }).trim().split("\n");
+  assert.equal(out.length, paths.length);
+  return new Map(paths.map((p, i) => [p, out[i] === "true"]));
+}
+
+test("every file the editor sync reads or writes starts the Barkdown parity gate that checks it (#36468)", () => {
+  const step = STEPS.find((s) => s.name === "paper-editor");
+  assert.ok(step.gates.includes(".github/workflows/barkdown-parity.yml: Editor bundle matches its source (npm run sync:barkpark:check)"));
+  const files = execSync("git ls-files", { cwd: root, encoding: "utf8", maxBuffer: 1 << 28 }).split("\n").filter(Boolean);
+  const sinks = [RAW_SURFACE_SINK, RAW_TOKENS_SINK, PROFILE_SINK, ...Object.values(BROWSER_SINKS).flat()];
+  const synced = [...new Set([...files.filter((f) => matches(f, step.inputs)), ...sinks])];
+  assert.ok(synced.includes("api/assets/paper-surface/paper-surface.css"));
+  const unrelated = [
+    "README.md",
+    "api/lib/barkpark/accounts.ex",
+    "api/priv/static/assets/bp-paper-anchor.js",
+    "api/assets/paper-editor-host-tests/css-source-ownership.test.mjs",
+    "web/package.json",
+  ];
+  const dispatch = parityDispatch([...synced, ...unrelated]);
+  assert.deepEqual(synced.filter((p) => !dispatch.get(p)), [], "sync inputs and sinks the parity dispatcher lets through");
+  assert.deepEqual(unrelated.filter((p) => dispatch.get(p)), [], "paths outside the sync that start the parity rows");
 });
 
 test("a render edit reaches the pack, every report, surface.json and the HTML goldens", () => {

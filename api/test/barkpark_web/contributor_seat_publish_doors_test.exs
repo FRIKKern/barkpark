@@ -49,7 +49,7 @@ defmodule BarkparkWeb.ContributorSeatPublishDoorsTest do
   # A write token whose seat in the Default workspace holds `role`.
   defp seated_token(ws_id, role) do
     raw = "contrib-#{role}-#{System.unique_integer([:positive])}"
-    {:ok, token} = Auth.create_token(raw, "seat #{role}", @dataset, ["read", "write"], ws_id)
+    {:ok, token} = Auth.create_token(raw, "seat #{role}", @dataset, ~w(read write publish), ws_id)
     set_role!(token.id, "api_token", ws_id, role)
     {raw, token}
   end
@@ -133,7 +133,21 @@ defmodule BarkparkWeb.ContributorSeatPublishDoorsTest do
       refute published?(id)
       assert {:ok, _} = Content.get_document("drafts." <> id, @type_name, @dataset)
 
-      assert json_response(mutate(member, op), 200)
+      assert json_response(
+               mutate(member, [
+                 %{
+                   "publish" =>
+                     BarkparkWeb.PublishReviewTestHelpers.approve_token(
+                       member,
+                       @dataset,
+                       id,
+                       @type_name
+                     )
+                 }
+               ]),
+               200
+             )
+
       assert published?(id)
     end
 
@@ -265,7 +279,7 @@ defmodule BarkparkWeb.ContributorSeatPublishDoorsTest do
       {:ok, _} = TenancyAuth.create_membership(ws_id, user.id, "contributor", "user")
 
       raw = "contrib-pat-#{System.unique_integer([:positive])}"
-      {:ok, token} = Auth.create_token(raw, "pat", @dataset, ["read", "write"], ws_id)
+      {:ok, token} = Auth.create_token(raw, "pat", @dataset, ~w(read write publish), ws_id)
 
       token
       |> Ecto.Changeset.change(owner_user_id: user.id)
@@ -398,6 +412,7 @@ defmodule BarkparkWeb.ContributorSeatPublishDoorsTest do
       {:ok, view, _} = live(conn, scoped_studio("/d/#{@dataset}/studio/#{@type_name}/#{id}"))
 
       referrer = referrer!(id)
+      EditorPost.press(view, "delete-doc")
       render_hook(view, "confirm-delete", Map.put(EditorPost.mark(view), "disconnect", "true"))
       assert {:ok, disconnected} = Content.get_document(referrer.doc_id, @type_name, @dataset)
       assert disconnected.content == Map.delete(referrer.content, "link")
@@ -444,7 +459,7 @@ defmodule BarkparkWeb.ContributorSeatPublishDoorsTest do
         {:ok, view, _} = live(conn, scoped_studio("/d/#{@dataset}/studio/#{@type_name}/#{id}"))
 
         assert has_element?(view, ~s(button[phx-click="publish"]))
-        BarkparkWeb.EditorPost.press(view, "publish")
+        BarkparkWeb.PublishReviewTestHelpers.publish(view)
         assert published?(id)
       end
     end

@@ -55,6 +55,11 @@ defmodule Barkpark.Auth.LoginTicketEmailFormatLockTest do
     "someone@",
     "two@at@signs",
     "tab\t@example.com",
+    "someone@example.com" <> <<0x2003::utf8>>,
+    "some" <> <<0x200B::utf8>> <> "one@example.com",
+    "some\aone@example.com",
+    "åse@eksempel.no",
+    <<0xFF>> <> "someone@example.com",
     ""
   ]
 

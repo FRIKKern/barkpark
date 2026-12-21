@@ -9,8 +9,9 @@ defmodule BarkparkWeb.BulldocsPortableDocRatchetTest do
       naming the added error, and the paper is unchanged;
     * a paper that is already broken is never blocked by its old errors.
 
-  The added error is a heading at level 9 (`value_not_allowed`), which no other
-  paper gate refuses. Synthetic papers only.
+  The added error is a heading at level 9 (`value_not_allowed`). It cannot
+  print as BPML, so a fingerprinted batch cannot return a saved view for it.
+  Synthetic papers only.
   """
 
   use BarkparkWeb.ConnCase, async: false
@@ -50,7 +51,7 @@ defmodule BarkparkWeb.BulldocsPortableDocRatchetTest do
   defp post_json(path, body, headers \\ []) do
     headers
     |> Enum.reduce(
-      build_conn()
+      scoped_conn()
       |> put_req_header("authorization", "Bearer " <> @token)
       |> put_req_header("content-type", "application/json"),
       fn {k, v}, conn -> put_req_header(conn, k, v) end
@@ -113,11 +114,71 @@ defmodule BarkparkWeb.BulldocsPortableDocRatchetTest do
     body
   end
 
-  defp assert_refused(conn, path) do
+  defp assert_refused(conn, path, code \\ "value_not_allowed") do
     assert %{"code" => "halted", "message" => message} =
              json_response(conn, 409)["error"] || json_response(conn, 409)
 
-    assert message =~ "adds 1 PortableDoc error(s): value_not_allowed at #{path}"
+    assert message =~ "adds 1 PortableDoc error(s): #{code} at #{path}"
+  end
+
+  test "dry run, ingest and subsequent ops use the paper's pack declaration" do
+    refusing!()
+    slug = slug("packed-paper")
+    block = %{"id" => "example", "type" => "diff", "diff" => "+ok"}
+
+    payload =
+      LabelFixtures.paper_attrs(%{
+        "slug" => slug,
+        "blocks" => [para("intro"), block],
+        "packs" => ["developer-docs"]
+      })
+
+    assert %{"valid" => true} = json_response(post_json("#{@papers}/validate", payload), 200)
+    assert json_response(post_json(@papers, payload), 200)
+    assert Content.get_paper(slug, @dataset).content["packs"] == ["developer-docs"]
+    assert json_response(op(slug, append(%{block | "id" => "second"})), 200)
+
+    assert_refused(
+      post_json(@papers, Map.delete(payload, "packs")),
+      "/blocks/1/type",
+      "unknown_block_type"
+    )
+
+    assert Content.get_paper(slug, @dataset).content["packs"] == ["developer-docs"]
+  end
+
+  test "canvas slash inserts validate and app inserts save with their declared packs" do
+    refusing!()
+
+    # The mounted Node sweep compares the actual insert ops to these documents.
+    fixtures =
+      Path.expand("../../../assets/paper-editor/src/canvas/slash-inserts.json", __DIR__)
+      |> File.read!()
+      |> Jason.decode!()
+
+    public = Barkpark.PortableDoc.Spec.Packs.public_names()
+
+    for {name, %{"packs" => packs, "blocks" => blocks} = doc} <- fixtures do
+      assert :ok = Barkpark.PortableDoc.Validate.validate(doc)
+
+      if Enum.any?(packs, &(&1 not in public)) do
+        assert {:error, _} = Barkpark.PortableDoc.Validate.validate(%{doc | "packs" => public})
+        slug = slug("slash-#{name}")
+
+        payload =
+          LabelFixtures.paper_attrs(%{"slug" => slug, "blocks" => [para("a")], "packs" => packs})
+
+        assert json_response(post_json(@papers, payload), 200)
+
+        ops =
+          Enum.map(blocks, fn block ->
+            %{"op" => "insert-after", "afterId" => "a", "block" => block}
+          end)
+
+        assert %{"ok" => true} = json_response(batch(slug, ops), 200)
+        assert Enum.sort(stored(slug)) == Enum.sort(["a" | Enum.map(blocks, & &1["id"])])
+      end
+    end
   end
 
   describe "report-only (the default)" do
@@ -129,8 +190,32 @@ defmodule BarkparkWeb.BulldocsPortableDocRatchetTest do
 
     test "an op batch lands and its reply carries the warning" do
       s = seed!(slug("ratchet-batch"), [para("a")])
-      assert_reported(batch(s, [append(para("b")), append(bad_heading("h"))]), "/blocks/2/level")
+
+      receipt =
+        assert_reported(
+          batch(s, [append(para("b")), append(bad_heading("h"))]),
+          "/blocks/2/level"
+        )
+
+      assert %{"bpmlView" => nil} = receipt
       assert "h" in stored(s)
+    end
+
+    test "a fingerprinted batch rolls back if its new view cannot be printed" do
+      slug = seed!(slug("ratchet-batch-view"), [para("a")])
+      before = Content.get_paper(slug)
+      pull = get(scoped_conn(), "/papers/#{slug}/source", %{"format" => "bpml"})
+      [view] = get_resp_header(pull, "x-bpml-view")
+
+      response =
+        post_json("#{@papers}/#{slug}/ops", %{
+          "ifRev" => before.content["rev"],
+          "bpmlView" => view,
+          "ops" => [append(bad_heading("h"))]
+        })
+
+      assert json_response(response, 422)["error"]["code"] == "bpml_unprintable"
+      assert Content.get_paper(slug) == before
     end
 
     test "an ingest lands and its reply carries the warning" do
@@ -196,8 +281,12 @@ defmodule BarkparkWeb.BulldocsPortableDocRatchetTest do
 
       assert body["valid"] == false
 
-      assert %{"path" => "/blocks/1/level", "message" => "value_not_allowed at /blocks/1/level"} =
+      assert %{"path" => "/blocks/1/level", "message" => message} =
                Enum.find(body["violations"], &(&1["code"] == "portable_doc-value_not_allowed"))
+
+      assert message ==
+               "value_not_allowed at /blocks/1/level (heading.level allows an integer from 1 to 6" <>
+                 ~s| or one of "1", "2", "3", "4", "5", "6")|
     end
   end
 
@@ -213,13 +302,16 @@ defmodule BarkparkWeb.BulldocsPortableDocRatchetTest do
       assert %{"ok" => true} = json_response(batch(s, [append(para("c"))]), 200)
 
       assert %{"ok" => true} =
-               json_response(ingest(s, [para("z"), para("a"), bad_heading("old")]), 200)
+               json_response(
+                 ingest(s, [para("z"), para("a"), bad_heading("old"), para("b"), para("c")]),
+                 200
+               )
 
       assert %{"ok" => true} = json_response(propose(s, para("p")), 200)
 
       body = json_response(dry_run(s, [para("y"), para("a"), bad_heading("old")]), 200)
       refute Enum.any?(body["violations"], &String.starts_with?(&1["code"], "portable_doc"))
-      assert stored(s) == ["z", "a", "old"]
+      assert stored(s) == ["z", "a", "old", "b", "c"]
     end
 
     test "the dry run normalizes as ingest does: an id-less broken block keeps its minted place" do
@@ -233,7 +325,8 @@ defmodule BarkparkWeb.BulldocsPortableDocRatchetTest do
 
     test "an item added above a broken list item is not refused (patch-block)" do
       item = fn text -> %{"content" => [%{"type" => "text", "value" => text}]} end
-      broken = Map.put(item.("b"), "checked", "yes")
+      # The id lets the wall verify the unprintable value survives the move.
+      broken = Map.merge(item.("b"), %{"id" => "broken", "checked" => "yes"})
 
       list = fn items ->
         %{"id" => "l", "type" => "list", "ordered" => false, "items" => items}
@@ -242,7 +335,11 @@ defmodule BarkparkWeb.BulldocsPortableDocRatchetTest do
       s = seed!(slug("ratchet-list"), [para("a"), list.([item.("a"), broken])])
       refusing!()
 
+      pull = get(scoped_conn(), "/papers/#{s}/source", %{"format" => "bpml"})
+      [view] = get_resp_header(pull, "x-bpml-view")
+
       patch = %{
+        "bpmlView" => view,
         "op" => "patch-block",
         "id" => "l",
         "patch" => %{"items" => [item.("new"), item.("a"), broken]}
@@ -382,7 +479,7 @@ defmodule BarkparkWeb.BulldocsPortableDocRatchetTest do
       s = seed!(slug("ratchet-scope"), [para("a"), bad_heading("old")])
 
       conn =
-        build_conn()
+        scoped_conn()
         |> put_req_header("authorization", "Bearer " <> raw)
         |> put_req_header("content-type", "application/json")
         |> put_req_header("x-barkpark-workspace", ws_b.slug)

@@ -14,27 +14,16 @@ defmodule Barkpark.Seeds.Shared do
 
   @dataset "production"
 
-  # The global built-in USER roles (era-w1-custom-rbac). MUST mirror
-  # `Barkpark.Tenancy.Auth`'s compiled-in `@builtin_role_actions` fail-safe —
-  # this seed makes them visible as DB rows for custom-role CRUD, while
-  # enforcement never depends on the row existing.
-  @builtin_roles %{
-    "owner" => ~w(read write admin),
-    "admin" => ~w(read write admin),
-    "member" => ~w(read write),
-    "contributor" => ~w(read write)
-  }
-
   @doc "The dataset every seed profile writes into."
   def dataset, do: @dataset
 
   @doc """
-  Idempotently seed the three GLOBAL built-in roles (owner/admin/member) and
+  Idempotently seed the global built-in roles and
   their granted actions. Get-or-create on `(name) where workspace_id IS NULL`;
   action rows are `on_conflict: :nothing`. Safe to run repeatedly.
   """
   def ensure_builtin_roles do
-    Enum.each(@builtin_roles, fn {name, actions} ->
+    Enum.each(RolePermission.builtin_actions(), fn {name, actions} ->
       role =
         case Repo.one(from r in Role, where: r.name == ^name and is_nil(r.workspace_id)) do
           nil ->

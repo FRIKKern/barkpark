@@ -84,9 +84,7 @@
 //
 // Templates and packages that must stay copy-pasteable keep their own
 // self-contained `test` script; this file is for the CI step, which always has
-// the whole repo checked out. sdk/scripts/run-tests.mjs is the one deliberate
-// sibling: it must additionally compare compiled output against TypeScript
-// sources, a concern this generic runner has no business knowing about.
+// the whole repo checked out.
 
 import { appendFileSync, globSync } from "node:fs";
 import { execFile } from "node:child_process";

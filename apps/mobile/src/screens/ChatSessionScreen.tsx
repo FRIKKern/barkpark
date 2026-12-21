@@ -70,7 +70,7 @@ import {
 } from '../chat/wire'
 import { useChatSession } from '../chat/useChatSession'
 import { BLOCK_RENDERERS, DEGRADE_ONLY, renderBlockNative, type BlockCtx } from '../papers/portabledoc/blocks'
-import type { Block } from '../papers/portabledoc/model'
+import { isBlankParagraphBlock, type Block } from '../papers/portabledoc/model'
 import { haptic } from '../ui/haptics'
 import { useTheme, type Theme } from '../ui/theme'
 import { roles, scale } from '../ui/typography'
@@ -542,9 +542,20 @@ export function transcriptItemType(row: Row): string {
  * turn off the text path it takes today and paint summary cards INSTEAD of the
  * full `source_markdown`, which is strictly less than the answer. The subtraction
  * lives at TURN level only: `renderBlockNative` still draws the card, so a MIXED
- * turn gets its prose AND its card. See DEGRADE_ONLY in registry.tsx. */
+ * turn gets its prose AND its card. See DEGRADE_ONLY in registry.tsx.
+ *
+ * MINUS THE BLANK PARAGRAPHS (#36585). An empty paragraph is registered and
+ * renders NOTHING (isBlankParagraphBlock, the same test core-prose's paragraph
+ * gate asks), so a turn of nothing but empty paragraphs would take the document
+ * path and draw an empty container. It is no answer at all, so it takes the
+ * text path instead and the turn looks exactly like an empty text turn. */
 export function anyRenderableBlocks(blocks: readonly Block[]): boolean {
-  return blocks.some((b) => BLOCK_RENDERERS[b.type] !== undefined && !DEGRADE_ONLY.has(b.type))
+  return blocks.some(
+    (b) =>
+      BLOCK_RENDERERS[b.type] !== undefined &&
+      !DEGRADE_ONLY.has(b.type) &&
+      !isBlankParagraphBlock(b),
+  )
 }
 
 /** THE two-phase decision, pure so jest can pin it without a native host.

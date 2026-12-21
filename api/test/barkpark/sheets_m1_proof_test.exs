@@ -32,6 +32,9 @@ defmodule Barkpark.SheetsM1ProofTest do
   """
   use BarkparkWeb.ConnCase, async: false
 
+  # Plugins-off: the Sheets session runtime (Sheets.register_late_workers/1).
+  @moduletag :requires_plugins
+
   alias Barkpark.Plugins.Sheets.Session
 
   # Papers resolve publicly only in dataset "production" (the write-through
@@ -82,7 +85,7 @@ defmodule Barkpark.SheetsM1ProofTest do
       @write_token,
       "m1-proof",
       @dataset,
-      ["read", "write"],
+      ["read", "write", "publish"],
       Barkpark.TenancyFixtures.default_workspace_id!()
     )
 
@@ -107,7 +110,7 @@ defmodule Barkpark.SheetsM1ProofTest do
 
   defp stop_all_sessions do
     for {_, pid, _, _} <-
-          DynamicSupervisor.which_children(Barkpark.Plugins.Sheets.SessionSupervisor),
+          Barkpark.SheetsSessionTestHelpers.session_children(),
         is_pid(pid) do
       try do
         GenServer.stop(pid, :normal, 5_000)
@@ -125,7 +128,10 @@ defmodule Barkpark.SheetsM1ProofTest do
     scoped_conn()
     |> put_req_header("authorization", "Bearer " <> @write_token)
     |> put_req_header("content-type", "application/json")
-    |> post("/v1/data/mutate/#{@dataset}", Jason.encode!(%{"mutations" => mutations}))
+    |> BarkparkWeb.PublishReviewTestHelpers.reviewed_post(
+      "/v1/data/mutate/#{@dataset}",
+      Jason.encode!(%{"mutations" => mutations})
+    )
   end
 
   defp ingest_paper(body) do

@@ -12,11 +12,14 @@ defmodule BarkparkWeb.EmbedController do
   and then loads each file once per deploy that changes it.
 
   The plain URLs keep working as before, so an embedder that never asks here is
-  unaffected. A name whose file is missing comes back as its plain URL.
+  unaffected. A missing canvas file comes back as its plain URL.
+
+  `GET /v1/embed/agility` requires a pinned bundle. It never substitutes a
+  plain URL or computes a replacement integrity value for a missing pin.
   """
   use BarkparkWeb, :controller
 
-  alias BarkparkWeb.StaticAssets
+  alias BarkparkWeb.{AgilityManifest, ErrorResponse, StaticAssets}
 
   @script "bp-paper-editor.bundle.js"
   @styles ["bp-paper-editor.css", "bp-paper-editor-shell.css", "bp-paper-surface.css"]
@@ -28,5 +31,22 @@ defmodule BarkparkWeb.EmbedController do
       script: StaticAssets.path(@script),
       styles: Enum.map(@styles, &StaticAssets.path/1)
     })
+  end
+
+  def agility(conn, _params) do
+    conn = put_resp_header(conn, "cache-control", "no-cache")
+
+    case AgilityManifest.load() do
+      {:ok, manifest} ->
+        json(conn, manifest)
+
+      :error ->
+        ErrorResponse.emit_custom(
+          conn,
+          :service_unavailable,
+          "storage_unavailable",
+          "The Agility bundle is unavailable. Check the asset manifest and script integrity."
+        )
+    end
   end
 end

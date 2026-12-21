@@ -122,16 +122,6 @@ defmodule BarkparkWeb.Plugs.AssignWriteCallerTest do
     seat!(home, owner.id, "admin", "user")
     seat!(other, owner.id, "admin", "user")
 
-    previous = Application.fetch_env(:barkpark, :operator_emails)
-    Application.put_env(:barkpark, :operator_emails, [owner.email])
-
-    on_exit(fn ->
-      case previous do
-        {:ok, value} -> Application.put_env(:barkpark, :operator_emails, value)
-        :error -> Application.delete_env(:barkpark, :operator_emails)
-      end
-    end)
-
     {:ok, {_, token}} =
       Auth.create_personal_access_token("CI seat", ~w(read write),
         role: "admin",
@@ -141,6 +131,8 @@ defmodule BarkparkWeb.Plugs.AssignWriteCallerTest do
         expires_at: DateTime.add(DateTime.utc_now(), 3600, :second)
       )
 
+    # Listed by id (#36489: an owner's email names no operator).
+    arm([token.id])
     assert RequirePlatformOperator.permits?(token)
     write_caller = caller(token)
     refute write_caller.operator?

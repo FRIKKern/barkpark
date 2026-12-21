@@ -1,7 +1,7 @@
 defmodule Barkpark.Content.BroadcastTest do
   use Barkpark.DataCase, async: true
 
-  alias Barkpark.{Content, Repo}
+  alias Barkpark.{Content, ProcessQueue, Repo}
   alias Barkpark.Content.Broadcast
 
   # ---------------------------------------------------------------------------
@@ -52,8 +52,8 @@ defmodule Barkpark.Content.BroadcastTest do
 
   describe "deferred broadcast process-dict protocol" do
     test "clear_deferred_broadcasts/0 removes both queues and returns :ok" do
-      Process.put(:barkpark_deferred_broadcasts, [{"t1", :msg1}])
-      Process.put(:barkpark_deferred_webhooks, [{"ds", "act", "type", "id", %{}, "ev", []}])
+      ProcessQueue.push(:barkpark_deferred_broadcasts, {"t1", :msg1})
+      ProcessQueue.push(:barkpark_deferred_webhooks, {"ds", "act", "type", "id", %{}, "ev", []})
 
       assert Broadcast.clear_deferred_broadcasts() == :ok
       assert Process.get(:barkpark_deferred_broadcasts) == nil
@@ -80,8 +80,8 @@ defmodule Barkpark.Content.BroadcastTest do
   # exclusion (#5626). MUTATION-PROOF: delete the listener head-clause and the
   # first assertion below flips (the listener enqueues a webhook dispatch).
   #
-  # We observe the DEFERRED webhook queue (the exact list flush_deferred_
-  # broadcasts/0 drains) rather than a live HTTP adapter: driving tap_broadcast
+  # We observe the DEFERRED webhook queue (the exact queue flush_deferred_
+  # broadcasts/0 drains, read with `ProcessQueue.peek/1`) rather than a live HTTP adapter: driving tap_broadcast
   # inside a transaction defers dispatch into the process dict, so the queue IS
   # the "what would fan out" ground truth for both the immediate and flush legs.
   # ---------------------------------------------------------------------------
@@ -99,13 +99,13 @@ defmodule Barkpark.Content.BroadcastTest do
         # Listener: the head-guard short-circuits BEFORE the queue.
         Broadcast.tap_broadcast({:ok, listener}, "whtest", "listener", "create", nil)
 
-        assert (Process.get(:barkpark_deferred_webhooks) || []) == [],
+        assert ProcessQueue.peek(:barkpark_deferred_webhooks) == [],
                "listener presence enqueued a webhook dispatch — egress guard removed"
 
         # Non-listener sanity: the same path DOES enqueue exactly one dispatch,
         # proving the guard is type-narrow (not a blanket suppression).
         Broadcast.tap_broadcast({:ok, post}, "whtest", "post", "create", nil)
-        queued = Process.get(:barkpark_deferred_webhooks) || []
+        queued = ProcessQueue.peek(:barkpark_deferred_webhooks)
 
         assert length(queued) == 1,
                "a non-listener mutation SHOULD enqueue exactly one webhook, got #{length(queued)}"

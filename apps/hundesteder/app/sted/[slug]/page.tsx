@@ -4,6 +4,7 @@ import { notFound } from "next/navigation";
 import { fetchPlaces, fetchPlaceBySlug } from "@/lib/places";
 import { addressLines } from "@/lib/address";
 import { categoryLabel, iconPath } from "@/lib/categories";
+import { safeHref } from "@/lib/safe-href";
 import { PlacesMap } from "@/components/places-map";
 
 /** Pre-render every place at build time (the dataset is tiny). */
@@ -38,6 +39,7 @@ export default async function PlaceDetailPage({
   if (!place) notFound();
 
   const address = addressLines(place);
+  const websiteHref = safeHref(place.websiteUrl);
 
   return (
     <article className="container detail">
@@ -125,9 +127,9 @@ export default async function PlaceDetailPage({
             </span>
           </div>
 
-          {place.websiteUrl ? (
+          {websiteHref ? (
             <a
-              href={place.websiteUrl}
+              href={websiteHref}
               target="_blank"
               rel="noreferrer"
               className="website-link"

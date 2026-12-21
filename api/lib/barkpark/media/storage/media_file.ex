@@ -241,13 +241,20 @@ defmodule Barkpark.Media.Storage.MediaFile do
   # Downgrade a hostile recorded mime_type at write so no code path that reads
   # `file.mime_type` can later serve it as executable. Conservative: only the
   # dangerous family is rewritten; every legit image/pdf/… mime is left intact.
+  #
+  # EXCEPT `image/svg+xml` (task-19d58b8926a7e8eb). An SVG is an image, and its
+  # asset needs its type: collapsed, it had no Sanity `svg` extension, no
+  # size, and read as `application/octet-stream` to every client. It is still
+  # never SERVED as one: every serve edge runs `serve_content_type/1` and
+  # `dangerous_mime?/1` (octet-stream + `attachment`), except the original's
+  # own route, which serves an SVG under `script-src 'none'` and `sandbox`.
   defp neutralize_dangerous_mime(changeset) do
     case get_change(changeset, :mime_type) do
       nil ->
         changeset
 
       mime ->
-        if dangerous_mime?(mime),
+        if dangerous_mime?(mime) and base_mime(mime) != "image/svg+xml",
           do: put_change(changeset, :mime_type, @neutralized_mime),
           else: changeset
     end

@@ -20,9 +20,12 @@ defmodule Barkpark.Accounts.User do
   @primary_key {:id, :binary_id, autogenerate: true}
   @foreign_key_type :binary_id
 
-  # Loose-but-real email shape — exactly one "@", no spaces. The citext unique
-  # index is the real integrity guard (matches cloud/'s deliberate non-RFC rule).
-  @email_format ~r/^[^\s@]+@[^\s@]+$/
+  # Loose-but-real email shape — exactly one "@", and no separator, control or
+  # format character anywhere (Unicode classes; the `u` flag needs valid UTF-8,
+  # which `validate_email_format/1` checks first). The citext unique index is
+  # the real integrity guard (matches cloud/'s deliberate non-RFC rule).
+  @email_format ~r/^[^\s\p{Z}\p{Cc}\p{Cf}@]+@[^\s\p{Z}\p{Cc}\p{Cf}@]+$/u
+  @email_format_message "must have the @ sign and no spaces"
 
   @min_password_length 12
   @max_password_length 72
@@ -107,11 +110,25 @@ defmodule Barkpark.Accounts.User do
   defp validate_email(changeset) do
     changeset
     |> validate_required([:email])
-    |> validate_format(:email, @email_format, message: "must have the @ sign and no spaces")
+    |> validate_email_format()
     |> validate_length(:email, max: 160)
     |> update_change(:email, &String.downcase/1)
     |> unsafe_validate_unique(:email, Barkpark.Repo)
     |> unique_constraint(:email)
+  end
+
+  # Every changeset that casts `:email` goes through `validate_email/1`, so a
+  # future email-change changeset gets the same rule by calling it.
+  defp validate_email_format(changeset) do
+    case get_change(changeset, :email) do
+      email when is_binary(email) ->
+        if String.valid?(email),
+          do: validate_format(changeset, :email, @email_format, message: @email_format_message),
+          else: add_error(changeset, :email, @email_format_message, validation: :format)
+
+      _ ->
+        changeset
+    end
   end
 
   defp validate_password(changeset) do

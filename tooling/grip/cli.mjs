@@ -100,17 +100,12 @@ const PLANTED = [
 // COUNTS its invocations: a mapping control whose runner was never called did
 // not test the mapping, and that is an exit-3 condition, never a pass.
 //
-// EACH ROW NOW CARRIES BOTH HALVES (charter D127). A plant alone proves the
+// EACH ROW CARRIES BOTH HALVES (charter D127). A plant alone proves the
 // mapping can FIRE; it cannot distinguish a live mapping from one that returns
 // its verdict unconditionally. So every row also names a NEIGHBOUR executor
 // verdict that must NOT produce this row's verdict — the never-cry-wolf half.
-//
-// This is a PROJECTION, not new coverage: six of these seven already have both
-// halves under test (DEMOTED adjudicate.test.mjs:128/:136 + :144; FAILED
-// rerun.test.mjs:292 + :152; HOST-UNREACHABLE :49 + :79; UNAVAILABLE
-// adjudicate.test.mjs:188 + :190; NULL-READ rerun.test.mjs:167 + :183;
-// ASYNC-DEFERRED :430 + :86). What was missing is that `--selftest` — the
-// surface the acceptance criterion actually reads — showed only the plants.
+// The unit tests cover both halves too; `--selftest` shows them because it is
+// the surface the acceptance criterion reads.
 const PASSTHROUGH = [
   { name: "FAILED is not REJECTED", executorVerdict: VERDICT.FAILED, expect: VERDICTS.FAILED, neighbour: VERDICT.WRONG_ROUTE },
   { name: "REACHABLE-WRONG-ROUTE passes through", executorVerdict: VERDICT.WRONG_ROUTE, expect: VERDICTS.WRONG_ROUTE, neighbour: VERDICT.UNREACHABLE },
@@ -121,13 +116,12 @@ const PASSTHROUGH = [
   { name: "UNSAFE-RERUN is REJECTED, not FAILED", executorVerdict: VERDICT.UNSAFE_RERUN, expect: VERDICTS.REJECTED, neighbour: VERDICT.FAILED },
 ];
 
-// The DEMOTED control, which had no half at all in this selftest.
-//
-// The discriminator is whether the COMMAND classifies, never whether the author
-// asked for a low level. `frobnicate --all` derives L6, so the fact stands but
-// is DEMOTED. The near-miss is the honest UNDER-claim: L6 claimed over a command
-// that DOES classify is ADMITTED at L6 and must never be reported as a demotion,
-// or every modest author gets accused of losing authority they never claimed.
+// The DEMOTED control. The discriminator is whether the COMMAND classifies,
+// never whether the author asked for a low level. `frobnicate --all` derives
+// L6, so the fact stands but is DEMOTED. The near-miss is the honest
+// UNDER-claim: L6 claimed over a command that DOES classify is ADMITTED at L6
+// and must never be reported as a demotion, or every modest author gets
+// accused of losing authority they never claimed.
 const DEMOTION = {
   name: "DEMOTED — an unclassifiable command demotes; an honest UNDER-claim does not",
   plant: () => withField({ rerun: "frobnicate --all", level: "L6" }),
@@ -353,35 +347,25 @@ function main(argv) {
   return adjudicateFile(path, { execute });
 }
 
-// THE ENTRY GUARD, AND THE DEFECT IT CLOSES.
-//
-// This file used to end with a BARE `process.exit(main(process.argv))` at module
-// scope — the only runnable script in tooling/grip without a main-module test.
-// Proven live before the fix: `node -e "import('./tooling/grip/cli.mjs').then(…)"`
-// printed the HELP text and exited 2, so the importer's own `.then()`/`.catch()`
-// never ran. cli.mjs could be SPAWNED but never IMPORTED — anything that wanted
-// to reuse a function from here got a help screen and a dead process instead.
+// THE ENTRY GUARD. Without it, importing cli.mjs would print HELP and exit 2
+// before the importer's own `.then()` ran: the module could be SPAWNED but
+// never IMPORTED.
 //
 // The test is the `resolve()` form census.mjs uses, not the URL string-compare:
 // comparing `file://${process.argv[1]}` against `import.meta.url` differs for
 // any character the URL encodes (a space, a `#`), and the failure is SILENT —
 // the CLI becomes a no-op that exits 0 having adjudicated nothing, which reads
-// exactly like a clean run. That is this epic's own defect class.
+// exactly like a clean run.
 const isMain = process.argv[1] && resolve(process.argv[1]) === resolve(fileURLToPath(import.meta.url));
 if (isMain) {
   // FIRST ACT (D78) — before a single verdict is printed, say which tree is
   // doing the adjudicating. STDERR only; stdout carries the verdicts.
   emitProvenance();
-  // NO process.exit HERE (charter D92, the ruling ledger.mjs's entry guard
-  // already applies). main() writes the HELP screen and every adjudication
-  // verdict to stdout, and Node writes a PIPE asynchronously: process.exit()
-  // throws away whatever has not yet reached the kernel, so `grip facts.json |
-  // less` can hand back a report that stops mid-verdict while the same run
-  // redirected to a file is whole — and a truncated verdict list reads like a
-  // shorter adjudication, not like a failure. exitCode leaves the STATUS
-  // identical in every arm (EXIT.OK, EXIT.USAGE, whatever adjudicateFile or
-  // selftest returns) and lets the event loop drain stdout on the natural exit.
-  // exit-race.test.mjs is the pin.
+  // NO process.exit HERE (charter D92, as in ledger.mjs). Node writes a PIPE
+  // asynchronously, so process.exit() can drop verdicts not yet handed to the
+  // kernel, and a truncated verdict list reads like a shorter adjudication,
+  // not like a failure. exitCode keeps the STATUS of every arm and lets stdout
+  // drain on the natural exit. exit-race.test.mjs is the pin.
   process.exitCode = main(process.argv);
 }
 

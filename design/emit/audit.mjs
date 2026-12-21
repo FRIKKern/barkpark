@@ -1,5 +1,4 @@
 // design/emit/audit.mjs — the audit verb table.
-// Part of design/emit.mjs, the W1.2 emitter, moved here with no change in behaviour.
 // design/emit.mjs imports this module and re-exports its public names.
 
 import { readFileSync } from "node:fs";

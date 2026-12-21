@@ -572,7 +572,7 @@ defmodule Barkpark.PortableDoc.Render.ViewEditParityTest do
            cascade (light-DOM WC inside the surface shell) — redeclaring it here
            severs that single-producer tracking into a shadow copy that will
            silently drift from View. If this is intentional, update the
-           divergence note in docs/specs/*-view-edit-parity-matrix.html and this
+           divergence note in docs/spec/*-view-edit-parity-matrix.html and this
            guard.
            """
   end

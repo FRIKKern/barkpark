@@ -188,6 +188,10 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Check README links, artwork and generated heroes
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: node scripts/check-readme.mjs
+
       # ── committed-symlink-gate ────────────────────────────────────────────────
       # NO SYMLINK IS EVER COMMITTED TO THIS REPO. A guard against a SILENT defect
       # must not itself be silent-capable: main carries zero committed symlinks, so
@@ -288,6 +292,13 @@ jobs:
             exit 1
           fi
           echo "tooling/lib: ${tally} tests, floor 9 — pin re-earned"
+
+      # tooling/barkpark-sync tests (push gate and provenance) ran in no job.
+      - name: tooling/barkpark-sync tests (node-test-floor)
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          node scripts/node-test-floor.mjs --floor 1 'tooling/barkpark-sync/test/*.test.mjs'
 
       # ── gate-map derivation floor (task-ad66cdcf1fcc452a, task-294d79c9345d59dd)
       # WHAT THIS USED TO BE, AND WHY IT ISN'T. Until task-294d79c9345d59dd this
@@ -816,6 +827,16 @@ jobs:
           WORKFLOW_FILE: required-checks-drift.yml
           GITHUB_TOKEN: ${{ github.token }}
         run: bash "$GITHUB_WORKSPACE/scripts/main-red-breaker.sh"
+
+      # The lever-3 proof dispatcher decides, on every push to main, whether the
+      # two long required-check proofs in required-checks-drift.yml run. A PR
+      # that edits it (scripts/required-checks-* is RCD_TOUCHED) proves it here
+      # first, on fixture repos and on a copy of the real workflow tree. Not a
+      # breaker gate, so it sits outside both Decide groups (stale-tree-ci-wiring
+      # reads every step between two Decides as a gate): a red here is the PR's own.
+      - name: "Required-check spec gate: prove the proof dispatcher on planted fixtures (--selftest)"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && github.event_name == 'pull_request' && env.RCD_TOUCHED != 'false' }}
+        run: bash scripts/required-checks-proof-dispatch.sh --selftest
 
       # ── Every workflow job has runs-on+steps or uses, from required-checks-drift.yml
       # Four single PyYAML passes over .github/workflows, each harness proving

@@ -103,7 +103,10 @@ defmodule Barkpark.PortableDoc.HtmlSanitizerReviewTest do
       emitted =
         for f <-
               Path.wildcard(
-                Path.expand("../../../priv/portable_doc/goldens/*/*.golden.json", __DIR__)
+                Path.expand(
+                  "../../../priv/{portable_doc,portable_doc_app_packs}/goldens/*/*.golden.json",
+                  __DIR__
+                )
               ),
             %{"expectedHtml" => html} when is_binary(html) <- [Jason.decode!(File.read!(f))],
             [_, tag] <- Regex.scan(~r/<([a-z][a-z0-9]*-[a-z0-9-]*)/, html),

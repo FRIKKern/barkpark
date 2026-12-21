@@ -17,7 +17,7 @@
 #             baselines/<slug>.report.json — see §Report check below
 #   --stop-on-first-failure
 #             panel only: abandon the census at the first failing fixture
-#             (the pre-2026-09-11 behaviour; see §Census below)
+#             (fail-fast; see §Census below)
 #
 # EVERY run first runs `fixture-list-check.sh` (no network, no browser): it
 # reds if `fetch-fixtures.sh`'s no-argument slug list has stopped covering
@@ -26,59 +26,27 @@
 # the advisory paper-rig workflow now answers the question on every pull
 # request touching rig/**.
 #
-# §Census — a panel run is a CENSUS, not a build gate. Until 2026-09-11 the
-# fixture loop ran under `set -e`, so ONE failing fixture aborted the whole
-# command and the run never reached — or mentioned — the fixtures behind it. A
-# known-red fixture at position 5 of 9 made the back half structurally
-# invisible, and because the only summary line printed after the loop, a
-# truncated run had no summary at all and read as complete. Now --panel keeps
-# going by default, prints one verdict line per fixture, closes with
+# §Census — a panel run is a CENSUS, not a build gate. --panel keeps going
+# past a failing fixture, prints one verdict line per fixture, closes with
 # "N committed, N attempted, M passed, K failed" (naming anything NOT REACHED),
-# and exits 1 at the END if any fixture failed. The census line is printed from
-# an EXIT trap, so even a hard abort states its own coverage.
+# and exits 1 at the END if any fixture failed. A fail-fast loop hides every
+# fixture behind the first red, and a run cut short must not read as complete,
+# so the census line is printed from an EXIT trap: even a hard abort states
+# its own coverage.
 #
-# Paths are resolved to ABSOLUTE before the `cd api` below. A repo-relative
-# fixture path used to die inside render.exs, which `File.read!`s the path
-# verbatim from api/ (`bash …/gate.sh tooling/paper-excellence/rig/fixtures/
-# design-probe.json` → File.Error, found 2026-08-17). Both the fixture and the
-# out-dir go through abspath now, so any path the caller's shell accepts works.
+# Paths are resolved to ABSOLUTE before the `cd api` below, because render.exs
+# `File.read!`s the fixture path verbatim from api/.
 #
 # The PASS line counts THIS RUN's shots, read from the report.json this run
-# wrote — not `find`ing the out-dir, which is shared and cumulative (a 4-fixture
-# loop over one out-dir printed 8/16/24/32 while each fixture wrote 8).
+# wrote. The out-dir is shared and cumulative, so counting files in it would
+# over-count.
 #
-# Red-before proof (2026-08-12, worktree wf_b6bfe6c9-2b7-34): mutating the
-# LiveView wrapper class list in api/lib/barkpark_web/live/bulldocs_live.ex
-# from "bp-paper-shell" to "bp-paper-shellX" made this gate exit 1 with
-# `rig/render: FAIL — wrapper drift: … now renders ["bp-paper-shellX", …]`;
-# reverting the mutation made it exit 0 again.
-#
-# Re-proved 2026-09-10 (task-4c1373e0ce7af67c) after the wrapper finder stopped
-# reading `<main class={[` as a byte-prefix: deleting the
-# `@article? && "bp-paper-surface"` entry from that same class list made
-# render.exs exit 1 with `wrapper drift: … resolves to ["bp-paper-shell",
-# "bp-paper-article"] … but the rig hand-adds ["bp-paper-shell",
-# "bp-paper-surface", "bp-paper-article"]`; restoring it (file sha256 identical
-# to before the mutation) exited 0. The attribute the LiveView inserted before
-# `class=` — `data-paper-palette` — is now invisible to the check, which is the
-# point: it had been reddening EVERY run, including the rig's own fixture.
-#
-# §Report check — red-before proof (2026-08-17, worktree wf_b92073cc-802-31):
-# `--check` re-captures under the baseline env (SHOT_FORMAT=jpeg
-# SHOT_QUALITY=72 SHOT_WIDTHS=1280,1920) and diffs the fresh report against the
-# committed one, IGNORING image byte counts only (a JPEG byte count differed
-# 1.5% across hosts while every measurement matched; the README already refuses
-# bytes as an oracle). Mutation proof, run three ways against
-# baselines/design-probe.report.json:
-#
-#   unperturbed copy       exit 0 — "247 measured values compared, 0 differences
-#                                    (4 image byte counts ignored)"
-#   shots[0].columnWidth   exit 1 — "1 measurement(s) drifted …
-#     660 → 661                       shots[0].columnWidth: 660 → 661"
-#   shots[0].bytes +99999  exit 0 — encoder noise is not a layout fact
-#
-# So the check CAN lose, loses on what it is for, and does not lose on the one
-# value this rig has measured to be host noise.
+# §Report check — `--check` re-captures under the baseline env
+# (SHOT_FORMAT=jpeg SHOT_QUALITY=72 SHOT_WIDTHS=1280,1920) and diffs the fresh
+# report against the committed one, IGNORING image byte counts only: JPEG byte
+# counts differ across hosts while every measurement matches. A changed
+# measurement (e.g. shots[0].columnWidth 660 → 661) exits 1; a changed byte
+# count does not.
 set -euo pipefail
 
 RIG_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

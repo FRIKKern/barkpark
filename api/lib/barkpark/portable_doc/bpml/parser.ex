@@ -8,9 +8,11 @@ defmodule Barkpark.PortableDoc.Bpml.Parser do
   (validate-all spirit), not just the first one hit. Pure; no Repo, no I/O.
   """
 
-  alias Barkpark.PortableDoc.Bpml.ListItems
+  alias Barkpark.PortableDoc.Bpml.{ListItems, MasterRef, SectionLayout}
   alias Barkpark.PortableDoc.Validate
 
+  # A section's `<layout>` and its child elements bring their own rows
+  # (`SectionLayout.attr_rows/0`), merged in below.
   @block_attrs %{
     "paper" => ~w(slug title print),
     "section" => ~w(id title variant),
@@ -94,10 +96,13 @@ defmodule Barkpark.PortableDoc.Bpml.Parser do
     # positional child of `<columns>` (the `<slot>` precedent, minus the name),
     # so it carries no attributes of its own.
     "figure" => ~w(id caption),
+    "master-ref" => ~w(id master version),
     "asciicast" => ~w(id src caption poster rows),
     "columns" => ~w(id),
     "column" => []
   }
+
+  @block_attrs Map.merge(@block_attrs, SectionLayout.attr_rows())
 
   @unknown_tag_hints %{
     "div" => "BPML has no generic containers — group content with <section title=\"…\">",
@@ -107,12 +112,13 @@ defmodule Barkpark.PortableDoc.Bpml.Parser do
     "span" => "plain text needs no wrapper; use <b>/<i>/<code> for emphasis",
     "br" => "line breaks are separate <p> blocks",
     "img" => "the image block is not in the BPML kernel yet",
+    "layout" => "<layout> is the first child of its <section>, before the blocks it lays out",
     "ol" => "ordered lists are not in the BPML kernel yet — use <ul>",
     "em" => "<em>/<i> are inline — valid only inside a text-bearing element like <p>",
     "strong" => "<strong>/<b> are inline — valid only inside a text-bearing element like <p>"
   }
 
-  @known_block_tags ~w(section p pullquote ingress eyebrow h1 h2 h3 h4 h5 h6 byline ul table code diagram route stats notes note steps callout hr expandable paper-links cards card slot kept quote terminal action pipeline stat-grid blockquote toc bar-chart lineage chart figure asciicast columns column)
+  @known_block_tags ~w(section p pullquote ingress eyebrow h1 h2 h3 h4 h5 h6 byline ul table code diagram route stats notes note steps callout hr expandable paper-links cards card slot kept quote terminal action pipeline stat-grid blockquote toc bar-chart lineage chart figure master-ref asciicast columns column)
 
   @inline_marks %{
     "b" => "strong",
@@ -779,6 +785,16 @@ defmodule Barkpark.PortableDoc.Bpml.Parser do
     end
   end
 
+  defp build_block("master-ref", attrs, _sc, cur) do
+    block =
+      %{"type" => "master-ref"}
+      |> put_attr("id", attrs)
+      |> put_attr("master", attrs)
+      |> put_attr("version", attrs)
+
+    MasterRef.parse(block, cur)
+  end
+
   # `asciicast` — a terminal recording; the `action` leaf shape (attributes
   # only, no body). `rows` is an integer player option in the renderer
   # (compose.ex `asciicast_rows/1` accepts 6..40), so it re-types through
@@ -863,15 +879,17 @@ defmodule Barkpark.PortableDoc.Bpml.Parser do
        |> put_attr("title", attrs)
        |> put_attr("variant", attrs), cur}
     else
+      {layout, layout_errors, cur} = SectionLayout.read(cur)
       {blocks, errors, cur} = block_seq(cur, "section")
-      {errors, cur} = expect_close("section", cur, errors)
+      {errors, cur} = expect_close("section", cur, errors ++ layout_errors)
 
       if errors == [] do
         {:ok,
          %{"type" => "section", "blocks" => blocks}
          |> put_attr("id", attrs)
          |> put_attr("title", attrs)
-         |> put_attr("variant", attrs), cur}
+         |> put_attr("variant", attrs)
+         |> then(&if layout, do: Map.put(&1, "layout", layout), else: &1), cur}
       else
         {:skip, errors, cur}
       end
@@ -1591,7 +1609,8 @@ defmodule Barkpark.PortableDoc.Bpml.Parser do
 
   # ── attribute checking ──────────────────────────────────────────────────────
 
-  defp check_attrs(tag, attrs, line) do
+  @doc false
+  def check_attrs(tag, attrs, line) do
     allowed = Map.get(@block_attrs, tag, [])
 
     attrs
@@ -1744,20 +1763,25 @@ defmodule Barkpark.PortableDoc.Bpml.Parser do
   end
 
   # ── lexing ──────────────────────────────────────────────────────────────────
+  # Public (`@doc false`) where `SectionLayout.read/1` reads a `<layout>` with them.
 
-  defp peek({<<"</", _::binary>>, _}), do: :close
-  defp peek({<<"<", _::binary>>, _}), do: :tag
-  defp peek({<<>>, _}), do: :eof
-  defp peek(_), do: :text
+  @doc false
+  def peek({<<"</", _::binary>>, _}), do: :close
+  def peek({<<"<", _::binary>>, _}), do: :tag
+  def peek({<<>>, _}), do: :eof
+  def peek(_), do: :text
 
-  defp line({_, ln}), do: ln
+  @doc false
+  def line({_, ln}), do: ln
 
-  defp skip_ws({<<"\n", rest::binary>>, ln}), do: skip_ws({rest, ln + 1})
-  defp skip_ws({<<c, rest::binary>>, ln}) when c in [?\s, ?\t, ?\r], do: skip_ws({rest, ln})
-  defp skip_ws(cur), do: cur
+  @doc false
+  def skip_ws({<<"\n", rest::binary>>, ln}), do: skip_ws({rest, ln + 1})
+  def skip_ws({<<c, rest::binary>>, ln}) when c in [?\s, ?\t, ?\r], do: skip_ws({rest, ln})
+  def skip_ws(cur), do: cur
 
   # Raw text up to the next tag (or EOF), entities unescaped.
-  defp raw_text(cur), do: raw_text(cur, [])
+  @doc false
+  def raw_text(cur), do: raw_text(cur, [])
 
   defp raw_text({<<"<", _::binary>>, _} = cur, acc), do: {unescape(acc), cur}
   defp raw_text({<<>>, _} = cur, acc), do: {unescape(acc), cur}
@@ -1778,7 +1802,8 @@ defmodule Barkpark.PortableDoc.Bpml.Parser do
   end
 
   # <name attr="v" …> | <name …/> — returns {:ok, name, attrs, self_closed?, cur}
-  defp open_tag({<<"<", rest::binary>>, ln}) do
+  @doc false
+  def open_tag({<<"<", rest::binary>>, ln}) do
     {name, cur} = tag_name({rest, ln})
     {attrs, cur} = attr_list(cur, [])
 
@@ -1873,7 +1898,8 @@ defmodule Barkpark.PortableDoc.Bpml.Parser do
 
   defp close_tag(_cur), do: :not_close
 
-  defp expect_close(tag, cur, errors) do
+  @doc false
+  def expect_close(tag, cur, errors) do
     cur = skip_ws(cur)
 
     case close_tag(cur) do
@@ -1899,8 +1925,9 @@ defmodule Barkpark.PortableDoc.Bpml.Parser do
 
   # ── error recovery: consume a whole (possibly unknown) element ─────────────
 
-  defp consume_element(_tag, true, cur), do: cur
-  defp consume_element(tag, false, cur), do: consume_until_close(tag, cur)
+  @doc false
+  def consume_element(_tag, true, cur), do: cur
+  def consume_element(tag, false, cur), do: consume_until_close(tag, cur)
 
   defp consume_until_close(tag, cur), do: consume_until_close(tag, cur, 0)
 
@@ -1933,7 +1960,8 @@ defmodule Barkpark.PortableDoc.Bpml.Parser do
   end
 
   # Recovery from a malformed tag: step past the "<" and run to the next one.
-  defp skip_to_next_tag(cur) do
+  @doc false
+  def skip_to_next_tag(cur) do
     {_text, cur2} = cur |> advance_one() |> raw_text()
     cur2
   end
@@ -1943,7 +1971,8 @@ defmodule Barkpark.PortableDoc.Bpml.Parser do
   defp advance_one(cur), do: cur
 
   # Body rows arrive as lists of cells, a spanning cell as {:span, nodes, colspan, rowspan}.
-  defp err(code, message, line, hint), do: %{code: code, message: message, line: line, hint: hint}
+  @doc false
+  def err(code, message, line, hint), do: %{code: code, message: message, line: line, hint: hint}
 
   defp table_split_spans(rows) do
     {rows, spans} =

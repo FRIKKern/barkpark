@@ -163,7 +163,7 @@ defmodule BarkparkWeb.LiveEventsController do
 
   defp tags_since(state, since, head) do
     state.dataset
-    |> EventLog.replay_since(since, state.workspace_id, project_id: state.project)
+    |> EventLog.replay_since(since, state.workspace_id, project_id: state.project, through: head)
     |> Enum.reduce_while({:ok, MapSet.new()}, fn ev, {:ok, acc} ->
       cond do
         ev.id > head ->

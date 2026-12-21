@@ -29,22 +29,13 @@
 # A harness with only green cases is the defect, not the proof.
 
 set -euo pipefail
+# shellcheck source=/dev/null
+. "$(dirname "${BASH_SOURCE[0]}")/lib/harness.sh"
 
 HERE="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 SCRIPT="$HERE/console-path-escape-check.sh"
 REAL_ROOT="$(cd -- "$HERE/.." && pwd)"
 
-pass=0
-fail=0
-
-ok() {
-  pass=$((pass + 1))
-  echo "  ok   — $1"
-}
-no() {
-  fail=$((fail + 1))
-  echo "  FAIL — $1" >&2
-}
 
 # ── charter D37: never `printf … | grep -q` ────────────────────────────────
 # `printf '%s\n' "$x" | grep -q …` under `set -o pipefail` is a SIGPIPE trap on
@@ -56,9 +47,8 @@ no() {
 has()      { grep -q  -- "$2" <<<"$1"; }   # substring/BRE anywhere in $1
 has_line() { grep -qx -- "$2" <<<"$1"; }   # a whole line of $1 equals the BRE
 
-TMPROOT="$(mktemp -d "${TMPDIR:-/tmp}/console-path-escape-test.XXXXXX")"
-cleanup() { rm -rf "$TMPROOT"; }
-trap cleanup EXIT
+harness_tmpdir console-path-escape-test || exit 1
+TMPROOT="$TMP"
 
 # Build a synthetic mini-repo whose console tree reads known repo-root paths in
 # EVERY idiom the scanner carries — literal-join, ident-join, data-table,
@@ -73,21 +63,22 @@ trap cleanup EXIT
 # baseline verdict is clean and a mutation case reds for its own reason only.
 make_fixture() {
   local root="$1"
+  [ -n "$root" ] || return 1
   mkdir -p "$root/cloud/priv/static/__preview__" \
     "$root/internal/taskboard/testdata" "$root/internal/pdrender/testdata" \
     "$root/.github/workflows" "$root/design" "$root/deploy/lib" \
-    "$root/cloud/test/barkpark_cloud/web"
-  : >"$root/internal/taskboard/testdata/styleguide_lifecycle.txt"
-  : >"$root/internal/pdrender/testdata/styleguide_tokens.txt"
-  : >"$root/.github/workflows/cloud.yml"
-  : >"$root/.github/required-checks.json"
-  : >"$root/design/emit-fence.test.mjs"
-  : >"$root/deploy/site-deploy-node.sh"
-  : >"$root/deploy/lib/site-deploy-common.sh"
-  : >"$root/cloud/test/barkpark_cloud/web/router_test.exs"
-  : >"$root/cloud/test/barkpark_cloud/web/router_oauth_test.exs"
-  : >"$root/cloud/test/barkpark_cloud/web/router_sse_ticket_test.exs"
-  cat >"$root/cloud/priv/static/__app.test.mjs" <<'JS'
+    "$root/cloud/test/barkpark_cloud/web" || return 1
+  : >"$root/internal/taskboard/testdata/styleguide_lifecycle.txt" || return 1
+  : >"$root/internal/pdrender/testdata/styleguide_tokens.txt" || return 1
+  : >"$root/.github/workflows/cloud.yml" || return 1
+  : >"$root/.github/required-checks.json" || return 1
+  : >"$root/design/emit-fence.test.mjs" || return 1
+  : >"$root/deploy/site-deploy-node.sh" || return 1
+  : >"$root/deploy/lib/site-deploy-common.sh" || return 1
+  : >"$root/cloud/test/barkpark_cloud/web/router_test.exs" || return 1
+  : >"$root/cloud/test/barkpark_cloud/web/router_oauth_test.exs" || return 1
+  : >"$root/cloud/test/barkpark_cloud/web/router_sse_ticket_test.exs" || return 1
+  cat >"$root/cloud/priv/static/__app.test.mjs" <<'JS' || return 1
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
 const LIFECYCLE_FIXTURE = path.join(REPO_ROOT, "internal/taskboard/testdata/styleguide_lifecycle.txt");
 const TOKENS_FIXTURE = path.join(REPO_ROOT, "internal/pdrender/testdata/styleguide_tokens.txt");
@@ -95,7 +86,7 @@ const NODE_DEPLOY = path.join(REPO_ROOT, "deploy/site-deploy-node.sh");
 // the walk-up idiom, resolved against this file's own directory
 const COMMON = new URL("../../../deploy/lib/site-deploy-common.sh", import.meta.url);
 JS
-  cat >"$root/cloud/priv/static/__preview__/seal-predicate.mjs" <<'JS'
+  cat >"$root/cloud/priv/static/__preview__/seal-predicate.mjs" <<'JS' || return 1
 const KNOWN_DEFECTS = [
   {
     id: 'a',
@@ -125,11 +116,11 @@ echo
 # ── case 1: the real repo passes, and reports the measured population ───────
 echo "case 1: the real repository is clean"
 out="$("$SCRIPT" 2>&1)" && rc=0 || rc=$?
-if [ "$rc" -eq 0 ]; then ok "exit 0 on the real repo"; else no "expected exit 0, got $rc: $out"; fi
+if [ "$rc" -eq 0 ]; then ok "exit 0 on the real repo"; else bad "expected exit 0, got $rc: $out"; fi
 if has "$out" "OK: every repo-root read"; then
   ok "prints the OK verdict"
 else
-  no "missing OK verdict: $out"
+  bad "missing OK verdict: $out"
 fi
 # The count is the anti-vacuity signal: a run that says "0 reads" is a broken
 # scanner, and this case would notice it even if the floor were removed.
@@ -150,7 +141,7 @@ listed="$("$SCRIPT" --list-escapes | cut -f1 | sed '/^$/d' | sort -u | wc -l | t
 if [ "${n:-0}" = "$listed" ] && [ "${n:-0}" -gt 0 ]; then
   ok "--check's count ($n) agrees with --list-escapes' distinct census"
 else
-  no "--check says ${n:-0} reads, --list-escapes says $listed — the two modes disagree"
+  bad "--check says ${n:-0} reads, --list-escapes says $listed — the two modes disagree"
 fi
 census_tagged="$("$SCRIPT" --list-escapes | cut -f1,3 | sed '/^$/d' | sort -u)"
 floors="$("$SCRIPT" --print-floors)"
@@ -163,14 +154,14 @@ while IFS= read -r frow; do
   if [ "$fgot" -ge "$fmin" ]; then
     ok "idiom $fidiom is live: $fgot read(s), floor $fmin"
   else
-    no "idiom $fidiom resolved $fgot read(s) but its floor is $fmin — this idiom is blind"
+    bad "idiom $fidiom resolved $fgot read(s) but its floor is $fmin — this idiom is blind"
     thin_idioms=$((thin_idioms + 1))
   fi
 done <<<"$floors"
 if [ "$thin_idioms" -eq 0 ]; then
   ok "every declared idiom clears its own floor on the real tree"
 else
-  no "$thin_idioms idiom(s) are under their floor"
+  bad "$thin_idioms idiom(s) are under their floor"
 fi
 echo
 
@@ -189,7 +180,7 @@ for want in .github/workflows/cloud.yml design/emit-fence.test.mjs \
   if has_line "$census" "$want"; then
     ok "census carries $want"
   else
-    no "census MISSES $want"
+    bad "census MISSES $want"
   fi
 done
 # …and the dispatcher predicate agrees with the census, which is the half that
@@ -201,7 +192,7 @@ for want in .github/workflows/cloud.yml design/emit-fence.test.mjs \
   if [ "$got" = "true" ]; then
     ok "--match console: '$want' -> true"
   else
-    no "--match console: '$want' -> $got, wanted true"
+    bad "--match console: '$want' -> $got, wanted true"
   fi
 done
 # The two internal/ entries are EXACT FILES, never internal/*/testdata/** —
@@ -210,10 +201,10 @@ sets="$("$SCRIPT" --print-set console)"
 if has_line "$sets" 'internal/taskboard/testdata/styleguide_lifecycle.txt'; then
   ok "internal/taskboard read is declared as an exact file"
 else
-  no "the taskboard golden is not declared as an exact file"
+  bad "the taskboard golden is not declared as an exact file"
 fi
 if has_line "$sets" 'internal/pdrender/testdata/\*\*'; then
-  no "internal/pdrender/testdata/** is declared — measured over-inclusion"
+  bad "internal/pdrender/testdata/** is declared — measured over-inclusion"
 else
   ok "internal/pdrender/testdata/** is not declared (over-inclusion)"
 fi
@@ -222,28 +213,28 @@ echo
 # ── case 3: an uncovered repo-root read REDS (tracked file) ─────────────────
 echo "case 3: an uncovered repo-root read reds (mutation)"
 FX="$TMPROOT/tracked"
-make_fixture "$FX"
+make_fixture "$FX" || exit 1
 mkdir -p "$FX/nowhere"
 : >"$FX/nowhere/secret.json"
 cat >"$FX/cloud/priv/static/escaping.test.mjs" <<'JS'
 const BAD = path.join(REPO_ROOT, "nowhere/secret.json");
 JS
 out="$(CONSOLE_PATH_ESCAPE_ROOT="$FX" "$SCRIPT" 2>&1)" && rc=0 || rc=$?
-if [ "$rc" -ne 0 ]; then ok "exit $rc (non-zero) on an uncovered read"; else no "PASSED with an uncovered read — vacuous"; fi
+if [ "$rc" -ne 0 ]; then ok "exit $rc (non-zero) on an uncovered read"; else bad "PASSED with an uncovered read — vacuous"; fi
 if has "$out" "UNCOVERED repo-root read: nowhere/secret.json"; then
   ok "names the uncovered path"
 else
-  no "did not name the uncovered path: $out"
+  bad "did not name the uncovered path: $out"
 fi
 if has "$out" "read from: cloud/priv/static/escaping.test.mjs"; then
   ok "names the file that reads it"
 else
-  no "did not attribute the read: $out"
+  bad "did not attribute the read: $out"
 fi
 # …and the DATA TABLE half of the scanner must red too. This is the idiom a
 # literal-string scanner cannot see: the read site is `${REPO}/${d.guard}`.
 FXT="$TMPROOT/table"
-make_fixture "$FXT"
+make_fixture "$FXT" || exit 1
 mkdir -p "$FXT/elsewhere"
 : >"$FXT/elsewhere/oracle.mjs"
 cat >>"$FXT/cloud/priv/static/__preview__/seal-predicate.mjs" <<'JS'
@@ -253,19 +244,19 @@ out="$(CONSOLE_PATH_ESCAPE_ROOT="$FXT" "$SCRIPT" 2>&1)" && rc=0 || rc=$?
 if [ "$rc" -ne 0 ]; then
   ok "exit $rc (non-zero) on an uncovered DATA TABLE read"
 else
-  no "PASSED with an uncovered guard: — the table walk is blind"
+  bad "PASSED with an uncovered guard: — the table walk is blind"
 fi
 if has "$out" "UNCOVERED repo-root read: elsewhere/oracle.mjs"; then
   ok "names the uncovered guard"
 else
-  no "did not name the uncovered guard: $out"
+  bad "did not name the uncovered guard: $out"
 fi
 # …and the WALK-UP idiom (`"../../../x"`, resolved against the reading file's
 # own directory) must red too. Nothing in the tree writes reads that way today;
 # it is the obvious next way out of cloud/priv/static, and a census that only
 # saw yesterday's idioms is one refactor from blind.
 FXW="$TMPROOT/walkup"
-make_fixture "$FXW"
+make_fixture "$FXW" || exit 1
 mkdir -p "$FXW/faraway"
 : >"$FXW/faraway/table.json"
 cat >"$FXW/cloud/priv/static/__preview__/walkup.mjs" <<'JS'
@@ -275,19 +266,19 @@ out="$(CONSOLE_PATH_ESCAPE_ROOT="$FXW" "$SCRIPT" 2>&1)" && rc=0 || rc=$?
 if [ "$rc" -ne 0 ]; then
   ok "exit $rc (non-zero) on an uncovered WALK-UP read"
 else
-  no "PASSED with an uncovered '../…' read — the walk-up idiom is invisible"
+  bad "PASSED with an uncovered '../…' read — the walk-up idiom is invisible"
 fi
 if has "$out" "UNCOVERED repo-root read: faraway/table.json"; then
   ok "resolves the walk-up against the reading file's own directory"
 else
-  no "did not resolve the walk-up read: $out"
+  bad "did not resolve the walk-up read: $out"
 fi
 # The existence filter keeps the mutation fixtures out: seal-predicate.test.mjs
 # carries a deliberately-nonexistent measured_by entry, and it is asserted on,
 # never read.
 census_fx="$(CONSOLE_PATH_ESCAPE_ROOT="$FX" "$SCRIPT" --list-escapes | cut -f1 | sort -u)"
 if has_line "$census_fx" 'cloud/test/barkpark_cloud/web/router_DELETED_test.exs'; then
-  no "a nonexistent measured_by entry entered the census — the existence filter is off"
+  bad "a nonexistent measured_by entry entered the census — the existence filter is off"
 else
   ok "a nonexistent measured_by entry is not a read"
 fi
@@ -295,7 +286,7 @@ fi
 if has_line "$census_fx" 'cloud/test/barkpark_cloud/web/router_oauth_test.exs'; then
   ok "a WRAPPED measured_by array entry is in the census"
 else
-  no "the multi-line measured_by array was half-read"
+  bad "the multi-line measured_by array was half-read"
 fi
 # …and THE TEMPLATE-LITERAL IDIOM, `${REPO}/some/path`, must red too. This is
 # not a variant of the join(REPO, "…") grep: a backtick template carries no
@@ -305,7 +296,7 @@ fi
 # pair before this case existed: the census reported "OK, 9 reads" with that
 # read live and undeclared. A cross-slice blind spot is still a blind spot.
 FXT="$TMPROOT/template"
-make_fixture "$FXT"
+make_fixture "$FXT" || exit 1
 mkdir -p "$FXT/policy"
 : >"$FXT/policy/required.json"
 cat >"$FXT/cloud/priv/static/__preview__/tmpl.mjs" <<'JS'
@@ -316,18 +307,18 @@ out="$(CONSOLE_PATH_ESCAPE_ROOT="$FXT" "$SCRIPT" 2>&1)" && rc=0 || rc=$?
 if [ "$rc" -ne 0 ]; then
   ok "exit $rc (non-zero) on an uncovered TEMPLATE-LITERAL read"
 else
-  no "PASSED with an uncovered \${REPO}/… read — the template idiom is invisible"
+  bad "PASSED with an uncovered \${REPO}/… read — the template idiom is invisible"
 fi
 if has "$out" "UNCOVERED repo-root read: policy/required.json"; then
   ok "resolves \${REPO}/… to a repo-relative path"
 else
-  no "did not resolve the template-literal read: $out"
+  bad "did not resolve the template-literal read: $out"
 fi
 # The real read this idiom exists for is DECLARED, so the real tree stays green.
 if has_line "$("$SCRIPT" --print-set console)" '.github/required-checks.json'; then
   ok ".github/required-checks.json is in the declared set (the sibling slice's leg-A read)"
 else
-  no ".github/required-checks.json is not declared — the merged pair would red on main"
+  bad ".github/required-checks.json is not declared — the merged pair would red on main"
 fi
 echo
 
@@ -337,7 +328,7 @@ echo
 # here; a working-tree enumeration reds.
 echo "case 4: an uncovered read in an UNTRACKED file still reds"
 FX2="$TMPROOT/untracked"
-make_fixture "$FX2"
+make_fixture "$FX2" || exit 1
 git -C "$FX2" init -q
 git -C "$FX2" add -A >/dev/null 2>&1
 git -C "$FX2" -c user.email=t@t -c user.name=t commit -qm base >/dev/null 2>&1
@@ -348,7 +339,7 @@ const BAD = path.join(REPO_ROOT, "nowhere/secret.json");
 JS
 # sanity: the fixture really is invisible to git
 if git -C "$FX2" ls-files --error-unmatch cloud/priv/static/untracked.test.mjs >/dev/null 2>&1; then
-  no "fixture setup wrong — the mutation file is TRACKED, so this case proves nothing"
+  bad "fixture setup wrong — the mutation file is TRACKED, so this case proves nothing"
 else
   ok "fixture is genuinely untracked (git ls-files does not see it)"
 fi
@@ -356,12 +347,12 @@ out="$(CONSOLE_PATH_ESCAPE_ROOT="$FX2" "$SCRIPT" 2>&1)" && rc=0 || rc=$?
 if [ "$rc" -ne 0 ]; then
   ok "exit $rc (non-zero) — the working-tree scan sees untracked code"
 else
-  no "PASSED on an untracked uncovered read — this is the git ls-files vacuous pass (D31)"
+  bad "PASSED on an untracked uncovered read — this is the git ls-files vacuous pass (D31)"
 fi
 if has "$out" "read from: cloud/priv/static/untracked.test.mjs"; then
   ok "attributes the read to the untracked file"
 else
-  no "did not attribute the untracked read: $out"
+  bad "did not attribute the untracked read: $out"
 fi
 echo
 
@@ -378,7 +369,7 @@ echo "case 4b: the three source-set blind legs"
 # RC=0 / unnamed inside design/emit-fence.test.mjs (declared, never scanned) and
 # 16 / UNCOVERED / RC=1 inside the directly-scanned __app.test.mjs.
 FXR="$TMPROOT/recurse"
-make_fixture "$FXR"
+make_fixture "$FXR" || exit 1
 mkdir -p "$FXR/faraway"
 : >"$FXR/faraway/nested.json"
 # design/emit-fence.test.mjs is a FRONTIER file: it is resolved by the data
@@ -393,19 +384,19 @@ out="$(CONSOLE_PATH_ESCAPE_ROOT="$FXR" "$SCRIPT" 2>&1)" && rc=0 || rc=$?
 if [ "$rc" -ne 0 ]; then
   ok "exit $rc (non-zero) on a read one call frame down"
 else
-  no "PASSED with an uncovered read inside a declared-but-unscanned input"
+  bad "PASSED with an uncovered read inside a declared-but-unscanned input"
 fi
 if has "$out" "UNCOVERED repo-root read: faraway/nested.json"; then
   ok "names the read the recursion found"
 else
-  no "the frontier file's read is invisible: $out"
+  bad "the frontier file's read is invisible: $out"
 fi
 # ATTRIBUTION IS THE PROOF IT CAME THROUGH THE RECURSION: no file under
 # cloud/priv/static carries this literal, so only the second pass could name it.
 if has "$out" "read from: design/emit-fence.test.mjs"; then
   ok "attributes it to the FRONTIER file, not to the console tree"
 else
-  no "did not attribute the recursed read to the frontier file: $out"
+  bad "did not attribute the recursed read to the frontier file: $out"
 fi
 # …and DEPTH IS BOUNDED AT ONE, which is a declared limit, not an oversight. A
 # read TWO frames down must NOT be resolved — if it were, this census would
@@ -420,7 +411,7 @@ const LEVEL2 = join(repoRoot, "design/second-level.mjs");
 JS
 out="$(CONSOLE_PATH_ESCAPE_ROOT="$FXR" "$SCRIPT" 2>&1)" && rc=0 || rc=$?
 if has "$out" "UNCOVERED repo-root read: second/deep.json"; then
-  no "depth is UNBOUNDED — a level-2 read was resolved"
+  bad "depth is UNBOUNDED — a level-2 read was resolved"
 else
   ok "depth stops at one level (the level-2 read is out of reach by declaration)"
 fi
@@ -431,7 +422,7 @@ fi
 # `path.join(repoRootLocal, "api/mix.exs")` in a DIRECTLY scanned file was
 # invisible at 15 reads / RC=0.
 FXI="$TMPROOT/idiom"
-make_fixture "$FXI"
+make_fixture "$FXI" || exit 1
 mkdir -p "$FXI/elsewhere"
 : >"$FXI/elsewhere/camel.json"
 cat >"$FXI/cloud/priv/static/camel.test.mjs" <<'JS'
@@ -442,19 +433,19 @@ out="$(CONSOLE_PATH_ESCAPE_ROOT="$FXI" "$SCRIPT" 2>&1)" && rc=0 || rc=$?
 if [ "$rc" -ne 0 ]; then
   ok "exit $rc (non-zero) on a camelCase root identifier"
 else
-  no "PASSED with a join(<ident>, …) read — the idiom vocabulary is still coupled to one file"
+  bad "PASSED with a join(<ident>, …) read — the idiom vocabulary is still coupled to one file"
 fi
 if has "$out" "UNCOVERED repo-root read: elsewhere/camel.json"; then
   ok "the generic join idiom names the read"
 else
-  no "the generic join idiom did not resolve it: $out"
+  bad "the generic join idiom did not resolve it: $out"
 fi
 
 # LEG 3 — BARE WORD. Any literal without a `/` used to be dropped outright, so a
 # read of ANY repo-root top-level file was structurally unrepresentable: the
 # census could not have named Makefile / README.md / mix.lock if it tried.
 FXB="$TMPROOT/bareword"
-make_fixture "$FXB"
+make_fixture "$FXB" || exit 1
 : >"$FXB/TOPLEVEL.md"
 cat >"$FXB/cloud/priv/static/bare.test.mjs" <<'JS'
 const TOP = path.join(REPO_ROOT, "TOPLEVEL.md");
@@ -463,12 +454,12 @@ out="$(CONSOLE_PATH_ESCAPE_ROOT="$FXB" "$SCRIPT" 2>&1)" && rc=0 || rc=$?
 if [ "$rc" -ne 0 ]; then
   ok "exit $rc (non-zero) on a bare-word repo-root read"
 else
-  no "PASSED with an undeclared top-level file read — bare words are still unrepresentable"
+  bad "PASSED with an undeclared top-level file read — bare words are still unrepresentable"
 fi
 if has "$out" "UNCOVERED repo-root read: TOPLEVEL.md"; then
   ok "names the top-level file"
 else
-  no "the bare-word read never entered the census: $out"
+  bad "the bare-word read never entered the census: $out"
 fi
 # …AND THE BARE-WORD RULE HAS A CEILING, which is the half that keeps it usable:
 # a bare word is admitted only from an idiom whose base is PROVABLY the repo
@@ -483,7 +474,7 @@ out="$(CONSOLE_PATH_ESCAPE_ROOT="$FXB" "$SCRIPT" 2>&1)" && rc=0 || rc=$?
 if [ "$rc" -eq 0 ]; then
   ok "a bare word joined to an UNKNOWN identifier is not a repo read (exit 0)"
 else
-  no "the bare-word rule over-fires on join(<unknownIdent>, 'x'): $out"
+  bad "the bare-word rule over-fires on join(<unknownIdent>, 'x'): $out"
 fi
 # …and `.git` never enters, in EITHER checkout shape. It is a directory in a
 # clone but a regular FILE in a git worktree, which is where this gate's local
@@ -498,7 +489,7 @@ out="$(CONSOLE_PATH_ESCAPE_ROOT="$FXB" "$SCRIPT" 2>&1)" && rc=0 || rc=$?
 if [ "$rc" -eq 0 ]; then
   ok ".git is not a read even when it is a regular file (the worktree shape)"
 else
-  no ".git entered the census — this gate would red locally and pass in CI: $out"
+  bad ".git entered the census — this gate would red locally and pass in CI: $out"
 fi
 rm -f "$FXB/.git"
 echo
@@ -525,7 +516,7 @@ echo
 # so neither arm can pass for a reason foreign to what this case measures.
 echo "case 4c: an argv array is not a path read, a join() of the same word is"
 FXV="$TMPROOT/argv"
-make_fixture "$FXV"
+make_fixture "$FXV" || exit 1
 : >"$FXV/Makefile"   # a REAL repo-root file, so the existence filter admits it
 # ARM 1 — the argv shape. `Makefile` here is the third element of a list, not a
 # path segment under REPO. It must not enter the census at all.
@@ -534,7 +525,7 @@ const out = execFileSync('git', ['-C', REPO, 'Makefile'], { encoding: 'utf8' });
 JS
 census_argv="$(CONSOLE_PATH_ESCAPE_ROOT="$FXV" "$SCRIPT" --list-escapes | cut -f1 | sort -u)"
 if has_line "$census_argv" 'Makefile'; then
-  no "an ARGV token entered the census as a repo-root read — literal-join is matching token pairs, not join() calls"
+  bad "an ARGV token entered the census as a repo-root read — literal-join is matching token pairs, not join() calls"
 else
   ok "an argv token colliding with a repo-root filename is not a read"
 fi
@@ -542,7 +533,7 @@ out="$(CONSOLE_PATH_ESCAPE_ROOT="$FXV" "$SCRIPT" 2>&1)" && rc=0 || rc=$?
 if [ "$rc" -eq 0 ]; then
   ok "exit 0 — the ratchet does not red on a path nothing reads"
 else
-  no "RED on an argv token (exit $rc) — this is the false red the join() shape exists to prevent: $out"
+  bad "RED on an argv token (exit $rc) — this is the false red the join() shape exists to prevent: $out"
 fi
 # ARM 2 — THE CONTROL, and it is the half that keeps arm 1 from being vacuous.
 # Same fixture, same bare word, same file: written as a join() it IS a read, so
@@ -555,18 +546,18 @@ census_join="$(CONSOLE_PATH_ESCAPE_ROOT="$FXV" "$SCRIPT" --list-escapes | cut -f
 if has_line "$census_join" 'Makefile'; then
   ok "CONTROL: the SAME bare word inside join(REPO_ROOT, …) is still a read"
 else
-  no "CONTROL FAILED: join(REPO_ROOT, \"Makefile\") is invisible — the bare-word rule died, and arm 1 proves nothing"
+  bad "CONTROL FAILED: join(REPO_ROOT, \"Makefile\") is invisible — the bare-word rule died, and arm 1 proves nothing"
 fi
 out="$(CONSOLE_PATH_ESCAPE_ROOT="$FXV" "$SCRIPT" 2>&1)" && rc=0 || rc=$?
 if [ "$rc" -ne 0 ]; then
   ok "CONTROL: exit $rc (non-zero) — an undeclared bare-word read still reds"
 else
-  no "CONTROL FAILED: PASSED with an uncovered join(REPO_ROOT, \"Makefile\") read"
+  bad "CONTROL FAILED: PASSED with an uncovered join(REPO_ROOT, \"Makefile\") read"
 fi
 if has "$out" "UNCOVERED repo-root read: Makefile"; then
   ok "CONTROL: names the uncovered bare-word path"
 else
-  no "CONTROL FAILED: did not name the uncovered bare-word read: $out"
+  bad "CONTROL FAILED: did not name the uncovered bare-word read: $out"
 fi
 # …and the idiom that admitted it is literal-join, not one of the others. The
 # bare-word rule is keyed on the TAG, so a row arriving under a different tag
@@ -575,7 +566,7 @@ tagged_join="$(CONSOLE_PATH_ESCAPE_ROOT="$FXV" "$SCRIPT" --list-escapes | awk -F
 if has_line "$tagged_join" 'literal-join'; then
   ok "CONTROL: the bare-word read is tagged literal-join"
 else
-  no "CONTROL FAILED: Makefile arrived tagged '$tagged_join', not literal-join"
+  bad "CONTROL FAILED: Makefile arrived tagged '$tagged_join', not literal-join"
 fi
 rm -f "$FXV/cloud/priv/static/__preview__/argv-probe.mjs"
 echo
@@ -592,26 +583,26 @@ out="$(CONSOLE_PATH_ESCAPE_ROOT="$FX3" "$SCRIPT" 2>&1)" && rc=0 || rc=$?
 if [ "$rc" -ne 0 ]; then
   ok "exit $rc (non-zero) when the population collapses below the floor"
 else
-  no "reported CLEAN with 1 read — a neutered scanner would pass"
+  bad "reported CLEAN with 1 read — a neutered scanner would pass"
 fi
 if has "$out" "SCANNER is broken, not the repo clean"; then
   ok "says the scanner is broken, not that the repo is clean"
 else
-  no "wrong diagnosis: $out"
+  bad "wrong diagnosis: $out"
 fi
 # …and it names WHICH idiom went blind, which is the whole reason the floor is
 # per-idiom: "the population is thin" does not tell you where to look.
 if has "$out" "idiom 'data-table' resolved only 0"; then
   ok "names the idiom that resolved nothing"
 else
-  no "did not name the blind idiom: $out"
+  bad "did not name the blind idiom: $out"
 fi
 # and the floor is NOT overridable outside the harness
 out="$(CONSOLE_PATH_ESCAPE_ROOT="$FX3" CONSOLE_ESCAPE_IDIOM_MIN='literal-join	0' "$SCRIPT" 2>&1)" && rc=0 || rc=$?
 if [ "$rc" -ne 0 ]; then
   ok "CONSOLE_ESCAPE_IDIOM_MIN in the environment cannot lower the floor"
 else
-  no "the floor was lowered by an env var — that is a one-line CI bypass"
+  bad "the floor was lowered by an env var — that is a one-line CI bypass"
 fi
 echo
 
@@ -624,7 +615,7 @@ echo
 # not pass.
 echo "case 5b: a directory-only population cannot satisfy a floor"
 FX4="$TMPROOT/dironly"
-make_fixture "$FX4"
+make_fixture "$FX4" || exit 1
 # Every read this file expresses resolves to a DIRECTORY that really exists and
 # really is dispatched on (cloud/lib/** is declared), so nothing here is an
 # uncovered-read red — the only thing that can red is the floor.
@@ -640,12 +631,12 @@ out="$(CONSOLE_PATH_ESCAPE_ROOT="$FX4" "$SCRIPT" 2>&1)" && rc=0 || rc=$?
 if [ "$rc" -ne 0 ]; then
   ok "exit $rc (non-zero) — four directory rows do not satisfy the literal-join floor"
 else
-  no "PASSED on a directory-only population — the floor counts rows that name no file"
+  bad "PASSED on a directory-only population — the floor counts rows that name no file"
 fi
 if has "$out" "idiom 'literal-join' resolved only 0"; then
   ok "the directory rows contributed ZERO to the idiom's count"
 else
-  no "directory rows were counted toward the floor: $out"
+  bad "directory rows were counted toward the floor: $out"
 fi
 # …and the same rows, pointed at FILES, clear the floor — so the case above
 # reds for file-awareness, not because the fixture is broken.
@@ -663,7 +654,7 @@ out="$(CONSOLE_PATH_ESCAPE_ROOT="$FX4" "$SCRIPT" 2>&1)" && rc=0 || rc=$?
 if [ "$rc" -eq 0 ]; then
   ok "the same three rows as FILES clear the floor (exit 0) — the control"
 else
-  no "the file control did not pass, so case 5b proves nothing: $out"
+  bad "the file control did not pass, so case 5b proves nothing: $out"
 fi
 echo
 
@@ -675,7 +666,7 @@ check_match() {
   if [ "$got" = "$3" ]; then
     ok "$2: '$1' -> $3"
   else
-    no "$2: '$1' -> $got, wanted $3"
+    bad "$2: '$1' -> $got, wanted $3"
   fi
 }
 check_match "cloud/priv/static/app.js" console true
@@ -723,7 +714,7 @@ EOF
 # to refuse.
 emit_src="$REAL_ROOT/design/emit.mjs"
 if [ ! -f "$emit_src" ]; then
-  no "design/emit.mjs is missing — the ARTIFACTS declarations cannot be re-derived"
+  bad "design/emit.mjs is missing — the ARTIFACTS declarations cannot be re-derived"
 else
   # `|| true` is LOAD-BEARING, and it covers ONLY the grep. Under this harness's
   # `set -euo pipefail` a grep that matches nothing exits 1, the command
@@ -735,7 +726,7 @@ else
     | { grep -Eoh 'path: "[^"]*"' || true; })"
   art_paths="$(sed -E 's/^path: "//; s/"$//' <<<"$art_paths" | LC_ALL=C sort -u | sed '/^$/d')"
   if [ -z "$art_paths" ]; then
-    no "derived ZERO artifact paths from design/emit.mjs — the derivation went blind and the arms below would pass vacuously"
+    bad "derived ZERO artifact paths from design/emit.mjs — the derivation went blind and the arms below would pass vacuously"
   else
     ok "derived $(printf '%s\n' "$art_paths" | wc -l | tr -d ' ') ARTIFACTS path(s) from design/emit.mjs"
     while IFS= read -r a; do
@@ -752,12 +743,12 @@ fi
 # is declared on its own measurement and re-derived on its own grep.
 mirror_src="$REAL_ROOT/design/paper-editor-mirror.mjs"
 if [ ! -f "$mirror_src" ]; then
-  no "design/paper-editor-mirror.mjs is missing — the SURFACE_PATH/BUNDLE_PATH declarations cannot be re-derived"
+  bad "design/paper-editor-mirror.mjs is missing — the SURFACE_PATH/BUNDLE_PATH declarations cannot be re-derived"
 else
   mirror_paths="$({ grep -Eoh '^export const (SURFACE_PATH|BUNDLE_PATH) = "[^"]*"' "$mirror_src" || true; })"
   mirror_paths="$(sed -E 's/.*"([^"]*)"$/\1/' <<<"$mirror_paths" | LC_ALL=C sort -u | sed '/^$/d')"
   if [ -z "$mirror_paths" ]; then
-    no "derived ZERO paths from design/paper-editor-mirror.mjs — the derivation went blind and the arm below would pass vacuously"
+    bad "derived ZERO paths from design/paper-editor-mirror.mjs — the derivation went blind and the arm below would pass vacuously"
   else
     ok "derived the mirror module's path exports: $(tr '\n' ' ' <<<"$mirror_paths")"
     while IFS= read -r a; do
@@ -779,9 +770,9 @@ echo
 # ── case 7: a bad set name is an error, not a silent false ──────────────────
 echo "case 7: an unknown set name errors"
 out="$("$SCRIPT" --match nonsense <<<'cloud/priv/static/app.js' 2>&1)" && rc=0 || rc=$?
-if [ "$rc" -ne 0 ]; then ok "exit $rc on an unknown set"; else no "unknown set returned '$out' instead of failing"; fi
+if [ "$rc" -ne 0 ]; then ok "exit $rc on an unknown set"; else bad "unknown set returned '$out' instead of failing"; fi
 out="$("$SCRIPT" --bogus-flag 2>&1)" && rc=0 || rc=$?
-if [ "$rc" -ne 0 ]; then ok "exit $rc on an unknown flag"; else no "unknown flag silently accepted"; fi
+if [ "$rc" -ne 0 ]; then ok "exit $rc on an unknown flag"; else bad "unknown flag silently accepted"; fi
 echo
 
 # ── case 8: console-harness.yml's structural invariants ────────────────────
@@ -790,7 +781,7 @@ echo
 echo "case 8: console-harness.yml structural invariants"
 WF="$REAL_ROOT/.github/workflows/console-harness.yml"
 if [ ! -f "$WF" ]; then
-  no "console-harness.yml not found at $WF"
+  bad "console-harness.yml not found at $WF"
 else
   # Written to a file, not captured inline: bash 3.2 (macOS, and therefore the
   # local gate) mis-parses a heredoc inside a command substitution.
@@ -1006,7 +997,7 @@ PY
   python3 "$EMIT" "$WF" "$FACTS"
   fact() { sed -n "s|^$1=||p" "$FACTS"; }
   assert_fact() {
-    if [ "$(fact "$1")" = "$2" ]; then ok "$1 = $2"; else no "$1 = '$(fact "$1")', wanted '$2'"; fi
+    if [ "$(fact "$1")" = "$2" ]; then ok "$1 = $2"; else bad "$1 = '$(fact "$1")', wanted '$2'"; fi
   }
   # A lower bound, never an equality: pinning the exact roster here would red
   # this harness the day a legitimate blocking job is added, which is churn, not
@@ -1016,10 +1007,10 @@ PY
     local got
     got="$(fact "$1")"
     case "$got" in
-      '' | *[!0-9]*) no "$1 = '$got' — not a number, the emitter is broken" ;;
+      '' | *[!0-9]*) bad "$1 = '$got' — not a number, the emitter is broken" ;;
       *)
         if [ "$got" -ge "$2" ]; then ok "$1 = $got (>= $2)"; else
-          no "$1 = $got, wanted >= $2 — the detector is neutered, not the tree clean"
+          bad "$1 = $got, wanted >= $2 — the detector is neutered, not the tree clean"
         fi
         ;;
     esac
@@ -1078,7 +1069,7 @@ PY
   if post_verdict_roster_ok "$(fact post_verdict_jobs)"; then
     ok "post_verdict_jobs = '$(fact post_verdict_jobs)' (inside the pinned roster)"
   else
-    no "post_verdict_jobs = '$(fact post_verdict_jobs)' — outside the pinned roster {report-main-failure}"
+    bad "post_verdict_jobs = '$(fact post_verdict_jobs)' — outside the pinned roster {report-main-failure}"
   fi
   # A post-verdict job that mutes its own exit-1 has spent the exemption's
   # price without paying it. Named as its own fact so it cannot hide inside
@@ -1138,19 +1129,19 @@ PY
     local mode="$1" want="$2" f="$TMPROOT/mut-$1.yml" ff="$TMPROOT/mut-$1.facts" got
     # `clean` goes through the same load/dump round-trip as the three broken
     # copies, so the ONLY variable between the four is the mutation itself.
-    python3 "$MUT" "$WF" "$f" "$mode"
-    python3 "$EMIT" "$f" "$ff"
+    python3 "$MUT" "$WF" "$f" "$mode" || return 1
+    python3 "$EMIT" "$f" "$ff" || return 1
     got="$(sed -n 's|^needs_without_decide=||p' "$ff")"
     if [ "$got" = "$want" ]; then
       ok "  mutation[$mode]: needs_without_decide = '${got}'"
     else
-      no "  mutation[$mode]: needs_without_decide = '${got}', wanted '${want}'"
+      bad "  mutation[$mode]: needs_without_decide = '${got}', wanted '${want}'"
     fi
   }
-  direction clean ""                           # untouched tree — silent
-  direction needs "a11y-ceiling"               # in needs, no env binding
-  direction env   "a11y-ceiling"               # in needs + env, never decided
-  direction wired ""                           # fully wired — silent again
+  direction clean "" || exit 1                 # untouched tree — silent
+  direction needs "a11y-ceiling" || exit 1     # in needs, no env binding
+  direction env   "a11y-ceiling" || exit 1     # in needs + env, never decided
+  direction wired "" || exit 1                 # fully wired — silent again
 
   # …and the workflow_paths fact must be able to FIRE. Without this, "False"
   # above is indistinguishable from an emitter that stopped reading `on:`.
@@ -1167,7 +1158,7 @@ PY
   if [ "$(sed -n 's|^workflow_paths=||p' "$TMPROOT/paths.facts")" = "True" ]; then
     ok "  mutation[paths]: re-adding on:pull_request:paths is DETECTED"
   else
-    no "  mutation[paths]: a pull_request paths key was NOT detected — the D18 fact is decorative"
+    bad "  mutation[paths]: a pull_request paths key was NOT detected — the D18 fact is decorative"
   fi
 
   # ...and the venue pin's NEGATIVE half. Strip the push arm's paths filter and
@@ -1185,7 +1176,7 @@ PY
   if [ "$(sed -n 's|^push_paths=||p' "$TMPROOT/pushpaths.facts")" = "False" ]; then
     ok "  mutation[pushpaths]: deleting the push:main paths filter is DETECTED"
   else
-    no "  mutation[pushpaths]: the push arm's paths key was NOT read — the venue pin is decorative"
+    bad "  mutation[pushpaths]: the push arm's paths key was NOT read — the venue pin is decorative"
   fi
 
   # ── post-verdict mutation matrix ──────────────────────────────────────────
@@ -1237,8 +1228,8 @@ PY
   # pv <mode> <post_verdict_jobs> <post_verdict_muted> <blocking_not_in_needs>
   pv() {
     local mode="$1" f="$TMPROOT/pv-$1.yml" ff="$TMPROOT/pv-$1.facts" key want got
-    python3 "$PVMUT" "$WF" "$f" "$mode"
-    python3 "$EMIT" "$f" "$ff"
+    python3 "$PVMUT" "$WF" "$f" "$mode" || return 1
+    python3 "$EMIT" "$f" "$ff" || return 1
     for key in post_verdict_jobs post_verdict_muted blocking_not_in_needs; do
       case "$key" in
         post_verdict_jobs) want="$2" ;;
@@ -1249,26 +1240,26 @@ PY
       if [ "$got" = "$want" ]; then
         ok "  post-verdict[$mode]: $key = '$got'"
       else
-        no "  post-verdict[$mode]: $key = '$got', wanted '$want'"
+        bad "  post-verdict[$mode]: $key = '$got', wanted '$want'"
       fi
     done
   }
-  pv clean       ""                    ""                    ""
-  pv reporter    "report-main-failure" ""                    ""
-  pv coe         ""                    "report-main-failure" ""
-  pv always      ""                    ""                    "report-main-failure"
-  pv loose       ""                    ""                    "report-main-failure"
-  pv extra-needs ""                    ""                    "report-main-failure"
-  pv ordinary    "report-main-failure" ""                    "ordinary-lint"
-  pv smuggled    "report-main-failure,sneaky-lint" ""        ""
-  pv deleted     ""                    ""                    ""
+  pv clean       ""                    ""                    "" || exit 1
+  pv reporter    "report-main-failure" ""                    "" || exit 1
+  pv coe         ""                    "report-main-failure" "" || exit 1
+  pv always      ""                    ""                    "report-main-failure" || exit 1
+  pv loose       ""                    ""                    "report-main-failure" || exit 1
+  pv extra-needs ""                    ""                    "report-main-failure" || exit 1
+  pv ordinary    "report-main-failure" ""                    "ordinary-lint" || exit 1
+  pv smuggled    "report-main-failure,sneaky-lint" ""        "" || exit 1
+  pv deleted     ""                    ""                    "" || exit 1
   # The muted reporter reds TWICE: post_verdict_muted names it, and so does the
   # `coe_jobs = ""` assertion above. Both, so relaxing either one alone leaves
   # the escape closed.
   if [ "$(sed -n 's|^coe_jobs=||p' "$TMPROOT/pv-coe.facts")" = "report-main-failure" ]; then
     ok "  post-verdict[coe]: coe_jobs = report-main-failure — the SECOND red"
   else
-    no "  post-verdict[coe]: coe_jobs did not name the muted reporter"
+    bad "  post-verdict[coe]: coe_jobs did not name the muted reporter"
   fi
   # And the exactness of the pin, proven in both directions. A `_min`-style
   # lower bound of 1 would PASS both of these — the smuggled job only adds a
@@ -1281,7 +1272,7 @@ PY
     local got
     got="$(sed -n 's|^post_verdict_jobs=||p' "$TMPROOT/pv-$1.facts")"
     if post_verdict_roster_ok "$got"; then
-      no "  post-verdict[$1]: the pin does NOT red it — post_verdict_jobs = '$got'"
+      bad "  post-verdict[$1]: the pin does NOT red it — post_verdict_jobs = '$got'"
     else
       ok "  post-verdict[$1]: the shipped roster REDS it (post_verdict_jobs = '$got')"
     fi
@@ -1350,8 +1341,8 @@ PY
   # vc <mode> <exit2_without_verdict_output> <exit2_without_decide_verdict>
   vc() {
     local mode="$1" f="$TMPROOT/vc-$1.yml" ff="$TMPROOT/vc-$1.facts" key want got
-    python3 "$VCMUT" "$WF" "$f" "$mode"
-    python3 "$EMIT" "$f" "$ff"
+    python3 "$VCMUT" "$WF" "$f" "$mode" || return 1
+    python3 "$EMIT" "$f" "$ff" || return 1
     for key in exit2_without_verdict_output exit2_without_decide_verdict; do
       case "$key" in
         exit2_without_verdict_output) want="$2" ;;
@@ -1361,27 +1352,27 @@ PY
       if [ "$got" = "$want" ]; then
         ok "  verdict-channel[$mode]: $key = '$got'"
       else
-        no "  verdict-channel[$mode]: $key = '$got', wanted '$want'"
+        bad "  verdict-channel[$mode]: $key = '$got', wanted '$want'"
       fi
     done
   }
-  vc clean           ""             ""
-  vc drop-outputs    "path-escape"  ""
-  vc drop-decide-arg ""             "path-escape"
-  vc fake-exit2      "a11y-ceiling" "a11y-ceiling"
+  vc clean           ""             "" || exit 1
+  vc drop-outputs    "path-escape"  "" || exit 1
+  vc drop-decide-arg ""             "path-escape" || exit 1
+  vc fake-exit2      "a11y-ceiling" "a11y-ceiling" || exit 1
   # The exemption's replacement. `exit2_exempt = ""` above is an ABSENCE, and an
   # absence is never caught by inspection: this is the control that proves the
   # emitter still SEES `changes` and still reds when its channel is gone. Both
   # facts, because the mutant removes both halves — the `outputs:` block and the
   # 4th `decide` argument — exactly as main carried them before wave 64.
-  vc drop-dispatcher-channel "changes" "changes"
+  vc drop-dispatcher-channel "changes" "changes" || exit 1
   # …and the fake job must be invisible to the OTHER structural facts, so the
   # red above is this fact's and not a neighbour's borrowed alarm.
   if [ "$(sed -n 's|^blocking_not_in_needs=||p' "$TMPROOT/vc-fake-exit2.facts")" = "" ] \
     && [ "$(sed -n 's|^needs_without_decide=||p' "$TMPROOT/vc-fake-exit2.facts")" = "" ]; then
     ok "  verdict-channel[fake-exit2]: the wiring facts stay silent — only the channel fact speaks"
   else
-    no "  verdict-channel[fake-exit2]: a neighbouring fact fired too; the channel fact is not what caught it"
+    bad "  verdict-channel[fake-exit2]: a neighbouring fact fired too; the channel fact is not what caught it"
   fi
 fi
 echo
@@ -1414,7 +1405,7 @@ gate() {
   if [ "$rc" -eq "$want" ]; then
     ok "$label -> exit $rc"
   else
-    no "$label -> exit $rc, wanted $want"
+    bad "$label -> exit $rc, wanted $want"
     sed 's/^/        /' "$GATE_OUT" >&2
   fi
   # The exit code ALONE is not a verdict. Most cases below expect exit 1 — and a
@@ -1433,7 +1424,7 @@ gate() {
     if grep -qF -- "$verdict" "$GATE_OUT"; then
       ok "  …and reached its own verdict line"
     else
-      no "  …but printed NO verdict line — the step body crashed rather than decided"
+      bad "  …but printed NO verdict line — the step body crashed rather than decided"
       sed 's/^/        /' "$GATE_OUT" >&2
     fi
   else
@@ -1441,20 +1432,20 @@ gate() {
       || grep -qF -- "title=Console gate RED — an instrument REFUSED TO MEASURE" "$GATE_OUT"; then
       ok "  …and reached its own verdict line"
     else
-      no "  …but printed NO verdict line — the step body crashed rather than decided"
+      bad "  …but printed NO verdict line — the step body crashed rather than decided"
       sed 's/^/        /' "$GATE_OUT" >&2
     fi
   fi
 }
 gate_says() {
-  if grep -q -- "$1" "$GATE_OUT"; then ok "$2"; else no "$2 (not in the step output)"; fi
+  if grep -q -- "$1" "$GATE_OUT"; then ok "$2"; else bad "$2 (not in the step output)"; fi
 }
 # The negative half, and the one that pins a SENTENCE rather than a branch. A
 # copy edit is unwitnessable without it: the wording this gate must NOT use is
 # not absent by accident, it was removed on purpose (D760), and only an
 # assertion that reds when it comes back keeps it removed.
 gate_denies() {
-  if grep -q -- "$1" "$GATE_OUT"; then no "$2 (the step output still says it)"; else ok "$2"; fi
+  if grep -q -- "$1" "$GATE_OUT"; then bad "$2 (the step output still says it)"; else ok "$2"; fi
 }
 # gate_names <must-name> <must-not-name> — D770/D771.
 #
@@ -1480,16 +1471,16 @@ gate_names() {
   ann="$( { grep '^::error' "$GATE_OUT" || true; } | tr '\n' ' ')"
   named="${ann#*NOT IN THE ALLOW-SET: }"
   if [ -z "$ann" ] || [ "$named" = "$ann" ]; then
-    no "  …but the annotation names no job at all: ${ann:-<no ::error:: line>}"
+    bad "  …but the annotation names no job at all: ${ann:-<no ::error:: line>}"
     return 0
   fi
   named="${named%%$nl*}"
   case "$named" in
     *"$1"*) ok "  …and the annotation names the refusing '$1'" ;;
-    *) no "  …but the annotation never named the refusing '$1': $ann" ;;
+    *) bad "  …but the annotation never named the refusing '$1': $ann" ;;
   esac
   case "$named" in
-    *"$2"*) no "  …and it names '$2', which PASSED in this run: $ann" ;;
+    *"$2"*) bad "  …and it names '$2', which PASSED in this run: $ann" ;;
     *) ok "  …and does not name the passing '$2'" ;;
   esac
 }
@@ -1735,7 +1726,7 @@ gate_names "adjacency-guard" "cssom-parity"
 if [ -s "$AGG" ] && grep -q "unrecognised result" "$AGG"; then
   ok "the extracted step body is the real one (non-empty, carries the allow-set)"
 else
-  no "extracted an empty or wrong step body — every case above proved nothing"
+  bad "extracted an empty or wrong step body — every case above proved nothing"
 fi
 echo
 
@@ -1778,7 +1769,7 @@ PY
 then
   ok "extracted the 'sets' step body with every Actions expression substituted"
 else
-  no "could not extract the 'sets' step body from $DISP_WF (see the line above) — every dispatcher arm below measures nothing"
+  bad "could not extract the 'sets' step body from $DISP_WF (see the line above) — every dispatcher arm below measures nothing"
 fi
 
 DR="$TMPROOT/dispatchrepo"
@@ -1817,7 +1808,7 @@ dispatch() {
   if [ "$rc" -eq "$want" ]; then
     ok "$label -> exit $rc"
   else
-    no "$label -> exit $rc, wanted $want"
+    bad "$label -> exit $rc, wanted $want"
     sed 's/^/        /' "$GATE_OUT" >&2
     return 0
   fi
@@ -1829,7 +1820,7 @@ dispatch() {
   if [ "$gotc" = "$wc" ]; then
     ok "  …emits console=$gotc"
   else
-    no "  …emitted console=$gotc, wanted console=$wc"
+    bad "  …emitted console=$gotc, wanted console=$wc"
   fi
 }
 
@@ -1925,7 +1916,7 @@ grep -v MATCH-INPUT-NUL "$HERE/console-path-escape-check.sh" >"$DR/scripts/conso
 git -C "$DR" add -A >/dev/null 2>&1
 git -C "$DR" -c user.email=t@t -c user.name=t commit -qm prenul >/dev/null 2>&1
 if grep -q MATCH-INPUT-NUL "$DR/scripts/console-path-escape-check.sh"; then
-  no "(4d) the fixture head still carries MATCH-INPUT-NUL — the skew arm measures nothing"
+  bad "(4d) the fixture head still carries MATCH-INPUT-NUL — the skew arm measures nothing"
 else
   ok "(4d) the fixture head's copy carries no MATCH-INPUT-NUL token"
 fi
@@ -1955,7 +1946,7 @@ skew_out="$( (cd "$DR" && bash scripts/console-path-escape-check.sh --match cons
 if [ "$skew_rc" -eq 2 ] && has "$skew_out" "unknown path set 'console'"; then
   ok "the fixture head's script REFUSES --match console (exit 2) — the skew is real"
 else
-  no "the fixture head's script still answers --match console (rc=$skew_rc, '$skew_out') — the arm below cannot fail for the right reason"
+  bad "the fixture head's script still answers --match console (rc=$skew_rc, '$skew_out') — the arm below cannot fail for the right reason"
 fi
 
 # The changed file is scripts/console-path-escape-check.sh, which IS in the
@@ -2027,7 +2018,7 @@ out="$( (cd "$REAL_ROOT" && HEADS_BASELINE=/nonexistent/cssom-heads.baseline \
 if [ "$rc" -eq 1 ]; then
   ok "HEADS_BASELINE=/nonexistent -> the job exits 1 (a refusal is not a pass)"
 else
-  no "HEADS_BASELINE=/nonexistent -> exit $rc, wanted 1: $out"
+  bad "HEADS_BASELINE=/nonexistent -> exit $rc, wanted 1: $out"
 fi
 if has "$out" "title=CSSOM parity REFUSED"; then
   # Deliberately NOT "(an ENVIRONMENT fault)", which is what this label used to
@@ -2036,10 +2027,10 @@ if has "$out" "title=CSSOM parity REFUSED"; then
   # cause the banner's old copy denied could exist.
   ok "…and annotates it REFUSED (here: a missing committed sidecar, not the runner)"
 else
-  no "…but did not emit the REFUSED annotation: $out"
+  bad "…but did not emit the REFUSED annotation: $out"
 fi
 if has "$out" "title=CSSOM parity DEFECT"; then
-  no "…and ALSO claimed a CSS defect — the two are not told apart"
+  bad "…and ALSO claimed a CSS defect — the two are not told apart"
 else
   ok "…and does NOT claim a stylesheet defect"
 fi
@@ -2049,13 +2040,19 @@ fi
 #     wrapper's job is to translate an exit code, so the exit code is what is
 #     injected.
 STUBBIN="$TMPROOT/stubbin"
-mkdir -p "$STUBBIN"
-cat >"$STUBBIN/node" <<'SH'
+mkdir -p "$STUBBIN" || exit 1
+cat >"$STUBBIN/node" <<'SH' || exit 1
 #!/bin/sh
 echo "stub cssom-parity.mjs, exiting ${STUB_RC}"
 exit "${STUB_RC}"
 SH
-chmod +x "$STUBBIN/node"
+chmod +x "$STUBBIN/node" || exit 1
+# The stub must be executable AND the `node` PATH finds first, or a noexec
+# scratch dir would fall through to the real node and every arm below would
+# measure the real instrument instead of the injected exit code.
+[ -x "$STUBBIN/node" ] || { echo "FATAL: stub node is not executable" >&2; exit 1; }
+[ "$(PATH="$STUBBIN:$PATH" command -v node)" = "$STUBBIN/node" ] \
+  || { echo "FATAL: stub node is not first on PATH" >&2; exit 1; }
 
 css_rc() {
   local label="$1" stub="$2" want="$3" needle="$4" out rc
@@ -2063,12 +2060,12 @@ css_rc() {
   if [ "$rc" -eq "$want" ]; then
     ok "$label: instrument exit $stub -> job exit $rc"
   else
-    no "$label: instrument exit $stub -> job exit $rc, wanted $want: $out"
+    bad "$label: instrument exit $stub -> job exit $rc, wanted $want: $out"
   fi
   if [ -z "$needle" ] || has "$out" "$needle"; then
     ok "  …and says '${needle:-nothing to say}'"
   else
-    no "  …but never printed '$needle': $out"
+    bad "  …but never printed '$needle': $out"
   fi
 }
 css_rc "a real parity miss"       1 1 "title=CSSOM parity DEFECT"
@@ -2095,10 +2092,10 @@ css_rc "an exit outside the set"  7 1 "title=CSSOM parity UNINTERPRETABLE"
 # this file runs under `set -e`.
 REFOUT="$(STUB_RC=2 PATH="$STUBBIN:$PATH" bash --noprofile --norc "$CSS" 2>&1 || true)"
 css_copy() {
-  if has "$REFOUT" "$1"; then ok "$2"; else no "$2 (the banner never says it)"; fi
+  if has "$REFOUT" "$1"; then ok "$2"; else bad "$2 (the banner never says it)"; fi
 }
 css_copy_denies() {
-  if has "$REFOUT" "$1"; then no "$2 (the banner still says it)"; else ok "$2"; fi
+  if has "$REFOUT" "$1"; then bad "$2 (the banner still says it)"; else ok "$2"; fi
 }
 # ── THE DEFECT BANNER'S COPY, PINNED THE SAME WAY — AND WHY IT WAS NOT ──────
 # The REFUSED banner above got its copy pinned in both directions. The DEFECT
@@ -2113,10 +2110,10 @@ css_copy_denies() {
 # `|| true`: the step body EXITS 1 on a defect, and this file runs under `set -e`.
 DEFOUT="$(STUB_RC=1 PATH="$STUBBIN:$PATH" bash --noprofile --norc "$CSS" 2>&1 || true)"
 def_copy() {
-  if has "$DEFOUT" "$1"; then ok "$2"; else no "$2 (the banner never says it)"; fi
+  if has "$DEFOUT" "$1"; then ok "$2"; else bad "$2 (the banner never says it)"; fi
 }
 def_copy_denies() {
-  if has "$DEFOUT" "$1"; then no "$2 (the banner still says it)"; else ok "$2"; fi
+  if has "$DEFOUT" "$1"; then bad "$2 (the banner still says it)"; else ok "$2"; fi
 }
 def_copy        "THREE causes"               "the defect banner names a cause SET, not one cause"
 def_copy        "ZERO style rules parsed"    "…and names the cause that prints NO diff"
@@ -2144,7 +2141,7 @@ out="$(STUB_RC=0 PATH="$STUBBIN:$PATH" bash --noprofile --norc "$CSS" 2>&1)"
 if has "$out" "stub cssom-parity.mjs, exiting 0"; then
   ok "the injected exit code really came from the stub"
 else
-  no "the stub never ran — cases (b) measured something else entirely"
+  bad "the stub never ran — cases (b) measured something else entirely"
 fi
 echo
 
@@ -2160,37 +2157,36 @@ nul_out="$(bash "$SCRIPT" --match console --null <"$NUL_IN" 2>&1)" || true
 if [ "$nul_out" = true ]; then
   ok "--null: cloud/priv/static/li<LF>b/x.js is IN the set -> true"
 else
-  no "--null: cloud/priv/static/li<LF>b/x.js answered '$nul_out', wanted true"
+  bad "--null: cloud/priv/static/li<LF>b/x.js answered '$nul_out', wanted true"
 fi
 printf '%s\0' docs/x.md "cloud/priv/static"$'\n'"foo/x.js" >"$NUL_IN"
 nul_out="$(bash "$SCRIPT" --match console --null <"$NUL_IN" 2>&1)" || true
 if [ "$nul_out" = false ]; then
   ok "--null: cloud/priv/static<LF>foo/x.js is ONE record, not in the set -> false"
 else
-  no "--null: cloud/priv/static<LF>foo/x.js answered '$nul_out', wanted false — the matcher still splits records"
+  bad "--null: cloud/priv/static<LF>foo/x.js answered '$nul_out', wanted false — the matcher still splits records"
 fi
 printf '%s\0%s' docs/x.md "cloud/priv/static/li"$'\n'"b/x.js" >"$NUL_IN"
 nul_out="$(bash "$SCRIPT" --match console --null <"$NUL_IN" 2>&1)" || true
 if [ "$nul_out" = true ]; then
   ok "--null: an unterminated LAST record is still read"
 else
-  no "--null: an unterminated last record was dropped ('$nul_out')"
+  bad "--null: an unterminated last record was dropped ('$nul_out')"
 fi
 nul_out="$(printf '%s\n%s\n' docs/x.md "cloud/priv/static/li"$'\n'"b/x.js" | bash "$SCRIPT" --match console 2>&1)" || true
 if [ "$nul_out" = true ]; then
   ok "control: the same bytes read as LINES answer true — newline mode is unchanged"
 else
-  no "control: newline mode answered '$nul_out', wanted true"
+  bad "control: newline mode answered '$nul_out', wanted true"
 fi
 nul_rc=0
 nul_out="$(bash "$SCRIPT" --match console --nul </dev/null 2>&1)" || nul_rc=$?
 if [ "$nul_rc" -eq 2 ]; then
   ok "--nul (a typo) is REFUSED with exit 2, never read as newline mode"
 else
-  no "--nul exited $nul_rc ('$nul_out'), wanted 2"
+  bad "--nul exited $nul_rc ('$nul_out'), wanted 2"
 fi
 echo
 
 echo "----"
-echo "$pass passed, $fail failed"
-[ "$fail" -eq 0 ] || exit 1
+harness_finish "console-path-escape-check.test.sh"

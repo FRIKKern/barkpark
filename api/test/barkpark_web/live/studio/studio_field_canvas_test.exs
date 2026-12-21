@@ -146,7 +146,7 @@ defmodule BarkparkWeb.Studio.StudioFieldCanvasTest do
     id = DraftId.published_id(doc.doc_id)
     {:ok, view, _html} = live(conn, studio_url(ws, proj, id))
 
-    render_hook(view, "field-block-ops", %{
+    BarkparkWeb.EditorPost.push(view, "field-block-ops", %{
       "field" => "description",
       "request_id" => "field-canvas-save",
       "if_rev" => current_document_rev(view),
@@ -178,7 +178,7 @@ defmodule BarkparkWeb.Studio.StudioFieldCanvasTest do
     {:ok, view, _html} = live(conn, studio_url(ws, proj, id))
 
     html =
-      render_hook(view, "field-block-ops", %{
+      BarkparkWeb.EditorPost.push(view, "field-block-ops", %{
         "field" => "description",
         "request_id" => "field-canvas-refused",
         "if_rev" => current_document_rev(view),
@@ -227,7 +227,7 @@ defmodule BarkparkWeb.Studio.StudioFieldCanvasTest do
     ]
 
     html =
-      render_hook(view, "field-block-ops", %{
+      BarkparkWeb.EditorPost.push(view, "field-block-ops", %{
         "field" => "description",
         "request_id" => "field-canvas-fitted-paste",
         "if_rev" => current_document_rev(view),
@@ -256,7 +256,9 @@ defmodule BarkparkWeb.Studio.StudioFieldCanvasTest do
     stale_socket = :sys.get_state(view.pid).socket
     initial_rev = stale_socket.assigns.editor_doc.rev
 
+    # The canvas names the document it was drawn for (`PostIdentity`).
     params = %{
+      "_bp_doc" => BarkparkWeb.EditorPost.mark(view)["_bp_doc"],
       "field" => "description",
       "request_id" => "field-first",
       "if_rev" => initial_rev,

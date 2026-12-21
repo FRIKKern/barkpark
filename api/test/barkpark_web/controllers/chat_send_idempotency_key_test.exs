@@ -197,7 +197,7 @@ defmodule BarkparkWeb.ChatSendIdempotencyKeyTest do
     path = "/v1/chat/sessions/#{sid}/messages"
     hash = Idempotency.hash_key("key-busy", token.id, "POST", path)
     scope = IdempotencyPlug.bound_scope("chat_send", %{"content" => "busy"})
-    assert Idempotency.claim(hash, scope) == :claimed
+    assert {:claimed, _} = Idempotency.claim(hash, scope)
 
     body = send_message(raw, sid, %{content: "busy"}, "key-busy") |> json_response(409)
     assert body["error"]["code"] == "idempotency_key_in_use"

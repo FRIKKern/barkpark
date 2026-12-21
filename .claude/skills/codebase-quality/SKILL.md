@@ -137,19 +137,13 @@ commits/authors/dates in one `git log` pass.
 
 ## ARC 3 — PUBLISH (into Barkpark as an interconnected graph)
 
-**Which Barkpark?** Every script (`push`, `graph-view`, `tasks`, `cody`) resolves
+**Which Barkpark?** Every script (`push`, `graph-view`) resolves
 its target through `tooling/lib/barkpark-env.mjs`: `--host` flag > `BARKPARK_*`
 env > repo-root `barkpark.json` > `localhost:4000`, with a `/v1/capabilities`
 probe and a local→public fallover (so a down local server falls back to the
 project's public host declared in `barkpark.json`). Each prints a one-line banner
 of where it bound. `barkpark.json` is committed and **secret-free** — tokens live
 in env, never there.
-
-**Cody** (`tooling/cody/cody.mjs` — bound variables, code↔paper) gates on this:
-`cody preflight` reports host + full-intelligence freshness (scanned + coverage ≥
-`barkpark.json:intelligence.minCoveragePct` + no pending agent work + no drift)
-and exits non-zero when stale. `apply`/`watch` (which rewrite source) **block** on
-a non-green preflight (`--force` overrides); `scan`/`status`/`set` only warn.
 
 Requires a running Barkpark with the **dataset-aware paper reader** (route
 `/d/:dataset/papers/:slug`, ingest `dataset` param) and **field-typed content
@@ -186,28 +180,8 @@ types — dependency × intention × co-change: agree → **real** relationship 
 intention-only → **aspirational** (intended, not enacted) · co-change-only →
 **accidental** coupling (a smell). Per-file `accidentalCoupling` flag.
 
-**Tasks** — `tooling/tasks/tasks.mjs`: blends Barkpark tasks in as a THIRD graph
-node-type. A task inherits the intentions of the files its commits changed (the
-`(task-id)` commit-message convention is the join key) → links `task → file` and
-`task → intention`. Cross-validates PREDICTED scope (`scope`) vs ACTUAL (git) →
-on-target / scoped-untouched / scope-creep (graph-node files only); rolls child
-commits up to the parent epic; computes impact (Σreach) + a fragile flag.
-
-Three forward-looking signals on top (cqv3-p4):
-- **Triage** (`tasks.mjs triage`) — ranks OPEN tasks by predicted impact (Σ of the
-  `priority` composite) × `defectRisk`. Committed tasks scope precisely from their
-  files; unstarted ones scope by matching the title against the intention taxonomy
-  (`predictedVia: commits|title|none`) so even fresh work can be ordered.
-- **Churn provenance** — `report.provenance`: for each top hotspot file, the author
-  who owns the most churn + their share (bus-factor / review blind-spot signal).
-- **Calibration-on-tasks** — per-task `defectRisk` (Σ defect-amp over the files it
-  will touch). A HEURISTIC composite, not a trained model — too few closed tasks to
-  fit yet; it sharpens as `(task-id)` history grows.
 ```
 node tooling/cochange/cochange.mjs        # co-change matrix + 3-way cross-validation
-node tooling/tasks/tasks.mjs              # task↔file↔intention + predicted-vs-actual scope
-node tooling/tasks/tasks.mjs triage       # rank OPEN work by predicted impact × defect-risk
-node tooling/tasks/tasks.mjs publish      # add task nodes to the codebase graph
 ```
 
 ## Reading the output

@@ -300,7 +300,7 @@ defmodule BarkparkWeb.Studio.Desk.ListSearch do
           Barkpark.Content.CallerContext.t() | nil
         ) :: map()
   def read(type, q, node, dataset, scope, provisional, perspective \\ :drafts, viewer \\ nil) do
-    case Content.resolve_schema(type, dataset, scope) do
+    case ViewerClamp.list_schema(type, dataset, scope, viewer) do
       {:ok, schema} ->
         opts =
           [
@@ -310,6 +310,7 @@ defmodule BarkparkWeb.Studio.Desk.ListSearch do
             limit: Rows.page(),
             engine: "postgres",
             suggest: true,
+            omit_title: hidden_title?(schema, viewer),
             # The list's own filter: a filtered list finds only its own rows.
             filter_map: Structure.parse_filter(node && node.filter)
           ] ++ scope
@@ -337,6 +338,18 @@ defmodule BarkparkWeb.Studio.Desk.ListSearch do
     # A desk filter the query layer refuses is this pane's to state.
     e in Barkpark.Content.InvalidFilterError ->
       %{title: provisional, entries: [], note: Exception.message(e), searched: q}
+  end
+
+  # A titleless type copies its preview field into the indexed title column.
+  defp hidden_title?(_schema, nil), do: false
+
+  defp hidden_title?(schema, viewer) do
+    source =
+      if TitleDerivation.title_field(schema),
+        do: "title",
+        else: TitleDerivation.preview_title_field(schema) || "title"
+
+    not Content.Envelope.content_field_readable?(schema, source, viewer)
   end
 
   @doc """

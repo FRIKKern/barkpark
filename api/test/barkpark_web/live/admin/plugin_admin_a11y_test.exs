@@ -36,12 +36,17 @@ defmodule BarkparkWeb.Admin.PluginAdminA11yTest do
   ]
 
   for path <- @pages do
+    # Plugins-off: the onixedit plugin's settings page
+    if String.ends_with?(path, "/onixedit/settings"), do: @tag(:requires_plugins)
+
     test "#{path} has exactly one main landmark", %{conn: conn} do
       {:ok, view, _html} = live(conn, unquote(path))
       assert count(render(view), "main") == 1
     end
   end
 
+  # Plugins-off: the plugin list needs a registered plugin to draw a card
+  @tag :requires_plugins
   test "each plugin card titles itself with an h2 above its h3", %{conn: conn} do
     {:ok, view, _html} = live(conn, "/w/default/p/default/d/production/studio/_plugins")
     html = render(view)

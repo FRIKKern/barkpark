@@ -189,7 +189,8 @@ defmodule BarkparkWeb.Studio.TopObjectListDirtyTest do
     end
 
     # B moved b from meta.items to meta.more, A typed in c: a move between
-    # lists is not merged. A's form keeps A's lists, with the clash.
+    # lists is not merged. A's form keeps A's lists whole, with the clash:
+    # `more` A did not change is not taken alone, or b is in both.
     @tag shape: shape
     test "T-move #{shape} #{surface}: B moved b between the object's lists: kept, with the clash",
          c do
@@ -203,8 +204,29 @@ defmodule BarkparkWeb.Studio.TopObjectListDirtyTest do
       assert eventually(fn -> render(a) && assigns(a)[:doc_conflict] == true end),
              "no clash: #{inspect(form(a))}"
 
-      {"tm", items, _more} = form(a)
+      {"tm", items, more} = form(a)
       assert items == [{"a", "la"}, {"b", "lb"}, {"c", "lc A"}]
+      # b is in one list, never in both (task-e0acb28ac4dcad3e).
+      assert more == []
+      assert "meta" in assigns(a).editor_clash_fields
+    end
+
+    @tag shape: shape
+    test "T-move #{shape} #{surface}: existing duplicate x in A still blocks newly moved b",
+         c do
+      store(c, meta([item("x"), item("b"), item("c")], [item("x")]))
+      a = tab(c, @surface)
+      _ = seen(a)
+      dirty(a, meta([item("x"), item("b"), item("c", "lc A")], [item("x")]))
+
+      store(c, meta([item("x"), item("c")], [item("x"), item("b")]))
+
+      assert eventually(fn -> render(a) && assigns(a)[:doc_conflict] == true end),
+             "no clash: #{inspect(form(a))}"
+
+      {"tm", items, more} = form(a)
+      assert items == [{"x", "lx"}, {"b", "lb"}, {"c", "lc A"}]
+      assert more == [{"x", "lx"}]
       assert "meta" in assigns(a).editor_clash_fields
     end
   end

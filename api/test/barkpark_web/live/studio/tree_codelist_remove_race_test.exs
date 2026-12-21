@@ -36,6 +36,7 @@ defmodule BarkparkWeb.Studio.TreeCodelistRemoveRaceTest do
   alias BarkparkWeb.Studio.TreeCodelistRemoveRaceTest.Halt
 
   @dataset "production"
+  @notice "Remove made no changes. Check the current code and try again."
 
   setup %{conn: conn} do
     n = System.unique_integer([:positive])
@@ -162,8 +163,21 @@ defmodule BarkparkWeb.Studio.TreeCodelistRemoveRaceTest do
 
     test "#{surface}: A's Remove that has not seen B's new code leaves B's code", c do
       id = doc!(c, %{"subject" => "FB2"})
-      race(c, id, @surface, "doc[subject]", b_pick(c, id, "doc[subject]", "FB1"))
+      a = race(c, id, @surface, "doc[subject]", b_pick(c, id, "doc[subject]", "FB1"))
       assert stored(c, id)["subject"] == "FB1"
+      assert has_element?(a, ".flash-info, #dk-flash [data-kind=info]", @notice)
+    end
+
+    test "#{surface}: Remove on an already empty field reports that nothing changed", c do
+      id = doc!(c, %{})
+      [ca, _] = c.conns
+      a = open(ca, c, @surface, id)
+      {before, _, _} = Content.fetch_doc_with_draft(c.type, id, @dataset)
+      send(a.pid, pick_msg(c, id, "doc[subject]", ""))
+      render(a)
+
+      assert {^before, _, _} = Content.fetch_doc_with_draft(c.type, id, @dataset)
+      assert has_element?(a, ".flash-info, #dk-flash [data-kind=info]", @notice)
     end
 
     test "#{surface}: the same over a stored value that is no code", c do
@@ -188,7 +202,7 @@ defmodule BarkparkWeb.Studio.TreeCodelistRemoveRaceTest do
 
       on_exit(fn ->
         Barkpark.PluginEnv.restore(prior)
-        :persistent_term.put(Halt, false)
+        :persistent_term.erase(Halt)
       end)
 
       id = doc!(c, %{"subject" => "FB2"})
@@ -199,7 +213,7 @@ defmodule BarkparkWeb.Studio.TreeCodelistRemoveRaceTest do
       send(a.pid, pick_msg(c, id, "doc[subject]", "FB5"))
       render(a)
       assert stored(c, id)["subject"] == "FB2"
-      :persistent_term.put(Halt, false)
+      :persistent_term.erase(Halt)
 
       form = if @surface == :desk, do: "[data-pane-editing] #editor-form", else: "#editor-form"
       remove = form <> ~s( [data-field-name="subject"] [data-test-id="tree-codelist-remove"])
@@ -231,6 +245,76 @@ defmodule BarkparkWeb.Studio.TreeCodelistRemoveRaceTest do
       end)
 
       assert stored(c, id)["meta"] == @left
+    end
+  end
+
+  # task-ddc9b1c2092da1cf: B's broadcast has reached A's process but not
+  # A's browser, which still draws FB2. A's Remove press carries the code
+  # the page drew (`was`), and the store is compared with that: FB1 stays.
+  # A fresh press, from a page that drew FB1, removes it.
+  for {surface, form} <- [desk: "[data-pane-editing] #editor-form", studio: "#editor-form"] do
+    @surface surface
+    @remove form <> ~s( [data-field-name="subject"] [data-test-id="tree-codelist-remove"])
+
+    test "#{surface}: a Remove pressed on a page still drawing FB2 leaves B's FB1", c do
+      id = doc!(c, %{"subject" => "FB2"})
+      [ca, cb] = c.conns
+      a = open(ca, c, @surface, id)
+      b = open(cb, c, @surface, id)
+
+      send(b.pid, pick_msg(c, id, "doc[subject]", "FB1"))
+      render(b)
+      assert stored(c, id)["subject"] == "FB1"
+      # A's process takes B's broadcast; A's browser has not drawn it.
+      render(a)
+
+      render_click(element(a, @remove), Map.put(mark(c, id), "was", "FB2"))
+      render(a)
+      assert stored(c, id)["subject"] == "FB1"
+      assert has_element?(a, ".flash-info, #dk-flash [data-kind=info]", @notice)
+      refute has_element?(b, ".flash-info, #dk-flash [data-kind=info]", @notice)
+    end
+
+    test "#{surface}: a Remove pressed on a page drawing FB1 removes it", c do
+      id = doc!(c, %{"subject" => "FB2"})
+      [ca, cb] = c.conns
+      a = open(ca, c, @surface, id)
+      b = open(cb, c, @surface, id)
+
+      send(b.pid, pick_msg(c, id, "doc[subject]", "FB1"))
+      render(b)
+      # The Remove A's page draws now carries FB1.
+      assert render(element(a, @remove)) =~ ~s(&quot;was&quot;:&quot;FB1&quot;)
+
+      EditorPost.press_on(a, element(a, @remove))
+      render(a)
+      assert stored(c, id)["subject"] in [nil, ""]
+      refute has_element?(a, ".flash-info, #dk-flash [data-kind=info]", @notice)
+    end
+
+    test "#{surface}: a Remove pressed on a page still drawing a kept 7 leaves B's FB1", c do
+      id = doc!(c, %{"subject" => 7})
+      [ca, cb] = c.conns
+      a = open(ca, c, @surface, id)
+      b = open(cb, c, @surface, id)
+
+      send(b.pid, pick_msg(c, id, "doc[subject]", "FB1"))
+      render(b)
+      render(a)
+
+      render_click(element(a, @remove), Map.put(mark(c, id), "was", nil))
+      render(a)
+      assert stored(c, id)["subject"] == "FB1"
+    end
+
+    test "#{surface}: a Remove pressed over a stored value that is no code removes it", c do
+      id = doc!(c, %{"subject" => 7})
+      [ca, _] = c.conns
+      a = open(ca, c, @surface, id)
+
+      EditorPost.press_on(a, element(a, @remove))
+      render(a)
+      assert stored(c, id)["subject"] in [nil, ""]
     end
   end
 

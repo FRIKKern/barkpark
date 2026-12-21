@@ -103,7 +103,12 @@ defmodule BarkparkWeb.QueryOrderCollationTest do
     end
 
     test "the drafts perspective sorts a merged draft twin by its draft title", %{conn: conn} do
-      Auth.create_token("barkpark-dev-token", "dev", "test", ["read", "write", "admin"])
+      # A token of this test's own. The setup above already wrote documents and
+      # holds their advisory lock; minting the shared "barkpark-dev-token" now
+      # would wait on an async file that minted it first and then waits on that
+      # lock: a deadlock (40P01, Elixir run 48701092975).
+      token = "query-order-collation-#{System.unique_integer([:positive])}"
+      {:ok, _} = Auth.create_token(token, "dev", "test", ["read", "write", "admin"])
       # "Zebra" (b2) gets an unpublished draft retitled "Ålesund": the merged
       # row must sort by the draft's title, among the Å titles.
       {:ok, _} = Content.create_document("book", %{"_id" => "b2", "title" => "Ålesund"}, @ds)
@@ -113,7 +118,7 @@ defmodule BarkparkWeb.QueryOrderCollationTest do
         |> List.insert_at(length(@nb_order) - 2, "Ålesund")
 
       assert conn
-             |> put_req_header("authorization", "Bearer barkpark-dev-token")
+             |> put_req_header("authorization", "Bearer " <> token)
              |> titles("perspective=drafts&order=title:asc&collation=nb") == expected
     end
 

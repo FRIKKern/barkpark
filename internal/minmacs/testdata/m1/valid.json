@@ -1,0 +1,70 @@
+{
+  "v": "system.pulse.v1",
+  "host": "air",
+  "epoch": 2,
+  "run": "run_1",
+  "seq": 8,
+  "ts": 1000,
+  "staleAfterSec": 15,
+  "phase": "pressure",
+  "cpuPct": 18,
+  "indexDrops": 0,
+  "mem": {
+    "pressure": "normal",
+    "usedMiB": 1000,
+    "totalMiB": 8192
+  },
+  "disk": {
+    "vol": "home",
+    "freeMiB": 18432,
+    "totalMiB": 975872,
+    "reclaimMiB": null,
+    "reclaimAgeSec": null,
+    "reclaimDirty": true,
+    "change": {
+      "age": 2,
+      "span": 86400,
+      "lossMiB": 9,
+      "by": [
+        [
+          "cache",
+          12
+        ]
+      ],
+      "restMiB": -3
+    },
+    "retention": [
+      [
+        "codex",
+        -1,
+        "ok"
+      ]
+    ]
+  },
+  "work": {
+    "age": 0,
+    "builds": {
+      "swift": 1
+    },
+    "agents": {},
+    "unknown": 0
+  },
+  "tcp": {
+    "age": 1,
+    "listen": [
+      [
+        443,
+        "https"
+      ]
+    ],
+    "more": 0
+  },
+  "t3": [
+    "ok",
+    1
+  ],
+  "relay": [
+    "unknown",
+    null
+  ]
+}

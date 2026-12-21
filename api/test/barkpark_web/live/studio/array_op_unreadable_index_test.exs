@@ -121,7 +121,7 @@ defmodule BarkparkWeb.Studio.ArrayOpUnreadableIndexTest do
       )
 
     view = tab(c)
-    render_hook(view, "pt-block-open", %{"field" => "body", "key" => "k1"})
+    BarkparkWeb.EditorPost.push(view, "pt-block-open", %{"field" => "body", "key" => "k1"})
     assert has_element?(view, "#bp-object-dialog-form-k1")
     view
   end
@@ -129,7 +129,7 @@ defmodule BarkparkWeb.Studio.ArrayOpUnreadableIndexTest do
   defp dialog_op(view, extra) do
     params = Map.merge(%{"action" => "remove_row", "path" => "doc[__object][items]"}, extra)
 
-    render_click(view, "object-dialog-array-op", params)
+    BarkparkWeb.EditorPost.press(view, "object-dialog-array-op", params)
     keys(:sys.get_state(view.pid).socket.assigns.object_dialog.value["items"])
   end
 

@@ -34,10 +34,11 @@ defmodule Barkpark.Tenancy do
   @spec list_organizations() :: [Organization.t()]
   def list_organizations, do: Repo.all(from o in Organization, order_by: [asc: o.name])
 
-  @doc "Fetch an Organization by slug, or nil."
+  @doc "Fetch an Organization by slug, or nil. A slug that is not text (`SlugText`) is nil, unread."
   @spec get_organization_by_slug(String.t()) :: Organization.t() | nil
-  def get_organization_by_slug(slug) when is_binary(slug),
-    do: Repo.get_by(Organization, slug: slug)
+  def get_organization_by_slug(slug) when is_binary(slug) do
+    if SlugText.text?(slug), do: Repo.get_by(Organization, slug: slug)
+  end
 
   @doc "The seeded default Organization (the migration backfills it), or nil."
   @spec get_default_organization() :: Organization.t() | nil
@@ -64,16 +65,8 @@ defmodule Barkpark.Tenancy do
   @doc "Attach a Workspace to an Organization (or detach with `nil`)."
   @spec assign_workspace_to_organization(Workspace.t(), binary() | nil) ::
           {:ok, Workspace.t()} | {:error, Ecto.Changeset.t()}
-  def assign_workspace_to_organization(%Workspace{} = workspace, organization_id) do
-    workspace
-    |> Workspace.changeset(%{
-      slug: workspace.slug,
-      name: workspace.name,
-      organization_id: organization_id
-    })
-    |> Repo.update()
-    |> bust_default_scope()
-  end
+  def assign_workspace_to_organization(%Workspace{} = workspace, organization_id),
+    do: update_workspace_row(workspace, %{organization_id: organization_id})
 
   @doc """
   Set (or clear) an organization's org-wide MFA requirement
@@ -503,11 +496,11 @@ defmodule Barkpark.Tenancy do
               existing
 
             nil ->
-              {:ok, minted} =
-                create_workspace(%{slug: @default_slug, name: "Default Workspace"})
-
+              {:ok, minted} = create_workspace(%{slug: @default_slug, name: "Default Workspace"})
               minted
           end
+
+        :ok = Barkpark.Audit.lock_chain!(ws.id)
 
         {1, _} =
           Repo.update_all(
@@ -628,6 +621,19 @@ defmodule Barkpark.Tenancy do
     # Every workspace write funnels here; a Studio socket memoizing this
     # workspace's plugin enablement forgets it (task-c8a87043cb286a2f).
     Barkpark.Plugins.Enablement.workspace_changed(result)
+  end
+
+  # Every changeset update of a workspace row (settings, organization). The
+  # audit chain BEFORE the row (`Barkpark.Audit.lock_chain!/1`): one that wrote
+  # this row and emitted later, against one that had emitted and then wrote it,
+  # was a 40P01 — and under the test sandbox every test is that one transaction.
+  defp update_workspace_row(%Workspace{} = workspace, changes) do
+    :ok = Barkpark.Audit.lock_chain!(workspace.id)
+
+    workspace
+    |> Workspace.changeset(Map.merge(%{slug: workspace.slug, name: workspace.name}, changes))
+    |> Repo.update()
+    |> bust_default_scope()
   end
 
   defp scope_default_project_id do
@@ -757,16 +763,9 @@ defmodule Barkpark.Tenancy do
   def set_workspace_theme(_workspace_or_id, _theme), do: {:error, :unknown_theme}
 
   defp do_set_workspace_theme(%Workspace{} = workspace, theme) do
-    settings = Map.put(workspace.settings || %{}, "theme", theme)
-
-    workspace
-    |> Workspace.changeset(%{
-      slug: workspace.slug,
-      name: workspace.name,
-      settings: settings
+    update_workspace_row(workspace, %{
+      settings: Map.put(workspace.settings || %{}, "theme", theme)
     })
-    |> Repo.update()
-    |> bust_default_scope()
   end
 
   defp do_set_workspace_theme(id, theme) when is_binary(id) do
@@ -835,12 +834,9 @@ defmodule Barkpark.Tenancy do
   def set_workspace_locale(_workspace_or_id, _locale), do: {:error, :unknown_locale}
 
   defp do_set_workspace_locale(%Workspace{} = workspace, locale) do
-    settings = Map.put(workspace.settings || %{}, "locale", locale)
-
-    workspace
-    |> Workspace.changeset(%{slug: workspace.slug, name: workspace.name, settings: settings})
-    |> Repo.update()
-    |> bust_default_scope()
+    update_workspace_row(workspace, %{
+      settings: Map.put(workspace.settings || %{}, "locale", locale)
+    })
   end
 
   defp do_set_workspace_locale(id, locale) when is_binary(id) do
@@ -854,17 +850,17 @@ defmodule Barkpark.Tenancy do
 
   # ── Workspace time zone (task-ecaaa898e346dc73) ────────────────────────────
   #
-  # The IANA zone a workspace's editors read dates in (`"Europe/Oslo"`), under
-  # `settings["time_zone"]`. A list preview's `|date` shows a date-time as the
-  # day it is in this zone, as Sanity does for an editor in that zone. Unset,
-  # each browser uses its own zone. The server checks the name's shape only;
-  # `"$today"` reads the zone with the `tz` database (`Content.Today`).
-
+  # Workspace IANA time zone under `settings["time_zone"]` (must match IANA shape
+  # and exist in `Tz.TimeZoneDatabase`, #27947).
   @time_zone_shape ~r/\A(?:UTC|[A-Z][A-Za-z_-]*(?:\/[A-Za-z0-9_+-]+){1,2})\z/
 
-  @doc "True for a string shaped like an IANA zone name (`UTC`, `Europe/Oslo`)."
+  @doc "True for an IANA zone name known to `Tz.TimeZoneDatabase` (`UTC`, `Europe/Oslo`)."
   @spec time_zone_name?(term()) :: boolean()
-  def time_zone_name?(zone) when is_binary(zone), do: Regex.match?(@time_zone_shape, zone)
+  def time_zone_name?(zone) when is_binary(zone) do
+    Regex.match?(@time_zone_shape, zone) and
+      match?({:ok, _}, DateTime.now(zone, Tz.TimeZoneDatabase))
+  end
+
   def time_zone_name?(_), do: false
 
   @doc "A workspace's time zone from its `settings` bag, or nil when none is set."
@@ -875,10 +871,7 @@ defmodule Barkpark.Tenancy do
 
   def workspace_time_zone(_), do: nil
 
-  @doc """
-  Persist a workspace's time zone into its `settings` bag; nil clears it.
-  Rejects a name not shaped like an IANA zone with `{:error, :invalid_time_zone}`.
-  """
+  @doc "Persist a workspace's time zone (`nil` clears; unknown IANA zone returns `:invalid_time_zone`)."
   @spec set_workspace_time_zone(Workspace.t() | binary(), String.t() | nil) ::
           {:ok, Workspace.t()}
           | {:error, :invalid_time_zone | :not_found | Ecto.Changeset.t()}
@@ -896,10 +889,7 @@ defmodule Barkpark.Tenancy do
         do: Map.put(workspace.settings || %{}, "time_zone", zone),
         else: Map.delete(workspace.settings || %{}, "time_zone")
 
-    workspace
-    |> Workspace.changeset(%{slug: workspace.slug, name: workspace.name, settings: settings})
-    |> Repo.update()
-    |> bust_default_scope()
+    update_workspace_row(workspace, %{settings: settings})
   end
 
   defp do_set_workspace_time_zone(id, zone) when is_binary(id) do
@@ -959,16 +949,9 @@ defmodule Barkpark.Tenancy do
   def set_workspace_plugin_settings(_workspace_or_id, _plugins), do: {:error, :invalid_plugins}
 
   defp do_set_workspace_plugin_settings(%Workspace{} = workspace, plugins) do
-    settings = Map.put(workspace.settings || %{}, "plugins", plugins)
-
-    workspace
-    |> Workspace.changeset(%{
-      slug: workspace.slug,
-      name: workspace.name,
-      settings: settings
+    update_workspace_row(workspace, %{
+      settings: Map.put(workspace.settings || %{}, "plugins", plugins)
     })
-    |> Repo.update()
-    |> bust_default_scope()
   end
 
   defp do_set_workspace_plugin_settings(id, plugins) when is_binary(id) do
@@ -1030,16 +1013,7 @@ defmodule Barkpark.Tenancy do
   def set_workspace_chat_settings(_workspace_or_id, _chat), do: {:error, :invalid_chat_settings}
 
   defp do_set_workspace_chat_settings(%Workspace{} = workspace, chat) do
-    settings = Map.put(workspace.settings || %{}, "chat", chat)
-
-    workspace
-    |> Workspace.changeset(%{
-      slug: workspace.slug,
-      name: workspace.name,
-      settings: settings
-    })
-    |> Repo.update()
-    |> bust_default_scope()
+    update_workspace_row(workspace, %{settings: Map.put(workspace.settings || %{}, "chat", chat)})
   end
 
   defp do_set_workspace_chat_settings(id, chat) when is_binary(id) do
@@ -1270,13 +1244,7 @@ defmodule Barkpark.Tenancy do
       )
 
     workspace
-    |> Workspace.changeset(%{
-      slug: workspace.slug,
-      name: workspace.name,
-      settings: settings
-    })
-    |> Repo.update()
-    |> bust_default_scope()
+    |> update_workspace_row(%{settings: settings})
     |> audit_pull_provenance(workspace, dataset_slug, provenance)
   end
 
@@ -2190,6 +2158,8 @@ defmodule Barkpark.Tenancy do
 
   def archive_workspace(%Workspace{id: id}) do
     now = DateTime.utc_now()
+    # The audit chain before the row, as `update_workspace_row/2` takes it.
+    :ok = Barkpark.Audit.lock_chain!(id)
 
     {_count, _} =
       Repo.update_all(
@@ -2230,6 +2200,8 @@ defmodule Barkpark.Tenancy do
   """
   @spec restore_workspace(Workspace.t()) :: {:ok, Workspace.t()} | {:error, :not_found}
   def restore_workspace(%Workspace{id: id}) do
+    :ok = Barkpark.Audit.lock_chain!(id)
+
     {_count, _} =
       Repo.update_all(
         from(w in Workspace, where: w.id == ^id and not is_nil(w.archived_at)),

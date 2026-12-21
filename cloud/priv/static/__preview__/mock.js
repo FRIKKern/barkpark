@@ -8,7 +8,7 @@
 // The scenario is chosen by the URL:  ?scen=<name>  (default: empty)
 // The theme is pre-seeded by:          ?theme=dark|light  (writes localStorage
 //   before app.js's initTheme reads it — mirrors index.html's pre-paint key).
-// The accent identity is pre-seeded by: ?accent=evergreen|ember|fjord|charple|iris
+// The accent identity is pre-seeded by: ?accent=evergreen|ember|fjord|charple|iris|neutral
 //   (writes localStorage `bp_theme` + sets data-bp-theme before first paint —
 //   mirrors index.html's identity pre-paint; theme MODE and accent IDENTITY are
 //   two orthogonal switches). Unlocks non-evergreen headless accent shots (GR30).
@@ -26,7 +26,7 @@
   // Accent IDENTITY key — mirrors app.js's `var BP_THEME = "bp_theme"` and
   // index.html's identity pre-paint. Orthogonal to THEME_KEY (light/dark mode).
   var BP_THEME_KEY = "bp_theme";
-  var BP_THEMES = ["evergreen", "ember", "fjord", "charple", "iris"];
+  var BP_THEMES = ["evergreen", "ember", "fjord", "charple", "iris", "neutral"];
   var SCENARIOS_URL = "/__preview__/scenarios.mjs";
 
   var params = new URLSearchParams(window.location.search || "");

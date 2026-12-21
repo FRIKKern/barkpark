@@ -8,6 +8,7 @@ defmodule Barkpark.Content.BoundBodyQuery do
   import Ecto.Query
 
   alias Barkpark.Content.{CallerContext, Envelope, Schema}
+  alias Barkpark.Content.Papers.ReaderTitle
   alias Barkpark.Groq.DocumentSource.BatchProbe
   alias Barkpark.PortableDoc.FieldVocabulary
 
@@ -48,8 +49,35 @@ defmodule Barkpark.Content.BoundBodyQuery do
       query
     else
       {keys, readable} = policy(type, dataset, opts, caller)
-      if Enum.any?(fields, &path?(&1, keys)), do: where(query, ^readable), else: query
+      query = if Enum.any?(fields, &path?(&1, keys)), do: where(query, ^readable), else: query
+
+      if Enum.any?(fields, &path?(&1, ["preview"])),
+        do: where(query, ^dynamic([d], not (^preview_hidden(type, dataset, opts)))),
+        else: query
     end
+  end
+
+  # `preview.title` and `preview.image.alt` can copy a Paper's stored title,
+  # a stale one too, even after the column is corrected. A Paper matches or
+  # sorts on its preview only when the reader sees its title and both copies
+  # equal that title. An image's own alt text is withheld here as well.
+  defp preview_hidden(type, dataset, opts) do
+    hidden = ReaderTitle.hidden(ReaderTitle.policy(type, dataset, opts))
+
+    dynamic(
+      [d],
+      ^hidden or
+        (d.type == "paper" and
+           fragment(
+             "coalesce(?->'preview'->>'title', ?) IS DISTINCT FROM ? OR coalesce(?->'preview'->'image'->>'alt', ?) IS DISTINCT FROM ?",
+             d.content,
+             d.title,
+             d.title,
+             d.content,
+             d.title,
+             d.title
+           ))
+    )
   end
 
   @doc "Body keys that are out of scope are absent from the sort and aggregate input."
@@ -61,19 +89,36 @@ defmodule Barkpark.Content.BoundBodyQuery do
     else
       {keys, readable} = policy(type, dataset, opts, caller)
 
-      if Enum.any?(fields, &path?(&1, keys)) do
+      content =
+        if Enum.any?(fields, &path?(&1, keys)) do
+          dynamic(
+            [d],
+            fragment(
+              "CASE WHEN ? THEN ? ELSE ? - ? END",
+              ^readable,
+              d.content,
+              d.content,
+              type(^keys, {:array, :string})
+            )
+          )
+        else
+          dynamic([d], d.content)
+        end
+
+      if Enum.any?(fields, &path?(&1, ["preview"])) do
+        hidden = preview_hidden(type, dataset, opts)
+
         dynamic(
           [d],
           fragment(
-            "CASE WHEN ? THEN ? ELSE ? - ? END",
-            ^readable,
-            d.content,
-            d.content,
-            type(^keys, {:array, :string})
+            "CASE WHEN ? THEN ?::jsonb - 'preview'::text ELSE ? END",
+            ^hidden,
+            ^content,
+            ^content
           )
         )
       else
-        dynamic([d], d.content)
+        content
       end
     end
   end

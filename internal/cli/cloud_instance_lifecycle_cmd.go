@@ -374,9 +374,9 @@ const azureUnrecoverableWarning = "WARNING: azure decommission is UNRECOVERABLE 
 // swappable azureProviderBuilder, DNS through the instDNSClient hcloud seam, and
 // the registry through cpFleet — every one already fixture-driven.
 func runAzureInstanceDecommission(out *writer, g globals, args []string) int {
-	const usage = "bp cloud instance decommission <fqdn|vm> --provider azure [--name <vm>] [--zone <z>] [--fqdn <f>] [--direct] [--yes] [--dns-token <t>] [--control-url <u>] [--worker-token <t>] [azure creds]"
+	const usage = "bp cloud instance decommission <fqdn|vm> --provider azure [--name <vm>] [--zone <z>] [--fqdn <f>] [--direct] [--yes] [--dry-run] [--dns-token <t>] [--control-url <u>] [--worker-token <t>] [azure creds]"
 	valueFlags := append([]string{"name", "zone", "fqdn", "dns-token", "control-url", "worker-token"}, azureCredFlags...)
-	a, err := parseHzArgs(args, valueFlags, []string{"direct", "yes"}, usage)
+	a, err := parseHzArgs(args, valueFlags, []string{"direct", "yes", "dry-run"}, usage)
 	if err != nil {
 		return useError(out, "usage", err.Error(), exitUsage)
 	}
@@ -411,7 +411,34 @@ func runAzureInstanceDecommission(out *writer, g globals, args []string) int {
 	// banner rides errf (always visible, TTY or not) AND the confirm-prompt kind,
 	// and is echoed into the structured report so a scripted caller sees it too.
 	out.errf("%s", azureUnrecoverableWarning)
-	if cerr := hzConfirmDestroy(hzStdin, out, "instance (no archive — unrecoverable)", fqdn, a.bools["yes"]); cerr != nil {
+	if a.bools["dry-run"] {
+		p, code, ok := azureEscapeProviderFromFlags(out, a)
+		if !ok {
+			return code
+		}
+		dns, ok := instDNSClient(out, g, a)
+		if !ok {
+			return exitAuth
+		}
+		ctx := cloudInstanceCtx()
+		plan := decommPlan{fqdn: fqdn, zone: fzone, label: label, warning: azureUnrecoverableWarning, server: "none found"}
+		servers, lerr := p.List(ctx)
+		if lerr != nil {
+			return useError(out, "failed", "azure decommission "+fqdn+": list compute: "+lerr.Error(), exitGeneric)
+		}
+		for _, s := range servers {
+			if s.Name == vmName || s.Labels[cloud.FQDNLabelKey] == fqdn {
+				plan.server = "azure VM " + s.Name + " (+ NIC, public IP, disk)"
+			}
+		}
+		if pre, perr := instLookupA(ctx, dns, fzone, label); perr == nil && len(pre) > 0 {
+			plan.ip = strings.TrimSpace(pre[0])
+			plan.exclusive = true
+		}
+		return runDecommPlan(out, ctx, dns, instCP(a), a.bools["direct"], plan)
+	}
+	// Non-TTY without --yes refuses (#27669): this teardown keeps no archive.
+	if cerr := hzConfirmTeardown(hzStdin, out, "instance (no archive — unrecoverable)", fqdn, a.bools["yes"]); cerr != nil {
 		return hzConfirmAbort(out, cerr)
 	}
 

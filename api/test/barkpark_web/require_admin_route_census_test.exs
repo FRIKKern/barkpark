@@ -203,7 +203,8 @@ defmodule BarkparkWeb.RequireAdminRouteCensusTest do
   @gated_pipelines [
     "pipe_through([:api, :require_admin])",
     "pipe_through(:flat_admin_api)",
-    "pipe_through([:api, :require_admin, :require_platform_operator])"
+    "pipe_through([:api, :require_admin, :require_platform_operator])",
+    "pipe_through([:api, :instance_health, :require_admin, :require_platform_operator])"
   ]
 
   # The THIRD pipeline (task-c7e2b87f1bbca815): `:require_admin` + the
@@ -212,6 +213,13 @@ defmodule BarkparkWeb.RequireAdminRouteCensusTest do
   # belongs in this census; what changed is that on a CONFIGURED instance the
   # admin bit is no longer SUFFICIENT there.
   @operator_pipeline "pipe_through([:api, :require_admin, :require_platform_operator])"
+  # The same tier with the on-box agent's health token admitted first
+  # (gh-36474, GET /v1/instance/site-deploy only). Admin still gates every other
+  # bearer there, so the route stays an operator-gated census row.
+  @operator_pipelines [
+    @operator_pipeline,
+    "pipe_through([:api, :instance_health, :require_admin, :require_platform_operator])"
+  ]
   @operator_guard "BarkparkWeb.Plugs.RequirePlatformOperator"
 
   # Where plugin-contributed `auth: :api` routes are mounted (router.ex,
@@ -479,6 +487,11 @@ defmodule BarkparkWeb.RequireAdminRouteCensusTest do
          "slug, a non-member and a member below the floor all fold into the same 404 " <>
          "`workspace not found`, never the 403 export/delete answer under the " <>
          "path-addressed law — raising the floor must not lower the existence-hiding."},
+    {:get, "/api/workspaces/:workspace_slug/media/blob/*path"} =>
+      {:tenant_bound, "TenancyAuth.workspace_admin?",
+       "get_blob/2 (#36382), the export half of the same sidecar: the same gate as " <>
+         "put_blob/2 (slug THEN Tenancy.Auth.workspace_admin?/2, every refusal one 404), " <>
+         "and only keys under a dataset of THAT workspace (Media.DatasetKeyedBlob.read/2)."},
 
     # ── /api workspace lifecycle ──
     {:delete, "/api/workspaces/:workspace_slug"} =>
@@ -841,7 +854,7 @@ defmodule BarkparkWeb.RequireAdminRouteCensusTest do
     end
 
     test "TRIPWIRE: every :instance_global route really sits behind the operator plug" do
-      operator_gated = MapSet.new(enumerate_gated_routes([@operator_pipeline]))
+      operator_gated = MapSet.new(enumerate_gated_routes(@operator_pipelines))
 
       # NON-VACUITY: an empty parse would make the membership check below
       # trivially true for an empty census — and the census is not empty.

@@ -556,6 +556,8 @@ defmodule BarkparkWeb.Studio.DeskDialogBacklinksTest do
        c do
     view = open(c, c.solo)
 
+    BarkparkWeb.EditorPost.press(view, "delete-doc")
+
     BarkparkWeb.EditorPost.press(view, "confirm-delete", %{
       "disconnect" => "TRUE",
       "id" => c.ada,

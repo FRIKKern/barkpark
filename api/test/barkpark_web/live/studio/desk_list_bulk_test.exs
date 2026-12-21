@@ -217,7 +217,12 @@ defmodule BarkparkWeb.Studio.DeskListBulkTest do
     view |> element(@list) |> render_hook("rows-window", %{"first" => index, "last" => index})
   end
 
-  defp publish(view), do: view |> element(@bar <> " button", "Publish selected") |> render_click()
+  defp publish(view) do
+    view |> element(@bar <> " button", "Publish selected") |> render_click()
+
+    if has_element?(view, "#approve-publication"),
+      do: BarkparkWeb.PublishReviewTestHelpers.confirm(view)
+  end
 
   defp flash_error(view), do: :sys.get_state(view.pid).socket.assigns.flash["error"]
 

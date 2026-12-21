@@ -13,10 +13,15 @@ defmodule BarkparkWeb.Studio.PaneBuilder do
   """
 
   use Gettext, backend: BarkparkWeb.Gettext
+
+  import BarkparkWeb.Studio.PaneBuilder.RowPreview,
+    only: [schema_list_preview: 1, preview_value: 2, row_meta: 2, target_keys: 1]
+
   alias Barkpark.{Content, Structure}
   alias Barkpark.Content.Graph
   alias Barkpark.Content.PreviewText
   alias BarkparkWeb.Studio.{GraphPane, ImageRefUrl, StructureCopy}
+  alias BarkparkWeb.Studio.PaneBuilder.DocChild
   alias BarkparkWeb.Studio.StudioLive.{Paths, ViewerClamp}
 
   @doc """
@@ -431,7 +436,14 @@ defmodule BarkparkWeb.Studio.PaneBuilder do
         {panes, nil}
 
       %{type: :list} = node ->
-        node = node |> Structure.expand(dataset, scope(opts)) |> StructureCopy.localize()
+        # A deferred node reads documents: projected for the Desk viewer.
+        node =
+          node
+          |> Structure.expand(
+            dataset,
+            ViewerClamp.projection_scope(scope(opts), dataset, opts[:desk_viewer])
+          )
+          |> StructureCopy.localize()
 
         list_pane = %{
           # A declared `paneTitle` names the opened pane (task-a3e829ace0b184ea).
@@ -453,7 +465,7 @@ defmodule BarkparkWeb.Studio.PaneBuilder do
       # bypasses `Structure.parse_filter/1`.
       %{type: :plugin_document_list, type_name: type_name} = node ->
         schema =
-          case Content.resolve_schema(type_name, dataset, scope(opts)) do
+          case ViewerClamp.list_schema(type_name, dataset, scope(opts), opts[:desk_viewer]) do
             {:ok, s} -> s
             _ -> nil
           end
@@ -505,7 +517,7 @@ defmodule BarkparkWeb.Studio.PaneBuilder do
 
       %{type: :document_type_list, type_name: type_name} = node ->
         schema =
-          case Content.resolve_schema(type_name, dataset, scope(opts)) do
+          case ViewerClamp.list_schema(type_name, dataset, scope(opts), opts[:desk_viewer]) do
             {:ok, s} -> s
             _ -> nil
           end
@@ -582,6 +594,11 @@ defmodule BarkparkWeb.Studio.PaneBuilder do
         # Gyldendal parity E3.3 — a tree root: the next segment names a row
         # to DRILL, not a document to open (see `walk_tree/8`).
         case Map.get(node, :tree) do
+          # task-1d6a6fb3ddcfdebc — a declared `child`: the opened row lists
+          # documents filtered on its own values (`PaneBuilder.DocChild`).
+          nil when is_map(node.doc_child) and rest != [] ->
+            DocChild.walk(rest, panes ++ [doc_pane], type_name, schema, node, dataset, opts)
+
           %{"parent" => parent} when is_binary(parent) and rest != [] ->
             walk_tree(
               rest,
@@ -698,8 +715,13 @@ defmodule BarkparkWeb.Studio.PaneBuilder do
             )
         }
 
+        # The level heading names the parent, just like its first row. Read
+        # both from the same projected document, including a derived title.
+        items = doc_items([doc | children], schema, dataset, opts)
+        title = if opts[:desk_viewer], do: List.first(items)[:header_title], else: doc.title
+
         pane = %{
-          title: doc.title || (schema && schema.title) || type_name,
+          title: title || (schema && schema.title) || type_name,
           icon: node.icon || (schema && schema.icon),
           type_name: type_name,
           role: :list,
@@ -708,8 +730,7 @@ defmodule BarkparkWeb.Studio.PaneBuilder do
           active_desk: nil,
           filter_error: filter_error,
           tree_level: level,
-          items:
-            doc_items([doc] ++ children, schema, dataset, opts) |> List.insert_at(1, divider),
+          items: List.insert_at(items, 1, divider),
           selected: rest |> Enum.at(0) |> then(&(&1 && Content.published_id(&1)))
         }
 
@@ -768,12 +789,14 @@ defmodule BarkparkWeb.Studio.PaneBuilder do
   # A document opened from a declared list that names `views` carries them, and
   # the editor shows those tabs instead of the schema's `desk.views`
   # (task-ea2e544fec8ee6db). A list that names none leaves the editor as is.
-  defp with_node_views(%{} = editor, %{views: views}) when is_list(views),
+  @doc false
+  def with_node_views(%{} = editor, %{views: views}) when is_list(views),
     do: Map.put(editor, :views, views)
 
-  defp with_node_views(editor, _node), do: editor
+  def with_node_views(editor, _node), do: editor
 
-  defp build_editor(type_name, schema, rest, dataset, opts, active_group) do
+  @doc false
+  def build_editor(type_name, schema, rest, dataset, opts, active_group) do
     scope_kw = scope(opts)
 
     cond do
@@ -904,14 +927,16 @@ defmodule BarkparkWeb.Studio.PaneBuilder do
   # pane shows: a `groupBy` node's children (task-cca3c6d48e57097e).
   defp desk_opts(opts), do: [defer_group_by: true] ++ scope(opts)
 
-  defp scope(opts) do
+  @doc false
+  def scope(opts) do
     case Keyword.get(opts, :scope) do
       kw when is_list(kw) -> kw
       _ -> []
     end
   end
 
-  defp list_scope(opts), do: [perspective: opts[:perspective] || :drafts] ++ scope(opts)
+  @doc false
+  def list_scope(opts), do: [perspective: opts[:perspective] || :drafts] ++ scope(opts)
 
   # The `/w/:ws/p/:proj` URL prefix threaded from `rebuild_panes` (or `""` on
   # a flat surface). Feeds `list_items/2`'s plugin-link canonicalisation.
@@ -966,7 +991,8 @@ defmodule BarkparkWeb.Studio.PaneBuilder do
 
   defp row_media(nil, type_icon), do: {nil, type_icon}
 
-  defp doc_items(docs, schema, dataset, opts) do
+  @doc false
+  def doc_items(docs, schema, dataset, opts) do
     docs = ViewerClamp.rows(docs, schema, opts[:desk_viewer])
     preview = schema_list_preview(schema)
     media_spec = Map.get(preview, "media")
@@ -1184,7 +1210,6 @@ defmodule BarkparkWeb.Studio.PaneBuilder do
       "mediaAsset" => pgettext("type word", "media asset"),
       "mediaCollection" => pgettext("type word", "media collection"),
       "quiz" => pgettext("type word", "quiz"),
-      "command" => pgettext("type word", "command"),
       "sheet" => pgettext("type word", "sheet"),
       "task" => pgettext("type word", "task"),
       "listener" => pgettext("type word", "listener"),
@@ -1228,10 +1253,6 @@ defmodule BarkparkWeb.Studio.PaneBuilder do
     end
   end
 
-  # A declared list_preview meta spec WINS; only spec-less docs (block docs —
-  # paper/sheet/form — declare none) read the write-time manifest description.
-  # Identical priority to the Go TUI's `rowMeta` (listpreview_render_test.go
-  # pins it there; pane_builder_test.exs pins it here).
   # `list_preview.subtitle` (task-f3203617ae4cf03e): a path, `ref.field` through
   # references, `|date`, and parts with a fallback — `PreviewText`. The
   # referenced documents of a whole page load in one scoped read per depth.
@@ -1290,13 +1311,10 @@ defmodule BarkparkWeb.Studio.PaneBuilder do
     end
   end
 
-  # Batch preview targets per reference depth. Desk selects the draft first
-  # when its perspective shows drafts.
+  # Batch preview targets per reference depth, in `target_keys/1`'s order.
   defp preview_targets(docs, specs, dataset, opts) do
     rows = Enum.map(docs, &{specs, preview_root(&1)})
-
-    keys =
-      if opts[:prefer_draft_targets], do: &["drafts." <> &1, &1], else: &[&1, "drafts." <> &1]
+    keys = target_keys(opts)
 
     PreviewText.targets(rows, fn ids ->
       read_scope = scope(opts)
@@ -1308,59 +1326,6 @@ defmodule BarkparkWeb.Studio.PaneBuilder do
       end
     end)
   end
-
-  defp row_meta(doc, nil), do: manifest_description(doc)
-  defp row_meta(doc, spec), do: preview_value(doc, spec)
-
-  # The OG description off a doc's write-time preview manifest, or nil when the
-  # doc carries no manifest (task/ticket/classic docs) or an empty description.
-  # The manifest is `content["preview"]`, a string-keyed map (Barkpark.Preview).
-  defp manifest_description(doc) do
-    with %{} = content <- Map.get(doc, :content),
-         %{"description" => desc} when is_binary(desc) <- Map.get(content, "preview"),
-         trimmed when trimmed != "" <- String.trim(desc) do
-      trimmed
-    else
-      _ -> nil
-    end
-  end
-
-  defp schema_list_preview(nil), do: %{}
-
-  defp schema_list_preview(schema) do
-    case Map.get(schema, :list_preview) || Map.get(schema, "list_preview") do
-      m when is_map(m) -> m
-      _ -> %{}
-    end
-  end
-
-  defp preview_value(_doc, nil), do: nil
-
-  defp preview_value(doc, field) when is_binary(field),
-    do: format_preview(content_value(doc, field), "")
-
-  defp preview_value(doc, %{} = spec) do
-    field = Map.get(spec, "field") || Map.get(spec, :field)
-    prefix = Map.get(spec, "prefix") || Map.get(spec, :prefix) || ""
-
-    if is_binary(field), do: format_preview(content_value(doc, field), prefix)
-  end
-
-  defp preview_value(_doc, _spec), do: nil
-
-  # A dotted `badge` / `meta` field walks into objects, the same way
-  # `subtitle` paths do (task-86b6aa7ee423ecaf).
-  defp content_value(doc, field), do: PreviewText.field_value(Map.get(doc, :content), field)
-
-  # Only scalar values render; nil / "" / structured values are skipped
-  # so a misdeclared field degrades to "no badge", never a crash.
-  defp format_preview(nil, _prefix), do: nil
-  defp format_preview("", _prefix), do: nil
-
-  defp format_preview(value, prefix) when is_binary(value) or is_number(value),
-    do: prefix <> to_string(value)
-
-  defp format_preview(_value, _prefix), do: nil
 
   # ── desk_groups helpers ────────────────────────────────────────────────────
   #
@@ -1412,10 +1377,18 @@ defmodule BarkparkWeb.Studio.PaneBuilder do
 
     case filter_refusal(list_opts) do
       nil ->
+        # A viewer's Paper title can depend on a heading in either block tree.
+        {:named_in, keys} = row_content_keys(schema)
+
+        keys =
+          if type_name == "paper" && opts[:desk_viewer],
+            do: keys <> "\ntitle\nblocks\nbody",
+            else: keys
+
         page_opts =
           list_opts
           |> Keyword.merge(limit: limit, offset: offset)
-          |> Keyword.put(:content_keys, row_content_keys(schema))
+          |> Keyword.put(:content_keys, {:named_in, keys})
 
         {docs, has_more} = Content.list_documents_page(type_name, dataset, page_opts)
 
@@ -1464,7 +1437,8 @@ defmodule BarkparkWeb.Studio.PaneBuilder do
 
   defp spec_strings(_other, acc), do: acc
 
-  defp list_documents_preflighted(type_name, dataset, list_opts) do
+  @doc false
+  def list_documents_preflighted(type_name, dataset, list_opts) do
     case filter_refusal(list_opts) do
       nil -> {Content.list_documents(type_name, dataset, list_opts), nil}
       refusal -> {[], refusal}
@@ -1721,13 +1695,13 @@ defmodule BarkparkWeb.Studio.PaneBuilder do
 
     * 720 (with `[44, 260]`, a painted scrim at alpha 0.55 and a dimmed box
       of 378.958px) is MEASURED PRE-LADDER in
-      `scripts/measurements/spd-visible-table-2026-07-20.json` and its
+      `ec2fc40869:scripts/measurements/fixtures/spd-visible-table-2026-07-20.json` and its
       `-verify` twin, at deployed served_sha `65541e2d4`. That build does
       NOT contain this ladder, so those two files are the BEFORE picture and
       never a comparand — `scripts/measurements/README-visible-table-2026-07-20.md`.
     * 980 (with `[44]`, surface border-box 680, content 600, dimmed box 0)
       is MEASURED POST-LADDER in
-      `scripts/measurements/spd-bracketed-deployed-bracket-2026-07-22.json`
+      `ec2fc40869:scripts/measurements/fixtures/spd-bracketed-deployed-bracket-2026-07-22.json`
       and its two raw runs, at deployed served_sha `bdd7dac40`, which HAS
       this ladder as an ancestor. That artefact is the comparand baseline.
 

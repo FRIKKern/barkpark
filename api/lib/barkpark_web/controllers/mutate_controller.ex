@@ -11,6 +11,26 @@ defmodule BarkparkWeb.MutateController do
   import BarkparkWeb.ScopeHelpers, only: [scope_opts: 1]
 
   action_fallback BarkparkWeb.FallbackController
+  plug BarkparkWeb.Plugs.DocumentContract
+
+  def review(conn, %{"dataset" => dataset, "type" => type, "id" => id} = params)
+      when is_binary(id) and is_binary(type) do
+    with {:ok, opts, _} <- resolve_write_scope(conn),
+         {:ok, review} <-
+           Content.PublishApproval.review(
+             id,
+             type,
+             dataset,
+             [review_create: params["create"], source: :api] ++
+               reader_review_gate(conn, type, dataset, opts) ++ opts
+           ) do
+      conn |> put_resp_header("cache-control", "no-store") |> json(review)
+    else
+      {:error, reason} -> respond_with_error(conn, reason)
+    end
+  end
+
+  def review(conn, _params), do: respond_with_error(conn, :malformed)
 
   def mutate(conn, %{"dataset" => dataset, "mutations" => mutations}) when is_list(mutations) do
     with {:ok, dry_run} <- dry_run_flag(conn.params["dryRun"]),
@@ -26,6 +46,7 @@ defmodule BarkparkWeb.MutateController do
         [
           source: :api,
           api_shape_checks: true,
+          contract_version: BarkparkWeb.Plugs.DocumentContract.representation(conn),
           dry_run: dry_run,
           visibility: visibility,
           restore: restore
@@ -119,6 +140,21 @@ defmodule BarkparkWeb.MutateController do
            do: Content.apply_mutations(mutations, dataset, opts)
     else
       Content.apply_mutations(mutations, dataset, opts)
+    end
+  end
+
+  # A READ seat may ask for a review only of a draft it may publish
+  # (task-1226ac306d786211): the same judgment the Studio's publish makes,
+  # passed into the review so it judges the very rows the review signs.
+  defp reader_review_gate(conn, type, dataset, opts) do
+    if conn.assigns[BarkparkWeb.Plugs.RequireWritePermission.reader_assign()] == true do
+      [
+        authorize_review: fn draft, published ->
+          Barkpark.Content.ReaderWrites.check_review(type, draft, published, dataset, opts)
+        end
+      ]
+    else
+      []
     end
   end
 

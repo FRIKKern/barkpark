@@ -1,4 +1,7 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="214" height="36" role="img" aria-label="Deploy with Barkpark">
+<svg xmlns="http://www.w3.org/2000/svg" width="214" height="36" viewBox="0 0 214 36" role="img" aria-label="Deploy with Barkpark">
+  <title>Deploy with Barkpark</title>
+  <desc>A paw beside the Barkpark Cloud deployment link.</desc>
+  <style>@media (prefers-reduced-motion: reduce) { * { animation: none !important } }</style>
   <rect width="214" height="36" rx="8" fill="#0f1115"/>
   <rect x="0.5" y="0.5" width="213" height="35" rx="7.5" fill="none" stroke="#2a2f3a"/>
   <g fill="#6ea8fe">

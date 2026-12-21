@@ -103,7 +103,7 @@ jobs:
     timeout-minutes: 60
     services:
       postgres:
-        image: postgres:15
+        image: public.ecr.aws/docker/library/postgres:15
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
@@ -184,11 +184,15 @@ jobs:
             echo "apt-get update attempt ${i}/3 failed — an index this install does not use may be broken; continuing"
             sleep 5
           done
+          # A VM that booted with no Ubuntu archive source gets one named
+          # (scripts/ci-apt-ubuntu-archive.sh, #36553). It never reds the step.
+          bash scripts/ci-apt-ubuntu-archive.sh libxml2-utils
           installed=0
           for i in 1 2 3; do
             if sudo apt-get install -y libxml2-utils; then installed=1; break; fi
             echo "apt-get install libxml2-utils attempt ${i}/3 failed"
             bash scripts/ci-apt-dns-fallback.sh --force
+            sudo apt-get update || true
             sleep 10
           done
           if [ "$installed" != 1 ]; then
@@ -274,6 +278,174 @@ jobs:
             (runs 35499914600 and 35323296944).
             Exit on the `Install libxml2-utils` step instead means the runner's
             apt index, not this repository, and the step log says which.
+        run: bash scripts/file-ci-failure-issue.sh
+
+  plugin-removal-boot:
+    # Plugin test 4 (decision 0020, point 3). For each plugin in priv/plugins,
+    # boot :barkpark with that one plugin removed from the load order and list
+    # what of it is still there: registry entry, routes, sockets, processes,
+    # cron, queues, tabs. The table goes to this job's step summary. The
+    # matrix (@clean in the test) must leave nothing; the rest may only lose
+    # leftovers. It answers #3516: nothing booted core with one plugin removed
+    # at a time. core-without-owned-tables.yml runs the suite with ALL plugins
+    # off weekly; this is the one-at-a-time half.
+    #
+    # Its own job, not a step after the full suite: that job runs at its
+    # 60-minute timeout (runs 48858781821, 48351754661, 47829403668 ended at
+    # 60:00-60:23), and a step after it would be cancelled with it, so this
+    # table would almost never be written. Own key on the notifier, like the
+    # parity job below.
+    name: Core boots with each plugin removed (plugin test 4)
+    if: ${{ !inputs.view_edit_parity_only }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      issues: write # the notifier step at the bottom files this job's red
+    services:
+      postgres:
+        image: public.ecr.aws/docker/library/postgres:15
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: barkpark_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      MIX_ENV: test
+      DATABASE_URL: ecto://postgres:postgres@localhost:5432/barkpark_test
+      SECRET_KEY_BASE: ci-secret-key-base-not-used-in-test-env-just-needs-64-chars-padding
+      BARKPARK_CLOAK_KEY: ci-cloak-key-32-chars-padding-aaa
+      PREVIEW_JWT_SECRET: ci-preview-jwt-secret-not-used-padding
+    defaults:
+      run:
+        working-directory: api
+    steps:
+      - uses: actions/checkout@v7
+        # fetch-depth: 0 for Barkpark.BuildInfo's `git describe --tags`, as in
+        # the full-suite job: the boot reads the version at compile time.
+        with:
+          fetch-depth: 0
+
+      - name: Setup BEAM
+        uses: erlef/setup-beam@v1
+        with:
+          version-file: .tool-versions
+          version-type: strict
+
+      # The parity job's two caches, READ-ONLY, for the same reason: this job
+      # compiles our own application into _build/test, and the gate owns
+      # those cache entries.
+      - name: Restore deps (dependency SOURCES)
+        uses: actions/cache/restore@v6
+        with:
+          path: api/deps
+          key: ${{ runner.os }}-mix-test-deps-v2-${{ hashFiles('.tool-versions') }}-${{ hashFiles('api/mix.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-mix-test-deps-v2-${{ hashFiles('.tool-versions') }}-
+
+      - name: Restore compiled dependency artifacts (test)
+        uses: actions/cache/restore@v6
+        with:
+          path: api/_build/test/lib
+          key: ${{ runner.os }}-mix-test-depbuild-v1-${{ hashFiles('.tool-versions') }}-${{ hashFiles('api/mix.lock') }}
+
+      - name: Fetch deps
+        run: mix deps.get
+
+      - name: Audit the restored dependency build tree
+        id: depbuild_audit
+        run: |
+          set -uo pipefail
+          sed -n 's/^  "\([a-z0-9_][a-z0-9_]*\)".*/\1/p' mix.lock | sort -u > "$RUNNER_TEMP/dep-allowlist.txt"
+          (mix deps 2>/dev/null || true) \
+            | sed -n 's/^\* \([a-z0-9_][a-z0-9_]*\) .*/\1/p' | sort -u > "$RUNNER_TEMP/dep-required.txt"
+          echo "mix.lock names: $(wc -l < "$RUNNER_TEMP/dep-allowlist.txt")   test deps: $(wc -l < "$RUNNER_TEMP/dep-required.txt")"
+          verdict=0
+          bash "$GITHUB_WORKSPACE/scripts/prod-build-cache-guard.sh" \
+            _build/test/lib "$RUNNER_TEMP/dep-allowlist.txt" "$RUNNER_TEMP/dep-required.txt" || verdict=$?
+          case "$verdict" in
+            0) echo "mode=cached" >> "$GITHUB_OUTPUT" ;;
+            3)
+              echo "FALLBACK: no usable dependency build cache — rm -rf _build/test + mix deps.compile --force (Past Mistake #2)."
+              rm -rf _build/test
+              echo "mode=rebuild" >> "$GITHUB_OUTPUT"
+              ;;
+            *)
+              echo "::error::test dependency build cache is CONTAMINATED (guard exit $verdict) — see the CONTAMINANT lines above"
+              exit 1
+              ;;
+          esac
+
+      - name: Compile deps (test)
+        env:
+          DEPBUILD_MODE: ${{ steps.depbuild_audit.outputs.mode }}
+        run: |
+          if [ "$DEPBUILD_MODE" = "cached" ]; then
+            mix deps.compile
+          else
+            mix deps.compile --force
+          fi
+
+      # Not --warnings-as-errors: the blocking gate owns warnings.
+      - name: Compile (test)
+        run: mix compile
+
+      - name: DB setup
+        run: |
+          mix ecto.create
+          mix ecto.migrate
+
+      # THE MEASUREMENT. `mix test --only` with no test left to run exits
+      # non-zero, so a renamed tag or file reds instead of passing empty. No
+      # BARKPARK_PLUGIN_BOOT_ONLY here: every plugin boots.
+      - name: Core boots with each plugin removed
+        env:
+          BARKPARK_PLUGIN_BOOT_SUMMARY: ${{ runner.temp }}/plugin-removal-boot.md
+        run: |
+          set -o pipefail
+          status=0
+          mix test --only plugin_removal_boot test/barkpark/plugin_removal_boot_test.exs 2>&1 | tee plugin-removal-boot.log || status=$?
+          if [ -s "$BARKPARK_PLUGIN_BOOT_SUMMARY" ]; then
+            cat "$BARKPARK_PLUGIN_BOOT_SUMMARY" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo '### Core boots with each plugin removed: no table, the run stopped before writing it' >> "$GITHUB_STEP_SUMMARY"
+          fi
+          exit "$status"
+
+      - name: Upload the log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: plugin-removal-boot-${{ github.sha }}
+          path: api/plugin-removal-boot.log
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Report a failed plugin-removal boot to a human
+        # Own key, so this red never appends to the full suite's issue. The ref
+        # conjunct keeps a dispatch on a topic branch from filing a public issue.
+        if: (failure() || cancelled()) && github.ref == 'refs/heads/main'
+        working-directory: ${{ github.workspace }}
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CI_FAILURE_KEY: plugin-removal-boot
+          CI_FAILURE_DETAIL: |
+            Plugin test 4 (decision 0020) failed on main: core booted with one
+            plugin removed and something of that plugin was still there, or the
+            detector saw nothing of a plugin with it on. The table in the
+            `Core boots with each plugin removed` step summary names each
+            plugin and what it left; the `plugin-removal-boot-<sha>` artifact
+            has the ExUnit output. A plugin in @clean must leave nothing; the
+            others may only lose entries from @known_leftovers
+            (api/test/barkpark/plugin_removal_boot_test.exs). A red before that
+            step (deps, compile, DB setup) is the venue, not the plugins.
+            Reproduce: cd api && mix test --only plugin_removal_boot test/barkpark/plugin_removal_boot_test.exs
         run: bash scripts/file-ci-failure-issue.sh
 
   view-edit-parity:

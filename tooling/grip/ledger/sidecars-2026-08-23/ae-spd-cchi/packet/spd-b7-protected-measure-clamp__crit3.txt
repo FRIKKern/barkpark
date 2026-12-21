@@ -1,1 +1,0 @@
-Gates green: bash scripts/studio-literal-check.sh && node design/check.mjs && bash scripts/paper-editor-mirror-check.sh

@@ -18,8 +18,9 @@ defmodule Barkpark.Content.Query do
 
   import Ecto.Query
   alias Barkpark.Repo
+  alias Barkpark.Content.Papers.ReaderTitle
   alias Barkpark.Content.{BoundBodyQuery, Document, DraftId, Schema, TagDocsPage, Today}
-  alias Barkpark.Content.Query.{DraftShadow, Order, StructuralReferences}
+  alias Barkpark.Content.Query.{BodyLinks, DraftShadow, Order, ReferenceHop, StructuralReferences}
 
   import Barkpark.Content.WriteScope, only: [scope_to_dataset: 3]
 
@@ -124,7 +125,6 @@ defmodule Barkpark.Content.Query do
     limit = opts |> Keyword.get(:limit, 100) |> min(@max_limit) |> max(1)
 
     rows = run_page(type, dataset, opts, limit + 1)
-
     {Enum.take(rows, limit), length(rows) > limit}
   end
 
@@ -133,11 +133,10 @@ defmodule Barkpark.Content.Query do
   # by exactly one row; every other bound is applied here.
   defp run_page(type, dataset, opts, limit) do
     perspective = Keyword.get(opts, :perspective, :raw)
-    filter_map = Keyword.get(opts, :filter_map, %{})
+    opts = Today.prepare_read(opts)
     offset = opts |> Keyword.get(:offset, 0) |> max(0) |> min(@max_offset)
 
-    order =
-      opts |> Keyword.get(:order, :updated_at_desc) |> Order.with_collation(opts[:collation])
+    order = ReferenceHop.list_order(type, dataset, opts) |> ReaderTitle.order(type, dataset, opts)
 
     keys = Keyword.get(opts, :content_keys)
 
@@ -145,7 +144,7 @@ defmodule Barkpark.Content.Query do
       {order,
        BoundBodyQuery.masked_content(type, dataset, opts, BoundBodyQuery.order_fields(order))}
 
-    base = base_query(type, dataset, filter_map, opts)
+    base = base_query(type, dataset, Keyword.get(opts, :filter_map, %{}), opts)
 
     cond do
       field = opts[:collapse] ->
@@ -539,8 +538,8 @@ defmodule Barkpark.Content.Query do
   """
   def count_documents(type, dataset, opts \\ []) do
     perspective = Keyword.get(opts, :perspective, :raw)
-    filter_map = Keyword.get(opts, :filter_map, %{})
-    base = base_query(type, dataset, filter_map, opts)
+    opts = Today.prepare_read(opts)
+    base = base_query(type, dataset, Keyword.get(opts, :filter_map, %{}), opts)
 
     case if(is_binary(opts[:collapse]), do: :collapse, else: perspective) do
       :collapse ->
@@ -611,6 +610,7 @@ defmodule Barkpark.Content.Query do
     keys = Enum.map(specs, &elem(&1, 0))
 
     content = BoundBodyQuery.masked_content(type, dataset, opts, keys)
+    title = ReaderTitle.column(type, dataset, opts, keys)
 
     facet_content =
       dynamic(
@@ -618,9 +618,9 @@ defmodule Barkpark.Content.Query do
         fragment(
           "(SELECT coalesce(jsonb_object_agg(k, s.c -> k) FILTER (WHERE jsonb_exists(s.c, k)), '{}'::jsonb) FROM (SELECT ? #> '{}' AS c OFFSET 0) AS s, unnest(?::text[]) AS k) || jsonb_strip_nulls(jsonb_build_object('title', CASE WHEN 'title' = ANY(?) THEN ? END, 'status', CASE WHEN 'status' = ANY(?) THEN ? END))",
           ^content,
-          type(^Enum.uniq(keys), {:array, :string}),
+          type(^(Enum.uniq(keys) -- ["title"]), {:array, :string}),
           type(^keys, {:array, :string}),
-          d.title,
+          ^title,
           type(^keys, {:array, :string}),
           d.status
         )
@@ -740,6 +740,7 @@ defmodule Barkpark.Content.Query do
   # The scoped rows the list would read before paging or sorting.
   @doc false
   def matched_query(type, dataset, opts) do
+    opts = Today.prepare_read(opts)
     base = base_query(type, dataset, Keyword.get(opts, :filter_map, %{}), opts)
 
     perspective = Keyword.get(opts, :perspective, :raw)
@@ -782,8 +783,7 @@ defmodule Barkpark.Content.Query do
   # DISTINCT ON (key) and prepend the same key, with the same parameter, to the
   # ORDER BY, so the first row of each group by `order` is the one kept.
   defp collapsed_query(type, dataset, opts, field) do
-    order =
-      opts |> Keyword.get(:order, :updated_at_desc) |> Order.with_collation(opts[:collation])
+    order = ReferenceHop.list_order(type, dataset, opts) |> ReaderTitle.order(type, dataset, opts)
 
     content =
       BoundBodyQuery.masked_content(type, dataset, opts, BoundBodyQuery.order_fields(order))
@@ -836,7 +836,7 @@ defmodule Barkpark.Content.Query do
       fragment(
         "coalesce('value:' || CASE ? WHEN 'title' THEN ? WHEN 'status' THEN ? ELSE ? ->> ? END, 'id:' || ?::text)",
         ^field,
-        d.title,
+        ^ReaderTitle.column(type, dataset, opts, [field]),
         d.status,
         ^content,
         ^field,
@@ -913,6 +913,7 @@ defmodule Barkpark.Content.Query do
     |> link_fields_by_schema(ctx, opts)
     |> Enum.flat_map(fn {schema, fields} ->
       {predicate, via_field} = holder_match(fields, pub_id, draft_id, patterns)
+      title = ReaderTitle.column(schema.name, dataset, opts, ["title"])
 
       schema.name
       |> base_query(dataset, %{}, opts)
@@ -926,14 +927,13 @@ defmodule Barkpark.Content.Query do
       |> select([d], %{
         id: d.id,
         doc_id: d.doc_id,
-        title: d.title,
         type: d.type,
         rev: d.rev,
         updated_at: d.updated_at,
         description: fragment("?->'description'", d.content),
         event_type: fragment("?->'event_type'", d.content)
       })
-      |> select_merge(^%{via_field: via_field})
+      |> select_merge(^%{via_field: via_field, title: title})
       |> Repo.all()
     end)
   end
@@ -1056,6 +1056,9 @@ defmodule Barkpark.Content.Query do
 
       matches =
         case field["type"] do
+          "richText" ->
+            BodyLinks.matches(name, dynamic(type(^asset_ids, {:array, :string})))
+
           "reference" ->
             dynamic(
               [d],
@@ -1145,6 +1148,10 @@ defmodule Barkpark.Content.Query do
       # or hidden fields as links. Nested plugin links stay on the graph arm.
       matches =
         cond do
+          field["type"] == "richText" ->
+            ids = [pub_id, draft_id]
+            BodyLinks.matches(name, dynamic(type(^ids, {:array, :string})))
+
           field["type"] == "reference" ->
             dynamic(
               [d],
@@ -1236,7 +1243,8 @@ defmodule Barkpark.Content.Query do
   several fields, a draft and a published version, or both. Projected
   plugin edges are not counted.
 
-  Every declared position becomes a containment probe, `content @> {path:
+  Top-level rich text uses the live body walker. Other declared positions
+  use a containment probe, `content @> {path:
   id}`, for each stored shape: a bare id, `{_ref}`, an array of either, and
   `{asset: {_ref}}` for an image or file. One probe per target id per type,
   so the GIN `documents_content_path_idx` answers it and the cost follows the
@@ -1267,6 +1275,40 @@ defmodule Barkpark.Content.Query do
   end
 
   defp count_holders_of_type(schema, ids, dataset, templates, opts) do
+    scoped =
+      schema.name
+      |> base_query(dataset, %{}, opts)
+      |> Barkpark.Content.Scope.scope_to_owner(Keyword.get(opts, :caller_context))
+      |> restrict_to_visible_types(dataset, opts)
+      |> maybe_require_published(opts)
+
+    {bodies, probes} = Enum.split_with(templates, &match?({:body, _}, &1))
+
+    pairs =
+      case {bodies, probes} do
+        {[], _} ->
+          containment_pairs(scoped, ids, probes)
+
+        {_, []} ->
+          BodyLinks.pairs(scoped, ids, bodies)
+
+        _ ->
+          body_pairs = BodyLinks.pairs(scoped, ids, bodies)
+          containment_pairs(scoped, ids, probes) |> union_all(^body_pairs)
+      end
+
+    from(p in subquery(pairs),
+      group_by: p.id,
+      select: {p.id, count(p.doc, :distinct)}
+    )
+    # Unnamed, so Postgres plans each run for the probes it is sent. A named
+    # statement turns generic on its sixth run, cannot see which index entries
+    # a containment value selects, and scans the type: over 18,000 products
+    # 100 ids went from 45 ms to past the 45 s pool timeout.
+    |> Repo.all(prepare: :unnamed)
+  end
+
+  defp containment_pairs(scoped, ids, templates) do
     probe =
       Enum.reduce(templates, dynamic(false), fn template, acc ->
         dynamic(
@@ -1285,11 +1327,7 @@ defmodule Barkpark.Content.Query do
       end)
 
     holders =
-      schema.name
-      |> base_query(dataset, %{}, opts)
-      |> Barkpark.Content.Scope.scope_to_owner(Keyword.get(opts, :caller_context))
-      |> restrict_to_visible_types(dataset, opts)
-      |> maybe_require_published(opts)
+      scoped
       |> where(
         [d],
         fragment("regexp_replace(?, '^drafts\\.', '')", d.doc_id) != parent_as(:target).id
@@ -1301,17 +1339,11 @@ defmodule Barkpark.Content.Query do
       as: :target,
       inner_lateral_join: h in subquery(holders),
       on: true,
-      group_by: t.id,
-      select: {t.id, count(h.doc, :distinct)}
+      select: %{id: t.id, doc: h.doc}
     )
-    # Unnamed, so Postgres plans each run for the probes it is sent. A named
-    # statement turns generic on its sixth run, cannot see which index entries
-    # a containment value selects, and scans the type: over 18,000 products
-    # 100 ids went from 45 ms to past the 45 s pool timeout.
-    |> Repo.all(prepare: :unnamed)
   end
 
-  # The containment JSON of every declared reference position the caller may
+  # A body field or containment JSON for each declared reference position the caller may
   # read, as text with the target id as a placeholder. Objects (`composite`,
   # `object`) and object arrays are walked; a position inside an array is
   # wrapped in a one-element array, which `@>` matches against any element.
@@ -1335,6 +1367,9 @@ defmodule Barkpark.Content.Query do
     asset = fn id -> %{"asset" => %{"_ref" => id}} end
 
     case field["type"] do
+      "richText" when length(path) == 1 ->
+        [{:body, field["name"]}]
+
       "reference" ->
         Enum.map([target, %{"_ref" => target}], &probe_json(path, &1))
 
@@ -1472,10 +1507,11 @@ defmodule Barkpark.Content.Query do
     )
   end
 
-  # A field `list_reference_holders/3` can match: a reference, an image or file
+  # A field `list_reference_holders/3` can match: rich text, a reference, an image or file
   # (its `asset._ref`), or an array allowing one of those. Any other field's
   # arm is `false`.
-  defp link_field?(%{"type" => type}) when type in ["reference", "image", "file"], do: true
+  defp link_field?(%{"type" => type}) when type in ["reference", "image", "file", "richText"],
+    do: true
 
   defp link_field?(%{"type" => "arrayOf"} = field),
     do: Enum.any?(array_member_types(field), &(&1 in ["reference", "image", "file"]))
@@ -1608,10 +1644,11 @@ defmodule Barkpark.Content.Query do
 
   defp merge_sort_fields({order, _content}) do
     if order |> List.wrap() |> Enum.any?(&content_order?/1),
-      do: [:content, :owner_id | @merge_sort_base],
+      do: [:content, :type, :rev, :owner_id | @merge_sort_base],
       else: @merge_sort_base
   end
 
+  defp content_order?({:reader_title, _, _, _}), do: true
   defp content_order?({:field, field, _dir}), do: field not in ["title", "status"]
   defp content_order?({:field, field, _dir, _collation}), do: field not in ["title", "status"]
   defp content_order?(_), do: false
@@ -1874,7 +1911,7 @@ defmodule Barkpark.Content.Query do
     {groups, rest} = Map.pop(map, "$or")
 
     with :ok <- validate_or_groups(groups) do
-      case Enum.find_value(rest, &offending_clause/1) do
+      case Enum.find_value(rest, &(ReferenceHop.offending(&1) || offending_clause(&1))) do
         nil -> :ok
         {_field, _op} = bad -> {:error, bad}
       end
@@ -1959,7 +1996,7 @@ defmodule Barkpark.Content.Query do
   @spec apply_search_filters(Ecto.Queryable.t(), map(), String.t() | nil, String.t(), keyword()) ::
           Ecto.Query.t()
   def apply_search_filters(query, filter_map, type, dataset, opts) when is_map(filter_map),
-    do: apply_filter_map(query, filter_map, type, dataset, opts)
+    do: apply_filter_map(query, filter_map, type, dataset, Today.prepare_read(opts, filter_map))
 
   defp apply_filter_map(query, map, _type, _dataset, _opts) when map_size(map) == 0, do: query
 
@@ -1970,11 +2007,14 @@ defmodule Barkpark.Content.Query do
     end
 
     {groups, map} = Map.pop(map, "$or")
+    {hops, map} = ReferenceHop.split(map)
 
     query =
       query
+      |> ReaderTitle.filter(map, type, dataset, opts)
       |> BoundBodyQuery.scope(type, dataset, Keyword.put(opts, :filter_map, map))
       |> apply_or_groups(groups, type, dataset, opts)
+      |> ReferenceHop.filter(hops, type, dataset, opts, &apply_filter_map/5)
 
     map =
       Today.in_filter(map, opts)
@@ -3731,6 +3771,8 @@ defmodule Barkpark.Content.Query do
       project_id = Keyword.get(opts, :project_id)
       lowered = Enum.map(targets, &String.downcase/1)
 
+      # Fetch candidates even when they have bindings. The public palette
+      # compares the target with each candidate's reader-visible label.
       Document
       |> where([d], d.type == ^type)
       |> where(
@@ -3894,26 +3936,29 @@ defmodule Barkpark.Content.Query do
 
     case Keyword.get(opts, :order) do
       :strength ->
+        # Break ties on exactly the title the reader gets, before paging.
+        title = ReaderTitle.column(nil, dataset, Keyword.put(opts, :types, types), ["title"])
+
         base
         |> join(:left_lateral, [d], m in fragment(@strength_match_sql, d, ^tag),
           on: true,
           as: :tag_match
         )
-        |> order_by([d, tag_match: m],
-          desc_nulls_last: m.strength,
-          asc: d.title,
-          asc: d.doc_id
-        )
+        |> order_by([tag_match: m], desc_nulls_last: m.strength)
+        |> order_by(^[asc: title, asc: :doc_id])
         |> select([d, tag_match: m], %{
           doc_id: d.doc_id,
           type: d.type,
-          title: d.title,
           strength: m.strength,
           rationale: m.rationale,
           main_tag_match:
             fragment("lower(COALESCE(?->>'main_tag', '')) = lower(?)", d.content, ^tag)
         })
+        |> select_merge(^%{title: title})
+        |> select_merge([d], %{id: d.id})
         |> TagDocsPage.all(opts)
+        |> ReaderTitle.fill_saved_titles(nil, dataset, Keyword.put(opts, :types, types))
+        |> Enum.map(&Map.delete(&1, :id))
 
       _ ->
         base
@@ -3963,6 +4008,7 @@ defmodule Barkpark.Content.Query do
         |> scope_to_workspace_or_global(workspace_id, project_id)
         |> maybe_scope_to_owner(type, dataset, opts)
         |> maybe_scope_to_grants(opts)
+        |> Barkpark.Search.PaperTitles.readable(type, dataset, opts)
         |> order_by([d], asc: d.title, asc: d.doc_id)
         |> limit(^limit_n)
         |> Repo.all()
@@ -4030,6 +4076,7 @@ defmodule Barkpark.Content.Query do
     |> scope_to_owner(Keyword.get(opts, :caller_context))
     |> maybe_scope_to_grants(opts)
     |> restrict_to_visible_types(dataset, opts)
+    |> Barkpark.Search.PaperTitles.readable(nil, dataset, opts)
     |> order_by([d], asc: d.title, asc: d.type, asc: d.doc_id)
     # A document can match twice (draft + published), so read twice the page
     # and collapse before cutting it to the limit.

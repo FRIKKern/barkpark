@@ -1,1 +1,0 @@
-The openResurrectModal pin row names the client predicate that now gates the offer, and its note no longer says UNPREDICATED.

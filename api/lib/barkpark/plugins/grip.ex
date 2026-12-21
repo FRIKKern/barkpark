@@ -22,7 +22,7 @@ defmodule Barkpark.Plugins.Grip do
 
   `capabilities: ["schemas"]` only — zero routes. The generic query endpoint
   serves the type and the Studio editor renders it through the shared editor
-  shell, exactly as `Barkpark.Plugins.Scaffy` does for `command`.
+  shell, like the other schema-only plugins.
 
   ## Why a hook and not a schema rule
 
@@ -72,8 +72,8 @@ defmodule Barkpark.Plugins.Grip do
   Declares the `fact` document type from `schemas/fact.json`.
 
   `visibility` is read from the JSON with a `"private"` default — an ALLOWLIST,
-  not a denylist, matching the five sibling loaders (`bulldocs.ex`,
-  `onixedit.ex`, `media.ex`, `sheets.ex`, `scaffy.ex`) and the ruling at
+  not a denylist, matching the four sibling loaders (`bulldocs.ex`,
+  `onixedit.ex`, `media.ex`, `sheets.ex`) and the ruling at
   `plugins/indx/indexer_worker.ex` `schema_public?/1`, so a dropped key or a
   typo fails CLOSED rather than exposing the evidence ledger anonymously.
   """

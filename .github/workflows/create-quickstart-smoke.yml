@@ -55,7 +55,7 @@ jobs:
       # drops it on exit; the service DB below is just the initial connection
       # target. dev.exs connects as postgres/postgres @ localhost:5432.
       postgres:
-        image: postgres:15
+        image: public.ecr.aws/docker/library/postgres:15
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres

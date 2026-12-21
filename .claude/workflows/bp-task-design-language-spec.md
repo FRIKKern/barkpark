@@ -226,7 +226,7 @@ animating `::before content` — no JS, so it lives in a saved static paper).
 
 ### Also in scope
 - **TUI catch-up** — bring `bp tasks` to the detailed/active direction (see
-  `bp-task-tui-detailed-direction-note.md`).
+  `bp-task-tui-detailed-direction-note.md`, removed; see git history).
 - **Go pdrender + web `portable-doc.tsx` parity** — the same block types in the terminal + web renderers.
 - **Retire** any thin earlier `tasks`/`gantt` variants into this one coherent family.
 
@@ -281,10 +281,10 @@ motion:
 2. **gate strictness** — which fields are hard-stops (recommend: title only) vs warn (criteria,
    placement, priority).
 3. **TUI detailed/active pass** — scheduled as a later wave (see
-   `bp-task-tui-detailed-direction-note.md`); paper components lead and prove the vocabulary first.
+   `bp-task-tui-detailed-direction-note.md`, removed; see git history); paper components lead and prove the vocabulary first.
 
 ## Cross-reference
 - TUI vocabulary source: `internal/taskboard/` (theme.go · components.go · detail_render.go · board.go).
-- TUI reminder (detailed direction, deferred): `.claude/workflows/bp-task-tui-detailed-direction-note.md`.
+- TUI reminder (detailed direction, deferred): `bp-task-tui-detailed-direction-note.md` (removed; see git history).
 - Epic home: `.claude/workflows/bp-aesthetic-unification-{epic-charter,wish}.md`; bp tree
   `aesthetic-unification-epic` (label `proj:aesthetic-unification`). See [[unified-aesthetic-epic]].

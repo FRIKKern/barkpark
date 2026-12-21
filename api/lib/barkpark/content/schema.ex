@@ -375,6 +375,19 @@ defmodule Barkpark.Content.Schema do
            attrs
            |> Map.put("dataset", dataset)
            |> Content.put_scope_attrs(opts) do
+      # ONE LOCK ORDER: the audit chain BEFORE the schema row, as
+      # `Tenancy.create_dataset/2` does for the dataset row. A schema write
+      # used to take its row (an insert's uncommitted unique key, an update's
+      # row lock) with no chain lock, and its caller emitted afterwards
+      # (row → audit), while a writer that already held audit(ws) — a dataset
+      # creation, a publish, any earlier emit in its transaction — upserted the
+      # same name (audit → row). Each waited on the other: 40P01 on the
+      # Default's chain lock in unrelated async tests (#36749, #36595). Taken
+      # unconditionally for the reason `create_dataset/2` gives: the sandbox
+      # answers `in_transaction?` false while the row IS held to test end.
+      # Re-entrant, and released at once outside a transaction.
+      :ok = Barkpark.Audit.lock_chain!(attrs["workspace_id"])
+
       # FRESH, never the request memo: a write decides insert-vs-update on the
       # row as it is now (task-43754c756edf2af6).
       case name && do_get_schema_raw(name, dataset, opts) do
@@ -686,7 +699,7 @@ defmodule Barkpark.Content.Schema do
 
   ONE predicate, four enforcement points: the query route's `schema_public?/3`,
   the anonymous search allowlist (`DocumentsRetriever.public_type_names/2`), the
-  corpus graph's per-caller type list (`TasksController.graph_corpus/2`) and the
+  corpus graph's per-caller type list (`GraphController.graph_corpus/2`) and the
   ungated legacy schema index (`LegacyController.schemas/2`, which serves
   `fields` to anonymous readers and must show public types only).
   EXPLICITLY `"public"` only — `nil`, `"private"` and any future value are NOT
@@ -761,7 +774,7 @@ defmodule Barkpark.Content.Schema do
   @doc """
   The corpus-graph schema-visibility clamp, keyed on the PRINCIPAL — the ONE
   owner of the "which schemas may this caller see in a whole-corpus read"
-  decision. Both corpus derivations (`TasksController.derive_graph_corpus/2`,
+  decision. Both corpus derivations (`GraphController.derive_graph_corpus/2`,
   the flat `/v1/graph` twin, and `FinderLive.graph_payload/2`, the public
   finder's inline payload) MUST read through this function; a hand-copied
   derivation at a call site is exactly how the anonymous /finder leak
@@ -951,6 +964,8 @@ defmodule Barkpark.Content.Schema do
     }
     |> put_reader_writes(schema.reader_writes)
     |> put_fixed_documents(schema.fixed_documents)
+    |> put_live_edit(schema.live_edit)
+    |> put_deprecated(schema.deprecated)
   end
 
   # sha256 over canonical JSON: object keys sorted, list order kept. Unlike
@@ -986,6 +1001,14 @@ defmodule Barkpark.Content.Schema do
   # Echoed only when set, as readerWrites: a schema without it keeps its schemaHash.
   defp put_fixed_documents(map, ids) when is_list(ids), do: Map.put(map, :fixedDocuments, ids)
   defp put_fixed_documents(map, _ids), do: map
+
+  # Sanity's document-type keys (gh-27014), each echoed only when set, so a
+  # schema without them keeps its schemaHash.
+  defp put_live_edit(map, true), do: Map.put(map, :liveEdit, true)
+  defp put_live_edit(map, _), do: map
+
+  defp put_deprecated(map, %{} = deprecated), do: Map.put(map, :deprecated, deprecated)
+  defp put_deprecated(map, _), do: map
 
   @doc """
   List every schema in a dataset in SDK envelope shape, plus a
@@ -1106,9 +1129,9 @@ defmodule Barkpark.Content.Schema do
   defp stringify_keys(other), do: other
 
   # `opts` carries the tenant (`:workspace_id` / `:project_id`) through the same
-  # confinement selector `schema_hash_for_dataset/2` uses. The anonymous
-  # `/v1/meta` handshake passes the Default tenant (task-ca20672312df9ce3): unscoped, this
-  # map named every dataset of every workspace on the instance. `[]` keeps the
+  # confinement selector `schema_hash_for_dataset/2` uses. Unscoped, this map
+  # names every dataset of every workspace on the instance, so no
+  # unauthenticated route may return it (`/v1/meta` does not). `[]` keeps the
   # explicit unscoped read for in-process callers.
   def schema_hash_for_all_datasets(opts \\ []) do
     scope_fun = workspace_scope_fun(opts)
@@ -1256,6 +1279,11 @@ defmodule Barkpark.Content.Schema do
 
   def inline_named_types(other, _dataset, _opts), do: other
 
+  @doc "Inline named fields using an already scoped map of object type lookup results."
+  def inline_named_types(%SchemaDefinition{} = schema, resolved) when is_map(resolved) do
+    %{schema | fields: inline_fields(schema.fields, resolved, MapSet.new([schema.name]))}
+  end
+
   @doc """
   The named object type `name` as an inlined composite field map
   (`%{"type" => "composite", "fields" => [...], "namedType" => name}`), through
@@ -1297,16 +1325,16 @@ defmodule Barkpark.Content.Schema do
 
       Enum.map(schemas, fn schema ->
         if schema_references_named_type?(schema),
-          do: %{
-            schema
-            | fields: inline_fields(schema.fields, resolved, MapSet.new([schema.name]))
-          },
+          do: inline_named_types(schema, resolved),
           else: schema
       end)
     else
       schemas
     end
   end
+
+  @object_containers ~w(composite object image file)
+  @array_containers ~w(arrayOf array)
 
   defp schema_references_named_type?(%SchemaDefinition{fields: fields}) when is_list(fields),
     do: Enum.any?(fields, &references_named_type?/1)
@@ -1321,8 +1349,8 @@ defmodule Barkpark.Content.Schema do
     type = f["type"] || f[:type]
 
     cond do
-      type == "composite" -> named_types_in(f["fields"] || [])
-      type == "arrayOf" -> named_types_in(f["of"] || %{})
+      type in @object_containers -> named_types_in(f["fields"] || [])
+      type in @array_containers -> named_types_in(f["of"] || %{})
       type == "richText" -> vocabulary_named_types(f["blocks"] || f[:blocks])
       builtin_type?(type) -> []
       true -> [type]
@@ -1355,8 +1383,8 @@ defmodule Barkpark.Content.Schema do
     type = f["type"] || f[:type]
 
     not builtin_type?(type) or
-      (type == "composite" and Enum.any?(f["fields"] || [], &references_named_type?/1)) or
-      (type == "arrayOf" and references_named_type?(f["of"] || %{})) or
+      (type in @object_containers and references_named_type?(f["fields"])) or
+      (type in @array_containers and references_named_type?(f["of"])) or
       (type == "richText" and vocabulary_named_types(f["blocks"] || f[:blocks]) != [])
   end
 
@@ -1447,16 +1475,16 @@ defmodule Barkpark.Content.Schema do
     type = f["type"] || f[:type]
 
     cond do
-      type == "composite" ->
+      type == "composite" or (type in @object_containers and is_list(f["fields"])) ->
         Map.put(f, "fields", inline_fields(f["fields"] || [], resolved, visited))
 
       # Several named member types (Sanity's page-builder array): each
       # member is inlined like a single `of`, so the Studio can show and save
       # an item by the fields its `_type` names (task-e24e33a2a1a4fe10).
-      type == "arrayOf" and is_list(f["of"]) ->
+      type in @array_containers and is_list(f["of"]) ->
         Map.put(f, "of", Enum.map(f["of"], &inline_field(&1, resolved, visited)))
 
-      type == "arrayOf" ->
+      type == "arrayOf" or (type in @array_containers and is_map(f["of"])) ->
         Map.put(f, "of", inline_field(f["of"] || %{}, resolved, visited))
 
       type == "richText" and is_map(f["blocks"]) ->

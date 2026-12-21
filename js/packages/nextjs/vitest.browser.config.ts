@@ -1,5 +1,6 @@
 import { playwright } from '@vitest/browser-playwright'
 import { defineConfig } from 'vitest/config'
+import { guardBrowserProvider } from '../../tooling/vitest-browser.mjs'
 
 // The `browser` project exists for ONE reason the `client` (jsdom-under-node)
 // project structurally cannot serve: in jsdom `process` ALWAYS exists, because
@@ -25,7 +26,8 @@ export default defineConfig({
       enabled: true,
       // vitest 4: `browser.provider` is a factory from
       // `@vitest/browser-playwright`; `browser.instances` replaces `browser.name`.
-      provider: playwright(),
+      // Refuses on a no-browser machine before Chromium starts: tooling/vitest-browser.mjs
+      provider: guardBrowserProvider(playwright()),
       instances: [{ browser: 'chromium' }],
       headless: true,
       // These tests assert on runtime detection and subscription wiring, not on

@@ -11,7 +11,7 @@
       "exclude": ["api/_build/**", "api/deps/**"]
     },
     "js": {
-      "match": ["js/**/*.{ts,tsx,js,jsx,mjs}", "web/**/*.{ts,tsx,js,jsx,mjs}", "sdk/**/*.{ts,tsx,js,jsx,mjs}", "packages/**/*.{ts,tsx,js,jsx,mjs}"],
+      "match": ["js/**/*.{ts,tsx,js,jsx,mjs}", "web/**/*.{ts,tsx,js,jsx,mjs}", "packages/**/*.{ts,tsx,js,jsx,mjs}"],
       "exclude": ["**/node_modules/**", "**/dist/**", "**/*.test.ts", "**/*.spec.ts"]
     }
   },
@@ -31,7 +31,7 @@
           { "label": "go:internal/cli — CLI surface is manifest-driven", "files": ["internal/cli/builtins.go", "internal/cli/cli.go", "internal/cli/usage.go", "internal/cli/run.go", "internal/cli/load.go", "internal/cli/config.go"], "anchor": "manifest\\.|Manifest" }
         ],
         "guards": [
-          ".demo-content/papers/capabilities-manifest.json (committed snapshot — regenerate & diff)",
+          "api/test/barkpark_web/contract/router_manifest_drift_test.exs (router ↔ manifest drift: every /v1 route has a bp verb)",
           "api/test/barkpark_web/contract/capabilities_manifest_test.exs (contract test)"
         ]
       },

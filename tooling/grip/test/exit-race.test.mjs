@@ -25,15 +25,13 @@
 // line is the VERDICT-TOKEN), screen.mjs (four arms, all after selftest()'s and
 // census()'s tables), harvest.mjs (six arms, four of them after the check table
 // the verify prints), census.mjs (four arms, one of them straight after
-// `console.log(HELP)`) and trial-leads-vs-grep.mjs (`process.exit(main(argv))`
-// after the report or the `--json` document). None of those outputs exceeds a
+// `console.log(HELP)`), plus a since-deleted trial harness. None of those outputs exceeds a
 // 64 KiB pipe buffer TODAY — measured on the tree that ships this file:
-// census.mjs --json --limit 3 writes 4925 bytes, trial-leads-vs-grep --json over
-// the live ledger 16406, harvest.mjs --verify 2956, cli.mjs --help 544,
+// census.mjs --json --limit 3 writes 4925 bytes, harvest.mjs --verify 2956, cli.mjs --help 544,
 // screen.mjs --selftest 137 — so the tear was LATENT in every one of them.
 // census's `--json` is the one that grows with the store and so the one that
 // reaches the buffer first. The exit STATUS of every converted arm is
-// unchanged; clause (A) below now covers all nine files, and clause (A2)
+// unchanged; clause (A) below covers every guarded file, and clause (A2)
 // re-derives the list from disk so it cannot silently shrink.
 //
 // THE MEASUREMENT, and it is honest about its own reach:
@@ -103,7 +101,6 @@ const GUARDED = [
   "ledger.mjs",
   "screen.mjs",
   "seal.mjs",
-  "trial-leads-vs-grep.mjs",
 ];
 
 /**
@@ -171,7 +168,6 @@ test("CONTROL: the tail scanner reports the exact shapes that shipped on main", 
     "screen.mjs": "      if (selftest() > 0) process.exit(1);\n",
     "harvest.mjs": "    console.error(`FAIL: ${failed}/${CHECKS.length} checks failed.`);\n    process.exit(1);\n",
     "census.mjs": "    console.log(HELP);\n    process.exit(0);\n",
-    "trial-leads-vs-grep.mjs": "  process.exit(main(process.argv.slice(2)));\n",
   };
   const unseen = Object.entries(SHIPPED).filter(([, tail]) => !callsExit(tail)).map(([name]) => name);
   assert.deepEqual(unseen, [], "the scanner failed to read these shipped tails as offenders — clause (A) is blind, not true");
@@ -309,14 +305,11 @@ test("cli and screen keep their statuses under the exitCode tail", async () => {
 });
 
 // WHAT (B) DOES NOT COVER, said out loud rather than left to look like coverage.
-// seal.mjs and trial-leads-vs-grep.mjs are in GUARDED and clause (A) reds on
-// either regaining a `process.exit(`, but neither gets a piped-parse clause
-// here: seal.mjs's live arms reach a Barkpark host this suite must not depend
-// on (seal.test.mjs drives it through its own fixtures), and
-// trial-leads-vs-grep.mjs --json over the live ledger measured 50s of wall
-// clock — a cost the whole suite would pay on every run to re-prove a mechanism
-// clause (C) already proves in milliseconds. Their exit statuses were exercised
-// by hand at conversion time and their tails are pinned by (A).
+// seal.mjs is in GUARDED and clause (A) reds on it regaining a
+// `process.exit(`, but it gets no piped-parse clause here: its live arms reach
+// a Barkpark host this suite must not depend on (seal.test.mjs drives it
+// through its own fixtures). Its exit statuses were exercised by hand at
+// conversion time and its tail is pinned by (A).
 
 // ─────────────────────────────────────────────────────────────────────────────
 // (C) THE MECHANISM, at a size that actually tears. Two generated scripts whose

@@ -30,21 +30,19 @@ membership.
 An unparseable or unrecognised filter shape is a **400 naming the grammar**,
 never a silent unfiltered 200.
 
-## 2. No dereference through a reference — anywhere
+## 2. A dot stays in the document; `->` crosses one reference
 
-A reference field stores an id string. Nothing in the read plane joins through
-it, so:
+`?filter[author.title]=Ada` reads a JSONB path in the post, where `author` is
+an id string: it silently matches **nothing** (see §5); `?order=author.title`
+is a no-op.
 
-- **filter:** `?filter[author.title]=Ada` matches **nothing**. It is read as a
-  JSONB path inside the post document, where `author` is a string, so the path
-  resolves to NULL on every row. No error — this is the one place the surface
-  is quiet, and the reason for §5.
-- **sort:** `?order=author.title:asc` is a no-op for the same reason. The rows
-  come back unsorted-by-author rather than refused.
-
-A dotted path **does** work when both segments live in the same document:
-`?filter[meta.slug]=alpha` and `?order=meta.slug:asc` are real JSONB sub-path
-operations. The rule is "same document, yes; across a reference, no".
+`?filter[author->name][eq]=Ada` and `?order=series->title:desc` read the
+referenced document (task-062d72c129fae3a9). Ops: `eq neq neqOrMissing in nin
+contains notContains startsWith endsWith gt gte lt lte is nbetween`. The
+target is the perspective's row. Missing, deleted, unpublished, other-tenant
+or unreadable reads **null** (`is=null` keeps it; sort: last on `asc`). Two
+hops or a non-single-reference is a 400 (filter) / 422 (order). The lookup
+probes the `(doc_id, type, dataset_id)` index.
 
 ## 3. Projection is top-level only
 

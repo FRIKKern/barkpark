@@ -163,7 +163,11 @@ defmodule Barkpark.Search.HitEnvelope do
       nextOffset: if(has_more, do: next_offset, else: nil)
     }
     |> put_collapse(meta[:collapse])
+    |> put_partial_titles(meta[:paper_titles_partial])
   end
+
+  defp put_partial_titles(envelope, true), do: Map.put(envelope, :paperTitlesPartial, true)
+  defp put_partial_titles(envelope, _), do: envelope
 
   # `?collapse=` only (task-3bbf99d2bce8ee51): the field, and each listed
   # hit's group size by `_id`. Absent otherwise, so every other response is
@@ -202,6 +206,7 @@ defmodule Barkpark.Search.HitEnvelope do
       offset: envelope.offset,
       nextOffset: envelope.nextOffset
     }
+    |> put_partial_titles(envelope[:paperTitlesPartial])
   end
 
   # The `?bodyChars=` bound, applied to the RENDERED hits — after

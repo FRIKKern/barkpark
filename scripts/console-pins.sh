@@ -36,7 +36,7 @@
 # THE MEASURING COMMAND IS EXTRACTED FROM THE WORKFLOW, NOT RESTATED HERE
 # ----------------------------------------------------------------------
 # For each pin step this takes the step's own `run:` body, truncates it at (and
-# including) the `| tee /tmp/…` line that captures the TAP, and runs THAT. So
+# including) the `tee` line that captures the TAP, and runs THAT. So
 # the number is produced by the same shell CI runs, including each step's
 # private setup (the seal-predicate step builds a network-recording curl shim
 # first). A restatement here would be a second, drifting copy of the
@@ -181,14 +181,26 @@ enumerate() {
 
 # The step body, dedented, truncated at the tee that captures the TAP.
 extract_body() {
-  sed -n "${1},${2}p" "$WF" | awk '
-    { sub(/^          /, ""); print }
-    /\| *tee \/tmp\// { exit }
-  '
+  local line
+  while IFS= read -r line; do
+    line="${line#          }"
+    printf '%s\n' "$line"
+    if tee_path_of "$line" >/dev/null; then break; fi
+  done <<< "$(sed -n "${1},${2}p" "$WF")"
 }
 
+# Read the target from the last line of the extracted body.
 tee_path_of() {
-  printf '%s\n' "$1" | sed -n 's/.*| *tee *\(\/tmp\/[^ ]*\).*/\1/p' | tail -n 1
+  local line="${1##*$'\n'}" target
+  local tee_re='\|[[:blank:]]*tee[[:blank:]]+("([^"]+)"|([^[:blank:];|&]+))([[:blank:];|&]|$)'
+  [[ "$line" =~ ^[[:blank:]]*# ]] && return 1
+  [[ "$line" =~ $tee_re ]] || return 1
+  target="${BASH_REMATCH[2]:-${BASH_REMATCH[3]}}"
+  case "$target" in
+    /tmp/?*|'$RUNNER_TEMP/'?*|'${RUNNER_TEMP}/'?*|'${RUNNER_TEMP:-/tmp}/'?*)
+      printf '%s\n' "$target" ;;
+    *) return 1 ;;
+  esac
 }
 
 # Echoes "hit" when the step name contains any --skip substring, else nothing.
@@ -211,10 +223,15 @@ is_skipped() {
 # ── One pin, measured ────────────────────────────────────────────────────────
 measure_pin() {
   pf="$1"; pl="$2"; pname="$3"; pnode="$4"
+  local runner_temp="${RUNNER_TEMP:-/tmp}"
 
   body="$(extract_body "$pf" "$pl")"
-  tee_file="$(tee_path_of "$body")"
-  [ -n "$tee_file" ] || die2 "step '$pname' has no \`| tee /tmp/…\` line in its run body — this script cannot tell where its TAP lands. Teach it, do not guess."
+  tee_file="$(tee_path_of "$body")" || die2 "step '$pname' has no tee target under /tmp or RUNNER_TEMP in its run body — this script cannot tell where its TAP lands."
+  case "$tee_file" in
+    '$RUNNER_TEMP/'*) tee_file="$runner_temp${tee_file#'$RUNNER_TEMP'}" ;;
+    '${RUNNER_TEMP}/'*) tee_file="$runner_temp${tee_file#'${RUNNER_TEMP}'}" ;;
+    '${RUNNER_TEMP:-/tmp}/'*) tee_file="$runner_temp${tee_file#'${RUNNER_TEMP:-/tmp}'}" ;;
+  esac
 
   case "$body" in
     *"$TALLY_AWK"*) : ;;
@@ -240,7 +257,7 @@ measure_pin() {
   chmod +x "$shimdir/node"
 
   rm -f "$tee_file"
-  out="$(cd "$ROOT" && PATH="$shimdir:$PATH" bash -c "$body" 2>&1)"; rc=$?
+  out="$(cd "$ROOT" && RUNNER_TEMP="$runner_temp" PATH="$shimdir:$PATH" bash -c "$body" 2>&1)"; rc=$?
   rm -rf "$shimdir"
 
   if [ ! -s "$tee_file" ]; then
@@ -351,6 +368,25 @@ selftest() {
   else
     bad "…still matched a workflow carrying no pin sentence — the predicate cannot say NO, so its selection means nothing"
   fi
+
+  cat > "$d/tee.yml" <<'YAML'
+          node --test | tee /tmp/tap.txt
+          node --test | tee "$RUNNER_TEMP/tap.txt"
+          node --test | tee "${RUNNER_TEMP}/tap.txt"
+          node --test | tee "${RUNNER_TEMP:-/tmp}/tap.txt"
+          # node --test | tee /tmp/comment.txt
+          node --test
+YAML
+  line=1
+  for expected in /tmp/tap.txt '$RUNNER_TEMP/tap.txt' '${RUNNER_TEMP}/tap.txt' '${RUNNER_TEMP:-/tmp}/tap.txt'; do
+    b="$(WF="$d/tee.yml" extract_body "$line" 6)"
+    if [ "$(tee_path_of "$b")" = "$expected" ]; then ok "extracts TAP target $expected"
+    else bad "could not extract TAP target $expected"; fi
+    line=$((line + 1))
+  done
+  b="$(WF="$d/tee.yml" extract_body 5 6)"
+  if tee_path_of "$b" >/dev/null; then bad "found a tee target in a step without tee"
+  else ok "rejects a step without a tee target"; fi
   rm -rf "$d"
 
   # Every enumerated step must be interpretable and internally consistent.

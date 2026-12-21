@@ -108,7 +108,7 @@
 #         merge is decided on, so its main run must stay per-sha and bisectable.
 #   (ii)  its basename matches no `DENY_PATTERNS` entry — deploy/release/
 #         landed-mark/*-watch/task-lease-renew/cron-overdue-probe/
-#         crown-reconcile/scaffy-catalog-drift. A collapsed run of a workflow
+#         crown-reconcile. A collapsed run of a workflow
 #         that DEPLOYS is a skipped deploy; of a WATCHER, a blind window.
 #   (iii) the group must branch on refs/heads/main to the LITERAL main, so main
 #         pushes share one group and PR refs keep their own and still supersede.
@@ -148,19 +148,19 @@ fi
 GRANDFATHERED="$(cat <<'LEDGER'
 cli-release.yml
 deploy.yml
-landed-mark.yml
 release-artifact.yml
 release.yml
 LEDGER
 )"
-# deploy.yml and landed-mark.yml are listed for a DIFFERENT reason than the
-# rest: both already vary their group by github.sha (deploy.yml under an
-# event_name == push condition, landed-mark.yml unconditionally), so neither can
-# be evicted on main. They are named here only because the shape rule below
+# deploy.yml is listed for a DIFFERENT reason than the rest: it already varies
+# its group by github.sha under an event_name == push condition, so it cannot
+# be evicted on main. It is named here only because the shape rule below
 # demands the sha be reached under an explicit refs/heads/main condition — the
 # deliberate C5 decision in deploy-concurrency-check.test.sh, which refuses a
 # per-sha group that ALSO applies to PR refs. deploy.yml additionally has its
-# own dedicated gate, scripts/deploy-concurrency-check.sh.
+# own dedicated gate, scripts/deploy-concurrency-check.sh. (landed-mark.yml was
+# listed for the same reason until gh-36552 took its push arm away: it is no
+# longer discovered, so its line left the ledger.)
 
 # discover — prints the workflow paths this gate judges, one per line.
 discover() {
@@ -298,7 +298,7 @@ DENY_PATTERNS = [
     # live file, which is what the pattern-liveness half of the control asks.
     "release*.yml",         # anything that releases, drafts a release, or curates one
     "cli-release.yml",      # publishes the CLI
-    "landed-mark.yml",      # WRITES to the task ledger for the pushed sha
+    "landed-mark.yml",      # WRITES to the task ledger (a sweep since gh-36552; denied if a push arm returns)
     "*-watch.yml",          # breakglass / main-gate / stale-verdict: a skipped watch is a blind window
     "api-image.yml",        # builds and pushes the api image for the pushed sha
     "main-red-owner.yml",   # owns main reds: its push arm is the fallback for a silent cron
@@ -313,7 +313,6 @@ DENY_PATTERNS = [
     "task-lease-renew.yml", # a skipped renewal lets a claim lapse
     "cron-overdue-probe.yml",
     "crown-reconcile.yml",
-    "scaffy-catalog-drift.yml",  # its own job name calls it a post-merge watcher
 ]
 
 
@@ -720,15 +719,15 @@ selftest() {
   rc=0; MAIN_CONCURRENCY_ROOT="$tmp/empty" bash "$0" >/dev/null 2>&1 || rc=$?
   if [ "$rc" -eq 2 ]; then ok "an EMPTY discovery root is rc 2"; else bad "empty root must be rc 2 (got $rc)"; fi
 
-  # (11) THE LIVE TREE. go-tests.yml must be among the discovered targets — the
+  # (11) THE LIVE TREE. lane-gates.yml (Go gate's host since PR F) must be among the discovered targets — the
   #      file the hardcoded corpus could not see. A discovery that silently
   #      stopped finding it would make this whole change vacuous.
   local live
   live="$(discover .github/workflows | xargs -n1 basename)"
-  if grep -qx 'go-tests.yml' <<<"$live" && grep -qx 'elixir.yml' <<<"$live"; then
-    ok "live discovery finds go-tests.yml and elixir.yml ($(grep -c . <<<"$live") targets)"
+  if grep -qx 'lane-gates.yml' <<<"$live" && grep -qx 'elixir.yml' <<<"$live"; then
+    ok "live discovery finds lane-gates.yml and elixir.yml ($(grep -c . <<<"$live") targets)"
   else
-    bad "live discovery must include go-tests.yml and elixir.yml"
+    bad "live discovery must include lane-gates.yml and elixir.yml"
   fi
 
   # (12) No ledger line names a file that does not exist — a rename would

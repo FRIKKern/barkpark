@@ -1,1 +1,0 @@
-The test fails with an actionable bucket-set diff rather than a generic source-text mismatch when CSS and Elixir predicates diverge.

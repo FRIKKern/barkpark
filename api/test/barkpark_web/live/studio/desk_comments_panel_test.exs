@@ -240,6 +240,20 @@ defmodule BarkparkWeb.Studio.DeskCommentsPanelTest do
     assert String.starts_with?(style, "position-anchor: #{name};")
   end
 
+  test "on a touch screen the header's status button, its menu items and the close are 44 px" do
+    [coarse] =
+      ~r/@media \(pointer: coarse\) \{\s*([^}]*\})/
+      |> Regex.scan(CommentsPanel.css(), capture: :all_but_first)
+      |> List.flatten()
+
+    # The status button is 25 px high on a desktop; min-height wins on touch.
+    assert coarse =~ ".dk .comments .dk-comments-status"
+    assert coarse =~ ".dk .dk-comments-menu button"
+    # The close is the header's `.icon-btn`.
+    assert coarse =~ ".dk .comments .icon-btn"
+    assert coarse =~ "min-width: 44px; min-height: 44px;"
+  end
+
   test "a send opens the inspector at the new thread", c do
     comment_schema!()
     view = desk(c)
@@ -738,6 +752,40 @@ defmodule BarkparkWeb.Studio.DeskCommentsPanelTest do
     assert has_element?(view, @panel, "A viewer can post")
   end
 
+  test "resolving a saved comment draft reviews its message and resulting state before promotion",
+       c do
+    comment_schema!()
+    id = stored_comment!(c, "excerpt", "Published message")
+    {:ok, live} = Content.get_document(id, "studioComment", "production")
+
+    {:ok, draft} =
+      Content.upsert_document(
+        "studioComment",
+        %{"doc_id" => id, "content" => Map.put(live.content, "message", "Pending message")},
+        "production"
+      )
+
+    view = desk(c)
+    view |> element(@header_button) |> render_click()
+    assert_patch(view)
+    resolve(view, id)
+    assert has_element?(view, "#publish-review [data-field=message] ins", "Pending message")
+    assert has_element?(view, "#publish-review [data-field=state] ins", "resolved")
+    assert {:ok, ^live} = Content.get_document(id, "studioComment", "production")
+    assert {:ok, pending} = Content.get_document(draft.doc_id, "studioComment", "production")
+    assert {pending.rev, pending.content} == {draft.rev, draft.content}
+    BarkparkWeb.PublishReviewTestHelpers.confirm(view)
+
+    {:ok, published} = Content.get_document(id, "studioComment", "production")
+    assert published.content == Map.put(draft.content, "state", "resolved")
+
+    assert {:error, :not_found} =
+             Content.get_document(draft.doc_id, "studioComment", "production")
+
+    assert Repo.get_by!(Content.PublishApproval, published_rev: published.rev).draft_rev ==
+             draft.rev
+  end
+
   test "a viewer sees a resolved draft comment and the member's next publish keeps its state",
        c do
     comment_schema!()
@@ -747,7 +795,10 @@ defmodule BarkparkWeb.Studio.DeskCommentsPanelTest do
     {:ok, original_reply} = Content.get_document(reply, "studioComment", "production")
 
     raw = "comment-member-" <> Ecto.UUID.generate()
-    {:ok, _} = Auth.create_token(raw, "Comment editor", "production", ~w(read write), c.ws.id)
+
+    {:ok, _} =
+      Auth.create_token(raw, "Comment editor", "production", ~w(read write publish), c.ws.id)
+
     editor_conn = Plug.Test.init_test_session(build_conn(), %{"api_token" => raw})
 
     {:ok, editor, _} =
@@ -775,7 +826,7 @@ defmodule BarkparkWeb.Studio.DeskCommentsPanelTest do
     refute resolved_draft.rev == draft.rev
     assert {:ok, ^original_reply} = Content.get_document(reply, "studioComment", "production")
 
-    BarkparkWeb.EditorPost.press(editor, "publish")
+    BarkparkWeb.PublishReviewTestHelpers.publish(editor)
 
     assert {:ok, edited} = Content.get_document(root, "studioComment", "production")
     assert edited.content == resolved_draft.content
@@ -1099,6 +1150,7 @@ defmodule BarkparkWeb.Studio.DeskCommentsPanelTest do
       |> LazyHTML.from_fragment()
       |> LazyHTML.query("[phx-value-scope]")
       |> LazyHTML.attribute("phx-value-scope")
+      |> Enum.uniq()
 
     view
     |> BarkparkWeb.EditorPost.marks()

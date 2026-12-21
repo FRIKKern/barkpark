@@ -23,9 +23,10 @@ defmodule Barkpark.Tenancy.WorkspaceBundleTest do
     # pins the full-schema E1 count, so it needs the plugin/fleet tables present
     # (`mix test.core_without_owned_tables` excludes it; task-d3ecc509d4ea227d).
     @tag :owned_tables
-    test "E1 = the 49 workspace_id tables including correction and release authority" do
+    test "E1 = the 52 workspace_id tables including correction and release authority" do
       e1 = Catalog.live_e1(Repo)
-      assert length(e1) == 49
+      assert length(e1) == 52
+      assert "publish_approvals" in e1
       # workspace_access_requests (task-1b99ba8512bb758e): a request names its
       # workspace (NULL for a slug no workspace has) — E1, denied from dev.
       assert "workspace_access_requests" in e1
@@ -67,7 +68,7 @@ defmodule Barkpark.Tenancy.WorkspaceBundleTest do
       assert "epic_benchmark_experiments" in e1
 
       for table <-
-            ~w(cycle_correction_admissions cycle_correction_promotion_events
+            ~w(document_proposals proposal_changesets cycle_correction_admissions cycle_correction_promotion_events
                cycle_correction_quarantines cycle_correction_roots cycle_correction_targets
                cycle_release_gate_admissions cycle_release_gate_challenges) do
         assert table in e1, "#{table} must be exported by direct workspace ownership"
@@ -95,7 +96,7 @@ defmodule Barkpark.Tenancy.WorkspaceBundleTest do
     # pins the full-schema E2 list, so it needs the plugin/fleet tables present
     # (`mix test.core_without_owned_tables` excludes it; task-d3ecc509d4ea227d).
     @tag :owned_tables
-    test "E2 = the 19 FK-transitive children without a workspace_id column" do
+    test "E2 = the FK-transitive children without a workspace_id column" do
       # The six 20260715 cycle-fleet children joined the original six; each reaches
       # the tenant grain through a single many-to-one FK to a workspace_id parent.
       # token_sessions joined at task-57f23825b18ab55d (ruling #16 rework half): a
@@ -107,7 +108,7 @@ defmodule Barkpark.Tenancy.WorkspaceBundleTest do
                   cycle_release_gate_captures cycle_release_gate_consumptions
                   cycle_release_paper_candidates cycle_release_public_smokes datasets
                   document_popularity document_view_days epic_assignment_results epic_assignment_runtime_attempts epic_assignment_tasks
-                  epic_benchmark_attempts plugin_doc_state role_permissions task_edges
+                  epic_benchmark_attempts plugin_doc_state proposal_rejections role_permissions task_edges
                   token_sessions webhook_deliveries)
     end
 
@@ -142,6 +143,24 @@ defmodule Barkpark.Tenancy.WorkspaceBundleTest do
   # ── criterion 4a: partition sentinel RAISES on an injected tenant table ───────
 
   describe "partition sentinel (charter D10a)" do
+    test "the global proof ledger stays outside E3 while new dataset tables still raise" do
+      assert "release_proof_uses" in Catalog.live_base_tables(Repo)
+      refute "release_proof_uses" in Catalog.live_e3(Repo)
+      assert :ok = Catalog.assert_partition!(Repo)
+
+      Repo.query!("CREATE TABLE zzz_unreviewed (proof_id text PRIMARY KEY, dataset text)", [])
+
+      try do
+        assert "zzz_unreviewed" in Catalog.live_e3(Repo)
+
+        assert_raise RuntimeError, ~r/E3 drift.*zzz_unreviewed/, fn ->
+          Catalog.assert_partition!(Repo)
+        end
+      after
+        Repo.query!("DROP TABLE zzz_unreviewed", [])
+      end
+    end
+
     test "clean schema partitions exactly; an injected tenant table flips N->N+1 and RAISES" do
       assert :ok = Catalog.assert_partition!(Repo)
 
@@ -212,6 +231,9 @@ defmodule Barkpark.Tenancy.WorkspaceBundleTest do
       assert "status" in doc_member["columns"]
       # search_vector is GENERATED ALWAYS → excluded from the column list (D3).
       refute "search_vector" in doc_member["columns"]
+
+      assert doc_member["columns"] ==
+               Catalog.non_generated_columns(Repo, "documents") -- ["paper_title_attestation"]
     end
   end
 
@@ -1040,9 +1062,101 @@ defmodule Barkpark.Tenancy.WorkspaceBundleTest do
     end
   end
 
+  test "Paper event titles survive remap and default to nil on legacy remap and merge" do
+    ws = create_workspace!()
+    project = create_project!(ws)
+    {:ok, dataset} = Tenancy.get_or_create_dataset(project.id, "papers")
+
+    event =
+      Repo.insert!(%Content.MutationEvent{
+        workspace_id: ws.id,
+        project_id: project.id,
+        dataset_id: dataset.id,
+        dataset: dataset.slug,
+        type: "paper",
+        doc_id: "notes",
+        mutation: "delete",
+        rev: "old",
+        document: %{"title" => "Flattened title"},
+        paper_content_title: "Written title",
+        inserted_at: DateTime.utc_now()
+      })
+
+    {:ok, bundle} = WorkspaceBundle.export(ws.id, dataset: dataset.slug)
+    {manifest, dumps} = Archive.unpack(bundle)
+    events = ["tables", Access.filter(&(&1["name"] == "mutation_events")), "columns"]
+    assert [cols] = get_in(manifest, events)
+    assert List.last(cols) == "paper_content_title"
+    assert String.ends_with?(dumps["mutation_events"], "\tWritten title\n")
+
+    legacy =
+      repack(
+        put_in(manifest, events, Enum.drop(cols, -1)),
+        Map.update!(
+          dumps,
+          "mutation_events",
+          &String.replace_suffix(&1, "\tWritten title\n", "\n")
+        )
+      )
+
+    target = create_workspace!()
+    dest = create_project!(target)
+
+    for {archive, slug, expected} <- [{bundle, "current", "Written title"}, {legacy, "old", nil}] do
+      assert {:ok, %{remap: remap}} =
+               WorkspaceBundle.import_bundle(archive,
+                 into_dataset: [workspace_id: target.id, project_id: dest.id, slug: slug]
+               )
+
+      copy = Repo.get_by!(Content.MutationEvent, dataset_id: remap.dataset_id)
+      assert copy.document == event.document
+      assert copy.paper_content_title == expected
+    end
+
+    assert {:ok, _} = WorkspaceBundle.import_bundle(legacy, mode: :merge)
+    assert is_nil(Repo.reload!(event).paper_content_title)
+    assert {:ok, _} = WorkspaceBundle.import_bundle(bundle, mode: :merge)
+    assert Repo.reload!(event).paper_content_title == event.paper_content_title
+  end
+
   # ── merge import mode (PDS-D8/PDS-D9) ─────────────────────────────────────────────
 
   describe "merge import mode (PDS-D8): ON CONFLICT (order_columns) DO UPDATE convergence" do
+    test "an import cannot supply a Paper title attestation or retain one on overwrite" do
+      ws = create_workspace!(unique("title"))
+      project = create_project!(ws, unique("papers"))
+
+      {:ok, paper} =
+        create_document_in!(ws, project, "paper", %{"title" => "Tide", "content" => %{}})
+
+      assert is_binary(paper.paper_title_attestation)
+
+      {:ok, bundle} = WorkspaceBundle.export(ws.id)
+      {manifest, dumps} = Archive.unpack(bundle)
+      refute "paper_title_attestation" in table_index(manifest)["documents"]["columns"]
+
+      forged =
+        update_in(manifest["tables"], fn tables ->
+          Enum.map(tables, fn
+            %{"name" => "documents"} = entry ->
+              Map.update!(entry, "columns", &(&1 ++ ["paper_title_attestation"]))
+
+            entry ->
+              entry
+          end)
+        end)
+
+      assert_raise WorkspaceBundle.InvalidBundleError, ~r/paper_title_attestation/, fn ->
+        WorkspaceBundle.import_bundle(repack(forged, dumps), mode: :merge)
+      end
+
+      assert {:ok, _} = WorkspaceBundle.import_bundle(bundle, mode: :merge)
+
+      restored = Repo.reload!(paper)
+      assert restored.title == paper.title
+      assert is_nil(restored.paper_title_attestation)
+    end
+
     test "merge over a POPULATED workspace converges — mutated rows restored, deleted rows resurrected, 2nd AND 3rd import md5-stable" do
       %{ws_a: ws_a, only_a_doc: only_a_doc} = seed_two_workspaces!()
 
@@ -1960,6 +2074,35 @@ defmodule Barkpark.Tenancy.WorkspaceBundleTest do
              ]) == 0
 
       assert scalar("SELECT count(*) FROM users", []) == users_before
+    end
+
+    test "a workspace cannot export or restore the instance's spent proof IDs" do
+      %{ws_a: ws_a} = seed_two_workspaces!()
+      {:ok, bundle} = WorkspaceBundle.export(ws_a.id)
+      {manifest, dumps} = Archive.unpack(bundle)
+      table = "release_proof_uses"
+      refute Map.has_key?(table_index(manifest), table)
+      refute Map.has_key?(dumps, table)
+
+      member = %{
+        "name" => table,
+        "partition" => "E3",
+        "import_strategy" => "copy",
+        "columns" => ~w(proof_id project_id dataset release_id receipt inserted_at),
+        "order_columns" => ["proof_id"],
+        "row_count" => 0,
+        "md5" => "d41d8cd98f00b204e9800998ecf8427e"
+      }
+
+      crafted = repack(Map.update!(manifest, "tables", &[member | &1]), Map.put(dumps, table, ""))
+
+      err =
+        assert_raise WorkspaceBundle.InvalidBundleError, fn ->
+          WorkspaceBundle.import_bundle(crafted, mode: :merge)
+        end
+
+      assert err.code == "invalid_bundle"
+      assert err.message =~ table
     end
 
     test "a member table ABSENT on the target keeps the cross-version 0-row skip — the guard gates membership, table_exists?/1 gates existence" do

@@ -1,0 +1,31 @@
+# deploy/known_hosts: the pinned SSH host keys of the two production hosts
+# (issue #36455). Every runner-side ssh/scp in cp-ops.yml, crown-reconcile.yml
+# and deploy.yml, plus scripts/cp-ops.sh and scripts/crown-reconcile.sh, connects
+# with `-o StrictHostKeyChecking=yes -o UserKnownHostsFile=<this file>`. A host
+# whose key is not listed here is refused, not trusted on first use.
+#
+# Collected with `ssh-keyscan -t ed25519,rsa,ecdsa <ip>` on 2026-12-10.
+# The owner should verify them out of band (Hetzner console:
+# `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`, and the same for rsa and ecdsa).
+#   guerrilla        157.180.90.121  guerrilla.barkpark.cloud
+#     ED25519 SHA256:sCN4SUHVZJFP+iv82eGXs267rrJc0Smt4jNBEaSjcN8
+#     ECDSA   SHA256:bVTjDYwiqFyZVz6Fxf2F+ORy/ASD/CNxYlNoH68mYsA
+#     RSA     SHA256:DEB/OZkisox2XriRO7puX6wdbLiwWBcUIONuFD9wOiY
+#   control plane    178.105.92.191  barkpark.cloud
+#     ED25519 SHA256:gXuKJhqHxdFH4G+qBZoX8Stk8DcDfEefLDgHxsXXQOo
+#     ECDSA   SHA256:Ez8B4CCSk0WEGAxsnTFWuMwrRV2OU7imA5+SahN6LCI
+#     RSA     SHA256:lEPqE7v+W/CCK1P4fAONDWvCO8Eb48hFmMXCxv5mPxI
+#
+# Each line names the IP and the DNS name. CP_HOST / GUERRILLA_HOST may hold
+# either form, and ssh matches the string it was given.
+#
+# ROTATING: a rebuilt or re-keyed host fails every SSH job with "Host key
+# verification failed". To fix it, replace that host's lines here with the new
+# keys and open a PR. Get the keys from the host's own console, not only from a
+# keyscan over the network.
+157.180.90.121,guerrilla.barkpark.cloud ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBHjbYiIC3cuAp8ANcUOG/RYAPEHU/HlcdIhH00icBY9uNiwwJth7Z3eWwCFGfX2lKDBihOs3IFEbxAzKmF+L0dw=
+157.180.90.121,guerrilla.barkpark.cloud ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIG6l31jlf9dX02w9J6e08QjPmexsvncnhdgGFQ6BK2CR
+157.180.90.121,guerrilla.barkpark.cloud ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABgQC/vXTp/5QyRSFFVMB8jeoVuhixRDHjIrEfP/xebSqjF6lW2em76vtTCZ8LtwVDXwjsy/TV/DEEaWYDMx4fig3YZ9XNPUe2M7hTBOwBTcy9sgryTwvtcQ/5825EPcvqkOtI5vdvV+0oSDIxijmH1t1sX6jYv2JWHWVm1Wc3heAqjCPeofngwBctr8mlSi6MGB6ChY39MBOihH2N5zXFBoXm2Xq/Jbg+Fon703+R7s7jnLnt5A9BNn3nvwXGep5/YTr9wyhrlC+p0TCZUIeggL1/ULTWMMms6P1VGeKI4oxvgQuvMsbDep7TRaaHRn4wDjjn+0aGi9hby2PW9Kh2TMBSLl/EMu2eS9ZVh2s8PW1+NhzrqI+vtwuv/VKIpBz75qbmO2n2AxxKRi2mZe0jzKxi+Nry5J2PbK6RVcNlHHciicEWfeDNeqZb9E/WD6JXC0Rm0j5SAZ3ZAfZjRcEdrq4e0ocU8ecGi39jgcj6+bc/2uwo8PXrXR31QN8iTVAvqUk=
+178.105.92.191,barkpark.cloud ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBJ/A5W4Cc26xlIE0J72zu0g9dNIecaN40QaTesqVWLIGrsaaTpk0ijg6NOAi0TVKYjHtALY1yWIvQ+yKkK7kCPw=
+178.105.92.191,barkpark.cloud ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIG4ssrqPfXlZYvl8z+PiGmGbL7EZSfPgpF3H0cGcD9VY
+178.105.92.191,barkpark.cloud ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABgQDAcPihLvys4jz3WKNeDM8+cAo80AwQlsSBwuTD91foJ7CaXlSvh/hbSh333f0djp9P9NqoB0OdX0Uk9jmOUDuJmSSqsPTVzC+rdFp4D/CRKNoYUFVr6BKeXXwolWztTmcs/wtRa2Z5xZyiuszthh4sBR8WXyG2BSJ04wRdRPCqRcwmpysbcDdxTi4bPvca6YCYb64Y3Tz5GParDEAOUPe0LGIgbozF2O/8fujcKBmMqM5dwjeQh0sDPUf6stKxlzF0q2AbaZEJDWuXeyMvGd1bajO0PXszY15KAUqZobzTv2RZNgdcQYzOGdM+A5Ave03ASu64U7uaEuvyTlJADXRbEEb3P0iCvaTCuDVsDkqiS8nXO5bNRsO9mws41vSLkRYwio2Yi7OeNuv3Gbwkf8zfOMDjbknBifbJUT9c2i9CdWRj/2tulY+vCYM1uQonzPhumevwbXg1mq8jtvm80nb8fu40481Z2mTn3OyfrsqvgAw/sowC9c8K1dHJHzbHlJU=

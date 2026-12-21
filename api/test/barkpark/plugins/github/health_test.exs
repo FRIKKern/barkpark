@@ -187,6 +187,38 @@ defmodule Barkpark.Plugins.Github.HealthTest do
 
   # --- totality / dark plugin ------------------------------------------------
 
+  test "an absent conflict table is quiet, but a failed catalog lookup warns", %{ds: ds} do
+    # A registered owner skips the catalog. Remove it for this synchronous test.
+    key = {Barkpark.Plugins.Registry, :snapshot}
+    snapshot = :persistent_term.get(key)
+    on_exit(fn -> :persistent_term.put(key, snapshot) end)
+
+    :persistent_term.put(key, %{
+      snapshot
+      | plugins: Enum.reject(snapshot.plugins, &(&1.name == "github"))
+    })
+
+    Repo.query!("ALTER TABLE github_sync_conflicts RENAME TO hidden_github_sync_conflicts")
+
+    assert ExUnit.CaptureLog.capture_log([level: :warning], fn ->
+             assert %{db_ok: true, conflicts: %{total: 0, open: []}} = Health.snapshot(ds)
+           end) == ""
+
+    # Route only this process to an unavailable repo, leaving the sandbox intact.
+    previous = Repo.put_dynamic_repo(:unavailable_github_health_repo)
+
+    try do
+      log =
+        ExUnit.CaptureLog.capture_log([level: :warning], fn ->
+          assert %{db_ok: false, conflicts: %{total: 0, open: []}} = Health.snapshot(ds)
+        end)
+
+      assert log =~ "GitHub health could not check github_sync_conflicts in the catalog"
+    after
+      Repo.put_dynamic_repo(previous)
+    end
+  end
+
   describe "dark plugin, empty DB" do
     test "returns a fully-shaped, all-zero snapshot without raising", %{ds: ds} do
       restore_config(nil)

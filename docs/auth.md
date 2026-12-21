@@ -1,7 +1,7 @@
 <!-- doc-tier: agent | canonical-for: auth-tokens-roles | budget: 1400tok -->
 # Auth & roles
 
-Bearer tokens (`Authorization: Bearer <token>`) in `api_tokens`;
+`Authorization: Bearer <token>` against `api_tokens`;
 LiveViews read `session["api_token_session"]`
 (or `session["api_token"]`) via `on_mount`.
 
@@ -30,10 +30,12 @@ delete/archive/restore/reinstate; not self-revoke): audited; 403 on
 | Permission | Grants | Surfaces |
 |---|---|---|
 | `read` | Reads on private datasets/schemas | `…/v1/data/query/*` `/media` |
-| `write` | Mutations | `POST …/v1/data/mutate/:dataset` |
-| `public-read` | Anonymous-level GET reads | `"public-read" in permissions` (`PublicRead`), not list equality; also satisfies `:read`. Mint: `mix barkpark.rotate_public_read` / `POST …/v1/tokens` |
-| `chat` | Drive `/v1/chat` sessions of THIS workspace | `/v1/chat/*`; 403 if unbound; minted only by `create_chat_token/3` |
-| `ops` | Bokbasen publishing | `/admin/onixedit/bokbasen` (old `/admin/bokbasen` 301s) |
+| `propose` | Proposals only, no edits | `b3_propose` sessions |
+| `write` | Draft edits and deletes | `POST …/v1/data/mutate/:dataset` |
+| `publish` | With `write`: live changes and scheduling, regardless of token age | `publish_refused?/2` |
+| `public-read` | Anonymous-level GET reads | `"public-read" in permissions` (`PublicRead`); also satisfies `:read`. Mint: `mix barkpark.rotate_public_read` / `POST …/v1/tokens` |
+| `chat` | Workspace chat | `/v1/chat/*`; `bpcs_` sessions carry only `read propose chat` in one workspace, project and dataset |
+| `ops` | Bokbasen publishing | `/admin/onixedit/bokbasen` |
 | `admin` | The above + plugin-settings reveal/audit, secrets + webhooks (both tiers), flat schema CRUD (scoped: `write` + admin seat) | `/studio/settings`, `/v1/schemas/*`, `/v1/plugins/settings/*`, `/v1/secrets/*`, `/v1/webhooks/*` |
 
 > **Media upload** (`POST /media/upload`, `POST /v1/media/:dataset/upload`) needs
@@ -42,10 +44,9 @@ delete/archive/restore/reinstate; not self-revoke): audited; 403 on
 ### Hierarchy — permission ⟂ membership
 
 `admin` is a superset on the PERMISSION axis ONLY (`admin` ⊃
-`ops`, `read`, `write`; `ops` (no `read`/`write`) is separate so Bokbasen
+`ops`, `read`, `write`, `publish`; `ops` is separate so Bokbasen
 operators never see `client_secret`) and confers **no membership**.
 
-Three tiers:
 `RequireAdmin`: `admin` permission plus admin authority in the bound token's
 workspace or a workspace-less PAT owner's; a workspace-less
 machine token needs no seat. `Tenancy.Auth.authorize/3`: seat AND
@@ -53,9 +54,8 @@ machine token needs no seat. `Tenancy.Auth.authorize/3`: seat AND
 `workspace_admin?/2` checks the seat role and, for owned tokens without the
 global `admin` permission, the owner's workspace admin authority.
 
-Flat admin routes can act instance-wide (for example, `SecretController`
-pins `:global`). Workspace admin routes must resolve the target slug and
-check the caller's authority there with `workspace_admin?/2`.
+Flat admin routes can act instance-wide. Workspace admin routes check
+`workspace_admin?/2` on the resolved target.
 
 `admin` must never enter the `chat` literal: `RequireChatAccess`
 resolves it to `:global`, stamping `owner_workspace_id = NULL`
@@ -68,13 +68,13 @@ env allowlist once set (flat `/v1/secrets` too); [instance-operator-tier.md](con
 
 `POST …/v1/tokens/elevated` (`Auth.mint_delegated_token/3`), the only HTTP `admin` mint (offline: `admin-token` recovery and the seeds):
 caller has flat `admin` AND an admin seat, gets at most its own set; seated,
-audited `token_minted`. `bp token create --permissions read,write,admin`.
+audited `token_minted`. `bp token create --permissions read,write,publish`.
 `bp token rotate` needs `--force` on Cloud's credential
 (label `barkpark cloud admin`).
-Self-mint caps a PAT at `read` (member) or `read`+`write` (owner/admin).
+Self-mint caps a PAT at `read` (member) or `read,write,publish` (owner/admin).
 An opt-in workspace admin seat gives the latter schema and dataset
 administration in one workspace. Instance administration and credential
-delegation remain unavailable ([sessions](auth-user-sessions.md)).
+delegation stay unavailable ([sessions](auth-user-sessions.md)).
 
 ## LiveView `on_mount` hooks
 
@@ -82,7 +82,7 @@ delegation remain unavailable ([sessions](auth-user-sessions.md)).
 `:scoped_admin` → `workspace_admin?/2` on the URL's workspace (membership axis);
 all halt: flash + redirect to `/studio`.
 Studio redirects stale token sessions to `/login` without a valid account
-session. Public papers still open anonymously. Token editing requires `:write`.
+session. Public papers open anonymously. Token editing requires `:write`.
 
 ## Plug pipelines (HTTP)
 
@@ -91,15 +91,13 @@ session. Public papers still open anonymously. Token editing requires `:write`.
 → RequireAdmin; `:require_platform_operator` → RequirePlatformOperator, THIRD
 on `[:api, :require_admin]` (instance-global only).
 
-Mount every **flat** (`/v1/…`) admin route on `:flat_admin_api`, which
-*replaces* `:api`: `[:api, :require_admin]` hits the bug class above.
+Mount flat admin routes on `:flat_admin_api` instead of `:api`.
 `DeriveWorkspaceFromToken` is no-op-if-set: *after*
 `AssignDefaultScope` it does nothing; `FlatAdminTenancyTest` reds on a swap.
 
 ## Dev token
 
 `barkpark-dev-token` (seeded by `demo`; `clean` mints none outside dev) carries
-`["read","write","admin"]` AND a `Default` `workspace_memberships` row;
-passes every gate.
+`["read","write","admin"]` AND a `Default` seat; passes every gate.
 **MUST rotate before prod**: starter templates bake it into `BARKPARK_TOKEN`
 and `BARKPARK_SERVER_TOKEN`; replace **both**.

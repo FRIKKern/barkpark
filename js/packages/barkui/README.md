@@ -6,8 +6,6 @@
   <img alt="The button's section of the BarkUI showroom: every state, with its proof lights" src="docs/images/showroom-light.png">
 </picture>
 
-<sub>The showroom pictures are pending a retake (task-ab8cf7d42c1e9ca9).</sub>
-
 **One look for every Barkpark app.** BarkUI is meant to draw the parts our apps are made of, from buttons to page trees, and every block of a PortableDoc document, in one set of skins. What stands today: the sheet of skins, the parts the showroom lists, and the showroom check that proves each one. What is not built yet reads as planned, with no dates. It lives in Barkpark for now as the private package `@barkpark/barkui`.
 
 ## Vision
@@ -34,15 +32,11 @@ No app moves before the step written in [0004](docs/decisions/0004-ready-before-
 The daily news run fills this block from merged work that touches BarkUI. Nothing here is written by hand.
 
 <!-- news:start -->
-**Tuesday 8 December.** 14 merges touched BarkUI. Status chips choose light or dark text to reach 4.5:1, and the component checks measure checkbox and radio marks against a 3:1 floor. Desk tools share navigation that carries the active workspace, dataset and view. [The full day](../../../docs/news/2026-12-08.md)
-- **Contrast and controls:** Measure the marks on filled controls and compare the live checkbox with its checked example. ([#33263](https://github.com/FRIKKern/barkpark/pull/33263), [#36168](https://github.com/FRIKKern/barkpark/pull/36168), [#36169](https://github.com/FRIKKern/barkpark/pull/36169), [#36167](https://github.com/FRIKKern/barkpark/pull/36167))
-- **Navigation and defaults:** Switch among Desk tools without losing scope. A base sheet gives Barkifacts defaults for text, tables, forms and code. ([#36239](https://github.com/FRIKKern/barkpark/pull/36239), [#36230](https://github.com/FRIKKern/barkpark/pull/36230))
-- **Component checks:** Run checks against the whole showroom and capture fractional screenshot crops from the full page. ([#36172](https://github.com/FRIKKern/barkpark/pull/36172), [#36220](https://github.com/FRIKKern/barkpark/pull/36220), [#36218](https://github.com/FRIKKern/barkpark/pull/36218))
+**Sunday 20 December.** One merge touched BarkUI: Saturday’s news. [The full day](../../../docs/news/2026-12-20.md)
+- **News:** Saturday’s recap reached the BarkUI README. ([#37284](https://github.com/FRIKKern/barkpark/pull/37284))
 
-**Monday 7 December.** Six merged pull requests touched BarkUI. The component showroom can compare its first six React components with their web equivalents, and it uses self-hosted Geist, Geist Mono and Source Serif 4. Keyboard focus follows the shape of the controls, and the toolbar’s pressed style has browser coverage. [The full day](../../../docs/news/2026-12-07.md)
-- **Showroom:** Compare six React and web components and see the self-hosted typefaces. ([#36155](https://github.com/FRIKKern/barkpark/pull/36155), [#35484](https://github.com/FRIKKern/barkpark/pull/35484))
-- **Keyboard and checks:** Focus follows the control outline, the toolbar checks its held state, and the test launcher loads Playwright only when needed. ([#35903](https://github.com/FRIKKern/barkpark/pull/35903), [#36162](https://github.com/FRIKKern/barkpark/pull/36162), [#36161](https://github.com/FRIKKern/barkpark/pull/36161))
-- **News:** The previous edition refreshed the README. ([#36146](https://github.com/FRIKKern/barkpark/pull/36146))
+**Saturday 19 December.** One merge touched BarkUI: Friday’s news. [The full day](../../../docs/news/2026-12-19.md)
+- **News:** Friday’s recap reached the BarkUI README. ([#37206](https://github.com/FRIKKern/barkpark/pull/37206))
 <!-- news:end -->
 
 ## Where things stand
@@ -54,18 +48,18 @@ The showroom is the one home for which parts exist and what is proven for each: 
 |---|---|
 | Skins in the sheet | 6: neutral, evergreen, charple, ember, fjord, iris |
 | Surfaces a part can sit on | 4: base, raised, sunken, inverse |
-| Colour names in the sheet | 15 `--ui-*` (UI SDK's), 216 `--bark-*` (BarkUI's own) |
+| Colour names in the sheet | 15 `--ui-*` (UI SDK's), 222 `--bark-*` (BarkUI's own) |
 | UI SDK | `@ui-sdk/core` and `@ui-sdk/web` 0.1.0-beta.10, pinned to that exact version |
 
-Read from the sheet and pnpm-workspace.yaml. Last changed on 2026-12-07.
-<!-- stamp: d05d222d110025ad -->
+Read from the sheet and pnpm-workspace.yaml. Last changed on 2026-12-12.
+<!-- stamp: d56972eaf04b4d23 -->
 <!-- status:end -->
 
 | ember, dark | fjord, light |
 |---|---|
 | ![The button in the ember skin, dark](docs/images/showroom-ember-dark.png) | ![The button in the fjord skin, light](docs/images/showroom-fjord-light.png) |
 
-[Pressed soft fills in every skin, scheme and surface](docs/images/pressed-soft.png). To retake the swatches from the built sheet, run `pnpm run shots docs/images --pressed-soft` after building the showroom.
+[Pressed soft fills in every skin, scheme and surface](docs/images/pressed-soft.png). `node build/pictures.mjs` retakes them with the other pictures; `pnpm run shots docs/images --pressed-soft` retakes them alone after building the showroom.
 
 ## Where things live (one fact, one home)
 
@@ -81,6 +75,7 @@ Read from the sheet and pnpm-workspace.yaml. Last changed on 2026-12-07.
 | The name table: today's colour slots to `--ui-*` and `--bark-*` | [`design/emit/barkui.mjs`](../../../design/emit/barkui.mjs), with its surfaces and states beside it |
 | The sheet (generated; never edited) | [`api/priv/barkui/tokens.css`](../../../api/priv/barkui/tokens.css) |
 | Base styles and the one focus ring | [`css/base.css`](css/base.css) |
+| How an app with no build step loads BarkUI: the folder, the order, the attributes | [`USING.md`](USING.md); the folder is written by [`build/dist.mjs`](build/dist.mjs), its changes in [`docs/folder-changelog.md`](docs/folder-changelog.md) |
 | The checks | [`check/`](check/) in a browser, [`tests/`](tests/) without one; in CI the fast tests by `.github/workflows/js-tests.yml`, the browser check by `.github/workflows/barkui.yml`, one job per group of parts |
 | The blocks on these pages | [`build/status.mjs`](build/status.mjs) from the files; [`build/board.mjs`](build/board.mjs) from the task board |
 | The pictures on these pages | [`build/pictures.mjs`](build/pictures.mjs), on a hosted runner by `.github/workflows/barkui-readme-capture.yml`, run by hand |
@@ -93,6 +88,7 @@ build/       the showroom page, part discovery, the page blocks, the pictures
 check/       the browser check, its selftest, the surfaces shot
 css/         base styles: the page ground, type and the one focus ring
 fonts/       the faces, self-hosted with their licences: Geist, Geist Mono, Source Serif 4
+glyphs/      the pixel glyphs, the one source of glyphs.mjs and glyphs.css in the folder for apps
 parts/       one folder per part; the build, the check and the tests find parts here
 sdk/         the four behavior families and the UI SDK asset readers
 tests/       the fast tests
@@ -108,6 +104,7 @@ Node 22 and pnpm, from the repo root.
 ```sh
 cd js && pnpm install && cd packages/barkui
 pnpm run build             # dist/showroom/index.html; opens from disk, no server
+pnpm run build:dist --zip  # dist/v1/ for an app with no build step, and its zip (USING.md)
 pnpm run check             # press every part in headless Chromium, group by group, and light the page
 pnpm test                  # the fast tests
 node build/pictures.mjs    # retake every picture these pages show (after build and check)
@@ -118,6 +115,24 @@ node ../../../design/emit.mjs --write   # rewrite the sheet after a skin changes
 ```
 
 Up to 40 parts, a new part is its folder and a changeset when it uses a registered behavior. What a part folder needs, what each light reads and how the check runs in CI: [docs/PARTS.md](docs/PARTS.md).
+
+## PortableDoc slash menu
+
+With BarkUI styles loaded and canvas contract 1.26.0 or later, opt in on one canvas.
+
+```js
+import { attachSlashMenu } from '@barkpark/barkui/editor/slash-menu.mjs'
+
+const detach = attachSlashMenu(document.querySelector('bp-paper-canvas'))
+// Call detach() when the host releases the canvas.
+```
+
+Type `/head`, press Down, then Enter for Heading 2. Escape keeps what you typed.
+The canvas supplies the allowed choices and applies the selected command.
+Other menus keep their current behaviour.
+
+With both packages installed, run `node assets/paper-editor-host-tests/__barkui_slash_menu.mjs`
+from `api/` to check the built editor, UI SDK and PortableDoc validator together.
 
 ## React
 

@@ -20,6 +20,11 @@ defmodule Barkpark.Content.LiveWriteGate do
   Callers with no caller context (internal jobs, migrations, seeds) and
   callers without a draft-only seat pass unchanged; see
   `Barkpark.Tenancy.Auth.publish_refused?/2`.
+
+  A token holding `write` without `publish` is draft-only regardless of age.
+  Both decisions go through `Barkpark.Tenancy.Auth.check_publish_seat/2`:
+  the content kernel may reach `Tenancy.Auth`, not `Barkpark.Auth`
+  (tooling/concept-map/boundary-baseline.json).
   """
 
   alias Barkpark.Content.DraftId
@@ -45,11 +50,11 @@ defmodule Barkpark.Content.LiveWriteGate do
   """
   @spec check_seat(keyword()) :: :ok | {:error, :publish_not_permitted}
   def check_seat(opts) when is_list(opts) do
-    if TenancyAuth.publish_refused?(
-         Keyword.get(opts, :caller_context),
-         Keyword.get(opts, :workspace_id)
-       ),
-       do: {:error, :publish_not_permitted},
-       else: :ok
+    ctx = Keyword.get(opts, :caller_context)
+    workspace = Keyword.get(opts, :workspace_id)
+
+    Barkpark.BatchMemo.fetch(:publish_seat, {ctx, workspace}, fn ->
+      TenancyAuth.check_publish_seat(ctx, workspace)
+    end)
   end
 end

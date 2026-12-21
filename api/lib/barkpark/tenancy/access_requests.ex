@@ -10,7 +10,8 @@ defmodule Barkpark.Tenancy.AccessRequests do
   the same row shape whether the slug names a workspace or not, and a second
   ask while one is pending answers the pending row. The row for a missing
   workspace is stored with `workspace_id: nil`, so the asker's own list looks
-  the same either way and no admin ever sees it. The one different answer is
+  the same either way and no admin sees it until that slug is created and the
+  user asks again: the re-ask binds the row to the new workspace. The one different answer is
   `{:error, :already_member}`, and only a member gets it: a member already
   knows the workspace exists.
 
@@ -139,11 +140,29 @@ defmodule Barkpark.Tenancy.AccessRequests do
     {live, stale} = pending_for(user_id, slug, nil)
 
     cond do
-      live -> {:ok, own_row(live)}
+      live -> {:ok, own_row(bind(live, ws))}
       over_cap?(user_id, stale) -> {:error, :too_many_pending}
       true -> insert(changeset, user_id, slug, ws, stale)
     end
   end
+
+  # A row asked while no workspace had the slug is bound to the workspace once
+  # one does (#26890), so its admins see it. The asker's answer is the same
+  # row either way.
+  defp bind(%AccessRequest{workspace_id: nil, id: id} = row, %{id: ws_id}) do
+    case Repo.update_all(
+           from(r in AccessRequest,
+             where: r.id == ^id and is_nil(r.workspace_id) and r.status == "pending",
+             select: r
+           ),
+           set: [workspace_id: ws_id]
+         ) do
+      {1, [bound]} -> bound
+      _ -> row
+    end
+  end
+
+  defp bind(row, _ws), do: row
 
   # A member knows the workspace exists, so the role is checked for real here.
   defp member_request(changeset, user_id, slug, ws, %Membership{role: current} = seat, role) do

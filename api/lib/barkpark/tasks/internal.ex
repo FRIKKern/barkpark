@@ -8,10 +8,11 @@ defmodule Barkpark.Tasks.Internal do
   import Ecto.Query, only: [from: 2]
 
   alias Barkpark.Content
-  alias Barkpark.Content.{Document, MutationEvent}
+  alias Barkpark.Content.{CallerContext, Document, LiveWriteGate, MutationEvent}
   alias Barkpark.Repo
   alias Barkpark.Tasks.AmendmentConfirmation
   alias Barkpark.Tasks.BriefMirror
+  alias Barkpark.Tasks.CriteriaReview
   alias Barkpark.ManagedRuntime.WriteAdmission.Door
 
   # New rev token, same shape as `Content.generate_rev/0`. Kept here so the task
@@ -80,6 +81,35 @@ defmodule Barkpark.Tasks.Internal do
     end
   end
 
+  # Task verbs run synchronously in the request process. Keep the caller for the
+  # whole action, including queue selection and each cited task in a discharge.
+  # Some verbs pass only an audit token id, which cannot describe a user's seat.
+  @caller_key {__MODULE__, :live_write_caller}
+
+  def with_live_write_caller(%CallerContext{} = caller, fun) when is_function(fun, 0) do
+    previous = Process.put(@caller_key, caller)
+
+    try do
+      fun.()
+    catch
+      {__MODULE__, :publish_not_permitted} -> {:error, :publish_not_permitted}
+    after
+      if previous, do: Process.put(@caller_key, previous), else: Process.delete(@caller_key)
+    end
+  end
+
+  # Unwind the transaction before returning the refusal. In particular, an
+  # edge insert or delete can precede the dependent task's revision change.
+  # Fleet beats also use this writer. A published listener is a live row.
+  def check_live_write!(%Document{} = doc) do
+    opts = [caller_context: Process.get(@caller_key), workspace_id: doc.workspace_id]
+
+    case LiveWriteGate.check(doc.doc_id, opts) do
+      :ok -> :ok
+      {:error, :publish_not_permitted} -> throw({__MODULE__, :publish_not_permitted})
+    end
+  end
+
   # ─── The fenced content write (PDS-D451: the receipt is the STORED row) ───
   #
   # Every task CAS write path used to do the same two things: run a rev-fenced
@@ -109,11 +139,13 @@ defmodule Barkpark.Tasks.Internal do
   # the merge reconcile), so no caller's return shape moves.
   # The one write door for every task verb (Barkdown C083, D-managed-writers): a held managed
   # instance refuses here by raising, since the eighteen callers match {:ok, _} | :stale.
-  def fenced_content_write(%Document{} = doc, observed_rev, new_content, new_rev),
-    do:
-      Door.admit!(fn ->
-        admitted_fenced_content_write(doc, observed_rev, new_content, new_rev)
-      end)
+  def fenced_content_write(%Document{} = doc, observed_rev, new_content, new_rev) do
+    check_live_write!(doc)
+
+    Door.admit!(fn ->
+      admitted_fenced_content_write(doc, observed_rev, new_content, new_rev)
+    end)
+  end
 
   @doc "Run a Desk task action with field locks and announce its writes after commit."
   def with_desk_field_locks(fun) when is_function(fun, 0) do
@@ -173,6 +205,7 @@ defmodule Barkpark.Tasks.Internal do
         where: d.id == ^doc.id and d.rev == ^observed_rev,
         select: d
       )
+      |> Document.stamp_update(doc, new_rev, new_content)
 
     case Repo.update_all(query,
            set: [content: new_content, rev: new_rev, updated_at: DateTime.utc_now()]
@@ -783,16 +816,21 @@ defmodule Barkpark.Tasks.Internal do
           confirms?(update) and not guarded?(guard) ->
             {:error, :criterion_text_required}
 
-          confirms?(update) and AmendmentConfirmation.last_amender(entry) == nil ->
+          # A criterion reworded after the claim by a write that left no
+          # amendment record still has words to confirm (task-f029755fe1bf75c2):
+          # `Stamp` reads the claim and marks the update, because this merge
+          # sees only the list.
+          confirms?(update) and AmendmentConfirmation.last_amender(entry) == nil and
+              Map.get(update, "changed_since_claim") != true ->
             {:error, :nothing_to_confirm}
 
           # The amender confirming their own wording is the one pair of eyes
-          # this verb exists to add a second to.
-          confirms?(update) and
-              AmendmentConfirmation.same_worker?(
-                AmendmentConfirmation.last_amender(entry),
-                get_in(update, ["confirmation", "worker"])
-              ) ->
+          # this verb exists to add a second to. Only while that wording is
+          # the current one: an amender whose words were overwritten since is
+          # a reader of the new words, not their writer (task-f029755fe1bf75c2).
+          # The same authenticated caller under another worker name is the
+          # amender too (`AmendmentConfirmation.same_caller?/2`).
+          confirms?(update) and self_confirmation?(entry, update) ->
             {:error, :self_confirmation}
 
           true ->
@@ -847,6 +885,22 @@ defmodule Barkpark.Tasks.Internal do
   # amendment, it is a malformed one.
   defp amends?(%{"amendment" => %{}}), do: true
   defp amends?(_update), do: false
+
+  # An amendment made before the claim read the criteria did not write words
+  # changed since then: `Stamp` has already held the confirmer to the writer
+  # of those words (`CriteriaReview.confirmable/4`), and the amender of the
+  # words the claim read is a reader of the new ones (task-f029755fe1bf75c2).
+  defp self_confirmation?(entry, update) do
+    amendment = AmendmentConfirmation.current_amendment(entry)
+    record = Map.get(update, "confirmation")
+
+    not (Map.get(update, "changed_since_claim") == true and
+           AmendmentConfirmation.before?(amendment, Map.get(record, "read_at"))) and
+      (AmendmentConfirmation.same_worker?(
+         Map.get(amendment || %{}, "worker"),
+         Map.get(record, "worker")
+       ) or AmendmentConfirmation.same_caller?(amendment, record))
+  end
 
   defp confirms?(%{"confirmation" => %{}}), do: true
   defp confirms?(_update), do: false
@@ -927,7 +981,9 @@ defmodule Barkpark.Tasks.Internal do
       end
 
     record =
-      Map.put(record, "superseded_criterion", to_string(Map.get(entry, "criterion") || ""))
+      record
+      |> Map.put("superseded_criterion", to_string(Map.get(entry, "criterion") || ""))
+      |> Map.put("criterion_digest", CriteriaReview.digest(new_text))
 
     {:ok,
      entry
@@ -946,7 +1002,10 @@ defmodule Barkpark.Tasks.Internal do
         _ -> []
       end
 
-    record = Map.put(record, "amendment", AmendmentConfirmation.amendment_count(entry))
+    record =
+      record
+      |> Map.put("amendment", AmendmentConfirmation.amendment_count(entry))
+      |> Map.put("criterion_digest", CriteriaReview.digest(Map.get(entry, "criterion")))
 
     {:ok,
      entry

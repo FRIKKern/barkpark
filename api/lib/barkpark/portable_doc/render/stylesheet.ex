@@ -94,7 +94,11 @@ defmodule Barkpark.PortableDoc.Render.Stylesheet do
   # surface's tokens.
   @tokens_path Path.join(Path.dirname(@css_path), "code-tokens.css")
   @external_resource @tokens_path
-  @css Comments.strip(File.read!(@css_path) <> "\n" <> File.read!(@tokens_path))
+  @place_path Path.join(Path.dirname(@css_path), "place.css")
+  @external_resource @place_path
+  @css [@css_path, @tokens_path, @place_path]
+       |> Enum.map_join("\n", &File.read!/1)
+       |> Comments.strip()
 
   @doc """
   The canonical paper-surface CSS, comment-stripped (no `<style>` wrapper).

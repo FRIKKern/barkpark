@@ -43,9 +43,12 @@ defmodule Barkpark.Plugins.Github.Health do
       It surfaces the visible quarantine (D7) rather than hiding drift.
   """
 
+  require Logger
+
   import Ecto.Query
 
   alias Barkpark.Content.MutationEvent
+  alias Barkpark.OwnedTables
   alias Barkpark.Plugins.Github.{Acknowledgement, Conflict, Cursor, Outbox, Settings}
   alias Barkpark.Repo
 
@@ -236,19 +239,37 @@ defmodule Barkpark.Plugins.Github.Health do
   defp conflicts_snapshot(repo, dataset, workspace_ids) do
     safe(
       fn ->
-        counts = open_conflict_counts(repo, dataset, workspace_ids)
-        rows = open_conflict_rows(repo, dataset, workspace_ids)
+        # A disabled plugin can still have quarantined rows. Check the
+        # catalog before reading so a dropped table never aborts a transaction.
+        if conflict_table_present?() do
+          counts = open_conflict_counts(repo, dataset, workspace_ids)
+          rows = open_conflict_rows(repo, dataset, workspace_ids)
 
-        %{
-          out_of_band_edit: Map.get(counts, "out_of_band_edit", 0),
-          detached: Map.get(counts, "detached", 0),
-          dedup_refused: Map.get(counts, "dedup_refused", 0),
-          total: counts |> Map.values() |> Enum.sum(),
-          open: Enum.map(rows, &conflict_to_map/1)
-        }
+          %{
+            out_of_band_edit: Map.get(counts, "out_of_band_edit", 0),
+            detached: Map.get(counts, "detached", 0),
+            dedup_refused: Map.get(counts, "dedup_refused", 0),
+            total: counts |> Map.values() |> Enum.sum(),
+            open: Enum.map(rows, &conflict_to_map/1)
+          }
+        else
+          zero_conflicts()
+        end
       end,
       zero_conflicts()
     )
+  end
+
+  defp conflict_table_present? do
+    OwnedTables.present?(Conflict.__schema__(:source))
+  catch
+    kind, reason ->
+      Logger.warning(
+        "GitHub health could not check github_sync_conflicts in the catalog: " <>
+          Exception.format_banner(kind, reason, __STACKTRACE__)
+      )
+
+      false
   end
 
   # EXACT open-conflict counts grouped by kind — a `COUNT ... GROUP BY kind`,

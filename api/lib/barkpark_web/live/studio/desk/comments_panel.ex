@@ -22,10 +22,13 @@ defmodule BarkparkWeb.Studio.Desk.CommentsPanel do
 
   alias Barkpark.Content
   alias Barkpark.Content.{CommentState, DraftId}
+  alias BarkparkWeb.Studio.Desk.CommentActions
+  alias BarkparkWeb.Studio.Desk.CommentControls
   alias BarkparkWeb.Studio.Desk.FieldComments
   alias BarkparkWeb.Studio.Desk.FieldGroups
   alias BarkparkWeb.Studio.Desk.Panes
   alias BarkparkWeb.Studio.Desk.ValidationPanel
+  alias BarkparkWeb.Studio.PublishReview
   alias BarkparkWeb.Studio.StudioLive.PostIdentity
   alias BarkparkWeb.Studio.StudioLive.Shared
   alias Phoenix.LiveView.JS
@@ -98,6 +101,8 @@ defmodule BarkparkWeb.Studio.Desk.CommentsPanel do
         focus: parent[:desk_comment_field],
         identity: identity(parent),
         scope: scope_marker(parent),
+        me: CommentActions.email(parent),
+        reply?: FieldComments.post_allowed?(parent),
         menu: menu,
         anchor: "--" <> String.replace(menu, ~r/[^A-Za-z0-9_-]/, "-"),
         group:
@@ -109,7 +114,12 @@ defmodule BarkparkWeb.Studio.Desk.CommentsPanel do
       )
 
     ~H"""
-    <aside id={@id} class="dk-inspector inspector comments" aria-label={gettext("Comments")} data-desk-comments-panel>
+    <aside
+      id={@id}
+      class="dk-inspector inspector comments"
+      aria-label={gettext("Comments")}
+      data-desk-comments-panel
+    >
       <header class="dk-inspector-head">
         <h2>{gettext("Comments")}</h2>
         <button
@@ -175,8 +185,15 @@ defmodule BarkparkWeb.Studio.Desk.CommentsPanel do
             phx-click={ValidationPanel.goto(%{path: field, group: group_of(@parent, field), item: nil}, assigns, close_comments: phone)}
           >{FieldComments.field_title(@parent, field)}</button>
           <article :for={thread <- threads} class="dk-comment-thread" data-status={thread.state} data-thread={thread.id}>
-            <.item comment={thread} head identity={@identity} scope={@scope} />
-            <.item :for={reply <- thread.replies} comment={reply} identity={@identity} />
+            <.item comment={thread} head identity={@identity} scope={@scope} me={@me} />
+            <.item
+              :for={reply <- thread.replies}
+              comment={reply}
+              identity={@identity}
+              scope={@scope}
+              me={@me}
+            />
+            <CommentControls.reply :if={@reply?} thread={thread} identity={@identity} scope={@scope} me={@me} />
           </article>
         </section>
       </div>
@@ -188,12 +205,17 @@ defmodule BarkparkWeb.Studio.Desk.CommentsPanel do
   attr :head, :boolean, default: false
   attr :identity, :string, default: nil
   attr :scope, :string, default: nil
+  attr :me, :string, default: nil
 
   # `comment-item` and `comment-meta` are TanStack's names, which its
   # comments journey reads the author by.
   defp item(assigns) do
     ~H"""
-    <div class="dk-comment-item comment-item" id={"comment-#{@comment.id}"}>
+    <div
+      class="dk-comment-item comment-item"
+      id={"comment-#{@comment.id}"}
+      style={"anchor-name: #{CommentControls.item_anchor(@comment)}"}
+    >
       <span class="dk-comment-avatar" aria-hidden="true">{initial(@comment.author)}</span>
       <div class="dk-comment-body">
         <div class="dk-comment-meta comment-meta">
@@ -201,8 +223,14 @@ defmodule BarkparkWeb.Studio.Desk.CommentsPanel do
           <time :if={at = created(@comment.created_at)} datetime={@comment.created_at} title={@comment.created_at}>
             {BarkparkWeb.Studio.Desk.DocFooter.ago(at, DateTime.utc_now())}
           </time>
-          <span :if={@head and @comment[:change_state?]} class="dk-comment-actions">
+          <span :if={@comment[:edited_at]} class="dk-comment-edited">{gettext("(edited)")}</span>
+          <span
+            :if={(@head && @comment[:change_state?]) || @comment[:react?] || @comment[:edit?] || @comment[:delete?]}
+            class="dk-comment-actions"
+          >
+            <CommentControls.actions comment={@comment} head={@head} identity={@identity} scope={@scope} />
             <button
+              :if={@head and @comment[:change_state?]}
               type="button"
               class="icon-btn"
               aria-label={if @comment.state == "resolved", do: gettext("Re-open"), else: gettext("Mark comment as resolved")}
@@ -219,6 +247,7 @@ defmodule BarkparkWeb.Studio.Desk.CommentsPanel do
           </span>
         </div>
         <p class="dk-comment-message">{@comment.message || gettext("Comment unavailable")}</p>
+        <CommentControls.reactions comment={@comment} me={@me} identity={@identity} scope={@scope} />
       </div>
     </div>
     """
@@ -233,7 +262,8 @@ defmodule BarkparkWeb.Studio.Desk.CommentsPanel do
   @doc """
   The inspector's events: `desk-comments-status` (Open or Resolved),
   `desk-comments-focus` (the field a count opened it at) and
-  `desk-comment-state` (Resolve, Re-open).
+  `desk-comment-state` (Resolve, Re-open). Reply, edit, delete and
+  reactions are `CommentActions`.
   """
   def handle_event("desk-comments-status", %{"status" => status}, socket) when status in @states,
     do: {:noreply, Phoenix.Component.assign(socket, :desk_comments_status, status)}
@@ -244,7 +274,10 @@ defmodule BarkparkWeb.Studio.Desk.CommentsPanel do
        Phoenix.Component.assign(socket, desk_comment_field: field, desk_comments_status: "open")}
 
   def handle_event("desk-comment-state", params, socket),
-    do: PostIdentity.pressed(params, socket, &state/2)
+    do:
+      PostIdentity.pressed(params, socket, fn args, socket ->
+        PublishReview.press(args, socket, "desk-comment-state", &state(args, &1))
+      end)
 
   def handle_event(_event, _params, socket), do: {:noreply, socket}
 
@@ -258,8 +291,15 @@ defmodule BarkparkWeb.Studio.Desk.CommentsPanel do
              id,
              state,
              target,
-             Shared.hook_opts(socket)
+             PublishReview.opts(socket, id, Shared.hook_opts(socket))
            ) do
+        :review ->
+          PublishReview.ask(socket, "desk-comment-state", FieldComments.type_name(), [id], nil, %{
+            id: id,
+            state: state,
+            scope: scope
+          })
+
         {:ok, _} ->
           {:noreply, FieldComments.refresh(socket)}
 
@@ -273,25 +313,43 @@ defmodule BarkparkWeb.Studio.Desk.CommentsPanel do
 
   defp state(_params, socket), do: {:noreply, socket}
 
-  defp update_state(:write, id, state, {dataset, document_type, document_id}, opts) do
+  defp update_state(:write, id, state, {dataset, document_type, document_id} = target, opts) do
     type = FieldComments.type_name()
     document_id = DraftId.published_id(document_id)
 
-    # Match the patch's draft-first read and fence the patch and publish batch
-    # against changes to the root after this check.
-    with {:ok,
-          %{
-            content: %{"documentType" => ^document_type, "documentId" => ^document_id} = content,
-            rev: rev
-          }} <-
-           current_comment(id, type, dataset, opts),
-         true <- content["parentCommentId"] in [nil, ""],
-         true <- is_binary(rev) and rev != "" do
-      patch = %{"id" => id, "type" => type, "set" => %{"state" => state}, "ifRevisionID" => rev}
-      batch = [%{"patch" => patch}, %{"publish" => %{"id" => id, "type" => type}}]
-      Content.apply_mutations(batch, dataset, opts)
-    else
-      _ -> :error
+    case Content.get_document(DraftId.draft_id(id), type, dataset, opts) do
+      {:ok,
+       %{
+         content: %{"documentType" => ^document_type, "documentId" => ^document_id} = content,
+         rev: rev
+       }} ->
+        cond do
+          content["parentCommentId"] not in [nil, ""] ->
+            :error
+
+          is_nil(opts[:publish_approval]) ->
+            :review
+
+          true ->
+            Content.publish_document(
+              id,
+              type,
+              dataset,
+              [comment_state: state, expected_draft_rev: rev] ++ opts
+            )
+        end
+
+      {:error, :not_found} ->
+        # A stale confirmation must not fall through to the live-only action.
+        with nil <- opts[:publish_approval],
+             {:ok, live} <- Content.get_document(id, type, dataset, opts) do
+          CommentState.publish(id, state, target, [comment_rev: live.rev] ++ opts)
+        else
+          _ -> :error
+        end
+
+      _ ->
+        :error
     end
   rescue
     _error in [DBConnection.ConnectionError, Postgrex.Error, Ecto.QueryError] -> :error
@@ -302,16 +360,10 @@ defmodule BarkparkWeb.Studio.Desk.CommentsPanel do
 
   defp update_state(_, _, _, _, _), do: :error
 
-  defp current_comment(id, type, dataset, opts) do
-    case Content.get_document(DraftId.draft_id(id), type, dataset, opts) do
-      {:error, :not_found} -> Content.get_document(id, type, dataset, opts)
-      result -> result
-    end
-  end
-
   # ── Helpers ────────────────────────────────────────────────────────────────
 
-  defp scope_marker(assigns) do
+  @doc "The open scope as a press names it: a press from another project is refused."
+  def scope_marker(assigns) do
     case FieldComments.scope(assigns) do
       {workspace, project} -> Jason.encode!([workspace, project])
       nil -> nil
@@ -342,10 +394,11 @@ defmodule BarkparkWeb.Studio.Desk.CommentsPanel do
     for field <- Enum.reverse(fields), do: {field, Enum.reverse(Map.fetch!(groups, field))}
   end
 
-  defp identity(%{editor_doc: %{doc_id: id, type: type}, dataset: dataset}),
+  @doc "The open document a press names (`PostIdentity`), or \"\" with none."
+  def identity(%{editor_doc: %{doc_id: id, type: type}, dataset: dataset}),
     do: PostIdentity.value(dataset, type, id)
 
-  defp identity(_assigns), do: ""
+  def identity(_assigns), do: ""
 
   defp group_of(%{editor_schema: %{fields: fields}}, name) do
     case Enum.find(List.wrap(fields), &(is_map(&1) and &1["name"] == name)) do
@@ -396,6 +449,7 @@ defmodule BarkparkWeb.Studio.Desk.CommentsPanel do
     .dk .dk-edit-body:has(> .dk-inspector.comments) { position: relative; padding-right: max(320px, 33.333%) !important; }
     .dk .dk-edit-body > .dk-inspector.comments {
       --bark-desk-comment-clip: polygon(0 2px, 2px 2px, 2px 0, calc(100% - 2px) 0, calc(100% - 2px) 2px, 100% 2px, 100% calc(100% - 2px), calc(100% - 2px) calc(100% - 2px), calc(100% - 2px) 100%, 2px 100%, 2px calc(100% - 2px), 0 calc(100% - 2px));
+      anchor-name: --dk-comments-pane; anchor-scope: --dk-comments-pane;
       position: absolute; top: 0; right: 0; bottom: 0; box-sizing: border-box; display: flex; flex-direction: column; width: max(320px, 33.333%); overflow: auto; padding: 11px 12px 12px; border-left: 1px solid var(--bark-base-border); background: var(--bark-base-background); color: var(--bark-base-foreground); font-size: 13px; line-height: 19px;
     }
     .dk .comments .dk-comment-field[data-phone] { display: none; }
@@ -431,9 +485,10 @@ defmodule BarkparkWeb.Studio.Desk.CommentsPanel do
     .dk .dk-comment-item { display: flex; gap: 8px; }
     .dk .dk-comment-avatar { flex: none; display: grid; place-items: center; width: 25px; height: 25px; border-radius: 0; clip-path: var(--bark-desk-comment-clip); background: var(--bark-base-highlight); color: var(--bark-base-foreground); font-size: 11px; font-weight: 600; }
     .dk .dk-comment-body { flex: 1; min-width: 0; }
-    .dk .dk-comment-meta { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--bark-base-foreground); }
-    .dk .dk-comment-meta strong { color: var(--bark-base-foreground); font-weight: 600; }
-    .dk .dk-comment-actions { display: inline-flex; margin-left: auto; }
+    .dk .dk-comment-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; min-width: 0; font-size: 12px; color: var(--bark-base-foreground); }
+    .dk .dk-comment-meta strong { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--bark-base-foreground); font-weight: 600; }
+    .dk .dk-comment-meta time, .dk .dk-comment-meta .dk-comment-edited { flex: none; white-space: nowrap; }
+    .dk .dk-comment-actions { display: inline-flex; flex: none; margin-left: auto; }
     .dk .dk-comment-message { margin: 4px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--bark-base-foreground); }
     @media (prefers-contrast: more) {
       .dk .dk-edit-body > .dk-inspector.comments, .dk .dk-comment-thread { border-color: var(--bark-base-input); }
@@ -443,7 +498,7 @@ defmodule BarkparkWeb.Studio.Desk.CommentsPanel do
       .dk .dk-comments-menu, .dk .dk-comment-thread, .dk .dk-comment-avatar { clip-path: none; }
     }
     @media (pointer: coarse) {
-      .dk .dk-doc > .pane-header .comments-btn, .dk .comments .icon-btn, .dk .dk-comments-menu button { min-width: 44px; min-height: 44px; }
+      .dk .dk-doc > .pane-header .comments-btn, .dk .comments .icon-btn, .dk .comments .dk-comments-status, .dk .dk-comments-menu button { min-width: 44px; min-height: 44px; }
     }
     """
   end

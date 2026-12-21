@@ -109,6 +109,8 @@ defmodule Barkpark.Content.SchemaRedactionCallSiteTripwireTest do
       "unscoped arm only (no stamped scope), write scaffold",
 
     # -- scoped, but the result never reaches an Envelope redaction function.
+    "barkpark_web/live/studio/desk/bulk_run.ex:slug_refusal" =>
+      "reads field defs only, to walk slug paths before a bulk publish",
     "barkpark_web/live/studio/studio_live/shared.ex:link_target_types" =>
       "reads only the `to` types of the `link`/`linkAnnotation` object type's " <>
         "internalLink reference, for the rich-text link row's document picker " <>
@@ -118,8 +120,6 @@ defmodule Barkpark.Content.SchemaRedactionCallSiteTripwireTest do
       {:envelope_adjacent,
        "reference-FIELD detection only (drives ref_fields_for/2); the neighbouring " <>
          "Envelope.render/3 redacts with ref_schema/3's result, which DOES use the helper"},
-    "barkpark/search/query_pipeline.ex:resolve_schema" =>
-      "feeds the fail-CLOSED Highlighter, not Envelope",
     "barkpark_web/controllers/schema_controller.ex:show" =>
       "serves the schema itself; a miss is a 404, not a render",
     "barkpark_web/live/studio/desk/scope_switch.ex:there?" =>
@@ -129,10 +129,10 @@ defmodule Barkpark.Content.SchemaRedactionCallSiteTripwireTest do
       "reads only the type's title, for the \"Post / author\" line under a referring " <>
         "document in the desk's delete and unpublish dialogs; a miss prints the type " <>
         "name; no document field is read or rendered with it",
-    "barkpark_web/controllers/document_ops_controller.ex:apply_op" =>
-      "presence check before a block-op write; a miss is a 404, the schema is never rendered",
-    "barkpark_web/controllers/document_ops_controller.ex:apply_field_ops" =>
-      "presence check before a field block-op write; a miss is a 404, the schema is never rendered",
+    "barkpark_web/controllers/document_ops_controller.ex:document_opts" =>
+      "presence check before a block-op or field block-op write; a miss is a 404 and the " <>
+        "raw schema is dropped -- the `:field_revs_schema` that reaches Envelope field " <>
+        "redaction comes from field_revs_schema/3, which uses the redaction helper",
     "barkpark_web/controllers/document_actions_controller.ex:load_doc_assigns" =>
       "feeds DocActions.resolved_doc_actions/1's action registry (schema.actions / " <>
         "desk.preview) — never Envelope field redaction; a miss is a 404 before any " <>
@@ -150,12 +150,19 @@ defmodule Barkpark.Content.SchemaRedactionCallSiteTripwireTest do
       "presence check: a workspace without a sanityImageAsset schema gets no asset " <>
         "documents; the schema is never rendered",
     "barkpark/content.ex:get_schema" => "the facade delegate — this IS the raw lookup",
-    "barkpark/content.ex:owner_scoped?" => "reads the owner_scoped flag, not field visibility"
+    "barkpark/content.ex:owner_scoped?" => "reads the owner_scoped flag, not field visibility",
+    "barkpark/content/derived/engine.ex:schema" =>
+      "derived-field rules: accepts only the row stored for exactly the document's " <>
+        "workspace, project and dataset (a fallback row is refused); never rendered"
   }
 
   # ── Census 2: the redaction resolvers. Every Envelope render/redact site
   #    resolves its schema HERE, through the one two-step helper.
   @redaction_resolver_sites MapSet.new([
+                              # gh-23013: who may read a referenced document's
+                              # field, so a derived copy never reaches more
+                              # readers than Envelope would show it to
+                              "barkpark/content/derived/engine.ex:disclosed",
                               # the five pre-existing two-step sites, now delegating
                               # a bound value's target schema (the live-value
                               # resolve and the reader's binding redaction)
@@ -171,6 +178,8 @@ defmodule Barkpark.Content.SchemaRedactionCallSiteTripwireTest do
                               # or resolve the task schema here too
                               # (task-e5c77251c2de9c81)
                               "barkpark/content/papers.ex:reader_schema",
+                              "barkpark/content/papers/anonymous_view.ex:link_scope",
+                              "barkpark/content/papers/reader_title.ex:scoped_policy",
                               "barkpark_web/live/sheets_reader_live.ex:seal",
                               "barkpark/media/delivery/asset_response.ex:asset_schema",
                               "barkpark_web/controllers/share_link_controller.ex:serve",
@@ -179,17 +188,26 @@ defmodule Barkpark.Content.SchemaRedactionCallSiteTripwireTest do
                               # one line up: public anonymous read, schema
                               # resolved then Envelope.render'd.
                               "barkpark_web/controllers/preview_link_controller.ex:show",
+                              "barkpark/search/paper_titles.ex:schema",
+                              "barkpark/search/query_pipeline.ex:resolve_schema",
                               "barkpark_web/controllers/search_controller.ex:schema_resolver",
                               "barkpark_web/controllers/federated_search_controller.ex:schema_resolver",
                               "barkpark_web/channels/search_channel.ex:schema_resolver",
-                              "barkpark_web/controllers/history_controller.ex:show",
+                              "barkpark_web/live/studio/studio_live/viewer_clamp.ex:list_schema",
                               "barkpark_web/controllers/history_controller.ex:restore_with",
-                              # Sanity's history documents call: each snapshot is
-                              # Envelope.render'd for the caller, as show/2 does
-                              "barkpark_web/controllers/history_controller.ex:render_history_document",
+                              # List, detail, history documents and incremental
+                              # sync share the snapshot redaction schema.
+                              "barkpark_web/controllers/history_controller.ex:revision_schema",
                               # Sanity's transactions call: each revision's snapshot
                               # is Envelope.render'd for the caller, as show/2 does
                               "barkpark_web/controllers/transactions_controller.ex:put_schema",
+                              # contract 0.2 block ops: the schema rides as
+                              # :field_revs_schema into the response, where
+                              # Envelope.render redacts fieldRevs by it
+                              # (task-f4557fe164b3f42a)
+                              "barkpark_web/controllers/document_ops_controller.ex:field_revs_schema",
+                              # Check field visibility before issuing or replaying a receipt.
+                              "barkpark/content/document_saves.ex:readable",
                               "barkpark_web/controllers/listen_controller.ex:fetch_schema",
                               "barkpark_web/controllers/tasks_controller.ex:seal_ctx",
                               "barkpark/content/export.ex:fetch_schema",

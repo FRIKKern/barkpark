@@ -30,6 +30,15 @@ type CaddyOpts struct {
 	// traffic reaches the box before the health gate anyway. The caller OWNS the
 	// promise that a later restart happens before the box serves.
 	SkipAppRestart bool
+	// SandboxCertPath and SandboxKeyPath, when both are set, add the Barkifact
+	// sandbox host block (caddyfile.RenderSandboxHost) for *.media.<fqdn> and
+	// media.<fqdn>, the family the app derives from PHX_HOST. They name a
+	// wildcard certificate for those two names, issued over DNS-01 outside
+	// Caddy. Unset (the default), the Caddyfile is unchanged: no sandbox host
+	// is served until DNS and that certificate exist. Only one of the two set
+	// is a mistake, not "off": the render fails and CaddySteps writes nothing.
+	SandboxCertPath string
+	SandboxKeyPath  string
 }
 
 // fqdn renders the full public hostname Caddy fronts: "<name>.<domain>".
@@ -55,6 +64,10 @@ const caddyfileTemplate = `# Managed by bp setup (cloud-4) — barkpark.cloud au
 {{.FQDN}} {
 	reverse_proxy localhost:{{.AppPort}}
 {{.Maintenance}}}
+{{- if .Sandbox}}
+
+{{.Sandbox}}
+{{- end}}
 `
 
 // caddyfileData is the template binding — the FQDN, the app port, and the
@@ -64,6 +77,7 @@ type caddyfileData struct {
 	FQDN        string
 	AppPort     int
 	Maintenance string
+	Sandbox     string // the sandbox host block, or "" when it is off
 }
 
 // renderCaddyfile renders the Caddyfile bytes for opts. It is pure (no I/O), so
@@ -80,6 +94,19 @@ func renderCaddyfile(opts CaddyOpts) (string, error) {
 	if opts.AppPort <= 0 {
 		return "", fmt.Errorf("renderCaddyfile: AppPort must be a positive port (e.g. 4000), got %d", opts.AppPort)
 	}
+	var sandbox string
+	if opts.SandboxCertPath != "" || opts.SandboxKeyPath != "" {
+		block, err := caddyfile.RenderSandboxHost(caddyfile.SandboxHost{
+			Suffix:   "media." + opts.fqdn(),
+			Upstream: fmt.Sprintf("localhost:%d", opts.AppPort),
+			CertPath: opts.SandboxCertPath,
+			KeyPath:  opts.SandboxKeyPath,
+		})
+		if err != nil {
+			return "", fmt.Errorf("renderCaddyfile: %w", err)
+		}
+		sandbox = strings.TrimSuffix(block, "\n")
+	}
 	tmpl, err := template.New("caddyfile").Parse(caddyfileTemplate)
 	if err != nil {
 		return "", fmt.Errorf("renderCaddyfile: parse template: %w", err)
@@ -89,6 +116,7 @@ func renderCaddyfile(opts CaddyOpts) (string, error) {
 		FQDN:        opts.fqdn(),
 		AppPort:     opts.AppPort,
 		Maintenance: caddyfile.MaintenanceHandler("\t"),
+		Sandbox:     sandbox,
 	}
 	if err := tmpl.Execute(&buf, data); err != nil {
 		return "", fmt.Errorf("renderCaddyfile: execute template: %w", err)
@@ -124,14 +152,19 @@ func renderCaddyfile(opts CaddyOpts) (string, error) {
 // A later task (cloud-6) wires these into the go-live sequence; this generator
 // is standalone and does not alter deploy.go's existing flow.
 //
-// If renderCaddyfile rejects opts (bad name/domain/port), caddySteps falls back
-// to an empty rendered Caddyfile in the write step so the returned slice is
-// always well-formed; callers that care validate opts up front (the build path
-// in cloud-6 will). The render error is intentionally not surfaced here to keep
-// the generator total — provision.go's step builders are likewise total.
+// If renderCaddyfile rejects opts (bad name/domain/port, half a sandbox
+// cert pair, an unsafe sandbox value), the plan is ONE step that fails with the
+// render error, so a run stops before it touches the box: no install, and the
+// box's /etc/caddy/Caddyfile is left as it was. It used to write an EMPTY
+// Caddyfile instead, and a reload of that takes every site on the box down.
+// The generator stays total (provision.go's step builders are too); the
+// failure moves to the first step a runner execs.
 func CaddySteps(opts CaddyOpts) []step {
 	fqdn := opts.fqdn()
-	caddyfile, _ := renderCaddyfile(opts)
+	caddyfile, err := renderCaddyfile(opts)
+	if err != nil {
+		return []step{refuseStep("refuse: the Caddyfile does not render, so nothing is written", err)}
+	}
 
 	steps := []step{
 		caddyInstallStep(),
@@ -151,6 +184,18 @@ func CaddySteps(opts CaddyOpts) []step {
 		caddyReloadStep(),
 		ufwDenyAppPortStep(opts.AppPort),
 	)
+}
+
+// refuseStep is a step that only fails: it prints err on stderr and exits 1.
+// The message rides as a positional argument, never inside the script, so no
+// value in it can run as shell.
+func refuseStep(title string, err error) step {
+	argv := []string{"bash", "-c", `printf 'bp setup: %s\n' "$1" >&2; exit 1`, "bp-setup", err.Error()}
+	return step{
+		Title: title,
+		Cmd:   shJoin(argv),
+		Argv:  argv,
+	}
 }
 
 // caddyInstallFunc is the install_caddy_pkg shell function, cut out of

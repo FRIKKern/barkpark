@@ -3826,7 +3826,7 @@ type DeployCoverageCohorts struct {
 //     names the AUTHORITY that was missing, and that authority is a TOKEN
 //     ability, not membership of an operator allowlist — a reader that pins the
 //     old operator-route sentence here would send a team owner to edit
-//     PLATFORM_ADMIN_EMAILS, a remedy that cannot change this refusal.
+//     PLATFORM_ADMIN_USER_IDS, a remedy that cannot change this refusal.
 //   - 422 {"error":"no_team"} — the credential resolves to no team, so there is
 //     no population to take a census over. This is a DIFFERENT refusal from the
 //     window one below and shares only its status: no window can fix it.
@@ -4623,10 +4623,10 @@ func (c *Client) rolloutRequest(ctx context.Context, method, path string) (Rollo
 // which sent a reader hunting for a team grant that has no bearing on it.)
 //
 // The rollout verbs now call the `/v1/operator/autoupdate*` trio, gated by
-// `Auth.require_platform_operator/2` (router.ex): a valid session whose email is
-// on `Notifications.platform_admin_emails/0` — the `PLATFORM_ADMIN_EMAILS`
-// allowlist, the SAME one behind `/v1/me`'s `platform_operator` boolean and the
-// console's Operator surface. One principal, both surfaces. The `/v1/admin/*`
+// `Auth.require_platform_operator/2` (router.ex): a valid session whose user id
+// is on `PlatformAdmins` — the `PLATFORM_ADMIN_USER_IDS` allowlist, the SAME
+// one behind `/v1/me`'s `platform_operator` boolean and the console's Operator
+// surface. One principal, both surfaces. The `/v1/admin/*`
 // routes are untouched and stay the WORKER's (the off-box provisioner), so this
 // is a reachability fix, not a widening: neither door accepts the other's
 // credential, and router_operator_test.exs asserts that in both directions.

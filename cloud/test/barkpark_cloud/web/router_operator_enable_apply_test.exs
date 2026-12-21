@@ -23,8 +23,8 @@ defmodule BarkparkCloud.Web.RouterOperatorEnableApplyTest do
   @password "correct-horse-battery"
 
   setup do
-    prior = Application.get_env(:barkpark_cloud, :platform_admin_emails, [])
-    on_exit(fn -> Application.put_env(:barkpark_cloud, :platform_admin_emails, prior) end)
+    prior = Application.get_env(:barkpark_cloud, :platform_admin_user_ids, [])
+    on_exit(fn -> Application.put_env(:barkpark_cloud, :platform_admin_user_ids, prior) end)
     :ok
   end
 
@@ -44,7 +44,7 @@ defmodule BarkparkCloud.Web.RouterOperatorEnableApplyTest do
 
   defp operator_token do
     {user, _team, token} = user_and_team("owner")
-    Application.put_env(:barkpark_cloud, :platform_admin_emails, [user.email])
+    Application.put_env(:barkpark_cloud, :platform_admin_user_ids, [user.id])
     token
   end
 
