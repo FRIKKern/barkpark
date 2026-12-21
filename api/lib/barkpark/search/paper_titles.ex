@@ -15,22 +15,58 @@ defmodule Barkpark.Search.PaperTitles do
   # Indx scores one corpus and caps it before type filtering. Even a paper
   # outside the requested type can displace another hit. A schema or target
   # may change between builds, so check the whole tenant before using it.
-  def shared?(dataset, opts) do
+  def shared?(dataset, opts, indexed_titles) do
     tenant = Keyword.take(opts, [:workspace_id, :project_id, :memoize])
 
-    WriteScope.request_memo(opts, {:indx_titles, dataset, tenant}, fn ->
-      papers = Content.Query.corpus_scope_ids_query(["paper"], dataset, tenant)
+    live =
+      WriteScope.request_memo(opts, {:indx_titles, dataset, tenant}, fn ->
+        papers = Content.Query.corpus_scope_ids_query(["paper"], dataset, tenant)
 
-      case schema(dataset, tenant) do
-        %{visibility: "public"} = schema ->
-          unrestricted?(schema, CallerContext.anonymous()) and
-            not Repo.exists?(where(papers, ^ReaderTitle.bindings()))
+        case schema(dataset, tenant) do
+          %{visibility: "public"} = schema ->
+            if unrestricted?(schema, CallerContext.anonymous()) and
+                 not Repo.exists?(where(papers, ^ReaderTitle.bindings())) do
+              live_titles(papers)
+            end
 
-        _ ->
-          not Repo.exists?(papers)
-      end
-    end)
+          _ ->
+            if not Repo.exists?(papers), do: []
+        end
+      end)
+
+    # Memoize the tenant read, never the comparison. A swap can change
+    # the dataset between engine selection and a direct retriever call.
+    fresh?(live, indexed_titles)
   end
+
+  # A repair can leave both the revision and updated_at untouched. Compare
+  # the actual column, without loading any block trees or preview copies.
+  defp live_titles(papers) do
+    papers
+    |> exclude(:select)
+    |> select([d], {d.doc_id, d.title})
+    |> limit(^(@projection_limit + 1))
+    |> Repo.all()
+    |> Enum.map(fn {id, title} -> {id, fingerprint(title)} end)
+  end
+
+  defp fresh?([], nil), do: true
+
+  defp fresh?(rows, indexed)
+       when is_list(rows) and length(rows) <= @projection_limit and is_map(indexed) do
+    # A rebuild normally includes only published documents. Incremental
+    # writes can also put drafts in the pool, before perspective filtering.
+    included =
+      Enum.reject(rows, fn {id, _} ->
+        String.starts_with?(id, "drafts.") and not Map.has_key?(indexed, id)
+      end)
+
+    length(included) == map_size(indexed) and Map.new(included) == indexed
+  end
+
+  defp fresh?(_, _), do: false
+
+  def fingerprint(title), do: :crypto.hash(:sha256, :erlang.term_to_binary(title))
 
   defp schema(dataset, opts) do
     case Content.Schema.get_schema_for_redaction("paper", dataset, opts) do

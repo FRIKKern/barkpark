@@ -253,13 +253,14 @@ defmodule Barkpark.Search.QueryPipeline do
         Retrievers.resolve(%{"engine" => engine}, scope, retriever_opts)
       end
 
-    # Engine honesty: the requested engine only counts as SERVED when its own
-    # retriever module answered. Both silent postgres substitutions — the D3-b
-    # tenant gate above and Retrievers.resolve/1's unknown-engine fallback —
-    # resolve to DocumentsRetriever, so the module identity IS the truth.
-    primary_engine = if retriever == DocumentsRetriever, do: "postgres", else: engine
-
     {hits, total, engine_meta} = retriever.search(scope, parsed, config, retriever_opts)
+
+    # An engine can discover stale records only after fetching its pool.
+    # Report the same fallback as a refusal at dispatch time.
+    primary_engine =
+      if retriever == DocumentsRetriever or engine_meta[:postgres_fallback] == true,
+        do: "postgres",
+        else: engine
 
     strategy = Map.get(config, "zero_hit_strategy", "drop_tokens")
     # Thin-results threshold: when a query returns SOME but few hits, widening

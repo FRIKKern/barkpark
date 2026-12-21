@@ -36,25 +36,68 @@ defmodule Barkpark.Search.IndxReaderTitleTest do
     def search(scope, parsed, config, opts),
       do: Retriever.search(scope, parsed, config, Keyword.put(opts, :client, __MODULE__))
 
-    def search_full("paper-title-fixture", text, _opts) do
-      send(self(), {:searched, text})
-      {:ok, %{records: [%{"documentKey" => 1}]}}
+    def create_or_open(_, _), do: :ok
+    def analyze_string(_, _, _), do: :ok
+    def set_field_configuration(_, _, _), do: :ok
+    def index_dataset(_, _), do: :ok
+    def get_status(_, _), do: {:ok, Process.get(:index_status, %{"isIndexed" => true})}
+
+    def update_json_record(dataset, key, new_record, opts) do
+      load_string(
+        dataset,
+        Enum.map(records(dataset), fn row ->
+          if row["id"] == key, do: new_record, else: row
+        end),
+        opts
+      )
     end
 
-    def get_json("paper-title-fixture", [1], _opts) do
-      {:ok, [%{"_id" => "indx-reader-first", "_type" => "paper", "title" => "Open heading"}]}
+    def delete_json_record(dataset, key, opts) do
+      load_string(dataset, Enum.reject(records(dataset), &(&1["id"] == key)), opts)
     end
+
+    def load_string(dataset, records, _) do
+      Process.put({__MODULE__, dataset}, records)
+      :ok
+    end
+
+    def get_number_of_json_records(dataset, _), do: {:ok, length(records(dataset))}
+
+    def search_full(dataset, text, _opts) do
+      send(self(), {:searched, text})
+
+      matches =
+        for row <- records(dataset),
+            String.contains?(String.downcase(row["title"]), String.split(String.downcase(text))),
+            do: %{"documentKey" => row["id"]}
+
+      {:ok, %{records: matches}}
+    end
+
+    def get_json(dataset, keys, _opts) do
+      {:ok, Enum.filter(records(dataset), &(&1["id"] in keys))}
+    end
+
+    defp records(dataset), do: Process.get({__MODULE__, dataset})
   end
 
-  setup do
+  defp rebuild(scope, papers) do
+    key = Indexer.index_key(@ds, scope)
+    {:ok, result} = Indexer.rebuild(key, papers, client: Engine)
+    Indexer.swap(key, result)
+  end
+
+  @moduletag :tmp_dir
+  setup %{tmp_dir: dir} do
     ws = Tenancy.get_default_workspace()
     project = Tenancy.get_default_project()
     scope = [workspace_id: ws.id, project_id: project.id]
     SurfaceConfigs.seed_defaults!()
 
     pointers = :persistent_term.get(@pointer, %{})
-    key = Indexer.index_key(@ds, scope)
-    :persistent_term.put(@pointer, Map.put(pointers, key, %{dataset: "paper-title-fixture"}))
+    persistence = Barkpark.Plugins.Indx.Persistence
+    previous_dir = Application.fetch_env(:barkpark, persistence)
+    Application.put_env(:barkpark, persistence, dir: dir)
 
     previous = Application.fetch_env(:barkpark, :search_retrievers)
     engines = Application.get_env(:barkpark, :search_retrievers, %{})
@@ -62,6 +105,11 @@ defmodule Barkpark.Search.IndxReaderTitleTest do
 
     on_exit(fn ->
       :persistent_term.put(@pointer, pointers)
+
+      case previous_dir do
+        {:ok, original} -> Application.put_env(:barkpark, persistence, original)
+        :error -> Application.delete_env(:barkpark, persistence)
+      end
 
       case previous do
         {:ok, original} -> Application.put_env(:barkpark, :search_retrievers, original)
@@ -89,6 +137,7 @@ defmodule Barkpark.Search.IndxReaderTitleTest do
       end
 
     schema(scope, [])
+    rebuild(scope, papers)
     assert Retriever.ready?(@ds, scope)
     %{papers: papers, scope: scope}
   end
@@ -126,6 +175,109 @@ defmodule Barkpark.Search.IndxReaderTitleTest do
     assert meta.engine_used == "indx"
     assert hit.doc_id == paper.doc_id
     assert meta.highlights[hit.doc_id]["title"] =~ "<mark>open</mark>"
+  end
+
+  test "a title-only repair bypasses the stale index until a fresh rebuild", ctx do
+    [paper, other] = ctx.papers
+    id = paper.doc_id
+    reader = CallerContext.anonymous()
+    opts = [engine: "indx", type: "paper", caller_context: reader, limit: 1] ++ ctx.scope
+
+    # The heading is already correct. Neither the revision nor updated_at
+    # changes when the repair replaces the column and its cached preview.
+    set_title(paper, "Zoralpha", paper.content)
+    stale = index(paper, ctx.scope, "rebuild")
+    assert stale.title == "Zoralpha"
+    rebuild(ctx.scope, [stale, other])
+
+    assert {[%{doc_id: ^id}], 1, %{engine_used: "indx"}} =
+             Content.search_documents("Zoralpha", @ds, opts)
+
+    assert_received {:searched, _}
+
+    set_title(paper, paper.title, paper.content)
+    {docs, count, meta} = Content.search_documents("Zoralpha", @ds, opts)
+    assert {Enum.map(docs, & &1.doc_id), count} == {[], 0}
+    assert meta.engine_used == "postgres"
+    assert meta.highlights == %{}
+    assert {[^id], 1, _} = search(ctx.scope, "Open", reader, type: "paper", suggest: true)
+    refute Retriever.ready?(@ds, ctx.scope)
+    refute_received {:searched, _}
+
+    rebuild(ctx.scope, [index(paper, ctx.scope, "rebuild"), other])
+    assert Retriever.ready?(@ds, ctx.scope)
+
+    assert {[%{doc_id: ^id}], 1, %{engine_used: "indx"}} =
+             Content.search_documents("Open", @ds, opts)
+
+    assert_received {:searched, _}
+  end
+
+  test "a stale exact title cannot displace a current match on the first page", ctx do
+    [paper, other] = ctx.papers
+    set_title(paper, "Pier", paper.content)
+    rebuild(ctx.scope, [index(paper, ctx.scope, "upsert"), other])
+    opts = [type: "paper", limit: 1, client: Engine] ++ ctx.scope
+    parsed = %{terms: ["Pier"]}
+    assert {[first], 2, _} = Retriever.search(@ds, parsed, %{}, opts)
+    assert first.doc_id == paper.doc_id
+    assert_received {:searched, _}
+
+    set_title(paper, paper.title, paper.content)
+    assert {[winner], 1, _} = Retriever.search(@ds, parsed, %{}, opts)
+    assert winner.doc_id == other.doc_id
+    assert {[], 1, _} = Retriever.search(@ds, parsed, %{}, [offset: 1] ++ opts)
+    refute_received {:searched, _}
+  end
+
+  test "a stale engine response cannot rank against a matching stored fingerprint", ctx do
+    [paper, other] = ctx.papers
+    key = Indexer.index_key(@ds, ctx.scope)
+    dataset = Indexer.current_dataset(key)
+    id = Indexer.key_for_id(paper.doc_id)
+    {:ok, [record]} = Engine.get_json(dataset, [id], [])
+    Engine.update_json_record(dataset, id, %{record | "title" => "Pier"}, [])
+    assert Retriever.ready?(@ds, ctx.scope)
+
+    assert {[winner], 1, _} = search(ctx.scope, "Pier", CallerContext.anonymous(), limit: 1)
+    assert_received {:searched, _}
+    assert winner == other.doc_id
+  end
+
+  test "only a confirmed update restores Indx and its proof survives restart", ctx do
+    [paper | _] = ctx.papers
+    key = Indexer.index_key(@ds, ctx.scope)
+    dataset = Indexer.current_dataset(key)
+    set_title(paper, "Harbour", paper.content)
+    changed = index(paper, ctx.scope, "upsert")
+    refute Retriever.ready?(@ds, ctx.scope)
+
+    Process.put(:index_status, %{"isIndexed" => true, "reIndexRequired" => true})
+    assert {:reindex_required, _} = Indexer.upsert_record(key, changed, client: Engine)
+    refute Retriever.ready?(@ds, ctx.scope)
+
+    Process.delete(:index_status)
+    assert :ok = Indexer.upsert_record(key, changed, client: Engine)
+    assert Retriever.ready?(@ds, ctx.scope)
+    :persistent_term.put(@pointer, Map.delete(:persistent_term.get(@pointer), key))
+    assert :ok = Indexer.restore_pointer(key, dataset)
+    assert Retriever.ready?(@ds, ctx.scope)
+
+    Repo.delete!(paper)
+    refute Retriever.ready?(@ds, ctx.scope)
+    assert :ok = Indexer.delete_record(key, paper.doc_id, client: Engine)
+    assert Retriever.ready?(@ds, ctx.scope)
+  end
+
+  test "an unverified rebuild or legacy pointer cannot authorize Paper search", ctx do
+    key = Indexer.index_key(@ds, ctx.scope)
+    {:ok, pending} = Indexer.rebuild(key, ctx.papers, client: Engine, poll_attempts: 0)
+    Indexer.swap(key, pending)
+    refute Retriever.ready?(@ds, ctx.scope)
+    Indexer.swap(key, %{new_dataset: pending.new_dataset, key_map: pending.key_map})
+    refute Retriever.ready?(@ds, ctx.scope)
+    assert :ok = Indexer.upsert_record(key, hd(ctx.papers), client: Engine)
+    refute Retriever.ready?(@ds, ctx.scope)
   end
 
   test "swapping hidden titles preserves hits, order, pages, counts and highlights", ctx do

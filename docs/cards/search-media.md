@@ -4,7 +4,7 @@
 OWNER doc: **docs/search/INTELLIGENCE.md** — search architecture, the analytics ops contract (crystallizer at 03:30/04:00 UTC, 90-day retention, `X-BP-Search-Parent` lineage header), and the design-principle constraints. Read it before touching anything under `api/lib/barkpark/search/`.
 
 Shape of the system:
-- `QueryPipeline.search/4` ranks results from surface, scope and context. Retrievers are pluggable (`documents_retriever.ex`); Indx rides that seam via `engine=indx` and stays outside the plugin registry. Media search uses `api/lib/barkpark/media/delivery/retriever.ex` (`Barkpark.Media.Delivery.Retriever`), which does not implement `Barkpark.Search.Retriever`.
+- `QueryPipeline.search/4` ranks results from surface, scope and context. With `engine=indx`, stale or unverified Paper titles route the search to Postgres before ranking. Media search uses `api/lib/barkpark/media/delivery/retriever.ex` (`Barkpark.Media.Delivery.Retriever`), which does not implement `Barkpark.Search.Retriever`.
 - `Intelligence.record/6` + `record_interaction/4` capture query/interaction events; the crystallizer batch-distills them.
 - Phase tracker + deliberate-skip table (P9/P10 triggers) → docs/search/ROADMAP.md.
 
