@@ -292,7 +292,7 @@ ONLY what this prints:
   ```
   States: triaging, cancelled-stale, claimed, building, pr-open, merged, closed, blocked.
 - **Message `main`** (`SendMessage(to: "main")`) ONLY for: a cross-lane request, a
-  blocked-on-user decision, a Fable/quota death you cannot route around, or your lane
+  blocked-on-user decision, a quota death you cannot route around, or your lane
   running dry. First line = the ask in one sentence.
 - **Never wait** on a reply; hold that one row and keep the other four workers busy.
 

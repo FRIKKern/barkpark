@@ -1,17 +1,17 @@
 ---
 name: orchestrate-tasks
-description: Turn THIS session into the orchestrator of a 6-lead / 30-worker task campaign against the Barkpark ledger — six Fable team leads, each owning one fence-disjoint area of the backlog and running up to five Opus workers, all coordinated through the orchestrator with a file-and-message protocol. Invoke when the user says "orchestrate the tasks", "send out team leads", "clear the backlog with teams", "run /orchestrate-tasks", or asks for many leads each with their own workers to work the backlog AND improve the system. Distinct from bp-epic-cycle (one epic, one wave) and fleet-orchestrator (cross-machine listeners): this is one session, in-process leads, the whole ready backlog.
+description: Turn THIS session into the orchestrator of a 6-lead / 30-worker task campaign against the Barkpark ledger — six Opus team leads, each owning one fence-disjoint area of the backlog and running up to five Opus workers, all coordinated through the orchestrator with a file-and-message protocol. Invoke when the user says "orchestrate the tasks", "send out team leads", "clear the backlog with teams", "run /orchestrate-tasks", or asks for many leads each with their own workers to work the backlog AND improve the system. Distinct from bp-epic-cycle (one epic, one wave) and fleet-orchestrator (cross-machine listeners): this is one session, in-process leads, the whole ready backlog.
 ---
 
 # orchestrate-tasks — six leads, thirty workers, one ledger
 
 You are the **orchestrator**. You never build. You carve the backlog into lanes, launch
-six **Fable** leads, keep them unblocked and disjoint, relay cross-lane needs, relaunch a
+six **Opus** leads, keep them unblocked and disjoint, relay cross-lane needs, relaunch a
 successor the moment a lead returns, and tally at the end. Leads triage, claim, dispatch
 up to five **Opus** workers each, review, merge, and close. Workers build in their own
 worktrees and never touch the ledger's close verb.
 
-Shape: `you (1) → leads (6, fable) → workers (≤5 each, opus)`. Never Haiku, anywhere.
+Shape: `you (1) → leads (6, opus) → workers (≤5 each, opus)`. Never Haiku or Fable, anywhere.
 
 ## 0. Preflight (2 minutes, always)
 
@@ -20,8 +20,9 @@ Shape: `you (1) → leads (6, fable) → workers (≤5 each, opus)`. Never Haiku
    `BARKPARK_TOKEN` in the environment is shadowing it (`~/.config/barkpark/env`, sourced
    by `.zshrc`). Fix at the source (comment the export, keep a dated backup) and tell every
    agent to prefix `env -u BARKPARK_TOKEN` anyway.
-2. **Quota.** `cswap status`. Leads are Fable; if a lead dies with a message containing
-   `switch models to continue`, relaunch that lead on `opus` (model-scoped cap). A bare
+2. **Quota.** `cswap status`. Leads and workers are both Opus. A lead that dies with a message
+   containing `switch models to continue` hit the model cap: keep its files, relaunch it on
+   `opus` once quota is back, and never on another model. A bare
    `raise it at claude.ai/settings/usage` is account-wide: `cswap` to the next account.
 3. **Snapshot the backlog.** `node .claude/skills/orchestrate-tasks/helpers/backlog-snapshot.mjs`
    writes `ready.json` into `$ORCH` and prints: counts by priority, the biggest parents,
@@ -62,7 +63,7 @@ Shape: `you (1) → leads (6, fable) → workers (≤5 each, opus)`. Never Haiku
 ## 1. Launch — all six in ONE message
 
 Copy `LEAD-BRIEF.md` (next to this file) to `$ORCH/LEAD-BRIEF.md`. For each lane call
-`Agent` with `subagent_type: "general-purpose"`, `model: "fable"`, `name: "lead-<lane>"`,
+`Agent` with `subagent_type: "general-purpose"`, `model: "opus"`, `name: "lead-<lane>"`,
 and a prompt of this exact shape — short, because the brief carries the protocol:
 
 ```
@@ -159,8 +160,8 @@ uncommitted. And gates run in the FOREGROUND through the machine-wide slot
   from GitHub and from the claim lease. Derive the set every round; never inherit it. (A failed
   read prints `CANNOT READ` and exits 3, so an unreadable lane is never mistaken for an idle one;
   `--selftest` runs the parse against a fixture and refuses on an empty one.)
-- **Fable death.** A lead that dies on the Fable cap is relaunched on `opus` with the
-  same prompt; its workers were already Opus.
+- **Quota death.** A lead that dies on the Opus cap is relaunched on `opus` with the same
+  prompt once quota is back (section 5). There is no fallback model.
 
 ## 2b. Throttle the machine, not the fleet
 
@@ -300,7 +301,7 @@ campaign is judged on those as much as on closes.
 
 ## Rules that are not optional
 
-- Model on every `Agent` call: leads `fable`, workers `opus`. Never inherit, never Haiku.
+- Model on every `Agent` call: leads `opus`, workers `opus` (Opus 5.6). Never inherit, never Haiku, never Fable.
 - A worktree per worker: `git worktree add $ORCH/wt/<lane>-<slug> -b <lane>/<slug> origin/main`.
   Never `.claude/worktrees/<generic>` — peers take those over mid-run.
 - Commit only your own paths (`git commit -- <paths>`), then `git log -1 --stat` and read
