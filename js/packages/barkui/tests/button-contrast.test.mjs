@@ -4,7 +4,7 @@ import { contrastFromLuminance } from '../../../../design/derive.mjs'
 import { SURFACES } from '../build/page.mjs'
 import { skinNames, tokensPath } from '../build/showroom.mjs'
 import { splitList } from '../check/selectors.mjs'
-import { contrastDip, flatten, namedRules, readRules, readSchemes, resolveVars, targets, transitionFindings, transitionsOf } from './transition-contrast.mjs'
+import { backgroundOf, contrastDip, flatten, namedRules, readRules, readSchemes, resolveVars, transitionFindings, transitionsOf } from './transition-contrast.mjs'
 
 const css = readRules(readFileSync(new URL('../parts/button/part.css', import.meta.url), 'utf8'))
 const base = flatten(readRules(readFileSync(new URL('../css/base.css', import.meta.url), 'utf8')))
@@ -57,7 +57,7 @@ const buttonCases = SKINS.flatMap((skin) => {
     variant: look.variant,
     states: Object.entries(statesOf(look)).map(([name, declarations]) => {
       const values = Object.fromEntries([...skinVars, ...vars, ...declarations])
-      const rawGround = declarations.findLast(([property]) => targets(property, 'background-color'))?.[1]
+      const rawGround = backgroundOf(declarations)
       const view = `${skin}/${surface}`
       if (!rawGround) throw new Error(`Cannot read button background in ${view} ${look.variant} ${name}`)
       const ground = resolveVars(rawGround, values)

@@ -55,7 +55,11 @@ export function resolveVars(value, vars, seen = []) {
   })
 }
 
-export function targets(property, pair) {
+export function backgroundOf(declarations) {
+  return declarations.findLast(([property]) => property === 'background' || property === 'background-color')?.[1]
+}
+
+function targets(property, pair) {
   return property === 'all' || property === pair || (property === 'background' && pair === 'background-color')
 }
 
