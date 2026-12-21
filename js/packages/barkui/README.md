@@ -116,6 +116,24 @@ node ../../../design/emit.mjs --write   # rewrite the sheet after a skin changes
 
 Up to 40 parts, a new part is its folder and a changeset when it uses a registered behavior. What a part folder needs, what each light reads and how the check runs in CI: [docs/PARTS.md](docs/PARTS.md).
 
+## PortableDoc slash menu
+
+With BarkUI styles loaded and canvas contract 1.26.0 or later, opt in on one canvas.
+
+```js
+import { attachSlashMenu } from '@barkpark/barkui/editor/slash-menu.mjs'
+
+const detach = attachSlashMenu(document.querySelector('bp-paper-canvas'))
+// Call detach() when the host releases the canvas.
+```
+
+Type `/head`, press Down, then Enter for Heading 2. Escape keeps what you typed.
+The canvas supplies the allowed choices and applies the selected command.
+Other menus keep their current behaviour.
+
+With both packages installed, run `node assets/paper-editor-host-tests/__barkui_slash_menu.mjs`
+from `api/` to check the built editor, UI SDK and PortableDoc validator together.
+
 ## React
 
 Button, text field, select, dialog, menu and tabs are available from

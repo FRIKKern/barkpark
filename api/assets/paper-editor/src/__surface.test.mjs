@@ -57,6 +57,14 @@ await check("each reader finds every form on a fixture", async () => {
     "const nest = `${ {a: `bp-inner`}.a } ${Qe}__second bp-outer`;",
   ].join("\n");
   assert.deepEqual(classWords(js).sort(), ["ProseMirror-thing", "bp-after-division", "bp-after-paren", "bp-block", "bp-block--mod", "bp-block__head", "bp-block__second", "bp-escaped", "bp-in-template", "bp-inner", "bp-outer", "bp-plain", "bp-single", "bp-template-escaped", "bp-ternary", "bp-toggled", "hljs-scope", "tiptap"]);
+  // esbuild lowers template literals to chained string concatenations.
+  const lowered = [
+    'const base="bp-card", kind="active";',
+    'a.className="".concat(base,"__btn ").concat(base,"__").concat(kind);',
+    'b.className="bp-card--".concat(kind);',
+    '// "".concat(base,"__comment")',
+  ].join("\n");
+  assert.deepEqual(classWords(lowered).sort(), ["bp-card", "bp-card--active", "bp-card__active", "bp-card__btn"]);
   assert.throws(() => lex("x = `${a"), /lexer ended inside 1 template expression/);
   assert.deepEqual(lex(`const r = /[/a/']/; x = 'bp-y'`).strings, ["bp-y"]);
   assert.deepEqual(lex(`x = "bp-open`).strings, ["bp-open"]);

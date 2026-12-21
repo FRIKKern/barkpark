@@ -3,7 +3,7 @@ import { FormatBubble } from "../format-bubble.js";
 
 
 function getObservedAttributes() {
-  return ["editable", "format-bubble"];
+  return ["editable", "format-bubble", "slash-menu"];
 }
 
 function initialize() {
@@ -162,6 +162,10 @@ function initialize() {
 }
 
 function attributeChangedCallback(name, _old, val) {
+  if (name === "slash-menu") {
+    if (val !== _old) this._closeSlash();
+    return;
+  }
   if (name === "format-bubble") {
     if (!this._editor || this._editor.isDestroyed || !this._editable) return;
     if (!this._wantsBubble() && this._bubble) {
@@ -178,6 +182,7 @@ function attributeChangedCallback(name, _old, val) {
     this._editable = val !== "false" && !this._mountFailure;
     if (!this._editor) return;
     if (!this._editable) {
+      this._closeSlash();
       this._readDomTyping();
       this._pendingInput.project();
       clearTimeout(this._debounceTimer);

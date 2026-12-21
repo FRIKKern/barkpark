@@ -1,7 +1,7 @@
 {
-  "contract": "1.25.0",
+  "contract": "1.26.0",
   "editor": "0.1.0-alpha.2",
-  "build": "fa33c619c2a1",
+  "build": "b494b56d1c4e",
   "declared": {
     "canvas": {
       "DOM attribute": [
@@ -45,7 +45,8 @@
         "data-vocabulary",
         "editable",
         "format-bubble",
-        "mention-trigger"
+        "mention-trigger",
+        "slash-menu"
       ],
       "class": [
         "bp-canvas-mount-failed",
@@ -66,6 +67,7 @@
         "bp-canvas-ops",
         "bp-canvas-remote-held",
         "bp-canvas-selection",
+        "bp-canvas-slash-menu",
         "bp-canvas-wikilink-click",
         "bp-error",
         "bp-master-insert",

@@ -10,6 +10,9 @@ const REGEX_AFTER = new Set([..."(,=:[!&|?{};+-*%<>~^"]);
 const REGEX_KEYWORDS = new Set(["return", "typeof", "case", "do", "else", "in", "of", "new", "delete", "void", "throw", "instanceof", "yield", "await"]);
 
 export function lex(js) {
+  // esbuild lowers template literals to "prefix".concat(base, "__part").concat(mod).
+  // Read simple identifier substitutions through the same expansion as templates.
+  const concat = /\.concat\(\s*([A-Za-z_$][\w$]*)\s*(?:,\s*(["'])([\w -]*)\2\s*)?\)/y;
   const strings = [];
   const templates = [];
   const stack = [];
@@ -39,6 +42,12 @@ export function lex(js) {
       for (i++; i < js.length && js[i] !== ch; i++) text += js[i] === "\\" ? js[++i] : js[i];
       i++;
       strings.push(text);
+      if (js.startsWith(".concat(", i)) {
+        const parts = [text];
+        concat.lastIndex = i;
+        for (let match; (match = concat.exec(js)); ) parts.push(match[1], match[3] ?? "");
+        if (parts.length > 1) templates.push(parts);
+      }
       last = '"';
     } else if (ch === "`") {
       i++;
