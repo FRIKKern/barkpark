@@ -73,7 +73,7 @@ const PHASE_OF = (label) =>
       : label.startsWith('build:') ? 'Build' : 'other'
 
 // Run the workflow once. `journal` = rows of a prior run to resume from (or []),
-// `behave(label, model)` = what a live dispatch returns (null = the agent died),
+// `behave(label, effort)` = what a live dispatch returns (null = the agent died),
 // `killAt(label)` = true to kill the run the moment that dispatch starts.
 async function runWave({ args, journal = [], behave, killAt = () => false, script }) {
   const src = (script || fs.readFileSync(WORKFLOW, 'utf8')).replace(/^export\s+/gm, '')
@@ -89,7 +89,7 @@ async function runWave({ args, journal = [], behave, killAt = () => false, scrip
     const label = opts.label || '?'
     const key = chainKey(prev, String(prompt), opts)
     prev = key
-    const call = { label, phase: PHASE_OF(label), model: opts.model, key, replayed: false }
+    const call = { label, phase: PHASE_OF(label), model: opts.model, effort: opts.effort, key, replayed: false }
     calls.push(call)
     const hit = latched ? undefined : J.results.get(key)
     if (hit !== undefined) { call.replayed = true; return hit.result }
@@ -98,7 +98,7 @@ async function runWave({ args, journal = [], behave, killAt = () => false, scrip
     call.agentId = agentId
     out.push({ type: 'started', key, agentId })
     if (killAt(label)) { killed = true; onKill(); return new Promise(() => {}) }
-    const res = behave(label, opts.model)
+    const res = behave(label, opts.effort)
     if (res === null) out.push({ type: 'failed', key, agentId })
     else out.push({ type: 'result', key, agentId, result: JSON.parse(JSON.stringify(res)) })
     return res
@@ -141,9 +141,9 @@ function report(label) {
 }
 const ARGS = { wish: 'resume harness wish', charter_exists: false, lead_notes: '' }
 const healthy = (label) => report(label)
-// The incident shape: every Fable dispatch dies, so every joint succeeds only
-// on its Opus fallback after three Fable failures.
-const fableDown = (label, model) => (model === 'fable' ? null : report(label))
+// The incident shape: every dispatch at high effort dies, so every joint
+// succeeds only on its medium fallback after three failures.
+const highDown = (label, effort) => (effort === 'high' ? null : report(label))
 const killInBuild = (label) => label.startsWith('build:')
 const PREFIX = ['Strategize', 'Survey', 'Digest', 'Verify', 'Decide']
 const prefixDispatches = (run) => PREFIX.reduce((n, p) => n + (run.dispatchesByPhase[p] || 0), 0)
@@ -166,22 +166,22 @@ test('control: a wave with no null dispatch, killed in Build, replays its whole 
   assert.equal(resumed.result.verifications, 3)
 })
 
-test('MECHANISM: joints that won on the Opus fallback make a plain resume re-buy the whole wave', async () => {
-  const original = await runWave({ args: ARGS, behave: fableDown, killAt: killInBuild })
+test('MECHANISM: joints that won on the medium fallback make a plain resume re-buy the whole wave', async () => {
+  const original = await runWave({ args: ARGS, behave: highDown, killAt: killInBuild })
   assert.equal(original.killed, true)
-  // 3 Fable nulls + 1 Opus win per joint
+  // 3 nulls at high + 1 win at medium per joint
   assert.deepEqual(original.dispatchesByPhase, { Strategize: 4, Survey: 6, Digest: 4, Verify: 3, Decide: 4, Build: 3 })
   const failedKeys = new Set(original.journal.filter((r) => r.type === 'failed').map((r) => r.key))
   assert.equal(failedKeys.size, 9)
 
-  const resumed = await runWave({ args: ARGS, journal: original.journal, behave: fableDown })
+  const resumed = await runWave({ args: ARGS, journal: original.journal, behave: highDown })
   // The keys do NOT diverge: the resumed run's first call carries exactly the
   // original's first key. That key is a FAILED row with no result, so the run
   // latches live right there and never looks at the journal again.
   assert.equal(resumed.calls[0].key, original.calls[0].key)
   assert.ok(failedKeys.has(resumed.calls[0].key))
   assert.equal(resumed.calls.filter((c) => c.replayed).length, 0, 'nothing replays')
-  // …even though the Opus winner's result IS in the journal under the same key
+  // …even though the medium winner's result IS in the journal under the same key
   // the resumed run computes for its 4th call:
   assert.equal(resumed.calls[3].key, original.calls[3].key)
   assert.equal(original.journal.some((r) => r.type === 'result' && r.key === resumed.calls[3].key), true)
@@ -190,24 +190,24 @@ test('MECHANISM: joints that won on the Opus fallback make a plain resume re-buy
 })
 
 test('the fix the row proposed (dispatch straight to the recorded winner) is inert: a chained key it never saw', async () => {
-  const original = await runWave({ args: ARGS, behave: fableDown, killAt: killInBuild })
-  // no_fable:true makes every joint dispatch Opus FIRST — exactly "replay
-  // directly to the attempt that succeeded".
-  const resumed = await runWave({ args: { ...ARGS, no_fable: true }, journal: original.journal, behave: fableDown })
+  const original = await runWave({ args: ARGS, behave: highDown, killAt: killInBuild })
+  // the 'opus' tier makes every joint dispatch at medium FIRST — exactly
+  // "replay directly to the attempt that succeeded".
+  const resumed = await runWave({ args: { ...ARGS, strategist_model: 'opus', review_model: 'opus' }, journal: original.journal, behave: highDown })
   const known = new Set(original.journal.map((r) => r.key))
-  assert.equal(known.has(resumed.calls[0].key), false, 'the Opus-first key chains from "" — the journal holds the Opus win under a key chained through three failures')
+  assert.equal(known.has(resumed.calls[0].key), false, 'the medium-first key chains from "" — the journal holds the medium win under a key chained through three failures')
   assert.equal(resumed.calls.filter((c) => c.replayed).length, 0)
   assert.equal(prefixDispatches(resumed), 1 + 6 + 1 + 3 + 1)
 })
 
 test('FIX: args.carry from the incident journal skips every carried phase — zero prefix dispatches', async () => {
-  const original = await runWave({ args: ARGS, behave: fableDown, killAt: killInBuild })
+  const original = await runWave({ args: ARGS, behave: highDown, killAt: killInBuild })
   for (const [name, carry] of [['compacted', compactCarry(extractCarry(original.journal).carry)], ['full', extractCarry(original.journal).carry]]) {
     assert.deepEqual(Object.keys(carry), ['strategist', 'surveys', 'aim', 'verifications', 'architect', 'built'], name)
     assert.equal(carry.surveys.length, 6, name)
     assert.equal(carry.verifications.length, 3, name)
     assert.equal(carry.built.length, 0, `${name}: the builders were killed, none carried`)
-    const resumed = await runWave({ args: { ...ARGS, carry }, behave: fableDown })
+    const resumed = await runWave({ args: { ...ARGS, carry }, behave: highDown })
     assert.equal(resumed.error, undefined, `${name}: ${resumed.error}`)
     assert.equal(prefixDispatches(resumed), 0, `${name}: nothing in Strategize..Decide dispatches`)
     assert.deepEqual(resumed.dispatchesByPhase, { Build: 3, Review: 4 }, name)
@@ -224,12 +224,32 @@ test('FIX: args.carry from the incident journal skips every carried phase — ze
 })
 
 test('fresh-run behaviour is unchanged: with no carry, neverLose still recovers every joint', async () => {
-  const run = await runWave({ args: ARGS, behave: fableDown })
+  const run = await runWave({ args: ARGS, behave: highDown })
   assert.equal(run.error, undefined, String(run.error))
   assert.deepEqual(run.dispatchesByPhase, { Strategize: 4, Survey: 6, Digest: 4, Verify: 3, Decide: 4, Build: 3, Review: 4 })
   assert.equal(run.result.built, 3)
   assert.ok(run.logs.some((l) => /RECOVER strategist: recovered on attempt 4 \(opus\)/.test(l)))
   assert.equal(run.logs.some((l) => l.startsWith('CARRY')), false)
+})
+
+test('only Opus is ever dispatched, also when old args or an old plan name fable', async () => {
+  const oldPlan = (label) => {
+    const r = report(label)
+    if (label === 'digest') r.verification.forEach((v) => { v.model = 'fable' })
+    if (label === 'architect') r.wave.forEach((w) => { w.builder_model = 'fable' })
+    return r
+  }
+  const args = { ...ARGS, strategist_model: 'fable', survey_model: 'fable', architect_model: 'fable', review_model: 'fable' }
+  for (const [name, run] of [
+    ['defaults', await runWave({ args: ARGS, behave: healthy })],
+    ['every joint falls back', await runWave({ args: ARGS, behave: highDown })],
+    ['old names', await runWave({ args, behave: oldPlan })],
+  ]) {
+    assert.equal(run.error, undefined, `${name}: ${run.error}`)
+    assert.ok(run.calls.length >= 16, name)
+    assert.deepEqual([...new Set(run.calls.map((c) => c.model))], ['opus'], name)
+    if (name === 'old names') assert.deepEqual([...new Set(run.calls.map((c) => c.effort))], ['high'], name)
+  }
 })
 
 test('a partial fleet carry finishes the fleet live instead of shrinking it', async () => {
@@ -255,8 +275,8 @@ test('a carry that is not a prefix is refused before anything dispatches', async
 })
 
 test('the extractor resolves a journal that holds several resumed attempts to ONE coherent chain', async () => {
-  const run1 = await runWave({ args: ARGS, behave: fableDown, killAt: killInBuild })
-  const run2 = await runWave({ args: ARGS, journal: run1.journal, behave: fableDown, killAt: killInBuild })
+  const run1 = await runWave({ args: ARGS, behave: highDown, killAt: killInBuild })
+  const run2 = await runWave({ args: ARGS, journal: run1.journal, behave: highDown, killAt: killInBuild })
   const rows = run2.journal
   const strategistRows = rows.filter((r) => r.type === 'result' && r.result.survey)
   assert.equal(strategistRows.length, 2, 'the accumulation the task row reported: one strategist result per run')

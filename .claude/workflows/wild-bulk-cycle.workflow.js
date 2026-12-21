@@ -1,26 +1,26 @@
 export const meta = {
   name: 'wild-bulk-cycle',
-  description: 'Wild bulk development cycle: 1 Fable plans 3 codebase domains → 3 Opus leads fan out 10-20 Opus surveyors each → 1 Fable digests → 3 Opus task-cutters file 10-60 bp tasks → Opus preflight per task → 1 Fable HARMONIZES the whole roster (blast-radius + collision control) → 1 Opus builder per task → 3 Opus domain reviewers → polish Opus passes ONLY where needed → 1 Fable grades the whole cycle.',
+  description: 'Wild bulk development cycle: 1 Opus plans 3 codebase domains → 3 Opus leads fan out 10-20 Opus surveyors each → 1 Opus digests → 3 Opus task-cutters file 10-60 bp tasks → Opus preflight per task → 1 Opus HARMONIZES the whole roster (blast-radius + collision control) → 1 Opus builder per task → 3 Opus domain reviewers → polish Opus passes ONLY where needed → 1 Opus grades the whole cycle.',
   whenToUse:
-    'A bulk sweep-and-fix across the codebase — wider and wilder than bp-epic-cycle (10-60 tasks, Opus builders), so it spends MORE on mid-planning: every task is preflighted against reality and one Fable harmonizes the full roster before any builder flies. INVOKE: Workflow({scriptPath: ".claude/workflows/wild-bulk-cycle.workflow.js", args: {wish: "<the user\'s request, verbatim — REQUIRED>", epic_task_id: "<task-… slug if the parent exists>", charter_path: "<optional charter to respect>", lead_notes: "<optional>"}}). Launch via scriptPath, not name (the name registry is a session-start snapshot).',
+    'A bulk sweep-and-fix across the codebase — wider and wilder than bp-epic-cycle (10-60 tasks, Opus builders), so it spends MORE on mid-planning: every task is preflighted against reality and one Opus @ high harmonizes the full roster before any builder flies. INVOKE: Workflow({scriptPath: ".claude/workflows/wild-bulk-cycle.workflow.js", args: {wish: "<the user\'s request, verbatim — REQUIRED>", epic_task_id: "<task-… slug if the parent exists>", charter_path: "<optional charter to respect>", lead_notes: "<optional>"}}). Launch via scriptPath, not name (the name registry is a session-start snapshot).',
   // EXACTLY the phase() titles the body announces, in call order. A title declared
   // here but never announced leaves a phantom progress group open for the whole run,
   // so the fan-out stages that ride inside these six (Recon/Survey, Build,
   // Review/Polish) are described in their host phase's detail instead of claiming a
   // group of their own.
   phases: [
-    { title: 'Plan', detail: '1 Fable (high): partition the codebase into exactly 3 blast-radius-aware domains, open the cycle Paper, ensure the epic parent task — then 3 Opus recon leads design 10-20 probes each and 30-60 Opus surveyors sweep them read-only', model: 'fable' },
-    { title: 'Digest', detail: '1 Fable (high): synthesize ALL survey reports, dedup cross-domain, cut 3 finding bundles, fold into the Paper', model: 'fable' },
+    { title: 'Plan', detail: '1 Opus (high): partition the codebase into exactly 3 blast-radius-aware domains, open the cycle Paper, ensure the epic parent task — then 3 Opus recon leads design 10-20 probes each and 30-60 Opus surveyors sweep them read-only', model: 'opus' },
+    { title: 'Digest', detail: '1 Opus (high): synthesize ALL survey reports, dedup cross-domain, cut 3 finding bundles, fold into the Paper', model: 'opus' },
     { title: 'Cut', detail: '3 Opus task-cutters: 4-20 published rubric-quality bp tasks each — 10-60 total', model: 'opus' },
     { title: 'Preflight', detail: '1 Opus (low effort) per task: verify the brief against reality — files exist, evidence still true, gate runnable', model: 'opus' },
-    { title: 'Harmonize', detail: '1 Fable (high): the blast-radius gate — holds ALL tasks + script-computed overlap matrix + preflight reports; merges/patches/defers until the roster is disjoint and coherent — then 1 worktree-isolated Opus builder per rostered task, 3 Opus domain reviewers, and 0-60 Opus polishers where a reviewer names a gap', model: 'fable' },
-    { title: 'Verdict', detail: '1 Fable (high): whole-cycle review — ledger audit, merge-ready list, Cody grade, close the Paper', model: 'fable' },
+    { title: 'Harmonize', detail: '1 Opus (high): the blast-radius gate — holds ALL tasks + script-computed overlap matrix + preflight reports; merges/patches/defers until the roster is disjoint and coherent — then 1 worktree-isolated Opus builder per rostered task, 3 Opus domain reviewers, and 0-60 Opus polishers where a reviewer names a gap', model: 'opus' },
+    { title: 'Verdict', detail: '1 Opus (high): whole-cycle review — ledger audit, merge-ready list, Cody grade, close the Paper', model: 'opus' },
   ],
 }
 
 // args = { wish, epic_task_id?, charter_path?, lead_notes?, builder_model?, survey_model?, lead_model?, cutter_model?, reviewer_model? }
-// Model doctrine (lead mandate): Fable holds ONLY the four critical-thinking
-// joints — Plan, Digest, Harmonize, Verdict — at high effort. Opus takes
+// Model doctrine: everything runs on Opus. The four critical-thinking joints —
+// Plan, Digest, Harmonize, Verdict — run at high effort. Opus also takes
 // the well-scoped design/judge seats (recon leads, task-cutters, domain
 // reviewers). Opus is the fleet too (survey, preflight, build, polish) — never Sonnet or Haiku (operator model policy 2026-08-31).
 // Same defensive parse as bp-epic-cycle: args can arrive as a JSON STRING.
@@ -32,20 +32,18 @@ if (!A.wish) throw new Error('wild-bulk-cycle requires an explicit args.wish')
 const WISH = A.wish
 const EPIC_TASK_ID = A.epic_task_id || null
 const CHARTER_PATH = A.charter_path || null
-const BUILD_MODEL = A.builder_model || 'opus'
-const SURVEY_MODEL = A.survey_model || 'opus'
-const LEAD_MODEL = A.lead_model || 'opus'
-const CUTTER_MODEL = A.cutter_model || 'opus'
-const REVIEWER_MODEL = A.reviewer_model || 'opus'
-// FABLE OUTAGE SWITCH (mirrors bp-epic-cycle). When Fable is unreachable (spend
-// limit, retention tier, refusal class), every fable-selecting site must dispatch
-// Opus INSTEAD — not merely fall back to it after burning attempts. Identity by
-// default, so passing nothing changes nothing. The four joints below are the only
-// fable sites; the fleet models are already args-overridable.
-const NO_FABLE = A.no_fable === true
-const M = (m) => (NO_FABLE && m === 'fable' ? 'opus' : m)
-// TWO SETTINGS ONLY, cycle-wide: fable@high for the thinking joints, opus at
-// their own depth for everything else. Nothing above 'high', and no 'max', anywhere
+// An override of 'fable' runs on Opus.
+const ON_OPUS = (m) => (!m || m === 'fable' ? 'opus' : m)
+const BUILD_MODEL = ON_OPUS(A.builder_model)
+const SURVEY_MODEL = ON_OPUS(A.survey_model)
+const LEAD_MODEL = ON_OPUS(A.lead_model)
+const CUTTER_MODEL = ON_OPUS(A.cutter_model)
+const REVIEWER_MODEL = ON_OPUS(A.reviewer_model)
+// The owner stopped Fable on 2026-12-21. The joints run on Opus, there is no
+// fallback model, and args.no_fable is accepted and changes nothing.
+const JOINT_MODEL = 'opus'
+// TWO SETTINGS ONLY, cycle-wide: high for the thinking joints, each fleet's
+// own depth for everything else. Nothing above 'high', and no 'max', anywhere
 // — a joint that wants more depth gets a better brief, not a bigger effort knob.
 // Fan-out FLOORS. Every maxItems below is an upper bound; nothing but a floor stops
 // a thinking phase from returning one item, or zero. The ratified anti-goal — a
@@ -114,7 +112,7 @@ const TASKS_BLOCK = `THE BP TASK CONTRACT (the ledger is the spine — every pha
 
 const PAPER_BLOCK = `THE CYCLE PAPER (the cycle's living story — one Barkpark Paper, opened at Plan, closed at Verdict):
 - style=article is MANDATORY. bp doc create ignores stdin — write/extend the body via the HTTP /v1/data/mutate path (patch merges into content), then bp doc publish; \`bp capabilities -o json\` shows the verbs.
-- ONLY the single-Fable phases (Plan, Digest, Harmonize, Verdict) write the Paper; multi-agent phases and every fan-out worker NEVER write it (concurrent patches clobber each other) — they write their OWN bp tasks, and the next single-Fable phase folds their reports in.
+- ONLY the single-agent phases (Plan, Digest, Harmonize, Verdict) write the Paper; multi-agent phases and every fan-out worker NEVER write it (concurrent patches clobber each other) — they write their OWN bp tasks, and the next single-agent phase folds their reports in.
 - Link both ways: the Paper's id lives on the epic task (flat wave_paper field) and on every cycle task; the Paper names the task ids it drives.
 - WALL DIALECT (what the publish wall ENFORCES — the cycle Paper carries tag epic-cycle-wave-paper and is gated by api/lib/barkpark/content/papers/epic_quality.ex on origin/main):
   - NEVER author an empty paragraph block anywhere — hard failure :empty_paragraph_spacer, checked over the NESTED block tree.
@@ -255,7 +253,7 @@ if ((SURVEY_SCHEMA.properties.facts.items.required || []).includes('rerun')) {
 // nothing about whether a returned fact filled it. Without this, a fact with no
 // rerun command — an unverified belief at the level of agent memory — is
 // serialised into the Digest prompt indistinguishable from a measured one, and
-// the Fable downstream of that prompt cuts up to 60 tasks on it.
+// the joint downstream of that prompt cuts up to 60 tasks on it.
 //
 // DEMOTE, NEVER REJECT (charter D3): a missing command lowers the fact's
 // authority level, it does not throw the fact away — the cheapest fix is for
@@ -495,10 +493,10 @@ const FINAL_SCHEMA = {
 
 const slug = (t) => t.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40)
 
-// ── Phase 1: Plan — one Fable partitions the codebase into 3 blast-radius-aware domains ──
+// ── Phase 1: Plan — one agent partitions the codebase into 3 blast-radius-aware domains ──
 phase('Plan')
 const planner = await agent(
-  `You are the PLANNER of a Barkpark WILD BULK CYCLE — one Fable mind opening a high-throughput sweep-and-fix across the codebase. Downstream of you: 3 Opus domain leads, 30-60 Opus surveyors, 3 Opus task-cutters, a harmonization gate, up to 60 Opus builders. This cycle is WIDE — the blast radius of a bad partition is 60 colliding branches — so partition for isolation first, ambition second.
+  `You are the PLANNER of a Barkpark WILD BULK CYCLE — one mind opening a high-throughput sweep-and-fix across the codebase. Downstream of you: 3 Opus domain leads, 30-60 Opus surveyors, 3 Opus task-cutters, a harmonization gate, up to 60 Opus builders. This cycle is WIDE — the blast radius of a bad partition is 60 colliding branches — so partition for isolation first, ambition second.
 
 ${USER_WISH_BLOCK}
 ${CHARTER_LINE}
@@ -510,7 +508,7 @@ Your job:
 4. EPIC PARENT TASK: ${EPIC_TASK_ID ? `verify ${EPIC_TASK_ID} exists and is published; stamp its flat wave_status ("wild-bulk: surveying — <one-line direction>") + wave_paper (the Paper's id) and re-publish.` : 'ensure ONE published epic parent task exists for this cycle (create it if missing — slug it from the topic); stamp wave_status + wave_paper on it.'} Report its slug in epic_task_id.
 ${PAPER_BLOCK}
 ${TASKS_BLOCK}${LEAD_NOTES}`,
-  { label: 'planner', phase: 'Plan', schema: PLAN_SCHEMA, model: M('fable'), effort: 'high' }
+  { label: 'planner', phase: 'Plan', schema: PLAN_SCHEMA, model: JOINT_MODEL, effort: 'high' }
 )
 if (!planner) throw new Error('Plan phase returned no result (agent died — check auth/spend); resume the run rather than restarting')
 // Floor 1/4 — the partition. Fires before Recon spends a single domain lead.
@@ -586,7 +584,7 @@ COVERAGE ACCOUNTING: list EVERY file/paper/task you checked in coverage[] — pa
 // The enforcing half of floor 2/4. A domain whose lead died, or whose probe floor
 // threw in-stage, comes back as a swallowed `null` and is filtered away above —
 // leaving the cycle to digest 2 domains while still calling itself a 3-domain
-// sweep. Fires before Digest spends a Fable.
+// sweep. Fires before Digest spends a joint.
 if (surveyed.length < DOMAIN_FLOOR) {
   throw new Error(`Domain survival floor: only ${surveyed.length} of ${DOMAIN_FLOOR} domains survived Recon+Survey. A domain drops out here when its lead died or its probe floor fired, and pipeline() swallows both into a silent null — so the cycle would digest a partial sweep and report it as whole. Check the pipeline[] failure lines above for the real cause, then resume the run rather than proceeding on ${surveyed.length}/${DOMAIN_FLOOR} of the codebase.`)
 }
@@ -598,10 +596,10 @@ const surveyGrip = gateFactProvenance(surveyed.flatMap((s) => s.reports || []))
 const SURVEY_GRIP = gripBlock(surveyGrip)
 log(`Survey complete: ${surveyed.length}/3 domains, ${totalCandidates} raw fix candidates; provenance gate: ${surveyGrip.demoted}/${surveyGrip.total} fact(s) DEMOTED (no rerun command)`)
 
-// ── Phase 4: Digest — one Fable holds ALL reports (barrier: cross-domain dedup) ──
+// ── Phase 4: Digest — one agent holds ALL reports (barrier: cross-domain dedup) ──
 phase('Digest')
 const digest = await agent(
-  `You are the DIGEST strategist of a Barkpark wild bulk cycle — one Fable holding every survey report from all 3 domains. Your output feeds 3 Opus task-cutters directly; the harmonizer catches collisions later, but every rumor you let through here costs a filed task, a preflight, and a patch downstream. Filter hard now.
+  `You are the DIGEST strategist of a Barkpark wild bulk cycle — one mind holding every survey report from all 3 domains. Your output feeds 3 Opus task-cutters directly; the harmonizer catches collisions later, but every rumor you let through here costs a filed task, a preflight, and a patch downstream. Filter hard now.
 
 ${USER_WISH_BLOCK}
 
@@ -621,7 +619,7 @@ Your job:
 3. UPDATE THE CYCLE PAPER (${CYCLE_PAPER}) — append, then re-publish, BEFORE the cutters fly: the synthesis, a coverage map distilled from the scouts' coverage[] (found AND not-found, plus corners no scout reached), and the 3 bundles in summary form. Set paper_updated=true only after you re-published and read it back.
 4. HEARTBEAT: stamp the epic task ${EPIC_TASK}'s flat wave_status ("wild-bulk: cutting tasks — <one-line synthesis>") and re-publish.
 ${PAPER_BLOCK}${LEAD_NOTES}`,
-  { label: 'digest', phase: 'Digest', schema: DIGEST_SCHEMA, model: M('fable'), effort: 'high' }
+  { label: 'digest', phase: 'Digest', schema: DIGEST_SCHEMA, model: JOINT_MODEL, effort: 'high' }
 )
 if (!digest) throw new Error('Digest phase returned no result (agent died — check auth/spend); resume the run rather than restarting')
 // Floor 3/4 — one bundle per domain, one Opus task-cutter per bundle. Fires before
@@ -641,7 +639,7 @@ const cuts = (await parallel(
   digest.bundles.map((bundle) => () => {
     const d = domainOf(bundle.domain_slug)
     return agent(
-      `You are a TASK-CUTTER in a Barkpark wild bulk cycle — one of 3, turning a vetted finding bundle into published, claimable bp tasks. Every task you file becomes one Opus builder in an isolated worktree. After you, each task is PREFLIGHTED against reality and a Fable HARMONIZER cross-checks the whole 10-60-task roster — so file honestly and precisely; a sloppy brief costs a preflight failure and a patch.
+      `You are a TASK-CUTTER in a Barkpark wild bulk cycle — one of 3, turning a vetted finding bundle into published, claimable bp tasks. Every task you file becomes one Opus builder in an isolated worktree. After you, each task is PREFLIGHTED against reality and a HARMONIZER cross-checks the whole 10-60-task roster — so file honestly and precisely; a sloppy brief costs a preflight failure and a patch.
 
 ${USER_WISH_BLOCK}
 
@@ -727,10 +725,10 @@ for (let i = 0; i < fileClaims.length; i++) {
 }
 log(`Overlap matrix: ${overlaps.length} file collisions across the roster`)
 
-// ── Phase 7: Harmonize — one Fable makes the whole roster coherent (THE blast-radius gate) ──
+// ── Phase 7: Harmonize — one agent makes the whole roster coherent (THE blast-radius gate) ──
 phase('Harmonize')
 const harmonizer = await agent(
-  `You are the HARMONIZER of a Barkpark wild bulk cycle — one Fable holding the ENTIRE roster before up to 60 Opus builders fly in parallel worktrees. This is the cycle's blast-radius gate: after you, nobody cross-checks anything until review. Three Opus cutters filed these tasks independently; your job is to make 10-60 independent briefs behave like one plan.
+  `You are the HARMONIZER of a Barkpark wild bulk cycle — one mind holding the ENTIRE roster before up to 60 Opus builders fly in parallel worktrees. This is the cycle's blast-radius gate: after you, nobody cross-checks anything until review. Three Opus cutters filed these tasks independently; your job is to make 10-60 independent briefs behave like one plan.
 
 ${USER_WISH_BLOCK}
 
@@ -758,7 +756,7 @@ Your job — every cut task gets exactly one roster row with a final action:
 6. HEARTBEAT: stamp the epic task ${EPIC_TASK}'s wave_status ("wild-bulk: building <n> tasks — <one-line>") and re-publish.
 ${TASKS_BLOCK}
 ${PAPER_BLOCK}${LEAD_NOTES}`,
-  { label: 'harmonizer', phase: 'Harmonize', schema: HARMONIZE_SCHEMA, model: M('fable'), effort: 'high' }
+  { label: 'harmonizer', phase: 'Harmonize', schema: HARMONIZE_SCHEMA, model: JOINT_MODEL, effort: 'high' }
 )
 if (!harmonizer) throw new Error('Harmonize phase returned no result (agent died — check auth/spend); resume the run rather than restarting')
 const roster = (harmonizer.roster || []).filter((r) => r.action === 'build')
@@ -889,13 +887,13 @@ ${LIVENESS_BLOCK}`,
   }
 )).filter(Boolean)
 
-// ── Phase 11: Verdict — one Fable reviews the whole cycle (barrier: needs everything) ──
+// ── Phase 11: Verdict — one agent reviews the whole cycle (barrier: needs everything) ──
 phase('Verdict')
 const allBuilds = domainRuns.flatMap((r) => r.builds || [])
 const allVerdicts = domainRuns.flatMap((r) => (r.review && r.review.verdicts) || [])
 const allPolishes = domainRuns.flatMap((r) => r.polishes || [])
 const final = await agent(
-  `You are the FINAL REVIEWER of a Barkpark wild bulk cycle — one Fable closing the loop on the whole run: ${allCutTasks.length} tasks cut, ${roster.length} rostered after harmonization, ${allBuilds.length} builds across ${domainRuns.length} domains, ${allVerdicts.length} domain-reviewer verdicts, ${allPolishes.length} polish passes. You audit, grade, and hand the lead a merge list. You fix the LEDGER where it lies, but you do not write code.
+  `You are the FINAL REVIEWER of a Barkpark wild bulk cycle — one mind closing the loop on the whole run: ${allCutTasks.length} tasks cut, ${roster.length} rostered after harmonization, ${allBuilds.length} builds across ${domainRuns.length} domains, ${allVerdicts.length} domain-reviewer verdicts, ${allPolishes.length} polish passes. You audit, grade, and hand the lead a merge list. You run on the same model as the builders, so yours is not the independent review: say in the Paper debrief that each branch still needs a fresh Gemini Neon (high) review before merge. You fix the LEDGER where it lies, but you do not write code.
 
 ${USER_WISH_BLOCK}
 ${CHARTER_LINE}
@@ -925,7 +923,7 @@ Your job:
 6. next_cycle: what the next cycle (bulk or epic) should take and why.
 ${TASKS_BLOCK}
 ${PAPER_BLOCK}${LEAD_NOTES}`,
-  { label: 'final-review', phase: 'Verdict', schema: FINAL_SCHEMA, model: M('fable'), effort: 'high' }
+  { label: 'final-review', phase: 'Verdict', schema: FINAL_SCHEMA, model: JOINT_MODEL, effort: 'high' }
 )
 
 return {
@@ -952,4 +950,5 @@ return {
   commentary: final ? final.commentary : null,
   paper_closed: final ? final.paper_closed : null,
   next_cycle: final ? final.next_cycle : null,
+  independent_review: 'REQUIRED before merge: the builders and the reviewers in this run are all Opus. Have a fresh Gemini Neon (high) review each branch at its final head.',
 }

@@ -260,10 +260,7 @@ Workflow({
     wish: "<the user's request, verbatim — required>",
     charter_path: ".claude/workflows/<epic>-charter.md",
     charter_exists: true,     // false on a charterless first wave
-    epic_task_id: "task-…",   // when the epic task already exists
-    no_fable: true            // when Fable is unavailable — without it,
-                              // fable-assigned phases and slices are
-                              // lost with no retry
+    epic_task_id: "task-…"    // when the epic task already exists
   }
 })
 ```

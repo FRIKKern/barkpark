@@ -2,15 +2,15 @@ export const meta = {
   name: 'bp-epic-cycle',
   description: 'One epic wave: strategize → survey → digest → verify → decide → build → review, with the bp task ledger + wave Paper as the live spine.',
   whenToUse:
-    'Run one wave of a Barkpark epic. INVOKE: Workflow({scriptPath: ".claude/workflows/bp-epic-cycle.workflow.js", args: {wish: "<the user\'s request, verbatim — REQUIRED, the run refuses to start without it (charter D68)>", charter_path: "<.claude/workflows/<epic>-charter.md — REQUIRED for any epic with a charter; default is the cloud charter>", charter_exists: true|false, epic_task_id: "<task-… slug, when the epic task exists>"}}). Launch from the repo root or pass an absolute scriptPath (it resolves against the session cwd); never launch by name (the name registry is a session-start snapshot). TWO SETTINGS ONLY — fable@high for thinking-focused work and for visual design/interface; opus@medium for everything else. Effort derives from the model; no xhigh, no max, anywhere. Shape: Fable strategizes + opens the Paper → 5-20 Opus surveyors → Fable digests → verifiers PROVE by running → Fable decides + files tasks → builders build in worktrees → Fable reviews, grades, closes the Paper. RESUME COST: resumeFromRunId replays only up to the first agent that returned null (any Fable→Opus joint fallback, any lost agent); after it ALL re-runs (~1.6M tokens per survey). Instead run `node scripts/epic-cycle-carry.mjs <runId>`, relaunch FRESH with args.carry = its stdout: carried phases dispatch 0 agents; the carry costs ~20-30k args tokens through Decide, 55-140k if it stops earlier.',
+    'Run one wave of a Barkpark epic. INVOKE: Workflow({scriptPath: ".claude/workflows/bp-epic-cycle.workflow.js", args: {wish: "<the user\'s request, verbatim — REQUIRED, the run refuses to start without it (charter D68)>", charter_path: "<.claude/workflows/<epic>-charter.md — REQUIRED for any epic with a charter; default is the cloud charter>", charter_exists: true|false, epic_task_id: "<task-… slug, when the epic task exists>"}}). Launch from the repo root or pass an absolute scriptPath (it resolves against the session cwd); never launch by name (the name registry is a session-start snapshot). TWO SETTINGS ONLY — opus@high for thinking-focused work and for visual design/interface; opus@medium for everything else. Effort derives from the tier; no xhigh, no max, anywhere. Shape: Opus @ high strategizes + opens the Paper → 5-20 Opus surveyors → Opus @ high digests → verifiers PROVE by running → Opus @ high decides + files tasks → builders build in worktrees → Opus @ high reviews, grades, closes the Paper. RESUME COST: resumeFromRunId replays only up to the first agent that returned null (any joint that fell back to the other tier, any lost agent); after it ALL re-runs (~1.6M tokens per survey). Instead run `node scripts/epic-cycle-carry.mjs <runId>`, relaunch FRESH with args.carry = its stdout: carried phases dispatch 0 agents; the carry costs ~20-30k args tokens through Decide, 55-140k if it stops earlier.',
   phases: [
-    { title: 'Strategize', detail: '1 Fable @ high — thinking-focused, the highest-leverage judgment in the wave: reads until reading stops changing its mind, weighs rival directions and commits to one, stress-tests it, sets 5-20 broad survey questions, OPENS the wave strategy Paper, searches prior wave Papers first (answered questions become drift-checks)', model: 'fable' },
+    { title: 'Strategize', detail: '1 Opus @ high — thinking-focused, the highest-leverage judgment in the wave: reads until reading stops changing its mind, weighs rival directions and commits to one, stress-tests it, sets 5-20 broad survey questions, OPENS the wave strategy Paper, searches prior wave Papers first (answered questions become drift-checks)', model: 'opus' },
     { title: 'Survey', detail: '5-20 Opus surveyors @ medium, read-only, ~5 min each: wide sweep — bp search first, then the repo; report COVERAGE (every file checked, what for, found/not-found)', model: 'opus' },
-    { title: 'Digest', detail: '1 Fable @ high: synthesize, fold the survey digest into the Paper, design the LAST explore round — per assignment pick the verifier MODEL and what must be PROVEN by running tests; Paper states the verify plan BEFORE the fleet flies; folds a journey card per surveyor into the Paper', model: 'fable' },
-    { title: 'Verify', detail: 'Fable-designed fleet, mostly Opus @ medium with Fable @ high only on judgment-heavy digs: targeted deep answers with coverage accounting; claims that need proof get tests/gates actually RUN, output quoted', model: 'opus' },
-    { title: 'Decide', detail: '1 Fable @ high: finalize choices, update Paper + charter, cut the wave (≤8 slices, builder model per slice — that one choice sets both model and depth), file + publish + PERFECT a bp task per slice (each linked to the Paper), seed the backlog', model: 'fable' },
-    { title: 'Build', detail: 'Opus @ medium by default; Fable @ high for hard OR visually-designed slices. Worktree-isolated: CLAIM the bp task first, stamp evidence as each criterion is proven, gate, honest self-review, commit. Round-1 slices only — round ≥2 slices are deferred to the lead (sequenced-rounds law)' },
-    { title: 'Review', detail: '1 Fable, whatever time it needs: review every green slice + the ledger, FIX issues in place, re-gate, Cody-grade verdict, append wave log, CLOSE the wave Paper as the debrief, hand off; persists wave telemetry (tokens/clock/interrupts) + a per-phase efficiency retro in the Paper debrief', model: 'fable' },
+    { title: 'Digest', detail: '1 Opus @ high: synthesize, fold the survey digest into the Paper, design the LAST explore round — per assignment pick the verifier MODEL and what must be PROVEN by running tests; Paper states the verify plan BEFORE the fleet flies; folds a journey card per surveyor into the Paper', model: 'opus' },
+    { title: 'Verify', detail: 'Digest-designed fleet, mostly Opus @ medium with Opus @ high only on judgment-heavy digs: targeted deep answers with coverage accounting; claims that need proof get tests/gates actually RUN, output quoted', model: 'opus' },
+    { title: 'Decide', detail: '1 Opus @ high: finalize choices, update Paper + charter, cut the wave (≤8 slices, builder model per slice — that one choice sets both model and depth), file + publish + PERFECT a bp task per slice (each linked to the Paper), seed the backlog', model: 'opus' },
+    { title: 'Build', detail: 'Opus @ medium by default; Opus @ high for hard OR visually-designed slices. Worktree-isolated: CLAIM the bp task first, stamp evidence as each criterion is proven, gate, honest self-review, commit. Round-1 slices only — round ≥2 slices are deferred to the lead (sequenced-rounds law)' },
+    { title: 'Review', detail: '1 Opus @ high, whatever time it needs: review every green slice + the ledger, FIX issues in place, re-gate, Cody-grade verdict, append wave log, CLOSE the wave Paper as the debrief, hand off; persists wave telemetry (tokens/clock/interrupts) + a per-phase efficiency retro in the Paper debrief', model: 'opus' },
   ],
 }
 
@@ -109,34 +109,38 @@ const VERIFY_FLOOR = 3
 //
 // THERE ARE EXACTLY TWO SETTINGS IN THIS WORKFLOW:
 //
-//     fable @ high     ← thinking-focused work, and visual design / interface
-//     opus  @ medium   ← everything else, which is most of it
+//     opus-high = opus @ high     ← thinking-focused work, and visual design / interface
+//     opus      = opus @ medium   ← everything else, which is most of it
 //
-// EFFORT IS NOT AN INDEPENDENT DIAL — it is a function of the model (see
-// EFFORT_FOR below), so the two can never drift apart. Choosing depth and
-// choosing a model are the same decision, made once.
+// Both run on Opus. There is no other model here and no fallback to one: the
+// owner stopped Fable on 2026-12-21, and a 'fable' that arrives in an old
+// carried plan or an old args object is read as opus-high.
+//
+// EFFORT IS NOT AN INDEPENDENT DIAL — it is a function of the tier (see
+// EFFORT_FOR below), so the two can never drift apart. Choosing the tier is the
+// one decision, made once.
 //
 // NO XHIGH, NO MAX, ANYWHERE. When work is hard enough to want more depth, the
-// answer is a better MODEL at high, not the same model strained upward. Both
-// top tiers are documented as prone to overthinking with diminishing returns,
+// answer is opus-high or a smaller slice, never a tier strained upward. The
+// top efforts are documented as prone to overthinking with diminishing returns,
 // and overthinking has a specific shape here that is worse than slow: an
 // overthinking wave-cut does not produce a BETTER cut, it produces a BIGGER
 // one — more slices, more scope — and that lands on eight builders. A builder
 // strained upward likewise elaborates past the brief, which is precisely the
 // scope creep the build prompt spends a paragraph suppressing. Rev 3 ran
 // builders at xhigh on the documented coding recommendation; rev 4 rejects it
-// and routes the hard slices to Fable instead. Depth by model, never by strain.
+// and routes the hard slices to opus-high instead.
 //
-// WHAT COUNTS AS FABLE WORK — two categories, nothing else:
+// WHAT COUNTS AS OPUS-HIGH WORK — two categories, nothing else:
 //   1. THINKING-FOCUSED: the four single-agent joints (strategize, digest,
 //      decide, review), where everything downstream rides on one judgment, and
 //      any fan-out assignment that is genuinely judgment-heavy rather than
 //      merely large.
 //   2. VISUAL DESIGN AND INTERFACE: palette, layout, typography, CSS,
 //      LiveView/SPA chrome — anything judged against the Kinsta/Vercel bar.
-//      This is independent of size: a small fully-specified CSS slice is Fable.
+//      This is independent of size: a small fully-specified CSS slice is opus-high.
 //
-// Everything else is Opus 5 at medium — surveying, mapping, well-specified
+// Everything else is Opus at medium — surveying, mapping, well-specified
 // building, breadth verification. Medium is deliberate and not a floor to sink
 // below: 'low' explicitly consolidates tool calls, and fewer greps is exactly
 // how a surveyor manufactures a FALSE not_found ("no existing rate limiter in
@@ -145,43 +149,33 @@ const VERIFY_FLOOR = 3
 //
 // Sonnet is GONE (rev 3, kept): its tokenizer emits ~30% more tokens for the
 // same text and it defaults to high effort, so its per-token price edge over
-// Opus largely evaporates in practice. Never Haiku anywhere. Model overrides
-// exist only for Fable exhaustion.
+// Opus largely evaporates in practice. Never Haiku anywhere.
 //
-// CONSEQUENCE, stated plainly: builder_model now sets BOTH model and depth, so
+// CONSEQUENCE, stated plainly: builder_model sets the depth, so
 // mis-classifying a hard slice as routine costs twice. The architect's two-axis
 // rule at PLAN_SCHEMA.builder_model is doing more work than it used to.
-const STRAT_MODEL = A.strategist_model || 'fable'
+const STRAT_MODEL = A.strategist_model || 'opus-high'
 const SURVEY_MODEL = A.survey_model || 'opus'
-const REVIEW_MODEL = A.review_model || 'fable'
+const REVIEW_MODEL = A.review_model || 'opus-high'
 // Decide's own knob, defaulting to STRAT_MODEL so behaviour is unchanged unless
-// asked. It exists so a run that dies at Decide on Fable exhaustion can be
-// RESUMED onto Opus without touching STRAT_MODEL — moving that constant would
+// asked. It exists so a run that dies at Decide can be
+// RESUMED at the other tier without touching STRAT_MODEL — moving that constant would
 // change the strategist's and digest's cache keys too, re-buying an entire
 // survey round to fix a joint that runs once.
 const ARCH_MODEL = A.architect_model || STRAT_MODEL
-// FABLE OUTAGE SWITCH. When Fable is unreachable (spend limit, retention tier,
-// refusal class), every fable-selecting site must dispatch Opus INSTEAD — not
-// merely fall back to it. The distinction is load-bearing at the builder
-// fan-out, which is deliberately NOT wrapped in neverLose: a fable-assigned
-// slice dispatches once, returns null, and the slice is LOST with no retry. The
-// joints only waste three attempts; the builders lose work outright.
-// Identity by default, so passing nothing changes nothing.
-const NO_FABLE = A.no_fable === true
-const M = (m) => (NO_FABLE && m === 'fable' ? 'opus' : m)
+// A tier name → the tier this workflow runs. 'fable' is the retired name for
+// opus-high; without this line an old carry or an old args object would still
+// start it. args.no_fable is accepted and changes nothing.
+const M = (m) => (m === 'fable' ? 'opus-high' : m)
+// The one place a tier becomes the model name agent() gets.
+const MODEL_FOR = (tier) => (M(tier) === 'opus-high' ? 'opus' : M(tier))
 // The single source of depth in this workflow. Every agent() call derives its
-// effort from its model through this, so no call site can quietly acquire a
+// effort from its tier through this, so no call site can quietly acquire a
 // different depth than its tier implies — and adding an xhigh anywhere means
 // deliberately bypassing this function, which is exactly the friction intended.
-const EFFORT_FOR = (model) => (model === 'fable' ? 'high' : 'medium')
-// The joints are Fable, but NOT USING FABLE IS NEVER A REASON TO STOP. Every
-// joint falls back to Opus 5 after repeated dispatch failures and the wave keeps
-// going on it. Fable carries the tighter constraints of the two — it runs
-// classifiers aimed at bio/most-cyber content it is explicitly not intended for,
-// and it is unavailable to orgs below 30-day data retention — so the direction
-// of this fallback is deliberate: Opus 5 is the documented refusal-fallback
-// target, not a consolation prize. A wave finished by Opus 5 at every joint is
-// a fine wave.
+const EFFORT_FOR = (tier) => (M(tier) === 'opus-high' ? 'high' : 'medium')
+// A joint that keeps dying at high is tried once at medium, on the same model.
+// That helps when the death came from length or load, not when it was a refusal.
 const JOINT_FALLBACK = 'opus'
 const CHARTER_EXISTS = !!A.charter_exists
 const LEAD_NOTES = A.lead_notes ? `\n\nLEAD NOTES THIS WAVE:\n${A.lead_notes}` : ''
@@ -227,7 +221,7 @@ const PAPER_BLOCK = `THE WAVE PAPER (the wave's living story — one Barkpark Pa
     (a) DERIVE the public host first — \`bp capabilities -o json\` and read \`.server.base_url\` from the JSON — then \`curl -s -o /dev/null -w '%{http_code}' <base_url>/papers/<slug>\` prints 200. Never hardcode a host: this engine runs against whatever server the local bp config points at, and a host baked into this file is wrong on every other machine. Trust FIELDS, never exit codes — \`bp whoami\` exits 0 even when the server is unreachable, so only the value read from the JSON counts as a derivation; AND
     (b) the SERVER-DERIVED body contains the Paper's own prose — pick a distinctive sentinel sentence you just wrote, fetch the paper (the doc TYPE is \`paper\`, not \`bulldoc\`: \`bp doc get paper <slug> -o json\` — \`bulldoc\` answers not_found and reads like a missing Paper — or curl the /papers/<slug> URL) and confirm the sentinel appears at least once AND the rendered body's stripped text length is > 0.
   A 200 with ZERO prose characters is precisely the defect this obligation exists to catch, so status alone proves NOTHING and a paragraph count proves nothing either. If either check fails the Paper is unreadable memory: fix the body, re-publish, re-read. Ending the phase over a failed read-back is a PHASE FAILURE, not a note — do not report the phase complete.
-- Fable phases OWN the Paper; fan-out workers NEVER write it (20 concurrent patches clobber each other) — workers write their OWN bp task, and the next Fable folds their reports into the Paper.
+- The single-agent phases OWN the Paper; fan-out workers NEVER write it (20 concurrent patches clobber each other) — workers write their OWN bp task, and the next single-agent phase folds their reports into the Paper.
 - The Paper always states what is IN FLIGHT: Digest appends the survey digest + verify plan BEFORE the verifiers fly; Decide appends decisions + the wave plan BEFORE the builders fly; Review closes the story as the debrief. Someone opening the Paper mid-wave must see exactly where the wave stands.
 - Link both ways: the Paper's id lives on the epic task (flat wave_paper field) and on every slice task; the Paper names the task ids it drives.
 - THE WALL DIALECT (enforced at publish, not a style preference): the wave Paper carries tag \`epic-cycle-wave-paper\`, and that exact tag puts it behind the epic paper publish wall (api/lib/barkpark/content/papers/epic_quality.ex on origin/main). The enforced set: NEVER author an empty paragraph spacer ANYWHERE — hard failure :empty_paragraph_spacer, checked over the NESTED block tree, not just top level (this REPLACES the retired spacing doctrine for this cohort; the ruling is owned by open task cchi-w67-bl-the-epic-paper-floor-forbids-the-spacing-doctrine — teach the wall, never author spacers). Opening, within the first 8 meaningful blocks: an h1 (exactly one h1 in the WHOLE document), one \`ingress\` block, and one orientation block of byline|stats|toc|list|steps. No heading-level jumps (h2 followed by h4 fails). Ceilings: 80 top-level blocks, 16 top-level headings, 5000 primary words — closed expandables are EXCLUDED from the word count, so long evidence goes behind a collapsed expandable. Every table with rows carries a non-empty \`head\`. A refused publish answers 422 code=invalid_epic_paper_quality and details.failures names EVERY failed gate — fix each named failure and re-publish (the bp CLI renders details); a publish that keeps failing is a Paper defect, never a reason to drop the tag.
@@ -236,7 +230,7 @@ const PAPER_BLOCK = `THE WAVE PAPER (the wave's living story — one Barkpark Pa
 
 const LIVENESS_BLOCK = `LEDGER LIVENESS (the board must read like a LIVE system, never an afterthought):
 - Stamp state changes the MOMENT they happen — claim when you start, evidence the second a criterion is proven, a note the second you deviate or stall. Never batch honesty to the end of your run.
-- The epic parent task carries a flat \`wave_status\` field — the heartbeat. Fable phases update it on entry and exit (e.g. "wave: digesting survey", "wave: building 6 slices", "wave: complete — debrief <paper-id>") via bp patch + publish (bp doc patch if this binary has it, else HTTP /v1/data/mutate — \`bp capabilities -o json\` shows what exists). Skip silently only if the epic task does not exist yet.
+- The epic parent task carries a flat \`wave_status\` field — the heartbeat. The single-agent phases update it on entry and exit (e.g. "wave: digesting survey", "wave: building 6 slices", "wave: complete — debrief <paper-id>") via bp patch + publish (bp doc patch if this binary has it, else HTTP /v1/data/mutate — \`bp capabilities -o json\` shows what exists). Skip silently only if the epic task does not exist yet.
 - Your CLAIMED task carries a claim-scoped now-line — pulse it so every board moves while you work: \`bp task pulse <task-id> <worker> --now "…" [--criterion N]\` (no epoch arg — one atomic write that refreshes the now-line AND renews your lease; it survives fences). Pulse right after you claim and at each phase boundary. This is DISTINCT from the epic-level \`wave_status\` heartbeat above: pulse = per-claim ("what THIS worker is doing right now"), wave_status = per-epic ("what phase the whole wave is in"). Never conflate them — pulse is a task write, wave_status is an epic-task patch.
 - Work discovered but NOT taken this wave gets filed NOW as a published child task (honest description, sane priority) — the visible backlog is part of the system being alive.
 - Patches to tasks go through /v1/data/mutate semantics: fields FLAT, patch merges into content, re-publish after mutating (boards read the published ledger only).`
@@ -282,9 +276,9 @@ const JOURNEY_FIELD = {
 }
 
 // Wall-clock telemetry (design D6). The script cannot call Date.now() (banned
-// for resume-safety), so the Fable phases carry the clock: fleets are
-// bracketed by Fable checkpoints, so phase boundaries are these stamps.
-const FABLE_STAMPS = {
+// for resume-safety), so the joints carry the clock: fleets are
+// bracketed by joint checkpoints, so phase boundaries are these stamps.
+const JOINT_STAMPS = {
   started_at: { type: 'string', description: 'output of `date -u +%FT%TZ`, run as your FIRST command (wall-clock telemetry, epic-memory D6)' },
   ended_at: { type: 'string', description: 'output of `date -u +%FT%TZ`, run as your LAST command before returning' },
 }
@@ -298,7 +292,7 @@ const STRATEGY_SCHEMA = {
     paper_id: { type: 'string', description: 'slug of the PUBLISHED wave strategy Paper you created (style=article)' },
     paper_created: { type: 'boolean', description: 'true only after you created AND published the Paper and read it back from the server' },
     journey: JOURNEY_FIELD,
-    ...FABLE_STAMPS,
+    ...JOINT_STAMPS,
     // Charter D17 — the wave walks the lifecycle graph it exposes to users.
     // A candidate that exists only in Paper prose cannot be watched, staged, or
     // killed visibly; every entry here becomes a PUBLISHED `considering` task.
@@ -398,7 +392,7 @@ const AIM_SCHEMA = {
     synthesis: { type: 'string', description: 'what the survey established, where reports contradict each other or the direction, and what remains unknown that the Decide phase cannot live without' },
     paper_updated: { type: 'boolean', description: 'true only after you appended the survey digest (incl. coverage map + not-founds) AND the verify plan to the wave Paper and re-published it' },
     journey: JOURNEY_FIELD,
-    ...FABLE_STAMPS,
+    ...JOINT_STAMPS,
     verification: {
       type: 'array',
       description: 'the LAST explore round: 1-15 targeted assignments. YOU pick the fleet — model per assignment, and which claims must be PROVEN by actually running tests/gates rather than read',
@@ -409,7 +403,7 @@ const AIM_SCHEMA = {
           key: { type: 'string' },
           question: { type: 'string', description: 'sharp and targeted — this round closes unknowns, it does not browse' },
           why: { type: 'string' },
-          model: { type: 'string', enum: ['opus', 'fable'], description: "'opus' (at medium) is the default and fits most verification — mapping, breadth follow-ups, running a gate and quoting its output. 'fable' (at high) ONLY for genuinely judgment-heavy digs: subtle correctness, cross-surface reasoning, a call where being wrong is expensive and the answer is a judgment rather than a lookup. Depth comes from the model, never from straining one upward — there is no xhigh tier in this workflow. Most fleets should be mostly opus" },
+          model: { type: 'string', enum: ['opus', 'opus-high'], description: "'opus' (at medium) is the default and fits most verification — mapping, breadth follow-ups, running a gate and quoting its output. 'opus-high' ONLY for genuinely judgment-heavy digs: subtle correctness, cross-surface reasoning, a call where being wrong is expensive and the answer is a judgment rather than a lookup. Depth comes from the model, never from straining one upward — there is no xhigh tier in this workflow. Most fleets should be mostly opus" },
           verify_commands: { type: 'string', description: 'shell command(s) the verifier must RUN to prove/refute the claim (tests, gates, curl against localhost) — empty string when reading suffices' },
           task_id: { type: 'string', description: 'OPTIONAL: the id of the `considering`/`researching` candidate task this assignment settles (carry it forward from the survey assignment or candidates[]). Present = the verifier stages THAT doc to `researching`; absent = the verifier stays fully read-only on the ledger.' },
           needs_worktree: { type: 'boolean', description: 'true only if verification requires a throwaway probe edit or an isolated build dir. An assignment that will write ledger rows under tooling/grip/ledger/ must NOT set it — Decide commits from the shared checkout and never sees a throwaway worktree, so those rows would be stranded' },
@@ -502,12 +496,12 @@ for (const [name, schema] of [['SURVEY_SCHEMA', SURVEY_SCHEMA], ['VERIFY_SCHEMA'
 //
 // DEMOTE, NEVER DROP. A dropped fact is a silent loss — the same defect class as
 // a silent promotion. Length in === length out, always. The demotion and its
-// reason ride ON the fact so the next Fable SEES both.
+// reason ride ON the fact so the next joint SEES both.
 // ── A DEAD AGENT MUST NEVER KILL A WAVE (lead mandate 2026-07-25) ──
 //
 // `agent()` resolves to null when a subagent is skipped or dies on a terminal
 // API error after the harness's own retries. A refusal is one way that happens:
-// both Opus and Fable run safety classifiers that can decline a request
+// the model runs safety classifiers that can decline a request
 // outright, and benign work adjacent to security or life-sciences trips them
 // occasionally. We CANNOT see why a given agent came back null — the harness
 // surfaces absence, not cause — so this does not try to diagnose. It just
@@ -516,21 +510,18 @@ for (const [name, schema] of [['SURVEY_SCHEMA', SURVEY_SCHEMA], ['VERIFY_SCHEMA'
 // WHAT THIS IS NOT: the Messages-API `fallbacks` parameter (server-side refusal
 // routing, `server-side-fallback-2026-07-01`) is not reachable from a workflow
 // script — we do not construct those requests. This is the agent-level analogue
-// and the only lever we actually have: re-dispatch, then re-dispatch on another
-// model, then carry the gap forward as data.
+// and the only lever we actually have: re-dispatch, then re-dispatch at the other
+// tier, then carry the gap forward as data.
 //
 // THE LADDER, and an honest caveat about its last rung:
 //   1. same model again — most deaths are transient (overload, 429, a dropped
 //      connection), and a fresh dispatch is cheap next to losing the wave.
 //   2. same model again — a second transient in a row is uncommon but not rare
 //      at 20-way fan-out.
-//   3. the other model — this is a HEDGE, not a cure. If the death was
-//      capability- or schema-shaped, a different model genuinely helps. If it
-//      was a refusal, it may not: Fable's classifiers are at least as tight as
-//      Opus 5's (it is explicitly not intended for bio/most-cyber work), so
-//      escalating Opus→Fable on a refusal can fail the same way. We take the
-//      swing anyway because we cannot tell the cases apart and the attempt is
-//      cheaper than the gap.
+//   3. the other tier — same model, other effort. A HEDGE, not a cure: it can
+//      help when the death was length- or load-shaped, and it will not help
+//      with a refusal. We take the swing anyway because we cannot tell the
+//      cases apart and the attempt is cheaper than the gap.
 //   4. proceed WITHOUT it. Never throw.
 //
 // Rung 4 is the whole point, and it is not "proceed silently" — that was the
@@ -557,10 +548,10 @@ async function neverLose(dispatch, { label, model, other }) {
 
 // Renders the lost assignments as a block every downstream thinking phase must
 // read. An empty deficit renders as an explicit all-clear rather than nothing,
-// so a Fable reading this can tell "no gaps" apart from "nobody told me".
+// so a joint reading this can tell "no gaps" apart from "nobody told me".
 function deficitBlock(kind, lost) {
   if (!lost || lost.length === 0) return `\nCOVERAGE DEFICIT (${kind}): none — every dispatched agent reported.`
-  return `\n⚠ COVERAGE DEFICIT (${kind}): ${lost.length} assignment(s) were dispatched and NEVER REPORTED, after four attempts each including a cross-model retry. These questions are UNANSWERED — not "answered thinly", not "found nothing". Treat each as an open unknown you are deciding around, say so explicitly in the Paper, and if one is load-bearing for the wish, either re-ask it in a round you control or narrow the wave so it does not depend on the answer:
+  return `\n⚠ COVERAGE DEFICIT (${kind}): ${lost.length} assignment(s) were dispatched and NEVER REPORTED, after four attempts each including one at the other tier. These questions are UNANSWERED — not "answered thinly", not "found nothing". Treat each as an open unknown you are deciding around, say so explicitly in the Paper, and if one is load-bearing for the wish, either re-ask it in a round you control or narrow the wave so it does not depend on the answer:
 ${lost.map((q) => `  - [${q.key}] ${q.question}\n    WHY IT MATTERED: ${q.why}`).join('\n')}`
 }
 
@@ -600,7 +591,7 @@ const PLAN_SCHEMA = {
     decisions_summary: { type: 'string' },
     doc_facts_routed: { type: 'string', description: 'durable repo-facts routed into their owning docs/ card this wave (path + one-line what, per fact), or "none — <why>". Facts that deserved docs but missed the byte budget were filed as backlog tasks instead — name them.' },
     journey: JOURNEY_FIELD,
-    ...FABLE_STAMPS,
+    ...JOINT_STAMPS,
     // Charter D17 + D5. Every `considering` candidate the strategist filed is
     // RESOLVED here, on the record: promoted to `open` (and reused as the
     // slice's task, same doc, same identity) or discarded to `cancelled` with a
@@ -633,7 +624,7 @@ const PLAN_SCHEMA = {
           instructions: { type: 'string', description: 'complete enough to build without more context; name the key choices it must respect' },
           gate: { type: 'string', description: 'exact shell command(s) that prove it' },
           size: { type: 'string', enum: ['small', 'medium', 'large'] },
-          builder_model: { type: 'string', enum: ['opus', 'fable'], description: 'THIS SETS BOTH MODEL AND DEPTH (opus runs at medium, fable at high) — there is no separate effort knob and no xhigh, so mis-classifying a hard slice as routine costs twice. TWO INDEPENDENT AXES, either one alone is sufficient for fable. (1) DIFFICULTY: opus@medium is the default and fits most well-specified building; reserve fable for slices that are genuinely hard rather than merely large — subtle design judgment, cross-surface coupling, high blast radius. (2) SURFACE: a VISUALLY DESIGNED slice goes to fable regardless of size — palette, layout, typography, CSS, LiveView/SPA chrome, anything judged against the Kinsta/Vercel bar. A small fully-specified CSS slice is easy on axis 1 and would fall to opus; that is the wrong call. System/architecture design is NOT this axis — that judgment already happened in Strategize/Decide' },
+          builder_model: { type: 'string', enum: ['opus', 'opus-high'], description: 'THIS SETS THE DEPTH (opus runs at medium, opus-high at high) — there is no separate effort knob and no xhigh, so mis-classifying a hard slice as routine costs twice. TWO INDEPENDENT AXES, either one alone is sufficient for opus-high. (1) DIFFICULTY: opus@medium is the default and fits most well-specified building; reserve opus-high for slices that are genuinely hard rather than merely large — subtle design judgment, cross-surface coupling, high blast radius. (2) SURFACE: a VISUALLY DESIGNED slice goes to opus-high regardless of size — palette, layout, typography, CSS, LiveView/SPA chrome, anything judged against the Kinsta/Vercel bar. A small fully-specified CSS slice is easy on axis 1 and would fall to opus; that is the wrong call. System/architecture design is NOT this axis — that judgment already happened in Strategize/Decide' },
           round: { type: 'integer', minimum: 1, description: 'dispatch round. 1 = dependency-free, builds THIS run. ≥2 = depends on a lower-round slice being MERGED first — the run does NOT build it; it is returned as a deferral the lead dispatches after merging its deps (sequenced-rounds law: a slice never dispatches beside its unmerged dependency)' },
           after: { type: 'array', items: { type: 'string' }, description: 'for round ≥2: the same-wave task_ids that must MERGE before this slice dispatches (put the same fact in the task brief as an "AFTER <task_id> merges" line)' },
         },
@@ -665,7 +656,7 @@ const REVIEW_SCHEMA = {
   required: ['reviewed', 'ledger_fixes', 'wave_log_appended', 'grade', 'commentary', 'paper_closed', 'heartbeat_stamped', 'next_wave', 'overall_verdict', 'retro', 'telemetry_appended', 'stranded_worktrees', 'journey', 'started_at', 'ended_at'],
   properties: {
     journey: JOURNEY_FIELD,
-    ...FABLE_STAMPS,
+    ...JOINT_STAMPS,
     reviewed: {
       type: 'array',
       description: 'one entry per built slice you reviewed',
@@ -757,10 +748,10 @@ for (const [name, schema] of [
   }
 }
 
-// ── Phase 1: Strategize — one Fable mind, unhurried; the direction sets the wave's ceiling ──
+// ── Phase 1: Strategize — one mind, unhurried; the direction sets the wave's ceiling ──
 phase('Strategize')
 const strategist = CARRY.strategist || await neverLose((m) => agent(
-  `You are the STRATEGIST of a Barkpark epic wave — one Fable mind whose direction sets the CEILING for everything downstream. Take whatever time this needs: surveyors, verifiers, and builders can execute a great direction well, but nothing after you can rescue a mediocre one. Two exploration rounds of rigor follow, so you never need to PROVE claims — but read as much as sharpens your judgment. Bold is still the mandate; unhurried bold, not hedged.
+  `You are the STRATEGIST of a Barkpark epic wave — one mind whose direction sets the CEILING for everything downstream. Take whatever time this needs: surveyors, verifiers, and builders can execute a great direction well, but nothing after you can rescue a mediocre one. Two exploration rounds of rigor follow, so you never need to PROVE claims — but read as much as sharpens your judgment. Bold is still the mandate; unhurried bold, not hedged.
 
 ${USER_WISH_BLOCK}
 
@@ -800,7 +791,7 @@ ${JOURNEY_BLOCK}
 ${PREMISE_SMOKE_BLOCK}
 ${PAPER_BLOCK}
 ${LEAD_NOTES}`,
-  { label: 'strategist', phase: 'Strategize', schema: STRATEGY_SCHEMA, model: m, effort: EFFORT_FOR(m) }
+  { label: 'strategist', phase: 'Strategize', schema: STRATEGY_SCHEMA, model: MODEL_FOR(m), effort: EFFORT_FOR(m) }
 ), { label: 'strategist', model: M(STRAT_MODEL), other: M(JOINT_FALLBACK) })
 if (!strategist) throw new Error(`Strategize returned nothing after four dispatches spanning ${STRAT_MODEL} and ${JOINT_FALLBACK}. There is no partial wave to salvage — nothing has been surveyed, decided, or written. Restart it; a resume would re-dispatch this same joint live anyway (every attempt is a failed journal row).`)
 const surveyAssignments = (strategist.survey || []).slice(0, 20)
@@ -836,8 +827,8 @@ Search Barkpark FIRST (\`bp search query "<terms>"\` — the \`query\` sub-verb 
 
 COVERAGE ACCOUNTING (your report is only trustworthy if its edges are visible): list EVERY file/paper/task you checked in coverage[] — the path, what you checked it for, and found / not_found / partial. NOT-FOUND IS A FINDING ("no existing rate limiter in api/" changes the plan as much as finding one). Anything you did not list is treated as unchecked — do not imply coverage you don't have. The wave Paper (${WAVE_PAPER}) will carry your coverage map; you do NOT write the Paper yourself.
 ${JOURNEY_BLOCK}`,
-      { label: `survey:${q.key}`, phase: 'Survey', schema: SURVEY_SCHEMA, model: m, effort: EFFORT_FOR(m) }
-    ), { label: `survey:${q.key}`, model: M(SURVEY_MODEL), other: M('fable') })
+      { label: `survey:${q.key}`, phase: 'Survey', schema: SURVEY_SCHEMA, model: MODEL_FOR(m), effort: EFFORT_FOR(m) }
+    ), { label: `survey:${q.key}`, model: M(SURVEY_MODEL), other: 'opus-high' })
   )
 )).filter(Boolean)
 // ONE interception, in place, right at the resolve — `surveys` is serialised
@@ -855,10 +846,10 @@ if (CARRY.surveys) log(`CARRY surveys: ${surveyAssignments.filter((q) => CARRY_S
 log(`${surveys.length}/${surveyAssignments.length} surveyors reported${surveyLost.length ? ` — ${surveyLost.length} LOST after full recovery (${surveyLost.map((q) => q.key).join(', ')}); the wave continues and carries them as unanswered` : ''}; ${surveys.filter((s) => s.recovered_on).length} recovered cross-model; provenance gate: ${surveyGrip.demoted}/${surveyGrip.total} fact(s) DEMOTED (no rerun command)`)
 SPENT.survey = budget.spent()
 
-// ── Phase 3: Digest — one Fable mind, ~10 minutes, designs the verify fleet ──
+// ── Phase 3: Digest — one mind, ~10 minutes, designs the verify fleet ──
 phase('Digest')
 const aim = CARRY.aim || await neverLose((m) => agent(
-  `You are the DIGEST strategist of a Barkpark epic wave — the same Fable judgment that set the direction, now holding ${surveys.length} survey reports. Budget: ~10 minutes. Your output designs the LAST exploration round before the plan is cut — after it, there is no more looking.
+  `You are the DIGEST strategist of a Barkpark epic wave — the same judgment that set the direction, now holding ${surveys.length} survey reports. Budget: ~10 minutes. Your output designs the LAST exploration round before the plan is cut — after it, there is no more looking.
 
 ${USER_WISH_BLOCK}
 
@@ -875,7 +866,7 @@ ${SURVEY_DEFICIT}
 Your job:
 1. SYNTHESIZE: what is now established, where reports contradict each other or the direction, which open_questions actually matter for the wish, and what the Decide phase cannot live without knowing.
 2. DESIGN THE VERIFY FLEET (1-15 assignments) — you choose, per assignment:
-   - model: 'opus' (runs at medium) for mapping, breadth follow-ups, and running a gate to quote its output — that is most verification. 'fable' (runs at high) ONLY where the answer is a judgment rather than a lookup: subtle correctness, cross-surface reasoning, a call where being wrong is expensive. Depth comes from the model, never from straining one upward — there is no xhigh in this workflow. Expect most of your fleet to be opus; a fleet that is mostly fable is a fleet that has not triaged.
+   - model: 'opus' (runs at medium) for mapping, breadth follow-ups, and running a gate to quote its output — that is most verification. 'opus-high' ONLY where the answer is a judgment rather than a lookup: subtle correctness, cross-surface reasoning, a call where being wrong is expensive. Depth comes from the model, never from straining one upward — there is no xhigh in this workflow. Expect most of your fleet to be opus; a fleet that is mostly opus-high is a fleet that has not triaged.
    - verify_commands: where a survey claim (or your own assumption) is load-bearing, the verifier must PROVE it by RUNNING something — the surface's tests/gates, a targeted mix/go test, curl against localhost. Reading is not proof for claims like "the gate passes", "this endpoint returns X", "these tests pin that behavior" (distrust vacuous green — a pass only counts if the RIGHT thing produced it). Empty string when reading genuinely suffices.
    - needs_worktree: true only for probe edits or isolated build dirs. An assignment that will write ledger rows under tooling/grip/ledger/ must NOT set it — Decide commits from the shared checkout and never sees a throwaway worktree, so those rows would be stranded.
    Do not re-ask what the survey settled with evidence. This round closes unknowns; it does not browse.
@@ -891,14 +882,14 @@ ${PREMISE_SMOKE_BLOCK}
 ${PAPER_BLOCK}
 ${LIVENESS_BLOCK}
 ${GATES_BLOCK}${LEAD_NOTES}`,
-  { label: 'digest', phase: 'Digest', schema: AIM_SCHEMA, model: m, effort: EFFORT_FOR(m) }
+  { label: 'digest', phase: 'Digest', schema: AIM_SCHEMA, model: MODEL_FOR(m), effort: EFFORT_FOR(m) }
 ), { label: 'digest', model: M(STRAT_MODEL), other: M(JOINT_FALLBACK) })
 if (!aim) throw new Error(`Digest returned nothing after four dispatches spanning ${STRAT_MODEL} and ${JOINT_FALLBACK} — not a model problem at that point (check auth/spend). The survey reports are intact; rebuild them with \`node scripts/epic-cycle-carry.mjs <runId>\` and relaunch with args.carry, so they are not re-bought (a plain resume re-buys them whenever any earlier dispatch returned null — see the RESUME block).`)
 const verifyAssignments = (aim.verification || []).slice(0, 15)
 if (verifyAssignments.length < VERIFY_FLOOR) {
   throw new Error(`Verify fan-out floor: the digest returned ${verifyAssignments.length} verify assignment(s), below the floor of ${VERIFY_FLOOR}. Verify is the LAST round before the plan is cut — nobody checks after it. A wave that surveyed wide and then verified nothing is deciding on unproven claims. Re-run Digest with a real verify fleet (1-15 assignments, floor ${VERIFY_FLOOR}) rather than proceeding.`)
 }
-log(`Digest done; verify fleet: ${verifyAssignments.length} (${verifyAssignments.filter((v) => v.model === 'fable').length} fable@high, rest opus@medium; ${verifyAssignments.filter((v) => v.verify_commands).length} with live proofs)`)
+log(`Digest done; verify fleet: ${verifyAssignments.length} (${verifyAssignments.filter((v) => M(v.model) === 'opus-high').length} opus@high, rest opus@medium; ${verifyAssignments.filter((v) => v.verify_commands).length} with live proofs)`)
 SPENT.digest = budget.spent()
 if (CARRY.aim) log(`CARRY digest: replayed from args.carry, 0 dispatches`)
 
@@ -917,7 +908,7 @@ WRITING A LEDGER ROW (the carve-out above, made runnable — nothing materialise
 - SCOPE FENCE: run it ONCE. It creates exactly one new \`<run_id>-<digest>.json\` and opens no existing file. Never hand-edit a *.json there — the fold reads a forgery back as authoritative — and touch nothing else under tooling/grip/.
 - FAILURE IS ALL-OR-NOTHING: one refused row stores NOTHING, prints \`REJECTED — nothing was written\` with a reason class per row (REFUSED-COMMAND, VALUE-STORED, UNKNOWN-FIELD, …) and exits 1; nothing mintable also exits 1; an unreadable or non-array facts file exits 2. Success exits 0 and prints \`wrote <path>\`; the identical write re-run is idempotent — \`already recorded\`, same file, still exit 0. Never retry a refusal unchanged: fix or drop those rows and re-run prescreen.`
 
-// ── Phase 4: Verify — the Fable-designed fleet closes the unknowns ──
+// ── Phase 4: Verify — the Digest-designed fleet closes the unknowns ──
 //
 // THE STRANDED-FILE CASE IS RULED, NOT LEFT SILENT (charter D27/D35). Verify
 // WRITES ledger rows under tooling/grip/ledger/ and Decide COMMITS them, one
@@ -964,10 +955,10 @@ ${q.needs_worktree ? '' : LEDGER_WRITE_HOWTO}
 
 COVERAGE ACCOUNTING: list EVERY file/paper/task you checked in coverage[] — path, what you checked it for, found / not_found / partial. Not-found is a finding. Unlisted = unchecked. The wave Paper (${WAVE_PAPER}) will carry your coverage; you do NOT write the Paper yourself.
 ${JOURNEY_BLOCK}`,
-      { label: `verify:${q.key}`, phase: 'Verify', schema: VERIFY_SCHEMA, model: m, effort: EFFORT_FOR(m), ...(q.needs_worktree ? { isolation: 'worktree' } : {}) }
-    // Recovery hops the OTHER way for a fable-assigned verifier, so a lost
+      { label: `verify:${q.key}`, phase: 'Verify', schema: VERIFY_SCHEMA, model: MODEL_FOR(m), effort: EFFORT_FOR(m), ...(q.needs_worktree ? { isolation: 'worktree' } : {}) }
+    // Recovery hops the OTHER way for an opus-high verifier, so a lost
     // judgment-heavy dig retries on opus rather than giving up on the question.
-    ), { label: `verify:${q.key}`, model: M(q.model === 'fable' ? 'fable' : 'opus'), other: M(q.model === 'fable' ? 'opus' : 'fable') })
+    ), { label: `verify:${q.key}`, model: M(q.model) === 'opus-high' ? 'opus-high' : 'opus', other: M(q.model) === 'opus-high' ? 'opus' : 'opus-high' })
   )
 )).filter(Boolean)
 // Same single interception for the verify round, at its own resolve.
@@ -983,13 +974,13 @@ if (CARRY.verifications) log(`CARRY verifications: ${verifyAssignments.filter((q
 log(`${verifications.length}/${verifyAssignments.length} verifiers reported${verifyLost.length ? ` — ${verifyLost.length} LOST after full recovery (${verifyLost.map((q) => q.key).join(', ')}); these unknowns stay OPEN and Decide is told so` : ''}; ${verifications.filter((v) => v.recovered_on).length} recovered cross-model; ${verifications.reduce((n, v) => n + (v.proofs || []).length, 0)} live proofs; provenance gate: ${verifyGrip.demoted}/${verifyGrip.total} fact(s) DEMOTED (no rerun command)`)
 SPENT.verify = budget.spent()
 
-// ── Phase 5: Decide — one Fable mind finalizes charter + wave + tasks ──
+// ── Phase 5: Decide — one mind finalizes charter + wave + tasks ──
 phase('Decide')
 const EPIC_TASK_LINE = EPIC_TASK_ID
   ? `The epic parent task is ${EPIC_TASK_ID} — verify it exists and is published; file this wave's slice tasks as its children (parent_id=${EPIC_TASK_ID}).`
   : `Ensure ONE published epic parent task exists for this epic (create it if missing — slug it from the charter name); file this wave's slice tasks as its children via parent_id.`
 const architect = CARRY.architect || await neverLose((m) => agent(
-  `You are the STRATEGIST-ARCHITECT of a Barkpark epic — the same Fable judgment that set direction and digested exploration, now DECIDING with two rounds of ground truth in hand. Take whatever time this needs; the IMPORTANT CHOICES get made here.
+  `You are the STRATEGIST-ARCHITECT of a Barkpark epic — the same judgment that set direction and digested exploration, now DECIDING with two rounds of ground truth in hand. Take whatever time this needs; the IMPORTANT CHOICES get made here.
 
 ${USER_WISH_BLOCK}
 
@@ -1063,7 +1054,7 @@ Your job:
    MEASURED AGAINST THE LIVE LEDGER, so you do not have to guess: a candidate that was never claimed closes cleanly with observed epoch \`0\` — no claim, no holder, no \`holder_override\` — and a \`cancelled\` close is EXEMPT BY NAME from the unmet-criteria gate, so the placeholder criterion staying \`met:false\` is not an obstacle; that unmet placeholder beside a \`cancelled\` status IS the honest record of a discarded thought. If the row WAS claimed (a surveyor or verifier staged it), the epoch is \`bp task get <id>\` → \`.doc.claim.epoch\`, re-read at close time. NEVER resolve a candidate by deleting or silently dropping it — a kill that leaves no row never happened.
 4. SEED THE BACKLOG: everything exploration surfaced that is real but NOT this wave gets filed now as a published child task (honest description, sane priority) — record the ids in backlog_filed. The ledger must show the future, not just the present. A row you MOVE to another parent (roster headroom, adoption, successor) gets a note per docs/contracts/ledger-notes.md: source parent, destination, charter clause and reason. Never write its status, criteria progress, claim or assignee into that note ("never-started", "no claim", "zero criteria met"): those are read live from the row, and a copied one goes false the moment someone works it.
 5. PERFECT THE TASKS (you are also the task reviewer — there is no one behind you): after filing, re-read every wave task back from the server and verify it is published (not a stranded draft), parented under the epic task, linked to the wave Paper, and reads to the rubric — outcome-shaped title, description a cold builder could start from, concrete evidence-bearing criteria, sane priority. Fix every defect via bp (patch, publish, re-parent, dedup stranded drafts). Set tasks_verified=true only after this read-back pass is clean.
-6. CUT THE WAVE: up to 8 slices, buildable in parallel by isolated builders (minimize file overlap; if two slices must touch the same region of a file, merge or sequence them). ROUNDS ARE LAW (three waves proved briefs alone don't stop the dispatcher): stamp every slice with \`round\`. round 1 = dependency-free, builds this run. A slice that needs another slice's code ON MAIN (imports its package, calls its seam, seeds its schema) is round ≥2 with \`after: [<dep task_ids>]\` — it will NOT build this run; the lead dispatches it after merging its deps (this exact manual-rounds recipe went 7-for-7 across two epics). Never mark a slice round 1 "optimistically" — a round-1 slice whose dep is unmerged burns a builder to produce a BLOCKED report. Write the same dependency as an "AFTER <task_id> merges" line at the TOP of the deferred task's brief so a manually-dispatched builder sees it first. Per slice pick builder_model, which sets BOTH the model and its depth ('opus' builds at medium, 'fable' at high — there is no separate effort knob and nothing above high, so this one choice is the whole decision and mis-classifying a hard slice as routine costs twice). TWO INDEPENDENT AXES, either one alone is enough to warrant fable. DIFFICULTY: 'opus' is the default and fits most well-specified building; reserve 'fable' for slices that are genuinely hard rather than merely large — subtle design judgment, cross-surface coupling, high blast radius. SURFACE: a VISUALLY DESIGNED slice gets 'fable' regardless of size — palette, layout, typography, CSS, LiveView/SPA chrome, anything judged against the Kinsta/Vercel bar; a small fully-specified CSS slice is easy on the difficulty axis and would wrongly fall to opus. (System/architecture design is not this axis — you already did that judgment here.) ${CHARTER_EXISTS ? 'Weight FINISHING what exists (quality, coherence, the Kinsta/Vercel bar) alongside net-new capability; prefer finishing journeys over starting new ones.' : 'Bold slices are fine.'} Each needs instructions complete enough to build without more context and exact local gate command(s) — DRY-RUN each gate command yourself before filing it (a gate that cannot run, or references paths/globs that don't exist, forces the builder to interpret instead of prove).
+6. CUT THE WAVE: up to 8 slices, buildable in parallel by isolated builders (minimize file overlap; if two slices must touch the same region of a file, merge or sequence them). ROUNDS ARE LAW (three waves proved briefs alone don't stop the dispatcher): stamp every slice with \`round\`. round 1 = dependency-free, builds this run. A slice that needs another slice's code ON MAIN (imports its package, calls its seam, seeds its schema) is round ≥2 with \`after: [<dep task_ids>]\` — it will NOT build this run; the lead dispatches it after merging its deps (this exact manual-rounds recipe went 7-for-7 across two epics). Never mark a slice round 1 "optimistically" — a round-1 slice whose dep is unmerged burns a builder to produce a BLOCKED report. Write the same dependency as an "AFTER <task_id> merges" line at the TOP of the deferred task's brief so a manually-dispatched builder sees it first. Per slice pick builder_model, which sets the depth ('opus' builds at medium, 'opus-high' at high — there is no separate effort knob and nothing above high, so this one choice is the whole decision and mis-classifying a hard slice as routine costs twice). TWO INDEPENDENT AXES, either one alone is enough to warrant opus-high. DIFFICULTY: 'opus' is the default and fits most well-specified building; reserve 'opus-high' for slices that are genuinely hard rather than merely large — subtle design judgment, cross-surface coupling, high blast radius. SURFACE: a VISUALLY DESIGNED slice gets 'opus-high' regardless of size — palette, layout, typography, CSS, LiveView/SPA chrome, anything judged against the Kinsta/Vercel bar; a small fully-specified CSS slice is easy on the difficulty axis and would wrongly fall to opus. (System/architecture design is not this axis — you already did that judgment here.) ${CHARTER_EXISTS ? 'Weight FINISHING what exists (quality, coherence, the Kinsta/Vercel bar) alongside net-new capability; prefer finishing journeys over starting new ones.' : 'Bold slices are fine.'} Each needs instructions complete enough to build without more context and exact local gate command(s) — DRY-RUN each gate command yourself before filing it (a gate that cannot run, or references paths/globs that don't exist, forces the builder to interpret instead of prove).
 7. UPDATE THE WAVE PAPER (${WAVE_PAPER}) — append, then re-publish, BEFORE the builders fly:
    - Verification results: per assignment what was proven/refuted (quote the decisive proof lines), plus the verifiers' coverage — including not-founds — render proofs as code blocks quoting the decisive output lines, and the verifiers' journeys as cards.
    - FACTS TABLE (epic-memory D4): the load-bearing facts with their rerun commands (table block) — the next wave's strategist turns these into drift-checks instead of re-research.
@@ -1079,13 +1070,13 @@ ${FLIP_RISK_BLOCK}
 ${PAPER_BLOCK}
 ${LIVENESS_BLOCK}
 ${GATES_BLOCK}${LEAD_NOTES}`,
-  { label: 'architect', phase: 'Decide', schema: PLAN_SCHEMA, model: m, effort: EFFORT_FOR(m) }
+  { label: 'architect', phase: 'Decide', schema: PLAN_SCHEMA, model: MODEL_FOR(m), effort: EFFORT_FOR(m) }
 ), { label: 'architect', model: M(ARCH_MODEL), other: M(JOINT_FALLBACK) })
 
 if (!architect) throw new Error(`Decide returned nothing after four dispatches spanning ${ARCH_MODEL} and ${JOINT_FALLBACK} — not a model problem at that point (check auth/spend). Survey AND verify are intact and were expensive; carry them forward with \`node scripts/epic-cycle-carry.mjs <runId>\` and relaunch with args.carry, so neither round is re-bought (a plain resume latches live at the first null, and these four failed dispatches are nulls — see the RESUME block).`)
 if (CARRY.architect) log(`CARRY architect: replayed from args.carry, 0 dispatches — the wave cut, charter PR and slice tasks it reports already exist`)
 const wave = (architect.wave || []).slice(0, 8)
-log(`Architect cut ${wave.length} slices (${wave.filter((w) => w.builder_model === 'fable').length} fable); charter_written=${architect.charter_written} (PR ${architect.charter_pr || 'NONE — the charter is not published'}, referent ${architect.wave_referent_task || 'NONE — that PR cannot pass the task gate'}); tasks_verified=${architect.tasks_verified}; epic task=${architect.epic_task_id}; backlog=${architect.backlog_filed}`)
+log(`Architect cut ${wave.length} slices (${wave.filter((w) => M(w.builder_model) === 'opus-high').length} opus-high); charter_written=${architect.charter_written} (PR ${architect.charter_pr || 'NONE — the charter is not published'}, referent ${architect.wave_referent_task || 'NONE — that PR cannot pass the task gate'}); tasks_verified=${architect.tasks_verified}; epic task=${architect.epic_task_id}; backlog=${architect.backlog_filed}`)
 SPENT.decide = budget.spent()
 if (wave.length === 0) {
   return {
@@ -1121,7 +1112,7 @@ if (deferred.length > 0) {
   log(`Sequenced rounds: building ${buildNow.length} round-1 slice(s) now; DEFERRING ${deferred.length} (${deferred.map((w) => `${w.task_id} r${w.round} after ${(w.after || []).join('+') || '?'}`).join('; ')}) — the lead dispatches them after round 1 merges`)
 }
 
-// ── Phase 6: Build — Fable/Opus builders per slice complexity, task-first ──
+// ── Phase 6: Build — Opus builders per slice complexity, task-first ──
 phase('Build')
 const built = (await parallel(
   buildNow.map((item, i) => () =>
@@ -1158,13 +1149,13 @@ SCOPE DISCIPLINE — your slice is the deliverable, at the scope it was cut. Oth
 DELEGATION — do the work yourself. A slice this size does not need subagents: each one re-establishes context, re-explores, and reports back, and you then re-read its report, which costs more than the work. Verification in particular belongs in YOUR loop — never spawn an agent to check your own work or re-run your gate. If you genuinely need one for an independent wide investigation, one is the ceiling.
 Constraints: curl localhost only; never mix compile against prod; don't touch other worktrees' WIP.
 NO git stash IN A WORKTREE. refs/stash is ONE repo-global stack that every worktree on this machine shares, so parallel builders push and pop each other's entries: five wild-bulk builders collided on it on 2026-08-31, and a failed push followed by an unguarded pop takes a stranger's work. To set work aside, commit WIP to your own branch (amend it later); to drop a change, git restore <path>. Never stash push, pop, apply or drop.`,
-      { label: `build:${slug(item.title)}`, phase: 'Build', schema: BUILD_SCHEMA, model: m, effort: EFFORT_FOR(m), isolation: 'worktree' }
+      { label: `build:${slug(item.title)}`, phase: 'Build', schema: BUILD_SCHEMA, model: MODEL_FOR(m), effort: EFFORT_FOR(m), isolation: 'worktree' }
     // Builders are the ONE fan-out not wrapped in neverLose: a retry would
     // re-dispatch against an already-claimed bp task, and the brief tells a
     // builder to STOP on a failed claim — so a rescue could turn a lost slice
     // into a stuck one. The IIFE exists only to bind the slice's model so
     // EFFORT_FOR can derive depth from it, exactly as every other call site.
-    ))(M(item.builder_model === 'fable' ? 'fable' : 'opus'))
+    ))(M(item.builder_model) === 'opus-high' ? 'opus-high' : 'opus')
   )
 )).filter(Boolean)
 
@@ -1175,10 +1166,10 @@ SPENT.build = budget.spent()
 // Wave telemetry (design D6, honesty rule D9): measured grain ONLY. Tokens
 // are per-phase deltas of budget.spent() — the runtime exposes nothing finer;
 // per-agent splits DO NOT EXIST and must never be presented. Wall-clock comes
-// from the Fable stamps (fleets are bracketed by Fable checkpoints). Interrupts
+// from the joint stamps (fleets are bracketed by joint checkpoints). Interrupts
 // are the countable frictions: lost agents (skips/API deaths), failed gates.
 const telemetry = {
-  grain: 'tokens = per-phase output-token deltas from budget.spent(); clock = Fable date -u stamps; per-agent token splits are NOT measured — never invent them',
+  grain: 'tokens = per-phase output-token deltas from budget.spent(); clock = joint date -u stamps; per-agent token splits are NOT measured — never invent them',
   tokens_by_phase: {
     strategize: SPENT.strategize - SPENT.t0,
     survey: SPENT.survey - SPENT.strategize,
@@ -1211,12 +1202,12 @@ const telemetry = {
   },
 }
 
-// ── Phase 7: Review — one Fable mind reviews, fixes, grades, debriefs, hands off ──
+// ── Phase 7: Review — one mind reviews, fixes, grades, debriefs, hands off ──
 phase('Review')
 let review = null
 if (built.length > 0) {
   review = await neverLose((m) => agent(
-    `You are the REVIEWER for a just-built Barkpark epic wave — one Fable agent, the LAST hands before merge, taking whatever time this needs. You review EVERYTHING (code of every green slice + the task ledger), FIX issues yourself instead of reporting them, grade the wave honestly, write the Paper debrief, and hand off. You are in your OWN git worktree.
+    `You are the REVIEWER for a just-built Barkpark epic wave — one agent, the last one in this run, taking whatever time this needs. You run on the same model as the builders, so yours is not the independent review: say in each PR body that a fresh Gemini Neon (high) review is still required before merge. You review EVERYTHING (code of every green slice + the task ledger), FIX issues yourself instead of reporting them, grade the wave honestly, write the Paper debrief, and hand off. You are in your OWN git worktree.
 
 ${USER_WISH_BLOCK}
 
@@ -1263,7 +1254,7 @@ ${TASKS_BLOCK}
 ${PAPER_BLOCK}
 ${LIVENESS_BLOCK}
 ${FLIP_RISK_BLOCK}`,
-    { label: 'review', phase: 'Review', schema: REVIEW_SCHEMA, model: m, effort: EFFORT_FOR(m), isolation: 'worktree' }
+    { label: 'review', phase: 'Review', schema: REVIEW_SCHEMA, model: MODEL_FOR(m), effort: EFFORT_FOR(m), isolation: 'worktree' }
   ), { label: 'review', model: M(REVIEW_MODEL), other: M(JOINT_FALLBACK) })
   // No throw here, and that is deliberate: by this point green branches EXIST on
   // disk. A lost Review costs the grade, the debrief, and the PR push — real
@@ -1320,6 +1311,7 @@ return {
   paper_closed: review ? review.paper_closed : null,
   next_wave: review ? review.next_wave : null,
   overall_verdict: review ? review.overall_verdict : null,
+  independent_review: 'REQUIRED before merge: the builders and the reviewer in this run are both Opus. Have a fresh Gemini Neon (high) review each PR at its final head.',
   telemetry: { ...telemetry, tokens_by_phase: { ...telemetry.tokens_by_phase, review: SPENT.review - SPENT.build } },
   retro: review ? review.retro : null,
   telemetry_appended: review ? review.telemetry_appended : false,
