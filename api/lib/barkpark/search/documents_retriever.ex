@@ -4,7 +4,9 @@ defmodule Barkpark.Search.DocumentsRetriever do
   @behaviour Barkpark.Search.Retriever
 
   import Ecto.Query
-  import Barkpark.Search.DocumentsRetriever.Vectors, only: [vec_match: 2, rank_vector: 1]
+
+  import Barkpark.Search.DocumentsRetriever.Vectors,
+    only: [vec_match: 2, rank_vector: 1, similarity_content: 2]
 
   import Barkpark.Content.Scope,
     only: [
@@ -1835,7 +1837,7 @@ defmodule Barkpark.Search.DocumentsRetriever do
       order_by(queryable, [d], desc: d.updated_at, asc: d.id)
     else
       relevance =
-        relevance_key(positive_query, groups, tag_terms, config, base_index(index), near_miss?)
+        relevance_key(positive_query, groups, tag_terms, config, index, near_miss?)
 
       order_by(
         queryable,
@@ -2016,7 +2018,9 @@ defmodule Barkpark.Search.DocumentsRetriever do
   # WHY-LEFT (authoring-excellence D49 — these `similarity()` arms are NOT
   # trgm-index material). They live in an ORDER BY composite, not a WHERE
   # candidate filter, and the pool is bounded upstream. See D49(d).
-  defp relevance_key(positive_query, groups, tag_terms, config, index, near_miss?) do
+  defp relevance_key(positive_query, groups, tag_terms, config, scoped_index, near_miss?) do
+    index = base_index(scoped_index)
+
     rank_query =
       groups
       |> Enum.map(&group_text/1)
@@ -2033,8 +2037,8 @@ defmodule Barkpark.Search.DocumentsRetriever do
         :none ->
           dynamic([_d], fragment("0.0::real"))
 
-        index ->
-          dynamic([_d], fragment("ts_rank(?, ?)", ^rank_vector(index), ^rank_query))
+        _ ->
+          dynamic([_d], fragment("ts_rank(?, ?)", ^rank_vector(scoped_index), ^rank_query))
       end
 
     folded_query = Fold.fold(positive_query)
@@ -2066,7 +2070,7 @@ defmodule Barkpark.Search.DocumentsRetriever do
           dynamic([_d], fragment("0.0"))
 
         {_, [_, _ | _]} ->
-          vector = rank_vector(index)
+          vector = rank_vector(scoped_index)
 
           dynamic(
             [_d],
@@ -2088,7 +2092,7 @@ defmodule Barkpark.Search.DocumentsRetriever do
     # decide which field's near miss ranks first.
     field_sim =
       if near_miss?,
-        do: weighted_field_similarity(positive_query, config),
+        do: weighted_field_similarity(positive_query, config, scoped_index),
         else: dynamic([_d], fragment("0.0"))
 
     boost = tag_boost_key(tag_terms)
@@ -2168,13 +2172,13 @@ defmodule Barkpark.Search.DocumentsRetriever do
   # secondary field (e.g. content.slug) never dilutes the historical title-only
   # ranking. A per-field weight change reorders results because each field's
   # contribution scales linearly with its weight.
-  defp weighted_field_similarity(query, config) do
+  defp weighted_field_similarity(query, config, index) do
     fields = searchable_fields(config)
     max_weight = fields |> Enum.map(& &1.weight) |> Enum.max()
 
     sum =
       Enum.reduce(fields, nil, fn %{path: path, weight: weight}, acc ->
-        term = field_similarity_term(path, weight, query)
+        term = field_similarity_term(path, weight, query, index)
         if acc, do: dynamic([_d], fragment("? + ?", ^acc, ^term)), else: term
       end)
 
@@ -2186,14 +2190,14 @@ defmodule Barkpark.Search.DocumentsRetriever do
   # so both "content.slug" and "slug" resolve to content->>'slug'). Deeper dotted
   # paths ("a.b") use the `#>>` text-array accessor. All keys are bound params —
   # no identifier interpolation, so config values can never inject SQL.
-  defp field_similarity_term("title", weight, query) do
+  defp field_similarity_term("title", weight, query, _index) do
     dynamic(
       [_d],
       fragment("? * similarity(coalesce(?, ''), ?)", ^(weight * 1.0), ^search_label(), ^query)
     )
   end
 
-  defp field_similarity_term(path, weight, query) do
+  defp field_similarity_term(path, weight, query, index) do
     case materialized_text_column(path) do
       nil ->
         keys = content_keys(path)
@@ -2203,7 +2207,7 @@ defmodule Barkpark.Search.DocumentsRetriever do
           fragment(
             "? * similarity(coalesce(?#>>?, ''), ?)",
             ^(weight * 1.0),
-            d.content,
+            ^similarity_content(index, keys),
             type(^keys, {:array, :string}),
             ^query
           )

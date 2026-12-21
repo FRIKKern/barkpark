@@ -143,6 +143,87 @@ defmodule BarkparkWeb.PaperReaderTitleTest do
     end
   end
 
+  for {copy, preview} <- [
+        title: %{"title" => "Zoralpha"},
+        alt: %{"title" => "Quayside", "image" => %{"alt" => "Zoralpha"}}
+      ] do
+    test "a corrected Paper title does not reopen the old preview #{copy}", ctx do
+      schema(ctx.scope, [])
+      preview = Map.put(unquote(Macro.escape(preview)), "description", "Lanternfish")
+
+      content = %{
+        "preview" => preview,
+        "blocks" => [%{"type" => "paragraph", "text" => "Beacon"}]
+      }
+
+      row = from(d in Document, where: d.id == ^ctx.paper.id)
+      {1, _} = Repo.update_all(row, set: [title: "Quayside", content: content])
+
+      for type <- ["type=paper&", ""], suffix <- ["", "suggest=true&"] do
+        path = ctx.search <> "?" <> type <> suffix <> "q="
+        assert ids(ctx.admin, path <> "Zoralpha") == [@slug]
+        response = get(ctx.reader.(), path <> "Zoralpha") |> json_response(200)
+        assert %{"count" => 0, "documents" => []} = response
+        assert ids(ctx.reader, path <> "Quayside") == [@slug]
+        assert ids(ctx.reader, path <> "Lanternfish") == [@slug]
+      end
+    end
+  end
+
+  test "rechecking a stale preview keeps public redaction and a NULL title closed", ctx do
+    schema(ctx.scope, [%{"name" => "notes", "type" => "string", "private" => true}])
+    content = %{"preview" => %{"title" => "Zoralpha"}, "notes" => "Zorbeta"}
+    row = from(d in Document, where: d.id == ^ctx.paper.id)
+    path = ctx.search <> "?type=paper&q="
+
+    for title <- ["Quayside", nil] do
+      {1, _} = Repo.update_all(row, set: [title: title, content: content])
+      assert ids(ctx.reader, path <> "Zoralpha") == []
+      assert ids(ctx.reader, path <> "Zorbeta") == []
+      assert ids(ctx.reader, path <> "Quayside") == if(title, do: [@slug], else: [])
+    end
+  end
+
+  test "an old preview cannot lift a body match above a more recent peer", ctx do
+    schema(ctx.scope, [])
+    other = @slug <> "-peer"
+    {:ok, peer} = Content.upsert_paper(LabelFixtures.paper_attrs(%{slug: other}))
+    row = from(d in Document, where: d.id == ^ctx.paper.id)
+    content = %{"description" => "Zoralpha", "preview" => %{"title" => "Zoralpha"}}
+    {1, _} = Repo.update_all(row, set: [title: "Quayside", content: content])
+
+    {1, _} =
+      Repo.update_all(from(d in Document, where: d.id == ^peer.id),
+        set: [
+          title: "Quayside",
+          content: Map.delete(content, "preview"),
+          updated_at: DateTime.add(ctx.paper.updated_at, 10)
+        ]
+      )
+
+    path = ctx.search <> "?type=paper&q=Zoralpha"
+    assert ids(ctx.admin, path) == [@slug, other]
+    assert ids(ctx.reader, path) == [other, @slug]
+    assert ids(ctx.reader, path <> "&limit=1") == [other]
+
+    # A suggestion skips ts_rank. Force the fallback that scores configured
+    # fields to isolate its similarity bonus from the vector score.
+    alias Barkpark.Search.{DocumentsRetriever, QueryParser}
+    config = %{"searchable_fields" => [%{"path" => "content.preview.title", "weight" => 1}]}
+    opts = [type: "paper", suggest: true, relaxed: true] ++ ctx.scope
+    query = QueryParser.parse("Zoralpha")
+
+    {hits, 2, _} = DocumentsRetriever.search(@ds, query, config, opts)
+    assert Enum.map(hits, & &1.doc_id) == [other, @slug]
+
+    admin = %Content.CallerContext{principal_type: :api_token, is_admin: true}
+
+    {admin_hits, 2, _} =
+      DocumentsRetriever.search(@ds, query, config, [caller_context: admin] ++ opts)
+
+    assert Enum.map(admin_hits, & &1.doc_id) == [@slug, other]
+  end
+
   for {name, route} <- [list: :history, detail: :detail, incremental: :since] do
     test "revision #{name} uses the snapshot's visible title", ctx do
       path = Map.fetch!(ctx, unquote(route))
