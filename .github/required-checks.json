@@ -943,7 +943,11 @@
     },
     {
       "context": "Copy postgres:15 to GHCR",
-      "reason": "S4 STRUCTURALLY ABSENT ON EVERY PR HEAD: .github/workflows/ci-postgres-image.yml runs only on workflow_dispatch, never on pull_request, so this name never renders on a PR head and a required absent context would report 'expected' forever (D18). It copies the postgres:15 image CI uses to our own registry tag; a failed copy leaves the old tag in place and is no merge gate. ADDED BY HAND with the workflow, so no head has rendered it yet: the string is the job's static `name:` literal, acknowledged with --expect-unrendered in scripts/required-checks.test.sh's ACK_EX."
+      "reason": "S4 STRUCTURALLY ABSENT ON EVERY PR HEAD: .github/workflows/ci-postgres-image.yml runs only on a monthly schedule and workflow_dispatch, never on pull_request, so this name never renders on a PR head and a required absent context would report 'expected' forever (D18). It copies the postgres:15 image CI uses to our own registry; a failed copy leaves the old tag in place and is no merge gate. ADDED BY HAND with the workflow, so no head has rendered it yet: the string is the job's static `name:` literal, acknowledged with --expect-unrendered in scripts/required-checks.test.sh's ACK_EX."
+    },
+    {
+      "context": "Pull the copy as CI does",
+      "reason": "S4 STRUCTURALLY ABSENT ON EVERY PR HEAD: .github/workflows/ci-postgres-image.yml runs only on a monthly schedule and workflow_dispatch, never on pull_request, so this name never renders on a PR head and a required absent context would report 'expected' forever (D18). It proves that CI can pull that copy with its own token. ADDED BY HAND with the workflow, so no head has rendered it yet: the string is the job's static `name:` literal, acknowledged with --expect-unrendered in scripts/required-checks.test.sh's ACK_EX."
     },
     {
       "context": "build (darwin-arm64)",
