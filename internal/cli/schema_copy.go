@@ -9,8 +9,13 @@ package cli
 // schemaHash, which each instance computes for itself. The default list cuts
 // each array member down to type, to and name (schema_sync_echo.go), so a
 // file read from it would replace the target's members with the cut-down
-// ones; export refuses a server that does not answer in the stored form. Import posts each schema to POST /v1/schemas/:dataset before any
-// media or document is written. The POST is an upsert, so a re-run writes the
+// ones; export refuses a server that does not answer in the stored form, and
+// marks the file `definition: "stored"`. A file without that mark may come
+// from an older bp that read the default list: before it writes anything,
+// import reads the target's stored schemas and refuses the file when one of
+// its cut-down members would replace a member the target stores in full
+// (schemaCopyCutFields). Import posts each schema to POST
+// /v1/schemas/:dataset before any media or document is written. The POST is an upsert, so a re-run writes the
 // same definitions again. The first schema write also creates the dataset on
 // the target. A 429 waits out the server's Retry-After and retries the same
 // schema, through the same pacer the media copy uses.
@@ -31,9 +36,12 @@ import (
 
 // schemaCopyFile is the file `bp export --schemas` writes.
 type schemaCopyFile struct {
-	Scope   string            `json:"scope"`
-	Types   []string          `json:"types,omitempty"`
-	Schemas []json.RawMessage `json:"schemas"`
+	Scope string `json:"scope"`
+	// Definition is "stored" when export read the field lists as stored. A
+	// file without it may hold the default list's cut-down members.
+	Definition string            `json:"definition,omitempty"`
+	Types      []string          `json:"types,omitempty"`
+	Schemas    []json.RawMessage `json:"schemas"`
 }
 
 // newSchemaCopyClient builds the client import posts the schemas with. Tests
@@ -112,7 +120,7 @@ func exportSchemas(out *writer, ctx manifest.Context, dataset, path string, type
 				len(schemas), total, exportScope(ctx), len(schemas))
 		}
 	}
-	body, err := json.MarshalIndent(schemaCopyFile{Scope: exportScope(ctx), Types: types, Schemas: schemas}, "", "  ")
+	body, err := json.MarshalIndent(schemaCopyFile{Scope: exportScope(ctx), Definition: "stored", Types: types, Schemas: schemas}, "", "  ")
 	if err != nil {
 		return useError(out, "failed", fmt.Sprintf("export --schemas: %v", err), exitGeneric)
 	}
@@ -198,6 +206,117 @@ func applySchemas(out *writer, ctx manifest.Context, dataset string, f *schemaCo
 		out.errf("import: the target answered 429 to %d schema write(s) and the import waited %s in total", pacer.throttled, pacer.waited)
 	}
 	return nil
+}
+
+// schemaCopyCut is one schema of an older file that import refuses, with the
+// fields whose members it would cut on the target.
+type schemaCopyCut struct {
+	Schema string   `json:"schema"`
+	Fields []string `json:"fields"`
+}
+
+// checkSchemaCopyCut reads the target's schemas and returns the schemas of f
+// that would replace members the target stores in full with cut-down ones. A
+// file export marked `definition: "stored"` is not checked. It writes nothing.
+func checkSchemaCopyCut(ctx manifest.Context, dataset string, f *schemaCopyFile) ([]schemaCopyCut, error) {
+	if f.Definition == "stored" {
+		return nil, nil
+	}
+	list, stored, err := fetchSyncSchemas(ctx, dataset)
+	if err != nil {
+		return nil, err
+	}
+	target := map[string]map[string]any{}
+	for _, raw := range list {
+		var obj map[string]any
+		if json.Unmarshal(raw, &obj) == nil {
+			if name, _ := obj["name"].(string); name != "" {
+				target[name] = obj
+			}
+		}
+	}
+	var out []schemaCopyCut
+	for _, raw := range f.Schemas {
+		var obj map[string]any
+		if json.Unmarshal(raw, &obj) != nil {
+			continue
+		}
+		name, _ := obj["name"].(string)
+		held := target[name]
+		if held == nil {
+			continue // nothing on the target to overwrite
+		}
+		if fields := schemaCopyCutFields(obj, held, stored); len(fields) > 0 {
+			out = append(out, schemaCopyCut{Schema: name, Fields: fields})
+		}
+	}
+	return out, nil
+}
+
+// schemaCopyCutFields names the fields of file whose members a write would cut
+// on the target. With the target in the stored form, a field is named when
+// its `of` (array) or `to` (reference) list in the file holds nothing beyond
+// type, to and name while the target's list for that field has a member with
+// more, such as nested fields. A field carrying a served `namedType` copy is
+// named too. A target that sends only the served form hides its members, so
+// the check is schemaCutMembers, the one `bp schema push` makes.
+func schemaCopyCutFields(file, target map[string]any, targetStored bool) []string {
+	if !targetStored {
+		return schemaCutMembers(file, target)
+	}
+	held := map[string]map[string]any{}
+	list, _ := target["fields"].([]any)
+	for _, f := range list {
+		if m, ok := f.(map[string]any); ok {
+			if name, _ := m["name"].(string); name != "" {
+				held[name] = m
+			}
+		}
+	}
+	var out []string
+	list, _ = file["fields"].([]any)
+	for _, f := range list {
+		m, ok := f.(map[string]any)
+		if !ok {
+			continue
+		}
+		name, _ := m["name"].(string)
+		if strings.Contains(schemaCanon(m), `"namedType":`) {
+			out = append(out, name)
+			continue
+		}
+		h := held[name]
+		if h == nil {
+			continue
+		}
+		for _, key := range []string{"of", "to"} {
+			mine, ok := m[key].([]any)
+			if !ok || schemaMembersDetailed(mine) {
+				continue
+			}
+			if theirs, _ := h[key].([]any); schemaMembersDetailed(theirs) {
+				out = append(out, name+"."+key)
+			}
+		}
+	}
+	return out
+}
+
+// schemaMembersDetailed reports whether a member of an `of` or `to` list has
+// a key beyond type, to and name, which the default list cuts away.
+func schemaMembersDetailed(list []any) bool {
+	for _, v := range list {
+		m, ok := v.(map[string]any)
+		if !ok {
+			continue
+		}
+		for k := range m {
+			if k != "type" && k != "to" && k != "name" {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // schemaClosure keeps the schemas of types and every schema they reach: the
