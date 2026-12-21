@@ -625,7 +625,7 @@ defmodule Barkpark.PortableDoc.Render.Components do
   carrying title · priority · criteria. Empty columns are omitted.
 
   The `open` column mirrors the web reader's white-ladder column set
-  (`web/lib/task-board-columns.ts`) so a populated `open` bucket is NEVER
+  (`js/packages/react/src/blocks/taskboard.ts`) so a populated `open` bucket is NEVER
   silently dropped — the omit-empty layout used to have no `open` column at all,
   so `open` tasks vanished from the Studio/View board (bug-taskboard-drops-open-tasks).
 
@@ -1952,7 +1952,7 @@ defmodule Barkpark.PortableDoc.Render.Components do
   # would let a stray string paint a label the row never earned. A published row
   # gets "" and its markup stays byte-identical. It rides INSIDE the title span
   # (as the TUI's draftMark rides the title) so no layout slot moves. Twin:
-  # `draftHtml` in js/packages/react/src/inline.ts — same bytes.
+  # `draftHtml` in js/packages/react/src/inline.tsx — same bytes.
   defp draft_html(r) do
     if get(r, "draft") == true,
       do: ~s|<span class="bp-draft">#{Chrome.t("DRAFT")}</span> |,

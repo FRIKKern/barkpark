@@ -4294,7 +4294,7 @@ defmodule Barkpark.Content.Papers.BlockOps do
   with the RAW shape today. "Shows" = its text is in the output, "misses" = it
   is not, "as head" = in a table header cell. Every rewritten shape shows (a
   head as head) in all four. Each line is a case in
-  `test/support/fixtures/raw-render-shapes.json`, rendered in all four readers
+  `api/priv/portable_doc/spec/raw-render-shapes.json`, rendered in all four readers
   (`raw_render_shapes_test.exs` also checks each case is this rewrite).
 
     * List items that are not inline arrays (bare string, JSON-encoded inline
