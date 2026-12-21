@@ -97,6 +97,8 @@ defmodule Barkpark.Content.Papers.CacheRefresh do
     |> Ecto.Changeset.optimistic_lock(:rev, fn _ ->
       :crypto.strong_rand_bytes(16) |> Base.encode16(case: :lower)
     end)
+    # optimistic_lock assigns rev inside the Repo, after the changeset.
+    |> Ecto.Changeset.prepare_changes(&Document.attest_paper_title/1)
     |> Repo.update()
   end
 end

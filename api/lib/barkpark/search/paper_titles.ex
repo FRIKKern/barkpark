@@ -4,7 +4,7 @@ defmodule Barkpark.Search.PaperTitles do
   import Ecto.Query
 
   alias Barkpark.Content
-  alias Barkpark.Content.{BoundBodyQuery, BoundValues, CallerContext, Envelope}
+  alias Barkpark.Content.{BoundBodyQuery, BoundValues, CallerContext, Document, Envelope}
   alias Barkpark.Content.Papers.ReaderTitle
   alias Barkpark.Content.WriteScope
   alias Barkpark.Repo
@@ -25,7 +25,8 @@ defmodule Barkpark.Search.PaperTitles do
         case schema(dataset, tenant) do
           %{visibility: "public"} = schema ->
             if unrestricted?(schema, CallerContext.anonymous()) and
-                 not Repo.exists?(where(papers, ^ReaderTitle.bindings())) do
+                 not Repo.exists?(where(papers, ^ReaderTitle.bindings())) and
+                 match?(%{stale: 0, partial: false}, ReaderTitle.saved_titles(papers)) do
               live_titles(papers)
             end
 
@@ -101,7 +102,7 @@ defmodule Barkpark.Search.PaperTitles do
 
     cond do
       opts[:shared_index] != true ->
-        {ReaderTitle.policy(type, dataset, opts), false}
+        ReaderTitle.policy_with_partial(type, dataset, opts)
 
       type not in [nil, "paper"] ->
         {:open, false}
@@ -148,7 +149,10 @@ defmodule Barkpark.Search.PaperTitles do
       Envelope.bound_source_readable?(schema, "title", caller, nil) ->
         bound = where(query, ^ReaderTitle.bindings())
         {keys, partial?} = readable_revisions(bound, schema, caller, perspective, limit)
-        {{:bindings, keys}, partial?}
+        # Scan the tenant, never a query a title predicate already narrowed:
+        # what the capped scan reaches must not depend on a stored title.
+        saved = ReaderTitle.saved_titles(Content.Query.scope_as_id_read(Document, dataset, opts))
+        {{:bindings, keys ++ saved.keys}, partial? or saved.partial}
 
       true ->
         {keys, partial?} = readable_revisions(query, schema, caller, perspective, limit)
@@ -179,11 +183,12 @@ defmodule Barkpark.Search.PaperTitles do
         content:
           fragment(
             """
-            jsonb_build_object('blocks', ?->'blocks', 'body', CASE
+            jsonb_build_object('title', ?->'title', 'blocks', ?->'blocks', 'body', CASE
               WHEN jsonb_typeof(?->'blocks') = 'array' THEN NULL
               WHEN jsonb_typeof(?->'body') IN ('array', 'string') THEN ?->'body'
               ELSE jsonb_build_object('blocks', ?->'body'->'blocks') END)
             """,
+            d.content,
             d.content,
             d.content,
             d.content,

@@ -97,6 +97,8 @@ defmodule Barkpark.Tenancy.WorkspaceBundle.DatasetRemap do
       values; `current_revision_id` and `released_revision_id` are mapped
       through the revision id map (inserted as NULL, then set once the
       revisions exist, because the two tables reference each other).
+      The COPY names the carried columns explicitly so `paper_title_attestation`
+      defaults to NULL for both old and new bundles.
     * `revisions` — `id` fresh (id map); `document_id` mapped through the
       document id map; tenancy columns as above.
     * `content_edges`, `task_edges` — `id` fresh (id map); `from_id` and
@@ -214,6 +216,16 @@ defmodule Barkpark.Tenancy.WorkspaceBundle.DatasetRemap do
                 mutation_events schema_definitions authoring_exemptions)
 
   @tenancy_tables ~w(documents revisions mutation_events schema_definitions)
+
+  # Keep the pre-attestation layout. Never take the COPY list from the bundle.
+  @document_columns ~w(id doc_id type dataset title status content inserted_at updated_at rev
+                       workspace_id project_id dataset_id owner_id current_revision_id
+                       released_revision_id scope_source public_search_vector search_title
+                       search_author search_title_fold search_names_fold search_names_tsv
+                       plugin_managed field_revs)
+  @document_copy """
+  COPY documents (#{Enum.join(@document_columns, ", ")}) FROM STDIN
+  """
 
   # Tables that name the dataset but hold the SOURCE's credentials, grants or
   # access trail. They are never carried into another tenant: a source token,
@@ -1204,7 +1216,21 @@ defmodule Barkpark.Tenancy.WorkspaceBundle.DatasetRemap do
 
   # Every statement is a literal, one per table the remap writes or stages; the
   # table is chosen by clause match on that closed set, never interpolated.
-  defp copy_in("documents"), do: SQL.stream(Repo, "COPY documents FROM STDIN", [])
+  defp copy_in("documents") do
+    live = carried_columns("documents")
+
+    if live != @document_columns do
+      refuse!(
+        "column_mismatch",
+        "documents",
+        "this database's documents columns differ from the ones the remap writes",
+        %{remap: @document_columns, live: live}
+      )
+    end
+
+    SQL.stream(Repo, @document_copy, [])
+  end
+
   defp copy_in("revisions"), do: SQL.stream(Repo, "COPY revisions FROM STDIN", [])
   defp copy_in("content_edges"), do: SQL.stream(Repo, "COPY content_edges FROM STDIN", [])
   defp copy_in("task_edges"), do: SQL.stream(Repo, "COPY task_edges FROM STDIN", [])
