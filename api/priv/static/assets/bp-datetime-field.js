@@ -27,6 +27,8 @@
  * back after a patch, until the server shows a new value for the field
  * (`data-value`: the saved edit, or another editor's) or another document
  * (`data-doc`). A wrapper that does not name its document holds nothing.
+ * The reply to this tab's own earlier save is not a new value: an edit made
+ * while it lands is held through it, and posted (#26444).
  *
  * In the desk the picker is a text box ("2026-09-06 11:00",
  * `Fields.DeskDatetime`, the TanStack Studio's DateTimeInput); the hook's
@@ -304,27 +306,39 @@
       return this.el.querySelector('input[type="datetime-local"]');
     },
 
-    // Remember an edit the form has not posted yet, with the server value
-    // and the document it was made on.
+    // Remember an edit the form has not posted yet, with the document it was
+    // made on and the server values it may still meet (`bases`): the value
+    // the server showed, and this tab's own earlier edits, whose save
+    // replies can still land while this edit waits for its debounce
+    // (#26444). An edit back to the server's value is held too while an
+    // earlier edit is, else the earlier edit's reply would write it back.
     _hold: function (value) {
       var doc = this.el.getAttribute("data-doc");
       var base = this.el.getAttribute("data-value") || "";
-      this._held = doc && value !== base ? { value: value, base: base, doc: doc } : null;
+      var prev = this._held && this._held.doc === doc ? this._held : null;
+      if (!doc || (!prev && value === base)) {
+        this._held = null;
+        return;
+      }
+      var bases = prev ? prev.bases.concat([prev.value]) : [base];
+      this._held = { value: value, bases: bases, doc: doc };
     },
 
     // After a patch: the held edit goes back into the hidden input when the
-    // server still shows the same value for the same document.
+    // server, for the same document, still shows a value it was made on: the
+    // old value, or the reply to one of this tab's own earlier edits. Any
+    // other value (the saved edit, another editor's) ends the hold.
     _keep: function () {
       var held = this._held;
       if (!held) return;
       var hidden = this._hidden();
-      var same =
-        this.el.getAttribute("data-doc") === held.doc &&
-        (this.el.getAttribute("data-value") || "") === held.base;
-      if (!hidden || !same) {
+      var at = held.bases.lastIndexOf(this.el.getAttribute("data-value") || "");
+      if (!hidden || this.el.getAttribute("data-doc") !== held.doc || at < 0) {
         this._held = null;
         return;
       }
+      // Replies come in order: values before this one cannot come back.
+      held.bases = held.bases.slice(at);
       if (hidden.value !== held.value) hidden.value = held.value;
     },
 
