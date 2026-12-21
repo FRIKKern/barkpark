@@ -26,7 +26,8 @@ defmodule Barkpark.Quiz.RoomCrossoverTest do
     Quiz.set_heatmap_threshold(pin, 10)
 
     Quiz.move(pin, "p1", 0.5, 0.5)
-    assert_receive {:quiz_cursors, ^pin, _frame}, 500
+    tick(pin)
+    assert_received {:quiz_cursors, ^pin, _frame}
     refute_received {:quiz_heat, ^pin, _}
   end
 
@@ -34,13 +35,23 @@ defmodule Barkpark.Quiz.RoomCrossoverTest do
     Phoenix.PubSub.subscribe(Barkpark.PubSub, Quiz.cursor_topic(pin))
     Phoenix.PubSub.subscribe(Barkpark.PubSub, Quiz.heat_topic(pin))
     for i <- 1..5, do: Quiz.join(pin, "p#{i}", "P#{i}")
-    Quiz.set_heatmap_threshold(pin, 2)
+    # Zero, so a room tick between two moves is above the threshold as well.
+    Quiz.set_heatmap_threshold(pin, 0)
 
     for i <- 1..5, do: Quiz.move(pin, "p#{i}", rem(i, 10) / 10, rem(i * 3, 10) / 10)
 
-    assert_receive {:quiz_heat, ^pin, frame}, 500
+    tick(pin)
+    assert_received {:quiz_heat, ^pin, frame}
     assert byte_size(frame) == Heatmap.byte_size_for(Heatmap.grid())
     assert frame |> Heatmap.decode() |> Enum.sum() > 0
     refute_received {:quiz_cursors, ^pin, _}
+  end
+
+  # Runs one cursor tick now, after the moves sent before it. The state call
+  # answers only once the tick is done, so its frame is already in the mailbox
+  # and the test does not wait on the room's own timer.
+  defp tick(pin) do
+    send(Quiz.Room.whereis(pin), :cursor_tick)
+    Quiz.state(pin)
   end
 end
