@@ -36,6 +36,10 @@ type schemaCopyFile struct {
 	Schemas []json.RawMessage `json:"schemas"`
 }
 
+// newSchemaCopyClient builds the client import posts the schemas with. Tests
+// replace it to answer in-process.
+var newSchemaCopyClient = newTransferClient
+
 // schemaCopyName reads the name of one schema definition.
 func schemaCopyName(raw json.RawMessage) string {
 	var head struct {
@@ -154,7 +158,7 @@ func readSchemaCopy(path string) (*schemaCopyFile, error) {
 // It stops at the first refusal and names the schema. The schemas before it
 // stay applied, and a re-run applies them again with no change.
 func applySchemas(out *writer, ctx manifest.Context, dataset string, f *schemaCopyFile) error {
-	client := newTransferClient()
+	client := newSchemaCopyClient()
 	pacer := newMediaPacer(0)
 	u := ctxScopedURL(ctx, "/v1/schemas/"+url.PathEscape(dataset))
 	for i, s := range f.Schemas {
