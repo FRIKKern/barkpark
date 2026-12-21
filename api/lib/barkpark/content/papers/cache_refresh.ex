@@ -14,12 +14,14 @@ defmodule Barkpark.Content.Papers.CacheRefresh do
   `body_html` and `body_html_sv` change, every other key stays as stored, and
   the optimistic lock is on the stored row's own `rev`.
 
-  Two conditions, each load-bearing. The paper must be a persisted row (a bare
-  in-memory `%Document{}` has no id, and the pure unit seam must never touch
-  the Repo). And the STORED blocks must be byte-identical to the blocks the
-  read rendered from: those arrive from the Envelope, i.e. post-redaction, so
-  a difference means the caller's view is not the row (redacted, or older than
-  a write since). Then nothing is written.
+  A paper without an id skips the database entirely. For a persisted
+  paper, the stored blocks must match the blocks the reader saw after
+  redaction. If a viewer saw only part of the source or another writer
+  changed it, the refresh skips the write.
+
+  The cache and its stamp must also match the stored values. A viewer may
+  see the blocks but lack the stamp. That makes even divergent HTML look
+  stale, so a refresh based on that view could erase prose.
 
   Byte-identical means `===`, not `==`: `1 == 1.0`, yet the renderer emits
   different text for each, so a loose match let an older struct (`1`) stamp
@@ -48,8 +50,9 @@ defmodule Barkpark.Content.Papers.CacheRefresh do
 
   Returns the write outcome — `{:ok, %Document{}}` when updated, `:skipped`
   when `paper` is not persisted, absent in its scope, no longer at `paper`'s
-  `rev`, or its stored blocks are not exactly (`===`) `blocks`, and `{:error, reason}` on a failed write or DB error —
-  never a bare `:ok` (pds-bl-sentinel-ok-returner-population).
+  `rev`, or its blocks or cache differ from the read. A failed write or
+  database error returns `{:error, reason}`, never a bare `:ok`
+  (pds-bl-sentinel-ok-returner-population).
   """
   @spec refresh(term(), list(), String.t()) ::
           {:ok, %Document{}} | :skipped | {:error, term()}
@@ -58,6 +61,7 @@ defmodule Barkpark.Content.Papers.CacheRefresh do
       with %Document{} = stored <- stored_row(paper),
            true <- stored.rev === paper.rev,
            content = stored.content || %{},
+           true <- cache_fields(content) === cache_fields(paper.content || %{}),
            stored_blocks = Projection.read_blocks(content),
            true <- stored_blocks === blocks do
         write(stored, content, stored_blocks, dataset)
@@ -72,6 +76,8 @@ defmodule Barkpark.Content.Papers.CacheRefresh do
   end
 
   def refresh(_paper, _blocks, _dataset), do: :skipped
+
+  defp cache_fields(content), do: Map.take(content, ~w(body_html body_html_sv))
 
   # The row by id, in the handed doc's own tenancy. A paper with no workspace
   # is a shared-layer row, and `:shared_only` reads exactly that layer.

@@ -69,6 +69,12 @@ defmodule BarkparkWeb.Studio.PaperReaderCacheStoredRowTest do
           "visibility" => "public",
           "fields" => [
             %{"name" => "title", "title" => "Title", "type" => "string"},
+            %{
+              "name" => "body_html_sv",
+              "title" => "Stamp",
+              "type" => "string",
+              "private" => true
+            },
             %{"name" => "secret", "title" => "Secret", "type" => "string", "private" => true}
           ]
         },
@@ -142,6 +148,28 @@ defmodule BarkparkWeb.Studio.PaperReaderCacheStoredRowTest do
                Barkpark.PortableDoc.Render.body_html_render_version()
     end
 
+    test "a viewer cannot replace a private, outdated render stamp", c do
+      draft = stale_with_secret!(c.draft)
+      content = Map.put(draft.content, "body_html_sv", "private-old-stamp")
+      stored = draft |> Ecto.Changeset.change(content: content) |> Repo.update!()
+
+      assert_viewer_preserves_row(stored)
+    end
+
+    test "a viewer missing the render stamp cannot overwrite divergent stored HTML", c do
+      draft = stale_with_secret!(c.draft)
+
+      content =
+        draft.content
+        |> Map.put("body_html", "<p>Prose absent from the blocks</p>")
+        |> Map.put("body_html_sv", Barkpark.PortableDoc.Render.body_html_render_version())
+
+      stored = draft |> Ecto.Changeset.change(content: content) |> Repo.update!()
+      assert {:error, :ambiguous_source} = Papers.reader_html(stored, @dataset)
+
+      assert_viewer_preserves_row(stored)
+    end
+
     test "a copy whose blocks are not the stored blocks: nothing is written", c do
       stored = stale_with_secret!(c.draft)
       other = %{stored | content: Map.put(stored.content, "blocks", para("NOT STORED"))}
@@ -189,6 +217,24 @@ defmodule BarkparkWeb.Studio.PaperReaderCacheStoredRowTest do
       refute row(c.draft).content["body_html"] == @stale
       assert {:ok, ^html} = Papers.reader_html(row(c.draft), @dataset)
     end
+  end
+
+  defp assert_viewer_preserves_row(stored) do
+    schema = Papers.reader_schema(stored, "paper", @dataset)
+    visible = Content.Envelope.redact_content(stored, schema, Content.CallerContext.anonymous())
+    refute Map.has_key?(visible, "secret")
+    refute Map.has_key?(visible, "body_html_sv")
+    assert visible["body_html"] == stored.content["body_html"]
+
+    assert {:ok, html} = Papers.reader_html(%{stored | content: visible}, @dataset)
+    assert html =~ "DRAFTPARA"
+    refute html =~ @secret
+    refute html =~ stored.content["body_html_sv"]
+    refute html =~ stored.content["body_html"]
+
+    after_read = row(stored.doc_id)
+    assert after_read.content == stored.content
+    assert after_read.rev == stored.rev
   end
 
   # Replace the stored blocks under a fresh `rev`, as a real write would.
