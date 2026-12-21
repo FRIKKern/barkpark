@@ -535,7 +535,8 @@ defmodule Barkpark.PortableDoc.SpecTest do
       end
 
       for child <- [%{"type" => "hologram"}, %{"text" => "no type"}, "a string"] do
-        assert {:error, _} = ExJsonSchema.Validator.validate(root, list.(child)), inspect(child)
+        assert match?({:error, _}, ExJsonSchema.Validator.validate(root, list.(child))),
+               inspect(child)
       end
     end
 
