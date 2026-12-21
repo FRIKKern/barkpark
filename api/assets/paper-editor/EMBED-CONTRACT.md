@@ -1093,41 +1093,54 @@ home with the editor at R5.
 
 Every name a host may use, by kind, and the names a host supplies for the canvas to
 use (`picker`, `mermaid`: Host-supplied pieces). CSS tokens are in Styling.
-`src/__contract_truth.test.mjs` fails when:
+`src/__contract_truth.test.mjs` runs 23 package checks.
 
-- this table and `index.d.ts` disagree, either way (tokens: every backticked
-  `--paper-*`/`--bp-*` name in this file against `BpPaperThemeToken`);
-- either element has a public prototype member, static, or own property on a newly
-  created or a connected (mounted) element (no leading `_`) that is not declared,
-  or lacks a declared member;
-- a declared event is never dispatched (inbound: never listened for), a declared
-  DOM attribute is never written, a declared attribute, class, token or global
-  never appears in the source with comments stripped, matched on name boundaries,
-  or a name the host supplies is never used;
-- the source dispatches an event, listens by a literal name for an event that is
-  not a DOM event, or reads a `data-*` attribute or `bp-*` class off an ancestor or
-  the document (`closest(…)`, `document.querySelector(…)`, a CSS selector that
-  starts with an attribute), that is neither declared nor on the test's short list
-  of editor-internal names nor a reach-in listed by kind (Known reach-ins);
-- the source reads an attribute off its own element, a parent or the document
-  root (`getAttribute`, `hasAttribute`, `getAttributeNode`, `getAttributeNS`,
-  `hasAttributeNS`, `attributes[…]`, `dataset.x`, `dataset["x"]`, `"x" in
-  dataset`, a destructured `dataset`, `matches`, `closest`; receivers `this`,
-  `parentElement`, `parentNode`, `offsetParent`, `getRootNode()`, and
-  `.documentElement`, `.body`, `.getElementById(…)`, `.querySelector(…)`,
-  `.querySelectorAll(…)` on `document` or `ownerDocument`; `?.` counts as `.`
-  anywhere in the chain, and a chain wrapped over lines is joined), or a
-  stylesheet selector names one (anywhere in it, also inside `@supports
-  selector(…)` and `@scope (…)`), that is not declared, written by the build or
-  the reader, a global HTML attribute, editor-internal or a reach-in;
-- an upstream token in Styling is no longer read by the stylesheet.
+- This table and `index.d.ts` must agree in both directions. The test compares
+  every backticked `--paper-*` or `--bp-*` name in this file with `BpPaperThemeToken`.
+- Both elements must implement their declared members. Public prototype members,
+  statics and own properties on newly created and connected elements (no leading
+  `_`) must be declared.
+- The source must dispatch declared outbound events, listen for inbound events,
+  write declared DOM attributes and use the names the host supplies. The scan
+  matches declared attributes, classes and globals on name boundaries after
+  stripping comments.
+- Dispatched events and non-DOM events listened for by literal name must be
+  declared, editor-internal or listed by kind in Known reach-ins.
+- Check 22 applies the same rule to attribute and class reads on ancestors and
+  the document. A read chained onto `closest()`, such as
+  `this.closest("form")?.dataset.x`, counts as an ancestor read. The scan also
+  looks for `data-*` attributes and `bp-*` classes in `closest()` and document
+  query selectors and checks leading attributes in stylesheet selectors.
+- Check 23 covers attribute and class reads chained onto `querySelector()`
+  results or numerically indexed `querySelectorAll()` results, such as
+  `el.querySelectorAll("li")[0].dataset.x`. In addition to the names check 22
+  accepts, it allows names the build or reader writes and global HTML attributes.
 
-What the scan does not see, so a review has to: a stored reference or an alias of
-`this` (`const host = this.parentElement; host.getAttribute(…)`), a computed
-attribute or event name (`getAttribute(name)`, `` addEventListener(`${x}`) ``,
-`this[prop]`), a loop over `attributes`, `getAttributeNames()` or the dataset's
-keys (`Object.keys(this.dataset)`), an `on*` handler property, and a public
-property first set after mount. It does not read the hosts; a host checks
+The package scan treats `[|attr]`, `[ns|attr]` and `[*|attr]` as `[attr]` in
+selectors. It leaves the dash-match operator in `[lang|=en]` intact. It follows
+optional chains (`?.`) and chains split across lines.
+
+Barkpark's `paper-editor-host-tests/contract-truth.test.mjs` also checks reads
+on the element itself, parents and the document root. It covers `getAttribute`,
+`hasAttribute`, `getAttributeNode`, `getAttributeNS`, `hasAttributeNS`,
+`attributes[…]`, `dataset.x`, `dataset["x"]`, `"x" in dataset`, a destructured
+`dataset`, `matches` and `closest`. Receivers include `this`, `parentElement`,
+`parentNode`, `offsetParent`, `getRootNode()` and, on `document` or
+`ownerDocument`, `documentElement`, `body`, `getElementById(…)`,
+`querySelector(…)` and `querySelectorAll(…)`. The host checks apply the same
+exceptions as check 23 to these reads and to attributes anywhere in stylesheet
+selectors, including `@supports selector(…)` and `@scope (…)`. They also check
+that the stylesheet still reads each upstream token in Styling.
+
+The scan cannot follow a result stored in a variable. In
+`const f = this.closest("form"); f.dataset.x` it misses the read of `data-x`.
+Review aliases of `this` and other stored references by hand, along with
+computed attribute or event names (`getAttribute(name)`,
+`` addEventListener(`${x}`) ``, `this[prop]`), loops over `attributes`,
+`getAttributeNames()` or the dataset's keys (`Object.keys(this.dataset)`),
+`on*` handler properties and public properties first set after mount.
+
+The package scan does not read the hosts. Each host checks
 its own sources against `host-profile/surface.json`, whose groups are `declared`
 and `host` (index.d.ts), `reachIns` (the table below), `reader` (PortableDoc's page
 vocabulary: the classes and `data-*` the reader writes, which a host may style)
