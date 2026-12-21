@@ -761,7 +761,8 @@ defmodule BarkparkWeb.BulldocsIngestController do
 
   # Give native blocks the same precedence as ingest when both shapes are sent.
   defp validate_normalize(_conn, %{"blocks" => blocks, "slug" => slug} = params)
-       when is_list(blocks) and is_binary(slug) and slug != "", do: {:ok, :json, params}
+       when is_list(blocks) and is_binary(slug) and slug != "",
+       do: {:ok, :json, params}
 
   # A BPML copy targets the command's slug, falling back to <paper slug> for older clients.
   defp validate_normalize(conn, %{"bpml" => bpml} = params) when is_binary(bpml) do

@@ -460,7 +460,8 @@ defmodule BarkparkWeb.Studio.StudioLiveSaveStatusTest do
                 request_id: ^request_id,
                 replayed: true,
                 rev: ^committed_rev
-              }, replayed_socket} =
+              },
+              replayed_socket} =
                StudioLive.handle_event("paper-ops", params, committed_socket)
 
       assert stored_blocks() == committed_blocks

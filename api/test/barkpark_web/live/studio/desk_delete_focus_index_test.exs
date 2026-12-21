@@ -75,7 +75,8 @@ defmodule BarkparkWeb.Studio.DeskDeleteFocusIndexTest do
     html = view |> element(~s([data-pane-index="1"])) |> render()
 
     for [_, href] <- Regex.scan(~r/<a href="([^"]+)"[^>]*data-desk-row/, html),
-        id = href |> URI.decode() |> String.split(";") |> List.last() |> String.split(",") |> hd(),
+        id =
+          href |> URI.decode() |> String.split(";") |> List.last() |> String.split(",") |> hd(),
         String.starts_with?(id, "del-index-"),
         do: {type, id}
   end

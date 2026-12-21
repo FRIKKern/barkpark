@@ -182,7 +182,8 @@ defmodule Barkpark.Tasks.InternalBriefMirrorCasTest do
       assert Enum.map(stored.content["brief"]["blocks"], & &1["id"]) ==
                ["operator-notes", "purpose-copy", "criteria-list"]
 
-      assert Enum.find(stored.content["brief"]["blocks"], &(&1["id"] == "operator-notes")) == hand,
+      assert Enum.find(stored.content["brief"]["blocks"], &(&1["id"] == "operator-notes")) ==
+               hand,
              "the re-sync rewrote a block it does not own"
     end
   end

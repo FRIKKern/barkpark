@@ -255,9 +255,10 @@ defmodule BarkparkWeb.ChatUserTurn do
   other send stores as `persist_sent/4` does, with no extra read.
   """
   def persist_sent_once(%StudioChat.Session{} = session, text, metadata, command_key) do
-    if command_key == Barkpark.Idempotency.held_key() and stored?(session.id, command_key) == true,
-      do: :ok,
-      else: persist_sent(session, text, metadata, command_key)
+    if command_key == Barkpark.Idempotency.held_key() and
+         stored?(session.id, command_key) == true,
+       do: :ok,
+       else: persist_sent(session, text, metadata, command_key)
   end
 
   # One query: on the failure path, and before a keyed send stores (above).

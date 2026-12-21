@@ -18,12 +18,10 @@ defmodule BarkparkWeb.Studio.StudioLive.Blocks do
   @action_form_fields ~w(action-label action-href action-priority)
   @action_priorities ["primary", "secondary"]
 
-  # The code block's LINE-EMPHASIS tone vocabulary, CLOSED and byte-identical to
-  # `Barkpark.PortableDoc.Render.Compose`'s `@code_emphasis_tones` — the renderer
-  # DROPS a range whose tone is outside it (compose.ex, "THE code-block
-  # LINE-EMPHASIS contract"). Restating it here is what lets the editor offer a
-  # `<select>` instead of a free-text field: the author can only ever author a
-  # tone the three render legs paint.
+  # Keep the code block's line-emphasis tones identical to
+  # Barkpark.PortableDoc.Render.Compose's @code_emphasis_tones. The renderer
+  # drops ranges with unknown tones. The editor's select offers only tones
+  # supported by all three renderers.
   @code_emphasis_tones ~w(comment offending fixed)
   @paper_link_ref_form_keys ~w(block_id paper-link-ref-field paper-link-ref-guard paper-link-ref-index paper-link-ref-slug paper-link-ref-value)
   @paper_link_ref_guard_max_bytes 16 * 1024
@@ -1651,7 +1649,9 @@ defmodule BarkparkWeb.Studio.StudioLive.Blocks do
     text = Map.get(params, "stage-source-text", state.source_text)
 
     if present? and binary? and not unexpected? and mode in ~w(none origin provenance) and
-         (mode != "provenance" or text != ""), do: :ok, else: {:error, :invalid_stage_form}
+         (mode != "provenance" or text != ""),
+       do: :ok,
+       else: {:error, :invalid_stage_form}
   end
 
   defp canonical_terminal_children(%{"children" => children} = block)

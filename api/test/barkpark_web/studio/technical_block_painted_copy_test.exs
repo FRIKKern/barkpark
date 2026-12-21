@@ -79,7 +79,8 @@ defmodule BarkparkWeb.Studio.TechnicalBlockPaintedCopyTest do
            |> LazyHTML.query(attrs["data-painted-copy"])
            |> Enum.count() == 3
 
-    assert TechnicalBlockEditor.painted_copy_attrs(Map.put(block, "detail", "total"), "cp") == %{},
+    assert TechnicalBlockEditor.painted_copy_attrs(Map.put(block, "detail", "total"), "cp") ==
+             %{},
            "the aggregate Total row is derived, never wired"
   end
 

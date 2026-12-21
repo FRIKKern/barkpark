@@ -27,7 +27,8 @@ defmodule Barkpark.Content.Papers.BlockOps.FieldPatch do
     {bound, free} = Projection.partition(top)
 
     with {:ok, edited} <- Patch.apply_patches(free, ops),
-         {:ok, updated} <- if(bound == [], do: {:ok, edited}, else: Patch.apply_patches(top, ops)),
+         {:ok, updated} <-
+           if(bound == [], do: {:ok, edited}, else: Patch.apply_patches(top, ops)),
          {^bound, ^edited} <- Projection.partition(updated) do
       {:ok, free, edited, updated}
     else
