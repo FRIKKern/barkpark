@@ -23,7 +23,8 @@ defmodule Barkpark.PortableDoc.ComposeCensus.Reads do
   a literal, a module attribute, or bound by `Enum.*` (a `fn` or a capture) or `for`
   over a literal list or attribute. A block passed on, or rebound, through
   `Map.put/put_new/delete/merge/drop` is still the block; `Map.put(b, "type", t)`
-  is followed as `t`, and a key it `Map.put`s is not read.
+  and `Map.merge(b, %{"type" => t})` are followed as `t`, and a key it `Map.put`s
+  or merges from a literal map is not read.
 
   A function or `case` whose clauses also match a type the reader does not render
   (an inline node: `text`, `link`, `code` marks) dispatches on something else, so
@@ -578,12 +579,21 @@ defmodule Barkpark.PortableDoc.ComposeCensus.Reads do
       case {fun, rest} do
         {:put, ["type", new]} when is_binary(new) -> {new, forced}
         {:put, [key, _]} when is_binary(key) -> {override, [key | forced]}
+        {:merge, [{:%{}, _, pairs}]} when is_list(pairs) -> merged(pairs, {override, forced})
         _ -> {override, forced}
       end
     end
   end
 
   defp track(_value, _vars), do: nil
+
+  defp merged(pairs, acc) do
+    Enum.reduce(pairs, acc, fn
+      {"type", new}, {_override, forced} when is_binary(new) -> {new, forced}
+      {key, _}, {override, forced} when is_binary(key) -> {override, [key | forced]}
+      _pair, acc -> acc
+    end)
+  end
 
   defp given(value, _w) when is_binary(value), do: [value]
   defp given({var, _, ctx}, w) when is_atom(var) and is_atom(ctx), do: Map.get(w.env, var)
