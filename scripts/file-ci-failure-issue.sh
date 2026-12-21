@@ -66,7 +66,8 @@
 # Exit: 0 = a human-visible issue now exists (created or commented).
 #       1 = the alert could NOT be delivered (loudly).
 # With --resolve, post CI_FAILURE_DETAIL as a comment and close the matching
-# open issue. Exit 0 if there is no match, or 1 if lookup, comment or close fails.
+# open issue. Exit 0 if there is no match, or 1 if lookup, comment or close fails,
+# or if the open list is longer than the lookup cap and holds no match.
 #
 # Env: GITHUB_TOKEN GITHUB_REPOSITORY (required)
 #      CI_FAILURE_ASSIGNEE (login to route to — a NEW issue, or an existing one
@@ -169,12 +170,61 @@ api() { # api <method> <path> [json_body] → echoes HTTP status, body in $body_
 # ---------------------------------------------------------------------------
 # Is this condition already reported? One open issue per key.
 # ---------------------------------------------------------------------------
-status="$(api GET "/repos/$repo/issues?state=open&labels=$label&per_page=100")"
-case "$status" in
-  200) ;;
-  000) die "could not reach the GitHub API at $api_url to look for an existing issue" ;;
-  *)   die "GitHub API returned HTTP $status listing open '$label' issues: $(head -c 400 "$body_file")" ;;
-esac
+# EVERY PAGE, NOT THE NEWEST 100 (task-58e95d67f56b86fb). GitHub returns at
+# most 100 issues per page, newest first. Reading only page 1 meant that once
+# more than 100 ci-failure issues were open (131 on 2026-12-20), a key whose
+# issue sat behind them was invisible: a report filed a duplicate, and
+# --resolve exited 0 without closing anything. So the lookup now reads pages
+# until one comes back short.
+#
+# Page 1 is the SAME request as before, byte for byte (no &page=1). The
+# cli-release-cadence selftest copies this script and its fake API answers only
+# that exact URL; a short first page means no second request is ever made.
+#
+# THE CAP. At most $max_pages pages ($max_pages x $per_page issues). A full
+# last page means the read may be incomplete:
+#   - report: an issue found in the pages read is used as usual (the list is
+#     newest first, so it is the newest match). With no match, a NEW issue is
+#     filed with a ::warning:: — the alarm is never dropped for the cap.
+#   - --resolve: with no match it dies loudly, because "nothing to close" can
+#     no longer be proven.
+#
+# ESCALATED ISSUES BEHIND THE NEWEST 100 STAY UNSEEN BY A REPORT. An escalated
+# issue silences its key (see BOUNDED above). Ten keys, production deploy among
+# them, had their only open issue escalated months ago and buried behind the
+# newest 100; the old lookup never saw them, so each new failure opened a new
+# assigned issue. Matching them now would turn those alerts silent. So a REPORT
+# honours an escalated issue only on page 1, the window the filer always read;
+# a buried one is named in the new issue and in a ::notice::, never matched.
+# Non-escalated issues are matched on every page (they get a comment, or
+# escalate — both write), and --resolve matches everything, escalated or not.
+per_page=100
+max_pages=20
+pages_file="$(mktemp)"
+trap 'rm -f "$body_file" "$pages_file"' EXIT
+page=1
+truncated=no
+while :; do
+  list_path="/repos/$repo/issues?state=open&labels=$label&per_page=$per_page"
+  [ "$page" -gt 1 ] && list_path="$list_path&page=$page"
+  status="$(api GET "$list_path")"
+  case "$status" in
+    200) ;;
+    000) die "could not reach the GitHub API at $api_url to look for an existing issue (page $page)" ;;
+    *)   die "GitHub API returned HTTP $status listing open '$label' issues (page $page): $(head -c 400 "$body_file")" ;;
+  esac
+  # Tag each row with its page, so the match below can tell the newest-100
+  # window from the rest.
+  count="$(jq -r --argjson p "$page" \
+    'if type == "array" then length else error("expected an issue list") end' \
+    "$body_file" 2>/dev/null)" \
+    || die "could not parse the GitHub API response listing open '$label' issues (page $page)"
+  jq -c --argjson p "$page" '[ .[] | . + {_page: $p} ]' "$body_file" >>"$pages_file" 2>/dev/null \
+    || die "could not parse the GitHub API response listing open '$label' issues (page $page)"
+  [ "$count" -lt "$per_page" ] && break
+  if [ "$page" -ge "$max_pages" ]; then truncated=yes; break; fi
+  page=$((page + 1))
+done
 
 # `issues` also returns pull requests; drop anything carrying pull_request.
 # The list response ALREADY carries `assignees`, so the comment path can tell a
@@ -182,25 +232,36 @@ esac
 # assignee count come out of this one extraction, tab-separated.
 # The list response already carries everything the escalation predicate needs —
 # `comments` (the repeat count), `created_at` (first seen) and `labels` (has it
-# already escalated?) — so no extra round trip is made to decide. Five
+# already escalated?) — so no extra round trip is made to decide. Six
 # tab-separated fields out of one extraction. `title` is matched WITHOUT the
 # escalated suffix, so an issue this script already retitled is still found: the
 # match is on the prefix, which is the key.
-existing_row="$(jq -r --arg title "$title" --arg esc "$escalated_label" \
-  'if type == "array"
-   then [ .[] | select(has("pull_request") | not)
-          | select((.title // "") == $title
-                   or ((.title // "") | startswith($title + " [ESCALATED")))
-          | "\(.number)\t\((.assignees // []) | length)\t\(.comments // 0)\t\(.created_at // "")\t\(if ((.labels // []) | map(.name // .) | index($esc)) == null then "no" else "yes" end)\t\(((.labels // []) | map(.name // .) | join(",")))" ] | first // empty
-   else error("expected an issue list") end' "$body_file" 2>/dev/null)" \
+match_filter='
+  def esc: ((.labels // []) | map(.name // .) | index($esc)) != null;
+  [ (add // [])[] | select(has("pull_request") | not)
+    | select((.title // "") == $title
+             or ((.title // "") | startswith($title + " [ESCALATED"))) ]'
+existing_row="$(jq -rs --arg title "$title" --arg esc "$escalated_label" --arg mode "$mode" \
+  "$match_filter"' | map(select($mode == "resolve" or ._page == 1 or (esc | not)))
+   | map("\(.number)\t\((.assignees // []) | length)\t\(.comments // 0)\t\(.created_at // "")\t\(if esc then "yes" else "no" end)\t\(((.labels // []) | map(.name // .) | join(",")))")
+   | first // empty' "$pages_file" 2>/dev/null)" \
+  || die "could not parse the GitHub API response listing open '$label' issues"
+buried="$(jq -rs --arg title "$title" --arg esc "$escalated_label" \
+  "$match_filter"' | map(select(._page > 1 and esc) | "#\(.number)") | join(", ")' \
+  "$pages_file" 2>/dev/null)" \
   || die "could not parse the GitHub API response listing open '$label' issues"
 IFS=$'\t' read -r existing existing_assignees existing_comments existing_created \
   existing_escalated existing_labels <<<"$existing_row"
 existing_comments="${existing_comments:-0}"
 existing_escalated="${existing_escalated:-no}"
+read_limit="$((max_pages * per_page))"
 
 if [ "$mode" = resolve ]; then
-  [ -n "$existing" ] || exit 0
+  if [ -z "$existing" ]; then
+    [ "$truncated" = no ] \
+      || die "no open '$title' issue in the newest $read_limit open '$label' issues, and the list is longer than that, so it cannot be proven there is nothing to close. Nothing was closed."
+    exit 0
+  fi
 
   # Comment first so a failed comment leaves the open issue available to retry.
   comment="$(jq -n --arg body "${detail:-The condition has cleared.}" '{body: $body}')" \
@@ -384,6 +445,17 @@ fi
 # ---------------------------------------------------------------------------
 # New condition: file it, and route it to a human.
 # ---------------------------------------------------------------------------
+buried_note=''
+if [ -n "$buried" ]; then
+  buried_note="$(printf '\nOlder escalated issue(s) for this key are still open behind the newest %s open `%s` issues: %s. They were not reused, so this failure is not silenced. Close them if this issue supersedes them.\n' "$per_page" "$label" "$buried")"
+  printf '::notice title=CI failure: older escalated issue still open::%s — %s is escalated and older than the newest %s open %s issues; filing a fresh issue instead of staying silent.\n' \
+    "$title" "$buried" "$per_page" "$label"
+fi
+if [ "$truncated" = yes ]; then
+  printf '::warning title=CI failure lookup truncated::%s — read only the newest %s open %s issues (the cap); no match there, so a new issue is filed and may duplicate an older one.\n' \
+    "$title" "$read_limit" "$label" >&2
+fi
+
 build_issue() { # build_issue <route: 1 = carry the assignee, 0 = unrouted>
   local assignees='[]' mention=''
   if [ "$1" = 1 ] && [ -n "$assignee" ]; then
@@ -395,6 +467,7 @@ build_issue() { # build_issue <route: 1 = carry the assignee, 0 = unrouted>
     --arg label "$label" \
     --arg c "$context" \
     --arg mention "$mention" \
+    --arg buried "$buried_note" \
     --argjson assignees "$assignees" \
     '{
        title: $title,
@@ -403,7 +476,7 @@ build_issue() { # build_issue <route: 1 = carry the assignee, 0 = unrouted>
        body: ("A scheduled gate failed. This issue is filed automatically by " +
               "`scripts/file-ci-failure-issue.sh` and is reused (commented on) " +
               "for as long as it stays open, so a recurring failure does not " +
-              "spam new issues.\n\n" + $c + $mention +
+              "spam new issues.\n\n" + $c + $mention + $buried +
               "\nClose this issue once the gate is green again; the next " +
               "failure will open a fresh one.\n")
      }'
